@@ -136,6 +136,15 @@ pub fn moved(wm: &[WarpMarker], i: usize, b: f64) -> Vec<WarpMarker> {
 }
 
 /// The markers without marker `i`.
+/// Marker `i` with the audio under it slid (Live's Shift-drag): it keeps its beat and plays source frame `f`, kept
+/// between its neighbors' frames.
+pub fn slid(wm: &[WarpMarker], i: usize, f: f64) -> Vec<WarpMarker> {
+    let mut out = wm.to_vec();
+    let lo = if i > 0 { wm[i - 1].f + 1.0 } else { 0.0 };
+    let hi = wm.get(i + 1).map_or(f64::INFINITY, |m| m.f - 1.0);
+    if let Some(m) = out.get_mut(i) { m.f = f.clamp(lo, hi.max(lo)).round(); }
+    out
+}
 pub fn removed(wm: &[WarpMarker], i: usize) -> Vec<WarpMarker> {
     wm.iter().enumerate().filter(|(j, _)| *j != i).map(|(_, m)| *m).collect()
 }
@@ -316,5 +325,18 @@ mod tests {
         // The ruler: 80 px down is 2x in around where the drag began.
         let v = ruler_drag(&whole, &whole, 100.0, 5.0, 100.0, 85.0, 0.01).unwrap();
         assert!((v.beats - 2.0).abs() < 1e-9 && (v.b0 - 0.5).abs() < 1e-9, "{v:?}");
+    }
+}
+
+#[cfg(test)]
+mod slide_tests {
+    use super::*;
+    #[test]
+    fn shift_drag_slides_the_audio_and_stays_between_neighbors() {
+        let wm = vec![WarpMarker { f: 0.0, b: 0.0 }, WarpMarker { f: 1000.0, b: 1.0 }, WarpMarker { f: 2000.0, b: 2.0 }];
+        let s = slid(&wm, 1, 1200.4);
+        assert_eq!((s[1].f, s[1].b), (1200.0, 1.0), "the beat stays, the frame moves");
+        assert_eq!(slid(&wm, 1, 5000.0)[1].f, 1999.0, "never past the next marker");
+        assert_eq!(slid(&wm, 1, -5.0)[1].f, 1.0, "nor before the one before");
     }
 }

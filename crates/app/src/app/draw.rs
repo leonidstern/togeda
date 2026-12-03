@@ -482,7 +482,7 @@ pub fn paint_all(data: &Data, v: View, ov: &Overlay, bounds: Bounds<Pixels>, win
             }
         }
         if ov.looped.has() {
-            paint_brace(window, cx, &ov.looped, x_of(ov.looped.s), x_of(ov.looped.e), oy);
+            paint_brace(window, cx, &ov.looped, ov.brace, x_of(ov.looped.s), x_of(ov.looped.e), oy);
         }
         // The punch range: a red bar along the ruler's bottom edge.
         if let Some((s0, e0)) = ov.punch {
@@ -863,12 +863,12 @@ fn padlock(window: &mut Window, x: f32, y: f32, c: Hsla) {
 }
 /// The loop brace in the play strip (canvas.ts, Live's): light blue while the loop plays, grey while off, a dark
 /// outline, a hollow triangle at each end and its length in words when it fits.
-fn paint_brace(window: &mut Window, cx: &mut App, l: &crate::looping::Loop, a: f32, b: f32, oy: f32) {
+fn paint_brace(window: &mut Window, cx: &mut App, l: &crate::looping::Loop, picked: bool, a: f32, b: f32, oy: f32) {
     use crate::looping::BARS_END;
     let (top, h) = (oy + BARS_END + 3.0, RULER_H - BARS_END - 7.0);
     let (a, b) = (a.round(), b.round());
     window.paint_quad(fill(rect(a, top, b - a, h), hex(if l.on { theme::SEL_TIME } else { theme::FILL_4_SOLID })));
-    outline(window, a, top, b - a, h, hex(theme::EDGE));
+    outline(window, a, top, b - a, h, hex(if picked { theme::ACCENT } else { theme::EDGE }));
     if b - a >= 2.0 * h {
         let t = h - 4.0;
         for (x0, dir) in [(a + 2.0, 1.0f32), (b - 2.0, -1.0)] {
@@ -1030,28 +1030,29 @@ fn paint_clip(
         let bh = ch - head;
         let mid = by + bh * 0.5;
         let dark = if dim { Hsla { a: 0.8, ..hex(color) } } else { mix(color, theme::EDGE.rgb, 0.55) };
-        if midi {
-            // canvas.ts: a dotted line with a notch at the top and bottom where the loop starts over (also over a
-            // stretch with no notes), then the clip's own pitch range filling the body, rows up to 8 px with a pixel
-            // between them, each note as strong as its velocity.
-            let x_at = |beat: f64| ax as f64 + (c.start_beats + beat - left) * ppb64;
-            if !dim {
-                let ink = theme::WHITE;
-                for &r in &c.repeats {
-                    let x = x_at(r).round() as f32 + 0.5;
-                    if x <= x0 + 1.0 || x >= x0 + cw - 1.0 || x < vx0 - 4.0 || x > vx1 + 4.0 { continue; }
-                    let mut y = by;
-                    while y < by + bh { window.paint_quad(fill(rect(x - 0.5, y, 1.0, 2.0f32.min(by + bh - y)), Hsla { a: 0.55, ..hex(ink) })); y += 4.0; }
-                    for (ny, dy) in [(by, 4.0f32), (by + bh, -4.0)] {
-                        let mut pb = gpui::PathBuilder::fill();
-                        pb.move_to(point(px(x - 3.5), px(ny)));
-                        pb.line_to(point(px(x + 3.5), px(ny)));
-                        pb.line_to(point(px(x), px(ny + dy)));
-                        pb.close();
-                        if let Ok(p) = pb.build() { window.paint_path(p, Hsla { a: 0.6, ..hex(ink) }); }
-                    }
+        // canvas.ts: a dotted line with a notch at the top and bottom where a loop starts over (a MIDI clip's, also
+        // over a stretch with no notes, or a looping audio clip's).
+        let x_at = |beat: f64| ax as f64 + (c.start_beats + beat - left) * ppb64;
+        if !dim {
+            let ink = theme::WHITE;
+            for &r in &c.repeats {
+                let x = x_at(r).round() as f32 + 0.5;
+                if x <= x0 + 1.0 || x >= x0 + cw - 1.0 || x < vx0 - 4.0 || x > vx1 + 4.0 { continue; }
+                let mut y = by;
+                while y < by + bh { window.paint_quad(fill(rect(x - 0.5, y, 1.0, 2.0f32.min(by + bh - y)), Hsla { a: 0.55, ..hex(ink) })); y += 4.0; }
+                for (ny, dy) in [(by, 4.0f32), (by + bh, -4.0)] {
+                    let mut pb = gpui::PathBuilder::fill();
+                    pb.move_to(point(px(x - 3.5), px(ny)));
+                    pb.line_to(point(px(x + 3.5), px(ny)));
+                    pb.line_to(point(px(x), px(ny + dy)));
+                    pb.close();
+                    if let Ok(p) = pb.build() { window.paint_path(p, Hsla { a: 0.6, ..hex(ink) }); }
                 }
             }
+        }
+        if midi {
+            // The clip's own pitch range filling the body, rows up to 8 px with a pixel between them, each note as
+            // strong as its velocity.
             if c.notes.is_empty() {
                 return;
             }
@@ -1091,11 +1092,13 @@ fn paint_clip(
         let wz = crate::navgrab::wave_zoom(); // Waveform Zoom: taller waves, the same sound
         let amp = bh * 0.5 - 2.0;
         let real = c.hash.as_ref().and_then(|h| peaks.get(h).map(|pk| (h, pk)));
+        // A looping audio clip draws each pass from the loop's start (in the same beats as `skip`).
+        let lp = if c.repeats.is_empty() { None } else { data.offsets.get(&crate::session::loop_key(&c.id)).copied() };
         if let Some((h, pk)) = real {
             let fpb = pk.rate as f64 * 60.0 / data.project.bpm;
             let fpp = fpb / ppb64;
             let finest = pk.levels.last().map_or(64, |l| l.frames_per_peak);
-            if samples::deep(fpp, finest) {
+            if lp.is_none() && samples::deep(fpp, finest) {
                 // A column a device pixel (two a point on Retina), so the curve's steps are half as wide.
                 let g = samples::Grid::new(origin, vx0 as f64, vx1 as f64, 1.0 / dpr, dpr);
                 let (n, fpd) = (g.n, fpp / dpr);
@@ -1116,7 +1119,18 @@ fn paint_clip(
         let g = samples::Grid::new(origin, vx0 as f64, vx1 as f64, step as f64, dpr);
         let cols = real.map(|(_, pk)| {
             let fpc = pk.rate as f64 * 60.0 / data.project.bpm / ppb64 * step as f64; // frames a column
-            pk.columns_at(g.first as f64 * fpc, fpc, g.n)
+            match lp {
+                None => pk.columns_at(g.first as f64 * fpc, fpc, g.n),
+                Some(a) => {
+                    let fpb = pk.rate as f64 * 60.0 / data.project.bpm;
+                    (0..g.n).map(|k| {
+                        let t = (g.first + k as i64) as f64 * step as f64 / ppb64 - skip; // beats from the clip's start
+                        let pass = c.repeats.partition_point(|&r| r <= t);
+                        let fb = if pass == 0 { skip + t } else { a + (t - c.repeats[pass - 1]) };
+                        pk.columns_at(fb * fpb, fpc, 1)[0]
+                    }).collect()
+                }
+            }
         });
         let seed = fnv(&c.id);
         for k in 0..g.n {

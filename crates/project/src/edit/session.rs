@@ -40,7 +40,7 @@ pub struct SlotFields { pub r#loop: Option<bool>, pub len: Option<f64>, pub lq: 
 impl Editor {
     fn scene_list(&self) -> LoroMovableList { self.doc.get_movable_list("scenes") }
     fn slot_clip(&self, id: &str) -> Option<SessionClip> { self.song().session.clips.iter().find(|c| c.id == id).cloned() }
-    fn slot_at(&self, track: &str, scene: &str) -> Option<SessionClip> {
+    pub(super) fn slot_at(&self, track: &str, scene: &str) -> Option<SessionClip> {
         let s = self.song();
         let id = s.session.slots.get(&format!("{track}/{scene}"))?;
         s.session.clips.iter().find(|c| &c.id == id).cloned()

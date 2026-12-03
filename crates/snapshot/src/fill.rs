@@ -55,6 +55,9 @@ impl Sources<'_> {
 }
 
 pub fn build(inp: &SnapshotInput) -> Built {
+    // Looping audio clips play as the pieces they are made of (each loop pass its own clip).
+    let looped = audio_loops(inp);
+    let inp = looped.as_ref().unwrap_or(inp);
     let mut gaps: Vec<String> = vec![];
     let mut sw = SnapshotWriter::new();
     let map = crate::tempo::map(inp.bpm, &inp.tempo, inp.rate);
@@ -336,4 +339,66 @@ pub fn build(inp: &SnapshotInput) -> Built {
     // The renders the snapshot names, for the app to make (engine.ts sendSong: renderSpec of each warp key).
     let renders = src.ids.iter().filter_map(|k| jobs_made.iter().find(|(j, _)| &j.key == k).map(|(j, frames)| j.spec(&map, rate, *frames))).collect();
     Built { bytes: sw.into_bytes(), sources, renders, gaps }
+}
+
+/// The most loop passes one audio clip plays (a 1-beat loop over 1,000 bars stays well under it).
+pub const MAX_LOOP_PASSES: usize = 8192;
+
+/// Looping audio clips (Live's Loop on an audio clip, Leo 2026-12-02 pick 28): an audio clip with `ml` (its loop's
+/// start and length in source frames, as a MIDI clip's is in source ticks) plays from its offset to the loop's end, then the loop again and again until the
+/// clip ends. Each pass becomes a clip of its own here, so the writer, renders and fades need nothing new: the first
+/// keeps the clip's id, fade in and crossfade, the last its fade out; unwarped passes start on frames (the audio runs
+/// at its own speed), warped ones on beats. None when no audio clip loops.
+pub fn audio_loops(inp: &SnapshotInput) -> Option<SnapshotInput> {
+    if !inp.clips.iter().any(|c| !c.midi && c.ml.is_some()) { return None; }
+    let map = crate::tempo::map(inp.bpm, &inp.tempo, inp.rate);
+    let mut out = inp.clone();
+    out.clips = Vec::with_capacity(inp.clips.len());
+    for c in &inp.clips {
+        let Some((a, len)) = c.ml.filter(|&(a, len)| !c.midi && len >= 16.0 && a >= 0.0) else {
+            out.clips.push(ClipIn { ml: if c.midi { c.ml } else { None }, ..c.clone() });
+            continue;
+        };
+        let b = a + len;
+        // The passes: (source offset, frames, frames played before it).
+        let mut passes: Vec<(f64, f64, f64)> = vec![];
+        let mut o = if c.span.o < a || c.span.o >= b { a + (c.span.o - a).rem_euclid(len) } else { c.span.o };
+        let mut done = 0.0;
+        while done < c.span.n - 0.5 && passes.len() < MAX_LOOP_PASSES {
+            let n = (b - o).min(c.span.n - done).round().max(1.0);
+            passes.push((o, n, done));
+            done += n;
+            o = a;
+        }
+        let warp = is_warped(c).then(|| (c.wm.iter().map(|&(f, b)| WarpMarker { f, b }).collect::<Vec<_>>(), c.wb.unwrap()));
+        let start_frame = c.frame.unwrap_or_else(|| map.frame_at(c.span.s));
+        let last = passes.len().saturating_sub(1);
+        let mut beats = 0.0;
+        for (k, &(o, n, before)) in passes.iter().enumerate() {
+            let mut p = c.clone();
+            p.ml = None;
+            if k > 0 { p.id = format!("{}~{k}", c.id); p.xf = None; }
+            p.span.o = o;
+            p.span.n = n;
+            match &warp {
+                Some((m, wb)) => {
+                    p.span.s = c.span.s + beats * PPQ;
+                    p.frame = None;
+                    let w = WarpMap::new(m, *wb, inp.rate);
+                    beats += w.beat(o + n) - w.beat(o);
+                }
+                None if k == 0 => {}
+                None => {
+                    let f = start_frame + before;
+                    p.frame = Some(f);
+                    p.span.s = map.tick_at(f);
+                }
+            }
+            if let Some((fin, fout, si, so)) = c.fades.clone() {
+                p.fades = Some((if k == 0 { fin.min(n) } else { 0.0 }, if k == last { fout.min(n) } else { 0.0 }, si, so));
+            }
+            out.clips.push(p);
+        }
+    }
+    Some(out)
 }

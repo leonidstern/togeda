@@ -119,16 +119,18 @@ impl Shell {
                         let p = lib.read(cx).plugins.iter().find(|p| &p.id == id).cloned();
                         if let Some(p) = p { dv.update(cx, |d, cx| { let _ = d.add(&p, cx); }); }
                     }
+                    // A plug-in with a sound from inside its row: the sound goes in once the plug-in plays.
+                    B::AddPluginSound { id, sound } => {
+                        let p = lib.read(cx).plugins.iter().find(|p| &p.id == id).cloned();
+                        if let Some(p) = p { dv.update(cx, |d, cx| { let _ = d.add_with_sound(&p, None, Some(sound.clone()), cx); }); }
+                    }
                     // A saved rack or plug-in preset: at the end of the selected track's chain.
                     B::AddPreset(id) => dv.update(cx, |d, cx| d.load_preset(id, None, cx)),
-                    // A file of Project Audio: on the selected track at the playhead, else a new track.
-                    B::AddFile(hash) => tl2.update(cx, |t, cx| t.add_project_file(hash, cx)),
                     // A section dragged in the Sections list: its time moves (or is copied) there.
                     B::MoveSection { key, onto, after, copy } => tl2.update(cx, |t, cx| t.drop_section(key, onto, *after, *copy, cx)),
-                    // A Place's or My Library's file: fetched, then as a Project Audio file is added.
+                    // A My Library file: fetched, then on the selected track at the playhead, else a new track.
                     B::AddFetched { name, from } => tl2.update(cx, |t, cx| t.add_fetched_file(name, from, cx)),
                     B::Say(line) => tl2.update(cx, |t, cx| { t.status(line.clone()); cx.notify() }),
-                    B::LoadDemo => tl2.update(cx, |t, cx| t.load_demo(cx)),
                     // Projects: the sheets and the window need `window`, which the active window has.
                     B::OpenProject(_) | B::NewProject | B::RenameProject(_) | B::RevealProject(_) | B::TrashProjects(_) | B::DeleteProjects(_)
                     | B::CopyAgentLink(_) | B::LockProject(..) | B::ImportTracksFrom(_) | B::Combine(_) => {
@@ -264,6 +266,8 @@ impl Shell {
     /// The project's document, its timeline and whether an export is running (the tabs ask).
     pub(in crate::app) fn doc(&self) -> Option<Entity<Doc>> { self.doc.clone() }
     pub(in crate::app) fn timeline(&self) -> Entity<Timeline> { self.timeline.clone() }
+    #[cfg(feature = "shots")]
+    pub(in crate::app) fn browser(&self) -> Option<Entity<BrowserPanel>> { self.panels.as_ref().map(|p| p.0.clone()) }
     pub(in crate::app) fn exporting(&self) -> bool { self.export_cancel.is_some() }
     pub(in crate::app) fn note(&self, cx: &App, line: impl Into<String>) { self.say(cx, line) }
     /// The sign-in page's togeda-bridge://auth link, when the system hands it to this program, goes on to the
@@ -458,7 +462,7 @@ impl Shell {
         window.focus(&self.timeline.read(cx).focus.clone(), cx);
         cx.notify();
     }
-    /// Togeda › Settings… (Cmd+,): the app's one "Togeda Settings" window (General, Plug-ins, Places), brought to
+    /// Togeda › Settings… (Cmd+,): the app's one "Togeda Settings" window (General, Plug-ins), brought to
     /// the front when it is already open (old app App.mm showSettings).
     fn open_app_settings(&mut self, _: &mut Window, cx: &mut Context<Self>) {
         use crate::panels::app_settings::{AppSettings, AppSettingsEvent, System};
@@ -805,10 +809,6 @@ impl Shell {
                     }
                 }).detach();
             }
-            if let Some(path) = crate::export_job::mix_path(d).filter(|_| o.add_mix && d.video.is_none()) {
-                self.timeline.update(cx, |t, cx| t.add_mix_to_project(path, cx));
-                line.push_str(" Adding the mix to Project Audio.");
-            }
         }
         let token = d.video.as_ref().map(|v| v.1.clone()).or_else(|| d.files.first().map(|f| f.token.clone()));
         status.update(cx, |s, cx| s.set(Status::Done { line, token }, cx));
@@ -904,12 +904,6 @@ impl Shell {
             loop {
                 cx.background_executor().timer(Duration::from_millis(500)).await;
                 let Ok(list) = timeline.read_with(cx, |t, _| t.live().map(|l| l.plugins.lock().unwrap().clone())) else { return };
-                // The app's Places (Settings › Places, the browser's Add Folder…), as they change.
-                let places = timeline.read_with(cx, |t, _| t.live().map(|l| l.audio.lock().unwrap().places.clone())).ok().flatten();
-                if let Some(places) = places {
-                    let changed = lib.read_with(cx, |l, _| l.places != places).unwrap_or(false);
-                    if changed && lib.update(cx, |l, cx| { l.places = places; cx.notify() }).is_err() { return; }
-                }
                 let Some(list) = list.filter(|l| l.count != seen) else { continue };
                 seen = list.count;
                 if lib.update(cx, |l, cx| { l.plugins = list.list; l.scanning = list.scanning; l.app = true; cx.notify() }).is_err() { return; }
@@ -923,7 +917,7 @@ impl Shell {
         let mix = self.mix.clone();
         let peaks = self.timeline.read(cx).data.peaks.clone();
         if self.session.is_none() {
-            let v = cx.new(|cx| { let mut v = SessionView::new(doc, mix, cx); v.set_peaks(peaks); v });
+            let v = cx.new(|cx| { let mut v = SessionView::new(doc.clone(), mix, cx); v.set_peaks(peaks); v });
             let tl = self.timeline.clone();
             cx.subscribe(&v, move |_, _, ev: &crate::session_view::SessionEvent, cx| match ev {
                 crate::session_view::SessionEvent::Files { paths, track, scene } =>
@@ -937,6 +931,13 @@ impl Shell {
             self.session = Some(v);
         }
         let view = self.session.clone().unwrap();
+        // Live: Tab while dragging clips carries them into the other view, let go there.
+        let carry = if self.in_session { view.update(cx, |v, cx| v.take_clip_drag(cx)).map(crate::panels::state::Carry::Session) }
+            else { self.timeline.update(cx, |t, cx| t.take_clip_drag(cx)).map(crate::panels::state::Carry::Arrangement) };
+        if let Some(c) = carry {
+            doc.update(cx, |d, _| d.carry = Some(c));
+            crate::info::drag(cx, if self.in_session { "Let go on the timeline: the clip goes there" } else { "Let go on a slot: the clips go there" });
+        }
         self.in_session = !self.in_session;
         // Into Session View the MIDI menu leaves Map mode (it maps the arrangement), on its Controllers tab.
         if self.in_session && self.timeline.read(cx).midi_menu_tab() == Some(super::timeline::MidiTab::Map) {

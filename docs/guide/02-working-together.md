@@ -25,7 +25,7 @@ project link. Set them in **Share**. See [Share](01-getting-started.md#share).
 |---|---|
 | **Can listen** (link only) | Play the project, solo tracks, export, and map the **In every project** list to a MIDI controller |
 | **Can comment** | All of the above, plus comment, reply and resolve |
-| **Can edit** | Edit the project, invite people, and add an exported mix to Project Audio |
+| **Can edit** | Edit the project and invite people |
 | **Owner** | All of the above, plus change roles, remove people, set the project link and **Make New Link** |
 
 With **Can comment**, the edit commands are greyed and the info bar says **View only: you can comment on this project**.
@@ -45,7 +45,6 @@ audition on their own:
 - **Touch** and **Latch** automation modes. Others see the points you write.
 - Your **picture offset** on a picture track.
 - Your **MIDI mappings**. They follow you, not the project.
-- Your **Places**, the folders on your computer.
 - **Following** someone (below). It moves your playhead, not theirs.
 
 Plug-ins play on the listener's own computer, through their own Togeda
@@ -583,16 +582,9 @@ project's folder. **Save as New Project…** takes the selected tracks (every
 track when none is selected) and makes a new project folder in your Togeda
 folder, with its own copy of the audio. Open it with **File › Open…**.
 
-## Project Audio and folders
+## Uploading audio
 
-**Every file, in one list.** The **Project Audio** section of the browser
-lists every file in the project, for everyone.
-
-- **New Folder…** makes a folder. Drag files into it.
-- **Show Unused Only** finds files no clip uses.
-- **Delete from Project** removes a file for everyone. Undo brings it back.
-
-While audio you added is uploading, the info bar says so, such as
+**Everyone hears what you add.** While audio you added is uploading, the info bar says so, such as
 **Uploading 2 files, 40%**. The others can't hear those files yet, and
 closing the tab asks first. While the project's audio is still coming in,
 the info bar says how much has arrived and who the rest waits for, such as
@@ -616,18 +608,15 @@ project sooner. You always know which one you hear:
 
 ![A clip playing its quick copy, and the count in the info bar](images/quick-copy.png)
 
-## My Library and Places
+## My Library
 
 **Your sounds, in every project.**
 
 - **My Library** holds audio from all your projects. A file from there needs
   no upload. Its clip is on the track the moment you drop it, and fills in
   as the audio arrives.
-- **Places** shows folders on your computer. Choose **Add Folder…**. In a
-  browser, Chrome and Edge open folders themselves; in Safari and Firefox,
-  use [the Togeda app](03-togeda-app.md). Only you see your Places. A file you drag
-  from Places into the project is uploaded, so everyone in the project can
-  hear it. The file in your folder stays as it is.
+- Files dragged in from the Finder are copied into the project, so everyone
+  in the project can hear them. The file in your folder stays as it is.
 - **Save to Computer…** on a file or clip saves it as a WAV. In the Togeda
   app it goes into the project's **Bounced Files**, and the Finder shows it.
 
@@ -642,5 +631,5 @@ projects](01-getting-started.md#your-projects).
 **Jam on your phone, finish in Togeda.** The host of a jam room in the
 **Session** app on iPhone or iPad can choose **Connect with Togeda** and
 pick a Togeda project. The jam is recorded with one clip per player and
-lands in the project's **Recordings** section. Everyone in the room gets a
+lands in the project. Everyone in the room gets a
 link to view and export it. The owner can make them editors from **Share**.

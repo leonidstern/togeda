@@ -72,7 +72,7 @@ Everything works as on studio.togeda.app, and more:
   come in too: the app turns them into FLAC with Apple's decoders as you
   import them.
 - **Imports without the round trip.** A file you drop on the window, pick
-  in Import or play from Places goes into the project's Audio Files straight
+  or pick in Import goes into the project's Audio Files straight
   from where it is on disk.
 - **The app writes your project file.** The .togeda in the project's folder
   is put together by the app, which only reads what changed, so saving a big
@@ -378,7 +378,8 @@ plug-ins, comments and history, exactly as it was when you left it.
 - **+** at the end of the row, or **Cmd+N**, makes a new project in a new
   tab.
 - **Switch** with a click, **Control+Tab** and **Control+Shift+Tab**, or
-  **Cmd+1** to **Cmd+8** for the tab at that place. Each tab keeps its own
+  **Cmd+1** to **Cmd+8** for the tab at that place (with Live keys, Cmd+1 to
+  Cmd+5 set the grid, so tabs keep Control+Tab). Each tab keeps its own
   scroll, zoom, selected clips, selected time and insert line, asleep too.
 - **Close** with the tab's **×**, **Cmd+W** or a middle click. **Cmd+Shift+T**
   brings back the last tab you closed. Right-click a tab for Close Other
@@ -524,14 +525,12 @@ Togeda** (Mac) or **Exit** (Windows).
 ## Settings
 
 **Set it up your way.** On a Mac, choose **Togeda › Settings…** (**Cmd+,**).
-One window, three tabs:
+One window, two tabs:
 
 - **General:** **Open at Login**, the version and **Check for Updates…**.
 - **Plug-ins:** which formats the plug-in picker lists (AU, VST3, CLAP),
   **Keep plug-in windows in front** (on by default), and how many were found,
   with **Rescan**. A project still plays a plug-in in a format you hide.
-- **Places:** the folders Togeda lists under Places, with **Add Folder…** and
-  **Remove**.
 
 ![Togeda Settings on a Mac, the Plug-ins tab](images/togeda-settings.png)
 
@@ -562,7 +561,7 @@ itself only while its window is closed, so it never stops a playing project.
 
 **Drag, drop, play.**
 
-- The **Plug-ins** section of the browser lists every plug-in the app found.
+- The **Plug-ins** icon in the browser lists every plug-in the app found.
   Drag one onto a track, or into Track View.
 - **Plug-in Window** on a plug-in card opens its own window on your desktop.
 - After installing new plug-ins, choose **Rescan Plug-ins** in the Plug-ins
@@ -576,6 +575,34 @@ only turns yellow for the play you're hearing. If your computer falls
 behind, the app skips audio that would arrive too late, so it catches up as
 soon as the load drops. The menu says how much it skipped.
 
+### Find plug-ins and sounds
+
+**Find the sound before you add the plug-in.** The browser works like
+Bitwig's. A row of icons on top switches between **Projects**, **Sections**,
+**My Library** and **Plug-ins**, and the five Collections sit at its end as
+colored squares. The search goes under them, and each plug-in is one line.
+
+![The browser's plug-ins with Audio Effects picked in Kind](images/browser-plugins.png)
+
+- **Filters:** under the search, **Kind** (Instruments or Audio Effects),
+  **Vendor**, **Category** (EQ, Reverb, Synth and so on, from VST3 and CLAP
+  plug-ins) and **Format** narrow the list. Click one to pick; each choice
+  says how many plug-ins it shows. A picked filter shows its pick, and **×**
+  shows them all again. Filters work in a collection too.
+- **A plug-in's sounds:** click **›** at the end of a plug-in's line. The list
+  shows its sounds, from **Library** (Omnisphere, Keyscape and Trilian patches
+  from your own Spectrasonics library), **Its Presets** (its preset files, the
+  ones Logic and the plug-in save) and **Mine** (your saved presets). The
+  search finds sounds inside it. **‹ Plug-ins** goes back.
+- **Add a plug-in with a sound:** drag the sound onto a track or into Track
+  View, or double-click it to add it to the selected track. The plug-in is
+  added, and the sound goes in as soon as it plays, as if you had picked it
+  on the card's sound line and kept it.
+- A plug-in's built-in presets aren't files, so they show on its card's sound
+  line once it plays. See [Sound line](08-mixing.md#presets).
+
+![Diva's presets in the browser's list](images/browser-sounds.png)
+
 ### Collections
 
 **Your go-to plug-ins, a key away.** Keep the plug-ins you reach for in
@@ -588,13 +615,13 @@ be in more than one.
   same number again takes it out, and **0** takes it out of all of them. In
   the Add plug-in list, press **Down** first to move from the search into
   the list.
-- **See a collection:** choose it under **Collections**, below the browser's
-  sections. Click **Collections** to open or fold the list. It starts folded
-  until something is in one.
+- **See a collection:** click its colored square at the end of the browser's
+  icon row. An empty collection's square is faint.
 - **Rename a collection:** right-click it and choose **Rename Collection…**,
   or double-click it.
 - Presets go in collections too. See [Presets](08-mixing.md#presets).
-- A plug-in's colored dots show which collections it's in. With the search
+- In the browser, a plug-in's colored square shows the first collection it's
+  in. In the Add plug-in list, its colored dots show all of them. With the search
   empty, the **Add plug-in** list shows them first, under **In
   Collections**.
 - A plug-in stays in its collections in every format (AU, VST3 and CLAP),

@@ -158,6 +158,15 @@ impl Shooter {
     }
 
     /// Work on the open Audio menu (a status the steps can't reach: there is no Togeda app); an error when it's closed.
+    pub(crate) fn with_browser<R>(&mut self, f: impl FnOnce(&mut crate::panels::browser::BrowserPanel, &mut gpui::Context<crate::panels::browser::BrowserPanel>) -> R) -> anyhow::Result<R> {
+        let r = self.cx.update_window(self.win, |root, _, cx| {
+            let shell = root.downcast::<Shell>().map_err(|_| anyhow::anyhow!("no editor in the window"))?;
+            let b = shell.read(cx).browser().ok_or_else(|| anyhow::anyhow!("no browser in the window"))?;
+            Ok::<R, anyhow::Error>(b.update(cx, f))
+        })??;
+        self.cx.run_until_parked();
+        Ok(r)
+    }
     pub(crate) fn with_audio_menu<R>(&mut self, f: impl FnOnce(&mut crate::panels::audio::AudioMenu, &mut gpui::Context<crate::panels::audio::AudioMenu>) -> R) -> anyhow::Result<R> {
         let r = self.cx.update_window(self.win, |root, _, cx| {
             let shell = root.downcast::<Shell>().map_err(|_| anyhow::anyhow!("no editor in the window"))?;

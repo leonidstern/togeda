@@ -125,7 +125,7 @@ an AAF. Every WAV carries a BWF time stamp.
 ## In this guide
 
 1. [Getting started](01-getting-started.md): getting Togeda, projects on your Mac and online, signing in, the project window, updates, adding audio, sharing
-2. [Working together](02-working-together.md): live editing, roles, comments, sending for review, albums, versions, tracks between projects, Project Audio, Session app jams
+2. [Working together](02-working-together.md): live editing, roles, comments, sending for review, albums, versions, tracks between projects, uploading audio, Session app jams
 3. [The Togeda app](03-togeda-app.md): Togeda on your Mac, the app on Windows, your plug-ins
 4. [Working to picture](04-picture.md): a video on a picture track, timecode, cut marks, cuts, guide audio, the editor's AAF, Spot
 5. [Arrangement View](05-arrangement.md): clips, ranges, crossfades, clip gain, tracks, inserts, takes

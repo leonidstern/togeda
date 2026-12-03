@@ -132,6 +132,14 @@ pub fn plan_move(tl: &Project, sel: &[String], grab: f64, raw_beats: f64, raw_tr
     (d, dt)
 }
 
+/// Live: a move dragged past the last track (`raw_tracks` further down than the lowest picked clip's track can go)
+/// drops the clips on new tracks there.
+pub fn past_last(tl: &Project, sel: &[String], raw_tracks: isize) -> bool {
+    let sel: HashSet<&str> = sel.iter().map(String::as_str).collect();
+    let hi = tl.tracks.iter().enumerate().filter(|(_, t)| t.clips.iter().any(|c| sel.contains(c.id.as_str()))).map(|(i, _)| i as isize).max();
+    hi.is_some_and(|hi| hi + raw_tracks > tl.tracks.len() as isize - 1)
+}
+
 /// A trim: the new edge in beats. `Left` moves the start (the audio stays where it is), `Right` the end.
 pub fn plan_trim(start: f64, len: f64, zone: Zone, raw_beats: f64, step: Option<f64>) -> f64 {
     let end = start + len;
@@ -171,6 +179,9 @@ pub struct DragSpec {
 
 /// How near a cut mark, in pixels, a dragged edge snaps to it.
 pub const MARK_PX: f32 = 8.0;
+/// How far an Option-drag moves before it copies (a plain drag: 3 px). Ardour's 12: an Option-click with a shaky
+/// hand selects, it doesn't copy.
+pub const COPY_PX: f32 = 12.0;
 
 /// The nearest mark within `tol` of `beat`.
 pub fn near_mark(beat: f64, marks: &[f64], tol: f64) -> Option<f64> {
@@ -262,6 +273,15 @@ pub fn plan(tl: &Project, d: &DragSpec) -> Plan {
 pub fn roll_neighbor<'a>(tl: &'a Project, id: &str, start: f64, len: f64, left: bool) -> Option<&'a project::Clip> {
     let t = tl.tracks.iter().find(|t| t.clips.iter().any(|c| c.id == id))?;
     t.clips.iter().find(|c| c.id != id && !c.lock && (if left { c.start_beats + c.len_beats - start } else { c.start_beats - (start + len) }).abs() < 1e-4)
+}
+
+/// Shift-click with Live's keys: every clip from the first picked (`anchor`) to the clicked one (`to`), across the
+/// tracks between them and the time from the earliest start to the latest end of the two, in track order.
+pub fn clips_between(tl: &Project, anchor: &str, to: &str) -> Vec<String> {
+    let at = |id: &str| tl.tracks.iter().enumerate().find_map(|(ti, t)| t.clips.iter().find(|c| c.id == id).map(|c| (ti, c.start_beats, c.start_beats + c.len_beats)));
+    let (Some(a), Some(b)) = (at(anchor), at(to)) else { return vec![to.to_string()] };
+    let (r0, r1, s, e) = (a.0.min(b.0), a.0.max(b.0), a.1.min(b.1), a.2.max(b.2));
+    tl.tracks[r0..=r1].iter().flat_map(|t| t.clips.iter().filter(|c| c.start_beats < e - 1e-9 && c.start_beats + c.len_beats > s + 1e-9).map(|c| c.id.clone())).collect()
 }
 
 /// Where the dragged clips would land: (track row, start, length) in beats.
@@ -466,7 +486,7 @@ pub fn save_problem(e: &anyhow::Error) -> String {
     let text = format!("{e:#}");
     let full = io.is_some_and(|io| io.kind() == ErrorKind::StorageFull || io.raw_os_error() == Some(28))
         || text.contains("No space left") || text.to_lowercase().contains("quota");
-    if full { return "Not saved: the disk is full. Delete unused files in Project Audio, or free disk space".into(); }
+    if full { return "Not saved: the disk is full. Free some disk space".into(); }
     if io.is_some_and(|io| io.kind() == ErrorKind::PermissionDenied || io.kind() == ErrorKind::ReadOnlyFilesystem || io.raw_os_error() == Some(30)) {
         return "Not saved: Togeda can't write in the project's folder. Check its permissions in the Finder".into();
     }
@@ -614,6 +634,40 @@ impl EditDoc {
             let r = e.place_clips(moves, copy);
             crate::follow::apply(e, &parts, copy, &r);
             r
+        });
+        self.dirty = true;
+        r
+    }
+
+    /// Live: clips dropped below the last track go onto new tracks at the end, one per track they came from (in order),
+    /// of the same kind (MIDI or audio) and named as New Track names them, moved (or with `copy` copied) by `dbeats`.
+    /// Returns the ids now holding them. One undo step.
+    pub fn move_clips_to_new_tracks(&mut self, sel: &[String], dbeats: f64, copy: bool) -> Vec<String> {
+        let song = self.song();
+        let tl = self.timeline();
+        let dt = Self::tick_of(dbeats);
+        let free = if copy { sel.to_vec() } else { crate::clipverbs::movable(&song, sel).0 };
+        let picked: HashSet<&str> = free.iter().map(String::as_str).collect();
+        // The source tracks in timeline order, each with its kind.
+        let from: Vec<(String, bool)> = tl.tracks.iter().filter(|t| t.clips.iter().any(|c| picked.contains(c.id.as_str())))
+            .map(|t| (t.id.clone(), t.midi)).collect();
+        if from.is_empty() { return sel.to_vec(); }
+        let r = self.ed.tx(if copy { "Copy Clips to New Track" } else { "Move Clips to New Track" }, |e| {
+            let mut made = std::collections::HashMap::new();
+            let mut last = e.song().tracks.iter().filter(|t| t.kind == "audio").last().map(|t| t.id.clone());
+            for (t, midi) in &from {
+                let n = e.song().tracks.iter().filter(|x| x.midi == *midi && x.kind == "audio").count() + 1;
+                let name = format!("{} {n}", if *midi { "MIDI" } else { "Audio" });
+                let id = if *midi { e.add_midi_track(&name, None, last.as_deref()) } else { e.add_track(&name, None, last.as_deref()) };
+                last = Some(id.clone());
+                made.insert(t.clone(), id);
+            }
+            let moves: Vec<Move> = e.song().clips.iter().filter(|c| picked.contains(c.id.as_str())).filter_map(|c| {
+                let to = made.get(&c.span.t)?;
+                Some(Move { id: c.id.clone(), span: Span { t: to.clone(), s: (c.span.s + dt).max(0.0), ..c.span.clone() }, lane: None })
+            }).collect();
+            let moves = e.accepted_moves(moves, copy);
+            e.place_clips(moves, copy)
         });
         self.dirty = true;
         r
@@ -885,6 +939,13 @@ mod tests {
         assert!(save_problem(&gone).contains("moved or deleted"));
         assert!(save_problem(&anyhow::anyhow!("x.lock is being written by an agent; try again")).contains("an agent is writing"));
         assert_eq!(save_problem(&anyhow::anyhow!("odd")), "Not saved: odd");
+    }
+    #[test]
+    fn shift_click_with_live_keys_takes_everything_between() {
+        let t = tl();
+        assert_eq!(clips_between(&t, "a2", "b1"), vec!["a1", "a2", "b1"], "a1 overlaps 2..12 too");
+        assert_eq!(clips_between(&t, "a1", "a1"), vec!["a1"]);
+        assert_eq!(clips_between(&t, "gone", "b1"), vec!["b1"]);
     }
     #[test]
     fn hits_zones_and_tracks() {
