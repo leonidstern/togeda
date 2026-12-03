@@ -586,6 +586,10 @@ public:
         cc_.fill(0), keys_.fill(false);
         down_ = 0, lastVel_ = 0;
         steal_[0] = steal_[1] = 0;
+        // A MIDI device forgets what it owes: the chain's reset already silenced what it played into.
+        nq_ = 0, owed_ = 0, nHeld_ = 0, arpStep_ = -1, arpAt_ = 0, nMade_ = 0, madeBase_ = 0;
+        for (auto& pl : in_) pl.on = false, pl.n = 0;
+        std::memset(sounding_, 0, sizeof sounding_);
     }
 
     // A new program takes the notes still held, so a new version while a chord is down keeps sounding.

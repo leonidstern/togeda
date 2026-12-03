@@ -466,6 +466,23 @@ int main() {
             auto out = p ? play(*p, 9600, {msg(0, 0x90, 69, 127), msg(1000, 0x90, 69, 127), msg(2000, 0x80, 69, 0), msg(6000, 0x80, 69, 0)}) : std::vector<float>{};
             check(p && peak(out, 3000, 4000) > 0.5f && peak(out, 9000, 9600) < 0.01f, "overlapping notes on one pitch each end on their own off");
         }
+        // A reset (a hard transport jump) drops what a MIDI device still owes: its echo of a note from before
+        // doesn't come after, and the next note on that pitch ends on its own off.
+        {
+            const std::string echo =
+                "TDV1\nname Echo\nkind midi\nnode rule 2\nin 0 vn\nin 1 vv\nin 2 vk k0.25 *\nin 3 k1\nin 4 k0\nsource\n";
+            auto p = makeDevice(echo, 48000, 128, err);
+            if (p) (void)made(*p, 1024, {msg(0, 0x90, 60, 100)});
+            if (p) p->reset();
+            auto got = p ? made(*p, 24000, {msg(1024, 0x90, 60, 100), msg(2048, 0x80, 60, 0)}) : std::vector<MidiEvent>{};
+            int stale = 0, on = 0;
+            for (const auto& e : got) {
+                const bool isOn = (e.status & 0xf0) == 0x90 && e.data2 > 0;
+                stale += isOn && e.frame > 3000 && e.frame < 6500;
+                if (e.data1 == 60) on = isOn;
+            }
+            check(p && stale == 0 && on == 0 && has(got, 2048, 0x80, 60, -1), "a reset drops a MIDI device's notes still to come");
+        }
         // The same pitch on two channels: channel 2's off ends channel 2's note, not channel 1's older one.
         {
             auto p = makeDevice(kSine, 48000, 128, err);
