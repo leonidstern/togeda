@@ -7,6 +7,7 @@
 //!
 //! Where it stops (the web does these): Session View slots, comments ("Bring their comments") and a drum kit's
 //! sample files don't come along. A Time track keeps its time when the two tempo maps differ; the rest keep their bar.
+use project::util::plural;
 use crate::edit::EditDoc;
 use anyhow::{anyhow, Result};
 use loro::LoroDoc;
@@ -75,7 +76,6 @@ pub struct Row {
     pub info: String,
 }
 
-fn plural(n: usize, word: &str) -> String { format!("{n} {word}{}", if n == 1 { "" } else { "s" }) }
 
 /// The audio tracks of a project (groups, VCAs and returns are left out), in its order.
 pub fn rows(song: &Song) -> Vec<Row> {

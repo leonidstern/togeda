@@ -3,6 +3,7 @@
 //! profiles (add, list, show, remove, check), decisions (decide, learn), what the words learned (words) and rank.
 //! Not ported: measuring an
 //! edit's bars before and after (`learn`, which needs the edit's places), `rank` of takes on a MIDI clip.
+use togeda_project::util::plural_s as plural;
 use crate::args::Args;
 use crate::json::*;
 use crate::ops_midi::{fnum, home};
@@ -16,7 +17,6 @@ use serde_json::Value;
 use std::path::{Path, PathBuf};
 
 fn say(w: &str) { eprintln!("{w}"); }
-fn plural(n: usize) -> &'static str { if n == 1 { "" } else { "s" } }
 fn strs(v: &[String]) -> J { arr(v.iter().map(|x| s(x.clone())).collect()) }
 
 pub fn taste(a: &Args, as_json: bool, agent: &str) -> Result<String> {

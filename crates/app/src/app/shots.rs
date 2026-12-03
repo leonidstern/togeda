@@ -41,7 +41,7 @@ impl Shooter {
 
     /// `open` with the window's person named `user` (whose edits, protections and comments these are).
     pub fn open_as(spec: &str, w: f32, h: f32, user: &str) -> anyhow::Result<Self> {
-        let (data, opened, _, _) = load(spec, None)?;
+        let (data, opened, _, _) = load(spec)?;
         let doc = match &opened {
             Some(o) => Some(Doc::new(EditDoc::open(&o.path, user)?, user.into())),
             None => None,
@@ -56,7 +56,7 @@ impl Shooter {
             kit::init(cx);
             crate::info::Info::init(cx);
             commands::init(cx);
-            proj_shell::make_project(proj_shell::ProjectIn { spec, data, doc, shared, bench: false, seconds: None, autoplay: false }, window, cx)
+            proj_shell::make_project(proj_shell::ProjectIn { data, doc, shared }, window, cx)
         })?;
         cx.run_until_parked();
         Ok(Self { cx, win: win.into(), shell: win, frame: Vec::new(), quiet: false })

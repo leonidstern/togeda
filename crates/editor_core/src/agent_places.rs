@@ -5,24 +5,9 @@
 use loro::{event::Diff, Container, ContainerID, ContainerTrait, ValueOrContainer};
 use project::edit::agent_edits::AgentEdit;
 use project::edit::Editor;
-use project::tempo::TempoMap;
-use project::Song;
 use std::collections::HashMap;
 
-#[derive(Debug, Clone, PartialEq)]
-pub struct EditPlace { pub track: String, pub s: f64, pub e: f64, pub whole: bool }
-
-/// The bars a place is on: the whole bars it touches.
-fn bars(map: &TempoMap, s: f64, e: f64) -> (f64, f64) {
-    (map.tick_of_bar((map.bar_at(s) + 1e-9).floor()), map.tick_of_bar((map.bar_at(e) - 1e-9).ceil()))
-}
-
-fn map_of(song: &Song) -> TempoMap {
-    match &song.tempo {
-        Some(m) => TempoMap::new(m.bpm0, &m.points, song.rate, m.sig0, &m.sigs),
-        None => TempoMap::new(song.bpm, &[], song.rate, (4, 4), &[]),
-    }
-}
+pub use project::edit::agent_edits::EditPlace;
 
 /// Each piece's diff, against the project just before it.
 fn each(ed: &Editor, e: &AgentEdit, mut f: impl FnMut(&ContainerID, &Diff)) {
@@ -45,48 +30,9 @@ fn track_maps(ed: &Editor) -> HashMap<ContainerID, String> {
     out
 }
 
-/// Where the edit changed the music, in whole bars (ticks), per track.
+/// Where the edit changed the music, in whole bars (ticks), per track: a changed MIDI clip counts as the whole clip.
 pub fn edit_places(ed: &Editor, e: &AgentEdit) -> Vec<EditPlace> {
-    let song = ed.song();
-    let clips = ed.doc.get_map("clips");
-    let clips_id = clips.id();
-    let mut by_cid: HashMap<ContainerID, String> = HashMap::new();
-    for (k, v) in clips.keys().filter_map(|k| clips.get(&k).map(|v| (k, v))) {
-        if let ValueOrContainer::Container(c) = v { by_cid.insert(c.id(), k.to_string()); }
-    }
-    let tracks = track_maps(ed);
-    let mut out: Vec<EditPlace> = vec![];
-    let whole_clip = |id: &str, out: &mut Vec<EditPlace>| {
-        if let Some(c) = song.clips.iter().find(|c| c.id == id) { out.push(EditPlace { track: c.span.t.clone(), s: c.span.s, e: crate::clipprops::end_tick(&song, c), whole: false }); }
-    };
-    let mut done: Vec<String> = vec![];
-    each(ed, e, |cid, d| {
-        let Diff::Map(m) = d else { return };
-        if *cid == clips_id { for k in m.updated.keys() { whole_clip(k, &mut out); } return; }
-        if let Some(id) = by_cid.get(cid) { whole_clip(id, &mut out); return; }
-        // A track's own settings: the bars its clips play in (Main and returns play everything: no bars of their own).
-        if let Some(t) = tracks.get(cid) {
-            if done.contains(t) || !song.tracks.iter().any(|x| x.id == *t) { return; }
-            done.push(t.clone());
-            let cs: Vec<_> = song.clips.iter().filter(|c| c.span.t == *t && c.lane.is_none()).collect();
-            if !cs.is_empty() {
-                let s = cs.iter().map(|c| c.span.s).fold(f64::MAX, f64::min);
-                let en = cs.iter().map(|c| crate::clipprops::end_tick(&song, c)).fold(0.0, f64::max);
-                out.push(EditPlace { track: t.clone(), s, e: en, whole: true });
-            }
-        }
-    });
-    let map = map_of(&song);
-    let mut v: Vec<EditPlace> = out.into_iter().map(|x| { let (s, e) = bars(&map, x.s, x.e); EditPlace { s, e, ..x } }).filter(|x| x.e > x.s).collect();
-    v.sort_by(|a, b| a.track.cmp(&b.track).then(a.s.partial_cmp(&b.s).unwrap_or(std::cmp::Ordering::Equal)));
-    let mut joined: Vec<EditPlace> = vec![];
-    for x in v {
-        match joined.last_mut() {
-            Some(l) if l.track == x.track && x.s <= l.e => { l.e = l.e.max(x.e); if !x.whole { l.whole = false; } }
-            _ => joined.push(x),
-        }
-    }
-    joined
+    project::edit::agent_edits::edit_places(&ed.doc, &ed.song(), e, false)
 }
 
 /// Tracks and plug-ins an edit added: track ids, and plug-ins on tracks that were there ("<track>|<slot key>").
@@ -115,18 +61,4 @@ pub fn edit_adds(ed: &Editor, e: &AgentEdit) -> (Vec<String>, Vec<String>) {
     });
     slots.retain(|x| !tracks.contains(&x.split('|').next().unwrap_or("").to_string()));
     (tracks, slots)
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn bars_round_outward() {
-        let m = TempoMap::new(120.0, &[], 48000.0, (4, 4), &[]);
-        let bar = m.tick_of_bar(1.0);
-        let (s, e) = bars(&m, bar * 0.5 + 10.0, bar + 5.0);
-        assert_eq!((s, e), (0.0, bar * 2.0));
-        assert_eq!(bars(&m, bar, bar * 2.0), (bar, bar * 2.0));
-    }
 }

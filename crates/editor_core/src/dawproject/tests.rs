@@ -1,13 +1,7 @@
 use super::*;
 use std::io::Write;
 
-fn wav(frames: u32, rate: u32) -> Vec<u8> {
-    let mut b = b"RIFF\0\0\0\0WAVEfmt ".to_vec();
-    b.extend(16u32.to_le_bytes()); b.extend(1u16.to_le_bytes()); b.extend(1u16.to_le_bytes()); b.extend(rate.to_le_bytes());
-    b.extend((rate * 2).to_le_bytes()); b.extend(2u16.to_le_bytes()); b.extend(16u16.to_le_bytes());
-    b.extend(b"data"); b.extend((frames * 2).to_le_bytes()); b.extend(vec![1u8; frames as usize * 2]);
-    b
-}
+fn wav(frames: u32, rate: u32) -> Vec<u8> { project::audio::pcm_wav(1, rate, 16, frames, &[], |_| 1) }
 /// A FLAC header (STREAMINFO only) for `frames` at `rate`: enough for its length.
 fn flac(frames: u64, rate: u32) -> Vec<u8> {
     let mut b = b"fLaC".to_vec();

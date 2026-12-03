@@ -1,5 +1,6 @@
 //! Commands that render or write audio: `bounce` (the mix or stems through togeda-render) and, built on it,
 //! `consolidate`, `commit` and `export`; `heal`, `cut`, `normalize` and `reverse` edit clips (togeda.ts `OPS`).
+use togeda_project::util::plural_s as plural;
 use crate::args::Args;
 use crate::hits::{audio_paths, pcm_of};
 use crate::json::*;
@@ -34,7 +35,6 @@ fn bounce_op(o: &mut Open, a: &Args) -> Result<Out> {
 
 fn song(o: &Open) -> std::rc::Rc<togeda_project::Song> { o.ed.song() }
 fn text(x: String) -> Result<Out> { Ok(Out::Text(x)) }
-fn plural(n: usize) -> &'static str { if n == 1 { "" } else { "s" } }
 
 // ---------- heal, cut ----------
 

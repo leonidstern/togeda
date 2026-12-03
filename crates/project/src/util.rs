@@ -108,3 +108,19 @@ pub fn b64_decode(s: &str) -> Option<Vec<u8>> {
     }
     Some(out)
 }
+
+/// "1 file", "3 files": `n` and the word, with an "s" unless there is one.
+pub fn plural(n: usize, one: &str) -> String { format!("{n} {one}{}", plural_s(n)) }
+/// "" for one, else "s".
+pub fn plural_s(n: usize) -> &'static str { if n == 1 { "" } else { "s" } }
+
+/// A file name nothing in `dir` has: `name`, then "stem 2.ext", "stem 3.ext"… (nothing is written over).
+pub fn free_path(dir: &std::path::Path, name: &str) -> std::path::PathBuf {
+    let (stem, ext) = match name.rsplit_once('.') { Some((s, e)) if !s.is_empty() => (s.to_string(), format!(".{e}")), _ => (name.to_string(), String::new()) };
+    (1..).map(|k| dir.join(if k == 1 { name.to_string() } else { format!("{stem} {k}{ext}") })).find(|p| !p.exists()).expect("a free name")
+}
+
+/// A folder name nothing in `root` has: `base`, then "base 2", "base 3"…
+pub fn free_dir(root: &std::path::Path, base: &str) -> std::path::PathBuf {
+    (1..).map(|k| root.join(if k == 1 { base.to_string() } else { format!("{base} {k}") })).find(|p| !p.exists()).expect("a free name")
+}

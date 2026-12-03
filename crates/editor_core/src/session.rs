@@ -847,22 +847,6 @@ impl Live {
         }
     }
     pub fn print_ready(&self, id: &str) -> Option<std::result::Result<(), String>> { self.chains.lock().unwrap().print_ready(id) }
-    /// How many blocks of a print chain missed their moment (outboard gear prints in real time); 0 when the app
-    /// doesn't answer in 2 s (client.ts renderOnce).
-    pub async fn print_late(self: Arc<Self>, id: String) -> i64 {
-        let mut rx = self.client.events();
-        if self.client.send(&applink::msg::ClientMsg::RenderLate { track: id.clone() }).is_err() { return 0; }
-        let wait = async {
-            loop {
-                match rx.recv().await {
-                    Ok(ServerMsg::RenderLate { track, count }) if track == id => return count,
-                    Ok(_) | Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => continue,
-                    Err(_) => return 0,
-                }
-            }
-        };
-        tokio::time::timeout(Duration::from_secs(2), wait).await.unwrap_or(0)
-    }
     pub fn unload_print(&self, id: &str) {
         self.chains.lock().unwrap().prints.remove(id);
         let _ = self.client.send(&applink::msg::ClientMsg::Unchain { track: id.to_string() });
@@ -1259,10 +1243,6 @@ impl Live {
     }
     /// A copy of what the Audio menu shows.
     pub fn audio(&self) -> crate::audio::AudioStatus { self.audio.lock().unwrap().clone() }
-    /// The Main meter (the last peak the app sent; 0 when nothing came yet).
-    pub fn main_peak(&self) -> f64 {
-        self.meters.lock().unwrap().last().copied().unwrap_or(0.0)
-    }
 }
 
 /// The frame heard at `now` (the app's heard frame moved on by the clock), folded into the loop when the engine loops

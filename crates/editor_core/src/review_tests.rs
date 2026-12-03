@@ -12,15 +12,9 @@ const P: &str = "11111111-1111-4111-8111-111111111111";
 
 /// A 32-bit float stereo WAV with a `bext`-like chunk before its data (as the app writes them).
 fn wav(path: &Path, frames: usize, rate: u32, at: impl Fn(usize) -> f32) {
-    let mut b = vec![];
-    let data = (frames * 8) as u32;
-    b.extend(b"RIFF"); b.extend((4 + 8 + 16 + 8 + 4 + 8 + data).to_le_bytes()); b.extend(b"WAVE");
-    b.extend(b"fmt "); b.extend(16u32.to_le_bytes());
-    b.extend(3u16.to_le_bytes()); b.extend(2u16.to_le_bytes()); b.extend(rate.to_le_bytes());
-    b.extend((rate * 8).to_le_bytes()); b.extend(8u16.to_le_bytes()); b.extend(32u16.to_le_bytes());
-    b.extend(b"bext"); b.extend(4u32.to_le_bytes()); b.extend([0u8; 4]);
-    b.extend(b"data"); b.extend(data.to_le_bytes());
-    for i in 0..frames { let v = at(i); b.extend(v.to_le_bytes()); b.extend((v * 0.5).to_le_bytes()); }
+    let sample = |i: usize| { let v = at(i / 8); (if (i / 4) % 2 == 1 { v * 0.5 } else { v }).to_le_bytes()[i % 4] };
+    let mut b = project::audio::pcm_wav(2, rate, 32, frames as u32, &[(b"bext", vec![0u8; 4])], sample);
+    b[20..22].copy_from_slice(&3u16.to_le_bytes()); // IEEE float
     std::fs::write(path, b).unwrap();
 }
 

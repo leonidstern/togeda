@@ -157,39 +157,14 @@ pub fn kit_source_tracks(s: &Song, kit_track: &str) -> (Vec<String>, Vec<String>
     (ids, gone)
 }
 
-pub struct KitPad { pub key: i64, pub gain_db: f64, pub name: String, pub from: Option<String> }
-/// kitPads: a kit's pads from its state, named as Combine into Kit named them, else by their file.
+pub use togeda_project::edit::kit::KitPad;
+
+/// kitPads: a kit's pads from its state (none when there is no such track).
 pub fn kit_pads(s: &Song, track_id: &str, state: Option<&str>) -> Vec<KitPad> {
-    let t = s.tracks.iter().find(|t| t.id == track_id);
-    let from = t.map(kit::sources_of).unwrap_or_default();
-    let tn = t.map_or("", |t| t.name.as_str());
-    let base = tn.strip_suffix(" Kit").unwrap_or(tn);
-    kit::zones(state).into_iter().map(|z| {
-        let src = from.iter().find(|k| k.key == z.key);
-        let file = s.files.iter().find(|f| f.hash == z.hash).map(|f| {
-            let n = f.name.as_str();
-            if n.len() >= 4 && n.is_char_boundary(n.len() - 4) && n[n.len() - 4..].eq_ignore_ascii_case(".wav") { n[..n.len() - 4].to_string() } else { n.to_string() }
-        }).unwrap_or_else(|| format!("Pad {}", z.key));
-        let name = match src {
-            Some(k) => k.name.clone(),
-            None => if !base.is_empty() && file.starts_with(&format!("{base} ")) { file[base.len() + 1..].to_string() } else { file },
-        };
-        KitPad { key: z.key, gain_db: z.gain_db, name, from: src.map(|k| k.track.clone()) }
-    }).collect()
+    s.tracks.iter().find(|t| t.id == track_id).map_or(vec![], |t| kit::kit_pads(s, t, state))
 }
 
 /// setPadLevel: one pad's level (-60 to +12 dB), the kit's state written again, `kitFrom` too.
 pub fn set_pad_level(o: &mut Open, track_id: &str, slot_key: &str, key: i64, db: f64) -> Result<bool> {
-    let sg = o.ed.song();
-    let Some(t) = sg.tracks.iter().find(|t| t.id == track_id) else { return Ok(false) };
-    let Some(slot) = t.fx.iter().find(|x| x.key == slot_key) else { return Ok(false) };
-    let mut zones = kit::zones(slot.state.as_deref());
-    let Some(z) = zones.iter_mut().find(|x| x.key == key) else { return Ok(false) };
-    z.gain_db = (js_round(db * 10.0) / 10.0).clamp(-60.0, 12.0);
-    let gain = z.gain_db;
-    let mut from = kit::sources_of(t);
-    drop(sg);
-    if let Some(k) = from.iter_mut().find(|x| x.key == key) { k.gain_db = gain; o.ed.set_kit_sources(track_id, &from, false); }
-    let st = kit::state(&zones).map_err(|e| anyhow!("{e}"))?;
-    Ok(o.ed.set_kit(track_id, slot_key, &st, true))
+    Ok(o.ed.set_pad_level(track_id, slot_key, key, db, true))
 }

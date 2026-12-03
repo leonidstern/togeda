@@ -56,16 +56,28 @@ pub fn wav_info(b: &[u8], strict: bool) -> Option<(f64, f64)> {
     None
 }
 
+/// A PCM WAV for tests: `frames` frames of `channels` at `rate`, `extra` chunks (id, body) between
+/// `fmt ` and `data`, every data byte `fill(byte index)`.
+pub fn pcm_wav(channels: u16, rate: u32, bits: u16, frames: u32, extra: &[(&[u8; 4], Vec<u8>)], fill: impl Fn(usize) -> u8) -> Vec<u8> {
+    let align = channels * bits / 8;
+    let data = frames * align as u32;
+    let mut b = b"RIFF\0\0\0\0WAVEfmt ".to_vec();
+    b.extend(16u32.to_le_bytes()); b.extend(1u16.to_le_bytes()); b.extend(channels.to_le_bytes()); b.extend(rate.to_le_bytes());
+    b.extend((rate * align as u32).to_le_bytes()); b.extend(align.to_le_bytes()); b.extend(bits.to_le_bytes());
+    for (id, body) in extra { b.extend(*id); b.extend((body.len() as u32).to_le_bytes()); b.extend(body); if body.len() % 2 == 1 { b.push(0); } }
+    b.extend(b"data"); b.extend(data.to_le_bytes()); b.extend((0..data as usize).map(fill));
+    let riff = (b.len() - 8) as u32;
+    b[4..8].copy_from_slice(&riff.to_le_bytes());
+    b
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
     fn wav(format: u16) -> Vec<u8> {
-        let mut b = b"RIFF\0\0\0\0WAVEfmt ".to_vec();
-        b.extend(16u32.to_le_bytes());
-        b.extend(format.to_le_bytes()); b.extend(2u16.to_le_bytes()); b.extend(44100u32.to_le_bytes());
-        b.extend((44100u32 * 4).to_le_bytes()); b.extend(4u16.to_le_bytes()); b.extend(16u16.to_le_bytes());
-        b.extend(b"data"); b.extend(400u32.to_le_bytes()); b.extend(vec![0u8; 400]);
+        let mut b = pcm_wav(2, 44100, 16, 100, &[], |_| 0);
+        b[20..22].copy_from_slice(&format.to_le_bytes());
         b
     }
 

@@ -249,23 +249,12 @@ impl Media {
     pub async fn original(&self, hash: &str) -> Result<Vec<u8>> {
         into_bytes(self.call("original", json!({"hash": hash}), &[]).await?)
     }
-    pub async fn store_peaks(&self, hash: &str, bytes: &[u8]) -> Result<()> {
-        self.call("storePeaks", json!({"hash": hash}), bytes).await.map(|_| ())
-    }
-    pub async fn store_proxy(&self, hash: &str, rate: u32, meta: Value, bytes: &[u8]) -> Result<()> {
-        self.call("storeProxy", json!({"hash": hash, "rate": rate, "meta": meta}), bytes).await.map(|_| ())
-    }
     /// A warped clip's render: `map` is flat (output frame, source frame) pairs at `rate`. `settings` (mode: 0 Complex,
     /// 1 Re-Pitch, 2 Beats; transpose in semitones; formants) render it as playback does; None, the plain stretch.
     pub async fn warp(&self, name: &str, rate: u32, map: &[f64], settings: Option<(u8, f64, bool)>, bytes: &[u8]) -> Result<Imported> {
         let mut msg = json!({"name": name, "rate": rate, "map": map});
         if let Some((mode, transpose, formants)) = settings { msg["mode"] = json!(mode); msg["transpose"] = json!(transpose); msg["formants"] = json!(formants); }
         into_json(self.call("warp", msg, bytes).await?)
-    }
-    /// The calibration signal (float32) the output plays.
-    pub async fn cal_signal(&self, rate: u32) -> Result<Vec<f32>> {
-        let b = into_bytes(self.call("calSignal", json!({"rate": rate}), &[]).await?)?;
-        Ok(b.chunks_exact(4).map(|c| f32::from_le_bytes([c[0], c[1], c[2], c[3]])).collect())
     }
     /// The latency measured from a recording of the calibration signal.
     pub async fn calibrate(&self, rate: u32, rec: &[f32]) -> Result<Value> {

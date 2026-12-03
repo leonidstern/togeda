@@ -4,7 +4,7 @@ Native picture decoding for the GPUI editor, replacing the web view's `<video>`.
 `[workspace]`, like `crates/app`); `crates/app/src/picture.rs` draws it.
 
 Status: spike. The fake source, the cache, the timecode maths and the app's picture model are tested on Linux. The
-AVFoundation source is written but has never run: `.github/workflows/video-spike.yml` (manual) is its first test.
+AVFoundation source runs in the Togeda app on a Mac.
 
 ## Design
 
@@ -52,7 +52,7 @@ and starts a new one 1.5 frames before the target (AVFoundation then decodes fro
 files make a jump cost up to a GOP). Not handled: rotated phone video (`preferredTransform`), variable frame rate
 (the nominal rate is used), HDR / 10-bit (requested as 8-bit BGRA, so the system converts).
 Fallback if reader restarts prove too slow when scrubbing: `AVAssetImageGenerator` with zero tolerances for scrub, the
-reader for play. Measure first (`examples/decode_bench.rs`).
+reader for play. Measure first.
 
 ## Timecode
 
@@ -79,9 +79,6 @@ there is no A/V drift to manage: the picture is always the follower of the engin
   at its capacity and leans ahead, backward stepping decodes backward.
 - `cargo test --release --test picture` in `crates/app`: the picture model with an offset, start timecode, 50 frames
   played in real time with at most 2 late.
-- `cargo run --release --example decode_bench -- <movie> | --fake`: ms per frame sequential, per jump, and the worst
-  `want` on the caller thread.
-- Mac: `.github/workflows/video-spike.yml` (manual) makes a 1280x720 29.97 DF movie with ffmpeg and prints the numbers.
 
 ## What remains for M7
 

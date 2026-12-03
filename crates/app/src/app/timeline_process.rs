@@ -13,6 +13,7 @@
 //! The Clip View's Clip FX column (web ui/ProcessView.tsx) is the same state seen from the clip: Choose Plug-in opens this
 //! panel, whose pick closes it again; Plug-in Window, Preview, Render, Cancel and This Clip / All Copies act from the
 //! column. The panel shows only while `shown`; its pick stays with the column until another is picked or it is canceled.
+use project::util::plural;
 use super::timeline_float::small;
 use super::Timeline;
 use crate::kit::{theme, FieldEvent, ListRow, Push, TextField, Tone};
@@ -445,7 +446,7 @@ impl Timeline {
         let (peaks, song_rate) = (self.data.peaks.clone(), if song.rate > 0.0 { song.rate } else { 48000.0 });
         let shared = self.shared.clone();
         let n = r.jobs.len();
-        *shared.status.lock().unwrap() = format!("Rendering {} again: {}…", r.name, plural(n));
+        *shared.status.lock().unwrap() = format!("Rendering {} again: {}…", r.name, plural(n, "version"));
         cx.notify();
         cx.spawn(async move |this, cx| {
             let mut made: Vec<process::Made> = vec![];
@@ -491,7 +492,7 @@ impl Timeline {
                 if !same { return t.status(format!("{} changed while it rendered. Try again.", r.name)); }
                 doc.update(cx, |d, cx| { d.write(r.step_name(), cx, |e| process::redo_place(e, &r, &made)); d.set_proc_preview(None, cx); });
                 t.process = None;
-                t.status(format!("{}: {} rendered again. Cmd+Z undoes it.", r.step_name(), plural(n)));
+                t.status(format!("{}: {} rendered again. Cmd+Z undoes it.", r.step_name(), plural(n, "version")));
                 cx.notify();
             });
         }).detach();
@@ -567,7 +568,6 @@ impl Timeline {
 }
 
 use project::util::now_ms;
-fn plural(n: usize) -> String { if n == 1 { "1 version".into() } else { format!("{n} versions") } }
 
 /// Waits until the print copy's plug-in is ready (timeline_render.rs print_copy, for one plug-in).
 async fn wait_ready(live: &Arc<editor_core::session::Live>, id: &str, cx: &mut gpui::AsyncApp) -> Result<(), String> {

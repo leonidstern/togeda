@@ -700,14 +700,7 @@ impl Render for PictureTop {
 
 /// `name` in `dir`, or "stem 2.ext", "stem 3.ext"… when a file already has it (the app never writes over one).
 fn free_name(dir: &std::path::Path, name: &str) -> String {
-    let (stem, ext) = name.rsplit_once('.').map_or((name, ""), |(s, e)| (s, e));
-    let mut n = 1;
-    let mut out = name.to_string();
-    while dir.join(&out).exists() {
-        n += 1;
-        out = if ext.is_empty() { format!("{stem} {n}") } else { format!("{stem} {n}.{ext}") };
-    }
-    out
+    project::util::free_path(dir, name).file_name().map_or_else(|| name.to_string(), |n| n.to_string_lossy().into_owned())
 }
 
 /// Uploads Share Copy's file as a video blob of `project` and waits until the server has checked it; its size.
