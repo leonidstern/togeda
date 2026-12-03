@@ -516,7 +516,7 @@ impl DevicePanel {
         foot_text(on && pp.asleep.contains(&k), if on { latency } else { 0.0 }, pp.load.get(&k).copied().filter(|_| on), count)
     }
 
-    pub(super) fn track(&self, cx: &gpui::App) -> Option<Track> {
+    pub(crate) fn track(&self, cx: &gpui::App) -> Option<Track> {
         let d = self.doc.read(cx);
         let id = d.selected_track.as_ref()?;
         d.song.tracks.iter().chain(d.song.returns.iter()).chain(d.song.main.iter()).find(|t| &t.id == id).cloned()
@@ -1164,14 +1164,18 @@ impl Render for DevicePanel {
         self.ask_hw(&t, cx);
         let cards = cards(&t);
         let mut row: Vec<gpui::AnyElement> = vec![];
+        // A Change with Claude chat stands right after its device; one whose device sits in a rack goes at the end.
+        let changing = self.blank.as_ref().and_then(|b| b.change.as_ref()).map(|c| c.key.clone());
+        let tail = changing.as_ref().is_some_and(|k| !cards.iter().any(|c| matches!(c, Card::Slot { key, .. } if key == k)));
         for c in cards.iter() {
             let el = match c {
                 Card::Slot { key, .. } => match t.fx.iter().find(|s| &s.key == key).cloned() { Some(s) => self.slot_unit(&t, &s, window, cx), None => continue },
                 Card::Rack { .. } => self.rack_unit(&t, c, window, cx),
             };
             row.push(el);
+            if let Card::Slot { key, .. } = c { if let Some(b) = self.blank_card(&t.id, Some(key), false, window, cx) { row.push(b); } }
         }
-        if let Some(b) = self.blank_card(&t.id, window, cx) { row.push(b); }
+        if let Some(b) = self.blank_card(&t.id, None, tail, window, cx) { row.push(b); }
         let midi = t.midi;
         let picker = (self.pick.is_some() && self.pop_at.is_none()).then(|| self.picker(midi, false, cx).into_any_element());
         let add = div().id("fx-add")
@@ -1372,6 +1376,42 @@ mod tests {
         doc.update(cx, |d, _| { d.edit.ed.set_track(&track, project::edit::TrackFields { name: Some("Lead".into()), ..Default::default() }); d.changed_quiet(); });
         let first = panel.read_with(cx, |p, cx| p.blank_lines(cx)).remove(1).words;
         assert_eq!(first, "a delay that ducks");
+    }
+
+    /// Leo 2026-12-03, "chat for changing existing plugin?" (option 1): Change with Claude on a device opens the same
+    /// chat beside that device; its message goes on the device in your own words, the chat stays after Claude's run,
+    /// and taking the device off takes the chat with it.
+    #[gpui::test]
+    fn change_with_claude_is_a_chat_beside_the_device(cx: &mut gpui::TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        let file = editor_core::fixture::make_project(dir.path(), "Change").unwrap().togeda;
+        let doc = cx.new(|_| super::super::Doc::open(&file, "anna").unwrap());
+        let track = doc.read_with(cx, |d, _| d.song.tracks.iter().find(|t| t.kind == "audio").map(|t| t.id.clone()).unwrap());
+        doc.update(cx, |d, _| {
+            d.edit.ed.add_fx(&track, &project::edit::NewFx { key: "dev1".into(), plugin: editor_core::devices::PLUGIN_ID.into(), name: "Tape Wobble".into(), ..Default::default() }, true);
+            d.changed_quiet();
+        });
+        let panel = cx.new(|cx| DevicePanel::new(doc.clone(), cx));
+        assert!(panel.update(cx, |p, cx| p.change_device(&track, "nope", cx)).is_err(), "only a device on the track");
+        panel.update(cx, |p, cx| p.change_device(&track, "dev1", cx)).unwrap();
+        let lines = panel.read_with(cx, |p, cx| p.blank_lines(cx));
+        assert_eq!(lines, vec![super::blank::Line { mine: false, words: editor_core::devices::change_greeting("Tape Wobble") }]);
+        // Its first message is the person's words as typed, on the device.
+        let th = doc.update(cx, |d, _| {
+            let id = d.edit.ed.add_comment(&super::blank::device_anchor("dev1", "Tape Wobble", "x"), "add a Mix knob", &[], None).unwrap();
+            d.edit.ed.reply(&id, "Done: v2 has a Mix knob.", &[]);
+            id
+        });
+        panel.update(cx, |p, _| { let b = p.blank.as_mut().unwrap(); b.thread = Some(th); b.running = true; });
+        let words: Vec<_> = panel.read_with(cx, |p, cx| p.blank_lines(cx)).into_iter().map(|l| l.words).collect();
+        assert_eq!(words[1..], ["add a Mix knob".to_string(), "Done: v2 has a Mix knob.".to_string()]);
+        // The run ends (nothing working on the thread): the chat stays open for the next change, with nothing to warn.
+        panel.update(cx, |p, cx| p.settle_blank(cx));
+        assert_eq!(panel.read_with(cx, |p, _| p.blank.as_ref().map(|b| (b.running, b.said.clone()))), Some((false, None)));
+        // The device taken off the track: the chat goes with it.
+        doc.update(cx, |d, _| { d.edit.ed.remove_units(&track, &["dev1".to_string()]); d.changed_quiet(); });
+        panel.update(cx, |p, cx| p.settle_blank(cx));
+        assert!(panel.read_with(cx, |p, _| p.blank.is_none()));
     }
 
     #[test]
