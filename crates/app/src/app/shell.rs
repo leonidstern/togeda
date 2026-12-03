@@ -183,6 +183,17 @@ impl Shell {
                 if now != was { was = now; cx.notify(); }
             }).detach();
         }
+        // The toast over the Session View is drawn here: redraw when its message comes, goes or changes.
+        {
+            let mut was: (Option<u64>, String) = (None, String::new());
+            cx.observe(&timeline, move |this, t, cx| {
+                if !this.in_session { return; }
+                let t = t.read(cx);
+                let n = t.tb.toast.as_ref().map(|x| x.1);
+                let status = t.shared.status.lock().unwrap();
+                if n != was.0 || *status != was.1 { was = (n, status.clone()); drop(status); cx.notify(); }
+            }).detach();
+        }
         let point_view = doc.clone().map(|doc| {
             let lanes = timeline.read(cx).lanes.clone();
             cx.observe(&lanes, |_, _, cx| cx.notify()).detach();
