@@ -125,7 +125,7 @@ bool parse(const std::string& text, Program& p, std::string& err) {
         if (key != "values") body += line + "\n";
         if (key == "name") p.name = rest(is);
         else if (key == "by") p.by = rest(is);
-        else if (key == "version") { double v = 1; std::string s; is >> s; if (num(s, v) && v >= 1 && v <= 1e9) p.version = int(v); }
+        else if (key == "version") { double v = 1; std::string s; is >> s; if (!num(s, v) || v < 1 || v > 1e9 || v != std::floor(v)) return fail("bad version"); p.version = int(v); }
         else if (key == "tail") { std::string s; is >> s; double v = 0; if (num(s, v)) p.tail = std::clamp(v, 0.0, 10.0); }
         else if (key == "param") {
             ParamDesc d;
@@ -194,7 +194,7 @@ bool parse(const std::string& text, Program& p, std::string& err) {
             std::string s;
             is >> s;
             double v = -1;
-            if (!num(s, v) || v < 0 || v >= 1024) return fail("bad output");
+            if (!num(s, v) || v < 0 || v >= 1024 || v != std::floor(v)) return fail("bad output");
             p.output = int(v);
         } else if (key == "values") {
             std::string s;

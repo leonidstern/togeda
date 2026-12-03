@@ -159,7 +159,10 @@ pub fn read(src: &str) -> Result<Device, String> {
         "instrument" | "midi" => return Err(at(src, "kind", format!("`{kind}` devices aren't here yet: only effects for now"))),
         k => return Err(at(src, "kind", format!("unknown kind `{k}` (effect, instrument or midi)"))),
     }
-    let version = doc.get("version").and_then(Value::as_integer).unwrap_or(1).max(1);
+    let version = match doc.get("version") {
+        None => 1,
+        Some(v) => v.as_integer().filter(|n| (1..=1_000_000_000).contains(n)).ok_or_else(|| at(src, "version", "version is a whole number from 1".into()))?,
+    };
     let one_line = |x: String| x.replace(['\n', '\r'], " ");
 
     // Params.
@@ -501,6 +504,7 @@ env = { kind = "follower", input = "sidechain", attack = 5, release = 120 }
         assert!(read(bad_default).is_err(), "1.6 rounds to 2, past the last choice");
         let tiny_step = "name = \"X\"\n[params]\nm = { range = [0, 1], step = 1e-30 }\n[blocks]\nout = { kind = \"gain\" }\n";
         assert_eq!(read(tiny_step).unwrap().params[0].steps, 0);
+        assert!(read("name = \"X\"\nversion = 2147483648\n[blocks]\nout = { kind = \"gain\" }\n").is_err());
         assert!(read("name = \"X\"\nkind = true\n[blocks]\nout = { kind = \"gain\" }\n").is_err());
         assert!(read("name = \"X\"\n[params]\nm = { range = [0, 1] }\n[groups]\ng = [\"m\", 7]\n[blocks]\nout = { kind = \"gain\" }\n").is_err());
     }

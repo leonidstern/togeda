@@ -70,6 +70,9 @@ int main() {
             "TDV1\nnode gain -\nin 0 i +\nin 1 k0\noutput 0\n",
             "TDV1\nnode gain -\nin 0 i\noutput 0\n",
             "TDV1\nwarp 1\n",
+            "TDV1\nversion 2147483648\nnode gain -\nin 0 i\nin 1 k0\noutput 0\n",
+            "TDV1\nnode gain -\nin 0 i\nin 1 k0\noutput 0.9\n",
+            "TDV1\nnode gain -\nin 1 k0\nin 0 i\noutput 0\n",
             "TDNO\n",
         };
         bool all = true;
