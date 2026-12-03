@@ -26,7 +26,7 @@
         "busy",
         "failed"
       ],
-      "description": "usage (exit 2): the command or its flags were wrong: read togeda help <command>; not_found (exit 3): a project, file, track, section, clip or comment it names isn't there; locked (exit 4): the run changed bars the person locked from Claude in the Plan row; nothing saved; busy (exit 5): the plug-in host, the window or another run has it; try again shortly; failed (exit 1): anything else; the error says what"
+      "description": "usage (exit 2): the command or its flags were wrong: read togeda help <command>; not_found (exit 3): a project, file, track, section, clip or comment it names isn't there; locked (exit 4): the run changed bars the person locked from Claude on their sections (Lock from Claude in a section's menu); nothing saved; busy (exit 5): the plug-in host, the window or another run has it; try again shortly; failed (exit 1): anything else; the error says what"
     }
   }
 }

@@ -96,7 +96,7 @@ pub fn make_groups(o: &mut Open, groups: &[(String, Vec<String>)]) -> Vec<String
         let names = |o: &Open| { let sg = o.ed.song(); ids.iter().map(|id| sg.tracks.iter().find(|t| &t.id == id).map_or("undefined".to_string(), |t| t.name.clone())).collect::<Vec<_>>().join(", ") };
         match have {
             Some(g) => { for id in &ids { if !o.ed.inside(id, &g) { o.ed.move_into_group(id, Some(&g)); } } }
-            None => if o.ed.group_tracks(&ids, name, true).is_none() { out.push(format!("{name}: couldn't group {}", names(o))); continue; },
+            None => if o.ed.group_tracks(&ids, &crate::util::free_track_name(&o.ed.song(), name), true).is_none() { out.push(format!("{name}: couldn't group {}", names(o))); continue; },
         }
         out.push(format!("{name} (group): {}", names(o)));
     }

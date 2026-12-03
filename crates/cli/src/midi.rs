@@ -107,6 +107,23 @@ pub fn snap_to_scale(s: Option<&Scale>, p: i64) -> i64 {
     p
 }
 
+/// Moves a pitch `steps` notes of the scale up (down when negative): a pitch off the scale first goes to the nearest
+/// scale note below it, then steps. None when the result leaves 0-127.
+pub fn scale_step(s: &Scale, p: i64, steps: i64) -> Option<i64> {
+    let degrees = SCALES.iter().find(|x| x.0 == s.mode)?.2;
+    let mut pcs: Vec<i64> = degrees.iter().map(|d| (d + s.root).rem_euclid(12)).collect();
+    pcs.sort_unstable();
+    let mut base = p;
+    while !pcs.contains(&base.rem_euclid(12)) { base -= 1; }
+    let i = pcs.iter().position(|&x| x == base.rem_euclid(12)).unwrap() as i64;
+    let n = pcs.len() as i64;
+    let j = i + steps;
+    let q = base - base.rem_euclid(12) + j.div_euclid(n) * 12 + pcs[j.rem_euclid(n) as usize];
+    (0..=127).contains(&q).then_some(q)
+}
+/// How many notes the scale has (an octave in steps).
+pub fn scale_len(s: &Scale) -> i64 { SCALES.iter().find(|x| x.0 == s.mode).map_or(7, |x| x.2.len() as i64) }
+
 /// midiOps.ts gridOf: "1/16", "1/8t", "1/4" → ticks; a number is beats.
 pub fn grid_of(v: &str) -> Result<f64> {
     let t = v.trim();
@@ -119,7 +136,7 @@ pub fn grid_of(v: &str) -> Result<f64> {
     }
     let n = crate::util::js_number(v);
     if n.is_finite() && n > 0.0 { return Ok(js_round(n * PPQ).max(1.0)); }
-    bail!("\"{v}\" isn't a grid (1/16, 1/8t, or beats)")
+    Err(crate::util::usage(format!("\"{v}\" isn't a grid (1/16, 1/8t, or beats)")))
 }
 
 /// midiTools.ts roll: a seeded number 0..1 per note and play.

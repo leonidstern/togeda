@@ -468,6 +468,9 @@ Comments (piano roll stage 2): `togeda comments <project>` lists the open
 comments with their place (track, bars), `togeda reply <project> <id> <words>
 [--resolve]` answers in a thread, and `togeda comment <project> <words>
 [--track t --at bar --to bar]` leaves a new one; the author is `agent:<name>`.
+An agent changes only its own (Leo, Frame.io's way): `comment <p> --edit <id> <words>`,
+`comment <p> --delete <id>` (thread or reply id; someone else's is refused, exit 4) and
+`reply <p> <id> --reopen [<words>]` (clears `resolved`); the writes are the app's (`editedAt`, `deleted {by, at}`).
 Comments on pieces (Leo 2026-11-29, recs 1-4 of the comment menu page): a comment
 made from a right-click (Add Comment… or Ask Agent… on notes, a track header, a
 plug-in, an automation lane, a launcher slot or scene; `askItems` in main.tsx) has
@@ -813,7 +816,7 @@ at the next one, the last at the project's end on a whole bar; `section … rena
 marker, Model.setMarker / deleteMarker, the music stays), `fx …
 presets|preset` (the headless plug-in host's `presets` and `loadPreset`; the
 settings and every parameter value saved as Load Preset does), `export
---m4a` (afconvert, the Mac's AAC encoder, 256 kbps) and `--dawproject`
+--m4a` (afconvert, the Mac's AAC encoder, 256 kbps) and `--dawproject` (the whole project: no `--from`/`--to`)
 (dawproject/write.ts, audio decoded by `togeda-render decode`), and `sounds
 --import` moving a loop into the project's key (Project Settings' scale;
 fewest semitones, a minor loop to the relative minor of a major key) with

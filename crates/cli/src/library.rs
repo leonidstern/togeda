@@ -599,7 +599,7 @@ pub fn library(rest: &[String], as_json: bool, agent: &str) -> Result<String> {
                 let product = words.first().map_or("Omnisphere", String::as_str);
                 if mapped_library(product)?.is_none() { bail!("togeda library map {product} first"); }
             }
-            bail!("library {op} isn't ported to the Rust CLI yet (it plays every sound or effect through the plug-in host and measures it; use the Node togeda)")
+            bail!("library {op} isn't built yet (it plays every sound or effect through the plug-in host and measures it)")
         }
         "sounds" => sounds(&a, words.first().map_or("Omnisphere", String::as_str), &words[words.len().min(1)..], as_json),
         "export" => map_export(words.first().map_or("Omnisphere", String::as_str), &a),
@@ -685,7 +685,7 @@ fn map(words: &[String], as_json: bool) -> Result<String> {
         let host_names: HashSet<String> = entries.iter().map(|e| e.name.to_lowercase()).collect();
         let read: Vec<Entry> = match kind {
             "spectrasonics" => spectrasonics_library(&product),
-            "arturia" => { if Path::new(ARTURIA_DB).exists() { bail!("library map {name}: Arturia's preset database ({ARTURIA_DB}) isn't read by the Rust CLI yet (use the Node togeda)"); } vec![] }
+            "arturia" => { if Path::new(ARTURIA_DB).exists() { bail!("library map {name}: Arturia's preset database ({ARTURIA_DB}) isn't read yet"); } vec![] }
             _ => fabfilter_library(&product),
         };
         for e in read {
@@ -1140,7 +1140,7 @@ fn freesound(words: &[String], a: &Args) -> Result<String> {
     };
     if key.as_deref().is_none_or(str::is_empty) { bail!("no Freesound API key: get one at https://freesound.org/apiv2/apply, then togeda library freesound --key <key>"); }
     if words.is_empty() { bail!("library freesound <words> [--bpm n] [--key \"C minor\"] [--loop] [--cc0] [--max n] [--import <project> --pick 1,2]"); }
-    bail!("library freesound <words> isn't ported to the Rust CLI yet (it searches freesound.org over HTTPS; use the Node togeda)")
+    bail!("library freesound <words> isn't built yet (it searches freesound.org over HTTPS)")
 }
 
 // ---------- `fx … preset` against the mapped library ----------

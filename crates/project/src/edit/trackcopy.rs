@@ -25,6 +25,8 @@ pub struct CopyOpts {
     pub after: Option<String>,
     /// The groups they are in come too, holding them (Save as New Project); otherwise they land at the top.
     pub groups: bool,
+    /// A template: the source's whole order stays (groups beside their members), and VCAs come with their members.
+    pub in_order: bool,
 }
 
 /// Duplicate Track's suffix, as the Mac's Finder names a copy (Leo 2026-12-03): "Bass copy", then "Bass copy 2"; a copy
@@ -167,7 +169,7 @@ impl Editor {
         let mut room = MAX_RETURNS.saturating_sub(here.returns.len());
         let mut last_return: Option<TreeID> = here.returns.last().and_then(|r| self.node(&r.id));
 
-        let wanted: Vec<&Track> = there.tracks.iter().filter(|t| o.ids.contains(&t.id) && holds_clips(Some(t))).collect();
+        let wanted: Vec<&Track> = there.tracks.iter().filter(|t| o.ids.contains(&t.id) && (holds_clips(Some(t)) || (o.in_order && t.vca))).collect();
         let mut group_ids: Vec<String> = vec![];
         if o.groups {
             for t in &wanted {
@@ -180,7 +182,9 @@ impl Editor {
         let mut copied: HashMap<String, String> = HashMap::new();
         let mut made: Vec<(&Track, TreeID)> = vec![];
         let mut prev: Option<TreeID> = o.after.as_deref().and_then(|a| self.node(a));
-        let order: Vec<&str> = group_ids.iter().map(String::as_str).chain(wanted.iter().map(|t| t.id.as_str())).collect();
+        let order: Vec<&str> = if o.in_order {
+            there.tracks.iter().filter(|t| group_ids.contains(&t.id) || wanted.iter().any(|w| w.id == t.id)).map(|t| t.id.as_str()).collect()
+        } else { group_ids.iter().map(String::as_str).chain(wanted.iter().map(|t| t.id.as_str())).collect() };
         for sid in order {
             let (Some(t), Some(from_node)) = (by_id.get(sid).copied(), src.node(sid)) else { continue };
             let node = self.copy_node();
@@ -232,6 +236,7 @@ impl Editor {
             // A mix group or VCA this project has (a version of it) is kept.
             if let Some(m) = t.mix.as_deref().filter(|m| here.mix_groups.iter().any(|g| g.id == *m)) { d.insert("mix", m).unwrap(); }
             if let Some(v) = t.vca_of.as_deref().filter(|v| here.tracks.iter().any(|x| x.id == *v && x.vca)) { d.insert("vcaOf", v).unwrap(); }
+            else if let Some(v) = t.vca_of.as_deref().and_then(|v| copied.get(v)).filter(|_| o.in_order) { d.insert("vcaOf", v.as_str()).unwrap(); }
         }
 
         // Clips, in their order (a later one plays over an earlier one).
@@ -313,7 +318,7 @@ impl Editor {
         self.commit();
         let ids: Vec<String> = sg.tracks.iter().map(|t| t.id.clone()).collect();
         let range = if audio { None } else { Some((0.0, 0.0)) };
-        self.copy_tracks_from(src, &CopyOpts { ids, range, groups: true, ..Default::default() });
+        self.copy_tracks_from(src, &CopyOpts { ids, range, groups: true, in_order: true, ..Default::default() });
         self.copy_main_from(src, &|x| x);
         if let Some(m) = &sg.main { self.set_master_volume(m.volume_db); }
         if !audio {

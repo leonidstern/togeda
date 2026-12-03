@@ -268,7 +268,7 @@ impl Editor {
     /// at that rate. Every edit is its own commit, so call it inside `tx` to make one undo step. False (with `refused`
     /// noted) when a track is protected: nothing is changed, since song-wide time edits wait until none is.
     pub fn conform(&mut self, c: &Comparison, fps: f64, at: f64) -> bool {
-        if self.any_shut() { return false; }
+        if self.time_shut() { return false; }
         let song = self.song();
         let tick_at = |secs: f64| (tick_of(&song, secs) - 1e-6).ceil();
         // The first whole tick at or after a frame of the picture.

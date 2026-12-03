@@ -1286,6 +1286,14 @@ follow, add one line here in the same PR.
   does routing (route, group, vca, mix-group), the tempo map (steps, ramps,
   signatures), Commit Track, Delete Time / Insert Silence and Conform to a new
   cut (`togeda-picture --prints`).
+- CLI behavior picks (Leo 2026-12-03, "do recs" on the 8 picks of the CLI specs, crates/cli/spec): values out of range are
+  refused with a usage error naming the range, never clamped; track names stay unique ("Kick 2", renaming onto a taken
+  name refused), returns are Return A-D, a taken mix group name is refused; a track name matches in any case when no
+  exact match; `transform … transpose --in-scale` moves by scale steps; a second `midi` clip where one is refuses and
+  names it; notes written past a MIDI clip's end lengthen it to the next bar (refused when the next clip is in the way);
+  agents edit and delete their own comments (`comment --edit/--delete`) and `reply --reopen`; `auto` takes
+  `<plug-in>/<parameter>`, `comments --csv/--mid` work with a picture, `check --mix` and other unbuilt parts say
+  "isn't built yet".
 - UI trim round 2 (Leo 2026-11-29, "do recs" 1-3 and 8-12 on the UI trim
   page, after critics): the Cubase, Studio One and REAPER key sets, Rack Rand
   and the roll's Velocity Shaper and Spread are gone (a saved set reads as

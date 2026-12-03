@@ -173,7 +173,7 @@ fn music(rest: &[String], agent: &str, dry: bool, as_json: bool, wrap: Wrap) -> 
     };
     let text = |v: J| -> String { wrap(v, None) };
     if bars_only {
-        if a.has("build") || a.has("groove-to") { bail!("--bars leaves out the groove and the lines: --build and --groove-to need the full read (no --bars)"); }
+        if a.has("build") || a.has("groove-to") { return Err(crate::util::usage("--bars leaves out the groove and the lines: --build and --groove-to need the full read (no --bars)")); }
         sections_to(dry)?;
         if as_json { out.push(("barsOnly".into(), J::Bool(true))); return Ok(text(J::Obj(out))); }
         let lines: Vec<String> = [head, format!("sections: {}", sections_out.join(" · ")), "chords (4 bars a row):".into()].into_iter().chain(rows).chain(["(bars only: no --bars for the groove, energy, motifs, bass and top line)".to_string()]).collect();
@@ -291,8 +291,8 @@ fn music(rest: &[String], agent: &str, dry: bool, as_json: bool, wrap: Wrap) -> 
         if l.len() > 32 { l.drain(..l.len() - 32); }
         o.ed.set_meta_loro("grooves", Some(crate::plan::j_loro(&arr(l))));
         o.ed.commit();
-        save(&mut o)?;
-        put(&mut out, "grooveSaved", Some(s(format!("{nm} in {} (Quantize › Groove, or togeda transform … quantize --groove \"{nm}\")", o.name))));
+        if !dry { save(&mut o)?; }
+        put(&mut out, "grooveSaved", Some(s(format!("{pre}{nm} in {} (Quantize › Groove, or togeda transform … quantize --groove \"{nm}\")", o.name, pre = if dry { "(dry run, not saved) " } else { "" }))));
     }
     put(&mut out, "bass", r.get("bass").cloned());
     put(&mut out, "top", r.get("top").cloned());
@@ -325,7 +325,7 @@ fn music(rest: &[String], agent: &str, dry: bool, as_json: bool, wrap: Wrap) -> 
         let mut add = |o: &mut Open, name: &str, notes: Vec<Value>| -> Result<()> {
             if notes.is_empty() { return Ok(()); }
             let role = crate::ops_mix::guess_role(name);
-            let t = o.ed.add_midi_track(name, None, None);
+            let t = o.ed.add_midi_track(&crate::util::free_track_name(&o.ed.song(), name), None, None);
             if let Some(r) = role { o.ed.set_track_role(&t, Some(r)); }
             let ticks = bars * o.ed.song().tempo.as_ref().expect("tempo map").ticks_per_bar_at(0.0);
             let Some(id) = o.ed.add_midi_clip(&t, 0.0, ticks, Some(name), &[], None, true) else { bail!("{name} is protected") };
@@ -504,7 +504,7 @@ fn patterns(rest: &[String], _agent: &str, _dry: bool, as_json: bool, _wrap: Wra
     }
     if op == Some("clean") {
         let sres = id.and_then(source_of);
-        let Some(x) = sres.filter(|x| x.clean) else { bail!("patterns clean <source>: {}", SOURCES.iter().filter(|x| x.clean).map(|x| x.id).collect::<Vec<_>>().join(", ")) };
+        let Some(x) = sres.filter(|x| x.clean) else { return Err(crate::util::usage(format!("patterns clean <source>: {}", SOURCES.iter().filter(|x| x.clean).map(|x| x.id).collect::<Vec<_>>().join(", ")))) };
         let d = crate::gen::data_dir();
         if x.id == "lean" {
             let f = d.join("lean.json");
