@@ -558,17 +558,16 @@ fn roll_9_controller_points_written_to_a_clip_are_clamped_sorted_and_the_lane_ca
 
 // EDT-ROLL-9
 #[test]
-fn roll_9_the_bar_offers_two_lanes_at_most_and_a_third_replaces_the_second() {
+fn roll_9_the_bar_shows_one_lane_at_a_time_and_a_pick_replaces_it() {
+    // Leo 2026-12-02, "one at a time picked at top".
     let v = Shown::Note(Lane::Velocity);
     let c = Shown::Note(Lane::Chance);
     let pb = Shown::parse("cc:pb").unwrap();
-    let on = toggle_lane(&[v.clone()], c.clone());
-    assert_eq!(on, vec![v.clone(), c.clone()]);
-    assert_eq!(toggle_lane(&on, pb.clone()), vec![v.clone(), pb.clone()], "a third replaces the second");
-    assert_eq!(toggle_lane(&on, c.clone()), vec![v.clone()], "pressing a lit one hides it");
+    assert_eq!(toggle_lane(&[v.clone()], c.clone()), vec![c.clone()], "a pick replaces the shown lane");
+    assert_eq!(toggle_lane(&[c.clone()], pb.clone()), vec![pb.clone()]);
+    assert_eq!(toggle_lane(&[v.clone()], v.clone()), vec![v.clone()], "pressing the shown one keeps it");
     assert!(Shown::parse("cc:300").is_none() && Shown::parse("cc:120").is_none() && Shown::parse("junk").is_none());
-    let placed = place_lane(&[v.clone(), c.clone()], v.clone(), 1);
-    assert_eq!(placed.len(), 2, "one lane each: no duplicates");
+    assert_eq!(place_lane(&[v.clone()], pb.clone(), 0), vec![pb.clone()], "the lane menu swaps the one lane");
 }
 
 // EDT-ROLL-3
