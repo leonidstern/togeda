@@ -416,3 +416,31 @@ fn a_view_only_project_refuses_edits(cx: &mut TestAppContext) {
     assert!(["Cut", "Paste", "Delete", "Split", "Undo"].iter().all(|n| off.contains(n)));
     assert!(!off.contains(&"Copy") && !off.contains(&"Select All"));
 }
+
+/// A click on a key or on a note in the piano roll is heard on the clip's track (Live), as the web roll did.
+#[gpui::test]
+fn a_click_on_a_key_or_a_note_in_the_piano_roll_sounds_it(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let file = crate::fixture::make_project(dir.path(), "Roll").unwrap().togeda;
+    let doc = cx.new(|_| crate::panels::Doc::open(&file, "ben").unwrap());
+    let (mut track, mut clip) = (String::new(), None);
+    doc.update(cx, |d, cx| d.write("Add MIDI Clip", cx, |e| {
+        track = e.add_midi_track("Keys", None, None);
+        clip = e.add_midi_clip(&track, 0.0, 4.0 * project::PPQ * 4.0, None, &[(60, 0.0, project::PPQ * 4.0, 90)], None, false);
+    }));
+    let (roll, cx) = cx.add_window_view(|_, cx| crate::roll::RollView::new(doc.clone(), cx));
+    roll.update(cx, |r, cx| r.set_clip(clip.clone(), cx));
+    cx.run_until_parked();
+    assert_eq!(roll.read_with(cx, |r, _| r.heard().cloned()), None, "nothing sounds before a click");
+    let (origin, g) = roll.read_with(cx, |r, _| r.placed_for_tests());
+    // A key: the top row's pitch sounds.
+    let y = editor_core::roll::layout::RULER + g.row / 2.0;
+    let key = g.pitch_at(y);
+    assert_ne!(key, 60);
+    cx.simulate_click(point(px(origin.0 + 10.), px(origin.1 + y)), Modifiers::default()); // ds-ok: a test's own layout
+    assert_eq!(roll.read_with(cx, |r, _| r.heard().cloned()), Some((track.clone(), key)), "the key's pitch, on the clip's track");
+    // The note at C3 (60), clicked in its middle.
+    let (x, y) = (g.x(project::PPQ * 2.0 + g.shift), g.y(60).expect("the note's row is in view") + g.row / 2.0);
+    cx.simulate_click(point(px(origin.0 + x), px(origin.1 + y)), Modifiers::default()); // ds-ok: a test's own layout
+    assert_eq!(roll.read_with(cx, |r, _| r.heard().cloned()), Some((track.clone(), 60)), "the note's pitch");
+}

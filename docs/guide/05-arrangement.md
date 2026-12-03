@@ -876,7 +876,9 @@ In the piano roll:
   adds them to the selection, and a drag down or up the keys selects a range
   of pitches.
 - **Double-click** the grid to add a note one grid step long, and
-  **double-click a note** to delete it.
+  **double-click a note** to delete it. Clicking a note, adding one or
+  dragging one to another pitch plays it on the track's instrument, so you
+  hear what you change.
 - **Drag a note** to move it in time and pitch. Drag its **right edge** to
   change its length, or its **left edge** to move its start. **Option**-drag
   copies it.

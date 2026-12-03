@@ -14,12 +14,14 @@ pub struct MidiRec {
 }
 
 impl Timeline {
-    /// The MIDI track a controller plays now.
+    /// The MIDI track a controller plays now: the armed one, else the track of the clip the piano roll shows (its
+    /// clicks are heard on it while stopped too), else the selected one.
     fn midi_target(&self, cx: &Context<Self>) -> Option<String> {
         let doc = self.doc.clone()?;
         let armed = self.mix.read(cx).armed.clone();
         let d = doc.read(cx);
-        midi::target(&d.song, armed.as_deref(), d.selected_track.as_deref())
+        let rolled = d.selected_clips.ids().iter().find_map(|id| d.song.clips.iter().find(|c| &c.id == id && c.notes.is_some())).map(|c| c.span.t.as_str());
+        midi::target(&d.song, armed.as_deref(), rolled.or(d.selected_track.as_deref()))
     }
 
     /// Keeps the app's instrument for the controllers on the right track (the web does it every 200 ms): asked of

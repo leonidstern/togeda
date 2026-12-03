@@ -3492,7 +3492,7 @@ void Bridge::flushMidi() {
     send(s, m);
 }
 
-// "midiOn", "midiFocus", "midiSurface", "midiSet", "midiOut" and "midiTest"; false for anything else.
+// "midiOn", "midiNote", "midiFocus", "midiSurface", "midiSet", "midiOut" and "midiTest"; false for anything else.
 bool Bridge::handleMidi(const SessionPtr& sp, const std::string& t, const json& msg) {
     Session& s = *sp;
     if (t.rfind("midi", 0) != 0) return false;
@@ -3501,6 +3501,15 @@ bool Bridge::handleMidi(const SessionPtr& sp, const std::string& t, const json& 
         if (!sessions_.count(midiOwner_) || !sessions_[midiOwner_]->midi) midiOwner_ = s.conn->id;
         if (!refreshMidi()) sendMidiPorts();  // also when nothing changed: this page hasn't seen them
         sendMidiOwner();
+        return true;
+    }
+    if (t == "midiNote") {  // {track, d}: a note on or off on that track's instrument now (the piano roll's clicks)
+        auto tr = s.tracks.find(str(msg, "track", 200));
+        auto d = msg.find("d");
+        if (tr == s.tracks.end() || !tr->second.chain || d == msg.end() || !d->is_array() || d->size() != 3) return true;
+        uint8_t b[3];
+        for (int i = 0; i < 3; ++i) b[i] = (*d)[i].is_number_unsigned() ? uint8_t(std::min<unsigned>((*d)[i].get<unsigned>(), 255)) : 0;
+        if ((b[0] & 0xF0) == 0x80 || (b[0] & 0xF0) == 0x90) tr->second.chain->liveMidi(b, 3);
         return true;
     }
     if (!s.midi) return send(s, {{"t", "error"}, {"code", "midi-off"}, {"for", t}}), true;
