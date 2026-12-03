@@ -553,6 +553,11 @@ impl Shell {
                 if this.share_behind.as_ref().is_some_and(|b| b.entity_id() == v.entity_id()) { this.share_behind = None; }
                 this.moved_to_copy(placed, online, cx);
             }
+            match ev {
+                ShareEvent::Review => this.open_review(window, cx),
+                ShareEvent::UseAsMain => this.use_as_main(window, cx),
+                _ => {}
+            }
         }).detach();
         window.focus(&v.read(cx).focus_handle().clone(), cx);
         self.set_sheet(v.into(), cx);
@@ -1321,14 +1326,26 @@ impl Shell {
             .child(div().flex_1().min_w_0().child(editor_core::crash::RECOVER_TEXT))
             .child(Push::new("recover-no", "Open Last Saved").small().on_click(move |_, _, cx| { editor_core::crash::answered(&f1, false, now()); cx.refresh_windows(); }))
             .child(Push::new("recover-yes", "Recover").small().tone(Tone::Main).on_click(move |_, _, cx| {
+                // The copy can be gone by now (deleted or moved in the Finder): say so plainly, nothing changes.
+                if !copy.exists() {
+                    editor_core::crash::failed(&f2);
+                    let _ = me.update(cx, |s, cx| s.say(cx, editor_core::crash::RECOVER_GONE.to_string()));
+                    cx.refresh_windows();
+                    return;
+                }
                 let r = doc.update(cx, |d, cx| {
                     let r = editor_core::bringin::bring_in(&mut d.edit, &copy);
+                    // The window's hidden copy holds them before the crash copy goes (a crash now loses nothing).
+                    let kept = r.is_ok() && d.edit.keep_unsaved().is_ok();
                     if r.is_ok() { d.last_step = Some("Recover".into()); d.changed(cx); }
-                    r
+                    r.map(|_| kept)
                 });
                 let line = match r {
-                    Ok(_) => { editor_core::crash::answered(&f2, true, now()); "Recovered the edits from after the last save. The project as it was is a version.".to_string() }
-                    Err(e) => format!("Couldn't recover the edits: {e}"),
+                    Ok(kept) => {
+                        if kept { editor_core::crash::answered(&f2, true, now()); } else { editor_core::crash::failed(&f2); }
+                        "Recovered the edits from after the last save. The project as it was is a version.".to_string()
+                    }
+                    Err(e) => { eprintln!("recover {copy:?}: {e}"); editor_core::crash::failed(&f2); editor_core::crash::RECOVER_FAILED.to_string() }
                 };
                 let _ = me.update(cx, |s, cx| s.say(cx, line));
                 cx.refresh_windows();

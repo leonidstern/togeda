@@ -1,6 +1,6 @@
 //! The track headers and Main's as the web lays them out (Headers.tsx TrackRow and MasterRow, Inserts.tsx, Session.tsx's
-//! compact controls): the color strip, the name (two lines at most) with its chips and Record Enable, the inserts one per
-//! line with "+ Add Plug-in" and the lines after them, and on the right the number and S over the "0.0" and "C" boxes,
+//! compact controls): the color strip, the name (one line, cut with "…") with its chips and Record Enable, the inserts one per
+//! line (names cut with "…") with "+ Add Plug-in" and the lines after them, and on the right the number and S over the "0.0" and "C" boxes,
 //! then the meter. A child of draw.rs, so it uses the painter's helpers. What it laid out goes into `Data::painted` for
 //! the hit tests.
 use super::*;
@@ -88,17 +88,12 @@ pub(super) fn paint_lines(window: &mut Window, cx: &mut App, lines: &[Line], ox:
                     }
                     None => 0.0,
                 };
-                // The full name: one too wide for the line wraps to a second row (`wrap_inserts`), never cut.
+                // The name on one line, cut with "…" before its tag (Leo 2026-12-03: a long name never moves the
+                // lines under it or runs past the header).
                 let room = r.2 - inserts::NAME_X - 6.0 - tag_w;
                 let color = hex(if dim { theme::FG_3 } else { theme::FG });
-                if l.rows >= 2 {
-                    let (a, b) = inserts::split_name(&l.name, |s| text_width(window, s, T_XS) <= room);
-                    let ty0 = r.1 + (inserts::H - T_XS - 4.0) / 2.0;
-                    text(window, cx, &a, r.0 + inserts::NAME_X, ty0, T_XS, color);
-                    text(window, cx, &b, r.0 + inserts::NAME_X, ty0 + inserts::STEP, T_XS, color);
-                } else {
-                    text(window, cx, &l.name, r.0 + inserts::NAME_X, ty, T_XS, color);
-                }
+                let shown = crate::kit::glyph::ellipsize(&l.name, room.max(0.0), |s| text_width(window, s, T_XS));
+                text(window, cx, &shown, r.0 + inserts::NAME_X, ty, T_XS, color);
             }
             Kind::More => text(window, cx, &l.name, r.0 + 18.0, r.1 + (r.3 - T_MICRO - 4.0) / 2.0, T_MICRO, hex(theme::FG_2)),
             Kind::Plus => {
@@ -107,7 +102,8 @@ pub(super) fn paint_lines(window: &mut Window, cx: &mut App, lines: &[Line], ox:
             Kind::Tail => {
                 boxed(window, r, hex(theme::FILL_1));
                 let c = if l.warn { theme::DANGER } else if l.off { theme::FG_3 } else { theme::FG_2 };
-                text(window, cx, &l.name, r.0 + 6.0, r.1 + (r.3 - T_MICRO - 4.0) / 2.0, T_MICRO, hex(c));
+                let shown = crate::kit::glyph::ellipsize(&l.name, r.2 - 12.0, |s| text_width(window, s, T_MICRO));
+                text(window, cx, &shown, r.0 + 6.0, r.1 + (r.3 - T_MICRO - 4.0) / 2.0, T_MICRO, hex(c));
             }
         }
     }
@@ -116,17 +112,6 @@ pub(super) fn paint_lines(window: &mut Window, cx: &mut App, lines: &[Line], ox:
         let ly = if p == 0 { y0 - 2.0 } else { inserts::place_line_y(y0, lines, p) };
         window.paint_quad(fill(rect(ox + inserts::X + indent, y + ly, inserts::W - indent, 1.0), hex(theme::ACCENT)));
     }
-}
-
-/// The inserts with `rows` 2 where a name is wider than its line (with its tag), so it wraps instead of being cut.
-fn wrap_inserts(window: &mut Window, lines: &[Line], indent: f32) -> Vec<Line> {
-    lines.iter().map(|l| {
-        let mut l = l.clone();
-        let tag = l.tag.as_ref().map_or(0.0, |t| text_width(window, t, T_MICRO) + 6.0);
-        let room = inserts::W - indent - inserts::NAME_X - 6.0 - tag;
-        if l.kind == Kind::Insert && text_width(window, &l.name, T_XS) > room { l.rows = 2; }
-        l
-    }).collect()
 }
 
 /// What a header needs from the overlay beyond the track.
@@ -197,28 +182,28 @@ pub(super) fn paint_track(window: &mut Window, cx: &mut App, t: &project::Track,
     if t.group { chevron(window, ox + body + 8.0, y + hd::NAME_DY.0 + 9.0, i.group_open, hex(theme::FG_2)); }
     if !t.lanes.is_empty() { chevron(window, ox + body + 8.0 + if t.group { 20.0 } else { 0.0 }, y + hd::NAME_DY.0 + 9.0, i.takes_open, hex(theme::FG_2)); }
     let name_x = hd::name_x(head.groups.len() as u32, folds);
-    // The name: 12 px Medium, wrapped to two lines between words, then the chips after it.
+    // The name: 12 px Medium on one line, cut with "…" where it meets its chips (Live, Bitwig, Logic: a long name never
+    // moves the chips, automation or inserts; Leo 2026-12-03, "do not change panel bc of text"). The info bar names it whole.
     let right = hd::CHAT.0 - 4.0;
-    let mut font_lines = wrap2m(window, &t.name, right - name_x);
-    font_lines.truncate(2);
-    let dim = head.mute || head.off;
-    let lead = if font_lines.len() > 1 { hd::NAME_LEAD } else { hd::NAME_DY.1 };
-    for (k, l) in font_lines.iter().enumerate() {
-        let ink = if dim { theme::FG_3 } else { theme::FG };
-        text_m(window, cx, l, ox + name_x, y + hd::NAME_DY.0 + 1.0 + k as f32 * lead.min(hd::NAME_LEAD), T_SM, hex(ink));
-    }
-    let last_w = font_lines.last().map_or(0.0, |l| width_m(window, l, T_SM));
-    let name_w = font_lines.iter().map(|l| width_m(window, l, T_SM)).fold(0.0, f32::max);
-    let last_dy = hd::NAME_DY.0 + (font_lines.len().max(1) - 1) as f32 * hd::NAME_LEAD;
     let tags = head.tags();
     let widths: Vec<f32> = tags.iter().map(|(_, l)| text_width(window, l, T_MICRO).ceil() + 12.0).collect();
-    let chips = hd::chips_by(&tags, name_x + last_w, last_dy, name_x, &|l| tags.iter().position(|(_, x)| x == l).map_or_else(|| hd::chip_w(l), |i| widths[i]));
+    let chips_w: f32 = widths.iter().map(|w| w + 4.0).sum();
+    // The chips sit on the name's line when they leave the name room enough, else on the line under it: decided by
+    // the chips alone, never by how long the name is.
+    let inline = chips_w <= right - name_x - hd::NAME_MIN_W;
+    let room = if inline { right - name_x - chips_w } else { right - name_x };
+    let shown = crate::kit::glyph::ellipsize(&t.name, room.max(0.0), |s| width_m(window, s, T_SM));
+    let dim = head.mute || head.off;
+    text_m(window, cx, &shown, ox + name_x, y + hd::NAME_DY.0 + 1.0, T_SM, hex(if dim { theme::FG_3 } else { theme::FG }));
+    let name_w = width_m(window, &shown, T_SM);
+    let (x0, line_dy) = if inline { (name_x + name_w, hd::NAME_DY.0) } else { (name_x - 4.0, hd::NAME_DY.0 + hd::NAME_DY.1 + 2.0) };
+    let chips = hd::chips_by(&tags, x0, line_dy, name_x, &|l| tags.iter().position(|(_, x)| x == l).map_or_else(|| hd::chip_w(l), |i| widths[i]));
     for ((tag, label), (_, cx0, cy, w)) in tags.iter().zip(&chips) {
         boxed(window, (ox + cx0, y + cy, *w, hd::CHIP_H), hex(theme::FILL_3));
         let c = if matches!(tag, hd::Tag::Inactive) { theme::FG_2 } else { theme::FG };
         text(window, cx, label, ox + cx0 + 6.0, y + cy + (hd::CHIP_H - T_MICRO - 4.0) / 2.0, T_MICRO, hex(c));
     }
-    let name_h = hd::name_h(&chips, font_lines.len());
+    let name_h = hd::name_h(&chips, 1);
     // Record Enable, at the name line's end: red dot, white on red while armed.
     if head.can_arm {
         let a = at(ox, y, hd::ARM);
@@ -231,7 +216,7 @@ pub(super) fn paint_track(window: &mut Window, cx: &mut App, t: &project::Track,
     let extra = name_h - hd::NAME_DY.1;
     if let Some((r, mode)) = i.auto { lanes::paint::picker(window, cx, r, mode, ox + indent, y + extra); }
     let y0 = inserts::Y0 + extra + if i.auto.is_some() { inserts::AUTO_EXTRA } else { 0.0 };
-    let lines = inserts::fit(&wrap_inserts(window, i.inserts, indent), i.tail, inserts::room(h, y0), true, head.vca);
+    let lines = inserts::fit(i.inserts, i.tail, inserts::room(h, y0), true, head.vca);
     paint_lines(window, cx, &lines, ox, y, y0, indent, head.off, i.drop);
     // Right: the number, S, and the volume and pan boxes under them.
     number_and_solo(window, cx, ox, y, &head.label, !head.mute, head.solo, head.safe);
@@ -291,10 +276,4 @@ pub(super) fn paint_main(window: &mut Window, cx: &mut App, i: &HeadIn, checks: 
     let (mx, my, mw) = hd::METER;
     crate::kit::meter::paint(window, rect(ox + mx, y + my, mw, (h - 2.0 * my).max(0.0)), i.meter);
     Painted { indent: 0.0, name: (hd::BODY_X, 30.0, hd::NAME_DY.1), chips: vec![], y0, lines }
-}
-
-/// A name in at most two lines of `w` px in Medium, broken between words; a word too long for a line breaks anywhere
-/// (the web's `overflow-wrap: anywhere`).
-fn wrap2m(window: &mut Window, s: &str, w: f32) -> Vec<String> {
-    crate::kit::glyph::wrap_two(s, w, true, |t| width_m(window, t, T_SM))
 }
