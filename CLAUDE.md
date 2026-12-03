@@ -238,7 +238,7 @@ follow, add one line here in the same PR.
   between words). Tooltips may exist as extras, nothing may depend on them.
   The info bar at the bottom explains what is under the pointer.
   Names never reflow a layout (Leo 2026-12-03, "do not change panel bc of text cut text, look how live and others
-  solve it"): a track name in its header, a name in a button (Ask Claude about …) or a box's words stay on one line
+  solve it"): a track or plug-in name in a header, a name in a button (Ask Claude about …) or a box's words stay on one line
   ending in "…" as in Live, Bitwig and Logic; the info bar names the track whole (design-system.md rule 7).
 - **No native browser controls**: no `<select>`, visible checkbox/radio
   inputs, `<progress>`, resizable `<textarea>` or browser right-click menu.
