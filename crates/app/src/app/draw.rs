@@ -473,9 +473,6 @@ pub fn paint_all(data: &Data, v: View, ov: &Overlay, bounds: Bounds<Pixels>, win
             if let Ok(p) = st.build() { window.paint_path(p, hex(theme::WHITE)); }
             person_tag(window, cx, name, *rgb, x + 10.0, y + 13.0);
         }
-        // Playhead
-        let px_ = on_px(x_of(v.playhead));
-        window.paint_quad(fill(rect(px_, ay, 1.0, ah), hex(theme::FG)));
     });
 
     // Main's lane: no clips, the playhead through it.
@@ -488,7 +485,6 @@ pub fn paint_all(data: &Data, v: View, ov: &Overlay, bounds: Bounds<Pixels>, win
         for k in 0..rows.main_autos() { window.paint_quad(fill(rect(ax, main_y + rows.main_auto_top(k) + rows.auto_h() - 1.0, aw, 1.0), hex(theme::EDGE))); }
         if ah_tr < ah { hgroove(window, ax, main_y - 1.0, aw); } // D6
         lanes::paint::paint(window, &ov.lanes, &lanes::Geo::new(v.x_beats, v.y_px, v.ppb, data.rows.clone()), (ax, ay, aw, ah), true); // Main's automation lanes
-        window.paint_quad(fill(rect(on_px(x_of(v.playhead)), main_y, 1.0, main_block), hex(theme::FG)));
     });
 
     // Ruler, as the old app's canvas.ts drawRuler: the sections strip, the bar numbers lighter (fill-3) and the play
@@ -557,17 +553,6 @@ pub fn paint_all(data: &Data, v: View, ov: &Overlay, bounds: Bounds<Pixels>, win
             pb.close();
             if let Ok(p) = pb.build() { window.paint_path(p, hex(theme::WARNING)); }
         }
-        // My playhead (canvas.ts): a white triangle under the markers strip and its line down the ruler.
-        let px_ = on_px(x_of(v.playhead));
-        let top = oy + crate::looping::MARKERS_H;
-        let mut pb = gpui::PathBuilder::fill();
-        // 7 x 5 (Leo 2026-12-02, T2 on the lab's playhead options).
-        pb.move_to(gpui::point(px(px_ - 3.0), px(top)));
-        pb.line_to(gpui::point(px(px_ + 4.0), px(top)));
-        pb.line_to(gpui::point(px(px_ + 0.5), px(top + 5.0)));
-        pb.close();
-        if let Ok(p) = pb.build() { window.paint_path(p, hex(theme::WHITE)); }
-        window.paint_quad(fill(rect(px_, top, 1.0, RULER_H - crate::looping::MARKERS_H), hex(theme::WHITE)));
     });
 
     // Headers
@@ -701,6 +686,21 @@ pub fn paint_all(data: &Data, v: View, ov: &Overlay, bounds: Bounds<Pixels>, win
             let tw = text_width(window, &initial, theme::T_MICRO);
             text(window, cx, &initial, x + (AGENT_TAG - tw) * 0.5, y + (AGENT_TAG - theme::T_MICRO - 4.0) * 0.5, theme::T_MICRO, hex(theme::WHITE));
         }
+    });
+
+    // My playhead, last, over everything the canvas draws (Leo 2026-12-03, "timeline white thing should be over
+    // everything"): its triangle under the sections strip (7 x 5, T2 on the lab) and one line down the bar numbers,
+    // the picture, tempo and notes bands, the tracks and Main.
+    window.with_content_mask(Some(ContentMask { bounds: rect(ax, oy, aw, h) }), |window| {
+        let px_ = on_px(x_of(v.playhead));
+        let top = oy + crate::looping::MARKERS_H;
+        let mut pb = gpui::PathBuilder::fill();
+        pb.move_to(gpui::point(px(px_ - 3.0), px(top)));
+        pb.line_to(gpui::point(px(px_ + 4.0), px(top)));
+        pb.line_to(gpui::point(px(px_ + 0.5), px(top + 5.0)));
+        pb.close();
+        if let Ok(p) = pb.build() { window.paint_path(p, hex(theme::WHITE)); }
+        window.paint_quad(fill(rect(px_, top, 1.0, (ay + ah - top).max(0.0)), hex(theme::WHITE)));
     });
 
     let dt = t_start.elapsed().as_secs_f64() * 1e3;
