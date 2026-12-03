@@ -576,15 +576,21 @@ impl BrowserPanel {
     /// Leaves out the rows of closed folders (a header's rows run to the next header).
     fn fold(&self, v: Vec<Item>) -> Vec<Item> {
         let mut out = Vec::with_capacity(v.len());
+        // A closed folder hides the rows after it up to the next header, or up to the first row less indented than
+        // its own rows (Racks' presets are indented; the plug-ins after them are not).
         let mut shut = false;
+        let mut depth: Option<u8> = None;
         for mut it in v {
             if it.what == What::Header {
                 it.open = self.group_open(&it.key);
                 shut = !it.open;
+                depth = None;
                 out.push(it);
-            } else if !shut {
-                out.push(it);
+                continue;
             }
+            let d = *depth.get_or_insert(it.indent);
+            if it.indent < d { shut = false; }
+            if !shut { out.push(it); }
         }
         out
     }
@@ -842,6 +848,9 @@ impl BrowserPanel {
     /// The collection's name in a field in its own place: Return keeps it (empty goes back to the color's name), Esc
     /// leaves it.
     pub fn rename_collection(&mut self, i: usize, window: &mut Window, cx: &mut Context<Self>) {
+        // Its name is a field in the head line, so the collection shows first.
+        self.coll = Some(i);
+        self.inside = None;
         let name = self.colls.name(i);
         let f = cx.new(|cx| { let mut f = TextField::new("Collection name", cx); f.inline(theme::T_SM, theme::H_CTL_XS, false); f.set_text(name, cx); f.select_whole(cx); f });
         self._subs.push(cx.subscribe(&f, move |this: &mut Self, _, ev: &FieldEvent, cx| {
@@ -871,11 +880,8 @@ impl BrowserPanel {
         let label = |t: &'static str| div().px(theme::sp(1.)).pt(theme::sp(1.5)).pb(theme::sp(0.5)).text_size(px(theme::T_MICRO)).text_color(theme::c(theme::FG_3)).child(t);
         let mut col = div().id("filter-column").w(px(W_SIDEBAR)).flex_none().h_full().overflow_y_scroll().pb(theme::sp(1.)).px(theme::sp(0.5)).relative()
             .child(div().absolute().top_0().bottom_0().right_0().child(crate::kit::groove::edge(crate::kit::groove::Side::Right)));
-        for (w, word) in [(Which::Kind, "Kind"), (Which::Category, "Category"), (Which::Vendor, "Maker"), (Which::Format, "Format")] {
-            let opts = self.filters.options(&plugins, w);
+        for (w, word, opts) in self.column_groups(&plugins) {
             let now = self.filters.shown(w);
-            // One choice and nothing picked: nothing to narrow.
-            if opts.is_empty() || (opts.len() < 2 && now.is_none()) { continue; }
             col = col.child(label(word));
             let choices = std::iter::once((None, String::new())).chain(opts.into_iter().map(|(n, c)| (Some(n), c.to_string())));
             for (k, (value, count)) in choices.enumerate() {
@@ -900,6 +906,17 @@ impl BrowserPanel {
             }
         }
         col.into_any_element()
+    }
+    /// The filter column's groups: each filter with its choices counted. One choice and nothing picked is nothing to
+    /// narrow (left out); a pick that nothing here has stays, counted 0, so All clears it.
+    fn column_groups(&self, plugins: &[applink::msg::PluginDesc]) -> Vec<(Which, &'static str, Vec<(String, usize)>)> {
+        [(Which::Kind, "Kind"), (Which::Category, "Category"), (Which::Vendor, "Maker"), (Which::Format, "Format")].into_iter().filter_map(|(w, word)| {
+            let mut opts = self.filters.options(plugins, w);
+            let now = self.filters.shown(w);
+            if now.is_none() && opts.len() < 2 { return None; }
+            if let Some(v) = now.filter(|v| !opts.iter().any(|o| &o.0 == v)) { opts.push((v, 0)); }
+            Some((w, word, opts))
+        }).collect()
     }
     /// Filter `w` set to `value` (None: all), from the filter column.
     pub fn set_filter(&mut self, w: Which, value: Option<&str>, cx: &mut Context<Self>) {
@@ -1553,6 +1570,49 @@ mod tests {
         assert_eq!(found.iter().filter(|r| r.what != What::Header).map(|r| &r.what).collect::<Vec<_>>(), vec![&What::Plugin("e1v".into())]);
         let found = view.update(cx, |b, cx| { b.filters = Filters::default(); b.rows(cx) });
         assert_eq!(found.iter().filter(|r| r.what != What::Header).map(|r| &r.what).collect::<Vec<_>>(), vec![&What::Plugin("e1".into())], "no pick: its AU");
+    }
+
+    /// CodeRabbit on #669: Racks closed hides only the racks, never the plug-ins after them.
+    #[gpui::test]
+    fn closed_racks_leave_the_plug_ins_showing(cx: &mut gpui::TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        let file = editor_core::fixture::make_project(dir.path(), "Night Drive").unwrap().togeda;
+        let doc = cx.new(|_| crate::panels::Doc::open(&file, "anna").unwrap());
+        let lib = cx.new(|_| Library::default());
+        let (view, cx) = cx.add_window_view(|_, cx| BrowserPanel::new(doc.clone(), lib, cx));
+        view.update(cx, |b, cx| {
+            let mut rack = item("pr:r", "Space", What::Preset("r".into()));
+            rack.indent = 1;
+            let rows = vec![header("rk", "Racks", 1), rack, item("pl:a", "AUDelay", What::Plugin("a".into()))];
+            let shown = |b: &BrowserPanel| b.fold(rows.clone()).into_iter().map(|r| r.key).collect::<Vec<_>>();
+            assert_eq!(shown(b), vec!["rk", "pl:a"], "Racks starts closed, the plug-in shows");
+            b.toggle_group("rk", cx);
+            assert_eq!(shown(b), vec!["rk", "pr:r", "pl:a"]);
+        });
+    }
+
+    /// CodeRabbit on #669: a Maker picked elsewhere that this collection doesn't have still shows, with All to clear
+    /// it; renaming a collection shows it first.
+    #[gpui::test]
+    fn a_pick_nothing_here_has_can_still_be_cleared(cx: &mut gpui::TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        let file = editor_core::fixture::make_project(dir.path(), "Night Drive").unwrap().togeda;
+        let doc = cx.new(|_| crate::panels::Doc::open(&file, "anna").unwrap());
+        let pd = |id: &str, name: &str, vendor: &str| applink::msg::PluginDesc { id: id.into(), format: "vst3".into(), name: name.into(), vendor: vendor.into(), version: "1".into(), category: "Effect".into(), tags: Some("Fx|EQ".into()) };
+        let lib = cx.new(|_| Library { plugins: vec![pd("q", "Pro-Q 4", "FabFilter"), pd("u", "UltraTap", "Eventide")], app: true, ..Default::default() });
+        let (view, cx) = cx.add_window_view(|window, cx| { let _ = window; BrowserPanel::new(doc.clone(), lib, cx) });
+        view.update_in(cx, |b, window, cx| {
+            b.colls = Default::default();
+            b.colls.toggle("FabFilter", "Pro-Q 4", Some(0));
+            b.filters.set(Which::Vendor, Some("Eventide"));
+            b.coll = Some(0);
+            assert!(b.rows(cx).is_empty(), "the pick hides everything here");
+            let groups = b.column_groups(&b.filterable(cx));
+            let maker = groups.iter().find(|g| g.0 == Which::Vendor).expect("Maker stays while it has a pick");
+            assert_eq!(maker.2, vec![("FabFilter".to_string(), 1), ("Eventide".to_string(), 0)], "the pick stays beside what is here");
+            b.rename_collection(2, window, cx);
+            assert_eq!(b.coll, Some(2), "the renamed collection shows, its name a field in the head line");
+        });
     }
 
     /// CodeRabbit on #669: the same rows with other words (a section's note typed in) are measured again.
