@@ -310,7 +310,7 @@ follow, add one line here in the same PR.
   on the lab): out no further than the whole project, the view never past half a screen before its end, and a pointer
   past the clips zooms round the project's end (nav::limit, anchor_on_project). The grid shows faintly over clips too
   (Live, Logic), bar lines debossed, the line between tracks a half-strength device pixel, the playhead's triangle 7 x 5
-  (T2) and the playhead drawn last, one white line over everything from the ruler down through Main (Leo 2026-12-03, "timeline white thing should be over everything"), dark where it crosses a light clip or selected time, as the insert line (Leo 2026-12-03, "playhead inverse", "when needed"), a clip's loop mark ∞ or its count ×N (LC6), a selected clip a step lighter (S2, no outline), the piano roll
+  (T2) and the playhead drawn last, one white line over everything from the ruler down through Main (Leo 2026-12-03, "timeline white thing should be over everything"), a clip's loop mark ∞ or its count ×N (LC6), a selected clip a step lighter (S2, no outline), the piano roll
   zebra'd too; debossed dividers (`hgroove`/`vgroove`) under track headers, between headers and lanes, under the toolbar,
   on Main's top and the roll's key column, while the ruler's foot, the Detail View's top and the browser's edge stay
   solid (D1-D8); the overview shows what you see by darkening the rest, no blue box (O5) (Leo 2026-12-02).

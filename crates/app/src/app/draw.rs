@@ -110,18 +110,6 @@ pub fn paint_all(data: &Data, v: View, ov: &Overlay, bounds: Bounds<Pixels>, win
     // A muted or Inactive track's clips fade as a muted clip does (the web drew them alike).
     let quiet = |id: &str| ov.heads.get(id).is_some_and(|h| h.mute || h.off);
     let sel_on = |i: usize| ov.range.as_ref().filter(|r| r.2.contains(&i)).map(|r| (r.0, r.1));
-    // Whether a track's row is light at `beat`: inside the selected time, or on a clip that isn't muted or faded.
-    let light_at = |i: usize, beat: f64| {
-        if sel_on(i).is_some_and(|(s, e)| beat >= s && beat < e) { return true; }
-        let t = &data.project.tracks[i];
-        if quiet(&t.id) { return false; }
-        let from = t.clips.partition_point(|c| c.start_beats + data.max_len[i] < beat);
-        let on = |s: f64, l: f64| beat >= s && beat < s + l;
-        t.clips[from..].iter().take_while(|c| c.start_beats <= beat).any(|c| !c.mute && on(c.start_beats, c.len_beats))
-            || t.comp.iter().filter(|k| on(k.start_beats, k.len_beats)).any(|k| {
-                t.lanes.iter().find(|l| l.id == k.lane).and_then(|l| l.clips.iter().find(|c| c.id == k.clip)).is_some_and(|c| !c.mute)
-            })
-    };
     let t_start = Instant::now();
     // The view's left edge on a whole device pixel: a trackpad scrolls by fractions of a pixel, and drawn at those
     // fractions every clip edge, name, bar number and section label shimmered as it moved. Snapped, everything at a
@@ -392,8 +380,8 @@ pub fn paint_all(data: &Data, v: View, ov: &Overlay, bounds: Bounds<Pixels>, win
         }
         if let Some((b, i)) = ov.insert.filter(|(_, i)| (first..last).contains(i)) {
             let y = top(i);
-            // Over a light clip or selected time the line is dark, as the playhead is (web placeMark `lit`).
-            let lit = light_at(i, b);
+            // Over a selected clip (light blue) the line is dark, as the grid lines there are (web placeMark `lit`).
+            let lit = tracks[i].clips.iter().any(|c| ov.sel.contains(&c.id) && b >= c.start_beats && b < c.start_beats + c.len_beats);
             window.paint_quad(fill(rect(x_of(b), y, 1.0, th(i) - 1.0), Hsla { a: ov.insert_alpha, ..if lit { hex(theme::PAGE) } else { hex(theme::INSERT) } }));
         }
         // The line between tracks (Leo 2026-12-02: a device pixel at half strength, "black one is too harsh", then
@@ -669,14 +657,6 @@ pub fn paint_all(data: &Data, v: View, ov: &Overlay, bounds: Bounds<Pixels>, win
         pb.close();
         if let Ok(p) = pb.build() { window.paint_path(p, hex(theme::WHITE)); }
         window.paint_quad(fill(rect(px_, head_y, 1.0, (ay + ah - head_y).max(0.0)), hex(theme::WHITE)));
-        // Over a light clip or the light blue of selected time the line turns dark, so it reads on any background
-        // (Leo 2026-12-03, "playhead inverse", "when needed"); a muted clip is dark enough for white.
-        window.with_content_mask(Some(ContentMask { bounds: arr }), |window| {
-            for i in first..last {
-                if rows.hidden(i) || !light_at(i, v.playhead) { continue; }
-                window.paint_quad(fill(rect(px_, top(i), 1.0, th(i) - 1.0), hex(theme::PAGE)));
-            }
-        });
     });
 
     let dt = t_start.elapsed().as_secs_f64() * 1e3;
