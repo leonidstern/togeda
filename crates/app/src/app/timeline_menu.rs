@@ -36,6 +36,8 @@ pub enum Ctx {
     Picture { cut: bool },
     /// The picture window's own menu (timeline_picture_win.rs).
     PictureWindow,
+    /// A track header's Output or Input chooser (its drop-down under the name).
+    Io { track: String, input: bool },
 }
 
 pub struct CtxMenu { pub at: Point<Pixels>, pub what: Ctx }
@@ -63,6 +65,31 @@ fn separate_menu(me: &WeakEntity<Timeline>) -> MenuItem {
         MenuItem::new("At Transients", act(me, |t, cx| t.separate(At::Transients, cx))),
         MenuItem::new("On Grid", act(me, |t, cx| t.separate(At::Grid, cx))),
     ])
+}
+/// The grid's section at the foot of the timeline's right-click menus, as Live's (Leo 2026-12-03, "we need grid
+/// settings"): Snap to Grid, the adaptive levels and the fixed grids (submenus: the Mac's menus have no columns),
+/// Narrow and Widen Grid, Triplet Grid.
+fn grid_menu(me: &WeakEntity<Timeline>, g: editor_core::grid::Grid) -> Vec<MenuItem> {
+    use editor_core::grid::{Div, BARS, DIVS};
+    let pick = |id: String| act(me, move |t, cx| { if let Some(n) = t.tb.grid.with_id(&id) { t.set_grid(editor_core::grid::Grid { on: true, ..n }, cx); } });
+    let adaptive = (-2..=2i8).rev().map(|l| {
+        let id = if l == 0 { "auto".to_string() } else { format!("auto{l}") };
+        let name = ["Narrowest", "Narrow", "Medium", "Wide", "Widest"][(l + 2) as usize];
+        MenuItem::new(name, pick(id)).checked(g.div == Div::Auto(l))
+    }).collect();
+    let mut fixed: Vec<MenuItem> = BARS.iter().map(|n| MenuItem::new(format!("{n} Bars"), pick(format!("bar{n}"))).checked(g.div == Div::Bars(*n))).collect();
+    fixed.push(MenuItem::new("1 Bar", pick("bar".into())).checked(g.div == Div::Bar));
+    fixed.extend(DIVS.iter().map(|n| MenuItem::new(format!("1/{n}"), pick(n.to_string())).checked(g.div == Div::N(*n))));
+    vec![
+        MenuItem::Divider,
+        keyed(MenuItem::new("Snap to Grid", act(me, |t, cx| t.snap_toggle(cx))).checked(g.on), "Snap On or Off"),
+        MenuItem::sub("Adaptive Grid", adaptive),
+        MenuItem::sub("Fixed Grid", fixed),
+        MenuItem::Divider,
+        keyed(MenuItem::new("Narrow Grid", act(me, |t, cx| t.grid_narrower(cx))), "Narrow Grid"),
+        keyed(MenuItem::new("Widen Grid", act(me, |t, cx| t.grid_wider(cx))), "Widen Grid"),
+        keyed(MenuItem::new("Triplet Grid", act(me, |t, cx| t.grid_triplet(cx))).checked(g.triplet), "Triplet Grid On or Off"),
+    ]
 }
 /// Slice to MIDI Track ▸ (the clip and range menus; a Mac's, as AUSampler is).
 fn kit_menu(me: &WeakEntity<Timeline>) -> Vec<MenuItem> {
@@ -180,6 +207,17 @@ impl Timeline {
         true
     }
 
+    /// Opens `what`'s menu at `at` (window points), at least `min_w` wide: the Mac's own menu there, ours elsewhere.
+    pub(super) fn open_ctx(&mut self, what: Ctx, at: Point<Pixels>, min_w: f32, window: &mut Window, cx: &mut Context<Self>) {
+        if crate::kit::menu::native(cx) {
+            let items = self.menu_items(&what, cx);
+            crate::kit::menu::pop_wide(items, at, min_w, window, cx, |_, _| {});
+        } else {
+            self.ctx_menu = Some(CtxMenu { at, what });
+        }
+        cx.notify();
+    }
+
     /// The open menu as an element for the timeline to add (None when closed).
     pub(crate) fn context_menu(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let m = self.ctx_menu.as_ref()?;
@@ -283,6 +321,7 @@ impl Timeline {
                 items.push(MenuItem::Divider);
                 let len = c.end_tick - c.span.s;
                 items.extend(comment("Add Comment to Clip…", json!({ "k": "clip", "clip": c.id, "dt": 0, "dl": len }), format!("On {}", c.name)));
+                items.extend(grid_menu(&me, self.tb.grid));
                 items
             }
             Ctx::Range { tick } => {
@@ -313,6 +352,7 @@ impl Timeline {
                     process_item(&me),
                     measure(&me),
                 ]);
+                items.extend(grid_menu(&me, self.tb.grid));
                 items
             }
             Ctx::Lane { tick, track, auto } => {
@@ -346,6 +386,7 @@ impl Timeline {
                     MenuItem::Divider,
                     measure(&me),
                 ]);
+                items.extend(grid_menu(&me, self.tb.grid));
                 items
             }
             Ctx::Ruler { tick } => {
@@ -361,6 +402,10 @@ impl Timeline {
             Ctx::Picture { cut } => if *cut { self.cut_items(cx) } else { self.picture_menu(cx) },
             Ctx::PictureWindow => self.picture_window_menu(cx),
             Ctx::Insert { track, unit } => self.insert_menu(track, unit, cx),
+            Ctx::Io { track, input } => {
+                let pairs = self.mix.read(cx).interface_pairs;
+                crate::mixer::io_menu(&song, track, *input, pairs, &doc)
+            }
             Ctx::Main => {
                 // Main's volume lane: Off and Read are shared, Touch and Latch are mine (Pro Tools' modes).
                 let Some(node) = song.main.as_ref().map(|m| m.id.clone()) else { return vec![] };

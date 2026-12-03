@@ -90,7 +90,7 @@ pub struct TextField {
     pub breaks: Breaks,
     /// Typed in place of the words it renames (None: the form's well).
     pub inline: Option<Inline>,
-    /// A number: tabular digits, so typed digits don't shift the ones beside them.
+    /// A number (a time, dB, BPM): no placeholder. Its digits are tabular, as every text's (theme::features).
     pub digits: bool,
     /// Where its words are kept when the sheet closes unsent (Esc, Cancel): the next one starts with them.
     draft: Option<&'static str>,
@@ -832,7 +832,7 @@ impl TextField {
     fn keep(&self) {
         if let Some(k) = self.draft { DRAFTS.with(|d| { d.borrow_mut().insert(k, self.content.to_string()); }); }
     }
-    /// A field for a number (a time, dB, BPM): tabular digits and no placeholder.
+    /// A field for a number (a time, dB, BPM): no placeholder.
     pub fn number(cx: &mut Context<Self>) -> Self { let mut t = Self::new("", cx); t.digits = true; t }
     /// `light` set: a field in a lighter panel.
     pub fn light(mut self) -> Self { self.light = true; self }
@@ -1037,7 +1037,6 @@ impl Render for TextField {
             .border_color(if self.bare { gpui::transparent_black() } else if self.error.is_some() { theme::c(theme::DANGER) } else if focused { theme::c(theme::ACCENT) }
                 else if self.light { gpui::transparent_black() } else { theme::c(theme::FILL_2) })
             .text_color(theme::c(theme::FG))
-            .when(self.digits, |d| d.font_features(theme::tnum()))
             .map(|d| match self.inline {
                 // In place: the words keep their size and place (1 px edge + 2 px in), the box hugs their line.
                 Some(i) => d.h(px(i.h)).px(px(2.)).text_size(px(i.text)).line_height(px((i.text + 2.).min(i.h - 2.)))

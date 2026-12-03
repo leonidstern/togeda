@@ -22,12 +22,17 @@ and name, like a clip, and Main's strip sits under it.
 - Drop audio from the browser, or a clip from the arrangement, on a slot.
   A MIDI track's slots hold MIDI clips; audio goes on audio tracks. Each clip
   is a thin bar in its track's color with its name, so many scenes fit.
+- Double-click an empty slot on a MIDI track to make an empty one-bar MIDI
+  clip there, as in Live. **Insert MIDI Clip** (Cmd+Shift+M) does the same in
+  the selected slot, and so does the slot's right-click menu.
 - **Make Scenes from Sections** builds one scene per section of the
   arrangement, so you can jam over the parts of your song.
 - **Add Scene** adds an empty row. Double-click a scene or clip name to rename
   it.
 - Click a clip to see it in **Clip View** at the bottom. This also brings the
-  Detail View back if you hid it.
+  Detail View back if you hid it. A MIDI clip opens in the piano roll: draw
+  and edit its notes, set its **Length** and **Loop**, and launch its scene to
+  hear them.
 - Each track is one column from its name, over a thin line in its color, down
   to its fader. Empty slots fill
   the grid down to the mixer. Drop audio or a clip on the empty slots below

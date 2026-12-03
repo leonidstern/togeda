@@ -340,6 +340,54 @@ fn session_view_controls_are_named_and_a_slider_takes_arrow_keys(cx: &mut TestAp
     assert!((v1 - (v0 + 1.0 - 0.1)).abs() < 1e-6, "a step is a dB, a fine step a tenth: {v0} -> {v1}");
 }
 
+/// Scenes hold MIDI as in Live: a double-click on an empty slot of a MIDI track makes an empty one-bar MIDI clip there,
+/// selected and picked for the Detail View, which the piano roll reads from tick 0; Cmd+Shift+M does the same in the
+/// selected empty slot, and an audio track's slot takes none.
+#[gpui::test]
+fn a_double_click_on_an_empty_midi_slot_makes_a_midi_clip_for_the_piano_roll(cx: &mut TestAppContext) {
+    use crate::session_view::SessionView;
+    cx.update(|cx| { crate::kit::init(cx); crate::commands::init(cx); });
+    let dir = tempfile::tempdir().unwrap();
+    let file = crate::fixture::make_project(dir.path(), "Night Drive").unwrap().togeda;
+    let doc = cx.new(|_| crate::panels::Doc::open(&file, "anna").unwrap());
+    let keys = doc.update(cx, |d, cx| d.write("Add Scenes", cx, |e| { e.add_scene("", None, true); e.add_scene("", None, true); let k = e.add_midi_track("Keys", None, None); e.commit(); k }));
+    let mix = cx.new(|_| crate::mixer::Mix::new());
+    let (d2, m2) = (doc.clone(), mix.clone());
+    let (view, cx) = cx.add_window_view(move |_, cx| SessionView::new(d2, m2, cx));
+    cx.run_until_parked();
+    view.update(cx, |_, cx| cx.notify());
+    cx.run_until_parked();
+    let spots = view.read_with(cx, |v, cx| v.a11y_spots(cx));
+    let slot = |label: &str| spots.iter().find(|(s, _)| s.label == label).map(|(s, _)| s.r).unwrap_or_else(|| panic!("no {label}"));
+    let (x, y, w, h) = slot("Empty slot on Keys, scene 1");
+    let at = point(px(x + w / 2.0), px(y + h - 3.0)); // ds-ok: a test's own layout
+    cx.simulate_click(at, Modifiers::default());
+    cx.simulate_event(gpui::MouseDownEvent { position: at, button: gpui::MouseButton::Left, modifiers: Modifiers::default(), click_count: 2, first_mouse: false });
+    cx.simulate_event(gpui::MouseUpEvent { position: at, button: gpui::MouseButton::Left, modifiers: Modifiers::default(), click_count: 2 });
+    cx.run_until_parked();
+    let (song, open) = doc.read_with(cx, |d, _| (d.song.clone(), d.slot_clip.clone()));
+    let c = song.session.clips.iter().find(|c| c.track == keys).expect("a MIDI clip in the Keys slot");
+    assert!(c.midi && c.notes.as_ref().is_some_and(|n| n.is_empty()), "an empty MIDI clip");
+    assert_eq!(c.len, 3840.0, "one bar of 4/4");
+    assert_eq!(open.as_deref(), Some(c.id.as_str()), "it opens in the Detail View");
+    let d = crate::roll::clip_data(&song, &c.id).expect("the piano roll reads it");
+    assert_eq!((d.clip, d.track.as_str()), ((0.0, 3840.0), "Keys"));
+    // Cmd+Shift+M in the selected empty slot below.
+    let (x, y, w, h) = slot("Empty slot on Keys, scene 2");
+    cx.simulate_click(point(px(x + w / 2.0), px(y + h - 3.0)), Modifiers::default()); // ds-ok: a test's own layout
+    cx.dispatch_action(crate::commands::InsertMidiClip);
+    cx.run_until_parked();
+    let n = doc.read_with(cx, |d, _| d.song.session.clips.iter().filter(|c| c.track == keys && c.midi).count());
+    assert_eq!(n, 2, "Insert MIDI Clip fills the selected slot");
+    // An audio track's empty slot takes no MIDI clip.
+    let audio = spots.iter().find(|(s, _)| s.label.starts_with("Empty slot on ") && !s.label.contains("Keys")).map(|(s, _)| s.r).unwrap();
+    let at = point(px(audio.0 + audio.2 / 2.0), px(audio.1 + audio.3 - 3.0)); // ds-ok: a test's own layout
+    cx.simulate_event(gpui::MouseDownEvent { position: at, button: gpui::MouseButton::Left, modifiers: Modifiers::default(), click_count: 2, first_mouse: false });
+    cx.simulate_event(gpui::MouseUpEvent { position: at, button: gpui::MouseButton::Left, modifiers: Modifiers::default(), click_count: 2 });
+    cx.run_until_parked();
+    assert_eq!(doc.read_with(cx, |d, _| d.song.session.clips.iter().filter(|c| c.midi).count()), 2, "no MIDI clip on an audio track");
+}
+
 /// A stand-in for the window: the timeline's Edit commands (counting what reaches it) over a focused text field.
 struct EditHost { focus: gpui::FocusHandle, field: Entity<crate::kit::field::TextField>, project: Vec<&'static str> }
 impl Render for EditHost {

@@ -18,8 +18,8 @@ pub const GRAB: f32 = 8.0;
 pub const ONLINE: f32 = 5.0;
 /// The pickers in a track header while automation shows (Headers.tsx AutoControls, from the header's left and the
 /// row's top, on the line under the name; the inserts move down one): what the lane automates, and the mode.
-pub const PICKER: (f32, f32, f32, f32) = (crate::header::BODY_X, 24.0, 72.0, 18.0);
-pub const MODE: (f32, f32, f32, f32) = (crate::header::BODY_X + 73.0, 24.0, 66.0, 18.0);
+pub const PICKER: (f32, f32, f32, f32) = (crate::header::BODY_X, 24.0, 70.0, 18.0);
+pub const MODE: (f32, f32, f32, f32) = (crate::header::BODY_X + 72.0, 24.0, 62.0, 18.0);
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Geo {

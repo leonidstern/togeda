@@ -396,7 +396,7 @@ impl DevicePanel {
         for (i, m) in maps.iter().enumerate() {
             let Some(to) = t.fx.iter().find(|x| x.key == m.slot) else { continue };
             let pname = to.info.as_ref().and_then(|v| v.as_array()).and_then(|a| a.iter().find(|p| p["id"].as_str() == Some(m.param.as_str()))).and_then(|p| p["name"].as_str()).unwrap_or(&m.param).to_string();
-            let words = format!("{} moves {} {pname} by {:+.0} %", m.output, shown_name(to), m.depth * 100.0);
+            let words = format!("{} moves {} {pname} by {} %", m.output, shown_name(to), editor_core::typo::signed(m.depth * 100.0, 0));
             let step = |d: f64, label: &'static str, m: &project::edit::ModMap, cx: &mut Context<Self>| {
                 let (key, m2) = (s.key.clone(), m.clone());
                 let to = (m.depth + d).clamp(-1.0, 1.0);

@@ -22,8 +22,8 @@ impl Timeline {
     }
     /// Whether a canvas y is on Main's row itself (its header and knob), not on one of its own automation rows.
     pub(super) fn on_main_row(&self, y: f32) -> bool { y < self.main_top() + self.view.top() + self.data.rows.main_h() }
-    /// A press on Main's row (canvas x, y): its volume knob starts a drag, a double-click resets it to 0 dB. True when
-    /// the press was on the knob; the rest of the row does nothing.
+    /// A press on Main's row (canvas x, y): its volume knob starts a drag, a double-click resets it to 0 dB; the rest of
+    /// its header selects Main (Track View shows its plug-ins). False on its lane.
     pub(super) fn main_down(&mut self, x: f32, y: f32, dbl: bool, alt: bool, cx: &mut Context<Self>) -> bool {
         let Some(doc) = self.doc.clone() else { return false };
         if x < HEADER_W && self.main_inserts_down(x, y, dbl, cx) { return true; }
@@ -37,7 +37,12 @@ impl Timeline {
             if let Some(l) = self.live() { l.loud_reset(); self.status("Loudness measured again from now"); }
             return true;
         }
-        if x >= HEADER_W || !crate::header::on(crate::header::VOL, x, dy) { return false; }
+        if x >= HEADER_W { return false; }
+        if !crate::header::on(crate::header::VOL, x, dy) {
+            // The rest of the header selects Main, so Track View shows its plug-ins (Live's Main track).
+            if let Some(id) = self.main_node(cx) { doc.update(cx, |d, cx| d.select_track(Some(id), cx)); }
+            return true;
+        }
         if self.midi_map_pick("vol:master", cx) { return true; } // MIDI Map Mode picks Main's volume
         let _ = doc;
         self.box_down(mixer::MAIN_ID, false, y, dbl, alt, cx);
@@ -64,7 +69,7 @@ impl Timeline {
         } else if x < HEADER_W && crate::header::on(crate::header::VOL, x, y - (self.main_top() + self.view.top())) {
             crate::header::words(crate::header::Hit::Vol, &crate::header::Head::default(), "Main")
         } else if x < HEADER_W {
-            "Main: every track's sound goes out here".into()
+            "Main: every track's sound goes out here · click to see its plug-ins in Track View".into()
         } else {
             "Main's lane: it holds no clips".into()
         }

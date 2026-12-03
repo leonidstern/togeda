@@ -9,7 +9,7 @@ pub static PAGES: &[Page] = &[
     Page { name: "Colors", group: Group::Foundations, covers: &["theme"], keys: "",
         about: "Every color token from design/tokens.json: hard surfaces, soft fills over the page, text, status, the timeline's own, and the track colors with their dark label.", draw: colors },
     Page { name: "Type and sizes", group: Group::Foundations, covers: &["theme"], keys: "",
-        about: "One font, six sizes, Regular and Medium only; control heights, corners, spacing steps and the two shadows.", draw: type_sizes },
+        about: "One font, six sizes, Regular and Medium only, tabular digits and the true minus; control heights, corners, spacing steps and the two shadows.", draw: type_sizes },
     Page { name: "Icons", group: Group::Foundations, covers: &["icon", "glyph"], keys: "",
         about: "The icon set (1 px line drawings, filled for the transport) and the small glyphs of cards, plain, lit and grey.", draw: icons },
     Page { name: "Push", group: Group::Kit, covers: &["button"], keys: "Space or Return presses it once Tab reached it; Return presses a sheet's Main",
@@ -152,9 +152,9 @@ fn type_sizes(lab: &mut Lab, _: &mut Window, _: &mut Context<Lab>) -> AnyElement
         }
     }
     let nums = div().flex().flex_col().gap(theme::sp(1.)).text_size(px(T_BASE))
-        .child(div().child("Proportional  111.11  −6.0 dB  120 BPM"))
-        .child(div().font_features(theme::tnum()).child("Tabular        111.11  −6.0 dB  120 BPM"))
-        .child(div().font_features(theme::tnum()).child("Tabular        888.88  −0.1 dB  088 BPM"));
+        .child(div().font_features(gpui::FontFeatures::default()).child("Proportional  111.11  −6.0 dB  120 BPM  (not used)")) // ds-ok: the proportional digits the lab compares with
+        .child(div().child("Tabular        111.11  −6.0 dB  120 BPM"))
+        .child(div().child("Tabular        888.88  +0.1 dB  088 BPM"));
     let mut heights = div().flex().items_end().gap(theme::sp(3.));
     for (n, h) in [("ctl-xs", H_CTL_XS), ("ctl-sm", H_CTL_SM), ("ctl", H_CTL), ("bar", H_BAR), ("toolbar", H_TOOLBAR), ("ruler", H_RULER), ("track", H_TRACK)] {
         say(lab, format!("Sizes · height {n} · {h} px"));
@@ -174,7 +174,7 @@ fn type_sizes(lab: &mut Lab, _: &mut Window, _: &mut Context<Lab>) -> AnyElement
         .child(div().w(px(H_TRACK * 2.0)).h(px(H_TRACK)).rounded(px(R2)).bg(theme::c(FLOAT)).border_1().border_color(theme::ca(WHITE, 0.08)).shadow(theme::shadow_sheet()).p(theme::sp(2.)).child(small("sheet: dialogs")));
     div().flex().flex_col()
         .child(section(&format!("Type: {}", theme::font_family()), t))
-        .child(section("Numbers that change use tabular digits", nums))
+        .child(section("Every number uses tabular digits and a true minus sign", nums))
         .child(section("Heights", heights))
         .child(section("Corners", corners))
         .child(section("Spacing (4 px a step)", steps))
@@ -352,9 +352,19 @@ fn rows(lab: &mut Lab, _: &mut Window, _: &mut Context<Lab>) -> AnyElement {
         .child(ListRow::new("p4", "Pro-Q 4").right("FabFilter").pill().tall(true))
         .child(ListRow::new("p5", "Kick 01.wav").glyph("∿").pill().dim(true));
     for w in ["Pill · color bar · second line", "Pill · selected · blue bar", "Pill · right words", "Pill · no color · tall", "Pill · glyph · dim"] { say(lab, format!("List rows · {w}")); }
+    // Live's dense lines (Leo 2026-12-03, "list should be much smaller"): the browser's rows since then.
+    let compact = div().w(px(theme::W_BROWSER - crate::panels::browser::W_SIDEBAR)).flex().flex_col().p(theme::sp(1.)).bg(theme::c(theme::FILL_1))
+        .child(GroupRow::new("c-g", "FabFilter", true).compact().count("3"))
+        .child(ListRow::new("c1", "Pro-Q 4").compact().indent(1).color(theme::TRACK[0]))
+        .child(ListRow::new("c2", "Pro-C 2").compact().indent(1).selected(true))
+        .child(ListRow::new("c3", "Decapitator").compact().indent(1).right("VST3"))
+        .child(ListRow::new("c4", "Verse").compact().right("Bar 5").sub("dark, sparse").color(theme::TRACK[2]))
+        .child(ListRow::new("c5", "Kick 01").compact().glyph("∿").right("0:01.2").dim(true));
+    for w in ["Compact · group", "Compact · color bar", "Compact · selected", "Compact · right words", "Compact · second line", "Compact · glyph · dim"] { say(lab, format!("List rows · {w}")); }
     div().flex().flex_col().gap(theme::sp(4.))
         .child(section("The kit's plain rows", list))
-        .child(section("The browser panel's rows (pill, R5)", pills))
+        .child(section("The browser panel's rows (compact, Live)", compact))
+        .child(section("Pills (R5, the browser's until 2026-12-03)", pills))
         .into_any_element()
 }
 

@@ -46,6 +46,20 @@ pub fn first_midi_clip(song: &Song, ids: &[String]) -> Option<String> {
     ids.iter().find(|id| song.clips.iter().any(|c| &c.id == *id && c.notes.is_some())).cloned()
 }
 
+/// The Session View's selected clip when it's a MIDI clip, the one the roll shows in Session View (Live).
+pub fn slot_midi_clip(song: &Song, id: Option<&String>) -> Option<String> {
+    id.filter(|id| song.session.clips.iter().any(|c| &c.id == *id && c.midi)).cloned()
+}
+
+/// The clip the roll shows: a timeline clip, or a MIDI clip in a Session View slot read as one (`as_midi_clip`: from
+/// tick 0, as long as its loop length).
+pub fn find_clip(song: &Song, id: &str) -> Option<std::sync::Arc<project::types::Clip>> {
+    if let Some(c) = song.clips.iter().find(|c| c.id == id) { return Some(c.clone()); }
+    song.session.clips.iter().find(|c| c.id == id)?.as_midi_clip(song.rate).map(std::sync::Arc::new)
+}
+/// True when `id` is a Session View clip (its length is its loop length, it has no start to trim).
+pub fn is_slot_clip(song: &Song, id: &str) -> bool { song.session.clips.iter().any(|c| c.id == id) }
+
 /// What the roll reads of its clip.
 #[derive(Clone, Debug)]
 pub struct ClipData {
@@ -70,7 +84,7 @@ pub struct ClipData {
 /// Reads a MIDI clip the way the roll shows it (model.ts: a MIDI clip's source ticks are the timeline's, shifted by its
 /// offset).
 pub fn clip_data(song: &Song, id: &str) -> Option<ClipData> {
-    let c = song.clips.iter().find(|c| c.id == id)?;
+    let c = find_clip(song, id)?;
     let notes = c.notes.clone()?;
     let fpt = 60.0 / 120.0 / PPQ * song.rate;
     let (o, len) = (c.span.o / fpt, c.span.n / fpt);
@@ -201,7 +215,7 @@ const HEAR_MS: u64 = 300;
 impl RollView {
     pub fn new(doc: Entity<Doc>, cx: &mut Context<Self>) -> RollView {
         cx.subscribe(&doc, |_, _, _: &DocEvent, cx| cx.notify()).detach();
-        let fields: Vec<(Field, Entity<TextField>)> = FIELDS.iter().map(|f| (*f, cx.new(|cx| TextField::number(cx)))).collect();
+        let fields: Vec<(Field, Entity<TextField>)> = FIELDS.iter().map(|f| (*f, cx.new(|cx| TextField::number(cx).light()))).collect();
         for (f, e) in &fields {
             let f = *f;
             cx.subscribe(e, move |this: &mut RollView, _, ev: &FieldEvent, cx| {
@@ -899,6 +913,12 @@ impl RollView {
                 let Some(back) = self.zoom_back.pop() else { return };
                 *self.view.borrow_mut() = back;
             }
+            // + and − (Live's zoom keys, Cmd too as the timeline's): in or out around the grid's middle.
+            "=" | "+" | "-" if !m.alt => {
+                let Some((v0, ppt)) = self.view.borrow().x else { return };
+                let f = if ev.keystroke.key == "-" { 1.0 / view::ZOOM_KEY } else { view::ZOOM_KEY };
+                self.view.borrow_mut().x = Some(view::zoom_at(v0, ppt, KEYS + g.grid_w() / 2.0, f));
+            }
             // Length from the keyboard (pick 36): a grid step, Option a 1/16 of one.
             "left" | "right" if !cmd && m.shift => {
                 let picked = self.selected_notes(&d);
@@ -926,11 +946,12 @@ impl RollView {
     /// last thing done. The roll gets the old column's width back.
     fn top_bar(&mut self, d: &ClipData, window: &mut Window, cx: &mut Context<Self>) -> gpui::Stateful<gpui::Div> {
         let song = self.doc.read(cx).song.clone();
-        let bar = div().id("roll-bar").flex().flex_none().items_center().gap(theme::sp(2.)).h(px(theme::H_CTL)).px(theme::sp(2.))
+        // A narrow window wraps the bar to more rows (as the Detail View's bar), so Notes, Tools and Preview stay in reach.
+        let bar = div().id("roll-bar").flex().flex_wrap().flex_none().items_center().gap(theme::sp(2.)).min_h(px(theme::H_CTL)).px(theme::sp(2.)).py(theme::sp(0.5))
             // Lighter panels P-h (Leo 2026-12-03): the fields fill-3 with no frame, the line under the bar debossed.
             .border_b_1().border_color(crate::kit::groove::clear()).child(crate::kit::groove::edge(crate::kit::groove::Side::Bottom))
-            .bg(theme::c(theme::FILL_1_SOLID)).text_size(px(theme::T_XS)).overflow_x_hidden();
-        let Some(c) = song.clips.iter().find(|c| c.id == d.id).cloned() else { return bar };
+            .bg(theme::c(theme::FILL_1_SOLID)).text_size(px(theme::T_XS));
+        let Some(c) = find_clip(&song, &d.id) else { return bar };
         let Some(map) = song.tempo.clone() else { return bar };
         let t = crate::clipprops::texts(&song, &c, None);
         let lp = c.ml;
@@ -953,14 +974,17 @@ impl RollView {
         let me = cx.entity().downgrade();
         let act = |f: fn(&mut RollView, &mut Context<RollView>)| { let me = me.clone(); move |_: &gpui::ClickEvent, _: &mut Window, cx: &mut gpui::App| { let _ = me.update(cx, |t, cx| { f(t, cx); cx.notify(); }); } };
         let looped = lp.is_some();
+        let slot = is_slot_clip(&song, &c.id);
         let others = c.alias.as_ref().map(|a| song.clips.iter().filter(|x| x.alias.as_ref() == Some(a) && x.id != c.id).count());
         let tab = self.tab;
         let me2 = me.clone();
         let open = move |to: Tab| { let me = me2.clone(); move |_: &gpui::ClickEvent, _: &mut Window, cx: &mut gpui::App| { let _ = me.update(cx, |t, cx| { t.tab = next_tab(t.tab, to); cx.notify(); }); } };
         bar.child(div().flex_none().max_w(px(LABEL_W * 2.0)).overflow_x_hidden().whitespace_nowrap().text_color(theme::c(theme::FG)).child(d.name.clone()))
             .child(sep())
-            .child(label("Start")).child(field(CF::Start, 64.)).child(Push::new("roll-start-set", "Set").small().on_click(act(|t, cx| t.set_to_playhead(true, cx))))
-            .child(label("End")).child(field(CF::End, 64.)).child(Push::new("roll-end-set", "Set").small().disabled(playhead <= c.span.s).on_click(act(|t, cx| t.set_to_playhead(false, cx))))
+            // A Session clip plays from its start for its length (looping): no place on the timeline to set.
+            .when(!slot, |b| b
+                .child(label("Start")).child(field(CF::Start, 64.)).child(Push::new("roll-start-set", "Set").small().on_click(act(|t, cx| t.set_to_playhead(true, cx))))
+                .child(label("End")).child(field(CF::End, 64.)).child(Push::new("roll-end-set", "Set").small().disabled(playhead <= c.span.s).on_click(act(|t, cx| t.set_to_playhead(false, cx)))))
             .child(label("Length")).child(field(CF::Length, 64.))
             .child(sep())
             .child(Push::new("roll-loop", "Loop").small().tone(if looped { Tone::Lit } else { Tone::Plain }).on_click(act(|t, cx| t.toggle_loop(cx))))
@@ -974,7 +998,8 @@ impl RollView {
             .child(Push::new("roll-tools-panel", "Tools").small().tone(if tab == Tab::Tools { Tone::Lit } else { Tone::Plain }).on_click(open(Tab::Tools)))
             .child(Push::new("roll-preview", "Preview").small().tone(if self.prefs.preview { Tone::Lit } else { Tone::Plain }).on_click(act(|t, _| t.toggle_preview())))
             .child(div().flex_none().whitespace_nowrap().text_color(theme::c(theme::FG_3)).child(editor_core::roll::settings::count_line(&d.notes)))
-            .child(div().flex_1().min_w_0().overflow_x_hidden().whitespace_nowrap().text_color(theme::c(theme::FG_2)).child(self.info.clone()))
+            // Nothing said: no box, so a wrapped bar has no empty row.
+            .when(!self.info.is_empty(), |b| b.child(div().flex_1().min_w(theme::sp(40.)).text_color(theme::c(theme::FG_2)).child(self.info.clone())))
     }
 
     /// The Notes or Tools panel beside the roll while its button is lit (closed: `Tab::Settings`, the roll full width).
@@ -1051,7 +1076,7 @@ impl RollView {
     }
     fn clip_now(&self, cx: &gpui::App) -> Option<(std::rc::Rc<Song>, std::sync::Arc<project::types::Clip>)> {
         let song = self.doc.read(cx).song.clone();
-        let c = song.clips.iter().find(|c| Some(&c.id) == self.clip.as_ref())?.clone();
+        let c = find_clip(&song, self.clip.as_ref()?)?;
         Some((song, c))
     }
     /// Start or End to the playhead (Set), one Undo step.
@@ -1062,7 +1087,16 @@ impl RollView {
     }
     fn trim(&mut self, span: Option<project::types::Span>, name: &str, cx: &mut Context<Self>) {
         let (Some(span), Some(id)) = (span, self.clip.clone()) else { return };
-        if self.clip_now(cx).is_some_and(|(_, c)| c.lock) { return; } // Lock Clip: no trimming
+        let Some((song, c)) = self.clip_now(cx) else { return };
+        if c.lock { return; } // Lock Clip: no trimming
+        if is_slot_clip(&song, &id) {
+            // A Session clip: only its length (its loop length, in ticks of the steady 120 BPM source) changes.
+            if span.s != c.span.s || span.o != c.span.o { return; }
+            let len = (span.n / (60.0 / 120.0 / PPQ * song.rate)).round();
+            self.doc.update(cx, |d, cx| d.write("Change Clip Length", cx, move |e| e.set_slot_clip(&id, project::edit::SlotFields { len: Some(len), ..Default::default() })));
+            self.info = "Change Clip Length".into();
+            return;
+        }
         self.doc.update(cx, |d, cx| d.write(name, cx, move |e| e.set_span(&id, span, true)));
         self.info = name.to_string();
     }
@@ -1153,7 +1187,7 @@ impl RollView {
 
     /// The bar over the lanes (Live 12's lane buttons): a button per lane (on shows it, at most two), More for the
     /// other controller lanes; its free part sizes the lanes (drawn by the canvas, dragged there).
-    fn lane_bar(&self, top: f32, cx: &mut Context<Self>) -> gpui::Stateful<gpui::Div> {
+    fn lane_bar(&self, bottom: f32, cx: &mut Context<Self>) -> gpui::Stateful<gpui::Div> {
         let me = cx.entity().downgrade();
         let cur = self.prefs.lanes.clone();
         let btn = |id: String, label: String, on: bool| {
@@ -1168,7 +1202,7 @@ impl RollView {
         };
         let extra = cur.iter().find(|l| !BAR_LANES.contains(&l.id().as_str())).cloned();
         div().id("roll-lanes").role(gpui::Role::Toolbar).aria_label("Lanes under the piano roll")
-            .absolute().left_0().right_0().top(px(top)).h(px(LANE_BAR)).flex().items_center().gap(theme::sp(1.)).px(theme::sp(1.))
+            .absolute().left_0().right_0().bottom(px(bottom)).h(px(LANE_BAR)).flex().items_center().gap(theme::sp(1.)).px(theme::sp(1.))
             .children(BAR_LANES.iter().map(|id| {
                 let l = Shown::parse(id).unwrap();
                 let (me, cur, l2) = (me.clone(), cur.clone(), l.clone());
@@ -1280,10 +1314,17 @@ impl Render for RollView {
         let (step, lanes, color, scale, clip, bar) = (self.step(), self.prefs.lanes.clone(), d.color, d.scale.clone(), d.clip, d.bar);
         let mut cc = d.cc.clone();
         if let Some((l, pts)) = &self.cc_draft { cc.insert(l.clone(), pts.clone()); }
-        // The bar sits where the last frame put the grid's bottom (a new height draws again, below); before the roll
-        // was first painted there is no such place, so it waits a frame instead of flashing at the top.
-        let (bar_top, painted) = { let g = &self.placed.borrow().1; (g.grid_bottom(), g.w > 0.0 && g.h > 0.0) };
-        let lane_bar = painted.then(|| self.lane_bar(bar_top, cx));
+        // The bar sits on the grid's bottom, held from the roll's bottom by the last frame's lanes (so a Detail View
+        // height drag moves it with the grid in the same frame; new lanes draw again, below); before the roll was first
+        // painted there is no such place, so it waits a frame instead of flashing at the top.
+        // The lanes as they are now (a drag on the bar sizing them, a lane shown or hidden) at the last frame's height.
+        let (bar_bottom, painted) = {
+            let mut g = self.placed.borrow().1.clone();
+            g.lanes = self.prefs.lanes.len();
+            g.lane_h = clamp_lane(self.prefs.lane_h, g.h, self.prefs.row, g.lanes);
+            (g.lane_bar_bottom(), g.w > 0.0 && g.h > 0.0)
+        };
+        let lane_bar = painted.then(|| self.lane_bar(bar_bottom, cx));
         // The lanes' menus (a lane's name, More ▾) and the notes' right-click menu: the Mac's own in the Mac app.
         if crate::kit::menu::native(cx) {
             if let Some((at, pos)) = self.menu.take() { let items = self.lane_menu(at, &d, cx); crate::kit::menu::pop_after(items, pos, 0., window, cx); }
@@ -1342,9 +1383,9 @@ impl Render for RollView {
                             move |b: Bounds<Pixels>, window, cx| {
                                 let (w, h) = (f32::from(b.size.width), f32::from(b.size.height));
                                 let g = this.read(cx).geom(&data, w, h);
-                                let (was, first) = { let p = &placed.borrow().1; (p.grid_bottom(), !(p.w > 0.0 && p.h > 0.0)) };
+                                let (was, first) = { let p = &placed.borrow().1; (p.lane_bar_bottom(), !(p.w > 0.0 && p.h > 0.0)) };
                                 *placed.borrow_mut() = ((f32::from(b.origin.x), f32::from(b.origin.y)), g.clone());
-                                if first || (was - g.grid_bottom()).abs() > 0.5 { // the lanes' bar follows, next frame
+                                if first || (was - g.lane_bar_bottom()).abs() > 0.5 { // the lanes' bar follows, next frame
                                     let me = this.downgrade();
                                     window.on_next_frame(move |_, cx| { let _ = me.update(cx, |_, cx| cx.notify()); });
                                 }
