@@ -223,7 +223,7 @@ impl Shell {
         if let Some(d) = &doc {
             cx.subscribe(d, |s: &mut Shell, _, ev: &crate::panels::DocEvent, cx| {
                 match ev {
-                    crate::panels::DocEvent::ShowChat { again: true } if s.side_open == Some("chat") => s.set_side(None, cx),
+                    crate::panels::DocEvent::ShowChat { again: true } if s.chat_showing(cx) => s.set_side(None, cx),
                     crate::panels::DocEvent::Compose | crate::panels::DocEvent::ShowChat { .. } => s.show_side("chat", cx),
                     _ => {}
                 }
@@ -286,6 +286,9 @@ impl Shell {
     /// The Chat's box has the keyboard.
     #[cfg(test)]
     pub(in crate::app) fn chat_box_focused(&self, window: &Window, cx: &App) -> bool { self.panels.as_ref().is_some_and(|p| p.2.read(cx).box_focused(window, cx)) }
+    /// The side panel on a tab, as View › Show Notes does.
+    #[cfg(test)]
+    pub(in crate::app) fn show_tab(&mut self, tab: &str, cx: &mut Context<Self>) { self.show_side(tab, cx) }
     #[cfg(feature = "shots")]
     pub(in crate::app) fn devices(&self) -> Option<Entity<DevicePanel>> { self.panels.as_ref().map(|p| p.1.clone()) }
     pub(in crate::app) fn browser(&self) -> Option<Entity<BrowserPanel>> { self.panels.as_ref().map(|p| p.0.clone()) }
@@ -1051,7 +1054,7 @@ impl Shell {
             .into_any_element())
     }
     /// The side panel is open on the Chat.
-    fn chat_showing(&self, cx: &App) -> bool {
+    pub(in crate::app) fn chat_showing(&self, cx: &App) -> bool {
         self.side_open == Some("chat") && self.panels.as_ref().is_some_and(|(_, _, s)| s.read(cx).chat_open())
     }
     /// View › Show Comments, Notes, Version History, Undo History: the side panel on that tab.

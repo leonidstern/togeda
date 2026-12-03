@@ -218,7 +218,7 @@ pub struct SidePanel {
     chat_seen: std::rc::Rc<std::cell::Cell<(usize, usize)>>,
     /// How many of the newest messages the Chat draws (Show Earlier Messages adds more): a long project's Chat of
     /// hundreds of messages took ~200 ms to lay out on every open.
-    chat_limit: usize,
+    chat_limit: std::cell::Cell<usize>,
     chat_behind: std::rc::Rc<std::cell::Cell<bool>>,
     kind: Kind,
     tab: Tab,
@@ -257,14 +257,8 @@ impl SidePanel {
                     this.want_focus = true;
                     cx.notify();
                 }
-                if let DocEvent::ShowChat { .. } = ev {
-                    this.want_focus = true;
-                    this.kind = Kind::Comments;
-                    this.tab = Tab::Chat;
-                    this.comments_tab = Tab::Chat;
-                    this.chat_seen.set((0, 0));
-                    cx.notify();
-                }
+                // ShowChat is the shell's: it opens or closes the Chat (show + focus_box), deciding from the tab shown
+                // before anything here changes it.
             }),
             cx.subscribe(&field, |this: &mut Self, _, ev: &FieldEvent, cx| {
                 match ev {
@@ -278,7 +272,7 @@ impl SidePanel {
         let versions = cx.new(|cx| super::versions::VersionsPanel::new(doc.clone(), cx));
         let notes = cx.new(|cx| super::notes::NotesEditor::new(doc.clone(), cx));
         let tab = if kind == Kind::Comments { Tab::Chat } else { Tab::Undo };
-        SidePanel { chat_scroll: gpui::ScrollHandle::new(), chat_seen: Default::default(), chat_limit: CHAT_LIMIT, chat_behind: Default::default(), versions, notes, doc, kind, tab, field, want_focus: false, line: None, picker: false, more: None, comments_tab: Tab::Chat, history_tab: Tab::Undo,
+        SidePanel { chat_scroll: gpui::ScrollHandle::new(), chat_seen: Default::default(), chat_limit: std::cell::Cell::new(CHAT_LIMIT), chat_behind: Default::default(), versions, notes, doc, kind, tab, field, want_focus: false, line: None, picker: false, more: None, comments_tab: Tab::Chat, history_tab: Tab::Undo,
             opened_at: super::now_ms(), back: Default::default(), _subs: subs }
     }
     pub fn kind(&self) -> Kind { self.kind }
@@ -308,7 +302,7 @@ impl SidePanel {
         self.tab = t;
         if k == Kind::Comments { self.comments_tab = t } else { self.history_tab = t }
         // Opening the Chat asks for the reviewers' comments again.
-        if t == Tab::Chat { self.pull_reviews(cx); self.chat_limit = CHAT_LIMIT; }
+        if t == Tab::Chat { self.pull_reviews(cx); self.chat_limit.set(CHAT_LIMIT); self.chat_seen.set((0, 0)); }
         cx.notify();
     }
     /// The Chat is the tab shown.
@@ -439,14 +433,18 @@ impl SidePanel {
         let (seen, seen_msgs) = self.chat_seen.replace((count, msgs.len()));
         let mine = msgs.len() > seen_msgs && msgs.last().is_some_and(|m| m.mine);
         if count > seen || (seen == 0 && !status.is_empty()) {
-            if at_bottom || mine || seen == 0 { self.chat_scroll.scroll_to_bottom(); self.chat_behind.set(false); } else { self.chat_behind.set(true); }
+            if at_bottom || mine || seen == 0 { self.chat_scroll.scroll_to_bottom(); self.chat_behind.set(false); } else {
+                self.chat_behind.set(true);
+                // A reader scrolled up keeps the same first message: the limit grows by what came in.
+                self.chat_limit.set(self.chat_limit.get() + msgs.len().saturating_sub(seen_msgs));
+            }
         } else if at_bottom { self.chat_behind.set(false); }
         // Only the newest messages are drawn; the rest wait behind Show Earlier Messages.
-        let earlier = msgs.len().saturating_sub(self.chat_limit);
+        let earlier = msgs.len().saturating_sub(self.chat_limit.get());
         let more_btn = (earlier > 0).then(|| {
             let this = cx.entity().downgrade();
             div().flex().justify_center().child(crate::kit::Push::new("chat-earlier", format!("Show Earlier Messages ({earlier})")).small()
-                .on_click(move |_, _, cx| { let _ = this.update(cx, |p, cx| { p.chat_limit += CHAT_LIMIT; cx.notify(); }); }))
+                .on_click(move |_, _, cx| { let _ = this.update(cx, |p, cx| { p.chat_limit.set(p.chat_limit.get() + CHAT_LIMIT); cx.notify(); }); }))
         });
         let jump = self.chat_behind.get().then(|| {
             let (h, behind) = (self.chat_scroll.clone(), self.chat_behind.clone());

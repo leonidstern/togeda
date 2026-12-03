@@ -144,7 +144,7 @@ impl Timeline {
         self.insert_press(hit, x, y, dbl, cx);
         true
     }
-    fn insert_press(&mut self, (id, lines, i, square): (String, Vec<inserts::Line>, usize, bool), x: f32, y: f32, dbl: bool, cx: &mut Context<Self>) {
+    fn insert_press(&mut self, (id, lines, i, square): (String, Vec<inserts::Line>, usize, bool), x: f32, y: f32, _dbl: bool, cx: &mut Context<Self>) {
         let l = &lines[i];
         if l.kind == inserts::Kind::Tail { return; } // where it plays and the like: the header's own click
         if let Some(doc) = self.doc.clone() { let t = id.clone(); doc.update(cx, |d, cx| d.select_track(Some(t), cx)); }
@@ -167,8 +167,7 @@ impl Timeline {
         }
         // A click on a plug-in opens its window and the next one closes it, as Pro Tools' inserts (Leo 2026-12-03, "plugin
         // window one click open second should close"): on letting go without a move (`ins_up`); a double-click's second
-        // press is that next click.
-        if dbl && !l.rack { return; }
+        // press is that next click, so it records its own press too.
         // The name: it may be dragged to another place or track.
         self.ins_drag = Some(InsDrag { track: id, unit: key, name: l.name.clone(), x0: x, y0: y, moved: false });
     }

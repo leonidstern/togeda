@@ -369,3 +369,17 @@ fn a_tracks_chat_button_pressed_again_closes_the_chat(cx: &mut TestAppContext) {
     press(cx);
     assert_eq!(shell.read_with(cx, |s, _| s.side_open()), None, "the same track's button closes it");
 }
+
+#[gpui::test]
+fn a_tracks_chat_button_over_notes_shows_the_chat(cx: &mut TestAppContext) {
+    let (shell, t, doc, cx, _dir) = open_shell(cx);
+    shell.update(cx, |s, cx| s.set_side(None, cx));
+    let id = t.read_with(cx, |t, _| t.data.project.tracks[0].id.clone());
+    let press = |cx: &mut VisualTestContext| { doc.update(cx, |d, cx| d.show_chat_for(id.clone(), "Drums".into(), cx)); cx.run_until_parked(); };
+    press(cx);
+    shell.update(cx, |s, cx| s.show_tab("notes", cx));
+    cx.run_until_parked();
+    assert!(!shell.read_with(cx, |s, cx| s.chat_showing(cx)), "Notes shows");
+    press(cx);
+    assert!(shell.read_with(cx, |s, cx| s.chat_showing(cx)), "the track's button brings the Chat back over Notes");
+}
