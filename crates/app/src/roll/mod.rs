@@ -20,6 +20,7 @@ mod pin;
 pub use editor_core::roll::prefs;
 pub use editor_core::roll::view;
 
+use crate::kit::ScrollBar;
 use crate::kit::{theme, Checkbox, Menu, MenuItem, Push, Select, Seg, Tone};
 use crate::kit::field::{FieldEvent, TextField};
 use gpui::Focusable;
@@ -1034,7 +1035,7 @@ impl RollView {
             .gap(theme::sp(1.5)).px(theme::sp(2.5)).py(theme::sp(2.))
             .border_r_1().border_color(theme::c(theme::EDGE)).bg(theme::c(theme::FILL_1))
             .text_size(px(theme::T_BASE))
-            .child(body))
+            .child(body).scroll_bar("roll-side"))
     }
 
     /// Notes: the selected notes' values (Bitwig's Inspector), the project's Scale, Fold, Draw (B) and Snap to Key.

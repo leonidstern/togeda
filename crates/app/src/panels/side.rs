@@ -5,6 +5,7 @@
 //! Versions lists the project's versions (name and time only, Leo's rule; no auto versions), Undo lists your undo
 //! steps, newest on top.
 //! Agent edits show as cards (agent_cards.rs) and Ask Agent runs the person's Claude Code (agent_state.rs). Not yet here: voice notes.
+use crate::kit::ScrollBar;
 use super::state::{Doc, DocEvent};
 use crate::kit::{theme, FieldEvent, MenuItem, Push, Seg, TextField, Tone};
 use gpui::{App, Context, Entity, Focusable, FontWeight, SharedString, Subscription, Window, div, prelude::*, px};
@@ -524,7 +525,7 @@ impl SidePanel {
             list = list.child(div().my(theme::sp(2.)).px(theme::sp(1.)).text_size(px(theme::T_SM)).text_color(theme::c(theme::FG_2)).child("Your edits will show here. Click one to go back to it."));
         }
         div().flex().flex_col().flex_1().min_h_0()
-            .child(list)
+            .child(list.scroll_bar(format!("undo-{}", cx.entity_id())))
             .child(div().flex_none().px(theme::sp(3.)).pb(theme::sp(3.)).text_size(px(theme::T_SM)).text_color(theme::c(theme::FG_2))
                 .child("Your own edits in this tab, up to 200. To go further back, use Versions."))
             .into_any_element()

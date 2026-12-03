@@ -59,7 +59,7 @@ pub fn field_row_to(label: &str, label_w: f32, field: &gpui::Entity<super::TextF
     row(words, label_w, control, line)
 }
 fn label_div(label: &str, label_w: f32) -> Div {
-    div().w(px(label_w)).flex_none().text_size(px(theme::T_SM)).text_color(theme::c(theme::FG_2)).child(label.to_string())
+    div().w(px(label_w)).flex_none().text_size(px(theme::T_XS)).text_color(theme::c(theme::FG_2)).child(label.to_string())
 }
 fn row(label: impl IntoElement, label_w: f32, control: impl IntoElement, line: Option<String>) -> AnyElement {
     div()

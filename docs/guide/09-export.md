@@ -51,7 +51,10 @@ the project has a picture.
   `Session info.txt` (with the project's
   [Notes](02-working-together.md#notes)). **For Mixing**
   stems are pre-fader and pre-pan at unity gain, for an engineer. **As
-  Heard** stems are post-fader and add up to the mix. Untick tracks you don't
+  Heard** stems are post-fader and add up to the mix. A muted or inactive
+  track, and every track inside a muted or inactive group, gets no stem and
+  its plug-ins aren't printed, so the stems hold only what you hear. The
+  other stems keep their numbers. Untick tracks you don't
   want, or use **All**, **None** or **Selected Tracks** (the selected track
   and the tracks of the selected clips).
 - **Mix**: one stereo WAV, for mastering. Togeda adds no limiter and no

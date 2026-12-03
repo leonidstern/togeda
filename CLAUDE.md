@@ -121,6 +121,10 @@ follow, add one line here in the same PR.
   Five runner copies there (Leo 2026-12-01, "run 5", "do recs"): `mac-studio-1..5`, five jobs side by side; a
   job's database and ports come from `.github/runner/slot.sh` (per copy, never fixed), and the long manual jobs
   (GPUI bench, GPUI editor on a Mac) ask for `togeda-mac-heavy`, which only copy 1 carries.
+- Togeda Edge (Leo 2026-12-03, "can i always have edge build?"): after each merge to main that touches the app, the
+  Mac Studio's heavy runner builds "Togeda Edge" (`bundle.sh --edge`, own bundle id, port 47820, no updates) and installs
+  it in /Users/Shared/Togeda Edge (linked from /Applications), never over an open Edge (edge.yml, docs/dev/setup.md).
+  Togeda.app stays the released fallback.
 - **Heavy tests run on Leo's computer** (Leo 2026-10-29): CI's smoke job
   keeps only smoke; the other browser e2e tests
   run with `web/scripts/local-tests.sh`, optionally nightly. A new e2e test
@@ -253,6 +257,9 @@ follow, add one line here in the same PR.
   design/tokens.json is `oklch(L% C H)` (design/oklch.mjs makes the same hexes for theme.css/theme.rs); the Mac app's
   windows are Display P3 (`theme::p3_window`), colors converted exactly, picture frames in P3; only Level, Danger and
   Fade lime are wide (`{oklch, p3}`). Not taken: warning/accent in P3 (4), track colors in P3 (5), rounded OKLCH (6).
+- Compact controls as in Live (Leo 2026-12-03, "shrink inputs like live", Live size on the card): fields, buttons,
+  pickers and segments are 20 px (ctl; ctl-sm 16, ctl-xs 14) with 11 px words (small ones 10), set in design/tokens.json;
+  the Clip View's labels and units match them.
 - **Font weights Regular (400) to Medium (500) only.** Never semibold/bold
   or CSS weight 600+.
 - **Inter everywhere** (Leo 2026-12-02, "i like chromium inter best", over SF Pro Display): the native app bundles it
@@ -1487,6 +1494,7 @@ follow, add one line here in the same PR.
   reports (model.ts `syncParams`, lanes excepted), so a patch loaded in a plug-in's own window prints,
   bounces and reopens as heard. The M4A copy writes its own AudioSpecificConfig (WebKit's encoder hands
   an esds) and an edit list for the encoder's priming (measured once, 2112 on Apple);
+- Muted out of stems (Leo 2026-12-03, "work with muted or turned off like others", "muted/off groups" too): a muted or Inactive track, and every track inside a muted or Inactive group (or playing into a muted track), gets no stem and no print (`export::stem_skip`, `export_print_tracks`, `project::silence`; a track there with sends still prints for the returns); the other stems keep their numbers. Commit Track still prints a muted track.
 - Exports made in the app (Leo 2026-11-30, "can export be native", then "do 1 and 3"): in the Togeda window
   a mix and stems render in the app's process (the page's snapshot and passes, prints tapped, the engine's export
   code, same samples) straight into the project's Bounced Files with Show in Finder, and To Share is made with

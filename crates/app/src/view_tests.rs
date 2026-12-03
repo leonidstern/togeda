@@ -25,12 +25,13 @@ impl Render for Controls {
 fn a_click_ticks_a_checkbox_and_picks_a_segment(cx: &mut TestAppContext) {
     let (view, cx) = cx.add_window_view(|_, _| Controls { ticked: false, mode: "stems".into() });
     cx.run_until_parked();
-    cx.simulate_click(point(px(7.), px(11.)), Modifiers::default()); // the checkbox's box (14 px, in a 22 px row) // ds-ok: a test's own layout
+    let row = crate::kit::theme::H_CTL_SM; // the checkbox's row; its box sits in the middle
+    cx.simulate_click(point(px(7.), px(row / 2.)), Modifiers::default()); // ds-ok: a test's own layout
     assert!(view.read_with(cx, |v, _| v.ticked), "the first click ticks it");
-    cx.simulate_click(point(px(7.), px(11.)), Modifiers::default()); // ds-ok: a test's own layout
+    cx.simulate_click(point(px(7.), px(row / 2.)), Modifiers::default()); // ds-ok: a test's own layout
     assert!(!view.read_with(cx, |v, _| v.ticked), "the second unticks it");
-    // The Seg sits under the 22 px row: its second item starts after "Stems" (at least 60 px in).
-    cx.simulate_click(point(px(90.), px(22. + 14.)), Modifiers::default()); // ds-ok: a test's own layout
+    // The Seg sits under the checkbox's row: its second item starts after "Stems" (at least 50 px in).
+    cx.simulate_click(point(px(70.), px(row + crate::kit::theme::H_CTL / 2.)), Modifiers::default()); // ds-ok: a test's own layout
     assert_eq!(view.read_with(cx, |v, _| v.mode.clone()), "mix");
 }
 

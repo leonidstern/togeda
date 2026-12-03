@@ -9,6 +9,7 @@
 //! arrangement shows: Tab into Session View leaves it.
 //! The controllers come in through the app (`midi`); the logic is editor_core's midimap.rs and midimap_targets.rs.
 //! Mappings are the person's own, kept in their config folder, never in the project.
+use crate::kit::ScrollBar;
 use super::timeline_float::small;
 use super::Timeline;
 use crate::panels::audio::{controllers, pop, tab_row, LiveOf};
@@ -377,7 +378,7 @@ impl Timeline {
             .child(Push::new("midi-map-mode", "Map Mode").small()
                 .on_click(|_, w, cx| w.dispatch_action(Box::new(crate::commands::MidiMapMode), cx)));
         let page = self.midi_controllers(cx);
-        Some(pop("midi-menu", "MIDI", MENU_W).occlude().child(head).child(div().id("midi-page").flex_1().min_h_0().overflow_y_scroll().child(page)).into_any_element())
+        Some(pop("midi-menu", "MIDI", MENU_W).occlude().child(head).child(div().id("midi-page").flex_1().min_h_0().overflow_y_scroll().child(page).scroll_bar("midi-page")).into_any_element())
     }
 
     /// Controllers: each with Use (its knobs, keys and buttons come in) and Feedback (its lights and motor faders follow).
@@ -491,7 +492,7 @@ impl Timeline {
             .child(div().flex().flex_col().gap(theme::sp(1.)).child(section("Selected track".into())).child(selected))
             .children(sends.map(|(t, w)| div().flex().flex_col().gap(theme::sp(1.)).child(section(t)).child(w)))
             .child(small("Cmd+M or Esc ends Map mode.", theme::FG_3))
-            .into_any_element()
+            .scroll_bar("mapping-browser").into_any_element()
     }
 
     /// The selected row's settings under the table: Takeover and Knob for a knob or fader, and Delete.
