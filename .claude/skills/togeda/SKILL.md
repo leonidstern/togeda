@@ -355,7 +355,9 @@ out = { kind = "gain", input = "dc * amp * 0.08" }                  # voices add
   condition), reading `note`, `velocity`, `k`, `rand` (0..1, new each time), `beat`, `bpm` and the knobs; a made note
   lasts its `length`, or with none (0) ends as long after its start as the played note did. `[arp]` (alone, or after rules) plays held notes one at a time (`order` up, down, updown, played,
   random; `rate` in beats, `octaves`, `gate` 0..1 of a step). It goes on a MIDI track, before the instrument.
-  `device test` reports what its test phrase became and any note that never ends.
+  `device test` reports what its test phrase became and any note that never ends. Made notes on one pitch that
+  overlap: a later one starts it again and only the last end stops it; two within 20 ms of each other (a chord's
+  note on the played key, bounces landing together) join into one note lasting to the later end.
 
 ```toml
 name = "Strum Up"

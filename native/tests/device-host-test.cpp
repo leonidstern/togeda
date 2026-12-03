@@ -498,6 +498,21 @@ int main() {
             check(p && has(got, 0, 0x90, 60, 100) && has(got, 6000, 0x80, 60, -1) && has(got, 6000, 0x90, 60, 100) && !has(got, 12000, 0x80, 60, -1) && has(got, 18000, 0x80, 60, -1),
                   "a MIDI device's notes on one pitch: the next starts it again, only the last off ends it");
         }
+        // Two notes a MIDI device makes on one pitch at (nearly) the same time: one note lasting to the later end,
+        // never one cut to 0 s by the other's start (a chord's note on the played key; bounces landing together).
+        {
+            const std::string twice =  // the note twice, 24 frames apart; the second rings 1 beat on its own
+                "TDV1\nname Twice\nkind midi\nnode rule 2\nin 0 vn\nin 1 vv\nin 2 vk k0.001 *\nin 3 k1\nin 4 vk k1 *\nsource\n";
+            auto p = makeDevice(twice, 48000, 128, err);
+            auto got = p ? made(*p, 48000, {msg(0, 0x90, 60, 100), msg(4800, 0x80, 60, 0)}) : std::vector<MidiEvent>{};
+            int ons = 0, offs = 0, firstOff = -1;
+            for (const auto& e : got) {
+                if ((e.status & 0xF0) == 0x90 && e.data2 > 0) ++ons;
+                else if ((e.status & 0xF0) == 0x80) { ++offs; if (firstOff < 0) firstOff = e.frame; }
+            }
+            check(p && ons == 1 && offs == 1 && has(got, 0, 0x90, 60, 100) && firstOff == 24 + 24000,
+                  "two notes on one pitch at once join: one note, to the later end (no 0 s note)");
+        }
         // A reset right after a steal: the stolen voice's fade doesn't play on into silence.
         {
             auto p = makeDevice(kSine, 48000, 128, err);
@@ -527,8 +542,9 @@ int main() {
                 "TDV1\nname Wait\nkind midi\nnode rule 16\nin 0 vn vk +\nin 1 vv\nin 2 k64\nin 3 k1\nin 4 k0\nsource\n";
             auto p = makeDevice(later, 48000, 128, err);
             std::vector<MidiEvent> in;
-            for (int i = 0; i < 64; ++i) in.push_back(msg(i * 128, 0x90, 36 + i, 100));           // 1,024 notes asked for
-            for (int i = 0; i < 64; ++i) in.push_back(msg(20000 + i * 128, 0x80, 36 + i, 0));     // all let go before any is due
+            // 1,024 notes asked for, keys over 20 ms apart (a pitch two keys make sooner joins into one note)
+            for (int i = 0; i < 64; ++i) in.push_back(msg(i * 1024, 0x90, 36 + i, 100));
+            for (int i = 0; i < 64; ++i) in.push_back(msg(70000 + i * 128, 0x80, 36 + i, 0));     // all let go before any is due
             auto got = p ? made(*p, 48000 * 34, in) : std::vector<MidiEvent>{};
             int on[128] = {}, ons = 0, left = 0;
             for (const auto& e : got) {

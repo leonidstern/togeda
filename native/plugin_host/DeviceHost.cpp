@@ -777,11 +777,13 @@ public:
         madeBase_ = o.madeBase_;
         for (int i = 0; i < nMade_; ++i) made_[i] = o.made_[i];
         std::memcpy(sounding_, o.sounding_, sizeof sounding_);
+        std::memcpy(startAt_, o.startAt_, sizeof startAt_);
     }
 
 private:
     // ---- MIDI devices (DEV-12) ----
     static constexpr int kQueue = 1024, kPerNote = 64;
+    static constexpr double kMerge = 0.02;  // s: a note on a sounding pitch this soon after it joins it
     struct Sched { double at; uint8_t st, d1, d2; };
     struct Played { bool on = false; uint8_t ch = 0; int n = 0; uint8_t pitch[kPerNote]; double delay[kPerNote]; };
     struct Held { uint8_t pitch, vel, ch; };
@@ -797,6 +799,7 @@ private:
     int nMade_ = 0, madeBase_ = 0;
     int owed_ = 0;                    // offs the held keys will need (their notes' count)
     uint16_t sounding_[16][128] = {};  // notes made and not yet ended, per channel and pitch (at most kQueue)
+    double startAt_[16][128] = {};     // when each pitch last started (now_'s frames)
 
     // The offs owed to held keys keep their room: anything else goes in only past it, so a key's release always fits.
     void schedule(double at, uint8_t st, uint8_t d1, uint8_t d2) DAW_NONBLOCKING {
@@ -920,7 +923,9 @@ private:
         // What is due in this block goes out, at its frame; the rest waits.
         int done = 0;
         // Notes on one pitch that overlap (an echo over its note, repeats): the second starts it again and only the
-        // last note-off ends it, so no note is cut by another's end.
+        // last note-off ends it, so no note is cut by another's end. One that comes within kMerge of the note it
+        // overlaps (a chord's note and a key on the same pitch, a bounce landing on the last) joins it instead: one
+        // note lasting to the later end, never a note cut to nothing.
         // A full block's worth made: the rest waits for the next block (nothing is dropped, the counts stay true).
         while (done < nq_ && q_[done].at < now_ + frames && nMade_ + 2 <= kMaxEvents) {
             const Sched& q = q_[done++];
@@ -928,8 +933,11 @@ private:
             const int type = q.st & 0xF0;
             uint16_t& n = sounding_[q.st & 0x0F][q.d1 & 0x7F];
             if (type == 0x90 && q.d2 > 0) {
+                double& began = startAt_[q.st & 0x0F][q.d1 & 0x7F];
+                if (n > 0 && q.at - began < kMerge * sr_) { ++n; continue; }
                 if (n > 0 && nMade_ < kMaxEvents) made_[nMade_++] = {f, uint8_t(0x80 | (q.st & 0x0F)), q.d1, 0, 0};
                 ++n;
+                began = q.at;
             } else if (type == 0x80 || type == 0x90) {
                 if (n > 1) { --n; continue; }
                 n = 0;
