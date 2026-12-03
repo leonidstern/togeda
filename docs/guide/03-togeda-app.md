@@ -633,11 +633,14 @@ selected.
   many plug-ins it shows. A filter you picked stays as a tag over the list:
   click it to pick another, **×** shows them all again. Filters work in a
   collection too.
-- A plug-in's format (AU, VST3, CLAP) shows only when you have it in more
-  than one.
+- **Makers' folders:** plug-ins sit in a folder per maker, closed until you
+  click one, so even a big collection fits on one screen. A click on the
+  folder's name opens or closes it.
+- **One line a plug-in:** a plug-in you have as AU and VST3 shows once, as its
+  AU (else VST3, else CLAP). Pick **Format** in **+ Filter** to use another.
 - **A plug-in's sounds:** click **›** at the end of a plug-in's line. The list
   shows its sounds, from **Library** (Omnisphere, Keyscape and Trilian patches
-  from your own Spectrasonics library), **Its Presets** (its preset files, the
+  from your own Spectrasonics library), **Its Presets** (its preset files in every format you have, the
   ones Logic and the plug-in save) and **Mine** (your saved presets): pick
   one at the top right. The search finds sounds inside it. **‹** before the
   plug-in's name goes back.

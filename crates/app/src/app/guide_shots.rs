@@ -392,6 +392,7 @@ fn some_plugins(sh: &mut Shooter) -> Result<()> {
         pd("au:omnisphere", "AU", "Omnisphere", "Spectrasonics", "Instrument", "Instrument|Synth"),
         pd("au:keyscape", "AU", "Keyscape", "Spectrasonics", "Instrument", "Instrument|Piano"),
         pd("au:aulowpass", "AU", "AULowpass", "Apple", "Effect", ""),
+        pd("vst3:hg2", "VST3", "Black Box Analog Design HG-2", "Plugin Alliance", "Effect", "Fx|Saturation"),
     ];
     sh.with_browser(|b, cx| {
         b.library().update(cx, |l, cx| { l.plugins = list; l.app = true; cx.notify(); });
@@ -400,11 +401,20 @@ fn some_plugins(sh: &mut Shooter) -> Result<()> {
 }
 fn browser_plugins(sh: &mut Shooter, _: &Ids) -> Result<()> {
     some_plugins(sh)?;
-    sh.with_browser(|b, cx| b.show_for_picture(Some((editor_core::plugin_filters::Which::Kind, "Audio Effects")), None, cx))
+    // Makers' folders start closed; two opened, one with a name long enough to wrap.
+    sh.with_browser(|b, cx| {
+        b.show_for_picture(Some((editor_core::plugin_filters::Which::Kind, "Audio Effects")), None, cx);
+        b.toggle_group("v:FabFilter", cx);
+        b.toggle_group("v:Plugin Alliance", cx);
+    })
 }
 fn collections_browser(sh: &mut Shooter, _: &Ids) -> Result<()> {
     some_plugins(sh)?;
-    sh.with_browser(|b, cx| b.collections_for_picture(&[("FabFilter", "Pro-Q 4", 0), ("FabFilter", "Pro-C 2", 0), ("Valhalla DSP", "ValhallaVintageVerb", 0), ("u-he", "Diva", 1), ("FabFilter", "Pro-L 2", 3)], 0, cx))
+    sh.with_browser(|b, cx| {
+        b.collections_for_picture(&[("FabFilter", "Pro-Q 4", 0), ("FabFilter", "Pro-C 2", 0), ("Valhalla DSP", "ValhallaVintageVerb", 0), ("u-he", "Diva", 1), ("FabFilter", "Pro-L 2", 3)], 0, cx);
+        b.toggle_group("v:FabFilter", cx);
+        b.toggle_group("v:Valhalla DSP", cx);
+    })
 }
 fn browser_sounds(sh: &mut Shooter, _: &Ids) -> Result<()> {
     some_plugins(sh)?;
