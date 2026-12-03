@@ -74,6 +74,8 @@ pub static PAGES: &[Page] = &[
         about: "List rows for the browser to pick from, on Projects (with a short Plug-ins list) and Sections at the panel's real width. R1 is today's.", draw: super::browser_rows::browser_row_options },
     Page { name: "Lighter panels", group: Group::Timeline, covers: &[], keys: "",
         about: "Panels that still have the heavy look the track headers lost with H6, each part now and then lighter: no black inside, fields fill-3 with no frame, lists on fill-1 rows, dividers debossed.", draw: super::panels_light::panels_light },
+    Page { name: "Plug-in card system", group: Group::Timeline, covers: &[], keys: "",
+        about: "One anatomy for every plug-in card (title bar, sound line, a body of 56 pt units, foot) with kit controls only: six ways to lay cards out (CA-CF) for an EQ, compressor, reverb, synth, kit and user device, and five ways for Ask Agent to build a look (AA-AE).", draw: super::card_system::card_system },
 ];
 
 fn ink() -> gpui::Hsla { theme::c(theme::FG_2) }
