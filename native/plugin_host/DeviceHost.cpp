@@ -12,6 +12,9 @@
 #include <vector>
 
 #include "daw/rt.h"
+#if defined(__x86_64__) || defined(_M_X64)
+#include <xmmintrin.h>
+#endif
 #include "Protocol.h"
 
 namespace bridge {
@@ -50,7 +53,7 @@ enum Kind : uint8_t { kGain, kMix, kPan, kFilter, kDelay, kAllpass, kComb, kLfo,
 struct KindInfo { const char* name; int inputs; };
 constexpr KindInfo kKindInfo[kKinds] = {
     {"gain", 2}, {"mix", 2}, {"pan", 2}, {"filter", 4}, {"delay", 3}, {"allpass", 3}, {"comb", 4},
-    {"lfo", 3}, {"env", 5}, {"follower", 3}, {"saturate", 2}, {"compress", 7}, {"sh", 2}, {"slew", 2}, {"noise", 0}, {"osc", 5}, {"rule", 4}, {"arp", 3},
+    {"lfo", 3}, {"env", 5}, {"follower", 3}, {"saturate", 2}, {"compress", 7}, {"sh", 2}, {"slew", 2}, {"noise", 0}, {"osc", 5}, {"rule", 5}, {"arp", 3},
     {"fm", 4}, {"pluck", 4}, {"impulse", 2}, {"resonator", 3}, {"sample", 4}, {"grain", 6}, {"wavetable", 3},
     {"morph", 4}, {"unison", 4}, {"harmonia", 5}, {"ringmod", 3}, {"freqshift", 3}, {"crush", 4}, {"stages", 9}, {"chaos", 2}, {"table", 2}, {"record", 4}, {"history", 1}, {"counter", 3},
 };
@@ -61,7 +64,7 @@ bool playsSample(int k) { return k == kSample || k == kGrain || k == kWavetable;
 constexpr int kGrains = 16, kTableCycle = 2048;
 
 enum Op : uint8_t {
-    oConst, oParam, oNode, oIn, oSide, oSr, oBeat, oNote, oFreq, oVel, oGate, oPress, oSlide, oVoice, oVoices, oK, oRand,  // push
+    oConst, oParam, oNode, oIn, oSide, oSr, oBeat, oInL, oInR, oChan, oBpm, oNote, oFreq, oVel, oGate, oPress, oSlide, oVoice, oVoices, oK, oRand,  // push
     oNeg, oNot, oSin, oCos, oTan, oTanh, oExp, oLog, oLog2, oSqrt, oAbs, oFloor, oCeil, oFract,  // one in
     oDb, oToDb, oMtof, oFtom, oSign, oCc,
     oAdd, oSub, oMul, oDiv, oMod, oPow, oLt, oGt, oLe, oGe, oEq, oNe, oAnd, oOr, oMin, oMax,      // two in
@@ -218,6 +221,10 @@ bool parse(const std::string& text, Program& p, std::string& err) {
                     else if (t == "s") tok = {oSide};
                     else if (t == "sr") tok = {oSr};
                     else if (t == "beat") tok = {oBeat};
+                    else if (t == "il") tok = {oInL};
+                    else if (t == "ir") tok = {oInR};
+                    else if (t == "ch") tok = {oChan};
+                    else if (t == "bpm") tok = {oBpm};
                     else if (t == "vn") tok = {oNote};
                     else if (t == "vf") tok = {oFreq};
                     else if (t == "vv") tok = {oVel};
@@ -315,6 +322,10 @@ bool parse(const std::string& text, Program& p, std::string& err) {
                 else if (t == "s") tok = {oSide};
                 else if (t == "sr") tok = {oSr};
                 else if (t == "beat") tok = {oBeat};
+                else if (t == "il") tok = {oInL};
+                else if (t == "ir") tok = {oInR};
+                else if (t == "ch") tok = {oChan};
+                else if (t == "bpm") tok = {oBpm};
                 else if (t == "vn") tok = {oNote};
                 else if (t == "vf") tok = {oFreq};
                 else if (t == "vv") tok = {oVel};
@@ -359,6 +370,8 @@ bool parse(const std::string& text, Program& p, std::string& err) {
     }
     // An osc from before sync and drift (3 inputs): both off.
     for (auto& n : p.nodes) if (n.kind == kOsc && n.in.size() == 3) { n.in.push_back({Tok{oConst, 0, 0}}); n.in.push_back({Tok{oConst, 0, 0}}); }
+    // A rule from before `length` (4 inputs): 0, its notes end with the played one.
+    for (auto& n : p.nodes) if (n.kind == kRule && n.in.size() == 4) n.in.push_back({Tok{oConst, 0, 0}});
     // Names in range, and every block has its inputs.
     for (const auto& n : p.nodes) {
         if (int(n.in.size()) != kKindInfo[n.kind].inputs) { line = kKindInfo[n.kind].name; return fail("wrong number of inputs"); }
@@ -388,6 +401,26 @@ bool parse(const std::string& text, Program& p, std::string& err) {
     return true;
 }
 
+// Denormals off while a device runs, whatever thread runs it (a chain's thread already has them off; a test, a
+// headless print or a host that doesn't would otherwise run its filters, combs and reverbs' tails many times slower).
+// The thread's own setting comes back after.
+struct NoDenormals {
+#if defined(__x86_64__) || defined(_M_X64)
+    unsigned was = _mm_getcsr();
+    NoDenormals() DAW_NONBLOCKING { _mm_setcsr(was | 0x8040); }  // FTZ and DAZ
+    ~NoDenormals() DAW_NONBLOCKING { _mm_setcsr(was); }
+#elif defined(__aarch64__)
+    uint64_t was = 0;
+    NoDenormals() DAW_NONBLOCKING {
+        __asm__ __volatile__("mrs %0, fpcr" : "=r"(was));
+        __asm__ __volatile__("msr fpcr, %0" : : "r"(was | (uint64_t(1) << 24)));  // FZ
+    }
+    ~NoDenormals() DAW_NONBLOCKING { __asm__ __volatile__("msr fpcr, %0" : : "r"(was)); }
+#endif
+    NoDenormals(const NoDenormals&) = delete;
+    NoDenormals& operator=(const NoDenormals&) = delete;
+};
+
 // One sample of an expr for one channel. A stack the parser checked: never deeper than kStack.
 struct Vals {
     const double* params;
@@ -398,6 +431,7 @@ struct Vals {
     double voice = 0, voices = 0;                  // which voice this is, how many sound (DEV-18)
     const double* cc = nullptr;                    // the controllers heard last, 0..1 (DEV-18)
     double k = 0, rnd = 0;                         // a MIDI device's rule: which repeat, a random number
+    double bpm = 120;                              // the song's tempo here
 };
 inline double evalExpr(const Expr& e, const Vals& v, int c) DAW_NONBLOCKING {
     double st[kStack];
@@ -411,6 +445,10 @@ inline double evalExpr(const Expr& e, const Vals& v, int c) DAW_NONBLOCKING {
             case oSide: st[sp++] = v.side[c]; break;
             case oSr: st[sp++] = v.sr; break;
             case oBeat: st[sp++] = v.beat; break;
+            case oInL: st[sp++] = v.in[0]; break;   // the input's left and right, read from either channel
+            case oInR: st[sp++] = v.in[1]; break;
+            case oChan: st[sp++] = c; break;         // 0 while the left channel runs, 1 the right
+            case oBpm: st[sp++] = v.bpm; break;
             case oNote: st[sp++] = v.note; break;
             case oFreq: st[sp++] = v.freq; break;
             case oVel: st[sp++] = v.vel; break;
@@ -579,6 +617,7 @@ public:
         }
         const double q0 = quartersOf(t), qps = t.bpm / 60.0 / t.rate;
         Vals v{smooth_, nullptr, {0, 0}, {0, 0}, sr_, 0};
+        v.bpm = t.bpm > 0 ? t.bpm : 120;
         int e = 0;
         for (int s = 0; s < frames; ++s) {
             for (size_t i = 0; i < np; ++i) {
@@ -586,11 +625,13 @@ public:
                 smooth_[i] = pd.steps > 1 ? target[i] : target[i] + (smooth_[i] - target[i]) * smoothCoef_;
             }
             for (; e < nev && ev[e].frame <= s; ++e) note(ev[e]);
-            v.in[0] = inL[s];
-            v.in[1] = inR[s];
+            // NaN or infinity in (a broken plug-in before it): silence, so its filters and delays don't keep it for good.
+            const auto fin = [](float x) { return std::isfinite(x) ? double(x) : 0.0; };
+            v.in[0] = fin(inL[s]);
+            v.in[1] = fin(inR[s]);
             // `sidechain`: the track picked on the card, before its plug-ins (silence when none is picked).
-            v.side[0] = sideL ? sideL[s] : 0.0;
-            v.side[1] = sideR ? sideR[s] : 0.0;
+            v.side[0] = sideL ? fin(sideL[s]) : 0.0;
+            v.side[1] = sideR ? fin(sideR[s]) : 0.0;
             v.beat = beat_ = q0 + s * qps;
             v.cc = cc_.data();
             double l = 0, r = 0;
@@ -605,8 +646,10 @@ public:
                     v.slide = chSlide_[size_t(lastCh_)];
                 }
                 const auto& o = step(p, v, st_[0], out_[0]);
-                l = p.modulator ? inL[s] : o[0];
-                r = p.modulator ? inR[s] : o[1];
+                // A state gone past numbers (a filter pushed too far): start its blocks again rather than stay silent.
+                if (!std::isfinite(o[0]) || !std::isfinite(o[1])) clearVoice(0);
+                l = p.modulator ? v.in[0] : o[0];
+                r = p.modulator ? v.in[1] : o[1];
                 // Displays: each block's lowest and highest (DEV-19).
                 for (size_t d = 0; d < p.shows.size(); ++d) {
                     if (p.shows[d].e.empty()) continue;
@@ -641,7 +684,9 @@ public:
                     v.slide = chSlide_[size_t(x.ch)];
                     v.gate = (x.key || x.pedal) ? 1 : 0;
                     const auto& o = step(p, v, st_[k], out_[k]);
-                    const double a = std::isfinite(o[0]) ? o[0] : 0, b = std::isfinite(o[1]) ? o[1] : 0;
+                    const bool broken = !std::isfinite(o[0]) || !std::isfinite(o[1]);
+                    const double a = broken ? 0 : o[0], b = broken ? 0 : o[1];
+                    if (broken) clearVoice(k);
                     l += a;
                     r += b;
                     // Let go and quiet for 50 ms (or let go 30 s, a drone that never ends): the voice is free again.
@@ -761,8 +806,11 @@ private:
                 const int nv = int(std::lround(std::clamp(vv, 0.0, 1.0) * 127));
                 if (nv < 1) continue;
                 const double d = beats(evalExpr(r.in[2], v, 0), bpm);
+                // Its own length in beats (0: as long as the played note, or the arp step).
+                const double own = beats(evalExpr(r.in[4], v, 0), bpm);
                 schedule(at + d, uint8_t(0x90 | ch), uint8_t(np), uint8_t(nv));
-                if (len > 0) schedule(at + d + len, uint8_t(0x80 | ch), uint8_t(np), 0);
+                if (own > 0) schedule(at + d + std::max(1.0, own), uint8_t(0x80 | ch), uint8_t(np), 0);
+                else if (len > 0) schedule(at + d + len, uint8_t(0x80 | ch), uint8_t(np), 0);
                 else if (pl->n < kPerNote) { pl->pitch[pl->n] = uint8_t(np); pl->delay[pl->n] = d; ++pl->n; }
             }
         }
@@ -780,6 +828,7 @@ private:
         const NodeDesc* arp = nullptr;
         for (const auto& n : p.nodes) if (n.kind == kArp) arp = &n;
         Vals v{params, nullptr, {0, 0}, {0, 0}, sr_, 0};
+        v.bpm = t.bpm > 0 ? t.bpm : 120;
         const double q0 = quartersOf(t), qps = t.bpm / 60.0 / t.rate;
         for (int e = 0; e < nev; ++e) {
             const MidiEvent& m = ev[e];
@@ -1629,6 +1678,7 @@ public:
         if (old_ && retire(old_)) old_ = nullptr;
     }
     bool process(float* left, float* right, int frames, const BlockTime& t) DAW_NONBLOCKING override {
+        const NoDenormals flush;
         frames = std::min(frames, maxFrames_);
         if (!old_) {
             if (Runtime* n = pending_.exchange(nullptr)) {

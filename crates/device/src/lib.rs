@@ -188,6 +188,10 @@ fn at(src: &str, key: &str, msg: String) -> String {
 fn num(v: &Value) -> Option<f64> { v.as_float().or_else(|| v.as_integer().map(|i| i as f64)) }
 fn ok_name(n: &str) -> bool { n.chars().next().is_some_and(|c| c.is_ascii_lowercase()) && n.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_') }
 const RESERVED: &[&str] = &["in", "sidechain", "sr", "beat", "pi", "out"];
+/// Names every expr of an effect or instrument may read: the input (this channel), the sidechain, the sample rate, the
+/// beat, the tempo (bpm), pi, and for stereo work the input's left and right (from either channel) and which channel runs (0 left, 1 right).
+/// A knob or block named like bpm or the last three (from before they existed) keeps its name.
+pub const SOUND_NAMES: &[&str] = &["in", "sidechain", "sr", "beat", "bpm", "pi", "left", "right", "channel"];
 
 fn title(id: &str) -> String {
     id.split('_').filter(|w| !w.is_empty()).map(|w| { let mut c = w.chars(); c.next().map(|f| f.to_ascii_uppercase().to_string() + c.as_str()).unwrap_or_default() }).collect::<Vec<_>>().join(" ")
@@ -425,7 +429,7 @@ pub fn read(src: &str) -> Result<Device, String> {
             let mut ns = Vec::new();
             expr::names(a, &mut ns);
             for n in ns {
-                if pnames.contains(n.as_str()) || ["in", "sidechain", "sr", "beat", "pi"].contains(&n.as_str()) { continue; }
+                if pnames.contains(n.as_str()) || (SOUND_NAMES.contains(&n.as_str()) && !bidx.contains_key(n.as_str())) { continue; }
                 if VOICE_NAMES.contains(&n.as_str()) && !bidx.contains_key(n.as_str()) {
                     if plays(&n) { continue; }
                     return Err(at(src, &b.name, format!("block `{}`: {iname}: `{n}` is a note's, only in an instrument (kind = \"instrument\"){}", b.name,
@@ -433,10 +437,10 @@ pub fn read(src: &str) -> Result<Device, String> {
                 }
                 let Some(&j) = bidx.get(n.as_str()) else {
                     let mut known: Vec<&str> = pnames.iter().copied().chain(bidx.keys().copied()).collect();
-                    known.extend(["in", "sidechain", "sr", "beat"]);
+                    known.extend(SOUND_NAMES.iter().filter(|n| **n != "pi"));
                     if inst { known.extend(VOICE_NAMES) } else if modulator { known.extend(PLAY_NAMES) }
-                    let hint = if ["left", "right", "l", "r", "mid", "side", "inl", "inr", "in_l", "in_r", "channel", "ch"].contains(&n.to_lowercase().as_str()) {
-                        "; every block runs on both channels alike, so a device has no left or right name: a `pan` block at -1 or 1 keeps one side (+3 dB), and a delay on one panned side widens".to_string()
+                    let hint = if ["l", "r", "mid", "side", "inl", "inr", "in_l", "in_r", "ch", "chan"].contains(&n.to_lowercase().as_str()) {
+                        "; every block runs once per channel: `left` and `right` are the input's two sides, `channel` is 0 on the left and 1 on the right (mid = (left + right) / 2, side = (left - right) / 2, back out: mid + side * (1 - 2 * channel))".to_string()
                     } else { String::new() };
                     return Err(at(src, &b.name, format!("block `{}`: {iname}: unknown name `{n}` (it can read {}){hint}", b.name, known.join(", "))));
                 };
@@ -476,7 +480,7 @@ pub fn read(src: &str) -> Result<Device, String> {
             let mut ns = Vec::new();
             expr::names(&ast, &mut ns);
             for n in ns {
-                if pnames.contains(n.as_str()) || bidx.contains_key(n.as_str()) || ["in", "sidechain", "sr", "beat", "pi"].contains(&n.as_str()) || (modulator && PLAY_NAMES.contains(&n.as_str())) { continue; }
+                if pnames.contains(n.as_str()) || bidx.contains_key(n.as_str()) || SOUND_NAMES.contains(&n.as_str()) || (modulator && PLAY_NAMES.contains(&n.as_str())) { continue; }
                 return Err(e(format!("unknown name `{n}`")));
             }
             cc_ok(&ast).map_err(e)?;
@@ -515,7 +519,7 @@ pub fn read(src: &str) -> Result<Device, String> {
             let mut ns = Vec::new();
             expr::names(&ast, &mut ns);
             for n in ns {
-                if pnames.contains(n.as_str()) || bidx.contains_key(n.as_str()) || ["in", "sidechain", "sr", "beat", "pi"].contains(&n.as_str()) || (modulator && PLAY_NAMES.contains(&n.as_str())) { continue; }
+                if pnames.contains(n.as_str()) || bidx.contains_key(n.as_str()) || SOUND_NAMES.contains(&n.as_str()) || (modulator && PLAY_NAMES.contains(&n.as_str())) { continue; }
                 return Err(e(format!("unknown name `{n}`")));
             }
             cc_ok(&ast).map_err(e)?;
@@ -591,8 +595,8 @@ fn midi_rules(src: &str, doc: &toml::Table, params: &[Param]) -> Result<(Vec<Blo
         let a = expr::parse(&txt).map_err(|m| at(src, key, format!("{name}: {m}")))?;
         let mut ns = Vec::new();
         expr::names(&a, &mut ns);
-        if let Some(n) = ns.iter().find(|n| !pidx.contains_key(n.as_str()) && !names.contains(&n.as_str()) && !["beat", "pi"].contains(&n.as_str())) {
-            return Err(at(src, key, format!("{key}: unknown name `{n}` (it can read {}, beat, pi{})", names.join(", "), if pidx.is_empty() { String::new() } else { format!(" and the knobs {}", pidx.keys().copied().collect::<Vec<_>>().join(", ")) })));
+        if let Some(n) = ns.iter().find(|n| !pidx.contains_key(n.as_str()) && !names.contains(&n.as_str()) && !["beat", "bpm", "pi"].contains(&n.as_str())) {
+            return Err(at(src, key, format!("{key}: unknown name `{n}` (it can read {}, beat, bpm, pi{})", names.join(", "), if pidx.is_empty() { String::new() } else { format!(" and the knobs {}", pidx.keys().copied().collect::<Vec<_>>().join(", ")) })));
         }
         expr::rpn(&a, &|n: &str| namer(n, &pidx, &none)).map_err(|m| at(src, key, format!("{name}: {m}")))?;
         Ok((name.to_string(), a))
@@ -602,16 +606,16 @@ fn midi_rules(src: &str, doc: &toml::Table, params: &[Param]) -> Result<(Vec<Blo
     if rules.len() > MAX_RULES { return Err(format!("{} [[notes]], at most {MAX_RULES}", rules.len())); }
     let mut blocks = Vec::new();
     for r in rules {
-        let r = r.as_table().ok_or_else(|| at(src, "notes", "each [[notes]] is a table: pitch, velocity, delay, repeat, when".into()))?;
-        if let Some(k) = r.keys().find(|k| !["pitch", "velocity", "delay", "repeat", "when"].contains(&k.as_str())) {
-            return Err(at(src, k, format!("[[notes]] has no `{k}` (it takes pitch, velocity, delay, repeat, when)")));
+        let r = r.as_table().ok_or_else(|| at(src, "notes", "each [[notes]] is a table: pitch, velocity, delay, length, repeat, when".into()))?;
+        if let Some(k) = r.keys().find(|k| !["pitch", "velocity", "delay", "length", "repeat", "when"].contains(&k.as_str())) {
+            return Err(at(src, k, format!("[[notes]] has no `{k}` (it takes pitch, velocity, delay, length, repeat, when)")));
         }
         let repeat = match r.get("repeat") {
             None => 1,
             Some(v) => v.as_integer().filter(|n| (1..=MAX_REPEATS).contains(n)).ok_or_else(|| at(src, "repeat", format!("repeat is a whole number from 1 to {MAX_REPEATS}")))?,
         };
         let mut inputs = Vec::new();
-        for (key, d) in [("pitch", "note"), ("velocity", "velocity"), ("delay", "0"), ("when", "1")] {
+        for (key, d) in [("pitch", "note"), ("velocity", "velocity"), ("delay", "0"), ("when", "1"), ("length", "0")] {
             let t = text(r.get(key), d, key).map_err(|m| at(src, key, m))?;
             inputs.push(input(key, t, NOTE_NAMES, key)?);
         }
@@ -646,6 +650,7 @@ pub fn look_params(params: &[Param], groups: &[(String, Vec<String>)]) -> Vec<lo
 
 fn namer(n: &str, pidx: &BTreeMap<&str, usize>, bidx: &BTreeMap<&str, usize>) -> Option<String> {
     match n { "in" => Some("i".into()), "sidechain" => Some("s".into()), "sr" => Some("sr".into()), "beat" => Some("beat".into()),
+        "left" | "right" | "channel" | "bpm" if !bidx.contains_key(n) && !pidx.contains_key(n) => Some(match n { "left" => "il", "right" => "ir", "bpm" => "bpm", _ => "ch" }.into()),
         // An instrument's voice names, unless a block took the name (read() lets that only in an effect).
         "note" | "freq" | "velocity" | "gate" | "pressure" | "slide" | "voice" | "voices" | "k" | "rand" if !bidx.contains_key(n) => Some(match n {
             "voice" => "vi".into(), "voices" => "vc".into(), n => format!("v{}", &n[..1]) }),
@@ -679,6 +684,8 @@ impl Device {
         names
     }
     pub fn hears_sidechain(&self) -> bool { self.read_names().iter().any(|n| n == "sidechain") }
+    /// A modulator reading the track's notes (the engine plays it the notes wherever it sits).
+    pub fn hears_notes(&self) -> bool { self.kind == "modulator" && self.read_names().iter().any(|n| PLAY_NAMES.contains(&n.as_str()) || n == "cc") }
     /// Knobs nothing reads: they would do nothing on the card (`check` says so).
     pub fn unused_params(&self) -> Vec<String> {
         let names = self.read_names();
@@ -861,10 +868,15 @@ env = { kind = "follower", input = "sidechain", attack = 5, release = 120 }
         let e = read("name = \"X\"\n[blocks]\nout = { kind = \"delya\" }\n").unwrap_err();
         assert_eq!(e, "line 3: block `out`: unknown block `delya` (did you mean `delay`?)");
         let e = read("name = \"X\"\n[blocks]\nout = { kind = \"gain\", db = \"vol\" }\n").unwrap_err();
-        assert_eq!(e, "line 3: block `out`: db: unknown name `vol` (it can read out, in, sidechain, sr, beat)");
-        // Agents reach for a channel by name; the message says how stereo works instead.
-        let e = read("name = \"X\"\n[blocks]\nout = { kind = \"gain\", input = \"left\" }\n").unwrap_err();
-        assert!(e.contains("no left or right name") && e.contains("`pan`"), "{e}");
+        assert_eq!(e, "line 3: block `out`: db: unknown name `vol` (it can read out, in, sidechain, sr, beat, bpm, left, right, channel)");
+        // Stereo work: the input's sides and which channel runs; a guess like `mid` says how.
+        let ms = read("name = \"X\"\n[blocks]\nout = { kind = \"gain\", input = \"(left + right) / 2 + (left - right) * (1 - 2 * channel)\" }\n").unwrap();
+        assert!(ms.program(None).contains("il ir + k2 / il ir - k1 k2 ch * - * +"), "{}", ms.program(None));
+        let e = read("name = \"X\"\n[blocks]\nout = { kind = \"gain\", input = \"mid\" }\n").unwrap_err();
+        assert!(e.contains("`left` and `right`") && e.contains("channel"), "{e}");
+        // A block named `left` from before keeps its name.
+        let old = read("name = \"X\"\n[blocks]\nleft = { kind = \"gain\" }\nout = { kind = \"gain\", input = \"left\" }\n").unwrap();
+        assert!(old.program(None).contains("in 0 n0"), "{}", old.program(None));
         // A block reading itself says so, and what to use.
         let e = read("name = \"X\"\n[blocks]\nout = { kind = \"gain\", input = \"in + out\" }\n").unwrap_err();
         assert!(e.contains("block `out` reads itself") && e.contains("history"), "{e}");
@@ -948,11 +960,14 @@ rate = 0.25
         let d = read(ECHO).unwrap();
         assert_eq!(d.kind, "midi");
         let p = d.program(None);
-        assert!(p.contains("kind midi\n") && p.contains("node rule 1\nin 0 vn\nin 1 vv\nin 2 k0\nin 3 k1\nnode rule 3\n"), "{p}");
+        assert!(p.contains("kind midi\n") && p.contains("node rule 1\nin 0 vn\nin 1 vv\nin 2 k0\nin 3 k1\nin 4 k0\nnode rule 3\n"), "{p}");
         assert!(p.contains("node arp updown\nin 0 k0.25\nin 1 k1\nin 2 k0.5\n") && !p.contains("\noutput "), "{p}");
         assert!(read("name = \"X\"\nkind = \"midi\"\n").unwrap_err().contains("at least one"));
         assert!(read("name = \"X\"\nkind = \"midi\"\n[[notes]]\npitch = \"freq\"\n").unwrap_err().contains("unknown name `freq`"));
-        assert!(read("name = \"X\"\nkind = \"midi\"\n[[notes]]\nlength = 2\n").unwrap_err().contains("no `length`"));
+        // A rule's own length in beats: a strum's notes ring on together, past the played one.
+        let strum = read("name = \"X\"\nkind = \"midi\"\n[[notes]]\nlength = 2\n").unwrap();
+        assert!(strum.program(None).contains("in 4 k2\n"));
+        assert!(read("name = \"X\"\nkind = \"midi\"\n[[notes]]\nsize = 2\n").unwrap_err().contains("no `size`"));
         assert!(read("name = \"X\"\nkind = \"midi\"\n[[notes]]\n[arp]\norder = \"sideways\"\n").unwrap_err().contains("order is one of"));
         assert!(read("name = \"X\"\n[[notes]]\n[blocks]\nout = { kind = \"gain\" }\n").unwrap_err().contains("MIDI device's"));
     }

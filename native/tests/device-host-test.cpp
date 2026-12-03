@@ -10,7 +10,10 @@
 // - An instrument (DEV-11) plays a note from the frame it comes on, at its pitch and velocity, lets go on note off or
 //   when the sustain pedal lifts, steals a voice past its count, and keeps held notes through a new version.
 // - A MIDI device (DEV-12) makes its rules' notes at their delays and lets each go when the played note ends; its arp
-//   steps through held notes on the beat.
+//   steps through held notes on the beat; a rule with its own length rings that long whatever the key did.
+// - Edge cases: the same sound in any block size, NaN and infinity in stay finite, other rates, `bpm`, denormals off
+//   only while a device runs, a flood of notes leaves none hanging.
+// - `left`, `right` and `channel` (il, ir, ch) read the input's two sides from either channel and which one runs.
 //
 // - The sources (DEV-15): impulse ticks at its rate, a resonator rung by it rings at its pitch and dies away, pluck
 //   repeats one period, fm with index 0 is a sine, noise colors tilt as named, a sample plays its frames and stops,
@@ -18,6 +21,9 @@
 //
 //   device-host-test
 #include <cmath>
+#if defined(__x86_64__) || defined(_M_X64)
+#include <xmmintrin.h>
+#endif
 #include <cstdio>
 #include <string>
 #include <vector>
@@ -303,6 +309,126 @@ int main() {
             int after = 0;
             for (const auto& e : got) after += e.frame > 21000 && (e.status & 0xF0) == 0x90;
             check(after == 0, "the arp stops when the keys are let go");
+        }
+    }
+    {
+        // A rule's own length (in 4): a strum's notes ring 2 beats (48000 frames at 120 BPM) past a short key press.
+        const std::string strum =
+            "TDV1\nname Strum\nby test\nversion 1\ntail 0\nkind midi\n"
+            "node rule 3\nin 0 vn vk k4 * +\nin 1 vv\nin 2 vk k0.125 *\nin 3 k1\nin 4 k2\n"
+            "source\nname = \"Strum\"\n";
+        auto p = makeDevice(strum, 48000, 128, err);
+        check(p != nullptr, "a rule with a length loads");
+        if (p) {
+            auto got = made(*p, 80000, {msg(0, 0x90, 60, 100), msg(1000, 0x80, 60, 0)});
+            check(has(got, 0, 0x90, 60, 100) && has(got, 3000, 0x90, 64, 100) && has(got, 6000, 0x90, 68, 100), "the strum's notes start an eighth of a beat apart");
+            check(has(got, 48000, 0x80, 60, -1) && has(got, 51000, 0x80, 64, -1) && has(got, 54000, 0x80, 68, -1), "each rings its own 2 beats, not the key's 1000 frames");
+            int offs = 0;
+            for (const auto& e : got) offs += (e.status & 0xF0) == 0x80;
+            check(offs == 3, "and ends once");
+        }
+    }
+    {
+        // Stereo names: mid/side through left, right and channel. Width 0 makes both sides the mid.
+        const std::string ms =
+            "TDV1\nname MS\nby test\nversion 1\ntail 0\n"
+            "node gain -\nin 0 il ir + k2 / il ir - k2 / k0 * k1 k2 ch * - * +\nin 1 k0\n"
+            "node gain -\nin 0 ch\nin 1 k0\n"
+            "output 0\nsource\nname = \"MS\"\n";
+        auto p = makeDevice(ms, 48000, 128, err);
+        check(p != nullptr, "a device reading left, right and channel loads");
+        if (p) {
+            std::vector<float> l(256, 0.8f), r(256, 0.2f);
+            run(*p, l, r);
+            check(std::fabs(l[200] - 0.5f) < 1e-4f && std::fabs(r[200] - 0.5f) < 1e-4f, "left and right are read from either channel: width 0 gives the mid on both");
+        }
+        const std::string side = "TDV1\nname Ch\nby test\nversion 1\ntail 0\nnode gain -\nin 0 ch\nin 1 k0\noutput 0\nsource\n";
+        auto q = makeDevice(side, 48000, 128, err);
+        if (q) {
+            std::vector<float> l(256, 0.0f), r(256, 0.0f);
+            run(*q, l, r);
+            check(std::fabs(l[200]) < 1e-6f && std::fabs(r[200] - 1.0f) < 1e-6f, "channel is 0 on the left, 1 on the right");
+        }
+    }
+    {  // ---- edge cases ----
+        const std::string chain =
+            "TDV1\nname Edge\nby test\nversion 1\ntail 1\nparam cut 100 8000 1200 log 0 Hz Cut\n"
+            "node lfo sine\nin 0 k3\nin 1 k0\nin 2 k0\n"
+            "node filter lp\nin 0 i\nin 1 p0 n0 k0.3 * k1 + *\nin 2 k4\nin 3 k0\n"
+            "node delay 200\nin 0 n1\nin 1 k7.5\nin 2 k0.6\n"
+            "node mix -\nin 0 n1\nin 1 n2 k0.5 *\n"
+            "output 3\nsource\n";
+        // The same sound whatever blocks the host cuts it into.
+        std::vector<float> ref;
+        bool same = true;
+        for (int block : {1, 37, 128, 512}) {
+            auto p = makeDevice(chain, 48000, 512, err);
+            if (!p) { same = false; break; }
+            std::vector<float> l(9600), r(9600);
+            for (size_t i = 0; i < l.size(); ++i) l[i] = r[i] = float(std::sin(double(i) * 0.05) * 0.5);
+            run(*p, l, r, block);
+            if (ref.empty()) ref = l;
+            else for (size_t i = 0; i < l.size(); ++i) same = same && std::fabs(l[i] - ref[i]) < 1e-6f;
+        }
+        check(same, "a device sounds the same in blocks of 1, 37, 128 or 512 frames");
+        // NaN and infinity in: the output stays finite and comes back once the input does.
+        {
+            auto p = makeDevice(chain, 48000, 128, err);
+            std::vector<float> l(4800, 0.2f), r(4800, 0.2f);
+            for (int i = 100; i < 200; ++i) { l[size_t(i)] = std::nanf(""); r[size_t(i)] = INFINITY; }
+            if (p) run(*p, l, r);
+            bool finite = p != nullptr;
+            for (size_t i = 0; i < l.size(); ++i) finite = finite && std::isfinite(l[i]) && std::isfinite(r[i]) && std::fabs(l[i]) <= 4.0f;
+            check(finite && peak(l, 4000, 4800) > 0.01f, "NaN or infinity in: the output stays finite and the sound comes back");
+        }
+        // Other rates: a 10 ms delay is 960 frames at 96 kHz.
+        {
+            auto p = makeDevice(withVersion(kDelay, "in 1 k10", "in 1 k10"), 96000, 128, err);
+            std::vector<float> l(2048, 0.0f), r(2048, 0.0f);
+            l[0] = r[0] = 1.0f;
+            if (p) run(*p, l, r);
+            check(p && std::fabs(l[960] - 1.0f) < 1e-6f && std::fabs(l[959]) < 1e-6f, "a 10 ms delay at 96 kHz is 960 frames");
+        }
+        // `bpm` is the song's tempo.
+        {
+            auto p = makeDevice("TDV1\nname B\nnode gain -\nin 0 bpm k0.001 *\nin 1 k0\noutput 0\nsource\n", 48000, 128, err);
+            std::vector<float> l(128, 0.0f), r(128, 0.0f);
+            BlockTime t;
+            t.bpm = 90;
+            if (p) p->process(l.data(), r.data(), 128, t);
+            check(p && std::fabs(l[64] - 0.09f) < 1e-6f, "bpm reads the song's tempo");
+        }
+        // The thread's own denormal setting is back after a device ran.
+#if defined(__x86_64__) || defined(_M_X64)
+        {
+            auto p = makeDevice(chain, 48000, 128, err);
+            const unsigned was = _mm_getcsr();
+            _mm_setcsr(was & ~0x8040u);
+            std::vector<float> l(128, 0.1f), r(128, 0.1f);
+            BlockTime t;
+            if (p) p->process(l.data(), r.data(), 128, t);
+            const unsigned after = _mm_getcsr();
+            _mm_setcsr(was);
+            check(p && (after & 0x8040u) == 0, "a device flushes denormals only while it runs");
+        }
+#endif
+        // A flood of notes into a MIDI device that repeats each 16 times: no crash, and every note it starts ends.
+        {
+            const std::string many =
+                "TDV1\nname Many\nkind midi\nnode rule 16\nin 0 vn\nin 1 vv\nin 2 vk k0.01 *\nin 3 k1\nin 4 k0\nsource\n";
+            auto p = makeDevice(many, 48000, 128, err);
+            std::vector<MidiEvent> ev;
+            for (int k = 0; k < 120; ++k) ev.push_back(msg(k, 0x90, k, 100));
+            for (int k = 0; k < 120; ++k) ev.push_back(msg(6000 + k, 0x80, k, 0));
+            auto got = p ? made(*p, 48000, ev) : std::vector<MidiEvent>{};
+            int on[128] = {};
+            for (const auto& e : got) {
+                if ((e.status & 0xF0) == 0x90 && e.data2 > 0) ++on[e.data1];
+                else if ((e.status & 0xF0) == 0x80 || (e.status & 0xF0) == 0x90) --on[e.data1];
+            }
+            int stuck = 0;
+            for (int k = 0; k < 128; ++k) stuck += on[k] > 0;
+            check(p && !got.empty() && stuck == 0, "a flood of notes through a MIDI device leaves no note hanging");
         }
     }
     {  // ---- a modulator: its sound passes, its outputs come a step every 128 frames (DEV-13) ----

@@ -237,14 +237,14 @@ pub fn global(rest: &[String]) -> Option<Result<String>> {
         }
         match sub {
             "blocks" => Ok(format!("Blocks (name option inputs=default  # what it does):\n{}\n\nExpr: numbers, + - * / % ^, < > <= >= == !=, && || !, a ? b : c, \
-                params and blocks by name, in, sidechain, sr, beat, pi; functions {}.\n\nSamples: [samples] name = \"file.wav\" (beside the device file; \
+                params and blocks by name, in (this channel), sidechain, sr, beat, bpm (the tempo), pi, and for stereo work left and right (the input's two sides) and channel (0 left, 1 right); functions {}.\n\nSamples: [samples] name = \"file.wav\" (beside the device file; \
                 sample, grain and wavetable play them). Tables: [tables] name = [numbers] (up to 256; table steps through them).\n\nModulators hear the track's notes wherever they sit: \
                 note, freq, velocity, pressure and slide of the last note played, gate (1 while a key is down) and cc(n), in blocks and mods.\n\nInstruments (kind = \"instrument\", voices = 1..16, default 8): \
                 each voice runs the blocks for one note and reads note (MIDI number, bend included), freq (Hz), velocity (0..1), gate \
                 (1 while the key or the sustain pedal holds it), and from an MPE controller pressure and slide (0..1; channels 2-16 bend \
                 their own notes ±48), voice (which one, from 0) and voices (how many sound); cc(n) reads a controller (0..1); a voice is free again once gate is 0 and it is quiet.\n\nMIDI devices (kind = \"midi\", \
-                before the instrument): [[notes]] rules (pitch, velocity, delay in beats, repeat, when) reading note, velocity, k (the repeat), \
-                rand and beat; [arp] (order up/down/updown/played/random, rate in beats, octaves, gate).",
+                before the instrument): [[notes]] rules (pitch, velocity, delay and length in beats, repeat, when; length 0 ends with the played note) reading note, velocity, k (the repeat), \
+                rand, beat and bpm; [arp] (order up/down/updown/played/random, rate in beats, octaves, gate).",
                 device::kinds_help(), device::expr::FUNCS.iter().map(|(f, n)| format!("{f}/{n}")).collect::<Vec<_>>().join(" "))),
             "list" => {
                 let mut l: Vec<String> = std::fs::read_dir(library_dir()).ok().into_iter().flatten().flatten().map(|e| e.path())
@@ -303,10 +303,16 @@ pub fn global(rest: &[String]) -> Option<Result<String>> {
                 if f("peakDb") > -0.1 { notes.push("reaches full scale: lower its gain or drive".into()); }
                 if f("rmsDb") < -80.0 { notes.push(if inst { "almost silent: check `out` plays an osc at `freq` times `gate` or an env" } else { "almost silent: check `out` reads the signal" }.into()); }
                 if f("dc").abs() > 0.01 { notes.push("DC offset: a filter hp at 20 Hz before out helps".into()); }
-                if !inst && sounding { notes.push(format!("still sounding {:.0} s after the input ended: a feedback or a loop never dies away (fine for a drone or texture that should hold)", f("ringsSeconds"))); }
+                // A source block (noise for hiss, an lfo-free osc for a drone) sounds on without input: say which.
+                let source = d.blocks.iter().find(|b| ["noise", "osc", "chaos", "fm", "morph", "unison", "harmonia", "impulse", "pluck"].contains(&b.kind.as_str()));
+                if !inst && sounding { notes.push(match source {
+                    Some(b) => format!("still sounding {:.0} s after the input ended: block `{}` ({}) sounds with no input (fine for hiss or a drone; times a `follower` of `in` makes it stop with the input)", f("ringsSeconds"), b.name, b.kind),
+                    None => format!("still sounding {:.0} s after the input ended: a feedback or a loop never dies away (fine for a drone or texture that should hold)", f("ringsSeconds")),
+                }); }
                 // What it heard and what came of it, in words an agent can check against the ask.
                 let mut said = vec![if inst { PHRASE.to_string() } else if a.has("in") { "played the given audio, then silence for its tail".into() }
                     else { "played a sweep 20 Hz-20 kHz at -12 dBFS (2 s), 0.5 s silence, four 100 ms noise bursts, then silence for its tail".into() }];
+                if d.hears_notes() { said.push(format!("and, as a modulator hearing notes, {}", PHRASE.trim_start_matches("played "))); }
                 if v.get("side").and_then(serde_json::Value::as_bool) == Some(true) {
                     said.push(format!("sidechain: {}; {}",
                         if a.has("side") { "the given audio".to_string() } else { format!("a kick on every beat at {bpm} BPM (--side <audio> for another)") },

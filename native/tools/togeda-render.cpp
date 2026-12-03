@@ -2033,7 +2033,8 @@ static int deviceTest(int argc, char** argv) {
     std::vector<bridge::MidiEvent> notes;  // an instrument's phrase, frames from the start
     std::vector<bridge::MidiEvent> made;   // what a MIDI device made of it
     const bool midiDev = dev->midiEffect();
-    if (dev->instrument() || midiDev) {
+    // The test phrase: for an instrument and a MIDI device, and over the sound for a modulator that hears notes.
+    if (dev->instrument() || midiDev || dev->hearsNotes()) {
         const auto at = [&](double sec, int status, int d1, int d2) { notes.push_back({int32_t(sec * rate), uint8_t(status), uint8_t(d1), uint8_t(d2), 0}); };
         at(0.0, 0x90, 36, 100); at(0.45, 0x80, 36, 0);                 // a low note
         at(0.5, 0x90, 96, 127); at(0.95, 0x80, 96, 0);                 // a high note, hard
@@ -2044,6 +2045,8 @@ static int deviceTest(int argc, char** argv) {
         at(3.0, 0xE0, 0, 64);
         for (int k = 0; k < 16; ++k) { at(3.2 + k * 0.0625, 0x90, 72 + (k % 8), 100); at(3.2 + k * 0.0625 + 0.05, 0x80, 72 + (k % 8), 0); }
         at(4.4, 0xB0, 64, 127); at(4.4, 0x90, 64, 100); at(4.5, 0x80, 64, 0); at(5.5, 0xB0, 64, 0);  // held by the pedal
+    }
+    if (dev->instrument() || midiDev) {
         l.assign(size_t(5.5 * rate), 0.0f);
         r = l;
     } else if (!in.empty()) {
