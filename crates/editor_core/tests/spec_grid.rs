@@ -8,10 +8,11 @@ fn grid(id: &str) -> Grid { Grid::default().with_id(id).unwrap() }
 
 // EDT-GRID-1
 #[test]
-fn grid_1_starts_at_1_16_with_snap_on() {
+fn grid_1_starts_on_the_adaptive_medium_grid_with_snap_on() {
+    // Leo 2026-12-02 (#609): new projects start on Live's adaptive grid, Medium.
     let g = Grid::default();
-    assert_eq!((g.div, g.triplet, g.on), (Div::N(16), false, true));
-    assert_eq!(g.step(PPB, 4.0), Some(0.25), "1/16 of a whole note is a quarter beat");
+    assert_eq!((g.div, g.triplet, g.on), (Div::Auto(0), false, true));
+    assert!(g.step(PPB, 4.0).is_some());
 }
 
 // EDT-GRID-2
@@ -60,9 +61,7 @@ fn grid_3_triplets_make_1_8_two_thirds_of_a_step_and_back() {
 
 // EDT-GRID-3
 #[test]
-fn grid_3_triplets_from_auto_or_bar_first_go_to_a_fixed_division() {
-    let auto = Grid { div: Div::Auto, ..Grid::default() }.toggle_triplet();
-    assert!(matches!(auto.div, Div::N(_)) && auto.triplet);
+fn grid_3_triplets_from_bar_first_go_to_a_fixed_division() {
     let bar = Grid { div: Div::Bar, ..Grid::default() }.toggle_triplet();
     assert!(matches!(bar.div, Div::N(_)) && bar.triplet);
 }

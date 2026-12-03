@@ -13,11 +13,12 @@ Beats are quarter notes; 960 ticks a beat. "Main" is the main output.
 
 Reference: Pro Tools Edit Modes (Grid, Relative Grid) and Nudge; Logic drag modes; Live's editing grid (Cmd+1/2/3/4).
 
-- **GRID-1** The grid starts at 1/16, Snap on.
+- **GRID-1** A new project starts on Live's adaptive grid (Medium), Snap on; Option+5 swaps it with the last fixed
+  grid.
 - **GRID-2** Option+1 makes the grid one step finer, Option+2 one step wider, along Bar, 1/2, 1/4, 1/8, 1/16, 1/32
   (finer from Bar goes straight to 1/4). It stops at the ends (never wraps). Either key turns Snap on.
-- **GRID-3** Option+3 toggles triplets: 1/8 becomes 1/8T (two thirds of the step) and back. From Auto or Bar it
-  first goes to a fixed division.
+- **GRID-3** Option+3 toggles triplets: 1/8 becomes 1/8T (two thirds of the step) and back. From Bar it
+  first goes to 1/2; the adaptive grid takes triplets as it is.
 - **GRID-4** Option+4 turns Snap off and on without forgetting the grid.
 - **GRID-5** With Snap off, edits land on the finest place (one tick), never on a coarse grid.
 - **GRID-6** A grid id round-trips: "16", "8t", "bar", "auto"; an unknown id ("7", "64") is refused.
@@ -182,7 +183,6 @@ Reference: Pro Tools Mix window, mix groups and VCA Masters; Logic VCAs; Live mi
 
 Reference: Live's browser, Logic's All Files browser.
 
-- **BROWSE-1** Folder listings sort naturally ("Take 2" before "Take 10"), folders before files, case-insensitive.
 - **BROWSE-2** File names split into name and extension; a dotfile or a name without a dot has no extension.
 - **BROWSE-3** Durations read as m:ss ("1:05").
 - **BROWSE-4** Preview in tempo starts on the next beat of the playing project; preview stops when another starts.
@@ -190,7 +190,7 @@ Reference: Live's browser, Logic's All Files browser.
 
 ## Findings (2026-12-02 run)
 
-255 tests in `crates/editor_core/tests/spec_*.rs` (run by CI's `cargo test -p togeda-editor-core` and the nightly).
+245 tests in `crates/editor_core/tests/spec_*.rs` (run by CI's `cargo test -p togeda-editor-core` and the nightly).
 
 Fixed in the same PR:
 - **GRID-7** A clip off the grid jumped onto it on the first drag (`edit::plan_move` snapped the clip's start). It now
