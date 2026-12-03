@@ -1367,6 +1367,10 @@ follow, add one line here in the same PR.
   native/plugin_host/DeviceHost.cpp: a stack VM, no JIT, nothing that locks, allocates, opens files or loops, output held
   at +12 dBFS). Its program is the slot's settings, so it lives in the project; My Devices is ~/Music/Togeda/Devices.
   `togeda device`. Stages: effects now, then instruments, then MIDI devices. Not Faust (LGPL), Cmajor (GPL), Wasm or JSFX.
+- Plug-in card system (Leo 2026-12-03, "do recs and look presets" on the lab page "Plug-in card system"): CF/CD/CE/AA/AD/AE.
+  A card's body is a look on a unit grid (a knob cell, 56 pt; 3 units tall, 1-6 wide, ¼-unit snap) with kit controls only;
+  layers: this person's try, Project (slot `lookFile`), Mine (~/Music/Togeda/Looks/<plug-in key>.toml), Device (`[look]`), Auto;
+  Configure's knobs are the pins. editor_core::look, togeda_device::look, panels/devices_looks.rs, `togeda look`.
 - Plug-in automation (Leo 2026-11-28, "1"): any plug-in parameter has a
   lane (target `fx:<slot>:<param>`, 0..1), opened from the lane's
   right-click Show Plug-in Lane, played by the plug-in host every 128

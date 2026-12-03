@@ -459,8 +459,10 @@ impl DevicePanel {
     fn search_body(&mut self, t: &Track, s: &FxSlot, all: &[KnobView], params: &[ParamData], w: f64, field: Entity<TextField>, q: &str, running: bool, cx: &mut Context<Self>) -> gpui::AnyElement {
         let wds: Vec<String> = q.to_lowercase().split_whitespace().map(str::to_string).collect();
         let hits: Vec<usize> = (0..params.len()).filter(|i| { let n = params[*i].name.to_lowercase(); !wds.is_empty() && wds.iter().all(|x| n.contains(x)) }).collect();
-        let per = w.max(1.0) as usize;
-        let room = per * 2;
+        // Matches as value fields, two units wide (a whole name fits), four rows: drag one to change it.
+        let per = ((w / 2.0).floor() as usize).max(1);
+        let cw = w as f32 * U / per as f32;
+        let room = per * 4;
         let pins: Vec<String> = s.look.knobs.clone().unwrap_or_default();
         let note = if wds.is_empty() { format!("Type to find any of {} parameters · the ring pins one to the card", params.len()) }
             else { format!("{} of {} · the ring pins it", hits.len(), params.len()) };
@@ -470,11 +472,13 @@ impl DevicePanel {
             let pinned = pins.contains(&k.id);
             let (tid, key, id, name) = (t.id.clone(), s.key.clone(), k.id.clone(), k.name.clone());
             let ring = crate::info::tip(div().id(SharedString::from(format!("fx-pin-{}-{}", s.key, k.i))), if pinned { format!("Unpin {name}") } else { format!("Pin {name}: it stays on the card, whatever the look") })
-                .role(gpui::Role::Button).aria_label(SharedString::from(format!("Pin {name}"))).absolute().top(theme::sp(0.5)).right(theme::sp(0.5)).size(theme::sp(2.5)).rounded(theme::round(f32::from(theme::sp(2.5))))
+                .role(gpui::Role::Button).aria_label(SharedString::from(format!("Pin {name}"))).flex_none().size(theme::sp(2.5)).rounded(theme::round(f32::from(theme::sp(2.5))))
                 .map(|d| if pinned { d.bg(theme::c(theme::ACCENT)) } else { d.border_1().border_color(theme::c(theme::FG_3)) })
                 .on_mouse_down(MouseButton::Left, cx.listener(move |p, _: &MouseDownEvent, _, cx| { cx.stop_propagation(); p.toggle_pin(&tid, &key, &id, &name, cx) }));
-            let cell = self.knob_fit(t, s, k, false, running, Fit::Unit(Some(k.name.clone()), false), cx);
-            grid = grid.child(div().absolute().left(px((n % per) as f32 * U)).top(px((n / per) as f32 * U)).size(px(U)).child(cell).child(ring));
+            let cell = self.field_el(t, s, k, Some(k.name.clone()), running, cx);
+            let row_h = U * lk::SNAP as f32 * 2.0;
+            grid = grid.child(div().absolute().left(px((n % per) as f32 * cw)).top(px((n / per) as f32 * row_h)).w(px(cw)).h(px(row_h))
+                .flex().items_center().pl(theme::sp(0.5)).child(ring).child(div().flex_1().min_w_0().h_full().child(cell)));
         }
         div().flex().flex_col().flex_none().w(px(w as f32 * U)).h(px(body_h()))
             .child(div().h(px(U * lk::SNAP as f32 * 2.0)).flex().items_center().child(field))

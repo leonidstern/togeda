@@ -316,7 +316,7 @@ fn ps(v: &[(&str, &str, &str, &str, i64, f64)]) -> Vec<(String, String, String, 
 }
 
 /// The Drums' Pro-Q 4 with six bands and its output: Auto draws its curve and the loudest band's knobs.
-fn eq_setup(p: &mut Prep) -> Result<()> {
+pub(super) fn eq_setup(p: &mut Prep) -> Result<()> {
     p.edit("anna", |d, ids| {
         let t = ids.track("Drums");
         let bands = [("60", "Hz", "+3.0"), ("240", "Hz", "-2.5"), ("1200", "Hz", "+5.5"), ("3.4", "kHz", "-1.0"), ("8.0", "kHz", "+2.0"), ("14", "kHz", "+1.5")];
@@ -341,7 +341,7 @@ fn comp_params() -> Vec<(String, String, String, String, i64, f64)> {
         ("release", "Release", "", "7", 0, 0.7), ("ratio", "Ratio", "", "4:1", 4, 0.0), ("gr", "Gain Reduction", "dB", "-6.2", 0, 0.35)])
 }
 /// The Bass's CLA-76 on, with its six parameters.
-fn comp_setup(p: &mut Prep) -> Result<()> {
+pub(super) fn comp_setup(p: &mut Prep) -> Result<()> {
     p.edit("anna", |d, ids| {
         let t = ids.track("Bass");
         d.ed.set_fx_bypass(&t, "bassx1", false);
@@ -349,7 +349,7 @@ fn comp_setup(p: &mut Prep) -> Result<()> {
     })
 }
 /// The CLA-76 with Anna's own look for it (Mine): a large Input, the gain reduction meter, Output and Ratio.
-fn mine_setup(p: &mut Prep) -> Result<()> { comp_setup(p) }
+pub(super) fn mine_setup(p: &mut Prep) -> Result<()> { comp_setup(p) }
 /// Anna's look file for the CLA-76 (written once the window is open: the shot's home is fresh until then).
 fn write_mine() -> Result<()> {
     let dir = editor_core::look::dir().ok_or_else(|| anyhow::anyhow!("no home"))?;
@@ -374,7 +374,7 @@ fn pick(sh: &mut Shooter, id: String) -> Result<()> {
     sh.settle(100);
     Ok(())
 }
-fn pick_drums(sh: &mut Shooter, ids: &Ids) -> Result<()> { pick(sh, ids.track("Drums")) }
+pub(super) fn pick_drums(sh: &mut Shooter, ids: &Ids) -> Result<()> { pick(sh, ids.track("Drums")) }
 fn pick_bass(sh: &mut Shooter, ids: &Ids) -> Result<()> { pick(sh, ids.track("Bass")) }
 fn devices_do(sh: &mut Shooter, f: impl FnOnce(&mut crate::panels::devices::DevicePanel, &mut gpui::Window, &mut gpui::Context<crate::panels::devices::DevicePanel>) + 'static) -> Result<()> {
     sh.with_shell(move |s, w, cx| { if let Some(d) = s.devices() { d.update(cx, |p, cx| f(p, w, cx)); } })?;
@@ -389,7 +389,7 @@ fn ask_prompt(sh: &mut Shooter, ids: &Ids) -> Result<()> {
         if let Some(a) = p.looks.ask.as_ref() { a.field.update(cx, |f, cx| f.set_text("Big Input knob with the gain reduction meter beside it, Output and Ratio small under it", cx)); }
     })
 }
-fn claude_look(sh: &mut Shooter, ids: &Ids) -> Result<()> {
+pub(super) fn claude_look(sh: &mut Shooter, ids: &Ids) -> Result<()> {
     pick_bass(sh, ids)?;
     let t = ids.track("Bass");
     devices_do(sh, move |p, _, cx| {
@@ -398,7 +398,7 @@ fn claude_look(sh: &mut Shooter, ids: &Ids) -> Result<()> {
         cx.notify();
     })
 }
-fn edit_look(sh: &mut Shooter, ids: &Ids) -> Result<()> {
+pub(super) fn edit_look(sh: &mut Shooter, ids: &Ids) -> Result<()> {
     pick_bass(sh, ids)?;
     mine_look(sh, ids)?;
     let t = ids.track("Bass");
@@ -408,7 +408,7 @@ fn edit_look(sh: &mut Shooter, ids: &Ids) -> Result<()> {
         cx.notify();
     })
 }
-fn look_list(sh: &mut Shooter, ids: &Ids) -> Result<()> {
+pub(super) fn look_list(sh: &mut Shooter, ids: &Ids) -> Result<()> {
     pick_bass(sh, ids)?;
     mine_look(sh, ids)?;
     let t = ids.track("Bass");
@@ -426,7 +426,7 @@ fn look_list(sh: &mut Shooter, ids: &Ids) -> Result<()> {
     })
 }
 /// A synth with 1,204 parameters in front of the Bass's chain.
-fn synth_setup(p: &mut Prep) -> Result<()> {
+pub(super) fn synth_setup(p: &mut Prep) -> Result<()> {
     p.edit("anna", |d, ids| {
         let t = ids.track("Bass");
         let fx = project::edit::NewFx { key: "synth".into(), plugin: "guide.synth".into(), name: "Synth".into(), vendor: "Togeda".into(), format: "VST3".into(), inst: false };
@@ -446,7 +446,7 @@ fn synth_setup(p: &mut Prep) -> Result<()> {
         d.ed.set_fx_look(&t, "synth", None, Some(Some(&["p0".to_string(), "p12".to_string(), "p3".to_string(), "p130".to_string()])));
     })
 }
-fn synth_search(sh: &mut Shooter, ids: &Ids) -> Result<()> {
+pub(super) fn synth_search(sh: &mut Shooter, ids: &Ids) -> Result<()> {
     pick_bass(sh, ids)?;
     let t = ids.track("Bass");
     devices_do(sh, move |p, w, cx| {
