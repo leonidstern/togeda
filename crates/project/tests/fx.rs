@@ -34,6 +34,46 @@ fn add_goes_last_and_an_instrument_first() {
 }
 
 #[test]
+fn midi_devices_play_first_and_stay_ahead_of_the_instrument() {
+    // DEV-12: a MIDI device goes before the instrument, after the MIDI devices already there; a new instrument or a
+    // drag never puts one behind it.
+    let mut ed = open(1);
+    ed.add_fx(VOX, &plug("synth", true), true);
+    ed.add_fx(VOX, &plug("arp", false), false);
+    assert!(ed.set_fx_note_fx(VOX, "arp", true));
+    assert_eq!(keys(&ed, VOX), ["arp", "synth", "51eq", "51comp", "51lim"]);
+    assert!(togeda_project::edit::is_note_fx(&track(&ed, VOX).fx[0]));
+    ed.add_fx(VOX, &plug("chord", false), false);
+    ed.set_fx_note_fx(VOX, "chord", true);
+    assert_eq!(keys(&ed, VOX), ["arp", "chord", "synth", "51eq", "51comp", "51lim"]);
+    ed.place_fx(VOX, "arp", 4, true);
+    assert_eq!(&keys(&ed, VOX)[..3], ["chord", "arp", "synth"]);
+    ed.remove_units(VOX, &["synth".to_string()]);
+    ed.add_fx(VOX, &plug("piano", true), true);
+    assert_eq!(&keys(&ed, VOX)[..3], ["chord", "arp", "piano"]);
+}
+
+#[test]
+fn a_device_moves_knobs_it_is_mapped_to_and_their_kept_values_stay() {
+    // DEV-13: `mod:<output>:<slot>:<param>` on the device's slot; a read of the moved plug-in never keeps a moved value.
+    use togeda_project::edit::{mod_maps, FxParam, ModMap};
+    let mut ed = open(1);
+    ed.set_fx_param(VOX, "51eq", "freq", 0.25, true);
+    assert!(ed.set_fx_mod(VOX, "51comp", "wobble", "51eq", "freq", Some(0.5), true));
+    assert!(!ed.set_fx_mod(VOX, "51comp", "wobble", "51comp", "ratio", Some(0.5), true), "not its own knobs");
+    assert!(!ed.set_fx_mod(VOX, "51comp", "wobble", "nope", "freq", Some(0.5), true));
+    ed.set_fx_mod(VOX, "51comp", "wobble", "51eq", "freq", Some(3.0), true);
+    let comp = track(&ed, VOX).fx.into_iter().find(|s| s.key == "51comp").unwrap();
+    assert_eq!(mod_maps(&comp), vec![ModMap { output: "wobble".into(), slot: "51eq".into(), param: "freq".into(), depth: 1.0 }]);
+    let eq = track(&ed, VOX).fx.into_iter().find(|s| s.key == "51eq").unwrap();
+    let moved = [FxParam { id: "freq".into(), v: 0.9, ..Default::default() }];
+    ed.set_fx_state(VOX, "51eq", &eq.plugin, "", &moved);
+    assert_eq!(track(&ed, VOX).fx.iter().find(|s| s.key == "51eq").unwrap().params.get("freq"), Some(&0.25));
+    assert!(ed.set_fx_mod(VOX, "51comp", "wobble", "51eq", "freq", None, true));
+    assert!(mod_maps(&track(&ed, VOX).fx.into_iter().find(|s| s.key == "51comp").unwrap()).is_empty());
+}
+
+#[test]
 fn bypass_fold_and_param() {
     let mut ed = open(1);
     ed.set_fx_bypass(VOX, "51comp", true);
@@ -430,4 +470,20 @@ fn settings_too_big_for_one_message_are_refused_and_the_old_ones_stay() {
     let big = "x".repeat(togeda_project::edit::kit::MAX_FX_STATE + 1);
     assert!(!ed.set_kit(VOX, "51lim", &big, true));
     assert_eq!(slot(&ed, "51lim").unwrap().state.as_deref(), Some("small"));
+}
+
+#[test]
+fn a_device_hears_another_track_as_its_sidechain_and_the_chain_agrees() {
+    // Slot key `sc`: the track whose audio (before its plug-ins) a user device reads as `sidechain`; one per chain.
+    use togeda_project::edit::{fx_side, side_of};
+    let mut ed = open(1);
+    assert!(ed.set_fx_side(VOX, "51comp", Some(KICK), true));
+    assert_eq!(side_of(&track(&ed, VOX)).as_deref(), Some(KICK));
+    assert!(!ed.set_fx_side(VOX, "51comp", Some(VOX), true), "not its own track");
+    assert!(!ed.set_fx_side(VOX, "51comp", Some("nope"), true), "only a track or return");
+    assert!(ed.set_fx_side(VOX, "51eq", Some(KICK), true));
+    let vox = track(&ed, VOX);
+    assert_eq!(vox.fx.iter().filter_map(fx_side).collect::<Vec<_>>(), [KICK, KICK]);
+    assert!(ed.set_fx_side(VOX, "51eq", None, true));
+    assert!(side_of(&track(&ed, VOX)).is_none() && track(&ed, VOX).fx.iter().all(|s| fx_side(s).is_none()), "none on one is none on all");
 }

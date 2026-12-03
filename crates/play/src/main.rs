@@ -203,7 +203,7 @@ async fn run(a: Args) -> Result<()> {
     cfg.data_dir = data.clone();
     cfg.port = free_port(); // beside a running Togeda, which holds 47800
     cfg.own_thread = true; // no Mac main queue runs here; plug-ins play in their helpers, no windows open
-    cfg.null_out = std::env::var_os("TOGEDA_PLAY_NULL").is_some_and(|v| !v.is_empty()) || !cfg!(target_os = "macos");
+    cfg.null_out = std::env::var_os("TOGEDA_PLAY_NULL").is_some_and(|v| !v.is_empty()); // no sound card: the null clock by itself
     cfg.plugin_helper = plugin_helper();
     if std::env::var_os("TOGEDA_PLAY_TEST").is_some_and(|v| !v.is_empty()) { cfg.formats = "test".into(); }
     applink::conn::expect_local();

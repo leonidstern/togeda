@@ -150,7 +150,7 @@ fn client_messages_have_the_apps_shapes() {
         project: "p".into(),
         project_name: "P".into(),
         rate: 48000.0,
-        slots: vec![ChainSlot { key: "a".into(), plugin: "X".into(), bypass: false, state: None, by: "me".into(), params: Default::default(), auto: json!({}) }],
+        slots: vec![ChainSlot { key: "a".into(), plugin: "X".into(), bypass: false, state: None, by: "me".into(), params: Default::default(), auto: json!({}), mods: Value::Null }],
     };
     let v = to_value(&chain);
     assert_eq!((v["t"].as_str(), v["trackName"].as_str(), v["projectName"].as_str()), (Some("chain"), Some("T"), Some("P")));

@@ -108,6 +108,7 @@ void Chain::setSlots(SlotList slots) {
         std::lock_guard<std::mutex> lock(namesMutex_);
         named_.swap(names);
     }
+    wireMods();  // before `old` goes: until then a knob may still read a slot taken out
     // `old` and the names before are released here, on the main thread, after the swap: a plug-in
     // the chain no longer uses is never destroyed mid-block.
 }
@@ -216,18 +217,22 @@ void Chain::push(std::vector<uint8_t> block) {
     pushWith([&](std::vector<uint8_t>& into) { into.swap(block); });
 }
 
-void Chain::pushBlock(const BlockHeader& h, const float* left, const float* right, const MidiEvent* events) {
+void Chain::pushBlock(const BlockHeader& h, const float* left, const float* right, const MidiEvent* events,
+                      const float* sideL, const float* sideR) {
     const size_t frames = size_t(std::clamp(h.frames, 0, kMaxFrames));
     const size_t nev = events ? size_t(std::clamp(h.events, 0, kMaxEvents)) : 0;
+    const size_t ch = sideL && sideR ? 4 : 2;
     pushWith([&](std::vector<uint8_t>& into) {
-        into.resize(sizeof h + frames * 2 * sizeof(float) + nev * sizeof(MidiEvent));  // the buffer's room stays
+        into.resize(sizeof h + frames * ch * sizeof(float) + nev * sizeof(MidiEvent));  // the buffer's room stays
         BlockHeader hd = h;
         hd.frames = int32_t(frames);
         hd.events = int32_t(nev);
+        hd.channels = uint8_t(ch);
         std::memcpy(into.data(), &hd, sizeof hd);
-        std::memcpy(into.data() + sizeof hd, left, frames * sizeof(float));
-        std::memcpy(into.data() + sizeof hd + frames * sizeof(float), right, frames * sizeof(float));
-        if (nev) std::memcpy(into.data() + sizeof hd + frames * 2 * sizeof(float), events, nev * sizeof(MidiEvent));
+        uint8_t* at = into.data() + sizeof hd;
+        for (const float* c : {left, right, sideL, sideR})
+            if (c) std::memcpy(at, c, frames * sizeof(float)), at += frames * sizeof(float);
+        if (nev) std::memcpy(at, events, nev * sizeof(MidiEvent));
     });
 }
 
@@ -372,13 +377,17 @@ void Chain::process(std::vector<uint8_t>& block) {
     BlockHeader h;
     std::memcpy(&h, block.data(), sizeof h);
     const int nev = h.events;
-    if (h.type != kAudioIn || h.channels != 2 || h.frames <= 0 || h.frames > kMaxFrames || nev < 0 || nev > kMaxEvents ||
-        block.size() != sizeof h + size_t(h.frames) * 2 * sizeof(float) + size_t(nev) * sizeof(MidiEvent))
+    // 2 channels, or 4: a sidechain's left and right after the track's own (user devices).
+    if (h.type != kAudioIn || (h.channels != 2 && h.channels != 4) || h.frames <= 0 || h.frames > kMaxFrames || nev < 0 ||
+        nev > kMaxEvents || block.size() != sizeof h + size_t(h.frames) * h.channels * sizeof(float) + size_t(nev) * sizeof(MidiEvent))
         return;
     // Samples are 4-byte aligned in the vector's heap buffer: 64-byte header; the events after them.
     float* left = reinterpret_cast<float*>(block.data() + sizeof h);
-    const auto* ev = reinterpret_cast<const MidiEvent*>(block.data() + sizeof h + size_t(h.frames) * 2 * sizeof(float));
+    const auto* ev = reinterpret_cast<const MidiEvent*>(block.data() + sizeof h + size_t(h.frames) * h.channels * sizeof(float));
+    if (h.channels == 4) side_[0] = left + 2 * h.frames, side_[1] = left + 3 * h.frames;
+    h.channels = 2;
     processBlock(h, left, left + h.frames, false, nev ? ev : nullptr, nev);
+    side_[0] = side_[1] = nullptr;
 }
 
 namespace {
@@ -396,9 +405,12 @@ float laneValue(const std::vector<std::pair<double, float>>& pts, double t) {
 // The slot's plug-in on a block; with automation, in steps of kAutoStep
 // frames, each lane's value set before its step.
 // With MIDI events (an instrument), each step gets the events in it, frames counted from the step.
-bool processSlot(Slot& s, float* left, float* right, int frames, const BlockTime& t, const MidiEvent* ev = nullptr, int nev = 0) {
-    if (s.automation.empty()) {
+bool processSlot(Slot& s, float* left, float* right, int frames, const BlockTime& t, uint32_t block, const MidiEvent* ev = nullptr, int nev = 0,
+                 const float* const* side = nullptr) {
+    const bool sc = side && side[0] && side[1];
+    if (s.automation.empty() && s.modsIn.empty()) {
         if (nev) s.plugin->midi(ev, nev);
+        if (sc) s.plugin->sidechain(side[0], side[1]);
         return s.plugin->process(left, right, frames, t);
     }
     bool ok = true;
@@ -409,17 +421,83 @@ bool processSlot(Slot& s, float* left, float* right, int frames, const BlockTime
         BlockTime bt = t;
         bt.sample = t.sample + at;
         for (auto& a : s.automation) {
+            bool moved = false;  // a device moves it: the lane is its own value under the modulation
+            for (const auto& m : s.modsIn) moved = moved || m.index == a.index;
+            if (moved) continue;
             const float v = std::clamp(laneValue(a.pts, bt.sample), 0.0f, 1.0f);
             if (v != a.last) s.plugin->automate(a.index, v), a.last = v;
+        }
+        // Moved by a device (DEV-13): its own value plus depth × the output at this step; the output of a device
+        // that didn't run this block or the last one is 0.
+        const int step = at / Chain::kAutoStep;
+        for (auto& m : s.modsIn) {
+            float base = m.base;
+            for (const auto& a : s.automation)
+                if (a.index == m.index) base = laneValue(a.pts, bt.sample);
+            if (!std::isfinite(base)) continue;
+            float x = 0;
+            if (m.from && m.from->modSteps > 0 && m.from->ranAt + 1 >= block) x = m.from->modVals[m.mod][std::min(step, m.from->modSteps - 1)];
+            const float v = std::clamp(base + m.depth * x, 0.0f, 1.0f);
+            if (v != m.last) s.plugin->automate(m.index, v), m.last = v;
         }
         int k = 0;
         for (; e < nev && ev[e].frame < at + n; ++e) { part[k] = ev[e]; part[k].frame = std::max(0, ev[e].frame - at); ++k; }
         if (k) s.plugin->midi(part, k);
+        if (sc) s.plugin->sidechain(side[0] + at, side[1] + at);
         ok = s.plugin->process(left + at, right + at, n, bt) && ok;
     }
     return ok;
 }
 }  // namespace
+
+void Chain::setMods(std::vector<ModLink> links) {
+    modLinks_ = std::move(links);
+    wireMods();
+}
+
+void Chain::wireMods() {
+    const SlotList list = slots();
+    // Only slots still playing move knobs: a leaving one is never pointed at, so sweep() can let it go.
+    std::vector<std::pair<Slot*, std::vector<Slot::ModIn>>> next;
+    for (const auto& t : list) {
+        std::vector<Slot::ModIn> in;
+        for (const auto& l : modLinks_) {
+            if (l.to != t->key || l.from == l.to || in.size() >= 32) continue;
+            const Slot* from = nullptr;
+            for (const auto& f : list)
+                if (f->key == l.from && !f->leaving) from = f.get();
+            if (!from) continue;
+            const int mod = from->plugin->modIndex(l.output);
+            if (mod < 0 || mod >= kMaxMods) continue;
+            Slot::ModIn m;
+            for (const auto& pi : t->plugin->params())
+                if (pi.id == l.param) m.index = pi.index;
+            if (m.index < 0) continue;
+            m.from = from, m.mod = mod, m.depth = std::clamp(l.depth, -1.0f, 1.0f), m.base = l.base;
+            for (const auto& was : t->modsIn)  // the value it had before any device moved it
+                if (was.index == m.index && !std::isfinite(m.base)) m.base = was.base;
+            if (!std::isfinite(m.base)) {
+                float v = NAN;
+                std::string text;
+                if (t->plugin->paramValue(m.index, v, text)) m.base = v;
+            }
+            in.push_back(m);
+        }
+        // A knob no longer moved goes back to its own value.
+        for (const auto& was : t->modsIn) {
+            if (!was.from || !std::isfinite(was.base)) continue;
+            bool kept = false;
+            for (const auto& m : in) kept = kept || m.index == was.index;
+            if (!kept) in.push_back({nullptr, 0, was.index, 0, was.base, NAN});
+        }
+        next.emplace_back(t.get(), std::move(in));
+    }
+    std::lock_guard<std::mutex> lock(slotsMutex_);
+    for (auto& [t, in] : next) t->modsIn.swap(in);
+    for (auto& t : slots_)
+        if (t->leaving) t->modsIn.clear();  // a fading one may outlive the slot it read
+    // freed here, under the lock but on the main thread
+}
 
 void Chain::setAutomation(Slot& slot, std::vector<Slot::AutoLane> lanes) {
     std::lock_guard<std::mutex> lock(slotsMutex_);
@@ -579,6 +657,7 @@ void Chain::processBlock(const BlockHeader& h, float* left, float* right, bool l
                 }
                 s->quiet = 0;
                 for (auto& a : s->automation) a.last = NAN;  // a play or a locate sets every lane again
+                for (auto& m : s->modsIn) m.last = NAN;
                 if (!soft)
                     if (Spectrum* an = s->analyser.load(std::memory_order_acquire)) an->reset();
             }
@@ -619,16 +698,23 @@ void Chain::processBlock(const BlockHeader& h, float* left, float* right, bool l
             else if (kind == 0x80 || kind == 0x90) held_[c][p] = 0;
             else if (kind == 0xB0 && (p == 120 || p == 123)) std::fill(held_[c], held_[c] + 128, uint8_t(0));  // All Sound / Notes Off
         }
+        ++blockNo_;
         float* ch[2] = {left, right};
         const float step = float(1.0 / (rate_ * kBypassFadeSeconds));
         const bool sleepy = sleepSilent.load(std::memory_order_relaxed);
         int upTo = 0;  // latency of the slots so far, this one included
-        bool first = true;  // an instrument's notes go to the first plug-in
+        bool first = true;  // an instrument's notes go to the first plug-in, through the MIDI devices before it
+        const MidiEvent* notesNow = events;
+        int nNotes = nEvents, flip = 0;
         for (auto& s : slots_) {
             const bool notes = first && !s->leaving;
-            const MidiEvent* ev = notes ? events : nullptr;
-            const int nev = notes ? nEvents : 0;
-            if (!s->leaving) first = false;
+            // A modulator hears what's played wherever it sits and lets the notes past (DEV-18).
+            const bool hears = !s->leaving && s->plugin->hearsNotes();
+            const MidiEvent* ev = notes || hears ? (notes ? notesNow : events) : nullptr;
+            const int nev = notes || hears ? (notes ? nNotes : nEvents) : 0;
+            // A MIDI device on passes what it makes to the next plug-in; off (or stopped), the notes go past it as they came.
+            const bool passes = notes && s->plugin->midiEffect();
+            if (!s->leaving && !passes && !hears) first = false;
             stopped = stopped || s->stopped.load(std::memory_order_relaxed);
             upTo += s->latency;
             const float target = s->bypass || s->leaving || s->lowLatency.load(std::memory_order_relaxed) ? 0.0f : 1.0f;
@@ -665,7 +751,16 @@ void Chain::processBlock(const BlockHeader& h, float* left, float* right, bool l
                     s->asleep.store(false, std::memory_order_relaxed);
                     const double p0 = threadCpuMs(), w0 = nowMs();
                     busy_.store(s.get(), std::memory_order_release);
-                    const bool ok = processSlot(*s, left, right, h.frames, time, ev, nev);
+                    const bool ok = processSlot(*s, left, right, h.frames, time, blockNo_, ev, nev, side_);
+                    if (s->plugin->mods() > 0) {  // a device's modulation, for the knobs it moves
+                        s->modSteps = s->plugin->modOut(&s->modVals[0][0], kMaxMods, kModSteps);
+                        s->ranAt = blockNo_;
+                    }
+                    if (passes && target == 1 && !s->stopped.load(std::memory_order_relaxed)) {
+                        nNotes = s->plugin->midiOut(devNotes_[flip], kMaxEvents);
+                        notesNow = devNotes_[flip];
+                        flip ^= 1;
+                    }
                     busy_.store(nullptr, std::memory_order_release);
                     addMs(s->busyMs, threadCpuMs() - p0);
                     // Wall time: a plug-in in a helper process spends its time there, not on this thread.
@@ -722,6 +817,7 @@ void Chain::processBlock(const BlockHeader& h, float* left, float* right, bool l
                 l.out = peak(left, right, h.frames);
                 l.gr = gr;
                 l.corr = NAN;
+                l.nShown = uint8_t(std::clamp(s->plugin->shown(l.shown, 16), 0, 16));
                 if (s->stereoOn.load(std::memory_order_relaxed)) {
                     double lr = 0, ll = 0, rr = 0;
                     for (int n = 0; n < h.frames; n++) { lr += left[n] * right[n]; ll += left[n] * left[n]; rr += right[n] * right[n]; }
@@ -916,9 +1012,11 @@ void Chain::handleCycled(std::vector<uint8_t>& block) {
     BlockHeader h;
     if (block.size() < sizeof h) return;
     std::memcpy(&h, block.data(), sizeof h);
-    if (h.type != kAudioIn || h.channels != 2 || h.frames <= 0 || h.frames > kMaxFrames ||
-        block.size() != sizeof h + size_t(h.frames) * 2 * sizeof(float))
+    // A sidechain (channels 4) isn't heard through outboard gear's cycles: the track's own two go on.
+    if (h.type != kAudioIn || (h.channels != 2 && h.channels != 4) || h.frames <= 0 || h.frames > kMaxFrames ||
+        block.size() != sizeof h + size_t(h.frames) * h.channels * sizeof(float))
         return;
+    h.channels = 2;
     float* left = reinterpret_cast<float*>(block.data() + sizeof h);
     float* right = left + h.frames;
     if (h.epoch != threadEpoch_ || h.pos != threadNext_) {
