@@ -37,6 +37,10 @@ fn open_shell(cx: &mut TestAppContext) -> (Entity<Shell>, Entity<Timeline>, Enti
     cx.run_until_parked();
     let shell = host.read_with(cx, |h, _| h.shell.clone());
     let (t, d) = shell.read_with(cx, |s, _| (s.timeline(), s.doc().unwrap()));
+    // The side panel comes back as the editor's prefs (shared by every test, and on a Mac the real ones) left it: each
+    // test starts with it closed, so a Chat another test left open doesn't cover the timeline's right end.
+    shell.update(cx, |s, cx| s.set_side(None, cx));
+    cx.run_until_parked();
     (shell, t, d, cx, dir)
 }
 
@@ -342,4 +346,44 @@ fn the_selected_track_is_lit_and_only_it(cx: &mut TestAppContext) {
     let lit: Vec<bool> = t.read_with(cx, |t, cx| { let ov = t.overlay(cx); ids.iter().map(|id| ov.heads[id].sel).collect() });
     assert!(lit[1], "{lit:?}");
     assert_eq!(lit.iter().filter(|x| **x).count(), 1, "{lit:?}");
+}
+
+#[gpui::test]
+fn the_chat_button_opens_the_chat_with_its_box_typing_and_a_second_press_closes_it(cx: &mut TestAppContext) {
+    let (shell, _t, _doc, cx, _dir) = open_shell(cx);
+    // Tests side by side share the editor's prefs: start with the side panel closed, whatever another test left.
+    shell.update(cx, |s, cx| s.set_side(None, cx));
+    let show = |cx: &mut VisualTestContext| { cx.dispatch_action(commands::ShowComments); cx.run_until_parked(); };
+    show(cx);
+    assert_eq!(shell.read_with(cx, |s, _| s.side_open()), Some("chat"), "the first press opens the Chat");
+    let typing = shell.update_in(cx, |s, window, cx| s.chat_box_focused(window, cx));
+    assert!(typing, "the Chat opens with its box taking the keyboard");
+    show(cx);
+    assert_eq!(shell.read_with(cx, |s, _| s.side_open()), None, "the second press closes it");
+}
+
+#[gpui::test]
+fn a_tracks_chat_button_pressed_again_closes_the_chat(cx: &mut TestAppContext) {
+    let (shell, t, doc, cx, _dir) = open_shell(cx);
+    shell.update(cx, |s, cx| s.set_side(None, cx));
+    let id = t.read_with(cx, |t, _| t.data.project.tracks[0].id.clone());
+    let press = |cx: &mut VisualTestContext| { doc.update(cx, |d, cx| d.show_chat_for(id.clone(), "Drums".into(), cx)); cx.run_until_parked(); };
+    press(cx);
+    assert_eq!(shell.read_with(cx, |s, _| s.side_open()), Some("chat"));
+    press(cx);
+    assert_eq!(shell.read_with(cx, |s, _| s.side_open()), None, "the same track's button closes it");
+}
+
+#[gpui::test]
+fn a_tracks_chat_button_over_notes_shows_the_chat(cx: &mut TestAppContext) {
+    let (shell, t, doc, cx, _dir) = open_shell(cx);
+    shell.update(cx, |s, cx| s.set_side(None, cx));
+    let id = t.read_with(cx, |t, _| t.data.project.tracks[0].id.clone());
+    let press = |cx: &mut VisualTestContext| { doc.update(cx, |d, cx| d.show_chat_for(id.clone(), "Drums".into(), cx)); cx.run_until_parked(); };
+    press(cx);
+    shell.update(cx, |s, cx| s.show_tab("notes", cx));
+    cx.run_until_parked();
+    assert!(!shell.read_with(cx, |s, cx| s.chat_showing(cx)), "Notes shows");
+    press(cx);
+    assert!(shell.read_with(cx, |s, cx| s.chat_showing(cx)), "the track's button brings the Chat back over Notes");
 }

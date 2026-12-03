@@ -63,7 +63,7 @@ impl PinCard {
 impl Render for PinCard {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let d = self.doc.read(cx);
-        let Some(t) = d.editor().threads().into_iter().find(|t| t.id == self.thread) else {
+        let Some(t) = d.own_threads().iter().find(|t| t.id == self.thread).cloned() else {
             return div().id("pin-card");
         };
         let me = d.user.clone();

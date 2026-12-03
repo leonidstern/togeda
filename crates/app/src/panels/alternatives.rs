@@ -88,7 +88,7 @@ impl Render for AltSheet {
                 let mut list = div().id("alt-rows").flex().flex_col().max_h(theme::sp(75.)).overflow_y_scroll();
                 for (i, e) in entries.iter().enumerate() {
                     let file = e.file.clone();
-                    list = list.child(ListRow::new(("alt", i), e.name.clone()).selected(e.current).right(if e.current { "Open" } else { "" })
+                    list = list.child(ListRow::new(("alt", i), e.name.clone()).selected(e.current).right(if e.current { "✓" } else { "" })
                         .on_click(cx.listener(move |_, _, _, cx| cx.emit(AltEvent::Open(file.clone())))));
                 }
                 ("Alternatives".to_string(), div().flex().flex_col().gap(theme::sp(2.5)).child(list.scroll_bar("alt-rows"))

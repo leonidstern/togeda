@@ -43,7 +43,7 @@ impl Doc {
     pub fn agent_working(&self, thread: &str) -> bool { self.agent.working.contains_key(thread) }
     /// The thread the Chat's box answers (the agent's answer is the newest message, under 20 minutes old).
     pub fn answering(&self) -> Option<String> {
-        agent_ask::answering(&self.edit.ed.threads(), now_ms()).map(|t| t.id.clone())
+        agent_ask::answering(&self.own_threads(), now_ms()).map(|t| t.id.clone())
     }
     fn sessions(&mut self) -> &mut Sessions {
         let folder = self.folder();

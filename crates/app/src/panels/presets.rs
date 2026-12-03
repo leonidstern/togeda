@@ -275,7 +275,7 @@ impl DevicePanel {
                     .role(gpui::Role::Button).aria_label(SharedString::from(format!("Presets for rack: {}", name.clone().unwrap_or_else(|| "no preset".into()))))
                     .flex().flex_1().min_w_0().min_h(theme::sp(5.)).items_center().gap(theme::sp(1.)).px(theme::sp(1.)).py(px(theme::LINE_W))
                     .text_size(px(theme::T_XS)).line_height(px(crate::panels::devices::LEAD_XS))
-                    .hover(|s| s.bg(theme::ca(theme::WHITE, 0.06)))
+                    .hover(|s| s.bg(theme::ca(theme::WHITE, 0.06))).active(|s| s.bg(theme::ca(theme::WHITE, 0.12)))
                     .on_hover(crate::info::hover("Rack presets: ‹ and › step through them, the name lists them, Compare plays the preset as loaded, the arrow saves."))
                     .on_mouse_down(MouseButton::Left, move |ev: &MouseDownEvent, _, cx| {
                         cx.stop_propagation();
@@ -406,7 +406,7 @@ impl DevicePanel {
                 .children(cells)
                 .children(next.map(|n| div().id(SharedString::from(format!("fx-macro-add-{rid}"))).role(gpui::Role::Button).aria_label("Add a macro")
                     .flex().flex_none().items_center().justify_center().min_h(theme::sp(6.)).rounded(px(theme::R1)).border_1().border_dashed().border_color(theme::c(theme::FILL_4))
-                    .text_size(px(theme::T_XS)).text_color(theme::c(theme::FG_2)).hover(|s| s.bg(theme::ca(theme::WHITE, 0.06)))
+                    .text_size(px(theme::T_XS)).text_color(theme::c(theme::FG_2)).hover(|s| s.bg(theme::ca(theme::WHITE, 0.06))).active(|s| s.bg(theme::ca(theme::WHITE, 0.12)))
                     .child("+ Macro")
                     .on_click(on(&this3, move |p, _, cx| {
                         let r = r3.clone();

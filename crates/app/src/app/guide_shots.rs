@@ -417,8 +417,10 @@ fn collections_browser(sh: &mut Shooter, _: &Ids) -> Result<()> {
 }
 fn browser_sounds(sh: &mut Shooter, _: &Ids) -> Result<()> {
     some_plugins(sh)?;
-    let file = |name: &str, folder: &str| editor_core::plugin_filters::PresetFile { name: name.into(), folder: folder.into(), path: PathBuf::new() };
+    let file = |name: &str, folder: &str| editor_core::plugin_filters::PresetFile { name: name.into(), folder: folder.into(), path: PathBuf::new(), builtin: false };
+    let built = |name: &str| editor_core::plugin_filters::PresetFile { name: name.into(), builtin: true, ..Default::default() };
     let files = vec![
+        built("Init"), built("Classic Lead"), built("Warm Pad"),
         file("Bass Lead Mono", "Bass"), file("Fat Saw Bass", "Bass"), file("Sub Wobble", "Bass"),
         file("Analog Brass", "Keys"), file("Bright Poly", "Keys"), file("Soft Stab", "Keys"),
         file("Dark Pad", "Pads"), file("Glass Strings", "Pads"), file("Slow Swell", "Pads"),
@@ -698,4 +700,24 @@ fn shots() -> Vec<Shot> {
         shot("picture-header", "The picture track's header and filmstrip", Some((280.0, 120.0)), &["settle:1500", "move:700,820"]).crop(1240, 336).setup(picture_setup),
         shot("crossfade", "A crossfade across an edit on Bass", Some((280.0, 135.0)), &["click:929,121", "do:ZoomIn", "do:ZoomIn", "do:ZoomIn", "move:700,820"]).setup(crossfade_setup),
     ]
+}
+
+/// A project for timing clicks (`shots --make-bench DIR N`): Night Drive with `n` comments on its tracks and bars,
+/// each with two replies, as a long-running project with agents' asks has. Prints the .togeda's path.
+pub fn make_bench(root: &Path, n: usize) -> Result<PathBuf> {
+    let (file, _) = night_drive(root)?;
+    let mut d = EditDoc::open_with(&file, "ben", project::edit::Env::real())?;
+    let ids = Ids::of(&d);
+    let names = ["Drums", "Bass", "Keys", "Vocals"];
+    for i in 0..n {
+        let t = ids.track(names[i % names.len()]);
+        let s = bar(1.0 + (i % 32) as f64);
+        let anchor = if i % 3 == 0 { json!({"k": "song"}) } else { json!({"k": "time", "s": s, "e": s + BAR, "track": t}) };
+        if let Some(id) = d.ed.add_comment(&anchor, &format!("Comment {i}: the low end gets muddy under the vocal here, can you try a cut around 250 Hz?"), &[], None) {
+            d.ed.reply(&id, "On it, trying a narrower cut first.", &[]);
+            d.ed.reply(&id, "Better now. The chorus lifts.", &[]);
+        }
+    }
+    d.save()?;
+    Ok(file)
 }

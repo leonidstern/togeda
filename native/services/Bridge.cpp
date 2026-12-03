@@ -20,11 +20,16 @@
 #include <cmath>
 #include <cstdio>
 #include <cstring>
+#ifndef _WIN32
+#include <unistd.h>
+#endif
 
 #include "AudioPriority.h"
 #include "Protocol.h"
 #include "Random.h"
 #include "RemoteHost.h"
+#include "Scan.h"
+#include "VendorPresets.h"
 #include "daw/media.h"
 #include "daw/snapshot_io.h"
 
@@ -41,6 +46,36 @@ const char* kVersion = DAW_BRIDGE_VERSION;
 // What the app is called in its messages (Leo 2026-11-09, "rename app to just
 // Togeda, without bridge"): the Togeda app on a Mac and on Windows.
 const std::string kApp = "the Togeda app", kAppStart = "The Togeda app";
+
+// A plug-in's built-in presets (AU factory presets, VST3 programs: `file` false), kept for the computer in
+// builtin-presets.json beside the shared scans by plug-in id, so the browser lists them for a plug-in that isn't
+// playing (Leo 2026-12-03, "show all plug-in presets in the browser"; editor_core plugin_filters::builtin_presets).
+// Written whenever something asks a plug-in for its presets: a card, the browser's look, `togeda fx … presets`.
+// Several Togedas may write at once: the last rename wins, and a lost entry is read again next time.
+void keepBuiltinPresets(const std::string& pluginId, const std::vector<PresetInfo>& all) {
+    if (pluginId.empty() || (pluginId.rfind("Test:", 0) == 0 && !std::getenv("DAW_BRIDGE_SCAN_SHARED"))) return;
+    const fs::path f = sharedCachePath("builtin-presets.json");
+    if (f.empty()) return;
+    static std::mutex m;
+    std::lock_guard<std::mutex> lock(m);
+    json j = json::object();
+    try {
+        j = json::parse(readFile(f));
+    } catch (...) {
+    }
+    if (!j.is_object() || !j.contains("plugins") || !j["plugins"].is_object()) j = json{{"plugins", json::object()}};
+    json list = json::array();
+    for (const auto& pr : all)
+        if (!pr.file && list.size() < 2000) list.push_back({{"name", pr.name}, {"folder", pr.folder}});
+    if (j["plugins"].contains(pluginId) && j["plugins"][pluginId] == list) return;
+    j["plugins"][pluginId] = list;
+    std::error_code e;
+    fs::create_directories(f.parent_path(), e);
+    fs::path tmp = f;
+    tmp += "." + std::to_string(getpid()) + ".tmp";
+    if (writeFile(tmp, j.dump(-1, ' ', false, json::error_handler_t::replace))) fs::rename(tmp, f, e);
+    if (e) fs::remove(tmp, e);
+}
 
 constexpr int64_t kMaxFrames53 = int64_t(1) << 50;  // far past any project, well inside a double's whole numbers
 
@@ -1143,13 +1178,23 @@ void Bridge::handle(const SessionPtr& sp, const json& msg) {
     if (t == "state") return answer([stateMessage] { return stateMessage("state"); });
     // Presets the plug-in offers (its own and preset files), and loading one:
     // its settings come back as with "state", for the project.
+    // The maker's own preset files (VendorPresets.h: FabFilter, Valhalla, SSL) come after the plug-in's own list.
+    std::string vendor, plugName = slot->name;
+    if (t == "presets" || t == "loadPreset")
+        if (const PluginDesc* d = findPlugin(slot->pluginId)) vendor = d->vendor, plugName = d->name;
     if (t == "presets") {
-        return answer([&p, track, key, req] {
+        return answer([&p, track, key, req, pluginId = slot->pluginId, vendor, plugName] {
             json list = json::array();
-            for (const auto& pr : p.presets()) {
+            const auto all = p.presets();
+            for (const auto& pr : all) {
                 if (list.size() >= 2000) break;
                 list.push_back({{"name", pr.name}, {"folder", pr.folder}, {"file", pr.file}});
             }
+            for (const auto& f : vendorPresetFiles(vendorRoots(), vendor, plugName)) {
+                if (list.size() >= 4000) break;
+                list.push_back({{"name", f.name}, {"folder", f.folder}, {"file", true}});
+            }
+            keepBuiltinPresets(pluginId, all);
             json m = {{"t", "presets"}, {"track", track}, {"key", key}, {"list", list}};
             if (!req.is_null()) m["req"] = req;
             return m;
@@ -1176,8 +1221,15 @@ void Bridge::handle(const SessionPtr& sp, const json& msg) {
     }
     if (t == "loadPreset") {
         const int i = indexField(msg, "i");
-        return answer([&p, stateMessage, i, req, name = slot->name] {
-            if (p.loadPreset(i)) return stateMessage("presetLoaded");
+        return answer([&p, stateMessage, i, req, name = slot->name, vendor, plugName] {
+            // Past the plug-in's own list: one of its maker's files, in the order "presets" listed them.
+            const int own = int(std::min<size_t>(p.presets().size(), 2000));
+            if (i >= 0 && i < own ? p.loadPreset(i) : [&] {
+                    const auto files = vendorPresetFiles(vendorRoots(), vendor, plugName);
+                    VendorPreset v;
+                    return i >= own && size_t(i - own) < files.size() && readVendorPreset(files[size_t(i - own)].path, v) && applyVendorPreset(p, v);
+                }())
+                return stateMessage("presetLoaded");
             json e = {{"t", "error"}, {"code", "preset"}, {"for", "loadPreset"}, {"message", name + " didn't load that preset."}};
             if (!req.is_null()) e["req"] = req;
             return e;
@@ -1210,6 +1262,13 @@ void Bridge::handle(const SessionPtr& sp, const json& msg) {
         });
     }
     if (t == "editor") {
+        // A second click on what opened it closes it (Leo 2026-12-03, "plugin window one click open second should close").
+        if (flag(msg, "close")) {
+            p.closeEditor();
+            // As a window the person closes (onEditorClosed): "dirty" too, so settings only the window holds are saved.
+            send(s, {{"t", "editor"}, {"track", track}, {"key", key}, {"open", false}});
+            return send(s, {{"t", "dirty"}, {"track", track}, {"key", key}});
+        }
         if (!p.hasEditor()) return fail("no-editor", slot->name + " has no editor window.");
         std::string title = slot->name;
         if (auto tn = str(ts->second.spec, "trackName", 80); !tn.empty()) title = tn + " · " + title;

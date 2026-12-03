@@ -499,6 +499,12 @@ pub async fn connect_counting(op: &Opened, data_dir: &Path, buffer: u32, loading
 }
 
 impl Live {
+    /// A click on a plug-in (its card's window button, its header line): its window opens, or closes when it is open
+    /// already (Leo 2026-12-03, "plugin window one click open second should close").
+    pub fn toggle_editor(&self, track: &str, key: &str) {
+        let close = self.windows.lock().unwrap().is_open(track, key);
+        let _ = self.client.send(&applink::msg::ClientMsg::Editor { track: track.into(), key: key.into(), close });
+    }
     /// Run `f` on the connection's runtime (the editor's executor is not tokio; applink's futures need it).
     pub async fn on_runtime<T: Send + 'static>(&self, f: impl std::future::Future<Output = T> + Send + 'static) -> Result<T> {
         self.handle.spawn(f).await.map_err(|e| anyhow!("stopped: {e}"))
@@ -718,14 +724,14 @@ impl Live {
         let states = self.states.lock().unwrap().clone();
         let (id, msg) = self.chains.lock().unwrap().print(song, &states, &live, track, &self.chain_project.0, &self.chain_project.1, self.rate as f64)
             .ok_or_else(|| "That track has no plug-ins.".to_string())?;
-        self.client.send(&msg).map_err(|e| format!("The Togeda app isn't connected: {e}"))?;
+        self.client.send(&msg).map_err(|e| format!("The audio engine isn't answering: {e}"))?;
         Ok(id)
     }
     /// Loads a print copy of one plug-in with its settings (Render with Plug-in); its id. Wait for it with `print_ready`,
     /// let it go with `unload_print`.
     pub fn load_print_plugin(&self, name: &str, plugin: &str, state: Option<String>, params: std::collections::BTreeMap<String, f64>) -> std::result::Result<String, String> {
         let (id, msg) = self.chains.lock().unwrap().print_plugin(name, plugin, state, params, &self.chain_project.0, &self.chain_project.1, self.rate as f64);
-        self.client.send(&msg).map_err(|e| format!("The Togeda app isn't connected: {e}"))?;
+        self.client.send(&msg).map_err(|e| format!("The audio engine isn't answering: {e}"))?;
         Ok(id)
     }
     /// Settings read back from a plug-in's window, kept by hash like the file's own (a chain sent again carries them).

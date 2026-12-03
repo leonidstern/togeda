@@ -439,7 +439,7 @@ impl Timeline {
                     cx.spawn(async move |this, cx| { let _ = this.update(cx, |t, cx| t.remount_picture(false, cx)); }).detach();
                 }
                 let p = pv.read(cx);
-                (pm::pins_of(&d.song, &d.editor().threads(), p.model().info(), p.model().offset, &d.user), pm::head_pop_secs(&d.song))
+                (pm::pins_of(&d.song, &d.own_threads(), p.model().info(), p.model().offset, &d.user), pm::head_pop_secs(&d.song))
             });
             (secs, pins, d.song.picture.at)
         };

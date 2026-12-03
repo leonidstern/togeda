@@ -123,7 +123,7 @@ impl FeedbackSheet {
     fn send(&mut self, cx: &mut Context<Self>) {
         if self.busy || self.sent || self.body.trim().is_empty() { return; }
         let Some(live) = (self.live)(cx) else {
-            self.msg = Some(("Sending feedback needs the Togeda app, which isn't connected.".into(), true));
+            self.msg = Some((super::audio::needs_engine("Sending feedback"), true));
             return cx.notify();
         };
         self.busy = true;

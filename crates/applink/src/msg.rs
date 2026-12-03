@@ -708,7 +708,13 @@ pub enum ClientMsg {
         #[serde(skip_serializing_if = "Option::is_none")]
         req: Option<i64>,
     },
-    Editor { track: String, key: String },
+    /// A plug-in's own window: opens it, or `close` closes it (a second click on what opened it).
+    Editor {
+        track: String,
+        key: String,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        close: bool,
+    },
 
     // ---- the project's folder ----
     #[serde(rename_all = "camelCase")]

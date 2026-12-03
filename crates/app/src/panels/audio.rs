@@ -102,6 +102,14 @@ pub struct AudioMenu {
     focus: FocusHandle,
 }
 
+/// What the app says when its own audio engine (plug-ins, files, exports) didn't start: the window is Togeda, so it never
+/// says "the Togeda app isn't connected" (Leo 2026-12-03, pick 1 of the dialogs hunt).
+pub const ENGINE_DOWN: &str = "The audio engine didn't start.";
+/// "<what> needs the audio engine, which didn't start. …": the line for a step that waits on the engine.
+pub fn needs_engine(what: &str) -> String {
+    format!("{what} needs the audio engine, which didn't start. Choose Try Native in the Audio menu to try again.")
+}
+
 impl EventEmitter<AudioEvent> for AudioMenu {}
 
 impl AudioMenu {
@@ -162,7 +170,7 @@ fn pair(k: &'static str, v: impl IntoElement) -> gpui::Div {
 pub fn controllers(st: &AudioStatus, live: bool, of: &LiveOf, lit: &[String]) -> gpui::Div {
     let ctl = st.controllers();
     let mut list = div().flex().flex_col().gap(theme::sp(1.5));
-    if !live { return list.child(line("They work once the Togeda app is running.")); }
+    if !live { return list.child(line("They work once the audio engine starts.")); }
     if ctl.is_empty() { return list.child(line("None connected.")); }
     for (i, (name, inp, out)) in ctl.into_iter().enumerate() {
         let err = inp.and_then(|p| p.error.clone()).or_else(|| out.and_then(|p| p.error.clone()));
@@ -194,7 +202,7 @@ impl AudioMenu {
             let (bar, in_bar) = ((beat / 4.0).floor() as i64 + 1, beat % 4.0 + 1.0);
             let frame = l.frame;
             list = list.child(div().id(("audio-drop", i)).flex().gap(theme::sp(2.)).px(theme::sp(1.)).rounded(px(theme::R1)).cursor_pointer()
-                .hover(|s| s.bg(theme::ca(theme::WHITE, 0.06)))
+                .hover(|s| s.bg(theme::ca(theme::WHITE, 0.06))).active(|s| s.bg(theme::ca(theme::WHITE, 0.12)))
                 .on_click(cx.listener(move |_, _, _, cx| cx.emit(AudioEvent::Jump(frame))))
                 .child(div().flex_none().text_color(theme::c(theme::FG_2)).child(format!("{bar}.{}", in_bar.floor() as i64)))
                 .child(div().min_w_0().child(audio::drop_text(l))));
@@ -355,7 +363,7 @@ impl AudioMenu {
         let view = cx.entity().downgrade();
         let mut body = div().flex().flex_col().gap(theme::sp(3.));
         body = body.child(div().flex().items_center().gap(theme::sp(2.))
-            .child(div().flex_1().text_color(theme::c(theme::FG_2)).child(if !live { "The plug-in host isn't running.".to_string() }
+            .child(div().flex_1().text_color(theme::c(theme::FG_2)).child(if !live { "Plug-ins load once the audio engine starts.".to_string() }
                 else if st.scanning { format!("{} found, looking for more", st.plugins) } else { format!("{} found on this Mac", st.plugins) }))
             .when(live, |d| d.child(Push::new("audio-rescan", "Rescan").small().on_click(cx.listener(|m, _, _, cx| m.with_live(cx, |l| l.rescan()))))));
         // Safe mode (plug-ins off for this project) and sleeping on silence.
@@ -380,7 +388,7 @@ impl AudioMenu {
                     let id = id.clone();
                     let by = if m.by.is_empty() { String::new() } else { format!(" · added by {}", m.by.join(", ")) };
                     list = list.child(div().id(("audio-missing", n)).flex().flex_wrap().gap(theme::sp(1.)).px(theme::sp(1.)).rounded(px(theme::R1)).cursor_pointer()
-                        .hover(|s| s.bg(theme::ca(theme::WHITE, 0.06)))
+                        .hover(|s| s.bg(theme::ca(theme::WHITE, 0.06))).active(|s| s.bg(theme::ca(theme::WHITE, 0.12)))
                         .on_click(cx.listener(move |_, _, _, cx| cx.emit(AudioEvent::Track(id.clone()))))
                         .child(div().text_color(theme::c(theme::WARNING)).child(m.name.clone()))
                         .child(div().text_color(theme::c(theme::FG_3)).child(format!("· {track}{by}"))));
@@ -396,7 +404,7 @@ impl AudioMenu {
             for (i, h) in top.into_iter().enumerate() {
                 let track = h.track.clone();
                 list = list.child(div().id(("audio-heavy", i)).flex().gap(theme::sp(2.)).px(theme::sp(1.)).rounded(px(theme::R1)).cursor_pointer()
-                    .hover(|s| s.bg(theme::ca(theme::WHITE, 0.06)))
+                    .hover(|s| s.bg(theme::ca(theme::WHITE, 0.06))).active(|s| s.bg(theme::ca(theme::WHITE, 0.12)))
                     .on_click(cx.listener(move |_, _, _, cx| cx.emit(AudioEvent::Track(track.clone()))))
                     .child(div().flex_1().min_w_0().child(format!("{} · {}", h.name, h.track_name)))
                     .child(div().flex_none().text_color(theme::c(theme::FG_2)).child(if h.asleep { "Asleep".to_string() } else { format!("{:.*}%", if h.load < 0.1 { 1 } else { 0 }, h.load * 100.0) })));
@@ -416,7 +424,7 @@ impl Render for AudioMenu {
             let why = if connected { self.status.why.clone() } else { self.start.as_ref().and_then(|(w, _)| w(cx)) };
             let mut d = div().flex().flex_col().items_start().gap(theme::sp(1.5)).child(match &why {
                 Some(w) => warn(format!("Native can't start: {w}")),
-                None => line(if connected { "Starting the output…" } else { "Audio starts with the Togeda app." }),
+                None => line(if connected { "Starting the output…" } else { ENGINE_DOWN }),
             });
             if why.is_some() || !connected {
                 d = d.child(Push::new("audio-try-native", "Try Native").small().on_click(cx.listener(move |m, _, _, cx| {

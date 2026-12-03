@@ -71,7 +71,7 @@ async fn render_with(live: Arc<Live>, song: Rc<project::Song>, mut job: crate::e
             let ready = loop {
                 if canceled(&cancel) { break Err("cancel".to_string()); }
                 if let Some(r) = live.print_ready(&id) { break r; }
-                if waited.elapsed() > Duration::from_secs(120) { break Err("The Togeda app took too long to load the plug-ins.".into()); }
+                if waited.elapsed() > Duration::from_secs(120) { break Err("The plug-ins took too long to load.".into()); }
                 cx.background_executor().timer(Duration::from_millis(50)).await;
             };
             if let Err(e) = ready { failed = Some(e); break; }

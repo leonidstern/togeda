@@ -210,7 +210,8 @@ fn new_project(a: &Args, agent: &str, as_json: bool, wrap: &dyn Fn(J, Option<&Ve
     }
     // Made by an agent: until a person edits it, the agents' runs on it are one edit in Comments.
     o.ed.doc.get_map("meta").insert("madeBy", agent)?;
-    // (togeda.ts records no commit times for `new`, so neither does this.)
+    // Its time goes with it, as every other run's does: the Chat's card says when (a commit without one read "20790 days ago").
+    o.ed.doc.set_record_timestamp(true);
     let msg = format!("{agent}: new {name}");
     let sub = o.ed.doc.subscribe_pre_commit(Box::new(move |p| { p.modifier.set_message(&msg); true }));
     o.ed.commit();

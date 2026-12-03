@@ -57,6 +57,10 @@ enum MenuOn { Project(std::path::PathBuf), Collection(usize), PluginsSource }
 /// A Spectrasonics product's patches as the app read them (folder, name), once per product for the app's life.
 #[derive(Clone, Debug)]
 enum Listed { Loading, Ready(std::rc::Rc<Vec<(String, String)>>), Failed(String) }
+/// A plug-in's built-in presets (AU factory presets, VST3 programs): from the computer's cache, else read from the
+/// plug-in, opened once on its own (a print copy, never heard) while the list waits.
+#[derive(Clone)]
+enum Builtins { Reading, Ready(std::rc::Rc<Vec<pf::PresetFile>>), Failed(String) }
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Item {
@@ -387,6 +391,9 @@ pub struct BrowserPanel {
     /// Library lists by product, and preset files by plug-in id, read when first shown.
     lib_lists: std::collections::HashMap<String, Listed>,
     files: std::collections::HashMap<String, std::rc::Rc<Vec<pf::PresetFile>>>,
+    /// The maker's own preset files (FabFilter, Valhalla, SSL, Eventide, UADx) by "vendor/name": every format takes them.
+    vendor: std::collections::HashMap<String, std::rc::Rc<Vec<pf::PresetFile>>>,
+    builtins: std::collections::HashMap<String, Builtins>,
     /// Folders the person opened or closed against how they start (`starts_closed`), by header key.
     flipped: std::collections::HashSet<String>,
     /// The list's rows have their own heights (a long name wraps), so a `list`, not `uniform_list`; `list_keys` is
@@ -418,7 +425,7 @@ impl BrowserPanel {
         ];
         BrowserPanel { doc, lib, search, query: String::new(), section: Section::Plugins, selected: None, coll: None, colls: editor_core::collections::Collections::load(), picked: vec![], renaming: None, menu: None, sec_over: None,
             live: None, playing: None, preview_on: editor_core::browse::preview_on(), signed_in: false, filters: Filters::default(), inside: None,
-            lib_lists: Default::default(), files: Default::default(), flipped: Default::default(),
+            lib_lists: Default::default(), files: Default::default(), vendor: Default::default(), builtins: Default::default(), flipped: Default::default(),
             list: gpui::ListState::new(0, gpui::ListAlignment::Top, theme::sp(50.)), list_keys: vec![], list_words: vec![], _subs: subs }
     }
     /// The app link, for previews and My Library.
@@ -473,7 +480,7 @@ impl BrowserPanel {
     fn load_library(&mut self, cx: &mut Context<Self>) {
         use super::state::MyLibrary;
         let Some(live) = self.live.as_ref().and_then(|l| l(cx)) else {
-            self.lib.update(cx, |l, cx| { l.my_library = MyLibrary::Failed("My Library needs the Togeda app, which isn't connected.".into()); cx.notify() });
+            self.lib.update(cx, |l, cx| { l.my_library = MyLibrary::Failed(super::audio::needs_engine("My Library")); cx.notify() });
             return;
         };
         if self.lib.read(cx).my_library == MyLibrary::Loading { return; }
@@ -508,7 +515,7 @@ impl BrowserPanel {
         use editor_core::browse::{Playing, Sound};
         if self.playing.as_ref().is_some_and(|p| p.key == it.key) { return self.stop_preview(cx); }
         let Some(mut sound) = Self::sound_of(&it.what) else { return };
-        let Some(live) = self.live.as_ref().and_then(|l| l(cx)) else { return self.say("Preview needs the Togeda app, which isn't connected.", cx) };
+        let Some(live) = self.live.as_ref().and_then(|l| l(cx)) else { return self.say(&super::audio::needs_engine("Preview"), cx) };
         let (key, title, lib_file) = (it.key.clone(), it.title.clone(), if let What::LibFile(f) = &it.what { Some(f.clone()) } else { None });
         self.playing = Some(Playing { key: key.clone(), title: title.clone(), at_ms: super::now_ms(), delay_s: 0.0, secs: 0.0 });
         cx.notify();
@@ -699,7 +706,11 @@ impl BrowserPanel {
     #[cfg(feature = "shots")]
     pub fn show_for_picture(&mut self, filter: Option<(Which, &str)>, files: Option<(&str, Vec<pf::PresetFile>)>, cx: &mut Context<Self>) {
         if let Some((w, v)) = filter { self.filters.set(w, Some(v)); }
-        if let Some((id, f)) = files { self.files.insert(id.to_string(), std::rc::Rc::new(f)); }
+        if let Some((id, f)) = files {
+            let (built, files): (Vec<_>, Vec<_>) = f.into_iter().partition(|x| x.builtin);
+            self.builtins.insert(id.to_string(), Builtins::Ready(std::rc::Rc::new(built)));
+            self.files.insert(id.to_string(), std::rc::Rc::new(files));
+        }
         cx.notify();
     }
     /// Guide pictures: plug-ins put in collections (vendor, name, collection) and collection `show` on show.
@@ -746,7 +757,14 @@ impl BrowserPanel {
     fn load_source(&mut self, p: &applink::msg::PluginDesc, src: Src, cx: &mut Context<Self>) {
         match src {
             // Its twins' files too (the list shows one line for AU and VST3): a .vstpreset is the VST3's.
-            Src::Own => for t in self.twins(p, cx) { self.files.entry(t.id.clone()).or_insert_with(|| std::rc::Rc::new(pf::preset_files(&t))); },
+            Src::Own => {
+                // The maker's own files fit every format: kept apart, listed once with the line's own format.
+                self.vendor.entry(format!("{}/{}", p.vendor, p.name)).or_insert_with(|| std::rc::Rc::new(pf::vendor_files(p)));
+                for t in self.twins(p, cx) {
+                    self.files.entry(t.id.clone()).or_insert_with(|| std::rc::Rc::new(pf::preset_files(&t)));
+                    self.load_builtins(t, cx);
+                }
+            }
             Src::Lib => {
                 let Some(product) = editor_core::surf::product_for(&p.vendor, &p.name, &p.format, self.can_library(cx)) else { return };
                 if matches!(self.lib_lists.get(product), Some(Listed::Loading | Listed::Ready(_))) { return; }
@@ -761,6 +779,46 @@ impl BrowserPanel {
             }
             Src::Mine | Src::Claude => {}
         }
+    }
+    /// A plug-in's built-in presets: the computer's cache when the app has read them before, else the plug-in is opened
+    /// once on its own in the app (a print copy: its own helper, never heard) and asked, then let go.
+    fn load_builtins(&mut self, t: applink::msg::PluginDesc, cx: &mut Context<Self>) {
+        if matches!(self.builtins.get(&t.id), Some(Builtins::Reading | Builtins::Ready(_))) { return; }
+        if let Some(l) = pf::builtin_presets(&t.id) { self.builtins.insert(t.id, Builtins::Ready(std::rc::Rc::new(l))); return; }
+        let Some(live) = self.live.as_ref().and_then(|l| l(cx)) else { return };
+        self.builtins.insert(t.id.clone(), Builtins::Reading);
+        cx.spawn(async move |this, cx| {
+            let got: Result<Vec<pf::PresetFile>, String> = match live.load_print_plugin(&t.name, &t.id, None, Default::default()) {
+                Err(e) => Err(e),
+                Ok(print) => {
+                    let since = std::time::Instant::now();
+                    let ready = loop {
+                        match live.print_ready(&print) {
+                            Some(r) => break r,
+                            None if since.elapsed() > std::time::Duration::from_secs(60) => break Err(format!("{} took too long to start.", t.name)),
+                            None => cx.background_executor().timer(std::time::Duration::from_millis(50)).await,
+                        }
+                    };
+                    let out = match ready {
+                        Err(e) => Err(e),
+                        Ok(()) => {
+                            let (c, id) = (live.client.clone(), print.clone());
+                            match live.on_runtime(async move { c.plugin_presets(&id, "p").await }).await {
+                                Ok(Ok(l)) => Ok(pf::builtin_of(&l.into_iter().map(|e| (e.name, e.folder, e.file)).collect::<Vec<_>>())),
+                                Ok(Err(e)) => Err(e.to_string()),
+                                Err(e) => Err(e.to_string()),
+                            }
+                        }
+                    };
+                    live.unload_print(&print);
+                    out
+                }
+            };
+            let _ = this.update(cx, |b, cx| {
+                b.builtins.insert(t.id.clone(), match got { Ok(l) => Builtins::Ready(std::rc::Rc::new(l)), Err(e) => Builtins::Failed(e) });
+                cx.notify();
+            });
+        }).detach();
     }
     /// The rows inside the open plug-in, those the search matches.
     fn inside_rows(&self, cx: &App) -> Vec<Item> {
@@ -781,9 +839,29 @@ impl BrowserPanel {
             it
         };
         match src {
-            // Each file adds the format it belongs to (an .aupreset the AU, a .vstpreset the VST3).
-            Src::Own => twins.iter().flat_map(|t| self.files.get(&t.id).map(|l| l.iter().enumerate().filter(|(_, f)| ok(&f.name, &f.folder))
-                .map(|(i, f)| sound_of(&t.id, format!("own:{}:{i}", t.id), &f.name, &f.folder, Sound::Own { name: f.name.clone(), folder: f.folder.clone(), at: 0 })).collect::<Vec<_>>()).unwrap_or_default()).collect(),
+            // Its built-in presets first (once: an AU's factory presets and its VST3 twin's programs are mostly the same
+            // names), then each file, adding the format it belongs to (an .aupreset the AU, a .vstpreset the VST3).
+            Src::Own => {
+                let mut seen = std::collections::HashSet::new();
+                let mut rows = vec![];
+                for t in &twins {
+                    let Some(Builtins::Ready(l)) = self.builtins.get(&t.id) else { continue };
+                    for f in l.iter() {
+                        if !seen.insert((f.folder.clone(), f.name.clone())) || !ok(&f.name, &f.folder) { continue; }
+                        // Keyed by folder and name, so a selection stays put as the twins' lists come in.
+                        let mut it = sound_of(&t.id, format!("bi:{:?}:{:?}", f.folder, f.name), &f.name, &f.folder, Sound::Own { name: f.name.clone(), folder: f.folder.clone(), at: 0, builtin: true });
+                        if f.folder.is_empty() { it.right = Some("Built-in".into()); }
+                        rows.push(it);
+                    }
+                }
+                rows.extend(twins.iter().flat_map(|t| self.files.get(&t.id).map(|l| l.iter().enumerate().filter(|(_, f)| ok(&f.name, &f.folder))
+                    .map(|(i, f)| sound_of(&t.id, format!("own:{}:{i}", t.id), &f.name, &f.folder, Sound::Own { name: f.name.clone(), folder: f.folder.clone(), at: 0, builtin: false })).collect::<Vec<_>>()).unwrap_or_default()));
+                if let (Some(first), Some(l)) = (twins.first(), self.vendor.get(&format!("{}/{}", p.vendor, p.name))) {
+                    rows.extend(l.iter().enumerate().filter(|(_, f)| ok(&f.name, &f.folder))
+                        .map(|(i, f)| sound_of(&first.id, format!("mk:{i}"), &f.name, &f.folder, Sound::Own { name: f.name.clone(), folder: f.folder.clone(), at: 0, builtin: false })));
+                }
+                rows
+            }
             Src::Lib => {
                 let product = editor_core::surf::product_for(&p.vendor, &p.name, &p.format, self.can_library(cx));
                 match product.and_then(|x| self.lib_lists.get(x)) {
@@ -806,7 +884,14 @@ impl BrowserPanel {
         let name = self.plugin(&id, cx).map(|p| p.name).unwrap_or_default();
         if !self.query.trim().is_empty() { return "Nothing found.".into(); }
         match src {
-            Src::Own => format!("No preset files for {name}. Its built-in presets are on its card's sound line once it plays."),
+            Src::Own => {
+                let twins = self.plugin(&id, cx).map(|p| self.twins(&p, cx)).unwrap_or_default();
+                let states: Vec<Option<&Builtins>> = twins.iter().map(|t| self.builtins.get(&t.id)).collect();
+                if states.iter().any(|b| matches!(b, Some(Builtins::Reading))) { format!("Reading {name}'s presets…") }
+                else if let Some(Some(Builtins::Failed(why))) = states.iter().find(|b| matches!(b, Some(Builtins::Failed(_)))) { format!("No preset files for {name}, and it didn't say its own: {why}") }
+                else if states.iter().all(|b| b.is_none()) { format!("No preset files for {name}. Its built-in presets show here while the Togeda app runs.") }
+                else { format!("{name} has no presets on this computer.") }
+            }
             Src::Lib => match self.plugin(&id, cx).and_then(|p| editor_core::surf::product_for(&p.vendor, &p.name, &p.format, self.can_library(cx))).and_then(|x| self.lib_lists.get(x)) {
                 Some(Listed::Failed(why)) => why.clone(),
                 Some(Listed::Loading) | None => "Reading the library…".into(),
@@ -1398,7 +1483,7 @@ impl BrowserPanel {
                 MyLibrary::Loading | MyLibrary::NotLoaded => "Loading…".into(),
                 MyLibrary::Got(_) => editor_core::browse::LIBRARY_EMPTY.into(),
             },
-            Section::Plugins if !lib.app => "The Togeda app isn't connected.".into(),
+            Section::Plugins if !lib.app => super::audio::ENGINE_DOWN.into(),
             s => empty_text(s).into(),
         }
     }
@@ -1420,7 +1505,7 @@ impl BrowserPanel {
         let phones = crate::info::tip(square("preview-on-click", "Preview on Click"), if on { "Preview on click is on" } else { "Preview on click is off" })
             .aria_toggled(if on { gpui::Toggled::True } else { gpui::Toggled::False })
             .when(on, |d| d.bg(theme::ca(theme::ACCENT, 0.15)))
-            .when(!on, |d| d.hover(|s| s.bg(theme::ca(theme::WHITE, 0.06))))
+            .when(!on, |d| d.hover(|s| s.bg(theme::ca(theme::WHITE, 0.06))).active(|s| s.bg(theme::ca(theme::WHITE, 0.12))))
             .child(icon::glyph(icon::Icon::Headphones, 16).text_color(theme::c(if on { theme::ACCENT } else { theme::FG_2 })))
             .on_click(move |_, _, cx| {
                 v1.update(cx, |this, cx| {
@@ -1533,14 +1618,14 @@ mod tests {
         });
         assert_eq!(kinds, vec![("Audio Effects".to_string(), 1)], "in a collection the filters count only its plug-ins");
         view.update(cx, |b, cx| {
-            b.files.insert("q".into(), std::rc::Rc::new(vec![pf::PresetFile { name: "Vocal Air".into(), folder: "Mix".into(), path: "/x".into() }]));
+            b.files.insert("q".into(), std::rc::Rc::new(vec![pf::PresetFile { name: "Vocal Air".into(), folder: "Mix".into(), path: "/x".into(), builtin: false }]));
             b.open_inside("q", cx);
         });
         let rows = view.update(cx, |b, cx| b.rows(cx));
         assert_eq!(rows.iter().map(|r| (r.title.as_str(), r.right.as_deref())).collect::<Vec<_>>(), vec![("Vocal Air", Some("Mix"))]);
         view.update(cx, |b, cx| b.activate(&rows[0], cx));
         cx.run_until_parked();
-        assert_eq!(*seen.borrow(), vec![BrowserEvent::AddPluginSound { id: "q".into(), sound: Sound::Own { name: "Vocal Air".into(), folder: "Mix".into(), at: 0 } }]);
+        assert_eq!(*seen.borrow(), vec![BrowserEvent::AddPluginSound { id: "q".into(), sound: Sound::Own { name: "Vocal Air".into(), folder: "Mix".into(), at: 0, builtin: false } }]);
         view.update(cx, |b, cx| b.close_inside(cx));
         assert_eq!(plugins(cx), vec!["Diva", "Pro-Q 4"], "‹ Plug-ins goes back to the list");
     }
@@ -1645,7 +1730,7 @@ mod tests {
         let pd = |id: &str, format: &str| applink::msg::PluginDesc { id: id.into(), format: format.into(), name: "Pro-Q 4".into(), vendor: "FabFilter".into(), version: "1".into(), category: "Effect".into(), tags: None };
         let lib = cx.new(|_| Library { plugins: vec![pd("v", "vst3"), pd("a", "au")], app: true, ..Default::default() });
         let (view, cx) = cx.add_window_view(|_, cx| BrowserPanel::new(doc.clone(), lib, cx));
-        let f = |name: &str| std::rc::Rc::new(vec![pf::PresetFile { name: name.into(), folder: String::new(), path: "/x".into() }]);
+        let f = |name: &str| std::rc::Rc::new(vec![pf::PresetFile { name: name.into(), folder: String::new(), path: "/x".into(), builtin: false }]);
         let rows = view.update(cx, |b, cx| {
             b.files.insert("a".into(), f("Air AU"));
             b.files.insert("v".into(), f("Air VST3"));
@@ -1654,6 +1739,29 @@ mod tests {
         });
         let got: Vec<(&str, String)> = rows.iter().map(|r| (r.title.as_str(), match &r.what { What::Sound { plugin, .. } => plugin.clone(), _ => String::new() })).collect();
         assert_eq!(got, vec![("Air AU", "a".to_string()), ("Air VST3", "v".to_string())]);
+    }
+
+    /// Leo 2026-12-03 ("show all plug-in presets in the browser"): its built-in presets come first, marked Built-in,
+    /// once for an AU and its VST3 twin, and a pick says it is a built-in one (the app's list has the same name for a file).
+    #[gpui::test]
+    fn its_presets_lists_built_in_ones_first_once(cx: &mut gpui::TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        let file = editor_core::fixture::make_project(dir.path(), "Night Drive").unwrap().togeda;
+        let doc = cx.new(|_| crate::panels::Doc::open(&file, "anna").unwrap());
+        let pd = |id: &str, format: &str| applink::msg::PluginDesc { id: id.into(), format: format.into(), name: "Diva".into(), vendor: "u-he".into(), version: "1".into(), category: "Instrument".into(), tags: None };
+        let lib = cx.new(|_| Library { plugins: vec![pd("v", "vst3"), pd("a", "au")], app: true, ..Default::default() });
+        let (view, cx) = cx.add_window_view(|_, cx| BrowserPanel::new(doc.clone(), lib, cx));
+        let built = |names: &[&str]| Builtins::Ready(std::rc::Rc::new(names.iter().map(|n| pf::PresetFile { name: (*n).into(), builtin: true, ..Default::default() }).collect()));
+        let rows = view.update(cx, |b, cx| {
+            b.builtins.insert("a".into(), built(&["Init", "Warm Pad"]));
+            b.builtins.insert("v".into(), built(&["Init", "Warm Pad", "Only VST3"]));
+            b.files.insert("a".into(), std::rc::Rc::new(vec![pf::PresetFile { name: "Warm Pad".into(), path: "/x".into(), ..Default::default() }]));
+            b.files.insert("v".into(), std::rc::Rc::new(vec![]));
+            b.open_inside("a", cx);
+            b.rows(cx)
+        });
+        let got: Vec<(&str, Option<&str>, bool)> = rows.iter().map(|r| (r.title.as_str(), r.right.as_deref(), matches!(&r.what, What::Sound { sound: Sound::Own { builtin: true, .. }, .. }))).collect();
+        assert_eq!(got, vec![("Init", Some("Built-in"), true), ("Warm Pad", Some("Built-in"), true), ("Only VST3", Some("Built-in"), true), ("Warm Pad", None, false)]);
     }
 
     /// Leo 2026-12-03 ("some stuff like this"): a plug-in here as AU and VST3, or twice in one format, is one line,

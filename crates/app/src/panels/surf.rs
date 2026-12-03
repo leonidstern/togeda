@@ -101,14 +101,14 @@ impl DevicePanel {
                 }
             }
             let Some(live) = live else { return say(&this, cx, format!("The plug-in didn't start in time for “{}”: pick it on its card.", item.name())) };
-            // A preset file is a number in the app's list of the plug-in's presets.
+            // A preset (a file, or one built into the plug-in) is a number in the app's list of the plug-in's presets.
             let item = match item {
-                Item::Own { name, folder, .. } => {
+                Item::Own { name, folder, builtin, .. } => {
                     let (c, t2, k2) = (live.client.clone(), track.clone(), key.clone());
                     let list = live.on_runtime(async move { c.plugin_presets(&t2, &k2).await }).await;
-                    let at = match list { Ok(Ok(l)) => l.iter().position(|e| e.file && e.name == name && e.folder == folder), _ => None };
+                    let at = match list { Ok(Ok(l)) => l.iter().position(|e| e.file != builtin && e.name == name && e.folder == folder), _ => None };
                     match at {
-                        Some(at) => Item::Own { name, folder, at },
+                        Some(at) => Item::Own { name, folder, at, builtin },
                         None => return say(&this, cx, format!("“{name}” isn't among the plug-in's presets.")),
                     }
                 }
@@ -200,9 +200,11 @@ impl DevicePanel {
 
     /// Plays a sound in the slot, for this person only (a surf starts with the first step).
     pub(super) fn surf_play(&mut self, t: &Track, s: &FxSlot, item: Item, cx: &mut Context<Self>) {
-        let Some(live) = self.live.as_ref().and_then(|f| f(cx)) else { return };
         let me = (t.id.clone(), s.key.clone());
-        if !self.runs(&t.id, &s.key, cx) { self.surf.says.insert(me, "Surfing sounds needs the Togeda app: it plays the plug-ins.".into()); cx.notify(); return; }
+        // The list closes so the line under the sound row shows (the list would cover it).
+        let Some(live) = self.live.as_ref().and_then(|f| f(cx)) else { self.surf.says.insert(me, super::audio::needs_engine("Surfing sounds")); self.surf.open = None; cx.notify(); return };
+        // The engine runs, so a slot that isn't "ok" is this plug-in's own trouble (loading, stopped, not found).
+        if !self.runs(&t.id, &s.key, cx) { self.surf.says.insert(me, format!("{} isn't running, so its sounds can't play.", s.name)); self.surf.open = None; cx.notify(); return; }
         if self.surf.surfs.begin(&t.id, s) { live.windows.lock().unwrap().set_surfing(&t.id, &s.key, true); live.chains.lock().unwrap().set_surfing(&t.id, &s.key, true); }
         self.surf.says.remove(&me);
         let Some(n) = self.surf.surfs.step(&t.id, &s.key) else { return };

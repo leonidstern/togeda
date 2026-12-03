@@ -222,7 +222,11 @@ impl Shell {
         // place and taking the keyboard, also when the side panel was closed or on History (the old app's commentOn).
         if let Some(d) = &doc {
             cx.subscribe(d, |s: &mut Shell, _, ev: &crate::panels::DocEvent, cx| {
-                if matches!(ev, crate::panels::DocEvent::Compose | crate::panels::DocEvent::ShowChat) { s.show_side("chat", cx); }
+                match ev {
+                    crate::panels::DocEvent::ShowChat { again: true } if s.chat_showing(cx) => s.set_side(None, cx),
+                    crate::panels::DocEvent::Compose | crate::panels::DocEvent::ShowChat { .. } => s.show_side("chat", cx),
+                    _ => {}
+                }
             }).detach();
         }
         timeline.update(cx, |t, _| t.in_shell = true);
@@ -276,6 +280,15 @@ impl Shell {
     /// The project's document, its timeline and whether an export is running (the tabs ask).
     pub(in crate::app) fn doc(&self) -> Option<Entity<Doc>> { self.doc.clone() }
     pub(in crate::app) fn timeline(&self) -> Entity<Timeline> { self.timeline.clone() }
+    /// The side panel's tab when open ("chat" or "versions").
+    #[cfg(test)]
+    pub(in crate::app) fn side_open(&self) -> Option<&'static str> { self.side_open }
+    /// The Chat's box has the keyboard.
+    #[cfg(test)]
+    pub(in crate::app) fn chat_box_focused(&self, window: &Window, cx: &App) -> bool { self.panels.as_ref().is_some_and(|p| p.2.read(cx).box_focused(window, cx)) }
+    /// The side panel on a tab, as View › Show Notes does.
+    #[cfg(test)]
+    pub(in crate::app) fn show_tab(&mut self, tab: &str, cx: &mut Context<Self>) { self.show_side(tab, cx) }
     #[cfg(feature = "shots")]
     pub(in crate::app) fn devices(&self) -> Option<Entity<DevicePanel>> { self.panels.as_ref().map(|p| p.1.clone()) }
     pub(in crate::app) fn browser(&self) -> Option<Entity<BrowserPanel>> { self.panels.as_ref().map(|p| p.0.clone()) }
@@ -728,7 +741,7 @@ impl Shell {
         self.set_sheet(status.clone().into(), cx);
         cx.notify();
         let Some(live) = live else {
-            return status.update(cx, |s, cx| s.set(Status::Failed("Exports are made in the Togeda app, which isn't connected.".into()), cx));
+            return status.update(cx, |s, cx| s.set(Status::Failed(crate::panels::audio::needs_engine(if measure { "Measure Loudness" } else { "Export" })), cx));
         };
         // An AAF is written here from the project's own clips (the app only decodes and warps the audio).
         if o.kind == crate::panels::export::Kind::Aaf && !measure { return self.run_aaf(o, status, live, cx); }
@@ -1018,7 +1031,7 @@ impl Shell {
                     let (id, doc) = (id.clone(), self.doc.clone());
                     let by = if m.by.is_empty() { String::new() } else { format!(" · added by {}", m.by.join(", ")) };
                     rows = rows.child(div().id(("missing", n)).flex().flex_wrap().gap(theme::sp(1.)).px(theme::sp(1.)).rounded(px(theme::R1))
-                        .hover(|s| s.bg(theme::ca(theme::WHITE, 0.06)))
+                        .hover(|s| s.bg(theme::ca(theme::WHITE, 0.06))).active(|s| s.bg(theme::ca(theme::WHITE, 0.12)))
                         .on_click(cx.listener(move |this, _, _, cx| {
                             this.timeline.update(cx, |t, cx| { t.show_track(&id); cx.notify(); });
                             if let Some(d) = &doc { let id = id.clone(); d.update(cx, |d, cx| { d.select_track(Some(id), cx); cx.emit(crate::panels::DocEvent::TrackView); }); }
@@ -1040,13 +1053,17 @@ impl Shell {
             .child(rows)
             .into_any_element())
     }
+    /// The side panel is open on the Chat.
+    pub(in crate::app) fn chat_showing(&self, cx: &App) -> bool {
+        self.side_open == Some("chat") && self.panels.as_ref().is_some_and(|(_, _, s)| s.read(cx).chat_open())
+    }
     /// View › Show Comments, Notes, Version History, Undo History: the side panel on that tab.
     fn show_side(&mut self, tab: &str, cx: &mut Context<Self>) {
-        if let Some((_, _, side)) = self.panels.clone() { side.update(cx, |s, cx| s.show(tab, cx)); }
+        if let Some((_, _, side)) = self.panels.clone() { side.update(cx, |s, cx| { s.show(tab, cx); if tab == "chat" { s.focus_box(cx); } }); }
         self.set_side(Some(if matches!(tab, "versions" | "undo") { "versions" } else { "chat" }), cx);
     }
     /// The side panel open on Comments or History, or closed; the toolbar's buttons light to match.
-    fn set_side(&mut self, open: Option<&'static str>, cx: &mut Context<Self>) {
+    pub(in crate::app) fn set_side(&mut self, open: Option<&'static str>, cx: &mut Context<Self>) {
         self.side_open = open;
         crate::prefs::set("side", open.map_or(serde_json::Value::Null, |t| t.into()));
         self.timeline.update(cx, |t, cx| { t.side_open = open; cx.notify(); });
@@ -1230,7 +1247,8 @@ impl Render for Shell {
             .on_action(cx.listener(|this, _: &commands::AppSettings, window, cx| this.open_app_settings(window, cx)))
             .on_action(cx.listener(|this, _: &commands::SendFeedback, window, cx| this.open_feedback(window, cx)))
             .on_action(cx.listener(|this, _: &commands::KeyboardShortcuts, window, cx| this.open_shortcuts(window, cx)))
-            .on_action(cx.listener(|this, _: &commands::ShowComments, _, cx| this.show_side("chat", cx)))
+            // The info bar's Chat button and View › Show Comments toggle it: a second press closes the Chat it opened.
+            .on_action(cx.listener(|this, _: &commands::ShowComments, _, cx| if this.chat_showing(cx) { this.set_side(None, cx) } else { this.show_side("chat", cx) }))
             .on_action(cx.listener(|this, _: &commands::ShowNotes, _, cx| this.show_side("notes", cx)))
             .on_action(cx.listener(|this, _: &commands::ShowVersionHistory, _, cx| this.show_side("versions", cx)))
             .on_action(cx.listener(|this, _: &commands::ShowUndoHistory, _, cx| this.show_side("undo", cx)))
@@ -1281,7 +1299,8 @@ impl Render for Shell {
                         .child(main)
                         // The Chat and History float over the timeline's right edge (Leo 2026-12-02, "Float over the
                         // timeline"): the tracks keep their width, so opening the Chat never looks like a zoom.
-                        .when(self.side_open.is_some(), |d| d.child(div().absolute().top_0().right_0().bottom_0().w(px(theme::W_SIDE)).bg(theme::c(theme::PAGE))
+                        // It takes the mouse (occlude): a scroll, click or hover over it never reaches the tracks under it.
+                        .when(self.side_open.is_some(), |d| d.child(div().absolute().top_0().right_0().bottom_0().w(px(theme::W_SIDE)).occlude().bg(theme::c(theme::PAGE))
                             .border_l_1().border_color(theme::c(theme::EDGE)).shadow(theme::shadow_pop())
                             .child(super::trace_hooks::region("#side", 0.0, 0.0)).child(side.clone().cached(kept())))), cx))
                     .when(!detail_hidden, |d| d.child(
@@ -1453,6 +1472,9 @@ impl Shell {
             ("insert_pulses", if tl.insert_pulses(cx) { "yes" } else { "no" }.to_string()),
             ("plays_from", format!("{:.2}", tl.play_from.unwrap_or(tl.stopped_at))), // where Play starts while stopped
             ("zoom", format!("{:.1}", tl.view.ppb)),
+            // The timeline's scroll: beats from the left edge and pixels from the top.
+            ("scroll_x", format!("{:.2}", tl.view.x_beats)),
+            ("scroll_y", format!("{:.0}", tl.view.y_px)),
             ("cursor", format!("{:?}", tl.cursor)),
             ("info", cx.try_global::<crate::info::Info>().map_or(String::new(), |i| i.text().to_string())),
             // The status line a step left (shown as the message at the bottom), so a menu item that only explains is seen.
