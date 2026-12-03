@@ -471,3 +471,19 @@ fn settings_too_big_for_one_message_are_refused_and_the_old_ones_stay() {
     assert!(!ed.set_kit(VOX, "51lim", &big, true));
     assert_eq!(slot(&ed, "51lim").unwrap().state.as_deref(), Some("small"));
 }
+
+#[test]
+fn a_device_hears_another_track_as_its_sidechain_and_the_chain_agrees() {
+    // Slot key `sc`: the track whose audio (before its plug-ins) a user device reads as `sidechain`; one per chain.
+    use togeda_project::edit::{fx_side, side_of};
+    let mut ed = open(1);
+    assert!(ed.set_fx_side(VOX, "51comp", Some(KICK), true));
+    assert_eq!(side_of(&track(&ed, VOX)).as_deref(), Some(KICK));
+    assert!(!ed.set_fx_side(VOX, "51comp", Some(VOX), true), "not its own track");
+    assert!(!ed.set_fx_side(VOX, "51comp", Some("nope"), true), "only a track or return");
+    assert!(ed.set_fx_side(VOX, "51eq", Some(KICK), true));
+    let vox = track(&ed, VOX);
+    assert_eq!(vox.fx.iter().filter_map(fx_side).collect::<Vec<_>>(), [KICK, KICK]);
+    assert!(ed.set_fx_side(VOX, "51eq", None, true));
+    assert!(side_of(&track(&ed, VOX)).is_none() && track(&ed, VOX).fx.iter().all(|s| fx_side(s).is_none()), "none on one is none on all");
+}

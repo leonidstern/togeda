@@ -304,6 +304,53 @@ int main() {
         // The chain took its outputs after the block (Slot::modVals).
         expect(dev && synth->notes.load() == 1 && d->modSteps > 0 && d->modVals[0][d->modSteps - 1] == 1.0f, "the modulator hears the key and the instrument after it still plays it (" + err + ")");
     }
+    // ---- a device hears the track's sidechain (channels 4) as `sidechain` ----
+    {
+        std::string err;
+        std::shared_ptr<Plugin> dev = makeDevice("TDV1\nname Key\nnode mix -\nin 0 k0\nin 1 s\noutput 0\nsource\n", 48000, 512, err);
+        Chain c(8, 48000, [](std::vector<uint8_t>) {});
+        auto d = std::make_shared<Slot>();
+        d->key = d->pluginId = d->name = "Key";
+        d->plugin = dev;
+        c.setSlots({d});
+        c.refreshLatency();
+        auto got = std::make_shared<std::vector<float>>();
+        auto m = std::make_shared<std::mutex>();
+        c.setTap(std::make_shared<const Chain::Tap>([got, m](std::vector<uint8_t>& b) {
+            BlockHeader h;
+            std::memcpy(&h, b.data(), sizeof h);
+            const float* l = reinterpret_cast<const float*>(b.data() + sizeof h);
+            std::lock_guard<std::mutex> lock(*m);
+            got->insert(got->end(), l, l + h.frames);
+        }));
+        std::vector<float> own(128, 0.5f), side(128, 0.25f);
+        for (int i = 0; i < 40; ++i) {
+            BlockHeader h{};
+            h.type = kAudioIn;
+            h.channels = 2;
+            h.stream = uint16_t(c.stream());
+            h.epoch = 1;
+            h.pos = i * 128;
+            h.frames = 128;
+            h.flags = kPlaying;
+            h.sigNum = h.sigDen = 4;
+            h.bpm = 120;
+            h.sendTime = nowMs();
+            const bool keyed = i >= 20;
+            c.pushBlock(h, own.data(), own.data(), nullptr, keyed ? side.data() : nullptr, keyed ? side.data() : nullptr);
+        }
+        for (int i = 0; i < 400; ++i) {
+            {
+                std::lock_guard<std::mutex> lock(*m);
+                if (got->size() >= 40 * 128) break;
+            }
+            std::this_thread::sleep_for(std::chrono::milliseconds(5));
+        }
+        std::lock_guard<std::mutex> lock(*m);
+        const bool full = got->size() >= 40 * 128;
+        expect(dev && full && std::fabs((*got)[10 * 128]) < 1e-6f, "a device reading `sidechain` hears silence when the track has none (" + err + ")");
+        expect(full && std::fabs((*got)[39 * 128 + 5] - 0.25f) < 1e-5f, "and the picked track's audio when its blocks carry it");
+    }
     // ---- a device's modulation moves another slot's knob (DEV-13) ----
     {
         const std::string half = "TDV1\nname Half\nby test\nversion 1\ntail 0\nkind modulator\nmod wobble k0.5\nsource\nname = \"Half\"\n";

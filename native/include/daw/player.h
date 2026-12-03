@@ -172,6 +172,7 @@ struct TrackPlay {
     int panLane = -1;   // pan automation, used instead of pan
     float vca = 1.0f;   // the VCA it follows: a linear gain on top of its fader (1: none)
     int vcaLane = -1;   // that VCA's volume automation, used instead of vca
+    int side = -1;      // sidechain: the track whose audio before its plug-ins this one's chain hears (-1 none)
 };
 
 using TrackSet = std::array<uint64_t, kMaxTracks / 64>;

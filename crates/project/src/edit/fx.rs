@@ -10,6 +10,14 @@ use std::collections::BTreeMap;
 /// A MIDI device (user devices, DEV-12): the slot's `notefx` key.
 pub fn is_note_fx(s: &FxSlot) -> bool { s.extra.get("notefx").and_then(|v| v.as_bool()) == Some(true) }
 
+/// The track a slot hears as its sidechain (user devices: key `sc`, a track or return id), if any.
+pub fn fx_side(s: &FxSlot) -> Option<&str> { s.extra.get("sc").and_then(|v| v.as_str()).filter(|v| !v.is_empty()) }
+
+/// The sidechain a track's chain hears: the first playing slot's (the engine sends one per track).
+pub fn side_of(t: &crate::types::Track) -> Option<String> {
+    t.fx.iter().filter(|s| !s.bypass).find_map(fx_side).filter(|f| *f != t.id).map(str::to_string)
+}
+
 /// One knob a device's modulation output moves (user devices, DEV-13): the source slot's key
 /// `mod:<output>:<slot>:<param id>` = depth (-1..1). The knob turns to its own value plus depth × the output (-1..1).
 #[derive(Clone, Debug, PartialEq)]
@@ -153,6 +161,28 @@ impl Editor {
         match depth {
             Some(v) => { m.insert(&k, lnum(v.clamp(-1.0, 1.0))).unwrap(); }
             None => { if m.get(&k).is_none() { return false; } m.delete(&k).unwrap(); }
+        }
+        if commit { self.commit(); } else { self.touch(); }
+        true
+    }
+    /// Gives a slot (or with None, takes away) a sidechain: another track's audio before its plug-ins, which a user
+    /// device reads as `sidechain`. A track's chain hears one: setting it on one slot sets it on the track's other
+    /// slots that had one, so they never disagree.
+    pub fn set_fx_side(&mut self, track: &str, key: &str, from: Option<&str>, commit: bool) -> bool {
+        if self.shut(track) || from == Some(track) { return false; }
+        if let Some(f) = from {
+            let s = self.song();
+            if !s.tracks.iter().chain(s.returns.iter()).any(|t| t.id == f) { return false; }
+        }
+        let Some(d) = self.fx_node(track) else { return false };
+        if Self::fx_map(&d, key).is_none() { return false; }
+        for slot in Self::chain(&d) {
+            if slot.key != key && fx_side(&slot).is_none() { continue; }
+            let Some(m) = Self::fx_map(&d, &slot.key) else { continue };
+            match from {
+                Some(f) => { m.insert("sc", f).unwrap(); }
+                None => { if m.get("sc").is_some() { m.delete("sc").unwrap(); } }
+            }
         }
         if commit { self.commit(); } else { self.touch(); }
         true

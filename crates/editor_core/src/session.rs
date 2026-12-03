@@ -131,6 +131,7 @@ pub fn snapshot_input(song: &Song, tl: &Project, rate: u32, frames: &HashMap<Str
         // (MIDI devices before it play into it: DEV-12.)
         // A kit's muted pads (and, with a solo on, every pad not soloed) make no sound (model.ts `quietPads`).
         t.quiet_pitches = s.fx.iter().find(|f| f.kit && !f.bypass).map(crate::kitpads::quiet_pitches).unwrap_or_default();
+        t.side = project::edit::side_of(s);  // a user device's sidechain
     }, &mut |c| {
         let Some(sc) = by_clip.get(c.id.as_str()) else { return };
         c.span.o = (sc.span.o * scale).round();
@@ -209,6 +210,7 @@ fn mix_of(song: &Song, input: &mut snapshot::SnapshotInput) {
         id: t.id.clone(), ret, vca: t.vca, off: t.off, mute: t.mute, safe: t.safe, vca_of: t.vca_of.clone(),
         pan: t.pan, volume_db: t.volume_db,
         sends: t.sends.iter().map(|(r, (db, pre))| (r.clone(), *db, *pre)).collect(),
+        side: project::edit::side_of(t),
         ..Default::default()
     };
     let by_id: HashMap<&str, &project::types::Track> = song.tracks.iter().map(|t| (t.id.as_str(), t)).collect();

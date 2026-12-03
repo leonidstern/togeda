@@ -703,6 +703,10 @@ void Bridge::publishCatalog() {
 const PluginDesc* Bridge::findPlugin(const std::string& id) {
     for (const auto& d : catalog_)
         if (d.id == id) return &d;
+    // User devices (issue #631) are never scanned (DeviceHost lists nothing: they come from projects and My Devices),
+    // so the one id they share is known without a scan wherever the "Togeda" format is hosted.
+    static const PluginDesc device{"Togeda:Device", "Togeda", "Device", "Togeda", "1", "Effect", "Device"};
+    if (id == device.id && hostFor(id)) return &device;
     return nullptr;
 }
 

@@ -567,7 +567,7 @@ public:
     // Processes `frames` from in to out (the same buffers allowed), with the block's notes for an instrument.
     // Audio thread: no allocation, no locks.
     void process(const float* inL, const float* inR, float* outL, float* outR, int frames, const BlockTime& t, int& clipped,
-                 const MidiEvent* ev = nullptr, int nev = 0) DAW_NONBLOCKING {
+                 const MidiEvent* ev = nullptr, int nev = 0, const float* sideL = nullptr, const float* sideR = nullptr) DAW_NONBLOCKING {
         const Program& p = *prog;
         const size_t np = p.params.size();
         double target[kMaxParams];
@@ -588,6 +588,9 @@ public:
             for (; e < nev && ev[e].frame <= s; ++e) note(ev[e]);
             v.in[0] = inL[s];
             v.in[1] = inR[s];
+            // `sidechain`: the track picked on the card, before its plug-ins (silence when none is picked).
+            v.side[0] = sideL ? sideL[s] : 0.0;
+            v.side[1] = sideR ? sideR[s] : 0.0;
             v.beat = beat_ = q0 + s * qps;
             v.cc = cc_.data();
             double l = 0, r = 0;
@@ -1609,6 +1612,7 @@ public:
     int sounding() const { return cur_->sounding(); }
     bool midiEffect() const override { return midi_.load(std::memory_order_relaxed); }
     bool hearsNotes() const override { return hears_.load(std::memory_order_relaxed); }
+    void sidechain(const float* left, const float* right) override { side_[0] = left, side_[1] = right; }
     int midiOut(MidiEvent* out, int max) DAW_NONBLOCKING override { return cur_->takeMade(out, max); }
     bool maySleep() const override { return !midi_.load(std::memory_order_relaxed) && mods_.load(std::memory_order_relaxed) == 0; }
     int mods() const override { return mods_.load(std::memory_order_relaxed); }
@@ -1643,8 +1647,8 @@ public:
         if (old_ && fade_ < len) {
             std::copy(left, left + frames, dryL_.begin());
             std::copy(right, right + frames, dryR_.begin());
-            old_->process(dryL_.data(), dryR_.data(), tmpL_.data(), tmpR_.data(), frames, t, clipped, ev_, nev_);
-            cur_->process(dryL_.data(), dryR_.data(), left, right, frames, t, clipped, ev_, nev_);
+            old_->process(dryL_.data(), dryR_.data(), tmpL_.data(), tmpR_.data(), frames, t, clipped, ev_, nev_, side_[0], side_[1]);
+            cur_->process(dryL_.data(), dryR_.data(), left, right, frames, t, clipped, ev_, nev_, side_[0], side_[1]);
             for (int s = 0; s < frames; ++s) {
                 const double x = std::min(1.0, double(fade_ + s) / len);
                 const double a = std::cos(x * kPi * 0.5), b = std::sin(x * kPi * 0.5);  // equal power
@@ -1657,10 +1661,11 @@ public:
             fade_ += frames;
             if (fade_ >= len && retire(old_)) old_ = nullptr;
         } else {
-            cur_->process(left, right, left, right, frames, t, clipped, ev_, nev_);
+            cur_->process(left, right, left, right, frames, t, clipped, ev_, nev_, side_[0], side_[1]);
         }
         ev_ = nullptr;
         nev_ = 0;
+        side_[0] = side_[1] = nullptr;
         if (clipped) clipped_.fetch_add(clipped, std::memory_order_relaxed);
         return true;
     }
@@ -1746,6 +1751,7 @@ private:
     std::atomic<bool> hears_{false};  // a modulator: the chain hands it the track's notes too
     const MidiEvent* ev_ = nullptr;  // this block's notes (the chain's, alive until process() returns)
     int nev_ = 0;
+    const float* side_[2] = {nullptr, nullptr};  // this call's sidechain audio (the chain's, alive until process() returns)
     std::vector<float> tmpL_, tmpR_, dryL_, dryR_;
 };
 

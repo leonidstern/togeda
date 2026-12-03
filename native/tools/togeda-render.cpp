@@ -2366,8 +2366,11 @@ int main(int argc, char** argv) {
         std::set<int> used;
         for (const auto& c : snap.clips) {
             if (c.source < 0) continue;
-            for (int m : targets)
-                if (c.track == m || routes.feeds(c.track, m)) { used.insert(c.source); break; }
+            for (int m : targets) {
+                // A user device's sidechain plays its track's clips into the chain too (TrackPlay::side).
+                const int side = m >= 0 && size_t(m) < snap.tracks.size() ? snap.tracks[size_t(m)].side : -1;
+                if (c.track == m || c.track == side || routes.feeds(c.track, m)) { used.insert(c.source); break; }
+            }
         }
         for (size_t i = 0; i < list.size(); ++i) skip[i] = !used.count(list[i].id);
     }
@@ -2569,6 +2572,15 @@ int main(int argc, char** argv) {
                     std::ofstream f(fs::path(printManyDir) / ("in" + std::to_string(track) + ".f32"), std::ios::binary);
                     f.write(reinterpret_cast<const char*>(l.data()), std::streamsize(l.size() * sizeof(float)));
                     f.write(reinterpret_cast<const char*>(r.data()), std::streamsize(r.size() * sizeof(float)));
+                    // A user device's sidechain (TrackPlay::side): its left and right after the track's own, in the same file.
+                    if (track >= 0 && size_t(track) < view.tracks.size() && view.tracks[size_t(track)].side >= 0) {
+                        for (long long at = 0; at < frames; at += 4096) {
+                            const int m = int(std::min<long long>(4096, frames - at));
+                            daw::printSide(view, track, from + at, l.data() + at, r.data() + at, m);
+                        }
+                        f.write(reinterpret_cast<const char*>(l.data()), std::streamsize(l.size() * sizeof(float)));
+                        f.write(reinterpret_cast<const char*>(r.data()), std::streamsize(r.size() * sizeof(float)));
+                    }
                     if (!f) ++bad;
                     // An instrument's notes (Leo 2026-11-28): note on/off for its chain, frames from the print's start.
                     std::vector<daw::NoteEvent> evs, part(4096);

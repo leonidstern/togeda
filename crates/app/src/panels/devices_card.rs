@@ -296,8 +296,24 @@ impl DevicePanel {
             None => "Device · its file isn't saved here".into(),
         };
         let about = info.as_ref().map(|i| i.about.clone()).filter(|a| !a.is_empty());
-        let maps_row = self.mod_rows(t, s, info.as_ref().map(|i| i.outputs.clone()).unwrap_or_default(), cx);
         let name = shown_name(s);
+        // A device that reads `sidechain`: the track it hears, a button that opens the same list as its menu.
+        let side = info.as_ref().filter(|i| i.side).map(|_| {
+            let from = project::edit::fx_side(s).map(str::to_string);
+            let song = self.doc.read(cx).edit.song();
+            let named = from.as_deref().and_then(|f| song.tracks.iter().chain(song.returns.iter()).find(|o| o.id == f)).map(|o| o.name.clone());
+            let label = format!("Sidechain: {}", named.as_deref().unwrap_or("None"));
+            let k = s.key.clone();
+            tiny_said(format!("dev-side-{}", s.key), &label, named.is_some(), false,
+                    format!("The track {name} hears as its sidechain, before that track's plug-ins: click to pick one"))
+                .on_click(cx.listener(move |p, e: &gpui::ClickEvent, _, cx| {
+                    cx.stop_propagation();
+                    let at = e.position();
+                    p.menu = Some((format!("{}{k}", crate::panels::devices::SIDE_MENU), (f32::from(at.x), f32::from(at.y))));
+                    cx.notify();
+                }))
+        });
+        let maps_row = self.mod_rows(t, s, info.as_ref().map(|i| i.outputs.clone()).unwrap_or_default(), cx);
         let (anchor, place) = editor_core::chat::piece_anchor("fx", &s.key, "", &format!("{name} · {}", t.name));
         let anchor = { let mut a = anchor; a["piece"]["name"] = serde_json::Value::from(name.clone()); a };
         let doc = self.doc.clone();
@@ -306,7 +322,8 @@ impl DevicePanel {
                 .child(div().flex_1().min_w_0().text_size(px(theme::T_XS)).line_height(px(crate::panels::devices::LEAD_XS)).text_color(theme::c(theme::FG_2)).child(words))
                 .child(tiny_said(format!("dev-change-{}", s.key), "Change with Claude", false, false,
                         format!("Change {name} with Claude: say what it should do and Claude writes a new version of its file"))
-                    .on_click(move |_, _, cx| { cx.stop_propagation(); doc.update(cx, |d, cx| d.compose(crate::panels::state::Draft { anchor: anchor.clone(), place: place.clone(), ask: true }, cx)) })))
+                    .on_click(move |_, _, cx| { cx.stop_propagation(); doc.update(cx, |d, cx| d.compose(crate::panels::state::Draft { anchor: anchor.clone(), place: place.clone(), ask: true }, cx)) }))
+                .children(side))
             .children(about.map(|a| div().px(theme::sp(1.5)).pb(theme::sp(1.)).text_size(px(theme::T_XS)).line_height(px(crate::panels::devices::LEAD_XS)).text_color(theme::c(theme::FG_3)).child(a)))
             .children(maps_row)
             .into_any_element()

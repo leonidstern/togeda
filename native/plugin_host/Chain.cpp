@@ -217,18 +217,22 @@ void Chain::push(std::vector<uint8_t> block) {
     pushWith([&](std::vector<uint8_t>& into) { into.swap(block); });
 }
 
-void Chain::pushBlock(const BlockHeader& h, const float* left, const float* right, const MidiEvent* events) {
+void Chain::pushBlock(const BlockHeader& h, const float* left, const float* right, const MidiEvent* events,
+                      const float* sideL, const float* sideR) {
     const size_t frames = size_t(std::clamp(h.frames, 0, kMaxFrames));
     const size_t nev = events ? size_t(std::clamp(h.events, 0, kMaxEvents)) : 0;
+    const size_t ch = sideL && sideR ? 4 : 2;
     pushWith([&](std::vector<uint8_t>& into) {
-        into.resize(sizeof h + frames * 2 * sizeof(float) + nev * sizeof(MidiEvent));  // the buffer's room stays
+        into.resize(sizeof h + frames * ch * sizeof(float) + nev * sizeof(MidiEvent));  // the buffer's room stays
         BlockHeader hd = h;
         hd.frames = int32_t(frames);
         hd.events = int32_t(nev);
+        hd.channels = uint8_t(ch);
         std::memcpy(into.data(), &hd, sizeof hd);
-        std::memcpy(into.data() + sizeof hd, left, frames * sizeof(float));
-        std::memcpy(into.data() + sizeof hd + frames * sizeof(float), right, frames * sizeof(float));
-        if (nev) std::memcpy(into.data() + sizeof hd + frames * 2 * sizeof(float), events, nev * sizeof(MidiEvent));
+        uint8_t* at = into.data() + sizeof hd;
+        for (const float* c : {left, right, sideL, sideR})
+            if (c) std::memcpy(at, c, frames * sizeof(float)), at += frames * sizeof(float);
+        if (nev) std::memcpy(at, events, nev * sizeof(MidiEvent));
     });
 }
 
@@ -373,13 +377,17 @@ void Chain::process(std::vector<uint8_t>& block) {
     BlockHeader h;
     std::memcpy(&h, block.data(), sizeof h);
     const int nev = h.events;
-    if (h.type != kAudioIn || h.channels != 2 || h.frames <= 0 || h.frames > kMaxFrames || nev < 0 || nev > kMaxEvents ||
-        block.size() != sizeof h + size_t(h.frames) * 2 * sizeof(float) + size_t(nev) * sizeof(MidiEvent))
+    // 2 channels, or 4: a sidechain's left and right after the track's own (user devices).
+    if (h.type != kAudioIn || (h.channels != 2 && h.channels != 4) || h.frames <= 0 || h.frames > kMaxFrames || nev < 0 ||
+        nev > kMaxEvents || block.size() != sizeof h + size_t(h.frames) * h.channels * sizeof(float) + size_t(nev) * sizeof(MidiEvent))
         return;
     // Samples are 4-byte aligned in the vector's heap buffer: 64-byte header; the events after them.
     float* left = reinterpret_cast<float*>(block.data() + sizeof h);
-    const auto* ev = reinterpret_cast<const MidiEvent*>(block.data() + sizeof h + size_t(h.frames) * 2 * sizeof(float));
+    const auto* ev = reinterpret_cast<const MidiEvent*>(block.data() + sizeof h + size_t(h.frames) * h.channels * sizeof(float));
+    if (h.channels == 4) side_[0] = left + 2 * h.frames, side_[1] = left + 3 * h.frames;
+    h.channels = 2;
     processBlock(h, left, left + h.frames, false, nev ? ev : nullptr, nev);
+    side_[0] = side_[1] = nullptr;
 }
 
 namespace {
@@ -397,9 +405,12 @@ float laneValue(const std::vector<std::pair<double, float>>& pts, double t) {
 // The slot's plug-in on a block; with automation, in steps of kAutoStep
 // frames, each lane's value set before its step.
 // With MIDI events (an instrument), each step gets the events in it, frames counted from the step.
-bool processSlot(Slot& s, float* left, float* right, int frames, const BlockTime& t, uint32_t block, const MidiEvent* ev = nullptr, int nev = 0) {
+bool processSlot(Slot& s, float* left, float* right, int frames, const BlockTime& t, uint32_t block, const MidiEvent* ev = nullptr, int nev = 0,
+                 const float* const* side = nullptr) {
+    const bool sc = side && side[0] && side[1];
     if (s.automation.empty() && s.modsIn.empty()) {
         if (nev) s.plugin->midi(ev, nev);
+        if (sc) s.plugin->sidechain(side[0], side[1]);
         return s.plugin->process(left, right, frames, t);
     }
     bool ok = true;
@@ -432,6 +443,7 @@ bool processSlot(Slot& s, float* left, float* right, int frames, const BlockTime
         int k = 0;
         for (; e < nev && ev[e].frame < at + n; ++e) { part[k] = ev[e]; part[k].frame = std::max(0, ev[e].frame - at); ++k; }
         if (k) s.plugin->midi(part, k);
+        if (sc) s.plugin->sidechain(side[0] + at, side[1] + at);
         ok = s.plugin->process(left + at, right + at, n, bt) && ok;
     }
     return ok;
@@ -739,7 +751,7 @@ void Chain::processBlock(const BlockHeader& h, float* left, float* right, bool l
                     s->asleep.store(false, std::memory_order_relaxed);
                     const double p0 = threadCpuMs(), w0 = nowMs();
                     busy_.store(s.get(), std::memory_order_release);
-                    const bool ok = processSlot(*s, left, right, h.frames, time, blockNo_, ev, nev);
+                    const bool ok = processSlot(*s, left, right, h.frames, time, blockNo_, ev, nev, side_);
                     if (s->plugin->mods() > 0) {  // a device's modulation, for the knobs it moves
                         s->modSteps = s->plugin->modOut(&s->modVals[0][0], kMaxMods, kModSteps);
                         s->ranAt = blockNo_;
@@ -1000,9 +1012,11 @@ void Chain::handleCycled(std::vector<uint8_t>& block) {
     BlockHeader h;
     if (block.size() < sizeof h) return;
     std::memcpy(&h, block.data(), sizeof h);
-    if (h.type != kAudioIn || h.channels != 2 || h.frames <= 0 || h.frames > kMaxFrames ||
-        block.size() != sizeof h + size_t(h.frames) * 2 * sizeof(float))
+    // A sidechain (channels 4) isn't heard through outboard gear's cycles: the track's own two go on.
+    if (h.type != kAudioIn || (h.channels != 2 && h.channels != 4) || h.frames <= 0 || h.frames > kMaxFrames ||
+        block.size() != sizeof h + size_t(h.frames) * h.channels * sizeof(float))
         return;
+    h.channels = 2;
     float* left = reinterpret_cast<float*>(block.data() + sizeof h);
     float* right = left + h.frames;
     if (h.epoch != threadEpoch_ || h.pos != threadNext_) {

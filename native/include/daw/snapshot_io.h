@@ -30,6 +30,8 @@
 //             later: u8 pitch, u8 velocity, u8 out (its track's instrument plays it)
 //  13 ctrl    i32 track, f64 frame, u8 status, u8 data1, u8 data2
 //             a controller change for the track's instrument (CC, channel pressure, pitch bend)
+//  14 side    u32 i, i32 from                          track i's plug-ins hear track `from` (its audio before
+//                                                      its plug-ins) as their sidechain (user devices)
 //
 // Sources, seq and streams are the shell's to set.
 #pragma once

@@ -20,6 +20,9 @@ use gpui::{
 };
 use project::edit::{NewFx, RackFields};
 use project::types::{FxSlot, Track};
+
+/// The menu's unit for a device card's Sidechain button: this, then the slot's key.
+pub(crate) const SIDE_MENU: &str = "side:";
 use editor_core::chains;
 use super::presets::PresetUi;
 #[path = "devices_hw.rs"]
@@ -790,6 +793,11 @@ impl DevicePanel {
 
     fn menu_items(&self, unit: &str, cx: &mut Context<Self>) -> Vec<MenuItem> {
         let Some(t) = self.track(cx) else { return vec![] };
+        // The card's Sidechain button: only the list of tracks.
+        if let Some(key) = unit.strip_prefix(SIDE_MENU) {
+            let now = t.fx.iter().find(|s| s.key == key).and_then(project::edit::fx_side).map(str::to_string);
+            return self.side_items(&t, key, now.as_deref(), cx);
+        }
         let cs = cards(&t);
         // A plug-in inside a rack isn't one of the track's top cards: its card comes from its slot.
         let (i, card) = match cs.iter().position(|c| c.unit() == unit) {
@@ -832,13 +840,17 @@ impl DevicePanel {
             v.extend(self.slot_preset_items(&t, key, cx));
             // A device that came in with a project, into My Devices (DEV-7); never over a newer version there.
             let states = self.doc.read(cx).edit.plugin_states();
-            if let Some(src) = t.fx.iter().find(|s| &s.key == key && s.plugin == editor_core::devices::PLUGIN_ID)
-                .and_then(|s| editor_core::chains::Chains::slot_state(s, states)).filter(|st| editor_core::devices::info_of_state(st).is_some()) {
-                let this = cx.entity().downgrade();
-                v.push(MenuItem::new("Save to My Devices", move |_, cx| {
-                    let said = editor_core::devices::save_to_library(&src).unwrap_or_else(|e| e);
-                    let _ = this.update(cx, |p, cx| { p.menu = None; p.doc.update(cx, |d, _| d.last_step = Some(said)); cx.notify(); });
-                }));
+            let slot = t.fx.iter().find(|s| &s.key == key && s.plugin == editor_core::devices::PLUGIN_ID);
+            if let Some(src) = slot.and_then(|s| editor_core::chains::Chains::slot_state(s, states)) {
+                if let Some(info) = editor_core::devices::info_of_state(&src) {
+                    let this = cx.entity().downgrade();
+                    v.push(MenuItem::new("Save to My Devices", move |_, cx| {
+                        let said = editor_core::devices::save_to_library(&src).unwrap_or_else(|e| e);
+                        let _ = this.update(cx, |p, cx| { p.menu = None; p.doc.update(cx, |d, _| d.last_step = Some(said)); cx.notify(); });
+                    }));
+                    // A device that reads `sidechain` hears the track picked here, before its plug-ins.
+                    if info.side { v.push(MenuItem::sub("Sidechain", self.side_items(&t, key, slot.and_then(project::edit::fx_side), cx))); }
+                }
             }
         }
         v.push(MenuItem::Divider);
@@ -856,6 +868,25 @@ impl DevicePanel {
             v.extend(super::side::comment_items(&doc, "Add Comment to Plug-in…", anchor, place));
         }
         v
+    }
+
+    /// Sidechain ▸ (its menu and the card's Sidechain button): None, then every other track and return; the device
+    /// hears the one picked before its plug-ins.
+    pub(super) fn side_items(&self, t: &Track, key: &str, now: Option<&str>, cx: &mut Context<Self>) -> Vec<MenuItem> {
+        let song = self.doc.read(cx).edit.song();
+        let this = cx.entity().downgrade();
+        let pick = |label: String, from: Option<String>, on: bool| {
+            let (this, k) = (this.clone(), key.to_string());
+            MenuItem::new(label, move |_, cx| {
+                let (k, f) = (k.clone(), from.clone());
+                let _ = this.update(cx, |p, cx| { p.menu = None; p.write("Sidechain", cx, |e, tid| { e.set_fx_side(tid, &k, f.as_deref(), true); }); });
+            }).checked(on)
+        };
+        let mut items = vec![pick("None".into(), None, now.is_none()), MenuItem::Divider];
+        for o in song.tracks.iter().chain(song.returns.iter()).filter(|o| o.id != t.id && !o.vca) {
+            items.push(pick(o.name.clone(), Some(o.id.clone()), now == Some(o.id.as_str())));
+        }
+        items
     }
 
     /// The plug-in's own words for the value being turned (its echo), when it has sent them.

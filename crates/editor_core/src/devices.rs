@@ -82,6 +82,8 @@ pub struct SlotInfo {
     /// What the card shows besides knobs (DEV-19), in the file's order: the engine's "levels" for the slot carry
     /// each one's lowest and highest per block (`d`), an XY pad's two knob values.
     pub displays: Vec<ShowInfo>,
+    /// It reads `sidechain`: the card offers a track to hear there.
+    pub side: bool,
 }
 
 /// A display a device file declares (DEV-19): `kind` meter, scope or xy; `range` the values it spans (meter, scope);
@@ -96,7 +98,7 @@ pub fn info_of_state(state: &str) -> Option<SlotInfo> {
     let source = device::source_of(&program)?.to_string();
     let d = device::read(&source).ok()?;
     let displays = d.displays.iter().map(|x| ShowInfo { name: x.name.clone(), kind: x.kind.clone(), label: x.label.clone(), range: x.range, x: x.x.clone(), y: x.y.clone() }).collect();
-    Some(SlotInfo { outputs: d.mods.iter().map(|m| m.0.clone()).collect(), displays, name: d.name, by: d.by, version: d.version, about: d.about, source })
+    Some(SlotInfo { outputs: d.mods.iter().map(|m| m.0.clone()).collect(), displays, side: d.hears_sidechain(), name: d.name, by: d.by, version: d.version, about: d.about, source })
 }
 
 /// A project's device into My Devices (the card's Save to My Devices), from the slot's settings (base64 of the

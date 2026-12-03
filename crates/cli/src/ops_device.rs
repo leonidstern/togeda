@@ -1,7 +1,7 @@
 //! `togeda device`: user devices (issue #631, DEV-8). A device is a `.togeda-device` file (crates/device) that runs
 //! as the plug-in "Togeda:Device", its program kept as the slot's settings, so it lives inside the project.
 //!
-//! Without a project: `device check|blocks|test|save|list`. With one: `device <project> <track> add|edit|show|export|save`.
+//! Without a project: `device check|blocks|test|save|list`. With one: `device <project> <track> add|edit|show|export|save|map|unmap|sidechain`.
 use crate::args::Args;
 use crate::host::{b64_decode, base64};
 use crate::ops_core::{Op, Out};
@@ -186,6 +186,23 @@ fn device_op(o: &mut Open, a: &Args) -> Result<Out> {
             if !o.ed.set_fx_mod(&tid, &s.key, output, &to.key, &id, Some(depth), true) { bail!("couldn't map it"); }
             t(format!("{} {output} moves {}/{name} by {depth:+} of its range", s.name, to.name))
         }
+        "sidechain" => {
+            // The track a device hears as `sidechain`: that track's audio before its plug-ins (the card's Sidechain).
+            let s = device_slot(&cur(o), args.first().map_or("", |x| x))?.clone();
+            let from = args.get(1).ok_or_else(|| anyhow!("device <project> <track> sidechain <n> <track>|none"))?;
+            let from_id = if from.eq_ignore_ascii_case("none") { None } else {
+                let sg = o.ed.song();
+                let f = find_track(&sg, from)?;
+                if f.id == tid { bail!("a track can't be its own sidechain"); }
+                Some((f.id.clone(), f.name.clone()))
+            };
+            if let Some(d) = program_of(o, &s).and_then(|p| device::source_of(&p).and_then(|x| device::read(x).ok())) {
+                if from_id.is_some() && !d.hears_sidechain() { bail!("{} doesn't read `sidechain`: use it in a block or expr first", d.name); }
+            }
+            if dry() { return t(format!("would set {}'s sidechain to {}", s.name, from_id.as_ref().map_or("none", |f| f.1.as_str()))); }
+            if !o.ed.set_fx_side(&tid, &s.key, from_id.as_ref().map(|f| f.0.as_str()), true) { bail!("couldn't set it (a protected track?)"); }
+            t(match from_id { Some((_, n)) => format!("{} on {} hears {n} as its sidechain", s.name, tr.name), None => format!("{} on {} hears no sidechain", s.name, tr.name) })
+        }
         "show" | "export" => {
             o.read_only = action == "show";
             let s = device_slot(&cur(o), args.first().map_or("", |x| x))?.clone();
@@ -279,9 +296,9 @@ pub fn global(rest: &[String]) -> Option<Result<String>> {
 pub fn is_device_file(p: &Path) -> bool { p.extension().is_some_and(|x| x == "togeda-device") }
 
 pub const OPS_DEVICE: &[Op] = &[
-    Op { name: "device", usage: "device <project> <track|main> add <file|name> [--at n] | edit <n> <file> | show <n> | export <n> <file> | save <n> | map <n> <output> <plug-in>/<parameter> [--depth v] | unmap <n> [<output> <plug-in>/<parameter>];  device check <file> [--program] | blocks | test <file> [--in <audio>] [--out <wav>] [--bpm n] | save <file> | list",
+    Op { name: "device", usage: "device <project> <track|main> add <file|name> [--at n] | edit <n> <file> | show <n> | export <n> <file> | save <n> | map <n> <output> <plug-in>/<parameter> [--depth v] | unmap <n> [<output> <plug-in>/<parameter>] | sidechain <n> <track>|none;  device check <file> [--program] | blocks | test <file> [--in <audio>] [--out <wav>] [--bpm n] | save <file> | list",
         write: true,
-        help: "user devices (Max for Live style effects, instruments, MIDI devices and modulators written as a .togeda-device file: Togeda's blocks plus one-sample math, knobs from its params): add one to a track (kept in the project), replace it with a new version (knobs keep their settings), print its file, save it to My Devices, map a device's modulation output to another plug-in's knob on the track (--depth -1..1 of its range, around the knob's own value; unmap); without a project: check a file, list the blocks and expr functions, hear it (`test`: level, DC, ring, CPU; an instrument plays a test phrase; --out writes what it played), save it to My Devices, list My Devices",
+        help: "user devices (Max for Live style effects, instruments, MIDI devices and modulators written as a .togeda-device file: Togeda's blocks plus one-sample math, knobs from its params): add one to a track (kept in the project), replace it with a new version (knobs keep their settings), print its file, save it to My Devices, map a device's modulation output to another plug-in's knob on the track (--depth -1..1 of its range, around the knob's own value; unmap), pick the track a device hears as `sidechain` (that track's audio before its plug-ins); without a project: check a file, list the blocks and expr functions, hear it (`test`: level, DC, ring, CPU; an instrument plays a test phrase; --out writes what it played), save it to My Devices, list My Devices",
         run: device_op },
 ];
 

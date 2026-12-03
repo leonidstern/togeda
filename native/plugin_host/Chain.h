@@ -196,7 +196,8 @@ public:
     // Producers take a lock among themselves only; when the chain is kQueue blocks behind a live chain drops the
     // block (counted as late) and a print's producer waits for room.
     void push(std::vector<uint8_t> block);
-    void pushBlock(const BlockHeader& h, const float* left, const float* right, const MidiEvent* events);
+    void pushBlock(const BlockHeader& h, const float* left, const float* right, const MidiEvent* events,
+                   const float* sideL = nullptr, const float* sideR = nullptr);  // side: a sidechain's audio (channels 4)
     size_t backlog() const;
     // nowMs() of the last audio block, or 0.
     double lastBlockMs() const { return lastBlock_.load(std::memory_order_relaxed); }
@@ -323,6 +324,7 @@ private:
 
     // Chain thread.
     int epoch_ = -1;
+    const float* side_[2] = {nullptr, nullptr};  // the block's sidechain audio while process() runs it
     int32_t nextIn_ = 0;
     int32_t base_ = 0;
     // The notes the first plug-in holds (velocity, 0 when off) and which slot got them: a new instrument there

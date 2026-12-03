@@ -108,13 +108,14 @@ std::string roomProblem(const fs::path& dir, uint64_t need) {
 
 // What goes into a chain: `k` frames of input from frame `pos` (counted from the print's start) into l and r,
 // and the notes for them (returns how many; 0 without).
-using ChainInput = std::function<int(int64_t pos, float* l, float* r, int k, daw::NoteEvent* ev, int maxEv)>;
+// side: null, or a sidechain's left and right to fill too (a user device's, TrackPlay::side).
+using ChainInput = std::function<int(int64_t pos, float* l, float* r, int k, daw::NoteEvent* ev, int maxEv, float* const* side)>;
 
 // One chain printed offline: `frames` of input in (from timeline frame `at`), its output (planar) out.
 // Throws std::runtime_error with a sentence.
 // `rate` is the chain's (the engine's): frames count at it.
 std::vector<float> printWith(Chain& chain, const ChainInput& input, int64_t at, int64_t frames, int rate, double bpm, int sigNum, int sigDen,
-                             const std::atomic<bool>& cancel, std::atomic<int64_t>& done) {
+                             const std::atomic<bool>& cancel, std::atomic<int64_t>& done, bool side = false) {
     std::vector<float> out(size_t(frames) * 2, 0.0f);
     struct Inbox {
         std::mutex m;
@@ -142,7 +143,8 @@ std::vector<float> printWith(Chain& chain, const ChainInput& input, int64_t at, 
         }
     } untap{chain};
 
-    std::vector<float> l(kBlock), r(kBlock);
+    std::vector<float> l(kBlock), r(kBlock), sl(side ? kBlock : 0), sr(side ? kBlock : 0);
+    float* const sides[2] = {sl.data(), sr.data()};
     std::vector<daw::NoteEvent> ev(kMaxEvents);
     // Each print is an epoch of its own: the chain resets every plug-in on its first block (no reverb or delay tail
     // left from a print before through the same chain, as Render with Plug-in keeps it), and a block still in the
@@ -162,10 +164,12 @@ std::vector<float> printWith(Chain& chain, const ChainInput& input, int64_t at, 
             const int k = int(std::clamp<int64_t>(frames - sent, 0, n));  // frames of real input in this block
             std::fill(l.begin(), l.begin() + n, 0.0f);
             std::fill(r.begin(), r.begin() + n, 0.0f);
-            const int events = k > 0 ? input(sent, l.data(), r.data(), k, ev.data(), kMaxEvents) : 0;
+            if (side) std::fill(sl.begin(), sl.begin() + n, 0.0f), std::fill(sr.begin(), sr.begin() + n, 0.0f);
+            const int events = k > 0 ? input(sent, l.data(), r.data(), k, ev.data(), kMaxEvents, side ? sides : nullptr) : 0;
+            const int ch = side ? 4 : 2;
             BlockHeader h{};
             h.type = kAudioIn;
-            h.channels = 2;
+            h.channels = uint8_t(ch);
             h.stream = uint16_t(stream);
             h.epoch = epoch;
             h.pos = int32_t(sent);
@@ -177,11 +181,12 @@ std::vector<float> printWith(Chain& chain, const ChainInput& input, int64_t at, 
             h.timeline = double(at + sent);
             h.bpm = bpm;
             h.sendTime = nowMs();
-            std::vector<uint8_t> block(sizeof h + size_t(n) * 2 * sizeof(float) + size_t(events) * sizeof(MidiEvent));
+            std::vector<uint8_t> block(sizeof h + size_t(n) * size_t(ch) * sizeof(float) + size_t(events) * sizeof(MidiEvent));
             std::memcpy(block.data(), &h, sizeof h);
-            std::memcpy(block.data() + sizeof h, l.data(), size_t(n) * sizeof(float));
-            std::memcpy(block.data() + sizeof h + size_t(n) * sizeof(float), r.data(), size_t(n) * sizeof(float));
-            if (events) std::memcpy(block.data() + sizeof h + size_t(n) * 2 * sizeof(float), ev.data(), size_t(events) * sizeof(MidiEvent));
+            uint8_t* to = block.data() + sizeof h;
+            for (const float* c : {l.data(), r.data(), side ? sl.data() : nullptr, side ? sr.data() : nullptr})
+                if (c) std::memcpy(to, c, size_t(n) * sizeof(float)), to += size_t(n) * sizeof(float);
+            if (events) std::memcpy(to, ev.data(), size_t(events) * sizeof(MidiEvent));
             chain.push(std::move(block));
             sent += n;
         }
@@ -231,7 +236,7 @@ constexpr uint64_t kCacheBytes = 2ull << 30;  // printCache.ts MAX_BYTES, per pr
 // A print's key: the chain's (the page's) with what goes in, read once ahead (the input is cheap next to the
 // plug-ins): time, length, tempo, signature, every sample and note.
 std::string inputKey(const std::string& chainKey, const ChainInput& input, int64_t at, int64_t frames, int rate, double bpm, int sigNum,
-                     int sigDen, const std::atomic<bool>& cancel) {
+                     int sigDen, const std::atomic<bool>& cancel, bool side = false) {
     daw::media::Sha256 h;
     char head[160];
     // The rate too: the same plug-ins at another Engine Rate print other samples.
@@ -239,16 +244,20 @@ std::string inputKey(const std::string& chainKey, const ChainInput& input, int64
                                  static_cast<long long>(frames), rate, bpm, sigNum, sigDen);
     h.update(chainKey.data(), chainKey.size());
     h.update(head, size_t(std::max(0, hn)));
-    std::vector<float> l(kBlock), r(kBlock);
+    std::vector<float> l(kBlock), r(kBlock), sl(side ? kBlock : 0), sr(side ? kBlock : 0);
+    float* const sides[2] = {sl.data(), sr.data()};
     std::vector<daw::NoteEvent> ev(kMaxEvents);
+    if (side) h.update("side|", 5);
     for (int64_t pos = 0; pos < frames; pos += kBlock) {
         if (cancel.load(std::memory_order_relaxed)) throw std::runtime_error("cancelled");
         const int k = int(std::min<int64_t>(kBlock, frames - pos));
         std::fill(l.begin(), l.begin() + k, 0.0f);
         std::fill(r.begin(), r.begin() + k, 0.0f);
-        const int n = input(pos, l.data(), r.data(), k, ev.data(), kMaxEvents);
+        if (side) std::fill(sl.begin(), sl.begin() + k, 0.0f), std::fill(sr.begin(), sr.begin() + k, 0.0f);
+        const int n = input(pos, l.data(), r.data(), k, ev.data(), kMaxEvents, side ? sides : nullptr);
         h.update(l.data(), size_t(k) * sizeof(float));
         h.update(r.data(), size_t(k) * sizeof(float));
+        if (side) h.update(sl.data(), size_t(k) * sizeof(float)), h.update(sr.data(), size_t(k) * sizeof(float));
         for (int i = 0; i < n; ++i) {  // field by field: the pad byte isn't ours
             const uint8_t e[7] = {uint8_t(ev[size_t(i)].frame), uint8_t(ev[size_t(i)].frame >> 8), uint8_t(ev[size_t(i)].frame >> 16),
                                   uint8_t(ev[size_t(i)].frame >> 24), ev[size_t(i)].status, ev[size_t(i)].data1, ev[size_t(i)].data2};
@@ -300,9 +309,10 @@ void keep(const fs::path& dir, const std::string& key, const std::vector<float>&
 // call (the notes chase on a ChainInput's first call).
 std::vector<float> cachedPrint(const fs::path& cache, const std::string& chainKey, const std::function<ChainInput()>& make,
                                const std::function<std::vector<float>(const ChainInput&)>& print, int64_t at, int64_t frames, int rate,
-                               double bpm, int sigNum, int sigDen, const std::atomic<bool>& cancel, std::atomic<int64_t>& done) {
+                               double bpm, int sigNum, int sigDen, const std::atomic<bool>& cancel, std::atomic<int64_t>& done,
+                               bool side = false) {
     if (cache.empty() || chainKey.empty() || uint64_t(frames) * 8 > (512ull << 20)) return print(make());  // over ~23 min: not kept
-    const std::string key = inputKey(chainKey, make(), at, frames, rate, bpm, sigNum, sigDen, cancel);
+    const std::string key = inputKey(chainKey, make(), at, frames, rate, bpm, sigNum, sigDen, cancel, side);
     auto kept = readKept(cache / (key + ".f32"), frames);
     if (!kept.empty()) {
         done.store(frames, std::memory_order_relaxed);
@@ -320,17 +330,21 @@ std::vector<float> printChain(Chain& chain, const std::string& chainKey, const f
     const auto make = [&]() -> ChainInput {
         auto rb = std::make_shared<daw::RouteBuffers>();
         auto first = std::make_shared<bool>(true);
-        return [&view, index, at, prints, rb, first](int64_t pos, float* l, float* r, int k, daw::NoteEvent* ev, int maxEv) {
+        return [&view, index, at, prints, rb, first](int64_t pos, float* l, float* r, int k, daw::NoteEvent* ev, int maxEv,
+                                                     float* const* side) {
             daw::printInput(view, index, at + pos, l, r, k, prints, *rb);
+            if (side) daw::printSide(view, index, at + pos, side[0], side[1], k);
             if (index < 0) return 0;
             const int n = daw::noteEvents(view, index, at + pos, k, ev, maxEv, *first);
             *first = false;
             return n;
         };
     };
+    // A user device's sidechain (TrackPlay::side): its track's audio before its plug-ins goes along.
+    const bool side = index >= 0 && size_t(index) < view.tracks.size() && view.tracks[size_t(index)].side >= 0;
     return cachedPrint(cache, chainKey, make,
-                       [&](const ChainInput& input) { return printWith(chain, input, at, frames, rate, bpm, sigNum, sigDen, cancel, done); },
-                       at, frames, rate, bpm, sigNum, sigDen, cancel, done);
+                       [&](const ChainInput& input) { return printWith(chain, input, at, frames, rate, bpm, sigNum, sigDen, cancel, done, side); },
+                       at, frames, rate, bpm, sigNum, sigDen, cancel, done, side);
 }
 
 }  // namespace
@@ -775,7 +789,7 @@ ProcessOut runProcess(const ProcessJob& job, const std::function<void(double)>& 
         const float* b = job.ch < 0 && d.channels > 1 ? d.data() + size_t(d.frames) + size_t(from) : a;
         const bool mono = job.ch >= 0 || d.channels == 1;
         const int64_t frames = len + (job.tail ? int64_t(kTailSeconds) * er : 0);  // process.ts TAIL
-        const ChainInput input = [&](int64_t pos, float* l, float* r, int k, daw::NoteEvent*, int) {
+        const ChainInput input = [&](int64_t pos, float* l, float* r, int k, daw::NoteEvent*, int, float* const*) {
             const int64_t n = std::clamp<int64_t>(len - pos, 0, k);  // past the stretch: silence
             if (n > 0) {
                 std::memcpy(l, a + pos, size_t(n) * sizeof(float));

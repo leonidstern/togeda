@@ -640,6 +640,14 @@ fn lev(a: &str, b: &str) -> usize {
 }
 
 impl Device {
+    /// It reads `sidechain`: its card offers a track to hear there (the slot key `sc`).
+    pub fn hears_sidechain(&self) -> bool {
+        let mut names = vec![];
+        for b in &self.blocks { for (_, a) in &b.inputs { expr::names(a, &mut names); } }
+        for (_, a) in &self.mods { expr::names(a, &mut names); }
+        for d in &self.displays { if let Some(a) = &d.value { expr::names(a, &mut names); } }
+        names.iter().any(|n| n == "sidechain")
+    }
     /// The program text (see the module's notes), with `values` (normalised, one per param) when given.
     pub fn program(&self, values: Option<&[f64]>) -> String {
         let pidx: BTreeMap<&str, usize> = self.params.iter().enumerate().map(|(i, p)| (p.id.as_str(), i)).collect();
