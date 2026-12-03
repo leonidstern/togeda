@@ -59,6 +59,10 @@ headless on their Mac with one tool, this command line, and no web tools.
   …`). Change that piece and leave the rest; `diff . --comment <id>` says
   what changed since the person wrote it (`heard`). `comment … --notes
   #<clip>[:id,id]` or `--fx <n> --track <t>` points your own note at one.
+- **Your own comments:** `comment . --edit <id> "<new words>"` and
+  `comment . --delete <id>` change or remove only your own comments and
+  replies (someone else's: exit 4); `reply . <id> --reopen ["<words>"]`
+  opens a resolved thread again.
 - **Choices:** `reply . <id> "<question>" --choice "<what>" --hint "<why>"
   … --recommend A`, each choice one short line without a letter or number
   (the app letters them).

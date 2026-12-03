@@ -468,6 +468,9 @@ Comments (piano roll stage 2): `togeda comments <project>` lists the open
 comments with their place (track, bars), `togeda reply <project> <id> <words>
 [--resolve]` answers in a thread, and `togeda comment <project> <words>
 [--track t --at bar --to bar]` leaves a new one; the author is `agent:<name>`.
+An agent changes only its own (Leo, Frame.io's way): `comment <p> --edit <id> <words>`,
+`comment <p> --delete <id>` (thread or reply id; someone else's is refused, exit 4) and
+`reply <p> <id> --reopen [<words>]` (clears `resolved`); the writes are the app's (`editedAt`, `deleted {by, at}`).
 Comments on pieces (Leo 2026-11-29, recs 1-4 of the comment menu page): a comment
 made from a right-click (Add Comment… or Ask Agent… on notes, a track header, a
 plug-in, an automation lane, a launcher slot or scene; `askItems` in main.tsx) has

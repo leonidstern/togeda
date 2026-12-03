@@ -93,6 +93,20 @@ Like: Frame.io's time-coded comment (point or range, on-frame annotation); Pro T
 - CMA-13: --dry-run saves nothing and lists "+ comment on <where>: <words>" as its change.
 - CMA-14: `--by <name>` or `--agent <name>` sets the author ("agent:<name>").
 - CMA-15: A comment never changes the song (no song commit, `info` and `json` unchanged).
+- CMA-16: `comment P --edit <id> "<new words>"` changes the words of the agent's own comment or reply (the id of a
+  thread or of a reply, as `comments` lists them), prints "edited <id>"; a thread gets `editedAt`, a reply keeps
+  its time, as the app's edit does. Trimmed and cut like CMA-10; no words: usage, exit 2, nothing saved.
+- CMA-17: `comment P --delete <id>` deletes the agent's own comment (its replies go with it) or reply the way the
+  app's delete does (`deleted {by, at}`, by "agent:<agent>"), prints "deleted <id>"; `comments` no longer lists it.
+  A deleted one is not found again. Words with --delete: usage, exit 2.
+- CMA-18: Only the running agent's own ("agent:<agent>", the `--by`/`--agent`/TOGEDA_AGENT name) comments and replies
+  can be edited or deleted. Someone else's, an agent's or a person's, is refused, exit 4 (locked), saying whose it is
+  ("comment <id> is agent other's: …"); nothing saved.
+- CMA-19: An unknown id: `no comment "<id>" (togeda comments lists them)`, exit 3. --edit with --delete, or either
+  with --at, --to, --track, --notes, --fx, --spot or --suggest (a comment's place and kind never change): usage,
+  exit 2.
+- CMA-20: --dry-run saves nothing and lists "~ edit comment <id>: "<words>"" (or "edit reply <rid> to <id>") or
+  "- comment <id>: "<words>"" (or "- reply <rid> to <id>") as its change.
 
 ## reply
 
@@ -115,6 +129,13 @@ Like: a Frame.io reply, with Mark as Complete; a question with choices is Togeda
 - RPL-9: Unknown id: `no comment "<id>" (togeda comments lists them)`, exit 3. No id or no words: usage, exit 2.
 - RPL-10: --dry-run saves nothing and lists "+ reply to <id>" as its change.
 - RPL-11: Never touches the song (no song commit).
+- RPL-12: `reply P <id> --reopen` clears the thread's resolved mark (Frame.io's Mark as Incomplete) and prints
+  "reopened <id>"; no reply is added. With words (before or after the flag) it adds the reply too and prints
+  "replied to <id> and reopened it", even on a thread that was resolved a moment ago.
+- RPL-13: --reopen on a thread that is open says "<id> is already open: nothing to reopen" (exit 1, nothing saved);
+  an unknown id exits 3; --reopen with --done or with --progress is usage, exit 2.
+- RPL-14: --dry-run saves nothing and lists "~ reopen comment <id>" as its change (a resolve lists
+  "~ resolve comment <id>").
 
 ## offer
 
@@ -268,8 +289,7 @@ Like: Logic's Smart Tempo and Live's tempo detection on a reference, plus Logic'
 - G18 FX-13, OFR-15: `fx map/tweak` and offer's unported paths say "use the Node togeda", deleted 2026-12-02.
 - G27 HEAR-8: sounds takes tempo and key from the file's name unless --tempo (CLAUDE.md: the audio wins).
 
-Missing against Frame.io (not bugs, need Leo's word): an agent can't edit or delete its own comment, reopen a
-resolved thread, or filter by author or date.
+Missing against Frame.io (not bugs, need Leo's word): filtering comments by author or date.
 
 ## Test plan
 
@@ -295,6 +315,8 @@ WAVs: 48 kHz 16-bit mono sines written by the test (pcm_of reads 48 kHz WAV with
 | CMT-19, CMA-15, RPL-11 | integration | P; `json` before and after |
 | CMA-1 to CMA-5, CMA-9 to CMA-14 | integration | P |
 | RPL-1 to RPL-10 | integration | P with one thread; __dump for stored choices |
+| CMA-16 to CMA-20 | integration | P; own and `--by other` comments and replies; --dry-run --json |
+| RPL-12 to RPL-14 | integration | P; a thread resolved with --done, then --reopen with and without words |
 | OFR-1 to OFR-10, OFR-12 to OFR-14 | integration | P + import take1.wav; take2 (half level), take3 (tenth, 8 s) |
 | OFR-11 | integration | P + Test Gain; two --state files |
 | OFR-15 | mac-only | Freesound key, plug-in host |

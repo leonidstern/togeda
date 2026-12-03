@@ -253,6 +253,8 @@ pub fn looking(o: &Open, s: &Song) -> J {
                     ("where", c.get("where").and_then(|w| w.get("text")).cloned().unwrap_or(J::Null)),
                     ("body", c.get("body").cloned().unwrap_or(J::Null)),
                     ("replies", arr(match c.get("replies") { Some(J::Arr(r)) => r.iter().map(|x| x.get("id").cloned().unwrap_or(J::Null)).collect(), _ => vec![] })),
+                    ("resolved", c.get("resolved").cloned().unwrap_or(J::Null)),
+                    ("replyWords", arr(match c.get("replies") { Some(J::Arr(r)) => r.iter().map(|x| obj(vec![("id", x.get("id").cloned().unwrap_or(J::Null)), ("body", x.get("body").cloned().unwrap_or(J::Null))])).collect(), _ => vec![] })),
                 ])).collect())));
             }
         }
@@ -334,6 +336,17 @@ pub fn changes(a: &J, b: &J) -> Vec<Change> {
     for k in &xa { if !xb.contains(k) { out.push(Change::Removed(format!("scene {k}"))); } }
     for k in &xb { if !xa.contains(k) { out.push(Change::Added(format!("scene {k}"))); } }
     let (ca_, cb_) = (by_key(arr_of(a, "comments"), |x| text(x, "id").to_string()), by_key(arr_of(b, "comments"), |x| text(x, "id").to_string()));
+    // A deleted comment or reply drops out of the list (comments --all reads only the live ones).
+    for (k, c) in &ca_ {
+        let words: String = text(c, "body").chars().take(60).collect();
+        match get(&cb_, k) {
+            None => out.push(Change::Removed(format!("comment {k}: \"{words}\""))),
+            Some(now) => for r in arr_of(c, "replyWords") {
+                let rid = text(r, "id");
+                if !arr_of(now, "replyWords").iter().any(|x| text(x, "id") == rid) { out.push(Change::Removed(format!("reply {rid} to {k}: \"{}\"", text(r, "body").chars().take(60).collect::<String>()))); }
+            }
+        }
+    }
     for (k, c) in &cb_ {
         let body: String = text(c, "body").chars().take(60).collect();
         match get(&ca_, k) {
@@ -341,6 +354,16 @@ pub fn changes(a: &J, b: &J) -> Vec<Change> {
             Some(old) => {
                 let had: Vec<&str> = arr_of(old, "replies").iter().map(|x| if let J::Str(s) = x { s.as_str() } else { "" }).collect();
                 for r in arr_of(c, "replies") { if let J::Str(r) = r { if !had.contains(&r.as_str()) { out.push(Change::Added(format!("reply to {k} #{r}"))); } } }
+                if text(old, "body") != text(c, "body") { out.push(Change::Said(format!("edit comment {k}: \"{body}\""))); }
+                for r in arr_of(c, "replyWords") {
+                    let rid = text(r, "id");
+                    if let Some(was) = arr_of(old, "replyWords").iter().find(|x| text(x, "id") == rid) {
+                        if text(was, "body") != text(r, "body") { out.push(Change::Said(format!("edit reply {rid} to {k}: \"{}\"", text(r, "body").chars().take(60).collect::<String>()))); }
+                    }
+                }
+                let (was, now) = (old.get("resolved").is_some_and(|r| matches!(r, J::Bool(true))), c.get("resolved").is_some_and(|r| matches!(r, J::Bool(true))));
+                if was && !now { out.push(Change::Said(format!("reopen comment {k}"))); }
+                if !was && now { out.push(Change::Said(format!("resolve comment {k}"))); }
             }
         }
     }

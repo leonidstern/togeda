@@ -20,10 +20,10 @@ fn track_list(o: &Open, list: &str) -> Result<Vec<String>> { list.split(',').map
 
 pub const OPS2: &[Op] = &[
     Op { name: "return", usage: "return <project>", write: true, help: "a new return track (up to 4), named Return A to Return D", run: return_op },
-    Op { name: "comment", usage: "comment <project> <words> [--track <track>] [--at <bar>] [--to <bar>] [--notes <#clip>[:id,id]] [--fx <n> --track <track>] [--spot x,y[,w,h] --at <bar>] [--suggest]", write: true,
-        help: "a comment from the agent: on a track's bars, a moment, the whole project, some notes of a MIDI clip (--notes), a plug-in (--fx) or a spot on the picture's frame (--spot, parts of the frame from its top left); --suggest: a change you propose there, which the person can tap Do It on", run: comment },
-    Op { name: "reply", usage: "reply <project> <comment id> <words> [--done] [--progress <what you're on>] [--choice <A> [--hint <why>] --choice <B> … --recommend A]", write: true,
-        help: "an answer in a comment's thread, under the agent's name: --done resolves it; --progress shows what you're on until you answer; --choice asks with 2-6 choices to tap", run: reply },
+    Op { name: "comment", usage: "comment <project> <words> [--track <track>] [--at <bar>] [--to <bar>] [--notes <#clip>[:id,id]] [--fx <n> --track <track>] [--spot x,y[,w,h] --at <bar>] [--suggest] | comment <project> --edit <id> <new words> | comment <project> --delete <id>", write: true,
+        help: "a comment from the agent: on a track's bars, a moment, the whole project, some notes of a MIDI clip (--notes), a plug-in (--fx) or a spot on the picture's frame (--spot, parts of the frame from its top left); --suggest: a change you propose there, which the person can tap Do It on; --edit changes and --delete removes one of the agent's own comments or replies by its id (never a person's)", run: comment },
+    Op { name: "reply", usage: "reply <project> <comment id> <words> [--done | --reopen] [--progress <what you're on>] [--choice <A> [--hint <why>] --choice <B> … --recommend A]", write: true,
+        help: "an answer in a comment's thread, under the agent's name: --done resolves it, --reopen opens a resolved thread again (words optional); --progress shows what you're on until you answer; --choice asks with 2-6 choices to tap", run: reply },
     Op { name: "gain", usage: "gain <project> <#clip…> <dB -60..36>", write: true, help: "clip gain", run: gain },
     Op { name: "send", usage: "send <project> <track> [<return> <dB up to 12>|off] [--pre]", write: true,
         help: "a track's sends to the returns (A-D, by letter, number or name): list (no return), set one's level in dB (pre-fader with --pre), or off", run: send },
@@ -191,6 +191,22 @@ fn mix_group(o: &mut Open, a: &Args) -> Result<Out> {
 // ---------- comments ----------
 
 fn comment(o: &mut Open, a: &Args) -> Result<Out> {
+    if a.has("edit") || a.has("delete") {
+        if a.has("edit") && a.has("delete") { return Err(crate::util::usage("comment: --edit or --delete, not both")); }
+        let other = ["at", "to", "track", "notes", "fx", "spot", "suggest"].iter().find(|k| a.has(k));
+        if let Some(k) = other { return Err(crate::util::usage(format!("comment --{}: a comment's place and kind can't change (--{k} is for a new comment)", if a.has("edit") { "edit" } else { "delete" }))); }
+        let by = by(a, o);
+        let r = if a.has("edit") {
+            let Some(Some(id)) = a.flags.get("edit") else { return Err(crate::util::usage("comment --edit <id> <new words>")) };
+            o.ed.agent_edit(&by, id, &a.pos.join(" "))?
+        } else {
+            let Some(Some(id)) = a.flags.get("delete") else { return Err(crate::util::usage("comment --delete <id>")) };
+            if !a.pos.is_empty() { return Err(crate::util::usage(format!("comment --delete {id}: no words (these aren't a comment: {})", a.pos.join(" ")))); }
+            o.ed.agent_delete(&by, id)?
+        };
+        o.comments_changed = true;
+        return t(r);
+    }
     let words = a.pos.join(" ");
     if a.has("to") && !a.has("at") { return Err(crate::util::usage("comment --to <bar>: and --at <bar>, where the range starts")); }
     let sg = song(o);
@@ -240,6 +256,9 @@ fn comment(o: &mut Open, a: &Args) -> Result<Out> {
 fn reply(o: &mut Open, a: &Args) -> Result<Out> {
     let (id, words) = (a.pos.first().cloned().unwrap_or_else(|| "undefined".into()), a.pos.iter().skip(1).cloned().collect::<Vec<_>>());
     let by = by(a, o);
+    let reopen = a.has("reopen");
+    if reopen && (a.has("done") || a.has("resolve")) { return Err(crate::util::usage("reply: --reopen and --done say opposite things")); }
+    if reopen && a.has("progress") { return Err(crate::util::usage("reply: --reopen with --progress: do one, then the other")); }
     if let Some(Some(p)) = a.flags.get("progress") {
         if !words.is_empty() { return Err(crate::util::usage(format!("reply --progress: the line is one value (\"{p}\"); these words aren't a reply: {}", words.join(" ")))); }
         let r = o.ed.agent_progress(&by, &id, p)?;
@@ -258,9 +277,15 @@ fn reply(o: &mut Open, a: &Args) -> Result<Out> {
     let rec = a.flags.get("recommend").and_then(|v| v.clone()).map(|r| r.trim().to_string()).unwrap_or_default();
     let recommend: Option<i64> = if rec.is_empty() { None } else if rec.len() == 1 && rec.chars().all(|c| matches!(c, 'A'..='F' | 'a'..='f')) { Some((rec.to_ascii_uppercase().as_bytes()[0] - b'A') as i64) } else { Some(choices.iter().position(|c| c.0 == rec || togeda_project::edit::agent::clean_choice(&c.0) == rec).map_or(-1, |i| i as i64)) };
     if let Some(r) = recommend { if r < 0 || r as usize >= choices.len() { return Err(crate::util::usage(format!("reply: --recommend {rec} isn't one of the choices"))); } }
-    let tail = ["done", "resolve"].iter().filter_map(|k| a.flags.get(*k).and_then(|v| v.clone())).next().unwrap_or_default();
+    let tail = ["done", "resolve", "reopen"].iter().filter_map(|k| a.flags.get(*k).and_then(|v| v.clone())).next().unwrap_or_default();
     let said = words.iter().cloned().chain(std::iter::once(tail)).filter(|x| !x.is_empty()).collect::<Vec<_>>().join(" ");
-    let r = o.ed.agent_reply(&by, &id, &said, a.has("done") || a.has("resolve"), &choices, recommend.map(|r| r as usize))?;
+    if reopen && said.is_empty() {
+        if !o.ed.agent_reopen(&id)? { return crate::util::nothing_because(format!("{id} is already open: nothing to reopen")); }
+        o.comments_changed = true;
+        return t(format!("reopened {id}"));
+    }
+    let mut r = o.ed.agent_reply(&by, &id, &said, a.has("done") || a.has("resolve"), &choices, recommend.map(|r| r as usize))?;
+    if reopen && o.ed.agent_reopen(&id)? { r.push_str(" and reopened it"); }
     o.comments_changed = true;
     t(r)
 }

@@ -76,6 +76,84 @@ impl Editor {
         self.comments.as_ref().unwrap().commit();
         Ok(format!("replied to {id}{}", if resolve { " and resolved it".to_string() } else if !choices.is_empty() { format!(", asking {} choices", choices.len()) } else { String::new() }))
     }
+    /// Finds a comment or a reply by id: its thread's map and, for a reply, the reply's id. A deleted one isn't found.
+    fn find_comment(&self, id: &str) -> Result<(LoroMap, Option<String>)> {
+        let gone = |v: Option<LoroValue>| v.is_some_and(|d| !matches!(d, LoroValue::Null | LoroValue::Bool(false)));
+        if let Ok(t) = self.thread_map(id) {
+            if !gone(getv(&t, "deleted")) { return Ok((t, None)); }
+        }
+        if let Some(c) = self.comments.as_ref() {
+            let comments = c.get_map("comments");
+            let ids: Vec<String> = comments.keys().map(|k| k.to_string()).collect();
+            for tid in ids {
+                let Some(ValueOrContainer::Container(Container::Map(t))) = comments.get(&tid) else { continue };
+                if gone(getv(&t, "deleted")) { continue; }
+                let Some(ValueOrContainer::Container(Container::Map(replies))) = t.get("replies") else { continue };
+                if let Some(LoroValue::Map(r)) = getv(&replies, id) {
+                    if !gone(r.get("deleted").cloned()) { return Ok((t, Some(id.to_string()))); }
+                }
+            }
+        }
+        Err(crate::link::CliError("not_found", format!("no comment \"{id}\" (togeda comments lists them)")).into())
+    }
+    /// The agent's own comment or reply `id`, else a `locked` error naming whose it is.
+    fn own_comment(&self, by: &str, id: &str) -> Result<(LoroMap, Option<String>)> {
+        let (t, rid) = self.find_comment(id)?;
+        let author = match &rid {
+            None => getstr(&t, "author"),
+            Some(r) => match t.get("replies") { Some(ValueOrContainer::Container(Container::Map(rs))) => match getv(&rs, r) { Some(LoroValue::Map(m)) => match m.get("author") { Some(LoroValue::String(a)) => Some(a.to_string()), _ => None }, _ => None }, _ => None },
+        }.unwrap_or_default();
+        let me = format!("agent:{by}");
+        if author != me {
+            let who = if author.is_empty() { "a person's".to_string() } else if let Some(n) = author.strip_prefix("agent:") { format!("agent {n}'s") } else { format!("{author}'s") };
+            return Err(crate::link::CliError("locked", format!("{} {id} is {who}: an agent changes only its own comments and replies (you are {me})", if rid.is_some() { "reply" } else { "comment" })).into());
+        }
+        Ok((t, rid))
+    }
+    /// Edits the agent's own comment or reply `id` (`comment --edit`). Returns what it did.
+    pub fn agent_edit(&mut self, by: &str, id: &str, body: &str) -> Result<String> {
+        let text = utf16_prefix(body.trim(), 4000);
+        if text.is_empty() { return Err(crate::link::usage("comment --edit <id>: the new words")); }
+        let (t, rid) = self.own_comment(by, id)?;
+        let at = self.now();
+        match rid {
+            None => { t.insert("body", text.as_str())?; t.insert("editedAt", lnum(at))?; }
+            Some(rid) => {
+                let Some(ValueOrContainer::Container(Container::Map(replies))) = t.get("replies") else { unreachable!() };
+                let Some(LoroValue::Map(r)) = getv(&replies, &rid) else { unreachable!() };
+                let mut pairs: Vec<(String, LoroValue)> = r.iter().filter(|(k, _)| k.as_str() != "body").map(|(k, v)| (k.clone(), v.clone())).collect();
+                pairs.push(("body".into(), LoroValue::from(text.as_str())));
+                replies.insert(&rid, LoroValue::Map(pairs.into()))?;
+            }
+        }
+        self.comments.as_ref().unwrap().commit();
+        Ok(format!("edited {id}"))
+    }
+    /// Deletes the agent's own comment (with its replies) or reply `id` (`comment --delete`), as the app's delete does.
+    pub fn agent_delete(&mut self, by: &str, id: &str) -> Result<String> {
+        let (t, rid) = self.own_comment(by, id)?;
+        let gone = lobj(vec![("by", LoroValue::from(format!("agent:{by}"))), ("at", lnum(self.now()))]);
+        match rid {
+            None => t.insert("deleted", gone)?,
+            Some(rid) => {
+                let Some(ValueOrContainer::Container(Container::Map(replies))) = t.get("replies") else { unreachable!() };
+                let Some(LoroValue::Map(r)) = getv(&replies, &rid) else { unreachable!() };
+                let mut pairs: Vec<(String, LoroValue)> = r.iter().filter(|(k, _)| k.as_str() != "deleted").map(|(k, v)| (k.clone(), v.clone())).collect();
+                pairs.push(("deleted".into(), gone));
+                replies.insert(&rid, LoroValue::Map(pairs.into()))?;
+            }
+        }
+        self.comments.as_ref().unwrap().commit();
+        Ok(format!("deleted {id}"))
+    }
+    /// Opens a resolved thread again (`reply --reopen`): true when it was resolved.
+    pub fn agent_reopen(&mut self, id: &str) -> Result<bool> {
+        let t = self.thread_map(id)?;
+        if !getv(&t, "resolved").is_some_and(|r| !matches!(r, LoroValue::Null)) { return Ok(false); }
+        t.insert("resolved", LoroValue::Null)?;
+        self.comments.as_ref().unwrap().commit();
+        Ok(true)
+    }
     /// What the agent is on in a thread (`reply --progress`).
     pub fn agent_progress(&mut self, by: &str, id: &str, text: &str) -> Result<String> {
         let line = utf16_prefix(text.trim(), 300);

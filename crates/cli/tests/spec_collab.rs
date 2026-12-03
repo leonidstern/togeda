@@ -866,3 +866,148 @@ fn reply_dry_run_saves_nothing() {
     assert_eq!(e.bytes(&p), before);
     assert!(e.thread(&p, &id)["replies"].as_array().unwrap().is_empty());
 }
+
+// ---------- comment --edit / --delete, reply --reopen (CMA-16..19, RPL-12..14) ----------
+
+// CMA-16
+#[test]
+fn comment_edit_changes_the_agents_own_comment_and_marks_it_edited() {
+    let e = Env::new("cma16");
+    let p = e.project("P");
+    let id = e.comment(&p, &["first words"]);
+    let o = e.must(&["comment", &p, "--edit", &id, "  better words  "]);
+    assert_eq!(o.out.trim(), format!("edited {id}"));
+    let t = e.thread(&p, &id);
+    assert_eq!(t["body"], "better words");
+    assert_eq!(e.comments(&p).len(), 1);
+    // A reply of the agent's own edits the same way, by the reply's id.
+    e.must(&["reply", &p, &id, "an answer"]);
+    let rid = e.thread(&p, &id)["replies"][0]["id"].as_str().unwrap().to_string();
+    e.must(&["comment", &p, "--edit", &rid, "a better answer"]);
+    assert_eq!(e.thread(&p, &id)["replies"][0]["body"], "a better answer");
+    assert_eq!(e.thread(&p, &id)["body"], "better words");
+    // Blank words are a usage error, nothing saved.
+    let before = e.bytes(&p);
+    assert_eq!(e.run(&["comment", &p, "--edit", &id, "   "]).code, 2);
+    assert_eq!(e.run(&["comment", &p, "--edit", &id]).code, 2);
+    assert_eq!(e.bytes(&p), before);
+}
+
+// CMA-17
+#[test]
+fn comment_delete_removes_the_agents_own_comment_or_reply() {
+    let e = Env::new("cma17");
+    let p = e.project("P");
+    let keep = e.comment(&p, &["stays"]);
+    let id = e.comment(&p, &["goes"]);
+    e.must(&["reply", &p, &keep, "one"]);
+    let rid = e.thread(&p, &keep)["replies"][0]["id"].as_str().unwrap().to_string();
+    let o = e.must(&["comment", &p, "--delete", &id]);
+    assert_eq!(o.out.trim(), format!("deleted {id}"));
+    assert!(e.comments_all(&p).iter().all(|c| c["id"] != id.as_str()));
+    e.must(&["comment", &p, "--delete", &rid]);
+    assert!(e.thread(&p, &keep)["replies"].as_array().unwrap().is_empty());
+    assert_eq!(e.thread(&p, &keep)["body"], "stays");
+    // A deleted one is gone for good: not_found.
+    assert_eq!(e.run(&["comment", &p, "--delete", &id]).code, 3);
+    assert_eq!(e.run(&["comment", &p, "--edit", &id, "x"]).code, 3);
+}
+
+// CMA-18
+#[test]
+fn comment_edit_and_delete_refuse_someone_elses_comment_with_exit_4() {
+    let e = Env::new("cma18");
+    let p = e.project("P");
+    let id = e.comment(&p, &["mine"]);
+    e.must(&["reply", &p, &id, "theirs", "--by", "other"]);
+    let rid = e.thread(&p, &id)["replies"][0]["id"].as_str().unwrap().to_string();
+    let before = e.bytes(&p);
+    for args in [vec!["comment", p.as_str(), "--edit", rid.as_str(), "x"], vec!["comment", p.as_str(), "--delete", rid.as_str()]] {
+        let o = e.run(&args);
+        assert_eq!(o.code, 4, "{args:?}: {}", o.all());
+        assert!(o.err.contains("agent other's"), "{}", o.err);
+    }
+    let o = e.run_env(&["comment", &p, "--edit", &id, "x"], &[("TOGEDA_AGENT", "other")]);
+    assert_eq!(o.code, 4, "{}", o.all());
+    assert!(o.err.contains("agent you's"), "{}", o.err);
+    assert_eq!(e.run_env(&["comment", &p, "--delete", &id], &[("TOGEDA_AGENT", "other")]).code, 4);
+    assert_eq!(e.bytes(&p), before);
+    assert_eq!(e.thread(&p, &id)["body"], "mine");
+}
+
+// CMA-19
+#[test]
+fn comment_edit_and_delete_with_an_unknown_id_exit_3_and_never_mix_with_a_new_comment() {
+    let e = Env::new("cma19");
+    let p = e.project("P");
+    let id = e.comment(&p, &["x"]);
+    for args in [["comment", p.as_str(), "--edit", "nope", "y"], ["comment", p.as_str(), "--delete", "nope", ""]] {
+        let args: Vec<&str> = args.iter().copied().filter(|a| !a.is_empty()).collect();
+        let o = e.run(&args);
+        assert_eq!(o.code, 3, "{args:?}: {}", o.all());
+        assert!(o.err.contains("no comment \"nope\" (togeda comments lists them)"), "{}", o.err);
+    }
+    assert_eq!(e.run(&["comment", &p, "--edit", &id, "y", "--at", "2"]).code, 2);
+    assert_eq!(e.run(&["comment", &p, "--delete", &id, "--edit", &id, "y"]).code, 2);
+    assert_eq!(e.run(&["comment", &p, "--delete", &id, "words"]).code, 2);
+    assert_eq!(e.thread(&p, &id)["body"], "x");
+}
+
+// CMA-20, RPL-14
+#[test]
+fn dry_run_lists_an_edit_a_delete_and_a_reopen_and_saves_nothing() {
+    let e = Env::new("cma20");
+    let p = e.project("P");
+    let id = e.comment(&p, &["old words"]);
+    e.must(&["reply", &p, &id, "done", "--done"]);
+    let before = e.bytes(&p);
+    let o = e.must(&["--json", "comment", &p, "--edit", &id, "new words", "--dry-run"]);
+    assert!(o.changes().iter().any(|c| c.contains(&format!("edit comment {id}")) && c.contains("new words")), "{:?}", o.changes());
+    let o = e.must(&["--json", "comment", &p, "--delete", &id, "--dry-run"]);
+    assert!(o.changes().iter().any(|c| c.starts_with("- comment") && c.contains(&id)), "{:?}", o.changes());
+    let o = e.must(&["--json", "reply", &p, &id, "--reopen", "--dry-run"]);
+    assert!(o.changes().iter().any(|c| c.contains(&format!("reopen comment {id}"))), "{:?}", o.changes());
+    assert_eq!(e.bytes(&p), before);
+    assert_eq!(e.thread(&p, &id)["body"], "old words");
+}
+
+// RPL-12
+#[test]
+fn reply_reopen_clears_the_resolved_mark_with_or_without_words() {
+    let e = Env::new("rpl12");
+    let p = e.project("P");
+    let id = e.comment(&p, &["x"]);
+    e.must(&["reply", &p, &id, "fixed", "--done"]);
+    assert_eq!(e.thread(&p, &id)["resolved"], true);
+    let o = e.must(&["reply", &p, &id, "--reopen"]);
+    assert_eq!(o.out.trim(), format!("reopened {id}"));
+    let t = e.thread(&p, &id);
+    assert_eq!(t["resolved"], false);
+    assert_eq!(t["replies"].as_array().unwrap().len(), 1);
+    assert_eq!(e.comments(&p).len(), 1);
+    // With words: the reply is added and the thread opens (the words may come before or after the flag).
+    e.must(&["reply", &p, &id, "ok", "--done"]);
+    let o = e.must(&["reply", &p, &id, "--reopen", "one more thing"]);
+    assert_eq!(o.out.trim(), format!("replied to {id} and reopened it"));
+    let t = e.thread(&p, &id);
+    assert_eq!(t["resolved"], false);
+    assert_eq!(t["replies"].as_array().unwrap().last().unwrap()["body"], "one more thing");
+    e.must(&["reply", &p, &id, "ok", "--done"]);
+    e.must(&["reply", &p, &id, "again", "--reopen"]);
+    assert_eq!(e.thread(&p, &id)["resolved"], false);
+}
+
+// RPL-13
+#[test]
+fn reply_reopen_on_an_open_thread_changes_nothing_and_unknown_or_opposite_flags_fail() {
+    let e = Env::new("rpl13");
+    let p = e.project("P");
+    let id = e.comment(&p, &["x"]);
+    let before = e.bytes(&p);
+    let o = e.run(&["reply", &p, &id, "--reopen"]);
+    assert_eq!(o.code, 1, "{}", o.all());
+    assert!(o.err.contains("already open"), "{}", o.err);
+    assert_eq!(e.run(&["reply", &p, "nope", "--reopen"]).code, 3);
+    assert_eq!(e.run(&["reply", &p, &id, "--reopen", "--done"]).code, 2);
+    assert_eq!(e.bytes(&p), before);
+}
