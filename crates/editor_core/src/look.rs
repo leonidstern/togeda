@@ -87,6 +87,20 @@ pub fn saved(dir: &Path, key: &str) -> Vec<Look> {
     v
 }
 
+pub use togeda_device::{look_params, Device, PLUGIN_ID as DEVICE_ID};
+
+/// A device slot's file, from its settings: the base64 text a slot keeps, or the bytes kept by their hash.
+pub fn device_file(state_b64: Option<&str>, raw: Option<&[u8]>) -> Option<Device> {
+    use base64::Engine;
+    let bytes = match (state_b64, raw) {
+        (Some(s), _) => base64::engine::general_purpose::STANDARD.decode(s.trim()).ok()?,
+        (None, Some(b)) => b.to_vec(),
+        _ => return None,
+    };
+    let program = String::from_utf8(bytes).ok()?;
+    togeda_device::read(togeda_device::source_of(&program)?).ok()
+}
+
 /// A device's `[look]`, from its slot's settings (base64 of the program; the device file follows `source`).
 pub fn device_look(state_b64: &str) -> Option<Look> {
     use base64::Engine;
@@ -164,6 +178,9 @@ impl Resolved {
     }
 }
 
+/// Auto splits a big group over pages only while the card has at most this many.
+pub const MAX_PAGES: usize = 16;
+
 /// The plug-in's picture as Auto places it (editor_core::picture finds it): its kind's word, the knobs it wants
 /// beside it, and for an EQ the picked band's heading and the output.
 #[derive(Clone, Debug, PartialEq, Default)]
@@ -173,7 +190,7 @@ pub struct Display { pub word: String, pub knobs: Vec<String>, pub band: Option<
 pub fn auto_kind(steps: i64) -> Kind {
     match steps { 2 => Kind::Toggle, 3 => Kind::TwoStep, 4..=16 => Kind::Menu, _ => Kind::Knob }
 }
-fn auto_w(k: Kind) -> f64 { if k == Kind::TwoStep { 2.0 } else { 1.0 } }
+fn auto_w(k: Kind) -> f64 { if matches!(k, Kind::TwoStep | Kind::Menu) { 2.0 } else { 1.0 } }
 
 /// A group's key from a name: its first word, or two when the second is a number or one letter ("Band 2", "Osc A").
 fn prefix(name: &str) -> Option<String> {
@@ -292,37 +309,36 @@ pub fn auto(params: &[ParamData], pins: &[String], display: Option<&Display>) ->
             return r;
         }
     }
-    // Pages behind a page line.
+    // Pages behind a page line, named by their group (the line says it: no headings in a page). A group too big for a
+    // page goes in parts while that keeps the pages few (MAX_PAGES); past that each group gets one page with what fits
+    // and search finds the rest (lab CF: "A · Filter, 3 of 40").
     let w = base_w.max(4.0);
     let top = y + 0.5;
     let room = BODY_H - top;
-    let mut pages: Vec<Page> = vec![];
-    for (name, items) in &gs {
-        // A group too big for a page goes in parts.
+    let parts_of = |items: &[(usize, Option<String>)]| {
         let mut parts: Vec<Vec<(usize, Option<String>)>> = vec![];
         let mut cur: Vec<(usize, Option<String>)> = vec![];
         for it in items {
             cur.push(it.clone());
-            if pack(params, &cur, headings.then_some(name.as_str()), w, 0.0).1 > room + 1e-9 {
+            if pack(params, &cur, None, w, 0.0).1 > room + 1e-9 {
                 let last = cur.pop().unwrap();
                 if !cur.is_empty() { parts.push(std::mem::take(&mut cur)); }
                 cur.push(last);
             }
         }
         if !cur.is_empty() { parts.push(cur); }
+        parts
+    };
+    let split: Vec<(String, Vec<Vec<(usize, Option<String>)>>)> = gs.iter().map(|(n, items)| (n.clone(), parts_of(items))).collect();
+    let many = split.iter().map(|(_, p)| p.len()).sum::<usize>() > MAX_PAGES;
+    let mut pages: Vec<Page> = vec![];
+    for (name, parts) in split {
         let n = parts.len();
         for (k, part) in parts.into_iter().enumerate() {
-            let title = if !headings { format!("Page {}", pages.len() + 1) } else if n > 1 { format!("{name} {}", k + 1) } else { name.clone() };
-            let (v, h) = pack(params, &part, headings.then_some(title.as_str()), w, 0.0);
-            // Fill a page with the next group when it fits under this one.
-            match pages.last_mut() {
-                Some(last) if n == 1 && headings && last.slots.iter().map(|s| s.at[1] + s.at[3]).fold(0.0, f64::max) - top + h <= room + 1e-9 && !last.name.contains(" · ") && last.slots.len() + v.len() <= 12 => {
-                    let at = last.slots.iter().map(|s| s.at[1] + s.at[3]).fold(top, f64::max);
-                    last.slots.extend(shift(&v, at));
-                    last.name = format!("{} · {}", last.name, title);
-                }
-                _ => pages.push(Page { name: title, slots: shift(&v, top) }),
-            }
+            if many && k > 0 { break; }
+            let title = if !headings { format!("Page {}", pages.len() + 1) } else if n > 1 && !many { format!("{name} {}", k + 1) } else { name.clone() };
+            let (v, _) = pack(params, &part, None, w, 0.0);
+            pages.push(Page { name: title, slots: shift(&v, top) });
         }
     }
     let n = pages.len();
@@ -552,7 +568,7 @@ mod tests {
         let r = auto(&ps, &[], None);
         let heads: Vec<&str> = r.slots.iter().filter(|s| s.kind == Kind::Heading).filter_map(|s| s.text.as_deref()).collect();
         assert_eq!(heads, ["Mod", "Out"]);
-        assert_eq!(r.w, 2.0);
+        assert_eq!(r.w, 3.0, "a toggle and a 2-unit menu side by side");
         let rate = r.slots.iter().find(|s| s.param == Some(0)).unwrap();
         assert_eq!(rate.label.as_deref(), Some("Rate"), "the prefix comes off under its heading");
         assert_eq!(r.slots.iter().find(|s| s.param == Some(4)).unwrap().kind, Kind::Toggle);
@@ -578,14 +594,20 @@ mod tests {
         let ps: Vec<ParamData> = (0..120).map(|i| p(&format!("p{i}"), &format!("Osc {} Level {i}", i / 10), 0)).collect();
         let r = auto(&ps, &["p7".into(), "p50".into()], None);
         assert_eq!(r.w, 4.0);
-        assert!(r.search && r.pages.len() > 3);
+        assert!(r.search);
+        assert_eq!(r.pages.len(), 12, "one page a group when splitting would make too many");
+        assert_eq!(r.pages[0].name, "Osc 0");
         assert_eq!(r.slots[0].at, [0.0, 0.0, 1.0, 1.0]);
         assert!(r.slots[0].pinned && r.slots[1].pinned, "pins on top");
         assert_eq!(r.slots.iter().find(|s| s.kind == Kind::Page).unwrap().at, [0.0, 1.0, 4.0, 0.5]);
         for pg in &r.pages { assert!(pg.slots.iter().all(|s| s.at[1] >= 1.5 - 1e-9 && s.at[1] + s.at[3] <= BODY_H + 1e-9), "{}", pg.name); }
-        // Every parameter is on some page or pinned.
-        assert_eq!(r.shown().len(), 120);
+        assert!(r.shown().len() < 120, "the rest is a search away");
         assert_eq!(r.foot(), "Look: Auto · 2 pinned");
+        // Fewer: the big group goes in parts and every parameter is on a page.
+        let few: Vec<ParamData> = (0..30).map(|i| p(&format!("p{i}"), &format!("Osc {} Level {i}", i / 10), 0)).collect();
+        let r = auto(&few, &[], None);
+        assert_eq!((r.pages.len(), r.pages[1].name.as_str(), r.shown().len()), (6, "Osc 0 2", 30));
+        assert_eq!(r.foot(), "Look: Auto");
     }
 
     #[test]

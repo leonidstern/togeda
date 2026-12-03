@@ -271,6 +271,7 @@ impl Shell {
     pub(in crate::app) fn doc(&self) -> Option<Entity<Doc>> { self.doc.clone() }
     pub(in crate::app) fn timeline(&self) -> Entity<Timeline> { self.timeline.clone() }
     #[cfg(feature = "shots")]
+    pub(in crate::app) fn devices(&self) -> Option<Entity<DevicePanel>> { self.panels.as_ref().map(|p| p.1.clone()) }
     pub(in crate::app) fn browser(&self) -> Option<Entity<BrowserPanel>> { self.panels.as_ref().map(|p| p.0.clone()) }
     pub(in crate::app) fn exporting(&self) -> bool { self.export_cancel.is_some() }
     pub(in crate::app) fn note(&self, cx: &App, line: impl Into<String>) { self.say(cx, line) }
@@ -335,7 +336,7 @@ impl Shell {
         if let Some(b) = &self.detail { b.update(cx, |b, cx| b.forget_height(cx)); }
         cx.notify();
     }
-    fn set_detail_h(&mut self, h: f32, keep: bool, cx: &mut Context<Self>) {
+    pub(in crate::app) fn set_detail_h(&mut self, h: f32, keep: bool, cx: &mut Context<Self>) {
         if let Some(b) = &self.detail { b.update(cx, |b, cx| b.set_height(h, keep, cx)); }
         cx.notify();
     }

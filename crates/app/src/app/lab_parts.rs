@@ -146,6 +146,8 @@ fn panels() -> Vec<Part> {
     const DETAIL: (f32, f32, f32, f32) = (0.0, 533.0, 1440.0, 327.0);
     const SIDE: (f32, f32, f32, f32) = (1140.0, 52.0, 300.0, 808.0);
     const BROWSER: (f32, f32, f32, f32) = (0.0, 52.0, 280.0, 808.0);
+    // The Detail View 40 pt taller (`pick`), cut from its top to the info bar.
+    const LOOKS: (f32, f32, f32, f32) = (280.0, 486.0, 1160.0, 344.0);
     vec![
         Part { name: "Browser panel", about: "The left panel: Project Audio, Projects with their alternatives, Tracks, Plug-ins, a search.", cells: vec![
             cell("Project Audio", BROWSER, &["move:700,820"]),
@@ -162,6 +164,16 @@ fn panels() -> Vec<Part> {
             cell("Bass: a card bypassed", DETAIL, &["click:27,25", "click:55,240", "move:1100,400"]),
             cell("Vocals: a rack", DETAIL, &["click:27,25", "click:55,387", "move:1100,400"]).setup(rack_setup),
             cell("Vocals: a plug-in folded in the rack", DETAIL, &["click:27,25", "click:55,387", "move:1100,400"]).setup(rack_fold_setup),
+        ] },
+        Part { name: "Plug-in card looks", about: "Plug-in card system (Leo 2026-12-03, CF with CD and CE, AA, AD, AE): the body on its unit grid from the card's look, the Look line, search, Ask Agent for a Look and Edit Look.", cells: vec![
+            cell("An EQ in Auto", LOOKS, &["move:1100,400"]).setup(eq_setup).after(pick_drums),
+            cell("A card with a Mine look", LOOKS, &["move:1100,400"]).setup(mine_setup).after(mine_look),
+            cell("Ask Agent for a Look: the prompt", LOOKS, &["move:1100,400"]).setup(comp_setup).after(ask_prompt),
+            cell("Claude's look: Back or Keep", LOOKS, &["move:1100,400"]).setup(comp_setup).after(claude_look),
+            cell("Edit Look", LOOKS, &["move:1100,400"]).setup(mine_setup).after(edit_look),
+            cell("The Look line's list", (280.0, 300.0, 1160.0, 530.0), &["move:1100,400"]).setup(mine_setup).after(look_list),
+            cell("A big synth with search", LOOKS, &["move:1100,400"]).setup(synth_setup).after(synth_search),
+            cell("A big synth's pages", LOOKS, &["move:1100,400"]).setup(synth_setup).after(pick_bass),
         ] },
         Part { name: "Session View and mixer", about: "Tab: the clip grid with scenes from the sections, and the mixer strips under it (audio, return, Main).", cells: vec![
             cell("Session View", WIN, &["do:ToggleSessionView", "move:700,820"]).setup(session_setup),
@@ -284,4 +296,162 @@ fn conform_sheet(sh: &mut Shooter, _: &Ids) -> Result<()> {
 /// Export with two files still playing from their quick copies.
 fn quick_sheet(sh: &mut Shooter, _: &Ids) -> Result<()> {
     sh.with_shell(|s, window, cx| s.ask_quick("Export", "Export", "night-drive".into(), vec!["a".repeat(64), "b".repeat(64)], window, cx, Box::new(|_, _, _, _| {})))
+}
+
+// ---------- Plug-in card looks ----------
+
+/// A slot's parameters as the plug-in would list them: (id, name, unit, text, steps, value).
+fn give_params(d: &mut EditDoc, track: &str, key: &str, list: &[(String, String, String, String, i64, f64)]) {
+    let info = serde_json::Value::Array(list.iter().map(|(id, n, u, t, st, _)| {
+        let mut o = serde_json::json!({ "id": id, "name": n, "unit": u, "text": t });
+        if *st > 0 { o["steps"] = serde_json::json!(st); }
+        o
+    }).collect());
+    let plugin = d.song().tracks.iter().find(|t| t.id == track).and_then(|t| t.fx.iter().find(|s| s.key == key)).map(|s| s.plugin.clone()).unwrap_or_default();
+    d.ed.set_fx_window_state(track, key, &plugin, None, &info, &Default::default());
+    for (id, _, _, _, _, v) in list { d.ed.set_fx_param(track, key, id, *v, true); }
+}
+fn ps(v: &[(&str, &str, &str, &str, i64, f64)]) -> Vec<(String, String, String, String, i64, f64)> {
+    v.iter().map(|(a, b, c, d, e, f)| (a.to_string(), b.to_string(), c.to_string(), d.to_string(), *e, *f)).collect()
+}
+
+/// The Drums' Pro-Q 4 with six bands and its output: Auto draws its curve and the loudest band's knobs.
+fn eq_setup(p: &mut Prep) -> Result<()> {
+    p.edit("anna", |d, ids| {
+        let t = ids.track("Drums");
+        let bands = [("60", "Hz", "+3.0"), ("240", "Hz", "-2.5"), ("1200", "Hz", "+5.5"), ("3.4", "kHz", "-1.0"), ("8.0", "kHz", "+2.0"), ("14", "kHz", "+1.5")];
+        let mut list = vec![];
+        for (i, (f, u, g)) in bands.iter().enumerate() {
+            let n = i + 1;
+            list.push((format!("b{n}f"), format!("Band {n} Frequency"), u.to_string(), f.to_string(), 0, 0.2 + i as f64 * 0.12));
+            list.push((format!("b{n}g"), format!("Band {n} Gain"), "dB".into(), g.to_string(), 0, 0.5));
+            list.push((format!("b{n}q"), format!("Band {n} Q"), String::new(), "0.71".into(), 0, 0.4));
+            list.push((format!("b{n}s"), format!("Band {n} Shape"), String::new(), if n == 1 { "Low Shelf".into() } else { "Bell".into() }, 9, 0.25));
+            list.push((format!("b{n}u"), format!("Band {n} Used"), String::new(), "On".into(), 2, 1.0));
+        }
+        list.push(("out".into(), "Output Gain".into(), "dB".into(), "0.0".into(), 0, 0.5));
+        list.push(("scale".into(), "Gain Scale".into(), "%".into(), "100".into(), 0, 0.5));
+        give_params(d, &t, "drumsx0", &list);
+        d.ed.set_fx_look(&t, "drumsx0", Some(Some("eq")), None);
+    })
+}
+
+fn comp_params() -> Vec<(String, String, String, String, i64, f64)> {
+    ps(&[("input", "Input", "dB", "-24", 0, 0.62), ("output", "Output", "dB", "+4.0", 0, 0.5), ("attack", "Attack", "", "3", 0, 0.3),
+        ("release", "Release", "", "7", 0, 0.7), ("ratio", "Ratio", "", "4:1", 4, 0.0), ("gr", "Gain Reduction", "dB", "-6.2", 0, 0.35)])
+}
+/// The Bass's CLA-76 on, with its six parameters.
+fn comp_setup(p: &mut Prep) -> Result<()> {
+    p.edit("anna", |d, ids| {
+        let t = ids.track("Bass");
+        d.ed.set_fx_bypass(&t, "bassx1", false);
+        give_params(d, &t, "bassx1", &comp_params());
+    })
+}
+/// The CLA-76 with Anna's own look for it (Mine): a large Input, the gain reduction meter, Output and Ratio.
+fn mine_setup(p: &mut Prep) -> Result<()> { comp_setup(p) }
+/// Anna's look file for the CLA-76 (written once the window is open: the shot's home is fresh until then).
+fn write_mine() -> Result<()> {
+    let dir = editor_core::look::dir().ok_or_else(|| anyhow::anyhow!("no home"))?;
+    let look = editor_core::look::parse("name = \"Big Input\"\nsize = [3, 3]\n[[slot]]\nat = [0, 0, 2, 2]\ncontrol = \"large-knob\"\nparam = \"input\"\n[[slot]]\nat = [2, 0, 1, 2]\ncontrol = \"meter\"\nparam = \"gr\"\nsquash = true\n[[slot]]\nat = [0, 2]\ncontrol = \"knob\"\nparam = \"output\"\n[[slot]]\nat = [1, 2.25, 2, 0.5]\ncontrol = \"menu\"\nparam = \"ratio\"\n").map_err(anyhow::Error::msg)?;
+    editor_core::look::write_mine(&dir, &editor_core::look::key_of("guide.bassx1", "CLA-76"), &look)?;
+    Ok(())
+}
+fn mine_look(sh: &mut Shooter, ids: &Ids) -> Result<()> {
+    pick_bass(sh, ids)?;
+    write_mine()?;
+    devices_do(sh, |p, _, cx| { p.looks.forget_mine(); cx.notify() })
+}
+
+/// Selects a track for Track View, as a click on its header does.
+/// The Detail View dragged 40 pt taller than it starts (a person's own height): the cards' chrome and a 3-unit body
+/// with the "Plays without it" line these shots always have (no Togeda app here).
+fn pick(sh: &mut Shooter, id: String) -> Result<()> {
+    sh.with_shell(move |s, _, cx| {
+        s.set_detail_h(editor_core::detail::HEIGHT + 40.0, false, cx);
+        if let Some(d) = s.devices() { let doc = d.read(cx).doc.clone(); doc.update(cx, |d, cx| d.select_track(Some(id), cx)); }
+    })?;
+    sh.settle(100);
+    Ok(())
+}
+fn pick_drums(sh: &mut Shooter, ids: &Ids) -> Result<()> { pick(sh, ids.track("Drums")) }
+fn pick_bass(sh: &mut Shooter, ids: &Ids) -> Result<()> { pick(sh, ids.track("Bass")) }
+fn devices_do(sh: &mut Shooter, f: impl FnOnce(&mut crate::panels::devices::DevicePanel, &mut gpui::Window, &mut gpui::Context<crate::panels::devices::DevicePanel>) + 'static) -> Result<()> {
+    sh.with_shell(move |s, w, cx| { if let Some(d) = s.devices() { d.update(cx, |p, cx| f(p, w, cx)); } })?;
+    sh.settle(100);
+    Ok(())
+}
+fn ask_prompt(sh: &mut Shooter, ids: &Ids) -> Result<()> {
+    pick_bass(sh, ids)?;
+    let t = ids.track("Bass");
+    devices_do(sh, move |p, w, cx| {
+        p.open_ask(&t, "bassx1", w, cx);
+        if let Some(a) = p.looks.ask.as_ref() { a.field.update(cx, |f, cx| f.set_text("Big Input knob with the gain reduction meter beside it, Output and Ratio small under it", cx)); }
+    })
+}
+fn claude_look(sh: &mut Shooter, ids: &Ids) -> Result<()> {
+    pick_bass(sh, ids)?;
+    let t = ids.track("Bass");
+    devices_do(sh, move |p, _, cx| {
+        let l = editor_core::look::parse("size = [3, 3]\n[[slot]]\nat = [0, 0, 2, 2]\ncontrol = \"large-knob\"\nparam = \"input\"\n[[slot]]\nat = [2, 0, 1, 2]\ncontrol = \"meter\"\nparam = \"gr\"\nsquash = true\n[[slot]]\nat = [0, 2]\ncontrol = \"knob\"\nparam = \"output\"\n[[slot]]\nat = [1, 2.25, 2, 0.5]\ncontrol = \"menu\"\nparam = \"ratio\"\n").ok();
+        p.looks.trying.insert((t.clone(), "bassx1".into()), crate::panels::devices::looks::Trying { look: l, source: editor_core::look::Source::Claude, label: "Claude's look".into() });
+        cx.notify();
+    })
+}
+fn edit_look(sh: &mut Shooter, ids: &Ids) -> Result<()> {
+    pick_bass(sh, ids)?;
+    mine_look(sh, ids)?;
+    let t = ids.track("Bass");
+    devices_do(sh, move |p, _, cx| {
+        p.open_edit(&t, "bassx1", cx);
+        if let Some(e) = p.looks.edit.as_mut() { e.picked = Some(0); }
+        cx.notify();
+    })
+}
+fn look_list(sh: &mut Shooter, ids: &Ids) -> Result<()> {
+    pick_bass(sh, ids)?;
+    mine_look(sh, ids)?;
+    let t = ids.track("Bass");
+    devices_do(sh, move |p, _, cx| {
+        let dir = editor_core::look::dir();
+        if let Some(d) = dir {
+            for n in ["XY Pad", "Filter Only"] {
+                let mut l = editor_core::look::Look { name: Some(n.into()), w: 2.0, ..Default::default() };
+                l.slots.push(editor_core::look::Slot::new(editor_core::look::Kind::Knob, [0.0, 0.0, 1.0, 1.0], Some("input")));
+                let _ = editor_core::look::save_named(&d, &editor_core::look::key_of("guide.bassx1", "CLA-76"), &l);
+            }
+        }
+        p.looks.pop = Some((crate::panels::devices::looks::Pop::Line(t.clone(), "bassx1".into()), (560.0, 400.0)));
+        cx.notify();
+    })
+}
+/// A synth with 1,204 parameters in front of the Bass's chain.
+fn synth_setup(p: &mut Prep) -> Result<()> {
+    p.edit("anna", |d, ids| {
+        let t = ids.track("Bass");
+        let fx = project::edit::NewFx { key: "synth".into(), plugin: "guide.synth".into(), name: "Synth".into(), vendor: "Togeda".into(), format: "VST3".into(), inst: false };
+        d.ed.add_fx(&t, &fx, false);
+        d.ed.place_fx(&t, "synth", 0, true);
+        let groups = ["Osc A", "Osc B", "Filter A", "Filter B", "Env 1", "Env 2", "LFO 1", "LFO 2", "Mod", "FX"];
+        let words = ["Cutoff", "Resonance", "Drive", "Level", "Pan", "Tune", "Attack", "Decay", "Sustain", "Release", "Rate", "Depth"];
+        let mut list = vec![];
+        for i in 0..1204usize {
+            let g = groups[(i / 12) % groups.len()];
+            let w = words[i % words.len()];
+            let n = i / (12 * groups.len());
+            let name = if n == 0 { format!("{g} {w}") } else { format!("{g} {w} {}", n + 1) };
+            list.push((format!("p{i}"), name, String::new(), format!("{}", (i * 7) % 100), if w == "Pan" { 3 } else { 0 }, ((i * 37) % 100) as f64 / 100.0));
+        }
+        give_params(d, &t, "synth", &list);
+        d.ed.set_fx_look(&t, "synth", None, Some(Some(&["p0".to_string(), "p12".to_string(), "p3".to_string(), "p130".to_string()])));
+    })
+}
+fn synth_search(sh: &mut Shooter, ids: &Ids) -> Result<()> {
+    pick_bass(sh, ids)?;
+    let t = ids.track("Bass");
+    devices_do(sh, move |p, w, cx| {
+        p.open_search(&t, "synth", w, cx);
+        if let Some(q) = p.looks.search.as_mut() { q.query = "cutoff".into(); let f = q.field.clone(); f.update(cx, |f, cx| f.set_text("cutoff", cx)); }
+        cx.notify();
+    })
 }
