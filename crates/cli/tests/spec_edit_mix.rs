@@ -297,6 +297,18 @@ fn clearing_a_range_keeps_the_line_outside_by_points_at_the_edges() {
     let l = lane(&e, "Kick", "vol");
     assert!(l.contains("3.1.1=-2") && l.contains("7.1.1=-6"), "edge points hold the line's values: {l}");
 }
+// AUTO-5
+#[test]
+fn clearing_from_a_held_step_keeps_the_hold_before_it() {
+    let e = Env::new("auto5h");
+    two_tracks(&e);
+    e.go("auto", &["Kick", "vol", "1=0!", "3=6", "5=6"]);
+    assert_eq!(lane(&e, "Kick", "vol"), "1.1.1=0 3.1.1=0 3.1.1=6 5.1.1=6");
+    e.go("auto", &["Kick", "vol", "--clear", "--from", "3", "--to", "4"]);
+    let l = lane(&e, "Kick", "vol");
+    assert!(l.starts_with("1.1.1=0 3.1.1=0"), "the lower edge holds the value before the step: {l}");
+    assert!(l.contains("4.1.1=6") && l.contains("5.1.1=6"), "{l}");
+}
 // AUTO-6
 #[test]
 fn auto_shape_replaces_the_points_in_the_range_and_needs_a_range() {

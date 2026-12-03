@@ -205,7 +205,7 @@ Like: Pro Tools Insert Time / Cut Time (Event › Time Operations); Live Insert 
 - TIME-3: `time <p> delete --from a --to b` takes [a, b) out: audio in it goes from every track and take lane,
   automation points in it go, later clips, points, sections and comments move earlier. A section starting inside
   moves to a, unless one starts at a already. Prints `deleted 3.1.1 to 5.1.1`.
-- TIME-4: Tempo and signature changes after the point move with the time, so the music after it keeps its tempo.
+- TIME-4: Tempo and signature changes after the point move with the time, so the music after it keeps its tempo. Inside a ramp, the tempo at every kept beat stays as it was (a ramp across a cut gets a point at the cut and a step to the tempo at its end, one tick later). A meter change after a range that isn't whole bars lands on the nearest bar line, as meter changes live on bar lines (a half bar out leaves it where it is, a half bar in moves it a bar later). A protected tempo track refuses Delete and Insert (TIME-6).
 - TIME-5: Missing `--bars`/`--seconds`, `--to` not after `--from`, or another verb is a usage error, exit 2.
 - TIME-6: With any track protected nothing changes (COM-9); bars locked from Claude, exit 4.
 
@@ -400,7 +400,7 @@ bounce). Unit tests call `crate::run` or the Editor in `src/` tests. Read result
 | HITS-1, HITS-2 | integration (fake) | clicks WAV; also without TOGEDA_RENDER (exit 3) |
 | QA-1..QA-5 | integration (fake) | clicks WAV on two tracks; `--grid 1/8`, `--warp`, `--no-fill`, `--lead`; outer edges |
 | TIME-1..TIME-3, TIME-5 | integration | clips across and after the point, automation, sections, a comment |
-| TIME-4 | integration | tempo change at 7, insert 2 bars at 3; `tempo` lists it at 9 |
+| TIME-4 | integration, unit | tempo change at 7, insert 2 bars at 3; `tempo` lists it at 9; ramps and half-bar meter moves in crates/project/tests/range_tempo.rs |
 | TIME-6 | unit | a protected track through the doc |
 | TEMPO-1..TEMPO-5, TEMPO-7, TEMPO-9 | integration | `tempo` set, list, steps, ramps, sigs, clear, bad values |
 | TEMPO-6 | integration | `9=140`, then `--sig 5=7/8`; list shows bar 9 |

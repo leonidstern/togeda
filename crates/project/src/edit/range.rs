@@ -98,7 +98,7 @@ impl Editor {
 
     /// Insert Silence: `len` ticks of nothing at tick `s` in the whole song. One commit.
     pub fn insert_time(&mut self, s: f64, len: f64) {
-        if self.any_shut() { return; }
+        if self.any_shut() || self.shut("tempo") { return; }
         let len = js_round(len);
         if len <= 0.0 { return; }
         self.settle_auto_all();
@@ -131,6 +131,28 @@ impl Editor {
         let last_in = e.and_then(|_| map.points.iter().filter(|p| p.tick >= s && p.tick < from).last().map(|p| p.id.clone()));
         // A deletion from the very start can't leave a point at tick 0: the project's tempo becomes the one in force at `e`.
         let from_start = e.is_some() && s < 1.0;
+        // A ramp across the edit: ramps are stored as the point they end on, so keeping the music's tempo takes a
+        // point at `s` that ends the ramp before the cut, then a step to the tempo in force at `e` (1 tick later)
+        // from which the rest of the ramp runs on unchanged. Exact except for that one tick.
+        let n_s = map.points.iter().find(|p| p.tick >= s);
+        let n_e = map.points.iter().find(|p| p.tick >= from);
+        let ramped = !from_start && (n_s.is_some_and(|p| p.ramp) || (e.is_some() && n_e.is_some_and(|p| p.ramp)));
+        let insert_ramped = e.is_none() && (n_s.is_some_and(|p| p.ramp) || map.points.iter().find(|p| p.tick > s).is_some_and(|p| p.ramp));
+        if ramped || insert_ramped {
+            let (t_s, t_e) = (map.bpm_at(s), map.bpm_at(from));
+            let put = |tm: &loro::LoroMap, id: String, tick: f64, bpm: f64, ramp: bool| { tm.insert(&id, llist(vec![lnum(tick), lnum(js_round(bpm * 100.0) / 100.0), LoroValue::I64(ramp as i64)])).unwrap(); };
+            let flag_s = n_s.is_some_and(|p| p.ramp);
+            for p in &map.points {
+                let at_s = p.tick == s;
+                if p.tick >= s && (p.tick < from || (p.tick == from && e.is_some()) || (e.is_none() && at_s)) { let _ = tm.delete(&p.id); }
+                else if p.tick >= from { tm.insert(&p.id, llist(vec![lnum(p.tick + len), lnum(p.bpm), LoroValue::I64(p.ramp as i64)])).unwrap(); }
+            }
+            if flag_s { let id = self.new_id(); put(&tm, id, s, t_s, true); }
+            else if e.is_none() { let id = self.new_id(); put(&tm, id, s, t_s, false); }
+            let step = if e.is_some() { s + 1.0 } else { s + len };
+            let crowded = map.points.iter().any(|p| p.tick > from && p.tick + len <= step);
+            if !crowded { let id = self.new_id(); put(&tm, id, step, if e.is_some() { t_e } else { t_s }, false); }
+        } else {
         for p in &map.points {
             let v = |tick: f64| llist(vec![lnum(tick), lnum(p.bpm), LoroValue::I64(p.ramp as i64)]);
             if p.tick >= from {
@@ -140,9 +162,10 @@ impl Editor {
                 if !from_start && !at_e && last_in.as_deref() == Some(p.id.as_str()) { tm.insert(&p.id, v(s)).unwrap(); } else { let _ = tm.delete(&p.id); }
             }
         }
+        }
         if from_start { self.doc.get_map("meta").insert("bpm", lnum(map.bpm_at(from))).unwrap(); }
         // Bars moved: the bars the meter map holds between the edit's ends (an insert sits in one meter).
-        let nb = match e { Some(e) => js_round(map.bar_at(e) - map.bar_at(s)) * -1.0, None => js_round(len / map.ticks_per_bar_at(s)) };
+        let nb = match e { Some(e) => js_round(-(map.bar_at(e) - map.bar_at(s))), None => js_round(len / map.ticks_per_bar_at(s)) };
         let sm = self.doc.get_map("sigs");
         let at_e = map.sigs.iter().any(|x| map.tick_of_bar(x.bar) == from);
         let last_in = e.and_then(|_| map.sigs.iter().filter(|x| { let t = map.tick_of_bar(x.bar); t >= s && t < from }).last().map(|x| x.id.clone()));
@@ -165,7 +188,7 @@ impl Editor {
     /// Delete Time: takes ticks [s, e) out of the whole song. Audio in it goes from every track and take lane;
     /// clips, automation points, sections and time comments after it move up. One commit.
     pub fn delete_time(&mut self, s: f64, e: f64) {
-        if self.any_shut() { return; }
+        if self.any_shut() || self.shut("tempo") { return; }
         let len = js_round(e - s);
         if len <= 0.0 { return; }
         self.settle_auto_all();

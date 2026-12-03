@@ -52,3 +52,63 @@ fn deleting_time_from_the_start_makes_the_meter_at_its_end_the_starting_meter() 
     let s = ed.song();
     assert_eq!(s.sig, (3, 4));
 }
+
+fn ramp_song() -> Editor {
+    let mut ed = open();
+    ed.set_tempo(120.0, 0.0);
+    ed.edit_tempo(&[togeda_project::edit::TempoPut { tick: Some(8.0 * BAR), bpm: Some(240.0), ramp: Some(true), ..Default::default() }], &[]).unwrap();
+    ed
+}
+fn bpm(ed: &Editor, t: f64) -> f64 { ed.song().tempo.as_ref().unwrap().bpm_at(t) }
+
+#[test]
+fn deleting_time_inside_a_ramp_keeps_the_tempo_of_every_kept_beat() {
+    let mut ed = ramp_song();
+    let before: Vec<f64> = (0..=8).map(|b| bpm(&ed, b as f64 * BAR)).collect();
+    ed.delete_time(2.0 * BAR, 4.0 * BAR);
+    for b in [0.0, 1.0, 2.0 - 0.01] { assert!((bpm(&ed, b * BAR) - bpm_before(&before, b)).abs() < 0.5, "before the cut, bar {b}"); }
+    for b in 4..=8 { let now = bpm(&ed, (b - 2) as f64 * BAR + 2.0); assert!((now - before[b]).abs() < 0.5, "bar {b}: {now} vs {}", before[b]); }
+}
+fn bpm_before(v: &[f64], b: f64) -> f64 { 120.0 + (v[8] - 120.0) * b / 8.0 }
+
+#[test]
+fn inserting_silence_inside_a_ramp_holds_the_tempo_and_the_music_after_keeps_its_own() {
+    let mut ed = ramp_song();
+    let before: Vec<f64> = (0..=8).map(|b| bpm(&ed, b as f64 * BAR)).collect();
+    ed.insert_time(2.0 * BAR, 2.0 * BAR);
+    for b in [0usize, 1, 2] { assert!((bpm(&ed, b as f64 * BAR) - before[b]).abs() < 0.5, "before the point, bar {b}"); }
+    assert!((bpm(&ed, 3.0 * BAR) - before[2]).abs() < 0.5, "held through the silence");
+    for b in 2..=8 { let now = bpm(&ed, (b + 2) as f64 * BAR + 2.0); assert!((now - before[b]).abs() < 0.5, "bar {b}: {now} vs {}", before[b]); }
+}
+
+#[test]
+fn delete_and_insert_time_refuse_while_the_tempo_track_is_protected() {
+    let mut ed = ramp_song();
+    ed.set_protected(&["tempo".to_string()], true, "Anna");
+    let was = ed.song().tempo.as_ref().unwrap().points.clone();
+    ed.delete_time(2.0 * BAR, 4.0 * BAR);
+    assert_eq!(ed.song().tempo.as_ref().unwrap().points, was);
+    ed.insert_time(2.0 * BAR, 2.0 * BAR);
+    assert_eq!(ed.song().tempo.as_ref().unwrap().points, was);
+    ed.set_protected(&["tempo".to_string()], false, "Anna");
+    ed.delete_time(2.0 * BAR, 4.0 * BAR);
+    assert_ne!(ed.song().tempo.as_ref().unwrap().points, was);
+}
+
+fn sig_bar(ed: &Editor) -> f64 { ed.song().tempo.as_ref().unwrap().sigs[0].bar }
+
+#[test]
+fn a_meter_change_after_a_half_bar_range_lands_on_the_nearest_bar_line() {
+    let mut ed = open();
+    ed.set_sig(4, 4);
+    ed.edit_sigs(&[(None, 4.0, 3.0, 4)], &[]);
+    ed.delete_time(BAR, 1.5 * BAR);
+    assert_eq!(sig_bar(&ed), 4.0, "half a bar out: the meter change stays on its bar");
+    ed.delete_time(BAR, 2.5 * BAR);
+    assert_eq!(sig_bar(&ed), 3.0, "a bar and a half out rounds to one bar");
+    let mut ed = open();
+    ed.set_sig(4, 4);
+    ed.edit_sigs(&[(None, 4.0, 3.0, 4)], &[]);
+    ed.insert_time(BAR, 0.5 * BAR);
+    assert_eq!(sig_bar(&ed), 5.0, "half a bar in rounds up to a bar");
+}

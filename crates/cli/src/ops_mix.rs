@@ -658,7 +658,9 @@ fn auto(o: &mut Open, a: &Args) -> Result<Out> {
         };
         for edge in [from, to].into_iter().filter(|e| e.is_finite()) {
             if put.iter().any(|p| p.tick == edge) { continue; }
-            put.push(AutoPut { id: None, tick: edge, v: round3_(base(edge)), sub: None });
+            // The lower edge takes the lane's FIRST point there (the value before a held step), the upper the line's value.
+            let v = if edge == from { lane_pts.iter().find(|p| p.tick == edge).map_or_else(|| base(edge), |p| p.v) } else { base(edge) };
+            put.push(AutoPut { id: None, tick: edge, v: round3_(v), sub: None });
         }
     }
     drop(sg);
