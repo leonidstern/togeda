@@ -17,9 +17,8 @@ pub struct Lane { pub id: String, pub name: String, pub by: String, pub src: Str
 pub struct Comp { pub id: String, pub s: f64, pub e: f64, pub lane: String, pub at: f64 }
 
 #[derive(Debug, Clone, Serialize, Default)]
-/// Configure's picture and knobs (the knobs are the card's pins too), and the look shared in the project (`lookFile`,
-/// Use Look in Project: a look file's TOML, Leo 2026-12-03 CF).
-pub struct Look { pub kind: Option<String>, pub knobs: Option<Vec<String>>, #[serde(skip_serializing_if = "Option::is_none")] pub file: Option<String> }
+/// Configure's picture and knobs (the knobs are the card's pins too).
+pub struct Look { pub kind: Option<String>, pub knobs: Option<Vec<String>> }
 #[derive(Debug, Clone, Serialize, Default)]
 pub struct Pads { pub mute: Vec<i64>, pub solo: Vec<i64> }
 

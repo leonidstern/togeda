@@ -705,8 +705,7 @@ pub fn card_system(lab: &mut Lab, _: &mut Window, _: &mut gpui::Context<Lab>) ->
     ad.push(framed("2 · The tray: what's not on the card, what a slot can be", tray()));
     ad.extend(cards(vec![("3 · A parameter gone: its slot waits", comp(COMP_GONE, Foot::Edit), Ex { grid: true, ask_line: true, ..Ex::default() })]));
     let mut ae = cards(vec![("1 · A Look line under the sound line", syn(SYN_CE, Foot::Count("Look: Auto")), Ex { look: Some("Auto"), ..Ex::default() })]);
-    ae.push(framed("2 · Its list", menu(&[("Auto", false, false), ("In This Project", false, true), ("Mix Look (Anna)", false, false), ("Mine", false, true), ("XY Pad", true, false), ("Filter Only", false, false),
-        ("Shared With Me", false, true), ("Big Knobs (Sam)", false, false), ("", false, false), ("Ask for a Look…", false, false), ("Save Look…", false, false)], U * 3.5)));
+    ae.push(framed("2 · Its list", menu(&[("Auto", false, false), ("Mine", false, true), ("XY Pad", true, false), ("Filter Only", false, false), ("", false, false), ("Ask for a Look…", false, false), ("Save Look…", false, false)], U * 3.5)));
     ae.extend(cards(vec![("3 · Surfed to XY Pad: Back or Keep", syn(SYN_CD, Foot::Keep("Mine: XY Pad")), Ex { look: Some("Mine: XY Pad"), ..Ex::default() })]));
 
     let ask = div().flex().flex_col()
