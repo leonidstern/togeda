@@ -167,6 +167,18 @@ pub fn parse(s: &str) -> Result<Ast, String> {
     Ok(a)
 }
 
+/// How many parts an expr has (names, numbers and operators).
+pub fn size(a: &Ast) -> usize {
+    use Ast::*;
+    match a {
+        Num(_) | Name(_) => 1,
+        Neg(x) | Not(x) => 1 + size(x),
+        Bin(_, l, r) => 1 + size(l) + size(r),
+        Sel(c, x, y) => 1 + size(c) + size(x) + size(y),
+        Call(_, xs) => 1 + xs.iter().map(size).sum::<usize>(),
+    }
+}
+
 /// Every name an expr reads.
 /// The expr with every name in `defs` replaced by its expr (DEV defs: named parts, inlined; each use counts).
 pub fn inline(a: &Ast, defs: &[(String, Ast)]) -> Ast {
