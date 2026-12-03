@@ -262,7 +262,7 @@ impl DevicePanel {
         let (t2, k2) = (t.id.clone(), s.key.clone());
         let stopped_words = format!("{} stopped working ({text}). The track plays without it, in time. Reload makes it again from the project's settings.", shown_name(s));
         let badge = (!text.is_empty()).then(|| crate::info::tip(div().id(SharedString::from(format!("fx-badge-{}", s.key))), if stopped { stopped_words } else { text.clone() }).flex().flex_none().items_center().gap(theme::sp(1.)).px(theme::sp(1.5)).py(theme::sp(0.5))
-            .text_size(px(theme::T_XS)).line_height(px(14.0)) // ds-ok: the web's own leading and offsets here
+            .text_size(px(theme::T_XS)).line_height(px(crate::panels::devices::LEAD_XS))
             .map(|d| if bad { d.bg(theme::ca(theme::WARNING, 0.14)).text_color(theme::c(theme::WARNING)) } else { d.bg(theme::ca(theme::WHITE, 0.06)).text_color(theme::c(theme::FG_2)) })
             .child(icon::glyph(Icon::Info, 16).text_color(theme::c(if bad { theme::WARNING } else { theme::FG_2 })))
             .child(div().flex_1().min_w_0().child(text))
@@ -318,7 +318,7 @@ impl DevicePanel {
     /// The knobs in rows of `look.cols` (6 px between rows; a picture's 4 px under it).
     fn knob_rows(&self, t: &Track, s: &FxSlot, look: &Look, running: bool, short: bool, cx: &mut Context<Self>) -> gpui::AnyElement {
         let cells: Vec<gpui::AnyElement> = look.knobs.iter().map(|k| self.knob_cell(t, s, k, short, running, cx)).collect();
-        div().flex().flex_wrap().w(px(look.cols as f32 * COL_W)).gap_y(theme::sp(1.5)).when(short, |d| d.mt(theme::sp(1.))).children(cells).into_any_element()
+        div().flex().flex_wrap().w(px(look.cols as f32 * COL_W)).gap_y(theme::sp(1.)).when(short, |d| d.mt(theme::sp(1.))).children(cells).into_any_element()
     }
 
     /// One meter bar (in or out): the page's dark while nothing comes, green to −10 dB, amber to 0, red over.

@@ -841,7 +841,8 @@ impl DevicePanel {
         }
         let trying = self.looks.trying.get(&me).cloned();
         let name = trying.as_ref().map(|x| x.label.clone()).unwrap_or_else(|| match &cl.r.source {
-            Source::Auto => "Auto".into(), src => cl.r.name.clone().map_or(src.word(), |n| format!("{}: {n}", src.word())),
+            // Just the name: the foot says where it comes from ("Look: Mine"), so the line stays one line on a narrow card.
+            Source::Auto => "Auto".into(), src => cl.r.name.clone().unwrap_or_else(|| src.word()),
         });
         let (t1, k1) = (t.id.clone(), s.key.clone());
         let (t2, k2) = (t.id.clone(), s.key.clone());
