@@ -173,6 +173,22 @@ pub fn place_at(rel_y: f32, y0: f32, lines: &[Line]) -> usize {
     (0..lines.len()).filter(|i| y0 + top(lines, *i) + line_h(&lines[*i]) / 2.0 < rel_y).count()
 }
 
+/// `place_at` over a header's whole line list, where `total` counts every unit: on or below the "N more" line (the
+/// plug-ins a header hides) it is after them all, at the end of the chain.
+pub fn place_at_all(rel_y: f32, y0: f32, lines: &[Line], total: usize) -> usize {
+    let ins = inserts_in(lines);
+    let p = place_at(rel_y, y0, ins);
+    let more = lines.get(ins.len()).is_some_and(|l| l.kind == Kind::More);
+    if p == ins.len() && more && rel_y >= y0 + top(lines, ins.len()) { total } else { p }
+}
+
+/// The line index whose gap shows a drop at `place` among every unit: past the shown inserts it is under the "N more"
+/// line when there is one (after the hidden plug-ins), else under the last insert.
+pub fn marker_index(lines: &[Line], place: usize) -> usize {
+    let n = inserts_in(lines).len();
+    if place <= n { place } else if lines.get(n).is_some_and(|l| l.kind == Kind::More) { n + 1 } else { n }
+}
+
 /// The y (relative to the header) of the 1 px line that shows `place`: in the gap above that insert, or under the last.
 pub fn place_line_y(y0: f32, lines: &[Line], place: usize) -> f32 { y0 + top(lines, place) - GAP / 2.0 }
 
@@ -243,6 +259,24 @@ pub fn rows(lines: &[Line]) -> usize { lines.iter().map(|l| l.rows.max(1) as usi
 /// How far line `i` is below the first (the rows above it).
 fn top(lines: &[Line], i: usize) -> f32 { rows(&lines[..i.min(lines.len())]) as f32 * STEP + i.saturating_sub(lines.len()) as f32 * STEP }
 fn line_h(l: &Line) -> f32 { l.rows.max(1) as f32 * STEP - GAP }
+/// What a press at (px, py) lands on when a short track's plug-ins share one line at `y0`, each line at `xs`' (x,
+/// width): the line, and whether it was its on/off square.
+pub fn hit_across(px: f32, py: f32, y0: f32, xs: &[(f32, f32)]) -> Option<(usize, bool)> {
+    if py < y0 || py >= y0 + H { return None; }
+    let i = xs.iter().position(|(x, w)| px >= *x && px < x + w)?;
+    Some((i, px < xs[i].0 + SQUARE_X + SQUARE + 2.0))
+}
+/// Where a dragged insert dropped at `px` goes on that one line: before the first box whose middle is right of it.
+pub fn place_across(px: f32, xs: &[(f32, f32)]) -> usize { xs.iter().position(|(x, w)| px < x + w / 2.0).unwrap_or(xs.len()) }
+
+/// The place among all `total` units a drop at `px` goes to on a one-line header showing the first `shown` of them:
+/// on or past the "+N" box (the hidden ones) it is after them all, at the end of the chain.
+pub fn place_across_all(px: f32, xs: &[(f32, f32)], shown: usize, total: usize) -> usize {
+    let shown = shown.min(xs.len());
+    let p = place_across(px, &xs[..shown]);
+    match xs.get(shown) { Some((x, _)) if p == shown && px >= *x => total, _ => p }
+}
+
 /// What a press at (px, py), relative to the header's top-left, lands on: the line, and whether it was the square.
 pub fn hit(px: f32, py: f32, y0: f32, lines: &[Line], indent: f32) -> Option<(usize, bool)> {
     let px = px - indent;
@@ -289,6 +323,41 @@ pub fn add_at(px: f32, py: f32, h: f32, video: bool) -> Option<Add> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn one_line_plug_ins_hit_by_x() {
+        let xs = [(16.0, 50.0), (69.0, 40.0)];
+        assert_eq!(super::hit_across(20.0, 50.0, 44.0, &xs), Some((0, true)), "the first box's square");
+        assert_eq!(super::hit_across(95.0, 50.0, 44.0, &xs), Some((1, false)));
+        assert_eq!(super::hit_across(80.0, 30.0, 44.0, &xs), None, "above the line");
+        assert_eq!((super::place_across(10.0, &xs), super::place_across(70.0, &xs), super::place_across(140.0, &xs)), (0, 1, 2));
+    }
+
+    #[test]
+    fn a_drop_on_a_tall_headers_more_line_goes_after_the_hidden_plug_ins() {
+        use super::*;
+        let ins = |n: &str| Line { unit: n.into(), name: n.into(), off: false, rack: false, plus: false, tag: None, warn: false, kind: Kind::Insert, rows: 1 };
+        let more = Line { unit: String::new(), name: "2 more".into(), off: false, rack: false, plus: false, tag: None, warn: false, kind: Kind::More, rows: 1 };
+        let lines = vec![ins("a"), ins("b"), more];
+        let y0 = 40.0;
+        assert_eq!(place_at_all(y0 + 1.0, y0, &lines, 4), 0, "on the first insert's top half");
+        assert_eq!(place_at_all(y0 + STEP + STEP * 0.75, y0, &lines, 4), 2, "on the second insert's lower half");
+        assert_eq!(place_at_all(y0 + 2.0 * STEP + 2.0, y0, &lines, 4), 4, "on the N more line");
+        assert_eq!(place_at_all(y0 + 6.0 * STEP, y0, &lines, 4), 4, "below it");
+        assert_eq!((marker_index(&lines, 1), marker_index(&lines, 2), marker_index(&lines, 4)), (1, 2, 3), "after the hidden ones the mark is under N more");
+        assert_eq!(marker_index(&lines[..2], 4), 2, "no N more line: under the last insert");
+    }
+
+    #[test]
+    fn a_drop_on_or_past_the_more_box_goes_after_the_hidden_plug_ins() {
+        // One insert shown, then "+3" for the three hidden ones: four units in all.
+        let xs = [(16.0, 60.0), (79.0, 20.0)];
+        assert_eq!(super::place_across_all(20.0, &xs, 1, 4), 0, "before the shown insert");
+        assert_eq!(super::place_across_all(60.0, &xs, 1, 4), 1, "between the shown insert and +3");
+        assert_eq!(super::place_across_all(85.0, &xs, 1, 4), 4, "on +3");
+        assert_eq!(super::place_across_all(140.0, &xs, 1, 4), 4, "past +3");
+        assert_eq!(super::place_across_all(140.0, &xs[..1], 1, 1), 1, "no hidden ones: after the last");
+    }
+
     #[test]
     fn the_corner_buttons_are_found() {
         use super::*;
