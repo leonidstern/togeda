@@ -17,7 +17,7 @@ pub enum Ast {
 pub const FUNCS: &[(&str, usize)] = &[
     ("sin", 1), ("cos", 1), ("tan", 1), ("tanh", 1), ("exp", 1), ("log", 1), ("log2", 1), ("sqrt", 1), ("abs", 1),
     ("floor", 1), ("ceil", 1), ("fract", 1), ("db", 1), ("todb", 1), ("mtof", 1), ("ftom", 1), ("sign", 1),
-    ("min", 2), ("max", 2), ("pow", 2), ("clamp", 3),
+    ("min", 2), ("max", 2), ("pow", 2), ("clamp", 3), ("cc", 1),
 ];
 
 /// Longest expr, in tokens of the compiled form.
@@ -169,6 +169,17 @@ pub fn names(a: &Ast, out: &mut Vec<String>) {
         Ast::Bin(_, l, r) => { names(l, out); names(r, out); }
         Ast::Sel(c, x, y) => { names(c, out); names(x, out); names(y, out); }
         Ast::Call(_, xs) => xs.iter().for_each(|x| names(x, out)),
+    }
+}
+
+/// The functions an expr calls.
+pub fn calls(a: &Ast, out: &mut Vec<String>) {
+    match a {
+        Ast::Num(_) | Ast::Name(_) => {}
+        Ast::Neg(x) | Ast::Not(x) => calls(x, out),
+        Ast::Bin(_, l, r) => { calls(l, out); calls(r, out); }
+        Ast::Sel(c, x, y) => { calls(c, out); calls(x, out); calls(y, out); }
+        Ast::Call(f, xs) => { out.push(f.to_string()); xs.iter().for_each(|x| calls(x, out)); }
     }
 }
 

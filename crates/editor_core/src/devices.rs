@@ -41,7 +41,8 @@ pub fn as_plugins(dir: &Path) -> Vec<applink::msg::PluginDesc> {
     list_in(dir).into_iter().map(|(stem, d)| applink::msg::PluginDesc {
         id: format!("{MINE}{stem}"), format: "Togeda".into(), name: d.name.clone(),
         vendor: if d.by.is_empty() { "My Devices".into() } else { d.by.clone() }, version: d.version.to_string(),
-        category: "Effect".into(), tags: Some("Device".into()),
+        category: if d.kind == "instrument" { "Instrument".into() } else { "Effect".into() },
+        tags: Some(if d.kind == "midi" { "Device|MIDI".into() } else { "Device".into() }),
     }).collect()
 }
 
@@ -49,7 +50,8 @@ pub fn as_plugins(dir: &Path) -> Vec<applink::msg::PluginDesc> {
 pub fn of_entry(dir: &Path, id: &str) -> Option<Device> {
     let stem = id.strip_prefix(MINE)?;
     if stem.contains(['/', '\\']) { return None; }
-    device::read(&read_file(&dir.join(format!("{stem}.togeda-device")))?).ok()
+    // Its samples come from beside it (DEV-14).
+    device::read_in(&read_file(&dir.join(format!("{stem}.togeda-device")))?, Some(dir), None).ok()
 }
 
 /// What a slot keeps for `d`: its settings (base64 of the program, defaults in) and its parameters.
@@ -61,6 +63,53 @@ pub fn slot_settings(d: &Device) -> (String, Vec<FxParam>) {
         id: p.id.clone(), name: p.label.clone(), unit: p.unit.clone(), text: p.text(p.plain(*v)), steps: if p.steps > 1 { p.steps } else { 0 }, v: *v,
     }).collect();
     (base64::engine::general_purpose::STANDARD.encode(program.as_bytes()), params)
+}
+
+/// A device's settings too large to keep inline (samples in, DEV-14) as a plug-in part: its hash and bytes.
+pub fn part_of(state: &str) -> Option<(String, Vec<u8>)> {
+    use base64::Engine;
+    if state.len() <= project::edit::kit::MAX_FX_STATE { return None; }
+    let b = base64::engine::general_purpose::STANDARD.decode(state.trim()).ok()?;
+    Some((project::audio::sha256_hex(&b), b))
+}
+
+/// What a device slot's card says about it, read from the slot's settings (base64 of the program).
+#[derive(Clone, Debug, PartialEq)]
+pub struct SlotInfo {
+    pub name: String, pub by: String, pub version: i64, pub about: String, pub source: String,
+    /// Its modulation outputs (DEV-13), in the file's order.
+    pub outputs: Vec<String>,
+    /// What the card shows besides knobs (DEV-19), in the file's order: the engine's "levels" for the slot carry
+    /// each one's lowest and highest per block (`d`), an XY pad's two knob values.
+    pub displays: Vec<ShowInfo>,
+    /// It reads `sidechain`: the card offers a track to hear there.
+    pub side: bool,
+}
+
+/// A display a device file declares (DEV-19): `kind` meter, scope or xy; `range` the values it spans (meter, scope);
+/// `x` and `y` the knobs an XY pad moves.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ShowInfo { pub name: String, pub kind: String, pub label: String, pub range: (f64, f64), pub x: String, pub y: String }
+
+pub fn info_of_state(state: &str) -> Option<SlotInfo> {
+    use base64::Engine;
+    let bytes = base64::engine::general_purpose::STANDARD.decode(state.trim()).ok()?;
+    let program = String::from_utf8(bytes).ok().filter(|p| p.starts_with("TDV1\n"))?;
+    let source = device::source_of(&program)?.to_string();
+    let d = device::read(&source).ok()?;
+    let displays = d.displays.iter().map(|x| ShowInfo { name: x.name.clone(), kind: x.kind.clone(), label: x.label.clone(), range: x.range, x: x.x.clone(), y: x.y.clone() }).collect();
+    Some(SlotInfo { outputs: d.mods.iter().map(|m| m.0.clone()).collect(), displays, side: d.hears_sidechain(), name: d.name, by: d.by, version: d.version, about: d.about, source })
+}
+
+/// A project's device into My Devices (the card's Save to My Devices), from the slot's settings (base64 of the
+/// program, so its samples go back beside it as WAV files): what to tell the person.
+pub fn save_to_library(state: &str) -> Result<String, String> {
+    use base64::Engine;
+    let dir = dir().ok_or("No home folder for My Devices.")?;
+    let program = base64::engine::general_purpose::STANDARD.decode(state.trim()).ok().and_then(|b| String::from_utf8(b).ok()).ok_or("Its settings don't read.")?;
+    let (to, said) = device::save_program_to(&dir, &program)?;
+    let name = to.file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_default();
+    Ok(match said { "already in My Devices" => format!("{name} is already in My Devices."), _ => format!("Saved {name} to My Devices.") })
 }
 
 #[cfg(test)]
@@ -78,8 +127,11 @@ mod tests {
         let (state, params) = slot_settings(&d);
         assert_eq!(params[0].text, "0.50");
         use base64::Engine;
-        let program = String::from_utf8(base64::engine::general_purpose::STANDARD.decode(state).unwrap()).unwrap();
+        let program = String::from_utf8(base64::engine::general_purpose::STANDARD.decode(&state).unwrap()).unwrap();
         assert!(program.starts_with("TDV1\nname Wide\n") && program.contains("\nvalues 0.5\nsource\n"));
+        let info = info_of_state(&state).unwrap();
+        assert_eq!((info.name.as_str(), info.by.as_str(), info.version), ("Wide", "Claude", 1));
+        assert!(info_of_state("not base64!").is_none());
         assert!(of_entry(tmp.path(), "Togeda:Device:../x").is_none());
         // A file past the format's size is left out without being read whole.
         std::fs::write(tmp.path().join("Huge.togeda-device"), "#".repeat(togeda_device::MAX_FILE + 10)).unwrap();

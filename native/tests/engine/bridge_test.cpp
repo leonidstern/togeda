@@ -289,6 +289,64 @@ int main() {
     }
 
     {
+        // A sidechain (user devices): a bridged track whose plug-ins hear another track (muted here) gets that
+        // track's audio before its plug-ins with each block, at the same moments.
+        Rig rig;
+        std::vector<float> key(rig.audio.size());
+        for (std::size_t i = 0; i < key.size(); ++i) key[i] = std::cos(float(i) * 0.003f) * 0.25f;
+        rig.snap.sources.push_back({key.data(), int64_t(key.size()), 1});
+        rig.snap.tracks.resize(2);
+        rig.snap.tracks[1].mute = true;
+        daw::ClipPlay c;
+        c.track = 1;
+        c.length = int64_t(key.size());
+        c.source = 1;
+        rig.snap.clips.push_back(c);
+        rig.snap.tracks[0].side = 1;
+        rig.snap.prepare();
+        rig.t.playing = true;
+        rig.t.position = 4800;
+        int seen = 0;
+        bool same = true, own = true;
+        const float* ext[2];
+        for (int q = 0; q < 200; ++q) {
+            float l[128], r[128];
+            const int32_t w = rig.link->sendW.load();
+            for (int32_t b = rig.link->sendR.load(); b < w; ++b) {
+                const daw::BridgeSendSlot& s = rig.link->send[uint32_t(b) % daw::kBridgeSlots];
+                if (!s.side) { same = false; continue; }
+                ++seen;
+                for (int i = 0; i < s.frames; ++i) {
+                    const int64_t at = int64_t(s.timeline) + i;  // the pre-roll before the song's start is silent
+                    const float want = at < 0 ? 0.0f : key[std::size_t(at)], mine = at < 0 ? 0.0f : rig.audio[std::size_t(at)];
+                    if (std::fabs(s.sideLeft[i] - want) > 1e-6f || std::fabs(s.sideRight[i] - want) > 1e-6f) same = false;
+                    if (std::fabs(s.left[i] - mine) > 1e-6f) own = false;
+                }
+            }
+            fakeBridge(*rig.link);
+            if (RT(rig.streams.prepare(rig.snap, rig.t, q == 0, 128, rig.tempo, ext, 2))) {
+                RT(rig.player.process(rig.snap, rig.t, l, r, 128, rig.peaks, rig.master, ext));
+                rig.streams.advance(128);
+            }
+        }
+        check(seen > 3 && same, "a track's blocks carry its sidechain: the other track's audio before its plug-ins, muted or not");
+        check(own, "and its own audio as before");
+        rig.snap.tracks[0].side = -1;
+        const int32_t w0 = rig.link->sendW.load();
+        for (int q = 0; q < 60; ++q) {
+            fakeBridge(*rig.link);
+            if (RT(rig.streams.prepare(rig.snap, rig.t, false, 128, rig.tempo, ext, 2))) {
+                float l[128], r[128];
+                RT(rig.player.process(rig.snap, rig.t, l, r, 128, rig.peaks, rig.master, ext));
+                rig.streams.advance(128);
+            }
+        }
+        bool none = rig.link->sendW.load() > w0;
+        // (the block already begun keeps what it started with)
+        for (int32_t b = w0 + 1; b < rig.link->sendW.load(); ++b) none = none && !rig.link->send[uint32_t(b) % daw::kBridgeSlots].side;
+        check(none, "with no sidechain picked, blocks carry none");
+    }
+    {
         // A return with plug-ins, fed by a bridged track's pre-fader send: the
         // return's input is the track's processed audio, aligned.
         std::vector<float> audio(48000 * 4);

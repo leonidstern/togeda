@@ -5,6 +5,7 @@ mod player;
 mod comments;
 mod dawproject;
 mod ops_device;
+mod ops_look;
 mod export;
 mod frames;
 mod hist;
@@ -134,6 +135,7 @@ pub fn help_lines() -> Vec<String> {
     l.push(ops_alt::ALT_LINE.into());
     l.push(ops_alt::FOLD_LINE.into());
     l.push(PLUGINS_LINE.into());
+    l.push(ops_look::LOOK_LINE.into());
     l.push(ops_alt::FIND_AUDIO_LINE.into());
     l.push(ops_alt::CLEAN_LINE.into());
     l.extend(ops_core::all_ops().filter(|o| o.name != "color").map(|o| format!("togeda {:<62} {}", o.usage, o.help)));
@@ -259,6 +261,7 @@ pub(crate) fn run(mut argv: Vec<String>) -> Result<String> {
     if cmd == "plugins" { return Ok(ops_fx::plugins(&rest)); }
     if cmd == "library" { return library::library(&rest, as_json, &agent); }
     if cmd == "device" { if let Some(r) = ops_device::global(&rest) { return r; } }
+    if cmd == "look" { return ops_look::global(&rest).unwrap_or_else(|| Err(anyhow::anyhow!("usage: {}", ops_look::LOOK_LINE))); }
     if cmd == "alt" { return ops_alt::alt(&rest, as_json, &wrap); }
     if cmd == "fold" { return ops_alt::fold_cmd(&rest, as_json, &wrap); }
     if cmd == "find-audio" { return ops_alt::find_audio_cmd(&rest, as_json, &wrap); }

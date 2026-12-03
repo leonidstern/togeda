@@ -17,6 +17,7 @@ use std::time::Instant;
 #[path = "lab_parts.rs"]
 mod lab_parts;
 pub use lab_parts::{PartPage, lab_parts};
+use lab_parts::{claude_look, edit_look, eq_setup, look_list, mine_setup, comp_setup, pick_drums, synth_setup, synth_search};
 use editor_core::demo;
 use image::{codecs::png, ImageEncoder, RgbaImage};
 use project::edit::NewFx;
@@ -619,6 +620,11 @@ fn shots() -> Vec<Shot> {
         shot("midi-menu", "The MIDI menu: two controllers with Use and Feedback, the Launchkey sending", Some((1006.0, 664.0)), &[]).live(midi_controllers).crop(852, 340),
         shot("clip-launcher", "The clip launcher beside the timeline", Some((280.0, 60.0)), &["do:ShowClipLauncher"]).setup(session_setup),
         shot("rack", "Track View of the Vocals with a rack", Some((0.0, 533.0)), &["click:27,25", "click:55,387"]).setup(rack_setup),
+        shot("card-auto", "An EQ's card in Auto: its curve, the picked band's knobs, its output", Some((280.0, 486.0)), &["move:1100,400"]).setup(eq_setup).after(pick_drums).crop(1100, 688),
+        shot("card-look-line", "The Look line's list on a compressor with a look of your own", Some((280.0, 300.0)), &["move:1100,400"]).setup(mine_setup).after(look_list).crop(1300, 1060),
+        shot("card-claude-look", "Claude's look playing on a card: Back or Keep", Some((280.0, 486.0)), &["move:1100,400"]).setup(comp_setup).after(claude_look).crop(1100, 688),
+        shot("card-edit-look", "Edit Look: the unit grid, a slot picked, the tray", Some((280.0, 486.0)), &["move:1100,400"]).setup(mine_setup).after(edit_look).crop(1300, 688),
+        shot("card-search", "A synth with 1,204 parameters: search finds any of them, the ring pins it", Some((280.0, 486.0)), &["move:1100,400"]).setup(synth_setup).after(synth_search).crop(1100, 688),
         shot("rack-fold", "A folded plug-in in a rack", Some((0.0, 533.0)), &["click:27,25", "click:55,387"]).setup(rack_fold_setup),
         shot("commit-track", "Commit Track in the track menu", Some((318.0, 236.0)), &["right:310,240"]),
         shot("tempo-track", "The tempo track with a ramp, a step and a 7/8 bar", Some((0.0, 0.0)), &[]).setup(tempo_setup),

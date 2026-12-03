@@ -777,18 +777,22 @@ public:
     std::vector<PluginDesc> list(const std::atomic<bool>& cancel) override { return inner_->list(cancel); }
     std::vector<std::string> skipped() const override { return inner_->skipped(); }
     std::vector<std::string> hung() const override { return inner_->hung(); }
+    // User devices (format "Togeda", DeviceHost) run in the app's own process: their VM opens no file, takes no lock,
+    // allocates nothing and holds its output, so a helper adds no safety, and the chain's calls a helper doesn't carry
+    // (modulation, a MIDI device's notes, what a modulator hears, displays, a sidechain) reach them.
+    bool inProcess() const { return inner_->format() == "Togeda"; }
     void retrySkipped() override { inner_->retrySkipped(); }
     std::string recipe(const std::string& id) override { return inner_->recipe(id); }
     void learn(const std::string& id, const std::string& recipe) override { inner_->learn(id, recipe); }  // the last list (Bridge::loadKnownPlugins)
 
     void create(const std::string& id, double rate, int maxFrames,
                 std::function<void(std::unique_ptr<Plugin>, std::string)> done) override {
-        if (pluginProcess() == PluginProcess::Off) return inner_->create(id, rate, maxFrames, std::move(done));
+        if (pluginProcess() == PluginProcess::Off || inProcess()) return inner_->create(id, rate, maxFrames, std::move(done));
         make(id, rate, maxFrames, json(), {}, [done = std::move(done)](std::unique_ptr<Plugin> p, std::string e, const json&) { done(std::move(p), std::move(e)); });
     }
     // In the helper, right after it's made: its settings, values, and parameter list come back with it.
     void createStarted(const std::string& id, double rate, int maxFrames, Start start, StartedDone done) override {
-        if (pluginProcess() == PluginProcess::Off) return inner_->createStarted(id, rate, maxFrames, std::move(start), std::move(done));
+        if (pluginProcess() == PluginProcess::Off || inProcess()) return inner_->createStarted(id, rate, maxFrames, std::move(start), std::move(done));
         json values = json::object();
         for (const auto& [k, v] : start.values) values[k] = v;
         const json extra = {{"state", base64Encode(start.state)}, {"values", values}};

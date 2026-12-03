@@ -2,7 +2,7 @@
 // through it for a second, shared and then Low Latency (Exclusive), then a
 // Buffer Size change while it plays. Prints what the output says about
 // itself. A machine with no sound output (CI) says so and passes: nothing to
-// play to.
+// play to. Then TOGEDA_OUT_WAV: the null clock keeps what it played in a WAV, sample for sample.
 //
 //   native-out-test
 #include <atomic>
@@ -10,6 +10,11 @@
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <filesystem>
+#include <fstream>
+#include <vector>
 #include <string>
 #include <thread>
 
@@ -71,6 +76,35 @@ int main() {
         }
         auto n = NativeOut::make(true, 44100);
         expect(n->info().rate == 44100, "the null clock runs at the rate asked");
+    }
+    // TOGEDA_OUT_WAV (Leo 2026-12-03, sound for tests): what the output played, kept as 32-bit float, every frame.
+    {
+        const auto path = std::filesystem::temp_directory_path() / "native-out-test.wav";
+        setenv("TOGEDA_OUT_WAV", path.string().c_str(), 1);
+        auto out = NativeOut::make(true, 48000);
+        unsetenv("TOGEDA_OUT_WAV");
+        std::vector<float> sent;
+        sent.reserve(48000 * 2);
+        long k = 0;
+        out->start([&](float* l, float* r, int n, uint64_t) {
+            for (int i = 0; i < n; ++i, ++k) {
+                l[i] = float(0.25 * std::sin(k * 0.01));
+                r[i] = -l[i];
+                if (sent.size() < sent.capacity()) sent.push_back(l[i]), sent.push_back(r[i]);
+            }
+        }, error);
+        std::this_thread::sleep_for(std::chrono::milliseconds(500));
+        out->stop();
+        std::ifstream f(path, std::ios::binary);
+        std::vector<char> bytes((std::istreambuf_iterator<char>(f)), {});
+        const size_t frames = bytes.size() > 80 ? (bytes.size() - 80) / 8 : 0;
+        std::vector<float> got(frames * 2);
+        if (frames) std::memcpy(got.data(), bytes.data() + 80, got.size() * sizeof(float));
+        bool same = frames == size_t(k) && frames > 0;
+        for (size_t i = 0; same && i < std::min(got.size(), sent.size()); ++i) same = got[i] == sent[i];
+        expect(bytes.size() > 4 && std::string(bytes.data(), 4) == "RIFF", "TOGEDA_OUT_WAV writes a WAV");
+        expect(same, "it holds every frame played, as played (" + std::to_string(frames) + " of " + std::to_string(k) + ")");
+        std::filesystem::remove(path);
     }
     std::printf(bad ? "%d failed\n" : "all passed\n", bad);
     return bad ? 1 : 0;

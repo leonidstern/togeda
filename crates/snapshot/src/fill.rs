@@ -124,6 +124,9 @@ pub fn build(inp: &SnapshotInput) -> Built {
         let to = to.as_ref().and_then(|t| index.get(t.as_str()));
         if let (Some(i), Some(to)) = (i, to) { sw.out(*i as u32, *to as i32); }
     }
+    for (i, t) in all.iter().enumerate() {
+        if let Some(from) = t.side.as_deref().and_then(|f| index.get(f)).filter(|f| **f != i) { sw.side(i as u32, *from as i32); }
+    }
 
     // Clips.
     let mut src = Sources { files: &inp.files, ids: vec![], at: HashMap::new() };

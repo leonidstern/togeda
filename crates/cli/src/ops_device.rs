@@ -1,7 +1,7 @@
 //! `togeda device`: user devices (issue #631, DEV-8). A device is a `.togeda-device` file (crates/device) that runs
 //! as the plug-in "Togeda:Device", its program kept as the slot's settings, so it lives inside the project.
 //!
-//! Without a project: `device check|blocks|test|save|list`. With one: `device <project> <track> add|edit|show|export`.
+//! Without a project: `device check|blocks|test|save|list`. With one: `device <project> <track> add|edit|show|export|save|map|unmap|sidechain`.
 use crate::args::Args;
 use crate::host::{b64_decode, base64};
 use crate::ops_core::{Op, Out};
@@ -9,7 +9,7 @@ use crate::project::Open;
 use crate::util::*;
 use crate::view::{find_track, track_by_id};
 use anyhow::{anyhow, bail, Context, Result};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use togeda_device::{self as device, Device};
 use togeda_project::edit::{FxParam, NewFx};
 use togeda_project::types::{FxSlot, Track};
@@ -34,11 +34,21 @@ fn read_file(what: &str) -> Result<(PathBuf, String)> {
 }
 
 fn check(src: &str) -> Result<Device> { device::read(src).map_err(|e| anyhow!("{e}")) }
+/// The same with its samples read from beside the file (else from `old`, the program the slot keeps) (DEV-14).
+fn check_at(src: &str, file: &Path, old: Option<&str>) -> Result<Device> { device::read_in(src, file.parent(), old).map_err(|e| anyhow!("{e}")) }
 
 fn summary(d: &Device) -> String {
     let knobs = d.params.iter().map(|p| if p.choices.is_empty() { format!("{} {}", p.label, p.text(p.default)) } else { format!("{} {}", p.label, p.choices.join("/")) }).collect::<Vec<_>>();
-    format!("{} v{}: {} blocks, {} knobs ({}), about {:.1} % of a core at 48 kHz", d.name, d.version, d.blocks.len(), d.params.len(),
-        if knobs.is_empty() { "none".into() } else { knobs.join(", ") }, d.cost_ns / device::BUDGET_NS * 5.0)
+    let knobs = if knobs.is_empty() { "none".into() } else { knobs.join(", ") };
+    if d.kind == "midi" {
+        let rules = d.blocks.iter().filter(|b| b.kind == "rule").count();
+        let arp = d.blocks.iter().find(|b| b.kind == "arp").map_or(String::new(), |b| format!(", an arp ({})", b.option));
+        return format!("{} v{}: MIDI device, {rules} note rules{arp}, {} knobs ({knobs})", d.name, d.version, d.params.len());
+    }
+    let voices = match d.kind.as_str() { "instrument" => format!("instrument, {} voices, ", d.voices), "modulator" => "modulator (its sound passes through), ".into(), _ => String::new() };
+    let outs = if d.mods.is_empty() { String::new() } else { format!(", outputs {} (togeda device … map)", d.mods.iter().map(|m| m.0.as_str()).collect::<Vec<_>>().join(", ")) };
+    format!("{} v{}: {voices}{} blocks, {} knobs ({knobs}), about {:.1} % of a core at 48 kHz", d.name, d.version, d.blocks.len(), d.params.len(),
+        d.cost_ns / device::BUDGET_NS * 5.0) + &outs
 }
 
 /// What the slot's settings say: the program text (with the engine's values once it has written them).
@@ -61,8 +71,19 @@ fn put(o: &mut Open, tid: &str, key: &str, d: &Device, values: Option<&[f64]>) -
     let params: Vec<FxParam> = d.params.iter().zip(&values).map(|(p, v)| FxParam {
         id: p.id.clone(), name: p.label.clone(), unit: p.unit.clone(), text: p.text(p.plain(*v)), steps: if p.steps > 1 { p.steps } else { 0 }, v: *v,
     }).collect();
-    o.ed.set_fx_state(tid, key, device::PLUGIN_ID, &base64(program.as_bytes()), &params)
+    let b64 = base64(program.as_bytes());
+    if b64.len() <= togeda_project::edit::kit::MAX_FX_STATE { return o.ed.set_fx_state(tid, key, device::PLUGIN_ID, &b64, &params); }
+    // A device with samples is kept in the file's plug-in parts, by hash, as large plug-in settings are.
+    if b64.len() > MAX_PROGRAM { return false; }
+    let hash = sha256_hex(program.as_bytes());
+    o.plugins.insert(hash.clone(), program.into_bytes());
+    o.parts_changed = true;
+    o.ed.set_fx_state_hash(tid, key, device::PLUGIN_ID, &hash, &params);
+    true
 }
+/// The most a device's settings may be (base64), samples in: what the engine reads.
+const MAX_PROGRAM: usize = 16 * 1024 * 1024;
+fn sha256_hex(b: &[u8]) -> String { use sha2::Digest; sha2::Sha256::digest(b).iter().map(|x| format!("{x:02x}")).collect() }
 
 /// Values for a new version: a knob with the same name and kind keeps its setting, as the slot has it now (a knob
 /// turned since the program was written), else as the program last saved it.
@@ -91,28 +112,96 @@ fn device_op(o: &mut Open, a: &Args) -> Result<Out> {
         "add" => {
             let what = args.join(" ");
             if what.is_empty() { bail!("device <project> <track> add <file or My Devices name> [--at n]"); }
-            let (_, src) = read_file(&what)?;
-            let d = check(&src)?;
+            let (file, src) = read_file(&what)?;
+            let d = check_at(&src, &file, None)?;
+            let inst = d.kind == "instrument";
+            if d.kind == "midi" && !tr.midi { bail!("{} is a MIDI device: put it on a MIDI track (togeda midi-track)", d.name); }
+            if inst && !tr.midi { bail!("{} is an instrument: put it on a MIDI track (togeda midi-track)", d.name); }
+            if inst && tr.fx.iter().any(|s| s.inst) { bail!("{} has an instrument already: swap it, or add another MIDI track", tr.name); }
             let key: String = togeda_project::util::uuid_v4().replace('-', "").chars().take(16).collect();
-            o.ed.add_fx(&tid, &NewFx { key: key.clone(), plugin: device::PLUGIN_ID.into(), name: d.name.clone(), vendor: if d.by.is_empty() { "Togeda".into() } else { d.by.clone() }, format: "Togeda".into(), inst: false }, false);
-            if let Some(at) = a.str("at") { o.ed.place_fx(&tid, &key, (num_of(&at, "at")? - 1.0).max(0.0) as usize, false); }
+            o.ed.add_fx(&tid, &NewFx { key: key.clone(), plugin: device::PLUGIN_ID.into(), name: d.name.clone(), vendor: if d.by.is_empty() { "Togeda".into() } else { d.by.clone() }, format: "Togeda".into(), inst }, inst);
+            if let Some(at) = a.str("at").filter(|_| !inst) { o.ed.place_fx(&tid, &key, (num_of(&at, "at")? - 1.0).max(0.0) as usize, false); }
             if !put(o, &tid, &key, &d, None) { bail!("the device is too large to keep in the project"); }
+            // A MIDI device plays into the instrument: before it, after the MIDI devices there (DEV-12).
+            if d.kind == "midi" { o.ed.set_fx_note_fx(&tid, &key, false); }
             o.ed.commit();
             t(format!("{} on {}: {}", d.name, tr.name, summary(&d)))
         }
         "edit" => {
             let s = device_slot(&cur(o), args.first().map_or("", |x| x))?.clone();
             let file = args.get(1).ok_or_else(|| anyhow!("device <project> <track> edit <n> <file>"))?;
-            let (_, src) = read_file(file)?;
+            let (file, src) = read_file(file)?;
             let old = program_of(o, &s).unwrap_or_default();
             let was = device::source_of(&old).and_then(|x| device::read(x).ok());
             // Every saved change is a new version (DEV-7).
             let v = check(&src)?.version.max(was.as_ref().map_or(0, |w| w.version + 1));
-            let d = check(&device::with_version(&src, v))?;
+            let d = check_at(&device::with_version(&src, v), &file, Some(&old))?;
             let vals = carried(&old, &d, &s.params);
             if !put(o, &tid, &s.key, &d, Some(&vals)) { bail!("the device is too large to keep in the project"); }
             if s.name != d.name { o.ed.rename_fx(&tid, &s.key, &d.name); }
+            if d.kind == "midi" { o.ed.set_fx_note_fx(&tid, &s.key, false); }
             t(format!("{} on {} is now v{}: {}", d.name, tr.name, d.version, summary(&d)))
+        }
+        "save" => {
+            // A device that came in with a project, into My Devices (DEV-7), as the device card's Save to My Devices.
+            o.read_only = true;
+            let s = device_slot(&cur(o), args.first().map_or("", |x| x))?.clone();
+            let p = program_of(o, &s).ok_or_else(|| anyhow!("{} has no device file saved yet", s.name))?;
+            if device::source_of(&p).is_none() { bail!("{} has no device file saved", s.name); }
+            if dry() { return t(format!("would save {} to My Devices", s.name)); }
+            let (to, said) = device::save_program_to(&library_dir(), &p).map_err(|e| anyhow!("{e}"))?;
+            t(format!("{said}: {}", to.display()))
+        }
+        "map" | "unmap" => {
+            // A device's modulation output moves a knob of another plug-in on the track (DEV-13).
+            let tr_now = cur(o);
+            let s = device_slot(&tr_now, args.first().map_or("", |x| x))?.clone();
+            let p = program_of(o, &s).ok_or_else(|| anyhow!("{} has no device file saved yet", s.name))?;
+            let d = device::source_of(&p).and_then(|x| device::read(x).ok()).ok_or_else(|| anyhow!("{} has no device file saved", s.name))?;
+            let usage = || anyhow!("device <project> <track> {action} <n> <output> <plug-in>/<parameter>{}", if action == "map" { " [--depth -1..1]" } else { "" });
+            let maps = togeda_project::edit::mod_maps(&s);
+            if action == "unmap" && args.len() < 2 {
+                for m in &maps { o.ed.set_fx_mod(&tid, &s.key, &m.output, &m.slot, &m.param, None, false); }
+                o.ed.commit();
+                return t(format!("{} moves no knobs now", s.name));
+            }
+            let output = args.get(1).ok_or_else(usage)?;
+            if !d.mods.iter().any(|(n, _)| n == output) {
+                bail!("{} has no output {output}; its outputs: {}", d.name, if d.mods.is_empty() { "none (add [mods] to its file)".to_string() } else { d.mods.iter().map(|m| m.0.clone()).collect::<Vec<_>>().join(", ") });
+            }
+            let (pl, param) = args.get(2).and_then(|x| x.rsplit_once('/')).ok_or_else(usage)?;
+            let to = crate::ops_fx::slot(&tr_now, pl)?.clone();
+            if to.key == s.key { bail!("a device can't move its own knobs"); }
+            let infos: Vec<(String, String)> = to.info.as_ref().and_then(|i| i.as_array()).map(|a| a.iter().map(|p| (p["id"].as_str().unwrap_or("").to_string(), p["name"].as_str().unwrap_or("").to_string())).collect()).unwrap_or_default();
+            let id = infos.iter().find(|(i, n)| i == param || n.eq_ignore_ascii_case(param)).map(|(i, _)| i.clone())
+                .or_else(|| to.params.contains_key(param).then(|| param.to_string()))
+                .ok_or_else(|| anyhow!("{} has no parameter {param}{}", to.name, if infos.is_empty() { " (run `togeda fx … show` once so its parameters are read)".to_string() } else { format!("; it has: {}", infos.iter().take(24).map(|x| x.1.clone()).collect::<Vec<_>>().join(", ")) }))?;
+            let name = infos.iter().find(|(i, _)| *i == id).map_or(id.clone(), |x| x.1.clone());
+            if action == "unmap" {
+                if !o.ed.set_fx_mod(&tid, &s.key, output, &to.key, &id, None, true) { bail!("{output} doesn't move {}/{name}", to.name); }
+                return t(format!("{} {output} no longer moves {}/{name}", s.name, to.name));
+            }
+            let depth = match a.str("depth") { Some(v) => num_of(&v, "depth")?, None => 0.5 };
+            if !(-1.0..=1.0).contains(&depth) { bail!("--depth goes from -1 to 1"); }
+            if !o.ed.set_fx_mod(&tid, &s.key, output, &to.key, &id, Some(depth), true) { bail!("couldn't map it"); }
+            t(format!("{} {output} moves {}/{name} by {depth:+} of its range", s.name, to.name))
+        }
+        "sidechain" => {
+            // The track a device hears as `sidechain`: that track's audio before its plug-ins (the card's Sidechain).
+            let s = device_slot(&cur(o), args.first().map_or("", |x| x))?.clone();
+            let from = args.get(1).ok_or_else(|| anyhow!("device <project> <track> sidechain <n> <track>|none"))?;
+            let from_id = if from.eq_ignore_ascii_case("none") { None } else {
+                let sg = o.ed.song();
+                let f = find_track(&sg, from)?;
+                if f.id == tid { bail!("a track can't be its own sidechain"); }
+                Some((f.id.clone(), f.name.clone()))
+            };
+            if let Some(d) = program_of(o, &s).and_then(|p| device::source_of(&p).and_then(|x| device::read(x).ok())) {
+                if from_id.is_some() && !d.hears_sidechain() { bail!("{} doesn't read `sidechain`: use it in a block or expr first", d.name); }
+            }
+            if dry() { return t(format!("would set {}'s sidechain to {}", s.name, from_id.as_ref().map_or("none", |f| f.1.as_str()))); }
+            if !o.ed.set_fx_side(&tid, &s.key, from_id.as_ref().map(|f| f.0.as_str()), true) { bail!("couldn't set it (a protected track?)"); }
+            t(match from_id { Some((_, n)) => format!("{} on {} hears {n} as its sidechain", s.name, tr.name), None => format!("{} on {} hears no sidechain", s.name, tr.name) })
         }
         "show" | "export" => {
             o.read_only = action == "show";
@@ -140,7 +229,14 @@ pub fn global(rest: &[String]) -> Option<Result<String>> {
     Some((|| -> Result<String> {
         match sub {
             "blocks" => Ok(format!("Blocks (name option inputs=default  # what it does):\n{}\n\nExpr: numbers, + - * / % ^, < > <= >= == !=, && || !, a ? b : c, \
-                params and blocks by name, in, sidechain, sr, beat, pi; functions {}.",
+                params and blocks by name, in, sidechain, sr, beat, pi; functions {}.\n\nSamples: [samples] name = \"file.wav\" (beside the device file; \
+                sample, grain and wavetable play them). Tables: [tables] name = [numbers] (up to 256; table steps through them).\n\nModulators hear the track's notes wherever they sit: \
+                note, freq, velocity, pressure and slide of the last note played, gate (1 while a key is down) and cc(n), in blocks and mods.\n\nInstruments (kind = \"instrument\", voices = 1..16, default 8): \
+                each voice runs the blocks for one note and reads note (MIDI number, bend included), freq (Hz), velocity (0..1), gate \
+                (1 while the key or the sustain pedal holds it), and from an MPE controller pressure and slide (0..1; channels 2-16 bend \
+                their own notes ±48), voice (which one, from 0) and voices (how many sound); cc(n) reads a controller (0..1); a voice is free again once gate is 0 and it is quiet.\n\nMIDI devices (kind = \"midi\", \
+                before the instrument): [[notes]] rules (pitch, velocity, delay in beats, repeat, when) reading note, velocity, k (the repeat), \
+                rand and beat; [arp] (order up/down/updown/played/random, rate in beats, octaves, gate).",
                 device::kinds_help(), device::expr::FUNCS.iter().map(|(f, n)| format!("{f}/{n}")).collect::<Vec<_>>().join(" "))),
             "list" => {
                 let mut l: Vec<String> = std::fs::read_dir(library_dir()).ok().into_iter().flatten().flatten().map(|e| e.path())
@@ -150,24 +246,22 @@ pub fn global(rest: &[String]) -> Option<Result<String>> {
                 Ok(if l.is_empty() { format!("no devices in {}", library_dir().display()) } else { l.join("\n") })
             }
             "check" => {
-                let (_, src) = read_file(a.pos.first().map_or("", |x| x))?;
-                let d = check(&src)?;
+                let (file, src) = read_file(a.pos.first().map_or("", |x| x))?;
+                let d = check_at(&src, &file, None)?;
                 Ok(if a.has("program") { d.program(None) } else { format!("ok: {}", summary(&d)) })
             }
             "save" => {
-                let (from, src) = read_file(a.pos.first().map_or("", |x| x))?;
-                let d = check(&src)?;
-                let dir = library_dir();
-                if !dry() { std::fs::create_dir_all(&dir)?; }
-                let name: String = d.name.chars().map(|c| if "/\\:*?\"<>|".contains(c) { '-' } else { c }).collect();
-                let to = dir.join(format!("{name}.togeda-device"));
+                let (file, src) = read_file(a.pos.first().map_or("", |x| x))?;
+                let d = check_at(&src, &file, None)?;
+                let to = library_dir().join(format!("{}.togeda-device", device::file_stem(&d.name)));
                 if dry() { return Ok(format!("would save to My Devices: {}", to.display())); }
-                if to.canonicalize().ok() != from.canonicalize().ok() { std::fs::write(&to, &src)?; }
-                Ok(format!("saved to My Devices: {}", to.display()))
+                let audio: Vec<_> = d.samples.iter().filter_map(|x| Some((x.name.clone(), x.audio.clone()?))).collect();
+                let (to, said) = device::save_to(&library_dir(), &src, &audio).map_err(|e| anyhow!("{e}"))?;
+                Ok(format!("{said}: {}", to.display()))
             }
             "test" => {
-                let (_, src) = read_file(a.pos.first().map_or("", |x| x))?;
-                let d = check(&src)?;
+                let (file, src) = read_file(a.pos.first().map_or("", |x| x))?;
+                let d = check_at(&src, &file, None)?;
                 // A fresh name, created only if nothing is there (never another file through a planted link).
                 let tmp = std::env::temp_dir().join(format!("togeda-device-{}-{}.tdv", std::process::id(), togeda_project::util::uuid_v4()));
                 { use std::io::Write; std::fs::OpenOptions::new().write(true).create_new(true).open(&tmp)?.write_all(d.program(None).as_bytes())?; }
@@ -177,13 +271,20 @@ pub fn global(rest: &[String]) -> Option<Result<String>> {
                 let _ = std::fs::remove_file(&tmp);
                 let v = r?;
                 let f = |k: &str| v.get(k).and_then(serde_json::Value::as_f64).unwrap_or(f64::NAN);
+                if v.get("midi").and_then(serde_json::Value::as_bool) == Some(true) {
+                    let stuck = f("stuck");
+                    return Ok(format!("{}\nthe test phrase's {} notes became {}, the last {:.2} s in{}", summary(&d), f("notesIn"), f("notesOut"), f("lastSeconds"),
+                        if stuck > 0.0 { format!("\n! {stuck} notes never end: a rule's note must keep its played note's length") } else { String::new() }));
+                }
                 let mut notes = vec![];
+                let inst = v.get("instrument").and_then(serde_json::Value::as_bool).unwrap_or(false);
+                if inst && f("ringsSeconds") > d.tail + 2.0 { notes.push("a note never stops: let `gate` end it (an env on gate, times the output)"); }
                 if f("peakDb") > -0.1 { notes.push("reaches full scale: lower its gain or drive"); }
-                if f("rmsDb") < -80.0 { notes.push("almost silent: check `out` reads the signal"); }
+                if f("rmsDb") < -80.0 { notes.push(if inst { "almost silent: check `out` plays an osc at `freq` times `gate` or an env" } else { "almost silent: check `out` reads the signal" }); }
                 if f("dc").abs() > 0.01 { notes.push("DC offset: a filter hp at 20 Hz before out helps"); }
-                if f("ringsSeconds") > d.tail { notes.push("still ringing at the end of its tail"); }
-                Ok(format!("{}\npeak {:.1} dBFS, RMS {:.1} dBFS, DC {:.4}, rings {:.2} s after the input, CPU {:.2} % of a core (here){}{}",
-                    summary(&d), f("peakDb"), f("rmsDb"), f("dc"), f("ringsSeconds"), f("cpuPercent"),
+                if !inst && f("ringsSeconds") > d.tail { notes.push("still ringing at the end of its tail"); }
+                Ok(format!("{}\npeak {:.1} dBFS, RMS {:.1} dBFS, DC {:.4}, rings {:.2} s after {}, CPU {:.2} % of a core (here){}{}",
+                    summary(&d), f("peakDb"), f("rmsDb"), f("dc"), f("ringsSeconds"), if inst { "the last note" } else { "the input" }, f("cpuPercent"),
                     if notes.is_empty() { String::new() } else { format!("\n{}", notes.iter().map(|n| format!("! {n}")).collect::<Vec<_>>().join("\n")) },
                     a.str("out").map_or(String::new(), |o| format!("\nwrote {o}"))))
             }
@@ -193,9 +294,9 @@ pub fn global(rest: &[String]) -> Option<Result<String>> {
 }
 
 pub const OPS_DEVICE: &[Op] = &[
-    Op { name: "device", usage: "device <project> <track|main> add <file|name> [--at n] | edit <n> <file> | show <n> | export <n> <file>;  device check <file> [--program] | blocks | test <file> [--in <audio>] [--out <wav>] [--bpm n] | save <file> | list",
+    Op { name: "device", usage: "device <project> <track|main> add <file|name> [--at n] | edit <n> <file> | show <n> | export <n> <file> | save <n> | map <n> <output> <plug-in>/<parameter> [--depth v] | unmap <n> [<output> <plug-in>/<parameter>] | sidechain <n> <track>|none;  device check <file> [--program] | blocks | test <file> [--in <audio>] [--out <wav>] [--bpm n] | save <file> | list",
         write: true,
-        help: "user devices (Max for Live style effects written as a .togeda-device file: Togeda's blocks plus one-sample math, knobs from its params): add one to a track (kept in the project), replace it with a new version (knobs keep their settings), print its file; without a project: check a file, list the blocks and expr functions, hear it (`test`: level, DC, ring, CPU; --out writes what it played), save it to My Devices, list My Devices",
+        help: "user devices (Max for Live style effects, instruments, MIDI devices and modulators written as a .togeda-device file: Togeda's blocks plus one-sample math, knobs from its params): add one to a track (kept in the project), replace it with a new version (knobs keep their settings), print its file, save it to My Devices, map a device's modulation output to another plug-in's knob on the track (--depth -1..1 of its range, around the knob's own value; unmap), pick the track a device hears as `sidechain` (that track's audio before its plug-ins); without a project: check a file, list the blocks and expr functions, hear it (`test`: level, DC, ring, CPU; an instrument plays a test phrase; --out writes what it played), save it to My Devices, list My Devices",
         run: device_op },
 ];
 

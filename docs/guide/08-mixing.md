@@ -394,13 +394,35 @@ plug-in, and you turn its knobs on its card.
 - A device lives inside the project. Everyone you share with hears it, with
   nothing to install.
 - Ask for a change and Claude makes the next version. Your knob settings stay,
-  and Undo goes back to the version before.
+  and Undo goes back to the version before. The line under a device's name
+  says which version plays and who made it; **Change with Claude** there opens
+  the Chat on that device, ready to ask.
+- A device that came in with someone's project can go in your own library:
+  **Save to My Devices** in its card's **···** menu. A newer version you
+  already keep is never replaced by an older one.
 - Devices you keep go in **My Devices** (Music/Togeda/Devices), listed in the
   browser's **Plug-ins** with the vendor you or Claude gave them. Drag one onto
   a track like any plug-in.
 - A device can't open files, reach the network or play louder than +12 dBFS,
   so a device someone sends you is safe to try.
-- Devices are effects for now. Instruments and MIDI devices come later.
+- Ask for a sound and Claude builds an **instrument** device: it goes first
+  on a MIDI track and plays its notes, a voice per note, with velocity, pitch
+  bend and the sustain pedal.
+- A device that listens to another track, such as a ducker that dips under
+  the kick, has a **Sidechain** button on its card: pick the track it hears,
+  or **None**. Exports and Commit Track hear it the same way.
+- A device can move other plug-ins' knobs, like an LFO on a filter. Ask
+  Claude for it, and the card names what each of its outputs moves. A
+  **modulator** device passes the sound through untouched and only moves
+  knobs, following the notes you play on that track.
+- A device can carry its own samples, so a granular pad or a sampled hit
+  plays for everyone you share with. Its card can show a meter, a scope or an
+  XY pad that moves two knobs at once.
+- An instrument device answers an MPE controller: pressure and slide per note.
+- A **MIDI device** changes the notes before they reach the instrument:
+  chords from one key, echoes, a strum, an arpeggio, notes that play only
+  some of the time. It sits first on a MIDI track; turn it off and the notes
+  pass as you played them.
 
 ### Commit Track
 
@@ -514,8 +536,9 @@ To choose for yourself, pick **Configure…** in a card's **…** menu:
 - **Picture**: **Automatic** (what Togeda found), **No picture**, or any of
   the kinds above. If the plug-in's controls don't fit the kind you pick, the
   card says so and shows knobs only.
-- **Knobs**: tick up to eight controls to show, in the order you tick them.
-- **Automatic** goes back to Togeda's picture and knobs. **Done** closes it.
+- **Knobs**: tick up to eight controls to **pin**, in the order you tick them.
+  Pinned knobs stay on the card whatever its look, with a blue dot.
+- **Automatic** goes back to Togeda's picture and no pins. **Done** closes it.
 
 Your choice is saved in the project, so everyone sees the same card.
 
@@ -550,6 +573,80 @@ its card is on screen:
 
 Plug-ins need the Togeda app on each listener's computer. Without it, a track
 plays dry.
+
+### Card looks
+
+**Every plug-in, one clear card.** A plug-in's card lays its controls out on a
+grid, the same way for a three-knob gate and a synth with a thousand
+parameters. Only Togeda's own controls go on it: knobs, large knobs, switches,
+menus, value fields, meters, XY pads, the plug-in's picture and a kit's pads.
+So every card looks like Togeda, whoever made it.
+
+![An EQ's card in Auto](images/card-auto.png)
+
+- The grid's square is one knob, and a card is three squares tall and one to
+  six wide. Controls snap to a quarter square.
+- **Auto** builds the card from what the plug-in says about its parameters.
+  Names that start alike ("Band 2 …", "Env …") make a group with a heading.
+  Two steps make a switch, three a two-way switch, up to 16 a menu, the rest
+  knobs. An EQ shows its curve with the picked band's knobs under it. A device
+  uses its own groups.
+- More than fits goes on pages: **‹** and **›** on the page line step through
+  them, and its name lists them.
+- On a big plug-in, the magnifier in the title bar searches every parameter.
+  Matches show as values you drag up or down. Click the ring by one to pin it
+  to the card. **Esc** closes the search.
+- The foot says where the card's look comes from: **Auto**, **Mine**,
+  **Project**, **Device**, **Kit** or **Claude**.
+
+A card shows the first look it finds: the one shared in the project, then
+yours, then the one a device brings in its file, then Auto. Pins stay on top of
+any look.
+
+**Surf looks like presets.** The **Look** line under the sound line steps
+through looks the way the sound line steps through sounds.
+
+![The Look line's list](images/card-look-line.png)
+
+- **‹** and **›** show the previous and next look. The name opens the list:
+  **Auto**, **In This Project**, **Mine** and **Shared With Me** (looks others
+  put in your projects).
+- Only you see a look you step to. **Keep** makes it yours for this plug-in, in
+  every project. **Back** goes back.
+- **Save Look…** names the look on the card and keeps it in your looks.
+- Your looks are files in Music/Togeda/Looks, one per plug-in.
+
+**Ask for the card you want.** Pick **Ask Agent for a Look…** in a card's
+**···** menu (or **Ask for a Look…** in the Look list) and say what you want:
+"a big Peak Reduction knob with the meter beside it". Claude builds the look
+from your words and the plug-in's parameters, and the card shows it at once.
+
+![Claude's look on a card](images/card-claude-look.png)
+
+- **Keep** makes it yours. **Back** goes back to the look from before.
+- Claude can only write a look file, and only Togeda's controls on the grid.
+  Togeda checks the file before it shows it.
+- **Use Look in Project** in the **···** menu shares the card's look with
+  everyone in the project. **Stop Using Look in Project** takes it back out.
+
+**Arrange it by hand.** **Edit Look** in the **···** menu shows the grid.
+
+![Edit Look](images/card-edit-look.png)
+
+1. Drag a control to move it. Drag its corner to make it bigger or smaller.
+2. Click a parameter in the list beside the card to put it on the card, in the
+   picked control or in a free place.
+3. Pick a control, then what it should be: a knob, a large knob, a field, a
+   meter, a switch or a menu, as its parameter allows. **Remove** takes it off.
+4. Type a change in the line at the bottom and Claude makes it.
+5. **Done** keeps the look as yours. **Revert** goes back to how it started.
+
+When a plug-in update or a device's new version drops a parameter, its place
+on the card stays, and Auto puts a parameter no other control holds there. The
+foot says so. If nothing fits, the place shows dashed with the missing name
+until you or Claude fill it.
+
+![Search on a big synth](images/card-search.png)
 
 ## Audio settings
 

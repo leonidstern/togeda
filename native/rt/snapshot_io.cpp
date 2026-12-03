@@ -121,6 +121,13 @@ bool readSnapshot(const uint8_t* data, std::size_t size, Snapshot& s) {
                 if (TrackPlay* t = track(i)) t->out = to;
                 break;
             }
+            case 14: {  // side
+                const uint32_t i = f.u32();
+                const int from = f.i32();
+                if (!f.ok) return false;
+                if (TrackPlay* t = track(i)) t->side = from;
+                break;
+            }
             case 7: {  // auto
                 const int i = f.i32();
                 const uint8_t kind = f.u8();
