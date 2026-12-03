@@ -40,7 +40,7 @@ pub enum Kind { Insert, More, Plus, Tail }
 /// mix group that is off); its `unit` names what it is (`to`, `loop`, `mix`, `vca`, `from`).
 #[derive(Clone, Debug, PartialEq)]
 pub struct Line { pub unit: String, pub name: String, pub off: bool, pub rack: bool, pub plus: bool, pub tag: Option<String>, pub warn: bool, pub kind: Kind,
-    /// How many line rows it takes: 2 when its name is too wide for one (it wraps, never cut: design rule 7).
+    /// How many line rows it takes (1: a long name is cut with "…", Leo 2026-12-03; the layout still takes 2).
     pub rows: u8 }
 impl Line {
     fn new(kind: Kind, unit: &str, name: String) -> Line { Line { unit: unit.into(), name, off: false, rack: false, plus: kind == Kind::Plus, tag: None, warn: false, kind, rows: 1 } }
@@ -221,8 +221,8 @@ pub const MAIN_KEY: &str = "master";
 /// under `MAIN_KEY`.
 pub fn counts(song: &Song) -> HashMap<String, usize> {
     // A name that will wrap (about 6 px a letter at 11 px) counts its second row, so the "+" keeps its line.
-    let wide = |n: &str| n.chars().count() as f32 * 6.0 > W - NAME_X - 6.0;
-    let rows = |t: &Track| units(t).iter().map(|u| if wide(&u.name) { 2 } else { 1 }).sum::<usize>();
+    // One row a plug-in, however long its name (cut with "…" when drawn).
+    let rows = |t: &Track| units(t).len();
     let n = |t: &Track| rows(t) + 1 + tail_grows(song, t);
     let main = song.main.iter().map(|t| (MAIN_KEY.to_string(), rows(t) + 1));
     song.tracks.iter().map(|t| (t.id.clone(), n(t))).chain(main).collect()
@@ -238,20 +238,6 @@ pub fn rows(lines: &[Line]) -> usize { lines.iter().map(|l| l.rows.max(1) as usi
 /// How far line `i` is below the first (the rows above it).
 fn top(lines: &[Line], i: usize) -> f32 { rows(&lines[..i.min(lines.len())]) as f32 * STEP + i.saturating_sub(lines.len()) as f32 * STEP }
 fn line_h(l: &Line) -> f32 { l.rows.max(1) as f32 * STEP - GAP }
-/// Splits an insert's name over its two rows: between words where the first part fits (`fits`), else a long word
-/// anywhere (the web's `overflow-wrap: anywhere`).
-pub fn split_name(name: &str, mut fits: impl FnMut(&str) -> bool) -> (String, String) {
-    let words: Vec<&str> = name.split(' ').collect();
-    for k in (1..words.len()).rev() {
-        let a = words[..k].join(" ");
-        if fits(&a) { return (a, words[k..].join(" ")); }
-    }
-    let chars: Vec<char> = name.chars().collect();
-    let mut n = chars.len();
-    while n > 1 && !fits(&chars[..n].iter().collect::<String>()) { n -= 1; }
-    (chars[..n].iter().collect(), chars[n..].iter().collect())
-}
-
 /// What a press at (px, py), relative to the header's top-left, lands on: the line, and whether it was the square.
 pub fn hit(px: f32, py: f32, y0: f32, lines: &[Line], indent: f32) -> Option<(usize, bool)> {
     let px = px - indent;
@@ -408,7 +394,7 @@ mod tests {
         assert_eq!(rect(0.0, 0.0, Y0, &two, 0, 12.0).2, W - 12.0);
     }
     #[test]
-    fn a_long_name_wraps_to_two_rows() {
+    fn a_two_row_line_takes_both_rows() {
         let mut l = vec![Line::new(Kind::Insert, "a", "Ozone 11 Maximizer".into()), Line::new(Kind::Insert, "b", "B".into())];
         l[0].rows = 2;
         assert_eq!(rect(0.0, 0.0, Y0, &l, 0, 0.0).3, 2.0 * STEP - GAP, "two rows tall, the gap between them filled");
@@ -418,8 +404,6 @@ mod tests {
         assert_eq!(place_at(Y0 + STEP + 1.0, Y0, &l), 1);
         assert_eq!(rows(&fit(&l, &[], 3, true, false)), 3, "both fit; no room for the +");
         assert_eq!(fit(&l, &[], 2, true, false).iter().map(|x| x.kind).collect::<Vec<_>>(), [Kind::More], "a two-row line needs two rows besides the More line");
-        assert_eq!(split_name("Ozone 11 Maximizer", |s| s.len() <= 8), ("Ozone 11".to_string(), "Maximizer".to_string()));
-        assert_eq!(split_name("Superlongname", |s| s.len() <= 5), ("Super".to_string(), "longname".to_string()));
     }
 
     #[test]
