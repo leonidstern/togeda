@@ -14,9 +14,11 @@ use std::path::{Path, PathBuf};
 pub fn store_for(file: &Path) -> PathBuf {
     let mut dir = file.parent().unwrap_or(Path::new(".")).to_path_buf();
     if dir.file_name().is_some_and(|n| n == "Agents") { if let Some(p) = dir.parent() { dir = p.to_path_buf(); } }
-    // dir is a Backups folder; an alternative's (<Main>/Alternatives/<name>/Backups) uses the Main's store.
+    // dir is a Backups folder; an alternative's (<Main>/Alternatives/<name>/Backups) uses the Main's store, also once
+    // it is deleted or replaced (<Main>/Alternatives/.Trash/<name>/Backups).
     let owner = dir.parent().unwrap_or(Path::new("."));
-    match owner.parent() {
+    let up = owner.parent().filter(|p| p.file_name().is_some_and(|n| n == ".Trash")).and_then(Path::parent).or(owner.parent());
+    match up {
         Some(alts) if alts.file_name().is_some_and(|n| n == "Alternatives") => alts.parent().unwrap_or(Path::new(".")).join("Backups").join("plugins"),
         _ => dir.join("plugins"),
     }
@@ -174,6 +176,10 @@ mod tests {
         write(&alt, &b).unwrap();
         assert!(d.join("Song/Backups/plugins").join(plugins.keys().next().unwrap()).is_file());
         assert_eq!(read_parts(&b).unwrap().plugins, plugins);
+        // Deleted (Delete Alternative, Use as Main): its backups still find the Main's store.
+        std::fs::create_dir_all(d.join("Song/Alternatives/.Trash")).unwrap();
+        std::fs::rename(d.join("Song/Alternatives/v2"), d.join("Song/Alternatives/.Trash/v2")).unwrap();
+        assert_eq!(read_parts(&d.join("Song/Alternatives/.Trash/v2/Backups/v2 1.togeda")).unwrap().plugins, plugins);
         std::fs::remove_dir_all(&d).unwrap();
     }
 

@@ -159,7 +159,21 @@ fn free_path(dir: &Path, name: &str) -> PathBuf {
 }
 /// Into the Trash (the Mac's, else a .Trash beside the projects), never deleted.
 pub fn to_trash(path: &Path) -> Result<PathBuf> {
-    let bin = if cfg!(target_os = "macos") { PathBuf::from(std::env::var("HOME").unwrap_or_default()).join(".Trash") } else { path.parent().unwrap_or(Path::new("")).join(".Trash") };
+    let home = cfg!(target_os = "macos").then(|| PathBuf::from(std::env::var("HOME").unwrap_or_default()).join(".Trash"));
+    trash_in(path, home)
+}
+/// Into `bin`, or a .Trash beside it when there is none or `bin` is on another disk (a project on an external drive).
+fn trash_in(path: &Path, bin: Option<PathBuf>) -> Result<PathBuf> {
+    if let Some(bin) = bin {
+        fs::create_dir_all(&bin)?;
+        let to = free_path(&bin, &base(path));
+        match fs::rename(path, &to) {
+            Ok(()) => return Ok(to),
+            Err(e) if e.kind() == std::io::ErrorKind::CrossesDevices => {}
+            Err(e) => return Err(e.into()),
+        }
+    }
+    let bin = path.parent().unwrap_or(Path::new("")).join(".Trash");
     fs::create_dir_all(&bin)?;
     let to = free_path(&bin, &base(path));
     fs::rename(path, &to)?;
@@ -400,6 +414,23 @@ pub fn look_alikes(list: &[Item]) -> Vec<Family> {
 mod fold_tests {
     use super::*;
     use crate::file::{write_parts, Parts};
+
+    #[test]
+    fn a_file_on_another_disk_than_the_trash_goes_to_a_trash_beside_it() {
+        let shm = Path::new("/dev/shm");
+        if !shm.is_dir() { return; } // needs a second file system (tmpfs) next to the temp dir's
+        let d = std::env::temp_dir().join(format!("togeda-trash-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&d);
+        fs::create_dir_all(&d).unwrap();
+        let f = d.join("x.wav");
+        fs::write(&f, b"x").unwrap();
+        let bin = shm.join(format!("togeda-bin-{}", std::process::id()));
+        let to = trash_in(&f, Some(bin.clone())).unwrap();
+        assert_eq!(to, d.join(".Trash/x.wav"));
+        assert!(!f.exists() && to.is_file());
+        let _ = fs::remove_dir_all(&bin);
+        fs::remove_dir_all(&d).unwrap();
+    }
 
     /// A folded project's backups read their plug-in settings from the Main's store afterwards.
     #[test]
