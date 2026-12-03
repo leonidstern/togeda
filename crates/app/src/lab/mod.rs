@@ -24,6 +24,7 @@ mod header_opts;
 mod overview_opts;
 mod browser_rows;
 mod panels_light;
+mod card_system;
 
 use crate::kit::{self, theme};
 use gpui::{AnyElement, Context, Entity, FontWeight, IntoElement, Render, SharedString, Window, div, prelude::*, px};

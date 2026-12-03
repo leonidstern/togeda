@@ -28,6 +28,8 @@ mod hw;
 mod look;
 #[path = "devices_card.rs"]
 mod card;
+#[path = "devices_looks.rs"]
+pub(crate) mod looks;
 pub(crate) use card::{arrow, tiny, tiny_said, LEAD_XS, VIEW_W};
 
 pub const HEIGHT: f32 = 304.0; // Detail View: a fixed 304 px (Leo 2026-10-28)
@@ -193,7 +195,7 @@ impl Render for DragGhost {
 pub struct DevicePanel {
     /// The slot whose Configure list is open (which controls are its knobs, up to 8).
     configuring: Option<String>,
-    pub(super) doc: Entity<Doc>,
+    pub(crate) doc: Entity<Doc>,
     pub(super) lib: Option<Entity<Library>>,
     focus: FocusHandle,
     /// Picked cards (units), on the selected track.
@@ -230,6 +232,8 @@ pub struct DevicePanel {
     focus_search: bool,
     /// An EQ card's picked band (track, slot), else its loudest.
     bands: std::collections::BTreeMap<(String, String), String>,
+    /// Card looks: what this person tries, Ask Agent for a Look, Edit Look, search, pages (devices_looks.rs).
+    pub(crate) looks: looks::LookUi,
     /// The plug-in collections, read when the picker opens (its "In Collections" list).
     colls: editor_core::collections::Collections,
     pub(super) _subs: Vec<Subscription>,
@@ -270,7 +274,7 @@ impl DevicePanel {
         let surf = super::surf::SurfUi::new(cx);
         subs.push(surf.subscribe(cx));
         let sel_track = doc.read(cx).selected_track.clone();
-        DevicePanel { configuring: None, doc, lib: None, focus: cx.focus_handle(), sel: vec![], sel_track, menu: None, pick: None, pop_at: None, search, query: String::new(), naming: None, scroll: gpui::ScrollHandle::new(), reveal: false, live: None, asked: Default::default(), asked_on: None, knob: None, mix: None, presets, surf, kit: Default::default(), focus_search: false, bands: Default::default(), colls: Default::default(), _subs: subs }
+        DevicePanel { configuring: None, doc, lib: None, focus: cx.focus_handle(), sel: vec![], sel_track, menu: None, pick: None, pop_at: None, search, query: String::new(), naming: None, scroll: gpui::ScrollHandle::new(), reveal: false, live: None, asked: Default::default(), asked_on: None, knob: None, mix: None, presets, surf, kit: Default::default(), focus_search: false, bands: Default::default(), looks: Default::default(), colls: Default::default(), _subs: subs }
     }
     /// The app's plug-ins, for the picker (without one, Add Plug-in says none are listed).
     pub fn with_library(mut self, lib: Entity<Library>, cx: &mut Context<Self>) -> Self {
@@ -345,7 +349,7 @@ impl DevicePanel {
             None => s.info.as_ref().and_then(|v| v.as_array()).map(|a| a.iter().enumerate().map(|(n, p)| {
                 let st = |k: &str| p.get(k).and_then(|x| x.as_str()).unwrap_or("").to_string();
                 let (id, unit, text) = (st("id"), st("unit"), st("text"));
-                KnobView { i: n as i64, v: s.params.get(&id).copied().unwrap_or(0.0) as f32, name: st("name"), id, steps: 0, def: None,
+                KnobView { i: n as i64, v: s.params.get(&id).copied().unwrap_or(0.0) as f32, name: st("name"), id, steps: p.get("steps").and_then(|x| x.as_i64()).unwrap_or(0), def: None,
                     text: if unit.is_empty() || text.contains(&unit) { text } else { format!("{text} {unit}") } }
             }).collect()).unwrap_or_default(),
         };
@@ -743,6 +747,7 @@ impl DevicePanel {
             "backspace" | "delete" if !self.sel.is_empty() => { let u = self.sel.clone(); self.delete(u, cx) }
             "g" if cmd && k.modifiers.shift => { let u = self.sel.clone(); self.ungroup(u, cx) }
             "g" if cmd => { let u = self.sel.clone(); self.group(u, cx) }
+            "escape" if self.looks.search.is_some() || self.looks.ask.is_some() => { self.looks.search = None; self.looks.ask = None; }
             "escape" => { self.sel.clear(); self.pick = None; }
             _ => return,
         }
@@ -792,6 +797,7 @@ impl DevicePanel {
             let (this, k) = (this.clone(), key.clone());
             v.push(MenuItem::new("Configure…", move |_, cx| { let _ = this.update(cx, |p, cx| { p.menu = None; p.configuring = Some(k.clone()); cx.notify(); }); }));
             v.extend(self.slot_preset_items(&t, key, cx));
+            if let Some(s) = t.fx.iter().find(|s| &s.key == key).filter(|s| !s.kit && !editor_core::hardware::is_hardware(&s.plugin)) { v.extend(self.look_items(s, cx)); }
         }
         v.push(MenuItem::Divider);
         let label = match &card { Card::Rack { name, .. } => format!("Delete {name} and Its Plug-ins"), _ if several => format!("Delete {} Plug-ins", units.len()), c => format!("Delete {}", c.name()) };
@@ -889,6 +895,11 @@ impl DevicePanel {
             let c = slot_card(s);
             self.strip(&c, preset_name(s), picked, window, cx).into_any_element()
         } else { self.slot_card(t, s, picked, window, cx) };
+        // Edit Look's tray beside its card.
+        let el = match (!s.folded).then(|| { let (all, _, _) = self.knobs_of_all(&t.id, s, cx); self.look_tray(t, s, &all, cx) }).flatten() {
+            Some(tray) => div().flex().flex_none().h_full().gap(theme::sp(1.)).child(el).child(tray).into_any_element(),
+            None => el,
+        };
         self.unit_shell(&s.key.clone(), el, cx)
     }
 
@@ -997,9 +1008,9 @@ impl Render for DevicePanel {
             .key_context("Devices")
             .track_focus(&self.focus)
             .on_key_down(cx.listener(Self::key))
-            .on_mouse_move(cx.listener(|p, ev: &gpui::MouseMoveEvent, _, cx| { p.knob_move(ev, cx); p.kit_move(ev, cx); p.macro_drag_move(ev, cx) }))
-            .on_mouse_up(MouseButton::Left, cx.listener(|p, _: &gpui::MouseUpEvent, _, cx| { p.knob_end(cx); p.kit_end(cx); p.macro_drag_end(cx) }))
-            .on_mouse_up_out(MouseButton::Left, cx.listener(|p, _: &gpui::MouseUpEvent, _, cx| { p.knob_end(cx); p.kit_end(cx); p.macro_drag_end(cx) }))
+            .on_mouse_move(cx.listener(|p, ev: &gpui::MouseMoveEvent, _, cx| { p.knob_move(ev, cx); p.kit_move(ev, cx); p.macro_drag_move(ev, cx); p.look_move(ev, cx) }))
+            .on_mouse_up(MouseButton::Left, cx.listener(|p, _: &gpui::MouseUpEvent, _, cx| { p.knob_end(cx); p.kit_end(cx); p.macro_drag_end(cx); p.look_up(cx) }))
+            .on_mouse_up_out(MouseButton::Left, cx.listener(|p, _: &gpui::MouseUpEvent, _, cx| { p.knob_end(cx); p.kit_end(cx); p.macro_drag_end(cx); p.look_up(cx) }))
             .flex()
             .items_stretch()
             .gap(theme::sp(2.))
@@ -1066,6 +1077,7 @@ impl Render for DevicePanel {
             .children(menu)
             .children(self.preset_overlay(&t, window, cx))
             .children(self.surf_overlay(cx))
+            .children(self.look_pop(window, cx))
             .into_any_element()
     }
 }

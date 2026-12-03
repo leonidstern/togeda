@@ -20,7 +20,7 @@ pub const MAIN_OUT: &str = "master";
 /// Keys of each kind of map the reader models (everything else goes to `extra`).
 pub const TRACK_KEYS: &[&str] = &["kind", "name", "color", "volumeDb", "pan", "mute", "id", "tb", "out", "in", "group", "closed", "vca", "vcaOf", "mix", "safe", "off", "midi", "role", "protect", "deleted", "fx", "kitFrom"];
 pub const TRACK_PREFIXES: &[&str] = &["lane:", "comp:", "cmp:", "send:", "fx:", "rack:", "auto:"];
-pub const FX_KEYS: &[&str] = &["plugin", "name", "vendor", "format", "bypass", "state", "sh", "by", "pos", "rack", "kind", "knobs", "preset", "folded", "inst", "kit", "padMute", "padSolo", "was", "offers", "padOn", "deleted"];
+pub const FX_KEYS: &[&str] = &["plugin", "name", "vendor", "format", "bypass", "state", "sh", "by", "pos", "rack", "kind", "knobs", "lookFile", "preset", "folded", "inst", "kit", "padMute", "padSolo", "was", "offers", "padOn", "deleted"];
 pub const FX_PREFIXES: &[&str] = &["p:"];
 pub const RACK_KEYS: &[&str] = &["name", "bypass", "folded", "macros", "devices", "mc", "preset", "deleted"];
 pub const RACK_PREFIXES: &[&str] = &["mv:", "mn:", "map:"];
@@ -70,6 +70,7 @@ pub(crate) fn read_fx(d: &V) -> Vec<FxSlot> {
             look: Look {
                 kind: or_str(mget(m, "kind")),
                 knobs: or(&PEER.knobs, mget(m, "knobs")).map(|v| v.as_array().unwrap().iter().map(|s| s.as_str().unwrap().to_string()).collect()),
+                file: or_str(mget(m, "lookFile")).filter(|f| f.len() <= 16 * 1024),
             },
             preset: or(&PEER.preset_ref, mget(m, "preset")), folded: truthy(mget(m, "folded")), inst: is_true(mget(m, "inst")), kit,
             pads: kit.then(|| Pads {
