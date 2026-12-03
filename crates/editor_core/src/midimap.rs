@@ -70,6 +70,22 @@ pub fn src_text(s: &Src, short: bool) -> String {
     if short { what } else { format!("{what}{} · Ch {}", if s.hi { " (14-bit)" } else { "" }, s.ch + 1) }
 }
 
+/// What a mapped control says on itself in Map mode, as Live writes it: channel, then the message ("1/CC 21",
+/// "1/N 36", "1/PB").
+pub fn on_control(s: &Src) -> String {
+    let what = match s.kind { Kind::Cc => format!("CC {}", s.n), Kind::Note => format!("N {}", s.n), Kind::Pb => "PB".to_string() };
+    format!("{}/{what}", s.ch + 1)
+}
+
+/// The Mapping Browser's Control column: "CC 21", "Note 36", "Pitch Bend" (a 14-bit fader: "CC 7 (14-bit)").
+pub fn control_col(s: &Src) -> String {
+    match s.kind {
+        Kind::Cc => format!("CC {}{}", s.n, if s.hi { " (14-bit)" } else { "" }),
+        Kind::Note => format!("Note {}", s.n),
+        Kind::Pb => "Pitch Bend".to_string(),
+    }
+}
+
 /// How a CC knob counts.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum KnobMode { Auto, Abs, Rel2c, RelBin, RelSign }
@@ -475,6 +491,17 @@ mod tests {
         assert_eq!(m.message("Keys", &cc(n, 10), 0.0, h), Handled::Learned);
         m.set_on(false);
         m
+    }
+
+    #[test]
+    fn a_mapped_control_says_its_channel_and_message_as_live_does() {
+        let s = |kind, ch, n, hi| Src { port: "K".into(), kind, ch, n, hi };
+        assert_eq!(on_control(&s(Kind::Cc, 0, 21, false)), "1/CC 21");
+        assert_eq!(on_control(&s(Kind::Note, 9, 36, false)), "10/N 36");
+        assert_eq!(on_control(&s(Kind::Pb, 0, 0, false)), "1/PB");
+        assert_eq!(control_col(&s(Kind::Note, 0, 36, false)), "Note 36");
+        assert_eq!(control_col(&s(Kind::Cc, 0, 7, true)), "CC 7 (14-bit)");
+        assert_eq!(control_col(&s(Kind::Pb, 0, 0, false)), "Pitch Bend");
     }
 
     #[test]

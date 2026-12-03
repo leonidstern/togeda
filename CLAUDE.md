@@ -153,6 +153,8 @@ follow, add one line here in the same PR.
 - Shortcuts: Pro Tools first, Live where Pro Tools has none or the browser
   keeps the key. Three key sets: Pro Tools, Live, Logic. Every new key goes into the native command table (`crates/app/src/commands.rs`, whose tests check every key set)
   and `docs/guide/11-shortcuts.md` together.
+- The native app's key set picker lists Live first and Live is the default until a person picks (Leo 2026-12-02,
+  "live first, default"); the commands' key tables stay Pro Tools, Live, Logic.
 - Pro Tools key set clashes go the Pro Tools way (Leo 2026-10-29): Option+R
   is Repeat (Render with Plug-in on Option+Shift+P; other sets keep Option+R
   for Render) and Cmd+Option+F is Find Track (Crossfade on F). Stop leaves
@@ -232,8 +234,8 @@ follow, add one line here in the same PR.
   DejaVu on Linux, SF on a Mac); the web's `--font-sans` is Inter.
 - Icons are 1 px line drawings (`svg.icon.stroke`).
 - **Colors**: dark theme, Apple-style greys and accent (#0a84ff = selected/on;
-  blue means on or selected, nothing else). Track colors are Leo's palette
-  (#f18701 #7678ed #f7b801 #f35b04 + 6 matching, in design/tokens.json).
+  blue means on or selected, nothing else). Track colors are the earthy, muted
+  palette (Leo 2026-12-02, P5 on the component lab; was his #f18701 #7678ed #f7b801 #f35b04 palette), in design/tokens.json.
   Leo rejected Apple system colors for tracks: don't propose them again.
   One label color (Leo 2026-12-01, "remove colors that needed diff font
   color"): every track color takes the page's dark text; indigo velvet
@@ -243,6 +245,9 @@ follow, add one line here in the same PR.
   All colors are tokens in theme.css (palette.ts reads the same CSS vars).
   Buttons on track headers and strips are the button fill (`fill-3`, was `ctl`),
   never `fill-2`: a selected header is `fill-2` and hid the S box (Leo 2026-10-29).
+  Track headers are H6 (Leo 2026-12-02, "too much black lines in track header"): plug-ins on light fill-1 rows with
+  no border, "+" / "+ Add Plug-in" as words, 0.0 and C in the S button's grey (fill-3) with no frame, no black lines
+  inside the header (debossed under each track and down the right edge); Main's the same.
 - The arrow cursor on buttons and controls, as on a Mac (Leo 2026-12-02, recs of the UI map); the pointing hand
   only on links. A muted or Inactive track's clips fade like a muted clip; selected time is solid light blue
   inside clips, under the waveform.
@@ -259,7 +264,14 @@ follow, add one line here in the same PR.
   Share, Export, Import) right. Audio, MIDI Map and the view switch are info
   bar icons. Track headers keep a colored line on the left; Leo rejected
   tinting the whole header (2026-10-28).
-- Zoom speed 1.28x per wheel notch, 1.5x for keys: don't slow it.
+- Zoom speed 1.28x per wheel notch, 1.5x for keys: don't slow it. Zoom stays on the project (Leo 2026-12-02, Z2 + Z3
+  on the lab): out no further than the whole project, the view never past half a screen before its end, and a pointer
+  past the clips zooms round the project's end (nav::limit, anchor_on_project). The grid shows faintly over clips too
+  (Live, Logic), bar lines debossed, the line between tracks a half-strength device pixel, the playhead's triangle 7 x 5
+  (T2), a clip's loop mark ∞ or its count ×N (LC6), a selected clip a step lighter (S2, no outline), the piano roll
+  zebra'd too; debossed dividers (`hgroove`/`vgroove`) under track headers, between headers and lanes, under the toolbar,
+  on Main's top and the roll's key column, while the ruler's foot, the Detail View's top and the browser's edge stay
+  solid (D1-D8); the overview shows what you see by darkening the rest, no blue box (O5) (Leo 2026-12-02).
 - Main's row (and its automation lanes) stays at the bottom of Arrangement
   View when the tracks don't all fit; with few tracks it sits under the last
   one (Leo 2026-10-28).
@@ -275,6 +287,10 @@ follow, add one line here in the same PR.
   "Demo Song". Projects are managed in the left browser panel.
 - New projects start with one empty "Audio 1" track and **no default
   returns** (up to 4 returns, added by users).
+- Session View looks (Leo 2026-12-02, S5c on the lab): compact heads (the name over a thin line in the track color),
+  18 pt slots on a 1 px grid, clips as color bars with their names at 10 px 45 %, a compact scenes column.
+  The scenes column (Leo 2026-12-02, SC6): a column like a track's, head "Scenes" over a thin grey line, each scene a
+  color bar like a clip (play triangle, name at 10 px 45 %) in the track palette's next slot until sections have colors.
 - **Session View (Tab) is the mixer.** There is no separate Mixer panel and
   no Alt+M. Clip launches are personal (each person hears their own). The
   arrows scroll the grid to the slot they select, clear of the column heads,
@@ -425,10 +441,13 @@ follow, add one line here in the same PR.
   (ui/StepSeq.tsx; Notes › View switches to the roll, per person): a hit is
   a note starting inside the step, a step long; the clip's loop or whole
   clip, 64 steps a page; 1/8, 1/16, 1/32.
+  Native piano roll look (Leo 2026-12-02, P2 and L10 on the component lab; notes N-b): notes in the track's color with square corners,
+  soft rounded keys, the velocity lane a filled curve with dots; the clip's fields on one line above the roll (Live 12),
+  Notes and Tools as buttons that open the old panel beside it.
   Piano roll layout (Leo 2026-11-29, "do recs" 71-76 on the Live/Bitwig page): rows 6-24 px (Option+scroll
   or a sideways drag on the keys; every white key named from 14 px), a drag down or up on the roll's ruler zooms
   (Live), a click on a key selects that pitch's notes (a drag down the keys a range), a bar over the lanes with
-  Velocity, Chance, Pitch Bend, Mod Wheel and More (at most two lanes; its free part sizes them), the selected
+  Velocity, Chance, Pitch Bend, Mod Wheel and More (one lane at a time since Leo 2026-12-02, "one at a time picked at top"; its free part sizes it), the selected
   notes' Pitch, Start, Length, Velocity and Chance typed or dragged in the Notes tab (Bitwig's Inspector), and
   Expand (Option+Shift+E; in the native app replaced by dragging the Detail View's edge, 2026-12-02). Row height
   and lanes are per person (localStorage `togeda.roll`, arrange/rollPrefs.ts; roll.json in the app).
@@ -760,7 +779,9 @@ follow, add one line here in the same PR.
   also places To Share's burn-in, a dropped-frames line after a play, and
   Option+Shift+. / , for the next/previous cut mark.
 - BWF time stamps (Leo 2026-10-28): the song's Start Timecode lives in
-  Project Settings (the picture sets it when there is one). Stamped WAVs land
+  Project Settings (the picture sets it when there is one). Native app (Leo 2026-12-02, "Remove it" on the lab):
+  no Project Settings window; tempo is the toolbar's, the picture's frame rate its header's rate line, the Start
+  Timecode File › Set Start Timecode… (a small sheet; the picture header's Starts line opens it too). Stamped WAVs land
   at their time (ENG-55 1-hour rule), Spot to Original Time Stamp on clips,
   and every WAV Togeda writes (exports, Commit, Render, Consolidate, Save to
   Computer) carries bext. Video sound has none.
@@ -942,13 +963,18 @@ follow, add one line here in the same PR.
   Steinberg's MIT SDK, CLAP; no JUCE). Search, chains, racks, params and UI
   live in the browser. **Pairing is the only trust step: no per-plug-in load
   prompt.** Plug-in favorites are five Live-style colored collections.
+- MIDI clips in the native app (Leo 2026-12-02, M2d on the lab): the clip in its track color with white notes, all
+  the same strength. Before that (web):
 - MIDI clips on the timeline (Leo 2026-11-30, look 2 of the MIDI clip page plus 3-6): a dark shade of the track
   color under the name bar with the notes in the track color (Bitwig/Logic), the clip's own pitch range filling the
   body (rows up to 8 px), notes as strong as their velocity, a dotted line with notches where the loop (`ml`) starts
   over, a name too long wrapping to more name-bar lines (MIDI clips; the hit test reads `DrawClip.head`), and a 1 px
   gap at every clip's start so touching clips read apart (audio too). Audio clips keep look D.
 - Waveforms like Logic (outer peak + inner RMS); clips solid in track color
-  with a darker waveform. A peak rim under 4 px round the RMS isn't drawn
+  with a darker waveform. Native app (Leo 2026-12-02, W3 on the lab, "i like filled"): the peaks as one filled,
+  smoothed shape, not 2 px bars, Clip View too; the ink 75 % of the way to black (V2). Clip gain is drawn as an
+  automation line (G7), the tempo track's line white (T2), the canvas zebra'd every other bar (Bitwig), the loop button
+  Logic's Cycle shape (L3); all Leo 2026-12-02 on the lab. A peak rim under 4 px round the RMS isn't drawn
   (the RMS fills to the peak; Leo 2026-10-29 "drop" the grey outline).
 - Solo server use (Leo 2026-10-29, "ok" on options 1-4): alone in a project
   a browser sends no presence, sends edits together every 2 s, and a tab
@@ -970,6 +996,8 @@ follow, add one line here in the same PR.
   song only if it plays), Play, Space and Stop end it, turning it off always
   stops it, a time selection inside the clip previews only that part, and a
   yellow line moves over the clip where the preview plays.
+- Send Feedback in the native app (Leo 2026-12-02, "make it much simpler"): the words box, one line on what goes
+  with it (Show What's Sent), Send; the optional ticks (earlier session, names) behind Options, closed by default.
 - Feedback trace (issue #218, Leo 2026-10-31): Send Feedback carries what
   the person was doing from Togeda's own code, never screenshots, screen
   recordings or session replay ("low level code"). Built as its own package
@@ -1320,6 +1348,11 @@ follow, add one line here in the same PR.
   Chat keeps resolved ones (marked Resolved) and has no Find or From filter (Leo 2026-11-30, "remove search for
   comments and filtrer for people"); exports take the open comments; Next/Previous
   Comment open pins' cards in timeline order.
+  Chat per track (Leo 2026-12-02, recs 1, 3, 4, 6, 7, 8, 9 on the agent chat page): the one Chat narrows to a track or
+  the picture (an "Only Drums ×" line, this person's view, nothing stored apart; `chat::chat_key`), from a chat button
+  with a count on every track header and the picture's (blue number when one is new) or Show Chat for … in the header
+  menu; narrowed, a message goes on that track and Ask Agent reads "Ask Claude about Drums"; the Chat opens from
+  "Chat · N new" in the info bar, the toolbar has no Comments icon (Show Comments keeps its key).
 - Plug-in automation (Leo 2026-11-28, "1"): any plug-in parameter has a
   lane (target `fx:<slot>:<param>`, 0..1), opened from the lane's
   right-click Show Plug-in Lane, played by the plug-in host every 128
@@ -1383,8 +1416,11 @@ follow, add one line here in the same PR.
   output with inputs (an interface) makes macOS ask for the microphone once: expected.
 - Audio and MIDI menus (Leo 2026-12-02, "midi and audio menu do same style"): the info bar's Audio and MIDI icons open
   menus in one frame at the same spot (panels/audio.rs `pop`, `tab_row`): Audio has Output, Input and Plug-ins tabs (the
-  last one comes back), MIDI has Controllers and Map; Map mode is on exactly while the Map tab shows (Option+M opens it),
-  no floating MIDI Map panel. Recs 1-3 ("recs"): Output Device picked in Togeda (System Output follows System Settings;
+  last one comes back), MIDI has Controllers and a Map Mode button (its Map tab went). MIDI Map Mode is Live's (Leo
+  2026-12-02, MP6 on the lab, "i like this one"): Cmd+M (Option+M too; Minimize lost Cmd+M) or Esc, mappable controls
+  tinted (transport, track number/S/volume/pan, Main's volume, running plug-in knobs), a click picks one, a mapping
+  written on its control ("1/CC 21"), the Mapping Browser in the browser's place (Path, Name, Ch, Control, Min, Max;
+  Delete, Min/Max typed); Session View ends it; no floating MIDI Map panel. Recs 1-3 ("recs"): Output Device picked in Togeda (System Output follows System Settings;
   a Core Audio UID kept per Mac, prefs `outputDevice`, NativeOut::setDevice on the HAL unit, the system's output while
   it's gone), an activity dot per controller, no MIDI tab in Settings.
 - Right-click menus in the native Mac app are the Mac's own NSMenus (Leo 2026-12-01, "yes"): items built as
@@ -1567,6 +1603,11 @@ auto-numbered split names, and pencil waveform repair.
   a test that fails without it (one behavior per test, titled as a sentence, waiting on real conditions, never a
   sleep; view tests or `shots --test`); nothing allocates on hot UI paths (pointer move, scroll, drag, each frame: no
   allocation, no re-read of the song, no layout read after a write; the UI thread's twin of `DAW_NONBLOCKING`).
+- Component lab (Leo 2026-12-02, "outline lab with our current components", "lets build our \"storybook like\" for ds"):
+  `lab` (src/lab) shows every design-system token and kit control on its own page in all its states, as a window, as
+  pictures (`lab --shots`) and as words (`--words`); every file in `src/kit/` needs a page (a test fails without one).
+  Steps B (timeline parts) and C (panels and sheets) follow; docs/dev/native.md "Component lab".
+- Icons (Leo 2026-12-02, "ok keep ours" on the o11 icon pack page Eo1KyxbnVEsCvk9c9wMPJj): Togeda keeps its own kit icons; the o11 app's pack (o11hq/o11) is not adopted, renamed to or mixed in. Don't raise it again.
 - Kit behaviors (Leo 2026-12-02, Vercel UI recs 1-22): kit controls take the keyboard only from Tab (with the Mac's
   Keyboard Navigation on; fields always), the 1 px accent ring shows only then, Space/Return press them; a sheet keeps
   Tab inside and Return presses its Main button; renames are fields in the words' own place and size

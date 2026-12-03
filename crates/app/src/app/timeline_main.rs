@@ -38,6 +38,7 @@ impl Timeline {
             return true;
         }
         if x >= HEADER_W || !crate::header::on(crate::header::VOL, x, dy) { return false; }
+        if self.midi_map_pick("vol:master", cx) { return true; } // MIDI Map Mode picks Main's volume
         let _ = doc;
         self.box_down(mixer::MAIN_ID, false, y, dbl, alt, cx);
         true

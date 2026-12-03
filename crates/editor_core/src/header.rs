@@ -13,6 +13,9 @@ pub const BODY_X: f32 = 16.0;
 pub const BODY_R: f32 = 155.0;
 /// Record Enable: at the name line's right end, in the body.
 pub const ARM: (f32, f32, f32, f32) = (BODY_R - 24.0, 4.0, 24.0, 18.0);
+/// The track's chat button (Leo 2026-12-02, rec 3 of the agent chat page): the chat glyph and the count of messages on
+/// the track, before Record Enable, always drawn (the same place on every header, so names never jump).
+pub const CHAT: (f32, f32, f32, f32) = (ARM.0 - 2.0 - 26.0, 4.0, 26.0, 18.0);
 /// The activator (the track's number) and S. Main's row has Mono and Bypass in the same places.
 pub const MUTE: (f32, f32, f32, f32) = (159.0, 4.0, 40.0, 18.0);
 pub const SOLO: (f32, f32, f32, f32) = (203.0, 4.0, 40.0, 18.0);
@@ -93,7 +96,7 @@ pub fn chip_w(label: &str) -> f32 { (label.chars().count() as f32 * 5.6).round()
 pub fn chips(tags: &[(Tag, String)], x0: f32, line_dy: f32, name_x: f32) -> Vec<(Tag, f32, f32, f32)> { chips_by(tags, x0, line_dy, name_x, &chip_w) }
 /// `chips` with each chip's width measured by the painter (its text's width + 12).
 pub fn chips_by(tags: &[(Tag, String)], x0: f32, line_dy: f32, name_x: f32, width: &dyn Fn(&str) -> f32) -> Vec<(Tag, f32, f32, f32)> {
-    let right = ARM.0 - 4.0;
+    let right = CHAT.0 - 4.0;
     let (mut x, mut dy) = (x0 + 4.0, line_dy);
     tags.iter().map(|(t, l)| {
         let w = width(l);
@@ -118,7 +121,7 @@ pub struct Painted {
     pub indent: f32, pub name: (f32, f32, f32), pub chips: Vec<(Tag, f32, f32, f32)>, pub y0: f32, pub lines: Vec<crate::inserts::Line> }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Hit { Name, Arm, Mute, Solo, Vol, Pan, Tag(Tag) }
+pub enum Hit { Name, Chat, Arm, Mute, Solo, Vol, Pan, Tag(Tag) }
 
 /// What is at (x, dy) of a header; `name` is the name's box (x, width, height) and `chips` the chips as last painted.
 /// `h` is the header's height (the boxes show from `BOXES_MIN_H`).
@@ -132,6 +135,7 @@ pub fn hit(head: &Head, x: f32, dy: f32, h: f32, name: (f32, f32, f32), chips: &
     if h >= BOXES_MIN_H && on(low(VOL), x, dy) { return Some(Hit::Vol); }
     if h >= BOXES_MIN_H && !head.vca && on(low(PAN), x, dy) { return Some(Hit::Pan); }
     if head.can_arm && on(top(ARM), x, dy) { return Some(Hit::Arm); }
+    if on(top(CHAT), x, dy) { return Some(Hit::Chat); }
     if let Some((t, ..)) = chips.iter().find(|(_, cx, cy, w)| x >= *cx && x < cx + w && dy >= *cy && dy < cy + CHIP_H) { return Some(Hit::Tag(*t)); }
     (x >= name.0 && x < name.0 + name.1.max(24.0) && dy >= NAME_DY.0 && dy < NAME_DY.0 + name.2).then_some(Hit::Name)
 }
@@ -140,6 +144,7 @@ pub fn hit(head: &Head, x: f32, dy: f32, h: f32, name: (f32, f32, f32), chips: &
 pub fn words(h: Hit, head: &Head, name: &str) -> String {
     match h {
         Hit::Name => "Double-click to rename".into(),
+        Hit::Chat => format!("Chat on {name}: its comments, pins and asks, and the box asks about {name} · the number counts them, blue when one is new"),
         Hit::Arm => if head.armed { format!("{name} is armed: Record records on it · click to disarm") } else { format!("Arm {name} for recording: Record records on it (one track at a time)") },
         Hit::Mute => if head.mute { format!("{name} is off (muted) · click to turn it on · Option-click: every track") } else { format!("{name} is on · click to mute it · Option-click: every track") },
         Hit::Solo => if head.solo { format!("{name} is soloed, for you only · click to turn it off") } else { format!("Solo {name}: only you hear the soloed tracks · Cmd-click: Solo Safe") },
@@ -187,9 +192,10 @@ mod tests {
     #[test]
     fn hits() {
         let h = head();
-        let chips = chips(&h.tags(), 50.0, NAME_DY.0, BODY_X);
-        let name = (BODY_X, 34.0, 18.0);
-        assert_eq!(hit(&h, 30.0, 10.0, 64.0, name, &chips), Some(Hit::Name));
+        let chips = chips(&h.tags(), 30.0, NAME_DY.0, BODY_X);
+        let name = (BODY_X, 14.0, 18.0);
+        assert_eq!(hit(&h, 22.0, 10.0, 64.0, name, &chips), Some(Hit::Name));
+        assert_eq!(hit(&h, CHAT.0 + 4.0, 10.0, 64.0, name, &chips), Some(Hit::Chat), "the chat button on every track");
         assert_eq!(hit(&h, chips[0].1 + 2.0, 10.0, 64.0, name, &chips), Some(Hit::Tag(Tag::Takes)));
         assert_eq!(hit(&h, ARM.0 + 4.0, 10.0, 64.0, name, &chips), Some(Hit::Arm));
         assert_eq!(hit(&h, MUTE.0 + 4.0, 10.0, 64.0, name, &chips), Some(Hit::Mute));
@@ -215,9 +221,9 @@ mod tests {
     #[test]
     fn chips_wrap_under_the_name_when_they_do_not_fit() {
         let h = head();
-        let near = chips(&h.tags(), 40.0, NAME_DY.0, BODY_X);
+        let near = chips(&h.tags(), 30.0, NAME_DY.0, BODY_X);
         assert_eq!(near[0].2, NAME_DY.0 + CHIP_DY, "the first fits after a short name");
-        assert!(near.iter().all(|c| c.1 + c.3 <= ARM.0 - 4.0 || c.1 == BODY_X));
+        assert!(near.iter().all(|c| c.1 + c.3 <= CHAT.0 - 4.0 || c.1 == BODY_X));
         let far = chips(&h.tags(), 120.0, NAME_DY.0, BODY_X);
         assert_eq!((far[0].1, far[0].2), (BODY_X, NAME_DY.0 + 20.0 + CHIP_DY), "after a long name they go under it");
         assert_eq!(name_h(&far[..1], 1), 38.0, "one chip line under the name");

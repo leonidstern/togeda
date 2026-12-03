@@ -130,11 +130,9 @@ impl Shown {
     pub fn cc(&self) -> Option<&str> { match self { Shown::Cc(l) => Some(l), _ => None } }
 }
 
-/// A lane's button: on shows it (a third replaces the second), off hides it.
-pub fn toggle_lane(cur: &[Shown], l: Shown) -> Vec<Shown> {
-    if cur.contains(&l) { return cur.iter().filter(|x| **x != l).cloned().collect(); }
-    if cur.len() < 2 { let mut v = cur.to_vec(); v.push(l); v } else { vec![cur[0].clone(), l] }
-}
+/// A lane's button shows that lane: one lane at a time, picked in the bar over it (Leo 2026-12-02, "maybe one at a
+/// time picked at top").
+pub fn toggle_lane(_cur: &[Shown], l: Shown) -> Vec<Shown> { vec![l] }
 /// A lane's name menu picks what lane `at` shows (one lane each: the other place gives it up).
 pub fn place_lane(cur: &[Shown], l: Shown, at: usize) -> Vec<Shown> {
     let mut next = cur.to_vec();
@@ -143,7 +141,7 @@ pub fn place_lane(cur: &[Shown], l: Shown, at: usize) -> Vec<Shown> {
     if at < next.len() { next[at] = l; } else { next.push(l); }
     let mut out: Vec<Shown> = vec![];
     for x in next { if !out.contains(&x) { out.push(x); } }
-    out.truncate(2);
+    out.truncate(1);
     out
 }
 
@@ -438,9 +436,9 @@ mod tests {
         let (v, c, pb) = (Shown::parse("vel").unwrap(), Shown::parse("chance").unwrap(), Shown::parse("cc:pb").unwrap());
         assert_eq!(Shown::parse("cc:120"), None);
         assert_eq!(pb.name(), "Pitch Bend");
-        assert_eq!(toggle_lane(&[v.clone()], c.clone()), vec![v.clone(), c.clone()]);
-        assert_eq!(toggle_lane(&[v.clone(), c.clone()], pb.clone()), vec![v.clone(), pb.clone()], "a third replaces the second");
-        assert_eq!(toggle_lane(&[v.clone(), c.clone()], v.clone()), vec![c.clone()]);
+        assert_eq!(toggle_lane(&[v.clone()], c.clone()), vec![c.clone()], "one lane at a time: a pick replaces it");
+        assert_eq!(toggle_lane(&[c.clone()], pb.clone()), vec![pb.clone()]);
+        assert_eq!(toggle_lane(&[v.clone()], v.clone()), vec![v.clone()], "the shown lane stays");
         assert_eq!(place_lane(&[v.clone(), c.clone()], c.clone(), 0), vec![c.clone()], "one lane each");
         assert_eq!(place_lane(&[v.clone()], pb.clone(), 0), vec![pb.clone()]);
     }

@@ -34,6 +34,8 @@ pub enum DocEvent {
     OpenPin(String),
     /// A menu's Add Comment… or Ask Agent…: the Chat's box takes the keyboard for `Doc::draft`.
     Compose,
+    /// A header's chat button or Show Chat for …: the Chat opens, narrowed to `Doc::narrow`.
+    ShowChat,
     /// Bring Back Tracks… on this version (its menu, the Preview banner): the shell shows the tracks to pick.
     BringBack(String),
     /// The Chat's New Comment pop-up picked a place; the timeline knows the selection and the playhead.
@@ -125,7 +127,16 @@ pub struct Doc {
     pub online: crate::online::OnlineState,
     /// The room says this person may only comment (a commenter or viewer on an online project): edits are refused.
     pub read_only: bool,
+    /// The Chat narrowed to one track or the picture (key: the track's id or `chat::PICTURE`, and its name); this
+    /// person's view only, nothing stored (Leo 2026-12-02, recs 1, 6, 7, 8 of the agent chat page).
+    pub narrow: Option<(String, String)>,
+    /// Each track's (and the picture's) message count and whether one is new, kept until the comments, the song or
+    /// the reads change, so the headers read it every frame without reading the comments again.
+    chats: std::cell::RefCell<Option<(ChatStamp, Rc<std::collections::HashMap<String, (usize, bool)>>)>>,
 }
+
+/// What the chat counts were read from: the comments doc's size, the song, the reads.
+type ChatStamp = (usize, usize, u64, usize, usize);
 
 /// What a refused edit says (the old page's "View only", with what the person can do).
 pub const VIEW_ONLY: &str = "View only: you can comment on this project";
@@ -167,12 +178,26 @@ impl Doc {
         if !editor_core::track_layout::hidden_of(edit.project_id(), &edit.path).is_empty() {
             editor_core::track_layout::keep_hidden(edit.project_id(), &edit.path, &hidden);
         }
-        Doc { edit, song, reads, review_data: vec![], pick_spot: false, carry: None, user, selected_track: None, device_pick: None, selected_clips: Default::default(), track_sel: vec![], hidden, remote_edits: 0, kept_edits: BTreeSet::new(), hear_before: None, preview: None, proc_preview: None, last_step: None, range: None, insert: None, draft: None, agent: Default::default(), peers, online: Default::default(), read_only: false }
+        Doc { edit, song, reads, review_data: vec![], pick_spot: false, carry: None, user, selected_track: None, device_pick: None, selected_clips: Default::default(), track_sel: vec![], hidden, remote_edits: 0, kept_edits: BTreeSet::new(), hear_before: None, preview: None, proc_preview: None, last_step: None, range: None, insert: None, draft: None, agent: Default::default(), peers, online: Default::default(), read_only: false, narrow: None, chats: Default::default() }
     }
     /// Opens a project folder or a .togeda.
     pub fn open(path: &Path, user: &str) -> anyhow::Result<Doc> {
         let file = crate::session::find_togeda(path)?;
         Ok(Doc::new(EditDoc::open(&file, user)?, user.to_string()))
+    }
+    /// Each track's (and the picture's) messages and whether one is new to this person (the headers' chat buttons).
+    pub fn chat_counts(&self) -> Rc<std::collections::HashMap<String, (usize, bool)>> {
+        let stamp = (self.edit.ed.comments_stamp(), Rc::as_ptr(&self.song) as usize, self.reads.all.to_bits(), self.reads.threads.len(), self.review_data.len());
+        if let Some((s, c)) = self.chats.borrow().as_ref() && *s == stamp { return c.clone(); }
+        let c = Rc::new(editor_core::chat::chat_counts(&self.song, &self.chat_threads(), &self.reads, &self.user));
+        *self.chats.borrow_mut() = Some((stamp, c.clone()));
+        c
+    }
+    /// The Chat narrowed to a track or the picture (a header's chat button, Show Chat for …): the Chat opens on it.
+    pub fn show_chat_for(&mut self, key: String, name: String, cx: &mut Context<Self>) {
+        self.narrow = Some((key, name));
+        cx.emit(DocEvent::ShowChat);
+        cx.notify();
     }
     fn reads_key(edit: &EditDoc) -> String { edit.project_id().map_or_else(|| edit.name.clone(), str::to_string) }
     /// Comments with something new for this person.
@@ -184,6 +209,19 @@ impl Doc {
         editor_core::reviewback::merged(own, editor_core::reviewback::threads(&self.song, &self.review_data))
     }
     /// Everything so far is read (the Chat opened, or Mark All Read).
+    /// What the Chat shows is read: everything, or narrowed to a track or the picture only that one's threads.
+    pub fn mark_shown_read(&mut self) {
+        let now = crate::panels::now_ms();
+        match &self.narrow {
+            None => self.reads.mark_all(now),
+            Some((key, _)) => {
+                let ids: Vec<String> = self.chat_threads().into_iter()
+                    .filter(|t| editor_core::chat::chat_key(&self.song, &t.anchor).as_deref() == Some(key.as_str())).map(|t| t.id).collect();
+                self.reads.mark(&ids, now);
+            }
+        }
+        self.reads.save(&Self::reads_key(&self.edit));
+    }
     pub fn mark_all_read(&mut self, cx: &mut Context<Self>) {
         self.reads.mark_all(crate::panels::now_ms());
         self.reads.save(&Self::reads_key(&self.edit));

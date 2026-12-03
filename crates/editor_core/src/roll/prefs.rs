@@ -15,7 +15,7 @@ pub struct Prefs {
     pub lane_h: f32,
     pub fold: Fold,
     pub grid: String,
-    /// The lanes under the roll, top to bottom (at most two).
+    /// The lane under the roll (one at a time since 2026-12-02; kept as a list for older prefs).
     pub lanes: Vec<Shown>,
     pub snap_key: bool,
     /// The Quantize panel's settings.
@@ -39,7 +39,7 @@ impl Prefs {
             fold: match v.get("fold").and_then(Value::as_str) { Some("notes") => Fold::Notes, Some("scale") => Fold::Scale, _ => Fold::All },
             grid: v.get("grid").and_then(Value::as_str).filter(|g| GRIDS.contains(g)).map_or(d.grid, str::to_string),
             lanes: match v.get("lanes").and_then(Value::as_array) {
-                Some(a) => { let mut l: Vec<Shown> = a.iter().filter_map(|x| x.as_str().and_then(Shown::parse)).collect(); l.truncate(2); l }
+                Some(a) => { let mut l: Vec<Shown> = a.iter().filter_map(|x| x.as_str().and_then(Shown::parse)).collect(); l.truncate(1); l }
                 // the older single lane
                 None if v.get("lane").and_then(Value::as_str) == Some("chance") => vec![Shown::Note(Lane::Chance)],
                 None => d.lanes,
@@ -83,7 +83,7 @@ mod tests {
 
     #[test]
     fn round_trips_and_clamps() {
-        let p = Prefs { row: 18.0, lane_h: 80.0, fold: Fold::Notes, grid: "8".into(), lanes: vec![Shown::Note(Lane::Chance), Shown::Cc("pb".into())], snap_key: true, q: QSet { strength: 0.5, swing: 0.25, ends: true, groove: Some("Push".into()), feel: 0.75 } };
+        let p = Prefs { row: 18.0, lane_h: 80.0, fold: Fold::Notes, grid: "8".into(), lanes: vec![Shown::Cc("pb".into())], snap_key: true, q: QSet { strength: 0.5, swing: 0.25, ends: true, groove: Some("Push".into()), feel: 0.75 } };
         assert_eq!(Prefs::parse(&p.to_json()), p);
         // out of range values fall back to the defaults, a row height to the range
         let bad = Prefs::parse(r#"{"row": 99, "laneH": 3, "fold": "x", "grid": "7", "lane": 4}"#);

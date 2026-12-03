@@ -2,7 +2,7 @@
 //! Media Composer, Resolve, Pro Tools) becomes `<root>/<name>/<name>.togeda` with its sounds in Audio Files. What comes:
 //! the top-level sequence's audio tracks (name, track gain), each clip where it plays with the part of its file it plays
 //! (source offset, channel), clip gain and gain keyframes, fades and crossfades, muted clips, the sequence's markers and
-//! its start timecode (Project Settings' Start Timecode). Audio embedded in the AAF or linked by path (WAV or AIFF, at
+//! its start timecode (File › Set Start Timecode…). Audio embedded in the AAF or linked by path (WAV or AIFF, at
 //! the path the AAF names, beside the AAF, or in the new project's Audio Files) comes in as WAV. What doesn't (the
 //! status line says so): effects, clip pan, track automation, MXF media, linked files that can't be found. No window here.
 //!

@@ -52,14 +52,17 @@ tracks share a line, so every track still shows.
   Double-click to fit the whole project. A click moves the playhead there.
   With a range selected, small blue flags mark its start and end. Drag one
   to move that end.
-- **Play strip** (bottom): click to play from there. To draw a new loop,
+- **Play strip** (bottom): the time ruler, minutes and seconds from the
+  project's start along its tempo, as in Live (a film project shows the
+  picture's timecode here instead). Click to play from there. To draw a new loop,
   press and hold for a moment, then drag, so a slip while clicking doesn't
   make one. The loop brace sits here. Drag its ends or its middle. It's
   light blue when the loop is on and gray when it's off. While it's on, a
   dark line runs down the tracks at each end. **L** loops the selected clips,
   or turns the loop on and off.
 
-The bar numbers and the play strip are lighter than the tracks, as in Live.
+The bar numbers and the play strip are lighter than the tracks, as in Live:
+each number sits beside a line, and beats read 1.2, 1.3, 1.4.
 When zoomed out, every few bars are numbered; zoomed in,
 the beats and then the sixteenths get numbers too, as bars.beats.sixteenths
 (**3.2**, **3.2.3**). However far you zoom, the place at the left edge stays
@@ -901,16 +904,20 @@ project, and the row height everywhere, for you only.
 
 ![The piano roll made taller by dragging the Detail View's top edge up](images/piano-roll-tall.png)
 
-**Type exact values.** Select notes and the **Notes** tab shows their
+**Type exact values.** Select notes and the **Notes** panel shows their
 **Pitch**, **Start**, **Length**, **Velocity** and **Chance**, as Bitwig's
 Inspector does. Type a value and every selected note takes it, or drag a
 field up or down (or press **↑ ↓** in it) to move them all by the same
 amount. **Start** moves the selection so its first note starts there. A field
 says **Mixed** when the notes differ.
 
-**Play in key, shape fast.** A MIDI clip's panel beside the piano roll has
-three tabs: **Settings** (Start, End, Length, Loop, Lock for Agents),
-**Notes** (Scale, Fold, Draw, Pitch and Time) and **Tools**:
+**Play in key, shape fast.** One line above the piano roll holds the clip:
+its name, **Start** and **End** (with **Set** to the playhead), **Length**,
+**Loop**, **Lock for Agents** and the note count, as in Live 12. Its
+**Notes** and **Tools** buttons open a panel beside the roll (click again to
+close it): **Notes** (Scale, Fold, Draw, Pitch and Time) and **Tools**. Notes
+are colored by velocity, cool when soft and warm when loud, and the velocity
+lane draws the values as one curve with a dot per note:
 
 - **Scale**: pick the project's key and scale (A Minor, F♯ Dorian…). Rows
   outside it are darker, **↑ ↓** move notes a step in key, and agents are told
@@ -963,11 +970,10 @@ In the piano roll, **Z** zooms to the selected notes (or all of them) and
 
 **Show the lanes you need.** The bar under the grid names the lanes:
 **Velocity**, **Chance**, **Pitch Bend**, **Mod Wheel** and **More** for the
-other controllers. Click a name to show that lane, or to hide it; two show at
-once, one above the other, such as Velocity over Mod Wheel. Drag the bar's
-empty part up or down to make the lanes taller or shorter (double-click it
-for the standard height), and hide them all to give the rows the room. A
-lane's name at the left also picks what that lane shows.
+other controllers. Click a name to show that lane; one lane shows at a time.
+Drag the bar's empty part up or down to make the lane taller or shorter
+(double-click it for the standard height). The lane's name at the left also
+picks what it shows.
 
 **Chance and velocity range.** Show the **Chance** lane, then drag a note's
 stem down so it plays only some of the time. In the velocity lane, **Cmd**-drag a stem to give the note a range: it
@@ -1195,7 +1201,7 @@ with them.
 | Go to the start | **Return** or **Home**, or click Stop again (or double-click it) |
 | One bar back or forward | **,** and **.** |
 | Go to section 1 to 9 | **1** to **9** |
-| Zoom | **Cmd+scroll**, pinch, or **=** and **-** |
+| Zoom (stays on the project: out no further than all of it, never past its end) | **Cmd+scroll**, pinch, or **=** and **-** |
 | Zoom to the selection, and back | **Z**, then **X** (each **X** goes back one zoom) |
 | Zoom the waveforms, not the tracks | **Cmd+Option+]** and **Cmd+Option+[**, or **Option+Shift+scroll** |
 | Fit the project in the window | **W** |

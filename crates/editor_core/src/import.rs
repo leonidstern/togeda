@@ -48,7 +48,7 @@ pub fn stamped_places(stamps: &[Option<f64>], start: f64, tick: f64, tick_of: &d
         format!("Placed {} at {}, from {tc}.", if n == 1 { "the file".to_string() } else { format!("{n} files") }, if n == 1 { "its time stamp" } else { "their time stamps" })
     } else {
         let (them, its) = if n == 1 { ("It", "its") } else { ("They", "their") };
-        format!("{} stamped from {tc}, {} the project's start ({}). {them} keep{} {its} spacing from where you put {}. To place {} at {its} time, set Start Timecode in Project Settings to {}, then choose Spot to Original Time Stamp.",
+        format!("{} stamped from {tc}, {} the project's start ({}). {them} keep{} {its} spacing from where you put {}. To place {} at {its} time, set Start Timecode (File › Set Start Timecode…) to {}, then choose Spot to Original Time Stamp.",
             if n == 1 { "The file is".to_string() } else { format!("{n} files are") }, if first < start { "before" } else { "an hour or more after" }, tc_text(start),
             if n == 1 { "s" } else { "" }, if n == 1 { "it" } else { "them" }, if n == 1 { "it" } else { "them" }, tc_text((first / 3600.0).floor() * 3600.0))
     };
@@ -233,7 +233,7 @@ mod tests {
         let (at, note) = super::stamped_places(&[Some(3600.0), Some(3610.0)], 0.0, 960.0, &tick_of);
         assert_eq!(at, vec![960.0, 960.0 + 19200.0]);
         assert!(note.starts_with("2 files are stamped from 01:00:00, an hour or more after the project's start (00:00:00)."), "{note}");
-        assert!(note.contains("set Start Timecode in Project Settings to 01:00:00"));
+        assert!(note.contains("set Start Timecode (File › Set Start Timecode…) to 01:00:00"));
         // The same drop on a project that starts at 01:00:00 lands at its time.
         assert_eq!(super::stamped_places(&[Some(3610.0)], 3600.0, 0.0, &tick_of).0, vec![19200.0]);
         assert_eq!(super::stamped_places(&[None], 0.0, 5.0, &tick_of), (vec![5.0], String::new()));

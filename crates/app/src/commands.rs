@@ -33,7 +33,7 @@ actions!(
         FadesDialog,
         /// Quantize Audio's panel: the hits in the selection moved onto the grid (Beat Detective).
         QuantizeAudio,
-        /// Audio › MIDI Map (Option+M): Map mode on or off.
+        /// Audio › MIDI Map Mode (Cmd+M as Live's, Option+M too): Map mode on or off (Esc also leaves it).
         MidiMapMode,
         /// Slice to MIDI Track › At Transients: the selection's hits become a sorted drum kit (AUSampler, Mac).
         SliceAtTransients,
@@ -144,8 +144,8 @@ actions!(
         StopSharing,
         /// File › Send for Review…: a mix and the section names go up for reviewers, who comment on its page.
         SendForReview,
-        /// File › Project Settings…: the Start Timecode and frame rate.
-        ProjectSettings,
+        /// File › Set Start Timecode…: the project's Start Timecode (Project Settings was removed, Leo 2026-12-02).
+        SetStartTimecode,
         /// File › Save Version…: the project as it is now, under a name (Versions tab).
         SaveVersion,
         /// Option+Shift+I: File › Import Tracks…, tracks of another project on this Mac (Pro Tools' Import Session Data).
@@ -406,13 +406,14 @@ actions!(
 
 /// Which keys the keyboard follows (the web's `togeda.keys`; kept per person in the editor's prefs as "keys").
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
-pub enum KeySet { #[default] ProTools, Live, Logic }
+// The order is the `keys` arrays' (Pro Tools, Live, Logic); `ALL` is the picker's, Live first (Leo 2026-12-02).
+pub enum KeySet { ProTools, #[default] Live, Logic }
 
 impl KeySet {
-    pub const ALL: [KeySet; 3] = [KeySet::ProTools, KeySet::Live, KeySet::Logic];
+    pub const ALL: [KeySet; 3] = [KeySet::Live, KeySet::ProTools, KeySet::Logic];
     pub fn code(self) -> &'static str { match self { KeySet::ProTools => "pt", KeySet::Live => "live", KeySet::Logic => "logic" } }
     pub fn name(self) -> &'static str { match self { KeySet::ProTools => "Pro Tools", KeySet::Live => "Live", KeySet::Logic => "Logic" } }
-    /// A saved code; anything else (a set removed since) reads as Pro Tools.
+    /// A saved code; anything else (a set removed since) reads as Live, the default.
     pub fn from_code(c: &str) -> KeySet { KeySet::ALL.into_iter().find(|k| k.code() == c).unwrap_or_default() }
     pub fn saved() -> KeySet { crate::prefs::get("keys").and_then(|v| v.as_str().map(KeySet::from_code)).unwrap_or_default() }
     /// Remembers this person's key set on this computer.
@@ -454,7 +455,7 @@ pub static COMMANDS: &[Command] = &[
     Command { name: "Send for Review…", menu: "File", place: Place::Editor, keys: same(&[]), action: || Box::new(SendForReview), line: false },
     // No key in any set: the menu only.
     Command { name: "Stop Sharing…", menu: "File", place: Place::Editor, keys: same(&[]), action: || Box::new(StopSharing), line: false },
-    Command { name: "Project Settings…", menu: "File", place: Place::Editor, keys: same(&[]), action: || Box::new(ProjectSettings), line: false },
+    Command { name: "Set Start Timecode…", menu: "File", place: Place::Editor, keys: same(&[]), action: || Box::new(SetStartTimecode), line: false },
     Command { name: "Save Version…", menu: "File", place: Place::Editor, keys: same(&[]), action: || Box::new(SaveVersion), line: false },
     // Pro Tools' Import Session Data key in every set (docs/guide/11-shortcuts.md); Save as New Project has none.
     Command { name: "Import Audio…", menu: "File", place: Place::Editor, keys: same(&["cmd-shift-i"]), action: || Box::new(ImportAudio), line: true },
@@ -631,7 +632,9 @@ pub static COMMANDS: &[Command] = &[
     // The info bar's Audio and MIDI buttons as menu items.
     Command { name: "Audio Settings", menu: "Audio", place: Place::Editor, keys: same(&[]), action: || Box::new(ShowAudio), line: false },
     Command { name: "MIDI Settings", menu: "Audio", place: Place::Editor, keys: same(&[]), action: || Box::new(ShowMidi), line: false },
-    Command { name: "MIDI Map", menu: "Audio", place: Place::Timeline, keys: same(&["alt-m"]), action: || Box::new(MidiMapMode), line: false },
+    // Live's MIDI Map Mode key in every key set (Leo 2026-12-02, MP6): no command of Pro Tools' or Logic's takes Cmd+M
+    // here; the Mac's Window › Minimize gives it up (native_menus.rs). Option+M, its key before, stays.
+    Command { name: "MIDI Map Mode", menu: "Audio", place: Place::Editor, keys: same(&["cmd-m", "alt-m"]), action: || Box::new(MidiMapMode), line: false },
     Command { name: "64 Samples", menu: "Audio", place: Place::Editor, keys: same(&[]), action: || Box::new(Buffer64), line: true },
     Command { name: "128 Samples", menu: "Audio", place: Place::Editor, keys: same(&[]), action: || Box::new(Buffer128), line: false },
     Command { name: "256 Samples", menu: "Audio", place: Place::Editor, keys: same(&[]), action: || Box::new(Buffer256), line: false },
@@ -1100,9 +1103,9 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         // The only test that reads or writes the prefs file in this crate's unit tests.
         unsafe { std::env::set_var("DAW_BRIDGE_DATA", &dir); }
-        assert_eq!(KeySet::saved(), KeySet::ProTools, "Pro Tools until a pick");
-        KeySet::Live.save();
-        assert_eq!(KeySet::saved(), KeySet::Live);
+        assert_eq!(KeySet::saved(), KeySet::Live, "Live until a pick");
+        KeySet::ProTools.save();
+        assert_eq!(KeySet::saved(), KeySet::ProTools);
         let live_keys = |set: KeySet| COMMANDS.iter().flat_map(|c| c.keys_in(set).iter().copied()).collect::<Vec<_>>();
         assert!(live_keys(KeySet::Live).contains(&"cmd-shift-e"), "Live's Export Audio");
         assert!(!live_keys(KeySet::Live).contains(&"cmd-alt-b"), "not Pro Tools' Bounce Mix");
@@ -1145,9 +1148,10 @@ mod tests {
 
     #[test]
     fn no_command_takes_a_key_the_mac_or_the_windows_tabs_keep() {
-        // macOS's own (Quit, Hide, Minimize, Spotlight, app and window switching), the menu bar's New Project and
-        // the tab keys bound beside the table (was web/scripts/keys-test.mjs's reserved and tab checks).
-        let mut kept = vec!["cmd-q", "cmd-h", "cmd-alt-h", "cmd-m", "cmd-space", "cmd-tab", "cmd-`", "cmd-n", "cmd-,"];
+        // macOS's own (Quit, Hide, Spotlight, app and window switching), the menu bar's New Project and the tab keys
+        // bound beside the table (was web/scripts/keys-test.mjs's reserved and tab checks). Cmd+M is MIDI Map Mode, as
+        // in Live: Minimize gave it up (Leo 2026-12-02, MP6).
+        let mut kept = vec!["cmd-q", "cmd-h", "cmd-alt-h", "cmd-space", "cmd-tab", "cmd-`", "cmd-n", "cmd-,"];
         let tabs: Vec<String> = (1..=8).map(|n| format!("cmd-{n}")).collect();
         kept.extend(tabs.iter().map(String::as_str));
         let tab_commands = [("cmd-w", "Close Tab"), ("cmd-shift-w", "Close Window"), ("cmd-shift-t", "Reopen Closed Tab"), ("ctrl-tab", "Next Tab"), ("ctrl-shift-tab", "Previous Tab")];
@@ -1172,7 +1176,7 @@ mod tests {
         fn count(items: &[MenuItem]) -> usize { items.iter().map(|i| match i { MenuItem::Action { .. } => 1, MenuItem::Submenu(m) => count(&m.items), _ => 0 }).sum() }
         // Clip Color and Track Color's colors are actions of their own, outside the table.
         let items: usize = bar.iter().map(|m| count(&m.items)).sum::<usize>() - 13 - 12;
-        let off = COMMANDS.iter().filter(|c| OFF_BAR.contains(&c.name) && (!keys_only(c.name) || !c.keys_in(KeySet::ProTools).is_empty())).count();
+        let off = COMMANDS.iter().filter(|c| OFF_BAR.contains(&c.name) && (!keys_only(c.name) || !c.keys_in(KeySet::saved()).is_empty())).count();
         assert_eq!(items, COMMANDS.len() - off);
         for n in OFF_BAR { assert!(COMMANDS.iter().any(|c| c.name == *n), "{n} is off the bar but not a command"); }
         for (menu, sub, names) in SUBMENUS { for n in *names { assert!(COMMANDS.iter().any(|c| c.menu == *menu && c.name == *n), "{sub}: {n} is not a {menu} command"); } }
@@ -1275,6 +1279,16 @@ mod tests {
         assert_eq!(find(KeySet::Logic, "Keyboard Shortcuts"), Some(vec!["Cmd+/".to_string(), "Option+K".to_string()]));
         assert_eq!(find(KeySet::ProTools, "Play or Stop"), Some(vec!["Space".to_string(), "Keypad 0".to_string()]));
         assert!(shortcut_sections(KeySet::Logic).iter().all(|(_, r)| r.iter().all(|(_, k)| !k.is_empty())));
+    }
+
+    #[test]
+    fn cmd_m_is_midi_map_mode_in_every_key_set_and_nothing_else() {
+        let find = |set, n: &str| shortcut_sections(set).into_iter().flat_map(|(_, r)| r).find(|r| r.0 == n).map(|r| r.1);
+        for set in KeySet::ALL {
+            let takers: Vec<&str> = COMMANDS.iter().filter(|c| c.keys_in(set).contains(&"cmd-m")).map(|c| c.name).collect();
+            assert_eq!(takers, vec!["MIDI Map Mode"], "{}", set.name());
+            assert_eq!(find(set, "MIDI Map Mode"), Some(vec!["Cmd+M".to_string(), "Option+M".to_string()]));
+        }
     }
 
     #[test]
@@ -1411,9 +1425,9 @@ mod tests {
     }
 
     #[test]
-    fn a_removed_key_set_reads_as_pro_tools() {
+    fn a_removed_key_set_reads_as_live() {
         assert_eq!(KeySet::from_code("live"), KeySet::Live);
-        assert_eq!(KeySet::from_code("cubase"), KeySet::ProTools);
+        assert_eq!(KeySet::from_code("cubase"), KeySet::Live);
     }
 }
 

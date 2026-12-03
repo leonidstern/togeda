@@ -539,6 +539,28 @@ x 541, 12 points a beat; track rows 64 points from y 146).
 perf.json: opening the file, one edit (write, read, timeline, save), a tempo change, and the window offscreen (open,
 a frame's work, a frame to pixels).
 
+## Component lab
+
+`lab` (src/lab, src/bin/lab.rs; Leo 2026-12-02, "lets build our storybook like for ds") is the design system's
+Storybook: every control of `src/kit/` and the tokens on a page of its own, in every state its API has (tones, sizes,
+off, working, long words), drawn by the real kit, never copies.
+Timeline parts draw with the arrangement's own painter: Waveforms is `app::paint_lab_clip` (app/draw.rs `paint_clip`,
+its fades and gain line) on peaks of sounds made up in src/lab/waves.rs.
+
+```sh
+cargo build -p gpui-timeline --bin lab --features shots
+target/debug/lab                         # a window: the page list on the left, hover, click and type in the controls
+target/debug/lab --shots out/            # every page offscreen as out/<page>.png at 2x, plus out/index.html
+target/debug/lab --shots out/ --page seg # one page
+target/debug/lab --words                 # each page's cells as words ("Push · Main · Off"), no pixels
+```
+
+Pages are `Page`s in `src/lab/pages.rs`; a page lays its states out with `lab::Grid`, which also writes the words.
+`every_kit_control_has_a_lab_page` fails when a file in `src/kit/` has no page covering it, so a new control comes
+with its page. Pictures grow to the page's height. On Focus ring the pictures Tab to the first control, so the ring
+shows; hover and press are only live in the window. Timeline parts and panels get pages in later steps (the outline:
+https://claude.ai/artifact/KJYcENhZrb2SuFivcCpWZ1).
+
 ## Guide pictures
 
 `guide-shots` retakes the user guide's pictures (docs/guide/images) from the native editor with the Shooter, offscreen:

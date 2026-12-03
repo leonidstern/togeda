@@ -303,7 +303,7 @@ the next section, track heights and the like) have no line of their own, and
 - **File:** New Project, New from Template, Open…, Open Recent, Save, Save
   Version…, Save a Copy…, Save as Template…, **Import** (audio, tracks from
   another project, video, video from a link), Export…, Share…, Send for
-  Review…, Project Settings…, Show in Finder, **Alternatives**, **Picture**
+  Review…, Set Start Timecode…, Show in Finder, **Alternatives**, **Picture**
   (the picture track's tools), Close Tab, Close Window and Reopen Closed Tab.
   **Find Missing Audio…** shows up here while some of the project's audio
   isn't in its Audio Files.
