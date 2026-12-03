@@ -1,4 +1,5 @@
 //! The window: a Mac title bar on our own bar, and the shell (the panels around the timeline).
+use crate::kit::theme::UiType;
 use project::util::free_path; // `name` in `dir`, or "name 2.ext"... when it's taken (nothing in Bounced Files is replaced)
 use super::*;
 
@@ -1093,7 +1094,7 @@ impl Render for Shell {
             }
         };
         let Some((browser, devices, side)) = self.panels.clone() else {
-            return super::trace_hooks::capture(super::trace_hooks::gate(div(), self.timeline.downgrade()).size_full().font_family(theme::font_family()).relative().flex().flex_col()
+            return super::trace_hooks::capture(super::trace_hooks::gate(div(), self.timeline.downgrade()).size_full().ui_type().relative().flex().flex_col()
                 .key_context("Editor"))
                 .on_action(cx.listener(|this, _: &commands::ShowAudio, window, cx| this.toggle_audio(window, cx)))
                 .on_action(cx.listener(|this, _: &commands::SaveVersion, window, cx| {
@@ -1143,7 +1144,7 @@ impl Render for Shell {
         self.detail_drawn = if detail_hidden { 0.0 } else { detail_h };
         let (edge, drag_layer) = (self.detail_edge(detail_h, window_h, cx), self.detail_drag_layer(cx));
         super::trace_hooks::capture(super::trace_hooks::gate(div(), self.timeline.downgrade())
-            .size_full().font_family(theme::font_family())
+            .size_full().ui_type()
             // The window's commands; the timeline answers Play, Undo and Redo itself while it has the keyboard.
             .key_context("Editor"))
             .on_action(cx.listener(|this, _: &commands::ToggleSessionView, window, cx| this.toggle_session(window, cx)))

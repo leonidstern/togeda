@@ -2,6 +2,7 @@
 //! project's Picture folder, opening it again after an edit (a new cut, a playable copy, Delete), this person's offset
 //! and timecode overlay, the window's size, and going to a place in the picture. What the person asked for (the
 //! sheets, the Finder, writing the project) is in `shell/picture.rs`.
+use crate::kit::theme::UiType;
 use super::*;
 use editor_core::picture_edit::{self as pe, Person};
 
@@ -694,7 +695,7 @@ fn same_bytes(a: &std::path::Path, b: &std::path::Path) -> bool {
 struct PictureTop { pv: Entity<crate::picture::PictureView> }
 impl Render for PictureTop {
     fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-        div().size_full().flex().justify_center().bg(theme::c(theme::EDGE)).child(self.pv.clone())
+        div().size_full().ui_type().flex().justify_center().bg(theme::c(theme::EDGE)).child(self.pv.clone())
     }
 }
 

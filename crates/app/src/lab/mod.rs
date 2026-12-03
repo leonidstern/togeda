@@ -26,6 +26,7 @@ mod browser_rows;
 mod panels_light;
 mod card_system;
 
+use crate::kit::theme::UiType;
 use crate::kit::{self, theme};
 use gpui::{AnyElement, Context, Entity, FontWeight, IntoElement, Render, SharedString, Window, div, prelude::*, px};
 
@@ -124,7 +125,7 @@ impl Render for Lab {
         let body = (page.draw)(self, window, cx);
         let info = cx.try_global::<crate::info::Info>().map(|i| i.text().to_string()).unwrap_or_default();
         let covers = page.covers.iter().map(|f| format!("kit/{f}.rs")).collect::<Vec<_>>().join(", ");
-        div().size_full().flex().bg(theme::c(theme::PAGE)).text_color(theme::c(theme::FG)).font_family(theme::font_family())
+        div().size_full().flex().bg(theme::c(theme::PAGE)).text_color(theme::c(theme::FG)).ui_type()
             .line_height(gpui::relative(theme::LEADING)).text_size(px(theme::T_BASE))
             .child(self.list(cx))
             .child(div().flex().flex_col().flex_1().min_w_0().h_full()

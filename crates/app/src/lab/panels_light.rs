@@ -36,7 +36,7 @@ impl P {
         w.paint_quad(quad(self.r(x, y, d, d), Corners::all(theme::round(d)), transparent_black(), Edges::all(px(theme::LINE_W)), c, BorderStyle::Solid));
     }
     fn shape(w: &mut Window, s: &str, sz: f32, medium: bool, c: Hsla) -> gpui::ShapedLine {
-        let mut font = theme::ui_font_tnum();
+        let mut font = theme::ui_font();
         if medium { font.weight = FontWeight::MEDIUM; }
         let run = TextRun { len: s.len(), font, color: c, background_color: None, underline: None, strikethrough: None };
         w.text_system().shape_line(s.to_string().into(), px(sz), &[run], None)
