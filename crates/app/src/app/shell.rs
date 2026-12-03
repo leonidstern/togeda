@@ -1274,7 +1274,8 @@ impl Render for Shell {
                         .child(main)
                         // The Chat and History float over the timeline's right edge (Leo 2026-12-02, "Float over the
                         // timeline"): the tracks keep their width, so opening the Chat never looks like a zoom.
-                        .when(self.side_open.is_some(), |d| d.child(div().absolute().top_0().right_0().bottom_0().w(px(theme::W_SIDE)).bg(theme::c(theme::PAGE))
+                        // It takes the mouse (occlude): a scroll, click or hover over it never reaches the tracks under it.
+                        .when(self.side_open.is_some(), |d| d.child(div().absolute().top_0().right_0().bottom_0().w(px(theme::W_SIDE)).occlude().bg(theme::c(theme::PAGE))
                             .border_l_1().border_color(theme::c(theme::EDGE)).shadow(theme::shadow_pop())
                             .child(super::trace_hooks::region("#side", 0.0, 0.0)).child(side.clone().cached(kept())))), cx))
                     .when(!detail_hidden, |d| d.child(
@@ -1446,6 +1447,9 @@ impl Shell {
             ("insert_pulses", if tl.insert_pulses(cx) { "yes" } else { "no" }.to_string()),
             ("plays_from", format!("{:.2}", tl.play_from.unwrap_or(tl.stopped_at))), // where Play starts while stopped
             ("zoom", format!("{:.1}", tl.view.ppb)),
+            // The timeline's scroll: beats from the left edge and pixels from the top.
+            ("scroll_x", format!("{:.2}", tl.view.x_beats)),
+            ("scroll_y", format!("{:.0}", tl.view.y_px)),
             ("cursor", format!("{:?}", tl.cursor)),
             ("info", cx.try_global::<crate::info::Info>().map_or(String::new(), |i| i.text().to_string())),
             // The status line a step left (shown as the message at the bottom), so a menu item that only explains is seen.
