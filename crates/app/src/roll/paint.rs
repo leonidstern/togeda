@@ -171,7 +171,6 @@ pub fn paint(f: &Frame, b: Bounds<Pixels>, window: &mut Window, cx: &mut App) {
                         let y = g.lane_at(i, v as f64);
                         let dot = rb(ox, oy, x - 3.0, y - 3.0, 6.0, 6.0);
                         window.paint_quad(fill(dot, heat(v)).corner_radii(theme::round(6.0)));
-                        if on { toggle::boxed(window, rb(ox, oy, x - 4.0, y - 4.0, 8.0, 8.0), theme::ca(theme::WHITE, 0.0), Some(theme::c(theme::WHITE))); }
                     }
                 }
                 Shown::Cc(id) => cc_lane(f, i, id, window, ox, oy),

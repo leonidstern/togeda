@@ -977,7 +977,7 @@ In the piano roll, **Z** zooms to the selected notes (or all of them) and
 
 **Show the lanes you need.** The bar under the grid names the lanes:
 **Velocity**, **Chance**, **Pitch Bend**, **Mod Wheel** and **More** for the
-other controllers. Click a name to show that lane; one lane shows at a time.
+other controllers. Click a name to show that lane; the one showing is lit. One lane shows at a time.
 Drag the bar's empty part up or down to make the lane taller or shorter
 (double-click it for the standard height).
 

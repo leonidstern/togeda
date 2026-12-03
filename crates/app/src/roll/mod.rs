@@ -725,8 +725,9 @@ impl RollView {
                 } else { self.draft.clear(); }
             }
             Drag::Size { y0, h0 } => {
-                let n = self.prefs.lanes.len().max(1) as f32;
-                self.prefs.lane_h = (h0 + (y0 - y) / n).round().clamp(LANE_MIN, 2000.0);
+                let (n, g) = (self.prefs.lanes.len(), self.geom_now());
+                // Clamped to what fits, as drawn: past the top, dragging back answers at once.
+                self.prefs.lane_h = clamp_lane((h0 + (y0 - y) / n.max(1) as f32).round(), g.h, g.row, n);
                 self.info = format!("Lanes {} px", self.prefs.lane_h);
                 crate::info::drag(cx, &self.info);
             }
@@ -1159,7 +1160,7 @@ impl RollView {
             div().id(SharedString::from(id)).role(gpui::Role::Button).aria_label(SharedString::from(label.clone()))
                 .when(on, |d| d.aria_toggled(gpui::Toggled::True))
                 .flex().flex_none().items_center().h(px(theme::H_CTL_XS)).px(theme::sp(1.5)).rounded(px(theme::R1))
-                .bg(theme::c(if on { theme::ACCENT } else { theme::FILL_3 })).text_color(theme::c(if on { theme::WHITE } else { theme::FG_2 }))
+                .bg(theme::c(if on { theme::FILL_4 } else { theme::FILL_3 })).text_color(theme::c(if on { theme::FG } else { theme::FG_2 }))
                 .text_size(px(theme::T_XS)).hover(|s| s.opacity(0.9))
                 // the bar's drag (sizing) starts only on its free part
                 .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
@@ -1281,7 +1282,13 @@ impl Render for RollView {
         if let Some((l, pts)) = &self.cc_draft { cc.insert(l.clone(), pts.clone()); }
         // The bar sits where the last frame put the grid's bottom (a new height draws again, below); before the roll
         // was first painted there is no such place, so it waits a frame instead of flashing at the top.
-        let (bar_top, painted) = { let g = &self.placed.borrow().1; (g.grid_bottom(), g.w > 0.0 && g.h > 0.0) };
+        // The bar takes this frame's lane height (a drag moves it with the lanes, not a frame behind).
+        let (bar_top, painted) = {
+            let mut g = self.placed.borrow().1.clone();
+            g.lanes = self.prefs.lanes.len();
+            g.lane_h = clamp_lane(self.prefs.lane_h, g.h, g.row, g.lanes);
+            (g.grid_bottom(), g.w > 0.0 && g.h > 0.0)
+        };
         let lane_bar = painted.then(|| self.lane_bar(bar_top, cx));
         // The lanes' menus (a lane's name, More ▾) and the notes' right-click menu: the Mac's own in the Mac app.
         if crate::kit::menu::native(cx) {

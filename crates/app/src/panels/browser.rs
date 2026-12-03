@@ -131,7 +131,7 @@ pub fn plugin_rows(plugins: &[applink::msg::PluginDesc], presets: &[editor_core:
         let racks: Vec<&editor_core::presets::Entry> = presets.iter().filter(|e| e.is_rack()).collect();
         v.push(header("rk", "Racks", racks.len()));
         if racks.is_empty() {
-            let mut it = item("rk:none", "No rack presets yet. Group plug-ins into a rack (Cmd+G), then save it from its preset line.", What::Note);
+            let mut it = item("rk:none", "No rack presets yet", What::Note);
             it.indent = 1;
             it.dim = true;
             v.push(it);
