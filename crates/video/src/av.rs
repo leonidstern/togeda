@@ -24,10 +24,15 @@ unsafe extern "C" {
     fn tv_seek(h: *mut c_void, t: f64);
     fn tv_read(h: *mut c_void, t: f64, rgba: *mut u8, cap: usize, w: *mut u32, hgt: *mut u32, err: *mut c_char, cap_err: usize) -> i32;
     fn tv_close(h: *mut c_void);
+    fn tv_display_p3(on: i32);
     fn tv_playable_copy(src: *const c_char, dir: *const c_char, out: *mut c_char, outcap: usize, progress: *mut f64, err: *mut c_char, cap: usize) -> i32;
     fn tv_export_sound(src: *const c_char, dst: *const c_char, err: *mut c_char, cap: usize) -> i32;
     fn tv_write_jpeg(path: *const c_char, rgba: *const u8, w: u32, h: u32, quality: f64, err: *mut c_char, cap: usize) -> i32;
 }
+
+/// Frames opened after this come in Display P3 (for a window color-managed in Display P3, the app's); the CLI's
+/// stills and sheets never set it, so they stay as the video is.
+pub fn display_p3(on: bool) { unsafe { tv_display_p3(on as i32) } }
 
 /// A frame as a JPEG file (ImageIO), `quality` 0..1: the stills `togeda comments --frames` writes.
 pub fn write_jpeg(path: &Path, f: &Frame, quality: f64) -> Result<()> {

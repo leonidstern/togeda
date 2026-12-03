@@ -124,4 +124,7 @@ void* togeda_engine_cut_frame(void* cut, double t, int playing, int w, int h, in
 // 0 when a frame was written, 1 when there is none yet, 2 when out is too small (*ow and *oh say what it needs).
 int togeda_engine_cut_rgba(void* cut, double t, int playing, int w, int h, unsigned char* out, unsigned long cap, int* ow, int* oh);
 void togeda_engine_cut_close(void* cut);
+// The live frames (togeda_engine_cut_frame and _rgba) in Display P3 instead of sRGB, for a window color-managed in
+// Display P3 (the GPUI app's, kit/theme.rs p3_window). Exports, stills and sheets stay sRGB.
+void togeda_engine_cut_display_p3(int on);
 }

@@ -46,6 +46,7 @@ mod sys {
         pub fn togeda_shell_code_open(runtime: *const c_char, kind: *const c_char, code: *const c_char, w: i32, h: i32) -> *mut c_void;
         pub fn togeda_shell_code_frame(page: *mut c_void, t: f64, w: i32, h: i32, out: *mut u8, cap: usize) -> i32;
         pub fn togeda_shell_code_close(page: *mut c_void);
+        pub fn togeda_shell_code_display_p3(on: i32);
         pub fn togeda_shell_watch_keys();
         pub fn togeda_shell_last_key_code() -> i32;
     }
@@ -464,6 +465,13 @@ pub struct CodePage(*mut c_void);
 unsafe impl Send for CodePage {}
 
 impl CodePage {
+    /// Frames in Display P3 instead of sRGB, for windows color-managed in Display P3 (the app's). Every page.
+    pub fn display_p3(on: bool) {
+        #[cfg(target_os = "macos")]
+        unsafe { sys::togeda_shell_code_display_p3(on as i32) }
+        #[cfg(not(target_os = "macos"))]
+        let _ = on;
+    }
     /// `runtime`: crates/app/src/picture-frame.js's text; `kind` "svg" or "html"; the page's own size. None off a Mac.
     pub fn open(runtime: &str, kind: &str, code: &str, w: u32, h: u32) -> Option<CodePage> {
         #[cfg(target_os = "macos")]

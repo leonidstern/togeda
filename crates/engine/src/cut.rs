@@ -8,7 +8,11 @@ extern "C" {
     fn togeda_engine_cut_video(cut: *mut c_void, path: *const c_char, err: *mut c_char, len: usize) -> c_int;
     fn togeda_engine_cut_rgba(cut: *mut c_void, t: f64, playing: c_int, w: c_int, h: c_int, out: *mut u8, cap: usize, ow: *mut c_int, oh: *mut c_int) -> c_int;
     fn togeda_engine_cut_close(cut: *mut c_void);
+    fn togeda_engine_cut_display_p3(on: c_int);
 }
+
+/// Live frames in Display P3 instead of sRGB, for windows color-managed in Display P3 (the app's). Every player.
+pub fn display_p3(on: bool) { unsafe { togeda_engine_cut_display_p3(on as c_int) } }
 
 /// One player. Not shared between threads at once (`&mut self`), but it may move to another thread.
 pub struct CutPlayer(*mut c_void);
