@@ -1119,7 +1119,7 @@ impl Render for BrowserPanel {
         // The preview bar shows where something can play: My Library, a selected file of it (a search from
         // anywhere finds them too), or while a preview plays.
         let picked_sound = self.selected.as_ref().and_then(|k| rows.iter().find(|r| &r.key == k)).is_some_and(|r| Self::sound_of(&r.what).is_some());
-        let preview = self.section == Section::Library || picked_sound || self.playing.is_some();
+        let preview = (self.section == Section::Library && self.inside.is_none()) || picked_sound || self.playing.is_some();
         let crumb = inside.clone().map(|(p, src)| {
             let mut sel = crate::kit::Select::new("inside-src", src.label()).small().fit().info("Where its sounds come from");
             for x in self.sources(&p, cx) { sel = sel.option(x.label(), x.label()); }
