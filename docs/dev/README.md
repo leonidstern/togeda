@@ -3,6 +3,7 @@
 - [Run Togeda locally](setup.md): tools, builds, tests, dev sign-in
 - [How the code is laid out](architecture.md): folders, sync, engine, audio pipeline
 - [CI and deploy](deploy.md): workflows, hosts and domains
+- [The nightly](nightly.md): every test and the performance numbers each night; where new tests and benches go
 - [The native Mac app](native.md): the GPUI editor, the crates, the engine and the Swift shell
 - [The app's C++ (native/)](bridge.md): plug-in hosting, the native engine, projects on the Mac, the old Togeda window
 - [Agents and the togeda command line](agents.md)

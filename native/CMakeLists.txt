@@ -150,6 +150,7 @@ add_test(NAME media_test COMMAND media_test)
 add_executable(snapshot_test tests/engine/snapshot_test.cpp)
 target_link_libraries(snapshot_test PRIVATE daw_core)
 add_test(NAME snapshot_test COMMAND snapshot_test ${CMAKE_CURRENT_SOURCE_DIR}/tests/engine/snapshot_v1.bin)
+set_tests_properties(mixer_test player_test stream_test bridge_test export_test media_test snapshot_test PROPERTIES LABELS engine)
 
 endif()  # TOGEDA_TESTS
 
@@ -415,12 +416,19 @@ if(TOGEDA_TESTS)
       device-pick-test)  # the microphone skips Bluetooth inputs (rec 20)
     add_executable(${t} tests/${t}.cpp)
     target_link_libraries(${t} PRIVATE daw_bridge_core)
+    add_test(NAME ${t} COMMAND ${t})
+    set_tests_properties(${t} PROPERTIES LABELS bridge)
   endforeach()
   add_executable(remote-host-test tests/remote-host-test.cpp)
   target_link_libraries(remote-host-test PRIVATE daw_plugin_host)
   # A plug-in's output made safe (NaN, unwritten) and the slowest plug-in named (recs 19 and 22).
   add_executable(chain-safety-test tests/chain-safety-test.cpp)
   target_link_libraries(chain-safety-test PRIVATE daw_plugin_host)
+  # The nightly runs every registered test with ctest (docs/dev/nightly.md). Not registered: plugin-reopen-test
+  # (opens every installed plug-in: iLok pop-ups) and the benches.
+  add_test(NAME remote-host-test COMMAND remote-host-test)
+  add_test(NAME chain-safety-test COMMAND chain-safety-test)
+  set_tests_properties(remote-host-test chain-safety-test PROPERTIES LABELS bridge)
   # Not in CI. native-load-bench: Native playback under load, old priorities vs real time and workgroups (takes
   # the whole machine).
   # native-edit-bench: the engine while the person edits, a snapshot every 30 ms on a 5,000-clip project.
@@ -434,6 +442,11 @@ if(TOGEDA_TESTS)
       media-corpus-test)
     add_executable(${t} tests/${t}.cpp)
     target_link_libraries(${t} PRIVATE daw_bridge_core)
+    add_test(NAME ${t} COMMAND ${t})
+    set_tests_properties(${t} PROPERTIES LABELS nightly ENVIRONMENT DAW_BRIDGE_CLAP_PATH=${CMAKE_BINARY_DIR}/test-clap)
+    if(TARGET test-clap-delay)
+      add_dependencies(${t} test-clap-delay)
+    endif()
   endforeach()
   # plugin-reopen-test: every plug-in's settings and sound through save and reopen (AU on a Mac, as the headless host).
   add_executable(plugin-reopen-test tests/plugin-reopen-test.cpp)
