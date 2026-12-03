@@ -260,3 +260,32 @@ fn a_held_step_chord_let_go_by_the_window_moves_step_input_on(cx: &mut TestAppCo
     let at: Vec<(i64, f64)> = doc.read_with(cx, |d, _| d.song.clips.iter().find(|x| x.id == c).unwrap().notes.clone().unwrap_or_default().iter().map(|n| (n.p, n.t)).collect());
     assert!(at.contains(&(67, after)), "G went in at {after}: {at:?}");
 }
+
+/// A track header's right-click menu deletes and duplicates the track, as the guide says (Leo 2026-12-03, "why there
+/// is no delete track").
+#[gpui::test]
+fn a_track_headers_menu_deletes_and_duplicates_the_track(cx: &mut TestAppContext) {
+    use super::timeline::timeline_menu::{CtxMenu, Ctx};
+    let (t, doc, cx, _dir) = open(cx);
+    let id = t.read_with(cx, |t, _| t.data.project.tracks[0].id.clone());
+    let names = |cx: &mut VisualTestContext| doc.read_with(cx, |d, _| d.song.tracks.iter().map(|x| x.name.clone()).collect::<Vec<_>>());
+    let before = names(cx);
+    let run = |label: &'static str, cx: &mut VisualTestContext| {
+        // A right press on a header selects its track first (open_menu).
+        doc.update(cx, |d, cx| d.select_track(Some(id.clone()), cx));
+        let items = t.update(cx, |t, cx| {
+            t.ctx_menu = Some(CtxMenu { at: gpui::point(gpui::px(10.), gpui::px(10.)), what: Ctx::Header { track: id.clone() } });
+            t.open_menu_items(cx).unwrap()
+        });
+        let (grey, act) = crate::kit::menu::find(&items, label).unwrap_or_else(|| panic!("{label}: {:?}", crate::kit::menu::labels(&items)));
+        assert!(!grey, "{label} is greyed");
+        cx.update(|window, cx| act(window, cx));
+        cx.run_until_parked();
+    };
+    run("Duplicate Track", cx);
+    assert_eq!(names(cx).len(), before.len() + 1, "a copy");
+    run("Delete Track", cx);
+    let after = names(cx);
+    assert_eq!(after.len(), before.len(), "{after:?}");
+    assert!(!doc.read_with(cx, |d, _| d.song.tracks.iter().any(|x| x.id == id)), "the track is gone");
+}

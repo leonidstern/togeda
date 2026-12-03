@@ -619,8 +619,8 @@ track. A MIDI track's header says **MIDI**.
   ![A protected Drums track](images/protected-track.png)
 - While renaming a track, **Tab** saves the name and opens the next track's,
   **Shift+Tab** the one before.
-- A new track goes right after the selected one. **Cmd+Delete** deletes the
-  selected tracks, in one undo step.
+- A new track goes right after the selected one. **Cmd+Delete**, or **Delete Track** in
+  the header's right-click menu, deletes the selected tracks, in one undo step.
 - **Cmd+Option+F** (**Find Track…**) finds a track by name and scrolls to it.
 - **Hide Track** in the header's menu hides it for you only. Other people
   still see it. **N Hidden · Show All** above the headers shows them all
