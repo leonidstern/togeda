@@ -884,7 +884,8 @@ In the piano roll:
   **double-click a note** to delete it.
 - **Preview** in the bar above the roll (on to start) plays what you touch on
   the track's instrument: a key you click, a note you click or add, and a
-  note you move to another pitch with the mouse or **↑ ↓**. Turn it off to
+  note you move to another pitch with the mouse or **↑ ↓**, each note as long
+  and as loud as it is. Turn it off to
   edit in silence; it stays as you left it for every MIDI track.
 - **Play notes from your Mac's keyboard.** Transport › **Computer MIDI Keyboard**
   (**Cmd+K**) turns the letter keys into a piano: **A S D F G H J K L ; '**
