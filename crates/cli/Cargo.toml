@@ -13,6 +13,7 @@ path = "src/main.rs"
 togeda-project = { path = "../project" }
 togeda-video = { path = "../video" }
 togeda-snapshot = { path = "../snapshot" }
+togeda-device = { path = "../device" }
 anyhow = "1"
 loro.workspace = true
 serde_json = "1"

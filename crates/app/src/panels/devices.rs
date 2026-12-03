@@ -501,11 +501,14 @@ impl DevicePanel {
         if inst && !t.midi { return Err(format!("{} is an instrument: put it on a MIDI track.", p.name)); }
         if inst && t.fx.iter().any(|s| s.inst) { return Err(format!("{} has an instrument already: swap it, or add another MIDI track.", t.name)); }
         let key = self.doc.update(cx, |d, _| d.edit.ed.new_id());
-        let s = NewFx { key: key.clone(), plugin: p.id.clone(), name: p.name.clone(), vendor: p.vendor.clone(), format: p.format.clone(), inst };
+        let dev = my_device(p)?;
+        let s = NewFx { key: key.clone(), plugin: if dev.is_some() { editor_core::devices::PLUGIN_ID.into() } else { p.id.clone() }, name: p.name.clone(), vendor: p.vendor.clone(), format: p.format.clone(), inst };
         let k = key.clone();
         self.write(&format!("Add {}", p.name), cx, |e, t| {
             e.add_fx(t, &s, index.is_none() || inst);
             if let Some(i) = index.filter(|_| !inst) { e.place_fx(t, &k, i, true); }
+            // A device from My Devices goes in with its file: the project keeps it (issue #631, DEV-7).
+            if let Some((state, params)) = &dev { e.set_fx_state(t, &k, editor_core::devices::PLUGIN_ID, state, params); }
         });
         self.sel = vec![key];
         Ok(())
@@ -514,8 +517,13 @@ impl DevicePanel {
         match self.pick.take() {
             Some(Pick::Swap(old)) => {
                 let key = self.doc.update(cx, |d, _| d.edit.ed.new_id());
-                let s = NewFx { key: key.clone(), plugin: p.id.clone(), name: p.name.clone(), vendor: p.vendor.clone(), format: p.format.clone(), inst: is_instrument(p) };
-                self.write(&format!("Swap for {}", p.name), cx, |e, t| e.swap_fx(t, &old, &s));
+                let dev = match my_device(p) { Ok(d) => d, Err(why) => { self.doc.update(cx, |d, _| d.last_step = Some(why)); return cx.notify(); } };
+                let s = NewFx { key: key.clone(), plugin: if dev.is_some() { editor_core::devices::PLUGIN_ID.into() } else { p.id.clone() }, name: p.name.clone(), vendor: p.vendor.clone(), format: p.format.clone(), inst: is_instrument(p) };
+                let k = key.clone();
+                self.write(&format!("Swap for {}", p.name), cx, |e, t| {
+                    e.swap_fx(t, &old, &s);
+                    if let Some((state, params)) = &dev { e.set_fx_state(t, &k, editor_core::devices::PLUGIN_ID, state, params); }
+                });
                 self.sel = vec![key];
             }
             _ => { if let Err(why) = self.add(p, cx) { self.doc.update(cx, |d, _| d.last_step = Some(why)); } }
@@ -547,7 +555,8 @@ impl DevicePanel {
                 let Some(p) = self.lib.as_ref().and_then(|l| l.read(cx).plugins.iter().find(|p| &p.id == id).cloned()) else { return };
                 let inst = is_instrument(&p);
                 let key = self.doc.update(cx, |d, _| d.edit.ed.new_id());
-                let s = NewFx { key: key.clone(), plugin: p.id.clone(), name: p.name.clone(), vendor: p.vendor.clone(), format: p.format.clone(), inst };
+                let dev = match my_device(&p) { Ok(d) => d, Err(why) => { self.doc.update(cx, |d, _| d.last_step = Some(why)); return cx.notify(); } };
+                let s = NewFx { key: key.clone(), plugin: if dev.is_some() { editor_core::devices::PLUGIN_ID.into() } else { p.id.clone() }, name: p.name.clone(), vendor: p.vendor.clone(), format: p.format.clone(), inst };
                 let t = self.doc.update(cx, |d, cx| {
                     let n = d.song.tracks.iter().filter(|t| t.midi == inst && t.kind == "audio").count() + 1;
                     // Live names a new instrument's track after it.
@@ -556,6 +565,7 @@ impl DevicePanel {
                     let t = d.write(&format!("Add {} on New Track", p.name), cx, |e| {
                         let t = if inst { e.add_midi_track(&name, None, last.as_deref()) } else { e.add_track(&name, None, last.as_deref()) };
                         e.add_fx(&t, &s, true);
+                        if let Some((state, params)) = &dev { e.set_fx_state(&t, &s.key, editor_core::devices::PLUGIN_ID, state, params); }
                         t
                     });
                     d.select_track(Some(t.clone()), cx);
@@ -1115,4 +1125,12 @@ mod tests {
         assert_eq!(foot_text(false, 0.0, None, 1), "1 param");
         assert_eq!(foot_text(true, 96.0, Some(0.1), 5), "Asleep: silent");
     }
+}
+
+/// A My Devices entry's settings, read from its file now (issue #631); None for any other plug-in.
+fn my_device(p: &PluginDesc) -> Result<Option<(String, Vec<project::edit::FxParam>)>, String> {
+    if !p.id.starts_with(editor_core::devices::MINE) { return Ok(None); }
+    let dir = editor_core::devices::dir().ok_or("No home folder for My Devices.")?;
+    let d = editor_core::devices::of_entry(&dir, &p.id).ok_or_else(|| format!("{} changed and doesn't check out: togeda device check shows why.", p.name))?;
+    Ok(Some(editor_core::devices::slot_settings(&d)))
 }

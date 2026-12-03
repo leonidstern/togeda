@@ -383,6 +383,25 @@ Select the **Main** track, the last header, for its Track View. Plug-ins
 there, such as a compressor or limiter, work on the whole mix. Exports print
 them into the mix. See [Export](09-export.md).
 
+### Devices you describe
+
+**Ask for the effect you hear in your head.** Tell Claude what you want, in
+Chat or with **Ask Agent…** ("a delay that ducks under the vocal, with a
+Wobble knob"), and Claude builds it as a **device**: an effect made of
+Togeda's own building blocks, with the knobs it needs. It plays like any
+plug-in, and you turn its knobs on its card.
+
+- A device lives inside the project. Everyone you share with hears it, with
+  nothing to install.
+- Ask for a change and Claude makes the next version. Your knob settings stay,
+  and Undo goes back to the version before.
+- Devices you keep go in **My Devices** (Music/Togeda/Devices), listed in the
+  browser's **Plug-ins** with the vendor you or Claude gave them. Drag one onto
+  a track like any plug-in.
+- A device can't open files, reach the network or play louder than +12 dBFS,
+  so a device someone sends you is safe to try.
+- Devices are effects for now. Instruments and MIDI devices come later.
+
 ### Commit Track
 
 **Share the sound, not the plug-ins.** **Commit Track** in a track's

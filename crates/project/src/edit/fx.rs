@@ -125,6 +125,13 @@ impl Editor {
         m.insert("bypass", bypass).unwrap();
         self.commit();
     }
+    /// Renames a plug-in's slot (a user device takes its file's name; issue #631).
+    pub fn rename_fx(&mut self, track: &str, key: &str, name: &str) {
+        if self.shut(track) { return; }
+        let Some(m) = self.fx_node(track).and_then(|d| Self::fx_map(&d, key)) else { return };
+        m.insert("name", name.trim().chars().take(64).collect::<String>().as_str()).unwrap();
+        self.commit();
+    }
     /// Folds a device to a strip in the chain, or opens it (not refused on a protected track: it's only the view).
     pub fn set_fx_folded(&mut self, track: &str, key: &str, folded: bool) {
         let Some(m) = self.fx_node(track).and_then(|d| Self::fx_map(&d, key)) else { return };

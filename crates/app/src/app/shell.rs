@@ -910,7 +910,10 @@ impl Shell {
                 let Ok(list) = timeline.read_with(cx, |t, _| t.live().map(|l| l.plugins.lock().unwrap().clone())) else { return };
                 let Some(list) = list.filter(|l| l.count != seen) else { continue };
                 seen = list.count;
-                if lib.update(cx, |l, cx| { l.plugins = list.list; l.scanning = list.scanning; l.app = true; cx.notify() }).is_err() { return; }
+                // My Devices (issue #631) sit beside the installed plug-ins, read again with each new list.
+                let mut all = list.list;
+                if let Some(d) = editor_core::devices::dir() { all.extend(editor_core::devices::as_plugins(&d)); }
+                if lib.update(cx, |l, cx| { l.plugins = all; l.scanning = list.scanning; l.app = true; cx.notify() }).is_err() { return; }
                 let _ = this.update(cx, |_, cx| cx.notify()); // the missing plug-ins bar reads the new list
             }
         }).detach();

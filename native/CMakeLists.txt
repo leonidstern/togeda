@@ -304,7 +304,7 @@ if(APPLE)
 endif()
 # plug_host/: plug-ins, their chains, helpers' shared memory, scans and outboard gear.
 daw_native_library(daw_plugin_host plugin_host/Chain.cpp plugin_host/Spectrum.cpp plugin_host/Hardware.cpp
-  plugin_host/RemoteHost.cpp plugin_host/TestHost.cpp plugin_host/Scan.cpp plugin_host/Workgroup.cpp)
+  plugin_host/RemoteHost.cpp plugin_host/TestHost.cpp plugin_host/DeviceHost.cpp plugin_host/Scan.cpp plugin_host/Workgroup.cpp)
 target_link_libraries(daw_plugin_host PUBLIC daw_base daw_realtime daw_io)
 # services/: what the socket and the C interface offer. The native engine (NativeEngine.h) is Togeda's own C++
 # engine and media code played through io/.
@@ -372,9 +372,9 @@ endif()
 
 # ---------- tools/ ----------
 # togeda-render: a project's mix with no app (headless agents, `togeda bounce`). Only the engine and media.
-add_executable(togeda-render tools/togeda-render.cpp)
+add_executable(togeda-render tools/togeda-render.cpp plugin_host/DeviceHost.cpp)  # user devices: `device` (issue #631)
 target_link_libraries(togeda-render PRIVATE daw_core daw_media)
-target_include_directories(togeda-render PRIVATE media)  # Decode.h
+target_include_directories(togeda-render PRIVATE media plugin_host wire)  # Decode.h, DeviceHost.h
 # Small (rec 9): unused code left out at link time, symbols stripped; still -O3 (renders as fast as before).
 if(APPLE)
   target_link_options(togeda-render PRIVATE -Wl,-dead_strip -Wl,-x -Wl,-S)
@@ -430,6 +430,9 @@ if(TOGEDA_TESTS)
   # A plug-in's output made safe (NaN, unwritten) and the slowest plug-in named (recs 19 and 22).
   add_executable(chain-safety-test tests/chain-safety-test.cpp)
   target_link_libraries(chain-safety-test PRIVATE daw_plugin_host)
+  # User devices (issue #631): programs checked again, the delay's timing, settings, swaps, limits.
+  add_executable(device-host-test tests/device-host-test.cpp)
+  target_link_libraries(device-host-test PRIVATE daw_plugin_host)
   # Not in CI. native-load-bench: Native playback under load, old priorities vs real time and workgroups (takes
   # the whole machine).
   # native-edit-bench: the engine while the person edits, a snapshot every 30 ms on a 5,000-clip project.

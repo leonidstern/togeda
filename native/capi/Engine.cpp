@@ -1,6 +1,7 @@
 // The engine inside another program: see togeda_engine.h. Set up as tools/daw-bridge-headless.cpp sets up its own; on a
 // Mac, EngineMac.mm adds what the bridge needs from the Mac (the Mac's networking, AVFoundation, the microphone, MIDI,
 // the audio interface, Audio Units).
+#include "DeviceHost.h"
 #include "togeda_engine.h"
 
 #include <algorithm>
@@ -166,6 +167,7 @@ std::unique_ptr<Host> makeHostFor(const std::string& format, const fs::path& dat
     if (format == "CLAP") return makeClapHost(dataDir, dirsFrom("DAW_BRIDGE_CLAP_PATH"), post);
 #endif
     if (format == "Test") return makeTestHost();
+    if (format == "Togeda") return makeDeviceHost();  // user devices (issue #631)
     return nullptr;
 }
 
@@ -312,6 +314,7 @@ extern "C" TogedaEngine* togeda_engine_start(const TogedaEngineConfig* c, char* 
     if (formats.find("clap") != std::string::npos) add("CLAP");
 #endif
     if (formats.find("test") != std::string::npos) add("Test");
+    add("Togeda");  // user devices (issue #631): part of the app, whatever formats are picked
 #ifdef __APPLE__
     // MIDI controllers, the audio interface for outboard gear and the microphone.
     e->bridge->setMidi(makeSystemMidi());

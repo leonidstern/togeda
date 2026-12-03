@@ -1,0 +1,741 @@
+// User devices (DeviceHost.h, issue #631 DEV-2, DEV-3, DEV-5).
+#include "DeviceHost.h"
+
+#include <algorithm>
+#include <array>
+#include <atomic>
+#include <cmath>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <sstream>
+#include <vector>
+
+#include "daw/rt.h"
+
+namespace bridge {
+
+namespace {
+
+constexpr int kMaxParams = 32, kMaxNodes = 64, kMaxSlots = 8, kMaxTokens = 256, kStack = 32;
+constexpr double kOutLimit = 4.0;  // +12 dBFS: a device never plays louder
+constexpr double kPi = 3.14159265358979323846;
+
+enum Kind : uint8_t { kGain, kMix, kPan, kFilter, kDelay, kAllpass, kComb, kLfo, kEnv, kFollower, kSaturate, kCompress, kSh, kSlew, kNoise, kKinds };
+struct KindInfo { const char* name; int inputs; };
+constexpr KindInfo kKindInfo[kKinds] = {
+    {"gain", 2}, {"mix", 2}, {"pan", 2}, {"filter", 4}, {"delay", 3}, {"allpass", 3}, {"comb", 4},
+    {"lfo", 3}, {"env", 5}, {"follower", 3}, {"saturate", 2}, {"compress", 7}, {"sh", 2}, {"slew", 2}, {"noise", 0},
+};
+
+enum Op : uint8_t {
+    oConst, oParam, oNode, oIn, oSide, oSr, oBeat,                                                // push
+    oNeg, oNot, oSin, oCos, oTan, oTanh, oExp, oLog, oLog2, oSqrt, oAbs, oFloor, oCeil, oFract,  // one in
+    oDb, oToDb, oMtof, oFtom, oSign,
+    oAdd, oSub, oMul, oDiv, oMod, oPow, oLt, oGt, oLe, oGe, oEq, oNe, oAnd, oOr, oMin, oMax,      // two in
+    oClamp, oSel,                                                                                // three in
+};
+struct Tok { Op op; uint16_t i = 0; double k = 0; };
+using Expr = std::vector<Tok>;
+
+struct NamedOp { const char* name; Op op; };
+constexpr NamedOp kNamed[] = {
+    {"neg", oNeg}, {"not", oNot}, {"sin", oSin}, {"cos", oCos}, {"tan", oTan}, {"tanh", oTanh}, {"exp", oExp},
+    {"log", oLog}, {"log2", oLog2}, {"sqrt", oSqrt}, {"abs", oAbs}, {"floor", oFloor}, {"ceil", oCeil},
+    {"fract", oFract}, {"db", oDb}, {"todb", oToDb}, {"mtof", oMtof}, {"ftom", oFtom}, {"sign", oSign},
+    {"+", oAdd}, {"-", oSub}, {"*", oMul}, {"/", oDiv}, {"%", oMod}, {"^", oPow}, {"pow", oPow}, {"<", oLt},
+    {">", oGt}, {"<=", oLe}, {">=", oGe}, {"==", oEq}, {"!=", oNe}, {"and", oAnd}, {"or", oOr}, {"min", oMin},
+    {"max", oMax}, {"clamp", oClamp}, {"sel", oSel},
+};
+int arity(Op o) { return o <= oBeat ? 0 : o <= oSign ? 1 : o <= oMax ? 2 : 3; }
+
+struct ParamDesc {
+    std::string id, label, unit;
+    double min = 0, max = 1, def = 0;
+    bool log = false;
+    int steps = 0;
+    std::vector<std::string> choices;
+    double plain(double n) const {
+        n = std::clamp(n, 0.0, 1.0);
+        double v = log ? min * std::pow(max / min, n) : min + n * (max - min);
+        if (steps > 1) { const double s = (max - min) / (steps - 1); v = min + std::round((v - min) / s) * s; }
+        return v;
+    }
+    double norm(double v) const {
+        if (max <= min) return 0;
+        v = std::clamp(v, min, max);
+        return log ? std::log(v / min) / std::log(max / min) : (v - min) / (max - min);
+    }
+    std::string text(double v) const {
+        if (!choices.empty()) {
+            const size_t i = size_t(std::clamp(std::lround(v), 0L, long(choices.size()) - 1));
+            return choices[i];
+        }
+        char b[48];
+        const double a = std::fabs(v);
+        std::snprintf(b, sizeof b, a >= 100 || steps > 1 ? "%.0f" : a >= 10 ? "%.1f" : "%.2f", v);
+        return unit.empty() ? std::string(b) : std::string(b) + " " + unit;
+    }
+};
+
+struct NodeDesc { Kind kind; std::string option; double optNum = 0; std::vector<Expr> in; };
+
+struct Program {
+    std::string name, by, body, source;  // body: the text before `values`, as it came
+    int version = 1;
+    double tail = 0;
+    std::vector<ParamDesc> params;
+    std::vector<NodeDesc> nodes;
+    int output = -1;  // -1: nothing (passes the input through)
+    std::vector<double> values;
+};
+
+std::string rest(std::istringstream& is) {
+    std::string r;
+    std::getline(is, r);
+    if (!r.empty() && r[0] == ' ') r.erase(0, 1);
+    return r;
+}
+
+bool num(const std::string& s, double& out) {
+    if (s.empty()) return false;
+    char* end = nullptr;
+    out = std::strtod(s.c_str(), &end);
+    return end && *end == 0 && std::isfinite(out);
+}
+
+// Reads and checks a program (crates/device's `program`). False with `err` when it doesn't check out.
+bool parse(const std::string& text, Program& p, std::string& err) {
+    if (text.size() > 512 * 1024) { err = "device too large"; return false; }
+    std::istringstream lines(text);
+    std::string line;
+    if (!std::getline(lines, line) || line != "TDV1") { err = "not a Togeda device"; return false; }
+    std::string body = "TDV1\n";
+    const auto fail = [&](const std::string& why) { err = "device: " + why + " (" + line.substr(0, 60) + ")"; return false; };
+    while (std::getline(lines, line)) {
+        if (line == "source") {
+            std::ostringstream src;
+            src << lines.rdbuf();
+            p.source = src.str();
+            break;
+        }
+        std::istringstream is(line);
+        std::string key;
+        is >> key;
+        if (key != "values") body += line + "\n";
+        if (key == "name") p.name = rest(is);
+        else if (key == "by") p.by = rest(is);
+        else if (key == "version") { double v = 1; std::string s; is >> s; if (num(s, v)) p.version = int(v); }
+        else if (key == "tail") { std::string s; is >> s; double v = 0; if (num(s, v)) p.tail = std::clamp(v, 0.0, 10.0); }
+        else if (key == "param") {
+            ParamDesc d;
+            std::string mn, mx, df, curve, st, unit;
+            is >> d.id >> mn >> mx >> df >> curve >> st >> unit;
+            d.label = rest(is);
+            double steps = 0;
+            if (!num(mn, d.min) || !num(mx, d.max) || !num(df, d.def) || !num(st, steps) || d.max <= d.min) return fail("bad param");
+            d.log = curve == "log";
+            if (d.log && d.min <= 0) return fail("log param below 0");
+            d.steps = int(std::clamp(steps, 0.0, 1024.0));
+            d.unit = unit == "-" ? "" : unit;
+            if (d.label.empty()) d.label = d.id;
+            if (p.params.size() >= size_t(kMaxParams)) return fail("too many params");
+            p.params.push_back(std::move(d));
+        } else if (key == "choice") {
+            if (p.params.empty() || p.params.back().choices.size() >= 16) return fail("choice without a param");
+            p.params.back().choices.push_back(rest(is));
+        } else if (key == "node") {
+            std::string k, opt;
+            is >> k >> opt;
+            NodeDesc n{kKinds, opt, 0, {}};
+            for (int i = 0; i < kKinds; ++i) if (k == kKindInfo[i].name) n.kind = Kind(i);
+            if (n.kind == kKinds) return fail("unknown block");
+            if (p.nodes.size() >= size_t(kMaxNodes)) return fail("too many blocks");
+            double v = 0;
+            if (num(opt, v)) n.optNum = v;
+            if (n.kind == kDelay) n.optNum = std::clamp(n.optNum, 1.0, 4000.0);
+            if (n.kind == kAllpass || n.kind == kComb) n.optNum = std::clamp(n.optNum, 1.0, 1000.0);
+            p.nodes.push_back(std::move(n));
+        } else if (key == "in") {
+            if (p.nodes.empty()) return fail("input without a block");
+            std::string slot;
+            is >> slot;
+            Expr e;
+            std::string t;
+            int depth = 0, most = 0;
+            while (is >> t) {
+                Tok tok{oConst};
+                double v = 0;
+                if (t[0] == 'k' && num(t.substr(1), v)) { tok = {oConst, 0, v}; }
+                else if ((t[0] == 'p' || t[0] == 'n') && t.size() > 1 && num(t.substr(1), v) && v >= 0 && v < 1024) {
+                    tok = {t[0] == 'p' ? oParam : oNode, uint16_t(v), 0};
+                } else if (t == "i") tok = {oIn};
+                else if (t == "s") tok = {oSide};
+                else if (t == "sr") tok = {oSr};
+                else if (t == "beat") tok = {oBeat};
+                else {
+                    bool found = false;
+                    for (const auto& n : kNamed) if (t == n.name) { tok = {n.op}; found = true; break; }
+                    if (!found) return fail("unknown part " + t);
+                }
+                const int a = arity(tok.op);
+                if (depth < a) return fail("expr reads more than it has");
+                depth += a == 0 ? 1 : 1 - a;
+                most = std::max(most, depth);
+                e.push_back(tok);
+            }
+            if (depth != 1 || most > kStack || e.size() > size_t(kMaxTokens)) return fail("bad expr");
+            if (p.nodes.back().in.size() >= size_t(kMaxSlots)) return fail("too many inputs");
+            p.nodes.back().in.push_back(std::move(e));
+        } else if (key == "output") {
+            std::string s;
+            is >> s;
+            double v = -1;
+            if (!num(s, v)) return fail("bad output");
+            p.output = int(v);
+        } else if (key == "values") {
+            std::string s;
+            while (is >> s) { double v = 0; p.values.push_back(num(s, v) ? std::clamp(v, 0.0, 1.0) : 0.0); }
+        } else if (!key.empty()) {
+            return fail("unknown line");  // a newer program: refuse rather than play it half
+        }
+    }
+    // Names in range, and every block has its inputs.
+    for (const auto& n : p.nodes) {
+        if (int(n.in.size()) != kKindInfo[n.kind].inputs) { line = kKindInfo[n.kind].name; return fail("wrong number of inputs"); }
+        for (const auto& e : n.in)
+            for (const auto& t : e)
+                if ((t.op == oParam && t.i >= p.params.size()) || (t.op == oNode && t.i >= p.nodes.size())) { line = kKindInfo[n.kind].name; return fail("name out of range"); }
+    }
+    if (p.output >= int(p.nodes.size()) || (p.output < 0 && !p.nodes.empty())) { line = "output"; return fail("no output"); }
+    p.body = body;
+    return true;
+}
+
+// One sample of an expr for one channel. A stack the parser checked: never deeper than kStack.
+struct Vals {
+    const double* params;
+    const double (*nodes)[2];
+    double in[2], side[2], sr, beat;
+};
+inline double evalExpr(const Expr& e, const Vals& v, int c) DAW_NONBLOCKING {
+    double st[kStack];
+    int sp = 0;
+    for (const Tok& t : e) {
+        switch (t.op) {
+            case oConst: st[sp++] = t.k; break;
+            case oParam: st[sp++] = v.params[t.i]; break;
+            case oNode: st[sp++] = v.nodes[t.i][c]; break;
+            case oIn: st[sp++] = v.in[c]; break;
+            case oSide: st[sp++] = v.side[c]; break;
+            case oSr: st[sp++] = v.sr; break;
+            case oBeat: st[sp++] = v.beat; break;
+            default: {
+                const int a = arity(t.op);
+                double* x = &st[sp - a];
+                double r = 0;
+                switch (t.op) {
+                    case oNeg: r = -x[0]; break;
+                    case oNot: r = x[0] == 0 ? 1 : 0; break;
+                    case oSin: r = std::sin(x[0]); break;
+                    case oCos: r = std::cos(x[0]); break;
+                    case oTan: r = std::tan(x[0]); break;
+                    case oTanh: r = std::tanh(x[0]); break;
+                    case oExp: r = std::exp(std::min(x[0], 80.0)); break;
+                    case oLog: r = x[0] > 0 ? std::log(x[0]) : 0; break;
+                    case oLog2: r = x[0] > 0 ? std::log2(x[0]) : 0; break;
+                    case oSqrt: r = x[0] > 0 ? std::sqrt(x[0]) : 0; break;
+                    case oAbs: r = std::fabs(x[0]); break;
+                    case oFloor: r = std::floor(x[0]); break;
+                    case oCeil: r = std::ceil(x[0]); break;
+                    case oFract: r = x[0] - std::floor(x[0]); break;
+                    case oDb: r = std::pow(10.0, std::min(x[0], 200.0) / 20.0); break;
+                    case oToDb: r = x[0] > 1e-10 ? 20 * std::log10(x[0]) : -200; break;
+                    case oMtof: r = 440.0 * std::pow(2.0, std::clamp(x[0] - 69.0, -200.0, 200.0) / 12.0); break;
+                    case oFtom: r = x[0] > 0 ? 69 + 12 * std::log2(x[0] / 440.0) : 0; break;
+                    case oSign: r = x[0] > 0 ? 1 : x[0] < 0 ? -1 : 0; break;
+                    case oAdd: r = x[0] + x[1]; break;
+                    case oSub: r = x[0] - x[1]; break;
+                    case oMul: r = x[0] * x[1]; break;
+                    case oDiv: r = x[1] == 0 ? 0 : x[0] / x[1]; break;
+                    case oMod: r = x[1] == 0 ? 0 : std::fmod(x[0], x[1]); break;
+                    case oPow: r = std::pow(x[0], x[1]); break;
+                    case oLt: r = x[0] < x[1]; break;
+                    case oGt: r = x[0] > x[1]; break;
+                    case oLe: r = x[0] <= x[1]; break;
+                    case oGe: r = x[0] >= x[1]; break;
+                    case oEq: r = x[0] == x[1]; break;
+                    case oNe: r = x[0] != x[1]; break;
+                    case oAnd: r = x[0] != 0 && x[1] != 0; break;
+                    case oOr: r = x[0] != 0 || x[1] != 0; break;
+                    case oMin: r = std::min(x[0], x[1]); break;
+                    case oMax: r = std::max(x[0], x[1]); break;
+                    case oClamp: r = std::max(x[1], std::min(x[0], x[2])); break;
+                    case oSel: r = x[0] != 0 ? x[1] : x[2]; break;
+                    default: break;
+                }
+                sp -= a;
+                st[sp++] = std::isfinite(r) ? r : 0;
+            }
+        }
+    }
+    return sp == 1 ? st[0] : 0;
+}
+
+inline double msCoef(double ms, double sr) { return ms <= 0 ? 0 : std::exp(-1.0 / (std::max(ms, 0.01) * 0.001 * sr)); }
+
+// What a block keeps between samples. One struct for every kind: a block uses only its own fields.
+struct NodeState {
+    std::vector<float> buf[2];  // delay, allpass, comb
+    int w = 0;
+    double last[2] = {0, 0};    // delay's time, comb's damping, filter's integrators…
+    double ic1[2] = {0, 0}, ic2[2] = {0, 0};
+    double fc = -1, fq = -1, fdb = -99, a1 = 0, a2 = 0, a3 = 0, m0 = 0, m1 = 0, m2 = 1;
+    double phase = 0, held = 0, level = 0, gr = 0;
+    int stage = 0;  // env: 0 off, 1 attack, 2 decay/sustain, 3 release
+    double prevTrig = 0;
+    uint32_t rnd = 0x9e3779b9u;
+};
+
+class Runtime {
+public:
+    Runtime(std::shared_ptr<const Program> p, double rate) : prog(std::move(p)), sr_(rate) {
+        const size_t np = prog->params.size(), nn = prog->nodes.size();
+        for (size_t i = 0; i < np; ++i) {
+            const double n = i < prog->values.size() ? prog->values[i] : prog->params[i].norm(prog->params[i].def);
+            vals[i].store(float(n));
+            smooth_[i] = prog->params[i].plain(n);
+        }
+        st_.resize(nn);
+        out_.assign(nn, {0.0, 0.0});
+        for (size_t i = 0; i < nn; ++i) {
+            const auto& n = prog->nodes[i];
+            if (n.kind == kDelay || n.kind == kAllpass || n.kind == kComb) {
+                const size_t len = size_t(std::ceil(n.optNum * 0.001 * rate)) + 4;
+                st_[i].buf[0].assign(len, 0.0f);
+                st_[i].buf[1].assign(len, 0.0f);
+            }
+            st_[i].rnd ^= uint32_t(i * 2654435761u);
+        }
+        smoothCoef_ = msCoef(20, rate);
+    }
+    std::shared_ptr<const Program> prog;
+    std::array<std::atomic<float>, kMaxParams> vals{};  // normalised, set by the main thread
+
+    void reset() {
+        for (auto& s : st_) {
+            for (auto& b : s.buf) std::fill(b.begin(), b.end(), 0.0f);
+            s.ic1[0] = s.ic1[1] = s.ic2[0] = s.ic2[1] = 0;
+            s.level = s.gr = s.held = 0;
+            s.stage = 0;
+            s.last[0] = s.last[1] = 0;
+        }
+        for (auto& o : out_) o = {0, 0};
+    }
+
+    // Processes `frames` from in to out (the same buffers allowed). Audio thread: no allocation, no locks.
+    void process(const float* inL, const float* inR, float* outL, float* outR, int frames, const BlockTime& t, int& clipped) DAW_NONBLOCKING {
+        const Program& p = *prog;
+        const size_t np = p.params.size();
+        double target[kMaxParams];
+        for (size_t i = 0; i < np; ++i) target[i] = p.params[i].plain(vals[i].load(std::memory_order_relaxed));
+        if (p.output < 0) {
+            for (int s = 0; s < frames; ++s) { outL[s] = inL[s]; outR[s] = inR[s]; }
+            return;
+        }
+        const double q0 = quartersOf(t), qps = t.bpm / 60.0 / t.rate;
+        const size_t nn = p.nodes.size();
+        Vals v{smooth_, reinterpret_cast<const double (*)[2]>(out_.data()), {0, 0}, {0, 0}, sr_, 0};
+        static_assert(sizeof(std::array<double, 2>) == sizeof(double[2]), "node outputs are read as double[2]");
+        double inv[kMaxSlots][2];
+        for (int s = 0; s < frames; ++s) {
+            for (size_t i = 0; i < np; ++i) {
+                const auto& pd = p.params[i];
+                smooth_[i] = pd.steps > 1 ? target[i] : target[i] + (smooth_[i] - target[i]) * smoothCoef_;
+            }
+            v.in[0] = inL[s];
+            v.in[1] = inR[s];
+            v.beat = beat_ = q0 + s * qps;
+            // A delay plays what it was given before: its output comes first, so blocks may feed back through it.
+            for (size_t n = 0; n < nn; ++n) {
+                if (p.nodes[n].kind != kDelay) continue;
+                NodeState& ns = st_[n];
+                for (int c = 0; c < 2; ++c) out_[n][c] = read(ns, c, ns.last[c]);
+            }
+            for (size_t n = 0; n < nn; ++n) {
+                const NodeDesc& nd = p.nodes[n];
+                const int k = int(nd.in.size());
+                for (int j = 0; j < k; ++j) {
+                    inv[j][0] = evalExpr(nd.in[j], v, 0);
+                    inv[j][1] = evalExpr(nd.in[j], v, 1);
+                }
+                run(nd, st_[n], inv, out_[n]);
+            }
+            double l = out_[size_t(p.output)][0], r = out_[size_t(p.output)][1];
+            if (!std::isfinite(l)) l = 0;
+            if (!std::isfinite(r)) r = 0;
+            if (std::fabs(l) > kOutLimit || std::fabs(r) > kOutLimit) ++clipped;
+            outL[s] = float(std::clamp(l, -kOutLimit, kOutLimit));
+            outR[s] = float(std::clamp(r, -kOutLimit, kOutLimit));
+        }
+        // Keep node outputs finite so one bad sample doesn't stay in the graph.
+        for (auto& o : out_) for (double& x : o) if (!std::isfinite(x)) x = 0;
+    }
+
+private:
+    double sr_;
+    double smooth_[kMaxParams] = {};
+    double smoothCoef_ = 0;
+    std::vector<NodeState> st_;
+    std::vector<std::array<double, 2>> out_;
+
+    double read(const NodeState& ns, int c, double ms) const DAW_NONBLOCKING {
+        const auto& b = ns.buf[c];
+        const double len = double(b.size());
+        const double d = std::clamp(ms * 0.001 * sr_, 1.0, len - 2);
+        double pos = ns.w - d;
+        while (pos < 0) pos += len;
+        const size_t i0 = size_t(pos) % b.size(), i1 = (i0 + 1) % b.size();
+        const double f = pos - std::floor(pos);
+        return b[i0] + (b[i1] - b[i0]) * f;
+    }
+    static void write(NodeState& ns, int c, double x) DAW_NONBLOCKING {
+        ns.buf[c][size_t(ns.w)] = std::isfinite(x) ? float(std::clamp(x, -kOutLimit * 4, kOutLimit * 4)) : 0.0f;
+    }
+    static void advance(NodeState& ns) DAW_NONBLOCKING { if (++ns.w >= int(ns.buf[0].size())) ns.w = 0; }
+    static double rnd(NodeState& ns) DAW_NONBLOCKING {
+        ns.rnd ^= ns.rnd << 13; ns.rnd ^= ns.rnd >> 17; ns.rnd ^= ns.rnd << 5;
+        return double(ns.rnd) / 2147483648.0 - 1.0;
+    }
+
+    void filterCoefs(NodeState& s, const std::string& type, double fc, double q, double db) DAW_NONBLOCKING {
+        fc = std::clamp(fc, 10.0, 0.49 * sr_);
+        q = std::clamp(q, 0.1, 40.0);
+        db = std::clamp(db, -48.0, 48.0);
+        if (std::fabs(fc - s.fc) < 1e-6 && std::fabs(q - s.fq) < 1e-6 && std::fabs(db - s.fdb) < 1e-6) return;
+        s.fc = fc; s.fq = q; s.fdb = db;
+        const double A = std::pow(10.0, db / 40.0);
+        double g = std::tan(kPi * fc / sr_), k = 1.0 / q;
+        if (type == "lowshelf") g /= std::sqrt(A);
+        else if (type == "highshelf") g *= std::sqrt(A);
+        else if (type == "peak") k = 1.0 / (q * A);
+        s.a1 = 1.0 / (1.0 + g * (g + k));
+        s.a2 = g * s.a1;
+        s.a3 = g * s.a2;
+        s.m0 = 0; s.m1 = 0; s.m2 = 1;  // lp
+        if (type == "hp") { s.m0 = 1; s.m1 = -k; s.m2 = -1; }
+        else if (type == "bp") { s.m0 = 0; s.m1 = 1; s.m2 = 0; }
+        else if (type == "notch") { s.m0 = 1; s.m1 = -k; s.m2 = 0; }
+        else if (type == "peak") { s.m0 = 1; s.m1 = k * (A * A - 1); s.m2 = 0; }
+        else if (type == "lowshelf") { s.m0 = 1; s.m1 = k * (A - 1); s.m2 = A * A - 1; }
+        else if (type == "highshelf") { s.m0 = A * A; s.m1 = k * (1 - A) * A; s.m2 = 1 - A * A; }
+    }
+
+    void run(const NodeDesc& nd, NodeState& s, const double (*in)[2], std::array<double, 2>& out) DAW_NONBLOCKING {
+        switch (nd.kind) {
+            case kGain:
+                for (int c = 0; c < 2; ++c) out[c] = in[0][c] * std::pow(10.0, std::clamp(in[1][c], -200.0, 48.0) / 20.0);
+                break;
+            case kMix:
+                for (int c = 0; c < 2; ++c) out[c] = in[0][c] + in[1][c];
+                break;
+            case kPan: {
+                const double a = (std::clamp(in[1][0], -1.0, 1.0) + 1) * 0.25 * kPi;
+                out[0] = in[0][0] * std::cos(a) * std::sqrt(2.0);
+                out[1] = in[0][1] * std::sin(a) * std::sqrt(2.0);
+                break;
+            }
+            case kFilter: {
+                // Andrew Simper's state-variable filter (Cytomic, 2013), coefficients only when they change.
+                filterCoefs(s, nd.option, in[1][0], in[2][0], in[3][0]);
+                for (int c = 0; c < 2; ++c) {
+                    const double v0 = in[0][c], v3 = v0 - s.ic2[c];
+                    const double v1 = s.a1 * s.ic1[c] + s.a2 * v3, v2 = s.ic2[c] + s.a2 * s.ic1[c] + s.a3 * v3;
+                    s.ic1[c] = 2 * v1 - s.ic1[c];
+                    s.ic2[c] = 2 * v2 - s.ic2[c];
+                    out[c] = s.m0 * v0 + s.m1 * v1 + s.m2 * v2;
+                }
+                break;
+            }
+            case kDelay:
+                // Its output was read before the others ran (Runtime::process); now it takes its input.
+                for (int c = 0; c < 2; ++c) {
+                    write(s, c, in[0][c] + std::clamp(in[2][c], -0.999, 0.999) * out[c]);
+                    s.last[c] = in[1][c];
+                }
+                advance(s);
+                break;
+            case kAllpass:
+                for (int c = 0; c < 2; ++c) {
+                    const double g = std::clamp(in[2][c], -0.99, 0.99), d = read(s, c, in[1][c]);
+                    const double w = in[0][c] + g * d;
+                    write(s, c, w);
+                    out[c] = d - g * w;
+                }
+                advance(s);
+                break;
+            case kComb:
+                for (int c = 0; c < 2; ++c) {
+                    const double d = read(s, c, in[1][c]), damp = std::clamp(in[3][c], 0.0, 0.99);
+                    s.last[c] = d * (1 - damp) + s.last[c] * damp;
+                    write(s, c, in[0][c] + std::clamp(in[2][c], -0.999, 0.999) * s.last[c]);
+                    out[c] = d;
+                }
+                advance(s);
+                break;
+            case kLfo: {
+                double ph;
+                if (in[1][0] > 0) {
+                    ph = beat_ / in[1][0];  // one cycle every `beats` quarter notes, from the song's position
+                } else {
+                    s.phase += std::clamp(in[0][0], 0.0, sr_ * 0.5) / sr_;
+                    s.phase -= std::floor(s.phase);
+                    ph = s.phase;
+                }
+                ph += in[2][0];
+                ph -= std::floor(ph);
+                double y;
+                if (nd.option == "tri") y = 4 * std::fabs(ph - 0.5) - 1;
+                else if (nd.option == "saw") y = 2 * ph - 1;
+                else if (nd.option == "square") y = ph < 0.5 ? 1 : -1;
+                else if (nd.option == "random") { if (ph < s.prevTrig) s.held = rnd(s); y = s.held; }
+                else y = std::sin(2 * kPi * ph);
+                s.prevTrig = ph;
+                out[0] = out[1] = y;
+                break;
+            }
+            case kEnv: {
+                const bool gate = in[0][0] > 0.5;
+                const double a = std::max(in[1][0], 0.1), d = std::max(in[2][0], 0.1), sus = std::clamp(in[3][0], 0.0, 1.0), r = std::max(in[4][0], 0.1);
+                if (gate && (s.stage == 0 || s.stage == 3)) s.stage = 1;
+                if (!gate && s.stage != 0) s.stage = 3;
+                if (s.stage == 1) { s.level += 1000.0 / (a * sr_); if (s.level >= 1) { s.level = 1; s.stage = 2; } }
+                else if (s.stage == 2) { s.level = std::max(sus, s.level - 1000.0 / (d * sr_)); }
+                else if (s.stage == 3) { s.level -= 1000.0 / (r * sr_); if (s.level <= 0) { s.level = 0; s.stage = 0; } }
+                out[0] = out[1] = s.level;
+                break;
+            }
+            case kFollower: {
+                const double x = std::max(std::fabs(in[0][0]), std::fabs(in[0][1]));
+                const double coef = msCoef(x > s.level ? in[1][0] : in[2][0], sr_);
+                s.level = x + (s.level - x) * coef;
+                out[0] = out[1] = std::min(s.level, 1.0);
+                break;
+            }
+            case kSaturate: {
+                const double g = std::pow(10.0, std::clamp(in[1][0], -24.0, 48.0) / 20.0);
+                for (int c = 0; c < 2; ++c) {
+                    const double x = in[0][c] * g;
+                    if (nd.option == "hard") out[c] = std::clamp(x, -1.0, 1.0);
+                    else if (nd.option == "tube") out[c] = x >= 0 ? std::tanh(x) : std::tanh(0.7 * x) / 0.7 * 0.9;
+                    else out[c] = std::tanh(x);
+                }
+                break;
+            }
+            case kCompress: {
+                const double key = std::max(std::fabs(in[1][0]), std::fabs(in[1][1]));
+                const double db = key > 1e-6 ? 20 * std::log10(key) : -120;
+                const double thr = in[2][0], ratio = std::max(in[3][0], 1.0);
+                const double want = db > thr ? (db - thr) * (1 - 1 / ratio) : 0;
+                s.gr = want + (s.gr - want) * msCoef(want > s.gr ? in[4][0] : in[5][0], sr_);
+                const double g = std::pow(10.0, (std::clamp(in[6][0], -24.0, 48.0) - s.gr) / 20.0);
+                for (int c = 0; c < 2; ++c) out[c] = in[0][c] * g;
+                break;
+            }
+            case kSh:
+                if (in[1][0] > 0.5 && s.prevTrig <= 0.5) { s.last[0] = in[0][0]; s.last[1] = in[0][1]; }
+                s.prevTrig = in[1][0];
+                out[0] = s.last[0];
+                out[1] = s.last[1];
+                break;
+            case kSlew: {
+                const double coef = msCoef(in[1][0], sr_);
+                for (int c = 0; c < 2; ++c) { s.last[c] = in[0][c] + (s.last[c] - in[0][c]) * coef; out[c] = s.last[c]; }
+                break;
+            }
+            case kNoise:
+                out[0] = rnd(s);
+                out[1] = rnd(s);
+                break;
+            default: break;
+        }
+    }
+
+    double beat_ = 0;
+};
+
+// The plug-in: the playing runtime, and a new one handed over by the main thread (setState) and crossfaded in.
+class DevicePlugin final : public Plugin {
+public:
+    DevicePlugin(double rate, int maxFrames) : rate_(rate), maxFrames_(maxFrames) {
+        auto empty = std::make_shared<Program>();
+        latest_ = new Runtime(empty, rate);
+        cur_ = latest_;
+        tmpL_.assign(size_t(maxFrames), 0.0f);
+        tmpR_.assign(size_t(maxFrames), 0.0f);
+        dryL_.assign(size_t(maxFrames), 0.0f);
+        dryR_.assign(size_t(maxFrames), 0.0f);
+    }
+    ~DevicePlugin() override {
+        delete pending_.exchange(nullptr);
+        delete dead_.exchange(nullptr);
+        delete old_;
+        delete cur_;
+    }
+    bool load(const std::string& text, std::string& err) {
+        auto p = std::make_shared<Program>();
+        if (!parse(text, *p, err)) return false;
+        // Values the program doesn't carry keep the ones of a param with the same name.
+        if (p->values.size() < p->params.size()) {
+            const Program& was = *latest_->prog;
+            for (size_t i = p->values.size(); i < p->params.size(); ++i) {
+                double v = p->params[i].norm(p->params[i].def);
+                for (size_t j = 0; j < was.params.size(); ++j)
+                    if (was.params[j].id == p->params[i].id && was.params[j].choices.size() == p->params[i].choices.size())
+                        v = p->params[i].norm(was.params[j].plain(latest_->vals[j].load()));
+                p->values.push_back(v);
+            }
+        }
+        collect();
+        auto* r = new Runtime(p, rate_);
+        delete pending_.exchange(r);  // one never played: nobody else has it
+        latest_ = r;
+        return true;
+    }
+
+    int latency() override { return 0; }
+    double tailSeconds() override { return latest_->prog->tail; }
+    void reset() override {
+        cur_->reset();
+        if (old_ && retire(old_)) old_ = nullptr;
+    }
+    bool process(float* left, float* right, int frames, const BlockTime& t) override DAW_NONBLOCKING {
+        frames = std::min(frames, maxFrames_);
+        if (!old_) {
+            if (Runtime* n = pending_.exchange(nullptr)) {
+                // The first program after the empty one starts at once; later ones crossfade.
+                if (cur_->prog->body.empty() && retire(cur_)) cur_ = n;
+                else { old_ = cur_; cur_ = n; fade_ = 0; }
+            }
+        }
+        int clipped = 0;
+        if (old_) {
+            std::copy(left, left + frames, dryL_.begin());
+            std::copy(right, right + frames, dryR_.begin());
+            old_->process(dryL_.data(), dryR_.data(), tmpL_.data(), tmpR_.data(), frames, t, clipped);
+            cur_->process(dryL_.data(), dryR_.data(), left, right, frames, t, clipped);
+            const int len = std::max(1, int(rate_ * 0.02));
+            for (int s = 0; s < frames; ++s) {
+                const double x = std::min(1.0, double(fade_ + s) / len);
+                const double a = std::cos(x * kPi * 0.5), b = std::sin(x * kPi * 0.5);  // equal power
+                left[s] = float(tmpL_[size_t(s)] * a + left[s] * b);
+                right[s] = float(tmpR_[size_t(s)] * a + right[s] * b);
+            }
+            fade_ += frames;
+            if (fade_ >= len && retire(old_)) old_ = nullptr;
+        } else {
+            cur_->process(left, right, left, right, frames, t, clipped);
+        }
+        if (clipped) clipped_.fetch_add(clipped, std::memory_order_relaxed);
+        return true;
+    }
+    std::vector<ParamInfo> params() override {
+        std::vector<ParamInfo> out;
+        const Program& p = *latest_->prog;
+        for (size_t i = 0; i < p.params.size(); ++i) {
+            ParamInfo pi;
+            pi.index = int(i);
+            pi.id = p.params[i].id;
+            pi.name = p.params[i].label;
+            pi.unit = p.params[i].unit;
+            pi.value = latest_->vals[i].load();
+            pi.text = p.params[i].text(p.params[i].plain(pi.value));
+            pi.steps = p.params[i].steps > 1 ? p.params[i].steps : 0;
+            pi.def = float(p.params[i].norm(p.params[i].def));
+            out.push_back(std::move(pi));
+        }
+        return out;
+    }
+    void setParam(int index, float v) override {
+        if (index < 0 || size_t(index) >= latest_->prog->params.size()) return;
+        latest_->vals[size_t(index)].store(std::clamp(v, 0.0f, 1.0f));
+        if (onParamChanged) onParamChanged(index);
+    }
+    void automate(int index, float v) override DAW_NONBLOCKING {
+        // Chain thread: the playing runtime's value (a new one being handed over takes the main thread's).
+        if (index >= 0 && size_t(index) < cur_->prog->params.size()) cur_->vals[size_t(index)].store(std::clamp(v, 0.0f, 1.0f));
+    }
+    bool paramValue(int index, float& v, std::string& text) override {
+        if (index < 0 || size_t(index) >= latest_->prog->params.size()) return false;
+        v = latest_->vals[size_t(index)].load();
+        const auto& pd = latest_->prog->params[size_t(index)];
+        text = pd.text(pd.plain(v));
+        return true;
+    }
+    std::vector<uint8_t> state() override {
+        const Program& p = *latest_->prog;
+        if (p.body.empty()) return {};
+        std::string s = p.body + "values";
+        char b[32];
+        for (size_t i = 0; i < p.params.size(); ++i) { std::snprintf(b, sizeof b, " %.6g", double(latest_->vals[i].load())); s += b; }
+        s += "\nsource\n" + p.source;
+        return {s.begin(), s.end()};
+    }
+    bool setState(const std::vector<uint8_t>& data) override {
+        std::string err;
+        if (!load(std::string(data.begin(), data.end()), err)) {
+            std::snprintf(failure_, sizeof failure_, "%s", err.c_str());
+            return false;
+        }
+        return true;
+    }
+    bool hasEditor() override { return false; }
+    void openEditor(const std::string&) override {}
+    void closeEditor() override {}
+    bool setUpAnyThread() const override { return false; }
+    int clipped() const { return clipped_.load(); }
+
+private:
+    // A runtime the audio thread is done with goes to the main thread to delete (no freeing on the audio thread);
+    // false when the last one isn't collected yet (it is kept and handed over on a later block).
+    bool retire(Runtime* r) DAW_NONBLOCKING {
+        Runtime* expected = nullptr;
+        return dead_.compare_exchange_strong(expected, r);
+    }
+    void collect() { delete dead_.exchange(nullptr); }
+
+    double rate_;
+    int maxFrames_;
+    Runtime* latest_ = nullptr;  // main thread: the newest (playing, or about to)
+    Runtime* cur_ = nullptr;     // audio thread
+    Runtime* old_ = nullptr;     // audio thread: fading out
+    int fade_ = 0;
+    std::atomic<Runtime*> pending_{nullptr};
+    std::atomic<Runtime*> dead_{nullptr};
+    std::atomic<int> clipped_{0};
+    std::vector<float> tmpL_, tmpR_, dryL_, dryR_;
+};
+
+class DeviceHost final : public Host {
+public:
+    std::string format() const override { return "Togeda"; }
+    // Devices come from projects and My Devices (the editor), not a scan: nothing to list.
+    std::vector<PluginDesc> list(const std::atomic<bool>&) override { return {}; }
+    void create(const std::string& id, double rate, int maxFrames, std::function<void(std::unique_ptr<Plugin>, std::string)> done) override {
+        if (id != "Togeda:Device") return done(nullptr, "no such device");
+        done(std::make_unique<DevicePlugin>(rate, maxFrames), {});
+    }
+};
+
+}  // namespace
+
+std::unique_ptr<Host> makeDeviceHost() { return std::make_unique<DeviceHost>(); }
+
+std::unique_ptr<Plugin> makeDevice(const std::string& program, double rate, int maxFrames, std::string& error) {
+    auto p = std::make_unique<DevicePlugin>(rate, maxFrames);
+    if (!p->load(program, error)) return nullptr;
+    p->reset();
+    return p;
+}
+
+}  // namespace bridge
