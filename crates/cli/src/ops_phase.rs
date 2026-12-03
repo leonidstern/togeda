@@ -84,6 +84,8 @@ pub fn read_pair(a: &[f32], b: &[f32], max_lag: usize) -> Pair {
     starts.truncate(BLOCKS);
     let size = (2 * block + 2 * lag).next_power_of_two();
     let mut sum = vec![0.0; 2 * lag + 1];
+    // b's energy under a at each lag (the same samples the numerator uses), so every lag is normalized on its own
+    let mut ebk = vec![0.0; 2 * lag + 1];
     let (mut ea, mut eb) = (0.0, 0.0);
     for (_, s) in &starts {
         let e = (s + block).min(n);
@@ -94,6 +96,11 @@ pub fn read_pair(a: &[f32], b: &[f32], max_lag: usize) -> Pair {
         for i in *s..e { ar[i - s] = a[i] as f64; }
         for i in bs..be { br[i - bs + shift] = b[i] as f64; }
         ea += energy(&a[*s..e]); eb += energy(&b[*s..e.min(b.len())]);
+        for (j, x) in ebk.iter_mut().enumerate() {
+            let k = j as i64 - lag as i64;
+            let (from, to) = ((*s as i64 + k).max(0) as usize, ((e as i64 + k).max(0) as usize).min(b.len()));
+            if from < to { *x += energy(&b[from..to]); }
+        }
         fft(&mut ar, &mut ai, false); fft(&mut br, &mut bi, false);
         // conj(A)·B: its inverse at k is Σ a[i]·b[i+k].
         let (mut cr, mut ci) = (vec![0.0; size], vec![0.0; size]);
@@ -102,9 +109,9 @@ pub fn read_pair(a: &[f32], b: &[f32], max_lag: usize) -> Pair {
         for (j, x) in sum.iter_mut().enumerate() { *x += cr[j]; }
     }
     if ea <= 1e-12 || eb <= 1e-12 { return Pair { r0, lag: 0, r_best: r0 }; }
-    let norm = (ea * eb).sqrt();
-    let (j, best) = sum.iter().enumerate().fold((lag, 0.0f64), |m, (j, v)| if v.abs() > m.1.abs() { (j, *v) } else { m });
-    Pair { r0, lag: j as i64 - lag as i64, r_best: best / norm }
+    let r = |j: usize| if ebk[j] <= 1e-12 { 0.0 } else { (sum[j] / (ea * ebk[j]).sqrt()).clamp(-1.0, 1.0) };
+    let (j, best) = (0..sum.len()).fold((lag, 0.0f64), |m, j| { let v = r(j); if v.abs() > m.1.abs() { (j, v) } else { m } });
+    Pair { r0, lag: j as i64 - lag as i64, r_best: best }
 }
 
 /// How much two parts of these levels lose summed at correlation `r` against `r_best` (dB, ≤ 0): the sum's energy is
@@ -205,7 +212,8 @@ fn phase_op(o: &mut Open, a: &Args) -> Result<Out> {
         if !related(&r.p) || r.p.lag.unsigned_abs() < 2 { return None; }
         let late = if r.p.lag > 0 { r.b } else { r.a };
         if clips_of(&stems[late].id).is_empty() { return None; }
-        let w = if within == 10.0 { String::new() } else { format!(" --within {}", num(within)) };
+        let mut w = if within == 10.0 { String::new() } else { format!(" --within {}", num(within)) };
+        for f in ["from", "to"] { if let Some(v) = a.str(f).filter(|x| !x.is_empty()) { w += &format!(" --{f} {}", shell_word(&v)); } }
         Some(format!("togeda phase {} {} {}{w} --align", shell_word(&project), shell_word(&stems[r.a].name), shell_word(&stems[r.b].name)))
     };
     // --align: each group of tracks of one source (the first track left and every track it reads as the same source)
@@ -303,6 +311,14 @@ mod tests {
         let p = read_pair(&a, &b, 480);
         assert_eq!(p.lag, 96);
         assert!(p.r_best > 0.9, "{p:?}");
+    }
+    #[test]
+    fn a_quiet_sample_at_0_and_a_loud_one_at_the_lag_stay_within_one() {
+        let (mut a, mut b) = (vec![0.0f32; 32768], vec![0.0f32; 32768]);
+        a[16380] = 1.0; b[16380] = 0.01; b[16476] = 1.0;
+        let p = read_pair(&a, &b, 480);
+        // (one sample matches one sample at either lag: what counts is that it reads as a correlation, not 100)
+        assert!(p.r_best.abs() <= 1.0, "{p:?}");
     }
     #[test]
     fn summed_to_silence_is_a_loss() { assert!(sum_loss_db(1.0, 1.0, -1.0, 1.0) < -100.0); }

@@ -66,9 +66,13 @@ pub fn shape_of(usage: &str) -> Shape {
                     if let Some(f) = sh.flags.iter_mut().find(|f| f.0 == name) { f.2 |= required; if f.1.is_none() { f.1 = value; } } else { sh.flags.push((name, value, required)); }
                 } else if w.starts_with('<') || w.starts_with('#') {
                     // flags written inside a placeholder (`<files|links… --on-request>`) are flags too, none required
-                    for f in w.split(|c: char| c.is_whitespace() || "<>|".contains(c)).filter_map(|x| x.strip_prefix("--")) {
+                    let parts: Vec<&str> = w.split(|c: char| c.is_whitespace() || "<>|".contains(c)).filter(|x| !x.is_empty()).collect();
+                    for (pi, p) in parts.iter().enumerate() {
+                        let Some(f) = p.strip_prefix("--") else { continue };
                         let f = f.trim_end_matches(['…', ',']).to_string();
-                        if !f.is_empty() && !sh.flags.iter().any(|x| x.0 == f) { sh.flags.push((f, None, false)); }
+                        // the word after it is its value, as outside a placeholder
+                        let v = parts.get(pi + 1).filter(|x| !x.starts_with("--")).map(|x| x.to_string());
+                        if !f.is_empty() && !sh.flags.iter().any(|x| x.0 == f) { sh.flags.push((f, v, false)); }
                     }
                     let repeats = w.contains('…');
                     let name = w.replace('…', "");
@@ -148,8 +152,9 @@ mod tests {
     }
     #[test]
     fn an_ellipsis_after_a_flag_is_its_value_and_flags_inside_a_placeholder_count() {
-        let sh = shape_of("library <files|links… --on-request> [--category … --mood …]");
+        let sh = shape_of("library <files|links… --on-request> <#clip --a … --b …> [--category … --mood …]");
         assert!(sh.flags.contains(&("on-request".into(), None, false)), "{:?}", sh.flags);
+        assert!(sh.flags.contains(&("a".into(), Some("…".into()), false)), "{:?}", sh.flags);
         assert!(sh.flags.contains(&("category".into(), Some("…".into()), false)), "{:?}", sh.flags);
         assert!(sh.flags.contains(&("mood".into(), Some("…".into()), false)), "{:?}", sh.flags);
     }
