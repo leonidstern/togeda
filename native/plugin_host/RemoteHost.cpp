@@ -966,7 +966,7 @@ private:
             for (auto& w : waiting) {
                 if (ok)  // side by side, as before; a copy that fails on its own is kept too
                     makeNow(id, w.rate, w.maxFrames, w.extra, w.group, [id, d = std::move(w.done)](std::unique_ptr<Plugin> p, std::string e, const json& r) {
-                        if (!p && r.is_object()) noteLoad(id, e);
+                        if (p || r.is_object()) noteLoad(id, p ? std::string() : e);
                         d(std::move(p), std::move(e), r);
                     });
                 else if (reached) w.done(nullptr, e, json());
