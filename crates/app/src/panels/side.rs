@@ -2,7 +2,8 @@
 //! with Versions · Undo. Chat lists every comment and reply on its own in time order (yours on the right, others on
 //! the left with their name), each saying where it is ("Bar 9 to Bar 13 · Bass"); a click on one shows that place on
 //! the timeline. The box at the foot sends a comment on the whole project. Notes shows the project's shared notes.
-//! Versions lists named and auto versions (name and time only, Leo's rule), Undo lists your undo steps, newest on top.
+//! Versions lists the project's versions (name and time only, Leo's rule; no auto versions), Undo lists your undo
+//! steps, newest on top.
 //! Agent edits show as cards (agent_cards.rs) and Ask Agent runs the person's Claude Code (agent_state.rs). Not yet here: voice notes.
 use super::state::{Doc, DocEvent};
 use crate::kit::{theme, FieldEvent, MenuItem, Push, Seg, TextField, Tone};

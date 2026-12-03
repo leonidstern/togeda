@@ -363,7 +363,8 @@ pub struct EditDoc {
     pub name: String,
     project: Option<String>,
     plugins: Arc<BTreeMap<String, Vec<u8>>>,
-    /// Named and auto versions kept in the .togeda (versions.json), newest last; deleted ones are kept with `deleted`.
+    /// Versions kept in the .togeda (versions.json), newest last; deleted ones are kept with `deleted`; an older file's
+    /// auto versions are dropped when it is read (no auto versions since Leo 2026-12-03).
     pub versions: Vec<project::types::LocalVersion>,
     /// The app's data folder, when this window records its peers there (`set_peer_record`).
     peer_dir: Option<PathBuf>,
@@ -556,7 +557,7 @@ impl EditDoc {
         let folded = read_only.is_none() && ed.fold_plan();
         let roots = roots_of(&ed.doc);
         let stem = path.file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_default();
-        Ok(EditDoc { ed, path: path.to_path_buf(), name: parts.name.clone().unwrap_or(stem), project: parts.project, plugins: Arc::new(parts.plugins), versions: parts.versions, peer_dir: None, peers_done: Default::default(), dirty: folded, behind: false, wrote: Arc::new(Mutex::new(stamp(path))), saves: Arc::default(), roots, held: None, was: vec![], version_plugins: Default::default(), recovered: None, read_only, saved_vv, parts_changed: false, copy_lock: Arc::default() })
+        Ok(EditDoc { ed, path: path.to_path_buf(), name: parts.name.clone().unwrap_or(stem), project: parts.project, plugins: Arc::new(parts.plugins), versions: crate::versions::drop_autos(parts.versions), peer_dir: None, peers_done: Default::default(), dirty: folded, behind: false, wrote: Arc::new(Mutex::new(stamp(path))), saves: Arc::default(), roots, held: None, was: vec![], version_plugins: Default::default(), recovered: None, read_only, saved_vv, parts_changed: false, copy_lock: Arc::default() })
     }
     pub fn song(&self) -> Rc<Song> { self.ed.song() }
     /// Records this session's peers (the song's and the comments') as this computer's in `data_dir`'s doc store, now

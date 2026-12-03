@@ -231,7 +231,7 @@ impl Doc {
     pub fn path(&self) -> &Path { &self.edit.path }
     /// The project's name (the file's, as the Projects list shows it).
     pub fn name(&self) -> &str { &self.edit.name }
-    /// Named and auto versions, newest last, without deleted ones.
+    /// The project's versions, newest last, without deleted ones.
     pub fn versions(&self) -> impl DoubleEndedIterator<Item = &LocalVersion> { self.edit.versions.iter().filter(|v| !v.deleted) }
     /// Runs one named undo step and tells everyone the song changed.
     pub fn write<R>(&mut self, name: &str, cx: &mut Context<Self>, f: impl FnOnce(&mut Editor) -> R) -> R {

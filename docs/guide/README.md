@@ -45,7 +45,7 @@ and forth, no "final_v7".
   playhead.
 - **Talk on the timeline.** Pin a comment to a moment and a track, reply,
   and resolve it when it's done.
-- **Go back in time.** Togeda saves versions as you work. **Restore This
+- **Go back in time.** Save a version when a moment matters. **Restore This
   Version** brings one back for everyone.
 
 [Working together](02-working-together.md)

@@ -111,7 +111,7 @@ pub fn open_from(path: &str, copy: Option<PathBuf>) -> Result<Open> {
     else if basename(&own) == "Backups" { own = own.parent().unwrap().to_path_buf(); }
     let dir = if own.parent().is_some_and(|p| basename(p) == "Alternatives") { own.parent().unwrap().parent().unwrap().to_path_buf() } else { own.clone() };
     Ok(Open {
-        file, dir, own, ed, project: parts.project.clone().unwrap_or_else(uuid), name, plugins: parts.plugins, versions: parts.versions,
+        file, dir, own, ed, project: parts.project.clone().unwrap_or_else(uuid), name, plugins: parts.plugins, versions: parts.versions.into_iter().filter(|v| v.kind != "auto").collect(),
         read, agent: "agent".into(), what: String::new(), read_only: false, comments_changed: false, parts_changed: false,
     })
 }
@@ -209,7 +209,8 @@ pub fn run_lock(file: &Path) -> Result<FileLock> {
 
 // ---------- versions ----------
 
-/// Two lists as one: each version once, the newer rename or delete winning; the newest 50 auto versions kept.
+/// Two lists as one: each version once, the newer rename or delete winning; auto versions (older files') are dropped
+/// (no auto versions since Leo 2026-12-03, editor_core::versions::merge).
 pub fn merge_versions(a: &[LocalVersion], b: &[LocalVersion]) -> Vec<LocalVersion> {
     let mut order: Vec<String> = vec![];
     let mut out: BTreeMap<String, LocalVersion> = BTreeMap::new();
@@ -224,9 +225,8 @@ pub fn merge_versions(a: &[LocalVersion], b: &[LocalVersion]) -> Vec<LocalVersio
     }
     let mut list: Vec<LocalVersion> = order.iter().map(|id| out[id].clone()).collect();
     list.sort_by(|x, y| x.at.partial_cmp(&y.at).unwrap_or(std::cmp::Ordering::Equal));
-    let autos: Vec<&LocalVersion> = list.iter().filter(|v| v.kind == "auto" && !v.deleted).collect();
-    let drop: std::collections::HashSet<String> = autos.iter().take(autos.len().saturating_sub(50)).map(|v| v.id.clone()).collect();
-    list.into_iter().filter(|v| !drop.contains(&v.id)).collect()
+    list.retain(|v| v.kind != "auto");
+    list
 }
 
 // ---------- save ----------

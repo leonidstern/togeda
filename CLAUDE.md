@@ -627,8 +627,7 @@ follow, add one line here in the same PR.
   comments too, only on listen"): opening a comment card while playing scrolls the view only; the
   playhead moves only when stopped, and only Listen plays a moment.
 - Version History shows name and time only, no per-edit summaries. A version's
-  ··· menu has Rename… (an auto version renamed counts as named, so it's kept)
-  and Delete Version… for editors; a version a review was sent from can't be
+  ··· menu has Rename… and Delete Version… for editors; a version a review was sent from can't be
   deleted (QoL 2026-10-29).
 - Working together QoL (Leo 2026-10-29, package 1 of the QoL audit): Next and
   Previous Comment (buttons on the open comment, Control+Option+. / ,; on
@@ -1496,7 +1495,7 @@ follow, add one line here in the same PR.
   (`<Main>/Alternatives/<name>/`, its sounds in the Main's Audio Files; local project `altOf`; arrange/alternatives.ts):
   the toolbar's name menu and File › Alternatives switch at the same spot (playhead, view, loop, playing), New
   Alternative…, Use as Main (a "Main before …" version first), Bring Tracks to Main…, Rename, Delete; Projects folds
-  them under the Main; alternatives stay on the Mac (Use as Main to share). Named and auto versions of a Mac project
+  them under the Main; alternatives stay on the Mac (Use as Main to share). Versions of a Mac project
   are kept in its .togeda (`versions.json`, arrange/localVersions.ts: marks in the song's history, merged by id),
   with Preview and Restore offline. Combine into One Project… in Projects and `togeda fold` fold copies in (sounds
   once, the rest to the Trash). `togeda alt`, `version`, `versions`, `--alt`; `new` refuses look-alike names
@@ -1519,6 +1518,11 @@ follow, add one line here in the same PR.
   Save / Don't Save / Cancel (Don't Save drops the copy). Agents read the window's unsaved edits from that copy
   (flush answers `unsaved <path>`, docs/dev/agents.md) and their edits come in unsaved; a tab with unsaved edits never
   sleeps; Backups copy the saved file; the engine starts from the window's doc, not the file.
+- No auto versions (Leo 2026-12-03, "drop", replacing the lean auto-version plan Q2a): nothing makes a version by
+  itself (no quiet-minutes version, none on Save); Versions lists named ones, "Before restoring …", "Main before …",
+  "Before bringing in …" and review / Put Online ones. An older file's "auto" entries are dropped when read
+  (`versions::drop_autos`, also the CLI's `merge_versions`) and gone from the file at the next Save. Backups (the
+  Backups folder copies of the saved file) stay.
 - Lean project folders (Leo 2026-12-03, "recs" 1-7 and 12 on the lean folders page): a project folder holds only
   what is the person's. Plug-in prints and render scratch live in the computer's cache folder (`project::cache`:
   ~/Library/Caches/Togeda, `TOGEDA_CACHE` first; prints shared by the app and `togeda`, newest 4 GB), never in the

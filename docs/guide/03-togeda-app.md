@@ -293,9 +293,9 @@ another project beside it.
 
 Alternatives stay on this Mac. To share one, use it as Main first.
 
-**Versions in the file.** Named versions (**File › Save Version…**) and auto
-versions (after two quiet minutes, the newest 50) of a project on this Mac
-are kept in its `.togeda`, so a copy on another Mac, a Time Machine restore
+**Versions in the file.** Versions of a project on this Mac (**File › Save
+Version…**, and the ones Restore and Use as Main save first) are kept in its
+`.togeda`, so a copy on another Mac, a Time Machine restore
 and agents all see the same list in **History › Versions**. Preview and
 Restore work offline; Restore saves a version of the project as it was first.
 
