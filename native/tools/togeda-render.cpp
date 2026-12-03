@@ -183,7 +183,7 @@ void featureWindow(long long all, long long& from, long long& len) {
 // What our decoders refuse (m4a/AAC/ALAC/CAF, AIFC with compressed audio) through Apple's ExtAudioFile, at 48 kHz:
 // the whole file, or with `stretch` only features' window (Leo 2026-12-01, "give": every command that reads a file
 // takes the same formats as find similar). `seconds` is the whole file's length.
-bool appleRead(const char* path, Decoded& d, double& seconds, bool stretch) {
+bool appleRead(const char* path, Decoded& d, double& seconds, bool stretch, int rate = kRate) {
     CFURLRef url = CFURLCreateFromFileSystemRepresentation(nullptr, reinterpret_cast<const UInt8*>(path), CFIndex(std::strlen(path)), false);
     if (!url) return false;
     ExtAudioFileRef in = nullptr;
@@ -198,8 +198,8 @@ bool appleRead(const char* path, Decoded& d, double& seconds, bool stretch) {
     size = sizeof fileFrames;
     if (ExtAudioFileGetProperty(in, kExtAudioFileProperty_FileLengthFrames, &size, &fileFrames) || fileFrames <= 0) return false;
     const int ch = int(std::clamp<UInt32>(file.mChannelsPerFrame, 1, 32));
-    AudioStreamBasicDescription pcm{};  // floats at 48 kHz: the file's converter resamples
-    pcm.mSampleRate = kRate;
+    AudioStreamBasicDescription pcm{};  // floats at `rate` (48 kHz): the file's converter resamples
+    pcm.mSampleRate = rate;
     pcm.mFormatID = kAudioFormatLinearPCM;
     pcm.mFormatFlags = kAudioFormatFlagIsFloat | kAudioFormatFlagIsPacked;
     pcm.mChannelsPerFrame = UInt32(ch);
@@ -207,11 +207,11 @@ bool appleRead(const char* path, Decoded& d, double& seconds, bool stretch) {
     pcm.mBytesPerFrame = pcm.mBytesPerPacket = 4 * UInt32(ch);
     pcm.mFramesPerPacket = 1;
     if (ExtAudioFileSetProperty(in, kExtAudioFileProperty_ClientDataFormat, sizeof pcm, &pcm)) return false;
-    const long long all = (long long)std::ceil(double(fileFrames) * kRate / file.mSampleRate);
+    const long long all = (long long)std::ceil(double(fileFrames) * rate / file.mSampleRate);
     long long from = 0, len = all;
     if (stretch) featureWindow(all, from, len);
-    // ExtAudioFileSeek counts in the file's own frames; the reads that follow come out at 48 kHz.
-    if (from > 0 && ExtAudioFileSeek(in, SInt64(double(from) * file.mSampleRate / kRate))) return false;
+    // ExtAudioFileSeek counts in the file's own frames; the reads that follow come out at `rate`.
+    if (from > 0 && ExtAudioFileSeek(in, SInt64(double(from) * file.mSampleRate / rate))) return false;
     std::vector<float> inter(size_t(len) * size_t(ch));
     size_t got = 0;
     while (got < size_t(len)) {
@@ -232,15 +232,43 @@ bool appleRead(const char* path, Decoded& d, double& seconds, bool stretch) {
 }
 #endif
 
-// A whole file at 48 kHz: our decoders, else Apple's on a Mac.
-bool decodeAny(const fs::path& path, Decoded& d) {
-    if (decode(path, d)) return true;
+// A whole file at `rate` (48 kHz): our decoders, else Apple's on a Mac.
+bool decodeAny(const fs::path& path, Decoded& d, int rate = kRate) {
+    if (decode(path, d, rate)) return true;
 #ifdef __APPLE__
     double seconds = 0;
-    return appleRead(path.c_str(), d, seconds, false);
+    return appleRead(path.c_str(), d, seconds, false, rate);
 #else
     return false;
 #endif
+}
+
+// A file's own sample rate from its header (0: not audio): our decoders, else Apple's on a Mac.
+int fileRate(const fs::path& path) {
+    if (std::FILE* f = std::fopen(path.c_str(), "rb")) {
+        FileReader reader(f);
+        std::string error;
+        auto dec = daw::media::Decoder::open(reader, error);
+        const int r = dec ? int(dec->info().rate) : 0;
+        dec.reset();
+        std::fclose(f);
+        if (r > 0) return r;
+    }
+#ifdef __APPLE__
+    if (CFURLRef url = CFURLCreateFromFileSystemRepresentation(nullptr, reinterpret_cast<const UInt8*>(path.c_str()), CFIndex(std::strlen(path.c_str())), false)) {
+        ExtAudioFileRef in = nullptr;
+        const OSStatus opened = ExtAudioFileOpenURL(url, &in);
+        CFRelease(url);
+        if (!opened && in) {
+            AudioStreamBasicDescription fmt{};
+            UInt32 size = sizeof fmt;
+            const bool ok = !ExtAudioFileGetProperty(in, kExtAudioFileProperty_FileDataFormat, &size, &fmt);
+            ExtAudioFileDispose(in);
+            if (ok && fmt.mSampleRate > 0) return int(std::lround(fmt.mSampleRate));
+        }
+    }
+#endif
+    return 0;
 }
 
 int probe(const char* path) {
@@ -1990,9 +2018,9 @@ std::string analyzeMix(const daw::Snapshot& raw, long long from, long long frame
 
 }  // namespace
 
-// togeda-render device <program> [--in <audio>] [--side <audio>] [--out <out.wav>] [--bpm n]: a user device (issue #631) heard
+// togeda-render device <program> [--in <audio>] [--side <audio>] [--out <out.wav>] [--bpm n] [--sr n]: a user device (issue #631) heard
 // before it goes to anyone (`togeda device test`). Its program text (crates/device) plays a test set (a sine sweep,
-// noise bursts, then silence for its tail) or the given audio at 48 kHz, and the numbers come back as JSON: level,
+// noise bursts, then silence for its tail) or the given audio at its own rate (--sr another; 48 kHz for the test set), and the numbers come back as JSON: level,
 // DC, clipping, how long it rings, and its CPU. An instrument (DEV-11) plays a test phrase instead: a low and a high
 // note, soft and hard, a held chord past its voices, a fast run, a pitch bend and the sustain pedal. A device that
 // hears a sidechain gets --side, else a kick on every beat; the JSON then says how far it dips under the side's hits.
@@ -2007,7 +2035,7 @@ static int deviceTest(int argc, char** argv) {
         program = ss.str();
     }
     std::string in, out, side;
-    double bpm = 120;
+    double bpm = 120, askedRate = 0;  // --sr, else the input's own rate, else 48 kHz
     bool hearsSide = false;  // the device reads `sidechain` (the CLI knows from its file)
     bool empty = false;      // no test phrase: a MIDI device's seq on an empty track
     for (int i = 3; i < argc; ++i) {
@@ -2019,9 +2047,13 @@ static int deviceTest(int argc, char** argv) {
         else if (k == "--side") side = argv[++i];
         else if (k == "--out") out = argv[++i];
         else if (k == "--bpm") bpm = std::atof(argv[++i]);
+        else if (k == "--sr") askedRate = std::atof(argv[++i]);
     }
     if (!(bpm >= 1 && bpm <= 999)) return std::printf("{\"error\":\"--bpm must be 1 to 999\"}\n"), 2;
-    const double rate = 48000;
+    if (askedRate != 0 && !(askedRate >= 8000 && askedRate <= 384000)) return std::printf("{\"error\":\"--sr must be 8000 to 384000\"}\n"), 2;
+    // What it plays at: --sr, else the given audio's own rate (so --out comes back at it), else 48 kHz.
+    if (askedRate == 0 && !in.empty()) askedRate = fileRate(in);
+    const double rate = askedRate >= 8000 && askedRate <= 384000 ? std::round(askedRate) : 48000;
     const int block = 256;
     std::string error;
     auto dev = bridge::makeDevice(program, rate, block, error);
@@ -2053,7 +2085,7 @@ static int deviceTest(int argc, char** argv) {
         r = l;
     } else if (!in.empty()) {
         Decoded d;
-        if (!decodeAny(in, d)) return std::printf("{\"error\":\"not audio\"}\n"), 2;
+        if (!decodeAny(in, d, int(rate))) return std::printf("{\"error\":\"not audio\"}\n"), 2;
         l.assign(d.planar.begin(), d.planar.begin() + d.frames);
         if (d.channels > 1) r.assign(d.planar.begin() + d.frames, d.planar.begin() + 2 * d.frames); else r = l;
     } else {
@@ -2079,7 +2111,7 @@ static int deviceTest(int argc, char** argv) {
     }
     // A given sidechain longer than the input: the input waits in silence until it ends, so the tail has neither.
     Decoded sideAudio;
-    if (!side.empty() && !decodeAny(side, sideAudio)) return std::printf("{\"error\":\"the sidechain is not audio\"}\n"), 2;
+    if (!side.empty() && !decodeAny(side, sideAudio, int(rate))) return std::printf("{\"error\":\"the sidechain is not audio\"}\n"), 2;
     if (sideAudio.frames > l.size()) l.resize(sideAudio.frames, 0.0f), r.resize(sideAudio.frames, 0.0f);
     signalEnd = l.size();
     // Its tail plus 4 s, so a long release or ring is heard out (a note that never stops shows as still sounding).
@@ -2160,7 +2192,7 @@ static int deviceTest(int argc, char** argv) {
             list += b;
             ++listed;
         }
-        std::printf("{\"midi\":true,\"notesIn\":%d,\"notesOut\":%d,\"stuck\":%d,\"lastSeconds\":%.2f,\"made\":[%s]}\n", ins, outs, stuck, last / rate, list.c_str());
+        std::printf("{\"midi\":true,\"rate\":%.0f,\"notesIn\":%d,\"notesOut\":%d,\"stuck\":%d,\"lastSeconds\":%.2f,\"made\":[%s]}\n", rate, ins, outs, stuck, last / rate, list.c_str());
         return 0;
     }
     const double ns = double(std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - t0).count());
@@ -2215,8 +2247,8 @@ static int deviceTest(int argc, char** argv) {
         shows += b;
         if (any) { std::snprintf(b, sizeof b, "[%.4f,%.4f]", x.first, x.second); shows += b; }
     }
-    std::printf("{\"instrument\":%s,\"peakDb\":%.2f,\"rmsDb\":%.2f,\"dc\":%.5f,\"overZero\":%zu,\"ringsSeconds\":%.2f,\"sounding\":%s,\"cpuPercent\":%.3f,\"seconds\":%.2f,\"side\":%s,\"dipDb\":%s,\"mods\":[%s],\"shown\":[%s]}\n",
-                dev->instrument() ? "true" : "false", db(peak), db(std::sqrt(sum / double(l.size()))), dc / double(l.size()), loud, double(last - signalEnd) / rate,
+    std::printf("{\"rate\":%.0f,\"instrument\":%s,\"peakDb\":%.2f,\"rmsDb\":%.2f,\"dc\":%.5f,\"overZero\":%zu,\"ringsSeconds\":%.2f,\"sounding\":%s,\"cpuPercent\":%.3f,\"seconds\":%.2f,\"side\":%s,\"dipDb\":%s,\"mods\":[%s],\"shown\":[%s]}\n",
+                rate, dev->instrument() ? "true" : "false", db(peak), db(std::sqrt(sum / double(l.size()))), dc / double(l.size()), loud, double(last - signalEnd) / rate,
                 sounding ? "true" : "false", ns / (double(l.size()) / rate * 1e9) * 100, double(l.size()) / rate, hearsSide ? "true" : "false", std::isnan(dip) ? "null" : std::to_string(dip).c_str(), mods.c_str(), shows.c_str());
     if (!out.empty()) {
         std::vector<float> inter(l.size() * 2);

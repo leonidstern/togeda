@@ -247,8 +247,8 @@ pub fn global(rest: &[String]) -> Option<Result<String>> {
     if !["check", "blocks", "test", "save", "list"].contains(&sub) { return None; }
     let a = Args::parse(&rest[1..]);
     Some((|| -> Result<String> {
-        const TEST_USAGE: &str = "device test <file> [--in <audio>] [--side <audio>] [--set <knob>=<value> …] [--bpm n] [--out <wav|mid|json>] [--all] [--phrase]";
-        let known: &[&str] = match sub { "check" => &["program"], "test" => &["in", "side", "set", "bpm", "out", "all", "phrase"], _ => &[] };
+        const TEST_USAGE: &str = "device test <file> [--in <audio>] [--side <audio>] [--set <knob>=<value> …] [--bpm n] [--sr n] [--out <wav|mid|json>] [--all] [--phrase]";
+        let known: &[&str] = match sub { "check" => &["program"], "test" => &["in", "side", "set", "bpm", "sr", "out", "all", "phrase"], _ => &[] };
         if a.has("help") { return Ok(format!("usage: togeda {}", if sub == "test" { TEST_USAGE } else { OPS_DEVICE[0].usage })); }
         if let Some((k, _)) = a.order.iter().find(|(k, _)| !known.contains(&k.as_str()) && !GLOBAL_FLAGS.contains(&k.as_str())) {
             bail!("device {sub} has no --{k}{}", if known.is_empty() { String::new() } else { format!(" (it takes {})", known.iter().map(|k| format!("--{k}")).collect::<Vec<_>>().join(", ")) });
@@ -303,12 +303,16 @@ pub fn global(rest: &[String]) -> Option<Result<String>> {
                 if empty { args.push("--empty".into()); }
                 // A MIDI device's --out is its notes (.mid or JSON), written here from the list; a sound's is a WAV.
                 let midi = d.kind == "midi";
-                for k in ["in", "side", "out", "bpm"] { if k == "out" && (dry() || midi) { continue; } if let Some(v) = a.str(k) { args.push(format!("--{k}")); args.push(v); } }
+                for k in ["in", "side", "out", "bpm", "sr"] { if k == "out" && (dry() || midi) { continue; } if let Some(v) = a.str(k) { args.push(format!("--{k}")); args.push(v); } }
                 let r = crate::hits::render_json(&args.iter().map(String::as_str).collect::<Vec<_>>());
                 let _ = std::fs::remove_file(&tmp);
                 let v = r?;
                 let f = |k: &str| v.get(k).and_then(serde_json::Value::as_f64).unwrap_or(f64::NAN);
                 let bpm = a.str("bpm").and_then(|b| b.parse::<f64>().ok()).filter(|b| *b > 0.0).unwrap_or(120.0);
+                // The rate it played at: --sr, else the input's own, else 48 kHz (what --out is written at).
+                let rate = f("rate");
+                let rate = if rate.is_finite() && rate > 0.0 { rate } else { 48_000.0 };
+                let phrase = PHRASE.replace("48 kHz", &khz(rate));
                 if v.get("midi").and_then(serde_json::Value::as_bool) == Some(true) {
                     let stuck = f("stuck");
                     let notes = made_notes(&v);
@@ -320,7 +324,7 @@ pub fn global(rest: &[String]) -> Option<Result<String>> {
                         Some(o) => { write_made(&o, &notes, bpm)?; format!("\nwrote {o} ({} notes{})", notes.len(), if o.to_lowercase().ends_with(".mid") { format!(", a MIDI file at {bpm} BPM") } else { ", JSON: start and length in seconds and beats".into() }) }
                         None => String::new(),
                     };
-                    let heard = if empty { format!("played an empty MIDI track for 9.5 s with the song playing at {bpm} BPM (--phrase plays it the test phrase)") } else { PHRASE.to_string() };
+                    let heard = if empty { format!("played an empty MIDI track for 9.5 s with the song playing at {bpm} BPM (--phrase plays it the test phrase)") } else { phrase.clone() };
                     return Ok(format!("{}\n{heard}\nits {} notes became {}, the last {:.2} s in; {} (start, pitch, velocity 0-127, length):\n  {}{}{}{}", summary(&d), f("notesIn"), f("notesOut"), f("lastSeconds"),
                         if cut > 0 { format!("the first {shown}") } else { "all of them".into() },
                         lines.join("\n  "),
@@ -342,9 +346,9 @@ pub fn global(rest: &[String]) -> Option<Result<String>> {
                     None => format!("still sounding {:.0} s after the input ended: a feedback or a loop never dies away (fine for a drone or texture that should hold)", f("ringsSeconds")),
                 }); }
                 // What it heard and what came of it, in words an agent can check against the ask.
-                let mut said = vec![if inst { PHRASE.to_string() } else if a.has("in") { "played the given audio, then silence for its tail".into() }
+                let mut said = vec![if inst { phrase.clone() } else if a.has("in") { format!("played the given audio at {}, then silence for its tail", khz(rate)) }
                     else { "played a sweep 20 Hz-20 kHz at -12 dBFS (2 s), 0.5 s silence, four 100 ms noise bursts, then silence for its tail".into() }];
-                if d.hears_notes() { said.push(format!("and, as a modulator hearing notes, {}", PHRASE.trim_start_matches("played "))); }
+                if d.hears_notes() { said.push(format!("and, as a modulator hearing notes, {}", phrase.trim_start_matches("played "))); }
                 if v.get("side").and_then(serde_json::Value::as_bool) == Some(true) {
                     said.push(format!("sidechain: {}; {}",
                         if a.has("side") { "the given audio".to_string() } else { format!("a kick on every beat at {bpm} BPM (--side <audio> for another)") },
@@ -368,7 +372,7 @@ pub fn global(rest: &[String]) -> Option<Result<String>> {
                 Ok(format!("{}\n{}\npeak {:.1} dBFS, RMS {:.1} dBFS, DC {:.4}, rings {:.2} s after {} (to -60 dBFS, heard up to {:.0} s after), CPU {:.2} % of a core (here){}{}",
                     summary(&d), said.join("\n"), f("peakDb"), f("rmsDb"), f("dc"), f("ringsSeconds"), if inst { "the last note" } else { "the input" }, d.tail + 4.0, f("cpuPercent"),
                     if notes.is_empty() { String::new() } else { format!("\n{}", notes.iter().map(|n| format!("! {n}")).collect::<Vec<_>>().join("\n")) },
-                    a.str("out").filter(|_| !dry()).map_or(String::new(), |o| format!("\nwrote {o} (48 kHz stereo, 32-bit float WAV)"))))
+                    a.str("out").filter(|_| !dry()).map_or(String::new(), |o| format!("\nwrote {o} ({} stereo, 32-bit float WAV)", khz(rate)))))
             }
             _ => unreachable!(),
         }
@@ -413,6 +417,9 @@ fn write_made(path: &str, notes: &[Made], bpm: f64) -> Result<()> {
     std::fs::write(path, bytes).map_err(|e| anyhow!("can't write {path}: {e}"))
 }
 
+/// A sample rate in words: 48 kHz, 44.1 kHz.
+fn khz(rate: f64) -> String { let k = rate / 1000.0; if (k - k.round()).abs() < 1e-9 { format!("{k:.0} kHz") } else { format!("{} kHz", (k * 10.0).round() / 10.0) } }
+
 fn pitch_name(n: i64) -> String {
     const N: [&str; 12] = ["C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"];
     format!("{}{}", N[n.rem_euclid(12) as usize], n.div_euclid(12) - 2)
@@ -440,9 +447,9 @@ fn set_values(d: &Device, a: &Args) -> Result<Vec<f64>> {
 }
 
 pub const OPS_DEVICE: &[Op] = &[
-    Op { name: "device", usage: "device <project> <track|main> add <file|name> [--at n] | edit <n> <file> | show <n> | export <n> <file> | save <n> | map <n> <output> <plug-in>/<parameter> [--depth v] | unmap <n> [<output> <plug-in>/<parameter>] | sidechain <n> <track>|none;  device check <file> [--program] | blocks | test <file> [--in <audio>] [--side <audio>] [--set <knob>=<value>] [--bpm n] [--out <wav|mid|json>] [--all] | save <file> | list",
+    Op { name: "device", usage: "device <project> <track|main> add <file|name> [--at n] | edit <n> <file> | show <n> | export <n> <file> | save <n> | map <n> <output> <plug-in>/<parameter> [--depth v] | unmap <n> [<output> <plug-in>/<parameter>] | sidechain <n> <track>|none;  device check <file> [--program] | blocks | test <file> [--in <audio>] [--side <audio>] [--set <knob>=<value>] [--bpm n] [--sr n] [--out <wav|mid|json>] [--all] | save <file> | list",
         write: true,
-        help: "user devices (Max for Live style effects, instruments, MIDI devices and modulators written as a .togeda-device file: Togeda's blocks plus one-sample math, knobs from its params): add one to a track (kept in the project), replace it with a new version (knobs keep their settings), print its file, save it to My Devices, map a device's modulation output to another plug-in's knob on the track (--depth -1..1 of its range, around the knob's own value; unmap), pick the track a device hears as `sidechain` (that track's audio before its plug-ins); without a project: check a file, list the blocks and expr functions, hear it (`test`: what it played, level, DC, ring, CPU, the dip under a sidechain, mods' and displays' ranges, a MIDI device's notes; --set tries knob settings; --out writes what it played, a MIDI device's notes as .mid or JSON; --all lists every note), save it to My Devices, list My Devices",
+        help: "user devices (Max for Live style effects, instruments, MIDI devices and modulators written as a .togeda-device file: Togeda's blocks plus one-sample math, knobs from its params): add one to a track (kept in the project), replace it with a new version (knobs keep their settings), print its file, save it to My Devices, map a device's modulation output to another plug-in's knob on the track (--depth -1..1 of its range, around the knob's own value; unmap), pick the track a device hears as `sidechain` (that track's audio before its plug-ins); without a project: check a file, list the blocks and expr functions, hear it (`test`: what it played, level, DC, ring, CPU, the dip under a sidechain, mods' and displays' ranges, a MIDI device's notes; --set tries knob settings; --out writes what it played, at the input's rate or --sr, a MIDI device's notes as .mid or JSON; --all lists every note), save it to My Devices, list My Devices",
         run: device_op },
 ];
 
