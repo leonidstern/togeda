@@ -340,7 +340,18 @@ fn rows(lab: &mut Lab, _: &mut Window, _: &mut Context<Lab>) -> AnyElement {
         .child(ListRow::new("r4", "07 Heart Coherence (Claude cut), the version Anna sent back").color(theme::TRACK[1]))
         .child(GroupRow::new("g-closed", "Trash", false).count("2"));
     for w in ["Group · open · 4", "Row · selected · second line", "Row · right words", "Row · indented · dim", "Row · color · long title wraps", "Group · closed · 2"] { say(lab, format!("List rows · {w}")); }
-    section("The browser panel's rows", list)
+    // R5 (Leo 2026-12-03): the browser's pills, a step apart; point at one for its lift.
+    let pills = div().w(px(theme::W_BROWSER)).flex().flex_col().gap(theme::sp(1.)).p(theme::sp(2.)).bg(theme::c(theme::FILL_1))
+        .child(ListRow::new("p1", "Demo Song").sub("Edited now").color(theme::TRACK[0]).pill())
+        .child(ListRow::new("p2", "Wedding Edit").sub("Edited now").color(theme::TRACK[6]).pill().selected(true))
+        .child(ListRow::new("p3", "Chorus").right("Bar 13").color(theme::TRACK[2]).pill())
+        .child(ListRow::new("p4", "Pro-Q 4").right("FabFilter").pill().tall(true))
+        .child(ListRow::new("p5", "Kick 01.wav").glyph("∿").pill().dim(true));
+    for w in ["Pill · color bar · second line", "Pill · selected · blue bar", "Pill · right words", "Pill · no color · tall", "Pill · glyph · dim"] { say(lab, format!("List rows · {w}")); }
+    div().flex().flex_col().gap(theme::sp(4.))
+        .child(section("The kit's plain rows", list))
+        .child(section("The browser panel's rows (pill, R5)", pills))
+        .into_any_element()
 }
 
 fn sheet(lab: &mut Lab, _: &mut Window, _: &mut Context<Lab>) -> AnyElement {

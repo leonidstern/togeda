@@ -620,6 +620,9 @@ soon as the load drops. The menu says how much it skipped.
 Bitwig's. A row of icons on top switches between **Projects**, **Sections**,
 **My Library** and **Plug-ins**, and the five Collections sit at its end as
 colored squares. The search goes under them, and each plug-in is one line.
+Every row is its own block, a step apart from the next; the selected one is
+lighter, and a thin bar on its left shows its color (a plug-in's first
+Collection, a section's color), blue while it's selected.
 
 ![The browser's plug-ins with Audio Effects picked in Kind](images/browser-plugins.png)
 

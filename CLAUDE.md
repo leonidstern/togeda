@@ -273,6 +273,10 @@ follow, add one line here in the same PR.
   inside the header (debossed under each track and down the right edge); Main's the same.
   The lighter panels recipe (Leo 2026-12-03, "do it"): Clip View, plug-in cards, mixer strips, browser, Chat box, Export
   and the roll's fields (fill-3 fields, no black lines, debossed dividers via `kit::groove`); Session View not (P-d).
+  Browser rows are R5 (Leo 2026-12-03, "r5" on the lab's browser row options): separated pills, `kit::ListRow::pill()`,
+  a step (sp 1) apart, fill-2 at rest, fill-3 selected (title Medium), the pointer a subtle lift, a 2 px bar in the row's
+  color down the left (a section's color, a plug-in's first Collection; blue when selected); lines that only say
+  something (What::Note) stay plain. Other lists keep the plain ListRow.
 - The arrow cursor on buttons and controls, as on a Mac (Leo 2026-12-02, recs of the UI map); the pointing hand
   only on links. A muted or Inactive track's clips fade like a muted clip; selected time is solid light blue
   inside clips, under the waveform.

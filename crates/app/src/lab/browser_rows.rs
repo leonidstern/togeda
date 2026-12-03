@@ -3,7 +3,7 @@
 //! Each option draws the browser at its real width (`W_BROWSER`, 280 pt) twice: Projects (five projects, Wedding Edit
 //! selected, Ambient Sketch under the pointer, a short Plug-ins list under them) and Sections (five sections, Chorus
 //! selected, Verse 2 under the pointer). The top is PR 612's: the source icons, the five collection colors, Search.
-//! R1 is today's plain rows. Options only: the browser panel's drawing is unchanged.
+//! R1 was the plain rows. R5 picked and built (Leo 2026-12-03, "r5"): the browser panel's lists draw `kit::ListRow::pill()`.
 use super::{Lab, say, section};
 use crate::kit::{self, icon::{self, Icon}, theme};
 use gpui::{AnyElement, Div, FontWeight, Hsla, IntoElement, ParentElement, Styled, div, prelude::*, px};

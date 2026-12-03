@@ -45,9 +45,12 @@ tracks share a line, so every track still shows.
   Earlier** and **Later** swap it with its neighbor, and **Delete Section and
   Its Time** takes it out of the project. Each moves every track's clips and
   automation with it, in one undo step. The **Sections** list in the browser
-  panel shows them in order. Click one to go there, or drag it above or below
-  another to move it in the project. **Option**-drag copies it there instead.
-  Drop it on its own lower half for a copy right after it.
+  panel shows them in order, each with a thin bar in its Section Color. Click
+  one to go there, or drag it above or below another to move it in the
+  project. **Option**-drag copies it there instead. Drop it on its own lower
+  half for a copy right after it.
+
+  ![The Sections list in the browser, the Chorus selected](images/browser-sections.png)
 - **Bar numbers**: drag up or down to zoom, and sideways to scroll.
   Double-click to fit the whole project. A click moves the playhead there.
   With a range selected, small blue flags mark its start and end. Drag one
