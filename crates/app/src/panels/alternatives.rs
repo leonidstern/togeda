@@ -85,13 +85,13 @@ impl Render for AltSheet {
         }).collect();
         let (title, body) = match &self.shape {
             Shape::List(entries) => {
-                let mut list = div().id("alt-rows").flex().flex_col().max_h(theme::sp(75.)).overflow_y_scroll().scroll_bar("alt-rows");
+                let mut list = div().id("alt-rows").flex().flex_col().max_h(theme::sp(75.)).overflow_y_scroll();
                 for (i, e) in entries.iter().enumerate() {
                     let file = e.file.clone();
                     list = list.child(ListRow::new(("alt", i), e.name.clone()).selected(e.current).right(if e.current { "Open" } else { "" })
                         .on_click(cx.listener(move |_, _, _, cx| cx.emit(AltEvent::Open(file.clone())))));
                 }
-                ("Alternatives".to_string(), div().flex().flex_col().gap(theme::sp(2.5)).child(list)
+                ("Alternatives".to_string(), div().flex().flex_col().gap(theme::sp(2.5)).child(list.scroll_bar("alt-rows"))
                     .child(div().text_size(px(theme::T_XS)).text_color(theme::c(theme::FG_2)).child("Each alternative is its own copy of the project's edits; they share its audio. Opening one keeps the playhead, the view and the loop."))
                     .child(div().flex().child(div().flex_1()).child(Push::new("close", "Close").on_click(cx.listener(|_, _, _, cx| cx.emit(AltEvent::Cancel))))))
             }
@@ -99,7 +99,7 @@ impl Render for AltSheet {
                 let ok_label = ok.clone();
                 (title.clone(), div().flex().flex_col().gap(theme::sp(2.5))
                     .child({ let f = self.name.clone().expect("a name field"); sheet::field_row_to("Name", 48.0, &f, div().flex_1().child(f.clone()), None, cx) })
-                    .child(div().id("alt-ticks").flex().flex_col().max_h(theme::sp(80.)).overflow_y_scroll().scroll_bar("alt-ticks").children(ticks))
+                    .child(div().id("alt-ticks").flex().flex_col().max_h(theme::sp(80.)).overflow_y_scroll().children(ticks).scroll_bar("alt-ticks"))
                     .children(err)
                     .child(div().flex().items_center().gap(theme::sp(2.)).child(div().flex_1()).child(cancel)
                         .child(Push::new("ok", ok_label).tone(Tone::Main).disabled(self.typed.trim().is_empty()).on_click(cx.listener(|this, _, _, cx| this.go(cx))))))
@@ -108,7 +108,7 @@ impl Render for AltSheet {
                 let ok_label = ok.clone();
                 (title.clone(), div().flex().flex_col().gap(theme::sp(2.5))
                     .child(div().text_size(px(theme::T_SM)).text_color(theme::c(theme::FG_2)).child(message.clone()))
-                    .child(div().id("alt-ticks").flex().flex_col().max_h(theme::sp(80.)).overflow_y_scroll().scroll_bar("alt-ticks").children(ticks))
+                    .child(div().id("alt-ticks").flex().flex_col().max_h(theme::sp(80.)).overflow_y_scroll().children(ticks).scroll_bar("alt-ticks"))
                     .children(err)
                     .child(div().flex().items_center().gap(theme::sp(2.)).child(div().flex_1()).child(cancel)
                         .child(Push::new("ok", ok_label).tone(if *danger { Tone::Danger } else { Tone::Main }).on_click(cx.listener(|this, _, _, cx| this.go(cx))))))

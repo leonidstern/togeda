@@ -50,7 +50,7 @@ impl Render for TrackPickSheet {
         let n = self.on.len();
         let back = self.src.back.is_some();
         let title = if back { format!("Bring Back Tracks from “{}”", self.src.name) } else { format!("Import Tracks from “{}”", self.src.name) };
-        let mut list = div().id("pick-rows").flex().flex_col().gap(theme::sp(1.)).max_h(theme::sp(75.)).overflow_y_scroll().scroll_bar("pick-rows");
+        let mut list = div().id("pick-rows").flex().flex_col().gap(theme::sp(1.)).max_h(theme::sp(75.)).overflow_y_scroll();
         for (i, r) in self.rows.iter().enumerate() {
             let (id, view) = (r.id.clone(), cx.entity().downgrade());
             list = list.child(div().flex().items_center().gap(theme::sp(2.))
@@ -75,7 +75,7 @@ impl Render for TrackPickSheet {
             .on_key_down(cx.listener(|_, ev: &gpui::KeyDownEvent, _, cx| if ev.keystroke.key == "escape" { cx.emit(PickEvent::Cancel) }))
             .child(sheet::sheet(title, 420.0,
                 div().flex().flex_col().gap(theme::sp(2.5))
-                    .child(list)
+                    .child(list.scroll_bar("pick-rows"))
                     .when(!back, |d| d.child(sheet::field_row("Place", 40.0, place, None)))
                     .child(div().text_size(px(theme::T_XS)).text_color(theme::c(theme::FG_2)).child(if back {
                         "They come back at their own time as new tracks. A track that is still here comes back beside it with the version's name."

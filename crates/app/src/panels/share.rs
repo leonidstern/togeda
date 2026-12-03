@@ -407,7 +407,7 @@ impl ShareSheet {
                             .on_click(cx.listener(|this, _, _, cx| { if let Stage::Local(l) = &mut this.stage { l.choosing = !l.choosing; } cx.notify(); }))));
                 }
                 if l.choosing {
-                    let mut list = div().id("share-files").flex().flex_col().gap(theme::sp(1.)).max_h(theme::sp(50.)).overflow_y_scroll().scroll_bar("share-files")
+                    let mut list = div().id("share-files").flex().flex_col().gap(theme::sp(1.)).max_h(theme::sp(50.)).overflow_y_scroll()
                         .p(theme::sp(1.5)).rounded(px(theme::R2)).border_1().border_color(theme::c(theme::EDGE));
                     for (i, f) in plan.unused.iter().enumerate() {
                         let (hash, view) = (f.hash.clone(), view.clone());
@@ -419,7 +419,7 @@ impl ShareSheet {
                             }).ok();
                         }));
                     }
-                    body = body.child(list);
+                    body = body.child(list.scroll_bar("share-files"));
                 }
             }
             let missing = if clean { plan.missing().len() } else { plan.all().iter().filter(|f| f.path.is_none()).count() };

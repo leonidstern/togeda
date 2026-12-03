@@ -701,7 +701,7 @@ impl DevicePanel {
         let row = |id: String, label: String, lit: bool| crate::info::tip(div().id(SharedString::from(id)), format!("{label}: click to put it on the card"))
             .flex().flex_none().items_center().h(px(theme::H_CTL_XS)).px(theme::sp(1.5)).rounded(px(theme::R1)).bg(theme::c(if lit { theme::FILL_3 } else { theme::FILL_1 }))
             .text_size(px(theme::T_XS)).text_color(theme::c(theme::FG_2)).child(label);
-        let mut list = div().id("fx-look-tray-list").flex().flex_col().gap(px(theme::LINE_W)).flex_1().min_h_0().overflow_y_scroll().scroll_bar("fx-look-tray-list");
+        let mut list = div().id("fx-look-tray-list").flex().flex_col().gap(px(theme::LINE_W)).flex_1().min_h_0().overflow_y_scroll();
         for i in off.iter().take(300) {
             let i = *i;
             list = list.child(row(format!("fx-tray-{}-{i}", s.key), params[i].name.clone(), false)
@@ -730,7 +730,7 @@ impl DevicePanel {
                 .child(tiny(format!("fx-tray-narrow-{}", s.key), "−", false, draft.w <= 1.0).on_click(cx.listener(|p, _, _, cx| { cx.stop_propagation(); p.tray_width(-1.0, cx) })))
                 .child(tiny(format!("fx-tray-wide-{}", s.key), "+", false, draft.w >= lk::MAX_W).on_click(cx.listener(|p, _, _, cx| { cx.stop_propagation(); p.tray_width(1.0, cx) }))))
             .child(words(&format!("Not on the card ({})", off.len()), theme::FG_3))
-            .child(list)
+            .child(list.scroll_bar("fx-look-tray-list"))
             .when(pk.is_some(), |d| d.child(words(&format!("{pname} is a"), theme::FG_3)).child(chips))
             .child(div().flex().items_center().gap(theme::sp(1.)).child(icon::glyph(Icon::Sparkle, 16).flex_none().text_color(theme::c(theme::FG_2))).child(div().flex_1().min_w_0().child(field)))
             .when(busy, |d| d.child(words("Claude is changing the look…", theme::FG_2)))

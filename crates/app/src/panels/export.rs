@@ -593,7 +593,7 @@ impl Render for ExportSheet {
         };
         // Lighter panels P-g (Leo 2026-12-03): no dark well; each file a fill-1 row, 2 px apart with no line, as H6's
         // plug-in rows (was lines of fill-1 between them in the page's dark).
-        let mut files = div().id("export-files").flex().flex_col().max_h(theme::sp(67.)).overflow_y_scroll().scroll_bar("export-files");
+        let mut files = div().id("export-files").flex().flex_col().max_h(theme::sp(67.)).overflow_y_scroll();
         if stems {
             let (v1, v2, v3) = (cx.entity().downgrade(), cx.entity().downgrade(), cx.entity().downgrade());
             let ids: Vec<String> = all.iter().map(|(id, _)| id.clone()).collect();
@@ -653,7 +653,7 @@ impl Render for ExportSheet {
         let right = div().flex().flex_col().gap(theme::sp(1.5)).flex_1().min_w_0()
             .child(div().text_size(px(theme::T_SM)).text_color(theme::c(theme::FG_2)).child("File name"))
             .child(self.name.clone())
-            .child(files)
+            .child(files.scroll_bar("export-files"))
             .when(stems, |d| d.child(div().text_size(px(theme::T_XS)).text_color(theme::c(theme::FG_3)).child(if song.notes.trim().is_empty() {
                 "Notes for the engineer go in the Notes tab in Comments; Session info.txt includes them."
             } else { "Session info.txt includes the project's Notes (the Notes tab in Comments)." })));

@@ -59,9 +59,9 @@ impl Render for ShortcutsSheet {
             .child(div().flex().items_center().gap(theme::sp(3.)).child(div().text_color(theme::c(theme::FG_2)).child("Key set")).child(sets)
                 .child(div().text_color(theme::c(theme::FG_3)).text_size(px(theme::T_XS)).child(format!("Your keys follow {}.", self.set.name()))))
             .child(div().text_color(theme::c(theme::FG_2)).child(mac_symbols(editor_core::shortcuts::set_note(self.set.code()))))
-            .child(div().id("shortcuts-list").max_h(theme::sp(150.)).overflow_y_scroll().scroll_bar("shortcuts-list").flex().flex_col().gap(theme::sp(5.))
+            .child(div().id("shortcuts-list").max_h(theme::sp(150.)).overflow_y_scroll().flex().flex_col().gap(theme::sp(5.))
                 .child(div().flex().gap(theme::sp(8.)).children(cols.into_iter().map(|c| div().flex().flex_col().flex_1().min_w_0().gap(theme::sp(5.)).children(c))))
-                .child(mouse))
+                .child(mouse).scroll_bar("shortcuts-list"))
             .child(div().flex().justify_end().child(Push::new("shortcuts-done", "Done").tone(Tone::Main).on_click(cx.listener(|_, _, _, cx| cx.emit(ShortcutsEvent::Close)))));
         div().size_full().track_focus(&self.focus)
             .on_key_down(cx.listener(|_, ev: &KeyDownEvent, _, cx| if ev.keystroke.key == "escape" { cx.emit(ShortcutsEvent::Close) }))

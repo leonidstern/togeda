@@ -378,7 +378,7 @@ impl Timeline {
             .child(Push::new("midi-map-mode", "Map Mode").small()
                 .on_click(|_, w, cx| w.dispatch_action(Box::new(crate::commands::MidiMapMode), cx)));
         let page = self.midi_controllers(cx);
-        Some(pop("midi-menu", "MIDI", MENU_W).occlude().child(head).child(div().id("midi-page").flex_1().min_h_0().overflow_y_scroll().scroll_bar("midi-page").child(page)).into_any_element())
+        Some(pop("midi-menu", "MIDI", MENU_W).occlude().child(head).child(div().id("midi-page").flex_1().min_h_0().overflow_y_scroll().child(page).scroll_bar("midi-page")).into_any_element())
     }
 
     /// Controllers: each with Use (its knobs, keys and buttons come in) and Feedback (its lights and motor faders follow).
@@ -482,7 +482,7 @@ impl Timeline {
             sends = Some((format!("{}'s sends", t.name), w));
         }
         let section = |t: String| div().text_size(px(theme::T_XS)).text_color(theme::c(theme::FG_2)).child(t);
-        div().id("mapping-browser").size_full().flex().flex_col().gap(theme::sp(3.)).p(theme::sp(2.)).overflow_y_scroll().scroll_bar("mapping-browser").bg(theme::c(theme::PAGE))
+        div().id("mapping-browser").size_full().flex().flex_col().gap(theme::sp(3.)).p(theme::sp(2.)).overflow_y_scroll().bg(theme::c(theme::PAGE))
             .child(div().flex().flex_col().gap(theme::sp(1.))
                 .child(div().font_weight(gpui::FontWeight::MEDIUM).child("Mapping Browser"))
                 .child(div().text_size(px(theme::T_XS)).text_color(theme::c(if learning.is_some() { theme::FG } else { theme::FG_2 })).child(status)))
@@ -492,7 +492,7 @@ impl Timeline {
             .child(div().flex().flex_col().gap(theme::sp(1.)).child(section("Selected track".into())).child(selected))
             .children(sends.map(|(t, w)| div().flex().flex_col().gap(theme::sp(1.)).child(section(t)).child(w)))
             .child(small("Cmd+M or Esc ends Map mode.", theme::FG_3))
-            .into_any_element()
+            .scroll_bar("mapping-browser").into_any_element()
     }
 
     /// The selected row's settings under the table: Takeover and Knob for a knob or fader, and Delete.

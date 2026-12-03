@@ -437,7 +437,7 @@ impl Render for ClipPanel {
         let bpm = c.wb.unwrap_or_else(|| song.tempo.as_ref().map_or(120.0, |m| m.bpm_at(c.span.s)));
         let many = self.group(cx).len();
         let left = div()
-            .id("clip-props-col").overflow_y_scroll().scroll_bar("clip-props-col").h_full()
+            .id("clip-props-col").overflow_y_scroll().h_full()
             .flex().flex_col().gap(theme::sp(1.5)).w(px(COL_W)).flex_none().p(theme::sp(2.5))
             .when(many > 1, |d| d.child(help(format!("{many} clips: Gain, fades and warp go to all of them"), theme::FG_2)))
             .child(row().child(label("Start")).child(boxed(self.field(F::Start), FIELD_W))
@@ -453,11 +453,11 @@ impl Render for ClipPanel {
                 .child(Push::new("clip-loop", if c.ml.is_some() { "On" } else { "Off" }).small().tone(if c.ml.is_some() { Tone::Lit } else { Tone::Plain })
                     .disabled(!has_audio || c.lock).info("Loop: drag the clip's end and its audio plays again and again")
                     .on_click(on(&me, Box::new(move |p, c, cx| p.toggle_loop(c, cx)))))
-                .when(c.ml.is_some(), |d| d.child(unit("Drag its end to repeat it"))));
+                .when(c.ml.is_some(), |d| d.child(unit("Drag its end to repeat it")))).scroll_bar("clip-props-col");
         // An unwarped long file: Warp finds its beats (the web says so only then).
         let long = c.wb.is_none() && song.files.iter().find(|f| Some(&f.hash) == c.blob.as_ref()).is_some_and(|f| f.frames / song.rate.max(1.0) > editor_core::warp_plan::LOOP_SECONDS);
         let warp = div()
-            .id("clip-warp-col").overflow_y_scroll().scroll_bar("clip-warp-col").h_full()
+            .id("clip-warp-col").overflow_y_scroll().h_full()
             .flex().flex_col().gap(theme::sp(1.5)).w(px(WARP_W)).flex_none().p(theme::sp(2.5))
             .children(sound)
             .child(row()
@@ -479,7 +479,7 @@ impl Render for ClipPanel {
                 .child(Push::new("bpm-double", "×2").small().disabled(!has_audio || bpm * 2.0 > 999.0).on_click(on(&me, Box::new(move |p, c, cx| p.seg_bpm(c, bpm * 2.0, cx))))))
             .when(warp_on, |d| d.children(self.warp_rows(&c, &song, &me))
                 .child(help("Double-click the waveform to add a marker, drag to move it, double-click it to delete.", theme::FG_2)))
-            .when(!warp_on && long, |d| d.child(help("Plays at its own speed. Press Warp to find its beats and follow the project tempo.", theme::FG_2)));
+            .when(!warp_on && long, |d| d.child(help("Plays at its own speed. Press Warp to find its beats and follow the project tempo.", theme::FG_2))).scroll_bar("clip-warp-col");
         let fx = self.fx_column(&c, &me, cx);
         base.child(left).child(divider()).child(warp).child(divider()).child(fx)
             // Lighter panels P-a (Leo 2026-12-03): the waveform's left edge debossed, not black.
@@ -540,7 +540,7 @@ impl ClipPanel {
                 })
         });
         div()
-            .id("clip-fx-col").overflow_y_scroll().scroll_bar("clip-fx-col").h_full()
+            .id("clip-fx-col").overflow_y_scroll().h_full()
             .flex().flex_col().gap(theme::sp(1.5)).w(px(FX_W)).flex_none().p(theme::sp(2.5))
             .child(row().child(div().font_weight(gpui::FontWeight::MEDIUM).child("Clip FX"))
                 .when(!v.app, |d| d.child(unit("· needs the Togeda app"))))
@@ -557,7 +557,7 @@ impl ClipPanel {
                 .when(!v.busy, |d| d.child(Push::new("clip-fx-render", "Render").small().tone(if v.ready { Tone::Main } else { Tone::Plain }).disabled(!v.ready).on_click(act(FxAct::Render))))
                 .child(div().flex_1())
                 .children(which))
-            .children(line.map(|l| help(l, tone)))
+            .children(line.map(|l| help(l, tone))).scroll_bar("clip-fx-col")
     }
 }
 

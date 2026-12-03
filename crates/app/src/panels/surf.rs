@@ -463,11 +463,11 @@ impl DevicePanel {
         body.extend(rows.into_iter().enumerate().map(|(n, r)| mk(r, n)));
         let empty = items.as_ref().is_some_and(|l| l.is_empty() || body.is_empty());
         let (this_a, this_b) = (this.clone(), this.clone());
-        let list = div().id("surf-list").flex().flex_col().gap(px(theme::LINE_W)).max_h(px(LIST_H)).overflow_y_scroll().scroll_bar("surf-list").children(body)
+        let list = div().id("surf-list").flex().flex_col().gap(px(theme::LINE_W)).max_h(px(LIST_H)).overflow_y_scroll().children(body)
             .when(items.is_none() && failed.is_none(), |d| d.child(div().px(theme::sp(1.)).text_size(px(theme::T_XS)).text_color(theme::c(theme::FG_3)).child(format!("Reading {}…", o.src.label().to_lowercase()))))
             .children(failed.map(|f| div().px(theme::sp(1.)).text_size(px(theme::T_XS)).text_color(theme::c(theme::WARNING)).child(f)))
             .when(empty && items.is_some(), |d| d.child(div().px(theme::sp(1.)).text_size(px(theme::T_XS)).text_color(theme::c(theme::FG_3))
-                .child(if !words.is_empty() { "Nothing matches." } else if o.src == Src::Mine { "No presets of yours for it yet." } else { "It lists none." })));
+                .child(if !words.is_empty() { "Nothing matches." } else if o.src == Src::Mine { "No presets of yours for it yet." } else { "It lists none." }))).scroll_bar("surf-list");
         let panel = div().id("surf-panel").occlude().flex().flex_col().gap(theme::sp(1.)).p(theme::sp(1.)).w(px(PANEL_W)).rounded(px(theme::R2))
             // A hard surface: the card's knobs showed through fill-2 (Leo 2026-12-03).
             .bg(theme::c(theme::FLOAT)).border_1().border_color(theme::c(theme::EDGE)).text_size(px(theme::T_XS))

@@ -959,7 +959,7 @@ impl DevicePanel {
             .when(pop, |d| d.bg(theme::c(theme::FLOAT)).border_color(theme::ca(theme::WHITE, 0.1)).shadow(theme::shadow_pop()))
             .on_mouse_down_out(cx.listener(|p, _, _, cx| { if p.pick.is_some() { p.pick = None; cx.notify(); } }))
             .child(self.search.clone())
-            .child(div().id("fx-picker-list").role(gpui::Role::ListBox).aria_label("Plug-ins").flex_1().min_h_0().overflow_y_scroll().scroll_bar("fx-picker-list").flex().flex_col().gap(px(theme::LINE_W)).children(rows))
+            .child(div().id("fx-picker-list").role(gpui::Role::ListBox).aria_label("Plug-ins").flex_1().min_h_0().overflow_y_scroll().flex().flex_col().gap(px(theme::LINE_W)).children(rows).scroll_bar("fx-picker-list"))
             .when(nk + nr > 0, |d| d.child(div().px(theme::sp(1.5)).text_size(px(theme::T_MICRO)).line_height(px(13.5)).text_color(theme::c(theme::FG_3)) // ds-ok: the web's own leading and offsets here
                 .child("Return adds the first plug-in in the list.")))
     }

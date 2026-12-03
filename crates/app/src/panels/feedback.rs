@@ -182,8 +182,8 @@ impl FeedbackSheet {
                 d = d.child(Checkbox::new("feedback-names", "Include names of tracks, clips and the project", self.names).on_toggle(v(|s, on| s.names = on)));
             }
         }
-        d.when_some(self.shown.clone(), |d, s| d.child(div().id("feedback-preview").max_h(theme::sp(50.)).overflow_y_scroll().scroll_bar("feedback-preview").p(theme::sp(2.)).rounded(px(theme::R2))
-                .bg(theme::c(theme::PAGE)).text_size(px(theme::T_XS)).child(s)))
+        d.when_some(self.shown.clone(), |d, s| d.child(div().id("feedback-preview").max_h(theme::sp(50.)).overflow_y_scroll().p(theme::sp(2.)).rounded(px(theme::R2))
+                .bg(theme::c(theme::PAGE)).text_size(px(theme::T_XS)).child(s).scroll_bar("feedback-preview")))
     }
 
     /// Whether the optional ticks show (for tests).

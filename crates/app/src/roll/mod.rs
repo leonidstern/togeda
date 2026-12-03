@@ -984,11 +984,11 @@ impl RollView {
             Tab::Notes => self.notes_tab(d, window, cx),
             Tab::Tools => self.quantize_settings(d, cx),
         };
-        Some(div().id("roll-side").flex().flex_col().flex_none().w(px(SIDE_W)).h_full().overflow_y_scroll().scroll_bar("roll-side")
+        Some(div().id("roll-side").flex().flex_col().flex_none().w(px(SIDE_W)).h_full().overflow_y_scroll()
             .gap(theme::sp(1.5)).px(theme::sp(2.5)).py(theme::sp(2.))
             .border_r_1().border_color(theme::c(theme::EDGE)).bg(theme::c(theme::FILL_1))
             .text_size(px(theme::T_BASE))
-            .child(body))
+            .child(body).scroll_bar("roll-side"))
     }
 
     /// Notes: the selected notes' values (Bitwig's Inspector), the project's Scale, Fold, Draw (B) and Snap to Key.

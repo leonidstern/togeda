@@ -34,9 +34,9 @@ impl Focusable for ConformSheet { fn focus_handle(&self, _: &gpui::App) -> Focus
 impl Render for ConformSheet {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let r = &self.report;
-        let list = div().id("conform-changes").flex().flex_col().gap(theme::sp(1.)).max_h(theme::sp(75.)).overflow_y_scroll().scroll_bar("conform-changes")
+        let list = div().id("conform-changes").flex().flex_col().gap(theme::sp(1.)).max_h(theme::sp(75.)).overflow_y_scroll()
             .p(theme::sp(2.5)).rounded(px(theme::R2)).bg(theme::c(theme::PAGE))
-            .children(r.changes.iter().enumerate().map(|(i, c)| row(i, c)));
+            .children(r.changes.iter().enumerate().map(|(i, c)| row(i, c))).scroll_bar("conform-changes");
         let body = div().flex().flex_col().gap(theme::sp(2.5))
             .child(div().text_size(px(theme::T_SM)).text_color(theme::c(theme::FG_2)).child(SharedString::from(format!("What changed from {} to {}:", r.from_label, r.to_label))))
             .child(list)

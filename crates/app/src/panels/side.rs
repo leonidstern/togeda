@@ -513,7 +513,7 @@ impl SidePanel {
                 })
         };
         let n_redo = redos.len() as i64;
-        let mut list = div().id("undo").flex().flex_col().gap(theme::sp(0.25)).px(theme::sp(2.5)).pt(theme::sp(0.5)).pb(theme::sp(3.)).overflow_y_scroll().scroll_bar("undo").flex_1().min_h_0();
+        let mut list = div().id("undo").flex().flex_col().gap(theme::sp(0.25)).px(theme::sp(2.5)).pt(theme::sp(0.5)).pb(theme::sp(3.)).overflow_y_scroll().flex_1().min_h_0();
         let mut i = 0;
         for (j, st) in redos.iter().rev().enumerate() { list = list.child(row(i, st.name.clone(), st.at, K::Redo, -(n_redo - j as i64))); i += 1; }
         // "Now": where the project is; what's above it, Redo can put back.
@@ -525,7 +525,7 @@ impl SidePanel {
             list = list.child(div().my(theme::sp(2.)).px(theme::sp(1.)).text_size(px(theme::T_SM)).text_color(theme::c(theme::FG_2)).child("Your edits will show here. Click one to go back to it."));
         }
         div().flex().flex_col().flex_1().min_h_0()
-            .child(list)
+            .child(list.scroll_bar("undo"))
             .child(div().flex_none().px(theme::sp(3.)).pb(theme::sp(3.)).text_size(px(theme::T_SM)).text_color(theme::c(theme::FG_2))
                 .child("Your own edits in this tab, up to 200. To go further back, use Versions."))
             .into_any_element()

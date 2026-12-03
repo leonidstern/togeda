@@ -327,7 +327,7 @@ impl Render for VersionsPanel {
                 div().flex_1().px(theme::sp(3.)).py(theme::sp(3.)).text_size(px(theme::T_SM)).text_color(theme::c(theme::FG_2))
                     .child("No versions yet. Save Version… saves the project under a name.").into_any_element()
             } else {
-                div().id("versions-list").flex().flex_col().gap(theme::sp(2.)).px(theme::sp(2.5)).pt(theme::sp(1.5)).pb(theme::sp(4.)).overflow_y_scroll().scroll_bar("versions-list").flex_1().children(rows).into_any_element()
+                div().id("versions-list").flex().flex_col().gap(theme::sp(2.)).px(theme::sp(2.5)).pt(theme::sp(1.5)).pb(theme::sp(4.)).overflow_y_scroll().flex_1().children(rows).scroll_bar("versions-list").into_any_element()
             })
             .children(menu)
     }
