@@ -483,17 +483,19 @@ int main() {
             auto after = p ? play(*p, 512, {}) : std::vector<float>{};
             check(p && after.size() == 512 && peak(after, 0, 512) < 1e-6f, "a reset ends a stolen voice's fade");
         }
-        // Long notes flooding in: every note sent has room for its off, none is left hanging.
+        // Long-delayed notes filling the queue: a note sent always has room for its off, none is left hanging.
+        // The first note is soft, so it has no length of its own and waits for its key (one queue entry, not two):
+        // the queue then fills to its last entry, where an on without room for its off must not go out.
         {
-            const std::string longer =
-                "TDV1\nname Long\nkind midi\nnode rule 1\nin 0 vn\nin 1 vv\nin 2 k0\nin 3 k1\nin 4 k64\nsource\n";
-            auto p = makeDevice(longer, 48000, 128, err);
-            std::vector<MidiEvent> in;
-            for (int i = 0; i < 1500; ++i) in.push_back(msg(i, 0x90, uint8_t(36 + i % 48), 100));
-            auto got = p ? made(*p, 4096, in) : std::vector<MidiEvent>{};
-            int ons = 0;
-            for (const auto& e : got) ons += (e.status & 0xf0) == 0x90;
-            check(p && ons > 0 && ons <= 512, "a full queue takes a note only with room for its off");
+            const std::string later =  // each note 64 beats later (32 s at 120); a loud one a beat long
+                "TDV1\nname Later\nkind midi\nnode rule 1\nin 0 vn\nin 1 vv\nin 2 k64\nin 3 k1\nin 4 vv k0.5 >\nsource\n";
+            auto p = makeDevice(later, 48000, 128, err);
+            std::vector<MidiEvent> in{msg(0, 0x90, 30, 20)};
+            for (int i = 1; i < 1500; ++i) in.push_back(msg(i * 128, 0x90, 36 + i % 48, 100));  // one a block, all queued before the first is due
+            auto got = p ? made(*p, 48000 * 38, in) : std::vector<MidiEvent>{};
+            int ons = 0, offs = 0;
+            for (const auto& e : got) ons += (e.status & 0xf0) == 0x90 && e.data1 != 30, offs += (e.status & 0xf0) == 0x80;
+            check(p && ons > 500 && offs == ons, (std::string("a full queue takes a note only with room for its off (") + std::to_string(ons) + " on, " + std::to_string(offs) + " off)").c_str());
         }
     }
     {  // ---- a modulator with no blocks at all, only a controller ----
