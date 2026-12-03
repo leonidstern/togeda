@@ -1,4 +1,6 @@
 //! More commands from `togeda.ts`, model work only: comments, mixing and routing. Same words as the Node CLI.
+use crate::midi::{drum_name, pitch_name};
+use crate::project::song;
 use crate::args::Args;
 use crate::json::*;
 use crate::ops_core::{Op, Out};
@@ -11,7 +13,6 @@ use togeda_project::edit::{auto::{auto_clamp, AutoPut}, notes::NotePut, ClipFiel
 use togeda_project::tempo::PPQ;
 
 fn t(x: impl Into<String>) -> Result<Out> { Ok(Out::Text(x.into())) }
-fn song(o: &Open) -> std::rc::Rc<togeda_project::Song> { o.ed.song() }
 /// `by(a, o)`: --by, --agent, else the run's agent.
 fn by(a: &Args, o: &Open) -> String { a.str("by").or_else(|| a.str("agent")).unwrap_or_else(|| o.agent.clone()) }
 fn letter(i: usize) -> char { (b'A' + i as u8) as char }
@@ -295,12 +296,6 @@ fn reply(o: &mut Open, a: &Args) -> Result<Out> {
 pub(crate) const DRUMS: &[(&str, i64)] = &[("kick", 36), ("kick 2", 35), ("rim", 37), ("snare", 38), ("clap", 39), ("snare 2", 40), ("tom 3", 43), ("floor tom", 41), ("hat", 42), ("closed hat", 42), ("pedal hat", 44),
     ("tom 2", 47), ("open hat", 46), ("tom 1", 50), ("high tom", 50), ("mid tom", 47), ("low tom", 45), ("crash", 49), ("ride", 51), ("china", 52), ("ride bell", 53), ("tambourine", 54),
     ("splash", 55), ("cowbell", 56), ("crash 2", 57), ("shaker", 70), ("conga high", 62), ("conga low", 64)];
-fn drum_name(p: i64) -> Option<&'static str> {
-    Some(match p { 35 => "kick 2", 36 => "kick", 37 => "rim", 38 => "snare", 39 => "clap", 40 => "snare 2", 41 => "floor tom", 42 => "hat", 43 => "tom 3", 44 => "pedal hat", 45 => "low tom", 46 => "open hat", 47 => "tom 2", 48 => "tom 2b",
-        49 => "crash", 50 => "tom 1", 51 => "ride", 52 => "china", 53 => "ride bell", 54 => "tambourine", 55 => "splash", 56 => "cowbell", 57 => "crash 2", 62 => "conga high", 64 => "conga low", 70 => "shaker", _ => return None })
-}
-const SHOWN: [&str; 12] = ["C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"];
-fn pitch_name(p: i64) -> String { format!("{}{}", SHOWN[p.rem_euclid(12) as usize], p.div_euclid(12) - 2) }
 
 /// midiOps.ts pitchOf: a name ("C3", "F#2", "Bb1"), a drum's name, or 0-127.
 pub(crate) fn pitch_of(v: &Value) -> Option<i64> {

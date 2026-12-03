@@ -275,7 +275,8 @@ fn read_clip(id: &str, c: &V, ctx: &Ctx) -> Option<Clip> {
     let mut gp: Vec<(f64, f64)> = or(&PEER.gain_pts, mget(c, "gp")).map(|v| v.as_array().unwrap().iter().map(|p| (p[0].as_f64().unwrap(), p[1].as_f64().unwrap())).collect()).unwrap_or_default();
     gp.sort_by(|a, b| sorted_cmp(a.0, b.0));
     let midi = is_true(mget(c, "midi"));
-    let (mut notes, mut ml, mut nl, mut alias, mut cc) = (None, None, false, None, None);
+    let ml = read_ml(c); // a MIDI clip's loop in ticks, a looping audio clip's [start, length] in source frames
+    let (mut notes, mut nl, mut alias, mut cc) = (None, false, None, None);
     if midi {
         let mut ns: Vec<Note> = vec![];
         let mut lanes: BTreeMap<String, Vec<(f64, f64)>> = BTreeMap::new();
@@ -290,12 +291,9 @@ fn read_clip(id: &str, c: &V, ctx: &Ctx) -> Option<Clip> {
         }
         sort_notes(&mut ns);
         notes = Some(ns);
-        ml = read_ml(c);
         nl = is_true(mget(c, "nl"));
         alias = text(mget(c, "alias"));
         cc = (!lanes.is_empty()).then_some(lanes);
-    } else {
-        ml = read_ml(c); // a looping audio clip: [start, length] in source frames
     }
     let offers_list = mget(c, "offers").map(|_| or(&PEER.sound_offers, mget(c, "offers")).unwrap_or(Value::Array(vec![])));
     let (mut offers, mut offer_on) = (None, None);

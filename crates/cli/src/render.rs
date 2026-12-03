@@ -4,8 +4,7 @@
 //! host (`printPlugins`, src/print.rs).
 use crate::hits::{audio_paths, render_bin};
 use crate::json::*;
-use crate::kit_tracks::{instrument_of, played_in};
-use crate::midi::fpt;
+
 use crate::project::Open;
 use crate::util::*;
 use crate::view::*;
@@ -17,12 +16,11 @@ use std::path::PathBuf;
 pub static DRY: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 pub fn dry() -> bool { DRY.load(std::sync::atomic::Ordering::Relaxed) }
 use std::process::Command;
-use togeda_project::edit::{length_ticks, map_hash, Editor};
-use togeda_project::types::{Clip, Song, Track};
+
+use togeda_project::types::{Song, Track};
 use togeda_snapshot::input::*;
 
 #[derive(Default, Clone)]
-#[allow(dead_code)]
 pub struct BounceOpts {
     pub out: Option<String>,
     pub tail: f64,
@@ -39,61 +37,11 @@ pub struct BounceOpts {
     pub dry: bool,
 }
 
-/// What `Engine.fill` reads off the Model, from the full reader (as the deleted crates/snapshot/parity/gen.ts `extract` did).
+/// What `Engine.fill` reads off the Model: the app's own builder (`togeda_snapshot::song::input`) at the project's rate,
+/// so a bounce plays what the app plays.
 pub fn snapshot_input(s: &Song) -> SnapshotInput {
-    let rate = s.rate;
-    let map = s.tempo.as_ref().expect("tempo map");
-    let fpt = fpt(s);
-    let track_in = |t: &Track, ret: bool| TrackIn {
-        id: t.id.clone(), ret, vca: t.vca, off: t.off, mute: t.mute, safe: t.safe, vca_of: t.vca_of.clone(), pan: t.pan, volume_db: t.volume_db,
-        sends: t.sends.iter().map(|(r, (db, pre))| (r.clone(), *db, *pre)).collect(),
-        instrument: instrument_of(t) || togeda_project::edit::device_hears_notes(t),
-        side: togeda_project::edit::side_of(t),  // a user device's sidechain
-        quiet_pitches: {
-            let slot = t.fx.iter().find(|f| f.kit && !f.bypass);
-            match slot.and_then(|f| f.pads.as_ref()).filter(|p| !p.mute.is_empty() || !p.solo.is_empty()) {
-                Some(p) => (0..128u8).filter(|k| p.mute.contains(&(*k as i64)) || (!p.solo.is_empty() && !p.solo.contains(&(*k as i64)))).collect(),
-                None => vec![],
-            }
-        },
-    };
-    let hash = map_hash(map);
-    let clips = s.clips.iter().map(|c| {
-        let c: &Clip = c;
-        let midi = c.notes.is_some();
-        let fades = c.fades.as_ref().and_then(|v| v.as_array()).filter(|a| a.len() == 4).and_then(|a| {
-            Some((a[0].as_f64()?, a[1].as_f64()?, serde_json::from_value(a[2].clone()).ok()?, serde_json::from_value(a[3].clone()).ok()?))
-        });
-        let mut o = ClipIn {
-            id: c.id.clone(), span: Span { t: c.span.t.clone(), s: c.span.s, o: c.span.o, n: c.span.n }, lane: c.lane.clone(), mute: c.mute, midi,
-            warp: c.warp.as_ref().map(|w| togeda_snapshot::warp::WarpIn { on: w.on, mode: w.mode.clone(), transpose: w.transpose, formants: w.formants }),
-            wb: c.wb, wm: c.wm.iter().map(|w| (w.f, w.b)).collect(),
-            frame: c.tf.as_ref().filter(|a| a.0 == c.span.s && a.2 == hash).map(|a| a.1),
-            blob: c.blob.clone(), ch: c.ch.map(|x| x as i32), gain_db: c.gain_db, fades, ct: c.ct, gp: c.gp.clone(), xf: c.xf,
-            xs: c.xs.as_ref().and_then(|x| serde_json::from_value(serde_json::Value::String(x.clone())).ok().or_else(|| x.parse::<f64>().ok().map(Shape::Bend))),
-            length_ticks: None, notes: vec![], cc: vec![], cc_lanes: None, ml: if midi { None } else { c.ml },
-        };
-        if midi {
-            let (oo, len) = (c.span.o / fpt, length_ticks(s, c));
-            let (a, b) = (oo, (oo + c.span.n / fpt).min(oo + len));
-            o.length_ticks = Some(len);
-            o.notes = played_in(c, a, b).into_iter().map(|n| NoteIn { id: n.id, p: n.p as f64, t: n.t, d: n.d, v: n.v as f64, c: n.c, r: n.r, off: n.off }).collect();
-            if let Some(cc) = &c.cc { o.cc = togeda_snapshot::cc::cc_events(cc, c.ml, a, b, 0.002 * rate / fpt); }
-        }
-        o
-    }).collect();
-    let comps = s.tracks.iter().filter(|t| !t.lanes.is_empty()).flat_map(|t| {
-        Editor::comp_pieces(s, t, None).into_iter().map(|(c, a, e)| CompIn { track: t.id.clone(), clip: c.id.clone(), s: a, e })
-    }).collect();
-    SnapshotInput {
-        rate, bpm: map.bpm0, tempo: map.points.clone(),
-        tracks: s.tracks.iter().map(|t| track_in(t, false)).collect(), returns: s.returns.iter().map(|t| track_in(t, true)).collect(),
-        main_id: s.master_id.clone(), routes: s.routes.iter().map(|(id, r)| (id.clone(), r.to.clone())).collect(),
-        autos: togeda_snapshot::autos::autos_of(s), clips,
-        files: s.files.iter().map(|f| (f.hash.clone(), f.frames)).collect(),
-        solo: vec![], master_db: Some(s.main.as_ref().map_or(0.0, |m| m.volume_db)), until: None, note_seed: 0,
-        launch: vec![], cuts: Default::default(), comps, links: Default::default(), main_link: None,
-    }
+    let frames: HashMap<String, f64> = s.files.iter().map(|f| (f.hash.clone(), f.frames)).collect();
+    togeda_snapshot::song::input(s, &s.timeline(), s.rate as u32, &frames, |_| {})
 }
 
 /// togeda-render, as `renderBin` finds it.

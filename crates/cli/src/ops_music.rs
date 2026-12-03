@@ -1,5 +1,6 @@
 //! The music commands of togeda.ts's op table that read and write the plans: plan, score (the plan, --cue-track and a
 //! score file through score_file.rs), time and brief.
+use crate::project::song;
 use crate::args::Args;
 use crate::json::*;
 use crate::ops_core::{Op, Out};
@@ -13,7 +14,6 @@ use togeda_project::tempo::PPQ;
 use togeda_project::types::Song;
 
 fn t(x: impl Into<String>) -> Result<Out> { Ok(Out::Text(x.into())) }
-fn song(o: &Open) -> std::rc::Rc<Song> { o.ed.song() }
 const RATE: f64 = 48000.0;
 
 pub const OPS5: &[Op] = &[
@@ -64,12 +64,12 @@ fn bars(v: &str, what: &str) -> Result<(f64, f64)> {
 fn sort_examples(v: &mut [Example]) { v.sort_by(|a, b| a.from.partial_cmp(&b.from).unwrap().then_with(|| a.word.cmp(&b.word))); }
 
 fn plan(o: &mut Open, a: &Args) -> Result<Out> {
-    let (note, tension, means, lock, line) = (sp(a, "note").or_else(|| sp(a, "vibe")), sp(a, "tension"), sp(a, "means"), sp(a, "lock"), sp(a, "line"));
+    let (note, means, lock) = (sp(a, "note").or_else(|| sp(a, "vibe")), sp(a, "means"), sp(a, "lock"));
     if sp(a, "mark").is_some() { bail!("--mark: marks are gone; leave a comment at the bar instead (togeda comment <project> \"hats in\" --at 9)"); }
-    if tension.is_some() || a.has("tension") { bail!("--tension: tension is gone from the plan; write what a section should feel like in its Togeda note (togeda plan <project> --note \"Verse=dark, sparse\")"); }
-    if line.is_some() || a.has("line") { bail!("--line: the plan has no line any more (it was tension)"); }
+    if a.has("tension") { bail!("--tension: tension is gone from the plan; write what a section should feel like in its Togeda note (togeda plan <project> --note \"Verse=dark, sparse\")"); }
+    if a.has("line") { bail!("--line: the plan has no line any more (it was tension)"); }
     if a.has("phrase") { bail!("--phrase: phrases are gone"); }
-    if note.is_some() || tension.is_some() || means.is_some() || lock.is_some() || line.is_some() {
+    if note.is_some() || means.is_some() || lock.is_some() {
         let sg = song(o);
         let p = read_page_plan(&sg);
         let mut q: Vec<(String, J)> = match o.ed.doc.get_map("meta").get("scorePlan").and_then(|v| v.into_value().ok()) { Some(v @ loro::LoroValue::Map(_)) => match loro_j(&v) { J::Obj(x) => x, _ => vec![] }, _ => vec![] };
@@ -99,7 +99,6 @@ fn plan(o: &mut Open, a: &Args) -> Result<Out> {
                 if ms.first().is_some_and(|m| s0 < m.tick) { bail!("--lock: bars {l} start before the first section; add a section there first (togeda section <project> {} <name>)", f.max(1.0) as i64); }
             }
         }
-        if let Some(tn) = &tension { j_set(&mut q, "energy", energy_j(&parse_energy(tn)?)); }
         if let Some(m) = &means {
             let (w, b) = eq(m, "means")?;
             let (f, to) = bars(&b, "means")?;
@@ -111,10 +110,9 @@ fn plan(o: &mut Open, a: &Args) -> Result<Out> {
             j_set(&mut q, "examples", arr(ex.iter().map(|x| obj(vec![("word", s(x.word.clone())), ("from", n(x.from)), ("to", n(x.to))])).collect()));
         }
         drop(sg);
-        let changed = tension.is_some() || means.is_some() || line.is_some();
         for (id, w) in &notes { o.ed.set_marker_about(id, Some(w)); }
         if !locks.is_empty() { o.ed.set_marker_no_agent(&locks, true); }
-        if changed { write_plan(o, &J::Obj(q)); }
+        if means.is_some() { write_plan(o, &J::Obj(q)); }
     } else { o.read_only = true; }
     let sg = song(o);
     let v = plan_view(&sg, song_bars(&sg));

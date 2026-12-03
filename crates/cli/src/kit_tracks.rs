@@ -22,10 +22,8 @@ pub fn track_hits(s: &Song, id: &str) -> Vec<TrackHit> {
 /// A source track's note as heard: song ticks, pitch and velocity.
 #[derive(Clone, Debug)]
 pub struct TrackHit { pub tick: f64, pub end: f64, pub p: i64 }
-pub fn instrument_of(t: &Track) -> bool {
-    let Some(s) = t.fx.first() else { return false };
-    t.midi && s.inst && !(t.off || s.bypass || s.rack.as_ref().is_some_and(|r| t.racks.iter().any(|x| &x.id == r && x.bypass)))
-}
+/// An instrument first on a MIDI track plays its notes (the snapshot's rule).
+fn instrument_of(t: &Track) -> bool { t.midi && t.fx.first().is_some_and(|s| s.inst && !togeda_project::types::fx_off(t, s)) }
 /// kitTracks.ts oneShotProblem: whether a track can be a kit's source (None when it can).
 fn one_shot_problem(s: &Song, t: &Track) -> Option<String> {
     if !t.midi || t.group || t.vca || t.off { return Some(format!("{} isn't a MIDI track that plays", t.name)); }

@@ -37,7 +37,6 @@ pub const OPS_MEASURE: &[Op] = &[
         run: analyze_op },
 ];
 
-pub fn r1(x: f64) -> f64 { js_round(x * 10.0) / 10.0 }
 fn songr(o: &Open) -> std::rc::Rc<togeda_project::types::Song> { o.ed.song() }
 
 // ---------- reading a Look ----------
@@ -405,12 +404,7 @@ pub fn wav24(path: &std::path::Path, l: &[f32], r: &[f32]) -> Result<()> {
 
 /// A WAV (32-bit float stereo, 48 kHz) from planar samples: nothing past full scale is clipped.
 pub fn wav_f32(path: &std::path::Path, l: &[f32], r: &[f32]) -> Result<()> {
-    let n = l.len();
-    let mut b: Vec<u8> = Vec::with_capacity(44 + n * 8);
-    b.extend(b"RIFF"); b.extend(((36 + n * 8) as u32).to_le_bytes()); b.extend(b"WAVEfmt "); b.extend(16u32.to_le_bytes()); b.extend(3u16.to_le_bytes()); b.extend(2u16.to_le_bytes());
-    b.extend(48000u32.to_le_bytes()); b.extend((48000u32 * 8).to_le_bytes()); b.extend(8u16.to_le_bytes()); b.extend(32u16.to_le_bytes()); b.extend(b"data"); b.extend(((n * 8) as u32).to_le_bytes());
-    for i in 0..n { b.extend(l[i].to_le_bytes()); b.extend(r[i].to_le_bytes()); }
-    std::fs::write(path, b).map_err(|e| if e.kind() == std::io::ErrorKind::NotFound { anyhow::anyhow!("ENOENT: no such file or directory, open '{}'", path.display()) } else { anyhow::anyhow!("{e}") })?;
+    std::fs::write(path, float_wav(&[l.to_vec(), r.to_vec()], &[])).map_err(|e| if e.kind() == std::io::ErrorKind::NotFound { anyhow::anyhow!("ENOENT: no such file or directory, open '{}'", path.display()) } else { anyhow::anyhow!("{e}") })?;
     Ok(())
 }
 

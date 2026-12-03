@@ -4,7 +4,7 @@ use togeda_project::edit::notes2::NoteEdit;
 use togeda_project::tempo::PPQ;
 use togeda_project::types::{Clip, Note, Song};
 use crate::util::js_round;
-use anyhow::{bail, Result};
+use anyhow::Result;
 
 // ---------- ticks on the timeline ----------
 
@@ -53,13 +53,7 @@ pub fn name_on(drums: bool, p: i64) -> String { if drums { drum_name(p).map_or_e
 
 // ---------- scales ----------
 
-pub const SCALES: &[(&str, &str, &[i64])] = &[
-    ("major", "Major", &[0, 2, 4, 5, 7, 9, 11]), ("minor", "Minor", &[0, 2, 3, 5, 7, 8, 10]), ("dorian", "Dorian", &[0, 2, 3, 5, 7, 9, 10]),
-    ("phrygian", "Phrygian", &[0, 1, 3, 5, 7, 8, 10]), ("lydian", "Lydian", &[0, 2, 4, 6, 7, 9, 11]), ("mixolydian", "Mixolydian", &[0, 2, 4, 5, 7, 9, 10]),
-    ("locrian", "Locrian", &[0, 1, 3, 5, 6, 8, 10]), ("harmonic", "Harmonic Minor", &[0, 2, 3, 5, 7, 8, 11]), ("melodic", "Melodic Minor", &[0, 2, 3, 5, 7, 9, 11]),
-    ("major-pent", "Major Pentatonic", &[0, 2, 4, 7, 9]), ("minor-pent", "Minor Pentatonic", &[0, 3, 5, 7, 10]), ("blues", "Blues", &[0, 3, 5, 6, 7, 10]),
-];
-pub const ROOTS: [&str; 12] = ["C", "C♯", "D", "E♭", "E", "F", "F♯", "G", "A♭", "A", "B♭", "B"];
+pub use togeda_project::music::SCALES;
 #[derive(Clone, Debug)]
 pub struct Scale { pub root: i64, pub mode: String }
 
@@ -93,19 +87,10 @@ pub fn parse_scale(s: &str) -> Option<Scale> {
     let mode = SCALES.iter().find(|(k, l, _)| *k == want || l.to_lowercase() == want || (want == "aeolian" && *k == "minor") || (want == "ionian" && *k == "major"))?.0;
     Some(Scale { root, mode: mode.to_string() })
 }
-pub fn scale_label(mode: &str) -> String { SCALES.iter().find(|x| x.0 == mode).map_or(mode.to_string(), |x| x.1.to_string()) }
-pub fn scale_name(s: &Scale) -> String { format!("{} {}", ROOTS[s.root as usize], scale_label(&s.mode)) }
+pub fn scale_name(s: &Scale) -> String { togeda_project::music::scale_name(s.root, &s.mode) }
 pub fn song_scale(s: &Song) -> Option<Scale> { s.scale.as_ref().filter(|x| x.root >= 0.0 && x.root < 12.0).map(|x| Scale { root: x.root as i64, mode: x.mode.clone() }) }
-pub fn in_scale(s: Option<&Scale>, p: i64) -> bool {
-    let Some(s) = s else { return true };
-    let Some(st) = SCALES.iter().find(|x| x.0 == s.mode) else { return true };
-    st.2.contains(&(p - s.root).rem_euclid(12))
-}
-pub fn snap_to_scale(s: Option<&Scale>, p: i64) -> i64 {
-    if in_scale(s, p) { return p; }
-    for k in 1..12 { if in_scale(s, p - k) { return p - k; } if in_scale(s, p + k) { return p + k; } }
-    p
-}
+pub fn in_scale(s: Option<&Scale>, p: i64) -> bool { togeda_project::music::in_scale(s.map(|s| (s.root, s.mode.as_str())), p) }
+pub fn snap_to_scale(s: Option<&Scale>, p: i64) -> i64 { togeda_project::music::snap_to_scale(s.map(|s| (s.root, s.mode.as_str())), p) }
 
 /// Moves a pitch `steps` notes of the scale up (down when negative): a pitch off the scale first goes to the nearest
 /// scale note below it, then steps. None when the result leaves 0-127.
@@ -150,8 +135,7 @@ pub fn roll(seed: u32, id: &str, k: u32) -> f64 {
 
 // ---------- transform ----------
 
-#[derive(Default, Clone)]
-pub struct Groove { pub name: String, pub offsets: Vec<f64>, pub accents: Vec<f64> }
+pub use togeda_project::music::Groove;
 #[derive(Default, Clone)]
 pub struct Set {
     pub grid: Option<f64>, pub strength: Option<f64>, pub swing: Option<f64>, pub ends: bool, pub groove: Option<Groove>, pub feel: Option<f64>,
@@ -170,32 +154,14 @@ pub fn transform(tool: &str, notes: &[Note], s: &Set, scale: Option<&Scale>, ori
     if notes.is_empty() { return vec![]; }
     let keep = |n: &Note| NoteEdit::of(n);
     match tool {
+        // The roll's own Quantize (project::music), so both land the same.
         "quantize" => {
-            let k = s.strength.unwrap_or(1.0).clamp(0.0, 1.0);
-            if let Some(gr) = &s.groove {
-                let g16 = PPQ / 4.0;
-                let feel = s.feel.unwrap_or(0.5).clamp(0.0, 1.0);
-                return notes.iter().map(|n| {
-                    let i = js_round((n.t - origin) / g16);
-                    let slot = (i as i64).rem_euclid(16) as usize;
-                    let target = origin + (i + gr.offsets[slot]) * g16;
-                    let t = js_round(n.t + (target - n.t) * k).max(0.0);
-                    let a = gr.accents[slot];
-                    let mut e = keep(n);
-                    e.t = t;
-                    if s.ends { e.d = (n.t + n.d - t).max(1.0); }
-                    e.v = if a > 0.0 { clamp_v(n.v as f64 + (30.0 + 97.0 * a - n.v as f64) * feel) } else { n.v as f64 };
-                    e
-                }).collect();
-            }
-            let g = s.grid.unwrap_or(PPQ / 4.0).max(1.0);
-            let sw = s.swing.unwrap_or(0.0).clamp(0.0, 1.0);
-            let target = |t: f64| { let i = js_round((t - origin) / g); origin + i * g + if i % 2.0 != 0.0 { sw * g / 3.0 } else { 0.0 } };
-            notes.iter().map(|n| {
-                let t = js_round(n.t + (target(n.t) - n.t) * k).max(0.0);
-                let end = if s.ends { js_round(n.t + n.d + (target(n.t + n.d) - (n.t + n.d)) * k) } else { t + n.d };
-                let mut e = keep(n); e.t = t; e.d = (end - t).max(1.0); e
-            }).collect()
+            let k = s.strength.unwrap_or(1.0);
+            let done = match &s.groove {
+                Some(g) => togeda_project::music::quantize_groove(notes, g, k, s.feel.unwrap_or(0.5), s.ends, origin),
+                None => togeda_project::music::quantize(notes, togeda_project::music::Quantize { grid: s.grid.unwrap_or(PPQ / 4.0), strength: k, swing: s.swing.unwrap_or(0.0), ends: s.ends }, origin),
+            };
+            done.iter().map(keep).collect()
         }
         "fit" => notes.iter().map(|n| { let mut e = keep(n); e.p = snap_to_scale(scale, n.p) as f64; e }).collect(),
         "humanize" => {
@@ -363,8 +329,8 @@ mod tests {
     fn random_set(r: &mut Rng) -> Set {
         let groove = (r.next() < 0.2).then(|| Groove {
             name: "g".into(),
-            offsets: (0..16).map(|_| (r.next() - 0.5) * 0.6).collect(),
-            accents: (0..16).map(|_| r.next() * 2.0).collect(),
+            offsets: std::array::from_fn(|_| (r.next() - 0.5) * 0.6),
+            accents: std::array::from_fn(|_| r.next() * 2.0),
         });
         Set {
             grid: r.some(0.0, 4.0), strength: r.some(-1.0, 2.0), swing: r.some(-1.0, 2.0), ends: r.next() < 0.5, groove,
@@ -487,10 +453,30 @@ mod tests {
         assert!(ch.iter().all(|x| x.c == Some(Some(0.6))), "0% puts every chance at the middle, then the shift");
     }
 
+    // XF-19
+    #[test]
+    fn quantize_lands_where_the_rolls_quantize_does() {
+        use editor_core::roll::ops as roll;
+        let g16 = PPQ / 4.0;
+        // A note half a step before the bar line, one on a half step after it, and long notes whose ends fall off the grid.
+        let ns = vec![n(60, 1000.0 - g16 / 2.0, 300.0), n(62, 1000.0 + g16 * 1.5, 333.0), n(64, 1000.0 + 37.0, 1000.0 + 77.0)];
+        for (grid, strength, swing, ends) in [(g16, 1.0, 0.0, false), (g16, 0.7, 0.5, true), (PPQ / 3.0, 1.0, 1.0, true)] {
+            let cli = transform("quantize", &ns, &Set { grid: Some(grid), strength: Some(strength), swing: Some(swing), ends, ..set() }, None, 1000.0);
+            let app = roll::quantize(&ns, roll::Quantize { grid, strength, swing, ends }, 1000.0);
+            assert_eq!(cli.iter().map(|e| (e.t, e.d)).collect::<Vec<_>>(), app.iter().map(|x| (x.t, x.d)).collect::<Vec<_>>(), "grid {grid}, ends {ends}");
+        }
+        let mut off = [0.0; 16];
+        off[1] = 0.3; off[15] = -0.2;
+        let g = Groove { name: "G".into(), offsets: off, accents: [0.5; 16] };
+        let cli = transform("quantize", &ns, &Set { groove: Some(g.clone()), strength: Some(1.0), feel: Some(0.4), ends: true, ..set() }, None, 1000.0);
+        let app = roll::quantize_groove(&ns, &g, 1.0, 0.4, true, 1000.0);
+        assert_eq!(cli.iter().map(|e| (e.t, e.d, e.v)).collect::<Vec<_>>(), app.iter().map(|x| (x.t, x.d, x.v as f64)).collect::<Vec<_>>(), "a groove moves each end to its own 16th's place");
+    }
+
     #[test]
     fn quantize_to_a_groove() {
         let s16 = PPQ / 4.0;
-        let (mut off, mut acc) = (vec![0.0; 16], vec![0.0; 16]);
+        let (mut off, mut acc) = ([0.0; 16], [0.0; 16]);
         off[2] = 0.25; acc[2] = 1.0; acc[0] = 0.5;
         let g = Groove { name: "Ref".into(), offsets: off, accents: acc };
         let mut ns = vec![n(36, 2.0 * s16 + 10.0, 100.0), n(36, 5.0, 100.0), n(36, 5.0 * s16, 100.0)];

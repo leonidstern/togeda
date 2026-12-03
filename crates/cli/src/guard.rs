@@ -3,6 +3,7 @@
 //! asked project: writes only inside its folder (or a project whose link is in the ask), reads only from there, the
 //! projects folder, the sound Places, ~/Music, ~/Splice and ~/.togeda; web links only when the ask has them; steps
 //! Undo can't take back only after the person tapped a choice; comments read back as quoted data.
+use crate::util::is_link;
 use anyhow::{bail, Result};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
@@ -88,7 +89,6 @@ fn lasting(argv: &[String]) -> Option<&'static str> {
     }
 }
 
-fn is_link(v: &str) -> bool { let l = v.to_lowercase(); l.starts_with("http://") || l.starts_with("https://") }
 /// A link as compared with the ask: no trailing punctuation, no fragment.
 fn norm(u: &str) -> String {
     let t = u.trim_end_matches(['.', ',', ';', ':', '!', '?']);

@@ -1,5 +1,6 @@
 //! `spectrum` (web/scripts/headless/togeda.ts spectrumCmd): a mix's or a file's 1/3-octave spectrum, as the ear hears it,
 //! next to a taste profile's. The project's own mix needs a bounce (readbounce.rs); `--file <wav>` does not.
+use crate::util::{r1};
 use crate::args::Args;
 use crate::hits::{render_json, wav_samples};
 use crate::json::*;
@@ -18,7 +19,6 @@ pub const OPS_SPECTRUM: &[Op] = &[Op {
     run: spectrum_op,
 }];
 
-fn r1(x: f64) -> f64 { js_round(x * 10.0) / 10.0 }
 /// Hz as words: 250 Hz, 2 kHz.
 pub fn hz_text(x: f64) -> String { if x >= 1000.0 { format!("{} kHz", num(x / 1000.0)) } else { format!("{} Hz", num(x)) } }
 fn sign(x: f64) -> &'static str { if x >= 0.0 { "+" } else { "" } }

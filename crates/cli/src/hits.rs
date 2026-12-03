@@ -19,13 +19,7 @@ pub use togeda_project::edit::cutting::{cuts, edit_hits, ticks_for, Hit, PRE_HIT
 /// togeda-render: TOGEDA_RENDER, else beside this program (a package), else the repo's own builds (build-bridge/ on a
 /// Mac, build/ as CI and Linux make it), as togeda.ts `renderBin`.
 pub fn render_bin() -> Result<PathBuf> {
-    if let Ok(p) = std::env::var("TOGEDA_RENDER") { return Ok(PathBuf::from(p)); }
-    let name = if cfg!(windows) { "togeda-render.exe" } else { "togeda-render" };
-    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-    let mut look: Vec<PathBuf> = vec![];
-    if let Some(d) = std::env::current_exe().ok().and_then(|e| e.parent().map(Path::to_path_buf)) { look.push(d.join(name)); }
-    look.extend([root.join("build-bridge").join(name), root.join("build").join(name), root.join("build/Release").join(name)]);
-    look.iter().find(|p| p.is_file()).cloned().ok_or_else(|| anyhow!("no togeda-render: cmake --build build-bridge --target togeda-render (docs/dev/agents.md), or TOGEDA_RENDER=<path>"))
+    crate::util::find_tool("TOGEDA_RENDER", "togeda-render").ok_or_else(|| anyhow!("no togeda-render: cmake --build build-bridge --target togeda-render (docs/dev/agents.md), or TOGEDA_RENDER=<path>"))
 }
 
 /// One togeda-render command's JSON answer.
