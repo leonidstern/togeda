@@ -865,6 +865,25 @@ mod tests {
 
     /// Narrowed to the picture, a message written there goes on the picture and stays in that Chat.
     #[gpui::test]
+    fn leaving_a_tracks_chat_opens_the_whole_projects_chat_on_its_newest_page(cx: &mut gpui::TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        let file = editor_core::fixture::make_project(dir.path(), "Night Drive").unwrap().togeda;
+        let doc = cx.new(|_| crate::panels::Doc::open(&file, "anna").unwrap());
+        let drums = doc.read_with(cx, |d, _| d.song.tracks[0].id.clone());
+        cx.update(crate::kit::init);
+        let (view, cx) = cx.add_window_view(|_, cx| SidePanel::new(doc.clone(), Kind::Comments, cx));
+        doc.update(cx, |d, cx| d.show_chat_for(drums.clone(), "Drums".into(), cx));
+        view.update(cx, |v, cx| v.show("chat", cx));
+        cx.run_until_parked();
+        // Paged back on the track, with every message already read.
+        view.update(cx, |v, cx| { v.chat_limit.set(3 * CHAT_LIMIT); v.chat_seen.set((10, 10)); cx.notify(); });
+        cx.run_until_parked();
+        doc.update(cx, |d, cx| { d.narrow = None; cx.notify(); });
+        cx.run_until_parked();
+        assert_eq!(view.read_with(cx, |v, _| v.chat_limit.get()), CHAT_LIMIT, "the whole project's Chat starts at its newest page");
+    }
+
+    #[gpui::test]
     fn a_message_written_in_the_picture_chat_goes_on_the_picture(cx: &mut gpui::TestAppContext) {
         let dir = tempfile::tempdir().unwrap();
         let file = editor_core::fixture::make_project(dir.path(), "Night Drive").unwrap().togeda;
