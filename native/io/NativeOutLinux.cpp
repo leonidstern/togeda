@@ -16,7 +16,7 @@
 #include <algorithm>
 #include <atomic>
 #include <chrono>
-#include <condition_variable>
+#include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <mutex>
@@ -241,13 +241,14 @@ private:
 
     // The output's thread: render a period, write it; ALSA blocks until it has room.
     void play() {
-        RealtimeThread rt(double(rate_));
+        RealtimeThread rt{double(rate_)};
         const int frames = period_;
         rt.begin(frames);
         rt.end();
         audio_priority::setDevice(rt.workgroup(), double(frames) / rate_);
-        std::vector<float> l(size_t(frames)), r(size_t(frames)), fl(size_t(frames) * 2);
-        std::vector<int16_t> s16(float_ ? 0 : size_t(frames) * 2);
+        const size_t n = static_cast<size_t>(frames);
+        std::vector<float> l(n), r(n), fl(n * 2);
+        std::vector<int16_t> s16(float_ ? 0 : n * 2);
         // The queue starts full of silence, so the first periods have their time (start_threshold).
         {
             std::fill(fl.begin(), fl.end(), 0.0f);
@@ -271,8 +272,10 @@ private:
                 }
                 continue;
             }
+            // When this period's first frame is heard: now plus what ALSA still holds before it.
             snd_pcm_sframes_t delay = 0;
-            const uint64_t host = monotonicNs() + (snd_pcm_delay(pcm_, &delay) == 0 && delay > 0 ? uint64_t(delay) * 1000000000ull / uint64_t(rate_) : 0);
+            if (snd_pcm_delay(pcm_, &delay) < 0) delay = 0;
+            const uint64_t host = monotonicNs() + uint64_t(std::max<snd_pcm_sframes_t>(0, delay)) * 1000000000ull / uint64_t(rate_);
             if (const auto now = std::chrono::steady_clock::now(); now - lastDelay > std::chrono::seconds(1) && delay > 0) {
                 lastDelay = now;
                 deviceMs_.store(1000.0 * double(std::max<snd_pcm_sframes_t>(0, delay - frames)) / rate_, std::memory_order_relaxed);
