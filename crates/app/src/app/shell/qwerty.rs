@@ -37,7 +37,7 @@ impl Shell {
     }
 
     /// A key let go: its note off; with every key up, step input moves on a step.
-    pub(super) fn qwerty_up(&mut self, key: &str, cx: &mut Context<Self>) {
+    pub(in crate::app) fn qwerty_up(&mut self, key: &str, cx: &mut Context<Self>) {
         if self.timeline.update(cx, |t, cx| t.qwerty_up(key, cx)).is_none() { return; }
         let idle = self.timeline.read(cx).qwerty.as_ref().is_none_or(|q| q.idle());
         if idle { if let Some(roll) = self.roll.clone() { roll.update(cx, |r, cx| r.step_on(cx)); } }

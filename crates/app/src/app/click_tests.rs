@@ -222,9 +222,21 @@ fn a_held_step_chord_let_go_by_the_window_moves_step_input_on(cx: &mut TestAppCo
     t.update(cx, |t, cx| { t.sel.replace(vec![c]); t.share_sel(cx); });
     cx.run_until_parked();
     t.update(cx, |t, cx| t.toggle_qwerty(cx));
+    cx.update(|w, _| w.activate_window());
+    cx.run_until_parked();
     let before = roll.read_with(cx, |r, cx| r.step_line(cx)).expect("step input is on");
     shell.update(cx, |s, cx| { s.qwerty_down("a", cx); s.qwerty_down("d", cx); }); // C and E held: a chord
-    shell.update(cx, |s, cx| s.qwerty_let_go(cx));
+    // The window goes behind another app: its next draw lets go of the keys whose key-ups went elsewhere.
+    cx.deactivate_window();
+    cx.run_until_parked();
+    assert!(t.read_with(cx, |t, _| t.qwerty.as_ref().unwrap().idle()), "the chord was let go");
     let after = roll.read_with(cx, |r, cx| r.step_line(cx)).unwrap();
     assert!(after > before, "the line moved on a step ({before} -> {after})");
+    // Back in front: the next note goes in at the moved line, not over the chord.
+    cx.update(|w, _| w.activate_window());
+    cx.run_until_parked();
+    shell.update(cx, |s, cx| { s.qwerty_down("g", cx); s.qwerty_up("g", cx); });
+    let c = clip.clone().unwrap();
+    let at: Vec<(i64, f64)> = doc.read_with(cx, |d, _| d.song.clips.iter().find(|x| x.id == c).unwrap().notes.clone().unwrap_or_default().iter().map(|n| (n.p, n.t)).collect());
+    assert!(at.contains(&(67, after)), "G went in at {after}: {at:?}");
 }
