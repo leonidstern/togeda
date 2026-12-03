@@ -18,6 +18,8 @@ pub(crate) struct Blank {
     pub(crate) field: Entity<TextField>,
     /// The Chat thread the card talks in, from its first message on.
     pub(crate) thread: Option<String>,
+    /// The track's name when the first message went: its ask starts with it, whatever the track is called since.
+    pub(crate) asked_on: Option<String>,
     /// A run asked from the card is going (Claude is working on it).
     pub(crate) running: bool,
     /// The keys of the track's device slots when it last asked: a slot outside them means Claude built it.
@@ -47,7 +49,7 @@ impl DevicePanel {
             FieldEvent::Cancel => { this.blank = None; cx.notify(); }
             FieldEvent::Changed(_) => cx.notify(),
         }));
-        self.blank = Some(Blank { track: t.id.clone(), midi: t.midi, field, thread: None, running: false, before: editor_core::devices::keys_on(&t), said: None, focus: true, scroll: gpui::ScrollHandle::new(), seen: 0 });
+        self.blank = Some(Blank { track: t.id.clone(), midi: t.midi, field, thread: None, asked_on: None, running: false, before: editor_core::devices::keys_on(&t), said: None, focus: true, scroll: gpui::ScrollHandle::new(), seen: 0 });
         self.pick = None;
         self.reveal = true;
         self.doc.update(cx, |_, cx| cx.emit(super::super::DocEvent::TrackView));
@@ -91,10 +93,10 @@ impl DevicePanel {
         let before = editor_core::devices::keys_on(&t);
         if let Some(b) = self.blank.as_mut() {
             match asked {
-                Ok(id) => { self.building = Some(id.clone()); b.thread = Some(id); b.running = true; b.before = before; b.said = None; }
+                Ok(id) => { self.building = Some(id.clone()); if b.thread.is_none() { b.asked_on = Some(t.name.clone()); } b.thread = Some(id); b.running = true; b.before = before; b.said = None; }
                 Err((why, id)) => {
                     // The message is in the Chat even when Claude couldn't be asked: the card keeps talking there.
-                    if let Some(id) = id { b.thread = Some(id); }
+                    if let Some(id) = id { if b.thread.is_none() { b.asked_on = Some(t.name.clone()); } b.thread = Some(id); }
                     b.said = Some(format!("Couldn't ask Claude: {why}"));
                 }
             }
@@ -119,7 +121,7 @@ impl DevicePanel {
         let d = self.doc.read(cx);
         if let Some(t) = d.chat_threads().into_iter().find(|t| &t.id == th) {
             let me = |a: &str| project::comments::is_me(a, &d.user);
-            let name = self.any_track(&b.track, cx).map(|t| t.name).unwrap_or_default();
+            let name = b.asked_on.clone().or_else(|| self.any_track(&b.track, cx).map(|t| t.name)).unwrap_or_default();
             v.push(Line { mine: me(&t.author), words: editor_core::devices::asked_words(&t.body, &name, b.midi).to_string() });
             v.extend(t.replies.iter().map(|r| Line { mine: me(&r.author), words: r.body.clone() }));
         }

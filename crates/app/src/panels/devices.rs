@@ -1361,9 +1361,13 @@ mod tests {
             d.edit.ed.reply(&id, "and a Wobble knob", &[]);
             id
         });
-        panel.update(cx, |p, _| p.blank.as_mut().unwrap().thread = Some(th));
+        panel.update(cx, |p, _| { let b = p.blank.as_mut().unwrap(); b.thread = Some(th); b.asked_on = Some(name.clone()); });
         let words: Vec<_> = panel.read_with(cx, |p, cx| p.blank_lines(cx)).into_iter().map(|l| (l.mine, l.words)).collect();
         assert_eq!(words[1..], [(true, "a delay that ducks".to_string()), (true, "and a Wobble knob".to_string())]);
+        // Renamed while the card is open: the first message still shows only the person's words.
+        doc.update(cx, |d, _| { d.edit.ed.set_track(&track, project::edit::TrackFields { name: Some("Lead".into()), ..Default::default() }); d.changed_quiet(); });
+        let first = panel.read_with(cx, |p, cx| p.blank_lines(cx)).remove(1).words;
+        assert_eq!(first, "a delay that ducks");
     }
 
     #[test]
