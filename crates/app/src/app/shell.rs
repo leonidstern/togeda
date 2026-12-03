@@ -907,14 +907,18 @@ impl Shell {
     fn feed_plugins(timeline: Entity<Timeline>, lib: Entity<Library>, cx: &mut Context<Self>) {
         let (timeline, lib) = (timeline.downgrade(), lib.downgrade());
         cx.spawn(async move |this, cx| {
-            let mut seen = (0, None);
+            let mut seen: (u64, Option<(Option<std::time::SystemTime>, std::time::SystemTime)>) = (0, None);
             loop {
                 cx.background_executor().timer(Duration::from_millis(500)).await;
                 let Ok(list) = timeline.read_with(cx, |t, _| t.live().map(|l| l.plugins.lock().unwrap().clone())) else { return };
                 // My Devices (issue #631) sit beside the installed plug-ins, read again with each new list and
                 // whenever a file comes into or leaves their folder (its modified time).
                 let dir = editor_core::devices::dir();
-                let stamp = dir.as_ref().and_then(|d| std::fs::metadata(d).and_then(|m| m.modified()).ok());
+                // The folder's time and each device file's (a file finished in place changes only its own).
+                let stamp = dir.as_ref().and_then(|d| std::fs::read_dir(d).ok()).map(|rd| {
+                    rd.flatten().filter(|e| e.path().extension().is_some_and(|x| x == "togeda-device"))
+                        .filter_map(|e| e.metadata().and_then(|m| m.modified()).ok()).max()
+                }).zip(dir.as_ref().and_then(|d| std::fs::metadata(d).and_then(|m| m.modified()).ok()));
                 let Some(list) = list.filter(|l| (l.count, stamp) != seen) else { continue };
                 seen = (list.count, stamp);
                 let mut all = list.list;

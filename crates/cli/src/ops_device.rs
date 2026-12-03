@@ -168,8 +168,9 @@ pub fn global(rest: &[String]) -> Option<Result<String>> {
             "test" => {
                 let (_, src) = read_file(a.pos.first().map_or("", |x| x))?;
                 let d = check(&src)?;
-                let tmp = std::env::temp_dir().join(format!("togeda-device-{}.tdv", std::process::id()));
-                std::fs::write(&tmp, d.program(None))?;
+                // A fresh name, created only if nothing is there (never another file through a planted link).
+                let tmp = std::env::temp_dir().join(format!("togeda-device-{}-{}.tdv", std::process::id(), togeda_project::util::uuid_v4()));
+                { use std::io::Write; std::fs::OpenOptions::new().write(true).create_new(true).open(&tmp)?.write_all(d.program(None).as_bytes())?; }
                 let mut args: Vec<String> = vec!["device".into(), tmp.to_string_lossy().into()];
                 for k in ["in", "out", "bpm"] { if k == "out" && dry() { continue; } if let Some(v) = a.str(k) { args.push(format!("--{k}")); args.push(v); } }
                 let r = crate::hits::render_json(&args.iter().map(String::as_str).collect::<Vec<_>>());

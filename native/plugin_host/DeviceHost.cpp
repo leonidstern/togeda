@@ -560,7 +560,7 @@ private:
                 const double coef = msCoef(in[1][0], sr_);
                 for (int c = 0; c < 2; ++c) {
                     const double y = in[0][c] + (s.last[c] - in[0][c]) * coef;
-                    s.last[c] = std::isfinite(y) ? std::clamp(y, -kOutLimit * 4, kOutLimit * 4) : 0.0;
+                    s.last[c] = std::isfinite(y) ? y : 0.0;  // slews control values too (a cutoff in Hz): no audio clamp
                     out[c] = s.last[c];
                 }
                 break;
