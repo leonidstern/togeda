@@ -2,7 +2,7 @@
 //! API has. Hover and pressed are live in the window; the pictures show what the API sets (tone, off, working, sizes)
 //! and, on Focus ring, the keyboard's ring.
 use super::{Grid, Group, Lab, Page, say, section};
-use crate::kit::{self, Push, Seg, Select, Tone, Tool, glyph::Glyph, icon::Icon, menu::{MenuItem, Swatch}, theme};
+use crate::kit::{self, Push, Seg, Select, Tone, Tool, icon::Icon, menu::{MenuItem, Swatch}, theme};
 use gpui::{AnyElement, Context, FontWeight, IntoElement, ParentElement, Styled, Window, canvas, div, prelude::*, px};
 
 pub static PAGES: &[Page] = &[
@@ -194,10 +194,10 @@ fn icons(lab: &mut Lab, _: &mut Window, _: &mut Context<Lab>) -> AnyElement {
             .child(small(ic.name())));
     }
     let mut g = wrap();
-    for (n, gl, turn) in [("chevron", Glyph::Chevron, 0.0), ("chevron right", Glyph::Chevron, -90.0), ("swap", Glyph::Swap, 0.0), ("dots", Glyph::Dots, 0.0), ("info", Glyph::Info, 0.0), ("save", Glyph::Save, 0.0), ("plus", Glyph::Plus, 0.0)] {
+    for (n, gl, turn) in [("chevron", Icon::Chevron, 0.0), ("chevron right", Icon::Chevron, -90.0), ("swap", Icon::Swap, 0.0), ("dots", Icon::Dots, 0.0), ("info", Icon::Info, 0.0), ("save", Icon::Save, 0.0), ("plus", Icon::Plus, 0.0)] {
         say(lab, format!("Icons · glyph {n}"));
         g = g.child(div().flex().flex_col().items_center().gap(theme::sp(1.)).w(px(theme::H_TRACK * 1.25))
-            .child(div().flex().gap(theme::sp(2.)).child(kit::glyph::icon(gl, turn, ink())).child(kit::glyph::icon(gl, turn, theme::c(theme::WARNING))))
+            .child(div().flex().gap(theme::sp(2.)).child(kit::icon::turned(gl, 16, turn).text_color(ink())).child(kit::icon::turned(gl, 16, turn).text_color(theme::c(theme::WARNING))))
             .child(small(n)));
     }
     let mut big = div().flex().gap(theme::sp(3.)).items_center();

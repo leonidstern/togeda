@@ -58,14 +58,7 @@ pub struct Frame {
 }
 
 fn rb(r: R, ox: f32, oy: f32) -> Bounds<Pixels> { Bounds::new(point(px(r.x + ox), px(r.y + oy)), size(px(r.w), px(r.h))) }
-fn tri(window: &mut Window, x: f32, y: f32, s: f32, color: Hsla) {
-    let mut pb = PathBuilder::fill();
-    pb.move_to(point(px(x), px(y)));
-    pb.line_to(point(px(x + s * 0.85), px(y + s / 2.0)));
-    pb.line_to(point(px(x), px(y + s)));
-    pb.close();
-    if let Ok(p) = pb.build() { window.paint_path(p, color); }
-}
+use crate::kit::toggle::tri;
 /// Text cut to fit `w` (whole characters; the full name is in the head and the info line).
 fn fit(window: &mut Window, s: &str, sz: f32, medium: bool, w: f32) -> String {
     if toggle::text_w(window, s, sz, medium) <= w { return s.to_string(); }
