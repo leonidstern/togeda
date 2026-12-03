@@ -32,6 +32,12 @@ and name, like a clip, and Main's strip sits under it.
   to its fader. Empty slots fill
   the grid down to the mixer. Drop audio or a clip on the empty slots below
   the last scene to add a scene for it.
+- Drag clips in the arrangement and press **Tab** while dragging to carry
+  them here: let go over a slot and each track's clips go into its column
+  and the scenes below, the next track's into the next column.
+- Drop a plug-in from the browser, or an insert card, on any part of a
+  column to put it at the end of that track's chain (Main's column too).
+  **Option** copies a card instead of moving it.
 - Drag a clip to another slot to move it. Drop it on another clip and the two
   swap places. Hold Option (Alt on Windows) to copy it there instead, which
   replaces the clip in that slot.

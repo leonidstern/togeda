@@ -1,12 +1,14 @@
 //! Clip View's waveform with its warp markers (web ui/ClipEditor.tsx, Live's moves; docs/guide/07-warping.md).
 //! The pane shows the whole clip, left edge to right edge, until zoomed: Cmd+scroll or Option+scroll zooms at the
 //! pointer, scroll moves along, a drag down or up on the bar numbers zooms (sideways moves along) and a double-click
-//! on them shows the whole clip again. Dragging across the waveform selects time on the clip (the arrangement's
+//! on them shows the whole clip again. Zoomed out past the clip, the rest of its file shows dimmed, and the S and E
+//! flags on the ruler drag the clip's start and end (Live's Start and End markers; an edge trim, the audio staying put). Dragging across the waveform selects time on the clip (the arrangement's
 //! selection, so Delete, Split, Cut and Copy act on it). A warped clip's markers show as small handles with a line
 //! down: double-click the waveform adds one where it plays now, drag a marker to move where that source frame plays
 //! (the audio stretches around it), drag in the handles' strip between markers to move the nearest one, Delete or a
 //! double-click on a marker removes it; a new marker snaps to a detected hit (faint ticks) within 8 px; the right-click menu deletes one or clears them all. A drag snaps to the grid
-//! (Shift: free). Each gesture is one named Undo step through `Editor::set_warp_markers`. The
+//! (Cmd: free). Live's moves too: a press on a hit with no marker makes one there and drags it, Shift-drag on a marker
+//! slides the audio under it (the marker keeps its beat), Cmd+I adds one where the selected time starts. Each gesture is one named Undo step through `Editor::set_warp_markers`. The
 //! geometry and the next marker lists are `editor_core::warp_view`; this file wires the mouse and paints.
 use super::state::Doc;
 use crate::kit::menu::{self, MenuItem};
@@ -32,7 +34,7 @@ const COL_STEP: f32 = 2.0;
 
 /// A marker being dragged: its index, the beat it had and where the pointer started (pane px).
 #[derive(Clone, Copy, Debug)]
-struct Drag { i: usize, beat: f64, x0: f32, moved: bool }
+struct Drag { i: usize, beat: f64, x0: f32, moved: bool, slide: bool }
 
 /// What a press on the waveform grabbed besides a warp marker: a gain point, the gain line, a fade's handle or its
 /// curve diamond (with the shape's value when the press began).
@@ -75,6 +77,8 @@ pub struct WavePane {
     /// A drag on the bar numbers (zoom) from pane (x, y) on the view it began with, or across the waveform (time).
     ruler: Option<(f32, f32, Geo)>,
     sweep: Option<(f32, bool)>,
+    /// The S or E flag being dragged (Live's Start and End): which, where the press began, where the pointer is now.
+    edge: Option<(bool, f32, Option<f32>)>,
 }
 
 /// What a gesture needs of the clip, read once.
@@ -84,11 +88,12 @@ impl WavePane {
     pub fn new(doc: Entity<Doc>, cx: &mut Context<Self>) -> Self {
         cx.observe(&doc, |this, _, cx| { this.want_hits(cx); cx.notify(); }).detach();
         // A gain point, fade or warp marker dragged: Esc leaves the clip as it was.
-        crate::drags::watch(cx, |w: &WavePane, _| w.grab.is_some() || w.drag.is_some(), |w, _| {
+        crate::drags::watch(cx, |w: &WavePane, _| w.grab.is_some() || w.drag.is_some() || w.edge.is_some(), |w, _| {
+            w.edge = None;
             (w.grab, w.draft_gp, w.draft_gain, w.draft_fades, w.gbase) = (None, None, None, None, None);
             (w.drag, w.draft, w.base) = (None, None, None);
         });
-        WavePane { grab: None, draft_gp: None, draft_gain: None, gbase: None, draft_fades: None, pt: None, doc, clip: None, peaks: Arc::default(), focus: cx.focus_handle(), placed: Rc::default(), picked: None, drag: None, draft: None, base: None, over: false, live: None, hits: HashMap::new(), asked: HashSet::new(), view: None, ruler: None, sweep: None }
+        WavePane { grab: None, draft_gp: None, draft_gain: None, gbase: None, draft_fades: None, pt: None, doc, clip: None, peaks: Arc::default(), focus: cx.focus_handle(), placed: Rc::default(), picked: None, drag: None, draft: None, base: None, over: false, live: None, hits: HashMap::new(), asked: HashSet::new(), view: None, ruler: None, sweep: None, edge: None }
     }
     pub fn set_live(&mut self, live: crate::panels::audio::LiveOf, cx: &mut Context<Self>) { self.live = Some(live); self.want_hits(cx); }
     /// Asks the app for the shown warped clip's hits once (never blocks; no hits yet draws and snaps as before).
@@ -107,6 +112,12 @@ impl WavePane {
                 Err(_) => { t.asked.remove(&blob); }
             });
         }).detach();
+    }
+    /// The detected hit (source frame) within 4 px of x with no marker on it: Live's grey marker.
+    fn hit_under(&self, c: &Ctx, g: &Geo, map: &WarpMap, x: f32) -> Option<f64> {
+        let hits = self.hits_of(&c.clip);
+        let f = hits.iter().copied().filter(|f| (g.x_of_frame(map, *f) - x).abs() <= 4.0).min_by(|a, b| (g.x_of_frame(map, *a) - x).abs().total_cmp(&(g.x_of_frame(map, *b) - x).abs()))?;
+        (!c.clip.wm.iter().any(|m| (m.f - f).abs() < 1.0)).then_some(f)
     }
     fn hits_of(&self, clip: &Clip) -> Arc<Vec<f64>> { clip.blob.as_ref().and_then(|b| self.hits.get(b)).cloned().unwrap_or_default() }
     pub fn set_peaks(&mut self, peaks: Arc<Mutex<HashMap<String, project::Peaks>>>) { self.peaks = peaks; }
@@ -149,6 +160,42 @@ impl WavePane {
     fn view_of(&self, c: &Ctx) -> Option<wv::View> { self.view.as_ref().filter(|v| v.0 == c.clip.id).map(|v| v.1) }
     /// The pane's geometry: the whole clip, or the part zoomed in on.
     fn geo(&self, c: &Ctx, map: &WarpMap) -> Geo { Geo::of(map, &c.clip.span, self.width()).within(self.view_of(c)) }
+    /// How far the pane can zoom out (Live's Clip View): the whole file, past the clip's edges, for an audio clip
+    /// whose file length is known; else the clip itself.
+    fn whole(&self, c: &Ctx, map: &WarpMap) -> Geo {
+        let span = Geo::of(map, &c.clip.span, self.width());
+        if !c.src.is_finite() || c.clip.midi { return span; }
+        let file = Geo::of(map, &project::types::Span { o: 0.0, n: c.src, ..c.clip.span.clone() }, self.width());
+        let (b0, e) = (file.b0.min(span.b0), (file.b0 + file.beats).max(span.b0 + span.beats));
+        Geo { w: self.width(), b0, beats: e - b0 }
+    }
+    /// A zoom zoomed all the way out shows the whole file (None stays the clip itself, as a double-click asks).
+    fn fit(&self, c: &Ctx, map: &WarpMap, whole: &Geo, v: Option<wv::View>) -> Option<wv::View> {
+        let span = Geo::of(map, &c.clip.span, self.width());
+        v.or_else(|| (whole.beats > span.beats + 1e-6).then_some(wv::View { b0: whole.b0, beats: whole.beats }))
+    }
+    /// The S or E flag under (x, y) on the ruler: Some(true) for Start.
+    fn flag_at(&self, c: &Ctx, x: f32, y: f32) -> Option<bool> {
+        if c.clip.midi || c.clip.lock || !(4.0..4.0 + FLAG_ROW_H).contains(&y) { return None; }
+        let (map, g, ..) = self.lay(c);
+        let sp = &c.clip.span;
+        let (sx, ex) = (g.x_of_frame(&map, sp.o), g.x_of_frame(&map, sp.o + sp.n) - 16.0);
+        if (sx..sx + 16.0).contains(&x) { return Some(true); }
+        if (ex..ex + 16.0).contains(&x) { return Some(false); }
+        None
+    }
+    /// Where the clip's start or end goes with its flag at pane x, in ticks, on the grid unless `free`; the
+    /// audio stays where it plays (as an edge trim on the timeline).
+    fn edge_tick(&self, c: &Ctx, x: f32, free: bool, cx: &gpui::App) -> f64 {
+        let (map, g, ..) = self.lay(c);
+        let song = self.doc.read(cx).song.clone();
+        let sp = &c.clip.span;
+        let f = g.frame_at(&map, x).max(0.0).min(c.src);
+        let d = f - sp.o;
+        let t = sp.s + d.signum() * project::edit::src_to_ticks(&song, &c.clip, d.abs(), if d < 0.0 { f } else { sp.o });
+        let step = editor_core::edit::grid_step(g.ppb()) * project::PPQ;
+        if free || step.is_nan() || step <= 0.0 { t } else { (t / step).round() * step }
+    }
     /// No closer than about 4 px a sample (web ClipEditor `view`).
     fn least(&self, c: &Ctx) -> f64 { self.width() as f64 / 4.0 * c.clip.wb.unwrap_or(c.bpm) / (60.0 * c.rate) }
     fn set_view(&mut self, c: &Ctx, v: Option<wv::View>, cx: &mut Context<Self>) {
@@ -161,17 +208,18 @@ impl WavePane {
         let d = match ev.delta { ScrollDelta::Pixels(p) => p, ScrollDelta::Lines(l) => point(px(l.x * 40.0), px(l.y * 40.0)) };
         let (dx, dy) = (f32::from(d.x), f32::from(d.y));
         let (map, g, ..) = self.lay(&c);
-        let whole = Geo::of(&map, &c.clip.span, self.width());
+        let whole = self.whole(&c, &map);
         let (x, _) = self.local(ev.position);
         let v = if ev.modifiers.platform || ev.modifiers.control || ev.modifiers.alt {
             // As the timeline: exp(0.01) a pixel, a mouse notch (a line counts 33 px) 1.28x.
             let z = match ev.delta { ScrollDelta::Lines(l) => (if l.y != 0.0 { l.y } else { l.x }) as f64 * editor_core::keynav::ZOOM_LINE_PX, _ => (if dy != 0.0 { dy } else { dx }) as f64 };
             wv::zoom_at(&whole, &g, x, editor_core::keynav::wheel_zoom(z), self.least(&c))
         } else {
-            if self.view_of(&c).is_none() { return; }
+            if g.beats >= whole.beats - 1e-9 { return; }
             let along = if ev.modifiers.shift || dx == 0.0 { dy } else { dx };
             wv::scroll_by(&whole, &g, -along, self.least(&c))
         };
+        let v = self.fit(&c, &map, &whole, v);
         self.set_view(&c, v, cx);
         cx.stop_propagation();
     }
@@ -179,9 +227,10 @@ impl WavePane {
     fn pinch(&mut self, ev: &gpui::PinchEvent, _: &mut Window, cx: &mut Context<Self>) {
         let Some(c) = self.ctx(cx) else { return };
         let (map, g, ..) = self.lay(&c);
-        let whole = Geo::of(&map, &c.clip.span, self.width());
+        let whole = self.whole(&c, &map);
         let (x, _) = self.local(ev.position);
         let v = wv::zoom_at(&whole, &g, x, editor_core::keynav::pinch_zoom(ev.delta), self.least(&c));
+        let v = self.fit(&c, &map, &whole, v);
         self.set_view(&c, v, cx);
         cx.stop_propagation();
     }
@@ -208,9 +257,10 @@ impl WavePane {
         let (sp, w) = (&c.clip.span, self.width());
         let f = self.fades(c);
         let (xin, xout) = (g.x_of_frame(&map, sp.o + f.fin), g.x_of_frame(&map, sp.o + sp.n - f.fout));
+        let (xs0, xs1) = (g.x_of_frame(&map, sp.o).max(0.0), g.x_of_frame(&map, sp.o + sp.n).min(w));
         if (y - top).abs() <= 8.0 && (x - xin).abs() <= 8.0 { return Some(Kind::Fade(true)); }
         if (y - top).abs() <= 8.0 && (x - xout).abs() <= 8.0 { return Some(Kind::Fade(false)); }
-        for (x0, x1, shape, fade_in) in [(0.0, xin, &f.sin, true), (xout, w, &f.sout, false)] {
+        for (x0, x1, shape, fade_in) in [(xs0, xin, &f.sin, true), (xout, xs1, &f.sout, false)] {
             if x1 - x0 < 20.0 { continue; }
             let (dx, dy) = ge::diamond(x0, x1, shape, top, bottom);
             if (x - dx).abs() <= 7.0 && (y - dy).abs() <= 7.0 { return Some(Kind::Curve(fade_in, ge::bend_value(shape))); }
@@ -218,7 +268,7 @@ impl WavePane {
         let pts: Vec<(f32, f32)> = c.clip.gp.iter().map(|p| (g.x_of_frame(&map, p.0), ge::y_of(ge::line_db(c.clip.gain_db, &c.clip.gp, p.0), top, bottom))).collect();
         if let Some(i) = ge::point_at(&pts, x, y) { return Some(Kind::Pt(i)); }
         let ly = ge::y_of(ge::line_db(c.clip.gain_db, &c.clip.gp, g.frame_at(&map, x)), top, bottom);
-        if (0.0..=w).contains(&x) && (y - ly).abs() <= ge::LINE_PX { return Some(Kind::Line); }
+        if (xs0..=xs1).contains(&x) && (y - ly).abs() <= ge::LINE_PX { return Some(Kind::Line); }
         None
     }
     fn write_fields(&mut self, name: &str, id: &str, f: project::edit::ClipFields, cx: &mut Context<Self>) {
@@ -308,6 +358,11 @@ impl WavePane {
             return cx.notify();
         }
         self.pt = None;
+        // The S and E flags: a drag moves where the clip starts or ends (Live); the rest of the bar numbers zoom.
+        if let Some(left) = self.flag_at(&c, x, y) {
+            self.edge = Some((left, x, None));
+            return cx.notify();
+        }
         // The bar numbers: a drag zooms, a double-click shows the whole clip.
         if y < RULER {
             if ev.click_count >= 2 { self.ruler = None; self.set_view(&c, None, cx); return; }
@@ -328,8 +383,18 @@ impl WavePane {
                 self.write("Delete Warp Marker", &id, wv::removed(&c.clip.wm, i), c.src, cx);
             } else {
                 self.picked = Some(c.clip.wm[i].f);
-                self.drag = Some(Drag { i, beat: c.clip.wm[i].b, x0: x, moved: false });
+                self.drag = Some(Drag { i, beat: c.clip.wm[i].b, x0: x, moved: false, slide: ev.modifiers.shift });
                 self.base = Some(c.clip.wm.clone());
+            }
+        } else if let Some(f) = (ev.click_count < 2).then(|| self.hit_under(&c, &g, &map, x)).flatten() {
+            // Live's grey marker on a hit: a press on it makes a warp marker there, and the drag moves it.
+            if let Some(next) = wv::added(&c.clip.wm, &map, &c.clip.span, f, c.src) {
+                self.picked = Some(f.round());
+                self.write("Add Warp Marker", &id, next, c.src, cx);
+                if let Some(c) = self.ctx(cx) && let Some(i) = c.clip.wm.iter().position(|m| m.f == f.round()) {
+                    self.drag = Some(Drag { i, beat: c.clip.wm[i].b, x0: x, moved: false, slide: false });
+                    self.base = Some(c.clip.wm.clone());
+                }
             }
         } else if ev.click_count >= 2 {
             let f = wv::snap_to_hit(&self.hits_of(&c.clip), &g, &map, &c.clip.span, x);
@@ -340,7 +405,7 @@ impl WavePane {
         } else if let (true, Some(i)) = (in_flags, wv::nearest(&xs, x)) {
             // Between markers in the handles' strip: the nearest one moves.
             self.picked = Some(c.clip.wm[i].f);
-            self.drag = Some(Drag { i, beat: c.clip.wm[i].b, x0: x, moved: false });
+            self.drag = Some(Drag { i, beat: c.clip.wm[i].b, x0: x, moved: false, slide: ev.modifiers.shift });
             self.base = Some(c.clip.wm.clone());
         } else {
             // Anywhere else: the drag selects time on the clip.
@@ -352,13 +417,25 @@ impl WavePane {
 
     fn mouse_move(&mut self, ev: &MouseMoveEvent, _: &mut Window, cx: &mut Context<Self>) {
         if self.grab.is_some() { return self.grab_move(ev, cx); }
+        if let Some((left, x0, at)) = self.edge {
+            let (x, _) = self.local(ev.position);
+            if at.is_none() && (x - x0).abs() < 2.0 { return; }
+            self.edge = Some((left, x0, Some(x)));
+            if let Some(c) = self.ctx(cx) {
+                let t = self.edge_tick(&c, x, ev.modifiers.platform, cx);
+                let bar = self.doc.read(cx).song.tempo.as_ref().map(|m| format!("bar {:.2}", m.bar_at(t) + 1.0)).unwrap_or_default();
+                crate::info::drag(cx, &format!("{} at {bar}", if left { "Clip start" } else { "Clip end" }));
+            }
+            return cx.notify();
+        }
         if let Some((x0, y0, from)) = self.ruler {
             let Some(c) = self.ctx(cx) else { return };
             let (x, y) = self.local(ev.position);
             if (x - x0).abs() < 4.0 && (y - y0).abs() < 4.0 { return; }
             let (map, ..) = self.lay(&c);
-            let whole = Geo::of(&map, &c.clip.span, self.width());
+            let whole = self.whole(&c, &map);
             let v = wv::ruler_drag(&whole, &from, x0, y0, x, y, self.least(&c));
+            let v = self.fit(&c, &map, &whole, v);
             return self.set_view(&c, v, cx);
         }
         if let Some((x0, moved)) = self.sweep {
@@ -376,10 +453,17 @@ impl WavePane {
         let wb = c.clip.wb.unwrap_or(c.bpm);
         let map = WarpMap::new(&c.clip.wm, wb, c.rate);
         let g = self.geo(&c, &map);
-        let want = d.beat + (x - d.x0) as f64 / g.ppb();
-        let want = wv::snap_beat(want, editor_core::edit::grid_step(g.ppb()), ev.modifiers.shift);
-        let b = wv::clamp_beat(&c.clip.wm, d.i, want, c.bpm, c.rate);
-        self.draft = Some(wv::moved(&c.clip.wm, d.i, b));
+        if d.slide {
+            // Shift (Live): the audio under the marker slides; the marker keeps its beat.
+            let f = g.frame_at(&map, x) - g.frame_at(&map, d.x0) + c.clip.wm[d.i].f;
+            self.draft = Some(wv::slid(&c.clip.wm, d.i, f));
+        } else {
+            let want = d.beat + (x - d.x0) as f64 / g.ppb();
+            // Cmd skips the grid, as on the timeline (Live).
+            let want = wv::snap_beat(want, editor_core::edit::grid_step(g.ppb()), ev.modifiers.platform);
+            let b = wv::clamp_beat(&c.clip.wm, d.i, want, c.bpm, c.rate);
+            self.draft = Some(wv::moved(&c.clip.wm, d.i, b));
+        }
         self.drag = Some(Drag { moved: true, ..d });
         cx.notify();
     }
@@ -406,7 +490,8 @@ impl WavePane {
             let map = WarpMap::new(&c.clip.wm, c.clip.wb.unwrap_or(c.bpm), c.rate);
             let g = self.geo(&c, &map);
             let xs: Vec<f32> = c.clip.wm.iter().map(|m| g.x_of_beat(m.b)).collect();
-            wv::hit_marker(&xs, self.local(ev.position).0).is_some()
+            let x = self.local(ev.position).0;
+            wv::hit_marker(&xs, x).is_some() || self.hit_under(&c, &g, &map, x).is_some()
         });
         if over != self.over { self.over = over; cx.notify(); }
     }
@@ -483,14 +568,31 @@ impl WavePane {
         menu::pop(items, ev.position, window, cx, |_, _| {});
     }
 
-    fn mouse_up(&mut self, _: &MouseUpEvent, _: &mut Window, cx: &mut Context<Self>) {
+    fn mouse_up(&mut self, ev: &MouseUpEvent, _: &mut Window, cx: &mut Context<Self>) {
         if self.grab.is_some() { return self.grab_up(cx); }
+        if let Some((left, _, at)) = self.edge.take() {
+            crate::info::drag(cx, "");
+            let (Some(x), Some(c)) = (at, self.ctx(cx)) else { return cx.notify() };
+            let t = self.edge_tick(&c, x, ev.modifiers.platform, cx);
+            // The pane keeps showing what it shows: the audio doesn't jump when the clip's edges move.
+            let (map, g, ..) = self.lay(&c);
+            let whole = self.whole(&c, &map);
+            let keep = (g.beats < whole.beats - 1e-9 || whole.beats > Geo::of(&map, &c.clip.span, self.width()).beats + 1e-6)
+                .then_some(wv::View { b0: g.b0, beats: g.beats });
+            let span = editor_core::clip_edit::trimmed_span(&self.doc.read(cx).song, &c.clip, left, t);
+            if let Some(span) = span {
+                self.set_view(&c, keep, cx);
+                let id = c.clip.id.clone();
+                self.doc.update(cx, |d, cx| d.write(if left { "Move Clip Start" } else { "Move Clip End" }, cx, move |e| e.set_span(&id, span, true)));
+            }
+            return cx.notify();
+        }
         if self.ruler.take().is_some() { return cx.notify(); }
         // A click without a drag clears the selected time.
         if let Some((_, moved)) = self.sweep.take() { if !moved { self.doc.update(cx, |d, cx| d.set_range(None, cx)); } return cx.notify(); }
         let (drag, draft, base) = (self.drag.take(), self.draft.take(), self.base.take());
         let (Some(d), Some(next), Some(c)) = (drag, draft, self.ctx(cx)) else { return cx.notify() };
-        if base.as_ref() == Some(&c.clip.wm) && d.moved && next != c.clip.wm { let id = c.clip.id.clone(); self.write("Move Warp Marker", &id, next, c.src, cx); }
+        if base.as_ref() == Some(&c.clip.wm) && d.moved && next != c.clip.wm { let id = c.clip.id.clone(); self.write(if d.slide { "Slide Audio Under Warp Marker" } else { "Move Warp Marker" }, &id, next, c.src, cx); }
         cx.notify();
     }
 
@@ -515,6 +617,19 @@ impl WavePane {
                 cx.stop_propagation();
             }
             "escape" if self.sweep.is_some() => { self.sweep = None; self.doc.update(cx, |d, cx| d.set_range(None, cx)); cx.stop_propagation(); }
+            // Live's Cmd+I: a warp marker where the selected time starts on this clip.
+            "i" if ev.keystroke.modifiers.platform && !ev.keystroke.modifiers.shift => {
+                let Some(c) = self.ctx(cx).filter(|c| is_warped(&c.clip)) else { return };
+                let Some((x, _)) = self.range_px(&c, cx) else { return };
+                let (map, g, ..) = self.lay(&c);
+                let f = g.frame_at(&map, x);
+                if let Some(next) = wv::added(&c.clip.wm, &map, &c.clip.span, f, c.src) {
+                    self.picked = Some(f.round());
+                    let id = c.clip.id.clone();
+                    self.write("Add Warp Marker", &id, next, c.src, cx);
+                }
+                cx.stop_propagation();
+            }
             "escape" if self.drag.is_some() => { (self.drag, self.draft, self.base) = (None, None, None); cx.notify(); cx.stop_propagation(); }
             _ => {}
         }
@@ -541,6 +656,8 @@ struct Frame {
     /// The zoom on show (None: the whole clip), and the selected time on this clip in pane px.
     view: Option<wv::View>,
     range: Option<(f32, f32)>,
+    /// The S or E flag being dragged and where (pane px).
+    edge: Option<(bool, f32)>,
 }
 
 const RULER: f32 = 22.0; // the bar numbers' strip on top (the web's RULER)
@@ -599,6 +716,11 @@ fn paint(f: &Frame, b: Bounds<Pixels>, window: &mut Window, cx: &mut gpui::App) 
                 // The audio from the unsnapped anchor (the same frames whatever the scroll); the snap only places it.
                 let xs = (anchor + (cg.first + i as i64) as f64 * COL_STEP as f64) as f32;
                 let (a, z) = (g.frame_at(&map, xs), g.frame_at(&map, xs + COL_STEP));
+                // A looping clip past its loop's end plays the loop again (pick 28): draw what it plays.
+                let (a, z) = match f.clip.ml.filter(|l| !f.clip.midi && l.1 > 0.0 && a >= l.0 + l.1 && a < f.clip.span.o + f.clip.span.n) {
+                    Some((ls, ll)) => { let w = ls + (a - ls).rem_euclid(ll); (w, w + (z - a)) }
+                    None => (a, z),
+                };
                 let gain = 10f64.powf(ge::line_db(f.gain_db, &f.gp, (a + z) * 0.5) / 20.0) as f32;
                 let (lo, hi) = (a.min(z).max(0.0), a.max(z).max(0.0));
                 let (mn, mx) = pk.columns_at(lo * k, ((hi - lo) * k).max(1.0), 1)[0];
@@ -629,9 +751,14 @@ fn paint(f: &Frame, b: Bounds<Pixels>, window: &mut Window, cx: &mut gpui::App) 
     drop(peaks);
     // Fades: the part a fade quiets shaded, its curve as a line, handles on the top corners, a diamond in the middle.
     let sp = &f.clip.span;
+    // Zoomed out past the clip's edges: the rest of the file, dimmed (Live's Clip View).
+    let (xs0, xs1) = (g.x_of_frame(&map, sp.o).clamp(0.0, w), g.x_of_frame(&map, sp.o + sp.n).clamp(0.0, w));
+    let dim = gpui::Hsla { a: 0.6, ..theme::c(theme::SUNK) };
+    quad(window, 0.0, RULER, xs0, h - RULER, dim);
+    quad(window, xs1, RULER, w - xs1, h - RULER, dim);
     let (xin, xout) = (g.x_of_frame(&map, sp.o + f.fades.fin).clamp(0.0, w), g.x_of_frame(&map, sp.o + sp.n - f.fades.fout).clamp(0.0, w));
     let shade = gpui::Hsla { a: 0.45, ..ink };
-    for (x0, x1, shape, rising) in [(0.0, xin, &f.fades.sin, true), (xout, w, &f.fades.sout, false)] {
+    for (x0, x1, shape, rising) in [(xs0, xin, &f.fades.sin, true), (xout, xs1, &f.fades.sout, false)] {
         if x1 - x0 < 1.0 { continue; }
         let mut x = x0;
         while x < x1 {
@@ -653,10 +780,10 @@ fn paint(f: &Frame, b: Bounds<Pixels>, window: &mut Window, cx: &mut gpui::App) 
     for hx in [xin, xout] { quad(window, (hx - 3.0).clamp(0.0, (w - 6.0).max(0.0)), top - 3.0, 6.0, 6.0, theme::c(theme::FG)); }
     // Clip gain: a dashed line (through its points) and its value.
     let line_y = |fr: f64| ge::y_of(ge::line_db(f.gain_db, &f.gp, fr), top, bottom).round();
-    let mut x = 0.0;
-    let mut prev = line_y(g.frame_at(&map, 0.0));
+    let mut x = xs0;
+    let mut prev = line_y(g.frame_at(&map, xs0));
     let mut i = 0;
-    while x < w {
+    while x < xs1 {
         let y1 = line_y(g.frame_at(&map, x + COL_STEP));
         if i % 4 < 2 { quad(window, x, prev.min(y1), COL_STEP, (prev - y1).abs() + 1.0, gpui::Hsla { a: 0.8, ..theme::c(theme::FG) }); }
         prev = y1;
@@ -686,7 +813,12 @@ fn paint(f: &Frame, b: Bounds<Pixels>, window: &mut Window, cx: &mut gpui::App) 
         }
     }
     // S and E flags on the ruler: where the clip starts and ends (off screen while zoomed past them).
-    for (fx, t) in [(g.x_of_beat(whole.b0), "S"), (g.x_of_beat(whole.b0 + whole.beats) - 16.0, "E")] {
+    for (left, fx, t) in [(true, g.x_of_beat(whole.b0), "S"), (false, g.x_of_beat(whole.b0 + whole.beats) - 16.0, "E")] {
+        // A flag being dragged follows the pointer, with a line down where the edge would go.
+        let fx = match f.edge { Some((l, x)) if l == left => {
+            quad(window, x.round(), RULER, 1.0, h - RULER, theme::c(theme::ACCENT));
+            if left { x } else { x - 16.0 }
+        } _ => fx };
         if fx < -16.0 || fx > w { continue; }
         quad(window, fx, 4.0, 16.0, FLAG_ROW_H, col);
         toggle::text(window, cx, t, ox + fx + 8.0, oy + 7.0, theme::T_XS, ink, TextAlign::Center, true);
@@ -744,7 +876,7 @@ impl Render for WavePane {
         let view = self.view_of(&c);
         let range = self.range_px(&c, cx);
         let frame = Frame {
-            view, range,
+            view, range, edge: self.edge.and_then(|(l, _, x)| x.map(|x| (l, x))),
             color, gain_db, tempo, fades, pt: self.pt, gp: self.draft_gp.clone().unwrap_or_else(|| c.clip.gp.clone()),
             wm: self.draft.clone().unwrap_or_else(|| c.clip.wm.clone()),
             clip: c.clip, picked: self.picked, rate: c.rate, bpm: c.bpm, warped, peaks: self.peaks.clone(), hits,
@@ -761,7 +893,7 @@ impl Render for WavePane {
             .on_pinch(cx.listener(Self::pinch))
             .on_mouse_up(MouseButton::Left, cx.listener(Self::mouse_up))
             .on_mouse_up_out(MouseButton::Left, cx.listener(Self::mouse_up))
-            .when(self.drag.is_some() || self.grab.is_some() || self.over, |d| d.cursor_ew_resize())
+            .when(self.drag.is_some() || self.grab.is_some() || self.edge.is_some() || self.over, |d| d.cursor_ew_resize())
             .child(
                 canvas(
                     move |b: Bounds<Pixels>, _, _| { placed.set((f32::from(b.origin.x), f32::from(b.origin.y), f32::from(b.size.width), f32::from(b.size.height))); },

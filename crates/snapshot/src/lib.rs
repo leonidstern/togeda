@@ -16,7 +16,7 @@ pub mod tempo;
 pub mod warp;
 pub mod writer;
 
-pub use fill::build;
+pub use fill::{audio_loops, build};
 pub use input::{Built, SnapshotInput};
 pub use writer::SnapshotWriter;
 

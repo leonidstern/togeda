@@ -87,7 +87,7 @@ pub fn trim_start(song: &Song, c: &Clip, to: f64) -> Option<Span> {
 /// End or Length typed: the clip's length in ticks, never shorter than a 32nd or past the audio's end.
 pub fn trim_to(song: &Song, c: &Clip, ticks: f64, frames: Option<f64>) -> Option<Span> {
     let mut n = ticks_to_src(song, c, PPQ / 8.0, c.span.o).max(ticks_to_src(song, c, ticks, c.span.o));
-    if let Some(f) = frames { n = n.min(f - c.span.o); }
+    if let (Some(f), None) = (frames, c.ml.filter(|_| !c.midi)) { n = n.min(f - c.span.o); }
     let n = n.round();
     (n != c.span.n && n > 0.0).then(|| Span { n, ..c.span.clone() })
 }
