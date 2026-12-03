@@ -660,10 +660,10 @@ per-person timecode overlay's place and size (the native picture has none, so th
 
 `shots --make-bench DIR 300` writes Night Drive with 300 comments (two replies each) into DIR, a long-running
 project's size. `timed:<step>` runs a step after a frame that brings the window up to date and prints its handlers'
-time plus the next frame's: click to first frame. Give each run a fresh `TOGEDA_DATA` so the comments are new each time:
+time plus the next frame's: click to first frame. Give each run a fresh `DAW_BRIDGE_DATA` so the comments are new each time:
 
 ```sh
-TOGEDA_DATA=$(mktemp -d) target/release/shots "DIR/Night Drive" settle:300 frame timed:click:1135,888 timed:click:1294,25
+DAW_BRIDGE_DATA=$(mktemp -d) target/release/shots "DIR/Night Drive" settle:300 frame timed:click:1135,888 timed:click:1294,25
 ```
 
 Software drawing in a container is slow (the frame part); the handlers' part is what a redraw or an event reads, and a

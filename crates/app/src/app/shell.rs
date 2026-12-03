@@ -1056,11 +1056,11 @@ impl Shell {
     }
     /// View › Show Comments, Notes, Version History, Undo History: the side panel on that tab.
     fn show_side(&mut self, tab: &str, cx: &mut Context<Self>) {
-        if let Some((_, _, side)) = self.panels.clone() { side.update(cx, |s, cx| s.show(tab, cx)); }
+        if let Some((_, _, side)) = self.panels.clone() { side.update(cx, |s, cx| { s.show(tab, cx); if tab == "chat" { s.focus_box(cx); } }); }
         self.set_side(Some(if matches!(tab, "versions" | "undo") { "versions" } else { "chat" }), cx);
     }
     /// The side panel open on Comments or History, or closed; the toolbar's buttons light to match.
-    fn set_side(&mut self, open: Option<&'static str>, cx: &mut Context<Self>) {
+    pub(in crate::app) fn set_side(&mut self, open: Option<&'static str>, cx: &mut Context<Self>) {
         self.side_open = open;
         crate::prefs::set("side", open.map_or(serde_json::Value::Null, |t| t.into()));
         self.timeline.update(cx, |t, cx| { t.side_open = open; cx.notify(); });

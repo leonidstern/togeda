@@ -347,6 +347,8 @@ fn the_selected_track_is_lit_and_only_it(cx: &mut TestAppContext) {
 #[gpui::test]
 fn the_chat_button_opens_the_chat_with_its_box_typing_and_a_second_press_closes_it(cx: &mut TestAppContext) {
     let (shell, _t, _doc, cx, _dir) = open_shell(cx);
+    // Tests side by side share the editor's prefs: start with the side panel closed, whatever another test left.
+    shell.update(cx, |s, cx| s.set_side(None, cx));
     let show = |cx: &mut VisualTestContext| { cx.dispatch_action(commands::ShowComments); cx.run_until_parked(); };
     show(cx);
     assert_eq!(shell.read_with(cx, |s, _| s.side_open()), Some("chat"), "the first press opens the Chat");
@@ -359,6 +361,7 @@ fn the_chat_button_opens_the_chat_with_its_box_typing_and_a_second_press_closes_
 #[gpui::test]
 fn a_tracks_chat_button_pressed_again_closes_the_chat(cx: &mut TestAppContext) {
     let (shell, t, doc, cx, _dir) = open_shell(cx);
+    shell.update(cx, |s, cx| s.set_side(None, cx));
     let id = t.read_with(cx, |t, _| t.data.project.tracks[0].id.clone());
     let press = |cx: &mut VisualTestContext| { doc.update(cx, |d, cx| d.show_chat_for(id.clone(), "Drums".into(), cx)); cx.run_until_parked(); };
     press(cx);

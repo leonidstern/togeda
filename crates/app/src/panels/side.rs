@@ -183,9 +183,10 @@ pub fn message(id: impl Into<gpui::ElementId>, m: &Msg, me: &str) -> gpui::State
         )
         .when_some(m.quote.clone(), |d, (who, q)| {
             d.child(div().pl(theme::sp(1.5)).border_l_2().border_color(theme::c(theme::FG_3)).text_size(px(theme::T_XS)).text_color(theme::c(theme::FG_2))
-                .child(div().flex().flex_wrap().gap_x(theme::sp(1.))
-                    .child(div().font_weight(FontWeight::MEDIUM).text_color(theme::c(theme::FG)).child(who))
-                    .child(q)))
+                // One line: the quoted words end in "…" inside the card (design-system rule 7), never past its edge.
+                .child(div().flex().min_w_0().gap_x(theme::sp(1.))
+                    .child(div().flex_none().font_weight(FontWeight::MEDIUM).text_color(theme::c(theme::FG)).child(who))
+                    .child(div().flex_1().min_w_0().truncate().child(q))))
         })
         .child(div().text_size(px(theme::T_BASE)).child(with_mentions(&m.body, &m.mentions)))
 }
@@ -306,12 +307,14 @@ impl SidePanel {
         self.kind = k;
         self.tab = t;
         if k == Kind::Comments { self.comments_tab = t } else { self.history_tab = t }
-        // Opening the Chat asks for the reviewers' comments again, and its box takes the keyboard (Leo 2026-12-03, "chat
-        // should be in input").
-        if t == Tab::Chat { self.pull_reviews(cx); self.want_focus = true; self.chat_limit = CHAT_LIMIT; }
+        // Opening the Chat asks for the reviewers' comments again.
+        if t == Tab::Chat { self.pull_reviews(cx); self.chat_limit = CHAT_LIMIT; }
         cx.notify();
     }
     /// The Chat is the tab shown.
+    /// The Chat's box takes the keyboard on the next frame: a press opened the Chat (Leo 2026-12-03, "chat should be in
+    /// input"). A window that opens with the Chat as it was left doesn't, so the timeline keeps its keys.
+    pub fn focus_box(&mut self, cx: &mut Context<Self>) { self.want_focus = true; cx.notify(); }
     /// The Chat's box has the keyboard.
     pub fn box_focused(&self, window: &Window, cx: &App) -> bool { self.field.read(cx).focus_handle(cx).is_focused(window) }
     pub fn chat_open(&self) -> bool { self.kind == Kind::Comments && self.tab == Tab::Chat }
