@@ -250,7 +250,7 @@ well under a second for a few chains. `--dry` leaves them out.
 When the person asks for an effect or a sound no plug-in they have does ("a delay that ducks under the kick",
 "a thin square lead that opens with velocity"), write a device: a `.togeda-device` file (TOML) of Togeda's own
 blocks plus one-sample math. It runs as the plug-in `Togeda:Device` and lives inside the project, so
-collaborators hear it with nothing to install. Effects and instruments for now (no MIDI devices yet). Togeda
+collaborators hear it with nothing to install. Effects, instruments and MIDI devices. Togeda
 ships no devices of its own: build what the person describes, never a stock one they didn't ask for.
 
 ```toml
@@ -294,6 +294,28 @@ osc = { kind = "osc", shape = "square", freq = "freq", pw = 0.4 }
 amp = { kind = "env", gate = "gate", attack = 8, release = 300 }
 flt = { kind = "filter", input = "osc", cutoff = "bright * (0.4 + velocity)" }
 out = { kind = "gain", input = "flt * amp * 0.2" }
+```
+
+- A MIDI device (`kind = "midi"`) changes the notes before the instrument: chords, echoes, transposing,
+  humanizing, chance, arpeggios. It has no blocks: each `[[notes]]` rule turns every played note into notes
+  (`pitch`, `velocity` 0..1, `delay` in beats, `repeat` with `k` = 0.., `when` a condition), reading `note`,
+  `velocity`, `k`, `rand` (0..1, new each time), `beat` and the knobs; each made note ends as long after its
+  start as the played note did. `[arp]` plays held notes one at a time (`order` up, down, updown, played,
+  random; `rate` in beats, `octaves`, `gate` 0..1 of a step). It goes on a MIDI track, before the instrument.
+  `device test` reports what its test phrase became and any note that never ends.
+
+```toml
+name = "Strum Up"
+kind = "midi"
+[params]
+spread = { range = [0, 0.1], unit = "beats", default = 0.03 }
+[[notes]]                        # the note itself
+[[notes]]                        # a fifth and an octave above, a little later each, softer
+pitch = "note + (k == 0 ? 7 : 12)"
+velocity = "velocity * 0.8"
+delay = "(k + 1) * spread"
+repeat = 2
+when = "rand < 0.9"
 ```
 
 ## Be careful

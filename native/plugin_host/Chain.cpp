@@ -623,12 +623,16 @@ void Chain::processBlock(const BlockHeader& h, float* left, float* right, bool l
         const float step = float(1.0 / (rate_ * kBypassFadeSeconds));
         const bool sleepy = sleepSilent.load(std::memory_order_relaxed);
         int upTo = 0;  // latency of the slots so far, this one included
-        bool first = true;  // an instrument's notes go to the first plug-in
+        bool first = true;  // an instrument's notes go to the first plug-in, through the MIDI devices before it
+        const MidiEvent* notesNow = events;
+        int nNotes = nEvents, flip = 0;
         for (auto& s : slots_) {
             const bool notes = first && !s->leaving;
-            const MidiEvent* ev = notes ? events : nullptr;
-            const int nev = notes ? nEvents : 0;
-            if (!s->leaving) first = false;
+            const MidiEvent* ev = notes ? notesNow : nullptr;
+            const int nev = notes ? nNotes : 0;
+            // A MIDI device on passes what it makes to the next plug-in; off (or stopped), the notes go past it as they came.
+            const bool passes = notes && s->plugin->midiEffect();
+            if (!s->leaving && !passes) first = false;
             stopped = stopped || s->stopped.load(std::memory_order_relaxed);
             upTo += s->latency;
             const float target = s->bypass || s->leaving || s->lowLatency.load(std::memory_order_relaxed) ? 0.0f : 1.0f;
@@ -666,6 +670,11 @@ void Chain::processBlock(const BlockHeader& h, float* left, float* right, bool l
                     const double p0 = threadCpuMs(), w0 = nowMs();
                     busy_.store(s.get(), std::memory_order_release);
                     const bool ok = processSlot(*s, left, right, h.frames, time, ev, nev);
+                    if (passes && target == 1 && !s->stopped.load(std::memory_order_relaxed)) {
+                        nNotes = s->plugin->midiOut(devNotes_[flip], kMaxEvents);
+                        notesNow = devNotes_[flip];
+                        flip ^= 1;
+                    }
                     busy_.store(nullptr, std::memory_order_release);
                     addMs(s->busyMs, threadCpuMs() - p0);
                     // Wall time: a plug-in in a helper process spends its time there, not on this thread.

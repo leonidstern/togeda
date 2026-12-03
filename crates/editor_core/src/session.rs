@@ -127,7 +127,8 @@ pub fn snapshot_input(song: &Song, tl: &Project, rate: u32, frames: &HashMap<Str
         t.off = s.off;
         t.safe = s.safe;
         // An instrument first on a MIDI track plays the notes (and hears the lanes), not the test tone.
-        t.instrument = s.midi && s.fx.first().is_some_and(|f| f.inst && !crate::chains::fx_off(s, f));
+        t.instrument = s.midi && s.fx.iter().find(|f| !project::edit::is_note_fx(f)).is_some_and(|f| f.inst && !crate::chains::fx_off(s, f));
+        // (MIDI devices before it play into it: DEV-12.)
         // A kit's muted pads (and, with a solo on, every pad not soloed) make no sound (model.ts `quietPads`).
         t.quiet_pitches = s.fx.iter().find(|f| f.kit && !f.bypass).map(crate::kitpads::quiet_pitches).unwrap_or_default();
     }, &mut |c| {

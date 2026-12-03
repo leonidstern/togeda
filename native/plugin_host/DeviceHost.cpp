@@ -22,15 +22,15 @@ constexpr int kMaxParams = 32, kMaxNodes = 64, kMaxSlots = 8, kMaxTokens = 256, 
 constexpr double kOutLimit = 4.0;  // +12 dBFS: a device never plays louder
 constexpr double kPi = 3.14159265358979323846;
 
-enum Kind : uint8_t { kGain, kMix, kPan, kFilter, kDelay, kAllpass, kComb, kLfo, kEnv, kFollower, kSaturate, kCompress, kSh, kSlew, kNoise, kOsc, kKinds };
+enum Kind : uint8_t { kGain, kMix, kPan, kFilter, kDelay, kAllpass, kComb, kLfo, kEnv, kFollower, kSaturate, kCompress, kSh, kSlew, kNoise, kOsc, kRule, kArp, kKinds };
 struct KindInfo { const char* name; int inputs; };
 constexpr KindInfo kKindInfo[kKinds] = {
     {"gain", 2}, {"mix", 2}, {"pan", 2}, {"filter", 4}, {"delay", 3}, {"allpass", 3}, {"comb", 4},
-    {"lfo", 3}, {"env", 5}, {"follower", 3}, {"saturate", 2}, {"compress", 7}, {"sh", 2}, {"slew", 2}, {"noise", 0}, {"osc", 3},
+    {"lfo", 3}, {"env", 5}, {"follower", 3}, {"saturate", 2}, {"compress", 7}, {"sh", 2}, {"slew", 2}, {"noise", 0}, {"osc", 3}, {"rule", 4}, {"arp", 3},
 };
 
 enum Op : uint8_t {
-    oConst, oParam, oNode, oIn, oSide, oSr, oBeat, oNote, oFreq, oVel, oGate,                      // push
+    oConst, oParam, oNode, oIn, oSide, oSr, oBeat, oNote, oFreq, oVel, oGate, oK, oRand,            // push
     oNeg, oNot, oSin, oCos, oTan, oTanh, oExp, oLog, oLog2, oSqrt, oAbs, oFloor, oCeil, oFract,  // one in
     oDb, oToDb, oMtof, oFtom, oSign,
     oAdd, oSub, oMul, oDiv, oMod, oPow, oLt, oGt, oLe, oGe, oEq, oNe, oAnd, oOr, oMin, oMax,      // two in
@@ -48,7 +48,7 @@ constexpr NamedOp kNamed[] = {
     {">", oGt}, {"<=", oLe}, {">=", oGe}, {"==", oEq}, {"!=", oNe}, {"and", oAnd}, {"or", oOr}, {"min", oMin},
     {"max", oMax}, {"clamp", oClamp}, {"sel", oSel},
 };
-int arity(Op o) { return o <= oGate ? 0 : o <= oSign ? 1 : o <= oMax ? 2 : 3; }
+int arity(Op o) { return o <= oRand ? 0 : o <= oSign ? 1 : o <= oMax ? 2 : 3; }
 
 struct ParamDesc {
     std::string id, label, unit;
@@ -89,6 +89,7 @@ struct Program {
     std::vector<NodeDesc> nodes;
     int output = -1;  // -1: nothing (passes the input through)
     bool instrument = false;  // notes in: the graph runs once a voice (DEV-11)
+    bool midi = false;        // notes in, notes out: `rule` and `arp` nodes (DEV-12)
     int voices = 1;
     std::vector<double> values;
 };
@@ -129,7 +130,12 @@ bool parse(const std::string& text, Program& p, std::string& err) {
         if (key == "name") p.name = rest(is);
         else if (key == "by") p.by = rest(is);
         else if (key == "version") { double v = 1; std::string s; is >> s; if (!num(s, v) || v < 1 || v > 1e9 || v != std::floor(v)) return fail("bad version"); p.version = int(v); }
-        else if (key == "kind") { const std::string k = rest(is); if (k != "instrument") return fail("unknown kind"); p.instrument = true; if (p.voices < 2) p.voices = 8; }
+        else if (key == "kind") {
+            const std::string k = rest(is);
+            if (k == "instrument") { p.instrument = true; if (p.voices < 2) p.voices = 8; }
+            else if (k == "midi") p.midi = true;
+            else return fail("unknown kind");
+        }
         else if (key == "voices") { std::string s; is >> s; double v = 0; if (!num(s, v) || v < 1 || v > kMaxVoices || v != std::floor(v)) return fail("bad voices"); p.voices = int(v); }
         else if (key == "tail") { std::string s; is >> s; double v = 0; if (num(s, v)) p.tail = std::clamp(v, 0.0, 10.0); }
         else if (key == "param") {
@@ -185,6 +191,8 @@ bool parse(const std::string& text, Program& p, std::string& err) {
                 else if (t == "vf") tok = {oFreq};
                 else if (t == "vv") tok = {oVel};
                 else if (t == "vg") tok = {oGate};
+                else if (t == "vk") tok = {oK};
+                else if (t == "vr") tok = {oRand};
                 else {
                     bool found = false;
                     for (const auto& n : kNamed) if (t == n.name) { tok = {n.op}; found = true; break; }
@@ -219,7 +227,12 @@ bool parse(const std::string& text, Program& p, std::string& err) {
             for (const auto& t : e)
                 if ((t.op == oParam && t.i >= p.params.size()) || (t.op == oNode && t.i >= p.nodes.size())) { line = kKindInfo[n.kind].name; return fail("name out of range"); }
     }
-    if (p.output >= int(p.nodes.size()) || (p.output < 0 && !p.nodes.empty())) { line = "output"; return fail("no output"); }
+    for (const auto& n : p.nodes)
+        if ((n.kind == kRule || n.kind == kArp) != p.midi) { line = kKindInfo[n.kind].name; return fail(p.midi ? "a MIDI device has only rules and an arp" : "rules are a MIDI device's"); }
+    if (p.midi) {
+        if (p.output >= 0) { line = "output"; return fail("a MIDI device has no output"); }
+        if (p.nodes.empty() || p.nodes.size() > 17) { line = "rule"; return fail("a MIDI device needs 1 to 16 rules"); }
+    } else if (p.output >= int(p.nodes.size()) || (p.output < 0 && !p.nodes.empty())) { line = "output"; return fail("no output"); }
     if (!p.instrument) p.voices = 1;
     p.body = body;
     return true;
@@ -231,6 +244,7 @@ struct Vals {
     const std::array<double, 2>* nodes;
     double in[2], side[2], sr, beat;
     double note = 0, freq = 0, vel = 0, gate = 0;  // an instrument's voice
+    double k = 0, rnd = 0;                         // a MIDI device's rule: which repeat, a random number
 };
 inline double evalExpr(const Expr& e, const Vals& v, int c) DAW_NONBLOCKING {
     double st[kStack];
@@ -248,6 +262,8 @@ inline double evalExpr(const Expr& e, const Vals& v, int c) DAW_NONBLOCKING {
             case oFreq: st[sp++] = v.freq; break;
             case oVel: st[sp++] = v.vel; break;
             case oGate: st[sp++] = v.gate; break;
+            case oK: st[sp++] = v.k; break;
+            case oRand: st[sp++] = v.rnd; break;
             default: {
                 const int a = arity(t.op);
                 double* x = &st[sp - a];
@@ -384,6 +400,7 @@ public:
         for (size_t i = 0; i < np; ++i) target[i] = p.params[i].plain(vals[i].load(std::memory_order_relaxed));
         if (p.output < 0) {
             for (int s = 0; s < frames; ++s) { outL[s] = inL[s]; outR[s] = inR[s]; }
+            if (p.midi) notes(frames, t, ev, nev, target);
             return;
         }
         const double q0 = quartersOf(t), qps = t.bpm / 60.0 / t.rate;
@@ -443,7 +460,166 @@ public:
         return n;
     }
 
+    // A MIDI device's notes made since the last call, frames counted from then; at most `max`.
+    int takeMade(MidiEvent* out, int max) DAW_NONBLOCKING {
+        const int n = std::min(nMade_, max);
+        for (int i = 0; i < n; ++i) out[i] = made_[i];
+        nMade_ = 0;
+        madeBase_ = 0;
+        return n;
+    }
+    // A new version of a MIDI device takes over what the old one still owes: its scheduled notes, the notes it made
+    // that are still on (their offs), and the notes held for its arp.
+    void adoptNotes(Runtime& o) DAW_NONBLOCKING {
+        if (!prog->midi || !o.prog->midi) return;
+        for (int i = 0; i < o.nq_; ++i) if (nq_ < kQueue) q_[nq_++] = o.q_[i];
+        for (int i = 0; i < 128; ++i) in_[i] = o.in_[i];
+        nHeld_ = o.nHeld_;
+        for (int i = 0; i < nHeld_; ++i) held_[i] = o.held_[i];
+        now_ = o.now_;
+        nMade_ = o.nMade_;
+        madeBase_ = o.madeBase_;
+        for (int i = 0; i < nMade_; ++i) made_[i] = o.made_[i];
+    }
+
 private:
+    // ---- MIDI devices (DEV-12) ----
+    static constexpr int kQueue = 1024, kPerNote = 64;
+    struct Sched { double at; uint8_t st, d1, d2; };
+    struct Played { bool on = false; uint8_t ch = 0; int n = 0; uint8_t pitch[kPerNote]; double delay[kPerNote]; };
+    struct Held { uint8_t pitch, vel, ch; };
+    Sched q_[kQueue];
+    int nq_ = 0;
+    Played in_[128];
+    Held held_[32];
+    int nHeld_ = 0;
+    double now_ = 0;       // samples since this device started
+    long arpStep_ = -1;     // the last arp step played
+    int arpAt_ = 0;         // where the arp is in its order
+    MidiEvent made_[kMaxEvents];
+    int nMade_ = 0, madeBase_ = 0;
+
+    void schedule(double at, uint8_t st, uint8_t d1, uint8_t d2) DAW_NONBLOCKING {
+        if (nq_ >= kQueue) return;
+        int i = nq_++;
+        while (i > 0 && q_[i - 1].at > at) { q_[i] = q_[i - 1]; --i; }  // in time order; equal times keep theirs
+        q_[i] = {at, st, d1, d2};
+    }
+    double beats(double b, double bpm) const { return std::clamp(b, 0.0, 64.0) * 60.0 / std::max(bpm, 1.0) * sr_; }
+    double rnd01() DAW_NONBLOCKING { rnd_ ^= rnd_ << 13; rnd_ ^= rnd_ >> 17; rnd_ ^= rnd_ << 5; return double(rnd_) / 4294967296.0; }
+    uint32_t rnd_ = 0x2545F491u;
+
+    // A played (or arp) note through every rule: the notes it makes, at `at`. `len` > 0 schedules their offs too (an
+    // arp step); else they are remembered on the played note for its off.
+    void fire(const Program& p, Vals& v, int pitch, int vel, uint8_t ch, double at, double bpm, double len) DAW_NONBLOCKING {
+        Played* pl = len > 0 ? nullptr : &in_[pitch];
+        if (pl) { pl->on = true; pl->ch = ch; pl->n = 0; }
+        for (const NodeDesc& r : p.nodes) {
+            if (r.kind != kRule) continue;
+            const int reps = int(std::clamp(r.optNum, 1.0, 16.0));
+            for (int k = 0; k < reps; ++k) {
+                v.note = pitch;
+                v.vel = vel / 127.0;
+                v.k = k;
+                v.rnd = rnd01();
+                if (evalExpr(r.in[3], v, 0) == 0) continue;
+                const double pv = evalExpr(r.in[0], v, 0), vv = evalExpr(r.in[1], v, 0);
+                const int np = int(std::lround(std::clamp(pv, 0.0, 127.0)));
+                const int nv = int(std::lround(std::clamp(vv, 0.0, 1.0) * 127));
+                if (nv < 1) continue;
+                const double d = beats(evalExpr(r.in[2], v, 0), bpm);
+                schedule(at + d, uint8_t(0x90 | ch), uint8_t(np), uint8_t(nv));
+                if (len > 0) schedule(at + d + len, uint8_t(0x80 | ch), uint8_t(np), 0);
+                else if (pl->n < kPerNote) { pl->pitch[pl->n] = uint8_t(np); pl->delay[pl->n] = d; ++pl->n; }
+            }
+        }
+    }
+    void release(int pitch, double at) DAW_NONBLOCKING {
+        Played& pl = in_[pitch];
+        if (!pl.on) return;
+        for (int i = 0; i < pl.n; ++i) schedule(at + pl.delay[i], uint8_t(0x80 | pl.ch), pl.pitch[i], 0);
+        pl.on = false;
+        pl.n = 0;
+    }
+
+    void notes(int frames, const BlockTime& t, const MidiEvent* ev, int nev, const double* params) DAW_NONBLOCKING {
+        const Program& p = *prog;
+        const NodeDesc* arp = nullptr;
+        for (const auto& n : p.nodes) if (n.kind == kArp) arp = &n;
+        Vals v{params, nullptr, {0, 0}, {0, 0}, sr_, 0};
+        const double q0 = quartersOf(t), qps = t.bpm / 60.0 / t.rate;
+        for (int e = 0; e < nev; ++e) {
+            const MidiEvent& m = ev[e];
+            const double at = now_ + std::clamp(m.frame, 0, frames - 1);
+            const int type = m.status & 0xF0, pitch = m.data1 & 0x7F;
+            v.beat = q0 + m.frame * qps;
+            if (type == 0x90 && m.data2 > 0) {
+                if (arp) {
+                    if (nHeld_ < 32) held_[nHeld_++] = {uint8_t(pitch), uint8_t(m.data2 & 0x7F), uint8_t(m.status & 0x0F)};
+                } else {
+                    release(pitch, at);  // the same key again: let the last one go first
+                    fire(p, v, pitch, m.data2 & 0x7F, uint8_t(m.status & 0x0F), at, t.bpm, 0);
+                }
+            } else if (type == 0x80 || type == 0x90) {
+                if (arp) {
+                    for (int i = 0; i < nHeld_; ++i)
+                        if (held_[i].pitch == pitch) { for (int j = i; j + 1 < nHeld_; ++j) held_[j] = held_[j + 1]; --nHeld_; break; }
+                } else {
+                    release(pitch, at);
+                }
+            } else if (type == 0xB0 && (m.data1 == 120 || m.data1 == 123)) {
+                // Everything off: what it owes goes out now, nothing waits.
+                int w = 0;
+                for (int i = 0; i < nq_; ++i) if ((q_[i].st & 0xF0) == 0x80) q_[w++] = q_[i];
+                nq_ = w;
+                for (int i = 0; i < 128; ++i) release(i, at);
+                for (int i = 0; i < nq_; ++i) q_[i].at = at;
+                nHeld_ = 0;
+                schedule(at, m.status, m.data1, m.data2);
+            } else {
+                schedule(at, m.status, m.data1, m.data2);  // the pedal, bends, controllers: through as they are
+            }
+        }
+        if (arp && nHeld_ > 0) {
+            for (int s = 0; s < frames; ++s) {
+                v.beat = q0 + s * qps;
+                const double rate = std::clamp(evalExpr(arp->in[0], v, 0), 1.0 / 64, 16.0);
+                const long step = long(std::floor(v.beat / rate + 1e-9));
+                if (step == arpStep_) continue;
+                arpStep_ = step;
+                // The order: held notes sorted (or as played), over `octaves`.
+                Held sorted[32];
+                for (int i = 0; i < nHeld_; ++i) sorted[i] = held_[i];
+                if (arp->option != "played") std::sort(sorted, sorted + nHeld_, [](const Held& a, const Held& b) { return a.pitch < b.pitch; });
+                const int oct = int(std::clamp(std::lround(evalExpr(arp->in[1], v, 0)), 1L, 4L));
+                const int len = nHeld_ * oct;
+                int i;
+                if (arp->option == "random") i = int(rnd01() * len) % len;
+                else if (arp->option == "down") i = len - 1 - arpAt_ % len;
+                else if (arp->option == "updown" && len > 1) { const int c = arpAt_ % (2 * len - 2); i = c < len ? c : 2 * len - 2 - c; }
+                else i = arpAt_ % len;
+                ++arpAt_;
+                const Held& h = sorted[i % nHeld_];
+                const int pitch = std::min(127, h.pitch + 12 * (i / nHeld_));
+                const double gate = std::clamp(evalExpr(arp->in[2], v, 0), 0.05, 1.0);
+                fire(p, v, pitch, h.vel, h.ch, now_ + s, t.bpm, std::max(1.0, beats(rate * gate, t.bpm)));
+            }
+        } else if (arp) {
+            arpStep_ = -1;
+            arpAt_ = 0;
+        }
+        // What is due in this block goes out, at its frame; the rest waits.
+        int done = 0;
+        while (done < nq_ && q_[done].at < now_ + frames) {
+            if (nMade_ < kMaxEvents) made_[nMade_++] = {int32_t(madeBase_ + std::max(0, int(q_[done].at - now_))), q_[done].st, q_[done].d1, q_[done].d2, 0};
+            ++done;
+        }
+        for (int i = done; i < nq_; ++i) q_[i - done] = q_[i];
+        nq_ -= done;
+        now_ += frames;
+        madeBase_ += frames;
+    }
+
     double sr_;
     double smooth_[kMaxParams] = {};
     double smoothCoef_ = 0;
@@ -770,6 +946,7 @@ public:
         delete pending_.exchange(r);  // one never played: nobody else has it
         latest_ = r;
         instrument_.store(p->instrument);
+        midi_.store(p->midi);
         return true;
     }
 
@@ -781,6 +958,9 @@ public:
         nev_ = std::clamp(count, 0, kMaxEvents);
     }
     int sounding() const { return cur_->sounding(); }
+    bool midiEffect() const override { return midi_.load(std::memory_order_relaxed); }
+    int midiOut(MidiEvent* out, int max) DAW_NONBLOCKING override { return cur_->takeMade(out, max); }
+    bool maySleep() const override { return !midi_.load(std::memory_order_relaxed); }
     double tailSeconds() override { return latest_->prog->tail; }
     void reset() override {
         cur_->reset();
@@ -792,7 +972,9 @@ public:
             if (Runtime* n = pending_.exchange(nullptr)) {
                 // The first program after the empty one starts at once; later ones crossfade.
                 n->adopt(*cur_);
-                if (cur_->prog->body.empty() && retire(cur_)) cur_ = n;
+                n->adoptNotes(*cur_);
+                // A MIDI device has no sound to crossfade: the new one takes over at once, owing what the old one did.
+                if ((cur_->prog->body.empty() || n->prog->midi) && retire(cur_)) cur_ = n;
                 else { old_ = cur_; cur_ = n; fade_ = 0; }
             }
         }
@@ -901,6 +1083,7 @@ private:
     std::atomic<Runtime*> dead_{nullptr};
     std::atomic<int> clipped_{0};
     std::atomic<bool> instrument_{false};  // read by the chain's thread too
+    std::atomic<bool> midi_{false};
     const MidiEvent* ev_ = nullptr;  // this block's notes (the chain's, alive until process() returns)
     int nev_ = 0;
     std::vector<float> tmpL_, tmpR_, dryL_, dryR_;

@@ -408,7 +408,10 @@ plug-in, and you turn its knobs on its card.
 - Ask for a sound and Claude builds an **instrument** device: it goes first
   on a MIDI track and plays its notes, a voice per note, with velocity, pitch
   bend and the sustain pedal.
-- MIDI devices come later.
+- A **MIDI device** changes the notes before they reach the instrument:
+  chords from one key, echoes, a strum, an arpeggio, notes that play only
+  some of the time. It sits first on a MIDI track; turn it off and the notes
+  pass as you played them.
 
 ### Commit Track
 

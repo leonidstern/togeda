@@ -2024,7 +2024,9 @@ static int deviceTest(int argc, char** argv) {
     std::vector<float> l, r;
     size_t signalEnd = 0;
     std::vector<bridge::MidiEvent> notes;  // an instrument's phrase, frames from the start
-    if (dev->instrument()) {
+    std::vector<bridge::MidiEvent> made;   // what a MIDI device made of it
+    const bool midiDev = dev->midiEffect();
+    if (dev->instrument() || midiDev) {
         const auto at = [&](double sec, int status, int d1, int d2) { notes.push_back({int32_t(sec * rate), uint8_t(status), uint8_t(d1), uint8_t(d2), 0}); };
         at(0.0, 0x90, 36, 100); at(0.45, 0x80, 36, 0);                 // a low note
         at(0.5, 0x90, 96, 127); at(0.95, 0x80, 96, 0);                 // a high note, hard
@@ -2079,6 +2081,25 @@ static int deviceTest(int argc, char** argv) {
         for (auto e : notes) if (e.frame >= int(at) && e.frame < int(at) + n) { e.frame -= int32_t(at); here.push_back(e); }
         if (!here.empty()) dev->midi(here.data(), int(here.size()));
         dev->process(l.data() + at, r.data() + at, n, t);
+        if (midiDev) {
+            bridge::MidiEvent out[bridge::kMaxEvents];
+            const int k = dev->midiOut(out, bridge::kMaxEvents);
+            for (int i = 0; i < k; ++i) { out[i].frame += int32_t(at); made.push_back(out[i]); }
+        }
+    }
+    if (midiDev) {
+        // A MIDI device (DEV-12): what the phrase became, and any note it never let go of.
+        int on[16][128] = {};
+        int ins = 0, outs = 0, stuck = 0, last = 0;
+        for (const auto& e : notes) ins += (e.status & 0xF0) == 0x90 && e.data2;
+        for (const auto& e : made) {
+            const int k = e.status & 0xF0, c = e.status & 15, p = e.data1 & 127;
+            if (k == 0x90 && e.data2) { ++outs; ++on[c][p]; last = std::max(last, int(e.frame)); }
+            else if ((k == 0x80 || k == 0x90) && on[c][p] > 0) --on[c][p];
+        }
+        for (auto& c : on) for (int x : c) stuck += x;
+        std::printf("{\"midi\":true,\"notesIn\":%d,\"notesOut\":%d,\"stuck\":%d,\"lastSeconds\":%.2f}\n", ins, outs, stuck, last / rate);
+        return 0;
     }
     const double ns = double(std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - t0).count());
     double peak = 0, sum = 0, dc = 0;

@@ -7,6 +7,9 @@ use crate::read::read_fx;
 use std::collections::BTreeMap;
 
 /// What a new slot is (the plug-in's id from the app's scan, and how it shows).
+/// A MIDI device (user devices, DEV-12): the slot's `notefx` key.
+pub fn is_note_fx(s: &FxSlot) -> bool { s.extra.get("notefx").and_then(|v| v.as_bool()) == Some(true) }
+
 #[derive(Clone, Debug, Default)]
 pub struct NewFx { pub key: String, pub plugin: String, pub name: String, pub vendor: String, pub format: String, pub inst: bool }
 
@@ -104,9 +107,33 @@ impl Editor {
         m.insert("bypass", false).unwrap();
         m.insert("pos", lnum(pos)).unwrap();
         m.insert("by", self.user.as_str()).unwrap();
-        if s.inst { m.insert("inst", true).unwrap(); }
+        if s.inst { m.insert("inst", true).unwrap(); Self::settle_note_fx(&d); }
         if commit { self.commit(); } else { self.touch(); }
         true
+    }
+    /// Marks a slot a MIDI device (user devices, DEV-12: key `notefx`): it plays into the instrument, so it goes
+    /// before it, after the MIDI devices already there.
+    pub fn set_fx_note_fx(&mut self, track: &str, key: &str, commit: bool) -> bool {
+        if self.shut(track) { return false; }
+        let Some(d) = self.fx_node(track) else { return false };
+        let Some(m) = Self::fx_map(&d, key) else { return false };
+        m.insert("notefx", true).unwrap();
+        let rest: Vec<String> = Self::chain(&d).into_iter().map(|s| s.key).filter(|k| k != key).collect();
+        let mut keys = rest.clone();
+        let at = Self::chain(&d).iter().filter(|s| s.key != key && is_note_fx(s)).count();
+        keys.insert(at.min(keys.len()), key.to_string());
+        Self::order_fx(&d, &keys);
+        Self::settle_note_fx(&d);
+        if commit { self.commit(); } else { self.touch(); }
+        true
+    }
+    /// MIDI devices play first, in their order, then everything else in its order: a drag or a new instrument never
+    /// leaves one after the instrument it plays into.
+    pub(crate) fn settle_note_fx(d: &LoroMap) {
+        let chain = Self::chain(d);
+        if !chain.iter().any(is_note_fx) { return; }
+        let keys: Vec<String> = chain.iter().filter(|s| is_note_fx(s)).chain(chain.iter().filter(|s| !is_note_fx(s))).map(|s| s.key.clone()).collect();
+        if keys.iter().ne(chain.iter().map(|s| &s.key)) { Self::order_fx(d, &keys); }
     }
     /// Gives a slot a Togeda kit's state (kit.rs `state`): AUSampler's zones, `kit` set so the app fills in its files.
     pub fn set_kit(&mut self, track: &str, key: &str, state: &str, commit: bool) -> bool {
@@ -150,6 +177,7 @@ impl Editor {
         let pos = match (before, after) { (None, a) => a.unwrap_or(0.0) - 1.0, (Some(b), None) => b + 1.0, (Some(b), Some(a)) => (b + a) / 2.0 };
         if getv(&m, "pos").map(|v| matches!(v, LoroValue::I64(x) if x as f64 == pos) || matches!(v, LoroValue::Double(x) if x == pos)).unwrap_or(false) { return; }
         m.insert("pos", lnum(pos)).unwrap();
+        Self::settle_note_fx(&d);
         if commit { self.commit(); } else { self.touch(); }
     }
     /// Moves a slot, or a whole rack (`rack:<id>`), so it starts at `index` in the chain as it is without it. A slot

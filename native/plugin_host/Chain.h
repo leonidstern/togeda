@@ -346,6 +346,8 @@ private:
     std::atomic<double> lastBlock_{0};
     std::mutex liveMutex_;
     MidiEvent liveQ_[64] = {};
+    // MIDI devices' notes for the plug-in after them (DEV-12): two, so one is read while the next is written.
+    MidiEvent devNotes_[2][kMaxEvents] = {};
     int nLive_ = 0;
     // playLive's own stream: an epoch no stream uses, so going between it and playback resets the plug-ins.
     static constexpr int32_t kLiveEpoch = INT32_MIN + 1;

@@ -174,6 +174,11 @@ public:
     // before process() on the chain thread. The pointer lives until that process() returns.
     virtual bool instrument() const { return false; }
     virtual void midi(const MidiEvent* events, int count) { (void)events, (void)count; }
+    // MIDI devices (user devices, DEV-12): a plug-in that turns the notes it gets into other notes for the plug-in
+    // after it. midiOut hands over what it made since the last call (frames within the frames processed since then),
+    // at most `max`; chain thread, after process().
+    virtual bool midiEffect() const { return false; }
+    virtual int midiOut(MidiEvent* out, int max) { (void)out, (void)max; return 0; }
     virtual int lead() { return 0; }
     // In the native engine (a live chain with a tap), a chain with gear in it
     // is processed inside the audio interface's own I/O cycle, so the gear's

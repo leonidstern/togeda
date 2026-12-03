@@ -7,6 +7,7 @@
 //! TDV1
 //! name <text>              by <text>          version <n>         tail <seconds>
 //! kind instrument          voices <n>         (instruments only: notes in, as many voices as it plays at once)
+//! kind midi                                    (MIDI devices: `rule` and `arp` nodes, no `output`)
 //! param <id> <min> <max> <default> <lin|log> <steps> <unit|-> <label…>
 //! choice <text>            (a choice of the param above)
 //! node <kind> <option>     (option: a filter's type, an lfo's shape, a delay's longest time in ms…; `-` none)
@@ -151,7 +152,7 @@ pub fn read(src: &str) -> Result<Device, String> {
         match line { Some(n) => format!("line {n}: {}", e.message()), None => e.message().to_string() }
     })?;
     for k in doc.keys() {
-        if !["format", "name", "kind", "voices", "version", "by", "about", "params", "groups", "blocks"].contains(&k.as_str()) {
+        if !["format", "name", "kind", "voices", "version", "by", "about", "params", "groups", "blocks", "notes", "arp"].contains(&k.as_str()) {
             return Err(at(src, k, format!("unknown key `{k}`")));
         }
     }
@@ -165,8 +166,7 @@ pub fn read(src: &str) -> Result<Device, String> {
         Some(v) => v.as_str().map(str::to_string).ok_or_else(|| at(src, "kind", "kind is a word: effect or instrument".into()))?,
     };
     match kind.as_str() {
-        "effect" | "instrument" => {}
-        "midi" => return Err(at(src, "kind", "`midi` devices aren't here yet: effects and instruments for now".into())),
+        "effect" | "instrument" | "midi" => {}
         k => return Err(at(src, "kind", format!("unknown kind `{k}` (effect, instrument or midi)"))),
     }
     let inst = kind == "instrument";
@@ -175,7 +175,8 @@ pub fn read(src: &str) -> Result<Device, String> {
         Some(_) if !inst => return Err(at(src, "voices", "only an instrument has voices".into())),
         Some(v) => v.as_integer().filter(|n| (1..=MAX_VOICES).contains(n)).ok_or_else(|| at(src, "voices", format!("voices is a whole number from 1 to {MAX_VOICES}")))? as usize,
     };
-    let taken = |n: &str| RESERVED.contains(&n) || (inst && VOICE_NAMES.contains(&n));
+    let midi = kind == "midi";
+    let taken = |n: &str| RESERVED.contains(&n) || (inst && VOICE_NAMES.contains(&n)) || (midi && NOTE_NAMES.contains(&n));
     let version = match doc.get("version") {
         None => 1,
         Some(v) => v.as_integer().filter(|n| (1..=1_000_000_000).contains(n)).ok_or_else(|| at(src, "version", "version is a whole number from 1".into()))?,
@@ -236,6 +237,16 @@ pub fn read(src: &str) -> Result<Device, String> {
             groups.push((gname.clone(), ids));
         }
     }
+
+    if midi {
+        if doc.contains_key("blocks") { return Err(at(src, "blocks", "a MIDI device has `[[notes]]` (and `[arp]`), not blocks".into())); }
+        let (blocks, cost) = midi_rules(src, &doc, &params)?;
+        return Ok(Device {
+            name: one_line(name), kind, voices: 1, version, by: one_line(s("by").unwrap_or_default()), about: one_line(s("about").unwrap_or_default()),
+            params, groups, output: blocks.len(), blocks, tail: 0.0, cost_ns: cost, source: src.to_string(),
+        });
+    }
+    if doc.contains_key("notes") || doc.contains_key("arp") { return Err(at(src, "notes", "`[[notes]]` and `[arp]` are a MIDI device's (kind = \"midi\")".into())); }
 
     // Blocks.
     let bt = doc.get("blocks").and_then(Value::as_table).ok_or("the device has no `[blocks]`")?;
@@ -360,10 +371,78 @@ pub fn read(src: &str) -> Result<Device, String> {
     })
 }
 
+/// Names a MIDI device's exprs read for each played note: its pitch (MIDI number), velocity (0..1), which repeat
+/// of a rule this is (0..), a fresh random number (0..1) and the song position in quarter notes.
+pub const NOTE_NAMES: &[&str] = &["note", "velocity", "k", "rand"];
+/// Rules a MIDI device may have, and repeats a rule may make.
+pub const MAX_RULES: usize = 16;
+pub const MAX_REPEATS: i64 = 16;
+const ARP_ORDERS: &[&str] = &["up", "down", "updown", "played", "random"];
+
+/// A MIDI device's `[[notes]]` rules and its `[arp]`, as `rule` and `arp` blocks (DEV-12).
+fn midi_rules(src: &str, doc: &toml::Table, params: &[Param]) -> Result<(Vec<Block>, f64), String> {
+    let pidx: BTreeMap<&str, usize> = params.iter().enumerate().map(|(i, p)| (p.id.as_str(), i)).collect();
+    let none = BTreeMap::new();
+    let text = |v: Option<&Value>, d: &str, what: &str| -> Result<String, String> {
+        Ok(match v {
+            None => d.to_string(),
+            Some(Value::String(s)) => s.clone(),
+            Some(Value::Boolean(x)) => if *x { "1".into() } else { "0".into() },
+            Some(v) => num(v).map(|n| format!("{n}")).ok_or_else(|| format!("{what} is a number or an expr in quotes"))?,
+        })
+    };
+    let input = |name: &str, txt: String, names: &[&str], key: &str| -> Result<(String, expr::Ast), String> {
+        let a = expr::parse(&txt).map_err(|m| at(src, key, format!("{key}: {name}: {m}")))?;
+        let mut ns = Vec::new();
+        expr::names(&a, &mut ns);
+        if let Some(n) = ns.iter().find(|n| !pidx.contains_key(n.as_str()) && !names.contains(&n.as_str()) && !["beat", "pi"].contains(&n.as_str())) {
+            return Err(at(src, key, format!("{key}: {name}: unknown name `{n}`")));
+        }
+        expr::rpn(&a, &|n: &str| namer(n, &pidx, &none)).map_err(|m| at(src, key, format!("{key}: {name}: {m}")))?;
+        Ok((name.to_string(), a))
+    };
+    let rules = doc.get("notes").and_then(Value::as_array).filter(|a| !a.is_empty())
+        .ok_or_else(|| "a MIDI device needs at least one `[[notes]]`: what each played note becomes".to_string())?;
+    if rules.len() > MAX_RULES { return Err(format!("{} [[notes]], at most {MAX_RULES}", rules.len())); }
+    let mut blocks = Vec::new();
+    for r in rules {
+        let r = r.as_table().ok_or_else(|| at(src, "notes", "each [[notes]] is a table: pitch, velocity, delay, repeat, when".into()))?;
+        if let Some(k) = r.keys().find(|k| !["pitch", "velocity", "delay", "repeat", "when"].contains(&k.as_str())) {
+            return Err(at(src, k, format!("[[notes]] has no `{k}` (it takes pitch, velocity, delay, repeat, when)")));
+        }
+        let repeat = match r.get("repeat") {
+            None => 1,
+            Some(v) => v.as_integer().filter(|n| (1..=MAX_REPEATS).contains(n)).ok_or_else(|| at(src, "repeat", format!("repeat is a whole number from 1 to {MAX_REPEATS}")))?,
+        };
+        let mut inputs = Vec::new();
+        for (key, d) in [("pitch", "note"), ("velocity", "velocity"), ("delay", "0"), ("when", "1")] {
+            let t = text(r.get(key), d, key).map_err(|m| at(src, key, m))?;
+            inputs.push(input(key, t, NOTE_NAMES, key)?);
+        }
+        blocks.push(Block { name: format!("notes{}", blocks.len() + 1), kind: "rule".into(), option: repeat.to_string(), inputs });
+    }
+    if let Some(a) = doc.get("arp") {
+        let a = a.as_table().ok_or_else(|| at(src, "arp", "`[arp]` is a table: order, rate, octaves, gate".into()))?;
+        if let Some(k) = a.keys().find(|k| !["order", "rate", "octaves", "gate"].contains(&k.as_str())) {
+            return Err(at(src, k, format!("[arp] has no `{k}` (it takes order, rate, octaves, gate)")));
+        }
+        let order = a.get("order").map(|v| v.as_str().map(str::to_string)).unwrap_or(Some("up".into()))
+            .filter(|o| ARP_ORDERS.contains(&o.as_str())).ok_or_else(|| at(src, "order", format!("order is one of {}", ARP_ORDERS.join(", "))))?;
+        let mut inputs = Vec::new();
+        for (key, d) in [("rate", "0.25"), ("octaves", "1"), ("gate", "0.5")] {
+            let t = text(a.get(key), d, key).map_err(|m| at(src, key, m))?;
+            inputs.push(input(key, t, &[], key)?);
+        }
+        blocks.push(Block { name: "arp".into(), kind: "arp".into(), option: order, inputs });
+    }
+    let cost = blocks.iter().map(|b| b.inputs.iter().map(|(_, a)| nodes(a) as f64 * EXPR_NS).sum::<f64>()).sum::<f64>() / 100.0;
+    Ok((blocks, cost))
+}
+
 fn namer(n: &str, pidx: &BTreeMap<&str, usize>, bidx: &BTreeMap<&str, usize>) -> Option<String> {
     match n { "in" => Some("i".into()), "sidechain" => Some("s".into()), "sr" => Some("sr".into()), "beat" => Some("beat".into()),
         // An instrument's voice names, unless a block took the name (read() lets that only in an effect).
-        "note" | "freq" | "velocity" | "gate" if !bidx.contains_key(n) => Some(format!("v{}", &n[..1])),
+        "note" | "freq" | "velocity" | "gate" | "k" | "rand" if !bidx.contains_key(n) => Some(format!("v{}", &n[..1])),
         n => pidx.get(n).map(|i| format!("p{i}")).or_else(|| bidx.get(n).map(|i| format!("n{i}"))) }
 }
 
@@ -391,6 +470,7 @@ impl Device {
         let name = |n: &str| namer(n, &pidx, &bidx);
         let mut o = format!("TDV1\nname {}\nby {}\nversion {}\ntail {}\n", self.name, self.by, self.version, self.tail);
         if self.kind == "instrument" { o += &format!("kind instrument\nvoices {}\n", self.voices); }
+        if self.kind == "midi" { o += "kind midi\n"; }
         for p in &self.params {
             o += &format!("param {} {} {} {} {} {} {} {}\n", p.id, p.min, p.max, p.default, if p.log { "log" } else { "lin" }, p.steps, if p.unit.is_empty() { "-" } else { &p.unit }, p.label);
             for c in &p.choices { o += &format!("choice {c}\n"); }
@@ -402,7 +482,7 @@ impl Device {
                 o += &format!("in {slot} {}\n", t.join(" "));
             }
         }
-        o += &format!("output {}\n", self.output);
+        if self.kind != "midi" { o += &format!("output {}\n", self.output); }
         if let Some(v) = values { o += &format!("values {}\n", v.iter().map(|x| format!("{x}")).collect::<Vec<_>>().join(" ")); }
         o += "source\n";
         o += &self.source;
@@ -515,7 +595,7 @@ env = { kind = "follower", input = "sidechain", attack = 5, release = 120 }
         let e = read("name = \"X\"\n[blocks]\nout = { kind = \"gain\", speed = 2 }\n").unwrap_err();
         assert!(e.contains("`gain` has no `speed` (it takes input, db)"), "{e}");
         assert!(read("name = \"X\"\n[blocks]\nx = { kind = \"gain\" }\n").unwrap_err().contains("called `out`"));
-        assert!(read("name = \"X\"\nkind = \"midi\"\n[blocks]\nout = { kind = \"gain\" }\n").unwrap_err().contains("aren't here yet"));
+        assert!(read("name = \"X\"\nkind = \"midi\"\n[blocks]\nout = { kind = \"gain\" }\n").unwrap_err().contains("not blocks"));
         assert!(read("format = 9\nname = \"X\"\n").unwrap_err().contains("newer Togeda"));
     }
 
@@ -550,6 +630,36 @@ out = { kind = "gain", input = "flt * amp * 0.3" }
         for i in 0..20 { heavy += &format!("f{i} = {{ kind = \"filter\", input = \"{}\" }}\n", if i == 19 { "0".into() } else { format!("f{}", i + 1) }); }
         assert!(read(&heavy).unwrap_err().contains("fewer voices"));
         assert!(read(&heavy.replace("voices = 16", "voices = 1")).is_ok());
+    }
+
+    pub const ECHO: &str = r#"name = "Up and Echo"
+kind = "midi"
+[params]
+spread = { range = [0, 24], default = 12, step = 1 }
+[[notes]]
+[[notes]]
+pitch = "note + spread"
+velocity = "velocity * 0.7 ^ (k + 1)"
+delay = "(k + 1) * 0.5"
+repeat = 3
+when = "rand < 0.9"
+[arp]
+order = "updown"
+rate = 0.25
+"#;
+
+    #[test]
+    fn a_midi_device_turns_each_note_into_rules() {
+        let d = read(ECHO).unwrap();
+        assert_eq!(d.kind, "midi");
+        let p = d.program(None);
+        assert!(p.contains("kind midi\n") && p.contains("node rule 1\nin 0 vn\nin 1 vv\nin 2 k0\nin 3 k1\nnode rule 3\n"), "{p}");
+        assert!(p.contains("node arp updown\nin 0 k0.25\nin 1 k1\nin 2 k0.5\n") && !p.contains("\noutput "), "{p}");
+        assert!(read("name = \"X\"\nkind = \"midi\"\n").unwrap_err().contains("at least one"));
+        assert!(read("name = \"X\"\nkind = \"midi\"\n[[notes]]\npitch = \"freq\"\n").unwrap_err().contains("unknown name `freq`"));
+        assert!(read("name = \"X\"\nkind = \"midi\"\n[[notes]]\nlength = 2\n").unwrap_err().contains("no `length`"));
+        assert!(read("name = \"X\"\nkind = \"midi\"\n[[notes]]\n[arp]\norder = \"sideways\"\n").unwrap_err().contains("order is one of"));
+        assert!(read("name = \"X\"\n[[notes]]\n[blocks]\nout = { kind = \"gain\" }\n").unwrap_err().contains("MIDI device's"));
     }
 
     #[test]

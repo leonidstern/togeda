@@ -90,7 +90,7 @@ pub use tracks::TrackFields;
 pub use scene2::notes_in_range;
 pub use session::{launch_q_label, notes_in, notes_in_max, notes_in_pass, played_in, NewSlotClip, SlotFields, LAUNCH_Q};
 pub use undo::{Done, Step};
-pub use fx::{FxParam, NewFx, RackFields};
+pub use fx::{is_note_fx, FxParam, NewFx, RackFields};
 pub use offers::{OfferAudio, Was};
 
 pub const MAIN_OUT: &str = "master";

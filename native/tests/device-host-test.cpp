@@ -9,6 +9,8 @@
 // - A device that blows up stays finite and never louder than +12 dBFS.
 // - An instrument (DEV-11) plays a note from the frame it comes on, at its pitch and velocity, lets go on note off or
 //   when the sustain pedal lifts, steals a voice past its count, and keeps held notes through a new version.
+// - A MIDI device (DEV-12) makes its rules' notes at their delays and lets each go when the played note ends; its arp
+//   steps through held notes on the beat.
 //
 //   device-host-test
 #include <cmath>
@@ -73,6 +75,28 @@ std::vector<float> play(Plugin& p, int frames, std::vector<MidiEvent> events) {
     }
     return l;
 }
+// A MIDI device's notes over `frames`, frames from the start.
+std::vector<MidiEvent> made(Plugin& p, int frames, std::vector<MidiEvent> events) {
+    std::vector<MidiEvent> got;
+    std::vector<float> l(128), r(128);
+    BlockTime t;
+    for (int at = 0; at < frames; at += 128) {
+        std::vector<MidiEvent> here;
+        for (auto e : events) if (e.frame >= at && e.frame < at + 128) { e.frame -= at; here.push_back(e); }
+        if (!here.empty()) p.midi(here.data(), int(here.size()));
+        t.sample = at;
+        p.process(l.data(), r.data(), 128, t);
+        MidiEvent out[64];
+        const int n = p.midiOut(out, 64);
+        for (int i = 0; i < n; ++i) { out[i].frame += at; got.push_back(out[i]); }
+    }
+    return got;
+}
+bool has(const std::vector<MidiEvent>& v, int frame, int status, int d1, int d2) {
+    for (const auto& e : v) if (e.frame == frame && e.status == status && e.data1 == d1 && (d2 < 0 || e.data2 == d2)) return true;
+    return false;
+}
+
 float peak(const std::vector<float>& x, int from, int to) {
     float m = 0;
     for (int i = from; i < to; ++i) m = std::max(m, std::fabs(x[size_t(i)]));
@@ -210,6 +234,43 @@ int main() {
         const std::string effect = withVersion(withVersion(kSine, "kind instrument\n", ""), "voices 2\n", "");
         auto e = makeDevice(effect, 48000, 128, err);
         check(e && !e->instrument(), "a program without `kind instrument` is an effect");
+    }
+    {
+        // Each note, and two echoes an octave up at half and one beat (120 BPM: 12000 and 24000 frames), half as loud.
+        const std::string echo =
+            "TDV1\nname Echo\nby test\nversion 1\ntail 0\nkind midi\n"
+            "param spread 0 24 12 lin 25 - Spread\n"
+            "node rule 1\nin 0 vn\nin 1 vv\nin 2 k0\nin 3 k1\n"
+            "node rule 2\nin 0 vn p0 +\nin 1 vv k0.5 *\nin 2 vk k1 + k0.5 *\nin 3 k1\n"
+            "source\nname = \"Echo\"\n";
+        auto p = makeDevice(echo, 48000, 128, err);
+        check(p && p->midiEffect() && !p->instrument(), "a MIDI device program loads as a MIDI device");
+        if (p) {
+            auto got = made(*p, 30000, {msg(10, 0x90, 60, 100), msg(4800, 0x80, 60, 0), msg(5000, 0xE0, 0, 100)});
+            check(has(got, 10, 0x90, 60, 100) && has(got, 4800, 0x80, 60, -1), "the played note goes through as played");
+            check(has(got, 12010, 0x90, 72, 50) && has(got, 24010, 0x90, 72, 50), "its echoes come at their delays, as loud as the rule says");
+            check(has(got, 16800, 0x80, 72, -1) && has(got, 28800, 0x80, 72, -1), "each echo ends as long after its start as the played note did");
+            check(has(got, 5000, 0xE0, 0, 100), "a pitch bend goes through as it came");
+            int ons = 0;
+            for (const auto& e : got) ons += (e.status & 0xF0) == 0x90;
+            check(ons == 3, "nothing more");
+        }
+        const std::string arp =
+            "TDV1\nname Arp\nby test\nversion 1\ntail 0\nkind midi\n"
+            "node rule 1\nin 0 vn\nin 1 vv\nin 2 k0\nin 3 k1\n"
+            "node arp up\nin 0 k0.25\nin 1 k1\nin 2 k0.5\n"
+            "source\nname = \"Arp\"\n";
+        auto a = makeDevice(arp, 48000, 128, err);
+        check(a != nullptr, "an arp loads");
+        if (a) {
+            // 64 and 60 held from frame 0: sixteenths (6000 frames) up from 60, each half a step long.
+            auto got = made(*a, 24000, {msg(0, 0x90, 64, 90), msg(0, 0x90, 60, 90), msg(20000, 0x80, 64, 0), msg(20000, 0x80, 60, 0)});
+            check(has(got, 0, 0x90, 60, 90) && has(got, 3000, 0x80, 60, -1) && has(got, 6000, 0x90, 64, 90) && has(got, 12000, 0x90, 60, 90) && has(got, 18000, 0x90, 64, 90),
+                  "the arp plays the held notes up, a step a sixteenth, half a step long");
+            int after = 0;
+            for (const auto& e : got) after += e.frame > 21000 && (e.status & 0xF0) == 0x90;
+            check(after == 0, "the arp stops when the keys are let go");
+        }
     }
     std::printf(failures ? "%d failed\n" : "all passed\n", failures);
     return failures ? 1 : 0;

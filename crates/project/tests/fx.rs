@@ -34,6 +34,26 @@ fn add_goes_last_and_an_instrument_first() {
 }
 
 #[test]
+fn midi_devices_play_first_and_stay_ahead_of_the_instrument() {
+    // DEV-12: a MIDI device goes before the instrument, after the MIDI devices already there; a new instrument or a
+    // drag never puts one behind it.
+    let mut ed = open(1);
+    ed.add_fx(VOX, &plug("synth", true), true);
+    ed.add_fx(VOX, &plug("arp", false), false);
+    assert!(ed.set_fx_note_fx(VOX, "arp", true));
+    assert_eq!(keys(&ed, VOX), ["arp", "synth", "51eq", "51comp", "51lim"]);
+    assert!(togeda_project::edit::is_note_fx(&track(&ed, VOX).fx[0]));
+    ed.add_fx(VOX, &plug("chord", false), false);
+    ed.set_fx_note_fx(VOX, "chord", true);
+    assert_eq!(keys(&ed, VOX), ["arp", "chord", "synth", "51eq", "51comp", "51lim"]);
+    ed.place_fx(VOX, "arp", 4, true);
+    assert_eq!(&keys(&ed, VOX)[..3], ["chord", "arp", "synth"]);
+    ed.remove_units(VOX, &["synth".to_string()]);
+    ed.add_fx(VOX, &plug("piano", true), true);
+    assert_eq!(&keys(&ed, VOX)[..3], ["chord", "arp", "piano"]);
+}
+
+#[test]
 fn bypass_fold_and_param() {
     let mut ed = open(1);
     ed.set_fx_bypass(VOX, "51comp", true);
