@@ -58,6 +58,8 @@ zones.
 - **CLIP-15** Spot parses "17.2.3" as bar 17, beat 2, sixteenth 3 and "1:23.5" as minutes:seconds; anything else is
   refused, not guessed.
 - **CLIP-16** Fades never overlap past each other: fade-in plus fade-out is at most the clip's length.
+- **CLIP-17** A clip fills its stretch of the grid exactly: square corners, no gap before, after, above or below it,
+  and its first pixel is the clip for the pointer. A dark hairline on that pixel keeps touching clips apart.
 - Critique: Pro Tools users expect Separate at the edit cursor (not the playhead) while stopped, and expect Undo to
   bring back exactly what was there. Live users complain that clicking a clip body moves clips by accident: in Togeda
   only the name bar moves a clip.

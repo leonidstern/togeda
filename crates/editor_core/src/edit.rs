@@ -70,8 +70,9 @@ pub fn hit_with(tl: &Project, x: f32, y: f32, x_beats: f64, y_px: f32, ppb: f64,
     let ty = y + y_px - rows.top(ti); // in the row
     if ty < 1.0 || ty > track_h - 1.0 { return None; }
     for (ci, c) in t.clips.iter().enumerate().rev() {
-        let x0 = ((c.start_beats - x_beats) * ppb) as f32 + 1.0;
-        let w = (c.len_beats * ppb) as f32 - 1.0;
+        // As drawn: the clip fills its stretch of the grid edge to edge (draw.rs paint_clip).
+        let x0 = ((c.start_beats - x_beats) * ppb) as f32;
+        let w = (c.len_beats * ppb) as f32;
         if x < x0 || x > x0 + w { continue; }
         // Fade handles sit on the waveform's top corners (at the fade's length in) and win over the edges.
         if let Some(([fin, fout], _)) = &c.fades {
@@ -955,11 +956,12 @@ mod tests {
     fn hits_zones_and_tracks() {
         let t = tl();
         let r = crate::rows::Rows::uniform(t.tracks.len(), 64.0);
-        // ppb 10, no scroll, track height 64. a1 spans x 1..79.
+        // ppb 10, no scroll, track height 64. a1 spans x 0..80: it fills its grid cells, no gap (Leo 2026-12-03).
         let h = hit(&t, 40.0, 5.0, 0.0, 0.0, 10.0, &r).unwrap();
         assert_eq!((h.id.as_str(), h.zone), ("a1", Zone::Name));
         assert_eq!(hit(&t, 40.0, 40.0, 0.0, 0.0, 10.0, &r).unwrap().zone, Zone::Body);
         assert_eq!(hit(&t, 3.0, 40.0, 0.0, 0.0, 10.0, &r).unwrap().zone, Zone::EdgeL);
+        assert_eq!(hit(&t, 0.5, 40.0, 0.0, 0.0, 10.0, &r).unwrap().zone, Zone::EdgeL, "the clip's first pixel is the clip");
         assert_eq!(hit(&t, 78.0, 40.0, 0.0, 0.0, 10.0, &r).unwrap().zone, Zone::EdgeR);
         assert_eq!(hit(&t, 90.0, 40.0, 0.0, 0.0, 10.0, &r).unwrap().id, "a2");
         assert_eq!(hit(&t, 30.0, 70.0, 0.0, 0.0, 10.0, &r).unwrap().id, "b1");
