@@ -1,6 +1,6 @@
 // The listen page's entry (Leo 2026-12-01, "do recs", option 8 of the native map): a project link in a browser opens
 // the listen view (./boot.ts loads it). The web editor is gone (Leo 2026-12-02, web removal step 6): what is left of
-// web/src/arrange is what this view reads, the project's doc and its sync (../sync/client.ts, Loro), the model's
+// web/src/arrange is what this view reads, the project's docs (./docs.ts over api calls, Loro), the model's
 // reads, the comments (../arrange/collab.ts) and their panel (../arrange/ui/Collab.tsx).
 //
 // It opens the link, opens the project, mounts the comments, plays the newest mix (./player.ts), takes Space and the
@@ -9,7 +9,8 @@
 import { createRoot } from "react-dom/client";
 import { homeUrl, openLink, projectFromUrl, devUser as savedDevUser } from "../account";
 import { Ended } from "../ui/Ended";
-import { loroReady, openProject } from "../sync/client";
+import { openDoc } from "./docs";
+import { loroReady } from "./loro";
 import { panelSignal, signal } from "../ui/store";
 import { mountCollab, type Collab } from "../arrange/collab";
 import { Model } from "../arrange/model";
@@ -17,7 +18,7 @@ import { MediaPipeline } from "../media";
 import { COMMENT_NEXT, COMMENT_PREV, matches } from "../arrange/keys";
 import { watchForUpdates } from "../update";
 import { traceProject } from "../traced";
-import type { Ctx, LocalState, MenuEntry, Presence } from "../arrange/ui/ctx";
+import type { Ctx, LocalState, MenuEntry } from "../arrange/ui/ctx";
 import { tidy } from "../arrange/menuRules";
 import { ListenApp } from "./App";
 import { ListenPlayer, setListen } from "./player";
@@ -41,11 +42,11 @@ if (params.has("project")) { // an older /arrange?project=… link: show the sho
   url.searchParams.delete("project");
   history.replaceState(null, "", `/p/${project}${url.search}`);
 }
-const relayUrl = params.get("relay") ?? (import.meta.env.VITE_RELAY_URL as string | undefined) ?? "ws://localhost:8080/v1";
 const apiUrl = (import.meta.env.VITE_API_URL as string | undefined) ?? "http://localhost:8081";
 const mediaUrl = (import.meta.env.VITE_MEDIA_URL as string | undefined) ?? "http://localhost:8787";
 
-const sync = await openProject<Presence>({ project, relayUrl, devUser }, { area: "arr" });
+const sync = await openDoc({ project, devUser });
+sync.connect();
 const model = new Model(sync.doc, sync.user);
 // The listen view never decodes: its pipeline has no backend and only streams (./player.ts).
 const pipe = new MediaPipeline({ api: apiUrl, media: mediaUrl, project, auth: () => sync.auth() });
@@ -82,7 +83,7 @@ const ctx: Ctx = {
 };
 
 collab = await mountCollab({
-  project, relayUrl, sync, model, toast,
+  project, sync, model, toast,
   media: pipe,
   pauseSong: () => {},
   changed: () => ui.bump(),

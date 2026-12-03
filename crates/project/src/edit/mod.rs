@@ -1,7 +1,7 @@
 //! The write side of a Togeda project: an `Editor` over a LoroDoc that writes the same document shape, with
 //! the same rules, as web/src/arrange/model.ts (one commit per action; `tx` groups ops into one named
-//! undo step; Undo never reverts a collaborator's later change; `setSpan`/`stored` keep Delete Time
-//! counters; protected tracks refuse edits; MIDI and audio stay apart). Ids, creation stamps and
+//! undo step; Undo never reverts a later change from another peer (an agent's run); `setSpan`/`stored` keep
+//! Delete Time counters; MIDI and audio stay apart). Ids, creation stamps and
 //! clocks come from `Env`, which tests make deterministic so the TypeScript model and this one write
 //! the same bytes of meaning from the same starting file.
 //!
@@ -90,7 +90,7 @@ pub use tracks::TrackFields;
 pub use scene2::notes_in_range;
 pub use session::{launch_q_label, notes_in, notes_in_max, notes_in_pass, played_in, NewSlotClip, SlotFields, LAUNCH_Q};
 pub use undo::{Done, Step};
-pub use fx::{FxParam, NewFx, RackFields};
+pub use fx::{device_hears_notes, fx_side, is_note_fx, mod_maps, side_of, FxParam, ModMap, NewFx, RackFields};
 pub use offers::{OfferAudio, Was};
 
 pub const MAIN_OUT: &str = "master";
@@ -137,17 +137,12 @@ impl Env {
     }
 }
 
-/// The last edit a protected track turned away, for a toast.
-#[derive(Debug, Clone)]
-pub struct Refused { pub track: String, pub by: String, pub id: String }
-
 pub struct Editor {
     pub doc: LoroDoc,
     pub comments: Option<LoroDoc>,
     pub user: String,
     pub undo: undo::Undo,
     pub env: Env,
-    pub refused: Option<Refused>,
     cache: RefCell<Option<Rc<Song>>>,
     /// What the last read kept, and what the doc's events say changed since (see `read::ReadCache`).
     kept: RefCell<ReadCache>,
@@ -311,7 +306,7 @@ impl Editor {
             if !matches!(ev.triggered_by, loro::EventTriggerKind::Local) { o2.store(true, std::sync::atomic::Ordering::Relaxed); }
             if let Some(d) = c2.lock().unwrap().as_mut() { d.note(&ev); }
         }));
-        Editor { doc, comments, user: user.to_string(), undo, env, refused: None, cache: RefCell::new(None), kept: RefCell::new(ReadCache::default()), changed, _changes, outside, song_file: Default::default(), comments_file: Default::default(), ct_max: Cell::new(None), last_ct: Cell::new(0.0), shifts: RefCell::new(None), slot_ct: Cell::new(None) }
+        Editor { doc, comments, user: user.to_string(), undo, env, cache: RefCell::new(None), kept: RefCell::new(ReadCache::default()), changed, _changes, outside, song_file: Default::default(), comments_file: Default::default(), ct_max: Cell::new(None), last_ct: Cell::new(0.0), shifts: RefCell::new(None), slot_ct: Cell::new(None) }
     }
     /// Opens a `.togeda` (zip or bare snapshot).
     pub fn open(path: &std::path::Path, user: &str, env: Env) -> Result<Editor> {
@@ -440,39 +435,6 @@ impl Editor {
         go(self, self.tree().roots(), 0)
     }
     pub(crate) fn index_of(&self, n: TreeID) -> usize { self.siblings(n).iter().position(|x| *x == n).unwrap_or(0) }
-
-    // ---------- protection (Protect Track) ----------
-
-    fn protection_of(&self, v: Option<LoroValue>) -> Option<Value> {
-        let j = serde_json::to_value(v?).ok()?;
-        crate::peer::PEER.protection.parse(Some(&j)).ok().map(|_| j)
-    }
-    /// Who protected a track ("tempo" for the tempo track), or None.
-    pub fn protected_by(&self, id: &str) -> Option<Value> {
-        if id.is_empty() { return None; }
-        if id == "tempo" { return self.protection_of(getv(&self.doc.get_map("meta"), "tempoProtect")); }
-        let n = self.node(id)?;
-        let m = self.data(n);
-        // only audio and return tracks carry a protection that counts
-        if !matches!(getstr(&m, "kind").as_deref(), Some("audio") | Some("return")) { return None; }
-        self.protection_of(getv(&m, "protect"))
-    }
-    /// True (and noted) when `id` is protected: the edit must not happen.
-    pub fn shut(&mut self, id: &str) -> bool {
-        let Some(p) = self.protected_by(id) else { return false };
-        let name = if id == "tempo" { "The tempo track".to_string() } else { self.node(id).and_then(|n| getstr(&self.data(n), "name")).unwrap_or_else(|| "That track".into()) };
-        self.refused = Some(Refused { track: name, by: p["name"].as_str().unwrap_or("").to_string(), id: id.to_string() });
-        true
-    }
-    pub(crate) fn clip_track(&self, id: &str) -> Option<String> {
-        let m = self.clip(id)?;
-        match getv(&m, "span")? { LoroValue::Map(s) => match s.get("t") { Some(LoroValue::String(t)) => Some(t.to_string()), _ => None }, _ => None }
-    }
-    /// The clips not on a protected track (the others are noted).
-    pub(crate) fn free(&mut self, ids: &[String]) -> Vec<String> {
-        ids.iter().filter(|id| { let t = self.clip_track(id).unwrap_or_default(); !self.shut(&t) }).cloned().collect()
-    }
-    pub(crate) fn open_tracks(&mut self, ids: &[String]) -> Vec<String> { ids.iter().filter(|id| !self.shut(id)).cloned().collect() }
 
     // ---------- creation stamps ----------
 

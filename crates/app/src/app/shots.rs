@@ -39,7 +39,7 @@ impl Shooter {
     /// Opens `spec` (a project folder, a .togeda or `synthetic:TxC`) in a window of `w`x`h` points (shots are 2x).
     pub fn open(spec: &str, w: f32, h: f32) -> anyhow::Result<Self> { Self::open_as(spec, w, h, "gpui") }
 
-    /// `open` with the window's person named `user` (whose edits, protections and comments these are).
+    /// `open` with the window's person named `user` (whose edits and comments these are).
     pub fn open_as(spec: &str, w: f32, h: f32, user: &str) -> anyhow::Result<Self> {
         let (data, opened, _, _) = load(spec)?;
         let doc = match &opened {
@@ -197,18 +197,6 @@ impl Shooter {
     /// The pointer over a point (what the info bar names).
     pub fn hover(&mut self, x: f32, y: f32) -> anyhow::Result<()> {
         self.input(PlatformInput::MouseMove(MouseMoveEvent { position: point(px(x), px(y)), modifiers: Modifiers::default(), pressed_button: None }))
-    }
-
-    /// Others in the room as the relay would hand them over (a fake peer for tests and shots).
-    pub fn people(&mut self, people: Vec<crate::presence::Person>) -> anyhow::Result<()> {
-        self.cx.update_window(self.win, |root, _, cx| {
-            if let Ok(shell) = root.downcast::<Shell>() {
-                let t = shell.read(cx).timeline();
-                t.update(cx, |t, cx| t.set_people(people, cx));
-            }
-        })?;
-        self.cx.run_until_parked();
-        Ok(())
     }
 
     /// Moves the app's clock on (timers, delayed work, animations).
@@ -529,31 +517,5 @@ mod tests {
         let sc = super::read_script("# a check\nopen: Demo #1\nsize: 800x600\n\ndo:SelectAll  # every clip\nexpect:selected_clips=7\n").unwrap();
         assert_eq!((sc.spec.as_str(), sc.w, sc.h), ("Demo #1", 800.0, 600.0));
         assert_eq!(sc.steps, vec![(5, "do:SelectAll".to_string()), (6, "expect:selected_clips=7".to_string())]);
-    }
-
-    /// A fake peer's pointer, selected clip, selected time and drag, drawn in their color (`TOGEDA_SHOTS_OUT` keeps
-    /// the picture).
-    #[test]
-    fn a_peer_shows_on_the_timeline() {
-        use crate::presence::{Drag, Person};
-        let dir = std::env::temp_dir().join("togeda-shots-people");
-        let _ = std::fs::remove_dir_all(&dir);
-        let file = crate::fixture::make_project(&dir, "People").unwrap().togeda;
-        let song = crate::edit::EditDoc::open(&file, "t").unwrap().song();
-        let tracks: Vec<String> = song.tracks.iter().filter(|t| !t.group && !t.vca).map(|t| t.id.clone()).collect();
-        let clip = song.clips.iter().find(|c| c.lane.is_none() && c.span.t == tracks[0]).unwrap();
-        let mut s = super::Shooter::open(&file.to_string_lossy(), 1440.0, 900.0).unwrap();
-        let before = s.shot().unwrap();
-        let ben = Person {
-            key: "2".into(), user: "Ben".into(), color: 1, play: None, view: None, sel: vec![clip.id.clone()], session: false,
-            cursor: Some((6.0, tracks[1].clone())), range: Some((8.0, 12.0, vec![tracks[1].clone(), tracks[2].clone()])),
-            drag: Some(Drag { target: clip.id.clone(), track: tracks[2].clone(), s: 2.0, o: 0.0, n: 0.0, end: Some(5.0) }),
-            track: None, slot: None,
-        };
-        let anna = Person { key: "3".into(), user: "Anna".into(), color: 4, cursor: Some((14.0, tracks[0].clone())), sel: vec![], range: None, drag: None, ..ben.clone() };
-        s.people(vec![ben, anna]).unwrap();
-        let after = s.shot().unwrap();
-        assert_ne!(before.as_raw(), after.as_raw(), "the peers draw");
-        if let Ok(out) = std::env::var("TOGEDA_SHOTS_OUT") { after.save(std::path::Path::new(&out).join("presence-timeline.png")).unwrap(); }
     }
 }

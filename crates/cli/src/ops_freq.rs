@@ -1,4 +1,4 @@
-#![allow(clippy::type_complexity, dead_code, clippy::manual_range_contains, clippy::needless_range_loop, clippy::redundant_closure)]
+#![allow(clippy::type_complexity, clippy::manual_range_contains, clippy::needless_range_loop, clippy::redundant_closure)]
 //! `masking` and the second-by-second judging it uses (web/scripts/headless/togeda.ts `maskingCmd`, spectrum.ts `seconds`,
 //! `vetoes`, `maskingMap`, `fixesFor`): every track heard as a stem, which parts share each band and hide which.
 use crate::args::Args;
@@ -14,48 +14,24 @@ use crate::spectrum::*;
 use crate::util::*;
 use anyhow::{anyhow, bail, Result};
 
-fn r1(x: f64) -> f64 { js_round(x * 10.0) / 10.0 }
-fn r2(x: f64) -> f64 { js_round(x * 100.0) / 100.0 }
 fn db(p: f64) -> f64 { 10.0 * (p + 1e-14).log10() }
 
-/// The level's flutter at 20-90 Hz (dB): 21 ms Hann-windowed frames every 5.3 ms, each against its ±25 ms mean.
-fn flutter(x: &[f32], rate: f64, from: usize, to: usize) -> f64 {
-    const M: usize = 1024;
-    const H: usize = 256;
-    let w: Vec<f64> = (0..M).map(|i| 0.5 - 0.5 * ((2.0 * std::f64::consts::PI * i as f64) / (M - 1) as f64).cos()).collect();
-    let mut lv: Vec<f64> = vec![];
-    let mut at = from;
-    while at + M <= to { let mut s = 0.0; for i in 0..M { let v = x[at + i] as f64 * w[i]; s += v * v; } lv.push(db(s / M as f64)); at += H; }
-    let k5 = 2usize.max(js_round(0.025 * rate / H as f64) as usize);
-    let (mut sq, mut n) = (0.0, 0.0);
-    let mut i = k5;
-    while i + k5 < lv.len() {
-        let mut m = 0.0;
-        for k in 0..=2 * k5 { m += lv[i + k - k5]; }
-        m /= (2 * k5 + 1) as f64;
-        if lv[i] > -60.0 { sq += (lv[i] - m) * (lv[i] - m); n += 1.0; }
-        i += 1;
-    }
-    if n != 0.0 { (sq / n).sqrt() } else { 0.0 }
-}
 
 #[derive(Clone, Debug)]
-pub struct Second { pub level: f64, pub mud: f64, pub harsh: f64, pub rough: f64, pub heard_mud: f64, pub heard_harsh: f64, pub mud_db: f64, pub harsh_db: f64, pub asper: Option<f64> }
+pub struct Second { pub level: f64, pub heard_mud: f64, pub heard_harsh: f64, pub mud_db: f64, pub harsh_db: f64, pub asper: Option<f64> }
 
 /// Each second's level (dB RMS), mud and harshness (shares, and as heard), roughness; quiet seconds (40 dB under the loudest) left out.
 pub fn seconds(x: &[f32], rate: f64, secs: &[Vec<f64>], rough: bool) -> Vec<Second> {
-    let band = |s: &[f64], lo: f64, hi: f64| s.iter().enumerate().fold(0.0, |a, (b, p)| a + if THIRD_HZ[b] >= lo && THIRD_HZ[b] < hi { *p } else { 0.0 });
     let asper = if rough { rough_seconds(x, rate) } else { vec![] };
     let rows: Vec<Second> = secs.iter().enumerate().map(|(i, s)| {
         let a = (i as f64 * rate) as usize;
         let z = x.len().min(a + rate as usize);
         let mut e = 0.0;
         for k in a..z { e += x[k] as f64 * x[k] as f64; }
-        let tot = { let t: f64 = s.iter().sum(); if t == 0.0 { 1e-14 } else { t } };
         let abs: Vec<f64> = s.iter().map(|p| db(*p)).collect();
         let h = heard_of(&abs);
         let t = tilt_of(&abs, &THIRD_HZ);
-        Second { level: db(e / (1f64).max(z as f64 - a as f64)), mud: band(s, 200.0, 500.0) / tot, harsh: band(s, 2000.0, 5000.0) / tot, rough: flutter(x, rate, a, z),
+        Second { level: db(e / (1f64).max(z as f64 - a as f64)),
             heard_mud: h.mud, heard_harsh: h.harsh, mud_db: t.as_ref().map_or(0.0, |t| t.mud_db), harsh_db: t.as_ref().map_or(0.0, |t| t.harsh_db), asper: asper.get(i).copied() }
     }).collect();
     let top = rows.iter().fold(f64::NEG_INFINITY, |m, r| m.max(r.level));
@@ -76,12 +52,8 @@ impl Ceil {
 #[derive(Clone, Debug, Default)]
 pub struct VetoOpts { pub pure: bool, pub peak: Option<f64>, pub mix: bool, pub held: bool, pub hit: bool, pub cen: Option<f64> }
 #[derive(Clone, Debug)]
-pub struct Worst { pub level: f64, pub mud: f64, pub harsh: f64, pub rough: f64, pub heard_mud: f64, pub heard_harsh: f64, pub mud_db: f64, pub harsh_db: f64, pub asper: Option<f64> }
+pub struct Worst { pub level: f64, pub heard_mud: f64, pub heard_harsh: f64, pub mud_db: f64, pub harsh_db: f64, pub asper: Option<f64> }
 impl Worst {
-    pub fn to_j(&self) -> J {
-        obj(vec![("level", n(self.level)), ("mud", n(self.mud)), ("harsh", n(self.harsh)), ("rough", n(self.rough)), ("heardMud", n(self.heard_mud)), ("heardHarsh", n(self.heard_harsh)),
-            ("mudDb", n(self.mud_db)), ("harshDb", n(self.harsh_db)), ("asper", self.asper.map_or(J::Null, n))])
-    }
     /// togeda.ts `heardWorst`.
     pub fn text(&self) -> String {
         format!("mud {}, harsh {}{}", bump_text(self.heard_mud, self.mud_db), bump_text(self.heard_harsh, self.harsh_db), self.asper.map_or(String::new(), |a| format!(", rough {} asper", num(a))))
@@ -97,8 +69,7 @@ pub fn vetoes(secs: &[Second], o: &VetoOpts) -> (Worst, Vec<String>) {
     let p75 = levels.get((levels.len() as f64 * 0.75).floor() as usize).copied().unwrap_or(-120.0);
     let k = if o.pure { 0.85 } else { 1.0 };
     let asp: Vec<f64> = secs.iter().filter_map(|s| s.asper).collect();
-    let worst = Worst { level: r1(mx(|s| s.level)), mud: r2(mx(|s| s.mud)), harsh: js_round(mx(|s| s.harsh) * 1000.0) / 1000.0, rough: r2(mx(|s| s.rough)),
-        heard_mud: r2(mx(|s| s.heard_mud)), heard_harsh: r2(mx(|s| s.heard_harsh)), mud_db: r1(mx(|s| s.mud_db)), harsh_db: r1(mx(|s| s.harsh_db)),
+    let worst = Worst { level: r1(mx(|s| s.level)), heard_mud: r2(mx(|s| s.heard_mud)), heard_harsh: r2(mx(|s| s.heard_harsh)), mud_db: r1(mx(|s| s.mud_db)), harsh_db: r1(mx(|s| s.harsh_db)),
         asper: if asp.is_empty() { None } else { Some(r2(asp.iter().fold(f64::NEG_INFINITY, |m, x| m.max(*x)))) } };
     // The worst second that passes both of a pair's ceilings.
     let both = |a: fn(&Second) -> f64, b: fn(&Second) -> f64, ca: f64, cb: f64| -> Option<Second> {
@@ -124,29 +95,28 @@ pub fn vetoes(secs: &[Second], o: &VetoOpts) -> (Worst, Vec<String>) {
     (worst, why)
 }
 
-pub struct Clash { pub hz: f64, pub a: String, pub b: String, pub gap_db: f64, pub share_a: f64, pub share_b: f64, pub masker: String, pub buried_db: f64, pub severity: f64 }
-pub struct MaskMap { pub bands: Vec<(f64, Vec<String>, String, Vec<(String, f64)>)>, pub clashes: Vec<Clash>, pub hides: Vec<(String, f64)>, pub hidden: Vec<(String, f64)> }
+pub struct Clash { pub hz: f64, pub a: String, pub b: String, pub gap_db: f64, pub share_b: f64, pub buried_db: f64, pub severity: f64 }
+pub struct MaskMap { pub clashes: Vec<Clash>, pub hides: Vec<(String, f64)>, pub hidden: Vec<(String, f64)> }
 
 /// Overlap and masking between parts (each part's absolute 1/3-octave levels as heard in the mix).
 pub fn masking_map(parts: &[(String, Vec<f64>)]) -> MaskMap {
     let pow = |d: f64| 10f64.powf(d / 10.0);
     let nb = THIRD_HZ.len();
     let share: Vec<Vec<f64>> = parts.iter().map(|p| { let t: f64 = p.1.iter().fold(0.0, |a, d| a + pow(*d)); let all = if t == 0.0 { 1e-14 } else { t }; p.1.iter().map(|d| pow(*d) / all).collect() }).collect();
-    let bands: Vec<(f64, Vec<String>, String, Vec<(String, f64)>)> = (0..nb).map(|b| {
+    let bands: Vec<(String, Vec<(String, f64)>)> = (0..nb).map(|b| {
         let lv: Vec<f64> = parts.iter().map(|p| p.1[b]).collect();
         let top = lv.iter().fold(f64::NEG_INFINITY, |m, x| m.max(*x));
-        let sharing: Vec<String> = parts.iter().enumerate().filter(|(i, _)| lv[*i] > top - 15.0 && lv[*i] > -100.0).map(|(_, p)| p.0.clone()).collect();
         let buried: Vec<(String, f64)> = parts.iter().enumerate().map(|(i, p)| {
             let others = parts.iter().enumerate().fold(0.0, |a, (j, q)| a + if j == i { 0.0 } else { pow(q.1[b]) });
             (p.0.clone(), js_round((10.0 * (others + 1e-14).log10() - lv[i]) * 10.0) / 10.0)
         }).collect();
         let loudest = lv.iter().position(|x| *x == top).map_or(String::new(), |i| parts[i].0.clone());
-        (THIRD_HZ[b], sharing, loudest, buried)
+        (loudest, buried)
     }).collect();
     let mut worst: Vec<(String, Clash)> = vec![];
     for b in 0..nb {
         for i in 0..parts.len() {
-            let bur = bands[b].3[i].1;
+            let bur = bands[b].1[i].1;
             if bur < 3.0 || share[i][b] < 0.05 { continue; }
             // The masker: the loudest other part in this band.
             let mut j: i64 = -1;
@@ -157,19 +127,19 @@ pub fn masking_map(parts: &[(String, Vec<f64>)]) -> MaskMap {
             let key = format!("{}|{}", parts[i].0, parts[j].0);
             let had = worst.iter().position(|w| w.0 == key);
             if had.is_some_and(|p| worst[p].1.severity >= severity) { continue; }
-            let c = Clash { hz: THIRD_HZ[b], a: parts[j].0.clone(), b: parts[i].0.clone(), gap_db: js_round((parts[j].1[b] - parts[i].1[b]) * 10.0) / 10.0, share_a: js_round(share[j][b] * 100.0) / 100.0,
-                share_b: js_round(share[i][b] * 100.0) / 100.0, masker: parts[j].0.clone(), buried_db: bur, severity };
+            let c = Clash { hz: THIRD_HZ[b], a: parts[j].0.clone(), b: parts[i].0.clone(), gap_db: js_round((parts[j].1[b] - parts[i].1[b]) * 10.0) / 10.0,
+                share_b: js_round(share[i][b] * 100.0) / 100.0, buried_db: bur, severity };
             match had { Some(p) => worst[p].1 = c, None => worst.push((key, c)) }
         }
     }
     let mut clashes: Vec<Clash> = worst.into_iter().map(|w| w.1).collect();
     clashes.sort_by(|x, y| y.severity.partial_cmp(&x.severity).unwrap_or(std::cmp::Ordering::Equal));
     let hides: Vec<(String, f64)> = parts.iter().enumerate().map(|(i, p)| {
-        let sum = (0..parts.len()).fold(0.0, |a, j| a + if j == i { 0.0 } else { (0..nb).fold(0.0, |s, b| s + if bands[b].2 == p.0 && parts[i].1[b] - parts[j].1[b] > 3.0 { share[j][b] } else { 0.0 }) });
+        let sum = (0..parts.len()).fold(0.0, |a, j| a + if j == i { 0.0 } else { (0..nb).fold(0.0, |s, b| s + if bands[b].0 == p.0 && parts[i].1[b] - parts[j].1[b] > 3.0 { share[j][b] } else { 0.0 }) });
         (p.0.clone(), js_round(sum / 1f64.max(parts.len() as f64 - 1.0) * 100.0) / 100.0)
     }).collect();
-    let hidden: Vec<(String, f64)> = parts.iter().enumerate().map(|(i, p)| (p.0.clone(), js_round((0..nb).fold(0.0, |s, b| s + if bands[b].3[i].1 > 3.0 { share[i][b] } else { 0.0 }) * 100.0) / 100.0)).collect();
-    MaskMap { bands, clashes, hides, hidden }
+    let hidden: Vec<(String, f64)> = parts.iter().enumerate().map(|(i, p)| (p.0.clone(), js_round((0..nb).fold(0.0, |s, b| s + if bands[b].1[i].1 > 3.0 { share[i][b] } else { 0.0 }) * 100.0) / 100.0)).collect();
+    MaskMap { clashes, hides, hidden }
 }
 
 /// A clash's fixes (`a` hides `b` at `hz`), as togeda commands, the likeliest first.

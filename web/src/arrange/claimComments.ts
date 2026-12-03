@@ -1,7 +1,7 @@
 import { LoroMap, type LoroDoc } from "loro-crdt/web";
 
 /**
- * Comments, replies, resolves and deletes made while signed out carry no author (""). The relay takes a new
+ * Comments, replies, resolves and deletes made while signed out carry no author (""). The api takes a new
  * comment only from its author (room.rs comment_rules_ok), so before the comments doc connects they become the
  * signed-in person's. Runs before every connection (sync/client.ts `prepare`); a second run changes nothing.
  * Committed with a sys: origin, which Undo leaves out.

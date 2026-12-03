@@ -50,8 +50,7 @@ impl Timeline {
 
     /// Cmd+V with files copied in the Finder (CLAUDE.md's Cmd+V rule): a selected time wins (its start, its first
     /// track); else the track under the pointer, else the insert line's track, else the selected track, at the insert
-    /// line, else the playhead. MIDI, AAF and DAWproject files go in as a drop sends them; audio onto a protected
-    /// track is refused, as any edit there is.
+    /// line, else the playhead. MIDI, AAF and DAWproject files go in as a drop sends them.
     pub(in crate::app) fn paste_files(&mut self, paths: Vec<PathBuf>, cx: &mut Context<Self>) {
         let rows = self.rows();
         let have = |t: &String| rows.contains(t);
@@ -63,7 +62,6 @@ impl Timeline {
         let tick = range.map(|r| r.s).unwrap_or_else(|| self.default_tick(cx));
         let Some(files) = self.import_others(paths, onto.clone(), tick, cx) else { return };
         if files.is_empty() { return self.status("Paste: only audio, MIDI, AAF and DAWproject files can be pasted from the Finder."); }
-        if let Some(said) = onto.as_deref().and_then(|t| self.protected_said(t, cx)) { return self.status(said); }
         self.import_audio(files, Where { onto, after: None, tick, paste: true }, cx);
     }
 
@@ -91,14 +89,6 @@ impl Timeline {
         if !mids.is_empty() { self.import_mids(mids, onto, tick, cx); }
         let files: Vec<PathBuf> = paths.into_iter().filter(|p| imp::is_sound(p)).collect();
         (!(files.is_empty() && other)).then_some(files)
-    }
-
-    /// "Bass is protected by Anna: …" when `track` is protected (Protect Track), as any edit there says.
-    fn protected_said(&self, track: &str, cx: &App) -> Option<String> {
-        let doc = self.doc.as_ref()?.read(cx);
-        let t = doc.song.tracks.iter().find(|t| t.id == track)?;
-        let p = t.protect.as_ref().filter(|p| p.is_object())?;
-        Some(crate::header::refused_said(&t.name, p.get("name").and_then(|n| n.as_str()).unwrap_or("")))
     }
 
     /// .aaf and .dawproject files (web main.tsx `importProjectFile`), one after another: each one's tracks join this
@@ -373,7 +363,7 @@ impl Timeline {
             if !stamped.is_empty() { e.commit(); }
             got
         }) else { return };
-        if got.clips.is_empty() { return self.status(with_tail("Nothing added: a protected track keeps its clips.".into())); }
+        if got.clips.is_empty() { return self.status(with_tail("Nothing added.".into())); }
         self.sel.replace(got.clips.clone());
         self.share_sel(cx);
         let first = got.tracks.first().cloned().or(w.onto.clone());

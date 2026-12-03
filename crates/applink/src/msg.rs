@@ -606,6 +606,9 @@ pub struct ChainSlot {
     pub params: BTreeMap<String, f64>,
     /// Automation lanes (see docs/dev/agents.md); opaque here.
     pub auto: Value,
+    /// A device's modulation (DEV-13): [{output, to, param, depth, base}]; left out when none.
+    #[serde(skip_serializing_if = "Value::is_null")]
+    pub mods: Value,
 }
 
 /// Messages to the app.

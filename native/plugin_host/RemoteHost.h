@@ -46,6 +46,13 @@ std::unique_ptr<Host> makeRemoteHost(std::unique_ptr<Host> inner, std::string he
 inline constexpr const char* kStartTimedOut = "it didn't start in time";
 inline bool startTimedOut(const std::string& error) { return error.rfind(kStartTimedOut, 0) == 0; }
 
+// A person is at this Togeda (the app): plug-ins that didn't load before are tried again, once for every slot that
+// wants them at that moment. Off (the headless host, togeda-play, tests): they fail at once with a line saying they
+// didn't load before, so no run opens a plug-in's licence or "Fatal Error" window again. Kept for the computer in
+// load-failed.json beside the shared scans (Scan.h, DAW_BRIDGE_LOAD_FAILED: another file, or "off"); a load that
+// works or a Rescan takes a plug-in off it. Any thread.
+void setPluginsAttended(bool on);
+
 // The grouping new plug-ins get (existing ones stay where they are). Any
 // thread. DAW_BRIDGE_PLUGIN_PROCESS=off|instance|plugin|together sets the
 // start value; "plugin" when unset.

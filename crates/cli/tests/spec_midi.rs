@@ -272,17 +272,6 @@ fn a_clip_locked_for_agents_refuses_the_whole_note_edit() {
     p.refused("notes", &[&format!("#{c}"), "--clear"], 1);
 }
 
-// GEN-8
-#[test]
-fn a_protected_track_refuses_a_new_clip() {
-    let h = Home::new("gen8");
-    let p = h.project();
-    p.midi_track("Keys");
-    p.protect("Keys");
-    let o = p.refused("midi", &["Keys", "--at", "1"], 1);
-    assert!(o.both().contains("Keys is protected"), "{}", o.both());
-}
-
 // GEN-9
 #[test]
 fn plan_lock_makes_later_midi_writes_into_those_bars_fail_locked() {
@@ -961,4 +950,24 @@ fn bad_note_extras_exit_2() {
     for extra in [r#""chance":2"#, r#""range":200"#, r#""repeats":0"#, r#""curve":5"#, r#""plays":"zz""#] {
         p.refused("notes", &[&format!("#{c}"), "--add", &format!(r#"[{{"pitch":"G3","at":1,"length":1,{extra}}}]"#)], 2);
     }
+}
+
+// ===================== bounce =====================
+
+// BOUNCE-1
+#[test]
+fn a_bounce_plays_the_snapshot_the_app_builds() {
+    let h = Home::new("bounce1");
+    let p = h.project();
+    keys_clip(&p);
+    p.good("mix", &["Keys", "--volume", "-6"]);
+    let dump = h.path("dump");
+    let fake = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fake-render/fake-render.sh");
+    let o = h.run_env(&["bounce", &p.dir, "--dry"], &[("TOGEDA_RENDER", fake.to_str().unwrap()), ("FAKE_RENDER_DUMP", &dump)]);
+    assert!(o.ok(), "{}", o.both());
+    let cli = std::fs::read(std::path::Path::new(&dump).join("0.esn1")).unwrap();
+    let op = editor_core::session::open(&p.file()).unwrap();
+    let frames = op.song.files.iter().map(|f| (f.hash.clone(), f.frames)).collect();
+    let app = editor_core::session::build_snapshot(&op.song, &op.tl, op.song.rate as u32, &frames);
+    assert!(cli == app.bytes, "the CLI's snapshot ({} bytes) differs from the app's ({} bytes)", cli.len(), app.bytes.len());
 }

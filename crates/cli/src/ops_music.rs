@@ -1,5 +1,6 @@
 //! The music commands of togeda.ts's op table that read and write the plans: plan, score (the plan, --cue-track and a
 //! score file through score_file.rs), time and brief.
+use crate::project::song;
 use crate::args::Args;
 use crate::json::*;
 use crate::ops_core::{Op, Out};
@@ -13,7 +14,6 @@ use togeda_project::tempo::PPQ;
 use togeda_project::types::Song;
 
 fn t(x: impl Into<String>) -> Result<Out> { Ok(Out::Text(x.into())) }
-fn song(o: &Open) -> std::rc::Rc<Song> { o.ed.song() }
 const RATE: f64 = 48000.0;
 
 pub const OPS5: &[Op] = &[
@@ -36,7 +36,7 @@ pub const OPS5: &[Op] = &[
     Op { name: "tidy", usage: "tidy <project> [--dry] [--no-kit]", write: true,
         help: "groups similar sounds (Leo 2026-11-30, sound groups recs 2 and 4): short one-shot MIDI tracks (an instrument and nothing after it, notes of 2 beats or less, at most 2 a beat; not bass, chords or pads), three or more, become one kit (kit --tracks; a track whose hits ring over 1.5 s stays a track), then tracks that share a name (Whoosh A-D, UI Tap and UI Row) go into closed group tracks; --dry only says what it would do, --no-kit makes groups only. One step for Undo and Revert", run: tidy },
     Op { name: "time", usage: "time <project> insert --at <bar> (--bars n | --seconds s) | time <project> delete --from <bar> --to <bar>", write: true,
-        help: "Insert Silence or Delete Time across the whole project: clips, automation, sections and comments move with it (refused while a track is protected)", run: time },
+        help: "Insert Silence or Delete Time across the whole project: clips, automation, sections and comments move with it", run: time },
 ];
 
 fn sp(a: &Args, k: &str) -> Option<String> { a.flags.get(k).cloned().flatten() }
@@ -64,12 +64,12 @@ fn bars(v: &str, what: &str) -> Result<(f64, f64)> {
 fn sort_examples(v: &mut [Example]) { v.sort_by(|a, b| a.from.partial_cmp(&b.from).unwrap().then_with(|| a.word.cmp(&b.word))); }
 
 fn plan(o: &mut Open, a: &Args) -> Result<Out> {
-    let (note, tension, means, lock, line) = (sp(a, "note").or_else(|| sp(a, "vibe")), sp(a, "tension"), sp(a, "means"), sp(a, "lock"), sp(a, "line"));
+    let (note, means, lock) = (sp(a, "note").or_else(|| sp(a, "vibe")), sp(a, "means"), sp(a, "lock"));
     if sp(a, "mark").is_some() { bail!("--mark: marks are gone; leave a comment at the bar instead (togeda comment <project> \"hats in\" --at 9)"); }
-    if tension.is_some() || a.has("tension") { bail!("--tension: tension is gone from the plan; write what a section should feel like in its Togeda note (togeda plan <project> --note \"Verse=dark, sparse\")"); }
-    if line.is_some() || a.has("line") { bail!("--line: the plan has no line any more (it was tension)"); }
+    if a.has("tension") { bail!("--tension: tension is gone from the plan; write what a section should feel like in its Togeda note (togeda plan <project> --note \"Verse=dark, sparse\")"); }
+    if a.has("line") { bail!("--line: the plan has no line any more (it was tension)"); }
     if a.has("phrase") { bail!("--phrase: phrases are gone"); }
-    if note.is_some() || tension.is_some() || means.is_some() || lock.is_some() || line.is_some() {
+    if note.is_some() || means.is_some() || lock.is_some() {
         let sg = song(o);
         let p = read_page_plan(&sg);
         let mut q: Vec<(String, J)> = match o.ed.doc.get_map("meta").get("scorePlan").and_then(|v| v.into_value().ok()) { Some(v @ loro::LoroValue::Map(_)) => match loro_j(&v) { J::Obj(x) => x, _ => vec![] }, _ => vec![] };
@@ -99,7 +99,6 @@ fn plan(o: &mut Open, a: &Args) -> Result<Out> {
                 if ms.first().is_some_and(|m| s0 < m.tick) { bail!("--lock: bars {l} start before the first section; add a section there first (togeda section <project> {} <name>)", f.max(1.0) as i64); }
             }
         }
-        if let Some(tn) = &tension { j_set(&mut q, "energy", energy_j(&parse_energy(tn)?)); }
         if let Some(m) = &means {
             let (w, b) = eq(m, "means")?;
             let (f, to) = bars(&b, "means")?;
@@ -111,10 +110,9 @@ fn plan(o: &mut Open, a: &Args) -> Result<Out> {
             j_set(&mut q, "examples", arr(ex.iter().map(|x| obj(vec![("word", s(x.word.clone())), ("from", n(x.from)), ("to", n(x.to))])).collect()));
         }
         drop(sg);
-        let changed = tension.is_some() || means.is_some() || line.is_some();
         for (id, w) in &notes { o.ed.set_marker_about(id, Some(w)); }
         if !locks.is_empty() { o.ed.set_marker_no_agent(&locks, true); }
-        if changed { write_plan(o, &J::Obj(q)); }
+        if means.is_some() { write_plan(o, &J::Obj(q)); }
     } else { o.read_only = true; }
     let sg = song(o);
     let v = plan_view(&sg, song_bars(&sg));
@@ -190,7 +188,7 @@ fn score(o: &mut Open, a: &Args) -> Result<Out> {
         let notes: Vec<Value> = plan.cues.iter().map(|c| json!({"pitch": 60, "at": round_to(tick_of_second(&sg, c.at) / PPQ, 3), "length": 0.25, "velocity": 100})).collect();
         let ticks = nbars * map.ticks_per_bar_at(0.0);
         drop(sg);
-        let Some(id) = o.ed.add_midi_clip(&tr, 0.0, ticks, Some("Cues"), &[], None, true) else { bail!("Cues is protected") };
+        let Some(id) = o.ed.add_midi_clip(&tr, 0.0, ticks, Some("Cues"), &[], None, true) else { bail!("couldn't add a MIDI clip on Cues") };
         crate::ops_mix::put_notes(o, &id, &notes, &[], false)?;
         o.ed.set_track(&tr, togeda_project::edit::TrackFields { mute: Some(true), ..Default::default() });
         o.ed.commit();
@@ -457,7 +455,7 @@ fn pattern(o: &mut Open, a: &Args) -> Result<Out> {
         let ticks = bars * sg.tempo.as_ref().unwrap().ticks_per_bar_at(at);
         drop(sg);
         let cname = if kit.is_some() { format!("{} ({tn})", p.name()) } else { p.name().to_string() };
-        let Some(id) = o.ed.add_midi_clip(&t, at, ticks, Some(&cname), &[], None, true) else { bail!("{} is protected", tr.name) };
+        let Some(id) = o.ed.add_midi_clip(&t, at, ticks, Some(&cname), &[], None, true) else { bail!("couldn\'t add a MIDI clip on {}", tr.name) };
         if !ns.is_empty() {
             let add: Vec<Value> = ns.iter().map(|n| json!({"pitch": n.pitch, "at": n.at, "length": n.length, "velocity": n.velocity})).collect();
             crate::ops_mix::put_notes(o, &id, &add, &[], false)?;

@@ -25,7 +25,7 @@ fn node_cli() -> Option<PathBuf> {
     let p = PathBuf::from(std::env::var("TOGEDA_NODE").ok()?);
     if !p.exists() { return None; }
     let h = scratch("probe");
-    let ok = Command::new("node").arg(&p).arg("help").env("HOME", &h).env("TOGEDA_AUTOSERVE", "0").env("TOGEDA_NO_SERVE", "1").output().is_ok_and(|o| o.status.success());
+    let ok = Command::new("node").arg(&p).arg("help").env("HOME", &h).env("TOGEDA_AUTOSERVE", "0").env("TOGEDA_PLUGIN_FORMATS", "test").env("TOGEDA_NO_SERVE", "1").output().is_ok_and(|o| o.status.success());
     let _ = std::fs::remove_dir_all(&h);
     ok.then_some(p)
 }
@@ -42,7 +42,7 @@ fn sides() -> Vec<(&'static str, String, Vec<String>)> {
 
 fn base(cmd: &str, pre: &[String], args: &[&str], home: &Path) -> Command {
     let mut c = Command::new(cmd);
-    c.args(pre).args(args).env("HOME", home).env("TOGEDA_NO_WINDOW", "1").env("TOGEDA_NO_WARM", "1").env("TOGEDA_AUTOSERVE", "0").env("TOGEDA_NO_SERVE", "1").env("TZ", "UTC").env_remove("TOGEDA_GUARD").env_remove("TOGEDA_AGENT").env_remove("TOGEDA_THREAD");
+    c.args(pre).args(args).env("HOME", home).env("TOGEDA_NO_WINDOW", "1").env("TOGEDA_NO_WARM", "1").env("TOGEDA_AUTOSERVE", "0").env("TOGEDA_PLUGIN_FORMATS", "test").env("TOGEDA_NO_SERVE", "1").env("TZ", "UTC").env_remove("TOGEDA_GUARD").env_remove("TOGEDA_AGENT").env_remove("TOGEDA_THREAD");
     c
 }
 
@@ -79,12 +79,12 @@ impl Drop for Proc { fn drop(&mut self) { let _ = self.child.kill(); let _ = sel
 fn project(root: &Path, tag: &str) -> PathBuf {
     let dir = root.join(format!("{tag}-proj"));
     let _ = std::fs::remove_dir_all(&dir);
-    let r = Command::new(RS).args(["new", dir.to_str().unwrap(), "--name", "Live"]).env("TOGEDA_NO_WINDOW", "1").env("TOGEDA_AUTOSERVE", "0").env("TOGEDA_NO_SERVE", "1").env("TOGEDA_AGENT", "tester").output().unwrap();
+    let r = Command::new(RS).args(["new", dir.to_str().unwrap(), "--name", "Live"]).env("TOGEDA_NO_WINDOW", "1").env("TOGEDA_AUTOSERVE", "0").env("TOGEDA_PLUGIN_FORMATS", "test").env("TOGEDA_NO_SERVE", "1").env("TOGEDA_AGENT", "tester").output().unwrap();
     assert!(r.status.success(), "{}", String::from_utf8_lossy(&r.stderr));
     dir
 }
 fn togeda(args: &[&str]) -> (i32, String, String) {
-    let r = Command::new(RS).args(args).env("TOGEDA_NO_WINDOW", "1").env("TOGEDA_AUTOSERVE", "0").env("TOGEDA_NO_SERVE", "1").env("TOGEDA_AGENT", "tester").output().unwrap();
+    let r = Command::new(RS).args(args).env("TOGEDA_NO_WINDOW", "1").env("TOGEDA_AUTOSERVE", "0").env("TOGEDA_PLUGIN_FORMATS", "test").env("TOGEDA_NO_SERVE", "1").env("TOGEDA_AGENT", "tester").output().unwrap();
     (r.status.code().unwrap_or(-1), String::from_utf8_lossy(&r.stdout).to_string(), String::from_utf8_lossy(&r.stderr).to_string())
 }
 
@@ -444,7 +444,7 @@ fn autoserve_starts_one_and_it_ends_when_idle() {
     let home = root.join("home");
     std::fs::create_dir_all(&home).unwrap();
     let mut c = Command::new(RS);
-    c.args(["info", d]).env("HOME", &home).env("TOGEDA_NO_WINDOW", "1").env("TOGEDA_SERVE_IDLE", "0.03").env_remove("TOGEDA_NO_SERVE").env_remove("TOGEDA_AUTOSERVE");
+    c.args(["info", d]).env("HOME", &home).env("TOGEDA_NO_WINDOW", "1").env("TOGEDA_SERVE_IDLE", "0.03").env("TOGEDA_PLUGIN_FORMATS", "test").env_remove("TOGEDA_NO_SERVE").env_remove("TOGEDA_AUTOSERVE");
     let r = c.output().unwrap();
     assert!(r.status.success());
     // a server is up for the next commands...

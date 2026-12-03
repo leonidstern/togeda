@@ -37,54 +37,21 @@ pub fn is_black(p: i64) -> bool { matches!(p.rem_euclid(12), 1 | 3 | 6 | 8 | 10)
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
 pub enum Fold { #[default] All, Notes, Scale }
 
-/// Intervals from the root, in semitones (midiTools.ts SCALES).
-pub fn scale_steps(mode: &str) -> Option<&'static [i64]> {
-    Some(match mode {
-        "major" => &[0, 2, 4, 5, 7, 9, 11],
-        "minor" => &[0, 2, 3, 5, 7, 8, 10],
-        "dorian" => &[0, 2, 3, 5, 7, 9, 10],
-        "phrygian" => &[0, 1, 3, 5, 7, 8, 10],
-        "lydian" => &[0, 2, 4, 6, 7, 9, 11],
-        "mixolydian" => &[0, 2, 4, 5, 7, 9, 10],
-        "locrian" => &[0, 1, 3, 5, 6, 8, 10],
-        "harmonic" => &[0, 2, 3, 5, 7, 8, 11],
-        "melodic" => &[0, 2, 3, 5, 7, 9, 11],
-        "major-pent" => &[0, 2, 4, 7, 9],
-        "minor-pent" => &[0, 3, 5, 7, 10],
-        "blues" => &[0, 3, 5, 6, 7, 10],
-        _ => return None,
-    })
-}
-/// The modes the Scale picker offers, with their names (midiTools.ts SCALES).
-pub const SCALE_MODES: [(&str, &str); 12] = [
-    ("major", "Major"), ("minor", "Minor"), ("dorian", "Dorian"), ("phrygian", "Phrygian"), ("lydian", "Lydian"),
-    ("mixolydian", "Mixolydian"), ("locrian", "Locrian"), ("harmonic", "Harmonic Minor"), ("melodic", "Melodic Minor"),
-    ("major-pent", "Major Pentatonic"), ("minor-pent", "Minor Pentatonic"), ("blues", "Blues"),
-];
-/// The scale's roots, as the picker writes them (midiTools.ts ROOTS).
-pub const SCALE_ROOTS: [&str; 12] = ["C", "C♯", "D", "E♭", "E", "F", "F♯", "G", "A♭", "A", "B♭", "B"];
+pub use project::music::{scale_steps, ROOTS as SCALE_ROOTS};
+/// The modes the Scale picker offers, with their names (`project::music::SCALES`).
+pub const SCALE_MODES: [(&str, &str); 12] = {
+    let mut m = [("", ""); 12];
+    let mut i = 0;
+    while i < 12 { m[i] = (project::music::SCALES[i].0, project::music::SCALES[i].1); i += 1; }
+    m
+};
 /// "A Minor": a scale as the Scale picker and the roll's info say it.
-pub fn scale_name(s: &Scale) -> String {
-    let m = SCALE_MODES.iter().find(|(id, _)| *id == s.1).map_or(s.1.as_str(), |(_, l)| *l);
-    format!("{} {m}", SCALE_ROOTS[s.0.rem_euclid(12) as usize])
-}
+pub fn scale_name(s: &Scale) -> String { project::music::scale_name(s.0, &s.1) }
 /// A project's scale: root pitch class and mode.
 pub type Scale = (i64, String);
-pub fn in_scale(s: Option<&Scale>, p: i64) -> bool {
-    match s.and_then(|(r, m)| scale_steps(m).map(|st| (*r, st))) {
-        Some((root, steps)) => steps.contains(&(p - root).rem_euclid(12)),
-        None => true,
-    }
-}
+pub fn in_scale(s: Option<&Scale>, p: i64) -> bool { project::music::in_scale(s.map(|(r, m)| (*r, m.as_str())), p) }
 /// The nearest pitch in the scale (down on a tie).
-pub fn snap_to_scale(s: Option<&Scale>, p: i64) -> i64 {
-    if in_scale(s, p) { return p; }
-    for k in 1..12 {
-        if in_scale(s, p - k) { return p - k; }
-        if in_scale(s, p + k) { return p + k; }
-    }
-    p
-}
+pub fn snap_to_scale(s: Option<&Scale>, p: i64) -> i64 { project::music::snap_to_scale(s.map(|(r, m)| (*r, m.as_str())), p) }
 
 /// The rows, top to bottom: every pitch, the pitches the clip has notes on, or the scale's.
 pub fn rows_list(fold: Fold, notes: &[Note], scale: Option<&Scale>) -> Vec<u8> {

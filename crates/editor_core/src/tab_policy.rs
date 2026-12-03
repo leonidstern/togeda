@@ -59,6 +59,25 @@ pub fn restore(
     Some((files, at))
 }
 
+/// The tabs a tab's Close Other Tabs (`right_only`: Close Tabs to the Right) closes, of `n` tabs, keeping tab `keep`.
+pub fn others(n: usize, keep: usize, right_only: bool) -> Vec<usize> {
+    (0..n).filter(|&i| if right_only { i > keep } else { i != keep }).collect()
+}
+
+/// A tab's right-click menu (the old tab row's, web tabBar.ts): each row's label and whether it can run now, for tab
+/// `at` of `n` with `closed` tabs to bring back. A divider is "-".
+pub fn menu(n: usize, at: usize, closed: bool) -> [(&'static str, bool); 7] {
+    [
+        ("Close Tab", true),
+        ("Close Other Tabs", n > 1),
+        ("Close Tabs to the Right", at + 1 < n),
+        ("Reopen Closed Tab", closed),
+        ("-", true),
+        ("Show in Finder", true),
+        ("Copy Link for Agent", true),
+    ]
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -103,5 +122,20 @@ mod tests {
             Some((vec![files[0].clone(), files[2].clone()], 0))
         );
         assert_eq!(restore(&v, |_| false), None);
+    }
+
+    #[test]
+    fn close_others_keeps_the_tab_and_close_right_keeps_the_left() {
+        assert_eq!(others(4, 1, false), vec![0, 2, 3]);
+        assert_eq!(others(4, 1, true), vec![2, 3]);
+        assert!(others(1, 0, false).is_empty());
+    }
+
+    #[test]
+    fn tab_menu_greys_what_cannot_run() {
+        let on = |n, at, closed| menu(n, at, closed).iter().filter(|r| r.1 && r.0 != "-").map(|r| r.0).collect::<Vec<_>>();
+        assert_eq!(on(1, 0, false), vec!["Close Tab", "Show in Finder", "Copy Link for Agent"]);
+        assert_eq!(on(3, 2, true), vec!["Close Tab", "Close Other Tabs", "Reopen Closed Tab", "Show in Finder", "Copy Link for Agent"]);
+        assert!(on(3, 0, false).contains(&"Close Tabs to the Right"));
     }
 }

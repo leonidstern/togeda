@@ -12,7 +12,7 @@ pub struct AutoPut { pub id: Option<String>, pub tick: f64, pub v: f64, pub sub:
 
 impl Editor {
     /// Takes points out and puts new ones in on one lane (one commit; the lane's written ranges are settled first, as
-    /// model.ts editAuto does). False when the track is protected or the lane would pass AUTO_PTS_MAX.
+    /// model.ts editAuto does). False when the lane would pass AUTO_PTS_MAX.
     pub fn edit_auto(&mut self, node: &str, target: &str, remove: &[String], put: &[AutoPut]) -> bool {
         self.edit_auto_range(node, target, remove, put, None)
     }
@@ -51,9 +51,8 @@ impl Editor {
     pub fn settle_auto_all(&mut self) { self.settle_auto(None); }
     /// `edit_auto` with a written range (model.ts editAuto's `range`): the lane's earlier ranges and the points they hide
     /// are settled first (settleAuto), then the points go in and the range `[s, e]` names them, so what someone else writes
-    /// there at the same time doesn't show through. False when the track is protected or the lane would pass AUTO_PTS_MAX.
+    /// there at the same time doesn't show through. False when the lane would pass AUTO_PTS_MAX.
     pub fn edit_auto_range(&mut self, node: &str, target: &str, remove: &[String], put: &[AutoPut], range: Option<(f64, f64)>) -> bool {
-        if self.shut(node) { return false; }
         let Some(n) = self.node(node) else { return false };
         let song = self.song();
         let before = song.auto_lanes.iter().find(|l| l.node == node && l.target == target).map_or(0, |l| l.pts.len());
@@ -80,7 +79,6 @@ impl Editor {
     }
     /// Warp on a clip: its state and, with `wb`, its own tempo (the markers follow it).
     pub fn set_warp(&mut self, id: &str, warp: &Warp, wb: Option<f64>) {
-        if self.free(&[id.to_string()]).is_empty() { return; }
         let song = self.song();
         let wm: (Option<f64>, Vec<crate::tempo::WarpMarker>) = song.clips.iter().find(|c| c.id == id).map(|c| (c.wb, c.wm.clone())).unwrap_or((None, vec![]));
         self.keep_takes(&[id.to_string()]);

@@ -14,7 +14,7 @@ export const TRACK = ["#f18701", "#7678ed", "#f7b801", "#7678ed", "#f35b04", "#2
   .map((c, i) => v(`track-${i}`, c));
 /** The slots new tracks take, in order, and the colour menus offer: all but the retired ones. */
 export const KEPT = [0, 1, 2, 4, 5, 6, 7, 8, 10, 11];
-/** People's colours by the relay's colour index (CD-48): the kept track colours (Leo 2026-12-01, "reuse what we have"). */
+/** People's colours by colour index (CD-48): the kept track colours (Leo 2026-12-01, "reuse what we have"). */
 export const PEOPLE = KEPT.map((i) => TRACK[i]);
 
 /** A stable colour for a name (people without a presence colour). */

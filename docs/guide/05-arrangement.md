@@ -45,9 +45,12 @@ tracks share a line, so every track still shows.
   Earlier** and **Later** swap it with its neighbor, and **Delete Section and
   Its Time** takes it out of the project. Each moves every track's clips and
   automation with it, in one undo step. The **Sections** list in the browser
-  panel shows them in order. Click one to go there, or drag it above or below
-  another to move it in the project. **Option**-drag copies it there instead.
-  Drop it on its own lower half for a copy right after it.
+  panel shows them in order, each with a thin bar in its Section Color. Click
+  one to go there, or drag it above or below another to move it in the
+  project. **Option**-drag copies it there instead. Drop it on its own lower
+  half for a copy right after it.
+
+  ![The Sections list in the browser, the Chorus selected](images/browser-sections.png)
 - **Bar numbers**, one row as tall as the time ruler: drag up or down to
   zoom, and sideways to scroll. Double-click to fit the whole project. A
   click moves the playhead there. With a range selected, small blue flags
@@ -600,23 +603,12 @@ track. A MIDI track's header says **MIDI**.
 - **Cmd+Option+Up** and **Cmd+Option+Down** move the selected tracks up or
   down one place, each press one undo step. It's also in the header's menu.
 - **Make Inactive** in the header's menu (Pro Tools' wording) turns a track
-  off for everyone. It plays nothing, its plug-ins stop running in the Togeda
+  off. It plays nothing, its plug-ins stop running in the Togeda
   app, and it can't be soloed. Its header greys out and says
   **Inactive**. **Make Active** brings it back. Use it for a track you want
   to keep but not hear, and to free CPU on a big project.
 
   ![An inactive Drums track](images/inactive-track.png)
-- **Protect Track** in the header's menu (Logic's) locks a track for
-  everyone. No clips added, moved, trimmed or deleted, and no clip gain,
-  fades, automation, plug-in, volume, pan or mute changes. Its header says
-  **Protected by Anna** with a padlock, and an edit on it says so and does
-  nothing. Its name and color stay free. Anyone who can edit can choose
-  **Protect Track** again to unprotect it. The message says who protected
-  it. The tempo track's menu has it too, so nobody changes the tempo by
-  accident. Delete Time and Insert Time across the project wait until no track
-  is protected, since they would move it.
-
-  ![A protected Drums track](images/protected-track.png)
 - While renaming a track, **Tab** saves the name and opens the next track's,
   **Shift+Tab** the one before.
 - A new track goes right after the selected one. **Cmd+Delete**, or **Delete Track** in
@@ -1170,7 +1162,7 @@ when the agent is done: when its Ask Agent run ends, or once it has sent nothing
 for 10 seconds. Nobody else's playback changes and nothing is saved.
 
 **Keep playing while the agent works.** An agent's edit comes into the
-project as it plays, the way a collaborator's does: playback doesn't stop
+project as it plays: playback doesn't stop
 and nothing reloads. While it plays, the edit waits for the next bar line,
 so it lands on the beat. One that moves things (tempo, signature, sections,
 tracks, or where clips sit) waits for the start of the next section. The info

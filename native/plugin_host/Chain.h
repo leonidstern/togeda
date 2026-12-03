@@ -71,6 +71,8 @@ struct Slot {
         bool spectrum = false;  // with the bands below
         float corr = NAN;       // with stereo on: the output's L/R correlation, NaN when silent
         int8_t bandsIn[Spectrum::kBands], bandsOut[Spectrum::kBands];
+        uint8_t nShown = 0;      // a device's displays (DEV-19): lowest and highest of each
+        float shown[16];
     };
     std::atomic<bool> metered{false};
     // With the spectrum too (EQ pictures). The analyser is made on the main
@@ -109,6 +111,20 @@ struct Slot {
         float last = NAN;  // the value last set; NaN: set it again
     };
     std::vector<AutoLane> automation;
+    // Modulation (user devices, DEV-13). A device's outputs as its last processing left them (chain thread), and the
+    // block that was (Chain's count), so a knob it moves goes back to its own value once it stops running.
+    float modVals[kMaxMods][kModSteps] = {};
+    int modSteps = 0;
+    uint32_t ranAt = 0;
+    // This slot's knobs other slots move: its own value (`base`, 0..1; a lane on it wins) plus depth × the output,
+    // set each kAutoStep frames. A link taken away keeps one entry with no source that puts the knob back. Written
+    // under the chain's slot lock (Chain::setMods, setSlots), read by the chain thread.
+    struct ModIn {
+        const Slot* from = nullptr;
+        int mod = 0, index = -1;
+        float depth = 0, base = NAN, last = NAN;
+    };
+    std::vector<ModIn> modsIn;
     ~Slot();
 };
 
@@ -136,6 +152,10 @@ public:
     // Main thread: a slot's automation lanes (this chain's, or one about to
     // join it), swapped in under the slot lock.
     void setAutomation(Slot& slot, std::vector<Slot::AutoLane> lanes);
+    // Main thread: which device outputs move which knobs on this chain (DEV-13), by slot key, output name and
+    // parameter id; `base` is the knob's own value (NaN: as the plug-in has it when first linked).
+    struct ModLink { std::string from, output, to, param; float depth = 0, base = NAN; };
+    void setMods(std::vector<ModLink> links);
     // Frames processed between automation values.
     static constexpr int kAutoStep = 128;
     // Re-reads each plug-in's latency. Returns the chain's new latency. The
@@ -176,7 +196,8 @@ public:
     // Producers take a lock among themselves only; when the chain is kQueue blocks behind a live chain drops the
     // block (counted as late) and a print's producer waits for room.
     void push(std::vector<uint8_t> block);
-    void pushBlock(const BlockHeader& h, const float* left, const float* right, const MidiEvent* events);
+    void pushBlock(const BlockHeader& h, const float* left, const float* right, const MidiEvent* events,
+                   const float* sideL = nullptr, const float* sideR = nullptr);  // side: a sidechain's audio (channels 4)
     size_t backlog() const;
     // nowMs() of the last audio block, or 0.
     double lastBlockMs() const { return lastBlock_.load(std::memory_order_relaxed); }
@@ -306,6 +327,7 @@ private:
 
     // Chain thread.
     int epoch_ = -1;
+    const float* side_[2] = {nullptr, nullptr};  // the block's sidechain audio while process() runs it
     int32_t nextIn_ = 0;
     int32_t base_ = 0;
     // The notes the first plug-in holds (velocity, 0 when off) and which slot got them: a new instrument there
@@ -349,6 +371,11 @@ private:
     std::atomic<double> lastBlock_{0};
     std::mutex liveMutex_;
     MidiEvent liveQ_[64] = {};
+    // MIDI devices' notes for the plug-in after them (DEV-12): two, so one is read while the next is written.
+    MidiEvent devNotes_[2][kMaxEvents] = {};
+    std::vector<ModLink> modLinks_;  // main thread
+    uint32_t blockNo_ = 0;           // chain thread: blocks processed, for Slot::ranAt
+    void wireMods();                 // main thread: modLinks_ onto the slots, then under the slot lock
     int nLive_ = 0;
     // playLive's own stream: an epoch no stream uses, so going between it and playback resets the plug-ins.
     static constexpr int32_t kLiveEpoch = INT32_MIN + 1;

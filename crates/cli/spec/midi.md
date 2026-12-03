@@ -31,7 +31,6 @@ A run is `togeda <command> <project> …` with `TOGEDA_NO_WINDOW=1`, `TOGEDA_AGE
   command here. A run that touched some prints on stderr "<n> locked note(s) left as it is / they are (locked for
   agents)" and still succeeds for the rest. A clip with `nl` refuses the whole note edit ("… is locked for agents:
   its notes stay as they are"), exit 1.
-- GEN-8: a protected track (`protect`) refuses note and clip writes with "<track> is protected", exit 1.
 - GEN-9: a write reaching bars of a section locked from Claude fails with `locked` (exit 4) and the words
   "locked from Claude … nothing saved".
 - GEN-10: note edits keep each note's id unless the note is deleted. Tools that rewrite a note (transpose, hold,
@@ -136,6 +135,9 @@ Duration, Transpose).
   third of a step; `--ends` also quantizes note ends; lengths stay otherwise.
 - XF-3: quantize `--groove <name> --feel 0-1` moves notes to the kept groove's 16 offsets and pulls velocities
   toward its accents; an unknown groove is not_found (3) and lists the kept ones.
+- XF-19: quantize (grid or groove) lands exactly where the piano roll's Quantize does (one shared
+  `project::music`): a note half a step from a grid line goes away from the bar line it counts from, and `--ends`
+  with a groove moves each end to its own 16th's place in the groove.
 - XF-4: velocity: a ramp from `--from` (40) to `--to` (120) across the notes' starts (Logic Crescendo).
 - XF-5: spread: velocities around their middle by `--width` % (100 keeps them), `--shift`, `--scatter`
   (seeded per note id); `--of chance` does the same to chance in % (100 % clears it).
@@ -203,7 +205,7 @@ Like: Logic MIDI region aliases / Bitwig Clip Aliases. Pro Tools and Live have n
 - ALIAS-4: `alias <p> <#a> --unlink` cuts that clip loose with the notes it played; the rest stay linked and later
   edits no longer reach it.
 - ALIAS-5: fewer than two clips is usage (2). An audio clip in the list is refused naming it ("<clip> is an audio
-  clip: aliases link MIDI clips"), never "nothing changed". A member on a protected track is left out and named.
+  clip: aliases link MIDI clips"), never "nothing changed".
 - ALIAS-6: a member with `nl` keeps its notes: an agent edit through the group is refused (GEN-7).
 
 ## copy-bars
@@ -341,6 +343,11 @@ Like: Live 12 Generators/Transformations (Recombine, Span) on one clip / Logic D
 - VARY-4: an unknown `--accents` value or a value out of range (`--busier`, `--sparser`, `--ghosts` 0-1, `--swing`
   0.5-0.67) is usage (2), never clamped; an audio clip is refused.
 
+## bounce
+
+- BOUNCE-1: `bounce` hands togeda-render the snapshot the app builds for the same project
+  (`togeda_snapshot::song::input`), byte for byte: notes as played (chance, repeats), a kit's muted pads, the mix.
+
 ## pattern
 
 Like: Logic Drummer / Live's Groove Pool and drum-rack clips from a pack.
@@ -366,7 +373,7 @@ Like: Live Drum Rack from slices / Logic Quick Sampler; Togeda's Combine N Track
 - KITT-2: pads are named after their tracks, from key 36 up; the kit's clip plays each hit at its time.
 - KITT-3: `kit <p> "<kit>"` lists the same pads (count and names as made); `--pad Tap=-3` sets a pad's level;
   `--mute/--solo` by pad name; `--update` prints the sources again into the same pads.
-- KITT-4: an audio, group or VCA track in `--tracks` is refused (1); unknown is 3; a protected one is refused.
+- KITT-4: an audio, group or VCA track in `--tracks` is refused (1); unknown is 3.
 - KITT-5: no togeda-render: not_found (3) naming how to build it; nothing saved.
 - KITT-6: `--dry-run` says what it would make and prints nothing to disk.
 
@@ -390,7 +397,6 @@ or the clip's `nl`), saved, then the binary run on it. "fake-render": TOGEDA_REN
 | GEN-4, GEN-5 | integration | `transform quantize --dry-run --json` on off-grid notes |
 | GEN-6 | integration | project with an audio clip (tiny WAV import) and a MIDI clip; cross every way |
 | GEN-7 | integration | locked notes fixture; notes --clear, transform, vary, bars --clear |
-| GEN-8 | unit | Editor with a protected track, then `midi` |
 | GEN-9 | integration | `section`, `plan --lock`, then `midi` into it: exit 4 |
 | GEN-10 | integration | ids before and after each tool |
 | MTRK-1..6 | integration | new project |
@@ -402,7 +408,7 @@ or the clip's `nl`), saved, then the binary run on it. "fake-render": TOGEDA_REN
 | CC-1..6 | integration | MIDI clip; an audio clip |
 | SCALE-1..5 | integration | new project |
 | XF-1..15, XF-17, XF-18 | integration | 1-bar clip with known off-grid notes; scale set for XF-6, XF-12 |
-| XF-2..15 values | unit | `midi::transform` on fixed notes (pure, no project) |
+| XF-2..15, XF-19 values | unit | `midi::transform` on fixed notes (pure, no project) |
 | XF-3 | integration | meta `grooves` written by unit fixture (or `music --groove-to`, mac-only) |
 | XF-16 | integration | `groove save` first (TOGEDA_PATTERNS in temp) |
 | BARS-1..6 | integration | MIDI track, a 2-bar clip |
@@ -421,6 +427,7 @@ or the clip's `nl`), saved, then the binary run on it. "fake-render": TOGEDA_REN
 | GROOVE-1..4 | integration | TOGEDA_PATTERNS in temp |
 | VARY-1..2, VARY-4 | integration | drum clip, fixed --seed |
 | VARY-3 | integration | locked notes fixture |
+| BOUNCE-1 | integration | a MIDI clip with a chance note; the stand-in togeda-render keeps the snapshot (FAKE_RENDER_DUMP) |
 | PAT-1..3 | integration | a saved part from GROOVE-1; a project with Kick/Snare/Hat tracks |
 | PAT-4, PAT-5 | integration | a fake take file in TOGEDA_PATTERNS (gmd-… JSON) |
 | KITT-1, KITT-2, KITT-4..6 | integration | fake-render; two MIDI tracks of one-shots |

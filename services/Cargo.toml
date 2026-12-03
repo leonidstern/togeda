@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["common", "relay", "api", "media-jobs"]
+members = ["common", "api", "media-jobs"]
 
 [workspace.package]
 version = "0.1.0"
@@ -8,7 +8,7 @@ edition = "2021"
 publish = false
 
 [workspace.dependencies]
-axum = { version = "0.8", features = ["ws"] }
+axum = "0.8"
 tokio = { version = "1", features = ["macros", "rt-multi-thread", "signal", "sync", "net"] }
 tower-http = { version = "0.6", features = ["cors", "trace"] }
 tracing = "0.1"
@@ -17,8 +17,6 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 sqlx = { version = "0.8", default-features = false, features = ["postgres", "runtime-tokio", "tls-rustls-ring-webpki", "macros", "migrate"] }
 common = { path = "common" }
-# The relay protocol, shared with the Rust client (crates/sync). Dockerfile copies it in.
-togeda-wire = { path = "../crates/wire" }
 hmac = "0.12"
 sha2 = "0.10"
 hex = "0.4"

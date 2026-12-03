@@ -137,11 +137,11 @@ impl ReviewSheet {
             Err(e) => this.stage = Stage::Problem(e),
             Ok(Standing::SignedOut) => this.stage = Stage::SignedOut { waiting: false, error: None },
             Ok(Standing::Online { id, info }) => {
-                if matches!(info.role.as_str(), "owner" | "editor") {
+                if info.role == "owner" {
                     this.online = Some(id);
                     this.stage = Stage::Form { error: None };
                 } else {
-                    this.stage = Stage::Problem("Only people who can edit this project can send it for review.".into());
+                    this.stage = Stage::Problem("Only the project's owner can send it for review.".into());
                 }
             }
             Ok(Standing::Local { .. }) => {
@@ -155,7 +155,7 @@ impl ReviewSheet {
     fn sign_in(&mut self, cx: &mut Context<Self>) {
         self.stage = Stage::SignedOut { waiting: true, error: None };
         self.run(cx, |client, site| async move { share::sign_in(&client, &site).await }, |this, got, cx| match got {
-            Ok(_) => { crate::collab::recheck(cx); this.stage = Stage::Loading; this.load(cx); }
+            Ok(_) => { crate::push::recheck(cx); this.stage = Stage::Loading; this.load(cx); }
             Err(e) => this.stage = Stage::SignedOut { waiting: false, error: Some(e) },
         });
         cx.notify();
@@ -249,7 +249,7 @@ impl ReviewSheet {
                         // The project as it was sent, kept in its history (the web keeps it for a project that stays here).
                         s.doc.update(cx, |d, cx| { let _ = logic::save_named(&mut d.edit, &format!("Review {sent_name}")); d.changed(cx); });
                         let note = sent.cover_failed.then(|| "The cover didn't go up, so the review was sent without it.".to_string());
-                        crate::collab::recheck(cx); // the window reads the new review's comments from now on
+                        crate::push::recheck(cx); // the window reads the new review's comments from now on
                         s.stage = Stage::Sent(Made { n: sent.n, links: sent.links, note });
                     }
                     Err(e) => s.stage = Stage::Form { error: Some(e) },

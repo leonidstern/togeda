@@ -42,7 +42,6 @@ impl Timeline {
             _ => None,
         };
         self.mix.update(cx, |m, cx| m.set_armed(Some(track.clone()), cx));
-        self.stop_following();
         self.rec_busy = true;
         { let mut a = live.audio.lock().unwrap(); a.recording = true; a.rec_full = false; }
         // Little room left on the disk (recs 17): said, and the take still starts.
@@ -96,7 +95,6 @@ impl Timeline {
         let gone = !song.tracks.iter().any(|t| t.id == r.track);
         let name = song.tracks.iter().find(|t| t.id == r.track).map_or_else(|| "Recording".to_string(), |t| format!("{} take {}", t.name, t.lanes.len() + 1));
         let (src, mic) = (r.source.words(&song), r.source == Source::Mic);
-        self.stop_following();
         self.rec_busy = true;
         self.say("Saving the take…");
         let peaks = self.data.peaks.clone();
@@ -117,7 +115,7 @@ impl Timeline {
                 let step = if got.full { "Record (the disk filled up: the take ends there)" }
                     else if got.lost { "Record (the Mac was too busy and lost some audio: try a larger Buffer Size)" } else { "Record" };
                 let lanes = tl.write(step, cx, |e| e.add_takes(&r.track, &got.hash, &name, &user, &src, &tp, false)).unwrap_or_default();
-                if lanes.is_empty() { tl.say("Recording not saved: the track is protected"); }
+                if lanes.is_empty() { tl.say("Recording not saved: the track can't take it"); }
                 cx.notify();
             });
         }).detach();

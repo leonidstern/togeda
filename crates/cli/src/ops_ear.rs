@@ -1,6 +1,7 @@
 //! The commands that hear audio through togeda-render: `match-groove` (a reference's groove and bassline against the
 //! project's drums and bass) and `words` (what the person's words mean, by ear). Both call togeda-render as
 //! togeda.ts does (`music <file>`), then match and write in Rust. See crates/cli/README.md for what `words` leaves.
+use crate::taste_profile::profile_file;
 use crate::args::Args;
 use crate::json::*;
 use crate::midi::{map, sounding};
@@ -8,7 +9,8 @@ use crate::ops_core::{Op, Out};
 use crate::ops_midi::{fnum, home};
 use crate::plan::{j_loro, read_page_plan, word_of, Example};
 use crate::project::Open;
-use crate::util::{basename, js_round};
+use crate::util::{basename, js_round, sha1_hex};
+use crate::taste::taste_dir;
 use anyhow::{anyhow, bail, Result};
 use serde_json::Value;
 use std::path::{Path, PathBuf};
@@ -26,49 +28,12 @@ pub const OPS_EAR: &[Op] = &[
 
 // ---------- the taste folder ----------
 
-/// taste.ts TASTE(): TOGEDA_TASTE_DIR, else ~/.togeda/taste.
-fn taste_dir() -> PathBuf {
-    match std::env::var("TOGEDA_TASTE_DIR") {
-        Ok(d) if !d.is_empty() => PathBuf::from(d),
-        _ => PathBuf::from(std::env::var("HOME").unwrap_or_default()).join(".togeda").join("taste"),
-    }
-}
-/// taste.ts profileFile: the name with each run of characters outside \w space . - made `_`, trimmed.
-fn profile_file(name: &str) -> PathBuf {
-    let mut out = String::new();
-    let mut in_run = false;
-    for c in name.chars() {
-        if (c.is_ascii_alphanumeric()) || c == '_' || c == ' ' || c == '.' || c == '-' { out.push(c); in_run = false; } else if !in_run { out.push('_'); in_run = true; }
-    }
-    taste_dir().join(format!("{}.json", out.trim()))
-}
 pub(crate) fn load_profile(name: &str) -> Result<Option<Value>> {
     let f = profile_file(name);
     if !f.exists() { return Ok(None); }
     Ok(Some(serde_json::from_str(&std::fs::read_to_string(&f)?).map_err(|e| anyhow!("{e}"))?))
 }
 
-/// SHA-1 (togeda.ts keys a played link's measurements by its hash).
-fn sha1_hex(data: &[u8]) -> String {
-    let mut h: [u32; 5] = [0x67452301, 0xEFCDAB89, 0x98BADCFE, 0x10325476, 0xC3D2E1F0];
-    let mut msg = data.to_vec();
-    msg.push(0x80);
-    while msg.len() % 64 != 56 { msg.push(0); }
-    msg.extend(((data.len() as u64) * 8).to_be_bytes());
-    for chunk in msg.chunks(64) {
-        let mut w = [0u32; 80];
-        for i in 0..16 { w[i] = u32::from_be_bytes([chunk[i * 4], chunk[i * 4 + 1], chunk[i * 4 + 2], chunk[i * 4 + 3]]); }
-        for i in 16..80 { w[i] = (w[i - 3] ^ w[i - 8] ^ w[i - 14] ^ w[i - 16]).rotate_left(1); }
-        let [mut a, mut b, mut c, mut d, mut e] = h;
-        for (i, wi) in w.iter().enumerate() {
-            let (f, k) = match i { 0..=19 => ((b & c) | (!b & d), 0x5A827999u32), 20..=39 => (b ^ c ^ d, 0x6ED9EBA1), 40..=59 => ((b & c) | (b & d) | (c & d), 0x8F1BBCDC), _ => (b ^ c ^ d, 0xCA62C1D6) };
-            let tmp = a.rotate_left(5).wrapping_add(f).wrapping_add(e).wrapping_add(k).wrapping_add(*wi);
-            e = d; d = c; c = b.rotate_left(30); b = a; a = tmp;
-        }
-        h = [h[0].wrapping_add(a), h[1].wrapping_add(b), h[2].wrapping_add(c), h[3].wrapping_add(d), h[4].wrapping_add(e)];
-    }
-    h.iter().map(|x| format!("{x:08x}")).collect()
-}
 
 /// togeda.ts linkMusicFile(`played:<link without its scheme and query, but a ?v= id kept>`).
 pub(crate) fn link_music_file(file: &str) -> PathBuf {
@@ -311,7 +276,7 @@ fn words(o: &mut Open, _a: &Args) -> Result<Out> {
             else { "no words shown by example yet: togeda plan <project> --means \"dark=1-8\" keeps bars as one".to_string() });
     }
     // Hearing the project: a dry bounce, togeda-render ear on its bars, the features of each region.
-    let h = crate::ops_taste::hear_project(o, &sg, false, None, false)?;
+    let h = crate::ops_taste::hear_project(o, &sg, false, None)?;
     let tr = transitions(&h.heard);
     let at = |a: f64, z: f64| region_features(&h.heard.ear, a, z, h.lufs.unwrap_or(-70.0), 0.0, &tr);
     let added: Vec<WordExample> = fresh.iter().map(|w| WordExample::make(&w.word, &o.project, w.from, w.to, &at(w.from, w.to), crate::util::now_ms())).collect();

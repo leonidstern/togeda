@@ -5,7 +5,6 @@ import "./style.css";
 
 const env = {
   api: import.meta.env.VITE_API_URL as string | undefined,
-  relay: import.meta.env.VITE_RELAY_URL as string | undefined,
   supabaseUrl: import.meta.env.VITE_SUPABASE_URL as string | undefined,
   supabaseKey: import.meta.env.VITE_SUPABASE_ANON_KEY as string | undefined,
 };
@@ -15,7 +14,6 @@ app.innerHTML = `
   <h1>DAW staging check</h1>
   <ul class="checks">
     <li data-check="api">API</li>
-    <li data-check="relay">Sync relay</li>
     <li data-check="auth">Signed in</li>
   </ul>
   <p><button id="signin" hidden>Continue with Google</button></p>
@@ -42,24 +40,6 @@ async function checkApi(): Promise<void> {
   }
 }
 
-function checkRelay(): void {
-  if (!env.relay) return mark("relay", false, "VITE_RELAY_URL not set");
-  const ws = new WebSocket(`${env.relay}?project=00000000-0000-0000-0000-000000000000`);
-  const timer = setTimeout(() => {
-    mark("relay", false, "timeout");
-    ws.close();
-  }, 5000);
-  ws.onopen = () => {
-    clearTimeout(timer);
-    mark("relay", true, "connected");
-    ws.close();
-  };
-  ws.onerror = () => {
-    clearTimeout(timer);
-    mark("relay", false, "connection failed");
-  };
-}
-
 async function setupAuth(): Promise<void> {
   if (!env.supabaseUrl || !env.supabaseKey) return mark("auth", false, "Supabase not configured");
   const supabase: SupabaseClient = createClient(env.supabaseUrl, env.supabaseKey);
@@ -80,5 +60,4 @@ async function setupAuth(): Promise<void> {
 }
 
 void checkApi();
-checkRelay();
 void setupAuth();

@@ -1,7 +1,7 @@
 // The update bar (src/update.ts): a newer build shows "New version is ready"
-// with Reload on the listen view (a project page); a page the services turn away (version.json protocol, relay
-// close 4426, api 426) shows "Reload to keep working".
-// No services needed: the relay and api are stood in for.
+// with Reload on the listen view (a project page); a page the services turn away (version.json protocol, api 426)
+// shows "Reload to keep working".
+// No services needed: the api is stood in for.
 // Usage, in steps (the preview must be listening before the test starts):
 //   pnpm build                       # wait for it to finish
 //   pnpm preview &                   # then start the preview
@@ -19,13 +19,12 @@ const browser = await chromium.launch();
 let failed = false;
 const check = (ok, what) => { console.log(`${ok ? "ok  " : "FAIL"} ${what}`); if (!ok) failed = true; };
 
-async function open({ version, relayClose, api426 } = {}) {
+async function open({ version, api426 } = {}) {
   const page = await browser.newPage({ viewport: { width: 1440, height: 860 }, deviceScaleFactor: 2 });
   page.on("pageerror", (e) => console.log(`pageerror: ${e}`));
   if (version) await page.route("**/version.json", (r) => r.fulfill({ json: version }));
-  await page.routeWebSocket(/\/v1/, (ws) => { if (relayClose) ws.close({ code: relayClose, reason: "reload" }); });
   if (api426) await page.route(`${process.env.API_URL ?? "http://localhost:8081"}/**`, (r) => r.fulfill({ status: 426, json: { error: "reload" } }));
-  await page.goto(`${app}p/${randomUUID()}?dev_user=anna&relay=${process.env.RELAY_URL ?? "ws://localhost:8080/v1"}`);
+  await page.goto(`${app}p/${randomUUID()}?dev_user=anna`);
   await page.waitForSelector("#arrangement");
   return page;
 }
@@ -57,14 +56,13 @@ const focus = (page) => page.evaluate(() => dispatchEvent(new Event("focus")));
 // Pages the services turn away.
 for (const [what, opts] of [
   [`version.json protocol ${PROTOCOL + 1}`, { version: { build: "000000000000", protocol: PROTOCOL + 1 } }],
-  ["relay closes with 4426", { relayClose: 4426 }],
   ["api answers 426", { api426: true }],
 ]) {
   const page = await open(opts);
   await focus(page);
   const ok = await page.waitForSelector("#update-bar[data-state=reload]", { timeout: 8000 }).then(() => true, () => false);
   check(ok && (await bar(page)).text.includes("Reload to keep working"), `${what}: "Reload to keep working"`);
-  if (ok && shots && opts.relayClose) await page.screenshot({ path: `${shots}/update-reload.png`, clip: { x: 0, y: 0, width: 1440, height: 84 } });
+  if (ok && shots && opts.api426) await page.screenshot({ path: `${shots}/update-reload.png`, clip: { x: 0, y: 0, width: 1440, height: 84 } });
   await page.close();
 }
 

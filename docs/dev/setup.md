@@ -18,8 +18,7 @@ cd services
 export DATABASE_URL=postgres://postgres@localhost/postgres
 PORT=8081 cargo run -p api      # waitlist off in dev: WAITLIST=on ADMIN_EMAILS=anna@dev.local to try it
 psql "$DATABASE_URL" -f ../db/seeds/dev.sql
-PORT=8080 cargo run -p relay   # dev sign-in while SUPABASE_URL is unset
-cargo test                     # relay tests use DATABASE_URL when set
+cargo test                     # the api's docs tests use DATABASE_URL when set (an empty database)
 
 # Web app (dev server sends COOP, as production does).
 cd web && cp .env.example .env.local && pnpm install && pnpm dev
@@ -39,11 +38,8 @@ cd services && MEDIA_TOKEN_SECRET=dev MEDIA_EDGE_URL=http://localhost:8787 \
 # (start the api with MEDIA_TOKEN_SECRET=dev too); the app's media path is tested by
 # native/tests/media-e2e.mjs (bridge.md).
 
-# Live sync: open these in two browsers, then
-#   http://localhost:5173/sync.html?dev_user=anna
-#   http://localhost:5173/sync.html?dev_user=ben
-# or run the two-browser test (starts and kills its own relay on :8090)
-RELAY_BIN=services/target/debug/relay node web/scripts/sync-e2e.mjs http://localhost:4173/
+# The api's rules and the docs routes as the app meets them (crates/sync tests/stack.rs), against a real api:
+DATABASE_URL=postgres://postgres@localhost/togeda_sync crates/sync/tools/stack.sh
 
 # The listen view of the dev project (the editor is the native app: native.md)
 #   http://localhost:5173/p/00000000-0000-4000-8000-00000000da00?dev_user=anna
@@ -71,7 +67,7 @@ RELAY_BIN=services/target/debug/relay node web/scripts/sync-e2e.mjs http://local
 API_BIN=services/target/debug/api DATABASE_URL=... MEDIA_TOKEN_SECRET=dev \
   node web/scripts/share-links-e2e.mjs http://localhost:4173/
 
-# Update bar (src/update.ts): a newer build, then pages the relay, the api or
+# Update bar (src/update.ts): a newer build, then pages the api or
 # version.json turn away; no services needed. Optional screenshot folder.
 cd web && node scripts/update-e2e.mjs http://localhost:4173/
 
@@ -105,7 +101,7 @@ cargo-deny, `bundle [--dev]`, `ci`; see native.md "Chores").
 | `/p/<id>` (or `/arrange?project=<id>`) | A project. `&link=<token>` opens an older share link, `&version=<id>` an earlier version read-only |
 | `/r/<song-name>-v<n>/<code>` | A reviewer's link (older ones are `/r/<token>`) |
 | `/connect` | The Session app's "Connect with Togeda" sign-in sheet |
-| `/check.html` | Staging check: api and database health, relay, sign-in (no engine check since the Wasm engine was removed) |
+| `/check.html` | Staging check: api and database health, sign-in (no engine check since the Wasm engine was removed) |
 
 With the dev services, add `?dev_user=anna` (or `ben`, `carl`) to sign in
 without Supabase. `?record=1` shows the hidden recording controls.
@@ -247,11 +243,8 @@ minutes. Each script writes its numbers to `perf.json` in the run's folder,
 with the load average and the busiest processes at that moment (Ableton Live
 or a browser left open slows everything; the summary names them):
 
-- `perf-relay.mjs`: edit and presence latency (p50, max) at 20 edits a
-  second with Postgres 10 ms away (a TCP proxy that delays each packet),
-  between two windows of the app's sync client (crates/sync
-  examples/relay_perf.rs).
 - `perf-native.mjs`: the native editor.
+- `perf-engine.mjs`: the C++ engine's benches.
 
 `perf-compare.mjs` then compares `perf.json` with the previous run's (normally
 last night's) and writes `perf.txt`, also the last part of `summary.txt`:
@@ -266,10 +259,9 @@ numbers to that file. A performance PR quotes its before and after from these.
 
 ```sh
 service postgresql start            # Postgres 16, user postgres
-cd services && cargo build -p api -p relay
+cd services && cargo build -p api
 DATABASE_URL=postgres://postgres:pg@localhost/postgres MEDIA_TOKEN_SECRET=dev PORT=8081 ./target/debug/api &
 psql postgres://postgres:pg@localhost/postgres -f ../db/seeds/dev.sql
-DATABASE_URL=postgres://postgres:pg@localhost/postgres PORT=8080 ./target/debug/relay &
 cd ../web && cp .env.example .env.local && pnpm install
 pnpm build && pnpm preview --port 4173
 # open http://localhost:4173/p/00000000-0000-4000-8000-00000000da00?dev_user=anna

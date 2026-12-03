@@ -1,9 +1,10 @@
 //! M6: working with agents on this computer. An agent is `togeda` (the Rust CLI or the TS one) editing the project's
 //! `.togeda`. While this window has the project open it
 //!
-//! * keeps a heartbeat in the project's folder (`.togeda-window`: pid, time, `inbox: true`, `dirty`) so `togeda` knows
-//!   a window is here and asks it through `.togeda-inbox/` (editor_core::window_inbox): to write the project now
-//!   (flush), what the person selected (`togeda selection`), to point them at bars (`togeda show`), and to take an
+//! * keeps a heartbeat in the project's folder (`.togeda-window`: pid, time, `inbox: true`, `dirty`: edits since the
+//!   last Save) so `togeda` knows a window is here and asks it through `.togeda-inbox/` (editor_core::window_inbox):
+//!   for what it has now (flush: the file changes only on Save, so the window writes its hidden copy of unsaved edits
+//!   and answers `unsaved <path>`, which the run reads instead of the file; "ok" when the file holds it all), what the person selected (`togeda selection`), to point them at bars (`togeda show`), and to take an
 //!   agent's edits instead of writing the file itself (the window stays the file's one writer);
 //! * writes the person's edits, comments, play and stop, the bar playing and selection to `.togeda-events.jsonl` as
 //!   they happen (`togeda watch --window`), and
@@ -29,7 +30,7 @@ pub use editor_core::lock::lock;
 
 fn now_secs() -> f64 { SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).map_or(0.0, |d| d.as_secs_f64()) }
 
-/// Writes the heartbeat (`dirty`: edits not in the file yet; `togeda` then asks for a flush before it reads).
+/// Writes the heartbeat (`dirty`: edits since the last Save; `togeda` then asks for a flush before it reads).
 pub fn heartbeat(file: &Path, dirty: bool) {
     let v = serde_json::json!({ "pid": std::process::id(), "at": now_secs(), "inbox": true, "dirty": dirty });
     let dir = folder(file);
@@ -61,6 +62,8 @@ pub struct Hooks {
     /// Before a flush: what open plug-in windows and controllers hold goes into the project (the old page's
     /// songFolder.ts `readOpenEditors`), so the agent reads it.
     pub before_flush: Box<dyn Fn(&mut App)>,
+    /// The window's edited dot follows whether any open project has unsaved edits (agents' edits brought in too).
+    pub edited: Box<dyn Fn(&mut App)>,
 }
 
 /// Waits while playing until a folder edit's landing comes (the info bar names it and its bar meanwhile), keeping the
@@ -80,7 +83,7 @@ async fn wait_for_bar(cx: &mut AsyncApp, hooks: &Hooks, doc: &WeakEntity<Doc>, f
         }
         if beat.elapsed() >= Duration::from_secs(1) {
             beat = std::time::Instant::now();
-            match doc.read_with(cx, |d, _| d.dirty()) { Ok(dirty) => heartbeat(file, dirty), Err(_) => return }
+            match doc.read_with(cx, |d, _| d.unsaved()) { Ok(dirty) => heartbeat(file, dirty), Err(_) => return }
         }
         cx.background_executor().timer(Duration::from_millis(4)).await;
     }
@@ -120,13 +123,13 @@ async fn answer_inbox(cx: &mut AsyncApp, hooks: &Hooks, doc: &WeakEntity<Doc>, f
     let dir = folder(file);
     for it in wi::inbox(&dir) {
         let answer = match it.kind {
-            // A read: the file must hold what the window has, unsaved edits included.
-            // Never waits for the lock on this thread: while it is held, the ask waits for the next look (a quarter
-            // second later; the asking run takes its ask back after 3 s).
-            Kind::Flush => match { cx.update(|cx| (hooks.before_flush)(cx)); doc.update(cx, |d, _| d.edit.try_flush()) } {
-                Ok(Ok(true)) => "ok".into(),
-                Ok(Ok(false)) => continue,
-                Ok(Err(e)) => format!("the window couldn't write the project: {e}"),
+            // A read: the agent reads what the window has, unsaved edits included. The file changes only on Save, so
+            // they go into the hidden copy beside it and the answer names it ("unsaved" and its path); "ok" when the
+            // file holds everything. The person's edits stay unsaved.
+            Kind::Flush => match { cx.update(|cx| (hooks.before_flush)(cx)); doc.update(cx, |d, _| d.edit.copy_for_agents()) } {
+                Ok(Ok(None)) => "ok".into(),
+                Ok(Ok(Some(copy))) => format!("unsaved {}", copy.display()),
+                Ok(Err(e)) => format!("the window couldn't write its edits: {e}"),
                 Err(_) => return,
             },
             Kind::Ask => match wi::parse_ask(&it.body) {
@@ -154,15 +157,16 @@ pub fn attach(doc: &Entity<Doc>, cx: &mut App, hooks: Hooks) {
         loop {
             cx.background_executor().timer(Duration::from_millis(250)).await;
             if beat.is_multiple_of(4) {
-                match doc.read_with(cx, |d, _| d.dirty()) {
+                match doc.read_with(cx, |d, _| d.unsaved()) {
                     Ok(dirty) => heartbeat(&file, dirty),
                     Err(_) => break,
                 }
             }
             // What is held back while an agent works ends 10 s after its last run: look again every second.
             if beat.is_multiple_of(4) && doc.update(cx, |d, cx| d.held_refresh(cx)).is_err() { break; }
-            // A save that found the file locked by an agent is tried again (never waiting on this thread).
-            if beat.is_multiple_of(4) && doc.update(cx, |d, _| if d.edit.dirty && d.edit.held().is_none() { let _ = d.edit.try_save(); }).is_err() { break; }
+            // A write of the hidden copy that failed is tried again; and the window's edited dot follows the projects.
+            if beat.is_multiple_of(4) && doc.update(cx, |d, _| if d.edit.dirty { let _ = d.edit.keep(); }).is_err() { break; }
+            if beat.is_multiple_of(4) { cx.update(|cx| (hooks.edited)(cx)); }
             beat = beat.wrapping_add(1);
             // The person's edits, comments, play and selection, for `togeda watch --window`.
             if let Some(g) = cx.update(|cx| (hooks.glance)(cx)) {
@@ -203,6 +207,17 @@ pub fn run_ask(ask: &editor_core::agent_ask::Ask, cancel: &std::sync::atomic::At
     let r = run_command(cmd, cancel, Duration::from_secs(15 * 60));
     let read = |p: PathBuf| fs::read_to_string(p).unwrap_or_default();
     editor_core::agent_ask::done(r.code, r.timed_out, r.stopped, &read(ask.out()), &read(ask.err()))
+}
+
+/// Runs one Ask Agent for a Look (editor_core::look: sealed Claude Code in the look's desk, only `togeda look`), waiting
+/// for it: its end, 5 minutes at most, or `cancel`.
+pub fn run_look(desk: &Path, prompt: &str, cancel: &std::sync::atomic::AtomicBool) -> editor_core::agent_ask::Done {
+    let shell = ["/bin/zsh", "/bin/bash"].into_iter().find(|p| Path::new(p).exists()).unwrap_or("/bin/sh");
+    let mut cmd = std::process::Command::new(shell);
+    cmd.args(editor_core::look::args(desk, prompt)).stdin(std::process::Stdio::null()).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null());
+    let r = run_command(cmd, cancel, Duration::from_secs(5 * 60));
+    let read = |p: PathBuf| fs::read_to_string(p).unwrap_or_default();
+    editor_core::agent_ask::done(r.code, r.timed_out, r.stopped, &read(desk.join("run.json")), &read(desk.join("run.err")))
 }
 
 /// How a waited-for process ended.

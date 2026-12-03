@@ -6,7 +6,7 @@
 use crate::json::*;
 use crate::spectrum::{heard_of, tilt_of, THIRD_HZ};
 use crate::taste::Music;
-use crate::util::js_round;
+use crate::util::{js_round, nums};
 use serde_json::Value;
 
 const SURE: f64 = 0.5;
@@ -100,7 +100,6 @@ fn note_name(hz: f64) -> String {
 struct Bar { on: Vec<f64>, band: Vec<f64>, level: f64, db: Option<Vec<f64>>, bright: Option<Vec<f64>>, width: Option<f64>, pan: Option<f64>, cen: Option<f64>, dip: Option<f64> }
 struct In<'a> { m: &'a Music, bars: Vec<Bar>, ear: &'a Value, beat_conf: Option<f64>, tempos: Vec<f64>, bass: Vec<(f64, f64)> }
 
-fn nums(v: Option<&Value>) -> Vec<f64> { v.and_then(Value::as_array).map(|a| a.iter().map(|x| x.as_f64().unwrap_or(f64::NAN)).collect()).unwrap_or_default() }
 fn f(v: &Value, k: &str) -> f64 { v.get(k).and_then(Value::as_f64).unwrap_or(f64::NAN) }
 fn arr3(v: &Value, k: &str) -> Vec<f64> { nums(v.get(k)) }
 /// A value that's a JavaScript truthy number (not 0, not missing).

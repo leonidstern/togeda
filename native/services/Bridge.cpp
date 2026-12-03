@@ -704,6 +704,10 @@ void Bridge::publishCatalog() {
 const PluginDesc* Bridge::findPlugin(const std::string& id) {
     for (const auto& d : catalog_)
         if (d.id == id) return &d;
+    // User devices (issue #631) are never scanned (DeviceHost lists nothing: they come from projects and My Devices),
+    // so the one id they share is known without a scan wherever the "Togeda" format is hosted.
+    static const PluginDesc device{"Togeda:Device", "Togeda", "Device", "Togeda", "1", "Effect", "Device"};
+    if (id == device.id && hostFor(id)) return &device;
     return nullptr;
 }
 
@@ -719,7 +723,13 @@ std::string Bridge::chainPrintKey(const json& spec) {
         what["slots"].push_back({{"plugin", plugin}, {"version", d->version}, {"bypass", sl.value("bypass", false)},
                                  {"state", sl.contains("state") ? sl["state"] : json()}, {"params", sl.contains("params") ? sl["params"] : json()},
                                  {"auto", sl.contains("auto") ? sl["auto"] : json()}});
+        if (sl.contains("mods") && sl["mods"].is_array() && !sl["mods"].empty()) what["slots"].back()["mods"] = sl["mods"];
     }
+    // A device's modulation (DEV-13) names slots by key: only then do keys count, so other chains' keys stay as they were.
+    bool mods = false;
+    for (const auto& sl : what["slots"]) mods = mods || sl.contains("mods");
+    if (mods)
+        for (size_t i = 0; i < what["slots"].size(); ++i) what["slots"][i]["key"] = str(spec["slots"][i], "key", 100);
     return sha256Hex("print-chain|" + what.dump());  // objects dump with their keys sorted
 }
 
@@ -3847,6 +3857,19 @@ void Bridge::applyChain(const SessionPtr& sp, const std::string& track) {
         it = wanted ? std::next(it) : ts.ready.erase(it);
     }
     ts.chain->setSlots(std::move(next));
+    // Devices' modulation (DEV-13): each slot's `mods`, [{output, to, param, depth, base}].
+    std::vector<Chain::ModLink> links;
+    for (const auto& sl : slots) {
+        if (!sl.is_object() || !sl.contains("mods") || !sl["mods"].is_array()) continue;
+        for (const auto& m : sl["mods"]) {
+            if (!m.is_object() || links.size() >= 256) continue;
+            Chain::ModLink l{str(sl, "key", 100), str(m, "output", 40), str(m, "to", 100), str(m, "param", 200)};
+            l.depth = m.contains("depth") && m["depth"].is_number() ? std::clamp(m["depth"].get<float>(), -1.0f, 1.0f) : 0.0f;
+            if (m.contains("base") && m["base"].is_number()) l.base = std::clamp(m["base"].get<float>(), 0.0f, 1.0f);
+            links.push_back(std::move(l));
+        }
+    }
+    ts.chain->setMods(std::move(links));
     send(s, {{"t", "chain"}, {"track", track}, {"stream", ts.chain->stream()}, {"latency", ts.chain->latency()},
              {"realign", true}, {"lead", ts.chain->lead()}, {"slots", statuses}});
     if (platform_.changed) platform_.changed();
@@ -3928,7 +3951,9 @@ void Bridge::flushStops() {
 // Each metered device's levels since the last call, in dB to 0.1:
 // [epoch, stream position, frames, in, out, gain reduction or null]; with
 // the spectrum on, "s" has each block's band levels [in[48], out[48]]; with
-// stereo on, "c" has each block's output L/R correlation (null when silent).
+// stereo on, "c" has each block's output L/R correlation (null when silent);
+// a user device with displays (DEV-19), "d" has each block's [lowest, highest]
+// a display (an XY pad's two knobs), in the device file's order.
 void Bridge::flushLevels() {
     const auto db = [](float lin) { return std::round(20.0 * std::log10(std::max(lin, 1e-6f)) * 10.0) / 10.0; };
     for (auto& [id, sp] : sessions_) {
@@ -3937,7 +3962,8 @@ void Bridge::flushLevels() {
             if (!ts.chain) continue;
             json slots = json::array();
             for (auto& [slot, levels] : ts.chain->takeLevels()) {
-                json w = json::array(), sp = json::array(), c = json::array();
+                json w = json::array(), sp = json::array(), c = json::array(), d = json::array();
+                bool shows = false;
                 for (const auto& l : levels) {
                     const float gr = std::isnan(l.gr) ? NAN : slot->plugin->meterDb(l.gr);
                     json g = std::isnan(gr) ? json(nullptr) : json(std::round(-std::fabs(gr) * 10.0) / 10.0);
@@ -3949,10 +3975,17 @@ void Bridge::flushLevels() {
                     else
                         sp.push_back(nullptr);
                     c.push_back(std::isnan(l.corr) ? json(nullptr) : json(std::round(l.corr * 100.0) / 100.0));
+                    // A device's displays (DEV-19): [lowest, highest] each, null for none this block.
+                    json one = json::array();
+                    for (int k = 0; k + 1 < l.nShown; k += 2)
+                        one.push_back(std::isnan(l.shown[k]) ? json(nullptr) : json::array({l.shown[k], l.shown[k + 1]}));
+                    shows = shows || l.nShown > 0;
+                    d.push_back(one);
                 }
                 json item = {{"key", slot->key}, {"w", w}};
                 if (slot->spectrumOn) item["s"] = sp;
                 if (slot->stereoOn) item["c"] = c;
+                if (shows) item["d"] = d;
                 slots.push_back(item);
             }
             if (!slots.empty()) send(*sp, {{"t", "levels"}, {"track", track}, {"slots", slots}});

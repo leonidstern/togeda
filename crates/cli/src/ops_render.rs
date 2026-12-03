@@ -1,5 +1,7 @@
 //! Commands that render or write audio: `bounce` (the mix or stems through togeda-render) and, built on it,
 //! `consolidate`, `commit` and `export`; `heal`, `cut`, `normalize` and `reverse` edit clips (togeda.ts `OPS`).
+use crate::print::fx_off;
+use crate::project::song;
 use togeda_project::util::plural_s as plural;
 use crate::args::Args;
 use crate::hits::{audio_paths, pcm_of};
@@ -33,7 +35,6 @@ fn bounce_op(o: &mut Open, a: &Args) -> Result<Out> {
     Ok(Out::Json(bounce(o, &b)?))
 }
 
-fn song(o: &Open) -> std::rc::Rc<togeda_project::Song> { o.ed.song() }
 fn text(x: String) -> Result<Out> { Ok(Out::Text(x)) }
 
 // ---------- heal, cut ----------
@@ -51,8 +52,6 @@ fn cut(o: &mut Open, a: &Args) -> Result<Out> {
     if ts.is_empty() || !a.has("from") || !a.has("to") { return Err(crate::util::usage("cut <project> <track…> --from <bar> --to <bar>")); }
     let (s, e) = (tick(&sg, &a.str("from").unwrap())?, tick(&sg, &a.str("to").unwrap())?);
     if e <= s { return Err(crate::util::usage("cut: --to must be after --from")); }
-    let shut: Vec<String> = ts.iter().filter(|t| o.ed.shut(t)).map(|t| track_by_id(&sg, t).map_or("undefined".to_string(), |x| x.name.clone())).collect();
-    if !shut.is_empty() { bail!("{}: protected", shut.join(", ")); }
     let close = a.has("close");
     if close { o.ed.delete_time_on(&ts, s, e); } else { o.ed.clear_range(&ts, s, e); }
     let sg = song(o);
@@ -116,24 +115,12 @@ fn normalize(o: &mut Open, a: &Args) -> Result<Out> {
 }
 
 /// togeda.ts floatWav: a 32-bit float WAV at 48 kHz.
-pub fn float_wav(chs: &[Vec<f32>]) -> Vec<u8> {
-    let (k, n) = (chs.len(), chs[0].len());
-    let data = n * 4 * k;
-    let mut b = Vec::with_capacity(44 + data);
-    b.extend(b"RIFF"); b.extend(((36 + data) as u32).to_le_bytes()); b.extend(b"WAVE");
-    b.extend(b"fmt "); b.extend(16u32.to_le_bytes()); b.extend(3u16.to_le_bytes()); b.extend((k as u16).to_le_bytes());
-    b.extend(48000u32.to_le_bytes()); b.extend((48000u32 * 4 * k as u32).to_le_bytes()); b.extend((4 * k as u16).to_le_bytes()); b.extend(32u16.to_le_bytes());
-    b.extend(b"data"); b.extend((data as u32).to_le_bytes());
-    for i in 0..n { for c in chs { b.extend(c[i].to_le_bytes()); } }
-    b
-}
 
 fn scratch(what: &str) -> Result<std::path::PathBuf> {
     let d = std::env::temp_dir().join(format!("togeda-{what}-{}", &uuid().replace('-', "")[..6]));
     std::fs::create_dir_all(&d)?;
     Ok(d)
 }
-fn safe_file(n: &str) -> String { n.chars().map(|c| if "/\\:*?\"<>|".contains(c) { ' ' } else { c }).collect() }
 fn slice_chars(n: &str, k: usize) -> String { let u: Vec<u16> = n.encode_utf16().take(k).collect(); String::from_utf16_lossy(&u) }
 
 fn reverse(o: &mut Open, a: &Args) -> Result<Out> {
@@ -156,7 +143,7 @@ fn reverse(o: &mut Open, a: &Args) -> Result<Out> {
             lo = (lo - 2.0 * RATE).max(0.0); hi = frames.min(hi + 2.0 * RATE);
             let out_ch: Vec<Vec<f32>> = src.iter().map(|ch| (0..(hi - lo) as usize).map(|i| ch[hi as usize - 1 - i]).collect()).collect();
             let path = tmp.join(format!("{} Reversed.wav", safe_file(&slice_chars(&first.name, 50))));
-            std::fs::write(&path, float_wav(&out_ch))?;
+            std::fs::write(&path, float_wav(&out_ch, &[]))?;
             let file = add_audio(o, &path.to_string_lossy())?;
             for c in list {
                 // cutting.ts reversedPlace
@@ -189,7 +176,6 @@ fn consolidate(o: &mut Open, a: &Args) -> Result<Out> {
             let t = find_track(&sg, r)?.clone();
             if t.kind != "audio" || t.midi || t.group || t.vca { bail!("{}: Consolidate is for audio tracks", t.name); }
             if !t.lanes.is_empty() { bail!("{} has takes: use the takes you want, then commit the track", t.name); }
-            if o.ed.shut(&t.id) { bail!("{} is protected", t.name); }
             let own: Vec<Clip> = sg.clips.iter().map(|c| Clip::clone(c)).filter(|c| c.span.t == t.id && c.lane.is_none() && !c.mute && c.blob.is_some()).collect();
             if own.is_empty() { bail!("{} has no audio clips", t.name); }
             let s = match a.str("from") { Some(x) => tick(&sg, &x)?, None => own.iter().map(|c| c.span.s).fold(f64::INFINITY, f64::min) };
@@ -218,7 +204,6 @@ fn consolidate(o: &mut Open, a: &Args) -> Result<Out> {
     text(out.join("\n"))
 }
 
-fn fx_off(t: &togeda_project::types::Track, s: &togeda_project::types::FxSlot) -> bool { t.off || s.bypass || s.rack.as_ref().is_some_and(|r| t.racks.iter().any(|x| &x.id == r && x.bypass)) }
 
 /// Commit Track headless (togeda.ts `commitTrack`, as arrange/commit.ts): the track's stem For Mixing (its plug-ins printed,
 /// pre-fader) from its first clip to where its tail falls silent, onto a new track under it that takes over its volume,

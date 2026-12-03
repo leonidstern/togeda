@@ -21,7 +21,7 @@
 //                                             only while it still has that ETag (412 if not)
 //   DELETE /internal/staging-stale            staged files older than 9 days -> {more, cursor}; ask again with ?cursor=<cursor> while more
 //   PUT  /internal/derived/<hex>/<peaks-v1|opus-v1>
-// and for the relay and api (services/common/src/store.rs):
+// and for the api (services/common/src/store.rs):
 //   GET|PUT|DELETE /internal/doc/<project>/<project|comments>/<seq>   packed history (CD-58)
 //   GET|PUT        /internal/fx/<project>/<hex>                       plug-in settings, written once
 //   GET|PUT        /internal/preset/<user>/<hex>                      a preset's plug-in settings, written once
@@ -45,7 +45,7 @@ const INTERNAL = new RegExp(`^/internal/(staging|promote|derived)/(${UUID}|${HAS
 const CLEANUP = new RegExp(`^/internal/(?:project/(${UUID})|blob/(${HASH})|(staging-stale))$`);
 const PROJECT_FILE = new RegExp(`^/internal/(doc/${UUID}/(?:project|comments)/\\d{1,18}|(?:fx|preset)/${UUID}/${HASH}|card/${UUID}/(?:song|${UUID}(?:\\.cover)?))$`);
 const SINGLE_PUT_MAX = 16 << 20;
-const PROJECT_FILE_MAX = 95 << 20; // relay room.rs PACK_MAX_BYTES; Workers take request bodies up to 100 MB
+const PROJECT_FILE_MAX = 95 << 20; // services/common history.rs PACK_MAX_BYTES; Workers take request bodies up to 100 MB
 const MAX_FILE = 2_000_000_000;
 // R2's smallest part (all but the last): a file of `size` needs at most this many.
 const MIN_PART = 5 << 20;

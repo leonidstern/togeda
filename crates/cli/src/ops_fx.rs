@@ -171,7 +171,12 @@ pub fn preset_name(b64: Option<&str>) -> Option<String> {
 
 /// togeda.ts `storedState`: a slot's settings, inline or by hash in the file.
 pub fn stored_state(o: &Open, s: &FxSlot) -> Option<String> {
-    s.state.clone().or_else(|| s.state_hash.as_ref().and_then(|h| o.plugins.get(h)).map(|b| String::from_utf8_lossy(b).to_string()))
+    s.state.clone().or_else(|| s.state_hash.as_ref().and_then(|h| o.plugins.get(h)).map(|b| part_state(b)))
+}
+/// A plug-in part as settings (base64): the app keeps the bytes themselves, this command kept their base64 text.
+pub fn part_state(b: &[u8]) -> String {
+    let text = !b.is_empty() && b.iter().all(|c| c.is_ascii_alphanumeric() || b"+/=\r\n".contains(c));
+    if text { String::from_utf8_lossy(b).to_string() } else { crate::host::base64(b) }
 }
 /// `slotState`: what a plug-in gets here. A drum kit's `togeda-audio:` sounds need this folder's Audio Files.
 pub fn slot_state(o: &Open, s: &FxSlot) -> Result<Option<String>> {
@@ -340,6 +345,13 @@ pub fn in_units(v: &str) -> bool {
 
 struct Shown { name: String, v: f64, text: String, asked: Option<String> }
 
+/// The values tried to find a value by its words: every step of a stepped parameter (a choice knob's 64 names all
+/// read), else 21 points across.
+fn probe_points(steps: i64) -> Vec<f64> {
+    let n = if (2..=128).contains(&steps) { steps - 1 } else { 20 };
+    (0..=n).map(|i| i as f64 / n as f64).collect()
+}
+
 /// togeda.ts `setParamShown`: a parameter set through the plug-in host so its own text comes back.
 fn set_param_shown(o: &mut Open, tid: &str, tname: &str, s: &FxSlot, want: &str, value: &str) -> Result<Option<Shown>> {
     if host::host_bin().is_none() || s.plugin.starts_with("Hardware:") { return Ok(None); }
@@ -373,10 +385,13 @@ fn set_param_shown(o: &mut Open, tid: &str, tname: &str, s: &FxSlot, want: &str,
                 tried.push((r.0, r.1, n));
                 Ok(tried.len() - 1)
             };
-            for i in 0..=20 { at(&mut h, i as f64 / 20.0, &mut tried)?; }
+            for v in probe_points(par.get("steps").and_then(Value::as_i64).unwrap_or(0)) { at(&mut h, v, &mut tried)?; }
             let named = tried.iter().find(|x| x.1.trim().to_lowercase() == word).or_else(|| tried.iter().find(|x| x.1.to_lowercase().contains(&word))).cloned();
+            let exact = tried.iter().find(|x| x.1.trim().to_lowercase() == word).cloned();
             let has_digit = word.chars().any(|c| c.is_ascii_digit());
-            if goal.is_none() || (named.is_some() && !has_digit) {
+            // A step named exactly as asked ("1/16 T", "Tape") wins over reading the words as a number.
+            if let Some(x) = exact { best = set(&mut h, x.0)?; }
+            else if goal.is_none() || (named.is_some() && !has_digit) {
                 let Some(nm) = named else { bail!("{} never shows \"{value}\" (it goes {} to {})", sv(&par, "name"), tried[0].1, tried[tried.len() - 1].1) };
                 best = set(&mut h, nm.0)?;
             } else {
@@ -509,7 +524,7 @@ fn fx_op(o: &mut Open, a: &Args) -> Result<Out> {
         "rack" => {
             let keys: Vec<String> = args.iter().map(|r| slot(&cur(o), r).map(|s| s.key.clone())).collect::<Result<_>>()?;
             if keys.is_empty() { return Err(crate::util::usage("rack <n…>: the plug-ins to group")); }
-            let Some(id) = o.ed.group_fx(&tid, &keys) else { bail!("{} is protected", tr.name) };
+            let Some(id) = o.ed.group_fx(&tid, &keys) else { bail!("{}: nothing to group", tr.name) };
             if let Some(n) = a.str("name") { o.ed.set_rack(&tid, &id, RackFields { name: Some(n.chars().take(64).collect()), ..Default::default() }); }
             let name = cur(o).racks.iter().find(|r| r.id == id).map_or("Rack".to_string(), |r| r.name.clone());
             return t(format!("{} plug-ins in a rack ({name})", keys.len()));
@@ -662,6 +677,13 @@ pub const OPS_FX: &[Op] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn a_value_by_its_name_tries_every_choice_of_a_64_choice_knob() {
+        let p = probe_points(64);
+        assert_eq!((p.len(), p[0], p[63]), (64, 0.0, 1.0));
+        assert!((p[17] - 17.0 / 63.0).abs() < 1e-12, "step 18 of 64 is tried exactly");
+        assert_eq!(probe_points(0).len(), 21, "a knob without steps: 21 points across");
+    }
     #[test]
     fn spectrasonics_is_always_the_au_first() {
         let hidden = vec!["AU".to_string()];

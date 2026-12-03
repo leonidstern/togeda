@@ -1,5 +1,6 @@
 //! MIDI commands of `togeda.ts` (model work only): cc, scale, role, alias, transform, bars, grid, copy-bars, harmony,
 //! midi-import, midi-export. Same words as the Node CLI; the note tools are midi.rs (midiTools.ts).
+use crate::project::song;
 use togeda_project::util::plural_s as plural;
 use crate::args::Args;
 use crate::json::*;
@@ -16,7 +17,6 @@ use togeda_project::tempo::PPQ;
 use togeda_project::types::{Clip, Note, Song};
 
 fn t(x: impl Into<String>) -> Result<Out> { Ok(Out::Text(x.into())) }
-fn song(o: &Open) -> std::rc::Rc<Song> { o.ed.song() }
 /// togeda.ts `num(a.flags[k], what)`: a flag with no value is JavaScript's `true`, which is 1.
 pub fn fnum(a: &Args, k: &str, what: &str) -> Result<Option<f64>> {
     match a.flags.get(k) { None => Ok(None), Some(None) => Ok(Some(1.0)), Some(Some(v)) => num_of(v, what).map(Some) }
@@ -174,7 +174,7 @@ fn settings(o: &Open, a: &Args) -> Result<Set> {
     s.length = fnum(a, "length", "length")?.map(|x| js_round(x * 960.0));
     if let Some(gn) = a.str("groove") {
         let sg = song(o);
-        let gs: Vec<Groove> = sg.grooves.iter().filter_map(read_groove).collect();
+        let gs: Vec<Groove> = sg.grooves.iter().filter_map(Groove::read).collect();
         match gs.iter().find(|g| g.name == gn) {
             Some(g) => s.groove = Some(g.clone()),
             None => { let names = gs.iter().map(|g| g.name.clone()).collect::<Vec<_>>().join(", "); bail!("no groove \"{gn}\": {}", if names.is_empty() { "none yet (togeda music <file> --groove-to <project>)".to_string() } else { names }) }
@@ -188,12 +188,6 @@ fn settings(o: &Open, a: &Args) -> Result<Set> {
     s.shift = fnum(a, "shift", "shift")?;
     s.scatter = fnum(a, "scatter", "scatter")?;
     Ok(s)
-}
-/// midiTools.ts readGroove.
-fn read_groove(v: &Value) -> Option<Groove> {
-    let name = v.get("name")?.as_str()?.to_string();
-    let list = |k: &str| -> Option<Vec<f64>> { let a = v.get(k)?.as_array()?; if a.len() != 16 { return None; } a.iter().map(|x| x.as_f64().filter(|f| f.is_finite())).collect() };
-    Some(Groove { name, offsets: list("offsets")?.into_iter().map(|x| x.clamp(-0.5, 0.5)).collect(), accents: list("accents")?.into_iter().map(|x| x.clamp(0.0, 1.0)).collect() })
 }
 
 fn transform_op(o: &mut Open, a: &Args) -> Result<Out> {
@@ -315,7 +309,7 @@ fn transform_notes(o: &mut Open, id: &str, tool: &str, set: &Set, ids: Option<&[
     drop(sg);
     let done = o.ed.edit_notes_full(id, &put, &[], false, true);
     if done.locked > 0 && done.ids.is_some() { eprintln!("{} locked note{} left as {} (locked for agents)", done.locked, if done.locked == 1 { "" } else { "s" }, if done.locked == 1 { "it is" } else { "they are" }); }
-    match done.ids { Some(v) => Ok(v.len()), None => bail!("{}", if c.nl { format!("{} is locked for agents", c.name) } else { "the track is protected".into() }) }
+    match done.ids { Some(v) => Ok(v.len()), None => bail!("{}", if c.nl { format!("{} is locked for agents", c.name) } else { "the clip isn't a MIDI clip on a MIDI track".into() }) }
 }
 
 fn strokes(o: &mut Open, a: &Args, ids: &[String]) -> Result<Out> {
@@ -435,7 +429,7 @@ pub fn edit_bars(o: &mut Open, track: &str, bars: &str, clear: bool, add: &[Valu
     }
     if !add.is_empty() {
         if clips.is_empty() {
-            let Some(id) = o.ed.add_midi_clip(track, a, b - a, Some("MIDI"), &[], None, true) else { bail!("{} is protected", tr.name) };
+            let Some(id) = o.ed.add_midi_clip(track, a, b - a, Some("MIDI"), &[], None, true) else { bail!("couldn\'t add a MIDI clip on {}", tr.name) };
             clips = vec![song(o).clips.iter().find(|c| c.id == id).map(|c| (**c).clone()).unwrap()];
         }
         let first = bars.split('-').next().unwrap_or("");
@@ -577,7 +571,6 @@ fn grid(o: &mut Open, a: &Args) -> Result<Out> {
 
 pub struct HarmonyBar { pub bar: f64, pub chord: String, pub out_of_scale: Vec<String>, pub clashes: Vec<String>, pub notes: Vec<(String, usize)>, pub rough: f64, pub worst: f64, pub periodicity: f64, pub low: Vec<String> }
 pub struct Harmony { pub scale: Option<String>, pub bars: Vec<HarmonyBar>, pub bass_high: Vec<String> }
-fn uniq(v: impl Iterator<Item = String>) -> Vec<String> { let mut o: Vec<String> = vec![]; for x in v { if !o.contains(&x) { o.push(x); } } o }
 
 /// midiOps.ts harmony.
 pub fn harmony(s: &Song, bars: Option<&str>) -> Result<Harmony> {
@@ -681,7 +674,7 @@ fn midi_import(o: &mut Open, a: &Args) -> Result<Out> {
         let ticks = bar.max((end / bar).ceil() * bar);
         let notes: Vec<(i64, f64, f64, i64)> = part.notes.iter().map(|n| (n.p, js_round(n.t * PPQ), js_round(n.d * PPQ).max(1.0), n.v)).collect();
         let cname = if part.name.is_empty() { name.clone() } else { part.name.clone() };
-        let Some(id) = o.ed.add_midi_clip(&tr, at, ticks, Some(if cname.is_empty() { "MIDI" } else { &cname }), &notes, None, false) else { bail!("{} is protected", onto.as_ref().map_or(tr.as_str(), |t| t.name.as_str())) };
+        let Some(id) = o.ed.add_midi_clip(&tr, at, ticks, Some(if cname.is_empty() { "MIDI" } else { &cname }), &notes, None, false) else { bail!("couldn\'t add a MIDI clip on {}", onto.as_ref().map_or(tr.as_str(), |t| t.name.as_str())) };
         out.push((id, tr, part.notes.len()));
     }
     o.ed.commit();

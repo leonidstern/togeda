@@ -1,6 +1,7 @@
 //! `offer` (togeda.ts `offerCmd`, web/src/arrange/offers.ts): sounds to try in one place. Ported: `--list`, `--keep`,
 //! `--clear` and new audio options for a clip from files or `--cut` with `--no-match`. Everything that needs a render,
 //! a measure, Freesound, the plug-in host or a kit's pads says it isn't ported yet.
+use crate::project::song;
 use crate::args::Args;
 use crate::json::num;
 use crate::ops_core::{add_audio, Out};
@@ -16,7 +17,6 @@ const MAX_OFFERS: usize = 8;
 const RATE: f64 = 48000.0;
 const PLUGIN_FOLDER: &str = "Claude";
 
-fn song(o: &Open) -> std::rc::Rc<Song> { o.ed.song() }
 fn text(s: String) -> Result<Out> { Ok(Out::Text(s)) }
 fn nope(what: &str) -> anyhow::Error { anyhow!("offer: {what} isn't built yet") }
 
@@ -134,7 +134,7 @@ pub fn offer(o: &mut Open, a: &Args) -> Result<Out> {
     if a.has("list") { o.read_only = true; return text(shown(&song(o), &place)); }
     if a.has("clear") {
         if !offered { bail!("nothing changed ({w} has no sounds to try)"); }
-        if !write(o, &place, None) { bail!("{w} can't be changed (protected or locked)"); }
+        if !write(o, &place, None) { bail!("{w} can't be changed (locked)"); }
         return text(format!("{w}: sounds to try cleared (what plays stays)"));
     }
     if let Some(want) = a.str("keep") {
@@ -306,7 +306,7 @@ pub fn offer(o: &mut Open, a: &Args) -> Result<Out> {
     if next.len() > room {
         bail!("{w}: at most {MAX_OFFERS} sounds to try a place, and these would make {} (--replace swaps the ones there, --clear takes them off)", next.len() - (room - MAX_OFFERS));
     }
-    if !write(o, &place, Some(next)) { bail!("{w} can't be changed (protected or locked)"); }
+    if !write(o, &place, Some(next)) { bail!("{w} can't be changed (locked)"); }
     let mut out = vec![shown(&song(o), &place), "  Nothing heard changed: the person steps through them with ‹ › while playing and keeps one.".to_string()];
     if is_fx { out.push("  In the plug-in card's sound line, Claude list.".to_string()); }
     text(out.join("\n"))

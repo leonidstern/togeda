@@ -10,9 +10,9 @@
 #     Helpers/Togeda Helper.app        plug-in scans (native/helpers/Helper.cpp)
 #     Helpers/Togeda Plug-ins.app      plug-ins in their own process, with their windows (PluginHelper.mm)
 #     Helpers/cli/                     the `togeda` command for agents (crates/cli) and the tools it runs beside it:
-#                                      togeda-render, daw-bridge-headless, togeda-picture, and togeda-play (the
-#                                      engine with no window, for `togeda play` and tui's Space). The app points
-#                                      ~/.togeda/bin/togeda at it when it starts (editor_core::cli_shim).
+#                                      togeda-render, daw-bridge-headless and togeda-picture. The live player
+#                                      togeda-play is not here: it ships only with the npm CLI (Leo 2026-12-03).
+#                                      The app points ~/.togeda/bin/togeda at it when it starts (editor_core::cli_shim).
 #     Resources/AppIcon.icns
 #
 # Usage: crates/app/macos/bundle.sh [--dev] [--universal] [--out DIR]
@@ -78,13 +78,9 @@ build_one() {
   cmake --build "$cmake_build" --target togeda-render daw-bridge-headless togeda-picture
   # The command's own profile (Cargo.toml [profile.cli]): no debug info, stripped, whole-program LTO.
   if [ -n "$triple" ]; then cargo build --profile cli -p togeda-cli --target "$triple"; else cargo build --profile cli -p togeda-cli; fi
-  # The live player builds with the engine's release build (it links libtogeda_engine).
-  if [ -n "$triple" ]; then cargo build --release -p togeda-play --target "$triple"; else cargo build --release -p togeda-play; fi
   CLI_DIR=$rel/bundle-cli
   rm -rf "$CLI_DIR" && mkdir -p "$CLI_DIR"
-  cp "${rel%/release}/cli/togeda" "$rel/togeda-play" "$CLI_DIR/"
-  # (togeda-play finds the engine in Contents/Frameworks: its build.rs adds @executable_path/../../Frameworks)
-  install_name_tool -delete_rpath "$(dirname "$ENGINE")" "$CLI_DIR/togeda-play" 2>/dev/null || true
+  cp "${rel%/release}/cli/togeda" "$CLI_DIR/"
   local t f
   for t in $CLI_TOOLS; do
     f=$(find "$cmake_build" -maxdepth 2 -type f -name "$t" | head -1)
@@ -139,9 +135,9 @@ if [ $UNIVERSAL = 1 ]; then
   join "$C/Frameworks/libtogeda_engine.dylib" "$X_ENGINE"
   join "$C/Helpers/Togeda Helper.app/Contents/MacOS/Togeda Helper" "$X_HELPER/Contents/MacOS/Togeda Helper"
   join "$C/Helpers/Togeda Plug-ins.app/Contents/MacOS/Togeda Plug-ins" "$X_PLUGINS/Contents/MacOS/Togeda Plug-ins"
-  for t in togeda togeda-play $CLI_TOOLS; do join "$C/Helpers/cli/$t" "$X_CLI_DIR/$t"; chmod 755 "$C/Helpers/cli/$t"; done
+  for t in togeda $CLI_TOOLS; do join "$C/Helpers/cli/$t" "$X_CLI_DIR/$t"; chmod 755 "$C/Helpers/cli/$t"; done
   for f in "$C/MacOS/Togeda" "$C/Frameworks/libtogeda_engine.dylib" "$C/Helpers/Togeda Helper.app/Contents/MacOS/Togeda Helper" \
-      "$C/Helpers/Togeda Plug-ins.app/Contents/MacOS/Togeda Plug-ins" "$C/Helpers/cli/togeda" "$C/Helpers/cli/togeda-play" "$C/Helpers/cli/togeda-render" \
+      "$C/Helpers/Togeda Plug-ins.app/Contents/MacOS/Togeda Plug-ins" "$C/Helpers/cli/togeda" "$C/Helpers/cli/togeda-render" \
       "$C/Helpers/cli/daw-bridge-headless" "$C/Helpers/cli/togeda-picture"; do
     archs=" $(lipo -archs "$f") "
     case "$archs" in *" arm64 "*) ;; *) echo "$f has no arm64 ($archs)" >&2; exit 1 ;; esac
@@ -167,7 +163,6 @@ if [ -d "$C/Frameworks/Sparkle.framework" ]; then "${SIGN[@]}" "$C/Frameworks/Sp
 # The command's tools: the headless plug-in host loads plug-ins, so it takes the helpers' entitlements.
 for t in togeda togeda-render togeda-picture; do "${SIGN[@]}" "$C/Helpers/cli/$t"; done
 "${SIGN[@]}" --entitlements "$ENT" "$C/Helpers/cli/daw-bridge-headless"
-"${SIGN[@]}" --entitlements "$ENT" "$C/Helpers/cli/togeda-play"
 "${SIGN[@]}" --entitlements "$ENT" "$C/Helpers/Togeda Helper.app"
 "${SIGN[@]}" --entitlements "$ENT" "$C/Helpers/Togeda Plug-ins.app"
 "${SIGN[@]}" --entitlements "$ENT" "$APP"

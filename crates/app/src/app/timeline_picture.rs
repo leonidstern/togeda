@@ -94,7 +94,7 @@ impl Timeline {
             window_bounds: Some(gpui::WindowBounds::Windowed(gpui::Bounds::centered(None, size, cx))),
             ..Default::default()
         };
-        let opened = cx.open_window(opts, |window, cx| {
+        let opened = cx.open_window(crate::kit::theme::p3_window(opts), |window, cx| {
             window.on_window_should_close(cx, move |_, cx| {
                 let _ = me.update(cx, |t, cx| { t.picture_top = None; cx.notify() });
                 true

@@ -2,7 +2,7 @@
 //! native/include/daw/snapshot_io.h. Little endian; a record is u8 op, u32 n, then n bytes.
 
 #[derive(Clone, Copy)]
-enum Op { Begin = 1, Track, Vca, Return, Send, Out, Auto, Master, MasterLink, Env, Clip, Note, Ctrl }
+enum Op { Begin = 1, Track, Vca, Return, Send, Out, Auto, Master, MasterLink, Env, Clip, Note, Ctrl, Side }
 
 #[derive(Default)]
 pub struct SnapshotWriter { buf: Vec<u8>, head: usize, envs: i32 }
@@ -37,6 +37,8 @@ impl SnapshotWriter {
         self.done();
     }
     pub fn out(&mut self, i: u32, to: i32) { self.op(Op::Out); self.u32(i); self.i32(to); self.done(); }
+    /// Track i's plug-ins hear track `from` (before its plug-ins) as their sidechain (user devices).
+    pub fn side(&mut self, i: u32, from: i32) { self.op(Op::Side); self.u32(i); self.i32(from); self.done(); }
     /// An automation lane: kind 0 volume (fader positions), 1 pan, 2 the VCA's volume; track -1 is Main.
     pub fn auto(&mut self, i: i32, kind: u8, pts: &[(f64, f64)]) {
         self.op(Op::Auto);

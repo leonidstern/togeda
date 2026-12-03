@@ -1,6 +1,6 @@
-//! Track actions on the headers (web Headers.tsx, main.tsx `protectTracks`, `toggleInactive`, the track menu's
+//! Track actions on the headers (web Headers.tsx, main.tsx `toggleInactive`, the track menu's
 //! Rename Track, Timebase and Record Enable): a double-click on the name types a new one in place, the chips under
-//! it say Protected by, Inactive and Time, the round button arms the track, and the header's right-click menu has the
+//! it say Inactive and Time, the round button arms the track, and the header's right-click menu has the
 //! shared switches. Where the web acts on the selected tracks when the clicked one is among them, so do these.
 use super::{Timeline, HEADER_W};
 use crate::header::{self, Head, Hit};
@@ -9,7 +9,6 @@ use crate::kit::field::{FieldEvent, TextField};
 use crate::kit::menu::MenuItem;
 use crate::kit::access::{self, Kind, Nudge, Spot};
 use gpui::{prelude::*, px, App, Context, Entity, WeakEntity, Window};
-use project::edit::Editor;
 
 /// A track's name being typed in place, over its header.
 pub struct HeadNaming { pub track: String, pub x: f32, pub field: Entity<TextField>, /** a clip's name bar instead: its id and the field's width */ pub clip: Option<(String, f32)> }
@@ -80,7 +79,6 @@ impl Timeline {
             midi: t.midi, takes: t.lanes.len(), members, vca: t.vca, groups, safe: t.safe,
             time: t.timebase == "time",
             off: t.off,
-            protect: t.protect.as_ref().and_then(|p| p["name"].as_str()).map(str::to_string),
             armed: self.mix.read(cx).armed.as_deref() == Some(id),
             can_arm: header::can_arm(t),
             label: (doc.read(cx).song.tracks.iter().position(|x| x.id == id).unwrap_or(0) + 1).to_string(),
@@ -100,11 +98,6 @@ impl Timeline {
     pub(super) fn name_dys(&self) -> std::collections::HashMap<String, (f32, f32)> {
         self.data.painted.lock().unwrap().iter().map(|(k, p)| (k.clone(), (p.indent, (p.name.2 - header::NAME_DY.1).max(0.0)))).collect()
     }
-    /// A write whose protected-track refusal is said in the info bar, as the web's toast.
-    pub(super) fn write_say(&mut self, name: &str, cx: &mut Context<Self>, f: impl FnOnce(&mut Editor)) {
-        if let Some(Some(r)) = self.write(name, cx, |e| { f(e); e.refused.take() }) { self.status(header::refused_said(&r.track, &r.by)); }
-    }
-
     /// The accessible controls over the visible headers and Main's (see `head_spots`), invisible, in the canvas's place.
     pub(super) fn head_a11y_elements(&self, cx: &mut Context<Self>) -> Vec<gpui::AnyElement> {
         let Some(doc) = self.doc.clone() else { return vec![] };
@@ -258,7 +251,7 @@ impl Timeline {
         let s = typed.trim().to_string();
         if s.is_empty() || s == self.track_name(id, cx) { return; }
         let k = id.to_string();
-        self.write_say("Rename Track", cx, |e| e.set_track(&k, project::edit::TrackFields { name: Some(s), ..Default::default() }));
+        self.write("Rename Track", cx, |e| e.set_track(&k, project::edit::TrackFields { name: Some(s), ..Default::default() }));
     }
     /// The name field in the name's own place (None when the track scrolled out of view): the same words in the same
     /// size, a box just round them up to Record Enable, as Finder and Logic rename in place.
@@ -283,21 +276,7 @@ impl Timeline {
         )).with_priority(1).into_any_element())
     }
 
-    /// Protect Track / Unprotect Track on the track or the selected tracks with it: shared, one Undo step.
-    pub(super) fn protect_tracks(&mut self, id: &str, cx: &mut Context<Self>) {
-        let Some(doc) = self.doc.clone() else { return };
-        let song = doc.read(cx).song.clone();
-        let ids: Vec<String> = self.picked(id, cx).into_iter().filter(|x| song.tracks.iter().any(|t| &t.id == x && !t.group && !t.vca)).collect();
-        if ids.is_empty() { return; }
-        let was = song.tracks.iter().find(|t| t.id == id).and_then(|t| t.protect.clone());
-        let on = was.is_none();
-        let who = doc.read(cx).editor().user.clone();
-        let names: Vec<String> = ids.iter().map(|i| self.track_name(i, cx)).collect();
-        self.write(if on { "Protect Track" } else { "Unprotect Track" }, cx, |e| e.set_protected(&ids, on, &who));
-        let by = was.as_ref().and_then(|p| p["name"].as_str()).map(str::to_string);
-        self.status(header::protect_said(&names, on, by.as_deref(), &who));
-    }
-    /// Make Inactive / Make Active: no playback and no plug-ins, for everyone.
+    /// Make Inactive / Make Active: no playback and no plug-ins.
     pub(super) fn make_inactive(&mut self, id: &str, cx: &mut Context<Self>) {
         let Some(doc) = self.doc.clone() else { return };
         let song = doc.read(cx).song.clone();
@@ -305,7 +284,7 @@ impl Timeline {
         if ids.is_empty() { return; }
         let off = !song.tracks.iter().find(|t| t.id == id).is_some_and(|t| t.off);
         let names: Vec<String> = ids.iter().map(|i| self.track_name(i, cx)).collect();
-        self.write_say(if off { "Make Inactive" } else { "Make Active" }, cx, |e| e.set_inactive(&ids, off));
+        self.write(if off { "Make Inactive" } else { "Make Active" }, cx, |e| e.set_inactive(&ids, off));
         self.status(header::inactive_said(&names, off));
     }
     /// Timebase: Bars follow the tempo, Time stays at its time. `all` sets every track.
@@ -314,7 +293,7 @@ impl Timeline {
         let song = doc.read(cx).song.clone();
         let ids: Vec<String> = if all { song.tracks.iter().map(|t| t.id.clone()).collect() } else { self.picked(id, cx) };
         let ids: Vec<String> = ids.into_iter().filter(|x| song.tracks.iter().any(|t| &t.id == x && t.kind != "return" && !t.vca)).collect();
-        self.write_say("Timebase", cx, |e| e.set_timebase(&ids, tb));
+        self.write("Timebase", cx, |e| e.set_timebase(&ids, tb));
     }
 
     /// Role: the picked tracks' part (None, Drums, Bass, Chords, Lead, Pad), one "Role" Undo step.
@@ -323,13 +302,13 @@ impl Timeline {
         let song = doc.read(cx).song.clone();
         let ids: Vec<String> = self.picked(id, cx).into_iter().filter(|x| song.tracks.iter().any(|t| &t.id == x && t.kind == "audio" && !t.vca && !t.group)).collect();
         if ids.is_empty() { return; }
-        self.write_say("Role", cx, |e| for x in &ids { e.set_track_role(x, role); });
+        self.write("Role", cx, |e| for x in &ids { e.set_track_role(x, role); });
     }
 
-    /// The header menu's items for this track (Rename Track…, Timebase ▸, Make Inactive, Protect Track), after Track Color.
+    /// The header menu's items for this track (Rename Track…, Timebase ▸, Make Inactive), after Track Color.
     pub(super) fn head_menu(&self, id: &str, me: &WeakEntity<Timeline>, cx: &App) -> (Vec<MenuItem>, Vec<MenuItem>) {
         let Some(t) = self.doc.as_ref().and_then(|d| d.read(cx).song.tracks.iter().find(|t| t.id == id).cloned()) else { return (vec![], vec![]) };
-        let (i1, i2, i3, i4, i5) = (t.id.clone(), t.id.clone(), t.id.clone(), t.id.clone(), t.id.clone());
+        let (i1, i2, i3, i4) = (t.id.clone(), t.id.clone(), t.id.clone(), t.id.clone());
         let timed = t.kind != "return" && !t.vca;
         let before = vec![MenuItem::new("Rename Track…", {
             let me = me.clone();
@@ -364,9 +343,6 @@ impl Timeline {
         }
         if !t.vca {
             after.push(MenuItem::new(if t.off { "Make Active" } else { "Make Inactive" }, act(me, move |tl, cx| tl.make_inactive(&i4, cx))));
-        }
-        if !t.group && !t.vca {
-            after.push(MenuItem::new("Protect Track", act(me, move |tl, cx| tl.protect_tracks(&i5, cx))).checked(t.protect.is_some()));
         }
         // Safe mode, one track at a time (REAPER's FX online): this track's plug-ins load, the rest stay off.
         if !t.fx.is_empty() && self.live().is_some_and(|l| l.safe_off(&t.id)) {

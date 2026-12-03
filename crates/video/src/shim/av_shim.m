@@ -102,12 +102,20 @@ void *tv_open(const char *path, tv_info *info, char *err, size_t errcap) {
     }
 }
 
+// Frames in Display P3 for a window color-managed in Display P3 (tv_display_p3); else the video's own RGB.
+static BOOL tv_p3 = NO;
+void tv_display_p3(int on) { tv_p3 = on != 0; }
+
 static BOOL start_reader(TVHandle *h, double t_abs, char *err, size_t errcap) {
     [h dropReader];
     NSError *e = nil;
     AVAssetReader *r = [AVAssetReader assetReaderWithAsset:h.asset error:&e];
     if (!r) { put_err(err, errcap, e.localizedDescription ?: @"AVAssetReader failed"); return NO; }
-    NSDictionary *settings = @{(id)kCVPixelBufferPixelFormatTypeKey: @(kCVPixelFormatType_32BGRA)};
+    NSMutableDictionary *settings = [@{(id)kCVPixelBufferPixelFormatTypeKey: @(kCVPixelFormatType_32BGRA)} mutableCopy];
+    // In P3 the decoder converts the primaries; the transfer stays the video's (Rec. 709), so the tones are as before.
+    if (tv_p3) settings[AVVideoColorPropertiesKey] = @{AVVideoColorPrimariesKey: AVVideoColorPrimaries_P3_D65,
+                                                       AVVideoTransferFunctionKey: AVVideoTransferFunction_ITU_R_709_2,
+                                                       AVVideoYCbCrMatrixKey: AVVideoYCbCrMatrix_ITU_R_709_2};
     AVAssetReaderTrackOutput *o = [AVAssetReaderTrackOutput assetReaderTrackOutputWithTrack:h.track outputSettings:settings];
     o.alwaysCopiesSampleData = NO;
     if (![r canAddOutput:o]) { put_err(err, errcap, @"can't add the video output"); return NO; }

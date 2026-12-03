@@ -221,13 +221,10 @@ fn guide(rest: &[String]) -> Result<String> {
     Ok(all)
 }
 
-/// Every command, as `togeda help` lists them in the Node CLI (the brief names commands this CLI doesn't have yet too).
-const HELP: &str = include_str!("data/help.txt");
-const OP_USAGES: &str = include_str!("data/usages.txt");
 fn agent_brief(rest: &[String]) -> String {
     let full = rest.iter().any(|x| x == "--full") || std::env::var("TOGEDA_BRIEF").is_ok_and(|v| v == "full");
     let guide = guide_all();
-    let all = HELP.trim_end_matches('\n');
+    let all = crate::help_lines().join("\n");
     if full {
         let head = include_str!("data/brief_full_head.txt").trim_end_matches('\n');
         return format!("{head}\n\n{guide}\n\n## Every command (togeda help)\n{all}");
@@ -235,10 +232,8 @@ fn agent_brief(rest: &[String]) -> String {
     let head = include_str!("data/brief_slim_head.txt").trim_end_matches('\n');
     let sections = sections_of(&guide);
     let keep: Vec<&str> = sections.iter().copied().filter(|x| x.starts_with("## Asked from a comment") || x.starts_with("## How things are written")).collect();
-    let usages: Vec<&str> = OP_USAGES.lines().collect();
-    let ops_words: std::collections::HashSet<&str> = usages.iter().filter_map(|u| u.split(' ').next()).collect();
-    let mut index: Vec<String> = all.split('\n').filter(|l| l.starts_with("togeda ") && !ops_words.contains(l.split(' ').nth(1).unwrap_or(""))).map(|l| l.split_once("  ").map_or(l, |x| x.0).to_string()).collect();
-    index.extend(usages.iter().map(|u| format!("togeda {u}")));
+    let mut index: Vec<String> = all.split('\n').filter(|l| l.starts_with("togeda ") && crate::ops_core::find_op(l.split(' ').nth(1).unwrap_or("")).is_none()).map(|l| l.split_once("  ").map_or(l, |x| x.0).to_string()).collect();
+    index.extend(crate::ops_core::all_ops().filter(|o| o.name != "color").map(|o| format!("togeda {}", o.usage)));
     let names = sections[1..].iter().map(|x| format!("- {}", heading(x))).collect::<Vec<_>>().join("\n");
     format!("{head}\n\n{}\n\n## The guide's sections (togeda guide <section>)\n{names}\n\n## Every command (togeda help <command> for its help)\n{}", keep.join("\n"), index.join("\n"))
 }
@@ -250,13 +245,6 @@ mod tests {
     fn json_parse_keeps_order() {
         assert_eq!(parse_j("{\"b\": 1, \"a\": [true, null, \"x\\n\\u00e9\"], \"c\": {}}").unwrap().compact(), "{\"b\":1,\"a\":[true,null,\"x\\né\"],\"c\":{}}");
         assert!(parse_j("{").is_err());
-    }
-    #[test]
-    fn help_snapshot_covers_the_ported_commands() {
-        // The brief reads the Node CLI's help; every line this CLI's help prints must be one of its lines.
-        let node: std::collections::HashSet<&str> = HELP.lines().collect();
-        let missing: Vec<String> = crate::help_lines().into_iter().filter(|l| !l.is_empty() && !node.contains(l.as_str()) && !l.starts_with("togeda color ")).collect();
-        assert!(missing.is_empty(), "not in data/help.txt: {missing:?}");
     }
     #[test]
     fn locks_read_like_readextra() {

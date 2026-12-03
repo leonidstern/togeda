@@ -17,10 +17,14 @@ const TRACK_ROLES: [&str; 5] = ["drums", "bass", "chords", "lead", "pad"];
 const LAUNCH_Q: [&str; 9] = ["none", "1/16", "1/8", "1/4", "1/2", "1", "2", "4", "8"];
 pub const MAIN_OUT: &str = "master";
 
-/// Keys of each kind of map the reader models (everything else goes to `extra`).
+/// Keys of each kind of map the reader models (everything else goes to `extra`). `protect` and `tempoProtect` are
+/// Protect Track's marks in older files: known so they are left out, and nothing reads them (Leo 2026-12-03: nobody
+/// else edits a project).
 pub const TRACK_KEYS: &[&str] = &["kind", "name", "color", "volumeDb", "pan", "mute", "id", "tb", "out", "in", "group", "closed", "vca", "vcaOf", "mix", "safe", "off", "midi", "role", "protect", "deleted", "fx", "kitFrom"];
 pub const TRACK_PREFIXES: &[&str] = &["lane:", "comp:", "cmp:", "send:", "fx:", "rack:", "auto:"];
-pub const FX_KEYS: &[&str] = &["plugin", "name", "vendor", "format", "bypass", "state", "sh", "by", "pos", "rack", "kind", "knobs", "preset", "folded", "inst", "kit", "padMute", "padSolo", "was", "offers", "padOn", "deleted"];
+/// `lookFile` was Use Look in Project's look (removed, Leo 2026-12-03): an old project's is ignored here, kept out of
+/// `extra`, and dropped by the slot's next Configure write (`set_fx_look`).
+pub const FX_KEYS: &[&str] = &["plugin", "name", "vendor", "format", "bypass", "state", "sh", "by", "pos", "rack", "kind", "knobs", "lookFile", "preset", "folded", "inst", "kit", "padMute", "padSolo", "was", "offers", "padOn", "deleted"];
 pub const FX_PREFIXES: &[&str] = &["p:"];
 pub const RACK_KEYS: &[&str] = &["name", "bypass", "folded", "macros", "devices", "mc", "preset", "deleted"];
 pub const RACK_PREFIXES: &[&str] = &["mv:", "mn:", "map:"];
@@ -274,7 +278,8 @@ fn read_clip(id: &str, c: &V, ctx: &Ctx) -> Option<Clip> {
     let mut gp: Vec<(f64, f64)> = or(&PEER.gain_pts, mget(c, "gp")).map(|v| v.as_array().unwrap().iter().map(|p| (p[0].as_f64().unwrap(), p[1].as_f64().unwrap())).collect()).unwrap_or_default();
     gp.sort_by(|a, b| sorted_cmp(a.0, b.0));
     let midi = is_true(mget(c, "midi"));
-    let (mut notes, mut ml, mut nl, mut alias, mut cc) = (None, None, false, None, None);
+    let ml = read_ml(c); // a MIDI clip's loop in ticks, a looping audio clip's [start, length] in source frames
+    let (mut notes, mut nl, mut alias, mut cc) = (None, false, None, None);
     if midi {
         let mut ns: Vec<Note> = vec![];
         let mut lanes: BTreeMap<String, Vec<(f64, f64)>> = BTreeMap::new();
@@ -289,12 +294,9 @@ fn read_clip(id: &str, c: &V, ctx: &Ctx) -> Option<Clip> {
         }
         sort_notes(&mut ns);
         notes = Some(ns);
-        ml = read_ml(c);
         nl = is_true(mget(c, "nl"));
         alias = text(mget(c, "alias"));
         cc = (!lanes.is_empty()).then_some(lanes);
-    } else {
-        ml = read_ml(c); // a looping audio clip: [start, length] in source frames
     }
     let offers_list = mget(c, "offers").map(|_| or(&PEER.sound_offers, mget(c, "offers")).unwrap_or(Value::Array(vec![])));
     let (mut offers, mut offer_on) = (None, None);
@@ -425,7 +427,6 @@ fn read_node(n: &V, kind: &str, parent: Option<String>, depth: u32, ctx: &Ctx) -
         mix: if audio { or_str(mget(d, "mix")) } else { None },
         safe: is_true(mget(d, "safe")), off: is_true(mget(d, "off")), midi: audio && is_true(mget(d, "midi")),
         role: if audio { text(mget(d, "role")).filter(|r| TRACK_ROLES.contains(&r.as_str())) } else { None },
-        protect: mget(d, "protect").and_then(|p| { let j = json(p); PEER.protection.parse(Some(&j)).ok().map(|_| j) }),
         kit_from, extra: extra_of(d, TRACK_KEYS, TRACK_PREFIXES),
     }
 }
@@ -906,7 +907,7 @@ pub fn read_song_with(inp: Inputs, mut inc: Option<(&mut ReadCache, Dirty)>) -> 
     Song {
         project_id: inp.project_id, name, bpm, rate, sig, master_id, tempo_points, sig_changes, tracks, returns, main, routes, clips,
         auto_lanes, markers, sections, mix_groups, files, folders, scale, grooves,
-        score_plan: mget(meta, "scorePlan").map(json), tempo_protect: mget(meta, "tempoProtect").and_then(|p| { let j = json(p); PEER.protection.parse(Some(&j)).ok().map(|_| j) }),
+        score_plan: mget(meta, "scorePlan").map(json),
         picture, session, notes, agent_decisions, shifts: shift_out, comments, versions: inp.versions, plugins: inp.plugins, meta_extra, roots_extra,
         tempo: Some(ctx.tempo),
     }

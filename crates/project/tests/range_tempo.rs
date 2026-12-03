@@ -94,36 +94,6 @@ fn inserting_silence_inside_a_ramp_holds_the_tempo_and_the_music_after_keeps_its
     for b in 2..=8 { let now = bpm(&ed, (b + 2) as f64 * BAR + 2.0); assert!((now - before[b]).abs() < 0.5, "bar {b}: {now} vs {}", before[b]); }
 }
 
-#[test]
-fn delete_and_insert_time_refuse_while_the_tempo_track_is_protected() {
-    let mut ed = ramp_song();
-    ed.set_protected(&["tempo".to_string()], true, "Anna");
-    let was = ed.song().tempo.as_ref().unwrap().points.clone();
-    ed.delete_time(2.0 * BAR, 4.0 * BAR);
-    assert_eq!(ed.song().tempo.as_ref().unwrap().points, was);
-    ed.insert_time(2.0 * BAR, 2.0 * BAR);
-    assert_eq!(ed.song().tempo.as_ref().unwrap().points, was);
-    ed.set_protected(&["tempo".to_string()], false, "Anna");
-    ed.delete_time(2.0 * BAR, 4.0 * BAR);
-    assert_ne!(ed.song().tempo.as_ref().unwrap().points, was);
-}
-
-#[test]
-fn section_copies_and_deletes_refuse_while_the_tempo_track_is_protected() {
-    let mut ed = ramp_song();
-    ed.set_protected(&["tempo".to_string()], true, "Anna");
-    let was = ed.song().tempo.as_ref().unwrap().points.clone();
-    let mk = ed.add_marker(2.0 * BAR, "Verse");
-    let m = ed.song().markers.iter().find(|m| m.id == mk).unwrap().clone();
-    let n = ed.song().markers.len();
-    assert!(ed.copy_song_range(2.0 * BAR, 4.0 * BAR, 4.0 * BAR, Some(&m)).is_none(), "a copy with its marker returns the new marker's id only when it happens");
-    assert_eq!(ed.song().markers.len(), n, "no copied section");
-    ed.delete_song_range(Some(&mk), 2.0 * BAR, 4.0 * BAR);
-    let s = ed.song();
-    assert_eq!(s.tempo.as_ref().unwrap().points, was);
-    assert!(s.markers.iter().any(|m| m.id == mk), "the section stays");
-}
-
 fn sig_bar(ed: &Editor) -> f64 { ed.song().tempo.as_ref().unwrap().sigs[0].bar }
 
 #[test]

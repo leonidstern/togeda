@@ -13,8 +13,8 @@
 //! media edge to a temp file while hashing it; refuse it if the bytes do not
 //! match the claimed hash; probe and derive with `daw-media`; store peaks and
 //! proxy; copy the original to its content key if that key is empty; delete
-//! the staged copy; mark the blob ready and the project's ref verified; and
-//! `NOTIFY blob_state`, which the relay turns into `blob` frames (CD-79).
+//! the staged copy; mark the blob ready and the project's ref verified:
+//! the app and pages see it at their next `/v1/blobs/status` (CD-79).
 //! A picture copy (blob kind `video`, video design B) gets the same hash
 //! check and an MP4 check, and no peaks or proxy; a comment's voice note
 //! (kind `voice`) a WebM, Ogg or MP4 check, and none either; a quick copy
@@ -608,11 +608,6 @@ impl Jobs {
         .bind(&job.hash)
         .execute(&mut *tx)
         .await?;
-        let note = serde_json::json!({ "hash": job.hash, "state": state, "error": error });
-        sqlx::query("select pg_notify('blob_state', $1)")
-            .bind(note.to_string())
-            .execute(&mut *tx)
-            .await?;
         tx.commit().await?;
         if matches!(outcome, Outcome::Ready(..)) {
             // Best effort: the stale-staging sweep takes what this misses.

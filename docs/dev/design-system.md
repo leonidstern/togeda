@@ -17,6 +17,15 @@ names are semantic (what a value is for). `node design/tokens.mjs` writes the
 token block of theme.css and of theme.rs from it (between the `tokens.json: begin` and `end` lines); the check fails
 when either block was edited by hand, and still compares every color, size, corner and height of the two.
 
+Colors are written in OKLCH (`oklch(L% C H)`, Leo 2026-12-03, "do recs" on the OKLCH and P3 page): lightness, chroma
+and hue read as what you see, so a lighter or calmer step is one number. `design/oklch.mjs` turns each into the sRGB
+hex that theme.css, theme.rs and the checks use (the same 8-bit colors as before); a color outside sRGB is refused.
+The Mac app's windows are color-managed in Display P3 (`theme::p3_window`, GPUI's `use_display_p3`): every color is
+converted to its exact P3 numbers when drawn, so it looks the same as before, and picture frames (video, cut lists,
+code pictures) are decoded or drawn in P3 too. A few tokens are wide: `{ "oklch": <sRGB>, "p3": <wider> }` (Level,
+Danger, Fade lime); they show the wider color in a P3 window on a P3 screen and the sRGB one everywhere else (the web,
+offscreen shots, Linux). Keep wide colors for signals that should glow; track colors, the accent and warning stay sRGB.
+
 ## The rules
 
 1. **Tokens only.** No color, size, corner or shadow written as a number in a screen. Web: Tailwind utilities from

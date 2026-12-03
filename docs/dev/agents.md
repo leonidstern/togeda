@@ -385,6 +385,23 @@ Rhodes", `presetName` in presetName.ts, also in `diff`, `info` and `fx`). A
 there (`SongFolders::adopt`; its file takes the folder's name) instead of a new
 "<name> 2". Checked: song-folders-e2e.
 
+**Explicit save and agents** (Leo 2026-12-03, Q1a): the window's `.togeda`
+changes only on File › Save (Cmd+S) and the other explicit writes (Save
+Version, Put Online, Stop Sharing, Clean Up, Save as Template, the
+alternatives' actions); every edit in between goes into a hidden copy beside
+it, `.<file name>.unsaved` (`editor_core::edit::unsaved_path`, written off the
+window's thread after each edit; crash recovery offers it). The heartbeat's
+`dirty` is "edits since the last Save". A flush ask no longer writes the
+file: the window writes that copy now and answers `unsaved <copy path>`
+(`EditDoc::copy_for_agents`), or `ok` when the file holds everything; `togeda`
+(`project::freshen`, `open_from`) then reads the copy in place of the file,
+keeps the file as the project's path, and under `serve` doesn't keep a
+project read from a copy (the person may still choose Don't Save). An
+agent's edit still goes to the inbox as `<id>.togeda`; the window brings it
+in and it is unsaved like the person's own edits, until they save. Without a
+window (or with `TOGEDA_NO_WINDOW=1`) `togeda` reads and writes the file as
+before. `togeda-play` reads the file (the saved project).
+
 **Speed with the window open** (Leo 2026-11-29, "do recs" 1-5): the app tells the
 window the moment an ask lands (`songInboxWaiting`, looked at every 100 ms in
 the app; the window's 0.5 s look stays as a fallback); the window says whether
@@ -1383,7 +1400,7 @@ Args keep every flag in order (`order`) for the repeated --choice/--hint.
 **Round 3** (Leo 2026-11-29, "recs" then "add" on the headless speed outline, options 1-4; headless-speed-test):
 1. Serve starts by itself (`client.mjs` `startServe`): a command that finds no serve of its bundle starts one
    in the background (`serve --auto --idle 30`, its log in `~/.togeda/serve-<bundle hash>.log`, one launcher at a
-   time through `.starting`) and runs here meanwhile; the next ones go through it (`info` 116 → 43 ms in a cloud
+   time through `.starting`) and runs here meanwhile (not `device check`/`test`/`blocks`, which need no project: loop 3); the next ones go through it (`info` 116 → 43 ms in a cloud
    container). An auto serve ends once no launcher can reach it: after 30 minutes without a command (`TOGEDA_SERVE_IDLE`;
    a warm-up doesn't count), once its bundle is rebuilt, or once its note is gone or names another serve (a test's
    throwaway HOME deleted: Leo's Mac had 8 such serves, hours old, 2026-11-30). Only a running command holds it, and no
@@ -1439,9 +1456,9 @@ parameters.
 agent in tracks, midi or fx"): `togeda-play` (crates/play) is the app's engine and plug-in host with no window: it opens
 the project as the window does (`editor_core::session`), plays to the Mac's output, watches the .togeda every 300 ms and
 sends the engine the new snapshot (an agent's edit is heard from the next bar), and takes `play [<bar>]`, `stop`,
-`solo <track>|-`, `song <file>|-`, `quit` on stdin (JSON lines with `--json`). It ships in the app's Helpers/cli and
-finds the engine in Contents/Frameworks and the plug-in helper in Helpers. The npm Mac package carries it too, with
-libtogeda_engine.dylib beside it (plug-ins then run in its own process unless /Applications/Togeda.app has the helper).
+`solo <track>|-`, `song <file>|-`, `quit` on stdin (JSON lines with `--json`). It ships only in the npm Mac package,
+with libtogeda_engine.dylib beside it (plug-ins run in its own process unless /Applications/Togeda.app has the helper);
+the Togeda app doesn't carry it (Leo 2026-12-03: CLI users play with togeda-play, app users in the app).
 `togeda play <project>` runs it in a terminal. In `togeda tui` (crates/cli/src/player.rs) Space starts it once and
 plays at once; S solos the selected track; in Comments `l` plays from the first bar the last undecided agent edit
 changed, `[` plays Before (that edit reverted into a temp copy, `song <file>`) and `]` After, `k`/`r` decide and go

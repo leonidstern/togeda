@@ -6,6 +6,7 @@
 //! Parity with the TypeScript: parity/ (a Node script writes the TS bytes and the same project's input as JSON).
 
 pub mod pow;
+pub mod song;
 pub mod adapter;
 pub mod autos;
 pub mod cc;

@@ -1,17 +1,16 @@
-#![allow(dead_code, clippy::unnecessary_sort_by, clippy::manual_map, clippy::manual_is_multiple_of, clippy::manual_memcpy, clippy::unnecessary_unwrap)]
+#![allow(clippy::unnecessary_sort_by, clippy::manual_map, clippy::manual_is_multiple_of, clippy::manual_memcpy, clippy::unnecessary_unwrap)]
 //! The taste ear (web/scripts/headless/taste.ts): what an agent should hear before it judges a song. togeda-render's
 //! `music` and `ear` measure each bar; this turns that into listening notes, monotony, transitions, a song's measures
 //! for a taste profile, the profile's ranges and the model learned from Keep and Revert. Every function follows its
 //! TypeScript twin step by step, so both CLIs say the same words.
 use togeda_project::util::plural_s as plural;
 use crate::json::*;
-use crate::util::js_round;
+use crate::util::{js_round, nums, pad_end, r1, uniq};
 use serde_json::Value;
 use std::path::PathBuf;
 
 // ---------- small JavaScript helpers ----------
 
-pub fn r1(x: f64) -> f64 { js_round(x * 10.0) / 10.0 }
 pub fn mean(v: &[f64]) -> f64 { if v.is_empty() { 0.0 } else { v.iter().sum::<f64>() / v.len() as f64 } }
 fn sorted(v: &[f64]) -> Vec<f64> { let mut s = v.to_vec(); s.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal)); s }
 pub fn median(v: &[f64]) -> f64 { if v.is_empty() { return 0.0; } sorted(v)[v.len() / 2] }
@@ -27,7 +26,6 @@ pub fn js(x: f64) -> String {
     if x.is_nan() { "NaN".into() } else if x.is_infinite() { if x > 0.0 { "Infinity".into() } else { "-Infinity".into() } } else { num(x) }
 }
 pub fn bars(a: f64, b: f64) -> String { if a == b { format!("bar {}", js(a)) } else { format!("bars {}-{}", js(a), js(b)) } }
-fn pad_end(t: &str, n: usize) -> String { let l = t.encode_utf16().count(); if l >= n { t.to_string() } else { format!("{t}{}", " ".repeat(n - l)) } }
 fn pw10(x: f64) -> f64 { 10f64.powf(x) }
 
 pub fn taste_dir() -> PathBuf {
@@ -45,7 +43,6 @@ pub fn taste_dir_shown() -> String {
 
 // ---------- reading what togeda-render says ----------
 
-fn nums(v: Option<&Value>) -> Vec<f64> { v.and_then(Value::as_array).map(|a| a.iter().map(|x| x.as_f64().unwrap_or(f64::NAN)).collect()).unwrap_or_default() }
 fn fld(v: &Value, k: &str) -> f64 { v.get(k).and_then(Value::as_f64).unwrap_or(f64::NAN) }
 
 #[derive(Clone, Debug)]
@@ -86,7 +83,7 @@ impl Ear {
 #[derive(Clone, Debug)]
 pub struct Note { pub pitch: f64, pub at: f64, pub length: f64 }
 #[derive(Clone, Debug)]
-pub struct DrumFeel { pub ms: f64, pub spread: f64, pub hits: f64 }
+pub struct DrumFeel { pub spread: f64 }
 #[derive(Clone, Debug)]
 pub struct MusicSection { pub label: String, pub from: f64, pub to: f64 }
 #[derive(Clone, Debug)]
@@ -105,7 +102,7 @@ impl Music {
             swing: v.get("swingPercent").and_then(Value::as_f64),
             ear: Ear::from_value(v.get("ear").unwrap_or(&Value::Null)),
             top: v.get("top").and_then(Value::as_array).map(|a| a.iter().map(|n| Note { pitch: fld(n, "pitch"), at: fld(n, "at"), length: fld(n, "length") }).collect()),
-            feel: v.get("feel").and_then(Value::as_object).map(|m| m.values().map(|d| DrumFeel { ms: fld(d, "ms"), spread: fld(d, "spread"), hits: fld(d, "hits") }).collect()),
+            feel: v.get("feel").and_then(Value::as_object).map(|m| m.values().map(|d| DrumFeel { spread: fld(d, "spread") }).collect()),
             raw: v.clone(),
         }
     }
@@ -123,7 +120,7 @@ pub struct TrackFeel { pub name: String, pub ms: Option<f64>, pub vel_spread: Op
 pub struct Register { pub section: String, pub octave: f64, pub tracks: Vec<String> }
 #[derive(Clone, Debug)]
 pub struct Heard {
-    pub name: String, pub project_kind: bool, pub bpm: f64, pub ear: Ear, pub sections: Vec<Sec>, pub chords: Vec<String>, pub swing: Option<f64>, pub pitched: bool,
+    pub name: String, pub project_kind: bool, pub ear: Ear, pub sections: Vec<Sec>, pub chords: Vec<String>, pub swing: Option<f64>, pub pitched: bool,
     pub playing: Option<Vec<Vec<String>>>, pub repeats: Option<Vec<Repeat>>, pub project: Option<String>, pub drum_track: Option<String>,
     pub top: Option<Vec<Note>>, pub drum_feel: Option<Vec<DrumFeel>>, pub tracks: Option<Vec<TrackFeel>>, pub register: Option<Vec<Register>>,
     pub tonic: Option<f64>, pub audio_parts: bool, pub vibe: Option<crate::vibe::Vibe>,
@@ -171,7 +168,7 @@ pub fn heard_file(name: &str, m: &Music) -> Heard {
     let loud_chords = m.chords.iter().filter(|c| *c != "N").count() as f64;
     Heard {
         vibe: if m.ear.has_space() { crate::vibe::vibe_of(m) } else { None },
-        name: name.to_string(), project_kind: false, bpm: m.bpm, ear: m.ear.clone(), chords: m.chords.clone(), swing: m.swing,
+        name: name.to_string(), project_kind: false, ear: m.ear.clone(), chords: m.chords.clone(), swing: m.swing,
         pitched: mean(&m.ear.bars.iter().map(|b| b.flat).collect::<Vec<_>>()) < 0.25 && loud_chords > m.chords.len() as f64 / 2.0,
         sections: sections_of(m), top: m.top.clone(), drum_feel: m.feel.clone(), tonic: tonic_of(m.key.first().map(String::as_str)),
         playing: None, repeats: None, project: None, drum_track: None, tracks: None, register: None, audio_parts: false,
@@ -310,7 +307,6 @@ fn main_chord(chords: &[String]) -> String {
 const BAND: [&str; 3] = ["low end", "mids", "top"];
 
 struct Cur { level: f64, bright: f64, width: f64, band: Vec<f64>, dens: Vec<f64>, tracks: Vec<String>, chords: String }
-fn uniq(v: impl Iterator<Item = String>) -> Vec<String> { let mut o: Vec<String> = vec![]; for x in v { if !o.contains(&x) { o.push(x); } } o }
 
 pub fn listen(h: &Heard, every: f64) -> Vec<String> {
     let b = &h.ear.bars;
@@ -647,7 +643,6 @@ impl Measures {
     /// `typeof m[k] === "number"`: a number (NaN counts), not null.
     pub fn get(&self, k: &str) -> Option<f64> { self.0.iter().find(|x| x.0 == k).and_then(|x| x.1) }
     pub fn to_j(&self) -> J { J::Obj(self.0.iter().map(|(k, v)| (k.clone(), v.map_or(J::Null, n))).collect()) }
-    pub fn is_empty(&self) -> bool { self.0.is_empty() }
 }
 const ARC: usize = 8;
 pub fn measure(h: &Heard, bars_per_chord: Option<f64>) -> Measures {

@@ -42,6 +42,8 @@ pub struct TrackIn {
     #[serde(default)] pub instrument: bool,
     /// A kit's muted pads (pitches that make no sound).
     #[serde(default)] pub quiet_pitches: Vec<u8>,
+    /// The track whose audio (before its plug-ins) this one's plug-ins hear as their sidechain (user devices).
+    #[serde(default)] pub side: Option<String>,
 }
 
 #[derive(Debug, Clone, Deserialize, PartialEq)]

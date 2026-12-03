@@ -7,6 +7,39 @@ use crate::read::read_fx;
 use std::collections::BTreeMap;
 
 /// What a new slot is (the plug-in's id from the app's scan, and how it shows).
+/// A MIDI device (user devices, DEV-12): the slot's `notefx` key.
+pub fn is_note_fx(s: &FxSlot) -> bool { s.extra.get("notefx").and_then(|v| v.as_bool()) == Some(true) }
+
+/// A MIDI track's notes go to its chain, not the engine's test tone, when a user device there hears them (a MIDI
+/// device or a modulator on a track with no instrument, Leo 2026-12-03: as Live, such a track is silent but the
+/// device plays its part); one bypassed, or in a bypassed rack, doesn't count. The plug-in id is user devices' (`Togeda:Device`).
+pub fn device_hears_notes(t: &crate::types::Track) -> bool {
+    t.midi && t.fx.iter().any(|s| s.plugin == "Togeda:Device" && !crate::types::fx_off(t, s))
+}
+
+/// The track a slot hears as its sidechain (user devices: key `sc`, a track or return id), if any.
+pub fn fx_side(s: &FxSlot) -> Option<&str> { s.extra.get("sc").and_then(|v| v.as_str()).filter(|v| !v.is_empty()) }
+
+/// The sidechain a track's chain hears: the first playing slot's (the engine sends one per track).
+pub fn side_of(t: &crate::types::Track) -> Option<String> {
+    t.fx.iter().filter(|s| !s.bypass).find_map(fx_side).filter(|f| *f != t.id).map(str::to_string)
+}
+
+/// One knob a device's modulation output moves (user devices, DEV-13): the source slot's key
+/// `mod:<output>:<slot>:<param id>` = depth (-1..1). The knob turns to its own value plus depth × the output (-1..1).
+#[derive(Clone, Debug, PartialEq)]
+pub struct ModMap { pub output: String, pub slot: String, pub param: String, pub depth: f64 }
+
+/// A slot's modulation maps, in key order.
+pub fn mod_maps(s: &FxSlot) -> Vec<ModMap> {
+    s.extra.iter().filter_map(|(k, v)| {
+        let (output, rest) = k.strip_prefix("mod:")?.split_once(':')?;
+        let (slot, param) = rest.split_once(':')?;
+        let depth = v.as_f64()?;
+        (!output.is_empty() && !slot.is_empty() && !param.is_empty()).then(|| ModMap { output: output.into(), slot: slot.into(), param: param.into(), depth: depth.clamp(-1.0, 1.0) })
+    }).collect()
+}
+
 #[derive(Clone, Debug, Default)]
 pub struct NewFx { pub key: String, pub plugin: String, pub name: String, pub vendor: String, pub format: String, pub inst: bool }
 
@@ -95,7 +128,6 @@ impl Editor {
 
     /// Adds a plug-in at the end of the chain (an instrument first, ahead of what it plays into).
     pub fn add_fx(&mut self, track: &str, s: &NewFx, commit: bool) -> bool {
-        if self.shut(track) { return false; }
         let Some(d) = self.fx_node(track) else { return false };
         let ps: Vec<f64> = Self::chain(&d).iter().map(|x| x.pos).collect();
         let pos = if s.inst { ps.iter().cloned().fold(1.0, f64::min) - 1.0 } else { ps.iter().cloned().fold(-1.0, f64::max) + 1.0 };
@@ -104,13 +136,80 @@ impl Editor {
         m.insert("bypass", false).unwrap();
         m.insert("pos", lnum(pos)).unwrap();
         m.insert("by", self.user.as_str()).unwrap();
-        if s.inst { m.insert("inst", true).unwrap(); }
+        if s.inst { m.insert("inst", true).unwrap(); Self::settle_note_fx(&d); }
         if commit { self.commit(); } else { self.touch(); }
         true
     }
+    /// Marks a slot a MIDI device (user devices, DEV-12: key `notefx`): it plays into the instrument, so it goes
+    /// before it, after the MIDI devices already there.
+    pub fn set_fx_note_fx(&mut self, track: &str, key: &str, commit: bool) -> bool {
+        let Some(d) = self.fx_node(track) else { return false };
+        let Some(m) = Self::fx_map(&d, key) else { return false };
+        m.insert("notefx", true).unwrap();
+        let rest: Vec<String> = Self::chain(&d).into_iter().map(|s| s.key).filter(|k| k != key).collect();
+        let mut keys = rest.clone();
+        let at = Self::chain(&d).iter().filter(|s| s.key != key && is_note_fx(s)).count();
+        keys.insert(at.min(keys.len()), key.to_string());
+        Self::order_fx(&d, &keys);
+        Self::settle_note_fx(&d);
+        if commit { self.commit(); } else { self.touch(); }
+        true
+    }
+    /// Maps (or with `depth` None, unmaps) a device's modulation output `output` to a knob of another slot on the same
+    /// track (DEV-13). A slot can't move its own knobs.
+    pub fn set_fx_mod(&mut self, track: &str, key: &str, output: &str, slot: &str, param: &str, depth: Option<f64>, commit: bool) -> bool {
+        if key == slot || output.contains(':') || slot.contains(':') || output.is_empty() || param.is_empty() { return false; }
+        let Some(d) = self.fx_node(track) else { return false };
+        let Some(m) = Self::fx_map(&d, key) else { return false };
+        if depth.is_some() && Self::fx_map(&d, slot).is_none() { return false; }
+        let k = format!("mod:{output}:{slot}:{param}");
+        match depth {
+            Some(v) => { m.insert(&k, lnum(v.clamp(-1.0, 1.0))).unwrap(); }
+            None => { if m.get(&k).is_none() { return false; } m.delete(&k).unwrap(); }
+        }
+        if commit { self.commit(); } else { self.touch(); }
+        true
+    }
+    /// Gives a slot (or with None, takes away) a sidechain: another track's audio before its plug-ins, which a user
+    /// device reads as `sidechain`. A track's chain hears one: setting it on one slot sets it on the track's other
+    /// slots that had one, so they never disagree.
+    pub fn set_fx_side(&mut self, track: &str, key: &str, from: Option<&str>, commit: bool) -> bool {
+        if from == Some(track) { return false; }
+        if let Some(f) = from {
+            let s = self.song();
+            if !s.tracks.iter().chain(s.returns.iter()).any(|t| t.id == f) { return false; }
+        }
+        let Some(d) = self.fx_node(track) else { return false };
+        if Self::fx_map(&d, key).is_none() { return false; }
+        for slot in Self::chain(&d) {
+            if slot.key != key && fx_side(&slot).is_none() { continue; }
+            let Some(m) = Self::fx_map(&d, &slot.key) else { continue };
+            match from {
+                Some(f) => { m.insert("sc", f).unwrap(); }
+                None => { if m.get("sc").is_some() { m.delete("sc").unwrap(); } }
+            }
+        }
+        if commit { self.commit(); } else { self.touch(); }
+        true
+    }
+    /// Parameters a device moves (DEV-13): like a lane's, their kept values stay what the person set, never what the
+    /// modulation turned them to.
+    fn modded_params(&self, track: &str, key: &str) -> std::collections::HashSet<String> {
+        let s = self.song();
+        let Some(t) = s.tracks.iter().chain(s.returns.iter()).chain(s.main.iter()).find(|t| t.id == track) else { return Default::default() };
+        t.fx.iter().flat_map(mod_maps).filter(|m| m.slot == key).map(|m| m.param).collect()
+    }
+    /// MIDI devices play first, in their order, then everything else in its order: a drag or a new instrument never
+    /// leaves one after the instrument it plays into.
+    pub(crate) fn settle_note_fx(d: &LoroMap) {
+        let chain = Self::chain(d);
+        if !chain.iter().any(is_note_fx) { return; }
+        let keys: Vec<String> = chain.iter().filter(|s| is_note_fx(s)).chain(chain.iter().filter(|s| !is_note_fx(s))).map(|s| s.key.clone()).collect();
+        if keys.iter().ne(chain.iter().map(|s| &s.key)) { Self::order_fx(d, &keys); }
+    }
     /// Gives a slot a Togeda kit's state (kit.rs `state`): AUSampler's zones, `kit` set so the app fills in its files.
     pub fn set_kit(&mut self, track: &str, key: &str, state: &str, commit: bool) -> bool {
-        if self.shut(track) || state.len() > super::kit::MAX_FX_STATE { return false; }
+        if state.len() > super::kit::MAX_FX_STATE { return false; }
         let Some(m) = self.fx_node(track).and_then(|d| Self::fx_map(&d, key)) else { return false };
         m.insert("state", state).unwrap();
         if m.get("sh").is_some() { m.insert("sh", LoroValue::Null).unwrap(); }
@@ -120,19 +219,17 @@ impl Editor {
         true
     }
     pub fn set_fx_bypass(&mut self, track: &str, key: &str, bypass: bool) {
-        if self.shut(track) { return; }
         let Some(m) = self.fx_node(track).and_then(|d| Self::fx_map(&d, key)) else { return };
         m.insert("bypass", bypass).unwrap();
         self.commit();
     }
     /// Renames a plug-in's slot (a user device takes its file's name; issue #631).
     pub fn rename_fx(&mut self, track: &str, key: &str, name: &str) {
-        if self.shut(track) { return; }
         let Some(m) = self.fx_node(track).and_then(|d| Self::fx_map(&d, key)) else { return };
         m.insert("name", name.trim().chars().take(64).collect::<String>().as_str()).unwrap();
         self.commit();
     }
-    /// Folds a device to a strip in the chain, or opens it (not refused on a protected track: it's only the view).
+    /// Folds a device to a strip in the chain, or opens it.
     pub fn set_fx_folded(&mut self, track: &str, key: &str, folded: bool) {
         let Some(m) = self.fx_node(track).and_then(|d| Self::fx_map(&d, key)) else { return };
         if folded { m.insert("folded", true).unwrap(); } else { m.delete("folded").unwrap(); }
@@ -140,7 +237,6 @@ impl Editor {
     }
     /// Puts a slot at `index` in its chain (0 is first), as a drag drops it.
     pub fn place_fx(&mut self, track: &str, key: &str, index: usize, commit: bool) {
-        if self.shut(track) { return; }
         let Some(d) = self.fx_node(track) else { return };
         let Some(m) = Self::fx_map(&d, key) else { return };
         let rest: Vec<FxSlot> = Self::chain(&d).into_iter().filter(|s| s.key != key).collect();
@@ -150,13 +246,13 @@ impl Editor {
         let pos = match (before, after) { (None, a) => a.unwrap_or(0.0) - 1.0, (Some(b), None) => b + 1.0, (Some(b), Some(a)) => (b + a) / 2.0 };
         if getv(&m, "pos").map(|v| matches!(v, LoroValue::I64(x) if x as f64 == pos) || matches!(v, LoroValue::Double(x) if x == pos)).unwrap_or(false) { return; }
         m.insert("pos", lnum(pos)).unwrap();
+        Self::settle_note_fx(&d);
         if commit { self.commit(); } else { self.touch(); }
     }
     /// Moves a slot, or a whole rack (`rack:<id>`), so it starts at `index` in the chain as it is without it. A slot
     /// dropped between two slots of one rack joins that rack; dropped anywhere else, it leaves its rack. A rack dropped
     /// inside another rack goes after it.
     pub fn place_unit(&mut self, track: &str, unit: &str, index: usize) {
-        if self.shut(track) { return; }
         let Some(d) = self.fx_node(track) else { return };
         let fx = Self::chain(&d);
         let rack_id = unit.strip_prefix("rack:");
@@ -181,9 +277,8 @@ impl Editor {
     /// Copies a slot, or a whole rack (`rack:<id>`), with its settings to `index` of another chain (or its own), as
     /// Option-dragging an insert does in Pro Tools; `take_off` moves it instead, off the first chain. Copies get fresh
     /// keys (the app loads them fresh) and a rack its own id; a copied slot plays on its own, not in a rack. Returns the
-    /// new unit's name (a key, or `rack:<id>`); None when nothing was there or a track is protected.
+    /// new unit's name (a key, or `rack:<id>`); None when nothing was there.
     pub fn copy_unit_to(&mut self, from: &str, unit: &str, to: &str, index: usize, take_off: bool) -> Option<String> {
-        if self.shut(to) || (take_off && self.shut(from)) { return None; }
         let src = self.fx_node(from)?;
         let dst = self.fx_node(to)?;
         let rack_id = unit.strip_prefix("rack:");
@@ -205,6 +300,16 @@ impl Editor {
             m.insert("pos", lnum(end + 1.0 + n as f64)).unwrap();
             if let Some(r) = &new_rack { m.insert("rack", r.as_str()).unwrap(); }
             fresh.push((s.key.clone(), nk));
+        }
+        // A device's modulation maps follow the slots copied with it; a map to a slot left behind goes.
+        for (_, nk) in &fresh {
+            let Some(m) = Self::fx_map(&dst, nk) else { continue };
+            for k in m.keys().map(|k| k.to_string()).filter(|k| k.starts_with("mod:")).collect::<Vec<_>>() {
+                let Some(ValueOrContainer::Value(v)) = m.get(&k) else { continue };
+                m.delete(&k).unwrap();
+                let parts = k["mod:".len()..].split_once(':').and_then(|(o, r)| r.split_once(':').map(|(sl, p)| (o, sl, p)));
+                if let Some((o, sl, p)) = parts { if let Some((_, n)) = fresh.iter().find(|(old, _)| old == sl) { m.insert(&format!("mod:{o}:{n}:{p}"), v).unwrap(); } }
+            }
         }
         if let (Some(r), Some(nr)) = (rack_id, &new_rack) {
             if let Some(old) = Self::rack_map(&src, r) {
@@ -234,7 +339,6 @@ impl Editor {
     }
     /// Removes slots and racks (`rack:<id>`, with their plug-ins) as one commit: Delete in the chain.
     pub fn remove_units(&mut self, track: &str, units: &[String]) {
-        if self.shut(track) { return; }
         let Some(d) = self.fx_node(track) else { return };
         let gone = self.gone();
         for s in Self::chain(&d) {
@@ -250,7 +354,6 @@ impl Editor {
     }
     /// Groups slots into a new rack at the first one's place, in chain order; returns the rack's id.
     pub fn group_fx(&mut self, track: &str, keys: &[String]) -> Option<String> {
-        if self.shut(track) { return None; }
         let d = self.fx_node(track)?;
         let fx = Self::chain(&d);
         let first = fx.iter().position(|s| keys.contains(&s.key))?;
@@ -269,7 +372,6 @@ impl Editor {
     }
     /// Takes a rack's slots out of it, where they are, and drops the rack.
     pub fn ungroup_fx(&mut self, track: &str, rack: &str) {
-        if self.shut(track) { return; }
         let Some(d) = self.fx_node(track) else { return };
         for s in Self::chain(&d) {
             if s.rack.as_deref() == Some(rack) { if let Some(m) = Self::fx_map(&d, &s.key) { m.delete("rack").unwrap(); } }
@@ -278,7 +380,6 @@ impl Editor {
         self.commit();
     }
     pub fn set_rack(&mut self, track: &str, rack: &str, f: RackFields) {
-        if self.shut(track) { return; }
         let Some(r) = self.fx_node(track).and_then(|d| Self::rack_map(&d, rack)) else { return };
         if let Some(v) = f.name { r.insert("name", v.trim().chars().take(64).collect::<String>().as_str()).unwrap(); }
         if let Some(v) = f.bypass { r.insert("bypass", v).unwrap(); }
@@ -311,7 +412,6 @@ impl Editor {
     /// Swaps a plug-in for another, as Live's hot-swap: the new one takes the old one's place, rack and on/off, under a
     /// new key (the app loads it fresh); its settings start empty.
     pub fn swap_fx(&mut self, track: &str, key: &str, s: &NewFx) {
-        if self.shut(track) { return; }
         let Some(d) = self.fx_node(track) else { return };
         let Some(old) = Self::fx_map(&d, key) else { return };
         let m = d.insert_container(&format!("fx:{}", s.key), LoroMap::new()).unwrap();
@@ -327,8 +427,9 @@ impl Editor {
     /// Configure (Live's term): the picture a card gets (`kind`) and which of its controls are its knobs (`knobs`, at
     /// most 16 ids). Some(None) takes a choice back to automatic; None leaves it.
     pub fn set_fx_look(&mut self, track: &str, key: &str, kind: Option<Option<&str>>, knobs: Option<Option<&[String]>>) {
-        if self.shut(track) { return; }
         let Some(m) = self.fx_node(track).and_then(|d| Self::fx_map(&d, key)) else { return };
+        // An old project's Use Look in Project look (removed, Leo 2026-12-03) goes with the slot's next look write.
+        let _ = m.delete("lookFile");
         match kind { Some(Some(k)) => { m.insert("kind", k).unwrap(); } Some(None) => { let _ = m.delete("kind"); } None => {} }
         match knobs {
             Some(Some(k)) => { m.insert("knobs", llist(k.iter().take(16).map(|x| LoroValue::from(x.as_str())).collect())).unwrap(); }
@@ -339,7 +440,6 @@ impl Editor {
     }
     /// A plug-in parameter's value (0..1), as a knob or the plug-in's window sets it. `commit` false while a drag goes on.
     pub fn set_fx_param(&mut self, track: &str, key: &str, param: &str, v: f64, commit: bool) {
-        if self.shut(track) { return; }
         let Some(m) = self.fx_node(track).and_then(|d| Self::fx_map(&d, key)) else { return };
         if param.is_empty() { return; }
         let k = format!("p:{param}");
@@ -363,8 +463,8 @@ impl Editor {
     /// follow the plug-in's, `info` is the names and texts (at most 512). Returns false when the settings were too
     /// big to keep inline.
     pub fn set_fx_state(&mut self, track: &str, key: &str, plugin: &str, state: &str, params: &[FxParam]) -> bool {
-        if self.shut(track) { return true; }
-        let laned = self.laned_params(track, key);
+        let mut laned = self.laned_params(track, key);
+        laned.extend(self.modded_params(track, key));
         let Some(m) = self.fx_node(track).and_then(|d| Self::fx_map(&d, key)) else { return true };
         if getstr(&m, "plugin").as_deref() != Some(plugin) { return true; }
         let kit = truthy(getv(&m, "kit"));
@@ -386,8 +486,8 @@ impl Editor {
     /// The same for settings kept in the file's plug-in parts under `hash`: only the hash goes into the project, and an
     /// older inline blob is dropped (model.ts setFxStateHash).
     pub fn set_fx_state_hash(&mut self, track: &str, key: &str, plugin: &str, hash: &str, params: &[FxParam]) {
-        if self.shut(track) { return; }
-        let laned = self.laned_params(track, key);
+        let mut laned = self.laned_params(track, key);
+        laned.extend(self.modded_params(track, key));
         let Some(m) = self.fx_node(track).and_then(|d| Self::fx_map(&d, key)) else { return };
         if getstr(&m, "plugin").as_deref() != Some(plugin) { return; }
         let info = fx_info(params);
@@ -408,9 +508,8 @@ impl Editor {
     /// A plug-in's settings as its own window left them (model.ts `setFxStateHash`): `hash` is the settings' sha256
     /// (the bytes live in the file's `plugins/<sha256>`; None for a kit, which keeps Togeda's own state), `info` the
     /// parameters' names and shown values, `params` the kept `p:` values that moved (the caller decides which; lanes
-    /// stay). One commit; false when the slot is gone, protected or belongs to another plug-in, or nothing differs.
+    /// stay). One commit; false when the slot is gone or belongs to another plug-in, or nothing differs.
     pub fn set_fx_window_state(&mut self, track: &str, key: &str, plugin: &str, hash: Option<&str>, info: &Value, params: &BTreeMap<String, f64>) -> bool {
-        if self.shut(track) { return false; }
         let Some(m) = self.fx_node(track).and_then(|d| Self::fx_map(&d, key)) else { return false };
         if getstr(&m, "plugin").as_deref() != Some(plugin) { return false; }
         let mut changed = false;
@@ -433,7 +532,7 @@ impl Editor {
     }
     /// A macro's value, 0..1 (the caller moves the mapped parameters). `commit` false while a drag goes on.
     pub fn set_macro(&mut self, track: &str, rack: &str, n: i64, v: f64, commit: bool) {
-        if self.shut(track) || !(0..MACROS).contains(&n) { return; }
+        if !(0..MACROS).contains(&n) { return; }
         let Some(r) = self.fx_node(track).and_then(|d| Self::rack_map(&d, rack)) else { return };
         r.insert(&format!("mv:{n}"), lnum(v.clamp(0.0, 1.0))).unwrap();
         if commit { self.commit(); } else { self.touch(); }
@@ -450,7 +549,7 @@ impl Editor {
     /// Maps a parameter to macro `n` over its whole range; mapped to `n` already, it's unmapped instead (`toggle`). A
     /// parameter turns with one macro only. A macro's first mapping takes the parameter's value `now`, so nothing jumps.
     pub fn map_macro(&mut self, track: &str, rack: &str, n: i64, slot: &str, param: &str, now: f64, toggle: bool) {
-        if self.shut(track) || !(0..MACROS).contains(&n) { return; }
+        if !(0..MACROS).contains(&n) { return; }
         let Some(r) = self.fx_node(track).and_then(|d| Self::rack_map(&d, rack)) else { return };
         let key = format!("map:{n}:{slot}:{param}");
         let had = r.get(&key).is_some();
@@ -465,7 +564,6 @@ impl Editor {
     }
     /// The range a mapped parameter turns over (0..1 each end).
     pub fn set_macro_range(&mut self, track: &str, rack: &str, n: i64, slot: &str, param: &str, min: f64, max: f64) {
-        if self.shut(track) { return; }
         let Some(r) = self.fx_node(track).and_then(|d| Self::rack_map(&d, rack)) else { return };
         let key = format!("map:{n}:{slot}:{param}");
         if r.get(&key).is_none() { return; }
@@ -473,7 +571,6 @@ impl Editor {
         self.commit();
     }
     pub fn unmap_macro(&mut self, track: &str, rack: &str, n: i64, slot: &str, param: &str) {
-        if self.shut(track) { return; }
         let Some(r) = self.fx_node(track).and_then(|d| Self::rack_map(&d, rack)) else { return };
         let k = format!("map:{n}:{slot}:{param}");
         if r.get(&k).is_some() { r.delete(&k).unwrap(); }

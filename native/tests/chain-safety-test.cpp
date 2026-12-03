@@ -5,6 +5,8 @@
 // - A chain with a plug-in that writes NaN plays 0 there, counts it, and stops it after Slot::kNanBlocksToStop
 //   blocks in a row ("Stopped working"); one that leaves its output unwritten plays silence.
 // - Chain::slowest names the slot that took longest over one block, then starts again.
+// - A MIDI device first in the chain plays into the instrument after it (DEV-12); off, the notes pass it as played.
+// - A device's modulation moves another slot's knob from its own value; off or unlinked, the knob goes back (DEV-13).
 //
 //   chain-safety-test
 #include <atomic>
@@ -19,6 +21,7 @@
 #include <vector>
 
 #include "Chain.h"
+#include "DeviceHost.h"
 #include "Host.h"
 #include "Protocol.h"
 #include "Util.h"
@@ -74,11 +77,11 @@ std::shared_ptr<Slot> slotOf(Odd::Kind k, const std::string& name) {
 // An instrument that counts the controller messages it gets and its resets (Panic, recs 28).
 class Synth final : public Plugin {
 public:
-    std::atomic<int> cc120{0}, cc123{0}, sustainOff{0}, resets{0}, notes{0};
+    std::atomic<int> cc120{0}, cc123{0}, sustainOff{0}, resets{0}, notes{0}, pitchSum{0};
     bool instrument() const override { return true; }
     void midi(const MidiEvent* e, int n) override {
         for (int i = 0; i < n; ++i) {
-            if ((e[i].status & 0xF0) == 0x90 && e[i].data2) notes++;
+            if ((e[i].status & 0xF0) == 0x90 && e[i].data2) notes++, pitchSum += e[i].data1;
             if ((e[i].status & 0xF0) != 0xB0) continue;
             if (e[i].data1 == 120) cc120++;
             if (e[i].data1 == 123) cc123++;
@@ -92,6 +95,27 @@ public:
     std::vector<ParamInfo> params() override { return {}; }
     void setParam(int, float) override {}
     bool paramValue(int, float&, std::string&) override { return false; }
+    std::vector<uint8_t> state() override { return {}; }
+    bool setState(const std::vector<uint8_t>&) override { return true; }
+    bool hasEditor() override { return false; }
+    void openEditor(const std::string&) override {}
+    void closeEditor() override {}
+};
+
+// A plug-in with one knob, `freq`, that keeps what the chain set it to.
+class Knob final : public Plugin {
+public:
+    std::atomic<float> value{0.25f};
+    std::atomic<int> sets{0};
+    std::atomic<bool> readable{true};  // false: its host can't say where the knob is
+    int latency() override { return 0; }
+    double tailSeconds() override { return 0; }
+    void reset() override {}
+    bool process(float*, float*, int, const BlockTime&) override { return true; }
+    std::vector<ParamInfo> params() override { ParamInfo p; p.index = 0; p.id = "freq"; p.value = value; return {p}; }
+    void setParam(int, float v) override { value = v; }
+    void automate(int, float v) override { value = v, sets++; }
+    bool paramValue(int, float& v, std::string&) override { v = value; return readable; }
     std::vector<uint8_t> state() override { return {}; }
     bool setState(const std::vector<uint8_t>&) override { return true; }
     bool hasEditor() override { return false; }
@@ -229,6 +253,151 @@ int main() {
         expect(synth->cc120.load() == 16 && synth->cc123.load() == 16 && synth->sustainOff.load() == 16,
                "the instrument gets All Sound Off, All Notes Off and Sustain off on all 16 channels");
         expect(synth->resets.load() - before - plain == plain + 1 && c.panics() == 1, "and every plug-in is reset once more (tails cut)");
+    }
+    // ---- a MIDI device plays into the instrument after it (DEV-12) ----
+    {
+        const std::string up =
+            "TDV1\nname Up\nby test\nversion 1\ntail 0\nkind midi\n"
+            "node rule 1\nin 0 vn k12 +\nin 1 vv\nin 2 k0\nin 3 k1\n"
+            "source\nname = \"Up\"\n";
+        std::string err;
+        std::shared_ptr<Plugin> dev = makeDevice(up, 48000, 512, err);
+        Chain c(5, 48000, [](std::vector<uint8_t>) {});
+        auto d = std::make_shared<Slot>();
+        d->key = d->pluginId = d->name = "Up";
+        d->plugin = dev;
+        auto synth = std::make_shared<Synth>();
+        auto s = std::make_shared<Slot>();
+        s->key = s->pluginId = s->name = "Synth";
+        s->plugin = synth;
+        c.setSlots({d, s});
+        c.refreshLatency();
+        const uint8_t on[3] = {0x90, 60, 100};
+        (void)through(c, 1);
+        c.liveMidi(on, 3);
+        (void)through(c, 2);
+        expect(dev && synth->notes.load() == 1 && synth->pitchSum.load() == 72, "the instrument plays what the MIDI device made (" + std::to_string(synth->pitchSum.load()) + ")");
+        d->bypass = true;
+        const uint8_t on2[3] = {0x90, 62, 100};
+        for (int i = 0; i < 40; ++i) (void)through(c, 1);  // past the bypass fade
+        c.liveMidi(on2, 3);
+        (void)through(c, 2);
+        expect(synth->notes.load() == 2 && synth->pitchSum.load() == 72 + 62, "a MIDI device turned off lets the notes past as played");
+    }
+    // ---- a modulator before the instrument hears the notes and lets them past (DEV-18) ----
+    {
+        std::string err;
+        std::shared_ptr<Plugin> dev = makeDevice("TDV1\nname Hear\nkind modulator\nmod g vg\nsource\n", 48000, 512, err);
+        Chain c(7, 48000, [](std::vector<uint8_t>) {});
+        auto d = std::make_shared<Slot>();
+        d->key = d->pluginId = d->name = "Hear";
+        d->plugin = dev;
+        auto synth = std::make_shared<Synth>();
+        auto s = std::make_shared<Slot>();
+        s->key = s->pluginId = s->name = "Synth";
+        s->plugin = synth;
+        c.setSlots({d, s});
+        c.refreshLatency();
+        (void)through(c, 1);
+        const uint8_t on[3] = {0x90, 60, 100};
+        c.liveMidi(on, 3);
+        (void)through(c, 2);
+        // The chain took its outputs after the block (Slot::modVals).
+        expect(dev && synth->notes.load() == 1 && d->modSteps > 0 && d->modVals[0][d->modSteps - 1] == 1.0f, "the modulator hears the key and the instrument after it still plays it (" + err + ")");
+    }
+    // ---- a device hears the track's sidechain (channels 4) as `sidechain` ----
+    {
+        std::string err;
+        std::shared_ptr<Plugin> dev = makeDevice("TDV1\nname Key\nnode mix -\nin 0 k0\nin 1 s\noutput 0\nsource\n", 48000, 512, err);
+        Chain c(8, 48000, [](std::vector<uint8_t>) {});
+        auto d = std::make_shared<Slot>();
+        d->key = d->pluginId = d->name = "Key";
+        d->plugin = dev;
+        c.setSlots({d});
+        c.refreshLatency();
+        auto got = std::make_shared<std::vector<float>>();
+        auto m = std::make_shared<std::mutex>();
+        c.setTap(std::make_shared<const Chain::Tap>([got, m](std::vector<uint8_t>& b) {
+            BlockHeader h;
+            std::memcpy(&h, b.data(), sizeof h);
+            const float* l = reinterpret_cast<const float*>(b.data() + sizeof h);
+            std::lock_guard<std::mutex> lock(*m);
+            got->insert(got->end(), l, l + h.frames);
+        }));
+        std::vector<float> own(128, 0.5f), side(128, 0.25f);
+        for (int i = 0; i < 40; ++i) {
+            BlockHeader h{};
+            h.type = kAudioIn;
+            h.channels = 2;
+            h.stream = uint16_t(c.stream());
+            h.epoch = 1;
+            h.pos = i * 128;
+            h.frames = 128;
+            h.flags = kPlaying;
+            h.sigNum = h.sigDen = 4;
+            h.bpm = 120;
+            h.sendTime = nowMs();
+            const bool keyed = i >= 20;
+            c.pushBlock(h, own.data(), own.data(), nullptr, keyed ? side.data() : nullptr, keyed ? side.data() : nullptr);
+        }
+        for (int i = 0; i < 400; ++i) {
+            {
+                std::lock_guard<std::mutex> lock(*m);
+                if (got->size() >= 40 * 128) break;
+            }
+            std::this_thread::sleep_for(std::chrono::milliseconds(5));
+        }
+        std::lock_guard<std::mutex> lock(*m);
+        const bool full = got->size() >= 40 * 128;
+        expect(dev && full && std::fabs((*got)[10 * 128]) < 1e-6f, "a device reading `sidechain` hears silence when the track has none (" + err + ")");
+        expect(full && std::fabs((*got)[39 * 128 + 5] - 0.25f) < 1e-5f, "and the picked track's audio when its blocks carry it");
+    }
+    // ---- a device's modulation moves another slot's knob (DEV-13) ----
+    {
+        const std::string half = "TDV1\nname Half\nby test\nversion 1\ntail 0\nkind modulator\nmod wobble k0.5\nsource\nname = \"Half\"\n";
+        std::string err;
+        std::shared_ptr<Plugin> dev = makeDevice(half, 48000, 512, err);
+        expect(dev && dev->mods() == 1 && dev->modIndex("wobble") == 0, "a modulator has its outputs (" + err + ")");
+        Chain c(6, 48000, [](std::vector<uint8_t>) {});
+        auto d = std::make_shared<Slot>();
+        d->key = d->pluginId = d->name = "Half";
+        d->plugin = dev;
+        auto knob = std::make_shared<Knob>();
+        auto k = std::make_shared<Slot>();
+        k->key = k->pluginId = k->name = "Knob";
+        k->plugin = knob;
+        c.setSlots({k, d});  // the knob comes first: it hears the device's last block
+        c.setMods({{"Half", "wobble", "Knob", "freq", 0.4f, NAN}});
+        c.refreshLatency();
+        const Run r = through(c, 4);
+        expect(std::fabs(knob->value.load() - 0.45f) < 1e-5f, "the knob turns to its own value plus depth x output (" + std::to_string(knob->value.load()) + ")");
+        expect(r.out.size() == 4 * 128 && std::fabs(r.out.back() - 0.5f) < 1e-6f, "a modulator passes its sound through");
+        d->bypass = true;
+        for (int i = 0; i < 40; ++i) (void)through(c, 1);
+        expect(std::fabs(knob->value.load() - 0.25f) < 1e-5f, "a modulator turned off leaves the knob at its own value");
+        d->bypass = false;
+        for (int i = 0; i < 40; ++i) (void)through(c, 1);
+        expect(std::fabs(knob->value.load() - 0.45f) < 1e-5f, "on again, it moves it again");
+        c.setMods({});
+        (void)through(c, 2);
+        expect(std::fabs(knob->value.load() - 0.25f) < 1e-5f, "unlinked, the knob goes back to its own value");
+        c.setMods({{"Half", "wobble", "Knob", "freq", -1.0f, 0.8f}});
+        (void)through(c, 2);
+        expect(std::fabs(knob->value.load() - 0.3f) < 1e-5f, "a base from the project and a negative depth (" + std::to_string(knob->value.load()) + ")");
+        c.setMods({{"Half", "wobble", "Knob", "freq", 0.4f, 0.25f}, {"Half", "wobble", "Knob", "freq", 0.2f, 0.25f}});
+        (void)through(c, 2);
+        expect(std::fabs(knob->value.load() - 0.55f) < 1e-5f, "two links on one knob add up (" + std::to_string(knob->value.load()) + ")");
+        c.setMods({}), (void)through(c, 2), c.setMods({});  // fresh links: no earlier base to keep
+        knob->value = 0.9f, knob->readable = false;  // the first link's base can't be read: the second link's base serves both
+        c.setMods({{"Half", "wobble", "Knob", "freq", 0.4f, NAN}, {"Half", "wobble", "Knob", "freq", 0.2f, 0.25f}});
+        (void)through(c, 2);
+        knob->readable = true;
+        expect(std::fabs(knob->value.load() - 0.55f) < 1e-5f, "an unreadable first base takes a later link's (" + std::to_string(knob->value.load()) + ")");
+        c.setMods({{"Half", "wobble", "Knob", "freq", -1.0f, 0.8f}});
+        (void)through(c, 2);
+        c.setSlots({k});
+        (void)through(c, 40);
+        expect(std::fabs(knob->value.load() - 0.8f) < 1e-5f, "the device taken out, the knob goes back");
     }
     // ---- which plug-in a dropout names ----
     {

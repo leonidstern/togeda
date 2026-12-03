@@ -298,15 +298,21 @@ target_link_libraries(daw_base PUBLIC mbedcrypto daw_media)
 # wire/: the local WebSocket server (Protocol.h is the block layout plug-in helpers share).
 daw_native_library(daw_wire wire/Server.cpp)
 target_link_libraries(daw_wire PUBLIC daw_base)
-# io/: MIDI and the sound output (Core Audio on a Mac, none elsewhere).
+# io/: MIDI and the sound output (Core Audio on a Mac, ALSA on Linux, the null clock elsewhere).
 daw_native_library(daw_io io/Midi.cpp io/NativeOut.cpp io/KeepAwake.cpp)
 target_link_libraries(daw_io PUBLIC daw_realtime)
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+  # Sound on Linux through ALSA (PipeWire and PulseAudio too), libasound opened at run time: no build dependency.
+  target_sources(daw_io PRIVATE io/NativeOutAlsa.cpp)
+  target_link_libraries(daw_io PUBLIC ${CMAKE_DL_LIBS})
+endif()
 if(APPLE)
   target_link_libraries(daw_io PUBLIC "-framework IOKit" "-framework CoreFoundation")  # sleep and wake (NativeOut, recs 24)
 endif()
 # plug_host/: plug-ins, their chains, helpers' shared memory, scans and outboard gear.
 daw_native_library(daw_plugin_host plugin_host/Chain.cpp plugin_host/Spectrum.cpp plugin_host/Hardware.cpp
-  plugin_host/RemoteHost.cpp plugin_host/TestHost.cpp plugin_host/DeviceHost.cpp plugin_host/Scan.cpp plugin_host/Workgroup.cpp)
+  plugin_host/RemoteHost.cpp plugin_host/TestHost.cpp plugin_host/DeviceHost.cpp plugin_host/Scan.cpp plugin_host/CachePath.cpp
+  plugin_host/Workgroup.cpp)
 target_link_libraries(daw_plugin_host PUBLIC daw_base daw_realtime daw_io)
 # services/: what the socket and the C interface offer. The native engine (NativeEngine.h) is Togeda's own C++
 # engine and media code played through io/.
@@ -377,6 +383,20 @@ endif()
 add_executable(togeda-render tools/togeda-render.cpp plugin_host/DeviceHost.cpp)  # user devices: `device` (issue #631)
 target_link_libraries(togeda-render PRIVATE daw_core daw_media)
 target_include_directories(togeda-render PRIVATE media plugin_host wire)  # Decode.h, DeviceHost.h
+# A device test's tempo out of range is refused at once (a huge one made a zero beat and hung).
+file(WRITE ${CMAKE_CURRENT_BINARY_DIR}/render-device-bpm.tdv
+  "TDV1\nname Ten\nversion 1\ntail 0\nnode delay 100\nin 0 i\nin 1 k10\nin 2 k0\noutput 0\nsource\n")
+add_test(NAME render_device_bpm COMMAND togeda-render device ${CMAKE_CURRENT_BINARY_DIR}/render-device-bpm.tdv --bpm 3000000)
+set_tests_properties(render_device_bpm PROPERTIES PASS_REGULAR_EXPRESSION "bpm must be 1 to 999" TIMEOUT 10 LABELS engine)
+# A device that plays its sidechain: the test's kicks stop with the input, so nothing rings in the tail.
+file(WRITE ${CMAKE_CURRENT_BINARY_DIR}/render-device-key.tdv
+  "TDV1\nname Key\nversion 1\ntail 0\nnode delay 100\nin 0 s\nin 1 k0\nin 2 k0\noutput 0\nsource\n")
+add_test(NAME render_device_side_tail COMMAND togeda-render device ${CMAKE_CURRENT_BINARY_DIR}/render-device-key.tdv --hears-side --bpm 123)
+set_tests_properties(render_device_side_tail PROPERTIES PASS_REGULAR_EXPRESSION "\"ringsSeconds\":0\\.00,\"sounding\":false" TIMEOUT 30 LABELS engine)
+# A given sidechain longer than the input plays out in full before the tail (12 s of it, then the 4 s tail).
+add_test(NAME render_device_side_long COMMAND python3 ${CMAKE_CURRENT_SOURCE_DIR}/tests/device-side-long.py
+  $<TARGET_FILE:togeda-render> ${CMAKE_CURRENT_BINARY_DIR}/render-device-key.tdv)
+set_tests_properties(render_device_side_long PROPERTIES PASS_REGULAR_EXPRESSION "\"seconds\":16\\.00" TIMEOUT 60 LABELS engine)
 # Small (rec 9): unused code left out at link time, symbols stripped; still -O3 (renders as fast as before).
 if(APPLE)
   target_link_options(togeda-render PRIVATE -Wl,-dead_strip -Wl,-x -Wl,-S)
@@ -440,6 +460,20 @@ if(TOGEDA_TESTS)
   # The nightly runs every registered test with ctest (docs/dev/nightly.md). Not registered: plugin-reopen-test
   # (opens every installed plug-in: iLok pop-ups) and the benches.
   add_test(NAME remote-host-test COMMAND remote-host-test)
+  if(TARGET test-clap-delay)
+    # A CLAP whose extensions hold no functions (Pro-Q 3's tail) loads and plays; the host never calls them.
+    add_executable(clap-host-test tests/clap-host-test.cpp)
+    target_link_libraries(clap-host-test PRIVATE daw_plugin_host)
+    add_dependencies(clap-host-test test-clap-delay)
+    if(APPLE)  # the CLAP host opens windows (ClapEditor.mm)
+      target_sources(clap-host-test PRIVATE ${MAC_PLUGIN_SOURCES})
+      target_compile_definitions(clap-host-test PRIVATE DAW_BRIDGE_AU=1)
+      target_compile_options(clap-host-test PRIVATE $<$<COMPILE_LANGUAGE:OBJCXX>:-fobjc-arc>)
+      target_link_libraries(clap-host-test PRIVATE ${MAC_FRAMEWORKS})
+    endif()
+    add_test(NAME clap-host-test COMMAND clap-host-test ${CMAKE_BINARY_DIR}/test-clap)
+    set_tests_properties(clap-host-test PROPERTIES LABELS bridge)
+  endif()
   add_test(NAME chain-safety-test COMMAND chain-safety-test)
   add_test(NAME device-host-test COMMAND device-host-test)
   set_tests_properties(remote-host-test chain-safety-test device-host-test PROPERTIES LABELS bridge)

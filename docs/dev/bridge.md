@@ -64,6 +64,28 @@ opened every plug-in again and iLok ran its checks for each protected one.
 asks for real ones, and helpers (scan and plug-in) end when the bridge that
 started them is gone, even with their main thread stuck in a licence window.
 
+The shared files are in the person's real home (from the user database, not
+`$HOME`; Leo 2026-12-03): tests and agents' runs give their commands a
+made-up HOME, which used to mean a cache of their own and a fresh scan that
+opened every plug-in, each SSL plug-in's activation failing with a "Fatal
+Error" dialog. Runs with a shortened timeout still skip what the others found
+crashing or hanging.
+
+Plug-ins that didn't load (`RemoteHost.cpp`, same day): a load that failed in
+a helper (the plug-in's error, not started in time, its process ended) is kept
+by id in `load-failed.json` beside the shared scans (`DAW_BRIDGE_LOAD_FAILED`:
+another file, or "off"). With nobody at the app (`setPluginsAttended(false)`:
+the headless host, `togeda-play`, tests) it fails at once with a line saying
+so and is never opened again; the app (the engine on the Mac main queue) tries
+it again, once for all the slots that want it at that moment, so one failure
+is one message, and a load that works or a Rescan takes it off the list. A
+card whose plug-in didn't load offers Reload, like one that stopped. The CLI's
+tests run with `TOGEDA_PLUGIN_FORMATS=test`.
+
+CLAP extensions are checked before use: one with a function missing counts as
+none (Pro-Q 3's CLAP gives a tail with no `get`, which crashed its helper as it
+loaded; `clap-host-test`).
+
 At launch (speed fix, 2026-11-30) a project's plug-ins don't wait for the
 scan: the last scan's list is kept in the data folder's `plugin-list.json`
 (each plug-in's `Host::recipe`, so VST3 and CLAP can be made without their
@@ -229,7 +251,7 @@ their part now. Where to look instead:
   <file>" first, since imported edits can't be an Undo step; the docs import
   the file's song and comments and `adoptPeers` sends its authors' edits like
   this browser's other tabs'). A song still only here takes any file's edits
-  (they go up at Share and the relay binds the unknown peers then). An online
+  (they go up at Share and the api binds the unknown peers then). An online
   song takes only edits whose peers the server already binds to this person
   (the removed `GET /v1/projects/{id}/peers`) or that are this browser's own peers: CD-55
   refuses another account's peers (`bad_peer`, and the song could never sync
@@ -244,14 +266,14 @@ their part now. Where to look instead:
 - Songs only on this computer (`web/src/localProjects.ts`; Leo 2026-11-08
   "online only after sharing"): in the window every New Project starts here,
   with its id made here; the sync client makes the empty song itself
-  (`SyncOptions.local`, the relay's genesis in TS, a `sys:` commit Undo
+  (`SyncOptions.local`, the old server genesis in TS, a `sys:` commit Undo
   leaves out) and connects to nothing. `api()` answers a local song's
   project calls at once (409 "only on this computer"), the outbox keeps its
   writes, the media pipeline keeps its audio as pending uploads
   (`localOnly`), plug-in settings are kept in `web/src/kept.ts`. Share's
   **Put Online and Share** (`putOnline`) makes the project with
-  `{id, name, genesis: "client"}` (`client_genesis`, so the relay doesn't
-  make its own start) and fires `togeda:online`: the sync clients join, the
+  `{id, name, genesis: "client"}` (`client_genesis`: the server never makes
+  a start of its own) and fires `togeda:online`: the sync clients join, the
   outbox and the pending uploads go.
 - What waits for the network (`web/src/outbox.ts`): Save Version, Move to
   Trash and Restore, and preset saves and changes are api calls kept in
@@ -373,8 +395,11 @@ unit at 48 kHz float (Core Audio converts to the device's rate):
   looked up once (not on every edit); a missing one again at Play. Snapshot
   hand-over and transport as in the engine's player (`native/rt/player.cpp`). A file that
   isn't in the folder plays silent and is reported once; Play looks again.
-- `io/NativeOut.h`: the Mac output, or a real-time null clock
-  (`DAW_BRIDGE_NATIVE_OUT=null`, and always in the headless build) for tests.
+- `io/NativeOut.h`: the Mac output, ALSA on Linux (`io/NativeOutAlsa.cpp`: libasound opened at run time, so PipeWire
+  and PulseAudio through their ALSA plug-ins; `TOGEDA_OUT_DEVICE` picks the device, `none` the null clock), or a
+  real-time null clock (no sound card, and always in the headless build) for tests. `TOGEDA_OUT_WAV=<file>` keeps
+  what any of them played as a 32-bit float WAV, so a Linux test with no sound card listens to the real playback path
+  (`TOGEDA_OUT_WAV=heard.wav togeda-play <project>`; native-out-test checks it frame for frame).
 - Messages (only from the window's own connection): `nativeOn {project, buffer}`,
   `nativeBuffer {frames}` (answered by `nativeOut {out}`), `nativeOff`, `nativeSong {snap, sources}`, `nativePlay {from}`,
   `nativeStop`, `nativeLoop {on, start, end}`, `nativeLive {i, what, v}`;

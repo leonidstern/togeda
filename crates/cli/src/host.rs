@@ -13,15 +13,7 @@ use std::time::{Duration, Instant};
 pub const NO_HOST: &str = "no plug-in host: cmake --build build-bridge --target daw-bridge-headless (docs/dev/agents.md)";
 
 /// TOGEDA_PLUGIN_HOST, else daw-bridge-headless beside this program or in the repo's builds (togeda.ts `hostBin`).
-pub fn host_bin() -> Option<PathBuf> {
-    if let Ok(p) = std::env::var("TOGEDA_PLUGIN_HOST") { return Some(PathBuf::from(p)); }
-    let name = if cfg!(windows) { "daw-bridge-headless.exe" } else { "daw-bridge-headless" };
-    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-    let mut look: Vec<PathBuf> = vec![];
-    if let Some(d) = std::env::current_exe().ok().and_then(|e| e.parent().map(Path::to_path_buf)) { look.push(d.join(name)); }
-    look.extend([root.join("build-bridge").join(name), root.join("build").join(name), root.join("build/Release").join(name)]);
-    look.into_iter().find(|p| p.is_file())
-}
+pub fn host_bin() -> Option<PathBuf> { crate::util::find_tool("TOGEDA_PLUGIN_HOST", "daw-bridge-headless") }
 
 /// ~/.togeda
 pub fn keep_dir() -> PathBuf { std::env::var_os("HOME").or_else(|| std::env::var_os("USERPROFILE")).map(PathBuf::from).unwrap_or_default().join(".togeda") }

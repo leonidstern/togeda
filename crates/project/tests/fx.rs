@@ -34,6 +34,46 @@ fn add_goes_last_and_an_instrument_first() {
 }
 
 #[test]
+fn midi_devices_play_first_and_stay_ahead_of_the_instrument() {
+    // DEV-12: a MIDI device goes before the instrument, after the MIDI devices already there; a new instrument or a
+    // drag never puts one behind it.
+    let mut ed = open(1);
+    ed.add_fx(VOX, &plug("synth", true), true);
+    ed.add_fx(VOX, &plug("arp", false), false);
+    assert!(ed.set_fx_note_fx(VOX, "arp", true));
+    assert_eq!(keys(&ed, VOX), ["arp", "synth", "51eq", "51comp", "51lim"]);
+    assert!(togeda_project::edit::is_note_fx(&track(&ed, VOX).fx[0]));
+    ed.add_fx(VOX, &plug("chord", false), false);
+    ed.set_fx_note_fx(VOX, "chord", true);
+    assert_eq!(keys(&ed, VOX), ["arp", "chord", "synth", "51eq", "51comp", "51lim"]);
+    ed.place_fx(VOX, "arp", 4, true);
+    assert_eq!(&keys(&ed, VOX)[..3], ["chord", "arp", "synth"]);
+    ed.remove_units(VOX, &["synth".to_string()]);
+    ed.add_fx(VOX, &plug("piano", true), true);
+    assert_eq!(&keys(&ed, VOX)[..3], ["chord", "arp", "piano"]);
+}
+
+#[test]
+fn a_device_moves_knobs_it_is_mapped_to_and_their_kept_values_stay() {
+    // DEV-13: `mod:<output>:<slot>:<param>` on the device's slot; a read of the moved plug-in never keeps a moved value.
+    use togeda_project::edit::{mod_maps, FxParam, ModMap};
+    let mut ed = open(1);
+    ed.set_fx_param(VOX, "51eq", "freq", 0.25, true);
+    assert!(ed.set_fx_mod(VOX, "51comp", "wobble", "51eq", "freq", Some(0.5), true));
+    assert!(!ed.set_fx_mod(VOX, "51comp", "wobble", "51comp", "ratio", Some(0.5), true), "not its own knobs");
+    assert!(!ed.set_fx_mod(VOX, "51comp", "wobble", "nope", "freq", Some(0.5), true));
+    ed.set_fx_mod(VOX, "51comp", "wobble", "51eq", "freq", Some(3.0), true);
+    let comp = track(&ed, VOX).fx.into_iter().find(|s| s.key == "51comp").unwrap();
+    assert_eq!(mod_maps(&comp), vec![ModMap { output: "wobble".into(), slot: "51eq".into(), param: "freq".into(), depth: 1.0 }]);
+    let eq = track(&ed, VOX).fx.into_iter().find(|s| s.key == "51eq").unwrap();
+    let moved = [FxParam { id: "freq".into(), v: 0.9, ..Default::default() }];
+    ed.set_fx_state(VOX, "51eq", &eq.plugin, "", &moved);
+    assert_eq!(track(&ed, VOX).fx.iter().find(|s| s.key == "51eq").unwrap().params.get("freq"), Some(&0.25));
+    assert!(ed.set_fx_mod(VOX, "51comp", "wobble", "51eq", "freq", None, true));
+    assert!(mod_maps(&track(&ed, VOX).fx.into_iter().find(|s| s.key == "51comp").unwrap()).is_empty());
+}
+
+#[test]
 fn bypass_fold_and_param() {
     let mut ed = open(1);
     ed.set_fx_bypass(VOX, "51comp", true);
@@ -141,16 +181,6 @@ fn two_people_reorder_and_bypass_merge() {
         assert_eq!(keys(e, VOX), ["51lim", "51eq", "51comp"]);
         assert!(track(e, VOX).fx[0].bypass);
     }
-}
-
-#[test]
-fn a_protected_track_refuses() {
-    let mut ed = open(1);
-    ed.set_protected(&[VOX.to_string()], true, "Anna");
-    assert!(!ed.add_fx(VOX, &plug("x", false), true));
-    ed.set_fx_bypass(VOX, "51eq", true);
-    assert!(!track(&ed, VOX).fx[0].bypass);
-    assert!(ed.refused.is_some());
 }
 
 #[test]
@@ -367,6 +397,22 @@ fn two_settings_blobs_leave_one_hash_on_both_sides() {
 }
 
 #[test]
+fn an_old_projects_look_in_project_is_ignored_and_dropped_on_the_next_look_write() {
+    // Use Look in Project was removed (Leo 2026-12-03): a slot that still has `lookFile` opens fine, the key is read
+    // as nothing (not even `extra`, so copies don't carry it) and the slot's next Configure write takes it out.
+    let mut ed = open(1);
+    let d = ed.doc.get_tree("structure").get_meta(loro::TreeID::try_from(VOX).unwrap()).unwrap();
+    let m = match d.get("fx:51lim") { Some(loro::ValueOrContainer::Container(loro::Container::Map(m))) => m, _ => panic!("slot map") };
+    m.insert("lookFile", "name = \"Old\"\nsize = [2, 3]\n").unwrap();
+    ed.doc.commit();
+    let s = slot(&ed, "51lim").unwrap();
+    assert!(!s.extra.contains_key("lookFile"));
+    ed.set_fx_look(VOX, "51lim", None, Some(Some(&["p1".to_string()])));
+    assert!(m.get("lookFile").is_none(), "dropped on the next look write");
+    assert_eq!(slot(&ed, "51lim").unwrap().look.knobs, Some(vec!["p1".to_string()]));
+}
+
+#[test]
 fn a_hash_that_is_not_one_is_ignored_and_a_hash_replaces_an_inline_state() {
     let mut ed = open(1);
     let plugin = slot(&ed, "51lim").unwrap().plugin;
@@ -430,4 +476,31 @@ fn settings_too_big_for_one_message_are_refused_and_the_old_ones_stay() {
     let big = "x".repeat(togeda_project::edit::kit::MAX_FX_STATE + 1);
     assert!(!ed.set_kit(VOX, "51lim", &big, true));
     assert_eq!(slot(&ed, "51lim").unwrap().state.as_deref(), Some("small"));
+}
+
+#[test]
+fn a_device_hears_another_track_as_its_sidechain_and_the_chain_agrees() {
+    // Slot key `sc`: the track whose audio (before its plug-ins) a user device reads as `sidechain`; one per chain.
+    use togeda_project::edit::{fx_side, side_of};
+    let mut ed = open(1);
+    assert!(ed.set_fx_side(VOX, "51comp", Some(KICK), true));
+    assert_eq!(side_of(&track(&ed, VOX)).as_deref(), Some(KICK));
+    assert!(!ed.set_fx_side(VOX, "51comp", Some(VOX), true), "not its own track");
+    assert!(!ed.set_fx_side(VOX, "51comp", Some("nope"), true), "only a track or return");
+    assert!(ed.set_fx_side(VOX, "51eq", Some(KICK), true));
+    let vox = track(&ed, VOX);
+    assert_eq!(vox.fx.iter().filter_map(fx_side).collect::<Vec<_>>(), [KICK, KICK]);
+    assert!(ed.set_fx_side(VOX, "51eq", None, true));
+    assert!(side_of(&track(&ed, VOX)).is_none() && track(&ed, VOX).fx.iter().all(|s| fx_side(s).is_none()), "none on one is none on all");
+}
+
+#[test]
+fn a_user_device_in_a_bypassed_rack_does_not_take_a_midi_tracks_notes() {
+    use togeda_project::edit::device_hears_notes;
+    use togeda_project::types::{FxRack, FxSlot};
+    let dev = FxSlot { plugin: "Togeda:Device".into(), rack: Some("r1".into()), ..Default::default() };
+    let mut t = Track { midi: true, fx: vec![dev], racks: vec![FxRack { id: "r1".into(), name: "Rack".into(), bypass: false, folded: false, show_macros: false, show_devices: false, macro_count: 0, macros: vec![], preset: None, extra: Default::default() }], ..Default::default() };
+    assert!(device_hears_notes(&t), "a playing device hears the notes");
+    t.racks[0].bypass = true;
+    assert!(!device_hears_notes(&t), "its rack bypassed, the track keeps the test tone");
 }

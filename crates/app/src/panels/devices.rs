@@ -20,6 +20,9 @@ use gpui::{
 };
 use project::edit::{NewFx, RackFields};
 use project::types::{FxSlot, Track};
+
+/// The menu's unit for a device card's Sidechain button: this, then the slot's key.
+pub(crate) const SIDE_MENU: &str = "side:";
 use editor_core::chains;
 use super::presets::PresetUi;
 #[path = "devices_hw.rs"]
@@ -28,6 +31,8 @@ mod hw;
 mod look;
 #[path = "devices_card.rs"]
 mod card;
+#[path = "devices_looks.rs"]
+pub(crate) mod looks;
 pub(crate) use card::{arrow, tiny, tiny_said, LEAD_XS, VIEW_W};
 
 pub const HEIGHT: f32 = 304.0; // Detail View: a fixed 304 px (Leo 2026-10-28)
@@ -66,8 +71,9 @@ pub fn foot_text(asleep: bool, latency: f64, cpu: Option<f64>, count: usize) -> 
 }
 
 /// A knob being turned: where it started, and the value it has now.
+/// `held`: a device's momentary button, 1 while the mouse holds it and back to where it was on release (no Undo step).
 #[derive(Clone, Debug)]
-struct KnobDrag { track: String, key: String, plugin: String, name: String, id: String, i: i64, steps: i64, v0: f32, y0: f32, v: f32, rec: bool }
+struct KnobDrag { track: String, key: String, plugin: String, name: String, id: String, i: i64, steps: i64, v0: f32, y0: f32, v: f32, rec: bool, held: bool }
 
 /// A card in the chain: one plug-in, or a rack with its plug-ins.
 #[derive(Clone, Debug, PartialEq)]
@@ -193,7 +199,7 @@ impl Render for DragGhost {
 pub struct DevicePanel {
     /// The slot whose Configure list is open (which controls are its knobs, up to 8).
     configuring: Option<String>,
-    pub(super) doc: Entity<Doc>,
+    pub(crate) doc: Entity<Doc>,
     pub(super) lib: Option<Entity<Library>>,
     focus: FocusHandle,
     /// Picked cards (units), on the selected track.
@@ -230,8 +236,16 @@ pub struct DevicePanel {
     focus_search: bool,
     /// An EQ card's picked band (track, slot), else its loudest.
     bands: std::collections::BTreeMap<(String, String), String>,
+    /// Card looks: what this person tries, Ask Agent for a Look, Edit Look, search, pages (devices_looks.rs).
+    pub(crate) looks: looks::LookUi,
     /// The plug-in collections, read when the picker opens (its "In Collections" list).
     colls: editor_core::collections::Collections,
+    /// A device card's info line (name, by, version, file), read from its program once per settings (slot key → the
+    /// settings' fingerprint and what they said).
+    pub(super) dev_info: std::collections::HashMap<String, (u64, Option<std::rc::Rc<editor_core::devices::SlotInfo>>)>,
+    /// A device output's Map mode (DEV-13: track, the device's slot key, output): a click on another plug-in's knob
+    /// maps it (or unmaps it) instead of turning it.
+    pub(super) mod_map: Option<(String, String, String)>,
     pub(super) _subs: Vec<Subscription>,
 }
 
@@ -245,7 +259,7 @@ impl DevicePanel {
             cx.observe(&doc, |this, doc, cx| {
                 // Another track: its own selection, no picker left open.
                 let t = doc.read(cx).selected_track.clone();
-                if t != this.sel_track { if let Some(old) = this.sel_track.clone() { this.surf_settle(&old, cx); } this.sel_track = t; this.sel.clear(); this.pick = None; this.naming = None; this.presets.map = None; }
+                if t != this.sel_track { if let Some(old) = this.sel_track.clone() { this.surf_settle(&old, cx); } this.sel_track = t; this.sel.clear(); this.pick = None; this.naming = None; this.presets.map = None; this.mod_map = None; }
                 cx.notify()
             }),
             cx.subscribe(&search, |this: &mut Self, _, ev: &FieldEvent, cx| {
@@ -270,7 +284,7 @@ impl DevicePanel {
         let surf = super::surf::SurfUi::new(cx);
         subs.push(surf.subscribe(cx));
         let sel_track = doc.read(cx).selected_track.clone();
-        DevicePanel { configuring: None, doc, lib: None, focus: cx.focus_handle(), sel: vec![], sel_track, menu: None, pick: None, pop_at: None, search, query: String::new(), naming: None, scroll: gpui::ScrollHandle::new(), reveal: false, live: None, asked: Default::default(), asked_on: None, knob: None, mix: None, presets, surf, kit: Default::default(), focus_search: false, bands: Default::default(), colls: Default::default(), _subs: subs }
+        DevicePanel { configuring: None, doc, lib: None, focus: cx.focus_handle(), sel: vec![], sel_track, menu: None, pick: None, pop_at: None, search, query: String::new(), naming: None, scroll: gpui::ScrollHandle::new(), reveal: false, live: None, asked: Default::default(), asked_on: None, knob: None, mix: None, presets, surf, kit: Default::default(), focus_search: false, bands: Default::default(), looks: Default::default(), dev_info: Default::default(), mod_map: None, colls: Default::default(), _subs: subs }
     }
     /// The app's plug-ins, for the picker (without one, Add Plug-in says none are listed).
     pub fn with_library(mut self, lib: Entity<Library>, cx: &mut Context<Self>) -> Self {
@@ -297,7 +311,7 @@ impl DevicePanel {
         self.live = Some(live);
         self
     }
-    /// Each plug-in's status line under its title: (line, a problem, stopped so Reload shows). None: no app.
+    /// Each plug-in's status line under its title: (line, a problem, stopped or didn't load, so Reload shows). None: no app.
     fn badge(&self, track: &str, key: &str, cx: &gpui::App) -> Option<(String, bool, bool)> {
         let live = self.live.as_ref()?;
         let Some(live) = live(cx) else { let (l, b) = chains::badge(false, false, None); return Some((l, b, false)) };
@@ -306,7 +320,8 @@ impl DevicePanel {
         let unlinked = c.unlinked.contains(track);
         let st = c.slot(track, key);
         let (l, b) = chains::badge(true, unlinked, st);
-        Some((l, b, !unlinked && st.is_some_and(|s| s.status == "stopped")))
+        // A plug-in that didn't load gets Reload too (Leo 2026-12-03: Pro-Q 3's "process ended" card had no way back).
+        Some((l, b, !unlinked && st.is_some_and(|s| s.status == "stopped" || s.status == "failed")))
     }
     fn reload(&self, track: &str, key: &str, cx: &gpui::App) {
         if let Some(live) = self.live.as_ref().and_then(|f| f(cx)) {
@@ -345,7 +360,7 @@ impl DevicePanel {
             None => s.info.as_ref().and_then(|v| v.as_array()).map(|a| a.iter().enumerate().map(|(n, p)| {
                 let st = |k: &str| p.get(k).and_then(|x| x.as_str()).unwrap_or("").to_string();
                 let (id, unit, text) = (st("id"), st("unit"), st("text"));
-                KnobView { i: n as i64, v: s.params.get(&id).copied().unwrap_or(0.0) as f32, name: st("name"), id, steps: 0, def: None,
+                KnobView { i: n as i64, v: s.params.get(&id).copied().unwrap_or(0.0) as f32, name: st("name"), id, steps: p.get("steps").and_then(|x| x.as_i64()).unwrap_or(0), def: None,
                     text: if unit.is_empty() || text.contains(&unit) { text } else { format!("{text} {unit}") } }
             }).collect()).unwrap_or_default(),
         };
@@ -359,6 +374,19 @@ impl DevicePanel {
     fn knob_down(&mut self, track: &str, s: &FxSlot, k: &KnobView, y: f32, alt: bool, cx: &mut Context<Self>) {
         // A rack's Map mode: a click maps the knob to the chosen macro (or unmaps it) instead of turning it.
         if let Some(t) = self.track(cx).filter(|t| t.id == track) && self.map_click(&t, &s.key, &k.id, k.v as f64, cx) { return; }
+        if let Some((mt, from, out)) = self.mod_map.clone().filter(|(mt, from, _)| mt == track && *from != s.key) {
+            let _ = mt;
+            if k.id.is_empty() { return; }
+            let on = self.track(cx).and_then(|t| t.fx.iter().find(|x| x.key == from).cloned())
+                .is_some_and(|d| project::edit::mod_maps(&d).iter().any(|m| m.output == out && m.slot == s.key && m.param == k.id));
+            let (key, param, now) = (s.key.clone(), k.id.clone(), k.v as f64);
+            // The knob's own value is kept, so the modulation turns it around where it is now.
+            self.write(&format!("{} {}", if on { "Unmap" } else { "Map" }, out), cx, |e, tid| {
+                if !on { e.set_fx_param(tid, &key, &param, now, false); }
+                e.set_fx_mod(tid, &from, &out, &key, &param, if on { None } else { Some(0.5) }, true);
+            });
+            return;
+        }
         // MIDI Map mode: a click arms the knob for a controller instead of turning it.
         if crate::midimap_link::on() {
             if !k.id.is_empty() { crate::midimap_link::arm(editor_core::midimap_targets::param_key(track, &s.key, &k.id)); }
@@ -379,7 +407,7 @@ impl DevicePanel {
         self.knob_end(cx);
     }
     fn drag_of(&self, track: &str, s: &FxSlot, k: &KnobView, y: f32) -> KnobDrag {
-        KnobDrag { track: track.into(), key: s.key.clone(), plugin: shown_name(s), name: k.name.clone(), id: k.id.clone(), i: k.i, steps: k.steps, v0: k.v, y0: y, v: k.v, rec: false }
+        KnobDrag { track: track.into(), key: s.key.clone(), plugin: shown_name(s), name: k.name.clone(), id: k.id.clone(), i: k.i, steps: k.steps, v0: k.v, y0: y, v: k.v, rec: false, held: false }
     }
     /// The knob goes to `v` (stepped when the parameter has steps): the plug-in plays it now; the project keeps it at the end.
     fn knob_to(&mut self, v: f32, cx: &mut Context<Self>) {
@@ -424,13 +452,25 @@ impl DevicePanel {
         };
         if changed { let _ = live.resend_chains(&self.doc.read(cx).song); }
     }
+    /// A device's momentary button pressed: 1 now (the plug-in plays it; Touch and Latch record it), until the mouse lets go.
+    pub(super) fn button_down(&mut self, track: &str, s: &FxSlot, k: &KnobView, cx: &mut Context<Self>) {
+        if crate::midimap_link::on() {
+            if !k.id.is_empty() { crate::midimap_link::arm(editor_core::midimap_targets::param_key(track, &s.key, &k.id)); }
+            return;
+        }
+        self.knob = Some(KnobDrag { held: true, ..self.drag_of(track, s, k, 0.0) });
+        self.knob_to(1.0, cx);
+    }
     fn knob_move(&mut self, ev: &gpui::MouseMoveEvent, cx: &mut Context<Self>) {
         let Some(d) = &self.knob else { return };
+        if d.held { return; }
         let v = knob::drag(d.v0, d.y0 - f32::from(ev.position.y), ev.modifiers.shift);
         self.knob_to(v, cx);
     }
     /// A drag ends: what it ended on is one Undo step ("Gain 6.0 dB" in the plug-in's name).
     fn knob_end(&mut self, cx: &mut Context<Self>) {
+        // A button lets go where it was (0): the plug-in hears the release, the project keeps 0, no Undo step.
+        if let Some(v0) = self.knob.as_ref().filter(|d| d.held).map(|d| d.v0) { self.knob_to(v0, cx); }
         crate::info::drag(cx, "");
         let Some(d) = self.knob.take() else { return };
         cx.notify();
@@ -502,27 +542,40 @@ impl DevicePanel {
         if inst && t.fx.iter().any(|s| s.inst) { return Err(format!("{} has an instrument already: swap it, or add another MIDI track.", t.name)); }
         let key = self.doc.update(cx, |d, _| d.edit.ed.new_id());
         let dev = my_device(p)?;
+        self.keep_device(&dev, cx);
+        if dev.as_ref().is_some_and(|d| d.2) && !t.midi { return Err(format!("{} is a MIDI device: put it on a MIDI track.", p.name)); }
         let s = NewFx { key: key.clone(), plugin: if dev.is_some() { editor_core::devices::PLUGIN_ID.into() } else { p.id.clone() }, name: p.name.clone(), vendor: p.vendor.clone(), format: p.format.clone(), inst };
         let k = key.clone();
         self.write(&format!("Add {}", p.name), cx, |e, t| {
             e.add_fx(t, &s, index.is_none() || inst);
             if let Some(i) = index.filter(|_| !inst) { e.place_fx(t, &k, i, true); }
             // A device from My Devices goes in with its file: the project keeps it (issue #631, DEV-7).
-            if let Some((state, params)) = &dev { e.set_fx_state(t, &k, editor_core::devices::PLUGIN_ID, state, params); }
+            if let Some((state, params, midi)) = &dev {
+                set_device(e, t, &k, state, params);
+                if *midi { e.set_fx_note_fx(t, &k, false); }
+            }
         });
         self.sel = vec![key];
         Ok(())
+    }
+    /// A device with samples is too large to keep inline: its settings go into the project's plug-in parts first.
+    fn keep_device(&mut self, dev: &Option<(String, Vec<project::edit::FxParam>, bool)>, cx: &mut Context<Self>) {
+        if let Some(part) = dev.as_ref().and_then(|d| editor_core::devices::part_of(&d.0)) { self.doc.update(cx, |d, _| d.edit.add_plugin_states([part])); }
     }
     fn picked(&mut self, p: &PluginDesc, cx: &mut Context<Self>) {
         match self.pick.take() {
             Some(Pick::Swap(old)) => {
                 let key = self.doc.update(cx, |d, _| d.edit.ed.new_id());
                 let dev = match my_device(p) { Ok(d) => d, Err(why) => { self.doc.update(cx, |d, _| d.last_step = Some(why)); return cx.notify(); } };
+                self.keep_device(&dev, cx);
                 let s = NewFx { key: key.clone(), plugin: if dev.is_some() { editor_core::devices::PLUGIN_ID.into() } else { p.id.clone() }, name: p.name.clone(), vendor: p.vendor.clone(), format: p.format.clone(), inst: is_instrument(p) };
                 let k = key.clone();
                 self.write(&format!("Swap for {}", p.name), cx, |e, t| {
                     e.swap_fx(t, &old, &s);
-                    if let Some((state, params)) = &dev { e.set_fx_state(t, &k, editor_core::devices::PLUGIN_ID, state, params); }
+                    if let Some((state, params, midi)) = &dev {
+                        set_device(e, t, &k, state, params);
+                        if *midi { e.set_fx_note_fx(t, &k, false); }
+                    }
                 });
                 self.sel = vec![key];
             }
@@ -556,7 +609,10 @@ impl DevicePanel {
                 let inst = is_instrument(&p);
                 let key = self.doc.update(cx, |d, _| d.edit.ed.new_id());
                 let dev = match my_device(&p) { Ok(d) => d, Err(why) => { self.doc.update(cx, |d, _| d.last_step = Some(why)); return cx.notify(); } };
+                self.keep_device(&dev, cx);
                 let s = NewFx { key: key.clone(), plugin: if dev.is_some() { editor_core::devices::PLUGIN_ID.into() } else { p.id.clone() }, name: p.name.clone(), vendor: p.vendor.clone(), format: p.format.clone(), inst };
+                // A MIDI device's new track is a MIDI track, named after it as an instrument's is.
+                let inst = inst || dev.as_ref().is_some_and(|d| d.2);
                 let t = self.doc.update(cx, |d, cx| {
                     let n = d.song.tracks.iter().filter(|t| t.midi == inst && t.kind == "audio").count() + 1;
                     // Live names a new instrument's track after it.
@@ -565,7 +621,10 @@ impl DevicePanel {
                     let t = d.write(&format!("Add {} on New Track", p.name), cx, |e| {
                         let t = if inst { e.add_midi_track(&name, None, last.as_deref()) } else { e.add_track(&name, None, last.as_deref()) };
                         e.add_fx(&t, &s, true);
-                        if let Some((state, params)) = &dev { e.set_fx_state(&t, &s.key, editor_core::devices::PLUGIN_ID, state, params); }
+                        if let Some((state, params, midi)) = &dev {
+                            set_device(e, &t, &s.key, state, params);
+                            if *midi { e.set_fx_note_fx(&t, &s.key, false); }
+                        }
                         t
                     });
                     d.select_track(Some(t.clone()), cx);
@@ -743,6 +802,7 @@ impl DevicePanel {
             "backspace" | "delete" if !self.sel.is_empty() => { let u = self.sel.clone(); self.delete(u, cx) }
             "g" if cmd && k.modifiers.shift => { let u = self.sel.clone(); self.ungroup(u, cx) }
             "g" if cmd => { let u = self.sel.clone(); self.group(u, cx) }
+            "escape" if self.looks.search.is_some() || self.looks.ask.is_some() => { self.looks.search = None; self.looks.ask = None; }
             "escape" => { self.sel.clear(); self.pick = None; }
             _ => return,
         }
@@ -750,8 +810,13 @@ impl DevicePanel {
         cx.notify();
     }
 
-    fn menu_items(&self, unit: &str, cx: &mut Context<Self>) -> Vec<MenuItem> {
+    fn menu_items(&mut self, unit: &str, cx: &mut Context<Self>) -> Vec<MenuItem> {
         let Some(t) = self.track(cx) else { return vec![] };
+        // The card's Sidechain button: only the list of tracks.
+        if let Some(key) = unit.strip_prefix(SIDE_MENU) {
+            let now = t.fx.iter().find(|s| s.key == key).and_then(project::edit::fx_side).map(str::to_string);
+            return self.side_items(&t, key, now.as_deref(), cx);
+        }
         let cs = cards(&t);
         // A plug-in inside a rack isn't one of the track's top cards: its card comes from its slot.
         let (i, card) = match cs.iter().position(|c| c.unit() == unit) {
@@ -792,6 +857,21 @@ impl DevicePanel {
             let (this, k) = (this.clone(), key.clone());
             v.push(MenuItem::new("Configure…", move |_, cx| { let _ = this.update(cx, |p, cx| { p.menu = None; p.configuring = Some(k.clone()); cx.notify(); }); }));
             v.extend(self.slot_preset_items(&t, key, cx));
+            // A device that came in with a project, into My Devices (DEV-7); never over a newer version there.
+            let states = self.doc.read(cx).edit.plugin_states();
+            let slot = t.fx.iter().find(|s| &s.key == key && s.plugin == editor_core::devices::PLUGIN_ID);
+            if let Some(src) = slot.and_then(|s| editor_core::chains::Chains::slot_state(s, states)) {
+                if let Some(info) = editor_core::devices::info_of_state(&src) {
+                    let this = cx.entity().downgrade();
+                    v.push(MenuItem::new("Save to My Devices", move |_, cx| {
+                        let said = editor_core::devices::save_to_library(&src).unwrap_or_else(|e| e);
+                        let _ = this.update(cx, |p, cx| { p.menu = None; p.doc.update(cx, |d, _| d.last_step = Some(said)); cx.notify(); });
+                    }));
+                    // A device that reads `sidechain` hears the track picked here, before its plug-ins.
+                    if info.side { v.push(MenuItem::sub("Sidechain", self.side_items(&t, key, slot.and_then(project::edit::fx_side), cx))); }
+                }
+            }
+            if let Some(s) = t.fx.iter().find(|s| &s.key == key).filter(|s| !s.kit && !editor_core::hardware::is_hardware(&s.plugin)) { v.extend(self.look_items(s, cx)); }
         }
         v.push(MenuItem::Divider);
         let label = match &card { Card::Rack { name, .. } => format!("Delete {name} and Its Plug-ins"), _ if several => format!("Delete {} Plug-ins", units.len()), c => format!("Delete {}", c.name()) };
@@ -808,6 +888,25 @@ impl DevicePanel {
             v.extend(super::side::comment_items(&doc, "Add Comment to Plug-in…", anchor, place));
         }
         v
+    }
+
+    /// Sidechain ▸ (its menu and the card's Sidechain button): None, then every other track and return; the device
+    /// hears the one picked before its plug-ins.
+    pub(super) fn side_items(&self, t: &Track, key: &str, now: Option<&str>, cx: &mut Context<Self>) -> Vec<MenuItem> {
+        let song = self.doc.read(cx).edit.song();
+        let this = cx.entity().downgrade();
+        let pick = |label: String, from: Option<String>, on: bool| {
+            let (this, k) = (this.clone(), key.to_string());
+            MenuItem::new(label, move |_, cx| {
+                let (k, f) = (k.clone(), from.clone());
+                let _ = this.update(cx, |p, cx| { p.menu = None; p.write("Sidechain", cx, |e, tid| { e.set_fx_side(tid, &k, f.as_deref(), true); }); });
+            }).checked(on)
+        };
+        let mut items = vec![pick("None".into(), None, now.is_none()), MenuItem::Divider];
+        for o in song.tracks.iter().chain(song.returns.iter()).filter(|o| o.id != t.id && !o.vca) {
+            items.push(pick(o.name.clone(), Some(o.id.clone()), now == Some(o.id.as_str())));
+        }
+        items
     }
 
     /// The plug-in's own words for the value being turned (its echo), when it has sent them.
@@ -867,7 +966,7 @@ impl DevicePanel {
     /// Wraps a unit (a card, a strip, a rack, a rack's card) with what every unit does: a drop lands before it, a press
     /// selects it (Shift adds).
     fn unit_shell(&self, unit: &str, el: gpui::AnyElement, cx: &mut Context<Self>) -> gpui::AnyElement {
-        let (u1, u2, u3) = (unit.to_string(), unit.to_string(), unit.to_string());
+        let (u1, u2, u3, u4) = (unit.to_string(), unit.to_string(), unit.to_string(), unit.to_string());
         div().id(SharedString::from(format!("fx-{unit}"))).flex().flex_none().h_full()
             .drag_over::<FxDrag>(|s, _, _, _| s.border_l_1().border_color(theme::c(theme::ACCENT)))
             .drag_over::<PluginDrag>(|s, _, _, _| s.border_l_1().border_color(theme::c(theme::ACCENT)))
@@ -877,6 +976,12 @@ impl DevicePanel {
                 // A plug-in inside a rack selects itself, not its rack too.
                 cx.stop_propagation();
                 p.select(&u2, ev.modifiers.shift || ev.modifiers.platform, w, cx)
+            }))
+            // Right-click: the same menu as ···, Look › in it (Leo 2026-12-03).
+            .on_mouse_down(MouseButton::Right, cx.listener(move |p, ev: &MouseDownEvent, _, cx| {
+                cx.stop_propagation();
+                p.menu = Some((u4.clone(), (f32::from(ev.position.x), f32::from(ev.position.y))));
+                cx.notify();
             }))
             .child(el)
             .into_any_element()
@@ -889,6 +994,11 @@ impl DevicePanel {
             let c = slot_card(s);
             self.strip(&c, preset_name(s), picked, window, cx).into_any_element()
         } else { self.slot_card(t, s, picked, window, cx) };
+        // Edit Look's tray beside its card.
+        let el = match (!s.folded).then(|| { let (all, _, _) = self.knobs_of_all(&t.id, s, cx); self.look_tray(t, s, &all, cx) }).flatten() {
+            Some(tray) => div().flex().flex_none().h_full().gap(theme::sp(1.)).child(el).child(tray).into_any_element(),
+            None => el,
+        };
         self.unit_shell(&s.key.clone(), el, cx)
     }
 
@@ -997,9 +1107,9 @@ impl Render for DevicePanel {
             .key_context("Devices")
             .track_focus(&self.focus)
             .on_key_down(cx.listener(Self::key))
-            .on_mouse_move(cx.listener(|p, ev: &gpui::MouseMoveEvent, _, cx| { p.knob_move(ev, cx); p.kit_move(ev, cx); p.macro_drag_move(ev, cx) }))
-            .on_mouse_up(MouseButton::Left, cx.listener(|p, _: &gpui::MouseUpEvent, _, cx| { p.knob_end(cx); p.kit_end(cx); p.macro_drag_end(cx) }))
-            .on_mouse_up_out(MouseButton::Left, cx.listener(|p, _: &gpui::MouseUpEvent, _, cx| { p.knob_end(cx); p.kit_end(cx); p.macro_drag_end(cx) }))
+            .on_mouse_move(cx.listener(|p, ev: &gpui::MouseMoveEvent, _, cx| { p.knob_move(ev, cx); p.kit_move(ev, cx); p.macro_drag_move(ev, cx); p.look_move(ev, cx) }))
+            .on_mouse_up(MouseButton::Left, cx.listener(|p, _: &gpui::MouseUpEvent, _, cx| { p.knob_end(cx); p.kit_end(cx); p.macro_drag_end(cx); p.look_up(cx) }))
+            .on_mouse_up_out(MouseButton::Left, cx.listener(|p, _: &gpui::MouseUpEvent, _, cx| { p.knob_end(cx); p.kit_end(cx); p.macro_drag_end(cx); p.look_up(cx) }))
             .flex()
             .items_stretch()
             .gap(theme::sp(2.))
@@ -1066,6 +1176,7 @@ impl Render for DevicePanel {
             .children(menu)
             .children(self.preset_overlay(&t, window, cx))
             .children(self.surf_overlay(cx))
+            .children(self.look_pop(window, cx))
             .into_any_element()
     }
 }
@@ -1117,6 +1228,24 @@ mod tests {
         assert_eq!(pick_knobs(all, Some(&["gone".to_string()])).len(), 8, "nothing found: the first eight");
     }
 
+    /// A device's momentary button: 1 while the mouse holds it, back to 0 when it lets go, and no Undo step either way.
+    #[gpui::test]
+    fn a_button_is_on_only_while_held_and_writes_no_step(cx: &mut gpui::TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        let file = editor_core::fixture::make_project(dir.path(), "Button").unwrap().togeda;
+        let doc = cx.new(|_| super::super::Doc::open(&file, "ben").unwrap());
+        let panel = cx.new(|cx| DevicePanel::new(doc.clone(), cx));
+        let s = FxSlot { key: "dev1".into(), plugin: "Togeda:Device".into(), name: "Looper".into(), ..Default::default() };
+        let k = KnobView { i: 0, id: "fire".into(), name: "Fire".into(), v: 0.0, text: "Off".into(), steps: 2, def: Some(0.0) };
+        panel.update(cx, |p, cx| p.button_down("t1", &s, &k, cx));
+        assert_eq!(panel.read_with(cx, |p, _| p.knob.as_ref().map(|d| (d.held, d.v))), Some((true, 1.0)), "held: 1");
+        panel.update(cx, |p, cx| p.knob_move(&gpui::MouseMoveEvent { position: gpui::point(gpui::px(0.0), gpui::px(-300.0)), ..Default::default() }, cx));
+        assert_eq!(panel.read_with(cx, |p, _| p.knob.as_ref().map(|d| d.v)), Some(1.0), "a drag doesn't turn a button");
+        panel.update(cx, |p, cx| p.knob_end(cx));
+        assert!(panel.read_with(cx, |p, _| p.knob.is_none()));
+        assert_eq!(doc.read_with(cx, |d, _| d.last_step.clone()), None, "a press is no Undo step");
+    }
+
     #[test]
     fn the_foot_says_latency_and_cpu() {
         assert_eq!(fmt_latency(96.0), "2.0 ms");
@@ -1129,12 +1258,18 @@ mod tests {
 }
 
 /// A My Devices entry's settings, read from its file now (issue #631); None for any other plug-in.
-fn my_device(p: &PluginDesc) -> Result<Option<(String, Vec<project::edit::FxParam>)>, String> {
+/// A device from My Devices: its settings, knobs and whether it is a MIDI device (DEV-12).
+fn my_device(p: &PluginDesc) -> Result<Option<(String, Vec<project::edit::FxParam>, bool)>, String> {
     if !p.id.starts_with(editor_core::devices::MINE) { return Ok(None); }
     let dir = editor_core::devices::dir().ok_or("No home folder for My Devices.")?;
     let d = editor_core::devices::of_entry(&dir, &p.id).ok_or_else(|| format!("{} changed and doesn't check out: togeda device check shows why.", p.name))?;
     let (state, params) = editor_core::devices::slot_settings(&d);
-    // Checked before the slot goes in, so a program too big to keep never leaves a slot without it.
-    if state.len() > project::edit::kit::MAX_FX_STATE { return Err(format!("{} is too big to keep in the project: make it smaller.", p.name)); }
-    Ok(Some((state, params)))
+    Ok(Some((state, params, d.kind == "midi")))
+}
+
+/// Puts a device's settings into its slot: inline, or (samples in, DEV-14) by hash in the project's plug-in parts,
+/// which the caller filled first (`keep_device`).
+fn set_device(e: &mut project::edit::Editor, t: &str, k: &str, state: &str, params: &[project::edit::FxParam]) {
+    if state.len() <= project::edit::kit::MAX_FX_STATE { e.set_fx_state(t, k, editor_core::devices::PLUGIN_ID, state, params); }
+    else if let Some((h, _)) = editor_core::devices::part_of(state) { e.set_fx_state_hash(t, k, editor_core::devices::PLUGIN_ID, &h, params); }
 }

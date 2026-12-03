@@ -430,6 +430,23 @@ fn spot_and_describe_say_what_is_at_a_time_and_are_reads() {
     assert_eq!(e.bytes(&p), before);
 }
 
+// The shipped layout: togeda-picture sits beside togeda (the app's Helpers/cli), with no TOGEDA_PICTURE.
+#[test]
+fn picture_finds_togeda_picture_beside_togeda() {
+    let e = Env::new("vidbeside");
+    let bin = std::path::Path::new(&e.root).join("bin");
+    std::fs::create_dir_all(&bin).unwrap();
+    std::fs::copy(env!("CARGO_BIN_EXE_togeda"), bin.join("togeda")).unwrap();
+    let mark = std::path::Path::new(&e.root).join("ran");
+    std::fs::write(bin.join("togeda-picture"), format!("#!/bin/sh\ntouch '{}'\n", mark.display())).unwrap();
+    use std::os::unix::fs::PermissionsExt;
+    std::fs::set_permissions(bin.join("togeda-picture"), std::fs::Permissions::from_mode(0o755)).unwrap();
+    let mov = std::path::Path::new(&e.root).join("a.mov");
+    std::fs::write(&mov, b"not a movie").unwrap();
+    let _ = std::process::Command::new(bin.join("togeda")).args(["picture", &mov.to_string_lossy()]).env_remove("TOGEDA_PICTURE").env("TOGEDA_NO_SERVE", "1").env("TOGEDA_PLUGIN_FORMATS", "test").output().unwrap();
+    assert!(mark.exists(), "togeda-picture beside togeda ran");
+}
+
 // VID-13
 #[test]
 fn check_reports_short_text_and_says_the_frame_checks_run_on_a_mac() {

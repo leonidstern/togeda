@@ -19,6 +19,7 @@
 #include <nlohmann/json.hpp>
 
 #include <algorithm>
+#include <atomic>
 #include <functional>
 #include <cctype>
 #include <cmath>
@@ -1012,10 +1013,14 @@ CIImage* gpuFrame(CIImage* shots, const CutPlan& p, double t, double W, double H
 }
 
 // The frame into `px` (BGRA or 4:2:0, W×H) on the GPU.
-void gpuInto(CVPixelBufferRef px, CIImage* frame, double W, double H) {
+// `p3`: in Display P3 (a live frame for a P3 window, cutP3), else sRGB (exports, stills, sheets).
+void gpuInto(CVPixelBufferRef px, CIImage* frame, double W, double H, bool p3 = false) {
     static CGColorSpaceRef srgb = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
-    [gpu() render:frame toCVPixelBuffer:px bounds:CGRectMake(0, 0, W, H) colorSpace:srgb];
+    static CGColorSpaceRef displayP3 = CGColorSpaceCreateWithName(kCGColorSpaceDisplayP3);
+    [gpu() render:frame toCVPixelBuffer:px bounds:CGRectMake(0, 0, W, H) colorSpace:p3 ? displayP3 : srgb];
 }
+// Live frames in Display P3 (togeda_engine_cut_display_p3): the GPUI app's windows are color-managed in Display P3.
+std::atomic<bool> cutP3{false};
 // The shots' frames at `ts` (W×H, nil: black), read in time order. Close together (a sheet, a strip, a run of
 // stills) one reader decodes straight through, each time taking the newest frame by its half-frame mark as the
 // export does; far apart one image generator seeks to each (a new generator per frame set up the decoders again).
@@ -1825,7 +1830,7 @@ struct CutLive::Impl {
         CVPixelBufferRef px = nullptr;
         if (!from || CVPixelBufferPoolCreatePixelBuffer(nullptr, from, &px) != kCVReturnSuccess || !px) return nullptr;
         @autoreleasepool {
-            gpuInto(px, gpuFrame(shotsImage(shots), plan, t, W, H, kept), W, H);
+            gpuInto(px, gpuFrame(shotsImage(shots), plan, t, W, H, kept), W, H, cutP3.load(std::memory_order_relaxed));
         }
         return px;
     }
@@ -1972,7 +1977,8 @@ void* CutLive::frame(double t, bool playing, int w, int h, bool ycc) {
     // A plain picture with nothing on it, already the size asked for: the decoded frame itself, no copy. (Not for a
     // cut list between its titles: a decoded frame and a composited one may differ a shade in color, which would
     // show as a step where a title starts.)
-    if (!ycc && d.shots && d.plan.layers.empty() && int(CVPixelBufferGetWidth(d.shots)) == W && int(CVPixelBufferGetHeight(d.shots)) == H &&
+    // In Display P3 (cutP3) the decoded frame is sRGB, so it goes through the GPU's conversion below instead.
+    if (!ycc && !cutP3.load(std::memory_order_relaxed) && d.shots && d.plan.layers.empty() && int(CVPixelBufferGetWidth(d.shots)) == W && int(CVPixelBufferGetHeight(d.shots)) == H &&
         CVPixelBufferGetPixelFormatType(d.shots) == kCVPixelFormatType_32BGRA)
         return CVPixelBufferRetain(d.shots);
     // The same time and the same shots' frame as the frame given last (the plan, the size and the format too, or it
@@ -2057,4 +2063,5 @@ int togeda_engine_cut_rgba(void* cut, double t, int playing, int w, int h, unsig
     return rc;
 }
 void togeda_engine_cut_close(void* cut) { delete static_cast<bridge::CutLive*>(cut); }
+void togeda_engine_cut_display_p3(int on) { bridge::cutP3.store(on != 0, std::memory_order_relaxed); }
 }

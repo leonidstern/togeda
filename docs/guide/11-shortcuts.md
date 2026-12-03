@@ -209,6 +209,7 @@ Duplicate in every set where the DAW's own key can't be used.
 | Triplet Grid On or Off | Option+3 |
 | Snap On or Off | Option+4 |
 | Fixed or Adaptive Grid (Live's Adaptive levels, Narrowest to Widest, that follow the zoom) | Option+5 |
+| Save | Cmd+S |
 | Export… | Cmd+Option+B |
 | Add Comment (click a spot, or drag for a range) | C |
 | History (undo steps and versions) | Option+H |

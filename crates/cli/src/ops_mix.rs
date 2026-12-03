@@ -1,4 +1,6 @@
 //! More commands from `togeda.ts`, model work only: comments, mixing and routing. Same words as the Node CLI.
+use crate::midi::{drum_name, pitch_name};
+use crate::project::song;
 use crate::args::Args;
 use crate::json::*;
 use crate::ops_core::{Op, Out};
@@ -11,7 +13,6 @@ use togeda_project::edit::{auto::{auto_clamp, AutoPut}, notes::NotePut, ClipFiel
 use togeda_project::tempo::PPQ;
 
 fn t(x: impl Into<String>) -> Result<Out> { Ok(Out::Text(x.into())) }
-fn song(o: &Open) -> std::rc::Rc<togeda_project::Song> { o.ed.song() }
 /// `by(a, o)`: --by, --agent, else the run's agent.
 fn by(a: &Args, o: &Open) -> String { a.str("by").or_else(|| a.str("agent")).unwrap_or_else(|| o.agent.clone()) }
 fn letter(i: usize) -> char { (b'A' + i as u8) as char }
@@ -295,12 +296,6 @@ fn reply(o: &mut Open, a: &Args) -> Result<Out> {
 pub(crate) const DRUMS: &[(&str, i64)] = &[("kick", 36), ("kick 2", 35), ("rim", 37), ("snare", 38), ("clap", 39), ("snare 2", 40), ("tom 3", 43), ("floor tom", 41), ("hat", 42), ("closed hat", 42), ("pedal hat", 44),
     ("tom 2", 47), ("open hat", 46), ("tom 1", 50), ("high tom", 50), ("mid tom", 47), ("low tom", 45), ("crash", 49), ("ride", 51), ("china", 52), ("ride bell", 53), ("tambourine", 54),
     ("splash", 55), ("cowbell", 56), ("crash 2", 57), ("shaker", 70), ("conga high", 62), ("conga low", 64)];
-fn drum_name(p: i64) -> Option<&'static str> {
-    Some(match p { 35 => "kick 2", 36 => "kick", 37 => "rim", 38 => "snare", 39 => "clap", 40 => "snare 2", 41 => "floor tom", 42 => "hat", 43 => "tom 3", 44 => "pedal hat", 45 => "low tom", 46 => "open hat", 47 => "tom 2", 48 => "tom 2b",
-        49 => "crash", 50 => "tom 1", 51 => "ride", 52 => "china", 53 => "ride bell", 54 => "tambourine", 55 => "splash", 56 => "cowbell", 57 => "crash 2", 62 => "conga high", 64 => "conga low", 70 => "shaker", _ => return None })
-}
-const SHOWN: [&str; 12] = ["C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"];
-fn pitch_name(p: i64) -> String { format!("{}{}", SHOWN[p.rem_euclid(12) as usize], p.div_euclid(12) - 2) }
 
 /// midiOps.ts pitchOf: a name ("C3", "F#2", "Bb1"), a drum's name, or 0-127.
 pub(crate) fn pitch_of(v: &Value) -> Option<i64> {
@@ -417,7 +412,7 @@ fn midi(o: &mut Open, a: &Args) -> Result<Out> {
     }
     drop(sg);
     let name = a.str("name");
-    let Some(id) = o.ed.add_midi_clip(&tr.id, at, ticks, Some(name.as_deref().unwrap_or("MIDI")), &[], None, true) else { bail!("{} is protected", tr.name) };
+    let Some(id) = o.ed.add_midi_clip(&tr.id, at, ticks, Some(name.as_deref().unwrap_or("MIDI")), &[], None, true) else { bail!("couldn\'t add a MIDI clip on {}", tr.name) };
     put_notes(o, &id, &notes, &[], false)?;
     if let Some(l) = a.str("loop") {
         let beats = num_of(&l, "loop")?;
@@ -502,7 +497,7 @@ pub(crate) fn put_notes(o: &mut Open, id: &str, add: &[Value], remove: &[String]
     let done = o.ed.edit_notes_full(id, &put, &rm, false, true);
     match done.ids.map(|ids| (ids, done.locked)) {
         Some((ids, locked)) => { if let Some((s0, e0)) = extent { lengthen_for_notes(o, id, s0, e0)?; } if locked > 0 { eprintln!("{locked} locked note{} left as {} (locked for agents)", if locked == 1 { "" } else { "s" }, if locked == 1 { "it is" } else { "they are" }); } Ok(ids) }
-        None => bail!("{}", if nl { format!("{cname} on {} is locked for agents: its notes stay as they are", tname.as_deref().unwrap_or("its track")) } else { format!("{} is protected", tname.as_deref().unwrap_or("the track")) }),
+        None => bail!("{}", if nl { format!("{cname} on {} is locked for agents: its notes stay as they are", tname.as_deref().unwrap_or("its track")) } else { format!("the clip on {} isn't a MIDI clip on a MIDI track", tname.as_deref().unwrap_or("its track")) }),
     }
 }
 
@@ -620,7 +615,7 @@ fn auto_shape(o: &mut Open, node: &str, target: &str, f: &ShapeArgs) -> Result<(
     let remove: Vec<String> = sg.auto_lanes.iter().find(|l| l.node == node && l.target == target).map_or(vec![], |l| l.pts.iter().filter(|p| p.tick >= s && p.tick <= e).map(|p| p.id.clone()).collect());
     let put: Vec<AutoPut> = pts.iter().enumerate().map(|(i, p)| AutoPut { id: None, tick: p.0, v: p.1, sub: Some(if i > 0 && pts[i - 1].0 == p.0 { 1.0 } else { 0.0 }) }).collect();
     drop(sg);
-    if !o.ed.edit_auto_range(node, target, &remove, &put, Some((s, e))) { bail!("the track is protected, or too many points"); }
+    if !o.ed.edit_auto_range(node, target, &remove, &put, Some((s, e))) { bail!("too many points on that lane"); }
     Ok(())
 }
 
@@ -669,7 +664,7 @@ fn auto_like(o: &mut Open, node: &str, tr: &togeda_project::types::Track, name: 
                 put.push(AutoPut { id: None, tick: tick(&sg, &js(js_round(i as f64 / energy.len() as f64 * end) + 1.0))?, v: js_round((-8.0 + 8.0 * ev) * 10.0) / 10.0, sub: None });
             }
             drop(sg);
-            if !o.ed.edit_auto_range(node, "vol", &[], &put, None) { bail!("the track is protected, or too many points"); }
+            if !o.ed.edit_auto_range(node, "vol", &[], &put, None) { bail!("too many points on that lane"); }
             said.push(format!("its level along {}'s energy ({} points, \u{2212}8 to 0 dB)", p.name, energy.len()));
         }
     }
@@ -771,7 +766,7 @@ fn auto(o: &mut Open, a: &Args) -> Result<Out> {
     }
     drop(sg);
     let _ = auto_clamp;
-    if !o.ed.edit_auto(&node, &target, &remove, &put) { bail!("the track is protected, or too many points"); }
+    if !o.ed.edit_auto(&node, &target, &remove, &put) { bail!("too many points on that lane"); }
     if !holds.is_empty() {
         let lp: Vec<togeda_project::types::AutoPt> = song(o).auto_lanes.iter().find(|l| l.node == node && l.target == target).map_or(vec![], |l| l.pts.clone());
         let ids: Vec<String> = holds.iter().filter_map(|tk| lp.iter().filter(|p| p.tick == *tk).last()).filter(|p| can_hold(&lp, &p.id) && !is_held(&lp, &p.id)).map(|p| p.id.clone()).collect();

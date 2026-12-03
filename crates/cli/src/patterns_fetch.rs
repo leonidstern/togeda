@@ -3,6 +3,7 @@
 //! distilled into the lean source. Material played by people (Google Magenta, CC BY 4.0); the credit goes with every
 //! pattern. The download is the system's `curl`, the unpacking its `unzip` (`tar` on Windows), as Node uses
 //! `fetch` and `unzip`.
+use crate::patterns::td11;
 use crate::gen::data_dir;
 use crate::json::*;
 use crate::jsonparse::parse_ordered;
@@ -107,7 +108,6 @@ pub fn index_expanded() -> Result<String> {
 // ---------- Repeats ----------
 
 /// Roland TD-11 (the sets' kit) to General MIDI.
-fn td11(p: i64) -> i64 { match p { 22 => 42, 26 => 46, 40 => 38, 58 => 41, 59 => 51, 55 | 57 | 52 => 49, 53 => 51, 47 => 45, 50 => 48, 43 => 41, x => x } }
 
 /// groove.ts barPrints: a bar's kick, snare and hats on the 16th grid as three 16-character rows (ghosts under velocity 40 left out).
 fn bar_prints(file: &str) -> Result<Vec<String>> {

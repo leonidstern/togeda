@@ -82,7 +82,6 @@ impl<'a> Work<'a> {
 impl Editor {
     pub fn add_clip(&mut self, c: NewClip, commit: bool) -> String {
         let id = self.new_id();
-        if self.shut(&c.track) { return id; } // no clip: the track is protected
         let m = self.doc.get_map("clips").insert_container(&id, LoroMap::new()).unwrap();
         m.insert("kind", "audio").unwrap();
         m.insert("span", span_value(&Span { t: c.track.clone(), s: js_round(c.tick), o: c.offset, n: c.frames })).unwrap();
@@ -129,7 +128,7 @@ impl Editor {
     pub fn add_midi_clip(&mut self, track: &str, tick: f64, ticks: f64, name: Option<&str>, notes: &[(i64, f64, f64, i64)], lane: Option<&str>, commit: bool) -> Option<String> {
         let song = self.song();
         let t = find_track(&song, track);
-        if !t.is_some_and(|t| t.midi) || !holds_clips(t) || self.shut(track) || !(ticks > 0.0) { return None; }
+        if !t.is_some_and(|t| t.midi) || !holds_clips(t) || !(ticks > 0.0) { return None; }
         let fpt = (60.0 / 120.0 / PPQ) * song.rate;
         let id = self.add_clip(NewClip { track: track.into(), tick, blob: None, frames: js_round(ticks * fpt), name: name.unwrap_or("MIDI").into(), offset: 0.0, lane: lane.map(str::to_string), ch: None }, false);
         let m = self.clip(&id)?;
@@ -238,7 +237,6 @@ impl Editor {
         }
     }
     pub fn add_lane(&mut self, track: &str, name: &str, by: &str, src: &str, commit: bool) -> String {
-        if self.shut(track) { return String::new(); }
         let node = self.node(track);
         let id = self.new_id();
         let Some(node) = node else { return id };
@@ -254,7 +252,7 @@ impl Editor {
     pub fn add_takes(&mut self, track: &str, blob: &str, name: &str, by: &str, src: &str, passes: &[TakePass], commit: bool) -> Vec<String> {
         let song = self.song();
         let Some(t) = find_track(&song, track) else { return vec![] };
-        if passes.is_empty() || t.midi || self.shut(track) { return vec![]; }
+        if passes.is_empty() || t.midi { return vec![]; }
         let (n, tname) = (t.lanes.len() + 1, t.name.clone());
         let main = passes.iter().rposition(|p| p.whole).unwrap_or(passes.len() - 1);
         let mut lanes = vec![];
@@ -274,7 +272,6 @@ impl Editor {
     }
     /// Pro Tools' Copy Selection to Target Playlist.
     pub fn copy_to_main(&mut self, track: &str, s: f64, e: f64, lane: &str, commit: bool) {
-        if self.shut(track) { return; }
         let song = self.song();
         let (Some(node), Some(t)) = (self.node(track), find_track(&song, track)) else { return };
         if !(e > s) { return; }
@@ -293,7 +290,6 @@ impl Editor {
     /// Delete on a take lane's selection (model.ts clearTake): that take's audio between s and e goes; where the comp
     /// played it there, the track keeps its own copy, so it sounds the same. Returns the kept ranges.
     pub fn clear_take(&mut self, track: &str, lane: &str, s: f64, e: f64, commit: bool) -> Vec<(f64, f64)> {
-        if self.shut(track) { return vec![]; }
         let song = self.song();
         let (Some(t), Some(node)) = (find_track(&song, track), self.node(track)) else { return vec![] };
         if !(e > s) { return vec![]; }
@@ -337,14 +333,13 @@ impl Editor {
     pub fn fits_at(song: &Song, clip: &str, track: &str, copy: bool) -> bool {
         match song.clips.iter().find(|c| c.id == clip) { None => true, Some(c) => (!copy && c.span.t == track) || fits_track(c, find_track(song, track)) }
     }
-    /// The moves `place_clips` would take: not from or onto a protected track, onto a track the clip fits. In order, so
+    /// The moves `place_clips` would take: onto a track the clip fits. In order, so
     /// the ids `place_clips` returns line up with them (a copy's new ids included).
     pub fn accepted_moves(&mut self, moves: Vec<Move>, copy: bool) -> Vec<Move> {
         let song = self.song();
         let mut ok = vec![];
         for m in moves {
-            let a = copy || !self.free(&[m.id.clone()]).is_empty();
-            if a && !self.shut(&m.span.t) && Self::fits_at(&song, &m.id, &m.span.t, copy) { ok.push(m); }
+            if Self::fits_at(&song, &m.id, &m.span.t, copy) { ok.push(m); }
         }
         ok
     }
@@ -447,7 +442,7 @@ impl Editor {
     /// The same; with `keep_lanes` a take lane's clip goes back into its lane, else everything lands in the arrangement.
     pub(crate) fn paste_pieces_in(&mut self, items: Vec<(Clip, Span)>, keep_lanes: bool) -> Vec<String> {
         let song = self.song();
-        let items: Vec<(Clip, Span)> = items.into_iter().filter(|(c, sp)| !self.shut(&sp.t) && fits_track(c, find_track(&song, &sp.t))).collect();
+        let items: Vec<(Clip, Span)> = items.into_iter().filter(|(c, sp)| fits_track(c, find_track(&song, &sp.t))).collect();
         let mut work = Work::new(&song.clips);
         let mut placed = vec![];
         for (c, span) in items {
@@ -467,7 +462,6 @@ impl Editor {
     }
 
     pub fn set_span(&mut self, id: &str, span: Span, commit: bool) {
-        if self.free(&[id.to_string()]).is_empty() || self.shut(&span.t) { return; }
         let song = self.song();
         if let Some(c) = song.clips.iter().find(|c| c.id == id) {
             if span.t != c.span.t && !fits_track(c, find_track(&song, &span.t)) { return; } // MIDI and audio stay apart
@@ -477,7 +471,6 @@ impl Editor {
         if commit { self.commit(); }
     }
     pub fn set_clip(&mut self, id: &str, f: ClipFields) {
-        if self.free(&[id.to_string()]).is_empty() { return; }
         if f.gain_db.is_some() || f.fades.is_some() || f.gp.is_some() { self.keep_takes(&[id.to_string()]); } // a take's sound changes
         let Some(m) = self.clip(id) else { return };
         if let Some(x) = f.gain_db { m.insert("gainDb", lnum(x)).unwrap(); }
@@ -491,8 +484,8 @@ impl Editor {
     /// taken off, `ch` is the channel it plays (None: both).
     pub fn set_clip_audio(&mut self, ids: &[String], blob: &str, shift: f64, pv: Option<&Value>, ch: Option<i64>) {
         let song = self.song();
-        for id in self.free(ids) {
-            let Some(c) = song.clips.iter().find(|c| c.id == id) else { continue };
+        for id in ids {
+            let Some(c) = song.clips.iter().find(|c| &c.id == id) else { continue };
             let Some(m) = self.clip(&id) else { continue };
             m.insert("blob", blob).unwrap();
             match ch { Some(x) => m.insert("ch", LoroValue::I64(x)).unwrap(), None => { let _ = m.delete("ch"); } }
@@ -511,7 +504,7 @@ impl Editor {
     }
     /// Clip Mute, color and Lock on several clips. `color`: Some(None) is the track's again.
     pub fn set_clip_look(&mut self, ids: &[String], mute: Option<bool>, color: Option<Option<i64>>, lock: Option<bool>) {
-        for id in self.free(ids) {
+        for id in ids {
             let Some(m) = self.clip(&id) else { continue };
             if let Some(x) = mute { if x { m.insert("mute", true).unwrap(); } else { m.delete("mute").unwrap(); } }
             if let Some(x) = lock { if x { m.insert("lock", true).unwrap(); } else { m.delete("lock").unwrap(); } }
@@ -521,7 +514,7 @@ impl Editor {
     }
     /// Spot to Original Time Stamp: the clips keep their time when the tempo changes (an AAF's clips are placed in time).
     pub fn set_clip_spot(&mut self, ids: &[String], spot: bool) {
-        for id in self.free(ids) {
+        for id in ids {
             let Some(m) = self.clip(&id) else { continue };
             if spot { m.insert("spot", true).unwrap(); } else { m.delete("spot").unwrap(); }
         }
@@ -530,11 +523,8 @@ impl Editor {
     /// Fades and crossfades on several clips: (id, fades [in, out, shapeIn, shapeOut], xf, xs).
     pub fn set_fades(&mut self, edits: &[(String, Value, Option<f64>, Option<Option<String>>)]) {
         let ids: Vec<String> = edits.iter().map(|e| e.0.clone()).collect();
-        let ok: HashSet<String> = self.free(&ids).into_iter().collect();
-        let edits: Vec<_> = edits.iter().filter(|e| ok.contains(&e.0)).collect();
-        let ids: Vec<String> = edits.iter().map(|e| e.0.clone()).collect();
         self.keep_takes(&ids);
-        for (id, fades, xf, xs) in &edits {
+        for (id, fades, xf, xs) in edits {
             let Some(m) = self.clip(id) else { continue };
             m.insert("fades", lv(fades)).unwrap();
             match xf { None => m.delete("xf").unwrap(), Some(x) => m.insert("xf", lnum(x.max(0.0).round())).unwrap() }
@@ -545,7 +535,7 @@ impl Editor {
     }
     /// Cmd+E: splits the clips at `tick`. Returns the new right-hand clips.
     pub fn split(&mut self, ids: &[String], tick: f64) -> Vec<String> {
-        let ids = self.free(ids);
+        let ids = ids.to_vec();
         let pick: HashSet<&String> = ids.iter().collect();
         let song = self.song();
         let mut out = vec![];
@@ -565,7 +555,7 @@ impl Editor {
     }
     /// Cmd+D: copies right after the selection.
     pub fn duplicate(&mut self, ids: &[String]) -> Vec<String> {
-        let ids = self.free(ids);
+        let ids = ids.to_vec();
         let pick: HashSet<&String> = ids.iter().collect();
         let song = self.song();
         let sel: Vec<&Clip> = song.clips.iter().map(|c| &**c).filter(|c| pick.contains(&c.id)).collect();
@@ -579,15 +569,15 @@ impl Editor {
     pub fn copy_clip(&mut self, clip: &str, span: Span) -> Option<String> {
         let song = self.song();
         let c = song.clips.iter().find(|c| c.id == clip)?;
-        if self.shut(&span.t) || !Self::fits_at(&song, clip, &span.t, true) { return None; }
+        if !Self::fits_at(&song, clip, &span.t, true) { return None; }
         let id = self.add_clip(NewClip { track: span.t.clone(), tick: span.s, blob: c.blob.clone(), frames: span.n, name: c.name.clone(), offset: span.o, lane: None, ch: c.ch }, false);
         self.copy_sound(&id, c, true);
         self.commit();
         Some(id)
     }
-    /// Returns the clips that went: those on a protected track stay.
+    /// Returns the clips that went.
     pub fn soft_delete(&mut self, ids: &[String]) -> Vec<String> {
-        let ids = self.free(ids);
+        let ids = ids.to_vec();
         self.keep_takes(&ids);
         let at = self.now();
         for id in &ids { if let Some(m) = self.clip(id) { m.insert("deleted", lobj(vec![("by", LoroValue::from(self.user.as_str())), ("at", lnum(at))])).unwrap(); } }

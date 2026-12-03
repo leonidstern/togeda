@@ -6,6 +6,8 @@
 #include <cmath>
 #include <mutex>
 #include <thread>
+#include <cstdio>
+#include <cstdlib>
 #include <vector>
 
 #ifdef __APPLE__
@@ -22,6 +24,7 @@
 #include "AudioPriority.h"
 #include "NativeEngine.h"
 #include "Realtime.h"
+#include "daw/wav.h"
 
 namespace bridge {
 
@@ -614,16 +617,117 @@ private:
 };
 #endif
 
+// What an output played, kept as a 32-bit float WAV (TOGEDA_OUT_WAV=<file>; Leo 2026-12-03, sound for tests): any
+// output, the null clock's too, so a test on a computer with no sound card can still listen to what the person
+// would have heard. The audio thread only copies into a ring; a thread of its own writes the file. What doesn't fit
+// (the disk stalled for over 2 s) is dropped and counted on stderr at the end.
+class CaptureOut : public NativeOut {
+public:
+    CaptureOut(std::unique_ptr<NativeOut> inner, std::string path, int rate)
+        : inner_(std::move(inner)), path_(std::move(path)), rate_(rate), ring_(size_t(rate) * 2 * 2) {}
+    ~CaptureOut() override { stop(); }
+    bool start(Render render, std::string& error) override {
+        stop();
+        file_ = std::fopen(path_.c_str(), "wb");
+        if (!file_) {
+            error = "can't write " + path_;
+            return false;
+        }
+        uint8_t h[daw::wav::kStreamHeader];
+        daw::wav::streamHeader(h, true, 2, rate_, 32, 0);
+        std::fwrite(h, 1, sizeof h, file_);
+        bytes_ = 0;
+        head_ = tail_ = 0;
+        dropped_ = 0;
+        run_ = true;
+        writer_ = std::thread([this] { write(); });
+        const bool ok = inner_->start([this, render = std::move(render)](float* l, float* r, int n, uint64_t host) {
+            render(l, r, n, host);
+            const size_t size = ring_.size(), head = head_.load(std::memory_order_relaxed);
+            if (size - (head - tail_.load(std::memory_order_acquire)) < size_t(2 * n)) {
+                dropped_.fetch_add(n, std::memory_order_relaxed);
+                return;
+            }
+            for (int i = 0; i < n; ++i) ring_[(head + 2 * i) % size] = l[i], ring_[(head + 2 * i + 1) % size] = r[i];
+            head_.store(head + 2 * size_t(n), std::memory_order_release);
+        }, error);
+        if (!ok) stop();
+        return ok;
+    }
+    void stop() override {
+        inner_->stop();
+        if (!run_) return;
+        run_ = false;
+        if (writer_.joinable()) writer_.join();
+        uint8_t h[daw::wav::kStreamHeader];
+        daw::wav::streamHeader(h, true, 2, rate_, 32, bytes_);
+        std::fseek(file_, 0, SEEK_SET);
+        std::fwrite(h, 1, sizeof h, file_);
+        std::fclose(file_);
+        file_ = nullptr;
+        if (dropped_) std::fprintf(stderr, "TOGEDA_OUT_WAV: %ld frames didn't fit and were left out\n", dropped_.load());
+    }
+    void setBuffer(int frames) override { inner_->setBuffer(frames); }
+    bool setDevice(const std::string& uid) override { return inner_->setDevice(uid); }
+    Info info() const override { return inner_->info(); }
+    long overloads() const override { return inner_->overloads(); }
+    int infoVersion() const override { return inner_->infoVersion(); }
+    double hostRate() const override { return inner_->hostRate(); }
+    void setEvents(Events events) override { inner_->setEvents(std::move(events)); }
+    void setTestSpeaker(std::function<uint64_t()> clock, Speaker speaker) override {
+        inner_->setTestSpeaker(std::move(clock), std::move(speaker));
+    }
+
+private:
+    void write() {
+        for (bool last = false; !last;) {
+            last = !run_;  // one more pass after stop, for what came in meanwhile
+            const size_t size = ring_.size(), head = head_.load(std::memory_order_acquire);
+            for (size_t t = tail_.load(std::memory_order_relaxed); t < head;) {
+                const size_t n = std::min(head - t, size - t % size);
+                std::fwrite(&ring_[t % size], sizeof(float), n, file_);
+                bytes_ += n * sizeof(float);
+                t += n;
+                tail_.store(t, std::memory_order_release);
+            }
+            if (!last) std::this_thread::sleep_for(std::chrono::milliseconds(20));
+        }
+    }
+
+    std::unique_ptr<NativeOut> inner_;
+    const std::string path_;
+    const int rate_;
+    std::vector<float> ring_;  // interleaved L R, 2 s
+    std::atomic<size_t> head_{0}, tail_{0};
+    std::atomic<long> dropped_{0};
+    std::atomic<bool> run_{false};
+    std::thread writer_;
+    std::FILE* file_ = nullptr;
+    uint64_t bytes_ = 0;
+};
+
 }  // namespace
 
+#ifdef __linux__
+std::unique_ptr<NativeOut> makeAlsaOut(int rate, std::string& why);  // NativeOutAlsa.cpp
+#endif
 
 std::unique_ptr<NativeOut> NativeOut::make(bool null, int rate) {
     if (rate <= 0) rate = 48000;
+    std::unique_ptr<NativeOut> out;
 #ifdef __APPLE__
-    if (!null) return std::make_unique<MacOut>(rate);
+    if (!null) out = std::make_unique<MacOut>(rate);
+#elif defined(__linux__)
+    if (!null) {
+        std::string why;
+        out = makeAlsaOut(rate, why);
+        if (!out) std::fprintf(stderr, "No sound output (%s): the null clock pulls the engine\n", why.c_str());
+    }
 #endif
     (void)null;
-    return std::make_unique<NullOut>(rate);
+    if (!out) out = std::make_unique<NullOut>(rate);
+    if (const char* wav = std::getenv("TOGEDA_OUT_WAV"); wav && *wav) out = std::make_unique<CaptureOut>(std::move(out), wav, rate);
+    return out;
 }
 
 }  // namespace bridge

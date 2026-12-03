@@ -173,9 +173,7 @@ fn device(s: &FxSlot) -> Option<Dev> {
     }
 }
 
-fn fx_off(t: &Track, s: &FxSlot) -> bool {
-    t.off || s.bypass || s.rack.as_deref().is_some_and(|r| !r.is_empty() && t.racks.iter().find(|x| x.id == r).is_some_and(|x| x.bypass))
-}
+use togeda_project::types::fx_off;
 
 /// `Object.keys(params)` order: array-index keys ascending, then the rest as they were added (sorted, as Loro lists them).
 fn js_key_order(keys: Vec<&String>) -> Vec<String> {

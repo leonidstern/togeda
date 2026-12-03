@@ -60,11 +60,15 @@
   --spacing-ruler: 36px;
   --spacing-track: 64px;
 
-  /* Hard surfaces are solid: the page, what floats over it (menus, pop-ups,
-     sheets) and the black edges. Everything in the flow is soft: white (or
-     black) at an opacity over what it sits on, so a part one level deeper comes
-     out a step lighter by itself (Leo 2026-12-01, hard and soft surfaces; four
-     fill steps, 4 8 12 20 %). */
+  /* Every color is oklch(L% C H) (Leo 2026-12-03, OKLCH and P3 page):
+     design/oklch.mjs turns it into the sRGB hex the web uses and into Display
+     P3 numbers for the Mac app, whose windows are color-managed in Display P3;
+     a color with "p3" also has a wider version only P3 screens show (meters,
+     problems, fade handles). Hard surfaces are solid: the page, what floats
+     over it (menus, pop-ups, sheets) and the black edges. Everything in the
+     flow is soft: white (or black) at an opacity over what it sits on, so a
+     part one level deeper comes out a step lighter by itself (Leo 2026-12-01,
+     hard and soft surfaces; four fill steps, 4 8 12 20 %). */
   --color-edge: #000000; /* edges and lines between parts */
   --color-page: #1c1c1e; /* the page, lanes, fields; text on light fills (avatars, pins, a lit mute) */
   --color-float: #2c2c2e; /* menus, pop-ups, sheets: hard surfaces over the flow */

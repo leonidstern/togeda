@@ -18,12 +18,6 @@ pick:Add Comment to Track…
 expect:draft=On Bass
 # The track menu's rows.
 right:400,240
-pick:Protect Track
-expect:protected_tracks=Bass
-right:400,240
-pick:Protect Track
-expect:protected_tracks=
-right:400,240
 pick:Make Inactive
 expect:last_step=Make Inactive
 right:400,240

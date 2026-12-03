@@ -1,15 +1,12 @@
 # Togeda user guide
 
-**Make music together.** Togeda is a DAW for bands, producers, mixers and
-post teams. Work in one project at the same time, each on your own
-computer, and hear every change as it happens.
+**Make it here, share it to be heard.** Togeda is a DAW for bands, producers, mixers and
+post teams. You make the project on your Mac, with agents beside you. The people
+you share it with listen, comment and review, from any browser.
 
-Start on your Mac, with no account and no internet. When you're ready to
-bring people in, put the project online from **Share**. Or open a project's link in
-any browser to listen and comment. [Get
-Togeda](01-getting-started.md#get-togeda).
-
-![Ben moves the Bass clip on his screen; Anna sees his named cursor and the move as it happens](videos/together.mp4)
+Start on your Mac, with no account and no internet. When you're ready for
+ears, put the project online from **Share**. Anyone with its link listens and
+comments in a browser. [Get Togeda](01-getting-started.md#get-togeda).
 
 ## Start on your Mac
 
@@ -45,7 +42,7 @@ and forth, no "final_v7".
   playhead.
 - **Talk on the timeline.** Pin a comment to a moment and a track, reply,
   and resolve it when it's done.
-- **Go back in time.** Togeda saves versions as you work. **Restore This
+- **Go back in time.** Save a version when a moment matters. **Restore This
   Version** brings one back for everyone.
 
 [Working together](02-working-together.md)
@@ -54,9 +51,9 @@ and forth, no "final_v7".
 
 A whole project, one mix, an album, or just the drums.
 
-- **Invite your band.** Invite people as **Can comment** or **Can edit**,
-  or send a project link. Pasted into Messages or Slack, it shows a picture
-  of the arrangement. [Share](01-getting-started.md#share)
+- **Let your band listen.** Send the project link: anyone with it listens
+  or comments. Pasted into Messages or Slack, it shows a picture of the
+  arrangement. [Share](01-getting-started.md#share)
 - **Get feedback on a mix.** **Share › Review** gives a client, director or
   artist their own link. No account needed, it works on a phone, and their
   comments land right in your project. [Sending for
@@ -119,8 +116,7 @@ an AAF. Every WAV carries a BWF time stamp.
 - **Render with Plug-in** onto a clip, with every earlier version kept.
 - **Check your loudness.** Measure LUFS, true peak and loudness range of a
   range, a clip or the whole project.
-- **Stay in control.** Protect Track, Make Inactive, Find Track and Center
-  Playhead.
+- **Stay in control.** Make Inactive, Find Track and Center Playhead.
 
 ## In this guide
 

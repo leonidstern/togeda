@@ -1,4 +1,4 @@
-//! A track header's tags and buttons (web Headers.tsx): the chips after the name (Protected by, Inactive, Time), the
+//! A track header's tags and buttons (web Headers.tsx): the chips after the name (Inactive, Time), the
 //! Record Enable button and where the name can be double-clicked, as geometry and words with no drawing. Header
 //! coordinates: x from the header's left edge, `dy` down from the track row's top.
 
@@ -53,7 +53,7 @@ pub enum Tag { Takes, Members, Inactive, Midi, Time }
 /// What a header shows beyond its name (read from the track).
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Head {
-    pub time: bool, pub off: bool, pub protect: Option<String>, pub armed: bool, pub can_arm: bool,
+    pub time: bool, pub off: bool, pub armed: bool, pub can_arm: bool,
     /// A MIDI track; its takes; a group's or VCA's members ("3 tracks", "VCA · 2 tracks").
     pub midi: bool, pub takes: usize, pub members: Option<(bool, usize)>,
     /// A VCA (no pan box, no plug-ins); the colors of the groups it sits in, outermost first (Logic's stacks: each an
@@ -77,7 +77,7 @@ pub fn can_arm(t: &project::types::Track) -> bool { project::edit::holds_clips(S
 pub const ROLES: [(&str, Option<&str>); 6] = [("None", None), ("Drums", Some("drums")), ("Bass", Some("bass")), ("Chords", Some("chords")), ("Lead", Some("lead")), ("Pad", Some("pad"))];
 
 impl Head {
-    /// The chips after the name in the web's order, each with its label (Protected by is a line under the inserts).
+    /// The chips after the name in the web's order, each with its label.
     pub fn tags(&self) -> Vec<(Tag, String)> {
         let mut v = vec![];
         let s = |n: usize| if n == 1 { "" } else { "s" };
@@ -156,7 +156,7 @@ pub fn words(h: Hit, head: &Head, name: &str) -> String {
         Hit::Tag(Tag::Takes) => format!("{name} has {} take{}: the arrow shows or hides them", head.takes, if head.takes == 1 { "" } else { "s" }),
         Hit::Tag(Tag::Members) => match head.members { Some((true, n)) => format!("VCA: its fader, mute and solo move its {n} track{} too", if n == 1 { "" } else { "s" }), _ => "Group track: its tracks play into it; the arrow opens or closes it".into() },
         Hit::Tag(Tag::Midi) => "MIDI track: holds MIDI clips (notes) and plays them through its instrument · audio goes on audio tracks".into(),
-        Hit::Tag(Tag::Inactive) => "Inactive: plays nothing and its plug-ins don't run, for everyone · right-click the header: Make Active".into(),
+        Hit::Tag(Tag::Inactive) => "Inactive: plays nothing and its plug-ins don't run · right-click the header: Make Active".into(),
         Hit::Tag(Tag::Time) => "Time track: clips and automation stay at their time when the tempo changes · right-click the header to change the timebase".into(),
     }
 }
@@ -164,28 +164,17 @@ pub fn words(h: Hit, head: &Head, name: &str) -> String {
 /// "Anna", "3 tracks": a toast's subject (web `tracksText`).
 pub fn subject(names: &[String]) -> String { if names.len() == 1 { names[0].clone() } else { format!("{} tracks", names.len()) } }
 
-/// The words after Protect Track or Unprotect Track (web `protectTracks`). `was` is who protected the clicked track.
-pub fn protect_said(names: &[String], on: bool, was: Option<&str>, me: &str) -> String {
-    let (name, one) = (subject(names), names.len() == 1);
-    let (is, it) = if one { ("is", "it") } else { ("are", "them") };
-    if on { format!("{name} {is} protected: nobody can change {it} until someone unprotects {it}.") }
-    else { format!("{name} {is} unprotected{}.", was.filter(|w| *w != me).map(|w| format!(" ({w} protected {it})")).unwrap_or_default()) }
-}
-
 /// The words after Make Inactive or Make Active (web `toggleInactive`).
 pub fn inactive_said(names: &[String], off: bool) -> String {
     let (name, one) = (subject(names), names.len() == 1);
     let (is, it) = if one { ("is", "it") } else { ("are", "them") };
-    if off { format!("{name} {is} inactive: no playback and no plug-ins running, for everyone. Make Active brings {it} back.") } else { format!("{name} {is} active again.") }
+    if off { format!("{name} {is} inactive: no playback and no plug-ins running. Make Active brings {it} back.") } else { format!("{name} {is} active again.") }
 }
-
-/// A protected track turned an edit away (web `refusedText`).
-pub fn refused_said(track: &str, by: &str) -> String { format!("{track} is protected by {by}: no edits on it until it's unprotected.") }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    fn head() -> Head { Head { time: true, off: true, protect: Some("Anna".into()), armed: false, can_arm: true, midi: true, takes: 2, ..Default::default() } }
+    fn head() -> Head { Head { time: true, off: true, armed: false, can_arm: true, midi: true, takes: 2, ..Default::default() } }
     #[test]
     fn tags_in_the_webs_order() {
         let l: Vec<String> = head().tags().into_iter().map(|t| t.1).collect();
@@ -241,9 +230,6 @@ mod tests {
     }
     #[test]
     fn toast_words() {
-        let one = vec!["Bass".to_string()];
-        assert_eq!(protect_said(&one, false, Some("Anna"), "Ben"), "Bass is unprotected (Anna protected it).");
-        assert_eq!(protect_said(&one, false, Some("Ben"), "Ben"), "Bass is unprotected.");
-        assert_eq!(inactive_said(&["a".into(), "b".into()], true), "2 tracks are inactive: no playback and no plug-ins running, for everyone. Make Active brings them back.");
+        assert_eq!(inactive_said(&["a".into(), "b".into()], true), "2 tracks are inactive: no playback and no plug-ins running. Make Active brings them back.");
     }
 }

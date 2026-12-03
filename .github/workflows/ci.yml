@@ -60,7 +60,6 @@ jobs:
               - services/**
               # The root toolchain file also pins services/ (rustfmt and clippy come from it).
               - rust-toolchain.toml
-              - crates/wire/**
               - .github/optimize/**
               - db/**
             web:
@@ -92,7 +91,6 @@ jobs:
             smoke:
               - *all
               - services/**
-              - crates/wire/**
               - db/**
               - web/**
               - edge/**
@@ -182,7 +180,7 @@ jobs:
       issues: write
     steps:
       - uses: actions/checkout@v4
-      # DATABASE_URL for the relay tests (they skip when it is unset): this
+      # DATABASE_URL for the api tests (they skip when it is unset): this
       # runner copy's own empty database on the Mac Studio (.github/runner/slot.sh).
       - working-directory: .
         run: bash .github/runner/slot.sh ${{ runner.environment }}
@@ -302,7 +300,7 @@ jobs:
           path: optimize/unused.json
           retention-days: 30
 
-  # Whole stack on one runner: Postgres, relay, api, the built web app,
+  # Whole stack on one runner: Postgres, api, the built web app,
   # checked in headless Chromium by the same script staging uses.
   smoke:
     needs: changes
@@ -321,7 +319,7 @@ jobs:
           --health-cmd "pg_isready -U postgres" --health-interval 2s --health-retries 15
     steps:
       - uses: actions/checkout@v4
-      # DATABASE_URL and the ports (API_PORT, MAIN_RELAY_PORT, RELAY_PORT, MEDIA_PORT,
+      # DATABASE_URL and the ports (API_PORT, MEDIA_PORT,
       # MEDIA_JOBS_PORT, PREVIEW_PORT): the usual ones on GitHub; on the Mac Studio
       # each runner copy's own, clear of the dev stack and of the other copies'
       # jobs (.github/runner/slot.sh).
@@ -341,9 +339,9 @@ jobs:
         with:
           node-version: 22
           cache: pnpm
-      - run: cargo build --locked -p relay -p api
+      - run: cargo build --locked -p api
         working-directory: services
-      - name: Start api (migrations), seed dev data, start relay
+      - name: Start api (migrations), seed dev data
         working-directory: services
         env:
           MEDIA_TOKEN_SECRET: ci-media-secret
@@ -351,12 +349,10 @@ jobs:
           PORT=$API_PORT ./target/debug/api > api.log 2>&1 &
           for i in $(seq 30); do curl -sf "localhost:$API_PORT/healthz" && break; sleep 1; done
           psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f ../db/seeds/dev.sql
-          PORT=$MAIN_RELAY_PORT ./target/debug/relay > relay.log 2>&1 &
       - run: pnpm install --frozen-lockfile && pnpm build
         working-directory: web
         env:
           VITE_API_URL: http://localhost:${{ env.API_PORT }}
-          VITE_RELAY_URL: ws://localhost:${{ env.MAIN_RELAY_PORT }}/v1
           VITE_MEDIA_URL: http://localhost:${{ env.MEDIA_PORT }}
       - run: pnpm exec playwright install --with-deps chromium
         working-directory: web
@@ -366,10 +362,7 @@ jobs:
           npx vite preview --port "$PREVIEW_PORT" --strictPort &
           sleep 3
           node scripts/smoke.mjs "http://localhost:$PREVIEW_PORT/"
-          # Two browsers co-editing; starts and kills its own relay on :8090.
-          RELAY_BIN=../services/target/debug/relay \
-          node scripts/sync-e2e.mjs "http://localhost:$PREVIEW_PORT/"
           # The other 17 browser tests and the 36 workflow scenarios run on our own computers,
           # not here (Leo 2026-10-29): web/scripts/local-tests.sh, docs/dev/setup.md.
       - if: failure()
-        run: cat services/relay.log services/api.log
+        run: cat services/api.log

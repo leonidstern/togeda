@@ -169,7 +169,7 @@ impl Timeline {
             Act::Param { track, slot, id, v, commit } => self.midi_effect(&format!("param:{track}:{slot}:{id}"), v, commit, cx),
             Act::Notes { clip, put, remove, what } => {
                 let ok = doc.update(cx, |d, cx| d.write(&what, cx, |e| e.edit_notes(&clip, &put, &remove, true, false)).is_some());
-                if !ok { self.status("This clip can't change (its track is protected)"); }
+                if !ok { self.status("This clip can't change"); }
             }
             Act::Loop { clip, start, len } => doc.update(cx, |d, cx| d.write("Set Loop End", cx, |e| e.set_midi_loop(&clip, Some((start, len)), true))),
             Act::Pick(dir) => {

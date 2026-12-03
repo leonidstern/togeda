@@ -1,5 +1,5 @@
 # One image recipe for every Rust service. Build from the repo root:
-#   docker build -f services/Dockerfile --build-arg SERVICE=relay .
+#   docker build -f services/Dockerfile --build-arg SERVICE=api .
 # On Railway, SERVICE and GIT_SHA are service variables (set by the
 # deploy workflow); Railway passes variables to ARGs of the same name.
 ARG SERVICE
@@ -10,11 +10,6 @@ ARG GIT_SHA=dev
 WORKDIR /src
 COPY services services
 COPY db db
-# togeda-wire (the relay protocol, shared with the Rust client) is a path
-# dependency of services/ at ../crates/wire. Only this crate is copied, not
-# the root Cargo.toml: its manifest has no `workspace = true` keys, so cargo
-# finds no enclosing workspace here and builds it as a plain path dependency.
-COPY crates/wire crates/wire
 RUN test -n "$SERVICE" \
  && cd services \
  && GIT_SHA=$GIT_SHA cargo build --release --locked -p "$SERVICE" \
@@ -40,8 +35,6 @@ RUN cmake -S native -DTOGEDA_ENGINE_ONLY=ON -DTOGEDA_TESTS=OFF -B build -G Ninja
  && cmake --build build --target daw-media \
  && mkdir /out && cp build/daw-media /out/
 
-FROM debian:bookworm-slim AS tool-relay
-RUN mkdir /out
 FROM debian:bookworm-slim AS tool-api
 RUN mkdir /out
 FROM tool-${SERVICE} AS tool

@@ -392,7 +392,6 @@ mod tests {
     use loro::{ExportMode, LoroDoc};
     use serde_json::json;
     use std::sync::{Arc, Mutex};
-    use std::time::Duration;
     use sync::{Api, Credentials, Edge};
 
     const P: &str = "11111111-1111-4111-8111-111111111111";
@@ -452,7 +451,7 @@ mod tests {
         let url = format!("http://{}", listener.local_addr().unwrap());
         tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
         let creds = Credentials::dev("anna");
-        let net = Net { api: Api::new(url.clone(), creds.clone()).without_backoff(), edge: Edge::new(url), relay: "ws://fake/v1".into(), origin: None, credentials: creds, transport: Arc::new(sync::WsTransport), wait: Duration::from_secs(10) };
+        let net = Net { api: Api::new(url.clone(), creds).without_backoff(), edge: Edge::new(url) };
         (net, s)
     }
 

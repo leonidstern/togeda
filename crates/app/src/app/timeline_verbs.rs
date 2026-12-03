@@ -425,7 +425,7 @@ impl Timeline {
 
     // ---------- The menu bar follows the project ----------
 
-    /// Undo and Redo named with the step ("Undo Split"), check marks on Mute Clip, Lock Clip, Protect Track and the
+    /// Undo and Redo named with the step ("Undo Split"), check marks on Mute Clip, Lock Clip and the
     /// track's Timebase, Make Inactive/Active: rebuilds the bar when one of them changed.
     pub(crate) fn sync_menus(&self, cx: &mut Context<Self>) {
         let Some(doc) = self.doc.clone() else { return };
@@ -449,7 +449,6 @@ impl Timeline {
             if clips.iter().all(|c| c.color == first) { st.clip_color = Some(first); }
         }
         if let Some(t) = self.menu_track(cx).and_then(|id| doc.read(cx).song.tracks.iter().find(|t| t.id == id).cloned()) {
-            if t.protect.is_some() { st.checked.push("Protect Track"); }
             st.checked.push(if t.timebase == "time" { "Timebase: Time" } else { "Timebase: Bars" });
             st.inactive = t.off;
             st.track_color = Some(t.color.rem_euclid(12));
@@ -492,7 +491,7 @@ impl Timeline {
     /// Delete Track on `id`, or on the selected tracks when it is one of them (Track menu, header menu).
     pub(super) fn delete_tracks(&mut self, id: &str, cx: &mut Context<Self>) {
         let ids = self.picked(id, cx);
-        self.write_say("Delete Track", cx, |e| for t in &ids { e.delete_track(t); });
+        self.write("Delete Track", cx, |e| for t in &ids { e.delete_track(t); });
         if let Some(doc) = self.doc.clone() { doc.update(cx, |d, cx| d.select_track(None, cx)); }
     }
     /// The track the Track menu acts on: the selected one (a header click or a clip's).
@@ -505,10 +504,9 @@ impl Timeline {
             TrackCmd::Rename => self.rename_track(&id, window, cx),
             TrackCmd::Color(i) => {
                 let ids = self.picked(&id, cx);
-                self.write_say("Track Color", cx, |e| for t in &ids { e.set_track(t, project::edit::TrackFields { color: Some(i), ..Default::default() }); });
+                self.write("Track Color", cx, |e| for t in &ids { e.set_track(t, project::edit::TrackFields { color: Some(i), ..Default::default() }); });
             }
             TrackCmd::Timebase(tb) => self.set_timebase(&id, tb, false, cx),
-            TrackCmd::Protect => self.protect_tracks(&id, cx),
             TrackCmd::Inactive => self.make_inactive(&id, cx),
             TrackCmd::Duplicate => self.duplicate_tracks(&id, cx),
             TrackCmd::Delete => self.delete_tracks(&id, cx),
@@ -529,4 +527,4 @@ impl Timeline {
 
 /// The Track menu's items that act on the selected track.
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub enum TrackCmd { Rename, Color(i64), Timebase(&'static str), Protect, Inactive, Duplicate, Delete, Commit }
+pub enum TrackCmd { Rename, Color(i64), Timebase(&'static str), Inactive, Duplicate, Delete, Commit }

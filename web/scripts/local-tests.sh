@@ -22,8 +22,7 @@
 #
 # Needs (docs/dev/setup.md, "Tests on your computer"): Postgres 16, Rust,
 # Node 22 with pnpm, CMake and Ninja, ffmpeg (the picture fixtures). Settings: DATABASE_URL (default: a togeda_tests
-# database on the local Postgres as you), STACK_RELAY_PORT
-# moves the stack's relay off 8080 (another app's dev server there).
+# database on the local Postgres as you).
 
 # launchd and bash don't load zsh's Homebrew and nvm setup: find the tools here.
 for b in /opt/homebrew/bin/brew /usr/local/bin/brew; do [ -x "$b" ] && { eval "$("$b" shellenv)"; break; }; done
@@ -168,7 +167,7 @@ OWN_DB=""
 kill_tree() { local c; for c in $(pgrep -P "$1" 2>/dev/null); do kill_tree "$c"; done; kill "$1" 2>/dev/null || true; }
 TEST_PID=""
 cleanup() {
-  # The test running when the run stops: its relay, media-jobs and workerd too.
+  # The test running when the run stops: its media-jobs and workerd too.
   [ -n "$TEST_PID" ] && kill -- "-$TEST_PID" 2>/dev/null || true
   for p in ${PIDS[@]+"${PIDS[@]}"}; do kill_tree "$p"; done
   sleep 1
@@ -182,13 +181,11 @@ cleanup() {
 trap cleanup EXIT INT TERM
 up() { (echo > "/dev/tcp/127.0.0.1/$1") 2>/dev/null; }
 wait_http() { for _ in $(seq "${2:-60}"); do curl -sf "$1" >/dev/null 2>&1 && return 0; sleep 1; done; say "not up: $1"; return 1; }
-# The stack's relay: 8080, or STACK_RELAY_PORT when another app has 8080.
-RELAY="${STACK_RELAY_PORT:-8080}"
-# The stack's ports and the ones the browser tests start their own relays and
+# The stack's ports and the ones the browser tests start their own services and
 # media-jobs on. With the lock held no other run is going, so a Togeda process
 # there (anything started from this repo) was left by a stopped run and is
 # stopped; another app's is reported.
-for p in "$RELAY" 47971 47972 8081 8082 4173 8120 8086 8089 8091 8092 8093 8094 8095 8096 8097 8098 8099 8100 8101 8102 8103 8104 8105 8106 8107 8108 8109 8110 8111; do
+for p in 47971 47972 8081 8082 4173 8120 8086 8089 8091 8092 8093 8094 8095 8096 8097 8098 8099 8100 8101 8102 8103 8104 8105 8106 8107 8108 8109 8110 8111; do
   up "$p" || continue
   for pid in $(lsof -tiTCP:"$p" -sTCP:LISTEN 2>/dev/null); do
     case "$(ps -o command= -p "$pid")" in *"$ROOT/"*) echo "Port $p: stopping a Togeda process left by an earlier run (PID $pid)"; kill "$pid" 2>/dev/null ;; esac
@@ -224,15 +221,15 @@ cd "$ROOT"
 say "engine tools (daw-media)"
 cmake -S native -DTOGEDA_ENGINE_ONLY=ON -B build -G Ninja -DCMAKE_BUILD_TYPE=Release >>"$LOG" 2>&1
 cmake --build build --target daw-media >>"$LOG" 2>&1
-say "services (api, relay, media-jobs)"
-(cd services && cargo build --locked -p relay -p api -p media-jobs >>"$LOG" 2>&1)
+say "services (api, media-jobs)"
+(cd services && cargo build --locked -p api -p media-jobs >>"$LOG" 2>&1)
 say "web app"
 # The workspace (web, edge/media, edge/pages) in one install.
 (cd web && pnpm install --frozen-lockfile >>"$LOG" 2>&1 \
-  && VITE_API_URL=http://localhost:8081 VITE_RELAY_URL=ws://localhost:$RELAY/v1 VITE_MEDIA_URL=http://localhost:$EDGE pnpm build >>"$LOG" 2>&1 \
+  && VITE_API_URL=http://localhost:8081 VITE_MEDIA_URL=http://localhost:$EDGE pnpm build >>"$LOG" 2>&1 \
   && pnpm exec playwright install chromium >>"$LOG" 2>&1)
 
-# ---------- The stack: api (migrations), dev users, relay, the built app ----------
+# ---------- The stack: api (migrations), dev users, the built app ----------
 
 step "Stack"
 S="$ROOT/services/target/debug"
@@ -244,13 +241,11 @@ api_up() { # env assignments for the api; stops the one going first
 }
 api_up
 psql "$DATABASE_URL" -q -v ON_ERROR_STOP=1 -f db/seeds/dev.sql >>"$LOG" 2>&1
-PORT="$RELAY" SUPABASE_URL= "$S/relay" >"$OUT/relay.log" 2>&1 & PIDS+=($!)
-wait_http "http://localhost:$RELAY/healthz" 30
 cd "$WEB"
 npx vite preview --port 4173 --strictPort >"$OUT/preview.log" 2>&1 & PIDS+=($!)
 wait_http http://localhost:4173/ 30
 APP=http://localhost:4173/
-say "up: api :8081, relay :$RELAY, app :4173"
+say "up: api :8081, app :4173"
 
 # ---------- The browser tests (CI's smoke job runs only smoke, sync and media) ----------
 
@@ -286,20 +281,20 @@ run_e2e() { # name, then env assignments
 }
 if [ "$MODE" = all ] || [ "$MODE" = e2e ]; then
   step "Browser tests"
-  R="RELAY_BIN=$S/relay"; M="MEDIA_JOBS_BIN=$S/media-jobs"; D="DAW_MEDIA=$ROOT/build/daw-media"
-  run_e2e update-e2e # the update bar on the listen view; the relay and api are stood in for
+  M="MEDIA_JOBS_BIN=$S/media-jobs"; D="DAW_MEDIA=$ROOT/build/daw-media"
+  run_e2e update-e2e # the update bar on the listen view; the api is stood in for
   run_e2e waitlist-e2e "API_BIN=$S/api"
-  run_e2e jam-e2e "$M" "$D"
+  # jam-e2e is parked with the Session jam import (Leo 2026-12-03, pick 2b: jams wait as pending).
   run_e2e share-links-e2e "API_BIN=$S/api" "EDGE_PORT=$EDGE"
   # Reviews and albums: each starts its own media edge on $EDGE; the api writes covers through it.
   api_up "MEDIA_EDGE_URL=http://localhost:$EDGE" || true
   run_e2e review-e2e "$M" "$D" "MEDIA_PORT=$EDGE"
   run_e2e album-e2e "$M" "$D" "MEDIA_PORT=$EDGE"
   api_up || true
-  # The api's and relay's rules as the native app meets them (people and roles, voice notes, versions, presets,
+  # The api's rules as the native app meets them (people and roles, voice notes, versions, presets,
   # Stop Sharing): crates/sync/tests/stack.rs, against this stack.
   t=$(date +%s); r=Pass
-  (cd "$ROOT" && TOGEDA_STACK_API=http://localhost:8081 TOGEDA_STACK_RELAY="ws://localhost:$RELAY/v1" DATABASE_URL="$DATABASE_URL" \
+  (cd "$ROOT" && TOGEDA_STACK_API=http://localhost:8081 DATABASE_URL="$DATABASE_URL" \
     cargo test -q -p togeda-sync --test stack) >"$OUT/e2e/stack.log" 2>&1 || r=Fail
   line="$r    stack ($(( $(date +%s) - t )) s)"
   [ "$r" = Fail ] && line="$line: $(grep -m1 -E 'panicked|error' "$OUT/e2e/stack.log" | cut -c1-140)"
@@ -340,7 +335,7 @@ fi
 
 if [ "$MODE" = perf ] || { [ "$MODE" = all ] && [ "${PERF:-0}" = 1 ]; }; then
   step "Performance"
-  RELAY_BIN="$S/relay" PERF_PORT=8106 "$WEB/scripts/perf-stage.sh" "$APP" "$OUT" 2>&1 | tee -a "$LOG" || true
+  "$WEB/scripts/perf-stage.sh" "$APP" "$OUT" 2>&1 | tee -a "$LOG" || true
 fi
 
 # ---------- One summary ----------

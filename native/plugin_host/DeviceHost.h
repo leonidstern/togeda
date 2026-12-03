@@ -23,4 +23,7 @@ std::unique_ptr<Host> makeDeviceHost();
 // the program doesn't check out.
 std::unique_ptr<Plugin> makeDevice(const std::string& program, double rate, int maxFrames, std::string& error);
 
+// An instrument device's voices: how many sound now and how many it has (0 and 1 for any other plug-in).
+void deviceVoices(Plugin& p, int& sounding, int& voices);
+
 }  // namespace bridge

@@ -21,7 +21,7 @@ Setup for every run: `HOME=<tmp> TOGEDA_NO_WINDOW=1 TOGEDA_AUTOSERVE=0 TOGEDA_NO
   commits, `history` doesn't list them, and Undo in the app never takes them back (CLAUDE.md, collab.rs).
 - COL-5: --dry-run saves nothing and leaves no files behind; it prints "would change:" and the change lines, or the
   command's own dry text (video, picture).
-- COL-6: A write that changes nothing fails with "nothing changed (a protected track, or the same value)", exit 1,
+- COL-6: A write that changes nothing fails with "nothing changed (the same value)", exit 1,
   nothing saved.
 - COL-7: Under TOGEDA_GUARD (a run asked from a comment) a write to another project, or a file written outside the
   asked project's folder (--csv, --mid), is refused, exit 1, nothing written.

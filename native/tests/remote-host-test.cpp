@@ -10,6 +10,7 @@
 // - The round trip per block, in and out of process (median and worst).
 //
 //   remote-host-test [blocks]
+#include <unistd.h>
 #include <algorithm>
 #include <chrono>
 #include <cmath>
@@ -264,6 +265,48 @@ int main(int argc, char** argv) {
         expect(b && std::string(b->failure()).find("stopped answering") != std::string::npos, std::string("it says why: ") + (b ? b->failure() : ""));
     }
     unsetenv("DAW_BRIDGE_TEST_HANG");
+
+    // Plug-ins that didn't load (Leo 2026-12-03, SSL's "Fatal Error" once per agent's run): kept for the computer;
+    // with nobody at the app they fail at once, never opened again; the app tries again and a load that works clears it.
+    setPluginProcess(PluginProcess::PerInstance);  // a new helper each time, which reads DAW_BRIDGE_TEST_HANG
+    {
+        const fs::path failedFile = data / ("load-failed-" + std::to_string(getpid()) + ".json");  // this run's own
+        setenv("DAW_BRIDGE_LOAD_FAILED", failedFile.c_str(), 1);
+        const auto attempt = [&](std::string& error, double& took) {
+            std::mutex m;
+            std::condition_variable cv;
+            bool done = false;
+            std::unique_ptr<Plugin> got;
+            const auto t1 = std::chrono::steady_clock::now();
+            remote->create("Test:Bridge:Gain:1", 48000, 512, [&](std::unique_ptr<Plugin> p, std::string e) {
+                std::lock_guard<std::mutex> lock(m);
+                got = std::move(p);
+                error = e;
+                done = true;
+                cv.notify_all();
+            });
+            std::unique_lock<std::mutex> lock(m);
+            cv.wait_for(lock, std::chrono::seconds(10), [&] { return done; });
+            took = ms(std::chrono::steady_clock::now() - t1);
+            return got;
+        };
+        std::string error;
+        double took = 0;
+        setenv("DAW_BRIDGE_TEST_HANG", "create", 1);
+        expect(!attempt(error, took) && startTimedOut(error), "a plug-in that doesn't start fails: " + error);
+        unsetenv("DAW_BRIDGE_TEST_HANG");
+        expect(readFile(failedFile).find("Test:Bridge:Gain:1") != std::string::npos, "and is kept as one that didn't load");
+        auto skipped = attempt(error, took);
+        expect(!skipped && error.find("didn't load on this computer before") != std::string::npos && took < 200,
+               "with nobody at the app it isn't opened again: " + error + " (" + std::to_string(int(took)) + " ms)");
+        setPluginsAttended(true);
+        auto tried = attempt(error, took);
+        expect(tried != nullptr, "the app tries it again: " + error);
+        expect(readFile(failedFile).find("Test:Bridge:Gain:1") == std::string::npos, "and a load that works takes it off the list");
+        tried.reset();
+        setPluginsAttended(false);
+        unsetenv("DAW_BRIDGE_LOAD_FAILED");
+    }
     unsetenv("DAW_BRIDGE_PLUGIN_START_MS");
     unsetenv("DAW_BRIDGE_PLUGIN_STOP_MS");
 

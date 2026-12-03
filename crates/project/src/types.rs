@@ -17,6 +17,7 @@ pub struct Lane { pub id: String, pub name: String, pub by: String, pub src: Str
 pub struct Comp { pub id: String, pub s: f64, pub e: f64, pub lane: String, pub at: f64 }
 
 #[derive(Debug, Clone, Serialize, Default)]
+/// Configure's picture and knobs (the knobs are the card's pins too).
 pub struct Look { pub kind: Option<String>, pub knobs: Option<Vec<String>> }
 #[derive(Debug, Clone, Serialize, Default)]
 pub struct Pads { pub mute: Vec<i64>, pub solo: Vec<i64> }
@@ -54,7 +55,7 @@ pub struct Track {
     pub out: Option<String>, pub input: Option<String>, pub timebase: String,
     pub group: bool, pub closed: bool, pub parent: Option<String>, pub depth: u32,
     pub vca: bool, pub vca_of: Option<String>, pub mix: Option<String>,
-    pub safe: bool, pub off: bool, pub midi: bool, pub role: Option<String>, pub protect: Option<Value>,
+    pub safe: bool, pub off: bool, pub midi: bool, pub role: Option<String>,
     /// A kit made from tracks: where each pad came from (`kitFrom`).
     pub kit_from: Vec<Value>,
     pub extra: Extra,
@@ -186,7 +187,7 @@ pub struct Song {
     pub clips: Vec<std::sync::Arc<Clip>>,
     pub auto_lanes: Vec<AutoLane>, pub markers: Vec<Marker>, pub sections: Vec<Section>,
     pub mix_groups: Vec<MixGroup>, pub files: Vec<ProjectFile>, pub folders: Vec<ProjectFolder>,
-    pub scale: Option<Scale>, pub grooves: Vec<Value>, pub score_plan: Option<Value>, pub tempo_protect: Option<Value>,
+    pub scale: Option<Scale>, pub grooves: Vec<Value>, pub score_plan: Option<Value>,
     pub picture: Picture,
     pub session: SessionView,
     pub notes: String, pub agent_decisions: Vec<Value>,
@@ -202,4 +203,16 @@ pub struct Song {
     pub roots_extra: Extra,
     #[serde(skip)]
     pub tempo: Option<TempoMap>,
+}
+
+/// The slot plays as if bypassed: the track is inactive, the slot is off, or its rack is.
+pub fn fx_off(t: &Track, s: &FxSlot) -> bool {
+    t.off || s.bypass || s.rack.as_ref().is_some_and(|r| t.racks.iter().any(|x| &x.id == r && x.bypass))
+}
+
+/// The notes a kit doesn't play: its muted pads, and with any solo on, every pad not soloed (model.ts `quietPads`).
+pub fn quiet_pitches(slot: &FxSlot) -> Vec<u8> {
+    let Some(p) = slot.pads.as_ref().filter(|_| slot.kit && !slot.bypass) else { return vec![] };
+    if p.mute.is_empty() && p.solo.is_empty() { return vec![]; }
+    (0u8..128).filter(|n| { let n = *n as i64; p.mute.contains(&n) || (!p.solo.is_empty() && !p.solo.contains(&n)) }).collect()
 }

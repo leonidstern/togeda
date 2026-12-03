@@ -36,7 +36,7 @@ impl Env {
     pub fn run_env(&self, args: &[&str], envs: &[(&str, &str)]) -> Out { self.run_in(&self.root, args, envs) }
     pub fn run_in(&self, cwd: &Path, args: &[&str], envs: &[(&str, &str)]) -> Out {
         let mut c = Command::new(RS);
-        c.args(args).current_dir(cwd).env("HOME", &self.root).env("TOGEDA_NO_WINDOW", "1").env("TOGEDA_AUTOSERVE", "0")
+        c.args(args).current_dir(cwd).env("HOME", &self.root).env("TOGEDA_NO_WINDOW", "1").env("TOGEDA_AUTOSERVE", "0").env("TOGEDA_PLUGIN_FORMATS", "test")
             .env("TOGEDA_NO_SERVE", "1").env("TOGEDA_AGENT", "you").env_remove("TOGEDA_THREAD").env_remove("TOGEDA_GUARD")
             .env_remove("TOGEDA_ASK").env_remove("TOGEDA_RENDER");
         for (k, v) in envs { c.env(k, v); }

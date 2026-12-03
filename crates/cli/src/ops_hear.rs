@@ -1,12 +1,13 @@
 //! The global commands that read audio and music: `music` (togeda.ts: a reference as tempo, key, chords, sections,
 //! groove, energy, motifs, bass and top line, with --sections-to, --groove-to, --build and --drums-to). They take no
 //! project argument; the ones that write open the project themselves and save it, as `openKept`/`saveKept` do.
+use crate::util::{r1};
 use crate::args::Args;
 use crate::json::*;
 use crate::ops_core::Out;
 use crate::ops_midi::home;
 use crate::ops_project::parse_j;
-use crate::project::{open, save, Open, NAME_MAX};
+use crate::project::{open, Open};
 use crate::util::{basename, js_round, to_fixed};
 use anyhow::{anyhow, bail, Result};
 use serde_json::Value;
@@ -29,7 +30,6 @@ pub fn global(cmd: &str, rest: &[String], agent: &str, dry: bool, as_json: bool,
 fn f(j: Option<&J>) -> f64 { match j { Some(J::Num(x)) => *x, _ => f64::NAN } }
 fn st(j: Option<&J>) -> String { match j { Some(J::Str(t)) => t.clone(), Some(J::Num(x)) => num(*x), _ => "undefined".into() } }
 fn list(j: Option<&J>) -> Vec<J> { match j { Some(J::Arr(a)) => a.clone(), _ => vec![] } }
-fn r1(x: f64) -> f64 { js_round(x * 10.0) / 10.0 }
 fn truthy_num(x: Option<f64>) -> bool { x.is_some_and(|v| v != 0.0 && !v.is_nan()) }
 fn fixed(x: f64, d: usize) -> String { to_fixed(x, d) }
 
@@ -39,20 +39,6 @@ fn render_ordered(args: &[&str]) -> Result<J> {
     let out = std::process::Command::new(&bin).args(args).output().map_err(|e| anyhow!("can't run {}: {e}", bin.display()))?;
     if !out.status.success() { bail!("Command failed: {} {}\n{}", bin.display(), args.join(" "), String::from_utf8_lossy(&out.stderr)); }
     parse_j(String::from_utf8_lossy(&out.stdout).trim())
-}
-
-/// A project opened to be written by a global command: its commits named `<agent>: <what>` as `nameCommits` does.
-fn open_named(path: &str, agent: &str, what: &str) -> Result<(Open, loro::Subscription)> {
-    let mut o = open(path)?;
-    o.agent = agent.into();
-    o.what = what.into();
-    let t = std::env::var("TOGEDA_THREAD").ok().filter(|t| !t.is_empty() && t.len() <= 64 && t.chars().all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-'));
-    let re = t.map_or(String::new(), |t| format!(" (re: comment {t})"));
-    let keep = (NAME_MAX + 50).saturating_sub(re.len());
-    let msg = format!("{}{re}", format!("{agent}: {what}").chars().take(keep).collect::<String>());
-    o.ed.doc.set_record_timestamp(true);
-    let sub = o.ed.doc.subscribe_pre_commit(Box::new(move |p| { p.modifier.set_message(&msg); true }));
-    Ok((o, sub))
 }
 
 // ---------- music ----------
@@ -159,7 +145,7 @@ fn music(rest: &[String], agent: &str, dry: bool, as_json: bool, wrap: Wrap) -> 
     let head = format!("{fname}  {seconds_text} s  {}  key {}", tempo_words(bpm, &stretches), if key_out.is_empty() { "?".to_string() } else { key_out.join(", ") });
     let sections_to = |dry: bool| -> Result<()> {
         let Some(p) = a.str("sections-to") else { return Ok(()) };
-        let (mut o, _sub) = open_named(&p, agent, &format!("sections from {fname}"))?;
+        let mut o = crate::project::Writing::open(&p, agent, &format!("sections from {fname}"))?;
         if let Some(b) = bpm.filter(|b| *b != 0.0) { o.ed.set_tempo(js_round(b), 0.0); }
         for x in &secs {
             let sg = o.ed.song();
@@ -167,9 +153,7 @@ fn music(rest: &[String], agent: &str, dry: bool, as_json: bool, wrap: Wrap) -> 
             drop(sg);
             o.ed.add_marker(at, &st(x.get("label")));
         }
-        o.ed.commit();
-        if !dry { save(&mut o)?; }
-        Ok(())
+        o.save(dry)
     };
     let text = |v: J| -> String { wrap(v, None) };
     if bars_only {
@@ -282,7 +266,7 @@ fn music(rest: &[String], agent: &str, dry: bool, as_json: bool, wrap: Wrap) -> 
     if let Some((nm, offs, accs)) = &tpl { put(&mut out, "grooveTemplate", Some(obj(vec![("name", s(nm.clone())), ("offsets", arr(offs.iter().map(|x| n(*x)).collect())), ("accents", arr(accs.iter().map(|x| n(*x)).collect()))]))); }
     if let Some(p) = a.str("groove-to") {
         let Some((nm, offs, accs)) = &tpl else { bail!("no groove heard in it (no drums found)") };
-        let (mut o, _sub) = open_named(&p, agent, &format!("groove {nm}"))?;
+        let mut o = crate::project::Writing::open(&p, agent, &format!("groove {nm}"))?;
         // model.saveGroove: the same name is replaced, the newest 32 stay.
         let sg = o.ed.song();
         let mut l: Vec<J> = sg.grooves.iter().filter(|g| g.get("name").is_some_and(Value::is_string) && g.get("offsets").is_some_and(Value::is_array) && g.get("accents").is_some_and(Value::is_array) && g.get("name").and_then(Value::as_str) != Some(nm.as_str())).map(J::from_value).collect();
@@ -290,8 +274,7 @@ fn music(rest: &[String], agent: &str, dry: bool, as_json: bool, wrap: Wrap) -> 
         l.push(obj(vec![("name", s(nm.clone())), ("offsets", arr(offs.iter().map(|x| n(*x)).collect())), ("accents", arr(accs.iter().map(|x| n(*x)).collect()))]));
         if l.len() > 32 { l.drain(..l.len() - 32); }
         o.ed.set_meta_loro("grooves", Some(crate::plan::j_loro(&arr(l))));
-        o.ed.commit();
-        if !dry { save(&mut o)?; }
+        o.save(dry)?;
         put(&mut out, "grooveSaved", Some(s(format!("{pre}{nm} in {} (Quantize › Groove, or togeda transform … quantize --groove \"{nm}\")", o.name, pre = if dry { "(dry run, not saved) " } else { "" }))));
     }
     put(&mut out, "bass", r.get("bass").cloned());
@@ -299,7 +282,7 @@ fn music(rest: &[String], agent: &str, dry: bool, as_json: bool, wrap: Wrap) -> 
     // --build <project>: a skeleton to start from.
     let mut built: Option<Vec<String>> = None;
     if let Some(p) = a.str("build") {
-        let (mut o, _sub) = open_named(&p, agent, &format!("skeleton from {fname}"))?;
+        let mut o = crate::project::Writing::open(&p, agent, &format!("skeleton from {fname}"))?;
         if let Some(b) = bpm.filter(|b| *b != 0.0) { o.ed.set_tempo(js_round(b), 0.0); }
         if let Some(k) = keys.first().and_then(|k| k.get("key")) { if let Some(sc) = crate::midi::parse_scale(&st(Some(k))) { o.ed.set_scale(Some((sc.root, &sc.mode))); } }
         for x in &secs {
@@ -328,7 +311,7 @@ fn music(rest: &[String], agent: &str, dry: bool, as_json: bool, wrap: Wrap) -> 
             let t = o.ed.add_midi_track(&crate::util::free_track_name(&o.ed.song(), name), None, None);
             if let Some(r) = role { o.ed.set_track_role(&t, Some(r)); }
             let ticks = bars * o.ed.song().tempo.as_ref().expect("tempo map").ticks_per_bar_at(0.0);
-            let Some(id) = o.ed.add_midi_clip(&t, 0.0, ticks, Some(name), &[], None, true) else { bail!("{name} is protected") };
+            let Some(id) = o.ed.add_midi_clip(&t, 0.0, ticks, Some(name), &[], None, true) else { bail!("couldn\'t add a MIDI clip on {name}") };
             crate::ops_mix::put_notes(o, &id, &notes, &[], false)?;
             made.push(format!("{name} ({} notes)", notes.len()));
             Ok(())
@@ -360,8 +343,7 @@ fn music(rest: &[String], agent: &str, dry: bool, as_json: bool, wrap: Wrap) -> 
         }
         add(&mut o, "Drums", drums)?;
         add(&mut o, "Melody", with_vel(&top, 90.0))?;
-        o.ed.commit();
-        if !dry { save(&mut o)?; }
+        o.save(dry)?;
         put(&mut out, "built", Some(arr(made.iter().cloned().map(s).collect())));
         built = Some(made);
     }

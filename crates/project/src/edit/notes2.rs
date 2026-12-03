@@ -45,10 +45,10 @@ impl Editor {
         let Some(c) = song.clips.iter().find(|c| c.id == clip).cloned() else { return NotesDone { ids: None, locked: 0 } };
         let Some(m) = self.clip(&clip) else { return NotesDone { ids: None, locked: 0 } };
         let Some(notes) = c.notes.clone() else { return NotesDone { ids: None, locked: 0 } };
-        if self.free(&[clip.clone()]).is_empty() || !find_track(&song, &c.span.t).is_some_and(|t| t.midi) { return NotesDone { ids: None, locked: 0 }; }
+        if !find_track(&song, &c.span.t).is_some_and(|t| t.midi) { return NotesDone { ids: None, locked: 0 }; }
         if agent && c.nl { return NotesDone { ids: None, locked: notes.len().max(1) }; }
         let peers: Vec<String> = if c.alias.is_some() {
-            self.aliases_of(&clip).into_iter().filter(|x| { let t = song.clips.iter().find(|y| y.id == *x).map(|y| y.span.t.clone()).unwrap_or_default(); !self.shut(&t) }).collect()
+            self.aliases_of(&clip)
         } else { vec![] };
         drop(song);
         let had: std::collections::HashMap<String, Note> = notes.iter().map(|n| (n.id.clone(), n.clone())).collect();
@@ -88,12 +88,11 @@ impl Editor {
     /// model.ts linkAliases (no commit).
     pub fn link_aliases(&mut self, ids: &[String]) {
         let song = self.song();
-        let picked: Vec<Clip> = ids.iter().filter_map(|id| song.clips.iter().find(|c| c.id == *id)).filter(|c| c.notes.is_some()).map(|c| (**c).clone()).collect::<Vec<_>>()
-            .into_iter().filter(|c| !self.shut(&c.span.t)).collect();
+        let picked: Vec<Clip> = ids.iter().filter_map(|id| song.clips.iter().find(|c| c.id == *id)).filter(|c| c.notes.is_some()).map(|c| (**c).clone()).collect();
         if picked.len() < 2 { return; }
         let groups: std::collections::HashSet<String> = picked.iter().filter_map(|c| c.alias.clone()).collect();
         let mut list = picked.clone();
-        for c in song.clips.iter() { if c.alias.as_ref().is_some_and(|a| groups.contains(a)) && !picked.iter().any(|p| p.id == c.id) && !self.shut(&c.span.t) { list.push((**c).clone()); } }
+        for c in song.clips.iter() { if c.alias.as_ref().is_some_and(|a| groups.contains(a)) && !picked.iter().any(|p| p.id == c.id) { list.push((**c).clone()); } }
         drop(song);
         let group = picked.iter().find_map(|c| c.alias.clone()).unwrap_or_else(|| self.new_id());
         let first = picked[0].clone();

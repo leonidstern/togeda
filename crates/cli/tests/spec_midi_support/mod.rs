@@ -1,5 +1,5 @@
 //! Helpers of the "midi" spec tests (crates/cli/spec/midi.md): a temp HOME per test, runs of the built `togeda`,
-//! project fixtures and a few direct edits (locked notes, protected tracks) through the project crate.
+//! project fixtures and a few direct edits (locked notes) through the project crate.
 #![allow(dead_code)]
 use serde_json::Value;
 use std::path::{Path, PathBuf};
@@ -31,7 +31,7 @@ impl Home {
     pub fn run(&self, args: &[&str]) -> Out { self.run_env(args, &[]) }
     pub fn run_env(&self, args: &[&str], env: &[(&str, &str)]) -> Out {
         let mut c = Command::new(BIN);
-        c.args(args).current_dir(&self.root).env("HOME", &self.root).env("TOGEDA_NO_WINDOW", "1").env("TOGEDA_AUTOSERVE", "0")
+        c.args(args).current_dir(&self.root).env("HOME", &self.root).env("TOGEDA_NO_WINDOW", "1").env("TOGEDA_AUTOSERVE", "0").env("TOGEDA_PLUGIN_FORMATS", "test")
             .env("TOGEDA_NO_SERVE", "1").env("TOGEDA_AGENT", "you").env("TOGEDA_PATTERNS", self.root.join("patterns"));
         for (k, v) in env { c.env(k, v); }
         let o = c.output().expect("togeda runs");
@@ -166,11 +166,6 @@ impl<'a> Proj<'a> {
     }
     /// Locks a whole clip's notes for agents (`nl`).
     pub fn lock_clip(&self, clip: &str) { self.edit(|ed| ed.lock_clip_notes(clip, true, true)); }
-    /// Protects a track by name.
-    pub fn protect(&self, track: &str) {
-        let id = self.track(track)["id"].as_str().unwrap().to_string();
-        self.edit(|ed| ed.set_protected(&[id], true, "Anna"));
-    }
 }
 
 pub fn copy_dir(from: &Path, to: &Path) {
