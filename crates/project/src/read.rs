@@ -17,7 +17,9 @@ const TRACK_ROLES: [&str; 5] = ["drums", "bass", "chords", "lead", "pad"];
 const LAUNCH_Q: [&str; 9] = ["none", "1/16", "1/8", "1/4", "1/2", "1", "2", "4", "8"];
 pub const MAIN_OUT: &str = "master";
 
-/// Keys of each kind of map the reader models (everything else goes to `extra`).
+/// Keys of each kind of map the reader models (everything else goes to `extra`). `protect` and `tempoProtect` are
+/// Protect Track's marks in older files: known so they are left out, and nothing reads them (Leo 2026-12-03: nobody
+/// else edits a project).
 pub const TRACK_KEYS: &[&str] = &["kind", "name", "color", "volumeDb", "pan", "mute", "id", "tb", "out", "in", "group", "closed", "vca", "vcaOf", "mix", "safe", "off", "midi", "role", "protect", "deleted", "fx", "kitFrom"];
 pub const TRACK_PREFIXES: &[&str] = &["lane:", "comp:", "cmp:", "send:", "fx:", "rack:", "auto:"];
 pub const FX_KEYS: &[&str] = &["plugin", "name", "vendor", "format", "bypass", "state", "sh", "by", "pos", "rack", "kind", "knobs", "lookFile", "preset", "folded", "inst", "kit", "padMute", "padSolo", "was", "offers", "padOn", "deleted"];
@@ -426,7 +428,6 @@ fn read_node(n: &V, kind: &str, parent: Option<String>, depth: u32, ctx: &Ctx) -
         mix: if audio { or_str(mget(d, "mix")) } else { None },
         safe: is_true(mget(d, "safe")), off: is_true(mget(d, "off")), midi: audio && is_true(mget(d, "midi")),
         role: if audio { text(mget(d, "role")).filter(|r| TRACK_ROLES.contains(&r.as_str())) } else { None },
-        protect: mget(d, "protect").and_then(|p| { let j = json(p); PEER.protection.parse(Some(&j)).ok().map(|_| j) }),
         kit_from, extra: extra_of(d, TRACK_KEYS, TRACK_PREFIXES),
     }
 }
@@ -907,7 +908,7 @@ pub fn read_song_with(inp: Inputs, mut inc: Option<(&mut ReadCache, Dirty)>) -> 
     Song {
         project_id: inp.project_id, name, bpm, rate, sig, master_id, tempo_points, sig_changes, tracks, returns, main, routes, clips,
         auto_lanes, markers, sections, mix_groups, files, folders, scale, grooves,
-        score_plan: mget(meta, "scorePlan").map(json), tempo_protect: mget(meta, "tempoProtect").and_then(|p| { let j = json(p); PEER.protection.parse(Some(&j)).ok().map(|_| j) }),
+        score_plan: mget(meta, "scorePlan").map(json),
         picture, session, notes, agent_decisions, shifts: shift_out, comments, versions: inp.versions, plugins: inp.plugins, meta_extra, roots_extra,
         tempo: Some(ctx.tempo),
     }

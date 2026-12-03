@@ -18,15 +18,6 @@ impl Editor {
     /// True when the project holds written automation ranges (`autoWr`): the page settles them before a time edit.
     pub fn has_written_auto(&self) -> bool { self.doc.get_map("autoWr").keys().next().is_some() }
 
-    /// True (and `refused` noted) when any track is protected: song-wide time edits wait until none is.
-    /// Song-wide time edits (Insert Silence, Delete Time, section copies, Conform) wait while any track or the tempo
-    /// track is protected: they move every track's material and the tempo map.
-    pub fn time_shut(&mut self) -> bool { self.any_shut() || self.shut("tempo") }
-    pub(super) fn any_shut(&mut self) -> bool {
-        let ids: Vec<String> = self.song().tracks.iter().map(|t| t.id.clone()).collect();
-        ids.iter().any(|id| self.shut(id))
-    }
-
     /// Moves something (a clip, a point, a marker, a comment) `ticks` later through its counter.
     pub(crate) fn shift_by(&mut self, id: &str, ticks: f64) {
         if ticks == 0.0 { return; }
@@ -97,7 +88,6 @@ impl Editor {
 
     /// Insert Silence: `len` ticks of nothing at tick `s` in the whole song. One commit.
     pub fn insert_time(&mut self, s: f64, len: f64) {
-        if self.time_shut() { return; }
         let len = js_round(len);
         if len <= 0.0 { return; }
         self.settle_auto_all();
@@ -187,7 +177,6 @@ impl Editor {
     /// Delete Time: takes ticks [s, e) out of the whole song. Audio in it goes from every track and take lane;
     /// clips, automation points, sections and time comments after it move up. One commit.
     pub fn delete_time(&mut self, s: f64, e: f64) {
-        if self.time_shut() { return; }
         let len = js_round(e - s);
         if len <= 0.0 { return; }
         self.settle_auto_all();
@@ -220,7 +209,7 @@ impl Editor {
     /// Pro Tools' Shuffle delete on a range: ticks [s, e) come out of `tracks` only (their take lanes too) and
     /// their later clips move up. Other tracks, automation and sections stay. One commit.
     pub fn delete_time_on(&mut self, tracks: &[String], s: f64, e: f64) {
-        let tracks = self.open_tracks(tracks);
+        let tracks = tracks.to_vec();
         let len = js_round(e - s);
         if len <= 0.0 || tracks.is_empty() { return; }
         let song = self.song();
@@ -239,7 +228,7 @@ impl Editor {
 
     /// Insert Silence on `tracks` only: their clips from s on move `len` later, a clip across s is split. One commit.
     pub fn insert_time_on(&mut self, tracks: &[String], s: f64, len: f64) {
-        let tracks = self.open_tracks(tracks);
+        let tracks = tracks.to_vec();
         let len = js_round(len);
         if len <= 0.0 || tracks.is_empty() { return; }
         let song = self.song();
@@ -292,7 +281,6 @@ impl Editor {
     }
     /// Copy Section, with the take lanes' clips too when `takes` (Conform moves a shot's takes with it).
     pub(super) fn copy_range(&mut self, s: f64, e: f64, to: f64, marker: Option<&Marker>, takes: bool) -> Option<String> {
-        if self.time_shut() { return None; }
         let len = js_round(e - s);
         if len <= 0.0 { return None; }
         self.settle_auto_all();
@@ -323,7 +311,7 @@ impl Editor {
 
     /// Delete Section: the marker and its time from the whole song. One commit.
     pub fn delete_song_range(&mut self, marker: Option<&str>, s: f64, e: f64) {
-        if self.time_shut() || js_round(e - s) <= 0.0 { return; }
+        if js_round(e - s) <= 0.0 { return; }
         if let Some(id) = marker { let _ = self.doc.get_map("markers").delete(id); self.touch(); }
         self.delete_time(s, e);
     }
@@ -366,7 +354,7 @@ impl Editor {
     /// Pro Tools' Heal Separation: joins clips that are pieces of the same recording lying end to end (same file, the
     /// second starting where the first stops, same gain and warp). Returns the clips left (none when nothing joined).
     pub fn heal(&mut self, ids: &[String]) -> Vec<String> {
-        let ids = self.free(ids);
+        let ids = ids.to_vec();
         let song = self.song();
         let mut sel: Vec<Clip> = song.clips.iter().filter(|c| ids.contains(&c.id)).map(|c| Clip::clone(c)).collect();
         sel.sort_by(|a, b| {
@@ -418,7 +406,6 @@ impl Editor {
     /// Reverse: the clip plays `blob`, its audio backwards, from frame `o` for as long as before. Fades swap ends, the
     /// gain line and warp markers come mirrored, a crossfade into it is dropped. One commit.
     pub fn reverse_clip(&mut self, id: &str, blob: &str, o: f64, gp: &[(f64, f64)], wm: &[WarpMarker]) {
-        if self.free(&[id.to_string()]).is_empty() { return; }
         let song = self.song();
         let Some(c) = song.clips.iter().find(|c| c.id == id) else { return };
         let Some(m) = self.clip(id) else { return };

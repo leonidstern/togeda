@@ -77,14 +77,10 @@ impl Editor {
         self.doc.get_map("sceneData").insert(id, lobj(vec![("name", LoroValue::from(cut(name).as_str()))])).unwrap();
         self.commit();
     }
-    /// Removes scenes and the clips in them. A scene holding a clip on a protected track stays, with its clips.
+    /// Removes scenes and the clips in them.
     pub fn delete_scenes(&mut self, ids: &[String]) {
         let clips = self.song().session.clips.clone();
-        let mut gone = vec![];
-        for id in ids {
-            let held = clips.iter().filter(|c| &c.scene == id).map(|c| c.track.clone()).collect::<Vec<_>>();
-            if !held.iter().any(|t| self.shut(t)) { gone.push(id.clone()); }
-        }
+        let gone = ids.to_vec();
         let l = self.scene_list();
         for i in (0..l.len()).rev() {
             if let Some(ValueOrContainer::Value(LoroValue::String(s))) = l.get(i) {
@@ -159,7 +155,7 @@ impl Editor {
     }
     /// An audio clip in a slot of an audio track (never a MIDI track). Returns its id, or None when refused.
     pub fn add_slot_clip(&mut self, c: NewSlotClip, commit: bool) -> Option<String> {
-        if self.shut(&c.track) || !self.slot_fits(false, &c.track) { return None; }
+        if !self.slot_fits(false, &c.track) { return None; }
         let id = self.slot_raw(&c.track, &c.scene, c.frames, &c.name, c.blob.as_deref(), c.offset, c.gain_db);
         let m = self.clip(&id)?;
         if let Some(ch) = c.ch { m.insert("ch", LoroValue::I64(ch)).unwrap(); }
@@ -199,8 +195,7 @@ impl Editor {
         let c = self.slot_clip(id)?;
         if c.track == track && c.scene == scene { return None; }
         let there = self.slot_at(track, scene);
-        if !self.slot_fits(c.midi, track) || self.shut(track) || (!copy && self.shut(&c.track)) { return None; }
-        if let Some(t) = &there { if self.shut(&t.track) { return None; } }
+        if !self.slot_fits(c.midi, track) { return None; }
         if let Some(t) = &there {
             if copy || !self.slot_fits(t.midi, &c.track) { self.delete_slot_clips(&[t.id.clone()], false); } else if let Some(m) = self.clip(&t.id) {
                 m.insert("span", sspan(&c.track, &c.scene, t.o, t.n)).unwrap();
@@ -220,10 +215,10 @@ impl Editor {
     }
     /// Files dropped on a slot (sessionActions.ts placeItems): each goes into the slot, then the slots below on the
     /// same track (Live), adding scenes as needed; a clip already there is replaced. `items`: (hash, frames, name).
-    /// The files join Project Audio. Returns the new clips (none on a MIDI or protected track).
+    /// The files join Project Audio. Returns the new clips (none on a MIDI track).
     pub fn place_files(&mut self, track: &str, scene: Option<&str>, items: &[(String, f64, String)]) -> Vec<String> {
         let mut out = vec![];
-        if items.is_empty() || self.shut(track) || !self.slot_fits(false, track) { return out; }
+        if items.is_empty() || !self.slot_fits(false, track) { return out; }
         let mut order: Vec<String> = self.song().session.scenes.iter().map(|s| s.id.clone()).collect();
         let mut at = scene.and_then(|s| order.iter().position(|x| x == s)).unwrap_or(order.len());
         for (hash, frames, name) in items {
@@ -246,21 +241,19 @@ impl Editor {
         let next = match order.get(i + 1) { Some(s) => s.clone(), None => self.add_scene("", Some(order.len()), false) };
         self.place_slot(id, &c.track, &next, true)
     }
-    /// Soft deletes (CD-24); clips on protected tracks stay.
+    /// Soft deletes (CD-24).
     pub fn delete_slot_clips(&mut self, ids: &[String], commit: bool) {
         let clips = self.song().session.clips.clone();
         let now = self.now();
         for id in ids {
-            let Some(c) = clips.iter().find(|c| &c.id == id) else { continue };
-            if self.shut(&c.track) { continue; }
+            if !clips.iter().any(|c| &c.id == id) { continue; }
             if let Some(m) = self.clip(id) { m.insert("deleted", lobj(vec![("by", LoroValue::from(self.user.as_str())), ("at", lnum(now))])).unwrap(); }
         }
         if commit { self.commit(); }
     }
     /// Loop, loop length (ticks), launch quantize and name, from the Clip View.
     pub fn set_slot_clip(&mut self, id: &str, f: SlotFields) {
-        let Some(c) = self.slot_clip(id) else { return };
-        if self.shut(&c.track) { return; }
+        if self.slot_clip(id).is_none() { return; }
         let Some(m) = self.clip(id) else { return };
         if let Some(l) = f.r#loop { m.insert("loop", l).unwrap(); }
         if let Some(len) = f.len.filter(|l| *l > 0.0) { m.insert("len", lnum(js_round(len))).unwrap(); }
@@ -273,7 +266,7 @@ impl Editor {
 
     /// A MIDI clip in a slot of a MIDI track, with whole notes (chance, ops and locks kept). Returns its id.
     fn add_midi_slot(&mut self, track: &str, scene: &str, ticks: f64, name: &str, notes: &[Note], len: f64) -> Option<String> {
-        if self.shut(track) || !self.slot_fits(true, track) || !(ticks > 0.0) { return None; }
+        if !self.slot_fits(true, track) || !(ticks > 0.0) { return None; }
         let fpt = midi_fpt(self.song().rate);
         let id = self.slot_raw(track, scene, (ticks * fpt).round().max(1.0), name, None, 0.0, 0.0);
         let m = self.clip(&id)?;
@@ -364,7 +357,7 @@ impl Editor {
             let Some(c) = song.session.clips.iter().find(|c| &c.id == id) else { continue };
             let fits = |t: &str| find_track(&song, t).is_some_and(|tr| holds_clips(Some(tr)) && tr.midi == c.midi);
             let t = match track { Some(t) if fits(t) => t.clone(), _ => c.track.clone() };
-            if !fits(&t) || self.shut(&t) { continue; }
+            if !fits(&t) { continue; }
             let len = c.len.max(1.0);
             if c.midi {
                 let fpt = midi_fpt(song.rate);

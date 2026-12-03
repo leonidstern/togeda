@@ -56,7 +56,7 @@ pub struct Track {
     pub out: Option<String>, pub input: Option<String>, pub timebase: String,
     pub group: bool, pub closed: bool, pub parent: Option<String>, pub depth: u32,
     pub vca: bool, pub vca_of: Option<String>, pub mix: Option<String>,
-    pub safe: bool, pub off: bool, pub midi: bool, pub role: Option<String>, pub protect: Option<Value>,
+    pub safe: bool, pub off: bool, pub midi: bool, pub role: Option<String>,
     /// A kit made from tracks: where each pad came from (`kitFrom`).
     pub kit_from: Vec<Value>,
     pub extra: Extra,
@@ -188,7 +188,7 @@ pub struct Song {
     pub clips: Vec<std::sync::Arc<Clip>>,
     pub auto_lanes: Vec<AutoLane>, pub markers: Vec<Marker>, pub sections: Vec<Section>,
     pub mix_groups: Vec<MixGroup>, pub files: Vec<ProjectFile>, pub folders: Vec<ProjectFolder>,
-    pub scale: Option<Scale>, pub grooves: Vec<Value>, pub score_plan: Option<Value>, pub tempo_protect: Option<Value>,
+    pub scale: Option<Scale>, pub grooves: Vec<Value>, pub score_plan: Option<Value>,
     pub picture: Picture,
     pub session: SessionView,
     pub notes: String, pub agent_decisions: Vec<Value>,

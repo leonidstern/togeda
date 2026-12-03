@@ -31,7 +31,6 @@ A run is `togeda <command> <project> …` with `TOGEDA_NO_WINDOW=1`, `TOGEDA_AGE
   command here. A run that touched some prints on stderr "<n> locked note(s) left as it is / they are (locked for
   agents)" and still succeeds for the rest. A clip with `nl` refuses the whole note edit ("… is locked for agents:
   its notes stay as they are"), exit 1.
-- GEN-8: a protected track (`protect`) refuses note and clip writes with "<track> is protected", exit 1.
 - GEN-9: a write reaching bars of a section locked from Claude fails with `locked` (exit 4) and the words
   "locked from Claude … nothing saved".
 - GEN-10: note edits keep each note's id unless the note is deleted. Tools that rewrite a note (transpose, hold,
@@ -203,7 +202,7 @@ Like: Logic MIDI region aliases / Bitwig Clip Aliases. Pro Tools and Live have n
 - ALIAS-4: `alias <p> <#a> --unlink` cuts that clip loose with the notes it played; the rest stay linked and later
   edits no longer reach it.
 - ALIAS-5: fewer than two clips is usage (2). An audio clip in the list is refused naming it ("<clip> is an audio
-  clip: aliases link MIDI clips"), never "nothing changed". A member on a protected track is left out and named.
+  clip: aliases link MIDI clips"), never "nothing changed".
 - ALIAS-6: a member with `nl` keeps its notes: an agent edit through the group is refused (GEN-7).
 
 ## copy-bars
@@ -366,7 +365,7 @@ Like: Live Drum Rack from slices / Logic Quick Sampler; Togeda's Combine N Track
 - KITT-2: pads are named after their tracks, from key 36 up; the kit's clip plays each hit at its time.
 - KITT-3: `kit <p> "<kit>"` lists the same pads (count and names as made); `--pad Tap=-3` sets a pad's level;
   `--mute/--solo` by pad name; `--update` prints the sources again into the same pads.
-- KITT-4: an audio, group or VCA track in `--tracks` is refused (1); unknown is 3; a protected one is refused.
+- KITT-4: an audio, group or VCA track in `--tracks` is refused (1); unknown is 3.
 - KITT-5: no togeda-render: not_found (3) naming how to build it; nothing saved.
 - KITT-6: `--dry-run` says what it would make and prints nothing to disk.
 
@@ -390,7 +389,6 @@ or the clip's `nl`), saved, then the binary run on it. "fake-render": TOGEDA_REN
 | GEN-4, GEN-5 | integration | `transform quantize --dry-run --json` on off-grid notes |
 | GEN-6 | integration | project with an audio clip (tiny WAV import) and a MIDI clip; cross every way |
 | GEN-7 | integration | locked notes fixture; notes --clear, transform, vary, bars --clear |
-| GEN-8 | unit | Editor with a protected track, then `midi` |
 | GEN-9 | integration | `section`, `plan --lock`, then `midi` into it: exit 4 |
 | GEN-10 | integration | ids before and after each tool |
 | MTRK-1..6 | integration | new project |

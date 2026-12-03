@@ -9,13 +9,13 @@ pub const NOTES_PER_CLIP_MAX: usize = 20_000;
 
 impl Editor {
     /// Takes notes out and puts new ones in (one commit). None when the clip can't change (not MIDI, not on a MIDI
-    /// track, a protected track, or locked for agents when `agent`). Returns the new ids and how many locked notes it left.
+    /// track, or locked for agents when `agent`). Returns the new ids and how many locked notes it left.
     pub fn edit_notes(&mut self, clip: &str, put: &[NotePut], remove: &[String], commit: bool, agent: bool) -> Option<(Vec<String>, usize)> {
         let song = self.song();
         let c = song.clips.iter().find(|c| c.id == clip)?;
         let notes = c.notes.as_ref()?;
         let m = self.clip(clip)?;
-        if self.free(&[clip.to_string()]).is_empty() || !find_track(&song, &c.span.t).is_some_and(|t| t.midi) { return None; }
+        if !find_track(&song, &c.span.t).is_some_and(|t| t.midi) { return None; }
         if agent && c.nl { return None; }
         let mut locked = 0usize;
         let mut held = |id: &str| -> bool { let h = agent && notes.iter().any(|n| n.id == id && n.lk); if h { locked += 1; } h };
@@ -38,14 +38,14 @@ impl Editor {
     /// Lock for Agents on a MIDI clip (model.ts lockClipNotes): agents leave its notes alone; people still edit them.
     pub fn lock_clip_notes(&mut self, clip: &str, on: bool, commit: bool) {
         let Some(m) = self.clip(clip) else { return };
-        if !is_true(&m, "midi") || self.free(&[clip.to_string()]).is_empty() { return; }
+        if !is_true(&m, "midi") { return; }
         if on { m.insert("nl", true).unwrap(); } else if m.get("nl").is_some() { m.delete("nl").unwrap(); }
         if commit { self.commit(); }
     }
     /// A MIDI clip's loop `[start, length]` in source ticks (None clears it).
     pub fn set_midi_loop(&mut self, clip: &str, lp: Option<(f64, f64)>, commit: bool) {
         let Some(m) = self.clip(clip) else { return };
-        if !is_true(&m, "midi") || self.free(&[clip.to_string()]).is_empty() { return; }
+        if !is_true(&m, "midi") { return; }
         match lp {
             Some((a, b)) if b > 0.0 => m.insert("ml", llist(vec![lnum(a.max(0.0)), lnum(b)])).unwrap(),
             _ => if m.get("ml").is_some() { m.delete("ml").unwrap() },
@@ -56,7 +56,7 @@ impl Editor {
     /// plays to the loop's end, then the loop again until its own end, so its right edge can go past the file's end.
     pub fn set_audio_loop(&mut self, clip: &str, lp: Option<(f64, f64)>, commit: bool) {
         let Some(m) = self.clip(clip) else { return };
-        if is_true(&m, "midi") || self.free(&[clip.to_string()]).is_empty() { return; }
+        if is_true(&m, "midi") { return; }
         match lp {
             Some((a, n)) if n >= 1.0 => m.insert("ml", llist(vec![lnum(a.max(0.0).round()), lnum(n.round())])).unwrap(),
             _ => if m.get("ml").is_some() { m.delete("ml").unwrap() },

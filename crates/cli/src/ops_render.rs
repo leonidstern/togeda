@@ -51,8 +51,6 @@ fn cut(o: &mut Open, a: &Args) -> Result<Out> {
     if ts.is_empty() || !a.has("from") || !a.has("to") { return Err(crate::util::usage("cut <project> <track…> --from <bar> --to <bar>")); }
     let (s, e) = (tick(&sg, &a.str("from").unwrap())?, tick(&sg, &a.str("to").unwrap())?);
     if e <= s { return Err(crate::util::usage("cut: --to must be after --from")); }
-    let shut: Vec<String> = ts.iter().filter(|t| o.ed.shut(t)).map(|t| track_by_id(&sg, t).map_or("undefined".to_string(), |x| x.name.clone())).collect();
-    if !shut.is_empty() { bail!("{}: protected", shut.join(", ")); }
     let close = a.has("close");
     if close { o.ed.delete_time_on(&ts, s, e); } else { o.ed.clear_range(&ts, s, e); }
     let sg = song(o);
@@ -189,7 +187,6 @@ fn consolidate(o: &mut Open, a: &Args) -> Result<Out> {
             let t = find_track(&sg, r)?.clone();
             if t.kind != "audio" || t.midi || t.group || t.vca { bail!("{}: Consolidate is for audio tracks", t.name); }
             if !t.lanes.is_empty() { bail!("{} has takes: use the takes you want, then commit the track", t.name); }
-            if o.ed.shut(&t.id) { bail!("{} is protected", t.name); }
             let own: Vec<Clip> = sg.clips.iter().map(|c| Clip::clone(c)).filter(|c| c.span.t == t.id && c.lane.is_none() && !c.mute && c.blob.is_some()).collect();
             if own.is_empty() { bail!("{} has no audio clips", t.name); }
             let s = match a.str("from") { Some(x) => tick(&sg, &x)?, None => own.iter().map(|c| c.span.s).fold(f64::INFINITY, f64::min) };

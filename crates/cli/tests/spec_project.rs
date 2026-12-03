@@ -281,7 +281,7 @@ fn a_write_that_changes_nothing_fails_and_saves_no_backup() {
     sb.run(&["track", &p, "Kick"]).ok();
     let n = std::fs::read_dir(sb.path("p/Backups/Agents")).unwrap().count();
     let r = sb.run(&["rename", &p, "Kick", "Kick"]).code(1);
-    assert!(r.err.contains("nothing changed (a protected track, or the same value)"), "{}", r.all());
+    assert!(r.err.contains("nothing changed (the same value)"), "{}", r.all());
     assert_eq!(std::fs::read_dir(sb.path("p/Backups/Agents")).unwrap().count(), n);
 }
 

@@ -1,5 +1,5 @@
 //! Helpers of the "midi" spec tests (crates/cli/spec/midi.md): a temp HOME per test, runs of the built `togeda`,
-//! project fixtures and a few direct edits (locked notes, protected tracks) through the project crate.
+//! project fixtures and a few direct edits (locked notes) through the project crate.
 #![allow(dead_code)]
 use serde_json::Value;
 use std::path::{Path, PathBuf};
@@ -166,11 +166,6 @@ impl<'a> Proj<'a> {
     }
     /// Locks a whole clip's notes for agents (`nl`).
     pub fn lock_clip(&self, clip: &str) { self.edit(|ed| ed.lock_clip_notes(clip, true, true)); }
-    /// Protects a track by name.
-    pub fn protect(&self, track: &str) {
-        let id = self.track(track)["id"].as_str().unwrap().to_string();
-        self.edit(|ed| ed.set_protected(&[id], true, "Anna"));
-    }
 }
 
 pub fn copy_dir(from: &Path, to: &Path) {

@@ -49,8 +49,8 @@ exports the changes since the last save into a kept copy of the file (`edit::Fil
 `togeda_project::edit::Editor` writes the same document as `web/src/arrange/model.ts`: tracks, returns, groups, VCAs, clips (move, trim,
 split, duplicate, soft delete, gain, fades, look), take lanes and comps, files, sections, tempo and signatures (Time tracks' clips and
 locked sections keep their time), and comments in their own doc. `Editor::tx(name, ..)` is one undo step; `undo`/`redo` port undo.ts
-(own steps only, a collaborator's newer value is kept, 200 steps, quiet origins). Spans go through `stored()` (Delete Time counters);
-`fitsTrack` and `shut` (Protect Track) are checked like the model does.
+(own steps only, another peer's newer value is kept, 200 steps, quiet origins). Spans go through `stored()` (Delete Time counters);
+`fitsTrack` is checked like the model does. Protect Track's marks in older files are ignored (removed 2026-12-03).
 
 - The TypeScript model's edit scripts, merges and undo are frozen in `../fixtures/parity/edit` and `scenario`
   (`tests/golden.rs`).

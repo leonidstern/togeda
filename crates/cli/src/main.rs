@@ -480,7 +480,7 @@ mod tests {
     fn error_codes() {
         assert_eq!(error_code("usage: togeda info <project>").0, "usage");
         assert_eq!(error_code("no track \"x\"; tracks: 1 a").0, "not_found");
-        assert_eq!(error_code("nothing changed (a protected track, or the same value)").0, "failed");
+        assert_eq!(error_code("nothing changed (the same value)").0, "failed");
         assert_eq!(error_code("--alt: the alternative's name").0, "usage"); assert_eq!(error_code("--sig 3=7/9: <bar>=<n>/<d>, like 25=7/8").0, "failed");
     }
     #[test]

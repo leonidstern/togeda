@@ -13,7 +13,6 @@ pub struct OfferAudio {
 impl Editor {
     /// The sounds offered for a slot (and a kit's pads); None takes them all off. No commit.
     pub fn set_slot_offers(&mut self, track: &str, key: &str, list: Option<&[Value]>) -> bool {
-        if self.shut(track) { return false; }
         let Some(m) = self.fx_node(track).and_then(|d| Self::fx_map(&d, key)) else { return false };
         match list {
             Some(l) if !l.is_empty() => { m.insert("offers", llist(l.iter().map(lv).collect())).unwrap(); }
@@ -24,7 +23,6 @@ impl Editor {
     }
     /// The audio offered for a clip, the original first; None takes them off.
     pub fn set_clip_offers(&mut self, clip: &str, list: Option<&[Value]>) -> bool {
-        if self.free(&[clip.to_string()]).is_empty() { return false; }
         let Some(m) = self.clip(clip) else { return false };
         match list {
             Some(l) if !l.is_empty() => { m.insert("offers", llist(l.iter().map(lv).collect())).unwrap(); }
@@ -36,11 +34,9 @@ impl Editor {
     /// A clip plays one of its offered sounds: its file, where in it, tempo, channel, markers and gain; its place,
     /// length on the timeline, fades and name stay. No commit.
     pub fn set_offer_audio(&mut self, clip: &str, f: &OfferAudio) {
-        if self.free(&[clip.to_string()]).is_empty() { return; }
         let song = self.song();
         let Some(c) = song.clips.iter().find(|c| c.id == clip).cloned() else { return };
         let Some(m) = self.clip(clip) else { return };
-        if self.shut(&c.span.t) { return; }
         self.keep_takes(&[clip.to_string()]);
         m.insert("blob", f.blob.as_str()).unwrap();
         match f.ch { None => { m.delete("ch").unwrap(); } Some(ch) => { m.insert("ch", LoroValue::I64(ch)).unwrap(); } }
@@ -61,7 +57,6 @@ impl Editor {
     /// line off; `was`: Keep leaves what is there, Clear removes it, Set writes it. The reference's base keeps no
     /// parameter lists (`info` null), as the page wrote it. No commit.
     pub fn set_surfed(&mut self, track: &str, key: &str, reference: Option<&Value>, was: Was<'_>) -> bool {
-        if self.shut(track) { return false; }
         let Some(m) = self.fx_node(track).and_then(|d| Self::fx_map(&d, key)) else { return false };
         match reference {
             Some(r) => {

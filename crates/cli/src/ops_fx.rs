@@ -514,7 +514,7 @@ fn fx_op(o: &mut Open, a: &Args) -> Result<Out> {
         "rack" => {
             let keys: Vec<String> = args.iter().map(|r| slot(&cur(o), r).map(|s| s.key.clone())).collect::<Result<_>>()?;
             if keys.is_empty() { return Err(crate::util::usage("rack <n…>: the plug-ins to group")); }
-            let Some(id) = o.ed.group_fx(&tid, &keys) else { bail!("{} is protected", tr.name) };
+            let Some(id) = o.ed.group_fx(&tid, &keys) else { bail!("{}: nothing to group", tr.name) };
             if let Some(n) = a.str("name") { o.ed.set_rack(&tid, &id, RackFields { name: Some(n.chars().take(64).collect()), ..Default::default() }); }
             let name = cur(o).racks.iter().find(|r| r.id == id).map_or("Rack".to_string(), |r| r.name.clone());
             return t(format!("{} plug-ins in a rack ({name})", keys.len()));
