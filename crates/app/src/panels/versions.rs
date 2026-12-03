@@ -57,7 +57,7 @@ pub fn when_at(ms: f64) -> String {
 
 impl VersionsPanel {
     pub fn new(doc: Entity<Doc>, cx: &mut Context<Self>) -> Self {
-        let field = cx.new(|cx| TextField::new("Version name", cx));
+        let field = cx.new(|cx| TextField::new("Version name", cx).light());
         let subs = vec![
             cx.observe(&doc, |_, _, cx| cx.notify()),
             cx.subscribe(&field, |this: &mut Self, _, ev: &FieldEvent, cx| match ev {
@@ -148,7 +148,9 @@ impl VersionsPanel {
     }
 
     fn asking(&self, ask: &Ask, cx: &mut Context<Self>) -> gpui::AnyElement {
-        let strip = div().flex().flex_col().gap(theme::sp(1.5)).flex_none().p(theme::sp(2.)).border_b_1().border_color(theme::c(theme::EDGE)).text_size(px(theme::T_BASE));
+        // Lighter panels P-f (Leo 2026-12-03): the line under the strip debossed, not black.
+        let strip = div().flex().flex_col().gap(theme::sp(1.5)).flex_none().p(theme::sp(2.)).border_b_1().border_color(crate::kit::groove::clear())
+            .child(crate::kit::groove::edge(crate::kit::groove::Side::Bottom)).text_size(px(theme::T_BASE));
         let cancel = Push::new("ver-cancel", "Cancel").small().on_click(cx.listener(|p, _, _, cx| { p.ask = None; cx.notify(); }));
         let named = |id: &str| self.version(id, cx).map(|v| logic::label(&v, &when(v.at))).unwrap_or_default();
         match ask {

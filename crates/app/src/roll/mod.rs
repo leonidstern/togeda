@@ -188,7 +188,7 @@ impl RollView {
                 cx.notify();
             }).detach();
         }
-        let cfields: Vec<(CF, Entity<TextField>)> = CF_ALL.iter().map(|f| (*f, cx.new(|cx| TextField::number(cx)))).collect();
+        let cfields: Vec<(CF, Entity<TextField>)> = CF_ALL.iter().map(|f| (*f, cx.new(|cx| TextField::number(cx).light()))).collect();
         for (f, e) in &cfields {
             let f = *f;
             cx.subscribe(e, move |this: &mut RollView, _, ev: &FieldEvent, cx| {
@@ -793,7 +793,9 @@ impl RollView {
     fn top_bar(&mut self, d: &ClipData, window: &mut Window, cx: &mut Context<Self>) -> gpui::Stateful<gpui::Div> {
         let song = self.doc.read(cx).song.clone();
         let bar = div().id("roll-bar").flex().flex_none().items_center().gap(theme::sp(2.)).h(px(theme::H_CTL)).px(theme::sp(2.))
-            .border_b_1().border_color(theme::c(theme::EDGE)).bg(theme::c(theme::FILL_1_SOLID)).text_size(px(theme::T_XS)).overflow_x_hidden();
+            // Lighter panels P-h (Leo 2026-12-03): the fields fill-3 with no frame, the line under the bar debossed.
+            .border_b_1().border_color(crate::kit::groove::clear()).child(crate::kit::groove::edge(crate::kit::groove::Side::Bottom))
+            .bg(theme::c(theme::FILL_1_SOLID)).text_size(px(theme::T_XS)).overflow_x_hidden();
         let Some(c) = song.clips.iter().find(|c| c.id == d.id).cloned() else { return bar };
         let Some(map) = song.tempo.clone() else { return bar };
         let t = crate::clipprops::texts(&song, &c, None);

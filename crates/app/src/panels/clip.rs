@@ -9,7 +9,7 @@
 //! clips selected (Live's multi-clip Clip View), Gain, fades, their shape and the warp settings go to all of them.
 use super::state::Doc;
 use crate::clipprops::{self as cp, Shape};
-use crate::kit::{theme, FieldEvent, Push, Select, TextField, Tone};
+use crate::kit::{groove, theme, FieldEvent, Push, Select, TextField, Tone};
 use crate::mixer::Mix;
 use gpui::{Context, Entity, Focusable, SharedString, Subscription, Window, div, prelude::*, px};
 use project::edit::ClipFields;
@@ -74,7 +74,7 @@ pub struct ClipPanel {
 impl ClipPanel {
     pub fn new(doc: Entity<Doc>, mix: Entity<Mix>, cx: &mut Context<Self>) -> Self {
         let mut subs = vec![cx.observe(&doc, |_, _, cx| cx.notify())];
-        let fields: Vec<_> = ALL.iter().map(|&f| (f, cx.new(|cx| TextField::number(cx)))).collect();
+        let fields: Vec<_> = ALL.iter().map(|&f| (f, cx.new(|cx| TextField::number(cx).light()))).collect();
         for (f, e) in &fields {
             let f = *f;
             subs.push(cx.subscribe(e, move |this: &mut Self, _, ev: &FieldEvent, cx| match ev {
@@ -481,7 +481,8 @@ impl Render for ClipPanel {
             .when(!warp_on && long, |d| d.child(help("Plays at its own speed. Press Warp to find its beats and follow the project tempo.", theme::FG_2)));
         let fx = self.fx_column(&c, &me, cx);
         base.child(left).child(divider()).child(warp).child(divider()).child(fx)
-            .child(div().flex_1().min_w(px(WAVE_MIN)).h_full().border_l_1().border_color(theme::c(theme::EDGE)).child(self.wave.clone()))
+            // Lighter panels P-a (Leo 2026-12-03): the waveform's left edge debossed, not black.
+            .child(div().flex_1().min_w(px(WAVE_MIN)).h_full().border_l_1().border_color(groove::clear()).child(self.wave.clone()).child(groove::edge(groove::Side::Left)))
             .into_any_element()
     }
 }

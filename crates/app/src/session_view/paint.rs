@@ -254,8 +254,9 @@ fn name_tag(window: &mut Window, cx: &mut App, r: R, ox: f32, oy: f32, color: u3
     toggle::text(window, cx, name, b.x + ox + 5.0, b.y + oy + 1.0, theme::T_MICRO, theme::c(theme::PAGE), TextAlign::Left, true);
 }
 
+/// Lighter panels P-c (Leo 2026-12-03): the S button's grey with no frame, as the track header's 0.0 and C (H6).
 fn value_box(window: &mut Window, cx: &mut App, b: R, ox: f32, oy: f32, text: &str, prefix: Option<&str>, color: impl theme::Tok + Copy) {
-    toggle::boxed(window, rb(b, ox, oy), theme::c(theme::PAGE), Some(theme::c(theme::FILL_2_TWICE_SOLID)));
+    toggle::boxed(window, rb(b, ox, oy), theme::c(theme::FILL_3_SOLID), None);
     if let Some(p) = prefix { toggle::text(window, cx, p, b.x + ox + 5.0, b.y + oy + (b.h - theme::T_MICRO - 4.0) / 2.0, theme::T_MICRO, theme::c(theme::FG_2), TextAlign::Left, false); }
     // The value centers in what the prefix leaves, so a short box never draws it over the letter.
     let lead = prefix.map_or(0.0, |p| toggle::text_w(window, p, theme::T_MICRO, false) + 7.0);
@@ -346,7 +347,7 @@ fn paint_strip(f: &Frame, _l: &Layout, c: Option<usize>, compact: bool, r: R, ox
             Part::Peak => {
                 let t = f.peaks.get(id).cloned().unwrap_or_else(|| "−∞".into());
                 let red = t.starts_with('+');
-                toggle::boxed(window, rb(b, ox, oy), theme::c(theme::PAGE), None);
+                toggle::boxed(window, rb(b, ox, oy), theme::c(theme::FILL_3_SOLID), None); // P-c: fill-3, was the page's dark
                 label(window, cx, &t, b, ox, oy, theme::T_MICRO, if red { theme::DANGER } else { theme::FG }, TextAlign::Center, true);
             }
             Part::Volume => value_box(window, cx, b, ox, oy, &fmt_vol(vol), None, theme::FG),
