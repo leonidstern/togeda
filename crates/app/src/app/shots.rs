@@ -41,7 +41,7 @@ impl Shooter {
 
     /// `open` with the window's person named `user` (whose edits, protections and comments these are).
     pub fn open_as(spec: &str, w: f32, h: f32, user: &str) -> anyhow::Result<Self> {
-        let (data, opened, _, _) = load(spec, None)?;
+        let (data, opened, _, _) = load(spec)?;
         let doc = match &opened {
             Some(o) => Some(Doc::new(EditDoc::open(&o.path, user)?, user.into())),
             None => None,

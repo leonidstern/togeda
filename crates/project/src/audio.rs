@@ -64,7 +64,7 @@ pub fn pcm_wav(channels: u16, rate: u32, bits: u16, frames: u32, extra: &[(&[u8;
     let mut b = b"RIFF\0\0\0\0WAVEfmt ".to_vec();
     b.extend(16u32.to_le_bytes()); b.extend(1u16.to_le_bytes()); b.extend(channels.to_le_bytes()); b.extend(rate.to_le_bytes());
     b.extend((rate * align as u32).to_le_bytes()); b.extend(align.to_le_bytes()); b.extend(bits.to_le_bytes());
-    for (id, body) in extra { b.extend(*id); b.extend((body.len() as u32).to_le_bytes()); b.extend(body); }
+    for (id, body) in extra { b.extend(*id); b.extend((body.len() as u32).to_le_bytes()); b.extend(body); if body.len() % 2 == 1 { b.push(0); } }
     b.extend(b"data"); b.extend(data.to_le_bytes()); b.extend((0..data as usize).map(fill));
     let riff = (b.len() - 8) as u32;
     b[4..8].copy_from_slice(&riff.to_le_bytes());
