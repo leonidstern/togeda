@@ -15,17 +15,11 @@ NEXT="$DIR/.next/Togeda Edge.app"
 
 mkdir -p "$DIR/.next"
 chmod 755 "$DIR" 2>/dev/null || true
-# One caller at a time (a merge's build and the half-hourly check run on different runner copies). mkdir is atomic;
-# a lock older than 30 minutes is left over from a killed job.
-LOCK="$DIR/.lock"
-held=0
-for _ in $(seq 120); do
-  if mkdir "$LOCK" 2>/dev/null; then held=1; break; fi
-  if [ -n "$(find "$LOCK" -maxdepth 0 -mmin +30 2>/dev/null)" ]; then rmdir "$LOCK" 2>/dev/null || true; continue; fi
-  sleep 5
-done
-[ $held = 1 ] || { echo "Another install holds $LOCK" >&2; exit 1; }
-trap 'rmdir "$LOCK" 2>/dev/null || true' EXIT
+# One caller at a time (a merge's build and the half-hourly check run on different runner copies): flock(2) on an
+# fd this shell holds, taken through perl (macOS has no flock command). The lock goes with the process, so a killed
+# job never leaves it behind and nobody has to judge it stale.
+exec 9>>"$DIR/.lock"
+perl -MFcntl=:flock -e 'open(my $f, ">&=", 9) or die "fd 9: $!"; flock($f, LOCK_EX) or die "lock: $!"'
 if [ -n "${1:-}" ]; then
   [ -x "$1/Contents/MacOS/Togeda" ] || { echo "$1 isn't a built Togeda Edge.app" >&2; exit 1; }
   rm -rf "$NEXT.tmp"
