@@ -235,6 +235,9 @@ pub struct DevicePanel {
     /// A device card's info line (name, by, version, file), read from its program once per settings (slot key → the
     /// settings' fingerprint and what they said).
     pub(super) dev_info: std::collections::HashMap<String, (u64, Option<std::rc::Rc<editor_core::devices::SlotInfo>>)>,
+    /// A device output's Map mode (DEV-13: track, the device's slot key, output): a click on another plug-in's knob
+    /// maps it (or unmaps it) instead of turning it.
+    pub(super) mod_map: Option<(String, String, String)>,
     pub(super) _subs: Vec<Subscription>,
 }
 
@@ -248,7 +251,7 @@ impl DevicePanel {
             cx.observe(&doc, |this, doc, cx| {
                 // Another track: its own selection, no picker left open.
                 let t = doc.read(cx).selected_track.clone();
-                if t != this.sel_track { if let Some(old) = this.sel_track.clone() { this.surf_settle(&old, cx); } this.sel_track = t; this.sel.clear(); this.pick = None; this.naming = None; this.presets.map = None; }
+                if t != this.sel_track { if let Some(old) = this.sel_track.clone() { this.surf_settle(&old, cx); } this.sel_track = t; this.sel.clear(); this.pick = None; this.naming = None; this.presets.map = None; this.mod_map = None; }
                 cx.notify()
             }),
             cx.subscribe(&search, |this: &mut Self, _, ev: &FieldEvent, cx| {
@@ -273,7 +276,7 @@ impl DevicePanel {
         let surf = super::surf::SurfUi::new(cx);
         subs.push(surf.subscribe(cx));
         let sel_track = doc.read(cx).selected_track.clone();
-        DevicePanel { configuring: None, doc, lib: None, focus: cx.focus_handle(), sel: vec![], sel_track, menu: None, pick: None, pop_at: None, search, query: String::new(), naming: None, scroll: gpui::ScrollHandle::new(), reveal: false, live: None, asked: Default::default(), asked_on: None, knob: None, mix: None, presets, surf, kit: Default::default(), focus_search: false, bands: Default::default(), colls: Default::default(), dev_info: Default::default(), _subs: subs }
+        DevicePanel { configuring: None, doc, lib: None, focus: cx.focus_handle(), sel: vec![], sel_track, menu: None, pick: None, pop_at: None, search, query: String::new(), naming: None, scroll: gpui::ScrollHandle::new(), reveal: false, live: None, asked: Default::default(), asked_on: None, knob: None, mix: None, presets, surf, kit: Default::default(), focus_search: false, bands: Default::default(), colls: Default::default(), dev_info: Default::default(), mod_map: None, _subs: subs }
     }
     /// The app's plug-ins, for the picker (without one, Add Plug-in says none are listed).
     pub fn with_library(mut self, lib: Entity<Library>, cx: &mut Context<Self>) -> Self {
@@ -362,6 +365,19 @@ impl DevicePanel {
     fn knob_down(&mut self, track: &str, s: &FxSlot, k: &KnobView, y: f32, alt: bool, cx: &mut Context<Self>) {
         // A rack's Map mode: a click maps the knob to the chosen macro (or unmaps it) instead of turning it.
         if let Some(t) = self.track(cx).filter(|t| t.id == track) && self.map_click(&t, &s.key, &k.id, k.v as f64, cx) { return; }
+        if let Some((mt, from, out)) = self.mod_map.clone().filter(|(mt, from, _)| mt == track && *from != s.key) {
+            let _ = mt;
+            if k.id.is_empty() { return; }
+            let on = self.track(cx).and_then(|t| t.fx.iter().find(|x| x.key == from).cloned())
+                .is_some_and(|d| project::edit::mod_maps(&d).iter().any(|m| m.output == out && m.slot == s.key && m.param == k.id));
+            let (key, param, now) = (s.key.clone(), k.id.clone(), k.v as f64);
+            // The knob's own value is kept, so the modulation turns it around where it is now.
+            self.write(&format!("{} {}", if on { "Unmap" } else { "Map" }, out), cx, |e, tid| {
+                if !on { e.set_fx_param(tid, &key, &param, now, false); }
+                e.set_fx_mod(tid, &from, &out, &key, &param, if on { None } else { Some(0.5) }, true);
+            });
+            return;
+        }
         // MIDI Map mode: a click arms the knob for a controller instead of turning it.
         if crate::midimap_link::on() {
             if !k.id.is_empty() { crate::midimap_link::arm(editor_core::midimap_targets::param_key(track, &s.key, &k.id)); }

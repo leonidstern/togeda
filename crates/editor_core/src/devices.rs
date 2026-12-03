@@ -66,7 +66,11 @@ pub fn slot_settings(d: &Device) -> (String, Vec<FxParam>) {
 
 /// What a device slot's card says about it, read from the slot's settings (base64 of the program).
 #[derive(Clone, Debug, PartialEq)]
-pub struct SlotInfo { pub name: String, pub by: String, pub version: i64, pub about: String, pub source: String }
+pub struct SlotInfo {
+    pub name: String, pub by: String, pub version: i64, pub about: String, pub source: String,
+    /// Its modulation outputs (DEV-13), in the file's order.
+    pub outputs: Vec<String>,
+}
 
 pub fn info_of_state(state: &str) -> Option<SlotInfo> {
     use base64::Engine;
@@ -74,7 +78,7 @@ pub fn info_of_state(state: &str) -> Option<SlotInfo> {
     let program = String::from_utf8(bytes).ok().filter(|p| p.starts_with("TDV1\n"))?;
     let source = device::source_of(&program)?.to_string();
     let d = device::read(&source).ok()?;
-    Some(SlotInfo { name: d.name, by: d.by, version: d.version, about: d.about, source })
+    Some(SlotInfo { outputs: d.mods.iter().map(|m| m.0.clone()).collect(), name: d.name, by: d.by, version: d.version, about: d.about, source })
 }
 
 /// A project's device into My Devices (the card's Save to My Devices): what to tell the person.
