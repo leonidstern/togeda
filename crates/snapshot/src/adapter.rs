@@ -7,16 +7,16 @@ use crate::tempo::{js_round, PPQ};
 use std::collections::HashMap;
 use togeda_project::Project;
 
-/// Fields of the snapshot the reader can't give yet; a caller shows them next to a built snapshot.
-pub const ADAPTER_GAPS: &[&str] = &[
-    "track volume, pan, mute, solo, sends, returns, groups, VCAs, Output routing (defaults: 0 dB, center, none)",
-    "clip gain, gain line, fades, crossfades, source offset, channel, creation order (ct = reading order)",
-    "warp (a warped clip's length is read as if unwarped), tempo map, signature changes, Time-track anchors",
-    "plug-in lanes (the plug-in host plays them; `autos::apply` carries volume and pan lanes), MIDI note chance/velocity range/deactivated, controller lanes, instruments",
-];
-
 /// `frames_of`: the frames of an audio file by hash (None: not known, the clip plays nothing).
 pub fn from_project(p: &Project, rate: f64, frames_of: &dyn Fn(&str) -> Option<f64>) -> SnapshotInput {
+    let mut input = from_project_with(p, rate, frames_of, &mut |_| {}, &mut |_| {});
+    input.comps = comps_of(p);
+    input
+}
+
+/// The same in one pass: `track` and `clip` finish each row as it is made (the caller's own values over the defaults),
+/// so nothing is built twice. `comps` stay empty: `comps_of` or the caller's own.
+pub fn from_project_with(p: &Project, rate: f64, frames_of: &dyn Fn(&str) -> Option<f64>, track: &mut dyn FnMut(&mut TrackIn), clip: &mut dyn FnMut(&mut ClipIn)) -> SnapshotInput {
     let fpb = 60.0 / p.bpm * rate;
     let mfpb = 60.0 / 120.0 * rate;
     let mut files: HashMap<String, f64> = HashMap::new();
@@ -32,7 +32,7 @@ pub fn from_project(p: &Project, rate: f64, frames_of: &dyn Fn(&str) -> Option<f
             if let Some(h) = &c.hash {
                 if !files.contains_key(h) { if let Some(f) = frames_of(h) { files.insert(h.clone(), f); } }
             }
-            clips.push(ClipIn {
+            let mut row = ClipIn {
                 id: c.id.clone(),
                 span: Span { t: t.id.clone(), s: js_round(c.start_beats * PPQ), o: 0.0, n },
                 lane, mute: false, midi, warp: None, wb: None, wm: vec![], frame: None,
@@ -45,16 +45,24 @@ pub fn from_project(p: &Project, rate: f64, frames_of: &dyn Fn(&str) -> Option<f
                     }).collect()
                 } else { vec![] },
                 cc: vec![], cc_lanes: None, ml: None,
-            });
+            };
+            clip(&mut row);
+            clips.push(row);
             ct += 1.0;
         }
-        TrackIn { id: t.id.clone(), ..Default::default() }
+        let mut row = TrackIn { id: t.id.clone(), ..Default::default() };
+        track(&mut row);
+        row
     }).collect();
-    let comps = p.tracks.iter().flat_map(|t| t.comp.iter().map(|k| CompIn {
-        track: t.id.clone(), clip: k.clip.clone(), s: js_round(k.start_beats * PPQ), e: js_round((k.start_beats + k.len_beats) * PPQ),
-    })).collect();
     SnapshotInput {
         rate, bpm: p.bpm, tempo: vec![], tracks, returns: vec![], main_id: None, routes: vec![], autos: vec![], clips, files,
-        solo: vec![], master_db: None, until: None, note_seed: 0, launch: vec![], cuts: Default::default(), comps, links: Default::default(), main_link: None,
+        solo: vec![], master_db: None, until: None, note_seed: 0, launch: vec![], cuts: Default::default(), comps: vec![], links: Default::default(), main_link: None,
     }
+}
+
+/// What the reader's tracks play from their comp (`SnapshotInput::comps`).
+pub fn comps_of(p: &Project) -> Vec<CompIn> {
+    p.tracks.iter().flat_map(|t| t.comp.iter().map(|k| CompIn {
+        track: t.id.clone(), clip: k.clip.clone(), s: js_round(k.start_beats * PPQ), e: js_round((k.start_beats + k.len_beats) * PPQ),
+    })).collect()
 }

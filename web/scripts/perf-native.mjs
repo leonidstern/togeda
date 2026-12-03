@@ -38,19 +38,21 @@ try {
   const frames = shot.split("\n").filter((l) => l.startsWith("frame.ms=")).map((l) => pairs(l, "frame.ms="));
   const json = JSON.parse(shot.split("\n").filter((l) => l.startsWith("{")).pop() ?? "{}");
 
+  // Noise floors from two nightly runs of the same commit on the busy Mac Studio (2026-12-03): open median moved 2.8 ms,
+  // the first frame's work 1 ms. A change under its floor is never flagged.
   const metrics = {
-    "open cold": metric(open.cold_ms, "ms"),
-    "open median": metric(open.median_ms, "ms"),
+    "open cold": metric(open.cold_ms, "ms", "lower", 10),
+    "open median": metric(open.median_ms, "ms", "lower", 5),
     "open peak memory": metric(open.peak_rss_mb, "MB", "lower", 5),
-    "edit total": metric(edit.total_ms, "ms"),
-    "edit write": metric(edit.write_ms, "ms"),
-    "edit read": metric(edit.read_ms, "ms"),
-    "edit timeline": metric(edit.timeline_ms, "ms"),
-    "edit save": metric(edit.save_ms, "ms"),
-    "tempo change": metric((tempo.write_ms ?? NaN) + (tempo.read_ms ?? NaN), "ms"),
+    "edit total": metric(edit.total_ms, "ms", "lower", 2),
+    "edit write": metric(edit.write_ms, "ms", "lower", 1),
+    "edit read": metric(edit.read_ms, "ms", "lower", 1),
+    "edit timeline": metric(edit.timeline_ms, "ms", "lower", 1),
+    "edit save": metric(edit.save_ms, "ms", "lower", 2),
+    "tempo change": metric((tempo.write_ms ?? NaN) + (tempo.read_ms ?? NaN), "ms", "lower", 1),
     "window open (offscreen)": metric(json.openMs, "ms", "lower", 20),
-    "first frame work": metric(frames[0]?.ms, "ms"),
-    "frame after Select All": metric(frames[1]?.ms, "ms"),
+    "first frame work": metric(frames[0]?.ms, "ms", "lower", 2),
+    "frame after Select All": metric(frames[1]?.ms, "ms", "lower", 10),
     "frame to pixels (median)": metric(json.medianShotMs, "ms", "lower", 1),
   };
   for (const [k, m] of Object.entries(metrics)) console.log(`${k}: ${m.v} ${m.unit}`);

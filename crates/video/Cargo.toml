@@ -10,6 +10,9 @@ build = "build.rs"
 name = "togeda_video"
 path = "src/lib.rs"
 
+[dependencies]
+togeda-project = { path = "../project" }
+
 [build-dependencies]
 cc = "1"
 

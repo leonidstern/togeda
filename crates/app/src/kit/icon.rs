@@ -18,6 +18,8 @@ pub enum Icon {
     Projects, Wave, Mic, Plug, Section, Library, Folder, Close, Dots, Pin, Search, PlaySm, StopSm,
     // The agents' mark: the Chat's way in on the info bar (Leo 2026-12-02, "icon maybe like magic icon using for agents").
     Sparkle,
+    // Small ones for cards and rows (the old Glyph set; Chevron and Dots are the same drawings).
+    Swap, Info, Save, Plus,
 }
 
 impl Icon {
@@ -31,7 +33,7 @@ impl Icon {
             Icon::ViewSession => "viewSession", Icon::UpDown => "updown", Icon::Chevron => "chevron", Icon::Headphones => "headphones",
             Icon::Projects => "projects", Icon::Wave => "wave", Icon::Mic => "mic", Icon::Plug => "plug", Icon::Section => "section",
             Icon::Library => "library", Icon::Folder => "folder", Icon::Close => "close", Icon::Dots => "dots", Icon::Pin => "pin",
-            Icon::Search => "search", Icon::PlaySm => "playSm", Icon::StopSm => "stopSm", Icon::Sparkle => "sparkle",
+            Icon::Search => "search", Icon::PlaySm => "playSm", Icon::StopSm => "stopSm", Icon::Sparkle => "sparkle", Icon::Swap => "swap", Icon::Info => "info", Icon::Save => "save", Icon::Plus => "plus",
         }
     }
 }
@@ -62,6 +64,11 @@ impl AssetSource for Assets {
 pub fn glyph(icon: Icon, size: u8) -> Svg {
     let size = if size >= 20 { 20 } else { 16 };
     svg().path(format!("icons/{}-{size}.svg", icon.name())).flex_none().size(px(size as f32))
+}
+
+/// An icon turned `turn` degrees clockwise about its middle (a Chevron at -90 points right).
+pub fn turned(icon: Icon, size: u8, turn: f32) -> Svg {
+    glyph(icon, size).with_transformation(gpui::Transformation::rotate(gpui::radians(turn.to_radians())))
 }
 
 /// A square tool button with an icon. `on` lights it grey (a toggle that is on); `danger` makes it red (Record while

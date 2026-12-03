@@ -3,6 +3,7 @@
 //! tempo map and signature changes. What Togeda can't play (MIDI, the other DAW's own devices, VCAs, video) goes in the
 //! report. Times: DAWproject nests timelines in beats or seconds; every timeline carries how its local time maps to
 //! absolute seconds through the file's tempo map, so each clip lands where it was heard.
+use project::util::plural;
 use base64::Engine as _;
 use std::cell::Cell;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
@@ -28,7 +29,6 @@ pub enum Unit { Beats, Seconds }
 fn unit_of(s: Option<&str>) -> Option<Unit> { match s { Some("beats") => Some(Unit::Beats), Some("seconds") => Some(Unit::Seconds), _ => None } }
 fn num(s: Option<&str>) -> Option<f64> { let s = s?.trim(); if s.is_empty() { return None; } s.parse::<f64>().ok().filter(|x| x.is_finite()) }
 fn xs_bool(s: Option<&str>) -> Option<bool> { match s? { "true" | "1" => Some(true), "false" | "0" => Some(false), _ => None } }
-fn plural(n: usize, w: &str) -> String { format!("{n} {w}{}", if n == 1 { "" } else { "s" }) }
 
 /// The warp mode an audio `algorithm` names: ours and other DAWs' words for the same ideas.
 pub fn warp_mode(algorithm: Option<&str>) -> &'static str {

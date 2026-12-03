@@ -12,7 +12,6 @@
 //! where they were drawn (`region`), so a line says "#browser", "#timeline", "#side".
 use editor_core::trace::{self, Glance, Region, Want};
 use gpui::{App, Bounds, DispatchPhase, Window, prelude::*};
-#[cfg(test)]
 use std::any::TypeId;
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
@@ -283,44 +282,13 @@ fn end_roll() {
     }
 }
 
-/// Every action of the editor, so each can be seen on its way to whoever handles it.
+/// Every action of the editor, so each can be seen on its way to whoever handles it: the command table's (one list,
+/// commands.rs `table!`) and the few actions that sit outside it. Calls `$apply!` with their idents, each once.
 macro_rules! every_action {
     ($apply:ident) => {
-        $apply!(
-    PlayStop, Record, GoToStart, Undo, Redo, Save, Split, SeparateAtTransients, SeparateOnGrid, StripSilence,
-    QuantizeAudio, MidiMapMode, FadesDialog, AutomationFollowsEdit, SliceAtTransients, SliceOnGrid, DrumKitFromClips, Delete, Cut, Copy, Paste, Duplicate,
-    NudgeLeft, NudgeRight, DeleteTime, InsertSilence, SelectAll, Deselect, ToggleSessionView, FadeIn, FadeOut,
-    DeleteFades, ClipGainUp, ClipGainDown, ShowTakes, ShowOverview, ShowTempoTrack, CopyToMain,
-    LoopPlayback, SetLoopStart, SetLoopEnd, NextCut, PreviousCut, NextComment, PreviousComment, AddComment, ExportCommentsCsv, ExportCommentsMidi, Export, Share,
-    AddVideo, NewCut, CompareCuts, SpotVideo, PictureOffset, PictureTimecode, LockPicture, AddPops, CheckPops, CutSections, GuideAudio,
-    PlayableCopy, VideoFromLink, SharePicture, StopSharingPicture, DeletePicture, ShowPictureWindow, PictureFullScreen, PictureOverlay, PictureOnTop, PictureQuarter, PictureHalf, PictureActual,
-    PictureDouble,
-    SetStartTimecode, SaveVersion, ImportTracks, ImportAudio, SaveAsNewProject, SaveAsTemplate, SaveACopy, FindMissingAudio, ShowInFinder, ReopenPluginsOff, CloseWindow,
-    Alternatives, NewAlternative, UseAsMain, BringTracksToMain, LockToThisMac, UnlockFromThisMac,
-    CopyLinkForAgent, RenameAlternative, DeleteAlternative, Consolidate, RenderWithPlugin, NewMidiTrack,
-    NewReturnTrack, Panic, ClickToggle, CountoffToggle, PunchInOut, LowLatencyMonitoring, MonoCheck, BypassAll, MeasureLoudness, AppSettings, ShowAudio, ShowMidi, SnapToggle,
-    NarrowGrid, WidenGrid, TripletGrid, FixedOrAdaptiveGrid, InsertToPreviousEdge, InsertToNextEdge, DoubleLoop, HalveLoop,
-    LengthenLoop, ShortenLoop, SelectLoopContents, ZoomIn, ZoomOut, ZoomToSelection, ZoomBack, ZoomToggle, FitProject,
-    FollowPlayback, StopReturns, WaveformZoomIn, WaveformZoomOut, ResetWaveformZoom, GoToEnd, BackOneBar, ForwardOneBar, PlaySelection, GoToPosition, ShowClipLauncher,
-    ShowDetailView, CaptureMidi, Repeat, Heal, Crossfade, RemoveCrossfade, TrimToSelection,
-    TrimStartToInsertLine, TrimEndToInsertLine, TrimToNextClip, TrimToPreviousClip, RevertLastAgentEdit,
-    RenameClip, ShowMenu, MuteClip, LockClip, ResetClipGain, NormalizeClips, ReverseClips, ClipColorTrack, ClipColor0,
-    ClipColor1, ClipColor2, ClipColor3, ClipColor4, ClipColor5, ClipColor6, ClipColor7, ClipColor8,
-    ClipColor9, ClipColor10, ClipColor11, RenameTrack, TrackColor0, TrackColor1, TrackColor2, TrackColor3,
-    TrackColor4, TrackColor5, TrackColor6, TrackColor7, TrackColor8, TrackColor9, TrackColor10, TrackColor11,
-    TimebaseBars, TimebaseTime, ProtectTrack, MakeInactive, DuplicateTrack, DeleteTrack, NewAudioTrack,
-    CommitTrack, SendFeedback, KeyboardShortcuts, CloseTab, ReopenClosedTab, NextTab, PreviousTab,
-    GroupTracks, RestoreNextSelection, RestoreSelection, SelectNextClip, SelectPreviousClip, ShorterSelectedTracks,
-    ShorterTracks, TallerSelectedTracks, TallerTracks, UngroupTracks, SendForReview, StopSharing,
-    PasteAndFill, ShuffleDelete, InsertSilenceHere, CloseGaps, SelectAfterInsertLine, MoveClipStartToPlayhead,
-    GoToNextHit, GoToPreviousHit, SelectToNextHit, SelectToPreviousHit, MoveSelectionUp, MoveSelectionDown,
-    ExtendSelectionUp, ExtendSelectionDown, SpotClip, SpotToTimeStamp, InsertMidiClip,
-    MoveClipEndToPlayhead, SaveAsMidiFile, DuplicateAsAlias, LinkAsAliases, UnlinkAlias, MuteTrack, SoloTrack, SoloSafe,
-    FindTrack, MoveTracksUp, MoveTracksDown, AllTracksBars, AllTracksTime, TrackHeightStandard, ShowComments, ShowNotes,
-    ShowVersionHistory, ShowUndoHistory, AddSection, PreviousSection, NextSection, Buffer64, Buffer128, Buffer256,
-    Buffer512, Buffer1024, Buffer2048, Rate44, Rate48, Rate88, Rate96, RescanPlugins, InfoBarHelp,
-    SelectTrackAbove, SelectTrackBelow, MoveLeftOneFrame, MoveRightOneFrame, FitTracks, CenterPlayhead, BarsOrTime, ClipOrTrackView
-        )
+        crate::commands::table_actions!($apply, AppSettings, InfoBarHelp, KeyboardShortcuts, SendFeedback, ClipColorTrack,
+            ClipColor0, ClipColor1, ClipColor2, ClipColor3, ClipColor4, ClipColor5, ClipColor6, ClipColor7, ClipColor8, ClipColor9, ClipColor10, ClipColor11,
+            TrackColor0, TrackColor1, TrackColor2, TrackColor3, TrackColor4, TrackColor5, TrackColor6, TrackColor7, TrackColor8, TrackColor9, TrackColor10, TrackColor11)
     };
 }
 
@@ -330,7 +298,8 @@ pub fn capture<E: InteractiveElement>(root: E) -> E {
     macro_rules! hook {
         ($($a:ident),* $(,)?) => {{
             let mut root = root;
-            $( root = root.capture_action(|_: &crate::commands::$a, _, _| trace::log("cmd", stringify!($a))); )*
+            let mut seen = std::collections::HashSet::new(); // an action in two table rows is hooked once
+            $( if seen.insert(TypeId::of::<crate::commands::$a>()) { root = root.capture_action(|_: &crate::commands::$a, _, _| trace::log("cmd", stringify!($a))); } )*
             root
         }};
     }
@@ -344,7 +313,8 @@ pub(super) fn gate<E: InteractiveElement>(root: E, tl: gpui::WeakEntity<super::t
     macro_rules! hook {
         ($($a:ident),* $(,)?) => {{
             let mut root = root;
-            $( { let tl = tl.clone(); root = root.capture_action(move |_: &crate::commands::$a, _, cx| allow(std::any::TypeId::of::<crate::commands::$a>(), &tl, cx)); } )*
+            let mut seen = std::collections::HashSet::new();
+            $( if seen.insert(TypeId::of::<crate::commands::$a>()) { let tl = tl.clone(); root = root.capture_action(move |_: &crate::commands::$a, _, cx| allow(TypeId::of::<crate::commands::$a>(), &tl, cx)); } )*
             root
         }};
     }
@@ -352,7 +322,7 @@ pub(super) fn gate<E: InteractiveElement>(root: E, tl: gpui::WeakEntity<super::t
 }
 
 /// The table's command an action runs, by the action's type.
-fn command_of(t: std::any::TypeId) -> Option<&'static str> {
+fn command_of(t: TypeId) -> Option<&'static str> {
     static BY_TYPE: std::sync::OnceLock<std::collections::HashMap<std::any::TypeId, &'static str>> = std::sync::OnceLock::new();
     BY_TYPE.get_or_init(|| crate::commands::COMMANDS.iter().map(|c| ((c.action)().as_any().type_id(), c.name)).collect()).get(&t).copied()
 }
@@ -368,15 +338,6 @@ fn allow(t: std::any::TypeId, tl: &gpui::WeakEntity<super::timeline::Timeline>, 
     }
 }
 
-/// The type of each action `capture` watches (a test checks the table's are all there).
-#[cfg(test)]
-fn watched() -> Vec<TypeId> {
-    macro_rules! ids {
-        ($($a:ident),* $(,)?) => { vec![$(TypeId::of::<crate::commands::$a>()),*] };
-    }
-    every_action!(ids)
-}
-
 /// What a sheet is called in the trace.
 pub fn sheet_name(v: &gpui::AnyView) -> &'static str {
     use crate::panels::{export::ExportSheet, settings::SettingsSheet, share::ShareSheet, feedback::FeedbackSheet};
@@ -390,17 +351,4 @@ pub fn sheet_name(v: &gpui::AnyView) -> &'static str {
     else if v.clone().downcast::<crate::panels::app_settings::AppSettings>().is_ok() { "Settings" }
     else if v.clone().downcast::<crate::panels::shortcuts::ShortcutsSheet>().is_ok() { "Keyboard Shortcuts" }
     else { "sheet" }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn every_command_of_the_table_is_watched() {
-        let seen = watched();
-        for c in crate::commands::COMMANDS {
-            assert!(seen.contains(&(c.action)().as_any().type_id()), "{} is not in every_action!", c.name);
-        }
-    }
 }

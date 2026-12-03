@@ -51,5 +51,15 @@ pub fn solo(window: &mut Window, cx: &mut App, b: Bounds<Pixels>, on: bool, safe
     text(window, cx, "S", x + w / 2.0, y + (h - theme::T_XS - 4.0) / 2.0, theme::T_XS, theme::c(fg), TextAlign::Center, true);
 }
 
+/// A launch triangle pointing right, `s` px tall, its top-left at (x, y).
+pub fn tri(window: &mut Window, x: f32, y: f32, s: f32, color: Hsla) {
+    let mut pb = gpui::PathBuilder::fill();
+    pb.move_to(point(px(x), px(y)));
+    pb.line_to(point(px(x + s * 0.85), px(y + s / 2.0)));
+    pb.line_to(point(px(x), px(y + s)));
+    pb.close();
+    if let Ok(p) = pb.build() { window.paint_path(p, color); }
+}
+
 /// A plain fill, for callers that only need a rectangle.
 pub fn rect(window: &mut Window, b: Bounds<Pixels>, color: impl theme::Tok) { window.paint_quad(fill(b, theme::c(color))); }

@@ -1,4 +1,5 @@
 //! The window: a Mac title bar on our own bar, and the shell (the panels around the timeline).
+use project::util::free_path; // `name` in `dir`, or "name 2.ext"... when it's taken (nothing in Bounced Files is replaced)
 use super::*;
 
 mod alternatives;
@@ -1376,12 +1377,6 @@ fn update_bar(cx: &App) -> Option<gpui::AnyElement> {
         .into_any_element())
 }
 
-/// `name` in `dir`, or "name 2.ext", "name 3.ext"... when it's taken (nothing in Bounced Files is replaced).
-fn free_path(dir: &std::path::Path, name: &str) -> std::path::PathBuf {
-    let (stem, ext) = name.rsplit_once('.').map_or((name, ""), |(s, e)| (s, e));
-    (1..).map(|n| dir.join(if n == 1 { name.to_string() } else if ext.is_empty() { format!("{stem} {n}") } else { format!("{stem} {n}.{ext}") }))
-        .find(|p| !p.exists()).unwrap()
-}
 
 #[cfg(feature = "shots")]
 impl Shell {

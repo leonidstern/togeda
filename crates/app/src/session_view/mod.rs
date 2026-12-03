@@ -231,8 +231,6 @@ impl SessionView {
             if let Some(r) = r { self.start_naming(Naming::Scene(sc), r, &song.session.scenes[i].name, window, cx); }
         }
     }
-    /// The mixer's height as the person left it (the page keeps it per person).
-    pub fn set_mixer_height(&mut self, h: f32) { self.mixer_h = h.max(MIXER_MIN); }
 
     fn song(&self, cx: &gpui::App) -> Rc<Song> { self.doc.read(cx).song.clone() }
     fn cols(&self, cx: &gpui::App) -> Vec<ColView> {

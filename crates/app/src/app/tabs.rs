@@ -363,14 +363,14 @@ impl Tabs {
     /// Reads the project, makes its shell.
     fn load(&mut self, i: usize, window: &mut Window, cx: &mut Context<Self>) -> anyhow::Result<Body> {
         let spec = self.tabs[i].file.to_string_lossy().into_owned();
-        let (data, opened, _, _) = load(&spec, None)?;
+        let (data, opened, _, _) = load(&spec)?;
         let opened = opened.ok_or_else(|| anyhow::anyhow!("that isn't a project"))?;
         let me = editor_core::account::id();
         let mut edit = EditDoc::open(&opened.path, &me)?;
         edit.set_peer_record(editor_core::session::default_data_dir());
         let doc = Doc::new(edit, me);
         let (data, shared) = (Arc::new(data), Arc::new(Shared::default()));
-        let shell = proj_shell::make_project(proj_shell::ProjectIn { spec, data: data.clone(), doc: Some(doc), shared: shared.clone(), bench: false, seconds: None, autoplay: false }, window, cx);
+        let shell = proj_shell::make_project(proj_shell::ProjectIn { data: data.clone(), doc: Some(doc), shared: shared.clone() }, window, cx);
         let doc = shell.read(cx).doc();
         let watch = doc.as_ref().map(|d| Self::watch(d, cx));
         Ok(Body { shell, doc, shared, data, _watch: watch })

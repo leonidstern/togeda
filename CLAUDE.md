@@ -117,6 +117,10 @@ follow, add one line here in the same PR.
   `perf-native.mjs` in perf.json. The Bridge's browser tests are in it
   too and run when 47800 is free (Togeda Bridge app closed); the summary
   says when they were skipped (Leo 2026-10-30).
+- The nightly (Leo 2026-12-02, "run nightly tests, performance"): `.github/workflows/nightly.yml` on the Mac Studio's
+  heavy copy at 02:30 UTC when main changed: every unit suite, ctest (labels engine, bridge, nightly), perf-native and
+  perf-engine against the median of the last 7 nights (slowdowns warn, tests fail the run). New tests and benches go
+  where docs/dev/nightly.md says.
 - Performance numbers live in local-tests' `perf.json` (nightly and `--perf`,
   `web/test-results/<date>/`, compared night to night in `perf.txt`); a perf
   PR quotes its before and after from it (Leo 2026-10-29).
@@ -635,6 +639,8 @@ follow, add one line here in the same PR.
   and the song's audio still loading; a missing plug-ins bar on open plus a
   list in the Audio menu (information only); Share shows the project address
   with Copy Link after Invite.
+- Duplicate Track names the copy as the Finder does (Leo 2026-12-03, "Bass copy" on the card): "Bass copy", then
+  "Bass copy 2"; a copy of "Bass copy 2" is "Bass copy 3" (`trackcopy::DUPLICATE`).
 - Tracks between projects and versions QoL (Leo 2026-10-29, package 2): one
   copier, `Model.copyTracksFrom` (`arrange/trackCopy.ts`), for Bring Back
   Tracks… (a version card's ··· menu and the Preview banner; deleted-since

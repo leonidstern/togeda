@@ -501,6 +501,7 @@ unit at 48 kHz float (Core Audio converts to the device's rate):
 
 ### Local engine tests (not in CI)
 
+The nightly runs them too (ctest label `nightly`, [nightly.md](nightly.md)).
 `web/scripts/local-tests.sh` builds these in `build-bridge/` and runs them (step "Native engine", a line each in the
 summary); each also runs alone (`build-bridge/<name>`). They live in `native/tests/` and share `native-test-util.h`
 (expect, a recording instrument, a WAV reader) and `esn1.h` (an ESN1 writer).

@@ -4,15 +4,11 @@
 //! drags clips (snap to grid, Cmd frees it, across tracks, Option copies), edges trim, S splits at the playhead, Delete
 //! removes, Cmd+Z / Cmd+Shift+Z undo and redo; every edit resends the snapshot and saves the .togeda.
 //! A real project opens in the shell: the browser panel on the left, the timeline with the device chain under it, and
-//! Comments or History on the right (panels/, PANELS.md). They share one `Entity<Doc>`: one undo history, one
+//! Comments or History on the right (panels/). They share one `Entity<Doc>`: one undo history, one
 //! selection; every write ends in `DocEvent::Changed`, which is where the timeline resends the snapshot and saves.
 //! Tab swaps the timeline for the Session View (clip launcher and mixer: session_view/, mixer/); this person's solo and
 //! launches (`Mix`) go into every snapshot sent.
-//! Usage: gpui-timeline [project folder | file.togeda | synthetic:TxC] [--app-data DIR] [--no-app] [--play]
-//!                      [--seconds N] [--media DIR]
-//!        gpui-timeline --check <project> [--app-data DIR] [--seconds N]   (no window: connect, play, print)
-//!        gpui-timeline --bench <file.togeda | synthetic:100x50> [--media DIR]
-mod bench;
+//! Usage: gpui-timeline [project folder | file.togeda | synthetic:TxC] [--app-data DIR] [--no-app]
 #[cfg(feature = "native")]
 mod native;
 #[cfg(feature = "native")]
@@ -20,7 +16,6 @@ pub(crate) mod native_menus;
 mod draw;
 pub use draw::{paint_lab_clip, with_lab_look};
 pub(crate) use draw::{paint_loop_corner, text as lab_text, vgroove};
-mod rss;
 pub(crate) mod timeline;
 pub(crate) mod trace_hooks;
 mod shell;

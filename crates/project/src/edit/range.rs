@@ -48,10 +48,6 @@ impl Editor {
         }
         out
     }
-    /// The time comments' ids with where each plays now (stored start and its counter): model.timeComments + commentShift.
-    pub fn time_comment_ticks(&self) -> Vec<(String, f64)> {
-        self.time_comments().into_iter().map(|(id, s, _)| { let t = s + self.shift_of(&id); (id, t) }).collect()
-    }
     /// model.placeComments: puts time comments at these ticks (Conform). Doesn't commit.
     pub fn place_comments(&mut self, moves: &[(String, f64)]) {
         let all = self.time_comments();

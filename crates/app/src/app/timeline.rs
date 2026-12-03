@@ -147,8 +147,6 @@ pub(super) struct Timeline {
     pub(super) stopped_at: f64,
     pub(super) want_playing: bool,
     pub(super) view: View,
-    pub(super) bench: Option<bench::Bench>,
-    pub(super) quit_at: Option<Instant>,
     pub(super) autoplay: bool,
     /// The project being edited (None for a made-up one), shared with the panels; its selection and the drag in progress.
     pub(super) doc: Option<Entity<Doc>>,
@@ -1585,6 +1583,15 @@ impl Timeline {
     }
 }
 
+/// Registers one `on_action` listener per action in the list, each with its own value: `$body` runs with it as `$n`.
+macro_rules! each_action {
+    ($el:expr, $cx:expr, [$($a:ident => $v:expr),* $(,)?], |$this:ident, $n:ident, $w:pat_param, $c:ident| $body:expr) => {{
+        let mut el = $el;
+        $( el = el.on_action($cx.listener(|$this, _: &commands::$a, $w, $c| { let $n = $v; $body })); )*
+        el
+    }};
+}
+
 impl Render for Timeline {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.sync_autos(cx);
@@ -1605,22 +1612,6 @@ impl Render for Timeline {
         // The canvas's size: the window's until it is painted inside the shell.
         let (_, _, aw, ah) = self.area.get();
         let ch = if aw > 0.0 { ah } else { vh - TOOLBAR_H };
-
-        if let Some(b) = self.bench.as_mut() {
-            if let Some(v) = b.step(&self.data, vw, vh) {
-                self.view = v;
-            } else {
-                b.finish(&self.data);
-                cx.quit();
-            }
-            self.clamp(ch);
-            window.request_animation_frame();
-        } else if let Some(q) = self.quit_at {
-            if Instant::now() >= q {
-                cx.quit();
-            }
-            window.request_animation_frame();
-        }
 
         self.notes.tempo_h = if self.tempo_shown(cx) { crate::tempo_track::H } else { 0.0 };
         self.notes.lines = self.notes_lines(window, cx);
@@ -1761,16 +1752,8 @@ impl Render for Timeline {
             .on_action(cx.listener(|this, _: &commands::FitTracks, _, cx| this.fit_tracks(cx)))
             .on_action(cx.listener(|this, _: &commands::CenterPlayhead, _, cx| this.center_playhead(cx)))
             .on_action(cx.listener(|this, _: &commands::BarsOrTime, _, cx| this.toggle_clock(cx)))
-            .on_action(cx.listener(|this, _: &commands::Buffer64, _, cx| this.set_buffer_menu(64, cx)))
-            .on_action(cx.listener(|this, _: &commands::Buffer128, _, cx| this.set_buffer_menu(128, cx)))
-            .on_action(cx.listener(|this, _: &commands::Buffer256, _, cx| this.set_buffer_menu(256, cx)))
-            .on_action(cx.listener(|this, _: &commands::Buffer512, _, cx| this.set_buffer_menu(512, cx)))
-            .on_action(cx.listener(|this, _: &commands::Buffer1024, _, cx| this.set_buffer_menu(1024, cx)))
-            .on_action(cx.listener(|this, _: &commands::Buffer2048, _, cx| this.set_buffer_menu(2048, cx)))
-            .on_action(cx.listener(|this, _: &commands::Rate44, _, cx| this.set_engine_rate(44100, cx)))
-            .on_action(cx.listener(|this, _: &commands::Rate48, _, cx| this.set_engine_rate(48000, cx)))
-            .on_action(cx.listener(|this, _: &commands::Rate88, _, cx| this.set_engine_rate(88200, cx)))
-            .on_action(cx.listener(|this, _: &commands::Rate96, _, cx| this.set_engine_rate(96000, cx)))
+            .when(true, |d| each_action!(d, cx, [Buffer64 => 64, Buffer128 => 128, Buffer256 => 256, Buffer512 => 512, Buffer1024 => 1024, Buffer2048 => 2048], |this, n, _, cx| this.set_buffer_menu(n, cx)))
+            .when(true, |d| each_action!(d, cx, [Rate44 => 44100, Rate48 => 48000, Rate88 => 88200, Rate96 => 96000], |this, n, _, cx| this.set_engine_rate(n, cx)))
             .on_action(cx.listener(|this, _: &commands::RescanPlugins, _, cx| this.rescan_menu(cx)))
             .on_action(cx.listener(|this, _: &commands::Record, _, cx| { this.record(cx); cx.notify() }))
             .on_action(cx.listener(|this, _: &commands::SeparateAtTransients, _, cx| { this.separate(timeline_cut::At::Transients, cx); cx.notify() }))
@@ -1851,30 +1834,8 @@ impl Render for Timeline {
             .on_action(cx.listener(|this, _: &commands::NewAudioTrack, _, cx| { this.new_track(false, cx); cx.notify() }))
             .on_action(cx.listener(|this, _: &commands::NewReturnTrack, _, cx| { this.new_return(cx); cx.notify() }))
             .on_action(cx.listener(|this, _: &commands::ClipColorTrack, _, cx| this.clip_color(None, cx)))
-            .on_action(cx.listener(|this, _: &commands::ClipColor0, _, cx| this.clip_color(Some(0), cx)))
-            .on_action(cx.listener(|this, _: &commands::ClipColor1, _, cx| this.clip_color(Some(1), cx)))
-            .on_action(cx.listener(|this, _: &commands::ClipColor2, _, cx| this.clip_color(Some(2), cx)))
-            .on_action(cx.listener(|this, _: &commands::ClipColor3, _, cx| this.clip_color(Some(3), cx)))
-            .on_action(cx.listener(|this, _: &commands::ClipColor4, _, cx| this.clip_color(Some(4), cx)))
-            .on_action(cx.listener(|this, _: &commands::ClipColor5, _, cx| this.clip_color(Some(5), cx)))
-            .on_action(cx.listener(|this, _: &commands::ClipColor6, _, cx| this.clip_color(Some(6), cx)))
-            .on_action(cx.listener(|this, _: &commands::ClipColor7, _, cx| this.clip_color(Some(7), cx)))
-            .on_action(cx.listener(|this, _: &commands::ClipColor8, _, cx| this.clip_color(Some(8), cx)))
-            .on_action(cx.listener(|this, _: &commands::ClipColor9, _, cx| this.clip_color(Some(9), cx)))
-            .on_action(cx.listener(|this, _: &commands::ClipColor10, _, cx| this.clip_color(Some(10), cx)))
-            .on_action(cx.listener(|this, _: &commands::ClipColor11, _, cx| this.clip_color(Some(11), cx)))
-            .on_action(cx.listener(|this, _: &commands::TrackColor0, window, cx| this.track_menu_cmd(TrackCmd::Color(0), window, cx)))
-            .on_action(cx.listener(|this, _: &commands::TrackColor1, window, cx| this.track_menu_cmd(TrackCmd::Color(1), window, cx)))
-            .on_action(cx.listener(|this, _: &commands::TrackColor2, window, cx| this.track_menu_cmd(TrackCmd::Color(2), window, cx)))
-            .on_action(cx.listener(|this, _: &commands::TrackColor3, window, cx| this.track_menu_cmd(TrackCmd::Color(3), window, cx)))
-            .on_action(cx.listener(|this, _: &commands::TrackColor4, window, cx| this.track_menu_cmd(TrackCmd::Color(4), window, cx)))
-            .on_action(cx.listener(|this, _: &commands::TrackColor5, window, cx| this.track_menu_cmd(TrackCmd::Color(5), window, cx)))
-            .on_action(cx.listener(|this, _: &commands::TrackColor6, window, cx| this.track_menu_cmd(TrackCmd::Color(6), window, cx)))
-            .on_action(cx.listener(|this, _: &commands::TrackColor7, window, cx| this.track_menu_cmd(TrackCmd::Color(7), window, cx)))
-            .on_action(cx.listener(|this, _: &commands::TrackColor8, window, cx| this.track_menu_cmd(TrackCmd::Color(8), window, cx)))
-            .on_action(cx.listener(|this, _: &commands::TrackColor9, window, cx| this.track_menu_cmd(TrackCmd::Color(9), window, cx)))
-            .on_action(cx.listener(|this, _: &commands::TrackColor10, window, cx| this.track_menu_cmd(TrackCmd::Color(10), window, cx)))
-            .on_action(cx.listener(|this, _: &commands::TrackColor11, window, cx| this.track_menu_cmd(TrackCmd::Color(11), window, cx)))
+            .when(true, |d| each_action!(d, cx, [ClipColor0 => 0, ClipColor1 => 1, ClipColor2 => 2, ClipColor3 => 3, ClipColor4 => 4, ClipColor5 => 5, ClipColor6 => 6, ClipColor7 => 7, ClipColor8 => 8, ClipColor9 => 9, ClipColor10 => 10, ClipColor11 => 11], |this, n, _, cx| this.clip_color(Some(n), cx)))
+            .when(true, |d| each_action!(d, cx, [TrackColor0 => 0, TrackColor1 => 1, TrackColor2 => 2, TrackColor3 => 3, TrackColor4 => 4, TrackColor5 => 5, TrackColor6 => 6, TrackColor7 => 7, TrackColor8 => 8, TrackColor9 => 9, TrackColor10 => 10, TrackColor11 => 11], |this, n, window, cx| this.track_menu_cmd(TrackCmd::Color(n), window, cx)))
             .on_action(cx.listener(|this, _: &commands::RenderWithPlugin, _, cx| this.process_clips(cx)))
             .on_action(cx.listener(|this, _: &commands::Split, _, cx| { if !this.split(cx) { this.split_at_playhead(cx); } cx.notify() }))
             .on_action(cx.listener(|this, _: &commands::Cut, _, cx| { this.cut(cx); cx.notify() }))

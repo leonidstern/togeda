@@ -1,45 +1,11 @@
-//! Small line icons and words written bottom to top, drawn as monochrome SVG in the control's text color (web
-//! ui/Icon.tsx: a 16 px box with the drawing centered by its own bounds, a 1 px line). The glyph bodies are the web's,
-//! so a card's chevron, swap arrows, ··· and save arrow look as they did there. `vertical` writes a name bottom to top
-//! (CSS `writing-mode: vertical-rl` turned 180°), for folded devices and a rack's view column.
+//! Words written bottom to top (CSS `writing-mode: vertical-rl` turned 180°, for folded devices and a rack's view
+//! column) and the word wrapping the painters share; drawn as monochrome SVG text in the control's color. The small
+//! line icons are `icon::Icon`.
 use super::theme;
-use gpui::{App, Bounds, Hsla, Pixels, TransformationMatrix, Window, canvas, prelude::*, px};
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Glyph { Chevron, Swap, Dots, Info, Save, Plus }
-
-/// The drawing (in px, any origin), its center, and whether it is a line (else filled).
-fn body(g: Glyph) -> (&'static str, (f32, f32), bool) {
-    match g {
-        Glyph::Chevron => (r#"<path d="M0 0l3 3 3-3"/>"#, (3.0, 1.5), true),
-        Glyph::Swap => (r#"<path d="M10.5 5A4.6 4.6 0 0 0 2.3 3.6M1.5 7a4.6 4.6 0 0 0 8.2 1.4M2.3 1v2.6h2.6M9.7 11V8.4H7.1"/>"#, (6.0, 6.0), true),
-        Glyph::Dots => (r#"<circle cx="2" cy="2" r="1.5"/><circle cx="7" cy="2" r="1.5"/><circle cx="12" cy="2" r="1.5"/>"#, (7.0, 2.0), false),
-        Glyph::Info => (r#"<circle cx="6" cy="6" r="5"/><path d="M6 3.5v3M6 8.5v0.2"/>"#, (6.0, 6.0), true),
-        Glyph::Save => (r#"<path d="M7 1v7.5M4 5.5l3 3 3-3M1.5 9v3.5h11V9"/>"#, (7.0, 6.75), true),
-        Glyph::Plus => (r#"<path d="M8 2v12M2 8h12"/>"#, (8.0, 8.0), true),
-    }
-}
-
-/// The SVG of a glyph in a `size` px box, turned `turn` degrees about its middle (a chevron at -90 points right).
-pub fn svg(g: Glyph, size: f32, turn: f32) -> String {
-    let (b, (cx, cy), line) = body(g);
-    let (x, y, m) = (size / 2.0 - cx, size / 2.0 - cy, size / 2.0);
-    let paint = if line { r##"fill="none" stroke="#000" stroke-width="1" stroke-linecap="round" stroke-linejoin="round""## } else { r##"fill="#000""## };
-    format!(r#"<svg xmlns="http://www.w3.org/2000/svg" width="{size}" height="{size}" viewBox="0 0 {size} {size}"><g transform="rotate({turn} {m} {m}) translate({x} {y})" {paint}>{b}</g></svg>"#)
-}
+use gpui::{App, Bounds, Hsla, Pixels, TransformationMatrix, Window};
 
 fn paint_svg(window: &mut Window, cx: &mut App, b: Bounds<Pixels>, key: String, data: String, color: Hsla) {
     let _ = window.paint_svg(b, key.into(), Some(data.as_bytes()), TransformationMatrix::unit(), color, cx);
-}
-
-/// A glyph as an element: a `size` px box (16, as the web's), in `color`.
-pub fn icon(g: Glyph, turn: f32, color: Hsla) -> impl IntoElement {
-    icon_sized(g, 16.0, turn, color)
-}
-pub fn icon_sized(g: Glyph, size: f32, turn: f32, color: Hsla) -> impl IntoElement {
-    canvas(|_, _, _| (), move |b, _, window, cx| {
-        paint_svg(window, cx, b, format!("togeda-glyph:{g:?}:{size}:{turn}"), svg(g, size, turn), color);
-    }).size(px(size)).flex_none()
 }
 
 fn esc(s: &str) -> String { s.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;").replace('"', "&quot;") }
@@ -55,6 +21,23 @@ pub fn wrap(s: &str, room: f32, mut width: impl FnMut(&str) -> f32) -> Vec<Strin
         }
     }
     lines
+}
+
+/// A name in at most two lines of `w` px, broken between words (the first line as long as fits). `break_long`: a name
+/// that is one word too long for a line breaks anywhere (the web's `overflow-wrap: anywhere`), else it stays whole.
+pub fn wrap_two(s: &str, w: f32, break_long: bool, mut width: impl FnMut(&str) -> f32) -> Vec<String> {
+    if width(s) <= w { return vec![s.to_string()]; }
+    let words: Vec<&str> = s.split(' ').collect();
+    for k in (1..words.len()).rev() {
+        let a = words[..k].join(" ");
+        if width(&a) <= w { return vec![a, words[k..].join(" ")]; }
+    }
+    if !break_long { return vec![s.to_string()]; }
+    // One long word: as many letters as fit on the first line, the rest on the second.
+    let chars: Vec<char> = s.chars().collect();
+    let mut n = chars.len();
+    while n > 1 && width(&chars[..n].iter().collect::<String>()) > w { n -= 1; }
+    vec![chars[..n].iter().collect(), chars[n..].iter().collect()]
 }
 
 /// Words written bottom to top in `b`, one column per line from the left, `size` px, `medium` weight, in `color`. The
@@ -82,6 +65,8 @@ mod tests {
         let w = |s: &str| s.len() as f32 * 6.0;
         assert_eq!(wrap("Valhalla Vintage Verb", 60.0, w), ["Valhalla", "Vintage", "Verb"]);
         assert_eq!(wrap("Test Gain", 120.0, w), ["Test Gain"]);
-        assert!(svg(Glyph::Chevron, 16.0, -90.0).contains("rotate(-90 8 8)"));
+        assert_eq!(wrap_two("Lead Synth Pad", 70.0, false, w), ["Lead Synth", "Pad"]);
+        assert_eq!(wrap_two("Supercalifragilistic", 60.0, false, w), ["Supercalifragilistic"]);
+        assert_eq!(wrap_two("Supercalifragilistic", 60.0, true, w), ["Supercalif", "ragilistic"]);
     }
 }

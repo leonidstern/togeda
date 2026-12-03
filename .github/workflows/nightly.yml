@@ -1,0 +1,76 @@
+# The nightly (docs/dev/nightly.md): every unit test suite (Rust, the GPUI editor's, every C++ test registered with
+# ctest), a longer MIDI torture run and the performance numbers (engine render, the editor's open, edit and frame
+# times) compared with the median of the last 7 nights. Runs on the Mac Studio's heavy runner copy only, so it costs no
+# Actions minutes and never holds up pull requests; with no CI_RUNNER set it doesn't run. A night when main didn't
+# change is skipped. A slowdown is a warning in the run's summary; a failing test makes the run red.
+name: Nightly
+
+on:
+  schedule:
+    - cron: "30 2 * * *" # 02:30 UTC
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: Branch to test (only main's numbers join the history)
+        default: main
+      force:
+        description: Run even if main didn't change since the last nightly
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: nightly
+  cancel-in-progress: false
+
+jobs:
+  nightly:
+    if: vars.CI_RUNNER != ''
+    runs-on: ${{ format('{0}-heavy', vars.CI_RUNNER) }}
+    timeout-minutes: 180
+    env:
+      REF: ${{ inputs.ref || 'main' }}
+    steps:
+      - uses: actions/checkout@v4
+        with: { ref: "${{ env.REF }}" }
+      # The last tested commit of main lives on the runner, beside the numbers' history (~/.togeda-nightly).
+      - id: changed
+        env:
+          FORCE: ${{ inputs.force }}
+        run: |
+          sha=$(git rev-parse HEAD)
+          last=$(cat "$HOME/.togeda-nightly/last-sha" 2>/dev/null || true)
+          # A scheduled run, or a manual one on main without force, skips a commit already tested.
+          if [ "$sha" = "$last" ] && { [ "$GITHUB_EVENT_NAME" = schedule ] || { [ "$REF" = main ] && [ "$FORCE" != true ]; }; }; then
+            echo "main is still $sha: nothing new to test tonight." | tee -a "$GITHUB_STEP_SUMMARY"
+            echo "run=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "run=true" >> "$GITHUB_OUTPUT"
+          fi
+      - if: steps.changed.outputs.run == 'true'
+        run: bash .github/runner/slot.sh ${{ runner.environment }}
+      - if: steps.changed.outputs.run == 'true'
+        name: Tools
+        run: |
+          command -v rustup >/dev/null || curl -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal
+          rustup show active-toolchain || rustup toolchain install
+          command -v ninja >/dev/null || brew install ninja
+          xcrun -sdk macosx metal --version >/dev/null 2>&1 || xcodebuild -downloadComponent MetalToolchain
+      - if: steps.changed.outputs.run == 'true'
+        uses: Swatinem/rust-cache@v2
+        with:
+          key: nightly-${{ runner.os }}-${{ hashFiles('Cargo.lock') }}
+      - if: steps.changed.outputs.run == 'true'
+        id: tests
+        name: Tests and numbers
+        env:
+          NIGHTLY_KEEP: ${{ env.REF == 'main' && '1' || '0' }}
+        run: tooling/nightly/run.sh nightly-results
+      # Only once the tests ran (pass or fail): a run that broke while setting up is tried again the next night.
+      - if: always() && (steps.tests.outcome == 'success' || steps.tests.outcome == 'failure') && env.REF == 'main'
+        run: mkdir -p "$HOME/.togeda-nightly" && git rev-parse HEAD > "$HOME/.togeda-nightly/last-sha"
+      - if: always() && steps.changed.outputs.run == 'true'
+        uses: actions/upload-artifact@v4
+        with: { name: nightly-results, path: nightly-results, retention-days: 1 }

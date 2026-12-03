@@ -910,7 +910,7 @@ impl DevicePanel {
         let naming = self.naming.as_ref().filter(|(r, _)| r == id).map(|(_, f)| f.clone());
         let (c1, c2, c3, c4, c5) = (c.clone(), c.clone(), c.clone(), unit.clone(), c.clone());
         let drag = FxDrag { track: t.id.clone(), unit: unit.clone(), name: name.clone() };
-        let more = card::arrow(format!("fx-more-{unit}"), glyph_dots(), 0.0, &format!("More for {name}"), false)
+        let more = card::arrow(format!("fx-more-{unit}"), crate::kit::icon::Icon::Dots, 0.0, &format!("More for {name}"), false)
             .on_mouse_down(MouseButton::Left, cx.listener(move |p, ev: &MouseDownEvent, _, cx| {
                 cx.stop_propagation();
                 p.menu = Some((c4.clone(), (f32::from(ev.position.x), f32::from(ev.position.y))));
@@ -928,7 +928,7 @@ impl DevicePanel {
             .on_click(cx.listener(move |p, ev: &gpui::ClickEvent, _, cx| if ev.click_count() == 2 { p.fold(&c3, cx) }))
             .child(div().flex().flex_1().min_w(px(120.0)).h(theme::sp(5.)).items_center().gap(theme::sp(1.)) // ds-ok: the name's part wraps the preset line below it under 120 px
                 .child(card::dev_switch(format!("fx-on-{unit}"), *on, name, false).on_click(cx.listener(move |p, _, _, cx| { cx.stop_propagation(); p.toggle(&c1, cx) })))
-                .child(card::arrow(format!("fx-fold-{unit}"), glyph_chevron(), 0.0, &format!("Fold {name}"), false).w(theme::sp(4.))
+                .child(card::arrow(format!("fx-fold-{unit}"), crate::kit::icon::Icon::Chevron, 0.0, &format!("Fold {name}"), false).w(theme::sp(4.))
                     .on_click(cx.listener(move |p, _, _, cx| { cx.stop_propagation(); p.fold(&c2, cx) })))
                 .child(name_el)
                 .when(!*on, |d| d.child(card::chip("Off"))))
@@ -982,8 +982,6 @@ impl Render for PluginPop {
     }
 }
 
-fn glyph_dots() -> crate::kit::glyph::Glyph { crate::kit::glyph::Glyph::Dots }
-fn glyph_chevron() -> crate::kit::glyph::Glyph { crate::kit::glyph::Glyph::Chevron }
 
 impl Render for DevicePanel {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
@@ -1046,7 +1044,7 @@ impl Render for DevicePanel {
             .text_size(px(theme::T_SM)).text_color(theme::c(theme::FG_2))
             .hover(|s| s.bg(theme::ca(theme::WHITE, 0.06)))
             .on_click(cx.listener(|p, _, w, cx| p.open_picker(Pick::Add, w, cx)))
-            .child(crate::kit::glyph::icon(crate::kit::glyph::Glyph::Plus, 0.0, theme::c(theme::FG_2)))
+            .child(crate::kit::icon::glyph(crate::kit::icon::Icon::Plus, 16).text_color(theme::c(theme::FG_2)))
             .child(if midi { "Add Plug-in or Instrument" } else { "Add Plug-in" });
         // The Mac's own menu in the Mac app (shown after this frame); ours elsewhere.
         if crate::kit::menu::native(cx) && let Some((unit, at)) = self.menu.take() { let items = self.menu_items(&unit, cx); crate::kit::menu::pop_after(items, at, 0., window, cx); }

@@ -165,22 +165,13 @@ pub fn booter(native: &Native) -> Booter {
 
 pub struct Booter(Arc<Mutex<Option<togeda_engine::Engine>>>, Tx);
 
-/// `--check` and anything that has no window to wait for: the engine now.
-pub fn start_engine(app_data: &Path, no_window: bool) -> Native {
-    let n = prepare();
-    boot(&booter(&n), app_data, no_window);
-    n
-}
-
 /// The engine in this process, on the editor's data folder, reached directly (`opener`). An engine that can't start
 /// (another Togeda already holds the port) leaves the editor to connect to that one through its app-link.json.
-/// `no_window`: `--check`, where nothing runs the Mac's main queue, so the engine keeps a thread of its own.
 /// Main thread: the engine posts back to it.
-pub fn boot(Booter(slot, tx): &Booter, app_data: &Path, no_window: bool) {
+pub fn boot(Booter(slot, tx): &Booter, app_data: &Path) {
     applink::conn::expect_local();
     let mut cfg = togeda_engine::Config::app();
     cfg.data_dir = app_data.to_path_buf();
-    cfg.own_thread = no_window;
     cfg.null_out = !cfg!(target_os = "macos"); // Linux has no output of the engine's: a clock pulls it
     let key_tx = tx.clone();
     let engine = match togeda_engine::Engine::start_with_events(

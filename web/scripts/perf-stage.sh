@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # The performance stage of local-tests.sh (--perf, and every night): a collaboration
-# probe, the relay with a slow database and the native editor (perf-native). Each writes its numbers to <out>/perf.json with the computer's load
+# probe, the relay with a slow database, the native editor (perf-native) and the C++ engine's benches (perf-engine). Each writes its numbers to <out>/perf.json with the computer's load
 # and busiest processes at that moment; then perf-compare.mjs compares them
 # with the previous run's perf.json (normally last night's) and flags anything
 # more than 20% worse, into <out>/perf.txt. About 10 minutes (more on a busy
@@ -46,6 +46,9 @@ run_perf perf-relay 180 "RELAY_PORT=$((P + 3))" "PROXY_PORT=$((P + 4))"
 # The native editor on a 100x50 project: open, one edit, a tempo change, the window offscreen (perf-native; builds
 # its release benches first, so the first night takes longer).
 run_perf perf-native 1500
+# The C++ engine's benches: the player, a bounce, snapshots, stems, warps, decode, plug-in lanes (perf-engine; builds an
+# engine-only release tree in build-perf-engine first, then about 2 min).
+run_perf perf-engine 900
 
 {
   echo "Performance stage: $(( ($(date +%s) - T0) / 60 )) min"

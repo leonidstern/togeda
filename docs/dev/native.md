@@ -590,7 +590,8 @@ and went with it.
 
 ## Measuring
 
-Three benches print one line per measure, so a change is timed before and after on the same Mac:
+Three benches print one line per measure, so a change is timed before and after on the same Mac (the nightly runs
+the engine's and the editor's every night against a baseline: [nightly.md](nightly.md)):
 
 - `crates/app/macos/launch-bench.sh --app "<Togeda Dev.app>" --label before` launches a built bundle five times and
   gives the time to the first window, engine ready and project open, the memory after 10 s idle, the size and the

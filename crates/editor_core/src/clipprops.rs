@@ -60,11 +60,6 @@ pub fn with_fade(song: &Song, c: &Clip, f: &Fades, fade_in: bool, ms: f64) -> Fa
     out
 }
 
-/// A fade's length in ticks (the handle's place on the timeline): source frames at the clip's speed.
-pub fn fade_ticks(song: &Song, c: &Clip, frames: f64, fade_in: bool) -> f64 {
-    let from = if fade_in { c.span.o } else { c.span.o + c.span.n - frames };
-    src_to_ticks(song, c, frames, from)
-}
 /// A fade handle dragged to `ticks` from its edge: its length in source frames, clamped to the clip.
 pub fn fade_from_ticks(song: &Song, c: &Clip, f: &Fades, fade_in: bool, ticks: f64) -> f64 {
     let max = (c.span.n - if fade_in { f.fout } else { f.fin }).max(0.0);

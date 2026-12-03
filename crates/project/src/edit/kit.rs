@@ -689,6 +689,42 @@ pub fn zones(state: Option<&str>) -> Vec<Zone> {
     out
 }
 
+/// A pad: its key, file, level and name; `from` is the track it was made from (a kit made from tracks).
+#[derive(Clone, Debug, PartialEq)]
+pub struct KitPad { pub key: i64, pub hash: String, pub gain_db: f64, pub name: String, pub from: Option<String> }
+
+/// kitTracks.ts kitPads: a kit's pads from its state, named as Combine into Kit named them, else by their file
+/// ("Loop Kick" in "Loop Kit" is "Kick").
+pub fn kit_pads(s: &Song, t: &Track, state: Option<&str>) -> Vec<KitPad> {
+    let from = sources_of(t);
+    let base = t.name.strip_suffix(" Kit").unwrap_or(&t.name);
+    zones(state).into_iter().map(|z| {
+        let src = from.iter().find(|k| k.key == z.key);
+        let file = s.files.iter().find(|f| f.hash == z.hash).map(|f| {
+            let n = f.name.as_str();
+            if n.len() >= 4 && n.is_char_boundary(n.len() - 4) && n[n.len() - 4..].eq_ignore_ascii_case(".wav") { n[..n.len() - 4].to_string() } else { n.to_string() }
+        }).unwrap_or_else(|| format!("Pad {}", z.key));
+        let name = match src {
+            Some(k) => k.name.clone(),
+            None => if !base.is_empty() && file.starts_with(&format!("{base} ")) { file[base.len() + 1..].to_string() } else { file },
+        };
+        KitPad { key: z.key, hash: z.hash, gain_db: z.gain_db, name, from: src.map(|k| k.track.clone()) }
+    }).collect()
+}
+
+/// A pad's level range (what the engine takes).
+pub const LEVEL_MIN: f64 = -60.0;
+pub const LEVEL_MAX: f64 = 12.0;
+
+/// The kit's state with pad `key` at `db` (clamped, to a tenth), and the level it got; None when the pad isn't in it.
+pub fn state_with_level(state: &str, key: i64, db: f64) -> Option<(String, f64)> {
+    let mut zs = zones(Some(state));
+    let z = zs.iter_mut().find(|z| z.key == key)?;
+    z.gain_db = js_round(db.clamp(LEVEL_MIN, LEVEL_MAX) * 10.0) / 10.0;
+    let at = z.gain_db;
+    self::state(&zs).ok().map(|s| (s, at))
+}
+
 impl Editor {
     /// model.ts setKitSources: where each pad came from (`kitFrom`, a row a pad).
     pub fn set_kit_sources(&mut self, track: &str, list: &[KitSource], commit: bool) {
@@ -698,6 +734,14 @@ impl Editor {
             lnum(js_round(k.gain_db * 10.0) / 10.0), LoroValue::from(crate::util::utf16_prefix(&k.name, 64).as_str()), LoroValue::from(k.hash.as_str())])).collect();
         self.data(n).insert("kitFrom", llist(rows)).unwrap();
         if commit { self.commit(); } else { self.touch(); }
+    }
+    /// model.ts setPadLevel: one pad's level (AUSampler's zone gain), the kit's state written again, `kitFrom` too.
+    /// False when the pad or the kit isn't there.
+    pub fn set_pad_level(&mut self, track: &str, slot_key: &str, key: i64, db: f64, commit: bool) -> bool {
+        let state_now = self.song().tracks.iter().find(|t| t.id == track).and_then(|t| t.fx.iter().find(|x| x.key == slot_key)).map(|x| x.state.clone().unwrap_or_default());
+        let Some((st, at)) = state_now.and_then(|s| state_with_level(&s, key, db)) else { return false };
+        self.set_kit_from_gain(track, key, at);
+        self.set_kit(track, slot_key, &st, commit)
     }
     /// model.ts setPadSwitch: mutes or solos a kit's pad (`key`, a note), or takes that off. False when nothing changed.
     pub fn set_pad_switch(&mut self, track: &str, slot: &str, key: i64, solo: bool, on: bool) -> bool {
