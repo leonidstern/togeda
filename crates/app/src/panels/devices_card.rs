@@ -306,7 +306,6 @@ impl DevicePanel {
         div().id(SharedString::from(format!("fx-card-{}", s.key))).flex().flex_col().flex_none().w(px(width)).h_full().overflow_hidden()
             .bg(theme::c(theme::FILL_2))
             .when(bad, |d| d.border_1().border_color(theme::ca(theme::WARNING, 0.6)))
-            .when(picked, |d| d.border_1().border_color(theme::c(theme::ACCENT)))
             .child(title)
             .children(sound)
             .children(badge)
