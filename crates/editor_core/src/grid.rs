@@ -12,6 +12,8 @@ pub enum Div {
     /// screen. The level is Live's Narrowest (-2), Narrow, Medium (0), Wide, Widest (2).
     Auto(i8),
     Bar,
+    /// Several bars: 2, 4 or 8 (Live's fixed grid starts at 8 Bars).
+    Bars(u32),
     /// 1/n of a whole note: 2, 4, 8, 16 or 32.
     N(u32),
 }
@@ -34,6 +36,9 @@ impl Default for Grid { fn default() -> Self { Grid { div: Div::Auto(0), triplet
 /// The fixed divisions, wide to narrow.
 pub const DIVS: [u32; 5] = [2, 4, 8, 16, 32];
 
+/// The fixed grids of several bars, wide to narrow (then Bar, then `DIVS`).
+pub const BARS: [u32; 3] = [8, 4, 2];
+
 /// Live's names for the adaptive levels, narrowest first.
 const LEVELS: [&str; 5] = ["Narrowest", "Narrow", "Medium", "Wide", "Widest"];
 
@@ -54,6 +59,7 @@ impl Grid {
         Some(match self.div {
             Div::Auto(l) => adaptive_step(ppb, l) * three,
             Div::Bar => beats_per_bar,
+            Div::Bars(n) => beats_per_bar * n as f64,
             Div::N(n) => 4.0 / n as f64 * three,
         })
     }
@@ -78,6 +84,9 @@ impl Grid {
             self.div = Div::Auto((l as i32 - d).clamp(-2, 2) as i8);
             return *self;
         }
+        // Narrow and Widen walk Bar .. 1/32 (EDT-GRID-2); the grids of several bars are picked from the menus, and
+        // Narrow from one goes to the bar.
+        if let Div::Bars(_) = self.div { if d > 0 { self.div = Div::Bar; } return *self; }
         let at = match self.div { Div::N(n) => DIVS.iter().position(|x| *x == n).unwrap_or(3) as i32, _ => 0 };
         let to = match self.div {
             Div::Bar if d < 0 => return *self,
@@ -90,7 +99,7 @@ impl Grid {
     /// Triplets on and off (the bar becomes 1/2 first, as the web does; the adaptive grid takes triplets as Live's).
     pub fn toggle_triplet(mut self) -> Grid {
         self.on = true;
-        if self.div == Div::Bar { self.div = Div::N(2); }
+        if matches!(self.div, Div::Bar | Div::Bars(_)) { self.div = Div::N(2); }
         self.triplet = !self.triplet;
         self
     }
@@ -100,7 +109,7 @@ impl Grid {
         self.on = true;
         let other = match self.other {
             o @ Div::Auto(_) if !matches!(self.div, Div::Auto(_)) => o,
-            o @ (Div::Bar | Div::N(_)) if matches!(self.div, Div::Auto(_)) => o,
+            o @ (Div::Bar | Div::Bars(_) | Div::N(_)) if matches!(self.div, Div::Auto(_)) => o,
             _ => if matches!(self.div, Div::Auto(_)) { Div::N(16) } else { Div::Auto(0) },
         };
         self.other = self.div;
@@ -122,6 +131,7 @@ impl Grid {
     /// pop-up's last item, Off, is the toolbar's).
     pub fn options() -> Vec<(String, String)> {
         let mut v: Vec<(String, String)> = (-2..=2).map(|l| { let id = id_of(Div::Auto(l), false); let n = label_of(&id); (id, n) }).collect();
+        for n in BARS { let id = id_of(Div::Bars(n), false); let name = label_of(&id); v.push((id, name)); }
         v.push(("bar".to_string(), "Bar".to_string()));
         for n in DIVS { for t in [false, true] { let id = format!("{n}{}", if t { "t" } else { "" }); v.push((id.clone(), label_of(&id))); } }
         v
@@ -139,11 +149,12 @@ impl Grid {
 
 fn id_of(div: Div, triplet: bool) -> String {
     let t = if triplet { "t" } else { "" };
-    match div { Div::Auto(0) => format!("auto{t}"), Div::Auto(l) => format!("auto{l}{t}"), Div::Bar => "bar".into(), Div::N(n) => format!("{n}{t}") }
+    match div { Div::Auto(0) => format!("auto{t}"), Div::Auto(l) => format!("auto{l}{t}"), Div::Bar => "bar".into(), Div::Bars(n) => format!("bar{n}"), Div::N(n) => format!("{n}{t}") }
 }
 
 fn parse_id(id: &str) -> Option<(Div, bool)> {
     if id == "bar" { return Some((Div::Bar, false)); }
+    if let Some(n) = id.strip_prefix("bar") { let n: u32 = n.parse().ok()?; return BARS.contains(&n).then_some((Div::Bars(n), false)); }
     let (s, t) = id.strip_suffix('t').map_or((id, false), |n| (n, true));
     if let Some(l) = s.strip_prefix("auto") {
         let l: i8 = if l.is_empty() { 0 } else { l.parse().ok()? };
@@ -154,10 +165,11 @@ fn parse_id(id: &str) -> Option<(Div, bool)> {
 }
 
 fn label_of(id: &str) -> String {
-    let t = id.ends_with('t') && id != "bar";
+    let t = id.ends_with('t') && !id.starts_with("bar");
     match parse_id(id) {
         Some((Div::Auto(l), _)) => format!("{}{}", LEVELS[(l + 2) as usize], if t { " T" } else { "" }),
         Some((Div::N(n), _)) => format!("1/{n}{}", if t { "T" } else { "" }),
+        Some((Div::Bars(n), _)) => format!("{n} Bars"),
         _ => "Bar".into(),
     }
 }
@@ -213,6 +225,17 @@ mod tests {
         assert!(off.toggle_snap().on);
     }
 
+    #[test]
+    fn grids_of_several_bars_are_kept_and_named() {
+        let g = Grid::default().with_id("bar4").unwrap();
+        assert_eq!(g.div, Div::Bars(4));
+        assert_eq!(g.step(12.0, 4.0), Some(16.0), "four bars of 4/4");
+        assert_eq!(g.label(), "4 Bars");
+        assert_eq!(g.narrower().div, Div::Bar, "Narrow goes to the bar");
+        assert_eq!(g.wider().div, Div::Bars(4), "Widen stays");
+        assert_eq!(Grid::from_json(&g.to_json()).div, Div::Bars(4), "kept between launches");
+        assert!(Grid::options().iter().any(|(id, n)| id == "bar8" && n == "8 Bars"));
+    }
     #[test]
     fn narrow_and_widen_walk_the_list_and_stop_at_its_ends() {
         let g = Grid::default().with_id("16").unwrap();

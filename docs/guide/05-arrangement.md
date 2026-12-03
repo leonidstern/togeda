@@ -11,12 +11,12 @@ down to single samples.
 ## The overview
 
 **See the whole project at a glance.** The strip above the ruler shows the whole project: a thin line per track with
-its clips, the sections, the loop along the top, comment pins along the
-bottom and the playhead. With more tracks than the strip has lines, nearby
-tracks share a line, so every track still shows.
+its clips, the sections, the loop along the top and comment pins along the
+bottom. With more tracks than the strip has lines, nearby tracks share a
+line, so every track still shows.
 
-- The **blue box** is what you see below. Drag it to scroll; it keeps its
-  size. Drag one of its ends to set the zoom.
+- The **lit part** is what you see below; the rest is darker. Drag it to
+  scroll; it keeps its size. Drag one of its ends to set the zoom.
 - **Click** anywhere outside it to go there. **Double-click** zooms the
   window, as a double-click on the toolbar does.
 - **Cmd+Option+O** (Windows: **Ctrl+Alt+O**) hides or shows it.
@@ -55,9 +55,10 @@ tracks share a line, so every track still shows.
   zoom, and sideways to scroll. Double-click to fit the whole project. A
   click moves the playhead there. With a range selected, small blue flags
   mark its start and end. Drag one to move that end.
-- **The loop brace** lies over the bar numbers. Drag its ends or its middle.
-  It's light blue when the loop is on and gray when it's off. While it's on,
-  a dark line runs down the tracks at each end. To draw a new loop, press
+- **The loop brace** is the thin bar along the foot of the bar numbers, so
+  the numbers stay readable. Drag its ends or its middle. It's light blue
+  when the loop is on and gray when it's off. While it's on, a dark line
+  runs down the tracks at each end. To draw a new loop, press
   along the row's bottom edge, hold for a moment, then drag, so a slip while
   clicking doesn't make one. **L** loops the selected clips, or turns the
   loop on and off. A film project shows the picture's timecode in this row
@@ -73,10 +74,10 @@ the beats and then the sixteenths get numbers too, as bars.beats.sixteenths
 (**3.2**, **3.2.3**). However far you zoom, the place at the left edge stays
 on the ruler, so it always says where you are.
 
-Selected clips and selected time are light blue, as in Live: a selected
-clip's body turns light blue under its name bar, and a range lights the time
-it covers on each track, clips and empty space alike, with the grid showing
-through.
+Selected time is light blue, as in Live: a range lights the time it covers
+on each track, whole clips and empty space alike, with the grid showing
+through and a thin blue line at each end. A selected clip turns a step
+lighter.
 
 **Click to edit, not to jump.** Only these rows, and a picture track's
 filmstrip, move the playhead. A click on the tracks selects instead. It
@@ -263,6 +264,10 @@ signature changes along.
   turns Snap on or off and **Option+5** switches between the adaptive grid
   and the last fixed one. The **Snap** pop-up in the toolbar has every grid,
   adaptive and triplets too. With Live keys these are **Cmd+1** to **Cmd+5**.
+  As in Live, the right-click menu of a clip, a range or an empty lane ends
+  with the grid: **Snap to Grid**, **Adaptive Grid**, **Fixed Grid** (8, 4
+  and 2 Bars, 1 Bar, then 1/2 to 1/32), **Narrow Grid**, **Widen Grid** and
+  **Triplet Grid**.
 - **Snap off for a moment**: hold **Cmd** while you drag and the drag ignores
   the grid; with Snap off, **Cmd** brings it back for that drag. **Option**
   copies a clip once you've moved it a few pixels, so a small slip on a click
@@ -619,7 +624,9 @@ track. A MIDI track's header says **MIDI**.
   again. Hidden tracks still play.
 - **Main** is the last row. When there are more tracks than fit, Main stays
   at the bottom of the view, and the tracks scroll behind it. Scrolled all
-  the way down, it sits under the last track again.
+  the way down, it sits under the last track again. As in Live, its header
+  keeps the same height and doesn't list plug-ins: click it, and its
+  plug-ins show in Track View below.
 
 ![Track headers with inserts](images/inserts.png)
 
