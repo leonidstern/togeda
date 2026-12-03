@@ -446,7 +446,19 @@ pub struct Command {
 
 const fn same(k: &'static [&'static str]) -> [&'static [&'static str]; 3] { [k, k, k] }
 
-pub static COMMANDS: &[Command] = &[
+/// The table of commands. One list gives `COMMANDS` and `table_actions!`, which calls a macro with every action of the
+/// table (and any extras given), so the trace's hooks on the window's root need no second list of the names.
+macro_rules! table {
+    ($d:tt; $( Command { name: $n:expr, menu: $m:expr, place: $p:expr, keys: $k:expr, action: || Box::new($a:ident), line: $l:expr } ),* $(,)?) => {
+        pub static COMMANDS: &[Command] = &[ $( Command { name: $n, menu: $m, place: $p, keys: $k, action: || Box::new($a), line: $l } ),* ];
+        macro_rules! table_actions {
+            ($d cb:ident $d(, $d extra:ident)*) => { $d cb!($($a,)* $d($d extra),*) };
+        }
+        pub(crate) use table_actions;
+    };
+}
+
+table! { $;
     Command { name: "Save", menu: "File", place: Place::Timeline, keys: same(&["cmd-s"]), action: || Box::new(Save), line: false },
     // Pro Tools' Bounce Mix, Live's Export Audio/Video, Logic's Bounce (docs/guide/11-shortcuts.md).
     Command { name: "Export…", menu: "File", place: Place::Editor, keys: [&["cmd-alt-b"], &["cmd-shift-e"], &["cmd-b"]], action: || Box::new(Export), line: true },
@@ -722,7 +734,7 @@ pub static COMMANDS: &[Command] = &[
     Command { name: "Bars or Time in Position", menu: "Transport", place: Place::Timeline, keys: same(&["numeq"]), action: || Box::new(BarsOrTime), line: false },
     // Pro Tools clicks Clip or Track (its Option+Shift+D is Duplicate Track).
     Command { name: "Clip View or Track View", menu: "View", place: Place::Editor, keys: [&[], &["shift-tab"], &["alt-shift-d"]], action: || Box::new(ClipOrTrackView), line: false },
-];
+}
 
 /// The Help menu's two items with keys (the shell builds that menu; web main.tsx "shortcuts", "info-help"): bound
 /// beside the table and listed in the Keyboard Shortcuts sheet under Help. `None`: anywhere in the window.
