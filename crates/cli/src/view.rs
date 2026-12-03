@@ -31,6 +31,14 @@ pub fn bar(s: &Song, t: f64) -> String { bars_text(s.tempo.as_ref().expect("temp
 
 /// `model.parseBarsText`: "9" is bar 9, "9.2" its second beat; None when it isn't a position.
 pub fn parse_bars_text(map: &TempoMap, s: &str) -> Option<f64> {
+    let parts = bar_parts(s)?;
+    let (b, beat, six) = (parts[0], *parts.get(1).unwrap_or(&1.0), *parts.get(2).unwrap_or(&1.0));
+    let at = map.tick_of_bar(b - 1.0);
+    let bt = map.beat_ticks_at(at);
+    Some(at + (beat - 1.0) * bt + (six - 1.0) * (bt / 4.0))
+}
+/// The numbers of a typed position ("5", "5.2", "5.2.3"), each at least 1; None when it isn't one.
+fn bar_parts(s: &str) -> Option<Vec<f64>> {
     // `s.trim().split(/[.:\s]+/).map(Number)`: runs of separators split, a leading or trailing run leaves an empty piece (Number("") is 0).
     let t = s.trim();
     let sep = |c: char| c == '.' || c == ':' || c.is_whitespace();
@@ -43,13 +51,17 @@ pub fn parse_bars_text(map: &TempoMap, s: &str) -> Option<f64> {
     }
     parts.push(cur.parse::<f64>().unwrap_or(if cur.is_empty() { 0.0 } else { f64::NAN }));
     if parts.is_empty() || parts.len() > 3 || parts.iter().any(|n| !n.is_finite() || *n < 1.0) { return None; }
-    let (b, beat, six) = (parts[0], *parts.get(1).unwrap_or(&1.0), *parts.get(2).unwrap_or(&1.0));
-    let at = map.tick_of_bar(b - 1.0);
-    let bt = map.beat_ticks_at(at);
-    Some(at + (beat - 1.0) * bt + (six - 1.0) * (bt / 4.0))
+    Some(parts)
+}
+/// A beat past the bar's beats (1.5 in 4/4) or a sixteenth past 4 would roll into the next beat or bar: refused (COM-2).
+fn rolls_over(map: &TempoMap, s: &str) -> bool {
+    let Some(p) = bar_parts(s) else { return false };
+    let (n, _) = map.sig_at(map.tick_of_bar(p[0] - 1.0));
+    p.get(1).is_some_and(|b| *b > n as f64) || p.get(2).is_some_and(|x| *x > 4.0)
 }
 pub fn tick(s: &Song, text: &str) -> anyhow::Result<f64> {
-    parse_bars_text(s.tempo.as_ref().expect("tempo map"), text).ok_or_else(|| crate::util::usage(format!("\"{text}\" isn't a bar position (bar.beat.sixteenth, like 5 or 5.1.1)")))
+    let map = s.tempo.as_ref().expect("tempo map");
+    parse_bars_text(map, text).filter(|_| !rolls_over(map, text)).ok_or_else(|| crate::util::usage(format!("\"{text}\" isn't a bar position (bar.beat.sixteenth, like 5 or 5.1.1)")))
 }
 pub fn song_end(s: &Song) -> f64 { s.clips.iter().fold(0.0, |a, c| a.max(c.end_tick)) }
 

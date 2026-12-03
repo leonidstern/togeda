@@ -35,7 +35,7 @@ pub const OPS: &[Op] = &[
         write: false, help: "open comments (--all: resolved too) with their place: track and bars, and a pin on the picture's frame and spot; --csv or --mid writes them as Export Comments does (a spreadsheet, or markers for Pro Tools' memory locations, Logic and Cubase); --frames saves each pinned frame with its pin drawn on it (Mac), to look at what a comment means", run: comments },
     Op { name: "rename", usage: "rename <project> <track|#clip> <new name>", write: true, help: "renames a track, a clip (#id) or, with --project, the project", run: rename },
     Op { name: "delete", usage: "delete <project> <track|#clip…>", write: true, help: "deletes a track or clips (#id)", run: delete },
-    Op { name: "mix", usage: "mix <project> <track|main> [--volume dB] [--pan -1..1] [--mute on|off] [--active on|off]", write: true, help: "a track's (or Main's) fader, pan and mute; --active off makes a track inactive (Make Inactive: no playback, plug-ins or solo), on makes it active again", run: mix },
+    Op { name: "mix", usage: "mix <project> <track|main> [--volume -144..12 dB] [--pan -1..1] [--mute on|off] [--active on|off]", write: true, help: "a track's (or Main's) fader, pan and mute (a value outside its range is refused); --active off makes a track inactive (Make Inactive: no playback, plug-ins or solo), on makes it active again", run: mix },
     Op { name: "move", usage: "move <project> <#clip…> [--at <bar>] [--track <track>]", write: true, help: "moves clips to a bar and/or another track", run: move_op },
     Op { name: "copy", usage: "copy <project> <#clip> --at <bar> [--track <track>]", write: true, help: "a copy of a clip at a bar (and track)", run: copy },
     Op { name: "split", usage: "split <project> <#clip|track…> (--at <bar>[,<bar>…] | --hits [--sensitivity 50] [--lead <track>] [--add <bar,…>] [--remove <bar,…>] | --every 1/16|1/8t|beat|bar) [--from <bar> --to <bar>]", write: true,
@@ -45,7 +45,7 @@ pub const OPS: &[Op] = &[
     Op { name: "diff", usage: "diff <project> [--runs n | --since 10m|<time> | --comment <id>]",
         write: false, help: "what changed since before the last named run (or the last n runs, a time, or what the person heard when they wrote a comment): tracks, clips, mix, plug-ins, automation", run: diff },
     Op { name: "history", usage: "history <project> [--all]", write: false, help: "the named edits, newest first (agents' runs: \"<agent>: <what>\"); --all adds the window's own", run: history },
-    Op { name: "tempo", usage: "tempo <project> <bpm> | tempo <project> [<bar>=<bpm> | <bar>=~<bpm>…] [--sig <bar>=<n>/<d>…] [--clear]", write: true,
+    Op { name: "tempo", usage: "tempo <project> <bpm 20-999> | tempo <project> [<bar>=<bpm> | <bar>=~<bpm>…] [--sig <bar>=<n>/<d>…] [--clear]", write: true,
         help: "the project's tempo, or its tempo map: a step at a bar (17=128) or a ramp that glides there from the point before (33=~90); --sig changes the time signature on whole bars (25=7/8, comma-separated for several); --clear takes every change out; no values lists the map", run: tempo },
     Op { name: "section", usage: "section <project> <bar> <name> [@note] | list | <name|n> note [text] | <name|n> lock | <name|n> duplicate | <name|n> delete | <name|n> move|copy --to <name|n|bar|end>", write: true,
         help: "sections: add one at a bar (\"Verse @dark, sparse\": after @ is its note for agents); list them with their notes and locks (read the notes before editing a section); write a section's note only when the person asks (no text clears it); lock one from Claude (only the person unlocks it, in the window); duplicate one (its copy follows it, the rest moves later), delete one with its time, or move or copy it before another, to a bar or to the end: every track's clips and automation go with it", run: section },
@@ -269,13 +269,13 @@ fn mix(o: &mut Open, a: &Args) -> Result<Out> {
     };
     if name.to_lowercase() == "main" {
         if active.is_some() { bail!("--active is for tracks; Main is always active"); }
-        if let Some(v) = numf("volume")? { o.ed.set_master_volume(v); } else { o.read_only = true; }
+        if let Some(v) = numf("volume")? { o.ed.set_master_volume(crate::util::within(v, -144.0, 12.0, "volume", " dB")?); } else { o.read_only = true; }
         return t(format!("Main {} dB", num(song(o).main.as_ref().map_or(0.0, |m| m.volume_db))));
     }
     let id = find_track(&song(o), &name)?.id.clone();
     let mut f = TrackFields::default();
-    if let Some(v) = numf("volume")? { f.volume_db = Some(v); }
-    if let Some(v) = numf("pan")? { f.pan = Some(v.clamp(-1.0, 1.0)); }
+    if let Some(v) = numf("volume")? { f.volume_db = Some(crate::util::within(v, -144.0, 12.0, "volume", " dB")?); }
+    if let Some(v) = numf("pan")? { f.pan = Some(crate::util::within(v, -1.0, 1.0, "pan", "")?); }
     if a.has("mute") {
         let v = a.str("mute").unwrap_or_default();
         f.mute = Some(match v.as_str() { "true" | "on" => true, "false" | "off" => false, _ => return Err(crate::util::usage(format!("--mute: on or off, not \"{v}\""))) });
@@ -419,6 +419,11 @@ fn tempo(o: &mut Open, a: &Args) -> Result<Out> {
     let mut fixed = a.clone();
     if let Some(Some(v)) = a.flags.get("clear").cloned() { fixed.flags.insert("clear".into(), None); fixed.pos.insert(0, v); }
     let a = &fixed;
+    // A tempo outside 20-999 is refused before anything is written, never clamped (TEMPO-2).
+    for x in &a.pos {
+        let bpm = if plain_number(x) { Some(x.as_str()) } else { x.trim().split_once('=').map(|(_, r)| r.strip_prefix('~').unwrap_or(r)).filter(|r| plain_number(r)) };
+        if let Some(b) = bpm { crate::util::within(b.parse()?, 20.0, 999.0, "tempo", " BPM")?; }
+    }
     let list = |o: &Open| -> String {
         let sg = song(o);
         let map = sg.tempo.as_ref().unwrap();

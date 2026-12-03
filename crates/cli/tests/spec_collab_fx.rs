@@ -153,7 +153,6 @@ fn param_sets_the_stored_value_by_id_and_show_lists_it() {
 }
 
 // FX-7
-#[ignore = "gap FX-7 (G15): param clamps values outside 0-1 silently (2 becomes 1)"]
 #[test]
 fn param_outside_0_to_1_is_refused() {
     let e = Env::new("fx7b");
@@ -341,7 +340,6 @@ fn cut_offers_seconds_of_a_file_named_by_its_stretch_and_a_malformed_value_fails
 }
 
 // OFR-4
-#[ignore = "gap OFR-4 (G20): --cut past the file's end is accepted (1-99 s of an 8 s file)"]
 #[test]
 fn cut_past_the_end_of_the_file_is_refused() {
     let (e, p, clip) = fixture("ofr4b");

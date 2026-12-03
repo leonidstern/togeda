@@ -215,6 +215,10 @@ fn transform_op(o: &mut Open, a: &Args) -> Result<Out> {
     match tool.as_str() {
         "transpose" => {
             let st = js_round(fnum(a, "semitones", "semitones")?.unwrap_or(12.0));
+            // A note that would leave 0-127 makes the run refuse, nothing saved (XF-12).
+            for id in &ids {
+                if clip_of(o, id).notes.iter().flatten().any(|x| picked(x) && !x.lk && !(0.0..=127.0).contains(&(x.p as f64 + st))) { return Err(crate::util::usage(format!("--semitones {}: a note would leave 0-127 (C-2 to G8)", num(st)))); }
+            }
             let mut k = 0;
             for id in &ids {
                 let c = clip_of(o, id);
@@ -486,7 +490,8 @@ fn copy_bars(o: &mut Open, a: &Args) -> Result<Out> {
     let mut notes: Vec<Note> = src.iter().map(|n| Note { id: n.id.clone(), p: n.p, t: js_round(n.at * PPQ), d: js_round(n.length * PPQ), v: n.v, lk: false, c: n.c, r: n.r, off: false, op: n.op.clone() }).collect();
     if tool.as_deref() == Some("transpose") {
         let st = js_round(fnum(a, "semitones", "semitones")?.unwrap_or(12.0));
-        for n in notes.iter_mut() { n.p = (n.p as f64 + st).clamp(0.0, 127.0) as i64; }
+        if notes.iter().any(|n| !(0.0..=127.0).contains(&(n.p as f64 + st))) { return Err(crate::util::usage(format!("--semitones {}: a note would leave 0-127 (C-2 to G8)", num(st)))); }
+        for n in notes.iter_mut() { n.p += st as i64; }
     } else if let Some(tl) = &tool {
         if !TOOLS.contains(&tl.as_str()) { return Err(crate::util::usage(format!("no tool \"{tl}\": {}", TOOLS.join(", ")))); }
         let put = transform(tl, &notes, &set, song_scale(&sg).as_ref(), 0.0);

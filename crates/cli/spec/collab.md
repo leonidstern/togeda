@@ -188,7 +188,7 @@ Like: Pro Tools' Import Video plus Identify Beat at each cut; here the picture i
 - PIC-1: `picture <file.svg|.html|.htm|.cut>` reads it without togeda-picture: "<file>  <kind>  <w>x<h>  <fps> fps
   <dur> s" (kind "SVG animation", "HTML page", "cut list") and "cut to shot N at T s" per cut.
 - PIC-2: SVG size from togeda:size, data-size, viewBox, else width/height; then 1920x1080; scaled to 4096 max, even.
-  Duration from togeda:duration or SMIL, default 30 s; fps 10-120, default 30; cuts before the end only.
+  Duration from togeda:duration or SMIL, default 30 s; fps 10-120, default 30, one outside it is refused (usage, 2: "fps is 10 to 120"); cuts before the end only.
 - PIC-3: A .cut reads its w, h, fps, shots and layers (cut_list.rs rules); duration is the cut's length.
 - PIC-4: --json result: {file, kind, size, fps, seconds, cuts:[{shot, at[, bar]}][, attached]}.
 - PIC-5: `--to P` adds each cut's bar ("bar 3.1.1"); a read of P.
@@ -265,9 +265,7 @@ Like: Logic's Smart Tempo and Live's tempo detection on a reference, plus Logic'
 ## Gaps
 
 - G7 CMT-15: --csv and --mid refuse any project with a picture ("not ported to the Rust CLI yet").
-- G15 FX-7: `param` clamps values outside 0-1 silently (2 becomes 1).
 - G18 FX-13, OFR-15: `fx map/tweak` and offer's unported paths say "use the Node togeda", deleted 2026-12-02.
-- G20 OFR-4: --cut past the file's end is accepted (1-99 s of an 8 s file).
 - G27 HEAR-8: sounds takes tempo and key from the file's name unless --tempo (CLAUDE.md: the audio wins).
 
 Missing against Frame.io (not bugs, need Leo's word): an agent can't edit or delete its own comment, reopen a

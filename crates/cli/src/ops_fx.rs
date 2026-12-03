@@ -362,7 +362,7 @@ fn set_param_shown(o: &mut Open, tid: &str, tname: &str, s: &FxSlot, want: &str,
         };
         let mut asked: Option<String> = None;
         let best: (f64, String);
-        if !in_units(value) { best = set(&mut h, num_of(value, "value (0-1)")?.clamp(0.0, 1.0))?; }
+        if !in_units(value) { best = set(&mut h, crate::util::within(num_of(value, "value (0-1)")?, 0.0, 1.0, "value", "")?)?; }
         else {
             let goal = unit_value(value);
             let word = value.trim().to_lowercase();
@@ -544,7 +544,7 @@ fn fx_op(o: &mut Open, a: &Args) -> Result<Out> {
             }
             if in_units(&value) { bail!("{NO_HOST}"); }
             let id = s.info.as_ref().and_then(Value::as_array).and_then(|l| l.iter().find(|p| sv(p, "id") == want || sv(p, "name").to_lowercase() == want.to_lowercase())).map(|p| sv(p, "id")).unwrap_or(want);
-            o.ed.set_fx_param(&tid, &s.key, &id, num_of(&value, "value (0-1)")?.clamp(0.0, 1.0), true);
+            o.ed.set_fx_param(&tid, &s.key, &id, crate::util::within(num_of(&value, "value (0-1)")?, 0.0, 1.0, "value", "")?, true);
         }
         "show" => return show(o, &tid, &tr, &s, learned),
         "fxrack" | "effect" => return t(crate::omni::omnisphere_fx(o, &tid, &tr, &s, &action, &args.iter().skip(1).cloned().collect::<Vec<_>>().join(" "), a)?),
@@ -643,7 +643,7 @@ fn macro_cmd(o: &mut Open, a: &Args, tid: &str, tr: &Track, args: &[String]) -> 
     }
     if let Some(nm) = a.str("name") { o.ed.set_macro_name(tid, &rack.id, n, Some(&nm).filter(|x| !x.is_empty()).map(String::as_str)); }
     if let Some(v) = args.get(2) {
-        let v = num_of(v, "value (0-1)")?.clamp(0.0, 1.0);
+        let v = crate::util::within(num_of(v, "value (0-1)")?, 0.0, 1.0, "value", "")?;
         o.ed.set_macro(tid, &rack.id, n, v, false);
         let maps = cur(o).racks.iter().find(|r| r.id == rack.id).map(|r| r.macros[n as usize].maps.clone()).unwrap_or_default();
         for mp in maps { o.ed.set_fx_param(tid, &mp.slot, &mp.param, mp.min + (mp.max - mp.min) * v, false); }

@@ -145,7 +145,6 @@ fn tempo_sets_bar_ones_tempo_and_keeps_decimals_as_typed() {
 }
 // TEMPO-2
 #[test]
-#[ignore = "gap TEMPO-2: tempo 0 sets 20 BPM and 2000 sets 999 without a word"]
 fn a_tempo_outside_20_to_999_is_refused_not_clamped() {
     let e = Env::new("tempo2");
     for bad in ["0", "19", "1000", "2000"] {
@@ -633,7 +632,6 @@ fn a_bad_warp_mode_is_refused_and_saves_nothing() {
 }
 // WARP-5
 #[test]
-#[ignore = "gap WARP-5: --transpose 100 is accepted (Live's range is -48..+48)"]
 fn transpose_outside_48_semitones_is_refused() {
     let e = Env::new("warp5t");
     let id = a_clip(&e);

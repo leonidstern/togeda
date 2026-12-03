@@ -229,6 +229,9 @@ pub fn offer(o: &mut Open, a: &Args) -> Result<Out> {
                 if file.is_empty() { return Err(bad()); }
                 let path = resolve(file);
                 if !path.exists() { bail!("no file {file}"); }
+                // A cut past the file's end is refused, not shortened (OFR-4).
+                let have = crate::hits::pcm_of(&path)?.first().map_or(0, |c| c.len()) as f64 / RATE;
+                if to.parse::<f64>().unwrap() > have + 0.001 { return Err(crate::util::usage(format!("--cut {v}: {} is {} s long, so the cut ends by {} s", basename(&path), num(js_round(have * 1000.0) / 1000.0), num(js_round(have * 1000.0) / 1000.0)))); }
                 srcs.push(Src { path: path.to_string_lossy().to_string(), name: format!("{} {from}-{to} s", strip_ext(&basename(&path))), from: from.parse::<f64>().unwrap(), to: Some(to.parse::<f64>().unwrap()), credit: None, bpm: None });
             }
             if srcs.is_empty() { return Err(crate::util::usage("offer: which sounds? files, freesound:<id>, or --cut <file>@<from>-<to>")); }

@@ -89,7 +89,7 @@ pub fn picture(rest: &[String], agent: &str, as_json: bool, dry: bool) -> Result
     let base = basename(&file);
     if is_code_name(&base) {
         let text = std::fs::read_to_string(&file)?;
-        let r = read_code(&base, &text).map_err(|e| anyhow!("{base}: {e}"))?;
+        let r = read_code(&base, &text).map_err(|e| if e.starts_with(crate::cut_list::FPS_REFUSED) { crate::util::usage(format!("{base}: {e}")) } else { anyhow!("{base}: {e}") })?;
         let rate = nearest_rate(r.fps, false);
         let mut cuts: Vec<(usize, f64, Option<String>)> = r.cuts.iter().enumerate().map(|(i, t)| (i + 2, *t, None)).collect();
         let mut attached: Option<String> = None;

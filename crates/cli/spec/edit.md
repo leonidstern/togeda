@@ -294,7 +294,8 @@ Like: a Pro Tools Mix window strip; Live's mixer.
   (and `  inactive`); `info` shows `-6.0 dB  pan -0.5  muted`.
 - MIX-2: `--active off|on` is Make Inactive / Active; `info` shows `inactive`, `--json` `"inactive":true`.
 - MIX-3: `mix <p> main --volume -3` sets Main (`Main -3 dB`); `--active` on Main fails.
-- MIX-4: Volume past the fader's range (-144..+12 dB) and pan outside -1..1 are refused, exit 2.
+- MIX-4: Volume past the fader's range (-144..+12 dB) and pan outside -1..1 are refused, exit 2, naming the range
+  ("volume is -144 to +12 dB"); nothing is clamped or stored as given.
 - MIX-5: `--mute` with no value is on; a value other than on/off/true/false is refused (never unmutes).
 - MIX-6: No flags prints the strip as it is, exit 0, nothing saved.
 - MIX-7: Bad numbers fail `volume: a number, not "x"`, exit 2.
@@ -349,13 +350,7 @@ Like: Bitwig and Studio One's DAWproject export (Pro Tools users go through AAF 
 
 ## Gaps
 
-- COM-2: `1.5` and `1.1.5` are accepted and roll into the next beat or bar (`section 1.5 A` lands at 2.1.1).
-- GAIN-3: clip gain takes any value (`gain … 200` is stored).
-- TEMPO-2: `tempo 0` sets 20 BPM and `tempo 2000` sets 999 without a word.
 - SEC-10: duplicate/copy/move add no edge points: the copy's curve and the curve round it change.
-- WARP-5: `--transpose 100` is accepted.
-- MIX-4: volume `50` and `-200` dB are stored; pan `3` is clamped to 1 silently.
-- SEND-4: a send at `40` dB is stored (the self-send half is fixed).
 - AUTO-7: `<plug-in>/<parameter>` lanes fail `aren't ported to the Rust CLI yet`.
 - DAWP-3: `--from`/`--to` are in the usage but ignored.
 ## Test plan

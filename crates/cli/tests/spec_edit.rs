@@ -42,7 +42,6 @@ fn bad_bar_positions_are_refused_with_their_own_words_and_save_nothing() {
 }
 // COM-2
 #[test]
-#[ignore = "gap COM-2: 1.5 and 1.1.5 are accepted and roll into the next beat or bar"]
 fn a_beat_or_sixteenth_past_the_bar_is_refused_not_carried_over() {
     let e = Env::new("com2");
     let a = e.t("section", &["1.5", "A"]);
@@ -784,7 +783,6 @@ fn gain_with_a_word_instead_of_a_number_is_refused_with_its_message() {
 }
 // GAIN-3
 #[test]
-#[ignore = "gap GAIN-3: clip gain takes any value (200 is stored)"]
 fn gain_outside_minus_60_to_plus_36_is_refused() {
     let e = Env::new("gain3");
     let (a, _) = two_clips(&e);

@@ -485,7 +485,6 @@ fn vary_an_unknown_accents_value_is_usage() {
 
 // VARY-4 (new: an out-of-range amount is accepted too)
 #[test]
-#[ignore = "gap NEW VARY-4: a value out of range (--busier 7) is accepted"]
 fn vary_a_value_out_of_range_is_usage() {
     let h = Home::new("vary4c");
     let p = h.project();

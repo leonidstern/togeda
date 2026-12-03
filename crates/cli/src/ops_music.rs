@@ -319,6 +319,10 @@ fn vary(o: &mut Open, a: &Args) -> Result<Out> {
     drop(sg);
     if let Some(x) = sp(a, "accents").filter(|x| !["beats", "offbeats", "shift"].contains(&x.as_str())) { return Err(crate::util::usage(format!("--accents {x}: beats, offbeats or shift"))); }
     let f = |k: &str| crate::ops_midi::fnum(a, k, k);
+    // A value out of its range is refused, never clamped or used as given (VARY-4).
+    for (k, lo, hi) in [("busier", 0.0, 1.0), ("sparser", 0.0, 1.0), ("ghosts", 0.0, 1.0), ("swing", 0.5, 0.67)] {
+        if let Some(x) = f(k)? { crate::util::within(x, lo, hi, &format!("--{k}"), "")?; }
+    }
     let v = crate::gen::Vary { busier: f("busier")?, sparser: f("sparser")?, ghosts: f("ghosts")?, accents: sp(a, "accents"), rotate: f("rotate")?, swing: f("swing")?, bar: f("bar")?, seed: f("seed")? };
     let out = crate::gen::vary(&before, &v, bars);
     let add: Vec<Value> = out.iter().map(|n| json!({"pitch": n.pitch, "at": n.at, "length": n.length, "velocity": n.velocity})).collect();

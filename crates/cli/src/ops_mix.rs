@@ -24,8 +24,8 @@ pub const OPS2: &[Op] = &[
         help: "a comment from the agent: on a track's bars, a moment, the whole project, some notes of a MIDI clip (--notes), a plug-in (--fx) or a spot on the picture's frame (--spot, parts of the frame from its top left); --suggest: a change you propose there, which the person can tap Do It on", run: comment },
     Op { name: "reply", usage: "reply <project> <comment id> <words> [--done] [--progress <what you're on>] [--choice <A> [--hint <why>] --choice <B> … --recommend A]", write: true,
         help: "an answer in a comment's thread, under the agent's name: --done resolves it; --progress shows what you're on until you answer; --choice asks with 2-6 choices to tap", run: reply },
-    Op { name: "gain", usage: "gain <project> <#clip…> <dB>", write: true, help: "clip gain", run: gain },
-    Op { name: "send", usage: "send <project> <track> [<return> <dB>|off] [--pre]", write: true,
+    Op { name: "gain", usage: "gain <project> <#clip…> <dB -60..36>", write: true, help: "clip gain", run: gain },
+    Op { name: "send", usage: "send <project> <track> [<return> <dB up to 12>|off] [--pre]", write: true,
         help: "a track's sends to the returns (A-D, by letter, number or name): list (no return), set one's level in dB (pre-fader with --pre), or off", run: send },
     Op { name: "route", usage: "route <project> <track> [--output <track|group|return|main>]", write: true,
         help: "a track's Output (Pro Tools' word): where it plays into, a group, another track, a return, or Main; no flag says where it plays now", run: route },
@@ -43,7 +43,7 @@ pub const OPS2: &[Op] = &[
         help: "a MIDI clip's notes: read (no flags; --ids: only those, as a comment on notes names them), add, remove or replace (--clear --add)", run: notes },
     Op { name: "auto", usage: "auto <project> <track|main> [vol|pan|<plug-in>/<parameter>] [<bar>=<value>[!]…] [--clear] [--from <bar> --to <bar>] [--shape duck|ramp|sine|triangle|saw|square --from <bar> --to <bar> [--every 1/4] [--low v --high v | --depth v] [--start v --end v]]", write: true,
         help: "automation: volume (dB), pan (-1..1) or any plug-in parameter (0..1, as \"Pro-Q 3/Gain\" or \"1/gain\"): list, put points (5=-6 9.3=0; 5=-6! holds it until the next point, which jumps), clear all or a range; no lane lists the track's lanes; --shape draws a duck (sidechain pump), a ramp (a riser, a filter opening) or an LFO over a range", run: auto },
-    Op { name: "warp", usage: "warp <project> <#clip…> on|off [--bpm <its tempo>] [--mode complex|repitch|beats] [--transpose st] [--formants]", write: true,
+    Op { name: "warp", usage: "warp <project> <#clip…> on|off [--bpm <its tempo>] [--mode complex|repitch|beats] [--transpose -48..48] [--formants]", write: true,
         help: "Warp on a clip (it follows the project's tempo from its own --bpm), its mode and transpose", run: warp },
 ];
 
@@ -59,6 +59,7 @@ fn gain(o: &mut Open, a: &Args) -> Result<Out> {
     let last = pos.pop();
     let db = num_of(last.as_deref().unwrap_or("undefined"), "dB")?;
     if pos.is_empty() { return Err(crate::util::usage("usage: togeda gain <project> <#clip…> <dB>")); }
+    let db = crate::util::within(db, -60.0, 36.0, "clip gain", " dB")?;
     for p in &pos {
         let id = find_clip(&song(o), p.strip_prefix('#').unwrap_or(p))?.id.clone();
         o.ed.set_clip(&id, ClipFields { gain_db: Some(db), ..Default::default() });
@@ -95,7 +96,9 @@ fn send(o: &mut Open, a: &Args) -> Result<Out> {
     else {
         // A level change keeps the send's pre/post unless --pre is given (SEND-3).
         let pre = a.has("pre") || track_by_id(&song(o), &tr.id).and_then(|x| x.sends.get(&r.id).map(|v| v.1)).unwrap_or(false);
-        o.ed.set_send(&tr.id, &r.id, num_of(level, "dB")?, pre);
+        let db = num_of(level, "dB")?;
+        if db > 12.0 { return Err(crate::util::usage("a send level is up to +12 dB")); }
+        o.ed.set_send(&tr.id, &r.id, db, pre);
     }
     t(show(o))
 }
@@ -682,6 +685,7 @@ fn warp(o: &mut Open, a: &Args) -> Result<Out> {
     let on = on_off.as_deref() == Some("on");
     let given = a.str("mode");
     if given.as_ref().is_some_and(|m| !["complex", "repitch", "beats"].contains(&m.as_str())) { bail!("--mode complex, repitch or beats"); }
+    let tr = match a.str("transpose") { Some(x) => Some(crate::util::within(num_of(&x, "transpose")?, -48.0, 48.0, "transpose", " semitones")?), None => None };
     let mut out = vec![];
     for r in &pos {
         let c = find_clip(&song(o), r.strip_prefix('#').unwrap_or(r))?.clone();
@@ -690,7 +694,6 @@ fn warp(o: &mut Open, a: &Args) -> Result<Out> {
         let bpm = match a.str("bpm") { Some(b) => Some(num_of(&b, "bpm")?), None => c.wb };
         let has = bpm.is_some_and(|b| b != 0.0);
         if on && !has { bail!("{}: say its tempo with --bpm (Warp needs the clip's own tempo)", c.name); }
-        let tr = match a.str("transpose") { Some(x) => Some(num_of(&x, "transpose")?), None => None };
         let w = togeda_project::types::Warp { on, mode: mode.clone(), transpose: tr.unwrap_or_else(|| c.warp.as_ref().map_or(0.0, |w| w.transpose)), formants: a.has("formants") || c.warp.as_ref().is_some_and(|w| w.formants) };
         o.ed.set_warp(&c.id, &w, bpm.filter(|b| *b != 0.0));
         let st = tr.unwrap_or(0.0);

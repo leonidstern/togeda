@@ -52,7 +52,6 @@ fn mix_sets_mains_fader_and_refuses_active_on_main() {
 }
 // MIX-4
 #[test]
-#[ignore = "gap MIX-4: volume 50 and -200 dB are stored"]
 fn volume_outside_the_faders_range_is_refused() {
     let e = Env::new("mix4v");
     two_tracks(&e);
@@ -64,7 +63,6 @@ fn volume_outside_the_faders_range_is_refused() {
 }
 // MIX-4
 #[test]
-#[ignore = "gap MIX-4: pan 3 is clamped to 1 silently"]
 fn pan_outside_minus_one_to_one_is_refused() {
     let e = Env::new("mix4p");
     two_tracks(&e);
@@ -179,7 +177,6 @@ fn a_level_change_without_pre_keeps_the_sends_pre_post() {
 }
 // SEND-4
 #[test]
-#[ignore = "gap SEND-4: a send at 40 dB is stored"]
 fn a_send_level_above_plus_12_is_refused() {
     let e = Env::new("send4");
     with_returns(&e);

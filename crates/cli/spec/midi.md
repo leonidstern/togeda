@@ -329,7 +329,8 @@ Like: Live 12 Generators/Transformations (Recombine, Span) on one clip / Logic D
   [--swing 0.5-0.67] [--bar n] [--seed n]` rewrites the clip's notes; prints `<clip>: <n> notes → <m>`.
 - VARY-2: the same flags and seed give the same notes; `--bar n` changes only that bar.
 - VARY-3: locked notes stay as they are and are not also written again as copies.
-- VARY-4: an unknown `--accents` value or a value out of range is usage (2); an audio clip is refused.
+- VARY-4: an unknown `--accents` value or a value out of range (`--busier`, `--sparser`, `--ghosts` 0-1, `--swing`
+  0.5-0.67) is usage (2), never clamped; an audio clip is refused.
 
 ## pattern
 
@@ -365,7 +366,7 @@ Like: Live Drum Rack from slices / Logic Quick Sampler; Togeda's Combine N Track
 - MIDI-8: a second `midi` at the same bar stacks a second clip on the same lane.
 - MIDI-9/BARS-3: notes past the clip's end are accepted and never play (`bars 1-4 --add` at beat 12 went into a
   clip ending at bar 3).
-- XF-12: transpose ignores the project scale, and `--semitones 200` squashes every note onto 127 (G8).
+- XF-12: transpose ignores the project scale (a note that would leave 0-127 is refused now).
 - COPYB-2: `--tool hold`, `thin` and `strokes` are still refused as "no tool" (transpose works).
 - CHECK-5: `check --mix` isn't ported ("isn't ported to the Rust CLI yet").
 - KITT-3: on Linux with the stand-in render, `kit <p> "One Kit"` says "0 pads", names pads "Kit Bass 2" three times

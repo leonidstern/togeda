@@ -127,6 +127,14 @@ pub fn num_of(v: &str, what: &str) -> anyhow::Result<f64> {
     if n.is_finite() { Ok(n) } else { Err(usage(format!("{what}: a number, not \"{v}\""))) }
 }
 
+/// A typed value inside its range, else a usage error naming the range ("volume is -144 to +12 dB"): values are refused, never clamped.
+pub fn within(v: f64, lo: f64, hi: f64, what: &str, unit: &str) -> anyhow::Result<f64> {
+    if v >= lo && v <= hi { return Ok(v); }
+    let f = |x: f64| if lo < 0.0 && x > 0.0 && unit == " dB" { format!("+{}", fmt_range(x)) } else { fmt_range(x) };
+    Err(usage(format!("{what} is {} to {}{unit}", f(lo), f(hi))))
+}
+fn fmt_range(x: f64) -> String { if x == x.trunc() { format!("{}", x as i64) } else { format!("{x}") } }
+
 /// Text a `togeda serve` request carried as the command's standard input (None: read the real one).
 pub static STDIN_GIVEN: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
 /// The command's standard input, whole: what a serve request handed over, else the process's own.

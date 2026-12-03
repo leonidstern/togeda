@@ -212,7 +212,7 @@ fn transpose_moves_every_note_a_whole_number_of_semitones() {
 
 // XF-12 (gap)
 #[test]
-#[ignore = "gap XF-12: transpose ignores the project scale, and --semitones 200 squashes every note onto 127"]
+#[ignore = "gap XF-12: transpose ignores the project scale (another agent fixes it); the --semitones 200 half is refused now"]
 fn transpose_stays_in_the_scale_and_refuses_to_leave_0_127() {
     let h = Home::new("xf12b");
     let p = h.project();
@@ -223,6 +223,20 @@ fn transpose_stays_in_the_scale_and_refuses_to_leave_0_127() {
     let before = p.bytes();
     let o = p.run("transform", &[&id, "transpose", "--semitones", "200"]);
     assert!(!o.ok(), "must refuse");
+    assert_eq!(p.bytes(), before);
+}
+
+// XF-12
+#[test]
+fn transpose_that_would_leave_0_127_is_refused_and_saves_nothing() {
+    let h = Home::new("xf12c");
+    let p = h.project();
+    let (_, id) = keys(&p, OFF);
+    let before = p.bytes();
+    for st in ["200", "-200", "70"] {
+        let o = p.run("transform", &[&id, "transpose", "--semitones", st]);
+        assert_eq!(o.code, 2, "{st}: must refuse");
+    }
     assert_eq!(p.bytes(), before);
 }
 

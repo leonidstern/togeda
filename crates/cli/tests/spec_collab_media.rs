@@ -86,21 +86,20 @@ fn duration_defaults_to_30_s_or_the_smil_end_fps_is_kept_in_10_to_120_and_cuts_m
     assert_eq!((a["seconds"].as_f64().unwrap(), a["fps"].as_f64().unwrap()), (30.0, 30.0));
     assert_eq!(r("b.svg", r#"<svg viewBox="0 0 10 10"><animate dur="3s" begin="1s"/></svg>"#)["seconds"], 4);
     assert_eq!(r("c.svg", r#"<svg data-fps="24"/>"#)["fps"], 24);
-    let hi = r("d.svg", r#"<svg data-fps="500"/>"#)["fps"].as_f64().unwrap();
-    assert!((10.0..=120.0).contains(&hi), "{hi}");
     let c = r("e.svg", r#"<svg data-duration="10" data-cuts="3 12 20"/>"#);
     assert_eq!(c["cuts"], serde_json::json!([{"shot": 2, "at": 3}]));
 }
 
 // PIC-2
-#[ignore = "gap NEW: an fps outside 10-120 is snapped to a standard rate (5 gives 23.976, 500 gives 60), not clamped to the edge"]
 #[test]
-fn fps_outside_10_to_120_is_clamped_to_the_edge() {
+fn fps_outside_10_to_120_is_refused() {
     let e = Env::new("pic2c");
-    let f = e.write("a.svg", r#"<svg data-fps="5"/>"#);
-    assert_eq!(e.must(&["--json", "picture", &f]).result()["fps"], 10);
-    let f = e.write("b.svg", r#"<svg data-fps="500"/>"#);
-    assert_eq!(e.must(&["--json", "picture", &f]).result()["fps"], 120);
+    for (name, fps) in [("a.svg", "5"), ("b.svg", "500")] {
+        let f = e.write(name, &format!(r#"<svg data-fps="{fps}"/>"#));
+        let o = e.run(&["picture", &f]);
+        assert_eq!(o.code, 2, "{fps}: {}", o.all());
+        assert!(o.all().contains("10 to 120"), "{}", o.all());
+    }
 }
 
 // PIC-5
