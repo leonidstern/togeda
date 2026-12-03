@@ -72,6 +72,19 @@ fn deleting_time_inside_a_ramp_keeps_the_tempo_of_every_kept_beat() {
 fn bpm_before(v: &[f64], b: f64) -> f64 { 120.0 + (v[8] - 120.0) * b / 8.0 }
 
 #[test]
+fn deleting_time_inside_a_short_ramp_keeps_the_slope_after_the_cut() {
+    let mut ed = open();
+    ed.set_tempo(120.0, 0.0);
+    ed.edit_tempo(&[
+        togeda_project::edit::TempoPut { tick: Some(98.0), bpm: Some(120.0), ..Default::default() },
+        togeda_project::edit::TempoPut { tick: Some(106.0), bpm: Some(240.0), ramp: Some(true), ..Default::default() },
+    ], &[]).unwrap();
+    let before: Vec<f64> = (103..=106).map(|t| bpm(&ed, t as f64)).collect();
+    ed.delete_time(100.0, 102.0);
+    for (i, t) in (103..=106).enumerate() { let now = bpm(&ed, t as f64 - 2.0); assert!((now - before[i]).abs() < 0.01, "tick {t}: {now} vs {}", before[i]); }
+}
+
+#[test]
 fn inserting_silence_inside_a_ramp_holds_the_tempo_and_the_music_after_keeps_its_own() {
     let mut ed = ramp_song();
     let before: Vec<f64> = (0..=8).map(|b| bpm(&ed, b as f64 * BAR)).collect();

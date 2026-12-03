@@ -132,14 +132,14 @@ impl Editor {
         // A deletion from the very start can't leave a point at tick 0: the project's tempo becomes the one in force at `e`.
         let from_start = e.is_some() && s < 1.0;
         // A ramp across the edit: ramps are stored as the point they end on, so keeping the music's tempo takes a
-        // point at `s` that ends the ramp before the cut, then a step to the tempo in force at `e` (1 tick later)
-        // from which the rest of the ramp runs on unchanged. Exact except for that one tick.
+        // point at `s` that ends the ramp before the cut, then a step 1 tick later to the tempo the music had 1 tick
+        // after `e`, from which the rest of the ramp runs on with its own slope. Exact except for that one tick.
         let n_s = map.points.iter().find(|p| p.tick >= s);
         let n_e = map.points.iter().find(|p| p.tick >= from);
         let ramped = !from_start && (n_s.is_some_and(|p| p.ramp) || (e.is_some() && n_e.is_some_and(|p| p.ramp)));
         let insert_ramped = e.is_none() && (n_s.is_some_and(|p| p.ramp) || map.points.iter().find(|p| p.tick > s).is_some_and(|p| p.ramp));
         if ramped || insert_ramped {
-            let (t_s, t_e) = (map.bpm_at(s), map.bpm_at(from));
+            let (t_s, t_e) = (map.bpm_at(s), map.bpm_at(from + 1.0));
             let put = |tm: &loro::LoroMap, id: String, tick: f64, bpm: f64, ramp: bool| { tm.insert(&id, llist(vec![lnum(tick), lnum(js_round(bpm * 100.0) / 100.0), LoroValue::I64(ramp as i64)])).unwrap(); };
             let flag_s = n_s.is_some_and(|p| p.ramp);
             for p in &map.points {
