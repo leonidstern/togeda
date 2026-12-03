@@ -1,5 +1,6 @@
-//! An online project's window joins its relay rooms (the web's sync/client.ts), so edits and comments flow both ways
-//! and others' presence shows.
+//! An online project's window joins its relay rooms (the web's sync/client.ts), so its edits go up and reviewers'
+//! comments come down. Nobody else edits a project (Leo 2026-12-03): the window sends no presence of its own and
+//! shows nobody else's.
 //!
 //! A project is online in this window when it went up with its history (or was opened as an online project): its id
 //! is the online project's, and the person signed in to Share can open it (`editor_core::share::rooms`). A clean copy
@@ -17,7 +18,6 @@ use gpui::{App, AsyncApp, Entity, Global, WeakEntity};
 use sync::{Event, RelayClient};
 use tokio::sync::broadcast::error::RecvError;
 
-use editor_core::presence::{self, Mine, Outgoing, Person};
 use editor_core::session::Live;
 use editor_core::share::{self, Rooms, Site};
 
@@ -47,36 +47,8 @@ pub fn watch_rechecks(cx: &mut App) -> Arc<AtomicBool> {
 /// Waits after a failed look (no network, the api down): 30 s, then 60 s, at most 5 tries until the next recheck.
 const RETRY: [u64; 5] = [30, 60, 60, 60, 60];
 
-/// Names of the others in the project's room, from the presence the relay shares (own entry left out).
-pub fn others(c: &RelayClient) -> Vec<String> {
-    let me = c.me();
-    let mut v: Vec<String> = c
-        .presence()
-        .into_iter()
-        .filter(|(k, _)| *k != me)
-        .map(|(k, p)| p.get("user").and_then(|u| u.as_str()).filter(|u| !u.is_empty()).map(str::to_string).unwrap_or(k))
-        .collect();
-    v.sort();
-    v.dedup();
-    v
-}
-
-/// The status line: "Saved", "Saving 2 changes…", "Offline", with who else is here.
-pub fn line(c: &RelayClient) -> String {
-    let who = others(c);
-    let s = c.status().text();
-    if who.is_empty() { s } else { format!("{s} · with {}", who.join(", ")) }
-}
-
-/// What the window gives its room: what it shows of itself (`mine`, asked about every 40 ms) and what to do with
-/// the others in the room (`crowd`, on every change).
-pub struct Presence {
-    pub mine: Box<dyn Fn(&App) -> Option<Mine>>,
-    pub crowd: Box<dyn Fn(&mut App, Vec<Person>)>,
-    /// Whether this window is in front (its tab, its app): behind, edits go out at once, and after
-    /// `SLEEP_AFTER` alone and saved the rooms are left until it is in front again.
-    pub visible: Box<dyn Fn(&App) -> bool>,
-}
+/// The status line: "Saved", "Saving 2 changes…", "Offline".
+pub fn line(c: &RelayClient) -> String { c.status().text() }
 
 /// How long a window may stay behind, alone and saved, before it leaves its rooms (the web closes its sockets then).
 const SLEEP_AFTER: Duration = Duration::from_secs(600);
@@ -105,8 +77,9 @@ fn after(end: &End) -> Option<bool> {
 }
 
 /// Watches for the app's connection, then joins the open project's rooms if it is online; checks again after each
-/// `recheck`. `say` gets the status line.
-pub fn follow(doc: &Entity<Doc>, live: impl Fn(&App) -> Option<Arc<Live>> + 'static, cx: &mut App, say: impl Fn(&App, String) + 'static, presence: Presence) {
+/// `recheck`. `say` gets the status line; `visible` says whether this window is in front (its tab, its app): behind,
+/// edits go out at once, and after `SLEEP_AFTER` alone and saved the rooms are left until it is in front again.
+pub fn follow(doc: &Entity<Doc>, live: impl Fn(&App) -> Option<Arc<Live>> + 'static, cx: &mut App, say: impl Fn(&App, String) + 'static, visible: impl Fn(&App) -> bool + 'static) {
     let again = Arc::new(AtomicBool::new(false));
     cx.default_global::<Rechecks>().0.lock().unwrap().push(Arc::downgrade(&again));
     let doc = doc.downgrade();
@@ -120,7 +93,7 @@ pub fn follow(doc: &Entity<Doc>, live: impl Fn(&App) -> Option<Arc<Live>> + 'sta
             if doc.upgrade().is_none() { return; } // the window is gone
             let Some(live) = cx.update(|cx| live(cx)) else { continue };
             if asleep {
-                if !cx.update(|cx| (presence.visible)(cx)) { continue; }
+                if !cx.update(|cx| visible(cx)) { continue; }
                 (asleep, due, failed) = (false, Some(Instant::now()), 0);
             }
             if again.swap(false, Ordering::SeqCst) { (due, failed) = (Some(Instant::now()), 0); }
@@ -141,7 +114,7 @@ pub fn follow(doc: &Entity<Doc>, live: impl Fn(&App) -> Option<Arc<Live>> + 'sta
             if cx.update(|cx| entity.read(cx).edit.project_id() != Some(project.as_str())) { due = Some(Instant::now()); continue; }
             let joined = cx.update(|cx| join(&entity, rooms, &live.handle, Arc::new(sync::WsTransport), cx));
             drop(entity);
-            let end = run(doc.clone(), project, joined, cx, &say, &presence).await;
+            let end = run(doc.clone(), project, joined, cx, &say, &visible).await;
             // A later Put Online (or Stop Sharing and Put Online again) is another stay: look again.
             match after(&end) {
                 None => return,
@@ -196,12 +169,11 @@ fn join(doc: &Entity<Doc>, rooms: Rooms, handle: &tokio::runtime::Handle, transp
 }
 
 /// Keeps the doc in step with the rooms until the window's doc is gone, then leaves them.
-async fn run(doc: WeakEntity<Doc>, project: String, j: Joined, cx: &mut AsyncApp, say: &impl Fn(&App, String), presence: &Presence) -> End {
+async fn run(doc: WeakEntity<Doc>, project: String, j: Joined, cx: &mut AsyncApp, say: &impl Fn(&App, String), visible: &impl Fn(&App) -> bool) -> End {
     cx.update(|cx| say(cx, line(&j.song)));
     // The clients start before their events are subscribed: the first pass reads the doc once anyway, so a
     // remote merge in that gap isn't left out (and the window saves what the join brought in).
     let mut first = true;
-    let (mut out, mut crowd) = (Outgoing::default(), true);
     let (mut shown, mut behind_since): (bool, Option<Instant>) = (true, None);
     let end = loop {
         cx.background_executor().timer(Duration::from_millis(40)).await;
@@ -216,12 +188,8 @@ async fn run(doc: WeakEntity<Doc>, project: String, j: Joined, cx: &mut AsyncApp
             match e {
                 Event::Doc { remote: true } => remote = true,
                 Event::Status => status = true,
-                Event::Presence if is_song => {
-                    status = true;
-                    crowd = true;
-                    // Someone came: comments that wait for a batch go out now.
-                    if let Some(c) = &j.comments { c.nudge(); }
-                }
+                // Someone came into the room (the person's other Mac): comments that wait for a batch go out now.
+                Event::Presence if is_song => { if let Some(c) = &j.comments { c.nudge(); } }
                 Event::NeedReload => old = true,
                 // The server finished a file (media-jobs): a clip waiting for it can come down now (online.rs).
                 Event::Blob(_) => blob = true,
@@ -237,7 +205,7 @@ async fn run(doc: WeakEntity<Doc>, project: String, j: Joined, cx: &mut AsyncApp
             break End::Gone;
         }
         // In front or behind: behind, edits go out at once; behind for long, alone and saved, the rooms are left.
-        let front = cx.update(|cx| (presence.visible)(cx));
+        let front = cx.update(|cx| visible(cx));
         if front != shown {
             shown = front;
             j.song.set_visible(front);
@@ -250,17 +218,8 @@ async fn run(doc: WeakEntity<Doc>, project: String, j: Joined, cx: &mut AsyncApp
             let saved = j.song.status().unacked == 0 && j.comments.as_ref().is_none_or(|c| c.status().unacked == 0);
             if sleeps(since.elapsed(), j.song.alone(), saved) { break End::Slept; }
         }
-        // Our own place goes out (throttled here and again by the client), and the others' come in.
-        if let Some(m) = cx.update(|cx| (presence.mine)(cx)) {
-            if let Some(p) = out.next(&m, Instant::now()) { j.song.set_presence(p); }
-        }
-        if std::mem::take(&mut crowd) {
-            let people = presence::people(&j.song.presence(), &j.song.me());
-            let _ = doc.read_with(cx, |d, _| d.peers.remember(&people));
-            cx.update(|cx| (presence.crowd)(cx, people));
-        }
         if old {
-            cx.update(|cx| say(cx, "This Togeda is older than its services. Update Togeda to keep working together.".into()));
+            cx.update(|cx| say(cx, "This Togeda is older than its services. Update Togeda to keep it online.".into()));
         } else if status || remote {
             // A commenter or viewer may only comment: the window refuses edits (and says "View only").
             let may = j.song.status();
@@ -318,17 +277,17 @@ mod room_tests {
         Rooms { song: opts(DocKind::Project), comments: opts(DocKind::Comments) }
     }
 
-    /// Two windows of one online project on one fake relay (a room each for the project and its comments):
-    /// what Anna does shows in Ben's `Doc` (the song re-read, the chat with her name), Ben's status line names
-    /// her, and the window leaves its rooms when its project gets another id (Stop Sharing).
+    /// Two windows of one online project on one fake relay (a room each for the project and its comments), as the
+    /// person's two Macs: what one does shows in the other's `Doc` (the song re-read, the chat), and the window leaves
+    /// its rooms when its project gets another id (Stop Sharing).
     #[gpui::test]
-    async fn two_windows_see_each_others_edits_comments_and_presence(cx: &mut TestAppContext) {
+    async fn two_windows_see_each_others_edits_and_comments(cx: &mut TestAppContext) {
         two_windows(cx, false).await;
     }
 
-    /// The same, and with Ben in the room Anna's comment is not held for a lone writer's 2 s batch (SYNC-8).
+    /// The same, and with the other window in the room a comment is not held for a lone writer's 2 s batch (SYNC-8).
     #[gpui::test]
-    async fn a_comment_reaches_a_present_collaborator_at_once(cx: &mut TestAppContext) {
+    async fn a_comment_reaches_another_window_in_the_room_at_once(cx: &mut TestAppContext) {
         two_windows(cx, true).await;
     }
 
@@ -360,8 +319,7 @@ mod room_tests {
             let (weak, log) = (who.downgrade(), if user == "u-ben" { Some(said.clone()) } else { None });
             cx.spawn(async move |mut cx| {
                 let say = move |_: &App, line: String| { if let Some(l) = &log { l.lock().unwrap().push(line); } };
-                let presence = Presence { mine: Box::new(|_| None), crowd: Box::new(|_, _| ()), visible: Box::new(|_| true) };
-                run(weak, PROJECT.into(), joined, &mut cx, &say, &presence).await;
+                run(weak, PROJECT.into(), joined, &mut cx, &say, &|_: &App| true).await;
             }).detach();
         }
         // Drives the fake clock for the windows' 40 ms rounds and gives the relay's real threads time.
@@ -377,7 +335,6 @@ mod room_tests {
 
         // Both are in both rooms (alone, a window batches its edits for 2 s).
         settle(cx, "both windows in both rooms", &|_| song_room.joins() == 2 && notes_room.joins() == 2);
-        settle(cx, "Ben's status line to name Anna", &|_| said.lock().unwrap().iter().any(|l| l.contains("with u-anna")));
 
         // Anna cuts a clip in two and writes a comment.
         let before = ben.read_with(cx, |d, _| d.song.clips.len());
@@ -391,7 +348,7 @@ mod room_tests {
         settle(cx, "Ben's chat to show Anna's comment", &|cx| ben.read_with(cx, |d, _| d.chat_threads().iter().any(|t| t.author == "u-anna" && t.body == "Louder bass?")));
         if prompt { assert!(started.elapsed() < Duration::from_secs(2), "the comment took {:?}", started.elapsed()); }
 
-        // The other direction, and Ben's status line named Anna.
+        // The other direction.
         let ben_first = ben.read_with(cx, |d, _| d.song.clips.iter().find(|c| !c.name.is_empty()).unwrap().id.clone());
         ben.update(cx, |d, cx| { d.with_edit(cx, |e| e.split(std::slice::from_ref(&ben_first), 4.0)); });
         let want = anna_clips + 1;

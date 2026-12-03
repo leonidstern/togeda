@@ -10,7 +10,7 @@ use project::edit::Editor;
 use project::types::{AutoLane, AutoPt};
 use project::Song;
 
-/// Writes `e` inside an open step. False when the track is protected, the lane would pass its point limit or it holds
+/// Writes `e` inside an open step. False when the lane would pass its point limit or it holds
 /// written ranges (see `Editor::edit_auto`).
 pub fn run(ed: &mut Editor, e: &LaneEdit) -> bool { ed.edit_auto(&e.node, &e.target, &e.remove, &e.put) }
 

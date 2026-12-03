@@ -403,35 +403,6 @@ pub fn paint_all(data: &Data, v: View, ov: &Overlay, bounds: Bounds<Pixels>, win
             window.paint_quad(fill(rect(gx, y + 1.0, gw, th(ti) - 2.0), Hsla { a: 0.25, ..accent }));
             outline(window, gx, y + 1.0, gw, th(ti) - 2.0, accent);
         }
-        // Others in their colors (web canvas.ts): their selected time faint, a ring and their name on the clips they
-        // selected, a frame where a clip they drag would land.
-        for (s0, e0, rws, rgb) in &ov.others.ranges {
-            let (x0, x1) = (x_of(*s0).max(ax - 1.0), x_of(*e0).min(ax + aw + 1.0));
-            if x1 <= x0 { continue; }
-            for &i in rws.iter().filter(|i| (first..last).contains(*i) && !rows.hidden(**i)) {
-                let y = top(i);
-                window.paint_quad(fill(rect(x0, y, x1 - x0, th(i) - 1.0), Hsla { a: 0.12, ..hex(*rgb) }));
-                for x in [x0, x1 - 1.0] { window.paint_quad(fill(rect(x, y, 1.0, th(i) - 1.0), hex(*rgb))); }
-            }
-        }
-        if !ov.others.sel.is_empty() {
-            for i in (first..last).filter(|i| !rows.hidden(*i)) {
-                let y = top(i);
-                for c in tracks[i].clips.iter().filter(|c| c.start_beats < right && c.start_beats + c.len_beats > left) {
-                    let Some((rgb, name)) = ov.others.sel.get(&c.id) else { continue };
-                    let (x0, x1) = (x_of(c.start_beats) + 1.0, x_of(c.start_beats + c.len_beats));
-                    outline(window, x0, y + 1.0, x1 - x0, th(i) - 2.0, hex(*rgb));
-                    let tw = person_tag_w(window, name);
-                    person_tag(window, cx, name, *rgb, (x1 - tw).max(x0), y + 1.0);
-                }
-            }
-        }
-        for &(ti, start, len, rgb) in ov.others.ghosts.iter().filter(|g| (first..last).contains(&g.0) && !rows.hidden(g.0)) {
-            let y = top(ti);
-            let (gx, gw) = (x_of(start) + 1.0, (len * v.ppb) as f32 - 1.0);
-            window.paint_quad(fill(rect(gx, y + 3.0, gw, th(ti) - 6.0), Hsla { a: 0.15, ..hex(rgb) }));
-            outline(window, gx, y + 3.0, gw, th(ti) - 6.0, hex(rgb));
-        }
         if let Some((ti, k, start, len)) = ov.take_ghost.filter(|g| (first..last).contains(&g.0)) {
             let (gy, gh) = match k { Some(k) => (ay + rows.lane_top(ti, k) - v.y_px + 1.0, rows.lane_h() - 2.0), None => (top(ti) + 1.0, th(ti) - 2.0) };
             let (gx, gw) = (x_of(start) + 1.0, (len * v.ppb) as f32 - 1.0);
@@ -458,28 +429,6 @@ pub fn paint_all(data: &Data, v: View, ov: &Overlay, bounds: Bounds<Pixels>, win
             for x in [x_of(s0).round(), x_of(e0).round() - 1.0] {
                 window.paint_quad(fill(rect(x, ay, 1.0, (bottom - ay).max(0.0)), Hsla { a: 0.7, ..hex(theme::DANGER) }));
             }
-        }
-        // Others' playheads: thin lines in their color.
-        for &(beat, rgb) in &ov.people {
-            let x = on_px(x_of(beat));
-            if x >= ax && x <= ax + aw { window.paint_quad(fill(rect(x, ay, 1.0, ah), hex(rgb))); }
-        }
-        // Others' pointers (PUX-41): an arrow in their color with their name beside it.
-        for (beat, ry, rgb, name) in &ov.others.cursors {
-            let (x, y) = (x_of(*beat), ay + ry - v.y_px);
-            if x < ax || x > ax + aw || y < ay - 14.0 || y > ay + ah { continue; }
-            let arrow = |pb: &mut gpui::PathBuilder| {
-                pb.move_to(point(px(x), px(y)));
-                for (dx, dy) in [(12.0, 6.5), (6.5, 8.0), (4.0, 14.0)] { pb.line_to(point(px(x + dx), px(y + dy))); }
-                pb.close();
-            };
-            let mut f = gpui::PathBuilder::fill();
-            arrow(&mut f);
-            if let Ok(p) = f.build() { window.paint_path(p, hex(*rgb)); }
-            let mut st = gpui::PathBuilder::stroke(px(theme::LINE_W));
-            arrow(&mut st);
-            if let Ok(p) = st.build() { window.paint_path(p, hex(theme::WHITE)); }
-            person_tag(window, cx, name, *rgb, x + 10.0, y + 13.0);
         }
         // Playhead
         let px_ = on_px(x_of(v.playhead));
@@ -818,7 +767,7 @@ fn paint_tempo(window: &mut Window, cx: &mut App, t: &super::TempoOv, v: View, o
     });
 }
 
-/// A header's chips after its name (Protected by, Inactive, Time), Record Enable's button and an inactive track's faded controls.
+/// A header's chips after its name (Inactive, Time), Record Enable's button and an inactive track's faded controls.
 /// The clip launcher between the headers and the lanes: scene heads in the ruler row, a strip per track and scene.
 #[allow(clippy::too_many_arguments)]
 fn paint_launcher(l: &LauncherOv, tracks: &[project::Track], rows: &crate::rows::Rows, v: View, ox: f32, oy: f32, ah: f32, first: usize, last: usize, window: &mut Window, cx: &mut App) {
@@ -877,15 +826,6 @@ fn paint_launcher(l: &LauncherOv, tracks: &[project::Track], rows: &crate::rows:
 }
 /// An agent cursor's tag: a square with the agent's initial.
 const AGENT_TAG: f32 = theme::H_CTL_XS - 4.0;
-/// A person's name on their color, for their pointer and the clips they selected (canvas.ts: a small tag, the
-/// page's dark ink on the color).
-fn person_tag(window: &mut Window, cx: &mut App, name: &str, rgb: u32, x: f32, y: f32) {
-    let w = person_tag_w(window, name);
-    window.paint_quad(quad(rect(x, y, w, theme::T_MICRO + 6.0), Corners::all(px(theme::R2)), hex(rgb), Edges::default(), transparent_black(), BorderStyle::default()));
-    text(window, cx, name, x + 6.0, y + 1.0, theme::T_MICRO, hex(theme::PAGE));
-}
-fn person_tag_w(window: &mut Window, name: &str) -> f32 { text_width(window, name, theme::T_MICRO) + 12.0 }
-
 /// A person's color by name (palette.ts personColor: a hash of the name into the colors people take).
 fn person_color(name: &str) -> u32 {
     let h = name.encode_utf16().fold(0u32, |h, u| h.wrapping_mul(31).wrapping_add(u as u32));

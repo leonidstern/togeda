@@ -185,7 +185,7 @@ impl Timeline {
     /// Timebase › Set All Tracks to Bars / Time.
     pub(super) fn all_tracks_timebase(&mut self, tb: &'static str, cx: &mut Context<Self>) {
         let ids: Vec<String> = self.data.project.tracks.iter().map(|t| t.id.clone()).collect();
-        self.write_say(if tb == "bars" { "Set All Tracks to Bars" } else { "Set All Tracks to Time" }, cx, |e| e.set_timebase(&ids, tb));
+        self.write(if tb == "bars" { "Set All Tracks to Bars" } else { "Set All Tracks to Time" }, cx, |e| e.set_timebase(&ids, tb));
     }
 
     // ---------- View, Transport, Audio ----------

@@ -1,17 +1,16 @@
 //! File › Share… (web ShareDialog.tsx, the People tab): signed out, Sign In with Google (the app opens the person's
 //! browser, `editor_core::share::sign_in`); a project that's only on this computer, Put Online and Share (a clean
-//! copy unless Include history is ticked, with what it sends and the Not sent list); an online project, Invite by
-//! email, the people in it and the project link with Copy Link. The sentences and the work are
-//! `editor_core::share`; this file is the sheet. Review (Send for Review), role changes, Remove, Make New Link, the
-//! agent link are the web's still. An online project's owner also gets Stop Sharing… (`editor_core::stop_sharing`):
+//! copy unless Include history is ticked, with what it sends and the Not sent list); an online project, its link for
+//! listening with Copy Link. Nobody else edits a project (Leo 2026-12-03): no invites, roles or member list. The
+//! sentences and the work are `editor_core::share`; this file is the sheet. Review is Send for Review's sheet. An online project's owner also gets Stop Sharing… (`editor_core::stop_sharing`):
 //! a confirm with the online copy to Trash or deleted now, what this Mac lacks coming down, then the project is local.
-use crate::kit::{sheet, theme, Checkbox, FieldEvent, Push, Select, TextField, Tone};
+use crate::kit::{sheet, theme, Checkbox, Push, Select, Tone};
 use crate::panels::audio::LiveOf;
 use crate::panels::Doc;
 use editor_core::share::{self, Online, PutError, PutOpts, SharePlan, Site, Standing};
 use editor_core::share_copy::{self, Placed};
 use editor_core::stop_sharing::{self, StopError, StopOpts};
-use gpui::{App, ClipboardItem, Context, Entity, EventEmitter, FocusHandle, FontWeight, Global, SharedString, Subscription, Window, div, prelude::*, px};
+use gpui::{App, ClipboardItem, Context, Entity, EventEmitter, FocusHandle, FontWeight, Global, SharedString, Window, div, prelude::*, px};
 use std::future::Future;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -74,13 +73,8 @@ pub struct ShareSheet {
     live: LiveOf,
     site: Site,
     stage: Stage,
-    email: Entity<TextField>,
-    typed: String,
-    role: SharedString,
-    /// The line under Invite or under the link ("invite", "link"), and whether it's an error.
+    /// The line under the link or Stop Sharing ("link", "stop"), and whether it's an error.
     msg: Option<(&'static str, String, bool)>,
-    /// The address just invited: its link shows under the line.
-    invited: bool,
     /// The Copy Link button that says Copied.
     copied: Option<String>,
     /// A link change on its way: picks wait for it (and the list's refresh).
@@ -89,7 +83,6 @@ pub struct ShareSheet {
     /// File › Stop Sharing… asked before the stage was read: the confirm shows once it is.
     stop_when_ready: bool,
     focus: FocusHandle,
-    _sub: Subscription,
 }
 impl EventEmitter<ShareEvent> for ShareSheet {}
 
@@ -101,17 +94,7 @@ fn linkbox(s: impl Into<SharedString>) -> gpui::Div { div().flex_1().min_w_0().t
 
 impl ShareSheet {
     pub fn new(doc: Entity<Doc>, live: LiveOf, cx: &mut Context<Self>) -> Self {
-        let mut typed = String::new();
-        let email = cx.new(|cx| { let mut t = TextField::new("Email address", cx); typed = t.keep_draft("share-email", cx); t });
-        let sub = cx.subscribe(&email, |this: &mut Self, _, ev: &FieldEvent, cx| {
-            match ev {
-                FieldEvent::Changed(s) => this.typed = s.clone(),
-                FieldEvent::Submit(_) => this.invite(cx),
-                FieldEvent::Cancel => cx.emit(ShareEvent::Close),
-            }
-            cx.notify();
-        });
-        let mut s = ShareSheet { doc, live, site: Site::from_env(), stage: Stage::Loading, email, typed, role: "editor".into(), msg: None, invited: false, copied: None, linking: false, stop: Stop::default(), stop_when_ready: false, focus: cx.focus_handle(), _sub: sub };
+        let mut s = ShareSheet { doc, live, site: Site::from_env(), stage: Stage::Loading, msg: None, copied: None, linking: false, stop: Stop::default(), stop_when_ready: false, focus: cx.focus_handle() };
         s.load(None, cx);
         s
     }
@@ -125,7 +108,7 @@ impl ShareSheet {
         };
         cx.notify();
     }
-    /// Include history ticked, the files ticked, and the line under Invite, for tests.
+    /// Include history ticked, the files ticked, and the sheet's line, for tests.
     #[cfg(test)]
     pub(crate) fn seen(&self) -> (bool, Vec<String>, Option<String>) {
         let (history, keep) = match &self.stage { Stage::Local(l) => (l.history, l.keep.clone()), _ => (false, vec![]) };
@@ -339,28 +322,6 @@ impl ShareSheet {
     /// Put Online is still running (the sheet may close meanwhile: the shell keeps it until it ends).
     pub fn going(&self) -> bool { self.stopping() || matches!(&self.stage, Stage::Local(l) if l.going.is_some()) }
 
-    pub(crate) fn invite(&mut self, cx: &mut Context<Self>) {
-        let Stage::Online { id, .. } = &self.stage else { return };
-        self.invited = false;
-        let to = match share::invite_email(&self.typed) {
-            Ok(to) => to,
-            Err(e) => { let l = e.clone(); self.email.update(cx, |f, cx| f.set_error(Some(l), cx)); self.msg = Some(("invite", e, true)); return cx.notify(); }
-        };
-        let (id, role, sent) = (id.clone(), self.role.to_string(), to.clone());
-        self.run(cx, move |client, site| async move {
-            sync::Api::new(site.api.clone(), share::credentials(&client, &site)).invite(&id, &to, &role).await
-        }, move |this, got, cx| match got {
-            Ok(status) => {
-                this.msg = Some(("invite", share::invited_line(&sent, &status), false));
-                this.invited = true;
-                this.typed.clear();
-                this.email.update(cx, |f, cx| f.set_text("", cx));
-                this.reload(false, cx);
-            }
-            Err(_) => this.msg = Some(("invite", "Couldn't save the change. Try again.".into(), true)),
-        });
-    }
-
     fn set_link(&mut self, mode: String, cx: &mut Context<Self>) {
         let Stage::Online { id, .. } = &self.stage else { return };
         if self.linking { return; }
@@ -369,21 +330,20 @@ impl ShareSheet {
         self.run(cx, move |client, site| async move {
             sync::Api::new(site.api.clone(), share::credentials(&client, &site)).set_link_mode(&id, &mode).await
         }, |this, got, cx| match got {
-            Ok(()) => { this.msg = None; this.reload(true, cx); }
+            Ok(()) => { this.msg = None; this.reload(cx); }
             Err(_) => { this.linking = false; this.msg = Some(("link", "Couldn't save the change. Try again.".into(), true)); }
         });
     }
 
-    /// The people and the link again, after a change that was saved.
-    /// `link`: after a link change, whose wait ends with this refresh (an invite's refresh leaves it alone).
-    fn reload(&mut self, link: bool, cx: &mut Context<Self>) {
+    /// The link again, after a change that was saved; the link's wait ends with this refresh.
+    fn reload(&mut self, cx: &mut Context<Self>) {
         let Stage::Online { id, .. } = &self.stage else { return };
         let id = id.clone();
         self.run(cx, move |client, site| async move {
             sync::Api::new(site.api.clone(), share::credentials(&client, &site)).project(&id).await
-        }, move |this, got, _| match { if link { this.linking = false; } (got, &mut this.stage) } {
+        }, move |this, got, _| match { this.linking = false; (got, &mut this.stage) } {
             (Ok(new), Stage::Online { info, .. }) => *info = new,
-            (Err(_), _) => this.msg = Some((this.msg.as_ref().map_or("invite", |m| m.0), "The change was saved, but the list couldn't refresh. Close and reopen Share to see it.".into(), true)),
+            (Err(_), _) => this.msg = Some(("link", "The change was saved, but the link couldn't refresh. Close and reopen Share to see it.".into(), true)),
             _ => {}
         });
     }
@@ -470,51 +430,15 @@ impl ShareSheet {
     }
 
     fn online(&self, id: &str, info: &ProjectInfo, note: &Option<String>, cx: &mut Context<Self>) -> gpui::Div {
-        let (owner, can_invite) = (info.role == "owner", matches!(info.role.as_str(), "owner" | "editor"));
-        let address = share::invite_url(&self.site.web, id);
+        let owner = info.role == "owner";
         let view = cx.entity().downgrade();
         // A clean copy went online: this window's project is the one from before sharing, kept on this Mac alone.
         let here = self.project(cx) != id;
         let mut body = div().flex().flex_col().gap(theme::sp(3.)).when_some(note.clone(), |d, n| d.child(grey(n)))
-            .when(here, |d| d.child(grey("This window has the project from before sharing: its edits stay on this Mac. People you invite work in the online copy.")));
-        if can_invite {
-            let v = view.clone();
-            let mut roles = Select::new("invite-role", self.role.clone()).width(120.0).on_change(move |r: &SharedString, _, cx: &mut App| {
-                let r = r.clone();
-                v.update(cx, |s, cx| { s.role = r; cx.notify(); }).ok();
-            });
-            for (id, label) in share::ROLES { roles = roles.option(id, label); }
-            body = body.child(div().flex().flex_col().gap(theme::sp(1.5))
-                .child(head("Invite to project"))
-                .child(div().flex().items_center().gap(theme::sp(2.))
-                    .child(div().flex_1().min_w_0().child(self.email.clone()))
-                    .child(roles)
-                    .child(Push::new("invite", "Invite").tone(Tone::Main).on_click(cx.listener(|this, _, _, cx| this.invite(cx)))))
-                .children(self.line_at("invite"))
-                .when(self.invited && self.msg.as_ref().is_some_and(|m| m.0 == "invite" && !m.2), |d| d.child(div().flex().items_center().gap(theme::sp(2.))
-                    .child(linkbox(address.clone()))
-                    .child(self.copy_button("invite", address.clone(), true, cx)))));
-        }
-        let mut people = div().flex().flex_col().gap(theme::sp(1.5)).child(head("People in this project"));
-        for p in &info.people {
-            let you = if info.me.as_deref() == Some(p.id.as_str()) { " (you)" } else { "" };
-            people = people.child(div().flex().items_center().gap(theme::sp(2.))
-                .child(div().flex_1().min_w_0().flex().flex_col()
-                    .child(div().child(format!("{}{you}", p.name)))
-                    .when(!p.email.is_empty(), |d| d.child(div().text_size(px(theme::T_XS)).text_color(theme::c(theme::FG_2)).child(p.email.clone()))))
-                .child(grey(share::role_name(&p.role).to_string())));
-        }
-        for i in info.invites.iter().flatten() {
-            people = people.child(div().flex().items_center().gap(theme::sp(2.))
-                .child(div().flex_1().min_w_0().flex().flex_col()
-                    .child(div().child(i.email.clone()))
-                    .child(div().text_size(px(theme::T_XS)).text_color(theme::c(theme::FG_2)).child(format!("Invited · {} · joins when they sign in with this email", share::role_name(&i.role)))))
-                .when(can_invite, |d| d.child(self.copy_button(&i.email, address.clone(), false, cx))));
-        }
-        body = body.child(people);
+            .when(here, |d| d.child(grey("This window has the project from before sharing: its edits stay on this Mac. The link plays the online copy.")));
         if let Some(link) = &info.link {
             let v = view.clone();
-            let mut modes = Select::new("link-mode", SharedString::from(link.mode.clone())).width(280.0).disabled(!owner).on_change(move |m: &SharedString, _, cx: &mut App| {
+            let mut modes = Select::new("link-mode", SharedString::from(share::link_mode(&link.mode).to_string())).width(280.0).disabled(!owner).on_change(move |m: &SharedString, _, cx: &mut App| {
                 let m = m.to_string();
                 v.update(cx, |s, cx| s.set_link(m, cx)).ok();
             });
@@ -523,7 +447,6 @@ impl ShareSheet {
             body = body.child(div().flex().flex_col().gap(theme::sp(1.5))
                 .child(head("Project link"))
                 .child(div().flex().child(modes))
-                .when(link.mode == "edit", |d| d.child(danger("Anyone who gets this link can change the project.")))
                 .when_some(url, |d, url| d
                     .child(linkbox(url.clone()))
                     .child(div().flex().items_center().gap(theme::sp(2.))
@@ -551,7 +474,7 @@ impl ShareSheet {
             });
         div().flex().flex_col().gap(theme::sp(2.)).p(theme::sp(2.5)).rounded(px(theme::R2)).border_1().border_color(theme::c(theme::EDGE))
             .child(head("Stop sharing this project?"))
-            .child(grey("Everyone else loses access and review links stop. Togeda first copies everything the project plays that isn't on this Mac, then the project is only here, with its history, comments and versions. Copies people already have stay theirs."))
+            .child(grey("The link and review links stop. Togeda first copies everything the project plays that isn't on this Mac, then the project is only here, with its history, comments and versions."))
             .child(pick)
             .when_some(self.stop.error.clone(), |d, e| d.child(danger(e)))
             .when_some(going.clone(), |d, g| d.child(grey(format!("{g} It goes on if you close this."))))
@@ -570,7 +493,7 @@ impl Render for ShareSheet {
         // The stage is read while the body is built with `cx`: take it out for that long.
         let stage = std::mem::replace(&mut self.stage, Stage::Loading);
         let body = match &stage {
-            Stage::Loading => div().flex().flex_col().gap(theme::sp(2.5)).child(grey("Loading people and link…")).child(cancel(cx)),
+            Stage::Loading => div().flex().flex_col().gap(theme::sp(2.5)).child(grey("Loading the link…")).child(cancel(cx)),
             Stage::Problem(e) => div().flex().flex_col().gap(theme::sp(2.5)).child(grey(e.clone())).child(cancel(cx)),
             Stage::SignedOut { waiting, error } => self.signed_out(*waiting, error, cx),
             Stage::Local(l) => self.local(l, cx),

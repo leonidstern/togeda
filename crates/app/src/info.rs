@@ -331,7 +331,7 @@ impl Render for InfoBar {
                     .children(err.map(|e| div().text_color(theme::c(theme::WARNING)).child(e))),
             ))
             .when(!uploading.is_empty(), |d| d.child(tip(div().id("info-upload").flex_none().whitespace_nowrap().child(uploading),
-                "Your audio is still uploading: collaborators can't hear it until it's up. Keep Togeda open until it's done.")))
+                "Your audio is still uploading: people listening can't hear it until it's up. Keep Togeda open until it's done.")))
             .when(!loading.is_empty(), |d| d.child(tip(div().id("info-loading").flex_none().whitespace_nowrap().child(loading),
                 "The project's audio still coming in: Togeda reads each sound in Audio Files before it plays.")))
             // The Chat's way in (Leo 2026-12-02, rec 9 of the agent chat page: moved from the toolbar): "Chat", and how
