@@ -216,15 +216,6 @@ async fn main() -> std::io::Result<()> {
             "/v1/projects/{id}",
             get(projects::get).patch(projects::patch),
         )
-        .route("/v1/projects/{id}/members", post(projects::add_member))
-        .route(
-            "/v1/projects/{id}/members/{user}",
-            patch(projects::patch_member).delete(projects::remove_member),
-        )
-        .route(
-            "/v1/projects/{id}/invites/{email}",
-            axum::routing::delete(projects::remove_invite),
-        )
         .route(
             "/v1/projects/{id}/link",
             axum::routing::put(projects::put_link),
