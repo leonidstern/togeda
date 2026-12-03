@@ -36,6 +36,8 @@ pub enum Ctx {
     Picture { cut: bool },
     /// The picture window's own menu (timeline_picture_win.rs).
     PictureWindow,
+    /// A track header's Output or Input chooser (its drop-down under the name).
+    Io { track: String, input: bool },
 }
 
 pub struct CtxMenu { pub at: Point<Pixels>, pub what: Ctx }
@@ -203,6 +205,17 @@ impl Timeline {
         }
         cx.notify();
         true
+    }
+
+    /// Opens `what`'s menu at `at` (window points), at least `min_w` wide: the Mac's own menu there, ours elsewhere.
+    pub(super) fn open_ctx(&mut self, what: Ctx, at: Point<Pixels>, min_w: f32, window: &mut Window, cx: &mut Context<Self>) {
+        if crate::kit::menu::native(cx) {
+            let items = self.menu_items(&what, cx);
+            crate::kit::menu::pop_wide(items, at, min_w, window, cx, |_, _| {});
+        } else {
+            self.ctx_menu = Some(CtxMenu { at, what });
+        }
+        cx.notify();
     }
 
     /// The open menu as an element for the timeline to add (None when closed).
@@ -389,6 +402,10 @@ impl Timeline {
             Ctx::Picture { cut } => if *cut { self.cut_items(cx) } else { self.picture_menu(cx) },
             Ctx::PictureWindow => self.picture_window_menu(cx),
             Ctx::Insert { track, unit } => self.insert_menu(track, unit, cx),
+            Ctx::Io { track, input } => {
+                let pairs = self.mix.read(cx).interface_pairs;
+                crate::mixer::io_menu(&song, track, *input, pairs, &doc)
+            }
             Ctx::Main => {
                 // Main's volume lane: Off and Read are shared, Touch and Latch are mine (Pro Tools' modes).
                 let Some(node) = song.main.as_ref().map(|m| m.id.clone()) else { return vec![] };

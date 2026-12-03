@@ -280,6 +280,10 @@ follow, add one line here in the same PR.
   inside the header (debossed under each track and down the right edge); Main's the same.
   The lighter panels recipe (Leo 2026-12-03, "do it"): Clip View, plug-in cards, mixer strips, browser, Chat box, Export
   and the roll's fields (fill-3 fields, no black lines, debossed dividers via `kit::groove`); Session View not (P-d).
+- Track headers are Live's grid (Leo 2026-12-03, option 1 of the compact header page, "do pr on compact trackhead"):
+  name on one line with the chat button, Out under it, plug-ins on one line; number, S and Record Enable over volume
+  and pan on the right; a track 84 px or taller (`header::TALL_H`) shows In and every plug-in one per line. Headers
+  never grow for their plug-ins (the person's height or 64). No per-track In/Auto/Off monitoring yet.
 - A selected track is lit as in Live: its header (fill-2 twice) and its lane (fill-3) a step lighter (Leo 2026-12-03,
   "selecting track should be more visible", look 1).
   Browser layout (Leo 2026-12-03, the Bitwig sketch on the labit browser page: "keep this one but reimagine font size
