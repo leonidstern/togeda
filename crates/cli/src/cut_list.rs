@@ -33,7 +33,6 @@ pub fn jset(o: &mut J, k: &str, v: J) { if let J::Obj(a) = o { if let Some(x) = 
 fn need(ok: bool, why: impl Into<String>) -> R<()> { if ok { Ok(()) } else { Err(why.into()) } }
 fn fin(v: &Value) -> Option<f64> { match v { Value::Number(x) => x.as_f64().filter(|x| x.is_finite()), _ => None } }
 pub fn r6(x: f64) -> f64 { ((x * 1e6) + 0.5).floor() / 1e6 }
-pub fn r3(x: f64) -> f64 { ((x * 1000.0) + 0.5).floor() / 1000.0 }
 fn clamp(x: f64, a: f64, b: f64) -> f64 { x.max(a).min(b) }
 pub fn plain_src(t: &str) -> bool { !t.is_empty() && t.encode_utf16().count() <= 255 && !t.contains('/') && !t.contains('\\') && !t.starts_with('.') && t != ".." }
 fn is_color(t: &str) -> bool {

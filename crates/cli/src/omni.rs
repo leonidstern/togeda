@@ -176,7 +176,6 @@ fn omni_hex(v: f64) -> String {
     if t.is_empty() { "0".into() } else { t.to_string() }
 }
 fn omni_value(h: &str) -> f64 { f32::from_bits(h.bytes().fold(0u32, |a, c| a.wrapping_mul(16).wrapping_add((c as char).to_digit(16).unwrap_or(0)))) as f64 }
-fn r3(x: f64) -> f64 { js_round(x * 1000.0) / 1000.0 }
 
 /// Where a part's patches are, by its role (Omnisphere's categories).
 fn part_categories(role: &str) -> Option<Vec<&'static str>> {

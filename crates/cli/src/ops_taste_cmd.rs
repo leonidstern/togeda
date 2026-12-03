@@ -1,4 +1,4 @@
-#![allow(dead_code, clippy::unnecessary_sort_by, clippy::manual_map, clippy::manual_is_multiple_of, clippy::manual_memcpy, clippy::unnecessary_unwrap)]
+#![allow(clippy::unnecessary_sort_by, clippy::manual_map, clippy::manual_is_multiple_of, clippy::manual_memcpy, clippy::unnecessary_unwrap)]
 //! `togeda taste …` (togeda.ts `taste`, `tasteCheck`, `tasteDecide`, `learnDecisions`, `tasteRank`, `playQueue`):
 //! profiles (add, list, show, remove, check), decisions (decide, learn), what the words learned (words) and rank.
 //! Not ported: measuring an
@@ -10,7 +10,7 @@ use crate::ops_midi::{fnum, home};
 use crate::ops_taste::*;
 use crate::taste::*;
 use crate::taste_profile::*;
-use crate::util::{basename, iso, js_round, now_ms, resolve, sha1_hex};
+use crate::util::{basename, is_link, iso, js_round, now_ms, resolve, sha1_hex};
 use anyhow::{anyhow, bail, Result};
 use loro::ToJson;
 use serde_json::Value;
@@ -87,7 +87,6 @@ pub fn taste(a: &Args, as_json: bool, agent: &str) -> Result<String> {
 
 // ---------- add ----------
 
-fn is_link(x: &str) -> bool { let l = x.to_lowercase(); l.starts_with("http://") || l.starts_with("https://") }
 
 /// audioUnder(folders, /\.(wav|wave|aif|aiff|flac|mp3|m4a)$/i, 5000), the folder's files, sorted.
 fn audio_in(root: &Path, max: usize) -> Vec<String> {
@@ -236,11 +235,7 @@ fn link_key(url: &str) -> String {
     format!("played:{head}{keep}")
 }
 fn link_music_file(key: &str) -> PathBuf { taste_dir().join("links").join("music").join(format!("{}.json", &sha1_hex(key.as_bytes())[..20])) }
-fn listen_bin() -> Option<PathBuf> {
-    if let Ok(p) = std::env::var("TOGEDA_LISTEN_BIN") { return if p.is_empty() { None } else { Some(PathBuf::from(p)) }; }
-    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-    [root.join("build-bridge/togeda-listen"), root.join("build/togeda-listen")].into_iter().find(|p| p.exists())
-}
+fn listen_bin() -> Option<PathBuf> { crate::util::find_tool("TOGEDA_LISTEN_BIN", "togeda-listen") }
 fn measures_of(j: Option<&J>) -> Measures {
     match j { Some(J::Obj(o)) => Measures(o.iter().map(|(k, v)| (k.clone(), if let J::Num(x) = v { Some(*x) } else { None })).collect()), _ => Measures::default() }
 }
@@ -549,7 +544,7 @@ pub fn profile_words(p: &Profile) -> Option<J> {
 pub fn taste_check(target: &str, name: &str) -> Result<(J, String)> {
     let Some(p) = load_profile(name)? else { bail!("no taste profile \"{name}\" (taste list; taste add {name} <files>)") };
     if p.songs.is_empty() { bail!("{name} has no songs yet"); }
-    let h = hear_any(target, true)?;
+    let h = hear_any(target)?;
     let heard = &h.heard;
     let ms = measure(heard, h.bars_per_chord);
     let tr = transitions(heard);
@@ -591,7 +586,7 @@ pub fn taste_check(target: &str, name: &str) -> Result<(J, String)> {
 fn decide(pos: &[String], as_json: bool) -> Result<String> {
     let (path, kind, rf) = (pos.first(), pos.get(1), pos.get(2));
     let (Some(path), Some(kind)) = (path, kind.filter(|k| *k == "keep" || *k == "revert")) else { bail!("taste decide <project> keep|revert [<edit id> | last]") };
-    let mut o = crate::project::open(path)?;
+    let mut o = crate::project::Writing::unnamed(path)?;
     let sg = o.ed.song();
     let done: Vec<String> = sg.agent_decisions.iter().filter_map(|d| d.get("edit").and_then(Value::as_str).map(str::to_string)).collect();
     drop(sg);
@@ -602,8 +597,7 @@ fn decide(pos: &[String], as_json: bool) -> Result<String> {
     if kind == "revert" { let r = o.ed.revert_agent_edit(&e)?; said = format!(" ({} put back{})", r.put, if r.kept > 0 { format!(", {} newer kept", r.kept) } else { String::new() }); }
     let d = obj(vec![("kind", s(kind.clone())), ("edit", s(e.id.clone())), ("by", s(e.by.clone())), ("what", s(e.what.clone())), ("at", n(now_ms()))]);
     o.ed.doc.get_list("agentDecisions").push(crate::plan::j_loro(&d)).map_err(|x| anyhow!("{x}"))?;
-    o.ed.commit();
-    crate::project::save(&mut o)?;
+    o.save(false)?;
     Ok(if as_json { obj(vec![("ok", J::Bool(true)), ("command", s("taste decide")), ("result", obj(vec![("kind", s(kind.clone())), ("edit", s(e.id.clone())), ("by", s(e.by.clone())), ("what", s(e.what.clone()))]))]).compact() }
         else { format!("{} {}: {}{said}", if kind == "keep" { "kept" } else { "reverted" }, e.by, e.what) })
 }
@@ -697,7 +691,7 @@ fn feat_j(x: &Feat) -> J { J::Obj(FEATURES.iter().enumerate().map(|(i, f)| (f.to
 fn features_at(o: &crate::project::Open, a: f64, z: f64, notes: f64) -> Result<Feat> {
     let sg = o.ed.song();
     if crate::render::song_end(&sg) <= 0.0 { return Ok(region_features(&Ear::default(), a, z, -70.0, notes, &[])); }
-    let h = hear_project(o, &sg, false, None, false)?;
+    let h = hear_project(o, &sg, false, None)?;
     Ok(region_features(&h.heard.ear, a, z, h.lufs.unwrap_or(-70.0), notes, &transitions(&h.heard)))
 }
 /// How many notes differ between two states, over all MIDI clips.

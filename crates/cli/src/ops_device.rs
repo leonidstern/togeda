@@ -293,8 +293,6 @@ pub fn global(rest: &[String]) -> Option<Result<String>> {
     })())
 }
 
-pub fn is_device_file(p: &Path) -> bool { p.extension().is_some_and(|x| x == "togeda-device") }
-
 pub const OPS_DEVICE: &[Op] = &[
     Op { name: "device", usage: "device <project> <track|main> add <file|name> [--at n] | edit <n> <file> | show <n> | export <n> <file> | save <n> | map <n> <output> <plug-in>/<parameter> [--depth v] | unmap <n> [<output> <plug-in>/<parameter>] | sidechain <n> <track>|none;  device check <file> [--program] | blocks | test <file> [--in <audio>] [--out <wav>] [--bpm n] | save <file> | list",
         write: true,

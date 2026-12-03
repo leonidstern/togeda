@@ -1288,6 +1288,10 @@ follow, add one line here in the same PR.
   does routing (route, group, vca, mix-group), the tempo map (steps, ramps,
   signatures), Commit Track, Delete Time / Insert Silence and Conform to a new
   cut (`togeda-picture --prints`).
+- One code path for the app and `togeda` (Leo 2026-12-03, "do recs" 1-3 of the CLI cleanup, PR #648): the engine
+  snapshot is built only by `togeda_snapshot::song::input`, keeping audio in Audio Files and BWF stamps only by
+  `project::import` (`keep`, `stamped_places`, `start_seconds`), scales and Quantize only by `project::music`; the CLI
+  never keeps a copy of these.
 - CLI behavior picks (Leo 2026-12-03, "do recs" on the 8 picks of the CLI specs, crates/cli/spec): values out of range are
   refused with a usage error naming the range, never clamped; track names stay unique ("Kick 2", renaming onto a taken
   name refused), returns are Return A-D, a taken mix group name is refused; a track name matches in any case when no

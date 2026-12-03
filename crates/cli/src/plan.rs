@@ -1,5 +1,6 @@
 //! The Plan (src/arrange/plan.ts, scripts/headless/plan.ts and generative/score.ts's plan part): the person's intent
 //! and the score plan in meta `scorePlan`, read and written as plain JSON, and the view `togeda plan` prints.
+use crate::util::{r1};
 use crate::json::*;
 use crate::midi::{scale_name, song_scale};
 use crate::util::iso;
@@ -48,7 +49,6 @@ pub fn parse_energy(text: &str) -> Result<Vec<EnergyMark>> {
     Ok(out)
 }
 fn lvl(m: &EnergyMark) -> Option<f64> { if let Level::N(x) = m.level { Some(x) } else { None } }
-fn r1(x: f64) -> f64 { crate::util::round_to(x, 1) }
 
 /// plan.ts energyBars.
 pub fn energy_bars(marks: &[EnergyMark], bars: usize) -> (Vec<f64>, Vec<bool>) {

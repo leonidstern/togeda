@@ -3,6 +3,7 @@
 //! really starts, the loops of 1-16 bars in it ranked by how clean their seam is. Pure: the audio, its beats and
 //! hits in, the candidates out. Float32 stores stay float32 (as the Float32Arrays of the TypeScript are) so the
 //! numbers are the same ones.
+use crate::util::{r1, r2};
 use crate::util::js_round;
 use std::collections::{BTreeSet, HashMap};
 
@@ -40,8 +41,6 @@ pub struct Loop {
     pub notes: Vec<String>, pub also: Option<Vec<usize>>,
 }
 
-fn r1(x: f64) -> f64 { js_round(x * 10.0) / 10.0 }
-fn r2(x: f64) -> f64 { js_round(x * 100.0) / 100.0 }
 fn db(x: f64) -> f64 { 10.0 * (x + 1e-12).log10() }
 
 // ---------- FFT ----------

@@ -1,5 +1,6 @@
 //! `process` (togeda.ts, Render with Plug-in): the clips' audio as it plays now, with 2 s handles, through one plug-in, as a
 //! new step on top of the clip's `pv` (the original kept). Clips cut or copied from one recording are processed together.
+use crate::project::song;
 use crate::args::Args;
 use crate::hits::{audio_paths, pcm_of};
 use crate::host::{takes_turns, Host};
@@ -53,42 +54,7 @@ fn bext_chunk(at: f64, description: &str, channels: usize) -> Vec<u8> {
     out
 }
 
-/// togeda.ts `floatWav`: 32-bit float at 48 kHz with `chunk` before the data.
-fn float_wav(chs: &[Vec<f32>], chunk: &[u8]) -> Vec<u8> {
-    let (k, n) = (chs.len(), chs[0].len());
-    let data = n * 4 * k;
-    let mut b = Vec::with_capacity(44 + chunk.len() + data);
-    b.extend(b"RIFF"); b.extend(((4 + 24 + chunk.len() + 8 + data) as u32).to_le_bytes()); b.extend(b"WAVE");
-    b.extend(b"fmt "); b.extend(16u32.to_le_bytes()); b.extend(3u16.to_le_bytes()); b.extend((k as u16).to_le_bytes());
-    b.extend(48000u32.to_le_bytes()); b.extend((48000u32 * 4 * k as u32).to_le_bytes()); b.extend((4 * k as u16).to_le_bytes()); b.extend(32u16.to_le_bytes());
-    b.extend(chunk);
-    b.extend(b"data"); b.extend((data as u32).to_le_bytes());
-    for i in 0..n { for c in chs { b.extend(c[i].to_le_bytes()); } }
-    b
-}
 
-/// model.ts `startSeconds`: seconds since midnight at the project's start (a BWF time stamp's clock).
-fn start_seconds(s: &togeda_project::types::Song) -> Result<f64> {
-    // timecode.ts nearestRate: the listed rate nearest to `want`
-    let nearest = |want: f64| {
-        let rates = [24000.0 / 1001.0, 24.0, 25.0, 30000.0 / 1001.0, 30.0, 50.0, 60000.0 / 1001.0, 60.0];
-        let mut best = 24.0;
-        for r in rates { if (r - want).abs() < (best - want).abs() - 1e-9 { best = r; } }
-        best
-    };
-    let (frames, fps) = if let Some(v) = &s.picture.video {
-        // With a picture: its first frame's timecode, less where it plays in the project (model.ts startTc).
-        let fps = s.picture.rate.as_ref().and_then(Value::as_array).and_then(|r| r.first()).and_then(Value::as_f64).map_or(24000.0 / 1001.0, nearest);
-        (v.get("tc").and_then(Value::as_f64).unwrap_or(f64::NAN) - s.picture.at.max(0.0) * fps, fps)
-    } else {
-        match s.picture.start_tc.as_ref().and_then(Value::as_array) {
-            Some(v) => (v.first().and_then(Value::as_f64).unwrap_or(0.0), nearest(v.get(1).and_then(Value::as_f64).unwrap_or(25.0))),
-            None => (0.0, 25.0),
-        }
-    };
-    let day = fps.round() * 86400.0;
-    Ok((((frames % day) + day) % day) / fps)
-}
 
 fn proc_at(pv: Option<&Value>) -> f64 {
     pv.and_then(|p| { let on = p["on"].as_f64()?; if on > 0.0 { p["steps"].get(on as usize - 1)?["at"].as_f64() } else { None } }).unwrap_or(0.0)
@@ -221,7 +187,7 @@ fn process(o: &mut Open, a: &Args) -> Result<Out> {
             // A 32-bit float WAV, time stamped where its first frame plays in the project (bwf.ts), into Audio Files.
             let map = sg.tempo.as_ref().expect("tempo map");
             let frames_at = js_round(map.frame_at(c.span.s));
-            let stamp = (start_seconds(&sg)? + (frames_at - (c.span.o + proc_at(pv.as_ref()) - at)) / RATE).max(0.0);
+            let stamp = (togeda_project::import::start_seconds(&sg) + (frames_at - (c.span.o + proc_at(pv.as_ref()) - at)) / RATE).max(0.0);
             let name = slice_chars(&sanitize(&format!("{} {}", c.name, plugin.1)), 60);
             let file = std::env::temp_dir().join(format!("{name} {}.wav", &uuid().replace('-', "")[..6]));
             std::fs::write(&file, float_wav(&out, &bext_chunk(stamp, &name, out.len())))?;
@@ -257,7 +223,6 @@ fn process(o: &mut Open, a: &Args) -> Result<Out> {
     Ok(Out::Text(format!("rendered {}", said.join("; "))))
 }
 
-fn song(o: &Open) -> std::rc::Rc<togeda_project::Song> { o.ed.song() }
 fn slice_chars(n: &str, k: usize) -> String { let u: Vec<u16> = n.encode_utf16().take(k).collect(); String::from_utf16_lossy(&u) }
 
 fn steps_len(v: &Value) -> usize { v["steps"].as_array().map_or(0, Vec::len) }

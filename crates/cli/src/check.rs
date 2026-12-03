@@ -4,13 +4,12 @@ use crate::midi::{drum_name, in_scale, map, pitch_name, scale_name, song_scale, 
 use crate::ops_midi::read_bars;
 use crate::plan::{chord_at_bar, chord_classes, energy_sections, ScorePlan, EnergySection};
 use crate::json::num;
-use crate::util::{js_round, round_to};
+use crate::util::{js_round, r1, uniq};
 use anyhow::Result;
 use togeda_project::tempo::PPQ;
 use togeda_project::types::Song;
 
 const RATE: f64 = 48000.0;
-fn r1(x: f64) -> f64 { round_to(x, 1) }
 fn mean(v: &[f64]) -> f64 { if v.is_empty() { 0.0 } else { v.iter().sum::<f64>() / v.len() as f64 } }
 fn maxf(v: impl IntoIterator<Item = f64>) -> f64 { v.into_iter().fold(f64::NEG_INFINITY, f64::max) }
 fn minf(v: impl IntoIterator<Item = f64>) -> f64 { v.into_iter().fold(f64::INFINITY, f64::min) }
@@ -23,7 +22,6 @@ const KIT_WORDS: &[&str] = &["kick", "snare", "hat", "clap", "crash", "ride", "t
 const RISER: &[&str] = &["riser", "sweep", "uplift", "swell"];
 const FLAT: [&str; 12] = ["C", "C#", "D", "Eb", "E", "F", "F#", "G", "Ab", "A", "Bb", "B"];
 fn range(a: f64, b: f64) -> String { if a == b { format!("bar {}", num(a)) } else { format!("bars {}-{}", num(a), num(b)) } }
-fn uniq(v: impl Iterator<Item = String>) -> Vec<String> { let mut o: Vec<String> = vec![]; for x in v { if !o.contains(&x) { o.push(x); } } o }
 
 // ---------- generative/score.ts: drum pieces and note energy ----------
 

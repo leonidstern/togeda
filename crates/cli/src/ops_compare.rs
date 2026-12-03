@@ -1,4 +1,4 @@
-#![allow(clippy::type_complexity, dead_code, clippy::manual_range_contains, clippy::needless_range_loop, clippy::redundant_closure, clippy::assigning_clones, clippy::useless_asref, clippy::unnecessary_to_owned)]
+#![allow(clippy::type_complexity, clippy::manual_range_contains, clippy::needless_range_loop, clippy::redundant_closure, clippy::assigning_clones, clippy::useless_asref, clippy::unnecessary_to_owned)]
 //! `compare` and `match` (web/scripts/headless/togeda.ts `compare`, `streaming`, `eqMatch`): the mix next to references,
 //! to itself before the last run or to another project, and the EQ that follows from the gaps. `compare --deep` is
 //! ops_compare_deep.rs; `compare --taste` is a `taste check` of the project.
@@ -6,7 +6,8 @@ use crate::args::Args;
 use crate::json::*;
 use crate::ops_core::Out;
 use crate::ops_fx::find_plugin;
-use crate::ops_measure::{analyze, at, list, look_at_file, nf, r1, sf};
+use crate::ops_measure::{analyze, at, list, look_at_file, nf, sf};
+use crate::util::r1;
 use crate::ops_midi::home;
 use crate::ops_spectrum::hz_text;
 use crate::project::Open;
