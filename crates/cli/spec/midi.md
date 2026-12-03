@@ -70,7 +70,12 @@ Like: Pro Tools Create MIDI Clip / Logic Create MIDI Region / Live Insert MIDI C
 - MIDI-8: a new clip where a MIDI clip already starts or overlaps on that track's lane is refused (1, nothing saved),
   naming the clip: `Bass already has a MIDI clip there: #c12 "Bass 1" (bars 5-9): add notes to it with togeda notes
   <project> #c12 --add …`. Touching clips (one starts where the other ends) are fine; no clip is ever stacked.
-- MIDI-9: a note starting at or after the clip's end is refused or warned about (it would never play).
+- MIDI-9: a note starting at or after its clip's end would never play, so the clip is lengthened to the bar line after
+  the last written note's end (`<clip> lengthened to bar N for notes past its end` on stderr). A loop (`ml`) that
+  covered the whole clip grows with it; a shorter loop stays. Every clip of an alias group is lengthened the same
+  way. If a clip would run into the next clip on its lane the run is refused (1, nothing saved), naming that clip and
+  its bar. Applies to every command that writes notes into a clip (`midi --notes`, `notes --add`, `bars --add`, score
+  writes). A note that starts inside the clip and rings past its end does not lengthen it.
 - MIDI-10: `--dry-run` prints `+ <track>: clip <name> at <bar> #<id>` and saves nothing.
 
 ## notes
@@ -169,8 +174,8 @@ Like: Pro Tools MIDI Editor with a timeline selection / Logic piano roll on a ma
   pitch. Read-only.
 - BARS-2: `--add json` puts notes at beats from the first bar into the clip under each note; with no clip there
   it makes a MIDI clip over exactly those bars.
-- BARS-3: a note landing past the end of the clip it goes into extends that clip or gets a new one; it is never
-  written where it can't play.
+- BARS-3: a note landing past the end of the clip it goes into extends that clip (MIDI-9); it is never written where
+  it can't play.
 - BARS-4: `--clear` deletes the notes that start in those bars; notes that start earlier and ring in stay.
 - BARS-5: `--replace json` is `--clear` then `--add`, one commit. Prints `bars <r> on <track>: <k> taken out, <m> put in`.
 - BARS-6: a bar range like 0-2, 3-2 or "abc" is usage (2). An audio track is refused (GEN-6).
@@ -366,8 +371,6 @@ Like: Live Drum Rack from slices / Logic Quick Sampler; Togeda's Combine N Track
 
 ## Gaps
 
-- MIDI-9/BARS-3: notes past the clip's end are accepted and never play (`bars 1-4 --add` at beat 12 went into a
-  clip ending at bar 3).
 - COPYB-2: `--tool hold`, `thin` and `strokes` are still refused as "no tool" (transpose works).
 - CHECK-5: `check --mix` isn't ported ("isn't ported to the Rust CLI yet").
 - KITT-3: on Linux with the stand-in render, `kit <p> "One Kit"` says "0 pads", names pads "Kit Bass 2" three times

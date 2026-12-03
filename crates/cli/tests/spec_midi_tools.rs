@@ -421,9 +421,8 @@ fn bars_add_writes_into_the_clip_under_each_note_or_makes_a_clip_over_those_bars
     assert_eq!((clips[1]["at"].as_str().unwrap(), clips[1]["to"].as_str().unwrap()), ("5.1.1", "7.1.1"));
 }
 
-// BARS-3 (gap)
+// BARS-3
 #[test]
-#[ignore = "gap MIDI-9/BARS-3: `bars 1-4 --add` at beat 12 went into a clip ending at bar 3 and never plays"]
 fn bars_add_never_writes_a_note_where_it_cannot_play() {
     let h = Home::new("bars3");
     let p = h.project();
@@ -564,6 +563,20 @@ fn alias_links_clips_and_an_edit_on_any_member_reaches_every_member_with_the_sam
     p.good("transform", &[&format!("#{a}"), "length", "--length", "0.5"]);
     assert_eq!(p.notes(&a), p.notes(&b));
     assert!(p.notes(&b).iter().all(|n| approx(n["length"].as_f64().unwrap(), 0.5)));
+}
+
+// ALIAS-1 / MIDI-9
+#[test]
+fn a_note_past_the_end_lengthens_every_clip_of_an_alias_group_or_none() {
+    let h = Home::new("alias9");
+    let p = h.project();
+    let (a, b) = two_keys_clips(&p);
+    p.good("alias", &[&format!("#{a}"), &format!("#{b}")]);
+    let before: Vec<String> = p.track("Keys")["clips"].as_array().unwrap().iter().map(|c| c["to"].as_str().unwrap().to_string()).collect();
+    p.good("notes", &[&format!("#{b}"), "--add", r#"[{"pitch":"G3","at":5,"length":1}]"#]);
+    let after: Vec<String> = p.track("Keys")["clips"].as_array().unwrap().iter().map(|c| c["to"].as_str().unwrap().to_string()).collect();
+    assert!(before.iter().zip(&after).all(|(x, y)| x != y), "{before:?} -> {after:?}");
+    assert_eq!(p.notes(&a), p.notes(&b));
 }
 
 // ALIAS-3

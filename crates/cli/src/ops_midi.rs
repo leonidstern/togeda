@@ -38,7 +38,7 @@ pub const OPS4: &[Op] = &[
     Op { name: "transform", usage: "transform <project> <#clip | track> <quantize|velocity|spread|feel|fit|humanize|reverse|invert|stretch|length|transpose|thin|hold|strokes> [--take <drummer take or saved part> --amount 0-1 --as kick|snare|hat|all] [--semitones n | --in-scale --steps n] [thin: --grid 1/8 --bars a-b] [hold: --gap beats] [strokes: --grid 1/16 --push 100 --pull 62 --lean 0,6,2,9 (ms) --breathe 4 --rest 2 --ghost 0.8 --fill] [--of velocity|chance --width % --shift n --scatter n] [--ids a,b] [--grid 1/16] [--strength 0-1] [--swing 0-1] [--groove <name> --feel 0-1] [--ends] [--amount beats] [--factor n] [--length beats] [--from v] [--to v]",
         write: true, help: "a note tool on a MIDI clip's notes (all, or --ids), as the piano roll's; feel: a real drummer's (or a saved part's) timing and accents per 16th on what you wrote, re-centred on the grid (--take, --amount, --as for a one-sound track)", run: transform_op },
     Op { name: "bars", usage: "bars <project> <track> <5-8> [--clear] [--add json | --replace json | --file notes.json]", write: true,
-        help: "a MIDI track's notes in some bars: read (no flags), add, clear or replace (at: beats from the first bar)", run: bars },
+        help: "a MIDI track's notes in some bars: read (no flags), add, clear or replace (at: beats from the first bar); notes past a clip's end lengthen it to the next bar line (refused if another clip is in the way)", run: bars },
     Op { name: "grid", usage: "grid <project> <5-8> [--tracks Bass,Keys] [--step 1/16]", write: false, help: "MIDI tracks' notes in some bars as a step grid (X loud, x, o soft, - holds), to read like a drum machine", run: grid },
     Op { name: "role", usage: "role <project> <track> <drums|bass|chords|lead|pad|none>", write: true, help: "what a track's part does: drum names, the harmony check and agents read it", run: role },
     Op { name: "alias", usage: "alias <project> <#clip> <#clip>… | alias <project> <#clip> --unlink", write: true,
@@ -439,6 +439,7 @@ pub fn edit_bars(o: &mut Open, track: &str, bars: &str, clear: bool, add: &[Valu
             clips = vec![song(o).clips.iter().find(|c| c.id == id).map(|c| (**c).clone()).unwrap()];
         }
         let first = bars.split('-').next().unwrap_or("");
+        let mut reach: std::collections::BTreeMap<String, (f64, f64)> = Default::default();
         for (i, nv) in add.iter().enumerate() {
             let p = pitch_of(nv.get("pitch").unwrap_or(&Value::Null));
             let at = nv.get("at").and_then(Value::as_f64);
@@ -452,10 +453,14 @@ pub fn edit_bars(o: &mut Open, track: &str, bars: &str, clear: bool, add: &[Valu
             let sg = song(o);
             let e = NoteEdit { id: None, p: p as f64, t: js_round(source_tick(&sg, &c, tt)).max(0.0), d: js_round(len * PPQ).max(1.0), v: js_round(vel), lk: None, c: Some(cc), r: Some(rr), off: None, op: Some(op) };
             drop(sg);
+            let (s0, e0) = (e.t, e.t + e.d);
             let r = o.ed.edit_notes_full(&c.id, &[e], &[], false, true);
+            if r.ids.is_some() { let x = reach.entry(c.id.clone()).or_insert((s0, e0)); x.0 = x.0.max(s0); x.1 = x.1.max(e0); }
             locked += r.locked;
             if r.ids.is_some_and(|v| !v.is_empty()) { made += 1; }
         }
+        // Notes past a clip's end lengthen it, or refuse when the next clip is in the way (MIDI-9).
+        for (id, (s0, e0)) in reach { crate::ops_mix::lengthen_for_notes(o, &id, s0, e0)?; }
     }
     o.ed.commit();
     locked_note(locked);

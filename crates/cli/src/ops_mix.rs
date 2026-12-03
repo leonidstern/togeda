@@ -40,7 +40,7 @@ pub const OPS2: &[Op] = &[
     Op { name: "midi", usage: "midi <project> <track> --at <bar> [--bars n] [--notes json | --file notes.json] [--name n] [--loop beats]", write: true,
         help: "a MIDI clip with notes (pitch C3 = middle C, at and length in beats from its start); --loop repeats its first beats to its end; refused where a MIDI clip already is (add notes to that one)", run: midi },
     Op { name: "notes", usage: "notes <project> <#clip> [--ids id,id] [--add json | --file notes.json] [--remove id,id] [--clear]", write: true,
-        help: "a MIDI clip's notes: read (no flags; --ids: only those, as a comment on notes names them), add, remove or replace (--clear --add)", run: notes },
+        help: "a MIDI clip's notes: read (no flags; --ids: only those, as a comment on notes names them), add, remove or replace (--clear --add); notes added past the clip's end lengthen it to the next bar line (refused if another clip is in the way)", run: notes },
     Op { name: "auto", usage: "auto <project> <track|main> [vol|pan|<plug-in>/<parameter>] [<bar>=<value>[!]…] [--clear] [--from <bar> --to <bar>] [--shape duck|ramp|sine|triangle|saw|square --from <bar> --to <bar> [--every 1/4] [--low v --high v | --depth v] [--start v --end v]]", write: true,
         help: "automation: volume (dB), pan (-1..1) or any plug-in parameter (0..1, as \"Pro-Q 3/Gain\" or \"1/gain\"): list, put points (5=-6 9.3=0; 5=-6! holds it until the next point, which jumps), clear all or a range; no lane lists the track's lanes; --shape draws a duck (sidechain pump), a ramp (a riser, a filter opening) or an LFO over a range", run: auto },
     Op { name: "warp", usage: "warp <project> <#clip…> on|off [--bpm <its tempo>] [--mode complex|repitch|beats] [--transpose -48..48] [--formants]", write: true,
@@ -410,6 +410,55 @@ fn midi(o: &mut Open, a: &Args) -> Result<Out> {
     t(format!("MIDI clip on {} at {}, {} notes  #{id}", tr.name, bar(&sg, c.span.s), c.notes.as_ref().map_or(0, |n| n.len())))
 }
 
+/// MIDI-9: notes written at source ticks up to `start_max` (the latest start) and `end_max` (the latest end) into `clip`
+/// and its alias peers. A clip with a note starting at or past its end is lengthened to the bar line after the last
+/// note's end (a loop that covered the whole clip grows with it); a clip that would run into the next one on its lane
+/// is refused naming it. Nothing is saved on a refusal (the run fails before its commit).
+pub(crate) fn lengthen_for_notes(o: &mut Open, clip: &str, start_max: f64, end_max: f64) -> Result<()> {
+    let mut group = vec![clip.to_string()];
+    group.extend(o.ed.aliases_of(clip));
+    let sg = song(o);
+    let m = crate::midi::map(&sg);
+    let mut plan: Vec<(String, f64)> = vec![];
+    for id in &group {
+        let Some(c) = sg.clips.iter().find(|c| &c.id == id) else { continue };
+        if crate::midi::on_timeline(&sg, c, start_max) < c.end_tick - 1e-6 { continue; }
+        let end = crate::midi::on_timeline(&sg, c, end_max);
+        let new_end = m.tick_of_bar((m.bar_at(end) - 1e-6).ceil()).max(c.end_tick + 1.0);
+        if let Some(n) = sg.clips.iter().filter(|x| x.id != c.id && x.span.t == c.span.t && x.lane == c.lane && x.span.s >= c.span.s && x.span.s < new_end).min_by(|a, b| a.span.s.partial_cmp(&b.span.s).unwrap()) {
+            bail!("{} \"{}\" would have to run to bar {} for its notes but #{} \"{}\" starts at bar {}: move the notes or that clip first", format!("#{}", c.id), c.name, whole_bar(&sg, new_end), n.id, n.name, whole_bar(&sg, n.span.s));
+        }
+        plan.push((c.id.clone(), new_end));
+    }
+    drop(sg);
+    for (id, new_end) in plan {
+        let old_len = { let sg = song(o); sg.clips.iter().find(|c| c.id == id).map_or(0.0, |c| c.end_tick - c.span.s) };
+        for _ in 0..4 {
+            let sg = song(o);
+            let c = sg.clips.iter().find(|c| c.id == id).unwrap().clone();
+            let len = c.end_tick - c.span.s;
+            if c.end_tick >= new_end - 0.5 || !(len > 0.0) { break; }
+            let before = c.end_tick;
+            let mut span = c.span.clone();
+            span.n = c.span.n * (new_end - c.span.s) / len;
+            drop(sg);
+            o.ed.set_span(&id, span, false);
+            o.ed.commit();
+            if song(o).clips.iter().find(|x| x.id == id).is_none_or(|x| x.end_tick <= before) { bail!("{id} can't be lengthened (is it locked?)"); }
+        }
+        let sg = song(o);
+        let c = sg.clips.iter().find(|c| c.id == id).unwrap().clone();
+        if let Some((ls, ll)) = c.ml {
+            let o_ticks = c.span.o / crate::midi::fpt(&sg);
+            drop(sg);
+            // The loop covered the whole clip: it grows with it.
+            if ls <= o_ticks + 1.0 && ll >= old_len - 1.0 { o.ed.set_midi_loop(&id, Some((ls, new_end - c.span.s)), false); }
+        }
+        eprintln!("{} lengthened to bar {} for notes past its end", c.name, whole_bar(&song(o), new_end));
+    }
+    Ok(())
+}
+
 /// midiOps.ts setNotes.
 pub(crate) fn put_notes(o: &mut Open, id: &str, add: &[Value], remove: &[String], clear: bool) -> Result<Vec<String>> {
     let sg = song(o);
@@ -420,13 +469,14 @@ pub(crate) fn put_notes(o: &mut Open, id: &str, add: &[Value], remove: &[String]
     let fpt = (60.0 / 120.0 / PPQ) * sg.rate;
     let o_ticks = c.span.o / fpt;
     let put: Vec<NotePut> = add.iter().enumerate().map(|(i, n)| to_note(n, i, o_ticks)).collect::<Result<_>>()?;
+    let extent = put.iter().fold(None, |a: Option<(f64, f64)>, n| Some(a.map_or((n.t, n.t + n.d), |(s, e)| (s.max(n.t), e.max(n.t + n.d)))));
     let rm: Vec<String> = if clear { have.iter().map(|n| n.id.clone()).collect() } else { remove.to_vec() };
     let (cname, tname, nl) = (c.name.clone(), tr.map(|t| t.name.clone()), c.nl);
     drop(sg);
     let put: Vec<togeda_project::edit::notes2::NoteEdit> = put.into_iter().map(|n| togeda_project::edit::notes2::NoteEdit { id: None, p: n.p, t: n.t, d: n.d, v: n.v, lk: None, c: Some(n.c), r: Some(n.r), off: None, op: Some(n.op) }).collect();
     let done = o.ed.edit_notes_full(id, &put, &rm, false, true);
     match done.ids.map(|ids| (ids, done.locked)) {
-        Some((ids, locked)) => { if locked > 0 { eprintln!("{locked} locked note{} left as {} (locked for agents)", if locked == 1 { "" } else { "s" }, if locked == 1 { "it is" } else { "they are" }); } Ok(ids) }
+        Some((ids, locked)) => { if let Some((s0, e0)) = extent { lengthen_for_notes(o, id, s0, e0)?; } if locked > 0 { eprintln!("{locked} locked note{} left as {} (locked for agents)", if locked == 1 { "" } else { "s" }, if locked == 1 { "it is" } else { "they are" }); } Ok(ids) }
         None => bail!("{}", if nl { format!("{cname} on {} is locked for agents: its notes stay as they are", tname.as_deref().unwrap_or("its track")) } else { format!("{} is protected", tname.as_deref().unwrap_or("the track")) }),
     }
 }

@@ -573,15 +573,63 @@ fn a_new_clip_over_an_existing_one_is_refused_naming_it_and_saves_nothing() {
     assert_eq!(p.track("Keys")["clips"].as_array().unwrap().len(), 3, "touching clips are fine");
 }
 
-// MIDI-9 (gap)
+// MIDI-9
 #[test]
-#[ignore = "gap MIDI-9: a note at or after the clip's end is accepted and never plays"]
-fn a_note_starting_after_the_clip_end_is_refused_or_warned_about() {
+fn a_note_starting_after_the_clip_end_lengthens_the_clip_to_the_bar_line_after_it() {
     let h = Home::new("midi9");
     let p = h.project();
     p.midi_track("Keys");
     let o = p.run("midi", &["Keys", "--at", "1", "--bars", "1", "--notes", r#"[{"pitch":"C3","at":5,"length":1}]"#]);
-    assert!(!o.ok() || !o.err.is_empty(), "accepted silently: {}", o.both());
+    assert!(o.ok(), "{}", o.both());
+    assert!(o.err.contains("lengthened to bar 3"), "{}", o.err);
+    let t = p.track("Keys");
+    assert_eq!(t["clips"][0]["to"], "3.1.1", "beat 5 is in bar 2, its end is before bar 3");
+    let c = p.clips("Keys")[0].clone();
+    let o = p.good("notes", &[&format!("#{c}"), "--add", r#"[{"pitch":"E3","at":8,"length":1}]"#]);
+    assert!(o.contains("2 notes"), "{o}");
+    assert_eq!(p.track("Keys")["clips"][0]["to"], "4.1.1", "a note ending on a bar line stays inside it");
+    p.good("notes", &[&format!("#{c}"), "--add", r#"[{"pitch":"G3","at":11,"length":1}]"#]);
+    assert_eq!(p.track("Keys")["clips"][0]["to"], "4.1.1", "a note inside the clip changes nothing");
+}
+
+// MIDI-9
+#[test]
+fn lengthening_grows_a_loop_that_covers_the_whole_clip_and_keeps_a_shorter_one() {
+    let h = Home::new("midi9b");
+    let p = h.project();
+    p.midi_track("Keys");
+    p.good("midi", &["Keys", "--at", "1", "--bars", "1", "--loop", "4", "--notes", r#"[{"pitch":"C3","at":0,"length":1}]"#]);
+    p.midi_track("Bass");
+    p.good("midi", &["Bass", "--at", "1", "--bars", "2", "--loop", "4", "--notes", r#"[{"pitch":"C3","at":0,"length":1}]"#]);
+    let (k, b) = (p.clips("Keys")[0].clone(), p.clips("Bass")[0].clone());
+    p.good("notes", &[&format!("#{k}"), "--add", r#"[{"pitch":"E3","at":6,"length":1}]"#]);
+    p.good("notes", &[&format!("#{b}"), "--add", r#"[{"pitch":"E3","at":10,"length":1}]"#]);
+    assert_eq!(p.track("Keys")["clips"][0]["to"], "3.1.1");
+    assert_eq!(p.track("Bass")["clips"][0]["to"], "4.1.1");
+    // Keys' loop covered its whole 1-bar clip, so it grew to 2 bars and the note at beat 6 is heard.
+    let g = p.good("grid", &["--tracks", "Keys", "2", "--step", "1"]);
+    assert!(g.lines().any(|l| l.starts_with("E3")), "{g}");
+    // Bass' 4-beat loop was shorter than its 8-beat clip: it stays, so a note past the loop is still not heard.
+    let g = p.good("grid", &["--tracks", "Bass", "3", "--step", "1"]);
+    assert!(!g.lines().any(|l| l.starts_with("E3")), "{g}");
+}
+
+// MIDI-9
+#[test]
+fn lengthening_is_refused_naming_the_next_clip_and_saves_nothing() {
+    let h = Home::new("midi9c");
+    let p = h.project();
+    p.midi_track("Keys");
+    let a = p.clip("Keys", 1, 1, r#"[{"pitch":"C3","at":0,"length":1}]"#);
+    let b = p.clip("Keys", 3, 1, r#"[{"pitch":"D3","at":0,"length":1}]"#);
+    let o = p.refused("notes", &[&format!("#{a}"), "--add", r#"[{"pitch":"E3","at":9,"length":1}]"#], 1);
+    let m = o.both();
+    assert!(m.contains(&format!("#{b}")) && m.contains("bar 3"), "{m}");
+    let o = p.refused("bars", &["Keys", "1", "--add", r#"[{"pitch":"E3","at":9,"length":1}]"#], 1);
+    assert!(o.both().contains(&format!("#{b}")), "{}", o.both());
+    // Reaching only into bar 2 is fine.
+    p.good("notes", &[&format!("#{a}"), "--add", r#"[{"pitch":"E3","at":5,"length":1}]"#]);
+    assert_eq!(p.track("Keys")["clips"][0]["to"], "3.1.1");
 }
 
 // MIDI-10 is covered with GEN-4 (dry_run_saves_nothing_and_json_says_so)
