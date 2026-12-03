@@ -1,0 +1,39 @@
+# Native playback on Linux, heard (Leo 2026-12-03, "need sound on linux for our tests"): the engine plays through
+# ALSA (native/io/NativeOutLinux.cpp) into a PulseAudio null sink (.github/linux-sound.sh), and
+# native-sound-test records the sink's monitor: a tone's pitch and level, the click's beats and level.
+#
+# Always on GitHub's Ubuntu (not CI_RUNNER: the Mac Studio has no Linux sound), only for a ready pull request that
+# changes the output or this check, or by hand. Only the two test programs are built (no VST3 or CLAP): about
+# 3 minutes.
+name: Linux sound
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+    paths: ["native/io/**", "native/rt/Realtime.cpp", "native/rt/AudioPriority.cpp", "native/tests/native-sound-test.cpp",
+      "native/tests/native-out-test.cpp", ".github/linux-sound.sh", ".github/workflows/linux-sound.yml"]
+  workflow_dispatch:
+  push:  # TEMP: checking the branch before a pull request
+    branches: [claude/linux-sound]
+
+concurrency:
+  group: linux-sound-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  sound:
+    if: ${{ !github.event.pull_request.draft }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      # ALSA's headers and its PulseAudio plug-in, PulseAudio with the "togeda" null sink as the default output.
+      - run: bash .github/linux-sound.sh
+      - run: command -v ninja >/dev/null || sudo apt-get install -y -qq ninja-build
+      - run: cmake -S native -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DDAW_BRIDGE_VST3=OFF -DDAW_BRIDGE_CLAP=OFF
+      - run: cmake --build build --target native-out-test native-sound-test
+      # The real output plays a quiet tone and changes rate, then the sound is recorded and checked.
+      - run: build/native-out-test
+      - run: build/native-sound-test
+        env:
+          TOGEDA_SOUND_TEST: '1'

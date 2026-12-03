@@ -4,6 +4,7 @@
 #include <atomic>
 #include <chrono>
 #include <cmath>
+#include <cstdlib>
 #include <mutex>
 #include <thread>
 #include <vector>
@@ -27,7 +28,7 @@ namespace bridge {
 
 namespace {
 
-// Pulls the engine at its rate with no device: tests, Linux CI, Windows CI. It stands in
+// Pulls the engine at its rate with no device: tests, CI, Linux without ALSA or a sound server. It stands in
 // for Core Audio's I/O thread as closely as it can: real time, in a work
 // interval of its own that it publishes as "the device's" workgroup, so the
 // engine's helpers join it as they join a real device's (AudioPriority.h).
@@ -616,11 +617,20 @@ private:
 
 }  // namespace
 
+#ifdef TOGEDA_ALSA
+std::unique_ptr<NativeOut> makeAlsaOut(int rate);  // NativeOutLinux.cpp: nullptr when no output opens
+#endif
 
 std::unique_ptr<NativeOut> NativeOut::make(bool null, int rate) {
     if (rate <= 0) rate = 48000;
+    // DAW_BRIDGE_NATIVE_OUT=null: the null clock whatever was asked (CI runners, machines whose sound mustn't play).
+    if (const char* env = std::getenv("DAW_BRIDGE_NATIVE_OUT"); env && std::string(env) == "null") null = true;
 #ifdef __APPLE__
     if (!null) return std::make_unique<MacOut>(rate);
+#endif
+#ifdef TOGEDA_ALSA
+    if (!null)
+        if (auto alsa = makeAlsaOut(rate)) return alsa;
 #endif
     (void)null;
     return std::make_unique<NullOut>(rate);

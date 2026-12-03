@@ -1,8 +1,9 @@
 // Where the native engine (NativeEngine.h) plays: the Mac's default output, or the output picked in Togeda's Audio
 // menu (setDevice), through Apple's output unit (it converts the engine's 48 kHz to the
-// device's rate when the device can't run at the engine's), or,
+// device's rate when the device can't run at the engine's); on Linux ALSA's "default" (PipeWire or PulseAudio on
+// a desktop) or a picked ALSA device (NativeOutLinux.cpp); or,
 // for tests and builds without audio, a clock that pulls the engine in real
-// time into nowhere (DAW_BRIDGE_NATIVE_OUT=null).
+// time into nowhere (DAW_BRIDGE_NATIVE_OUT=null, and on Linux when no output opens).
 #pragma once
 
 #include <cstdint>
@@ -17,7 +18,7 @@ class NativeOut {
 public:
     // render(l, r, frames, host): the engine's next frames, called on the
     // audio thread; host is the host clock (mach ticks on a Mac, as
-    // HardwareHub's) when the first of them goes out.
+    // HardwareHub's; CLOCK_MONOTONIC nanoseconds on Linux) when the first of them goes out.
     using Render = std::function<void(float* l, float* r, int frames, uint64_t host)>;
     virtual ~NativeOut() = default;
     // False with `error` when the output can't start.
@@ -30,9 +31,9 @@ public:
     // doesn't click); clamped to what the device allows.
     static constexpr int kDefaultBuffer = 256;
     virtual void setBuffer(int frames) = 0;
-    // Output Device (Leo 2026-12-02, recs 1 of the Audio menu audit): the device with this Core Audio UID, or ""
-    // to follow the output picked in System Settings. Asked before start() or while it runs (the output fades out,
-    // moves and fades back in). A picked device that is gone plays the system's output until it comes back.
+    // Output Device (Leo 2026-12-02, recs 1 of the Audio menu audit): the device with this Core Audio UID (an ALSA
+    // name on Linux), or "" to follow the output picked in System Settings. Asked before start() or while it runs
+    // (the output fades out, moves and fades back in). A picked device that is gone plays the system's output until it comes back.
     // False when neither the device nor the system's output would start (a later pick tries again).
     virtual bool setDevice(const std::string& uid) { (void)uid; return true; }
     struct Device {
@@ -67,7 +68,8 @@ public:
     // the loop gear standing in for an interface that is also the output.
     using Speaker = std::function<void(const float* l, const float* r, int frames, uint64_t host)>;
     virtual void setTestSpeaker(std::function<uint64_t()> clock, Speaker speaker) { (void)clock, (void)speaker; }
-    // The system output when there is one (Mac), else the real-time null clock, fed at `rate` (the engine's).
+    // The system output when there is one (Mac; Linux when ALSA's "default" opens), else the real-time null clock,
+    // fed at `rate` (the engine's). DAW_BRIDGE_NATIVE_OUT=null always gives the null clock.
     // The Mac's asks the device to run at it (Ableton's way: the interface follows the engine's rate).
     static std::unique_ptr<NativeOut> make(bool null, int rate = 48000);
 };

@@ -301,6 +301,18 @@ target_link_libraries(daw_wire PUBLIC daw_base)
 # io/: MIDI and the sound output (Core Audio on a Mac, none elsewhere).
 daw_native_library(daw_io io/Midi.cpp io/NativeOut.cpp io/KeepAwake.cpp)
 target_link_libraries(daw_io PUBLIC daw_realtime)
+# Linux plays through ALSA (io/NativeOutLinux.cpp; PipeWire or PulseAudio behind "default"). Without ALSA's headers
+# (libasound2-dev) Linux builds keep only the null clock.
+if(UNIX AND NOT APPLE)
+  find_package(ALSA)
+  if(ALSA_FOUND)
+    target_sources(daw_io PRIVATE io/NativeOutLinux.cpp)
+    target_compile_definitions(daw_io PRIVATE TOGEDA_ALSA)
+    target_link_libraries(daw_io PUBLIC ALSA::ALSA)
+  else()
+    message(WARNING "ALSA not found (libasound2-dev): Native playback on Linux plays into the null clock, no sound")
+  endif()
+endif()
 if(APPLE)
   target_link_libraries(daw_io PUBLIC "-framework IOKit" "-framework CoreFoundation")  # sleep and wake (NativeOut, recs 24)
 endif()
@@ -423,6 +435,7 @@ if(TOGEDA_TESTS)
   foreach(t uploads-test app-state-test sign-in-test library-test
       native-engine-test native-export-test take-file-test native-click-test wav-test
       native-out-test  # the real sound output; passes with none (CI)
+      native-sound-test  # what the output plays, heard back (Linux, TOGEDA_SOUND_TEST=1; .github/linux-sound.sh)
       device-pick-test)  # the microphone skips Bluetooth inputs (rec 20)
     add_executable(${t} tests/${t}.cpp)
     target_link_libraries(${t} PRIVATE daw_bridge_core)

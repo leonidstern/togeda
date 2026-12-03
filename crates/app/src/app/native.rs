@@ -172,7 +172,8 @@ pub fn boot(Booter(slot, tx): &Booter, app_data: &Path) {
     applink::conn::expect_local();
     let mut cfg = togeda_engine::Config::app();
     cfg.data_dir = app_data.to_path_buf();
-    cfg.null_out = !cfg!(target_os = "macos"); // Linux has no output of the engine's: a clock pulls it
+    // The sound card on a Mac and on Linux (ALSA); DAW_BRIDGE_NATIVE_OUT=null, or no output on Linux, gives the
+    // engine's null clock (native/io/NativeOut.h).
     let key_tx = tx.clone();
     let engine = match togeda_engine::Engine::start_with_events(
         cfg,

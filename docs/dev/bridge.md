@@ -373,8 +373,22 @@ unit at 48 kHz float (Core Audio converts to the device's rate):
   looked up once (not on every edit); a missing one again at Play. Snapshot
   hand-over and transport as in the engine's player (`native/rt/player.cpp`). A file that
   isn't in the folder plays silent and is reported once; Play looks again.
-- `io/NativeOut.h`: the Mac output, or a real-time null clock
-  (`DAW_BRIDGE_NATIVE_OUT=null`, and always in the headless build) for tests.
+- `io/NativeOut.h`: the Mac output; on Linux ALSA's "default" (PipeWire or
+  PulseAudio on a desktop) or a picked ALSA device, `io/NativeOutLinux.cpp`
+  (built when CMake finds ALSA, `libasound2-dev`); or a real-time null clock
+  (`DAW_BRIDGE_NATIVE_OUT=null`, always in the headless build, and on Linux
+  when no output opens) for tests.
+- Linux sound in tests (Leo 2026-12-03, "need sound on linux for our tests"):
+  `.github/linux-sound.sh` gives a machine with no sound card one: PulseAudio
+  with a null sink `togeda` as the default output, ALSA's default routed to
+  it. `TOGEDA_SOUND_TEST=1 native-sound-test` then plays a 1 kHz tone and the
+  engine's click through the real output and records the sink's monitor with
+  `parec`: pitch within 1 %, level within 1.5 dB, ticks half a second apart.
+  CI runs it on GitHub's Ubuntu (`linux-sound.yml`, ready pull requests that
+  change `native/io/` or the check); a cloud session or a container runs the
+  same script. Not built on Linux yet: the microphone and interface inputs
+  (HardwareHub is Mac only), JACK, and following a device plugged in (a lost
+  device is tried again twice a second, Lost and Back as on a Mac).
 - Messages (only from the window's own connection): `nativeOn {project, buffer}`,
   `nativeBuffer {frames}` (answered by `nativeOut {out}`), `nativeOff`, `nativeSong {snap, sources}`, `nativePlay {from}`,
   `nativeStop`, `nativeLoop {on, start, end}`, `nativeLive {i, what, v}`;

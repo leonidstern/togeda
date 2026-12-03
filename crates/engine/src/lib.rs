@@ -87,7 +87,8 @@ pub struct Config {
     pub formats: String,
     /// The plug-in helper; None: this program (`run_helper_if_asked` must run first in main).
     pub plugin_helper: Option<PathBuf>,
-    /// No sound card: a real-time clock pulls the native engine (tests, CI).
+    /// No sound card: a real-time clock pulls the native engine (tests, CI). Off, the Mac's output or Linux's ALSA
+    /// output plays (the null clock when Linux has none); DAW_BRIDGE_NATIVE_OUT=null turns it on from outside.
     pub null_out: bool,
     /// The engine's main-thread work on a thread of its own even on a Mac: tests, where nothing runs the Mac's
     /// main queue. The app leaves it off (Audio Unit views need the real main thread).
