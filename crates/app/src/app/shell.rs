@@ -13,6 +13,7 @@ mod projects;
 mod trackcopy;
 mod templates;
 mod clean;
+mod qwerty;
 
 /// The Mac's window buttons in the toolbar: their left edge, and the toolbar's left padding that keeps them clear
 /// (three 14 px buttons 20 px apart, then the toolbar's own gap), as the web window's `html.in-app`.
@@ -269,6 +270,7 @@ impl Shell {
         if let (Some(tab), Some((_, _, side))) = (side_open, &panels) { side.update(cx, |s, cx| s.show(tab, cx)); }
         let plugin_pop = panels.as_ref().map(|p| { let d = p.1.clone(); cx.new(|cx| crate::panels::devices::PluginPop::new(d, cx)) });
         let shell = Shell { plugin_pop, toolbar, browser_open, side_open, timeline, panels, doc, mix, session: None, in_session: false, roll, clip_view, point_view, detail, info, audio: None, sheet: None, export_cancel: None, editor_pic: None, share_behind: None, review_behind: None, opened: std::time::Instant::now(), loader_done: false, loader_wait: Default::default(), missing_closed: false, missing_list: false, conform_ask, win: None, detail_grab: None, detail_drawn: 0.0, sheet_focus: cx.focus_handle(), sheet_new: false };
+        Self::watch_qwerty(cx);
         shell.claim_sign_in(cx);
         shell
     }
@@ -1144,6 +1146,9 @@ impl Render for Shell {
             .on_action(cx.listener(|this, _: &commands::NewReturnTrack, _, cx| this.timeline.update(cx, |t, cx| { t.new_return(cx); cx.notify() })))
             .on_action(cx.listener(|this, _: &commands::Panic, _, cx| this.timeline.update(cx, |t, cx| { t.panic(cx); cx.notify() })))
             .on_action(cx.listener(|this, _: &commands::ClickToggle, _, cx| this.timeline.update(cx, |t, cx| t.toggle_click(cx))))
+            .on_action(cx.listener(|this, _: &commands::ComputerMidiKeyboard, _, cx| this.timeline.update(cx, |t, cx| t.toggle_qwerty(cx))))
+            // The Computer MIDI Keyboard's keys let go wherever the keyboard is (their presses: `watch_qwerty`).
+            .capture_key_up(cx.listener(|this, ev: &gpui::KeyUpEvent, _, cx| this.qwerty_up(&ev.keystroke.key, cx)))
             .on_action(cx.listener(|this, _: &commands::CountoffToggle, _, cx| this.timeline.update(cx, |t, cx| t.toggle_countoff(cx))))
             .on_action(cx.listener(|this, _: &commands::LowLatencyMonitoring, _, cx| this.timeline.update(cx, |t, cx| t.toggle_low_latency(cx))))
             .on_action(cx.listener(|this, _: &commands::MonoCheck, _, cx| this.mix.update(cx, |m, cx| m.toggle_mono(cx))))

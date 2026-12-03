@@ -117,6 +117,7 @@ pub(super) fn make_project(p: ProjectIn, window: &mut Window, cx: &mut App) -> E
             rec_busy: false,
             midi_rec: None,
             midi_thru: None,
+            qwerty: None,
             native_focus: vec![],
             midimap: Default::default(),
             surface: Default::default(),

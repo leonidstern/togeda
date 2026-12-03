@@ -31,6 +31,8 @@ pub struct Frame {
     pub clip: (f64, f64),
     /// The selection box, roll px: x0, y0, x1, y1.
     pub boxed: Option<(f32, f32, f32, f32)>,
+    /// Step input's line (timeline ticks), while the clip's track is armed and the song stopped.
+    pub step_line: Option<f64>,
 }
 
 fn rb(ox: f32, oy: f32, x: f32, y: f32, w: f32, h: f32) -> Bounds<Pixels> { Bounds::new(point(px(x + ox), px(y + oy)), size(px(w.max(0.0)), px(h.max(0.0)))) }
@@ -70,6 +72,10 @@ pub fn paint(f: &Frame, b: Bounds<Pixels>, window: &mut Window, cx: &mut App) {
         // notes
         for n in &f.ghosts { note(f, n, true, window, cx, ox, oy); }
         for n in &f.notes { note(f, n, false, window, cx, ox, oy); }
+        if let Some(t) = f.step_line {
+            let x = g.x(t);
+            if x >= KEYS && x < g.w { block(window, ox, oy, x, RULER, 1.0, g.grid_bottom() - RULER, theme::c(theme::ACCENT)); }
+        }
         if let Some((a, c, d, e)) = f.boxed {
             let (x, y) = (a.min(d), c.min(e));
             let (w, h) = ((a - d).abs(), (c - e).abs());

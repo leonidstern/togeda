@@ -58,8 +58,9 @@ zones.
 - **CLIP-15** Spot parses "17.2.3" as bar 17, beat 2, sixteenth 3 and "1:23.5" as minutes:seconds; anything else is
   refused, not guessed.
 - **CLIP-16** Fades never overlap past each other: fade-in plus fade-out is at most the clip's length.
-- **CLIP-17** A clip fills its stretch of the grid exactly: square corners, no gap before, after, above or below it,
-  and its first pixel is the clip for the pointer. A dark hairline on that pixel keeps touching clips apart.
+- **CLIP-17** A clip fills its grid cells exactly: from its start's bar line to its end's, its row's top to its
+  bottom (over the line between tracks), square, with no line round it; every pixel of it is the clip for the
+  pointer. A faint seam shows only where one clip ends as the next starts. Tested in edit.rs (`hits_zones_and_tracks`).
 - Critique: Pro Tools users expect Separate at the edit cursor (not the playhead) while stopped, and expect Undo to
   bring back exactly what was there. Live users complain that clicking a clip body moves clips by accident: in Togeda
   only the name bar moves a clip.
@@ -150,6 +151,14 @@ Reference: Live's MIDI editor (Note Stretch, Fold, Multi-Clip), Logic Piano Roll
   (`a_click_on_a_key_or_a_note_in_the_piano_roll_sounds_it`).
 - **ROLL-11** Z zooms to the selected notes (else all of them) and X goes back (Live). Tested in view_tests
   (`z_zooms_the_piano_roll_to_the_notes_and_x_goes_back`).
+- **ROLL-12** Computer MIDI Keyboard (Cmd+K, Live's): A W S E D F T G Y H U J K O L P ; ' play C to F an octave
+  and a half up from C3, Z X move the octave, C V the velocity (1, 20, 40 … 120, 127); a key let go after an octave
+  change lets go of its own note. Text fields and keys with Cmd, Option or Control keep their keys. Tested in
+  editor_core::qwerty.
+- **ROLL-13** Step input: with the clip's track armed and the song stopped, a note from the computer keyboard goes in
+  at the step line (playhead in the clip, else its start; a click on the empty grid moves it), one grid step long;
+  keys held together make a chord, and the line moves on a step when every key is up. Playing or not armed, the keys
+  only sound. Tested in view_tests (`the_computer_keyboard_steps_notes_into_an_armed_clip`).
 
 ## TRACK: Tracks and headers
 

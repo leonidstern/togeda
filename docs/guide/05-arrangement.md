@@ -881,6 +881,18 @@ In the piano roll:
   the track's instrument: a key you click, a note you click or add, and a
   note you move to another pitch with the mouse or **↑ ↓**. Turn it off to
   edit in silence; it stays as you left it for every MIDI track.
+- **Play notes from your Mac's keyboard.** Transport › **Computer MIDI Keyboard**
+  (**Cmd+K**) turns the letter keys into a piano: **A S D F G H J K L ; '**
+  are the white keys from C3, **W E T Y U O P** the black ones, **Z X** move an
+  octave down and up, and **C V** change the velocity. They play the armed
+  MIDI track, else the selected one, and Record and Capture MIDI take them as
+  a controller's. Text fields keep their keys, and so does any key with Cmd,
+  Option or Control.
+- **Step input.** With the clip's track armed and the song stopped, each
+  note you play goes into the clip at the blue step line, one grid step long:
+  keys held together make a chord, and the line moves on a step when you let
+  go. It starts at the playhead (else the clip's start), and a click on the
+  empty grid moves it there.
 - **Drag a note** to move it in time and pitch. Drag its **right edge** to
   change its length, or its **left edge** to move its start. **Option**-drag
   copies it.

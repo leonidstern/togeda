@@ -435,6 +435,7 @@ impl Timeline {
         if editor_core::follow::on() { st.checked.push("Automation Follows Edit"); }
         if self.tb.nav.stop_returns { st.checked.push("Stop Returns to Play Start"); }
         if self.click.on { st.checked.push("Click"); }
+        if self.qwerty.is_some() { st.checked.push("Computer MIDI Keyboard"); }
         if self.click.count_in { st.checked.push("Countoff"); }
         if self.punch_on { st.checked.push("Punch In/Out"); }
         if self.click.low_latency { st.checked.push("Low Latency Monitoring"); }

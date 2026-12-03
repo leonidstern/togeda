@@ -95,6 +95,7 @@ Duplicate in every set where the DAW's own key can't be used.
 | Play Selection | Option+[ |
 | Record (on the track with Record Enable, else the selected track; a MIDI track records what your controller plays) | R or F9 |
 | Capture MIDI (what you just played on a controller, without Record) | Cmd+Shift+C |
+| Computer MIDI Keyboard on or off (the letter keys play notes; Z X octave, C V velocity) | Cmd+K |
 | Click On or Off (a tick on every beat, only you hear it) | Keypad 7 |
 | Countoff On or Off (Record counts in first) | Keypad 8 |
 | Punch In/Out (the selected time becomes the punch range; with none, on or off) | Cmd+Shift+P |

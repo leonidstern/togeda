@@ -462,6 +462,44 @@ fn a_click_on_a_key_or_a_note_in_the_piano_roll_sounds_it(cx: &mut TestAppContex
     assert_eq!(roll.read_with(cx, |r, _| r.sent.len()), n, "and nothing goes to the app");
 }
 
+/// Step input (Live's): with the clip's track armed and the song stopped, notes from the Computer MIDI Keyboard go in
+/// at the step line, a grid step long; keys held together make a chord, and the line moves on once every key is up.
+#[gpui::test]
+fn the_computer_keyboard_steps_notes_into_an_armed_clip(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let file = crate::fixture::make_project(dir.path(), "Steps").unwrap().togeda;
+    let doc = cx.new(|_| crate::panels::Doc::open(&file, "ben").unwrap());
+    let (mut track, mut clip) = (String::new(), None);
+    doc.update(cx, |d, cx| d.write("Add MIDI Clip", cx, |e| {
+        track = e.add_midi_track("Keys", None, None);
+        clip = e.add_midi_clip(&track, 0.0, 4.0 * project::PPQ * 4.0, None, &[], None, false);
+    }));
+    let mix = cx.new(|_| crate::mixer::Mix::default());
+    let (roll, cx) = cx.add_window_view(|_, cx| crate::roll::RollView::new(doc.clone(), cx).with_mix(mix.clone()));
+    roll.update(cx, |r, cx| r.set_clip(clip.clone(), cx));
+    cx.run_until_parked();
+    let notes = |cx: &mut gpui::VisualTestContext| {
+        let c = clip.clone().unwrap();
+        let mut v: Vec<(i64, f64)> = doc.read_with(cx, |d, _| d.song.clips.iter().find(|x| x.id == c).unwrap().notes.clone().unwrap_or_default().iter().map(|n| (n.p, n.t)).collect());
+        v.sort_by(|a, b| a.1.total_cmp(&b.1).then(a.0.cmp(&b.0)));
+        v
+    };
+    // Not armed: the keys only sound.
+    assert!(!roll.update(cx, |r, cx| r.step_note(60, 100, cx)), "not armed: no note goes in");
+    mix.update(cx, |m, _| m.armed = Some(track.clone()));
+    // Armed and stopped: C3 at the clip's start, then E3 and G3 held together a 16th later.
+    let step = project::PPQ / 4.0;
+    assert!(roll.update(cx, |r, cx| r.step_note(60, 100, cx)));
+    roll.update(cx, |r, cx| r.step_on(cx));
+    roll.update(cx, |r, cx| { r.step_note(64, 100, cx); r.step_note(67, 100, cx); r.step_on(cx); });
+    assert_eq!(notes(cx), vec![(60, 0.0), (64, step), (67, step)]);
+    assert_eq!(roll.read_with(cx, |r, cx| r.step_line(cx)), Some(2.0 * step), "the line waits a step on");
+    // Playing: no step input.
+    mix.update(cx, |m, _| m.transport.playing = true);
+    assert!(!roll.update(cx, |r, cx| r.step_note(72, 100, cx)));
+    assert_eq!(notes(cx).len(), 3);
+}
+
 /// Z zooms the piano roll to the selected notes and X goes back (Live; the guide's shortcut list names both).
 #[gpui::test]
 fn z_zooms_the_piano_roll_to_the_notes_and_x_goes_back(cx: &mut TestAppContext) {

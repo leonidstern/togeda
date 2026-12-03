@@ -185,6 +185,10 @@ pub struct RollView {
     heard_n: u64,
     /// The views before each Z, for X to go back to.
     zoom_back: Vec<View>,
+    /// Step input's line (timeline ticks): where the next note from the Computer MIDI Keyboard goes, and whether a
+    /// chord is being held there (the line moves on once every key is up).
+    step_at: Option<f64>,
+    chord: bool,
     /// What `send` would send the app (track, bytes), for tests.
     #[cfg(test)]
     pub(crate) sent: Vec<(String, [u8; 3])>,
@@ -217,7 +221,7 @@ impl RollView {
         crate::drags::watch(cx, |r: &RollView, _| r.drag.is_some(), |r, _| { r.drag = None; r.draft.clear(); r.cc_draft = None; });
         RollView {
             doc, focus: cx.focus_handle(), clip: None, sel: BTreeSet::new(), prefs: Prefs::default(), view: Rc::new(RefCell::new(View::default())),
-            drag: None, draft: vec![], draw: false, tab: Tab::Settings, cfields, cshown: None, mix: None, last_len: 0.0, info: String::new(), said: String::new(), cursor: gpui::CursorStyle::Arrow, ptr: None, cc_draft: None, menu: None, notes_menu: None, fields, placed: Rc::new(RefCell::new(((0.0, 0.0), Geom::default()))), live: None, heard: None, heard_n: 0, zoom_back: vec![],
+            drag: None, draft: vec![], draw: false, tab: Tab::Settings, cfields, cshown: None, mix: None, last_len: 0.0, info: String::new(), said: String::new(), cursor: gpui::CursorStyle::Arrow, ptr: None, cc_draft: None, menu: None, notes_menu: None, fields, placed: Rc::new(RefCell::new(((0.0, 0.0), Geom::default()))), live: None, heard: None, heard_n: 0, zoom_back: vec![], step_at: None, chord: false,
             #[cfg(test)]
             sent: vec![],
         }
@@ -281,6 +285,8 @@ impl RollView {
             self.drag = None;
             self.draft.clear();
             self.zoom_back.clear();
+            self.step_at = None;
+            self.chord = false;
             cx.notify();
         }
     }
@@ -319,6 +325,48 @@ impl RollView {
         let mut v: Vec<Note> = d.notes.iter().map(|n| self.draft.iter().find(|x| x.id == n.id).cloned().unwrap_or_else(|| n.clone())).collect();
         v.extend(self.draft.iter().filter(|n| n.id.starts_with("copy:") || n.id.starts_with("new:")).cloned());
         v
+    }
+
+    // ---------- step input ----------
+
+    /// Step input (Live's, Logic's): with the clip's track armed and the song stopped, a note from the Computer MIDI
+    /// Keyboard goes in at the step line, one grid step long at the keyboard's velocity; keys held together make a
+    /// chord there. Whether it took the note (else it only sounds).
+    pub(crate) fn step_note(&mut self, p: u8, v: u8, cx: &mut Context<Self>) -> bool {
+        let Some(d) = self.data(cx) else { return false };
+        let Some(m) = &self.mix else { return false };
+        let (playing, armed) = { let m = m.read(cx); (m.transport.playing, m.armed.clone()) };
+        if playing || armed.as_deref() != Some(d.track_id.as_str()) { return false; }
+        let step = self.step();
+        let inside = |t: f64| t >= d.clip.0 && t < d.clip.1;
+        let at = match self.step_at.filter(|t| inside(*t)) {
+            Some(t) => t,
+            None => { let ph = self.playhead(cx); if inside(ph) { cell_start(ph, step, d.bar) } else { d.clip.0 } }
+        };
+        if !inside(at) { self.info = "Step input: the clip ends here".into(); cx.notify(); return true; }
+        if !self.chord { self.sel.clear(); }
+        let n = Note { id: String::new(), p: p as i64, t: (at - d.shift).max(0.0), d: step.min(d.clip.1 - at), v: v as i64, lk: false, c: None, r: None, off: false, op: None };
+        let ids = self.write("Step Input", vec![n], vec![], cx);
+        self.sel.extend(ids);
+        self.step_at = Some(at);
+        self.chord = true;
+        cx.notify();
+        true
+    }
+    /// Every key is up: step input's line moves on a grid step.
+    pub(crate) fn step_on(&mut self, cx: &mut Context<Self>) {
+        if !std::mem::take(&mut self.chord) { return; }
+        if let Some(t) = self.step_at.as_mut() { *t += grid_ticks(&self.prefs.grid); }
+        cx.notify();
+    }
+    /// The step line when step input would take a note now (tests read it too).
+    pub(crate) fn step_line(&self, cx: &gpui::App) -> Option<f64> {
+        let d = self.data(cx)?;
+        let m = self.mix.as_ref()?.read(cx);
+        if m.transport.playing || m.armed.as_deref() != Some(d.track_id.as_str()) { return None; }
+        let ph = self.playhead(cx);
+        let inside = |t: f64| t >= d.clip.0 && t < d.clip.1;
+        self.step_at.filter(|t| inside(*t)).or_else(|| Some(if inside(ph) { cell_start(ph, self.step(), d.bar) } else { d.clip.0 }))
     }
 
     // ---------- writing ----------
@@ -488,6 +536,7 @@ impl RollView {
                     self.sel = ids.into_iter().collect();
                 }
                 None => {
+                    self.step_at = Some(cell_start(g.tick(x), self.step(), d.bar)); // step input goes on from here
                     let base = if m.shift { self.sel.clone() } else { BTreeSet::new() };
                     if !m.shift { self.sel.clear(); }
                     self.drag = Some(Drag::Box { x0: x, y0: y, x1: x, y1: y, add: m.shift, base });
@@ -1250,6 +1299,7 @@ impl Render for RollView {
             deferred(anchored().position(point(px(pos.0), px(pos.1))).child(div().occlude().child(Menu::new("roll-notes-menu", items).min_w(200.).on_close(close))))
         });
         let (sel, ghosts) = (self.sel.clone(), vec![]);
+        let step_line = self.step_line(cx);
         let boxed = match &self.drag { Some(Drag::Box { x0, y0, x1, y1, .. }) => Some((*x0, *y0, *x1, *y1)), _ => None };
         let placed = self.placed.clone();
         let this = cx.entity();
@@ -1298,7 +1348,7 @@ impl Render for RollView {
                                 g
                             },
                             move |b, g, window, cx| {
-                                let f = Frame { geom: g, notes: shown.clone(), ghosts: ghosts.clone(), sel: sel.clone(), color, scale: scale.clone(), lanes: lanes.clone(), cc: cc.clone(), bar, step, clip, boxed };
+                                let f = Frame { geom: g, notes: shown.clone(), ghosts: ghosts.clone(), sel: sel.clone(), color, scale: scale.clone(), lanes: lanes.clone(), cc: cc.clone(), bar, step, clip, boxed, step_line };
                                 paint::paint(&f, b, window, cx);
                             },
                         )

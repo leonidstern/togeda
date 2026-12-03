@@ -14,6 +14,58 @@ pub struct MidiRec {
 }
 
 impl Timeline {
+    /// Computer MIDI Keyboard (Cmd+K) on or off; off lets go of the notes still down.
+    pub(crate) fn toggle_qwerty(&mut self, cx: &mut Context<Self>) {
+        match self.qwerty.take() {
+            Some(mut q) => {
+                for d in q.release_all() { self.qwerty_play(d, cx); }
+                self.status("Computer MIDI Keyboard off");
+            }
+            None => {
+                let q = editor_core::qwerty::Qwerty::default();
+                self.status(q.line());
+                self.qwerty = Some(q);
+            }
+        }
+        self.sync_menus(cx);
+        cx.notify();
+    }
+
+    /// A key with the Computer MIDI Keyboard on: the note it plays (for step input), or None. `Not` keys go on to the
+    /// window's commands; the caller stops the rest.
+    pub(crate) fn qwerty_down(&mut self, key: &str, cx: &mut Context<Self>) -> Option<editor_core::qwerty::Press> {
+        use editor_core::qwerty::Press;
+        let q = self.qwerty.as_mut()?;
+        let press = q.down(key);
+        let line = q.line();
+        match press {
+            Press::Note(d) => self.qwerty_play(d, cx),
+            Press::Octave(_) | Press::Velocity(_) => { self.status(line); cx.notify(); }
+            Press::Held | Press::Not => {}
+        }
+        Some(press)
+    }
+    /// A key let go with the keyboard on: its note off, or None when it played nothing.
+    pub(crate) fn qwerty_up(&mut self, key: &str, cx: &mut Context<Self>) -> Option<[u8; 3]> {
+        let d = self.qwerty.as_mut()?.up(key)?;
+        self.qwerty_play(d, cx);
+        Some(d)
+    }
+
+    /// A note from the computer keyboard, as a controller's: heard on the track the controllers play (armed, else
+    /// selected), and kept for Record and Capture MIDI.
+    fn qwerty_play(&mut self, d: [u8; 3], cx: &mut Context<Self>) {
+        let Some(track) = self.midi_target(cx) else {
+            if d[0] & 0xf0 == 0x90 { self.status("Computer MIDI Keyboard: select or arm a MIDI track to play it"); }
+            return;
+        };
+        let Some(l) = self.live() else { return };
+        let _ = l.client.send(&applink::msg::ClientMsg::MidiNote { track, d: d.to_vec() });
+        let t = l.transport();
+        let pos = t.playing.then(|| l.heard_frame());
+        l.midi.lock().unwrap().add_from("Computer MIDI Keyboard", Played { at: midi::now_ms(), pos, d: d.to_vec() });
+    }
+
     /// The MIDI track a controller plays now.
     fn midi_target(&self, cx: &Context<Self>) -> Option<String> {
         let doc = self.doc.clone()?;
