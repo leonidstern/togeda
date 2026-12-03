@@ -256,7 +256,8 @@ follow, add one line here in the same PR.
   on every system and every window root sets `theme::font_family()` (a root without it falls back to the system font:
   DejaVu on Linux, SF on a Mac); the web's `--font-sans` is Inter.
 - Numbers (Leo 2026-12-03, "use tabular numbers, do apple tricks for fonts and numbers"): Inter's tabular digits on
-  every text (`theme::features()`, roots `.ui_type()`), signs as the true minus − (`editor_core::typo`); ds-check fails
+  every text (`theme::features()`, roots `.ui_type()`; the bundled font is "Togeda Inter", its tnum narrowed to digits
+  and signs by crates/app/fonts/tabular-digits.py), signs as the true minus − (`editor_core::typo`); ds-check fails
   a root's own font_family/font_features and format's `{:+}`.
 - Icons are 1 px line drawings (`svg.icon.stroke`).
 - **Colors**: dark theme, Apple-style greys and accent (#0a84ff = selected/on;
