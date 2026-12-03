@@ -244,7 +244,10 @@ pub fn global(rest: &[String]) -> Option<Result<String>> {
                 note, freq, velocity, pressure and slide of the last note played, gate (1 while a key is down) and cc(n), in blocks and mods.\n\nInstruments (kind = \"instrument\", voices = 1..16, default 8): \
                 each voice runs the blocks for one note and reads note (MIDI number, bend included), freq (Hz), velocity (0..1), gate \
                 (1 while the key or the sustain pedal holds it), and from an MPE controller pressure and slide (0..1; channels 2-16 bend \
-                their own notes ±48), voice (which one, from 0) and voices (how many sound); cc(n) reads a controller (0..1); a voice is free again once gate is 0 and it is quiet.\n\nMIDI devices (kind = \"midi\", \
+                their own notes ±48), voice (which one, from 0) and voices (how many sound); cc(n) reads a controller (0..1); a voice is free again once gate is 0 and it is quiet. \
+                A [post] table of blocks runs once on the voices' sum, after them: it reads that sum as in (or voices_out), params and its own blocks, \
+                not a voice's names or blocks; its out is what the instrument plays (a reverb, delay or compressor on the whole instrument: \
+                its tail rings on when the voices are free, and its CPU counts once).\n\nMIDI devices (kind = \"midi\", \
                 before the instrument): [[notes]] rules (pitch, velocity, delay and length in beats, repeat 1-64, when; length 0 ends with the played note; hold = true stops its notes when the key is let go; on = \"release\" plays on the key's release) reading note, velocity, k (the repeat), rand, beat, bpm and [tables] as name[i]; [seq] (a step sequencer on the song's time, no keys needed: rate in beats, steps, pitch, velocity, length in beats, when; reading step, the last key's note and velocity, rand, tables); \
                 [arp] (order up/down/updown/played/random, rate in beats, octaves, gate).",
                 device::kinds_help(), device::expr::FUNCS.iter().map(|(f, n)| format!("{f}/{n}")).collect::<Vec<_>>().join(" "))),

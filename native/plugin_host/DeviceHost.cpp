@@ -126,6 +126,9 @@ struct Program {
     std::vector<ParamDesc> params;
     std::vector<NodeDesc> nodes;
     int output = -1;  // -1: nothing (passes the input through)
+    // An instrument's post stage: nodes from `post` on run once on the sum of the voices (`in`), after them; the
+    // voices play `voiceOut`. -1: none, every node runs in each voice.
+    int post = -1, voiceOut = -1;
     bool instrument = false;  // notes in: the graph runs once a voice (DEV-11)
     bool midi = false;        // notes in, notes out: `rule` and `arp` nodes (DEV-12)
     bool modulator = false;   // passes its sound through; only its `mod` outputs (DEV-13)
@@ -370,6 +373,13 @@ bool parse(const std::string& text, Program& p, std::string& err) {
             }
             if (p.nodes.back().in.size() >= size_t(kMaxSlots)) return fail("too many inputs");
             p.nodes.back().in.push_back(std::move(e));
+        } else if (key == "post") {
+            std::string s;
+            is >> s;
+            double v = -1;
+            if (p.post >= 0 || !num(s, v) || v < 0 || v >= double(p.nodes.size()) || v != std::floor(v)) return fail("bad post");
+            p.voiceOut = int(v);
+            p.post = int(p.nodes.size());
         } else if (key == "output") {
             std::string s;
             is >> s;
@@ -420,6 +430,21 @@ bool parse(const std::string& text, Program& p, std::string& err) {
         for (const auto& n : p.nodes) if (n.kind == kRule) total += int(std::clamp(n.optNum, 1.0, double(kMaxRepeats)));
         if (total > kRuleNotes) { line = "rule"; return fail("the rules make too many notes of one"); }
     } else if (p.output >= int(p.nodes.size()) || (p.output < 0 && !p.nodes.empty() && !p.modulator)) { line = "output"; return fail("no output"); }
+    if (p.post >= 0) {
+        // The post stage: an instrument's, after at least one voice node, its output among the post nodes; a voice
+        // node reads only voice nodes, a post node only post nodes (the voices' sum is its `in`) and no voice's names.
+        line = "post";
+        if (!p.instrument) return fail("a post stage is an instrument's");
+        if (p.post >= int(p.nodes.size()) || p.output < p.post) return fail("the post stage has no output");
+        for (size_t i = 0; i < p.nodes.size(); ++i) {
+            const bool post = int(i) >= p.post;
+            for (const auto& e : p.nodes[i].in)
+                for (const auto& t : e) {
+                    if (t.op == oNode && (int(t.i) >= p.post) != post) return fail("a block reads across the post stage");
+                    if (post && t.op >= oNote && t.op <= oRand) return fail("the post stage reads a voice's name");
+                }
+        }
+    }
     if (!p.instrument) p.voices = 1;
     p.body = body;
     return true;
@@ -591,20 +616,26 @@ public:
         st_.assign(nv, std::vector<NodeState>(nn));
         out_.assign(nv, std::vector<std::array<double, 2>>(nn, {0.0, 0.0}));
         vox_.assign(nv, Voice{});
-        for (size_t v = 0; v < nv; ++v)
-            for (size_t i = 0; i < nn; ++i) {
-                const auto& n = prog->nodes[i];
-                if (n.kind == kDelay || n.kind == kAllpass || n.kind == kComb) {
-                    const size_t len = size_t(std::ceil(n.optNum * 0.001 * rate)) + 4;
-                    st_[v][i].buf[0].assign(len, 0.0f);
-                    st_[v][i].buf[1].assign(len, 0.0f);
-                }
-                if (n.kind == kRecord) { const size_t len = size_t(std::ceil(n.optNum * rate)) + 2; st_[v][i].buf[0].assign(len, 0.0f); st_[v][i].buf[1].assign(len, 0.0f); }
-                if (n.kind == kPluck) st_[v][i].buf[0].assign(size_t(rate / 20) + 8, 0.0f);  // down to 20 Hz
-                if (n.kind == kGrain) st_[v][i].grains.assign(kGrains, {});
-                if (n.kind == kFreqshift) st_[v][i].hb.assign(130, 0.0);
-                st_[v][i].rnd ^= uint32_t((i + 97 * v) * 2654435761u);
+        // Each voice keeps the voice nodes' buffers; the post stage's nodes keep theirs once (postSt_).
+        const size_t voiceEnd = prog->post >= 0 ? size_t(prog->post) : nn;
+        const auto init = [&](NodeState& s, size_t i, size_t v) {
+            const auto& n = prog->nodes[i];
+            if (n.kind == kDelay || n.kind == kAllpass || n.kind == kComb) {
+                const size_t len = size_t(std::ceil(n.optNum * 0.001 * rate)) + 4;
+                s.buf[0].assign(len, 0.0f);
+                s.buf[1].assign(len, 0.0f);
             }
+            if (n.kind == kRecord) { const size_t len = size_t(std::ceil(n.optNum * rate)) + 2; s.buf[0].assign(len, 0.0f); s.buf[1].assign(len, 0.0f); }
+            if (n.kind == kPluck) s.buf[0].assign(size_t(rate / 20) + 8, 0.0f);  // down to 20 Hz
+            if (n.kind == kGrain) s.grains.assign(kGrains, {});
+            if (n.kind == kFreqshift) s.hb.assign(130, 0.0);
+            s.rnd ^= uint32_t((i + 97 * v) * 2654435761u);
+        };
+        for (size_t v = 0; v < nv; ++v)
+            for (size_t i = 0; i < voiceEnd; ++i) init(st_[v][i], i, v);
+        postSt_.assign(nn, NodeState{});
+        postOut_.assign(nn, {0.0, 0.0});
+        for (size_t i = voiceEnd; i < nn; ++i) init(postSt_[i], i, nv);
         smoothCoef_ = msCoef(20, rate);
         stealCoef_ = msCoef(3, rate);
     }
@@ -613,6 +644,7 @@ public:
 
     void reset() {
         for (size_t v = 0; v < st_.size(); ++v) clearVoice(v);
+        clearState(postSt_, postOut_);
         for (auto& x : vox_) x = Voice{};
         sustain_ = false;
         bend_ = 0;
@@ -689,7 +721,7 @@ public:
                     v.press = chPress_[size_t(lastCh_)];
                     v.slide = chSlide_[size_t(lastCh_)];
                 }
-                const auto& o = step(p, v, st_[0], out_[0]);  // a modulator has no output block: `o` isn't its
+                const auto& o = step(p, v, st_[0], out_[0], 0, p.nodes.size(), p.output);  // a modulator has no output block: `o` isn't its
                 if (p.modulator) {
                     l = v.in[0], r = v.in[1];
                 } else {
@@ -716,6 +748,8 @@ public:
                 }
             } else {
                 ++clock_;
+                const size_t voiceEnd = p.post >= 0 ? size_t(p.post) : p.nodes.size();
+                const int voiceOut = p.post >= 0 ? p.voiceOut : p.output;
                 int on = 0;
                 for (const Voice& x : vox_) on += x.on;
                 v.voices = on;
@@ -730,7 +764,7 @@ public:
                     v.press = std::max(x.press, chPress_[size_t(x.ch)]);
                     v.slide = chSlide_[size_t(x.ch)];
                     v.gate = (x.key || x.pedal) ? 1 : 0;
-                    const auto& o = step(p, v, st_[k], out_[k]);
+                    const auto& o = step(p, v, st_[k], out_[k], 0, voiceEnd, voiceOut);
                     const bool broken = !std::isfinite(o[0]) || !std::isfinite(o[1]);
                     const double a = broken ? 0 : o[0], b = broken ? 0 : o[1];
                     if (broken) clearVoice(k);
@@ -751,6 +785,15 @@ public:
                 steal_[0] *= stealCoef_, steal_[1] *= stealCoef_;
                 if (std::fabs(steal_[0]) + std::fabs(steal_[1]) < 1e-7) steal_[0] = steal_[1] = 0;
             }
+            // The post stage: once, on the voices' sum (its `in`), after them; it rings on when every voice is free.
+            if (p.post >= 0) {
+                v.in[0] = std::isfinite(l) ? l : 0.0;
+                v.in[1] = std::isfinite(r) ? r : 0.0;
+                v.nodes = postOut_.data();
+                const auto& o = step(p, v, postSt_, postOut_, size_t(p.post), p.nodes.size(), p.output);
+                if (!std::isfinite(o[0]) || !std::isfinite(o[1])) { clearState(postSt_, postOut_); l = r = 0; }
+                else l = o[0], r = o[1];
+            }
             if (!std::isfinite(l)) l = 0;
             if (!std::isfinite(r)) r = 0;
             if (std::fabs(l) > kOutLimit || std::fabs(r) > kOutLimit) ++clipped;
@@ -760,6 +803,7 @@ public:
         for (; e < nev; ++e) note(ev[e]);  // past the block's end: take them now rather than lose a note off
         // Keep node outputs finite so one bad sample doesn't stay in the graph.
         for (auto& vo : out_) for (auto& o : vo) for (double& x : o) if (!std::isfinite(x)) x = 0;
+        for (auto& o : postOut_) for (double& x : o) if (!std::isfinite(x)) x = 0;
     }
 
     int sounding() const {
@@ -1057,6 +1101,8 @@ private:
     double steal_[2] = {0, 0}, stealCoef_ = 0;
     std::vector<std::vector<NodeState>> st_;                 // a voice's blocks (one voice for an effect)
     std::vector<std::vector<std::array<double, 2>>> out_;
+    std::vector<NodeState> postSt_;                          // an instrument's post stage (its nodes only), once
+    std::vector<std::array<double, 2>> postOut_;
     std::vector<Voice> vox_;
     float modVals_[kMaxMods][kModSteps] = {};
     float shown_[8][2] = {{INFINITY, -INFINITY}, {INFINITY, -INFINITY}, {INFINITY, -INFINITY}, {INFINITY, -INFINITY},
@@ -1074,18 +1120,20 @@ private:
     uint64_t clock_ = 0;
 
     // One sample of the graph for one voice: the blocks' outputs into `out`, the device's output returned.
-    const std::array<double, 2>& step(const Program& p, Vals& v, std::vector<NodeState>& st, std::vector<std::array<double, 2>>& out) DAW_NONBLOCKING {
-        const size_t nn = p.nodes.size();
+    // `from`..`to` are the nodes it runs (an instrument's voice or its post stage), `output` the one it returns.
+    const std::array<double, 2>& step(const Program& p, Vals& v, std::vector<NodeState>& st, std::vector<std::array<double, 2>>& out,
+                                      size_t from, size_t to, int output) DAW_NONBLOCKING {
+        const size_t nn = to;
         double inv[kMaxSlots][2];
         // A delay plays what it was given before: its output comes first, so blocks may feed back through it.
-        for (size_t n = 0; n < nn; ++n) {
+        for (size_t n = from; n < nn; ++n) {
             NodeState& ns = st[n];
             if (p.nodes[n].kind == kDelay) for (int c = 0; c < 2; ++c) out[n][c] = read(ns, c, ns.last[c]);
             if (p.nodes[n].kind == kHistory) out[n] = {ns.last[0], ns.last[1]};
         }
         // Delays take their input last, once every block has this sample, whatever order they were written in.
         for (int pass = 0; pass < 2; ++pass) {
-            for (size_t n = 0; n < nn; ++n) {
+            for (size_t n = from; n < nn; ++n) {
                 const NodeDesc& nd = p.nodes[n];
                 if (late(nd.kind) != (pass == 1)) continue;
                 const int k = int(nd.in.size());
@@ -1097,11 +1145,12 @@ private:
             }
         }
         static const std::array<double, 2> none{0.0, 0.0};  // a modulator has no output block (maybe no blocks)
-        return p.output >= 0 && size_t(p.output) < out.size() ? out[size_t(p.output)] : none;
+        return output >= 0 && size_t(output) < out.size() ? out[size_t(output)] : none;
     }
 
-    void clearVoice(size_t k) DAW_NONBLOCKING {
-        for (auto& s : st_[k]) {
+    void clearVoice(size_t k) DAW_NONBLOCKING { clearState(st_[k], out_[k]); }
+    void clearState(std::vector<NodeState>& st, std::vector<std::array<double, 2>>& out) DAW_NONBLOCKING {
+        for (auto& s : st) {
             for (auto& b : s.buf) std::fill(b.begin(), b.end(), 0.0f);
             s.ic1[0] = s.ic1[1] = s.ic2[0] = s.ic2[1] = 0;
             s.level = s.gr = s.held = 0;
@@ -1112,8 +1161,9 @@ private:
             std::memset(s.z, 0, sizeof s.z);
             for (auto& g : s.grains) g.on = false;
             std::fill(s.hb.begin(), s.hb.end(), 0.0);
+            s.w = 0;
         }
-        for (auto& o : out_[k]) o = {0, 0};
+        for (auto& o : out) o = {0, 0};
     }
 
     // A note message: on takes a free voice (else the one let go longest, else the oldest); off lets go, or leaves it

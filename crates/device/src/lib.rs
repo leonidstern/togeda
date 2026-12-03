@@ -7,6 +7,8 @@
 //! TDV1
 //! name <text>              by <text>          version <n>         tail <seconds>
 //! kind instrument          voices <n>         (instruments only: notes in, as many voices as it plays at once)
+//! post <node>              (an instrument's post stage: the nodes after this line run once on the voices' sum, `in`;
+//!                           the voices play <node>, `output` is a post node)
 //! kind midi                                    (MIDI devices: `rule` and `arp` nodes, no `output`)
 //! kind modulator                               (passes its sound through: only `mod` outputs, no `output`)
 //! sample <name> <rate> <channels> <base64…>  (a sample's 16-bit audio, before the nodes that play it)
@@ -83,9 +85,14 @@ pub struct Device {
     pub about: String,
     pub params: Vec<Param>,
     pub groups: Vec<(String, Vec<String>)>,
-    /// In the order they run.
+    /// In the order they run: an instrument's voice blocks, then its post stage's (from `post`).
     pub blocks: Vec<Block>,
+    /// What it plays: a post block's index when it has a post stage, else the voices' `out`.
     pub output: usize,
+    /// An instrument's post stage (`[post]`): blocks from this index on run once on the voices' sum, after them, and
+    /// `voice_out` is what each voice plays. `blocks.len()` (and `output`) when it has none.
+    pub post: usize,
+    pub voice_out: usize,
     /// Modulation outputs (DEV-13): name and expr, -1..1, mapped to other plug-ins' knobs on the track.
     pub mods: Vec<(String, expr::Ast)>,
     /// Samples it plays (DEV-14), with their audio once `load_samples` read it.
@@ -205,7 +212,7 @@ pub fn read(src: &str) -> Result<Device, String> {
         match line { Some(n) => format!("line {n}: {}", e.message()), None => e.message().to_string() }
     })?;
     for k in doc.keys() {
-        if !["format", "name", "kind", "voices", "version", "by", "about", "params", "groups", "blocks", "notes", "arp", "seq", "mods", "samples", "tables", "display", "look"].contains(&k.as_str()) {
+        if !["format", "name", "kind", "voices", "version", "by", "about", "params", "groups", "blocks", "post", "notes", "arp", "seq", "mods", "samples", "tables", "display", "look"].contains(&k.as_str()) {
             return Err(at(src, k, format!("unknown key `{k}`")));
         }
     }
@@ -334,7 +341,7 @@ pub fn read(src: &str) -> Result<Device, String> {
         let (blocks, cost) = midi_rules(src, &doc, &params, &tbl)?;
         return Ok(Device {
             name: one_line(name), kind, voices: 1, version, by: one_line(s("by").unwrap_or_default()), about: one_line(s("about").unwrap_or_default()),
-            params, groups, output: blocks.len(), blocks, mods: vec![], samples: vec![], tables: tbl, displays: vec![], tail: 0.0, cost_ns: cost, source: src.to_string(), look,
+            params, groups, output: blocks.len(), post: blocks.len(), voice_out: blocks.len(), blocks, mods: vec![], samples: vec![], tables: tbl, displays: vec![], tail: 0.0, cost_ns: cost, source: src.to_string(), look,
         });
     }
     if doc.contains_key("notes") || doc.contains_key("arp") || doc.contains_key("seq") { return Err(at(src, "notes", "`[[notes]]`, `[arp]` and `[seq]` are a MIDI device's (kind = \"midi\")".into())); }
@@ -360,12 +367,21 @@ pub fn read(src: &str) -> Result<Device, String> {
         None if modulator => &empty,
         None => return Err("the device has no `[blocks]`".into()),
     };
-    if bt.len() > MAX_BLOCKS { return Err(format!("{} blocks, at most {MAX_BLOCKS}", bt.len())); }
-    let mut blocks: Vec<Block> = Vec::new();
+    // An instrument's post stage: blocks that run once on the voices' sum (`in`, or `voices_out`), after them.
+    let pt = match doc.get("post") {
+        None => None,
+        Some(_) if !inst => return Err(at(src, "post", "`[post]` is an instrument's: blocks that run once on its voices' sum".into())),
+        Some(v) => Some(v.as_table().ok_or_else(|| at(src, "post", "`post` is a table of blocks, like [blocks]".into()))?),
+    };
+    let nb = bt.len() + pt.map_or(0, |t| t.len());
+    if nb > MAX_BLOCKS { return Err(format!("{nb} blocks, at most {MAX_BLOCKS}")); }
     let pnames: BTreeSet<&str> = params.iter().map(|p| p.id.as_str()).collect();
+    let parse_blocks = |bt: &toml::Table, post: bool| -> Result<Vec<Block>, String> {
+    let mut blocks: Vec<Block> = Vec::new();
     for (bname, v) in bt {
         let e = |m: String| at(src, bname, format!("block `{bname}`: {m}"));
         if !ok_name(bname) || (taken(bname) && bname != "out") { return Err(e("names are lowercase letters, digits and _, and not in, sidechain, sr, beat or pi (nor note, freq, velocity or gate in an instrument)".into())); }
+        if post && bname == "voices_out" { return Err(e("`voices_out` is what the voices play (the post stage's `in`): name the block otherwise".into())); }
         if pnames.contains(bname.as_str()) { return Err(e("a param has the same name".into())); }
         if smp.iter().any(|x| &x.name == bname) { return Err(e("a sample has the same name".into())); }
         if tbl.iter().any(|x| &x.0 == bname) { return Err(e("a table has the same name".into())); }
@@ -418,58 +434,25 @@ pub fn read(src: &str) -> Result<Device, String> {
         }
         blocks.push(Block { name: bname.clone(), kind: kname.to_string(), option, inputs });
     }
-    let out_i = blocks.iter().position(|b| b.name == "out");
+    Ok(blocks)
+    };
+    let vblocks = parse_blocks(bt, false)?;
+    let pblocks = match pt { Some(t) => parse_blocks(t, true)?, None => vec![] };
+    if let Some(b) = pblocks.iter().find(|b| b.name != "out" && vblocks.iter().any(|v| v.name == b.name)) {
+        return Err(at(src, &b.name, format!("block `{}`: a voice's block has the same name (the post stage reads the voices' sum as `in`)", b.name)));
+    }
+    let out_i = vblocks.iter().position(|b| b.name == "out");
     if modulator && out_i.is_some() { return Err(at(src, "out", "a modulator passes its sound through: it has no `out` block".into())); }
     if !modulator && out_i.is_none() { return Err("the device needs a block called `out`: what it plays".into()); }
-
-    // Names in exprs, and the order blocks run in: a block runs after the blocks it reads, except a delay's inputs
-    // (a delay plays what it was given before, so feedback through a delay is fine).
+    if pt.is_some() && !pblocks.iter().any(|b| b.name == "out") { return Err(at(src, "post", "`[post]` needs a block called `out`: what the instrument plays (it reads the voices' sum as `in`)".into())); }
+    let other: Vec<String> = vblocks.iter().chain(&pblocks).map(|b| b.name.clone()).collect();
+    let (blocks, voice_out) = order_stage(src, vblocks, false, &other, &pnames, inst, modulator, &plays, &cc_ok)?;
+    let (pblocks, post_out) = order_stage(src, pblocks, true, &other, &pnames, inst, modulator, &plays, &cc_ok)?;
+    let post = blocks.len();
+    let voice_out = voice_out.unwrap_or(blocks.len());
+    let output = match post_out { Some(o) => post + o, None => voice_out };
+    let blocks: Vec<Block> = blocks.into_iter().chain(pblocks).collect();
     let bidx: BTreeMap<&str, usize> = blocks.iter().enumerate().map(|(i, b)| (b.name.as_str(), i)).collect();
-    let mut deps: Vec<BTreeSet<usize>> = vec![BTreeSet::new(); blocks.len()];
-    for (i, b) in blocks.iter().enumerate() {
-        for (iname, a) in &b.inputs {
-            cc_ok(a).map_err(|m| at(src, &b.name, format!("block `{}`: {iname}: {m}", b.name)))?;
-            let mut ns = Vec::new();
-            expr::names(a, &mut ns);
-            for n in ns {
-                if pnames.contains(n.as_str()) || (SOUND_NAMES.contains(&n.as_str()) && !bidx.contains_key(n.as_str())) { continue; }
-                if VOICE_NAMES.contains(&n.as_str()) && !bidx.contains_key(n.as_str()) {
-                    if plays(&n) { continue; }
-                    return Err(at(src, &b.name, format!("block `{}`: {iname}: `{n}` is a note's, only in an instrument (kind = \"instrument\"){}", b.name,
-                        if PLAY_NAMES.contains(&n.as_str()) { " or a modulator" } else { "" })));
-                }
-                let Some(&j) = bidx.get(n.as_str()) else {
-                    let mut known: Vec<&str> = pnames.iter().copied().chain(bidx.keys().copied()).collect();
-                    known.extend(SOUND_NAMES.iter().filter(|n| **n != "pi"));
-                    if inst { known.extend(VOICE_NAMES) } else if modulator { known.extend(PLAY_NAMES) }
-                    let hint = if ["l", "r", "mid", "side", "inl", "inr", "in_l", "in_r", "ch", "chan"].contains(&n.to_lowercase().as_str()) {
-                        "; every block runs once per channel: `left` and `right` are the input's two sides, `channel` is 0 on the left and 1 on the right (mid = (left + right) / 2, side = (left - right) / 2, back out: mid + side * (1 - 2 * channel))".to_string()
-                    } else { String::new() };
-                    return Err(at(src, &b.name, format!("block `{}`: {iname}: unknown name `{n}` (it can read {}){hint}", b.name, known.join(", "))));
-                };
-                if b.kind != "delay" && b.kind != "history" { deps[i].insert(j); }
-            }
-        }
-    }
-    let mut order = Vec::new();
-    let mut state = vec![0u8; blocks.len()]; // 0 new, 1 visiting, 2 done
-    fn visit(i: usize, deps: &[BTreeSet<usize>], st: &mut [u8], order: &mut Vec<usize>, path: &mut Vec<usize>) -> Result<(), Vec<usize>> {
-        if st[i] == 2 { return Ok(()); }
-        if st[i] == 1 { let from = path.iter().position(|x| *x == i).unwrap_or(0); return Err(path[from..].to_vec()); }
-        st[i] = 1; path.push(i);
-        for &j in &deps[i] { visit(j, deps, st, order, path)?; }
-        path.pop(); st[i] = 2; order.push(i);
-        Ok(())
-    }
-    for i in 0..blocks.len() {
-        if let Err(cycle) = visit(i, &deps, &mut state, &mut order, &mut Vec::new()) {
-            let names: Vec<&str> = cycle.iter().map(|&c| blocks[c].name.as_str()).collect();
-            if names.len() == 1 { return Err(at(src, names[0], format!("block `{}` reads itself: read a `history` block of it instead (its value one sample ago), or go through a delay", names[0]))); }
-            return Err(at(src, names[0], format!("blocks {} feed each other with no delay or history between them", names.join(" → "))));
-        }
-    }
-    let blocks: Vec<Block> = order.iter().map(|&i| blocks[i].clone()).collect();
-    let output = out_i.map(|o| order.iter().position(|&i| i == o).unwrap()).unwrap_or(blocks.len());
 
     // Modulation outputs (DEV-13): read after the blocks, every 128 samples.
     let mut mods = Vec::new();
@@ -537,14 +520,13 @@ pub fn read(src: &str) -> Result<Device, String> {
     if displays.len() > MAX_DISPLAYS { return Err(at(src, "display", format!("{} displays, at most {MAX_DISPLAYS}", displays.len()))); }
 
     // CPU estimate (DEV-4).
-    let mut cost = 0.0;
-    for b in &blocks {
-        cost += 2.0 * KINDS.iter().find(|k| k.name == b.kind).unwrap().cost;
-        for (_, a) in &b.inputs { cost += 2.0 * EXPR_NS * nodes(a) as f64; }
-    }
+    let block_cost = |b: &Block| 2.0 * KINDS.iter().find(|k| k.name == b.kind).unwrap().cost + b.inputs.iter().map(|(_, a)| 2.0 * EXPR_NS * nodes(a) as f64).sum::<f64>();
+    let mut cost: f64 = blocks[..post].iter().map(block_cost).sum();
     for (_, a) in &mods { cost += EXPR_NS * nodes(a) as f64 / 128.0; }
-    // An instrument runs the graph once a voice and stands in for a whole synth: four times an effect's share.
+    // An instrument runs the graph once a voice and stands in for a whole synth: four times an effect's share. Its
+    // post stage runs once, on the voices' sum.
     cost *= voices as f64;
+    cost += blocks[post..].iter().map(block_cost).sum::<f64>();
     let (budget, most) = if inst { (BUDGET_NS * 4.0, 20.0) } else { (BUDGET_NS, 5.0) };
     if cost > budget {
         let fewer = if inst { "fewer voices, fewer blocks or shorter exprs" } else { "fewer blocks or shorter exprs" };
@@ -554,21 +536,90 @@ pub fn read(src: &str) -> Result<Device, String> {
     // The VM's limits (stack, length), per input, so `program` can't fail later.
     {
         let pidx: BTreeMap<&str, usize> = params.iter().enumerate().map(|(i, p)| (p.id.as_str(), i)).collect();
-        let bidx: BTreeMap<&str, usize> = blocks.iter().enumerate().map(|(i, b)| (b.name.as_str(), i)).collect();
-        let name = |n: &str| namer(n, &pidx, &bidx);
-        for b in &blocks {
+        let stages = stage_names(&blocks, post);
+        for (i, b) in blocks.iter().enumerate() {
+            let name = |n: &str| namer(n, &pidx, &stages[usize::from(i >= post)]);
             for (iname, a) in &b.inputs {
                 expr::rpn(a, &name).map_err(|m| at(src, &b.name, format!("block `{}`: {iname}: {m}", b.name)))?;
             }
         }
+        let name = |n: &str| namer(n, &pidx, &stages[0]);
         for (mname, a) in &mods { expr::rpn(a, &name).map_err(|m| at(src, mname, format!("mod `{mname}`: {m}")))?; }
     }
 
     let tail = blocks.iter().filter(|b| ["delay", "comb", "allpass"].contains(&b.kind.as_str())).map(|b| b.option.parse::<f64>().unwrap_or(0.0) / 1000.0 + 2.0).fold(0.0, f64::max).min(10.0);
     Ok(Device {
         name: one_line(name), kind, voices, version, by: one_line(s("by").unwrap_or_default()), about: one_line(s("about").unwrap_or_default()),
-        params, groups, blocks, output, mods, samples: smp, tables: tbl, displays, tail, cost_ns: cost, source: src.to_string(), look,
+        params, groups, blocks, output, post, voice_out, mods, samples: smp, tables: tbl, displays, tail, cost_ns: cost, source: src.to_string(), look,
     })
+}
+
+/// The block names each stage's exprs read, with their place among all the blocks: [the voice's, the post stage's].
+fn stage_names(blocks: &[Block], post: usize) -> [BTreeMap<&str, usize>; 2] {
+    let mut m = [BTreeMap::new(), BTreeMap::new()];
+    for (i, b) in blocks.iter().enumerate() { m[usize::from(i >= post)].insert(b.name.as_str(), i); }
+    m
+}
+
+/// Checks the names a stage's blocks read and puts them in the order they run: a block runs after the blocks it reads,
+/// except a delay's inputs (a delay plays what it was given before, so feedback through a delay is fine). `post`: an
+/// instrument's post stage, which reads the voices' sum as `in` (or `voices_out`) and none of a voice's names or
+/// blocks. `all` names every block of both stages. Returns the blocks in order and where its `out` went.
+#[allow(clippy::too_many_arguments)]
+fn order_stage(src: &str, blocks: Vec<Block>, post: bool, all: &[String], pnames: &BTreeSet<&str>, inst: bool, modulator: bool,
+               plays: &dyn Fn(&str) -> bool, cc_ok: &dyn Fn(&expr::Ast) -> Result<(), String>) -> Result<(Vec<Block>, Option<usize>), String> {
+    let bidx: BTreeMap<&str, usize> = blocks.iter().enumerate().map(|(i, b)| (b.name.as_str(), i)).collect();
+    let out_i = blocks.iter().position(|b| b.name == "out");
+    let mut deps: Vec<BTreeSet<usize>> = vec![BTreeSet::new(); blocks.len()];
+    for (i, b) in blocks.iter().enumerate() {
+        for (iname, a) in &b.inputs {
+            cc_ok(a).map_err(|m| at(src, &b.name, format!("block `{}`: {iname}: {m}", b.name)))?;
+            let mut ns = Vec::new();
+            expr::names(a, &mut ns);
+            for n in ns {
+                if pnames.contains(n.as_str()) || (SOUND_NAMES.contains(&n.as_str()) && !bidx.contains_key(n.as_str())) { continue; }
+                if post && n == "voices_out" { continue; }
+                if VOICE_NAMES.contains(&n.as_str()) && !bidx.contains_key(n.as_str()) {
+                    if post { return Err(at(src, &b.name, format!("block `{}`: {iname}: `{n}` is a voice's: `[post]` runs once on the voices' sum (`in`), after them", b.name))); }
+                    if plays(&n) { continue; }
+                    return Err(at(src, &b.name, format!("block `{}`: {iname}: `{n}` is a note's, only in an instrument (kind = \"instrument\"){}", b.name,
+                        if PLAY_NAMES.contains(&n.as_str()) { " or a modulator" } else { "" })));
+                }
+                let Some(&j) = bidx.get(n.as_str()) else {
+                    let mut known: Vec<&str> = pnames.iter().copied().chain(bidx.keys().copied()).collect();
+                    known.extend(SOUND_NAMES.iter().filter(|n| **n != "pi"));
+                    if post { known.push("voices_out") } else if inst { known.extend(VOICE_NAMES) } else if modulator { known.extend(PLAY_NAMES) }
+                    let hint = if ["l", "r", "mid", "side", "inl", "inr", "in_l", "in_r", "ch", "chan"].contains(&n.to_lowercase().as_str()) {
+                        "; every block runs once per channel: `left` and `right` are the input's two sides, `channel` is 0 on the left and 1 on the right (mid = (left + right) / 2, side = (left - right) / 2, back out: mid + side * (1 - 2 * channel))".to_string()
+                    } else if all.contains(&n) {
+                        if post { "; it is a voice's block: `[post]` reads what the voices play, summed, as `in`".to_string() }
+                        else { "; it is a `[post]` block: those run once, after the voices".to_string() }
+                    } else { String::new() };
+                    return Err(at(src, &b.name, format!("block `{}`: {iname}: unknown name `{n}` (it can read {}){hint}", b.name, known.join(", "))));
+                };
+                if b.kind != "delay" && b.kind != "history" { deps[i].insert(j); }
+            }
+        }
+    }
+    let mut order = Vec::new();
+    let mut state = vec![0u8; blocks.len()]; // 0 new, 1 visiting, 2 done
+    fn visit(i: usize, deps: &[BTreeSet<usize>], st: &mut [u8], order: &mut Vec<usize>, path: &mut Vec<usize>) -> Result<(), Vec<usize>> {
+        if st[i] == 2 { return Ok(()); }
+        if st[i] == 1 { let from = path.iter().position(|x| *x == i).unwrap_or(0); return Err(path[from..].to_vec()); }
+        st[i] = 1; path.push(i);
+        for &j in &deps[i] { visit(j, deps, st, order, path)?; }
+        path.pop(); st[i] = 2; order.push(i);
+        Ok(())
+    }
+    for i in 0..blocks.len() {
+        if let Err(cycle) = visit(i, &deps, &mut state, &mut order, &mut Vec::new()) {
+            let names: Vec<&str> = cycle.iter().map(|&c| blocks[c].name.as_str()).collect();
+            if names.len() == 1 { return Err(at(src, names[0], format!("block `{}` reads itself: read a `history` block of it instead (its value one sample ago), or go through a delay", names[0]))); }
+            return Err(at(src, names[0], format!("blocks {} feed each other with no delay or history between them", names.join(" → "))));
+        }
+    }
+    let output = out_i.map(|o| order.iter().position(|&i| i == o).unwrap());
+    Ok((order.iter().map(|&i| blocks[i].clone()).collect(), output))
 }
 
 /// Modulation outputs a device may have.
@@ -696,7 +747,9 @@ pub fn look_params(params: &[Param], groups: &[(String, Vec<String>)]) -> Vec<lo
 }
 
 fn namer(n: &str, pidx: &BTreeMap<&str, usize>, bidx: &BTreeMap<&str, usize>) -> Option<String> {
-    match n { "in" => Some("i".into()), "sidechain" => Some("s".into()), "sr" => Some("sr".into()), "beat" => Some("beat".into()),
+    match n { "in" => Some("i".into()),
+        // A post stage reads the voices' sum as its input (the engine runs it with `in` set to that sum).
+        "voices_out" if !bidx.contains_key(n) && !pidx.contains_key(n) => Some("i".into()), "sidechain" => Some("s".into()), "sr" => Some("sr".into()), "beat" => Some("beat".into()),
         "left" | "right" | "channel" | "bpm" if !bidx.contains_key(n) && !pidx.contains_key(n) => Some(match n { "left" => "il", "right" => "ir", "bpm" => "bpm", _ => "ch" }.into()),
         // An instrument's voice names, unless a block or knob took the name (read() lets that only in an effect).
         "note" | "freq" | "velocity" | "gate" | "pressure" | "slide" | "voice" | "voices" | "k" | "rand" if !bidx.contains_key(n) && !pidx.contains_key(n) => Some(match n {
@@ -755,8 +808,8 @@ impl Device {
     /// The program text (see the module's notes), with `values` (normalised, one per param) when given.
     pub fn program(&self, values: Option<&[f64]>) -> String {
         let pidx: BTreeMap<&str, usize> = self.params.iter().enumerate().map(|(i, p)| (p.id.as_str(), i)).collect();
-        let bidx: BTreeMap<&str, usize> = self.blocks.iter().enumerate().map(|(i, b)| (b.name.as_str(), i)).collect();
-        let name = |n: &str| if self.kind == "midi" { midi_namer(n, &pidx, &bidx, &self.tables) } else { namer(n, &pidx, &bidx) };
+        let stages = stage_names(&self.blocks, self.post);
+        let name = |n: &str| if self.kind == "midi" { midi_namer(n, &pidx, &stages[0], &self.tables) } else { namer(n, &pidx, &stages[0]) };
         let mut o = format!("TDV1\nname {}\nby {}\nversion {}\ntail {}\n", self.name, self.by, self.version, self.tail);
         if self.kind == "instrument" { o += &format!("kind instrument\nvoices {}\n", self.voices); }
         if self.kind == "midi" || self.kind == "modulator" { o += &format!("kind {}\n", self.kind); }
@@ -766,8 +819,11 @@ impl Device {
             o += &format!("param {} {} {} {} {} {} {} {}\n", p.id, p.min, p.max, p.default, if p.log { "log" } else { "lin" }, p.steps, if p.unit.is_empty() { "-" } else { &p.unit }, p.label);
             for c in &p.choices { o += &format!("choice {c}\n"); }
         }
-        for b in &self.blocks {
+        for (i, b) in self.blocks.iter().enumerate() {
+            let stage = &stages[usize::from(i >= self.post)];
+            if i == self.post { o += &format!("post {}\n", self.voice_out); }
             o += &format!("node {} {}\n", b.kind, b.option);
+            let name = |n: &str| if self.kind == "midi" { midi_namer(n, &pidx, stage, &self.tables) } else { namer(n, &pidx, stage) };
             for (slot, (_, a)) in b.inputs.iter().enumerate() {
                 let (t, _) = expr::rpn(a, &name).expect("checked by read");
                 o += &format!("in {slot} {}\n", t.join(" "));
@@ -1058,6 +1114,38 @@ rate = 0.25
         assert!(read(&format!("name = \"X\"\nkind = \"midi\"\n{five}")).unwrap_err().contains("more than 256"));
         assert!(read("name = \"X\"\nkind = \"midi\"\n[[notes]]\n[arp]\norder = \"sideways\"\n").unwrap_err().contains("order is one of"));
         assert!(read("name = \"X\"\n[[notes]]\n[blocks]\nout = { kind = \"gain\" }\n").unwrap_err().contains("MIDI device's"));
+    }
+
+    const POST: &str = "name = \"Pad\"\nkind = \"instrument\"\nvoices = 8\n[params]\nmix = { range = [0, 1], default = 0.3 }\n\
+[blocks]\nosc = { kind = \"osc\", freq = \"freq\" }\namp = { kind = \"env\", gate = \"gate\" }\nout = { kind = \"gain\", input = \"osc * amp * 0.1\" }\n\
+[post]\nsq = { kind = \"compress\", input = \"in\" }\nverb = { kind = \"delay\", max_ms = 2000, input = \"sq\", time = 300, feedback = 0.5 }\n\
+out = { kind = \"mix\", dry = \"sq\", wet = \"verb * mix + voices_out * 0\" }\n";
+
+    #[test]
+    fn an_instrument_s_post_stage_runs_once_on_the_voices_sum() {
+        let d = read(POST).unwrap();
+        assert_eq!((d.post, d.voice_out, d.output, d.blocks.len()), (3, 2, 5, 6));
+        let p = d.program(None);
+        // Voice nodes, then `post <voices' out>`, then the post nodes reading the sum as `i`; the output is a post node.
+        assert!(p.contains("node gain -\nin 0 n0 n1 * k0.1 *\nin 1 k0\npost 2\nnode compress -\nin 0 i\n"), "{p}");
+        assert!(p.contains("node mix -\nin 0 n3\nin 1 n4 p0 * i k0 * +\noutput 5\n"), "{p}");
+        // CPU: the voice's blocks count once a voice, the post stage's once.
+        let flat = read(&POST.replace("[post]\nsq", "sq").replace("out = { kind = \"gain\", input = \"osc * amp * 0.1\" }\n", "dry = { kind = \"gain\", input = \"osc * amp * 0.1\" }\n")
+            .replace("\"in\" }\nverb", "\"dry\" }\nverb").replace("voices_out", "dry")).unwrap();
+        let voice = read(&POST[..POST.find("[post]").unwrap()].replace("voices = 8", "voices = 1")).unwrap().cost_ns;
+        let post = read(&format!("name = \"Fx\"\n[params]\nmix = {{ range = [0, 1] }}\n[blocks]\n{}", &POST[POST.find("[post]").unwrap() + 7..].replace("voices_out", "in"))).unwrap().cost_ns;
+        assert!((d.cost_ns - (8.0 * voice + post)).abs() < 1e-6, "{} = 8 × {voice} + {post}", d.cost_ns);
+        assert!(d.cost_ns < flat.cost_ns * 0.7, "post {} vs per voice {}", d.cost_ns, flat.cost_ns);
+        // Mistakes: a post stage in an effect, without `out`, reading a voice's name or block, a voice reading a post block.
+        assert!(read("name = \"X\"\n[blocks]\nout = { kind = \"gain\" }\n[post]\nout = { kind = \"gain\" }\n").unwrap_err().contains("instrument's"));
+        assert!(read(&POST.replace("out = { kind = \"mix\"", "fin = { kind = \"mix\"")).unwrap_err().contains("needs a block called `out`"));
+        assert!(read(&POST.replace("input = \"in\" }\nverb", "input = \"in * gate\" }\nverb")).unwrap_err().contains("is a voice's"));
+        assert!(read(&POST.replace("input = \"in\" }\nverb", "input = \"osc\" }\nverb")).unwrap_err().contains("voice's block"));
+        assert!(read(&POST.replace("osc * amp * 0.1", "osc * amp * sq")).unwrap_err().contains("`[post]` block"));
+        assert!(read(&POST.replace("[post]\nsq", "[post]\nosc")).unwrap_err().contains("same name"));
+        assert!(read(&POST.replace("osc * amp * 0.1", "voices_out")).unwrap_err().contains("unknown name `voices_out`"));
+        // Its tail counts the post stage's delay.
+        assert!(d.tail >= 4.0);
     }
 
     #[test]

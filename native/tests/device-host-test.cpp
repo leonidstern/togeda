@@ -145,6 +145,14 @@ double roughness(const std::vector<float>& x) {
     return d / double(x.size()) / std::sqrt(e / double(x.size()) + 1e-20);
 }
 
+// The level of one frequency in x[from, to) (Goertzel), as a sine's amplitude.
+double toneAt(const std::vector<float>& x, int from, int to, double hz, double rate = 48000) {
+    const double w = 2 * 3.14159265358979 * hz / rate, c = 2 * std::cos(w);
+    double s1 = 0, s2 = 0;
+    for (int i = from; i < to; ++i) { const double s0 = x[size_t(i)] + c * s1 - s2; s2 = s1; s1 = s0; }
+    return 2 * std::sqrt(std::max(0.0, s1 * s1 + s2 * s2 - c * s1 * s2)) / double(to - from);
+}
+
 }  // namespace
 
 int main() {
@@ -888,6 +896,48 @@ int main() {
             check(std::isnan(out[0]), "nothing new since: none");
         }
         check(!makeDevice("TDV1\nnode gain -\nin 0 i\nin 1 k0\noutput 0\nshow xy pad 0 1\nsource\n", 48000, 128, e3), "an XY pad over knobs it lacks is refused");
+    }
+    {  // ---- an instrument's post stage: blocks that run once on the voices' sum, after them ----
+        // One voice: a sine while the key is down (silent once let go), then an echo on the whole instrument.
+        const std::string voice = "TDV1\nname P\nversion 1\ntail 4\nkind instrument\nvoices 1\n"
+                                  "node osc sine\nin 0 vf\nin 1 k0.5\nin 2 k0\nnode gain -\nin 0 n0 vg * k0.2 *\nin 1 k0\n";
+        const std::string echo = "node delay 1000\nin 0 i\nin 1 k100\nin 2 k0.85\nnode mix -\nin 0 i\nin 1 n2\noutput 3\nsource\n";
+        std::string err;
+        auto p = makeDevice(voice + "post 1\n" + echo, 48000, 128, err);
+        check(p != nullptr && p->instrument(), "an instrument with a post stage loads");
+        if (!p) std::printf("  (%s)\n", err.c_str());
+        // C4 for 50 ms, then C5 held from 200 ms: it takes the only voice. C4's echoes go on under it in the post
+        // stage; in the voice (the same delay before `out`, per voice) the steal cuts them.
+        const std::vector<MidiEvent> ev = {msg(0, 0x90, 60, 100), msg(2400, 0x80, 60, 0), msg(9600, 0x90, 72, 100)};
+        if (p) {
+            const auto l = play(*p, 48000, ev);
+            check(toneAt(l, 24000, 33600, 261.63) > 0.01 && toneAt(l, 24000, 33600, 523.25) > 0.05,
+                  "a post-stage delay keeps ringing after the note's voice is freed and taken, under the next note");
+            auto q = makeDevice(voice + "post 1\n" + echo, 48000, 128, err);
+            const auto solo = play(*q, 96000, {msg(0, 0x90, 60, 100), msg(2400, 0x80, 60, 0)});
+            check(peak(solo, 48000, 52800) > 0.01f && peak(solo, 4800, 4900) > 0.0f, "with every voice free it still rings a second later");
+        }
+        auto inVoice = makeDevice("TDV1\nname V\nversion 1\ntail 4\nkind instrument\nvoices 1\n"
+                                  "node osc sine\nin 0 vf\nin 1 k0.5\nin 2 k0\nnode gain -\nin 0 n0 vg * k0.2 *\nin 1 k0\n"
+                                  "node delay 1000\nin 0 n1\nin 1 k100\nin 2 k0.85\nnode mix -\nin 0 n1\nin 1 n2\noutput 3\nsource\n", 48000, 128, err);
+        if (inVoice) {
+            const auto l = play(*inVoice, 48000, ev);
+            check(toneAt(l, 24000, 33600, 261.63) < 0.002, "(the same delay in the voice: the steal cuts its tail)");
+        }
+        // Runs once a sample, not once a voice: a counter in the post stage counts frames with four notes down.
+        auto c = makeDevice("TDV1\nname C\nversion 1\ntail 0\nkind instrument\nvoices 4\n"
+                            "node osc sine\nin 0 vf\nin 1 k0.5\nin 2 k0\npost 0\n"
+                            "node history -\nin 0 n2\nnode gain -\nin 0 n1 k1 +\nin 1 k0\nnode gain -\nin 0 n2 k48000 /\nin 1 k0\noutput 3\nsource\n", 48000, 128, err);
+        check(c != nullptr, "a post stage with a counter loads");
+        if (c) {
+            const auto l = play(*c, 48000, {msg(0, 0x90, 60, 100), msg(0, 0x90, 64, 100), msg(0, 0x90, 67, 100), msg(0, 0x90, 72, 100)});
+            check(std::fabs(l[47999] - 1.0f) < 1e-4f, "the post stage runs once a sample with four voices sounding (counted once)");
+        }
+        // Refused: an effect's post stage, a post block reading a voice's block or name, a voice block reading a post one.
+        check(!makeDevice("TDV1\nnode gain -\nin 0 i\nin 1 k0\npost 0\nnode gain -\nin 0 i\nin 1 k0\noutput 1\nsource\n", 48000, 128, err), "a post stage in an effect is refused");
+        check(!makeDevice(voice + "post 1\nnode gain -\nin 0 n0\nin 1 k0\noutput 2\nsource\n", 48000, 128, err), "a post block reading a voice's block is refused");
+        check(!makeDevice(voice + "post 1\nnode gain -\nin 0 i vg *\nin 1 k0\noutput 2\nsource\n", 48000, 128, err), "a post block reading a voice's gate is refused");
+        check(!makeDevice(voice + "post 1\nnode gain -\nin 0 i\nin 1 k0\noutput 1\nsource\n", 48000, 128, err), "a post stage whose output is a voice block is refused");
     }
     std::printf(failures ? "%d failed\n" : "all passed\n", failures);
     return failures ? 1 : 0;

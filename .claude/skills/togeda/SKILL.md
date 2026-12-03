@@ -334,6 +334,10 @@ out = { kind = "mix", dry = "in", wet = "sat * db(-duck * env * 4)" }
   quiet, so a bell may ring on without one, as long as it dies away). Voices add up: the test's 10-note chord
   peaks about 10 dB over one note, so scale `out` for chords. The `osc` block is the
   oscillator (sine, tri, saw, square). `device test` plays it a phrase and flags a note that never stops.
+- **Post stage.** A reverb, delay, compressor or saturator on the whole instrument goes in `[post]`: blocks that run
+  once on the voices' sum (`in`, or `voices_out`), after them, and whose `out` is what the instrument plays. Its
+  tail rings on after every voice is free (in `[blocks]` it runs per voice and stops with the voice), and its CPU
+  counts once, not once a voice. It reads params and its own blocks, not a voice's names or blocks.
 
 ```toml
 name = "Soft Square"
@@ -347,6 +351,10 @@ amp = { kind = "env", gate = "gate", attack = 8, release = 300 }
 flt = { kind = "filter", input = "osc", cutoff = "bright * (0.4 + velocity)" }
 dc  = { kind = "filter", type = "hp", input = "flt", cutoff = 20 }   # a pulse that isn't 0.5 carries DC
 out = { kind = "gain", input = "dc * amp * 0.08" }                  # voices add up: room for a chord
+[post]                                                               # once, on all the voices
+glue = { kind = "compress", input = "in", threshold = -20, ratio = 3 }
+echo = { kind = "delay", max_ms = 1000, input = "glue", time = "60000 / bpm * 0.75", feedback = 0.35 }
+out  = { kind = "mix", dry = "glue", wet = "echo * 0.3" }
 ```
 
 - A MIDI device (`kind = "midi"`) changes the notes before the instrument: chords, echoes, transposing,
