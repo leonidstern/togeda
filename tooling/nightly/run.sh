@@ -64,7 +64,8 @@ perf() {
     node web/scripts/perf-engine.mjs || rc=1
   fi
   local keep=()
-  [ "${NIGHTLY_KEEP:-}" = 1 ] && [ $TESTS_FAILED = 0 ] && keep=(--keep)
+  # Only a complete night joins the history: every test passed and both collectors gave all their numbers.
+  [ "${NIGHTLY_KEEP:-}" = 1 ] && [ $TESTS_FAILED = 0 ] && [ $rc = 0 ] && keep=(--keep)
   if [ -f "$PERF_JSON" ]; then  # macOS bash 3.2: an empty array is "unbound" under set -u
     node tooling/nightly/baseline.mjs "$PERF_JSON" "$HISTORY" ${keep[@]+"${keep[@]}"} || rc=1
   fi
