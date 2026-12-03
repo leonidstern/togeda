@@ -1,6 +1,7 @@
 //! The global commands that read audio and music: `music` (togeda.ts: a reference as tempo, key, chords, sections,
 //! groove, energy, motifs, bass and top line, with --sections-to, --groove-to, --build and --drums-to). They take no
 //! project argument; the ones that write open the project themselves and save it, as `openKept`/`saveKept` do.
+use crate::util::{r1};
 use crate::args::Args;
 use crate::json::*;
 use crate::ops_core::Out;
@@ -29,7 +30,6 @@ pub fn global(cmd: &str, rest: &[String], agent: &str, dry: bool, as_json: bool,
 fn f(j: Option<&J>) -> f64 { match j { Some(J::Num(x)) => *x, _ => f64::NAN } }
 fn st(j: Option<&J>) -> String { match j { Some(J::Str(t)) => t.clone(), Some(J::Num(x)) => num(*x), _ => "undefined".into() } }
 fn list(j: Option<&J>) -> Vec<J> { match j { Some(J::Arr(a)) => a.clone(), _ => vec![] } }
-fn r1(x: f64) -> f64 { js_round(x * 10.0) / 10.0 }
 fn truthy_num(x: Option<f64>) -> bool { x.is_some_and(|v| v != 0.0 && !v.is_nan()) }
 fn fixed(x: f64, d: usize) -> String { to_fixed(x, d) }
 

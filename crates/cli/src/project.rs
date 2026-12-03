@@ -164,6 +164,9 @@ pub fn freshen(file: &Path) {
 // ---------- locks ----------
 
 pub use togeda_project::file::FileLock;
+/// The project's song as it reads now.
+pub fn song(o: &Open) -> std::rc::Rc<togeda_project::Song> { o.ed.song() }
+
 /// nameCommits: every commit of this run is "<agent>: <what>" (with the asking comment's thread, when there is one).
 pub fn name_commits(o: &Open, agent: &str, what: &str) -> loro::Subscription {
     let t = std::env::var("TOGEDA_THREAD").ok().filter(|t| !t.is_empty() && t.len() <= 64 && t.chars().all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-'));

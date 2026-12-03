@@ -4,7 +4,7 @@
 //! section, the arrangement's shape, the groove, the low end, the harmony and how each goes as heard, each difference
 //! with a command to try.
 use crate::json::*;
-use crate::ops_measure::r1;
+use crate::util::r1;
 use crate::project::Open;
 use crate::taste::*;
 use crate::util::{basename, js_round};

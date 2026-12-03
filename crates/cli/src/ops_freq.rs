@@ -14,8 +14,6 @@ use crate::spectrum::*;
 use crate::util::*;
 use anyhow::{anyhow, bail, Result};
 
-fn r1(x: f64) -> f64 { js_round(x * 10.0) / 10.0 }
-fn r2(x: f64) -> f64 { js_round(x * 100.0) / 100.0 }
 fn db(p: f64) -> f64 { 10.0 * (p + 1e-14).log10() }
 
 

@@ -1,6 +1,7 @@
 //! Commands that read a clip's audio and cut it: `hits` (the hits Separate at Transients finds), `strip` (Strip
 //! Silence) and `quantize-audio` (Beat Detective). Same words as togeda.ts; the hits come from togeda-render
 //! `onsets` (see hits.rs), the levels from the file's samples.
+use crate::project::song;
 use crate::json::{arr, obj, J};
 use togeda_project::util::plural_s as plural;
 use crate::args::Args;
@@ -18,7 +19,6 @@ use togeda_project::tempo::{WarpMap, WarpMarker, PPQ};
 use togeda_project::types::{Clip, Warp};
 
 fn t(x: impl Into<String>) -> Result<Out> { Ok(Out::Text(x.into())) }
-fn song(o: &Open) -> std::rc::Rc<togeda_project::Song> { o.ed.song() }
 
 pub const OPS_AUDIO: &[Op] = &[
     Op { name: "hits", usage: "hits <project> <#clip|track…> [--from <bar> --to <bar>] [--sensitivity 50] [--lead <track>]", write: false,
@@ -29,10 +29,9 @@ pub const OPS_AUDIO: &[Op] = &[
         help: "Quantize Audio (Beat Detective): the hits in those tracks' audio (the lead track's, else all of them) moved onto the grid, the same cuts on every track so a kit stays in phase; slices with the gaps filled and crossfaded, or --warp for warp markers; strength, swing and sensitivity in percent; --add/--remove fix the hits by hand (as the window's preview; `hits` lists them); whole clips' span when no bars are given", run: quantize_audio },
 ];
 
-fn bar_list(sg: &togeda_project::Song, v: Option<String>) -> Result<Vec<f64>> {
+pub fn bar_list(sg: &togeda_project::Song, v: Option<String>) -> Result<Vec<f64>> {
     match v { None => Ok(vec![]), Some(v) if v == "true" => Ok(vec![]), Some(v) => v.split(',').map(|x| x.trim()).filter(|x| !x.is_empty()).map(|x| tick(sg, x)).collect() }
 }
-fn r1(x: f64) -> f64 { round_to(x, 1) }
 
 // ---------- hits ----------
 

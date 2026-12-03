@@ -1,5 +1,6 @@
 //! `process` (togeda.ts, Render with Plug-in): the clips' audio as it plays now, with 2 s handles, through one plug-in, as a
 //! new step on top of the clip's `pv` (the original kept). Clips cut or copied from one recording are processed together.
+use crate::project::song;
 use crate::args::Args;
 use crate::hits::{audio_paths, pcm_of};
 use crate::host::{takes_turns, Host};
@@ -53,19 +54,6 @@ fn bext_chunk(at: f64, description: &str, channels: usize) -> Vec<u8> {
     out
 }
 
-/// togeda.ts `floatWav`: 32-bit float at 48 kHz with `chunk` before the data.
-fn float_wav(chs: &[Vec<f32>], chunk: &[u8]) -> Vec<u8> {
-    let (k, n) = (chs.len(), chs[0].len());
-    let data = n * 4 * k;
-    let mut b = Vec::with_capacity(44 + chunk.len() + data);
-    b.extend(b"RIFF"); b.extend(((4 + 24 + chunk.len() + 8 + data) as u32).to_le_bytes()); b.extend(b"WAVE");
-    b.extend(b"fmt "); b.extend(16u32.to_le_bytes()); b.extend(3u16.to_le_bytes()); b.extend((k as u16).to_le_bytes());
-    b.extend(48000u32.to_le_bytes()); b.extend((48000u32 * 4 * k as u32).to_le_bytes()); b.extend((4 * k as u16).to_le_bytes()); b.extend(32u16.to_le_bytes());
-    b.extend(chunk);
-    b.extend(b"data"); b.extend((data as u32).to_le_bytes());
-    for i in 0..n { for c in chs { b.extend(c[i].to_le_bytes()); } }
-    b
-}
 
 /// model.ts `startSeconds`: seconds since midnight at the project's start (a BWF time stamp's clock).
 fn start_seconds(s: &togeda_project::types::Song) -> Result<f64> {
@@ -257,7 +245,6 @@ fn process(o: &mut Open, a: &Args) -> Result<Out> {
     Ok(Out::Text(format!("rendered {}", said.join("; "))))
 }
 
-fn song(o: &Open) -> std::rc::Rc<togeda_project::Song> { o.ed.song() }
 fn slice_chars(n: &str, k: usize) -> String { let u: Vec<u16> = n.encode_utf16().take(k).collect(); String::from_utf16_lossy(&u) }
 
 fn steps_len(v: &Value) -> usize { v["steps"].as_array().map_or(0, Vec::len) }

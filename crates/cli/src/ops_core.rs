@@ -1,4 +1,5 @@
 //! The commands: usage and help are the Node CLI's own words; each `run` does what its op in `togeda.ts` does.
+use crate::project::song;
 use crate::args::Args;
 use crate::comments::list_comments;
 use crate::hist;
@@ -57,7 +58,6 @@ pub const OPS: &[Op] = &[
 pub fn all_ops() -> impl Iterator<Item = &'static Op> { OPS.iter().chain(crate::ops_mix::OPS2.iter()).chain(crate::ops_edit::OPS3.iter()).chain(crate::ops_project::OPS_PROJECT.iter()).chain(crate::ops_midi::OPS4.iter()).chain(crate::ops_music::OPS5.iter()).chain(crate::ops_ear::OPS_EAR.iter()).chain(crate::ops_fx::OPS_FX.iter()).chain(crate::ops_render::OPS_RENDER.iter()).chain(crate::ops_audio::OPS_AUDIO.iter()).chain(crate::ops_loop::OPS_LOOP.iter()).chain(crate::ops_spectrum::OPS_SPECTRUM.iter()).chain(crate::ops_measure::OPS_MEASURE.iter()).chain(crate::process::OPS_PROCESS.iter()).chain(crate::ops_video::OPS_VIDEO.iter()).chain(crate::ops_conform::OPS_CONFORM.iter()).chain(crate::ops_kit::OPS_KIT.iter()).chain(crate::ops_device::OPS_DEVICE.iter()) }
 pub fn find_op(name: &str) -> Option<&'static Op> { all_ops().find(|o| o.name == name) }
 
-fn song(o: &Open) -> std::rc::Rc<togeda_project::Song> { o.ed.song() }
 fn tick_of(o: &Open, s: &str) -> Result<f64> { tick(&song(o), s) }
 fn clip_id(o: &Open, r: &str) -> Result<String> { Ok(find_clip(&song(o), r)?.id.clone()) }
 

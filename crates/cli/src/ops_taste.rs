@@ -3,11 +3,12 @@
 //! a project as heard (togeda-render `music`, `ear`), listening notes, monotony and transitions, named taste profiles
 //! in ~/.togeda/taste, decisions and the fit learned from them. The measuring itself is taste.rs and taste_profile.rs.
 //! Not ported: instruments printed by the plug-in host.
+use crate::print::fx_off;
 use crate::args::Args;
 use crate::json::*;
 use crate::ops_midi::{fnum, home};
 use crate::taste::*;
-use crate::util::{basename, js_round, sha1_hex};
+use crate::util::{basename, js_round, r1, sha1_hex};
 use anyhow::{anyhow, bail, Result};
 use serde_json::Value;
 use std::path::{Path, PathBuf};
@@ -92,7 +93,6 @@ fn guess_key(chords: &[String]) -> String {
 // ---------- a project as heard ----------
 
 fn drum_name(t: &str) -> bool { let l = t.to_lowercase(); ["drum", "beat", "kit", "perc"].iter().any(|x| l.contains(x)) }
-fn fx_off(t: &Track, f: &togeda_project::types::FxSlot) -> bool { t.off || f.bypass || f.rack.as_ref().is_some_and(|r| t.racks.iter().any(|x| &x.id == r && x.bypass)) }
 fn song_end_frames(s: &Song) -> f64 { crate::render::song_end(s) }
 fn tempo(s: &Song) -> &togeda_project::tempo::TempoMap { s.tempo.as_ref().expect("tempo map") }
 

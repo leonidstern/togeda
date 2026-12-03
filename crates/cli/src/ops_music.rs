@@ -1,5 +1,6 @@
 //! The music commands of togeda.ts's op table that read and write the plans: plan, score (the plan, --cue-track and a
 //! score file through score_file.rs), time and brief.
+use crate::project::song;
 use crate::args::Args;
 use crate::json::*;
 use crate::ops_core::{Op, Out};
@@ -13,7 +14,6 @@ use togeda_project::tempo::PPQ;
 use togeda_project::types::Song;
 
 fn t(x: impl Into<String>) -> Result<Out> { Ok(Out::Text(x.into())) }
-fn song(o: &Open) -> std::rc::Rc<Song> { o.ed.song() }
 const RATE: f64 = 48000.0;
 
 pub const OPS5: &[Op] = &[

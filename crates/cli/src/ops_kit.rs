@@ -1,6 +1,7 @@
 //! `kit` (togeda.ts OPS.kit): a drum kit in Apple's AUSampler on a new MIDI track, from clips, hits or grid slices of
 //! audio, or combined from MIDI tracks of one-shots (`--tracks`); `kit <project> <kit track>` lists, levels, mutes and
 //! updates the pads. Also `kit_from_tracks`, which `tidy` uses.
+use crate::project::song;
 use togeda_project::util::plural_s as plural;
 use crate::args::Args;
 use crate::hits::{pcm_of, RATE};
@@ -18,13 +19,11 @@ use togeda_project::edit::{length_ticks, src_to_ticks};
 use togeda_project::tempo::PPQ;
 use togeda_project::types::Clip;
 
-fn song(o: &Open) -> std::rc::Rc<togeda_project::Song> { o.ed.song() }
 fn tmp_dir(what: &str) -> Result<std::path::PathBuf> {
     let d = std::env::temp_dir().join(format!("{what}-{}-{}", std::process::id(), uuid().replace('-', "")));
     std::fs::create_dir_all(&d)?;
     Ok(d)
 }
-fn safe_file(n: &str) -> String { n.chars().map(|c| if "/\\:*?\"<>|".contains(c) { ' ' } else { c }).collect() }
 
 /// The Mac check and the AUSampler line: Node's `process.platform !== "darwin"`.
 fn on_mac() -> bool { cfg!(target_os = "macos") }

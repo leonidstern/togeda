@@ -4,11 +4,10 @@
 use togeda_project::util::plural_s as plural;
 use crate::json::*;
 use crate::taste::*;
-use crate::util::js_round;
+use crate::util::{js_round, pad_end, r1};
 use serde_json::Value;
 use std::path::PathBuf;
 
-fn pad_end(t: &str, n: usize) -> String { let l = t.encode_utf16().count(); if l >= n { t.to_string() } else { format!("{t}{}", " ".repeat(n - l)) } }
 fn pw10(x: f64) -> f64 { 10f64.powf(x) }
 
 // ---------- taste profiles ----------

@@ -10,7 +10,7 @@ use crate::ops_midi::{fnum, home};
 use crate::ops_taste::*;
 use crate::taste::*;
 use crate::taste_profile::*;
-use crate::util::{basename, iso, js_round, now_ms, resolve, sha1_hex};
+use crate::util::{basename, is_link, iso, js_round, now_ms, resolve, sha1_hex};
 use anyhow::{anyhow, bail, Result};
 use loro::ToJson;
 use serde_json::Value;
@@ -87,7 +87,6 @@ pub fn taste(a: &Args, as_json: bool, agent: &str) -> Result<String> {
 
 // ---------- add ----------
 
-fn is_link(x: &str) -> bool { let l = x.to_lowercase(); l.starts_with("http://") || l.starts_with("https://") }
 
 /// audioUnder(folders, /\.(wav|wave|aif|aiff|flac|mp3|m4a)$/i, 5000), the folder's files, sorted.
 fn audio_in(root: &Path, max: usize) -> Vec<String> {

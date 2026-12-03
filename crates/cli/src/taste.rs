@@ -5,13 +5,12 @@
 //! TypeScript twin step by step, so both CLIs say the same words.
 use togeda_project::util::plural_s as plural;
 use crate::json::*;
-use crate::util::js_round;
+use crate::util::{js_round, nums, pad_end, r1, uniq};
 use serde_json::Value;
 use std::path::PathBuf;
 
 // ---------- small JavaScript helpers ----------
 
-pub fn r1(x: f64) -> f64 { js_round(x * 10.0) / 10.0 }
 pub fn mean(v: &[f64]) -> f64 { if v.is_empty() { 0.0 } else { v.iter().sum::<f64>() / v.len() as f64 } }
 fn sorted(v: &[f64]) -> Vec<f64> { let mut s = v.to_vec(); s.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal)); s }
 pub fn median(v: &[f64]) -> f64 { if v.is_empty() { return 0.0; } sorted(v)[v.len() / 2] }
@@ -27,7 +26,6 @@ pub fn js(x: f64) -> String {
     if x.is_nan() { "NaN".into() } else if x.is_infinite() { if x > 0.0 { "Infinity".into() } else { "-Infinity".into() } } else { num(x) }
 }
 pub fn bars(a: f64, b: f64) -> String { if a == b { format!("bar {}", js(a)) } else { format!("bars {}-{}", js(a), js(b)) } }
-fn pad_end(t: &str, n: usize) -> String { let l = t.encode_utf16().count(); if l >= n { t.to_string() } else { format!("{t}{}", " ".repeat(n - l)) } }
 fn pw10(x: f64) -> f64 { 10f64.powf(x) }
 
 pub fn taste_dir() -> PathBuf {
@@ -45,7 +43,6 @@ pub fn taste_dir_shown() -> String {
 
 // ---------- reading what togeda-render says ----------
 
-fn nums(v: Option<&Value>) -> Vec<f64> { v.and_then(Value::as_array).map(|a| a.iter().map(|x| x.as_f64().unwrap_or(f64::NAN)).collect()).unwrap_or_default() }
 fn fld(v: &Value, k: &str) -> f64 { v.get(k).and_then(Value::as_f64).unwrap_or(f64::NAN) }
 
 #[derive(Clone, Debug)]
@@ -310,7 +307,6 @@ fn main_chord(chords: &[String]) -> String {
 const BAND: [&str; 3] = ["low end", "mids", "top"];
 
 struct Cur { level: f64, bright: f64, width: f64, band: Vec<f64>, dens: Vec<f64>, tracks: Vec<String>, chords: String }
-fn uniq(v: impl Iterator<Item = String>) -> Vec<String> { let mut o: Vec<String> = vec![]; for x in v { if !o.contains(&x) { o.push(x); } } o }
 
 pub fn listen(h: &Heard, every: f64) -> Vec<String> {
     let b = &h.ear.bars;

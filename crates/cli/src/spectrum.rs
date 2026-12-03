@@ -2,14 +2,13 @@
 //! The frequency measures of web/scripts/headless/hearing.ts and spectrum.ts: a signal's 1/3-octave spectrum, the ear's
 //! balance of it (ISO 226 contours, sones), its tilt and bumps, and roughness in asper. Plain DSP, the same formulas in
 //! the same order so the numbers are the same ones (JS Math.round is `js_round`; Float32Array stores stay f32).
+use crate::util::{r1, r2};
 use crate::loops::Fft;
 use crate::util::js_round;
 
 /// The ISO 1/3-octave bands, 25 Hz to 16 kHz.
 pub const THIRD_HZ: [f64; 29] = [25.0, 31.5, 40.0, 50.0, 63.0, 80.0, 100.0, 125.0, 160.0, 200.0, 250.0, 315.0, 400.0, 500.0, 630.0, 800.0, 1000.0, 1250.0, 1600.0, 2000.0, 2500.0, 3150.0, 4000.0, 5000.0, 6300.0, 8000.0, 10000.0, 12500.0, 16000.0];
 
-fn r1(x: f64) -> f64 { js_round(x * 10.0) / 10.0 }
-fn r2(x: f64) -> f64 { js_round(x * 100.0) / 100.0 }
 fn p10(x: f64) -> f64 { 10f64.powf(x) }
 
 // ---------- spectrum.ts ----------
