@@ -553,6 +553,11 @@ impl Shell {
                 if this.share_behind.as_ref().is_some_and(|b| b.entity_id() == v.entity_id()) { this.share_behind = None; }
                 this.moved_to_copy(placed, online, cx);
             }
+            match ev {
+                ShareEvent::Review => this.open_review(window, cx),
+                ShareEvent::UseAsMain => this.use_as_main(window, cx),
+                _ => {}
+            }
         }).detach();
         window.focus(&v.read(cx).focus_handle().clone(), cx);
         self.set_sheet(v.into(), cx);

@@ -290,7 +290,9 @@ another project beside it.
   deleted one goes to Trash first.
 - **Projects** lists alternatives under their project, folded.
 
-Alternatives stay on this Mac. To share one, use it as Main first.
+Alternatives stay on this Mac. **Share** on an alternative offers **Use as
+Main…**, which puts it in the Main's place so it can go online, and **Send for
+Review…**, which sends only its mix.
 
 **Versions in the file.** Versions of a project on this Mac (**File › Save
 Version…**, and the ones Restore and Use as Main save first) are kept in its
