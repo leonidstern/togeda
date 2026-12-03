@@ -212,7 +212,8 @@ impl DevicePanel {
         let (text, bad, stopped) = self.badge(&t.id, &s.key, cx).unwrap_or_default();
         let swapping = self.pick == Some(Pick::Swap(s.key.clone()));
         let title = self.title_bar(&t.id, &card, picked, running, look.pic.as_ref().is_some_and(|p| p.approx()), swapping, cx);
-        let sound = (!gear && !s.kit).then(|| self.sound_line(t, s, cx));
+        let device = s.plugin == editor_core::devices::PLUGIN_ID;
+        let sound = if device { Some(self.device_line(t, s, cx)) } else { (!gear && !s.kit).then(|| self.sound_line(t, s, cx)) };
         let (t2, k2) = (t.id.clone(), s.key.clone());
         let stopped_words = format!("{} stopped working ({text}). The track plays without it, in time. Reload makes it again from the project's settings.", shown_name(s));
         let badge = (!text.is_empty()).then(|| crate::info::tip(div().id(SharedString::from(format!("fx-badge-{}", s.key))), if stopped { stopped_words } else { text.clone() }).flex().flex_none().items_center().gap(theme::sp(1.)).px(theme::sp(1.5)).py(theme::sp(0.5))
@@ -267,6 +268,42 @@ impl DevicePanel {
             .children(badge)
             .child(inner)
             .child(foot)
+            .into_any_element()
+    }
+
+    /// What a user device is (from its program, read once per settings: DEV-8): its version and who made it, and Change
+    /// with Claude, which opens the Chat's box on it with Ask Agent its main button.
+    pub(super) fn device_info(&mut self, s: &FxSlot, cx: &gpui::App) -> Option<std::rc::Rc<editor_core::devices::SlotInfo>> {
+        use std::hash::{Hash, Hasher};
+        let mut h = std::collections::hash_map::DefaultHasher::new();
+        (&s.state_hash, &s.state).hash(&mut h);
+        let print = h.finish();
+        if let Some((p, i)) = self.dev_info.get(&s.key) { if *p == print { return i.clone(); } }
+        let state = editor_core::chains::Chains::slot_state(s, self.doc.read(cx).edit.plugin_states());
+        let info = state.and_then(|st| editor_core::devices::info_of_state(&st)).map(std::rc::Rc::new);
+        self.dev_info.insert(s.key.clone(), (print, info.clone()));
+        info
+    }
+
+    fn device_line(&mut self, t: &Track, s: &FxSlot, cx: &mut Context<Self>) -> gpui::AnyElement {
+        let info = self.device_info(s, cx);
+        let words = match &info {
+            Some(i) if i.by.is_empty() => format!("Device · v{}", i.version),
+            Some(i) => format!("Device · v{} · by {}", i.version, i.by),
+            None => "Device · its file isn't saved here".into(),
+        };
+        let about = info.as_ref().map(|i| i.about.clone()).filter(|a| !a.is_empty());
+        let name = shown_name(s);
+        let (anchor, place) = editor_core::chat::piece_anchor("fx", &s.key, "", &format!("{name} · {}", t.name));
+        let anchor = { let mut a = anchor; a["piece"]["name"] = serde_json::Value::from(name.clone()); a };
+        let doc = self.doc.clone();
+        div().flex().flex_col().flex_none().border_b_1().border_color(theme::c(theme::EDGE)).bg(theme::ca(theme::WHITE, 0.04))
+            .child(div().flex().flex_wrap().items_center().gap(theme::sp(1.)).px(theme::sp(1.5)).min_h(theme::sp(5.))
+                .child(div().flex_1().min_w_0().text_size(px(theme::T_XS)).line_height(px(crate::panels::devices::LEAD_XS)).text_color(theme::c(theme::FG_2)).child(words))
+                .child(tiny_said(format!("dev-change-{}", s.key), "Change with Claude", false, false,
+                        format!("Change {name} with Claude: say what it should do and Claude writes a new version of its file"))
+                    .on_click(move |_, _, cx| { cx.stop_propagation(); doc.update(cx, |d, cx| d.compose(crate::panels::state::Draft { anchor: anchor.clone(), place: place.clone(), ask: true }, cx)) })))
+            .children(about.map(|a| div().px(theme::sp(1.5)).pb(theme::sp(1.)).text_size(px(theme::T_XS)).line_height(px(crate::panels::devices::LEAD_XS)).text_color(theme::c(theme::FG_3)).child(a)))
             .into_any_element()
     }
 

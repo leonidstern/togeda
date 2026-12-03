@@ -1365,6 +1365,11 @@ follow, add one line here in the same PR.
   native/plugin_host/DeviceHost.cpp: a stack VM, no JIT, nothing that locks, allocates, opens files or loops, output held
   at +12 dBFS). Its program is the slot's settings, so it lives in the project; My Devices is ~/Music/Togeda/Devices.
   `togeda device`. Stages: effects now, then instruments, then MIDI devices. Not Faust (LGPL), Cmajor (GPL), Wasm or JSFX.
+  Next (Leo 2026-12-03, "do 2,3,4,5", "1-4", "lets stay on what users can do and build tools for this not new devices",
+  "correct"): Togeda ships no devices of its own; each step is an ability of the format plus its tools (check, test,
+  blocks, the card): instruments (`kind = "instrument"`, voices reading note/freq/velocity/gate, `osc`), MIDI devices,
+  sidechain, a device moving another knob (modulation), samples, richer cards. The card shows the version and who made
+  it, Change with Claude, and Save to My Devices (never over a newer version).
 - Plug-in automation (Leo 2026-11-28, "1"): any plug-in parameter has a
   lane (target `fx:<slot>:<param>`, 0..1), opened from the lane's
   right-click Show Plug-in Lane, played by the plug-in host every 128

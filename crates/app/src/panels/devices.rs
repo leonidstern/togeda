@@ -232,6 +232,9 @@ pub struct DevicePanel {
     bands: std::collections::BTreeMap<(String, String), String>,
     /// The plug-in collections, read when the picker opens (its "In Collections" list).
     colls: editor_core::collections::Collections,
+    /// A device card's info line (name, by, version, file), read from its program once per settings (slot key → the
+    /// settings' fingerprint and what they said).
+    pub(super) dev_info: std::collections::HashMap<String, (u64, Option<std::rc::Rc<editor_core::devices::SlotInfo>>)>,
     pub(super) _subs: Vec<Subscription>,
 }
 
@@ -270,7 +273,7 @@ impl DevicePanel {
         let surf = super::surf::SurfUi::new(cx);
         subs.push(surf.subscribe(cx));
         let sel_track = doc.read(cx).selected_track.clone();
-        DevicePanel { configuring: None, doc, lib: None, focus: cx.focus_handle(), sel: vec![], sel_track, menu: None, pick: None, pop_at: None, search, query: String::new(), naming: None, scroll: gpui::ScrollHandle::new(), reveal: false, live: None, asked: Default::default(), asked_on: None, knob: None, mix: None, presets, surf, kit: Default::default(), focus_search: false, bands: Default::default(), colls: Default::default(), _subs: subs }
+        DevicePanel { configuring: None, doc, lib: None, focus: cx.focus_handle(), sel: vec![], sel_track, menu: None, pick: None, pop_at: None, search, query: String::new(), naming: None, scroll: gpui::ScrollHandle::new(), reveal: false, live: None, asked: Default::default(), asked_on: None, knob: None, mix: None, presets, surf, kit: Default::default(), focus_search: false, bands: Default::default(), colls: Default::default(), dev_info: Default::default(), _subs: subs }
     }
     /// The app's plug-ins, for the picker (without one, Add Plug-in says none are listed).
     pub fn with_library(mut self, lib: Entity<Library>, cx: &mut Context<Self>) -> Self {
@@ -792,6 +795,16 @@ impl DevicePanel {
             let (this, k) = (this.clone(), key.clone());
             v.push(MenuItem::new("Configure…", move |_, cx| { let _ = this.update(cx, |p, cx| { p.menu = None; p.configuring = Some(k.clone()); cx.notify(); }); }));
             v.extend(self.slot_preset_items(&t, key, cx));
+            // A device that came in with a project, into My Devices (DEV-7); never over a newer version there.
+            let states = self.doc.read(cx).edit.plugin_states();
+            if let Some(src) = t.fx.iter().find(|s| &s.key == key && s.plugin == editor_core::devices::PLUGIN_ID)
+                .and_then(|s| editor_core::chains::Chains::slot_state(s, states)).and_then(|st| editor_core::devices::info_of_state(&st)).map(|i| i.source) {
+                let this = cx.entity().downgrade();
+                v.push(MenuItem::new("Save to My Devices", move |_, cx| {
+                    let said = editor_core::devices::save_to_library(&src).unwrap_or_else(|e| e);
+                    let _ = this.update(cx, |p, cx| { p.menu = None; p.doc.update(cx, |d, _| d.last_step = Some(said)); cx.notify(); });
+                }));
+            }
         }
         v.push(MenuItem::Divider);
         let label = match &card { Card::Rack { name, .. } => format!("Delete {name} and Its Plug-ins"), _ if several => format!("Delete {} Plug-ins", units.len()), c => format!("Delete {}", c.name()) };

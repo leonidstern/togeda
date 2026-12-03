@@ -7,6 +7,8 @@
 // - Settings come back with the knobs as set; a new version keeps a knob of the same name, and swaps in with a
 //   crossfade that never makes a sample louder than both versions.
 // - A device that blows up stays finite and never louder than +12 dBFS.
+// - An instrument (DEV-11) plays a note from the frame it comes on, at its pitch and velocity, lets go on note off or
+//   when the sustain pedal lifts, steals a voice past its count, and keeps held notes through a new version.
 //
 //   device-host-test
 #include <cmath>
@@ -47,6 +49,34 @@ std::string withVersion(const std::string& prog, const std::string& from, const 
     const auto i = s.find(from);
     if (i != std::string::npos) s.replace(i, from.size(), to);
     return s;
+}
+
+const std::string kSine =
+    "TDV1\nname Sine\nby test\nversion 1\ntail 0\nkind instrument\nvoices 2\n"
+    "node osc sine\nin 0 vf\nin 1 k0.5\nin 2 k0\n"
+    "node gain -\nin 0 n0 vg * vv *\nin 1 k0\n"
+    "output 1\nsource\nname = \"Sine\"\n";
+
+MidiEvent msg(int frame, int status, int d1, int d2) { return MidiEvent{frame, uint8_t(status), uint8_t(d1), uint8_t(d2), 0}; }
+
+// `frames` of an instrument from silence, 128 at a time, each event in the block it falls in.
+std::vector<float> play(Plugin& p, int frames, std::vector<MidiEvent> events) {
+    std::vector<float> l(size_t(frames), 0.0f), r(size_t(frames), 0.0f);
+    BlockTime t;
+    for (int at = 0; at < frames; at += 128) {
+        const int n = std::min(128, frames - at);
+        std::vector<MidiEvent> here;
+        for (auto e : events) if (e.frame >= at && e.frame < at + n) { e.frame -= at; here.push_back(e); }
+        if (!here.empty()) p.midi(here.data(), int(here.size()));
+        t.sample = at;
+        p.process(l.data() + at, r.data() + at, n, t);
+    }
+    return l;
+}
+float peak(const std::vector<float>& x, int from, int to) {
+    float m = 0;
+    for (int i = from; i < to; ++i) m = std::max(m, std::fabs(x[size_t(i)]));
+    return m;
 }
 
 }  // namespace
@@ -145,6 +175,41 @@ int main() {
             check(finite && std::fabs(l[1001] - 1.0f) < 1e-4f && std::fabs(l[1000]) < 1e-6f && std::fabs(l[1002]) < 1e-6f,
                   "a NaN delay time puts an impulse exactly one sample later");
         }
+    }
+    {
+        auto p = makeDevice(kSine, 48000, 128, err);
+        check(p && p->instrument(), "an instrument program loads as an instrument");
+        if (p) {
+            auto out = play(*p, 9600, {msg(1000, 0x90, 69, 127), msg(5800, 0x80, 69, 0)});
+            int ups = 0;
+            for (int i = 1001; i < 5800; ++i) ups += out[size_t(i - 1)] < 0 && out[size_t(i)] >= 0;
+            check(peak(out, 0, 1000) == 0 && std::fabs(out[1000]) < 1e-6f && std::fabs(out[1006]) > 0.01f, "a note sounds from the frame it comes on");
+            check(ups >= 43 && ups <= 45, "A4 plays at 440 Hz");
+            check(peak(out, 1000, 5800) > 0.99f && peak(out, 5810, 9600) == 0, "note off lets go");
+            p->reset();
+            auto soft = play(*p, 4800, {msg(0, 0x90, 60, 64)});
+            check(std::fabs(peak(soft, 0, 4800) - 64.0f / 127.0f) < 0.01f, "velocity is 0..1");
+            p->reset();
+            auto pedal = play(*p, 9600, {msg(0, 0xB0, 64, 127), msg(0, 0x90, 60, 127), msg(1000, 0x80, 60, 0), msg(5000, 0xB0, 64, 0)});
+            check(peak(pedal, 2000, 5000) > 0.99f && peak(pedal, 5010, 9600) == 0, "the sustain pedal holds a note until it lifts");
+            p->reset();
+            auto three = play(*p, 4800, {msg(0, 0x90, 60, 127), msg(0, 0x90, 64, 127), msg(0, 0x90, 67, 127)});
+            check(peak(three, 100, 4800) <= 2.0f + 1e-4f, "a third note on two voices steals one");
+            p->reset();
+            // A new version while a note is held: the note keeps sounding in the new one.
+            std::vector<float> l(4864, 0.0f), r(4864, 0.0f);
+            auto on = msg(0, 0x90, 69, 127);
+            p->midi(&on, 1);
+            BlockTime t;
+            p->process(l.data(), r.data(), 128, t);
+            const std::string v2 = withVersion(kSine, "version 1", "version 2");
+            p->setState(std::vector<uint8_t>(v2.begin(), v2.end()));
+            for (int at = 128; at < 4864; at += 128) { t.sample = at; p->process(l.data() + at, r.data() + at, 128, t); }
+            check(peak(l, 2400, 4800) > 0.99f, "a held note keeps sounding through a new version");
+        }
+        const std::string effect = withVersion(withVersion(kSine, "kind instrument\n", ""), "voices 2\n", "");
+        auto e = makeDevice(effect, 48000, 128, err);
+        check(e && !e->instrument(), "a program without `kind instrument` is an effect");
     }
     std::printf(failures ? "%d failed\n" : "all passed\n", failures);
     return failures ? 1 : 0;

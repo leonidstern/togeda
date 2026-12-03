@@ -394,13 +394,21 @@ plug-in, and you turn its knobs on its card.
 - A device lives inside the project. Everyone you share with hears it, with
   nothing to install.
 - Ask for a change and Claude makes the next version. Your knob settings stay,
-  and Undo goes back to the version before.
+  and Undo goes back to the version before. The line under a device's name
+  says which version plays and who made it; **Change with Claude** there opens
+  the Chat on that device, ready to ask.
+- A device that came in with someone's project can go in your own library:
+  **Save to My Devices** in its card's **···** menu. A newer version you
+  already keep is never replaced by an older one.
 - Devices you keep go in **My Devices** (Music/Togeda/Devices), listed in the
   browser's **Plug-ins** with the vendor you or Claude gave them. Drag one onto
   a track like any plug-in.
 - A device can't open files, reach the network or play louder than +12 dBFS,
   so a device someone sends you is safe to try.
-- Devices are effects for now. Instruments and MIDI devices come later.
+- Ask for a sound and Claude builds an **instrument** device: it goes first
+  on a MIDI track and plays its notes, a voice per note, with velocity, pitch
+  bend and the sustain pedal.
+- MIDI devices come later.
 
 ### Commit Track
 

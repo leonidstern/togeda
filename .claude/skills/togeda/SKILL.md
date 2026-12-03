@@ -247,10 +247,11 @@ well under a second for a few chains. `--dry` leaves them out.
 
 ## Devices you build (user devices)
 
-When the person asks for an effect no plug-in they have does ("a delay that ducks under the kick"), write a
-device: a `.togeda-device` file (TOML) of Togeda's own blocks plus one-sample math. It runs as the plug-in
-`Togeda:Device` and lives inside the project, so collaborators hear it with nothing to install. Effects only
-for now (no instruments or MIDI devices yet).
+When the person asks for an effect or a sound no plug-in they have does ("a delay that ducks under the kick",
+"a thin square lead that opens with velocity"), write a device: a `.togeda-device` file (TOML) of Togeda's own
+blocks plus one-sample math. It runs as the plug-in `Togeda:Device` and lives inside the project, so
+collaborators hear it with nothing to install. Effects and instruments for now (no MIDI devices yet). Togeda
+ships no devices of its own: build what the person describes, never a stock one they didn't ask for.
 
 ```toml
 name = "Ducking Delay"
@@ -275,7 +276,25 @@ out = { kind = "mix", dry = "in", wet = "sat * db(-duck * env * 4)" }
 - `togeda device <p> <track> add <file>` adds it (one commit); `edit <n> <file>` replaces it with the next
   version (knobs of the same name keep their settings); `show <n>` prints its file. `togeda device save
   <file>` puts it in the person's My Devices (only when asked); `device list` lists them.
-- Keep it light: at most 64 blocks and 32 knobs, and a CPU budget of 5 % of a core.
+- Keep it light: at most 64 blocks and 32 knobs, and a CPU budget of 5 % of a core (20 % for an
+  instrument, all voices together).
+- An instrument has `kind = "instrument"` and `voices` (1-16, default 8); it goes first on a MIDI track and
+  plays the track's notes. Each voice runs the blocks for one note and reads `note`, `freq`, `velocity` and
+  `gate` (1 while held, the sustain pedal too); end the sound with an `env` on `gate`. The `osc` block is the
+  oscillator (sine, tri, saw, square). `device test` plays it a phrase and flags a note that never stops.
+
+```toml
+name = "Soft Square"
+kind = "instrument"
+voices = 6
+[params]
+bright = { range = [200, 8000], unit = "Hz", default = 1800, curve = "log" }
+[blocks]
+osc = { kind = "osc", shape = "square", freq = "freq", pw = 0.4 }
+amp = { kind = "env", gate = "gate", attack = 8, release = 300 }
+flt = { kind = "filter", input = "osc", cutoff = "bright * (0.4 + velocity)" }
+out = { kind = "gain", input = "flt * amp * 0.2" }
+```
 
 ## Be careful
 

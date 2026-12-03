@@ -6,6 +6,7 @@
 //! ```text
 //! TDV1
 //! name <text>              by <text>          version <n>         tail <seconds>
+//! kind instrument          voices <n>         (instruments only: notes in, as many voices as it plays at once)
 //! param <id> <min> <max> <default> <lin|log> <steps> <unit|-> <label…>
 //! choice <text>            (a choice of the param above)
 //! node <kind> <option>     (option: a filter's type, an lfo's shape, a delay's longest time in ms…; `-` none)
@@ -67,7 +68,10 @@ pub struct Block { pub name: String, pub kind: String, pub option: String, pub i
 #[derive(Clone, Debug)]
 pub struct Device {
     pub name: String,
+    /// effect, or instrument (DEV-11): notes in, each voice runs the whole graph and they are summed.
     pub kind: String,
+    /// Voices an instrument plays at once (1 for an effect).
+    pub voices: usize,
     pub version: i64,
     pub by: String,
     pub about: String,
@@ -101,7 +105,13 @@ const KINDS: &[Kind] = &[
     Kind { name: "sh", option: None, inputs: &[("input", "in"), ("trigger", "0")], cost: 2.0, about: "sample and hold on each rise of trigger above 0.5" },
     Kind { name: "slew", option: None, inputs: &[("input", "in"), ("ms", "10")], cost: 3.0, about: "smooths changes over ms" },
     Kind { name: "noise", option: None, inputs: &[], cost: 3.0, about: "white noise -1..1" },
+    Kind { name: "osc", option: Some(("shape", &["sine", "tri", "saw", "square"], "saw")), inputs: &[("freq", "440"), ("pw", "0.5"), ("phase", "0")], cost: 8.0, about: "oscillator -1..1 without aliasing, freq in Hz (in an instrument: freq = \"freq\"), pw the square's width, phase added in cycles (FM)" },
 ];
+/// Names an instrument's exprs read for its voice: the note (MIDI number, bend included), its pitch in Hz, how hard
+/// it was played (0..1) and 1 while held (the sustain pedal holds it too).
+pub const VOICE_NAMES: &[&str] = &["note", "freq", "velocity", "gate"];
+/// Voices an instrument may ask for.
+pub const MAX_VOICES: i64 = 16;
 const EXPR_NS: f64 = 1.5;
 
 /// One line per block kind, for `togeda device blocks` and the skill.
@@ -141,7 +151,7 @@ pub fn read(src: &str) -> Result<Device, String> {
         match line { Some(n) => format!("line {n}: {}", e.message()), None => e.message().to_string() }
     })?;
     for k in doc.keys() {
-        if !["format", "name", "kind", "version", "by", "about", "params", "groups", "blocks"].contains(&k.as_str()) {
+        if !["format", "name", "kind", "voices", "version", "by", "about", "params", "groups", "blocks"].contains(&k.as_str()) {
             return Err(at(src, k, format!("unknown key `{k}`")));
         }
     }
@@ -152,13 +162,20 @@ pub fn read(src: &str) -> Result<Device, String> {
     if name.chars().count() > 64 { return Err(at(src, "name", "the name is longer than 64 letters".into())); }
     let kind = match doc.get("kind") {
         None => "effect".to_string(),
-        Some(v) => v.as_str().map(str::to_string).ok_or_else(|| at(src, "kind", "kind is a word: effect".into()))?,
+        Some(v) => v.as_str().map(str::to_string).ok_or_else(|| at(src, "kind", "kind is a word: effect or instrument".into()))?,
     };
     match kind.as_str() {
-        "effect" => {}
-        "instrument" | "midi" => return Err(at(src, "kind", format!("`{kind}` devices aren't here yet: only effects for now"))),
+        "effect" | "instrument" => {}
+        "midi" => return Err(at(src, "kind", "`midi` devices aren't here yet: effects and instruments for now".into())),
         k => return Err(at(src, "kind", format!("unknown kind `{k}` (effect, instrument or midi)"))),
     }
+    let inst = kind == "instrument";
+    let voices = match doc.get("voices") {
+        None => if inst { 8 } else { 1 },
+        Some(_) if !inst => return Err(at(src, "voices", "only an instrument has voices".into())),
+        Some(v) => v.as_integer().filter(|n| (1..=MAX_VOICES).contains(n)).ok_or_else(|| at(src, "voices", format!("voices is a whole number from 1 to {MAX_VOICES}")))? as usize,
+    };
+    let taken = |n: &str| RESERVED.contains(&n) || (inst && VOICE_NAMES.contains(&n));
     let version = match doc.get("version") {
         None => 1,
         Some(v) => v.as_integer().filter(|n| (1..=1_000_000_000).contains(n)).ok_or_else(|| at(src, "version", "version is a whole number from 1".into()))?,
@@ -171,7 +188,7 @@ pub fn read(src: &str) -> Result<Device, String> {
         let t = t.as_table().ok_or_else(|| at(src, "params", "`params` must be a table".into()))?;
         for (id, v) in t {
             let e = |m: String| at(src, id, format!("param `{id}`: {m}"));
-            if !ok_name(id) || RESERVED.contains(&id.as_str()) { return Err(e("names are lowercase letters, digits and _, and not in, sidechain, sr, beat, pi or out".into())); }
+            if !ok_name(id) || taken(id) { return Err(e("names are lowercase letters, digits and _, and not in, sidechain, sr, beat, pi or out (nor note, freq, velocity or gate in an instrument)".into())); }
             let p = v.as_table().ok_or_else(|| e("must be a table, like { range = [0, 1], default = 0.5 }".into()))?;
             for k in p.keys() {
                 if !["range", "default", "unit", "curve", "step", "choices", "label"].contains(&k.as_str()) { return Err(e(format!("unknown key `{k}`"))); }
@@ -227,7 +244,7 @@ pub fn read(src: &str) -> Result<Device, String> {
     let pnames: BTreeSet<&str> = params.iter().map(|p| p.id.as_str()).collect();
     for (bname, v) in bt {
         let e = |m: String| at(src, bname, format!("block `{bname}`: {m}"));
-        if !ok_name(bname) || (RESERVED.contains(&bname.as_str()) && bname != "out") { return Err(e("names are lowercase letters, digits and _, and not in, sidechain, sr, beat or pi".into())); }
+        if !ok_name(bname) || (taken(bname) && bname != "out") { return Err(e("names are lowercase letters, digits and _, and not in, sidechain, sr, beat or pi (nor note, freq, velocity or gate in an instrument)".into())); }
         if pnames.contains(bname.as_str()) { return Err(e("a param has the same name".into())); }
         let b = v.as_table().ok_or_else(|| e("must be a table, like { kind = \"gain\", db = -6 }".into()))?;
         let kname = b.get("kind").and_then(Value::as_str).ok_or_else(|| e("needs a kind".into()))?;
@@ -280,6 +297,10 @@ pub fn read(src: &str) -> Result<Device, String> {
             expr::names(a, &mut ns);
             for n in ns {
                 if pnames.contains(n.as_str()) || ["in", "sidechain", "sr", "beat", "pi"].contains(&n.as_str()) { continue; }
+                if VOICE_NAMES.contains(&n.as_str()) && !bidx.contains_key(n.as_str()) {
+                    if inst { continue; }
+                    return Err(at(src, &b.name, format!("block `{}`: {iname}: `{n}` is a note's, only in an instrument (kind = \"instrument\")", b.name)));
+                }
                 let Some(&j) = bidx.get(n.as_str()) else {
                     return Err(at(src, &b.name, format!("block `{}`: {iname}: unknown name `{n}`", b.name)));
                 };
@@ -312,7 +333,13 @@ pub fn read(src: &str) -> Result<Device, String> {
         cost += 2.0 * KINDS.iter().find(|k| k.name == b.kind).unwrap().cost;
         for (_, a) in &b.inputs { cost += 2.0 * EXPR_NS * nodes(a) as f64; }
     }
-    if cost > BUDGET_NS { return Err(format!("too heavy: about {:.0} % of a core at 48 kHz (at most 5 %): fewer blocks or shorter exprs", cost / BUDGET_NS * 5.0)); }
+    // An instrument runs the graph once a voice and stands in for a whole synth: four times an effect's share.
+    cost *= voices as f64;
+    let (budget, most) = if inst { (BUDGET_NS * 4.0, 20.0) } else { (BUDGET_NS, 5.0) };
+    if cost > budget {
+        let fewer = if inst { "fewer voices, fewer blocks or shorter exprs" } else { "fewer blocks or shorter exprs" };
+        return Err(format!("too heavy: about {:.0} % of a core at 48 kHz (at most {most:.0} %): {fewer}", cost / BUDGET_NS * 5.0));
+    }
 
     // The VM's limits (stack, length), per input, so `program` can't fail later.
     {
@@ -328,13 +355,15 @@ pub fn read(src: &str) -> Result<Device, String> {
 
     let tail = blocks.iter().filter(|b| ["delay", "comb", "allpass"].contains(&b.kind.as_str())).map(|b| b.option.parse::<f64>().unwrap_or(0.0) / 1000.0 + 2.0).fold(0.0, f64::max).min(10.0);
     Ok(Device {
-        name: one_line(name), kind, version, by: one_line(s("by").unwrap_or_default()), about: one_line(s("about").unwrap_or_default()),
+        name: one_line(name), kind, voices, version, by: one_line(s("by").unwrap_or_default()), about: one_line(s("about").unwrap_or_default()),
         params, groups, blocks, output, tail, cost_ns: cost, source: src.to_string(),
     })
 }
 
 fn namer(n: &str, pidx: &BTreeMap<&str, usize>, bidx: &BTreeMap<&str, usize>) -> Option<String> {
     match n { "in" => Some("i".into()), "sidechain" => Some("s".into()), "sr" => Some("sr".into()), "beat" => Some("beat".into()),
+        // An instrument's voice names, unless a block took the name (read() lets that only in an effect).
+        "note" | "freq" | "velocity" | "gate" if !bidx.contains_key(n) => Some(format!("v{}", &n[..1])),
         n => pidx.get(n).map(|i| format!("p{i}")).or_else(|| bidx.get(n).map(|i| format!("n{i}"))) }
 }
 
@@ -361,6 +390,7 @@ impl Device {
         let bidx: BTreeMap<&str, usize> = self.blocks.iter().enumerate().map(|(i, b)| (b.name.as_str(), i)).collect();
         let name = |n: &str| namer(n, &pidx, &bidx);
         let mut o = format!("TDV1\nname {}\nby {}\nversion {}\ntail {}\n", self.name, self.by, self.version, self.tail);
+        if self.kind == "instrument" { o += &format!("kind instrument\nvoices {}\n", self.voices); }
         for p in &self.params {
             o += &format!("param {} {} {} {} {} {} {} {}\n", p.id, p.min, p.max, p.default, if p.log { "log" } else { "lin" }, p.steps, if p.unit.is_empty() { "-" } else { &p.unit }, p.label);
             for c in &p.choices { o += &format!("choice {c}\n"); }
@@ -485,8 +515,41 @@ env = { kind = "follower", input = "sidechain", attack = 5, release = 120 }
         let e = read("name = \"X\"\n[blocks]\nout = { kind = \"gain\", speed = 2 }\n").unwrap_err();
         assert!(e.contains("`gain` has no `speed` (it takes input, db)"), "{e}");
         assert!(read("name = \"X\"\n[blocks]\nx = { kind = \"gain\" }\n").unwrap_err().contains("called `out`"));
-        assert!(read("name = \"X\"\nkind = \"instrument\"\n[blocks]\nout = { kind = \"gain\" }\n").unwrap_err().contains("only effects"));
+        assert!(read("name = \"X\"\nkind = \"midi\"\n[blocks]\nout = { kind = \"gain\" }\n").unwrap_err().contains("aren't here yet"));
         assert!(read("format = 9\nname = \"X\"\n").unwrap_err().contains("newer Togeda"));
+    }
+
+    pub const SYNTH: &str = r#"name = "Little Synth"
+kind = "instrument"
+voices = 4
+[params]
+cutoff = { range = [100, 12000], default = 2000, unit = "Hz", curve = "log" }
+[blocks]
+osc = { kind = "osc", shape = "saw", freq = "freq" }
+amp = { kind = "env", gate = "gate", attack = 5, release = 300 }
+flt = { kind = "filter", input = "osc", cutoff = "cutoff * (0.5 + velocity)" }
+out = { kind = "gain", input = "flt * amp * 0.3" }
+"#;
+
+    #[test]
+    fn an_instrument_reads_its_notes_and_plays_in_voices() {
+        let d = read(SYNTH).unwrap();
+        assert_eq!((d.kind.as_str(), d.voices), ("instrument", 4));
+        let p = d.program(None);
+        assert!(p.contains("kind instrument\nvoices 4\n"), "{p}");
+        assert!(p.contains(" vf") && p.contains(" vg") && p.contains(" vv"), "{p}");
+        // Voice names are an instrument's only; an effect may still call a param `gate`.
+        let e = read("name = \"X\"\n[blocks]\nout = { kind = \"gain\", input = \"in * gate\" }\n").unwrap_err();
+        assert!(e.contains("only in an instrument"), "{e}");
+        assert!(read("name = \"X\"\n[params]\ngate = { range = [0, 1] }\n[blocks]\nout = { kind = \"gain\", input = \"in * gate\" }\n").is_ok());
+        assert!(read("name = \"X\"\nkind = \"instrument\"\n[params]\ngate = { range = [0, 1] }\n[blocks]\nout = { kind = \"gain\" }\n").is_err());
+        assert!(read("name = \"X\"\nvoices = 2\n[blocks]\nout = { kind = \"gain\" }\n").unwrap_err().contains("only an instrument"));
+        assert!(read(&SYNTH.replace("voices = 4", "voices = 40")).is_err());
+        // Voices multiply the cost: what one voice can afford, 16 may not.
+        let mut heavy = "name = \"H\"\nkind = \"instrument\"\nvoices = 16\n[blocks]\nout = { kind = \"gain\", input = \"f0\" }\n".to_string();
+        for i in 0..20 { heavy += &format!("f{i} = {{ kind = \"filter\", input = \"{}\" }}\n", if i == 19 { "0".into() } else { format!("f{}", i + 1) }); }
+        assert!(read(&heavy).unwrap_err().contains("fewer voices"));
+        assert!(read(&heavy.replace("voices = 16", "voices = 1")).is_ok());
     }
 
     #[test]

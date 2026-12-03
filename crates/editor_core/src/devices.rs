@@ -41,7 +41,7 @@ pub fn as_plugins(dir: &Path) -> Vec<applink::msg::PluginDesc> {
     list_in(dir).into_iter().map(|(stem, d)| applink::msg::PluginDesc {
         id: format!("{MINE}{stem}"), format: "Togeda".into(), name: d.name.clone(),
         vendor: if d.by.is_empty() { "My Devices".into() } else { d.by.clone() }, version: d.version.to_string(),
-        category: "Effect".into(), tags: Some("Device".into()),
+        category: if d.kind == "instrument" { "Instrument".into() } else { "Effect".into() }, tags: Some("Device".into()),
     }).collect()
 }
 
