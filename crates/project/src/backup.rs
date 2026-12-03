@@ -43,7 +43,11 @@ pub fn write(src: &Path, to: &Path) -> Result<()> {
     let mut shared = vec![];
     for (h, b) in std::mem::take(&mut parts.plugins) {
         let at = store.join(&h);
-        if !at.exists() {
+        // A blob already there is reused only when it holds what its name says (a damaged one is written again), and
+        // is touched, so a prune running meanwhile sees it as new and leaves it (`prune_store`'s grace).
+        let good = std::fs::read(&at).is_ok_and(|x| crate::audio::sha256_hex(&x) == h);
+        if good { let _ = std::fs::File::options().append(true).open(&at).and_then(|f| f.set_modified(std::time::SystemTime::now())); }
+        if !good {
             let tmp = store.join(format!(".{h}.{}", std::process::id()));
             std::fs::write(&tmp, &b)?;
             std::fs::rename(&tmp, &at)?;
@@ -57,52 +61,71 @@ pub fn write(src: &Path, to: &Path) -> Result<()> {
     Ok(())
 }
 
-/// The `shared` list of a `.togeda` (empty when it has none or can't be read).
-fn shared_of(file: &Path) -> Vec<String> {
-    let Ok(f) = std::fs::File::open(file) else { return vec![] };
-    let Ok(mut z) = zip::ZipArchive::new(f) else { return vec![] };
-    let Ok(mut e) = z.by_name("togeda.json") else { return vec![] };
+/// The `shared` list of a zipped `.togeda` (empty when it keeps none); None when its index can't be read, so a prune
+/// keeps everything rather than guess.
+fn shared_of(file: &Path) -> Option<Vec<String>> {
+    let f = std::fs::File::open(file).ok()?;
+    let mut z = zip::ZipArchive::new(f).ok()?;
+    let Ok(mut e) = z.by_name("togeda.json") else { return Some(vec![]) };
     let mut s = String::new();
-    if std::io::Read::read_to_string(&mut e, &mut s).is_err() { return vec![] }
-    serde_json::from_str::<Value>(&s).ok().and_then(|v| v.get("shared").and_then(Value::as_array).map(|a| a.iter().filter_map(Value::as_str).map(String::from).collect())).unwrap_or_default()
+    std::io::Read::read_to_string(&mut e, &mut s).ok()?;
+    let v = serde_json::from_str::<Value>(&s).ok()?;
+    Some(v.get("shared").and_then(Value::as_array).map(|a| a.iter().filter_map(Value::as_str).map(String::from).collect()).unwrap_or_default())
 }
 
-/// The Backups folders a store serves: the Main's and every alternative's, with their Agents folders.
-fn served(store: &Path) -> Vec<PathBuf> {
+/// A folder's entries; an absent folder is empty, one that can't be read is None.
+fn entries(d: &Path) -> Option<Vec<PathBuf>> {
+    match std::fs::read_dir(d) {
+        Ok(rd) => rd.map(|e| e.ok().map(|e| e.path())).collect(),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Some(vec![]),
+        Err(_) => None,
+    }
+}
+
+/// The Backups folders a store serves: the Main's and every alternative's, with their Agents folders (None when a
+/// folder of alternatives can't be read).
+fn served(store: &Path) -> Option<Vec<PathBuf>> {
     let backups = store.parent().unwrap_or(Path::new("."));
     let mut out = vec![backups.to_path_buf(), backups.join("Agents")];
     if let Some(main) = backups.parent() {
         for alts in [main.join("Alternatives"), main.join("Alternatives").join(".Trash")] {
-            for e in std::fs::read_dir(&alts).into_iter().flatten().flatten() {
-                out.push(e.path().join("Backups"));
-                out.push(e.path().join("Backups").join("Agents"));
+            for p in entries(&alts)? {
+                out.push(p.join("Backups"));
+                out.push(p.join("Backups").join("Agents"));
             }
         }
     }
-    out
+    Some(out)
 }
 
+/// A blob written or reused this recently may belong to a backup still being written: a prune leaves it.
+const GRACE: std::time::Duration = std::time::Duration::from_secs(600);
+
 /// Removes from the store of a backup at `file` the settings no backup names any more. A file that can't be read
-/// keeps everything (nothing is removed on a guess).
+/// keeps everything (nothing is removed on a guess), and so does a folder that can't be read or a blob from the last
+/// 10 minutes (another project's backup may be writing it: the store is shared without a lock).
 pub fn prune_store(file: &Path) {
     let store = store_for(file);
     let Ok(rd) = std::fs::read_dir(&store) else { return };
     let mut named = HashSet::new();
-    for d in served(&store) {
-        for e in std::fs::read_dir(&d).into_iter().flatten().flatten() {
-            let p = e.path();
+    let Some(dirs) = served(&store) else { return };
+    for d in dirs {
+        let Some(list) = entries(&d) else { return };
+        for p in list {
             if p.extension().is_none_or(|x| x != "togeda") || !p.is_file() { continue; }
             let Ok(f) = std::fs::File::open(&p) else { return };
             let mut head = [0u8; 4];
             let zipped = std::io::Read::read_exact(&mut &f, &mut head).is_ok() && head == [0x50, 0x4b, 3, 4];
             // A bare snapshot (the first files) names nothing; a zip that can't be read might.
             if zipped && zip::ZipArchive::new(f).is_err() { return; }
-            named.extend(shared_of(&p));
+            if zipped { let Some(s) = shared_of(&p) else { return }; named.extend(s); }
         }
     }
+    let now = std::time::SystemTime::now();
     for e in rd.flatten() {
         let n = e.file_name().to_string_lossy().to_string();
-        if crate::schema::is_sha(&n) && !named.contains(&n) { let _ = std::fs::remove_file(e.path()); }
+        let fresh = e.metadata().and_then(|m| m.modified()).map_or(true, |m| now.duration_since(m).map_or(true, |a| a < GRACE));
+        if crate::schema::is_sha(&n) && !named.contains(&n) && !fresh { let _ = std::fs::remove_file(e.path()); }
     }
 }
 
@@ -167,8 +190,34 @@ mod tests {
         assert_eq!(std::fs::read_dir(d.join("Song/Backups/plugins")).unwrap().count(), 2);
         std::fs::remove_file(&old).unwrap();
         prune_store(&new);
+        assert_eq!(std::fs::read_dir(d.join("Song/Backups/plugins")).unwrap().count(), 2, "a blob from the last 10 minutes stays (another backup may be writing it)");
+        let long_ago = std::time::SystemTime::now() - 2 * GRACE;
+        for e in std::fs::read_dir(d.join("Song/Backups/plugins")).unwrap() { std::fs::File::options().append(true).open(e.unwrap().path()).unwrap().set_modified(long_ago).unwrap(); }
+        prune_store(&new);
         let left: Vec<String> = std::fs::read_dir(d.join("Song/Backups/plugins")).unwrap().map(|e| e.unwrap().file_name().to_string_lossy().into()).collect();
         assert_eq!(left, now.keys().cloned().collect::<Vec<_>>());
+        std::fs::remove_dir_all(&d).unwrap();
+    }
+
+    #[test]
+    fn a_damaged_blob_in_the_store_is_written_again_and_an_unreadable_index_keeps_the_store() {
+        let d = tmp("damaged");
+        let main = d.join("Song/Song.togeda");
+        let plugins = project(&main, &[b"omnisphere"]);
+        let h = plugins.keys().next().unwrap().clone();
+        let b1 = d.join("Song/Backups/Song 1.togeda");
+        write(&main, &b1).unwrap();
+        std::fs::write(d.join("Song/Backups/plugins").join(&h), b"garbage").unwrap();
+        let b2 = d.join("Song/Backups/Song 2.togeda");
+        write(&main, &b2).unwrap();
+        assert_eq!(read_parts(&b2).unwrap().plugins, plugins, "the damaged blob was replaced");
+        // a backup whose index isn't readable: nothing leaves the store
+        std::fs::write(&b1, b"PK\x03\x04 not a zip").unwrap();
+        std::fs::remove_file(&b2).unwrap();
+        let long_ago = std::time::SystemTime::now() - 2 * GRACE;
+        std::fs::File::options().append(true).open(d.join("Song/Backups/plugins").join(&h)).unwrap().set_modified(long_ago).unwrap();
+        prune_store(&b1);
+        assert!(d.join("Song/Backups/plugins").join(&h).exists());
         std::fs::remove_dir_all(&d).unwrap();
     }
 }

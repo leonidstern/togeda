@@ -397,7 +397,12 @@ fn print_now(o: &Open, s: &Song, from: f64, to: f64, main: bool, only: Option<&[
             match hit.filter(|h| h.exists()) {
                 Some(h) => { std::fs::copy(h, &j.output)?; said.cached += 1; }
                 // Print less P1: a chain fed only silence, with no notes and no automation, plays silence.
-                None if silent_in(j) && fx_automation(s, &group[i].1.id).is_empty() => { std::fs::write(&j.output, vec![0u8; j.frames * 8])?; said.silent += 1; }
+                None if silent_in(j) && fx_automation(s, &group[i].1.id).is_empty() => {
+                    std::fs::write(&j.output, vec![0u8; j.frames * 8])?;
+                    // (kept like a print, so a whole-project index names only files that are there)
+                    if let Some(Some(k)) = keys.last() { keep_print(&cache, k, &j.output); }
+                    said.silent += 1;
+                }
                 None => queue.push(i),
             }
         }
@@ -421,7 +426,7 @@ fn print_now(o: &Open, s: &Song, from: f64, to: f64, main: bool, only: Option<&[
             print_batch(&mut h.ws, &refs, &mut |j| {
                 if let Some(d) = dump_dir() { dump_out(&d, j, false); }
                 let k = list.iter().position(|(x, _)| std::ptr::eq(x, j)).and_then(|p| keys[p].clone());
-                if let Some(k) = k { let _ = std::fs::create_dir_all(&cache); let _ = std::fs::copy(&j.output, cache.join(format!("{k}.f32"))); }
+                if let Some(k) = k { keep_print(&cache, &k, &j.output); }
             })?;
         }
     }
@@ -430,6 +435,14 @@ fn print_now(o: &Open, s: &Song, from: f64, to: f64, main: bool, only: Option<&[
     trim_cache(&cache);
     said.tell(started);
     Ok(Printed { dir, at, scratch: tmp })
+}
+
+/// Puts a print in the cache under its key whole or not at all: copied under a temporary name, then renamed, so another
+/// process looking at the same time sees no file or the finished one.
+pub fn keep_print(cache: &Path, key: &str, from: &Path) {
+    if std::fs::create_dir_all(cache).is_err() { return; }
+    let part = cache.join(format!(".{key}.{}.part", std::process::id()));
+    if std::fs::copy(from, &part).and_then(|_| std::fs::rename(&part, cache.join(format!("{key}.f32")))).is_err() { let _ = std::fs::remove_file(&part); }
 }
 
 /// What a print run did, on stderr (print less P3): "prints: 2 printed, 12 from the cache, 1 silent (3.1 s)".

@@ -182,7 +182,7 @@ fn import(o: &mut Open, a: &Args) -> Result<Out> {
             let (cut, lead) = togeda_project::audio::trim_wav(&b, 0.5)?;
             let dir = togeda_project::cache::project(&o.dir).join("trim");
             fs::create_dir_all(&dir).ok()?;
-            let tmp = dir.join(basename(&resolve(f)));
+            let tmp = dir.join(format!("{}-{}", std::process::id(), basename(&resolve(f))));
             fs::write(&tmp, cut).ok()?;
             Some((tmp, lead as f64 * 48000.0 / rate))
         }) };

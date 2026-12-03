@@ -8,6 +8,7 @@ use project::clean::{self, Kind};
 impl Shell {
     pub(super) fn clean_up_project(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(doc) = self.doc.clone() else { return };
+        if self.export_cancel.is_some() { return; } // (an export's status keeps the sheet)
         if let Err(e) = doc.update(cx, |d, _| d.edit.flush()) { return self.say(cx, format!("Couldn't save the project first: {e}")); }
         let file = doc.read(cx).edit.path.clone();
         let main = clean_root(&file);

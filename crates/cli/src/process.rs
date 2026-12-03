@@ -203,7 +203,7 @@ fn process(o: &mut Open, a: &Args) -> Result<Out> {
                     let job = Job { id, name: c.name.clone(), track_name: format!("{} (Render with Plug-in)", c.name), project: o.project.clone(), project_name: o.name.clone(),
                         slots: vec![slot_j], input: dir.join("in.f32"), output: dir.join("out.f32"), events: None, frames, at: 0.0, bpm, sig: (sig_n as i32, sig_d as i32) };
                     print_one(&mut host.as_mut().unwrap().ws, &job)?;
-                    if std::fs::create_dir_all(&cache).is_ok() { let _ = std::fs::copy(dir.join("out.f32"), &kept); }
+                    crate::print::keep_print(&cache, &key, &dir.join("out.f32"));
                 }
                 let b = std::fs::read(dir.join("out.f32"))?;
                 let f = |i: usize| { let q = i * 4; if q + 4 <= b.len() { f32::from_le_bytes([b[q], b[q + 1], b[q + 2], b[q + 3]]) } else { 0.0 } };

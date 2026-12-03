@@ -68,8 +68,14 @@ jobs:
           rustup show active-toolchain
           rustup target add aarch64-apple-darwin
           echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
-      - name: The command
-        run: cargo build --release -p togeda-cli --target aarch64-apple-darwin && cp target/aarch64-apple-darwin/release/togeda build/togeda && strip build/togeda
+      - name: The command and the live player (togeda-play with the engine library beside it)
+        run: |
+          cargo build --release -p togeda-cli -p togeda-play --target aarch64-apple-darwin
+          rel=target/aarch64-apple-darwin/release
+          cp $rel/togeda $rel/togeda-play build/ && strip build/togeda build/togeda-play
+          lib=$(ls -t $rel/build/togeda-engine-*/out/build/libtogeda_engine.dylib | head -1)
+          cp "$lib" build/libtogeda_engine.dylib
+          install_name_tool -delete_rpath "$(cd "$(dirname "$lib")" && pwd)" build/togeda-play 2>/dev/null || true
       - name: Sign with Developer ID and notarize
         env:
           MACOS_CERT_P12: ${{ secrets.MACOS_CERT_P12 }}
@@ -92,9 +98,10 @@ jobs:
           if [ -z "$IDENTITY" ]; then echo "MACOS_CERT_P12 has no Developer ID Application certificate"; exit 1; fi
           # The plug-in host loads people's plug-ins: the app's entitlements.
           # --keychain: the Mac Studio runner's user has no login keychain (as in bridge.yml).
-          codesign --force --options runtime --timestamp --keychain "$KEYCHAIN" --entitlements crates/app/macos/DawBridge.entitlements --sign "$IDENTITY" build/daw-bridge-headless
+          codesign --force --options runtime --timestamp --keychain "$KEYCHAIN" --entitlements crates/app/macos/DawBridge.entitlements --sign "$IDENTITY" build/daw-bridge-headless build/togeda-play
+          codesign --force --options runtime --timestamp --keychain "$KEYCHAIN" --sign "$IDENTITY" build/libtogeda_engine.dylib
           codesign --force --options runtime --timestamp --keychain "$KEYCHAIN" --sign "$IDENTITY" build/togeda build/togeda-render build/togeda-picture
-          mkdir -p "$RUNNER_TEMP/notarize" && cp build/togeda build/togeda-render build/daw-bridge-headless build/togeda-picture "$RUNNER_TEMP/notarize/"
+          mkdir -p "$RUNNER_TEMP/notarize" && cp build/togeda build/togeda-render build/daw-bridge-headless build/togeda-picture build/togeda-play build/libtogeda_engine.dylib "$RUNNER_TEMP/notarize/"
           ditto -c -k --keepParent "$RUNNER_TEMP/notarize" "$RUNNER_TEMP/notarize.zip"
           xcrun notarytool submit "$RUNNER_TEMP/notarize.zip" --apple-id "$APPLE_ID" --team-id "$APPLE_TEAM_ID" \
             --password "$APPLE_APP_PASSWORD" --wait --output-format json > "$RUNNER_TEMP/notarize.json" || true

@@ -1498,7 +1498,7 @@ follow, add one line here in the same PR.
   whole-project print is indexed by snapshot and slots (`<cache>/Prints/whole/`) so ranges are cut from it; print runs
   say on stderr what they printed; `--dry` on analyze, masking and spectrum; the skill says look before listening.
   A small player (Leo 2026-12-03, "s1, s2 and add chat there", "speak with agent in tracks, midi or fx"): `togeda-play`
-  (crates/play, in the app's Helpers/cli, not on npm) plays a project live through the engine with no window, edits
+  (crates/play, in the app's Helpers/cli and the npm Mac package with the engine library beside it) plays a project live through the engine with no window, edits
   heard from the next bar; `togeda play`, and tui's Space uses it (bounce + afplay/aplay without it). tui: S solo, `l`
   listens to the agent's last edit, `[` `]` Before/After, `/` asks Claude about the track, notes or plug-in under the
   cursor. Not taken: a player window (S4), a player for listeners (S5).

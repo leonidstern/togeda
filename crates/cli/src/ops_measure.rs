@@ -84,8 +84,8 @@ pub fn analyze(o: &Open, from: Option<&str>, to: Option<&str>) -> Result<J> {
     let dry = run?;
     let mut a = dry.clone();
     let mut printed = false;
-    let playing = !crate::render::dry() && !playing_plugins(&sg, None).is_empty();
-    if playing {
+    let playing = !playing_plugins(&sg, None).is_empty();
+    if playing && !crate::render::dry() {
         let out = togeda_project::cache::project(&o.dir).join("analyze.wav");
         let r = readbounce::bounce("analyze", o, &Req { out: out.clone(), tail: 0.0, from: from.map(String::from), to: to.map(String::from), ..Default::default() })?;
         let file = sf(&r, &["file"]);
@@ -231,6 +231,7 @@ fn analyze_op(o: &mut Open, a: &Args) -> Result<Out> {
     o.read_only = true;
     if a.has("dry") { crate::render::DRY.store(true, std::sync::atomic::Ordering::Relaxed); }
     if a.has("at") && a.has("vs") { bail!("analyze: --at or --vs, not both"); }
+    if a.has("at") && a.has("dry") { bail!("analyze: --at prints that plug-in, so not with --dry"); }
     if let Some(Some(spec)) = a.flags.get("at") {
         if spec.rfind('/').is_none_or(|i| i == 0) { bail!("--at {spec}: <track>/<plug-in>, like Vocals/2 or \"Vocals/Pro-Q 3\""); }
         render_tool()?;

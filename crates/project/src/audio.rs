@@ -87,7 +87,8 @@ pub fn trim_wav(b: &[u8], tail: f64) -> Option<(Vec<u8>, u64)> {
             _ => f64::NAN,
         }
     };
-    if level(db).is_nan() { return None; }
+    // (less than one frame of data: nothing to read)
+    if dsize < align || db + align > b.len() || level(db).is_nan() { return None; }
     let frames = dsize / align;
     let sounds = |f: usize| (0..ch).any(|c| level(db + f * align + c * (bits / 8)).abs() > 1e-4);
     let first = (0..frames).find(|&f| sounds(f))?;

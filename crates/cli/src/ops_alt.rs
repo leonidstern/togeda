@@ -144,10 +144,18 @@ pub fn clean_cmd(rest: &[String], as_json: bool, wrap: Wrap) -> Result<String> {
     let main = match o.dir.parent() { Some(alts) if alts.file_name().is_some_and(|n| n == "Alternatives") => alts.parent().unwrap_or(&o.dir).to_path_buf(), _ => o.dir.clone() };
     let mut items = survey(&main)?;
     if truthy(&a, "bounces") { for i in items.iter_mut().filter(|i| i.kind == Kind::Bounce) { i.ticked = true; } }
-    let go = truthy(&a, "trash");
+    // (`--dry-run` lists and moves nothing, as everywhere)
+    let go = truthy(&a, "trash") && !crate::frames::DRY.load(std::sync::atomic::Ordering::Relaxed);
     let mut said = vec![];
     if go {
         crate::project::writable(&o.file, &o.name)?;
+        // A run asked from a comment writes only where its guard lets it: every ticked item is checked before anything moves.
+        if let Some(g) = crate::guard::guard_of() {
+            let linked = crate::guard::linked();
+            for i in items.iter().filter(|i| i.ticked && i.kind != Kind::UnusedSettings) {
+                if !crate::guard::can_write(&g, &i.path, &linked) { anyhow::bail!("{} is outside what this run may change", i.path.display()); }
+            }
+        }
         for g in trash(&items)? { said.push(format!("to the Trash: {}", g.strip_prefix(&main).unwrap_or(&g).display())); }
         if items.iter().any(|i| i.kind == Kind::UnusedSettings && i.path == o.file) {
             let parts = togeda_project::read_parts(&o.file)?;

@@ -217,6 +217,8 @@ pub(crate) fn run(mut argv: Vec<String>) -> Result<String> {
     JSON_OUT.store(as_json, Ordering::Relaxed);
     let icon = ops_alt::take_icon(&mut argv)?;
     frames::DRY.store(dry, Ordering::Relaxed);
+    // (a command's own --dry sets it again: a serve or tui runs many commands in one process)
+    crate::render::DRY.store(false, Ordering::Relaxed);
     let Some(cmd) = argv.first().cloned() else { return Ok(help(&[])) };
     let rest: Vec<String> = argv[1..].to_vec();
     let wrap = |v: J, chg: Option<&Vec<Change>>| -> String {
@@ -444,6 +446,12 @@ fn main() {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn a_commands_dry_does_not_carry_into_the_next_command_of_the_same_process() {
+        crate::render::DRY.store(true, Ordering::Relaxed);
+        let _ = execute(vec!["help".into()]);
+        assert!(!crate::render::dry(), "a serve or tui's next bounce prints its plug-ins again");
+    }
     #[test]
     fn js_numbers() {
         assert_eq!(num(2.0), "2"); assert_eq!(num(-0.5), "-0.5"); assert_eq!(num(0.1 + 0.2), "0.30000000000000004"); assert_eq!(num(1e21), "1e+21");

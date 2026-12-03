@@ -8,7 +8,7 @@ use std::process::{Child, ChildStdin, Command, Stdio};
 use std::sync::mpsc::{channel, Receiver};
 
 /// Where `togeda-play` is: `TOGEDA_PLAY` (a path; "0" turns the live player off), beside this `togeda` (the app's
-/// Helpers/cli, a cargo target folder), on the PATH, else in /Applications/Togeda.app.
+/// Helpers/cli, the npm Mac package, a cargo target folder), on the PATH, else in /Applications/Togeda.app.
 pub fn player_path() -> Option<PathBuf> {
     if let Ok(p) = std::env::var("TOGEDA_PLAY") {
         if p == "0" { return None; }
@@ -17,13 +17,12 @@ pub fn player_path() -> Option<PathBuf> {
     let exe = std::env::current_exe().ok().map(|e| e.canonicalize().unwrap_or(e));
     if let Some(p) = exe.as_ref().and_then(|e| e.parent()).map(|d| d.join("togeda-play")).filter(|p| p.is_file()) { return Some(p); }
     let on_path = std::env::var_os("PATH").and_then(|path| std::env::split_paths(&path).map(|d| d.join("togeda-play")).find(|p| p.is_file()));
-    // (the npm build has no engine library to run it with: the installed app's copy then)
     on_path.or_else(|| Some(PathBuf::from("/Applications/Togeda.app/Contents/Helpers/cli/togeda-play")).filter(|p| cfg!(target_os = "macos") && p.is_file()))
 }
 
 /// `togeda play <project> [--from <bar>] [--solo <track>] [--json]`: the live player in this terminal.
 pub fn play_cmd(rest: &[String]) -> Result<()> {
-    let Some(p) = player_path() else { bail!("togeda-play isn't here: it comes with the Togeda app for Mac (Contents/Helpers/cli). `togeda bounce` makes a WAV instead") };
+    let Some(p) = player_path() else { bail!("togeda-play isn't here: it comes with the Togeda app for Mac and the npm Mac package. `togeda bounce` makes a WAV instead") };
     let st = Command::new(&p).args(rest).status()?;
     if !st.success() { std::process::exit(st.code().unwrap_or(1)); }
     Ok(())

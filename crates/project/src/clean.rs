@@ -30,7 +30,7 @@ pub fn size_words(b: u64) -> String {
 }
 
 /// The plug-in settings `parts` keeps that nothing in its history names (every edit and version ever, so Undo,
-/// Preview and Restore keep theirs), nor another kept setting (a rack's).
+/// Preview and Restore keep theirs), nor a kept setting (a rack's members).
 pub fn unused_settings(parts: &Parts) -> Result<Vec<String>> {
     if parts.plugins.is_empty() { return Ok(vec![]); }
     let doc = loro::LoroDoc::new();
@@ -38,11 +38,12 @@ pub fn unused_settings(parts: &Parts) -> Result<Vec<String>> {
     let all = doc.export_json_updates_without_peer_compression(&Default::default(), &doc.oplog_vv()).map_err(|e| anyhow::anyhow!("{e}"))?;
     let mut named = HashSet::new();
     crate::inuse::hashes_in(serde_json::to_string(&all)?.as_bytes(), &mut named);
-    for (k, b) in &parts.plugins {
+    // What a kept setting names (a rack's members) is kept too, followed only from kept ones: an unused rack's members go with it.
+    let mut todo: Vec<String> = named.iter().filter(|h| parts.plugins.contains_key(*h)).cloned().collect();
+    while let Some(k) = todo.pop() {
         let mut inside = HashSet::new();
-        crate::inuse::hashes_in(b, &mut inside);
-        inside.remove(k);
-        named.extend(inside);
+        crate::inuse::hashes_in(&parts.plugins[&k], &mut inside);
+        for h in inside { if parts.plugins.contains_key(&h) && named.insert(h.clone()) { todo.push(h); } }
     }
     Ok(parts.plugins.keys().filter(|h| !named.contains(*h)).cloned().collect())
 }
@@ -84,6 +85,9 @@ pub fn survey(main: &Path) -> Result<Vec<Item>> {
         if n.starts_with('.') { continue; }
         out.push(Item { kind: Kind::Bounce, bytes: size_of(&e.path()), what: format!("Bounce: {n}"), path: e.path(), ticked: false });
     }
+    // Only what really is in the folder: a linked Audio Files (or anything) that leads elsewhere is left out.
+    let root = std::fs::canonicalize(main).unwrap_or_else(|_| main.to_path_buf());
+    out.retain(|i| std::fs::canonicalize(&i.path).is_ok_and(|p| p.starts_with(&root)));
     Ok(out)
 }
 
@@ -129,6 +133,23 @@ mod tests {
     }
 
     #[test]
+    fn an_unused_racks_members_go_with_it_and_a_used_racks_stay() {
+        let member = crate::audio::sha256_hex(b"member");
+        let rack_bytes = format!("rack of {member}").into_bytes();
+        let rack = crate::audio::sha256_hex(&rack_bytes);
+        let other = crate::audio::sha256_hex(b"other");
+        let plugins: std::collections::BTreeMap<String, Vec<u8>> = [(member.clone(), b"member".to_vec()), (rack.clone(), rack_bytes)].into();
+        let unused = Parts { song: song_naming(&other), plugins: plugins.clone(), ..Default::default() };
+        let mut got = unused_settings(&unused).unwrap();
+        got.sort();
+        let mut want = vec![member.clone(), rack.clone()];
+        want.sort();
+        assert_eq!(got, want);
+        let used = Parts { song: song_naming(&rack), plugins, ..Default::default() };
+        assert!(unused_settings(&used).unwrap().is_empty());
+    }
+
+    #[test]
     fn survey_lists_old_caches_unused_audio_and_settings_and_bounces_unticked() {
         let d = tmp("survey");
         let main = d.join("Song");
@@ -148,6 +169,21 @@ mod tests {
         assert!(!main.join("Bounced Files/.render").exists() && !main.join("Audio Files/Lost.wav").exists());
         assert!(main.join("Bounced Files/Song - mix.wav").exists(), "a bounce stays unless ticked");
         assert_eq!(read_parts(&main.join("Song.togeda")).unwrap().plugins.len(), 2, "settings wait for the file's writer");
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn a_linked_folder_that_leads_outside_is_left_out() {
+        let d = tmp("linked");
+        let main = d.join("Song");
+        let outside = d.join("Elsewhere");
+        std::fs::create_dir_all(&outside).unwrap();
+        std::fs::write(outside.join("Theirs.wav"), b"not ours").unwrap();
+        std::fs::create_dir_all(&main).unwrap();
+        std::os::unix::fs::symlink(&outside, main.join("Audio Files")).unwrap();
+        write_parts(&main.join("Song.togeda"), &Parts { song: song_naming("x"), ..Default::default() }, 0.0).unwrap();
+        assert!(survey(&main).unwrap().iter().all(|i| i.kind != Kind::UnusedAudio), "nothing outside the folder is offered");
         let _ = std::fs::remove_dir_all(&d);
     }
 }

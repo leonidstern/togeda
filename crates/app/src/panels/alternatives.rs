@@ -98,7 +98,7 @@ impl Render for AltSheet {
                 let ok_label = ok.clone();
                 (title.clone(), div().flex().flex_col().gap(theme::sp(2.5))
                     .child({ let f = self.name.clone().expect("a name field"); sheet::field_row_to("Name", 48.0, &f, div().flex_1().child(f.clone()), None, cx) })
-                    .children(ticks)
+                    .child(div().id("alt-ticks").flex().flex_col().max_h(theme::sp(80.)).overflow_y_scroll().children(ticks))
                     .children(err)
                     .child(div().flex().items_center().gap(theme::sp(2.)).child(div().flex_1()).child(cancel)
                         .child(Push::new("ok", ok_label).tone(Tone::Main).disabled(self.typed.trim().is_empty()).on_click(cx.listener(|this, _, _, cx| this.go(cx))))))
@@ -107,7 +107,7 @@ impl Render for AltSheet {
                 let ok_label = ok.clone();
                 (title.clone(), div().flex().flex_col().gap(theme::sp(2.5))
                     .child(div().text_size(px(theme::T_SM)).text_color(theme::c(theme::FG_2)).child(message.clone()))
-                    .children(ticks)
+                    .child(div().id("alt-ticks").flex().flex_col().max_h(theme::sp(80.)).overflow_y_scroll().children(ticks))
                     .children(err)
                     .child(div().flex().items_center().gap(theme::sp(2.)).child(div().flex_1()).child(cancel)
                         .child(Push::new("ok", ok_label).tone(if *danger { Tone::Danger } else { Tone::Main }).on_click(cx.listener(|this, _, _, cx| this.go(cx))))))
