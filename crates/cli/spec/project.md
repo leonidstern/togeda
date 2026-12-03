@@ -142,7 +142,8 @@ Like: Pro Tools' Create New Session / Logic's New Project; `--from` is Pro Tools
 - NEW-1: `new <folder> [--name <n>]` makes the folder with `Audio Files`, `Bounced Files`, `Backups` and
   `<folder name>.togeda`: 120 BPM, 4/4, one audio track "Audio 1", no returns. Its name is `--name`, else the
   folder's name. It prints `info` (NEW-3). Exit 0.
-- NEW-2: The project gets a new id, meta `madeBy` = the agent, and one commit `<agent>: new <name>`.
+- NEW-2: The project gets a new id, meta `madeBy` = the agent, and one commit `<agent>: new <name>` stamped with its time
+  (the Chat's card says when; Leo 2026-12-03, "weird time" on a card that read "20790 days ago").
 - NEW-3: Plain output is `info` of the new project. With `--json` it is the envelope with the project's `json` as
   result.
 - NEW-4: A folder that already holds a .togeda fails: "<folder> already has a project", exit 1, nothing written.
@@ -197,7 +198,7 @@ point in Version History (name and time only).
 Like: Pro Tools' Undo History window / Logic's Undo History.
 
 - HIST-1: Lists named commits newest first, up to 50: `YYYY-MM-DD HH:MM:SS  <agent>: <what>`; a commit with no time
-  shows `(no time)` (the `new` commit). Each run appears once.
+  shows `(no time)` (a `new` commit from before 2026-12-03). Each run appears once.
 - HIST-2: `--all` adds unnamed edits as `(edit)` (the window's own).
 - HIST-3: No named edits: `no named edits`.
 - HIST-4: `--json` gives `result` as `[{at, name}]` newest first.
