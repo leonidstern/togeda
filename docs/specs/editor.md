@@ -190,7 +190,7 @@ Reference: Live's browser, Logic's All Files browser.
 
 ## Findings (2026-12-02 run)
 
-245 tests in `crates/editor_core/tests/spec_*.rs` (run by CI's `cargo test -p togeda-editor-core` and the nightly).
+248 tests in `crates/editor_core/tests/spec_*.rs` (run by CI's `cargo test -p togeda-editor-core` and the nightly).
 
 Fixed in the same PR:
 - **GRID-7** A clip off the grid jumped onto it on the first drag (`edit::plan_move` snapped the clip's start). It now
