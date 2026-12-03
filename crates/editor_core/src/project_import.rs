@@ -360,11 +360,7 @@ mod tests {
         z.start_file("project.xml", o).unwrap();
         z.write_all(xml.as_bytes()).unwrap();
         z.start_file("audio/beat.wav", o).unwrap();
-        let mut b = b"RIFF\0\0\0\0WAVEfmt ".to_vec();
-        b.extend(16u32.to_le_bytes()); b.extend(1u16.to_le_bytes()); b.extend(1u16.to_le_bytes()); b.extend(48000u32.to_le_bytes());
-        b.extend(96000u32.to_le_bytes()); b.extend(2u16.to_le_bytes()); b.extend(16u16.to_le_bytes());
-        b.extend(b"data"); b.extend((48000u32 * 8).to_le_bytes()); b.extend(vec![1u8; 48000 * 8]);
-        z.write_all(&b).unwrap();
+        z.write_all(&project::audio::pcm_wav(1, 48000, 16, 48000 * 4, &[], |_| 1)).unwrap();
         z.finish().unwrap();
     }
 
@@ -389,11 +385,7 @@ mod tests {
             z.start_file("project.xml", o).unwrap();
             z.write_all(xml.as_bytes()).unwrap();
             z.start_file("audio/beat.wav", o).unwrap();
-            let mut b = b"RIFF\0\0\0\0WAVEfmt ".to_vec();
-            b.extend(16u32.to_le_bytes()); b.extend(1u16.to_le_bytes()); b.extend(1u16.to_le_bytes()); b.extend(48000u32.to_le_bytes());
-            b.extend(96000u32.to_le_bytes()); b.extend(2u16.to_le_bytes()); b.extend(16u16.to_le_bytes());
-            b.extend(b"data"); b.extend((48000u32 * 8).to_le_bytes()); b.extend(vec![1u8; 48000 * 8]);
-            z.write_all(&b).unwrap();
+            z.write_all(&project::audio::pcm_wav(1, 48000, 16, 48000 * 4, &[], |_| 1)).unwrap();
             z.finish().unwrap();
         }
         let (inc, done) = run(&mut d, &f);

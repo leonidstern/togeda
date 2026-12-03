@@ -447,10 +447,10 @@ impl SharePlan {
         let n = self.sent(keep).len();
         format!("Sends {n} audio file{}{}.", if n == 1 { "" } else { "s" }, size_text(self.sent_bytes(keep)))
     }
-    /// "Not sent: 2 unused files in Project Audio, 12 MB.", when some stay behind.
+    /// "Not sent: 2 files no clip plays, 12 MB.", when some stay behind.
     pub fn not_sent_line(&self, keep: &[String]) -> Option<String> {
         let left: Vec<&ShareFile> = self.unused.iter().filter(|f| !keep.contains(&f.hash)).collect();
-        (!left.is_empty()).then(|| format!("Not sent: {} unused file{} in Project Audio{}.", left.len(), if left.len() == 1 { "" } else { "s" }, size_text(left.iter().map(|f| f.size).sum())))
+        (!left.is_empty()).then(|| format!("Not sent: {} file{} no clip plays{}.", left.len(), if left.len() == 1 { "" } else { "s" }, size_text(left.iter().map(|f| f.size).sum())))
     }
     /// Files the project plays that aren't in its Audio Files: they can't go up from here.
     pub fn missing(&self) -> Vec<&ShareFile> { self.used.iter().filter(|f| f.path.is_none()).collect() }

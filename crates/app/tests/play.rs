@@ -2,7 +2,7 @@
 //! with the full reader, its sounds and snapshot go to the app, Play moves the position and the meters read sound.
 //!
 //!   DAW_BRIDGE_HEADLESS=/path/to/daw-bridge-headless cargo test --release
-//! Without the binary the test says SKIPPED and passes (the binary needs `Bridge::publishAppLink`, branch editor-m1-applink).
+//! Without the binary the test says SKIPPED and passes (CI's `editor` job builds it on the Mac runner and sets the variable).
 
 use gpui_timeline::{fixture, session};
 use std::path::PathBuf;

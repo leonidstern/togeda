@@ -58,18 +58,7 @@ pub struct Frame {
 }
 
 fn rb(r: R, ox: f32, oy: f32) -> Bounds<Pixels> { Bounds::new(point(px(r.x + ox), px(r.y + oy)), size(px(r.w), px(r.h))) }
-fn mix(a: u32, b: u32, t: f32) -> Hsla {
-    let ch = |s: u32| ((a >> s) & 255) as f32 * (1.0 - t) + ((b >> s) & 255) as f32 * t;
-    theme::c(((ch(16) as u32) << 16) | ((ch(8) as u32) << 8) | ch(0) as u32)
-}
-fn tri(window: &mut Window, x: f32, y: f32, s: f32, color: Hsla) {
-    let mut pb = PathBuilder::fill();
-    pb.move_to(point(px(x), px(y)));
-    pb.line_to(point(px(x + s * 0.85), px(y + s / 2.0)));
-    pb.line_to(point(px(x), px(y + s)));
-    pb.close();
-    if let Ok(p) = pb.build() { window.paint_path(p, color); }
-}
+use crate::kit::toggle::tri;
 /// Text cut to fit `w` (whole characters; the full name is in the head and the info line).
 fn fit(window: &mut Window, s: &str, sz: f32, medium: bool, w: f32) -> String {
     if toggle::text_w(window, s, sz, medium) <= w { return s.to_string(); }
@@ -143,14 +132,16 @@ fn paint_item(f: &Frame, l: &Layout, it: &Item, ox: f32, oy: f32, window: &mut W
     match &it.hit {
         Hit::Head(c) => {
             let col = &f.cols[*c];
-            toggle::boxed(window, bnd, theme::c(if col.selected { theme::FILL_2_TWICE_SOLID } else { theme::FILL_2_SOLID }), None);
-            window.paint_quad(fill(rb(R::new(r.x, r.y, 3.0, r.h), ox, oy), theme::c(col.color)));
+            // A compact head (Leo 2026-12-02, S5c on the lab): the name over a thin line in the track's color, no fill;
+            // a selected column's head is lit a step. Its controls are on the column's strip and right-click menu.
+            if col.selected { toggle::boxed(window, bnd, theme::c(theme::FILL_2_SOLID), None); }
+            window.paint_quad(fill(rb(R::new(r.x, r.y + r.h - 2.0, r.w, 2.0), ox, oy), theme::c(col.color)));
             // A group's chevron (Live): right while closed, down while open; a click there folds it.
             let lead = match col.fold {
-                Some(closed) => { fold_chevron(window, R::new(r.x + 3.0, r.y, FOLD_W, r.h), closed, ox, oy); FOLD_W }
-                None => 4.0,
+                Some(closed) => { fold_chevron(window, R::new(r.x, r.y, FOLD_W, r.h - 2.0), closed, ox, oy); FOLD_W - 4.0 }
+                None => 0.0,
             };
-            label(window, cx, &col.name, r.inset(lead, 0.0, 0.0, 0.0), ox, oy, theme::T_BASE, theme::FG, TextAlign::Left, false);
+            label(window, cx, &col.name, r.inset(lead, 0.0, 0.0, 2.0), ox, oy, theme::T_SM, theme::FG, TextAlign::Left, false);
         }
         Hit::AddReturn => {
             toggle::boxed(window, bnd, theme::c(theme::PAGE), Some(theme::c(theme::FILL_2_SOLID)));
@@ -163,9 +154,10 @@ fn paint_item(f: &Frame, l: &Layout, it: &Item, ox: f32, oy: f32, window: &mut W
                 window.paint_quad(gpui::quad(rb(d, ox, oy), gpui::Corners::all(theme::round(8.0)), theme::c(theme::WARNING), gpui::Edges::default(), gpui::transparent_black(), gpui::BorderStyle::Solid));
                 label(window, cx, "Back to Arrangement", r.inset(16.0, 0.0, 0.0, 0.0), ox, oy, theme::T_BASE, theme::FG, TextAlign::Left, false);
             } else {
-                toggle::boxed(window, bnd, theme::c(theme::FILL_2_SOLID), None);
-                // Launch Quantize is in the toolbar, as the web's (it stays over Session View).
-                label(window, cx, "Main", r.inset(4.0, 0.0, 0.0, 0.0), ox, oy, theme::T_BASE, theme::FG, TextAlign::Left, false);
+                // The scenes column's head, like a track's (Leo 2026-12-02, SC6 on the lab): "Scenes" over a thin grey
+                // line. Launch Quantize is in the toolbar, as the web's (it stays over Session View).
+                window.paint_quad(fill(rb(R::new(r.x, r.y + r.h - 2.0, r.w, 2.0), ox, oy), theme::c(theme::FILL_4_SOLID)));
+                label(window, cx, "Scenes", r.inset(0.0, 0.0, 0.0, 2.0), ox, oy, theme::T_SM, theme::FG, TextAlign::Left, false);
             }
         }
         Hit::Blank(_) => {}
@@ -179,11 +171,16 @@ fn paint_item(f: &Frame, l: &Layout, it: &Item, ox: f32, oy: f32, window: &mut W
             }
         }
         Hit::Scene(i) => {
+            // A scene is a color bar like a clip (SC6): its play triangle and name at 10 px 45 %. Sections have no color
+            // of their own yet, so each scene takes the track palette's next slot.
             let focused = f.focus == Some((None, *i));
-            toggle::boxed(window, bnd, theme::c(theme::FILL_2_SOLID), focused.then(|| theme::c(theme::ACCENT)));
-            tri(window, r.x + ox + 8.0, r.y + oy + r.h / 2.0 - 4.0, 8.0, theme::c(theme::FG_2));
-            let (name, color) = match f.scenes[*i].as_str() { "" => ((i + 1).to_string(), theme::FG_2), n => (n.to_string(), theme::FG) };
-            label(window, cx, &name, r.inset(18.0, 0.0, 0.0, 0.0), ox, oy, theme::T_SM, color, TextAlign::Left, false);
+            let color = theme::TRACK[project::KEPT[*i % project::KEPT.len()] as usize];
+            window.paint_quad(gpui::quad(bnd, gpui::Corners::all(px(theme::R1)), theme::c(color), gpui::Edges::default(), gpui::transparent_black(), gpui::BorderStyle::Solid));
+            tri(window, r.x + ox + 5.0, r.y + oy + r.h / 2.0 - 3.5, 7.0, theme::c(theme::PAGE));
+            let name = match f.scenes[*i].as_str() { "" => (i + 1).to_string(), n => n.to_string() };
+            let name = fit(window, &name, theme::T_MICRO, false, r.w - 20.0);
+            toggle::text(window, cx, &name, r.x + ox + 15.0, r.y + oy + (r.h - theme::T_MICRO - 4.0) / 2.0, theme::T_MICRO, Hsla { a: 0.45, ..theme::c(theme::PAGE) }, TextAlign::Left, false);
+            if focused { window.paint_quad(gpui::quad(bnd, gpui::Corners::all(px(theme::R1)), gpui::transparent_black(), gpui::Edges::all(px(theme::RING_W)), theme::c(theme::ACCENT), gpui::BorderStyle::Solid)); }
         }
         Hit::AddScene => {
             toggle::boxed(window, bnd, theme::c(theme::PAGE), Some(theme::c(theme::FILL_2_SOLID)));
@@ -227,44 +224,18 @@ fn paint_slot(f: &Frame, c: usize, scene: Option<usize>, r: R, ox: f32, oy: f32,
         if let Some((color, name)) = who { name_tag(window, cx, r, ox, oy, *color, name); }
         return;
     };
-    window.paint_quad(gpui::quad(bnd, gpui::Corners::all(px(theme::R2)), mix(col.color, theme::PAGE.rgb, 0.15), gpui::Edges::default(), gpui::transparent_black(), gpui::BorderStyle::Solid));
-    // Name bar in the track color, with the launch button; a long name wraps to a second line (the bar grows).
-    let lines = wrap(window, &k.name, theme::T_XS, true, r.w - 24.0, 2);
-    let bar_h = 16.0 + (lines.len() as f32 - 1.0) * lh(theme::T_XS);
-    window.paint_quad(fill(rb(R::new(r.x, r.y, r.w, bar_h), ox, oy), theme::c(col.color)));
+    // A clip is a bar in its track's color with its name small and quiet, as the timeline's clip names (Leo
+    // 2026-12-02, S5c on the lab); the launch triangle lights green while it plays and blinks while it waits.
+    window.paint_quad(gpui::quad(bnd, gpui::Corners::all(px(theme::R1)), theme::c(col.color), gpui::Edges::default(), gpui::transparent_black(), gpui::BorderStyle::Solid));
     let ink = theme::PAGE; // every track color takes the page's dark text (design/tokens.json)
     let ts = f.play.get(&c).cloned().unwrap_or_default();
     let mine = ts.playing.as_deref() == Some(k.id.as_str());
     let waiting = ts.pending.as_deref() == Some(k.id.as_str());
     let blink = (f.t * 4.0) as i32 % 2 == 0;
-    // Green while it plays, blinking while it waits to start or to stop (Live).
     let lit = if mine { if ts.stopping || ts.pending.as_ref().is_some_and(|p| p != &k.id) { blink } else { true } } else { waiting && blink };
-    tri(window, r.x + ox + 6.0, r.y + oy + 4.0, 8.0, theme::c(if lit { theme::LEVEL } else { ink }));
-    for (i, line) in lines.iter().enumerate() {
-        toggle::text(window, cx, line, r.x + ox + 18.0, r.y + oy + 0.5 + i as f32 * lh(theme::T_XS), theme::T_XS, theme::c(ink), TextAlign::Left, true);
-    }
-    // An audio clip's waveform, darker than the clip (the timeline's look: solid track color, darker waveform).
-    if let Some(wave) = &k.wave {
-        let ink = mix(col.color, theme::PAGE.rgb, 0.6);
-        let body = R::new(r.x + 2.0, r.y + bar_h + 2.0, r.w - 4.0, (r.h - bar_h - 4.0).max(2.0));
-        let mid = body.y + body.h / 2.0;
-        let cw = body.w / wave.len().max(1) as f32;
-        for (i, (mn, mx)) in wave.iter().enumerate() {
-            let (top, bot) = (mid - mx.max(0.0) * body.h / 2.0, mid - mn.min(0.0) * body.h / 2.0);
-            window.paint_quad(fill(rb(R::new(body.x + i as f32 * cw, top, cw + 0.25, (bot - top).max(1.0)), ox, oy), ink));
-        }
-    }
-    // Notes for a MIDI clip.
-    if let Some(notes) = &k.notes {
-        let body = R::new(r.x + 4.0, r.y + bar_h + 3.0, r.w - 8.0, (r.h - bar_h - 6.0).max(2.0));
-        let (lo, hi) = notes.iter().fold((i64::MAX, i64::MIN), |(a, b), n| (a.min(n.0), b.max(n.0)));
-        let span = (hi - lo + 1).max(1) as f32;
-        let rh = (body.h / span).clamp(1.0, 4.0);
-        for (p, s, d) in notes {
-            let y = body.y + body.h - ((*p - lo) as f32 + 1.0) * body.h / span;
-            window.paint_quad(fill(rb(R::new(body.x + s * body.w, y, (d * body.w).max(1.0), rh), ox, oy), theme::c(col.color)));
-        }
-    }
+    tri(window, r.x + ox + 5.0, r.y + oy + r.h / 2.0 - 3.5, 7.0, theme::c(if lit { theme::LEVEL } else { ink }));
+    let name = fit(window, &k.name, theme::T_MICRO, false, r.w - 20.0);
+    toggle::text(window, cx, &name, r.x + ox + 15.0, r.y + oy + (r.h - theme::T_MICRO - 4.0) / 2.0, theme::T_MICRO, Hsla { a: 0.45, ..theme::c(ink) }, TextAlign::Left, false);
     if mine {
         window.paint_quad(fill(rb(R::new(r.x, r.y + r.h - 2.0, r.w * ts.phase as f32, 2.0), ox, oy), theme::c(theme::WHITE)));
     }

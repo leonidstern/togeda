@@ -308,95 +308,9 @@ pub fn consonance_of(notes: &[(i64, f64, f64, i64)], from: f64, to: f64) -> Cons
 
 // ---------- Standard MIDI Files ----------
 
-pub struct SmfNote { pub p: i64, pub t: f64, pub d: f64, pub v: i64, pub ch: i64 }
-pub struct SmfTrack { pub name: String, pub notes: Vec<SmfNote> }
+pub use togeda_project::smf::{write_smf, SmfNote, SmfTrack};
 
-/// smf.ts readSmf.
-pub fn read_smf(b: &[u8]) -> Result<Vec<SmfTrack>> {
-    if b.len() < 14 || &b[0..4] != b"MThd" { bail!("not a MIDI file (no MThd)"); }
-    let u16_at = |o: usize| ((b[o] as u32) << 8) | b[o + 1] as u32;
-    let u32_at = |o: usize| u32::from_be_bytes([b[o], b[o + 1], b[o + 2], b[o + 3]]) as usize;
-    let division = u16_at(12);
-    if division & 0x8000 != 0 { bail!("this MIDI file counts SMPTE time, not beats: not supported"); }
-    let per = if division == 0 { 480.0 } else { division as f64 };
-    let mut at = 8 + u32_at(4);
-    let mut tracks = vec![];
-    while at + 8 <= b.len() {
-        let id = &b[at..at + 4];
-        let len = u32_at(at + 4);
-        let start = at + 8;
-        let end = b.len().min(start + len);
-        at = start + len;
-        if id != b"MTrk" { continue; }
-        let (mut o, mut tick, mut status, mut name) = (start, 0u64, 0u8, String::new());
-        let mut open: std::collections::BTreeMap<usize, Vec<(u64, i64)>> = Default::default();
-        let mut order: Vec<usize> = vec![];
-        let mut notes: Vec<SmfNote> = vec![];
-        let byte = |o: usize| b.get(o).copied().unwrap_or(0);
-        macro_rules! vlq { () => {{ let mut n: u64 = 0; loop { let x = byte(o); o += 1; n = (n << 7) | (x & 0x7f) as u64; if x & 0x80 == 0 || o >= end { break; } } n }} }
-        while o < end {
-            tick += vlq!();
-            let mut x = byte(o);
-            if x & 0x80 != 0 { status = x; o += 1; } else if status == 0 { break; }
-            x = status;
-            let (ty, ch) = (x & 0xf0, (x & 0x0f) as usize);
-            if x == 0xff {
-                let meta = byte(o); o += 1;
-                let n = vlq!() as usize;
-                let data = &b[o.min(b.len())..(o + n).min(b.len())];
-                o += n;
-                if meta == 0x03 && name.is_empty() { name = String::from_utf8_lossy(data).replace('\0', "").trim().to_string(); }
-                if meta == 0x2f { break; }
-                status = 0;
-            } else if x == 0xf0 || x == 0xf7 { o += vlq!() as usize; status = 0; }
-            else if ty == 0x90 || ty == 0x80 {
-                let p = byte(o) as usize; let vel = byte(o + 1) as i64; o += 2;
-                let k = ch * 128 + p;
-                if ty == 0x90 && vel != 0 { if !open.contains_key(&k) { order.push(k); } open.entry(k).or_default().push((tick, vel)); }
-                else if let Some(q) = open.get_mut(&k) { if !q.is_empty() { let (t0, v) = q.remove(0); notes.push(SmfNote { p: p as i64, t: t0 as f64 / per, d: ((tick - t0).max(1)) as f64 / per, v, ch: ch as i64 }); } }
-            }
-            else if ty == 0xc0 || ty == 0xd0 { o += 1; } else { o += 2; }
-        }
-        for k in &order { for (t0, v) in &open[k] { notes.push(SmfNote { p: (k % 128) as i64, t: *t0 as f64 / per, d: ((tick - t0).max(1)) as f64 / per, v: *v, ch: (k / 128) as i64 }); } }
-        if !notes.is_empty() || !name.is_empty() {
-            notes.sort_by(|x, y| x.t.partial_cmp(&y.t).unwrap().then(x.p.cmp(&y.p)));
-            tracks.push(SmfTrack { name, notes });
-        }
-    }
-    Ok(tracks.into_iter().filter(|t| !t.notes.is_empty()).collect())
-}
-
-/// smf.ts writeSmf: format 1 at 960 ticks a beat, a tempo track then a track per part.
-pub fn write_smf(parts: &[SmfTrack], bpm: f64, sig: (u32, u32)) -> Vec<u8> {
-    const PER: f64 = 960.0;
-    let vlq = |mut n: u64| { let mut v = vec![(n & 0x7f) as u8]; n >>= 7; while n > 0 { v.insert(0, ((n & 0x7f) | 0x80) as u8); n >>= 7; } v };
-    let chunk = |ev: Vec<u8>| { let mut c = b"MTrk".to_vec(); c.extend((ev.len() as u32).to_be_bytes()); c.extend(ev); c };
-    let mut out = b"MThd".to_vec();
-    out.extend(6u32.to_be_bytes()); out.extend([0, 1]); out.extend(((parts.len() + 1) as u16).to_be_bytes()); out.extend((PER as u16).to_be_bytes());
-    let us = js_round(60_000_000.0 / bpm) as u32;
-    out.extend(chunk(vec![0, 0xff, 0x51, 3, (us >> 16) as u8, (us >> 8) as u8, us as u8, 0, 0xff, 0x58, 4, sig.0 as u8, js_round((sig.1 as f64).log2()) as u8, 24, 8, 0, 0xff, 0x2f, 0]));
-    for part in parts {
-        let mut ev: Vec<(u64, bool, i64, i64, i64)> = vec![];
-        for n in &part.notes {
-            let a = js_round(n.t * PER).max(0.0);
-            let b = js_round((n.t + n.d) * PER).max(a + 1.0);
-            ev.push((a as u64, true, n.p, n.v, n.ch)); ev.push((b as u64, false, n.p, 0, n.ch));
-        }
-        ev.sort_by(|x, y| x.0.cmp(&y.0).then((x.1 as u8).cmp(&(y.1 as u8))));
-        let name = if part.name.is_empty() { "MIDI" } else { &part.name };
-        let mut bytes = vec![0, 0xff, 0x03];
-        bytes.extend(vlq(name.len() as u64)); bytes.extend(name.as_bytes());
-        let mut last = 0;
-        for e in ev {
-            bytes.extend(vlq(e.0 - last));
-            bytes.extend([(if e.1 { 0x90 } else { 0x80 }) | (e.4 & 15) as u8, (e.2 & 127) as u8, if e.1 { e.3.clamp(1, 127) as u8 } else { 64 }]);
-            last = e.0;
-        }
-        bytes.extend([0, 0xff, 0x2f, 0]);
-        out.extend(chunk(bytes));
-    }
-    out
-}
+pub fn read_smf(b: &[u8]) -> Result<Vec<SmfTrack>> { togeda_project::smf::read_smf(b).map_err(|e| anyhow::anyhow!(e)) }
 
 #[cfg(test)]
 mod tests {
@@ -571,12 +485,7 @@ mod tests {
     }
 
     #[test]
-    fn standard_midi_files_and_chords() {
-        let bytes = write_smf(&[SmfTrack { name: "Bass".into(), notes: vec![SmfNote { p: 45, t: 0.0, d: 1.0, v: 100, ch: 0 }, SmfNote { p: 52, t: 1.5, d: 0.5, v: 80, ch: 0 }] }], 96.0, (4, 4));
-        let back = read_smf(&bytes).unwrap();
-        assert_eq!(back[0].name, "Bass");
-        assert_eq!(back[0].notes.iter().map(|n| (n.p, n.t, n.d, n.v)).collect::<Vec<_>>(), [(45, 0.0, 1.0, 100), (52, 1.5, 0.5, 80)]);
-        assert!(read_smf(&[1, 2, 3]).err().unwrap().to_string().contains("not a MIDI file"));
+    fn chords() {
         let w = |ps: &[usize]| { let mut a = [0.0; 12]; for p in ps { a[p % 12] += 1.0; } a };
         assert_eq!(chord_of(&w(&[57, 60, 64])), "Am");
         assert_eq!(chord_of(&w(&[53, 57, 60])), "F");

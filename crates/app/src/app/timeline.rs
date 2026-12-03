@@ -62,7 +62,6 @@ mod timeline_midi_rec;
 // MIDI Map mode: controllers mapped to faders, buttons and plug-in knobs.
 #[path = "timeline_midimap.rs"]
 pub(crate) mod timeline_midimap;
-pub(crate) use timeline_midimap::MidiTab;
 // Controller surfaces: a controller's own layout from its file (the o11's built in).
 #[path = "timeline_surface.rs"]
 mod timeline_surface;
@@ -148,8 +147,6 @@ pub(super) struct Timeline {
     pub(super) stopped_at: f64,
     pub(super) want_playing: bool,
     pub(super) view: View,
-    pub(super) bench: Option<bench::Bench>,
-    pub(super) quit_at: Option<Instant>,
     pub(super) autoplay: bool,
     /// The project being edited (None for a made-up one), shared with the panels; its selection and the drag in progress.
     pub(super) doc: Option<Entity<Doc>>,
@@ -225,6 +222,8 @@ pub(super) struct Timeline {
     /// A jump while playing (beats from, to) the launched clips still have to follow (relocate, then the frame).
     pub(super) launch_jump: Option<(f64, f64)>,
     pub(super) loop_drag: Option<timeline_loop::LoopDrag>,
+    /// The loop brace was clicked with Live's keys: the arrows move and size it (Live's brace keys, pick 11).
+    pub(super) brace_picked: bool,
     /// A press on a section's pill, and a section's name being typed.
     pub(super) sec_drag: Option<timeline_sections::SectionDrag>,
     pub(super) naming: Option<timeline_sections::Naming>,
@@ -232,7 +231,7 @@ pub(super) struct Timeline {
     pub(super) head_naming: Option<timeline_header::HeadNaming>,
     /// A volume or pan box being typed in place (a click on it without a drag).
     pub(super) box_typing: Option<timeline_header::BoxTyping>,
-    /// A Project Audio file dragged over a track: the drop mark's x, top and height (canvas px).
+    /// A My Library file dragged over a track: the drop mark's x, top and height (canvas px).
     pub(super) file_drop: Option<(f32, f32, f32)>,
     /// The section pills as drawn last frame (marker id, pill), for the pointer.
     pub(super) pills: Rc<RefCell<Vec<(String, crate::sections::Pill)>>>,
@@ -814,7 +813,8 @@ impl Timeline {
     fn spec(&self, d: &Drag, cx: &App) -> DragSpec {
         let ppb = self.view.ppb;
         // With Snap on, an edge that comes within a few pixels of a cut mark lands on it (guide 04-picture.md Cut marks).
-        let marks = match (&self.doc, d.snap) {
+        let step = self.drag_step(!d.snap);
+        let marks = match (&self.doc, step.is_some()) {
             (Some(doc), true) => {
                 let song = &doc.read(cx).song;
                 let mut m = if song.picture.video.is_some() { cut_beats(song) } else { vec![] };
@@ -831,7 +831,7 @@ impl Timeline {
             grab_len: d.grab_len,
             raw_beats: (d.cur.0 - d.start.0) as f64 / ppb + (self.view.x_beats - d.x0_beats),
             raw_tracks: self.data.rows.moved(d.hit.track, d.start.1 - self.view.top() + self.view.y_px, d.cur.1 - d.start.1),
-            step: d.snap.then(|| self.grid_step()),
+            step,
             marks,
             mark_tol: edit::MARK_PX as f64 / ppb,
             mode: d.mode,
@@ -1109,9 +1109,20 @@ impl Timeline {
             self.curve_click = Some((h.id.clone(), fade_in, std::time::Instant::now()));
             if twice { self.curve_click = None; return self.straighten_fade(&h.id, fade_in, cx); }
         }
-        // Control+Cmd (Ctrl+Shift off a Mac): inside a clip the audio slips under it, on an edge it stretches.
+        // Live's keys (Leo 2026-12-02, Live's small details picks 5 to 8): Shift+Option-drag below the name bar slides
+        // the audio or notes under the clip, Shift-drag on an edge stretches it, Shift+Option on the name bar selects
+        // time, Cmd-click picks clips one by one and Shift-click everything from the first picked to here.
+        let live = crate::commands::KeySet::saved() == crate::commands::KeySet::Live;
+        let edge = matches!(h.zone, Zone::EdgeL | Zone::EdgeR);
+        if live && shift && alt && h.zone == Zone::Name {
+            self.range_down(x, y, false, !snap, cx);
+            return;
+        }
+        let slip = slip || (live && shift && (alt && h.zone == Zone::Body || !alt && edge));
+        // Control+Cmd (Ctrl+Shift off a Mac): inside a clip the audio slips under it (a MIDI clip's notes too), on an
+        // edge an audio clip stretches.
         let can_slip = slip && !matches!(h.zone, Zone::FadeIn | Zone::FadeOut | Zone::CurveIn | Zone::CurveOut)
-            && self.data.project.tracks.get(h.track).is_some_and(|t| !t.midi && t.clips.get(h.clip).is_some_and(|c| c.hash.is_some()));
+            && self.data.project.tracks.get(h.track).is_some_and(|t| t.clips.get(h.clip).is_some_and(|c| if t.midi { !edge } else { c.hash.is_some() }));
         if can_slip {
             if !self.sel.contains(&h.id) { self.sel.replace(vec![h.id.clone()]); self.share_sel(cx); }
             let c = &self.data.project.tracks[h.track].clips[h.clip];
@@ -1121,6 +1132,19 @@ impl Timeline {
                 _ => (editor_core::edit::Mode::Slip, self.sel.ids().to_vec()),
             };
             self.drag = Some(Drag { grab_start: c.start_beats, grab_len: c.len_beats, hit: h, start: (x, y), cur: (x, y), copy: false, snap, moved: false, ids, mode, fine: shift, x0_beats: self.view.x_beats });
+            return;
+        }
+        if live && h.zone == Zone::Name && (shift || !snap) {
+            // Live: Shift-click takes everything from the first picked clip to this one, Cmd-click adds or removes one.
+            let on = if shift {
+                let anchor = self.sel.ids().first().cloned().unwrap_or_else(|| h.id.clone());
+                self.sel.replace(edit::clips_between(&self.data.project, &anchor, &h.id));
+                true
+            } else { self.sel.toggle(&h.id) };
+            self.share_sel(cx);
+            if !on { return; }
+            let c = &self.data.project.tracks[h.track].clips[h.clip];
+            self.drag = Some(Drag { grab_start: c.start_beats, grab_len: c.len_beats, ids: self.sel.ids().to_vec(), hit: h, start: (x, y), cur: (x, y), copy: alt, snap, moved: false, mode: editor_core::edit::Mode::Move, fine: shift, x0_beats: self.view.x_beats });
             return;
         }
         if shift && h.zone == Zone::Body {
@@ -1161,7 +1185,9 @@ impl Timeline {
             d.copy = alt;
             d.snap = snap;
             d.fine = shift;
-            d.moved |= (x - d.start.0).abs() > 3.0 || (y - d.start.1).abs() > 3.0;
+            // An Option-drag copies only after a longer move, so an Option-click never leaves a stray copy (Ardour).
+            let far = if alt && d.mode == editor_core::edit::Mode::Move { edit::COPY_PX } else { 3.0 };
+            d.moved |= (x - d.start.0).abs() > far || (y - d.start.1).abs() > far;
         }
     }
     /// The info bar's words for the pointer at (x, y) in the canvas: the drag in progress, else what is under it,
@@ -1172,8 +1198,11 @@ impl Timeline {
         let Some(doc) = self.doc.clone() else { return };
         let song = doc.read(cx).song.clone();
         if let Some(d) = self.drag.as_ref().filter(|d| d.moved && (d.mode != editor_core::edit::Mode::Move || !matches!(d.hit.zone, Zone::Body))) {
-            let p = edit::plan(&self.data.project, &self.spec(d, cx));
-            info::drag(cx, &info::drag_words(&song, &p, d.ids.len(), d.copy && matches!(p, Plan::Move { .. })));
+            let spec = self.spec(d, cx);
+            let p = edit::plan(&self.data.project, &spec);
+            let mut words = info::drag_words(&song, &p, d.ids.len(), d.copy && matches!(p, Plan::Move { .. }));
+            if matches!(p, Plan::Move { .. }) && edit::past_last(&self.data.project, &d.ids, spec.raw_tracks) { words.push_str(" · onto a new track"); }
+            info::drag(cx, &words);
             return;
         }
         let (ax, ay) = (x - self.view.lanes_x(), y - self.view.top());
@@ -1271,16 +1300,47 @@ impl Timeline {
         if let Some(w) = self.lanes.read(cx).words(&env, x, y) { return Over::Said(w); }
         match clip { Some(h) => clip_over(&h), None => Over::Lane }
     }
+    /// Tab while dragging clips by their name bars (Live): the drag ends here and its clips go along to Session View.
+    pub(super) fn take_clip_drag(&mut self, cx: &mut Context<Self>) -> Option<Vec<String>> {
+        let d = self.drag.as_ref()?;
+        if !(d.moved && d.mode == editor_core::edit::Mode::Move && !matches!(d.hit.zone, Zone::Body)) { return None; }
+        let d = self.drag.take()?;
+        cx.notify();
+        Some(d.ids)
+    }
+    /// A Session clip carried here with Tab let go: it goes on the track under the pointer at the grid line, one loop
+    /// long (as a launcher cell dragged onto the timeline).
+    fn drop_carried(&mut self, cx: &mut Context<Self>) -> bool {
+        let Some(doc) = self.doc.clone() else { return false };
+        let Some(crate::panels::state::Carry::Session(id)) = doc.update(cx, |d, _| d.carry.take()) else { return false };
+        let Some((x, y)) = self.pointer else { return true };
+        if x < self.view.lanes_x() { return true; }
+        let track = self.data.rows.track_at((y - self.view.top() + self.view.y_px).max(0.0)).and_then(|r| self.data.project.tracks.get(r)).map(|t| t.id.clone());
+        let tick = self.snap_beat(self.beat_at(x), false) * project::PPQ;
+        if let Some(made) = self.write("Clip to Arrangement", cx, |e| e.to_arrangement(&[(id, track)], tick)) {
+            if made.is_empty() { self.status("That track can't hold this clip (MIDI and audio stay apart)."); } else { self.sel.replace(made); self.share_sel(cx); }
+        }
+        true
+    }
     fn mouse_up(&mut self, cx: &mut Context<Self>) {
         crate::info::drag(cx, "");
+        if self.drop_carried(cx) { cx.notify(); return; }
         self.range_up(cx);
         self.finish_pick(cx);
         let Some(d) = self.drag.take() else { return };
         if !d.moved || (d.mode == editor_core::edit::Mode::Move && matches!(d.hit.zone, Zone::Body)) || self.doc.is_none() {
             return;
         }
-        let p = edit::plan(&self.data.project, &self.spec(&d, cx));
+        let spec = self.spec(&d, cx);
+        let p = edit::plan(&self.data.project, &spec);
         match p {
+            // Live: dropped below the last track, the clips go onto new tracks there.
+            Plan::Move { dbeats, .. } if edit::past_last(&self.data.project, &d.ids, spec.raw_tracks) => {
+                if let Some(r) = self.edit(if d.copy { "Copy to New Track" } else { "Move to New Track" }, cx, |e| e.move_clips_to_new_tracks(&d.ids, dbeats, d.copy)) {
+                    self.sel.replace(r);
+                    self.share_sel(cx);
+                }
+            }
             Plan::Move { dbeats, dtracks } => {
                 let name = if d.copy { "Copy" } else { "Move" };
                 // Lock Clip: locked clips stay (an Option-copy of them still works); the line says so.
@@ -1362,7 +1422,7 @@ impl Timeline {
     /// A fade diamond double-clicked: straight again.
     fn straighten_fade(&mut self, id: &str, fade_in: bool, cx: &mut Context<Self>) { self.set_fade_shape(id, fade_in, project::Shape::Lin, cx) }
     fn overlay(&self, cx: &App) -> Overlay {
-        let mut ov = Overlay { sel: self.sel.set(), looped: self.looped, punch: self.punch_ov(), sections: self.sections_ov(cx), pills: self.pills.clone(), tempo: self.tempo_ov(cx), notes: self.notes_ov(cx), ..Default::default() };
+        let mut ov = Overlay { sel: self.sel.set(), looped: self.looped, brace: self.brace_picked, punch: self.punch_ov(), sections: self.sections_ov(cx), pills: self.pills.clone(), tempo: self.tempo_ov(cx), notes: self.notes_ov(cx), ..Default::default() };
         (ov.range, ov.insert) = self.marks_ov(cx);
         ov.song = self.doc.as_ref().map(|d| d.read(cx).song.clone());
         ov.insert_alpha = self.insert_alpha();
@@ -1376,6 +1436,8 @@ impl Timeline {
         ov.tails = self.tails_ov(cx);
         ov.video = self.has_video(cx);
         ov.auto_show = self.lanes.read(cx).show;
+        if let Some(d) = &self.doc { ov.chats = d.read(cx).chat_counts(); }
+        ov.map = self.midimap.map.on.then(|| self.midimap.marks.clone()); // MIDI Map Mode's tints on the headers
         ov.ins_drop = self.ins_over.as_ref().map(|o| (o.key.clone(), o.place));
         ov.checks = { let m = self.mix.read(cx); (m.mono, m.bypass) };
         ov.loud = self.live().map(|l| l.loudness());
@@ -1436,9 +1498,18 @@ impl Timeline {
     fn zoom_at_pointer(&mut self, x: f32, f: f64) {
         let mx = (x - self.view.lanes_x()).max(0.0) as f64;
         self.stop_following();
-        let at = self.view.x_beats + mx / self.view.ppb;
-        self.view.ppb = (self.view.ppb * f).clamp(MIN_PPB, crate::samples::max_ppb(self.data.project.bpm));
-        self.view.x_beats = at - mx / self.view.ppb;
+        let end = self.end_beats();
+        let at = crate::nav::anchor_on_project(self.view.x_beats + mx / self.view.ppb, end);
+        let max = crate::samples::max_ppb(self.data.project.bpm);
+        let ppb = (self.view.ppb * f).clamp(MIN_PPB, max);
+        let width = (self.area.get().2 - self.view.lanes_x()).max(1.0) as f64;
+        let ax = (at - self.view.x_beats) * self.view.ppb; // where the anchor sits on screen
+        let z = crate::nav::limit(crate::nav::Zoom { x_beats: at - ax / ppb, ppb }, end, width, MIN_PPB, max);
+        (self.view.x_beats, self.view.ppb) = (z.x_beats, z.ppb);
+    }
+    /// The project's last clip end, in beats.
+    pub(super) fn end_beats(&self) -> f64 {
+        self.data.project.tracks.iter().flat_map(|t| t.clips.iter()).map(|c| c.start_beats + c.len_beats).fold(0.0, f64::max)
     }
     /// Shows or hides a track's take lanes (its header's arrow, U, the header's menu): the rows are laid out again.
     pub(super) fn toggle_takes(&mut self, id: &str, cx: &mut Context<Self>) {
@@ -1504,9 +1575,21 @@ impl Timeline {
     fn clamp(&mut self, h: f32) {
         let max_y = crate::rows::main_scroll_max(self.total_h(), (h - self.view.top()).max(0.0), self.data.rows.main_block_h());
         self.view.y_px = self.view.y_px.clamp(0.0, max_y);
-        self.view.x_beats = self.view.x_beats.max(-BEATS_PER_BAR);
         self.view.ppb = self.view.ppb.clamp(MIN_PPB, crate::samples::max_ppb(self.data.project.bpm));
+        // Scrolling stops half a screen before the project's end (Z2).
+        let span = ((self.area.get().2 - self.view.lanes_x()).max(1.0) as f64) / self.view.ppb;
+        let last = (self.end_beats().max(16.0) - span * 0.5).max(0.0);
+        self.view.x_beats = self.view.x_beats.max(-BEATS_PER_BAR).min(last);
     }
+}
+
+/// Registers one `on_action` listener per action in the list, each with its own value: `$body` runs with it as `$n`.
+macro_rules! each_action {
+    ($el:expr, $cx:expr, [$($a:ident => $v:expr),* $(,)?], |$this:ident, $n:ident, $w:pat_param, $c:ident| $body:expr) => {{
+        let mut el = $el;
+        $( el = el.on_action($cx.listener(|$this, _: &commands::$a, $w, $c| { let $n = $v; $body })); )*
+        el
+    }};
 }
 
 impl Render for Timeline {
@@ -1529,22 +1612,6 @@ impl Render for Timeline {
         // The canvas's size: the window's until it is painted inside the shell.
         let (_, _, aw, ah) = self.area.get();
         let ch = if aw > 0.0 { ah } else { vh - TOOLBAR_H };
-
-        if let Some(b) = self.bench.as_mut() {
-            if let Some(v) = b.step(&self.data, vw, vh) {
-                self.view = v;
-            } else {
-                b.finish(&self.data);
-                cx.quit();
-            }
-            self.clamp(ch);
-            window.request_animation_frame();
-        } else if let Some(q) = self.quit_at {
-            if Instant::now() >= q {
-                cx.quit();
-            }
-            window.request_animation_frame();
-        }
 
         self.notes.tempo_h = if self.tempo_shown(cx) { crate::tempo_track::H } else { 0.0 };
         self.notes.lines = self.notes_lines(window, cx);
@@ -1678,23 +1745,15 @@ impl Render for Timeline {
             .on_action(cx.listener(|this, _: &commands::AddSection, window, cx| { this.add_section_at_playhead(window, cx); cx.notify() }))
             .on_action(cx.listener(|this, _: &commands::PreviousSection, _, cx| { this.section_step(false, cx); cx.notify() }))
             .on_action(cx.listener(|this, _: &commands::NextSection, _, cx| { this.section_step(true, cx); cx.notify() }))
-            .on_action(cx.listener(|this, _: &commands::SelectTrackAbove, _, cx| this.select_track_by(-1, cx)))
-            .on_action(cx.listener(|this, _: &commands::SelectTrackBelow, _, cx| this.select_track_by(1, cx)))
+            .on_action(cx.listener(|this, _: &commands::SelectTrackAbove, _, cx| if !this.brace_arrow(0, 1, cx) { this.select_track_by(-1, cx) }))
+            .on_action(cx.listener(|this, _: &commands::SelectTrackBelow, _, cx| if !this.brace_arrow(0, -1, cx) { this.select_track_by(1, cx) }))
             .on_action(cx.listener(|this, _: &commands::MoveLeftOneFrame, _, cx| this.frame_step(-1.0, cx)))
             .on_action(cx.listener(|this, _: &commands::MoveRightOneFrame, _, cx| this.frame_step(1.0, cx)))
             .on_action(cx.listener(|this, _: &commands::FitTracks, _, cx| this.fit_tracks(cx)))
             .on_action(cx.listener(|this, _: &commands::CenterPlayhead, _, cx| this.center_playhead(cx)))
             .on_action(cx.listener(|this, _: &commands::BarsOrTime, _, cx| this.toggle_clock(cx)))
-            .on_action(cx.listener(|this, _: &commands::Buffer64, _, cx| this.set_buffer_menu(64, cx)))
-            .on_action(cx.listener(|this, _: &commands::Buffer128, _, cx| this.set_buffer_menu(128, cx)))
-            .on_action(cx.listener(|this, _: &commands::Buffer256, _, cx| this.set_buffer_menu(256, cx)))
-            .on_action(cx.listener(|this, _: &commands::Buffer512, _, cx| this.set_buffer_menu(512, cx)))
-            .on_action(cx.listener(|this, _: &commands::Buffer1024, _, cx| this.set_buffer_menu(1024, cx)))
-            .on_action(cx.listener(|this, _: &commands::Buffer2048, _, cx| this.set_buffer_menu(2048, cx)))
-            .on_action(cx.listener(|this, _: &commands::Rate44, _, cx| this.set_engine_rate(44100, cx)))
-            .on_action(cx.listener(|this, _: &commands::Rate48, _, cx| this.set_engine_rate(48000, cx)))
-            .on_action(cx.listener(|this, _: &commands::Rate88, _, cx| this.set_engine_rate(88200, cx)))
-            .on_action(cx.listener(|this, _: &commands::Rate96, _, cx| this.set_engine_rate(96000, cx)))
+            .when(true, |d| each_action!(d, cx, [Buffer64 => 64, Buffer128 => 128, Buffer256 => 256, Buffer512 => 512, Buffer1024 => 1024, Buffer2048 => 2048], |this, n, _, cx| this.set_buffer_menu(n, cx)))
+            .when(true, |d| each_action!(d, cx, [Rate44 => 44100, Rate48 => 48000, Rate88 => 88200, Rate96 => 96000], |this, n, _, cx| this.set_engine_rate(n, cx)))
             .on_action(cx.listener(|this, _: &commands::RescanPlugins, _, cx| this.rescan_menu(cx)))
             .on_action(cx.listener(|this, _: &commands::Record, _, cx| { this.record(cx); cx.notify() }))
             .on_action(cx.listener(|this, _: &commands::SeparateAtTransients, _, cx| { this.separate(timeline_cut::At::Transients, cx); cx.notify() }))
@@ -1711,6 +1770,7 @@ impl Render for Timeline {
             .on_action(cx.listener(|this, _: &commands::NarrowGrid, _, cx| this.grid_narrower(cx)))
             .on_action(cx.listener(|this, _: &commands::WidenGrid, _, cx| this.grid_wider(cx)))
             .on_action(cx.listener(|this, _: &commands::TripletGrid, _, cx| this.grid_triplet(cx)))
+            .on_action(cx.listener(|this, _: &commands::FixedOrAdaptiveGrid, _, cx| this.grid_adaptive(cx)))
             .on_action(cx.listener(|this, _: &commands::ZoomIn, _, cx| this.zoom_key(crate::nav::ZOOM_KEY, cx)))
             .on_action(cx.listener(|this, _: &commands::ZoomOut, _, cx| this.zoom_key(1.0 / crate::nav::ZOOM_KEY, cx)))
             .on_action(cx.listener(|this, _: &commands::ZoomToSelection, _, cx| { this.zoom_to_selection(cx); }))
@@ -1774,38 +1834,23 @@ impl Render for Timeline {
             .on_action(cx.listener(|this, _: &commands::NewAudioTrack, _, cx| { this.new_track(false, cx); cx.notify() }))
             .on_action(cx.listener(|this, _: &commands::NewReturnTrack, _, cx| { this.new_return(cx); cx.notify() }))
             .on_action(cx.listener(|this, _: &commands::ClipColorTrack, _, cx| this.clip_color(None, cx)))
-            .on_action(cx.listener(|this, _: &commands::ClipColor0, _, cx| this.clip_color(Some(0), cx)))
-            .on_action(cx.listener(|this, _: &commands::ClipColor1, _, cx| this.clip_color(Some(1), cx)))
-            .on_action(cx.listener(|this, _: &commands::ClipColor2, _, cx| this.clip_color(Some(2), cx)))
-            .on_action(cx.listener(|this, _: &commands::ClipColor3, _, cx| this.clip_color(Some(3), cx)))
-            .on_action(cx.listener(|this, _: &commands::ClipColor4, _, cx| this.clip_color(Some(4), cx)))
-            .on_action(cx.listener(|this, _: &commands::ClipColor5, _, cx| this.clip_color(Some(5), cx)))
-            .on_action(cx.listener(|this, _: &commands::ClipColor6, _, cx| this.clip_color(Some(6), cx)))
-            .on_action(cx.listener(|this, _: &commands::ClipColor7, _, cx| this.clip_color(Some(7), cx)))
-            .on_action(cx.listener(|this, _: &commands::ClipColor8, _, cx| this.clip_color(Some(8), cx)))
-            .on_action(cx.listener(|this, _: &commands::ClipColor9, _, cx| this.clip_color(Some(9), cx)))
-            .on_action(cx.listener(|this, _: &commands::ClipColor10, _, cx| this.clip_color(Some(10), cx)))
-            .on_action(cx.listener(|this, _: &commands::ClipColor11, _, cx| this.clip_color(Some(11), cx)))
-            .on_action(cx.listener(|this, _: &commands::TrackColor0, window, cx| this.track_menu_cmd(TrackCmd::Color(0), window, cx)))
-            .on_action(cx.listener(|this, _: &commands::TrackColor1, window, cx| this.track_menu_cmd(TrackCmd::Color(1), window, cx)))
-            .on_action(cx.listener(|this, _: &commands::TrackColor2, window, cx| this.track_menu_cmd(TrackCmd::Color(2), window, cx)))
-            .on_action(cx.listener(|this, _: &commands::TrackColor3, window, cx| this.track_menu_cmd(TrackCmd::Color(3), window, cx)))
-            .on_action(cx.listener(|this, _: &commands::TrackColor4, window, cx| this.track_menu_cmd(TrackCmd::Color(4), window, cx)))
-            .on_action(cx.listener(|this, _: &commands::TrackColor5, window, cx| this.track_menu_cmd(TrackCmd::Color(5), window, cx)))
-            .on_action(cx.listener(|this, _: &commands::TrackColor6, window, cx| this.track_menu_cmd(TrackCmd::Color(6), window, cx)))
-            .on_action(cx.listener(|this, _: &commands::TrackColor7, window, cx| this.track_menu_cmd(TrackCmd::Color(7), window, cx)))
-            .on_action(cx.listener(|this, _: &commands::TrackColor8, window, cx| this.track_menu_cmd(TrackCmd::Color(8), window, cx)))
-            .on_action(cx.listener(|this, _: &commands::TrackColor9, window, cx| this.track_menu_cmd(TrackCmd::Color(9), window, cx)))
-            .on_action(cx.listener(|this, _: &commands::TrackColor10, window, cx| this.track_menu_cmd(TrackCmd::Color(10), window, cx)))
-            .on_action(cx.listener(|this, _: &commands::TrackColor11, window, cx| this.track_menu_cmd(TrackCmd::Color(11), window, cx)))
+            .when(true, |d| each_action!(d, cx, [ClipColor0 => 0, ClipColor1 => 1, ClipColor2 => 2, ClipColor3 => 3, ClipColor4 => 4, ClipColor5 => 5, ClipColor6 => 6, ClipColor7 => 7, ClipColor8 => 8, ClipColor9 => 9, ClipColor10 => 10, ClipColor11 => 11], |this, n, _, cx| this.clip_color(Some(n), cx)))
+            .when(true, |d| each_action!(d, cx, [TrackColor0 => 0, TrackColor1 => 1, TrackColor2 => 2, TrackColor3 => 3, TrackColor4 => 4, TrackColor5 => 5, TrackColor6 => 6, TrackColor7 => 7, TrackColor8 => 8, TrackColor9 => 9, TrackColor10 => 10, TrackColor11 => 11], |this, n, window, cx| this.track_menu_cmd(TrackCmd::Color(n), window, cx)))
             .on_action(cx.listener(|this, _: &commands::RenderWithPlugin, _, cx| this.process_clips(cx)))
             .on_action(cx.listener(|this, _: &commands::Split, _, cx| { if !this.split(cx) { this.split_at_playhead(cx); } cx.notify() }))
             .on_action(cx.listener(|this, _: &commands::Cut, _, cx| { this.cut(cx); cx.notify() }))
             .on_action(cx.listener(|this, _: &commands::Copy, _, cx| { this.copy(cx); cx.notify() }))
             .on_action(cx.listener(|this, _: &commands::Paste, _, cx| { this.paste(cx); cx.notify() }))
             .on_action(cx.listener(|this, _: &commands::Duplicate, _, cx| { this.duplicate(cx); cx.notify() }))
-            .on_action(cx.listener(|this, _: &commands::NudgeLeft, _, cx| { this.nudge(-1.0, cx); cx.notify() }))
-            .on_action(cx.listener(|this, _: &commands::NudgeRight, _, cx| { this.nudge(1.0, cx); cx.notify() }))
+            .on_action(cx.listener(|this, _: &commands::NudgeLeft, _, cx| { if !this.brace_arrow(-1, 0, cx) { this.nudge(-1.0, cx); } cx.notify() }))
+            .on_action(cx.listener(|this, _: &commands::NudgeRight, _, cx| { if !this.brace_arrow(1, 0, cx) { this.nudge(1.0, cx); } cx.notify() }))
+            .on_action(cx.listener(|this, _: &commands::InsertToNextEdge, _, cx| this.insert_to_edge(1, cx)))
+            .on_action(cx.listener(|this, _: &commands::InsertToPreviousEdge, _, cx| this.insert_to_edge(-1, cx)))
+            .on_action(cx.listener(|this, _: &commands::DoubleLoop, _, cx| this.resize_loop(timeline_loop::LoopSize::Double, cx)))
+            .on_action(cx.listener(|this, _: &commands::HalveLoop, _, cx| this.resize_loop(timeline_loop::LoopSize::Halve, cx)))
+            .on_action(cx.listener(|this, _: &commands::LengthenLoop, _, cx| this.resize_loop(timeline_loop::LoopSize::Longer, cx)))
+            .on_action(cx.listener(|this, _: &commands::ShortenLoop, _, cx| this.resize_loop(timeline_loop::LoopSize::Shorter, cx)))
+            .on_action(cx.listener(|this, _: &commands::SelectLoopContents, _, cx| { this.select_loop_contents(cx); cx.notify() }))
             .on_action(cx.listener(|this, _: &commands::DeleteTime, _, cx| { this.delete_time(cx); cx.notify() }))
             .on_action(cx.listener(|this, _: &commands::InsertSilence, _, cx| { this.insert_silence(cx); cx.notify() }))
             .on_action(cx.listener(|this, _: &commands::FadeIn, _, cx| { this.fade_to(true, cx); cx.notify() }))
@@ -1832,7 +1877,8 @@ impl Render for Timeline {
             .on_action(cx.listener(|this, _: &commands::ShorterSelectedTracks, _, cx| { this.tracks_taller(0.8, true, cx); cx.notify() }))
             .on_action(cx.listener(|this, _: &commands::Deselect, _, cx| { if this.cancel_render() {} else if this.midi_map_escape(cx) {} else if this.cancel_pick(cx) {} else if this.ask.is_some() { this.ask_close(cx) } else if this.strip.is_some() { this.strip_close(cx) } else if this.quant.is_some() { this.quant_close(cx) } else if this.process_shown() { this.process_hide(cx) } else if this.fades.is_some() { this.fades_close(cx) } else if this.pin_open.is_some() { this.close_pin(cx) } else { this.deselect(cx) } cx.notify() }))
             .on_action(cx.listener(|this, _: &commands::Delete, _, cx| {
-                // Selected automation points go first, then the selected clips.
+                // Map mode: the Mapping Browser's selected row. Then selected automation points, then the selected clips.
+                if this.midi_map_delete_row(cx) { cx.notify(); return; }
                 if !this.tempo_delete_selected(cx) && !this.clear_take(cx)
                     && this.lane_call(cx, |l, _, d, lc| l.key("delete", lanes::Mods { shift: false, alt: false, cmd: false }, d, lc)) != Some(true)
                     && !this.clear_range(cx)
@@ -1878,10 +1924,10 @@ impl Render for Timeline {
                     .on_drag_move::<crate::panels::devices::PluginDrag>(cx.listener(|this, ev: &gpui::DragMoveEvent<crate::panels::devices::PluginDrag>, _, cx| this.card_over(ev.event.position, ev.bounds.contains(&ev.event.position), cx)))
                     .on_drop(cx.listener(|this, d: &crate::panels::devices::FxDrag, window, cx| { let (at, alt) = (window.mouse_position(), window.modifiers().alt); this.card_dropped(d, at, alt, cx) }))
                     .on_drop(cx.listener(|this, d: &crate::panels::devices::PluginDrag, window, cx| { let at = window.mouse_position(); this.plugin_dropped(d, at, cx) }))
-                    // A Project Audio file from the browser: onto the track under the drop at its grid line.
+                    // A My Library file from the browser: onto the track under the drop at its grid line.
                     .on_drag_move::<crate::panels::browser::FileDrag>(cx.listener(|this, ev: &gpui::DragMoveEvent<crate::panels::browser::FileDrag>, _, cx| this.file_over(ev, cx)))
                     .on_drop(cx.listener(|this, d: &crate::panels::browser::FileDrag, window, cx| {
-                        this.drop_project_file(d, window.mouse_position(), cx);
+                        this.drop_browser_file(d, window.mouse_position(), cx);
                         window.focus(&this.focus, cx);
                     }))
                     .on_drop(cx.listener(|this, paths: &gpui::ExternalPaths, window, cx| {
@@ -1900,6 +1946,7 @@ impl Render for Timeline {
                         MouseButton::Left,
                         cx.listener(|this, ev: &MouseDownEvent, window, cx| {
                             this.tb.edit = None; // a toolbar display being typed closes when the timeline is clicked
+                            this.brace_picked = false; // a click anywhere but the brace lets go of it (loop_up picks it again)
                             // A click on the ruler moves the playhead (the app plays on from there while playing).
                             let (ox, oy, _, _) = this.area.get();
                             let (x, y) = (f32::from(ev.position.x) - ox, f32::from(ev.position.y) - oy);
@@ -2166,6 +2213,13 @@ impl Render for Timeline {
                         if ev.modifiers.alt && ev.modifiers.shift {
                             // Option+Shift+wheel: the waveforms taller or shorter (Pro Tools' waveform zoom).
                             this.wave_zoom_by(crate::navgrab::wave_wheel(if dy != 0.0 { dy } else { dx }), cx);
+                            return;
+                        }
+                        if ev.modifiers.alt && !ev.modifiers.platform && !ev.modifiers.control && crate::commands::KeySet::saved() == crate::commands::KeySet::Live {
+                            // Live's Option+wheel: the height of the track under the pointer (or the selected time's tracks).
+                            let (_, oy, _, _) = this.area.get();
+                            let z = match ev.delta { ScrollDelta::Lines(l) => (if l.y != 0.0 { l.y } else { l.x }) * 40.0, _ => if dy != 0.0 { dy } else { dx } };
+                            this.wheel_height(f32::from(ev.position.y) - oy, z, cx);
                             return;
                         }
                         if ev.modifiers.platform || ev.modifiers.control || ev.modifiers.alt {

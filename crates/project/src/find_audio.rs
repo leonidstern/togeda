@@ -222,13 +222,7 @@ mod tests {
     use super::*;
 
     fn wav(frames: u32, tone: u8) -> Vec<u8> {
-        let data = frames * 4;
-        let mut b = b"RIFF".to_vec();
-        b.extend((36 + data).to_le_bytes()); b.extend(b"WAVEfmt "); b.extend(16u32.to_le_bytes());
-        b.extend(1u16.to_le_bytes()); b.extend(2u16.to_le_bytes()); b.extend(48000u32.to_le_bytes()); b.extend((48000u32 * 4).to_le_bytes());
-        b.extend(4u16.to_le_bytes()); b.extend(16u16.to_le_bytes()); b.extend(b"data"); b.extend(data.to_le_bytes());
-        b.extend((0..data).map(|i| (i as u8).wrapping_mul(tone)));
-        b
+        crate::audio::pcm_wav(2, 48000, 16, frames, &[], |i| (i as u8).wrapping_mul(tone))
     }
 
     #[test]

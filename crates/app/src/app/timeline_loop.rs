@@ -221,12 +221,72 @@ impl Timeline {
     pub(super) fn loop_up(&mut self, cx: &mut Context<Self>) {
         let Some(d) = self.loop_drag.take() else { return };
         if d.moved { let l = self.looped; self.set_loop(l, true, cx); return; }
+        // With Live's keys a click on the brace picks it and selects its time, as Live's (the arrows then move it).
+        if matches!(d.grab, Grab::Move { .. }) && crate::commands::KeySet::saved() == crate::commands::KeySet::Live {
+            self.select_loop_contents(cx);
+            self.brace_picked = true;
+            self.status("Loop picked: ← → move it a grid step, ↑ ↓ by its length, Cmd+↑ ↓ double or halve it, Cmd+→ ← lengthen or shorten it");
+            return;
+        }
         let beat = (self.view.x_beats + (d.x0 - self.view.lanes_x()) as f64 / self.view.ppb).max(0.0);
         self.relocate(edit::snap(beat, self.grid_step()));
         if !self.want_playing { self.toggle_play(); }
+    }
+    /// Select Loop Contents (Live's Cmd+Shift+L, or a click on the brace with Live's keys): the loop's time on every track.
+    pub(super) fn select_loop_contents(&mut self, cx: &mut Context<Self>) {
+        if !self.looped.has() { return self.status("Select Loop Contents: there's no loop yet"); }
+        let r = crate::ranges::TimeRange { s: self.looped.s * PPQ, e: self.looped.e * PPQ, tracks: self.rows() };
+        let Some(doc) = self.doc.clone() else { return };
+        let picked = crate::ranges::clips_in(&doc.read(cx).song, &r);
+        self.sel.replace(picked);
+        self.share_sel(cx);
+        self.play_from = Some(self.looped.s);
+        self.set_marks(Some(r), None, cx);
+    }
+    /// A picked brace's arrows (Live): ← → a grid step, ↑ ↓ its own length (↑ later). True when the brace took the key.
+    pub(super) fn brace_arrow(&mut self, dx: i32, dy: i32, cx: &mut Context<Self>) -> bool {
+        if !self.brace_picked || !self.looped.has() { return false; }
+        let by = dx as f64 * self.grid_or_auto() - dy as f64 * (self.looped.e - self.looped.s);
+        let l = self.looped.moved(by);
+        self.set_loop(l, true, cx);
+        self.select_loop_contents(cx);
+        true
+    }
+    /// Double Loop, Halve Loop, Lengthen Loop, Shorten Loop (Live's Cmd+arrows): the start stays.
+    pub(super) fn resize_loop(&mut self, what: LoopSize, cx: &mut Context<Self>) {
+        let step = self.grid_or_auto();
+        let len = |n: f64| match what { LoopSize::Double => n * 2.0, LoopSize::Halve => n / 2.0, LoopSize::Longer => n + step, LoopSize::Shorter => n - step };
+        let Some(l) = self.looped.resized(len, step.min(self.looped.e - self.looped.s)) else { return self.status("There's no loop yet: L or I and O make one") };
+        self.set_loop(l, true, cx);
+        if self.brace_picked { self.select_loop_contents(cx); }
+    }
+    /// Live's Option+→ / ←: the insert line to the next or previous clip edge or section on the selected tracks (all
+    /// tracks when none is selected), starting from the insert line, else where Play starts.
+    pub(super) fn insert_to_edge(&mut self, dir: i32, cx: &mut Context<Self>) {
+        let Some(doc) = self.doc.clone() else { return };
+        let d = doc.read(cx);
+        let rows = self.rows();
+        let picked = d.selected_tracks();
+        let tracks: Vec<String> = if picked.is_empty() { rows.clone() } else { picked };
+        let from = d.insert.as_ref().map(|i| i.tick / PPQ).unwrap_or_else(|| self.position());
+        let track = d.insert.as_ref().map(|i| i.track.clone()).or_else(|| tracks.first().cloned());
+        let mut stops: Vec<f64> = d.song.markers.iter().map(|m| m.tick / PPQ).collect();
+        stops.push(0.0);
+        for t in self.data.project.tracks.iter().filter(|t| tracks.contains(&t.id)) {
+            for c in &t.clips { stops.push(c.start_beats); stops.push(c.start_beats + c.len_beats); }
+        }
+        let (Some(at), Some(track)) = (looping::next_stop(&stops, from, dir), track) else { return self.status(if dir > 0 { "No clip edge after the insert line" } else { "No clip edge before the insert line" }) };
+        self.play_from = Some(at);
+        self.set_marks(None, Some(crate::ranges::Insert { tick: at * PPQ, track }), cx);
+        self.show(at);
+        cx.notify();
     }
     /// The play strip: from the bar numbers' foot to the ruler's.
     pub(super) fn in_play_strip(&self, x: f32, y: f32) -> bool { (looping::BARS_END..RULER_H).contains(&y) && x >= self.view.lanes_x() }
 }
 
 use crate::edit;
+
+/// How Live's Cmd+arrows size the loop.
+#[derive(Clone, Copy)]
+pub(super) enum LoopSize { Double, Halve, Longer, Shorter }

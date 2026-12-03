@@ -29,12 +29,13 @@ pub fn cell_start(t: f64, step: f64, bar: f64) -> f64 {
 
 fn clamp_v(v: f64) -> i64 { v.round().clamp(1.0, 127.0) as i64 }
 
-/// A new note under the pointer (`x`, `y` in roll px): on the grid unless `free`, `len` ticks long (the last you gave
+/// A new note under the pointer (`x`, `y` in roll px): in the grid cell the pointer is in (Live's and Logic's
+/// double-click, EDT-ROLL-1), not the nearest line, unless `free`; `len` ticks long (the last you gave
 /// one, else a step), in the scale when Snap to Key is on and `free` is not held.
 pub fn new_note(g: &Geom, x: f32, y: f32, step: f64, bar: f64, len: f64, free: bool, scale: Option<&Scale>) -> Note {
     let p = g.pitch_at(y);
     let p = if free { p } else { snap_to_scale(scale, p) };
-    let t = snap_tick(g.tick(x), step, bar, free);
+    let t = if free { g.tick(x).round() } else { cell_start(g.tick(x), step, bar) };
     Note { id: String::new(), p, t: (t - g.shift).max(0.0), d: if len > 0.0 { len } else { step }, v: 100, lk: false, c: None, r: None, off: false, op: None }
 }
 
@@ -129,11 +130,9 @@ impl Shown {
     pub fn cc(&self) -> Option<&str> { match self { Shown::Cc(l) => Some(l), _ => None } }
 }
 
-/// A lane's button: on shows it (a third replaces the second), off hides it.
-pub fn toggle_lane(cur: &[Shown], l: Shown) -> Vec<Shown> {
-    if cur.contains(&l) { return cur.iter().filter(|x| **x != l).cloned().collect(); }
-    if cur.len() < 2 { let mut v = cur.to_vec(); v.push(l); v } else { vec![cur[0].clone(), l] }
-}
+/// A lane's button shows that lane: one lane at a time, picked in the bar over it (Leo 2026-12-02, "maybe one at a
+/// time picked at top").
+pub fn toggle_lane(_cur: &[Shown], l: Shown) -> Vec<Shown> { vec![l] }
 /// A lane's name menu picks what lane `at` shows (one lane each: the other place gives it up).
 pub fn place_lane(cur: &[Shown], l: Shown, at: usize) -> Vec<Shown> {
     let mut next = cur.to_vec();
@@ -142,7 +141,7 @@ pub fn place_lane(cur: &[Shown], l: Shown, at: usize) -> Vec<Shown> {
     if at < next.len() { next[at] = l; } else { next.push(l); }
     let mut out: Vec<Shown> = vec![];
     for x in next { if !out.contains(&x) { out.push(x); } }
-    out.truncate(2);
+    out.truncate(1);
     out
 }
 
@@ -437,9 +436,9 @@ mod tests {
         let (v, c, pb) = (Shown::parse("vel").unwrap(), Shown::parse("chance").unwrap(), Shown::parse("cc:pb").unwrap());
         assert_eq!(Shown::parse("cc:120"), None);
         assert_eq!(pb.name(), "Pitch Bend");
-        assert_eq!(toggle_lane(&[v.clone()], c.clone()), vec![v.clone(), c.clone()]);
-        assert_eq!(toggle_lane(&[v.clone(), c.clone()], pb.clone()), vec![v.clone(), pb.clone()], "a third replaces the second");
-        assert_eq!(toggle_lane(&[v.clone(), c.clone()], v.clone()), vec![c.clone()]);
+        assert_eq!(toggle_lane(&[v.clone()], c.clone()), vec![c.clone()], "one lane at a time: a pick replaces it");
+        assert_eq!(toggle_lane(&[c.clone()], pb.clone()), vec![pb.clone()]);
+        assert_eq!(toggle_lane(&[v.clone()], v.clone()), vec![v.clone()], "the shown lane stays");
         assert_eq!(place_lane(&[v.clone(), c.clone()], c.clone(), 0), vec![c.clone()], "one lane each");
         assert_eq!(place_lane(&[v.clone()], pb.clone(), 0), vec![pb.clone()]);
     }

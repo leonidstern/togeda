@@ -29,6 +29,20 @@ pub fn fit(s: f64, e: f64, width: f64, min: f64, max: f64) -> Zoom {
     Zoom { x_beats: (s - pad).max(0.0), ppb }
 }
 
+/// Keeps a zoom on the project (Leo 2026-12-02, Z2 + Z3 on the lab: "iam always happening in the middle of nowhere"):
+/// zooming out stops where the whole project fits (`end` beats, at least four bars), the view starts no earlier than
+/// bar 1 and no later than half a screen before the project's end.
+pub fn limit(z: Zoom, end: f64, width: f64, min: f64, max: f64) -> Zoom {
+    let end = end.max(16.0);
+    let least = fit(0.0, end, width, min, max).ppb;
+    let ppb = z.ppb.clamp(least.min(max), max);
+    let span = width.max(1.0) / ppb;
+    Zoom { x_beats: z.x_beats.clamp(0.0, (end - span * 0.5).max(0.0)), ppb }
+}
+
+/// Where a pointer zoom holds still: the beat under the pointer, or the project's end when the pointer is past it.
+pub fn anchor_on_project(at: f64, end: f64) -> f64 { at.clamp(0.0, end.max(16.0)) }
+
 /// Earlier zooms, newest last (Zoom Back, and Zoom Toggle's way back).
 #[derive(Clone, Debug, Default)]
 pub struct History(Vec<Zoom>);
@@ -71,6 +85,19 @@ pub fn centered(span: f64, playhead: f64) -> f64 { (playhead - span / 2.0).max(0
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_zoom_never_leaves_the_project() {
+        // 32 bars (128 beats) across 1000 px: zooming out stops where it all fits.
+        let z = limit(Zoom { x_beats: 0.0, ppb: 0.5 }, 128.0, 1000.0, 0.1, 400.0);
+        assert!((z.ppb - fit(0.0, 128.0, 1000.0, 0.1, 400.0).ppb).abs() < 1e-9, "out no further than the whole project");
+        // Zoomed in far past the end: back to half a screen before it.
+        let z = limit(Zoom { x_beats: 500.0, ppb: 20.0 }, 128.0, 1000.0, 0.1, 400.0);
+        assert_eq!(z.x_beats, 128.0 - 25.0);
+        assert_eq!(limit(Zoom { x_beats: -8.0, ppb: 20.0 }, 128.0, 1000.0, 0.1, 400.0).x_beats, 0.0, "never before bar 1");
+        assert_eq!(anchor_on_project(300.0, 128.0), 128.0, "a pointer past the clips zooms round the end");
+        assert_eq!(anchor_on_project(40.0, 128.0), 40.0);
+    }
 
     #[test]
     fn zooming_keeps_the_anchor_under_the_same_pixel() {

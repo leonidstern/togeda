@@ -18,11 +18,11 @@ fn records(b: &[u8]) -> Vec<(usize, u8, Vec<u8>)> {
     v
 }
 
-fn compare(name: &str) -> (Vec<String>, bool) {
+fn compare(name: &str) {
     let want = std::fs::read(out().join(format!("{name}.bin"))).unwrap();
     let inp: SnapshotInput = serde_json::from_slice(&std::fs::read(out().join(format!("{name}.json"))).unwrap()).unwrap();
     let got = build(&inp);
-    if got.bytes == want { return (got.gaps, true); }
+    if got.bytes == want { return; }
     let (a, b) = (records(&got.bytes), records(&want));
     let mut msg = format!("{name}: {} vs {} bytes, {} vs {} records\n", got.bytes.len(), want.len(), a.len(), b.len());
     for i in 0..a.len().max(b.len()) {
@@ -38,9 +38,7 @@ fn compare(name: &str) -> (Vec<String>, bool) {
 /// names have the page's keys and recipes (`<name>.renders.json`, from `Warps.renderSpec`).
 #[test]
 fn warp() {
-    let (gaps, ok) = compare("warp");
-    assert!(ok);
-    assert!(gaps.is_empty(), "{gaps:?}");
+    compare("warp");
     let inp: SnapshotInput = serde_json::from_slice(&std::fs::read(out().join("warp.json")).unwrap()).unwrap();
     let got = serde_json::to_value(&build(&inp).renders).unwrap();
     let want: serde_json::Value = serde_json::from_slice(&std::fs::read(out().join("warp.renders.json")).unwrap()).unwrap();

@@ -58,6 +58,8 @@ pub struct FeedbackSheet {
     here: bool,
     with_session: bool,
     names: bool,
+    /// The optional ticks and their words, closed by default (Leo 2026-12-02, "make it much simpler").
+    options: bool,
     sessions: Vec<SessionInfo>,
     pick: Option<String>,
     shown: Option<String>,
@@ -71,13 +73,12 @@ impl EventEmitter<FeedbackEvent> for FeedbackSheet {}
 
 fn grey(s: impl Into<SharedString>) -> gpui::Div { div().text_size(px(theme::T_SM)).text_color(theme::c(theme::FG_2)).child(s.into()) }
 fn note(s: &'static str) -> gpui::Div { grey(s).pl(theme::sp(5.5)) }
-fn head(s: &'static str) -> gpui::Div { div().font_weight(gpui::FontWeight::MEDIUM).text_size(px(theme::T_BASE)).child(s) }
 
 impl FeedbackSheet {
     pub fn new(live: LiveOf, at: Where, cx: &mut Context<Self>) -> Self {
         trace::global().lock().unwrap().keep_layout(trace::now_ms(), at.layout.clone());
         let mut body = String::new();
-        let text = cx.new(|cx| { let mut t = TextField::new("I'd like…", cx); body = t.keep_draft("feedback", cx).chars().take(BODY_MAX).collect(); t });
+        let text = cx.new(|cx| { let mut t = TextField::new("What should work better, or what would you like?", cx); body = t.keep_draft("feedback", cx).chars().take(BODY_MAX).collect(); t });
         let sub = cx.subscribe(&text, |this: &mut Self, _, ev: &FieldEvent, cx| {
             match ev {
                 FieldEvent::Changed(s) => { this.body = s.chars().take(BODY_MAX).collect(); this.shown = None; }
@@ -88,7 +89,7 @@ impl FeedbackSheet {
         });
         let sessions = trace::global().lock().unwrap().earlier();
         let pick = sessions.first().map(|s| s.id.clone());
-        FeedbackSheet { live, site: Site::from_env(), at, text, body, here: true, with_session: false, names: false, sessions, pick, shown: None, busy: false, msg: None, sent: false, focus: cx.focus_handle(), _sub: sub }
+        FeedbackSheet { live, site: Site::from_env(), at, text, body, here: true, with_session: false, names: false, options: false, sessions, pick, shown: None, busy: false, msg: None, sent: false, focus: cx.focus_handle(), _sub: sub }
     }
     /// The words box takes the keyboard when the sheet opens.
     pub fn focus_handle(&self, cx: &App) -> FocusHandle { gpui::Focusable::focus_handle(self.text.read(cx), cx) }
@@ -152,30 +153,40 @@ impl FeedbackSheet {
     fn sent_with(&self, cx: &mut Context<Self>) -> gpui::Div {
         let view = cx.entity().downgrade();
         let v = |f: fn(&mut Self, bool)| { let view = view.clone(); move |on: bool, _: &mut Window, cx: &mut App| { view.update(cx, |s, cx| { f(s, on); s.shown = None; cx.notify(); }).ok(); } };
-        let mut d = div().flex().flex_col().gap(theme::sp(2.)).child(head("What's sent with it"))
-            .child(Checkbox::new("feedback-where", "Where you are and what you just did", self.here).on_toggle(v(|s, on| s.here = on)))
-            .child(note("Your view, selection and what you did in this project since you opened Togeda, summed up, so we can find the problem. No audio, no pictures of your screen, no text you typed."));
-        if self.here {
-            let tz = trace::tz_minutes();
-            let chosen = self.sessions.iter().find(|s| Some(&s.id) == self.pick.as_ref()).or(self.sessions.first());
-            let label = match chosen { Some(c) => format!("Include an earlier session ({})", c.length()), None => "Include an earlier session (none yet on this Mac)".to_string() };
-            d = d.child(div().flex().child(Checkbox::new("feedback-session", label, self.with_session && chosen.is_some()).on_toggle(v(|s, on| s.with_session = on && !s.sessions.is_empty()))));
-            if self.with_session && self.sessions.len() > 1 {
-                let now = trace::now_ms();
-                let view = view.clone();
-                let mut pick = Select::new("feedback-session-pick", SharedString::from(chosen.map(|c| c.id.clone()).unwrap_or_default())).width(240.0)
-                    .on_change(move |id: &SharedString, _, cx: &mut App| { let id = id.to_string(); view.update(cx, |s, cx| { s.pick = Some(id); s.shown = None; cx.notify(); }).ok(); });
-                for s in &self.sessions { pick = pick.option(s.id.clone(), format!("{} · {}", when_text(s.from, now, tz), s.length())); }
-                d = d.child(div().pl(theme::sp(5.5)).flex().child(pick));
+        // One quiet line says what goes with the words; Show and Options sit on it (Leo 2026-12-02, "make it much simpler").
+        let line = if self.here { "Sends what you did in this project (no audio, no screen)." } else { "Sends only your words." };
+        let mut d = div().flex().flex_col().gap(theme::sp(2.))
+            .child(grey(line))
+            .child(div().flex().items_center().gap(theme::sp(2.))
+                .child(Push::new("feedback-show", if self.shown.is_none() { "Show What's Sent" } else { "Hide What's Sent" }).small()
+                    .on_click(cx.listener(|this, _, _, cx| { this.show(); cx.notify(); })))
+                .child(Push::new("feedback-options", if self.options { "Options ▾" } else { "Options ▸" }).small()
+                    .on_click(cx.listener(|this, _, _, cx| { this.options = !this.options; cx.notify(); }))));
+        if self.options {
+            d = d.child(Checkbox::new("feedback-where", "Where you are and what you just did", self.here).on_toggle(v(|s, on| s.here = on)))
+                .child(note("Your view, selection and what you did in this project, summed up. No audio, no pictures of your screen, no text you typed."));
+            if self.here {
+                let tz = trace::tz_minutes();
+                let chosen = self.sessions.iter().find(|s| Some(&s.id) == self.pick.as_ref()).or(self.sessions.first());
+                let label = match chosen { Some(c) => format!("Include an earlier session ({})", c.length()), None => "Include an earlier session (none yet on this Mac)".to_string() };
+                d = d.child(div().flex().child(Checkbox::new("feedback-session", label, self.with_session && chosen.is_some()).on_toggle(v(|s, on| s.with_session = on && !s.sessions.is_empty()))));
+                if self.with_session && self.sessions.len() > 1 {
+                    let now = trace::now_ms();
+                    let view = view.clone();
+                    let mut pick = Select::new("feedback-session-pick", SharedString::from(chosen.map(|c| c.id.clone()).unwrap_or_default())).width(240.0)
+                        .on_change(move |id: &SharedString, _, cx: &mut App| { let id = id.to_string(); view.update(cx, |s, cx| { s.pick = Some(id); s.shown = None; cx.notify(); }).ok(); });
+                    for s in &self.sessions { pick = pick.option(s.id.clone(), format!("{} · {}", when_text(s.from, now, tz), s.length())); }
+                    d = d.child(div().pl(theme::sp(5.5)).flex().child(pick));
+                }
+                d = d.child(Checkbox::new("feedback-names", "Include names of tracks, clips and the project", self.names).on_toggle(v(|s, on| s.names = on)));
             }
-            d = d.child(note("If the problem came before a restart: what you did in this project then, summed up. Kept on this Mac for 7 days."))
-                .child(Checkbox::new("feedback-names", "Include names of tracks, clips and the project", self.names).on_toggle(v(|s, on| s.names = on)));
         }
-        d.child(div().flex().child(Push::new("feedback-show", if self.shown.is_none() { "Show What's Sent" } else { "Hide What's Sent" }).small()
-                .on_click(cx.listener(|this, _, _, cx| { this.show(); cx.notify(); }))))
-            .when_some(self.shown.clone(), |d, s| d.child(div().id("feedback-preview").max_h(theme::sp(50.)).overflow_y_scroll().p(theme::sp(2.)).rounded(px(theme::R2))
+        d.when_some(self.shown.clone(), |d, s| d.child(div().id("feedback-preview").max_h(theme::sp(50.)).overflow_y_scroll().p(theme::sp(2.)).rounded(px(theme::R2))
                 .bg(theme::c(theme::PAGE)).text_size(px(theme::T_XS)).child(s)))
     }
+
+    /// Whether the optional ticks show (for tests).
+    pub fn options_open(&self) -> bool { self.options }
 }
 
 impl Render for FeedbackSheet {
@@ -190,7 +201,6 @@ impl Render for FeedbackSheet {
                     .on_click(cx.listener(|this, _, _, cx| this.send(cx))))
         };
         let body = div().flex().flex_col().gap(theme::sp(3.))
-            .child(grey("Togeda is in beta. Which features would you like, and what should work better?"))
             .child(self.text.clone())
             .when(!self.sent, |d| d.child(self.sent_with(cx)))
             .when_some(msg, |d, (m, err)| d.child(if err { grey(m).text_color(theme::c(theme::DANGER)) } else { grey(m) }))
@@ -212,6 +222,19 @@ mod tests {
         assert_eq!(when_text(now - 3_600_000, now, 0), "Today 13:00");
         assert_eq!(when_text(now - day, now, 0), "Yesterday 14:00");
         assert_eq!(when_text(now - 3 * day, now, 0), "3 days ago 14:00");
+    }
+
+    /// The sheet opens simple: the optional ticks stay behind Options until it is opened, and where you are is still sent.
+    #[gpui::test]
+    fn the_options_are_closed_until_asked_and_the_trace_still_goes(cx: &mut gpui::TestAppContext) {
+        cx.update(crate::kit::init);
+        let live: LiveOf = std::rc::Rc::new(|_| None);
+        let (view, cx) = cx.add_window_view(|_, cx| FeedbackSheet::new(live, Where::default(), cx));
+        cx.run_until_parked();
+        assert!(!view.read_with(cx, |v, _| v.options_open()), "closed by default");
+        assert!(view.read_with(cx, |v, _| v.context().is_some()), "where you are goes with the words by default");
+        view.update(cx, |v, cx| { v.options = true; cx.notify(); });
+        assert!(view.read_with(cx, |v, _| v.options_open()));
     }
 
     #[test]

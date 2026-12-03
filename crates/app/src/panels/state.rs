@@ -1,8 +1,8 @@
 //! What the panels and the timeline read and change. `Doc` is the open project: its `EditDoc` (the `Editor` with
 //! writes and undo by name, the file it saves to) and the `Song` read after each write, plus the person's own view state (selected track, hidden tracks). `Library` is what the
-//! computer and the Togeda app offer: Mac projects in ~/Music/Togeda, the app's plug-ins and Places. The root view
+//! computer and the Togeda app offer: Mac projects in ~/Music/Togeda, the app's plug-ins. The root view
 //! owns one of each as a GPUI entity and feeds `Library` from the app link; panels observe them.
-use applink::msg::{Place, PluginDesc};
+use applink::msg::PluginDesc;
 use gpui::{Context, EventEmitter};
 use crate::edit::EditDoc;
 use project::edit::agent_edits::AgentEdit;
@@ -34,6 +34,8 @@ pub enum DocEvent {
     OpenPin(String),
     /// A menu's Add Comment… or Ask Agent…: the Chat's box takes the keyboard for `Doc::draft`.
     Compose,
+    /// A header's chat button or Show Chat for …: the Chat opens, narrowed to `Doc::narrow`.
+    ShowChat,
     /// Bring Back Tracks… on this version (its menu, the Preview banner): the shell shows the tracks to pick.
     BringBack(String),
     /// The Chat's New Comment pop-up picked a place; the timeline knows the selection and the playhead.
@@ -49,8 +51,11 @@ pub enum DocEvent {
     /// selected track, to add at the end or to swap that slot (`swap`), as a pop-up under that line (`at`, in the
     /// window, as Inserts.tsx's Popover), or in Track View when there is no line to open it at.
     PickPlugin { swap: Option<String>, at: Option<(f32, f32)> },
-    /// A plug-in from the browser dropped on a track header: the selected track gets it at `index` of its chain.
-    AddPlugin { id: String, index: usize },
+    /// A plug-in from the browser dropped on a track header: the selected track gets it at `index` of its chain, with
+    /// `sound` loaded once it plays when it came from inside a plug-in's row (Library, Its Presets).
+    AddPlugin { id: String, index: usize, sound: Option<editor_core::surf::Item> },
+    /// A plug-in from the browser dropped under the last track (Live): a new track gets it, MIDI for an instrument.
+    AddPluginOnNewTrack { id: String },
     /// Show in Track View (an insert's menu): the detail view shows the selected track's devices.
     TrackView,
     /// The Clip View's Warp turned on for a clip with no tempo of its own (`auto` false), or its Auto-Warp (true):
@@ -64,6 +69,10 @@ pub enum DocEvent {
 pub struct Draft {
     pub anchor: serde_json::Value, pub place: String, pub ask: bool,
 }
+
+/// What a drag carries between the Arrangement and Session View.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Carry { Arrangement(Vec<String>), Session(String) }
 
 pub struct Doc {
     /// The project being edited: its `Editor` (one undo history for the timeline and every panel), file and versions.
@@ -108,6 +117,8 @@ pub struct Doc {
     pub review_data: Vec<sync::api::TeamReview>,
     /// Pick a Spot (the C key): the timeline's next click or drag becomes the comment's place.
     pub pick_spot: bool,
+    /// Clips carried from one view to the other in a drag (Live: Tab while dragging), let go in the other view.
+    pub carry: Option<Carry>,
     /// Ask Agent runs, edits' places and what plays held back (agent_state.rs).
     pub agent: super::agent_state::AgentState,
     /// Who is who in the room, for Undo's "Kept a newer change by Ben".
@@ -116,7 +127,16 @@ pub struct Doc {
     pub online: crate::online::OnlineState,
     /// The room says this person may only comment (a commenter or viewer on an online project): edits are refused.
     pub read_only: bool,
+    /// The Chat narrowed to one track or the picture (key: the track's id or `chat::PICTURE`, and its name); this
+    /// person's view only, nothing stored (Leo 2026-12-02, recs 1, 6, 7, 8 of the agent chat page).
+    pub narrow: Option<(String, String)>,
+    /// Each track's (and the picture's) message count and whether one is new, kept until the comments, the song or
+    /// the reads change, so the headers read it every frame without reading the comments again.
+    chats: std::cell::RefCell<Option<(ChatStamp, Rc<std::collections::HashMap<String, (usize, bool)>>)>>,
 }
+
+/// What the chat counts were read from: the comments doc's size, the song, the reads.
+type ChatStamp = (usize, usize, u64, usize, usize);
 
 /// What a refused edit says (the old page's "View only", with what the person can do).
 pub const VIEW_ONLY: &str = "View only: you can comment on this project";
@@ -152,13 +172,32 @@ impl Doc {
         // What the old window kept for this project in it (MIDI mappings, Ask Agent sessions) comes over once.
         let threads: Vec<String> = edit.ed.threads().into_iter().map(|t| t.id).collect();
         editor_core::migrate::run_after_open(&edit.path, &edit.ed.doc, &threads);
-        let hidden = editor_core::track_layout::hidden_of(edit.project_id(), &edit.path);
-        Doc { edit, song, reads, review_data: vec![], pick_spot: false, user, selected_track: None, device_pick: None, selected_clips: Default::default(), track_sel: vec![], hidden, remote_edits: 0, kept_edits: BTreeSet::new(), hear_before: None, preview: None, proc_preview: None, last_step: None, range: None, insert: None, draft: None, agent: Default::default(), peers, online: Default::default(), read_only: false }
+        // Hidden tracks came from the browser's Tracks list, which is gone (Leo 2026-12-02): nothing could show them
+        // again, so a project that kept some opens with every track and forgets them.
+        let hidden = BTreeSet::new();
+        if !editor_core::track_layout::hidden_of(edit.project_id(), &edit.path).is_empty() {
+            editor_core::track_layout::keep_hidden(edit.project_id(), &edit.path, &hidden);
+        }
+        Doc { edit, song, reads, review_data: vec![], pick_spot: false, carry: None, user, selected_track: None, device_pick: None, selected_clips: Default::default(), track_sel: vec![], hidden, remote_edits: 0, kept_edits: BTreeSet::new(), hear_before: None, preview: None, proc_preview: None, last_step: None, range: None, insert: None, draft: None, agent: Default::default(), peers, online: Default::default(), read_only: false, narrow: None, chats: Default::default() }
     }
     /// Opens a project folder or a .togeda.
     pub fn open(path: &Path, user: &str) -> anyhow::Result<Doc> {
         let file = crate::session::find_togeda(path)?;
         Ok(Doc::new(EditDoc::open(&file, user)?, user.to_string()))
+    }
+    /// Each track's (and the picture's) messages and whether one is new to this person (the headers' chat buttons).
+    pub fn chat_counts(&self) -> Rc<std::collections::HashMap<String, (usize, bool)>> {
+        let stamp = (self.edit.ed.comments_stamp(), Rc::as_ptr(&self.song) as usize, self.reads.all.to_bits(), self.reads.threads.len(), self.review_data.len());
+        if let Some((s, c)) = self.chats.borrow().as_ref() && *s == stamp { return c.clone(); }
+        let c = Rc::new(editor_core::chat::chat_counts(&self.song, &self.chat_threads(), &self.reads, &self.user));
+        *self.chats.borrow_mut() = Some((stamp, c.clone()));
+        c
+    }
+    /// The Chat narrowed to a track or the picture (a header's chat button, Show Chat for …): the Chat opens on it.
+    pub fn show_chat_for(&mut self, key: String, name: String, cx: &mut Context<Self>) {
+        self.narrow = Some((key, name));
+        cx.emit(DocEvent::ShowChat);
+        cx.notify();
     }
     fn reads_key(edit: &EditDoc) -> String { edit.project_id().map_or_else(|| edit.name.clone(), str::to_string) }
     /// Comments with something new for this person.
@@ -170,6 +209,19 @@ impl Doc {
         editor_core::reviewback::merged(own, editor_core::reviewback::threads(&self.song, &self.review_data))
     }
     /// Everything so far is read (the Chat opened, or Mark All Read).
+    /// What the Chat shows is read: everything, or narrowed to a track or the picture only that one's threads.
+    pub fn mark_shown_read(&mut self) {
+        let now = crate::panels::now_ms();
+        match &self.narrow {
+            None => self.reads.mark_all(now),
+            Some((key, _)) => {
+                let ids: Vec<String> = self.chat_threads().into_iter()
+                    .filter(|t| editor_core::chat::chat_key(&self.song, &t.anchor).as_deref() == Some(key.as_str())).map(|t| t.id).collect();
+                self.reads.mark(&ids, now);
+            }
+        }
+        self.reads.save(&Self::reads_key(&self.edit));
+    }
     pub fn mark_all_read(&mut self, cx: &mut Context<Self>) {
         self.reads.mark_all(crate::panels::now_ms());
         self.reads.save(&Self::reads_key(&self.edit));
@@ -288,10 +340,6 @@ impl Doc {
         self.last_step = Some(if before { "Hearing the project before the edit".into() } else { "Hearing the project with the edit".into() });
         self.changed(cx);
     }
-    pub fn keep_edit(&mut self, id: &str, cx: &mut Context<Self>) {
-        self.kept_edits.insert(id.to_string());
-        cx.notify();
-    }
     /// Revert: takes the agent's run back as one undo step; a value changed since stays.
     pub fn revert_edit(&mut self, id: &str, cx: &mut Context<Self>) -> Option<String> {
         let e = self.edit.agent_edits().into_iter().find(|e| e.id == id)?;
@@ -399,27 +447,6 @@ impl Doc {
         cx.notify();
     }
     /// Every selected track, in the order they were picked.
-    /// Hides or shows tracks for this person only (Browser.tsx `hideTracks`): kept per project for the next open.
-    pub fn hide_tracks(&mut self, ids: &[String], hide: bool, cx: &mut Context<Self>) {
-        for id in ids { if hide { self.hidden.insert(id.clone()); } else { self.hidden.remove(id); } }
-        self.hidden_changed(Vec::new(), cx);
-    }
-    fn hidden_changed(&mut self, open: Vec<String>, cx: &mut Context<Self>) {
-        editor_core::track_layout::keep_hidden(self.edit.project_id(), &self.edit.path, &self.hidden);
-        cx.emit(DocEvent::Hidden { open });
-        cx.notify();
-    }
-    /// Every track but `keep` and the groups they sit in hides, for this person (Show Only This Track, Only Selected).
-    pub fn show_only(&mut self, keep: &[String], cx: &mut Context<Self>) {
-        let mut kept: BTreeSet<String> = keep.iter().cloned().collect();
-        for t in self.song.tracks.iter().filter(|t| keep.contains(&t.id)) {
-            let mut up = t.parent.clone();
-            while let Some(p) = up.take() { if !kept.insert(p.clone()) { break; } up = self.song.tracks.iter().find(|x| x.id == p).and_then(|x| x.parent.clone()); }
-        }
-        let open: Vec<String> = self.song.tracks.iter().filter(|t| t.group && kept.contains(&t.id)).map(|t| t.id.clone()).collect();
-        self.hidden = self.song.tracks.iter().map(|t| t.id.clone()).filter(|id| !kept.contains(id)).collect();
-        self.hidden_changed(open, cx); // the groups kept open, so what they hold shows
-    }
     pub fn selected_tracks(&self) -> Vec<String> {
         if !self.track_sel.is_empty() { self.track_sel.clone() } else { self.selected_track.iter().cloned().collect() }
     }
@@ -446,12 +473,8 @@ pub struct Library {
     pub marks: editor_core::projects::Marks,
     pub plugins: Vec<PluginDesc>,
     pub scanning: bool,
-    pub places: Vec<Place>,
-    /// Is the Togeda app connected (plug-ins, Places and playback come from it)?
+    /// Is the Togeda app connected (plug-ins and playback come from it)?
     pub app: bool,
-    /// Places' folders open in the browser and what the app listed in them (by `browse::folder_key`).
-    pub place_open: std::collections::BTreeSet<String>,
-    pub place_lists: std::collections::HashMap<String, editor_core::browse::Listing>,
     /// My Library: the account's files, once asked for.
     pub my_library: MyLibrary,
 }

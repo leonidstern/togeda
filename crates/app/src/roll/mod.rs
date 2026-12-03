@@ -112,6 +112,22 @@ enum Drag {
 /// The column's tabs (web Bottom.tsx MidiProps: Settings, Notes, Tools).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Tab { Settings, Notes, Tools }
+
+/// The panel after a click on Notes or Tools in the clip's line: that panel, or none when it was already open
+/// (`Settings` is no panel: the clip's own fields live on the line).
+fn next_tab(cur: Tab, to: Tab) -> Tab { if cur == to { Tab::Settings } else { to } }
+
+#[cfg(test)]
+mod panel_tests {
+    use super::*;
+    #[test]
+    fn notes_and_tools_open_their_panel_and_a_second_click_closes_it() {
+        assert_eq!(next_tab(Tab::Settings, Tab::Notes), Tab::Notes);
+        assert_eq!(next_tab(Tab::Notes, Tab::Tools), Tab::Tools);
+        assert_eq!(next_tab(Tab::Tools, Tab::Tools), Tab::Settings);
+        assert_eq!(next_tab(Tab::Notes, Tab::Notes), Tab::Settings);
+    }
+}
 /// The Settings tab's typed fields.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum CF { Start, End, Length, LoopStart, LoopLen }
@@ -195,9 +211,6 @@ impl RollView {
     pub fn focus_handle(&self) -> &FocusHandle { &self.focus }
     pub fn clip(&self) -> Option<&str> { self.clip.as_deref() }
     pub fn prefs(&self) -> &Prefs { &self.prefs }
-    pub fn set_fold(&mut self, f: Fold) { self.prefs.fold = f; }
-    /// The lanes under the grid (shots and tests; the person's come from their settings).
-    pub fn set_lanes(&mut self, l: Vec<Shown>) { self.prefs.lanes = l; }
     /// Selects the given notes (shots and tests).
     pub fn select(&mut self, ids: impl IntoIterator<Item = String>) { self.sel = ids.into_iter().collect(); }
     pub fn selected(&self) -> &BTreeSet<String> { &self.sel }
@@ -771,36 +784,18 @@ impl RollView {
         cx.notify();
     }
 
-    // ---------- the column: Settings, Notes, Tools ----------
+    // ---------- the clip's line above the roll, and the Notes or Tools panel ----------
 
-    /// The column beside the roll (web Bottom.tsx MidiProps, Live 12's clip panel): three tabs, and under them the
-    /// last thing done.
-    fn side(&mut self, d: &ClipData, window: &mut Window, cx: &mut Context<Self>) -> gpui::Stateful<gpui::Div> {
-        let me = cx.entity().downgrade();
-        let tab = Seg::new("roll-tab", match self.tab { Tab::Settings => "settings", Tab::Notes => "notes", Tab::Tools => "tools" }).small()
-            .item("settings", "Settings").item("notes", "Notes").item("tools", "Tools")
-            .on_change(bind(me, |t, v| t.tab = match v { "notes" => Tab::Notes, "tools" => Tab::Tools, _ => Tab::Settings }));
-        let body = match self.tab {
-            Tab::Settings => self.settings_tab(d, window, cx),
-            Tab::Notes => self.notes_tab(d, window, cx),
-            Tab::Tools => self.quantize_settings(d, cx),
-        };
-        let info = (!self.info.is_empty()).then(|| side_help(self.info.clone()));
-        div().id("roll-side").flex().flex_col().flex_none().w(px(SIDE_W)).h_full().overflow_y_scroll()
-            .gap(theme::sp(1.5)).px(theme::sp(2.5)).py(theme::sp(2.))
-            .border_r_1().border_color(theme::c(theme::EDGE)).bg(theme::c(theme::FILL_1))
-            .text_size(px(theme::T_BASE))
-            .child(div().flex().child(tab))
-            .child(body)
-            .children(info)
-    }
-
-    /// Settings: Start, End and Length with Set (the playhead), the loop's place and length while it loops, Loop and
-    /// Lock for Agents, the alias, and how many notes it has.
-    fn settings_tab(&mut self, d: &ClipData, window: &mut Window, cx: &mut Context<Self>) -> gpui::Div {
+    /// One line above the roll (Leo 2026-12-02, L10 on the lab: "need more compact", as Live 12's clip view): the clip's
+    /// name, Start and End with Set (the playhead), Length, the loop's place and length while it loops, Loop and Lock
+    /// toggles, Notes and Tools (each opens its panel beside the roll; a second click closes it), the note count and the
+    /// last thing done. The roll gets the old column's width back.
+    fn top_bar(&mut self, d: &ClipData, window: &mut Window, cx: &mut Context<Self>) -> gpui::Stateful<gpui::Div> {
         let song = self.doc.read(cx).song.clone();
-        let Some(c) = song.clips.iter().find(|c| c.id == d.id).cloned() else { return div() };
-        let Some(map) = song.tempo.clone() else { return div() };
+        let bar = div().id("roll-bar").flex().flex_none().items_center().gap(theme::sp(2.)).h(px(theme::H_CTL)).px(theme::sp(2.))
+            .border_b_1().border_color(theme::c(theme::EDGE)).bg(theme::c(theme::FILL_1_SOLID)).text_size(px(theme::T_XS)).overflow_x_hidden();
+        let Some(c) = song.clips.iter().find(|c| c.id == d.id).cloned() else { return bar };
+        let Some(map) = song.tempo.clone() else { return bar };
         let t = crate::clipprops::texts(&song, &c, None);
         let lp = c.ml;
         let texts: Vec<String> = vec![t.start.clone(), t.end.clone(), t.length.clone(),
@@ -816,26 +811,47 @@ impl RollView {
             self.cshown = Some((c.id.clone(), texts));
         }
         let field = |f: CF, w: f32| div().w(px(w)).flex_none().child(self.cfields.iter().find(|x| x.0 == f).unwrap().1.clone());
+        let label = |s: &'static str| div().flex_none().text_color(theme::c(theme::FG_3)).child(s);
+        let sep = || div().flex_none().w(px(theme::LINE_W)).h(px(theme::H_CTL_XS)).bg(theme::c(theme::FILL_3));
         let playhead = self.playhead(cx);
         let me = cx.entity().downgrade();
         let act = |f: fn(&mut RollView, &mut Context<RollView>)| { let me = me.clone(); move |_: &gpui::ClickEvent, _: &mut Window, cx: &mut gpui::App| { let _ = me.update(cx, |t, cx| { f(t, cx); cx.notify(); }); } };
         let looped = lp.is_some();
         let others = c.alias.as_ref().map(|a| song.clips.iter().filter(|x| x.alias.as_ref() == Some(a) && x.id != c.id).count());
-        div().flex().flex_col().gap(theme::sp(1.5))
-            .child(srow().child(slabel("Start")).child(field(CF::Start, 84.)).child(Push::new("roll-start-set", "Set").small().on_click(act(|t, cx| t.set_to_playhead(true, cx)))))
-            .child(srow().child(slabel("End")).child(field(CF::End, 84.))
-                .child(Push::new("roll-end-set", "Set").small().disabled(playhead <= c.span.s).on_click(act(|t, cx| t.set_to_playhead(false, cx)))))
-            .child(srow().child(slabel("Length")).child(field(CF::Length, 84.)).child(sunit("bars")))
-            .when(looped, |d| d
-                .child(srow().child(slabel("Loop")).child(field(CF::LoopStart, 84.)))
-                .child(srow().child(slabel("Loop Len.")).child(field(CF::LoopLen, 84.)).child(sunit("bars"))))
-            .child(srow()
-                .child(Push::new("roll-loop", "Loop").small().tone(if looped { Tone::Lit } else { Tone::Plain }).on_click(act(|t, cx| t.toggle_loop(cx))))
-                .child(Push::new("roll-agent-lock", if c.nl { "Locked for Agents" } else { "Lock for Agents" }).small().tone(if c.nl { Tone::Lit } else { Tone::Plain })
-                    .on_click(act(|t, cx| t.toggle_agent_lock(cx)))))
-            .children(others.map(|n| srow().child(div().flex_1().min_w_0().child(side_help(editor_core::roll::settings::alias_line(n))))
+        let tab = self.tab;
+        let me2 = me.clone();
+        let open = move |to: Tab| { let me = me2.clone(); move |_: &gpui::ClickEvent, _: &mut Window, cx: &mut gpui::App| { let _ = me.update(cx, |t, cx| { t.tab = next_tab(t.tab, to); cx.notify(); }); } };
+        bar.child(div().flex_none().max_w(px(LABEL_W * 2.0)).overflow_x_hidden().whitespace_nowrap().text_color(theme::c(theme::FG)).child(d.name.clone()))
+            .child(sep())
+            .child(label("Start")).child(field(CF::Start, 64.)).child(Push::new("roll-start-set", "Set").small().on_click(act(|t, cx| t.set_to_playhead(true, cx))))
+            .child(label("End")).child(field(CF::End, 64.)).child(Push::new("roll-end-set", "Set").small().disabled(playhead <= c.span.s).on_click(act(|t, cx| t.set_to_playhead(false, cx))))
+            .child(label("Length")).child(field(CF::Length, 64.))
+            .child(sep())
+            .child(Push::new("roll-loop", "Loop").small().tone(if looped { Tone::Lit } else { Tone::Plain }).on_click(act(|t, cx| t.toggle_loop(cx))))
+            .when(looped, |d| d.child(field(CF::LoopStart, 64.)).child(field(CF::LoopLen, 64.)))
+            .child(Push::new("roll-agent-lock", if c.nl { "Locked for Agents" } else { "Lock for Agents" }).small().tone(if c.nl { Tone::Lit } else { Tone::Plain })
+                .on_click(act(|t, cx| t.toggle_agent_lock(cx))))
+            .children(others.map(|n| div().flex().flex_none().items_center().gap(theme::sp(1.)).child(div().text_color(theme::c(theme::FG_2)).child(editor_core::roll::settings::alias_line(n)))
                 .child(Push::new("roll-alias-unlink", "Unlink").small().on_click(act(|t, cx| t.unlink_alias(cx))))))
-            .child(side_help(editor_core::roll::settings::count_line(&d.notes)))
+            .child(sep())
+            .child(Push::new("roll-notes-panel", "Notes").small().tone(if tab == Tab::Notes { Tone::Lit } else { Tone::Plain }).on_click(open(Tab::Notes)))
+            .child(Push::new("roll-tools-panel", "Tools").small().tone(if tab == Tab::Tools { Tone::Lit } else { Tone::Plain }).on_click(open(Tab::Tools)))
+            .child(div().flex_none().whitespace_nowrap().text_color(theme::c(theme::FG_3)).child(editor_core::roll::settings::count_line(&d.notes)))
+            .child(div().flex_1().min_w_0().overflow_x_hidden().whitespace_nowrap().text_color(theme::c(theme::FG_2)).child(self.info.clone()))
+    }
+
+    /// The Notes or Tools panel beside the roll while its button is lit (closed: `Tab::Settings`, the roll full width).
+    fn panel(&mut self, d: &ClipData, window: &mut Window, cx: &mut Context<Self>) -> Option<gpui::Stateful<gpui::Div>> {
+        let body = match self.tab {
+            Tab::Settings => return None,
+            Tab::Notes => self.notes_tab(d, window, cx),
+            Tab::Tools => self.quantize_settings(d, cx),
+        };
+        Some(div().id("roll-side").flex().flex_col().flex_none().w(px(SIDE_W)).h_full().overflow_y_scroll()
+            .gap(theme::sp(1.5)).px(theme::sp(2.5)).py(theme::sp(2.))
+            .border_r_1().border_color(theme::c(theme::EDGE)).bg(theme::c(theme::FILL_1))
+            .text_size(px(theme::T_BASE))
+            .child(body))
     }
 
     /// Notes: the selected notes' values (Bitwig's Inspector), the project's Scale, Fold, Draw (B) and Snap to Key.
@@ -1106,10 +1122,6 @@ impl RollView {
 /// The column's rows, labels, units and help lines (the web's grid of label and control).
 fn srow() -> gpui::Div { div().flex().items_center().gap(theme::sp(1.5)).min_h(px(theme::H_CTL_SM)) }
 fn slabel(s: &'static str) -> gpui::Div { div().w(px(LABEL_W)).flex_none().text_color(theme::c(theme::FG_2)).child(s) }
-fn sunit(s: &'static str) -> gpui::Div { div().text_color(theme::c(theme::FG_2)).child(s) }
-fn side_help(s: impl Into<SharedString>) -> gpui::Div {
-    div().text_size(px(theme::T_XS)).line_height(gpui::relative(theme::LEADING)).text_color(theme::c(theme::FG_2)).child(s.into())
-}
 
 
 /// A toolbar control's change handler: runs `f` on the roll and redraws.
@@ -1125,7 +1137,8 @@ impl Render for RollView {
         // notes a collaborator or Undo took out leave the selection
         let have: BTreeSet<&str> = d.notes.iter().map(|n| n.id.as_str()).collect();
         self.sel.retain(|id| have.contains(id.as_str()));
-        let side = self.side(&d, window, cx);
+        let top = self.top_bar(&d, window, cx);
+        let side = self.panel(&d, window, cx);
         let shown = self.shown(&d);
         let (step, lanes, color, scale, clip, bar) = (self.step(), self.prefs.lanes.clone(), d.color, d.scale.clone(), d.clip, d.bar);
         let mut cc = d.cc.clone();
@@ -1167,7 +1180,8 @@ impl Render for RollView {
             .on_mouse_move(cx.listener(Self::mouse_move))
             .on_mouse_up(MouseButton::Left, cx.listener(Self::mouse_up))
             .on_mouse_up_out(MouseButton::Left, cx.listener(Self::mouse_up))
-            .child(div().flex_1().min_h_0().flex().child(side).child(
+            .child(top)
+            .child(div().flex_1().min_h_0().flex().children(side).child(
                 div()
                     .flex_1()
                     .min_w_0()

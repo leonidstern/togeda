@@ -183,16 +183,21 @@ Warping by the audio's own tempo is `crates/editor_core/src/warp_plan.rs` (web t
 8 bars at 87.5 warp at 88 with a marker at each end), and Auto-Warp's marker on every bar from the app's beats
 (`Live::beats`, Analyze.cpp findBeats, octave-settled toward the project's tempo). `app/timeline_warp.rs` reads the
 audio or beats and writes each plan as one Undo step: loops up to 30 s warp right after an import or a drop from
-Project Audio (their own "Warp" step), Clip View's Warp on a clip with no tempo yet guesses (a song: Auto-Warp), and
+the browser (their own "Warp" step), Clip View's Warp on a clip with no tempo yet guesses (a song: Auto-Warp), and
 Auto-Warp is in Clip View's Beats row and the waveform's menu. Clip View shows Speed, Transpose (not in Re-Pitch),
 Formants (Complex) and the markers with Remove All while warped; the render job carries transpose and formants to the
 engine (`snapshot::warp`). The waveform zooms (Cmd or Option+scroll, a drag on the bar numbers, double-click for the
 whole clip), scrolls, and a drag across it selects time on the clip (`warp_view::View`, `zoom_at`, `ruler_drag`).
-A Project Audio file drags from the browser onto a track at the drop's grid line (`browser::FileDrag`,
-`Timeline::drop_project_file`, a 1 px accent drop mark). A Place's file (listed folder by folder through the engine's
-`list` and read with `read`) and a My Library file (`GET /v1/library`, downloaded from the project it came in and checked
-by its SHA-256) drag and add the same way once fetched (`Timeline::fetch_then_import`). A click on a file of Project
-Audio, a Place or My Library previews it to this person only: `nativePreview` decodes it in the engine, which adds it
+The browser has no Project Audio list (Leo 2026-12-02, removed with its Unused filter, double-click add, Load Demo
+Song and Export's Add the mix to Project Audio), and no Tracks, Recordings or Places sections; the five plug-in
+Collections are always open. The browser is Bitwig's: a source icon row (sections, then the Collections as color
+squares), search, plug-in filters (`editor_core::plugin_filters`: Kind, Vendor, Category from scan tags, Format), and a
+plug-in row's › opens its sounds in the list (`BrowserPanel::inside`: Library through `client.library`, Its Presets from
+`.aupreset`/`.vstpreset` files in ~/Library/Audio/Presets, Mine); a sound row drags or double-clicks in as a `PluginDrag`
+with `sound`, and `DevicePanel::add_with_sound` adds the plug-in, waits for it to load and keeps that sound. A My Library file (`GET /v1/library`, downloaded from the project it came in and checked by its
+SHA-256) drag from the browser onto a track at the drop's grid line once fetched (`browser::FileDrag`,
+`Timeline::drop_browser_file`, `Timeline::fetch_then_import`, a 1 px accent drop mark). A click on a My Library file
+previews it to this person only: `nativePreview` decodes it in the engine, which adds it
 after Main at about -3 dB on the next beat while playing (`NativeEngine::preview`); the panel's foot is the preview bar
 with Preview on Click (`editor_core::browse`).
 
@@ -533,6 +538,28 @@ x 541, 12 points a beat; track rows 64 points from y 146).
 `web/scripts/perf-native.mjs` (part of local-tests' performance stage) builds `mkproject --big 100x50`, then records in
 perf.json: opening the file, one edit (write, read, timeline, save), a tempo change, and the window offscreen (open,
 a frame's work, a frame to pixels).
+
+## Component lab
+
+`lab` (src/lab, src/bin/lab.rs; Leo 2026-12-02, "lets build our storybook like for ds") is the design system's
+Storybook: every control of `src/kit/` and the tokens on a page of its own, in every state its API has (tones, sizes,
+off, working, long words), drawn by the real kit, never copies.
+Timeline parts draw with the arrangement's own painter: Waveforms is `app::paint_lab_clip` (app/draw.rs `paint_clip`,
+its fades and gain line) on peaks of sounds made up in src/lab/waves.rs.
+
+```sh
+cargo build -p gpui-timeline --bin lab --features shots
+target/debug/lab                         # a window: the page list on the left, hover, click and type in the controls
+target/debug/lab --shots out/            # every page offscreen as out/<page>.png at 2x, plus out/index.html
+target/debug/lab --shots out/ --page seg # one page
+target/debug/lab --words                 # each page's cells as words ("Push · Main · Off"), no pixels
+```
+
+Pages are `Page`s in `src/lab/pages.rs`; a page lays its states out with `lab::Grid`, which also writes the words.
+`every_kit_control_has_a_lab_page` fails when a file in `src/kit/` has no page covering it, so a new control comes
+with its page. Pictures grow to the page's height. On Focus ring the pictures Tab to the first control, so the ring
+shows; hover and press are only live in the window. Timeline parts and panels get pages in later steps (the outline:
+https://claude.ai/artifact/KJYcENhZrb2SuFivcCpWZ1).
 
 ## Guide pictures
 

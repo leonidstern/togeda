@@ -5,7 +5,7 @@ use super::geo::{mode_rect, own_buttons, picker_rect, polyline, Geo, OwnBtn, MAI
 use super::values::to_frac;
 use crate::kit::theme;
 use crate::kit::toggle::{boxed, text, text_w};
-use gpui::{App, Bounds, PathBuilder, Pixels, TextAlign, Window, point, px, size};
+use gpui::{App, PathBuilder, TextAlign, Window, point, px};
 use project::types::AutoPt;
 use std::collections::BTreeSet;
 
@@ -44,7 +44,7 @@ impl Frame {
     pub fn row(&self, ti: usize) -> Option<&RowFrame> { self.rows.iter().find(|r| r.ti == ti && r.own.is_none()) }
 }
 
-fn bounds(x: f32, y: f32, w: f32, h: f32) -> Bounds<Pixels> { Bounds::new(point(px(x), px(y)), size(px(w), px(h))) }
+use crate::kit::bounds;
 
 fn stroke(window: &mut Window, pts: &[(f32, f32)], w: f32, color: gpui::Hsla) {
     let mut it = pts.iter();

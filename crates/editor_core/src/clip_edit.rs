@@ -25,7 +25,7 @@ pub fn trimmed_span(song: &Song, c: &Clip, left: bool, edge: f64) -> Option<Span
         let len = edge - c.span.s;
         if len <= 0.0 { return None; }
         let mut n = ticks_to_src(song, c, len, c.span.o);
-        if let (Some(h), false) = (&c.blob, c.midi) { // not past the sound's end
+        if let (Some(h), false, None) = (&c.blob, c.midi, c.ml) { // not past the sound's end (a looping clip goes on)
             if let Some(f) = song.files.iter().find(|f| &f.hash == h) { n = n.min((f.frames - c.span.o).max(1.0)); }
         }
         if n == c.span.n { return None; }
@@ -211,7 +211,7 @@ pub fn stamp_of(song: &Song, c: &Clip) -> Option<f64> {
     Some(f.stamp? + c.span.o / song.rate.max(1.0))
 }
 
-/// The project's Start Timecode as Project Settings shows it (hh:mm:ss:ff), for the lines below.
+/// The project's Start Timecode as Set Start Timecode shows it (hh:mm:ss:ff), for the lines below.
 fn start_tc_text(song: &Song, start: f64) -> String {
     let fps = song.picture.start_tc.as_ref().or_else(|| song.meta_extra.get("startTc")).and_then(|v| v.get(1)?.as_f64()).unwrap_or(25.0);
     let rate = crate::picture_edit::nearest_rate(fps, false);
@@ -240,7 +240,7 @@ pub fn spot_to_stamp(song: &Song, clips: &[Clip], start: f64) -> (Vec<project::e
     let mut why = vec![];
     if before > 0 {
         let who = if before == 1 { "1 clip was".to_string() } else { format!("{before} clips were") };
-        why.push(format!("{who} recorded before the project's start ({}): set an earlier Start Timecode in Project Settings", start_tc_text(song, start)));
+        why.push(format!("{who} recorded before the project's start ({}): set an earlier Start Timecode (File › Set Start Timecode…)", start_tc_text(song, start)));
     }
     if none > 0 { why.push(if none == 1 { "1 clip has no time stamp".to_string() } else { format!("{none} clips have no time stamp") }); }
     if locked > 0 { why.push(crate::clipverbs::locked_words(locked)); }
@@ -281,63 +281,11 @@ impl EditDoc {
 
 // ---------- .mid import ----------
 
-/// A note read from a .mid: pitch, start and length in beats, velocity.
-#[derive(Clone, Debug, PartialEq)]
-pub struct SmfNote { pub p: i64, pub t: f64, pub d: f64, pub v: i64 }
-/// A track of a .mid with notes: its name and notes.
-#[derive(Clone, Debug, PartialEq)]
-pub struct SmfPart { pub name: String, pub notes: Vec<SmfNote> }
+pub use project::smf::{SmfNote, SmfTrack as SmfPart};
 
 /// Reads a Standard MIDI File (format 0 or 1): the tracks that hold notes. Times are in beats.
 pub fn read_smf(b: &[u8]) -> Result<Vec<SmfPart>, String> {
-    if b.len() < 14 || &b[0..4] != b"MThd" { return Err("not a MIDI file (no MThd)".into()); }
-    let u32_at = |o: usize| u32::from_be_bytes([b[o], b[o + 1], b[o + 2], b[o + 3]]) as usize;
-    let division = ((b[12] as u32) << 8) | b[13] as u32;
-    if division & 0x8000 != 0 { return Err("this MIDI file counts SMPTE time, not beats: not supported".into()); }
-    let per = if division == 0 { 480.0 } else { division as f64 };
-    let mut at = 8 + u32_at(4);
-    let mut parts = vec![];
-    while at + 8 <= b.len() {
-        let len = u32_at(at + 4);
-        let (id, start) = (&b[at..at + 4], at + 8);
-        let end = b.len().min(start + len);
-        at = start + len;
-        if id != b"MTrk" { continue; }
-        let byte = |o: usize| b.get(o).copied().unwrap_or(0);
-        let (mut o, mut tick, mut status, mut name) = (start, 0u64, 0u8, String::new());
-        let mut open: std::collections::BTreeMap<usize, Vec<(u64, i64)>> = Default::default();
-        let mut notes: Vec<SmfNote> = vec![];
-        let vlq = |o: &mut usize| { let mut n: u64 = 0; loop { let x = byte(*o); *o += 1; n = (n << 7) | (x & 0x7f) as u64; if x & 0x80 == 0 || *o >= end { break; } } n };
-        while o < end {
-            tick = tick.saturating_add(vlq(&mut o));
-            if byte(o) & 0x80 != 0 { status = byte(o); o += 1; } else if status == 0 { break; }
-            let (ty, ch) = (status & 0xf0, (status & 0x0f) as usize);
-            if status == 0xff {
-                let meta = byte(o); o += 1;
-                let n = vlq(&mut o) as usize;
-                if meta == 0x03 && name.is_empty() { name = String::from_utf8_lossy(&b[o.min(b.len())..o.saturating_add(n).min(b.len())]).replace('\0', "").trim().to_string(); }
-                o = o.saturating_add(n);
-                if meta == 0x2f { break; }
-                status = 0;
-            } else if status == 0xf0 || status == 0xf7 { let n = vlq(&mut o) as usize; o = o.saturating_add(n); status = 0; }
-            else if ty == 0x90 || ty == 0x80 {
-                // Data bytes are 7-bit: a damaged file's byte of 0x80 or more doesn't become pitch 200 or velocity 234.
-                let (p, vel) = ((byte(o) & 0x7f) as usize, (byte(o + 1) & 0x7f) as i64);
-                o += 2;
-                let k = ch * 128 + p;
-                if ty == 0x90 && vel != 0 { open.entry(k).or_default().push((tick, vel)); }
-                else if let Some(q) = open.get_mut(&k).filter(|q| !q.is_empty()) {
-                    let (t0, v) = q.remove(0);
-                    notes.push(SmfNote { p: p as i64, t: t0 as f64 / per, d: tick.saturating_sub(t0).max(1) as f64 / per, v });
-                }
-            } else if ty == 0xc0 || ty == 0xd0 { o += 1; } else { o += 2; }
-        }
-        for (k, q) in &open { for (t0, v) in q { notes.push(SmfNote { p: (k % 128) as i64, t: *t0 as f64 / per, d: tick.saturating_sub(*t0).max(1) as f64 / per, v: *v }); } }
-        if !notes.is_empty() {
-            notes.sort_by(|x, y| x.t.total_cmp(&y.t).then(x.p.cmp(&y.p)));
-            parts.push(SmfPart { name, notes });
-        }
-    }
+    let parts = project::smf::read_smf(b)?;
     if parts.is_empty() { return Err("the MIDI file has no notes".into()); }
     Ok(parts)
 }
@@ -645,7 +593,7 @@ mod tests {
         let parts = read_smf(&smf()).unwrap();
         assert_eq!(parts.len(), 1);
         assert_eq!(parts[0].name, "Lead");
-        assert_eq!(parts[0].notes, vec![SmfNote { p: 60, t: 0.0, d: 1.0, v: 100 }, SmfNote { p: 64, t: 1.0, d: 1.0, v: 90 }]);
+        assert_eq!(parts[0].notes, vec![SmfNote { p: 60, t: 0.0, d: 1.0, v: 100, ch: 0 }, SmfNote { p: 64, t: 1.0, d: 1.0, v: 90, ch: 0 }]);
         assert!(read_smf(&[1, 2, 3]).is_err());
         let clips = midi_import_clips(&parts, PPQ * 4.0);
         assert_eq!(clips[0].1, PPQ * 4.0, "one whole bar");

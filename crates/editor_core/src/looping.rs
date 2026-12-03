@@ -62,6 +62,16 @@ impl Loop {
         let six = ((len - bars * bar - beats) * 4.0).round();
         format!("{bars}.{beats}.{six}")
     }
+    /// Live's keys on a picked brace: moved by `by` beats (← → a grid step, ↑ ↓ its own length), never before 0.
+    pub fn moved(self, by: f64) -> Loop {
+        let by = by.max(-self.s);
+        Loop { s: self.s + by, e: self.e + by, ..self }
+    }
+    /// Cmd+↑ / ↓ (times 2 or 0.5) and Cmd+→ / ← (plus or minus a grid step): the start stays, the length changes,
+    /// never below `min`. None when there is no loop.
+    pub fn resized(self, len: impl Fn(f64) -> f64, min: f64) -> Option<Loop> {
+        self.has().then(|| Loop { e: self.s + len(self.e - self.s).max(min), ..self })
+    }
     pub fn to_json(&self) -> serde_json::Value { serde_json::json!({ "on": self.on, "s": self.s, "e": self.e }) }
     pub fn from_json(v: &serde_json::Value) -> Option<Loop> {
         let l = Loop { on: v.get("on")?.as_bool()?, s: v.get("s")?.as_f64()?, e: v.get("e")?.as_f64()? };
@@ -105,9 +115,37 @@ pub fn drag(l0: Loop, g: Grab, beat: f64, snapped: impl Fn(f64) -> f64) -> Optio
     }
 }
 
+/// The next place after (dir 1) or before (dir -1) `from` among `stops` (Live's Option+arrows: clip edges and
+/// sections), a tick apart at least.
+pub fn next_stop(stops: &[f64], from: f64, dir: i32) -> Option<f64> {
+    const TICK: f64 = 1.0 / 960.0;
+    if dir > 0 { stops.iter().copied().filter(|s| *s > from + TICK / 2.0).min_by(f64::total_cmp) }
+    else { stops.iter().copied().filter(|s| *s < from - TICK / 2.0).max_by(f64::total_cmp) }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn live_brace_keys_move_and_size_the_loop() {
+        let l = Loop { on: true, s: 4.0, e: 8.0 };
+        assert_eq!(l.moved(4.0), Loop { on: true, s: 8.0, e: 12.0 });
+        assert_eq!(l.moved(-10.0), Loop { on: true, s: 0.0, e: 4.0 }, "never before the start");
+        assert_eq!(l.resized(|n| n * 2.0, 0.25).unwrap().e, 12.0);
+        assert_eq!(l.resized(|n| n / 2.0, 0.25).unwrap().e, 6.0);
+        assert_eq!(l.resized(|n| n - 10.0, 0.25).unwrap().e, 4.25, "never shorter than a step");
+        assert_eq!(Loop::default().resized(|n| n * 2.0, 0.25), None);
+    }
+
+    #[test]
+    fn option_arrows_go_to_the_next_edge() {
+        let stops = [0.0, 4.0, 4.0, 8.0];
+        assert_eq!(next_stop(&stops, 4.0, 1), Some(8.0));
+        assert_eq!(next_stop(&stops, 4.0, -1), Some(0.0));
+        assert_eq!(next_stop(&stops, 5.0, -1), Some(4.0));
+        assert_eq!(next_stop(&stops, 8.0, 1), None);
+    }
     const BAR: f64 = 4.0;
 
     #[test]

@@ -1,5 +1,6 @@
 //! MIDI commands of `togeda.ts` (model work only): cc, scale, role, alias, transform, bars, grid, copy-bars, harmony,
 //! midi-import, midi-export. Same words as the Node CLI; the note tools are midi.rs (midiTools.ts).
+use togeda_project::util::plural_s as plural;
 use crate::args::Args;
 use crate::json::*;
 use crate::midi::*;
@@ -16,7 +17,6 @@ use togeda_project::types::{Clip, Note, Song};
 
 fn t(x: impl Into<String>) -> Result<Out> { Ok(Out::Text(x.into())) }
 fn song(o: &Open) -> std::rc::Rc<Song> { o.ed.song() }
-fn plural(n: usize) -> &'static str { if n == 1 { "" } else { "s" } }
 /// togeda.ts `num(a.flags[k], what)`: a flag with no value is JavaScript's `true`, which is 1.
 pub fn fnum(a: &Args, k: &str, what: &str) -> Result<Option<f64>> {
     match a.flags.get(k) { None => Ok(None), Some(None) => Ok(Some(1.0)), Some(Some(v)) => num_of(v, what).map(Some) }

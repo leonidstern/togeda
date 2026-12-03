@@ -3,18 +3,14 @@ use super::*;
 
 /// What a project is made from: the made-up or opened data, the document of a real project and the link to the engine.
 pub(super) struct ProjectIn {
-    pub spec: String,
     pub data: Arc<Data>,
     pub doc: Option<Doc>,
     pub shared: Arc<Shared>,
-    pub bench: bool,
-    pub seconds: Option<f64>,
-    pub autoplay: bool,
 }
 
 /// The shell of one project (its panels, timeline and document), focused on the timeline.
 pub(super) fn make_project(p: ProjectIn, window: &mut Window, cx: &mut App) -> Entity<Shell> {
-    let ProjectIn { spec, data, doc, shared, bench, seconds, autoplay } = p;
+    let ProjectIn { data, doc, shared } = p;
     let made_closed = super::open::made_closed(&data.project);
     let doc = doc.map(|d| cx.new(|_| d));
     if let Some(d) = &doc {
@@ -47,7 +43,7 @@ pub(super) fn make_project(p: ProjectIn, window: &mut Window, cx: &mut App) -> E
                     }
                     DocEvent::OpenPin(id) => this.open_pin(id, cx),
                     DocEvent::Selected(_) | DocEvent::ClipsSelected => this.sync_menus(cx),
-                    DocEvent::Compose | DocEvent::BringBack(_) | DocEvent::PickPlugin { .. } | DocEvent::AddPlugin { .. } | DocEvent::TrackView => {}
+                    DocEvent::Compose | DocEvent::ShowChat | DocEvent::BringBack(_) | DocEvent::PickPlugin { .. } | DocEvent::AddPlugin { .. } | DocEvent::AddPluginOnNewTrack { .. } | DocEvent::TrackView => {}
                     DocEvent::NewComment(w) => this.new_comment(*w, cx),
                     DocEvent::Listen { s, e } => this.listen_bars(*s, *e, cx),
                     DocEvent::UpdateKit(track) => this.update_kit(track, cx),
@@ -61,13 +57,11 @@ pub(super) fn make_project(p: ProjectIn, window: &mut Window, cx: &mut App) -> E
         crate::drags::watch(cx, Timeline::dragging, Timeline::cancel_drags); // no command in a drag's middle; Esc cancels it
         Timeline {
             view: View { x_beats: 0.0, y_px: 0.0, ppb: 12.0, playhead: 0.0, launch_w: 0.0, band_h: 0.0 },
-            bench: bench.then(|| bench::Bench::new(spec.clone())),
-            quit_at: seconds.map(|s| Instant::now() + Duration::from_secs_f64(s)),
             shared,
             focus: cx.focus_handle(),
             stopped_at: 0.0,
             want_playing: false,
-            autoplay,
+            autoplay: false,
             doc: doc.clone(),
             sel: Default::default(),
             behind: Default::default(),
@@ -152,6 +146,7 @@ pub(super) fn make_project(p: ProjectIn, window: &mut Window, cx: &mut App) -> E
             punch_on: false,
             launch_jump: None,
             loop_drag: None,
+            brace_picked: false,
             sec_drag: None,
             naming: None,
             head_naming: None,

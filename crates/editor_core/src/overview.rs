@@ -1,6 +1,6 @@
 //! The overview above the ruler (web overview.ts, Live's): the whole project, one thin line per track with its clips,
 //! the sections, the loop, the playhead, and a box for what the timeline shows. Drag the box to scroll (it keeps its
-//! size), an end of it to zoom, click elsewhere to go there, double-click to fit the project. Beats throughout.
+//! size), an end of it to zoom, click elsewhere to go there. Beats throughout.
 
 /// The strip's height (web OVERVIEW_H).
 pub const H: f32 = 38.0;

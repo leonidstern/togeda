@@ -148,9 +148,7 @@ pub fn drop_index(t: &Track, unit: &str, target: Option<&str>) -> usize {
 }
 
 /// An instrument plays a MIDI track's notes from its first slot (client.ts isInstrument).
-pub fn is_instrument(p: &PluginDesc) -> bool {
-    p.category == "Instrument" || (p.format.eq_ignore_ascii_case("clap") && p.tags.as_deref().unwrap_or("").split('|').any(|t| t == "instrument"))
-}
+pub fn is_instrument(p: &PluginDesc) -> bool { editor_core::plugin_filters::is_instrument(p) }
 
 /// The picker's list: what matches `q` (name, maker, category), a MIDI track's instruments first; instruments only on
 /// a MIDI track. Sorted by name.
@@ -180,9 +178,9 @@ enum Pick { Add, Swap(String) }
 #[derive(Clone, Debug)]
 pub struct FxDrag { pub track: String, pub unit: String, pub name: String }
 
-/// A plug-in dragged from the browser's Plug-ins.
+/// A plug-in dragged from the browser's Plug-ins, or one of its sounds from inside its row (`sound`).
 #[derive(Clone, Debug)]
-pub struct PluginDrag { pub id: String, pub name: String }
+pub struct PluginDrag { pub id: String, pub name: String, pub sound: Option<editor_core::surf::Item> }
 
 pub struct DragGhost(pub String);
 impl Render for DragGhost {
@@ -242,6 +240,8 @@ impl DevicePanel {
         let search = cx.new(|cx| { let mut f = TextField::new("Search plug-ins", cx); f.lead = Some("⌕".into()); f });
         let presets = PresetUi::new(cx);
         let mut subs = vec![
+            // MIDI Map Mode's tints and mappings on the knobs.
+            cx.observe_global::<crate::midimap_link::Marks>(|_, cx| cx.notify()),
             cx.observe(&doc, |this, doc, cx| {
                 // Another track: its own selection, no picker left open.
                 let t = doc.read(cx).selected_track.clone();
@@ -537,10 +537,32 @@ impl DevicePanel {
                 self.focus_search = true;
                 cx.notify();
             }
-            super::DocEvent::AddPlugin { id, index } => {
+            super::DocEvent::AddPlugin { id, index, sound } => {
                 self.sel_track = self.doc.read(cx).selected_track.clone();
                 let Some(p) = self.lib.as_ref().and_then(|l| l.read(cx).plugins.iter().find(|p| &p.id == id).cloned()) else { return };
-                if let Err(why) = self.add_at(&p, Some(*index), cx) { self.doc.update(cx, |d, _| d.last_step = Some(why)); }
+                if let Err(why) = self.add_with_sound(&p, Some(*index), sound.clone(), cx) { self.doc.update(cx, |d, _| d.last_step = Some(why)); }
+                cx.notify();
+            }
+            super::DocEvent::AddPluginOnNewTrack { id } => {
+                let Some(p) = self.lib.as_ref().and_then(|l| l.read(cx).plugins.iter().find(|p| &p.id == id).cloned()) else { return };
+                let inst = is_instrument(&p);
+                let key = self.doc.update(cx, |d, _| d.edit.ed.new_id());
+                let s = NewFx { key: key.clone(), plugin: p.id.clone(), name: p.name.clone(), vendor: p.vendor.clone(), format: p.format.clone(), inst };
+                let t = self.doc.update(cx, |d, cx| {
+                    let n = d.song.tracks.iter().filter(|t| t.midi == inst && t.kind == "audio").count() + 1;
+                    // Live names a new instrument's track after it.
+                    let name = if inst { p.name.clone() } else { format!("Audio {n}") };
+                    let last = d.song.tracks.iter().filter(|t| t.kind == "audio").last().map(|t| t.id.clone());
+                    let t = d.write(&format!("Add {} on New Track", p.name), cx, |e| {
+                        let t = if inst { e.add_midi_track(&name, None, last.as_deref()) } else { e.add_track(&name, None, last.as_deref()) };
+                        e.add_fx(&t, &s, true);
+                        t
+                    });
+                    d.select_track(Some(t.clone()), cx);
+                    t
+                });
+                self.sel_track = Some(t);
+                self.sel = vec![key];
                 cx.notify();
             }
             _ => {}
@@ -678,7 +700,7 @@ impl DevicePanel {
         let Some(t) = self.track(cx) else { return };
         let Some(p) = self.lib.as_ref().and_then(|l| l.read(cx).plugins.iter().find(|p| p.id == d.id).cloned()) else { return };
         let i = target.as_deref().and_then(|u| first_index(&t, u));
-        if let Err(why) = self.add_at(&p, i, cx) { self.doc.update(cx, |d, _| d.last_step = Some(why)); }
+        if let Err(why) = self.add_with_sound(&p, i, d.sound.clone(), cx) { self.doc.update(cx, |d, _| d.last_step = Some(why)); }
         cx.notify();
     }
     fn rename(&mut self, rack: &str, window: &mut Window, cx: &mut Context<Self>) {
@@ -878,7 +900,7 @@ impl DevicePanel {
         let naming = self.naming.as_ref().filter(|(r, _)| r == id).map(|(_, f)| f.clone());
         let (c1, c2, c3, c4, c5) = (c.clone(), c.clone(), c.clone(), unit.clone(), c.clone());
         let drag = FxDrag { track: t.id.clone(), unit: unit.clone(), name: name.clone() };
-        let more = card::arrow(format!("fx-more-{unit}"), glyph_dots(), 0.0, &format!("More for {name}"), false)
+        let more = card::arrow(format!("fx-more-{unit}"), crate::kit::icon::Icon::Dots, 0.0, &format!("More for {name}"), false)
             .on_mouse_down(MouseButton::Left, cx.listener(move |p, ev: &MouseDownEvent, _, cx| {
                 cx.stop_propagation();
                 p.menu = Some((c4.clone(), (f32::from(ev.position.x), f32::from(ev.position.y))));
@@ -896,7 +918,7 @@ impl DevicePanel {
             .on_click(cx.listener(move |p, ev: &gpui::ClickEvent, _, cx| if ev.click_count() == 2 { p.fold(&c3, cx) }))
             .child(div().flex().flex_1().min_w(px(120.0)).h(theme::sp(5.)).items_center().gap(theme::sp(1.)) // ds-ok: the name's part wraps the preset line below it under 120 px
                 .child(card::dev_switch(format!("fx-on-{unit}"), *on, name, false).on_click(cx.listener(move |p, _, _, cx| { cx.stop_propagation(); p.toggle(&c1, cx) })))
-                .child(card::arrow(format!("fx-fold-{unit}"), glyph_chevron(), 0.0, &format!("Fold {name}"), false).w(theme::sp(4.))
+                .child(card::arrow(format!("fx-fold-{unit}"), crate::kit::icon::Icon::Chevron, 0.0, &format!("Fold {name}"), false).w(theme::sp(4.))
                     .on_click(cx.listener(move |p, _, _, cx| { cx.stop_propagation(); p.fold(&c2, cx) })))
                 .child(name_el)
                 .when(!*on, |d| d.child(card::chip("Off"))))
@@ -950,8 +972,6 @@ impl Render for PluginPop {
     }
 }
 
-fn glyph_dots() -> crate::kit::glyph::Glyph { crate::kit::glyph::Glyph::Dots }
-fn glyph_chevron() -> crate::kit::glyph::Glyph { crate::kit::glyph::Glyph::Chevron }
 
 impl Render for DevicePanel {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
@@ -1014,7 +1034,7 @@ impl Render for DevicePanel {
             .text_size(px(theme::T_SM)).text_color(theme::c(theme::FG_2))
             .hover(|s| s.bg(theme::ca(theme::WHITE, 0.06)))
             .on_click(cx.listener(|p, _, w, cx| p.open_picker(Pick::Add, w, cx)))
-            .child(crate::kit::glyph::icon(crate::kit::glyph::Glyph::Plus, 0.0, theme::c(theme::FG_2)))
+            .child(crate::kit::icon::glyph(crate::kit::icon::Icon::Plus, 16).text_color(theme::c(theme::FG_2)))
             .child(if midi { "Add Plug-in or Instrument" } else { "Add Plug-in" });
         // The Mac's own menu in the Mac app (shown after this frame); ours elsewhere.
         if crate::kit::menu::native(cx) && let Some((unit, at)) = self.menu.take() { let items = self.menu_items(&unit, cx); crate::kit::menu::pop_after(items, at, 0., window, cx); }

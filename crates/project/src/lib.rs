@@ -18,7 +18,9 @@ pub mod locks;
 pub mod peer;
 pub mod read;
 pub mod schema;
+pub mod smf;
 pub mod tempo;
+pub mod timecode;
 pub mod types;
 pub mod util;
 
@@ -26,14 +28,13 @@ pub use file::{open_song, read_parts, Parts};
 pub use types::Song;
 
 use anyhow::Result;
-use loro::LoroDoc;
 use std::path::Path;
 
 pub const PPQ: f64 = tempo::PPQ; // ticks per beat (web/src/arrange/quantize.ts)
-/// Track colors by the model's color index (web/src/theme.css --color-track-N). Slots 3 and 9 are retired (they needed
+/// Track colors by the model's color index (web/src/theme.css --color-track-N): the earthy palette (Leo 2026-12-02, P5). Slots 3 and 9 are retired (they needed
 /// white label text, Leo 2026-12-01) and show as slot 1, so a stored index keeps its meaning (design/tokens.json).
 pub const PALETTE: [u32; 12] = [
-    0xf18701, 0x7678ed, 0xf7b801, 0x7678ed, 0xf35b04, 0x2ec4b6, 0xe05780, 0x4ea8de, 0xe9c46a, 0x7678ed, 0xb8b8ff, 0x8d99ae,
+    0xd9a066, 0xc97b63, 0xc8b04a, 0xc97b63, 0x9fbe7a, 0x7ab8aa, 0x7fafd0, 0xaa9cd4, 0xd49bc0, 0xc97b63, 0xe4c493, 0xb3b3b3,
 ];
 /// The slots new tracks take, in order, and the color menus offer: every slot but the retired ones.
 pub const KEPT: [i64; 10] = [0, 1, 2, 4, 5, 6, 7, 8, 10, 11];
@@ -184,7 +185,16 @@ impl Song {
                     }
                     (notes, vel, repeats)
                 }
-                None => (vec![], vec![], vec![]),
+                None => {
+                    // A looping audio clip: where each pass starts again (its offset's pass ends first).
+                    let mut repeats = vec![];
+                    if let (false, Some((a, len))) = (c.midi, c.ml.filter(|m| m.1 > 0.0)) {
+                        let o = c.span.o;
+                        let mut d = len - (o - a).rem_euclid(len);
+                        while d < c.span.n - 0.5 && repeats.len() < 4096 { repeats.push(edit::src_to_ticks(self, c, d, o) / PPQ); d += len; }
+                    }
+                    (vec![], vec![], repeats)
+                }
             };
             // Audio clips always carry their fades (0 without), so the handles are there to drag one out.
             let fades = (!c.midi && c.notes.is_none() && self.tempo.is_some()).then(|| {
@@ -215,11 +225,6 @@ impl Song {
     }
 }
 
-/// Reads the timeline view out of an already loaded song doc.
-pub fn read_doc(doc: &LoroDoc, name: String) -> Result<Project> {
-    let song = read::read_song(read::Inputs { doc, project_id: None, name_hint: name, comments: None, versions: vec![], plugins: Default::default() });
-    Ok(song.timeline())
-}
 
 /// Opens a `.togeda` (the zip with `song.loro`, or a first-version bare snapshot) as the timeline view.
 pub fn open(path: &Path) -> Result<Project> {

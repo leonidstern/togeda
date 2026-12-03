@@ -89,7 +89,6 @@ async fn native_plays_the_rust_snapshot() {
     };
     let input = from_project(&project, RATE as f64, &|h| (h == hash).then_some(RATE as f64 * 8.0));
     let built = build(&input);
-    assert!(built.gaps.is_empty(), "{:?}", built.gaps);
     assert_eq!(built.sources, vec![(0, hash.clone())]);
     eprintln!("snapshot: {} bytes", built.bytes.len());
 

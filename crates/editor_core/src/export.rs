@@ -330,8 +330,8 @@ pub fn tempo_note(song: &Song, s: f64, e: f64) -> String {
 pub const TEMPO_CHANGES: &str = "The tempo changes in this range, so the files carry no tempo.";
 
 /// Seconds since midnight at the project's start, for the files' BWF stamp (model.ts startSeconds): with a picture,
-/// its first frame's timecode less where it plays in the project, else Project Settings' Start Timecode. Rates are the
-/// listed ones (29.97 is 30000/1001: timecode there runs slow, as Pro Tools counts it), wrapped at a day.
+/// its first frame's timecode less where it plays in the project, else the Start Timecode (File › Set Start Timecode…).
+/// Rates are the listed ones (29.97 is 30000/1001: timecode there runs slow, as Pro Tools counts it), wrapped at a day.
 pub fn start_seconds(song: &Song) -> f64 {
     let nearest = |want: f64| {
         let rates = [24000.0 / 1001.0, 24.0, 25.0, 30000.0 / 1001.0, 30.0, 48.0, 50.0, 60000.0 / 1001.0, 60.0];
@@ -503,7 +503,7 @@ pub fn tokens(d: &Done) -> Vec<String> {
     d.files.iter().map(|f| f.token.clone()).chain(d.m4a.clone()).filter(|t| !t.is_empty()).collect()
 }
 
-/// The mix's file on disk (a mix export's one file, a stems export's reference mix), for Add the Mix to Project Audio.
+/// The mix's file on disk (a mix export's one file, a stems export's reference mix), for the editor's .mov.
 pub fn mix_path(d: &Done) -> Option<std::path::PathBuf> {
     let f = d.files.iter().find(|f| f.key == "mix").or_else(|| (d.files.len() == 1).then(|| &d.files[0]))?;
     (!d.dir.is_empty()).then(|| std::path::Path::new(&d.dir).join(&f.name))

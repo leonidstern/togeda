@@ -149,7 +149,7 @@ impl Shell {
     }
 
     /// The Conform sheet: what changed between the earlier cut and this one; Conform runs it as one Undo step.
-    pub(super) fn open_conform(&mut self, report: editor_core::picture_conform::Report, window: &mut Window, cx: &mut Context<Self>) {
+    pub(in crate::app) fn open_conform(&mut self, report: editor_core::picture_conform::Report, window: &mut Window, cx: &mut Context<Self>) {
         let v = cx.new(|cx| ConformSheet::new(report, cx));
         cx.subscribe_in(&v, window, |this, v, ev: &ConformEvent, window, cx| match ev {
             ConformEvent::Close => this.close_sheet(window, cx),

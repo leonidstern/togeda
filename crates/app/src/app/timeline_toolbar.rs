@@ -80,7 +80,9 @@ impl Timeline {
     /// The grid edits snap to, in beats: the chosen one, or a tick while Snap is off.
     pub(super) fn grid_step(&self) -> f64 { self.tb.grid.snap_step(self.view.ppb, BEATS_PER_BAR) }
     /// The chosen grid in beats, or the zoom's own while Snap is off (for what needs real lines: Separate Clip on Grid, Nudge by Grid).
-    pub(super) fn grid_or_auto(&self) -> f64 { self.tb.grid.step(self.view.ppb, BEATS_PER_BAR).unwrap_or_else(|| edit::grid_step(self.view.ppb)) }
+    pub(super) fn grid_or_auto(&self) -> f64 { self.tb.grid.drag_step(!self.tb.grid.on, self.view.ppb, BEATS_PER_BAR).unwrap_or_else(|| edit::grid_step(self.view.ppb)) }
+    /// What a drag snaps with: `cmd` held skips the grid with Snap on and brings it back with Snap off (Live).
+    pub(super) fn drag_step(&self, cmd: bool) -> Option<f64> { self.tb.grid.drag_step(cmd, self.view.ppb, BEATS_PER_BAR) }
     /// One Nudge in beats.
     pub(super) fn nudge_beats(&self) -> f64 { self.tb.nudge.beats(self.grid_or_auto(), self.data.project.bpm) }
     fn set_grid(&mut self, g: Grid, cx: &mut Context<Self>) {
@@ -93,6 +95,7 @@ impl Timeline {
     pub(super) fn grid_narrower(&mut self, cx: &mut Context<Self>) { let g = self.tb.grid.narrower(); self.set_grid(g, cx) }
     pub(super) fn grid_wider(&mut self, cx: &mut Context<Self>) { let g = self.tb.grid.wider(); self.set_grid(g, cx) }
     pub(super) fn grid_triplet(&mut self, cx: &mut Context<Self>) { let g = self.tb.grid.toggle_triplet(); self.set_grid(g, cx) }
+    pub(super) fn grid_adaptive(&mut self, cx: &mut Context<Self>) { let g = self.tb.grid.toggle_adaptive(); self.set_grid(g, cx) }
     fn set_nudge(&mut self, n: Nudge, cx: &mut Context<Self>) {
         self.tb.nudge = n;
         crate::prefs::set("nudge", n.id().into());
@@ -119,7 +122,8 @@ impl Timeline {
         let p = self.position();
         let anchor = if (z.x_beats..=z.x_beats + span).contains(&p) { p } else { z.x_beats + span / 2.0 };
         self.tb.hist.note(z);
-        let n = nav::zoom_at(z, anchor, factor, MIN_PPB, self.max_ppb());
+        let n = nav::zoom_at(z, nav::anchor_on_project(anchor, self.end_of_project()), factor, MIN_PPB, self.max_ppb());
+        let n = nav::limit(n, self.end_of_project(), self.lanes_width(), MIN_PPB, self.max_ppb());
         self.show_zoom(n, cx);
     }
     pub(super) fn fit_project_in_window(&mut self, cx: &mut Context<Self>) {
@@ -391,36 +395,38 @@ impl Timeline {
         let mut centre = gpui::div().flex_none().flex().items_center().gap(gap);
         if has_doc {
             let rec_on = self.rec.is_some() || self.midi_rec.is_some();
+            // MIDI Map Mode: Play, Stop and Loop tinted, picked by a click, their mapping written on them.
+            let mk = self.midimap.marks.clone();
+            let marked = move |d: gpui::Stateful<gpui::Div>, key: &str| match mk.of(key) { Some((picked, text)) => super::timeline_midimap::mark_tint(d, picked, text), None => d };
             centre = centre.child(
                 icon::seg("transport")
-                    .child(commands::keys_said(icon::seg_button_said("play", Icon::Play, "Play", self.want_playing.then_some(theme::FILL_4), theme::FG, "Play (Space)"), "Play or Stop")
-                        .on_click(cx.listener(|this, _, _, cx| { if !this.want_playing { this.play_stop(cx); } cx.notify() })))
-                    .child(icon::seg_button_said("stop", Icon::Stop, "Stop", None, theme::FG, "Stop. Click again (or double-click) to go back to the start.")
-                        .on_click(cx.listener(|this, _, _, cx| this.stop_button(cx))))
+                    .child(marked(commands::keys_said(icon::seg_button_said("play", Icon::Play, "Play", self.want_playing.then_some(theme::FILL_4), theme::LEVEL, "Play (Space)"), "Play or Stop"), "play") // Play green (Leo 2026-12-02, C2 on the lab)
+                        .on_click(cx.listener(|this, _, _, cx| { if this.midi_map_pick("play", cx) { return; } if !this.want_playing { this.play_stop(cx); } cx.notify() })))
+                    .child(marked(icon::seg_button_said("stop", Icon::Stop, "Stop", None, theme::FG, "Stop. Click again (or double-click) to go back to the start."), "stop")
+                        .on_click(cx.listener(|this, _, _, cx| { if this.midi_map_pick("stop", cx) { return; } this.stop_button(cx) })))
                     .child(commands::keys_said(icon::seg_button_said("record", Icon::Record, "Record", rec_on.then_some(theme::DANGER), if rec_on { theme::WHITE } else { theme::DANGER }, "Record a take on the armed track, or on a new track (R)"), "Record")
                         .on_click(cx.listener(|this, _, _, cx| { this.record(cx); cx.notify() }))),
             );
             // The loop is the arrangement's: the Session View hides it but keeps its room, so the position doesn't jump on Tab.
             let mut lp = icon::seg("loop").when(session, |d| d.invisible());
             if fold < 4 { lp = lp.child(self.loop_field(Field::LoopStart, cx)); }
-            lp = lp.child(commands::keys_said(icon::seg_button_said("loop-toggle", Icon::Loop, "Loop", self.looped.heard().then_some(theme::ACCENT), if self.looped.heard() { theme::WHITE } else { theme::FG }, "Loop On or Off (L)"), "Loop Playback")
-                .on_click(cx.listener(|this, _, _, cx| this.loop_selection(cx))));
+            lp = lp.child(marked(commands::keys_said(icon::seg_button_said("loop-toggle", Icon::Loop, "Loop", self.looped.heard().then_some(theme::ACCENT), if self.looped.heard() { theme::WHITE } else { theme::FG }, "Loop On or Off (L)"), "Loop Playback"), "loop")
+                .on_click(cx.listener(|this, _, _, cx| { if this.midi_map_pick("loop", cx) { return; } this.loop_selection(cx) })));
             if fold < 4 { lp = lp.child(self.loop_field(Field::LoopLen, cx)); }
             centre = centre.child(lp);
-            // The LCD (web `.lcd`): the position big, BPM and the signature, on the page's black in one box.
-            let sep = || gpui::div().flex_none().w(px(1.)).h(theme::sp(4.)).bg(theme::c(theme::FILL_2)); // ds-ok: a 1 px divider
+            // The displays as Live's (Leo 2026-12-02, D4 on the lab's toolbar options): no black box, small fields side by
+            // side on the toolbar, the tempo and the signature, then the position a step apart.
+            let chip = |id: &'static str| gpui::div().id(id).flex_none().flex().items_center().h(px(theme::H_CTL_SM)).px(theme::sp(2.)).rounded(px(theme::R2)).bg(theme::c(theme::FILL_2));
             centre = centre.child(
-                gpui::div().id("lcd").flex_none().flex().items_center().h(px(theme::H_CTL)).px(theme::sp(1.)).rounded(px(theme::R2))
-                    .bg(theme::c(theme::PAGE)).border_1().border_color(theme::c(theme::FILL_2))
-                    .child(self.lcd_field(Field::Position, if fold < 6 { 92.0 } else { 72.0 }, theme::T_TITLE, "Position: click to type a bar or a time and go there · bars.beats.sixteenths (Option+G)", cx))
-                    .child(sep())
-                    .child(info::tip(gpui::div().id("bpm-cap").flex_none().flex().items_baseline().gap(theme::sp(1.)).px(theme::sp(2.))
-                        .child(self.lcd_field(Field::Bpm, 54.0, theme::T_BASE, "Tempo: click to type BPM", cx))
+                gpui::div().id("lcd").flex_none().flex().items_center().gap(theme::sp(1.))
+                    .child(info::tip(chip("bpm-cap").gap(theme::sp(1.))
+                        .child(self.lcd_field(Field::Bpm, 40.0, theme::T_BASE, "Tempo: click to type BPM", cx))
                         // The word opens the field too (Live: the whole box is the tempo).
                         .child(gpui::div().id("bpm-word").text_size(px(theme::T_XS)).text_color(theme::c(theme::FG_2)).cursor_text().child("BPM")
                             .on_click(cx.listener(|this, _, window, cx| this.tb_open(Field::Bpm, window, cx)))), "Tempo in BPM: click to type it"))
-                    .child(sep())
-                    .child(gpui::div().flex_none().px(theme::sp(1.5)).child(self.lcd_field(Field::Sig, 44.0, theme::T_BASE, "Time signature: click to type, as 7/8", cx))),
+                    .child(chip("sig-cap").child(self.lcd_field(Field::Sig, 36.0, theme::T_BASE, "Time signature: click to type, as 7/8", cx)))
+                    .child(gpui::div().flex_none().w(theme::sp(2.)))
+                    .child(chip("pos-cap").child(self.lcd_field(Field::Position, if fold < 6 { 64.0 } else { 52.0 }, theme::T_BASE, "Position: click to type a bar or a time and go there · bars.beats.sixteenths (Option+G)", cx))),
             );
             if picture {
                 if let Some(tc) = self.picture_tc(cx) {
@@ -434,29 +440,12 @@ impl Timeline {
 
         // ---- right
         let mut right = gpui::div().flex_1().flex_basis(gpui::relative(0.)).min_w_0().overflow_hidden().flex().items_center().justify_end().gap(gap);
-        if has_doc && picture {
-            if let Some(f) = self.facts(cx) {
-                let me = cx.entity().downgrade();
-                let mut sel = kit::Select::new("frame-rate", editor_core::panels::timecode::rate_id(f.rate)).small().fit().width(80.0).disabled(f.locked);
-                for (id, label, _) in editor_core::panels::timecode::RATES { sel = sel.option(id, label); }
-                right = right.child(sel.on_change(move |v, _, cx| {
-                    if let Some((_, _, r)) = editor_core::panels::timecode::RATES.iter().find(|(id, _, _)| *id == v.as_ref()) {
-                        let r = (r.fps, r.df);
-                        me.update(cx, |t, cx| { t.write("Frame Rate", cx, |e| e.set_video_rate(r)); cx.notify(); }).ok();
-                    }
-                }));
-            }
-        }
+        // The frame rate is the picture header's rate line (Leo 2026-12-02), not a toolbar field.
         if has_doc && fold < 6 { right = right.child(self.people_chips(fold >= 2, cx)); }
         if has_doc {
-            let unread = self.doc.as_ref().map_or(0, |d| d.read(cx).unread());
+            // The Chat's way in is the info bar's "Chat" (Leo 2026-12-02, rec 9): no Comments icon here.
             let panel = self.side_open;
             let mut strip = icon::seg("project-strip")
-                .child(commands::keys_said(icon::seg_button_said("comments-toggle", Icon::Comment, "Comments", (panel == Some("chat")).then_some(theme::FILL_4), theme::FG, if unread > 0 { format!("Comments: {unread} new") } else { "Comments: the project's chat and pins".to_string() }), "Show Comments")
-                    .when(unread > 0, |d| d.child(
-                        gpui::div().absolute().top(px(0.)).right(px(2.)).min_w(px(14.)).h(px(14.)).px(px(2.)).rounded_full().bg(theme::c(theme::ACCENT)) // ds-ok: the web unread badge
-                            .flex().items_center().justify_center().text_size(px(theme::T_MICRO)).font_weight(gpui::FontWeight::MEDIUM).text_color(theme::c(theme::WHITE)).child(unread.to_string())))
-                    .on_click(cx.listener(|_, _, _, cx| cx.emit(ToolbarEvent::Side("chat")))))
                 .child(commands::keys_said(icon::seg_button_said("history-toggle", Icon::History, "History", (panel == Some("versions")).then_some(theme::FILL_4), theme::FG, "History (Option+H): your undo steps, and every saved version."), "Show Version History")
                     .on_click(cx.listener(|_, _, _, cx| cx.emit(ToolbarEvent::Side("versions")))))
                 .child(icon::seg_button_said("share", Icon::Share, "Share", None, theme::FG, "Share: invite people, set who can edit, or send the mix for review.")
@@ -492,8 +481,10 @@ impl Timeline {
             .px(px(if wide { 12.0 } else { 8.0 }))
             .when(pad_l > 0.0, |d| d.pl(px(pad_l)))
             .bg(theme::c(theme::FILL_2))
+            // D4 (Leo 2026-12-02): the line under the toolbar debossed, a half-strength edge with a light hairline under it.
             .border_b_1()
-            .border_color(theme::c(theme::EDGE))
+            .border_color(theme::ca(theme::EDGE, 0.5))
+            .shadow(vec![gpui::BoxShadow { color: theme::ca(theme::WHITE, 0.06), offset: gpui::point(px(0.0), px(0.5)), blur_radius: px(0.0), spread_radius: px(0.0), inset: false }]) // ds-ok: one Retina pixel of light under the edge
             .text_size(px(theme::T_BASE))
             .text_color(theme::c(theme::FG))
             .map(|d| super::shell::title_bar(d, &self.chrome_move))
@@ -524,7 +515,7 @@ impl Timeline {
         if let Some((_, field)) = self.tb.edit.as_ref().filter(|(o, _)| *o == f) { return div_w(w).font_features(theme::tnum()).child(field.clone()).into_any_element(); }
         let text = self.tb_text(f, cx);
         let text = if f == Field::Bpm { text.trim_end_matches(" BPM").to_string() } else { text };
-        let d = gpui::div().id(("tb-field", idx)).flex_none().flex().items_center().min_w(px(w)).h(theme::sp(6.))
+        let d = gpui::div().id(("tb-field", idx)).flex_none().flex().items_center().min_w(px(w)).h_full()
             .text_size(px(size)).font_weight(gpui::FontWeight::MEDIUM).font_features(theme::tnum()).whitespace_nowrap().cursor_text()
             // The signature as "4 / 4", the slash in the secondary grey (web ToolbarSig).
             .map(|d| match (f, text.split_once('/')) {

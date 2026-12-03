@@ -61,6 +61,7 @@ pub const FILL_3_SOLID: Col = Col::solid(0x474749); // a button on a panel
 pub const FILL_4_SOLID: Col = Col::solid(0x656567); // a chosen segment on its track
 pub const ACCENT: Col = Col::solid(0x0a84ff); // on or selected, nothing else
 pub const LEVEL: Col = Col::solid(0x30d158); // meters
+pub const FADE_HANDLE: Col = Col::solid(0x8cff5a); // fade handles, Live's lime (Leo 2026-10-28; F5, 2026-12-02)
 pub const WARNING: Col = Col::solid(0xffd60a); // problems, and a compressor's squash meter (Leo 2026-12-01: orange dropped)
 pub const DANGER: Col = Col::solid(0xff453a); // problems; End, Leave, Delete
 pub const RULER_TICK: Col = Col::solid(0x8e8e8f); // the ruler, lighter than the lanes as in Live (Leo 2026-10-28)

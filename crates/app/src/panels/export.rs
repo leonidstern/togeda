@@ -4,8 +4,8 @@
 //! track, All, None, Selected Tracks); the summary and Export at the foot. Export hands the options to the root
 //! view, which asks the Togeda app to render (the app writes into the project's Bounced Files).
 //! After the app renders, a file that would clip in 16 or 24-bit asks first (Export Clipped, Turn Down and Export,
-//! Export as 32-bit Float); a stems folder gets Session info.txt (editor_core session_info) with the project's Notes,
-//! and the mix can go into Project Audio. Quick copies are asked before it runs (panels/quickwait.rs).
+//! Export as 32-bit Float); a stems folder gets Session info.txt (editor_core session_info) with the project's Notes.
+//! Quick copies are asked before it runs (panels/quickwait.rs).
 //! Video (editor_core to_share) is For the Editor or To Share. For the Editor: the app renders the mix for the
 //! picture's whole length as PCM, then the editor writes a .mov with the picture copied from the original in the
 //! project folder's Picture as it is, sample for sample (editor_core movwrite). To Share: a smaller .mp4 made by the
@@ -42,8 +42,6 @@ pub struct ExportOpts {
     /// Empty: the automatic name.
     pub name: String,
     pub tracks: Vec<String>,
-    /// Add the mix to Project Audio once it's made (remembered per person, as the web's saved options).
-    pub add_mix: bool,
     /// Kind::Video: For the Editor (the picture copied as it is, PCM) or To Share.
     pub for_editor: bool,
     /// To Share (Kind::Video): 1080 or 720 lines, and the timecode burned into every frame.
@@ -82,7 +80,7 @@ impl ExportOpts {
         ExportOpts {
             kind: Kind::Stems, range: Range::Song, span: None, tail: Tail::Silent, for_mixing: true, printed: true, format: Format::Int24,
             rate: 48000, m4a: false, name: String::new(), tracks: song.tracks.iter().chain(song.returns.iter()).map(|t| t.id.clone()).collect(), // every track: a mode leaves out its own
-            add_mix: editor_core::prefs::get_bool(ADD_MIX).unwrap_or(false), gain_db: vec![], lines: 1080, burn_in: true,
+            gain_db: vec![], lines: 1080, burn_in: true,
             for_editor: !editor_core::prefs::get_bool(TO_SHARE).unwrap_or(false) && editor_core::to_share::cut_of(song).is_none(),
             target: editor_core::prefs::get(TARGET).and_then(|v| v.as_i64()).map(|v| v as i32).filter(|v| TARGETS.iter().any(|t| t.0 == *v)),
         }
@@ -140,8 +138,6 @@ impl ExportOpts {
 /// The per-project key the sheet's choices are kept under (prefs::project_key).
 pub const LAST: &str = "export.last";
 
-/// The per-person setting behind Add the mix to Project Audio.
-pub const ADD_MIX: &str = "export.addMix";
 /// Video's For and Loudness, remembered per person as the web's saved options.
 pub const TO_SHARE: &str = "export.toShare";
 pub const TARGET: &str = "export.target";
@@ -667,11 +663,7 @@ impl Render for ExportSheet {
                 .child(div().flex().gap(theme::sp(3.5)).child(left).child(right))
                 .child(
                     div().flex().items_center().gap(theme::sp(2.))
-                        .child(div().flex_1().min_w_0().when(!as_file && !video, |d| d.child(Checkbox::new("add-mix", "Add the mix to Project Audio", o.add_mix)
-                            .on_toggle({ let view = cx.entity().downgrade(); move |on, _, cx| {
-                                editor_core::prefs::set(ADD_MIX, serde_json::Value::Bool(on));
-                                view.update(cx, |this, cx| this.set(|o| o.add_mix = on, cx)).ok();
-                            } }))))
+                        .child(div().flex_1())
                         .child(Push::new("cancel", "Cancel").on_click(cx.listener(|_, _, _, cx| cx.emit(ExportEvent::Cancel))))
                         .child(Push::new("go", if as_file { "Export".to_string() } else { format!("Export {n_files} File{}", if n_files == 1 { "" } else { "s" }) }).tone(Tone::Main).disabled(!can_go).on_click(cx.listener(|this, _, _, cx| this.run(cx)))),
                 ),

@@ -2,6 +2,7 @@
 //! Silence) and `quantize-audio` (Beat Detective). Same words as togeda.ts; the hits come from togeda-render
 //! `onsets` (see hits.rs), the levels from the file's samples.
 use crate::json::{arr, obj, J};
+use togeda_project::util::plural_s as plural;
 use crate::args::Args;
 use crate::hits::{audio_paths, pcm_of, RATE};
 use crate::json::num;
@@ -31,7 +32,6 @@ pub const OPS_AUDIO: &[Op] = &[
 fn bar_list(sg: &togeda_project::Song, v: Option<String>) -> Result<Vec<f64>> {
     match v { None => Ok(vec![]), Some(v) if v == "true" => Ok(vec![]), Some(v) => v.split(',').map(|x| x.trim()).filter(|x| !x.is_empty()).map(|x| tick(sg, x)).collect() }
 }
-fn plural(n: usize) -> &'static str { if n == 1 { "" } else { "s" } }
 fn r1(x: f64) -> f64 { round_to(x, 1) }
 
 // ---------- hits ----------

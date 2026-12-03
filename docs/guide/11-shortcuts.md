@@ -14,10 +14,10 @@ In the Togeda app on a Mac, Play and Stop answer at once, your keys work in
 plug-in windows too, and you can give any menu item a key of your own in
 System Settings (see [Keys that answer at once](03-togeda-app.md#keys-that-answer-at-once)).
 
-## Key sets: Pro Tools, Live or Logic
+## Key sets: Live, Pro Tools or Logic
 
 **Bring your muscle memory.** Coming from another DAW? Open the shortcut
-list (**Cmd+/**) and pick your DAW next to **Key set**. The keyboard and the
+list (**Cmd+/**) and pick your DAW next to **Key set**: **Live** to start, **Pro Tools** or **Logic**. The keyboard and the
 menus switch at once. Togeda remembers the choice on your Mac and, when you're
 signed in, in your account, so it follows you to your other Macs.
 
@@ -38,8 +38,9 @@ these change and everything else stays the same:
 | Countoff On or Off | Keypad 8 | Keypad 8 | Shift+K |
 | Show or Hide Takes | U | U | Option+F |
 | Add Comment | C | C | Shift+C |
-| Go to Next or Previous Hit | Option+→ / Option+← or Option+Tab | Option+→ / Option+← | Control+. / Control+, (Windows: Ctrl+. / Ctrl+,) |
+| Go to Next or Previous Hit | Option+→ / Option+← or Option+Tab | none | Control+. / Control+, (Windows: Ctrl+. / Ctrl+,) |
 | Select to Next or Previous Hit | Shift+Tab / Shift+Option+Tab, or Shift+Option+→ / Shift+Option+← | Shift+Option+→ / Shift+Option+← | Shift+Option+→ / Shift+Option+← |
+| Insert Line to Next or Previous Clip Edge | none | Option+→ / Option+← | none |
 | Nudge Left or Right (by the Nudge amount) | ← → or Keypad − + | ← → or Keypad − + | Option+← / Option+→ |
 | Select Previous or Next Clip | none | none | ← / → |
 | Crossfade | F | Cmd+Option+F or F | Control+Option+X or Cmd+Option+F (Windows: Ctrl+Alt+X) |
@@ -58,6 +59,15 @@ these change and everything else stays the same:
 | Mute Selected Track | Shift+M, M or 0 | M or Shift+M | M |
 | New Audio Track | Cmd+Option+T | Cmd+Option+T | Cmd+Option+A |
 | Duplicate Track | Option+Shift+D, or Cmd+D on a selected track | Option+Shift+D, or Cmd+D on a selected track | Cmd+D on a selected track |
+| Narrow Grid / Widen Grid | Option+1 / Option+2 | Cmd+1 / Cmd+2, or Option+1 / Option+2 | Option+1 / Option+2 |
+| Triplet Grid On or Off | Option+3 | Cmd+3 or Option+3 | Option+3 |
+| Snap On or Off | Option+4 | Cmd+4 or Option+4 | Option+4 |
+| Fixed or Adaptive Grid | Option+5 | Cmd+5 or Option+5 | Option+5 |
+| Double Loop / Halve Loop | none | Cmd+↑ / Cmd+↓ | none |
+| Lengthen Loop / Shorten Loop (by a grid step) | none | Cmd+→ / Cmd+← | none |
+| Select Loop Contents | none | Cmd+Shift+L | none |
+| Trim to Selection (Live's Crop) | Option+Shift+T | Cmd+Shift+J or Option+Shift+T | Option+Shift+T |
+| Rename Clip… | Option+Shift+N | Cmd+R or Option+Shift+N | Option+Shift+N |
 | Taller / Shorter Tracks | Option+= / Option+- | Option+= / Option+- | Cmd+↓ / Cmd+↑, or Option+= / Option+- |
 | Zoom In / Out (at the pointer when it is over the timeline, else at the playhead) | Cmd+] / Cmd+[, = / -, or Cmd+- (out) | Cmd+= / Cmd+-, or = / - | Cmd+→ / Cmd+←, or = / - |
 | Zoom to Selection | Control+Cmd+] or Z | Z | Z, and Z again zooms back |
@@ -180,7 +190,7 @@ Duplicate in every set where the DAW's own key can't be used.
 | Clip View or Track View | click **Clip** or **Track** at the Detail View's top left (Live keys: Shift+Tab; Logic keys: Option+Shift+D) |
 | Show or Hide Detail View | Option+D |
 | Show or Hide Overview | Cmd+Option+O |
-| MIDI Map Mode | Option+M |
+| MIDI Map Mode (Esc also ends it) | Cmd+M or Option+M |
 | Show or Hide Automation | A |
 | Show or Hide Picture Window | Cmd+9 or Option+V |
 | Zoom In / Out (at the pointer when it is over the timeline, else at the playhead) | Cmd+] / Cmd+[, = / -, or Cmd+- (out) |
@@ -197,6 +207,7 @@ Duplicate in every set where the DAW's own key can't be used.
 | Narrow Grid / Widen Grid | Option+1 / Option+2 |
 | Triplet Grid On or Off | Option+3 |
 | Snap On or Off | Option+4 |
+| Fixed or Adaptive Grid (Live's Adaptive levels, Narrowest to Widest, that follow the zoom) | Option+5 |
 | Export… | Cmd+Option+B |
 | Add Comment (click a spot, or drag for a range) | C |
 | History (undo steps and versions) | Option+H |
@@ -218,7 +229,7 @@ have their own keys:
 | Close Window | Cmd+Shift+W |
 | Reopen Closed Tab | Cmd+Shift+T |
 | Show Next / Previous Tab | Control+Tab / Control+Shift+Tab |
-| Go to Tab 1 to 8 | Cmd+1 to Cmd+8 |
+| Go to Tab 1 to 8 | Cmd+1 to Cmd+8 (not with Live keys: Cmd+1 to 5 are the grid there) |
 
 In a plug-in card's sound list ([Surf sounds](08-mixing.md#surf-sounds)),
 **↑** and **↓** play the next sound, **Return** keeps it and **Esc** goes back
@@ -232,13 +243,16 @@ to the sound from before.
 | Select time (a range) | Drag in a clip below its name bar, or on empty space |
 | Extend the time selection | Shift+click, or drag its edge or its flag on the bar numbers |
 | Move a clip | Drag its name bar |
-| Add or remove a clip | Shift+click or Cmd+click |
-| Copy while dragging | Option+drag |
-| Drag without snapping | Shift+drag |
+| Add or remove a clip | Shift+click or Cmd+click (Live keys: Cmd+click; Shift+click takes every clip in between) |
+| Copy while dragging | Option+drag (it starts after a slightly longer move, so a small slip doesn't copy) |
+| Drag without snapping | Cmd+drag |
+| Snap while Snap is off | Cmd+drag |
+| Select time over a clip's name bar (Live keys) | Shift+Option+drag the name bar |
 | Roll the edit where two clips meet | Option+drag the edge |
-| Slide the audio inside a clip | Control+Cmd+drag in the clip (Windows: Ctrl+Shift+drag) |
-| Stretch a clip (TCE Trim) | Control+Cmd+drag its edge (Windows: Ctrl+Shift+drag) |
-| Zoom | Cmd+scroll, Option+scroll or pinch |
+| Slide the audio or notes inside a clip | Control+Cmd+drag in the clip (Windows: Ctrl+Shift+drag); Live keys also Shift+Option+drag |
+| Stretch a clip (TCE Trim) | Control+Cmd+drag its edge (Windows: Ctrl+Shift+drag); Live keys also Shift+drag the edge |
+| Pick the loop brace, then move it | Live keys: click the brace (it selects the loop's time), then ← → and ↑ ↓ move it |
+| Zoom | Cmd+scroll, Option+scroll or pinch (Live keys: Option+scroll makes the track under the pointer taller or shorter) |
 | Zoom in Clip View | Cmd+scroll or pinch over the waveform; drag down or up on its bar numbers; double-click them for the whole clip |
 | Taller or shorter rows (piano roll) | Option+scroll, or drag sideways on the keys |
 | Select a pitch's notes (piano roll) | Click its key (Shift adds); drag down the keys for a range |

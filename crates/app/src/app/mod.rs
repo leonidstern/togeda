@@ -4,21 +4,18 @@
 //! drags clips (snap to grid, Cmd frees it, across tracks, Option copies), edges trim, S splits at the playhead, Delete
 //! removes, Cmd+Z / Cmd+Shift+Z undo and redo; every edit resends the snapshot and saves the .togeda.
 //! A real project opens in the shell: the browser panel on the left, the timeline with the device chain under it, and
-//! Comments or History on the right (panels/, PANELS.md). They share one `Entity<Doc>`: one undo history, one
+//! Comments or History on the right (panels/). They share one `Entity<Doc>`: one undo history, one
 //! selection; every write ends in `DocEvent::Changed`, which is where the timeline resends the snapshot and saves.
 //! Tab swaps the timeline for the Session View (clip launcher and mixer: session_view/, mixer/); this person's solo and
 //! launches (`Mix`) go into every snapshot sent.
-//! Usage: gpui-timeline [project folder | file.togeda | synthetic:TxC] [--app-data DIR] [--no-app] [--play]
-//!                      [--seconds N] [--media DIR]
-//!        gpui-timeline --check <project> [--app-data DIR] [--seconds N]   (no window: connect, play, print)
-//!        gpui-timeline --bench <file.togeda | synthetic:100x50> [--media DIR]
-mod bench;
+//! Usage: gpui-timeline [project folder | file.togeda | synthetic:TxC] [--app-data DIR] [--no-app]
 #[cfg(feature = "native")]
 mod native;
 #[cfg(feature = "native")]
 pub(crate) mod native_menus;
 mod draw;
-mod rss;
+pub use draw::{paint_lab_clip, with_lab_look};
+pub(crate) use draw::{paint_loop_corner, text as lab_text, vgroove};
 pub(crate) mod timeline;
 pub(crate) mod trace_hooks;
 mod shell;
@@ -43,7 +40,7 @@ pub use shots::shots;
 #[cfg(feature = "shots")]
 mod guide_shots;
 #[cfg(feature = "shots")]
-pub use guide_shots::guide_shots;
+pub use guide_shots::{PartPage, guide_shots, lab_parts};
 use timeline::*;
 use shell::*;
 use open::*;
@@ -124,6 +121,8 @@ pub struct Overlay {
     pub sel: Arc<HashSet<String>>,
     /// This person's loop (beats): the brace, and lines down the tracks while it plays.
     pub looped: crate::looping::Loop,
+    /// The brace is picked (Live's keys): drawn with the accent's outline.
+    pub brace: bool,
     /// Punch In/Out's range while it's on (beats): a red bar under the loop's place in the ruler and lines down the tracks.
     pub punch: Option<(f64, f64)>,
     /// The sections' pills in the ruler's top strip, and where the painter leaves them for the pointer.
@@ -135,6 +134,10 @@ pub struct Overlay {
     pub mix: HashMap<String, (f64, f64)>,
     /// Each track header's chips and Record Enable (timeline_header.rs).
     pub heads: HashMap<String, crate::header::Head>,
+    /// Each track's (and the picture's) chat: its messages and whether one is new to this person (`Doc::chat_counts`).
+    pub chats: std::rc::Rc<HashMap<String, (usize, bool)>>,
+    /// MIDI Map Mode while it is on: the headers' controls tinted, the picked one outlined, mapped ones' words.
+    pub map: Option<std::rc::Rc<crate::midimap_link::Marks>>,
     pub launcher: Option<LauncherOv>,
     /// The automation lanes in view (lanes/).
     pub lanes: lanes::Frame,

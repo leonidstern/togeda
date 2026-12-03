@@ -19,13 +19,13 @@ pub(super) fn open(cx: &mut TestAppContext) -> (Entity<Timeline>, Entity<Doc>, &
     e.save().unwrap();
     drop(e);
     let spec = file.to_string_lossy().into_owned();
-    let (data, opened, _, _) = load(&spec, None).unwrap();
+    let (data, opened, _, _) = load(&spec).unwrap();
     let doc = Doc::new(EditDoc::open(&opened.unwrap().path, "gpui").unwrap(), "gpui".into());
     let (data, shared) = (Arc::new(data), Arc::new(Shared::default()));
     *shared.status.lock().unwrap() = "No app".into(); // no engine here: the loader steps aside at once
     cx.update(|cx| { kit::init(cx); crate::info::Info::init(cx); commands::init(cx); });
     let (host, cx) = cx.add_window_view(move |window, cx| {
-        let shell = proj_shell::make_project(proj_shell::ProjectIn { spec, data, doc: Some(doc), shared, bench: false, seconds: None, autoplay: false }, window, cx);
+        let shell = proj_shell::make_project(proj_shell::ProjectIn { data, doc: Some(doc), shared }, window, cx);
         Host { shell }
     });
     cx.run_until_parked();
@@ -132,12 +132,11 @@ fn a_tab_that_comes_back_keeps_its_view_selected_time_and_insert_line(cx: &mut T
     // The tab goes behind (or to sleep): what it shows is kept; the same project made again reads it back.
     t.read_with(cx, |t, cx| t.keep_view_now(cx));
     let file = doc.read_with(cx, |d, _| d.edit.path.clone());
-    let (data, opened, _, _) = load(&file.to_string_lossy(), None).unwrap();
+    let (data, opened, _, _) = load(&file.to_string_lossy()).unwrap();
     let doc2 = Doc::new(EditDoc::open(&opened.unwrap().path, "gpui").unwrap(), "gpui".into());
     let shared = Arc::new(Shared::default());
     *shared.status.lock().unwrap() = "No app".into();
-    let spec = file.to_string_lossy().into_owned();
-    let shell = cx.update(|window, cx| proj_shell::make_project(proj_shell::ProjectIn { spec, data: Arc::new(data), doc: Some(doc2), shared, bench: false, seconds: None, autoplay: false }, window, cx));
+    let shell = cx.update(|window, cx| proj_shell::make_project(proj_shell::ProjectIn { data: Arc::new(data), doc: Some(doc2), shared }, window, cx));
     cx.run_until_parked();
     let (t2, d2) = shell.read_with(cx, |s, _| (s.timeline(), s.doc().unwrap()));
     assert_eq!(t2.read_with(cx, |t, _| (t.view.x_beats, t.view.ppb)), (37.0, 20.0), "the scroll and zoom come back");

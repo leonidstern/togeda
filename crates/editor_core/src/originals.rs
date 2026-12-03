@@ -7,7 +7,7 @@
 use crate::share::Net;
 use serde_json::Value;
 use std::collections::HashMap;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use sync::api::BlobStatus;
 
 /// More than this many bytes of originals not here wait for Download Originals.
@@ -87,10 +87,7 @@ pub fn clean_name(name: &str, hash: &str) -> String {
     if n.is_empty() { hash.chars().take(12).collect() } else { n }
 }
 /// A free file name in `dir` for `name` ("kick.wav", then "kick 2.wav").
-pub fn free_name(dir: &Path, name: &str) -> PathBuf {
-    let (stem, ext) = match name.rsplit_once('.') { Some((s, e)) if !s.is_empty() => (s.to_string(), format!(".{e}")), _ => (name.to_string(), String::new()) };
-    (1..).map(|k| dir.join(if k == 1 { name.to_string() } else { format!("{stem} {k}{ext}") })).find(|p| !p.exists()).expect("a free name")
-}
+pub use project::util::free_path as free_name;
 
 /// The file `hash` of `project` into `dest` (a hidden temporary name first), checked against its hash.
 pub async fn fetch(net: &Net, project: &str, hash: &str, dest: &Path) -> Result<(), String> {

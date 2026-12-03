@@ -101,3 +101,30 @@ impl Editor {
         made
     }
 }
+
+impl Editor {
+    /// An arrangement clip into a Session slot (Live: a clip dragged from the Arrangement into Session View), sounding the
+    /// same: its audio, gain and warp, or its notes from where it starts, one clip long and looping. A clip already in
+    /// that slot is replaced. Returns the new Session clip, None when the slot can't hold it (a MIDI clip on an audio
+    /// track, a protected track). One commit.
+    pub fn arrangement_to_slot(&mut self, id: &str, track: &str, scene: &str) -> Option<String> {
+        let song = self.song();
+        let c = song.clips.iter().find(|c| c.id == id)?.clone();
+        if !self.slot_fits(c.midi, track) || self.shut(track) { return None; }
+        let len = (c.end_tick - c.span.s).max(1.0).round();
+        if let Some(old) = self.slot_at(track, scene) { self.delete_slot_clips(&[old.id], false); }
+        let made = if c.midi {
+            let a = c.span.o / self.midi_frames_per_tick();
+            let notes: Vec<Note> = notes_in_range(c.notes.as_deref().unwrap_or(&[]), c.ml, a, a + len).into_iter()
+                .filter(|n| n.t >= a && n.t < a + len).map(|n| Note { t: n.t - a, d: n.d.min(a + len - n.t), ..n }).collect();
+            self.add_slot_midi(track, scene, len, &c.name, &notes, Some(len), false)
+        } else {
+            self.add_slot_clip(NewSlotClip {
+                track: track.into(), scene: scene.into(), blob: c.blob.clone(), frames: c.span.n, name: c.name.clone(), offset: c.span.o,
+                ch: c.ch, gain_db: c.gain_db, len: Some(len), r#loop: true, lq: "global".into(), warp: c.warp.clone(), wb: c.wb, wm: c.wm.clone(),
+            }, false)
+        };
+        self.commit();
+        made
+    }
+}
