@@ -65,7 +65,10 @@ Save, backups, "nothing changed"
 Locks and two runs
 
 - G-22: A write run holds `<file>.run.lock` (its pid inside) from open to save. Another write run waits for it,
-  checking every 30 ms, up to 60 s, then fails busy (exit 5). 
+  checking every 30 ms, up to 60 s, then fails busy (exit 5). Writes by commands outside the op tables (music
+  `--sections-to`/`--groove-to`/`--build`, picture `--to --attach/--markers`, taste decide, clean `--trash`) hold it
+  too, name their commits as an op's (taste decide and clean as the person's), and refuse a change to sections
+  locked from Claude.
 - G-23: A run lock whose pid is dead, or that is older than 10 minutes, is stale: it is removed and the run goes on.
 - G-24: A save also holds `<file>.lock` (shared with the window); held by another, the run fails busy (exit 5) with
   "try again".
@@ -128,7 +131,8 @@ Like: Pro Tools' and Logic's Key Commands lists; here the command list.
   `<project>`, `--alt`, `--agent`, `--dry-run`, `--json`, the exit codes and `--icon`. Exit 0.
 - HELP-2: `togeda help <command>` prints `togeda <usage>` and its help on the next line, indented two spaces.
 - HELP-3: `togeda help <unknown>` prints `no command "<w>": togeda help lists them all` and exits 2.
-- HELP-4: Every line `help` prints is in src/data/help.txt (the brief's copy), except `togeda color`.
+- HELP-4: `help` lists every command `togeda` runs, the global ones too (tui, play, serve, library, taste…), so
+  `togeda help <command>` answers for each; `agent-brief --full` lists the same lines (both come from the command tables).
 
 ## new
 

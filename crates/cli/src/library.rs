@@ -88,7 +88,6 @@ pub fn js_split_ws(s: &str) -> Vec<String> {
     }
     out
 }
-fn utf16_len(s: &str) -> usize { s.encode_utf16().count() }
 fn js_slice_chars(s: &str, n: usize) -> String { s.chars().take(n).collect() }
 
 // ---------- entries ----------

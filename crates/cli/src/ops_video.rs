@@ -20,7 +20,6 @@ pub const CUT_HELP: &str = "the picture as a cut list an agent edits like code (
 fn dry() -> bool { crate::frames::DRY.load(std::sync::atomic::Ordering::Relaxed) }
 fn sec(x: f64) -> String { format!("{} s", num(r3(x))) }
 fn is_video(t: &str) -> bool { let l = t.to_lowercase(); l.ends_with(".mov") || l.ends_with(".mp4") || l.ends_with(".m4v") }
-fn utf16_len(t: &str) -> usize { t.encode_utf16().count() }
 fn u16_slice(t: &str, k: usize) -> String { String::from_utf16_lossy(&t.encode_utf16().take(k).collect::<Vec<_>>()) }
 
 // ---------- the project's cut list ----------

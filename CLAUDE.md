@@ -1287,6 +1287,10 @@ follow, add one line here in the same PR.
   does routing (route, group, vca, mix-group), the tempo map (steps, ramps,
   signatures), Commit Track, Delete Time / Insert Silence and Conform to a new
   cut (`togeda-picture --prints`).
+- One code path for the app and `togeda` (Leo 2026-12-03, "do recs" 1-3 of the CLI cleanup, PR #648): the engine
+  snapshot is built only by `togeda_snapshot::song::input`, keeping audio in Audio Files and BWF stamps only by
+  `project::import` (`keep`, `stamped_places`, `start_seconds`), scales and Quantize only by `project::music`; the CLI
+  never keeps a copy of these.
 - CLI behavior picks (Leo 2026-12-03, "do recs" on the 8 picks of the CLI specs, crates/cli/spec): values out of range are
   refused with a usage error naming the range, never clamped; track names stay unique ("Kick 2", renaming onto a taken
   name refused), returns are Return A-D, a taken mix group name is refused; a track name matches in any case when no
@@ -1387,8 +1391,16 @@ follow, add one line here in the same PR.
   `inProcess`), never in a helper.
 - Plug-in card system (Leo 2026-12-03, "do recs and look presets" on the lab page "Plug-in card system"): CF/CD/CE/AA/AD/AE.
   A card's body is a look on a unit grid (a knob cell, 56 pt; 3 units tall, 1-6 wide, ¼-unit snap) with kit controls only;
-  layers: this person's try, Project (slot `lookFile`), Mine (~/Music/Togeda/Looks/<plug-in key>.toml), Device (`[look]`), Auto;
+  layers: this person's try, Mine (~/Music/Togeda/Looks/<plug-in key>.toml), Device (`[look]`), Auto;
   Configure's knobs are the pins. editor_core::look, togeda_device::look, panels/devices_looks.rs, `togeda look`.
+  No Look line and no ‹ › look stepping (Leo 2026-12-03, "look can be hidden into context menu", "or in footer
+  look:mine", "no need look navigator"): the foot's "Look: …" is a button that opens the Look menu (Auto, Mine
+  with a check, then Edit Look, Ask Agent for a Look…, Save Look…),
+  also Look › in the card's ··· and right-click menus; Save Look's name field sits in the foot.
+  Looks have no other people (Leo 2026-12-03, "drop [Shared With Me]", "no collaborators we are now only sharing for
+  listening"): no Shared With Me, no `by` author (old files' `by` is read and dropped). No Use Look in Project
+  either (Leo 2026-12-03, "use look in project remove it"): a project keeps no looks; an old slot's `lookFile` is
+  ignored and dropped by its next Configure write.
 - Plug-in automation (Leo 2026-11-28, "1"): any plug-in parameter has a
   lane (target `fx:<slot>:<param>`, 0..1), opened from the lane's
   right-click Show Plug-in Lane, played by the plug-in host every 128

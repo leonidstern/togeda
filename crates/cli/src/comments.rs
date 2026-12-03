@@ -1,4 +1,5 @@
 //! `togeda comments`: the open comments with their place, as `comments.ts` listComments reads them.
+use crate::ops_picture::nearest_rate;
 use crate::json::*;
 use crate::view::*;
 use serde_json::Value;
@@ -9,16 +10,6 @@ fn q(s: &str) -> String {
 }
 fn f(v: &Value, k: &str) -> Option<f64> { v.get(k).and_then(Value::as_f64) }
 
-/// The listed picture rates (timecode.ts RATES): (fps, drop frame).
-const RATES: [(f64, bool); 10] = [(24000.0 / 1001.0, false), (24.0, false), (25.0, false), (30000.0 / 1001.0, false), (30000.0 / 1001.0, true),
-    (30.0, false), (50.0, false), (60000.0 / 1001.0, false), (60000.0 / 1001.0, true), (60.0, false)];
-/// The listed rate nearest to `fps`, keeping drop frame where the rate has it (timecode.ts nearestRate).
-fn nearest_rate(fps: f64, df: bool) -> togeda_video::timecode::Rate {
-    let mut best = RATES[1].0;
-    for (r, _) in RATES { if (r - fps).abs() < (best - fps).abs() - 1e-9 { best = r; } }
-    let n = best.round();
-    togeda_video::timecode::Rate { fps: best, df: df && n % 30.0 == 0.0 && (best - n).abs() > 0.01 }
-}
 
 /// A pin on the picture (comments.ts spotOf): its frame (from the picture's first, and in seconds of the video
 /// file), the picture's timecode there, and the spot as parts of the frame from the top left.
@@ -29,7 +20,7 @@ pub struct Spot { pub frame: i64, pub video_seconds: f64, pub timecode: String, 
 fn picture_rate(s: &Song) -> togeda_video::timecode::Rate {
     match s.picture.rate.as_ref().and_then(Value::as_array) {
         Some(x) => nearest_rate(x.first().and_then(Value::as_f64).unwrap_or(24.0), x.get(1).and_then(Value::as_bool).unwrap_or(false)),
-        None => togeda_video::timecode::Rate { fps: RATES[0].0, df: false },
+        None => togeda_video::timecode::Rate { fps: 24000.0 / 1001.0, df: false },
     }
 }
 

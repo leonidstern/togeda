@@ -180,6 +180,49 @@ pub fn unsaved_copy(answer: &str) -> Option<PathBuf> {
 // ---------- locks ----------
 
 pub use togeda_project::file::FileLock;
+/// The project's song as it reads now.
+pub fn song(o: &Open) -> std::rc::Rc<togeda_project::Song> { o.ed.song() }
+
+/// nameCommits: every commit of this run is "<agent>: <what>" (with the asking comment's thread, when there is one).
+pub fn name_commits(o: &Open, agent: &str, what: &str) -> loro::Subscription {
+    let t = std::env::var("TOGEDA_THREAD").ok().filter(|t| !t.is_empty() && t.len() <= 64 && t.chars().all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-'));
+    let re = t.map_or(String::new(), |t| format!(" (re: comment {t})"));
+    let keep = (NAME_MAX + 50).saturating_sub(re.len());
+    let msg = format!("{}{re}", format!("{agent}: {what}").chars().take(keep).collect::<String>());
+    o.ed.doc.set_record_timestamp(true);
+    o.ed.doc.subscribe_pre_commit(Box::new(move |p| { p.modifier.set_message(&msg); true }))
+}
+
+/// A project a command outside the op tables writes, held as `run` holds an op's: the run lock taken before it opens,
+/// its commits named, and a change to sections locked from Claude refused at the save. `read` opens one plainly.
+pub struct Writing { pub o: Open, guard: Option<crate::ops_project::LockGuard>, _names: Option<loro::Subscription>, _run: Option<FileLock> }
+impl Writing {
+    pub fn open(path: &str, agent: &str, what: &str) -> Result<Writing> {
+        let mut w = Writing::unnamed(path)?;
+        w.o.agent = agent.into();
+        w.o.what = what.into();
+        w._names = Some(name_commits(&w.o, agent, what));
+        Ok(w)
+    }
+    /// For the person's own step (taste decide's Keep or Revert): locked and guarded, its commits not an agent's.
+    pub fn unnamed(path: &str) -> Result<Writing> {
+        let run = run_lock(&song_file_of(path)?)?;
+        let o = open(path)?;
+        let guard = crate::ops_project::lock_guard(&o);
+        Ok(Writing { o, guard, _names: None, _run: Some(run) })
+    }
+    pub fn read(path: &str) -> Result<Writing> { Ok(Writing { o: open(path)?, guard: None, _names: None, _run: None }) }
+    /// The edits committed; refused when they touch a locked section.
+    pub fn check(&mut self) -> Result<()> {
+        self.o.ed.doc.commit();
+        if let Some(g) = &self.guard { g.check(&self.o)?; }
+        Ok(())
+    }
+    pub fn save(&mut self, dry: bool) -> Result<()> { self.check()?; if dry { Ok(()) } else { save(&mut self.o) } }
+}
+impl std::ops::Deref for Writing { type Target = Open; fn deref(&self) -> &Open { &self.o } }
+impl std::ops::DerefMut for Writing { fn deref_mut(&mut self) -> &mut Open { &mut self.o } }
+
 /// One writer at a time: `<file>.lock` (shared with the window), see `togeda_project::file::lock`.
 pub fn with_lock(file: &Path) -> Result<FileLock> {
     togeda_project::file::lock(file, |f, l| format!("{} is being written by another run ({}); try again", basename(f), basename(l)))

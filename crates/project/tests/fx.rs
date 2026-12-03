@@ -407,6 +407,22 @@ fn two_settings_blobs_leave_one_hash_on_both_sides() {
 }
 
 #[test]
+fn an_old_projects_look_in_project_is_ignored_and_dropped_on_the_next_look_write() {
+    // Use Look in Project was removed (Leo 2026-12-03): a slot that still has `lookFile` opens fine, the key is read
+    // as nothing (not even `extra`, so copies don't carry it) and the slot's next Configure write takes it out.
+    let mut ed = open(1);
+    let d = ed.doc.get_tree("structure").get_meta(loro::TreeID::try_from(VOX).unwrap()).unwrap();
+    let m = match d.get("fx:51lim") { Some(loro::ValueOrContainer::Container(loro::Container::Map(m))) => m, _ => panic!("slot map") };
+    m.insert("lookFile", "name = \"Old\"\nsize = [2, 3]\n").unwrap();
+    ed.doc.commit();
+    let s = slot(&ed, "51lim").unwrap();
+    assert!(!s.extra.contains_key("lookFile"));
+    ed.set_fx_look(VOX, "51lim", None, Some(Some(&["p1".to_string()])));
+    assert!(m.get("lookFile").is_none(), "dropped on the next look write");
+    assert_eq!(slot(&ed, "51lim").unwrap().look.knobs, Some(vec!["p1".to_string()]));
+}
+
+#[test]
 fn a_hash_that_is_not_one_is_ignored_and_a_hash_replaces_an_inline_state() {
     let mut ed = open(1);
     let plugin = slot(&ed, "51lim").unwrap().plugin;

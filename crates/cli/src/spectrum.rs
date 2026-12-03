@@ -1,15 +1,14 @@
-#![allow(dead_code, clippy::needless_range_loop, clippy::manual_range_contains, clippy::too_many_arguments)]
+#![allow(clippy::needless_range_loop, clippy::manual_range_contains, clippy::too_many_arguments)]
 //! The frequency measures of web/scripts/headless/hearing.ts and spectrum.ts: a signal's 1/3-octave spectrum, the ear's
 //! balance of it (ISO 226 contours, sones), its tilt and bumps, and roughness in asper. Plain DSP, the same formulas in
 //! the same order so the numbers are the same ones (JS Math.round is `js_round`; Float32Array stores stay f32).
+use crate::util::{r1, r2};
 use crate::loops::Fft;
 use crate::util::js_round;
 
 /// The ISO 1/3-octave bands, 25 Hz to 16 kHz.
 pub const THIRD_HZ: [f64; 29] = [25.0, 31.5, 40.0, 50.0, 63.0, 80.0, 100.0, 125.0, 160.0, 200.0, 250.0, 315.0, 400.0, 500.0, 630.0, 800.0, 1000.0, 1250.0, 1600.0, 2000.0, 2500.0, 3150.0, 4000.0, 5000.0, 6300.0, 8000.0, 10000.0, 12500.0, 16000.0];
 
-fn r1(x: f64) -> f64 { js_round(x * 10.0) / 10.0 }
-fn r2(x: f64) -> f64 { js_round(x * 100.0) / 100.0 }
 fn p10(x: f64) -> f64 { 10f64.powf(x) }
 
 // ---------- spectrum.ts ----------
@@ -117,11 +116,11 @@ fn share_in(v: &[f64], lo: f64, hi: f64) -> f64 {
 
 /// The ear's balance of a spectrum, played at a studio level (hearing.ts Heard).
 #[derive(Clone, Debug)]
-pub struct Heard { pub low: f64, pub mud: f64, pub harsh: f64, pub air: f64, pub sones: f64, pub quiet_low_db: f64, pub club_low: f64, pub sub_db: Option<f64> }
+pub struct Heard { pub low: f64, pub mud: f64, pub harsh: f64, pub air: f64, pub quiet_low_db: f64, pub club_low: f64, pub sub_db: Option<f64> }
 pub fn heard_of(abs: &[f64]) -> Heard {
     let (loud, quiet) = (heard_bands(abs, LOUD), heard_bands(abs, QUIET));
     let (lo, lq) = (share_in(&loud, 0.0, 160.0), share_in(&quiet, 0.0, 160.0));
-    Heard { low: r2(lo), mud: r2(share_in(&loud, 200.0, 500.0)), harsh: r2(share_in(&loud, 2000.0, 5000.0)), air: r2(share_in(&loud, 8000.0, 1e9)), sones: r1(loud.iter().fold(0.0, |a, x| a + x)),
+    Heard { low: r2(lo), mud: r2(share_in(&loud, 200.0, 500.0)), harsh: r2(share_in(&loud, 2000.0, 5000.0)), air: r2(share_in(&loud, 8000.0, 1e9)),
         quiet_low_db: if lo > 0.0 && lq > 0.0 { r1(10.0 * (lq / lo).log10()) } else { 0.0 }, club_low: r2(share_in(&heard_bands(abs, CLUB), 0.0, 160.0)), sub_db: sub_of(abs) }
 }
 /// The 25 and 31.5 Hz bands against 50-100 Hz (dB of power), None when 50-100 Hz holds nothing.
@@ -134,7 +133,7 @@ pub fn sub_of(abs: &[f64]) -> Option<f64> {
 // ---------- 2. Tilt ----------
 
 #[derive(Clone, Debug)]
-pub struct Tilt { pub db_per_oct: f64, pub mud_db: f64, pub harsh_db: f64, pub low_db: f64, pub air_db: f64 }
+pub struct Tilt { pub db_per_oct: f64, pub mud_db: f64, pub harsh_db: f64 }
 fn in_harsh(hz: f64) -> bool { hz >= 2000.0 && hz < 5000.0 }
 /// The slope of a spectrum (`db` per band at `hz`) and its bumps over the mids' own line; None when too little is there.
 pub fn tilt_of(db: &[f64], hz: &[f64]) -> Option<Tilt> {
@@ -159,7 +158,7 @@ pub fn tilt_of(db: &[f64], hz: &[f64]) -> Option<Tilt> {
         let ps: Vec<&P> = pts.iter().filter(|p| pick(p.f)).collect();
         if ps.is_empty() { 0.0 } else { r1(10.0 * (ps.iter().fold(0.0, |a, p| a + p10((p.y - mids.at(p.x)) / 10.0)) / ps.len() as f64).log10()) }
     };
-    Some(Tilt { db_per_oct: r1(whole.k), mud_db: bump(&|f| f >= 200.0 && f < 500.0), harsh_db: bump(&in_harsh), low_db: bump(&|f| f >= 40.0 && f < 100.0), air_db: bump(&|f| f >= 12500.0) })
+    Some(Tilt { db_per_oct: r1(whole.k), mud_db: bump(&|f| f >= 200.0 && f < 500.0), harsh_db: bump(&in_harsh) })
 }
 
 // ---------- 3. Roughness ----------
