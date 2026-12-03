@@ -9,6 +9,8 @@
 #include <string>
 #include <vector>
 
+#include <unistd.h>
+
 #include "ClapHost.h"
 #include "Host.h"
 #include "Util.h"
