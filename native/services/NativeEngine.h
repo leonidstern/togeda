@@ -484,7 +484,7 @@ private:
     int leftN_ = 0, leftAt_ = 0;
     // Where the leftover block's frames are on the timeline (heardAt): frame i is leftStart_ + i before leftWrap_,
     // leftLoopStart_ + (i - leftWrap_) from it on (the loop went back inside the block); a block that didn't move
-    // (cueing) is all at leftStart_.
+    // (cueing, counting: it played nothing) is all at leftStart_.
     int64_t leftStart_ = 0, leftLoopStart_ = 0;
     int leftWrap_ = daw::Player::kMaxBlock;
     bool leftStill_ = false;

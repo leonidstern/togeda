@@ -1600,7 +1600,7 @@ void NativeEngine::render(float* l, float* r, int frames, uint64_t host) DAW_NON
             // Where its frames are on the timeline (heardAt), the loop's wrap inside it included.
             const int64_t end = transport_.position;
             leftStart_ = blockStart;
-            leftStill_ = end == blockStart;
+            leftStill_ = !played;  // held (cueing, counting): it didn't move; a whole loop round ends where it began
             leftWrap_ = B;
             leftLoopStart_ = transport_.loopStart;
             if (!leftStill_ && end != blockStart + B && transport_.loop && transport_.loopEnd > blockStart)

@@ -703,6 +703,39 @@ int main() {
                                             std::to_string(n) + " outside" + (outside ? ", e.g. " + std::to_string(worst) : std::string()) + ")");
     }
     {
+        // A loop exactly one block long [48000, 48128), from 48064, cycles of 100 frames: a block goes round the
+        // whole loop and ends where it started, yet it played. Each cycle's first frame is heard where it is (it read
+        // the block's start for every leftover frame: 48064 for one at 48036).
+        NativeEngine e(NativeEngine::Locate([](const std::string&) { return fs::path(); }));
+        esn1::Song song;
+        e.setSong(song.bytes(), {});
+        e.setLoop(true, 48000, 48128);
+        e.setOutLatency(0);
+        e.play(48064);
+        float l[100], r[100];
+        int wrong = 0, n = 0;
+        double got = 0;
+        int64_t want = 0;
+        for (int c = 0; c < 64; ++c) {
+            e.render(l, r, 100);
+            if (c == 0) continue;  // heard positions are read at each cycle's start; the first is the Play's own
+            e.render(l, r, 0);     // publishes this cycle's start without playing a frame
+            double f = 0;
+            if (!e.heardAt(steadyNowMs(), f)) continue;
+            ++n;
+            const int64_t at = 48000 + (64 + 100 * int64_t(c + 1)) % 128;  // the next frame out
+            const double d = std::fabs(f - double(at));
+            if (std::min(d, 128 - d) > 2) {
+                if (!wrong) got = f, want = at;
+                ++wrong;
+            }
+        }
+        e.stop();
+        expect(n > 50 && wrong == 0, "a loop one block long with 100-frame cycles: each cycle is heard where it is (" + std::to_string(wrong) + " of " +
+                                         std::to_string(n) + " wrong" +
+                                         (wrong ? ", e.g. " + std::to_string(got) + " for " + std::to_string(want) : std::string()) + ")");
+    }
+    {
         // Play from 96,000 through a plug-in that costs 30% of real time: while it cues, what is heard holds at 96,000
         // (it read up to the output's latency before it, a playhead stepping back).
         auto chain = std::make_shared<Chain>(1, kRate, [](std::vector<uint8_t>) {});
