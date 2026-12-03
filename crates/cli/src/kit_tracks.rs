@@ -22,8 +22,10 @@ pub fn track_hits(s: &Song, id: &str) -> Vec<TrackHit> {
 /// A source track's note as heard: song ticks, pitch and velocity.
 #[derive(Clone, Debug)]
 pub struct TrackHit { pub tick: f64, pub end: f64, pub p: i64 }
+/// Whether a MIDI track's instrument plays its notes: the first plug-in that isn't a MIDI device (DEV-12: MIDI
+/// devices before it play into it), as the app's session.rs reads it.
 pub fn instrument_of(t: &Track) -> bool {
-    let Some(s) = t.fx.first() else { return false };
+    let Some(s) = t.fx.iter().find(|s| !togeda_project::edit::is_note_fx(s)) else { return false };
     t.midi && s.inst && !(t.off || s.bypass || s.rack.as_ref().is_some_and(|r| t.racks.iter().any(|x| &x.id == r && x.bypass)))
 }
 /// kitTracks.ts oneShotProblem: whether a track can be a kit's source (None when it can).
