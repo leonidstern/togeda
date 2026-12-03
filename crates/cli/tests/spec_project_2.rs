@@ -189,7 +189,6 @@ fn fold_dry_only_says_what_it_would_do() {
 
 // FOLD-3, G-11
 #[test]
-#[ignore = "gap FOLD-3: `fold … --dry-run` folds for real and answers dryRun: true"]
 fn fold_with_the_global_dry_run_moves_nothing() {
     let sb = Sb::new("fold3b");
     let (main, v2) = fold_setup(&sb);
@@ -228,7 +227,6 @@ fn fold_refuses_a_project_the_window_has_open() {
 
 // G-34, FOLD-4
 #[test]
-#[ignore = "gap NEW: `fold <main> <missing>` takes the project in the current folder instead of failing not_found"]
 fn fold_with_an_unknown_other_project_is_not_found() {
     let sb = Sb::new("fold4c");
     let main = sb.new_project("Beat");
@@ -367,7 +365,6 @@ fn brief_with_the_same_text_is_nothing_changed() {
 
 // BRIEF-4
 #[test]
-#[ignore = "gap BRIEF-4: `brief --dry-run` says \"would change nothing\"; Notes are missing from the change lines"]
 fn brief_with_dry_run_lists_the_notes_change() {
     let sb = Sb::new("brief4");
     let p = sb.new_project("p");

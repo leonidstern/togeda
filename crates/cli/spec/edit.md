@@ -352,10 +352,6 @@ Like: Bitwig and Studio One's DAWproject export (Pro Tools users go through AAF 
 - COM-2: `1.5` and `1.1.5` are accepted and roll into the next beat or bar (`section 1.5 A` lands at 2.1.1).
 - COM-9: the command's own reason is lost to `nothing changed`: `heal` with nothing to heal, `scene --clear` on an
   empty slot, `strip` with nothing to strip, `trim --slip` at the file's edge.
-- COM-10/IMP-10: `import --dry-run` and `reverse --dry-run` copy or write files into Audio Files; `import` with a
-  bad `--track` copies the file before failing.
-- COM-13: `--dry-run`/`changes` miss `mix --active`, `send` levels, Main's automation, and scenes (`scene
-  from-sections --dry-run` says `would change nothing`).
 - IMP-9, MOVE-6, COPY-3: imported, moved and copied clips overlap the clips under them instead of replacing them.
 - MOVE-3: several clips with `--at` all go to the same bar.
 - MOVE-7: moving a clip into bars locked from Claude fails `nothing changed` (exit 1), not the lock (exit 4).

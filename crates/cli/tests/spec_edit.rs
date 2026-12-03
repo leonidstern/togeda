@@ -210,7 +210,6 @@ fn dry_run_lists_the_changes_and_writes_nothing() {
 }
 // COM-10, IMP-10
 #[test]
-#[ignore = "gap IMP-10: import --dry-run copies the file into Audio Files"]
 fn import_dry_run_copies_no_file() {
     let e = Env::new("imp10");
     let a = e.sine("a.wav", 48000, 2.0);
@@ -222,7 +221,6 @@ fn import_dry_run_copies_no_file() {
 }
 // IMP-10
 #[test]
-#[ignore = "gap IMP-10: import with a bad --track copies the file before failing"]
 fn import_on_error_copies_no_file() {
     let e = Env::new("imp10b");
     let a = e.sine("a.wav", 48000, 2.0);
@@ -232,7 +230,6 @@ fn import_on_error_copies_no_file() {
 }
 // COM-10
 #[test]
-#[ignore = "gap COM-10: reverse --dry-run writes the reversed file into Audio Files"]
 fn reverse_dry_run_writes_no_file() {
     let e = Env::new("rev_dry");
     let a = e.sine("a.wav", 48000, 4.0);
@@ -288,7 +285,6 @@ fn a_write_into_a_section_locked_from_claude_exits_four_and_saves_nothing() {
 }
 // COM-13
 #[test]
-#[ignore = "gap COM-13: --dry-run misses mix --active, send levels, Main's automation and scenes"]
 fn dry_run_shows_active_sends_main_automation_and_scenes() {
     let e = Env::new("com13");
     e.go("track", &["Kick"]);

@@ -5,7 +5,7 @@ use crate::args::Args;
 use crate::json::*;
 use crate::jsonparse::parse_ordered;
 use crate::project::{main_file_of, open, stamp, window_has};
-use crate::view::{change_line, changes, data};
+use crate::view::{change_line, changes, looking};
 use anyhow::{bail, Result};
 use std::collections::HashSet;
 use std::io::{Read, Seek, SeekFrom, Write};
@@ -39,7 +39,7 @@ struct Look { data: J, changes: Vec<(Key, Option<String>)> }
 fn look(file: &str) -> Result<Look> {
     let o = open(file)?;
     let sg = o.ed.song();
-    let d = data(&o, &sg);
+    let d = looking(&o, &sg);
     let ch = crate::hist::all_changes(&o.ed.doc).into_iter().map(|c| ((c.peer, c.counter), c.msg)).collect();
     Ok(Look { data: d, changes: ch })
 }

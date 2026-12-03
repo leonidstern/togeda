@@ -154,6 +154,9 @@ fn new_project(a: &Args, agent: &str) -> Result<String> {
     let name = a.str("name").unwrap_or_else(|| basename(&dir));
     if dir.is_dir() && std::fs::read_dir(&dir)?.filter_map(|e| e.ok()).any(|e| e.file_name().to_string_lossy().ends_with(".togeda")) { bail!("{} already has a project", dir.display()); }
     ops_alt::new_checks(&dir, a)?;
+    // --from is read before anything is made: a project that isn't there leaves no folder behind.
+    let from_src = match a.flags.get("from") { Some(from) => Some(open(&from.clone().unwrap_or_else(|| "true".into()))?), None => None };
+    if frames::DRY.load(Ordering::Relaxed) { return Ok(format!("would make the project \"{name}\" in {}", dir.display())); }
     for sub in ["Audio Files", "Bounced Files", "Backups"] { std::fs::create_dir_all(dir.join(sub))?; }
     let doc = loro::LoroDoc::new();
     togeda_project::edit::genesis(&doc, &name, true)?;
@@ -163,9 +166,7 @@ fn new_project(a: &Args, agent: &str) -> Result<String> {
     // --from <project>: a template (as File › Save as Template… makes): its tracks, groups and returns with their
     // plug-ins and settings, sends, routing, faders, pans, Main's level and plug-ins, tempo and signature; no clips,
     // audio or automation past the start. --sections brings its sections too.
-    if let Some(from) = a.flags.get("from") {
-        let from = from.clone().unwrap_or_else(|| "true".into());
-        let src = open(&from)?;
+    if let Some(src) = from_src {
         o.ed.make_template_from(&src.ed, false, a.has("sections"));
         o.plugins = src.plugins.clone();
         o.ed.commit();
@@ -276,16 +277,19 @@ pub(crate) fn run(mut argv: Vec<String>) -> Result<String> {
     } else { None };
     o.ed.doc.commit();
     let before = o.ed.doc.oplog_vv();
-    let look = if op.write && (dry || as_json) { let sg = o.ed.song(); Some(data(&o, &sg)) } else { None };
+    let look = if op.write && (dry || as_json) { let sg = o.ed.song(); Some(looking(&o, &sg)) } else { None };
     // Sections locked from Claude: a write run that changes them is refused, nothing saved.
     let guard = if op.write { ops_project::lock_guard(&o) } else { None };
     if op.write { ops_alt::set_icon(&mut o, &agent, &icon); }
     let r = (op.run)(&mut o, &a)?;
     if let Some(g) = guard { g.check(&o)?; }
     o.ed.doc.commit();
-    let chg = match &look { Some(l) if !o.read_only => { let sg = o.ed.song(); Some(changes(l, &data(&o, &sg))) } _ => None };
+    let chg = match &look { Some(l) if !o.read_only => { let sg = o.ed.song(); Some(changes(l, &looking(&o, &sg))) } _ => None };
     if op.write && !o.read_only {
-        if dry { return Ok(wrap(r.to_j(), chg.as_ref())); }
+        if dry {
+            if cmd == "version" && !as_json { return Ok(r.plain().replacen("saved version", "would save version", 1)); }
+            return Ok(wrap(r.to_j(), chg.as_ref()));
+        }
         if o.ed.doc.oplog_vv() == before && !o.comments_changed && !o.parts_changed { bail!("nothing changed (a protected track, or the same value)"); }
         save(&mut o)?;
     }
@@ -355,7 +359,7 @@ fn batch(rest: &[String], agent: &str, as_json: bool, dry: bool, icon: &Option<S
     o.ed.doc.commit();
     let before = o.ed.doc.oplog_vv();
     ops_alt::set_icon(&mut o, agent, icon);
-    let look = if dry || as_json { let sg = o.ed.song(); Some(data(&o, &sg)) } else { None };
+    let look = if dry || as_json { let sg = o.ed.song(); Some(looking(&o, &sg)) } else { None };
     let mut results: Vec<String> = Vec::new();
     for (i, line) in lines.iter().enumerate() {
         let w = words(line);
@@ -377,7 +381,7 @@ fn batch(rest: &[String], agent: &str, as_json: bool, dry: bool, icon: &Option<S
         }
     }
     o.ed.doc.commit();
-    let chg = match &look { Some(l) => { let sg = o.ed.song(); Some(changes(l, &data(&o, &sg))) } None => None };
+    let chg = match &look { Some(l) => { let sg = o.ed.song(); Some(changes(l, &looking(&o, &sg))) } None => None };
     if dry { return Ok(wrap(arr(results.into_iter().map(J::Str).collect()), chg.as_ref())); }
     if o.ed.doc.oplog_vv() != before { save(&mut o)?; }
     Ok(if as_json { wrap(arr(results.into_iter().map(J::Str).collect()), chg.as_ref()) } else { results.join("\n") })

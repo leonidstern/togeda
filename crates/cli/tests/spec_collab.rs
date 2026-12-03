@@ -359,7 +359,6 @@ fn comment_dry_run_saves_nothing() {
 }
 
 // CMA-13, RPL-10
-#[ignore = "gap CMA-13 (G6): --dry-run of comment and reply says \"would change nothing\" and --json changes is []"]
 #[test]
 fn dry_run_of_comment_and_reply_lists_what_it_would_add() {
     let e = Env::new("cma13b");

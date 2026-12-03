@@ -632,12 +632,6 @@ pub fn video(o: &mut Open, a: &Args) -> Result<Out> {
         if arg(0).is_none() || !src.exists() || !is_video(&src_s) { return Err(crate::util::usage("usage: togeda video <project> add <video.mov|mp4> [--in s] [--out s] [--at t] [--xf s]")); }
         let name = basename(&src);
         let dest = o.dir.join("Picture").join(&name);
-        if !dry() && resolve(&src_s) != resolve(&dest.to_string_lossy()) && !(dest.exists() && std::fs::metadata(&dest)?.len() == std::fs::metadata(&src)?.len()) {
-            std::fs::create_dir_all(dest.parent().unwrap())?;
-            let part = PathBuf::from(format!("{}.part", dest.display()));
-            std::fs::copy(&src, &part)?;
-            std::fs::rename(&part, &dest)?;
-        }
         let cur = current(o)?;
         if video_of(o).is_some() && cur.is_none() { need(o)?; }
         let mut list = cur.as_ref().map_or(CutList { w: 1920.0, h: 1080.0, fps: 25.0, shots: vec![], layers: vec![], env: None }, |c| c.list.clone());
@@ -666,7 +660,15 @@ pub fn video(o: &mut Open, a: &Args) -> Result<Out> {
         if let Some(nm) = fstr(a, "name") { shot.push(("name".into(), s(nm))); }
         let mut next = list.clone();
         next.shots.push(J::Obj(shot));
-        store(o, &agent, cur.as_ref(), &checked(&next)?, None)?;
+        let next = checked(&next)?;
+        // (copied only once nothing can refuse the add)
+        if !dry() && resolve(&src_s) != resolve(&dest.to_string_lossy()) && !(dest.exists() && std::fs::metadata(&dest)?.len() == std::fs::metadata(&src)?.len()) {
+            std::fs::create_dir_all(dest.parent().unwrap())?;
+            let part = PathBuf::from(format!("{}.part", dest.display()));
+            std::fs::copy(&src, &part)?;
+            std::fs::rename(&part, &dest)?;
+        }
+        store(o, &agent, cur.as_ref(), &next, None)?;
         let mut proxy = String::new();
         if let (Some(exe), false) = (&exe, dry()) {
             let stem_name = match name.rfind('.') { Some(i) => name[..i].to_string(), None => name.clone() };

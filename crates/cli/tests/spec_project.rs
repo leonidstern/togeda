@@ -172,7 +172,6 @@ fn dry_run_on_a_read_prints_would_change_nothing_not_its_answer() {
 
 // G-11, NEW-10
 #[test]
-#[ignore = "gap NEW-10: `new --dry-run` makes the project"]
 fn new_with_dry_run_creates_nothing() {
     let sb = Sb::new("g11new");
     let d = sb.p("p");
@@ -183,7 +182,6 @@ fn new_with_dry_run_creates_nothing() {
 
 // G-11, ALT-6
 #[test]
-#[ignore = "gap ALT-6: `alt new --dry-run` makes the alternative and prints \"would change nothing\""]
 fn alt_new_with_dry_run_writes_nothing() {
     let sb = Sb::new("g11alt");
     let p = sb.new_project("p");
@@ -838,7 +836,6 @@ fn new_from_keeps_track_order_groups_and_vcas() {
 
 // NEW-9
 #[test]
-#[ignore = "gap NEW-9: `new --from <missing>` fails but leaves the new empty folder"]
 fn new_from_a_missing_project_is_not_found_and_leaves_nothing_behind() {
     let sb = Sb::new("new9");
     let d = sb.p("copy");
@@ -902,7 +899,6 @@ fn info_with_json_is_the_same_object_as_json() {
 
 // INFO-3
 #[test]
-#[ignore = "gap INFO-3: VCAs, their members and mix groups are missing from info"]
 fn info_shows_vcas_and_mix_groups() {
     let sb = Sb::new("info3");
     let p = sb.new_project("p");
@@ -960,7 +956,6 @@ fn json_prints_the_project_as_pretty_json_with_its_parts() {
 
 // JSON-3
 #[test]
-#[ignore = "gap JSON-3: a track's VCA and mix group are missing from json"]
 fn json_has_a_tracks_vca_and_mix_group() {
     let sb = Sb::new("json3");
     let p = sb.new_project("p");
@@ -1012,7 +1007,6 @@ fn version_without_a_name_is_usage() {
 
 // VER-4
 #[test]
-#[ignore = "gap VER-4: `version --dry-run` says \"would change nothing\""]
 fn version_with_dry_run_says_it_would_save_the_version_and_saves_nothing() {
     let sb = Sb::new("ver4");
     let p = sb.new_project("p");
@@ -1178,7 +1172,6 @@ fn diff_with_no_named_runs_fails_and_says_to_use_since() {
 
 // DIFF-6
 #[test]
-#[ignore = "gap DIFF-6: changes to mix groups, VCAs, Notes and versions show up as \"no changes\""]
 fn diff_shows_mix_group_vca_notes_and_version_changes() {
     let sb = Sb::new("diff6");
     let p = sb.new_project("p");

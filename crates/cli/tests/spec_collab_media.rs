@@ -257,7 +257,6 @@ fn editing_with_no_cut_list_exits_3() {
 }
 
 // VID-3, COL-2
-#[ignore = "gap NEW: video add on a project whose picture is an svg fails but leaves the video copied into Picture/"]
 #[test]
 fn a_refused_video_add_leaves_picture_as_it_was() {
     let e = Env::new("vid3c");
@@ -615,7 +614,6 @@ fn groove_to_keeps_the_template_in_one_commit() {
 }
 
 // HEAR-3
-#[ignore = "gap HEAR-3 (G24): music --groove-to saves under --dry-run"]
 #[test]
 fn groove_to_under_dry_run_saves_nothing() {
     let e = Env::new("hear3b");
@@ -730,7 +728,6 @@ fn sounds_import_puts_the_pick_on_a_track_named_like_the_file() {
 }
 
 // HEAR-9
-#[ignore = "gap NEW: sounds --import --dry-run copies the file into Audio Files (the same flaw as offer, G19)"]
 #[test]
 fn sounds_import_dry_run_saves_and_copies_nothing() {
     let e = Env::new("hear9b");

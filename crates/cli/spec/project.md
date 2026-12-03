@@ -429,10 +429,6 @@ Like: Logic's "Create Track Stack" on many tracks at once, plus Togeda's Combine
 - NEW-3: `new --json` prints plain text, not the envelope.
 - NEW-5: `new` without a folder makes a project in the current folder.
 - NEW-8: `new --from` reorders tracks (a group moves above Audio 1) and drops VCAs.
-- NEW-9: `new --from <missing>` fails but leaves the new empty folder.
-- NEW-10 / G-11: `new --dry-run` makes the project.
-- ALT-6 / G-11: `alt new --dry-run` makes the alternative and prints "would change nothing".
-- FOLD-3 / G-11: `fold … --dry-run` folds for real (moves files, trashes folders) and answers `dryRun: true`.
 - REN-3: `rename <p> <track>` with no new name renames the track to "".
 - DEL-4: `delete <p>` with no target deletes a track whose name is "".
 - TRK-2, REN-4: duplicate track names are made; by-name commands then hit the first.
@@ -445,14 +441,9 @@ Like: Logic's "Create Track Stack" on many tracks at once, plus Togeda's Combine
 - ROUTE-3: a VCA's Output can be set (`route <p> <vca> --output Bass`), though a VCA carries no audio.
 - ROUTE-4: feedback loops (Kick → Snare → Kick) are accepted.
 - MG-3: `mix-group` with a taken name makes a second group of that name.
-- INFO-3, JSON-3, DIFF-6: VCAs, VCA membership and mix groups are missing from info, json and diff (diff says "no
-  changes"; --dry-run says "would change nothing").
-- BRIEF-4, DIFF-6: Notes changes are missing from --dry-run change lines and diff.
-- VER-4: `version --dry-run` says "would change nothing".
 - HIST-4: `history --json` result is one string, not a list.
 - BATCH-6: a batch whose writes change nothing exits 0.
 - SCH-2: the error schema still says locks are "in the Plan row" (removed 2026-12-02).
-
 ## Test plan
 
 All integration tests run the built binary (`env!("CARGO_BIN_EXE_togeda")`) in a temp HOME with the env above.

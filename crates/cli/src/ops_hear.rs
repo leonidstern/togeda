@@ -291,8 +291,8 @@ fn music(rest: &[String], agent: &str, dry: bool, as_json: bool, wrap: Wrap) -> 
         if l.len() > 32 { l.drain(..l.len() - 32); }
         o.ed.set_meta_loro("grooves", Some(crate::plan::j_loro(&arr(l))));
         o.ed.commit();
-        save(&mut o)?;
-        put(&mut out, "grooveSaved", Some(s(format!("{nm} in {} (Quantize › Groove, or togeda transform … quantize --groove \"{nm}\")", o.name))));
+        if !dry { save(&mut o)?; }
+        put(&mut out, "grooveSaved", Some(s(format!("{pre}{nm} in {} (Quantize › Groove, or togeda transform … quantize --groove \"{nm}\")", o.name, pre = if dry { "(dry run, not saved) " } else { "" }))));
     }
     put(&mut out, "bass", r.get("bass").cloned());
     put(&mut out, "top", r.get("top").cloned());

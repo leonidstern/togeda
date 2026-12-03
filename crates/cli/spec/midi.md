@@ -363,8 +363,6 @@ Like: Live Drum Rack from slices / Logic Quick Sampler; Togeda's Combine N Track
 ## Gaps
 
 - ALIAS-5: an audio clip in `alias` gives "nothing changed (a protected track…)" instead of naming the audio clip.
-- GEN-4/GEN-5: `changes` is empty and `--dry-run` says "would change nothing" when notes move without the count
-  changing (quantize, transpose, reverse, vary --rotate…); `diff` then says "no changes" after a real quantize.
 - GEN-10/XF-18: transpose, hold, strokes, feel and vary delete and re-add notes, so note ids change and comments on
   notes lose them.
 - MTRK-5: `--role weird` is accepted and silently gives no role.

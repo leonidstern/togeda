@@ -376,7 +376,6 @@ fn mains_automation_is_written_and_listed() {
 }
 // AUTO-8, COM-13
 #[test]
-#[ignore = "gap COM-13: Main's automation is missing from `changes`"]
 fn mains_automation_shows_in_changes() {
     let e = Env::new("auto8c");
     two_tracks(&e);

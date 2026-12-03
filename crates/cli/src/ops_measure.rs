@@ -241,7 +241,7 @@ fn analyze_op(o: &mut Open, a: &Args) -> Result<Out> {
         let then = analyze(&was, from.as_deref(), to.as_deref())?;
         let now = analyze(o, from.as_deref(), to.as_deref())?;
         let (sw, sn) = (songr(&was), songr(o));
-        let edits: Vec<String> = changes(&data(&was, &sw), &data(o, &sn)).iter().map(change_line).collect();
+        let edits: Vec<String> = changes(&looking(&was, &sw), &looking(o, &sn)).iter().map(change_line).collect();
         let heard = heard_diff(&then, &now);
         let edits = if edits.len() > 12 { let mut e: Vec<String> = edits[..12].to_vec(); e.push(format!("… and {} more (togeda diff)", edits.len() - 12)); e } else { edits };
         return Ok(Out::Json(obj(vec![

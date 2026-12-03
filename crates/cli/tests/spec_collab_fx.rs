@@ -553,7 +553,6 @@ fn offer_with_no_sounds_is_a_usage_error() {
 }
 
 // OFR-14
-#[ignore = "gap OFR-14 (G19): offer --dry-run copies new files into Audio Files and doesn't list the options as changes"]
 #[test]
 fn offer_dry_run_copies_no_file_and_lists_the_new_options() {
     let (e, p, clip) = fixture("ofr14");

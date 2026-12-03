@@ -114,7 +114,7 @@ fn diff(o: &mut Open, a: &Args) -> Result<Out> {
         };
     let sw = togeda_project::read::read_song(togeda_project::read::Inputs { doc: &was, project_id: None, name_hint: o.name.clone(), comments: None, versions: vec![], plugins: Default::default() });
     let now = song(o);
-    let c = changes(&data(o, &sw), &data(o, &now));
+    let c = changes(&looking(o, &sw), &looking(o, &now));
     t(if c.is_empty() { "no changes".to_string() } else { c.iter().map(change_line).collect::<Vec<_>>().join("\n") })
 }
 
@@ -153,7 +153,9 @@ pub fn add_audio(o: &mut Open, path: &str) -> Result<Added> {
     let bytes = fs::read(&p).map_err(|e| if e.kind() == std::io::ErrorKind::NotFound { anyhow!("ENOENT: no such file or directory, open '{}'", p.display()) } else { anyhow!("{}: {e}", p.display()) })?;
     let hash = sha256_hex(&bytes);
     let dir = o.dir.join("Audio Files");
-    fs::create_dir_all(&dir)?;
+    // Under --dry-run nothing is written: the file is read and described, not copied.
+    let dry = crate::frames::DRY.load(std::sync::atomic::Ordering::Relaxed);
+    if !dry { fs::create_dir_all(&dir)?; }
     let have = song(o).files.iter().find(|f| f.hash == hash && !f.deleted).cloned();
     let ext = p.extension().map_or(String::new(), |e| format!(".{}", e.to_string_lossy()));
     let name = stem(&p);
@@ -163,13 +165,19 @@ pub fn add_audio(o: &mut Open, path: &str) -> Result<Added> {
     let same = |q: &std::path::Path| fs::read(q).map(|b| b == bytes).unwrap_or(false);
     let mut i = 2;
     while target.exists() && !same(&target) { target = dir.join(format!("{name} {i}{ext}")); i += 1; }
-    if !target.exists() { fs::copy(&p, &target)?; }
+    if !dry && !target.exists() { fs::copy(&p, &target)?; }
     if have.is_none() { o.ed.add_file(&hash, &name, frames, None, true); }
     Ok(Added { hash, name: have.map_or(name, |h| h.name), frames })
 }
 fn import(o: &mut Open, a: &Args) -> Result<Out> {
     let at = match a.str("at") { Some(x) => tick_of(o, &x)?, None => 0.0 };
     let mut out = vec![];
+    // A track that isn't there, or a MIDI one, fails before any file is copied.
+    if let Some(r) = a.str("track").filter(|x| x != "new") {
+        let sg = song(o);
+        let tr = find_track(&sg, &r)?;
+        if tr.midi { bail!("{} is a MIDI track: audio goes on audio tracks (--track new)", tr.name); }
+    }
     for f in &a.pos {
         let file = add_audio(o, f)?;
         let tid = match a.str("track").filter(|x| x != "new") {

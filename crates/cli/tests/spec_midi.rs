@@ -151,14 +151,14 @@ fn a_json_write_answers_ok_command_result_and_changes() {
 
 // GEN-4 / GEN-5 (gap: a move that keeps the note count is not listed)
 #[test]
-#[ignore = "gap GEN-4/GEN-5: changes is empty and --dry-run says \"would change nothing\" when notes move without the count changing"]
 fn a_quantize_that_moves_notes_is_listed_in_dry_run_and_in_changes() {
     let h = Home::new("gen4b");
     let p = h.project();
     p.midi_track("Keys");
     let c = p.clip("Keys", 1, 1, OFF);
     let t = p.good("transform", &[&format!("#{c}"), "quantize", "--grid", "1/4", "--dry-run"]);
-    assert!(t.contains("notes moved: 4"), "{t}");
+    // (C#3 sits at 3.0 already: three of the four notes move)
+    assert!(t.contains("notes moved: 3"), "{t}");
     let j = p.run("transform", &[&format!("#{c}"), "quantize", "--grid", "1/4", "--json"]).json();
     assert!(!j["changes"].as_array().unwrap().is_empty(), "{j}");
     let d = p.good("diff", &[]);
@@ -167,7 +167,6 @@ fn a_quantize_that_moves_notes_is_listed_in_dry_run_and_in_changes() {
 
 // GEN-5 (new: a scale write lists nothing in `changes`)
 #[test]
-#[ignore = "gap NEW GEN-5: `scale --json` and `score --json` writes answer changes: []"]
 fn a_scale_or_score_write_lists_its_change() {
     let h = Home::new("gen5b");
     let p = h.project();
