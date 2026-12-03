@@ -65,7 +65,7 @@ perf() {
   fi
   local keep=()
   [ "${NIGHTLY_KEEP:-}" = 1 ] && [ $TESTS_FAILED = 0 ] && keep=(--keep)
-  [ -f "$PERF_JSON" ] && node tooling/nightly/baseline.mjs "$PERF_JSON" "$HISTORY" "${keep[@]}"
+  [ -f "$PERF_JSON" ] && node tooling/nightly/baseline.mjs "$PERF_JSON" "$HISTORY" ${keep[@]+"${keep[@]}"}  # macOS bash 3.2: an empty array is "unbound" under set -u
   return $rc
 }
 
