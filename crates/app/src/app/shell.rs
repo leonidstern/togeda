@@ -807,7 +807,7 @@ impl Shell {
                 let dr = doc.read(cx);
                 let (song, project) = (dr.song.clone(), dr.name().to_string());
                 // Tracks whose plug-ins were printed (the same list render_in_app prints: outboard gear left out).
-                let printed: std::collections::HashSet<String> = if o.printed { editor_core::hardware::split_gear(&song, editor_core::chains::print_tracks(&song)).1.into_iter().collect() } else { Default::default() };
+                let printed: std::collections::HashSet<String> = if o.printed { editor_core::hardware::split_gear(&song, editor_core::export::export_print_tracks(&song)).1.into_iter().collect() } else { Default::default() };
                 let (job, d) = (job.clone(), d.clone());
                 let st = status.downgrade();
                 cx.spawn(async move |_, cx| {

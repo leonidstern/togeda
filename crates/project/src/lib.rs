@@ -23,6 +23,7 @@ pub mod music;
 pub mod peer;
 pub mod read;
 pub mod schema;
+pub mod silence;
 pub mod smf;
 pub mod tempo;
 pub mod timecode;
