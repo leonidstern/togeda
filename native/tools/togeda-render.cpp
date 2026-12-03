@@ -2141,10 +2141,11 @@ static int deviceTest(int argc, char** argv) {
             else if ((k == 0x80 || k == 0x90) && on[c][p] > 0) --on[c][p];
         }
         for (auto& c : on) for (int x : c) stuck += x;
-        // The first 40 notes it made: start (s), pitch, velocity, length (s; -1 never ends).
+        // Every note it made: start (s), pitch, velocity, length (s; -1 never ends), channel (0-15). The CLI shows
+        // the first ones (all with --all) and writes them all to --out.
         std::string list;
         int listed = 0;
-        for (size_t i = 0; i < made.size() && listed < 40; ++i) {
+        for (size_t i = 0; i < made.size(); ++i) {
             const auto& e = made[i];
             if ((e.status & 0xF0) != 0x90 || !e.data2) continue;
             double len = -1;
@@ -2152,8 +2153,8 @@ static int deviceTest(int argc, char** argv) {
                 const auto& f = made[j];
                 if ((f.status & 15) == (e.status & 15) && (f.data1 & 127) == (e.data1 & 127) && ((f.status & 0xF0) == 0x80 || ((f.status & 0xF0) == 0x90 && !f.data2))) { len = (f.frame - e.frame) / rate; break; }
             }
-            char b[96];
-            std::snprintf(b, sizeof b, "%s[%.3f,%d,%d,%.3f]", listed ? "," : "", e.frame / rate, e.data1 & 127, e.data2, len);
+            char b[112];
+            std::snprintf(b, sizeof b, "%s[%.4f,%d,%d,%.4f,%d]", listed ? "," : "", e.frame / rate, e.data1 & 127, e.data2, len, e.status & 15);
             list += b;
             ++listed;
         }

@@ -315,7 +315,7 @@ out = { kind = "mix", dry = "in", wet = "sat * db(-duck * env * 4)" }
   against the ask: the dip under the sidechain (a kick on every beat, or `--side <audio>`), each `[mods]`
   output's range and cycle in beats, each display's range, a MIDI device's notes (start, pitch, velocity,
   length). `--set depth=12 --set mode=Tape` tries other knob settings, `--bpm` another tempo, `--out x.wav`
-  writes what it played (32-bit float). Run test after every change and fix every `!` line before you add it.
+  writes what it played (32-bit float; a MIDI device's notes as `.mid` or JSON). Run test after every change and fix every `!` line before you add it.
 - Stereo: every block runs once per channel with `in` that channel's input. `left` and `right` read the
   input's two sides from either channel, `channel` is 0 on the left and 1 on the right: mid/side is `mid =
   (left + right) / 2`, `side = (left - right) / 2`, back out `mid + side * (1 - 2 * channel)`; a widener can
@@ -355,7 +355,8 @@ out = { kind = "gain", input = "dc * amp * 0.08" }                  # voices add
   condition), reading `note`, `velocity`, `k`, `rand` (0..1, new each time), `beat`, `bpm` and the knobs; a made note
   lasts its `length`, or with none (0) ends as long after its start as the played note did. `[arp]` (alone, or after rules) plays held notes one at a time (`order` up, down, updown, played,
   random; `rate` in beats, `octaves`, `gate` 0..1 of a step). It goes on a MIDI track, before the instrument.
-  `device test` reports what its test phrase became and any note that never ends. Made notes on one pitch that
+  `device test` reports what its test phrase became and any note that never ends: the first 40 notes and how many
+  more (`--all` lists every one; `--out notes.mid` or `--out notes.json` writes them all). Made notes on one pitch that
   overlap: a later one starts it again and only the last end stops it; two within 20 ms of each other (a chord's
   note on the played key, bounces landing together) join into one note lasting to the later end.
 

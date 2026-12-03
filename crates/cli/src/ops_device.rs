@@ -229,8 +229,8 @@ pub fn global(rest: &[String]) -> Option<Result<String>> {
     if !["check", "blocks", "test", "save", "list"].contains(&sub) { return None; }
     let a = Args::parse(&rest[1..]);
     Some((|| -> Result<String> {
-        const TEST_USAGE: &str = "device test <file> [--in <audio>] [--side <audio>] [--set <knob>=<value> …] [--bpm n] [--out <wav>]";
-        let known: &[&str] = match sub { "check" => &["program"], "test" => &["in", "side", "set", "bpm", "out"], _ => &[] };
+        const TEST_USAGE: &str = "device test <file> [--in <audio>] [--side <audio>] [--set <knob>=<value> …] [--bpm n] [--out <wav|mid|json>] [--all]";
+        let known: &[&str] = match sub { "check" => &["program"], "test" => &["in", "side", "set", "bpm", "out", "all"], _ => &[] };
         if a.has("help") { return Ok(format!("usage: togeda {}", if sub == "test" { TEST_USAGE } else { OPS_DEVICE[0].usage })); }
         if let Some((k, _)) = a.order.iter().find(|(k, _)| !known.contains(&k.as_str()) && !GLOBAL_FLAGS.contains(&k.as_str())) {
             bail!("device {sub} has no --{k}{}", if known.is_empty() { String::new() } else { format!(" (it takes {})", known.iter().map(|k| format!("--{k}")).collect::<Vec<_>>().join(", ")) });
@@ -279,7 +279,9 @@ pub fn global(rest: &[String]) -> Option<Result<String>> {
                 { use std::io::Write; std::fs::OpenOptions::new().write(true).create_new(true).open(&tmp)?.write_all(d.program(Some(&values)).as_bytes())?; }
                 let mut args: Vec<String> = vec!["device".into(), tmp.to_string_lossy().into()];
                 if d.hears_sidechain() { args.push("--hears-side".into()); }
-                for k in ["in", "side", "out", "bpm"] { if k == "out" && dry() { continue; } if let Some(v) = a.str(k) { args.push(format!("--{k}")); args.push(v); } }
+                // A MIDI device's --out is its notes (.mid or JSON), written here from the list; a sound's is a WAV.
+                let midi = d.kind == "midi";
+                for k in ["in", "side", "out", "bpm"] { if k == "out" && (dry() || midi) { continue; } if let Some(v) = a.str(k) { args.push(format!("--{k}")); args.push(v); } }
                 let r = crate::hits::render_json(&args.iter().map(String::as_str).collect::<Vec<_>>());
                 let _ = std::fs::remove_file(&tmp);
                 let v = r?;
@@ -287,14 +289,21 @@ pub fn global(rest: &[String]) -> Option<Result<String>> {
                 let bpm = a.str("bpm").and_then(|b| b.parse::<f64>().ok()).filter(|b| *b > 0.0).unwrap_or(120.0);
                 if v.get("midi").and_then(serde_json::Value::as_bool) == Some(true) {
                     let stuck = f("stuck");
-                    let made = v.get("made").and_then(serde_json::Value::as_array).map(|l| l.iter().filter_map(|n| {
-                        let n = n.as_array()?;
-                        let g = |i: usize| n.get(i).and_then(serde_json::Value::as_f64).unwrap_or(0.0);
-                        Some(format!("{:.3}s {} v{}{}", g(0), pitch_name(g(1) as i64), g(2), if g(3) < 0.0 { " (never ends)".into() } else { format!(" {:.3}s", g(3)) }))
-                    }).collect::<Vec<_>>()).unwrap_or_default();
-                    return Ok(format!("{}\n{PHRASE}\nits {} notes became {}, the last {:.2} s in; the first ones (start, pitch, velocity 0-127, length):\n  {}{}", summary(&d), f("notesIn"), f("notesOut"), f("lastSeconds"),
-                        made.join("\n  "),
-                        if stuck > 0.0 { format!("\n! {stuck} notes never end: a rule's note must keep its played note's length") } else { String::new() }));
+                    let notes = made_notes(&v);
+                    let shown = if a.has("all") { notes.len() } else { notes.len().min(SHOWN) };
+                    let lines: Vec<String> = notes[..shown].iter().map(|n| format!("{:.3}s {} v{}{}", n.start, pitch_name(n.pitch), n.vel,
+                        if n.len < 0.0 { " (never ends)".into() } else { format!(" {:.3}s", n.len) })).collect();
+                    let cut = notes.len() - shown;
+                    let wrote = match a.str("out").filter(|_| !dry()) {
+                        Some(o) => { write_made(&o, &notes, bpm)?; format!("\nwrote {o} ({} notes{})", notes.len(), if o.to_lowercase().ends_with(".mid") { format!(", a MIDI file at {bpm} BPM") } else { ", JSON: start and length in seconds and beats".into() }) }
+                        None => String::new(),
+                    };
+                    return Ok(format!("{}\n{PHRASE}\nits {} notes became {}, the last {:.2} s in; {} (start, pitch, velocity 0-127, length):\n  {}{}{}{}", summary(&d), f("notesIn"), f("notesOut"), f("lastSeconds"),
+                        if cut > 0 { format!("the first {shown}") } else { "all of them".into() },
+                        lines.join("\n  "),
+                        if cut > 0 { format!("\n  … {cut} more not shown (--all lists every one, --out <file.mid|file.json> writes them)") } else { String::new() },
+                        if stuck > 0.0 { format!("\n! {stuck} notes never end: a rule's note must keep its played note's length") } else { String::new() },
+                        wrote));
                 }
                 let mut notes = vec![];
                 let inst = v.get("instrument").and_then(serde_json::Value::as_bool).unwrap_or(false);
@@ -350,6 +359,37 @@ const GLOBAL_FLAGS: &[&str] = &["dry"];
 const PHRASE: &str = "played the test phrase at 48 kHz (C3 = 60): C1, then C6 hard, then C3 soft (0.45 s each), a 10-note chord from C2 held 1.5 s with a bend up, \
     a 16-note run of sixteenths from C4 at 3.2 s, then E3 held by the sustain pedal until 5.5 s";
 
+/// How many notes `test` lists of a MIDI device's without --all.
+const SHOWN: usize = 40;
+
+/// A note a MIDI device made in `test`: start and length in seconds (length -1: never ends).
+#[derive(Clone, Debug, PartialEq)]
+struct Made { start: f64, pitch: i64, vel: i64, len: f64, ch: i64 }
+
+fn made_notes(v: &serde_json::Value) -> Vec<Made> {
+    v.get("made").and_then(serde_json::Value::as_array).map(|l| l.iter().filter_map(|n| {
+        let n = n.as_array()?;
+        let g = |i: usize| n.get(i).and_then(serde_json::Value::as_f64).unwrap_or(0.0);
+        Some(Made { start: g(0), pitch: g(1) as i64, vel: g(2) as i64, len: g(3), ch: g(4) as i64 })
+    }).collect()).unwrap_or_default()
+}
+
+/// `test --out` for a MIDI device: its notes as a .mid (at the test's tempo; a note that never ends lasts to the
+/// last one's end) or, any other name, as JSON.
+fn write_made(path: &str, notes: &[Made], bpm: f64) -> Result<()> {
+    let beats = |s: f64| s * bpm / 60.0;
+    let bytes = if path.to_lowercase().ends_with(".mid") {
+        let end = notes.iter().map(|n| n.start + n.len.max(0.0)).fold(0.0, f64::max);
+        let smf: Vec<_> = notes.iter().map(|n| togeda_project::smf::SmfNote { p: n.pitch, t: beats(n.start), d: beats(if n.len < 0.0 { end - n.start } else { n.len }).max(1.0 / 960.0), v: n.vel, ch: n.ch }).collect();
+        togeda_project::smf::write_smf(&[togeda_project::smf::SmfTrack { name: "Made".into(), notes: smf }], bpm, (4, 4))
+    } else {
+        let l: Vec<_> = notes.iter().map(|n| serde_json::json!({ "start": n.start, "startBeats": beats(n.start), "pitch": n.pitch, "name": pitch_name(n.pitch),
+            "velocity": n.vel, "length": n.len, "lengthBeats": if n.len < 0.0 { -1.0 } else { beats(n.len) }, "channel": n.ch })).collect();
+        (serde_json::to_string_pretty(&serde_json::json!({ "bpm": bpm, "notes": l }))? + "\n").into_bytes()
+    };
+    std::fs::write(path, bytes).map_err(|e| anyhow!("can't write {path}: {e}"))
+}
+
 fn pitch_name(n: i64) -> String {
     const N: [&str; 12] = ["C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"];
     format!("{}{}", N[n.rem_euclid(12) as usize], n.div_euclid(12) - 2)
@@ -377,9 +417,9 @@ fn set_values(d: &Device, a: &Args) -> Result<Vec<f64>> {
 }
 
 pub const OPS_DEVICE: &[Op] = &[
-    Op { name: "device", usage: "device <project> <track|main> add <file|name> [--at n] | edit <n> <file> | show <n> | export <n> <file> | save <n> | map <n> <output> <plug-in>/<parameter> [--depth v] | unmap <n> [<output> <plug-in>/<parameter>] | sidechain <n> <track>|none;  device check <file> [--program] | blocks | test <file> [--in <audio>] [--side <audio>] [--set <knob>=<value>] [--bpm n] [--out <wav>] | save <file> | list",
+    Op { name: "device", usage: "device <project> <track|main> add <file|name> [--at n] | edit <n> <file> | show <n> | export <n> <file> | save <n> | map <n> <output> <plug-in>/<parameter> [--depth v] | unmap <n> [<output> <plug-in>/<parameter>] | sidechain <n> <track>|none;  device check <file> [--program] | blocks | test <file> [--in <audio>] [--side <audio>] [--set <knob>=<value>] [--bpm n] [--out <wav|mid|json>] [--all] | save <file> | list",
         write: true,
-        help: "user devices (Max for Live style effects, instruments, MIDI devices and modulators written as a .togeda-device file: Togeda's blocks plus one-sample math, knobs from its params): add one to a track (kept in the project), replace it with a new version (knobs keep their settings), print its file, save it to My Devices, map a device's modulation output to another plug-in's knob on the track (--depth -1..1 of its range, around the knob's own value; unmap), pick the track a device hears as `sidechain` (that track's audio before its plug-ins); without a project: check a file, list the blocks and expr functions, hear it (`test`: what it played, level, DC, ring, CPU, the dip under a sidechain, mods' and displays' ranges, a MIDI device's notes; --set tries knob settings; --out writes what it played), save it to My Devices, list My Devices",
+        help: "user devices (Max for Live style effects, instruments, MIDI devices and modulators written as a .togeda-device file: Togeda's blocks plus one-sample math, knobs from its params): add one to a track (kept in the project), replace it with a new version (knobs keep their settings), print its file, save it to My Devices, map a device's modulation output to another plug-in's knob on the track (--depth -1..1 of its range, around the knob's own value; unmap), pick the track a device hears as `sidechain` (that track's audio before its plug-ins); without a project: check a file, list the blocks and expr functions, hear it (`test`: what it played, level, DC, ring, CPU, the dip under a sidechain, mods' and displays' ranges, a MIDI device's notes; --set tries knob settings; --out writes what it played, a MIDI device's notes as .mid or JSON; --all lists every note), save it to My Devices, list My Devices",
         run: device_op },
 ];
 
@@ -410,6 +450,26 @@ mod tests {
         let e = set_values(&d, &Args::parse(&["--set".into(), "wobble=1".into()])).unwrap_err().to_string();
         assert!(e.contains("no knob `wobble` (its knobs: depth, mode)"), "{e}");
         assert!(set_values(&d, &Args::parse(&["--set".into(), "mode=Warm".into()])).unwrap_err().to_string().contains("one of Clean, Tape"));
+    }
+    #[test]
+    fn a_midi_devices_notes_are_all_read_and_written_as_mid_or_json() {
+        let v: serde_json::Value = serde_json::from_str(&format!("{{\"made\":[{}]}}", (0..100).map(|i| format!("[{},60,90,0.25,0]", i as f64 * 0.5)).collect::<Vec<_>>().join(","))).unwrap();
+        let notes = made_notes(&v);
+        assert_eq!(notes.len(), 100, "every note, past the 40 shown");
+        assert_eq!(notes[1], Made { start: 0.5, pitch: 60, vel: 90, len: 0.25, ch: 0 });
+        let dir = std::env::temp_dir().join(format!("togeda-made-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let mid = dir.join("made.mid");
+        write_made(mid.to_str().unwrap(), &notes, 120.0).unwrap();
+        let back = togeda_project::smf::read_smf(&std::fs::read(&mid).unwrap()).unwrap();
+        assert_eq!(back[0].notes.len(), 100);
+        assert!((back[0].notes[1].t - 1.0).abs() < 1e-3 && (back[0].notes[1].d - 0.5).abs() < 1e-3, "beats at 120 BPM: {:?}", back[0].notes[1]);
+        let json = dir.join("made.json");
+        write_made(json.to_str().unwrap(), &notes, 120.0).unwrap();
+        let j: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(&json).unwrap()).unwrap();
+        assert_eq!(j["notes"].as_array().unwrap().len(), 100);
+        assert_eq!(j["notes"][1]["startBeats"].as_f64(), Some(1.0));
+        let _ = std::fs::remove_dir_all(&dir);
     }
     #[test]
     fn test_words_name_notes_beats_and_counts() {
