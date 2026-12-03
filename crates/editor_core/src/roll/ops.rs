@@ -70,13 +70,14 @@ pub fn resize_len(moving: &[Note], grab: &Note, raw_end: f64, g: &Geom, step: f6
 pub fn resize_start(moving: &[Note], grab: &Note, raw_start: f64, g: &Geom, step: f64, bar: f64, free: bool) -> Vec<Note> {
     let end = grab.t + grab.d;
     let start = snap_tick(raw_start, step, bar, free) - g.shift;
-    let new = start.clamp(0.0, end - min_len(step, free));
+    let new = start.min(end - min_len(step, free)).max(0.0);
     let dt = new - grab.t;
     moving
         .iter()
         .map(|n| {
-            let t = (n.t + dt).max(0.0);
-            Note { t, d: (n.t + n.d - t).max(min_len(step, free)), ..n.clone() }
+            // each note's start stops a step before its own end (or where it is, for a note already shorter)
+            let t = (n.t + dt).min(n.t + n.d - min_len(step, free).min(n.d)).max(0.0);
+            Note { t, d: n.t + n.d - t, ..n.clone() }
         })
         .collect()
 }
