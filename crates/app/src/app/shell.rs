@@ -92,6 +92,9 @@ pub(super) struct Shell {
     /// The layer a sheet sits on takes the keyboard when the sheet opens, so Esc closes it (web Sheet).
     sheet_focus: gpui::FocusHandle,
     sheet_new: bool,
+    /// The toast drawn over the Session View at the last render (its number), so its end redraws: the toast is
+    /// made while this view renders, so an observer's own copy would never see it come.
+    toast_drawn: Option<u64>,
     /// The missing plug-ins bar: closed for this visit, and its list shown.
     missing_closed: bool,
     missing_list: bool,
@@ -186,13 +189,16 @@ impl Shell {
         }
         // The toast over the Session View is drawn here: redraw when its message comes, goes or changes.
         {
-            let mut was: (Option<u64>, String) = (None, String::new());
+            let mut was = String::new();
             cx.observe(&timeline, move |this, t, cx| {
                 if !this.in_session { return; }
                 let t = t.read(cx);
                 let n = t.tb.toast.as_ref().map(|x| x.1);
                 let status = t.shared.status.lock().unwrap();
-                if n != was.0 || *status != was.1 { was = (n, status.clone()); drop(status); cx.notify(); }
+                let new_status = *status != was;
+                if new_status { was = status.clone(); }
+                drop(status);
+                if new_status || n != this.toast_drawn { cx.notify(); }
             }).detach();
         }
         let point_view = doc.clone().map(|doc| {
@@ -279,7 +285,7 @@ impl Shell {
         // The side panel opens on the tab it was closed on.
         if let (Some(tab), Some((_, _, side))) = (side_open, &panels) { side.update(cx, |s, cx| s.show(tab, cx)); }
         let plugin_pop = panels.as_ref().map(|p| { let d = p.1.clone(); cx.new(|cx| crate::panels::devices::PluginPop::new(d, cx)) });
-        let shell = Shell { plugin_pop, toolbar, browser_open, side_open, timeline, panels, doc, mix, session: None, in_session: false, roll, clip_view, point_view, detail, info, audio: None, sheet: None, export_cancel: None, editor_pic: None, share_behind: None, review_behind: None, opened: std::time::Instant::now(), loader_done: false, loader_wait: Default::default(), missing_closed: false, missing_list: false, conform_ask, win: None, behind: false, detail_grab: None, detail_drawn: 0.0, sheet_focus: cx.focus_handle(), sheet_new: false };
+        let shell = Shell { plugin_pop, toolbar, browser_open, side_open, timeline, panels, doc, mix, session: None, in_session: false, roll, clip_view, point_view, detail, info, audio: None, sheet: None, export_cancel: None, editor_pic: None, share_behind: None, review_behind: None, opened: std::time::Instant::now(), loader_done: false, loader_wait: Default::default(), missing_closed: false, missing_list: false, conform_ask, win: None, behind: false, detail_grab: None, detail_drawn: 0.0, sheet_focus: cx.focus_handle(), sheet_new: false, toast_drawn: None };
         Self::watch_qwerty(cx);
         shell.claim_sign_in(cx);
         shell
@@ -1128,6 +1134,7 @@ impl Render for Shell {
         let session_toast = if self.in_session && self.session.is_some() {
             self.timeline.update(cx, |t, cx| t.session_toast(window, cx))
         } else { None };
+        self.toast_drawn = if self.in_session { self.timeline.read(cx).tb.toast.as_ref().map(|x| x.1) } else { None };
         let main: gpui::AnyView = match (&self.session, self.in_session) {
             (Some(v), true) => {
                 self.timeline.update(cx, |t, cx| t.feed_mix(true, cx));
@@ -1473,6 +1480,8 @@ impl Shell {
             ("status", tl.shared.status.lock().unwrap().clone()),
             // The message the toast shows now (drawn by the timeline, or over the Session View), empty when none.
             ("toast", tl.tb.toast.as_ref().map_or(String::new(), |t| t.0.clone())),
+            // The toast's number as Session View last drew it: empty once a drawn toast's end redrew the view.
+            ("toast_drawn", self.toast_drawn.map_or(String::new(), |n| n.to_string())),
             // Explicit save: "edited" while the project has edits since its last Save (the info bar's Edited), else "saved".
             ("saved", tl.doc.as_ref().map_or("", |d| if d.read(cx).unsaved() { "edited" } else { "saved" }).to_string()),
             // A floating tool open over the timeline: Render with Plug-in, Quantize Audio, Strip Silence.
