@@ -121,6 +121,10 @@ follow, add one line here in the same PR.
   Five runner copies there (Leo 2026-12-01, "run 5", "do recs"): `mac-studio-1..5`, five jobs side by side; a
   job's database and ports come from `.github/runner/slot.sh` (per copy, never fixed), and the long manual jobs
   (GPUI bench, GPUI editor on a Mac) ask for `togeda-mac-heavy`, which only copy 1 carries.
+- Togeda Edge (Leo 2026-12-03, "can i always have edge build?"): after each merge to main that touches the app, the
+  Mac Studio's heavy runner builds "Togeda Edge" (`bundle.sh --edge`, own bundle id, port 47820, no updates) and installs
+  it in /Users/Shared/Togeda Edge (linked from /Applications), never over an open Edge (edge.yml, docs/dev/setup.md).
+  Togeda.app stays the released fallback.
 - **Heavy tests run on Leo's computer** (Leo 2026-10-29): CI's smoke job
   keeps only smoke; the other browser e2e tests
   run with `web/scripts/local-tests.sh`, optionally nightly. A new e2e test
