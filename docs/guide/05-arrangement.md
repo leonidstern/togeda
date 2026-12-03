@@ -297,7 +297,7 @@ showing. Click the name in its header to rename the clip. Below it:
 - **Gain**, **Fade In** and **Fade Out**, and the fade shape.
 - **Loop** makes an audio clip repeat, as Live's Loop switch: turn it on and
   drag the clip's right edge past the end of its audio, and the clip as it
-  was plays again and again. A dotted line with notches marks each pass.
+  was plays again and again. A small notch in the clip's top edge marks each pass.
   Turn it off and the clip plays straight through again, cut at the audio's
   end.
 - Select several audio clips and Clip View edits all of them, as Live's
@@ -834,11 +834,9 @@ with the keys down the left, the bars along the top and each note's velocity
 underneath. Agents can write notes too, through the same project file, and
 you refine them here.
 
-**See the part at a glance.** On the timeline a MIDI clip is a dark shade of
-its track's color, its notes in the color itself and spread over the clip's
-height, so a kick pattern, a bass line and a chord part read apart before you
-open them. Soft notes are faint and hard ones full, so accents and builds
-show. A dotted line with small notches marks each place the clip's loop starts
+**See the part at a glance.** On the timeline a MIDI clip is its track's
+color with its notes in white, spread over the clip's height, so a kick
+pattern, a bass line and a chord part read apart before you open them. A small notch in the clip's top edge marks each place its loop starts
 over, and a name too long for the clip wraps onto a second line instead of
 being cut. Selected time turns light blue with the notes dark, as on audio
 clips.

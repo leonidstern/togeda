@@ -975,11 +975,12 @@ follow, add one line here in the same PR.
   the same strength. Before that (web):
 - MIDI clips on the timeline (Leo 2026-11-30, look 2 of the MIDI clip page plus 3-6): a dark shade of the track
   color under the name bar with the notes in the track color (Bitwig/Logic), the clip's own pitch range filling the
-  body (rows up to 8 px), notes as strong as their velocity, a dotted line with notches where the loop (`ml`) starts
-  over, a name too long wrapping to more name-bar lines (MIDI clips; the hit test reads `DrawClip.head`). Clips fill
+  body (rows up to 8 px), notes as strong as their velocity, Live's notch in the clip's top edge where the loop (`ml`) starts
+  over (Leo 2026-12-03; was a dotted line with notches), a name too long wrapping to more name-bar lines (MIDI clips; the hit test reads `DrawClip.head`). Clips fill
   their grid cells exactly (Leo 2026-12-03, "fit perfectly in the grid", "check all alignments"): square, no gaps, no
   lines round them, the track line running on across them (Leo 2026-12-03, "i dont like that alignment"), a faint seam
-  only where one clip ends as the next starts; notes sit a device pixel beside grid and loop lines, solid white. Audio clips keep look D.
+  only where one clip ends as the next starts; notes sit a device pixel beside grid lines, solid white; the grid over clips is debossed and under the waveform and
+  notes; nothing under Main where it meets the Detail View's edge. Audio clips keep look D.
 - Waveforms like Logic (outer peak + inner RMS); clips solid in track color
   with a darker waveform. Native app (Leo 2026-12-02, W3 on the lab, "i like filled"): the peaks as one filled,
   smoothed shape, not 2 px bars, Clip View too; the ink 75 % of the way to black (V2). Clip gain is drawn as an
