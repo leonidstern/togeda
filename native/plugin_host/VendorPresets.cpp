@@ -341,8 +341,11 @@ std::vector<VendorFile> vendorPresetFiles(const VendorRoots& roots, const std::s
         }
     } else if (isMaker(vendor, "universal audio") || isMaker(vendor, "uadx")) {
         // <Library>/Application Support/Universal Audio/Plug-Ins/<id>.lunacomponent/algo.bundle/Contents/Resources/presets.
+        // Its files say "Acoustic_Gtr_Presence" for "Acoustic Gtr Presence".
+        const size_t from = out.size();
         if (const fs::path c = uaComponent(roots, name); !c.empty())
             walk(c / "algo.bundle" / "Contents" / "Resources" / "presets", {".json"}, limit, out);
+        for (size_t i = from; i < out.size(); ++i) std::replace(out[i].name.begin(), out[i].name.end(), '_', ' ');
     }
     std::sort(out.begin(), out.end(), [](const VendorFile& a, const VendorFile& b) {
         return a.folder != b.folder ? a.folder < b.folder : a.name < b.name;

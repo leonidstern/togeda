@@ -234,7 +234,7 @@ int main() {
     chunk.append(reinterpret_cast<const char*>(pv), 12);
     const std::string b64 = base64Encode(reinterpret_cast<const uint8_t*>(chunk.data()), chunk.size());
     const fs::path ua = root / "Application Support/Universal Audio/Plug-Ins";
-    put(ua / "uaudio_pultec_eqp-1a.lunacomponent/algo.bundle/Contents/Resources/presets/Acoustic Gtr.json",
+    put(ua / "uaudio_pultec_eqp-1a.lunacomponent/algo.bundle/Contents/Resources/presets/Acoustic_Gtr.json",
         "{\"plugin_id\": \"uaudio_pultec_eqp-1a\", \"chunk\": \"" + b64 + "\"}");
     put(ua / "uaudio_pultec.lunacomponent/algo.bundle/Contents/Resources/presets/Other.json", "{}");
     auto up = vendorPresetFiles(r, "Universal Audio (UADx)", "UADx Pultec EQP-1A EQ");

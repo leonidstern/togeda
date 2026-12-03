@@ -285,7 +285,10 @@ pub fn vendor_files_in(roots: &VendorRoots, vendor: &str, name: &str, limit: usi
             for d in dirs { walk_ext(&d.join("Presets"), "tide", limit, &mut out, &all); }
         }
     } else if v.contains("universal audio") || v.contains("uadx") {
+        // Its files say "Acoustic_Gtr_Presence" for "Acoustic Gtr Presence".
+        let from = out.len();
         if let Some(c) = ua_component(roots, name) { walk_ext(&c.join("algo.bundle/Contents/Resources/presets"), "json", limit, &mut out, &all); }
+        for f in &mut out[from..] { f.name = f.name.replace('_', " "); }
     }
     out.sort_by(|a, b| (&a.folder, &a.name).cmp(&(&b.folder, &b.name)));
     out.truncate(limit);
@@ -394,7 +397,7 @@ mod tests {
         put("Music/Eventide/UltraReverb/Presets/Halls/1 - Large Hall.tide", "{}");
         put("Music/Eventide/UltraTap/Presets/x.tide", "{}");
         let ua = "Application Support/Universal Audio/Plug-Ins";
-        put(&format!("{ua}/uaudio_pultec_eqp-1a.lunacomponent/algo.bundle/Contents/Resources/presets/Acoustic Gtr.json"), "{}");
+        put(&format!("{ua}/uaudio_pultec_eqp-1a.lunacomponent/algo.bundle/Contents/Resources/presets/Acoustic_Gtr.json"), "{}");
         put(&format!("{ua}/uaudio_pultec.lunacomponent/algo.bundle/Contents/Resources/presets/Other.json"), "{}");
         let r = VendorRoots { documents: vec![dir.path().join("Documents")], support: vec![dir.path().join("Application Support")], presets: vec![dir.path().join("Presets")], music: vec![dir.path().join("Music")] };
         let names = |v: Vec<PresetFile>| v.into_iter().map(|f| (f.folder, f.name)).collect::<Vec<_>>();
