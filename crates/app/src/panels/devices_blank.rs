@@ -57,8 +57,10 @@ impl DevicePanel {
         Ok(())
     }
 
-    /// Whether a blank card may open: not while Claude still works on the last device asked for, even after its card went.
+    /// Whether a blank card may open: not on a project opened Read-only (nothing Claude builds could be saved), nor
+    /// while Claude still works on the last device asked for, even after its card went.
     pub(crate) fn blank_free(&self, cx: &gpui::App) -> Result<(), String> {
+        if self.doc.read(cx).read_only { return Err("This project is Read-only: File › Save a Copy… to build a device.".into()); }
         let busy = self.blank.as_ref().is_some_and(|b| b.running) || self.building.as_ref().is_some_and(|th| self.doc.read(cx).agent_working(th));
         if busy { Err("Claude is still building the last device.".into()) } else { Ok(()) }
     }

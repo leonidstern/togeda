@@ -1351,6 +1351,10 @@ mod tests {
         let track = doc.read_with(cx, |d, _| d.song.tracks.iter().find(|t| t.kind == "audio").map(|t| t.id.clone()).unwrap());
         doc.update(cx, |d, cx| d.select_track(Some(track.clone()), cx));
         let panel = cx.new(|cx| DevicePanel::new(doc.clone(), cx));
+        // A project opened Read-only can't keep what Claude builds: no card.
+        doc.update(cx, |d, _| d.read_only = true);
+        assert!(panel.update(cx, |p, cx| p.new_device(cx)).unwrap_err().contains("Read-only"));
+        doc.update(cx, |d, _| d.read_only = false);
         panel.update(cx, |p, cx| p.new_device(cx)).unwrap();
         let lines = panel.read_with(cx, |p, cx| p.blank_lines(cx));
         assert_eq!(lines, vec![super::blank::Line { mine: false, words: editor_core::devices::greeting(false).into() }]);
