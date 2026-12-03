@@ -1184,7 +1184,7 @@ impl BrowserPanel {
         let phones = crate::info::tip(square("preview-on-click", "Preview on Click"), if on { "Preview on click is on" } else { "Preview on click is off" })
             .aria_toggled(if on { gpui::Toggled::True } else { gpui::Toggled::False })
             .when(on, |d| d.bg(theme::ca(theme::ACCENT, 0.15)))
-            .when(!on, |d| d.hover(|s| s.bg(theme::ca(theme::WHITE, 0.06))))
+            .when(!on, |d| d.hover(|s| s.bg(theme::ca(theme::WHITE, 0.06))).active(|s| s.bg(theme::ca(theme::WHITE, 0.12))))
             .child(icon::glyph(icon::Icon::Headphones, 16).text_color(theme::c(if on { theme::ACCENT } else { theme::FG_2 })))
             .on_click(move |_, _, cx| {
                 v1.update(cx, |this, cx| {

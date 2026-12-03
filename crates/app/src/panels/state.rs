@@ -34,8 +34,9 @@ pub enum DocEvent {
     OpenPin(String),
     /// A menu's Add Comment… or Ask Agent…: the Chat's box takes the keyboard for `Doc::draft`.
     Compose,
-    /// A header's chat button or Show Chat for …: the Chat opens, narrowed to `Doc::narrow`.
-    ShowChat,
+    /// A header's chat button or Show Chat for …: the Chat opens, narrowed to `Doc::narrow`; `again`: it was
+    /// already narrowed there, so a second click on the same button closes it (a button that opens a panel toggles it).
+    ShowChat { again: bool },
     /// Bring Back Tracks… on this version (its menu, the Preview banner): the shell shows the tracks to pick.
     BringBack(String),
     /// The Chat's New Comment pop-up picked a place; the timeline knows the selection and the playhead.
@@ -131,7 +132,16 @@ pub struct Doc {
     /// Each track's (and the picture's) message count and whether one is new, kept until the comments, the song or
     /// the reads change, so the headers read it every frame without reading the comments again.
     chats: std::cell::RefCell<Option<(ChatStamp, Rc<std::collections::HashMap<String, (usize, bool)>>)>>,
+    /// The Chat's threads (the project's and the reviewers'), kept until the comments doc or the reviews change: the
+    /// info bar, the headers and the Chat read them on every frame (a pointer move redraws the info bar), and reading
+    /// the comments doc is ~10 ms with a few hundred comments.
+    threads: std::cell::RefCell<Option<(ThreadStamp, Rc<Vec<project::types::Thread>>, Rc<Vec<project::types::Thread>>)>>,
+    /// The unread count, kept until the threads or the reads change.
+    unread: std::cell::Cell<Option<(ThreadStamp, u64, usize)>>,
 }
+
+/// What the Chat's threads were read from: the comments doc (its size, and which doc), the reviews.
+type ThreadStamp = (usize, usize, usize, usize);
 
 /// What the chat counts were read from: the comments doc's size, the song, the reads.
 type ChatStamp = (usize, usize, u64, usize, usize);
@@ -173,7 +183,7 @@ impl Doc {
         if !editor_core::track_layout::hidden_of(edit.project_id(), &edit.path).is_empty() {
             editor_core::track_layout::keep_hidden(edit.project_id(), &edit.path, &hidden);
         }
-        Doc { edit, song, reads, review_data: vec![], pick_spot: false, carry: None, user, selected_track: None, device_pick: None, selected_clips: Default::default(), track_sel: vec![], hidden, remote_edits: 0, kept_edits: BTreeSet::new(), hear_before: None, preview: None, proc_preview: None, last_step: None, range: None, insert: None, draft: None, agent: Default::default(), online: Default::default(), read_only: false, narrow: None, chats: Default::default() }
+        Doc { edit, song, reads, review_data: vec![], pick_spot: false, carry: None, user, selected_track: None, device_pick: None, selected_clips: Default::default(), track_sel: vec![], hidden, remote_edits: 0, kept_edits: BTreeSet::new(), hear_before: None, preview: None, proc_preview: None, last_step: None, range: None, insert: None, draft: None, agent: Default::default(), online: Default::default(), read_only: false, narrow: None, chats: Default::default(), threads: Default::default(), unread: Default::default() }
     }
     /// Opens a project folder or a .togeda.
     pub fn open(path: &Path, user: &str) -> anyhow::Result<Doc> {
@@ -184,24 +194,53 @@ impl Doc {
     pub fn chat_counts(&self) -> Rc<std::collections::HashMap<String, (usize, bool)>> {
         let stamp = (self.edit.ed.comments_stamp(), Rc::as_ptr(&self.song) as usize, self.reads.all.to_bits(), self.reads.threads.len(), self.review_data.len());
         if let Some((s, c)) = self.chats.borrow().as_ref() && *s == stamp { return c.clone(); }
-        let c = Rc::new(editor_core::chat::chat_counts(&self.song, &self.chat_threads(), &self.reads, &self.user));
+        let c = Rc::new(editor_core::chat::chat_counts(&self.song, &self.threads_kept(), &self.reads, &self.user));
         *self.chats.borrow_mut() = Some((stamp, c.clone()));
         c
     }
     /// The Chat narrowed to a track or the picture (a header's chat button, Show Chat for …): the Chat opens on it.
     pub fn show_chat_for(&mut self, key: String, name: String, cx: &mut Context<Self>) {
+        let again = self.narrow.as_ref().is_some_and(|n| n.0 == key);
         self.narrow = Some((key, name));
-        cx.emit(DocEvent::ShowChat);
+        cx.emit(DocEvent::ShowChat { again });
         cx.notify();
     }
     fn reads_key(edit: &EditDoc) -> String { edit.project_id().map_or_else(|| edit.name.clone(), str::to_string) }
     /// Comments with something new for this person.
-    pub fn unread(&self) -> usize { editor_core::chat::unread_count(&self.chat_threads(), &self.reads, &self.user) }
+    pub fn unread(&self) -> usize {
+        let (stamp, reads) = (self.thread_stamp(), self.reads_stamp());
+        if let Some((s, r, n)) = self.unread.get() && s == stamp && r == reads { return n; }
+        let n = editor_core::chat::unread_count(&self.threads_kept(), &self.reads, &self.user);
+        self.unread.set(Some((stamp, reads, n)));
+        n
+    }
     /// What the Chat lists: the project's comments and the reviewers' that came back (reviewback.rs).
-    pub fn chat_threads(&self) -> Vec<project::types::Thread> {
-        let own = self.edit.ed.threads();
-        if self.review_data.is_empty() { return own; }
-        editor_core::reviewback::merged(own, editor_core::reviewback::threads(&self.song, &self.review_data))
+    pub fn chat_threads(&self) -> Vec<project::types::Thread> { self.threads_kept().as_ref().clone() }
+    /// The same, shared: read again only when the comments doc or the reviews changed.
+    pub fn threads_kept(&self) -> Rc<Vec<project::types::Thread>> { self.kept_threads().1 }
+    /// The project's own comment threads (no reviewers'), shared and kept the same way.
+    pub fn own_threads(&self) -> Rc<Vec<project::types::Thread>> { self.kept_threads().0 }
+    fn kept_threads(&self) -> (Rc<Vec<project::types::Thread>>, Rc<Vec<project::types::Thread>>) {
+        let stamp = self.thread_stamp();
+        if let Some((s, own, all)) = self.threads.borrow().as_ref() && *s == stamp { return (own.clone(), all.clone()); }
+        let own = Rc::new(self.edit.ed.threads());
+        let all = if self.review_data.is_empty() { own.clone() } else {
+            Rc::new(editor_core::reviewback::merged(own.as_ref().clone(), editor_core::reviewback::threads(&self.song, &self.review_data)))
+        };
+        *self.threads.borrow_mut() = Some((stamp, own.clone(), all.clone()));
+        (own, all)
+    }
+    fn thread_stamp(&self) -> ThreadStamp {
+        let doc = self.edit.ed.comments.as_ref().map_or(0, |c| c as *const _ as usize);
+        // The reviewers' threads name the song's sections: a new song reads them again.
+        let song = if self.review_data.is_empty() { 0 } else { Rc::as_ptr(&self.song) as usize };
+        (self.edit.ed.comments_stamp(), doc, self.review_data.as_ptr() as usize ^ self.review_data.len(), song)
+    }
+    /// The reads as one number: Mark All Read or a thread read changes it.
+    fn reads_stamp(&self) -> u64 {
+        self.reads.threads.iter().fold(self.reads.all.to_bits() ^ self.reads.threads.len() as u64, |h, (k, v)| {
+            h.rotate_left(7) ^ v.to_bits() ^ k.len() as u64
+        })
     }
     /// Everything so far is read (the Chat opened, or Mark All Read).
     /// What the Chat shows is read: everything, or narrowed to a track or the picture only that one's threads.
@@ -210,8 +249,8 @@ impl Doc {
         match &self.narrow {
             None => self.reads.mark_all(now),
             Some((key, _)) => {
-                let ids: Vec<String> = self.chat_threads().into_iter()
-                    .filter(|t| editor_core::chat::chat_key(&self.song, &t.anchor).as_deref() == Some(key.as_str())).map(|t| t.id).collect();
+                let ids: Vec<String> = self.threads_kept().iter()
+                    .filter(|t| editor_core::chat::chat_key(&self.song, &t.anchor).as_deref() == Some(key.as_str())).map(|t| t.id.clone()).collect();
                 self.reads.mark(&ids, now);
             }
         }
@@ -559,5 +598,19 @@ mod tests {
         let a = list.iter().find(|p| p.name == "Song A").unwrap();
         assert_eq!(a.alternatives.len(), 1);
         assert_eq!(a.alternatives[0].name, "Faster");
+    }
+
+    #[test]
+    fn the_chats_threads_are_read_once_until_a_comment_changes() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = crate::fixture::make_project(dir.path(), "Kept").unwrap().togeda;
+        let mut d = Doc::new(EditDoc::open(&file, "anna").unwrap(), "anna".into());
+        d.edit.ed.add_comment(&serde_json::json!({"k": "song"}), "first", &[], None);
+        let (a, b) = (d.threads_kept(), d.threads_kept());
+        assert!(Rc::ptr_eq(&a, &b), "a redraw with nothing new reads the comments doc again");
+        assert_eq!(d.unread(), 0, "my own comment isn't new to me");
+        d.edit.ed.add_comment(&serde_json::json!({"k": "song"}), "second", &[], None);
+        let c = d.threads_kept();
+        assert!(!Rc::ptr_eq(&a, &c) && c.len() == 2, "a new comment is read");
     }
 }

@@ -174,7 +174,8 @@ shared with you show once you sign in.
   - On the right: the
     icons for **Version History**, **Share**, **Export** and
     **Import**. Point at an icon, and the info bar names it. The Chat opens
-    from **Chat** in the info bar.
+    from **Chat** in the info bar, ready for you to type. Click it again to
+    close it.
   - In a narrow window, the icons on the right move into a **More** menu. In
     a browser, **More** also holds the menus that the Mac app has in its
     menu bar.

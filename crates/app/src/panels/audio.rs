@@ -193,7 +193,7 @@ impl AudioMenu {
             let (bar, in_bar) = ((beat / 4.0).floor() as i64 + 1, beat % 4.0 + 1.0);
             let frame = l.frame;
             list = list.child(div().id(("audio-drop", i)).flex().gap(theme::sp(2.)).px(theme::sp(1.)).rounded(px(theme::R1)).cursor_pointer()
-                .hover(|s| s.bg(theme::ca(theme::WHITE, 0.06)))
+                .hover(|s| s.bg(theme::ca(theme::WHITE, 0.06))).active(|s| s.bg(theme::ca(theme::WHITE, 0.12)))
                 .on_click(cx.listener(move |_, _, _, cx| cx.emit(AudioEvent::Jump(frame))))
                 .child(div().flex_none().text_color(theme::c(theme::FG_2)).child(format!("{bar}.{}", in_bar.floor() as i64)))
                 .child(div().min_w_0().child(audio::drop_text(l))));
@@ -379,7 +379,7 @@ impl AudioMenu {
                     let id = id.clone();
                     let by = if m.by.is_empty() { String::new() } else { format!(" · added by {}", m.by.join(", ")) };
                     list = list.child(div().id(("audio-missing", n)).flex().flex_wrap().gap(theme::sp(1.)).px(theme::sp(1.)).rounded(px(theme::R1)).cursor_pointer()
-                        .hover(|s| s.bg(theme::ca(theme::WHITE, 0.06)))
+                        .hover(|s| s.bg(theme::ca(theme::WHITE, 0.06))).active(|s| s.bg(theme::ca(theme::WHITE, 0.12)))
                         .on_click(cx.listener(move |_, _, _, cx| cx.emit(AudioEvent::Track(id.clone()))))
                         .child(div().text_color(theme::c(theme::WARNING)).child(m.name.clone()))
                         .child(div().text_color(theme::c(theme::FG_3)).child(format!("· {track}{by}"))));
@@ -395,7 +395,7 @@ impl AudioMenu {
             for (i, h) in top.into_iter().enumerate() {
                 let track = h.track.clone();
                 list = list.child(div().id(("audio-heavy", i)).flex().gap(theme::sp(2.)).px(theme::sp(1.)).rounded(px(theme::R1)).cursor_pointer()
-                    .hover(|s| s.bg(theme::ca(theme::WHITE, 0.06)))
+                    .hover(|s| s.bg(theme::ca(theme::WHITE, 0.06))).active(|s| s.bg(theme::ca(theme::WHITE, 0.12)))
                     .on_click(cx.listener(move |_, _, _, cx| cx.emit(AudioEvent::Track(track.clone()))))
                     .child(div().flex_1().min_w_0().child(format!("{} · {}", h.name, h.track_name)))
                     .child(div().flex_none().text_color(theme::c(theme::FG_2)).child(if h.asleep { "Asleep".to_string() } else { format!("{:.*}%", if h.load < 0.1 { 1 } else { 0 }, h.load * 100.0) })));

@@ -499,6 +499,12 @@ pub async fn connect_counting(op: &Opened, data_dir: &Path, buffer: u32, loading
 }
 
 impl Live {
+    /// A click on a plug-in (its card's window button, its header line): its window opens, or closes when it is open
+    /// already (Leo 2026-12-03, "plugin window one click open second should close").
+    pub fn toggle_editor(&self, track: &str, key: &str) {
+        let close = self.windows.lock().unwrap().is_open(track, key);
+        let _ = self.client.send(&applink::msg::ClientMsg::Editor { track: track.into(), key: key.into(), close });
+    }
     /// Run `f` on the connection's runtime (the editor's executor is not tokio; applink's futures need it).
     pub async fn on_runtime<T: Send + 'static>(&self, f: impl std::future::Future<Output = T> + Send + 'static) -> Result<T> {
         self.handle.spawn(f).await.map_err(|e| anyhow!("stopped: {e}"))

@@ -17,7 +17,7 @@ impl Timeline {
     pub(in crate::app) fn refresh_pins(&mut self, cx: &mut Context<Self>) {
         let Some(doc) = self.doc.clone() else { return };
         let d = doc.read(cx);
-        self.pins = pins::pins(&d.song, &d.editor().threads());
+        self.pins = pins::pins(&d.song, &d.own_threads());
         // A card whose comment is gone closes.
         if let Some(o) = &self.pin_open {
             let id = o.card.read(cx).thread().to_string();

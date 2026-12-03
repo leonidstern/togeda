@@ -165,11 +165,10 @@ impl Timeline {
             }
             return;
         }
-        // A double-click on a plug-in opens its window (Inserts.tsx).
-        if dbl && !l.rack {
-            if let Some(live) = self.live() { let _ = live.client.send(&applink::msg::ClientMsg::Editor { track: id.clone(), key: key.clone() }); }
-            return;
-        }
+        // A click on a plug-in opens its window and the next one closes it, as Pro Tools' inserts (Leo 2026-12-03, "plugin
+        // window one click open second should close"): on letting go without a move (`ins_up`); a double-click's second
+        // press is that next click.
+        if dbl && !l.rack { return; }
         // The name: it may be dragged to another place or track.
         self.ins_drag = Some(InsDrag { track: id, unit: key, name: l.name.clone(), x0: x, y0: y, moved: false });
     }
@@ -268,7 +267,10 @@ impl Timeline {
     pub(super) fn ins_up(&mut self, alt: bool, cx: &mut Context<Self>) {
         let over = self.ins_over.take();
         let Some(d) = self.ins_drag.take() else { return };
-        if !d.moved { return; }
+        if !d.moved {
+            if !d.unit.starts_with("rack:") && let Some(live) = self.live() { live.toggle_editor(&d.track, &d.unit); }
+            return;
+        }
         if let Some(o) = over { self.drop_unit(&d.track, &d.unit, &d.name, &o, alt, cx); }
         cx.notify();
     }
@@ -381,7 +383,7 @@ impl Timeline {
             let running = self.live().is_some_and(|l| l.chains.lock().unwrap().slot(track, &s.key).is_some_and(|x| x.status == "ok"));
             let (tid, k) = (tid.clone(), k.clone());
             v.push(MenuItem::new("Show Plug-in Window", act(Box::new(move |t, _| {
-                if let Some(l) = t.live() { let _ = l.client.send(&applink::msg::ClientMsg::Editor { track: tid.clone(), key: k.clone() }); }
+                if let Some(l) = t.live() { let _ = l.client.send(&applink::msg::ClientMsg::Editor { track: tid.clone(), key: k.clone(), close: false }); }
             }))).disabled(!running));
         }
         {

@@ -221,7 +221,11 @@ impl Shell {
         // place and taking the keyboard, also when the side panel was closed or on History (the old app's commentOn).
         if let Some(d) = &doc {
             cx.subscribe(d, |s: &mut Shell, _, ev: &crate::panels::DocEvent, cx| {
-                if matches!(ev, crate::panels::DocEvent::Compose | crate::panels::DocEvent::ShowChat) { s.show_side("chat", cx); }
+                match ev {
+                    crate::panels::DocEvent::ShowChat { again: true } if s.side_open == Some("chat") => s.set_side(None, cx),
+                    crate::panels::DocEvent::Compose | crate::panels::DocEvent::ShowChat { .. } => s.show_side("chat", cx),
+                    _ => {}
+                }
             }).detach();
         }
         timeline.update(cx, |t, _| t.in_shell = true);
@@ -275,6 +279,12 @@ impl Shell {
     /// The project's document, its timeline and whether an export is running (the tabs ask).
     pub(in crate::app) fn doc(&self) -> Option<Entity<Doc>> { self.doc.clone() }
     pub(in crate::app) fn timeline(&self) -> Entity<Timeline> { self.timeline.clone() }
+    /// The side panel's tab when open ("chat" or "versions").
+    #[cfg(test)]
+    pub(in crate::app) fn side_open(&self) -> Option<&'static str> { self.side_open }
+    /// The Chat's box has the keyboard.
+    #[cfg(test)]
+    pub(in crate::app) fn chat_box_focused(&self, window: &Window, cx: &App) -> bool { self.panels.as_ref().is_some_and(|p| p.2.read(cx).box_focused(window, cx)) }
     #[cfg(feature = "shots")]
     pub(in crate::app) fn devices(&self) -> Option<Entity<DevicePanel>> { self.panels.as_ref().map(|p| p.1.clone()) }
     pub(in crate::app) fn browser(&self) -> Option<Entity<BrowserPanel>> { self.panels.as_ref().map(|p| p.0.clone()) }
@@ -1012,7 +1022,7 @@ impl Shell {
                     let (id, doc) = (id.clone(), self.doc.clone());
                     let by = if m.by.is_empty() { String::new() } else { format!(" · added by {}", m.by.join(", ")) };
                     rows = rows.child(div().id(("missing", n)).flex().flex_wrap().gap(theme::sp(1.)).px(theme::sp(1.)).rounded(px(theme::R1))
-                        .hover(|s| s.bg(theme::ca(theme::WHITE, 0.06)))
+                        .hover(|s| s.bg(theme::ca(theme::WHITE, 0.06))).active(|s| s.bg(theme::ca(theme::WHITE, 0.12)))
                         .on_click(cx.listener(move |this, _, _, cx| {
                             this.timeline.update(cx, |t, cx| { t.show_track(&id); cx.notify(); });
                             if let Some(d) = &doc { let id = id.clone(); d.update(cx, |d, cx| { d.select_track(Some(id), cx); cx.emit(crate::panels::DocEvent::TrackView); }); }
@@ -1033,6 +1043,10 @@ impl Shell {
                     .on_click(cx.listener(|this, _, _, cx| { this.missing_closed = true; cx.notify(); }))))
             .child(rows)
             .into_any_element())
+    }
+    /// The side panel is open on the Chat.
+    fn chat_showing(&self, cx: &App) -> bool {
+        self.side_open == Some("chat") && self.panels.as_ref().is_some_and(|(_, _, s)| s.read(cx).chat_open())
     }
     /// View › Show Comments, Notes, Version History, Undo History: the side panel on that tab.
     fn show_side(&mut self, tab: &str, cx: &mut Context<Self>) {
@@ -1223,7 +1237,8 @@ impl Render for Shell {
             .on_action(cx.listener(|this, _: &commands::AppSettings, window, cx| this.open_app_settings(window, cx)))
             .on_action(cx.listener(|this, _: &commands::SendFeedback, window, cx| this.open_feedback(window, cx)))
             .on_action(cx.listener(|this, _: &commands::KeyboardShortcuts, window, cx| this.open_shortcuts(window, cx)))
-            .on_action(cx.listener(|this, _: &commands::ShowComments, _, cx| this.show_side("chat", cx)))
+            // The info bar's Chat button and View › Show Comments toggle it: a second press closes the Chat it opened.
+            .on_action(cx.listener(|this, _: &commands::ShowComments, _, cx| if this.chat_showing(cx) { this.set_side(None, cx) } else { this.show_side("chat", cx) }))
             .on_action(cx.listener(|this, _: &commands::ShowNotes, _, cx| this.show_side("notes", cx)))
             .on_action(cx.listener(|this, _: &commands::ShowVersionHistory, _, cx| this.show_side("versions", cx)))
             .on_action(cx.listener(|this, _: &commands::ShowUndoHistory, _, cx| this.show_side("undo", cx)))

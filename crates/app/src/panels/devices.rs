@@ -496,7 +496,7 @@ impl DevicePanel {
     }
     fn open_window(&self, track: &str, key: &str, cx: &gpui::App) {
         if let Some(live) = self.live.as_ref().and_then(|f| f(cx)) {
-            let _ = live.client.send(&ClientMsg::Editor { track: track.into(), key: key.into() });
+            live.toggle_editor(track, key);
         }
     }
     /// A card's foot text (latency, CPU, or the parameter count).

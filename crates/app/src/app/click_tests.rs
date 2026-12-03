@@ -327,3 +327,26 @@ fn the_selected_track_is_lit_and_only_it(cx: &mut TestAppContext) {
     assert!(lit[1], "{lit:?}");
     assert_eq!(lit.iter().filter(|x| **x).count(), 1, "{lit:?}");
 }
+
+#[gpui::test]
+fn the_chat_button_opens_the_chat_with_its_box_typing_and_a_second_press_closes_it(cx: &mut TestAppContext) {
+    let (shell, _t, _doc, cx, _dir) = open_shell(cx);
+    let show = |cx: &mut VisualTestContext| { cx.dispatch_action(commands::ShowComments); cx.run_until_parked(); };
+    show(cx);
+    assert_eq!(shell.read_with(cx, |s, _| s.side_open()), Some("chat"), "the first press opens the Chat");
+    let typing = shell.update_in(cx, |s, window, cx| s.chat_box_focused(window, cx));
+    assert!(typing, "the Chat opens with its box taking the keyboard");
+    show(cx);
+    assert_eq!(shell.read_with(cx, |s, _| s.side_open()), None, "the second press closes it");
+}
+
+#[gpui::test]
+fn a_tracks_chat_button_pressed_again_closes_the_chat(cx: &mut TestAppContext) {
+    let (shell, t, doc, cx, _dir) = open_shell(cx);
+    let id = t.read_with(cx, |t, _| t.data.project.tracks[0].id.clone());
+    let press = |cx: &mut VisualTestContext| { doc.update(cx, |d, cx| d.show_chat_for(id.clone(), "Drums".into(), cx)); cx.run_until_parked(); };
+    press(cx);
+    assert_eq!(shell.read_with(cx, |s, _| s.side_open()), Some("chat"));
+    press(cx);
+    assert_eq!(shell.read_with(cx, |s, _| s.side_open()), None, "the same track's button closes it");
+}
