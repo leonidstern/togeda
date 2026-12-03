@@ -225,7 +225,7 @@ pub fn looking(o: &Open, s: &Song) -> J {
         }
         // The tempo and meter maps, so a time edit that only moves them still shows as a change.
         if let Some(tm) = s.tempo.as_ref() {
-            m.push(("tempoMap".into(), arr(tm.points.iter().map(|p| s_(&format!("{} {} BPM{}", bar(s, p.tick), num(p.bpm), if p.ramp { " ramp" } else { "" }))).collect())));
+            m.push(("tempoMap".into(), arr(tm.points.iter().map(|p| s_(&format!("{} {} BPM{} (tick {})", bar(s, p.tick), num(p.bpm), if p.ramp { " ramp" } else { "" }, num(p.tick)))).collect())));
             m.push(("meterMap".into(), arr(tm.sigs.iter().map(|x| s_(&format!("{} {}/{}", bar(s, tm.tick_of_bar(x.bar)), x.n, x.d))).collect())));
         }
         let cl = crate::comments::list_comments(s, o.ed.comments.as_ref(), true, None);

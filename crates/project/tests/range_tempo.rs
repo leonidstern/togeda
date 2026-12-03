@@ -114,7 +114,10 @@ fn section_copies_and_deletes_refuse_while_the_tempo_track_is_protected() {
     ed.set_protected(&["tempo".to_string()], true, "Anna");
     let was = ed.song().tempo.as_ref().unwrap().points.clone();
     let mk = ed.add_marker(2.0 * BAR, "Verse");
-    assert!(ed.copy_song_range(2.0 * BAR, 4.0 * BAR, 4.0 * BAR, None).is_none());
+    let m = ed.song().markers.iter().find(|m| m.id == mk).unwrap().clone();
+    let n = ed.song().markers.len();
+    assert!(ed.copy_song_range(2.0 * BAR, 4.0 * BAR, 4.0 * BAR, Some(&m)).is_none(), "a copy with its marker returns the new marker's id only when it happens");
+    assert_eq!(ed.song().markers.len(), n, "no copied section");
     ed.delete_song_range(Some(&mk), 2.0 * BAR, 4.0 * BAR);
     let s = ed.song();
     assert_eq!(s.tempo.as_ref().unwrap().points, was);
