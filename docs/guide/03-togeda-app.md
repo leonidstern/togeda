@@ -420,8 +420,11 @@ plug-ins, comments and history, exactly as it was when you left it.
   Cmd+5 set the grid, so tabs keep Control+Tab). Each tab keeps its own
   scroll, zoom, selected clips, selected time and insert line, asleep too.
 - **Close** with the tab's **×**, **Cmd+W** or a middle click. **Cmd+Shift+T**
-  brings back the last tab you closed. Right-click a tab for Close Other
-  Tabs, Close Tabs to the Right, Show in Finder and Copy Link for Agent.
+  brings back the last tab you closed.
+- **Right-click a tab** for Close Tab, Close Other Tabs, Close Tabs to the
+  Right, Reopen Closed Tab, Show in Finder and **Copy Link for Agent**. Paste
+  that link into Claude or any agent and its `togeda` commands work on that
+  project, asleep tabs too.
 - **Reorder** by dragging a tab along the row. When the tabs don't fit, they
   get narrower, the row scrolls, and **N more** at its end lists every tab.
 
