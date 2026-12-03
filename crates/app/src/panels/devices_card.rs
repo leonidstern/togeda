@@ -263,7 +263,7 @@ impl DevicePanel {
         let sound = if device { Some(self.device_line(t, s, cx)) } else { (!gear && !s.kit).then(|| self.sound_line(t, s, cx)) };
         let (t2, k2) = (t.id.clone(), s.key.clone());
         let stopped_words = format!("{} stopped working ({text}). The track plays without it, in time. Reload makes it again from the project's settings.", shown_name(s));
-        let badge = (!text.is_empty()).then(|| crate::info::tip(div().id(SharedString::from(format!("fx-badge-{}", s.key))), if stopped { stopped_words } else { text.clone() }).flex().flex_none().items_center().gap(theme::sp(1.)).px(theme::sp(1.5)).py(theme::sp(0.5))
+        let badge = (!text.is_empty()).then(|| crate::info::tip(div().id(SharedString::from(format!("fx-badge-{}", s.key))), if stopped && text.starts_with("Stopped") { stopped_words } else { text.clone() }).flex().flex_none().items_center().gap(theme::sp(1.)).px(theme::sp(1.5)).py(theme::sp(0.5))
             .text_size(px(theme::T_XS)).line_height(px(crate::panels::devices::LEAD_XS))
             .map(|d| if bad { d.bg(theme::ca(theme::WARNING, 0.14)).text_color(theme::c(theme::WARNING)) } else { d.bg(theme::ca(theme::WHITE, 0.06)).text_color(theme::c(theme::FG_2)) })
             .child(icon::glyph(Icon::Info, 16).text_color(theme::c(if bad { theme::WARNING } else { theme::FG_2 })))

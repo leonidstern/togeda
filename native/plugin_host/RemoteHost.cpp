@@ -3,6 +3,7 @@
 #include <fcntl.h>
 #include <signal.h>
 #include <spawn.h>
+#include <sys/file.h>
 #include <sys/mman.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
@@ -10,6 +11,7 @@
 #include <unistd.h>
 
 #include <algorithm>
+#include <cerrno>
 #include <chrono>
 #include <cmath>
 #include <condition_variable>
@@ -23,6 +25,7 @@
 #include <nlohmann/json.hpp>
 
 #include "AudioPriority.h"
+#include "Scan.h"
 #include "Realtime.h"
 #include "ShmWait.h"
 #include "Workgroup.h"
@@ -766,11 +769,111 @@ void HelperProcess::ended() {
 std::atomic<int> gNextInst{1};
 std::atomic<int> gNextShm{1};
 
+// ---------- Plug-ins that didn't load ----------
+//
+// Leo 2026-12-03: a stack of "Fatal Error - SSL Bus Compressor 2 could not be loaded" dialogs, one for every run
+// of an agent's tests that loaded his plug-ins: SSL's activation can't start from a background process, and each
+// new run opened the plug-in again. A plug-in whose load failed in a helper (an error from the plug-in, it didn't
+// start in time, its process ended) is kept in load-failed.json beside the computer's shared scans (Scan.h), by id.
+// Runs with nobody at the app (the headless host, togeda-play, tests) don't open it again: it fails at once with a
+// line saying so. The app (setPluginsAttended) still tries it, once for all the slots that want it at the same
+// moment, and a load that works or a Rescan takes it off the list.
+std::atomic<bool> gAttended{false};
+std::mutex gFailedMutex;
+
+fs::path loadFailedFile() {
+    if (const char* v = std::getenv("DAW_BRIDGE_LOAD_FAILED"); v && *v)
+        return std::string(v) == "off" ? fs::path() : fs::u8path(v);
+    return sharedCachePath("load-failed.json");
+}
+// User devices run in the app's process. The test plug-ins fail on purpose in tests: kept only in a file a test names.
+bool keepsLoadFailures(const std::string& id) {
+    if (id.rfind("Togeda:", 0) == 0) return false;
+    const char* v = std::getenv("DAW_BRIDGE_LOAD_FAILED");
+    return id.rfind("Test:", 0) != 0 || (v && *v && std::string(v) != "off");
+}
+
+json readLoadFailed(const fs::path& f) {
+    try {
+        json j = json::parse(readFile(f));
+        if (j.is_object() && j.contains("failed") && j["failed"].is_object()) return j;
+    } catch (...) {
+    }
+    return json{{"failed", json::object()}};
+}
+void writeLoadFailed(const fs::path& f, const json& j) {
+    std::error_code e;
+    fs::create_directories(f.parent_path(), e);
+    fs::path tmp = f;
+    tmp += "." + std::to_string(getpid()) + ".tmp";  // several Togedas may write at once: the last rename wins
+    if (writeFile(tmp, j.dump(1))) fs::rename(tmp, f, e);
+    if (e) fs::remove(tmp, e);
+}
+// Why `id` didn't load last time, or "".
+std::string loadFailure(const std::string& id) {
+    const fs::path f = loadFailedFile();
+    if (f.empty() || !keepsLoadFailures(id)) return {};
+    std::lock_guard<std::mutex> lock(gFailedMutex);
+    const json j = readLoadFailed(f);
+    const auto it = j["failed"].find(id);
+    return it != j["failed"].end() && it->is_object() ? it->value("error", std::string("it didn't load")) : std::string();
+}
+// Several Togedas (the app, agents' runs) change the file: each change holds a lock file beside it, so one never
+// writes over what another just added.
+struct FileLock {
+    int fd = -1;
+    explicit FileLock(const fs::path& f) {
+        std::error_code e;
+        fs::create_directories(f.parent_path(), e);
+        fd = ::open((f.string() + ".lock").c_str(), O_RDWR | O_CREAT | O_CLOEXEC, 0644);
+        while (fd >= 0 && ::flock(fd, LOCK_EX) != 0 && errno == EINTR) {
+        }
+    }
+    ~FileLock() {
+        if (fd >= 0) ::close(fd);  // closing lets go of the lock
+    }
+};
+void noteLoad(const std::string& id, const std::string& error) {
+    const fs::path f = loadFailedFile();
+    if (f.empty() || !keepsLoadFailures(id)) return;
+    std::lock_guard<std::mutex> lock(gFailedMutex);
+    const FileLock held(f);
+    json j = readLoadFailed(f);
+    if (error.empty()) {
+        if (!j["failed"].contains(id)) return;
+        j["failed"].erase(id);
+    } else {
+        j["failed"][id] = {{"error", error},
+                           {"at", std::chrono::duration_cast<std::chrono::seconds>(std::chrono::system_clock::now().time_since_epoch()).count()}};
+    }
+    writeLoadFailed(f, j);
+}
+void forgetLoadFailures(const std::string& format) {
+    const fs::path f = loadFailedFile();
+    if (f.empty()) return;
+    std::lock_guard<std::mutex> lock(gFailedMutex);
+    const FileLock held(f);
+    json j = readLoadFailed(f);
+    bool changed = false;
+    for (auto it = j["failed"].begin(); it != j["failed"].end();)
+        if (it.key().rfind(format + ":", 0) == 0) it = j["failed"].erase(it), changed = true;
+        else ++it;
+    if (changed) writeLoadFailed(f, j);
+}
+std::string skippedLine(const std::string& error) {
+    return "it didn't load on this computer before (" + error + "), so runs with nobody at Togeda don't open it again; "
+           "open it in the Togeda app to try it";
+}
+
 class RemoteHost final : public Host {
 public:
     RemoteHost(std::unique_ptr<Host> inner, std::string program, fs::path dataDir)
         : inner_(std::move(inner)), program_(std::move(program)), dataDir_(std::move(dataDir)) {
         audio_priority::setDeviceListener(&deviceChanged);  // live helpers follow the output's workgroup (recs 18)
+    }
+    ~RemoteHost() override {
+        std::lock_guard<std::recursive_mutex> lock(alive_->m);  // waits for a load's completion running now
+        alive_->on = false;
     }
 
     std::string format() const override { return inner_->format(); }
@@ -781,7 +884,10 @@ public:
     // allocates nothing and holds its output, so a helper adds no safety, and the chain's calls a helper doesn't carry
     // (modulation, a MIDI device's notes, what a modulator hears, displays, a sidechain) reach them.
     bool inProcess() const { return inner_->format() == "Togeda"; }
-    void retrySkipped() override { inner_->retrySkipped(); }
+    void retrySkipped() override {  // Rescan: plug-ins that didn't load get another go too
+        inner_->retrySkipped();
+        forgetLoadFailures(inner_->format());
+    }
     std::string recipe(const std::string& id) override { return inner_->recipe(id); }
     void learn(const std::string& id, const std::string& recipe) override { inner_->learn(id, recipe); }  // the last list (Bridge::loadKnownPlugins)
 
@@ -819,8 +925,59 @@ public:
     }
 
 private:
-    void make(const std::string& id, double rate, int maxFrames, const json& extra, const std::string& group,
-              std::function<void(std::unique_ptr<Plugin>, std::string, const json&)> done) {
+    using Made = std::function<void(std::unique_ptr<Plugin>, std::string, const json&)>;
+    struct Waiting {
+        double rate;
+        int maxFrames;
+        json extra;
+        std::string group;
+        Made done;
+    };
+
+    // Load failures (above): skipped with nobody at the app; in the app, the slots that want a plug-in while it is
+    // being made wait for that one, so a plug-in that fails shows its own message once, not once a slot.
+    void make(const std::string& id, double rate, int maxFrames, const json& extra, const std::string& group, Made done) {
+        if (!keepsLoadFailures(id)) return makeNow(id, rate, maxFrames, extra, group, std::move(done));
+        if (!gAttended.load()) {
+            if (const std::string e = loadFailure(id); !e.empty()) return done(nullptr, skippedLine(e), json());
+            return makeNow(id, rate, maxFrames, extra, group, [id, done = std::move(done)](std::unique_ptr<Plugin> p, std::string e, const json& r) {
+                if (p || r.is_object()) noteLoad(id, p ? std::string() : e);  // r null: it never reached the plug-in
+                done(std::move(p), std::move(e), r);
+            });
+        }
+        {
+            std::lock_guard<std::mutex> lock(mutex_);
+            if (auto it = loading_.find(id); it != loading_.end()) {
+                it->second.push_back({rate, maxFrames, extra, group, std::move(done)});
+                return;
+            }
+            loading_[id];
+        }
+        makeNow(id, rate, maxFrames, extra, group, [this, alive = alive_, id, done = std::move(done)](std::unique_ptr<Plugin> p, std::string e, const json& r) {
+            // The helper may answer after the engine shut down and this host is gone.
+            std::lock_guard<std::recursive_mutex> held(alive->m);
+            if (!alive->on) return done(std::move(p), std::move(e), r);
+            std::vector<Waiting> waiting;
+            {
+                std::lock_guard<std::mutex> lock(mutex_);
+                if (auto it = loading_.find(id); it != loading_.end()) waiting = std::move(it->second), loading_.erase(it);
+            }
+            const bool ok = p != nullptr, reached = ok || r.is_object();
+            if (reached) noteLoad(id, ok ? std::string() : e);
+            done(std::move(p), e, r);
+            for (auto& w : waiting) {
+                if (ok)  // side by side, as before; a copy that fails on its own is kept too
+                    makeNow(id, w.rate, w.maxFrames, w.extra, w.group, [id, d = std::move(w.done)](std::unique_ptr<Plugin> p, std::string e, const json& r) {
+                        if (p || r.is_object()) noteLoad(id, p ? std::string() : e);
+                        d(std::move(p), std::move(e), r);
+                    });
+                else if (reached) w.done(nullptr, e, json());
+                else make(id, w.rate, w.maxFrames, w.extra, w.group, std::move(w.done));  // it never reached the plug-in
+            }
+        });
+    }
+
+    void makeNow(const std::string& id, double rate, int maxFrames, const json& extra, const std::string& group, Made done) {
         const PluginProcess mode = pluginProcess();
         // A group (Start::group: an export's own copies) gets helpers of its own: Omnisphere crashed in its own
         // teardown when an export's 11 copies were disposed, and took the 11 playing in the same helper with it
@@ -830,18 +987,19 @@ private:
                                                                     : std::to_string(gNextInst.load()) + "#") +
                                 (group.empty() || mode == PluginProcess::PerInstance ? std::string() : "#" + group);
         std::shared_ptr<HelperLease> lease;
+        std::string error;
         {
             std::lock_guard<std::mutex> lock(mutex_);
             if (auto it = helpers_.find(key); it != helpers_.end()) lease = it->second.lock();
             if (lease && lease->p->dead()) lease.reset();
             if (!lease) {
-                std::string error;
-                auto started = HelperProcess::start(program_, inner_->format(), dataDir_, error, !group.empty());
-                if (!started) return done(nullptr, error, json());
-                lease = std::make_shared<HelperLease>(std::move(started));
-                if (mode != PluginProcess::PerInstance) helpers_[key] = lease;
+                if (auto started = HelperProcess::start(program_, inner_->format(), dataDir_, error, !group.empty())) {
+                    lease = std::make_shared<HelperLease>(std::move(started));
+                    if (mode != PluginProcess::PerInstance) helpers_[key] = lease;
+                }
             }
         }
+        if (!lease) return done(nullptr, error, json());  // not under mutex_: make's completion takes it
         const std::shared_ptr<HelperProcess> helper = lease->p;
         const int inst = gNextInst++;
         const std::string name = "/tgd" + std::to_string(getpid()) + "-" + std::to_string(gNextShm++);
@@ -868,6 +1026,12 @@ private:
     fs::path dataDir_;
     std::mutex mutex_;
     std::map<std::string, std::weak_ptr<HelperLease>> helpers_;
+    std::map<std::string, std::vector<Waiting>> loading_;  // in the app: plug-ins being made, and the makes waiting on them
+    struct Alive {
+        std::recursive_mutex m;  // recursive: a completion can start the next load, which can complete at once
+        bool on = true;
+    };
+    std::shared_ptr<Alive> alive_ = std::make_shared<Alive>();
 };
 
 // ---------- The helper's side ----------
@@ -885,6 +1049,7 @@ std::unique_ptr<Host> makeRemoteHost(std::unique_ptr<Host> inner, std::string he
     return std::make_unique<RemoteHost>(std::move(inner), std::move(helper), std::move(dataDir));
 }
 
+void setPluginsAttended(bool on) { gAttended = on; }
 void setPluginProcess(PluginProcess p) { gGrouping = int(p); }
 PluginProcess pluginProcess() {
     int g = gGrouping.load();

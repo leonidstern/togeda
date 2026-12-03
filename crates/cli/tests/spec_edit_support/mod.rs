@@ -50,7 +50,7 @@ impl Env {
     }
     pub fn raw(&self, args: &[&str]) -> R {
         let mut c = Command::new(BIN);
-        c.args(args).env("HOME", &self.root).env("TOGEDA_NO_WINDOW", "1").env("TOGEDA_AUTOSERVE", "0").env("TOGEDA_NO_SERVE", "1").env("TOGEDA_AGENT", "spec");
+        c.args(args).env("HOME", &self.root).env("TOGEDA_NO_WINDOW", "1").env("TOGEDA_AUTOSERVE", "0").env("TOGEDA_PLUGIN_FORMATS", "test").env("TOGEDA_NO_SERVE", "1").env("TOGEDA_AGENT", "spec");
         for (k, v) in &self.extra { c.env(k, v); }
         let o = c.output().expect("togeda runs");
         R { code: o.status.code().unwrap_or(-1), out: String::from_utf8_lossy(&o.stdout).to_string(), err: String::from_utf8_lossy(&o.stderr).to_string() }

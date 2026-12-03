@@ -4,7 +4,7 @@ use std::process::{Command, Output};
 const RS: &str = env!("CARGO_BIN_EXE_togeda");
 
 fn run(home: &std::path::Path, args: &[&str]) -> Output {
-    Command::new(RS).args(args).env("HOME", home).env("TOGEDA_NO_WINDOW", "1").env("TOGEDA_AUTOSERVE", "0").env("TOGEDA_AGENT", "you").output().unwrap()
+    Command::new(RS).args(args).env("HOME", home).env("TOGEDA_NO_WINDOW", "1").env("TOGEDA_AUTOSERVE", "0").env("TOGEDA_PLUGIN_FORMATS", "test").env("TOGEDA_AGENT", "you").output().unwrap()
 }
 
 #[test]

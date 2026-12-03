@@ -154,9 +154,20 @@ public:
         tail_ = ext<clap_plugin_tail_t>(CLAP_EXT_TAIL);
         gui_ = ext<clap_plugin_gui_t>(CLAP_EXT_GUI);
         auto* ports = ext<clap_plugin_audio_ports_t>(CLAP_EXT_AUDIO_PORTS);
-
         // An instrument (Leo 2026-11-28): a note input, no audio input; its notes come from the chain (midi()).
         auto* notePorts = ext<clap_plugin_note_ports_t>(CLAP_EXT_NOTE_PORTS);
+        // An extension with a function missing counts as none (Leo 2026-12-03: Pro-Q 3's CLAP gives a tail with no
+        // get, and calling it crashed the plug-in's process right after it loaded, "the plug-in's process ended").
+        if (params_ && !(params_->count && params_->get_info && params_->get_value && params_->value_to_text)) params_ = nullptr;
+        if (state_ && !(state_->save && state_->load)) state_ = nullptr;
+        if (latency_ && !latency_->get) latency_ = nullptr;
+        if (tail_ && !tail_->get) tail_ = nullptr;
+        if (gui_ && !(gui_->is_api_supported && gui_->create && gui_->destroy && gui_->get_size && gui_->can_resize &&
+                      gui_->set_parent && gui_->show && gui_->hide))
+            gui_ = nullptr;
+        if (ports && !(ports->count && ports->get)) ports = nullptr;
+        if (notePorts && !(notePorts->count && notePorts->get)) notePorts = nullptr;
+
         clap_note_port_info_t np{};
         if (ports && ports->count(plugin_, true) < 1 && notePorts && notePorts->count(plugin_, true) > 0 && notePorts->get(plugin_, 0, true, &np)) {
             instrument_ = true;
@@ -226,7 +237,7 @@ public:
 
     int latency() override { return latency_ && active_ ? int(latency_->get(plugin_)) : 0; }
     double tailSeconds() override {
-        const uint32_t t = tail_ ? tail_->get(plugin_) : 0;
+        const uint32_t t = tail_ && active_ ? tail_->get(plugin_) : 0;  // as latency: asked only while active
         return t == UINT32_MAX ? 10.0 : double(t) / rate_;
     }
 

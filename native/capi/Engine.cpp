@@ -298,6 +298,9 @@ extern "C" TogedaEngine* togeda_engine_start(const TogedaEngineConfig* c, char* 
     p.songFolder = [self](const std::string& path) { self->say("songFolder", path); };  // Open Recent, the Dock menu
     e->bridge = std::make_unique<Bridge>(o, p);
 
+    // A person is at the app (its own main queue, not togeda-play's thread): plug-ins that didn't load before are
+    // tried again there; headless runs skip them (RemoteHost.h setPluginsAttended).
+    setPluginsAttended(c->own_thread == 0);
     // Plug-ins run in helper processes (RemoteHost.h): the given helper, else this program again.
     const std::string helper = c->plugin_helper && *c->plugin_helper ? c->plugin_helper : helperPath();
     const std::string formats = c->formats ? c->formats : "au,vst3,clap";

@@ -1,7 +1,7 @@
 //! The project tab row above the toolbar (web/src/tabBar.ts, Figma's file tabs): one tab per open project, the Mac's
 //! window buttons at its left, full names that wrap to two lines (a tab is never narrower than its name in two lines),
 //! × always shown, + opens a new project. A tab that sleeps (plug-ins unloaded) says "Asleep", the playing one has a
-//! green ▶. Drawn as the old app's #tabbar: 32 px, square tabs between black lines, the front one in the toolbar's grey. The root view keeps
+//! green ▶. A right-click opens the tab's menu, a middle click closes it. Drawn as the old app's #tabbar: 32 px, square tabs between black lines, the front one in the toolbar's grey. The root view keeps
 //! the open projects and answers the events; keys (Cmd+W, Cmd+Shift+T, Control+Tab, Cmd+1-8) are the root's too.
 use crate::kit::theme;
 use gpui::{Context, EventEmitter, Window, div, prelude::*, px};
@@ -26,7 +26,14 @@ pub struct TabInfo {
 }
 
 #[derive(Clone, Debug, PartialEq)]
-pub enum TabEvent { Select(usize), Close(usize), New }
+pub enum TabEvent {
+    Select(usize),
+    Close(usize),
+    New,
+    /// A right-click on tab `i` at this window point: its menu (Close Tab, Close Other Tabs, Show in Finder, Copy Link
+    /// for Agent…).
+    Menu(usize, gpui::Point<gpui::Pixels>),
+}
 
 pub struct TabRow {
     pub tabs: Vec<TabInfo>,
@@ -88,6 +95,9 @@ impl Render for TabRow {
                     .when(on, |d| d.bg(theme::c(theme::FILL_2_SOLID)).text_color(theme::c(theme::FG)))
                     .when(!on, |d| d.hover(|s| s.bg(theme::c(theme::FILL_1))))
                     .on_click(cx.listener(move |_, _, _, cx| cx.emit(TabEvent::Select(i))))
+                    .on_mouse_down(gpui::MouseButton::Right, cx.listener(move |_, ev: &gpui::MouseDownEvent, _, cx| cx.emit(TabEvent::Menu(i, ev.position))))
+                    // A middle click closes the tab, as in Safari and Figma.
+                    .on_mouse_down(gpui::MouseButton::Middle, cx.listener(move |_, _, _, cx| cx.emit(TabEvent::Close(i))))
                     .when(t.playing, |d| d.child(crate::kit::icon::glyph(crate::kit::icon::Icon::Play, 16).size(theme::sp(2.5)).text_color(theme::c(theme::LEVEL))))
                     .child(div().flex_auto().min_w_0().line_height(px(13.)).max_h(px(26.)).overflow_hidden().child(t.name.clone())) // ds-ok: two 13 px lines (web .tab-name)
                     .when(t.asleep, |d| d.child(div().flex_none().text_size(px(theme::T_XS)).text_color(theme::c(theme::FG_3)).child("Asleep")))
