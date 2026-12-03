@@ -10,15 +10,30 @@ fn paint_svg(window: &mut Window, cx: &mut App, b: Bounds<Pixels>, key: String, 
 
 fn esc(s: &str) -> String { s.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;").replace('"', "&quot;") }
 
-/// Lines of `s` that fit `room` px when written bottom to top, breaking between words (a word too long for a line keeps
-/// its line). `width` measures a piece of text.
-pub fn wrap(s: &str, room: f32, mut width: impl FnMut(&str) -> f32) -> Vec<String> {
+/// Lines of `s` at most `room` px wide, broken between words, at most `most` lines (the last takes the rest, however
+/// wide). `break_long`: a word too wide for a line breaks inside it, else it keeps a line of its own. `width` measures a
+/// piece of text. The one word wrap the painters share (folded strips, clip names, notes, Session View slots).
+pub fn wrap(s: &str, room: f32, most: usize, break_long: bool, mut width: impl FnMut(&str) -> f32) -> Vec<String> {
     let mut lines: Vec<String> = vec![];
     for w in s.split_whitespace() {
-        match lines.last_mut() {
-            Some(l) if width(&format!("{l} {w}")) <= room => { l.push(' '); l.push_str(w); }
-            _ => lines.push(w.to_string()),
+        let last = lines.len() >= most.max(1);
+        if let Some(l) = lines.last_mut() {
+            if last || width(&format!("{l} {w}")) <= room { l.push(' '); l.push_str(w); continue; }
         }
+        let mut rest = w.to_string();
+        // A word wider than the line: as many letters as fit, the rest on the next line.
+        while break_long && lines.len() + 1 < most && rest.chars().count() > 1 && width(&rest) > room {
+            let mut head = String::new();
+            for ch in rest.chars() {
+                let mut t = head.clone();
+                t.push(ch);
+                if width(&t) > room && !head.is_empty() { break; }
+                head = t;
+            }
+            rest = rest[head.len()..].to_string();
+            lines.push(head);
+        }
+        lines.push(rest);
     }
     lines
 }
@@ -63,10 +78,27 @@ mod tests {
     #[test]
     fn names_wrap_between_words() {
         let w = |s: &str| s.len() as f32 * 6.0;
-        assert_eq!(wrap("Valhalla Vintage Verb", 60.0, w), ["Valhalla", "Vintage", "Verb"]);
-        assert_eq!(wrap("Test Gain", 120.0, w), ["Test Gain"]);
+        assert_eq!(wrap("Valhalla Vintage Verb", 60.0, usize::MAX, false, w), ["Valhalla", "Vintage", "Verb"]);
+        assert_eq!(wrap("Test Gain", 120.0, usize::MAX, false, w), ["Test Gain"]);
         assert_eq!(wrap_two("Lead Synth Pad", 70.0, false, w), ["Lead Synth", "Pad"]);
         assert_eq!(wrap_two("Supercalifragilistic", 60.0, false, w), ["Supercalifragilistic"]);
         assert_eq!(wrap_two("Supercalifragilistic", 60.0, true, w), ["Supercalif", "ragilistic"]);
+    }
+
+    #[test]
+    fn the_last_line_takes_the_rest() {
+        let w = |s: &str| s.len() as f32 * 6.0;
+        assert_eq!(wrap("Valhalla Vintage Verb", 60.0, 2, false, w), ["Valhalla", "Vintage Verb"]);
+        assert_eq!(wrap("a b", 6.0, 1, false, w), ["a b"]);
+        assert!(wrap("", 60.0, 2, false, w).is_empty());
+    }
+
+    #[test]
+    fn a_word_too_long_breaks_inside_it_only_when_asked() {
+        let w = |s: &str| s.len() as f32 * 6.0;
+        assert_eq!(wrap("Supercalifragilistic", 60.0, 3, true, w), ["Supercalif", "ragilistic"]);
+        assert_eq!(wrap("Supercalifragilistic", 60.0, 3, false, w), ["Supercalifragilistic"]);
+        // On the last line it stays whole (the painter cuts it at the edge).
+        assert_eq!(wrap("Go Supercalifragilistic", 60.0, 2, true, w), ["Go", "Supercalifragilistic"]);
     }
 }

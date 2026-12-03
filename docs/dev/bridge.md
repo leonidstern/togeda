@@ -132,8 +132,23 @@ compressors are already going.
 
 The Mac app is **Togeda**: the GPUI editor and this engine in one process (docs/dev/native.md). The old web-view
 window (a `WKWebView` served from `127.0.0.1:47801`, with its page server, menus and web updater) was deleted
-(Leo 2026-12-01, "recs" on the web removal page, step 3). The editor reaches the services over the socket as the
-window's page did, so what follows still holds for the services it calls.
+(Leo 2026-12-01, "recs" on the web removal page, step 3). The editor reaches the services through
+`togeda_engine_connect` (direct calls with the page's messages, no socket; the loopback WebSocket stays only for
+headless hosts and tools, docs/dev/native.md), so what follows still holds for the services it calls.
+
+The page files this document names (`web/src/…`) went with the web editor on 2026-12-02; the native editor does
+their part now. Where to look instead:
+
+| The page's file | Now |
+|---|---|
+| `arrange/songFile.ts` (the .togeda zip) | `crates/project/src/file.rs` |
+| `arrange/songFolder.ts`, `songMerge.ts`, `openFile.ts` | `crates/editor_core` `autosave.rs`, `bringin.rs`; `crates/app/src/app/open.rs` |
+| `localProjects.ts`, `outbox.ts`, `kept.ts` | `crates/editor_core/src/projects.rs`, `crates/sync/src/outbox.rs`, `crates/editor_core/src/edit.rs` (Kept/) |
+| `arrange/native.ts`, `arrange/bridge/worker.ts` | `crates/app/src/app/native.rs` (the engine is in process; there is no page worker) |
+| `media/app.ts`, `media/worker.ts` | `crates/editor_core/src/media_sync.rs` over `services/MediaStore.h` |
+| `arrange/prints.ts`, `nativeExport.ts`, `commit.ts` | `crates/editor_core` `export.rs`, `commit.rs`, `process.rs` |
+| `arrange/warp.ts` | `crates/editor_core/src/warp_plan.rs` |
+| `app.ts` `busy()` | the editor's busy list into `crates/macshell/src/quit.rs` `stopping_text` |
 
 - Sign-in and kept state: Google sign-in on the web (`signInOnWeb`: the app
   makes the PKCE verifier, opens Supabase's authorize in the person's browser, studio.togeda.app/signed-in
@@ -356,7 +371,7 @@ unit at 48 kHz float (Core Audio converts to the device's rate):
   whole in memory) and a publisher thread publishes a new snapshot with what
   arrived, at most every 50 ms (`kPublishGap`). A file's place on disk is
   looked up once (not on every edit); a missing one again at Play. Snapshot
-  hand-over and transport as in `native/rt/arrange_main.cpp`. A file that
+  hand-over and transport as in the engine's player (`native/rt/player.cpp`). A file that
   isn't in the folder plays silent and is reported once; Play looks again.
 - `io/NativeOut.h`: the Mac output, or a real-time null clock
   (`DAW_BRIDGE_NATIVE_OUT=null`, and always in the headless build) for tests.
@@ -394,8 +409,8 @@ unit at 48 kHz float (Core Audio converts to the device's rate):
   the chain exactly as in Browser. Native epochs are offset (`kEpochBase`) so
   they never equal the page's own on the same chain. `nativePlay` carries
   the tempo (`bpm`, `num`, `den`) the plug-ins see.
-- Main's live loudness (`daw::LiveLoudness`, before Mono as in
-  arrange_main.cpp) comes back as `nativeState.loud` (null for none yet);
+- Main's live loudness (`daw::LiveLoudness`, measured before Mono)
+  comes back as `nativeState.loud` (null for none yet);
   `nativeLoudReset`, `nativeMono {on}`.
 - Warped clips: `nativeSong.renders` carries each render key's recipe
   (`web/src/arrange/warp.ts` `renderSpec`: file, map points, mode,
@@ -549,7 +564,7 @@ Now in `crates/macshell` (Quit question, recent projects, hang watchdog) and the
   server can't be reached.
 - **Never cut off without asking**: Quit and an update's restart (from the
   menu bar panel, Settings or when idle) ask the page what's running
-  (`app.ts` `busy()`: holdReload's list plus "Playback") and name it in an
+  (the editor's busy list, `crates/macshell/src/quit.rs`) and name it in an
   alert; the update bar's own Restart asked already.
 - **About Togeda**: version and build from the bundle, the bundled
   libraries and their licences.
