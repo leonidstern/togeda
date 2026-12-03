@@ -1181,6 +1181,8 @@ mod tests {
 
     #[test]
     fn every_command_is_in_a_menu_of_the_bar() {
+        // The count reads the saved key set, which the key set tests change for a moment: wait for them.
+        let _g = PREFS_TEST.lock().unwrap_or_else(|e| e.into_inner());
         // Not the kept state: another test's timeline may have hidden Find Missing Audio… meanwhile.
         let bar = menus_for(&MenuState::default());
         assert_eq!(bar.iter().map(|m| m.name.to_string()).collect::<Vec<_>>(), MENUS);
