@@ -234,6 +234,16 @@ std::optional<std::string> jsonString(const std::vector<JsonMember>& ms, const s
     return std::nullopt;
 }
 
+// The first `n` bytes of a file: enough to tell whose preset it is without reading a big one whole.
+std::string readHead(const fs::path& p, size_t n) {
+    std::string out(n, '\0');
+    std::FILE* f = openFile(p, "rb");
+    if (!f) return {};
+    out.resize(std::fread(out.data(), 1, n, f));
+    std::fclose(f);
+    return out;
+}
+
 // A plug-in's name without its maker's word in front ("Eventide UltraTap" = "UltraTap", "UADx Pultec" = "Pultec").
 std::string withoutWord(const std::string& name, const char* word) {
     std::string k = paramKey(name);
@@ -320,7 +330,7 @@ std::vector<VendorFile> vendorPresetFiles(const VendorRoots& roots, const std::s
             for (fs::directory_iterator it(dir, fs::directory_options::skip_permission_denied, ec), end; !ec && it != end; it.increment(ec)) {
                 if (!it->is_directory(ec)) continue;
                 walk(it->path(), {".xml"}, limit, out, [&](const fs::path& p) {
-                    const std::string head = readFile(p).substr(0, 600), tag = firstTag(head);
+                    const std::string head = readHead(p, 600), tag = firstTag(head);
                     if (tag.rfind("<SSL_PRESET", 0) == 0) {
                         const auto pn = attr(tag, "PluginName");
                         return pn && sameName(*pn, name);
@@ -422,6 +432,13 @@ bool readVendorPreset(const fs::path& file, VendorPreset& out) {
         const auto id = jsonString(*ms, "plugin_id"), chunk = jsonString(*ms, "chunk");
         std::vector<uint8_t> b;
         if (!id || !chunk || !base64Decode(*chunk, b) || b.size() < 44) return false;
+        // Only a preset of the component it lies in (…/<id>.lunacomponent/…): another model's values would land on
+        // the wrong parameters.
+        for (fs::path d = file.parent_path(); !d.empty() && d != d.parent_path(); d = d.parent_path())
+            if (lower(u8(d.extension())) == ".lunacomponent") {
+                if (u8(d.stem()) != *id) return false;
+                break;
+            }
         out.byOrder.resize((b.size() - 40) / 4);
         std::memcpy(out.byOrder.data(), b.data() + 40, out.byOrder.size() * 4);
         // All or nothing: a value that isn't a number refuses the whole preset before anything is set.

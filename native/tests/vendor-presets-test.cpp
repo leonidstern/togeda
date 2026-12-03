@@ -252,6 +252,11 @@ int main() {
     auto up = vendorPresetFiles(r, "Universal Audio (UADx)", "UADx Pultec EQP-1A EQ");
     check(up.size() == 1 && up[0].name == "Acoustic Gtr", "UADx presets by the longest bundle id the name starts with");
     NEED(up, 1)
+    put(ua / "uaudio_pultec_eqp-1a.lunacomponent/algo.bundle/Contents/Resources/presets/Stray.json",
+        "{\"plugin_id\": \"uaudio_1176\", \"chunk\": \"" + b64 + "\"}");
+    VendorPreset stray;
+    check(!readVendorPreset(ua / "uaudio_pultec_eqp-1a.lunacomponent/algo.bundle/Contents/Resources/presets/Stray.json", stray),
+          "another model's UADx preset in the folder is refused");
     check(readVendorPreset(up[0].path, v) && v.byOrder.size() == 3 && v.byOrder[1] == 0.5f, "UADx preset read: one value per parameter");
     Fake eq;
     check(applyVendorPreset(eq, v) && eq.v[0] == 0.25f && eq.v[1] == 0.5f && eq.v[2] == 1.0f, "loaded in the parameters' order");
