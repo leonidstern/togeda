@@ -51,8 +51,8 @@ fn summary(d: &Device) -> String {
     }
     let voices = match d.kind.as_str() { "instrument" => format!("instrument, {} voices, ", d.voices), "modulator" => "modulator (its sound passes through), ".into(), _ => String::new() };
     let outs = if d.mods.is_empty() { String::new() } else { format!(", outputs {} (togeda device … map)", d.mods.iter().map(|m| m.0.as_str()).collect::<Vec<_>>().join(", ")) };
-    format!("{} v{}: {voices}{}, {} ({knobs}), about {:.1} % of a core at 48 kHz", d.name, d.version, count(d.blocks.len(), "block"), count(d.params.len(), "knob"),
-        d.cost_ns / device::BUDGET_NS * 5.0) + &memory(d) + &outs
+    format!("{} v{}: {voices}{}, {} ({knobs}), about {} % of a core at 48 kHz", d.name, d.version, count(d.blocks.len(), "block"), count(d.params.len(), "knob"),
+        pct(d.cost_ns / device::BUDGET_NS * 5.0)) + &memory(d) + &outs
 }
 
 /// The `!` lines of check: knobs and blocks nothing reads.
@@ -64,6 +64,9 @@ fn unread(d: &Device) -> String {
     if !blocks.is_empty() { o += &format!("\n! {} nothing reads: {} (it costs CPU and is never heard: read it in out, a mod or a display, or take it out)", if blocks.len() == 1 { "a block" } else { "blocks" }, blocks.join(", ")); }
     o
 }
+
+/// A share of a core: two decimals under 1 %, one above.
+fn pct(x: f64) -> String { if x < 1.0 { format!("{x:.2}") } else { format!("{x:.1}") } }
 
 /// Its buffers' memory when they hold any (delays, records): taken when it loads, capped.
 fn memory(d: &Device) -> String {
@@ -369,8 +372,10 @@ pub fn global(rest: &[String]) -> Option<Result<String>> {
                     }
                 }
                 if !a.order.iter().any(|(k, _)| k == "set") { } else { said.push(format!("knobs: {}", d.params.iter().zip(&values).map(|(p, v)| format!("{} {}", p.id, p.text(p.plain(*v)))).collect::<Vec<_>>().join(", "))); }
-                Ok(format!("{}\n{}\npeak {:.1} dBFS, RMS {:.1} dBFS, DC {:.4}, rings {:.2} s after {} (to -60 dBFS, heard up to {:.0} s after), CPU {:.2} % of a core (here){}{}",
+                Ok(format!("{}\n{}\npeak {:.1} dBFS, RMS {:.1} dBFS, DC {:.4}, rings {:.2} s after {} (to -60 dBFS, heard up to {:.0} s after), CPU {:.2} % of a core (here{}){}{}",
                     summary(&d), said.join("\n"), f("peakDb"), f("rmsDb"), f("dc"), f("ringsSeconds"), if inst { "the last note" } else { "the input" }, d.tail + 4.0, f("cpuPercent"),
+                    // An instrument's estimate counts every voice: what it measured a voice, times its voices.
+                    if inst && f("cpuAllVoicesPercent") > 0.0 { format!("; about {:.2} % with all {} voices sounding", f("cpuAllVoicesPercent"), d.voices) } else { String::new() },
                     if notes.is_empty() { String::new() } else { format!("\n{}", notes.iter().map(|n| format!("! {n}")).collect::<Vec<_>>().join("\n")) },
                     a.str("out").filter(|_| !dry()).map_or(String::new(), |o| format!("\nwrote {o} ({} stereo, 32-bit float WAV)", khz(rate)))))
             }

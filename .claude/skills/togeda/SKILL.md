@@ -336,7 +336,11 @@ out = { kind = "mix", dry = "in", wet = "sat * db(-duck * env * 4)" }
   <file>` puts it in the person's My Devices (only when asked); `device list` lists them.
 - Keep it light: at most 64 blocks and 32 knobs, and a CPU budget of 5 % of a core (20 % for an
   instrument, all voices together). A `delay` holds up to 20000 ms (`max_ms`), a `record` up to 120 s; all of a
-  device's buffers (every voice's) stay under 64 MB at 48 kHz, taken when it loads; `check` says how much.
+  device's buffers (every voice's) stay under 64 MB at 48 kHz, taken when it loads; `check` says how much. Maths on knobs,
+  numbers, `sr` and `bpm` only (and a `gain` or `mix` of such) is worked out once a block, not each sample: write
+  `time = "60000 / bpm * mtof(note_knob) / 440"` freely; what reads `in`, a block or a note runs each sample (and once
+  for each channel when it reads `in`, `sidechain`, `channel` or a block). `check`'s CPU is that estimate; `test`'s is
+  measured (an instrument's also with all its voices sounding, which is what the estimate counts).
 - An instrument has `kind = "instrument"` and `voices` (1-16, default 8); it goes first on a MIDI track and
   plays the track's notes. Each voice runs the blocks for one note and reads `note`, `freq`, `velocity` and
   `gate` (1 while held, the sustain pedal too), and from an MPE controller `pressure` and `slide` (0..1),

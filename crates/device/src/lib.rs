@@ -121,6 +121,7 @@ pub struct Device {
 }
 
 /// A block kind: its option (name, allowed values, default) and its inputs with their defaults.
+/// `cost`: what one block takes each sample, both channels, in ns, its inputs left out (measured, see `cost_of`).
 struct Kind { name: &'static str, option: Option<(&'static str, &'static [&'static str], &'static str)>, inputs: &'static [(&'static str, &'static str)], cost: f64, about: &'static str }
 
 const MS: &[&str] = &[];
@@ -138,41 +139,41 @@ pub const MAX_DISPLAYS: usize = 8;
 #[derive(Clone, Debug)]
 pub struct Display { pub name: String, pub kind: String, pub label: String, pub value: Option<expr::Ast>, pub range: (f64, f64), pub x: String, pub y: String }
 const KINDS: &[Kind] = &[
-    Kind { name: "gain", option: None, inputs: &[("input", "in"), ("db", "0")], cost: 1.0, about: "input × db(db)" },
-    Kind { name: "mix", option: None, inputs: &[("dry", "0"), ("wet", "0")], cost: 1.0, about: "dry + wet" },
-    Kind { name: "pan", option: None, inputs: &[("input", "in"), ("pan", "0")], cost: 4.0, about: "equal-power pan, -1 left .. 1 right" },
-    Kind { name: "filter", option: Some(("type", &["lp", "hp", "bp", "notch", "peak", "lowshelf", "highshelf"], "lp")), inputs: &[("input", "in"), ("cutoff", "1000"), ("q", "0.707"), ("db", "0")], cost: 18.0, about: "state-variable filter, cutoff in Hz, db for peak and shelves" },
-    Kind { name: "delay", option: Some(("max_ms", MS, "1000")), inputs: &[("input", "in"), ("time", "250"), ("feedback", "0")], cost: 6.0, about: "delay, time in ms (max_ms up to 20000); the only block that may feed back into itself" },
-    Kind { name: "allpass", option: Some(("max_ms", MS, "100")), inputs: &[("input", "in"), ("time", "10"), ("g", "0.5")], cost: 6.0, about: "Schroeder allpass, time in ms (max_ms up to 1000)" },
-    Kind { name: "comb", option: Some(("max_ms", MS, "100")), inputs: &[("input", "in"), ("time", "10"), ("feedback", "0.5"), ("damp", "0")], cost: 7.0, about: "feedback comb with damping, time in ms (max_ms up to 1000)" },
-    Kind { name: "lfo", option: Some(("shape", &["sine", "tri", "saw", "square", "random"], "sine")), inputs: &[("rate", "1"), ("beats", "0"), ("phase", "0")], cost: 6.0, about: "-1..1; rate in Hz, or one cycle every `beats` quarter notes when beats > 0" },
+    Kind { name: "gain", option: None, inputs: &[("input", "in"), ("db", "0")], cost: 6.0, about: "input × db(db)" },
+    Kind { name: "mix", option: None, inputs: &[("dry", "0"), ("wet", "0")], cost: 7.0, about: "dry + wet" },
+    Kind { name: "pan", option: None, inputs: &[("input", "in"), ("pan", "0")], cost: 7.0, about: "equal-power pan, -1 left .. 1 right" },
+    Kind { name: "filter", option: Some(("type", &["lp", "hp", "bp", "notch", "peak", "lowshelf", "highshelf"], "lp")), inputs: &[("input", "in"), ("cutoff", "1000"), ("q", "0.707"), ("db", "0")], cost: 7.0, about: "state-variable filter, cutoff in Hz, db for peak and shelves" },
+    Kind { name: "delay", option: Some(("max_ms", MS, "1000")), inputs: &[("input", "in"), ("time", "250"), ("feedback", "0")], cost: 11.0, about: "delay, time in ms (max_ms up to 20000); the only block that may feed back into itself" },
+    Kind { name: "allpass", option: Some(("max_ms", MS, "100")), inputs: &[("input", "in"), ("time", "10"), ("g", "0.5")], cost: 8.0, about: "Schroeder allpass, time in ms (max_ms up to 1000)" },
+    Kind { name: "comb", option: Some(("max_ms", MS, "100")), inputs: &[("input", "in"), ("time", "10"), ("feedback", "0.5"), ("damp", "0")], cost: 9.0, about: "feedback comb with damping, time in ms (max_ms up to 1000)" },
+    Kind { name: "lfo", option: Some(("shape", &["sine", "tri", "saw", "square", "random"], "sine")), inputs: &[("rate", "1"), ("beats", "0"), ("phase", "0")], cost: 7.0, about: "-1..1; rate in Hz, or one cycle every `beats` quarter notes when beats > 0" },
     Kind { name: "env", option: None, inputs: &[("gate", "0"), ("attack", "10"), ("decay", "100"), ("sustain", "0.7"), ("release", "200")], cost: 4.0, about: "ADSR 0..1 while gate > 0.5, times in ms" },
-    Kind { name: "follower", option: None, inputs: &[("input", "in"), ("attack", "5"), ("release", "100")], cost: 4.0, about: "level 0..1 of the input (both channels), times in ms" },
+    Kind { name: "follower", option: None, inputs: &[("input", "in"), ("attack", "5"), ("release", "100")], cost: 6.0, about: "level 0..1 of the input (both channels), times in ms" },
     Kind { name: "saturate", option: Some(("type", &["soft", "hard", "tube"], "soft")), inputs: &[("input", "in"), ("drive", "0")], cost: 8.0, about: "drive in dB" },
-    Kind { name: "compress", option: None, inputs: &[("input", "in"), ("key", "in"), ("threshold", "-18"), ("ratio", "4"), ("attack", "10"), ("release", "100"), ("makeup", "0")], cost: 16.0, about: "compressor, key is what it listens to (dB, ms)" },
+    Kind { name: "compress", option: None, inputs: &[("input", "in"), ("key", "in"), ("threshold", "-18"), ("ratio", "4"), ("attack", "10"), ("release", "100"), ("makeup", "0")], cost: 15.0, about: "compressor, key is what it listens to (dB, ms)" },
     Kind { name: "sh", option: None, inputs: &[("input", "in"), ("trigger", "0")], cost: 2.0, about: "sample and hold on each rise of trigger above 0.5" },
-    Kind { name: "slew", option: None, inputs: &[("input", "in"), ("ms", "10")], cost: 3.0, about: "smooths changes over ms" },
-    Kind { name: "noise", option: Some(("color", &["white", "pink", "brown", "blue", "violet"], "white")), inputs: &[], cost: 4.0, about: "noise -1..1: white, pink (-3 dB an octave), brown (-6), blue (+3), violet (+6)" },
-    Kind { name: "osc", option: Some(("shape", &["sine", "tri", "saw", "square"], "saw")), inputs: &[("freq", "440"), ("pw", "0.5"), ("phase", "0"), ("sync", "0"), ("drift", "0")], cost: 8.0, about: "oscillator -1..1 without aliasing, freq in Hz (in an instrument: freq = \"freq\"), pw the square's width, phase added in cycles (FM), sync a leader's Hz it starts over at (0 off), drift 0..1 an analog wander up to ±15 cents" },
-    Kind { name: "fm", option: None, inputs: &[("freq", "440"), ("ratio", "1"), ("index", "1"), ("feedback", "0")], cost: 10.0, about: "two-operator FM: a sine at freq whose phase a sine at freq × ratio moves by index (0..20); feedback (0..1) feeds the modulator into itself" },
-    Kind { name: "pluck", option: None, inputs: &[("freq", "220"), ("trig", "1"), ("decay", "2"), ("tone", "0.5")], cost: 8.0, about: "plucked string (Karplus-Strong): plucked on each rise of trig above 0.5 (in an instrument: trig = \"gate\"), decay in s, tone 0 dark .. 1 bright" },
-    Kind { name: "impulse", option: None, inputs: &[("trig", "0"), ("rate", "0")], cost: 1.0, about: "1 for one sample on each rise of trig above 0.5, and rate times a second when rate > 0; else 0 (rings pluck, resonator, filters)" },
-    Kind { name: "resonator", option: None, inputs: &[("input", "in"), ("freq", "220"), ("decay", "1")], cost: 8.0, about: "one tuned mode rung by input (an impulse, noise, a sound): rings at freq for decay s; stack several at chosen ratios for bells, bars and plates" },
-    Kind { name: "sample", option: Some(("sample", SMP, "")), inputs: &[("trig", "1"), ("speed", "1"), ("start", "0"), ("loop", "0")], cost: 6.0, about: "plays a sample from start (0..1 of it) at speed (1 its own pitch, 2 an octave up, negative backwards), again on each rise of trig above 0.5 (in an instrument: trig = \"gate\", speed = \"freq / 261.63\" plays it at its pitch on C4); loop 1 goes round" },
-    Kind { name: "grain", option: Some(("sample", SMP, "")), inputs: &[("pos", "0.5"), ("size", "80"), ("density", "20"), ("speed", "1"), ("spray", "0.05"), ("spread", "0.5")], cost: 40.0, about: "granular: grains of size ms from pos (0..1 of the sample), density a second (up to 16 at once), speed their pitch, spray how far pos wanders, spread how wide they go; source = \"<a record block>\" instead of a sample plays what that record takes, live: pos is then how far behind its write head (0..1 of its seconds), and grains keep clear of the head (a granular delay; rec 0 freezes it)" },
-    Kind { name: "wavetable", option: Some(("sample", SMP, "")), inputs: &[("freq", "440"), ("pos", "0"), ("phase", "0")], cost: 12.0, about: "wavetable oscillator: the sample cut into 2048-sample cycles, pos (0..1) morphs through them, freq in Hz, phase added in cycles" },
-    Kind { name: "morph", option: None, inputs: &[("freq", "440"), ("pos", "0"), ("pw", "0.5"), ("phase", "0")], cost: 10.0, about: "oscillator that morphs sine → tri → saw → square as pos goes 0..1" },
-    Kind { name: "unison", option: Some(("shape", &["sine", "tri", "saw", "square"], "saw")), inputs: &[("freq", "440"), ("voices", "5"), ("detune", "20"), ("spread", "0.7")], cost: 30.0, about: "1-8 oscillators detuned across detune cents and spread (0..1) across the sides, free-running" },
-    Kind { name: "harmonia", option: Some(("shape", &["sine", "tri", "saw", "square"], "saw")), inputs: &[("freq", "440"), ("a", "7"), ("b", "12"), ("c", "-12"), ("mix", "0.5")], cost: 20.0, about: "an oscillator and three more a, b and c semitones away (chords and octaves from one note), mix their level" },
-    Kind { name: "ringmod", option: None, inputs: &[("input", "in"), ("freq", "200"), ("mix", "1")], cost: 3.0, about: "input times a sine at freq: bells, robots, tremolo below 20 Hz" },
-    Kind { name: "freqshift", option: None, inputs: &[("input", "in"), ("shift", "100"), ("mix", "1")], cost: 12.0, about: "moves every partial by shift Hz (-/+): inharmonic, barber-pole in a delay's feedback" },
-    Kind { name: "crush", option: None, inputs: &[("input", "in"), ("bits", "8"), ("rate", "11025"), ("mix", "1")], cost: 2.0, about: "bit and rate reduction: bits 1..16 (fractions too), rate in Hz" },
-    Kind { name: "stages", option: None, inputs: &[("gate", "0"), ("t1", "10"), ("l1", "1"), ("t2", "200"), ("l2", "0.4"), ("t3", "400"), ("l3", "0.7"), ("release", "300"), ("loop", "0")], cost: 4.0, about: "envelope of three timed stages (t ms to level l) while gate > 0.5, the last level held (or loop 1 goes round), release ms to 0" },
-    Kind { name: "chaos", option: Some(("type", &["lorenz", "logistic"], "lorenz")), inputs: &[("rate", "1"), ("amount", "0.8")], cost: 3.0, about: "-1..1 that never repeats: lorenz wanders smoothly, logistic steps rate times a second; amount 0 settles, 1 is wild" },
-    Kind { name: "table", option: Some(("table", TBL, "")), inputs: &[("at", "beat * 4"), ("glide", "0")], cost: 2.0, about: "a [tables] list's value at index at (wraps round; at = \"beat * 4\" steps each sixteenth), glide 0 steps, 1 slides to the next" },
-    Kind { name: "record", option: Some(("seconds", &[], "4")), inputs: &[("input", "in"), ("rec", "0"), ("speed", "1"), ("start", "0")], cost: 4.0, about: "records input while rec > 0.5 (up to seconds, the option, 0.1..120), then loops what it took from start (0..1 of it) at speed (negative backwards); while recording it plays the input; one a grain reads (source) records round and round, keeping the last seconds" },
-    Kind { name: "history", option: None, inputs: &[("input", "0")], cost: 0.5, about: "its input one sample ago: feedback with no delay's length (your own filters, feedback FM); blocks may read each other through it" },
-    Kind { name: "counter", option: None, inputs: &[("trig", "0"), ("max", "16"), ("reset", "0")], cost: 0.5, about: "counts each rise of trig above 0.5: 0, 1, … max-1, then 0 again; a rise of reset goes back to 0 (step sequencers with table)" },
+    Kind { name: "slew", option: None, inputs: &[("input", "in"), ("ms", "10")], cost: 6.0, about: "smooths changes over ms" },
+    Kind { name: "noise", option: Some(("color", &["white", "pink", "brown", "blue", "violet"], "white")), inputs: &[], cost: 5.0, about: "noise -1..1: white, pink (-3 dB an octave), brown (-6), blue (+3), violet (+6)" },
+    Kind { name: "osc", option: Some(("shape", &["sine", "tri", "saw", "square"], "saw")), inputs: &[("freq", "440"), ("pw", "0.5"), ("phase", "0"), ("sync", "0"), ("drift", "0")], cost: 7.0, about: "oscillator -1..1 without aliasing, freq in Hz (in an instrument: freq = \"freq\"), pw the square's width, phase added in cycles (FM), sync a leader's Hz it starts over at (0 off), drift 0..1 an analog wander up to ±15 cents" },
+    Kind { name: "fm", option: None, inputs: &[("freq", "440"), ("ratio", "1"), ("index", "1"), ("feedback", "0")], cost: 11.0, about: "two-operator FM: a sine at freq whose phase a sine at freq × ratio moves by index (0..20); feedback (0..1) feeds the modulator into itself" },
+    Kind { name: "pluck", option: None, inputs: &[("freq", "220"), ("trig", "1"), ("decay", "2"), ("tone", "0.5")], cost: 6.0, about: "plucked string (Karplus-Strong): plucked on each rise of trig above 0.5 (in an instrument: trig = \"gate\"), decay in s, tone 0 dark .. 1 bright" },
+    Kind { name: "impulse", option: None, inputs: &[("trig", "0"), ("rate", "0")], cost: 4.0, about: "1 for one sample on each rise of trig above 0.5, and rate times a second when rate > 0; else 0 (rings pluck, resonator, filters)" },
+    Kind { name: "resonator", option: None, inputs: &[("input", "in"), ("freq", "220"), ("decay", "1")], cost: 6.0, about: "one tuned mode rung by input (an impulse, noise, a sound): rings at freq for decay s; stack several at chosen ratios for bells, bars and plates" },
+    Kind { name: "sample", option: Some(("sample", SMP, "")), inputs: &[("trig", "1"), ("speed", "1"), ("start", "0"), ("loop", "0")], cost: 4.0, about: "plays a sample from start (0..1 of it) at speed (1 its own pitch, 2 an octave up, negative backwards), again on each rise of trig above 0.5 (in an instrument: trig = \"gate\", speed = \"freq / 261.63\" plays it at its pitch on C4); loop 1 goes round" },
+    Kind { name: "grain", option: Some(("sample", SMP, "")), inputs: &[("pos", "0.5"), ("size", "80"), ("density", "20"), ("speed", "1"), ("spray", "0.05"), ("spread", "0.5")], cost: 17.0, about: "granular: grains of size ms from pos (0..1 of the sample), density a second (up to 16 at once), speed their pitch, spray how far pos wanders, spread how wide they go; source = \"<a record block>\" instead of a sample plays what that record takes, live: pos is then how far behind its write head (0..1 of its seconds), and grains keep clear of the head (a granular delay; rec 0 freezes it)" },
+    Kind { name: "wavetable", option: Some(("sample", SMP, "")), inputs: &[("freq", "440"), ("pos", "0"), ("phase", "0")], cost: 6.0, about: "wavetable oscillator: the sample cut into 2048-sample cycles, pos (0..1) morphs through them, freq in Hz, phase added in cycles" },
+    Kind { name: "morph", option: None, inputs: &[("freq", "440"), ("pos", "0"), ("pw", "0.5"), ("phase", "0")], cost: 7.0, about: "oscillator that morphs sine → tri → saw → square as pos goes 0..1" },
+    Kind { name: "unison", option: Some(("shape", &["sine", "tri", "saw", "square"], "saw")), inputs: &[("freq", "440"), ("voices", "5"), ("detune", "20"), ("spread", "0.7")], cost: 32.0, about: "1-8 oscillators detuned across detune cents and spread (0..1) across the sides, free-running" },
+    Kind { name: "harmonia", option: Some(("shape", &["sine", "tri", "saw", "square"], "saw")), inputs: &[("freq", "440"), ("a", "7"), ("b", "12"), ("c", "-12"), ("mix", "0.5")], cost: 15.0, about: "an oscillator and three more a, b and c semitones away (chords and octaves from one note), mix their level" },
+    Kind { name: "ringmod", option: None, inputs: &[("input", "in"), ("freq", "200"), ("mix", "1")], cost: 6.0, about: "input times a sine at freq: bells, robots, tremolo below 20 Hz" },
+    Kind { name: "freqshift", option: None, inputs: &[("input", "in"), ("shift", "100"), ("mix", "1")], cost: 17.0, about: "moves every partial by shift Hz (-/+): inharmonic, barber-pole in a delay's feedback" },
+    Kind { name: "crush", option: None, inputs: &[("input", "in"), ("bits", "8"), ("rate", "11025"), ("mix", "1")], cost: 6.0, about: "bit and rate reduction: bits 1..16 (fractions too), rate in Hz" },
+    Kind { name: "stages", option: None, inputs: &[("gate", "0"), ("t1", "10"), ("l1", "1"), ("t2", "200"), ("l2", "0.4"), ("t3", "400"), ("l3", "0.7"), ("release", "300"), ("loop", "0")], cost: 3.0, about: "envelope of three timed stages (t ms to level l) while gate > 0.5, the last level held (or loop 1 goes round), release ms to 0" },
+    Kind { name: "chaos", option: Some(("type", &["lorenz", "logistic"], "lorenz")), inputs: &[("rate", "1"), ("amount", "0.8")], cost: 5.0, about: "-1..1 that never repeats: lorenz wanders smoothly, logistic steps rate times a second; amount 0 settles, 1 is wild" },
+    Kind { name: "table", option: Some(("table", TBL, "")), inputs: &[("at", "beat * 4"), ("glide", "0")], cost: 5.0, about: "a [tables] list's value at index at (wraps round; at = \"beat * 4\" steps each sixteenth), glide 0 steps, 1 slides to the next" },
+    Kind { name: "record", option: Some(("seconds", &[], "4")), inputs: &[("input", "in"), ("rec", "0"), ("speed", "1"), ("start", "0")], cost: 3.0, about: "records input while rec > 0.5 (up to seconds, the option, 0.1..120), then loops what it took from start (0..1 of it) at speed (negative backwards); while recording it plays the input; one a grain reads (source) records round and round, keeping the last seconds" },
+    Kind { name: "history", option: None, inputs: &[("input", "0")], cost: 3.0, about: "its input one sample ago: feedback with no delay's length (your own filters, feedback FM); blocks may read each other through it" },
+    Kind { name: "counter", option: None, inputs: &[("trig", "0"), ("max", "16"), ("reset", "0")], cost: 2.0, about: "counts each rise of trig above 0.5: 0, 1, … max-1, then 0 again; a rise of reset goes back to 0 (step sequencers with table)" },
 ];
 /// Names an instrument's exprs read for its voice: the note (MIDI number, bend included), its pitch in Hz, how hard
 /// it was played (0..1) and 1 while held (the sustain pedal holds it too).
@@ -181,7 +182,6 @@ pub const VOICE_NAMES: &[&str] = &["note", "freq", "velocity", "gate", "pressure
 pub const PLAY_NAMES: &[&str] = &["note", "freq", "velocity", "gate", "pressure", "slide"];
 /// Voices an instrument may ask for.
 pub const MAX_VOICES: i64 = 16;
-const EXPR_NS: f64 = 1.5;
 
 /// One line per block kind, for `togeda device blocks` and the skill.
 pub fn kinds_help() -> String {
@@ -556,14 +556,13 @@ pub fn read(src: &str) -> Result<Device, String> {
         return Err(format!("about {:.0} MB of buffers at 48 kHz (at most {:.0} MB): shorter delays or records{}", mem / 1e6, MAX_MEMORY / 1e6, if inst { ", or fewer voices" } else { "" }));
     }
 
-    // CPU estimate (DEV-4).
-    let block_cost = |b: &Block| 2.0 * KINDS.iter().find(|k| k.name == b.kind).unwrap().cost + b.inputs.iter().map(|(_, a)| 2.0 * EXPR_NS * nodes(a) as f64).sum::<f64>();
-    let mut cost: f64 = blocks[..post].iter().map(block_cost).sum();
-    for (_, a) in &mods { cost += EXPR_NS * nodes(a) as f64 / 128.0; }
-    // An instrument runs the graph once a voice and stands in for a whole synth: four times an effect's share. Its
-    // post stage runs once, on the voices' sum.
-    cost *= voices as f64;
-    cost += blocks[post..].iter().map(block_cost).sum::<f64>();
+    // CPU estimate (DEV-4): what the engine does each sample, the knob-only parts once a block; an instrument's voice
+    // blocks once a voice, its post stage once (`cost_of`).
+    let cost = {
+        let pidx: BTreeMap<&str, usize> = params.iter().enumerate().map(|(i, p)| (p.id.as_str(), i)).collect();
+        let stages = stage_names(&blocks, post);
+        cost_of(&blocks, post, &mods, &displays, voices, inst, &|post: bool, n: &str| namer(n, &pidx, &stages[usize::from(post)]))
+    };
     let (budget, most) = if inst { (BUDGET_NS * 4.0, 20.0) } else { (BUDGET_NS, 5.0) };
     if cost > budget {
         let fewer = if inst { "fewer voices, fewer blocks or shorter exprs" } else { "fewer blocks or shorter exprs" };
@@ -795,7 +794,7 @@ fn midi_rules(src: &str, doc: &toml::Table, params: &[Param], tables: &[(String,
         }
         blocks.push(Block { name: "seq".into(), kind: "seq".into(), option: "-".into(), inputs });
     }
-    let cost = blocks.iter().map(|b| b.inputs.iter().map(|(_, a)| nodes(a) as f64 * EXPR_NS).sum::<f64>()).sum::<f64>() / 100.0;
+    let cost = blocks.iter().map(|b| b.inputs.iter().map(|(_, a)| nodes(a) as f64 * MIDI_EXPR_NS).sum::<f64>()).sum::<f64>() / 100.0;
     Ok((blocks, cost))
 }
 
@@ -824,6 +823,98 @@ fn midi_namer(n: &str, pidx: &BTreeMap<&str, usize>, bidx: &BTreeMap<&str, usize
     if let Some(t) = n.strip_prefix('@') { return tables.iter().position(|x| x.0 == t).map(|i| format!("t{i}")); }
     if n == "step" && !pidx.contains_key(n) { return Some("vk".into()); }
     namer(n, pidx, bidx)
+}
+
+/// The CPU model, in ns a sample (both channels) on the Mac the numbers were measured on (Mac Studio M5 Max,
+/// togeda-render device, 2026-12-03; fitted to the 31 sounding devices of the two agent rounds, 24 of them within
+/// ±25 % of `device test`): each block's own cost (`Kind::cost`, measured with constant inputs, × KIND_SCALE +
+/// NODE_NS), and each input as the engine works it out: a number or a knob-only part costs nothing a sample (worked
+/// out once a block, or while a knob glides; a gain or mix of knobs only counts as a knob), an input that reads no
+/// channel's own values (in, sidechain, channel, blocks) once, any other once for each channel. An evaluation costs
+/// CALL_NS plus LOAD_NS a value and OP_NS an operator, maths functions their own (`fn_ns`). A display is read each
+/// sample, a mod every 128. An instrument runs its blocks once a voice: all its voices count, VOICE_NS each.
+const FIXED_NS: f64 = 3.0;
+/// A MIDI device's rule exprs, per played note (a hundredth of a sample's work).
+const MIDI_EXPR_NS: f64 = 1.5;
+const PART_NS: f64 = 2.5;
+const LOAD_NS: f64 = 0.6;
+const OP_NS: f64 = 0.7;
+const SEL_NS: f64 = 0.3;
+const CALL_NS: f64 = 3.0;
+const KIND_SCALE: f64 = 0.85;
+const NODE_NS: f64 = 2.0;
+const VOICE_NS: f64 = 15.0;
+fn fn_ns(f: &str) -> f64 {
+    match f { "sin" | "cos" | "log" | "log2" | "todb" | "exp" => 9.0, "tan" | "tanh" => 10.0, "sqrt" => 4.5, "%" => 8.0, "/" => 3.5,
+        "^" | "pow" => 12.0, "db" | "mtof" | "ftom" => 13.0, _ => PART_NS }
+}
+/// Whether an expr reads only numbers, knobs, sr and bpm (the engine's `hoist`), and whether it reads a channel's own
+/// values (in, sidechain, channel, a block's output).
+fn knob_only(a: &expr::Ast, name: &dyn Fn(&str) -> Option<String>) -> bool {
+    use expr::Ast::*;
+    match a {
+        Num(_) => true,
+        Name(n) => n == "pi" || name(n).is_some_and(|t| t.starts_with('p') || t == "sr" || t == "bpm"),
+        Neg(x) | Not(x) => knob_only(x, name),
+        Bin(_, l, r) => knob_only(l, name) && knob_only(r, name),
+        Sel(c, x, y) => knob_only(c, name) && knob_only(x, name) && knob_only(y, name),
+        Call(f, xs) => f != "cc" && xs.iter().all(|x| knob_only(x, name)),
+    }
+}
+fn per_channel(a: &expr::Ast, name: &dyn Fn(&str) -> Option<String>) -> bool {
+    let mut ns = vec![];
+    expr::names(a, &mut ns);
+    ns.iter().any(|n| name(n).is_some_and(|t| t == "i" || t == "s" || t == "ch" || t.starts_with('n')))
+}
+/// One evaluation's ns, a knob-only part (of more than one) counted as one part read from the cache.
+fn eval_ns(a: &expr::Ast, name: &dyn Fn(&str) -> Option<String>) -> f64 {
+    fn parts(a: &expr::Ast, name: &dyn Fn(&str) -> Option<String>) -> f64 {
+        use expr::Ast::*;
+        if !matches!(a, Num(_) | Name(_)) && knob_only(a, name) { return PART_NS; }
+        match a {
+            Num(_) | Name(_) => LOAD_NS,
+            Neg(x) | Not(x) => OP_NS + parts(x, name),
+            Bin(o, l, r) => OP_NS + (fn_ns(o) - PART_NS).max(0.0) + parts(l, name) + parts(r, name),
+            Sel(c, x, y) => SEL_NS + parts(c, name) + parts(x, name) + parts(y, name),
+            Call(f, xs) => OP_NS + (fn_ns(f) - PART_NS).max(0.0) + xs.iter().map(|x| parts(x, name)).sum::<f64>(),
+        }
+    }
+    (parts(a, name) + CALL_NS).max(LOAD_NS)
+}
+/// The whole expr's ns as the engine works it out once a block (a knob-only one): spread over a block of 128.
+fn block_ns(a: &expr::Ast) -> f64 { nodes(a) as f64 * PART_NS / 128.0 }
+/// An input's ns a sample (see the model above).
+fn input_ns(a: &expr::Ast, name: &dyn Fn(&str) -> Option<String>) -> f64 {
+    if knob_only(a, name) { return if matches!(a, expr::Ast::Num(_)) || nodes(a) == 1 && !matches!(a, expr::Ast::Name(_)) { 0.0 } else if nodes(a) == 1 { PART_NS } else { block_ns(a) }; }
+    eval_ns(a, name) * if per_channel(a, name) { 2.0 } else { 1.0 }
+}
+/// The CPU a device takes, in ns a sample at 48 kHz (BUDGET_NS is 5 % of a core).
+fn cost_of(blocks: &[Block], post: usize, mods: &[(String, expr::Ast)], displays: &[Display], voices: usize, inst: bool, name: &dyn Fn(bool, &str) -> Option<String>) -> f64 {
+    let post = post.min(blocks.len());
+    // A gain or mix of knobs only is the same every sample: the engine reads its maths in its place (`inlineSteady`),
+    // so here it reads as a knob. Names resolve within a stage (voices, `[post]`).
+    let mut steady: BTreeSet<(bool, &str)> = BTreeSet::new();
+    loop {
+        let more: Vec<(bool, &str)> = blocks.iter().enumerate().filter(|(i, b)| ["gain", "mix"].contains(&b.kind.as_str()) && !steady.contains(&(*i >= post, b.name.as_str()))
+            && b.inputs.iter().all(|(_, a)| { let st = *i >= post; knob_only(a, &|n: &str| if steady.contains(&(st, n)) { Some("p-".to_string()) } else { name(st, n) }) }))
+            .map(|(i, b)| (i >= post, b.name.as_str())).collect();
+        if more.is_empty() { break; }
+        steady.extend(more);
+    }
+    let mut stage = [0.0, 0.0];
+    for (i, b) in blocks.iter().enumerate() {
+        let st = i >= post;
+        let named = |n: &str| if steady.contains(&(st, n)) { Some("p-".to_string()) } else { name(st, n) };
+        let k = KINDS.iter().find(|k| k.name == b.kind).map_or(PART_NS, |k| k.cost);
+        // A unison's cost goes with its oscillators (measured at 5).
+        let k = if b.kind == "unison" { match &b.inputs[1].1 { expr::Ast::Num(v) => k / 5.0 * v.clamp(1.0, 8.0), _ => k / 5.0 * 8.0 } } else { k };
+        stage[usize::from(st)] += k * KIND_SCALE + NODE_NS + b.inputs.iter().map(|(_, a)| input_ns(a, &named)).sum::<f64>();
+    }
+    let named = |n: &str| if steady.contains(&(false, n)) { Some("p-".to_string()) } else { name(false, n) };
+    let mut once = FIXED_NS + stage[1];
+    for (_, a) in mods { once += eval_ns(a, &named) / 128.0; }
+    for d in displays { if let Some(a) = &d.value { once += if knob_only(a, &named) { block_ns(a) } else { eval_ns(a, &named) }; } }
+    once + stage[0] * voices.max(1) as f64 + if inst { VOICE_NS * voices as f64 } else { 0.0 }
 }
 
 fn nodes(a: &expr::Ast) -> usize {
@@ -1133,7 +1224,7 @@ out = { kind = "gain", input = "flt * amp * 0.3" }
         assert!(read(&SYNTH.replace("voices = 4", "voices = 40")).is_err());
         // Voices multiply the cost: what one voice can afford, 16 may not.
         let mut heavy = "name = \"H\"\nkind = \"instrument\"\nvoices = 16\n[blocks]\nout = { kind = \"gain\", input = \"f0\" }\n".to_string();
-        for i in 0..20 { heavy += &format!("f{i} = {{ kind = \"filter\", input = \"{}\" }}\n", if i == 19 { "0".into() } else { format!("f{}", i + 1) }); }
+        for i in 0..20 { heavy += &format!("f{i} = {{ kind = \"filter\", input = \"{}\", cutoff = \"freq * (1 + velocity)\" }}\n", if i == 19 { "0".into() } else { format!("f{}", i + 1) }); }
         assert!(read(&heavy).unwrap_err().contains("fewer voices"));
         assert!(read(&heavy.replace("voices = 16", "voices = 1")).is_ok());
     }
@@ -1230,7 +1321,8 @@ out = { kind = \"mix\", dry = \"sq\", wet = \"verb * mix + voices_out * 0\" }\n"
             .replace("\"in\" }\nverb", "\"dry\" }\nverb").replace("voices_out", "dry")).unwrap();
         let voice = read(&POST[..POST.find("[post]").unwrap()].replace("voices = 8", "voices = 1")).unwrap().cost_ns;
         let post = read(&format!("name = \"Fx\"\n[params]\nmix = {{ range = [0, 1] }}\n[blocks]\n{}", &POST[POST.find("[post]").unwrap() + 7..].replace("voices_out", "in"))).unwrap().cost_ns;
-        assert!((d.cost_ns - (8.0 * voice + post)).abs() < 1e-6, "{} = 8 × {voice} + {post}", d.cost_ns);
+        // (A device's fixed work each sample, FIXED_NS, counts once.)
+        assert!((d.cost_ns - (8.0 * (voice - FIXED_NS) + post)).abs() < 1e-6, "{} = 8 × ({voice} - {FIXED_NS}) + {post}", d.cost_ns);
         assert!(d.cost_ns < flat.cost_ns * 0.7, "post {} vs per voice {}", d.cost_ns, flat.cost_ns);
         // Mistakes: a post stage in an effect, without `out`, reading a voice's name or block, a voice reading a post block.
         assert!(read("name = \"X\"\n[blocks]\nout = { kind = \"gain\" }\n[post]\nout = { kind = \"gain\" }\n").unwrap_err().contains("instrument's"));
@@ -1270,7 +1362,7 @@ out = { kind = \"mix\", dry = \"sq\", wet = \"verb * mix + voices_out * 0\" }\n"
     #[test]
     fn too_heavy_devices_are_refused() {
         let mut s = "name = \"Heavy\"\n[blocks]\nout = { kind = \"gain\", input = \"f0\" }\n".to_string();
-        for i in 0..60 { s += &format!("f{i} = {{ kind = \"filter\", input = \"{}\" }}\n", if i == 59 { "in".into() } else { format!("f{}", i + 1) }); }
+        for i in 0..60 { s += &format!("f{i} = {{ kind = \"filter\", input = \"{}\", cutoff = \"1000 + in * 500\" }}\n", if i == 59 { "in".into() } else { format!("f{}", i + 1) }); }
         assert!(read(&s).unwrap_err().contains("too heavy"));
     }
 
@@ -1483,6 +1575,16 @@ out = { kind = \"mix\", dry = \"sq\", wet = \"verb * mix + voices_out * 0\" }\n"
         // An instrument's voices feed its post stage; a live grain plays its record.
         let p = read("name = \"P\"\nkind = \"instrument\"\n[blocks]\nout = { kind = \"osc\", freq = \"freq\" }\nidle = { kind = \"lfo\" }\n[post]\nr = { kind = \"record\", seconds = 2, rec = 1 }\ng = { kind = \"grain\", source = \"r\" }\nout = { kind = \"mix\", dry = \"in\", wet = \"g\" }\n").unwrap();
         assert_eq!(p.unused_blocks(), vec!["idle".to_string()]);
+    }
+    #[test]
+    fn knob_only_maths_is_charged_once_a_block_not_each_sample() {
+        let dev = |db: &str| read(&format!("name = \"X\"\n[params]\na = {{ range = [0, 1] }}\nb = {{ range = [1, 10] }}\n[blocks]\nk = {{ kind = \"gain\", input = \"pow(abs(cos(a * pi) * sin(b)), 2 * a)\" }}\nout = {{ kind = \"gain\", input = \"in\", db = \"{db}\" }}\n")).unwrap().cost_ns;
+        let plain = dev("0");
+        // The same maths on knobs only, or reading a gain of knobs only: a few ns more at most, not its parts each sample.
+        assert!(dev("db(-20 * a) * mtof(60 + b * 12) / sqrt(b) + tanh(a)") - plain < 2.0, "{} vs {plain}", dev("db(-20 * a) * mtof(60 + b * 12) / sqrt(b) + tanh(a)"));
+        assert!(dev("k * 6") - plain < 2.0);
+        // Reading the input makes it work each sample, for each channel.
+        assert!(dev("db(-20 * a * in) * mtof(60 + b * 12 * in)") - plain > 20.0);
     }
     #[test]
     fn a_knob_nothing_reads_is_named() {

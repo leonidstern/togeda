@@ -2137,6 +2137,8 @@ static int deviceTest(int argc, char** argv) {
     t.rate = rate;
     t.bpm = bpm > 0 ? bpm : 120;
     t.playing = true;
+    double voiceNs = 0, voiceFrames = 0, activeFrames = 0, idleNs = 0, idleFrames = 0;
+    int voiceAll = 1;
     const auto t0 = std::chrono::steady_clock::now();
     for (size_t at = 0; at < l.size(); at += block) {
         const int n = int(std::min(size_t(block), l.size() - at));
@@ -2145,7 +2147,18 @@ static int deviceTest(int argc, char** argv) {
         for (auto e : notes) if (e.frame >= int(at) && e.frame < int(at) + n) { e.frame -= int32_t(at); here.push_back(e); }
         if (!here.empty()) dev->midi(here.data(), int(here.size()));
         dev->sidechain(sl.data() + at, sr.data() + at);
+        const auto b0 = std::chrono::steady_clock::now();
         dev->process(l.data() + at, r.data() + at, n, t);
+        if (dev->instrument()) {
+            // An instrument's CPU with every voice sounding: its time a voice, over the blocks voices sounded in.
+            int on = 0, all = 1;
+            bridge::deviceVoices(*dev, on, all);
+            voiceAll = all;
+            const double took = double(std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - b0).count());
+            // What runs with no voice (a post stage, the device's own work) once; the rest is the voices'.
+            if (on > 0) voiceNs += took, activeFrames += n, voiceFrames += double(on) * n;
+            else idleNs += took, idleFrames += n;
+        }
         if (nMods > 0) {
             const int k = dev->modOut(modBuf.data(), nMods, bridge::kModSteps);
             for (int m = 0; m < nMods; ++m) for (int j = 0; j < k; ++j) modVals[size_t(m)].push_back(modBuf[size_t(m) * bridge::kModSteps + j]);
@@ -2247,9 +2260,13 @@ static int deviceTest(int argc, char** argv) {
         shows += b;
         if (any) { std::snprintf(b, sizeof b, "[%.4f,%.4f]", x.first, x.second); shows += b; }
     }
-    std::printf("{\"rate\":%.0f,\"instrument\":%s,\"peakDb\":%.2f,\"rmsDb\":%.2f,\"dc\":%.5f,\"overZero\":%zu,\"ringsSeconds\":%.2f,\"sounding\":%s,\"cpuPercent\":%.3f,\"seconds\":%.2f,\"side\":%s,\"dipDb\":%s,\"mods\":[%s],\"shown\":[%s]}\n",
+    std::printf("{\"rate\":%.0f,\"instrument\":%s,\"peakDb\":%.2f,\"rmsDb\":%.2f,\"dc\":%.5f,\"overZero\":%zu,\"ringsSeconds\":%.2f,\"sounding\":%s,\"cpuPercent\":%.3f,\"cpuAllVoicesPercent\":%.3f,\"seconds\":%.2f,\"side\":%s,\"dipDb\":%s,\"mods\":[%s],\"shown\":[%s]}\n",
                 rate, dev->instrument() ? "true" : "false", db(peak), db(std::sqrt(sum / double(l.size()))), dc / double(l.size()), loud, double(last - signalEnd) / rate,
-                sounding ? "true" : "false", ns / (double(l.size()) / rate * 1e9) * 100, double(l.size()) / rate, hearsSide ? "true" : "false", std::isnan(dip) ? "null" : std::to_string(dip).c_str(), mods.c_str(), shows.c_str());
+                sounding ? "true" : "false", ns / (double(l.size()) / rate * 1e9) * 100,
+                voiceFrames > 0 ? [&] {
+                    const double idle = idleFrames > 0 ? idleNs / idleFrames : 0;  // ns a frame with no voice sounding
+                    return (idle + std::max(0.0, voiceNs - idle * activeFrames) / voiceFrames * voiceAll) * rate / 1e9 * 100;
+                }() : 0.0, double(l.size()) / rate, hearsSide ? "true" : "false", std::isnan(dip) ? "null" : std::to_string(dip).c_str(), mods.c_str(), shows.c_str());
     if (!out.empty()) {
         std::vector<float> inter(l.size() * 2);
         for (size_t i = 0; i < l.size(); ++i) { inter[2 * i] = l[i]; inter[2 * i + 1] = r[i]; }

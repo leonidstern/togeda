@@ -8,6 +8,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <functional>
 #include <sstream>
 #include <vector>
 
@@ -70,6 +71,7 @@ constexpr int kGrains = 16, kTableCycle = 2048;
 
 enum Op : uint8_t {
     oConst, oParam, oNode, oIn, oSide, oSr, oBeat, oInL, oInR, oChan, oBpm, oNote, oFreq, oVel, oGate, oPress, oSlide, oVoice, oVoices, oK, oRand,  // push
+    oCached,  // push: a part of the expr that reads only knobs, numbers, sr and bpm, worked out once a block (Program::pre)
     oNeg, oNot, oSin, oCos, oTan, oTanh, oExp, oLog, oLog2, oSqrt, oAbs, oFloor, oCeil, oFract,  // one in
     oDb, oToDb, oMtof, oFtom, oSign, oCc, oTab,  // oTab: a table's value at an index (t.i the table; MIDI devices)
     oAdd, oSub, oMul, oDiv, oMod, oPow, oLt, oGt, oLe, oGe, oEq, oNe, oAnd, oOr, oMin, oMax,      // two in
@@ -87,7 +89,7 @@ constexpr NamedOp kNamed[] = {
     {">", oGt}, {"<=", oLe}, {">=", oGe}, {"==", oEq}, {"!=", oNe}, {"and", oAnd}, {"or", oOr}, {"min", oMin},
     {"max", oMax}, {"clamp", oClamp}, {"sel", oSel},
 };
-int arity(Op o) { return o <= oRand ? 0 : o <= oTab ? 1 : o <= oMax ? 2 : 3; }
+int arity(Op o) { return o <= oCached ? 0 : o <= oTab ? 1 : o <= oMax ? 2 : 3; }
 
 struct ParamDesc {
     std::string id, label, unit;
@@ -121,8 +123,9 @@ struct ParamDesc {
 };
 
 // source: a grain's record block (it plays what that record takes, live); live: a record a grain reads, which then
-// writes round and round instead of stopping when full.
-struct NodeDesc { Kind kind; std::string option; double optNum = 0; std::vector<Expr> in; int sample = -1, sub = 0, table = -1, source = -1; bool live = false; };
+// writes round and round instead of stopping when full. `mode`, per input: 0 evaluated for each channel, 1 once for
+// both (it reads no channel's own values), 2 a number or a cached part (nothing to evaluate).
+struct NodeDesc { Kind kind; std::string option; double optNum = 0; std::vector<Expr> in; int sample = -1, sub = 0, table = -1, source = -1; bool live = false; std::vector<uint8_t> mode; };
 // A sample a device plays (DEV-14): mono or stereo at its own rate, as floats.
 struct SampleData { std::string name; double rate = 48000; int channels = 1; std::vector<float> pcm; size_t frames() const { return pcm.size() / size_t(channels); } };
 
@@ -143,6 +146,9 @@ struct Program {
     std::vector<SampleData> samples;  // DEV-14
     std::vector<std::pair<std::string, std::vector<double>>> tables;  // DEV-17
     std::vector<Expr> mods;
+    // The parts of every expr that read only knobs, numbers, sr and bpm (`oCached` i is pre[i]): worked out once a
+    // block, or each sample only while a knob glides, not each sample for each channel (Leo 2026-12-03).
+    std::vector<Expr> pre;
     // What its card shows besides knobs (DEV-19): meters and scopes of an expr (lowest and highest each block).
     struct Show { std::string kind, name; double lo = 0, hi = 1; Expr e; int x = -1, y = -1; };
     std::vector<Show> shows;
@@ -178,6 +184,128 @@ double memoryOf(const Program& p) {
         (p.post >= 0 && int(i) >= p.post ? once : voice) += b;
     }
     return voice * std::clamp(p.instrument ? p.voices : 1, 1, kMaxVoices) + once;
+}
+
+// Moves the parts of `e` that read only knobs, numbers, sr and bpm into `pre` (one each, shared by every expr that has
+// the same part) and leaves an oCached in their place. A lone knob or number stays as it is: reading it is as cheap.
+void hoist(Expr& e, std::vector<Expr>& pre) {
+    const size_t n = e.size();
+    std::vector<int> start(n);
+    std::vector<uint8_t> inv(n);
+    std::vector<int> stack;
+    for (size_t i = 0; i < n; ++i) {
+        const Op op = e[i].op;
+        const int a = arity(op);
+        bool ok = a == 0 ? (op == oConst || op == oParam || op == oSr || op == oBpm) : op != oCc;  // cc(n) changes mid-block
+        int from = int(i);
+        for (int j = 0; j < a; ++j) { const int c = stack[stack.size() - size_t(a) + size_t(j)]; ok = ok && inv[size_t(c)]; if (j == 0) from = start[size_t(c)]; }
+        stack.resize(stack.size() - size_t(a));
+        stack.push_back(int(i));
+        start[i] = from, inv[i] = ok;
+    }
+    Expr out;
+    const std::function<void(int)> emit = [&](int end) {
+        const Tok& t = e[size_t(end)];
+        if (inv[size_t(end)] && end > start[size_t(end)]) {
+            const Expr part(e.begin() + start[size_t(end)], e.begin() + end + 1);
+            size_t at = 0;
+            const auto same = [&](const Expr& x) { return x.size() == part.size() && std::equal(x.begin(), x.end(), part.begin(), [](const Tok& a, const Tok& b) { return a.op == b.op && a.i == b.i && a.k == b.k; }); };
+            while (at < pre.size() && !same(pre[at])) ++at;
+            if (at == pre.size()) pre.push_back(part);
+            out.push_back({oCached, uint16_t(at), 0});
+            return;
+        }
+        const int a = arity(t.op);
+        int ends[3] = {0, 0, 0};
+        int k = end - 1;
+        for (int j = a - 1; j >= 0; --j) { ends[j] = k; k = start[size_t(k)] - 1; }
+        for (int j = 0; j < a; ++j) emit(ends[j]);
+        out.push_back(t);
+    };
+    if (n) emit(int(n) - 1);
+    e = std::move(out);
+}
+
+// A gain or mix block of knobs only ("ku = { kind = \"gain\", input = \"pi * sep / lambda\" }") gives the same value
+// every sample: an expr reading it reads its maths instead (inlined), so that part is knob-only too and cached. The
+// block itself still runs. Only while the result fits the VM (kMaxTokens, kStack); else the expr is left as it was.
+void inlineSteady(Program& p) {
+    const size_t nn = p.nodes.size();
+    std::vector<char> steady(nn, 0);
+    const auto leafOk = [&](const Tok& t) { return t.op == oConst || t.op == oParam || t.op == oSr || t.op == oBpm || (t.op == oNode && t.i < nn && steady[t.i]) || (arity(t.op) > 0 && t.op != oCc); };
+    for (bool more = true; more;) {
+        more = false;
+        for (size_t n = 0; n < nn; ++n) {
+            const auto& d = p.nodes[n];
+            if (steady[n] || (d.kind != kGain && d.kind != kMix)) continue;
+            bool ok = true;
+            for (const auto& e : d.in) for (const auto& t : e) ok = ok && leafOk(t);
+            if (ok) steady[n] = 1, more = true;
+        }
+    }
+    // A steady node's value as an expr: gain is input × 10^(clamp(db, -200, 48) / 20), mix dry + wet.
+    std::vector<Expr> as(nn);
+    const std::function<void(const Expr&, Expr&)> expand = [&](const Expr& e, Expr& out) {
+        for (const Tok& t : e) {
+            if (t.op == oNode && t.i < nn && steady[t.i]) { const Expr& x = as[t.i]; out.insert(out.end(), x.begin(), x.end()); }
+            else out.push_back(t);
+        }
+    };
+    std::vector<char> done(nn, 0);
+    for (bool more = true; more;) {  // in dependency order: a node's maths once every steady node it reads has its own
+        more = false;
+        for (size_t n = 0; n < nn; ++n) {
+            if (!steady[n] || done[n]) continue;
+            const auto& d = p.nodes[n];
+            bool ready = true;
+            for (const auto& e : d.in) for (const auto& t : e) if (t.op == oNode && t.i < nn && !done[t.i]) ready = false;
+            if (!ready) continue;
+            done[n] = 1, more = true;
+            bool whole = true;  // a steady node it reads was too long to inline: neither is this one
+            for (const auto& e : d.in) for (const auto& t : e) if (t.op == oNode && t.i < nn && as[t.i].empty()) whole = false;
+            if (!whole) continue;
+            Expr x;
+            expand(d.in[0], x);
+            if (d.kind == kGain) {
+                Expr db;
+                expand(d.in[1], db);
+                x.push_back({oConst, 0, 10});
+                x.insert(x.end(), db.begin(), db.end());
+                for (const Tok& t : {Tok{oConst, 0, -200}, Tok{oConst, 0, 48}, Tok{oClamp}, Tok{oConst, 0, 20}, Tok{oDiv}, Tok{oPow}, Tok{oMul}}) x.push_back(t);
+            } else {
+                expand(d.in[1], x);
+                x.push_back({oAdd});
+            }
+            if (x.size() <= size_t(kMaxTokens)) as[n] = std::move(x);
+        }
+    }
+    const auto fits = [](const Expr& e) {
+        if (e.size() > size_t(kMaxTokens)) return false;
+        int depth = 0, most = 0;
+        for (const Tok& t : e) { const int a = arity(t.op); depth += a == 0 ? 1 : 1 - a; most = std::max(most, depth); }
+        return depth == 1 && most <= kStack;
+    };
+    const auto swap = [&](Expr& e) {
+        bool reads = false;
+        for (const Tok& t : e) reads = reads || (t.op == oNode && t.i < nn && steady[t.i] && !as[t.i].empty());
+        if (!reads) return;
+        Expr x;
+        for (const Tok& t : e) {
+            if (t.op == oNode && t.i < nn && steady[t.i] && !as[t.i].empty()) x.insert(x.end(), as[t.i].begin(), as[t.i].end());
+            else x.push_back(t);
+        }
+        if (fits(x)) e = std::move(x);
+    };
+    for (auto& n : p.nodes) for (auto& e : n.in) swap(e);
+    for (auto& e : p.mods) swap(e);
+    for (auto& d : p.shows) if (!d.e.empty()) swap(d.e);
+}
+
+// How an input is worked out each sample (NodeDesc::mode).
+uint8_t modeOf(const Expr& e) {
+    if (e.size() == 1 && (e[0].op == oConst || e[0].op == oCached)) return 2;
+    for (const Tok& t : e) if (t.op == oIn || t.op == oSide || t.op == oChan || t.op == oNode) return 0;
+    return 1;
 }
 
 // Reads and checks a program (crates/device's `program`). False with `err` when it doesn't check out.
@@ -308,7 +436,7 @@ bool parse(const std::string& text, Program& p, std::string& err) {
         } else if (key == "node") {
             std::string k, opt;
             is >> k >> opt;
-            NodeDesc n{kKinds, opt, 0, {}};
+            NodeDesc n{kKinds, opt, 0, {}, -1, 0, -1, -1, false, {}};
             for (int i = 0; i < kKinds; ++i) if (k == kKindInfo[i].name) n.kind = Kind(i);
             if (n.kind == kKinds) return fail("unknown block");
             if (p.nodes.size() >= size_t(kMaxNodes)) return fail("too many blocks");
@@ -485,6 +613,15 @@ bool parse(const std::string& text, Program& p, std::string& err) {
         p.nodes[r].live = true;
     }
     if (!p.instrument) p.voices = 1;
+    // Knob-only parts once a block (MIDI devices work their rules out per note: nothing to keep).
+    if (!p.midi) {
+        inlineSteady(p);
+        for (auto& n : p.nodes) for (auto& e : n.in) hoist(e, p.pre);
+        for (auto& e : p.mods) hoist(e, p.pre);
+        for (auto& d : p.shows) if (!d.e.empty()) hoist(d.e, p.pre);
+        if (p.pre.size() > 4096) { line = "expr"; return fail("too many parts"); }
+    }
+    for (auto& n : p.nodes) { n.mode.clear(); for (const auto& e : n.in) n.mode.push_back(p.midi ? 0 : modeOf(e)); }
     if (memoryOf(p) > kMaxMemory * 1.001) { line = "memory"; return fail("its buffers need more memory than a device may have (64 MB at 48 kHz)"); }
     p.body = body;
     return true;
@@ -522,6 +659,7 @@ struct Vals {
     double k = 0, rnd = 0;                         // a MIDI device's rule: which repeat, a random number
     const std::vector<std::pair<std::string, std::vector<double>>>* tabs = nullptr;  // a MIDI device's tables
     double bpm = 120;                              // the song's tempo here
+    const double* cache = nullptr;                 // Program::pre's values this sample (oCached)
 };
 inline double evalExpr(const Expr& e, const Vals& v, int c) DAW_NONBLOCKING {
     double st[kStack];
@@ -549,6 +687,7 @@ inline double evalExpr(const Expr& e, const Vals& v, int c) DAW_NONBLOCKING {
             case oVoices: st[sp++] = v.voices; break;
             case oK: st[sp++] = v.k; break;
             case oRand: st[sp++] = v.rnd; break;
+            case oCached: st[sp++] = v.cache[t.i]; break;
             default: {
                 const int a = arity(t.op);
                 double* x = &st[sp - a];
@@ -677,6 +816,7 @@ public:
         postSt_.assign(nn, NodeState{});
         postOut_.assign(nn, {0.0, 0.0});
         for (size_t i = voiceEnd; i < nn; ++i) init(postSt_[i], i, nv);
+        cache_.assign(prog->pre.size(), 0.0);
         smoothCoef_ = msCoef(20, rate);
         stealCoef_ = msCoef(3, rate);
     }
@@ -735,11 +875,28 @@ public:
         const double q0 = quartersOf(t), qps = t.bpm / 60.0 / t.rate;
         Vals v{smooth_, nullptr, {0, 0}, {0, 0}, sr_, 0};
         v.bpm = t.bpm > 0 ? t.bpm : 120;
+        v.cache = cache_.data();
+        // A knob gliding to where it was turned (20 ms): its value, and the cached parts, move each sample until it is
+        // there (within a billionth of its range); then they are worked out once a block.
+        bool moving = false;
+        for (size_t i = 0; i < np; ++i) {
+            const auto& pd = p.params[i];
+            if (pd.steps > 1 || std::fabs(smooth_[i] - target[i]) <= (pd.max - pd.min) * 1e-9) smooth_[i] = target[i];
+            else moving = true;
+        }
+        if (!moving) cacheParts(v);
         int e = 0;
         for (int s = 0; s < frames; ++s) {
-            for (size_t i = 0; i < np; ++i) {
-                const auto& pd = p.params[i];
-                smooth_[i] = pd.steps > 1 ? target[i] : target[i] + (smooth_[i] - target[i]) * smoothCoef_;
+            if (moving) {
+                moving = false;
+                for (size_t i = 0; i < np; ++i) {
+                    const auto& pd = p.params[i];
+                    if (pd.steps > 1) { smooth_[i] = target[i]; continue; }
+                    smooth_[i] = target[i] + (smooth_[i] - target[i]) * smoothCoef_;
+                    if (std::fabs(smooth_[i] - target[i]) <= (pd.max - pd.min) * 1e-9) smooth_[i] = target[i];
+                    else moving = true;
+                }
+                cacheParts(v);
             }
             for (; e < nev && ev[e].frame <= s; ++e) note(ev[e]);
             // NaN or infinity in (a broken plug-in before it): silence, so its filters and delays don't keep it for good.
@@ -1137,6 +1294,7 @@ private:
     }
 
     double sr_;
+    std::vector<double> cache_;  // Program::pre's values (sized when it loads)
     double smooth_[kMaxParams] = {};
     double smoothCoef_ = 0;
     double steal_[2] = {0, 0}, stealCoef_ = 0;
@@ -1161,6 +1319,12 @@ private:
     double lastVel_ = 0;
     uint64_t clock_ = 0;
 
+    // Program::pre's values for the knobs as they are now (the main thread allocated the room).
+    void cacheParts(const Vals& v) DAW_NONBLOCKING {
+        const auto& pre = prog->pre;
+        for (size_t i = 0; i < pre.size(); ++i) cache_[i] = evalExpr(pre[i], v, 0);
+    }
+
     // One sample of the graph for one voice: the blocks' outputs into `out`, the device's output returned.
     // `from`..`to` are the nodes it runs (an instrument's voice or its post stage), `output` the one it returns.
     const std::array<double, 2>& step(const Program& p, Vals& v, std::vector<NodeState>& st, std::vector<std::array<double, 2>>& out,
@@ -1181,8 +1345,12 @@ private:
                 if (late(nd.kind) != (pass == 1)) continue;
                 const int k = int(nd.in.size());
                 for (int j = 0; j < k; ++j) {
-                    inv[j][0] = evalExpr(nd.in[j], v, 0);
-                    inv[j][1] = evalExpr(nd.in[j], v, 1);
+                    const Expr& x = nd.in[j];
+                    switch (nd.mode[size_t(j)]) {
+                        case 2: inv[j][0] = inv[j][1] = x[0].op == oConst ? x[0].k : v.cache[x[0].i]; break;
+                        case 1: inv[j][0] = inv[j][1] = evalExpr(x, v, 0); break;
+                        default: inv[j][0] = evalExpr(x, v, 0), inv[j][1] = evalExpr(x, v, 1);
+                    }
                 }
                 run(nd, st[n], inv, out[n]);
             }
@@ -1984,6 +2152,7 @@ public:
         nev_ = std::clamp(count, 0, kMaxEvents);
     }
     int sounding() const { return cur_->sounding(); }
+    int voices() const { return std::clamp(latest_->prog->voices, 1, kMaxVoices); }
     bool midiEffect() const override { return midi_.load(std::memory_order_relaxed); }
     bool hearsNotes() const override { return hears_.load(std::memory_order_relaxed); }
     void sidechain(const float* left, const float* right) override { side_[0] = left, side_[1] = right; }
@@ -2150,6 +2319,12 @@ std::unique_ptr<Plugin> makeDevice(const std::string& program, double rate, int 
     if (!p->load(program, error)) return nullptr;
     p->reset();
     return p;
+}
+
+void deviceVoices(Plugin& p, int& sounding, int& voices) {
+    auto* d = dynamic_cast<DevicePlugin*>(&p);
+    sounding = d ? d->sounding() : 0;
+    voices = d ? d->voices() : 1;
 }
 
 }  // namespace bridge

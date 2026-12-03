@@ -22,6 +22,7 @@
 //   a wavetable morphs between its cycles, grains stay finite and spread across the sides.
 //
 //   device-host-test
+#include <chrono>
 #include <cmath>
 #if defined(__x86_64__) || defined(_M_X64)
 #include <xmmintrin.h>
@@ -1071,6 +1072,47 @@ int main() {
         check(makeDevice("TDV1\nname R\nkind instrument\nvoices 16\nnode osc sine\nin 0 vf\nin 1 k0.5\nin 2 k0\nin 3 k0\nin 4 k0\npost 0\n"
                          "node record 120\nin 0 i\nin 1 k1\nin 2 k1\nin 3 k0\noutput 1\nsource\n", 48000, 512, e6) != nullptr,
               (std::string("a post stage's record counts once against the cap") + (e6.empty() ? "" : ": " + e6)).c_str());
+    }
+    {  // ---- knob-only parts of an expr are worked out once a block, not each sample: they cost next to nothing ----
+        std::string e7;
+        // in * f(a), f a long run of maths on the knob only; against in * a.
+        std::string heavy = "TDV1\nname H\nparam a 0 1 0.5 lin 0 - A\nnode gain -\nin 0 i p0";
+        for (int i = 0; i < 24; ++i) heavy += " sin k0.5 * exp k0.3 *";
+        heavy += " *\nin 1 k0\noutput 0\nsource\n";
+        const std::string light = "TDV1\nname L\nparam a 0 1 0.5 lin 0 - A\nnode gain -\nin 0 i p0 *\nin 1 k0\noutput 0\nsource\n";
+        const auto timeOf = [&](const std::string& prog) {
+            auto p = makeDevice(prog, 48000, 512, e7);
+            if (!p) return -1.0;
+            std::vector<float> l(48000 * 4, 0.1f), r(48000 * 4, 0.1f);
+            run(*p, l, r, 512);  // warm
+            double best = 1e30;
+            for (int k = 0; k < 3; ++k) {
+                const auto t0 = std::chrono::steady_clock::now();
+                run(*p, l, r, 512);
+                best = std::min(best, std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count());
+            }
+            return best;
+        };
+        const double h = timeOf(heavy), li = timeOf(light);
+        check(h > 0 && li > 0 && h < li * 3 + 0.002, (std::string("a long knob-only expr costs about what a plain one does (") + std::to_string(h * 1000) + " vs " + std::to_string(li * 1000) + " ms)").c_str());
+        // A gain of knobs only read by another block gives what it did when the block was read (its maths inlined).
+        auto st = makeDevice("TDV1\nname S\nparam a 0 1 0.5 lin 0 - A\nnode gain -\nin 0 p0 k3 *\nin 1 k-6\nnode gain -\nin 0 i n0 *\nin 1 k0\noutput 1\nsource\n", 48000, 512, e7);
+        if (st) {
+            std::vector<float> l(1024, 0.5f), r(1024, 0.5f);
+            run(*st, l, r, 512);
+            check(std::fabs(l[1000] - float(0.5 * 1.5 * std::pow(10.0, -6.0 / 20.0))) < 1e-6f, "a block reading a gain of knobs only plays its value");
+        }
+        // While a knob glides the parts follow it each sample; settled, they are exact.
+        auto g = makeDevice("TDV1\nname G\nparam a 0 1 0 lin 0 - A\nnode gain -\nin 0 i p0 k2 * k1 + *\nin 1 k0\noutput 0\nsource\n", 48000, 512, e7);
+        if (g) {
+            std::vector<float> l(512, 1.0f), r(512, 1.0f);
+            BlockTime t;
+            g->process(l.data(), r.data(), 512, t);
+            g->setParam(0, 1.0f);
+            std::vector<float> a(48000, 1.0f), b(48000, 1.0f);
+            run(*g, a, b, 512);
+            check(a[0] > 1.0f && a[0] < 1.01f && a[480] > 1.5f && a[480] < 3.0f && a[47999] == 3.0f, "a cached part glides with its knob and settles exactly");
+        }
     }
     std::printf(failures ? "%d failed\n" : "all passed\n", failures);
     return failures ? 1 : 0;
