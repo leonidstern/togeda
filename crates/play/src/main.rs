@@ -63,8 +63,8 @@ fn data_dir() -> PathBuf {
     home.join(".togeda").join("player")
 }
 
-/// The Togeda app's plug-in helper: beside this program in the app (Contents/Helpers/cli/togeda-play), else an
-/// installed Togeda's; None: this program.
+/// The Togeda app's plug-in helper: a Helpers folder above this program, else an installed Togeda's; None: this
+/// program.
 fn plugin_helper() -> Option<PathBuf> {
     const IN: &str = "Togeda Plug-ins.app/Contents/MacOS/Togeda Plug-ins";
     let exe = std::env::current_exe().ok()?;
