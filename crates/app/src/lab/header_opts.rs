@@ -56,7 +56,8 @@ impl P {
         w.paint_quad(quad(self.r(x, y, d, d), Corners::all(theme::round(d * self.k)), c, Edges::default(), transparent_black(), BorderStyle::default()));
     }
     fn shape(w: &mut Window, s: &str, sz: f32, medium: bool, tnum: bool, c: Hsla) -> gpui::ShapedLine {
-        let mut font = if tnum { theme::ui_font_tnum() } else { theme::ui_font() };
+        let mut font = theme::ui_font();
+        if !tnum { font.features = Default::default(); } // the proportional digits it compares with
         if medium { font.weight = FontWeight::MEDIUM; }
         let run = TextRun { len: s.len(), font, color: c, background_color: None, underline: None, strikethrough: None };
         w.text_system().shape_line(s.to_string().into(), px(sz), &[run], None)

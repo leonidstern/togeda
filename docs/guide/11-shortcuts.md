@@ -153,7 +153,7 @@ Duplicate in every set where the DAW's own key can't be used.
 | Spot Clip… (type where it starts) | Option+P |
 | Rename Clip… | Option+Shift+N |
 | Show Menu (the selected clip's or track's right-click menu) | Shift+F10 |
-| Insert MIDI Clip (on a MIDI track) | Cmd+Shift+M |
+| Insert MIDI Clip (on a MIDI track, or in an empty slot of one in Session View) | Cmd+Shift+M |
 | Draw mode on or off (in the piano roll) | B |
 | Shorter / longer notes (in the piano roll; Option: a fine step) | Shift+← / Shift+→ |
 | Duplicate the selected notes (in the piano roll) | Cmd+D |
@@ -256,6 +256,7 @@ to the sound from before.
 | Pick the loop brace, then move it | Live keys: click the brace (it selects the loop's time), then ← → and ↑ ↓ move it |
 | Zoom | Cmd+scroll, Option+scroll or pinch (Live keys: Option+scroll makes the track under the pointer taller or shorter) |
 | Zoom in Clip View | Cmd+scroll or pinch over the waveform; drag down or up on its bar numbers; double-click them for the whole clip |
+| Zoom in or out (piano roll) | = and −, Cmd+scroll or pinch; drag down or up on its ruler; Z zooms to the notes, X goes back |
 | Taller or shorter rows (piano roll) | Option+scroll, or drag sideways on the keys |
 | Select a pitch's notes (piano roll) | Click its key (Shift adds); drag down the keys for a range |
 | Scroll sideways | Shift+scroll |

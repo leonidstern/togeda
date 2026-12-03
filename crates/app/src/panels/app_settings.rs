@@ -4,6 +4,7 @@
 //! formats the picker lists, Keep plug-in windows in front, how many were found with Rescan. No Places tab (the browser's Places
 //! went, Leo 2026-12-02). MIDI controllers are the MIDI menu's (Leo 2026-12-02). Short settings
 //! text (Leo 2026-11-10): settings and numbers, a line only where something needs doing.
+use crate::kit::theme::UiType;
 use super::audio::LiveOf;
 use crate::audio::AudioStatus;
 use crate::kit::{theme, Checkbox, Push, Tone};
@@ -142,7 +143,7 @@ impl Render for AppSettings {
             .bg(theme::c(theme::FILL_1_SOLID))
             .text_color(theme::c(theme::FG))
             .text_size(px(theme::T_SM))
-            .font_family(theme::font_family())
+            .ui_type()
             .track_focus(&self.focus)
             // Esc closes the window, as Cmd+W.
             .on_key_down(cx.listener(|_, ev: &KeyDownEvent, _, cx| if ev.keystroke.key == "escape" { cx.emit(AppSettingsEvent::Close) }))

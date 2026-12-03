@@ -44,6 +44,11 @@ pub fn head_spots(id: &str, name: &str, head: &Head, vol: f64, pan: f64, top: f3
     v
 }
 
+/// The top (from the header's top) of a header's Output (`input` false) or Input row as last painted.
+fn dy_of(p: &std::sync::Mutex<std::collections::HashMap<String, header::Painted>>, id: &str, input: bool) -> f32 {
+    p.lock().unwrap().get(id).and_then(|p| if input { p.io.inp } else { p.io.out }).unwrap_or(header::NAME_DY.0 + header::ROW)
+}
+
 /// A menu item's action; the menu closes after it.
 fn act(me: &WeakEntity<Timeline>, f: impl Fn(&mut Timeline, &mut Context<Timeline>) + 'static) -> impl Fn(&mut Window, &mut App) + 'static {
     let me = me.clone();
@@ -69,7 +74,7 @@ impl Timeline {
         let mut up = t.parent.clone();
         while let Some(p) = up {
             let Some(g) = song.tracks.iter().find(|x| x.id == p) else { break };
-            groups.insert(0, g.color as u32);
+            groups.insert(0, project::PALETTE[g.color.rem_euclid(12) as usize]); // the doc keeps an index, the header paints RGB
             up = g.parent.clone();
             if groups.len() > 16 { break; }
         }
@@ -85,13 +90,17 @@ impl Timeline {
             mute: t.mute,
             solo: self.mix.read(cx).solo.contains(id),
             sel: false,
+            // The header's Output and Input choosers, as the right-click menu offers them (none on a VCA; no Input on
+            // a MIDI track, a group or a return).
+            output: (!t.vca && t.kind != "return").then(|| mixer::io_word(song, id, false)),
+            input: (!t.midi && !t.vca && !t.group && t.kind != "return").then(|| mixer::io_word(song, id, true)),
         }
     }
     /// What a header hit at (x, dy) is, from what its paint last laid out (name and chips).
     pub(super) fn head_hit(&self, head: &Head, id: &str, x: f32, dy: f32, h: f32) -> Option<Hit> {
         let p = self.data.painted.lock().unwrap();
-        let (name, chips) = p.get(id).map_or(((header::BODY_X, 0.0, header::NAME_DY.1), vec![]), |p| (p.name, p.chips.clone()));
-        header::hit(head, x, dy, h, name, &chips)
+        let (name, chips, io) = p.get(id).map_or(((header::BODY_X, 0.0, header::NAME_DY.1), vec![], header::Io::default()), |p| (p.name, p.chips.clone(), p.io));
+        header::hit(head, x, dy, h, name, &chips, io)
     }
     /// How far each header's name pushed its automation picker down (a two-line name, chips on their own line).
     /// With a group member's indent, which moves it right.
@@ -166,8 +175,20 @@ impl Timeline {
             Some(Hit::Mute) => { self.mute_track(&id, alt, cx); true }
             Some(Hit::Solo) => { self.solo_track(&id, alt, cmd, cx); true }
             Some(Hit::Name) if dbl => { self.rename_track(&id, window, cx); true }
+            Some(Hit::Output) => { self.io_menu_at(&id, false, x, top + dy_of(&self.data.painted, &id, false), window, cx); true }
+            Some(Hit::Input) => { self.io_menu_at(&id, true, x, top + dy_of(&self.data.painted, &id, true), window, cx); true }
             _ => false,
         }
+    }
+
+    /// A header's Output or Input chooser: its menu under it (the right-click menu's Output ▸ / Input ▸ rows).
+    fn io_menu_at(&mut self, id: &str, input: bool, _x: f32, row_y: f32, window: &mut Window, cx: &mut Context<Self>) {
+        let indent = self.data.painted.lock().unwrap().get(id).map_or(0.0, |p| p.indent);
+        let r = header::io_rect(indent, 0.0);
+        let (ox, oy, _, _) = self.area.get();
+        let at = gpui::point(px(ox + r.0), px(oy + row_y + r.3 + 2.0));
+        let what = super::timeline_menu::Ctx::Io { track: id.to_string(), input };
+        self.open_ctx(what, at, r.2, window, cx);
     }
 
     /// A header's chat button or Show Chat for …: the Chat opens narrowed to the track (rec 1, 3, 4, 6).

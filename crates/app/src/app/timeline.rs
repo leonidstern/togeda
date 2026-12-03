@@ -1,4 +1,5 @@
 //! The timeline view: the tracks, clips, ruler, launcher column and the keys and mouse that edit them.
+use crate::kit::theme::UiType;
 use super::*;
 use crate::rows::Slot;
 
@@ -1906,7 +1907,7 @@ impl Render for Timeline {
             }))
             .bg(theme::c(theme::PAGE))
             .text_color(theme::c(theme::FG))
-            .font_family(theme::font_family())
+            .ui_type()
             .line_height(gpui::relative(theme::LEADING))
             .text_size(px(theme::T_BASE))
             .children(toolbar)

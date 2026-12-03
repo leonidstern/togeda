@@ -19,7 +19,7 @@ pub struct Strip {
     pub mono: bool, pub bypass: bool,
 }
 
-fn db(v: f64) -> String { if v <= -60.0 { "off (−inf dB)".into() } else { format!("{v:.1} dB") } }
+fn db(v: f64) -> String { if v <= -60.0 { "off (−inf dB)".into() } else { crate::typo::minus(&format!("{v:.1} dB")) } }
 fn pan(v: f64) -> String { if v.abs() < 0.005 { "center".into() } else { format!("{} {}", (v.abs() * 50.0).round(), if v < 0.0 { "left" } else { "right" }) } }
 
 /// A strip part's words.
@@ -36,7 +36,7 @@ pub fn strip(part: Part, s: &Strip) -> String {
         Part::Pan => format!("{n} pan: {}. Drag to change it (Shift: fine), double-click or Option-click to center.", pan(s.pan)),
         Part::Peak => "Peak level: the loudest since the last reset. Click to reset.".into(),
         Part::Send(i) => match s.sends.get(i) {
-            Some((l, r, d, _)) => format!("Send {l} ({r}) of {n}: {}. Drag to change it, double-click or Option-click to turn it off.", if *d <= -60.0 { "off".to_string() } else { format!("{d:.1} dB") }),
+            Some((l, r, d, _)) => format!("Send {l} ({r}) of {n}: {}. Drag to change it, double-click or Option-click to turn it off.", if *d <= -60.0 { "off".to_string() } else { crate::typo::minus(&format!("{d:.1} dB")) }),
             None => String::new(),
         },
         Part::SendPre(i) => match s.sends.get(i) {
@@ -96,7 +96,7 @@ pub fn grid(s: &Spot) -> String {
 pub fn dragging(part: Part, name: &str, v: f64) -> String {
     match part {
         Part::Pan => format!("{name} pan: {} · Shift: fine", pan(v)),
-        Part::Send(_) => format!("{name} send: {} · Shift: fine", if v <= -60.0 { "off".to_string() } else { format!("{v:.1} dB") }),
+        Part::Send(_) => format!("{name} send: {} · Shift: fine", if v <= -60.0 { "off".to_string() } else { crate::typo::minus(&format!("{v:.1} dB")) }),
         _ => format!("{name} volume: {} · Shift: fine", db(v)),
     }
 }
@@ -110,7 +110,7 @@ mod tests {
         let s = Strip { name: "Bass".into(), label: "2".into(), volume: -6.0, pan: -0.5, sends: vec![("A".into(), "Reverb".into(), -60.0, true)], ..Default::default() };
         assert_eq!(strip(Part::Activator, &s), "Bass is on (track 2). Click to turn it off. Option-click: every track.");
         assert!(strip(Part::Solo, &s).starts_with("Solo Bass: only you hear it."));
-        assert!(strip(Part::Volume, &s).contains("-6.0 dB"));
+        assert!(strip(Part::Volume, &s).contains("−6.0 dB"));
         assert!(strip(Part::Pan, &s).contains("25 left"));
         assert!(strip(Part::Send(0), &s).starts_with("Send A (Reverb) of Bass: off."));
         assert!(strip(Part::SendPre(0), &s).contains("pre-fader"));

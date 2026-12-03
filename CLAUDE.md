@@ -258,6 +258,10 @@ follow, add one line here in the same PR.
 - **Inter everywhere** (Leo 2026-12-02, "i like chromium inter best", over SF Pro Display): the native app bundles it
   on every system and every window root sets `theme::font_family()` (a root without it falls back to the system font:
   DejaVu on Linux, SF on a Mac); the web's `--font-sans` is Inter.
+- Numbers (Leo 2026-12-03, "use tabular numbers, do apple tricks for fonts and numbers"): Inter's tabular digits on
+  every text (`theme::features()`, roots `.ui_type()`; the bundled font is "Togeda Inter", its tnum narrowed to digits
+  and signs by crates/app/fonts/tabular-digits.py), signs as the true minus − (`editor_core::typo`); ds-check fails
+  a root's own font_family/font_features and format's `{:+}`.
 - Icons are 1 px line drawings (`svg.icon.stroke`).
 - **Colors**: dark theme, Apple-style greys and accent (#0a84ff = selected/on;
   blue means on or selected, nothing else). Track colors are the earthy, muted
@@ -276,15 +280,33 @@ follow, add one line here in the same PR.
   inside the header (debossed under each track and down the right edge); Main's the same.
   The lighter panels recipe (Leo 2026-12-03, "do it"): Clip View, plug-in cards, mixer strips, browser, Chat box, Export
   and the roll's fields (fill-3 fields, no black lines, debossed dividers via `kit::groove`); Session View not (P-d).
+- Track headers are Live's grid (Leo 2026-12-03, option 1 of the compact header page, "do pr on compact trackhead"):
+  name on one line with the chat button, Out under it, plug-ins on one line; number, S and Record Enable over volume
+  and pan on the right; a track 84 px or taller (`header::TALL_H`) shows In and every plug-in one per line. Headers
+  never grow for their plug-ins (the person's height or 64). No per-track In/Auto/Off monitoring yet.
 - A selected track is lit as in Live: its header (fill-2 twice) and its lane (fill-3) a step lighter (Leo 2026-12-03,
   "selecting track should be more visible", look 1).
-  Browser rows are R5 (Leo 2026-12-03, "r5" on the lab's browser row options): separated pills, `kit::ListRow::pill()`,
-  a step (sp 1) apart, fill-2 at rest, fill-3 selected (title Medium), the pointer a subtle lift, a 2 px bar in the row's
-  color down the left (a section's color, a plug-in's first Collection; blue when selected); lines that only say
-  something (What::Note) stay plain. Other lists keep the plain ListRow.
+  Browser layout (Leo 2026-12-03, the Bitwig sketch on the labit browser page: "keep this one but reimagine font size
+  to be smaller like in live (everywhere to fit)"; replacing the Live sidebar of names, which replaced the Bitwig icon
+  row): Bitwig's source icons on top (Projects, Sections, My Library, Plug-ins; the five Collections as color squares at
+  the row's end, right-click Rescan Plug-ins / Rename Collection…, the name field in the head line), the search under
+  it, a head line naming what the list shows (with New Project / Reload Library); plug-in lists get Bitwig's filter
+  column (Kind, Category, Maker, Format: All and each choice counted, one count a plug-in in two formats; an AU takes
+  its twin's Category) beside one line a plug-in by name (its AU, else VST3, else CLAP) with the maker on the right
+  where both fit (`LINE_CHARS`, no word broken), and a selected plug-in's maker, kind, categories and formats at the
+  foot; Racks and a collection's Presets closed until clicked, no makers' folders or filter chips; rows of their own
+  height (`gpui::list`); the preview bar only in My Library and on a selected file of it. Every word in the browser is
+  11 px (Live's size): `kit::ListRow::compact()` rows 18 px, 11 px words, fill-3 selected (Medium), the 2 px color bar
+  kept; the search stays 28 pt and the source icons 16 px in 28 pt (Leo 2026-12-03, "icons weird and too small", "this
+  also too small" on the search).
 - The arrow cursor on buttons and controls, as on a Mac (Leo 2026-12-02, recs of the UI map); the pointing hand
   only on links. A muted or Inactive track's clips fade like a muted clip; selected time is solid light blue
-  inside clips, under the waveform.
+  inside clips, name bar included, under the waveform, its ends a 1 px accent line (Leo 2026-12-03, "selection is wrong").
+  Main's header is Live's: no plug-in lines, one fixed height, a click shows its chain in Track View (Leo 2026-12-03,
+  "do same as live do"). The overview has no playhead (Leo 2026-12-03).
+  The timeline's right-click menus (clip, range, lane) end with Live's grid section (Leo 2026-12-03, "we need grid
+  settings"): Snap to Grid, Adaptive Grid ▸, Fixed Grid ▸ (8/4/2 Bars, `Div::Bars`, outside Narrow/Widen's walk), Narrow,
+  Widen, Triplet.
 - Drop marks are 1 px of the accent color. Fade handles are Live-size, lime
   #8cff5a. Selected time is light blue with the grid through it. Hover is a
   very subtle brightness change. Scrollbars 4 px, square.
@@ -312,7 +334,7 @@ follow, add one line here in the same PR.
 - The time ruler (minutes and seconds) runs along the foot of the tracks under Main, as in Live (Leo 2026-12-03, "maybe
   time timeline indicators to the bottom?"; `draw::paint_time_foot`); the top ruler is
   two rows (Leo 2026-12-03, "make top ruler same size as time ruler", one 18 px row): sections, then the bar numbers
-  with the loop brace over them (a drag along the row's bottom 6 px draws a new loop, `looping::LOOP_BAND`), the
+  with the loop brace as a thin filled strip under them (Leo 2026-12-03, "loop slightly below", "smaller and filled": 4 px along the row's foot, grabbed and drawn in its bottom 6 px, `looping::LOOP_BAND`; the numbers above are the playhead's), the
   punch range, dropouts and a picture's timecode; no play strip.
 - Main's row (and its automation lanes) stays at the bottom of Arrangement
   View when the tracks don't all fit; with few tracks it sits under the last
@@ -486,7 +508,7 @@ follow, add one line here in the same PR.
   Native piano roll look (Leo 2026-12-02, P2 and L10 on the component lab; notes N-b; 2026-12-03 its grid as the arrangement's: lane grey, debossed bar and row lines, zebra): notes in the track's color with square corners,
   soft rounded keys, the velocity lane a filled curve with dots; the clip's fields on one line above the roll (Live 12),
   Notes and Tools as buttons that open the old panel beside it.
-  Piano roll layout (Leo 2026-11-29, "do recs" 71-76 on the Live/Bitwig page): rows 6-24 px (Option+scroll
+  Piano roll layout (Leo 2026-11-29, "do recs" 71-76 on the Live/Bitwig page): rows 6-48 px, 20 to start (Leo 2026-12-03, "notes also mega small need bigger maybe 2x": older roll.json rows doubled; zoomed out the ruler's numbers and bar lines go every 2, 4, 8 bars, = and − zoom) (Option+scroll
   or a sideways drag on the keys; every white key named from 14 px), a drag down or up on the roll's ruler zooms
   (Live), a click on a key selects that pitch's notes (a drag down the keys a range), a bar over the lanes with
   Velocity, Chance, Pitch Bend, Mod Wheel and More (one lane at a time since Leo 2026-12-02, "one at a time picked at top"; its free part sizes it), the selected

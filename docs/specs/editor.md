@@ -142,7 +142,7 @@ Reference: Live's MIDI editor (Note Stretch, Fold, Multi-Clip), Logic Piano Roll
 - **ROLL-6** Box select picks notes that touch the box; Shift adds to the selection.
 - **ROLL-7** Quantize moves note starts toward the grid by Strength (100% = on the grid, 0% = unchanged) and keeps
   lengths; swing delays every second step.
-- **ROLL-8** Rows are 6 to 24 px; time zoom keeps the tick under the pointer still.
+- **ROLL-8** Rows are 6 to 48 px (20 to start); time zoom keeps the tick under the pointer still.
 - **ROLL-9** Controller lanes: one lane shows at a time, picked in the bar over it (Leo 2026-12-02); a stroke
   replaces the points under it, values clamp to 0..1.
 - **ROLL-10** With Preview on (Live's switch, Bitwig's Audition; on by default, the person's for every MIDI track),

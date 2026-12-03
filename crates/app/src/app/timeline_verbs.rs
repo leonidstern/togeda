@@ -224,8 +224,8 @@ impl Timeline {
                 if !peaks.iter().any(|p| p.is_finite()) { return t.tell("Those clips are silent: there's nothing to normalize"); }
                 let gains = cv::normal_gains(&clips.iter().map(|c| c.gain_db).collect::<Vec<_>>(), &peaks, target, each);
                 t.write("Normalize", cx, |e| for (c, g) in clips.iter().zip(&gains) { if *g != c.gain_db { e.set_clip(&c.id, ClipFields { gain_db: Some(*g), ..Default::default() }); } });
-                t.tell(if clips.len() == 1 { format!("Clip gain {:+.1} dB: the clip peaks at {target} dBFS", gains[0]) }
-                    else { format!("Normalized {} to {target} dBFS{}", plural(clips.len(), "clip"), if each { " each" } else { " at the loudest" }) });
+                t.tell(if clips.len() == 1 { format!("Clip gain {} dB: the clip peaks at {} dBFS", editor_core::typo::signed(gains[0], 1), editor_core::typo::minus(&target.to_string())) }
+                    else { format!("Normalized {} to {} dBFS{}", plural(clips.len(), "clip"), editor_core::typo::minus(&target.to_string()), if each { " each" } else { " at the loudest" }) });
                 cx.notify();
             });
         }).detach();

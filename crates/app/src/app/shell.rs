@@ -1,4 +1,5 @@
 //! The window: a Mac title bar on our own bar, and the shell (the panels around the timeline).
+use crate::kit::theme::UiType;
 use project::util::free_path; // `name` in `dir`, or "name 2.ext"... when it's taken (nothing in Bounced Files is replaced)
 use super::*;
 
@@ -948,11 +949,16 @@ impl Shell {
         if self.session.is_none() {
             let v = cx.new(|cx| { let mut v = SessionView::new(doc.clone(), mix, cx); v.set_peaks(peaks); v });
             let tl = self.timeline.clone();
-            cx.subscribe(&v, move |_, _, ev: &crate::session_view::SessionEvent, cx| match ev {
+            cx.subscribe(&v, move |this, _, ev: &crate::session_view::SessionEvent, cx| match ev {
                 crate::session_view::SessionEvent::Files { paths, track, scene } =>
                     tl.update(cx, |t, cx| t.drop_files(paths.clone(), track.clone(), scene.clone(), cx)),
                 // Its status words show in the window's status line, as the timeline's do.
                 crate::session_view::SessionEvent::Said(m) => tl.update(cx, |t, cx| { t.status(m.clone()); cx.notify(); }),
+                // A new MIDI clip in a slot: the Detail View shows (its pick turns it to Clip View by itself).
+                crate::session_view::SessionEvent::ShowClip => {
+                    if let Some(d) = &this.detail { d.update(cx, |d, cx| if d.hidden() { d.toggle_hidden(cx) }); }
+                    cx.notify();
+                }
             }).detach();
             self.session = Some(v);
         }
@@ -1093,7 +1099,7 @@ impl Render for Shell {
             }
         };
         let Some((browser, devices, side)) = self.panels.clone() else {
-            return super::trace_hooks::capture(super::trace_hooks::gate(div(), self.timeline.downgrade()).size_full().font_family(theme::font_family()).relative().flex().flex_col()
+            return super::trace_hooks::capture(super::trace_hooks::gate(div(), self.timeline.downgrade()).size_full().ui_type().relative().flex().flex_col()
                 .key_context("Editor"))
                 .on_action(cx.listener(|this, _: &commands::ShowAudio, window, cx| this.toggle_audio(window, cx)))
                 .on_action(cx.listener(|this, _: &commands::SaveVersion, window, cx| {
@@ -1125,8 +1131,9 @@ impl Render for Shell {
         };
         // The detail area under the tracks: its bar, then the piano roll for a MIDI clip, Clip View for an audio clip, or
         // the selected track's device chain, as the bar's Clip | Track switch says.
-        let clip = self.doc.as_ref().and_then(|d| roll::first_midi_clip(&d.read(cx).song, d.read(cx).selected_clips.ids()));
-        let audio = if clip.is_some() { None } else { self.doc.as_ref().and_then(|d| crate::panels::clip::first_audio_clip(&d.read(cx).song, d.read(cx).selected_clips.ids())) };
+        // In Session View the selected slot's MIDI clip (Live); the timeline's selection in Arrangement.
+        let clip = self.doc.as_ref().and_then(|d| if self.in_session { roll::slot_midi_clip(&d.read(cx).song, d.read(cx).slot_clip.as_ref()) } else { roll::first_midi_clip(&d.read(cx).song, d.read(cx).selected_clips.ids()) });
+        let audio = if clip.is_some() || self.in_session { None } else { self.doc.as_ref().and_then(|d| crate::panels::clip::first_audio_clip(&d.read(cx).song, d.read(cx).selected_clips.ids())) };
         let open = clip.clone().or(audio.clone());
         if let Some(b) = &self.detail { b.update(cx, |b, cx| b.set_context(open.clone(), cx)); }
         let which = self.detail.as_ref().map_or(editor_core::detail::View::Track, |b| b.read(cx).view());
@@ -1143,7 +1150,7 @@ impl Render for Shell {
         self.detail_drawn = if detail_hidden { 0.0 } else { detail_h };
         let (edge, drag_layer) = (self.detail_edge(detail_h, window_h, cx), self.detail_drag_layer(cx));
         super::trace_hooks::capture(super::trace_hooks::gate(div(), self.timeline.downgrade())
-            .size_full().font_family(theme::font_family())
+            .size_full().ui_type()
             // The window's commands; the timeline answers Play, Undo and Redo itself while it has the keyboard.
             .key_context("Editor"))
             .on_action(cx.listener(|this, _: &commands::ToggleSessionView, window, cx| this.toggle_session(window, cx)))
