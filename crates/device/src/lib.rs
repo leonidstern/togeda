@@ -576,7 +576,10 @@ pub const MAX_MODS: usize = 8;
 pub const NOTE_NAMES: &[&str] = &["note", "velocity", "k", "rand"];
 /// Rules a MIDI device may have, and repeats a rule may make.
 pub const MAX_RULES: usize = 16;
-pub const MAX_REPEATS: i64 = 16;
+pub const MAX_REPEATS: i64 = 64;
+/// Notes all rules together may make of one played note (the sum of their repeats): what one note costs the engine
+/// stays where 16 rules of 16 repeats had it.
+pub const MAX_RULE_NOTES: i64 = 256;
 const ARP_ORDERS: &[&str] = &["up", "down", "updown", "played", "random"];
 
 /// A MIDI device's `[[notes]]` rules and its `[arp]`, as `rule` and `arp` blocks (DEV-12).
@@ -610,6 +613,7 @@ fn midi_rules(src: &str, doc: &toml::Table, params: &[Param]) -> Result<(Vec<Blo
     };
     if rules.len() > MAX_RULES { return Err(format!("{} [[notes]], at most {MAX_RULES}", rules.len())); }
     let mut blocks = Vec::new();
+    let mut total = 0;
     for r in rules {
         let r = r.as_table().ok_or_else(|| at(src, "notes", "each [[notes]] is a table: pitch, velocity, delay, length, repeat, when".into()))?;
         if let Some(k) = r.keys().find(|k| !["pitch", "velocity", "delay", "length", "repeat", "when"].contains(&k.as_str())) {
@@ -619,6 +623,8 @@ fn midi_rules(src: &str, doc: &toml::Table, params: &[Param]) -> Result<(Vec<Blo
             None => 1,
             Some(v) => v.as_integer().filter(|n| (1..=MAX_REPEATS).contains(n)).ok_or_else(|| at(src, "repeat", format!("repeat is a whole number from 1 to {MAX_REPEATS}")))?,
         };
+        total += repeat;
+        if total > MAX_RULE_NOTES { return Err(at(src, "repeat", format!("the rules' repeats add up to more than {MAX_RULE_NOTES} notes for one played note: fewer repeats or rules"))); }
         let mut inputs = Vec::new();
         for (key, d) in [("pitch", "note"), ("velocity", "velocity"), ("delay", "0"), ("when", "1"), ("length", "0")] {
             let t = text(r.get(key), d, key).map_err(|m| at(src, key, m))?;
@@ -986,6 +992,11 @@ rate = 0.25
         let strum = read("name = \"X\"\nkind = \"midi\"\n[[notes]]\nlength = 2\n").unwrap();
         assert!(strum.program(None).contains("in 4 k2\n"));
         assert!(read("name = \"X\"\nkind = \"midi\"\n[[notes]]\nsize = 2\n").unwrap_err().contains("no `size`"));
+        // Up to 64 repeats a rule, 256 notes of one played note in all.
+        assert!(read("name = \"X\"\nkind = \"midi\"\n[[notes]]\nrepeat = 64\n").unwrap().program(None).contains("node rule 64\n"));
+        assert!(read("name = \"X\"\nkind = \"midi\"\n[[notes]]\nrepeat = 65\n").unwrap_err().contains("from 1 to 64"));
+        let five = "[[notes]]\nrepeat = 64\n".repeat(5);
+        assert!(read(&format!("name = \"X\"\nkind = \"midi\"\n{five}")).unwrap_err().contains("more than 256"));
         assert!(read("name = \"X\"\nkind = \"midi\"\n[[notes]]\n[arp]\norder = \"sideways\"\n").unwrap_err().contains("order is one of"));
         assert!(read("name = \"X\"\n[[notes]]\n[blocks]\nout = { kind = \"gain\" }\n").unwrap_err().contains("MIDI device's"));
     }

@@ -43,6 +43,7 @@ static bool unbase64(const std::string& s, std::vector<uint8_t>& out) {
 
 namespace {
 
+constexpr int kMaxRepeats = 64, kRuleNotes = 256;  // a MIDI device's rule's repeats; notes of one played note in all
 constexpr int kMaxParams = 32, kMaxNodes = 64, kMaxSlots = 9, kMaxTokens = 256, kStack = 32, kMaxVoices = 16;
 constexpr double kOutLimit = 4.0;  // +12 dBFS: a device never plays louder
 constexpr double kPi = 3.14159265358979323846;
@@ -395,6 +396,10 @@ bool parse(const std::string& text, Program& p, std::string& err) {
     if (p.midi) {
         if (p.output >= 0) { line = "output"; return fail("a MIDI device has no output"); }
         if (p.nodes.empty() || p.nodes.size() > 17) { line = "rule"; return fail("a MIDI device needs 1 to 16 rules"); }
+        // A rule repeats 1 to kMaxRepeats times, and one played note makes at most kRuleNotes in all (crates/device).
+        int total = 0;
+        for (const auto& n : p.nodes) if (n.kind == kRule) total += int(std::clamp(n.optNum, 1.0, double(kMaxRepeats)));
+        if (total > kRuleNotes) { line = "rule"; return fail("the rules make too many notes of one"); }
     } else if (p.output >= int(p.nodes.size()) || (p.output < 0 && !p.nodes.empty() && !p.modulator)) { line = "output"; return fail("no output"); }
     if (!p.instrument) p.voices = 1;
     p.body = body;
@@ -782,7 +787,9 @@ public:
 
 private:
     // ---- MIDI devices (DEV-12) ----
-    static constexpr int kQueue = 1024, kPerNote = 64;
+    // A key can owe all of its notes. The queue stays at 1024 (what one played note can take into it, and the cost
+    // of putting a note in order, stay where they were with 16 repeats); a note that doesn't fit isn't sent.
+    static constexpr int kQueue = 1024, kPerNote = kRuleNotes;
     static constexpr double kMerge = 0.02;  // s: a note on a sounding pitch this soon after it joins it
     struct Sched { double at; uint8_t st, d1, d2; };
     struct Played { bool on = false; uint8_t ch = 0; int n = 0; uint8_t pitch[kPerNote]; double delay[kPerNote]; };
@@ -819,7 +826,7 @@ private:
         if (pl) { pl->on = true; pl->ch = ch; pl->n = 0; }
         for (const NodeDesc& r : p.nodes) {
             if (r.kind != kRule) continue;
-            const int reps = int(std::clamp(r.optNum, 1.0, 16.0));
+            const int reps = int(std::clamp(r.optNum, 1.0, double(kMaxRepeats)));
             for (int k = 0; k < reps; ++k) {
                 v.note = pitch;
                 v.vel = vel / 127.0;

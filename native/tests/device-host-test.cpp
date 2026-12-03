@@ -414,6 +414,19 @@ int main() {
             check(p && (after & 0x8040u) == 0, "a device flushes denormals only while it runs");
         }
 #endif
+        // A rule repeating 64 times: 64 notes of one key, each its own sixteenth; 65 is refused.
+        {
+            const std::string gun =
+                "TDV1\nname Gun\nkind midi\nnode rule 64\nin 0 vn\nin 1 vv\nin 2 vk k0.25 *\nin 3 k1\nin 4 k0.125\nsource\n";
+            auto p = makeDevice(gun, 48000, 128, err);
+            auto got = p ? made(*p, 48000 * 9, {msg(0, 0x90, 60, 100), msg(100, 0x80, 60, 0)}) : std::vector<MidiEvent>{};
+            int ons = 0, offs = 0;
+            for (const auto& e : got) ons += (e.status & 0xF0) == 0x90 && e.data2 > 0, offs += (e.status & 0xF0) == 0x80;
+            check(p && ons == 64 && offs == 64 && has(got, 63 * 6000, 0x90, 60, 100), (std::string("a rule repeats up to 64 times (") + std::to_string(ons) + " notes)").c_str());
+            std::string five;
+            for (int i = 0; i < 5; ++i) five += "node rule 64\nin 0 vn\nin 1 vv\nin 2 k0\nin 3 k1\nin 4 k0\n";
+            check(!makeDevice("TDV1\nname Five\nkind midi\n" + five + "source\n", 48000, 128, err), "rules making more than 256 notes of one key are refused");
+        }
         // A flood of notes into a MIDI device that repeats each 16 times: no crash, and every note it starts ends.
         {
             const std::string many =
