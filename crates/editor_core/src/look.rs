@@ -7,7 +7,7 @@
 //! - `auto`: a card laid out from the parameter data alone (CE);
 //! - `resolve`: the layers, what this person tries first, then Project, Mine, Device, Auto, with the pins kept and
 //!   gone parameters found by id, then by name, else a dashed slot that Auto fills (the fallback);
-//! - the Look line's list (AE) and the sealed Ask Agent run that writes a look (AA).
+//! - the Look menu's list (AE) and the sealed Ask Agent run that writes a look (AA).
 pub use togeda_device::look::*;
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
@@ -15,7 +15,7 @@ use std::path::{Path, PathBuf};
 /// Where the card's look comes from (the foot's "Look: …").
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Source { Auto, Mine, Project, Device, Kit, /// Claude's, playing for this person until Keep (AA).
-    Claude, /// A look from the Look line, playing for this person until Keep (AE): its words.
+    Claude, /// A look picked in the Look menu, playing for this person until Keep (AE): its words.
     Trying(String) }
 
 impl Source {
@@ -69,7 +69,7 @@ fn file_name(name: &str) -> String {
     let n = n.trim().trim_start_matches('.').to_string();
     if n.is_empty() { "Look".into() } else { n.chars().take(64).collect() }
 }
-/// Save Look…: a named look in <key>/<name>.toml (the Look line's Mine lists them).
+/// Save Look…: a named look in <key>/<name>.toml (the Look menu's Mine lists them).
 pub fn save_named(dir: &Path, key: &str, l: &Look) -> std::io::Result<PathBuf> {
     let d = dir.join(key);
     std::fs::create_dir_all(&d)?;
@@ -438,9 +438,9 @@ pub fn to_look(params: &[ParamData], r: &Resolved, page: usize) -> Look {
 }
 
 // ---------------------------------------------------------------------------------------------------------------
-// The Look line's list (AE).
+// The Look menu's list (AE).
 
-/// One look the Look line offers: its words, under which heading, and the look.
+/// One look the Look menu offers: its words, under which heading, and the look.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Offer { pub label: String, pub group: &'static str, pub look: Look }
 

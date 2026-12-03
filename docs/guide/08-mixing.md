@@ -603,21 +603,22 @@ A card shows the first look it finds: the one shared in the project, then
 yours, then the one a device brings in its file, then Auto. Pins stay on top of
 any look.
 
-**Surf looks like presets.** The **Look** line under the sound line steps
-through looks the way the sound line steps through sounds.
+**Your looks, one click away.** Click **Look: …** in the card's foot for the
+Look menu. The same menu is **Look** in the card's **···** menu and when you
+right-click the card.
 
-![The Look line's list](images/card-look-line.png)
+![The Look menu, opened from the card's foot](images/card-look-menu.png)
 
-- **‹** and **›** show the previous and next look. The name opens the list:
-  **Auto**, **In This Project**, **Mine** and **Shared With Me** (looks others
-  put in your projects).
-- Only you see a look you step to. **Keep** makes it yours for this plug-in, in
-  every project. **Back** goes back.
-- **Save Look…** names the look on the card and keeps it in your looks.
+- Pick a look: **Auto**, **In This Project**, **Mine** and **Shared With Me**
+  (looks others put in your projects). A check marks the one on the card.
+- Only you see a look you pick. **Keep** in the foot makes it yours for this
+  plug-in, in every project. **Back** goes back.
+- **Save Look…** names the look on the card (in the foot) and keeps it in your
+  looks.
 - Your looks are files in Music/Togeda/Looks, one per plug-in.
 
-**Ask for the card you want.** Pick **Ask Agent for a Look…** in a card's
-**···** menu (or **Ask for a Look…** in the Look list) and say what you want:
+**Ask for the card you want.** Pick **Ask Agent for a Look…** in the Look menu
+and say what you want:
 "a big Peak Reduction knob with the meter beside it". Claude builds the look
 from your words and the plug-in's parameters, and the card shows it at once.
 
@@ -626,10 +627,10 @@ from your words and the plug-in's parameters, and the card shows it at once.
 - **Keep** makes it yours. **Back** goes back to the look from before.
 - Claude can only write a look file, and only Togeda's controls on the grid.
   Togeda checks the file before it shows it.
-- **Use Look in Project** in the **···** menu shares the card's look with
+- **Use Look in Project** in the Look menu shares the card's look with
   everyone in the project. **Stop Using Look in Project** takes it back out.
 
-**Arrange it by hand.** **Edit Look** in the **···** menu shows the grid.
+**Arrange it by hand.** **Edit Look** in the Look menu shows the grid.
 
 ![Edit Look](images/card-edit-look.png)
 

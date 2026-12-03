@@ -4,7 +4,7 @@
 //! so every look stays in the design system whoever wrote it (a person, Edit Look, Ask Agent or a device's `[look]`).
 //!
 //! ```toml
-//! name = "Big Peak"          # optional: what the Look line calls it
+//! name = "Big Peak"          # optional: what the Look menu calls it
 //! by = "Claude"              # optional: who made it
 //! plugin = "AU:Compressor"   # optional: the plug-in it was made for
 //! size = [3, 3]              # units across, down (down is always 3)
@@ -277,7 +277,7 @@ pub fn to_toml(l: &Look) -> String {
 /// The format in a few lines, for `togeda look format` and Ask Agent's prompt.
 pub fn format_help() -> String {
     let mut o = String::from("A look file is TOML. The card's body is a grid of units (a unit is one knob cell): 3 units down, 1 to 6 across; slots snap to 0.25.\n\
-name = \"<what the Look line calls it>\"\nsize = [<units across 1-6>, 3]\n[[slot]]  (one per control)\nat = [x, y, w, h]  (units; w and h may be left out for the control's own size)\ncontrol = \"<kind>\"\nparam = \"<parameter id>\"\n\
+name = \"<what the Look menu calls it>\"\nsize = [<units across 1-6>, 3]\n[[slot]]  (one per control)\nat = [x, y, w, h]  (units; w and h may be left out for the control's own size)\ncontrol = \"<kind>\"\nparam = \"<parameter id>\"\n\
 Kinds (w x h in units, what they hold):\n");
     for k in KINDS { o += &format!("  {:<11} {} x {}  {}\n", k.word, span(k.w), span(k.h), k.holds); }
     o += "Rules: slots don't overlap and stay inside the card; a parameter is named by its id; steps decide what fits (2: toggle, 3: two-step, 4-16: menu, the rest knobs, fields, meters); \
