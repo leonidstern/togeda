@@ -432,7 +432,13 @@ pub fn read(src: &str) -> Result<Device, String> {
                         if PLAY_NAMES.contains(&n.as_str()) { " or a modulator" } else { "" })));
                 }
                 let Some(&j) = bidx.get(n.as_str()) else {
-                    return Err(at(src, &b.name, format!("block `{}`: {iname}: unknown name `{n}`", b.name)));
+                    let mut known: Vec<&str> = pnames.iter().copied().chain(bidx.keys().copied()).collect();
+                    known.extend(["in", "sidechain", "sr", "beat"]);
+                    if inst { known.extend(VOICE_NAMES) } else if modulator { known.extend(PLAY_NAMES) }
+                    let hint = if ["left", "right", "l", "r", "mid", "side", "inl", "inr", "in_l", "in_r", "channel", "ch"].contains(&n.to_lowercase().as_str()) {
+                        "; every block runs on both channels alike, so a device has no left or right name: a `pan` block at -1 or 1 keeps one side (+3 dB), and a delay on one panned side widens".to_string()
+                    } else { String::new() };
+                    return Err(at(src, &b.name, format!("block `{}`: {iname}: unknown name `{n}` (it can read {}){hint}", b.name, known.join(", "))));
                 };
                 if b.kind != "delay" && b.kind != "history" { deps[i].insert(j); }
             }
@@ -451,6 +457,7 @@ pub fn read(src: &str) -> Result<Device, String> {
     for i in 0..blocks.len() {
         if let Err(cycle) = visit(i, &deps, &mut state, &mut order, &mut Vec::new()) {
             let names: Vec<&str> = cycle.iter().map(|&c| blocks[c].name.as_str()).collect();
+            if names.len() == 1 { return Err(at(src, names[0], format!("block `{}` reads itself: read a `history` block of it instead (its value one sample ago), or go through a delay", names[0]))); }
             return Err(at(src, names[0], format!("blocks {} feed each other with no delay or history between them", names.join(" → "))));
         }
     }
@@ -581,13 +588,13 @@ fn midi_rules(src: &str, doc: &toml::Table, params: &[Param]) -> Result<(Vec<Blo
         })
     };
     let input = |name: &str, txt: String, names: &[&str], key: &str| -> Result<(String, expr::Ast), String> {
-        let a = expr::parse(&txt).map_err(|m| at(src, key, format!("{key}: {name}: {m}")))?;
+        let a = expr::parse(&txt).map_err(|m| at(src, key, format!("{name}: {m}")))?;
         let mut ns = Vec::new();
         expr::names(&a, &mut ns);
         if let Some(n) = ns.iter().find(|n| !pidx.contains_key(n.as_str()) && !names.contains(&n.as_str()) && !["beat", "pi"].contains(&n.as_str())) {
-            return Err(at(src, key, format!("{key}: {name}: unknown name `{n}`")));
+            return Err(at(src, key, format!("{key}: unknown name `{n}` (it can read {}, beat, pi{})", names.join(", "), if pidx.is_empty() { String::new() } else { format!(" and the knobs {}", pidx.keys().copied().collect::<Vec<_>>().join(", ")) })));
         }
-        expr::rpn(&a, &|n: &str| namer(n, &pidx, &none)).map_err(|m| at(src, key, format!("{key}: {name}: {m}")))?;
+        expr::rpn(&a, &|n: &str| namer(n, &pidx, &none)).map_err(|m| at(src, key, format!("{name}: {m}")))?;
         Ok((name.to_string(), a))
     };
     let rules = doc.get("notes").and_then(Value::as_array).filter(|a| !a.is_empty())
@@ -663,12 +670,19 @@ fn lev(a: &str, b: &str) -> usize {
 
 impl Device {
     /// It reads `sidechain`: its card offers a track to hear there (the slot key `sc`).
-    pub fn hears_sidechain(&self) -> bool {
+    /// Every name its exprs read (blocks, mods, displays) and the knobs an XY pad moves.
+    fn read_names(&self) -> Vec<String> {
         let mut names = vec![];
         for b in &self.blocks { for (_, a) in &b.inputs { expr::names(a, &mut names); } }
         for (_, a) in &self.mods { expr::names(a, &mut names); }
-        for d in &self.displays { if let Some(a) = &d.value { expr::names(a, &mut names); } }
-        names.iter().any(|n| n == "sidechain")
+        for d in &self.displays { if let Some(a) = &d.value { expr::names(a, &mut names); } names.push(d.x.clone()); names.push(d.y.clone()); }
+        names
+    }
+    pub fn hears_sidechain(&self) -> bool { self.read_names().iter().any(|n| n == "sidechain") }
+    /// Knobs nothing reads: they would do nothing on the card (`check` says so).
+    pub fn unused_params(&self) -> Vec<String> {
+        let names = self.read_names();
+        self.params.iter().filter(|p| !names.contains(&p.id)).map(|p| p.id.clone()).collect()
     }
     /// The program text (see the module's notes), with `values` (normalised, one per param) when given.
     pub fn program(&self, values: Option<&[f64]>) -> String {
@@ -718,7 +732,7 @@ impl Device {
                 Some(f) => Some(std::fs::read(&f).map_err(|e| format!("can't read {}: {e}", f.display())).and_then(|b| samples::read_wav(&b).map_err(|e| format!("{}: {e}", x.path)))?),
                 None => kept.iter().find(|(n, _)| *n == x.name).map(|(_, a)| a.clone()),
             };
-            let a = x.audio.as_ref().ok_or_else(|| format!("sample `{}`: no file {}{}", x.name, x.path, dir.map_or(String::new(), |d| format!(" in {}", d.display()))))?;
+            let a = x.audio.as_ref().ok_or_else(|| format!("sample `{}`: no file {}{}", x.name, x.path, dir.map_or(String::new(), |d| if d.as_os_str().is_empty() { " beside the device file".into() } else { format!(" in {}", d.display()) })))?;
             total += a.pcm.len();
         }
         if total > samples::MAX_VALUES { return Err(format!("the samples hold {:.0} s of stereo, at most {:.0}", total as f64 / 96_000.0, samples::MAX_VALUES as f64 / 96_000.0)); }
@@ -847,7 +861,15 @@ env = { kind = "follower", input = "sidechain", attack = 5, release = 120 }
         let e = read("name = \"X\"\n[blocks]\nout = { kind = \"delya\" }\n").unwrap_err();
         assert_eq!(e, "line 3: block `out`: unknown block `delya` (did you mean `delay`?)");
         let e = read("name = \"X\"\n[blocks]\nout = { kind = \"gain\", db = \"vol\" }\n").unwrap_err();
-        assert_eq!(e, "line 3: block `out`: db: unknown name `vol`");
+        assert_eq!(e, "line 3: block `out`: db: unknown name `vol` (it can read out, in, sidechain, sr, beat)");
+        // Agents reach for a channel by name; the message says how stereo works instead.
+        let e = read("name = \"X\"\n[blocks]\nout = { kind = \"gain\", input = \"left\" }\n").unwrap_err();
+        assert!(e.contains("no left or right name") && e.contains("`pan`"), "{e}");
+        // A block reading itself says so, and what to use.
+        let e = read("name = \"X\"\n[blocks]\nout = { kind = \"gain\", input = \"in + out\" }\n").unwrap_err();
+        assert!(e.contains("block `out` reads itself") && e.contains("history"), "{e}");
+        let e = read("name = \"X\"\nkind = \"midi\"\n[[notes]]\npitch = \"chordz\"\n").unwrap_err();
+        assert!(e.contains("pitch: unknown name `chordz` (it can read note,") && !e.contains("pitch: pitch"), "{e}");
         let e = read("name = \"X\"\n[blocks]\nout = { kind = \"gain\", speed = 2 }\n").unwrap_err();
         assert!(e.contains("`gain` has no `speed` (it takes input, db)"), "{e}");
         assert!(read("name = \"X\"\n[blocks]\nx = { kind = \"gain\" }\n").unwrap_err().contains("called `out`"));
@@ -1098,6 +1120,11 @@ rate = 0.25
         assert!(read("name = \"X\"\n[blocks]\nout = { kind = \"gain\", db = \"cc(1)\" }\n").unwrap_err().contains("only in an instrument or a modulator"));
         assert!(read("name = \"X\"\nkind = \"modulator\"\n[mods]\na = \"voice\"\n").is_err());
         assert!(read("name = \"X\"\n[blocks]\na = { kind = \"gain\", input = \"out\" }\nout = { kind = \"gain\", input = \"a\" }\n").unwrap_err().contains("no delay or history"));
+    }
+    #[test]
+    fn a_knob_nothing_reads_is_named() {
+        let d = read("name = \"X\"\n[params]\na = { range = [0, 1] }\nb = { range = [0, 1] }\nc = { range = [0, 1] }\n[blocks]\nout = { kind = \"gain\", input = \"in * a\" }\n[display]\np = { kind = \"xy\", x = \"a\", y = \"b\" }\n").unwrap();
+        assert_eq!(d.unused_params(), vec!["c".to_string()]);
     }
     #[test]
     fn displays_name_what_the_card_shows() {

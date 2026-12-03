@@ -305,9 +305,17 @@ out = { kind = "mix", dry = "in", wet = "sat * db(-duck * env * 4)" }
 - **Displays.** `[display] gr = { kind = "meter", value = "env", range = [0, 1] }`, `scope` the same, `xy =
   { kind = "xy", x = "cutoff", y = "res" }` (a pad moving two knobs). Effects and modulators only.
 - Only a `delay` may feed back into the blocks before it; any other loop is refused.
-- `togeda device check <file>` names the line of a mistake; `togeda device test <file> [--in <audio>]`
-  plays it and gives level, DC, how long it rings and its CPU. Run test after every change and fix what it
-  flags before you add it.
+- `togeda device check <file>` names the line of a mistake and any knob nothing reads. `togeda device test
+  <file>` says what it played (an effect: a sweep, then noise bursts, or `--in <audio>`; an instrument or MIDI
+  device: a fixed phrase, C3 = 60) and gives level, DC, how long it rings (to -60 dBFS), CPU, and what to check
+  against the ask: the dip under the sidechain (a kick on every beat, or `--side <audio>`), each `[mods]`
+  output's range and cycle in beats, each display's range, a MIDI device's notes (start, pitch, velocity,
+  length). `--set depth=12 --set mode=Tape` tries other knob settings, `--bpm` another tempo, `--out x.wav`
+  writes what it played (32-bit float). Run test after every change and fix every `!` line before you add it.
+- Stereo: every block runs on both channels alike; there is no left or right name. A `pan` block at -1 or 1
+  keeps one side (+3 dB), so a widener delays one panned side a little.
+- An `lfo`'s shape is fixed in the file; for a Shape knob mix two lfos with `?:`. `table` steps on the song's
+  grid (`at = "beat * 4"`), not from the key press.
 - `togeda device <p> <track> add <file>` adds it (one commit); `edit <n> <file>` replaces it with the next
   version (knobs of the same name keep their settings); `show <n>` prints its file. `togeda device save
   <file>` puts it in the person's My Devices (only when asked); `device list` lists them.
@@ -316,7 +324,8 @@ out = { kind = "mix", dry = "in", wet = "sat * db(-duck * env * 4)" }
 - An instrument has `kind = "instrument"` and `voices` (1-16, default 8); it goes first on a MIDI track and
   plays the track's notes. Each voice runs the blocks for one note and reads `note`, `freq`, `velocity` and
   `gate` (1 while held, the sustain pedal too), and from an MPE controller `pressure` and `slide` (0..1),
-  `voice` and `voices`; end the sound with an `env` on `gate`. The `osc` block is the
+  `voice` and `voices`; end the sound with an `env` on `gate` (a voice is free again once gate is 0 and it is
+  quiet, so a bell may ring on without one, as long as it dies away). The `osc` block is the
   oscillator (sine, tri, saw, square). `device test` plays it a phrase and flags a note that never stops.
 
 ```toml

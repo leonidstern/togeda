@@ -1990,11 +1990,13 @@ std::string analyzeMix(const daw::Snapshot& raw, long long from, long long frame
 
 }  // namespace
 
-// togeda-render device <program> [--in <audio>] [--out <out.wav>] [--bpm n]: a user device (issue #631) heard
+// togeda-render device <program> [--in <audio>] [--side <audio>] [--out <out.wav>] [--bpm n]: a user device (issue #631) heard
 // before it goes to anyone (`togeda device test`). Its program text (crates/device) plays a test set (a sine sweep,
 // noise bursts, then silence for its tail) or the given audio at 48 kHz, and the numbers come back as JSON: level,
 // DC, clipping, how long it rings, and its CPU. An instrument (DEV-11) plays a test phrase instead: a low and a high
-// note, soft and hard, a held chord past its voices, a fast run, a pitch bend and the sustain pedal.
+// note, soft and hard, a held chord past its voices, a fast run, a pitch bend and the sustain pedal. A device that
+// hears a sidechain gets --side, else a kick on every beat; the JSON then says how far it dips under the side's hits.
+// Modulation outputs and displays come back as their lowest, highest and cycles a beat; a MIDI device's notes as a list.
 static int deviceTest(int argc, char** argv) {
     std::string program;
     {
@@ -2004,14 +2006,19 @@ static int deviceTest(int argc, char** argv) {
         ss << f.rdbuf();
         program = ss.str();
     }
-    std::string in, out;
+    std::string in, out, side;
     double bpm = 120;
-    for (int i = 3; i + 1 < argc; ++i) {
+    bool hearsSide = false;  // the device reads `sidechain` (the CLI knows from its file)
+    for (int i = 3; i < argc; ++i) {
         const std::string k = argv[i];
+        if (k == "--hears-side") { hearsSide = true; continue; }
+        if (i + 1 >= argc) break;
         if (k == "--in") in = argv[++i];
+        else if (k == "--side") side = argv[++i];
         else if (k == "--out") out = argv[++i];
         else if (k == "--bpm") bpm = std::atof(argv[++i]);
     }
+    if (!(bpm > 0)) bpm = 120;
     const double rate = 48000;
     const int block = 256;
     std::string error;
@@ -2066,9 +2073,26 @@ static int deviceTest(int argc, char** argv) {
         r = l;
     }
     signalEnd = l.size();
-    const size_t tail = size_t((dev->tailSeconds() + 1) * rate);
+    // Its tail plus 4 s, so a long release or ring is heard out (a note that never stops shows as still sounding).
+    const size_t tail = size_t((dev->tailSeconds() + 4) * rate);
     l.resize(signalEnd + tail, 0.0f);
     r.resize(signalEnd + tail, 0.0f);
+    // The sidechain: the given audio, else a kick (a 60 Hz thump, 120 ms) on every beat, over the whole test.
+    std::vector<float> sl(l.size(), 0.0f), sr(l.size(), 0.0f);
+    if (!side.empty()) {
+        Decoded d;
+        if (!decodeAny(side, d)) return std::printf("{\"error\":\"the sidechain is not audio\"}\n"), 2;
+        for (size_t i = 0; i < sl.size() && i < d.frames; ++i) { sl[i] = d.planar[i]; sr[i] = d.channels > 1 ? d.planar[d.frames + i] : sl[i]; }
+    } else {
+        const size_t beat = size_t(60.0 / bpm * rate), len = size_t(0.12 * rate);
+        for (size_t b = 0; b < sl.size(); b += beat)
+            for (size_t i = 0; i < len && b + i < sl.size(); ++i) sl[b + i] = sr[b + i] = float(0.8 * std::exp(-double(i) / (0.04 * rate)) * std::sin(2 * M_PI * 60 * double(i) / rate));
+    }
+    const int nMods = dev->mods();
+    std::vector<std::vector<float>> modVals(size_t(std::max(nMods, 0)));
+    std::vector<float> modBuf(size_t(std::max(nMods, 1)) * bridge::kModSteps);
+    std::vector<std::pair<float, float>> shownRange;
+    float shownBuf[64];
     bridge::BlockTime t;
     t.rate = rate;
     t.bpm = bpm > 0 ? bpm : 120;
@@ -2080,7 +2104,20 @@ static int deviceTest(int argc, char** argv) {
         std::vector<bridge::MidiEvent> here;
         for (auto e : notes) if (e.frame >= int(at) && e.frame < int(at) + n) { e.frame -= int32_t(at); here.push_back(e); }
         if (!here.empty()) dev->midi(here.data(), int(here.size()));
+        dev->sidechain(sl.data() + at, sr.data() + at);
         dev->process(l.data() + at, r.data() + at, n, t);
+        if (nMods > 0) {
+            const int k = dev->modOut(modBuf.data(), nMods, bridge::kModSteps);
+            for (int m = 0; m < nMods; ++m) for (int j = 0; j < k; ++j) modVals[size_t(m)].push_back(modBuf[size_t(m) * bridge::kModSteps + j]);
+        }
+        const int ns = dev->shown(shownBuf, 64);
+        if (shownRange.size() < size_t(ns / 2)) shownRange.resize(size_t(ns / 2), {INFINITY, -INFINITY});
+        for (int d = 0; d + 1 < ns; d += 2) {
+            if (std::isnan(shownBuf[d])) continue;
+            auto& x = shownRange[size_t(d / 2)];
+            x.first = std::min(x.first, shownBuf[d]);
+            x.second = std::max(x.second, shownBuf[d + 1]);
+        }
         if (midiDev) {
             bridge::MidiEvent out[bridge::kMaxEvents];
             const int k = dev->midiOut(out, bridge::kMaxEvents);
@@ -2098,7 +2135,23 @@ static int deviceTest(int argc, char** argv) {
             else if ((k == 0x80 || k == 0x90) && on[c][p] > 0) --on[c][p];
         }
         for (auto& c : on) for (int x : c) stuck += x;
-        std::printf("{\"midi\":true,\"notesIn\":%d,\"notesOut\":%d,\"stuck\":%d,\"lastSeconds\":%.2f}\n", ins, outs, stuck, last / rate);
+        // The first 40 notes it made: start (s), pitch, velocity, length (s; -1 never ends).
+        std::string list;
+        int listed = 0;
+        for (size_t i = 0; i < made.size() && listed < 40; ++i) {
+            const auto& e = made[i];
+            if ((e.status & 0xF0) != 0x90 || !e.data2) continue;
+            double len = -1;
+            for (size_t j = i + 1; j < made.size(); ++j) {
+                const auto& f = made[j];
+                if ((f.status & 15) == (e.status & 15) && (f.data1 & 127) == (e.data1 & 127) && ((f.status & 0xF0) == 0x80 || ((f.status & 0xF0) == 0x90 && !f.data2))) { len = (f.frame - e.frame) / rate; break; }
+            }
+            char b[96];
+            std::snprintf(b, sizeof b, "%s[%.3f,%d,%d,%.3f]", listed ? "," : "", e.frame / rate, e.data1 & 127, e.data2, len);
+            list += b;
+            ++listed;
+        }
+        std::printf("{\"midi\":true,\"notesIn\":%d,\"notesOut\":%d,\"stuck\":%d,\"lastSeconds\":%.2f,\"made\":[%s]}\n", ins, outs, stuck, last / rate, list.c_str());
         return 0;
     }
     const double ns = double(std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - t0).count());
@@ -2111,13 +2164,51 @@ static int deviceTest(int argc, char** argv) {
         dc += 0.5 * (l[i] + r[i]);
         if (a >= 0.999) ++loud;
     }
-    // How long it rings after the input ends: the last sample above -60 dBFS.
+    // How long it rings after the input (or the phrase) ends: the last sample above -60 dBFS. A sound still above that
+    // in the last 0.1 s never died away in the test (`sounding`).
     size_t last = signalEnd;
     for (size_t i = signalEnd; i < l.size(); ++i) if (std::max(std::fabs(l[i]), std::fabs(r[i])) > 0.001) last = i;
+    const bool sounding = last + size_t(0.1 * rate) >= l.size();
     const auto db = [](double x) { return x > 1e-10 ? 20 * std::log10(x) : -200.0; };
-    std::printf("{\"instrument\":%s,\"peakDb\":%.2f,\"rmsDb\":%.2f,\"dc\":%.5f,\"overZero\":%zu,\"ringsSeconds\":%.2f,\"cpuPercent\":%.3f,\"seconds\":%.2f}\n",
+    // Under the sidechain: the output's level while the side is loud against while it is quiet, over the input's part.
+    double dip = NAN;  // null in the JSON: the side had no hits with gaps between to compare
+    if (hearsSide) {
+        double on = 0, off = 0;
+        size_t nOn = 0, nOff = 0;
+        float env = 0;
+        for (size_t i = 0; i < signalEnd; ++i) {
+            env = std::max(std::fabs(sl[i]), env * 0.9995f);
+            const double y = 0.5 * (double(l[i]) * l[i] + double(r[i]) * r[i]);
+            if (env > 0.25f) on += y, ++nOn; else if (env < 0.02f) off += y, ++nOff;
+        }
+        if (nOn && nOff && on > 0 && off > 0) dip = 10 * std::log10((on / nOn) / (off / nOff));
+    }
+    std::string mods, shows;
+    const double beat = 60.0 / bpm * rate / bridge::kModStep;  // mod steps a beat
+    for (size_t m = 0; m < modVals.size(); ++m) {
+        const auto& v = modVals[m];
+        float lo = INFINITY, hi = -INFINITY;
+        int cross = 0;
+        float mid = 0;
+        for (float x : v) lo = std::min(lo, x), hi = std::max(hi, x);
+        if (!v.empty()) mid = 0.5f * (lo + hi);
+        for (size_t i = 1; i < v.size(); ++i) cross += (v[i - 1] < mid) != (v[i] < mid);
+        const double perBeat = v.empty() ? 0 : cross / 2.0 / (double(v.size()) / beat);
+        char b[96];
+        std::snprintf(b, sizeof b, "%s[%.3f,%.3f,%.3f]", m ? "," : "", v.empty() ? 0.0 : lo, v.empty() ? 0.0 : hi, perBeat);
+        mods += b;
+    }
+    for (size_t d = 0; d < shownRange.size(); ++d) {
+        const auto& x = shownRange[d];
+        const bool any = x.first <= x.second;
+        char b[64];
+        std::snprintf(b, sizeof b, "%s%s", d ? "," : "", any ? "" : "null");
+        shows += b;
+        if (any) { std::snprintf(b, sizeof b, "[%.4f,%.4f]", x.first, x.second); shows += b; }
+    }
+    std::printf("{\"instrument\":%s,\"peakDb\":%.2f,\"rmsDb\":%.2f,\"dc\":%.5f,\"overZero\":%zu,\"ringsSeconds\":%.2f,\"sounding\":%s,\"cpuPercent\":%.3f,\"seconds\":%.2f,\"side\":%s,\"dipDb\":%s,\"mods\":[%s],\"shown\":[%s]}\n",
                 dev->instrument() ? "true" : "false", db(peak), db(std::sqrt(sum / double(l.size()))), dc / double(l.size()), loud, double(last - signalEnd) / rate,
-                ns / (double(l.size()) / rate * 1e9) * 100, double(l.size()) / rate);
+                sounding ? "true" : "false", ns / (double(l.size()) / rate * 1e9) * 100, double(l.size()) / rate, hearsSide ? "true" : "false", std::isnan(dip) ? "null" : std::to_string(dip).c_str(), mods.c_str(), shows.c_str());
     if (!out.empty()) {
         std::vector<float> inter(l.size() * 2);
         for (size_t i = 0; i < l.size(); ++i) { inter[2 * i] = l[i]; inter[2 * i + 1] = r[i]; }

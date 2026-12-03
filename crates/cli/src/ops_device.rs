@@ -37,17 +37,19 @@ fn check(src: &str) -> Result<Device> { device::read(src).map_err(|e| anyhow!("{
 /// The same with its samples read from beside the file (else from `old`, the program the slot keeps) (DEV-14).
 fn check_at(src: &str, file: &Path, old: Option<&str>) -> Result<Device> { device::read_in(src, file.parent(), old).map_err(|e| anyhow!("{e}")) }
 
+fn count(n: usize, what: &str) -> String { format!("{n} {what}{}", if n == 1 { "" } else { "s" }) }
+
 fn summary(d: &Device) -> String {
     let knobs = d.params.iter().map(|p| if p.choices.is_empty() { format!("{} {}", p.label, p.text(p.default)) } else { format!("{} {}", p.label, p.choices.join("/")) }).collect::<Vec<_>>();
     let knobs = if knobs.is_empty() { "none".into() } else { knobs.join(", ") };
     if d.kind == "midi" {
         let rules = d.blocks.iter().filter(|b| b.kind == "rule").count();
         let arp = d.blocks.iter().find(|b| b.kind == "arp").map_or(String::new(), |b| format!(", an arp ({})", b.option));
-        return format!("{} v{}: MIDI device, {rules} note rules{arp}, {} knobs ({knobs})", d.name, d.version, d.params.len());
+        return format!("{} v{}: MIDI device, {}{arp}, {} ({knobs})", d.name, d.version, count(rules, "note rule"), count(d.params.len(), "knob"));
     }
     let voices = match d.kind.as_str() { "instrument" => format!("instrument, {} voices, ", d.voices), "modulator" => "modulator (its sound passes through), ".into(), _ => String::new() };
     let outs = if d.mods.is_empty() { String::new() } else { format!(", outputs {} (togeda device … map)", d.mods.iter().map(|m| m.0.as_str()).collect::<Vec<_>>().join(", ")) };
-    format!("{} v{}: {voices}{} blocks, {} knobs ({knobs}), about {:.1} % of a core at 48 kHz", d.name, d.version, d.blocks.len(), d.params.len(),
+    format!("{} v{}: {voices}{}, {} ({knobs}), about {:.1} % of a core at 48 kHz", d.name, d.version, count(d.blocks.len(), "block"), count(d.params.len(), "knob"),
         d.cost_ns / device::BUDGET_NS * 5.0) + &outs
 }
 
@@ -227,6 +229,12 @@ pub fn global(rest: &[String]) -> Option<Result<String>> {
     if !["check", "blocks", "test", "save", "list"].contains(&sub) { return None; }
     let a = Args::parse(&rest[1..]);
     Some((|| -> Result<String> {
+        const TEST_USAGE: &str = "device test <file> [--in <audio>] [--side <audio>] [--set <knob>=<value> …] [--bpm n] [--out <wav>]";
+        let known: &[&str] = match sub { "check" => &["program"], "test" => &["in", "side", "set", "bpm", "out"], _ => &[] };
+        if a.has("help") { return Ok(format!("usage: togeda {}", if sub == "test" { TEST_USAGE } else { OPS_DEVICE[0].usage })); }
+        if let Some((k, _)) = a.order.iter().find(|(k, _)| !known.contains(&k.as_str()) && !GLOBAL_FLAGS.contains(&k.as_str())) {
+            bail!("device {sub} has no --{k}{}", if known.is_empty() { String::new() } else { format!(" (it takes {})", known.iter().map(|k| format!("--{k}")).collect::<Vec<_>>().join(", ")) });
+        }
         match sub {
             "blocks" => Ok(format!("Blocks (name option inputs=default  # what it does):\n{}\n\nExpr: numbers, + - * / % ^, < > <= >= == !=, && || !, a ? b : c, \
                 params and blocks by name, in, sidechain, sr, beat, pi; functions {}.\n\nSamples: [samples] name = \"file.wav\" (beside the device file; \
@@ -248,7 +256,10 @@ pub fn global(rest: &[String]) -> Option<Result<String>> {
             "check" => {
                 let (file, src) = read_file(a.pos.first().map_or("", |x| x))?;
                 let d = check_at(&src, &file, None)?;
-                Ok(if a.has("program") { d.program(None) } else { format!("ok: {}", summary(&d)) })
+                if a.has("program") { return Ok(d.program(None)); }
+                let unused = d.unused_params();
+                Ok(format!("ok: {}{}", summary(&d), if unused.is_empty() { String::new() } else {
+                    format!("\n! {} nothing reads: {} (it would do nothing on the card)", if unused.len() == 1 { "a knob" } else { "knobs" }, unused.join(", ")) }))
             }
             "save" => {
                 let (file, src) = read_file(a.pos.first().map_or("", |x| x))?;
@@ -262,43 +273,109 @@ pub fn global(rest: &[String]) -> Option<Result<String>> {
             "test" => {
                 let (file, src) = read_file(a.pos.first().map_or("", |x| x))?;
                 let d = check_at(&src, &file, None)?;
+                let values = set_values(&d, &a)?;
                 // A fresh name, created only if nothing is there (never another file through a planted link).
                 let tmp = std::env::temp_dir().join(format!("togeda-device-{}-{}.tdv", std::process::id(), togeda_project::util::uuid_v4()));
-                { use std::io::Write; std::fs::OpenOptions::new().write(true).create_new(true).open(&tmp)?.write_all(d.program(None).as_bytes())?; }
+                { use std::io::Write; std::fs::OpenOptions::new().write(true).create_new(true).open(&tmp)?.write_all(d.program(Some(&values)).as_bytes())?; }
                 let mut args: Vec<String> = vec!["device".into(), tmp.to_string_lossy().into()];
-                for k in ["in", "out", "bpm"] { if k == "out" && dry() { continue; } if let Some(v) = a.str(k) { args.push(format!("--{k}")); args.push(v); } }
+                if d.hears_sidechain() { args.push("--hears-side".into()); }
+                for k in ["in", "side", "out", "bpm"] { if k == "out" && dry() { continue; } if let Some(v) = a.str(k) { args.push(format!("--{k}")); args.push(v); } }
                 let r = crate::hits::render_json(&args.iter().map(String::as_str).collect::<Vec<_>>());
                 let _ = std::fs::remove_file(&tmp);
                 let v = r?;
                 let f = |k: &str| v.get(k).and_then(serde_json::Value::as_f64).unwrap_or(f64::NAN);
+                let bpm = a.str("bpm").and_then(|b| b.parse::<f64>().ok()).filter(|b| *b > 0.0).unwrap_or(120.0);
                 if v.get("midi").and_then(serde_json::Value::as_bool) == Some(true) {
                     let stuck = f("stuck");
-                    return Ok(format!("{}\nthe test phrase's {} notes became {}, the last {:.2} s in{}", summary(&d), f("notesIn"), f("notesOut"), f("lastSeconds"),
+                    let made = v.get("made").and_then(serde_json::Value::as_array).map(|l| l.iter().filter_map(|n| {
+                        let n = n.as_array()?;
+                        let g = |i: usize| n.get(i).and_then(serde_json::Value::as_f64).unwrap_or(0.0);
+                        Some(format!("{:.3}s {} v{}{}", g(0), pitch_name(g(1) as i64), g(2), if g(3) < 0.0 { " (never ends)".into() } else { format!(" {:.3}s", g(3)) }))
+                    }).collect::<Vec<_>>()).unwrap_or_default();
+                    return Ok(format!("{}\n{PHRASE}\nits {} notes became {}, the last {:.2} s in; the first ones (start, pitch, velocity 0-127, length):\n  {}{}", summary(&d), f("notesIn"), f("notesOut"), f("lastSeconds"),
+                        made.join("\n  "),
                         if stuck > 0.0 { format!("\n! {stuck} notes never end: a rule's note must keep its played note's length") } else { String::new() }));
                 }
                 let mut notes = vec![];
                 let inst = v.get("instrument").and_then(serde_json::Value::as_bool).unwrap_or(false);
-                if inst && f("ringsSeconds") > d.tail + 2.0 { notes.push("a note never stops: let `gate` end it (an env on gate, times the output)"); }
-                if f("peakDb") > -0.1 { notes.push("reaches full scale: lower its gain or drive"); }
-                if f("rmsDb") < -80.0 { notes.push(if inst { "almost silent: check `out` plays an osc at `freq` times `gate` or an env" } else { "almost silent: check `out` reads the signal" }); }
-                if f("dc").abs() > 0.01 { notes.push("DC offset: a filter hp at 20 Hz before out helps"); }
-                if !inst && f("ringsSeconds") > d.tail { notes.push("still ringing at the end of its tail"); }
-                Ok(format!("{}\npeak {:.1} dBFS, RMS {:.1} dBFS, DC {:.4}, rings {:.2} s after {}, CPU {:.2} % of a core (here){}{}",
-                    summary(&d), f("peakDb"), f("rmsDb"), f("dc"), f("ringsSeconds"), if inst { "the last note" } else { "the input" }, f("cpuPercent"),
+                let sounding = v.get("sounding").and_then(serde_json::Value::as_bool).unwrap_or(false);
+                if inst && sounding { notes.push("a note never stops: let `gate` end it (an env on gate, times the output)".into()); }
+                if f("peakDb") > -0.1 { notes.push("reaches full scale: lower its gain or drive".into()); }
+                if f("rmsDb") < -80.0 { notes.push(if inst { "almost silent: check `out` plays an osc at `freq` times `gate` or an env" } else { "almost silent: check `out` reads the signal" }.into()); }
+                if f("dc").abs() > 0.01 { notes.push("DC offset: a filter hp at 20 Hz before out helps".into()); }
+                if !inst && sounding { notes.push(format!("still sounding {:.0} s after the input ended: a feedback or a loop never dies away (fine for a drone or texture that should hold)", f("ringsSeconds"))); }
+                // What it heard and what came of it, in words an agent can check against the ask.
+                let mut said = vec![if inst { PHRASE.to_string() } else if a.has("in") { "played the given audio, then silence for its tail".into() }
+                    else { "played a sweep 20 Hz-20 kHz at -12 dBFS (2 s), 0.5 s silence, four 100 ms noise bursts, then silence for its tail".into() }];
+                if v.get("side").and_then(serde_json::Value::as_bool) == Some(true) {
+                    said.push(format!("sidechain: {}; {}",
+                        if a.has("side") { "the given audio".to_string() } else { format!("a kick on every beat at {bpm} BPM (--side <audio> for another)") },
+                        if f("dipDb").is_finite() { format!("the output is {:+.1} dB while the side hits against between hits", f("dipDb")) } else { "it has no hits with gaps between, so no dip was measured".into() }));
+                }
+                for ((name, _), m) in d.mods.iter().zip(v.get("mods").and_then(serde_json::Value::as_array).cloned().unwrap_or_default()) {
+                    let g = |i: usize| m.get(i).and_then(serde_json::Value::as_f64).unwrap_or(0.0);
+                    let per = g(2);
+                    said.push(format!("output {name}: {:.2} to {:.2}{}", g(0), g(1), if per > 0.01 { format!(", about {} a cycle at {bpm} BPM", beats_text(1.0 / per)) } else { ", steady".into() }));
+                }
+                for (x, m) in d.displays.iter().zip(v.get("shown").and_then(serde_json::Value::as_array).cloned().unwrap_or_default()) {
+                    let g = |i: usize| m.get(i).and_then(serde_json::Value::as_f64);
+                    match (x.kind.as_str(), g(0), g(1)) {
+                        ("xy", _, _) => {}
+                        (_, Some(lo), Some(hi)) => said.push(format!("{} {}: {lo:.3} to {hi:.3} (shown over {} to {}){}", x.kind, x.label, x.range.0, x.range.1,
+                            if hi < x.range.0 || lo > x.range.1 { " ! outside what it shows" } else if hi > x.range.1 || lo < x.range.0 { " ! goes past what it shows: widen range or scale the value" } else if (hi - lo).abs() < 1e-6 { " ! it never moves" } else { "" })),
+                        _ => said.push(format!("{} {}: nothing", x.kind, x.label)),
+                    }
+                }
+                if !a.order.iter().any(|(k, _)| k == "set") { } else { said.push(format!("knobs: {}", d.params.iter().zip(&values).map(|(p, v)| format!("{} {}", p.id, p.text(p.plain(*v)))).collect::<Vec<_>>().join(", "))); }
+                Ok(format!("{}\n{}\npeak {:.1} dBFS, RMS {:.1} dBFS, DC {:.4}, rings {:.2} s after {} (to -60 dBFS, heard up to {:.0} s after), CPU {:.2} % of a core (here){}{}",
+                    summary(&d), said.join("\n"), f("peakDb"), f("rmsDb"), f("dc"), f("ringsSeconds"), if inst { "the last note" } else { "the input" }, d.tail + 4.0, f("cpuPercent"),
                     if notes.is_empty() { String::new() } else { format!("\n{}", notes.iter().map(|n| format!("! {n}")).collect::<Vec<_>>().join("\n")) },
-                    a.str("out").map_or(String::new(), |o| format!("\nwrote {o}"))))
+                    a.str("out").map_or(String::new(), |o| format!("\nwrote {o} (48 kHz stereo, 32-bit float WAV)"))))
             }
             _ => unreachable!(),
         }
     })())
 }
 
+/// Flags any command takes besides its own.
+const GLOBAL_FLAGS: &[&str] = &["dry"];
+
+/// What `test` plays an instrument or a MIDI device.
+const PHRASE: &str = "played the test phrase at 48 kHz (C3 = 60): C1, then C6 hard, then C3 soft (0.45 s each), a 10-note chord from C2 held 1.5 s with a bend up, \
+    a 16-note run of sixteenths from C4 at 3.2 s, then E3 held by the sustain pedal until 5.5 s";
+
+fn pitch_name(n: i64) -> String {
+    const N: [&str; 12] = ["C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"];
+    format!("{}{}", N[n.rem_euclid(12) as usize], n.div_euclid(12) - 2)
+}
+fn beats_text(b: f64) -> String {
+    let r = (b * 4.0).round() / 4.0;
+    if (b - r).abs() < 0.08 { if r == 1.0 { "1 beat".into() } else { format!("{r} beats") } } else { format!("{b:.2} beats") }
+}
+
+/// `--set knob=value` (its own units, or a choice's name): the knobs `test` plays with.
+fn set_values(d: &Device, a: &Args) -> Result<Vec<f64>> {
+    let mut v = d.defaults();
+    for (k, val) in a.order.iter().filter(|(k, _)| k == "set") {
+        let val = val.as_deref().ok_or_else(|| anyhow!("--{k} takes <knob>=<value>"))?;
+        let (id, x) = val.split_once('=').ok_or_else(|| anyhow!("--set {val}: write it as <knob>=<value>"))?;
+        let i = d.params.iter().position(|p| p.id == id.trim()).ok_or_else(|| anyhow!("--set: no knob `{id}` (its knobs: {})", d.params.iter().map(|p| p.id.as_str()).collect::<Vec<_>>().join(", ")))?;
+        let p = &d.params[i];
+        let plain = match p.choices.iter().position(|c| c.eq_ignore_ascii_case(x.trim())) {
+            Some(c) => p.min + c as f64,
+            None => x.trim().parse::<f64>().map_err(|_| anyhow!("--set {id}: `{x}` is a number{}", if p.choices.is_empty() { String::new() } else { format!(" or one of {}", p.choices.join(", ")) }))?,
+        };
+        v[i] = p.norm(plain);
+    }
+    Ok(v)
+}
+
 pub fn is_device_file(p: &Path) -> bool { p.extension().is_some_and(|x| x == "togeda-device") }
 
 pub const OPS_DEVICE: &[Op] = &[
-    Op { name: "device", usage: "device <project> <track|main> add <file|name> [--at n] | edit <n> <file> | show <n> | export <n> <file> | save <n> | map <n> <output> <plug-in>/<parameter> [--depth v] | unmap <n> [<output> <plug-in>/<parameter>] | sidechain <n> <track>|none;  device check <file> [--program] | blocks | test <file> [--in <audio>] [--out <wav>] [--bpm n] | save <file> | list",
+    Op { name: "device", usage: "device <project> <track|main> add <file|name> [--at n] | edit <n> <file> | show <n> | export <n> <file> | save <n> | map <n> <output> <plug-in>/<parameter> [--depth v] | unmap <n> [<output> <plug-in>/<parameter>] | sidechain <n> <track>|none;  device check <file> [--program] | blocks | test <file> [--in <audio>] [--side <audio>] [--set <knob>=<value>] [--bpm n] [--out <wav>] | save <file> | list",
         write: true,
-        help: "user devices (Max for Live style effects, instruments, MIDI devices and modulators written as a .togeda-device file: Togeda's blocks plus one-sample math, knobs from its params): add one to a track (kept in the project), replace it with a new version (knobs keep their settings), print its file, save it to My Devices, map a device's modulation output to another plug-in's knob on the track (--depth -1..1 of its range, around the knob's own value; unmap), pick the track a device hears as `sidechain` (that track's audio before its plug-ins); without a project: check a file, list the blocks and expr functions, hear it (`test`: level, DC, ring, CPU; an instrument plays a test phrase; --out writes what it played), save it to My Devices, list My Devices",
+        help: "user devices (Max for Live style effects, instruments, MIDI devices and modulators written as a .togeda-device file: Togeda's blocks plus one-sample math, knobs from its params): add one to a track (kept in the project), replace it with a new version (knobs keep their settings), print its file, save it to My Devices, map a device's modulation output to another plug-in's knob on the track (--depth -1..1 of its range, around the knob's own value; unmap), pick the track a device hears as `sidechain` (that track's audio before its plug-ins); without a project: check a file, list the blocks and expr functions, hear it (`test`: what it played, level, DC, ring, CPU, the dip under a sidechain, mods' and displays' ranges, a MIDI device's notes; --set tries knob settings; --out writes what it played), save it to My Devices, list My Devices",
         run: device_op },
 ];
 
@@ -318,5 +395,22 @@ mod tests {
         // A knob turned since the program was written (the slot's value) wins over the program's.
         let now = [("mix".to_string(), 0.25)].into_iter().collect();
         assert!((carried(&old, &v2, &now)[0] - 0.25).abs() < 1e-9);
+    }
+
+    #[test]
+    fn test_takes_knobs_by_name_in_their_own_units_or_a_choice() {
+        let d = device::read("name = \"X\"\n[params]\ndepth = { range = [0, 24], unit = \"dB\", default = 6 }\nmode = { choices = [\"Clean\", \"Tape\"] }\n[blocks]\nout = { kind = \"gain\", db = \"-depth * mode\" }\n").unwrap();
+        let a = Args::parse(&["--set".into(), "depth=12".into(), "--set".into(), "mode=tape".into()]);
+        let v = set_values(&d, &a).unwrap();
+        assert_eq!((d.params[0].plain(v[0]), d.params[1].plain(v[1])), (12.0, 1.0));
+        let e = set_values(&d, &Args::parse(&["--set".into(), "wobble=1".into()])).unwrap_err().to_string();
+        assert!(e.contains("no knob `wobble` (its knobs: depth, mode)"), "{e}");
+        assert!(set_values(&d, &Args::parse(&["--set".into(), "mode=Warm".into()])).unwrap_err().to_string().contains("one of Clean, Tape"));
+    }
+    #[test]
+    fn test_words_name_notes_beats_and_counts() {
+        assert_eq!((pitch_name(60).as_str(), pitch_name(36).as_str(), pitch_name(61).as_str()), ("C3", "C1", "C#3"));
+        assert_eq!((beats_text(1.02).as_str(), beats_text(0.5).as_str(), beats_text(0.33).as_str()), ("1 beat", "0.5 beats", "0.33 beats"));
+        assert_eq!((count(1, "knob").as_str(), count(2, "knob").as_str()), ("1 knob", "2 knobs"));
     }
 }
