@@ -45,6 +45,20 @@ pub fn first_midi_clip(song: &Song, ids: &[String]) -> Option<String> {
     ids.iter().find(|id| song.clips.iter().any(|c| &c.id == *id && c.notes.is_some())).cloned()
 }
 
+/// The Session View's selected clip when it's a MIDI clip, the one the roll shows in Session View (Live).
+pub fn slot_midi_clip(song: &Song, id: Option<&String>) -> Option<String> {
+    id.filter(|id| song.session.clips.iter().any(|c| &c.id == *id && c.midi)).cloned()
+}
+
+/// The clip the roll shows: a timeline clip, or a MIDI clip in a Session View slot read as one (`as_midi_clip`: from
+/// tick 0, as long as its loop length).
+pub fn find_clip(song: &Song, id: &str) -> Option<std::sync::Arc<project::types::Clip>> {
+    if let Some(c) = song.clips.iter().find(|c| c.id == id) { return Some(c.clone()); }
+    song.session.clips.iter().find(|c| c.id == id)?.as_midi_clip(song.rate).map(std::sync::Arc::new)
+}
+/// True when `id` is a Session View clip (its length is its loop length, it has no start to trim).
+pub fn is_slot_clip(song: &Song, id: &str) -> bool { song.session.clips.iter().any(|c| c.id == id) }
+
 /// What the roll reads of its clip.
 #[derive(Clone, Debug)]
 pub struct ClipData {
@@ -69,7 +83,7 @@ pub struct ClipData {
 /// Reads a MIDI clip the way the roll shows it (model.ts: a MIDI clip's source ticks are the timeline's, shifted by its
 /// offset).
 pub fn clip_data(song: &Song, id: &str) -> Option<ClipData> {
-    let c = song.clips.iter().find(|c| c.id == id)?;
+    let c = find_clip(song, id)?;
     let notes = c.notes.clone()?;
     let fpt = 60.0 / 120.0 / PPQ * song.rate;
     let (o, len) = (c.span.o / fpt, c.span.n / fpt);
@@ -929,7 +943,7 @@ impl RollView {
             // Lighter panels P-h (Leo 2026-12-03): the fields fill-3 with no frame, the line under the bar debossed.
             .border_b_1().border_color(crate::kit::groove::clear()).child(crate::kit::groove::edge(crate::kit::groove::Side::Bottom))
             .bg(theme::c(theme::FILL_1_SOLID)).text_size(px(theme::T_XS)).overflow_x_hidden();
-        let Some(c) = song.clips.iter().find(|c| c.id == d.id).cloned() else { return bar };
+        let Some(c) = find_clip(&song, &d.id) else { return bar };
         let Some(map) = song.tempo.clone() else { return bar };
         let t = crate::clipprops::texts(&song, &c, None);
         let lp = c.ml;
@@ -952,14 +966,17 @@ impl RollView {
         let me = cx.entity().downgrade();
         let act = |f: fn(&mut RollView, &mut Context<RollView>)| { let me = me.clone(); move |_: &gpui::ClickEvent, _: &mut Window, cx: &mut gpui::App| { let _ = me.update(cx, |t, cx| { f(t, cx); cx.notify(); }); } };
         let looped = lp.is_some();
+        let slot = is_slot_clip(&song, &c.id);
         let others = c.alias.as_ref().map(|a| song.clips.iter().filter(|x| x.alias.as_ref() == Some(a) && x.id != c.id).count());
         let tab = self.tab;
         let me2 = me.clone();
         let open = move |to: Tab| { let me = me2.clone(); move |_: &gpui::ClickEvent, _: &mut Window, cx: &mut gpui::App| { let _ = me.update(cx, |t, cx| { t.tab = next_tab(t.tab, to); cx.notify(); }); } };
         bar.child(div().flex_none().max_w(px(LABEL_W * 2.0)).overflow_x_hidden().whitespace_nowrap().text_color(theme::c(theme::FG)).child(d.name.clone()))
             .child(sep())
-            .child(label("Start")).child(field(CF::Start, 64.)).child(Push::new("roll-start-set", "Set").small().on_click(act(|t, cx| t.set_to_playhead(true, cx))))
-            .child(label("End")).child(field(CF::End, 64.)).child(Push::new("roll-end-set", "Set").small().disabled(playhead <= c.span.s).on_click(act(|t, cx| t.set_to_playhead(false, cx))))
+            // A Session clip plays from its start for its length (looping): no place on the timeline to set.
+            .when(!slot, |b| b
+                .child(label("Start")).child(field(CF::Start, 64.)).child(Push::new("roll-start-set", "Set").small().on_click(act(|t, cx| t.set_to_playhead(true, cx))))
+                .child(label("End")).child(field(CF::End, 64.)).child(Push::new("roll-end-set", "Set").small().disabled(playhead <= c.span.s).on_click(act(|t, cx| t.set_to_playhead(false, cx)))))
             .child(label("Length")).child(field(CF::Length, 64.))
             .child(sep())
             .child(Push::new("roll-loop", "Loop").small().tone(if looped { Tone::Lit } else { Tone::Plain }).on_click(act(|t, cx| t.toggle_loop(cx))))
@@ -1050,7 +1067,7 @@ impl RollView {
     }
     fn clip_now(&self, cx: &gpui::App) -> Option<(std::rc::Rc<Song>, std::sync::Arc<project::types::Clip>)> {
         let song = self.doc.read(cx).song.clone();
-        let c = song.clips.iter().find(|c| Some(&c.id) == self.clip.as_ref())?.clone();
+        let c = find_clip(&song, self.clip.as_ref()?)?;
         Some((song, c))
     }
     /// Start or End to the playhead (Set), one Undo step.
@@ -1061,7 +1078,16 @@ impl RollView {
     }
     fn trim(&mut self, span: Option<project::types::Span>, name: &str, cx: &mut Context<Self>) {
         let (Some(span), Some(id)) = (span, self.clip.clone()) else { return };
-        if self.clip_now(cx).is_some_and(|(_, c)| c.lock) { return; } // Lock Clip: no trimming
+        let Some((song, c)) = self.clip_now(cx) else { return };
+        if c.lock { return; } // Lock Clip: no trimming
+        if is_slot_clip(&song, &id) {
+            // A Session clip: only its length (its loop length, in ticks of the steady 120 BPM source) changes.
+            if span.s != c.span.s || span.o != c.span.o { return; }
+            let len = (span.n / (60.0 / 120.0 / PPQ * song.rate)).round();
+            self.doc.update(cx, |d, cx| d.write("Change Clip Length", cx, move |e| e.set_slot_clip(&id, project::edit::SlotFields { len: Some(len), ..Default::default() })));
+            self.info = "Change Clip Length".into();
+            return;
+        }
         self.doc.update(cx, |d, cx| d.write(name, cx, move |e| e.set_span(&id, span, true)));
         self.info = name.to_string();
     }

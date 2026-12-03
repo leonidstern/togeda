@@ -108,12 +108,16 @@ impl DetailBar {
     }
     fn clip(&self, cx: &gpui::App) -> Option<std::sync::Arc<project::types::Clip>> {
         let id = self.picks.clip.as_ref()?;
-        self.doc.read(cx).song.clips.iter().find(|c| &c.id == id).cloned()
+        crate::roll::find_clip(&self.doc.read(cx).song, id)
     }
     fn rename(&mut self, s: &str, cx: &mut Context<Self>) {
         let Some(c) = self.clip(cx) else { return };
         if s.is_empty() || s == c.name { return; }
         let (id, n) = (c.id.clone(), s.to_string());
+        if crate::roll::is_slot_clip(&self.doc.read(cx).song, &id) {
+            self.doc.update(cx, |d, cx| d.write("Rename Clip", cx, move |e| e.set_slot_clip(&id, project::edit::SlotFields { name: Some(n), ..Default::default() })));
+            return;
+        }
         self.doc.update(cx, |d, cx| d.write("Rename Clip", cx, move |e| e.set_clip(&id, ClipFields { name: Some(n), ..Default::default() })));
     }
     fn mute(&mut self, cx: &mut Context<Self>) {
@@ -178,7 +182,8 @@ impl Render for DetailBar {
         }
         bar = bar.child(div().flex_1());
         let ev = |e: BarEvent| { let me = me.clone(); move |_: &gpui::ClickEvent, _: &mut Window, cx: &mut gpui::App| { let _ = me.update(cx, |_, cx| cx.emit(e)); } };
-        if let (View::Clip, Some(c)) = (self.view, &clip) {
+        // A Session clip has no Mute, Reverse or place on the timeline to zoom to (Live's Clip View for one has none).
+        if let (View::Clip, Some(c)) = (self.view, clip.as_ref().filter(|c| !crate::roll::is_slot_clip(&song, &c.id))) {
             let m = me.clone();
             bar = bar
                 .child(Push::new("detail-mute", if c.mute { "Muted" } else { "Mute" }).small().tone(if c.mute { Tone::Lit } else { Tone::Plain })

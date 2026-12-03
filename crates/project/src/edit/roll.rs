@@ -23,11 +23,14 @@ impl Editor {
     pub fn write_notes(&mut self, clip: &str, notes: &[Note], remove: &[String], commit: bool) -> Option<Vec<String>> {
         let lead = self.notes_lead(clip);
         let song = self.song();
-        let c = song.clips.iter().find(|c| c.id == lead)?;
-        let have = c.notes.as_ref()?;
-        if !find_track(&song, &c.span.t).is_some_and(|t| t.midi) { return None; }
+        // An arrangement clip, else a MIDI clip in a Session View slot (the roll edits those too).
+        let (track, have) = match song.clips.iter().find(|c| c.id == lead) {
+            Some(c) => (c.span.t.clone(), c.notes.as_ref()?.len()),
+            None => { let c = song.session.clips.iter().find(|c| c.id == lead && c.midi)?; (c.track.clone(), c.notes.as_ref().map_or(0, |n| n.len())) }
+        };
+        if !find_track(&song, &track).is_some_and(|t| t.midi) { return None; }
         let m = self.clip(&lead)?;
-        let mut count = have.len();
+        let mut count = have;
         for id in remove { if m.get(&format!("n:{id}")).is_some() { m.delete(&format!("n:{id}")).unwrap(); count = count.saturating_sub(1); } }
         let mut ids = vec![];
         for n in notes {
