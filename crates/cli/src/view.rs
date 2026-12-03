@@ -68,10 +68,15 @@ pub fn song_end(s: &Song) -> f64 { s.clips.iter().fold(0.0, |a, c| a.max(c.end_t
 // ---------- lookups ----------
 
 pub fn all_tracks(s: &Song) -> Vec<&Track> { s.tracks.iter().chain(s.returns.iter()).collect() }
-/// `track(o, ref)`: by id, name, or 1-based number among the tracks.
+/// `track(o, ref)`: by id, name (exact first, else ignoring case when only one matches), or 1-based number among the tracks.
 pub fn find_track<'a>(s: &'a Song, r: &str) -> anyhow::Result<&'a Track> {
     let all = all_tracks(s);
-    let t = all.iter().find(|x| x.id == r).or_else(|| all.iter().find(|x| x.name == r)).copied()
+    // By id, then the exact name; with none, a name in any case, which must be one track's (REN-5).
+    let loose: Vec<&&Track> = all.iter().filter(|x| x.name.to_lowercase() == r.to_lowercase()).collect();
+    if !all.iter().any(|x| x.id == r || x.name == r) && loose.len() > 1 {
+        return Err(crate::util::usage(format!("\"{r}\" matches more than one track: {}; use the exact name, the id or the number", loose.iter().map(|x| format!("\"{}\"", x.name)).collect::<Vec<_>>().join(", "))));
+    }
+    let t = all.iter().find(|x| x.id == r).or_else(|| all.iter().find(|x| x.name == r)).or_else(|| loose.first().copied()).copied()
         .or_else(|| if !r.is_empty() && r.bytes().all(|b| b.is_ascii_digit()) { r.parse::<usize>().ok().and_then(|n| n.checked_sub(1)).and_then(|i| s.tracks.get(i)) } else { None });
     t.ok_or_else(|| anyhow::anyhow!("no track \"{r}\"; tracks: {}", all.iter().enumerate().map(|(i, x)| format!("{} {}", i + 1, x.name)).collect::<Vec<_>>().join(", ")))
 }
