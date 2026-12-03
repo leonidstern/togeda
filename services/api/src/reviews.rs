@@ -254,7 +254,7 @@ pub async fn create(
     let version = if review_only {
         None
     } else {
-        Some(new_version(db, &project, "named", &vname, "", Some(&me)).await?)
+        Some(new_version(&state, &project, "named", &vname, "", Some(&me)).await?)
     };
 
     let mut tx = db.begin().await?;

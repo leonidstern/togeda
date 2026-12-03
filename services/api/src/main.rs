@@ -1,6 +1,7 @@
 //! REST API (CD-94). Health with a database check, schema migrations from
 //! db/migrations applied at start-up, the audio blob and library endpoints (blobs.rs),
-//! projects, people, share links and versions (projects.rs), Session
+//! projects, people, share links and versions (projects.rs), the project and
+//! comments docs (docs.rs), Session
 //! rooms connected to a project (apps.rs), plug-in settings in the
 //! bucket (fxstates.rs), review links for people outside the project
 //! (reviews.rs) and albums sent for review (albums.rs), the waitlist (waitlist.rs), beta feedback
@@ -10,6 +11,7 @@
 mod albums;
 mod apps;
 mod blobs;
+mod docs;
 mod feedback;
 mod fxstates;
 mod links;
@@ -42,6 +44,8 @@ pub struct AppState {
     store: Option<common::store::Store>,
     /// Who may make projects of their own (waitlist.rs).
     gate: Arc<waitlist::Gate>,
+    /// Project and comments docs held open (docs.rs).
+    docs: Arc<docs::Docs>,
 }
 
 impl AppState {
@@ -122,6 +126,8 @@ fn cors(origins: &str) -> CorsLayer {
             axum::http::HeaderName::from_static("x-dev-user"), // dev sign-in only
             axum::http::HeaderName::from_static("x-share-link"), // CD-89
         ])
+        // The snapshot's seq, where a page's polling starts (docs.rs).
+        .expose_headers([axum::http::HeaderName::from_static("x-seq")])
 }
 
 #[tokio::main]
@@ -132,7 +138,7 @@ async fn main() -> std::io::Result<()> {
         Ok(url) => {
             // Our tables live in schema "daw", outside Supabase's public API.
             let pool = PgPoolOptions::new()
-                .max_connections(5)
+                .max_connections(10)
                 .acquire_timeout(Duration::from_secs(5))
                 .after_connect(|conn, _| {
                     Box::pin(async move {
@@ -176,8 +182,14 @@ async fn main() -> std::io::Result<()> {
         media_secret,
         store,
         gate: Arc::new(gate),
+        docs: Arc::new(docs::Docs::new(common::history::PACK_ROWS)),
     };
-    let app = Router::new()
+    common::serve(app(state), 8081).await
+}
+
+/// Every route (tests build the same app over a test database).
+fn app(state: AppState) -> Router {
+    Router::new()
         .route("/healthz", get(healthz))
         .route("/v1/blobs/check", post(blobs::check))
         .route("/v1/blobs/{hash}/complete", post(blobs::complete))
@@ -253,6 +265,14 @@ async fn main() -> std::io::Result<()> {
         .route(
             "/v1/projects/{id}/snapshot",
             get(projects::current_snapshot),
+        )
+        .route(
+            "/v1/projects/{id}/docs/{doc}/updates",
+            get(docs::pull)
+                .post(docs::push)
+                .layer(axum::extract::DefaultBodyLimit::max(
+                    common::MAX_UPDATE + 1024,
+                )),
         )
         .route(
             "/v1/projects/{id}/fx-states/{hash}",
@@ -344,6 +364,5 @@ async fn main() -> std::io::Result<()> {
         .with_state(state)
         .layer(axum::middleware::from_fn(page_version))
         .layer(cors(&std::env::var("ALLOWED_ORIGINS").unwrap_or_default()))
-        .layer(tower_http::trace::TraceLayer::new_for_http());
-    common::serve(app, 8081).await
+        .layer(tower_http::trace::TraceLayer::new_for_http())
 }

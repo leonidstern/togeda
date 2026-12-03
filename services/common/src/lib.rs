@@ -3,6 +3,8 @@
 
 pub mod auth;
 #[cfg(feature = "history")]
+pub mod comments;
+#[cfg(feature = "history")]
 pub mod history;
 pub mod media;
 pub mod store;
@@ -22,6 +24,10 @@ pub const VERSION: &str = match option_env!("GIT_SHA") {
 /// What the web page and these services must agree on: defined once in
 /// `crates/wire` (and `web/src/protocol.ts`; bump both together).
 pub use togeda_wire::PROTOCOL;
+
+/// The largest Loro update the api takes in one call (api docs.rs); clients
+/// send a bigger history in pieces.
+pub const MAX_UPDATE: usize = 1 << 20;
 
 /// True when a page sent `v` (missing: a page from before PROTOCOL existed,
 /// which is protocol 1) and it is older than these services.

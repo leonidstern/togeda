@@ -35,15 +35,18 @@ name = "api"
 version = "0.1.0"
 dependencies = [
  "axum",
+ "base64 0.22.1",
  "common",
  "hex",
  "hmac",
+ "http-body-util",
  "loro",
  "serde",
  "serde_json",
  "sha2",
  "sqlx",
  "tokio",
+ "tower",
  "tower-http",
  "tracing",
 ]

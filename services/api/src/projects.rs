@@ -33,7 +33,6 @@ use hmac::{Hmac, Mac};
 use serde::Deserialize;
 use serde_json::{json, Value};
 use sha2::Sha256;
-use sqlx::PgPool;
 
 use common::auth::{is_uuid, link_code, link_hash, AuthError, Role};
 
@@ -1039,15 +1038,7 @@ pub async fn create_version(
     if req.id.is_some() || req.at.is_some() || req.vv.is_some() {
         return Err(bad("id, at and vv go together"));
     }
-    let id = new_version(
-        state.db()?,
-        &project,
-        kind,
-        name,
-        req.note.trim(),
-        me.as_deref(),
-    )
-    .await?;
+    let id = new_version(&state, &project, kind, name, req.note.trim(), me.as_deref()).await?;
     Ok(Json(json!({ "id": id })))
 }
 
@@ -1079,13 +1070,7 @@ async fn offline_version(
     // Not in the future, and no older than a month of being offline.
     let at = at.clamp(now - 30.0 * 86_400_000.0, now) / 1000.0;
     let db = state.db()?;
-    let opened = common::history::open(db, state.store().ok(), project, "project", i64::MAX)
-        .await
-        .map_err(|e| {
-            tracing::error!("offline version: {e}");
-            ApiError(StatusCode::INTERNAL_SERVER_ERROR, "history")
-        })?;
-    if !opened.doc.oplog_vv().includes_vv(&vv) {
+    if !crate::docs::has_vv(state, project, &vv).await? {
         return Err(ApiError(StatusCode::CONFLICT, "not here yet"));
     }
     let mut tx = db.begin().await?;
@@ -1215,34 +1200,22 @@ pub async fn delete_version(
     Ok(Json(json!({ "ok": true })))
 }
 
-/// Saves the project as it is now as a version (also Send for Review, reviews.rs).
+/// Saves the project as it is now as a version (also Send for Review, reviews.rs),
+/// with its version vector (CD-69), under the project's lock (docs.rs): a write
+/// is either in it or after it.
 pub(crate) async fn new_version(
-    db: &PgPool,
+    state: &AppState,
     project: &str,
     kind: &str,
     name: &str,
     note: &str,
     me: Option<&str>,
 ) -> Result<String> {
-    // The relay's packing takes the same lock (relay room.rs pack_to): a
-    // version is either placed by it or sees the history it packed.
-    let mut tx = db.begin().await?;
-    sqlx::query("select pg_advisory_xact_lock(4243, hashtext($1))")
-        .bind(project)
-        .execute(&mut *tx)
-        .await?;
+    let (mut tx, seq, vv) = crate::docs::now_vv(state, project).await?;
     let id: String = sqlx::query_scalar(&format!(
-        "with packed as (select seq, vv from snapshots where project = $1::uuid and doc = 'project'
-                         order by seq desc limit 1),
-              last as (select greatest((select max(seq) from update_log where project = $1::uuid and doc = 'project'),
-                                       (select seq from packed)) as seq)
-         insert into versions (project, seq, kind, label, note, created_by, authors, summary, vv)
-         select $1::uuid, coalesce(last.seq, 0),
-                $2, nullif($3, ''), nullif($4, ''), $5::uuid, array[$5::uuid],
-                (select {DISPLAY} from users u where u.id = $5::uuid),
-                -- Nothing after the packed snapshot: the version is exactly it.
-                case when last.seq = (select seq from packed) then (select vv from packed) end
-         from last
+        "insert into versions (project, seq, kind, label, note, created_by, authors, summary, vv)
+         values ($1::uuid, $6, $2, nullif($3, ''), nullif($4, ''), $5::uuid, array[$5::uuid],
+                 (select {DISPLAY} from users u where u.id = $5::uuid), $7)
          returning id::text"
     ))
     .bind(project)
@@ -1250,6 +1223,8 @@ pub(crate) async fn new_version(
     .bind(name)
     .bind(note)
     .bind(me)
+    .bind(seq)
+    .bind(vv)
     .fetch_one(&mut *tx)
     .await?;
     tx.commit().await?;
@@ -1305,7 +1280,7 @@ async fn snapshot_of(
     version: Option<&str>,
 ) -> Result<Response> {
     let db = state.db()?;
-    // Packing (relay room.rs) holds this lock exclusively while it places
+    // Packing (common history.rs) holds this lock exclusively while it places
     // versions, records a snapshot and trims rows, so the version, the
     // snapshots and the rows after them are read as one consistent set. (A
     // pack waiting on it no longer holds up the room: it runs off the room.)
@@ -1335,6 +1310,8 @@ async fn snapshot_of(
             ApiError(StatusCode::INTERNAL_SERVER_ERROR, "snapshot")
         })?;
     tx.commit().await?;
+    // Where polling for later updates starts (docs.rs).
+    let seq = opened.last_row.max(opened.newest);
     let doc = opened.doc;
     let bytes = tokio::task::spawn_blocking(move || -> std::result::Result<Vec<u8>, String> {
         let at = match vv {
@@ -1359,12 +1336,17 @@ async fn snapshot_of(
     } else {
         "no-store"
     };
-    Ok((
+    let mut out = (
         [
             (header::CONTENT_TYPE, "application/octet-stream"),
             (header::CACHE_CONTROL, cache),
         ],
         bytes,
     )
-        .into_response())
+        .into_response();
+    if version.is_none() {
+        out.headers_mut()
+            .insert("x-seq", header::HeaderValue::from(seq));
+    }
+    Ok(out)
 }
