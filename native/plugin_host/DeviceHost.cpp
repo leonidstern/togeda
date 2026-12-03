@@ -40,23 +40,26 @@ static bool unbase64(const std::string& s, std::vector<uint8_t>& out) {
 
 namespace {
 
-constexpr int kMaxParams = 32, kMaxNodes = 64, kMaxSlots = 8, kMaxTokens = 256, kStack = 32, kMaxVoices = 16;
+constexpr int kMaxParams = 32, kMaxNodes = 64, kMaxSlots = 9, kMaxTokens = 256, kStack = 32, kMaxVoices = 16;
 constexpr double kOutLimit = 4.0;  // +12 dBFS: a device never plays louder
 constexpr double kPi = 3.14159265358979323846;
 
 enum Kind : uint8_t { kGain, kMix, kPan, kFilter, kDelay, kAllpass, kComb, kLfo, kEnv, kFollower, kSaturate, kCompress, kSh, kSlew, kNoise, kOsc, kRule, kArp,
-                     kFm, kPluck, kImpulse, kResonator, kSample, kGrain, kWavetable, kKinds };
+                     kFm, kPluck, kImpulse, kResonator, kSample, kGrain, kWavetable,
+                     kMorph, kUnison, kHarmonia, kRingmod, kFreqshift, kCrush, kStages, kChaos, kKinds };
 struct KindInfo { const char* name; int inputs; };
 constexpr KindInfo kKindInfo[kKinds] = {
     {"gain", 2}, {"mix", 2}, {"pan", 2}, {"filter", 4}, {"delay", 3}, {"allpass", 3}, {"comb", 4},
-    {"lfo", 3}, {"env", 5}, {"follower", 3}, {"saturate", 2}, {"compress", 7}, {"sh", 2}, {"slew", 2}, {"noise", 0}, {"osc", 3}, {"rule", 4}, {"arp", 3},
+    {"lfo", 3}, {"env", 5}, {"follower", 3}, {"saturate", 2}, {"compress", 7}, {"sh", 2}, {"slew", 2}, {"noise", 0}, {"osc", 5}, {"rule", 4}, {"arp", 3},
     {"fm", 4}, {"pluck", 4}, {"impulse", 2}, {"resonator", 3}, {"sample", 4}, {"grain", 6}, {"wavetable", 3},
+    {"morph", 4}, {"unison", 4}, {"harmonia", 5}, {"ringmod", 3}, {"freqshift", 3}, {"crush", 4}, {"stages", 9}, {"chaos", 2},
 };
+bool hasShape(int k) { return k == kOsc || k == kUnison || k == kHarmonia; }
 bool playsSample(int k) { return k == kSample || k == kGrain || k == kWavetable; }
 constexpr int kGrains = 16, kTableCycle = 2048;
 
 enum Op : uint8_t {
-    oConst, oParam, oNode, oIn, oSide, oSr, oBeat, oNote, oFreq, oVel, oGate, oK, oRand,            // push
+    oConst, oParam, oNode, oIn, oSide, oSr, oBeat, oNote, oFreq, oVel, oGate, oPress, oSlide, oK, oRand,  // push
     oNeg, oNot, oSin, oCos, oTan, oTanh, oExp, oLog, oLog2, oSqrt, oAbs, oFloor, oCeil, oFract,  // one in
     oDb, oToDb, oMtof, oFtom, oSign,
     oAdd, oSub, oMul, oDiv, oMod, oPow, oLt, oGt, oLe, oGe, oEq, oNe, oAnd, oOr, oMin, oMax,      // two in
@@ -218,6 +221,8 @@ bool parse(const std::string& text, Program& p, std::string& err) {
                 for (size_t j = 0; j < p.samples.size(); ++j) if (p.samples[j].name == opt) n.sample = int(j);
                 if (n.sample < 0) return fail("no sample " + opt);
             }
+            if (hasShape(n.kind)) { n.sub = 2; const char* c[] = {"sine", "tri", "saw", "square"}; for (int j = 0; j < 4; ++j) if (opt == c[j]) n.sub = j; }
+            if (n.kind == kChaos) n.sub = opt == "logistic" ? 1 : 0;
             if (n.kind == kNoise) { const char* c[] = {"white", "pink", "brown", "blue", "violet"}; for (int j = 0; j < 5; ++j) if (opt == c[j]) n.sub = j; }
             if (n.kind == kAllpass || n.kind == kComb) n.optNum = std::clamp(n.optNum, 1.0, 1000.0);
             p.nodes.push_back(std::move(n));
@@ -249,6 +254,8 @@ bool parse(const std::string& text, Program& p, std::string& err) {
                 else if (t == "vf") tok = {oFreq};
                 else if (t == "vv") tok = {oVel};
                 else if (t == "vg") tok = {oGate};
+                else if (t == "vp") tok = {oPress};
+                else if (t == "vs") tok = {oSlide};
                 else if (t == "vk") tok = {oK};
                 else if (t == "vr") tok = {oRand};
                 else {
@@ -283,6 +290,8 @@ bool parse(const std::string& text, Program& p, std::string& err) {
             return fail("unknown line");  // a newer program: refuse rather than play it half
         }
     }
+    // An osc from before sync and drift (3 inputs): both off.
+    for (auto& n : p.nodes) if (n.kind == kOsc && n.in.size() == 3) { n.in.push_back({Tok{oConst, 0, 0}}); n.in.push_back({Tok{oConst, 0, 0}}); }
     // Names in range, and every block has its inputs.
     for (const auto& n : p.nodes) {
         if (int(n.in.size()) != kKindInfo[n.kind].inputs) { line = kKindInfo[n.kind].name; return fail("wrong number of inputs"); }
@@ -312,6 +321,7 @@ struct Vals {
     const std::array<double, 2>* nodes;
     double in[2], side[2], sr, beat;
     double note = 0, freq = 0, vel = 0, gate = 0;  // an instrument's voice
+    double press = 0, slide = 0;                   // its MPE pressure and slide (CC 74), 0..1
     double k = 0, rnd = 0;                         // a MIDI device's rule: which repeat, a random number
 };
 inline double evalExpr(const Expr& e, const Vals& v, int c) DAW_NONBLOCKING {
@@ -330,6 +340,8 @@ inline double evalExpr(const Expr& e, const Vals& v, int c) DAW_NONBLOCKING {
             case oFreq: st[sp++] = v.freq; break;
             case oVel: st[sp++] = v.vel; break;
             case oGate: st[sp++] = v.gate; break;
+            case oPress: st[sp++] = v.press; break;
+            case oSlide: st[sp++] = v.slide; break;
             case oK: st[sp++] = v.k; break;
             case oRand: st[sp++] = v.rnd; break;
             default: {
@@ -401,6 +413,7 @@ struct NodeState {
     // A granular block's grains (allocated only for one): where it reads, its step, its age and length in samples, its pan.
     struct Grain { double pos = 0, step = 0, age = 0, len = 0, l = 0, r = 0; bool on = false; };
     std::vector<Grain> grains;
+    std::vector<double> hb;  // freqshift: two allpass chains a side (Hilbert), allocated only for one
 };
 
 // An instrument's voice (DEV-11): the note it plays and whether a key or the sustain pedal holds it.
@@ -411,6 +424,8 @@ struct Voice {
     uint64_t born = 0;
     int quiet = 0;        // samples in a row near silence since it was let go
     double sinceOff = 0;  // samples since it was let go
+    int ch = 0;           // its MIDI channel (MPE: a channel a note)
+    double press = 0;     // polyphonic aftertouch on it, 0..1
 };
 
 class Runtime {
@@ -435,6 +450,7 @@ public:
                 }
                 if (n.kind == kPluck) st_[v][i].buf[0].assign(size_t(rate / 20) + 8, 0.0f);  // down to 20 Hz
                 if (n.kind == kGrain) st_[v][i].grains.assign(kGrains, {});
+                if (n.kind == kFreqshift) st_[v][i].hb.assign(130, 0.0);
                 st_[v][i].rnd ^= uint32_t((i + 97 * v) * 2654435761u);
             }
         smoothCoef_ = msCoef(20, rate);
@@ -447,6 +463,7 @@ public:
         for (auto& x : vox_) x = Voice{};
         sustain_ = false;
         bend_ = 0;
+        chBend_.fill(0), chPress_.fill(0), chSlide_.fill(0);
     }
 
     // A new program takes the notes still held, so a new version while a chord is down keeps sounding.
@@ -454,6 +471,7 @@ public:
         if (!prog->instrument) return;
         sustain_ = o.sustain_;
         bend_ = o.bend_;
+        chBend_ = o.chBend_, chPress_ = o.chPress_, chSlide_ = o.chSlide_;
         size_t j = 0;
         for (const Voice& w : o.vox_) {
             if (!w.on || !(w.key || w.pedal) || j >= vox_.size()) continue;
@@ -510,9 +528,11 @@ public:
                     Voice& x = vox_[k];
                     if (!x.on) continue;
                     v.nodes = out_[k].data();
-                    v.note = x.note + bend_;
+                    v.note = x.note + bend_ + chBend_[size_t(x.ch)];
                     v.freq = 440.0 * std::pow(2.0, (v.note - 69.0) / 12.0);
                     v.vel = x.vel;
+                    v.press = std::max(x.press, chPress_[size_t(x.ch)]);
+                    v.slide = chSlide_[size_t(x.ch)];
                     v.gate = (x.key || x.pedal) ? 1 : 0;
                     const auto& o = step(p, v, st_[k], out_[k]);
                     const double a = std::isfinite(o[0]) ? o[0] : 0, b = std::isfinite(o[1]) ? o[1] : 0;
@@ -723,6 +743,8 @@ private:
     int nStep_ = 0;
     bool sustain_ = false;
     double bend_ = 0;  // semitones, ±2
+    // MPE (DEV-16): channels 2-16 bend their own notes ±48 (MPE's default), and carry pressure and slide (CC 74).
+    std::array<double, 16> chBend_{}, chPress_{}, chSlide_{};
     uint64_t clock_ = 0;
 
     // One sample of the graph for one voice: the blocks' outputs into `out`, the device's output returned.
@@ -762,6 +784,7 @@ private:
             s.phase = 0;
             std::memset(s.z, 0, sizeof s.z);
             for (auto& g : s.grains) g.on = false;
+            std::fill(s.hb.begin(), s.hb.end(), 0.0);
         }
         for (auto& o : out_[k]) o = {0, 0};
     }
@@ -783,7 +806,7 @@ private:
                 for (size_t k = 0; k < vox_.size(); ++k) if (vox_[k].born < oldest) { oldest = vox_[k].born; pick = k; }
             }
             if (vox_[pick].on) clearVoice(pick);
-            vox_[pick] = Voice{int(m.data1 & 0x7F), (m.data2 & 0x7F) / 127.0, true, true, false, clock_, 0, 0};
+            vox_[pick] = Voice{int(m.data1 & 0x7F), (m.data2 & 0x7F) / 127.0, true, true, false, clock_, 0, 0, m.status & 0x0F, 0};
         } else if (type == 0x80 || type == 0x90) {
             for (Voice& x : vox_)
                 if (x.on && x.key && x.note == int(m.data1 & 0x7F)) { x.key = false; x.pedal = sustain_; }
@@ -797,7 +820,15 @@ private:
             }
             sustain_ = false;
         } else if (type == 0xE0) {
-            bend_ = (double((m.data2 & 0x7F) << 7 | (m.data1 & 0x7F)) - 8192.0) / 8192.0 * 2.0;
+            const double b = (double((m.data2 & 0x7F) << 7 | (m.data1 & 0x7F)) - 8192.0) / 8192.0;
+            if ((m.status & 0x0F) == 0) bend_ = b * 2.0;
+            else chBend_[size_t(m.status & 0x0F)] = b * 48.0;
+        } else if (type == 0xD0) {
+            chPress_[size_t(m.status & 0x0F)] = (m.data1 & 0x7F) / 127.0;
+        } else if (type == 0xA0) {
+            for (Voice& x : vox_) if (x.on && x.note == int(m.data1 & 0x7F) && x.ch == (m.status & 0x0F)) x.press = (m.data2 & 0x7F) / 127.0;
+        } else if (type == 0xB0 && m.data1 == 74) {
+            chSlide_[size_t(m.status & 0x0F)] = (m.data2 & 0x7F) / 127.0;
         }
     }
 
@@ -816,6 +847,32 @@ private:
         ns.buf[c][size_t(ns.w)] = std::isfinite(x) ? float(std::clamp(x, -kOutLimit * 4, kOutLimit * 4)) : 0.0f;
     }
     static void advance(NodeState& ns) DAW_NONBLOCKING { if (++ns.w >= int(ns.buf[0].size())) ns.w = 0; }
+    // One cycle of a basic shape at phase ph (0..1): 0 sine, 1 tri, 2 saw, 3 square; saw and square PolyBLEP'd
+    // (Välimäki and Huovilainen, 2007): no aliasing worth hearing up to a few kHz.
+    static double wave(int shape, double ph, double dt, double pw) DAW_NONBLOCKING {
+        const auto blep = [dt](double x) {
+            if (dt <= 0) return 0.0;
+            if (x < dt) { x /= dt; return x + x - x * x - 1; }
+            if (x > 1 - dt) { x = (x - 1) / dt; return x * x + x + x + 1; }
+            return 0.0;
+        };
+        if (shape == 0) return std::sin(2 * kPi * ph);
+        if (shape == 1) return 1 - 4 * std::fabs(ph - 0.5);
+        if (shape == 3) {
+            pw = std::clamp(pw, 0.01, 0.99);
+            double q = ph - pw;
+            q -= std::floor(q);
+            return (ph < pw ? 1.0 : -1.0) + blep(ph) - blep(q);
+        }
+        return 2 * ph - 1 - blep(ph);
+    }
+    // Analog drift: a slow random wander, -1..1, a new aim about every quarter second.
+    double drift(NodeState& s) DAW_NONBLOCKING {
+        s.ic2[1] += 1 / sr_;
+        if (s.ic2[1] >= 0.25) { s.ic2[1] = 0; s.gr = rnd(s); }
+        s.level += (s.gr - s.level) * (8 / sr_);
+        return s.level;
+    }
     // A sample's value at a fractional frame, both channels (a mono one in each), straight between frames.
     static void readSample(const SampleData& sd, double pos, bool wrap, std::array<double, 2>& out) DAW_NONBLOCKING {
         const size_t n = sd.frames();
@@ -1143,27 +1200,154 @@ private:
                 break;
             }
             case kOsc: {
-                // PolyBLEP saw and square (Välimäki and Huovilainen, 2007): no aliasing worth hearing up to a few kHz.
-                const double dt = std::clamp(in[0][0], 0.0, 0.45 * sr_) / sr_;
+                double f = std::clamp(in[0][0], 0.0, 0.45 * sr_);
+                if (in[4][0] > 0) f *= std::exp2(std::clamp(in[4][0], 0.0, 1.0) * 15 * drift(s) / 1200);  // up to ±15 cents
+                const double dt = f / sr_;
+                const double sync = std::clamp(in[3][0], 0.0, 0.45 * sr_);
+                if (sync > 0) {  // hard sync: the wave starts over at the leader's rate
+                    s.held += sync / sr_;
+                    if (s.held >= 1) { s.held -= std::floor(s.held); s.phase = s.held * f / sync; }
+                }
                 double ph = s.phase + in[2][0];  // a voice starts at phase 0: its first sample is the wave's start
                 ph -= std::floor(ph);
-                const auto blep = [dt](double x) {
-                    if (dt <= 0) return 0.0;
-                    if (x < dt) { x /= dt; return x + x - x * x - 1; }
-                    if (x > 1 - dt) { x = (x - 1) / dt; return x * x + x + x + 1; }
-                    return 0.0;
-                };
-                double y;
-                if (nd.option == "sine") y = std::sin(2 * kPi * ph);
-                else if (nd.option == "tri") y = 1 - 4 * std::fabs(ph - 0.5);
-                else if (nd.option == "square") {
-                    const double pw = std::clamp(in[1][0], 0.01, 0.99);
-                    double q = ph - pw;
-                    q -= std::floor(q);
-                    y = (ph < pw ? 1.0 : -1.0) + blep(ph) - blep(q);
-                } else y = 2 * ph - 1 - blep(ph);
+                out[0] = out[1] = wave(nd.sub, ph, dt, in[1][0]);
                 s.phase += dt;
                 s.phase -= std::floor(s.phase);
+                break;
+            }
+            case kMorph: {
+                const double dt = std::clamp(in[0][0], 0.0, 0.45 * sr_) / sr_;
+                double ph = s.phase + in[3][0];
+                ph -= std::floor(ph);
+                const double at = std::clamp(in[1][0], 0.0, 1.0) * 3;
+                const int a = std::min(int(at), 2);
+                const double f = at - a;
+                out[0] = out[1] = wave(a, ph, dt, in[2][0]) * (1 - f) + wave(a + 1, ph, dt, in[2][0]) * f;
+                s.phase += dt;
+                s.phase -= std::floor(s.phase);
+                break;
+            }
+            case kUnison: {
+                double* ph = &s.z[0][0];  // a phase a voice, up to 8
+                const int n = int(std::clamp(std::round(in[1][0]), 1.0, 8.0));
+                if (s.stage == 0) { for (int j = 0; j < 8; ++j) ph[j] = std::fmod(j * 0.618034, 1.0); s.stage = 1; }  // free-running
+                const double f = std::clamp(in[0][0], 0.0, 0.45 * sr_), det = std::clamp(in[2][0], 0.0, 1200.0), spread = std::clamp(in[3][0], 0.0, 1.0);
+                double l = 0, r = 0;
+                for (int j = 0; j < n; ++j) {
+                    const double x = n > 1 ? double(j) / (n - 1) : 0.5;
+                    const double dt = std::min(f * std::exp2((x - 0.5) * det / 1200), 0.45 * sr_) / sr_;
+                    const double y = wave(nd.sub, ph[j], dt, 0.5);
+                    const double pan = (x * 2 - 1) * spread;
+                    l += y * std::cos((pan + 1) * 0.25 * kPi);
+                    r += y * std::sin((pan + 1) * 0.25 * kPi);
+                    ph[j] += dt;
+                    ph[j] -= std::floor(ph[j]);
+                }
+                const double g = std::sqrt(2.0 / n);
+                out[0] = l * g;
+                out[1] = r * g;
+                break;
+            }
+            case kHarmonia: {
+                double* ph = &s.z[0][0];
+                const double f = std::clamp(in[0][0], 0.0, 0.45 * sr_), mix = std::clamp(in[4][0], 0.0, 1.0);
+                double y = 0;
+                for (int j = 0; j < 4; ++j) {
+                    const double st = j == 0 ? 0 : std::clamp(in[j][0], -48.0, 48.0);
+                    const double dt = std::min(f * std::exp2(st / 12), 0.45 * sr_) / sr_;
+                    y += wave(nd.sub, ph[j], dt, 0.5) * (j == 0 ? 1 : mix);
+                    ph[j] += dt;
+                    ph[j] -= std::floor(ph[j]);
+                }
+                out[0] = out[1] = y / std::sqrt(1 + 3 * mix * mix);
+                break;
+            }
+            case kRingmod: {
+                const double m = std::sin(2 * kPi * s.phase), mix = std::clamp(in[2][0], 0.0, 1.0);
+                s.phase += std::clamp(in[1][0], 0.0, 0.45 * sr_) / sr_;
+                s.phase -= std::floor(s.phase);
+                for (int c = 0; c < 2; ++c) out[c] = in[0][c] * (1 - mix + mix * m);
+                break;
+            }
+            case kFreqshift: {
+                // Two allpass chains 90 degrees apart over the audio band (Olli Niemitalo's coefficients): the
+                // sound and its quadrature, turned by a sine and cosine at the shift.
+                static constexpr double kA[4] = {0.6923878, 0.9360654322959, 0.9882295226860, 0.9987488452737};
+                static constexpr double kB[4] = {0.4021921162426, 0.8561710882420, 0.9722909545651, 0.9952884791278};
+                const double shift = std::clamp(in[1][0], -0.45 * sr_, 0.45 * sr_), mix = std::clamp(in[2][0], 0.0, 1.0);
+                const double cs = std::cos(2 * kPi * s.phase), sn = std::sin(2 * kPi * s.phase);
+                s.phase += shift / sr_;
+                s.phase -= std::floor(s.phase);
+                for (int c = 0; c < 2; ++c) {
+                    double* h = s.hb.data() + c * 65;
+                    double pa = in[0][c], pb = in[0][c];
+                    for (int path = 0; path < 2; ++path)
+                        for (int k = 0; k < 4; ++k) {
+                            double* z = h + path * 16 + k * 4;  // x1 x2 y1 y2
+                            double& x = path == 0 ? pa : pb;
+                            const double a = path == 0 ? kA[k] * kA[k] : kB[k] * kB[k];
+                            const double y = a * (x + z[3]) - z[1];
+                            z[1] = z[0], z[0] = x, z[3] = z[2], z[2] = std::isfinite(y) ? y : 0.0;
+                            x = z[2];
+                        }
+                    const double bd = h[64];
+                    h[64] = pb;
+                    out[c] = in[0][c] * (1 - mix) + (pa * cs + bd * sn) * mix;
+                }
+                break;
+            }
+            case kCrush: {
+                const double bits = std::clamp(in[1][0], 1.0, 16.0), q = std::exp2(bits - 1), mix = std::clamp(in[3][0], 0.0, 1.0);
+                s.phase += std::clamp(in[2][0], 20.0, sr_) / sr_;
+                if (s.phase >= 1 || s.stage == 0) {  // hold each sample until the next tick of `rate`
+                    s.phase -= std::floor(s.phase);
+                    s.stage = 1;
+                    for (int c = 0; c < 2; ++c) s.last[c] = std::round(in[0][c] * q) / q;
+                }
+                for (int c = 0; c < 2; ++c) out[c] = in[0][c] * (1 - mix) + s.last[c] * mix;
+                break;
+            }
+            case kStages: {
+                // Three timed stages to three levels while held (the last holds, or the three loop), then release to 0.
+                const bool on = in[0][0] > 0.5;
+                if (on && s.prevTrig <= 0.5) s.stage = 1, s.held = s.level, s.phase = 0;
+                if (!on && s.prevTrig > 0.5 && s.stage > 0) s.stage = 5, s.held = s.level, s.phase = 0;
+                s.prevTrig = in[0][0];
+                if (s.stage >= 1 && s.stage <= 3) {
+                    const int k = s.stage - 1;
+                    const double ms = std::clamp(in[1 + 2 * k][0], 0.0, 60000.0), to = in[2 + 2 * k][0];
+                    s.phase += ms <= 0 ? 1.0 : 1000 / (ms * sr_);
+                    s.level = s.held + (to - s.held) * std::min(s.phase, 1.0);
+                    if (s.phase >= 1) {
+                        s.phase = 0, s.held = s.level;
+                        s.stage = s.stage < 3 ? s.stage + 1 : (in[8][0] > 0.5 ? 1 : 4);
+                    }
+                } else if (s.stage == 4) s.level = in[6][0];
+                else if (s.stage == 5) {
+                    const double ms = std::clamp(in[7][0], 0.0, 60000.0);
+                    s.phase += ms <= 0 ? 1.0 : 1000 / (ms * sr_);
+                    s.level = s.held * (1 - std::min(s.phase, 1.0));
+                    if (s.phase >= 1) s.stage = 0, s.level = 0;
+                }
+                out[0] = out[1] = std::isfinite(s.level) ? s.level : 0.0;
+                break;
+            }
+            case kChaos: {
+                const double rate = std::clamp(in[0][0], 0.0, 1000.0), amt = std::clamp(in[1][0], 0.0, 1.0);
+                if (s.stage == 0) { s.ic1[0] = 0.1 + 0.01 * rnd(s), s.ic1[1] = 0, s.ic2[0] = 20, s.level = 0.5 + 0.1 * rnd(s), s.stage = 1; }
+                double y;
+                if (nd.sub == 1) {  // logistic map, a new value `rate` times a second: steady at 0, periodic, then chaos
+                    s.phase += rate / sr_;
+                    if (s.phase >= 1) { s.phase -= std::floor(s.phase); const double rr = 3.4 + 0.6 * amt; s.level = std::clamp(rr * s.level * (1 - s.level), 1e-6, 1 - 1e-6); }
+                    y = 2 * s.level - 1;
+                } else {  // Lorenz: a smooth wander that never repeats; amount raises rho past where it settles
+                    const double dt = std::min(rate / sr_, 0.01), rho = 20 + 20 * amt;
+                    double &x = s.ic1[0], &yy = s.ic1[1], &z = s.ic2[0];
+                    const double dx = 10 * (yy - x), dy = x * (rho - z) - yy, dz = x * yy - 8.0 / 3 * z;
+                    x += dx * dt, yy += dy * dt, z += dz * dt;
+                    if (!std::isfinite(x + yy + z)) x = 0.1, yy = 0, z = 20;
+                    y = std::clamp(x / 20, -1.0, 1.0);
+                }
                 out[0] = out[1] = y;
                 break;
             }

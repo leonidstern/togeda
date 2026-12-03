@@ -383,6 +383,62 @@ int main() {
         for (size_t i = 0; fine && i < gl.size(); ++i) { fine = std::isfinite(gl[i]) && std::fabs(gl[i]) < 2; diff += std::fabs(gl[i] - gr[i]); }
         check(fine && peak(gl, 4800, 48000) > 0.05f && diff > 100, "grains stay finite, sound, and spread across the sides");
     }
+    {  // ---- shaping blocks (DEV-16) ----
+        // An osc from before sync and drift (3 inputs) still loads and plays as it did.
+        const auto old = source("node osc sine\nin 0 k1000\nin 1 k0.5\nin 2 k0\noutput 0\n", 480);
+        check(!old.empty() && std::fabs(old[12] - std::sin(2 * M_PI * 1000 * 12 / 48000.0)) < 1e-6, "an osc of 3 inputs loads with sync and drift off");
+        const auto sy = source("node osc saw\nin 0 k1000\nin 1 k0.5\nin 2 k0\nin 3 k300\nin 4 k0\noutput 0\n", 4800);
+        int resets = 0;
+        for (int i = 1; i < 4800; ++i) resets += sy[size_t(i)] < sy[size_t(i - 1)] - 0.5f;
+        check(resets > 1000 * 0.1 + 300 * 0.1 - 3, "sync starts the wave over at the leader's rate too");
+        const auto dr = source("node osc sine\nin 0 k1000\nin 1 k0.5\nin 2 k0\nin 3 k0\nin 4 k1\noutput 0\n", 96000);
+        const int c1 = crossings(dr, 0, 48000), c2 = crossings(dr, 48000, 96000);
+        check(std::abs(c1 - 2000) < 30 && c1 != c2, "drift wanders the pitch a little");
+        const auto m0 = source("node morph -\nin 0 k100\nin 1 k0\nin 2 k0.5\nin 3 k0\noutput 0\n", 480);
+        const auto m1 = source("node morph -\nin 0 k100\nin 1 k1\nin 2 k0.5\nin 3 k0\noutput 0\n", 480);
+        check(!m0.empty() && std::fabs(m0[120] - 1.0f) < 1e-3f && m1[100] > 0.95f && m1[300] < -0.95f, "morph goes from a sine to a square");
+        std::vector<float> ur;
+        const auto ul = source("node unison saw\nin 0 k220\nin 1 k7\nin 2 k30\nin 3 k1\noutput 0\n", 48000, &ur);
+        double ud = 0;
+        for (size_t i = 0; i < ul.size(); ++i) ud += std::fabs(ul[i] - ur[i]);
+        check(!ul.empty() && peak(ul, 0, 48000) < 2.5f && peak(ul, 0, 48000) > 0.3f && ud > 1000, "unison voices spread across the sides, near one voice's level");
+        const auto h = source("node harmonia sine\nin 0 k100\nin 1 k12\nin 2 k0\nin 3 k0\nin 4 k0\noutput 0\n", 4800);
+        const auto h2 = source("node harmonia sine\nin 0 k100\nin 1 k12\nin 2 k12\nin 3 k12\nin 4 k1\noutput 0\n", 4800);
+        check(!h.empty() && crossings(h, 0, 4800) == crossings(source("node osc sine\nin 0 k100\nin 1 k0.5\nin 2 k0\noutput 0\n", 4800), 0, 4800) && crossings(h2, 0, 4800) > crossings(h, 0, 4800), "harmonia with mix 0 is its oscillator; mix adds the others");
+        const std::string tone = "node osc sine\nin 0 k1000\nin 1 k0.5\nin 2 k0\nin 3 k0\nin 4 k0\n";
+        const auto rm = source(tone + "node ringmod -\nin 0 n0\nin 1 k0\nin 2 k1\noutput 1\n", 480);
+        check(!rm.empty() && peak(rm, 0, 480) < 1e-9f, "ringmod at 0 Hz is silent (sin 0)");
+        const auto fs = source(tone + "node freqshift -\nin 0 n0\nin 1 k500\nin 2 k1\noutput 1\n", 48000);
+        check(!fs.empty() && std::abs(crossings(fs, 24000, 48000) - 1500) < 40, "freqshift moves 1 kHz to 1.5 kHz");
+        const auto fd = source(tone + "node freqshift -\nin 0 n0\nin 1 k-500\nin 2 k1\noutput 1\n", 48000);
+        check(!fd.empty() && std::abs(crossings(fd, 24000, 48000) - 500) < 30, "and down to 500 Hz");
+        const auto cr = source(tone + "node crush -\nin 0 n0\nin 1 k2\nin 2 k48000\nin 3 k1\noutput 1\n", 480);
+        bool steps = !cr.empty();
+        for (float x : cr) steps = steps && (x == 0.0f || std::fabs(std::fabs(x) - 0.5f) < 1e-6f || std::fabs(std::fabs(x) - 1.0f) < 1e-6f);
+        check(steps, "2 bits leave -1, -0.5, 0, 0.5 and 1");
+        // stages: gate for 0.5 s; 10 ms to 1, 200 ms to 0.4, 100 ms to 0.7 (held), then 300 ms to 0.
+        const auto sg = source("node lfo square\nin 0 k1\nin 1 k0\nin 2 k0\nnode stages -\nin 0 n0\nin 1 k10\nin 2 k1\nin 3 k200\nin 4 k0.4\nin 5 k100\nin 6 k0.7\nin 7 k300\nin 8 k0\noutput 1\n", 48000);
+        check(!sg.empty() && std::fabs(sg[480] - 1.0f) < 0.01f && std::fabs(sg[480 + 9600] - 0.4f) < 0.01f && std::fabs(sg[20000] - 0.7f) < 0.01f && sg[24000 + 14400 + 100] == 0.0f,
+              "stages walks its levels, holds the last and releases to 0");
+        const auto lz = source("node chaos lorenz\nin 0 k5\nin 1 k1\noutput 0\n", 96000);
+        const auto lg = source("node chaos logistic\nin 0 k100\nin 1 k1\noutput 0\n", 48000);
+        double jump = 0;
+        for (size_t i = 1; i < lz.size(); ++i) jump = std::max(jump, double(std::fabs(lz[i] - lz[i - 1])));
+        check(!lz.empty() && peak(lz, 0, 96000) > 0.3f && jump < 0.01, "lorenz wanders smoothly within -1..1");
+        int values = 0;
+        for (size_t i = 1; i < lg.size(); ++i) values += lg[i] != lg[i - 1];
+        check(!lg.empty() && std::abs(values - 100) <= 2, "logistic steps 100 times a second");
+    }
+    {  // ---- MPE: pressure and slide on a note's own channel, bends ±48 there ----
+        auto p = makeDevice("TDV1\nname M\nkind instrument\nvoices 2\nnode gain -\nin 0 vp k0 +\nin 1 k0\nnode gain -\nin 0 vs\nin 1 k0\nnode mix -\nin 0 n0 n1 +\nin 1 vn k100 /\noutput 2\nsource\n", 48000, 128, err);
+        check(p != nullptr, "an instrument reading pressure and slide loads");
+        if (p) {
+            const auto out = play(*p, 1024, {msg(0, 0x91, 60, 100), msg(0, 0xD1, 64, 0), msg(256, 0xB1, 74, 127), msg(512, 0xE1, 0x7F, 0x7F)});
+            check(std::fabs(out[100] - (64 / 127.0f + 0.6f)) < 1e-3f, "channel pressure reaches its note");
+            check(std::fabs(out[300] - out[100] - 1.0f) < 1e-3f, "slide (CC 74) on its channel reaches it");
+            check(std::fabs(out[700] - out[300] - 0.48f) < 0.01f, "a bend on its channel moves its note up to 48 semitones");
+        }
+    }
     std::printf(failures ? "%d failed\n" : "all passed\n", failures);
     return failures ? 1 : 0;
 }

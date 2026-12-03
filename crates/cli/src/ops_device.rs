@@ -213,8 +213,9 @@ pub fn global(rest: &[String]) -> Option<Result<String>> {
         match sub {
             "blocks" => Ok(format!("Blocks (name option inputs=default  # what it does):\n{}\n\nExpr: numbers, + - * / % ^, < > <= >= == !=, && || !, a ? b : c, \
                 params and blocks by name, in, sidechain, sr, beat, pi; functions {}.\n\nInstruments (kind = \"instrument\", voices = 1..16, default 8): \
-                each voice runs the blocks for one note and reads note (MIDI number, bend included), freq (Hz), velocity (0..1) and gate \
-                (1 while the key or the sustain pedal holds it); a voice is free again once gate is 0 and it is quiet.\n\nMIDI devices (kind = \"midi\", \
+                each voice runs the blocks for one note and reads note (MIDI number, bend included), freq (Hz), velocity (0..1), gate \
+                (1 while the key or the sustain pedal holds it), and from an MPE controller pressure and slide (0..1; channels 2-16 bend \
+                their own notes ±48); a voice is free again once gate is 0 and it is quiet.\n\nMIDI devices (kind = \"midi\", \
                 before the instrument): [[notes]] rules (pitch, velocity, delay in beats, repeat, when) reading note, velocity, k (the repeat), \
                 rand and beat; [arp] (order up/down/updown/played/random, rate in beats, octaves, gate).",
                 device::kinds_help(), device::expr::FUNCS.iter().map(|(f, n)| format!("{f}/{n}")).collect::<Vec<_>>().join(" "))),

@@ -116,7 +116,7 @@ const KINDS: &[Kind] = &[
     Kind { name: "sh", option: None, inputs: &[("input", "in"), ("trigger", "0")], cost: 2.0, about: "sample and hold on each rise of trigger above 0.5" },
     Kind { name: "slew", option: None, inputs: &[("input", "in"), ("ms", "10")], cost: 3.0, about: "smooths changes over ms" },
     Kind { name: "noise", option: Some(("color", &["white", "pink", "brown", "blue", "violet"], "white")), inputs: &[], cost: 4.0, about: "noise -1..1: white, pink (-3 dB an octave), brown (-6), blue (+3), violet (+6)" },
-    Kind { name: "osc", option: Some(("shape", &["sine", "tri", "saw", "square"], "saw")), inputs: &[("freq", "440"), ("pw", "0.5"), ("phase", "0")], cost: 8.0, about: "oscillator -1..1 without aliasing, freq in Hz (in an instrument: freq = \"freq\"), pw the square's width, phase added in cycles (FM)" },
+    Kind { name: "osc", option: Some(("shape", &["sine", "tri", "saw", "square"], "saw")), inputs: &[("freq", "440"), ("pw", "0.5"), ("phase", "0"), ("sync", "0"), ("drift", "0")], cost: 8.0, about: "oscillator -1..1 without aliasing, freq in Hz (in an instrument: freq = \"freq\"), pw the square's width, phase added in cycles (FM), sync a leader's Hz it starts over at (0 off), drift 0..1 an analog wander up to ±15 cents" },
     Kind { name: "fm", option: None, inputs: &[("freq", "440"), ("ratio", "1"), ("index", "1"), ("feedback", "0")], cost: 10.0, about: "two-operator FM: a sine at freq whose phase a sine at freq × ratio moves by index (0..20); feedback (0..1) feeds the modulator into itself" },
     Kind { name: "pluck", option: None, inputs: &[("freq", "220"), ("trig", "1"), ("decay", "2"), ("tone", "0.5")], cost: 8.0, about: "plucked string (Karplus-Strong): plucked on each rise of trig above 0.5 (in an instrument: trig = \"gate\"), decay in s, tone 0 dark .. 1 bright" },
     Kind { name: "impulse", option: None, inputs: &[("trig", "0"), ("rate", "0")], cost: 1.0, about: "1 for one sample on each rise of trig above 0.5, and rate times a second when rate > 0; else 0 (rings pluck, resonator, filters)" },
@@ -124,10 +124,18 @@ const KINDS: &[Kind] = &[
     Kind { name: "sample", option: Some(("sample", SMP, "")), inputs: &[("trig", "1"), ("speed", "1"), ("start", "0"), ("loop", "0")], cost: 6.0, about: "plays a sample from start (0..1 of it) at speed (1 its own pitch, 2 an octave up, negative backwards), again on each rise of trig above 0.5 (in an instrument: trig = \"gate\", speed = \"freq / 261.63\" plays it at its pitch on C4); loop 1 goes round" },
     Kind { name: "grain", option: Some(("sample", SMP, "")), inputs: &[("pos", "0.5"), ("size", "80"), ("density", "20"), ("speed", "1"), ("spray", "0.05"), ("spread", "0.5")], cost: 40.0, about: "granular: grains of size ms from pos (0..1 of the sample), density a second (up to 16 at once), speed their pitch, spray how far pos wanders, spread how wide they go" },
     Kind { name: "wavetable", option: Some(("sample", SMP, "")), inputs: &[("freq", "440"), ("pos", "0"), ("phase", "0")], cost: 12.0, about: "wavetable oscillator: the sample cut into 2048-sample cycles, pos (0..1) morphs through them, freq in Hz, phase added in cycles" },
+    Kind { name: "morph", option: None, inputs: &[("freq", "440"), ("pos", "0"), ("pw", "0.5"), ("phase", "0")], cost: 10.0, about: "oscillator that morphs sine → tri → saw → square as pos goes 0..1" },
+    Kind { name: "unison", option: Some(("shape", &["sine", "tri", "saw", "square"], "saw")), inputs: &[("freq", "440"), ("voices", "5"), ("detune", "20"), ("spread", "0.7")], cost: 30.0, about: "1-8 oscillators detuned across detune cents and spread (0..1) across the sides, free-running" },
+    Kind { name: "harmonia", option: Some(("shape", &["sine", "tri", "saw", "square"], "saw")), inputs: &[("freq", "440"), ("a", "7"), ("b", "12"), ("c", "-12"), ("mix", "0.5")], cost: 20.0, about: "an oscillator and three more a, b and c semitones away (chords and octaves from one note), mix their level" },
+    Kind { name: "ringmod", option: None, inputs: &[("input", "in"), ("freq", "200"), ("mix", "1")], cost: 3.0, about: "input times a sine at freq: bells, robots, tremolo below 20 Hz" },
+    Kind { name: "freqshift", option: None, inputs: &[("input", "in"), ("shift", "100"), ("mix", "1")], cost: 12.0, about: "moves every partial by shift Hz (-/+): inharmonic, barber-pole in a delay's feedback" },
+    Kind { name: "crush", option: None, inputs: &[("input", "in"), ("bits", "8"), ("rate", "11025"), ("mix", "1")], cost: 2.0, about: "bit and rate reduction: bits 1..16 (fractions too), rate in Hz" },
+    Kind { name: "stages", option: None, inputs: &[("gate", "0"), ("t1", "10"), ("l1", "1"), ("t2", "200"), ("l2", "0.4"), ("t3", "400"), ("l3", "0.7"), ("release", "300"), ("loop", "0")], cost: 4.0, about: "envelope of three timed stages (t ms to level l) while gate > 0.5, the last level held (or loop 1 goes round), release ms to 0" },
+    Kind { name: "chaos", option: Some(("type", &["lorenz", "logistic"], "lorenz")), inputs: &[("rate", "1"), ("amount", "0.8")], cost: 3.0, about: "-1..1 that never repeats: lorenz wanders smoothly, logistic steps rate times a second; amount 0 settles, 1 is wild" },
 ];
 /// Names an instrument's exprs read for its voice: the note (MIDI number, bend included), its pitch in Hz, how hard
 /// it was played (0..1) and 1 while held (the sustain pedal holds it too).
-pub const VOICE_NAMES: &[&str] = &["note", "freq", "velocity", "gate"];
+pub const VOICE_NAMES: &[&str] = &["note", "freq", "velocity", "gate", "pressure", "slide"];
 /// Voices an instrument may ask for.
 pub const MAX_VOICES: i64 = 16;
 const EXPR_NS: f64 = 1.5;
@@ -514,7 +522,7 @@ fn midi_rules(src: &str, doc: &toml::Table, params: &[Param]) -> Result<(Vec<Blo
 fn namer(n: &str, pidx: &BTreeMap<&str, usize>, bidx: &BTreeMap<&str, usize>) -> Option<String> {
     match n { "in" => Some("i".into()), "sidechain" => Some("s".into()), "sr" => Some("sr".into()), "beat" => Some("beat".into()),
         // An instrument's voice names, unless a block took the name (read() lets that only in an effect).
-        "note" | "freq" | "velocity" | "gate" | "k" | "rand" if !bidx.contains_key(n) => Some(format!("v{}", &n[..1])),
+        "note" | "freq" | "velocity" | "gate" | "pressure" | "slide" | "k" | "rand" if !bidx.contains_key(n) => Some(format!("v{}", &n[..1])),
         n => pidx.get(n).map(|i| format!("p{i}")).or_else(|| bidx.get(n).map(|i| format!("n{i}"))) }
 }
 
@@ -916,5 +924,19 @@ rate = 0.25
         ok("{ kind = \"pluck\", trig = \"i\" }\ni = { kind = \"impulse\", rate = 2 }").unwrap();
         ok("{ kind = \"resonator\", input = \"i\", freq = 880 }\ni = { kind = \"impulse\", rate = 1 }").unwrap();
         assert!(ok("{ kind = \"noise\", color = \"grey\" }").unwrap_err().contains("white, pink"));
+    }
+    #[test]
+    fn the_shaping_blocks_compile_and_mpe_names_are_an_instrument_s() {
+        let src = "name = \"Pad\"\nkind = \"instrument\"\n[blocks]\nu = { kind = \"unison\", freq = \"freq\", voices = 7 }\n\
+            h = { kind = \"harmonia\", shape = \"sine\", freq = \"freq * (1 + slide * 0.01)\" }\nm = { kind = \"morph\", freq = \"freq\", pos = \"pressure\" }\n\
+            o = { kind = \"osc\", freq = \"freq\", sync = \"freq / 2\", drift = 0.5 }\nc = { kind = \"chaos\", type = \"logistic\" }\n\
+            e = { kind = \"stages\", gate = \"gate\", loop = 1 }\nr = { kind = \"ringmod\", input = \"u + h + m + o\", freq = \"200 + c * 50\" }\n\
+            f = { kind = \"freqshift\", input = \"r\" }\nout = { kind = \"crush\", input = \"f * e\", bits = 6 }\n";
+        let p = read(src).unwrap().program(None);
+        assert!(p.contains(" vp") && p.contains(" vs") && p.contains("node chaos logistic") && p.contains("node unison saw"), "{p}");
+        // An osc writes its five inputs; an effect can't read a note's pressure.
+        let osc = p.lines().skip_while(|l| !l.starts_with("node osc")).take(6).filter(|l| l.starts_with("in ")).count();
+        assert_eq!(osc, 5);
+        assert!(read("name = \"X\"\n[blocks]\nout = { kind = \"gain\", db = \"pressure\" }\n").unwrap_err().contains("only in an instrument"));
     }
 }
