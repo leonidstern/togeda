@@ -270,10 +270,11 @@ well under a second for a few chains. `--dry` leaves them out.
 
 ## Devices you build (user devices)
 
-When the person asks for an effect no plug-in they have does ("a delay that ducks under the kick"), write a
-device: a `.togeda-device` file (TOML) of Togeda's own blocks plus one-sample math. It runs as the plug-in
-`Togeda:Device` and lives inside the project, so collaborators hear it with nothing to install. Effects only
-for now (no instruments or MIDI devices yet).
+When the person asks for an effect or a sound no plug-in they have does ("a delay that ducks under the kick",
+"a thin square lead that opens with velocity"), write a device: a `.togeda-device` file (TOML) of Togeda's own
+blocks plus one-sample math. It runs as the plug-in `Togeda:Device` and lives inside the project, so
+collaborators hear it with nothing to install. Effects, instruments and MIDI devices. Togeda
+ships no devices of its own: build what the person describes, never a stock one they didn't ask for.
 
 ```toml
 name = "Ducking Delay"
@@ -290,7 +291,19 @@ out = { kind = "mix", dry = "in", wet = "sat * db(-duck * env * 4)" }
 ```
 
 - `togeda device blocks` lists the blocks, their inputs and the expr functions. Inputs are numbers or exprs
-  in quotes reading params, blocks, `in`, `sidechain` (silence for now), `sr`, `beat`.
+  in quotes reading params, blocks, `in`, `sidechain`, `sr`, `beat`, `cc(n)`. `history` and `counter` blocks
+  build your own filters and step sequencers; `record` loops what it took.
+- **Sidechain.** A device that reads `sidechain` hears another track (after its fader, before its own
+  plug-ins): `togeda device <p> <track> sidechain <n> Kick` (`none` turns it off). Its card has a Sidechain
+  button for the person. Use `compress` with `key = "sidechain"` or a `follower` on `sidechain` for ducking.
+- **Samples and tables.** `[samples] hit = "hit.wav"` (WAV beside the device file, kept inside the project)
+  plays through `sample`, `grain` and `wavetable`; `[tables] steps = [0, 3, 7, 12]` through `table`.
+- **Modulation.** `[mods] wobble = "lfo1"` (-1..1, every 128 samples) moves other plug-ins' knobs: `device
+  <p> <track> map <n> wobble "Pro-Q 3/Gain" --depth 0.5`, `unmap`. A `kind = "modulator"` device passes its
+  sound through and only has `[mods]` (no `out`); it hears the track's notes (`note`, `velocity`, `gate`,
+  `pressure`, `slide`, `cc(n)`) wherever it sits.
+- **Displays.** `[display] gr = { kind = "meter", value = "env", range = [0, 1] }`, `scope` the same, `xy =
+  { kind = "xy", x = "cutoff", y = "res" }` (a pad moving two knobs). Effects and modulators only.
 - Only a `delay` may feed back into the blocks before it; any other loop is refused.
 - `togeda device check <file>` names the line of a mistake; `togeda device test <file> [--in <audio>]`
   plays it and gives level, DC, how long it rings and its CPU. Run test after every change and fix what it
@@ -298,7 +311,48 @@ out = { kind = "mix", dry = "in", wet = "sat * db(-duck * env * 4)" }
 - `togeda device <p> <track> add <file>` adds it (one commit); `edit <n> <file>` replaces it with the next
   version (knobs of the same name keep their settings); `show <n>` prints its file. `togeda device save
   <file>` puts it in the person's My Devices (only when asked); `device list` lists them.
-- Keep it light: at most 64 blocks and 32 knobs, and a CPU budget of 5 % of a core.
+- Keep it light: at most 64 blocks and 32 knobs, and a CPU budget of 5 % of a core (20 % for an
+  instrument, all voices together).
+- An instrument has `kind = "instrument"` and `voices` (1-16, default 8); it goes first on a MIDI track and
+  plays the track's notes. Each voice runs the blocks for one note and reads `note`, `freq`, `velocity` and
+  `gate` (1 while held, the sustain pedal too), and from an MPE controller `pressure` and `slide` (0..1),
+  `voice` and `voices`; end the sound with an `env` on `gate`. The `osc` block is the
+  oscillator (sine, tri, saw, square). `device test` plays it a phrase and flags a note that never stops.
+
+```toml
+name = "Soft Square"
+kind = "instrument"
+voices = 6
+[params]
+bright = { range = [200, 8000], unit = "Hz", default = 1800, curve = "log" }
+[blocks]
+osc = { kind = "osc", shape = "square", freq = "freq", pw = 0.4 }
+amp = { kind = "env", gate = "gate", attack = 8, release = 300 }
+flt = { kind = "filter", input = "osc", cutoff = "bright * (0.4 + velocity)" }
+out = { kind = "gain", input = "flt * amp * 0.2" }
+```
+
+- A MIDI device (`kind = "midi"`) changes the notes before the instrument: chords, echoes, transposing,
+  humanizing, chance, arpeggios. It has no blocks: each `[[notes]]` rule turns every played note into notes
+  (`pitch`, `velocity` 0..1, `delay` in beats, `repeat` with `k` = 0.., `when` a condition), reading `note`,
+  `velocity`, `k`, `rand` (0..1, new each time), `beat` and the knobs; each made note ends as long after its
+  start as the played note did. `[arp]` plays held notes one at a time (`order` up, down, updown, played,
+  random; `rate` in beats, `octaves`, `gate` 0..1 of a step). It goes on a MIDI track, before the instrument.
+  `device test` reports what its test phrase became and any note that never ends.
+
+```toml
+name = "Strum Up"
+kind = "midi"
+[params]
+spread = { range = [0, 0.1], unit = "beats", default = 0.03 }
+[[notes]]                        # the note itself
+[[notes]]                        # a fifth and an octave above, a little later each, softer
+pitch = "note + (k == 0 ? 7 : 12)"
+velocity = "velocity * 0.8"
+delay = "(k + 1) * spread"
+repeat = 2
+when = "rand < 0.9"
+```
 
 ## Be careful
 

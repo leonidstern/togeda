@@ -394,13 +394,35 @@ plug-in, and you turn its knobs on its card.
 - A device lives inside the project. Everyone you share with hears it, with
   nothing to install.
 - Ask for a change and Claude makes the next version. Your knob settings stay,
-  and Undo goes back to the version before.
+  and Undo goes back to the version before. The line under a device's name
+  says which version plays and who made it; **Change with Claude** there opens
+  the Chat on that device, ready to ask.
+- A device that came in with someone's project can go in your own library:
+  **Save to My Devices** in its card's **···** menu. A newer version you
+  already keep is never replaced by an older one.
 - Devices you keep go in **My Devices** (Music/Togeda/Devices), listed in the
   browser's **Plug-ins** with the vendor you or Claude gave them. Drag one onto
   a track like any plug-in.
 - A device can't open files, reach the network or play louder than +12 dBFS,
   so a device someone sends you is safe to try.
-- Devices are effects for now. Instruments and MIDI devices come later.
+- Ask for a sound and Claude builds an **instrument** device: it goes first
+  on a MIDI track and plays its notes, a voice per note, with velocity, pitch
+  bend and the sustain pedal.
+- A device that listens to another track, such as a ducker that dips under
+  the kick, has a **Sidechain** button on its card: pick the track it hears,
+  or **None**. Exports and Commit Track hear it the same way.
+- A device can move other plug-ins' knobs, like an LFO on a filter. Ask
+  Claude for it, and the card names what each of its outputs moves. A
+  **modulator** device passes the sound through untouched and only moves
+  knobs, following the notes you play on that track.
+- A device can carry its own samples, so a granular pad or a sampled hit
+  plays for everyone you share with. Its card can show a meter, a scope or an
+  XY pad that moves two knobs at once.
+- An instrument device answers an MPE controller: pressure and slide per note.
+- A **MIDI device** changes the notes before they reach the instrument:
+  chords from one key, echoes, a strum, an arpeggio, notes that play only
+  some of the time. It sits first on a MIDI track; turn it off and the notes
+  pass as you played them.
 
 ### Commit Track
 

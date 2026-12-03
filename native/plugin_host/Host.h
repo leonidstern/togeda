@@ -139,6 +139,9 @@ public:
     // dB, NaN when it can't tell.
     virtual bool meter(float& raw) { (void)raw; return false; }
     virtual float meterDb(float raw) { return raw; }
+    // Audio thread, while metered: what a device's card shows besides knobs (DEV-19), two floats a display (its
+    // lowest and highest this block); the floats written.
+    virtual int shown(float* out, int max) { (void)out, (void)max; return 0; }
     // Main thread: the presets the plug-in offers (its own, then files), and
     // loading one of them by its place in that list. False when it can't.
     virtual std::vector<PresetInfo> presets() { return {}; }
@@ -174,6 +177,23 @@ public:
     // before process() on the chain thread. The pointer lives until that process() returns.
     virtual bool instrument() const { return false; }
     virtual void midi(const MidiEvent* events, int count) { (void)events, (void)count; }
+    // MIDI devices (user devices, DEV-12): a plug-in that turns the notes it gets into other notes for the plug-in
+    // after it. midiOut hands over what it made since the last call (frames within the frames processed since then),
+    // at most `max`; chain thread, after process().
+    virtual bool midiEffect() const { return false; }
+    // Hears the track's notes wherever it sits, passing them on (a device modulator, DEV-18).
+    virtual bool hearsNotes() const { return false; }
+    // Sidechain (user devices): another track's audio for the next process call, the same frames, before its
+    // plug-ins (null: none). The pointers stay good only through that call.
+    virtual void sidechain(const float* left, const float* right) { (void)left, (void)right; }
+    virtual int midiOut(MidiEvent* out, int max) { (void)out, (void)max; return 0; }
+    // Modulation (user devices, DEV-13): a plug-in with outputs that move other plug-ins' knobs on its track. mods()
+    // says how many; modOut hands over each output's values (-1..1), one per kModStep frames processed since the last
+    // call, out[m * maxSteps + k], and returns how many steps (chain thread, after process()); modIndex finds an
+    // output by name (main thread).
+    virtual int mods() const { return 0; }
+    virtual int modOut(float* out, int nMods, int maxSteps) { (void)out, (void)nMods, (void)maxSteps; return 0; }
+    virtual int modIndex(const std::string& name) { (void)name; return -1; }
     virtual int lead() { return 0; }
     // In the native engine (a live chain with a tap), a chain with gear in it
     // is processed inside the audio interface's own I/O cycle, so the gear's

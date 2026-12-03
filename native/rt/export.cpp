@@ -523,6 +523,19 @@ void printInput(const Snapshot& view, int track, int64_t pos, float* l, float* r
     }
 }
 
+void printSide(const Snapshot& view, int track, int64_t pos, float* l, float* r, int frames) {
+    const int side = track >= 0 && std::size_t(track) < view.tracks.size() ? view.tracks[std::size_t(track)].side : -1;
+    if (side < 0 || side == track || std::size_t(side) >= view.tracks.size()) {
+        std::fill(l, l + frames, 0.0f);
+        std::fill(r, r + frames, 0.0f);
+        return;
+    }
+    for (int done = 0; done < frames; done += Player::kMaxBlock) {
+        const int m = std::min(Player::kMaxBlock, frames - done);
+        Player::renderDry(view, side, pos + done, l + done, r + done, m);
+    }
+}
+
 // ---------- WAV ----------
 
 namespace {

@@ -152,7 +152,10 @@ impl DevicePanel {
         let turning = self.knob.as_ref().filter(|d| d.track == t.id && d.key == *key && d.i == k.i).map(|d| d.v);
         let v = turning.unwrap_or(k.v);
         let macro_ = self.macro_of(t, key, &k.id);
-        let mapping = self.presets.map.as_ref().is_some_and(|(r, _)| slot.rack.as_deref() == Some(r.as_str()));
+        let mod_out = self.mod_map.as_ref().filter(|(mt, from, _)| *mt == t.id && *from != slot.key).map(|m| m.2.clone());
+        let mapping = self.presets.map.as_ref().is_some_and(|(r, _)| slot.rack.as_deref() == Some(r.as_str())) || mod_out.is_some();
+        // Moved by a device (DEV-13): its name goes in the knob's words.
+        let moved_by = t.fx.iter().find(|d| project::edit::mod_maps(d).iter().any(|m| m.slot == slot.key && m.param == k.id)).map(shown_name);
         let text = match turning { Some(_) => self.knob_text(t, key, k.i, cx).unwrap_or(k.text.clone()), None => k.text.clone() };
         let can = running && macro_.is_none() && !mapping;
         let (tid, slot2, k2) = (t.id.clone(), slot.clone(), k.clone());
@@ -182,7 +185,7 @@ impl DevicePanel {
                 }))))
         } else {
             cell.child(crate::info::tip(div().id(SharedString::from(format!("fx-knob-{}-{}", key, k.i))),
-                    if mapping { format!("{}: click to map it to the macro", k.name) } else if macro_.is_some() { format!("{} {text}: a macro turns it", k.name) } else { format!("{} {text}: drag up or down (Shift: fine) · double-click or Option-click: its default", k.name) }).role(gpui::Role::Slider)
+                    if let Some(o) = &mod_out { format!("{}: click to let {o} move it, or click again to stop", k.name) } else if mapping { format!("{}: click to map it to the macro", k.name) } else if let Some(by) = &moved_by { format!("{} {text}: {by} moves it from here · drag to set where it moves from", k.name) } else if macro_.is_some() { format!("{} {text}: a macro turns it", k.name) } else { format!("{} {text}: drag up or down (Shift: fine) · double-click or Option-click: its default", k.name) }).role(gpui::Role::Slider)
                     .aria_label(SharedString::from(format!("{} {}", k.name, text)))
                     .aria_value(SharedString::from(text.clone())).aria_numeric_value(v as f64).aria_min_numeric_value(0.0).aria_max_numeric_value(1.0)
                     // The keyboard: arrows step, Shift finer (what the old sliders did); VoiceOver's up and down too.
@@ -256,7 +259,8 @@ impl DevicePanel {
                 .when(searching, |d| d.bg(theme::c(theme::ACCENT)))
                 .on_click(cx.listener(move |p, _, w, cx| { cx.stop_propagation(); p.open_search(&tid, &key, w, cx) })))
         } else { title };
-        let sound = (!gear && !s.kit).then(|| self.sound_line(t, s, cx));
+        let device = s.plugin == editor_core::devices::PLUGIN_ID;
+        let sound = if device { Some(self.device_line(t, s, cx)) } else { (!gear && !s.kit).then(|| self.sound_line(t, s, cx)) };
         // AE: the Look line under the sound line.
         let look_line = cl.as_ref().map(|c| self.look_line(t, s, c, cx));
         let (t2, k2) = (t.id.clone(), s.key.clone());
@@ -313,6 +317,101 @@ impl DevicePanel {
             .child(inner)
             .child(foot)
             .into_any_element()
+    }
+
+    /// What a user device is (from its program, read once per settings: DEV-8): its version and who made it, and Change
+    /// with Claude, which opens the Chat's box on it with Ask Agent its main button.
+    pub(super) fn device_info(&mut self, s: &FxSlot, cx: &gpui::App) -> Option<std::rc::Rc<editor_core::devices::SlotInfo>> {
+        use std::hash::{Hash, Hasher};
+        let mut h = std::collections::hash_map::DefaultHasher::new();
+        (&s.state_hash, &s.state).hash(&mut h);
+        let print = h.finish();
+        if let Some((p, i)) = self.dev_info.get(&s.key) { if *p == print { return i.clone(); } }
+        let state = editor_core::chains::Chains::slot_state(s, self.doc.read(cx).edit.plugin_states());
+        let info = state.and_then(|st| editor_core::devices::info_of_state(&st)).map(std::rc::Rc::new);
+        self.dev_info.insert(s.key.clone(), (print, info.clone()));
+        info
+    }
+
+    fn device_line(&mut self, t: &Track, s: &FxSlot, cx: &mut Context<Self>) -> gpui::AnyElement {
+        let info = self.device_info(s, cx);
+        let words = match &info {
+            Some(i) if i.by.is_empty() => format!("Device · v{}", i.version),
+            Some(i) => format!("Device · v{} · by {}", i.version, i.by),
+            None => "Device · its file isn't saved here".into(),
+        };
+        let about = info.as_ref().map(|i| i.about.clone()).filter(|a| !a.is_empty());
+        let name = shown_name(s);
+        // A device that reads `sidechain`: the track it hears, a button that opens the same list as its menu.
+        let side = info.as_ref().filter(|i| i.side).map(|_| {
+            let from = project::edit::fx_side(s).map(str::to_string);
+            let song = self.doc.read(cx).edit.song();
+            let named = from.as_deref().and_then(|f| song.tracks.iter().chain(song.returns.iter()).find(|o| o.id == f)).map(|o| o.name.clone());
+            let label = format!("Sidechain: {}", named.as_deref().unwrap_or("None"));
+            let k = s.key.clone();
+            tiny_said(format!("dev-side-{}", s.key), &label, named.is_some(), false,
+                    format!("The track {name} hears as its sidechain, before that track's plug-ins: click to pick one"))
+                .on_click(cx.listener(move |p, e: &gpui::ClickEvent, _, cx| {
+                    cx.stop_propagation();
+                    let at = e.position();
+                    p.menu = Some((format!("{}{k}", crate::panels::devices::SIDE_MENU), (f32::from(at.x), f32::from(at.y))));
+                    cx.notify();
+                }))
+        });
+        let maps_row = self.mod_rows(t, s, info.as_ref().map(|i| i.outputs.clone()).unwrap_or_default(), cx);
+        let (anchor, place) = editor_core::chat::piece_anchor("fx", &s.key, "", &format!("{name} · {}", t.name));
+        let anchor = { let mut a = anchor; a["piece"]["name"] = serde_json::Value::from(name.clone()); a };
+        let doc = self.doc.clone();
+        div().flex().flex_col().flex_none().border_b_1().border_color(theme::c(theme::EDGE)).bg(theme::ca(theme::WHITE, 0.04))
+            .child(div().flex().flex_wrap().items_center().gap(theme::sp(1.)).px(theme::sp(1.5)).min_h(theme::sp(5.))
+                .child(div().flex_1().min_w_0().text_size(px(theme::T_XS)).line_height(px(crate::panels::devices::LEAD_XS)).text_color(theme::c(theme::FG_2)).child(words))
+                .child(tiny_said(format!("dev-change-{}", s.key), "Change with Claude", false, false,
+                        format!("Change {name} with Claude: say what it should do and Claude writes a new version of its file"))
+                    .on_click(move |_, _, cx| { cx.stop_propagation(); doc.update(cx, |d, cx| d.compose(crate::panels::state::Draft { anchor: anchor.clone(), place: place.clone(), ask: true }, cx)) }))
+                .children(side))
+            .children(about.map(|a| div().px(theme::sp(1.5)).pb(theme::sp(1.)).text_size(px(theme::T_XS)).line_height(px(crate::panels::devices::LEAD_XS)).text_color(theme::c(theme::FG_3)).child(a)))
+            .children(maps_row)
+            .into_any_element()
+    }
+
+    /// A device's modulation outputs (DEV-13): a Map button for each (lit while its Map mode is on: a click on another
+    /// plug-in's knob maps it), then a line for every knob it moves, with its depth (− and + by 10 %) and Remove.
+    fn mod_rows(&mut self, t: &Track, s: &FxSlot, outputs: Vec<String>, cx: &mut Context<Self>) -> Option<gpui::AnyElement> {
+        if outputs.is_empty() { return None; }
+        let maps = project::edit::mod_maps(s);
+        let small = |d: gpui::Div| d.text_size(px(theme::T_XS)).line_height(px(crate::panels::devices::LEAD_XS));
+        let mut col = div().flex().flex_col().gap(theme::sp(0.5)).px(theme::sp(1.5)).pb(theme::sp(1.));
+        let mut row = div().flex().flex_wrap().items_center().gap(theme::sp(1.));
+        for o in outputs {
+            let lit = self.mod_map.as_ref().is_some_and(|(mt, k, x)| *mt == t.id && *k == s.key && *x == o);
+            let (tid, key, out) = (t.id.clone(), s.key.clone(), o.clone());
+            row = row.child(tiny_said(format!("dev-map-{}-{o}", s.key), &format!("Map {o}"), lit, false,
+                    if lit { format!("Map mode: click a knob of another plug-in on {} for {o} to move it; click here to stop", t.name) } else { format!("Map {o}: then click the knobs it should move") })
+                .on_click(cx.listener(move |p, _, _, cx| {
+                    cx.stop_propagation();
+                    p.mod_map = if lit { None } else { Some((tid.clone(), key.clone(), out.clone())) };
+                    cx.notify();
+                })));
+        }
+        col = col.child(row);
+        for (i, m) in maps.iter().enumerate() {
+            let Some(to) = t.fx.iter().find(|x| x.key == m.slot) else { continue };
+            let pname = to.info.as_ref().and_then(|v| v.as_array()).and_then(|a| a.iter().find(|p| p["id"].as_str() == Some(m.param.as_str()))).and_then(|p| p["name"].as_str()).unwrap_or(&m.param).to_string();
+            let words = format!("{} moves {} {pname} by {:+.0} %", m.output, shown_name(to), m.depth * 100.0);
+            let step = |d: f64, label: &'static str, m: &project::edit::ModMap, cx: &mut Context<Self>| {
+                let (key, m2) = (s.key.clone(), m.clone());
+                let to = (m.depth + d).clamp(-1.0, 1.0);
+                tiny_said(format!("dev-mod-{label}-{}-{i}", s.key), label, false, (to - m.depth).abs() < 1e-9, format!("{label}10 % of the knob's range"))
+                    .on_click(cx.listener(move |p, _, _, cx| { cx.stop_propagation(); let (k, m) = (key.clone(), m2.clone()); p.write("Modulation Depth", cx, |e, tid| { e.set_fx_mod(tid, &k, &m.output, &m.slot, &m.param, Some(to), true); }); }))
+            };
+            let (key, m2) = (s.key.clone(), m.clone());
+            col = col.child(div().flex().items_center().gap(theme::sp(1.))
+                .child(small(div().flex_1().min_w_0().text_color(theme::c(theme::FG_2))).child(words))
+                .child(step(-0.1, "−", m, cx)).child(step(0.1, "+", m, cx))
+                .child(tiny_said(format!("dev-mod-rm-{}-{i}", s.key), "Remove", false, false, format!("{} stops moving {pname}", m.output))
+                    .on_click(cx.listener(move |p, _, _, cx| { cx.stop_propagation(); let (k, m) = (key.clone(), m2.clone()); p.write("Unmap", cx, |e, tid| { e.set_fx_mod(tid, &k, &m.output, &m.slot, &m.param, None, true); }); }))));
+        }
+        Some(col.into_any_element())
     }
 
     /// The knobs in rows of `look.cols` (6 px between rows; a picture's 4 px under it).

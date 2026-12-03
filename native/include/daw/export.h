@@ -159,6 +159,9 @@ private:
 // Main fader, what Main's plug-ins get.
 void printInput(const Snapshot& view, int track, int64_t pos, float* l, float* r, int frames, const Prints* prints,
                 RouteBuffers& rb);
+// A track's sidechain for its chain (user devices, TrackPlay::side): that track's audio before its plug-ins, or
+// silence when it has none.
+void printSide(const Snapshot& view, int track, int64_t pos, float* l, float* r, int frames);
 
 // Each track's routing level in `view` (the mix's exportView): 0 when no other
 // track feeds it, else 1 + its deepest feeder's. A level's chains don't hear

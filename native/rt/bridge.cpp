@@ -13,7 +13,7 @@ static_assert(offsetof(BridgeLink, resetReq) == 44, "worker.ts offsets");
 static_assert(offsetof(BridgeLink, ret) == 48, "worker.ts offsets");
 static_assert(offsetof(BridgeLink, cue) == 56, "worker.ts offsets");
 static_assert(offsetof(BridgeLink, send) == 64, "worker.ts offsets");
-static_assert(sizeof(BridgeSendSlot) == 64 + 8 * kBridgeBlock + 8 * kBridgeEvents, "worker.ts offsets");
+static_assert(sizeof(BridgeSendSlot) == 64 + 16 * kBridgeBlock + 8 * kBridgeEvents, "worker.ts offsets");
 
 double TempoMap::quarterAt(double frame) const DAW_NONBLOCKING {
     if (segs.empty()) return 0;
@@ -228,6 +228,9 @@ void BridgeStreams::fill(int k, const Snapshot& s, int track, const BridgeTempo&
                 slot.flags |= kBridgeHasBeat;
             }
             slot.events = 0;
+            // A sidechain (user devices): another track's audio before its plug-ins, at the same moment.
+            const int side = master || std::size_t(track) >= s.tracks.size() ? -1 : s.tracks[std::size_t(track)].side;
+            slot.side = side >= 0 && side != track && std::size_t(side) < s.tracks.size() ? 1 : 0;
         }
         // Same loop rule as Player::process, so the stream is what playback hears.
         Transport& r = L.render;
@@ -299,6 +302,8 @@ void BridgeStreams::fill(int k, const Snapshot& s, int track, const BridgeTempo&
                 }
                 slot.events += k;
             }
+            if (slot.side)
+                Player::renderDry(s, s.tracks[std::size_t(track)].side, r.position, slot.sideLeft + done, slot.sideRight + done, n);
             if (!input) {
                 Player::renderDry(s, track, r.position, slot.left + done, slot.right + done, n);
             } else {

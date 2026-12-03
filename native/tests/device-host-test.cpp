@@ -7,6 +7,14 @@
 // - Settings come back with the knobs as set; a new version keeps a knob of the same name, and swaps in with a
 //   crossfade that never makes a sample louder than both versions.
 // - A device that blows up stays finite and never louder than +12 dBFS.
+// - An instrument (DEV-11) plays a note from the frame it comes on, at its pitch and velocity, lets go on note off or
+//   when the sustain pedal lifts, steals a voice past its count, and keeps held notes through a new version.
+// - A MIDI device (DEV-12) makes its rules' notes at their delays and lets each go when the played note ends; its arp
+//   steps through held notes on the beat.
+//
+// - The sources (DEV-15): impulse ticks at its rate, a resonator rung by it rings at its pitch and dies away, pluck
+//   repeats one period, fm with index 0 is a sine, noise colors tilt as named, a sample plays its frames and stops,
+//   a wavetable morphs between its cycles, grains stay finite and spread across the sides.
 //
 //   device-host-test
 #include <cmath>
@@ -15,6 +23,7 @@
 #include <vector>
 
 #include "DeviceHost.h"
+#include "Util.h"
 
 using namespace bridge;
 
@@ -47,6 +56,84 @@ std::string withVersion(const std::string& prog, const std::string& from, const 
     const auto i = s.find(from);
     if (i != std::string::npos) s.replace(i, from.size(), to);
     return s;
+}
+
+const std::string kSine =
+    "TDV1\nname Sine\nby test\nversion 1\ntail 0\nkind instrument\nvoices 2\n"
+    "node osc sine\nin 0 vf\nin 1 k0.5\nin 2 k0\n"
+    "node gain -\nin 0 n0 vg * vv *\nin 1 k0\n"
+    "output 1\nsource\nname = \"Sine\"\n";
+
+MidiEvent msg(int frame, int status, int d1, int d2) { return MidiEvent{frame, uint8_t(status), uint8_t(d1), uint8_t(d2), 0}; }
+
+// `frames` of an instrument from silence, 128 at a time, each event in the block it falls in.
+std::vector<float> play(Plugin& p, int frames, std::vector<MidiEvent> events) {
+    std::vector<float> l(size_t(frames), 0.0f), r(size_t(frames), 0.0f);
+    BlockTime t;
+    for (int at = 0; at < frames; at += 128) {
+        const int n = std::min(128, frames - at);
+        std::vector<MidiEvent> here;
+        for (auto e : events) if (e.frame >= at && e.frame < at + n) { e.frame -= at; here.push_back(e); }
+        if (!here.empty()) p.midi(here.data(), int(here.size()));
+        t.sample = at;
+        p.process(l.data() + at, r.data() + at, n, t);
+    }
+    return l;
+}
+// A MIDI device's notes over `frames`, frames from the start.
+std::vector<MidiEvent> made(Plugin& p, int frames, std::vector<MidiEvent> events) {
+    std::vector<MidiEvent> got;
+    std::vector<float> l(128), r(128);
+    BlockTime t;
+    for (int at = 0; at < frames; at += 128) {
+        std::vector<MidiEvent> here;
+        for (auto e : events) if (e.frame >= at && e.frame < at + 128) { e.frame -= at; here.push_back(e); }
+        if (!here.empty()) p.midi(here.data(), int(here.size()));
+        t.sample = at;
+        p.process(l.data(), r.data(), 128, t);
+        MidiEvent out[64];
+        const int n = p.midiOut(out, 64);
+        for (int i = 0; i < n; ++i) { out[i].frame += at; got.push_back(out[i]); }
+    }
+    return got;
+}
+bool has(const std::vector<MidiEvent>& v, int frame, int status, int d1, int d2) {
+    for (const auto& e : v) if (e.frame == frame && e.status == status && e.data1 == d1 && (d2 < 0 || e.data2 == d2)) return true;
+    return false;
+}
+
+float peak(const std::vector<float>& x, int from, int to) {
+    float m = 0;
+    for (int i = from; i < to; ++i) m = std::max(m, std::fabs(x[size_t(i)]));
+    return m;
+}
+
+// A program's `sample` line for 16-bit values (as crates/device writes it).
+std::string sampleLine(const std::string& name, int rate, int ch, const std::vector<float>& v) {
+    std::vector<uint8_t> b;
+    for (float x : v) { const auto i = uint16_t(int16_t(std::lround(std::clamp(x, -1.0f, 0.99997f) * 32768.0f))); b.push_back(uint8_t(i & 255)); b.push_back(uint8_t(i >> 8)); }
+    return "sample " + name + " " + std::to_string(rate) + " " + std::to_string(ch) + " " + base64Encode(b) + "\n";
+}
+// One block's output, `frames` long, with no input.
+std::vector<float> source(const std::string& nodes, int frames, std::vector<float>* right = nullptr, const std::string& head = "") {
+    std::string err;
+    auto p = makeDevice("TDV1\nname S\n" + head + nodes + "source\n", 48000, 128, err);
+    if (!p) { std::printf("  (%s)\n", err.c_str()); return {}; }
+    std::vector<float> l(size_t(frames), 0.0f), r(size_t(frames), 0.0f);
+    run(*p, l, r);
+    if (right) *right = r;
+    return l;
+}
+int crossings(const std::vector<float>& x, int from, int to) {
+    int n = 0;
+    for (int i = from + 1; i < to; ++i) n += (x[size_t(i - 1)] < 0) != (x[size_t(i)] < 0);
+    return n;
+}
+// How rough a sound is: the mean step between samples over its RMS (white noise about 1.4, darker less).
+double roughness(const std::vector<float>& x) {
+    double d = 0, e = 0;
+    for (size_t i = 1; i < x.size(); ++i) { d += std::fabs(x[i] - x[i - 1]); e += double(x[i]) * x[i]; }
+    return d / double(x.size()) / std::sqrt(e / double(x.size()) + 1e-20);
 }
 
 }  // namespace
@@ -145,6 +232,290 @@ int main() {
             check(finite && std::fabs(l[1001] - 1.0f) < 1e-4f && std::fabs(l[1000]) < 1e-6f && std::fabs(l[1002]) < 1e-6f,
                   "a NaN delay time puts an impulse exactly one sample later");
         }
+    }
+    {
+        auto p = makeDevice(kSine, 48000, 128, err);
+        check(p && p->instrument(), "an instrument program loads as an instrument");
+        if (p) {
+            auto out = play(*p, 9600, {msg(1000, 0x90, 69, 127), msg(5800, 0x80, 69, 0)});
+            int ups = 0;
+            for (int i = 1001; i < 5800; ++i) ups += out[size_t(i - 1)] < 0 && out[size_t(i)] >= 0;
+            check(peak(out, 0, 1000) == 0 && std::fabs(out[1000]) < 1e-6f && std::fabs(out[1006]) > 0.01f, "a note sounds from the frame it comes on");
+            check(ups >= 43 && ups <= 45, "A4 plays at 440 Hz");
+            check(peak(out, 1000, 5800) > 0.99f && peak(out, 5810, 9600) == 0, "note off lets go");
+            p->reset();
+            auto soft = play(*p, 4800, {msg(0, 0x90, 60, 64)});
+            check(std::fabs(peak(soft, 0, 4800) - 64.0f / 127.0f) < 0.01f, "velocity is 0..1");
+            p->reset();
+            auto pedal = play(*p, 9600, {msg(0, 0xB0, 64, 127), msg(0, 0x90, 60, 127), msg(1000, 0x80, 60, 0), msg(5000, 0xB0, 64, 0)});
+            check(peak(pedal, 2000, 5000) > 0.99f && peak(pedal, 5010, 9600) == 0, "the sustain pedal holds a note until it lifts");
+            p->reset();
+            auto three = play(*p, 4800, {msg(0, 0x90, 60, 127), msg(0, 0x90, 64, 127), msg(0, 0x90, 67, 127)});
+            check(peak(three, 100, 4800) <= 2.0f + 1e-4f, "a third note on two voices steals one");
+            p->reset();
+            // A new version while a note is held: the note keeps sounding in the new one.
+            std::vector<float> l(4864, 0.0f), r(4864, 0.0f);
+            auto on = msg(0, 0x90, 69, 127);
+            p->midi(&on, 1);
+            BlockTime t;
+            p->process(l.data(), r.data(), 128, t);
+            const std::string v2 = withVersion(kSine, "version 1", "version 2");
+            p->setState(std::vector<uint8_t>(v2.begin(), v2.end()));
+            for (int at = 128; at < 4864; at += 128) { t.sample = at; p->process(l.data() + at, r.data() + at, 128, t); }
+            check(peak(l, 2400, 4800) > 0.99f, "a held note keeps sounding through a new version");
+        }
+        const std::string effect = withVersion(withVersion(kSine, "kind instrument\n", ""), "voices 2\n", "");
+        auto e = makeDevice(effect, 48000, 128, err);
+        check(e && !e->instrument(), "a program without `kind instrument` is an effect");
+    }
+    {
+        // Each note, and two echoes an octave up at half and one beat (120 BPM: 12000 and 24000 frames), half as loud.
+        const std::string echo =
+            "TDV1\nname Echo\nby test\nversion 1\ntail 0\nkind midi\n"
+            "param spread 0 24 12 lin 25 - Spread\n"
+            "node rule 1\nin 0 vn\nin 1 vv\nin 2 k0\nin 3 k1\n"
+            "node rule 2\nin 0 vn p0 +\nin 1 vv k0.5 *\nin 2 vk k1 + k0.5 *\nin 3 k1\n"
+            "source\nname = \"Echo\"\n";
+        auto p = makeDevice(echo, 48000, 128, err);
+        check(p && p->midiEffect() && !p->instrument(), "a MIDI device program loads as a MIDI device");
+        if (p) {
+            auto got = made(*p, 30000, {msg(10, 0x90, 60, 100), msg(4800, 0x80, 60, 0), msg(5000, 0xE0, 0, 100)});
+            check(has(got, 10, 0x90, 60, 100) && has(got, 4800, 0x80, 60, -1), "the played note goes through as played");
+            check(has(got, 12010, 0x90, 72, 50) && has(got, 24010, 0x90, 72, 50), "its echoes come at their delays, as loud as the rule says");
+            check(has(got, 16800, 0x80, 72, -1) && has(got, 28800, 0x80, 72, -1), "each echo ends as long after its start as the played note did");
+            check(has(got, 5000, 0xE0, 0, 100), "a pitch bend goes through as it came");
+            int ons = 0;
+            for (const auto& e : got) ons += (e.status & 0xF0) == 0x90;
+            check(ons == 3, "nothing more");
+        }
+        const std::string arp =
+            "TDV1\nname Arp\nby test\nversion 1\ntail 0\nkind midi\n"
+            "node rule 1\nin 0 vn\nin 1 vv\nin 2 k0\nin 3 k1\n"
+            "node arp up\nin 0 k0.25\nin 1 k1\nin 2 k0.5\n"
+            "source\nname = \"Arp\"\n";
+        auto a = makeDevice(arp, 48000, 128, err);
+        check(a != nullptr, "an arp loads");
+        if (a) {
+            // 64 and 60 held from frame 0: sixteenths (6000 frames) up from 60, each half a step long.
+            auto got = made(*a, 24000, {msg(0, 0x90, 64, 90), msg(0, 0x90, 60, 90), msg(20000, 0x80, 64, 0), msg(20000, 0x80, 60, 0)});
+            check(has(got, 0, 0x90, 60, 90) && has(got, 3000, 0x80, 60, -1) && has(got, 6000, 0x90, 64, 90) && has(got, 12000, 0x90, 60, 90) && has(got, 18000, 0x90, 64, 90),
+                  "the arp plays the held notes up, a step a sixteenth, half a step long");
+            int after = 0;
+            for (const auto& e : got) after += e.frame > 21000 && (e.status & 0xF0) == 0x90;
+            check(after == 0, "the arp stops when the keys are let go");
+        }
+    }
+    {  // ---- a modulator: its sound passes, its outputs come a step every 128 frames (DEV-13) ----
+        const std::string m =
+            "TDV1\nname Wob\nkind modulator\nnode lfo saw\nin 0 k93.75\nin 1 k0\nin 2 k0\n"
+            "mod saw n0\nmod big n0 k4 *\nsource\n";
+        auto p = makeDevice(m, 48000, 512, err);
+        check(p && p->mods() == 2 && p->modIndex("big") == 1 && p->modIndex("nope") < 0, "a modulator loads with its outputs");
+        if (p) {
+            std::vector<float> l(512, 0.3f), r(512, -0.3f);
+            BlockTime t;
+            t.rate = 48000;
+            p->process(l.data(), r.data(), 512, t);
+            float out[kMaxMods * kModSteps] = {};
+            const int n = p->modOut(out, kMaxMods, kModSteps);
+            check(n == 4 && l[511] == 0.3f && r[0] == -0.3f, "four steps for 512 frames, the sound untouched");
+            // A saw at 93.75 Hz rises over 512 frames: each step higher than the last; the second output clamps at 1.
+            check(out[1] > out[0] && out[2] > out[1] && out[3] > out[2], "the steps follow the lfo");
+            check(out[kModSteps + 3] == 1.0f && std::fabs(out[kModSteps] - std::clamp(out[0] * 4, -1.0f, 1.0f)) < 1e-6f, "outputs are clamped to -1..1");
+            check(p->modOut(out, kMaxMods, kModSteps) == 0, "a step is handed over once");
+            std::vector<float> a(128), b(128);
+            for (int i = 0; i < 4; ++i) p->process(a.data() + 0, b.data(), 128, t);
+            check(p->modOut(out, kMaxMods, kModSteps) == 4, "blocks cut in 128-frame parts add up");
+        }
+        check(!makeDevice("TDV1\nkind modulator\nnode lfo sine\nin 0 k1\nin 1 k0\nin 2 k0\nsource\n", 48000, 512, err), "a modulator with no mods is refused");
+        check(!makeDevice("TDV1\nkind instrument\nnode osc sine\nin 0 vf\nin 1 k0.5\nin 2 k0\noutput 0\nmod a k1\nsource\n", 48000, 512, err), "an instrument with mods is refused");
+        check(!makeDevice("TDV1\nnode gain -\nin 0 i\nin 1 k0\noutput 0\nmod a vn\nsource\n", 48000, 512, err), "a mod can't read a note");
+    }
+    {  // ---- the sources (DEV-15) ----
+        const auto imp = source("node impulse -\nin 0 k0\nin 1 k100\noutput 0\n", 4800);
+        int ticks = 0;
+        for (float x : imp) ticks += x == 1.0f;
+        check(ticks >= 9 && ticks <= 10, "impulse ticks 100 times a second");
+        const auto res = source("node impulse -\nin 0 k1\nin 1 k0\nnode resonator -\nin 0 n0\nin 1 k1000\nin 2 k0.5\noutput 1\n", 24000);
+        check(!res.empty() && std::abs(crossings(res, 0, 4800) - 200) <= 2, "a resonator rung once rings at its pitch");
+        check(!res.empty() && peak(res, 0, 480) > 0.5f && peak(res, 23520, 24000) < peak(res, 0, 480) * 0.01f, "and dies away in its decay");
+        const auto pl = source("node pluck -\nin 0 k480\nin 1 k1\nin 2 k2\nin 3 k1\noutput 0\n", 4800);
+        double dot = 0, e = 0;
+        for (int i = 1000; i < 2000; ++i) { dot += double(pl[size_t(i)]) * pl[size_t(i + 100)]; e += double(pl[size_t(i)]) * pl[size_t(i)]; }
+        check(!pl.empty() && e > 1 && dot / e > 0.95, "pluck repeats one period (480 Hz: 100 frames)");
+        const auto fm = source("node fm -\nin 0 k440\nin 1 k2\nin 2 k0\nin 3 k0\noutput 0\n", 1024);
+        double most = 0;
+        for (int i = 0; i < 1024; ++i) most = std::max(most, std::fabs(fm[size_t(i)] - std::sin(2 * M_PI * 440.0 * i / 48000.0)));
+        check(!fm.empty() && most < 1e-4, "fm with index 0 is a sine");
+        const auto fm2 = source("node fm -\nin 0 k440\nin 1 k2\nin 2 k5\nin 3 k0.3\noutput 0\n", 1024);
+        check(!fm2.empty() && crossings(fm2, 0, 1024) > crossings(fm, 0, 1024) * 2 && peak(fm2, 0, 1024) <= 1.0f, "a deep index adds partials, still within -1..1");
+        double r[5];
+        const char* colors[] = {"white", "pink", "brown", "blue", "violet"};
+        for (int c = 0; c < 5; ++c) r[c] = roughness(source(std::string("node noise ") + colors[c] + "\noutput 0\n", 48000));
+        check(r[2] < r[1] && r[1] < r[0] && r[0] < r[4] && r[3] > r[1], "noise colors: brown, pink, white, violet from dark to bright; blue brighter than pink");
+        // A sample of 300 frames at the engine's rate plays them once, from the trigger on.
+        std::vector<float> v(300);
+        for (int i = 0; i < 300; ++i) v[size_t(i)] = float(i % 50) / 100.0f - 0.25f;
+        const std::string smp = sampleLine("hit", 48000, 1, v);
+        std::vector<float> right;
+        const auto sm = source("node sample hit\nin 0 k1\nin 1 k1\nin 2 k0\nin 3 k0\noutput 0\n", 600, &right, smp);
+        bool same = !sm.empty();
+        for (int i = 0; same && i < 300; ++i) same = std::fabs(sm[size_t(i)] - v[size_t(i)]) < 1e-4f && right[size_t(i)] == sm[size_t(i)];
+        check(same && peak(sm, 301, 600) == 0.0f, "a sample plays its frames, mono in both sides, and stops at its end");
+        const auto half = source("node sample hit\nin 0 k1\nin 1 k2\nin 2 k0\nin 3 k1\noutput 0\n", 600, nullptr, smp);
+        check(!half.empty() && std::fabs(half[10] - v[20]) < 1e-4f && peak(half, 450, 600) > 0.2f, "speed 2 skips every other frame and loop goes round");
+        check(source("node sample nope\nin 0 k1\nin 1 k1\nin 2 k0\nin 3 k0\noutput 0\n", 128, nullptr, smp).empty(), "a block naming no sample is refused");
+        // Two cycles: one at +0.5, one at -0.5; pos morphs between them.
+        std::vector<float> tab(4096);
+        for (int i = 0; i < 4096; ++i) tab[size_t(i)] = i < 2048 ? 0.5f : -0.5f;
+        const std::string wt = sampleLine("tab", 48000, 1, tab);
+        const auto w0 = source("node wavetable tab\nin 0 k100\nin 1 k0\nin 2 k0\noutput 0\n", 256, nullptr, wt);
+        const auto w1 = source("node wavetable tab\nin 0 k100\nin 1 k1\nin 2 k0\noutput 0\n", 256, nullptr, wt);
+        const auto wh = source("node wavetable tab\nin 0 k100\nin 1 k0.5\nin 2 k0\noutput 0\n", 256, nullptr, wt);
+        check(!w0.empty() && std::fabs(w0[100] - 0.5f) < 1e-3f && std::fabs(w1[100] + 0.5f) < 1e-3f && std::fabs(wh[100]) < 1e-3f, "a wavetable's pos morphs through its cycles");
+        std::vector<float> noise(48000);
+        uint32_t z = 1;
+        for (auto& x : noise) { z = z * 1664525u + 1013904223u; x = float(int32_t(z)) / 4294967296.0f; }
+        std::vector<float> gr;
+        const auto gl = source("node grain cloud\nin 0 k0.5\nin 1 k50\nin 2 k40\nin 3 k1\nin 4 k0.2\nin 5 k1\noutput 0\n", 48000, &gr, sampleLine("cloud", 48000, 1, noise));
+        double diff = 0;
+        bool fine = !gl.empty();
+        for (size_t i = 0; fine && i < gl.size(); ++i) { fine = std::isfinite(gl[i]) && std::fabs(gl[i]) < 2; diff += std::fabs(gl[i] - gr[i]); }
+        check(fine && peak(gl, 4800, 48000) > 0.05f && diff > 100, "grains stay finite, sound, and spread across the sides");
+    }
+    {  // ---- shaping blocks (DEV-16) ----
+        // An osc from before sync and drift (3 inputs) still loads and plays as it did.
+        const auto old = source("node osc sine\nin 0 k1000\nin 1 k0.5\nin 2 k0\noutput 0\n", 480);
+        check(!old.empty() && std::fabs(old[12] - std::sin(2 * M_PI * 1000 * 12 / 48000.0)) < 1e-6, "an osc of 3 inputs loads with sync and drift off");
+        const auto sy = source("node osc saw\nin 0 k1000\nin 1 k0.5\nin 2 k0\nin 3 k300\nin 4 k0\noutput 0\n", 4800);
+        int resets = 0;
+        for (int i = 1; i < 4800; ++i) resets += sy[size_t(i)] < sy[size_t(i - 1)] - 0.5f;
+        check(resets > 1000 * 0.1 + 300 * 0.1 - 3, "sync starts the wave over at the leader's rate too");
+        const auto dr = source("node osc sine\nin 0 k1000\nin 1 k0.5\nin 2 k0\nin 3 k0\nin 4 k1\noutput 0\n", 96000);
+        const int c1 = crossings(dr, 0, 48000), c2 = crossings(dr, 48000, 96000);
+        check(std::abs(c1 - 2000) < 30 && c1 != c2, "drift wanders the pitch a little");
+        const auto m0 = source("node morph -\nin 0 k100\nin 1 k0\nin 2 k0.5\nin 3 k0\noutput 0\n", 480);
+        const auto m1 = source("node morph -\nin 0 k100\nin 1 k1\nin 2 k0.5\nin 3 k0\noutput 0\n", 480);
+        check(!m0.empty() && std::fabs(m0[120] - 1.0f) < 1e-3f && m1[100] > 0.95f && m1[300] < -0.95f, "morph goes from a sine to a square");
+        std::vector<float> ur;
+        const auto ul = source("node unison saw\nin 0 k220\nin 1 k7\nin 2 k30\nin 3 k1\noutput 0\n", 48000, &ur);
+        double ud = 0;
+        for (size_t i = 0; i < ul.size(); ++i) ud += std::fabs(ul[i] - ur[i]);
+        check(!ul.empty() && peak(ul, 0, 48000) < 2.5f && peak(ul, 0, 48000) > 0.3f && ud > 1000, "unison voices spread across the sides, near one voice's level");
+        const auto h = source("node harmonia sine\nin 0 k100\nin 1 k12\nin 2 k0\nin 3 k0\nin 4 k0\noutput 0\n", 4800);
+        const auto h2 = source("node harmonia sine\nin 0 k100\nin 1 k12\nin 2 k12\nin 3 k12\nin 4 k1\noutput 0\n", 4800);
+        check(!h.empty() && crossings(h, 0, 4800) == crossings(source("node osc sine\nin 0 k100\nin 1 k0.5\nin 2 k0\noutput 0\n", 4800), 0, 4800) && crossings(h2, 0, 4800) > crossings(h, 0, 4800), "harmonia with mix 0 is its oscillator; mix adds the others");
+        const std::string tone = "node osc sine\nin 0 k1000\nin 1 k0.5\nin 2 k0\nin 3 k0\nin 4 k0\n";
+        const auto rm = source(tone + "node ringmod -\nin 0 n0\nin 1 k0\nin 2 k1\noutput 1\n", 480);
+        check(!rm.empty() && peak(rm, 0, 480) < 1e-9f, "ringmod at 0 Hz is silent (sin 0)");
+        const auto fs = source(tone + "node freqshift -\nin 0 n0\nin 1 k500\nin 2 k1\noutput 1\n", 48000);
+        check(!fs.empty() && std::abs(crossings(fs, 24000, 48000) - 1500) < 40, "freqshift moves 1 kHz to 1.5 kHz");
+        const auto fd = source(tone + "node freqshift -\nin 0 n0\nin 1 k-500\nin 2 k1\noutput 1\n", 48000);
+        check(!fd.empty() && std::abs(crossings(fd, 24000, 48000) - 500) < 30, "and down to 500 Hz");
+        const auto cr = source(tone + "node crush -\nin 0 n0\nin 1 k2\nin 2 k48000\nin 3 k1\noutput 1\n", 480);
+        bool steps = !cr.empty();
+        for (float x : cr) steps = steps && (x == 0.0f || std::fabs(std::fabs(x) - 0.5f) < 1e-6f || std::fabs(std::fabs(x) - 1.0f) < 1e-6f);
+        check(steps, "2 bits leave -1, -0.5, 0, 0.5 and 1");
+        // stages: gate for 0.5 s; 10 ms to 1, 200 ms to 0.4, 100 ms to 0.7 (held), then 300 ms to 0.
+        const auto sg = source("node lfo square\nin 0 k1\nin 1 k0\nin 2 k0\nnode stages -\nin 0 n0\nin 1 k10\nin 2 k1\nin 3 k200\nin 4 k0.4\nin 5 k100\nin 6 k0.7\nin 7 k300\nin 8 k0\noutput 1\n", 48000);
+        check(!sg.empty() && std::fabs(sg[480] - 1.0f) < 0.01f && std::fabs(sg[480 + 9600] - 0.4f) < 0.01f && std::fabs(sg[20000] - 0.7f) < 0.01f && sg[24000 + 14400 + 100] == 0.0f,
+              "stages walks its levels, holds the last and releases to 0");
+        const auto lz = source("node chaos lorenz\nin 0 k5\nin 1 k1\noutput 0\n", 96000);
+        const auto lg = source("node chaos logistic\nin 0 k100\nin 1 k1\noutput 0\n", 48000);
+        double jump = 0;
+        for (size_t i = 1; i < lz.size(); ++i) jump = std::max(jump, double(std::fabs(lz[i] - lz[i - 1])));
+        check(!lz.empty() && peak(lz, 0, 96000) > 0.3f && jump < 0.01, "lorenz wanders smoothly within -1..1");
+        int values = 0;
+        for (size_t i = 1; i < lg.size(); ++i) values += lg[i] != lg[i - 1];
+        check(!lg.empty() && std::abs(values - 100) <= 2, "logistic steps 100 times a second");
+    }
+    {  // ---- MPE: pressure and slide on a note's own channel, bends ±48 there ----
+        auto p = makeDevice("TDV1\nname M\nkind instrument\nvoices 2\nnode gain -\nin 0 vp k0 +\nin 1 k0\nnode gain -\nin 0 vs\nin 1 k0\nnode mix -\nin 0 n0 n1 +\nin 1 vn k100 /\noutput 2\nsource\n", 48000, 128, err);
+        check(p != nullptr, "an instrument reading pressure and slide loads");
+        if (p) {
+            const auto out = play(*p, 1024, {msg(0, 0x91, 60, 100), msg(0, 0xD1, 64, 0), msg(256, 0xB1, 74, 127), msg(512, 0xE1, 0x7F, 0x7F)});
+            check(std::fabs(out[100] - (64 / 127.0f + 0.6f)) < 1e-3f, "channel pressure reaches its note");
+            check(std::fabs(out[300] - out[100] - 1.0f) < 1e-3f, "slide (CC 74) on its channel reaches it");
+            check(std::fabs(out[700] - out[300] - 0.48f) < 0.01f, "a bend on its channel moves its note up to 48 semitones");
+        }
+    }
+    {  // ---- tables and record (DEV-17) ----
+        const std::string tb = "table seq 0 0.1 0.2 0.3\n";
+        const auto t0 = source("node table seq\nin 0 k2.5\nin 1 k0\noutput 0\n", 8, nullptr, tb);
+        const auto tg = source("node table seq\nin 0 k3.75\nin 1 k0.5\noutput 0\n", 8, nullptr, tb);
+        const auto tw = source("node table seq\nin 0 k-1\nin 1 k0\noutput 0\n", 8, nullptr, tb);
+        check(!t0.empty() && std::fabs(t0[0] - 0.2f) < 1e-6f && std::fabs(tg[0] - 0.15f) < 1e-6f && std::fabs(tw[0] - 0.3f) < 1e-6f, "a table steps, glides into the next value and wraps round");
+        check(source("node table nope\nin 0 k0\nin 1 k0\noutput 0\n", 8, nullptr, tb).empty(), "a block naming no table is refused");
+        // Record a slow saw for 2400 frames (rec = an lfo square at 10 Hz: high for its first 2400), then loop it.
+        std::string err2;
+        auto p = makeDevice("TDV1\nname R\nnode lfo square\nin 0 k10\nin 1 k0\nin 2 k0\nnode lfo saw\nin 0 k7\nin 1 k0\nin 2 k0\n"
+                            "node record 1\nin 0 n1\nin 1 n0\nin 2 k1\nin 3 k0\noutput 2\nsource\n", 48000, 128, err2);
+        check(p != nullptr, "a record block loads");
+        if (p) {
+            std::vector<float> l(4000, 0.0f), r(4000, 0.0f);
+            run(*p, l, r);
+            check(std::fabs(l[3000] - l[600]) < 1e-6f && std::fabs(l[2500] - l[100]) < 1e-6f && std::fabs(l[600] - l[100]) > 0.05f, "what it recorded loops after rec lets go");
+        }
+    }
+    {  // ---- history, counter, voice and voices, modulators hearing notes (DEV-18) ----
+        // A one-pole low-pass of your own: y = 0.1 x + 0.9 y one sample ago, through history.
+        std::string e2;
+        auto lp = makeDevice("TDV1\nname LP\nnode history -\nin 0 n1\nnode mix -\nin 0 i k0.1 *\nin 1 n0 k0.9 *\noutput 1\nsource\n", 48000, 128, e2);
+        check(lp != nullptr, "blocks may read each other through history");
+        if (lp) {
+            std::vector<float> l(256, 1.0f), r(256, 1.0f);
+            run(*lp, l, r);
+            check(std::fabs(l[0] - 0.1f) < 1e-6f && std::fabs(l[1] - 0.19f) < 1e-6f && std::fabs(l[255] - 1.0f) < 1e-3f, "history gives the sample before: a low-pass of your own");
+        }
+        // counter: an impulse 1000 times a second (its first at frame 48), counting 0..3 from the first.
+        const auto cn = source("node impulse -\nin 0 k0\nin 1 k1000\nnode counter -\nin 0 n0\nin 1 k4\nin 2 k0\noutput 1\n", 480);
+        check(!cn.empty() && cn[10] == 0.0f && cn[120] == 1.0f && cn[170] == 2.0f && cn[220] == 3.0f && cn[260] == 0.0f, "counter counts rises and wraps at max");
+        // voice and voices: each voice plays its index / 10.
+        auto vp = makeDevice("TDV1\nname V\nkind instrument\nvoices 4\nnode gain -\nin 0 vi k10 / vc k100 / + vg *\nin 1 k0\noutput 0\nsource\n", 48000, 128, e2);
+        check(vp != nullptr, "an instrument reading voice and voices loads");
+        if (vp) {
+            const auto out = play(*vp, 512, {msg(0, 0x90, 60, 100), msg(256, 0x90, 64, 100)});
+            // one voice: 0/10 + 1/100; two: 0/10 + 1/10 + 2 × 2/100
+            check(std::fabs(out[100] - 0.01f) < 1e-6f && std::fabs(out[400] - 0.14f) < 1e-6f, "voice is each voice's index, voices how many sound");
+        }
+        // A modulator hears notes, velocity, the gate and controllers.
+        auto mp = makeDevice("TDV1\nname H\nkind modulator\nmod n vn k127 /\nmod g vg\nmod w k1 cc\nsource\n", 48000, 512, e2);
+        check(mp != nullptr && mp->hearsNotes(), "a modulator reading notes loads and hears the track");
+        if (mp) {
+            std::vector<float> l(512), r(512);
+            BlockTime t;
+            const MidiEvent ev[] = {msg(0, 0x90, 127, 90), msg(0, 0xB0, 1, 127)};
+            mp->midi(ev, 2);
+            mp->process(l.data(), r.data(), 512, t);
+            float out[kMaxMods * kModSteps] = {};
+            mp->modOut(out, kMaxMods, kModSteps);
+            check(out[0] == 1.0f && out[kModSteps] == 1.0f && out[2 * kModSteps] == 1.0f, "its mods read the note, the gate and cc(1)");
+            const MidiEvent off[] = {msg(0, 0x80, 127, 0)};
+            mp->midi(off, 1);
+            mp->process(l.data(), r.data(), 512, t);
+            mp->modOut(out, kMaxMods, kModSteps);
+            check(out[kModSteps] == 0.0f && out[0] == 1.0f, "the gate falls when the key lifts; the last note stays");
+        }
+        check(!makeDevice("TDV1\nnode gain -\nin 0 i\nin 1 k0\noutput 0\nmod a vg\nsource\n", 48000, 512, e2), "an effect's mods still can't read a note");
+    }
+    {  // ---- displays (DEV-19): each block's lowest and highest of an expr, an XY pad's knobs ----
+        std::string e3;
+        auto p = makeDevice("TDV1\nname D\nparam a 0 1 0.25 lin 0 - A\nparam b 0 1 0.75 lin 0 - B\nnode gain -\nin 0 i\nin 1 k0\noutput 0\n"
+                            "show meter lvl 0 1 i abs\nshow scope wave -1 1 i\nshow xy pad 0 1\nsource\n", 48000, 128, e3);
+        check(p != nullptr, "a device with displays loads");
+        if (p) {
+            std::vector<float> l(128), r(128);
+            for (int i = 0; i < 128; ++i) l[size_t(i)] = r[size_t(i)] = float(i % 32) / 32.0f - 0.5f;
+            BlockTime t;
+            p->process(l.data(), r.data(), 128, t);
+            float out[16];
+            const int n = p->shown(out, 16);
+            check(n == 6 && out[1] == 0.5f && out[2] == -0.5f && std::fabs(out[3] - 15 / 32.0f) < 1e-6f, "a meter and a scope give the block's lowest and highest");
+            check(out[4] == 0.25f && out[5] == 0.75f, "an XY pad gives its two knobs");
+            p->shown(out, 16);
+            check(std::isnan(out[0]), "nothing new since: none");
+        }
+        check(!makeDevice("TDV1\nnode gain -\nin 0 i\nin 1 k0\noutput 0\nshow xy pad 0 1\nsource\n", 48000, 128, e3), "an XY pad over knobs it lacks is refused");
     }
     std::printf(failures ? "%d failed\n" : "all passed\n", failures);
     return failures ? 1 : 0;

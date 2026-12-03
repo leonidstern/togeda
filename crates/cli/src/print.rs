@@ -129,6 +129,7 @@ struct Run<'a> {
     inl: Vec<f32>,
     inr: Vec<f32>,
     ev: Vec<u8>,
+    side: Option<(Vec<f32>, Vec<f32>)>,
     ei: usize,
     out: Vec<f32>,
     end: usize,
@@ -149,6 +150,8 @@ impl<'a> Run<'a> {
         Ok(Run {
             j, stream: chain["stream"].as_u64().unwrap_or(0) as u16, epoch: 1,
             inl: read_f32(&buf, 0, j.frames), inr: read_f32(&buf, j.frames * 4, j.frames), ev, ei: 0, out: vec![0.0; j.frames * 2],
+            // A user device's sidechain: togeda-render writes its left and right after the track's own.
+            side: (buf.len() >= j.frames * 16 && j.frames > 0).then(|| (read_f32(&buf, j.frames * 8, j.frames), read_f32(&buf, j.frames * 12, j.frames))),
             // The input goes on past the end (silence) until every frame came back: a plug-in whose latency grows while it
             // prints needs more; the cap is 10 s past the end.
             end: j.frames + latency.max(10 * RATE_N), sent: 0, got: 0, done: false,
@@ -165,6 +168,14 @@ impl<'a> Run<'a> {
             let (mut l, mut r) = (vec![0f32; k], vec![0f32; k]);
             if have > 0 { l[..have].copy_from_slice(&self.inl[self.sent..self.sent + have]); r[..have].copy_from_slice(&self.inr[self.sent..self.sent + have]); }
             let mut b = block(self.stream, self.epoch, self.sent as i32, &l, &r, j.at + self.sent as f64, j.bpm, j.sig, t0.elapsed().as_secs_f64() * 1000.0);
+            if let Some((sl, sr)) = &self.side {  // channels 4: the sidechain's left and right after the track's own
+                b[1] = 4;
+                for c in [sl, sr] {
+                    let mut x = vec![0f32; k];
+                    if have > 0 { x[..have].copy_from_slice(&c[self.sent..self.sent + have]); }
+                    for v in x { b.extend_from_slice(&v.to_le_bytes()); }
+                }
+            }
             if self.ei < self.n_ev() && (self.ev_at(self.ei) as i64) < (self.sent + k) as i64 {
                 let from = self.ei;
                 while self.ei < self.n_ev() && (self.ev_at(self.ei) as i64) < (self.sent + k) as i64 && self.ei - from < 1024 { self.ei += 1; }
@@ -274,8 +285,17 @@ pub fn slots_of(o: &Open, s: &Song, t: &Track, upto: Option<(usize, bool)>) -> R
         let bypass = match upto { Some((u, force)) => i > u || ((i < u || !force) && fx_off(t, sl)), None => fx_off(t, sl) };
         let a = auto.iter().find(|e| e.0 == sl.key).map_or(J::Obj(vec![]), |e| J::Obj(e.1.clone()));
         let params = J::Obj(js_key_order(sl.params.keys()).into_iter().map(|k| (k.clone(), J::Num(sl.params[k]))).collect());
-        Ok(obj(vec![("key", s_(&sl.key)), ("plugin", s_(&sl.plugin)), ("bypass", J::Bool(bypass)), ("by", s_(&sl.by)), ("params", params), ("auto", a),
-            ("state", crate::ops_fx::slot_state(o, sl)?.map_or(J::Null, J::Str))]))
+        let mut fields = vec![("key", s_(&sl.key)), ("plugin", s_(&sl.plugin)), ("bypass", J::Bool(bypass)), ("by", s_(&sl.by)), ("params", params), ("auto", a),
+            ("state", crate::ops_fx::slot_state(o, sl)?.map_or(J::Null, J::Str))];
+        // A device's modulation (DEV-13), as the editor sends it (chains.rs `mods_of`); left out when none.
+        let mods: Vec<J> = togeda_project::edit::mod_maps(sl).into_iter().filter_map(|m| {
+            let to = t.fx.iter().find(|x| x.key == m.slot)?;
+            let mut f = vec![("output", s_(&m.output)), ("to", s_(&m.slot)), ("param", s_(&m.param)), ("depth", J::Num(m.depth))];
+            if let Some(b) = to.params.get(&m.param) { f.push(("base", J::Num(*b))); }
+            Some(obj(f))
+        }).collect();
+        if !mods.is_empty() { fields.push(("mods", J::Arr(mods))); }
+        Ok(obj(fields))
     }).collect()
 }
 fn s_(t: &str) -> J { J::Str(t.into()) }

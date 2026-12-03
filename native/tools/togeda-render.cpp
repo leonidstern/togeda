@@ -1993,7 +1993,8 @@ std::string analyzeMix(const daw::Snapshot& raw, long long from, long long frame
 // togeda-render device <program> [--in <audio>] [--out <out.wav>] [--bpm n]: a user device (issue #631) heard
 // before it goes to anyone (`togeda device test`). Its program text (crates/device) plays a test set (a sine sweep,
 // noise bursts, then silence for its tail) or the given audio at 48 kHz, and the numbers come back as JSON: level,
-// DC, clipping, how long it rings, and its CPU.
+// DC, clipping, how long it rings, and its CPU. An instrument (DEV-11) plays a test phrase instead: a low and a high
+// note, soft and hard, a held chord past its voices, a fast run, a pitch bend and the sustain pedal.
 static int deviceTest(int argc, char** argv) {
     std::string program;
     {
@@ -2022,7 +2023,23 @@ static int deviceTest(int argc, char** argv) {
     }
     std::vector<float> l, r;
     size_t signalEnd = 0;
-    if (!in.empty()) {
+    std::vector<bridge::MidiEvent> notes;  // an instrument's phrase, frames from the start
+    std::vector<bridge::MidiEvent> made;   // what a MIDI device made of it
+    const bool midiDev = dev->midiEffect();
+    if (dev->instrument() || midiDev) {
+        const auto at = [&](double sec, int status, int d1, int d2) { notes.push_back({int32_t(sec * rate), uint8_t(status), uint8_t(d1), uint8_t(d2), 0}); };
+        at(0.0, 0x90, 36, 100); at(0.45, 0x80, 36, 0);                 // a low note
+        at(0.5, 0x90, 96, 127); at(0.95, 0x80, 96, 0);                 // a high note, hard
+        at(1.0, 0x90, 60, 20); at(1.45, 0x80, 60, 0);                  // soft
+        for (int k = 0; k < 10; ++k) at(1.5, 0x90, 48 + 4 * k, 90);    // a chord of 10: more than most voices
+        at(2.5, 0xE0, 0, 127);                                         // bend up
+        for (int k = 0; k < 10; ++k) at(3.0, 0x80, 48 + 4 * k, 0);
+        at(3.0, 0xE0, 0, 64);
+        for (int k = 0; k < 16; ++k) { at(3.2 + k * 0.0625, 0x90, 72 + (k % 8), 100); at(3.2 + k * 0.0625 + 0.05, 0x80, 72 + (k % 8), 0); }
+        at(4.4, 0xB0, 64, 127); at(4.4, 0x90, 64, 100); at(4.5, 0x80, 64, 0); at(5.5, 0xB0, 64, 0);  // held by the pedal
+        l.assign(size_t(5.5 * rate), 0.0f);
+        r = l;
+    } else if (!in.empty()) {
         Decoded d;
         if (!decodeAny(in, d)) return std::printf("{\"error\":\"not audio\"}\n"), 2;
         l.assign(d.planar.begin(), d.planar.begin() + d.frames);
@@ -2060,7 +2077,29 @@ static int deviceTest(int argc, char** argv) {
     for (size_t at = 0; at < l.size(); at += block) {
         const int n = int(std::min(size_t(block), l.size() - at));
         t.sample = double(at);
+        std::vector<bridge::MidiEvent> here;
+        for (auto e : notes) if (e.frame >= int(at) && e.frame < int(at) + n) { e.frame -= int32_t(at); here.push_back(e); }
+        if (!here.empty()) dev->midi(here.data(), int(here.size()));
         dev->process(l.data() + at, r.data() + at, n, t);
+        if (midiDev) {
+            bridge::MidiEvent out[bridge::kMaxEvents];
+            const int k = dev->midiOut(out, bridge::kMaxEvents);
+            for (int i = 0; i < k; ++i) { out[i].frame += int32_t(at); made.push_back(out[i]); }
+        }
+    }
+    if (midiDev) {
+        // A MIDI device (DEV-12): what the phrase became, and any note it never let go of.
+        int on[16][128] = {};
+        int ins = 0, outs = 0, stuck = 0, last = 0;
+        for (const auto& e : notes) ins += (e.status & 0xF0) == 0x90 && e.data2;
+        for (const auto& e : made) {
+            const int k = e.status & 0xF0, c = e.status & 15, p = e.data1 & 127;
+            if (k == 0x90 && e.data2) { ++outs; ++on[c][p]; last = std::max(last, int(e.frame)); }
+            else if ((k == 0x80 || k == 0x90) && on[c][p] > 0) --on[c][p];
+        }
+        for (auto& c : on) for (int x : c) stuck += x;
+        std::printf("{\"midi\":true,\"notesIn\":%d,\"notesOut\":%d,\"stuck\":%d,\"lastSeconds\":%.2f}\n", ins, outs, stuck, last / rate);
+        return 0;
     }
     const double ns = double(std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - t0).count());
     double peak = 0, sum = 0, dc = 0;
@@ -2076,8 +2115,8 @@ static int deviceTest(int argc, char** argv) {
     size_t last = signalEnd;
     for (size_t i = signalEnd; i < l.size(); ++i) if (std::max(std::fabs(l[i]), std::fabs(r[i])) > 0.001) last = i;
     const auto db = [](double x) { return x > 1e-10 ? 20 * std::log10(x) : -200.0; };
-    std::printf("{\"peakDb\":%.2f,\"rmsDb\":%.2f,\"dc\":%.5f,\"overZero\":%zu,\"ringsSeconds\":%.2f,\"cpuPercent\":%.3f,\"seconds\":%.2f}\n",
-                db(peak), db(std::sqrt(sum / double(l.size()))), dc / double(l.size()), loud, double(last - signalEnd) / rate,
+    std::printf("{\"instrument\":%s,\"peakDb\":%.2f,\"rmsDb\":%.2f,\"dc\":%.5f,\"overZero\":%zu,\"ringsSeconds\":%.2f,\"cpuPercent\":%.3f,\"seconds\":%.2f}\n",
+                dev->instrument() ? "true" : "false", db(peak), db(std::sqrt(sum / double(l.size()))), dc / double(l.size()), loud, double(last - signalEnd) / rate,
                 ns / (double(l.size()) / rate * 1e9) * 100, double(l.size()) / rate);
     if (!out.empty()) {
         std::vector<float> inter(l.size() * 2);
@@ -2327,8 +2366,11 @@ int main(int argc, char** argv) {
         std::set<int> used;
         for (const auto& c : snap.clips) {
             if (c.source < 0) continue;
-            for (int m : targets)
-                if (c.track == m || routes.feeds(c.track, m)) { used.insert(c.source); break; }
+            for (int m : targets) {
+                // A user device's sidechain plays its track's clips into the chain too (TrackPlay::side).
+                const int side = m >= 0 && size_t(m) < snap.tracks.size() ? snap.tracks[size_t(m)].side : -1;
+                if (c.track == m || c.track == side || routes.feeds(c.track, m)) { used.insert(c.source); break; }
+            }
         }
         for (size_t i = 0; i < list.size(); ++i) skip[i] = !used.count(list[i].id);
     }
@@ -2530,6 +2572,15 @@ int main(int argc, char** argv) {
                     std::ofstream f(fs::path(printManyDir) / ("in" + std::to_string(track) + ".f32"), std::ios::binary);
                     f.write(reinterpret_cast<const char*>(l.data()), std::streamsize(l.size() * sizeof(float)));
                     f.write(reinterpret_cast<const char*>(r.data()), std::streamsize(r.size() * sizeof(float)));
+                    // A user device's sidechain (TrackPlay::side): its left and right after the track's own, in the same file.
+                    if (track >= 0 && size_t(track) < view.tracks.size() && view.tracks[size_t(track)].side >= 0) {
+                        for (long long at = 0; at < frames; at += 4096) {
+                            const int m = int(std::min<long long>(4096, frames - at));
+                            daw::printSide(view, track, from + at, l.data() + at, r.data() + at, m);
+                        }
+                        f.write(reinterpret_cast<const char*>(l.data()), std::streamsize(l.size() * sizeof(float)));
+                        f.write(reinterpret_cast<const char*>(r.data()), std::streamsize(r.size() * sizeof(float)));
+                    }
                     if (!f) ++bad;
                     // An instrument's notes (Leo 2026-11-28): note on/off for its chain, frames from the print's start.
                     std::vector<daw::NoteEvent> evs, part(4096);

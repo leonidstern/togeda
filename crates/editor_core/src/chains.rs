@@ -103,7 +103,20 @@ fn slots_of(song: &Song, t: &Track, states: &BTreeMap<String, Vec<u8>>, held: &B
     t.fx.iter().map(|s| ChainSlot {
         key: s.key.clone(), plugin: s.plugin.clone(), bypass: fx_off(t, s), state: state(s), by: s.by.clone(),
         params: s.params.clone(), auto: auto.get(&s.key).cloned().unwrap_or_else(|| serde_json::json!({})),
+        mods: mods_of(t, s),
     }).collect()
+}
+
+/// A device's modulation maps as the app takes them (DEV-13): to slots still on the track, each with the knob's own
+/// value when the project keeps one. Null when none.
+fn mods_of(t: &Track, s: &FxSlot) -> serde_json::Value {
+    let maps: Vec<serde_json::Value> = project::edit::mod_maps(s).into_iter().filter_map(|m| {
+        let to = t.fx.iter().find(|x| x.key == m.slot)?;
+        let mut v = serde_json::json!({"output": m.output, "to": m.slot, "param": m.param, "depth": m.depth});
+        if let Some(b) = to.params.get(&m.param) { v["base"] = serde_json::json!(b); }
+        Some(v)
+    }).collect();
+    if maps.is_empty() { serde_json::Value::Null } else { serde_json::Value::Array(maps) }
 }
 
 /// The plug-in lanes a track's chain plays (automation.ts `fxAutomation`, sent as each slot's `auto`): only lanes in
@@ -185,7 +198,7 @@ impl Chains {
         for t in fx.iter().filter(|t| linked.contains(&t.id)) {
             // The lanes are part of the signature: an edit to one sends the chain again.
             let kit_here = |s: &FxSlot| s.kit && Self::slot_state(s, states).map(|st| crate::kitpads::kit_zones(&st).iter().all(|z| has_file(&z.hash))).unwrap_or(false);
-            let sig = serde_json::to_string(&(t.fx.iter().map(|s| (&s.key, &s.plugin, fx_off(t, s), s.kit.then(|| kit_here(s)))).collect::<Vec<_>>(), fx_automation_held(song, &t.id, &self.held))).unwrap_or_default();
+            let sig = serde_json::to_string(&(t.fx.iter().map(|s| (&s.key, &s.plugin, fx_off(t, s), s.kit.then(|| kit_here(s)), mods_of(t, s))).collect::<Vec<_>>(), fx_automation_held(song, &t.id, &self.held))).unwrap_or_default();
             let again = self.sent.get(&t.id) != Some(&sig);
             if again {
                 out.push(ClientMsg::Chain {
@@ -342,7 +355,7 @@ impl Chains {
         let id = format!("render:{}:process", self.next_print);
         self.next_print += 1;
         self.prints.insert(id.clone(), None);
-        let slot = ChainSlot { key: "p".into(), plugin: plugin.into(), bypass: false, state, by: String::new(), params, auto: serde_json::json!({}) };
+        let slot = ChainSlot { key: "p".into(), plugin: plugin.into(), bypass: false, state, by: String::new(), params, auto: serde_json::json!({}), mods: serde_json::Value::Null };
         (id.clone(), ClientMsg::Chain { track: id, track_name: format!("{name} (render)"), project: project.into(), project_name: project_name.into(), rate, slots: vec![slot] })
     }
     /// A track insert's settings as the app takes them (base64), whether kept in the slot or by hash in the project file.
@@ -505,6 +518,30 @@ mod tests {
         let again = plan(&mut c, &s);
         assert_eq!(again.len(), 1);
         assert!(plan(&mut c, &s).is_empty());
+    }
+
+    #[test]
+    fn a_device_s_modulation_goes_with_its_slot_and_a_change_sends_the_chain_again() {
+        // DEV-13: `mod:<output>:<slot>:<param>` = depth; the knob's kept value goes as `base`, a map to a slot not on
+        // the track is left out.
+        let mut s = auto_song();
+        let t = s.tracks.iter_mut().find(|t| t.id == AUTO_A).unwrap();
+        let mut dev = t.fx[0].clone();
+        dev.key = "dev".into();
+        dev.extra.insert("mod:wobble:fxa:cutoff".into(), serde_json::json!(0.5));
+        dev.extra.insert("mod:wobble:gone:cutoff".into(), serde_json::json!(0.5));
+        t.fx[0].params.insert("cutoff".into(), 0.25);
+        t.fx.push(dev);
+        let mut c = Chains::default();
+        let slots_of_a = |m: &[ClientMsg]| m.iter().find_map(|m| match m {
+            ClientMsg::Chain { track, slots, .. } if track == AUTO_A => Some(slots.clone()), _ => None }).unwrap();
+        let slots = slots_of_a(&plan(&mut c, &s));
+        assert_eq!(slots[1].mods, serde_json::json!([{"output": "wobble", "to": "fxa", "param": "cutoff", "depth": 0.5, "base": 0.25}]));
+        assert!(slots[0].mods.is_null());
+        assert!(!serde_json::to_string(&slots[0]).unwrap().contains("mods"));
+        let t = s.tracks.iter_mut().find(|t| t.id == AUTO_A).unwrap();
+        t.fx[1].extra.insert("mod:wobble:fxa:cutoff".into(), serde_json::json!(-0.2));
+        assert_eq!(slots_of_a(&plan(&mut c, &s))[1].mods[0]["depth"], serde_json::json!(-0.2));
     }
 
     #[test]

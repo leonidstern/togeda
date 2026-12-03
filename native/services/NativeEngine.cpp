@@ -1182,7 +1182,8 @@ void NativeEngine::pump(int k, Chain& chain) {
         h.events = events;
         // Straight into the chain's ring: nothing allocated per block (C++ upgrades pick 2).
         static_assert(sizeof(daw::NoteEvent) == sizeof(MidiEvent), "the engine's NoteEvent is the bridge's MidiEvent");
-        chain.pushBlock(h, slot.left, slot.right, events ? reinterpret_cast<const MidiEvent*>(slot.event) : nullptr);
+        chain.pushBlock(h, slot.left, slot.right, events ? reinterpret_cast<const MidiEvent*>(slot.event) : nullptr,
+                        slot.side ? slot.sideLeft : nullptr, slot.side ? slot.sideRight : nullptr);  // a sidechain
     }
     L.sendR.store(r, std::memory_order_release);
 }

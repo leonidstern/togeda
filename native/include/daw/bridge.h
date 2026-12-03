@@ -68,8 +68,9 @@ constexpr int kBridgeEvents = 512;
 constexpr int kBridgeEvScratch = 2048;  // one piece's events before they are fitted into a block
 // flags: 1 playing, 2 looping, 4 soft (a restart while playing), 8 `beat` and `bar` hold (the tempo map's).
 constexpr int kBridgeHasBeat = 8;
-struct BridgeSendSlot {                   // 64-byte header, then audio, then an instrument's notes
-    int32_t epoch, pos, frames, flags, sigNum, sigDen, events, pad1;
+struct BridgeSendSlot {                   // 64-byte header, then audio, then an instrument's notes, then a sidechain
+    // side: 1 when sideLeft/sideRight hold the track's sidechain (TrackPlay::side, before that track's plug-ins).
+    int32_t epoch, pos, frames, flags, sigNum, sigDen, events, side;
     // bpm: the tempo at the block's first frame. beat: quarter notes from the song's start there, bar: quarter
     // notes from the song's start to the bar it is in (both with flag 8; the tempo map's steps, ramps and
     // signature changes counted).
@@ -77,6 +78,8 @@ struct BridgeSendSlot {                   // 64-byte header, then audio, then an
     float left[kBridgeBlock];
     float right[kBridgeBlock];
     NoteEvent event[kBridgeEvents];       // `events` of them, frames within the block (Leo 2026-11-28)
+    float sideLeft[kBridgeBlock];         // with `side` (user devices' sidechain)
+    float sideRight[kBridgeBlock];
 };
 
 struct BridgeLink {
