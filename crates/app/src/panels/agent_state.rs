@@ -156,9 +156,9 @@ impl Doc {
                 None => { let l = what_is_left(&self.edit.ed.doc, &es); self.agent.left.insert(key.clone(), l.clone()); l }
             };
             // Reverted here and nothing of it back: an Undo of the revert brings its buttons back (and forgets the mark).
-            let marked = es.iter().all(|e| self.reverted_edits.contains(&e.id));
+            let marked = es.iter().any(|e| self.reverted_edits.contains(&e.id));
             let reverted = marked && !left.iter().any(|x| *x);
-            if marked && !reverted { unmark.extend(es.iter().map(|e| e.id.clone())); }
+            if marked && !reverted { unmark.extend(es.iter().filter(|e| self.reverted_edits.contains(&e.id)).map(|e| e.id.clone())); }
             if !reverted && !left.iter().any(|x| *x) { continue; }
             out.push(EditGroup { key, at: es[0].at, thread: es[0].thread.clone(), edits: es, left, reverted });
         }

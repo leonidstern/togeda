@@ -60,7 +60,9 @@ fn card(doc: &Entity<Doc>, g: &EditGroup, cx: &App) -> gpui::AnyElement {
         }).take(6).collect()
     };
     let (doc_l, doc_b, doc_r, doc_m, doc_rc) = (doc.clone(), doc.clone(), doc.clone(), doc.clone(), doc.clone());
-    let (ids_l, ids_r) = (ids.clone(), ids.clone());
+    // Revert takes back only what still shows (a run reverted before or taken back stays out).
+    let ids_r: Vec<String> = g.edits.iter().zip(&g.left).filter(|(_, l)| **l).map(|(e, _)| e.id.clone()).collect();
+    let ids_l = ids.clone();
     let (key_b, key_m, key_rc) = (key.clone(), key.clone(), key.clone());
     div()
         .id(SharedString::from(format!("edit-{key}")))
