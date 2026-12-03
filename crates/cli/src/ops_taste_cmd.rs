@@ -235,11 +235,7 @@ fn link_key(url: &str) -> String {
     format!("played:{head}{keep}")
 }
 fn link_music_file(key: &str) -> PathBuf { taste_dir().join("links").join("music").join(format!("{}.json", &sha1_hex(key.as_bytes())[..20])) }
-fn listen_bin() -> Option<PathBuf> {
-    if let Ok(p) = std::env::var("TOGEDA_LISTEN_BIN") { return if p.is_empty() { None } else { Some(PathBuf::from(p)) }; }
-    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-    [root.join("build-bridge/togeda-listen"), root.join("build/togeda-listen")].into_iter().find(|p| p.exists())
-}
+fn listen_bin() -> Option<PathBuf> { crate::util::find_tool("TOGEDA_LISTEN_BIN", "togeda-listen") }
 fn measures_of(j: Option<&J>) -> Measures {
     match j { Some(J::Obj(o)) => Measures(o.iter().map(|(k, v)| (k.clone(), if let J::Num(x) = v { Some(*x) } else { None })).collect()), _ => Measures::default() }
 }

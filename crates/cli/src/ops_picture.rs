@@ -32,12 +32,7 @@ pub fn home(p: &str) -> PathBuf {
 }
 
 /// togeda-picture: TOGEDA_PICTURE, else the repo's own builds (as togeda.ts `builtTool`).
-pub fn picture_bin() -> Option<PathBuf> {
-    if let Ok(p) = std::env::var("TOGEDA_PICTURE") { if !p.is_empty() { return Some(PathBuf::from(p)); } }
-    let name = if cfg!(windows) { "togeda-picture.exe" } else { "togeda-picture" };
-    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-    [root.join("build-bridge").join(name), root.join("build").join(name), root.join("build/Release").join(name)].into_iter().find(|p| p.is_file())
-}
+pub fn picture_bin() -> Option<PathBuf> { crate::util::find_tool("TOGEDA_PICTURE", "togeda-picture") }
 pub const NO_PICTURE: &str = "no togeda-picture (Mac only): cmake --build build-bridge --target togeda-picture";
 
 /// One run of togeda-picture: its stdout (also when it exits with an error), stderr passed on.

@@ -266,3 +266,14 @@ pub fn safe_file(n: &str) -> String { n.chars().map(|c| if "/\\:*?\"<>|".contain
 pub fn is_link(v: &str) -> bool { let l = v.to_lowercase(); l.starts_with("http://") || l.starts_with("https://") }
 /// A JSON array of numbers (anything else NaN), empty when it isn't one.
 pub fn nums(v: Option<&serde_json::Value>) -> Vec<f64> { v.and_then(serde_json::Value::as_array).map(|a| a.iter().map(|x| x.as_f64().unwrap_or(f64::NAN)).collect()).unwrap_or_default() }
+
+/// One of togeda's own programs: `env` when set (empty: none), else beside this togeda (the app's Helpers/cli, the npm
+/// package; the ~/.togeda/bin link followed), else a build folder of this checkout.
+pub fn find_tool(env: &str, name: &str) -> Option<std::path::PathBuf> {
+    use std::path::{Path, PathBuf};
+    if let Ok(p) = std::env::var(env) { return (!p.is_empty()).then(|| PathBuf::from(p)); }
+    let name = if cfg!(windows) { format!("{name}.exe") } else { name.to_string() };
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let beside = std::env::current_exe().ok().map(|e| e.canonicalize().unwrap_or(e)).and_then(|e| e.parent().map(|d| d.join(&name)));
+    beside.into_iter().chain(["build-bridge", "build", "build/Release"].map(|d| root.join(d).join(&name))).find(|p| p.is_file())
+}
