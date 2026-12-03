@@ -1,6 +1,7 @@
 //! `offer` (togeda.ts `offerCmd`, web/src/arrange/offers.ts): sounds to try in one place. Ported: `--list`, `--keep`,
 //! `--clear` and new audio options for a clip from files or `--cut` with `--no-match`. Everything that needs a render,
 //! a measure, Freesound, the plug-in host or a kit's pads says it isn't ported yet.
+use crate::project::song;
 use crate::args::Args;
 use crate::json::num;
 use crate::ops_core::{add_audio, Out};
@@ -16,7 +17,6 @@ const MAX_OFFERS: usize = 8;
 const RATE: f64 = 48000.0;
 const PLUGIN_FOLDER: &str = "Claude";
 
-fn song(o: &Open) -> std::rc::Rc<Song> { o.ed.song() }
 fn text(s: String) -> Result<Out> { Ok(Out::Text(s)) }
 fn nope(what: &str) -> anyhow::Error { anyhow!("offer: {what} isn't built yet") }
 

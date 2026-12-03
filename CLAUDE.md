@@ -641,8 +641,7 @@ follow, add one line here in the same PR.
   comments too, only on listen"): opening a comment card while playing scrolls the view only; the
   playhead moves only when stopped, and only Listen plays a moment.
 - Version History shows name and time only, no per-edit summaries. A version's
-  ··· menu has Rename… (an auto version renamed counts as named, so it's kept)
-  and Delete Version… for editors; a version a review was sent from can't be
+  ··· menu has Rename… and Delete Version… for editors; a version a review was sent from can't be
   deleted (QoL 2026-10-29).
 - Working together QoL (Leo 2026-10-29, package 1 of the QoL audit): Next and
   Previous Comment (buttons on the open comment, Control+Option+. / ,; on
@@ -889,8 +888,8 @@ follow, add one line here in the same PR.
   keys (pageCommand: skips a key from the window); other keys are grey text,
   so a letter never takes typing. Edit's Undo (named: "Undo Split"),
   Cut/Copy/Paste/Select All go to Togeda unless a text field or a plug-in
-  window has the keyboard. Cmd+H is the Mac's Hide; Cmd+S still only says
-  Togeda saves by itself (PUX-2).
+  window has the keyboard. Cmd+H is the Mac's Hide; Cmd+S is File › Save
+  (explicit save, Leo 2026-12-03; replaces PUX-2's "saves by itself").
 - Project tabs (Leo 2026-11-30, "i think we need tabs like in figma for projects", picks "a1, no home",
   then "d recs" = recs 7, 9, 10, 11, 14): in the Mac window a tab row above the toolbar (window buttons at
   its left), one tab per open project (Figma's file), no Home tab; each tab is its own web view and page
@@ -1104,7 +1103,7 @@ follow, add one line here in the same PR.
   Sync with the open window (Leo 2026-11-28, "do recs" 1-3): while the window
   has a project open, the app keeps a heartbeat in its folder
   (`.togeda-window`) and `togeda` asks the window through `.togeda-inbox/`:
-  to save first (so agents read unsaved edits) and to take its edits (the
+  for its unsaved edits first (since explicit save: written to the hidden copy, which the run reads) and to take its edits (the
   window is the song file's only writer). Settings changed in a plug-in's own
   window count (read on close and every 3 s while open); a preset picked there
   is a named edit ("Rhodes: Omnisphere preset → Humble Rhodes") and diff, info
@@ -1300,6 +1299,10 @@ follow, add one line here in the same PR.
   does routing (route, group, vca, mix-group), the tempo map (steps, ramps,
   signatures), Commit Track, Delete Time / Insert Silence and Conform to a new
   cut (`togeda-picture --prints`).
+- One code path for the app and `togeda` (Leo 2026-12-03, "do recs" 1-3 of the CLI cleanup, PR #648): the engine
+  snapshot is built only by `togeda_snapshot::song::input`, keeping audio in Audio Files and BWF stamps only by
+  `project::import` (`keep`, `stamped_places`, `start_seconds`), scales and Quantize only by `project::music`; the CLI
+  never keeps a copy of these.
 - CLI behavior picks (Leo 2026-12-03, "do recs" on the 8 picks of the CLI specs, crates/cli/spec): values out of range are
   refused with a usage error naming the range, never clamped; track names stay unique ("Kick 2", renaming onto a taken
   name refused), returns are Return A-D, a taken mix group name is refused; a track name matches in any case when no
@@ -1400,8 +1403,16 @@ follow, add one line here in the same PR.
   `inProcess`), never in a helper.
 - Plug-in card system (Leo 2026-12-03, "do recs and look presets" on the lab page "Plug-in card system"): CF/CD/CE/AA/AD/AE.
   A card's body is a look on a unit grid (a knob cell, 56 pt; 3 units tall, 1-6 wide, ¼-unit snap) with kit controls only;
-  layers: this person's try, Project (slot `lookFile`), Mine (~/Music/Togeda/Looks/<plug-in key>.toml), Device (`[look]`), Auto;
+  layers: this person's try, Mine (~/Music/Togeda/Looks/<plug-in key>.toml), Device (`[look]`), Auto;
   Configure's knobs are the pins. editor_core::look, togeda_device::look, panels/devices_looks.rs, `togeda look`.
+  No Look line and no ‹ › look stepping (Leo 2026-12-03, "look can be hidden into context menu", "or in footer
+  look:mine", "no need look navigator"): the foot's "Look: …" is a button that opens the Look menu (Auto, Mine
+  with a check, then Edit Look, Ask Agent for a Look…, Save Look…),
+  also Look › in the card's ··· and right-click menus; Save Look's name field sits in the foot.
+  Looks have no other people (Leo 2026-12-03, "drop [Shared With Me]", "no collaborators we are now only sharing for
+  listening"): no Shared With Me, no `by` author (old files' `by` is read and dropped). No Use Look in Project
+  either (Leo 2026-12-03, "use look in project remove it"): a project keeps no looks; an old slot's `lookFile` is
+  ignored and dropped by its next Configure write.
 - Plug-in automation (Leo 2026-11-28, "1"): any plug-in parameter has a
   lane (target `fx:<slot>:<param>`, 0..1), opened from the lane's
   right-click Show Plug-in Lane, played by the plug-in host every 128
@@ -1508,7 +1519,7 @@ follow, add one line here in the same PR.
   (`<Main>/Alternatives/<name>/`, its sounds in the Main's Audio Files; local project `altOf`; arrange/alternatives.ts):
   the toolbar's name menu and File › Alternatives switch at the same spot (playhead, view, loop, playing), New
   Alternative…, Use as Main (a "Main before …" version first), Bring Tracks to Main…, Rename, Delete; Projects folds
-  them under the Main; alternatives stay on the Mac (Use as Main to share). Named and auto versions of a Mac project
+  them under the Main; alternatives stay on the Mac (Use as Main to share). Versions of a Mac project
   are kept in its .togeda (`versions.json`, arrange/localVersions.ts: marks in the song's history, merged by id),
   with Preview and Restore offline. Combine into One Project… in Projects and `togeda fold` fold copies in (sounds
   once, the rest to the Trash). `togeda alt`, `version`, `versions`, `--alt`; `new` refuses look-alike names
@@ -1519,9 +1530,23 @@ follow, add one line here in the same PR.
   <date>).togeda" before the repaired file is written; a file of an older `format` is copied as "<name> (before format
   N).togeda" first; Backups' pruning never drops these (`is_kept_copy`). `running.json` in the app's data folder marks
   a launch until a clean quit (editor_core/crash.rs): after a crash or forced quit, a project with newer edits in its
-  recovery copy (written whenever a save fails) offers Recover (Bring In) / Open Last Saved, and the project that was
+  hidden copy of unsaved edits (`.<file>.unsaved`, below) offers Recover (Bring In) / Open Last Saved, and the project that was
   loading plug-ins or playing opens in safe mode for the session (File › Reopen with Plug-ins Off by hand). Anything
   that deletes from Audio Files goes through `project::inuse::unused_audio` (Main, alternatives, backups, whole history).
+- Explicit save (Leo 2026-12-03, "do recs" Q1a): the Mac window saves like Logic and Pro Tools. The .togeda changes
+  only on File › Save (Cmd+S) and explicit writes (Save Version, Put Online, Stop Sharing, Clean Up, Save as Template,
+  the alternatives' actions; Bring In and Recover are unsaved edits); every edit goes into a hidden copy beside it,
+  `.<file name>.unsaved` (`edit::unsaved_path`, written off the window's thread; crash recovery offers it). Edits since
+  the last Save (`EditDoc::unsaved`: the docs' versions against the saved ones, plus versions/settings/id) show as the
+  window's edited dot and "Edited" in the info bar, and Quit, Close Window, closing a tab and Restart ask Apple's
+  Save / Don't Save / Cancel (Don't Save drops the copy). Agents read the window's unsaved edits from that copy
+  (flush answers `unsaved <path>`, docs/dev/agents.md) and their edits come in unsaved; a tab with unsaved edits never
+  sleeps; Backups copy the saved file; the engine starts from the window's doc, not the file.
+- No auto versions (Leo 2026-12-03, "drop", replacing the lean auto-version plan Q2a): nothing makes a version by
+  itself (no quiet-minutes version, none on Save); Versions lists named ones, "Before restoring …", "Main before …",
+  "Before bringing in …" and review / Put Online ones. An older file's "auto" entries are dropped when read
+  (`versions::drop_autos`, also the CLI's `merge_versions`) and gone from the file at the next Save. Backups (the
+  Backups folder copies of the saved file) stay.
 - Lean project folders (Leo 2026-12-03, "recs" 1-7 and 12 on the lean folders page): a project folder holds only
   what is the person's. Plug-in prints and render scratch live in the computer's cache folder (`project::cache`:
   ~/Library/Caches/Togeda, `TOGEDA_CACHE` first; prints shared by the app and `togeda`, newest 4 GB), never in the

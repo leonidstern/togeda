@@ -17,7 +17,8 @@ actions!(
         GoToStart,
         Undo,
         Redo,
-        /// Togeda saves by itself; this writes the file now.
+        /// File › Save (Cmd+S): the only way the person's edits reach the project's .togeda (explicit save, Leo
+        /// 2026-12-03, as Logic and Pro Tools); between Saves they are kept in a hidden copy beside it.
         Save,
         /// Splits the selected clips (or every clip under the playhead) at the playhead.
         Split,
@@ -1401,9 +1402,8 @@ mod tests {
             "New Project", // the Mac menu bar's own (native_menus.rs)
             "Go to Tab", // Cmd+1 to Cmd+8, bound beside the table
         ];
-        // Bound keys the guide needn't name: the Mac's forward delete (Fn+Delete) does what Delete does, and Cmd+S only
-        // says Togeda saves by itself (PUX-2).
-        const UNLISTED: [&str; 2] = ["Forward Delete", "Cmd+S"];
+        // Bound keys the guide needn't name: the Mac's forward delete (Fn+Delete) does what Delete does.
+        const UNLISTED: [&str; 1] = ["Forward Delete"];
         let guide = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../../docs/guide/11-shortcuts.md")).unwrap();
         let bound = |set: KeySet| -> Vec<(String, &'static str)> {
             let mut v: Vec<(String, &'static str)> = COMMANDS.iter().flat_map(|c| c.keys_in(set).iter().map(move |k| (norm(&label(k)), c.name))).collect();

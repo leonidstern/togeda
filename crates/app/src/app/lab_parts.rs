@@ -162,13 +162,13 @@ fn panels() -> Vec<Part> {
             cell("Vocals: a rack", DETAIL, &["click:27,25", "click:55,387", "move:1100,400"]).setup(rack_setup),
             cell("Vocals: a plug-in folded in the rack", DETAIL, &["click:27,25", "click:55,387", "move:1100,400"]).setup(rack_fold_setup),
         ] },
-        Part { name: "Plug-in card looks", about: "Plug-in card system (Leo 2026-12-03, CF with CD and CE, AA, AD, AE): the body on its unit grid from the card's look, the Look line, search, Ask Agent for a Look and Edit Look.", cells: vec![
+        Part { name: "Plug-in card looks", about: "Plug-in card system (Leo 2026-12-03, CF with CD and CE, AA, AD, AE): the body on its unit grid from the card's look, the Look menu from the foot, search, Ask Agent for a Look and Edit Look.", cells: vec![
             cell("An EQ in Auto", LOOKS, &["move:1100,400"]).setup(eq_setup).after(pick_drums),
             cell("A card with a Mine look", LOOKS, &["move:1100,400"]).setup(mine_setup).after(mine_look),
             cell("Ask Agent for a Look: the prompt", LOOKS, &["move:1100,400"]).setup(comp_setup).after(ask_prompt),
             cell("Claude's look: Back or Keep", LOOKS, &["move:1100,400"]).setup(comp_setup).after(claude_look),
             cell("Edit Look", LOOKS, &["move:1100,400"]).setup(mine_setup).after(edit_look),
-            cell("The Look line's list", (280.0, 300.0, 1160.0, 530.0), &["move:1100,400"]).setup(mine_setup).after(look_list),
+            cell("The Look menu from the foot", LOOKS, &["move:1100,400"]).setup(mine_setup).after(look_list),
             cell("A big synth with search", LOOKS, &["move:1100,400"]).setup(synth_setup).after(synth_search),
             cell("A big synth's pages", LOOKS, &["move:1100,400"]).setup(synth_setup).after(pick_bass),
         ] },
@@ -418,7 +418,7 @@ pub(super) fn look_list(sh: &mut Shooter, ids: &Ids) -> Result<()> {
                 let _ = editor_core::look::save_named(&d, &editor_core::look::key_of("guide.bassx1", "CLA-76"), &l);
             }
         }
-        p.looks.pop = Some((crate::panels::devices::looks::Pop::Line(t.clone(), "bassx1".into()), (560.0, 400.0)));
+        p.looks.pop = Some((crate::panels::devices::looks::Pop::Look(t.clone(), "bassx1".into()), (567.0, 518.0)));
         cx.notify();
     })
 }

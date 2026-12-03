@@ -385,6 +385,23 @@ Rhodes", `presetName` in presetName.ts, also in `diff`, `info` and `fx`). A
 there (`SongFolders::adopt`; its file takes the folder's name) instead of a new
 "<name> 2". Checked: song-folders-e2e.
 
+**Explicit save and agents** (Leo 2026-12-03, Q1a): the window's `.togeda`
+changes only on File › Save (Cmd+S) and the other explicit writes (Save
+Version, Put Online, Stop Sharing, Clean Up, Save as Template, the
+alternatives' actions); every edit in between goes into a hidden copy beside
+it, `.<file name>.unsaved` (`editor_core::edit::unsaved_path`, written off the
+window's thread after each edit; crash recovery offers it). The heartbeat's
+`dirty` is "edits since the last Save". A flush ask no longer writes the
+file: the window writes that copy now and answers `unsaved <copy path>`
+(`EditDoc::copy_for_agents`), or `ok` when the file holds everything; `togeda`
+(`project::freshen`, `open_from`) then reads the copy in place of the file,
+keeps the file as the project's path, and under `serve` doesn't keep a
+project read from a copy (the person may still choose Don't Save). An
+agent's edit still goes to the inbox as `<id>.togeda`; the window brings it
+in and it is unsaved like the person's own edits, until they save. Without a
+window (or with `TOGEDA_NO_WINDOW=1`) `togeda` reads and writes the file as
+before. `togeda-play` reads the file (the saved project).
+
 **Speed with the window open** (Leo 2026-11-29, "do recs" 1-5): the app tells the
 window the moment an ask lands (`songInboxWaiting`, looked at every 100 ms in
 the app; the window's 0.5 s look stays as a fallback); the window says whether

@@ -832,7 +832,7 @@ impl Timeline {
         }
     }
     /// After every change to the doc (the timeline's edits, a panel's, Undo): redraw from the model, send the app the
-    /// new snapshot, save the file.
+    /// new snapshot, write the hidden copy of unsaved edits (the file itself changes only on Save).
     pub(super) fn refresh(&mut self, cx: &mut Context<Self>) {
         let Some(doc) = self.doc.clone() else { return };
         // On this thread only what is cheap: the small update for the file and the model for drawing. The file's
@@ -841,9 +841,8 @@ impl Timeline {
             let (mut save, mut here) = (None, None);
             if d.edit.dirty {
                 save = d.edit.save_job();
-                // No job (the file is held: its edits go into a recovery copy): saved here, never waiting for the
-                // agents' lock on this thread; a busy file stays dirty and the agents' watcher tries again each second.
-                if save.is_none() { here = Some(d.edit.try_save()); }
+                // No job (nothing to build on yet): the copy is written here.
+                if save.is_none() { here = Some(d.edit.keep().map(|()| true)); }
             }
             let (hsong, htl) = d.heard();
             let (song, tl) = d.shown();
@@ -884,6 +883,7 @@ impl Timeline {
         }
         self.run_behind(cx);
         self.sync_menus(cx);
+        super::edited_dot(cx);
         cx.notify();
     }
     /// Runs what edits left to do off the window's thread, one round at a time, the newest of each kind only: the
@@ -916,14 +916,13 @@ impl Timeline {
         // like internals and covered the edit's own words.
         let mut problems = vec![];
         if let (Some((job, r)), Some(doc)) = (saved, self.doc.clone()) {
-            // Never waits for the agents' lock here (this is the window's thread): a busy file stays unsaved and the
-            // agents' watcher tries again each second.
+            // The hidden copy of unsaved edits: a job that stepped back (a write from the doc came after it) is
+            // written from the doc when anything is left.
             let r = doc.update(cx, |d, _| match r {
                 Ok(true) => { d.edit.saved_behind(&job); Ok(true) }
-                Ok(false) => d.edit.try_save(),
-                Err(e) if e.downcast_ref::<project::file::LockBusy>().is_some() => { d.edit.dirty = true; Ok(false) }
+                Ok(false) => d.edit.keep().map(|()| true),
                 // The job took `dirty` when it was made: a failed write is tried again (the agents' watcher each
-                // second, the next edit), so the file and its backups don't stop at the first problem.
+                // second, the next edit).
                 Err(e) => { d.edit.dirty = true; Err(e) }
             });
             match r {
@@ -1779,9 +1778,16 @@ impl Render for Timeline {
             .on_action(cx.listener(|this, _: &commands::Undo, _, cx| { this.undo(false, cx); cx.notify() }))
             .on_action(cx.listener(|this, _: &commands::Redo, _, cx| { this.undo(true, cx); cx.notify() }))
             .on_action(cx.listener(|this, _: &commands::Save, _, cx| {
+                // File › Save: the only way the .togeda changes with the person's edits (Leo 2026-12-03); never
+                // waits for an agent's run on this thread.
                 if let Some(doc) = this.doc.clone() {
-                    let r = doc.update(cx, |d, _| d.edit.save());
-                    *this.shared.status.lock().unwrap() = match r { Ok(()) => "Saved".into(), Err(e) => edit::save_problem(&e) };
+                    let r = doc.update(cx, |d, _| d.edit.try_save());
+                    *this.shared.status.lock().unwrap() = match r {
+                        Ok(true) => "Saved".into(),
+                        Ok(false) => "Not saved yet: an agent is writing this project. Try again in a moment.".into(),
+                        Err(e) => edit::save_problem(&e),
+                    };
+                    super::edited_dot(cx);
                 }
                 cx.notify();
             }))

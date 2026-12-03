@@ -2,6 +2,7 @@
 //! `togeda score <project> --file score.json`. Parts per track (bar patterns, notes at beats, seconds, bar.beat or
 //! cue names, chords voiced by name, swing and velocity, rests), helpers only where asked (vary, a feel, a
 //! drummer's take or a saved part); its chords, sections and cues go into the plan.
+use crate::util::{r3};
 use crate::gen::{kit_of, vary, NoteIn, Vary};
 use crate::patterns::{all_patterns, bass_pitch, make_notes, route_drums, voicing, with_feel, Place};
 use crate::plan::{chord_at_bar, parse_chords, read_plan, stored_plan, plan_empty, EnergyMark, Level, ScorePlan};
@@ -13,7 +14,6 @@ use serde_json::{json, Map, Value};
 use togeda_project::tempo::PPQ;
 
 const RATE: f64 = 48000.0;
-fn r3(x: f64) -> f64 { js_round(x * 1000.0) / 1000.0 }
 
 /// Bars like "3-21", "12,18", "9-11,13": the bar numbers (1-based).
 fn bar_list(s: &str) -> Result<Vec<i64>> {

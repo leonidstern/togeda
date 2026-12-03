@@ -1,4 +1,6 @@
 //! More commands from `togeda.ts`: fade, split (several bars, --every), the rest of `section`. Same words as the Node CLI.
+use crate::ops_audio::bar_list;
+use crate::project::song;
 use crate::args::Args;
 use crate::json::*;
 use crate::ops_core::{Op, Out};
@@ -13,7 +15,6 @@ use togeda_project::tempo::PPQ;
 use togeda_project::types::Clip;
 
 fn t(x: impl Into<String>) -> Result<Out> { Ok(Out::Text(x.into())) }
-fn song(o: &Open) -> std::rc::Rc<togeda_project::Song> { o.ed.song() }
 
 pub const OPS3: &[Op] = &[
     Op { name: "fade", usage: "fade <project> <#clip|track…> [--in seconds] [--out seconds] [--shape lin|eqp|fast|slow] [--in-shape …] [--out-shape …] [--xf ms [--place before|center|after] [--link auto|eqp|lin]]", write: true,
@@ -154,9 +155,6 @@ pub fn audio_clips_of(o: &Open, refs: &[String], what: &str) -> Result<Vec<Clip>
     Ok(cs)
 }
 
-fn bar_list(sg: &togeda_project::Song, v: Option<String>) -> Result<Vec<f64>> {
-    match v { None => Ok(vec![]), Some(v) if v == "true" => Ok(vec![]), Some(v) => v.split(',').map(|x| x.trim()).filter(|x| !x.is_empty()).map(|x| tick(sg, x)).collect() }
-}
 
 /// Where `split` (and `kit`) cut (togeda.ts cutSpec): the clips, the cuts each gets, the words, the range.
 pub struct CutSpec { pub cs: Vec<Clip>, pub what: String, pub r: Option<(f64, f64)>, ts: Vec<f64>, per: HashMap<String, Vec<f64>>, lead: Option<String>, hits: bool }

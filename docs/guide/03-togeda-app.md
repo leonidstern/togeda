@@ -158,8 +158,32 @@ Everything works as on studio.togeda.app, and more:
   copies, and so do exports. The Export window says so. **Not Now** hides
   the bar until you open the project again.
 - **Updates in the background.** When a new version is ready, the bar under
-  the toolbar says **New version is ready**. **Restart** saves everything
-  and opens Togeda again.
+  the toolbar says **New version is ready**. **Restart** asks to save
+  projects with unsaved edits, then opens Togeda again.
+
+### Save your project
+
+**You decide when it's saved, as in Logic and Pro Tools.** Your edits go
+into the project's `.togeda` when you choose **File › Save** (**Cmd+S**).
+
+- **Edited until you save.** The window's close button shows a dot and the
+  info bar says **Edited** while a project has edits since its last save.
+  Nothing you do changes the file until you save it.
+- **Nothing is lost meanwhile.** Every edit is also kept in a hidden copy
+  beside the project, so a crash doesn't take it
+  ([Recover after a crash](#when-something-goes-wrong)).
+- **Togeda asks before it closes.** **Quit**, **Close Window**, closing a
+  tab and **Restart** for an update ask **Save**, **Don't Save** or
+  **Cancel** when a project has unsaved edits. **Don't Save** goes back to
+  the project as you last saved it.
+- **These save too:** **Save Version…**, **Put Online and Share**, **Stop
+  Sharing**, **Clean Up Project…**, **Save as Template…** and the
+  alternatives' **New**, **Switch**, **Rename**, **Delete** and **Use as
+  Main**: each writes the project first.
+- **Agents see your latest.** An agent's `togeda` reads what's in the
+  window, saved or not, and its edits come in unsaved, like your own.
+- A tab with unsaved edits stays loaded in the background until you save
+  it or close it.
 
 ### Your project in a folder
 
@@ -172,7 +196,8 @@ Everything works as on studio.togeda.app, and more:
 - **Bounced Files:** your exports. A mix, stems and **To Share** are made by
   the app and saved straight here ([Export](09-export.md#in-the-togeda-app)).
   **Save to Computer…** saves here too and shows the file in the Finder.
-- **Backups:** a copy at most every 5 minutes, the newest 10. Plug-in
+- **Backups:** a copy of the saved project at most every 5 minutes, the
+  newest 10. Plug-in
   settings are kept once for all of them, in **Backups › plugins**, so ten
   backups of a project full of instruments take little more room than one.
   Copies Togeda
@@ -202,11 +227,12 @@ alternative, any backup or any saved version still uses.
 - **Older projects are kept as they were.** Before a newer Togeda saves a
   project made by an older one in its new format, the old file goes into
   Backups as `<name> (before format 1).togeda`.
-- **Recover after a crash.** Togeda saves with every edit. If a save
-  couldn't finish and Togeda then quits unexpectedly, the next time the
-  project opens a bar offers **Recover**, which brings back those edits and
-  their plug-in settings (the project as it was is a version first), or
-  **Open Last Saved**, which keeps them in Backups.
+- **Recover after a crash.** Togeda keeps every edit since your last save
+  in a hidden copy beside the project. If Togeda quits unexpectedly, the
+  next time the project opens a bar offers **Recover**, which brings back
+  those edits and their plug-in settings, unsaved until you save (the
+  project as it was is a version first), or **Open Last Saved**, which
+  keeps them in Backups.
 - **Plug-ins off after a crash.** If Togeda quits unexpectedly or stops
   answering while a project loads its plug-ins or plays, that project opens
   with its plug-ins off for this session. Choose **Keep Off** or **Load
@@ -266,9 +292,9 @@ another project beside it.
 
 Alternatives stay on this Mac. To share one, use it as Main first.
 
-**Versions in the file.** Named versions (**File › Save Version…**) and auto
-versions (after two quiet minutes, the newest 50) of a project on this Mac
-are kept in its `.togeda`, so a copy on another Mac, a Time Machine restore
+**Versions in the file.** Versions of a project on this Mac (**File › Save
+Version…**, and the ones Restore and Use as Main save first) are kept in its
+`.togeda`, so a copy on another Mac, a Time Machine restore
 and agents all see the same list in **History › Versions**. Preview and
 Restore work offline; Restore saves a version of the project as it was first.
 

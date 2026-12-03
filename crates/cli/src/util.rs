@@ -44,6 +44,10 @@ fn to_fixed_slow(x: f64, d: usize) -> String {
 pub fn fixed_num(x: f64, d: usize) -> f64 { to_fixed(x, d).parse().unwrap_or(x) }
 /// `Math.round(x * 10^d) / 10^d`.
 pub fn round_to(x: f64, d: i32) -> f64 { let k = 10f64.powi(d); js_round(x * k) / k }
+/// One, two or three decimals, as JavaScript's Math.round does them.
+pub fn r1(x: f64) -> f64 { round_to(x, 1) }
+pub fn r2(x: f64) -> f64 { round_to(x, 2) }
+pub fn r3(x: f64) -> f64 { round_to(x, 3) }
 
 // ---- dates ----
 fn civil(days: i64) -> (i64, u32, u32) {
@@ -236,3 +240,40 @@ thread_local! { static NOTHING: std::cell::RefCell<Option<String>> = const { std
 pub fn nothing_because(why: String) -> anyhow::Result<crate::Out> { NOTHING.with(|n| *n.borrow_mut() = Some(why.clone())); Ok(crate::ops_core::Out::Text(why)) }
 /// The reason a command gave for writing nothing (taken once), else the general line.
 pub fn nothing_reason() -> String { NOTHING.with(|n| n.borrow_mut().take()).unwrap_or_else(|| "nothing changed (the same value)".into()) }
+
+/// A 32-bit float WAV at 48 kHz from planar channels, with `chunk` (a bext, say) before the data: nothing past full
+/// scale is clipped.
+pub fn float_wav(chs: &[Vec<f32>], chunk: &[u8]) -> Vec<u8> {
+    let (k, n) = (chs.len(), chs[0].len());
+    let data = n * 4 * k;
+    let mut b = Vec::with_capacity(44 + chunk.len() + data);
+    b.extend(b"RIFF"); b.extend(((36 + chunk.len() + data) as u32).to_le_bytes()); b.extend(b"WAVE");
+    b.extend(b"fmt "); b.extend(16u32.to_le_bytes()); b.extend(3u16.to_le_bytes()); b.extend((k as u16).to_le_bytes());
+    b.extend(48000u32.to_le_bytes()); b.extend((48000u32 * 4 * k as u32).to_le_bytes()); b.extend((4 * k as u16).to_le_bytes()); b.extend(32u16.to_le_bytes());
+    b.extend(chunk);
+    b.extend(b"data"); b.extend((data as u32).to_le_bytes());
+    for i in 0..n { for c in chs { b.extend(c[i].to_le_bytes()); } }
+    b
+}
+
+/// The items in their first order, each once.
+pub fn uniq(v: impl Iterator<Item = String>) -> Vec<String> { let mut o: Vec<String> = vec![]; for x in v { if !o.contains(&x) { o.push(x); } } o }
+/// `padEnd`: spaces after `t` up to `n` UTF-16 units.
+pub fn pad_end(t: &str, n: usize) -> String { let l = t.encode_utf16().count(); if l >= n { t.to_string() } else { format!("{t}{}", " ".repeat(n - l)) } }
+pub fn utf16_len(s: &str) -> usize { s.encode_utf16().count() }
+/// A name made safe for a file: the characters a Mac or Windows folder refuses become spaces.
+pub fn safe_file(n: &str) -> String { n.chars().map(|c| if "/\\:*?\"<>|".contains(c) { ' ' } else { c }).collect() }
+pub fn is_link(v: &str) -> bool { let l = v.to_lowercase(); l.starts_with("http://") || l.starts_with("https://") }
+/// A JSON array of numbers (anything else NaN), empty when it isn't one.
+pub fn nums(v: Option<&serde_json::Value>) -> Vec<f64> { v.and_then(serde_json::Value::as_array).map(|a| a.iter().map(|x| x.as_f64().unwrap_or(f64::NAN)).collect()).unwrap_or_default() }
+
+/// One of togeda's own programs: `env` when set (empty: none), else beside this togeda (the app's Helpers/cli, the npm
+/// package; the ~/.togeda/bin link followed), else a build folder of this checkout.
+pub fn find_tool(env: &str, name: &str) -> Option<std::path::PathBuf> {
+    use std::path::{Path, PathBuf};
+    if let Ok(p) = std::env::var(env) { return (!p.is_empty()).then(|| PathBuf::from(p)); }
+    let name = if cfg!(windows) { format!("{name}.exe") } else { name.to_string() };
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let beside = std::env::current_exe().ok().map(|e| e.canonicalize().unwrap_or(e)).and_then(|e| e.parent().map(|d| d.join(&name)));
+    beside.into_iter().chain(["build-bridge", "build", "build/Release"].map(|d| root.join(d).join(&name))).find(|p| p.is_file())
+}

@@ -1,5 +1,6 @@
 //! MIDI commands of `togeda.ts` (model work only): cc, scale, role, alias, transform, bars, grid, copy-bars, harmony,
 //! midi-import, midi-export. Same words as the Node CLI; the note tools are midi.rs (midiTools.ts).
+use crate::project::song;
 use togeda_project::util::plural_s as plural;
 use crate::args::Args;
 use crate::json::*;
@@ -16,7 +17,6 @@ use togeda_project::tempo::PPQ;
 use togeda_project::types::{Clip, Note, Song};
 
 fn t(x: impl Into<String>) -> Result<Out> { Ok(Out::Text(x.into())) }
-fn song(o: &Open) -> std::rc::Rc<Song> { o.ed.song() }
 /// togeda.ts `num(a.flags[k], what)`: a flag with no value is JavaScript's `true`, which is 1.
 pub fn fnum(a: &Args, k: &str, what: &str) -> Result<Option<f64>> {
     match a.flags.get(k) { None => Ok(None), Some(None) => Ok(Some(1.0)), Some(Some(v)) => num_of(v, what).map(Some) }
@@ -174,7 +174,7 @@ fn settings(o: &Open, a: &Args) -> Result<Set> {
     s.length = fnum(a, "length", "length")?.map(|x| js_round(x * 960.0));
     if let Some(gn) = a.str("groove") {
         let sg = song(o);
-        let gs: Vec<Groove> = sg.grooves.iter().filter_map(read_groove).collect();
+        let gs: Vec<Groove> = sg.grooves.iter().filter_map(Groove::read).collect();
         match gs.iter().find(|g| g.name == gn) {
             Some(g) => s.groove = Some(g.clone()),
             None => { let names = gs.iter().map(|g| g.name.clone()).collect::<Vec<_>>().join(", "); bail!("no groove \"{gn}\": {}", if names.is_empty() { "none yet (togeda music <file> --groove-to <project>)".to_string() } else { names }) }
@@ -188,12 +188,6 @@ fn settings(o: &Open, a: &Args) -> Result<Set> {
     s.shift = fnum(a, "shift", "shift")?;
     s.scatter = fnum(a, "scatter", "scatter")?;
     Ok(s)
-}
-/// midiTools.ts readGroove.
-fn read_groove(v: &Value) -> Option<Groove> {
-    let name = v.get("name")?.as_str()?.to_string();
-    let list = |k: &str| -> Option<Vec<f64>> { let a = v.get(k)?.as_array()?; if a.len() != 16 { return None; } a.iter().map(|x| x.as_f64().filter(|f| f.is_finite())).collect() };
-    Some(Groove { name, offsets: list("offsets")?.into_iter().map(|x| x.clamp(-0.5, 0.5)).collect(), accents: list("accents")?.into_iter().map(|x| x.clamp(0.0, 1.0)).collect() })
 }
 
 fn transform_op(o: &mut Open, a: &Args) -> Result<Out> {
@@ -577,7 +571,6 @@ fn grid(o: &mut Open, a: &Args) -> Result<Out> {
 
 pub struct HarmonyBar { pub bar: f64, pub chord: String, pub out_of_scale: Vec<String>, pub clashes: Vec<String>, pub notes: Vec<(String, usize)>, pub rough: f64, pub worst: f64, pub periodicity: f64, pub low: Vec<String> }
 pub struct Harmony { pub scale: Option<String>, pub bars: Vec<HarmonyBar>, pub bass_high: Vec<String> }
-fn uniq(v: impl Iterator<Item = String>) -> Vec<String> { let mut o: Vec<String> = vec![]; for x in v { if !o.contains(&x) { o.push(x); } } o }
 
 /// midiOps.ts harmony.
 pub fn harmony(s: &Song, bars: Option<&str>) -> Result<Harmony> {

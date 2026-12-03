@@ -421,19 +421,14 @@ impl Editor {
     /// most 16 ids). Some(None) takes a choice back to automatic; None leaves it.
     pub fn set_fx_look(&mut self, track: &str, key: &str, kind: Option<Option<&str>>, knobs: Option<Option<&[String]>>) {
         let Some(m) = self.fx_node(track).and_then(|d| Self::fx_map(&d, key)) else { return };
+        // An old project's Use Look in Project look (removed, Leo 2026-12-03) goes with the slot's next look write.
+        let _ = m.delete("lookFile");
         match kind { Some(Some(k)) => { m.insert("kind", k).unwrap(); } Some(None) => { let _ = m.delete("kind"); } None => {} }
         match knobs {
             Some(Some(k)) => { m.insert("knobs", llist(k.iter().take(16).map(|x| LoroValue::from(x.as_str())).collect())).unwrap(); }
             Some(None) => { let _ = m.delete("knobs"); }
             None => {}
         }
-        self.commit();
-    }
-    /// Use Look in Project (Leo 2026-12-03, CF): a look file (TOML, checked by the caller) shared with everyone in the
-    /// slot's `lookFile`; None takes it back out.
-    pub fn set_fx_look_file(&mut self, track: &str, key: &str, file: Option<&str>) {
-        let Some(m) = self.fx_node(track).and_then(|d| Self::fx_map(&d, key)) else { return };
-        match file { Some(f) if f.len() <= 16 * 1024 => { m.insert("lookFile", f).unwrap(); } Some(_) => return, None => { let _ = m.delete("lookFile"); } }
         self.commit();
     }
     /// A plug-in parameter's value (0..1), as a knob or the plug-in's window sets it. `commit` false while a drag goes on.

@@ -54,6 +54,11 @@ Like: Pro Tools Import Audio to Track / Live drag from the browser.
 - IMP-9: A clip imported onto a track where clips already play replaces what lies under it (the covered parts of
   those clips go), as Pro Tools and Live do.
 - IMP-10: With `--dry-run` or on any error, no file is copied into Audio Files.
+- IMP-11: Without `--at`, a WAV with a BWF time stamp lands at its recorded time from the project's Start Timecode
+  and keeps the stamp, as the app's import does; the last line says so ("Placed the file at its time stamp, from
+  00:00:02."). `--at` wins over the stamp.
+- IMP-12: A file is copied whole or not at all (a hidden part file first, then its name), and a one-shot trimmed
+  out of a long silent WAV keeps the original's name ("Click.wav", track and clip "Click").
 
 ## move, copy
 
@@ -375,6 +380,7 @@ bounce). Unit tests call `crate::run` or the Editor in `src/` tests. Read result
 | COM-13 | integration | `mix --active off`, `send`, `auto main`, `scene add` with --dry-run |
 | IMP-1..IMP-5, IMP-7, IMP-8 | integration | WAVs above; a MIDI track via `midi-track` |
 | IMP-6 | integration, mac-only | an .m4a with real togeda-render |
+| IMP-11, IMP-12 | integration | a WAV with a bext chunk (stamp 2 s); a click in 20 s of silence |
 | IMP-9, MOVE-6, COPY-3 | integration | clip at 1-5; import/move/copy a 1-bar clip to 3; check the first clip is cut |
 | IMP-10 | integration | `import --dry-run`; Audio Files unchanged |
 | MOVE-1..MOVE-5, COPY-1, COPY-2 | integration | two clips at 1 and 7; a second track |

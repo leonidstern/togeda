@@ -951,3 +951,23 @@ fn bad_note_extras_exit_2() {
         p.refused("notes", &[&format!("#{c}"), "--add", &format!(r#"[{{"pitch":"G3","at":1,"length":1,{extra}}}]"#)], 2);
     }
 }
+
+// ===================== bounce =====================
+
+// BOUNCE-1
+#[test]
+fn a_bounce_plays_the_snapshot_the_app_builds() {
+    let h = Home::new("bounce1");
+    let p = h.project();
+    keys_clip(&p);
+    p.good("mix", &["Keys", "--volume", "-6"]);
+    let dump = h.path("dump");
+    let fake = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fake-render/fake-render.sh");
+    let o = h.run_env(&["bounce", &p.dir, "--dry"], &[("TOGEDA_RENDER", fake.to_str().unwrap()), ("FAKE_RENDER_DUMP", &dump)]);
+    assert!(o.ok(), "{}", o.both());
+    let cli = std::fs::read(std::path::Path::new(&dump).join("0.esn1")).unwrap();
+    let op = editor_core::session::open(&p.file()).unwrap();
+    let frames = op.song.files.iter().map(|f| (f.hash.clone(), f.frames)).collect();
+    let app = editor_core::session::build_snapshot(&op.song, &op.tl, op.song.rate as u32, &frames);
+    assert!(cli == app.bytes, "the CLI's snapshot ({} bytes) differs from the app's ({} bytes)", cli.len(), app.bytes.len());
+}

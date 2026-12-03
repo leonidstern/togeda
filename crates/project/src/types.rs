@@ -17,9 +17,8 @@ pub struct Lane { pub id: String, pub name: String, pub by: String, pub src: Str
 pub struct Comp { pub id: String, pub s: f64, pub e: f64, pub lane: String, pub at: f64 }
 
 #[derive(Debug, Clone, Serialize, Default)]
-/// Configure's picture and knobs (the knobs are the card's pins too), and the look shared in the project (`lookFile`,
-/// Use Look in Project: a look file's TOML, Leo 2026-12-03 CF).
-pub struct Look { pub kind: Option<String>, pub knobs: Option<Vec<String>>, #[serde(skip_serializing_if = "Option::is_none")] pub file: Option<String> }
+/// Configure's picture and knobs (the knobs are the card's pins too).
+pub struct Look { pub kind: Option<String>, pub knobs: Option<Vec<String>> }
 #[derive(Debug, Clone, Serialize, Default)]
 pub struct Pads { pub mute: Vec<i64>, pub solo: Vec<i64> }
 
@@ -204,4 +203,16 @@ pub struct Song {
     pub roots_extra: Extra,
     #[serde(skip)]
     pub tempo: Option<TempoMap>,
+}
+
+/// The slot plays as if bypassed: the track is inactive, the slot is off, or its rack is.
+pub fn fx_off(t: &Track, s: &FxSlot) -> bool {
+    t.off || s.bypass || s.rack.as_ref().is_some_and(|r| t.racks.iter().any(|x| &x.id == r && x.bypass))
+}
+
+/// The notes a kit doesn't play: its muted pads, and with any solo on, every pad not soloed (model.ts `quietPads`).
+pub fn quiet_pitches(slot: &FxSlot) -> Vec<u8> {
+    let Some(p) = slot.pads.as_ref().filter(|_| slot.kit && !slot.bypass) else { return vec![] };
+    if p.mute.is_empty() && p.solo.is_empty() { return vec![]; }
+    (0u8..128).filter(|n| { let n = *n as i64; p.mute.contains(&n) || (!p.solo.is_empty() && !p.solo.contains(&n)) }).collect()
 }

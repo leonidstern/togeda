@@ -472,14 +472,11 @@ review.
 
 ## Version history
 
-**Go back to any point.** Togeda saves versions as you work. **Option+H**
-opens the History panel, and its **Versions** tab lists them. People who
-can only listen or comment see just this list.
+**Go back to any point you named.** **Option+H** opens the History panel,
+and its **Versions** tab lists the project's versions, with who saved each
+and when. People who can only listen or comment see just this list.
 
-- The Togeda app saves automatic versions on your Mac as you work. Online,
-  the list has the versions you name and the ones your reviews were sent
-  from.
-- **Save Version…** saves a named version now. In the Togeda app it also
+- **Save Version…** saves the project with a named version now. In the Togeda app it also
   makes the version's mix and uploads it, so everyone can listen to it in a
   browser. The toolbar shows how far it is.
 - **Preview** opens an older version read-only, at the spot that was
@@ -489,18 +486,19 @@ can only listen or comment see just this list.
 
 ![Ben deleted the Keys; Anna restores the version saved before](videos/history.mp4)
 
-Named versions are kept as long as the project exists. Automatic versions
-saved online before December 2026 stay too: from the last 30 days all of
-them, before that the last one of each day.
+Versions are kept as long as the project exists. Togeda doesn't make
+versions by itself: you save one when a moment matters, and Restore,
+Bring In and Use as Main save one of the project as it was first.
+Automatic versions saved online before December 2026 stay too: from the
+last 30 days all of them, before that the last one of each day.
 
 A version's **···** menu has **Rename…** and **Delete Version…**, for
-the project's owner. An automatic version you rename counts as named, so
-it's kept. A deleted version is gone for everyone, and the project itself
-doesn't change. A version a review was sent from can't be deleted, because
-reviewers listen to it.
+the project's owner. A deleted version is gone for everyone, and the
+project itself doesn't change. A version a review was sent from can't be
+deleted, because reviewers listen to it.
 
-A project only on your Mac keeps the newest 50 automatic versions and every
-named one in its `.togeda` file, so a copy on another Mac sees the same list
+A project only on your Mac keeps its versions in its `.togeda` file, so a
+copy on another Mac sees the same list
 ([Alternatives and versions](03-togeda-app.md#alternatives-and-versions)).
 
 ![A version's menu: Bring Back Tracks…, Rename… and Delete Version…](images/version-menu.png)

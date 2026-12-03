@@ -22,6 +22,8 @@ pub const MAIN_OUT: &str = "master";
 /// else edits a project).
 pub const TRACK_KEYS: &[&str] = &["kind", "name", "color", "volumeDb", "pan", "mute", "id", "tb", "out", "in", "group", "closed", "vca", "vcaOf", "mix", "safe", "off", "midi", "role", "protect", "deleted", "fx", "kitFrom"];
 pub const TRACK_PREFIXES: &[&str] = &["lane:", "comp:", "cmp:", "send:", "fx:", "rack:", "auto:"];
+/// `lookFile` was Use Look in Project's look (removed, Leo 2026-12-03): an old project's is ignored here, kept out of
+/// `extra`, and dropped by the slot's next Configure write (`set_fx_look`).
 pub const FX_KEYS: &[&str] = &["plugin", "name", "vendor", "format", "bypass", "state", "sh", "by", "pos", "rack", "kind", "knobs", "lookFile", "preset", "folded", "inst", "kit", "padMute", "padSolo", "was", "offers", "padOn", "deleted"];
 pub const FX_PREFIXES: &[&str] = &["p:"];
 pub const RACK_KEYS: &[&str] = &["name", "bypass", "folded", "macros", "devices", "mc", "preset", "deleted"];
@@ -72,7 +74,6 @@ pub(crate) fn read_fx(d: &V) -> Vec<FxSlot> {
             look: Look {
                 kind: or_str(mget(m, "kind")),
                 knobs: or(&PEER.knobs, mget(m, "knobs")).map(|v| v.as_array().unwrap().iter().map(|s| s.as_str().unwrap().to_string()).collect()),
-                file: or_str(mget(m, "lookFile")).filter(|f| f.len() <= 16 * 1024),
             },
             preset: or(&PEER.preset_ref, mget(m, "preset")), folded: truthy(mget(m, "folded")), inst: is_true(mget(m, "inst")), kit,
             pads: kit.then(|| Pads {
@@ -277,7 +278,8 @@ fn read_clip(id: &str, c: &V, ctx: &Ctx) -> Option<Clip> {
     let mut gp: Vec<(f64, f64)> = or(&PEER.gain_pts, mget(c, "gp")).map(|v| v.as_array().unwrap().iter().map(|p| (p[0].as_f64().unwrap(), p[1].as_f64().unwrap())).collect()).unwrap_or_default();
     gp.sort_by(|a, b| sorted_cmp(a.0, b.0));
     let midi = is_true(mget(c, "midi"));
-    let (mut notes, mut ml, mut nl, mut alias, mut cc) = (None, None, false, None, None);
+    let ml = read_ml(c); // a MIDI clip's loop in ticks, a looping audio clip's [start, length] in source frames
+    let (mut notes, mut nl, mut alias, mut cc) = (None, false, None, None);
     if midi {
         let mut ns: Vec<Note> = vec![];
         let mut lanes: BTreeMap<String, Vec<(f64, f64)>> = BTreeMap::new();
@@ -292,12 +294,9 @@ fn read_clip(id: &str, c: &V, ctx: &Ctx) -> Option<Clip> {
         }
         sort_notes(&mut ns);
         notes = Some(ns);
-        ml = read_ml(c);
         nl = is_true(mget(c, "nl"));
         alias = text(mget(c, "alias"));
         cc = (!lanes.is_empty()).then_some(lanes);
-    } else {
-        ml = read_ml(c); // a looping audio clip: [start, length] in source frames
     }
     let offers_list = mget(c, "offers").map(|_| or(&PEER.sound_offers, mget(c, "offers")).unwrap_or(Value::Array(vec![])));
     let (mut offers, mut offer_on) = (None, None);

@@ -135,6 +135,9 @@ Duration, Transpose).
   third of a step; `--ends` also quantizes note ends; lengths stay otherwise.
 - XF-3: quantize `--groove <name> --feel 0-1` moves notes to the kept groove's 16 offsets and pulls velocities
   toward its accents; an unknown groove is not_found (3) and lists the kept ones.
+- XF-19: quantize (grid or groove) lands exactly where the piano roll's Quantize does (one shared
+  `project::music`): a note half a step from a grid line goes away from the bar line it counts from, and `--ends`
+  with a groove moves each end to its own 16th's place in the groove.
 - XF-4: velocity: a ramp from `--from` (40) to `--to` (120) across the notes' starts (Logic Crescendo).
 - XF-5: spread: velocities around their middle by `--width` % (100 keeps them), `--shift`, `--scatter`
   (seeded per note id); `--of chance` does the same to chance in % (100 % clears it).
@@ -340,6 +343,11 @@ Like: Live 12 Generators/Transformations (Recombine, Span) on one clip / Logic D
 - VARY-4: an unknown `--accents` value or a value out of range (`--busier`, `--sparser`, `--ghosts` 0-1, `--swing`
   0.5-0.67) is usage (2), never clamped; an audio clip is refused.
 
+## bounce
+
+- BOUNCE-1: `bounce` hands togeda-render the snapshot the app builds for the same project
+  (`togeda_snapshot::song::input`), byte for byte: notes as played (chance, repeats), a kit's muted pads, the mix.
+
 ## pattern
 
 Like: Logic Drummer / Live's Groove Pool and drum-rack clips from a pack.
@@ -400,7 +408,7 @@ or the clip's `nl`), saved, then the binary run on it. "fake-render": TOGEDA_REN
 | CC-1..6 | integration | MIDI clip; an audio clip |
 | SCALE-1..5 | integration | new project |
 | XF-1..15, XF-17, XF-18 | integration | 1-bar clip with known off-grid notes; scale set for XF-6, XF-12 |
-| XF-2..15 values | unit | `midi::transform` on fixed notes (pure, no project) |
+| XF-2..15, XF-19 values | unit | `midi::transform` on fixed notes (pure, no project) |
 | XF-3 | integration | meta `grooves` written by unit fixture (or `music --groove-to`, mac-only) |
 | XF-16 | integration | `groove save` first (TOGEDA_PATTERNS in temp) |
 | BARS-1..6 | integration | MIDI track, a 2-bar clip |
@@ -419,6 +427,7 @@ or the clip's `nl`), saved, then the binary run on it. "fake-render": TOGEDA_REN
 | GROOVE-1..4 | integration | TOGEDA_PATTERNS in temp |
 | VARY-1..2, VARY-4 | integration | drum clip, fixed --seed |
 | VARY-3 | integration | locked notes fixture |
+| BOUNCE-1 | integration | a MIDI clip with a chance note; the stand-in togeda-render keeps the snapshot (FAKE_RENDER_DUMP) |
 | PAT-1..3 | integration | a saved part from GROOVE-1; a project with Kick/Snare/Hat tracks |
 | PAT-4, PAT-5 | integration | a fake take file in TOGEDA_PATTERNS (gmd-… JSON) |
 | KITT-1, KITT-2, KITT-4..6 | integration | fake-render; two MIDI tracks of one-shots |

@@ -1,5 +1,6 @@
 //! The Versions tab (web arrange/ui/Collab.tsx Versions, collab.ts saveVersion/renameVersion/deleteVersion/restoreHere):
-//! the project's named and auto versions, newest on top, each with a ··· menu: Preview, Restore, Rename…, Delete
+//! the project's versions (named ones, "Before restoring…" and the like; no auto versions since Leo 2026-12-03,
+//! "drop"), newest on top, each with a ··· menu: Preview, Restore, Rename…, Delete
 //! Version…. Save Version… (File menu, and the tab's top button) names the project as it is now. Asking happens in
 //! place: a name field for Save and Rename, a question with its buttons for Restore and Delete.
 //!
@@ -11,7 +12,7 @@
 //! over the list says how far it is, and a version with a mix has Listen, which plays the mix to this person in the
 //! place of Preview (the banner then has Back only).
 use super::state::Doc;
-use crate::kit::{theme, Checkbox, FieldEvent, Menu, MenuItem, Push, TextField, Tone};
+use crate::kit::{theme, FieldEvent, Menu, MenuItem, Push, TextField, Tone};
 use editor_core::versions as logic;
 use gpui::{
     anchored, deferred, div, point, prelude::*, px, App, Context, Entity, FontWeight, MouseButton, MouseDownEvent, SharedString,
@@ -31,8 +32,6 @@ pub struct VersionsPanel {
     menu: Option<(String, (f32, f32))>,
     /// Focus the name field on the next draw (Save Version…, Rename…), so typing never reaches the timeline's keys.
     want_focus: bool,
-    /// Named versions only (the checkbox over the list), kept per person.
-    named_only: bool,
     _subs: Vec<Subscription>,
 }
 
@@ -66,7 +65,7 @@ impl VersionsPanel {
                 FieldEvent::Changed(_) => {}
             }),
         ];
-        VersionsPanel { doc, ask: None, field, menu: None, want_focus: false, named_only: crate::prefs::get_bool("namedVersionsOnly").unwrap_or(false), _subs: subs }
+        VersionsPanel { doc, ask: None, field, menu: None, want_focus: false, _subs: subs }
     }
 
     fn version(&self, id: &str, cx: &App) -> Option<LocalVersion> { self.doc.read(cx).versions().find(|v| v.id == id).cloned() }
@@ -91,6 +90,16 @@ impl VersionsPanel {
         let Some(ask) = self.ask.clone() else { return };
         let r = self.doc.update(cx, |d, cx| {
             let r = match &ask { Ask::Save => logic::save_named(&mut d.edit, &name), Ask::Rename(id) => logic::rename(&mut d.edit, id, &name), _ => return None };
+            // Save Version is a Save too: the project and its new version go into the file (explicit save, Leo
+            // 2026-12-03); a file an agent holds just now keeps it unsaved, said on the status line.
+            let r = match r {
+                Ok(line) if ask == Ask::Save => match d.edit.try_save() {
+                    Ok(true) => Ok(line),
+                    Ok(false) => Ok(format!("{line} Not saved yet: an agent is writing this project.")),
+                    Err(e) => Ok(format!("{line} {}", editor_core::edit::save_problem(&e))),
+                },
+                r => r,
+            };
             // A named version of an online project gets its mix for listening (online.rs).
             if ask == Ask::Save && r.is_ok()
                 && let Some(v) = d.versions().filter(|v| v.kind == "named").max_by(|a, b| a.at.total_cmp(&b.at)) { let id = v.id.clone(); d.online.saved(id); }
@@ -240,16 +249,13 @@ impl Render for VersionsPanel {
             (o.mixes.clone(), o.listen.clone(), o.making.as_ref().map(|m| m.lock().unwrap().clone()))
         };
         let ask = self.ask.clone().map(|a| self.asking(&a, cx));
-        let named_only = self.named_only;
-        // A card per version (web Collab.tsx Versions): its name (an auto version its time), when and who, then
-        // Listen (a mix to hear), Preview, Restore and ··· (Bring Back Tracks…, Rename Version…, Delete Version…).
-        let rows = list.into_iter().filter(|v| !named_only || v.kind == "named").enumerate().map(|(i, v)| {
+        // A card per version (web Collab.tsx Versions): its name, when and who, then Listen (a mix to hear), Preview,
+        // Restore and ··· (Bring Back Tracks…, Rename Version…, Delete Version…).
+        let rows = list.into_iter().enumerate().map(|(i, v)| {
             let title = match v.name.clone().filter(|n| !n.is_empty()) { Some(n) => n, None if v.kind == "restore" => "Restored".into(), None => when_at(v.at) };
-            let named = v.kind != "auto" || v.name.is_some();
-            let line = match (named, v.by.trim()) {
-                (true, "") => when_at(v.at),
-                (true, by) => format!("{} · {by}", when_at(v.at)),
-                (false, by) => by.to_string(),
+            let line = match v.by.trim() {
+                "" => when_at(v.at),
+                by => format!("{} · {by}", when_at(v.at)),
             };
             let (pid, rid, mid) = (v.id.clone(), v.id.clone(), v.id.clone());
             let on = previewing.as_deref() == Some(v.id.as_str());
@@ -266,7 +272,7 @@ impl Render for VersionsPanel {
             });
             div().id(("version", i)).flex().flex_col().gap(theme::sp(1.)).px(theme::sp(2.)).py(theme::sp(2.)).rounded(px(theme::R2)).bg(theme::c(theme::FILL_2))
                 .when(on, |d| d.border_1().border_color(theme::c(theme::FILL_4)))
-                .child(div().when(named, |d| d.font_weight(FontWeight::MEDIUM)).child(title))
+                .child(div().font_weight(FontWeight::MEDIUM).child(title))
                 .when(!line.is_empty(), |d| d.child(div().text_size(px(theme::T_SM)).text_color(theme::c(theme::FG_2)).child(line)))
                 .child(div().flex().flex_wrap().items_center().justify_end().gap(theme::sp(1.5))
                     .children(listen)
@@ -290,22 +296,17 @@ impl Render for VersionsPanel {
             deferred(anchored().position(point(px(at.0), px(at.1))).child(div().occlude().child(Menu::new("ver-menu", items).min_w(160.).on_close(close))))
         });
         let empty = rows.is_empty();
-        let view = cx.entity().downgrade();
         div()
             .id("versions")
             .flex()
             .flex_col()
             .flex_1()
             .min_h_0()
-            .child(div().flex_none().px(theme::sp(3.)).pb(theme::sp(1.5)).child(Checkbox::new("named-only", "Named versions only", named_only).on_toggle(move |on, _, cx| {
-                crate::prefs::set("namedVersionsOnly", on.into());
-                view.update(cx, |p, cx| { p.named_only = on; cx.notify(); }).ok();
-            })))
             .children(ask)
             .children(making.map(|m| div().flex_none().px(theme::sp(2.)).pt(theme::sp(2.)).text_size(px(theme::T_XS)).text_color(theme::c(theme::FG_2)).child(m)))
             .child(if empty {
                 div().flex_1().px(theme::sp(3.)).py(theme::sp(3.)).text_size(px(theme::T_SM)).text_color(theme::c(theme::FG_2))
-                    .child(if named_only { "No named versions yet. Save Version… names one." } else { "No versions yet. Togeda saves one by itself as you work; Save Version… names one." }).into_any_element()
+                    .child("No versions yet. Save Version… saves the project under a name.").into_any_element()
             } else {
                 div().id("versions-list").flex().flex_col().gap(theme::sp(2.)).px(theme::sp(2.5)).pt(theme::sp(1.5)).pb(theme::sp(4.)).overflow_y_scroll().flex_1().children(rows).into_any_element()
             })

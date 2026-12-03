@@ -2,7 +2,7 @@
 //! its file changed on disk since (the window wrote it, another togeda), so repeated commands skip reading the
 //! zip, importing the Loro documents and reading the song. A failed run, a `--dry-run` and a command that left
 //! unsaved edits in the document drop the project: the next command opens the file again.
-use crate::project::{freshen, open_with, stamp, Open};
+use crate::project::{freshen, open_from, open_with, stamp, Open};
 use crate::util::SERVING;
 use anyhow::Result;
 use std::path::{Path, PathBuf};
@@ -17,11 +17,19 @@ unsafe impl Send for Slot {}
 /// Projects a serve keeps at most (the oldest go first when it has more).
 const MAX: usize = 8;
 static KEPT: Mutex<Vec<(PathBuf, (f64, i64), Slot)>> = Mutex::new(Vec::new());
+/// Projects this run read from the window's copy of unsaved edits: `put` doesn't keep them.
+static NOT_KEPT: Mutex<Vec<PathBuf>> = Mutex::new(Vec::new());
 
 /// The project to run on: the one kept for `file` when the file is as it was left, else the file opened again.
 pub fn take(path: &str, file: &Path) -> Result<Open> {
     if !SERVING.load(Ordering::Relaxed) { return open_with(path, true); }
-    freshen(file);
+    // The window's unsaved edits: read from its copy (a kept project can't know them), and not kept after the run (the
+    // person may still Don't Save them; the file wouldn't tell).
+    if let Some(copy) = freshen(file) {
+        KEPT.lock().unwrap_or_else(|e| e.into_inner()).retain(|(f, _, _)| f != file);
+        NOT_KEPT.lock().unwrap_or_else(|e| e.into_inner()).push(file.to_path_buf());
+        return open_from(path, Some(copy));
+    }
     let now = stamp(file);
     let kept = { let mut k = KEPT.lock().unwrap_or_else(|e| e.into_inner()); k.iter().position(|(f, _, _)| f == file).map(|i| k.remove(i)) };
     if let Some((_, at, Slot(mut o))) = kept {
@@ -53,6 +61,7 @@ pub fn put(o: Open) {
     // The file as this project last read or saved it, not as it is now: a write by someone else since (the window,
     // another togeda) makes the next command open the file again instead of taking this copy as current.
     let Some(at) = o.read else { return };
+    { let mut n = NOT_KEPT.lock().unwrap_or_else(|e| e.into_inner()); if let Some(i) = n.iter().position(|f| *f == o.file) { n.remove(i); return; } }
     let mut k = KEPT.lock().unwrap_or_else(|e| e.into_inner());
     k.retain(|(f, _, _)| *f != o.file);
     if k.len() >= MAX { k.remove(0); }

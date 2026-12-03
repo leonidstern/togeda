@@ -45,6 +45,8 @@ pub struct Opened {
     pub id: String,
     /// Where each arrangement clip's audio starts inside its file, in beats of the project tempo.
     pub offsets: HashMap<String, f64>,
+    /// The plug-in settings to start the chains with when they aren't the file's (the window's unsaved ones).
+    pub plugins: Option<std::collections::BTreeMap<String, Vec<u8>>>,
 }
 
 /// A `.togeda` file, or a project folder holding one (the Backups folder is not looked at).
@@ -78,7 +80,18 @@ pub fn open(p: &Path) -> Result<Opened> {
     let stem = path.file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_else(|| "project".into());
     let id = song.project_id.clone().unwrap_or(stem);
     let offsets = offsets_of(&song);
-    Ok(Opened { song, tl, path, folder, id, offsets })
+    Ok(Opened { song, tl, path, folder, id, offsets, plugins: None })
+}
+
+/// The same for the project as the window holds it (unsaved edits included: the file changes only on Save), so the
+/// engine plays what the person sees when a tab comes to the front or the engine starts again.
+pub fn opened_from(path: &Path, song: Song, plugins: std::collections::BTreeMap<String, Vec<u8>>) -> Opened {
+    let tl = song.timeline();
+    let folder = path.parent().map(Path::to_path_buf).unwrap_or_default();
+    let stem = path.file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_else(|| "project".into());
+    let id = song.project_id.clone().unwrap_or(stem);
+    let offsets = offsets_of(&song);
+    Opened { song, tl, path: path.to_path_buf(), folder, id, offsets, plugins: Some(plugins) }
 }
 
 /// Where each arrangement clip's audio starts inside its file, in beats of the project tempo.
@@ -111,89 +124,15 @@ pub fn build_snapshot_with(song: &Song, tl: &Project, rate: u32, frames: &HashMa
     snapshot::build(&snapshot_input(song, tl, rate, frames, patch))
 }
 
-/// What the snapshot is built from (`build_snapshot_with` without the last step).
+/// What the snapshot is built from (`build_snapshot_with` without the last step): `snapshot::song::input`, plus the
+/// sounds an agent offered for clips (their lengths are known, so one can be heard without a rebuild).
 pub fn snapshot_input(song: &Song, tl: &Project, rate: u32, frames: &HashMap<String, f64>, patch: impl FnOnce(&mut snapshot::SnapshotInput)) -> snapshot::SnapshotInput {
-    let by_id: HashMap<&str, &project::types::Track> = song.tracks.iter().map(|t| (t.id.as_str(), t)).collect();
-    let scale = rate as f64 / song.rate.max(1.0);
-    let fpt = (60.0 / 120.0 / project::PPQ) * rate as f64;
-    let fpt_song = (60.0 / 120.0 / project::PPQ) * song.rate;
-    let by_clip: HashMap<&str, &project::types::Clip> = song.clips.iter().map(|c| (c.id.as_str(), &**c)).collect();
-    // One pass: each track and clip row is made from the timeline view and finished from the full reader as it goes.
-    let mut input = snapshot::adapter::from_project_with(tl, rate as f64, &|h| frames.get(h).copied(), &mut |t| {
-        let Some(s) = by_id.get(t.id.as_str()) else { return };
-        t.volume_db = s.volume_db;
-        t.pan = s.pan;
-        t.mute = s.mute;
-        t.off = s.off;
-        t.safe = s.safe;
-        // An instrument first on a MIDI track plays the notes (and hears the lanes), not the test tone.
-        t.instrument = s.midi && s.fx.iter().find(|f| !project::edit::is_note_fx(f)).is_some_and(|f| f.inst && !crate::chains::fx_off(s, f));
-        // (MIDI devices before it play into it: DEV-12.)
-        // A kit's muted pads (and, with a solo on, every pad not soloed) make no sound (model.ts `quietPads`).
-        t.quiet_pitches = s.fx.iter().find(|f| f.kit && !f.bypass).map(crate::kitpads::quiet_pitches).unwrap_or_default();
-        t.side = project::edit::side_of(s);  // a user device's sidechain
-    }, &mut |c| {
-        let Some(sc) = by_clip.get(c.id.as_str()) else { return };
-        c.span.o = (sc.span.o * scale).round();
-        c.span.n = (sc.span.n * scale).round();
-        c.gain_db = sc.gain_db;
-        c.mute = sc.mute;
-        // Everything else the engine reads of a clip (engine.ts fill): fades, gain line, crossfade, channel, order.
-        c.ct = sc.ct;
-        c.ch = sc.ch.map(|n| n as i32);
-        c.fades = sc.fades.as_ref().and_then(|v| serde_json::from_value::<(f64, f64, snapshot::input::Shape, snapshot::input::Shape)>(v.clone()).ok())
-            .map(|(i, o, a, b)| ((i * scale).round(), (o * scale).round(), a, b));
-        c.gp = sc.gp.iter().map(|&(f, db)| (f * scale, db)).collect();
-        c.xf = sc.xf.map(|x| x * scale);
-        c.xs = sc.xs.as_deref().and_then(|x| serde_json::from_value(serde_json::Value::String(x.into())).ok());
-        // A looping audio clip (pick 28): its loop (start, length) in the file's frames, which snapshot::audio_loops plays pass by pass.
-        if !c.midi { c.ml = sc.ml.filter(|_| sc.blob.is_some()).map(|(a, b)| ((a * scale).round(), (b * scale).round())); }
-        // A Time clip starts on its anchor frame while the tempo map is the one it was anchored under (Model.clipFrame).
-        if let (Some(tf), Some(m)) = (&sc.tf, &song.tempo) {
-            if tf.0 == sc.span.s && tf.2 == project::edit::map_hash(m) { c.frame = Some(tf.1 * scale); }
+    snapshot::song::input(song, tl, rate, frames, |input| {
+        for h in crate::offers::files_of(song) {
+            if let Some(f) = frames.get(&h) { input.files.entry(h).or_insert(*f); }
         }
-        if !c.midi && sc.warp.is_some() {
-            // Warped audio plays its render (snapshot warp.rs); markers are in the file's own frames.
-            c.warp = sc.warp.as_ref().map(|w| snapshot::warp::WarpIn { on: w.on, mode: w.mode.clone(), transpose: w.transpose, formants: w.formants });
-            c.wb = sc.wb;
-            c.wm = sc.wm.iter().map(|m| (m.f * scale, m.b)).collect();
-        }
-        if c.midi {
-            c.length_ticks = Some(c.span.n / fpt);
-            // What plays in the clip's whole range: its loop repeated, note ops applied, each note's own velocity,
-            // chance, velocity range and deactivation (model.ts playedIn; engine.ts midiNotes rolls them).
-            let (a, b) = (sc.span.o / fpt_song, (sc.span.o + sc.span.n) / fpt_song);
-            c.notes = project::edit::played_in(sc.notes.as_deref().unwrap_or(&[]), sc.ml, a, b).into_iter().map(|n| snapshot::input::NoteIn {
-                id: n.id, p: n.p as f64, t: n.t, d: n.d, v: n.v as f64, c: n.c, r: n.r, off: n.off,
-            }).collect();
-            // Controller lanes stay raw: the writer reads each piece's own window (`ccEvents(c, a, b)`).
-            c.cc = vec![];
-            c.cc_lanes = sc.cc.clone();
-            c.ml = sc.ml;
-        }
-    });
-    input.note_seed = 1; // Engine.noteSeed starts at 1; the live session rerolls it on each play
-    mix_of(song, &mut input);
-    // The sounds an agent offered for clips: their lengths are known, so one can be heard without a rebuild.
-    for h in crate::offers::files_of(song) {
-        if let Some(f) = frames.get(&h) { input.files.entry(h).or_insert(*f); }
-    }
-    // The tempo map: clips, notes and automation land on its frames, and warped clips render through it.
-    if let Some(m) = &song.tempo { input.bpm = m.bpm0; input.tempo = m.points.clone(); }
-    snapshot::autos::apply(song, &mut input); // volume and pan lanes in Read (lanes/)
-    // Takes play through the comp, at the model's own ticks (the timeline's beats are rounded).
-    input.comps = song.tracks.iter().filter(|t| !t.lanes.is_empty()).flat_map(|t| {
-        project::edit::Editor::comp_pieces(song, t, None).into_iter().map(|(c, s, e)| snapshot::input::CompIn { track: t.id.clone(), clip: c.id.clone(), s, e })
-    }).collect();
-    patch(&mut input);
-    // Warped clips play their renders, whose lengths the first pass learns (togeda.ts `snapshot`: a second pass with
-    // `renderFrames`), so a clip that plays to the render's end gets no declick tail.
-    if input.clips.iter().any(|c| !c.midi && c.warp.as_ref().is_some_and(|w| w.on)) || input.launch.iter().any(|p| p.warped) {
-        for r in snapshot::build(&input).renders {
-            if r.map.len() >= 2 { input.files.insert(r.key.clone(), (r.map[r.map.len() - 2] - r.map[0]).round()); }
-        }
-    }
-    input
+        patch(input);
+    })
 }
 
 /// How the app makes each warped clip's render the snapshot names (it streams the clip until the render is made).
@@ -201,31 +140,6 @@ pub fn renders_of(built: &snapshot::Built) -> Vec<applink::msg::RenderSpec> {
     built.renders.iter().map(|r| applink::msg::RenderSpec {
         key: r.key.clone(), blob: r.blob.clone(), map: r.map.clone(), mode: r.mode, transpose: r.transpose, formants: r.formants,
     }).collect()
-}
-
-/// The mix around the clips, which the timeline's `Project` doesn't carry: group and VCA tracks (after the audio
-/// tracks, so the audio tracks keep their places), returns, sends, each track's Output and Main's volume.
-fn mix_of(song: &Song, input: &mut snapshot::SnapshotInput) {
-    let fields = |t: &project::types::Track, ret: bool| snapshot::input::TrackIn {
-        id: t.id.clone(), ret, vca: t.vca, off: t.off, mute: t.mute, safe: t.safe, vca_of: t.vca_of.clone(),
-        pan: t.pan, volume_db: t.volume_db,
-        sends: t.sends.iter().map(|(r, (db, pre))| (r.clone(), *db, *pre)).collect(),
-        side: project::edit::side_of(t),
-        ..Default::default()
-    };
-    let by_id: HashMap<&str, &project::types::Track> = song.tracks.iter().map(|t| (t.id.as_str(), t)).collect();
-    for t in &mut input.tracks {
-        if let Some(s) = by_id.get(t.id.as_str()) {
-            t.vca_of = s.vca_of.clone();
-            t.sends = s.sends.iter().map(|(r, (db, pre))| (r.clone(), *db, *pre)).collect();
-        }
-    }
-    for t in song.tracks.iter().filter(|t| t.group || t.vca) {
-        input.tracks.push(fields(t, false));
-    }
-    input.returns = song.returns.iter().map(|r| fields(r, true)).collect();
-    input.routes = song.routes.iter().map(|(id, r)| (id.clone(), r.to.clone())).collect();
-    input.master_db = Some(song.main.as_ref().map_or(0.0, |m| m.volume_db));
 }
 
 /// The snapshot's tracks in its order (the app's meters come in this order, then Main).
@@ -419,7 +333,7 @@ pub async fn connect_counting(op: &Opened, data_dir: &Path, buffer: u32, loading
     let rate = rate as u32;
     for f in frames.values_mut() { *f *= rate as f64; }  // seconds until now: the engine's frames
 
-    let states = Arc::new(project::read_parts(&op.path).map(|p| p.plugins).unwrap_or_default());
+    let states = Arc::new(match &op.plugins { Some(p) => p.clone(), None => project::read_parts(&op.path).map(|p| p.plugins).unwrap_or_default() });
     let chains = Arc::new(Mutex::new(Chains::default()));
     // Safe mode (safe.rs): the app ended twice in a row while this project's plug-ins loaded.
     let safe_ask = crate::safe::on_open(&op.id);

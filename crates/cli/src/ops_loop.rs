@@ -2,6 +2,7 @@
 //! `loop`: a clean loop from a long recording (web/src/arrange/loops.ts through loopPlace.ts, togeda.ts `loopsIn`).
 //! `loop <project> <#clip>` lists a clip's loops and `--pick` makes one; `loop <audio file>` lists a recording's
 //! loops (`--import <project> --pick <n>` brings it in first). `loop --in <folder> --save <folder>` saves a folder's best loops as WAVs.
+use crate::project::song;
 use crate::args::Args;
 use crate::hits::{audio_paths, pcm_of, render_json, RATE};
 use crate::json::{arr, n, num, obj, s, J};
@@ -18,8 +19,6 @@ use togeda_project::tempo::{WarpMap, WarpMarker, PPQ};
 use togeda_project::types::{Span, Warp};
 
 fn t(x: impl Into<String>) -> Result<Out> { Ok(Out::Text(x.into())) }
-fn song(o: &Open) -> std::rc::Rc<togeda_project::Song> { o.ed.song() }
-fn r1(x: f64) -> f64 { round_to(x, 1) }
 
 pub const OPS_LOOP: &[Op] = &[
     Op { name: "loop", usage: "loop <project> <#clip> | loop <audio file> [--import <project>] | loop --in <folder> --save <folder> [--per 2] [--min 85] … [--bars 1,2,3,4,6,8,12,16] [--beats 4] [--max 8] [--pick <n> [--track <name|new>] [--at <bar>] [--times 4 | --to <bar>] [--xf 15 | --wrap [ms]] [--mode complex|repitch|beats] [--no-warp]]", write: true,
@@ -351,19 +350,6 @@ fn bext_chunk(description: &str, channels: usize) -> Vec<u8> {
     out
 }
 /// togeda.ts `floatWav(chs, chunk)`: a 32-bit float WAV at 48 kHz with `chunk` before the data.
-fn float_wav_with(chs: &[Vec<f32>], chunk: &[u8]) -> Vec<u8> {
-    let (k, n) = (chs.len(), chs[0].len());
-    let data = n * 4 * k;
-    let total = 12 + 24 + chunk.len() + 8 + data;
-    let mut b = Vec::with_capacity(total);
-    b.extend(b"RIFF"); b.extend(((total - 8) as u32).to_le_bytes()); b.extend(b"WAVE");
-    b.extend(b"fmt "); b.extend(16u32.to_le_bytes()); b.extend(3u16.to_le_bytes()); b.extend((k as u16).to_le_bytes());
-    b.extend(48000u32.to_le_bytes()); b.extend((48000u32 * 4 * k as u32).to_le_bytes()); b.extend((4 * k as u16).to_le_bytes()); b.extend(32u16.to_le_bytes());
-    b.extend(chunk);
-    b.extend(b"data"); b.extend((data as u32).to_le_bytes());
-    for i in 0..n { for c in chs { b.extend(c[i].to_le_bytes()); } }
-    b
-}
 
 fn walk_audio(d: &Path, to: &Path, takes: &mut Vec<std::path::PathBuf>) {
     if resolve(&d.to_string_lossy()) == resolve(&to.to_string_lossy()) { return; }
@@ -458,7 +444,7 @@ pub fn loop_folder(rest: &[String], dry: bool) -> Result<Out> {
                     o2
                 }).collect();
                 let chunk = bext_chunk(&format!("{take} bars {}-{}", x.bar + 1, x.bar + x.bars), chs.len());
-                std::fs::write(&out, float_wav_with(&chs, &chunk))?;
+                std::fs::write(&out, float_wav(&chs, &chunk))?;
                 lines.push(format!("saved {}  (score {})", basename(&out), num(js_round(x.score))));
                 saved += 1;
             }

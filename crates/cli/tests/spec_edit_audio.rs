@@ -550,3 +550,38 @@ fn export_dawproject_json_result_is_the_object() {
     assert!(j["result"].is_object(), "{j}");
     assert_eq!(j["result"]["audioFiles"], 1);
 }
+
+// ---------- import: time stamps and names (the app's path) ----------
+
+/// A 4 s mono WAV at 48 kHz, sounding throughout, with a BWF time stamp `secs` after midnight.
+fn stamped(e: &Env, name: &str, secs: u64) -> String {
+    let mut bext = vec![0u8; 602];
+    bext[338..346].copy_from_slice(&(secs * 48_000).to_le_bytes());
+    let b = togeda_project::audio::pcm_wav(1, 48_000, 16, 4 * 48_000, &[(b"bext", bext)], |i| if i % 2 == 1 { 0x20 } else { 0 });
+    let p = e.root.join(name);
+    std::fs::write(&p, b).unwrap();
+    p.to_string_lossy().to_string()
+}
+// IMP-11
+#[test]
+fn a_stamped_wav_lands_at_its_time_unless_at_is_given() {
+    let e = Env::new("imp11");
+    let w = stamped(&e, "Dialog.wav", 2);
+    let r = e.go("import", &[&w]);
+    assert!(r.out.contains("Dialog → Dialog at 2.1.1"), "2 s at 120 BPM is bar 2: {}", r.out);
+    assert!(r.out.trim_end().ends_with("Placed the file at its time stamp, from 00:00:02."), "{}", r.out);
+    let r = e.go("import", &[&w, "--track", "new", "--at", "3"]);
+    assert!(r.out.contains("at 3.1.1") && !r.out.contains("time stamp"), "{}", r.out);
+}
+// IMP-12
+#[test]
+fn a_trimmed_one_shot_keeps_its_name_and_nothing_half_written_is_left() {
+    let e = Env::new("imp12");
+    let rate = 48_000usize;
+    let b = togeda_project::audio::pcm_wav(1, rate as u32, 16, (20 * rate) as u32, &[], |i| if (5 * rate..5 * rate + rate / 10).contains(&(i / 2)) && i % 2 == 1 { 0x40 } else { 0 });
+    let p = e.root.join("Click.wav");
+    std::fs::write(&p, b).unwrap();
+    let r = e.go("import", &[p.to_str().unwrap()]);
+    assert!(r.out.starts_with("Click → Click at "), "{}", r.out);
+    assert_eq!(e.audio_files(), vec!["Click.wav".to_string()], "the original's name, no part files");
+}

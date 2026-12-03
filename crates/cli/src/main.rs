@@ -73,7 +73,7 @@ mod view;
 use anyhow::{bail, Result};
 use args::Args;
 use json::*;
-use ops_core::{find_op, Out, OPS};
+use ops_core::{find_op, Out};
 use project::*;
 use std::sync::atomic::{AtomicBool, Ordering};
 use util::*;
@@ -113,7 +113,24 @@ const CODES: &str = "2 usage, 3 not_found, 4 locked, 5 busy, 1 failed";
 const PLUGINS_LINE: &str = "togeda plugins [<search>]   the plug-ins on this Mac (AU, VST3, CLAP), for fx add";
 const NEW_LINE: &str = "togeda new <folder> [--name <name>] [--from <project> [--sections]] [--force]   a new project folder (Audio 1, 120 BPM), or a template's tracks, plug-ins and mix with no audio; refuses a name like an existing project's (a variant is an alternative: togeda alt)";
 
-fn help_lines() -> Vec<String> {
+/// Commands outside the op tables (each has its own dispatch in `run`).
+const GLOBAL_LINES: &[&str] = &[
+    r#"togeda help [<command>]   every command, or one command's usage and what it does"#,
+    r#"togeda similar <audio file | project> [--in <folder>] [--by timbre|rhythm|harmony] [--max n]   the closest files in your library (sound places, ~/Music, Freesound downloads) by sound, rhythm and harmony"#,
+    r#"togeda sounds <words…> [--in dir] [--bpm n] [--key Am] [--min s] [--max s] [--tempo] [--like <file> [--by timbre|rhythm|harmony]] [--import <project> [--pick 1,3] [--track t] [--at bar] [--no-warp] [--no-key]]   find audio in your Places, ~/Music, ~/Splice; imported loops follow the project's tempo and key"#,
+    r#"togeda listen <project | audio file> [--every 4|8] [--stock]   the song as a listener hears it, a line per 8 bars (in, out, lifts, drops, new, nothing new); the whole: contrast, hook, tension and release, register, feel (--stock: audio tracks that all but match a library sound); then monotony and what happens at each section change"#,
+    r#"togeda taste add <name> <files|folders|links… --on-request> [--players 5] [--refresh] [--limit 50] | list | show <name> | remove <name> [<song>…] | check <project|file> <name> | decide <project> keep|revert [<edit>] | learn [<project>…] | rank <project> <comment id | #clip --a … --b … | other projects…>   taste profiles (a label, album or playlist in numbers and ranges) and what the person keeps and reverts. Links (only when the person asked: --on-request): played, never downloaded, by up to 5 hidden muted players through the sites' own pages, whole tracks at 1x; each track once ever, 50 a day per site"#,
+    r#"togeda music <audio file> [--sections-to <project>] [--build <project>] [--groove-to <project> [--groove-name n]] [--drums-to <project> [--bars n] [--at bar]]   a reference as music: tempo, key, chords by bar, sections, groove with accents, drum fills and breaks, energy (builds, drops), bass, top line and its motifs; --build: a skeleton of MIDI tracks; --groove-to: its groove for Quantize"#,
+    r#"togeda picture <video> [--frames <dir>] [--to <project> [--attach] [--markers]]   a video's rate, timecode, cuts and a still per shot (Mac); cuts as bars, the project's picture, sections; an .svg or .html animation goes into the project (same name again: updated in place)"#,
+    r#"togeda patterns [<words>] [--kind drums|bass|chords] [--source s] [--fill] [--bpm n] [--all] | sources | fill <source> | clean <source> | repeats   material to place (pattern) or use in a score file: real drummers' takes and fills (Groove MIDI, CC BY 4.0, fetched on request) and parts saved by hand"#,
+    r#"togeda library [map <plug-in> | export <plug-in> --private [--with-tags] [--out dir] | import <file.jsonl.gz>… | fx-sounds <plug-in> <words…> | sound-map <plug-in> [--first] [--only words] [--max n] [--batch 6] | sounds <plug-in> <words…> [--role pad] [--max 5] | map-all <plug-in> | fx-vibes <plug-in> [--only words] | search <words> [--plugin p] [--max n] | find <plug-in> [words] [--category … --mood … --genre … …] [--kind rack] [--max n] | filters <plug-in> [--filter <name>] | forget <plug-in>]   a plug-in's sounds mapped when you ask (its presets; Omnisphere's library files too), searchable by name, folder, tags; find by the library's own filters"#,
+    r#"togeda watch <project> [--once] [--timeout s] [--json]   what changes as it happens: your edits in the window and agents' runs"#,
+    r#"togeda watch <project> --window [--once] [--timeout s] [--json]   the Togeda window live: the person's edits, comments, play, stop, the bar playing, selection"#,
+    r#"togeda tui <project>   the project in the terminal: arrangement, mix, comments with the agent (ask Claude, pick its choices, keep or revert, listen, Before/After); / asks Claude about the track, notes or plug-in under the cursor; Space plays live through togeda-play on a Mac; live as the window or an agent edits"#,
+    r#"togeda play <project> [--from <bar>] [--solo <track>] [--json]   plays the project live to the Mac's output through the app's engine and plug-ins, no window and no bounce (togeda-play, in the Togeda app); an edit is heard from the next bar; type play [<bar>], stop, solo <track>|-, quit"#,
+    r#"togeda serve [--port <n>] [--idle <minutes>]   keeps projects open: POST ["<command>", "<project>", …] as JSON to it (curl), a few ms a command; the first togeda command starts one by itself (TOGEDA_AUTOSERVE=0 doesn't), which ends after 30 idle minutes"#,
+];
+pub fn help_lines() -> Vec<String> {
     let mut l = vec![NEW_LINE.to_string()];
     l.push(ops_alt::ALT_LINE.into());
     l.push(ops_alt::FOLD_LINE.into());
@@ -121,7 +138,8 @@ fn help_lines() -> Vec<String> {
     l.push(ops_look::LOOK_LINE.into());
     l.push(ops_alt::FIND_AUDIO_LINE.into());
     l.push(ops_alt::CLEAN_LINE.into());
-    l.extend(OPS.iter().chain(ops_mix::OPS2.iter()).chain(ops_edit::OPS3.iter()).chain(ops_project::OPS_PROJECT.iter()).chain(ops_midi::OPS4.iter()).chain(ops_music::OPS5.iter()).chain(ops_ear::OPS_EAR.iter()).chain(ops_fx::OPS_FX.iter()).chain(ops_render::OPS_RENDER.iter()).chain(ops_audio::OPS_AUDIO.iter()).chain(ops_loop::OPS_LOOP.iter()).chain(ops_spectrum::OPS_SPECTRUM.iter()).chain(ops_measure::OPS_MEASURE.iter()).chain(process::OPS_PROCESS.iter()).chain(ops_video::OPS_VIDEO.iter()).chain(ops_conform::OPS_CONFORM.iter()).chain(ops_kit::OPS_KIT.iter()).chain(ops_device::OPS_DEVICE.iter()).filter(|o| o.name != "color").map(|o| format!("togeda {:<62} {}", o.usage, o.help)));
+    l.extend(ops_core::all_ops().filter(|o| o.name != "color").map(|o| format!("togeda {:<62} {}", o.usage, o.help)));
+    l.extend(GLOBAL_LINES.iter().map(|x| x.to_string()));
     l.push("togeda batch <project> [<file> | - | --lines '<line>\\n<line>…']   many commands in one open and save: lines of \"<command> <args…>\" without the project".into());
     l.push("togeda guide [<section> | --sections]   how to work as an agent: notation, commands, checking a bounce (the repo's togeda skill); one section by a word of its heading".into());
     l.push("togeda agent-brief [--full]   the system prompt of an agent asked from the app or togeda tui: the rules and every command's usage (--full: the whole guide and help)".into());
@@ -263,12 +281,7 @@ pub(crate) fn run(mut argv: Vec<String>) -> Result<String> {
     if cmd == "loop" && rest.first().is_some_and(|x| ops_loop::is_audio_file(x)) {
         return Ok(match ops_loop::loop_file(&rest, as_json, &agent, dry)? { Out::Json(j) => wrap(j, None), Out::Text(t) => t });
     }
-    let Some(op) = find_op(&cmd) else {
-        if ["auto", "warp", "send"].contains(&cmd.as_str()) {
-            bail!("togeda {cmd} isn't built yet");
-        }
-        bail!("no command \"{cmd}\": togeda help");
-    };
+    let Some(op) = find_op(&cmd) else { bail!("no command \"{cmd}\": togeda help") };
     let mut a = Args::parse(&rest);
     if a.pos.is_empty() { bail!("usage: togeda {}", op.usage); }
     let path = a.pos.remove(0);
@@ -279,14 +292,7 @@ pub(crate) fn run(mut argv: Vec<String>) -> Result<String> {
     o.agent = agent.clone();
     o.what = what_of(&cmd, &rest.iter().filter(|x| **x != path).cloned().collect::<Vec<_>>());
     o.ed.doc.set_record_timestamp(true);
-    let _names = if op.write {
-        let t = std::env::var("TOGEDA_THREAD").ok().filter(|t| !t.is_empty() && t.len() <= 64 && t.chars().all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-'));
-        let re = t.map_or(String::new(), |t| format!(" (re: comment {t})"));
-        let full = format!("{agent}: {}", o.what);
-        let keep = (NAME_MAX + 50).saturating_sub(re.len());
-        let msg = format!("{}{re}", full.chars().take(keep).collect::<String>());
-        Some(o.ed.doc.subscribe_pre_commit(Box::new(move |p| { p.modifier.set_message(&msg); true })))
-    } else { None };
+    let _names = op.write.then(|| project::name_commits(&o, &agent, &o.what));
     o.ed.doc.commit();
     let before = o.ed.doc.oplog_vv();
     let look = if op.write && (dry || as_json) { let sg = o.ed.song(); Some(looking(&o, &sg)) } else { None };
@@ -363,12 +369,7 @@ fn batch(rest: &[String], agent: &str, as_json: bool, dry: bool, icon: &Option<S
         }
         full
     };
-    o.ed.doc.set_record_timestamp(true);
-    let t = std::env::var("TOGEDA_THREAD").ok().filter(|t| !t.is_empty() && t.len() <= 64 && t.chars().all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-'));
-    let re = t.map_or(String::new(), |t| format!(" (re: comment {t})"));
-    let keep = (NAME_MAX + 50).saturating_sub(re.len());
-    let msg = format!("{}{re}", format!("{agent}: {all}").chars().take(keep).collect::<String>());
-    let _names = o.ed.doc.subscribe_pre_commit(Box::new(move |p| { p.modifier.set_message(&msg); true }));
+    let _names = project::name_commits(&o, agent, &all);
     o.ed.doc.commit();
     let before = o.ed.doc.oplog_vv();
     ops_alt::set_icon(&mut o, agent, icon);

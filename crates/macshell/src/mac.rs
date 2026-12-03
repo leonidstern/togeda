@@ -16,6 +16,7 @@ mod sys {
         pub fn togeda_shell_launch();
         pub fn togeda_shell_mark(name: *const c_char);
         pub fn togeda_shell_set_busy(busy: i32);
+        pub fn togeda_shell_set_edited(on: i32);
         pub fn togeda_shell_launched_at_login() -> i32;
         pub fn togeda_shell_on_should_quit(ctx: *mut c_void, f: Void);
         pub fn togeda_shell_reply_quit(go: i32);
@@ -86,6 +87,16 @@ pub fn mark(name: &str) {
 
 /// Playing, recording or exporting: the Mac doesn't go to idle sleep meanwhile; false when idle lets it sleep.
 /// Call on changes only; repeating the same state is harmless.
+/// The window's edited dot (macOS's document edited state): on while a project has unsaved edits.
+pub fn set_edited(on: bool) {
+    #[cfg(target_os = "macos")]
+    unsafe {
+        sys::togeda_shell_set_edited(on as i32)
+    }
+    #[cfg(not(target_os = "macos"))]
+    let _ = on;
+}
+
 pub fn set_busy(busy: bool) {
     #[cfg(target_os = "macos")]
     unsafe {
