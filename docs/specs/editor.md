@@ -1,7 +1,8 @@
 # Editor behavior spec (EDT)
 
 How the native editor's features must work, written 2026-12-02 for the editor's unit tests. Each rule has an id
-(`EDT-<area>-<n>`); a test that checks it names the id in its title or a comment. Sources: the guide
+(`EDT-<area>-<n>`, shown below without the `EDT-` prefix, so GRID-7 is EDT-GRID-7); a test that checks it
+names the full id in a comment above it. Sources: the guide
 (`docs/guide/05-arrangement.md`, `08-mixing.md`), CLAUDE.md's decisions, and the Pro Tools, Logic and Ableton Live
 manuals (`docs/reference/TOPICS.md` maps them). "Critique" lines are what long-time Pro Tools, Logic and Live users
 expect or complain about on forums; the rule is written so Togeda doesn't give them that complaint. Where this file

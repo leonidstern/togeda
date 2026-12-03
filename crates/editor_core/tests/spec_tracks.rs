@@ -278,6 +278,11 @@ fn track_8_group_is_one_undo_step() {
 // EDT-TRACK-9
 #[test]
 fn track_9_hiding_is_kept_per_person_outside_the_project() {
+    // Per-person prefs go to a temporary data folder, never the real editor-prefs.json (the only test in this binary
+    // that reads prefs, so setting the variable here is safe).
+    let data = tempfile::tempdir().unwrap();
+    // SAFETY: no other test in this binary reads DAW_BRIDGE_DATA.
+    unsafe { std::env::set_var("DAW_BRIDGE_DATA", data.path()); }
     let mut e = ed();
     let a = e.add_track("A", None, None);
     let before = serde_json::to_string(&e.doc.get_deep_value().to_json()).unwrap();
