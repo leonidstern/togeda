@@ -63,10 +63,10 @@ expect:panel=quantize audio
 # An empty lane, the ruler, selected time.
 right:600,250
 pick:Ask Agent…
-expect:draft=At 2.2.1 (ask)
+expect:draft=At 2.3.1 (ask)  # snapped to the adaptive grid
 right:800,120
 pick:Add Comment Here…
-expect:draft=At 6.2.4
+expect:draft=At 6.3.1
 drag:880,260,1000,260
 right:950,260
 pick:Ask Agent…
