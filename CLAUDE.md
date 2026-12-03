@@ -978,7 +978,8 @@ follow, add one line here in the same PR.
   body (rows up to 8 px), notes as strong as their velocity, a dotted line with notches where the loop (`ml`) starts
   over, a name too long wrapping to more name-bar lines (MIDI clips; the hit test reads `DrawClip.head`). Clips fill
   their grid cells exactly (Leo 2026-12-03, "fit perfectly in the grid", "check all alignments"): square, no gaps, no
-  lines round them, the track line under them covered, a faint seam only where one clip ends as the next starts. Audio clips keep look D.
+  lines round them, the track line running on across them (Leo 2026-12-03, "i dont like that alignment"), a faint seam
+  only where one clip ends as the next starts; notes sit a device pixel beside grid and loop lines, solid white. Audio clips keep look D.
 - Waveforms like Logic (outer peak + inner RMS); clips solid in track color
   with a darker waveform. Native app (Leo 2026-12-02, W3 on the lab, "i like filled"): the peaks as one filled,
   smoothed shape, not 2 px bars, Clip View too; the ink 75 % of the way to black (V2). Clip gain is drawn as an

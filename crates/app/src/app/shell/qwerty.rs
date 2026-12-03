@@ -4,7 +4,9 @@
 
 use super::Shell;
 use editor_core::qwerty::Press;
-use gpui::{Context, Entity};
+use gpui::Context;
+#[cfg(test)]
+use gpui::Entity;
 
 impl Shell {
     /// Takes the keyboard's keys ahead of the window's commands while it is on.

@@ -177,13 +177,14 @@ pub fn paint_all(data: &Data, v: View, ov: &Overlay, bounds: Bounds<Pixels>, win
         // Grid: bar lines (and beat lines when there is room) by the project's signatures, one device pixel wide.
         let hair = 1.0 / window.scale_factor();
         let dpr_px = window.scale_factor().max(1.0) as f64;
+        let snap = |x: f32| ((x as f64 * dpr_px).round() / dpr_px) as f32;
         let bars = ruler_bars(ov);
         let shortest = bars.runs.iter().map(|r| r.len).fold(f64::INFINITY, f64::min);
         let bar_px = ppb * shortest as f32;
         let bar_step = if bar_px >= 8.0 { 1 } else { (8.0 / bar_px).ceil() as i64 };
         for (b, bar) in bars.bar_lines(left, right) {
             if bar.rem_euclid(bar_step) != 0 { continue; }
-            let x = x_of(b);
+            let x = snap(x_of(b));
             // Debossed (Leo 2026-12-02, "can this line be like dembossed?"): a dark hairline with a light one after it.
             window.paint_quad(fill(rect(x, ay, hair, ah), theme::ca(theme::EDGE, 0.3)));
             window.paint_quad(fill(rect(x + hair, ay, hair, ah), theme::ca(theme::WHITE, 0.06)));
@@ -383,18 +384,26 @@ pub fn paint_all(data: &Data, v: View, ov: &Overlay, bounds: Bounds<Pixels>, win
                     if s0 >= e0 { continue; }
                     let mut b = (s0 / step).ceil() * step;
                     while b < e0 {
-                        if b > c.start_beats + 1e-9 { window.paint_quad(fill(rect(x_of(b), y, hair, th(i)), theme::ca(theme::EDGE, 0.18))); }
+                        if b > c.start_beats + 1e-9 { window.paint_quad(fill(rect(snap(x_of(b)), y, hair, th(i)), theme::ca(theme::EDGE, 0.18))); }
                         b += step;
                     }
                     if ppb >= 18.0 {
                         let mut b = s0.ceil();
                         while b < e0 {
-                            if (b % BEATS_PER_BAR).abs() > 1e-9 && b > c.start_beats + 1e-9 { window.paint_quad(fill(rect(x_of(b), y, hair, th(i)), theme::ca(theme::EDGE, 0.08))); }
+                            if (b % BEATS_PER_BAR).abs() > 1e-9 && b > c.start_beats + 1e-9 { window.paint_quad(fill(rect(snap(x_of(b)), y, hair, th(i)), theme::ca(theme::EDGE, 0.08))); }
                             b += 1.0;
                         }
                     }
                 }
             }
+        }
+        // The line between tracks once more, over the clips, so it runs unbroken along the row and a clip's bottom
+        // edge meets the empty lane's line (Leo 2026-12-03, "i dont like that alignment").
+        for i in first..last {
+            if rows.hidden(i) { continue; }
+            let y = top(i);
+            window.paint_quad(fill(rect(ax, y + th(i) - 2.0 * hair, aw, hair), theme::ca(theme::EDGE, 0.5)));
+            window.paint_quad(fill(rect(ax, y + th(i) - hair, aw, hair), theme::ca(theme::WHITE, 0.06)));
         }
         // A selected clip is drawn a step lighter (S2), no outline; the drag's ghosts.
         let accent = hex(theme::ACCENT);
@@ -975,6 +984,15 @@ fn wrap2(window: &mut Window, s: &str, size: f32, w: f32) -> Vec<String> {
 }
 
 #[allow(clippy::too_many_arguments)]
+/// A note's x and width in a timeline clip: on device pixels, a hair in from each end, so a note that starts or ends on
+/// a grid or loop line (drawn a hair wide on that pixel) sits beside it, never under it.
+fn note_px(n0: f64, n1: f64, dpr: f32) -> (f32, f32) {
+    let (d, hair) = (dpr as f64, 1.0 / dpr);
+    let snap = |x: f64| ((x * d).round() / d) as f32;
+    let nx = snap(n0) + hair;
+    (nx, (snap(n1) - hair - nx).max(hair))
+}
+
 fn paint_clip(
     data: &Data,
     peaks: &std::collections::HashMap<String, project::Peaks>,
@@ -1092,10 +1110,13 @@ fn paint_clip(
         if !dim {
             let ink = theme::WHITE;
             for &r in &c.repeats {
-                let x = x_at(r).round() as f32 + 0.5;
+                // One device pixel on the line itself, so notes starting there sit beside it (Leo 2026-12-03).
+                let hair = 1.0 / dpr;
+                let xl = ((x_at(r) * dpr as f64).round() / dpr as f64) as f32;
+                let x = xl + hair / 2.0;
                 if x <= x0 + 1.0 || x >= x0 + cw - 1.0 || x < vx0 - 4.0 || x > vx1 + 4.0 { continue; }
                 let mut y = by;
-                while y < by + bh { window.paint_quad(fill(rect(x - 0.5, y, 1.0, 2.0f32.min(by + bh - y)), Hsla { a: 0.55, ..hex(ink) })); y += 4.0; }
+                while y < by + bh { window.paint_quad(fill(rect(xl, y, hair, 2.0f32.min(by + bh - y)), Hsla { a: 0.55, ..hex(ink) })); y += 4.0; }
                 for (ny, dy) in [(by, 4.0f32), (by + bh, -4.0)] {
                     let mut pb = gpui::PathBuilder::fill();
                     pb.move_to(point(px(x - 3.5), px(ny)));
@@ -1119,7 +1140,7 @@ fn paint_clip(
             let rh = ((bottom - top) / rows).min(8.0);
             let first = top + (bottom - top - rows * rh) / 2.0;
             let nh = if rows > 1.0 && rh >= 3.0 { rh - 1.0 } else { rh.max(0.5) };
-            let bright = if dim { Hsla { a: 0.4, ..hex(theme::PAGE) } } else { Hsla { a: 0.85, ..hex(theme::WHITE) } }; // white notes on the track color (M2d)
+            let bright = if dim { Hsla { a: 0.4, ..hex(theme::PAGE) } } else { hex(theme::WHITE) }; // white notes on the track color (M2d)
             for &(p, s, l) in c.notes.iter() {
                 // Both ends in f64, kept near the screen before they become f32 (deep in, a note can be huge).
                 let n0 = x_at(s);
@@ -1127,10 +1148,12 @@ fn paint_clip(
                 if n1 < vx0 as f64 || n0 > vx1 as f64 || n1 <= n0 {
                     continue;
                 }
-                let (nx, nr) = (n0.max(vx0 as f64 - 8.0) as f32, n1.min(vx1 as f64 + 8.0) as f32);
+                // On device pixels, a hair in from each end, so a note starting or ending on a grid line sits beside
+                // it, never under it (Leo 2026-12-03, "midi notes on lines").
+                let (nx, nw) = note_px(n0.max(vx0 as f64 - 8.0), n1.min(vx1 as f64 + 8.0), dpr);
                 let ny = first + (hi - p) as f32 * rh;
-                // M2d: every note the same white on the track color.
-                window.paint_quad(fill(rect(nx, ny, (nr - nx - 1.0).max(1.0), nh), bright));
+                // M2d: every note the same white on the track color, solid (Leo 2026-12-03, "and opacity").
+                window.paint_quad(fill(rect(nx, ny, nw, nh), bright));
             }
             return;
         }
@@ -1461,3 +1484,18 @@ fn ruler_marks(ov: &Overlay, left: f64, right: f64, ppb: f64, bpm: f64) -> Vec<c
         None => crate::ruler::marks(left, right, ppb, bpm, BEATS_PER_BAR),
     }
 }
+
+#[cfg(test)]
+mod note_px_tests {
+    use super::note_px;
+
+    #[test]
+    fn a_note_on_a_grid_line_starts_a_device_pixel_after_it() {
+        // A line at x = 100.3 is drawn on the device pixel 100.5 (2x); the note starts on the next one.
+        let (x, w) = note_px(100.3, 120.0, 2.0);
+        assert_eq!(x, 101.0);
+        assert_eq!(x + w, 119.5, "and stops a device pixel before the next line");
+        assert_eq!(note_px(10.0, 10.2, 2.0).1, 0.5, "never thinner than a device pixel");
+    }
+}
+
