@@ -134,7 +134,7 @@ pub fn check_run(g: &Guard, argv: &[String], read_roots: &[PathBuf], linked: &[(
     let argv = &words[..];
     let Some(cmd) = argv.first() else { return Ok(()) };
     let rest = &argv[1..];
-    if cmd == "serve" || cmd == "tui" || cmd == "new" { bail!("{GUARD_HELP}: `togeda {cmd}` isn't available here."); }
+    if cmd == "serve" || cmd == "tui" || cmd == "play" || cmd == "new" { bail!("{GUARD_HELP}: `togeda {cmd}` isn't available here."); }
     // 5: a step Undo can't take back runs only on the person's tap.
     if let Some(what) = lasting(argv) {
         let tapped = g.ask.strip_prefix("Picked ").is_some_and(|r| { let b = r.as_bytes(); b.len() >= 3 && (b'A'..=b'F').contains(&b[0]) && b[1] == b':' && b[2] == b' ' });

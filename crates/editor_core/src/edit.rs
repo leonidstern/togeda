@@ -594,6 +594,16 @@ impl EditDoc {
         let m = Arc::make_mut(&mut self.plugins);
         for (h, b) in more { m.entry(h).or_insert(b); }
     }
+    /// Clean Up Project (lean folders rec 12): drops the settings `hashes` (ones nothing in the history names,
+    /// `project::clean::unused_settings`) and saves.
+    pub fn drop_plugin_states(&mut self, hashes: &[String]) -> Result<usize> {
+        let m = Arc::make_mut(&mut self.plugins);
+        let before = m.len();
+        m.retain(|h, _| !hashes.contains(h));
+        let gone = before - m.len();
+        if gone > 0 { self.dirty = true; self.flush()?; }
+        Ok(gone)
+    }
     /// The timeline view, redrawn from the model.
     pub fn timeline(&self) -> Project {
         let mut tl = self.song().timeline();

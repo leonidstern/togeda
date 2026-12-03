@@ -1409,7 +1409,7 @@ follow, add one line here in the same PR.
   anywhere; the app reads the picture with AVFoundation (cut marks, Conform's fingerprints, guide audio:
   services/PictureRead.h), the page's worker only when it can't.
   More in the app (Leo 2026-11-30, "11,12,13,14,15,16, 8 and 9?"; 8, warp renders in Browser mode, skipped): in the
-  window plug-in prints are kept on disk in the project folder's Print Cache (newest 2 GB) by their chain's key and
+  window plug-in prints are kept on disk in the Mac's cache folder (newest 4 GB; lean folders 2026-12-03) by their chain's key and
   input; Measure Loudness measures in the app and writes no file; Auto-Warp's beats, hits and Strip Silence's levels
   are found in the app; Save to Computer copies into Bounced Files and shows it in the Finder; an AAF's linked media
   is read from disk; M4A/AAC/ALAC/CAF imports are turned into FLAC with Apple's decoders; voice notes are recorded by
@@ -1499,6 +1499,23 @@ follow, add one line here in the same PR.
   recovery copy (written whenever a save fails) offers Recover (Bring In) / Open Last Saved, and the project that was
   loading plug-ins or playing opens in safe mode for the session (File › Reopen with Plug-ins Off by hand). Anything
   that deletes from Audio Files goes through `project::inuse::unused_audio` (Main, alternatives, backups, whole history).
+- Lean project folders (Leo 2026-12-03, "recs" 1-7 and 12 on the lean folders page): a project folder holds only
+  what is the person's. Plug-in prints and render scratch live in the computer's cache folder (`project::cache`:
+  ~/Library/Caches/Togeda, `TOGEDA_CACHE` first; prints shared by the app and `togeda`, newest 4 GB), never in the
+  folder; the .togeda is Deflate-compressed; backups keep plug-in settings once in `<Main>/Backups/plugins`
+  (`project::backup`, togeda.json `shared`, alternatives' backups use the Main's store), agents' copies the newest 5;
+  `togeda import` keeps only the sounding part of a one-shot in a long silent WAV (`--whole` not) and never copies
+  the same bytes twice; File › Clean Up Project… and `togeda clean` (`project::clean`) list old caches, unused audio,
+  plug-in settings nothing in the history names (ticked) and bounces (unticked), the ticked ones to the Trash.
+  Option 11 (Togeda-made audio as 24-bit FLAC) waits: renders over 0 dBFS would clip.
+  Print less (Leo 2026-12-03, "recs" P1-P4): a chain with silent input, no notes and no automation isn't printed; a
+  whole-project print is indexed by snapshot and slots (`<cache>/Prints/whole/`) so ranges are cut from it; print runs
+  say on stderr what they printed; `--dry` on analyze, masking and spectrum; the skill says look before listening.
+  A small player (Leo 2026-12-03, "s1, s2 and add chat there", "speak with agent in tracks, midi or fx"): `togeda-play`
+  (crates/play, in the app's Helpers/cli and the npm Mac package with the engine library beside it) plays a project live through the engine with no window, edits
+  heard from the next bar; `togeda play`, and tui's Space uses it (bounce + afplay/aplay without it). tui: S solo, `l`
+  listens to the agent's last edit, `[` `]` Before/After, `/` asks Claude about the track, notes or plug-in under the
+  cursor. Not taken: a player window (S4), a player for listeners (S5).
 - Click, Countoff, Punch, Low Latency (Leo 2026-12-02, "do recs" 1-4 on the deeper release-notes list): the native
   app's Click is synthesized in the engine (`daw/metronome.h`, Beep or Wood, no samples) on every beat of the tempo
   map, output only (never takes, exports or meters); Countoff counts 1/2/4 bars in silence before Record (`nativePlay`

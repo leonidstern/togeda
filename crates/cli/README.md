@@ -48,7 +48,7 @@ Writes behave as in `togeda.ts`:
 - a run lock (`<file>.run.lock`) from open to save and a write lock (`<file>.lock`, O_EXCL, 60 s stale) around the
   save; a file that changed since it was read (another agent) is merged in before writing, so concurrent runs keep
   all their edits;
-- before each save the file goes to `Backups/Agents/<name> <stamp> before <agent> <what>.togeda` (newest 20) and, at
+- before each save the file goes to `Backups/Agents/<name> <stamp> before <agent> <what>.togeda` (newest 5, plug-in settings once in `Backups/plugins/`) and, at
   most every 5 minutes, to `Backups/` (newest 10); the new file is written beside it and moved in one step;
 - "nothing changed (a protected track, or the same value)" when a write changed nothing.
 
@@ -134,8 +134,8 @@ Render commands (they run `togeda-render` as a subprocess, `TOGEDA_RENDER` names
 gains use V8's own pow, `togeda_snapshot::pow::js_pow`, bit for bit; plug-in settings files are not covered by parity
 here, as the fixture has no plug-ins). The snapshot handed to the tool is built by `togeda-snapshot` from the full
 reader and matches the Node CLI byte for byte (parity compares it through a fake render tool). A chain with plug-ins
-that play is printed through the plug-in host (src/print.rs: routing levels side by side, the print cache at
-`Bounced Files/.render/print-cache` keyed like Node's), so `bounce`, `consolidate` and `commit` work with plug-ins;
+that play is printed through the plug-in host (src/print.rs: routing levels side by side, the print cache in the
+computer's cache folder, `togeda_project::cache::prints()`, shared with the app), so `bounce`, `consolidate` and `commit` work with plug-ins;
 parity runs them against a stand-in host (parity/fake-host.mjs); with no host built such a bounce fails (`--dry` leaves
 the plug-ins out). `--app` went with the old web-view app.
 `process` (src/process.rs: Render with Plug-in, the print cache keyed like Node's, a 32-bit float WAV with a bext chunk)

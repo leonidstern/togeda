@@ -294,14 +294,8 @@ pub fn key_of(j: &Job) -> Result<String> {
 
 pub fn fresh_prints() -> bool { std::env::var_os("TOGEDA_FRESH_PRINTS").is_some_and(|v| !v.is_empty()) }
 
-/// The cache keeps its newest prints up to 2 GB.
-pub fn trim_cache(cache: &Path) {
-    let Ok(rd) = std::fs::read_dir(cache) else { return };
-    let mut all: Vec<(PathBuf, std::time::SystemTime, u64)> = rd.filter_map(|e| e.ok()).filter_map(|e| { let m = e.metadata().ok()?; Some((e.path(), m.modified().ok()?, m.len())) }).collect();
-    all.sort_by(|a, b| b.1.cmp(&a.1));
-    let mut sum = 0u64;
-    for (p, _, b) in all { sum += b; if sum > 2 * 1024 * 1024 * 1024 { let _ = std::fs::remove_file(p); } }
-}
+/// The shared print cache keeps its newest prints up to `cache::PRINTS_MAX` (every project's together).
+pub fn trim_cache(cache: &Path) { togeda_project::cache::trim(cache, togeda_project::cache::PRINTS_MAX); }
 
 /// What happens when the Omnisphere host is taken: a warm-up stops, nothing printed (togeda.ts `HostTaken`).
 #[derive(Debug)]
@@ -341,8 +335,29 @@ fn print_now(o: &Open, s: &Song, from: f64, to: f64, main: bool, only: Option<&[
     let mut jobs: Vec<(i64, &Track)> = order_list.iter().filter_map(|&i| all.get(i as usize).map(|t| (i, *t))).filter(|(_, t)| plays(t) && only.is_none_or(|ids| ids.contains(&t.id))).collect();
     if main { if let Some(m) = s.main.as_ref().filter(|m| plays(m)) { jobs.push((-1, m)); } }
 
-    let cache = o.dir.join("Bounced Files").join(".render").join("print-cache");
+    let cache = togeda_project::cache::prints();
     let fresh = fresh_prints();
+    let started = std::time::Instant::now();
+    let mut said = Said::default();
+    // Print less P2: a print made for the whole project (a bounce, warm) is indexed by the song's snapshot and every
+    // chain's slots; with nothing changed since, any range is cut from it, nothing printed.
+    let whole_frames = js_round(crate::render::song_end(s) + 10.0 * RATE_N as f64);
+    let whole_id = whole_id(&tmp, &jobs, o, s)?;
+    let is_whole = at == 0.0 && frames == whole_frames;
+    if !fresh && !is_whole {
+        if let Some(keys) = whole_index(&cache, &whole_id) {
+            if jobs.iter().all(|(i, _)| keys.get(i).is_some_and(|k| cache.join(format!("{k}.f32")).exists())) {
+                for (i, _) in &jobs {
+                    let out = dir.join(if *i < 0 { "main.f32".to_string() } else { format!("t{i}.f32") });
+                    cut_print(&cache.join(format!("{}.f32", keys[i])), whole_frames as usize, at as usize, frames as usize, &out)?;
+                }
+                said.cut = jobs.len();
+                said.tell(started);
+                return Ok(Printed { dir, at, scratch: tmp });
+            }
+        }
+    }
+    let mut made: BTreeMap<i64, String> = BTreeMap::new();
     let run = uuid()[..8].to_string();
     let at_tick = map.tick_at(at);
     let (bpm, sig) = (map.bpm_at(at_tick), map.sig_at(at_tick));
@@ -377,9 +392,21 @@ fn print_now(o: &Open, s: &Song, from: f64, to: f64, main: bool, only: Option<&[
         for (i, (j, _)) in list.iter().enumerate() {
             let k = if fresh { None } else { Some(key_of(j)?) };
             let hit = k.as_ref().map(|k| cache.join(format!("{k}.f32")));
+            if let Some(k) = &k { made.insert(group[i].0, k.clone()); }
             keys.push(k);
-            match hit.filter(|h| h.exists()) { Some(h) => { std::fs::copy(h, &j.output)?; } None => queue.push(i) }
+            match hit.filter(|h| h.exists()) {
+                Some(h) => { std::fs::copy(h, &j.output)?; said.cached += 1; }
+                // Print less P1: a chain fed only silence, with no notes and no automation, plays silence.
+                None if silent_in(j) && fx_automation(s, &group[i].1.id).is_empty() => {
+                    std::fs::write(&j.output, vec![0u8; j.frames * 8])?;
+                    // (kept like a print, so a whole-project index names only files that are there)
+                    if let Some(Some(k)) = keys.last() { keep_print(&cache, k, &j.output); }
+                    said.silent += 1;
+                }
+                None => queue.push(i),
+            }
         }
+        said.printed += queue.len();
         if let Some(d) = dump_dir() { for (j, _) in &list { dump_in(&d, j); } }
         if queue.is_empty() { if let Some(d) = dump_dir() { for (j, _) in &list { dump_out(&d, j, true); } } continue; }
         // The host only when a chain isn't in the print cache.
@@ -399,13 +426,80 @@ fn print_now(o: &Open, s: &Song, from: f64, to: f64, main: bool, only: Option<&[
             print_batch(&mut h.ws, &refs, &mut |j| {
                 if let Some(d) = dump_dir() { dump_out(&d, j, false); }
                 let k = list.iter().position(|(x, _)| std::ptr::eq(x, j)).and_then(|p| keys[p].clone());
-                if let Some(k) = k { let _ = std::fs::create_dir_all(&cache); let _ = std::fs::copy(&j.output, cache.join(format!("{k}.f32"))); }
+                if let Some(k) = k { keep_print(&cache, &k, &j.output); }
             })?;
         }
     }
     let _ = std::fs::remove_file(dir.join("input.f32"));
+    if is_whole && !fresh && made.len() == jobs.len() { keep_whole_index(&cache, &whole_id, &made); }
     trim_cache(&cache);
+    said.tell(started);
     Ok(Printed { dir, at, scratch: tmp })
+}
+
+/// Puts a print in the cache under its key whole or not at all: copied under a temporary name, then renamed, so another
+/// process looking at the same time sees no file or the finished one.
+pub fn keep_print(cache: &Path, key: &str, from: &Path) {
+    if std::fs::create_dir_all(cache).is_err() { return; }
+    let part = cache.join(format!(".{key}.{}.part", std::process::id()));
+    if std::fs::copy(from, &part).and_then(|_| std::fs::rename(&part, cache.join(format!("{key}.f32")))).is_err() { let _ = std::fs::remove_file(&part); }
+}
+
+/// What a print run did, on stderr (print less P3): "prints: 2 printed, 12 from the cache, 1 silent (3.1 s)".
+#[derive(Default)]
+struct Said { printed: usize, cached: usize, silent: usize, cut: usize }
+impl Said {
+    fn tell(&self, started: std::time::Instant) {
+        let mut parts = vec![];
+        if self.cut > 0 { parts.push(format!("{} cut from the whole project's prints", self.cut)); }
+        if self.printed > 0 || parts.is_empty() { parts.push(format!("{} printed", self.printed)); }
+        if self.cached > 0 { parts.push(format!("{} from the cache", self.cached)); }
+        if self.silent > 0 { parts.push(format!("{} silent, not printed", self.silent)); }
+        eprintln!("prints: {} ({:.1} s)", parts.join(", "), started.elapsed().as_secs_f64());
+    }
+}
+
+/// Every sample of a chain's input is silence and no MIDI event goes in.
+fn silent_in(j: &Job) -> bool {
+    if j.events.as_ref().is_some_and(|e| std::fs::metadata(e).is_ok_and(|m| m.len() > 0)) { return false; }
+    std::fs::read(&j.input).is_ok_and(|b| b.chunks_exact(4).all(|c| f32::from_le_bytes([c[0], c[1], c[2], c[3]]) == 0.0))
+}
+
+/// The song as the engine plays it (snapshot and sources) and every chain's slots: the same id, the same whole prints.
+fn whole_id(tmp: &Path, jobs: &[(i64, &Track)], o: &Open, s: &Song) -> Result<String> {
+    let mut h = Sha256::new();
+    h.update(b"whole-v1");
+    for f in ["song.esn1", "sources.tsv"] { h.update(std::fs::read(tmp.join(f)).unwrap_or_default()); }
+    for (i, t) in jobs {
+        h.update(i.to_le_bytes());
+        h.update(J::Arr(slots_of(o, s, t, None)?).compact().as_bytes());
+    }
+    Ok(h.finalize().iter().map(|b| format!("{b:02x}")).collect())
+}
+fn whole_index(cache: &Path, id: &str) -> Option<BTreeMap<i64, String>> {
+    serde_json::from_slice(&std::fs::read(cache.join("whole").join(format!("{id}.json"))).ok()?).ok()
+}
+fn keep_whole_index(cache: &Path, id: &str, keys: &BTreeMap<i64, String>) {
+    let d = cache.join("whole");
+    let _ = std::fs::create_dir_all(&d);
+    if let Ok(t) = serde_json::to_vec(keys) { let _ = std::fs::write(d.join(format!("{id}.json")), t); }
+    // An index whose prints were trimmed away is no use: keep the newest 200.
+    let mut all: Vec<_> = std::fs::read_dir(&d).into_iter().flatten().flatten().filter_map(|e| Some((e.metadata().ok()?.modified().ok()?, e.path()))).collect();
+    all.sort_by(|a, b| b.0.cmp(&a.0));
+    for (_, p) in all.into_iter().skip(200) { let _ = std::fs::remove_file(p); }
+}
+/// Frames `at`..`at + frames` of a planar stereo print `whole_frames` long, as its own planar print (silence past its end).
+fn cut_print(whole: &Path, whole_frames: usize, at: usize, frames: usize, out: &Path) -> Result<()> {
+    let b = std::fs::read(whole)?;
+    let mut o = vec![0u8; frames * 8];
+    for ch in 0..2 {
+        let n = frames.min(whole_frames.saturating_sub(at));
+        let src = (ch * whole_frames + at) * 4;
+        let dst = ch * frames * 4;
+        if n > 0 && src + n * 4 <= b.len() { o[dst..dst + n * 4].copy_from_slice(&b[src..src + n * 4]); }
+    }
+    std::fs::write(out, o)?;
+    Ok(())
 }
 
 // ---------- TOGEDA_PRINT_DUMP=<folder>: what each chain was sent and gave back, to compare two prints ----------
@@ -498,6 +592,18 @@ mod tests {
         assert_eq!((o.stream, o.pos, o.frames), (7, 4096, 2));
         assert_eq!(o.left, vec![0.5, 0.25]);
         assert_eq!(o.right, vec![-0.5, 1.0]);
+    }
+    #[test]
+    fn a_range_is_cut_from_a_whole_print_channel_by_channel() {
+        let d = std::env::temp_dir().join(format!("togeda-cut-{}", std::process::id()));
+        std::fs::create_dir_all(&d).unwrap();
+        // 6 frames: left 0..6, right 10..16.
+        let whole: Vec<u8> = (0..6).chain(10..16).flat_map(|v| (v as f32).to_le_bytes()).collect();
+        std::fs::write(d.join("w.f32"), whole).unwrap();
+        cut_print(&d.join("w.f32"), 6, 4, 3, &d.join("o.f32")).unwrap();
+        let b = std::fs::read(d.join("o.f32")).unwrap();
+        assert_eq!(read_f32(&b, 0, 6), vec![4.0, 5.0, 0.0, 14.0, 15.0, 0.0], "past the whole print's end is silence");
+        let _ = std::fs::remove_dir_all(&d);
     }
     #[test]
     fn rings_out() {

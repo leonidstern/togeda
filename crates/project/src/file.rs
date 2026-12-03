@@ -88,6 +88,7 @@ pub fn read_parts(path: &Path) -> Result<Parts> {
         z.by_name(&n)?.read_to_end(&mut b)?;
         parts.plugins.insert(hash.to_string(), b);
     }
+    if let Some(i) = &info { crate::backup::fill_shared(path, i, &mut parts.plugins); }
     Ok(parts)
 }
 
@@ -109,15 +110,22 @@ pub fn open_song(path: &Path) -> Result<Song> {
 
 /// Writes the parts as a `.togeda` zip (songFile.ts songFileBlob): togeda.json, song.loro, comments.loro,
 /// plugins/<sha256>, versions.json. `at` is the time in `togeda.json`.
-pub fn write_parts(path: &Path, parts: &Parts, at: f64) -> Result<()> {
+pub fn write_parts(path: &Path, parts: &Parts, at: f64) -> Result<()> { write_parts_with(path, parts, at, &[]) }
+
+/// `write_parts`, naming in `togeda.json` the plug-in settings kept outside the file (`shared`: a backup's, in its
+/// project's plug-in store, `backup::store_for`); `read_parts` brings them back from there.
+pub fn write_parts_with(path: &Path, parts: &Parts, at: f64, shared: &[String]) -> Result<()> {
     use std::io::Write;
     let mut z = zip::ZipWriter::new(File::create(path)?);
-    let opts = zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Stored);
+    // Compressed (lean folders rec 4, Leo 2026-12-03): plug-in settings are mostly text, so a file and each of its
+    // backups shrink about 8 times (12 MB to 1.6 MB measured). Level 3 keeps a save quick; every reader inflates.
+    let opts = zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Deflated).compression_level(Some(3));
     let mut info = serde_json::Map::new();
     info.insert("format".into(), FORMAT.into());
     info.insert("project".into(), parts.project.clone().map_or(Value::Null, Value::from));
     info.insert("name".into(), parts.name.clone().map_or(Value::Null, Value::from));
     info.insert("at".into(), at.into());
+    if !shared.is_empty() { info.insert("shared".into(), shared.into()); }
     z.start_file("togeda.json", opts)?;
     z.write_all(serde_json::to_string(&Value::Object(info))?.as_bytes())?;
     z.start_file("song.loro", opts)?;
@@ -703,6 +711,20 @@ mod tests {
         write_parts(&f, &parts, 0.0).unwrap();
         let back = read_parts(&f).unwrap();
         assert_eq!((back.project, back.name, back.song), (parts.project, parts.name, parts.song));
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn plug_in_settings_are_stored_compressed_and_read_back_the_same() {
+        let dir = dir("deflate");
+        let f = dir.join("p.togeda");
+        let state: Vec<u8> = (0..200_000).flat_map(|i| format!("<P id=\"{}\" v=\"0.5\"/>", i % 97).into_bytes()).collect();
+        let hash = "a".repeat(64);
+        let parts = Parts { song: vec![7; 1000], plugins: [(hash.clone(), state.clone())].into(), ..Default::default() };
+        write_parts(&f, &parts, 0.0).unwrap();
+        let size = std::fs::metadata(&f).unwrap().len() as usize;
+        assert!(size * 5 < state.len(), "{size} bytes for {} of settings", state.len());
+        assert_eq!(read_parts(&f).unwrap().plugins[&hash], state);
         std::fs::remove_dir_all(&dir).unwrap();
     }
 }

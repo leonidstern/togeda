@@ -54,7 +54,7 @@ Save, backups, "nothing changed"
 - G-17: A write run that changes nothing fails with `nothing changed (a protected track, or the same value)`, exit 1,
   and saves nothing (no backup either).
 - G-18: Before a save the old file is copied to `Backups/Agents/<stem> <stamp> before <agent> <what>.togeda`
-  (label cut to 60 characters, `/\:*?"<>|` made spaces); only the newest 20 stay.
+  (label cut to 60 characters, `/\:*?"<>|` made spaces); only the newest 5 stay (lean folders, Leo 2026-12-03).
 - G-19: `Backups/<stem> <stamp>.togeda` gets a copy at most once every 5 minutes; the newest 10 stay. A damaged or
   format copy (`(damaged …)`, `(before format N)`) is never pruned.
 - G-20: The new file is written to `<file>.<pid>.part` and moved over the old one in one rename: a reader never sees
@@ -441,7 +441,7 @@ answers files in `.togeda-inbox/` with `<id>.done`.
 | G-12, G-13, G-14, G-15 | integration | runs with --agent, TOGEDA_AGENT, blank agent, TOGEDA_THREAD good and bad, a 2,000-char name; read `history` |
 | G-16 | integration | small .svg and a .txt; `__dump` meta `agentIcon:you` |
 | G-17 | integration | `rename p Kick Kick` |
-| G-18, G-19 | integration | 22 writes; count Backups/Agents (20) and Backups (1); label text |
+| G-18, G-19 | integration | 7 writes; count Backups/Agents (5) and Backups (1); label text |
 | G-20 | integration | after writes no `*.part` in the folder |
 | G-21 | integration | `track` on a file in Backups/Agents with a fake window up; window gets no ask |
 | G-22 | integration, slow (60 s) | write `.run.lock` with the test's own pid; run `track`; expect exit 5 |
