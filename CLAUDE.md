@@ -1320,6 +1320,10 @@ follow, add one line here in the same PR.
   agents edit and delete their own comments (`comment --edit/--delete`) and `reply --reopen`; `auto` takes
   `<plug-in>/<parameter>`, `comments --csv/--mid` work with a picture, `check --mix` and other unbuilt parts say
   "isn't built yet".
+- Stratawright recs (Leo 2026-12-03, "do recs" 1-3 on the comparison with github.com/Goldwaterfung/Stratawright): `togeda
+  phase` (tracks of one source: correlation matrix, offset within ±10 ms, polarity, sum loss; `--align` slides the late
+  track's audio inside its clips), a `hint` in every `--json` failure (`EXIT_CODES`), `togeda schema commands`
+  (every command's args and flags from its usage line). No polarity switch on tracks yet: phase only reports a flip.
 - UI trim round 2 (Leo 2026-11-29, "do recs" 1-3 and 8-12 on the UI trim
   page, after critics): the Cubase, Studio One and REAPER key sets, Rack Rand
   and the roll's Velocity Shaper and Spread are gone (a saved set reads as

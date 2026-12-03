@@ -40,6 +40,8 @@ mod ops_audio;
 mod ops_loop;
 mod ops_spectrum;
 mod ops_measure;
+mod ops_phase;
+mod schema_cmd;
 mod ops_compare;
 mod ops_compare_deep;
 mod ops_freq;
@@ -107,6 +109,16 @@ fn error_code(m: &str) -> (&'static str, i32) {
     ("failed", 1)
 }
 const CODES: &str = "2 usage, 3 not_found, 4 locked, 5 busy, 1 failed";
+/// What an agent does next for each code (Leo 2026-12-03, "do recs" on the Stratawright comparison, rec 2): sent as
+/// `hint` with every --json failure (plain runs keep their one line of words on stderr).
+pub const EXIT_CODES: [(&str, i32, &str); 5] = [
+    ("usage", 2, "togeda help <command> shows what it takes; togeda schema commands lists every command and flag as JSON"),
+    ("not_found", 3, "togeda info <project> lists the tracks, clips (#id) and sections, togeda comments <project> the comments; check the path or name"),
+    ("locked", 4, "leave those bars as they are: edit around them, or ask the person in a reply (togeda reply) to unlock them"),
+    ("busy", 5, "wait a few seconds and run the same command again"),
+    ("failed", 1, "read the error: it says what went wrong; togeda help <command> for what the command takes"),
+];
+pub fn hint_of(code: &str) -> &'static str { EXIT_CODES.iter().find(|c| c.0 == code).map_or(EXIT_CODES[4].2, |c| c.2) }
 
 // ---------- help ----------
 
@@ -142,13 +154,14 @@ pub fn help_lines() -> Vec<String> {
     l.extend(GLOBAL_LINES.iter().map(|x| x.to_string()));
     l.push("togeda batch <project> [<file> | - | --lines '<line>\\n<line>…']   many commands in one open and save: lines of \"<command> <args…>\" without the project".into());
     l.push("togeda guide [<section> | --sections]   how to work as an agent: notation, commands, checking a bounce (the repo's togeda skill); one section by a word of its heading".into());
+    l.push("togeda schema <command> | commands [<command>]   the JSON Schema of a command's --json result; commands: every command's arguments and flags as JSON, the global flags and the exit codes".into());
     l.push("togeda agent-brief [--full]   the system prompt of an agent asked from the app or togeda tui: the rules and every command's usage (--full: the whole guide and help)".into());
     l.push("togeda color <project> <track> <0-11>   a track's color by index (Rust CLI only)".into());
     l.extend([
         String::new(),
         "<project> is a project folder or its .togeda, or its link (togeda://project/<id>/<name>, from Copy Link for Agent); --alt \"<name>\" works in its alternative; edits save at once. --agent <name> names the edits; --dry-run says what a".into(),
-        "write would change and saves nothing; --json answers {ok, command, result, changes} (errors: {ok: false, error, code}, exiting".into(),
-        format!("{CODES}); togeda schema <command> gives its --json result's JSON Schema;"),
+        "write would change and saves nothing; --json answers {ok, command, result, changes} (errors: {ok: false, error, code, hint}, exiting".into(),
+        format!("{CODES}; the hint says what to do next); togeda schema <command> gives its --json result's JSON Schema, togeda schema commands every command and flag;"),
         "--icon <svg|png> (or TOGEDA_AGENT_ICON) shows your own picture for --agent in the person's toolbar.".into(),
     ]);
     l
@@ -422,11 +435,11 @@ pub fn execute(argv: Vec<String>) -> serve::Done {
         Ok(Err(e)) => {
             let msg = format!("{e:#}");
             let (code, exit) = e.downcast_ref::<ops_project::CliError>().map(|c| (c.0, c.exit())).or_else(|| e.downcast_ref::<togeda_project::file::LockBusy>().map(|_| ("busy", 5))).unwrap_or_else(|| error_code(&msg));
-            let text = if as_json { obj(vec![("ok", J::Bool(false)), ("command", command.map_or(J::Null, J::Str)), ("error", J::Str(msg)), ("code", J::Str(code.into()))]).compact() } else { msg };
+            let text = if as_json { obj(vec![("ok", J::Bool(false)), ("command", command.map_or(J::Null, J::Str)), ("error", J::Str(msg)), ("code", J::Str(code.into())), ("hint", s(hint_of(code)))]).compact() } else { msg };
             serve::Done { ok: false, text, exit }
         }
         // (a panic under --json answers in the envelope too, so a caller that parses it can read the failure)
-        Err(_) => serve::Done { ok: false, text: if as_json { obj(vec![("ok", J::Bool(false)), ("command", command.map_or(J::Null, J::Str)), ("error", s("togeda: internal error")), ("code", s("failed"))]).compact() } else { "togeda: internal error".into() }, exit: 1 },
+        Err(_) => serve::Done { ok: false, text: if as_json { obj(vec![("ok", J::Bool(false)), ("command", command.map_or(J::Null, J::Str)), ("error", s("togeda: internal error")), ("code", s("failed")), ("hint", s(hint_of("failed")))]).compact() } else { "togeda: internal error".into() }, exit: 1 },
     }
 }
 
