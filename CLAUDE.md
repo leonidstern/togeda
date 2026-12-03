@@ -1497,6 +1497,11 @@ follow, add one line here in the same PR.
   Print less (Leo 2026-12-03, "recs" P1-P4): a chain with silent input, no notes and no automation isn't printed; a
   whole-project print is indexed by snapshot and slots (`<cache>/Prints/whole/`) so ranges are cut from it; print runs
   say on stderr what they printed; `--dry` on analyze, masking and spectrum; the skill says look before listening.
+  A small player (Leo 2026-12-03, "s1, s2 and add chat there", "speak with agent in tracks, midi or fx"): `togeda-play`
+  (crates/play, in the app's Helpers/cli, not on npm) plays a project live through the engine with no window, edits
+  heard from the next bar; `togeda play`, and tui's Space uses it (bounce + afplay/aplay without it). tui: S solo, `l`
+  listens to the agent's last edit, `[` `]` Before/After, `/` asks Claude about the track, notes or plug-in under the
+  cursor. Not taken: a player window (S4), a player for listeners (S5).
 - Click, Countoff, Punch, Low Latency (Leo 2026-12-02, "do recs" 1-4 on the deeper release-notes list): the native
   app's Click is synthesized in the engine (`daw/metronome.h`, Beep or Wood, no samples) on every beat of the tempo
   map, output only (never takes, exports or meters); Countoff counts 1/2/4 bars in silence before Record (`nativePlay`

@@ -1,6 +1,7 @@
 //! `togeda`, the Rust command line (crates/cli): the Node CLI's core commands on the project crate's `Editor`.
 //! Same words, flags and `--json` shapes as web/scripts/headless/togeda.ts; see README.md for what is not ported.
 mod args;
+mod player;
 mod comments;
 mod dawproject;
 mod ops_device;
@@ -416,13 +417,13 @@ fn main() {
     let argv: Vec<String> = std::env::args().skip(1).collect();
     let as_json = argv.iter().any(|x| x == "--json");
     // watch, serve and tui are long-running and never go to a serve; the others do, when one of this binary is up.
-    if let Some(c) = argv.first().filter(|c| ["watch", "serve", "tui"].contains(&c.as_str())) {
+    if let Some(c) = argv.first().filter(|c| ["watch", "serve", "tui", "play"].contains(&c.as_str())) {
         // serve and tui start programs of their own: not from a run asked from a comment (TOGEDA_GUARD).
         let guarded = std::env::var("TOGEDA_GUARD").is_ok_and(|g| !g.is_empty());
         // (`watch` too keeps to the asked project's places: the same path check as any other command)
         let watch_ok = if guarded && c == "watch" { guard::guard_of().map_or(Ok(()), |g| guard::check_run(&g, &argv, &guard::read_roots(), &[])) } else { Ok(()) };
         let r = if let Err(e) = watch_ok { Err(e) } else if guarded && c != "watch" { Err(anyhow::anyhow!("This run was asked from a comment, so it keeps to the asked project: `togeda {c}` isn't available here.")) } else {
-            match c.as_str() { "watch" => live::watch_cmd(&argv[1..]), "serve" => serve::serve_cmd(&argv[1..]), _ => tui::tui_cmd(&argv[1..]) }
+            match c.as_str() { "watch" => live::watch_cmd(&argv[1..]), "serve" => serve::serve_cmd(&argv[1..]), "play" => player::play_cmd(&argv[1..]), _ => tui::tui_cmd(&argv[1..]) }
         };
         match r {
             Ok(()) => std::process::exit(0),

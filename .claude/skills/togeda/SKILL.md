@@ -52,6 +52,9 @@ Togeda app once; a share link (`/p/<name>/<code>`) isn't a project link.
 
 When the person asks you from a comment in the app (or `togeda tui`), you run
 headless on their Mac with one tool, this command line, and no web tools.
+- **They may be listening while you work.** `togeda tui` plays the project
+  live and each save is heard from the next bar: change the piece the comment
+  is on (its track, notes or plug-in) in small saved steps, not one big run.
 - **Tools first.** Every question about the song has a command that measures
   it: `listen`, `analyze`, `music`, `compare --deep`, `taste check`,
   `fx <p> <track> show <n>` (a plug-in's settings: reverb size, delay time,

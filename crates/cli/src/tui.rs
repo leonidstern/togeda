@@ -1,8 +1,11 @@
 //! `togeda tui` (tui.ts): the project in the terminal. Plain ANSI, no UI library. Five views: the arrangement (tracks
 //! by bars, sections, notes per bar of MIDI tracks, the bars an open agent edit changed on a purple ground), the mix
 //! (faders, pans, plug-ins, loudness), the comments with the agent (choices, comment, reply, ask Claude, Keep/Revert),
-//! the notes of a MIDI track (`grid`) and the plug-in chain of a track (`plugins`, `fx`); play and bounce (the mix is
-//! bounced and played with afplay on a Mac). Edits made in the app's window or by another agent redraw within a second.
+//! the notes of a MIDI track (`grid`) and the plug-in chain of a track (`plugins`, `fx`); play and bounce. Space plays
+//! live through `togeda-play` on a Mac (player.rs: plug-ins as in the app, an agent's edit heard from the next bar, S solo,
+//! l / [ ] Listen and Before/After on its last edit), else the mix is bounced and played with afplay or aplay. / asks
+//! Claude about the track, notes or plug-in under the cursor. Edits made in the app's window or by another agent redraw
+//! within a second.
 //! Edits made here run the CLI's own commands in this process, named "you".
 use crate::json::*;
 use crate::ops_midi::read_bars;
@@ -83,7 +86,8 @@ fn fixed1(x: f64) -> String { to_fixed(x, 1) }
 
 #[derive(Clone, Copy, PartialEq)]
 enum View { Arr, Mix, Talk, Notes, Fx }
-enum Prompt { Comment, Reply(String, bool), Param(String, String, String) }
+/// `Ask`: a comment on the piece under the cursor (the `togeda comment` flags that anchor it), then Claude asked there.
+enum Prompt { Comment, Reply(String, bool), Param(String, String, String), Ask(Vec<String>) }
 /// The plug-in search of the Plug-ins view: what was typed, what `togeda plugins` found, the pick.
 struct Find { text: String, list: Vec<String>, at: i64 }
 /// The mix playing through afplay: from which frame of the bounce, and since when.
@@ -125,9 +129,16 @@ struct Tui {
     paused: bool,
     mix_wav: Option<(f64, std::path::PathBuf)>,
     places: std::collections::HashMap<String, Vec<crate::edit_places::Place>>,
+    /// The live player (togeda-play), started at the first Space; `live_off` once it can't run (then Space bounces).
+    live: Option<crate::player::LivePlayer>,
+    live_off: bool,
+    /// The track S soloed in the live player.
+    solo: Option<String>,
+    /// While [ plays Before: the project without the agent's edit, written for the player.
+    before: Option<std::path::PathBuf>,
 }
 
-const HELP: [&str; 17] = [
+const HELP: [&str; 20] = [
     " togeda tui · keys", "",
     " Everywhere    1 2 3 or tab  views      ?  this help      q  quit", "",
     " Arrangement   ← →  scroll bars      ↑ ↓  tracks        m  mute",
@@ -141,6 +152,8 @@ const HELP: [&str; 17] = [
     "               a  find and add a plug-in as you type   enter  its parameters (/ finds one, enter sets 0-1, esc back)",
     " Comments      ← →  comment          enter  reply       1-6  pick the agent's choice",
     "               c    comment          a    ask Claude    k / r  keep / revert its last edit",
+    "               l    listen to the bars its last edit changed     [ ]  Before / After while playing", "",
+    " Playing       space  play / pause   s  stop   S  solo the track   /  ask Claude about the track, notes or plug-in",
 ];
 
 /// A plug-in's parameter as the project knows it (no plug-in loaded): name, value, unit.
@@ -310,7 +323,7 @@ impl Tui {
             lines.push(format!(" {}{cells}{meta}{}", if i == self.sel { inv(&name) } else { name }, if i == self.sel { " ◀" } else { "" }));
         }
         while lines.len() < rows.saturating_sub(1) { lines.push(String::new()); }
-        lines.push(dim(" ? help  q quit  ←→ bars  ↑↓ tracks  m mute  -/+ fader  [ ] pan  space play  b bounce  tab views"));
+        lines.push(dim(" ? help  q quit  ←→ bars  ↑↓ tracks  m mute  -/+ fader  [ ] pan  space play  S solo  / ask Claude  b bounce  tab views"));
         lines
     }
 
@@ -332,7 +345,7 @@ impl Tui {
             lines.push(if i == self.sel { format!("{row} ◀") } else { row });
         }
         while lines.len() < rows.saturating_sub(1) { lines.push(String::new()); }
-        lines.push(dim(" ? help  q quit  ↑↓ tracks  -/+ fader  [ ] pan  m mute  space play  b bounce  tab views"));
+        lines.push(dim(" ? help  q quit  ↑↓ tracks  -/+ fader  [ ] pan  m mute  space play  S solo  / ask Claude  b bounce  tab views"));
         lines
     }
 
@@ -472,7 +485,7 @@ impl Tui {
             if let Some((by, text)) = &t.progress { lines.push(format!(" {} {}", who(by, &self.st), dim(&format!("· {}", cut(text, cols.saturating_sub(14)))))); }
         }
         while lines.len() < rows.saturating_sub(1) { lines.push(String::new()); }
-        lines.push(dim(" ? help  q quit  ←→ comment  c comment  enter reply  1-6 pick  a ask Claude  k keep  r revert  tab views"));
+        lines.push(dim(" ? help  q quit  ←→ comment  c comment  enter reply  1-6 pick  a ask Claude  l listen  [ ] before/after  k keep  r revert"));
         lines
     }
 
@@ -559,17 +572,21 @@ impl Tui {
 
     fn stop_play(&mut self) {
         if let Some(mut p) = self.play.take() { let _ = p.child.kill(); let _ = p.child.wait(); }
+        if let Some(l) = self.live.as_mut().filter(|l| l.playing) { l.send("stop"); l.playing = false; }
         self.play_tick = -1.0;
         self.paused = false;
     }
     fn temp_wav(&self, play: bool) -> std::path::PathBuf { std::env::temp_dir().join(format!("togeda-tui-{}{}.wav", std::process::id(), if play { "-play" } else { "" })) }
     pub fn clean_up(&mut self) {
         self.stop_play();
+        if let Some(mut l) = self.live.take() { l.quit(); }
+        if let Some(b) = self.before.take() { let _ = std::fs::remove_file(b); }
         if let Some(c) = self.agent.as_mut() { let _ = c.kill(); }
         for p in [self.temp_wav(false), self.temp_wav(true)] { let _ = std::fs::remove_file(p); }
     }
     /// Space pauses where it is and plays on from there; ←→ move the playhead 4 bars, playing or paused (`jump_to` is a tick).
     fn toggle_play(&mut self, jump_to: Option<f64>) {
+        if self.live_ready() { return self.toggle_live(jump_to); }
         let s = self.song();
         if self.play.is_some() && jump_to.is_none() {
             if let Some(mut p) = self.play.take() { let _ = p.child.kill(); let _ = p.child.wait(); }
@@ -599,19 +616,181 @@ impl Tui {
             Err(m) => { self.msg = m; return self.draw(); }
             Ok(None) => { self.msg = "nothing to play from here".into(); return self.draw(); }
             Ok(Some((from, rate))) => {
-                match std::process::Command::new("afplay").arg(&cut_wav).stdin(std::process::Stdio::null()).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null()).spawn() {
+                // afplay on a Mac, aplay on Linux (S3)
+                let spawn = |cmd: &str| std::process::Command::new(cmd).arg(&cut_wav).stdin(std::process::Stdio::null()).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null()).spawn();
+                match spawn("afplay").or_else(|_| spawn("aplay")) {
                     Ok(child) => {
                         self.play = Some(Play { child, at: std::time::Instant::now(), from, rate });
                         self.play_tick = from_tick;
                         self.paused = false;
                         self.msg = format!("playing from bar {}: ←→ jump 4 bars, space pauses", self.bar_of(from_tick, &s) + 1);
                     }
-                    Err(_) => { self.stop_play(); self.msg = "! afplay isn't here (Mac only)".into(); }
+                    Err(_) => { self.stop_play(); self.msg = "! no player here (afplay on a Mac, aplay on Linux)".into(); }
                 }
             }
         }
         self.draw();
     }
+    fn is_playing(&self) -> bool { self.play.is_some() || self.live.as_ref().is_some_and(|l| l.playing) }
+    /// The live player, started now if it isn't yet; false when it can't run here (Space bounces then).
+    fn live_ready(&mut self) -> bool {
+        if self.live_off { return false; }
+        if self.live.is_none() {
+            match crate::player::LivePlayer::start(&self.o.dir.to_string_lossy()) {
+                Ok(l) => { self.live = Some(l); self.msg = "loading the project's plug-ins to play live…".into(); }
+                Err(_) => { self.live_off = true; return false; }
+            }
+        }
+        true
+    }
+    /// Space with the live player: plays at once from the view's first bar (or where it paused), pauses, jumps.
+    fn toggle_live(&mut self, jump_to: Option<f64>) {
+        let s = self.song();
+        let tpb = self.tpb(&s);
+        let playing = self.live.as_ref().is_some_and(|l| l.playing);
+        if playing && jump_to.is_none() {
+            if let Some(l) = self.live.as_mut() { l.send("stop"); l.playing = false; }
+            self.paused = true;
+            self.msg = format!("paused at bar {}: space plays on", self.bar_of(self.play_tick, &s) + 1);
+            return self.draw();
+        }
+        if !playing && self.paused {
+            if let Some(j) = jump_to { self.play_tick = j; self.msg = format!("paused at bar {}", self.bar_of(j, &s) + 1); return self.draw(); }
+        }
+        let from_tick = jump_to.unwrap_or(if self.paused { self.play_tick } else { self.bar0 as f64 * tpb });
+        let bar = from_tick / tpb + 1.0;
+        if let Some(l) = self.live.as_mut() { l.send(&format!("play {}", num((bar * 100.0).round() / 100.0))); l.playing = true; }
+        self.play_tick = from_tick;
+        self.paused = false;
+        if self.live.as_ref().is_some_and(|l| l.ready) { self.msg = format!("playing live from bar {}: ←→ jump 4 bars, space pauses", bar.floor()); }
+        self.draw();
+    }
+    /// What the live player said: the bar playing, the end, edits it brought in, errors; or that it stopped.
+    pub fn poll_live(&mut self) {
+        let Some(l) = self.live.as_mut() else { return };
+        let said = l.said();
+        let gone = said.is_empty() && l.ended();
+        let s = self.song();
+        let tpb = self.tpb(&s);
+        let mut redraw = false;
+        for v in said {
+            match v["t"].as_str().unwrap_or("") {
+                "ready" => {
+                    if let Some(l) = self.live.as_mut() { l.ready = true; }
+                    if self.is_playing() { self.msg = "playing live: ←→ jump 4 bars, space pauses, S solos".into(); }
+                    redraw = true;
+                }
+                "pos" => {
+                    if v["ended"].as_bool() == Some(true) {
+                        if let Some(l) = self.live.as_mut() { l.playing = false; }
+                        self.play_tick = -1.0;
+                        self.paused = false;
+                        self.msg = "played to the end".into();
+                    } else if self.live.as_ref().is_some_and(|l| l.playing) {
+                        let tick = (v["bar"].as_f64().unwrap_or(1.0) - 1.0).max(0.0) * tpb;
+                        self.play_tick = tick;
+                        let cell_w = 8.max(self.cols.saturating_sub(36)) as i64;
+                        if self.view == View::Arr && self.bar_of(tick, &s) >= self.bar0 as i64 + cell_w { self.bar0 = self.bar_of(tick, &s) as usize; }
+                    }
+                    redraw = true;
+                }
+                "edit" => { if self.is_playing() { self.msg = "heard the new edit".into(); redraw = true; } }
+                "error" => { self.msg = format!("! {}", v["error"].as_str().unwrap_or("the player failed")); redraw = true; }
+                _ => {}
+            }
+        }
+        if gone {
+            // (it couldn't start, or stopped: Space bounces from now on)
+            self.live = None;
+            self.live_off = true;
+            self.play_tick = -1.0;
+            self.paused = false;
+            if !self.msg.starts_with('!') { self.msg = "! the live player stopped: space bounces instead".into(); }
+            redraw = true;
+        }
+        if redraw { self.draw(); }
+    }
+    /// The agent edit k and r act on: the newest one nobody kept or reverted yet (as `taste decide … last`).
+    fn open_edit(&self) -> Option<togeda_project::edit::agent_edits::AgentEdit> {
+        let s = self.song();
+        let done: Vec<String> = s.agent_decisions.iter().filter_map(|d| d.get("edit").and_then(serde_json::Value::as_str).map(str::to_string)).collect();
+        togeda_project::edit::agent_edits::agent_edits(&self.o.ed.doc).into_iter().find(|x| !done.contains(&x.id))
+    }
+    /// l: plays from the first bar the agent's last edit changed.
+    fn listen(&mut self) {
+        let Some(e) = self.open_edit() else { return self.say("no agent edit to listen to") };
+        let s = self.song();
+        let places = crate::edit_places::edit_places(&self.o.ed.doc, &s, &e);
+        let from = places.iter().map(|p| p.s).fold(f64::INFINITY, f64::min);
+        let tpb = self.tpb(&s);
+        let from = if from.is_finite() { (from / tpb).floor() * tpb } else { self.bar0 as f64 * tpb };
+        self.paused = false;
+        self.toggle_play(Some(from));
+        if !self.msg.starts_with('!') { self.msg = format!("listening to {}: {} from bar {}  ([ Before  ] After  k keep  r revert)", e.by, e.what, (from / tpb) as i64 + 1); self.draw(); }
+    }
+    /// [ plays the project without the agent's last edit, ] with it again (the live player only).
+    fn before_after(&mut self, before: bool) {
+        if self.live.is_none() || self.live_off { return self.say("Before / After plays through the live player (the Togeda app's togeda-play, Mac)"); }
+        if !before {
+            if let Some(b) = self.before.take() { if let Some(l) = self.live.as_mut() { l.send("song -"); } let _ = std::fs::remove_file(b); }
+            return self.say("After: with the agent's edit");
+        }
+        let Some(e) = self.open_edit() else { return self.say("no agent edit to compare") };
+        match self.write_before(&e) {
+            Ok(p) => {
+                if let Some(l) = self.live.as_mut() { l.send(&format!("song {}", p.display())); }
+                self.before = Some(p);
+                self.say(&format!("Before: without {}: {}  (] After)", e.by, e.what));
+            }
+            Err(x) => self.say(&format!("! {x}")),
+        }
+    }
+    /// The project file as it would be with `e` reverted, in the temp folder (the project itself is left alone).
+    fn write_before(&self, e: &togeda_project::edit::agent_edits::AgentEdit) -> anyhow::Result<std::path::PathBuf> {
+        let mut parts = togeda_project::file::read_parts(&self.o.file)?;
+        let doc = loro::LoroDoc::new();
+        doc.import(&parts.song).map_err(|x| anyhow::anyhow!("{x}"))?;
+        let mut ed = togeda_project::edit::Editor::new(doc, None, "you", togeda_project::edit::Env::real());
+        ed.revert_agent_edit(e)?;
+        ed.commit();
+        parts.song = ed.doc.export(loro::ExportMode::Snapshot).map_err(|x| anyhow::anyhow!("{x}"))?;
+        let p = std::env::temp_dir().join(format!("togeda-tui-{}-before.togeda", std::process::id()));
+        togeda_project::file::write_parts(&p, &parts, 0.0)?;
+        Ok(p)
+    }
+    /// S: the selected track alone in the live player, again to hear everything.
+    fn toggle_solo(&mut self, name: &str) {
+        if !self.live_ready() { return self.say("solo plays through the live player (the Togeda app's togeda-play, Mac)"); }
+        let on = self.solo.as_deref() != Some(name);
+        if let Some(l) = self.live.as_mut() { l.send(&if on { format!("solo {name}") } else { "solo -".into() }); }
+        self.solo = on.then(|| name.to_string());
+        self.say(&if on { format!("solo {name}: S again hears everything") } else { "solo off".into() });
+    }
+    /// /: a line to ask Claude about what's under the cursor: the track's bars in view, the MIDI clip in the notes view,
+    /// the plug-in in the Plug-ins view (a comment there, by you, then Claude asked on it).
+    fn ask_here(&mut self) {
+        let s = self.song();
+        let Some(t) = s.tracks.get(self.sel) else { return self.say("no track to ask about") };
+        let (label, anchor): (String, Vec<String>) = match self.view {
+            View::Fx => match usize::try_from(self.fx_sel).ok().and_then(|i| t.fx.get(i)) {
+                Some(f) => (format!("ask Claude about {} on {}:", f.name, t.name), vec!["--fx".into(), (self.fx_sel + 1).to_string(), "--track".into(), t.name.clone()]),
+                None => (format!("ask Claude about {}:", t.name), vec!["--track".into(), t.name.clone()]),
+            },
+            View::Notes => {
+                let tpb = self.tpb(&s);
+                let at = self.roll_bar as f64 * tpb;
+                match s.clips.iter().find(|c| c.midi && c.span.t == t.id && c.span.s <= at && c.end_tick > at) {
+                    Some(c) => (format!("ask Claude about {}'s notes ({}):", t.name, c.name), vec!["--notes".into(), format!("#{}", c.id)]),
+                    None => (format!("ask Claude about {} from bar {}:", t.name, self.roll_bar + 1), vec!["--track".into(), t.name.clone(), "--at".into(), (self.roll_bar + 1).to_string(), "--to".into(), (self.roll_bar + self.roll_bars() + 1).to_string()]),
+                }
+            }
+            View::Talk => ("ask Claude:".into(), vec![]),
+            _ => (format!("ask Claude about {}, bars {}-{}:", t.name, self.bar0 + 1, self.bar0 + 8), vec!["--track".into(), t.name.clone(), "--at".into(), (self.bar0 + 1).to_string(), "--to".into(), (self.bar0 + 9).to_string()]),
+        };
+        self.input = Some(Input { label, text: String::new(), kind: Prompt::Ask(anchor) });
+        self.draw();
+    }
+
     /// Writes the bounce from `from_tick` on to `to`; (first frame, rate), None when nothing is left, or the error line.
     fn cut_from(&self, s: &togeda_project::types::Song, wav: &std::path::Path, to: &std::path::Path, from_tick: f64) -> std::result::Result<Option<(f64, f64)>, String> {
         use std::io::{Read, Seek, SeekFrom};
@@ -797,7 +976,7 @@ impl Tui {
         let vol = |v: f64| to_js_num(js_round(v * 10.0) / 10.0);
         let song_bars = self.song_bars(&s);
         let tpb = self.tpb(&s);
-        let jumping = (self.play.is_some() || self.paused) && self.view != View::Talk;
+        let jumping = (self.is_playing() || self.paused) && self.view != View::Talk;
         match key {
             "\x1b[A" => { self.sel = self.sel.saturating_sub(1); self.draw(); }
             "\x1b[B" => { self.sel = (self.sel + 1).min(s.tracks.len().saturating_sub(1)); self.draw(); }
@@ -815,11 +994,16 @@ impl Tui {
             "m" => { if let Some(t) = t { self.act(&["mix", &t.name, "--mute", if t.mute { "off" } else { "on" }], None); } }
             "-" => { if let Some(t) = t { self.act(&["mix", &t.name, "--volume", &vol(t.volume_db - 1.0)], None); } }
             "+" | "=" => { if let Some(t) = t { let v = (js_round((t.volume_db + 1.0) * 10.0) / 10.0).min(6.0); self.act(&["mix", &t.name, "--volume", &to_js_num(v)], None); } }
+            "l" if self.view == View::Talk => self.listen(),
+            "[" if self.view == View::Talk => self.before_after(true),
+            "]" if self.view == View::Talk => self.before_after(false),
             "[" => { if let Some(t) = t { let v = (js_round((t.pan - 0.1) * 10.0) / 10.0).max(-1.0); self.act(&["mix", &t.name, "--pan", &to_js_num(v)], None); } }
             "]" => { if let Some(t) = t { let v = (js_round((t.pan + 0.1) * 10.0) / 10.0).min(1.0); self.act(&["mix", &t.name, "--pan", &to_js_num(v)], None); } }
             "b" => self.measure(),
             " " => self.toggle_play(None),
-            "s" => { if self.play.is_some() || self.paused { self.stop_play(); self.say("stopped"); } }
+            "s" => { if self.is_playing() || self.paused { self.stop_play(); self.paused = false; self.say("stopped"); } }
+            "S" => { if let Some(t) = t { self.toggle_solo(&t.name); } }
+            "/" => self.ask_here(),
             "c" => {
                 let label = format!("comment on {}:", if self.view == View::Talk { "the project".to_string() } else { t.as_ref().map_or("the project".to_string(), |t| t.name.clone()) });
                 self.input = Some(Input { label, text: String::new(), kind: Prompt::Comment });
@@ -840,6 +1024,8 @@ impl Tui {
             "k" | "r" => {
                 let d = crate::execute(vec!["taste".into(), "decide".into(), self.o.dir.to_string_lossy().to_string(), if key == "k" { "keep" } else { "revert" }.into(), "last".into()]);
                 self.msg = if d.ok { d.text.lines().next().unwrap_or("").to_string() } else { format!("! {}", d.text) };
+                // (the player follows the project again: Before ends with the decision)
+                if let Some(b) = self.before.take() { if let Some(l) = self.live.as_mut() { l.send("song -"); } let _ = std::fs::remove_file(b); }
                 self.reload();
                 self.draw();
             }
@@ -865,6 +1051,17 @@ impl Tui {
                 self.pick = self.threads().iter().position(|x| x.id == id).unwrap_or(0);
                 self.msg = "commented: a asks Claude".into();
                 self.draw();
+            }
+            Prompt::Ask(anchor) => {
+                if text.is_empty() { return self.draw(); }
+                let mut a: Vec<String> = vec!["comment".into(), self.o.dir.to_string_lossy().to_string(), text.clone(), "--by".into(), "you".into()];
+                a.extend(anchor);
+                let d = crate::execute(a);
+                if !d.ok { self.msg = format!("! {}", d.text); self.reload(); return self.draw(); }
+                let id = d.text.trim().split(' ').nth(1).unwrap_or("").to_string();
+                self.reload();
+                self.ask(&id, &text);
+                if self.agent.is_some() { self.say(if self.live.is_some() { "asked Claude: its edit plays here as it lands" } else { "asked Claude: 3 shows the thread" }); }
             }
             Prompt::Param(track, n, id) => {
                 if text.is_empty() { return self.draw(); }
@@ -921,7 +1118,8 @@ pub fn tui_cmd(rest: &[String]) -> Result<()> {
     let stamp0 = stamp(&o.file).0;
     let mut t = Tui { path: path.clone(), o, st: Style(color_mode()), view: View::Arr, sel: 0, bar0: 0, pick: 0, msg: String::new(), input: None, help: false, agent: None, stamp: stamp0, cols, rows,
         fx_sel: 0, fx_open: false, par_sel: 0, find: None, par_filter: String::new(), filtering: false, roll_key: String::new(), roll_text: String::new(), roll_bar: 0,
-        loud: Default::default(), main_loud: String::new(), busy: String::new(), play: None, play_tick: -1.0, paused: false, mix_wav: None, places: Default::default() };
+        loud: Default::default(), main_loud: String::new(), busy: String::new(), play: None, play_tick: -1.0, paused: false, mix_wav: None, places: Default::default(),
+        live: None, live_off: !cfg!(target_os = "macos") && std::env::var("TOGEDA_PLAY").map_or(true, |v| v.is_empty() || v == "0"), solo: None, before: None };
     let _ = main_file_of(path)?;
     // The terminal: alternate screen, no cursor, raw keys; put back on exit.
     let mut saved: libc::termios = unsafe { std::mem::zeroed() };
@@ -958,6 +1156,7 @@ pub fn tui_cmd(rest: &[String]) -> Result<()> {
         // The playhead follows the player; the player ended
         if t.play.is_some() && play_at.elapsed() >= std::time::Duration::from_millis(150) { play_at = std::time::Instant::now(); t.clock(); }
         t.play_ended();
+        t.poll_live();
         // Claude's run ended
         if let Some(c) = t.agent.as_mut() { if let Ok(Some(st)) = c.try_wait() { t.agent = None; t.msg = if st.success() { "Claude answered".into() } else { format!("Claude stopped (exit {})", st.code().map_or("null".to_string(), |c| c.to_string())) }; t.draw(); } }
         // Edits from the window or an agent: the file changed, open it again.

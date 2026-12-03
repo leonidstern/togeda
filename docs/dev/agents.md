@@ -1432,6 +1432,20 @@ kept until the project changes) with a playhead; Space pauses, ←→ jump 4
 bars, s stops. In Plug-ins `a` finds plug-ins as you type and `/` filters
 parameters.
 
+**The live player** (Leo 2026-12-03, "s1, s2 and add chat there", "user should have ability to quickly speak with
+agent in tracks, midi or fx"): `togeda-play` (crates/play) is the app's engine and plug-in host with no window: it opens
+the project as the window does (`editor_core::session`), plays to the Mac's output, watches the .togeda every 300 ms and
+sends the engine the new snapshot (an agent's edit is heard from the next bar), and takes `play [<bar>]`, `stop`,
+`solo <track>|-`, `song <file>|-`, `quit` on stdin (JSON lines with `--json`). It ships in the app's Helpers/cli and
+finds the engine in Contents/Frameworks and the plug-in helper in Helpers; not on npm (no engine library there).
+`togeda play <project>` runs it in a terminal. In `togeda tui` (crates/cli/src/player.rs) Space starts it once and
+plays at once; S solos the selected track; in Comments `l` plays from the first bar the last undecided agent edit
+changed, `[` plays Before (that edit reverted into a temp copy, `song <file>`) and `]` After, `k`/`r` decide and go
+back to After. `/` in the arrangement, mix, notes or plug-ins asks Claude about what is under the cursor: a comment
+by you on the track's bars in view, the MIDI clip at the notes view's bar (`--notes`) or the plug-in (`--fx`), then
+the same Ask Agent run as `a`. Without togeda-play (Linux, `TOGEDA_PLAY=0`) Space bounces as before and plays with
+afplay or aplay. Tests: tests/tui_pty.rs `live_player_and_ask_here` (a script stands in for togeda-play).
+
 **On npm** (Leo 2026-11-28, "github and npm for headless togeda", picks 2a
 and labit's licence): `crates/cli/npm/pack.mjs <version> --bin <platform>=<dir>` writes the
 package `@leonidstern/togeda`, command `togeda`. Since 2026-12-02 (Leo, "Both") it is the Rust build (crates/cli),
