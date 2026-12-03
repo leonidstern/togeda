@@ -38,6 +38,8 @@ pub static PAGES: &[Page] = &[
         about: "The activator (the track's number: lit while it plays, grey when muted) and S (solo for this person, a ring when Solo Safe).", draw: toggles },
     Page { name: "Wait", group: Group::Kit, covers: &["wait"], keys: "",
         about: "Work in progress: nothing for the first 150 ms, then a line runs along the bottom edge and stays at least 400 ms.", draw: wait },
+    Page { name: "Scroll bar", group: Group::Kit, covers: &["scroll"], keys: "",
+        about: "A list's 4 px square bar at its right edge, only when the list holds more than it shows: how much shows and where.", draw: scroll_bar },
     Page { name: "Focus ring", group: Group::Kit, covers: &["focus"], keys: "Tab and Shift+Tab move, Space or Return press",
         about: "With the Mac's Keyboard Navigation on, Tab reaches every control and a 1 px accent ring shows on it; a mouse press never takes the keyboard.", draw: focus },
     Page { name: "Waveforms", group: Group::Timeline, covers: &[], keys: "",
@@ -275,7 +277,9 @@ fn seg(lab: &mut Lab, _: &mut Window, cx: &mut Context<Lab>) -> AnyElement {
         .row("One off", vec![Seg::new("s-off", "song").item("song", "Project").item("sel", "Selection").item_off("loop", "Loop", true).into_any_element()])
         .done();
     say(lab, "Seg · Fill · Full width");
-    let fill = div().w(px(theme::W_SIDE)).child(Seg::new("s-fill", "48").item("44.1", "44.1 kHz").item("48", "48 kHz").fill());
+    let fill = div().w(px(theme::W_SIDE)).flex().flex_col().gap(theme::sp(2.))
+        .child(Seg::new("s-fill", "48").item("44.1", "44.1 kHz").item("48", "48 kHz").fill())
+        .child(Seg::new("s-fill4", "48").item("44.1", "44.1 kHz").item("48", "48 kHz").item("88.2", "88.2 kHz").item("96", "96 kHz").fill());
     div().flex().flex_col().child(section("Picked, sizes, an item that can't be picked", g)).child(section("Filling its column (Export)", fill)).into_any_element()
 }
 
@@ -444,6 +448,19 @@ fn wait(lab: &mut Lab, window: &mut Window, _: &mut Context<Lab>) -> AnyElement 
     div().flex().flex_col()
         .child(section(&format!("A button's work in progress (nothing for {} ms, then at least {} ms)", kit::wait::SHOW_AFTER.as_millis(), kit::wait::STAY_AT_LEAST.as_millis()), g))
         .child(section("The line under any part", bar))
+        .into_any_element()
+}
+
+fn scroll_bar(lab: &mut Lab, _: &mut Window, _: &mut Context<Lab>) -> AnyElement {
+    use kit::ScrollBar;
+    say(lab, "Scroll bar · 4 px · only when it overflows");
+    let list = |id: &'static str, n: usize| {
+        let rows = (1..=n).map(|i| kit::ListRow::new(gpui::SharedString::from(format!("{id}-{i}")), format!("{i:02} Track {i}.wav")).into_any_element());
+        div().id(id).flex().flex_col().w(px(theme::W_SIDE)).max_h(theme::sp(40.)).overflow_y_scroll().bg(theme::c(theme::FILL_1)).children(rows).scroll_bar(id)
+    };
+    div().flex().flex_col()
+        .child(section("More than it shows", list("sb-long", 14)))
+        .child(section("All of it shows: no bar", list("sb-short", 3)))
         .into_any_element()
 }
 

@@ -7,6 +7,7 @@
 //! Render with Plug-in, app/timeline_process.rs), then the clip's waveform over the rest.
 //! Typed values go in on Return; Esc puts the clip's value back. Each change is one named Undo step. With several audio
 //! clips selected (Live's multi-clip Clip View), Gain, fades, their shape and the warp settings go to all of them.
+use crate::kit::ScrollBar;
 use super::state::Doc;
 use crate::clipprops::{self as cp, Shape};
 use crate::kit::{groove, theme, FieldEvent, Push, Select, TextField, Tone};
@@ -351,10 +352,10 @@ fn warp_off() -> Warp { Warp { on: false, mode: "complex".into(), transpose: 0.0
 fn transpose_text(c: &Clip) -> String { format!("{}", c.warp.as_ref().map_or(0.0, |w| w.transpose).round()) }
 
 fn label(s: &str) -> impl IntoElement {
-    div().w(px(LABEL_W)).flex_none().text_size(px(theme::T_BASE)).text_color(theme::c(theme::FG_2)).child(s.to_string())
+    div().w(px(LABEL_W)).flex_none().text_size(px(theme::T_XS)).text_color(theme::c(theme::FG_2)).child(s.to_string())
 }
 fn row() -> gpui::Div { div().flex().items_center().gap(theme::sp(1.5)).min_h(px(theme::H_CTL_SM)) }
-fn unit(s: &str) -> impl IntoElement { div().text_size(px(theme::T_BASE)).text_color(theme::c(theme::FG_2)).child(s.to_string()) }
+fn unit(s: &str) -> impl IntoElement { div().text_size(px(theme::T_XS)).text_color(theme::c(theme::FG_2)).child(s.to_string()) }
 /// A short help line under a column (the web's text-xs fg-2 lines).
 fn help(s: impl Into<SharedString>, tone: theme::Col) -> gpui::Div {
     div().text_size(px(theme::T_XS)).line_height(gpui::relative(theme::LEADING)).text_color(theme::c(tone)).child(s.into())
@@ -365,7 +366,7 @@ fn divider() -> impl IntoElement { div().w(px(theme::LINE_W)).flex_none().my(the
 fn popup(id: &'static str, text: String, placeholder: bool, disabled: bool, on: impl Fn(&gpui::ClickEvent, &mut Window, &mut gpui::App) + 'static) -> gpui::Stateful<gpui::Div> {
     div().id(id).role(gpui::Role::Button).aria_label(SharedString::from(text.clone()))
         .flex().items_center().gap(theme::sp(1.5)).w_full().h(px(theme::H_CTL)).px(theme::sp(2.)).rounded(px(theme::R2))
-        .bg(theme::c(theme::FILL_3)).text_size(px(theme::T_BASE))
+        .bg(theme::c(theme::FILL_3)).text_size(px(theme::T_XS))
         .when(disabled, |d| d.opacity(0.4))
         .child(div().flex_1().min_w_0().text_color(theme::c(if placeholder { theme::FG_2 } else { theme::FG })).child(text))
         .child(div().text_color(theme::c(theme::FG_2)).child("⌄"))
@@ -383,7 +384,7 @@ impl Render for ClipPanel {
             .w_full()
             .bg(theme::c(theme::PAGE))
             .text_color(theme::c(theme::FG))
-            .text_size(px(theme::T_BASE));
+            .text_size(px(theme::T_XS));
         let Some(c) = self.current(cx) else { return base.into_any_element() };
         self.refresh(&c, window, cx);
         let song = self.doc.read(cx).song.clone();
@@ -452,7 +453,7 @@ impl Render for ClipPanel {
                 .child(Push::new("clip-loop", if c.ml.is_some() { "On" } else { "Off" }).small().tone(if c.ml.is_some() { Tone::Lit } else { Tone::Plain })
                     .disabled(!has_audio || c.lock).info("Loop: drag the clip's end and its audio plays again and again")
                     .on_click(on(&me, Box::new(move |p, c, cx| p.toggle_loop(c, cx)))))
-                .when(c.ml.is_some(), |d| d.child(unit("Drag its end to repeat it"))));
+                .when(c.ml.is_some(), |d| d.child(unit("Drag its end to repeat it")))).scroll_bar("clip-props-col");
         // An unwarped long file: Warp finds its beats (the web says so only then).
         let long = c.wb.is_none() && song.files.iter().find(|f| Some(&f.hash) == c.blob.as_ref()).is_some_and(|f| f.frames / song.rate.max(1.0) > editor_core::warp_plan::LOOP_SECONDS);
         let warp = div()
@@ -478,7 +479,7 @@ impl Render for ClipPanel {
                 .child(Push::new("bpm-double", "×2").small().disabled(!has_audio || bpm * 2.0 > 999.0).on_click(on(&me, Box::new(move |p, c, cx| p.seg_bpm(c, bpm * 2.0, cx))))))
             .when(warp_on, |d| d.children(self.warp_rows(&c, &song, &me))
                 .child(help("Double-click the waveform to add a marker, drag to move it, double-click it to delete.", theme::FG_2)))
-            .when(!warp_on && long, |d| d.child(help("Plays at its own speed. Press Warp to find its beats and follow the project tempo.", theme::FG_2)));
+            .when(!warp_on && long, |d| d.child(help("Plays at its own speed. Press Warp to find its beats and follow the project tempo.", theme::FG_2))).scroll_bar("clip-warp-col");
         let fx = self.fx_column(&c, &me, cx);
         base.child(left).child(divider()).child(warp).child(divider()).child(fx)
             // Lighter panels P-a (Leo 2026-12-03): the waveform's left edge debossed, not black.
@@ -556,7 +557,7 @@ impl ClipPanel {
                 .when(!v.busy, |d| d.child(Push::new("clip-fx-render", "Render").small().tone(if v.ready { Tone::Main } else { Tone::Plain }).disabled(!v.ready).on_click(act(FxAct::Render))))
                 .child(div().flex_1())
                 .children(which))
-            .children(line.map(|l| help(l, tone)))
+            .children(line.map(|l| help(l, tone))).scroll_bar("clip-fx-col")
     }
 }
 
