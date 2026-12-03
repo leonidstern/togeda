@@ -333,7 +333,8 @@ out = { kind = "mix", dry = "in", wet = "sat * db(-duck * env * 4)" }
   version (knobs of the same name keep their settings); `show <n>` prints its file. `togeda device save
   <file>` puts it in the person's My Devices (only when asked); `device list` lists them.
 - Keep it light: at most 64 blocks and 32 knobs, and a CPU budget of 5 % of a core (20 % for an
-  instrument, all voices together).
+  instrument, all voices together). A `delay` holds up to 20000 ms (`max_ms`), a `record` up to 120 s; all of a
+  device's buffers (every voice's) stay under 64 MB at 48 kHz, taken when it loads; `check` says how much.
 - An instrument has `kind = "instrument"` and `voices` (1-16, default 8); it goes first on a MIDI track and
   plays the track's notes. Each voice runs the blocks for one note and reads `note`, `freq`, `velocity` and
   `gate` (1 while held, the sustain pedal too), and from an MPE controller `pressure` and `slide` (0..1),

@@ -1042,6 +1042,36 @@ int main() {
             check(text == "On", "a held button reads On");
         }
     }
+    {  // ---- long buffers: a delay up to 20 s and a record up to 120 s, within a device's memory ----
+        std::string e6;
+        // At 2 kHz to keep the test small: 15 s is 30000 frames.
+        auto d = makeDevice("TDV1\nname D\nnode delay 20000\nin 0 i\nin 1 k15000\nin 2 k0\noutput 0\nsource\n", 2000, 512, e6);
+        check(d != nullptr, (std::string("a 20 s delay loads") + (e6.empty() ? "" : ": " + e6)).c_str());
+        if (d) {
+            std::vector<float> l(31000, 0.0f), r(31000, 0.0f);
+            l[10] = r[10] = 1.0f;
+            run(*d, l, r, 512);
+            check(std::fabs(l[30010] - 1.0f) < 1e-4f && peak(l, 0, 30000) < 1e-6f, "a 15 s delay plays 15 s later");
+            // A reset clears it without touching 20 s of buffer: the old echo never comes.
+            std::vector<float> a(512, 0.0f), b(512, 0.0f);
+            a[0] = b[0] = 1.0f;
+            BlockTime t;
+            d->process(a.data(), b.data(), 512, t);
+            d->reset();
+            std::vector<float> rest(31000, 0.0f), rest2(31000, 0.0f);
+            run(*d, rest, rest2, 512);
+            check(peak(rest, 0, 31000) < 1e-6f, "a delay after a reset plays nothing it took before");
+        }
+        auto rec = makeDevice("TDV1\nname R\nnode record 120\nin 0 i\nin 1 k1\nin 2 k1\nin 3 k0\noutput 0\nsource\n", 1000, 512, e6);
+        check(rec != nullptr, "a 120 s record loads");
+        // 16 voices of a 120 s record: more memory than a device may have.
+        check(!makeDevice("TDV1\nname R\nkind instrument\nvoices 16\nnode record 120\nin 0 k0\nin 1 vg\nin 2 k1\nin 3 k0\noutput 0\nsource\n", 48000, 512, e6)
+              && e6.find("memory") != std::string::npos, "a device past the memory cap is refused, naming memory");
+        // The same 120 s record in an instrument's post stage is kept once, not once a voice.
+        check(makeDevice("TDV1\nname R\nkind instrument\nvoices 16\nnode osc sine\nin 0 vf\nin 1 k0.5\nin 2 k0\nin 3 k0\nin 4 k0\npost 0\n"
+                         "node record 120\nin 0 i\nin 1 k1\nin 2 k1\nin 3 k0\noutput 1\nsource\n", 48000, 512, e6) != nullptr,
+              (std::string("a post stage's record counts once against the cap") + (e6.empty() ? "" : ": " + e6)).c_str());
+    }
     std::printf(failures ? "%d failed\n" : "all passed\n", failures);
     return failures ? 1 : 0;
 }

@@ -52,7 +52,13 @@ fn summary(d: &Device) -> String {
     let voices = match d.kind.as_str() { "instrument" => format!("instrument, {} voices, ", d.voices), "modulator" => "modulator (its sound passes through), ".into(), _ => String::new() };
     let outs = if d.mods.is_empty() { String::new() } else { format!(", outputs {} (togeda device … map)", d.mods.iter().map(|m| m.0.as_str()).collect::<Vec<_>>().join(", ")) };
     format!("{} v{}: {voices}{}, {} ({knobs}), about {:.1} % of a core at 48 kHz", d.name, d.version, count(d.blocks.len(), "block"), count(d.params.len(), "knob"),
-        d.cost_ns / device::BUDGET_NS * 5.0) + &outs
+        d.cost_ns / device::BUDGET_NS * 5.0) + &memory(d) + &outs
+}
+
+/// Its buffers' memory when they hold any (delays, records): taken when it loads, capped.
+fn memory(d: &Device) -> String {
+    let m = d.memory_bytes();
+    if m < 0.05e6 { String::new() } else { format!(", {:.1} MB of buffers (at most {:.0})", m / 1e6, device::MAX_MEMORY / 1e6) }
 }
 
 /// What the slot's settings say: the program text (with the engine's values once it has written them).
@@ -479,6 +485,13 @@ mod tests {
         assert_eq!(j["notes"].as_array().unwrap().len(), 100);
         assert_eq!(j["notes"][1]["startBeats"].as_f64(), Some(1.0));
         let _ = std::fs::remove_dir_all(&dir);
+    }
+    #[test]
+    fn check_reports_a_long_delays_memory() {
+        let d = device::read("name = \"X\"\n[blocks]\nout = { kind = \"delay\", max_ms = 20000, time = 15000 }\n").unwrap();
+        assert!(summary(&d).contains(", 7.7 MB of buffers (at most 64)"), "{}", summary(&d));
+        let g = device::read("name = \"X\"\n[blocks]\nout = { kind = \"gain\" }\n").unwrap();
+        assert!(!summary(&g).contains("MB"), "{}", summary(&g));
     }
     #[test]
     fn choice_names_with_a_slash_read_apart_in_check() {

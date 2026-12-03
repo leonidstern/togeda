@@ -38,6 +38,12 @@ pub const MAX_PARAMS: usize = 32;
 /// Choices a choice knob may have (a menu on the card): 64, enough for every note value with dots and triplets.
 pub const MAX_CHOICES: usize = 64;
 pub const MAX_FILE: usize = 64 * 1024;
+/// The most a device's buffers may take (delays, combs, allpasses, records, plucks, every voice), in bytes at 48 kHz:
+/// allocated when it loads, never while it plays (the engine checks the same, DeviceHost.cpp kMaxMemory).
+pub const MAX_MEMORY: f64 = 64e6;
+/// A delay's longest time (ms) and a record's (s).
+pub const MAX_DELAY_MS: f64 = 20_000.0;
+pub const MAX_RECORD_S: f64 = 120.0;
 /// CPU budget, in rough nanoseconds per stereo sample: 5 % of one core at 48 kHz.
 pub const BUDGET_NS: f64 = 0.05 * 1e9 / 48_000.0;
 
@@ -136,7 +142,7 @@ const KINDS: &[Kind] = &[
     Kind { name: "mix", option: None, inputs: &[("dry", "0"), ("wet", "0")], cost: 1.0, about: "dry + wet" },
     Kind { name: "pan", option: None, inputs: &[("input", "in"), ("pan", "0")], cost: 4.0, about: "equal-power pan, -1 left .. 1 right" },
     Kind { name: "filter", option: Some(("type", &["lp", "hp", "bp", "notch", "peak", "lowshelf", "highshelf"], "lp")), inputs: &[("input", "in"), ("cutoff", "1000"), ("q", "0.707"), ("db", "0")], cost: 18.0, about: "state-variable filter, cutoff in Hz, db for peak and shelves" },
-    Kind { name: "delay", option: Some(("max_ms", MS, "1000")), inputs: &[("input", "in"), ("time", "250"), ("feedback", "0")], cost: 6.0, about: "delay, time in ms (max_ms up to 4000); the only block that may feed back into itself" },
+    Kind { name: "delay", option: Some(("max_ms", MS, "1000")), inputs: &[("input", "in"), ("time", "250"), ("feedback", "0")], cost: 6.0, about: "delay, time in ms (max_ms up to 20000); the only block that may feed back into itself" },
     Kind { name: "allpass", option: Some(("max_ms", MS, "100")), inputs: &[("input", "in"), ("time", "10"), ("g", "0.5")], cost: 6.0, about: "Schroeder allpass, time in ms (max_ms up to 1000)" },
     Kind { name: "comb", option: Some(("max_ms", MS, "100")), inputs: &[("input", "in"), ("time", "10"), ("feedback", "0.5"), ("damp", "0")], cost: 7.0, about: "feedback comb with damping, time in ms (max_ms up to 1000)" },
     Kind { name: "lfo", option: Some(("shape", &["sine", "tri", "saw", "square", "random"], "sine")), inputs: &[("rate", "1"), ("beats", "0"), ("phase", "0")], cost: 6.0, about: "-1..1; rate in Hz, or one cycle every `beats` quarter notes when beats > 0" },
@@ -164,7 +170,7 @@ const KINDS: &[Kind] = &[
     Kind { name: "stages", option: None, inputs: &[("gate", "0"), ("t1", "10"), ("l1", "1"), ("t2", "200"), ("l2", "0.4"), ("t3", "400"), ("l3", "0.7"), ("release", "300"), ("loop", "0")], cost: 4.0, about: "envelope of three timed stages (t ms to level l) while gate > 0.5, the last level held (or loop 1 goes round), release ms to 0" },
     Kind { name: "chaos", option: Some(("type", &["lorenz", "logistic"], "lorenz")), inputs: &[("rate", "1"), ("amount", "0.8")], cost: 3.0, about: "-1..1 that never repeats: lorenz wanders smoothly, logistic steps rate times a second; amount 0 settles, 1 is wild" },
     Kind { name: "table", option: Some(("table", TBL, "")), inputs: &[("at", "beat * 4"), ("glide", "0")], cost: 2.0, about: "a [tables] list's value at index at (wraps round; at = \"beat * 4\" steps each sixteenth), glide 0 steps, 1 slides to the next" },
-    Kind { name: "record", option: Some(("seconds", &[], "4")), inputs: &[("input", "in"), ("rec", "0"), ("speed", "1"), ("start", "0")], cost: 4.0, about: "records input while rec > 0.5 (up to seconds, the option, 0.1..30), then loops what it took from start (0..1 of it) at speed (negative backwards); while recording it plays the input; one a grain reads (source) records round and round, keeping the last seconds" },
+    Kind { name: "record", option: Some(("seconds", &[], "4")), inputs: &[("input", "in"), ("rec", "0"), ("speed", "1"), ("start", "0")], cost: 4.0, about: "records input while rec > 0.5 (up to seconds, the option, 0.1..120), then loops what it took from start (0..1 of it) at speed (negative backwards); while recording it plays the input; one a grain reads (source) records round and round, keeping the last seconds" },
     Kind { name: "history", option: None, inputs: &[("input", "0")], cost: 0.5, about: "its input one sample ago: feedback with no delay's length (your own filters, feedback FM); blocks may read each other through it" },
     Kind { name: "counter", option: None, inputs: &[("trig", "0"), ("max", "16"), ("reset", "0")], cost: 0.5, about: "counts each rise of trig above 0.5: 0, 1, … max-1, then 0 again; a rise of reset goes back to 0 (step sequencers with table)" },
 ];
@@ -430,7 +436,7 @@ pub fn read(src: &str) -> Result<Device, String> {
                 if !tbl.iter().any(|x| x.0 == n) { return Err(e(format!("no table `{n}` (its tables: {})", if tbl.is_empty() { "none".to_string() } else { tbl.iter().map(|x| x.0.as_str()).collect::<Vec<_>>().join(", ") }))); }
                 n
             } else if vals.is_empty() {
-                let (low, lim) = match kname { "delay" => (1.0, 4000.0), "record" => (0.1, 30.0), _ => (1.0, 1000.0) };
+                let (low, lim) = match kname { "delay" => (1.0, MAX_DELAY_MS), "record" => (0.1, MAX_RECORD_S), _ => (1.0, 1000.0) };
                 let n = v.map(|v| num(v).ok_or_else(|| e(format!("{oname} is a number")))).transpose()?.unwrap_or_else(|| d.parse().unwrap());
                 if !(low..=lim).contains(&n) { return Err(e(format!("{oname} is {low} to {lim}"))); }
                 format!("{n}")
@@ -544,6 +550,12 @@ pub fn read(src: &str) -> Result<Device, String> {
     }
     if displays.len() > MAX_DISPLAYS { return Err(at(src, "display", format!("{} displays, at most {MAX_DISPLAYS}", displays.len()))); }
 
+    // Memory: every buffer is taken when it loads; a cap keeps a device from taking the computer's.
+    let mem = memory_of(&blocks, voices, post);
+    if mem > MAX_MEMORY * 1.001 {
+        return Err(format!("about {:.0} MB of buffers at 48 kHz (at most {:.0} MB): shorter delays or records{}", mem / 1e6, MAX_MEMORY / 1e6, if inst { ", or fewer voices" } else { "" }));
+    }
+
     // CPU estimate (DEV-4).
     let block_cost = |b: &Block| 2.0 * KINDS.iter().find(|k| k.name == b.kind).unwrap().cost + b.inputs.iter().map(|(_, a)| 2.0 * EXPR_NS * nodes(a) as f64).sum::<f64>();
     let mut cost: f64 = blocks[..post].iter().map(block_cost).sum();
@@ -653,6 +665,23 @@ fn order_stage(src: &str, blocks: Vec<Block>, post: bool, all: &[String], pnames
     }
     let output = out_i.map(|o| order.iter().position(|&i| i == o).unwrap());
     Ok((order.iter().map(|&i| blocks[i].clone()).collect(), output))
+}
+
+/// The bytes a device's buffers take at 48 kHz: what DeviceHost.cpp's Runtime allocates, a voice's blocks for every
+/// voice and an instrument's post stage (blocks from `post`) once. A live grain reads its record's buffer: nothing of
+/// its own.
+fn memory_of(blocks: &[Block], voices: usize, post: usize) -> f64 {
+    let size = |b: &Block| {
+        let n: f64 = b.option.parse().unwrap_or(0.0);
+        match b.kind.as_str() {
+            "delay" | "allpass" | "comb" => ((n * 0.001 * 48_000.0).ceil() + 4.0) * 8.0,
+            "record" => ((n * 48_000.0).ceil() + 2.0) * 8.0,
+            "pluck" => (48_000.0 / 20.0 + 8.0) * 4.0,
+            _ => 0.0,
+        }
+    };
+    let post = post.min(blocks.len());
+    blocks[..post].iter().map(size).sum::<f64>() * voices.max(1) as f64 + blocks[post..].iter().map(size).sum::<f64>()
 }
 
 /// Modulation outputs a device may have.
@@ -898,6 +927,8 @@ impl Device {
         if total > samples::MAX_VALUES { return Err(format!("the samples hold {:.0} s of stereo, at most {:.0}", total as f64 / 96_000.0, samples::MAX_VALUES as f64 / 96_000.0)); }
         Ok(())
     }
+    /// The bytes its buffers take at 48 kHz (twice at 96 kHz), every voice; at most MAX_MEMORY.
+    pub fn memory_bytes(&self) -> f64 { memory_of(&self.blocks, self.voices, self.post) }
     /// The defaults, normalised.
     pub fn defaults(&self) -> Vec<f64> { self.params.iter().map(|p| p.norm(p.default)).collect() }
 }
@@ -1356,7 +1387,7 @@ out = { kind = \"mix\", dry = \"sq\", wet = \"verb * mix + voices_out * 0\" }\n"
         assert!(bad("").contains("needs a table"));
         assert!(bad("[tables]\nseq = []").contains("1 to 256"));
         assert!(bad("[tables]\nseq = [1, \"a\"]").contains("numbers only"));
-        assert!(read("name = \"X\"\n[blocks]\nout = { kind = \"record\", seconds = 60 }\n").unwrap_err().contains("0.1 to 30"));
+        assert!(read("name = \"X\"\n[blocks]\nout = { kind = \"record\", seconds = 160 }\n").unwrap_err().contains("0.1 to 120"));
     }
     #[test]
     fn history_counter_voices_and_modulators_hearing_notes() {
@@ -1400,6 +1431,19 @@ out = { kind = \"mix\", dry = \"sq\", wet = \"verb * mix + voices_out * 0\" }\n"
         let bad = |x: &str| read(&format!("name = \"X\"\n[params]\nfire = {x}\n[blocks]\nout = {{ kind = \"gain\", db = \"fire\" }}\n")).unwrap_err();
         assert!(bad("{ button = true, range = [0, 2] }").contains("a button has only a label"));
         assert!(bad("{ button = 1 }").contains("button = true"));
+    }
+    #[test]
+    fn long_delays_and_records_fit_under_the_memory_cap() {
+        let d = read("name = \"X\"\n[blocks]\nd = { kind = \"delay\", max_ms = 20000, time = 15000 }\nr = { kind = \"record\", seconds = 120, input = \"d\" }\nout = { kind = \"gain\", input = \"r\" }\n").unwrap();
+        // 20 s and 120 s of stereo floats at 48 kHz: 7.7 + 46.1 MB.
+        assert!((d.memory_bytes() / 1e6 - 53.76).abs() < 0.05, "{}", d.memory_bytes());
+        assert!(read("name = \"X\"\n[blocks]\nout = { kind = \"delay\", max_ms = 20001 }\n").unwrap_err().contains("1 to 20000"));
+        assert!(read("name = \"X\"\n[blocks]\nout = { kind = \"record\", seconds = 121 }\n").unwrap_err().contains("0.1 to 120"));
+        let e = read("name = \"X\"\nkind = \"instrument\"\nvoices = 2\n[blocks]\nr = { kind = \"record\", seconds = 120, rec = \"gate\" }\nout = { kind = \"gain\", input = \"r\" }\n").unwrap_err();
+        assert!(e.contains("92 MB of buffers") && e.contains("at most 64"), "{e}");
+        // In an instrument's post stage a record is kept once, not once a voice.
+        let post = read("name = \"X\"\nkind = \"instrument\"\nvoices = 16\n[blocks]\nout = { kind = \"osc\", freq = \"freq\" }\n[post]\nr = { kind = \"record\", seconds = 120, rec = 1 }\nout = { kind = \"gain\", input = \"r\" }\n").unwrap();
+        assert!((post.memory_bytes() / 1e6 - 46.08).abs() < 0.05, "{}", post.memory_bytes());
     }
     #[test]
     fn a_knob_nothing_reads_is_named() {

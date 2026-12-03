@@ -47,6 +47,9 @@ constexpr int kMaxRepeats = 64, kRuleNotes = 256;  // a MIDI device's rule's rep
 constexpr int kRuleHold = 1, kRuleRelease = 2;       // a rule's flags (NodeDesc::sub)
 constexpr int kMaxParams = 32, kMaxChoices = 64, kMaxNodes = 64, kMaxSlots = 9, kMaxTokens = 256, kStack = 32, kMaxVoices = 16;
 constexpr double kOutLimit = 4.0;  // +12 dBFS: a device never plays louder
+// The most a device's buffers (delays, combs, allpasses, records, plucks, every voice) may take, counted at 48 kHz
+// (crates/device MAX_MEMORY): taken when it loads, never while it plays. At 96 kHz they take twice this.
+constexpr double kMaxMemory = 64e6, kMaxDelayMs = 20000, kMaxRecordSeconds = 120;
 constexpr double kPi = 3.14159265358979323846;
 
 enum Kind : uint8_t { kGain, kMix, kPan, kFilter, kDelay, kAllpass, kComb, kLfo, kEnv, kFollower, kSaturate, kCompress, kSh, kSlew, kNoise, kOsc, kRule, kArp,
@@ -159,6 +162,22 @@ bool num(const std::string& s, double& out) {
     char* end = nullptr;
     out = std::strtod(s.c_str(), &end);
     return end && *end == 0 && std::isfinite(out);
+}
+
+// The bytes a program's buffers take at 48 kHz, every voice (Runtime's constructor allocates them; crates/device
+// `memory_bytes` counts the same).
+// An instrument's post stage (nodes from `post`) keeps its buffers once; a live grain reads its record's.
+double memoryOf(const Program& p) {
+    double voice = 0, once = 0;
+    for (size_t i = 0; i < p.nodes.size(); ++i) {
+        const auto& n = p.nodes[i];
+        double b = 0;
+        if (n.kind == kDelay || n.kind == kAllpass || n.kind == kComb) b = (std::ceil(n.optNum * 0.001 * 48000) + 4) * 2 * sizeof(float);
+        else if (n.kind == kRecord) b = (std::ceil(n.optNum * 48000) + 2) * 2 * sizeof(float);
+        else if (n.kind == kPluck) b = (48000 / 20 + 8) * sizeof(float);
+        (p.post >= 0 && int(i) >= p.post ? once : voice) += b;
+    }
+    return voice * std::clamp(p.instrument ? p.voices : 1, 1, kMaxVoices) + once;
 }
 
 // Reads and checks a program (crates/device's `program`). False with `err` when it doesn't check out.
@@ -295,7 +314,7 @@ bool parse(const std::string& text, Program& p, std::string& err) {
             if (p.nodes.size() >= size_t(kMaxNodes)) return fail("too many blocks");
             double v = 0;
             if (num(opt, v)) n.optNum = v;
-            if (n.kind == kDelay) n.optNum = std::clamp(n.optNum, 1.0, 4000.0);
+            if (n.kind == kDelay) n.optNum = std::clamp(n.optNum, 1.0, kMaxDelayMs);
             if (n.kind == kGrain && opt.size() > 1 && opt[0] == '@') {  // grains of a record block's buffer, live
                 double v2 = -1;
                 if (!num(opt.substr(1), v2) || v2 < 0 || v2 >= kMaxNodes || v2 != std::floor(v2)) return fail("bad grain source");
@@ -309,7 +328,7 @@ bool parse(const std::string& text, Program& p, std::string& err) {
                 for (size_t j = 0; j < p.tables.size(); ++j) if (p.tables[j].first == opt) n.table = int(j);
                 if (n.table < 0) return fail("no table " + opt);
             }
-            if (n.kind == kRecord) n.optNum = std::clamp(n.optNum, 0.1, 30.0);
+            if (n.kind == kRecord) n.optNum = std::clamp(n.optNum, 0.1, kMaxRecordSeconds);
             // A rule's option: its repeats, then `h` (its notes stop when the key is let go) and `r` (it plays on the
             // key's release), as in `16h`.
             if (n.kind == kRule) {
@@ -466,6 +485,7 @@ bool parse(const std::string& text, Program& p, std::string& err) {
         p.nodes[r].live = true;
     }
     if (!p.instrument) p.voices = 1;
+    if (memoryOf(p) > kMaxMemory * 1.001) { line = "memory"; return fail("its buffers need more memory than a device may have (64 MB at 48 kHz)"); }
     p.body = body;
     return true;
 }
@@ -597,6 +617,7 @@ inline double msCoef(double ms, double sr) { return ms <= 0 ? 0 : std::exp(-1.0 
 struct NodeState {
     std::vector<float> buf[2];  // delay, allpass, comb
     int w = 0;
+    int64_t filled = 0;         // samples written since it was cleared: older ones read as silence (no clearing pass)
     double last[2] = {0, 0};    // delay's time, comb's damping, filter's integrators…
     double ic1[2] = {0, 0}, ic2[2] = {0, 0};
     double fc = -1, fq = -1, fdb = -99, a1 = 0, a2 = 0, a3 = 0, m0 = 0, m1 = 0, m2 = 1;
@@ -1172,8 +1193,13 @@ private:
 
     void clearVoice(size_t k) DAW_NONBLOCKING { clearState(st_[k], out_[k]); }
     void clearState(std::vector<NodeState>& st, std::vector<std::array<double, 2>>& out) DAW_NONBLOCKING {
-        for (auto& s : st) {
-            for (auto& b : s.buf) std::fill(b.begin(), b.end(), 0.0f);
+        for (size_t i = 0; i < st.size(); ++i) {
+            NodeState& s = st[i];
+            // Delays, combs, allpasses and records may hold seconds: they forget what they took (filled, held) instead of
+            // a pass over every sample on the audio thread (a live grain reads no further back than `held`). A pluck's
+            // period is filled again when it is plucked.
+            if (i < prog->nodes.size() && prog->nodes[i].kind == kPluck) for (auto& b : s.buf) std::fill(b.begin(), b.end(), 0.0f);
+            s.filled = 0, s.w = 0;
             s.ic1[0] = s.ic1[1] = s.ic2[0] = s.ic2[1] = 0;
             s.level = s.gr = s.held = 0;
             s.stage = 0;
@@ -1279,12 +1305,17 @@ private:
         while (pos < 0) pos += len;
         const size_t i0 = size_t(pos) % b.size(), i1 = (i0 + 1) % b.size();
         const double f = pos - std::floor(pos);
-        return b[i0] + (b[i1] - b[i0]) * f;
+        // Ages: i0 is ceil(d) samples back, i1 floor(d); what was written before the last clear is silence.
+        const double a0 = double(ns.filled) >= std::ceil(d) ? b[i0] : 0.0, a1 = double(ns.filled) >= std::floor(d) ? b[i1] : 0.0;
+        return a0 + (a1 - a0) * f;
     }
     static void write(NodeState& ns, int c, double x) DAW_NONBLOCKING {
         ns.buf[c][size_t(ns.w)] = std::isfinite(x) ? float(std::clamp(x, -kOutLimit * 4, kOutLimit * 4)) : 0.0f;
     }
-    static void advance(NodeState& ns) DAW_NONBLOCKING { if (++ns.w >= int(ns.buf[0].size())) ns.w = 0; }
+    static void advance(NodeState& ns) DAW_NONBLOCKING {
+        if (++ns.w >= int(ns.buf[0].size())) ns.w = 0;
+        if (ns.filled < int64_t(ns.buf[0].size())) ++ns.filled;
+    }
     // One cycle of a basic shape at phase ph (0..1): 0 sine, 1 tri, 2 saw, 3 square; saw and square PolyBLEP'd
     // (Välimäki and Huovilainen, 2007): no aliasing worth hearing up to a few kHz.
     static double wave(int shape, double ph, double dt, double pw) DAW_NONBLOCKING {
