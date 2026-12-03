@@ -513,10 +513,13 @@ fn a_click_on_a_key_or_a_note_in_the_piano_roll_sounds_it(cx: &mut TestAppContex
     // What goes to the app: the key's note on, its note off before the next note's on.
     let t = track.clone();
     assert_eq!(roll.read_with(cx, |r, _| r.sent.clone()), vec![(t.clone(), [0x90, key as u8, 100]), (t.clone(), [0x80, key as u8, 0]), (t.clone(), [0x90, 60, 90])]);
-    // The note lets go by itself a moment later.
+    // The note sounds as long as it is: a whole note at 120 BPM, 2 s, then lets go by itself.
     cx.executor().advance_clock(std::time::Duration::from_millis(400));
     cx.run_until_parked();
-    assert_eq!(roll.read_with(cx, |r, _| r.sent.last().cloned()), Some((t.clone(), [0x80, 60, 0])), "the note off after 300 ms");
+    assert_eq!(roll.read_with(cx, |r, _| r.heard().cloned()), Some((track.clone(), 60)), "still held after 400 ms: the note is longer");
+    cx.executor().advance_clock(std::time::Duration::from_millis(1700));
+    cx.run_until_parked();
+    assert_eq!(roll.read_with(cx, |r, _| r.sent.last().cloned()), Some((t.clone(), [0x80, 60, 0])), "the note off after its 2 s");
     assert_eq!(roll.read_with(cx, |r, _| r.heard().cloned()), None);
     // ↑ moves the selected note a semitone, heard at its new pitch (Live).
     cx.simulate_keystrokes("up");

@@ -16,6 +16,7 @@
 pub use editor_core::roll::layout;
 pub use editor_core::roll::ops;
 pub mod paint;
+mod pin;
 pub use editor_core::roll::prefs;
 pub use editor_core::roll::view;
 
@@ -211,6 +212,20 @@ pub struct RollView {
 
 /// How long a click sounds a note (the web roll's tone was as short).
 const HEAR_MS: u64 = 300;
+/// How long a note of `ticks` sounds when heard at `bpm`: its own length, at least 60 ms and at most 4 s.
+pub fn note_ms(ticks: f64, bpm: f64) -> u64 { (ticks / project::PPQ * 60_000.0 / bpm.max(1.0)).clamp(60.0, 4_000.0).round() as u64 }
+
+#[cfg(test)]
+mod hear_tests {
+    #[test]
+    fn a_note_is_heard_as_long_as_it_is_between_a_blip_and_4_s() {
+        let q = project::PPQ;
+        assert_eq!(super::note_ms(q, 120.0), 500, "a beat at 120 BPM");
+        assert_eq!(super::note_ms(q / 2.0, 60.0), 500);
+        assert_eq!(super::note_ms(q / 32.0, 120.0), 60, "a tiny hit is still heard");
+        assert_eq!(super::note_ms(q * 64.0, 120.0), 4_000, "a long pad stops after 4 s");
+    }
+}
 
 impl RollView {
     pub fn new(doc: Entity<Doc>, cx: &mut Context<Self>) -> RollView {
@@ -254,7 +269,14 @@ impl RollView {
 
     /// Sounds pitch `p` on the clip's track for a moment (Live: a click on a key, a note, a new note or a note moved
     /// to another pitch plays it), letting go of the one sounding before.
-    fn hear(&mut self, d: &ClipData, p: i64, v: i64, cx: &mut Context<Self>) {
+    fn hear(&mut self, d: &ClipData, p: i64, v: i64, cx: &mut Context<Self>) { self.hear_for(d, p, v, HEAR_MS, cx) }
+    /// A note heard as long as it is (at the tempo where it plays) and as loud (Leo 2026-12-03, "note size in piano roll
+    /// doesnt affect preview sound?"), between a blip and a few seconds.
+    fn hear_note(&mut self, d: &ClipData, n: &Note, cx: &mut Context<Self>) {
+        let bpm = self.doc.read(cx).song.tempo.as_ref().map_or(120.0, |m| m.bpm_at(n.t + d.shift));
+        self.hear_for(d, n.p, n.v, note_ms(n.d, bpm), cx)
+    }
+    fn hear_for(&mut self, d: &ClipData, p: i64, v: i64, ms: u64, cx: &mut Context<Self>) {
         if !self.prefs.preview { return; }
         self.let_go(cx);
         let (p, v) = (p.clamp(0, 127), v.clamp(1, 127));
@@ -263,7 +285,7 @@ impl RollView {
         self.heard_n += 1;
         let n = self.heard_n;
         cx.spawn(async move |this, cx| {
-            cx.background_executor().timer(std::time::Duration::from_millis(HEAR_MS)).await;
+            cx.background_executor().timer(std::time::Duration::from_millis(ms)).await;
             let _ = this.update(cx, |r, cx| if r.heard_n == n { r.let_go(cx) });
         }).detach();
     }
@@ -527,7 +549,7 @@ impl RollView {
                 } else {
                     let n = self.drawn(&g, &d, x, y, free);
                     let cell = n.t as i64;
-                    self.hear(&d, n.p, n.v, cx);
+                    self.hear_note(&d, &n, cx);
                     self.draft = vec![Note { id: format!("new:{cell}"), ..n.clone() }];
                     self.drag = Some(Drag::Paint { p: n.p, cells: BTreeSet::from([cell]), made: vec![n] });
                 }
@@ -541,14 +563,14 @@ impl RollView {
                         return;
                     }
                     if m.shift { if !self.sel.remove(&grab.id) { self.sel.insert(grab.id.clone()); } } else if !self.sel.contains(&grab.id) { self.sel = BTreeSet::from([grab.id.clone()]); }
-                    self.hear(&d, grab.p, grab.v, cx);
+                    self.hear_note(&d, &grab, cx);
                     let ids: Vec<String> = self.sel.iter().cloned().collect();
                     if self.sel.contains(&grab.id) { self.drag = Some(Drag::Notes { part, grab, ids, x0: x, y0: y, copy: m.alt, moved: false }); }
                 }
                 None if ev.click_count >= 2 => {
                     let n = new_note(&g, x, y, self.step(), d.bar, self.last_len, free, self.snap_scale(&d));
                     self.last_len = n.d;
-                    self.hear(&d, n.p, n.v, cx);
+                    self.hear_note(&d, &n, cx);
                     let ids = self.write("Add Note", vec![n], vec![], cx);
                     self.sel = ids.into_iter().collect();
                 }
@@ -679,7 +701,7 @@ impl RollView {
                 if copy && part == Part::Move { for n in &mut out { n.id = format!("copy:{}", n.id); } }
                 // the grabbed note heard again at each new pitch it's moved to
                 let was = self.draft.iter().chain(std::iter::once(&grab)).find(|n| n.id == grab.id || n.id == format!("copy:{}", grab.id)).map(|n| n.p);
-                if let Some(g1) = out.iter().find(|n| n.id == grab.id || n.id == format!("copy:{}", grab.id)) && Some(g1.p) != was { self.hear(&d, g1.p, g1.v, cx); }
+                if let Some(g1) = out.iter().find(|n| n.id == grab.id || n.id == format!("copy:{}", grab.id)) && Some(g1.p) != was { self.hear_note(&d, g1, cx); }
                 if let Some(g1) = out.iter().find(|n| n.id == grab.id || n.id == format!("copy:{}", grab.id)) {
                     let what = match part { Part::Move => inspect::Dragging::Move { copy }, Part::Len => inspect::Dragging::Length, Part::Start => inspect::Dragging::Start };
                     let w = inspect::drag_line(what, g1, self.bars(&d, cx));
@@ -868,7 +890,7 @@ impl RollView {
             if picked.is_empty() { return; }
             let moved = nudge(&picked, dt, dp, this.snap_scale(&d));
             // ↑ ↓ heard as a drag to another pitch is (Live): the top note moved
-            if dp != 0 && let Some(n) = moved.iter().max_by_key(|n| n.p) { this.hear(&d, n.p, n.v, cx); }
+            if dp != 0 && let Some(n) = moved.iter().max_by_key(|n| n.p) { this.hear_note(&d, n, cx); }
             this.write(if picked.len() == 1 { "Move Note" } else { "Move Notes" }, moved, vec![], cx);
         };
         match ev.keystroke.key.as_str() {
@@ -1187,7 +1209,7 @@ impl RollView {
 
     /// The bar over the lanes (Live 12's lane buttons): a button per lane (on shows it, at most two), More for the
     /// other controller lanes; its free part sizes the lanes (drawn by the canvas, dragged there).
-    fn lane_bar(&self, bottom: f32, cx: &mut Context<Self>) -> gpui::Stateful<gpui::Div> {
+    fn lane_bar(&self, cx: &mut Context<Self>) -> gpui::Stateful<gpui::Div> {
         let me = cx.entity().downgrade();
         let cur = self.prefs.lanes.clone();
         let btn = |id: String, label: String, on: bool| {
@@ -1202,7 +1224,7 @@ impl RollView {
         };
         let extra = cur.iter().find(|l| !BAR_LANES.contains(&l.id().as_str())).cloned();
         div().id("roll-lanes").role(gpui::Role::Toolbar).aria_label("Lanes under the piano roll")
-            .absolute().left_0().right_0().bottom(px(bottom)).h(px(LANE_BAR)).flex().items_center().gap(theme::sp(1.)).px(theme::sp(1.))
+            .w_full().h(px(LANE_BAR)).flex().items_center().gap(theme::sp(1.)).px(theme::sp(1.))
             .children(BAR_LANES.iter().map(|id| {
                 let l = Shown::parse(id).unwrap();
                 let (me, cur, l2) = (me.clone(), cur.clone(), l.clone());
@@ -1314,17 +1336,10 @@ impl Render for RollView {
         let (step, lanes, color, scale, clip, bar) = (self.step(), self.prefs.lanes.clone(), d.color, d.scale.clone(), d.clip, d.bar);
         let mut cc = d.cc.clone();
         if let Some((l, pts)) = &self.cc_draft { cc.insert(l.clone(), pts.clone()); }
-        // The bar sits on the grid's bottom, held from the roll's bottom by the last frame's lanes (so a Detail View
-        // height drag moves it with the grid in the same frame; new lanes draw again, below); before the roll was first
-        // painted there is no such place, so it waits a frame instead of flashing at the top.
-        // The lanes as they are now (a drag on the bar sizing them, a lane shown or hidden) at the last frame's height.
-        let (bar_bottom, painted) = {
-            let mut g = self.placed.borrow().1.clone();
-            g.lanes = self.prefs.lanes.len();
-            g.lane_h = clamp_lane(self.prefs.lane_h, g.h, self.prefs.row, g.lanes);
-            (g.lane_bar_bottom(), g.w > 0.0 && g.h > 0.0)
-        };
-        let lane_bar = painted.then(|| self.lane_bar(bar_bottom, cx));
+        // The bar sits on the grid's bottom: placed while the roll is laid out, from its height in this frame (the lanes
+        // shrink in a short roll), so it moves with the grid as the Detail View's edge is dragged.
+        let (lane_pref, row, n) = (self.prefs.lane_h, self.prefs.row, self.prefs.lanes.len());
+        let lane_bar = pin::pin_at(self.lane_bar(cx), LANE_BAR, move |h| bar_top(h, lane_pref, row, n));
         // The lanes' menus (a lane's name, More ▾) and the notes' right-click menu: the Mac's own in the Mac app.
         if crate::kit::menu::native(cx) {
             if let Some((at, pos)) = self.menu.take() { let items = self.lane_menu(at, &d, cx); crate::kit::menu::pop_after(items, pos, 0., window, cx); }
@@ -1380,15 +1395,10 @@ impl Render for RollView {
                     .on_pinch(cx.listener(|this, ev: &gpui::PinchEvent, _, cx| this.pinch(ev, cx)))
                     .child(
                         canvas(
-                            move |b: Bounds<Pixels>, window, cx| {
+                            move |b: Bounds<Pixels>, _window, cx| {
                                 let (w, h) = (f32::from(b.size.width), f32::from(b.size.height));
                                 let g = this.read(cx).geom(&data, w, h);
-                                let (was, first) = { let p = &placed.borrow().1; (p.lane_bar_bottom(), !(p.w > 0.0 && p.h > 0.0)) };
                                 *placed.borrow_mut() = ((f32::from(b.origin.x), f32::from(b.origin.y)), g.clone());
-                                if first || (was - g.lane_bar_bottom()).abs() > 0.5 { // the lanes' bar follows, next frame
-                                    let me = this.downgrade();
-                                    window.on_next_frame(move |_, cx| { let _ = me.update(cx, |_, cx| cx.notify()); });
-                                }
                                 g
                             },
                             move |b, g, window, cx| {
@@ -1398,7 +1408,7 @@ impl Render for RollView {
                         )
                         .size_full(),
                     )
-                    .children(lane_bar),
+                    .child(lane_bar),
             ))
             .children(menu)
             .children(notes_menu)

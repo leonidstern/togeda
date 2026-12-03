@@ -99,10 +99,6 @@ impl Geom {
     /// The lanes' height together.
     pub fn lanes_h(&self) -> f32 { if self.lanes == 0 { 0.0 } else { self.lanes as f32 * (self.lane_h + 1.0) - 1.0 } }
     pub fn grid_bottom(&self) -> f32 { self.h - self.lanes_h() - LANE_BAR }
-    /// Where the lanes' bar sits, from the roll's bottom. The bar is placed from the last frame's layout; held from the
-    /// bottom it stays on the grid's edge while the Detail View's height is dragged (from the top it lagged a frame,
-    /// the bar wobbling over the notes as the edge moved).
-    pub fn lane_bar_bottom(&self) -> f32 { self.lanes_h() }
     pub fn grid_w(&self) -> f32 { (self.w - KEYS).max(1.0) }
     /// Rows that fit.
     pub fn rows(&self) -> usize { (((self.grid_bottom() - RULER) / self.row).floor() as usize).max(1) }
@@ -166,6 +162,13 @@ impl Geom {
 pub fn clamp_row(r: f32) -> f32 { r.round().clamp(ROW_MIN, ROW_MAX) }
 /// A lane height with `n` lanes: 30 px or more, at most what the roll leaves each (the grid keeps eight rows). The kept
 /// height is what the person asked for; a second lane or a shorter view shows less of it.
+/// The lanes' bar's top in a roll `h` px tall, with `n` lanes of `pref` px asked for (the canvas's own sums: the
+/// lanes as clamped, a px between them, the bar over them).
+pub fn bar_top(h: f32, pref: f32, row: f32, n: usize) -> f32 {
+    let lanes = if n == 0 { 0.0 } else { n as f32 * (clamp_lane(pref, h, row, n) + 1.0) - 1.0 };
+    h - lanes - LANE_BAR
+}
+
 pub fn clamp_lane(l: f32, h: f32, row: f32, n: usize) -> f32 {
     let n = n.max(1) as f32;
     let free = h - RULER - LANE_BAR - (n - 1.0);
@@ -300,17 +303,18 @@ mod tests {
     }
 
     #[test]
-    fn the_lanes_bar_held_from_the_bottom_stays_on_the_grids_edge_when_the_roll_changes_height() {
+    fn the_lanes_bar_sits_on_the_grids_edge_at_every_height_even_where_a_short_roll_squeezes_the_lanes() {
         use super::*;
-        let at = |h: f32| {
-            let lane_h = clamp_lane(LANE_DEFAULT, h, ROW_DEFAULT, 1);
-            Geom { w: 800.0, h, row: ROW_DEFAULT, v0: 0.0, ppt: 0.1, list: vec![], top: 0, lane_h, lanes: 1, shift: 0.0 }
-        };
-        // The last frame's layout places the bar in this frame, which is taller (an edge drag).
-        let (was, now) = (at(300.0), at(360.0));
-        assert_eq!(now.h - was.lane_bar_bottom() - LANE_BAR, now.grid_bottom());
-        let (was, now) = (at(360.0), at(300.0));
-        assert_eq!(now.h - was.lane_bar_bottom() - LANE_BAR, now.grid_bottom());
+        // The bar is placed from the roll's height in the same frame; the canvas's grid must end where it starts. At
+        // 200 px the lanes are squeezed (they depend on the height), where a bar from the last frame's height wobbled.
+        for n in 0..=2 {
+            for h in [90.0, 160.0, 200.0, 240.0, 300.0, 600.0] {
+                let lane_h = clamp_lane(LANE_DEFAULT * 2.0, h, ROW_DEFAULT, n);
+                let g = Geom { w: 800.0, h, row: ROW_DEFAULT, v0: 0.0, ppt: 0.1, list: vec![], top: 0, lane_h, lanes: n, shift: 0.0 };
+                assert_eq!(bar_top(h, LANE_DEFAULT * 2.0, ROW_DEFAULT, n), g.grid_bottom(), "{n} lanes, {h} px");
+            }
+        }
+        assert!(clamp_lane(LANE_DEFAULT * 2.0, 200.0, ROW_DEFAULT, 1) < LANE_DEFAULT * 2.0, "200 px squeezes the lane");
     }
 
     #[test]
