@@ -89,9 +89,14 @@ fn send(o: &mut Open, a: &Args) -> Result<Out> {
     let Some(r) = ri.and_then(|i| rets.get(i)) else {
         bail!("no return {rref}; there are: {}", if rets.is_empty() { "none (togeda return <project>)".to_string() } else { rets.iter().enumerate().map(|(i, x)| format!("{} {}", letter(i), x.name)).collect::<Vec<_>>().join(", ") });
     };
+    if r.id == tr.id { bail!("{} can't send to itself", tr.name); }
     let Some(level) = level else { return Err(crate::util::usage("send: a level in dB, or off")) };
     if level == "off" { o.ed.set_send(&tr.id, &r.id, f64::NEG_INFINITY, false); }
-    else { o.ed.set_send(&tr.id, &r.id, num_of(level, "dB")?, a.has("pre")); }
+    else {
+        // A level change keeps the send's pre/post unless --pre is given (SEND-3).
+        let pre = a.has("pre") || track_by_id(&song(o), &tr.id).and_then(|x| x.sends.get(&r.id).map(|v| v.1)).unwrap_or(false);
+        o.ed.set_send(&tr.id, &r.id, num_of(level, "dB")?, pre);
+    }
     t(show(o))
 }
 
@@ -335,13 +340,19 @@ pub(crate) fn notes_arg(a: &Args, key: &str) -> Result<Vec<Value>> {
 pub(crate) fn guess_role(name: &str) -> Option<&'static str> {
     let n = name.to_lowercase();
     let any = |w: &[&str]| w.iter().any(|x| n.contains(x));
-    if any(&["drum", "beat", "perc", "kit"]) { Some("drums") } else if any(&["bass", "sub"]) { Some("bass") } else if any(&["chord", "keys", "piano", "rhodes", "organ", "comp"]) { Some("chords") }
+    // GM drum names (a part called Kick or Hat is a drum part): whole words, so "Chat" and "Atom" are not.
+    let word = |w: &[&str]| n.split(|c: char| !c.is_alphanumeric()).any(|x| { let x = x.trim_end_matches('s'); w.contains(&x) });
+    if any(&["drum", "beat", "perc", "kit"]) || word(&["kick", "snare", "hat", "hihat", "clap", "ride", "tom", "crash", "shaker", "rim", "cymbal", "conga", "bongo", "cowbell", "tambourine"]) { Some("drums") } else if any(&["bass", "sub"]) { Some("bass") } else if any(&["chord", "keys", "piano", "rhodes", "organ", "comp"]) { Some("chords") }
     else if any(&["lead", "melod", "top", "hook", "vocal"]) { Some("lead") } else if any(&["pad", "string", "atmo"]) { Some("pad") } else { None }
 }
 
 fn midi_track(o: &mut Open, a: &Args) -> Result<Out> {
     let name = { let j = a.pos.join(" "); if j.is_empty() { "MIDI".to_string() } else { j } };
-    let role: Option<String> = match a.str("role") { Some(r) if r == "none" => None, Some(r) => Some(r), None => guess_role(&name).map(str::to_string) };
+    let role: Option<String> = match a.str("role") {
+        Some(r) if r == "none" => None,
+        Some(r) => { if !crate::ops_midi::ROLES.contains(&r.as_str()) { return Err(crate::util::usage(format!("--role: {} or none, not \"{r}\"", crate::ops_midi::ROLES.join(", ")))); } Some(r) }
+        None => guess_role(&name).map(str::to_string),
+    };
     let after = match a.str("after") { Some(r) => Some(find_track(&song(o), &r)?.id.clone()), None => None };
     let id = o.ed.add_midi_track(&name, None, after.as_deref());
     if let Some(r) = &role { o.ed.set_track_role(&id, Some(r)); }
@@ -358,7 +369,8 @@ fn midi(o: &mut Open, a: &Args) -> Result<Out> {
     let notes = notes_arg(a, "notes")?;
     if !tr.midi { bail!("{} is an audio track: MIDI clips go on MIDI tracks (togeda midi-track)", tr.name); }
     if !(bars > 0.0) { return Err(crate::util::usage(format!("bars {}: more than 0", num(bars)))); }
-    let ticks = bars * sg.tempo.as_ref().unwrap().ticks_per_bar_at(at);
+    // Bars of the signature in force, through any change (MIDI-2).
+    let ticks = { let m = sg.tempo.as_ref().unwrap(); m.tick_of_bar(m.bar_at(at) + bars) - at };
     drop(sg);
     let name = a.str("name");
     let Some(id) = o.ed.add_midi_clip(&tr.id, at, ticks, Some(name.as_deref().unwrap_or("MIDI")), &[], None, true) else { bail!("{} is protected", tr.name) };
@@ -435,6 +447,7 @@ fn notes(o: &mut Open, a: &Args) -> Result<Out> {
     drop(sg);
     let add = notes_arg(a, "add")?;
     let remove: Vec<String> = a.str("remove").map(|r| r.split(',').map(str::to_string).collect()).unwrap_or_default();
+    if let Some(have) = &c.notes { if let Some(x) = remove.iter().find(|x| !a.has("clear") && !have.iter().any(|n| &n.id == *x)) { bail!("no note {x} in {} (notes <project> #clip lists the ids)", c.name); } }
     let ids = put_notes(o, &c.id, &add, &remove, a.has("clear"))?;
     o.ed.commit();
     let sg = song(o);
@@ -633,6 +646,21 @@ fn auto(o: &mut Open, a: &Args) -> Result<Out> {
         if hold { holds.push(tk); }
         put.push(AutoPut { id: None, tick: tk, v: n, sub: None });
     }
+    let mut remove = remove;
+    let lane_pts: Vec<togeda_project::types::AutoPt> = sg.auto_lanes.iter().find(|l| l.node == node && l.target == target).map_or(vec![], |l| l.pts.clone());
+    // A point where the lane has one replaces it (AUTO-3).
+    for p in &put { for x in lane_pts.iter().filter(|x| x.tick == p.tick) { if !remove.contains(&x.id) { remove.push(x.id.clone()); } } }
+    // Clearing a range keeps the line outside it: points at its edges hold what the lane played there (AUTO-5).
+    if a.has("clear") && !remove.is_empty() && (from.is_finite() || to.is_finite()) {
+        let base = |t: f64| -> f64 {
+            let Some(i) = lane_pts.iter().rposition(|p| p.tick <= t) else { return lane_pts.first().map_or(0.0, |p| p.v) };
+            match lane_pts.get(i + 1) { Some(b) if b.tick > lane_pts[i].tick => lane_pts[i].v + (b.v - lane_pts[i].v) * (t - lane_pts[i].tick) / (b.tick - lane_pts[i].tick), _ => lane_pts[i].v }
+        };
+        for edge in [from, to].into_iter().filter(|e| e.is_finite()) {
+            if put.iter().any(|p| p.tick == edge) { continue; }
+            put.push(AutoPut { id: None, tick: edge, v: round3_(base(edge)), sub: None });
+        }
+    }
     drop(sg);
     let _ = auto_clamp;
     if !o.ed.edit_auto(&node, &target, &remove, &put) { bail!("the track is protected, or too many points"); }
@@ -649,16 +677,18 @@ fn warp(o: &mut Open, a: &Args) -> Result<Out> {
     let on_off = pos.pop();
     if !matches!(on_off.as_deref(), Some("on" | "off")) { return Err(crate::util::usage("warp: end with on or off")); }
     let on = on_off.as_deref() == Some("on");
-    let mode = a.str("mode").unwrap_or_else(|| "complex".into());
-    if !["complex", "repitch", "beats"].contains(&mode.as_str()) { bail!("--mode complex, repitch or beats"); }
+    let given = a.str("mode");
+    if given.as_ref().is_some_and(|m| !["complex", "repitch", "beats"].contains(&m.as_str())) { bail!("--mode complex, repitch or beats"); }
     let mut out = vec![];
     for r in &pos {
         let c = find_clip(&song(o), r.strip_prefix('#').unwrap_or(r))?.clone();
+        // Only what is given changes: the clip's mode and formants stay otherwise (WARP-4).
+        let mode = given.clone().unwrap_or_else(|| c.warp.as_ref().map_or("complex".into(), |w| w.mode.clone()));
         let bpm = match a.str("bpm") { Some(b) => Some(num_of(&b, "bpm")?), None => c.wb };
         let has = bpm.is_some_and(|b| b != 0.0);
         if on && !has { bail!("{}: say its tempo with --bpm (Warp needs the clip's own tempo)", c.name); }
         let tr = match a.str("transpose") { Some(x) => Some(num_of(&x, "transpose")?), None => None };
-        let w = togeda_project::types::Warp { on, mode: mode.clone(), transpose: tr.unwrap_or_else(|| c.warp.as_ref().map_or(0.0, |w| w.transpose)), formants: a.has("formants") };
+        let w = togeda_project::types::Warp { on, mode: mode.clone(), transpose: tr.unwrap_or_else(|| c.warp.as_ref().map_or(0.0, |w| w.transpose)), formants: a.has("formants") || c.warp.as_ref().is_some_and(|w| w.formants) };
         o.ed.set_warp(&c.id, &w, bpm.filter(|b| *b != 0.0));
         let st = tr.unwrap_or(0.0);
         out.push(format!("{}: Warp {}{}", c.name, on_off.as_deref().unwrap(), if on { format!(" ({mode}, its tempo {}{})", bpm.map_or("null".into(), num), if st != 0.0 { format!(", {}{} semitones", if st > 0.0 { "+" } else { "" }, num(st)) } else { String::new() }) } else { String::new() }));

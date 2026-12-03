@@ -17,7 +17,7 @@ grid <project> <5-8> [--tracks Bass,Keys] [--step 1/16]
 match-groove <project> <reference audio> [--at <bar>] | match-groove <project> --like <profile> [--keep]
 scene <project> list | from-sections | add <name> [--at n] | rename <scene> <name> | delete <scene> | <scene> --track <track> --clip <#clip> [--loop on|off] | <scene> --track <track> --clear | <scene> --to-arrangement --at <bar>
 score <project> --file score.json [--keep] [--no-tidy] | score <project> [--chords "1=Fmaj9 3=Bbmaj9 4=Am7" | "F Bb Am Gm C"] [--energy "1=2 3=4 5-8=build 9=9 22=2"] [--cues 1.75s,4.25s=land | picture] [--add-cues …] [--cue-track] [--clear]
-plan <project> [--note "Verse=dark, dry"] [--tension "1=2 9=4 17-24=build 25=8"] [--means "dark=1-8"] [--lock Chorus | 33-40]
+plan <project> [--note "Verse=dark, dry"] [--means "dark=1-8"] [--lock Chorus | 33-40]
 words <project>
 check <project> [--rules <text>] [--mix <wav>] [--against <project>] [--repeats 8]
 groove <project> save <name> --tracks Kick,Snare,Hat [--bars 9-12] | groove <project> list | groove <project> remove <name>

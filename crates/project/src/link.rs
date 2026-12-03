@@ -3,7 +3,7 @@
 //! in song-folders.json in its data folder. A link is looked up there; a folder the index doesn't know (moved, another
 //! data folder) is found by the id inside each project's .togeda. Nothing is fetched from anywhere.
 use crate::{alt::ls, file::read_parts};
-use anyhow::{bail, Result};
+use anyhow::Result;
 use std::{fs, path::{Path, PathBuf}};
 
 /// An error with its own CLI code ("usage", "not_found", "locked", "busy"), where the words alone say another one.

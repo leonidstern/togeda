@@ -143,7 +143,6 @@ fn score_file_rest_removes_notes_in_the_span() {
 
 // SCORE-9 (gap)
 #[test]
-#[ignore = "gap MTRK-6/SCORE-9: a drum part named Kick gets no drums role and plays C3"]
 fn a_score_drum_part_gets_its_gm_note_and_the_drums_role() {
     let h = Home::new("score9");
     let p = h.project();
@@ -237,7 +236,6 @@ fn plan_mark_and_phrase_are_refused_naming_what_to_do_instead() {
 
 // PLAN-5 (gap)
 #[test]
-#[ignore = "gap PLAN-5: plan still prints and writes tension, and --tension is accepted"]
 fn plan_has_no_tension_and_refuses_the_tension_and_line_flags() {
     let h = Home::new("plan5");
     let p = planned(&h);
@@ -379,7 +377,6 @@ fn groove_save_keeps_a_part_list_shows_it_and_remove_deletes_it() {
 
 // GROOVE-3 (gap)
 #[test]
-#[ignore = "gap GROOVE-3: removing a part that isn't there exits 0"]
 fn groove_remove_of_a_missing_name_is_not_found() {
     let h = Home::new("groove3");
     let p = h.project();
@@ -454,7 +451,6 @@ fn vary_bar_changes_only_that_bar() {
 
 // VARY-3 (gap)
 #[test]
-#[ignore = "gap VARY-3: vary clears and re-adds all notes; locked notes stay and are added again as copies"]
 fn vary_leaves_locked_notes_as_they_are_without_copies() {
     let h = Home::new("vary3");
     let p = h.project();
@@ -480,7 +476,6 @@ fn vary_refuses_an_audio_clip() {
 
 // VARY-4 (gap)
 #[test]
-#[ignore = "gap VARY-4: an unknown --accents value is accepted silently"]
 fn vary_an_unknown_accents_value_is_usage() {
     let h = Home::new("vary4b");
     let p = h.project();
@@ -536,7 +531,6 @@ fn pattern_a_pitched_saved_part_follows_the_plans_chords() {
 
 // PAT-2 (gap)
 #[test]
-#[ignore = "gap PAT-2: \"follows the plan's chords\" is printed when --chords was given instead of a plan"]
 fn pattern_says_it_follows_the_plans_chords_only_when_the_plan_is_used() {
     let h = Home::new("pat2b");
     let p = h.project();

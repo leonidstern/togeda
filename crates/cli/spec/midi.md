@@ -362,32 +362,11 @@ Like: Live Drum Rack from slices / Logic Quick Sampler; Togeda's Combine N Track
 
 ## Gaps
 
-- ALIAS-5: an audio clip in `alias` gives "nothing changed (a protected track…)" instead of naming the audio clip.
-- GEN-10/XF-18: transpose, hold, strokes, feel and vary delete and re-add notes, so note ids change and comments on
-  notes lose them.
-- MTRK-5: `--role weird` is accepted and silently gives no role.
-- MTRK-6/SCORE-9: a part named Kick, Snare or Hat gets no drums role and plays C3; harmony then reports a "clash"
-  between Keys and Kick.
-- MIDI-2: `--bars 2` from a 3/4 bar made a clip 2.1.1-4.2.1 (not 2 bars of 3/4).
 - MIDI-8: a second `midi` at the same bar stacks a second clip on the same lane.
 - MIDI-9/BARS-3: notes past the clip's end are accepted and never play (`bars 1-4 --add` at beat 12 went into a
   clip ending at bar 3).
-- NOTES-5: `--remove` of an unknown id says "nothing changed (a protected track, or the same value)", exit 1.
-- SCALE-5: `scale <p>` with no word is an error ("" isn't a scale) instead of printing the scale.
-- ROLE-2: `role <p> <track>` alone is an error instead of printing the role.
 - XF-12: transpose ignores the project scale, and `--semitones 200` squashes every note onto 127 (G8).
-- XF-16: `transform <track> feel` fails with `no clip "<track>"`; every other tool takes a track.
-- COPYB-1: the copy drops chance, range, repeats and plays.
-- COPYB-2: `--tool transpose` (and hold, thin, strokes) is refused as "no tool".
-- HARM-4: `harmony --json` returns the text as one string.
-- MIMP-2: imported tracks get no role from their names (Bass stays without bass).
-- MEXP-1: the help says "a part per clip"; the code writes a part per track.
-- GROOVE-3: removing a part that isn't there exits 0.
-- VARY-3: vary (and feel) clear and re-add all notes; locked notes stay and are added again as copies.
-- VARY-4: `--accents sideways` is accepted silently.
-- PAT-2: "follows the plan's chords" is printed when `--chords` was given instead.
-- PLAN-5: `plan` still prints and writes tension (`--tension`, "tension by bar", each section's tension and phase)
-  though tension is gone from the app (CLAUDE.md, 2026-12-02); `schema plan` still has it.
+- COPYB-2: `--tool hold`, `thin` and `strokes` are still refused as "no tool" (transpose works).
 - CHECK-5: `check --mix` isn't ported ("isn't ported to the Rust CLI yet").
 - KITT-3: on Linux with the stand-in render, `kit <p> "One Kit"` says "0 pads", names pads "Kit Bass 2" three times
   and `--pad Kick=-3` finds no pad "Kick" though the kit was made with a pad Kick (check on a Mac).

@@ -182,6 +182,7 @@ fn import(o: &mut Open, a: &Args) -> Result<Out> {
         let tr = find_track(&sg, &r)?;
         if tr.midi { bail!("{} is a MIDI track: audio goes on audio tracks (--track new)", tr.name); }
     }
+    let mut made: Vec<String> = vec![];
     for f in &a.pos {
         let file = add_audio(o, f)?;
         let tid = match a.str("track").filter(|x| x != "new") {
@@ -192,6 +193,9 @@ fn import(o: &mut Open, a: &Args) -> Result<Out> {
         let tr = track_by_id(&sg, &tid);
         if tr.is_some_and(|x| x.midi) { bail!("{} is a MIDI track: audio goes on audio tracks (--track new)", tr.unwrap().name); }
         let id = o.ed.add_clip(NewClip::audio(&tid, at, &file.hash, file.frames, &file.name), true);
+        made.push(id.clone());
+        o.ed.clear_under_clips(&made); // what lay under it goes, as Paste does (IMP-9); files of this one import stack
+        o.ed.commit();
         let sg = song(o);
         out.push(format!("{} → {} at {}  #{id}", file.name, track_by_id(&sg, &tid).map_or("undefined", |x| x.name.as_str()), bar(&sg, at)));
     }
@@ -265,14 +269,19 @@ fn mix(o: &mut Open, a: &Args) -> Result<Out> {
     };
     if name.to_lowercase() == "main" {
         if active.is_some() { bail!("--active is for tracks; Main is always active"); }
-        if let Some(v) = numf("volume")? { o.ed.set_master_volume(v); }
+        if let Some(v) = numf("volume")? { o.ed.set_master_volume(v); } else { o.read_only = true; }
         return t(format!("Main {} dB", num(song(o).main.as_ref().map_or(0.0, |m| m.volume_db))));
     }
     let id = find_track(&song(o), &name)?.id.clone();
     let mut f = TrackFields::default();
     if let Some(v) = numf("volume")? { f.volume_db = Some(v); }
     if let Some(v) = numf("pan")? { f.pan = Some(v.clamp(-1.0, 1.0)); }
-    if a.has("mute") { f.mute = Some(a.str("mute").is_some_and(|m| m == "true" || m == "on")); }
+    if a.has("mute") {
+        let v = a.str("mute").unwrap_or_default();
+        f.mute = Some(match v.as_str() { "true" | "on" => true, "false" | "off" => false, _ => return Err(crate::util::usage(format!("--mute: on or off, not \"{v}\""))) });
+    }
+    // No flags: the strip as it is, nothing written (MIX-6).
+    if !a.has("volume") && !a.has("pan") && !a.has("mute") && active.is_none() { o.read_only = true; }
     o.ed.set_track(&id, f);
     if let Some(on) = active { o.ed.set_inactive(std::slice::from_ref(&id), !on); }
     let sg = song(o);
@@ -284,20 +293,28 @@ fn mix(o: &mut Open, a: &Args) -> Result<Out> {
 
 fn move_op(o: &mut Open, a: &Args) -> Result<Out> {
     if !a.has("at") && !a.has("track") { return Err(crate::util::usage("usage: togeda move <project> <#clip…> [--at <bar>] [--track <track>]: --at or --track")); }
-    let mut out = vec![];
-    for r in &a.pos {
-        let sg = song(o);
-        let c = find_clip(&sg, r.strip_prefix('#').unwrap_or(r))?.clone();
+    let sg = song(o);
+    let clips: Vec<togeda_project::types::Clip> = a.pos.iter().map(|r| find_clip(&sg, r.strip_prefix('#').unwrap_or(r)).cloned()).collect::<Result<_>>()?;
+    // With --at the earliest clip goes to the bar and the others keep their distance from it.
+    let delta = match a.str("at") {
+        Some(at) => { let to = tick(&sg, &at)?; Some(to - clips.iter().map(|c| c.span.s).fold(f64::INFINITY, f64::min)) }
+        None => None,
+    };
+    let mut moves = vec![];
+    for c in &clips {
         let mut span = c.span.clone();
-        if let Some(at) = a.str("at") { span.s = tick(&sg, &at)?; }
+        if let Some(d) = delta { span.s = js_round((c.span.s + d).max(0.0)); }
         if let Some(tr) = a.str("track") { span.t = find_track(&sg, &tr)?.id.clone(); }
-        if !fits_track(&c, track_by_id(&sg, &span.t)) { bail!("{}", kind_clash(&c, track_by_id(&sg, &span.t))); }
-        drop(sg);
-        o.ed.set_span(&c.id, span.clone(), true);
-        let sg = song(o);
-        out.push(format!("{} → {} at {}", c.name, track_by_id(&sg, &span.t).map_or("undefined", |x| x.name.as_str()), bar(&sg, span.s)));
+        if !fits_track(c, track_by_id(&sg, &span.t)) { bail!("{}", kind_clash(c, track_by_id(&sg, &span.t))); }
+        moves.push(togeda_project::edit::Move { id: c.id.clone(), span, lane: None });
     }
-    t(out.join("\n"))
+    drop(sg);
+    let spans: Vec<Span> = moves.iter().map(|m| m.span.clone()).collect();
+    moves.retain(|m| clips.iter().find(|c| c.id == m.id).is_none_or(|c| c.span.s != m.span.s || c.span.t != m.span.t)); // a clip already there stays as it is
+    // As the app's drag does: what lies under the moved clips is cut away (MOVE-6).
+    if !moves.is_empty() { o.ed.place_clips(moves, false); }
+    let sg = song(o);
+    t(clips.iter().zip(&spans).map(|(c, span)| format!("{} → {} at {}", c.name, track_by_id(&sg, &span.t).map_or("undefined", |x| x.name.as_str()), bar(&sg, span.s))).collect::<Vec<_>>().join("\n"))
 }
 fn fits_track(c: &togeda_project::types::Clip, t: Option<&togeda_project::types::Track>) -> bool { togeda_project::edit::fits_track(c, t) }
 
@@ -310,7 +327,9 @@ fn copy(o: &mut Open, a: &Args) -> Result<Out> {
     let at = a.str("at").unwrap_or_default();
     let s = tick(&sg, &at)?;
     drop(sg);
-    let id = o.ed.copy_clip(&c.id, Span { t: tid.clone(), s, ..c.span.clone() });
+    // The copy replaces what lies under it, as Paste does (COPY-3).
+    let protected = o.ed.shut(&tid);
+    let id = if protected { None } else { o.ed.place_clips(vec![togeda_project::edit::Move { id: c.id.clone(), span: Span { t: tid.clone(), s, ..c.span.clone() }, lane: None }], true).into_iter().next() };
     let sg = song(o);
     let tname = track_by_id(&sg, &tid).map_or("undefined".to_string(), |x| x.name.clone());
     let id = id.ok_or_else(|| anyhow!("{tname} is protected"))?;
@@ -322,8 +341,12 @@ fn split(o: &mut Open, a: &Args) -> Result<Out> {
     let modes = [a.has("at"), a.has("hits"), a.has("every")].iter().filter(|x| **x).count();
     if modes != 1 { return Err(crate::util::usage("split: one of --at <bar>, --hits or --every <grid>")); }
     let at = a.str("at");
-    if let Some(at) = at.filter(|x| !x.contains(',') && !a.has("from") && !a.has("to")) {
-        let ids: Vec<String> = a.pos.iter().map(|p| clip_id(o, p.strip_prefix('#').unwrap_or(p))).collect::<Result<_>>()?;
+    // One bar and clips named by id (a track, or a list of bars, goes the way of the cut lists below).
+    let ids: Option<Vec<String>> = a.pos.iter().map(|p| clip_id(o, p.strip_prefix('#').unwrap_or(p)).ok()).collect();
+    if let (Some(at), Some(ids)) = (at.filter(|x| !x.contains(',') && !a.has("from") && !a.has("to")), ids) {
+        let sg = song(o);
+        if let Some(c) = ids.iter().filter_map(|i| sg.clips.iter().find(|c| &c.id == i)).find(|c| c.notes.is_some() || c.midi) { bail!("{}: split is for audio clips", c.name); }
+        drop(sg);
         let tk = tick_of(o, &at)?;
         let new = o.ed.split(&ids, tk);
         return t(format!("new clips: {}", new.iter().map(|i| format!("#{i}")).collect::<Vec<_>>().join(" ")));
@@ -335,6 +358,7 @@ fn trim(o: &mut Open, a: &Args) -> Result<Out> {
     if !a.has("start") && !a.has("end") && !a.has("slip") { return Err(crate::util::usage("trim: --start, --end or --slip")); }
     let files = crate::audio_frames(o);
     let mut out = vec![];
+    let mut stuck: Vec<String> = vec![];
     for r in &a.pos {
         let sg = song(o);
         let c = find_clip(&sg, r.strip_prefix('#').unwrap_or(r))?.clone();
@@ -373,10 +397,12 @@ fn trim(o: &mut Open, a: &Args) -> Result<Out> {
         if let Some(x) = a.str("slip") {
             let want = x.parse::<f64>().unwrap_or(0.0);
             let stop = if (moved - want).abs() > 0.05 { if nc.span.o == 0.0 { " (the file starts there)" } else { " (the file ends there)" } } else { "" };
+            if moved == 0.0 && want != 0.0 { stuck.push(format!("{}: the file {} there: the audio can't slip any further", nc.name, if nc.span.o == 0.0 { "starts" } else { "ends" })); }
             line += &format!(", audio {} by {} ms{stop}", if moved >= 0.0 { "later" } else { "earlier" }, to_fixed(moved.abs(), 1));
         }
         out.push(line);
     }
+    if !stuck.is_empty() && stuck.len() == out.len() && !a.has("start") && !a.has("end") { return crate::util::nothing_because(stuck.join("\n")); }
     t(out.join("\n"))
 }
 
@@ -387,6 +413,10 @@ fn digits(s: &str) -> bool { !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit
 fn plain_number(s: &str) -> bool { match s.split_once('.') { Some((a, b)) => digits(a) && digits(b), None => digits(s) } }
 
 fn tempo(o: &mut Open, a: &Args) -> Result<Out> {
+    // `--clear 11=90`: the point after the flag is a point, not the flag's value.
+    let mut fixed = a.clone();
+    if let Some(Some(v)) = a.flags.get("clear").cloned() { fixed.flags.insert("clear".into(), None); fixed.pos.insert(0, v); }
+    let a = &fixed;
     let list = |o: &Open| -> String {
         let sg = song(o);
         let map = sg.tempo.as_ref().unwrap();
@@ -395,7 +425,7 @@ fn tempo(o: &mut Open, a: &Args) -> Result<Out> {
         l.extend(map.sigs.iter().map(|x| format!("bar {}: {}/{}", num(x.bar), x.n, x.d)));
         l.join("\n")
     };
-    if a.pos.len() == 1 && plain_number(&a.pos[0]) {
+    if a.pos.len() == 1 && plain_number(&a.pos[0]) && !a.has("clear") {
         o.ed.set_tempo(a.pos[0].parse()?, 0.0);
         return t(format!("{} BPM", num(song(o).bpm)));
     }
@@ -418,11 +448,21 @@ fn tempo(o: &mut Open, a: &Args) -> Result<Out> {
         if !digits(b) || !digits(nn) || !["1", "2", "4", "8", "16", "32"].contains(&d) { return Err(bad()); }
         put.push((b.parse()?, nn.parse()?, d.parse()?));
     }
+    // A tempo change stays on its bar line when a signature change before it moves the bars (TEMPO-6).
+    let on_bars: Vec<(String, f64)> = if put.is_empty() { vec![] } else { let sg = song(o); let m = sg.tempo.as_ref().unwrap(); m.points.iter().map(|p| (p.id.clone(), m.bar_at(p.tick))).collect() };
     for x in put.iter().filter(|x| x.0 == 1.0) { o.ed.set_sig(x.1 as u32, x.2); }
     let later_sigs: Vec<(Option<String>, f64, f64, u32)> = put.iter().filter(|x| x.0 > 1.0).map(|x| (None, x.0, x.1, x.2)).collect();
     if !later_sigs.is_empty() { o.ed.edit_sigs(&later_sigs, &[]); }
+    if !on_bars.is_empty() {
+        let sg = song(o);
+        let m = sg.tempo.as_ref().unwrap();
+        let back: Vec<TempoPut> = on_bars.iter().filter_map(|(id, b)| { let p = m.points.iter().find(|p| &p.id == id)?; let tk = js_round(m.tick_of_bar(*b)); (tk != p.tick).then(|| TempoPut { id: Some(id.clone()), tick: Some(tk), ..Default::default() }) }).collect();
+        drop(sg);
+        if !back.is_empty() { o.ed.edit_tempo(&back, &[])?; }
+    }
     let mut steps: Vec<(f64, f64, bool)> = vec![];
     for x in &a.pos {
+        if plain_number(x) && a.has("clear") { steps.push((0.0, x.parse()?, false)); continue; } // `--clear 100`: clear, then bar 1's tempo
         let bad = || crate::util::usage(format!("\"{x}\": <bar>=<bpm> for a step, <bar>=~<bpm> for a ramp"));
         let (b, rest) = x.trim().split_once('=').ok_or_else(bad)?;
         let (ramp, bpm) = match rest.strip_prefix('~') { Some(r) => (true, r), None => (false, rest) };
@@ -470,10 +510,10 @@ fn section(o: &mut Open, a: &Args) -> Result<Out> {
         let tk = tick_of(o, &first)?;
         let typed = words.join(" ");
         let (name, note) = togeda_project::edit::split_note(&typed);
-        let id = o.ed.add_marker(tk, &name.unwrap_or_else(|| "Section".to_string()));
+        let name = name.unwrap_or_else(|| "Section".to_string());
+        let id = o.ed.add_marker(tk, &name);
         if let Some(Some(n)) = note { o.ed.set_marker_about(&id, Some(&n)); }
-        // JavaScript joins [op, ...rest] with undefined as an empty word.
-        return t(format!("section {} at {first}", a.pos[1..].join(" ")).replace("section  at", "section  at"));
+        return t(format!("section {name} at {first}"));
     }
     let op = op.unwrap();
     let find = |sg: &togeda_project::Song, r: &str| -> Result<togeda_project::types::Section> {
@@ -507,6 +547,7 @@ fn section(o: &mut Open, a: &Args) -> Result<Out> {
             else if bar_like && !lst.iter().any(|y| y.name == to) && js_number(&to) > lst.len() as f64 { tick(&sg, &to)? }
             else { match find(&sg, &to) { Ok(x) => x.start, Err(_) => tick(&sg, &to)? } };
         if at > ts && at < te { bail!("--to is inside {}", sec.name); }
+        if op == "move" && (at == ts || at == te) { return crate::util::nothing_because(format!("{} is already there: nothing moved", sec.name)); }
         o.ed.copy_song_range(ts, te, at, Some(&mk));
         if op == "move" { let len = te - ts; let s0 = if ts >= at { ts + len } else { ts }; o.ed.delete_song_range(Some(&sec.key), s0, s0 + len); }
     }

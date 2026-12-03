@@ -83,7 +83,6 @@ fn time_delete_takes_a_range_out_and_moves_later_material_earlier() {
 }
 // TIME-4
 #[test]
-#[ignore = "gap TIME-4: time insert/delete leave tempo and signature changes where they were"]
 fn tempo_changes_after_the_point_move_with_the_time() {
     let e = Env::new("time4");
     a_clip(&e);
@@ -193,7 +192,6 @@ fn in_one_run_signatures_go_in_before_tempo_points() {
 }
 // TEMPO-6
 #[test]
-#[ignore = "gap TEMPO-6: after --sig 5=7/8 a change set as 9=140 sits at 9.4.1, not on bar 9"]
 fn a_tempo_change_stays_on_its_bar_line_when_a_signature_change_comes_before_it() {
     let e = Env::new("tempo6");
     e.go("tempo", &["9=140"]);
@@ -215,7 +213,6 @@ fn tempo_clear_removes_every_change_but_keeps_bar_one_and_new_values_follow() {
 }
 // TEMPO-7
 #[test]
-#[ignore = "gap NEW: `tempo --clear 11=90` takes the point as the flag's value and says nothing changed (`11=90 --clear` works)"]
 fn tempo_clear_before_a_new_point_still_sets_the_point() {
     let e = Env::new("tempo7b");
     e.go("tempo", &["--clear", "11=90"]);
@@ -281,7 +278,6 @@ fn section_adds_one_with_a_note_after_the_at_sign_or_the_name_section() {
 }
 // SEC-1
 #[test]
-#[ignore = "gap NEW: a section added with no name prints `section  at 3` (empty name) instead of `section Section at 3`"]
 fn a_section_with_no_name_prints_section_as_its_name() {
     let e = Env::new("sec1n");
     a_clip(&e);
@@ -396,7 +392,6 @@ fn move_without_to_is_a_usage_error() {
 }
 // SEC-9
 #[test]
-#[ignore = "gap SEC-9: section C move --to 1 when C is section 1 rewrites its clips (new ids) and exits 0"]
 fn moving_a_section_to_where_it_is_changes_nothing() {
     let e = Env::new("sec9");
     let a = e.sine("a.wav", 48000, 8.0);
@@ -527,7 +522,6 @@ fn clear_empties_a_slot() {
 }
 // SCENE-5
 #[test]
-#[ignore = "gap COM-9: clearing an empty slot says `nothing changed`, not `<t> in <s> was empty`"]
 fn clearing_an_empty_slot_says_it_was_empty() {
     let e = Env::new("scene5e");
     scene_setup(&e);
@@ -549,7 +543,6 @@ fn to_arrangement_puts_the_scenes_clips_on_the_timeline_at_the_bar() {
 }
 // SCENE-6
 #[test]
-#[ignore = "gap SCENE-6: --to-arrangement leaves the clip under the pasted ones in place (overlapping)"]
 fn to_arrangement_clears_what_lay_under_the_pasted_clips() {
     let e = Env::new("scene6c");
     scene_setup(&e);
@@ -612,7 +605,6 @@ fn a_new_warp_takes_the_mode_transpose_and_formants_it_is_given() {
 }
 // WARP-4
 #[test]
-#[ignore = "gap WARP-4: warp on resets mode to complex and formants to off unless given"]
 fn warp_changes_only_what_is_given_and_keeps_the_rest() {
     let e = Env::new("warp4k");
     let id = a_clip(&e);

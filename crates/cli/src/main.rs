@@ -283,6 +283,7 @@ pub(crate) fn run(mut argv: Vec<String>) -> Result<String> {
     // Sections locked from Claude: a write run that changes them is refused, nothing saved.
     let guard = if op.write { ops_project::lock_guard(&o) } else { None };
     if op.write { ops_alt::set_icon(&mut o, &agent, &icon); }
+    let _ = util::nothing_reason();
     let r = (op.run)(&mut o, &a)?;
     if let Some(g) = guard { g.check(&o)?; }
     o.ed.doc.commit();
@@ -292,7 +293,7 @@ pub(crate) fn run(mut argv: Vec<String>) -> Result<String> {
             if cmd == "version" && !as_json { return Ok(r.plain().replacen("saved version", "would save version", 1)); }
             return Ok(wrap(r.to_j(), chg.as_ref()));
         }
-        if o.ed.doc.oplog_vv() == before && !o.comments_changed && !o.parts_changed { bail!("nothing changed (a protected track, or the same value)"); }
+        if o.ed.doc.oplog_vv() == before && !o.comments_changed && !o.parts_changed { bail!("{}", util::nothing_reason()); }
         save(&mut o)?;
     }
     let out = if as_json && cmd == "info" { let sg = o.ed.song(); wrap(data(&o, &sg), chg.as_ref()) }
@@ -363,6 +364,7 @@ fn batch(rest: &[String], agent: &str, as_json: bool, dry: bool, icon: &Option<S
     ops_alt::set_icon(&mut o, agent, icon);
     let look = if dry || as_json { let sg = o.ed.song(); Some(looking(&o, &sg)) } else { None };
     let mut results: Vec<String> = Vec::new();
+    let _ = util::nothing_reason();
     for (i, line) in lines.iter().enumerate() {
         let w = words(line);
         let c = w.first().cloned().unwrap_or_default();
@@ -387,7 +389,7 @@ fn batch(rest: &[String], agent: &str, as_json: bool, dry: bool, icon: &Option<S
     if dry { return Ok(wrap(arr(results.into_iter().map(J::Str).collect()), chg.as_ref())); }
     let wrote = lines.iter().any(|l| words(l).first().and_then(|c| find_op(c)).is_some_and(|op| op.write));
     if o.ed.doc.oplog_vv() != before || o.comments_changed || o.parts_changed { save(&mut o)?; }
-    else if wrote && !o.read_only { bail!("nothing changed (a protected track, or the same value)"); }
+    else if wrote && !o.read_only { bail!("{}", util::nothing_reason()); }
     Ok(if as_json { wrap(arr(results.into_iter().map(J::Str).collect()), chg.as_ref()) } else { results.join("\n") })
 }
 

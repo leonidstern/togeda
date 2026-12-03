@@ -248,7 +248,6 @@ fn locked_notes_are_not_moved_by_a_transform_or_cleared_by_bars() {
 
 // GEN-7 (new: transform leaves locked notes but says nothing, unlike notes --clear)
 #[test]
-#[ignore = "gap NEW GEN-7: transform leaves locked notes alone without the stderr line \"<n> locked note(s) left as it is\""]
 fn a_transform_that_left_locked_notes_says_so_on_stderr() {
     let h = Home::new("gen7say");
     let p = h.project();
@@ -322,7 +321,6 @@ fn quantize_velocity_humanize_and_reverse_keep_every_note_id() {
 
 // GEN-10 / XF-18 (gap)
 #[test]
-#[ignore = "gap GEN-10/XF-18: transpose, hold, strokes, feel and vary delete and re-add notes, so ids change"]
 fn transpose_hold_strokes_and_vary_keep_note_ids() {
     let h = Home::new("gen10b");
     let p = h.project();
@@ -399,7 +397,6 @@ fn midi_track_role_none_overrides_the_name() {
 
 // MTRK-5 (gap)
 #[test]
-#[ignore = "gap MTRK-5: --role weird is accepted and silently gives no role"]
 fn midi_track_unknown_role_is_a_usage_error_and_saves_nothing() {
     let h = Home::new("mtrk5");
     let p = h.project();
@@ -408,7 +405,6 @@ fn midi_track_unknown_role_is_a_usage_error_and_saves_nothing() {
 
 // MTRK-6 (gap)
 #[test]
-#[ignore = "gap MTRK-6: a part named Kick, Snare or Hat gets no drums role"]
 fn midi_track_gm_drum_part_names_give_the_drums_role() {
     let h = Home::new("mtrk6");
     let p = h.project();
@@ -438,7 +434,6 @@ fn midi_adds_one_clip_of_n_bars_named_midi_or_by_name() {
 
 // MIDI-2 (gap)
 #[test]
-#[ignore = "gap MIDI-2: --bars 2 from a 3/4 bar made a clip 2.1.1-4.2.1, not 2 bars of 3/4"]
 fn midi_bars_count_bars_of_the_signature_in_force() {
     let h = Home::new("midi2");
     let p = h.project();
@@ -667,7 +662,6 @@ fn notes_remove_deletes_those_notes() {
 
 // NOTES-5 (gap)
 #[test]
-#[ignore = "gap NOTES-5: --remove of an unknown id says \"nothing changed (a protected track…)\", exit 1"]
 fn notes_remove_of_an_unknown_id_is_not_found_and_names_the_id() {
     let h = Home::new("notes5b");
     let p = h.project();
@@ -893,7 +887,6 @@ fn scale_an_unknown_word_is_a_usage_error() {
 
 // SCALE-5 (gap)
 #[test]
-#[ignore = "gap SCALE-5: `scale <p>` with no word is an error instead of printing the scale"]
 fn scale_with_no_word_prints_the_current_scale_read_only() {
     let h = Home::new("scale5");
     let p = h.project();

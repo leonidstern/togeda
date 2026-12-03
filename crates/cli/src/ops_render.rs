@@ -41,7 +41,7 @@ fn plural(n: usize) -> &'static str { if n == 1 { "" } else { "s" } }
 fn heal(o: &mut Open, a: &Args) -> Result<Out> {
     let ids: Vec<String> = audio_clips_of(o, &a.pos, "heal")?.into_iter().map(|c| c.id).collect();
     let out = o.ed.heal(&ids);
-    if out.is_empty() { return text("nothing to heal: no pieces of one clip end to end with the same gain".into()); }
+    if out.is_empty() { return crate::util::nothing_because("nothing to heal: no pieces of one clip end to end with the same gain".into()); }
     text(format!("healed into {} clip{}: {}", out.len(), plural(out.len()), out.iter().map(|i| format!("#{i}")).collect::<Vec<_>>().join(" ")))
 }
 
@@ -281,7 +281,12 @@ fn export(o: &mut Open, a: &Args) -> Result<Out> {
         v.push(("kbps", n(256.0)));
         return text(obj(v).pretty());
     }
-    if a.has("dawproject") { return text(crate::dawproject::export_dawproject(o, a.pos.first().map(String::as_str))?); }
+    if a.has("dawproject") {
+        // The path may follow the flag (`--dawproject out.dawproject`) or come before it (DAWP-2).
+        let after = a.flags.get("dawproject").cloned().flatten();
+        let out = a.pos.first().cloned().or(after);
+        return Ok(Out::Json(crate::dawproject::export_dawproject(o, out.as_deref())?));
+    }
     return Err(crate::util::usage("export: --m4a or --dawproject"))
 }
 

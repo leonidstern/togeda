@@ -289,7 +289,6 @@ fn feel_lays_a_saved_part_on_a_clip_and_an_unknown_take_is_not_found() {
 
 // XF-16 (gap)
 #[test]
-#[ignore = "gap XF-16: `transform <track> feel` fails with no clip \"<track>\"; every other tool takes a track"]
 fn feel_takes_a_track_as_well_as_a_clip() {
     let h = Home::new("xf16b");
     let p = h.project();
@@ -582,7 +581,6 @@ fn alias_with_one_clip_is_a_usage_error() {
 
 // ALIAS-5 (gap)
 #[test]
-#[ignore = "gap ALIAS-5: an audio clip in alias gives \"nothing changed (a protected track…)\" instead of naming the audio clip"]
 fn alias_names_the_audio_clip_it_refuses() {
     let h = Home::new("alias5b");
     let p = h.project();
@@ -666,7 +664,6 @@ fn copy_bars_track_to_puts_the_copy_on_another_midi_track() {
 
 // COPYB-1 (gap)
 #[test]
-#[ignore = "gap COPYB-1: the copy drops chance, range, repeats and plays"]
 fn copy_bars_keeps_chance_range_repeats_and_plays() {
     let h = Home::new("copyb1c");
     let p = h.project();
@@ -692,7 +689,6 @@ fn copy_bars_tool_runs_a_transform_on_the_copy_only() {
 
 // COPYB-2 (gap)
 #[test]
-#[ignore = "gap COPYB-2: --tool transpose (and hold, thin, strokes) is refused as \"no tool\""]
 fn copy_bars_tool_transpose_works() {
     let h = Home::new("copyb2b");
     let p = h.project();
@@ -778,7 +774,6 @@ fn harmony_reports_a_minor_second_between_two_tracks() {
 
 // HARM-4 (gap)
 #[test]
-#[ignore = "gap HARM-4: harmony --json returns the text as one string"]
 fn harmony_json_gives_structured_rows() {
     let h = Home::new("harm4");
     let p = harmony_project(&h);
@@ -855,7 +850,6 @@ fn midi_export_with_no_midi_clips_is_not_found_and_never_overwrites_the_project(
 
 // MEXP-1 (gap)
 #[test]
-#[ignore = "gap MEXP-1: the help says \"a part per clip\"; the code writes a part per track"]
 fn midi_export_help_says_a_part_per_track() {
     let h = Home::new("mexp1");
     let o = h.run(&["help"]);
@@ -901,7 +895,6 @@ fn midi_import_refuses_files_that_are_not_usable_midi() {
 
 // MIMP-2 (gap)
 #[test]
-#[ignore = "gap MIMP-2: imported tracks get no role from their names (Bass stays without bass)"]
 fn midi_import_gives_a_new_track_a_role_from_its_name() {
     let h = Home::new("mimp2");
     let p = h.project();
@@ -939,7 +932,6 @@ fn role_with_another_word_is_refused_and_lists_the_roles() {
 
 // ROLE-2 (gap)
 #[test]
-#[ignore = "gap ROLE-2: `role <p> <track>` alone is an error instead of printing the role; a bad word exits 1 not 2"]
 fn role_alone_prints_the_role_and_a_bad_word_is_usage() {
     let h = Home::new("role2b");
     let p = h.project();

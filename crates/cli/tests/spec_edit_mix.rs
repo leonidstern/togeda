@@ -97,7 +97,6 @@ fn mute_with_no_value_is_on_and_true_false_work() {
 }
 // MIX-5
 #[test]
-#[ignore = "gap MIX-5: --mute maybe unmutes instead of being refused"]
 fn mute_with_another_value_is_refused_and_never_unmutes() {
     let e = Env::new("mix5b");
     two_tracks(&e);
@@ -108,7 +107,6 @@ fn mute_with_another_value_is_refused_and_never_unmutes() {
 }
 // MIX-6
 #[test]
-#[ignore = "gap MIX-6: mix <track> with no flags fails `nothing changed`, exit 1"]
 fn mix_with_no_flags_prints_the_strip_and_saves_nothing() {
     let e = Env::new("mix6");
     two_tracks(&e);
@@ -172,7 +170,6 @@ fn send_sets_a_level_by_letter_or_number_and_off_turns_it_off() {
 }
 // SEND-3
 #[test]
-#[ignore = "gap SEND-3: a level change without --pre turns a pre-fader send post-fader"]
 fn a_level_change_without_pre_keeps_the_sends_pre_post() {
     let e = Env::new("send3");
     with_returns(&e);
@@ -193,7 +190,6 @@ fn a_send_level_above_plus_12_is_refused() {
 }
 // SEND-4
 #[test]
-#[ignore = "gap SEND-4: a return's send to itself exits 0 and shows off"]
 fn a_return_cannot_send_to_itself() {
     let e = Env::new("send4r");
     with_returns(&e);
@@ -257,7 +253,6 @@ fn auto_adds_points_in_db_and_clamps_to_the_lanes_range_printing_what_is_stored(
 }
 // AUTO-3
 #[test]
-#[ignore = "gap AUTO-3: a point at a bar that has one adds a second"]
 fn a_point_at_a_position_that_has_one_replaces_it() {
     let e = Env::new("auto3");
     two_tracks(&e);
@@ -294,7 +289,6 @@ fn auto_clear_removes_the_lane_and_a_range_removes_the_points_inside_it() {
 }
 // AUTO-5
 #[test]
-#[ignore = "gap AUTO-5: clearing a range adds no edge points, so the line across the range changes"]
 fn clearing_a_range_keeps_the_line_outside_by_points_at_the_edges() {
     let e = Env::new("auto5e");
     two_tracks(&e);

@@ -257,7 +257,6 @@ fn strip_with_nothing_quiet_enough_changes_nothing() {
 }
 // STRIP-4
 #[test]
-#[ignore = "gap COM-9: strip with nothing to strip says `nothing changed`, not `nothing under -48 dB to strip`"]
 fn strip_with_nothing_under_the_threshold_says_so() {
     let e = Env::new("strip4m");
     let w = e.sine("loud.wav", 48000, 2.0);
@@ -321,7 +320,6 @@ fn hits_without_the_render_tool_fails_exit_three() {
 }
 // HITS-2
 #[test]
-#[ignore = "gap HITS-2: --json result is the text lines, not {\"hits\":[…]}"]
 fn hits_json_gives_a_hits_array() {
     let e = Env::fake("hits2j");
     let w = clicks_wav(&e, "kit.wav", 300.0);
@@ -402,7 +400,6 @@ fn quantize_audio_cuts_every_track_in_the_same_places() {
 }
 // QA-2
 #[test]
-#[ignore = "gap NEW: a hit on the file's first frame leaves a zero-length first piece and a piece starting before bar 1; the range's outer edges move"]
 fn quantize_audio_keeps_the_outer_edges_of_the_range() {
     let e = Env::fake("qa2");
     let a = clicks_wav(&e, "kick.wav", 300.0);
@@ -488,7 +485,6 @@ fn export_dawproject_with_the_path_before_the_flag_writes_there() {
 }
 // DAWP-2
 #[test]
-#[ignore = "gap DAWP-2: --dawproject <out> takes the path as the flag's value and writes to Bounced Files instead"]
 fn export_dawproject_with_the_path_after_the_flag_writes_there() {
     let e = Env::fake("dawp2b");
     dawp_project(&e);
@@ -546,7 +542,6 @@ fn export_without_a_format_is_a_usage_error() {
 }
 // DAWP-7
 #[test]
-#[ignore = "gap DAWP-7: --json result is a string of the object, not the object"]
 fn export_dawproject_json_result_is_the_object() {
     let e = Env::fake("dawp7");
     dawp_project(&e);

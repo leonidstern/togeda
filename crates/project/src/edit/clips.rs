@@ -388,7 +388,7 @@ impl Editor {
     }
 
     /// What lies under these clips in their lanes is trimmed, split or removed (model.ts clearUnderClips).
-    pub(crate) fn clear_under_clips(&mut self, ids: &[String]) {
+    pub fn clear_under_clips(&mut self, ids: &[String]) {
         let keep: HashSet<String> = ids.iter().cloned().collect();
         self.clear_under_keep(ids, &keep);
     }

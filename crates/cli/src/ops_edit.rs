@@ -62,7 +62,7 @@ fn fade(o: &mut Open, a: &Args) -> Result<Out> {
     let mut next: Vec<(String, Edit)> = vec![];
     let get = |next: &Vec<(String, Edit)>, c: &Clip| -> Edit { next.iter().find(|(i, _)| *i == c.id).map(|x| x.1.clone()).unwrap_or_else(|| Edit { fades: fades_of(c, frames_of(&files, c)), xf: c.xf, xs: None }) };
     let put = |next: &mut Vec<(String, Edit)>, id: &str, e: Edit| { match next.iter().position(|(i, _)| i == id) { Some(i) => next[i].1 = e, None => next.push((id.to_string(), e)) } };
-    let mut crossed = 0;
+    let (mut crossed, mut no_room) = (0, 0);
     let xf_ms = match a.str("xf") { Some(x) => Some(num_of(&x, "xf")?), None => None };
     let (mut after, mut before): (HashSet<String>, HashSet<String>) = (HashSet::new(), HashSet::new());
     if let Some(ms) = xf_ms {
@@ -92,7 +92,7 @@ fn fade(o: &mut Open, a: &Args) -> Result<Out> {
                 let mut post = len - pre;
                 pre = pre.min(back).min(length_ticks(&sg, ac));
                 post = post.min(fwd).min(length_ticks(&sg, bc));
-                if pre + post < 1.0 { continue; }
+                if pre + post < 1.0 { no_room += 1; continue; }
                 let mut e = get(&next, bc);
                 e.fades = vec![json!(ticks_to_src(&sg, bc, post, bc.span.o).max(0.0)), e.fades[1].clone(), json!("eqp"), e.fades[3].clone()];
                 e.xf = Some(-ticks_to_src(&sg, bc, -pre, bc.span.o));
@@ -123,7 +123,8 @@ fn fade(o: &mut Open, a: &Args) -> Result<Out> {
         put(&mut next, &c.id, e);
         faded += 1;
     }
-    if next.is_empty() { if xf_ms.is_some() { bail!("fade --xf: no clips meet here (a crossfade goes where one clip ends and the next starts)"); } return Err(crate::util::usage("fade: give --in, --out, a --shape or --xf")); }
+    if next.is_empty() { if xf_ms.is_some() && no_room > 0 { bail!("fade --xf: not enough audio past the cut for a crossfade (the clips meet, but neither file goes on past the cut)"); }
+        if xf_ms.is_some() { bail!("fade --xf: no clips meet here (a crossfade goes where one clip ends and the next starts)"); } return Err(crate::util::usage("fade: give --in, --out, a --shape or --xf")); }
     drop(sg);
     let edits: Vec<(String, Value, Option<f64>, Option<Option<String>>)> = next.into_iter().map(|(id, e)| (id, Value::Array(e.fades), e.xf, e.xs)).collect();
     o.ed.set_fades(&edits);
@@ -304,7 +305,7 @@ fn scene(o: &mut Open, a: &Args) -> Result<Out> {
     let Some(tr) = a.str("track") else { bail!("scene <project> <scene> --track <track> --clip <#clip> (or --clear), or --to-arrangement --at <bar>") };
     let tk = find_track(&sg, &tr)?.clone();
     if a.has("clear") {
-        let Some(c) = scene_slot(&sg, &tk.id, &sc.id).cloned() else { return t(format!("{} in {} was empty", tk.name, sc.name)) };
+        let Some(c) = scene_slot(&sg, &tk.id, &sc.id).cloned() else { return crate::util::nothing_because(format!("{} in {} was empty", tk.name, sc.name)) };
         o.ed.delete_slot_clips(&[c.id], true);
         return t(format!("{} in {} cleared", tk.name, sc.name));
     }

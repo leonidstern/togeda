@@ -2,7 +2,6 @@
 //! (togeda headless comments.ts) and mix groups (model.ts addMixGroup, deleteMixGroup).
 use super::*;
 use crate::util::utf16_prefix;
-use anyhow::bail;
 
 /// A comment or reply id as comments.ts `newId` makes it: 8 base-36 random characters then the time in base 36.
 pub fn comment_id(now: f64) -> String {

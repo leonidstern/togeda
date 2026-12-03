@@ -178,7 +178,6 @@ fn a_write_that_changes_nothing_exits_one_and_saves_nothing() {
 }
 // COM-9
 #[test]
-#[ignore = "gap COM-9: heal, scene --clear, strip and trim --slip lose their own reason to `nothing changed`"]
 fn a_write_that_changes_nothing_says_the_commands_own_reason() {
     let e = Env::new("com9r");
     let a = e.sine("a.wav", 48000, 4.0);
@@ -427,7 +426,6 @@ fn audio_does_not_go_on_a_midi_track() {
 }
 // IMP-9
 #[test]
-#[ignore = "gap IMP-9: an imported clip overlaps the clips under it instead of replacing them"]
 fn an_imported_clip_replaces_what_lies_under_it() {
     let e = Env::new("imp9");
     let long = e.sine("long.wav", 48000, 8.0);
@@ -475,7 +473,6 @@ fn move_to_another_track_keeps_the_time_and_refuses_midi_and_group_tracks() {
 }
 // MOVE-3
 #[test]
-#[ignore = "gap MOVE-3: several clips with --at all go to the same bar"]
 fn moving_several_clips_keeps_their_distance_from_the_earliest() {
     let e = Env::new("move3");
     let a = e.sine("a.wav", 48000, 2.0);
@@ -495,7 +492,6 @@ fn move_with_neither_at_nor_track_is_a_usage_error() {
 }
 // MOVE-6
 #[test]
-#[ignore = "gap MOVE-6: a moved clip overlaps the clips under it instead of replacing them"]
 fn a_clip_moved_onto_others_replaces_what_it_covers() {
     let e = Env::new("move6");
     let long = e.sine("long.wav", 48000, 8.0);
@@ -552,7 +548,6 @@ fn copy_to_a_midi_track_is_refused() {
 }
 // COPY-3
 #[test]
-#[ignore = "gap COPY-3: a copy overlaps the clips under it instead of replacing them"]
 fn a_copy_onto_others_replaces_what_it_covers() {
     let e = Env::new("copy3o");
     let long = e.sine("long.wav", 48000, 8.0);
@@ -618,7 +613,6 @@ fn split_a_track_with_a_list_cuts_its_audio_clips() {
 }
 // SPLIT-4
 #[test]
-#[ignore = "gap SPLIT-4: split <track> --at <one bar> fails `no clip \"<track>\"`"]
 fn split_a_track_with_one_bar_cuts_its_audio_clips() {
     let e = Env::new("split4b");
     eight(&e);
@@ -667,7 +661,6 @@ fn split_needs_exactly_one_of_at_hits_every() {
 }
 // SPLIT-8
 #[test]
-#[ignore = "gap NEW: split cuts a MIDI clip instead of refusing it (`<name>: split is for audio clips`)"]
 fn split_refuses_midi_clips() {
     let e = Env::new("split8");
     e.go("midi-track", &["Keys"]);
@@ -740,7 +733,6 @@ fn trim_slip_stops_at_the_file_start_and_says_so() {
 }
 // TRIM-6
 #[test]
-#[ignore = "gap COM-9: a slip that can't move at all fails `nothing changed` instead of naming the file's edge"]
 fn a_slip_that_cannot_move_names_the_files_edge() {
     let e = Env::new("trim6");
     let a = e.sine("a.wav", 48000, 8.0);
@@ -897,7 +889,6 @@ fn crossfade_and_fades_in_one_run_are_joined() {
 }
 // FADE-6
 #[test]
-#[ignore = "gap FADE-6: clips that meet without handles fail `no clips meet here`"]
 fn clips_that_meet_with_no_audio_past_the_cut_say_not_enough_audio() {
     let e = Env::new("fade6");
     let a = e.sine("a.wav", 48000, 2.0);
@@ -947,7 +938,6 @@ fn a_piece_with_another_gain_or_moved_away_stays_apart() {
 }
 // HEAL-3
 #[test]
-#[ignore = "gap COM-9: heal with nothing to join says `nothing changed`, not `nothing to heal: …`"]
 fn heal_with_nothing_to_join_fails_with_its_reason_exit_one() {
     let e = Env::new("heal3");
     let id = eight(&e);

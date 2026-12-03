@@ -116,7 +116,39 @@ impl Editor {
         for m in &song.markers { if m.tick >= s { self.shift_by(&m.id, len); } }
         self.shift_comments(&|t| if t >= s { t + len } else { t }, None);
         self.shift_comps(&|t| if t >= s { t + len } else { t }, None);
+        self.shift_tempo_map(&song, s, None, len);
         self.commit();
+    }
+
+    /// Tempo and signature changes after an edit point move with the time (Pro Tools): later music keeps its tempo.
+    /// `len` is the ticks put in at `s` (positive) or taken out of `[s, e)` (negative, with `e`). A change inside a
+    /// deleted range goes; the last one of them stays at `s` when none sits at `e`, so the tempo there is kept.
+    fn shift_tempo_map(&mut self, song: &Song, s: f64, e: Option<f64>, len: f64) {
+        let map = map_of(song);
+        let from = e.unwrap_or(s);
+        let tm = self.doc.get_map("tempo");
+        let at_e = map.points.iter().any(|p| p.tick == from);
+        let last_in = e.and_then(|_| map.points.iter().filter(|p| p.tick >= s && p.tick < from).last().map(|p| p.id.clone()));
+        for p in &map.points {
+            let v = |tick: f64| llist(vec![lnum(tick), lnum(p.bpm), LoroValue::I64(p.ramp as i64)]);
+            if p.tick >= from { tm.insert(&p.id, v(p.tick + len)).unwrap(); }
+            else if e.is_some() && p.tick >= s {
+                if !at_e && s >= 1.0 && last_in.as_deref() == Some(p.id.as_str()) { tm.insert(&p.id, v(s)).unwrap(); } else { let _ = tm.delete(&p.id); }
+            }
+        }
+        let tpb = map.ticks_per_bar_at(s);
+        let nb = js_round(len / tpb);
+        let sm = self.doc.get_map("sigs");
+        let at_e = map.sigs.iter().any(|x| map.tick_of_bar(x.bar) == from);
+        let last_in = e.and_then(|_| map.sigs.iter().filter(|x| { let t = map.tick_of_bar(x.bar); t >= s && t < from }).last().map(|x| x.id.clone()));
+        for x in &map.sigs {
+            let t = map.tick_of_bar(x.bar);
+            let v = |bar: f64| llist(vec![lnum(bar.max(1.0)), lnum(x.n as f64), LoroValue::I64(x.d as i64)]);
+            if t >= from { sm.insert(&x.id, v(x.bar + nb)).unwrap(); }
+            else if e.is_some() && t >= s {
+                if !at_e && last_in.as_deref() == Some(x.id.as_str()) { sm.insert(&x.id, v(map.bar_at(s).ceil())).unwrap(); } else { let _ = sm.delete(&x.id); }
+            }
+        }
     }
 
     /// Delete Time: takes ticks [s, e) out of the whole song. Audio in it goes from every track and take lane;
@@ -148,6 +180,7 @@ impl Editor {
         let f = |t: f64| if t >= e { t - len } else if t > s { s } else { t };
         self.shift_comments(&f, None);
         self.shift_comps(&f, None);
+        self.shift_tempo_map(&song, s, Some(e), -len);
         self.commit();
     }
 

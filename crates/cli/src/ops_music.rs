@@ -21,8 +21,8 @@ pub const OPS5: &[Op] = &[
         help: "sounds to try in one place, without copies (Leo 2026-11-30, sound options): other audio for a clip (files, Freesound sounds by id, cuts from a take; it keeps its place, length, fades and bars), other files for a kit's pad, or other settings for a plug-in (Omnisphere patches, its own presets, a settings file, --now for what it plays now). Nothing heard changes: the person steps through them with ‹ › while playing (the Clip View, the kit's pad strip, the plug-in card's Claude list) and keeps one. Clip and pad sounds are measured and play at the original's loudness (--no-match: as they are). Up to 8 a place; --name and --why go with the sounds in order; --bars says where to listen. --list shows them, --keep puts one in (as Keep does), --clear takes them off (what plays stays). Use this instead of new tracks, scenes or project copies for a choice of sound", run: crate::ops_offer::offer },
     Op { name: "score", usage: "score <project> --file score.json [--keep] [--no-tidy] | score <project> [--chords \"1=Fmaj9 3=Bbmaj9 4=Am7\" | \"F Bb Am Gm C\"] [--energy \"1=2 3=4 5-8=build 9=9 22=2\"] [--cues 1.75s,4.25s=land | picture] [--add-cues …] [--cue-track] [--clear]", write: true,
         help: "--file: a score file an agent writes as the composer (parts with bar patterns, notes at beats, seconds or cue names, chords voiced by name, swing and velocity per part, rests; generators only where asked: fills, ghosts, vary, feel, takes) rendered into MIDI clips, one per part's track (--keep leaves what's there); a part's group puts its track in that group track (closed), and with no groups asked and 8 or more tracks the tracks that share a name are grouped by themselves (--no-tidy leaves them); its chords, sections and cues become the plan. Without --file, the score plan every generator follows: chords by bar (7ths, 9ths, sus, slash), an energy level 0-10 by bar (or a build between two), and cue hits in seconds (or the picture's cuts); kept in the project; --cue-track writes the cues as notes on a muted Cues track to see on the timeline; check tests the project against it", run: score },
-    Op { name: "plan", usage: "plan <project> [--note \"Verse=dark, dry\"] [--tension \"1=2 9=4 17-24=build 25=8\"] [--means \"dark=1-8\"] [--lock Chorus | 33-40]", write: true,
-        help: "the person's plan, to read before every ask: key and tempo, each section's bars, its note for agents (what they wrote after @ in its name: keep to it) and tension, sections locked from Claude (a run that changes them is refused), the Words list from Notes and bars kept as what a word means. --note writes a section's note (only when the person asks), --tension and --means write the rest; --lock locks a section (or the sections in some bars) from Claude: only the person unlocks it, in the window", run: plan },
+    Op { name: "plan", usage: "plan <project> [--note \"Verse=dark, dry\"] [--means \"dark=1-8\"] [--lock Chorus | 33-40]", write: true,
+        help: "the person's plan, to read before every ask: key and tempo, each section's bars, its note for agents (what they wrote after @ in its name: keep to it) sections locked from Claude (a run that changes them is refused), the Words list from Notes and bars kept as what a word means. --note writes a section's note (only when the person asks), --means writes the rest; --lock locks a section (or the sections in some bars) from Claude: only the person unlocks it, in the window", run: plan },
     Op { name: "brief", usage: "brief <project> [<text> | --file <f> | --add <line>]", write: true,
         help: "the plan in the project's Notes (what was asked, the reference, mood, length, sections): show it, write it, or add a line", run: brief },
     Op { name: "check", usage: "check <project> [--rules <text>] [--mix <wav>] [--against <project>] [--repeats 8]", write: true,
@@ -66,8 +66,9 @@ fn sort_examples(v: &mut [Example]) { v.sort_by(|a, b| a.from.partial_cmp(&b.fro
 fn plan(o: &mut Open, a: &Args) -> Result<Out> {
     let (note, tension, means, lock, line) = (sp(a, "note").or_else(|| sp(a, "vibe")), sp(a, "tension"), sp(a, "means"), sp(a, "lock"), sp(a, "line"));
     if sp(a, "mark").is_some() { bail!("--mark: marks are gone; leave a comment at the bar instead (togeda comment <project> \"hats in\" --at 9)"); }
+    if tension.is_some() || a.has("tension") { bail!("--tension: tension is gone from the plan; write what a section should feel like in its Togeda note (togeda plan <project> --note \"Verse=dark, sparse\")"); }
+    if line.is_some() || a.has("line") { bail!("--line: the plan has no line any more (it was tension)"); }
     if a.has("phrase") { bail!("--phrase: phrases are gone"); }
-    if line.as_deref().is_some_and(|l| l != "tension") { bail!("--line: tension"); }
     if note.is_some() || tension.is_some() || means.is_some() || lock.is_some() || line.is_some() {
         let sg = song(o);
         let p = read_page_plan(&sg);
@@ -310,14 +311,19 @@ fn vary(o: &mut Open, a: &Args) -> Result<Out> {
     let bars = 1f64.max(js_round((c.end_tick - c.span.s) / tpb));
     let Some(ns) = &c.notes else { bail!("clip {} isn't a MIDI clip", c.id) };
     let off = c.span.o / crate::midi::fpt(&sg);
-    let before: Vec<crate::gen::NoteIn> = ns.iter().map(|n| crate::gen::NoteIn { pitch: n.p, at: crate::midi::round3((n.t - off) / PPQ), length: crate::midi::round3(n.d / PPQ), velocity: n.v as f64 }).collect();
+    // Notes locked for agents stay as they are: they are not varied and not written again (VARY-3).
+    let (held, free): (Vec<&togeda_project::types::Note>, Vec<&togeda_project::types::Note>) = ns.iter().partition(|n| n.lk);
+    let free_ids: Vec<String> = free.iter().map(|n| n.id.clone()).collect();
+    let kept = held.len();
+    let before: Vec<crate::gen::NoteIn> = free.iter().map(|n| crate::gen::NoteIn { pitch: n.p, at: crate::midi::round3((n.t - off) / PPQ), length: crate::midi::round3(n.d / PPQ), velocity: n.v as f64 }).collect();
     drop(sg);
+    if let Some(x) = sp(a, "accents").filter(|x| !["beats", "offbeats", "shift"].contains(&x.as_str())) { return Err(crate::util::usage(format!("--accents {x}: beats, offbeats or shift"))); }
     let f = |k: &str| crate::ops_midi::fnum(a, k, k);
     let v = crate::gen::Vary { busier: f("busier")?, sparser: f("sparser")?, ghosts: f("ghosts")?, accents: sp(a, "accents"), rotate: f("rotate")?, swing: f("swing")?, bar: f("bar")?, seed: f("seed")? };
     let out = crate::gen::vary(&before, &v, bars);
     let add: Vec<Value> = out.iter().map(|n| json!({"pitch": n.pitch, "at": n.at, "length": n.length, "velocity": n.velocity})).collect();
-    crate::ops_mix::put_notes(o, &c.id, &add, &[], true)?;
-    t(format!("{}: {} notes → {}", c.name, before.len(), out.len()))
+    crate::ops_mix::put_notes(o, &c.id, &add, &free_ids, false)?;
+    t(format!("{}: {} notes → {}", c.name, before.len() + kept, out.len() + kept))
 }
 
 // ---------- groove (saved parts) ----------
@@ -335,7 +341,9 @@ fn groove(o: &mut Open, a: &Args) -> Result<Out> {
     if verb == "remove" {
         o.read_only = true;
         let f = crate::gen::saved_file(&name);
-        return t(if f.exists() { if !crate::frames::DRY.load(std::sync::atomic::Ordering::Relaxed) { std::fs::remove_file(&f)?; } format!("{name} removed") } else { format!("no saved part {name}") });
+        if !f.exists() { bail!("no saved part {name} (groove <project> list shows the saved ones)"); }
+        if !crate::frames::DRY.load(std::sync::atomic::Ordering::Relaxed) { std::fs::remove_file(&f)?; }
+        return t(format!("{name} removed"));
     }
     if verb != "save" || name.is_empty() { return Err(crate::util::usage("usage: togeda groove <project> save <name> --tracks Kick,Snare --bars 9-12")); }
     let names: Vec<String> = a.str("tracks").unwrap_or_default().split(',').map(|x| x.trim().to_string()).filter(|x| !x.is_empty()).collect();
@@ -461,7 +469,7 @@ fn pattern(o: &mut Open, a: &Args) -> Result<Out> {
         if !crate::frames::DRY.load(std::sync::atomic::Ordering::Relaxed) && (!cf.exists() || !text.contains(c.as_str())) { use std::io::Write; std::fs::OpenOptions::new().create(true).append(true).open(&cf)?.write_all(format!("{c}\n").as_bytes())?; }
     }
     if !credits.is_empty() { o.ed.commit(); }
-    if !with.chords.is_empty() && p.source() == "saved" { out.push("follows the plan's chords".into()); }
+    if !with.chords.is_empty() && p.source() == "saved" { out.push(if sp(a, "chords").is_some() { "follows the chords given with --chords" } else { "follows the plan's chords" }.into()); }
     out.extend(said);
     if !credits.is_empty() { out.push("credit kept in the Notes and Credits.txt".into()); }
     t(out.join("\n"))

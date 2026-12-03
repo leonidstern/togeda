@@ -43,7 +43,7 @@ headless on their Mac with one tool, this command line, and no web tools.
   trying the command.
 - **The plan first.** `plan .` is the person's intent: each section's bars and
   their note for you (what they typed after @ in its name, "Verse @dark,
-  sparse"), its tension (and phase), what their words mean (Notes › Words),
+  sparse"), what their words mean (Notes › Words),
   and sections locked from you (a run that changes them is refused). Keep to
   each section's note; write notes only when asked (`section . Verse note …`).
   After a bounce, `check . --mix <wav>` writes what the mix did. `words .`
@@ -148,9 +148,7 @@ and `--json` (one answer: `{ok, command, result, changes}`, or
 `{ok: false, error, code}`). Branch on the code, never the words: `usage` (exit
 2), `not_found` (3), `locked` (4: a section locked from Claude, nothing saved;
 work around them), `busy` (5: try again shortly), `failed` (1). `togeda schema
-plan` and `togeda schema error` give the JSON Schema of those answers. Each
-section in `plan` has a `phase` from the tension: build, peak, lift, fall, low
-or steady.
+plan` and `togeda schema error` give the JSON Schema of those answers.
 
 MIDI tracks, notes and comments come with the piano roll (`togeda help`
 lists them once they're in).

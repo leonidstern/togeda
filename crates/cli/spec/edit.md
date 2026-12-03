@@ -350,36 +350,14 @@ Like: Bitwig and Studio One's DAWproject export (Pro Tools users go through AAF 
 ## Gaps
 
 - COM-2: `1.5` and `1.1.5` are accepted and roll into the next beat or bar (`section 1.5 A` lands at 2.1.1).
-- COM-9: the command's own reason is lost to `nothing changed`: `heal` with nothing to heal, `scene --clear` on an
-  empty slot, `strip` with nothing to strip, `trim --slip` at the file's edge.
-- IMP-9, MOVE-6, COPY-3: imported, moved and copied clips overlap the clips under them instead of replacing them.
-- MOVE-3: several clips with `--at` all go to the same bar.
-- MOVE-7: moving a clip into bars locked from Claude fails `nothing changed` (exit 1), not the lock (exit 4).
-- SPLIT-4: `split <track> --at <one bar>` fails `no clip "<track>"`; a list works.
 - GAIN-3: clip gain takes any value (`gain … 200` is stored).
-- FADE-6: clips that meet without handles fail `no clips meet here`.
-- TIME-4: `time insert`/`delete` leave tempo and signature changes where they were, so later music changes tempo.
 - TEMPO-2: `tempo 0` sets 20 BPM and `tempo 2000` sets 999 without a word.
-- TEMPO-6: after `--sig 5=7/8`, a change set as `9=140` sits at 9.4.1 (judgment: Pro Tools and Logic keep tempo
-  events on their bar|beat).
-- SEC-9: `section C move --to 1` when C is section 1 rewrites its clips (new ids) and exits 0.
 - SEC-10: duplicate/copy/move add no edge points: the copy's curve and the curve round it change.
-- SCENE-6: `--to-arrangement` leaves the clip under the pasted ones in place (overlapping), though it says what
-  lay under them went.
-- WARP-4: `warp on` resets mode to complex and formants to off unless given (`on --transpose 1` drops repitch).
 - WARP-5: `--transpose 100` is accepted.
 - MIX-4: volume `50` and `-200` dB are stored; pan `3` is clamped to 1 silently.
-- MIX-5: `--mute maybe` unmutes.
-- MIX-6: `mix <track>` with no flags fails `nothing changed`, exit 1.
-- SEND-3: a level change without `--pre` turns a pre-fader send post-fader.
-- SEND-4: a send at `40` dB is stored; a return's send to itself exits 0 and shows off.
-- AUTO-3: a point at a bar that has one adds a second (a jump): `5=-12!` over `5=-6` gives `5=-12 5=-6 9=-6 9=0`.
-- AUTO-5: clearing a range takes the points out with no edge points, so the line across the range changes.
+- SEND-4: a send at `40` dB is stored (the self-send half is fixed).
 - AUTO-7: `<plug-in>/<parameter>` lanes fail `aren't ported to the Rust CLI yet`.
-- DAWP-2: `--dawproject <out>` takes the path as the flag's value and writes to Bounced Files instead.
 - DAWP-3: `--from`/`--to` are in the usage but ignored.
-- DAWP-7, HITS-2: `--json` result is a string (export's is its JSON as text; hits gives the lines).
-
 ## Test plan
 
 Integration tests run the built binary (`env!("CARGO_BIN_EXE_togeda")`) with `TOGEDA_NO_WINDOW=1

@@ -619,7 +619,7 @@ fn audio_files(o: &Open) -> Vec<(String, std::path::PathBuf)> {
 }
 
 /// togeda.ts `exportAs --dawproject`: the file's path and the answer's JSON.
-pub fn export_dawproject(o: &Open, out: Option<&str>) -> Result<String> {
+pub fn export_dawproject(o: &Open, out: Option<&str>) -> Result<crate::json::J> {
     use crate::json as j;
     let mut pcm: Pcm = HashMap::new();
     for (hash, path) in audio_files(o) { pcm.insert(hash, decode_f32(&path)?); }
@@ -631,7 +631,7 @@ pub fn export_dawproject(o: &Open, out: Option<&str>) -> Result<String> {
         anyhow::anyhow!("{code}: {text}, open '{}'", path.display())
     })?;
     Ok(j::obj(vec![("file", j::s(path.to_string_lossy().to_string())), ("audioFiles", j::n(made.files as f64)), ("plugins", j::n(made.plugins as f64)), ("automationLanes", j::n(made.lanes as f64)),
-        ("report", j::arr(made.report.into_iter().map(j::s).collect()))]).pretty())
+        ("report", j::arr(made.report.into_iter().map(j::s).collect()))]))
 }
 
 #[cfg(test)]

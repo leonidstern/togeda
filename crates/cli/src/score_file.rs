@@ -130,6 +130,10 @@ pub fn render_score(o: &mut Open, f: &Value, opts: Opts) -> Result<Vec<String>> 
             rests.push((first(a)?, first(b)?));
         }
         let pv = opt_f(p, "velocity").unwrap_or(100.0);
+        // A drum part with no pitch plays its GM note, by the track's name (Kick 36, Snare 38, Hat 42…): SCORE-9.
+        let track_name = opt_s(p, "track").unwrap_or(name).to_string();
+        let drum_part = opt_s(p, "role").map_or_else(|| crate::ops_mix::guess_role(&track_name) == Some("drums"), |r| r == "drums");
+        let default_pitch: Value = if drum_part { pitch_of(&Value::from(track_name.clone())).map_or_else(|| json!("C3"), |q| json!(q)) } else { json!("C3") };
         let mut out: Vec<NoteIn> = vec![];
         let mut push = |pitch: i64, beat: f64, length: f64, velocity: f64| {
             if beat >= 0.0 && !rests.iter().any(|(a, b)| beat >= a - 1e-6 && beat < b - 1e-6) {
@@ -159,12 +163,12 @@ pub fn render_score(o: &mut Open, f: &Value, opts: Opts) -> Result<Vec<String>> 
                 let beat = sw(b0 + x);
                 let len = pick(pat.get("length"), i, json!(0.25)).as_f64().unwrap_or(0.25);
                 let vel = pick(pat.get("velocity"), i, json!(100)).as_f64().unwrap_or(100.0);
-                for q in pitches(&pick(pat.get("pitch"), i, json!("C3")), b0 + x, voicing_set, &mut last_voicing)? { push(q, beat, len, vel); }
+                for q in pitches(&pick(pat.get("pitch"), i, default_pitch.clone()), b0 + x, voicing_set, &mut last_voicing)? { push(q, beat, len, vel); }
             }
         }
         for n in as_list(p.get("notes")) {
             for tm in at(n.get("at").unwrap_or(&Value::Null))? {
-                for q in pitches(n.get("pitch").filter(|x| !x.is_null()).unwrap_or(&json!("C3")), tm, voicing_set, &mut last_voicing)? { push(q, tm, opt_f(&n, "length").unwrap_or(0.5), opt_f(&n, "velocity").unwrap_or(100.0)); }
+                for q in pitches(n.get("pitch").filter(|x| !x.is_null()).unwrap_or(&default_pitch), tm, voicing_set, &mut last_voicing)? { push(q, tm, opt_f(&n, "length").unwrap_or(0.5), opt_f(&n, "velocity").unwrap_or(100.0)); }
             }
         }
         let mut notes = out;

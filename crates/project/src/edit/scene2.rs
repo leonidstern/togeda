@@ -96,7 +96,7 @@ impl Editor {
             for w in &c.wm { cm.insert(&format!("wm:{}", w.f), lnum(w.b)).unwrap(); }
             made.push(out);
         }
-        if !made.is_empty() { self.clear_under_clips(&made); }
+        if !made.is_empty() { self.commit(); self.clear_under_clips(&made); } // (the song reads only what is committed)
         self.commit();
         made
     }
