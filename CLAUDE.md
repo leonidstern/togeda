@@ -1745,6 +1745,9 @@ engine-media (`ENG-n`), collab-data (`CD-n`), automation (`AUT-n`), jams
 decisions above: where they disagree, this file and the code win.
 `docs/specs/editor.md` (2026-12-02) is the native editor's behavior spec (`EDT-<area>-<n>`), tested by
 `crates/editor_core/tests/spec_*.rs`; a change to a behavior there updates the rule and its test together.
+`docs/specs/engine-behavior.md` (2026-12-03, Leo's nightly tests ask) is the engine's behavior spec (`EB-n`): the
+tests in `native/tests/engine/*_test.cpp` name its IDs and `engine_bench` its budgets; a change to engine behavior
+updates both.
 
 ## Other DAWs' manuals
 
