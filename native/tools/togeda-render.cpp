@@ -2009,9 +2009,11 @@ static int deviceTest(int argc, char** argv) {
     std::string in, out, side;
     double bpm = 120;
     bool hearsSide = false;  // the device reads `sidechain` (the CLI knows from its file)
+    bool empty = false;      // no test phrase: a MIDI device's seq on an empty track
     for (int i = 3; i < argc; ++i) {
         const std::string k = argv[i];
         if (k == "--hears-side") { hearsSide = true; continue; }
+        if (k == "--empty") { empty = true; continue; }
         if (i + 1 >= argc) break;
         if (k == "--in") in = argv[++i];
         else if (k == "--side") side = argv[++i];
@@ -2034,7 +2036,7 @@ static int deviceTest(int argc, char** argv) {
     std::vector<bridge::MidiEvent> made;   // what a MIDI device made of it
     const bool midiDev = dev->midiEffect();
     // The test phrase: for an instrument and a MIDI device, and over the sound for a modulator that hears notes.
-    if (dev->instrument() || midiDev || dev->hearsNotes()) {
+    if ((dev->instrument() || midiDev || dev->hearsNotes()) && !empty) {
         const auto at = [&](double sec, int status, int d1, int d2) { notes.push_back({int32_t(sec * rate), uint8_t(status), uint8_t(d1), uint8_t(d2), 0}); };
         at(0.0, 0x90, 36, 100); at(0.45, 0x80, 36, 0);                 // a low note
         at(0.5, 0x90, 96, 127); at(0.95, 0x80, 96, 0);                 // a high note, hard

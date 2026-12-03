@@ -357,6 +357,14 @@ out = { kind = "gain", input = "dc * amp * 0.08" }                  # voices add
   key is let go, each note as long as the key was held unless it has a `length`), reading `note`, `velocity`, `k`, `rand` (0..1, new each time), `beat`, `bpm` and the knobs; a made note
   lasts its `length`, or with none (0) ends as long after its start as the played note did. `[arp]` (alone, or after rules) plays held notes one at a time (`order` up, down, updown, played,
   random; `rate` in beats, `octaves`, `gate` 0..1 of a step). It goes on a MIDI track, before the instrument.
+  Rules read `[tables]` by index: `chords = [0, 4, 7, 11]` then `pitch = "note + chords[k]"` (the index wraps).
+  A `[seq]` is a step sequencer on the song's time that needs no notes in (it plays on an empty MIDI track while the
+  song plays): `rate` in beats a step, `steps` before it starts over (default 16), and per step `pitch`,
+  `velocity` 0..1, `length` in beats (0: half a step) and `when` (a rest or a Run knob: `when = "run == 1 &&
+  gates[step] > 0"`), reading `step` (0..steps-1), `note` and `velocity` of the last key played (C3 and 100 until
+  one is: keys only transpose it, they don't sound), `rand`, the knobs and tables. Each step goes through the
+  `[[notes]]` rules as an arp step does (ratchets: a rule with `repeat`; a rule finds its step from `beat`).
+  `device test` plays a seq on an empty track (`--phrase` adds the test phrase).
   `device test` reports what its test phrase became and any note that never ends: the first 40 notes and how many
   more (`--all` lists every one; `--out notes.mid` or `--out notes.json` writes them all). Made notes on one pitch that
   overlap: a later one starts it again and only the last end stops it; two within 20 ms of each other (a chord's
@@ -375,6 +383,26 @@ delay = "(k + 1) * spread"
 length = 1                       # rings a beat, however short the key press
 repeat = 2
 when = "rand < 0.9"
+```
+
+```toml
+name = "Eight Steps"
+kind = "midi"
+[params]
+run = { choices = ["Stop", "Run"], default = "Run" }
+[tables]
+notes = [0, 3, 7, 10, 12, 10, 7, 3]
+gates = [1, 1, 0, 1, 1, 0, 1, 1]
+[seq]                            # plays while the song does, no keys needed
+rate = 0.25                      # a sixteenth a step
+steps = 8
+pitch = "36 + notes[step]"
+velocity = 0.8
+when = "run == 1 && gates[step] > 0"
+[[notes]]                        # every step a short ratchet of two
+delay = "k * 0.125"
+length = 0.1
+repeat = 2
 ```
 
 ## Be careful

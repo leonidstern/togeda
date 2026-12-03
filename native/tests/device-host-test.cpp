@@ -88,11 +88,12 @@ std::vector<float> play(Plugin& p, int frames, std::vector<MidiEvent> events) {
     }
     return l;
 }
-// A MIDI device's notes over `frames`, frames from the start.
-std::vector<MidiEvent> made(Plugin& p, int frames, std::vector<MidiEvent> events) {
+// A MIDI device's notes over `frames`, frames from the start (`playing`: the song plays, for a seq).
+std::vector<MidiEvent> made(Plugin& p, int frames, std::vector<MidiEvent> events, bool playing = false) {
     std::vector<MidiEvent> got;
     std::vector<float> l(128), r(128);
     BlockTime t;
+    t.playing = playing;
     for (int at = 0; at < frames; at += 128) {
         std::vector<MidiEvent> here;
         for (auto e : events) if (e.frame >= at && e.frame < at + 128) { e.frame -= at; here.push_back(e); }
@@ -457,6 +458,31 @@ int main() {
             count(got, ons, offs);
             check(p && ons == 2 && offs == 2 && has(got, 4800, 0x90, 72, 100) && has(got, 9600, 0x80, 72, -1) && !has(got, 0, 0x90, 72, -1),
                   "a release rule plays when the key is let go, as long as it was held");
+        }
+        // Tables in rules, and a seq stepping on the transport with no notes in (an empty MIDI track).
+        {
+            const std::string chord =  // each key a chord from a table: 0, 3, 7 above it
+                "TDV1\nname Chord\nkind midi\ntable iv 0 3 7\nnode rule 3\nin 0 vn vk t0 +\nin 1 vv\nin 2 k0\nin 3 k1\nin 4 k0\nsource\n";
+            auto p = makeDevice(chord, 48000, 128, err);
+            auto got = p ? made(*p, 9600, {msg(0, 0x90, 60, 100), msg(4800, 0x80, 60, 0)}) : std::vector<MidiEvent>{};
+            check(p && has(got, 0, 0x90, 60, 100) && has(got, 0, 0x90, 63, 100) && has(got, 0, 0x90, 67, 100) && has(got, 4800, 0x80, 67, -1),
+                  "a rule reads a table by index (note + iv[k])");
+            check(!makeDevice("TDV1\nname T\nkind midi\nnode rule 1\nin 0 vn t0 +\nin 1 vv\nin 2 k0\nin 3 k1\nin 4 k0\nsource\n", 48000, 128, err),
+                  "a table read past the tables there are is refused");
+            const std::string seq =  // 3 steps of a table, a sixteenth each, half a step long; step 1 is a rest
+                "TDV1\nname Seq\nkind midi\ntable notes 0 3 7\ntable on 1 0 1\nparam run 0 1 1 lin 2 - Run\n"
+                "node rule 1\nin 0 vn\nin 1 vv\nin 2 k0\nin 3 k1\nin 4 k0\n"
+                "node seq -\nin 0 k0.25\nin 1 k3\nin 2 k48 vk t0 +\nin 3 k0.5\nin 4 k0\nin 5 p0 k1 == vk t1 k0 > and\nsource\n";
+            p = makeDevice(seq, 48000, 128, err);
+            got = p ? made(*p, 48000, {}, true) : std::vector<MidiEvent>{};
+            int ons = 0;
+            for (const auto& e : got) ons += (e.status & 0xF0) == 0x90 && e.data2 > 0;
+            check(p && ons == 5 && has(got, 0, 0x90, 48, 64) && !has(got, 6000, 0x90, 51, -1) && has(got, 12000, 0x90, 55, 64) && has(got, 15000, 0x80, 55, -1)
+                  && has(got, 18000, 0x90, 48, 64) && has(got, 36000, 0x90, 48, 64),
+                  (std::string("a seq plays its steps on an empty track, a sixteenth apart, rests skipped (") + std::to_string(ons) + " notes)").c_str());
+            auto q = makeDevice(seq, 48000, 128, err);
+            got = q ? made(*q, 48000, {msg(0, 0x90, 60, 100)}, false) : std::vector<MidiEvent>{};
+            check(q && got.empty(), "a seq is quiet while the song is stopped, and a played key doesn't sound");
         }
         // A flood of notes into a MIDI device that repeats each 16 times: no crash, and every note it starts ends.
         {

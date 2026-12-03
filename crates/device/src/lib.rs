@@ -205,7 +205,7 @@ pub fn read(src: &str) -> Result<Device, String> {
         match line { Some(n) => format!("line {n}: {}", e.message()), None => e.message().to_string() }
     })?;
     for k in doc.keys() {
-        if !["format", "name", "kind", "voices", "version", "by", "about", "params", "groups", "blocks", "notes", "arp", "mods", "samples", "tables", "display", "look"].contains(&k.as_str()) {
+        if !["format", "name", "kind", "voices", "version", "by", "about", "params", "groups", "blocks", "notes", "arp", "seq", "mods", "samples", "tables", "display", "look"].contains(&k.as_str()) {
             return Err(at(src, k, format!("unknown key `{k}`")));
         }
     }
@@ -231,13 +231,14 @@ pub fn read(src: &str) -> Result<Device, String> {
     let midi = kind == "midi";
     if (inst || midi) && doc.contains_key("mods") { return Err(at(src, "mods", "`[mods]` are an effect's or a modulator's".into())); }
     let modulator = kind == "modulator";
-    let taken = |n: &str| RESERVED.contains(&n) || (inst && VOICE_NAMES.contains(&n)) || (modulator && PLAY_NAMES.contains(&n)) || (midi && NOTE_NAMES.contains(&n));
+    let taken = |n: &str| RESERVED.contains(&n) || (inst && VOICE_NAMES.contains(&n)) || (modulator && PLAY_NAMES.contains(&n)) || (midi && (NOTE_NAMES.contains(&n) || n == "step"));
     // What's played: a note's names in an instrument, the track's notes in a modulator (DEV-18); cc(n) in both.
     let plays = |n: &str| (inst && VOICE_NAMES.contains(&n)) || (modulator && PLAY_NAMES.contains(&n));
     let cc_ok = |a: &expr::Ast| -> Result<(), String> {
         let mut c = Vec::new();
         expr::calls(a, &mut c);
         if c.iter().any(|f| f == "cc") && !inst && !modulator { return Err("cc(n) reads what's played: only in an instrument or a modulator".into()); }
+        if let Some(t) = c.iter().find_map(|f| f.strip_prefix('@')) { return Err(format!("`{t}[…]` reads a table in a MIDI device's rules; here a `table` block steps through it")); }
         Ok(())
     };
     let version = match doc.get("version") {
@@ -311,15 +312,32 @@ pub fn read(src: &str) -> Result<Device, String> {
             Some(l)
         }
     };
+    let samples_doc = doc.get("samples").and_then(Value::as_table);
+    // Tables (DEV-17): name = [numbers], stepped through by `table` blocks.
+    let mut tbl: Vec<(String, Vec<f64>)> = Vec::new();
+    if let Some(t) = doc.get("tables") {
+        let t = t.as_table().ok_or_else(|| at(src, "tables", "`tables` is a table of name = [numbers]".into()))?;
+        for (n, v) in t {
+            let e = |m: String| at(src, n, format!("table `{n}`: {m}"));
+            if !ok_name(n) || taken(n) || params.iter().any(|p| &p.id == n) || samples_doc.is_some_and(|t| t.contains_key(n.as_str())) { return Err(e("names are lowercase letters, digits and _, and not a param's or sample's name".into())); }
+            let a = v.as_array().ok_or_else(|| e("is a list of numbers, like [0, 3, 7, 12]".into()))?;
+            let vals: Vec<f64> = a.iter().map(|x| num(x).filter(|f| f.is_finite())).collect::<Option<_>>().ok_or_else(|| e("holds numbers only".into()))?;
+            if vals.is_empty() || vals.len() > MAX_TABLE { return Err(e(format!("holds 1 to {MAX_TABLE} numbers"))); }
+            tbl.push((n.clone(), vals));
+        }
+    }
+    if tbl.len() > MAX_TABLES { return Err(at(src, "tables", format!("{} tables, at most {MAX_TABLES}", tbl.len()))); }
+
     if midi {
         if doc.contains_key("blocks") { return Err(at(src, "blocks", "a MIDI device has `[[notes]]` (and `[arp]`), not blocks".into())); }
-        let (blocks, cost) = midi_rules(src, &doc, &params)?;
+        if doc.contains_key("samples") { return Err(at(src, "samples", "a MIDI device plays no samples".into())); }
+        let (blocks, cost) = midi_rules(src, &doc, &params, &tbl)?;
         return Ok(Device {
             name: one_line(name), kind, voices: 1, version, by: one_line(s("by").unwrap_or_default()), about: one_line(s("about").unwrap_or_default()),
-            params, groups, output: blocks.len(), blocks, mods: vec![], samples: vec![], tables: vec![], displays: vec![], tail: 0.0, cost_ns: cost, source: src.to_string(), look,
+            params, groups, output: blocks.len(), blocks, mods: vec![], samples: vec![], tables: tbl, displays: vec![], tail: 0.0, cost_ns: cost, source: src.to_string(), look,
         });
     }
-    if doc.contains_key("notes") || doc.contains_key("arp") { return Err(at(src, "notes", "`[[notes]]` and `[arp]` are a MIDI device's (kind = \"midi\")".into())); }
+    if doc.contains_key("notes") || doc.contains_key("arp") || doc.contains_key("seq") { return Err(at(src, "notes", "`[[notes]]`, `[arp]` and `[seq]` are a MIDI device's (kind = \"midi\")".into())); }
 
     // Samples (DEV-14): name = "file.wav", next to the device file.
     let mut smp: Vec<samples::Sample> = Vec::new();
@@ -334,21 +352,6 @@ pub fn read(src: &str) -> Result<Device, String> {
         }
     }
     if smp.len() > samples::MAX_SAMPLES { return Err(at(src, "samples", format!("{} samples, at most {}", smp.len(), samples::MAX_SAMPLES))); }
-
-    // Tables (DEV-17): name = [numbers], stepped through by `table` blocks.
-    let mut tbl: Vec<(String, Vec<f64>)> = Vec::new();
-    if let Some(t) = doc.get("tables") {
-        let t = t.as_table().ok_or_else(|| at(src, "tables", "`tables` is a table of name = [numbers]".into()))?;
-        for (n, v) in t {
-            let e = |m: String| at(src, n, format!("table `{n}`: {m}"));
-            if !ok_name(n) || taken(n) || params.iter().any(|p| &p.id == n) || smp.iter().any(|x| &x.name == n) { return Err(e("names are lowercase letters, digits and _, and not a param's or sample's name".into())); }
-            let a = v.as_array().ok_or_else(|| e("is a list of numbers, like [0, 3, 7, 12]".into()))?;
-            let vals: Vec<f64> = a.iter().map(|x| num(x).filter(|f| f.is_finite())).collect::<Option<_>>().ok_or_else(|| e("holds numbers only".into()))?;
-            if vals.is_empty() || vals.len() > MAX_TABLE { return Err(e(format!("holds 1 to {MAX_TABLE} numbers"))); }
-            tbl.push((n.clone(), vals));
-        }
-    }
-    if tbl.len() > MAX_TABLES { return Err(at(src, "tables", format!("{} tables, at most {MAX_TABLES}", tbl.len()))); }
 
     // Blocks.
     let empty = toml::Table::new();
@@ -581,11 +584,17 @@ pub const MAX_REPEATS: i64 = 64;
 /// stays where 16 rules of 16 repeats had it.
 pub const MAX_RULE_NOTES: i64 = 256;
 const ARP_ORDERS: &[&str] = &["up", "down", "updown", "played", "random"];
+/// A `[seq]`'s keys and defaults: beats a step, steps before it starts over, and each step's note (its length in
+/// beats, 0 half a step) when `when` isn't 0.
+const SEQ_KEYS: &[(&str, &str)] = &[("rate", "0.25"), ("steps", "16"), ("pitch", "note"), ("velocity", "velocity"), ("length", "0"), ("when", "1")];
+/// Names a `[seq]`'s step exprs read: which step (0..steps-1), the last key played (60 until one is) and its velocity.
+pub const SEQ_NAMES: &[&str] = &["step", "note", "velocity", "rand"];
 
 /// A MIDI device's `[[notes]]` rules and its `[arp]`, as `rule` and `arp` blocks (DEV-12).
-fn midi_rules(src: &str, doc: &toml::Table, params: &[Param]) -> Result<(Vec<Block>, f64), String> {
+fn midi_rules(src: &str, doc: &toml::Table, params: &[Param], tables: &[(String, Vec<f64>)]) -> Result<(Vec<Block>, f64), String> {
     let pidx: BTreeMap<&str, usize> = params.iter().enumerate().map(|(i, p)| (p.id.as_str(), i)).collect();
     let none = BTreeMap::new();
+    let tnames: Vec<&str> = tables.iter().map(|t| t.0.as_str()).collect();
     let text = |v: Option<&Value>, d: &str, what: &str| -> Result<String, String> {
         Ok(match v {
             None => d.to_string(),
@@ -599,18 +608,22 @@ fn midi_rules(src: &str, doc: &toml::Table, params: &[Param]) -> Result<(Vec<Blo
         let mut ns = Vec::new();
         expr::names(&a, &mut ns);
         if let Some(n) = ns.iter().find(|n| !pidx.contains_key(n.as_str()) && !names.contains(&n.as_str()) && !["beat", "bpm", "pi"].contains(&n.as_str())) {
-            return Err(at(src, key, format!("{key}: unknown name `{n}` (it can read {}, beat, bpm, pi{})", names.join(", "), if pidx.is_empty() { String::new() } else { format!(" and the knobs {}", pidx.keys().copied().collect::<Vec<_>>().join(", ")) })));
+            let hint = if tnames.contains(&n.as_str()) { format!(" (`{n}` is a table: read it as {n}[i])") } else { String::new() };
+            return Err(at(src, key, format!("{key}: unknown name `{n}` (it can read {}, beat, bpm, pi{}{}){hint}", names.join(", "),
+                if pidx.is_empty() { String::new() } else { format!(", the knobs {}", pidx.keys().copied().collect::<Vec<_>>().join(", ")) },
+                if tnames.is_empty() { String::new() } else { format!(", the tables {} as name[i]", tnames.join(", ")) })));
         }
-        expr::rpn(&a, &|n: &str| namer(n, &pidx, &none)).map_err(|m| at(src, key, format!("{name}: {m}")))?;
+        expr::rpn(&a, &|n: &str| midi_namer(n, &pidx, &none, tables)).map_err(|m| at(src, key, format!("{name}: {m}")))?;
         Ok((name.to_string(), a))
     };
     // An arp alone plays the held notes as they are: one plain rule under it.
     let plain = vec![Value::Table(toml::Table::new())];
     let rules = match doc.get("notes").and_then(Value::as_array).filter(|a| !a.is_empty()) {
         Some(r) => r,
-        None if doc.contains_key("arp") => &plain,
-        None => return Err("a MIDI device needs at least one `[[notes]]` or an `[arp]`: what each played note becomes".to_string()),
+        None if doc.contains_key("arp") || doc.contains_key("seq") => &plain,
+        None => return Err("a MIDI device needs at least one `[[notes]]`, an `[arp]` or a `[seq]`: what each played note becomes".to_string()),
     };
+    if doc.contains_key("arp") && doc.contains_key("seq") { return Err(at(src, "seq", "a MIDI device has an `[arp]` or a `[seq]`, not both".into())); }
     if rules.len() > MAX_RULES { return Err(format!("{} [[notes]], at most {MAX_RULES}", rules.len())); }
     let mut blocks = Vec::new();
     let mut total = 0;
@@ -625,7 +638,7 @@ fn midi_rules(src: &str, doc: &toml::Table, params: &[Param]) -> Result<(Vec<Blo
             Some(v) => match v.as_str() { Some("press") => false, Some("release") => true, _ => return Err(at(src, "on", "on is \"press\" (the default) or \"release\"".into())) },
         };
         let hold = match r.get("hold") { None => false, Some(v) => v.as_bool().ok_or_else(|| at(src, "hold", "hold is true or false".into()))? };
-        if (release || hold) && doc.contains_key("arp") { return Err(at(src, if release { "on" } else { "hold" }, "an arp's notes already stop with the keys: `on` and `hold` are for rules without an [arp]".into())); }
+        if (release || hold) && (doc.contains_key("arp") || doc.contains_key("seq")) { return Err(at(src, if release { "on" } else { "hold" }, "an arp's or a seq's notes are timed steps: `on` and `hold` are for rules on played keys".into())); }
         if release && hold { return Err(at(src, "hold", "a release's notes come after the key is up: `hold` is for `on = \"press\"` rules".into())); }
         let repeat = match r.get("repeat") {
             None => 1,
@@ -655,6 +668,20 @@ fn midi_rules(src: &str, doc: &toml::Table, params: &[Param]) -> Result<(Vec<Blo
         }
         blocks.push(Block { name: "arp".into(), kind: "arp".into(), option: order, inputs });
     }
+    // A step sequencer on the transport: one step every `rate` beats while the song plays, through the rules (as an
+    // arp step); played keys only set `note` and `velocity` for it.
+    if let Some(q) = doc.get("seq") {
+        let q = q.as_table().ok_or_else(|| at(src, "seq", "`[seq]` is a table: rate, steps, pitch, velocity, length, when".into()))?;
+        if let Some(k) = q.keys().find(|k| !SEQ_KEYS.iter().any(|(n, _)| n == &k.as_str())) {
+            return Err(at(src, k, format!("[seq] has no `{k}` (it takes rate, steps, pitch, velocity, length, when)")));
+        }
+        let mut inputs = Vec::new();
+        for (key, d) in SEQ_KEYS {
+            let t = text(q.get(*key), d, key).map_err(|m| at(src, key, m))?;
+            inputs.push(input(key, t, if ["rate", "steps"].contains(key) { &[] } else { SEQ_NAMES }, key)?);
+        }
+        blocks.push(Block { name: "seq".into(), kind: "seq".into(), option: "-".into(), inputs });
+    }
     let cost = blocks.iter().map(|b| b.inputs.iter().map(|(_, a)| nodes(a) as f64 * EXPR_NS).sum::<f64>()).sum::<f64>() / 100.0;
     Ok((blocks, cost))
 }
@@ -675,6 +702,13 @@ fn namer(n: &str, pidx: &BTreeMap<&str, usize>, bidx: &BTreeMap<&str, usize>) ->
         "note" | "freq" | "velocity" | "gate" | "pressure" | "slide" | "voice" | "voices" | "k" | "rand" if !bidx.contains_key(n) && !pidx.contains_key(n) => Some(match n {
             "voice" => "vi".into(), "voices" => "vc".into(), n => format!("v{}", &n[..1]) }),
         n => pidx.get(n).map(|i| format!("p{i}")).or_else(|| bidx.get(n).map(|i| format!("n{i}"))) }
+}
+
+/// A MIDI device's names: a table read (`@steps` as `t0`), `step` (a seq's, its repeat slot), else as `namer`.
+fn midi_namer(n: &str, pidx: &BTreeMap<&str, usize>, bidx: &BTreeMap<&str, usize>, tables: &[(String, Vec<f64>)]) -> Option<String> {
+    if let Some(t) = n.strip_prefix('@') { return tables.iter().position(|x| x.0 == t).map(|i| format!("t{i}")); }
+    if n == "step" && !pidx.contains_key(n) { return Some("vk".into()); }
+    namer(n, pidx, bidx)
 }
 
 fn nodes(a: &expr::Ast) -> usize {
@@ -722,7 +756,7 @@ impl Device {
     pub fn program(&self, values: Option<&[f64]>) -> String {
         let pidx: BTreeMap<&str, usize> = self.params.iter().enumerate().map(|(i, p)| (p.id.as_str(), i)).collect();
         let bidx: BTreeMap<&str, usize> = self.blocks.iter().enumerate().map(|(i, b)| (b.name.as_str(), i)).collect();
-        let name = |n: &str| namer(n, &pidx, &bidx);
+        let name = |n: &str| if self.kind == "midi" { midi_namer(n, &pidx, &bidx, &self.tables) } else { namer(n, &pidx, &bidx) };
         let mut o = format!("TDV1\nname {}\nby {}\nversion {}\ntail {}\n", self.name, self.by, self.version, self.tail);
         if self.kind == "instrument" { o += &format!("kind instrument\nvoices {}\n", self.voices); }
         if self.kind == "midi" || self.kind == "modulator" { o += &format!("kind {}\n", self.kind); }
@@ -1005,7 +1039,18 @@ rate = 0.25
         let rel = read("name = \"X\"\nkind = \"midi\"\n[[notes]]\nrepeat = 16\nhold = true\n[[notes]]\non = \"release\"\npitch = \"note + 12\"\n").unwrap().program(None);
         assert!(rel.contains("node rule 16h\n") && rel.contains("node rule 1r\n"), "{rel}");
         assert!(read("name = \"X\"\nkind = \"midi\"\n[[notes]]\non = \"lift\"\n").unwrap_err().contains("\"press\" (the default) or \"release\""));
-        assert!(read("name = \"X\"\nkind = \"midi\"\n[[notes]]\nhold = true\n[arp]\n").unwrap_err().contains("already stop with the keys"));
+        assert!(read("name = \"X\"\nkind = \"midi\"\n[[notes]]\nhold = true\n[arp]\n").unwrap_err().contains("are timed steps"));
+        // Rules read [tables] as name[i]; a [seq] steps on the transport through them (DEV-12).
+        let seq = read("name = \"X\"\nkind = \"midi\"\n[params]\nrun = { choices = [\"Off\", \"On\"], default = \"On\" }\n[tables]\nnotes = [0, 3, 7]\ngates = [1, 0, 1]\n\
+            [seq]\nrate = 0.5\nsteps = 3\npitch = \"36 + notes[step]\"\nwhen = \"run == 1 && gates[step] > 0\"\n[[notes]]\npitch = \"note + notes[k]\"\nrepeat = 2\n").unwrap();
+        let sp = seq.program(None);
+        assert!(sp.contains("table notes 0 3 7\ntable gates 1 0 1\n"), "{sp}");
+        assert!(sp.contains("node rule 2\nin 0 vn vk t0 +\n") && sp.contains("node seq -\nin 0 k0.5\nin 1 k3\nin 2 k36 vk t0 +\nin 3 vv\nin 4 k0\nin 5 p0 k1 == vk t1 k0 > and\n"), "{sp}");
+        assert!(read("name = \"X\"\nkind = \"midi\"\n[seq]\npitch = \"notes[step]\"\n").unwrap_err().contains("no table `notes`"));
+        assert!(read("name = \"X\"\nkind = \"midi\"\n[tables]\nt = [1]\n[[notes]]\npitch = \"t\"\n").unwrap_err().contains("read it as t[i]"));
+        assert!(read("name = \"X\"\nkind = \"midi\"\n[[notes]]\npitch = \"step\"\n").unwrap_err().contains("unknown name `step`"));
+        assert!(read("name = \"X\"\nkind = \"midi\"\n[seq]\n[arp]\n").unwrap_err().contains("not both"));
+        assert!(read("name = \"X\"\n[tables]\nt = [1]\n[blocks]\nout = { kind = \"gain\", input = \"in * t[0]\" }\n").unwrap_err().contains("a `table` block steps through it"));
         // Up to 64 repeats a rule, 256 notes of one played note in all.
         assert!(read("name = \"X\"\nkind = \"midi\"\n[[notes]]\nrepeat = 64\n").unwrap().program(None).contains("node rule 64\n"));
         assert!(read("name = \"X\"\nkind = \"midi\"\n[[notes]]\nrepeat = 65\n").unwrap_err().contains("from 1 to 64"));

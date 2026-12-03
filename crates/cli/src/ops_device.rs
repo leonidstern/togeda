@@ -45,7 +45,9 @@ fn summary(d: &Device) -> String {
     if d.kind == "midi" {
         let rules = d.blocks.iter().filter(|b| b.kind == "rule").count();
         let arp = d.blocks.iter().find(|b| b.kind == "arp").map_or(String::new(), |b| format!(", an arp ({})", b.option));
-        return format!("{} v{}: MIDI device, {}{arp}, {} ({knobs})", d.name, d.version, count(rules, "note rule"), count(d.params.len(), "knob"));
+        let seq = if d.blocks.iter().any(|b| b.kind == "seq") { ", a step sequencer on the song's time" } else { "" };
+        let tables = if d.tables.is_empty() { String::new() } else { format!(", {}", count(d.tables.len(), "table")) };
+        return format!("{} v{}: MIDI device, {}{arp}{seq}{tables}, {} ({knobs})", d.name, d.version, count(rules, "note rule"), count(d.params.len(), "knob"));
     }
     let voices = match d.kind.as_str() { "instrument" => format!("instrument, {} voices, ", d.voices), "modulator" => "modulator (its sound passes through), ".into(), _ => String::new() };
     let outs = if d.mods.is_empty() { String::new() } else { format!(", outputs {} (togeda device … map)", d.mods.iter().map(|m| m.0.as_str()).collect::<Vec<_>>().join(", ")) };
@@ -229,8 +231,8 @@ pub fn global(rest: &[String]) -> Option<Result<String>> {
     if !["check", "blocks", "test", "save", "list"].contains(&sub) { return None; }
     let a = Args::parse(&rest[1..]);
     Some((|| -> Result<String> {
-        const TEST_USAGE: &str = "device test <file> [--in <audio>] [--side <audio>] [--set <knob>=<value> …] [--bpm n] [--out <wav|mid|json>] [--all]";
-        let known: &[&str] = match sub { "check" => &["program"], "test" => &["in", "side", "set", "bpm", "out", "all"], _ => &[] };
+        const TEST_USAGE: &str = "device test <file> [--in <audio>] [--side <audio>] [--set <knob>=<value> …] [--bpm n] [--out <wav|mid|json>] [--all] [--phrase]";
+        let known: &[&str] = match sub { "check" => &["program"], "test" => &["in", "side", "set", "bpm", "out", "all", "phrase"], _ => &[] };
         if a.has("help") { return Ok(format!("usage: togeda {}", if sub == "test" { TEST_USAGE } else { OPS_DEVICE[0].usage })); }
         if let Some((k, _)) = a.order.iter().find(|(k, _)| !known.contains(&k.as_str()) && !GLOBAL_FLAGS.contains(&k.as_str())) {
             bail!("device {sub} has no --{k}{}", if known.is_empty() { String::new() } else { format!(" (it takes {})", known.iter().map(|k| format!("--{k}")).collect::<Vec<_>>().join(", ")) });
@@ -243,8 +245,8 @@ pub fn global(rest: &[String]) -> Option<Result<String>> {
                 each voice runs the blocks for one note and reads note (MIDI number, bend included), freq (Hz), velocity (0..1), gate \
                 (1 while the key or the sustain pedal holds it), and from an MPE controller pressure and slide (0..1; channels 2-16 bend \
                 their own notes ±48), voice (which one, from 0) and voices (how many sound); cc(n) reads a controller (0..1); a voice is free again once gate is 0 and it is quiet.\n\nMIDI devices (kind = \"midi\", \
-                before the instrument): [[notes]] rules (pitch, velocity, delay and length in beats, repeat 1-64, when; length 0 ends with the played note; hold = true stops its notes when the key is let go; on = \"release\" plays on the key's release) reading note, velocity, k (the repeat), \
-                rand, beat and bpm; [arp] (order up/down/updown/played/random, rate in beats, octaves, gate).",
+                before the instrument): [[notes]] rules (pitch, velocity, delay and length in beats, repeat 1-64, when; length 0 ends with the played note; hold = true stops its notes when the key is let go; on = \"release\" plays on the key's release) reading note, velocity, k (the repeat), rand, beat, bpm and [tables] as name[i]; [seq] (a step sequencer on the song's time, no keys needed: rate in beats, steps, pitch, velocity, length in beats, when; reading step, the last key's note and velocity, rand, tables); \
+                [arp] (order up/down/updown/played/random, rate in beats, octaves, gate).",
                 device::kinds_help(), device::expr::FUNCS.iter().map(|(f, n)| format!("{f}/{n}")).collect::<Vec<_>>().join(" "))),
             "list" => {
                 let mut l: Vec<String> = std::fs::read_dir(library_dir()).ok().into_iter().flatten().flatten().map(|e| e.path())
@@ -279,6 +281,9 @@ pub fn global(rest: &[String]) -> Option<Result<String>> {
                 { use std::io::Write; std::fs::OpenOptions::new().write(true).create_new(true).open(&tmp)?.write_all(d.program(Some(&values)).as_bytes())?; }
                 let mut args: Vec<String> = vec!["device".into(), tmp.to_string_lossy().into()];
                 if d.hears_sidechain() { args.push("--hears-side".into()); }
+                // A seq plays on its own: on an empty track, unless --phrase plays it keys too.
+                let empty = d.blocks.iter().any(|b| b.kind == "seq") && !a.has("phrase");
+                if empty { args.push("--empty".into()); }
                 // A MIDI device's --out is its notes (.mid or JSON), written here from the list; a sound's is a WAV.
                 let midi = d.kind == "midi";
                 for k in ["in", "side", "out", "bpm"] { if k == "out" && (dry() || midi) { continue; } if let Some(v) = a.str(k) { args.push(format!("--{k}")); args.push(v); } }
@@ -298,7 +303,8 @@ pub fn global(rest: &[String]) -> Option<Result<String>> {
                         Some(o) => { write_made(&o, &notes, bpm)?; format!("\nwrote {o} ({} notes{})", notes.len(), if o.to_lowercase().ends_with(".mid") { format!(", a MIDI file at {bpm} BPM") } else { ", JSON: start and length in seconds and beats".into() }) }
                         None => String::new(),
                     };
-                    return Ok(format!("{}\n{PHRASE}\nits {} notes became {}, the last {:.2} s in; {} (start, pitch, velocity 0-127, length):\n  {}{}{}{}", summary(&d), f("notesIn"), f("notesOut"), f("lastSeconds"),
+                    let heard = if empty { format!("played an empty MIDI track for 9.5 s with the song playing at {bpm} BPM (--phrase plays it the test phrase)") } else { PHRASE.to_string() };
+                    return Ok(format!("{}\n{heard}\nits {} notes became {}, the last {:.2} s in; {} (start, pitch, velocity 0-127, length):\n  {}{}{}{}", summary(&d), f("notesIn"), f("notesOut"), f("lastSeconds"),
                         if cut > 0 { format!("the first {shown}") } else { "all of them".into() },
                         lines.join("\n  "),
                         if cut > 0 { format!("\n  … {cut} more not shown (--all lists every one, --out <file.mid|file.json> writes them)") } else { String::new() },
