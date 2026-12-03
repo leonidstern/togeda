@@ -530,6 +530,26 @@ int main() {
             check(sr && has(got, 0, 0x90, 48, 64) && has(got, 6000, 0x90, 48, 64) && has(got, 12000, 0x90, 60, 64) && has(got, 18000, 0x90, 48, 64) && has(got, 24000, 0x90, 48, 64),
                   (std::string("a rule reads the seq's step (") + (sr ? "" : err) + ")").c_str());
             check(!makeDevice("TDV1\nname S\nnode gain -\nin 0 i vt *\nin 1 k0\noutput 0\nsource\n", 48000, 128, err), "only a MIDI device reads a seq's step");
+            // State between notes: each key plays the last key's pitch (the first time its starting value, 50), then
+            // remembers its own; reset() starts it over.
+            const std::string memo =
+                "TDV1\nname Memo\nkind midi\nstate last 50\nnode rule 1=0\nin 0 x0\nin 1 vv\nin 2 k0\nin 3 k1\nin 4 k0.25\nin 5 vn\nsource\n";
+            auto me = makeDevice(memo, 48000, 128, err);
+            got = me ? made(*me, 48000, {msg(0, 0x90, 60, 100), msg(100, 0x80, 60, 0), msg(12000, 0x90, 64, 100), msg(12100, 0x80, 64, 0), msg(24000, 0x90, 67, 100)}) : std::vector<MidiEvent>{};
+            check(me && has(got, 0, 0x90, 50, 100) && has(got, 12000, 0x90, 60, 100) && has(got, 24000, 0x90, 64, 100),
+                  (std::string("a rule remembers the last key in a state (") + (me ? "" : err) + ")").c_str());
+            if (me) me->reset();
+            got = me ? made(*me, 2000, {msg(0, 0x90, 70, 100)}) : std::vector<MidiEvent>{};
+            check(me && has(got, 0, 0x90, 50, 100), "reset() puts a state back to its starting value");
+            // `vm`: the note a rule just made. Each note climbs 2 above the one before, whatever the key.
+            const std::string climb =
+                "TDV1\nname Climb\nkind midi\nstate last 48\nnode rule 1=0\nin 0 x0 k2 +\nin 1 vv\nin 2 k0\nin 3 k1\nin 4 k0.25\nin 5 vm\nsource\n";
+            auto cl = makeDevice(climb, 48000, 128, err);
+            got = cl ? made(*cl, 30000, {msg(0, 0x90, 60, 100), msg(12000, 0x90, 30, 100), msg(24000, 0x90, 90, 100)}) : std::vector<MidiEvent>{};
+            check(cl && has(got, 0, 0x90, 50, 100) && has(got, 12000, 0x90, 52, 100) && has(got, 24000, 0x90, 54, 100), "a set reads the note it made (vm)");
+            check(!makeDevice("TDV1\nname S\nstate a 1\nnode gain -\nin 0 i x0 *\nin 1 k0\noutput 0\nsource\n", 48000, 128, err), "only a MIDI device has state");
+            check(!makeDevice("TDV1\nname S\nkind midi\nstate a 1\nnode rule 1=3\nin 0 vn\nin 1 vv\nin 2 k0\nin 3 k1\nin 4 k0\nin 5 vm\nsource\n", 48000, 128, err), "a set of a state there isn't is refused");
+            check(!makeDevice("TDV1\nname S\nkind midi\nnode rule 1\nin 0 vm\nin 1 vv\nin 2 k0\nin 3 k1\nin 4 k0\nsource\n", 48000, 128, err), "the made pitch is read only in a set");
         }
         // A flood of notes into a MIDI device that repeats each 16 times: no crash, and every note it starts ends.
         {

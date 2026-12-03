@@ -44,7 +44,7 @@ static bool unbase64(const std::string& s, std::vector<uint8_t>& out) {
 
 namespace {
 
-constexpr int kMaxRepeats = 64, kRuleNotes = 256;  // a MIDI device's rule's repeats; notes of one played note in all
+constexpr int kMaxRepeats = 64, kRuleNotes = 256, kMaxStates = 16;  // a MIDI device's rule's repeats; notes of one played note in all
 constexpr int kRuleHold = 1, kRuleRelease = 2;       // a rule's flags (NodeDesc::sub)
 constexpr int kMaxParams = 32, kMaxChoices = 64, kMaxNodes = 64, kMaxSlots = 9, kMaxTokens = 256, kStack = 32, kMaxVoices = 16;
 constexpr double kOutLimit = 4.0;  // +12 dBFS: a device never plays louder
@@ -70,7 +70,8 @@ bool playsSample(int k) { return k == kSample || k == kGrain || k == kWavetable;
 constexpr int kGrains = 16, kTableCycle = 2048;
 
 enum Op : uint8_t {
-    oConst, oParam, oNode, oIn, oSide, oSr, oBeat, oInL, oInR, oChan, oBpm, oNote, oFreq, oVel, oGate, oPress, oSlide, oVoice, oVoices, oK, oRand, oStep,  // push (oStep: a MIDI device's seq or arp step)
+    oConst, oParam, oNode, oIn, oSide, oSr, oBeat, oInL, oInR, oChan, oBpm, oNote, oFreq, oVel, oGate, oPress, oSlide, oVoice, oVoices, oK, oRand, oStep, oState, oMade,  // push (oStep: a MIDI device's seq or arp step; oState its
+    // state t.i; oMade the note a rule just made, in its sets)
     oCached,  // push: a part of the expr that reads only knobs, numbers, sr and bpm, worked out once a block (Program::pre)
     oNeg, oNot, oSin, oCos, oTan, oTanh, oExp, oLog, oLog2, oSqrt, oAbs, oFloor, oCeil, oFract,  // one in
     oDb, oToDb, oMtof, oFtom, oSign, oCc, oTab,  // oTab: a table's value at an index (t.i the table; MIDI devices)
@@ -125,7 +126,8 @@ struct ParamDesc {
 // source: a grain's record block (it plays what that record takes, live); live: a record a grain reads, which then
 // writes round and round instead of stopping when full. `mode`, per input: 0 evaluated for each channel, 1 once for
 // both (it reads no channel's own values), 2 a number or a cached part (nothing to evaluate).
-struct NodeDesc { Kind kind; std::string option; double optNum = 0; std::vector<Expr> in; int sample = -1, sub = 0, table = -1, source = -1; bool live = false; std::vector<uint8_t> mode; };
+// `sets`: a rule's states, set after each note it makes from its inputs past the fifth, in order.
+struct NodeDesc { Kind kind; std::string option; double optNum = 0; std::vector<Expr> in; int sample = -1, sub = 0, table = -1, source = -1; bool live = false; std::vector<uint8_t> mode; std::vector<uint8_t> sets; };
 // A sample a device plays (DEV-14): mono or stereo at its own rate, as floats.
 struct SampleData { std::string name; double rate = 48000; int channels = 1; std::vector<float> pcm; size_t frames() const { return pcm.size() / size_t(channels); } };
 
@@ -145,6 +147,7 @@ struct Program {
     std::vector<std::string> modNames;  // modulation outputs (DEV-13), -1..1 every kModStep frames
     std::vector<SampleData> samples;  // DEV-14
     std::vector<std::pair<std::string, std::vector<double>>> tables;  // DEV-17
+    std::vector<std::pair<std::string, double>> states;  // a MIDI device's memory between notes, and where it starts
     std::vector<Expr> mods;
     // The parts of every expr that read only knobs, numbers, sr and bpm (`oCached` i is pre[i]): worked out once a
     // block, or each sample only while a knob glides, not each sample for each channel (Leo 2026-12-03).
@@ -411,6 +414,14 @@ bool parse(const std::string& text, Program& p, std::string& err) {
             for (const auto& o : p.tables) if (o.first == t.first) return fail("two tables of one name");
             p.tables.push_back(std::move(t));
         }
+        else if (key == "state") {
+            std::pair<std::string, double> st;
+            std::string v;
+            is >> st.first >> v;
+            if (st.first.empty() || !num(v, st.second) || !std::isfinite(st.second) || p.states.size() >= size_t(kMaxStates)) return fail("bad state");
+            for (const auto& o : p.states) if (o.first == st.first) return fail("two states of one name");
+            p.states.push_back(std::move(st));
+        }
         else if (key == "voices") { std::string s; is >> s; double v = 0; if (!num(s, v) || v < 1 || v > kMaxVoices || v != std::floor(v)) return fail("bad voices"); p.voices = int(v); }
         else if (key == "tail") { std::string s; is >> s; double v = 0; if (num(s, v)) p.tail = std::clamp(v, 0.0, 10.0); }
         else if (key == "param") {
@@ -463,10 +474,23 @@ bool parse(const std::string& text, Program& p, std::string& err) {
                 char* end = nullptr;
                 n.optNum = std::strtod(opt.c_str(), &end);
                 if (!end || end == opt.c_str() || !std::isfinite(n.optNum)) return fail("bad rule");
-                for (; *end; ++end) {
+                for (; *end && *end != '='; ++end) {
                     if (*end == 'h') n.sub |= kRuleHold;
                     else if (*end == 'r') n.sub |= kRuleRelease;
                     else return fail("bad rule");
+                }
+                // `=0,2`: its inputs past the fifth set states 0 and 2.
+                if (*end == '=') {
+                    for (++end;;) {
+                        char* at = nullptr;
+                        const long i = std::strtol(end, &at, 10);
+                        if (at == end || i < 0 || i >= kMaxStates || n.sets.size() >= size_t(kMaxStates)) return fail("bad rule");
+                        n.sets.push_back(uint8_t(i));
+                        end = at;
+                        if (*end == ',') { ++end; continue; }
+                        if (*end) return fail("bad rule");
+                        break;
+                    }
                 }
             }
             if (n.kind == kChaos) n.sub = opt == "logistic" ? 1 : 0;
@@ -512,6 +536,8 @@ bool parse(const std::string& text, Program& p, std::string& err) {
                 else if (t == "vk") tok = {oK};
                 else if (t == "vr") tok = {oRand};
                 else if (t == "vt") tok = {oStep};
+                else if (t == "vm") tok = {oMade};
+                else if (t[0] == 'x' && t.size() > 1 && std::isdigit(uint8_t(t[1])) && num(t.substr(1), v) && v >= 0 && v < kMaxStates) tok = {oState, uint16_t(v), 0};
                 else if (t[0] == 't' && t.size() > 1 && std::isdigit(uint8_t(t[1])) && num(t.substr(1), v) && v >= 0 && v < 16) tok = {oTab, uint16_t(v), 0};
                 else {
                     bool found = false;
@@ -558,18 +584,23 @@ bool parse(const std::string& text, Program& p, std::string& err) {
     for (auto& n : p.nodes) if (n.kind == kRule && n.in.size() == 4) n.in.push_back({Tok{oConst, 0, 0}});
     // Names in range, and every block has its inputs.
     for (const auto& n : p.nodes) {
-        if (int(n.in.size()) != kKindInfo[n.kind].inputs) { line = kKindInfo[n.kind].name; return fail("wrong number of inputs"); }
+        if (int(n.in.size()) != kKindInfo[n.kind].inputs + int(n.sets.size())) { line = kKindInfo[n.kind].name; return fail("wrong number of inputs"); }
+        for (const auto s : n.sets) if (s >= p.states.size()) { line = kKindInfo[n.kind].name; return fail("a set of a state there isn't"); }
+        for (size_t j = 0; j < n.in.size(); ++j)
+            for (const auto& t : n.in[j]) {
+                if ((t.op == oState && (t.i >= p.states.size() || !p.midi)) || (t.op == oMade && (n.kind != kRule || j < size_t(kKindInfo[kRule].inputs)))) { line = kKindInfo[n.kind].name; return fail("name out of range"); }
+            }
         for (const auto& e : n.in)
             for (const auto& t : e)
                 if ((t.op == oParam && t.i >= p.params.size()) || (t.op == oNode && t.i >= p.nodes.size()) || (t.op == oTab && (t.i >= p.tables.size() || !p.midi)) || (t.op == oStep && !p.midi)) { line = kKindInfo[n.kind].name; return fail("name out of range"); }
     }
     for (const auto& e : p.mods)
         for (const auto& t : e)
-            if ((t.op == oParam && t.i >= p.params.size()) || (t.op == oNode && t.i >= p.nodes.size()) || t.op == oTab || t.op == oStep || (t.op >= oNote && t.op <= oRand && !(p.modulator && t.op <= oSlide))) { line = "mod"; return fail("name out of range"); }
+            if ((t.op == oParam && t.i >= p.params.size()) || (t.op == oNode && t.i >= p.nodes.size()) || t.op == oTab || t.op == oStep || t.op == oState || t.op == oMade || (t.op >= oNote && t.op <= oRand && !(p.modulator && t.op <= oSlide))) { line = "mod"; return fail("name out of range"); }
     for (const auto& d : p.shows) {
         if ((d.x >= 0 && size_t(d.x) >= p.params.size()) || (d.y >= 0 && size_t(d.y) >= p.params.size())) { line = "show"; return fail("name out of range"); }
         for (const auto& t : d.e)
-            if ((t.op == oParam && t.i >= p.params.size()) || (t.op == oNode && t.i >= p.nodes.size()) || t.op == oStep || (t.op >= oNote && t.op <= oRand && !(p.modulator && t.op <= oSlide))) { line = "show"; return fail("name out of range"); }
+            if ((t.op == oParam && t.i >= p.params.size()) || (t.op == oNode && t.i >= p.nodes.size()) || t.op == oStep || t.op == oState || t.op == oMade || (t.op >= oNote && t.op <= oRand && !(p.modulator && t.op <= oSlide))) { line = "show"; return fail("name out of range"); }
     }
     if (!p.shows.empty() && (p.instrument || p.midi)) { line = "show"; return fail("displays are an effect's or a modulator's"); }
     if (!p.mods.empty() && (p.instrument || p.midi)) { line = "mod"; return fail("mods are an effect's or a modulator's"); }
@@ -581,6 +612,7 @@ bool parse(const std::string& text, Program& p, std::string& err) {
         for (const auto& n : p.nodes) arps += n.kind == kArp, seqs += n.kind == kSeq;
         if (arps + seqs > 1) { line = "seq"; return fail("one arp or one seq"); }
     }
+    if (!p.states.empty() && !p.midi) { line = "state"; return fail("state is a MIDI device's"); }
     if (p.midi) {
         if (p.output >= 0) { line = "output"; return fail("a MIDI device has no output"); }
         if (p.nodes.empty() || p.nodes.size() > 17) { line = "rule"; return fail("a MIDI device needs 1 to 16 rules"); }
@@ -659,6 +691,8 @@ struct Vals {
     const double* cc = nullptr;                    // the controllers heard last, 0..1 (DEV-18)
     double k = 0, rnd = 0;                         // a MIDI device's rule: which repeat, a random number
     double step = 0;                               // a MIDI device's seq step (or arp step) now
+    const double* state = nullptr;                 // a MIDI device's states
+    double made = 0;                               // the note a rule just made (its sets read it)
     const std::vector<std::pair<std::string, std::vector<double>>>* tabs = nullptr;  // a MIDI device's tables
     double bpm = 120;                              // the song's tempo here
     const double* cache = nullptr;                 // Program::pre's values this sample (oCached)
@@ -690,6 +724,8 @@ inline double evalExpr(const Expr& e, const Vals& v, int c) DAW_NONBLOCKING {
             case oK: st[sp++] = v.k; break;
             case oRand: st[sp++] = v.rnd; break;
             case oStep: st[sp++] = v.step; break;
+            case oState: st[sp++] = v.state ? v.state[t.i] : 0; break;
+            case oMade: st[sp++] = v.made; break;
             case oCached: st[sp++] = v.cache[t.i]; break;
             default: {
                 const int a = arity(t.op);
@@ -820,6 +856,7 @@ public:
         postOut_.assign(nn, {0.0, 0.0});
         for (size_t i = voiceEnd; i < nn; ++i) init(postSt_[i], i, nv);
         cache_.assign(prog->pre.size(), 0.0);
+        startStates();
         smoothCoef_ = msCoef(20, rate);
         stealCoef_ = msCoef(3, rate);
     }
@@ -843,7 +880,9 @@ public:
         // A seq plays the step it lands on again, from no key played; same-pitch joins start over.
         seqStep_ = LONG_MIN, seqNote_ = 60, seqVel_ = 100;
         std::memset(startAt_, 0, sizeof startAt_);
+        startStates();  // its memory between notes starts over
     }
+    void startStates() DAW_NONBLOCKING { for (size_t i = 0; i < prog->states.size() && i < size_t(kMaxStates); ++i) state_[i] = prog->states[i].second; }
 
     // A new program takes the notes still held, so a new version while a chord is down keeps sounding.
     void adopt(const Runtime& o) DAW_NONBLOCKING {
@@ -1054,6 +1093,10 @@ public:
         for (int i = 0; i < 128; ++i) in_[i] = o.in_[i], owed_ += in_[i].on ? in_[i].n : 0;
         nHeld_ = o.nHeld_;
         seqStep_ = o.seqStep_, seqNote_ = o.seqNote_, seqVel_ = o.seqVel_;
+        // A state of the same name keeps what it holds (a new version mid-phrase still knows the last note).
+        for (size_t i = 0; i < prog->states.size(); ++i)
+            for (size_t j = 0; j < o.prog->states.size(); ++j)
+                if (prog->states[i].first == o.prog->states[j].first) state_[i] = o.state_[j];
         for (int i = 0; i < nHeld_; ++i) held_[i] = o.held_[i];
         now_ = o.now_;
         nMade_ = o.nMade_;
@@ -1084,6 +1127,7 @@ private:
     double now_ = 0;       // samples since this device started
     long arpStep_ = -1;     // the last arp step played
     long seqStep_ = LONG_MIN;  // the last seq step played
+    double state_[kMaxStates] = {};  // a MIDI device's states (Program::states), set by its rules' sets
     int seqNote_ = 60, seqVel_ = 100;  // the last key played, for a seq's steps
     int arpAt_ = 0;         // where the arp is in its order
     MidiEvent made_[kMaxEvents];
@@ -1154,6 +1198,14 @@ private:
                 if (own > 0) schedule(at + d + std::max(1.0, own), uint8_t(0x80 | ch), uint8_t(np), 0, key, id);
                 else if (len > 0) schedule(at + d + len, uint8_t(0x80 | ch), uint8_t(np), 0, key, id);
                 else { pl->pitch[pl->n] = uint8_t(np); pl->hold[pl->n] = key != 0; pl->delay[pl->n] = d; ++pl->n; ++owed_; }
+                // Its sets, after the note it made: all worked out first, then stored (each reads the states as they were).
+                if (!r.sets.empty()) {
+                    v.made = np;
+                    double nv2[kMaxStates];
+                    const size_t ns = std::min(r.sets.size(), size_t(kMaxStates));
+                    for (size_t j = 0; j < ns; ++j) nv2[j] = evalExpr(r.in[size_t(kKindInfo[kRule].inputs) + j], v, 0);
+                    for (size_t j = 0; j < ns; ++j) if (std::isfinite(nv2[j])) state_[r.sets[j]] = nv2[j];
+                }
             }
         }
     }
@@ -1179,6 +1231,7 @@ private:
         Vals v{params, nullptr, {0, 0}, {0, 0}, sr_, 0};
         v.bpm = t.bpm > 0 ? t.bpm : 120;
         v.tabs = &p.tables;
+        v.state = state_;
         const double q0 = quartersOf(t), qps = t.bpm / 60.0 / t.rate;
         for (int e = 0; e < nev; ++e) {
             const MidiEvent& m = ev[e];

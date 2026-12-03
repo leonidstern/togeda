@@ -381,6 +381,11 @@ out  = { kind = "mix", dry = "glue", wet = "echo * 0.3" }
   lasts its `length`, or with none (0) ends as long after its start as the played note did. `[arp]` (alone, or after rules) plays held notes one at a time (`order` up, down, updown, played,
   random; `rate` in beats, `octaves`, `gate` 0..1 of a step). It goes on a MIDI track, before the instrument.
   Rules read `[tables]` by index: `chords = [0, 4, 7, 11]` then `pitch = "note + chords[k]"` (the index wraps).
+  **Memory between notes**: `[state] last = 60` (up to 16, each a number) is read by name in every rule and the
+  seq; a rule's `set = { last = "pitch", n = "n + 1" }` writes them after each note it makes (`pitch` there is that
+  note; all of a rule's sets read the states as they were before it). They start at their values when the device
+  loads and on a reset (the song jumping), and keep theirs across `edit`. Voice leading: `pitch = "note + (abs(note +
+  4 - last) < abs(note - 8 - last) ? 4 : -8)"`, then `set = { last = "pitch" }`.
   A `[seq]` is a step sequencer on the song's time that needs no notes in (it plays on an empty MIDI track while the
   song plays): `rate` in beats a step, `steps` before it starts over (default 16), and per step `pitch`,
   `velocity` 0..1, `length` in beats (0: half a step) and `when` (a rest or a Run knob: `when = "run == 1 &&
