@@ -173,6 +173,22 @@ pub fn place_at(rel_y: f32, y0: f32, lines: &[Line]) -> usize {
     (0..lines.len()).filter(|i| y0 + top(lines, *i) + line_h(&lines[*i]) / 2.0 < rel_y).count()
 }
 
+/// `place_at` over a header's whole line list, where `total` counts every unit: on or below the "N more" line (the
+/// plug-ins a header hides) it is after them all, at the end of the chain.
+pub fn place_at_all(rel_y: f32, y0: f32, lines: &[Line], total: usize) -> usize {
+    let ins = inserts_in(lines);
+    let p = place_at(rel_y, y0, ins);
+    let more = lines.get(ins.len()).is_some_and(|l| l.kind == Kind::More);
+    if p == ins.len() && more && rel_y >= y0 + top(lines, ins.len()) { total } else { p }
+}
+
+/// The line index whose gap shows a drop at `place` among every unit: past the shown inserts it is under the "N more"
+/// line when there is one (after the hidden plug-ins), else under the last insert.
+pub fn marker_index(lines: &[Line], place: usize) -> usize {
+    let n = inserts_in(lines).len();
+    if place <= n { place } else if lines.get(n).is_some_and(|l| l.kind == Kind::More) { n + 1 } else { n }
+}
+
 /// The y (relative to the header) of the 1 px line that shows `place`: in the gap above that insert, or under the last.
 pub fn place_line_y(y0: f32, lines: &[Line], place: usize) -> f32 { y0 + top(lines, place) - GAP / 2.0 }
 
@@ -309,6 +325,21 @@ mod tests {
         assert_eq!(super::hit_across(95.0, 50.0, 44.0, &xs), Some((1, false)));
         assert_eq!(super::hit_across(80.0, 30.0, 44.0, &xs), None, "above the line");
         assert_eq!((super::place_across(10.0, &xs), super::place_across(70.0, &xs), super::place_across(140.0, &xs)), (0, 1, 2));
+    }
+
+    #[test]
+    fn a_drop_on_a_tall_headers_more_line_goes_after_the_hidden_plug_ins() {
+        use super::*;
+        let ins = |n: &str| Line { unit: n.into(), name: n.into(), off: false, rack: false, plus: false, tag: None, warn: false, kind: Kind::Insert, rows: 1 };
+        let more = Line { unit: String::new(), name: "2 more".into(), off: false, rack: false, plus: false, tag: None, warn: false, kind: Kind::More, rows: 1 };
+        let lines = vec![ins("a"), ins("b"), more];
+        let y0 = 40.0;
+        assert_eq!(place_at_all(y0 + 1.0, y0, &lines, 4), 0, "on the first insert's top half");
+        assert_eq!(place_at_all(y0 + STEP + STEP * 0.75, y0, &lines, 4), 2, "on the second insert's lower half");
+        assert_eq!(place_at_all(y0 + 2.0 * STEP + 2.0, y0, &lines, 4), 4, "on the N more line");
+        assert_eq!(place_at_all(y0 + 6.0 * STEP, y0, &lines, 4), 4, "below it");
+        assert_eq!((marker_index(&lines, 1), marker_index(&lines, 2), marker_index(&lines, 4)), (1, 2, 3), "after the hidden ones the mark is under N more");
+        assert_eq!(marker_index(&lines[..2], 4), 2, "no N more line: under the last insert");
     }
 
     #[test]

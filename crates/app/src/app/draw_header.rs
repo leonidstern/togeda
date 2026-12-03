@@ -47,7 +47,7 @@ fn value_box(window: &mut Window, cx: &mut App, r: (f32, f32, f32, f32), s: &str
     boxed(window, r, hex(theme::FILL_3));
     // Tabular digits: the value keeps its place while a fader moves (the counter and toolbar do the same).
     if s.is_empty() { return; }
-    let run = TextRun { len: s.len(), font: theme::ui_font_tnum(), color: hex(if automated { theme::ACCENT } else { theme::FG }), background_color: None, underline: None, strikethrough: None };
+    let run = TextRun { len: s.len(), font: theme::ui_font(), color: hex(if automated { theme::ACCENT } else { theme::FG }), background_color: None, underline: None, strikethrough: None };
     let line = window.text_system().shape_line(s.to_string().into(), px(T_XS), &[run], None);
     let (x, y) = (r.0 + (r.2 - f32::from(line.width)) / 2.0, r.1 + (r.3 - T_XS - 4.0) / 2.0);
     line.paint(point(px(x), px(y)), px(T_XS + 4.0), TextAlign::Left, None, window, cx).ok();
@@ -194,8 +194,8 @@ pub(super) fn paint_lines(window: &mut Window, cx: &mut App, lines: &[Line], ox:
     }
     if let Some(p) = drop {
         // Above the first line it sits a little higher, clear of the name line.
-        // A place past the shown inserts (after hidden ones) shows under the last shown one.
-        let p = p.min(inserts::inserts_in(lines).len());
+        // A place past the shown inserts (after the hidden ones) shows under the "N more" line.
+        let p = inserts::marker_index(lines, p);
         let ly = if p == 0 { y0 - 2.0 } else { inserts::place_line_y(y0, lines, p) };
         window.paint_quad(fill(rect(ox + inserts::X + indent, y + ly, inserts::W - indent, 1.0), hex(theme::ACCENT)));
     }

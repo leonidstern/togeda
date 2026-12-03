@@ -48,6 +48,7 @@ pub mod process;
 pub mod hardware;
 pub mod picture;
 pub mod plugparams;
+pub mod typo;
 pub mod window_settings;
 pub mod sections;
 pub mod surf;

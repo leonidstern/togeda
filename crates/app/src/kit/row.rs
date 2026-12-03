@@ -2,7 +2,9 @@
 //! 40 px with a second line; GroupRow is a header with a disclosure chevron and a count. Long names wrap to a
 //! second line (no "…" with a tooltip: Leo's no-hover rule). `pill()` is the browser's look (R5, Leo 2026-12-03, "r5" on
 //! the lab's browser row options): each row its own fill-2 block (selected fill-3, the pointer a subtle lift), a thin
-//! bar in its color down the left edge (blue when selected), the list spacing them a step apart.
+//! bar in its color down the left edge (blue when selected), the list spacing them a step apart. `compact()` is the
+//! browser's since Leo 2026-12-03 ("do 2, but list should be much smaller"): Live's dense lines, 18 px (28 with a
+//! second line), 12 px words, no fill at rest, fill-3 when selected, the color bar kept; rows touch.
 use super::{OnClick, theme};
 use gpui::{AnyElement, App, ElementId, FontWeight, SharedString, Window, div, prelude::*, px};
 use std::rc::Rc;
@@ -24,6 +26,7 @@ pub struct ListRow {
     on_double: Option<OnClick>,
     pos: Option<(usize, usize)>,
     pill: bool,
+    compact: bool,
     tall: bool,
 }
 
@@ -31,12 +34,14 @@ impl ListRow {
     pub fn new(id: impl Into<ElementId>, title: impl Into<SharedString>) -> Self {
         ListRow { id: id.into(), title: title.into(), sub: None, right: None, color: None, glyph: None, indent: 0,
             selected: false, dim: false, leading: vec![], trailing: vec![], on_click: None, on_double: None, pos: None,
-            pill: false, tall: false }
+            pill: false, compact: false, tall: false }
     }
     /// Its place in the list, `i` from 0 of `n` (VoiceOver says "3 of 12", UI SDK's aria-posinset).
     pub fn pos(mut self, i: usize, n: usize) -> Self { self.pos = Some((i, n)); self }
     /// The browser's separated pill look (R5): fill-2 block, color bar on the left, selected fill-3 and a blue bar.
     pub fn pill(mut self) -> Self { self.pill = true; self }
+    /// The browser's dense lines (Live's browser): 18 px, 12 px words, a fill only when selected.
+    pub fn compact(mut self) -> Self { self.compact = true; self }
     /// Keep a two-line row's height with one line (a list that draws every row at one height).
     pub fn tall(mut self, t: bool) -> Self { self.tall = t; self }
     pub fn sub(mut self, s: impl Into<SharedString>) -> Self { self.sub = Some(s.into()); self }
@@ -79,9 +84,21 @@ impl RenderOnce for ListRow {
             .flex_none()
             .items_center()
             .gap(px(8.))
-            .min_h(px(if self.sub.is_some() || self.tall { theme::H_BAR } else { theme::H_ROW }))
-            .rounded(px(theme::R2))
-            .when(!self.pill, |d| {
+            .when(!self.compact, |d| d.min_h(px(if self.sub.is_some() || self.tall { theme::H_BAR } else { theme::H_ROW })).rounded(px(theme::R2)))
+            // Compact: Live's lines. The color bar stays at the left edge; a fill only when selected.
+            .when(self.compact, |d| {
+                d.min_h(px(if self.sub.is_some() || self.tall { theme::H_CTL } else { theme::H_CTL_XS }))
+                    .rounded(px(theme::R1))
+                    .gap(px(6.))
+                    .ml(px(6. * self.indent as f32))
+                    .pr(px(6.))
+                    .pl(px(if self.color.is_some() { 0. } else { 8. }))
+                    .when(self.selected, |d| d.bg(theme::c(theme::FILL_3)))
+                    .when(!self.selected, |d| d.hover(|s| s.bg(theme::ca(theme::WHITE, 0.04))))
+                    .when_some(self.color, |d, c| d.child(div().w(px(2.)).flex_none().self_stretch()
+                        .bg(if self.selected { theme::c(theme::ACCENT) } else { theme::c(c) })))
+            })
+            .when(!self.pill && !self.compact, |d| {
                 d.py(px(2.))
                     .pl(px(8. + 14. * self.indent as f32))
                     .pr(px(8.))
@@ -101,7 +118,7 @@ impl RenderOnce for ListRow {
             })
             .children(self.leading)
             .when(self.dim, |d| d.opacity(0.5))
-            .when_some(self.color.filter(|_| !self.pill), |d, c| d.child(div().flex_none().size(px(10.)).rounded(px(theme::R1)).bg(theme::c(c))))
+            .when_some(self.color.filter(|_| !self.pill && !self.compact), |d, c| d.child(div().flex_none().size(px(10.)).rounded(px(theme::R1)).bg(theme::c(c))))
             .when_some(self.glyph, |d, g| {
                 d.child(div().flex_none().min_w(px(14.)).text_color(theme::c(theme::FG_2)).text_size(px(theme::T_SM)).child(g))
             })
@@ -112,9 +129,10 @@ impl RenderOnce for ListRow {
                     .flex_1()
                     .min_w_0()
                     .when(self.pill, |d| d.pl(px(6.)))
-                    .child(div().text_size(px(theme::T_BASE)).text_color(theme::c(theme::FG))
-                        .when(self.pill && self.selected, |d| d.font_weight(FontWeight::MEDIUM)).child(self.title))
-                    .when_some(self.sub, |d, s| d.child(div().text_size(px(theme::T_XS)).text_color(theme::c(theme::FG_2)).child(s))),
+                    .when(self.compact && self.color.is_some(), |d| d.pl(px(6.)))
+                    .child(div().text_size(px(if self.compact { theme::T_XS } else { theme::T_BASE })).text_color(theme::c(theme::FG))
+                        .when((self.pill || self.compact) && self.selected, |d| d.font_weight(FontWeight::MEDIUM)).child(self.title))
+                    .when_some(self.sub, |d, s| d.child(div().text_size(px(if self.compact { theme::T_MICRO } else { theme::T_XS })).text_color(theme::c(theme::FG_2)).child(s))),
             )
             .when_some(self.right, |d, r| {
                 d.child(div().flex_none().text_size(px(theme::T_XS)).text_color(theme::c(theme::FG_2)).child(r))
@@ -136,14 +154,17 @@ pub struct GroupRow {
     title: SharedString,
     count: Option<SharedString>,
     open: bool,
+    compact: bool,
     on_toggle: Option<OnClick>,
 }
 
 impl GroupRow {
     pub fn new(id: impl Into<ElementId>, title: impl Into<SharedString>, open: bool) -> Self {
-        GroupRow { id: id.into(), title: title.into(), count: None, open, on_toggle: None }
+        GroupRow { id: id.into(), title: title.into(), count: None, open, compact: false, on_toggle: None }
     }
     pub fn count(mut self, s: impl Into<SharedString>) -> Self { self.count = Some(s.into()); self }
+    /// The browser's dense header: 18 px, 11 px words (ListRow::compact's lines).
+    pub fn compact(mut self) -> Self { self.compact = true; self }
     pub fn on_toggle(mut self, f: impl Fn(&gpui::ClickEvent, &mut Window, &mut App) + 'static) -> Self {
         self.on_toggle = Some(Rc::new(f)); self
     }
@@ -162,9 +183,9 @@ impl RenderOnce for GroupRow {
             .flex_none()
             .items_center()
             .gap(px(6.))
-            .h(px(theme::H_ROW))
-            .px(px(8.))
-            .text_size(px(theme::T_SM))
+            .h(px(if self.compact { theme::H_CTL_XS } else { theme::H_ROW }))
+            .px(px(if self.compact { 4. } else { 8. }))
+            .text_size(px(if self.compact { theme::T_XS } else { theme::T_SM }))
             .text_color(theme::c(theme::FG_2))
             .child(div().w(px(10.)).child(if self.open { "▾" } else { "▸" }))
             .child(div().flex_1().font_weight(FontWeight::MEDIUM).child(self.title))
