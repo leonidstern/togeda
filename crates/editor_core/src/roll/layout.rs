@@ -11,8 +11,9 @@ pub const LANE_BAR: f32 = 20.0;
 /// Px of a note's ends that change its length or start.
 pub const EDGE: f32 = 5.0;
 pub const ROW_MIN: f32 = 6.0;
-pub const ROW_MAX: f32 = 24.0;
-pub const ROW_DEFAULT: f32 = 10.0;
+/// Rows twice the old 10 px to start, up to 48 (Leo 2026-12-03, "notes also mega small need bigger maybe 2x").
+pub const ROW_MAX: f32 = 48.0;
+pub const ROW_DEFAULT: f32 = 20.0;
 pub const LANE_MIN: f32 = 30.0;
 pub const LANE_DEFAULT: f32 = 52.0;
 /// Rows a white key's name shows from (every white key named from this row height; below it only the Cs).
@@ -98,6 +99,10 @@ impl Geom {
     /// The lanes' height together.
     pub fn lanes_h(&self) -> f32 { if self.lanes == 0 { 0.0 } else { self.lanes as f32 * (self.lane_h + 1.0) - 1.0 } }
     pub fn grid_bottom(&self) -> f32 { self.h - self.lanes_h() - LANE_BAR }
+    /// Where the lanes' bar sits, from the roll's bottom. The bar is placed from the last frame's layout; held from the
+    /// bottom it stays on the grid's edge while the Detail View's height is dragged (from the top it lagged a frame,
+    /// the bar wobbling over the notes as the edge moved).
+    pub fn lane_bar_bottom(&self) -> f32 { self.lanes_h() }
     pub fn grid_w(&self) -> f32 { (self.w - KEYS).max(1.0) }
     /// Rows that fit.
     pub fn rows(&self) -> usize { (((self.grid_bottom() - RULER) / self.row).floor() as usize).max(1) }
@@ -163,7 +168,11 @@ pub fn clamp_row(r: f32) -> f32 { r.round().clamp(ROW_MIN, ROW_MAX) }
 /// height is what the person asked for; a second lane or a shorter view shows less of it.
 pub fn clamp_lane(l: f32, h: f32, row: f32, n: usize) -> f32 {
     let n = n.max(1) as f32;
-    l.max(LANE_MIN).min(((h - RULER - LANE_BAR - 8.0 * row - (n - 1.0)) / n).floor().max(LANE_MIN))
+    let free = h - RULER - LANE_BAR - (n - 1.0);
+    // The notes keep 8 rows, or half the room of a short roll: a short Detail View shrinks the lanes under LANE_MIN
+    // rather than leave no notes to see.
+    let keep = (8.0 * row).min(free / 2.0);
+    l.max(LANE_MIN).min(((free - keep) / n).floor().max(0.0))
 }
 
 #[cfg(test)]
@@ -172,7 +181,7 @@ mod tests {
     fn a_note_name_shows_at_the_default_row_and_never_fills_its_note() {
         use super::note_name_size;
         let sizes = [10.0, 7.0];
-        assert_eq!(note_name_size(super::ROW_DEFAULT, 80.0, &sizes), Some(7.0), "the default row's notes show a small name");
+        assert_eq!(note_name_size(super::ROW_DEFAULT, 80.0, &sizes), Some(10.0), "the default row's notes show their name");
         assert_eq!(note_name_size(14.0, 80.0, &sizes), Some(10.0));
         assert_eq!(note_name_size(super::ROW_MIN, 80.0, &sizes), None, "too short for any name");
         assert_eq!(note_name_size(24.0, 20.0, &sizes), None, "too narrow");
@@ -283,11 +292,37 @@ mod tests {
     #[test]
     fn heights_stay_in_range() {
         assert_eq!(clamp_row(3.0), 6.0);
-        assert_eq!(clamp_row(99.0), 24.0);
+        assert_eq!(clamp_row(99.0), 48.0);
         assert_eq!(clamp_row(10.4), 10.0);
         assert_eq!(clamp_lane(10.0, 400.0, 10.0, 1), 30.0);
         assert_eq!(clamp_lane(500.0, 300.0, 10.0, 1), 300.0 - RULER - LANE_BAR - 80.0);
         assert_eq!(clamp_lane(500.0, 300.0, 10.0, 2), ((300.0 - RULER - LANE_BAR - 80.0 - 1.0) / 2.0f32).floor());
+    }
+
+    #[test]
+    fn the_lanes_bar_held_from_the_bottom_stays_on_the_grids_edge_when_the_roll_changes_height() {
+        use super::*;
+        let at = |h: f32| {
+            let lane_h = clamp_lane(LANE_DEFAULT, h, ROW_DEFAULT, 1);
+            Geom { w: 800.0, h, row: ROW_DEFAULT, v0: 0.0, ppt: 0.1, list: vec![], top: 0, lane_h, lanes: 1, shift: 0.0 }
+        };
+        // The last frame's layout places the bar in this frame, which is taller (an edge drag).
+        let (was, now) = (at(300.0), at(360.0));
+        assert_eq!(now.h - was.lane_bar_bottom() - LANE_BAR, now.grid_bottom());
+        let (was, now) = (at(360.0), at(300.0));
+        assert_eq!(now.h - was.lane_bar_bottom() - LANE_BAR, now.grid_bottom());
+    }
+
+    #[test]
+    fn a_short_roll_keeps_half_its_room_for_the_notes() {
+        use super::*;
+        // The Detail View at its shortest: the lanes give way, the notes still show.
+        let h = 90.0;
+        let lane = clamp_lane(LANE_DEFAULT, h, ROW_DEFAULT, 1);
+        let free = h - RULER - LANE_BAR;
+        assert!(lane < LANE_MIN, "the lane shrinks under its usual least height ({lane})");
+        assert!(free - lane >= free / 2.0, "the notes keep half the room ({} of {free})", free - lane);
+        assert_eq!(clamp_lane(LANE_DEFAULT, RULER + LANE_BAR, ROW_DEFAULT, 1), 0.0, "no room: no lane, never below 0");
     }
 
     #[test]

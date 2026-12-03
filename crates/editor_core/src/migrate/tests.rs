@@ -169,7 +169,7 @@ fn settings_come_over_once_and_never_over_newer_ones() {
     assert_eq!(crate::projects::Marks::from_json(&prefs["projects"]).pins, vec![file.clone()]);
     assert!(!r.settings.contains(&"follow".to_string()));
     let roll = crate::roll::prefs::Prefs::parse(&std::fs::read_to_string(t.roll.as_ref().unwrap()).unwrap());
-    assert_eq!((roll.row, roll.lane_h), (14.0, 80.0));
+    assert_eq!((roll.row, roll.lane_h), (28.0, 80.0)); // the web's rows from before they doubled: twice as tall
     assert_eq!(r.midi, 1);
     let m = crate::midimap::Store::parse(&std::fs::read_to_string(t.midi.as_ref().unwrap()).unwrap());
     assert_eq!(m.global[0].target, "vol:master");
