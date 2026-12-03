@@ -391,17 +391,19 @@ Wobble knob"), and Claude builds it as a **device**: an effect made of
 Togeda's own building blocks, with the knobs it needs. It plays like any
 plug-in, and you turn its knobs on its card.
 
-![A blank device on a track, ready to describe](images/device-new.png)
+![A New Device card: a chat with Claude on a track](images/device-new.png)
 
 To build a device:
 
 1. In the browser's **Plug-ins**, pick **Devices** under **Kind**.
 2. Double-click **New Device…**, or drag it onto a track. A blank **New
    Device** card goes at the end of the track's chain.
-3. Type what it should do and press **Build** (or Return). The card says
-   Claude is building it, and the ask shows in the Chat on that track.
-4. When Claude is done, the device's own card takes the blank card's place.
-   Press **×** or Esc to take a blank card away before you build.
+3. The card is a chat with Claude. Claude asks what the device should do:
+   type it and press **Send** (or Return). Your message and Claude's
+   answers show in the card, and in the Chat on that track.
+4. Say more any time Claude isn't working: it goes on where it was.
+5. When Claude is done, the device's own card takes the blank card's place.
+   Press **×** or Esc to take a blank card away.
 
 - A device lives inside the project. Everyone you share with hears it, with
   nothing to install.

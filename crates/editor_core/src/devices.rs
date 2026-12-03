@@ -17,10 +17,23 @@ pub fn blank_words(midi: bool) -> (&'static str, &'static str) {
     if midi { ("Describe the sound…", "e.g. a glassy pad that swells with velocity") } else { ("Describe the effect…", "e.g. a delay that ducks under the vocal") }
 }
 
+/// Claude's first line in a blank card's chat: what it wants to know.
+pub fn greeting(midi: bool) -> &'static str {
+    if midi { "What should it sound like? For example, a glassy pad that swells with velocity." } else { "What should the effect do? For example, a delay that ducks under the vocal." }
+}
+
 /// The Chat message a blank card's Build sends: the person's words, said as a device to build on this track.
 pub fn build_ask(track: &str, midi: bool, words: &str) -> String {
     let what = if midi { "an instrument device" } else { "a device" };
     format!("Build {what} on {track}: {}", words.trim())
+}
+
+/// The person's own words in a Build message (the card's chat shows those, not the "Build a device on …:" lead).
+pub fn asked_words(body: &str) -> &str {
+    match body.strip_prefix("Build ").and_then(|r| r.split_once(": ")) {
+        Some((lead, words)) if lead.contains(" on ") && (lead.starts_with("a device") || lead.starts_with("an instrument device")) => words,
+        _ => body,
+    }
 }
 
 /// The keys of a track's device slots (a blank card goes once a device slot is there that wasn't when it asked).
@@ -145,6 +158,8 @@ mod tests {
         assert_eq!(blank_words(true).0, "Describe the sound…");
         assert_eq!(build_ask("Vocal", false, " a delay that ducks "), "Build a device on Vocal: a delay that ducks");
         assert_eq!(build_ask("Keys", true, "a glassy pad"), "Build an instrument device on Keys: a glassy pad");
+        assert_eq!(asked_words(&build_ask("Vox", false, "a delay: short")), "a delay: short");
+        assert_eq!(asked_words("make it wider"), "make it wider");
     }
     #[test]
     fn my_devices_are_offered_as_effects_and_bad_files_are_left_out() {

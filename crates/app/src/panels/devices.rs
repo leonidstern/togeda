@@ -251,6 +251,8 @@ pub struct DevicePanel {
     pub(super) mod_map: Option<(String, String, String)>,
     /// New Device…'s blank card (devices_blank.rs): on screen only, until Claude's device is on the track.
     blank: Option<blank::Blank>,
+    /// The Chat thread of the last device asked for from a blank card: no second one while Claude works on it, card or not.
+    building: Option<String>,
     pub(super) _subs: Vec<Subscription>,
 }
 
@@ -289,7 +291,7 @@ impl DevicePanel {
         let surf = super::surf::SurfUi::new(cx);
         subs.push(surf.subscribe(cx));
         let sel_track = doc.read(cx).selected_track.clone();
-        DevicePanel { configuring: None, doc, lib: None, focus: cx.focus_handle(), sel: vec![], sel_track, menu: None, pick: None, pop_at: None, search, query: String::new(), naming: None, scroll: gpui::ScrollHandle::new(), reveal: false, live: None, asked: Default::default(), asked_on: None, knob: None, mix: None, presets, surf, kit: Default::default(), focus_search: false, bands: Default::default(), looks: Default::default(), dev_info: Default::default(), mod_map: None, colls: Default::default(), blank: None, _subs: subs }
+        DevicePanel { configuring: None, doc, lib: None, focus: cx.focus_handle(), sel: vec![], sel_track, menu: None, pick: None, pop_at: None, search, query: String::new(), naming: None, scroll: gpui::ScrollHandle::new(), reveal: false, live: None, asked: Default::default(), asked_on: None, knob: None, mix: None, presets, surf, kit: Default::default(), focus_search: false, bands: Default::default(), looks: Default::default(), dev_info: Default::default(), mod_map: None, colls: Default::default(), blank: None, building: None, _subs: subs }
     }
     /// The app's plug-ins, for the picker (without one, Add Plug-in says none are listed).
     pub fn with_library(mut self, lib: Entity<Library>, cx: &mut Context<Self>) -> Self {
@@ -614,7 +616,8 @@ impl DevicePanel {
                 cx.notify();
             }
             super::DocEvent::AddPluginOnNewTrack { id } if id == editor_core::devices::NEW => {
-                // New Device… below the tracks: a new audio track with the blank card on it.
+                // New Device… below the tracks: a new audio track with the blank card on it (no track while one builds).
+                if let Err(why) = self.blank_free(cx) { self.doc.update(cx, |d, _| d.last_step = Some(why)); return cx.notify(); }
                 let t = self.doc.update(cx, |d, cx| {
                     let n = d.song.tracks.iter().filter(|t| !t.midi && t.kind == "audio").count() + 1;
                     let last = d.song.tracks.iter().filter(|t| t.kind == "audio").last().map(|t| t.id.clone());
@@ -1293,7 +1296,7 @@ mod tests {
         field.update(cx, |_, cx| cx.emit(FieldEvent::Cancel));
         assert!(panel.read_with(cx, |p, _| p.blank.is_none()));
         // Asked (a thread working), then the device comes onto the track: the blank card goes.
-        panel.update(cx, |p, cx| { p.new_device(cx).unwrap(); p.blank.as_mut().unwrap().thread = Some("c1".into()); });
+        panel.update(cx, |p, cx| { p.new_device(cx).unwrap(); { let b = p.blank.as_mut().unwrap(); b.thread = Some("c1".into()); b.running = true; } });
         doc.update(cx, |d, _| { d.agent.working.insert("c1".into(), Default::default()); });
         panel.update(cx, |p, cx| p.settle_blank(cx));
         assert!(panel.read_with(cx, |p, _| p.blank.is_some()), "still building");
@@ -1301,17 +1304,21 @@ mod tests {
         doc.update(cx, |d, cx| { d.write("Add Device", cx, |e| e.add_fx(&t, &NewFx { key: "dv".into(), plugin: editor_core::devices::PLUGIN_ID.into(), name: "Ducker".into(), vendor: "Claude".into(), format: "Togeda".into(), inst: false }, true)); });
         panel.update(cx, |p, cx| p.settle_blank(cx));
         assert!(panel.read_with(cx, |p, _| p.blank.is_none()), "the device's own card stands there now");
+        // The card went but Claude still works on that ask: no second New Device until it ends.
+        panel.update(cx, |p, _| p.building = Some("c1".into()));
+        assert!(panel.update(cx, |p, cx| p.new_device(cx)).is_err());
+        doc.update(cx, |d, _| { d.agent.working.remove("c1"); });
         // A run that ends without a device (the one device was there before): the card says so and Build asks again.
-        panel.update(cx, |p, cx| { p.new_device(cx).unwrap(); p.blank.as_mut().unwrap().thread = Some("c2".into()); });
+        panel.update(cx, |p, cx| { p.new_device(cx).unwrap(); { let b = p.blank.as_mut().unwrap(); b.thread = Some("c2".into()); b.running = true; } });
         panel.update(cx, |p, cx| p.settle_blank(cx));
-        assert_eq!(panel.read_with(cx, |p, _| p.blank.as_ref().map(|b| (b.thread.clone(), b.said.is_some()))), Some((None, true)));
+        assert_eq!(panel.read_with(cx, |p, _| p.blank.as_ref().map(|b| (b.running, b.said.is_some()))), Some((false, true)));
         // The device that was there went and another came, same count: still Claude's new device, the card goes.
-        panel.update(cx, |p, _| { let b = p.blank.as_mut().unwrap(); b.thread = Some("c3".into()); b.before = ["gone".to_string()].into(); });
+        panel.update(cx, |p, _| { let b = p.blank.as_mut().unwrap(); b.thread = Some("c3".into()); b.running = true; b.before = ["gone".to_string()].into(); });
         doc.update(cx, |d, _| { d.agent.working.insert("c3".into(), Default::default()); });
         panel.update(cx, |p, cx| p.settle_blank(cx));
         assert!(panel.read_with(cx, |p, _| p.blank.is_none()), "a slot it didn't have counts, not the number of slots");
         // While Claude builds one, New Device… doesn't start a second.
-        panel.update(cx, |p, cx| { p.new_device(cx).unwrap(); p.blank.as_mut().unwrap().thread = Some("c3".into()); });
+        panel.update(cx, |p, cx| { p.new_device(cx).unwrap(); let b = p.blank.as_mut().unwrap(); b.thread = Some("c3".into()); b.running = true; });
         assert!(panel.update(cx, |p, cx| p.new_device(cx)).is_err());
         doc.update(cx, |d, _| { d.agent.working.clear(); });
         panel.update(cx, |p, _| p.blank = None);
@@ -1322,6 +1329,30 @@ mod tests {
         panel.update(cx, |p, cx| p.new_device(cx)).unwrap();
         panel.update(cx, |p, cx| p.settle_blank(cx));
         assert!(panel.read_with(cx, |p, _| p.blank.as_ref().is_some_and(|b| b.track == ret)));
+    }
+
+    /// Leo 2026-12-03, "make chat window in plugins more chat": the blank card reads as a chat, Claude asking first,
+    /// then your words as you typed them (not the "Build a device on …:" lead the Chat keeps), then the rest of the thread.
+    #[gpui::test]
+    fn the_blank_card_is_a_chat_with_claude(cx: &mut gpui::TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        let file = editor_core::fixture::make_project(dir.path(), "Blank").unwrap().togeda;
+        let doc = cx.new(|_| super::super::Doc::open(&file, "anna").unwrap());
+        let track = doc.read_with(cx, |d, _| d.song.tracks.iter().find(|t| t.kind == "audio").map(|t| t.id.clone()).unwrap());
+        doc.update(cx, |d, cx| d.select_track(Some(track.clone()), cx));
+        let panel = cx.new(|cx| DevicePanel::new(doc.clone(), cx));
+        panel.update(cx, |p, cx| p.new_device(cx)).unwrap();
+        let lines = panel.read_with(cx, |p, cx| p.blank_lines(cx));
+        assert_eq!(lines, vec![super::blank::Line { mine: false, words: editor_core::devices::greeting(false).into() }]);
+        let body = editor_core::devices::build_ask("Audio 1", false, "a delay that ducks");
+        let th = doc.update(cx, |d, _| {
+            let id = d.edit.ed.add_comment(&serde_json::json!({ "k": "time", "s": 0, "e": null, "track": track, "piece": { "k": "track" } }), &body, &[], None).unwrap();
+            d.edit.ed.reply(&id, "and a Wobble knob", &[]);
+            id
+        });
+        panel.update(cx, |p, _| p.blank.as_mut().unwrap().thread = Some(th));
+        let words: Vec<_> = panel.read_with(cx, |p, cx| p.blank_lines(cx)).into_iter().map(|l| (l.mine, l.words)).collect();
+        assert_eq!(words[1..], [(true, "a delay that ducks".to_string()), (true, "and a Wobble knob".to_string())]);
     }
 
     #[test]
