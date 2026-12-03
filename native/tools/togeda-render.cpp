@@ -2052,25 +2052,26 @@ static double cyclesPerBeat(const std::vector<float>& raw, double steps) {
         for (size_t i = 0; i + lag < n; ++i) xy += x[i] * x[i + lag], xx += x[i] * x[i], yy += x[i + lag] * x[i + lag];
         r[lag] = xx > 0 && yy > 0 ? xy / std::sqrt(xx * yy) : 0;
     }
-    // Past the first dip (a shape is most like itself at small lags), the best peak; then the first peak near it (a
-    // cycle, not two).
-    size_t from = 1;
+    // Past the first dip (a shape is most like itself at small lags), the best peak; then the first peak within 3 % of
+    // it (a cycle, not two; a step pattern's half that nearly repeats is not its cycle).
+    size_t from = 2;
     while (from <= most && r[from] > 0.2) ++from;
     double best = -1;
     for (size_t lag = from; lag <= most; ++lag) best = std::max(best, r[lag]);
     if (best < 0.6) return -1;
     for (size_t lag = std::max<size_t>(from, 1); lag <= most; ++lag) {
-        if (r[lag] < 0.9 * best || r[lag] < r[lag - 1] || r[lag] < r[lag + 1]) continue;
+        if (r[lag] < 0.97 * best || r[lag] < r[lag - 1] || r[lag] < r[lag + 1]) continue;
         const auto peak = [&](size_t k) { const double a = r[k - 1], b = r[k], c = r[k + 1], d = a - 2 * b + c; return double(k) + (d < 0 ? std::clamp(0.5 * (a - c) / d, -0.5, 0.5) : 0.0); };
         // The furthest whole number of cycles it still repeats at (up to 3/4 of what was heard) sharpens the length.
         double at = peak(lag);
-        for (size_t k = 2; size_t(std::lround(at * double(k))) + 2 <= far; ++k) {
-            const size_t m = size_t(std::lround(at * double(k))), w = std::max<size_t>(2, m / 20);
+        for (size_t k = 2; k <= 64 && at >= 2 && double(k) * at + 2 <= double(far); ++k) {
+            const size_t m = size_t(std::lround(at * double(k))), w = std::max<size_t>(2, std::min<size_t>(m / 20, size_t(at / 4)));
             size_t top = m;
-            for (size_t j = m > w ? m - w : 1; j <= std::min(far, m + w); ++j) if (r[j] > r[top]) top = j;
+            for (size_t j = std::max<size_t>(2, m > w ? m - w : 2); j <= std::min(far, m + w); ++j) if (r[j] > r[top]) top = j;
             if (r[top] < 0.8 * best || top >= far) break;
             at = peak(top) / double(k);
         }
+        if (!(at >= 1)) return -1;
         // Then from the signal itself: from its first rise through the middle to the rise nearest a whole number of
         // those cycles later (other rises within a cycle, a cycloid's, are passed over).
         std::vector<double> ups;
