@@ -611,15 +611,21 @@ impl Timeline {
                     if !toast_counts(t.tb.toast_over, t.tb.toast_away) { return false; }
                     t.tb.toast_left = t.tb.toast_left.saturating_sub(TOAST_TICK);
                     if t.tb.toast_left > 0 { return false; }
-                    t.tb.toast = None;
-                    // What waited behind it (an error after OK) shows next.
-                    if let Some(next) = t.tb.toast_next.pop_front() { t.show_toast(next, cx); }
-                    cx.notify();
+                    t.end_toast(cx);
                     true
                 });
                 if done.unwrap_or(true) { break; }
             }).detach();
         }
+    }
+}
+
+impl Timeline {
+    /// The shown message's time is up: it goes, and what waited behind it (an error after OK) shows next.
+    pub(in crate::app) fn end_toast(&mut self, cx: &mut Context<Self>) {
+        self.tb.toast = None;
+        if let Some(next) = self.tb.toast_next.pop_front() { self.show_toast(next, cx); }
+        cx.notify();
     }
 }
 

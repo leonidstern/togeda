@@ -1,6 +1,6 @@
 # Session View shows the message line too: its messages ("Scene 2 launched.", a refused Save, Record's) went to the
 # status but only the timeline drew the toast, so in Session View nothing showed. `toast_drawn` is what Session View
-# drew, which its redraw follows when the message ends (an offscreen window never counts a toast down: it isn't active).
+# drew: it goes when the message ends (`toast:end`, as its timer does), so Session View redrew without it.
 open: Demo Song
 size: 1440x900
 do:ToggleSessionView
@@ -8,3 +8,6 @@ expect:toast=
 key:r
 expect:toast~Recording
 expect:toast_drawn>0
+toast:end
+expect:toast=
+expect:toast_drawn=

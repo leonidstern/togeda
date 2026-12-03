@@ -361,6 +361,9 @@ impl Shooter {
                 t.load_view(cx);
             })?,
             "wait" => self.wait(v.parse()?),
+            // The shown message's time is up (`toast:end`): an offscreen window is never active, so its own timer never
+            // counts down. No redraw is forced, so a view that missed the change still shows the message.
+            "toast" if v == "end" => { self.with_timeline(|t, cx| t.end_toast(cx))?; }
             // The project loader at <ms> into its show, counting 2 of 12 plug-ins (`loader:1500`); `loader:off` hides it.
             "loader" => {
                 let shot = v.parse::<u64>().ok().map(|t| super::loader::LoaderShot(Some(editor_core::loader::Progress { done: 1, total: 12, name: "Omnisphere".into() }), t));
