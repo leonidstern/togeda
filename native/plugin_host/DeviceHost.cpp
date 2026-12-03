@@ -792,7 +792,7 @@ private:
     MidiEvent made_[kMaxEvents];
     int nMade_ = 0, madeBase_ = 0;
     int owed_ = 0;                    // offs the held keys will need (their notes' count)
-    uint8_t sounding_[16][128] = {};  // notes made and not yet ended, per channel and pitch
+    uint16_t sounding_[16][128] = {};  // notes made and not yet ended, per channel and pitch (at most kQueue)
 
     // The offs owed to held keys keep their room: anything else goes in only past it, so a key's release always fits.
     void schedule(double at, uint8_t st, uint8_t d1, uint8_t d2) DAW_NONBLOCKING {
@@ -826,9 +826,10 @@ private:
                 const double d = beats(evalExpr(r.in[2], v, 0), bpm);
                 // Its own length in beats (0: as long as the played note, or the arp step).
                 const double own = beats(evalExpr(r.in[4], v, 0), bpm);
-                // Room for its note-off too, else the note isn't sent (an on with no off would hang).
+                // Room for its note-off too, else the note isn't sent (an on with no off would hang): two entries
+                // either way, the off queued now or owed to the key.
                 const bool timed = own > 0 || len > 0;
-                if (nq_ + owed_ + (timed ? 2 : 1) > kQueue || (!timed && pl->n >= kPerNote)) continue;
+                if (nq_ + owed_ + 2 > kQueue || (!timed && pl->n >= kPerNote)) continue;
                 schedule(at + d, uint8_t(0x90 | ch), uint8_t(np), uint8_t(nv));
                 if (own > 0) schedule(at + d + std::max(1.0, own), uint8_t(0x80 | ch), uint8_t(np), 0);
                 else if (len > 0) schedule(at + d + len, uint8_t(0x80 | ch), uint8_t(np), 0);
@@ -921,10 +922,10 @@ private:
             const Sched& q = q_[done++];
             const int32_t f = int32_t(madeBase_ + std::max(0, int(q.at - now_)));
             const int type = q.st & 0xF0;
-            uint8_t& n = sounding_[q.st & 0x0F][q.d1 & 0x7F];
+            uint16_t& n = sounding_[q.st & 0x0F][q.d1 & 0x7F];
             if (type == 0x90 && q.d2 > 0) {
                 if (n > 0 && nMade_ < kMaxEvents) made_[nMade_++] = {f, uint8_t(0x80 | (q.st & 0x0F)), q.d1, 0, 0};
-                if (n < 255) ++n;
+                ++n;
             } else if (type == 0x80 || type == 0x90) {
                 if (n > 1) { --n; continue; }
                 n = 0;
@@ -1035,11 +1036,12 @@ private:
             }
             vox_[pick] = Voice{int(m.data1 & 0x7F), (m.data2 & 0x7F) / 127.0, true, true, false, clock_, 0, 0, m.status & 0x0F, 0, {0, 0}};
         } else if (type == 0x80 || type == 0x90) {
-            // One note-off lets go of one voice of that pitch (the oldest): overlapping notes on a pitch each end on
-            // their own off.
+            // One note-off lets go of one voice of that pitch and channel (the oldest): overlapping notes on a pitch
+            // each end on their own off.
             Voice* first = nullptr;
             for (Voice& x : vox_)
-                if (x.on && x.key && x.note == int(m.data1 & 0x7F) && (!first || x.born < first->born)) first = &x;
+                if (x.on && x.key && x.note == int(m.data1 & 0x7F) && x.ch == (m.status & 0x0F) && (!first || x.born < first->born))
+                    first = &x;
             if (first) { first->key = false; first->pedal = sustain_; }
         } else if (type == 0xB0 && m.data1 == 64) {
             sustain_ = m.data2 >= 64;

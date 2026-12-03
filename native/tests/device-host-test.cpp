@@ -466,6 +466,12 @@ int main() {
             auto out = p ? play(*p, 9600, {msg(0, 0x90, 69, 127), msg(1000, 0x90, 69, 127), msg(2000, 0x80, 69, 0), msg(6000, 0x80, 69, 0)}) : std::vector<float>{};
             check(p && peak(out, 3000, 4000) > 0.5f && peak(out, 9000, 9600) < 0.01f, "overlapping notes on one pitch each end on their own off");
         }
+        // The same pitch on two channels: channel 2's off ends channel 2's note, not channel 1's older one.
+        {
+            auto p = makeDevice(kSine, 48000, 128, err);
+            auto out = p ? play(*p, 9600, {msg(0, 0x90, 69, 127), msg(1000, 0x91, 69, 10), msg(2000, 0x81, 69, 0)}) : std::vector<float>{};
+            check(p && peak(out, 8000, 9600) > 0.4f, "a note-off ends the note on its own channel");
+        }
         // A MIDI device's echo over its own note: started again, and only the last off ends it.
         {
             const std::string echo =
@@ -514,6 +520,40 @@ int main() {
             }
             for (int v : on) left += v;
             check(p && ons > 300 && left == 0, (std::string("held keys' releases always fit in a full queue (") + std::to_string(ons) + " on, " + std::to_string(left) + " left on)").c_str());
+        }
+        // An odd fill: the first key's 15 notes go out at once (each still owes its off), the other keys' notes wait
+        // 64 beats, and the first key is let go last. Each note waiting for its key keeps two entries (its on and its off), so every off still fits.
+        {
+            const std::string later =
+                "TDV1\nname Wait\nkind midi\nnode rule 16\nin 0 vn vk +\nin 1 vv\nin 2 k64 vn k36 > *\n"
+                "in 3 vn k36 > vk k14.5 < +\nin 4 k0\nsource\n";
+            auto p = makeDevice(later, 48000, 128, err);
+            std::vector<MidiEvent> in;
+            for (int i = 0; i < 33; ++i) in.push_back(msg(i * 128, 0x90, 36 + i, 100));
+            for (int i = 1; i <= 33; ++i) in.push_back(msg(20000 + i * 128, 0x80, 36 + i % 33, 0));  // the first key last
+            auto got = p ? made(*p, 48000 * 34, in) : std::vector<MidiEvent>{};
+            int on[128] = {}, left = 0;
+            for (const auto& e : got) if ((e.status & 0xf0) == 0x90 || (e.status & 0xf0) == 0x80) on[e.data1 & 0x7f] = (e.status & 0xf0) == 0x90 && e.data2 > 0;
+            for (int v : on) left += v;
+            int ons = 0; for (const auto& e : got) ons += (e.status & 0xf0) == 0x90 && e.data2 > 0;
+            check(p && left == 0, (std::string("a note waiting for its key keeps room for its on and its off (") + std::to_string(ons) + " on, " + std::to_string(left) + " left on)").c_str());
+        }
+        // 256 notes overlapping on one pitch: the last, two beats long, isn't ended by the others' offs.
+        {
+            std::string prog = "TDV1\nname Pile\nkind midi\n";
+            for (int r = 0; r < 16; ++r)
+                prog += "node rule 16\nin 0 k60\nin 1 k1\nin 2 vk k0.001 * k" + std::to_string(r * 0.016) + " +\nin 3 k1\nin 4 " +
+                        (r == 15 ? std::string("vk k14.5 > k1 +") : std::string("k1")) + "\n";
+            prog += "source\n";
+            auto p = makeDevice(prog, 48000, 128, err);
+            auto got = p ? made(*p, 48000 * 2, {msg(0, 0x90, 40, 100)}) : std::vector<MidiEvent>{};
+            int early = 0, offs = 0;
+            for (const auto& e : got) {
+                if ((e.status & 0xf0) != 0x80 || e.data1 != 60) continue;
+                ++offs;
+                early += e.frame > 24000 * 1.1 && e.frame < 24000 * 2.2;
+            }
+            check(p && offs > 0 && early == 0, (std::string("256 overlapping notes on a pitch: none ends the longest early (") + std::to_string(early) + " early offs)").c_str());
         }
     }
     {  // ---- a modulator with no blocks at all, only a controller ----
