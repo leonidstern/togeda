@@ -17,6 +17,8 @@
 #include "KeepAwake.h"
 #include "NativeEngine.h"
 #include "NativeOut.h"
+#include "esn1.h"
+#include "native-test-util.h"
 #include "test-wav.h"
 #include "daw/player.h"
 #include "daw/snapshot_io.h"
@@ -669,6 +671,118 @@ int main() {
         rec.monitor(-1, -1, nullptr);
         go = false;
         audio.join();
+    }
+    // ---- What is heard (heardAt), paced as a sound card pulls the engine.
+    const auto steadyNowMs = [] {
+        return std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now().time_since_epoch()).count();
+    };
+    {
+        // Cycles of 100 frames (not whole 128-frame blocks) and 600 frames of output latency in a 1,000-frame loop:
+        // the moment heard stays inside the loop. Just after a wrap it read 47,300, before the loop's start.
+        NativeEngine e(NativeEngine::Locate([](const std::string&) { return fs::path(); }));
+        esn1::Song song;
+        e.setSong(song.bytes(), {});
+        e.setLoop(true, 48000, 49000);
+        e.setOutLatency(600);
+        e.play(48000);
+        float l[100], r[100];
+        int outside = 0, n = 0;
+        double worst = 48000;
+        auto next = std::chrono::steady_clock::now();
+        for (int c = 0; c < 600; ++c) {
+            next += std::chrono::microseconds(100 * 1000000 / 48000);
+            std::this_thread::sleep_until(next);
+            e.render(l, r, 100);
+            double f = 0;
+            if (!e.heardAt(steadyNowMs(), f)) continue;
+            ++n;
+            if (f < 48000 - 1 || f > 49000 + 1) ++outside, worst = f;
+        }
+        e.stop();
+        expect(n > 500 && outside == 0, "in a loop, with cycles of 100 frames, what is heard stays inside it (" + std::to_string(outside) + " of " +
+                                            std::to_string(n) + " outside" + (outside ? ", e.g. " + std::to_string(worst) : std::string()) + ")");
+    }
+    {
+        // Play from 96,000 through a plug-in that costs 30% of real time: while it cues, what is heard holds at 96,000
+        // (it read up to the output's latency before it, a playhead stepping back).
+        auto chain = std::make_shared<Chain>(1, kRate, [](std::vector<uint8_t>) {});
+        chain->setSlots({ntest::slotOf(std::make_shared<ntest::Slow>(0.3, kRate), "Slow")});
+        chain->refreshLatency();
+        NativeEngine e(NativeEngine::Locate([](const std::string&) { return fs::path(); }));
+        esn1::Song song;
+        song.tracks.push_back({});
+        song.tracks[0].link = 0;
+        e.setLinks({{0, chain}});
+        e.setSong(song.bytes(), {});
+        e.setOutLatency(512);
+        std::this_thread::sleep_for(std::chrono::milliseconds(50));
+        e.play(96000);
+        float l[128], r[128];
+        int before = 0, n = 0;
+        double lowest = 96000;
+        auto next = std::chrono::steady_clock::now();
+        for (int i = 0; i < kRate / 2 / 128; ++i) {
+            e.render(l, r, 128);
+            next += std::chrono::microseconds(128 * 1000000 / kRate);
+            std::this_thread::sleep_until(next);
+            double f = 0;
+            if (!e.heardAt(steadyNowMs(), f)) continue;
+            ++n;
+            if (f < 96000 - 1) ++before, lowest = std::min(lowest, f);
+        }
+        e.stop();
+        expect(n > 100 && before == 0, "while a Play's plug-ins cue, what is heard holds at its place (" + std::to_string(before) + " of " +
+                                           std::to_string(n) + " before it, lowest " + std::to_string(lowest) + ")");
+    }
+    // ---- Input monitoring at the track's fader, pan and VCA: a track whose VCA is all the way down is silent (it
+    // played the input at full level), and its fader dragged now counts.
+    {
+        auto gear = makeLoopGear(64);
+        const fs::path hubDir = dir / "hub";
+        fs::create_directories(hubDir);
+        auto hub = std::make_shared<HardwareHub>(std::move(gear.duplex), std::move(gear.midi), hubDir, "test");
+        hub->retain();
+        for (int i = 0; i < 200 && !hub->running(); ++i) std::this_thread::sleep_for(std::chrono::milliseconds(5));
+        std::atomic<bool> feeding{true};
+        std::thread feed([&] {  // 0.5 into Out 1-2: it comes back into In 1-2 at half the level
+            std::vector<float> v(512, 0.5f);
+            static const int who = 0;
+            while (feeding) {
+                hub->write(0, hub->now() + 2 * hub->buffer(), v.data(), v.data(), 512, &who, false);
+                std::this_thread::sleep_for(std::chrono::milliseconds(2));
+            }
+        });
+        NativeEngine e(NativeEngine::Locate([](const std::string&) { return fs::path(); }));
+        esn1::Song song;
+        song.tracks.push_back({});
+        song.tracks[0].gain = 1.0f;
+        song.tracks[0].vca = 0.0f;
+        e.setSong(song.bytes(), {});
+        e.monitor(0, 0, hub);
+        const auto peakFor = [&](int blocks) {
+            float l[128], r[128], peak = 0;
+            for (int i = 0; i < blocks; ++i) {
+                e.render(l, r, 128);
+                for (int k = 0; k < 128; ++k) peak = std::max(peak, std::fabs(l[k]));
+                std::this_thread::sleep_for(std::chrono::milliseconds(2));
+            }
+            return peak;
+        };
+        const float down = peakFor(150);
+        song.tracks[0].vca = -1.0f;  // no VCA
+        e.setSong(song.bytes(), {});
+        peakFor(20);
+        const float up = peakFor(100);
+        e.live(0, 0, 0.5f);  // the fader dragged to half
+        peakFor(20);
+        const float dragged = peakFor(100);
+        expect(hub->running() && down < 1e-4f && std::fabs(up - 0.25f) < 0.01f && std::fabs(dragged - 0.125f) < 0.01f,
+               "input monitoring plays at the track's VCA and fader, a drag included (VCA down " + std::to_string(down) + ", up " +
+                   std::to_string(up) + ", fader at half " + std::to_string(dragged) + ")");
+        e.monitor(-1, -1, nullptr);
+        feeding = false;
+        feed.join();
+        hub->release();
     }
     // ---- The browser's preview: heard after Main from its delay on, replaced by a new one, stopped by an empty one.
     {
