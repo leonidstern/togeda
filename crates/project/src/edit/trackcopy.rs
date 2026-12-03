@@ -32,10 +32,15 @@ pub struct CopyOpts {
 pub const DUPLICATE: &str = " copy";
 
 /// "Bass copy 2" as "Bass" when copies are named with `suffix` " copy": the name the next copy counts from.
-fn copy_root<'a>(name: &'a str, suffix: &str) -> &'a str {
-    if suffix != DUPLICATE { return name; }
-    let base = match name.rsplit_once(' ') { Some((b, n)) if !n.is_empty() && n.bytes().all(|c| c.is_ascii_digit()) => b, _ => name };
-    base.strip_suffix(DUPLICATE).filter(|r| !r.is_empty()).unwrap_or(name)
+/// A Duplicate's root and the copy number it already has ("Bass copy 2" is ("Bass", 2), "Bass copy" ("Bass", 1),
+/// "Bass" ("Bass", 0)); other suffixes keep the name whole.
+fn copy_root<'a>(name: &'a str, suffix: &str) -> (&'a str, usize) {
+    if suffix != DUPLICATE { return (name, 0); }
+    let (base, n) = match name.rsplit_once(' ') {
+        Some((b, n)) if !n.is_empty() && n.len() <= 6 && n.bytes().all(|c| c.is_ascii_digit()) => (b, n.parse().unwrap_or(1)),
+        _ => (name, 1),
+    };
+    match base.strip_suffix(DUPLICATE).filter(|r| !r.is_empty()) { Some(r) => (r, n), None => (name, 0) }
 }
 
 /// What came in: the new audio tracks (in order), the sends that had no return to go to, and which new track and
@@ -138,10 +143,16 @@ impl Editor {
         let mut fresh: HashMap<String, String> = HashMap::new();
         let mut names: std::collections::HashSet<String> = here.tracks.iter().map(|t| t.name.clone()).collect();
         let mut name_of = |name: &str| {
-            let base: String = if names.contains(name) && !o.suffix.is_empty() { format!("{}{}", copy_root(name, &o.suffix), o.suffix).chars().take(64).collect() } else { name.to_string() };
-            let mut n = base.clone();
-            let mut i = 2;
-            while names.contains(&n) { n = format!("{} {i}", base.chars().take(58).collect::<String>()); i += 1; }
+            if !names.contains(name) { names.insert(name.to_string()); return name.to_string(); }
+            // The whole suffix and a number always fit in 64 characters: the root gives way.
+            let (root, from) = copy_root(name, &o.suffix);
+            let keep = 64usize.saturating_sub(o.suffix.chars().count() + 7);
+            let base = format!("{}{}", root.chars().take(keep).collect::<String>(), o.suffix);
+            // Numbering goes on from the copy's own number: a copy of "Bass copy 2" is "Bass copy 3" or later.
+            let label = |i: usize| if i == 1 { base.clone() } else { format!("{base} {i}") };
+            let mut i = from + 1;
+            while names.contains(&label(i)) { i += 1; }
+            let n = label(i);
             names.insert(n.clone());
             n
         };

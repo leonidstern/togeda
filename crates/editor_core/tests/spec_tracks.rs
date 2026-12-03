@@ -74,6 +74,15 @@ fn track_2_a_duplicate_is_named_like_a_finder_copy() {
     assert_eq!(dup(&mut e, &copy2), "Bass copy 3");
     let name = e.add_track("Copy", None, None);
     assert_eq!(dup(&mut e, &name), "Copy copy", "a name that is only a word stays whole");
+    // Copies deleted since: a copy of "Bass copy 2" still counts on from 2.
+    let only = e.add_track("Keys copy 2", None, None);
+    assert_eq!(dup(&mut e, &only), "Keys copy 3");
+    // A long name gives way to the whole suffix and its number, within 64 characters.
+    let long = e.add_track(&"x".repeat(64), None, None);
+    let c1 = dup(&mut e, &long);
+    assert!(c1.ends_with(" copy") && c1.chars().count() <= 64, "{c1}");
+    let c2 = dup(&mut e, &long);
+    assert!(c2.ends_with(" copy 2") && c2.chars().count() <= 64, "{c2}");
 }
 
 // EDT-TRACK-3
