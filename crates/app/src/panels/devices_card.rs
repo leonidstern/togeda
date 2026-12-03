@@ -493,7 +493,7 @@ impl DevicePanel {
             .child(dev_switch(format!("fx-on-{unit}"), on, &name, !running && !rack).on_click(cx.listener(move |p, _, _, cx| { cx.stop_propagation(); p.toggle(&c1, cx) })))
             .child(arrow(format!("fx-fold-{unit}"), Icon::Chevron, 0.0, &format!("Fold {name}"), false).w(theme::sp(4.))
                 .on_click(cx.listener(move |p, _, _, cx| { cx.stop_propagation(); p.fold(&c2, cx) })))
-            .child(div().flex_1().min_w_0().text_size(px(theme::T_XS)).line_height(px(crate::panels::devices::LEAD_XS)).font_weight(FontWeight::MEDIUM).line_clamp(2).child(name.clone()))
+            .child(div().flex_1().min_w_0().text_size(px(theme::T_XS)).line_height(px(crate::panels::devices::LEAD_XS)).font_weight(FontWeight::MEDIUM).py(theme::sp(0.5)).child(name.clone())) // the whole name, wrapped between words (Leo's no-cut-off rule)
             .when(!on, |d| d.child(chip("Off")))
             .when(approx, |d| d.child(chip("approx.")))
             .children(swap)

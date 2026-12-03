@@ -5,6 +5,7 @@
 //! status line, and the window's layout as text. Ticked in the sheet: where you are (on), an earlier session and names
 //! (off). Ids, not names, unless "Include names" is ticked; "Show What's Sent" shows exactly the bundle; nothing
 //! leaves before Send. Not here: the voice note (the native app has no recorder for it yet).
+use crate::kit::ScrollBar;
 use crate::kit::{sheet, theme, Checkbox, FieldEvent, Push, Select, TextField, Tone};
 use crate::panels::audio::LiveOf;
 use editor_core::share::{self, Site};
@@ -181,7 +182,7 @@ impl FeedbackSheet {
                 d = d.child(Checkbox::new("feedback-names", "Include names of tracks, clips and the project", self.names).on_toggle(v(|s, on| s.names = on)));
             }
         }
-        d.when_some(self.shown.clone(), |d, s| d.child(div().id("feedback-preview").max_h(theme::sp(50.)).overflow_y_scroll().p(theme::sp(2.)).rounded(px(theme::R2))
+        d.when_some(self.shown.clone(), |d, s| d.child(div().id("feedback-preview").max_h(theme::sp(50.)).overflow_y_scroll().scroll_bar("feedback-preview").p(theme::sp(2.)).rounded(px(theme::R2))
                 .bg(theme::c(theme::PAGE)).text_size(px(theme::T_XS)).child(s)))
     }
 

@@ -7,6 +7,7 @@
 //! Render with Plug-in, app/timeline_process.rs), then the clip's waveform over the rest.
 //! Typed values go in on Return; Esc puts the clip's value back. Each change is one named Undo step. With several audio
 //! clips selected (Live's multi-clip Clip View), Gain, fades, their shape and the warp settings go to all of them.
+use crate::kit::ScrollBar;
 use super::state::Doc;
 use crate::clipprops::{self as cp, Shape};
 use crate::kit::{groove, theme, FieldEvent, Push, Select, TextField, Tone};
@@ -436,7 +437,7 @@ impl Render for ClipPanel {
         let bpm = c.wb.unwrap_or_else(|| song.tempo.as_ref().map_or(120.0, |m| m.bpm_at(c.span.s)));
         let many = self.group(cx).len();
         let left = div()
-            .id("clip-props-col").overflow_y_scroll().h_full()
+            .id("clip-props-col").overflow_y_scroll().scroll_bar("clip-props-col").h_full()
             .flex().flex_col().gap(theme::sp(1.5)).w(px(COL_W)).flex_none().p(theme::sp(2.5))
             .when(many > 1, |d| d.child(help(format!("{many} clips: Gain, fades and warp go to all of them"), theme::FG_2)))
             .child(row().child(label("Start")).child(boxed(self.field(F::Start), FIELD_W))
@@ -456,7 +457,7 @@ impl Render for ClipPanel {
         // An unwarped long file: Warp finds its beats (the web says so only then).
         let long = c.wb.is_none() && song.files.iter().find(|f| Some(&f.hash) == c.blob.as_ref()).is_some_and(|f| f.frames / song.rate.max(1.0) > editor_core::warp_plan::LOOP_SECONDS);
         let warp = div()
-            .id("clip-warp-col").overflow_y_scroll().h_full()
+            .id("clip-warp-col").overflow_y_scroll().scroll_bar("clip-warp-col").h_full()
             .flex().flex_col().gap(theme::sp(1.5)).w(px(WARP_W)).flex_none().p(theme::sp(2.5))
             .children(sound)
             .child(row()
@@ -539,7 +540,7 @@ impl ClipPanel {
                 })
         });
         div()
-            .id("clip-fx-col").overflow_y_scroll().h_full()
+            .id("clip-fx-col").overflow_y_scroll().scroll_bar("clip-fx-col").h_full()
             .flex().flex_col().gap(theme::sp(1.5)).w(px(FX_W)).flex_none().p(theme::sp(2.5))
             .child(row().child(div().font_weight(gpui::FontWeight::MEDIUM).child("Clip FX"))
                 .when(!v.app, |d| d.child(unit("· needs the Togeda app"))))

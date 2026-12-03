@@ -2,6 +2,7 @@
 //! picked in the Finder, with a tick each, and where their time goes) and Save as New Project…'s sheet (a name, and
 //! the selected time when there is one). Both only collect the choice and say it in an event; the shell does the
 //! work (shell/trackcopy.rs: the files, the engine, one Undo step) with `editor_core::trackcopy`.
+use crate::kit::ScrollBar;
 use crate::kit::{sheet, theme, Checkbox, FieldEvent, Push, Seg, TextField, Tone};
 use editor_core::trackcopy::{Place, Row, SavePlan, Source};
 use gpui::{App, Context, Entity, EventEmitter, FocusHandle, SharedString, Subscription, Window, div, prelude::*, px};
@@ -49,7 +50,7 @@ impl Render for TrackPickSheet {
         let n = self.on.len();
         let back = self.src.back.is_some();
         let title = if back { format!("Bring Back Tracks from “{}”", self.src.name) } else { format!("Import Tracks from “{}”", self.src.name) };
-        let mut list = div().id("pick-rows").flex().flex_col().gap(theme::sp(1.)).max_h(theme::sp(75.)).overflow_y_scroll();
+        let mut list = div().id("pick-rows").flex().flex_col().gap(theme::sp(1.)).max_h(theme::sp(75.)).overflow_y_scroll().scroll_bar("pick-rows");
         for (i, r) in self.rows.iter().enumerate() {
             let (id, view) = (r.id.clone(), cx.entity().downgrade());
             list = list.child(div().flex().items_center().gap(theme::sp(2.))

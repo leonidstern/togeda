@@ -13,6 +13,7 @@
 //! The Clip View's Clip FX column (web ui/ProcessView.tsx) is the same state seen from the clip: Choose Plug-in opens this
 //! panel, whose pick closes it again; Plug-in Window, Preview, Render, Cancel and This Clip / All Copies act from the
 //! column. The panel shows only while `shown`; its pick stays with the column until another is picked or it is canceled.
+use crate::kit::ScrollBar;
 use project::util::plural;
 use super::timeline_float::small;
 use super::Timeline;
@@ -552,7 +553,7 @@ impl Timeline {
         let body = div().flex().flex_col().gap(theme::sp(2.))
             .child(small(what, theme::FG_2))
             .child(query)
-            .child(div().id("process-list").h(px(LIST_H)).overflow_y_scroll().flex().flex_col().gap(px(theme::LINE_W))
+            .child(div().id("process-list").h(px(LIST_H)).overflow_y_scroll().scroll_bar("process-list").flex().flex_col().gap(px(theme::LINE_W))
                 .when(rows.is_empty(), |d| d.child(small(empty, theme::FG_3)))
                 .children(rows))
             .child(tools)

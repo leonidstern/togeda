@@ -19,6 +19,7 @@ pub mod paint;
 pub use editor_core::roll::prefs;
 pub use editor_core::roll::view;
 
+use crate::kit::ScrollBar;
 use crate::kit::{theme, Checkbox, Menu, MenuItem, Push, Select, Seg, Tone};
 use crate::kit::field::{FieldEvent, TextField};
 use gpui::Focusable;
@@ -983,7 +984,7 @@ impl RollView {
             Tab::Notes => self.notes_tab(d, window, cx),
             Tab::Tools => self.quantize_settings(d, cx),
         };
-        Some(div().id("roll-side").flex().flex_col().flex_none().w(px(SIDE_W)).h_full().overflow_y_scroll()
+        Some(div().id("roll-side").flex().flex_col().flex_none().w(px(SIDE_W)).h_full().overflow_y_scroll().scroll_bar("roll-side")
             .gap(theme::sp(1.5)).px(theme::sp(2.5)).py(theme::sp(2.))
             .border_r_1().border_color(theme::c(theme::EDGE)).bg(theme::c(theme::FILL_1))
             .text_size(px(theme::T_BASE))

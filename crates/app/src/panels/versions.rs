@@ -11,6 +11,7 @@
 //! A named version saved in an online project gets its mix for listening (B4, crates/app/src/online.rs): the line
 //! over the list says how far it is, and a version with a mix has Listen, which plays the mix to this person in the
 //! place of Preview (the banner then has Back only).
+use crate::kit::ScrollBar;
 use super::state::Doc;
 use crate::kit::{theme, FieldEvent, Menu, MenuItem, Push, TextField, Tone};
 use editor_core::versions as logic;
@@ -308,7 +309,7 @@ impl Render for VersionsPanel {
                 div().flex_1().px(theme::sp(3.)).py(theme::sp(3.)).text_size(px(theme::T_SM)).text_color(theme::c(theme::FG_2))
                     .child("No versions yet. Save Version… saves the project under a name.").into_any_element()
             } else {
-                div().id("versions-list").flex().flex_col().gap(theme::sp(2.)).px(theme::sp(2.5)).pt(theme::sp(1.5)).pb(theme::sp(4.)).overflow_y_scroll().flex_1().children(rows).into_any_element()
+                div().id("versions-list").flex().flex_col().gap(theme::sp(2.)).px(theme::sp(2.5)).pt(theme::sp(1.5)).pb(theme::sp(4.)).overflow_y_scroll().scroll_bar("versions-list").flex_1().children(rows).into_any_element()
             })
             .children(menu)
     }

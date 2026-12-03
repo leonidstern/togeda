@@ -9,6 +9,7 @@
 //!   slot can be, a line to ask Claude for a change, Revert and Done);
 //! - the Look menu (the foot's "Look: …", and Look › in the card's ··· and right-click menus): Auto, this project's,
 //!   Mine (a pick plays as a try until Keep), Edit Look, Save Look….
+use crate::kit::ScrollBar;
 use super::card::{self, pin_dot, tiny, tiny_said, Fit, COL_W};
 use super::*;
 use crate::kit::icon::{self, Icon};
@@ -700,7 +701,7 @@ impl DevicePanel {
         let row = |id: String, label: String, lit: bool| crate::info::tip(div().id(SharedString::from(id)), format!("{label}: click to put it on the card"))
             .flex().flex_none().items_center().h(px(theme::H_CTL_XS)).px(theme::sp(1.5)).rounded(px(theme::R1)).bg(theme::c(if lit { theme::FILL_3 } else { theme::FILL_1 }))
             .text_size(px(theme::T_XS)).text_color(theme::c(theme::FG_2)).child(label);
-        let mut list = div().id("fx-look-tray-list").flex().flex_col().gap(px(theme::LINE_W)).flex_1().min_h_0().overflow_y_scroll();
+        let mut list = div().id("fx-look-tray-list").flex().flex_col().gap(px(theme::LINE_W)).flex_1().min_h_0().overflow_y_scroll().scroll_bar("fx-look-tray-list");
         for i in off.iter().take(300) {
             let i = *i;
             list = list.child(row(format!("fx-tray-{}-{i}", s.key), params[i].name.clone(), false)

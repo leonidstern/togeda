@@ -5,6 +5,7 @@
 //! Versions lists the project's versions (name and time only, Leo's rule; no auto versions), Undo lists your undo
 //! steps, newest on top.
 //! Agent edits show as cards (agent_cards.rs) and Ask Agent runs the person's Claude Code (agent_state.rs). Not yet here: voice notes.
+use crate::kit::ScrollBar;
 use super::state::{Doc, DocEvent};
 use crate::kit::{theme, FieldEvent, MenuItem, Push, Seg, TextField, Tone};
 use gpui::{App, Context, Entity, Focusable, FontWeight, SharedString, Subscription, Window, div, prelude::*, px};
@@ -512,7 +513,7 @@ impl SidePanel {
                 })
         };
         let n_redo = redos.len() as i64;
-        let mut list = div().id("undo").flex().flex_col().gap(theme::sp(0.25)).px(theme::sp(2.5)).pt(theme::sp(0.5)).pb(theme::sp(3.)).overflow_y_scroll().flex_1().min_h_0();
+        let mut list = div().id("undo").flex().flex_col().gap(theme::sp(0.25)).px(theme::sp(2.5)).pt(theme::sp(0.5)).pb(theme::sp(3.)).overflow_y_scroll().scroll_bar("undo").flex_1().min_h_0();
         let mut i = 0;
         for (j, st) in redos.iter().rev().enumerate() { list = list.child(row(i, st.name.clone(), st.at, K::Redo, -(n_redo - j as i64))); i += 1; }
         // "Now": where the project is; what's above it, Redo can put back.

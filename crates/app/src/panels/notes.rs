@@ -3,6 +3,7 @@
 //! line, Backspace at the start and Delete at the end join lines, the arrows move between them. Every edit goes into
 //! the project's shared `notes` text as the smallest splice (editor_core::notes), so a collaborator typing at the
 //! same time keeps their words, and Undo skips it. Stems exports put it in Session info.txt.
+use crate::kit::ScrollBar;
 use super::state::{Doc, DocEvent};
 use crate::kit::{theme, FieldEvent, PastedLines, TextField};
 use gpui::{ClipboardItem, Context, Entity, EventEmitter, InteractiveElement, KeyDownEvent, Subscription, Window, div, prelude::*, px};
@@ -235,7 +236,7 @@ impl Render for NotesEditor {
             .capture_action(cx.listener(|this, _: &kf::Paste, _, cx| if this.whole(Whole::Paste, cx) { cx.stop_propagation() }))
             .capture_action(cx.listener(|this, _: &commands::Paste, _, cx| if this.whole(Whole::Paste, cx) { cx.stop_propagation() }))
             .capture_any_mouse_down(cx.listener(|this, _, _, cx| this.end_all(cx)))
-            .child(div().id("notes").relative().flex_1().min_h_0().py(theme::sp(1.)).overflow_y_scroll()
+            .child(div().id("notes").relative().flex_1().min_h_0().py(theme::sp(1.)).overflow_y_scroll().scroll_bar("notes")
                 // Lighter panels P-f (Leo 2026-12-03): fill-3 with no frame at rest, the accent ring while typed in.
                 .rounded(px(theme::R2)).bg(theme::c(theme::FILL_3)).border_1().border_color(if focused { theme::c(theme::ACCENT) } else { crate::kit::groove::clear() })
                 .text_size(px(theme::T_BASE)).cursor_text()

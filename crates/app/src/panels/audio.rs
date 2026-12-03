@@ -5,6 +5,7 @@
 //! many found with Rescan, Safe mode, sleeping, the project's missing ones, the heaviest). MIDI has its own menu of the
 //! same look (MIDI in the info bar, `pop` and `tab_row` here). Short settings text (Leo 2026-11-10): numbers and
 //! settings, a line only where something needs doing.
+use crate::kit::ScrollBar;
 use crate::audio::{self, AudioStatus, BUFFER_SIZES, ENGINE_RATES, HIGH_LATENCY_MS};
 use crate::kit::{theme, Checkbox, Push, Seg, Select};
 use crate::session::Live;
@@ -187,7 +188,7 @@ impl AudioMenu {
     /// Each dropout heard while playing, newest first: where, why; a click goes there (Ardour's xrun markers).
     fn drop_list(&self, cx: &mut Context<Self>) -> gpui::Stateful<gpui::Div> {
         let live = (self.live)(cx);
-        let mut list = div().id("drop-rows").flex().flex_col().max_h(theme::sp(33.)).overflow_y_scroll().child(line("Click one to go there."));
+        let mut list = div().id("drop-rows").flex().flex_col().max_h(theme::sp(33.)).overflow_y_scroll().scroll_bar("drop-rows").child(line("Click one to go there."));
         for (i, l) in self.status.drop_log.iter().rev().take(50).enumerate() {
             let beat = live.as_ref().map_or(0.0, |lv| lv.beat_of_frame(l.frame));
             let (bar, in_bar) = ((beat / 4.0).floor() as i64 + 1, beat % 4.0 + 1.0);
@@ -433,6 +434,6 @@ impl Render for AudioMenu {
             .on_key_down(cx.listener(|_, ev: &KeyDownEvent, _, cx| if ev.keystroke.key == "escape" { cx.emit(AudioEvent::Close) }))
             .child(tabs)
             .children(top)
-            .child(div().id("audio-page").flex_1().min_h_0().overflow_y_scroll().child(page))
+            .child(div().id("audio-page").flex_1().min_h_0().overflow_y_scroll().scroll_bar("audio-page").child(page))
     }
 }

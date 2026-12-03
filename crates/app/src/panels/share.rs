@@ -4,6 +4,7 @@
 //! listening with Copy Link. Nobody else edits a project (Leo 2026-12-03): no invites, roles or member list. The
 //! sentences and the work are `editor_core::share`; this file is the sheet. Review is Send for Review's sheet. An online project's owner also gets Stop Sharing… (`editor_core::stop_sharing`):
 //! a confirm with the online copy to Trash or deleted now, what this Mac lacks coming down, then the project is local.
+use crate::kit::ScrollBar;
 use crate::kit::{sheet, theme, Checkbox, Push, Select, Tone};
 use crate::panels::audio::LiveOf;
 use crate::panels::Doc;
@@ -394,7 +395,7 @@ impl ShareSheet {
                             .on_click(cx.listener(|this, _, _, cx| { if let Stage::Local(l) = &mut this.stage { l.choosing = !l.choosing; } cx.notify(); }))));
                 }
                 if l.choosing {
-                    let mut list = div().id("share-files").flex().flex_col().gap(theme::sp(1.)).max_h(theme::sp(50.)).overflow_y_scroll()
+                    let mut list = div().id("share-files").flex().flex_col().gap(theme::sp(1.)).max_h(theme::sp(50.)).overflow_y_scroll().scroll_bar("share-files")
                         .p(theme::sp(1.5)).rounded(px(theme::R2)).border_1().border_color(theme::c(theme::EDGE));
                     for (i, f) in plan.unused.iter().enumerate() {
                         let (hash, view) = (f.hash.clone(), view.clone());

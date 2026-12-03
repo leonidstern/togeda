@@ -1,5 +1,6 @@
 //! The Conform sheet (web ui/Picture.tsx ConformSheet): what changed between the earlier cut and the one playing, one
 //! line per shot (moved, new, gone, shifted) with the old and new timecode in full, then Conform and Cancel.
+use crate::kit::ScrollBar;
 use crate::kit::{sheet, theme, Push, Tone};
 use editor_core::picture_conform::{Change, Kind, Report};
 use gpui::{Context, EventEmitter, FocusHandle, Focusable, KeyDownEvent, SharedString, Window, div, prelude::*, px};
@@ -33,7 +34,7 @@ impl Focusable for ConformSheet { fn focus_handle(&self, _: &gpui::App) -> Focus
 impl Render for ConformSheet {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let r = &self.report;
-        let list = div().id("conform-changes").flex().flex_col().gap(theme::sp(1.)).max_h(theme::sp(75.)).overflow_y_scroll()
+        let list = div().id("conform-changes").flex().flex_col().gap(theme::sp(1.)).max_h(theme::sp(75.)).overflow_y_scroll().scroll_bar("conform-changes")
             .p(theme::sp(2.5)).rounded(px(theme::R2)).bg(theme::c(theme::PAGE))
             .children(r.changes.iter().enumerate().map(|(i, c)| row(i, c)));
         let body = div().flex().flex_col().gap(theme::sp(2.5))
