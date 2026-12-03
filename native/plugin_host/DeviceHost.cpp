@@ -91,6 +91,7 @@ struct ParamDesc {
     double min = 0, max = 1, def = 0;
     bool log = false;
     int steps = 0;
+    bool button = false;  // a momentary button: 1 while held, read On or Off
     std::vector<std::string> choices;
     double plain(double n) const {
         n = std::clamp(n, 0.0, 1.0);
@@ -108,6 +109,7 @@ struct ParamDesc {
             const size_t i = size_t(std::clamp(std::lround(v), 0L, long(choices.size()) - 1));
             return choices[i];
         }
+        if (button) return v >= 0.5 ? "On" : "Off";
         char b[48];
         const double a = std::fabs(v);
         std::snprintf(b, sizeof b, a >= 100 || steps > 1 ? "%.0f" : a >= 10 ? "%.1f" : "%.2f", v);
@@ -281,6 +283,9 @@ bool parse(const std::string& text, Program& p, std::string& err) {
         } else if (key == "choice") {
             if (p.params.empty() || p.params.back().choices.size() >= size_t(kMaxChoices)) return fail("a choice without a param, or more than 64");
             p.params.back().choices.push_back(rest(is));
+        } else if (key == "button") {
+            if (p.params.empty() || p.params.back().steps != 2) return fail("a button without a two-step param");
+            p.params.back().button = true;
         } else if (key == "node") {
             std::string k, opt;
             is >> k >> opt;

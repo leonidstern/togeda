@@ -1018,6 +1018,30 @@ int main() {
         check(!makeDevice("TDV1\nparam m 0 1 0 lin 2 - M\n" + [] { std::string c; for (int i = 0; i < 65; ++i) c += "choice x\n"; return c; }() + "source\n", 48000, 128, e4),
               "65 choices are refused");
     }
+    {  // ---- a momentary button: 1 while held (the card, or automation), 0 again on release, read as On/Off ----
+        std::string e5;
+        auto p = makeDevice("TDV1\nname B\nparam fire 0 1 0 lin 2 - Fire\nbutton\nnode gain -\nin 0 i p0 *\nin 1 k0\noutput 0\nsource\n", 48000, 128, e5);
+        check(p != nullptr, (std::string("a button knob loads") + (e5.empty() ? "" : ": " + e5)).c_str());
+        if (p) {
+            std::vector<float> l(128, 0.5f), r(128, 0.5f);
+            BlockTime t;
+            p->process(l.data(), r.data(), 128, t);  // the program starts playing
+            std::fill(l.begin(), l.end(), 0.5f);
+            p->automate(0, 1.0f);
+            p->process(l.data(), r.data(), 128, t);
+            float v = 0;
+            std::string text;
+            p->paramValue(0, v, text);
+            const bool held = l[0] == 0.5f && l[127] == 0.5f;
+            p->automate(0, 0.0f);
+            std::fill(l.begin(), l.end(), 0.5f);
+            p->process(l.data(), r.data(), 128, t);
+            check(held && l[0] == 0.0f && l[127] == 0.0f, "a button is 1 from the first frame it is held and 0 from the first after");
+            p->setParam(0, 1.0f);
+            p->paramValue(0, v, text);
+            check(text == "On", "a held button reads On");
+        }
+    }
     std::printf(failures ? "%d failed\n" : "all passed\n", failures);
     return failures ? 1 : 0;
 }

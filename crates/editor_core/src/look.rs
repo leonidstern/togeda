@@ -493,7 +493,7 @@ pub fn shared_in(root: &Path, skip: &Path, plugin: &str, name: &str, me: &str) -
 pub fn write_desk(desk: &Path, plugin: &str, name: &str, kit: bool, params: &[ParamData], base: Option<&Look>) -> std::io::Result<()> {
     std::fs::create_dir_all(desk)?;
     let ps: Vec<serde_json::Value> = params.iter().map(|p| serde_json::json!({
-        "id": p.id, "name": p.name, "unit": p.unit, "steps": p.steps, "range": p.range.map(|(a, b)| vec![a, b]), "choices": p.choices, "group": p.group,
+        "id": p.id, "name": p.name, "unit": p.unit, "steps": p.steps, "range": p.range.map(|(a, b)| vec![a, b]), "choices": p.choices, "group": p.group, "button": p.button,
     })).collect();
     std::fs::write(desk.join("params.json"), serde_json::to_string_pretty(&serde_json::json!({ "plugin": plugin, "name": name, "kit": kit, "params": ps }))?)?;
     let look = desk.join("look.toml");

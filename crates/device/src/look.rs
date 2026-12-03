@@ -130,6 +130,8 @@ pub struct ParamData {
     pub range: Option<(f64, f64)>,
     pub choices: Vec<String>,
     pub group: Option<String>,
+    /// A device's momentary button: its toggle is pressed and held, not switched.
+    pub button: bool,
 }
 
 /// Which parameter a slot names: by id first, then by name (any case).

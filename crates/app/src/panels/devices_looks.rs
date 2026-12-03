@@ -110,7 +110,7 @@ impl DevicePanel {
             ParamData {
                 id: k.id.clone(), name: k.name.clone(), unit: info.get(&k.id).cloned().or_else(|| d.map(|p| p.unit.clone())).unwrap_or_default(),
                 steps: if k.steps > 0 { k.steps } else { d.map_or(0, |p| p.steps) }, range: d.and_then(|p| p.range),
-                choices: d.map(|p| p.choices.clone()).unwrap_or_default(), group: d.and_then(|p| p.group.clone()),
+                choices: d.map(|p| p.choices.clone()).unwrap_or_default(), group: d.and_then(|p| p.group.clone()), button: d.is_some_and(|p| p.button),
             }
         }).collect()
     }
@@ -205,7 +205,7 @@ impl DevicePanel {
                 Some(k) => self.knob_fit(t, s, &k, true, running, if p.kind == Kind::LargeKnob || p.at[2] >= 2.0 { Fit::Large(label, p.pinned) } else { Fit::Unit(label, p.pinned) }, cx),
                 None => div().into_any_element(),
             },
-            Kind::Toggle => match k { Some(k) => self.toggle_el(t, s, &k, label, p.pinned, running, cx), None => div().into_any_element() },
+            Kind::Toggle => match k { Some(k) => self.toggle_el(t, s, &k, label, p.pinned, cl.params.get(p.param.unwrap_or(0)).is_some_and(|d| d.button), running, cx), None => div().into_any_element() },
             Kind::TwoStep => match k { Some(k) => self.two_step_el(t, s, &k, &cl.params[p.param.unwrap_or(0)], running, cx), None => div().into_any_element() },
             Kind::Menu => match k { Some(k) => self.menu_el(t, s, &k, if sw < 2.0 * U { Some(String::new()) } else { label }, running, cx), None => div().into_any_element() },
             Kind::Field => match k { Some(k) => self.field_el(t, s, &k, label, running, cx), None => div().into_any_element() },
@@ -247,10 +247,11 @@ impl DevicePanel {
     }
 
     #[allow(clippy::too_many_arguments)]
-    fn toggle_el(&mut self, t: &Track, s: &FxSlot, k: &KnobView, label: Option<String>, pinned: bool, running: bool, cx: &mut Context<Self>) -> gpui::AnyElement {
-        let on = k.v >= 0.5;
+    fn toggle_el(&mut self, t: &Track, s: &FxSlot, k: &KnobView, label: Option<String>, pinned: bool, button: bool, running: bool, cx: &mut Context<Self>) -> gpui::AnyElement {
         let (tid, s2, k2) = (t.id.clone(), s.clone(), k.clone());
         let name = label.unwrap_or_else(|| pic::short_name(&k.name));
+        if button { return self.button_el(t, s, k, name, pinned, running, cx); }
+        let on = k.v >= 0.5;
         div().relative().size_full().flex().items_center().justify_center().px(theme::sp(0.5))
             .child(crate::info::tip(div().id(SharedString::from(format!("fx-toggle-{}-{}", s.key, k.i))), format!("{}: {}. Click to switch it.", k.name, if on { "on" } else { "off" }))
                 .role(gpui::Role::Switch).aria_label(SharedString::from(k.name.clone())).aria_toggled(if on { gpui::Toggled::True } else { gpui::Toggled::False })
@@ -260,6 +261,24 @@ impl DevicePanel {
                 .when(!running, |d| d.opacity(0.6))
                 .child(name)
                 .when(running, |d| d.on_mouse_down(MouseButton::Left, cx.listener(move |p, _: &MouseDownEvent, _, cx| { cx.stop_propagation(); p.set_param(&tid, &s2, &k2, if k2.v >= 0.5 { 0.0 } else { 1.0 }, cx) }))))
+            .when(pinned, |d| d.child(pin_dot()))
+            .into_any_element()
+    }
+
+    /// A device's momentary button (`button = true`): lit while the mouse holds it, 1 to the plug-in only then.
+    #[allow(clippy::too_many_arguments)]
+    fn button_el(&mut self, t: &Track, s: &FxSlot, k: &KnobView, name: String, pinned: bool, running: bool, cx: &mut Context<Self>) -> gpui::AnyElement {
+        let held = self.knob.as_ref().is_some_and(|d| d.held && d.track == t.id && d.key == s.key && d.i == k.i) || k.v >= 0.5;
+        let (tid, s2, k2) = (t.id.clone(), s.clone(), k.clone());
+        div().relative().size_full().flex().items_center().justify_center().px(theme::sp(0.5))
+            .child(crate::info::tip(div().id(SharedString::from(format!("fx-button-{}-{}", s.key, k.i))), format!("{}: hold to press (on while held).", k.name))
+                .role(gpui::Role::Button).aria_label(SharedString::from(k.name.clone())).aria_toggled(if held { gpui::Toggled::True } else { gpui::Toggled::False })
+                .flex().items_center().justify_center().w_full().h(px(theme::H_CTL_XS)).px(theme::sp(1.)).rounded(px(theme::R2))
+                .text_size(px(theme::T_MICRO)).whitespace_nowrap().overflow_hidden()
+                .bg(theme::c(if held { theme::ACCENT } else { theme::FILL_3 })).text_color(theme::c(if held { theme::WHITE } else { theme::FG }))
+                .when(!running, |d| d.opacity(0.6))
+                .child(name)
+                .when(running, |d| d.on_mouse_down(MouseButton::Left, cx.listener(move |p, _: &MouseDownEvent, _, cx| { cx.stop_propagation(); p.button_down(&tid, &s2, &k2, cx) }))))
             .when(pinned, |d| d.child(pin_dot()))
             .into_any_element()
     }

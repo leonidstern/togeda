@@ -14,6 +14,7 @@
 //! sample <name> <rate> <channels> <base64…>  (a sample's 16-bit audio, before the nodes that play it)
 //! param <id> <min> <max> <default> <lin|log> <steps> <unit|-> <label…>
 //! choice <text>            (a choice of the param above)
+//! button                   (the param above is a momentary button: 1 while held)
 //! node <kind> <option>     (option: a filter's type, an lfo's shape, a delay's longest time in ms…; `-` none)
 //! in <slot> <rpn…>         (an input of the node above)
 //! output <node>
@@ -51,6 +52,8 @@ pub struct Param {
     pub log: bool,
     pub steps: i64,
     pub choices: Vec<String>,
+    /// A momentary button (`button = true`): 1 while held on the card (or while automation holds it), else 0.
+    pub button: bool,
 }
 
 impl Param {
@@ -66,6 +69,7 @@ impl Param {
     }
     pub fn text(&self, plain: f64) -> String {
         if !self.choices.is_empty() { return self.choices.get(plain.round().max(0.0) as usize).cloned().unwrap_or_default(); }
+        if self.button { return if plain >= 0.5 { "On".into() } else { "Off".into() }; }
         let a = plain.abs();
         let n = if a >= 100.0 || self.steps > 1 { format!("{plain:.0}") } else if a >= 10.0 { format!("{plain:.1}") } else { format!("{plain:.2}") };
         if self.unit.is_empty() { n } else { format!("{n} {}", self.unit) }
@@ -273,12 +277,16 @@ pub fn read(src: &str) -> Result<Device, String> {
             if !ok_name(id) || taken(id) { return Err(e("names are lowercase letters, digits and _, and not in, sidechain, sr, beat, pi or out (nor note, freq, velocity or gate in an instrument)".into())); }
             let p = v.as_table().ok_or_else(|| e("must be a table, like { range = [0, 1], default = 0.5 }".into()))?;
             for k in p.keys() {
-                if !["range", "default", "unit", "curve", "step", "choices", "label"].contains(&k.as_str()) { return Err(e(format!("unknown key `{k}`"))); }
+                if !["range", "default", "unit", "curve", "step", "choices", "label", "button"].contains(&k.as_str()) { return Err(e(format!("unknown key `{k}`"))); }
             }
             let label = p.get("label").and_then(Value::as_str).map(|l| one_line(l.to_string())).unwrap_or_else(|| title(id));
             let unit = p.get("unit").and_then(Value::as_str).unwrap_or("").to_string();
             if unit.contains(char::is_whitespace) || unit.len() > 8 { return Err(e("unit is one short word (ms, Hz, dB, %)".into())); }
-            let param = if let Some(c) = p.get("choices") {
+            let param = if let Some(b) = p.get("button") {
+                if b.as_bool() != Some(true) { return Err(e("a momentary button is `button = true`".into())); }
+                if let Some(k) = p.keys().find(|k| !["button", "label"].contains(&k.as_str())) { return Err(e(format!("a button has only a label (1 while held, else 0), not `{k}`"))); }
+                Param { id: id.clone(), label, unit: String::new(), min: 0.0, max: 1.0, default: 0.0, log: false, steps: 2, choices: vec![], button: true }
+            } else if let Some(c) = p.get("choices") {
                 let c: Vec<String> = c.as_array().ok_or_else(|| e("choices is a list of words".into()))?.iter().map(|x| x.as_str().map(|s| one_line(s.to_string()))).collect::<Option<_>>().ok_or_else(|| e("choices is a list of words".into()))?;
                 if c.len() < 2 || c.len() > MAX_CHOICES { return Err(e(format!("2 to {MAX_CHOICES} choices"))); }
                 let d = match p.get("default") {
@@ -286,7 +294,7 @@ pub fn read(src: &str) -> Result<Device, String> {
                     Some(Value::String(s)) => c.iter().position(|x| x == s).ok_or_else(|| e(format!("default `{s}` isn't one of the choices")))? as f64,
                     Some(v) => num(v).map(f64::round).filter(|n| *n >= 0.0 && *n < c.len() as f64).ok_or_else(|| e("default is one of the choices".into()))?,
                 };
-                Param { id: id.clone(), label, unit: String::new(), min: 0.0, max: (c.len() - 1) as f64, default: d, log: false, steps: c.len() as i64, choices: c }
+                Param { id: id.clone(), label, unit: String::new(), min: 0.0, max: (c.len() - 1) as f64, default: d, log: false, steps: c.len() as i64, choices: c, button: false }
             } else {
                 let r = p.get("range").and_then(Value::as_array).filter(|a| a.len() == 2).and_then(|a| Some((num(&a[0])?, num(&a[1])?)))
                     .ok_or_else(|| e("needs range = [low, high]".into()))?;
@@ -300,7 +308,7 @@ pub fn read(src: &str) -> Result<Device, String> {
                 };
                 let d = p.get("default").and_then(num).unwrap_or(r.0);
                 if !d.is_finite() || d < r.0 || d > r.1 { return Err(e(format!("default {d} is outside its range"))); }
-                Param { id: id.clone(), label, unit, min: r.0, max: r.1, default: d, log, steps, choices: vec![] }
+                Param { id: id.clone(), label, unit, min: r.0, max: r.1, default: d, log, steps, choices: vec![], button: false }
             };
             params.push(param);
         }
@@ -766,7 +774,7 @@ fn midi_rules(src: &str, doc: &toml::Table, params: &[Param], tables: &[(String,
 pub fn look_params(params: &[Param], groups: &[(String, Vec<String>)]) -> Vec<look::ParamData> {
     params.iter().map(|p| look::ParamData {
         id: p.id.clone(), name: p.label.clone(), unit: p.unit.clone(), steps: if p.steps > 1 { p.steps } else { 0 },
-        range: Some((p.min, p.max)), choices: p.choices.clone(),
+        range: Some((p.min, p.max)), choices: p.choices.clone(), button: p.button,
         group: groups.iter().find(|(_, ids)| ids.contains(&p.id)).map(|(g, _)| g.clone()),
     }).collect()
 }
@@ -843,6 +851,7 @@ impl Device {
         for p in &self.params {
             o += &format!("param {} {} {} {} {} {} {} {}\n", p.id, p.min, p.max, p.default, if p.log { "log" } else { "lin" }, p.steps, if p.unit.is_empty() { "-" } else { &p.unit }, p.label);
             for c in &p.choices { o += &format!("choice {c}\n"); }
+            if p.button { o += "button\n"; }
         }
         for (i, b) in self.blocks.iter().enumerate() {
             let stage = &stages[usize::from(i >= self.post)];
@@ -1379,6 +1388,18 @@ out = { kind = \"mix\", dry = \"sq\", wet = \"verb * mix + voices_out * 0\" }\n"
         assert_eq!(choices_text(&["1/4".into(), "1/8".into(), "1/16 T".into()]), "1/4 | 1/8 | 1/16 T");
         let many: Vec<String> = (1..=40).map(|i| format!("S{i}")).collect();
         assert_eq!(choices_text(&many), "S1/S2/S3/S4/S5/S6/…/S40 (40 choices)");
+    }
+    #[test]
+    fn a_button_is_a_two_step_knob_held_at_1_and_its_card_knows() {
+        let d = read("name = \"X\"\n[params]\nfire = { button = true, label = \"Fire!\" }\n[blocks]\nr = { kind = \"record\", rec = \"fire\" }\nout = { kind = \"gain\", input = \"r\" }\n").unwrap();
+        let p = &d.params[0];
+        assert_eq!((p.button, p.steps, p.min, p.max, p.default, p.label.as_str()), (true, 2, 0.0, 1.0, 0.0, "Fire!"));
+        assert_eq!((p.text(1.0).as_str(), p.text(0.0).as_str()), ("On", "Off"));
+        assert!(d.program(None).contains("param fire 0 1 0 lin 2 - Fire!\nbutton\n"), "{}", d.program(None));
+        assert!(look_params(&d.params, &[])[0].button);
+        let bad = |x: &str| read(&format!("name = \"X\"\n[params]\nfire = {x}\n[blocks]\nout = {{ kind = \"gain\", db = \"fire\" }}\n")).unwrap_err();
+        assert!(bad("{ button = true, range = [0, 2] }").contains("a button has only a label"));
+        assert!(bad("{ button = 1 }").contains("button = true"));
     }
     #[test]
     fn a_knob_nothing_reads_is_named() {
