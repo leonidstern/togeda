@@ -16,18 +16,44 @@
 
 namespace bridge {
 
+// A sample line's audio (base64), decoded here so togeda-render needs nothing more than this file.
+static bool unbase64(const std::string& s, std::vector<uint8_t>& out) {
+    out.clear();
+    out.reserve(s.size() / 4 * 3);
+    uint32_t acc = 0;
+    int bits = 0;
+    for (char ch : s) {
+        int v;
+        if (ch >= 'A' && ch <= 'Z') v = ch - 'A';
+        else if (ch >= 'a' && ch <= 'z') v = ch - 'a' + 26;
+        else if (ch >= '0' && ch <= '9') v = ch - '0' + 52;
+        else if (ch == '+') v = 62;
+        else if (ch == '/') v = 63;
+        else if (ch == '=') break;
+        else return false;
+        acc = (acc << 6) | uint32_t(v);
+        bits += 6;
+        if (bits >= 8) { bits -= 8; out.push_back(uint8_t(acc >> bits)); acc &= (1u << bits) - 1; }
+    }
+    return true;
+}
+
 namespace {
 
 constexpr int kMaxParams = 32, kMaxNodes = 64, kMaxSlots = 8, kMaxTokens = 256, kStack = 32, kMaxVoices = 16;
 constexpr double kOutLimit = 4.0;  // +12 dBFS: a device never plays louder
 constexpr double kPi = 3.14159265358979323846;
 
-enum Kind : uint8_t { kGain, kMix, kPan, kFilter, kDelay, kAllpass, kComb, kLfo, kEnv, kFollower, kSaturate, kCompress, kSh, kSlew, kNoise, kOsc, kRule, kArp, kKinds };
+enum Kind : uint8_t { kGain, kMix, kPan, kFilter, kDelay, kAllpass, kComb, kLfo, kEnv, kFollower, kSaturate, kCompress, kSh, kSlew, kNoise, kOsc, kRule, kArp,
+                     kFm, kPluck, kImpulse, kResonator, kSample, kGrain, kWavetable, kKinds };
 struct KindInfo { const char* name; int inputs; };
 constexpr KindInfo kKindInfo[kKinds] = {
     {"gain", 2}, {"mix", 2}, {"pan", 2}, {"filter", 4}, {"delay", 3}, {"allpass", 3}, {"comb", 4},
     {"lfo", 3}, {"env", 5}, {"follower", 3}, {"saturate", 2}, {"compress", 7}, {"sh", 2}, {"slew", 2}, {"noise", 0}, {"osc", 3}, {"rule", 4}, {"arp", 3},
+    {"fm", 4}, {"pluck", 4}, {"impulse", 2}, {"resonator", 3}, {"sample", 4}, {"grain", 6}, {"wavetable", 3},
 };
+bool playsSample(int k) { return k == kSample || k == kGrain || k == kWavetable; }
+constexpr int kGrains = 16, kTableCycle = 2048;
 
 enum Op : uint8_t {
     oConst, oParam, oNode, oIn, oSide, oSr, oBeat, oNote, oFreq, oVel, oGate, oK, oRand,            // push
@@ -79,7 +105,9 @@ struct ParamDesc {
     }
 };
 
-struct NodeDesc { Kind kind; std::string option; double optNum = 0; std::vector<Expr> in; };
+struct NodeDesc { Kind kind; std::string option; double optNum = 0; std::vector<Expr> in; int sample = -1, sub = 0; };
+// A sample a device plays (DEV-14): mono or stereo at its own rate, as floats.
+struct SampleData { std::string name; double rate = 48000; int channels = 1; std::vector<float> pcm; size_t frames() const { return pcm.size() / size_t(channels); } };
 
 struct Program {
     std::string name, by, body, source;  // body: the text before `values`, as it came
@@ -92,6 +120,7 @@ struct Program {
     bool midi = false;        // notes in, notes out: `rule` and `arp` nodes (DEV-12)
     bool modulator = false;   // passes its sound through; only its `mod` outputs (DEV-13)
     std::vector<std::string> modNames;  // modulation outputs (DEV-13), -1..1 every kModStep frames
+    std::vector<SampleData> samples;    // DEV-14
     std::vector<Expr> mods;
     int voices = 1;
     std::vector<double> values;
@@ -113,7 +142,7 @@ bool num(const std::string& s, double& out) {
 
 // Reads and checks a program (crates/device's `program`). False with `err` when it doesn't check out.
 bool parse(const std::string& text, Program& p, std::string& err) {
-    if (text.size() > 512 * 1024) { err = "device too large"; return false; }
+    if (text.size() > 16 * 1024 * 1024) { err = "device too large"; return false; }
     std::istringstream lines(text);
     std::string line;
     if (!std::getline(lines, line) || line != "TDV1") { err = "not a Togeda device"; return false; }
@@ -139,6 +168,22 @@ bool parse(const std::string& text, Program& p, std::string& err) {
             else if (k == "midi") p.midi = true;
             else if (k == "modulator") p.modulator = true;
             else return fail("unknown kind");
+        }
+        else if (key == "sample") {
+            SampleData d;
+            std::string rate, ch, data;
+            is >> d.name >> rate >> ch >> data;
+            double r = 0, c = 0;
+            if (d.name.empty() || !num(rate, r) || r < 8000 || r > 384000 || !num(ch, c) || (c != 1 && c != 2) || p.samples.size() >= 16) return fail("bad sample");
+            for (const auto& o : p.samples) if (o.name == d.name) return fail("two samples of one name");
+            d.rate = r, d.channels = int(c);
+            std::vector<uint8_t> bytes;
+            if (!unbase64(data, bytes) || bytes.size() < 4) return fail("bad sample data");
+            d.pcm.resize(bytes.size() / 2);
+            for (size_t i = 0; i < d.pcm.size(); ++i) d.pcm[i] = float(int16_t(uint16_t(bytes[2 * i] | bytes[2 * i + 1] << 8))) / 32768.0f;
+            d.pcm.resize(d.pcm.size() - d.pcm.size() % size_t(d.channels));
+            if (d.pcm.empty()) return fail("an empty sample");
+            p.samples.push_back(std::move(d));
         }
         else if (key == "voices") { std::string s; is >> s; double v = 0; if (!num(s, v) || v < 1 || v > kMaxVoices || v != std::floor(v)) return fail("bad voices"); p.voices = int(v); }
         else if (key == "tail") { std::string s; is >> s; double v = 0; if (num(s, v)) p.tail = std::clamp(v, 0.0, 10.0); }
@@ -169,6 +214,11 @@ bool parse(const std::string& text, Program& p, std::string& err) {
             double v = 0;
             if (num(opt, v)) n.optNum = v;
             if (n.kind == kDelay) n.optNum = std::clamp(n.optNum, 1.0, 4000.0);
+            if (playsSample(n.kind)) {
+                for (size_t j = 0; j < p.samples.size(); ++j) if (p.samples[j].name == opt) n.sample = int(j);
+                if (n.sample < 0) return fail("no sample " + opt);
+            }
+            if (n.kind == kNoise) { const char* c[] = {"white", "pink", "brown", "blue", "violet"}; for (int j = 0; j < 5; ++j) if (opt == c[j]) n.sub = j; }
             if (n.kind == kAllpass || n.kind == kComb) n.optNum = std::clamp(n.optNum, 1.0, 1000.0);
             p.nodes.push_back(std::move(n));
         } else if (key == "in" || key == "mod") {
@@ -347,6 +397,10 @@ struct NodeState {
     int stage = 0;  // env: 0 off, 1 attack, 2 decay/sustain, 3 release
     double prevTrig = 0;
     uint32_t rnd = 0x9e3779b9u;
+    double z[2][7] = {};  // noise colors' filters
+    // A granular block's grains (allocated only for one): where it reads, its step, its age and length in samples, its pan.
+    struct Grain { double pos = 0, step = 0, age = 0, len = 0, l = 0, r = 0; bool on = false; };
+    std::vector<Grain> grains;
 };
 
 // An instrument's voice (DEV-11): the note it plays and whether a key or the sustain pedal holds it.
@@ -379,6 +433,8 @@ public:
                     st_[v][i].buf[0].assign(len, 0.0f);
                     st_[v][i].buf[1].assign(len, 0.0f);
                 }
+                if (n.kind == kPluck) st_[v][i].buf[0].assign(size_t(rate / 20) + 8, 0.0f);  // down to 20 Hz
+                if (n.kind == kGrain) st_[v][i].grains.assign(kGrains, {});
                 st_[v][i].rnd ^= uint32_t((i + 97 * v) * 2654435761u);
             }
         smoothCoef_ = msCoef(20, rate);
@@ -704,6 +760,8 @@ private:
             s.last[0] = s.last[1] = 0;
             s.prevTrig = 0;
             s.phase = 0;
+            std::memset(s.z, 0, sizeof s.z);
+            for (auto& g : s.grains) g.on = false;
         }
         for (auto& o : out_[k]) o = {0, 0};
     }
@@ -758,6 +816,18 @@ private:
         ns.buf[c][size_t(ns.w)] = std::isfinite(x) ? float(std::clamp(x, -kOutLimit * 4, kOutLimit * 4)) : 0.0f;
     }
     static void advance(NodeState& ns) DAW_NONBLOCKING { if (++ns.w >= int(ns.buf[0].size())) ns.w = 0; }
+    // A sample's value at a fractional frame, both channels (a mono one in each), straight between frames.
+    static void readSample(const SampleData& sd, double pos, bool wrap, std::array<double, 2>& out) DAW_NONBLOCKING {
+        const size_t n = sd.frames();
+        const size_t i0 = size_t(pos) % n;
+        const size_t i1 = i0 + 1 < n ? i0 + 1 : (wrap ? 0 : i0);
+        const double f = pos - std::floor(pos);
+        for (int c = 0; c < 2; ++c) {
+            const size_t ch = size_t(std::min(c, sd.channels - 1));
+            const double a = sd.pcm[i0 * size_t(sd.channels) + ch], b = sd.pcm[i1 * size_t(sd.channels) + ch];
+            out[size_t(c)] = a + (b - a) * f;
+        }
+    }
     static double rnd(NodeState& ns) DAW_NONBLOCKING {
         ns.rnd ^= ns.rnd << 13; ns.rnd ^= ns.rnd >> 17; ns.rnd ^= ns.rnd << 5;
         return double(ns.rnd) / 2147483648.0 - 1.0;
@@ -913,9 +983,165 @@ private:
                 break;
             }
             case kNoise:
-                out[0] = rnd(s);
-                out[1] = rnd(s);
+                for (int c = 0; c < 2; ++c) {
+                    const double w = rnd(s);
+                    double* b = s.z[c];
+                    double y = w;
+                    if (nd.sub == 1 || nd.sub == 3) {  // pink: Paul Kellet's filter (-3 dB an octave)
+                        b[0] = 0.99886 * b[0] + w * 0.0555179; b[1] = 0.99332 * b[1] + w * 0.0750759;
+                        b[2] = 0.96900 * b[2] + w * 0.1538520; b[3] = 0.86650 * b[3] + w * 0.3104856;
+                        b[4] = 0.55000 * b[4] + w * 0.5329522; b[5] = -0.7616 * b[5] - w * 0.0168980;
+                        y = (b[0] + b[1] + b[2] + b[3] + b[4] + b[5] + b[6] + w * 0.5362) * 0.11;
+                        b[6] = w * 0.115926;
+                        if (nd.sub == 3) { const double d = (y - s.last[c]) * 1.5; s.last[c] = y; y = d; }  // blue: pink, differentiated
+                    } else if (nd.sub == 2) {  // brown: leaky integral of white
+                        s.last[c] = 0.996 * s.last[c] + 0.004 * w * 8.0;
+                        y = std::clamp(s.last[c] * 2.5, -1.0, 1.0);
+                    } else if (nd.sub == 4) {  // violet: white, differentiated
+                        y = (w - s.last[c]) * 0.5;
+                        s.last[c] = w;
+                    }
+                    out[c] = y;
+                }
                 break;
+            case kFm: {
+                const double f = std::clamp(in[0][0], 0.0, 0.45 * sr_), ratio = std::clamp(in[1][0], 0.0, 64.0);
+                const double index = std::clamp(in[2][0], 0.0, 20.0), fb = std::clamp(in[3][0], 0.0, 1.0);
+                const double m = std::sin(2 * kPi * s.held + fb * kPi * s.level);
+                s.level = m;
+                const double y = std::sin(2 * kPi * s.phase + index * m);
+                s.phase += f / sr_;
+                s.phase -= std::floor(s.phase);
+                s.held += f * ratio / sr_;
+                s.held -= std::floor(s.held);
+                out[0] = out[1] = y;
+                break;
+            }
+            case kPluck: {
+                // Karplus-Strong (1983): a buffer of noise one period long, read back through a two-point average.
+                auto& b = s.buf[0];
+                const double n = double(b.size() - 4);
+                const double len = std::clamp(sr_ / std::max(in[0][0], 20.0), 2.0, n);
+                const double tone = std::clamp(in[3][0], 0.0, 1.0);
+                if (in[1][0] > 0.5 && s.prevTrig <= 0.5) {  // pluck: fill a period with noise, darker when tone is low
+                    double lp = 0;
+                    for (size_t i = 0; i < b.size(); ++i) { lp += (rnd(s) - lp) * (0.1 + 0.9 * tone); b[i] = float(lp); }
+                }
+                s.prevTrig = in[1][0];
+                const size_t sz = b.size();
+                double rp = double(s.w) - len;
+                while (rp < 0) rp += double(sz);
+                const size_t i0 = size_t(rp) % sz, i1 = (i0 + 1) % sz;
+                const double fr = rp - std::floor(rp);
+                const double y = b[i0] + (b[i1] - b[i0]) * fr;
+                const double g = std::pow(10.0, -3.0 / (std::max(in[2][0], 0.01) * sr_ / len));  // -60 dB after decay s
+                const double avg = 0.5 + 0.5 * tone;  // 1: no damping of the highs
+                const double fed = g * (avg * y + (1 - avg) * s.last[0]);
+                s.last[0] = y;
+                b[size_t(s.w)] = float(std::isfinite(fed) ? fed : 0.0);
+                s.w = int((size_t(s.w) + 1) % sz);
+                out[0] = out[1] = y;
+                break;
+            }
+            case kImpulse: {
+                double y = 0;
+                if (in[0][0] > 0.5 && s.prevTrig <= 0.5) y = 1;
+                s.prevTrig = in[0][0];
+                const double rate = std::clamp(in[1][0], 0.0, sr_ * 0.5);
+                if (rate > 0) { s.phase += rate / sr_; if (s.phase >= 1) { s.phase -= std::floor(s.phase); y = 1; } }
+                out[0] = out[1] = y;
+                break;
+            }
+            case kResonator: {
+                // One two-pole mode: rings at freq, -60 dB after decay s; an impulse in gives a sine of about 1 out.
+                const double f = std::clamp(in[1][0], 1.0, 0.45 * sr_), d = std::clamp(in[2][0], 0.001, 60.0);
+                if (f != s.fc || d != s.fq) {
+                    s.fc = f, s.fq = d;
+                    const double r = std::pow(10.0, -3.0 / (d * sr_)), th = 2 * kPi * f / sr_;
+                    s.a1 = 2 * r * std::cos(th), s.a2 = -r * r, s.a3 = std::sin(th);
+                }
+                for (int c = 0; c < 2; ++c) {
+                    const double y = s.a3 * in[0][c] + s.a1 * s.ic1[c] + s.a2 * s.ic2[c];
+                    s.ic2[c] = s.ic1[c];
+                    s.ic1[c] = std::isfinite(y) ? y : 0.0;
+                    out[c] = s.ic1[c];
+                }
+                break;
+            }
+            case kSample: {
+                const SampleData& sd = prog->samples[size_t(nd.sample)];
+                const double frames = double(sd.frames()), speed = std::clamp(in[1][0], -16.0, 16.0);
+                const bool loop = in[3][0] > 0.5;
+                if (in[0][0] > 0.5 && s.prevTrig <= 0.5) {
+                    s.phase = std::clamp(in[2][0], 0.0, 1.0) * frames;
+                    if (speed < 0 && in[2][0] <= 0) s.phase = frames - 1;
+                    s.stage = 1;
+                }
+                s.prevTrig = in[0][0];
+                out[0] = out[1] = 0;
+                if (s.stage != 1) break;
+                if (loop) { s.phase = std::fmod(s.phase, frames); if (s.phase < 0) s.phase += frames; }
+                if (s.phase < 0 || s.phase >= frames) { s.stage = 0; break; }
+                readSample(sd, s.phase, loop, out);
+                s.phase += speed * sd.rate / sr_;
+                break;
+            }
+            case kGrain: {
+                const SampleData& sd = prog->samples[size_t(nd.sample)];
+                const double frames = double(sd.frames());
+                const double size = std::clamp(in[1][0], 5.0, 2000.0), density = std::clamp(in[2][0], 0.0, 400.0);
+                const double speed = std::clamp(in[3][0], -8.0, 8.0), spray = std::clamp(in[4][0], 0.0, 1.0), spread = std::clamp(in[5][0], 0.0, 1.0);
+                s.level += density / sr_;
+                if (s.level >= 1) {
+                    s.level -= std::floor(s.level);
+                    for (auto& g : s.grains) {
+                        if (g.on) continue;
+                        const double at = std::clamp(in[0][0] + spray * rnd(s) * 0.5, 0.0, 1.0);
+                        const double pan = std::clamp(spread * rnd(s), -1.0, 1.0);
+                        g = {at * (frames - 1), speed * sd.rate / sr_, 0, size * 0.001 * sr_, std::cos((pan + 1) * 0.25 * kPi), std::sin((pan + 1) * 0.25 * kPi), true};
+                        break;
+                    }
+                }
+                // Grains overlap about density × size of them at once: scaled so their sum stays near a single grain's level.
+                const double norm = 1.0 / std::sqrt(std::max(1.0, density * size * 0.001));
+                double l = 0, r = 0;
+                for (auto& g : s.grains) {
+                    if (!g.on) continue;
+                    const double w = 0.5 - 0.5 * std::cos(2 * kPi * g.age / g.len);  // Hann
+                    std::array<double, 2> x{0, 0};
+                    double p = std::fmod(g.pos, frames);
+                    if (p < 0) p += frames;
+                    readSample(sd, p, true, x);
+                    l += x[0] * w * g.l * std::sqrt(2.0);
+                    r += x[1] * w * g.r * std::sqrt(2.0);
+                    g.pos += g.step;
+                    if (++g.age >= g.len) g.on = false;
+                }
+                out[0] = l * norm;
+                out[1] = r * norm;
+                break;
+            }
+            case kWavetable: {
+                const SampleData& sd = prog->samples[size_t(nd.sample)];
+                const size_t total = sd.frames(), cyc = std::min<size_t>(kTableCycle, total), nc = std::max<size_t>(1, total / cyc);
+                const double dt = std::clamp(in[0][0], 0.0, 0.45 * sr_) / sr_;
+                double ph = s.phase + in[2][0];
+                ph -= std::floor(ph);
+                const double fpos = std::clamp(in[1][0], 0.0, 1.0) * double(nc - 1);
+                const size_t c0 = size_t(fpos), c1 = std::min(c0 + 1, nc - 1);
+                const double cf = fpos - double(c0), x = ph * double(cyc);
+                const size_t i0 = size_t(x) % cyc, i1 = (i0 + 1) % cyc;
+                const double xf = x - std::floor(x);
+                const auto at = [&](size_t c, size_t i) {
+                    const size_t k = (c * cyc + i) * size_t(sd.channels);
+                    return sd.channels == 2 ? 0.5 * (double(sd.pcm[k]) + double(sd.pcm[k + 1])) : double(sd.pcm[k]);
+                };
+                const double a = at(c0, i0) + (at(c0, i1) - at(c0, i0)) * xf, b = at(c1, i0) + (at(c1, i1) - at(c1, i0)) * xf;
+                s.phase += dt;
+                s.phase -= std::floor(s.phase);
+                out[0] = out[1] = a + (b - a) * cf;
+                break;
+            }
             case kOsc: {
                 // PolyBLEP saw and square (Välimäki and Huovilainen, 2007): no aliasing worth hearing up to a few kHz.
                 const double dt = std::clamp(in[0][0], 0.0, 0.45 * sr_) / sr_;

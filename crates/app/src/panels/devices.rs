@@ -521,6 +521,7 @@ impl DevicePanel {
         if inst && t.fx.iter().any(|s| s.inst) { return Err(format!("{} has an instrument already: swap it, or add another MIDI track.", t.name)); }
         let key = self.doc.update(cx, |d, _| d.edit.ed.new_id());
         let dev = my_device(p)?;
+        self.keep_device(&dev, cx);
         if dev.as_ref().is_some_and(|d| d.2) && !t.midi { return Err(format!("{} is a MIDI device: put it on a MIDI track.", p.name)); }
         let s = NewFx { key: key.clone(), plugin: if dev.is_some() { editor_core::devices::PLUGIN_ID.into() } else { p.id.clone() }, name: p.name.clone(), vendor: p.vendor.clone(), format: p.format.clone(), inst };
         let k = key.clone();
@@ -529,24 +530,29 @@ impl DevicePanel {
             if let Some(i) = index.filter(|_| !inst) { e.place_fx(t, &k, i, true); }
             // A device from My Devices goes in with its file: the project keeps it (issue #631, DEV-7).
             if let Some((state, params, midi)) = &dev {
-                e.set_fx_state(t, &k, editor_core::devices::PLUGIN_ID, state, params);
+                set_device(e, t, &k, state, params);
                 if *midi { e.set_fx_note_fx(t, &k, false); }
             }
         });
         self.sel = vec![key];
         Ok(())
     }
+    /// A device with samples is too large to keep inline: its settings go into the project's plug-in parts first.
+    fn keep_device(&mut self, dev: &Option<(String, Vec<project::edit::FxParam>, bool)>, cx: &mut Context<Self>) {
+        if let Some(part) = dev.as_ref().and_then(|d| editor_core::devices::part_of(&d.0)) { self.doc.update(cx, |d, _| d.edit.add_plugin_states([part])); }
+    }
     fn picked(&mut self, p: &PluginDesc, cx: &mut Context<Self>) {
         match self.pick.take() {
             Some(Pick::Swap(old)) => {
                 let key = self.doc.update(cx, |d, _| d.edit.ed.new_id());
                 let dev = match my_device(p) { Ok(d) => d, Err(why) => { self.doc.update(cx, |d, _| d.last_step = Some(why)); return cx.notify(); } };
+                self.keep_device(&dev, cx);
                 let s = NewFx { key: key.clone(), plugin: if dev.is_some() { editor_core::devices::PLUGIN_ID.into() } else { p.id.clone() }, name: p.name.clone(), vendor: p.vendor.clone(), format: p.format.clone(), inst: is_instrument(p) };
                 let k = key.clone();
                 self.write(&format!("Swap for {}", p.name), cx, |e, t| {
                     e.swap_fx(t, &old, &s);
                     if let Some((state, params, midi)) = &dev {
-                        e.set_fx_state(t, &k, editor_core::devices::PLUGIN_ID, state, params);
+                        set_device(e, t, &k, state, params);
                         if *midi { e.set_fx_note_fx(t, &k, false); }
                     }
                 });
@@ -582,6 +588,7 @@ impl DevicePanel {
                 let inst = is_instrument(&p);
                 let key = self.doc.update(cx, |d, _| d.edit.ed.new_id());
                 let dev = match my_device(&p) { Ok(d) => d, Err(why) => { self.doc.update(cx, |d, _| d.last_step = Some(why)); return cx.notify(); } };
+                self.keep_device(&dev, cx);
                 let s = NewFx { key: key.clone(), plugin: if dev.is_some() { editor_core::devices::PLUGIN_ID.into() } else { p.id.clone() }, name: p.name.clone(), vendor: p.vendor.clone(), format: p.format.clone(), inst };
                 // A MIDI device's new track is a MIDI track, named after it as an instrument's is.
                 let inst = inst || dev.as_ref().is_some_and(|d| d.2);
@@ -594,7 +601,7 @@ impl DevicePanel {
                         let t = if inst { e.add_midi_track(&name, None, last.as_deref()) } else { e.add_track(&name, None, last.as_deref()) };
                         e.add_fx(&t, &s, true);
                         if let Some((state, params, midi)) = &dev {
-                            e.set_fx_state(&t, &s.key, editor_core::devices::PLUGIN_ID, state, params);
+                            set_device(e, &t, &s.key, state, params);
                             if *midi { e.set_fx_note_fx(&t, &s.key, false); }
                         }
                         t
@@ -826,7 +833,7 @@ impl DevicePanel {
             // A device that came in with a project, into My Devices (DEV-7); never over a newer version there.
             let states = self.doc.read(cx).edit.plugin_states();
             if let Some(src) = t.fx.iter().find(|s| &s.key == key && s.plugin == editor_core::devices::PLUGIN_ID)
-                .and_then(|s| editor_core::chains::Chains::slot_state(s, states)).and_then(|st| editor_core::devices::info_of_state(&st)).map(|i| i.source) {
+                .and_then(|s| editor_core::chains::Chains::slot_state(s, states)).filter(|st| editor_core::devices::info_of_state(st).is_some()) {
                 let this = cx.entity().downgrade();
                 v.push(MenuItem::new("Save to My Devices", move |_, cx| {
                     let said = editor_core::devices::save_to_library(&src).unwrap_or_else(|e| e);
@@ -1173,7 +1180,12 @@ fn my_device(p: &PluginDesc) -> Result<Option<(String, Vec<project::edit::FxPara
     let dir = editor_core::devices::dir().ok_or("No home folder for My Devices.")?;
     let d = editor_core::devices::of_entry(&dir, &p.id).ok_or_else(|| format!("{} changed and doesn't check out: togeda device check shows why.", p.name))?;
     let (state, params) = editor_core::devices::slot_settings(&d);
-    // Checked before the slot goes in, so a program too big to keep never leaves a slot without it.
-    if state.len() > project::edit::kit::MAX_FX_STATE { return Err(format!("{} is too big to keep in the project: make it smaller.", p.name)); }
     Ok(Some((state, params, d.kind == "midi")))
+}
+
+/// Puts a device's settings into its slot: inline, or (samples in, DEV-14) by hash in the project's plug-in parts,
+/// which the caller filled first (`keep_device`).
+fn set_device(e: &mut project::edit::Editor, t: &str, k: &str, state: &str, params: &[project::edit::FxParam]) {
+    if state.len() <= project::edit::kit::MAX_FX_STATE { e.set_fx_state(t, k, editor_core::devices::PLUGIN_ID, state, params); }
+    else if let Some((h, _)) = editor_core::devices::part_of(state) { e.set_fx_state_hash(t, k, editor_core::devices::PLUGIN_ID, &h, params); }
 }

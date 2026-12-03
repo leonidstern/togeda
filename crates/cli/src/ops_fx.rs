@@ -171,7 +171,12 @@ pub fn preset_name(b64: Option<&str>) -> Option<String> {
 
 /// togeda.ts `storedState`: a slot's settings, inline or by hash in the file.
 pub fn stored_state(o: &Open, s: &FxSlot) -> Option<String> {
-    s.state.clone().or_else(|| s.state_hash.as_ref().and_then(|h| o.plugins.get(h)).map(|b| String::from_utf8_lossy(b).to_string()))
+    s.state.clone().or_else(|| s.state_hash.as_ref().and_then(|h| o.plugins.get(h)).map(|b| part_state(b)))
+}
+/// A plug-in part as settings (base64): the app keeps the bytes themselves, this command kept their base64 text.
+pub fn part_state(b: &[u8]) -> String {
+    let text = !b.is_empty() && b.iter().all(|c| c.is_ascii_alphanumeric() || b"+/=\r\n".contains(c));
+    if text { String::from_utf8_lossy(b).to_string() } else { crate::host::base64(b) }
 }
 /// `slotState`: what a plug-in gets here. A drum kit's `togeda-audio:` sounds need this folder's Audio Files.
 pub fn slot_state(o: &Open, s: &FxSlot) -> Result<Option<String>> {

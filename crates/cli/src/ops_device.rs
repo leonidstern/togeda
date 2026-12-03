@@ -34,6 +34,8 @@ fn read_file(what: &str) -> Result<(PathBuf, String)> {
 }
 
 fn check(src: &str) -> Result<Device> { device::read(src).map_err(|e| anyhow!("{e}")) }
+/// The same with its samples read from beside the file (else from `old`, the program the slot keeps) (DEV-14).
+fn check_at(src: &str, file: &Path, old: Option<&str>) -> Result<Device> { device::read_in(src, file.parent(), old).map_err(|e| anyhow!("{e}")) }
 
 fn summary(d: &Device) -> String {
     let knobs = d.params.iter().map(|p| if p.choices.is_empty() { format!("{} {}", p.label, p.text(p.default)) } else { format!("{} {}", p.label, p.choices.join("/")) }).collect::<Vec<_>>();
@@ -69,8 +71,19 @@ fn put(o: &mut Open, tid: &str, key: &str, d: &Device, values: Option<&[f64]>) -
     let params: Vec<FxParam> = d.params.iter().zip(&values).map(|(p, v)| FxParam {
         id: p.id.clone(), name: p.label.clone(), unit: p.unit.clone(), text: p.text(p.plain(*v)), steps: if p.steps > 1 { p.steps } else { 0 }, v: *v,
     }).collect();
-    o.ed.set_fx_state(tid, key, device::PLUGIN_ID, &base64(program.as_bytes()), &params)
+    let b64 = base64(program.as_bytes());
+    if b64.len() <= togeda_project::edit::kit::MAX_FX_STATE { return o.ed.set_fx_state(tid, key, device::PLUGIN_ID, &b64, &params); }
+    // A device with samples is kept in the file's plug-in parts, by hash, as large plug-in settings are.
+    if b64.len() > MAX_PROGRAM { return false; }
+    let hash = sha256_hex(program.as_bytes());
+    o.plugins.insert(hash.clone(), program.into_bytes());
+    o.parts_changed = true;
+    o.ed.set_fx_state_hash(tid, key, device::PLUGIN_ID, &hash, &params);
+    true
 }
+/// The most a device's settings may be (base64), samples in: what the engine reads.
+const MAX_PROGRAM: usize = 16 * 1024 * 1024;
+fn sha256_hex(b: &[u8]) -> String { use sha2::Digest; sha2::Sha256::digest(b).iter().map(|x| format!("{x:02x}")).collect() }
 
 /// Values for a new version: a knob with the same name and kind keeps its setting, as the slot has it now (a knob
 /// turned since the program was written), else as the program last saved it.
@@ -99,8 +112,8 @@ fn device_op(o: &mut Open, a: &Args) -> Result<Out> {
         "add" => {
             let what = args.join(" ");
             if what.is_empty() { bail!("device <project> <track> add <file or My Devices name> [--at n]"); }
-            let (_, src) = read_file(&what)?;
-            let d = check(&src)?;
+            let (file, src) = read_file(&what)?;
+            let d = check_at(&src, &file, None)?;
             let inst = d.kind == "instrument";
             if d.kind == "midi" && !tr.midi { bail!("{} is a MIDI device: put it on a MIDI track (togeda midi-track)", d.name); }
             if inst && !tr.midi { bail!("{} is an instrument: put it on a MIDI track (togeda midi-track)", d.name); }
@@ -117,12 +130,12 @@ fn device_op(o: &mut Open, a: &Args) -> Result<Out> {
         "edit" => {
             let s = device_slot(&cur(o), args.first().map_or("", |x| x))?.clone();
             let file = args.get(1).ok_or_else(|| anyhow!("device <project> <track> edit <n> <file>"))?;
-            let (_, src) = read_file(file)?;
+            let (file, src) = read_file(file)?;
             let old = program_of(o, &s).unwrap_or_default();
             let was = device::source_of(&old).and_then(|x| device::read(x).ok());
             // Every saved change is a new version (DEV-7).
             let v = check(&src)?.version.max(was.as_ref().map_or(0, |w| w.version + 1));
-            let d = check(&device::with_version(&src, v))?;
+            let d = check_at(&device::with_version(&src, v), &file, Some(&old))?;
             let vals = carried(&old, &d, &s.params);
             if !put(o, &tid, &s.key, &d, Some(&vals)) { bail!("the device is too large to keep in the project"); }
             if s.name != d.name { o.ed.rename_fx(&tid, &s.key, &d.name); }
@@ -134,9 +147,9 @@ fn device_op(o: &mut Open, a: &Args) -> Result<Out> {
             o.read_only = true;
             let s = device_slot(&cur(o), args.first().map_or("", |x| x))?.clone();
             let p = program_of(o, &s).ok_or_else(|| anyhow!("{} has no device file saved yet", s.name))?;
-            let src = device::source_of(&p).ok_or_else(|| anyhow!("{} has no device file saved", s.name))?.to_string();
+            if device::source_of(&p).is_none() { bail!("{} has no device file saved", s.name); }
             if dry() { return t(format!("would save {} to My Devices", s.name)); }
-            let (to, said) = device::save_to(&library_dir(), &src).map_err(|e| anyhow!("{e}"))?;
+            let (to, said) = device::save_program_to(&library_dir(), &p).map_err(|e| anyhow!("{e}"))?;
             t(format!("{said}: {}", to.display()))
         }
         "map" | "unmap" => {
@@ -213,21 +226,22 @@ pub fn global(rest: &[String]) -> Option<Result<String>> {
                 Ok(if l.is_empty() { format!("no devices in {}", library_dir().display()) } else { l.join("\n") })
             }
             "check" => {
-                let (_, src) = read_file(a.pos.first().map_or("", |x| x))?;
-                let d = check(&src)?;
+                let (file, src) = read_file(a.pos.first().map_or("", |x| x))?;
+                let d = check_at(&src, &file, None)?;
                 Ok(if a.has("program") { d.program(None) } else { format!("ok: {}", summary(&d)) })
             }
             "save" => {
-                let (_, src) = read_file(a.pos.first().map_or("", |x| x))?;
-                let d = check(&src)?;
+                let (file, src) = read_file(a.pos.first().map_or("", |x| x))?;
+                let d = check_at(&src, &file, None)?;
                 let to = library_dir().join(format!("{}.togeda-device", device::file_stem(&d.name)));
                 if dry() { return Ok(format!("would save to My Devices: {}", to.display())); }
-                let (to, said) = device::save_to(&library_dir(), &src).map_err(|e| anyhow!("{e}"))?;
+                let audio: Vec<_> = d.samples.iter().filter_map(|x| Some((x.name.clone(), x.audio.clone()?))).collect();
+                let (to, said) = device::save_to(&library_dir(), &src, &audio).map_err(|e| anyhow!("{e}"))?;
                 Ok(format!("{said}: {}", to.display()))
             }
             "test" => {
-                let (_, src) = read_file(a.pos.first().map_or("", |x| x))?;
-                let d = check(&src)?;
+                let (file, src) = read_file(a.pos.first().map_or("", |x| x))?;
+                let d = check_at(&src, &file, None)?;
                 // A fresh name, created only if nothing is there (never another file through a planted link).
                 let tmp = std::env::temp_dir().join(format!("togeda-device-{}-{}.tdv", std::process::id(), togeda_project::util::uuid_v4()));
                 { use std::io::Write; std::fs::OpenOptions::new().write(true).create_new(true).open(&tmp)?.write_all(d.program(None).as_bytes())?; }

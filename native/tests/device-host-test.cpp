@@ -12,6 +12,10 @@
 // - A MIDI device (DEV-12) makes its rules' notes at their delays and lets each go when the played note ends; its arp
 //   steps through held notes on the beat.
 //
+// - The sources (DEV-15): impulse ticks at its rate, a resonator rung by it rings at its pitch and dies away, pluck
+//   repeats one period, fm with index 0 is a sine, noise colors tilt as named, a sample plays its frames and stops,
+//   a wavetable morphs between its cycles, grains stay finite and spread across the sides.
+//
 //   device-host-test
 #include <cmath>
 #include <cstdio>
@@ -19,6 +23,7 @@
 #include <vector>
 
 #include "DeviceHost.h"
+#include "Util.h"
 
 using namespace bridge;
 
@@ -101,6 +106,34 @@ float peak(const std::vector<float>& x, int from, int to) {
     float m = 0;
     for (int i = from; i < to; ++i) m = std::max(m, std::fabs(x[size_t(i)]));
     return m;
+}
+
+// A program's `sample` line for 16-bit values (as crates/device writes it).
+std::string sampleLine(const std::string& name, int rate, int ch, const std::vector<float>& v) {
+    std::vector<uint8_t> b;
+    for (float x : v) { const auto i = uint16_t(int16_t(std::lround(std::clamp(x, -1.0f, 0.99997f) * 32768.0f))); b.push_back(uint8_t(i & 255)); b.push_back(uint8_t(i >> 8)); }
+    return "sample " + name + " " + std::to_string(rate) + " " + std::to_string(ch) + " " + base64Encode(b) + "\n";
+}
+// One block's output, `frames` long, with no input.
+std::vector<float> source(const std::string& nodes, int frames, std::vector<float>* right = nullptr, const std::string& head = "") {
+    std::string err;
+    auto p = makeDevice("TDV1\nname S\n" + head + nodes + "source\n", 48000, 128, err);
+    if (!p) { std::printf("  (%s)\n", err.c_str()); return {}; }
+    std::vector<float> l(size_t(frames), 0.0f), r(size_t(frames), 0.0f);
+    run(*p, l, r);
+    if (right) *right = r;
+    return l;
+}
+int crossings(const std::vector<float>& x, int from, int to) {
+    int n = 0;
+    for (int i = from + 1; i < to; ++i) n += (x[size_t(i - 1)] < 0) != (x[size_t(i)] < 0);
+    return n;
+}
+// How rough a sound is: the mean step between samples over its RMS (white noise about 1.4, darker less).
+double roughness(const std::vector<float>& x) {
+    double d = 0, e = 0;
+    for (size_t i = 1; i < x.size(); ++i) { d += std::fabs(x[i] - x[i - 1]); e += double(x[i]) * x[i]; }
+    return d / double(x.size()) / std::sqrt(e / double(x.size()) + 1e-20);
 }
 
 }  // namespace
@@ -297,6 +330,58 @@ int main() {
         check(!makeDevice("TDV1\nkind modulator\nnode lfo sine\nin 0 k1\nin 1 k0\nin 2 k0\nsource\n", 48000, 512, err), "a modulator with no mods is refused");
         check(!makeDevice("TDV1\nkind instrument\nnode osc sine\nin 0 vf\nin 1 k0.5\nin 2 k0\noutput 0\nmod a k1\nsource\n", 48000, 512, err), "an instrument with mods is refused");
         check(!makeDevice("TDV1\nnode gain -\nin 0 i\nin 1 k0\noutput 0\nmod a vn\nsource\n", 48000, 512, err), "a mod can't read a note");
+    }
+    {  // ---- the sources (DEV-15) ----
+        const auto imp = source("node impulse -\nin 0 k0\nin 1 k100\noutput 0\n", 4800);
+        int ticks = 0;
+        for (float x : imp) ticks += x == 1.0f;
+        check(ticks >= 9 && ticks <= 10, "impulse ticks 100 times a second");
+        const auto res = source("node impulse -\nin 0 k1\nin 1 k0\nnode resonator -\nin 0 n0\nin 1 k1000\nin 2 k0.5\noutput 1\n", 24000);
+        check(!res.empty() && std::abs(crossings(res, 0, 4800) - 200) <= 2, "a resonator rung once rings at its pitch");
+        check(!res.empty() && peak(res, 0, 480) > 0.5f && peak(res, 23520, 24000) < peak(res, 0, 480) * 0.01f, "and dies away in its decay");
+        const auto pl = source("node pluck -\nin 0 k480\nin 1 k1\nin 2 k2\nin 3 k1\noutput 0\n", 4800);
+        double dot = 0, e = 0;
+        for (int i = 1000; i < 2000; ++i) { dot += double(pl[size_t(i)]) * pl[size_t(i + 100)]; e += double(pl[size_t(i)]) * pl[size_t(i)]; }
+        check(!pl.empty() && e > 1 && dot / e > 0.95, "pluck repeats one period (480 Hz: 100 frames)");
+        const auto fm = source("node fm -\nin 0 k440\nin 1 k2\nin 2 k0\nin 3 k0\noutput 0\n", 1024);
+        double most = 0;
+        for (int i = 0; i < 1024; ++i) most = std::max(most, std::fabs(fm[size_t(i)] - std::sin(2 * M_PI * 440.0 * i / 48000.0)));
+        check(!fm.empty() && most < 1e-4, "fm with index 0 is a sine");
+        const auto fm2 = source("node fm -\nin 0 k440\nin 1 k2\nin 2 k5\nin 3 k0.3\noutput 0\n", 1024);
+        check(!fm2.empty() && crossings(fm2, 0, 1024) > crossings(fm, 0, 1024) * 2 && peak(fm2, 0, 1024) <= 1.0f, "a deep index adds partials, still within -1..1");
+        double r[5];
+        const char* colors[] = {"white", "pink", "brown", "blue", "violet"};
+        for (int c = 0; c < 5; ++c) r[c] = roughness(source(std::string("node noise ") + colors[c] + "\noutput 0\n", 48000));
+        check(r[2] < r[1] && r[1] < r[0] && r[0] < r[4] && r[3] > r[1], "noise colors: brown, pink, white, violet from dark to bright; blue brighter than pink");
+        // A sample of 300 frames at the engine's rate plays them once, from the trigger on.
+        std::vector<float> v(300);
+        for (int i = 0; i < 300; ++i) v[size_t(i)] = float(i % 50) / 100.0f - 0.25f;
+        const std::string smp = sampleLine("hit", 48000, 1, v);
+        std::vector<float> right;
+        const auto sm = source("node sample hit\nin 0 k1\nin 1 k1\nin 2 k0\nin 3 k0\noutput 0\n", 600, &right, smp);
+        bool same = !sm.empty();
+        for (int i = 0; same && i < 300; ++i) same = std::fabs(sm[size_t(i)] - v[size_t(i)]) < 1e-4f && right[size_t(i)] == sm[size_t(i)];
+        check(same && peak(sm, 301, 600) == 0.0f, "a sample plays its frames, mono in both sides, and stops at its end");
+        const auto half = source("node sample hit\nin 0 k1\nin 1 k2\nin 2 k0\nin 3 k1\noutput 0\n", 600, nullptr, smp);
+        check(!half.empty() && std::fabs(half[10] - v[20]) < 1e-4f && peak(half, 450, 600) > 0.2f, "speed 2 skips every other frame and loop goes round");
+        check(source("node sample nope\nin 0 k1\nin 1 k1\nin 2 k0\nin 3 k0\noutput 0\n", 128, nullptr, smp).empty(), "a block naming no sample is refused");
+        // Two cycles: one at +0.5, one at -0.5; pos morphs between them.
+        std::vector<float> tab(4096);
+        for (int i = 0; i < 4096; ++i) tab[size_t(i)] = i < 2048 ? 0.5f : -0.5f;
+        const std::string wt = sampleLine("tab", 48000, 1, tab);
+        const auto w0 = source("node wavetable tab\nin 0 k100\nin 1 k0\nin 2 k0\noutput 0\n", 256, nullptr, wt);
+        const auto w1 = source("node wavetable tab\nin 0 k100\nin 1 k1\nin 2 k0\noutput 0\n", 256, nullptr, wt);
+        const auto wh = source("node wavetable tab\nin 0 k100\nin 1 k0.5\nin 2 k0\noutput 0\n", 256, nullptr, wt);
+        check(!w0.empty() && std::fabs(w0[100] - 0.5f) < 1e-3f && std::fabs(w1[100] + 0.5f) < 1e-3f && std::fabs(wh[100]) < 1e-3f, "a wavetable's pos morphs through its cycles");
+        std::vector<float> noise(48000);
+        uint32_t z = 1;
+        for (auto& x : noise) { z = z * 1664525u + 1013904223u; x = float(int32_t(z)) / 4294967296.0f; }
+        std::vector<float> gr;
+        const auto gl = source("node grain cloud\nin 0 k0.5\nin 1 k50\nin 2 k40\nin 3 k1\nin 4 k0.2\nin 5 k1\noutput 0\n", 48000, &gr, sampleLine("cloud", 48000, 1, noise));
+        double diff = 0;
+        bool fine = !gl.empty();
+        for (size_t i = 0; fine && i < gl.size(); ++i) { fine = std::isfinite(gl[i]) && std::fabs(gl[i]) < 2; diff += std::fabs(gl[i] - gr[i]); }
+        check(fine && peak(gl, 4800, 48000) > 0.05f && diff > 100, "grains stay finite, sound, and spread across the sides");
     }
     std::printf(failures ? "%d failed\n" : "all passed\n", failures);
     return failures ? 1 : 0;

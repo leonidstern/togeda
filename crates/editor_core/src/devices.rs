@@ -50,7 +50,8 @@ pub fn as_plugins(dir: &Path) -> Vec<applink::msg::PluginDesc> {
 pub fn of_entry(dir: &Path, id: &str) -> Option<Device> {
     let stem = id.strip_prefix(MINE)?;
     if stem.contains(['/', '\\']) { return None; }
-    device::read(&read_file(&dir.join(format!("{stem}.togeda-device")))?).ok()
+    // Its samples come from beside it (DEV-14).
+    device::read_in(&read_file(&dir.join(format!("{stem}.togeda-device")))?, Some(dir), None).ok()
 }
 
 /// What a slot keeps for `d`: its settings (base64 of the program, defaults in) and its parameters.
@@ -62,6 +63,14 @@ pub fn slot_settings(d: &Device) -> (String, Vec<FxParam>) {
         id: p.id.clone(), name: p.label.clone(), unit: p.unit.clone(), text: p.text(p.plain(*v)), steps: if p.steps > 1 { p.steps } else { 0 }, v: *v,
     }).collect();
     (base64::engine::general_purpose::STANDARD.encode(program.as_bytes()), params)
+}
+
+/// A device's settings too large to keep inline (samples in, DEV-14) as a plug-in part: its hash and bytes.
+pub fn part_of(state: &str) -> Option<(String, Vec<u8>)> {
+    use base64::Engine;
+    if state.len() <= project::edit::kit::MAX_FX_STATE { return None; }
+    let b = base64::engine::general_purpose::STANDARD.decode(state.trim()).ok()?;
+    Some((project::audio::sha256_hex(&b), b))
 }
 
 /// What a device slot's card says about it, read from the slot's settings (base64 of the program).
@@ -81,10 +90,13 @@ pub fn info_of_state(state: &str) -> Option<SlotInfo> {
     Some(SlotInfo { outputs: d.mods.iter().map(|m| m.0.clone()).collect(), name: d.name, by: d.by, version: d.version, about: d.about, source })
 }
 
-/// A project's device into My Devices (the card's Save to My Devices): what to tell the person.
-pub fn save_to_library(source: &str) -> Result<String, String> {
+/// A project's device into My Devices (the card's Save to My Devices), from the slot's settings (base64 of the
+/// program, so its samples go back beside it as WAV files): what to tell the person.
+pub fn save_to_library(state: &str) -> Result<String, String> {
+    use base64::Engine;
     let dir = dir().ok_or("No home folder for My Devices.")?;
-    let (to, said) = device::save_to(&dir, source)?;
+    let program = base64::engine::general_purpose::STANDARD.decode(state.trim()).ok().and_then(|b| String::from_utf8(b).ok()).ok_or("Its settings don't read.")?;
+    let (to, said) = device::save_program_to(&dir, &program)?;
     let name = to.file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_default();
     Ok(match said { "already in My Devices" => format!("{name} is already in My Devices."), _ => format!("Saved {name} to My Devices.") })
 }
