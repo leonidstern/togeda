@@ -27,33 +27,46 @@ int clickHits(int64_t from, int frames, const TempoMap* map, double bpm, int num
     const double q0 = quarterOf(double(from), map, bpm, rate);
     const double q1 = quarterOf(double(from + frames), map, bpm, rate);
     if (!(q1 > q0)) return 0;
+    // Which block hears a beat depends only on the beat and the frames, never on where the block starts: the beat
+    // at quarter `at` is on frame F, the last frame with quarterOf(F) <= at + kOn (a beat a hair before a frame, from
+    // rounding, is on it), and the block [from, from + frames) hears it when q0 <= at + kOn < q1. Each beat's
+    // quarter is worked out the same way in every block (canon), so every beat is heard exactly once, on the same
+    // frame at any block size (EB-TM5), also across a signature change.
+    constexpr double kOn = 1e-7;  // quarters: 2.4e-3 frames at 120 BPM
+    auto canon = [&](double near, double& at, int& idx, int& bn, double& beat) {
+        int bd = den;
+        double bs = 0;
+        bn = num;
+        barOf(near, map, bn, bd, bs);
+        beat = 4.0 / bd;
+        const double k = std::round((near - bs) / beat);
+        at = bs + k * beat;
+        idx = int(k);
+    };
     int n = 0;
-    double q = q0;
+    double q = q0 - 1e-6;  // a beat on the block's first frame may sit up to kOn before q0
     for (int guard = 0; guard < 64 && n < max; ++guard) {
         int bn = num, bd = den;
         double bs = 0;
         barOf(q, map, bn, bd, bs);
-        const double beat = 4.0 / bd;
-        // The first beat at or after q (a beat a hair before it, from rounding, still counts as on it).
-        const double k = std::ceil((q - bs) / beat - 1e-7);
-        const double at = bs + k * beat;
-        // One tolerance for the search above, this edge and the frame below: a beat within kOn of a frame is on that
-        // frame, so a beat a hair before the block's end belongs to the next block, which finds it on its first
-        // frame (heard once, the same frame at any block size: EB-TM5).
-        const double kOn = 1e-7 * beat;
-        if (at >= q1 - kOn) break;
-        const int idx = int(std::lround(k));
-        // The last frame of the block at or before the beat, from the map itself: a tempo step inside the block
-        // would put a straight line through it frames off (EB-TM5, engine-behavior.md). About 11 looks a block.
+        double beat = 4.0 / bd;
+        // The next beat at or after q, then the same beat as every block names it: from its own bar (a beat on a bar
+        // line is the new bar's first, in the new signature).
+        double at = bs + std::ceil((q - bs) / beat) * beat;
+        int idx = 0;
+        canon(at + kOn, at, idx, bn, beat);
+        q = at + beat * 0.5;  // past this beat, before the next
+        if (at + kOn < q0) continue;  // an earlier block's
+        if (at + kOn >= q1) break;    // a later block's
+        // Its frame, from the map itself: a tempo step inside the block would put a straight line through it frames
+        // off (EB-TM5, engine-behavior.md). About 11 looks a block.
         int lo = 0, hi = frames - 1;
         while (lo < hi) {
             const int mid = (lo + hi + 1) / 2;
             if (quarterOf(double(from + mid), map, bpm, rate) <= at + kOn) lo = mid;
             else hi = mid - 1;
         }
-        const int off = lo;
-        out[n++] = {off, ((idx % bn) + bn) % bn == 0};
-        q = at + beat * 0.5;  // past this beat, before the next
+        out[n++] = {lo, ((idx % bn) + bn) % bn == 0};
     }
     return n;
 }

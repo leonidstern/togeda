@@ -754,7 +754,7 @@ void Player::route(const Snapshot& s, int64_t pos, int frames, const float* cons
         const bool isTap = mix && t == tap && tapL;
         // Unsmoothed and silent (muted or off the solo path): nothing below writes state, skip the gains.
         if (!sm && !isTap && (isReturn(tp) ? !(mix && returnOn(s, t)) : !(directOn(s, t) || sendsOn(s, t)))) continue;
-        Gains g = trackGains(s, tp, pos, frames, t, sm ? lv : nullptr);
+        Gains g = trackGains(s, tp, pos, frames, t, lv);
         TrackSmooth* ts = sm ? &sm[t] : nullptr;
         if (ts) smoothGains(g, *ts, laneOf(s, tp.volLane) || laneOf(s, tp.panLane) || laneOf(s, tp.vcaLane), alpha, frames);
         // Own output's gate: on/off as the snapshot says, or a fade from what
@@ -791,9 +791,9 @@ void Player::route(const Snapshot& s, int64_t pos, int frames, const float* cons
         // Send levels this block: flat, or (smoothed) a ramp from what was heard.
         float lvl[kMaxReturns], dlvl[kMaxReturns] = {};
         for (int r = 0; r < kMaxReturns; ++r) {
-            lvl[r] = tp.send[r];
-            if (!ts) continue;
             const float want = lv ? liveOr(s, lv, lv->send[t][r], t, tp.send[r]) : tp.send[r];
+            lvl[r] = want;  // unsmoothed: the live drag's level as it is
+            if (!ts) continue;
             if (!ts->set) ts->send[r] = want;
             const float end = approach(ts->send[r], want, alpha);
             lvl[r] = ts->send[r];

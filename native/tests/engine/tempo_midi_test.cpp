@@ -172,6 +172,30 @@ void tempoTests() {
             for (std::size_t k = 1; k < ref.size(); ++k) distinct = distinct && ref[k].f - ref[k - 1].f > 19000;
             check(agreeFine && distinct, "EB-TM5: beats just before whole frames are heard once, the same at 1 and 128 frames");
         }
+        // A tempo a hair off a whole one (120.000003 BPM): beat 4 lies within a hair of frame 96000, a block edge.
+        // It is heard once, on that frame, whether the edge is there or not (it was dropped: CodeRabbit on PR #666).
+        {
+            bool once4 = true;
+            for (const int block : {128, 64, 37, 1, 96000}) {
+                const auto hs = hitsOf(nullptr, 120.000003, 4, 4, 110000, block);
+                once4 = once4 && hs.size() == 5 && hs[4].f == 96000 && hs[4].accent;
+            }
+            check(once4, "EB-TM5: a beat within a hair of a block edge is never dropped, at any block size");
+        }
+        // A signature change on a block edge (4/4, then 3/8 from quarter 4 = frame 96000): the new bar's first click
+        // is heard, accented, then every eighth.
+        {
+            TempoMap m = steady(120.000003);
+            m.sigs = {{0, 4, 4}, {4, 3, 8}};
+            bool sigOk = true;
+            for (const int block : {128, 64, 37, 1}) {
+                const auto hs = hitsOf(&m, 120.000003, 4, 4, 96000 + 3 * 12000 + 100, block);
+                const double fq = 60.0 * kRate / 120.000003;  // frames a quarter
+                sigOk = sigOk && hs.size() == 8 && hs[4].f == 96000 && hs[4].accent && std::fabs(double(hs[5].f) - 4.5 * fq) < 1 &&
+                        !hs[5].accent && std::fabs(double(hs[7].f) - 5.5 * fq) < 1 && hs[7].accent;
+            }
+            check(sigOk, "EB-TM5: on a signature change at a block edge the new bar's first click is heard, accented");
+        }
         // 6/8 counts eighths: a hit every eighth, accent on every sixth.
         const auto h68 = hitsOf(nullptr, 120, 6, 8, 96000, 128);
         bool g68 = h68.size() == 8 && true;

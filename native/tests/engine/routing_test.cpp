@@ -431,6 +431,19 @@ int main() {
         check(near(mixed, 0.5f, 1e-4f) && near(in, 0.5f, 1e-4f),
               "EB-R8 a send dragged up live from zero is heard in its return's plug-in input, as in the mix");
     }
+    {  // Live drags without smoothing (renderInput's lv with no sm): the send's live level is used as it is.
+        Mix m;
+        m.track(0.5f);
+        const int a = m.ret(0);
+        m.s.seq = 9;
+        m.s.prepare();
+        daw::LiveControls lv;
+        lv.set(0, 2, 0.5f, 9);  // send to A dragged from 0 to 0.5
+        daw::RouteBuffers rb;
+        float l[128], r[128];
+        RT(daw::Player::renderInput(m.s, a, 0, l, r, 128, rb, nullptr, nullptr, &lv));
+        check(near(l[0], 0.25f) && near(l[127], 0.25f), "EB-R8 renderInput takes a live send level without smoothing");
+    }
     if (failures || knownBugs) std::fprintf(stderr, "%d failed, %d known bugs\n", failures, knownBugs);
     else std::puts("routing_test: all passed");
     return failures ? 1 : 0;
