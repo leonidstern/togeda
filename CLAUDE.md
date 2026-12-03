@@ -1641,6 +1641,9 @@ auto-numbered split names, and pencil waveform repair.
 - No Node parity checks (Leo 2026-12-02, web removal step 7): the TypeScript model's answers are frozen in
   `crates/fixtures` and `crates/snapshot/parity/out`, and the Rust tests compare with those; there is no TypeScript
   editor left to run against.
+- Sound on Linux (Leo 2026-12-03, "need sound on linux for our tests"): the native engine plays through ALSA
+  (`io/NativeOutAlsa.cpp`, libasound by dlopen, no build dependency) and falls back to the null clock with no sound
+  card; `TOGEDA_OUT_WAV=<file>` keeps what any output played, so tests in containers listen to real playback.
 - Never stretch or scan plug-ins on a real-time or main thread.
 - Code rules from Vercel's UI SDK (Leo 2026-12-02, G1 and G2 of the Vercel UI page HU5BLoKhwHvfSMhevBEU1P): a fix comes with
   a test that fails without it (one behavior per test, titled as a sentence, waiting on real conditions, never a

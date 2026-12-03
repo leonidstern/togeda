@@ -1,8 +1,8 @@
 // Where the native engine (NativeEngine.h) plays: the Mac's default output, or the output picked in Togeda's Audio
 // menu (setDevice), through Apple's output unit (it converts the engine's 48 kHz to the
-// device's rate when the device can't run at the engine's), or,
-// for tests and builds without audio, a clock that pulls the engine in real
-// time into nowhere (DAW_BRIDGE_NATIVE_OUT=null).
+// device's rate when the device can't run at the engine's); on Linux ALSA's device (NativeOutAlsa.cpp,
+// TOGEDA_OUT_DEVICE); or, for tests and computers without a sound card, a clock that pulls the engine in real
+// time into nowhere (DAW_BRIDGE_NATIVE_OUT=null). TOGEDA_OUT_WAV=<file> also keeps what any of them played.
 #pragma once
 
 #include <cstdint>
@@ -67,7 +67,8 @@ public:
     // the loop gear standing in for an interface that is also the output.
     using Speaker = std::function<void(const float* l, const float* r, int frames, uint64_t host)>;
     virtual void setTestSpeaker(std::function<uint64_t()> clock, Speaker speaker) { (void)clock, (void)speaker; }
-    // The system output when there is one (Mac), else the real-time null clock, fed at `rate` (the engine's).
+    // The system output when there is one (Mac, Linux with a sound card), else the real-time null clock, fed at
+    // `rate` (the engine's).
     // The Mac's asks the device to run at it (Ableton's way: the interface follows the engine's rate).
     static std::unique_ptr<NativeOut> make(bool null, int rate = 48000);
 };

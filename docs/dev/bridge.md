@@ -373,8 +373,11 @@ unit at 48 kHz float (Core Audio converts to the device's rate):
   looked up once (not on every edit); a missing one again at Play. Snapshot
   hand-over and transport as in the engine's player (`native/rt/player.cpp`). A file that
   isn't in the folder plays silent and is reported once; Play looks again.
-- `io/NativeOut.h`: the Mac output, or a real-time null clock
-  (`DAW_BRIDGE_NATIVE_OUT=null`, and always in the headless build) for tests.
+- `io/NativeOut.h`: the Mac output, ALSA on Linux (`io/NativeOutAlsa.cpp`: libasound opened at run time, so PipeWire
+  and PulseAudio through their ALSA plug-ins; `TOGEDA_OUT_DEVICE` picks the device, `none` the null clock), or a
+  real-time null clock (no sound card, and always in the headless build) for tests. `TOGEDA_OUT_WAV=<file>` keeps
+  what any of them played as a 32-bit float WAV, so a Linux test with no sound card listens to the real playback path
+  (`TOGEDA_OUT_WAV=heard.wav togeda-play <project>`; native-out-test checks it frame for frame).
 - Messages (only from the window's own connection): `nativeOn {project, buffer}`,
   `nativeBuffer {frames}` (answered by `nativeOut {out}`), `nativeOff`, `nativeSong {snap, sources}`, `nativePlay {from}`,
   `nativeStop`, `nativeLoop {on, start, end}`, `nativeLive {i, what, v}`;
