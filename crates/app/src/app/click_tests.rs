@@ -37,6 +37,10 @@ fn open_shell(cx: &mut TestAppContext) -> (Entity<Shell>, Entity<Timeline>, Enti
     cx.run_until_parked();
     let shell = host.read_with(cx, |h, _| h.shell.clone());
     let (t, d) = shell.read_with(cx, |s, _| (s.timeline(), s.doc().unwrap()));
+    // The side panel comes back as the editor's prefs (shared by every test, and on a Mac the real ones) left it: each
+    // test starts with it closed, so a Chat another test left open doesn't cover the timeline's right end.
+    shell.update(cx, |s, cx| s.set_side(None, cx));
+    cx.run_until_parked();
     (shell, t, d, cx, dir)
 }
 
