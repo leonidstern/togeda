@@ -2018,7 +2018,7 @@ static int deviceTest(int argc, char** argv) {
         else if (k == "--out") out = argv[++i];
         else if (k == "--bpm") bpm = std::atof(argv[++i]);
     }
-    if (!(bpm > 0)) bpm = 120;
+    if (!(bpm >= 1 && bpm <= 999)) return std::printf("{\"error\":\"--bpm must be 1 to 999\"}\n"), 2;
     const double rate = 48000;
     const int block = 256;
     std::string error;

@@ -336,7 +336,7 @@ pub fn global(rest: &[String]) -> Option<Result<String>> {
                 Ok(format!("{}\n{}\npeak {:.1} dBFS, RMS {:.1} dBFS, DC {:.4}, rings {:.2} s after {} (to -60 dBFS, heard up to {:.0} s after), CPU {:.2} % of a core (here){}{}",
                     summary(&d), said.join("\n"), f("peakDb"), f("rmsDb"), f("dc"), f("ringsSeconds"), if inst { "the last note" } else { "the input" }, d.tail + 4.0, f("cpuPercent"),
                     if notes.is_empty() { String::new() } else { format!("\n{}", notes.iter().map(|n| format!("! {n}")).collect::<Vec<_>>().join("\n")) },
-                    a.str("out").map_or(String::new(), |o| format!("\nwrote {o} (48 kHz stereo, 32-bit float WAV)"))))
+                    a.str("out").filter(|_| !dry()).map_or(String::new(), |o| format!("\nwrote {o} (48 kHz stereo, 32-bit float WAV)"))))
             }
             _ => unreachable!(),
         }
