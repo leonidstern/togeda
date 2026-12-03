@@ -615,10 +615,18 @@ fn midi_rules(src: &str, doc: &toml::Table, params: &[Param]) -> Result<(Vec<Blo
     let mut blocks = Vec::new();
     let mut total = 0;
     for r in rules {
-        let r = r.as_table().ok_or_else(|| at(src, "notes", "each [[notes]] is a table: pitch, velocity, delay, length, repeat, when".into()))?;
-        if let Some(k) = r.keys().find(|k| !["pitch", "velocity", "delay", "length", "repeat", "when"].contains(&k.as_str())) {
-            return Err(at(src, k, format!("[[notes]] has no `{k}` (it takes pitch, velocity, delay, length, repeat, when)")));
+        let r = r.as_table().ok_or_else(|| at(src, "notes", "each [[notes]] is a table: pitch, velocity, delay, length, repeat, when, on, hold".into()))?;
+        if let Some(k) = r.keys().find(|k| !["pitch", "velocity", "delay", "length", "repeat", "when", "on", "hold"].contains(&k.as_str())) {
+            return Err(at(src, k, format!("[[notes]] has no `{k}` (it takes pitch, velocity, delay, length, repeat, when, on, hold)")));
         }
+        // When it plays (the key going down, or its release) and whether its notes stop with the key.
+        let release = match r.get("on") {
+            None => false,
+            Some(v) => match v.as_str() { Some("press") => false, Some("release") => true, _ => return Err(at(src, "on", "on is \"press\" (the default) or \"release\"".into())) },
+        };
+        let hold = match r.get("hold") { None => false, Some(v) => v.as_bool().ok_or_else(|| at(src, "hold", "hold is true or false".into()))? };
+        if (release || hold) && doc.contains_key("arp") { return Err(at(src, if release { "on" } else { "hold" }, "an arp's notes already stop with the keys: `on` and `hold` are for rules without an [arp]".into())); }
+        if release && hold { return Err(at(src, "hold", "a release's notes come after the key is up: `hold` is for `on = \"press\"` rules".into())); }
         let repeat = match r.get("repeat") {
             None => 1,
             Some(v) => v.as_integer().filter(|n| (1..=MAX_REPEATS).contains(n)).ok_or_else(|| at(src, "repeat", format!("repeat is a whole number from 1 to {MAX_REPEATS}")))?,
@@ -630,7 +638,8 @@ fn midi_rules(src: &str, doc: &toml::Table, params: &[Param]) -> Result<(Vec<Blo
             let t = text(r.get(key), d, key).map_err(|m| at(src, key, m))?;
             inputs.push(input(key, t, NOTE_NAMES, key)?);
         }
-        blocks.push(Block { name: format!("notes{}", blocks.len() + 1), kind: "rule".into(), option: repeat.to_string(), inputs });
+        let option = format!("{repeat}{}{}", if hold { "h" } else { "" }, if release { "r" } else { "" });
+        blocks.push(Block { name: format!("notes{}", blocks.len() + 1), kind: "rule".into(), option, inputs });
     }
     if let Some(a) = doc.get("arp") {
         let a = a.as_table().ok_or_else(|| at(src, "arp", "`[arp]` is a table: order, rate, octaves, gate".into()))?;
@@ -992,6 +1001,11 @@ rate = 0.25
         let strum = read("name = \"X\"\nkind = \"midi\"\n[[notes]]\nlength = 2\n").unwrap();
         assert!(strum.program(None).contains("in 4 k2\n"));
         assert!(read("name = \"X\"\nkind = \"midi\"\n[[notes]]\nsize = 2\n").unwrap_err().contains("no `size`"));
+        // A rule on the key's release, and one whose notes stop with the key (DEV-12: rule options `r`, `h`).
+        let rel = read("name = \"X\"\nkind = \"midi\"\n[[notes]]\nrepeat = 16\nhold = true\n[[notes]]\non = \"release\"\npitch = \"note + 12\"\n").unwrap().program(None);
+        assert!(rel.contains("node rule 16h\n") && rel.contains("node rule 1r\n"), "{rel}");
+        assert!(read("name = \"X\"\nkind = \"midi\"\n[[notes]]\non = \"lift\"\n").unwrap_err().contains("\"press\" (the default) or \"release\""));
+        assert!(read("name = \"X\"\nkind = \"midi\"\n[[notes]]\nhold = true\n[arp]\n").unwrap_err().contains("already stop with the keys"));
         // Up to 64 repeats a rule, 256 notes of one played note in all.
         assert!(read("name = \"X\"\nkind = \"midi\"\n[[notes]]\nrepeat = 64\n").unwrap().program(None).contains("node rule 64\n"));
         assert!(read("name = \"X\"\nkind = \"midi\"\n[[notes]]\nrepeat = 65\n").unwrap_err().contains("from 1 to 64"));

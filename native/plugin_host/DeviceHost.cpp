@@ -44,6 +44,7 @@ static bool unbase64(const std::string& s, std::vector<uint8_t>& out) {
 namespace {
 
 constexpr int kMaxRepeats = 64, kRuleNotes = 256;  // a MIDI device's rule's repeats; notes of one played note in all
+constexpr int kRuleHold = 1, kRuleRelease = 2;       // a rule's flags (NodeDesc::sub)
 constexpr int kMaxParams = 32, kMaxNodes = 64, kMaxSlots = 9, kMaxTokens = 256, kStack = 32, kMaxVoices = 16;
 constexpr double kOutLimit = 4.0;  // +12 dBFS: a device never plays louder
 constexpr double kPi = 3.14159265358979323846;
@@ -295,6 +296,18 @@ bool parse(const std::string& text, Program& p, std::string& err) {
                 if (n.table < 0) return fail("no table " + opt);
             }
             if (n.kind == kRecord) n.optNum = std::clamp(n.optNum, 0.1, 30.0);
+            // A rule's option: its repeats, then `h` (its notes stop when the key is let go) and `r` (it plays on the
+            // key's release), as in `16h`.
+            if (n.kind == kRule) {
+                char* end = nullptr;
+                n.optNum = std::strtod(opt.c_str(), &end);
+                if (!end || end == opt.c_str() || !std::isfinite(n.optNum)) return fail("bad rule");
+                for (; *end; ++end) {
+                    if (*end == 'h') n.sub |= kRuleHold;
+                    else if (*end == 'r') n.sub |= kRuleRelease;
+                    else return fail("bad rule");
+                }
+            }
             if (n.kind == kChaos) n.sub = opt == "logistic" ? 1 : 0;
             if (n.kind == kNoise) { const char* c[] = {"white", "pink", "brown", "blue", "violet"}; for (int j = 0; j < 5; ++j) if (opt == c[j]) n.sub = j; }
             if (n.kind == kAllpass || n.kind == kComb) n.optNum = std::clamp(n.optNum, 1.0, 1000.0);
@@ -791,8 +804,12 @@ private:
     // of putting a note in order, stay where they were with 16 repeats); a note that doesn't fit isn't sent.
     static constexpr int kQueue = 1024, kPerNote = kRuleNotes;
     static constexpr double kMerge = 0.02;  // s: a note on a sounding pitch this soon after it joins it
-    struct Sched { double at; uint8_t st, d1, d2; };
-    struct Played { bool on = false; uint8_t ch = 0; int n = 0; uint8_t pitch[kPerNote]; double delay[kPerNote]; };
+    // `key`: the played key + 1 whose release stops it (a hold rule's note), 0 none; `id` pairs a note's on and off.
+    struct Sched { double at; uint8_t st, d1, d2, key = 0; uint32_t id = 0; };
+    struct Played {
+        bool on = false; uint8_t ch = 0, vel = 0; int n = 0; double start = 0;
+        uint8_t pitch[kPerNote]; bool hold[kPerNote]; double delay[kPerNote];
+    };
     struct Held { uint8_t pitch, vel, ch; };
     Sched q_[kQueue];
     int nq_ = 0;
@@ -805,27 +822,48 @@ private:
     MidiEvent made_[kMaxEvents];
     int nMade_ = 0, madeBase_ = 0;
     int owed_ = 0;                    // offs the held keys will need (their notes' count)
+    uint32_t nextId_ = 0;              // the last note pair's id
     uint16_t sounding_[16][128] = {};  // notes made and not yet ended, per channel and pitch (at most kQueue)
     double startAt_[16][128] = {};     // when each pitch last started (now_'s frames)
 
     // The offs owed to held keys keep their room: anything else goes in only past it, so a key's release always fits.
-    void schedule(double at, uint8_t st, uint8_t d1, uint8_t d2) DAW_NONBLOCKING {
+    void schedule(double at, uint8_t st, uint8_t d1, uint8_t d2, uint8_t key = 0, uint32_t id = 0) DAW_NONBLOCKING {
         if (nq_ >= kQueue || ((st & 0xF0) != 0x80 && nq_ + owed_ >= kQueue)) return;
         int i = nq_++;
         while (i > 0 && q_[i - 1].at > at) { q_[i] = q_[i - 1]; --i; }  // in time order; equal times keep theirs
-        q_[i] = {at, st, d1, d2};
+        q_[i] = {at, st, d1, d2, key, id};
+    }
+    // A key let go at `at`: its hold rules' notes that would start after it don't, nor do their offs.
+    void stopHeld(int pitch, double at) DAW_NONBLOCKING {
+        const uint8_t key = uint8_t(pitch + 1);
+        bool any = false;
+        for (int i = 0; i < nq_; ++i) {
+            Sched& q = q_[i];
+            if (q.key != key || (q.st & 0xF0) != 0x90 || q.at <= at) continue;
+            any = true;
+            q.st = 0;  // gone
+            if (q.id == 0) continue;
+            for (int j = i + 1; j < nq_; ++j) if (q_[j].id == q.id && (q_[j].st & 0xF0) == 0x80) { q_[j].st = 0; break; }
+        }
+        if (!any) return;
+        int w = 0;
+        for (int i = 0; i < nq_; ++i) if (q_[i].st != 0) q_[w++] = q_[i];
+        nq_ = w;
     }
     double beats(double b, double bpm) const { return std::clamp(b, 0.0, 64.0) * 60.0 / std::max(bpm, 1.0) * sr_; }
     double rnd01() DAW_NONBLOCKING { rnd_ ^= rnd_ << 13; rnd_ ^= rnd_ >> 17; rnd_ ^= rnd_ << 5; return double(rnd_) / 4294967296.0; }
     uint32_t rnd_ = 0x2545F491u;
 
     // A played (or arp) note through every rule: the notes it makes, at `at`. `len` > 0 schedules their offs too (an
-    // arp step); else they are remembered on the played note for its off.
-    void fire(const Program& p, Vals& v, int pitch, int vel, uint8_t ch, double at, double bpm, double len) DAW_NONBLOCKING {
+    // arp step, a release); else they are remembered on the played note for its off. `released`: the key's release
+    // (only `r` rules play, each note as long as the key was held unless it has its own length).
+    void fire(const Program& p, Vals& v, int pitch, int vel, uint8_t ch, double at, double bpm, double len, bool released = false) DAW_NONBLOCKING {
         Played* pl = len > 0 ? nullptr : &in_[pitch];
-        if (pl) { pl->on = true; pl->ch = ch; pl->n = 0; }
+        if (pl) { pl->on = true; pl->ch = ch; pl->vel = uint8_t(vel); pl->n = 0; pl->start = at; }
         for (const NodeDesc& r : p.nodes) {
-            if (r.kind != kRule) continue;
+            if (r.kind != kRule || ((r.sub & kRuleRelease) != 0) != released) continue;
+            // A hold rule's notes from a played key stop with it (an arp step's or a release's are timed already).
+            const uint8_t key = (r.sub & kRuleHold) && pl ? uint8_t(pitch + 1) : 0;
             const int reps = int(std::clamp(r.optNum, 1.0, double(kMaxRepeats)));
             for (int k = 0; k < reps; ++k) {
                 v.note = pitch;
@@ -844,20 +882,26 @@ private:
                 // either way, the off queued now or owed to the key.
                 const bool timed = own > 0 || len > 0;
                 if (nq_ + owed_ + 2 > kQueue || (!timed && pl->n >= kPerNote)) continue;
-                schedule(at + d, uint8_t(0x90 | ch), uint8_t(np), uint8_t(nv));
-                if (own > 0) schedule(at + d + std::max(1.0, own), uint8_t(0x80 | ch), uint8_t(np), 0);
-                else if (len > 0) schedule(at + d + len, uint8_t(0x80 | ch), uint8_t(np), 0);
-                else { pl->pitch[pl->n] = uint8_t(np); pl->delay[pl->n] = d; ++pl->n; ++owed_; }
+                const uint32_t id = timed ? (++nextId_ == 0 ? ++nextId_ : nextId_) : 0;
+                schedule(at + d, uint8_t(0x90 | ch), uint8_t(np), uint8_t(nv), key, id);
+                if (own > 0) schedule(at + d + std::max(1.0, own), uint8_t(0x80 | ch), uint8_t(np), 0, key, id);
+                else if (len > 0) schedule(at + d + len, uint8_t(0x80 | ch), uint8_t(np), 0, key, id);
+                else { pl->pitch[pl->n] = uint8_t(np); pl->hold[pl->n] = key != 0; pl->delay[pl->n] = d; ++pl->n; ++owed_; }
             }
         }
     }
-    void release(int pitch, double at) DAW_NONBLOCKING {
+    // A key let go: its notes' offs, its hold rules' notes still to come stopped, and with `play` its `r` rules.
+    void release(const Program& p, Vals& v, int pitch, double at, double bpm, bool play) DAW_NONBLOCKING {
         Played& pl = in_[pitch];
         if (!pl.on) return;
         owed_ -= pl.n;
-        for (int i = 0; i < pl.n; ++i) schedule(at + pl.delay[i], uint8_t(0x80 | pl.ch), pl.pitch[i], 0);
+        stopHeld(pitch, at);
+        // A hold rule's note that hadn't started was taken out above: it gets no off.
+        for (int i = 0; i < pl.n; ++i)
+            if (!pl.hold[i] || pl.start + pl.delay[i] <= at) schedule(at + pl.delay[i], uint8_t(0x80 | pl.ch), pl.pitch[i], 0);
         pl.on = false;
         pl.n = 0;
+        if (play) fire(p, v, pitch, pl.vel, pl.ch, at, bpm, std::max(1.0, at - pl.start), true);
     }
 
     void notes(int frames, const BlockTime& t, const MidiEvent* ev, int nev, const double* params) DAW_NONBLOCKING {
@@ -876,7 +920,7 @@ private:
                 if (arp) {
                     if (nHeld_ < 32) held_[nHeld_++] = {uint8_t(pitch), uint8_t(m.data2 & 0x7F), uint8_t(m.status & 0x0F)};
                 } else {
-                    release(pitch, at);  // the same key again: let the last one go first
+                    release(p, v, pitch, at, t.bpm, true);  // the same key again: let the last one go first
                     fire(p, v, pitch, m.data2 & 0x7F, uint8_t(m.status & 0x0F), at, t.bpm, 0);
                 }
             } else if (type == 0x80 || type == 0x90) {
@@ -884,14 +928,14 @@ private:
                     for (int i = 0; i < nHeld_; ++i)
                         if (held_[i].pitch == pitch) { for (int j = i; j + 1 < nHeld_; ++j) held_[j] = held_[j + 1]; --nHeld_; break; }
                 } else {
-                    release(pitch, at);
+                    release(p, v, pitch, at, t.bpm, true);
                 }
             } else if (type == 0xB0 && (m.data1 == 120 || m.data1 == 123)) {
                 // Everything off: what it owes goes out now, nothing waits.
                 int w = 0;
                 for (int i = 0; i < nq_; ++i) if ((q_[i].st & 0xF0) == 0x80) q_[w++] = q_[i];
                 nq_ = w;
-                for (int i = 0; i < 128; ++i) release(i, at);
+                for (int i = 0; i < 128; ++i) release(p, v, i, at, t.bpm, false);
                 for (int i = 0; i < nq_; ++i) q_[i].at = at;
                 nHeld_ = 0;
                 schedule(at, m.status, m.data1, m.data2);

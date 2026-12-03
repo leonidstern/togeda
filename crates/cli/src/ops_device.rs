@@ -243,7 +243,7 @@ pub fn global(rest: &[String]) -> Option<Result<String>> {
                 each voice runs the blocks for one note and reads note (MIDI number, bend included), freq (Hz), velocity (0..1), gate \
                 (1 while the key or the sustain pedal holds it), and from an MPE controller pressure and slide (0..1; channels 2-16 bend \
                 their own notes ±48), voice (which one, from 0) and voices (how many sound); cc(n) reads a controller (0..1); a voice is free again once gate is 0 and it is quiet.\n\nMIDI devices (kind = \"midi\", \
-                before the instrument): [[notes]] rules (pitch, velocity, delay and length in beats, repeat, when; length 0 ends with the played note) reading note, velocity, k (the repeat), \
+                before the instrument): [[notes]] rules (pitch, velocity, delay and length in beats, repeat 1-64, when; length 0 ends with the played note; hold = true stops its notes when the key is let go; on = \"release\" plays on the key's release) reading note, velocity, k (the repeat), \
                 rand, beat and bpm; [arp] (order up/down/updown/played/random, rate in beats, octaves, gate).",
                 device::kinds_help(), device::expr::FUNCS.iter().map(|(f, n)| format!("{f}/{n}")).collect::<Vec<_>>().join(" "))),
             "list" => {

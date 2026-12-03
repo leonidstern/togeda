@@ -352,7 +352,9 @@ out = { kind = "gain", input = "dc * amp * 0.08" }                  # voices add
 - A MIDI device (`kind = "midi"`) changes the notes before the instrument: chords, echoes, transposing,
   humanizing, chance, arpeggios. It has no blocks: each `[[notes]]` rule turns every played note into notes
   (`pitch`, `velocity` 0..1, `delay` in beats, `length` in beats, `repeat` 1-64 with `k` = 0.., `when` a
-  condition; all rules' repeats add up to at most 256 notes of one played note), reading `note`, `velocity`, `k`, `rand` (0..1, new each time), `beat`, `bpm` and the knobs; a made note
+  condition; all rules' repeats add up to at most 256 notes of one played note; `hold = true`: its notes not
+  started yet when the key is let go never start, so repeats stop on release; `on = "release"`: it plays when the
+  key is let go, each note as long as the key was held unless it has a `length`), reading `note`, `velocity`, `k`, `rand` (0..1, new each time), `beat`, `bpm` and the knobs; a made note
   lasts its `length`, or with none (0) ends as long after its start as the played note did. `[arp]` (alone, or after rules) plays held notes one at a time (`order` up, down, updown, played,
   random; `rate` in beats, `octaves`, `gate` 0..1 of a step). It goes on a MIDI track, before the instrument.
   `device test` reports what its test phrase became and any note that never ends: the first 40 notes and how many

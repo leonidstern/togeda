@@ -427,6 +427,37 @@ int main() {
             for (int i = 0; i < 5; ++i) five += "node rule 64\nin 0 vn\nin 1 vv\nin 2 k0\nin 3 k1\nin 4 k0\n";
             check(!makeDevice("TDV1\nname Five\nkind midi\n" + five + "source\n", 48000, 128, err), "rules making more than 256 notes of one key are refused");
         }
+        // Key release (rule options `h` and `r`): a hold rule's notes stop when the key is let go; an `r` rule plays
+        // on the release, as long as the key was held.
+        {
+            const auto count = [](const std::vector<MidiEvent>& got, int& ons, int& offs) {
+                ons = offs = 0;
+                for (const auto& e : got) ons += (e.status & 0xF0) == 0x90 && e.data2 > 0, offs += (e.status & 0xF0) == 0x80;
+            };
+            int ons = 0, offs = 0;
+            const std::string gun =  // 64 sixteenths, each an eighth of a beat, stopping with the key
+                "TDV1\nname Gun\nkind midi\nnode rule 64h\nin 0 vn\nin 1 vv\nin 2 vk k0.25 *\nin 3 k1\nin 4 k0.125\nsource\n";
+            auto p = makeDevice(gun, 48000, 128, err);
+            auto got = p ? made(*p, 48000 * 9, {msg(0, 0x90, 60, 100), msg(27000, 0x80, 60, 0)}) : std::vector<MidiEvent>{};
+            count(got, ons, offs);
+            check(p && ons == 5 && offs == 5 && has(got, 24000, 0x90, 60, 100) && has(got, 27000, 0x80, 60, -1),
+                  (std::string("a hold rule's repeats stop when the key is let go (") + std::to_string(ons) + " notes of 64)").c_str());
+            const std::string echo =  // 4 echoes a sixteenth apart, as long as the key, stopping with it
+                "TDV1\nname Echo\nkind midi\nnode rule 4h\nin 0 vn vk +\nin 1 vv\nin 2 vk k0.25 *\nin 3 k1\nin 4 k0\nsource\n";
+            p = makeDevice(echo, 48000, 128, err);
+            got = p ? made(*p, 48000, {msg(0, 0x90, 60, 100), msg(9000, 0x80, 60, 0)}) : std::vector<MidiEvent>{};
+            count(got, ons, offs);
+            check(p && ons == 2 && offs == 2 && has(got, 9000, 0x80, 60, -1) && has(got, 15000, 0x80, 61, -1),
+                  "a hold rule's notes that wait for the key's end: the ones not started never start, nor get an off");
+            const std::string up =  // an octave up on the release, as long as the key was held
+                "TDV1\nname Up\nkind midi\nnode rule 1\nin 0 vn\nin 1 vv\nin 2 k0\nin 3 k1\nin 4 k0\n"
+                "node rule 1r\nin 0 vn k12 +\nin 1 vv\nin 2 k0\nin 3 k1\nin 4 k0\nsource\n";
+            p = makeDevice(up, 48000, 128, err);
+            got = p ? made(*p, 48000, {msg(0, 0x90, 60, 100), msg(4800, 0x80, 60, 0)}) : std::vector<MidiEvent>{};
+            count(got, ons, offs);
+            check(p && ons == 2 && offs == 2 && has(got, 4800, 0x90, 72, 100) && has(got, 9600, 0x80, 72, -1) && !has(got, 0, 0x90, 72, -1),
+                  "a release rule plays when the key is let go, as long as it was held");
+        }
         // A flood of notes into a MIDI device that repeats each 16 times: no crash, and every note it starts ends.
         {
             const std::string many =
