@@ -40,7 +40,7 @@ impl Timeline {
         if x >= HEADER_W { return false; }
         if !crate::header::on(crate::header::VOL, x, dy) {
             // The rest of the header selects Main, so Track View shows its plug-ins (Live's Main track).
-            if let Some(id) = self.main_node(cx) { doc.update(cx, |d, cx| d.select_track(Some(id), cx)); }
+            if let Some(id) = self.main_node(cx) { doc.update(cx, |d, cx| { d.select_track(Some(id), cx); cx.emit(crate::panels::DocEvent::TrackView); }); }
             return true;
         }
         if self.midi_map_pick("vol:master", cx) { return true; } // MIDI Map Mode picks Main's volume

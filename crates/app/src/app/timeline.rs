@@ -2026,8 +2026,9 @@ impl Render for Timeline {
                             let lm = Self::lane_mods(&ev.modifiers);
                             if this.in_main(y) {
                                 // Main's block: the volume knob and inserts, then its lanes; nothing under it is a track.
-                                let _ = this.on_main_row(y) && this.main_down(x, y, ev.click_count >= 2, ev.modifiers.alt, cx)
-                                    || x < HEADER_W && this.lane_call(cx, |l, e, d, lc| l.header_down(e, d, x, y, lc)) == Some(true)
+                                // The lane picker under Main's name first: a click on the rest of Main's header selects Main.
+                                let _ = x < HEADER_W && this.lane_call(cx, |l, e, d, lc| l.header_down(e, d, x, y, lc)) == Some(true)
+                                    || this.on_main_row(y) && this.main_down(x, y, ev.click_count >= 2, ev.modifiers.alt, cx)
                                     || x >= HEADER_W && this.lane_call(cx, |l, e, d, lc| l.down(e, d, x, y, lm, ev.click_count, lc)) == Some(true);
                                 window.focus(&this.focus, cx);
                                 cx.notify();
