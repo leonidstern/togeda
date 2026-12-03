@@ -12,10 +12,12 @@ use crate::auth::Role;
 
 /// Whether `bytes`, imported on top of `before` (the comments doc as the
 /// server has it), keeps the rules for `user` with `role`. Checked on a fork:
-/// `before` is left as it was.
+/// `before` is left as it was. An update built on ops the server lacks would
+/// wait as pending, which a fork doesn't carry, so the rules couldn't see it
+/// apply: it's refused.
 pub fn rules_ok(before: &LoroDoc, user: &str, role: Role, bytes: &[u8]) -> bool {
     let after = before.fork();
-    if after.import(bytes).is_err() {
+    if !after.import(bytes).is_ok_and(|s| s.pending.is_none()) {
         return false;
     }
     let json = |d: &LoroDoc| serde_json::to_value(d.get_deep_value()).unwrap_or(Value::Null);
@@ -57,7 +59,7 @@ pub fn rules_ok(before: &LoroDoc, user: &str, role: Role, bytes: &[u8]) -> bool 
         }
         let mine = owner.as_deref() == Some(user);
         for key in [
-            "body", "anchor", "mentions", "voice", "editedAt", "deleted", "at",
+            "body", "anchor", "mentions", "voice", "editedAt", "deleted", "at", "heard",
         ] {
             if c.get(key) != old.get(key) && !mine {
                 return false;
@@ -225,5 +227,46 @@ mod tests {
         // Nothing is hard-deleted.
         let gone = edit(&copy(11), |c| c.delete("c1").unwrap());
         assert!(!take(&server, ben, Role::Commenter, &gone));
+    }
+
+    /// A server holding one comment by Anna, and a writer's copy of it as `peer`.
+    fn annas_comment(peer: u64) -> (LoroDoc, LoroDoc) {
+        let server = LoroDoc::new();
+        server.set_peer_id(1).unwrap();
+        let m = server
+            .get_map("comments")
+            .insert_container("c1", LoroMap::new())
+            .unwrap();
+        m.insert("author", "anna-id").unwrap();
+        m.insert("body", "Too loud").unwrap();
+        server.commit();
+        let d = LoroDoc::new();
+        d.set_peer_id(peer).unwrap();
+        d.import(&server.export(ExportMode::all_updates()).unwrap())
+            .unwrap();
+        (server, d)
+    }
+
+    #[test]
+    fn an_update_built_on_ops_the_server_lacks_is_refused() {
+        let (server, d) = annas_comment(20);
+        // An op the server never gets, then Anna's words rewritten on top of it by another peer.
+        d.get_map("comments").insert("x", 1).unwrap();
+        d.commit();
+        let hidden = d.oplog_vv();
+        d.set_peer_id(21).unwrap();
+        edit(&d, |c| thread(c, "c1").insert("body", "Fine").unwrap());
+        let bytes = d.export(ExportMode::updates(&hidden)).unwrap();
+        assert!(!rules_ok(&server, "ben-id", Role::Commenter, &bytes));
+    }
+
+    #[test]
+    fn only_the_author_changes_what_a_comment_heard() {
+        let (server, d) = annas_comment(30);
+        let u = edit(&d, |c| {
+            thread(c, "c1").insert("heard", "elsewhere").unwrap()
+        });
+        assert!(!rules_ok(&server, "ben-id", Role::Commenter, &u));
+        assert!(rules_ok(&server, "anna-id", Role::Commenter, &u));
     }
 }

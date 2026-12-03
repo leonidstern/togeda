@@ -433,10 +433,12 @@ pub(crate) async fn finish_upload(db: &PgPool, upload: &str, user: &str) -> Resu
             .await?;
     } else {
         // Nothing queued now: fine for the owner's retry of an upload already
-        // queued, but not an answer of "verifying" for one that isn't theirs.
+        // queued, but not an answer of "verifying" for one that isn't theirs
+        // or that failed (Stop Sharing, media-jobs).
         let queued: bool = sqlx::query_scalar(
             "select exists (select 1 from uploads
-                            where id = $1::uuid and \"user\" = $2::uuid and state <> 'open')",
+                            where id = $1::uuid and \"user\" = $2::uuid
+                              and state in ('complete', 'verified'))",
         )
         .bind(upload)
         .bind(user)
