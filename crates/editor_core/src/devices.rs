@@ -13,13 +13,21 @@ pub fn dir() -> Option<PathBuf> {
     Some(PathBuf::from(std::env::var_os("HOME")?).join("Music").join("Togeda").join("Devices"))
 }
 
+/// A device file's text, if it is no bigger than the format allows (a huge or endless file is never read whole).
+fn read_file(p: &Path) -> Option<String> {
+    use std::io::Read;
+    let mut s = String::new();
+    std::fs::File::open(p).ok()?.take(device::MAX_FILE as u64 + 1).read_to_string(&mut s).ok()?;
+    (s.len() <= device::MAX_FILE).then_some(s)
+}
+
 /// The device files in `dir` that check out, by name.
 pub fn list_in(dir: &Path) -> Vec<(String, Device)> {
     let mut out: Vec<(String, Device)> = std::fs::read_dir(dir).ok().into_iter().flatten().flatten().map(|e| e.path())
         .filter(|p| p.extension().is_some_and(|x| x == "togeda-device"))
         .filter_map(|p| {
             let stem = p.file_stem()?.to_string_lossy().to_string();
-            let d = device::read(&std::fs::read_to_string(&p).ok()?).ok()?;
+            let d = device::read(&read_file(&p)?).ok()?;
             Some((stem, d))
         }).collect();
     out.sort_by(|a, b| a.1.name.to_lowercase().cmp(&b.1.name.to_lowercase()));
@@ -39,7 +47,7 @@ pub fn as_plugins(dir: &Path) -> Vec<applink::msg::PluginDesc> {
 pub fn of_entry(dir: &Path, id: &str) -> Option<Device> {
     let stem = id.strip_prefix(MINE)?;
     if stem.contains(['/', '\\']) { return None; }
-    device::read(&std::fs::read_to_string(dir.join(format!("{stem}.togeda-device"))).ok()?).ok()
+    device::read(&read_file(&dir.join(format!("{stem}.togeda-device")))?).ok()
 }
 
 /// What a slot keeps for `d`: its settings (base64 of the program, defaults in) and its parameters.
@@ -71,5 +79,9 @@ mod tests {
         let program = String::from_utf8(base64::engine::general_purpose::STANDARD.decode(state).unwrap()).unwrap();
         assert!(program.starts_with("TDV1\nname Wide\n") && program.contains("\nvalues 0.5\nsource\n"));
         assert!(of_entry(tmp.path(), "Togeda:Device:../x").is_none());
+        // A file past the format's size is left out without being read whole.
+        std::fs::write(tmp.path().join("Huge.togeda-device"), "#".repeat(togeda_device::MAX_FILE + 10)).unwrap();
+        assert_eq!(as_plugins(tmp.path()).len(), 1);
+        assert!(of_entry(tmp.path(), "Togeda:Device:Huge").is_none());
     }
 }

@@ -1132,5 +1132,8 @@ fn my_device(p: &PluginDesc) -> Result<Option<(String, Vec<project::edit::FxPara
     if !p.id.starts_with(editor_core::devices::MINE) { return Ok(None); }
     let dir = editor_core::devices::dir().ok_or("No home folder for My Devices.")?;
     let d = editor_core::devices::of_entry(&dir, &p.id).ok_or_else(|| format!("{} changed and doesn't check out: togeda device check shows why.", p.name))?;
-    Ok(Some(editor_core::devices::slot_settings(&d)))
+    let (state, params) = editor_core::devices::slot_settings(&d);
+    // Checked before the slot goes in, so a program too big to keep never leaves a slot without it.
+    if state.len() > project::edit::kit::MAX_FX_STATE { return Err(format!("{} is too big to keep in the project: make it smaller.", p.name)); }
+    Ok(Some((state, params)))
 }
