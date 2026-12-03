@@ -409,6 +409,23 @@ fn browser_plugins(sh: &mut Shooter, _: &Ids) -> Result<()> {
         b.select_for_picture("Pro-Q 4", cx);
     })
 }
+/// New Device… (rec 1 and 2 of the device onboarding page): Devices picked in Kind with two kept, a blank card on the
+/// Bass with what it should do typed in.
+fn device_new(sh: &mut Shooter, _: &Ids) -> Result<()> {
+    some_plugins(sh)?;
+    let dev = |stem: &str, name: &str, by: &str, cat: &str| applink::msg::PluginDesc {
+        id: format!("{}{stem}", editor_core::devices::MINE), format: "Togeda".into(), name: name.into(), vendor: by.into(), version: "2".into(),
+        category: cat.into(), tags: Some("Device".into()),
+    };
+    sh.with_browser(|b, cx| {
+        b.library().update(cx, |l, cx| { l.plugins.extend([dev("tape-wobble", "Tape Wobble", "Claude", "Effect"), dev("glass-pad", "Glass Pad", "Claude", "Instrument")]); cx.notify(); });
+        b.show_for_picture(Some((editor_core::plugin_filters::Which::Kind, "Devices")), None, cx);
+    })?;
+    sh.with_devices(|d, cx| d.new_device(cx).map_err(anyhow::Error::msg))??;
+    sh.settle(50);
+    sh.shot()?; // draws the card, which hands its field the keyboard
+    sh.type_text("a delay that ducks under the vocal, with a Wobble knob")
+}
 fn collections_browser(sh: &mut Shooter, _: &Ids) -> Result<()> {
     some_plugins(sh)?;
     sh.with_browser(|b, cx| {
@@ -635,6 +652,7 @@ fn shots() -> Vec<Shot> {
     vec![
         shot("arrangement", "Arrangement View, the Bass clip selected", None, &["click:900,240", "move:1100,700"]),
         shot("browser-plugins", "The browser's plug-ins, Audio Effects picked in Kind", Some((0.0, 52.0)), &["move:700,820"]).crop(560, 1300).after(browser_plugins),
+        shot("device-new", "Devices in the browser and a blank New Device on the Bass, its words typed", None, &["click:310,240", "move:700,820"]).after(device_new),
         shot("collections-browser", "The Favorites collection in the browser", Some((0.0, 52.0)), &["move:700,820"]).crop(560, 900).after(collections_browser),
         shot("browser-sounds", "Diva's presets inside the browser's list", Some((0.0, 52.0)), &["move:700,820"]).crop(560, 1300).after(browser_sounds),
         shot("inserts", "Track headers: Drums made taller lists its plug-ins and Input", Some((280.0, 104.0)), &["drag:420,189,420,266", "move:700,700"]),

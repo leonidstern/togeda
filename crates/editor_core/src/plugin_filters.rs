@@ -5,24 +5,28 @@
 use applink::msg::PluginDesc;
 use std::path::{Path, PathBuf};
 
-/// Instruments or effects (Bitwig's instrument and audio FX icons; no note FX here).
+/// Instruments, effects (Bitwig's instrument and audio FX icons; no note FX here) or Devices: the person's own, from
+/// My Devices (Leo 2026-12-03, rec 1 of the device onboarding page; Live's Max for Live beside Audio Effects).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Kind { Instrument, Effect }
+pub enum Kind { Instrument, Effect, Device }
+pub const KINDS: [Kind; 3] = [Kind::Instrument, Kind::Effect, Kind::Device];
 impl Kind {
-    pub fn label(self) -> &'static str { match self { Kind::Instrument => "Instruments", Kind::Effect => "Audio Effects" } }
+    pub fn label(self) -> &'static str { match self { Kind::Instrument => "Instruments", Kind::Effect => "Audio Effects", Kind::Device => "Devices" } }
 }
 
 /// An instrument plays a MIDI track's notes from its first slot (client.ts isInstrument).
 pub fn is_instrument(p: &PluginDesc) -> bool {
     p.category == "Instrument" || (p.format.eq_ignore_ascii_case("clap") && p.tags.as_deref().unwrap_or("").split('|').any(|t| t == "instrument"))
 }
-pub fn kind_of(p: &PluginDesc) -> Kind { if is_instrument(p) { Kind::Instrument } else { Kind::Effect } }
+/// A device from My Devices (format "Togeda").
+pub fn is_device(p: &PluginDesc) -> bool { p.format.eq_ignore_ascii_case("togeda") }
+pub fn kind_of(p: &PluginDesc) -> Kind { if is_device(p) { Kind::Device } else if is_instrument(p) { Kind::Instrument } else { Kind::Effect } }
 
 /// The words of a plug-in's tags that say what it does ("EQ", "Reverb", "Synth"): VST3 subcategories and CLAP
 /// features past the kind, each once, in the scan's order (the scan's `category` is only Effect or Instrument). An
 /// Audio Unit has no tags: none.
 pub fn categories(p: &PluginDesc) -> Vec<String> {
-    const KIND: [&str; 12] = ["fx", "instrument", "effect", "audio-effect", "note-effect", "stereo", "mono", "surround", "musiceffect", "generator", "analyzer", "tools"];
+    const KIND: [&str; 13] = ["fx", "instrument", "effect", "audio-effect", "note-effect", "stereo", "mono", "surround", "musiceffect", "generator", "analyzer", "tools", "device"];
     let src = p.tags.clone().unwrap_or_default();
     let mut v: Vec<String> = vec![];
     for w in src.split('|').map(str::trim).filter(|w| !w.is_empty()) {
@@ -88,7 +92,7 @@ impl Filters {
     pub fn set(&mut self, w: Which, value: Option<&str>) {
         let v = value.map(str::to_string);
         match w {
-            Which::Kind => self.kind = value.and_then(|s| [Kind::Instrument, Kind::Effect].into_iter().find(|k| k.label() == s)),
+            Which::Kind => self.kind = value.and_then(|s| KINDS.into_iter().find(|k| k.label() == s)),
             Which::Vendor => self.vendor = v,
             Which::Category => self.category = v,
             Which::Format => self.format = v.map(|s| s.to_lowercase()),
@@ -117,7 +121,11 @@ impl Filters {
             for n in names { seen.entry(n).or_default().insert(twin_key(p)); }
         }
         let mut v: Vec<(String, usize)> = seen.into_iter().map(|(n, s)| (n, s.len())).collect();
-        if w == Which::Kind { v.sort_by_key(|(n, _)| (n != Kind::Instrument.label()) as u8); }
+        if w == Which::Kind {
+            // Devices always shows, at 0 too, so the person finds where their own go (and New Device…).
+            if !v.iter().any(|(n, _)| n == Kind::Device.label()) { v.push((Kind::Device.label().to_string(), 0)); }
+            v.sort_by_key(|(n, _)| KINDS.iter().position(|k| k.label() == n));
+        }
         v
     }
 }
@@ -363,7 +371,7 @@ mod tests {
             pd("Diva", "u-he", "vst3", "Instrument", Some("Instrument|Synth")),
         ];
         let mut f = Filters::default();
-        assert_eq!(f.options(&all, Which::Kind), vec![("Instruments".to_string(), 1), ("Audio Effects".to_string(), 2)], "Pro-Q 4 counts once");
+        assert_eq!(f.options(&all, Which::Kind), vec![("Instruments".to_string(), 1), ("Audio Effects".to_string(), 2), ("Devices".to_string(), 0)], "Pro-Q 4 counts once; Devices always shows");
         f.set(Which::Kind, Some("Audio Effects"));
         assert_eq!(f.options(&all, Which::Vendor), vec![("FabFilter".to_string(), 2)], "u-he makes no effect here");
         f.set(Which::Format, Some("VST3"));
@@ -375,6 +383,16 @@ mod tests {
         f.clear(Which::Format);
         f.clear(Which::Kind);
         assert!(!f.any());
+    }
+
+    #[test]
+    fn my_devices_are_their_own_kind() {
+        let dev = pd("Glass Pad", "Claude", "Togeda", "Instrument", Some("Device"));
+        assert_eq!(kind_of(&dev), Kind::Device, "a device, even an instrument one");
+        assert!(categories(&dev).is_empty(), "Device is its kind, not a category");
+        let mut f = Filters::default();
+        f.set(Which::Kind, Some("Devices"));
+        assert!(f.keeps(&dev) && !f.keeps(&pd("Diva", "u-he", "vst3", "Instrument", None)));
     }
 
     #[test]

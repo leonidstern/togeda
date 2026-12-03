@@ -176,6 +176,16 @@ impl Shooter {
         self.cx.run_until_parked();
         Ok(r)
     }
+    /// Work on the window's device chain (a blank New Device for the guide's pictures).
+    pub(crate) fn with_devices<R>(&mut self, f: impl FnOnce(&mut crate::panels::devices::DevicePanel, &mut gpui::Context<crate::panels::devices::DevicePanel>) -> R) -> anyhow::Result<R> {
+        let r = self.cx.update_window(self.win, |root, _, cx| {
+            let shell = root.downcast::<Shell>().map_err(|_| anyhow::anyhow!("no editor in the window"))?;
+            let d = shell.read(cx).devices().ok_or_else(|| anyhow::anyhow!("no device chain in the window"))?;
+            Ok::<R, anyhow::Error>(d.update(cx, f))
+        })??;
+        self.cx.run_until_parked();
+        Ok(r)
+    }
     /// Work on the open Audio menu (a status the steps can't reach: there is no Togeda app); an error when it's closed.
     pub(crate) fn with_audio_menu<R>(&mut self, f: impl FnOnce(&mut crate::panels::audio::AudioMenu, &mut gpui::Context<crate::panels::audio::AudioMenu>) -> R) -> anyhow::Result<R> {
         let r = self.cx.update_window(self.win, |root, _, cx| {

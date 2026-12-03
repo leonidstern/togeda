@@ -34,6 +34,8 @@ mod look;
 mod card;
 #[path = "devices_looks.rs"]
 pub(crate) mod looks;
+#[path = "devices_blank.rs"]
+mod blank;
 pub(crate) use card::{arrow, tiny, tiny_said, LEAD_XS, VIEW_W};
 
 pub const HEIGHT: f32 = 304.0; // Detail View: a fixed 304 px (Leo 2026-10-28)
@@ -247,6 +249,10 @@ pub struct DevicePanel {
     /// A device output's Map mode (DEV-13: track, the device's slot key, output): a click on another plug-in's knob
     /// maps it (or unmaps it) instead of turning it.
     pub(super) mod_map: Option<(String, String, String)>,
+    /// New Device…'s blank card (devices_blank.rs): on screen only, until Claude's device is on the track.
+    blank: Option<blank::Blank>,
+    /// The Chat thread of the last device asked for from a blank card: no second one while Claude works on it, card or not.
+    building: Option<String>,
     pub(super) _subs: Vec<Subscription>,
 }
 
@@ -285,7 +291,7 @@ impl DevicePanel {
         let surf = super::surf::SurfUi::new(cx);
         subs.push(surf.subscribe(cx));
         let sel_track = doc.read(cx).selected_track.clone();
-        DevicePanel { configuring: None, doc, lib: None, focus: cx.focus_handle(), sel: vec![], sel_track, menu: None, pick: None, pop_at: None, search, query: String::new(), naming: None, scroll: gpui::ScrollHandle::new(), reveal: false, live: None, asked: Default::default(), asked_on: None, knob: None, mix: None, presets, surf, kit: Default::default(), focus_search: false, bands: Default::default(), looks: Default::default(), dev_info: Default::default(), mod_map: None, colls: Default::default(), _subs: subs }
+        DevicePanel { configuring: None, doc, lib: None, focus: cx.focus_handle(), sel: vec![], sel_track, menu: None, pick: None, pop_at: None, search, query: String::new(), naming: None, scroll: gpui::ScrollHandle::new(), reveal: false, live: None, asked: Default::default(), asked_on: None, knob: None, mix: None, presets, surf, kit: Default::default(), focus_search: false, bands: Default::default(), looks: Default::default(), dev_info: Default::default(), mod_map: None, colls: Default::default(), blank: None, building: None, _subs: subs }
     }
     /// The app's plug-ins, for the picker (without one, Add Plug-in says none are listed).
     pub fn with_library(mut self, lib: Entity<Library>, cx: &mut Context<Self>) -> Self {
@@ -601,8 +607,27 @@ impl DevicePanel {
             }
             super::DocEvent::AddPlugin { id, index, sound } => {
                 self.sel_track = self.doc.read(cx).selected_track.clone();
+                if id == editor_core::devices::NEW {
+                    if let Err(why) = self.new_device(cx) { self.doc.update(cx, |d, _| d.last_step = Some(why)); }
+                    return cx.notify();
+                }
                 let Some(p) = self.lib.as_ref().and_then(|l| l.read(cx).plugins.iter().find(|p| &p.id == id).cloned()) else { return };
                 if let Err(why) = self.add_with_sound(&p, Some(*index), sound.clone(), cx) { self.doc.update(cx, |d, _| d.last_step = Some(why)); }
+                cx.notify();
+            }
+            super::DocEvent::AddPluginOnNewTrack { id } if id == editor_core::devices::NEW => {
+                // New Device… below the tracks: a new audio track with the blank card on it (no track while one builds).
+                if let Err(why) = self.blank_free(cx) { self.doc.update(cx, |d, _| d.last_step = Some(why)); return cx.notify(); }
+                let t = self.doc.update(cx, |d, cx| {
+                    let n = d.song.tracks.iter().filter(|t| !t.midi && t.kind == "audio").count() + 1;
+                    let last = d.song.tracks.iter().filter(|t| t.kind == "audio").last().map(|t| t.id.clone());
+                    let t = d.write("Add Track for New Device", cx, |e| e.add_track(&format!("Audio {n}"), None, last.as_deref()));
+                    d.select_track(Some(t.clone()), cx);
+                    t
+                });
+                self.sel_track = Some(t);
+                self.sel.clear();
+                if let Err(why) = self.new_device(cx) { self.doc.update(cx, |d, _| d.last_step = Some(why)); }
                 cx.notify();
             }
             super::DocEvent::AddPluginOnNewTrack { id } => {
@@ -768,6 +793,10 @@ impl DevicePanel {
     }
     fn dropped_plugin(&mut self, d: &PluginDrag, target: Option<String>, cx: &mut Context<Self>) {
         let Some(t) = self.track(cx) else { return };
+        if d.id == editor_core::devices::NEW {
+            if let Err(why) = self.new_device(cx) { self.doc.update(cx, |d, _| d.last_step = Some(why)); }
+            return cx.notify();
+        }
         let Some(p) = self.lib.as_ref().and_then(|l| l.read(cx).plugins.iter().find(|p| p.id == d.id).cloned()) else { return };
         let i = target.as_deref().and_then(|u| first_index(&t, u));
         if let Err(why) = self.add_with_sound(&p, i, d.sound.clone(), cx) { self.doc.update(cx, |d, _| d.last_step = Some(why)); }
@@ -1142,6 +1171,7 @@ impl Render for DevicePanel {
             };
             row.push(el);
         }
+        if let Some(b) = self.blank_card(&t.id, window, cx) { row.push(b); }
         let midi = t.midi;
         let picker = (self.pick.is_some() && self.pop_at.is_none()).then(|| self.picker(midi, false, cx).into_any_element());
         let add = div().id("fx-add")
@@ -1245,6 +1275,103 @@ mod tests {
         panel.update(cx, |p, cx| p.knob_end(cx));
         assert!(panel.read_with(cx, |p, _| p.knob.is_none()));
         assert_eq!(doc.read_with(cx, |d, _| d.last_step.clone()), None, "a press is no Undo step");
+    }
+
+    /// Rec 2 of the device onboarding page (Leo 2026-12-03): New Device… puts a blank card on the selected track that
+    /// is never in the project; Esc takes it away, and it goes once a device comes onto the track.
+    #[gpui::test]
+    fn a_blank_device_is_only_on_screen_and_goes_when_the_device_comes(cx: &mut gpui::TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        let file = editor_core::fixture::make_project(dir.path(), "Blank").unwrap().togeda;
+        let doc = cx.new(|_| super::super::Doc::open(&file, "anna").unwrap());
+        let track = doc.read_with(cx, |d, _| d.song.tracks.iter().find(|t| t.kind == "audio").map(|t| t.id.clone()).unwrap());
+        doc.update(cx, |d, cx| d.select_track(Some(track.clone()), cx));
+        let panel = cx.new(|cx| DevicePanel::new(doc.clone(), cx));
+        let fx_before = doc.read_with(cx, |d, _| d.song.tracks.iter().find(|t| t.id == track).unwrap().fx.len());
+        panel.update(cx, |p, cx| p.new_device(cx)).unwrap();
+        assert!(panel.read_with(cx, |p, _| p.blank.as_ref().is_some_and(|b| b.track == track)));
+        assert_eq!(doc.read_with(cx, |d, _| d.song.tracks.iter().find(|t| t.id == track).unwrap().fx.len()), fx_before, "nothing written");
+        // Esc in its field: gone.
+        let field = panel.read_with(cx, |p, _| p.blank.as_ref().unwrap().field.clone());
+        field.update(cx, |_, cx| cx.emit(FieldEvent::Cancel));
+        assert!(panel.read_with(cx, |p, _| p.blank.is_none()));
+        // Asked (a thread working), then the device comes onto the track: the blank card goes.
+        panel.update(cx, |p, cx| { p.new_device(cx).unwrap(); { let b = p.blank.as_mut().unwrap(); b.thread = Some("c1".into()); b.running = true; } });
+        doc.update(cx, |d, _| { d.agent.working.insert("c1".into(), Default::default()); });
+        panel.update(cx, |p, cx| p.settle_blank(cx));
+        assert!(panel.read_with(cx, |p, _| p.blank.is_some()), "still building");
+        let t = track.clone();
+        doc.update(cx, |d, cx| { d.write("Add Device", cx, |e| e.add_fx(&t, &NewFx { key: "dv".into(), plugin: editor_core::devices::PLUGIN_ID.into(), name: "Ducker".into(), vendor: "Claude".into(), format: "Togeda".into(), inst: false }, true)); });
+        panel.update(cx, |p, cx| p.settle_blank(cx));
+        assert!(panel.read_with(cx, |p, _| p.blank.is_none()), "the device's own card stands there now");
+        // Esc closes the card while Claude builds; Claude goes on, so New Device still waits.
+        panel.update(cx, |p, cx| { p.new_device(cx).unwrap(); let b = p.blank.as_mut().unwrap(); b.thread = Some("c1".into()); b.running = true; });
+        let f = panel.read_with(cx, |p, _| p.blank.as_ref().unwrap().field.clone());
+        f.update(cx, |_, cx| cx.emit(FieldEvent::Cancel));
+        assert!(panel.read_with(cx, |p, _| p.blank.is_none()));
+        // The card went but Claude still works on that ask: no second New Device until it ends.
+        panel.update(cx, |p, _| p.building = Some("c1".into()));
+        assert!(panel.update(cx, |p, cx| p.new_device(cx)).is_err());
+        // Nor a new track for one dropped below the tracks: the tracks and the selection stay as they were.
+        let (n, sel) = doc.read_with(cx, |d, _| (d.song.tracks.len(), d.selected_track.clone()));
+        doc.update(cx, |_, cx| cx.emit(super::super::DocEvent::AddPluginOnNewTrack { id: editor_core::devices::NEW.into() }));
+        cx.run_until_parked();
+        assert_eq!(doc.read_with(cx, |d, _| (d.song.tracks.len(), d.selected_track.clone())), (n, sel));
+        doc.update(cx, |d, _| { d.agent.working.remove("c1"); });
+        // A run that ends without a device (the one device was there before): the card says so and Build asks again.
+        panel.update(cx, |p, cx| { p.new_device(cx).unwrap(); { let b = p.blank.as_mut().unwrap(); b.thread = Some("c2".into()); b.running = true; } });
+        panel.update(cx, |p, cx| p.settle_blank(cx));
+        assert_eq!(panel.read_with(cx, |p, _| p.blank.as_ref().map(|b| (b.running, b.said.is_some()))), Some((false, true)));
+        // The device that was there went and another came, same count: still Claude's new device, the card goes.
+        panel.update(cx, |p, _| { let b = p.blank.as_mut().unwrap(); b.thread = Some("c3".into()); b.running = true; b.before = ["gone".to_string()].into(); });
+        doc.update(cx, |d, _| { d.agent.working.insert("c3".into(), Default::default()); });
+        panel.update(cx, |p, cx| p.settle_blank(cx));
+        assert!(panel.read_with(cx, |p, _| p.blank.is_none()), "a slot it didn't have counts, not the number of slots");
+        // While Claude builds one, New Device… doesn't start a second.
+        panel.update(cx, |p, cx| { p.new_device(cx).unwrap(); let b = p.blank.as_mut().unwrap(); b.thread = Some("c3".into()); b.running = true; });
+        assert!(panel.update(cx, |p, cx| p.new_device(cx)).is_err());
+        doc.update(cx, |d, _| { d.agent.working.clear(); });
+        panel.update(cx, |p, _| p.blank = None);
+        // On a return the card stays (the Track View shows returns too).
+        let ret = doc.update(cx, |d, cx| d.write("Add Return", cx, |e| e.add_return("Verb")));
+        let ret = ret.or_else(|| doc.read_with(cx, |d, _| d.song.returns.first().map(|t| t.id.clone()))).expect("a return");
+        doc.update(cx, |d, cx| d.select_track(Some(ret.clone()), cx));
+        panel.update(cx, |p, cx| p.new_device(cx)).unwrap();
+        panel.update(cx, |p, cx| p.settle_blank(cx));
+        assert!(panel.read_with(cx, |p, _| p.blank.as_ref().is_some_and(|b| b.track == ret)));
+    }
+
+    /// Leo 2026-12-03, "make chat window in plugins more chat": the blank card reads as a chat, Claude asking first,
+    /// then your words as you typed them (not the "Build a device on …:" lead the Chat keeps), then the rest of the thread.
+    #[gpui::test]
+    fn the_blank_card_is_a_chat_with_claude(cx: &mut gpui::TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        let file = editor_core::fixture::make_project(dir.path(), "Blank").unwrap().togeda;
+        let doc = cx.new(|_| super::super::Doc::open(&file, "anna").unwrap());
+        let track = doc.read_with(cx, |d, _| d.song.tracks.iter().find(|t| t.kind == "audio").map(|t| t.id.clone()).unwrap());
+        doc.update(cx, |d, cx| d.select_track(Some(track.clone()), cx));
+        let panel = cx.new(|cx| DevicePanel::new(doc.clone(), cx));
+        // A project opened Read-only can't keep what Claude builds: no card.
+        doc.update(cx, |d, _| d.read_only = true);
+        assert!(panel.update(cx, |p, cx| p.new_device(cx)).unwrap_err().contains("Read-only"));
+        doc.update(cx, |d, _| d.read_only = false);
+        panel.update(cx, |p, cx| p.new_device(cx)).unwrap();
+        let lines = panel.read_with(cx, |p, cx| p.blank_lines(cx));
+        assert_eq!(lines, vec![super::blank::Line { mine: false, words: editor_core::devices::greeting(false).into() }]);
+        let name = doc.read_with(cx, |d, _| d.song.tracks.iter().find(|t| t.id == track).map(|t| t.name.clone()).unwrap());
+        let body = editor_core::devices::build_ask(&name, false, "a delay that ducks");
+        let th = doc.update(cx, |d, _| {
+            let id = d.edit.ed.add_comment(&serde_json::json!({ "k": "time", "s": 0, "e": null, "track": track, "piece": { "k": "track" } }), &body, &[], None).unwrap();
+            d.edit.ed.reply(&id, "and a Wobble knob", &[]);
+            id
+        });
+        panel.update(cx, |p, _| { let b = p.blank.as_mut().unwrap(); b.thread = Some(th); b.asked_on = Some(name.clone()); });
+        let words: Vec<_> = panel.read_with(cx, |p, cx| p.blank_lines(cx)).into_iter().map(|l| (l.mine, l.words)).collect();
+        assert_eq!(words[1..], [(true, "a delay that ducks".to_string()), (true, "and a Wobble knob".to_string())]);
+        // Renamed while the card is open: the first message still shows only the person's words.
+        doc.update(cx, |d, _| { d.edit.ed.set_track(&track, project::edit::TrackFields { name: Some("Lead".into()), ..Default::default() }); d.changed_quiet(); });
+        let first = panel.read_with(cx, |p, cx| p.blank_lines(cx)).remove(1).words;
+        assert_eq!(first, "a delay that ducks");
     }
 
     #[test]

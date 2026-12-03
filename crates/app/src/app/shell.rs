@@ -121,6 +121,10 @@ impl Shell {
             cx.subscribe(&browser, move |_, _, ev: &crate::panels::browser::BrowserEvent, cx| {
                 use crate::panels::browser::BrowserEvent as B;
                 match ev {
+                    // New Device…: a blank device card on the selected track.
+                    B::AddPlugin(id) if id == editor_core::devices::NEW => {
+                        if let Err(e) = dv.update(cx, |d, cx| d.new_device(cx)) { *tl2.read(cx).shared.status.lock().unwrap() = e; }
+                    }
                     B::AddPlugin(id) => {
                         let p = lib.read(cx).plugins.iter().find(|p| &p.id == id).cloned();
                         if let Some(p) = p {

@@ -1468,6 +1468,11 @@ follow, add one line here in the same PR.
   `pressure`/`slide`/`voice`; `[display]` meters, scopes and XY pads; sidechain: one source per chain, slot key `sc`
   (`set_fx_side`, snapshot op 14, blocks of 4 channels, prints too). Devices always run in the app's process (RemoteHost
   `inProcess`), never in a helper.
+  Onboarding (Leo 2026-12-03, "do recs" = 1 and 2 on the device onboarding page): the browser's Kind has Devices (always,
+  at 0 too; My Devices, format Togeda) with New Device… on top and one sentence when none are kept; New Device… (double-click
+  or a drag onto a track) puts a blank card at the end of the chain, on screen only (devices_blank.rs): Build posts the
+  words in the Chat on the track and asks Claude; it goes when a device comes onto the track. No first-run card or tour. The card is a chat (Leo 2026-12-03, "make chat window in plugins more chat"): Claude asks first, your words and
+  its answers as messages, a box with Send at the foot; later messages reply in the same thread.
 - Plug-in card system (Leo 2026-12-03, "do recs and look presets" on the lab page "Plug-in card system"): CF/CD/CE/AA/AD/AE.
   A card's body is a look on a unit grid (a knob cell, 56 pt; 3 units tall, 1-6 wide, ¼-unit snap) with kit controls only;
   layers: this person's try, Mine (~/Music/Togeda/Looks/<plug-in key>.toml), Device (`[look]`), Auto;
