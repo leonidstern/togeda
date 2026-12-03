@@ -4,7 +4,7 @@
 #
 #   - run: bash .github/runner/slot.sh ${{ runner.environment }}
 #
-# It writes to $GITHUB_ENV: DATABASE_URL, the smoke test's ports (API_PORT, MAIN_RELAY_PORT, RELAY_PORT,
+# It writes to $GITHUB_ENV: DATABASE_URL, the smoke test's ports (API_PORT,
 # MEDIA_PORT, MEDIA_JOBS_PORT, PREVIEW_PORT) and BRIDGE_TEST_PORT_SHIFT for native/tests. On GitHub's machines
 # everything stays at its usual place (Postgres from the job's service container). On the Mac Studio each
 # copy has its TOGEDA_CI_SLOT (0-4, from the runner's .env): ports move up 10000 (Togeda and Leo's own local
@@ -44,8 +44,6 @@ fi
 {
   echo "DATABASE_URL=$url"
   echo "API_PORT=$((8081 + shift))"
-  echo "MAIN_RELAY_PORT=$((8080 + shift))"
-  echo "RELAY_PORT=$((8090 + shift))"
   echo "MEDIA_PORT=$((8787 + shift))"
   echo "MEDIA_JOBS_PORT=$((8092 + shift))"
   echo "PREVIEW_PORT=$((4173 + shift))"

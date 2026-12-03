@@ -1,4 +1,4 @@
-// What the api (services/api) and the relay send back, checked before the
+// What the api (services/api) sends back, checked before the
 // page uses it (Leo 2026-10-27: Zod at the browser's trust boundaries). A
 // reply that doesn't match fails like a network error instead of leaving
 // undefined values around the page.

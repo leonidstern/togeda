@@ -50,7 +50,6 @@ jobs:
     runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
     outputs:
       api_url: ${{ steps.domains.outputs.api }}
-      relay_url: ${{ steps.domains.outputs.relay }}
     env:
       RAILWAY_TOKEN: ${{ secrets.RAILWAY_TOKEN }}
     permissions:
@@ -65,14 +64,14 @@ jobs:
           filter: blob:none
       # Only the services whose code changed since the last successful deploy
       # go up (Leo 2026-11-29, "cut it to smallest possible"): a web-only merge
-      # deployed all three and waited ~7 minutes on Railway. media-jobs also
-      # holds the engine's daw-media. A manual run deploys all three, also to
+      # deployed all of them and waited ~7 minutes on Railway. media-jobs also
+      # holds the engine's daw-media. A manual run deploys both, also to
       # apply changed variables (ADMIN_EMAILS, secrets).
       - name: Which services changed
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          all="api relay media-jobs"
+          all="api media-jobs"
           last=""
           if [ "$GITHUB_EVENT_NAME" != workflow_dispatch ]; then
             last=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/deploy-staging.yml/runs?status=success&per_page=10" \
@@ -84,7 +83,7 @@ jobs:
             deploy=""
             for s in $all; do
               extra=""; [ "$s" = media-jobs ] && extra="native/CMakeLists.txt native/rt native/media native/include/daw native/third_party native/tools/daw_media.cpp"
-              if ! git diff --quiet "$last" HEAD -- services crates/wire db $extra "deploy/railway/$s.json" .github/workflows/deploy-staging.yml ':!*.md'; then
+              if ! git diff --quiet "$last" HEAD -- services db $extra "deploy/railway/$s.json" .github/workflows/deploy-staging.yml ':!*.md'; then
                 deploy="$deploy $s"
               fi
             done
@@ -109,7 +108,7 @@ jobs:
       - name: Create services if missing
         if: env.DEPLOY != ''
         run: |
-          for s in relay api media-jobs; do
+          for s in api media-jobs; do
             railway add --service "$s" >/dev/null 2>&1 || true
           done
       - name: Set service variables
@@ -135,10 +134,8 @@ jobs:
           common=("GIT_SHA=$sha" "ALLOWED_ORIGINS=$ORIGINS" "DATABASE_URL=$DATABASE_URL")
           # RAILWAY_DOCKERFILE_PATH also picks the Dockerfile if railway.json is missed.
           common+=(RAILWAY_DOCKERFILE_PATH=services/Dockerfile)
-          # relay and api keep packed history and plug-in settings in the bucket
+          # The api keeps packed history and plug-in settings in the bucket
           # through the edge's internal routes (services/common/src/store.rs).
-          set_vars relay "${common[@]}" SERVICE=relay "SUPABASE_URL=$SUPABASE_URL" \
-            "MEDIA_EDGE_URL=$MEDIA_URL" "MEDIA_TOKEN_SECRET=$MEDIA_TOKEN_SECRET"
           set_vars api "${common[@]}" SERVICE=api \
             "SUPABASE_URL=$SUPABASE_URL" "MEDIA_EDGE_URL=$MEDIA_URL" "MEDIA_TOKEN_SECRET=$MEDIA_TOKEN_SECRET" \
             "ADMIN_EMAILS=$ADMIN_EMAILS"
@@ -175,14 +172,12 @@ jobs:
         if: always()
         run: |
           api=$(railway domain --service api 2>&1 | grep -o 'https://[A-Za-z0-9.-]*' | head -1)
-          relay=$(railway domain --service relay 2>&1 | grep -o 'https://[A-Za-z0-9.-]*' | head -1)
-          test -n "$api" && test -n "$relay"
+          test -n "$api"
           echo "api=$api" >> "$GITHUB_OUTPUT"
-          echo "relay=${relay/https:/wss:}/v1" >> "$GITHUB_OUTPUT"
-          echo "api $api, relay $relay"
+          echo "api $api"
 
   # Runs even when Railway fails, so the static pages still ship;
-  # the api and relay checks on the page then show the failure.
+  # the api check on the page then shows the failure.
   web:
     needs: [check, services]
     if: always() && needs.check.outputs.ready == 'true'
@@ -209,7 +204,6 @@ jobs:
         working-directory: web
         env:
           VITE_API_URL: ${{ needs.services.outputs.api_url }}
-          VITE_RELAY_URL: ${{ needs.services.outputs.relay_url }}
           VITE_MEDIA_URL: ${{ env.MEDIA_URL }}
           VITE_SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
           VITE_SUPABASE_ANON_KEY: ${{ secrets.SUPABASE_ANON_KEY }}

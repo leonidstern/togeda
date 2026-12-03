@@ -15,7 +15,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::auth::Credentials;
-use crate::wire::PROTOCOL;
+use crate::consts::PROTOCOL;
 use crate::{Error, Result};
 
 #[derive(Clone)]

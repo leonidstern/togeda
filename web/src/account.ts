@@ -1,11 +1,11 @@
 // Sign-in and the api (product-ux.md PUX-35, PUX-160; collab-data.md CD-94).
-// Supabase holds the session; every api call and relay join carries its
+// Supabase holds the session; every api call carries its
 // access token. Sign-in is a full-page redirect (no pop-ups: COOP blocks
 // them). Dev: ?dev_user=name (services without SUPABASE_URL) is kept for
 // the tab in sessionStorage and sent as X-Dev-User.
 // A share link is /p/<song-name>/<code> (./links.ts), or the older page URL
 // with ?link=<token>; the code or token is kept per project in localStorage
-// and sent as X-Share-Link and in the relay join.
+// and sent as X-Share-Link.
 
 import { createClient, type SupabaseClient } from "@supabase/supabase-js";
 import type * as z from "zod/mini";

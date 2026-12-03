@@ -8,7 +8,7 @@
 //   Press C (or the + in the panel), then click a clip or a spot, drag
 //   across a range, or choose Whole Song. Pins sit on the ruler, with a dot
 //   on the track. Threads: replies, 👍, @names, edit and delete own,
-//   resolve (commenters only their own; CD-90 on the relay). What I've read
+//   resolve (commenters only their own; CD-90 on the api). What I've read
 //   is kept by the api (comment-reads), for the unread dots; ?comment=<id>
 //   opens one thread. Export as markers or CSV.
 // - History lists versions (Listen plays the mix of one).

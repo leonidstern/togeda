@@ -58,7 +58,7 @@ fn the_working_copys_edits_come_into_the_file_and_nothing_goes() {
     for k in ["one", "two", "three", "native"] { assert!(has(&d, "mig", k), "{k}"); }
     assert!(has(c.as_ref().unwrap(), "threads", "t1"));
     // The unsent edit's writer is one the window's rooms send from (collab.rs: every peer in the doc but its own).
-    assert!(sync::relay::peers_of(&d).contains(&777));
+    assert!(crate::share::peers_of(&d).contains(&777));
     // Again: nothing to do, and the file is still whole.
     assert_eq!(docs::bring_in(&o, &mut prefs, &file).unwrap(), docs::Merge::Nothing);
     assert!(Editor::open_ok(&file));

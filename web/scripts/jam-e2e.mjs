@@ -1,3 +1,5 @@
+// PARKED (Leo 2026-12-03, pick 2b): the relay that put a jam into its project is gone; jams wait in jam_imports as
+// pending until the import is built again, so local-tests.sh doesn't run this.
 // A jam from the Session app end to end (api apps.rs, relay jam import), as
 // the app makes the calls: Leo connects a room to a new project (code, then
 // token with the verifier), uploads each player's file with the app's token

@@ -1,4 +1,4 @@
-//! One error type for the relay client and the api client.
+//! One error type for the api client.
 
 #[derive(Debug, Clone, thiserror::Error)]
 pub enum Error {
@@ -11,7 +11,7 @@ pub enum Error {
     /// A frame or a reply that is not what the protocol says.
     #[error("protocol: {0}")]
     Protocol(String),
-    /// The services are newer than this client (relay close 4426, api 426).
+    /// The services are newer than this client (api 426).
     #[error("this client is older than the services: update the editor")]
     NeedReload,
     #[error("closed")]

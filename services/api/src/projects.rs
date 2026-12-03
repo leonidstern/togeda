@@ -6,8 +6,8 @@
 //!   allowed yet joins the waitlist here.
 //! - `GET /v1/projects?filter=mine|shared|trash`: the home grid (PUX-10).
 //! - `POST /v1/projects {name}`: new project, caller is owner, allowed
-//!   people only (403 `waitlist`). The relay
-//!   writes the genesis when the project first opens (CD-15).
+//!   people only (403 `waitlist`). The project's
+//!   doc starts as its owner's Mac sends it (docs.rs).
 //! - `GET /v1/projects/{id}`: name, my role, people and the link.
 //! - `PATCH /v1/projects/{id} {name?, trashed?, deleted?}`: rename (editors), trash
 //!   and restore (owner, CD-95); `deleted` empties it from Trash at once.
@@ -20,8 +20,8 @@
 //! - `GET .../comment-reads`, `PUT .../comment-reads {threads, at}`: what
 //!   I've read in the comments doc (unread dots); thread `*` is all.
 //!
-//! Every change to people or the link sends `NOTIFY role_change`, so the
-//! relay makes open connections rejoin with their new role (CD-91).
+//! A role or link change counts at the next call: there are no open
+//! connections to tell (no relay since 2026-12-03).
 
 use axum::extract::{Path, Query, State};
 use axum::http::{header, HeaderMap, StatusCode};
@@ -130,17 +130,6 @@ pub async fn access(
         (None, None) => Err(ApiError(StatusCode::UNAUTHORIZED, "sign in")),
         (None, Some(_)) => Err(forbidden("no access")),
     }
-}
-
-/// Runs inside the transaction that changes the access (Postgres delivers a
-/// notification on commit and drops it on rollback), so a failure here undoes
-/// the change instead of leaving it unannounced.
-async fn notify_roles<'e>(db: impl sqlx::PgExecutor<'e>, project: &str) -> Result<()> {
-    sqlx::query("select pg_notify('role_change', $1)")
-        .bind(project)
-        .execute(db)
-        .await?;
-    Ok(())
 }
 
 pub(crate) fn link_secret(state: &AppState) -> Result<&str> {
@@ -277,14 +266,14 @@ pub struct NewProject {
     #[serde(default)]
     name: String,
     /// A song the Togeda window made with no network (web/src/localProjects.ts):
-    /// its own id, and `genesis: "client"` (the window made the empty song, so
-    /// the relay doesn't).
+    /// its own id, and `genesis: "client"` (the window made the song; its doc
+    /// comes through docs.rs).
     #[serde(default)]
     id: Option<String>,
     #[serde(default)]
     genesis: Option<String>,
     /// `"reviews"`: a song that stays on the Mac and only sends mixes for
-    /// review (cloud upload pick 2). Needs `id`; the relay never opens it.
+    /// review (cloud upload pick 2). Needs `id`; its docs stay shut (docs.rs).
     #[serde(default)]
     only: Option<String>,
 }
@@ -515,7 +504,6 @@ pub async fn patch(
         if r.rows_affected() == 0 {
             return Err(ApiError(StatusCode::GONE, "deleted"));
         }
-        notify_roles(&mut *tx, &project).await?;
         tx.commit().await?;
     }
     if req.deleted {
@@ -577,7 +565,6 @@ pub async fn stop_sharing(
     .bind(req.delete)
     .execute(&mut *tx)
     .await?;
-    notify_roles(&mut *tx, &project).await?;
     tx.commit().await?;
     Ok(StatusCode::NO_CONTENT)
 }
@@ -649,7 +636,6 @@ pub(crate) async fn set_link(
             .bind(project)
             .fetch_one(&mut *tx)
             .await?;
-    notify_roles(&mut *tx, project).await?;
     tx.commit().await?;
     let on = mode != "off";
     Ok(Json(
@@ -1056,7 +1042,7 @@ pub(crate) async fn new_version(
 /// the packed history (CD-58) plus the update rows after it, checked out at
 /// the version's version vector, or (for a version not yet placed) the rows
 /// up to its own. A newest snapshot that won't open falls back to the one
-/// before it and its rows, as the relay does (common history.rs).
+/// before it and its rows, as packing keeps it (common history.rs).
 pub async fn version_snapshot(
     State(state): State<AppState>,
     headers: HeaderMap,

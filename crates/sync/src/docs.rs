@@ -13,7 +13,7 @@ use reqwest::Method;
 use serde::Deserialize;
 
 use crate::api::Api;
-use crate::wire::DocKind;
+use crate::consts::DocKind;
 use crate::{Error, Result};
 
 /// The largest update the api takes in one call (services/common `MAX_UPDATE`).

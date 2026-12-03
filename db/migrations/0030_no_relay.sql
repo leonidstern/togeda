@@ -8,3 +8,7 @@
 update members set role = 'commenter' where role = 'editor';
 update invites set role = 'commenter' where role = 'editor';
 update share_links set mode = 'comment' where mode = 'edit';
+
+-- The relay's room leases and the restore lock go with it.
+drop table room_leases;
+drop table restore_locks;

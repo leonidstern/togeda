@@ -1,13 +1,12 @@
-//! Who is calling, and what they may do in a project (CD-87, CD-93). Shared
-//! by the relay and the api.
+//! Who is calling, and what they may do in a project (CD-87, CD-93), for the
+//! api.
 //!
-//! Production: the client sends its Supabase access token (in the relay's
-//! `join` frame, or as `Authorization: Bearer` to the api), checked against
-//! the project's JWKS. Dev (only when `SUPABASE_URL` is unset): a dev user
-//! name (`?dev_user=` on the relay, `X-Dev-User` on the api) maps to a fixed
-//! uuid, and a missing project row is created with that user as owner. Other
-//! dev users join such auto-created "Dev project"s as editors; projects made
-//! through the api keep real roles.
+//! Production: the client sends its Supabase access token as
+//! `Authorization: Bearer`, checked against the project's JWKS. Dev (only
+//! when `SUPABASE_URL` is unset): a dev user name (`X-Dev-User`) maps to a
+//! fixed uuid, and a missing project row is created with that user as owner.
+//! Other dev users join such auto-created "Dev project"s as commenters;
+//! projects made through the api keep real roles.
 
 use std::time::{Duration, Instant};
 
@@ -364,7 +363,7 @@ impl Auth {
             .map_err(|e| e.to_string())?;
             let added = sqlx::query(
                 "insert into members (project, \"user\", role)
-                 select p.id, $2::uuid, case when p.owner = $2::uuid then 'owner' else 'editor' end::role
+                 select p.id, $2::uuid, case when p.owner = $2::uuid then 'owner' else 'commenter' end::role
                  from projects p where p.id = $1::uuid and p.name = 'Dev project'
                  on conflict do nothing",
             )

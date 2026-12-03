@@ -21,9 +21,11 @@ pub const VERSION: &str = match option_env!("GIT_SHA") {
     None => "dev",
 };
 
-/// What the web page and these services must agree on: defined once in
-/// `crates/wire` (and `web/src/protocol.ts`; bump both together).
-pub use togeda_wire::PROTOCOL;
+/// What the web page, the app (crates/sync `PROTOCOL`) and these services must
+/// agree on. Bump all three (and `web/src/protocol.ts`) when an open page or a
+/// running app can no longer work with the new services: the api then answers
+/// 426 and pages show "Reload to keep working".
+pub const PROTOCOL: u32 = 7;
 
 /// The largest Loro update the api takes in one call (api docs.rs); clients
 /// send a bigger history in pieces.
@@ -109,7 +111,7 @@ mod tests {
     fn pages_older_than_the_protocol_are_turned_away() {
         assert!(!page_too_old(Some(&PROTOCOL.to_string())));
         assert!(!page_too_old(Some(&(PROTOCOL + 1).to_string())));
-        // Before PROTOCOL existed, pages sent nothing (relay) or "1" (X-Daw).
+        // Before PROTOCOL existed, pages sent nothing or "1" (X-Daw).
         assert_eq!(page_too_old(None), PROTOCOL > 1);
         assert!(page_too_old(Some("0")));
     }
