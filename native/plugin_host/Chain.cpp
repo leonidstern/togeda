@@ -805,6 +805,7 @@ void Chain::processBlock(const BlockHeader& h, float* left, float* right, bool l
                 l.out = peak(left, right, h.frames);
                 l.gr = gr;
                 l.corr = NAN;
+                l.nShown = uint8_t(std::clamp(s->plugin->shown(l.shown, 16), 0, 16));
                 if (s->stereoOn.load(std::memory_order_relaxed)) {
                     double lr = 0, ll = 0, rr = 0;
                     for (int n = 0; n < h.frames; n++) { lr += left[n] * right[n]; ll += left[n] * left[n]; rr += right[n] * right[n]; }

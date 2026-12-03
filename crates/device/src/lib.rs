@@ -91,6 +91,8 @@ pub struct Device {
     pub samples: Vec<samples::Sample>,
     /// Tables of numbers (DEV-17): `[tables] name = [..]`, read by `table` blocks.
     pub tables: Vec<(String, Vec<f64>)>,
+    /// What its card shows besides knobs (DEV-19): meters and scopes of an expr, XY pads over two knobs.
+    pub displays: Vec<Display>,
     pub tail: f64,
     pub cost_ns: f64,
     pub source: String,
@@ -106,6 +108,13 @@ const TBL: &[&str] = &["(table)"];
 /// Tables a device may have, and the numbers one may hold.
 pub const MAX_TABLES: usize = 16;
 pub const MAX_TABLE: usize = 256;
+/// Displays a device's card may have (DEV-19).
+pub const MAX_DISPLAYS: usize = 8;
+
+/// A display on a device's card (DEV-19): a meter (the block's highest value) or a scope (its lowest and highest,
+/// a trace over time) of `value` within `range`, or an XY pad over the knobs `x` and `y`.
+#[derive(Clone, Debug)]
+pub struct Display { pub name: String, pub kind: String, pub label: String, pub value: Option<expr::Ast>, pub range: (f64, f64), pub x: String, pub y: String }
 const KINDS: &[Kind] = &[
     Kind { name: "gain", option: None, inputs: &[("input", "in"), ("db", "0")], cost: 1.0, about: "input × db(db)" },
     Kind { name: "mix", option: None, inputs: &[("dry", "0"), ("wet", "0")], cost: 1.0, about: "dry + wet" },
@@ -189,7 +198,7 @@ pub fn read(src: &str) -> Result<Device, String> {
         match line { Some(n) => format!("line {n}: {}", e.message()), None => e.message().to_string() }
     })?;
     for k in doc.keys() {
-        if !["format", "name", "kind", "voices", "version", "by", "about", "params", "groups", "blocks", "notes", "arp", "mods", "samples", "tables"].contains(&k.as_str()) {
+        if !["format", "name", "kind", "voices", "version", "by", "about", "params", "groups", "blocks", "notes", "arp", "mods", "samples", "tables", "display"].contains(&k.as_str()) {
             return Err(at(src, k, format!("unknown key `{k}`")));
         }
     }
@@ -290,7 +299,7 @@ pub fn read(src: &str) -> Result<Device, String> {
         let (blocks, cost) = midi_rules(src, &doc, &params)?;
         return Ok(Device {
             name: one_line(name), kind, voices: 1, version, by: one_line(s("by").unwrap_or_default()), about: one_line(s("about").unwrap_or_default()),
-            params, groups, output: blocks.len(), blocks, mods: vec![], samples: vec![], tables: vec![], tail: 0.0, cost_ns: cost, source: src.to_string(),
+            params, groups, output: blocks.len(), blocks, mods: vec![], samples: vec![], tables: vec![], displays: vec![], tail: 0.0, cost_ns: cost, source: src.to_string(),
         });
     }
     if doc.contains_key("notes") || doc.contains_key("arp") { return Err(at(src, "notes", "`[[notes]]` and `[arp]` are a MIDI device's (kind = \"midi\")".into())); }
@@ -457,6 +466,49 @@ pub fn read(src: &str) -> Result<Device, String> {
     if mods.len() > MAX_MODS { return Err(at(src, "mods", format!("{} mods, at most {MAX_MODS}", mods.len()))); }
     if modulator && mods.is_empty() { return Err("a modulator needs `[mods]`: what it moves knobs with".into()); }
 
+    // Displays (DEV-19): what the card shows besides knobs. Its drawing is the card's; the file names only what.
+    let mut displays = Vec::new();
+    if let Some(t) = doc.get("display") {
+        let t = t.as_table().ok_or_else(|| at(src, "display", "`display` is a table of name = { kind = \"meter\" | \"scope\" | \"xy\", … }".into()))?;
+        if inst || midi { return Err(at(src, "display", "displays are an effect's or a modulator's for now".into())); }
+        for (dname, v) in t {
+            let e = |x: String| at(src, dname, format!("display `{dname}`: {x}"));
+            if !ok_name(dname) { return Err(e("names are lowercase letters, digits and _".into())); }
+            let d = v.as_table().ok_or_else(|| e("is a table, like { kind = \"meter\", value = \"env\" }".into()))?;
+            let kind = d.get("kind").and_then(Value::as_str).unwrap_or("");
+            let allowed: &[&str] = match kind { "meter" | "scope" => &["kind", "value", "range", "label"], "xy" => &["kind", "x", "y", "label"], _ => return Err(e("kind is meter, scope or xy".into())) };
+            if let Some(k) = d.keys().find(|k| !allowed.contains(&k.as_str())) { return Err(e(format!("a {kind} has no `{k}` (it takes {})", allowed[1..].join(", ")))); }
+            let label = d.get("label").and_then(Value::as_str).map(|x| one_line(x.to_string())).unwrap_or_else(|| dname.clone());
+            if kind == "xy" {
+                let knob = |k: &str| -> Result<String, String> {
+                    let id = d.get(k).and_then(Value::as_str).ok_or_else(|| e(format!("needs {k} = \"<a param's name>\"")))?;
+                    if !pnames.contains(id) { return Err(e(format!("{k}: no param `{id}`"))); }
+                    Ok(id.to_string())
+                };
+                let (x, y) = (knob("x")?, knob("y")?);
+                if x == y { return Err(e("x and y are two different params".into())); }
+                displays.push(Display { name: dname.clone(), kind: "xy".into(), label, value: None, range: (0.0, 1.0), x, y });
+                continue;
+            }
+            let text = match d.get("value") { Some(Value::String(s)) => s.clone(), Some(v) => num(v).map(|n| format!("{n}")).ok_or_else(|| e("value is an expr in quotes".into()))?, None => return Err(e("needs value = \"<an expr>\"".into())) };
+            let ast = expr::parse(&text).map_err(e)?;
+            let mut ns = Vec::new();
+            expr::names(&ast, &mut ns);
+            for n in ns {
+                if pnames.contains(n.as_str()) || bidx.contains_key(n.as_str()) || ["in", "sidechain", "sr", "beat", "pi"].contains(&n.as_str()) || (modulator && PLAY_NAMES.contains(&n.as_str())) { continue; }
+                return Err(e(format!("unknown name `{n}`")));
+            }
+            cc_ok(&ast).map_err(e)?;
+            let range = match d.get("range").and_then(Value::as_array) {
+                Some(a) if a.len() == 2 => match (num(&a[0]), num(&a[1])) { (Some(lo), Some(hi)) if lo < hi && lo.is_finite() && hi.is_finite() => (lo, hi), _ => return Err(e("range is [low, high]".into())) },
+                Some(_) => return Err(e("range is [low, high]".into())),
+                None => if kind == "meter" { (0.0, 1.0) } else { (-1.0, 1.0) },
+            };
+            displays.push(Display { name: dname.clone(), kind: kind.into(), label, value: Some(ast), range, x: String::new(), y: String::new() });
+        }
+    }
+    if displays.len() > MAX_DISPLAYS { return Err(at(src, "display", format!("{} displays, at most {MAX_DISPLAYS}", displays.len()))); }
+
     // CPU estimate (DEV-4).
     let mut cost = 0.0;
     for b in &blocks {
@@ -488,7 +540,7 @@ pub fn read(src: &str) -> Result<Device, String> {
     let tail = blocks.iter().filter(|b| ["delay", "comb", "allpass"].contains(&b.kind.as_str())).map(|b| b.option.parse::<f64>().unwrap_or(0.0) / 1000.0 + 2.0).fold(0.0, f64::max).min(10.0);
     Ok(Device {
         name: one_line(name), kind, voices, version, by: one_line(s("by").unwrap_or_default()), about: one_line(s("about").unwrap_or_default()),
-        params, groups, blocks, output, mods, samples: smp, tables: tbl, tail, cost_ns: cost, source: src.to_string(),
+        params, groups, blocks, output, mods, samples: smp, tables: tbl, displays, tail, cost_ns: cost, source: src.to_string(),
     })
 }
 
@@ -613,6 +665,12 @@ impl Device {
         for (mname, a) in &self.mods {
             let (t, _) = expr::rpn(a, &name).expect("checked by read");
             o += &format!("mod {mname} {}\n", t.join(" "));
+        }
+        for d in &self.displays {
+            match &d.value {
+                Some(a) => { let (t, _) = expr::rpn(a, &name).expect("checked by read"); o += &format!("show {} {} {} {} {}\n", d.kind, d.name, d.range.0, d.range.1, t.join(" ")); }
+                None => o += &format!("show xy {} {} {}\n", d.name, pidx[d.x.as_str()], pidx[d.y.as_str()]),
+            }
         }
         if let Some(v) = values { o += &format!("values {}\n", v.iter().map(|x| format!("{x}")).collect::<Vec<_>>().join(" ")); }
         o += "source\n";
@@ -1010,5 +1068,20 @@ rate = 0.25
         assert!(read("name = \"X\"\n[blocks]\nout = { kind = \"gain\", db = \"cc(1)\" }\n").unwrap_err().contains("only in an instrument or a modulator"));
         assert!(read("name = \"X\"\nkind = \"modulator\"\n[mods]\na = \"voice\"\n").is_err());
         assert!(read("name = \"X\"\n[blocks]\na = { kind = \"gain\", input = \"out\" }\nout = { kind = \"gain\", input = \"a\" }\n").unwrap_err().contains("no delay or history"));
+    }
+    #[test]
+    fn displays_name_what_the_card_shows() {
+        let src = "name = \"Duck\"\n[params]\ndepth = { range = [0, 1], default = 0.5 }\nspeed = { range = [0, 1], default = 0.5 }\n[blocks]\nf = { kind = \"follower\", input = \"in\" }\nout = { kind = \"gain\", input = \"in\" }\n\
+            [display]\nlevel = { kind = \"meter\", value = \"f\", label = \"Level\" }\nwave = { kind = \"scope\", value = \"in\", range = [-2, 2] }\npad = { kind = \"xy\", x = \"depth\", y = \"speed\" }\n";
+        let d = read(src).unwrap();
+        assert_eq!(d.displays.iter().map(|x| (x.kind.as_str(), x.label.as_str(), x.range)).collect::<Vec<_>>(), [("meter", "Level", (0.0, 1.0)), ("scope", "wave", (-2.0, 2.0)), ("xy", "pad", (0.0, 1.0))]);
+        let p = d.program(None);
+        assert!(p.contains("\nshow meter level 0 1 n0\n") && p.contains("\nshow scope wave -2 2 i\n") && p.contains("\nshow xy pad 0 1\n"), "{p}");
+        let bad = |x: &str| read(&format!("name = \"X\"\n[params]\na = {{ range = [0, 1] }}\n[blocks]\nout = {{ kind = \"gain\" }}\n[display]\n{x}\n")).unwrap_err();
+        assert!(bad("p = { kind = \"xy\", x = \"a\", y = \"a\" }").contains("two different"));
+        assert!(bad("p = { kind = \"xy\", x = \"a\", y = \"b\" }").contains("no param `b`"));
+        assert!(bad("p = { kind = \"dial\" }").contains("meter, scope or xy"));
+        assert!(bad("p = { kind = \"meter\", value = \"zz\" }").contains("unknown name"));
+        assert!(bad("p = { kind = \"meter\", value = \"in\", range = [1, 0] }").contains("[low, high]"));
     }
 }

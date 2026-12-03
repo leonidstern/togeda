@@ -128,6 +128,9 @@ struct Program {
     std::vector<SampleData> samples;  // DEV-14
     std::vector<std::pair<std::string, std::vector<double>>> tables;  // DEV-17
     std::vector<Expr> mods;
+    // What its card shows besides knobs (DEV-19): meters and scopes of an expr (lowest and highest each block).
+    struct Show { std::string kind, name; double lo = 0, hi = 1; Expr e; int x = -1, y = -1; };
+    std::vector<Show> shows;
     int voices = 1;
     std::vector<double> values;
 };
@@ -190,6 +193,51 @@ bool parse(const std::string& text, Program& p, std::string& err) {
             d.pcm.resize(d.pcm.size() - d.pcm.size() % size_t(d.channels));
             if (d.pcm.empty()) return fail("an empty sample");
             p.samples.push_back(std::move(d));
+        }
+        else if (key == "show") {
+            Program::Show d;
+            is >> d.kind >> d.name;
+            if (d.name.empty() || p.shows.size() >= 8) return fail("bad display");
+            if (d.kind == "xy") {
+                std::string x, y;
+                is >> x >> y;
+                double a = -1, b = -1;
+                if (!num(x, a) || !num(y, b) || a < 0 || b < 0 || a >= 1024 || b >= 1024) return fail("bad display");
+                d.x = int(a), d.y = int(b);
+            } else if (d.kind == "meter" || d.kind == "scope") {
+                std::string lo, hi, t;
+                is >> lo >> hi;
+                if (!num(lo, d.lo) || !num(hi, d.hi)) return fail("bad display");
+                int depth = 0, most = 0;
+                while (is >> t) {
+                    Tok tok{oConst};
+                    double v = 0;
+                    if (t[0] == 'k' && num(t.substr(1), v)) tok = {oConst, 0, v};
+                    else if ((t[0] == 'p' || t[0] == 'n') && t.size() > 1 && num(t.substr(1), v) && v >= 0 && v < 1024) tok = {t[0] == 'p' ? oParam : oNode, uint16_t(v), 0};
+                    else if (t == "i") tok = {oIn};
+                    else if (t == "s") tok = {oSide};
+                    else if (t == "sr") tok = {oSr};
+                    else if (t == "beat") tok = {oBeat};
+                    else if (t == "vn") tok = {oNote};
+                    else if (t == "vf") tok = {oFreq};
+                    else if (t == "vv") tok = {oVel};
+                    else if (t == "vg") tok = {oGate};
+                    else if (t == "vp") tok = {oPress};
+                    else if (t == "vs") tok = {oSlide};
+                    else {
+                        bool found = false;
+                        for (const auto& n : kNamed) if (t == n.name) { tok = {n.op}; found = true; break; }
+                        if (!found) return fail("unknown part " + t);
+                    }
+                    const int a = arity(tok.op);
+                    if (depth < a) return fail("expr reads more than it has");
+                    depth += a == 0 ? 1 : 1 - a;
+                    most = std::max(most, depth);
+                    d.e.push_back(tok);
+                }
+                if (depth != 1 || most > kStack || d.e.size() > size_t(kMaxTokens)) return fail("bad expr");
+            } else return fail("bad display");
+            p.shows.push_back(std::move(d));
         }
         else if (key == "table") {
             std::pair<std::string, std::vector<double>> t;
@@ -321,6 +369,12 @@ bool parse(const std::string& text, Program& p, std::string& err) {
     for (const auto& e : p.mods)
         for (const auto& t : e)
             if ((t.op == oParam && t.i >= p.params.size()) || (t.op == oNode && t.i >= p.nodes.size()) || (t.op >= oNote && t.op <= oRand && !(p.modulator && t.op <= oSlide))) { line = "mod"; return fail("name out of range"); }
+    for (const auto& d : p.shows) {
+        if ((d.x >= 0 && size_t(d.x) >= p.params.size()) || (d.y >= 0 && size_t(d.y) >= p.params.size())) { line = "show"; return fail("name out of range"); }
+        for (const auto& t : d.e)
+            if ((t.op == oParam && t.i >= p.params.size()) || (t.op == oNode && t.i >= p.nodes.size()) || (t.op >= oNote && t.op <= oRand && !(p.modulator && t.op <= oSlide))) { line = "show"; return fail("name out of range"); }
+    }
+    if (!p.shows.empty() && (p.instrument || p.midi)) { line = "show"; return fail("displays are an effect's or a modulator's"); }
     if (!p.mods.empty() && (p.instrument || p.midi)) { line = "mod"; return fail("mods are an effect's or a modulator's"); }
     if (p.modulator && (p.mods.empty() || p.output >= 0)) { line = "mod"; return fail("a modulator has mods and no output"); }
     for (const auto& n : p.nodes)
@@ -550,6 +604,14 @@ public:
                 const auto& o = step(p, v, st_[0], out_[0]);
                 l = p.modulator ? inL[s] : o[0];
                 r = p.modulator ? inR[s] : o[1];
+                // Displays: each block's lowest and highest (DEV-19).
+                for (size_t d = 0; d < p.shows.size(); ++d) {
+                    if (p.shows[d].e.empty()) continue;
+                    const double x = evalExpr(p.shows[d].e, v, 0);
+                    if (!std::isfinite(x)) continue;
+                    shown_[d][0] = std::min(shown_[d][0], float(x));
+                    shown_[d][1] = std::max(shown_[d][1], float(x));
+                }
                 // A step's modulation is read at its first sample, after the blocks (DEV-13).
                 if (!p.mods.empty() && s % kModStep == 0) {
                     const int k = std::min(nStep_, kModSteps - 1);
@@ -606,6 +668,20 @@ public:
 
     // The modulation steps made since the last call (DEV-13): out[m * maxSteps + k] for output m, step k. Returns the
     // steps; at most maxSteps (a longer run keeps its last ones' place, the newest value in the last).
+    // Each display's lowest and highest since the last call (NaN for none), two floats a display; an XY pad's are
+    // its two knobs' values. Returns the floats written.
+    int takeShown(float* out, int max) DAW_NONBLOCKING {
+        const int n = std::min(int(prog->shows.size()), max / 2);
+        for (int d = 0; d < n; ++d) {
+            const auto& sh = prog->shows[size_t(d)];
+            if (sh.x >= 0) { out[2 * d] = vals[size_t(sh.x)].load(std::memory_order_relaxed); out[2 * d + 1] = vals[size_t(sh.y)].load(std::memory_order_relaxed); continue; }
+            const bool any = shown_[d][0] <= shown_[d][1];
+            out[2 * d] = any ? shown_[d][0] : NAN;
+            out[2 * d + 1] = any ? shown_[d][1] : NAN;
+            shown_[d][0] = INFINITY, shown_[d][1] = -INFINITY;
+        }
+        return 2 * n;
+    }
     int takeMods(float* out, int nMods, int maxSteps) DAW_NONBLOCKING {
         const int n = std::min(nStep_, maxSteps), nm = std::min(nMods, int(prog->mods.size()));
         for (int m = 0; m < nm; ++m)
@@ -781,6 +857,8 @@ private:
     std::vector<std::vector<std::array<double, 2>>> out_;
     std::vector<Voice> vox_;
     float modVals_[kMaxMods][kModSteps] = {};
+    float shown_[8][2] = {{INFINITY, -INFINITY}, {INFINITY, -INFINITY}, {INFINITY, -INFINITY}, {INFINITY, -INFINITY},
+                          {INFINITY, -INFINITY}, {INFINITY, -INFINITY}, {INFINITY, -INFINITY}, {INFINITY, -INFINITY}};
     int nStep_ = 0;
     bool sustain_ = false;
     double bend_ = 0;  // semitones, ±2
@@ -1540,6 +1618,7 @@ public:
         return -1;
     }
     int modOut(float* out, int nMods, int maxSteps) DAW_NONBLOCKING override { return cur_->takeMods(out, nMods, maxSteps); }
+    int shown(float* out, int max) DAW_NONBLOCKING override { return cur_->takeShown(out, max); }
     double tailSeconds() override { return latest_->prog->tail; }
     void reset() override {
         cur_->reset();

@@ -498,6 +498,25 @@ int main() {
         }
         check(!makeDevice("TDV1\nnode gain -\nin 0 i\nin 1 k0\noutput 0\nmod a vg\nsource\n", 48000, 512, e2), "an effect's mods still can't read a note");
     }
+    {  // ---- displays (DEV-19): each block's lowest and highest of an expr, an XY pad's knobs ----
+        std::string e3;
+        auto p = makeDevice("TDV1\nname D\nparam a 0 1 0.25 lin 0 - A\nparam b 0 1 0.75 lin 0 - B\nnode gain -\nin 0 i\nin 1 k0\noutput 0\n"
+                            "show meter lvl 0 1 i abs\nshow scope wave -1 1 i\nshow xy pad 0 1\nsource\n", 48000, 128, e3);
+        check(p != nullptr, "a device with displays loads");
+        if (p) {
+            std::vector<float> l(128), r(128);
+            for (int i = 0; i < 128; ++i) l[size_t(i)] = r[size_t(i)] = float(i % 32) / 32.0f - 0.5f;
+            BlockTime t;
+            p->process(l.data(), r.data(), 128, t);
+            float out[16];
+            const int n = p->shown(out, 16);
+            check(n == 6 && out[1] == 0.5f && out[2] == -0.5f && std::fabs(out[3] - 15 / 32.0f) < 1e-6f, "a meter and a scope give the block's lowest and highest");
+            check(out[4] == 0.25f && out[5] == 0.75f, "an XY pad gives its two knobs");
+            p->shown(out, 16);
+            check(std::isnan(out[0]), "nothing new since: none");
+        }
+        check(!makeDevice("TDV1\nnode gain -\nin 0 i\nin 1 k0\noutput 0\nshow xy pad 0 1\nsource\n", 48000, 128, e3), "an XY pad over knobs it lacks is refused");
+    }
     std::printf(failures ? "%d failed\n" : "all passed\n", failures);
     return failures ? 1 : 0;
 }

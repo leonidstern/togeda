@@ -139,6 +139,9 @@ public:
     // dB, NaN when it can't tell.
     virtual bool meter(float& raw) { (void)raw; return false; }
     virtual float meterDb(float raw) { return raw; }
+    // Audio thread, while metered: what a device's card shows besides knobs (DEV-19), two floats a display (its
+    // lowest and highest this block); the floats written.
+    virtual int shown(float* out, int max) { (void)out, (void)max; return 0; }
     // Main thread: the presets the plug-in offers (its own, then files), and
     // loading one of them by its place in that list. False when it can't.
     virtual std::vector<PresetInfo> presets() { return {}; }

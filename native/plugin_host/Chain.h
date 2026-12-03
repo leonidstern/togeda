@@ -71,6 +71,8 @@ struct Slot {
         bool spectrum = false;  // with the bands below
         float corr = NAN;       // with stereo on: the output's L/R correlation, NaN when silent
         int8_t bandsIn[Spectrum::kBands], bandsOut[Spectrum::kBands];
+        uint8_t nShown = 0;      // a device's displays (DEV-19): lowest and highest of each
+        float shown[16];
     };
     std::atomic<bool> metered{false};
     // With the spectrum too (EQ pictures). The analyser is made on the main

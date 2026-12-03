@@ -79,7 +79,15 @@ pub struct SlotInfo {
     pub name: String, pub by: String, pub version: i64, pub about: String, pub source: String,
     /// Its modulation outputs (DEV-13), in the file's order.
     pub outputs: Vec<String>,
+    /// What the card shows besides knobs (DEV-19), in the file's order: the engine's "levels" for the slot carry
+    /// each one's lowest and highest per block (`d`), an XY pad's two knob values.
+    pub displays: Vec<ShowInfo>,
 }
+
+/// A display a device file declares (DEV-19): `kind` meter, scope or xy; `range` the values it spans (meter, scope);
+/// `x` and `y` the knobs an XY pad moves.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ShowInfo { pub name: String, pub kind: String, pub label: String, pub range: (f64, f64), pub x: String, pub y: String }
 
 pub fn info_of_state(state: &str) -> Option<SlotInfo> {
     use base64::Engine;
@@ -87,7 +95,8 @@ pub fn info_of_state(state: &str) -> Option<SlotInfo> {
     let program = String::from_utf8(bytes).ok().filter(|p| p.starts_with("TDV1\n"))?;
     let source = device::source_of(&program)?.to_string();
     let d = device::read(&source).ok()?;
-    Some(SlotInfo { outputs: d.mods.iter().map(|m| m.0.clone()).collect(), name: d.name, by: d.by, version: d.version, about: d.about, source })
+    let displays = d.displays.iter().map(|x| ShowInfo { name: x.name.clone(), kind: x.kind.clone(), label: x.label.clone(), range: x.range, x: x.x.clone(), y: x.y.clone() }).collect();
+    Some(SlotInfo { outputs: d.mods.iter().map(|m| m.0.clone()).collect(), displays, name: d.name, by: d.by, version: d.version, about: d.about, source })
 }
 
 /// A project's device into My Devices (the card's Save to My Devices), from the slot's settings (base64 of the

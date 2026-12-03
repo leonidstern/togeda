@@ -3915,7 +3915,9 @@ void Bridge::flushStops() {
 // Each metered device's levels since the last call, in dB to 0.1:
 // [epoch, stream position, frames, in, out, gain reduction or null]; with
 // the spectrum on, "s" has each block's band levels [in[48], out[48]]; with
-// stereo on, "c" has each block's output L/R correlation (null when silent).
+// stereo on, "c" has each block's output L/R correlation (null when silent);
+// a user device with displays (DEV-19), "d" has each block's [lowest, highest]
+// a display (an XY pad's two knobs), in the device file's order.
 void Bridge::flushLevels() {
     const auto db = [](float lin) { return std::round(20.0 * std::log10(std::max(lin, 1e-6f)) * 10.0) / 10.0; };
     for (auto& [id, sp] : sessions_) {
@@ -3924,7 +3926,8 @@ void Bridge::flushLevels() {
             if (!ts.chain) continue;
             json slots = json::array();
             for (auto& [slot, levels] : ts.chain->takeLevels()) {
-                json w = json::array(), sp = json::array(), c = json::array();
+                json w = json::array(), sp = json::array(), c = json::array(), d = json::array();
+                bool shows = false;
                 for (const auto& l : levels) {
                     const float gr = std::isnan(l.gr) ? NAN : slot->plugin->meterDb(l.gr);
                     json g = std::isnan(gr) ? json(nullptr) : json(std::round(-std::fabs(gr) * 10.0) / 10.0);
@@ -3936,10 +3939,17 @@ void Bridge::flushLevels() {
                     else
                         sp.push_back(nullptr);
                     c.push_back(std::isnan(l.corr) ? json(nullptr) : json(std::round(l.corr * 100.0) / 100.0));
+                    // A device's displays (DEV-19): [lowest, highest] each, null for none this block.
+                    json one = json::array();
+                    for (int k = 0; k + 1 < l.nShown; k += 2)
+                        one.push_back(std::isnan(l.shown[k]) ? json(nullptr) : json::array({l.shown[k], l.shown[k + 1]}));
+                    shows = shows || l.nShown > 0;
+                    d.push_back(one);
                 }
                 json item = {{"key", slot->key}, {"w", w}};
                 if (slot->spectrumOn) item["s"] = sp;
                 if (slot->stereoOn) item["c"] = c;
+                if (shows) item["d"] = d;
                 slots.push_back(item);
             }
             if (!slots.empty()) send(*sp, {{"t", "levels"}, {"track", track}, {"slots", slots}});
