@@ -607,6 +607,7 @@ itself only while its window is closed, so it never stops a playing project.
 - The **Plug-ins** icon in the browser lists every plug-in the app found.
   Drag one onto a track, or into Track View.
 - **Plug-in Window** on a plug-in card opens its own window on your desktop.
+  Click it again to close the window.
 - After installing new plug-ins, right-click the **Plug-ins** icon in the browser and
   choose **Rescan Plug-ins**, or choose **Audio › Rescan Plug-ins**.
 

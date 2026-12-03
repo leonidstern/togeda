@@ -34,7 +34,7 @@ pub fn arrow(id: impl Into<SharedString>, g: Icon, turn: f32, label: &str, disab
     crate::info::tip(div().id(gpui::ElementId::Name(id.into())), label).role(gpui::Role::Button).aria_label(SharedString::from(label.to_string()))
         .flex().flex_none().items_center().justify_center().size(theme::sp(5.))
         .when(disabled, |d| d.opacity(0.4))
-        .when(!disabled, |d| d.hover(|s| s.bg(theme::ca(theme::WHITE, 0.06))))
+        .when(!disabled, |d| d.hover(|s| s.bg(theme::ca(theme::WHITE, 0.06))).active(|s| s.bg(theme::ca(theme::WHITE, 0.12))))
         .child(icon::turned(g, 16, turn).flex_none().text_color(theme::c(theme::FG_2)))
 }
 /// The web's `tiny` button: 18 px, words in 11 px, a 1 px corner.

@@ -1445,6 +1445,12 @@ follow, add one line here in the same PR.
   with a count on every track header and the picture's (blue number when one is new) or Show Chat for … in the header
   menu; narrowed, a message goes on that track and Ask Agent reads "Ask Claude about Drums"; the Chat opens from
   "Chat · N new" in the info bar, the toolbar has no Comments icon (Show Comments keeps its key).
+- Buttons that open something close it on the next press (Leo 2026-12-03, "plugin window one clic open second should
+  close, same with chat, also chat should be in input"): a click on a header insert or a card's Plug-in Window opens the
+  plug-in's window and the next closes it (Pro Tools; the app's `editor` message with `close`), the info bar's Chat and a
+  header's chat button toggle the Chat, and the Chat opens with its box taking the keyboard. Panels show on the click's
+  next frame: nothing a redraw reads may re-read the project or the comments doc (`Doc::threads_kept`; the Chat draws its
+  newest 80 messages); time a press with `shots … timed:<step>` on `shots --make-bench DIR N`.
 - User devices (Leo 2026-12-03, "ok start it" on issue #631, option 1 of page XzMTf5dCbMuSpFq9feQuta): Max for Live style
   effects a person describes and an agent writes as a `.togeda-device` file (TOML: knobs, Togeda's own blocks, one-sample
   exprs; crates/device reads, checks and compiles it), played by the built-in format `Togeda` (plug-in id `Togeda:Device`,

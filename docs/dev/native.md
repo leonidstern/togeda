@@ -476,7 +476,8 @@ Steps run in order: `key:cmd-e` (GPUI keystrokes), `do:<Command>` (a name from `
 `right:x,y`, `shift:x,y` / `cmd:x,y` / `alt:x,y` (a click with that key held), `dbl:x,y`, `move:x,y` (points), `resize:WxH` (the window, mid-script), `scroll:x,y,dx,dy` (a trackpad scroll, fractions too),
 `drag:x1,y1,x2,y2` (released) and `hold:x1,y1,x2,y2` (still held), `type:text` (keystrokes), `wait:ms` (the app's
 clock), `settle:ms` (real time, for work off the window's thread), `reopen:project` (the view kept and read back, as the next
-launch opens it), `update:ready` (the update bar shows), `loader:<ms>` (the project loader at that moment of its motions, 2 of 12 plug-ins; `loader:off`), `pick:Ask Agent…` (runs a row of the open right-click menu as a click on it does, ours or the Mac's NSMenu: they run the same items; `pick:Timebase › Set All Tracks to Bars` for a submenu's), `shot:name`; `--bench N` times N more shots. Tests use
+launch opens it), `update:ready` (the update bar shows), `loader:<ms>` (the project loader at that moment of its motions, 2 of 12 plug-ins; `loader:off`), `pick:Ask Agent…` (runs a row of the open right-click menu as a click on it does, ours or the Mac's NSMenu: they run the same items; `pick:Timebase › Set All Tracks to Bars` for a submenu's), `timed:<step>` (how long a press takes to show: the step's
+handlers and the frame after it, in ms), `shot:name`; `--bench N` times N more shots. Tests use
 `app::Shooter` (src/app/shots.rs) the same way. The editor runs with no Togeda app connected and draws GPUI's own menus,
 not the Mac's NSMenus.
 
@@ -654,3 +655,16 @@ into the app by `EngineMac.mm`); `exportDone` carries `video {name, token}` and 
 reveals it. The sheet offers it only when the app lists `exportVideo` (`Live::can_share_video`, the Mac); elsewhere it
 says To Share is made in the Togeda app on a Mac. Not here yet: For the Editor, a cut list as the picture, and the
 per-person timecode overlay's place and size (the native picture has none, so the burn-in is bottom and medium).
+
+### Timing presses
+
+`shots --make-bench DIR 300` writes Night Drive with 300 comments (two replies each) into DIR, a long-running
+project's size. `timed:<step>` runs a step after a frame that brings the window up to date and prints its handlers'
+time plus the next frame's: click to first frame. Give each run a fresh `DAW_BRIDGE_DATA` so the comments are new each time:
+
+```sh
+DAW_BRIDGE_DATA=$(mktemp -d) target/release/shots "DIR/Night Drive" settle:300 frame timed:click:1135,888 timed:click:1294,25
+```
+
+Software drawing in a container is slow (the frame part); the handlers' part is what a redraw or an event reads, and a
+profile (`perf record --call-graph dwarf`, `perf report --no-inline`) shows which reads they are.

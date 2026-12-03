@@ -183,9 +183,10 @@ pub fn message(id: impl Into<gpui::ElementId>, m: &Msg, me: &str) -> gpui::State
         )
         .when_some(m.quote.clone(), |d, (who, q)| {
             d.child(div().pl(theme::sp(1.5)).border_l_2().border_color(theme::c(theme::FG_3)).text_size(px(theme::T_XS)).text_color(theme::c(theme::FG_2))
-                .child(div().flex().flex_wrap().gap_x(theme::sp(1.))
-                    .child(div().font_weight(FontWeight::MEDIUM).text_color(theme::c(theme::FG)).child(who))
-                    .child(q)))
+                // One line: the quoted words end in "…" inside the card (design-system rule 7), never past its edge.
+                .child(div().flex().min_w_0().gap_x(theme::sp(1.))
+                    .child(div().flex_none().font_weight(FontWeight::MEDIUM).text_color(theme::c(theme::FG)).child(who))
+                    .child(div().flex_1().min_w_0().truncate().child(q))))
         })
         .child(div().text_size(px(theme::T_BASE)).child(with_mentions(&m.body, &m.mentions)))
 }
@@ -206,12 +207,20 @@ pub fn comment_items(doc: &Entity<Doc>, label: &str, anchor: Value, place: Strin
     vec![crate::kit::MenuItem::new(label.to_string(), go(false)), crate::kit::MenuItem::new("Ask Agent…", go(true))]
 }
 
+/// The newest messages the Chat draws at first, and how many more each Show Earlier Messages adds.
+const CHAT_LIMIT: usize = 80;
+
 pub struct SidePanel {
     pub(super) doc: Entity<Doc>,
     /// The Chat follows the newest message while it is scrolled to the bottom (or the newest is yours); scrolled up,
     /// a Jump to Latest button says new ones came instead (UI SDK's message list).
     chat_scroll: gpui::ScrollHandle,
     chat_seen: std::rc::Rc<std::cell::Cell<(usize, usize)>>,
+    /// How many of the newest messages the Chat draws (Show Earlier Messages adds more): a long project's Chat of
+    /// hundreds of messages took ~200 ms to lay out on every open.
+    chat_limit: std::cell::Cell<usize>,
+    /// What the Chat lists (its track, or the whole project) when the limit was set: a new scope starts again.
+    chat_scope: Option<String>,
     chat_behind: std::rc::Rc<std::cell::Cell<bool>>,
     kind: Kind,
     tab: Tab,
@@ -250,13 +259,8 @@ impl SidePanel {
                     this.want_focus = true;
                     cx.notify();
                 }
-                if let DocEvent::ShowChat = ev {
-                    this.kind = Kind::Comments;
-                    this.tab = Tab::Chat;
-                    this.comments_tab = Tab::Chat;
-                    this.chat_seen.set((0, 0));
-                    cx.notify();
-                }
+                // ShowChat is the shell's: it opens or closes the Chat (show + focus_box), deciding from the tab shown
+                // before anything here changes it.
             }),
             cx.subscribe(&field, |this: &mut Self, _, ev: &FieldEvent, cx| {
                 match ev {
@@ -270,7 +274,7 @@ impl SidePanel {
         let versions = cx.new(|cx| super::versions::VersionsPanel::new(doc.clone(), cx));
         let notes = cx.new(|cx| super::notes::NotesEditor::new(doc.clone(), cx));
         let tab = if kind == Kind::Comments { Tab::Chat } else { Tab::Undo };
-        SidePanel { chat_scroll: gpui::ScrollHandle::new(), chat_seen: Default::default(), chat_behind: Default::default(), versions, notes, doc, kind, tab, field, want_focus: false, line: None, picker: false, more: None, comments_tab: Tab::Chat, history_tab: Tab::Undo,
+        SidePanel { chat_scroll: gpui::ScrollHandle::new(), chat_seen: Default::default(), chat_limit: std::cell::Cell::new(CHAT_LIMIT), chat_scope: None, chat_behind: Default::default(), versions, notes, doc, kind, tab, field, want_focus: false, line: None, picker: false, more: None, comments_tab: Tab::Chat, history_tab: Tab::Undo,
             opened_at: super::now_ms(), back: Default::default(), _subs: subs }
     }
     pub fn kind(&self) -> Kind { self.kind }
@@ -300,11 +304,16 @@ impl SidePanel {
         self.tab = t;
         if k == Kind::Comments { self.comments_tab = t } else { self.history_tab = t }
         // Opening the Chat asks for the reviewers' comments again.
-        if t == Tab::Chat { self.pull_reviews(cx); }
+        if t == Tab::Chat { self.pull_reviews(cx); self.chat_limit.set(CHAT_LIMIT); self.chat_seen.set((0, 0)); }
         cx.notify();
     }
     /// The Chat is the tab shown.
-    pub(super) fn chat_open(&self) -> bool { self.kind == Kind::Comments && self.tab == Tab::Chat }
+    /// The Chat's box takes the keyboard on the next frame: a press opened the Chat (Leo 2026-12-03, "chat should be in
+    /// input"). A window that opens with the Chat as it was left doesn't, so the timeline keeps its keys.
+    pub fn focus_box(&mut self, cx: &mut Context<Self>) { self.want_focus = true; cx.notify(); }
+    /// The Chat's box has the keyboard.
+    pub fn box_focused(&self, window: &Window, cx: &App) -> bool { self.field.read(cx).focus_handle(cx).is_focused(window) }
+    pub fn chat_open(&self) -> bool { self.kind == Kind::Comments && self.tab == Tab::Chat }
     /// Send: a comment on the project (or the place the menu named). `ask`: it also goes to the agent, as a reply in
     /// the thread whose answer is the newest message (Answer Claude), else as a new message (Ask Agent).
     fn send(&mut self, ask: bool, cx: &mut Context<Self>) {
@@ -325,7 +334,7 @@ impl SidePanel {
                 Some((t, _)) => serde_json::json!({ "k": "time", "s": 0, "e": null, "track": t, "piece": { "k": "track" } }),
                 None => serde_json::json!({ "k": "song" }),
             }, |x| x.anchor);
-            let people = editor_core::chat::people(&d.edit.ed.threads(), &d.user);
+            let people = editor_core::chat::people(&d.own_threads(), &d.user);
             let mentions = editor_core::chat::mentions_in(&body, &people);
             let id = match &answering {
                 Some(t) => d.edit.ed.reply(t, &body, &mentions).then(|| t.clone()),
@@ -367,7 +376,7 @@ impl SidePanel {
     /// The Comments head's ··· menu (web Collab.tsx "More for comments"): Go to Previous and Next Comment, Mark All
     /// Read, and Export the Open Comments as markers or a spreadsheet.
     fn more_items(&self, cx: &mut Context<Self>) -> Vec<MenuItem> {
-        let (unread, open) = { let d = self.doc.read(cx); (d.unread(), editor_core::comment_export::count(&d.editor().threads(), false)) };
+        let (unread, open) = { let d = self.doc.read(cx); (d.unread(), editor_core::comment_export::count(&d.own_threads(), false)) };
         let doc = self.doc.clone();
         let act = |a: fn() -> Box<dyn gpui::Action>| move |w: &mut Window, cx: &mut App| w.dispatch_action(a(), cx);
         vec![
@@ -393,7 +402,7 @@ impl SidePanel {
                 .when_some(stop, move |d, t| d.child(Push::new(SharedString::from(format!("stop-{t}")), "Stop").small().on_click(move |_, _, cx| doc.update(cx, |d, _| d.stop_agent(&t)))))
                 .into_any_element()
         };
-        let threads = d.editor().threads();
+        let threads = d.own_threads();
         for t in d.agent.working.keys() {
             let progress = threads.iter().find(|x| &x.id == t).and_then(|x| x.progress.as_ref()).and_then(|p| {
                 Some(format!("{} · {}", author_name(&format!("agent:{}", p.get("by")?.as_str()?.trim_start_matches("agent:"))), p.get("text")?.as_str()?))
@@ -405,9 +414,10 @@ impl SidePanel {
         out
     }
 
-    fn chat_list(&self, cx: &App) -> gpui::AnyElement {
+    fn chat_list(&self, cx: &Context<Self>) -> gpui::AnyElement {
         let d = self.doc.read(cx);
-        let msgs = narrowed(&d.song, chat(&d.song, &d.chat_threads(), &d.user, &d.reads), &d.chat_threads(), d.narrow.as_ref().map(|n| n.0.as_str()));
+        let threads = d.threads_kept();
+        let msgs = narrowed(&d.song, chat(&d.song, &threads, &d.user, &d.reads), &threads, d.narrow.as_ref().map(|n| n.0.as_str()));
         let me = d.user.clone();
         let line = self.line.clone();
         let edits = d.open_agent_edits();
@@ -424,9 +434,19 @@ impl SidePanel {
         let at_bottom = f32::from(max + off) < 24.0;
         let (seen, seen_msgs) = self.chat_seen.replace((count, msgs.len()));
         let mine = msgs.len() > seen_msgs && msgs.last().is_some_and(|m| m.mine);
-        if count > seen || (seen == 0 && !status.is_empty()) {
-            if at_bottom || mine || seen == 0 { self.chat_scroll.scroll_to_bottom(); self.chat_behind.set(false); } else { self.chat_behind.set(true); }
+        let following = at_bottom || mine || seen == 0;
+        if count > seen || msgs.len() > seen_msgs || (seen == 0 && !status.is_empty()) {
+            if following { self.chat_scroll.scroll_to_bottom(); self.chat_behind.set(false); } else { self.chat_behind.set(true); }
         } else if at_bottom { self.chat_behind.set(false); }
+        // Messages counted on their own: an agent edit kept or reverted while a message comes leaves `count` the same.
+        self.chat_limit.set(limit_after(self.chat_limit.get(), seen_msgs, msgs.len(), following));
+        // Only the newest messages are drawn; the rest wait behind Show Earlier Messages.
+        let earlier = msgs.len().saturating_sub(self.chat_limit.get());
+        let more_btn = (earlier > 0).then(|| {
+            let this = cx.entity().downgrade();
+            div().flex().justify_center().child(crate::kit::Push::new("chat-earlier", format!("Show Earlier Messages ({earlier})")).small()
+                .on_click(move |_, _, cx| { let _ = this.update(cx, |p, cx| { p.chat_limit.set(p.chat_limit.get() + CHAT_LIMIT); cx.notify(); }); }))
+        });
         let jump = self.chat_behind.get().then(|| {
             let (h, behind) = (self.chat_scroll.clone(), self.chat_behind.clone());
             div().absolute().bottom(theme::sp(2.)).left_0().right_0().flex().justify_center()
@@ -441,9 +461,10 @@ impl SidePanel {
             .p(theme::sp(2.))
             .overflow_y_scroll()
             .flex_1()
+            .children(more_btn)
             .children(super::agent_cards::cards(&self.doc, cx))
             .children(status)
-            .children(msgs.into_iter().enumerate().map(move |(i, m)| {
+            .children(msgs.into_iter().enumerate().skip(earlier).map(move |(i, m)| {
                 let doc = doc.clone();
                 let thread = m.thread.clone();
                 let pinned = m.tick.is_some();
@@ -495,7 +516,7 @@ impl SidePanel {
                 .text_color(theme::c(match kind { K::Redo => theme::FG_3, K::Start => theme::FG_2, _ => theme::FG }))
                 .when(matches!(kind, K::Now | K::Back), |d| d.bg(theme::c(theme::FILL_2)))
                 .when(kind == K::Now, |d| d.border_l_2().border_color(theme::c(theme::ACCENT)))
-                .hover(|s| s.bg(theme::ca(theme::WHITE, 0.06)))
+                .hover(|s| s.bg(theme::ca(theme::WHITE, 0.06))).active(|s| s.bg(theme::ca(theme::WHITE, 0.12)))
                 .child(div().flex_1().min_w_0().child(name))
                 .child(div().flex_none().text_size(px(theme::T_XS)).text_color(theme::c(if kind == K::Redo { theme::FG_3 } else { theme::FG_2 })).child(chat_clock(at)))
                 .on_click(move |_, _, cx| {
@@ -629,7 +650,7 @@ impl SidePanel {
     fn narrow_line(&self, cx: &mut Context<Self>) -> Option<gpui::AnyElement> {
         let d = self.doc.read(cx);
         let (key, name) = d.narrow.clone()?;
-        let threads = d.chat_threads();
+        let threads = d.threads_kept();
         let all = chat(&d.song, &threads, &d.user, &d.reads);
         let total = all.len();
         let shown = narrowed(&d.song, all, &threads, Some(&key)).len();
@@ -653,11 +674,23 @@ impl Render for SidePanel {
         }
         // Opening the Chat reads it: the New line stays over the first unread message until the Chat is left.
         if self.tab == Tab::Chat {
+            // Narrowed to a track or back to the whole project: the newest messages of what it lists now.
+            let scope = self.doc.read(cx).narrow.as_ref().map(|n| n.0.clone());
+            if scope != self.chat_scope {
+                self.chat_scope = scope;
+                self.chat_limit.set(CHAT_LIMIT);
+                self.chat_seen.set((0, 0));
+            }
             let d = self.doc.read(cx);
             // Narrowed, only the threads it shows are read: another track's new ones stay new (its count stays blue).
-            let threads = d.chat_threads();
-            let msgs = narrowed(&d.song, chat(&d.song, &threads, &d.user, &d.reads), &threads, d.narrow.as_ref().map(|n| n.0.as_str()));
-            if let Some(m) = msgs.iter().find(|m| m.new) {
+            // Nothing new anywhere (the kept count): no need to list the messages on every frame.
+            let threads = d.threads_kept();
+            let msgs = if d.unread() == 0 { vec![] } else { narrowed(&d.song, chat(&d.song, &threads, &d.user, &d.reads), &threads, d.narrow.as_ref().map(|n| n.0.as_str())) };
+            if let Some(i) = msgs.iter().position(|m| m.new) {
+                // The first unread message and the New line over it are drawn, not left behind Show Earlier Messages
+                // (up to a few pages, so a long unread history still opens at once).
+                self.chat_limit.set(limit_to_show(self.chat_limit.get(), msgs.len(), i));
+                let m = &msgs[i];
                 self.line = Some(m.id.clone());
                 self.doc.update(cx, |d, cx| { d.mark_shown_read(); cx.notify(); });
             }
@@ -675,7 +708,7 @@ impl Render for SidePanel {
             let d = self.doc.read(cx);
             d.can_ask_agent().then(|| match (d.answering(), &d.narrow) {
                 (_, Some((_, n))) if d.draft.is_none() => format!("Ask Claude about {n}"),
-                (Some(t), _) if d.draft.is_none() && review_ask.is_none() => format!("Answer {}", d.editor().threads().iter().find(|x| x.id == t).and_then(|x| x.replies.last()).map(|r| author_name(&r.author)).unwrap_or_else(|| "Claude".into())),
+                (Some(t), _) if d.draft.is_none() && review_ask.is_none() => format!("Answer {}", d.own_threads().iter().find(|x| x.id == t).and_then(|x| x.replies.last()).map(|r| author_name(&r.author)).unwrap_or_else(|| "Claude".into())),
                 _ => "Ask Agent".to_string(),
             })
         };
@@ -732,8 +765,36 @@ impl Render for SidePanel {
     }
 }
 
+/// The Chat's limit after `now` messages where `seen` were: a reader scrolled up keeps the same first message (the limit
+/// grows by what came in); one following the newest keeps the limit, so the list moves on with them.
+fn limit_after(limit: usize, seen: usize, now: usize, following: bool) -> usize {
+    if following || seen == 0 { limit } else { limit + now.saturating_sub(seen) }
+}
+
+/// The Chat's limit so the message at `first_new` of `len` is drawn, up to four pages.
+fn limit_to_show(limit: usize, len: usize, first_new: usize) -> usize {
+    limit.max(len.saturating_sub(first_new).min(4 * CHAT_LIMIT))
+}
+
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn the_first_unread_message_is_drawn_when_the_chat_opens() {
+        use super::{limit_to_show, CHAT_LIMIT};
+        assert_eq!(limit_to_show(CHAT_LIMIT, 200, 150), CHAT_LIMIT, "already among the newest");
+        assert_eq!(limit_to_show(CHAT_LIMIT, 200, 50), 150, "the limit reaches back to it");
+        assert_eq!(limit_to_show(CHAT_LIMIT, 1000, 0), 4 * CHAT_LIMIT, "a long unread history stops at four pages");
+    }
+
+    #[test]
+    fn a_reader_scrolled_up_keeps_the_first_message_as_new_ones_come() {
+        let (limit, seen, now) = (super::CHAT_LIMIT, 200, 203);
+        let first = |limit: usize| now - limit.min(now);
+        assert_eq!(first(super::limit_after(limit, seen, now, false)), seen - limit, "the same first message stays");
+        assert_eq!(super::limit_after(limit, seen, now, true), limit, "at the bottom the list follows the newest");
+        assert_eq!(super::limit_after(limit, seen, seen, false), limit, "nothing new, nothing grows");
+    }
+
     use super::*;
     #[test]
     fn the_chat_marks_new_answered_and_quotes_the_message_before() {
@@ -803,6 +864,25 @@ mod tests {
     }
 
     /// Narrowed to the picture, a message written there goes on the picture and stays in that Chat.
+    #[gpui::test]
+    fn leaving_a_tracks_chat_opens_the_whole_projects_chat_on_its_newest_page(cx: &mut gpui::TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        let file = editor_core::fixture::make_project(dir.path(), "Night Drive").unwrap().togeda;
+        let doc = cx.new(|_| crate::panels::Doc::open(&file, "anna").unwrap());
+        let drums = doc.read_with(cx, |d, _| d.song.tracks[0].id.clone());
+        cx.update(crate::kit::init);
+        let (view, cx) = cx.add_window_view(|_, cx| SidePanel::new(doc.clone(), Kind::Comments, cx));
+        doc.update(cx, |d, cx| d.show_chat_for(drums.clone(), "Drums".into(), cx));
+        view.update(cx, |v, cx| v.show("chat", cx));
+        cx.run_until_parked();
+        // Paged back on the track, with every message already read.
+        view.update(cx, |v, cx| { v.chat_limit.set(3 * CHAT_LIMIT); v.chat_seen.set((10, 10)); cx.notify(); });
+        cx.run_until_parked();
+        doc.update(cx, |d, cx| { d.narrow = None; cx.notify(); });
+        cx.run_until_parked();
+        assert_eq!(view.read_with(cx, |v, _| v.chat_limit.get()), CHAT_LIMIT, "the whole project's Chat starts at its newest page");
+    }
+
     #[gpui::test]
     fn a_message_written_in_the_picture_chat_goes_on_the_picture(cx: &mut gpui::TestAppContext) {
         let dir = tempfile::tempdir().unwrap();

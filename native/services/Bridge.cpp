@@ -1262,6 +1262,13 @@ void Bridge::handle(const SessionPtr& sp, const json& msg) {
         });
     }
     if (t == "editor") {
+        // A second click on what opened it closes it (Leo 2026-12-03, "plugin window one click open second should close").
+        if (flag(msg, "close")) {
+            p.closeEditor();
+            // As a window the person closes (onEditorClosed): "dirty" too, so settings only the window holds are saved.
+            send(s, {{"t", "editor"}, {"track", track}, {"key", key}, {"open", false}});
+            return send(s, {{"t", "dirty"}, {"track", track}, {"key", key}});
+        }
         if (!p.hasEditor()) return fail("no-editor", slot->name + " has no editor window.");
         std::string title = slot->name;
         if (auto tn = str(ts->second.spec, "trackName", 80); !tn.empty()) title = tn + " · " + title;

@@ -338,7 +338,7 @@ impl Render for InfoBar {
             // many messages are new to you in the accent.
             .when_some(self.doc.as_ref().map(|d| d.read(cx).unread()), |d, unread| d.child(
                 tip(div().id("info-chat").flex_none().flex().items_center().gap(theme::sp(1.)).px(theme::sp(1.5)).h(px(theme::H_CTL_XS)).rounded(px(theme::R2)).whitespace_nowrap()
-                    .hover(|s| s.bg(theme::ca(theme::WHITE, 0.06)))
+                    .hover(|s| s.bg(theme::ca(theme::WHITE, 0.06))).active(|s| s.bg(theme::ca(theme::WHITE, 0.12)))
                     // The agents' sparkle in place of the word (Leo 2026-12-02); the info bar names it on hover.
                     .child(crate::kit::icon::glyph(crate::kit::icon::Icon::Sparkle, 16).text_color(theme::c(if unread > 0 { theme::ACCENT } else { theme::FG_2 })))
                     .when(unread > 0, |d| d.child(div().text_color(theme::c(theme::ACCENT)).child(format!("{unread} new")))),
@@ -377,7 +377,7 @@ fn icon_button(id: &'static str, icon: crate::kit::icon::Icon, on: bool, words: 
     tip(
         div().id(id).flex_none().flex().items_center().justify_center().size(px(theme::H_CTL_XS)).rounded(px(theme::R2))
             .when(on, |d| d.bg(theme::c(theme::ACCENT)))
-            .when(!on, |d| d.hover(|s| s.bg(theme::ca(theme::WHITE, 0.06))))
+            .when(!on, |d| d.hover(|s| s.bg(theme::ca(theme::WHITE, 0.06))).active(|s| s.bg(theme::ca(theme::WHITE, 0.12))))
             .child(crate::kit::icon::glyph(icon, 16).text_color(theme::c(if on { theme::WHITE } else { theme::FG_2 }))),
         words,
     )

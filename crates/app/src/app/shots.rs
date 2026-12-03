@@ -313,6 +313,20 @@ impl Shooter {
             "frame" => { let f = self.frame()?; if !self.quiet { println!("{}", f.iter().map(|(k, v)| format!("{k}={v}")).collect::<Vec<_>>().join(" ")); } return Ok(false); }
             _ => {}
         }
+        // `timed:<step>`: how long a press takes to show (click to first frame): the step's own work (handlers and
+        // what they queued) and then the frame that shows it, after a frame that brings the window up to date.
+        if let Some(inner) = step.strip_prefix("timed:") {
+            self.frame()?;
+            let t = Instant::now();
+            let shot = self.step(inner, out)?;
+            let input = t.elapsed().as_secs_f64() * 1e3;
+            let f = self.frame()?;
+            let draw: f64 = f[0].1.parse().unwrap_or(0.0);
+            self.frame.push(("timed.input", format!("{input:.2}")));
+            self.frame.push(("timed.ms", format!("{:.2}", input + draw)));
+            if !self.quiet { println!("timed {inner}: input={input:.2} frame={draw:.2} total={:.2} ms", input + draw); }
+            return Ok(shot);
+        }
         let (k, v) = step.split_once(':').ok_or_else(|| anyhow::anyhow!("step {step}: write kind:value"))?;
         let xy = || -> anyhow::Result<(f32, f32)> {
             let (x, y) = v.split_once(',').ok_or_else(|| anyhow::anyhow!("step {step}: write x,y"))?;
@@ -389,6 +403,13 @@ pub fn shots() -> anyhow::Result<()> {
     let mut steps = Vec::new();
     if args.first().map(String::as_str) == Some("--test") {
         return run_tests(&args[1..]);
+    }
+    // `--make-bench DIR N`: a project with N comments to time clicks on (guide_shots.rs make_bench).
+    if args.first().map(String::as_str) == Some("--make-bench") {
+        let dir = PathBuf::from(args.get(1).ok_or_else(|| anyhow::anyhow!("--make-bench DIR N"))?);
+        let n = args.get(2).and_then(|s| s.parse().ok()).unwrap_or(200);
+        println!("{}", super::guide_shots::make_bench(&dir, n)?.display());
+        return Ok(());
     }
     let mut it = args.iter();
     while let Some(a) = it.next() {

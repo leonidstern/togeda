@@ -673,8 +673,8 @@ own line, as in the Pro Tools Edit window.
   Togeda lines the track up with the others for you either way.
 
 ![An insert with its latency](images/insert-latency.png)
-- Click a name to see that plug-in in **Track View**. Double-click it to open
-  its **Plug-in Window**. Right-click for the same menu as the plug-in's
+- Click a name to open its **Plug-in Window** and see that plug-in in
+  **Track View**, as in Pro Tools. Click it again to close the window. Right-click for the same menu as the plug-in's
   **···** in Track View: **Show Plug-in Window**, **Turn Off**, **Swap…**,
   **Show in Track View**, **Load Preset**, **Save Preset…**, **Fold**,
   **Move Left** and **Right**, **Group Plug-ins** and **Delete**. See

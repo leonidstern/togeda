@@ -337,7 +337,7 @@ impl Timeline {
         let mut left = gpui::div().flex_1().flex_basis(gpui::relative(0.)).min_w_0().overflow_hidden().flex().items_center().gap(gap)
             .child(info::tip(
                 gpui::div().id("sidebar-toggle").flex_none().flex().items_center().justify_center().w(theme::sp(8.)).h(px(theme::H_CTL)).rounded(px(theme::R2))
-                    .hover(|s| s.bg(theme::ca(theme::WHITE, 0.06)))
+                    .hover(|s| s.bg(theme::ca(theme::WHITE, 0.06))).active(|s| s.bg(theme::ca(theme::WHITE, 0.12)))
                     .child(icon::glyph(Icon::Sidebar, 20).text_color(theme::c(if self.browser_open { theme::FG } else { theme::FG_2 })))
                     .on_click(cx.listener(|_, _, _, cx| cx.emit(ToolbarEvent::Browser))),
                 "Show or Hide Browser",

@@ -145,7 +145,7 @@ impl Timeline {
     fn process_window(&mut self, cx: &mut Context<Self>) {
         let Some(live) = self.live() else { return self.process_fail(crate::panels::audio::needs_engine("The plug-in's window"), cx) };
         if self.doc.as_ref().is_none_or(|d| d.read(cx).proc_preview.is_none()) { return self.process_fail("Pick a plug-in first.", cx); }
-        let _ = live.client.send(&applink::msg::ClientMsg::Editor { track: process::PREVIEW_TRACK.into(), key: process::PREVIEW_KEY.into() });
+        let _ = live.client.send(&applink::msg::ClientMsg::Editor { track: process::PREVIEW_TRACK.into(), key: process::PREVIEW_KEY.into(), close: false });
         if let Some(p) = self.process.as_mut() { p.window = true; p.error = None; }
         cx.notify();
     }
