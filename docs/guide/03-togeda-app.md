@@ -644,16 +644,19 @@ plug-in's first Collection, a section's color), blue while it's selected.
   formats at the foot of the browser.
 - **A plug-in's sounds:** click **›** at the end of a plug-in's line. The list
   shows its sounds, from **Library** (Omnisphere, Keyscape and Trilian patches
-  from your own Spectrasonics library), **Its Presets** (its preset files in every format you have, the
-  ones Logic and the plug-in save) and **Mine** (your saved presets): pick
+  from your own Spectrasonics library), **Its Presets** (the presets built into it, marked Built-in, then
+  its preset files: every format you have, the ones Logic saves, and FabFilter's, Valhalla's and SSL's own
+  preset files where they keep them) and **Mine** (your saved presets): pick
   one at the top right. The search finds sounds inside it. **‹** before the
   plug-in's name goes back.
 - **Add a plug-in with a sound:** drag the sound onto a track or into Track
   View, or double-click it to add it to the selected track. The plug-in is
   added, and the sound goes in as soon as it plays, as if you had picked it
   on the card's sound line and kept it.
-- A plug-in's built-in presets aren't files, so they show on its card's sound
-  line once it plays. See [Sound line](08-mixing.md#presets).
+- **Built-in presets:** the first time you open a plug-in's Its Presets,
+  Togeda opens the plug-in once on its own, silently, to read the presets
+  built into it, and remembers them on this computer. The card's sound line
+  has them too. See [Sound line](08-mixing.md#presets).
 
 ![Diva's presets in the browser's list](images/browser-sounds.png)
 

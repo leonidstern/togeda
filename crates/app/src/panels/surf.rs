@@ -100,14 +100,14 @@ impl DevicePanel {
                 }
             }
             let Some(live) = live else { return say(&this, cx, format!("The plug-in didn't start in time for “{}”: pick it on its card.", item.name())) };
-            // A preset file is a number in the app's list of the plug-in's presets.
+            // A preset (a file, or one built into the plug-in) is a number in the app's list of the plug-in's presets.
             let item = match item {
-                Item::Own { name, folder, .. } => {
+                Item::Own { name, folder, builtin, .. } => {
                     let (c, t2, k2) = (live.client.clone(), track.clone(), key.clone());
                     let list = live.on_runtime(async move { c.plugin_presets(&t2, &k2).await }).await;
-                    let at = match list { Ok(Ok(l)) => l.iter().position(|e| e.file && e.name == name && e.folder == folder), _ => None };
+                    let at = match list { Ok(Ok(l)) => l.iter().position(|e| e.file != builtin && e.name == name && e.folder == folder), _ => None };
                     match at {
-                        Some(at) => Item::Own { name, folder, at },
+                        Some(at) => Item::Own { name, folder, at, builtin },
                         None => return say(&this, cx, format!("“{name}” isn't among the plug-in's presets.")),
                     }
                 }

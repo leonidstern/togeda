@@ -417,8 +417,10 @@ fn collections_browser(sh: &mut Shooter, _: &Ids) -> Result<()> {
 }
 fn browser_sounds(sh: &mut Shooter, _: &Ids) -> Result<()> {
     some_plugins(sh)?;
-    let file = |name: &str, folder: &str| editor_core::plugin_filters::PresetFile { name: name.into(), folder: folder.into(), path: PathBuf::new() };
+    let file = |name: &str, folder: &str| editor_core::plugin_filters::PresetFile { name: name.into(), folder: folder.into(), path: PathBuf::new(), builtin: false };
+    let built = |name: &str| editor_core::plugin_filters::PresetFile { name: name.into(), builtin: true, ..Default::default() };
     let files = vec![
+        built("Init"), built("Classic Lead"), built("Warm Pad"),
         file("Bass Lead Mono", "Bass"), file("Fat Saw Bass", "Bass"), file("Sub Wobble", "Bass"),
         file("Analog Brass", "Keys"), file("Bright Poly", "Keys"), file("Soft Stab", "Keys"),
         file("Dark Pad", "Pads"), file("Glass Strings", "Pads"), file("Slow Swell", "Pads"),
