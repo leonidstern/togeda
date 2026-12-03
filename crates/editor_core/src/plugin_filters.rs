@@ -263,7 +263,12 @@ pub fn vendor_files_in(roots: &VendorRoots, vendor: &str, name: &str, limit: usi
             let head: Vec<u8> = std::fs::read(p).map(|b| b.into_iter().take(600).collect()).unwrap_or_default();
             let head = String::from_utf8_lossy(&head);
             if head.contains("<SSL_PRESET") {
-                return head.split("PluginName=\"").nth(1).and_then(|r| r.split('"').next()).is_some_and(|n| same_name(n, name));
+                // PluginName = "…" or '…', as the app's attribute reader takes it.
+                let Some(at) = head.find("PluginName") else { return false };
+                let rest = head[at + 10..].trim_start();
+                let Some(rest) = rest.strip_prefix('=').map(str::trim_start) else { return false };
+                let Some(q) = rest.chars().next().filter(|c| *c == '"' || *c == '\'') else { return false };
+                return rest[1..].split(q).next().is_some_and(|n| same_name(n, name));
             }
             // The older kind (Drumstrip): the root named as the plug-in, its values in <Parameters>.
             let root = head.split('<').find(|t| !t.starts_with('?') && !t.starts_with('!') && !t.is_empty()).unwrap_or("");
@@ -393,6 +398,7 @@ mod tests {
         put("Application Support/Solid State Logic/PlugIns/Presets/BusComp2/Bass - Warm Comp.xml", "<SSL_PRESET PluginName=\"SSL Native Bus Compressor 2\">");
         put("Application Support/Solid State Logic/PlugIns/Presets/BusComp2/Producer Presets/Andy/Glue.xml", "<SSL_PRESET PluginName=\"SSL Native Bus Compressor 2\">");
         put("Application Support/Solid State Logic/PlugIns/Presets/ChannelStrip2/Vox.xml", "<SSL_PRESET PluginName=\"SSL Native Channel Strip 2\">");
+        put("Application Support/Solid State Logic/PlugIns/Presets/ChannelStrip2/Air.xml", "<SSL_PRESET PluginName = 'SSL Native Channel Strip 2'>");
         put("Application Support/Solid State Logic/PlugIns/Presets/Drumstrip/Snare.xml", "<?xml version=\"1.0\"?>\n<Drumstrip><Parameters input=\"0.5\"/></Drumstrip>");
         put("Music/Eventide/UltraReverb/Presets/Halls/1 - Large Hall.tide", "{}");
         put("Music/Eventide/UltraTap/Presets/x.tide", "{}");
@@ -408,6 +414,7 @@ mod tests {
         assert_eq!(names(vendor_files_in(&r, "Solid State Logic", "SSL Native Drumstrip", 100)), [("".into(), "Snare".into())], "the older kind by its root");
         assert_eq!(names(vendor_files_in(&r, "Eventide", "UltraReverb", 100)), [("Halls".into(), "1 - Large Hall".into())]);
         assert_eq!(names(vendor_files_in(&r, "Universal Audio (UADx)", "UADx Pultec EQP-1A EQ", 100)), [("".into(), "Acoustic Gtr".into())], "the longest bundle id");
+        assert_eq!(names(vendor_files_in(&r, "Solid State Logic", "SSL Native Channel Strip 2", 100)), [("".into(), "Air".into()), ("".into(), "Vox".into())], "either quote");
         assert!(vendor_files_in(&r, "Apple", "AUDelay", 100).is_empty());
     }
 

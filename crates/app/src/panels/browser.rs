@@ -391,6 +391,8 @@ pub struct BrowserPanel {
     /// Library lists by product, and preset files by plug-in id, read when first shown.
     lib_lists: std::collections::HashMap<String, Listed>,
     files: std::collections::HashMap<String, std::rc::Rc<Vec<pf::PresetFile>>>,
+    /// The maker's own preset files (FabFilter, Valhalla, SSL, Eventide, UADx) by "vendor/name": every format takes them.
+    vendor: std::collections::HashMap<String, std::rc::Rc<Vec<pf::PresetFile>>>,
     builtins: std::collections::HashMap<String, Builtins>,
     /// Folders the person opened or closed against how they start (`starts_closed`), by header key.
     flipped: std::collections::HashSet<String>,
@@ -423,7 +425,7 @@ impl BrowserPanel {
         ];
         BrowserPanel { doc, lib, search, query: String::new(), section: Section::Plugins, selected: None, coll: None, colls: editor_core::collections::Collections::load(), picked: vec![], renaming: None, menu: None, sec_over: None,
             live: None, playing: None, preview_on: editor_core::browse::preview_on(), signed_in: false, filters: Filters::default(), inside: None,
-            lib_lists: Default::default(), files: Default::default(), builtins: Default::default(), flipped: Default::default(),
+            lib_lists: Default::default(), files: Default::default(), vendor: Default::default(), builtins: Default::default(), flipped: Default::default(),
             list: gpui::ListState::new(0, gpui::ListAlignment::Top, theme::sp(50.)), list_keys: vec![], list_words: vec![], _subs: subs }
     }
     /// The app link, for previews and My Library.
@@ -755,11 +757,14 @@ impl BrowserPanel {
     fn load_source(&mut self, p: &applink::msg::PluginDesc, src: Src, cx: &mut Context<Self>) {
         match src {
             // Its twins' files too (the list shows one line for AU and VST3): a .vstpreset is the VST3's.
-            Src::Own => for (i, t) in self.twins(p, cx).into_iter().enumerate() {
-                // The maker's own files (FabFilter, Valhalla, SSL) fit every format: listed once, with the line's own.
-                self.files.entry(t.id.clone()).or_insert_with(|| std::rc::Rc::new(if i == 0 { [pf::preset_files(&t), pf::vendor_files(&t)].concat() } else { pf::preset_files(&t) }));
-                self.load_builtins(t, cx);
-            },
+            Src::Own => {
+                // The maker's own files fit every format: kept apart, listed once with the line's own format.
+                self.vendor.entry(format!("{}/{}", p.vendor, p.name)).or_insert_with(|| std::rc::Rc::new(pf::vendor_files(p)));
+                for t in self.twins(p, cx) {
+                    self.files.entry(t.id.clone()).or_insert_with(|| std::rc::Rc::new(pf::preset_files(&t)));
+                    self.load_builtins(t, cx);
+                }
+            }
             Src::Lib => {
                 let Some(product) = editor_core::surf::product_for(&p.vendor, &p.name, &p.format, self.can_library(cx)) else { return };
                 if matches!(self.lib_lists.get(product), Some(Listed::Loading | Listed::Ready(_))) { return; }
@@ -841,15 +846,20 @@ impl BrowserPanel {
                 let mut rows = vec![];
                 for t in &twins {
                     let Some(Builtins::Ready(l)) = self.builtins.get(&t.id) else { continue };
-                    for (i, f) in l.iter().enumerate() {
+                    for f in l.iter() {
                         if !seen.insert((f.folder.clone(), f.name.clone())) || !ok(&f.name, &f.folder) { continue; }
-                        let mut it = sound_of(&t.id, format!("bi:{}:{i}", t.id), &f.name, &f.folder, Sound::Own { name: f.name.clone(), folder: f.folder.clone(), at: 0, builtin: true });
+                        // Keyed by folder and name, so a selection stays put as the twins' lists come in.
+                        let mut it = sound_of(&t.id, format!("bi:{:?}:{:?}", f.folder, f.name), &f.name, &f.folder, Sound::Own { name: f.name.clone(), folder: f.folder.clone(), at: 0, builtin: true });
                         if f.folder.is_empty() { it.right = Some("Built-in".into()); }
                         rows.push(it);
                     }
                 }
                 rows.extend(twins.iter().flat_map(|t| self.files.get(&t.id).map(|l| l.iter().enumerate().filter(|(_, f)| ok(&f.name, &f.folder))
                     .map(|(i, f)| sound_of(&t.id, format!("own:{}:{i}", t.id), &f.name, &f.folder, Sound::Own { name: f.name.clone(), folder: f.folder.clone(), at: 0, builtin: false })).collect::<Vec<_>>()).unwrap_or_default()));
+                if let (Some(first), Some(l)) = (twins.first(), self.vendor.get(&format!("{}/{}", p.vendor, p.name))) {
+                    rows.extend(l.iter().enumerate().filter(|(_, f)| ok(&f.name, &f.folder))
+                        .map(|(i, f)| sound_of(&first.id, format!("mk:{i}"), &f.name, &f.folder, Sound::Own { name: f.name.clone(), folder: f.folder.clone(), at: 0, builtin: false })));
+                }
                 rows
             }
             Src::Lib => {

@@ -9,6 +9,7 @@
 #include <filesystem>
 #include <fstream>
 #include <string>
+#include <unistd.h>
 
 #include "Util.h"
 #include "VendorPresets.h"
@@ -22,6 +23,12 @@ void check(bool ok, const char* what) {
     std::printf("%s %s\n", ok ? "ok  " : "FAIL", what);
     if (!ok) failures++;
 }
+// Stops the run when a list the next checks index is short, instead of reading past it.
+#define NEED(list, n)                                                              \
+    if ((list).size() < (n)) {                                                     \
+        std::printf("FAIL %s has %zu, the rest needs %d\n", #list, (list).size(), n); \
+        return 1;                                                                  \
+    }
 void put(const fs::path& p, const std::string& s) {
     fs::create_directories(p.parent_path());
     std::ofstream(p, std::ios::binary) << s;
@@ -70,7 +77,7 @@ struct Fake : Plugin {
 }  // namespace
 
 int main() {
-    const fs::path root = fs::temp_directory_path() / "togeda-vendor-presets-test";
+    const fs::path root = fs::temp_directory_path() / ("togeda-vendor-presets-test-" + std::to_string(getpid()));
     fs::remove_all(root);
     setenv("TOGEDA_VENDOR_PRESETS", root.string().c_str(), 1);
     const VendorRoots r = vendorRoots();
@@ -81,6 +88,7 @@ int main() {
     put(root / "Documents/FabFilter/Presets/Pro-Q 3/notes.txt", "x");
     auto ff = vendorPresetFiles(r, "FabFilter", "Pro-Q 3");
     check(ff.size() == 2, "two FabFilter presets (not the .txt)");
+    NEED(ff, 2)
     check(ff.size() == 2 && ff[0].name == "Vocal" && ff[0].folder.empty() && ff[1].name == "Air" && ff[1].folder == "Mastering", "by folder then name");
     check(vendorPresetFiles(r, "FabFilter", "Pro-C 2").empty(), "another plug-in's folder is its own");
 
@@ -121,6 +129,7 @@ int main() {
     put(root / "Presets/Valhalla DSP, LLC/ValhallaRoom/Rooms/Small.vpreset", "<ValhallaRoom presetName=\"Small\" mix=\"0.3\"/>");
     auto vv = vendorPresetFiles(r, "Valhalla DSP, LLC", "ValhallaVintageVerb");
     check(vv.size() == 1 && vv[0].name == "300 Large Hall" && vv[0].folder == "Factory/Halls", "Valhalla preset under Presets, folder kept");
+    NEED(vv, 1)
     check(vendorPresetFiles(r, "Valhalla DSP", "ValhallaRoom").size() == 1, "ValhallaRoom's in Audio/Presets");
     check(readVendorPreset(vv[0].path, v) && v.normalised && v.params.size() == 3 && v.params[0].first == "Mix" && std::abs(v.params[0].second - 0.492) < 1e-6,
           ".vpreset read: attributes but its version and name, values 0..1");
@@ -150,6 +159,7 @@ int main() {
     put(root / "Application Support/Solid State Logic/PlugIns/Presets/ChannelStrip2/Vox.xml", "<SSL_PRESET PluginName=\"SSL Native Channel Strip 2\"></SSL_PRESET>");
     auto sl = vendorPresetFiles(r, "Solid State Logic", "SSL Native Bus Compressor 2");
     check(sl.size() == 2 && sl[0].name == "Bass - Warm Comp" && sl[0].folder.empty() && sl[1].folder == "Producer Presets/Andy", "SSL presets of that plug-in only, by PluginName");
+    NEED(sl, 2)
     check(readVendorPreset(sl[0].path, v) && !v.normalised && v.params.size() == 3, "SSL preset read: values in units");
     Fake comp;
     check(applyVendorPreset(comp, v), "SSL preset loaded through the plug-in's text");
@@ -166,6 +176,7 @@ int main() {
         "<?xml version=\"1.0\"?>\n<Drumstrip><Parameters input=\"0.25\" gateOn=\"1\" bypass=\"0\"/></Drumstrip>");
     auto ds = vendorPresetFiles(r, "Solid State Logic", "SSL Native Drumstrip");
     check(ds.size() == 1 && ds[0].name == "Snare - Crushed", "SSL's older presets by their root's name");
+    NEED(ds, 1)
     check(vendorPresetFiles(r, "Solid State Logic", "SSL Native Bus Compressor 2").size() == 2, "not another SSL plug-in's");
     check(juceParamHash("input") == 100358090u && (juceParamHash("gateOn") & 0x7fffffffu) == 894455818u, "JUCE's parameter numbers (top bit off, as SSL gives them)");
     check(readVendorPreset(ds[0].path, v) && v.normalised && v.params.size() == 2, "older SSL preset read: values 0..1, no bypass");
@@ -185,6 +196,7 @@ int main() {
     put(root / "Music/Eventide/UltraTap/Presets/x.tide", "{}");
     auto et = vendorPresetFiles(r, "Eventide", "UltraReverb");
     check(et.size() == 1 && et[0].name == "1 - Large Hall" && et[0].folder == "Halls", "Eventide presets in Music/Eventide");
+    NEED(et, 1)
     check(readVendorPreset(et[0].path, v) && !v.tideJson.empty(), ".tide read");
     // Its VST3 settings: DBV3, VstW + JUCE's 160-byte bank, the JSON, JUCE's private data.
     const auto eventideState = [](const std::string& json) {
@@ -239,9 +251,29 @@ int main() {
     put(ua / "uaudio_pultec.lunacomponent/algo.bundle/Contents/Resources/presets/Other.json", "{}");
     auto up = vendorPresetFiles(r, "Universal Audio (UADx)", "UADx Pultec EQP-1A EQ");
     check(up.size() == 1 && up[0].name == "Acoustic Gtr", "UADx presets by the longest bundle id the name starts with");
+    NEED(up, 1)
     check(readVendorPreset(up[0].path, v) && v.byOrder.size() == 3 && v.byOrder[1] == 0.5f, "UADx preset read: one value per parameter");
     Fake eq;
     check(applyVendorPreset(eq, v) && eq.v[0] == 0.25f && eq.v[1] == 0.5f && eq.v[2] == 1.0f, "loaded in the parameters' order");
+
+    // A value in units the plug-in's text never shows: refused, and the parameter is back where it was.
+    struct Words : Fake {
+        bool paramValue(int i, float& n, std::string& text) override {
+            n = v[i];
+            text = v[i] > 0.5f ? "On" : "Off";
+            return true;
+        }
+    } words;
+    VendorPreset inUnits;
+    inUnits.normalised = false;
+    inUnits.params = {{"Threshold", 2.8}};
+    check(!applyVendorPreset(words, inUnits) && words.v[0] == 0.5f, "a value that never fits leaves the parameter as it was");
+    // A UADx chunk with a value that isn't a number is refused whole.
+    std::string bad(40, '\0');
+    const float nan[2] = {0.5f, std::nanf("")};
+    bad.append(reinterpret_cast<const char*>(nan), 8);
+    put(root / "bad.json", "{\"plugin_id\": \"x\", \"chunk\": \"" + base64Encode(reinterpret_cast<const uint8_t*>(bad.data()), bad.size()) + "\"}");
+    check(!readVendorPreset(root / "bad.json", v), "a UADx preset with a value that isn't a number is refused");
 
     double x;
     check(numberOfText("\xe2\x88\x92" "6.0 dB", x) && x == -6.0, "the true minus");

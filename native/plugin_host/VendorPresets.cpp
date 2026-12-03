@@ -424,7 +424,8 @@ bool readVendorPreset(const fs::path& file, VendorPreset& out) {
         if (!id || !chunk || !base64Decode(*chunk, b) || b.size() < 44) return false;
         out.byOrder.resize((b.size() - 40) / 4);
         std::memcpy(out.byOrder.data(), b.data() + 40, out.byOrder.size() * 4);
-        return true;
+        // All or nothing: a value that isn't a number refuses the whole preset before anything is set.
+        return std::all_of(out.byOrder.begin(), out.byOrder.end(), [](float x) { return std::isfinite(x); });
     }
     return false;
 }
@@ -452,7 +453,14 @@ namespace {
 
 // The normalised value at which `p`'s parameter `i` shows `want` in its own text: each step of a stepped one, else
 // a sweep across and halving between the two nearest. Nothing when its text holds no numbers.
+std::optional<float> findValueTrying(Plugin& p, const ParamInfo& pi, double want);
 std::optional<float> findValue(Plugin& p, const ParamInfo& pi, double want) {
+    // Every try moves the parameter: when nothing fits it goes back to where it was.
+    const auto found = findValueTrying(p, pi, want);
+    if (!found) p.setParam(pi.index, pi.value);
+    return found;
+}
+std::optional<float> findValueTrying(Plugin& p, const ParamInfo& pi, double want) {
     const auto read = [&](float n) -> std::optional<double> {
         p.setParam(pi.index, n);
         float now;
