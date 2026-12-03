@@ -516,7 +516,7 @@ impl DevicePanel {
         foot_text(on && pp.asleep.contains(&k), if on { latency } else { 0.0 }, pp.load.get(&k).copied().filter(|_| on), count)
     }
 
-    pub(super) fn track(&self, cx: &gpui::App) -> Option<Track> {
+    pub(crate) fn track(&self, cx: &gpui::App) -> Option<Track> {
         let d = self.doc.read(cx);
         let id = d.selected_track.as_ref()?;
         d.song.tracks.iter().chain(d.song.returns.iter()).chain(d.song.main.iter()).find(|t| &t.id == id).cloned()
@@ -833,6 +833,8 @@ impl DevicePanel {
             "g" if cmd && k.modifiers.shift => { let u = self.sel.clone(); self.ungroup(u, cx) }
             "g" if cmd => { let u = self.sel.clone(); self.group(u, cx) }
             "escape" if self.looks.search.is_some() || self.looks.ask.is_some() => { self.looks.search = None; self.looks.ask = None; }
+            // Esc closes a device chat first (its × too), whether its field or a device has the keyboard.
+            "escape" if self.blank.is_some() => { self.blank = None; }
             "escape" => { self.sel.clear(); self.pick = None; }
             _ => return,
         }
@@ -1164,14 +1166,20 @@ impl Render for DevicePanel {
         self.ask_hw(&t, cx);
         let cards = cards(&t);
         let mut row: Vec<gpui::AnyElement> = vec![];
+        // Settle a finished run before anything draws, so the chat beside its device shows it ended.
+        self.settle_blank(cx);
+        // A Change with Claude chat stands right after its device; one whose device sits in a rack goes at the end.
+        let changing = self.blank.as_ref().and_then(|b| b.change.as_ref()).map(|c| c.key.clone());
+        let tail = changing.as_ref().is_some_and(|k| !cards.iter().any(|c| matches!(c, Card::Slot { key, .. } if key == k)));
         for c in cards.iter() {
             let el = match c {
                 Card::Slot { key, .. } => match t.fx.iter().find(|s| &s.key == key).cloned() { Some(s) => self.slot_unit(&t, &s, window, cx), None => continue },
                 Card::Rack { .. } => self.rack_unit(&t, c, window, cx),
             };
             row.push(el);
+            if let Card::Slot { key, .. } = c { if let Some(b) = self.blank_card(&t.id, Some(key), false, window, cx) { row.push(b); } }
         }
-        if let Some(b) = self.blank_card(&t.id, window, cx) { row.push(b); }
+        if let Some(b) = self.blank_card(&t.id, None, tail, window, cx) { row.push(b); }
         let midi = t.midi;
         let picker = (self.pick.is_some() && self.pop_at.is_none()).then(|| self.picker(midi, false, cx).into_any_element());
         let add = div().id("fx-add")
@@ -1372,6 +1380,101 @@ mod tests {
         doc.update(cx, |d, _| { d.edit.ed.set_track(&track, project::edit::TrackFields { name: Some("Lead".into()), ..Default::default() }); d.changed_quiet(); });
         let first = panel.read_with(cx, |p, cx| p.blank_lines(cx)).remove(1).words;
         assert_eq!(first, "a delay that ducks");
+    }
+
+    /// Leo 2026-12-03, "chat for changing existing plugin?" (option 1): Change with Claude on a device opens the same
+    /// chat beside that device; its message goes on the device in your own words, the chat stays after Claude's run,
+    /// and taking the device off takes the chat with it.
+    #[gpui::test]
+    fn change_with_claude_is_a_chat_beside_the_device(cx: &mut gpui::TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        let file = editor_core::fixture::make_project(dir.path(), "Change").unwrap().togeda;
+        let doc = cx.new(|_| super::super::Doc::open(&file, "anna").unwrap());
+        let track = doc.read_with(cx, |d, _| d.song.tracks.iter().find(|t| t.kind == "audio").map(|t| t.id.clone()).unwrap());
+        doc.update(cx, |d, _| {
+            d.edit.ed.add_fx(&track, &project::edit::NewFx { key: "dev1".into(), plugin: editor_core::devices::PLUGIN_ID.into(), name: "Tape Wobble".into(), ..Default::default() }, true);
+            d.changed_quiet();
+        });
+        let panel = cx.new(|cx| DevicePanel::new(doc.clone(), cx));
+        assert!(panel.update(cx, |p, cx| p.change_device(&track, "nope", cx)).is_err(), "only a device on the track");
+        panel.update(cx, |p, cx| p.change_device(&track, "dev1", cx)).unwrap();
+        let lines = panel.read_with(cx, |p, cx| p.blank_lines(cx));
+        assert_eq!(lines, vec![super::blank::Line { mine: false, words: editor_core::devices::change_greeting("Tape Wobble") }]);
+        // Its first message is the person's words as typed, on the device.
+        let th = doc.update(cx, |d, _| {
+            let id = d.edit.ed.add_comment(&super::blank::device_anchor("dev1", "Tape Wobble", "x"), "add a Mix knob", &[], None).unwrap();
+            d.edit.ed.reply(&id, "Done: v2 has a Mix knob.", &[]);
+            id
+        });
+        panel.update(cx, |p, _| { let b = p.blank.as_mut().unwrap(); b.thread = Some(th.clone()); b.running = true; });
+        let words: Vec<_> = panel.read_with(cx, |p, cx| p.blank_lines(cx)).into_iter().map(|l| l.words).collect();
+        assert_eq!(words[1..], ["add a Mix knob".to_string(), "Done: v2 has a Mix knob.".to_string()]);
+        // The run ends (nothing working on the thread): the chat stays open for the next change, with nothing to warn.
+        panel.update(cx, |p, cx| p.settle_blank(cx));
+        assert_eq!(panel.read_with(cx, |p, _| p.blank.as_ref().map(|b| (b.running, b.said.clone()))), Some((false, None)));
+        // A follow-up asked on the same thread from the Chat: the card shows it working and Send waits for it.
+        doc.update(cx, |d, _| { d.agent.working.insert(th.clone(), Default::default()); });
+        panel.update(cx, |p, cx| p.settle_blank(cx));
+        assert_eq!(panel.read_with(cx, |p, _| p.blank.as_ref().map(|b| b.running)), Some(true));
+        doc.update(cx, |d, _| { d.agent.working.remove(&th); });
+        panel.update(cx, |p, cx| p.settle_blank(cx));
+        assert_eq!(panel.read_with(cx, |p, _| p.blank.as_ref().map(|b| (b.running, b.said.clone()))), Some((false, None)));
+        // The project turned Read-only while the chat was open: Send posts nothing and says why.
+        doc.update(cx, |d, _| d.read_only = true);
+        let replies = doc.read_with(cx, |d, _| d.edit.ed.threads().iter().find(|t| t.id == th).map(|t| t.replies.len()));
+        let field = panel.read_with(cx, |p, _| p.blank.as_ref().unwrap().field.clone());
+        field.update(cx, |f, cx| f.set_text("and a softer top", cx));
+        panel.update(cx, |p, cx| p.build_blank(cx));
+        assert_eq!(doc.read_with(cx, |d, _| d.edit.ed.threads().iter().find(|t| t.id == th).map(|t| t.replies.len())), replies);
+        assert!(panel.read_with(cx, |p, _| p.blank.as_ref().and_then(|b| b.said.clone())).unwrap().contains("Read-only"));
+        doc.update(cx, |d, _| d.read_only = false);
+        // The device taken off the track: the chat goes with it.
+        doc.update(cx, |d, _| { d.edit.ed.remove_units(&track, &["dev1".to_string()]); d.changed_quiet(); });
+        panel.update(cx, |p, cx| p.settle_blank(cx));
+        assert!(panel.read_with(cx, |p, _| p.blank.is_none()));
+    }
+
+    /// A change run that ended shows as ended on the very next frame: the chat beside its device is drawn after the
+    /// run is settled, so Send is on again (CodeRabbit on PR 689).
+    #[gpui::test]
+    fn a_finished_change_shows_on_the_next_frame(cx: &mut gpui::TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        let file = editor_core::fixture::make_project(dir.path(), "Drawn").unwrap().togeda;
+        let doc = cx.new(|_| super::super::Doc::open(&file, "anna").unwrap());
+        let track = doc.read_with(cx, |d, _| d.song.tracks.iter().find(|t| t.kind == "audio").map(|t| t.id.clone()).unwrap());
+        doc.update(cx, |d, cx| {
+            d.edit.ed.add_fx(&track, &project::edit::NewFx { key: "dev1".into(), plugin: editor_core::devices::PLUGIN_ID.into(), name: "Tape Wobble".into(), ..Default::default() }, true);
+            d.changed_quiet();
+            d.select_track(Some(track.clone()), cx);
+        });
+        let (panel, cx) = cx.add_window_view(|_, cx| DevicePanel::new(doc.clone(), cx));
+        panel.update(cx, |p, cx| p.change_device(&track, "dev1", cx)).unwrap();
+        let th = doc.update(cx, |d, _| d.edit.ed.add_comment(&super::blank::device_anchor("dev1", "Tape Wobble", "x"), "add a Mix knob", &[], None).unwrap());
+        // Claude was working on it and has stopped since (nothing works on the thread): the next frame shows it ended.
+        panel.update(cx, |p, cx| { let b = p.blank.as_mut().unwrap(); b.thread = Some(th); b.running = true; cx.notify(); });
+        cx.run_until_parked();
+        assert_eq!(panel.read_with(cx, |p, _| p.blank.as_ref().map(|b| (b.running, b.drawn_running))), Some((false, false)));
+    }
+
+    /// Esc closes a change chat even after a click on a device took the keyboard from its field (CodeRabbit on PR 689).
+    #[gpui::test]
+    fn esc_closes_the_change_chat_from_the_devices(cx: &mut gpui::TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        let file = editor_core::fixture::make_project(dir.path(), "Esc").unwrap().togeda;
+        let doc = cx.new(|_| super::super::Doc::open(&file, "anna").unwrap());
+        let track = doc.read_with(cx, |d, _| d.song.tracks.iter().find(|t| t.kind == "audio").map(|t| t.id.clone()).unwrap());
+        doc.update(cx, |d, cx| {
+            d.edit.ed.add_fx(&track, &project::edit::NewFx { key: "dev1".into(), plugin: editor_core::devices::PLUGIN_ID.into(), name: "Tape Wobble".into(), ..Default::default() }, true);
+            d.changed_quiet();
+            d.select_track(Some(track.clone()), cx);
+        });
+        let (panel, cx) = cx.add_window_view(|_, cx| DevicePanel::new(doc.clone(), cx));
+        panel.update(cx, |p, cx| p.change_device(&track, "dev1", cx)).unwrap();
+        cx.run_until_parked();
+        // A device was clicked: the panel has the keyboard, not the chat's field.
+        cx.update(|window, cx| { let h = panel.read(cx).focus.clone(); window.focus(&h, cx); });
+        cx.simulate_keystrokes("escape");
+        assert!(panel.read_with(cx, |p, _| p.blank.is_none()), "Esc closes the chat");
     }
 
     #[test]

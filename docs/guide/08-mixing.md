@@ -410,8 +410,19 @@ To build a device:
   nothing to install.
 - Ask for a change and Claude makes the next version. Your knob settings stay,
   and Undo goes back to the version before. The line under a device's name
-  says which version plays and who made it; **Change with Claude** there opens
-  the Chat on that device, ready to ask.
+  says which version plays and who made it.
+
+To change a device with Claude:
+
+1. Press **Change with Claude** on the line under the device's name. A chat
+   opens right beside the device.
+2. Say what should change ("add a Mix knob", "a softer top end") and press
+   **Send**. The message also goes in the Chat on that device.
+3. Claude writes the next version and answers in the chat. Ask for the next
+   change in the same box; press **×** or Esc when you're done.
+
+![Change with Claude: a chat beside the device](images/device-change.png)
+
 - A device that came in with someone's project can go in your own library:
   **Save to My Devices** in its card's **···** menu. A newer version you
   already keep is never replaced by an older one.

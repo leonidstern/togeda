@@ -426,6 +426,32 @@ fn device_new(sh: &mut Shooter, _: &Ids) -> Result<()> {
     sh.shot()?; // draws the card, which hands its field the keyboard
     sh.type_text("a delay that ducks under the vocal, with a Wobble knob")
 }
+/// Change with Claude (Leo 2026-12-03, "chat for changing existing plugin?"): a kept device on the Bass, its chat
+/// beside it with the change typed in.
+fn device_change(sh: &mut Shooter, _: &Ids) -> Result<()> {
+    let dir = editor_core::devices::dir().ok_or_else(|| anyhow::anyhow!("no home"))?;
+    std::fs::create_dir_all(&dir)?;
+    std::fs::write(dir.join("Tape Wobble.togeda-device"), concat!(
+        "name = \"Tape Wobble\"\nversion = 2\nby = \"Claude\"\nabout = \"A tape-style pitch wobble.\"\n",
+        "[params]\ndepth = { range = [0, 1], default = 0.4 }\nspeed = { range = [0.1, 8], unit = \"Hz\", default = 1.2 }\n",
+        "[blocks]\nout = { kind = \"mix\", dry = \"0\", wet = \"dly\" }\nlfo = { kind = \"lfo\", shape = \"sine\", rate = 0.8 }\n",
+        "dly = { kind = \"delay\", max_ms = 60, time = \"20 + depth * 8 * lfo\", feedback = \"0\" }\n"))?;
+    let desc = applink::msg::PluginDesc {
+        id: format!("{}Tape Wobble", editor_core::devices::MINE), format: "Togeda".into(), name: "Tape Wobble".into(), vendor: "Claude".into(),
+        version: "2".into(), category: "Effect".into(), tags: Some("Device".into()),
+    };
+    let (track, key) = sh.with_devices(|d, cx| -> Result<(String, String)> {
+        d.add(&desc, cx).map_err(anyhow::Error::msg)?;
+        let t = d.track(cx).ok_or_else(|| anyhow::anyhow!("no track"))?;
+        let k = t.fx.iter().rev().find(|s| s.plugin == editor_core::devices::PLUGIN_ID).map(|s| s.key.clone()).ok_or_else(|| anyhow::anyhow!("no device"))?;
+        Ok((t.id, k))
+    })??;
+    sh.settle(50);
+    sh.with_devices(|d, cx| d.change_device(&track, &key, cx).map_err(anyhow::Error::msg))??;
+    sh.settle(50);
+    sh.shot()?; // draws the chat, which hands its field the keyboard
+    sh.type_text("add a Mix knob, and make the wobble softer")
+}
 fn collections_browser(sh: &mut Shooter, _: &Ids) -> Result<()> {
     some_plugins(sh)?;
     sh.with_browser(|b, cx| {
@@ -653,6 +679,7 @@ fn shots() -> Vec<Shot> {
         shot("arrangement", "Arrangement View, the Bass clip selected", None, &["click:900,240", "move:1100,700"]),
         shot("browser-plugins", "The browser's plug-ins, Audio Effects picked in Kind", Some((0.0, 52.0)), &["move:700,820"]).crop(560, 1300).after(browser_plugins),
         shot("device-new", "Devices in the browser and a blank New Device on the Bass, its words typed", None, &["click:310,240", "move:700,820"]).after(device_new),
+        shot("device-change", "A device on the Bass with Change with Claude's chat beside it, the change typed", None, &["click:310,240", "move:700,820"]).after(device_change),
         shot("collections-browser", "The Favorites collection in the browser", Some((0.0, 52.0)), &["move:700,820"]).crop(560, 900).after(collections_browser),
         shot("browser-sounds", "Diva's presets inside the browser's list", Some((0.0, 52.0)), &["move:700,820"]).crop(560, 1300).after(browser_sounds),
         shot("inserts", "Track headers: Drums made taller lists its plug-ins and Input", Some((280.0, 104.0)), &["drag:420,189,420,266", "move:700,700"]),

@@ -356,16 +356,17 @@ impl DevicePanel {
                 }))
         });
         let (map_buttons, map_lines) = self.mod_rows(t, s, info.as_ref().map(|i| i.outputs.clone()).unwrap_or_default(), cx);
-        let (anchor, place) = editor_core::chat::piece_anchor("fx", &s.key, "", &format!("{name} · {}", t.name));
-        let anchor = { let mut a = anchor; a["piece"]["name"] = serde_json::Value::from(name.clone()); a };
-        let doc = self.doc.clone();
+        let (tid, key) = (t.id.clone(), s.key.clone());
         div().flex().flex_col().flex_none().border_b_1().border_color(theme::c(theme::EDGE)).bg(theme::ca(theme::WHITE, 0.04))
             .child(div().flex().flex_wrap().items_center().gap(theme::sp(1.)).px(theme::sp(1.5)).min_h(theme::sp(5.))
                 // The version line keeps to one line; the buttons after it wrap under it when the card is narrow.
                 .child(div().flex_none().whitespace_nowrap().text_size(px(theme::T_XS)).line_height(px(crate::panels::devices::LEAD_XS)).text_color(theme::c(theme::FG_2)).child(words))
                 .child(tiny_said(format!("dev-change-{}", s.key), "Change with Claude", false, false,
-                        format!("Change {name} with Claude: say what it should do and Claude writes a new version of its file"))
-                    .on_click(move |_, _, cx| { cx.stop_propagation(); doc.update(cx, |d, cx| d.compose(crate::panels::state::Draft { anchor: anchor.clone(), place: place.clone(), ask: true }, cx)) }))
+                        format!("Change {name} with Claude: a chat beside it, Claude writes its next version"))
+                    .on_click(cx.listener(move |p, _, _, cx| {
+                        cx.stop_propagation();
+                        if let Err(why) = p.change_device(&tid, &key, cx) { p.doc.update(cx, |d, _| d.last_step = Some(why)); cx.notify(); }
+                    })))
                 .children(side)
                 .children(map_buttons))
             .children(about.map(|a| div().px(theme::sp(1.5)).pb(theme::sp(1.)).text_size(px(theme::T_XS)).line_height(px(crate::panels::devices::LEAD_XS)).text_color(theme::c(theme::FG_3)).child(a)))

@@ -22,6 +22,11 @@ pub fn greeting(midi: bool) -> &'static str {
     if midi { "What should it sound like? For example, a glassy pad that swells with velocity." } else { "What should the effect do? For example, a delay that ducks under the vocal." }
 }
 
+/// Claude's first line in a device's Change with Claude chat (Leo 2026-12-03, "chat for changing existing plugin?").
+pub fn change_greeting(name: &str) -> String {
+    format!("What should change in {name}? For example, a Mix knob, or a softer top end.")
+}
+
 /// The Chat message a blank card's Build sends: the person's words, said as a device to build on this track.
 pub fn build_ask(track: &str, midi: bool, words: &str) -> String {
     let what = if midi { "an instrument device" } else { "a device" };
@@ -158,6 +163,7 @@ mod tests {
         assert_eq!(build_ask("Keys", true, "a glassy pad"), "Build an instrument device on Keys: a glassy pad");
         assert_eq!(asked_words(&build_ask("Vox: Lead", false, "a delay: short"), "Vox: Lead", false), "a delay: short");
         assert_eq!(asked_words("make it wider", "Vox", false), "make it wider");
+        assert_eq!(change_greeting("Tape Wobble"), "What should change in Tape Wobble? For example, a Mix knob, or a softer top end.");
     }
     #[test]
     fn my_devices_are_offered_as_effects_and_bad_files_are_left_out() {

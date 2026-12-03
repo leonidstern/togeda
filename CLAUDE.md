@@ -1473,6 +1473,9 @@ follow, add one line here in the same PR.
   or a drag onto a track) puts a blank card at the end of the chain, on screen only (devices_blank.rs): Build posts the
   words in the Chat on the track and asks Claude; it goes when a device comes onto the track. No first-run card or tour. The card is a chat (Leo 2026-12-03, "make chat window in plugins more chat"): Claude asks first, your words and
   its answers as messages, a box with Send at the foot; later messages reply in the same thread.
+  Change with Claude (Leo 2026-12-03, "chat for changing existing plugin?", option 1, devices only): the device card's
+  button opens the same chat right after that device (your words on the device in the Chat), open after each version
+  until × or Esc; other plug-ins keep Ask Agent… in their menu.
 - Plug-in card system (Leo 2026-12-03, "do recs and look presets" on the lab page "Plug-in card system"): CF/CD/CE/AA/AD/AE.
   A card's body is a look on a unit grid (a knob cell, 56 pt; 3 units tall, 1-6 wide, ¼-unit snap) with kit controls only;
   layers: this person's try, Mine (~/Music/Togeda/Looks/<plug-in key>.toml), Device (`[look]`), Auto;
