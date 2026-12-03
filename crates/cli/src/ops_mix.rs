@@ -740,6 +740,7 @@ fn auto(o: &mut Open, a: &Args) -> Result<Out> {
         let Some(v0) = v0 else { bail!("\"{x}\": a point is <bar>=<value>, like 5=-6 (5=-6! holds it until the next point)") };
         let hold = v0.ends_with('!');
         let v = if hold { &v0[..v0.len() - 1] } else { v0 };
+        if v.trim().is_empty() || it.next().is_some() { bail!("\"{x}\": a point is <bar>=<value>, like 5=-6 (5=-6! holds it until the next point)") }
         let n = num_of(v, "value")?;
         if target.starts_with("fx:") && !(0.0..=1.0).contains(&n) { bail!("\"{x}\": a plug-in parameter goes from 0 to 1"); }
         let tk = tick(&sg, at)?;

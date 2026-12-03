@@ -214,9 +214,10 @@ Like: Pro Tools Duplicate / Repeat on a selection / Live Duplicate Time (Cmd+D).
 
 - COPYB-1: `copy-bars <p> <track> <1-4> --to <bar>` copies the notes starting in those bars to start at that bar,
   same track (or `--track-to`), keeping relative time, pitch, velocity, chance, range, repeats and plays.
-- COPYB-2: `--tool <tool>` with its flags runs any transform tool (transpose included) on the copy only.
+- COPYB-2: `--tool <tool>` with its flags runs any transform tool (transpose included) on the copy only; the velocity
+  tool's ramp end is `--velocity-to` there, since `--to` is the bar.
 - COPYB-3: prints `copied bars <a-b> to <c-d> on <track>: <k> taken out, <m> put in`.
-- COPYB-4: a missing `--to` is usage (2); an audio target track is refused (GEN-6); an unknown track is 3.
+- COPYB-4: a missing `--to`, or `--to` with no bar, is usage (2); an audio target track is refused (GEN-6); an unknown track is 3.
 
 ## harmony
 

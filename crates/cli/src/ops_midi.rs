@@ -43,7 +43,7 @@ pub const OPS4: &[Op] = &[
     Op { name: "role", usage: "role <project> <track> <drums|bass|chords|lead|pad|none>", write: true, help: "what a track's part does: drum names, the harmony check and agents read it", run: role },
     Op { name: "alias", usage: "alias <project> <#clip> <#clip>… | alias <project> <#clip> --unlink", write: true,
         help: "links MIDI clips as aliases (Bitwig's): they take the first one's notes, and a note edit to one is an edit to all", run: alias },
-    Op { name: "copy-bars", usage: "copy-bars <project> <track> <1-4> --to <bar> [--track-to <track>] [--tool quantize|velocity|humanize|… with its flags]", write: true,
+    Op { name: "copy-bars", usage: "copy-bars <project> <track> <1-4> --to <bar> [--track-to <track>] [--tool quantize|velocity|humanize|… with its flags; velocity's end is --velocity-to]", write: true,
         help: "copies a MIDI track's bars to start at another bar (onto another track with --track-to), optionally through a note tool", run: copy_bars },
     Op { name: "harmony", usage: "harmony <project> [<5-8>]", write: false,
         help: "the MIDI tracks bar by bar: chord, notes outside the scale, clashes between tracks, notes per track, and how the notes sound together (roughness: a minor second at middle C is 1; periodicity: a major triad 2, minor 3.3; close low voicings, the usual start of mud); a bass above C3", run: harmony_op },
@@ -166,11 +166,12 @@ fn origin_of(s: &Song, c: &Clip) -> f64 { let m = map(s); source_tick(s, c, m.ti
 fn settings(o: &Open, a: &Args) -> Result<Set> {
     let mut s = Set::default();
     if let Some(g) = a.str("grid") { s.grid = Some(grid_of(&g)?); }
-    s.strength = fnum(a, "strength", "strength")?;
-    s.swing = fnum(a, "swing", "swing")?;
+    let unit = |k: &str| -> Result<Option<f64>> { fnum(a, k, k)?.map(|v| crate::util::within(v, 0.0, 1.0, k, "")).transpose() };
+    s.strength = unit("strength")?;
+    s.swing = unit("swing")?;
     s.ends = a.has("ends");
     s.amount = fnum(a, "amount", "amount")?.map(|x| js_round(x * 960.0));
-    s.factor = fnum(a, "factor", "factor")?;
+    s.factor = fnum(a, "factor", "factor")?.map(|v| crate::util::within(v, 1.0 / 64.0, 64.0, "factor", "")).transpose()?;
     s.length = fnum(a, "length", "length")?.map(|x| js_round(x * 960.0));
     if let Some(gn) = a.str("groove") {
         let sg = song(o);
@@ -180,7 +181,7 @@ fn settings(o: &Open, a: &Args) -> Result<Set> {
             None => { let names = gs.iter().map(|g| g.name.clone()).collect::<Vec<_>>().join(", "); bail!("no groove \"{gn}\": {}", if names.is_empty() { "none yet (togeda music <file> --groove-to <project>)".to_string() } else { names }) }
         }
     }
-    s.feel = fnum(a, "feel", "feel")?;
+    s.feel = unit("feel")?;
     s.from = fnum(a, "from", "from")?;
     s.to = fnum(a, "to", "to")?;
     if a.has("of") { s.of_chance = Some(a.str("of").as_deref() == Some("chance")); }
@@ -440,10 +441,22 @@ pub fn edit_bars(o: &mut Open, track: &str, bars: &str, clear: bool, add: &[Valu
             let len = nv.get("length").and_then(Value::as_f64);
             let (Some(p), Some(at), Some(len)) = (p, at.filter(|x| *x >= 0.0), len.filter(|x| *x > 0.0)) else { bail!("note {}: pitch, at (beats from bar {first}) and length please", i + 1) };
             let vel = match nv.get("velocity") { None | Some(Value::Null) => 100.0, Some(x) => x.as_f64().unwrap_or(f64::NAN) };
+            if !(1.0..=127.0).contains(&vel) { return Err(crate::util::usage(format!("note {}: velocity {} (1-127)", i + 1, nv["velocity"]))); }
             let (cc, rr, op) = note_extras(nv, i)?;
             let op = nv.get("_op").filter(|x| x.is_object()).cloned().or(op); // copy-bars hands a note's repeats and plays over as they are
             let tt = a + at * PPQ;
-            let c = clips.iter().find(|x| x.span.s <= tt && x.end_tick > tt).unwrap_or(&clips[0]).clone();
+            // A note before every clip gets a MIDI clip of its own from its bar, up to the next clip or the range's end (BARS-2);
+            // one after a clip's end lengthens that clip (MIDI-9).
+            if !clips.iter().any(|x| x.span.s <= tt) {
+                let sg = song(o);
+                let m = map(&sg);
+                let s0 = sg.clips.iter().filter(|c| c.span.t == track && c.lane.is_none() && c.end_tick <= tt).fold(m.tick_of_bar((m.bar_at(tt) + 1e-9).floor()).max(a), |s, c| s.max(c.end_tick));
+                let e0 = sg.clips.iter().filter(|c| c.span.t == track && c.lane.is_none() && c.span.s > tt).fold(b.max(m.tick_of_bar((m.bar_at(tt) + 1e-9).floor() + 1.0)), |e, c| e.min(c.span.s));
+                drop(sg);
+                let Some(id) = o.ed.add_midi_clip(track, s0, e0 - s0, Some("MIDI"), &[], None, true) else { bail!("couldn\'t add a MIDI clip on {}", tr.name) };
+                clips.push(song(o).clips.iter().find(|c| c.id == id).map(|c| (**c).clone()).unwrap());
+            }
+            let c = clips.iter().find(|x| x.span.s <= tt && x.end_tick > tt).or_else(|| clips.iter().filter(|x| x.span.s <= tt).max_by(|x, y| x.span.s.total_cmp(&y.span.s))).unwrap_or(&clips[0]).clone();
             let sg = song(o);
             let e = NoteEdit { id: None, p: p as f64, t: js_round(source_tick(&sg, &c, tt)).max(0.0), d: js_round(len * PPQ).max(1.0), v: js_round(vel), lk: None, c: Some(cc), r: Some(rr), off: None, op: Some(op) };
             drop(sg);
@@ -484,12 +497,12 @@ fn copy_bars(o: &mut Open, a: &Args) -> Result<Out> {
     let tool = a.str("tool");
     let mut set = Set::default();
     if let Some(g) = a.str("grid") { set.grid = Some(grid_of(&g)?); }
-    set.strength = fnum(a, "strength", "strength")?;
+    set.strength = fnum(a, "strength", "strength")?.map(|v| crate::util::within(v, 0.0, 1.0, "strength", "")).transpose()?;
     set.amount = fnum(a, "amount", "amount")?.map(|x| js_round(x * 960.0));
     set.from = fnum(a, "from", "from")?;
-    if tool.as_deref() == Some("velocity") { set.to = fnum(a, "to", "to")?; }
-    set.factor = fnum(a, "factor", "factor")?;
-    let to_bar = match a.flags.get("to") { None => num_of("undefined", "--to bar")?, Some(None) => 1.0, Some(Some(v)) => num_of(v, "--to bar")? };
+    if tool.as_deref() == Some("velocity") { set.to = fnum(a, "velocity-to", "velocity-to")?; }
+    set.factor = fnum(a, "factor", "factor")?.map(|v| crate::util::within(v, 1.0 / 64.0, 64.0, "factor", "")).transpose()?;
+    let to_bar = match a.flags.get("to") { None => num_of("undefined", "--to bar")?, Some(None) => return Err(crate::util::usage("copy-bars: --to <bar>, like --to 9")), Some(Some(v)) => num_of(v, "--to bar")? };
     let dest = match a.str("track-to") { Some(r) => find_track(&song(o), &r)?.id.clone(), None => tr.id.clone() };
     let sg = song(o);
     let src = read_bars(&sg, &tr.id, &range)?;

@@ -159,7 +159,7 @@ fn quantize_audio(o: &mut Open, a: &Args) -> Result<Out> {
     let s = match a.str("from") { Some(v) => tick(&sg, &v)?, None => clips.iter().fold(f64::INFINITY, |m, c| m.min(c.span.s)) };
     let e = match a.str("to") { Some(v) => tick(&sg, &v)?, None => clips.iter().fold(f64::NEG_INFINITY, |m, c| m.max(c.span.s + length_ticks(&sg, c))) };
     if e <= s { return Err(crate::util::usage("quantize-audio: --to must be after --from")); }
-    let pct = |f: &str, d: f64| -> Result<f64> { match a.str(f) { Some(v) => Ok(num_of(&v, f)?.clamp(0.0, 100.0) / 100.0), None => Ok(d) } };
+    let pct = |f: &str, d: f64| -> Result<f64> { match a.str(f) { Some(v) => Ok(crate::util::within(num_of(&v, f)?, 0.0, 100.0, f, " %")? / 100.0), None => Ok(d) } };
     let gtext = a.str("grid").unwrap_or_else(|| "1/16".into());
     let g = gtext.to_lowercase();
     let q = g.strip_prefix("1/").and_then(|r| { let (d, tr) = match r.strip_suffix('t') { Some(d) => (d, true), None => (r, false) }; if !d.is_empty() && d.bytes().all(|b| b.is_ascii_digit()) { Some((d.parse::<f64>().unwrap(), tr)) } else { None } });
