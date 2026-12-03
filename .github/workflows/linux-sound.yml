@@ -1,5 +1,5 @@
 # Native playback on Linux, heard (Leo 2026-12-03, "need sound on linux for our tests"): the engine plays through
-# ALSA (native/io/NativeOutLinux.cpp) into a PulseAudio null sink (.github/linux-sound.sh), and
+# ALSA (native/io/NativeOutLinux.cpp) into a PipeWire null sink (.github/linux-sound.sh), and
 # native-sound-test records the sink's monitor: a tone's pitch and level, the click's beats and level.
 #
 # Always on GitHub's Ubuntu (not CI_RUNNER: the Mac Studio has no Linux sound), only for a ready pull request that
@@ -27,7 +27,7 @@ jobs:
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
-      # ALSA's headers and its PulseAudio plug-in, PulseAudio with the "togeda" null sink as the default output.
+      # ALSA's headers, PipeWire (with its ALSA and PulseAudio sides) and the "togeda" null sink as the default output.
       - run: bash .github/linux-sound.sh
       - run: command -v ninja >/dev/null || sudo apt-get install -y -qq ninja-build
       - run: cmake -S native -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DDAW_BRIDGE_VST3=OFF -DDAW_BRIDGE_CLAP=OFF

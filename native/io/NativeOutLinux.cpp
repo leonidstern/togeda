@@ -68,7 +68,10 @@ std::vector<NativeOut::Device> alsaOutputs() {
 
 class AlsaOut : public NativeOut {
 public:
-    explicit AlsaOut(int rate) : rate_(rate) {}
+    explicit AlsaOut(int rate) : rate_(rate) {
+        info_.rate = rate;
+        info_.devices = alsaOutputs();  // the Audio menu lists them before Native starts
+    }
     ~AlsaOut() override { stop(); }
 
     // Does ALSA's output open at all here (a sound server or card)? make() asks before choosing this output.
@@ -183,7 +186,7 @@ private:
         snd_pcm_sw_params_t* sw = nullptr;
         snd_pcm_sw_params_alloca(&sw);
         snd_pcm_sw_params_current(pcm, sw);
-        snd_pcm_sw_params_set_start_threshold(pcm, sw, buffer - period);  // starts once the queue is full
+        snd_pcm_sw_params_set_start_threshold(pcm, sw, buffer);  // starts once the queue is full (as aplay)
         snd_pcm_sw_params_set_avail_min(pcm, sw, period);
         snd_pcm_sw_params(pcm, sw);
         snd_pcm_prepare(pcm);
@@ -249,16 +252,13 @@ private:
         const size_t n = static_cast<size_t>(frames);
         std::vector<float> l(n), r(n), fl(n * 2);
         std::vector<int16_t> s16(float_ ? 0 : n * 2);
-        // The queue starts full of silence, so the first periods have their time (start_threshold).
-        {
-            std::fill(fl.begin(), fl.end(), 0.0f);
-            std::fill(s16.begin(), s16.end(), int16_t(0));
-            for (int queued = 0; queued + frames <= buffer_ - frames;) {
-                const snd_pcm_sframes_t n = float_ ? snd_pcm_writei(pcm_, fl.data(), snd_pcm_uframes_t(frames))
+        // The queue starts with all but a period of silence: the first rendered period fills it and the device
+        // starts (start_threshold), so the next ones have their time.
+        for (int queued = 0; queued + frames <= buffer_ - frames;) {
+            const snd_pcm_sframes_t wrote = float_ ? snd_pcm_writei(pcm_, fl.data(), snd_pcm_uframes_t(frames))
                                                    : snd_pcm_writei(pcm_, s16.data(), snd_pcm_uframes_t(frames));
-                if (n <= 0) break;
-                queued += int(n);
-            }
+            if (wrote <= 0) break;
+            queued += int(wrote);
         }
         bool lost = false;
         auto lastDelay = std::chrono::steady_clock::now();

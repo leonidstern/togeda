@@ -7,7 +7,7 @@
 //     the engine rendered them.
 //
 // Without TOGEDA_SOUND_TEST=1, or on a Mac, it says skip and passes. In CI and in a container the "sound card"
-// is a PulseAudio null sink set up by .github/linux-sound.sh. TOGEDA_SOUND_RECORD: another recorder (a command
+// is a PipeWire null sink set up by .github/linux-sound.sh. TOGEDA_SOUND_RECORD: another recorder (a command
 // writing raw mono float32 at 48 kHz to stdout until it is stopped).
 //
 //   TOGEDA_SOUND_TEST=1 native-sound-test       about 5 s
@@ -155,6 +155,11 @@ int main() {
     if (!on || std::string(on) != "1") {
         std::printf("skip TOGEDA_SOUND_TEST=1 plays through the real output and records it (.github/linux-sound.sh)\n");
         return 0;
+    }
+    // The sound server linux-sound.sh started when the machine had no session of its own (its XDG_RUNTIME_DIR).
+    if (!std::getenv("XDG_RUNTIME_DIR")) {
+        const std::string dir = "/tmp/togeda-sound-" + std::to_string(getuid());
+        if (access(dir.c_str(), F_OK) == 0) setenv("XDG_RUNTIME_DIR", dir.c_str(), 1);
     }
     {
         auto out = NativeOut::make(false, kRate);

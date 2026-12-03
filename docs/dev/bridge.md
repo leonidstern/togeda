@@ -379,11 +379,13 @@ unit at 48 kHz float (Core Audio converts to the device's rate):
   (`DAW_BRIDGE_NATIVE_OUT=null`, always in the headless build, and on Linux
   when no output opens) for tests.
 - Linux sound in tests (Leo 2026-12-03, "need sound on linux for our tests"):
-  `.github/linux-sound.sh` gives a machine with no sound card one: PulseAudio
-  with a null sink `togeda` as the default output, ALSA's default routed to
-  it. `TOGEDA_SOUND_TEST=1 native-sound-test` then plays a 1 kHz tone and the
-  engine's click through the real output and records the sink's monitor with
-  `parec`: pitch within 1 %, level within 1.5 dB, ticks half a second apart.
+  `.github/linux-sound.sh` gives a machine with no sound card one: PipeWire
+  (with pipewire-alsa and pipewire-pulse) and a null sink `togeda` as the
+  default output. `TOGEDA_SOUND_TEST=1 native-sound-test` then plays a 1 kHz
+  tone and the engine's click through the real output and records the sink's
+  monitor with `parec`: pitch within 1 %, level within 1.5 dB, ticks half a
+  second apart. Not PulseAudio: its null sink renders up to 2 s ahead and
+  starved 256-frame ALSA writes for seconds.
   CI runs it on GitHub's Ubuntu (`linux-sound.yml`, ready pull requests that
   change `native/io/` or the check); a cloud session or a container runs the
   same script. Not built on Linux yet: the microphone and interface inputs
