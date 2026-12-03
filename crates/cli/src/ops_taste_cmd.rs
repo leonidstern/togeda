@@ -609,7 +609,7 @@ fn fork_open(o: &crate::project::Open, doc: loro::LoroDoc) -> crate::project::Op
     crate::project::Open {
         file: o.file.clone(), dir: o.dir.clone(), own: o.own.clone(), ed: togeda_project::edit::Editor::new(doc, None, "agent", togeda_project::edit::Env::real()),
         project: o.project.clone(), name: o.name.clone(), plugins: o.plugins.clone(), versions: o.versions.clone(), read: o.read, agent: o.agent.clone(), what: o.what.clone(),
-        read_only: true, comments_changed: false, parts_changed: false,
+        read_only: true, comments_changed: false, parts_changed: false, from_copy: false,
     }
 }
 

@@ -211,7 +211,7 @@ pub fn heard_diff(a: &J, b: &J) -> Vec<String> {
 pub fn was_open(o: &Open, doc: loro::LoroDoc) -> Open {
     Open {
         file: o.file.clone(), dir: o.dir.clone(), own: o.own.clone(), ed: Editor::new(doc, None, "agent", Env::real()), project: o.project.clone(), name: o.name.clone(),
-        plugins: o.plugins.clone(), versions: vec![], read: None, agent: o.agent.clone(), what: o.what.clone(), read_only: true, comments_changed: false, parts_changed: false,
+        plugins: o.plugins.clone(), versions: vec![], read: None, agent: o.agent.clone(), what: o.what.clone(), read_only: true, comments_changed: false, parts_changed: false, from_copy: false,
     }
 }
 /// togeda.ts `before(o, …)`: `last`, a number of runs, or an age or time.

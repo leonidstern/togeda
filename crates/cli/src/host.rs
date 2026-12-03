@@ -172,14 +172,17 @@ fn alive(pid: i64) -> bool {
 }
 fn pid_in(p: &Path) -> i64 { std::fs::read_to_string(p).ok().and_then(|t| t.trim().parse().ok()).unwrap_or(0) }
 
-static HELD: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+/// The thread of this process that has the turn: a serve's warm-up and a request are threads of one pid, so the
+/// pid in host.busy alone can't keep them apart.
+static HELD: std::sync::Mutex<Option<std::thread::ThreadId>> = std::sync::Mutex::new(None);
+fn held() -> std::sync::MutexGuard<'static, Option<std::thread::ThreadId>> { HELD.lock().unwrap_or_else(|e| e.into_inner()) }
 
 /// hostQueue.ts `takeTurn` (waits for whoever has the turn; says once on stderr what it waits for; 15 minutes at most).
 pub fn take_turn() -> Result<()> { take_turn_wait(true).map(|_| ()) }
 /// `wait: false` gives up at once when someone else has it (warm-ups never queue): Ok(false).
 pub fn take_turn_wait(wait: bool) -> Result<bool> {
-    use std::sync::atomic::Ordering::SeqCst;
-    if HELD.load(SeqCst) { return Ok(true); }
+    let me_t = std::thread::current().id();
+    if *held() == Some(me_t) { return Ok(true); }
     let keep = keep_dir();
     let (wanted, map_busy, busy) = (keep.join("host-wanted"), keep.join("host-map.busy"), keep.join("host.busy"));
     std::fs::create_dir_all(&wanted)?;
@@ -191,13 +194,16 @@ pub fn take_turn_wait(wait: bool) -> Result<bool> {
     loop {
         let m = pid_in(&map_busy);
         let o = pid_in(&busy);
-        let who = if m != 0 && m != me && alive(m) { Some(format!("the sound map (pid {m})")) } else if o != 0 && o != me && alive(o) { Some(format!("another togeda (pid {o})")) } else { None };
+        let inner = held().is_some(); // another thread of this process has it
+        let who = if inner { Some("this togeda's other work".to_string()) } else if m != 0 && m != me && alive(m) { Some(format!("the sound map (pid {m})")) } else if o != 0 && o != me && alive(o) { Some(format!("another togeda (pid {o})")) } else { None };
         match who {
             None => {
                 if busy.exists() && !alive(pid_in(&busy)) { let _ = std::fs::remove_file(&busy); }
+                let mut h = held();
+                if h.is_some() { drop(h); std::thread::sleep(Duration::from_millis(200)); continue; }
                 if let Ok(mut f) = std::fs::OpenOptions::new().write(true).create_new(true).open(&busy) {
                     let _ = write!(f, "{me}");
-                    HELD.store(true, SeqCst);
+                    *h = Some(me_t);
                     if !told.is_empty() { eprintln!("the plug-in host is free: going on"); }
                     return Ok(true);
                 }
@@ -214,12 +220,13 @@ pub fn take_turn_wait(wait: bool) -> Result<bool> {
     }
 }
 pub fn release_turn() {
-    use std::sync::atomic::Ordering::SeqCst;
+    let mut h = held();
+    if *h != Some(std::thread::current().id()) { return; } // not this thread's turn to give back
     let keep = keep_dir();
     let me = std::process::id() as i64;
     if pid_in(&keep.join("host.busy")) == me { let _ = std::fs::remove_file(keep.join("host.busy")); }
     let _ = std::fs::remove_file(keep.join("host-wanted").join(me.to_string()));
-    HELD.store(false, SeqCst);
+    *h = None;
 }
 
 // ---------- the host process ----------
@@ -321,6 +328,17 @@ pub fn open_chain(ws: &mut Ws, id: &str, track_name: &str, project: &str, projec
 
 #[cfg(test)]
 mod tests {
+    /// A serve's warm-up and a request are two threads of one process: only one of them has the turn.
+    #[test]
+    fn two_threads_of_one_process_never_both_have_the_plug_in_hosts_turn() {
+        if !super::take_turn_wait(false).unwrap() { return; } // someone on this computer has it: nothing to learn here
+        let other = std::thread::spawn(|| super::take_turn_wait(false).unwrap()).join().unwrap();
+        assert!(!other, "the other thread waits its turn");
+        assert!(super::take_turn_wait(false).unwrap(), "the holder takes it again");
+        std::thread::spawn(super::release_turn).join().unwrap(); // not the holder: gives nothing back
+        assert!(!std::thread::spawn(|| super::take_turn_wait(false).unwrap()).join().unwrap());
+        super::release_turn();
+    }
     use super::*;
     #[test]
     fn base64_and_frames() {

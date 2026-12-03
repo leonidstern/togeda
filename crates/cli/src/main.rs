@@ -186,7 +186,7 @@ fn new_project(a: &Args, agent: &str, as_json: bool, wrap: &dyn Fn(J, Option<&Ve
     togeda_project::edit::genesis(&doc, &name, true)?;
     let file = dir.join(format!("{}.togeda", basename(&dir)));
     let ed = Editor::new(doc, None, "agent", Env::real());
-    let mut o = Open { file, dir: dir.clone(), own: dir, ed, project: uuid(), name: name.clone(), plugins: Default::default(), versions: vec![], read: None, agent: agent.into(), what: String::new(), read_only: false, comments_changed: false, parts_changed: false };
+    let mut o = Open { file, dir: dir.clone(), own: dir, ed, project: uuid(), name: name.clone(), plugins: Default::default(), versions: vec![], read: None, agent: agent.into(), what: String::new(), read_only: false, comments_changed: false, parts_changed: false, from_copy: false };
     // --from <project>: a template (as File › Save as Template… makes): its tracks, groups and returns with their
     // plug-ins and settings, sends, routing, faders, pans, Main's level and plug-ins, tempo and signature; no clips,
     // audio or automation past the start. --sections brings its sections too.

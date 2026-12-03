@@ -38,6 +38,8 @@ pub struct Open {
     pub read_only: bool,
     pub comments_changed: bool,
     pub parts_changed: bool,
+    /// Read from the window's copy of unsaved edits (`freshen`): only the window may save those.
+    pub from_copy: bool,
 }
 
 impl Open {
@@ -95,7 +97,7 @@ pub fn open_from(path: &str, copy: Option<PathBuf>) -> Result<Open> {
     let file = song_file_of(path)?;
     // (stamped before the read: a file replaced during it reads as changed later, never the other way round)
     let read = Some(stamp(&file));
-    let parts = match &copy { Some(c) => read_parts(c).or_else(|_| read_parts(&file))?, None => read_parts(&file)? };
+    let (parts, from_copy) = match &copy { Some(c) => match read_parts(c) { Ok(p) => (p, true), Err(_) => (read_parts(&file)?, false) }, None => (read_parts(&file)?, false) };
     let doc = LoroDoc::new();
     doc.import(&parts.song).map_err(|e| anyhow!("song.loro: {e}"))?;
     let comments = match &parts.comments { Some(b) => { let c = LoroDoc::new(); c.import(b).map_err(|e| anyhow!("comments.loro: {e}"))?; Some(c) } None => None };
@@ -112,7 +114,7 @@ pub fn open_from(path: &str, copy: Option<PathBuf>) -> Result<Open> {
     let dir = if own.parent().is_some_and(|p| basename(p) == "Alternatives") { own.parent().unwrap().parent().unwrap().to_path_buf() } else { own.clone() };
     Ok(Open {
         file, dir, own, ed, project: parts.project.clone().unwrap_or_else(uuid), name, plugins: parts.plugins, versions: parts.versions.into_iter().filter(|v| v.kind != "auto").collect(),
-        read, agent: "agent".into(), what: String::new(), read_only: false, comments_changed: false, parts_changed: false,
+        read, agent: "agent".into(), what: String::new(), read_only: false, comments_changed: false, parts_changed: false, from_copy,
     })
 }
 
@@ -356,6 +358,12 @@ pub fn save(o: &mut Open) -> Result<()> {
                 if taken { "" } else { "; the edit was taken back, but it may already have been read" }),
         }
     }
+    // Read with the window's unsaved edits and the window closed since (Don't Save, a crash): writing now would save
+    // edits the person never saved, or threw away.
+    if o.from_copy && !in_backups {
+        let _ = fs::remove_file(&tmp);
+        bail!("Togeda closed this project while the run went on, so its unsaved edits are in this run but not saved: nothing was saved. Run it again");
+    }
     fs::rename(&tmp, &o.file)?;
     o.read = Some(stamp(&o.file));
     Ok(())
@@ -375,6 +383,33 @@ mod window_copy_tests {
         fs::write(&copy, b"x").unwrap();
         assert_eq!(unsaved_copy(&format!("unsaved {}\n", copy.display())), Some(copy));
         assert_eq!(unsaved_copy("ok"), None);
+        let _ = fs::remove_dir_all(&dir);
+    }
+}
+
+#[cfg(test)]
+mod from_copy_tests {
+    use super::*;
+    /// The window's unsaved edits came into this run, then the window closed (Don't Save): the run saves nothing.
+    #[test]
+    fn a_run_on_the_windows_unsaved_edits_never_saves_them_once_the_window_is_gone() {
+        let dir = std::env::temp_dir().join(format!("togeda-fromcopy-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("Song.togeda");
+        let doc = LoroDoc::new();
+        togeda_project::edit::genesis(&doc, "Song", true).unwrap();
+        let mut o = Open { file: file.clone(), dir: dir.clone(), own: dir.clone(), ed: Editor::new(doc, None, "agent", Env::real()), project: uuid(), name: "Song".into(), plugins: Default::default(), versions: vec![], read: None, agent: "agent".into(), what: String::new(), read_only: false, comments_changed: false, parts_changed: false, from_copy: false };
+        save(&mut o).unwrap();
+        let copy = dir.join(".Song.togeda.unsaved");
+        fs::copy(&file, &copy).unwrap();
+        let saved = fs::read(&file).unwrap();
+        let mut o = open_from(&file.to_string_lossy(), Some(copy)).unwrap();
+        assert!(o.from_copy);
+        o.ed.add_track("Bass", None, None);
+        o.ed.commit();
+        assert!(save(&mut o).unwrap_err().to_string().contains("nothing was saved"));
+        assert_eq!(fs::read(&file).unwrap(), saved);
         let _ = fs::remove_dir_all(&dir);
     }
 }

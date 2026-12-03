@@ -369,7 +369,7 @@ fn fx_options(o: &mut Open, place: &Place, flags: &[(String, Option<String>)], a
                     file: o.file.clone(), dir: o.dir.clone(), own: o.own.clone(),
                     ed: togeda_project::edit::Editor::new(o.ed.doc.fork(), None, "agent", togeda_project::edit::Env::real()),
                     project: o.project.clone(), name: o.name.clone(), plugins: o.plugins.clone(), versions: vec![], read: None,
-                    agent: o.agent.clone(), what: String::new(), read_only: false, comments_changed: false, parts_changed: false,
+                    agent: o.agent.clone(), what: String::new(), read_only: false, comments_changed: false, parts_changed: false, from_copy: false,
                 };
                 let mut pa = Args::default();
                 if let Some(x) = a.flags.get("part") { pa.flags.insert("part".into(), x.clone()); }
