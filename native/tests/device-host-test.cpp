@@ -129,19 +129,21 @@ int main() {
         check(finite && most <= 4.0f, "a device that blows up stays finite and under +12 dBFS");
     }
     {
-        // The VM turns any non-finite step into 0, but a bare knob can still map to NaN or infinity
-        // (lo + (hi - lo) * v overflows): the delay then reads one sample back, with no undefined cast.
+        // The VM turns any non-finite step into 0, but a bare knob can still map to NaN
+        // (hi - lo overflows): the delay then reads one sample back, with no undefined cast.
         for (const char* def : {"-1e308", "0", "1e308"}) {
             const std::string prog = std::string("TDV1\nname Odd\nparam time -1e308 1e308 ") + def +
                                      " lin 0 - Time\nnode delay 100\nin 0 i\nin 1 p0\nin 2 k0\noutput 0\n";
             auto p = makeDevice(prog, 48000, 128, err);
             check(p != nullptr, "a delay timed by an overflowing knob loads");
             if (!p) continue;
-            std::vector<float> l(4800, 0.5f), r(4800, 0.5f);
+            std::vector<float> l(4800, 0.0f), r(4800, 0.0f);
+            l[1000] = r[1000] = 1.0f;
             run(*p, l, r);
             bool finite = true;
             for (float x : l) finite = finite && std::isfinite(x);
-            check(finite && std::fabs(l[4000] - 0.5f) < 1e-4f, "a NaN or infinite delay time reads one sample back");
+            check(finite && std::fabs(l[1001] - 1.0f) < 1e-4f && std::fabs(l[1000]) < 1e-6f && std::fabs(l[1002]) < 1e-6f,
+                  "a NaN delay time puts an impulse exactly one sample later");
         }
     }
     std::printf(failures ? "%d failed\n" : "all passed\n", failures);
