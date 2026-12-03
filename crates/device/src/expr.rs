@@ -168,6 +168,21 @@ pub fn parse(s: &str) -> Result<Ast, String> {
 }
 
 /// Every name an expr reads.
+/// The expr with every name in `defs` replaced by its expr (DEV defs: named parts, inlined; each use counts).
+pub fn inline(a: &Ast, defs: &[(String, Ast)]) -> Ast {
+    use Ast::*;
+    if defs.is_empty() { return a.clone(); }
+    match a {
+        Num(_) => a.clone(),
+        Name(n) => defs.iter().find(|d| &d.0 == n).map_or_else(|| a.clone(), |d| d.1.clone()),
+        Neg(x) => Neg(Box::new(inline(x, defs))),
+        Not(x) => Not(Box::new(inline(x, defs))),
+        Bin(o, l, r) => Bin(o, Box::new(inline(l, defs)), Box::new(inline(r, defs))),
+        Sel(c, x, y) => Sel(Box::new(inline(c, defs)), Box::new(inline(x, defs)), Box::new(inline(y, defs))),
+        Call(f, xs) => Call(f.clone(), xs.iter().map(|x| inline(x, defs)).collect()),
+    }
+}
+
 pub fn names(a: &Ast, out: &mut Vec<String>) {
     match a {
         Ast::Num(_) => {}

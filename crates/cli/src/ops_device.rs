@@ -258,7 +258,8 @@ pub fn global(rest: &[String]) -> Option<Result<String>> {
         }
         match sub {
             "blocks" => Ok(format!("Blocks (name option inputs=default  # what it does):\n{}\n\nExpr: numbers, + - * / % ^, < > <= >= == !=, && || !, a ? b : c, \
-                params and blocks by name, in (this channel), sidechain, sr, beat, bpm (the tempo), pi, and for stereo work left and right (the input's two sides) and channel (0 left, 1 right); functions {}.\n\nSamples: [samples] name = \"file.wav\" (beside the device file; \
+                params and blocks by name, in (this channel), sidechain, sr, beat, bpm (the tempo), pi, and for stereo work left and right (the input's two sides) and channel (0 left, 1 right); functions {}. \
+                [defs] name = \"expr\": a named part any expr (and any def) reads by name, put in where it is read (each use counts toward an expr's 256 parts).\n\nSamples: [samples] name = \"file.wav\" (beside the device file; \
                 sample, grain and wavetable play them; grain with source = \"<a record block>\" plays live input instead). Tables: [tables] name = [numbers] (up to 256; table steps through them).\n\nModulators hear the track's notes wherever they sit: \
                 note, freq, velocity, pressure and slide of the last note played, gate (1 while a key is down) and cc(n), in blocks and mods.\n\nInstruments (kind = \"instrument\", voices = 1..16, default 8): \
                 each voice runs the blocks for one note and reads note (MIDI number, bend included), freq (Hz), velocity (0..1), gate \

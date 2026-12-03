@@ -235,7 +235,7 @@ pub fn read(src: &str) -> Result<Device, String> {
         match line { Some(n) => format!("line {n}: {}", e.message()), None => e.message().to_string() }
     })?;
     for k in doc.keys() {
-        if !["format", "name", "kind", "voices", "version", "by", "about", "params", "groups", "blocks", "post", "notes", "arp", "seq", "mods", "samples", "tables", "display", "look", "state"].contains(&k.as_str()) {
+        if !["format", "name", "kind", "voices", "version", "by", "about", "params", "groups", "blocks", "post", "notes", "arp", "seq", "mods", "samples", "tables", "display", "look", "state", "defs"].contains(&k.as_str()) {
             return Err(at(src, k, format!("unknown key `{k}`")));
         }
     }
@@ -361,6 +361,7 @@ pub fn read(src: &str) -> Result<Device, String> {
         }
     }
     if tbl.len() > MAX_TABLES { return Err(at(src, "tables", format!("{} tables, at most {MAX_TABLES}", tbl.len()))); }
+    let defs = read_defs(src, &doc, &|n: &str| !ok_name(n) || taken(n) || params.iter().any(|p| p.id == n) || tbl.iter().any(|x| x.0 == n) || samples_doc.is_some_and(|t| t.contains_key(n)))?;
 
     if midi {
         if doc.contains_key("blocks") { return Err(at(src, "blocks", "a MIDI device has `[[notes]]` (and `[arp]`), not blocks".into())); }
@@ -370,12 +371,12 @@ pub fn read(src: &str) -> Result<Device, String> {
             let t = t.as_table().ok_or_else(|| at(src, "state", "`[state]` is a table of name = starting value".into()))?;
             for (n, v) in t {
                 let e = |m: String| at(src, n, format!("state `{n}`: {m}"));
-                if !ok_name(n) || taken(n) || n == "pitch" || params.iter().any(|p| &p.id == n) || tbl.iter().any(|x| &x.0 == n) { return Err(e("names are lowercase letters, digits and _, and not pitch or a knob's or table's name".into())); }
+                if !ok_name(n) || taken(n) || n == "pitch" || params.iter().any(|p| &p.id == n) || tbl.iter().any(|x| &x.0 == n) || defs.iter().any(|x| &x.0 == n) { return Err(e("names are lowercase letters, digits and _, and not pitch or a knob's or table's name".into())); }
                 states.push((n.clone(), num(v).filter(|x| x.is_finite()).ok_or_else(|| e("starts at a number, like last = 60".into()))?));
             }
             if states.len() > MAX_STATES { return Err(at(src, "state", format!("{} states, at most {MAX_STATES}", states.len()))); }
         }
-        let (blocks, cost) = midi_rules(src, &doc, &params, &tbl, &states)?;
+        let (blocks, cost) = midi_rules(src, &doc, &params, &tbl, &states, &defs)?;
         return Ok(Device {
             name: one_line(name), kind, voices: 1, version, by: one_line(s("by").unwrap_or_default()), about: one_line(s("about").unwrap_or_default()),
             params, groups, output: blocks.len(), post: blocks.len(), voice_out: blocks.len(), blocks, mods: vec![], samples: vec![], tables: tbl, displays: vec![], tail: 0.0, cost_ns: cost, source: src.to_string(), look, states,
@@ -423,6 +424,7 @@ pub fn read(src: &str) -> Result<Device, String> {
         if pnames.contains(bname.as_str()) { return Err(e("a param has the same name".into())); }
         if smp.iter().any(|x| &x.name == bname) { return Err(e("a sample has the same name".into())); }
         if tbl.iter().any(|x| &x.0 == bname) { return Err(e("a table has the same name".into())); }
+        if defs.iter().any(|x| &x.0 == bname) { return Err(e("a def has the same name".into())); }
         let b = v.as_table().ok_or_else(|| e("must be a table, like { kind = \"gain\", db = -6 }".into()))?;
         let kname = b.get("kind").and_then(Value::as_str).ok_or_else(|| e("needs a kind".into()))?;
         let k = KINDS.iter().find(|k| k.name == kname).ok_or_else(|| {
@@ -474,7 +476,7 @@ pub fn read(src: &str) -> Result<Device, String> {
                 Some(Value::Boolean(x)) => if *x { "1".into() } else { "0".into() },
                 Some(v) => num(v).map(|n| format!("{n}")).ok_or_else(|| e(format!("{iname} is a number or an expr in quotes")))?,
             };
-            let ast = expr::parse(&text).map_err(|m| e(format!("{iname}: {m}")))?;
+            let ast = expr::inline(&expr::parse(&text).map_err(|m| e(format!("{iname}: {m}")))?, &defs);
             inputs.push((iname.to_string(), ast));
         }
         blocks.push(Block { name: bname.clone(), kind: kname.to_string(), option, inputs });
@@ -507,7 +509,7 @@ pub fn read(src: &str) -> Result<Device, String> {
             let e = |x: String| at(src, mname, format!("mod `{mname}`: {x}"));
             if !ok_name(mname) { return Err(e("names are lowercase letters, digits and _".into())); }
             let text = match v { Value::String(s) => s.clone(), v => num(v).map(|n| format!("{n}")).ok_or_else(|| e("is a number or an expr in quotes".into()))? };
-            let ast = expr::parse(&text).map_err(e)?;
+            let ast = expr::inline(&expr::parse(&text).map_err(e)?, &defs);
             let mut ns = Vec::new();
             expr::names(&ast, &mut ns);
             for n in ns {
@@ -546,7 +548,7 @@ pub fn read(src: &str) -> Result<Device, String> {
                 continue;
             }
             let text = match d.get("value") { Some(Value::String(s)) => s.clone(), Some(v) => num(v).map(|n| format!("{n}")).ok_or_else(|| e("value is an expr in quotes".into()))?, None => return Err(e("needs value = \"<an expr>\"".into())) };
-            let ast = expr::parse(&text).map_err(e)?;
+            let ast = expr::inline(&expr::parse(&text).map_err(e)?, &defs);
             let mut ns = Vec::new();
             expr::names(&ast, &mut ns);
             for n in ns {
@@ -707,6 +709,8 @@ pub const NOTE_NAMES: &[&str] = &["note", "velocity", "k", "rand"];
 pub const RULE_NAMES: &[&str] = &["note", "velocity", "k", "rand", "step"];
 /// Rules a MIDI device may have, and repeats a rule may make.
 pub const MAX_RULES: usize = 16;
+/// Named parts (`[defs]`) a device may have.
+pub const MAX_DEFS: usize = 64;
 /// States a MIDI device may keep.
 pub const MAX_STATES: usize = 16;
 pub const MAX_REPEATS: i64 = 64;
@@ -720,8 +724,36 @@ const SEQ_KEYS: &[(&str, &str)] = &[("rate", "0.25"), ("steps", "16"), ("pitch",
 /// Names a `[seq]`'s step exprs read: which step (0..steps-1), the last key played (60 until one is) and its velocity.
 pub const SEQ_NAMES: &[&str] = &["step", "note", "velocity", "rand"];
 
+/// `[defs] name = "expr"`: named parts any expr reads by name, inlined where it is read (each use counts toward an
+/// expr's 256 parts). A def may read others, not itself. `bad`: a name a def may not take.
+fn read_defs(src: &str, doc: &toml::Table, bad: &dyn Fn(&str) -> bool) -> Result<Vec<(String, expr::Ast)>, String> {
+    let Some(t) = doc.get("defs") else { return Ok(vec![]) };
+    let t = t.as_table().ok_or_else(|| at(src, "defs", "`[defs]` is a table of name = \"expr\"".into()))?;
+    if t.len() > MAX_DEFS { return Err(at(src, "defs", format!("{} defs, at most {MAX_DEFS}", t.len()))); }
+    let mut raw: Vec<(String, expr::Ast)> = vec![];
+    for (n, v) in t {
+        let e = |m: String| at(src, n, format!("def `{n}`: {m}"));
+        if bad(n) { return Err(e("names are lowercase letters, digits and _, and not a knob's, table's or sample's name nor one the device reads (in, note, step…)".into())); }
+        let text = match v { Value::String(x) => x.clone(), v => num(v).map(|x| format!("{x}")).ok_or_else(|| e("is an expr in quotes".into()))? };
+        raw.push((n.clone(), expr::parse(&text).map_err(|m| e(m))?));
+    }
+    // Each def with the defs it reads put in, deepest first; one that comes round to itself is refused.
+    fn done(n: &str, raw: &[(String, expr::Ast)], path: &mut Vec<String>) -> Result<expr::Ast, String> {
+        if path.iter().any(|p| p == n) { return Err(format!("def `{n}` reads itself ({} → {n})", path.join(" → "))); }
+        let a = &raw.iter().find(|d| d.0 == n).expect("a def").1;
+        let mut ns = vec![];
+        expr::names(a, &mut ns);
+        path.push(n.to_string());
+        let mut sub = vec![];
+        for m in ns.iter().filter(|m| raw.iter().any(|d| &d.0 == *m)) { if !sub.iter().any(|(x, _): &(String, expr::Ast)| x == m) { sub.push((m.clone(), done(m, raw, path)?)); } }
+        path.pop();
+        Ok(expr::inline(a, &sub))
+    }
+    raw.iter().map(|(n, _)| Ok((n.clone(), done(n, &raw, &mut vec![]).map_err(|m| at(src, n, m))?))).collect()
+}
+
 /// A MIDI device's `[[notes]]` rules and its `[arp]`, as `rule` and `arp` blocks (DEV-12).
-fn midi_rules(src: &str, doc: &toml::Table, params: &[Param], tables: &[(String, Vec<f64>)], states: &[(String, f64)]) -> Result<(Vec<Block>, f64), String> {
+fn midi_rules(src: &str, doc: &toml::Table, params: &[Param], tables: &[(String, Vec<f64>)], states: &[(String, f64)], defs: &[(String, expr::Ast)]) -> Result<(Vec<Block>, f64), String> {
     let pidx: BTreeMap<&str, usize> = params.iter().enumerate().map(|(i, p)| (p.id.as_str(), i)).collect();
     let none = BTreeMap::new();
     let tnames: Vec<&str> = tables.iter().map(|t| t.0.as_str()).collect();
@@ -734,7 +766,7 @@ fn midi_rules(src: &str, doc: &toml::Table, params: &[Param], tables: &[(String,
         })
     };
     let input = |name: &str, txt: String, names: &[&str], key: &str| -> Result<(String, expr::Ast), String> {
-        let a = expr::parse(&txt).map_err(|m| at(src, key, format!("{name}: {m}")))?;
+        let a = expr::inline(&expr::parse(&txt).map_err(|m| at(src, key, format!("{name}: {m}")))?, defs);
         let mut ns = Vec::new();
         expr::names(&a, &mut ns);
         if let Some(n) = ns.iter().find(|n| !pidx.contains_key(n.as_str()) && !names.contains(&n.as_str()) && !states.iter().any(|s| &s.0 == *n) && !["beat", "bpm", "pi"].contains(&n.as_str())) {
@@ -1622,6 +1654,23 @@ out = { kind = \"mix\", dry = \"sq\", wet = \"verb * mix + voices_out * 0\" }\n"
         // In an instrument's post stage a record is kept once, not once a voice.
         let post = read("name = \"X\"\nkind = \"instrument\"\nvoices = 16\n[blocks]\nout = { kind = \"osc\", freq = \"freq\" }\n[post]\nr = { kind = \"record\", seconds = 120, rec = 1 }\nout = { kind = \"gain\", input = \"r\" }\n").unwrap();
         assert!((post.memory_bytes() / 1e6 - 46.08).abs() < 0.05, "{}", post.memory_bytes());
+    }
+    #[test]
+    fn defs_are_named_parts_inlined_where_they_are_read() {
+        // In an effect's blocks and mods, and a def may read another.
+        let d = read("name = \"X\"\n[params]\nk = { range = [0, 1] }\n[defs]\nhalf = \"k / 2\"\nwob = \"lfo1 * half\"\n[blocks]\nlfo1 = { kind = \"lfo\" }\nout = { kind = \"gain\", input = \"in * (1 + wob)\" }\n").unwrap();
+        let p = d.program(None);
+        assert!(p.contains("in 0 i k1 n0 p0 k2 / * + *\n"), "{p}");
+        // In a MIDI device's rules and seq, reading states and step.
+        let m = read("name = \"M\"\nkind = \"midi\"\n[state]\nlast = 60\n[defs]\nup = \"note > last ? 12 : 0\"\n[[notes]]\npitch = \"note + up\"\nset = { last = \"pitch\" }\n").unwrap();
+        assert!(m.program(None).contains("in 0 vn vn x0 > k12 k0 sel +\n"), "{}", m.program(None));
+        // Each use counts toward the 256 parts: a 100-part def read three times is too long.
+        let big = (0..50).map(|i| format!("{i}")).collect::<Vec<_>>().join(" + ");
+        let e = read(&format!("name = \"X\"\n[defs]\nbig = \"{big}\"\n[blocks]\nout = {{ kind = \"gain\", input = \"in * (big + big + big)\" }}\n")).unwrap_err();
+        assert!(e.contains("too long"), "{e}");
+        assert!(read("name = \"X\"\n[defs]\na = \"b + 1\"\nb = \"a * 2\"\n[blocks]\nout = { kind = \"gain\", input = \"in * a\" }\n").unwrap_err().contains("reads itself"));
+        assert!(read("name = \"X\"\n[defs]\nw = \"1\"\n[blocks]\nw = { kind = \"lfo\" }\nout = { kind = \"gain\", input = \"in * w\" }\n").unwrap_err().contains("a def has the same name"));
+        assert!(read("name = \"X\"\n[params]\nk = { range = [0, 1] }\n[defs]\nk = \"1\"\n[blocks]\nout = { kind = \"gain\" }\n").unwrap_err().contains("names are"));
     }
     #[test]
     fn a_block_nothing_reads_is_named() {
