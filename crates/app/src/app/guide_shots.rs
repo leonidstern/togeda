@@ -238,7 +238,7 @@ fn none(_: &mut Prep) -> Result<()> { Ok(()) }
 /// The `guide-shots` binary.
 pub fn guide_shots() -> Result<()> {
     let args: Vec<String> = std::env::args().skip(1).collect();
-    let (mut out, mut only, mut full, mut list) = (PathBuf::from("docs/guide/images"), None::<Vec<String>>, false, false);
+    let (mut out, mut only, mut full, mut list, mut lab) = (PathBuf::from("docs/guide/images"), None::<Vec<String>>, false, false, false);
     let mut it = args.iter();
     while let Some(a) = it.next() {
         match a.as_str() {
@@ -246,13 +246,15 @@ pub fn guide_shots() -> Result<()> {
             "--only" => only = it.next().map(|s| s.split(',').map(str::to_string).collect()),
             "--full" => full = true,
             "--list" => list = true,
+            // The browser's states for a labit page, not the guide's pictures.
+            "--lab" => lab = true,
             _ => {
                 println!("guide-shots [--out docs/guide/images] [--only name,name] [--full] [--list]");
                 return Ok(());
             }
         }
     }
-    let shots = shots();
+    let shots = if lab { lab_shots() } else { shots() };
     if list {
         for s in &shots { println!("{}.png  {}", s.name, s.what); }
         println!("togeda-settings.png  Togeda Settings on its Plug-ins tab (its own window)");
@@ -280,7 +282,7 @@ pub fn guide_shots() -> Result<()> {
         done += 1;
         println!("{}.png {}x{} {} ms", s.name, img.width(), img.height(), t0.elapsed().as_millis());
     }
-    if only.as_ref().is_none_or(|o| o.iter().any(|n| n == "togeda-settings")) {
+    if !lab && only.as_ref().is_none_or(|o| o.iter().any(|n| n == "togeda-settings")) {
         settings_picture(&out)?;
         done += 1;
     }
@@ -374,6 +376,7 @@ fn some_plugins(sh: &mut Shooter) -> Result<()> {
     };
     let list = vec![
         pd("vst3:proq4", "VST3", "Pro-Q 4", "FabFilter", "Effect", "Fx|EQ"),
+        pd("au:proq4", "AU", "Pro-Q 4", "FabFilter", "Effect", "Fx|EQ"),
         pd("vst3:proc2", "VST3", "Pro-C 2", "FabFilter", "Effect", "Fx|Dynamics"),
         pd("vst3:prol2", "VST3", "Pro-L 2", "FabFilter", "Effect", "Fx|Dynamics"),
         pd("vst3:vvv", "VST3", "ValhallaVintageVerb", "Valhalla DSP", "Effect", "Fx|Reverb"),
@@ -382,6 +385,16 @@ fn some_plugins(sh: &mut Shooter) -> Result<()> {
         pd("au:aureverb", "AU", "AUMatrixReverb", "Apple", "Effect", ""),
         pd("vst3:diva", "VST3", "Diva", "u-he", "Instrument", "Instrument|Synth"),
         pd("vst3:pianoteq", "VST3", "Pianoteq 8", "Modartt", "Instrument", "Instrument|Piano"),
+        pd("vst3:decap", "VST3", "Decapitator", "Soundtoys", "Effect", "Fx|Distortion"),
+        pd("vst3:echoboy", "VST3", "EchoBoy", "Soundtoys", "Effect", "Fx|Delay"),
+        pd("vst3:ozone", "VST3", "Ozone 11 Maximizer", "iZotope", "Effect", "Fx|Mastering"),
+        pd("vst3:neutron", "VST3", "Neutron 4", "iZotope", "Effect", "Fx|EQ"),
+        pd("au:cla76", "AU", "CLA-76", "Waves", "Effect", "Fx|Dynamics"),
+        pd("au:cla2a", "AU", "CLA-2A", "Waves", "Effect", "Fx|Dynamics"),
+        pd("au:omnisphere", "AU", "Omnisphere", "Spectrasonics", "Instrument", "Instrument|Synth"),
+        pd("au:keyscape", "AU", "Keyscape", "Spectrasonics", "Instrument", "Instrument|Piano"),
+        pd("au:aulowpass", "AU", "AULowpass", "Apple", "Effect", ""),
+        pd("vst3:hg2", "VST3", "Black Box Analog Design HG-2", "Plugin Alliance", "Effect", "Fx|Saturation"),
     ];
     sh.with_browser(|b, cx| {
         b.library().update(cx, |l, cx| { l.plugins = list; l.app = true; cx.notify(); });
@@ -390,7 +403,17 @@ fn some_plugins(sh: &mut Shooter) -> Result<()> {
 }
 fn browser_plugins(sh: &mut Shooter, _: &Ids) -> Result<()> {
     some_plugins(sh)?;
-    sh.with_browser(|b, cx| b.show_for_picture(Some((editor_core::plugin_filters::Which::Kind, "Audio Effects")), None, cx))
+    // Audio Effects picked in the filter column, Pro-Q 4 selected (its details at the foot).
+    sh.with_browser(|b, cx| {
+        b.show_for_picture(Some((editor_core::plugin_filters::Which::Kind, "Audio Effects")), None, cx);
+        b.select_for_picture("Pro-Q 4", cx);
+    })
+}
+fn collections_browser(sh: &mut Shooter, _: &Ids) -> Result<()> {
+    some_plugins(sh)?;
+    sh.with_browser(|b, cx| {
+        b.collections_for_picture(&[("FabFilter", "Pro-Q 4", 0), ("FabFilter", "Pro-C 2", 0), ("Valhalla DSP", "ValhallaVintageVerb", 0), ("u-he", "Diva", 1), ("FabFilter", "Pro-L 2", 3)], 0, cx);
+    })
 }
 fn browser_sounds(sh: &mut Shooter, _: &Ids) -> Result<()> {
     some_plugins(sh)?;
@@ -578,6 +601,31 @@ fn group_closed_setup(p: &mut Prep) -> Result<()> {
     p.edit("anna", |d, ids| { d.ed.group_tracks(&[ids.track("Drums"), ids.track("Bass")], "Rhythm", true); })
 }
 
+/// Every state of the browser panel (`--lab`), for a page that outlines it.
+fn lab_shots() -> Vec<Shot> {
+    let b = |name: &'static str, what: &'static str, after: fn(&mut Shooter, &Ids) -> Result<()>| {
+        shot(name, what, Some((0.0, 52.0)), &["move:700,820"]).crop(560, 1600).after(after)
+    };
+    use crate::panels::browser::Section as S;
+    vec![
+        b("b01-plugins", "Plug-ins: every plug-in by name, the filter column beside", |sh, _| some_plugins(sh)),
+        b("b02-maker", "Plug-ins: Maker › FabFilter picked", |sh, _| { some_plugins(sh)?; sh.with_browser(|b, cx| b.set_filter(editor_core::plugin_filters::Which::Vendor, Some("FabFilter"), cx)) }),
+        b("b03-plugins-selected", "Plug-ins: a plug-in selected, its details at the foot", |sh, _| { some_plugins(sh)?; sh.with_browser(|b, cx| b.select_for_picture("Pro-Q 4", cx)) }),
+        b("b04-filter", "Plug-ins: Kind › Audio Effects, Pro-Q 4 selected", browser_plugins),
+        b("b05-search", "Plug-ins: search \"pro\" (results open)", |sh, _| { some_plugins(sh)?; sh.with_browser(|b, cx| b.search_for_picture("pro", cx)) }),
+        b("b06-search-none", "Plug-ins: a search with nothing found", |sh, _| { some_plugins(sh)?; sh.with_browser(|b, cx| b.search_for_picture("zzz", cx)) }),
+        b("b07-inside", "Inside a plug-in: Diva's preset files", browser_sounds),
+        b("b08-inside-empty", "Inside a plug-in with no preset files", |sh, _| { some_plugins(sh)?; sh.with_browser(|b, cx| { b.show_for_picture(None, Some(("vst3:proc2", vec![])), cx); b.open_inside("vst3:proc2", cx); }) }),
+        b("b09-collection", "A collection: Favorites", collections_browser),
+        b("b10-collection-empty", "An empty collection", |sh, _| { some_plugins(sh)?; sh.with_browser(|b, cx| b.collections_for_picture(&[("u-he", "Diva", 1)], 4, cx)) }),
+        b("b11-scanning", "Plug-ins while the scan runs", |sh, _| { some_plugins(sh)?; sh.with_browser(|b, cx| { b.library().update(cx, |l, cx| { l.plugins.truncate(6); l.scanning = true; cx.notify(); }); }) }),
+        b("b12-no-plugins", "Plug-ins: none found yet", |sh, _| { some_plugins(sh)?; sh.with_browser(|b, cx| { b.library().update(cx, |l, cx| { l.plugins.clear(); cx.notify(); }); }) }),
+        b("b13-library", "My Library", |sh, _| sh.with_browser(|b, cx| b.set_section(S::Library, cx))),
+        shot("b14-projects", "Projects", Some((0.0, 50.0)), &["move:700,820"]).crop(560, 1600).setup(projects_setup).after(show_projects),
+        shot("b15-sections", "Sections, the Chorus selected", Some((0.0, 50.0)), &["move:700,820"]).crop(560, 1600).setup(sections_setup).after(show_sections),
+    ]
+}
+
 fn shots() -> Vec<Shot> {
     // Points in the 1440x860 window with Night Drive open: the browser 0-280, headers 280-540, lanes from 540 (a bar
     // is 48 points from bar 1 at 545), the ruler at 121; rows: Drums 148-226, Bass 230-308, Keys 312-370, Vocals
@@ -585,6 +633,7 @@ fn shots() -> Vec<Shot> {
     vec![
         shot("arrangement", "Arrangement View, the Bass clip selected", None, &["click:900,240", "move:1100,700"]),
         shot("browser-plugins", "The browser's plug-ins, Audio Effects picked in Kind", Some((0.0, 52.0)), &["move:700,820"]).crop(560, 1300).after(browser_plugins),
+        shot("collections-browser", "The Favorites collection in the browser", Some((0.0, 52.0)), &["move:700,820"]).crop(560, 900).after(collections_browser),
         shot("browser-sounds", "Diva's presets inside the browser's list", Some((0.0, 52.0)), &["move:700,820"]).crop(560, 1300).after(browser_sounds),
         shot("inserts", "Track headers with inserts", Some((280.0, 104.0)), &[]),
         shot("clip-view", "Clip View of the Bass clip", Some((0.0, 533.0)), &["click:27,25", "click:800,240", "move:1100,400"]),
@@ -605,9 +654,9 @@ fn shots() -> Vec<Shot> {
         shot("add-tracks", "+ Audio and + MIDI, a MIDI track under Drums", Some((280.0, 104.0)), &["click:315,158", "do:NewMidiTrack", "key:enter", "move:700,820"]),
         shot("projects", "The Projects section", Some((0.0, 50.0)), &["move:700,820"]).crop(560, 1620).setup(projects_setup).after(show_projects),
         shot("browser-sections", "The browser's Sections in their colors, the Chorus selected", Some((0.0, 50.0)), &["move:700,820"]).crop(560, 900).setup(sections_setup).after(show_sections),
-        shot("feedback", "Send Feedback", Some((480.0, 72.0)), &["do:SendFeedback"]).crop(960, 888),
+        shot("feedback", "Send Feedback", Some((480.0, 326.0)), &["do:SendFeedback"]).crop(960, 416),
         shot("update-bar", "The update bar", Some((0.0, 8.0)), &["update:ready"]),
-        shot("app-alternatives", "The Alternatives window with Main and Claude cut", Some((508.0, 70.0)), &["do:Alternatives"]).crop(848, 400).setup(|p| p.edit("anna", |d, _| { let _ = editor_core::alternatives::create(d, "Claude cut"); })),
+        shot("app-alternatives", "The Alternatives window with Main and Claude cut", Some((508.0, 325.0)), &["do:Alternatives"]).crop(848, 416).setup(|p| p.edit("anna", |d, _| { let _ = editor_core::alternatives::create(d, "Claude cut"); })),
         shot("overview", "The overview", Some((540.0, 52.0)), &[]).crop(1800, 76),
         shot("fades-dialog", "The Fades dialog", Some((950.0, 150.0)), &["click:900,240", "do:FadesDialog"]),
         shot("quantize-audio", "Quantize Audio on the Drums", None, &["click:700,180", "do:QuantizeAudio"]),
@@ -619,8 +668,8 @@ fn shots() -> Vec<Shot> {
         shot("group-tracks", "A group track, open", Some((0.0, 72.0)), &["click:315,158", "shift:310,240", "do:GroupTracks", "move:700,820"]),
         shot("range", "A range over Bass and Keys", Some((0.0, 60.0)), &["drag:1000,260,1200,330"]),
         shot("process-clip", "The Clip FX column in the Clip View", None, &["click:900,240", "move:1100,700"]),
-        shot("export-plugins", "Export: Plug-ins Printed or Left Out", Some((330.0, 62.0)), &["click:700,180", "do:Export", "move:700,820"]),
-        shot("aaf-export", "Export as AAF", Some((330.0, 62.0)), &["click:700,180", "do:Export", "click:663,127", "move:700,820"]),
+        shot("export-plugins", "Export: Plug-ins Printed or Left Out", Some((330.0, 100.0)), &["click:700,180", "do:Export", "move:700,820"]),
+        shot("aaf-export", "Export as AAF", Some((330.0, 280.0)), &["click:700,180", "do:Export", "click:663,165", "move:700,820"]),
         shot("midi-map", "MIDI Map Mode: the controls tinted, the Mapping Browser in the browser's place", None, &["move:700,820"]).live(midi_map),
         shot("midi-menu", "The MIDI menu: two controllers with Use and Feedback, the Launchkey sending", Some((1006.0, 664.0)), &[]).live(midi_controllers).crop(852, 340),
         shot("clip-launcher", "The clip launcher beside the timeline", Some((280.0, 60.0)), &["do:ShowClipLauncher"]).setup(session_setup),

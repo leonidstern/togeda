@@ -1,6 +1,6 @@
 //! The overview above the ruler (M5 of the native parity audit; web overview.ts): the whole project, one thin line per
-//! track with its clips, the sections, the loop along the top, the playhead, and a blue box for what the timeline
-//! shows. Drag the box to scroll (it keeps its size), an end of it to zoom, click elsewhere to go there, double-click to
+//! track with its clips, the sections, the loop along the top, and the part the timeline shows lit (no playhead: Leo
+//! 2026-12-03, "dont need timeline on here", "playhead"). Drag the box to scroll (it keeps its size), an end of it to zoom, click elsewhere to go there, double-click to
 //! zoom the window as on the title bar (Leo 2026-12-02). Cmd+Option+O shows or hides it (per person, prefs `overview`).
 use super::{Timeline, BEATS_PER_BAR, MIN_PPB};
 use crate::kit::theme;
@@ -17,7 +17,6 @@ struct Picture {
     tracks: Vec<(u32, Vec<(f64, f64)>)>,
     sections: Vec<(f64, f64)>,
     looped: crate::looping::Loop,
-    playhead: f64,
     view: (f64, f64),
     total: f64,
 }
@@ -91,7 +90,6 @@ impl Timeline {
             tracks: self.data.project.tracks.iter().map(|t| (t.color, t.clips.iter().map(|c| (c.start_beats, c.start_beats + c.len_beats)).collect())).collect(),
             sections,
             looped: self.looped,
-            playhead: self.view.playhead,
             view: self.view_range(),
             total: self.strip_total(),
         };
@@ -156,14 +154,4 @@ fn paint(p: &Picture, strip: &Rc<Cell<(f32, f32)>>, b: Bounds<Pixels>, window: &
     let dim = theme::ca(theme::EDGE, 0.5);
     if a > ox { window.paint_quad(fill(rect(ox, oy, a - ox, h), dim)); }
     if a + bw < ox + w { window.paint_quad(fill(rect(a + bw, oy, ox + w - a - bw, h), dim)); }
-    // The playhead over the box, with a small cap as the ruler's (Leo 2026-12-02, "need cursor when zooming", picked
-    // "Playhead in the overview"): kept a pixel inside the strip so the box's edge never hides it at the project's start.
-    let ph = x(p.playhead).clamp(ox + 1.0, ox + w - 2.0);
-    window.paint_quad(fill(rect(ph, oy, 1.0, h), theme::c(theme::FG)));
-    let mut cap = gpui::PathBuilder::fill();
-    cap.move_to(gpui::point(px(ph - 3.5), px(oy)));
-    cap.line_to(gpui::point(px(ph + 4.5), px(oy)));
-    cap.line_to(gpui::point(px(ph + 0.5), px(oy + 5.0)));
-    cap.close();
-    if let Ok(path) = cap.build() { window.paint_path(path, theme::c(theme::FG)); }
 }

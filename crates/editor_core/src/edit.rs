@@ -931,6 +931,10 @@ impl EditDoc {
         self.behind = false;
         Ok(())
     }
+    /// The hidden copy holds every unsaved edit now, written here and not behind (Recover, before its crash copy goes).
+    pub fn keep_unsaved(&mut self) -> Result<()> {
+        if self.unsaved() { self.keep_now() } else { Ok(()) }
+    }
     /// Don't Save: the edits since the last Save are dropped with the window's doc, and their hidden copy goes.
     pub fn discard(&mut self) {
         let _g = self.copy_lock.lock().unwrap();

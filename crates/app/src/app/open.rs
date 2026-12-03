@@ -57,7 +57,7 @@ pub(super) fn made_closed(project: &Project) -> HashSet<String> { project.tracks
 pub(super) fn rows_of(project: &Project, takes: &HashSet<String>, autos: &[usize], fx: &HashMap<String, usize>) -> crate::rows::Rows {
     let lanes = project.tracks.iter().map(|t| if takes.contains(&t.id) { t.lanes.len() } else { 0 });
     let heights = project.tracks.iter().map(|t| editor_core::track_layout::height_of(&t.id).unwrap_or_else(|| crate::inserts::height(TRACK_H, fx.get(&t.id).copied().unwrap_or(1), false)));
-    let main = crate::inserts::height(TRACK_H, fx.get(crate::mixer::MAIN_ID).copied().unwrap_or(1), true);
+    let main = crate::inserts::main_height(TRACK_H);
     let n = project.tracks.len(); // `autos` is each track's count, then Main's last (`Lanes::own_counts`)
     crate::rows::Rows::with_heights(TRACK_H, heights, crate::rows::LANE_H, lanes, crate::rows::AUTO_H, autos.iter().take(n).copied()).with_main(main).with_main_autos(autos.get(n).copied().unwrap_or(0))
 }
