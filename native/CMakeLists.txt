@@ -383,7 +383,9 @@ add_executable(togeda-render tools/togeda-render.cpp plugin_host/DeviceHost.cpp)
 target_link_libraries(togeda-render PRIVATE daw_core daw_media)
 target_include_directories(togeda-render PRIVATE media plugin_host wire)  # Decode.h, DeviceHost.h
 # A device test's tempo out of range is refused at once (a huge one made a zero beat and hung).
-add_test(NAME render_device_bpm COMMAND togeda-render device /dev/null --bpm 3000000)
+file(WRITE ${CMAKE_CURRENT_BINARY_DIR}/render-device-bpm.tdv
+  "TDV1\nname Ten\nversion 1\ntail 0\nnode delay 100\nin 0 i\nin 1 k10\nin 2 k0\noutput 0\nsource\n")
+add_test(NAME render_device_bpm COMMAND togeda-render device ${CMAKE_CURRENT_BINARY_DIR}/render-device-bpm.tdv --bpm 3000000)
 set_tests_properties(render_device_bpm PROPERTIES PASS_REGULAR_EXPRESSION "bpm must be 1 to 999" TIMEOUT 10 LABELS engine)
 # Small (rec 9): unused code left out at link time, symbols stripped; still -O3 (renders as fast as before).
 if(APPLE)
