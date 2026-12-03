@@ -8,6 +8,10 @@
 // - A MIDI device first in the chain plays into the instrument after it (DEV-12); off, the notes pass it as played.
 // - A device's modulation moves another slot's knob from its own value; off or unlinked, the knob goes back (DEV-13).
 //
+// - Switched on again (bypass, Low Latency) a plug-in is reset and warmed up: no note that ended meanwhile, no
+//   audio from before, no gap; a MIDI device switched off mid-note leaves no transposed note on; a jump while
+//   playing whose first block came too late resets; a sidechain lines up after plug-ins with latency.
+//
 //   chain-safety-test
 #include <atomic>
 #include <chrono>
@@ -16,6 +20,7 @@
 #include <cstdio>
 #include <cstring>
 #include <limits>
+#include <map>
 #include <mutex>
 #include <thread>
 #include <vector>
@@ -172,6 +177,134 @@ bool allZero(const std::vector<float>& v) {
         if (x != 0.0f) return false;
     return !v.empty();
 }
+
+
+// ---- driving a chain block by block, its output kept by stream position ----
+struct ByPos {
+    std::mutex m;
+    std::map<int32_t, float> left;
+};
+std::shared_ptr<ByPos> tapByPos(Chain& c) {
+    auto o = std::make_shared<ByPos>();
+    c.setTap(std::make_shared<const Chain::Tap>([o](std::vector<uint8_t>& b) {
+        BlockHeader h;
+        std::memcpy(&h, b.data(), sizeof h);
+        const float* l = reinterpret_cast<const float*>(b.data() + sizeof h);
+        std::lock_guard<std::mutex> lock(o->m);
+        for (int i = 0; i < h.frames; ++i) o->left[h.pos + i] = l[i];
+    }));
+    return o;
+}
+// Peak and lowest |sample| of what came out at positions [from, to).
+std::pair<float, float> span(ByPos& o, int32_t from, int32_t to) {
+    std::lock_guard<std::mutex> lock(o.m);
+    float hi = 0, lo = 1e9f;
+    for (auto it = o.left.lower_bound(from); it != o.left.end() && it->first < to; ++it)
+        hi = std::max(hi, std::fabs(it->second)), lo = std::min(lo, std::fabs(it->second));
+    return {hi, lo};
+}
+constexpr int kBlock = 1024;
+void pushOne(Chain& c, int epoch, int32_t pos, float value, std::vector<MidiEvent> ev = {}, int flags = kPlaying,
+             const float* side = nullptr) {
+    std::vector<float> a(kBlock, value);
+    BlockHeader h{};
+    h.type = kAudioIn;
+    h.channels = 2;
+    h.epoch = epoch;
+    h.pos = pos;
+    h.frames = kBlock;
+    h.flags = flags;
+    h.sigNum = h.sigDen = 4;
+    h.bpm = 120;
+    h.events = int(ev.size());
+    c.pushBlock(h, a.data(), a.data(), ev.empty() ? nullptr : ev.data(), side, side);
+}
+// One block in; back once the chain processed it.
+void feedOne(Chain& c, int epoch, int32_t pos, float value, std::vector<MidiEvent> ev = {}, int flags = kPlaying,
+             const float* side = nullptr) {
+    pushOne(c, epoch, pos, value, std::move(ev), flags, side);
+    for (int t = 0; t < 4000 && c.backlog() > 0; ++t) std::this_thread::sleep_for(std::chrono::microseconds(250));
+    std::this_thread::sleep_for(std::chrono::milliseconds(2));
+}
+std::shared_ptr<Slot> testSlot(const std::string& id, const std::string& name) {
+    static auto host = makeTestHost();
+    auto s = std::make_shared<Slot>();
+    s->key = s->pluginId = s->name = name;
+    host->create(id, 48000, kMaxFrames, [&](std::unique_ptr<Plugin> p, std::string) { s->plugin = std::move(p); });
+    return s;
+}
+std::shared_ptr<Slot> slotFor(std::shared_ptr<Plugin> p, const std::string& name) {
+    auto s = std::make_shared<Slot>();
+    s->key = s->pluginId = s->name = name;
+    s->plugin = std::move(p);
+    return s;
+}
+// A MIDI effect that passes every note two semitones up.
+class UpTwo final : public Plugin {
+public:
+    int latency() override { return 0; }
+    double tailSeconds() override { return 0; }
+    void reset() override {}
+    bool midiEffect() const override { return true; }
+    void midi(const MidiEvent* e, int n) override {
+        n_ = 0;
+        for (int i = 0; i < n && n_ < 64; ++i) {
+            buf_[n_] = e[i];
+            if ((e[i].status & 0xE0) == 0x80) buf_[n_].data1 = uint8_t(e[i].data1 + 2);
+            ++n_;
+        }
+    }
+    int midiOut(MidiEvent* out, int max) override {
+        const int k = std::min(n_, max);
+        std::memcpy(out, buf_, size_t(k) * sizeof(MidiEvent));
+        n_ = 0;
+        return k;
+    }
+    bool process(float*, float*, int, const BlockTime&) override { return true; }
+    std::vector<ParamInfo> params() override { return {}; }
+    void setParam(int, float) override {}
+    bool paramValue(int, float&, std::string&) override { return false; }
+    std::vector<uint8_t> state() override { return {}; }
+    bool setState(const std::vector<uint8_t>&) override { return true; }
+    bool hasEditor() override { return false; }
+    void openEditor(const std::string&) override {}
+    void closeEditor() override {}
+
+private:
+    MidiEvent buf_[64] = {};
+    int n_ = 0;
+};
+// An effect that stalls one block for `stallMs` (an overload), or notes where its sidechain and its input first
+// went over 0.5.
+class Probe final : public Plugin {
+public:
+    std::atomic<int> stallMs{0};
+    int64_t mainAt = -1, sideAt = -1, seen = 0;
+    const float* sl = nullptr;
+    int latency() override { return 0; }
+    double tailSeconds() override { return 0; }
+    void reset() override {}
+    bool maySleep() const override { return false; }
+    void sidechain(const float* l, const float*) override { sl = l; }
+    bool process(float* left, float*, int frames, const BlockTime&) override {
+        if (int ms = stallMs.exchange(0)) std::this_thread::sleep_for(std::chrono::milliseconds(ms));
+        for (int i = 0; i < frames; ++i) {
+            if (mainAt < 0 && left[i] > 0.5f) mainAt = seen + i;
+            if (sl && sideAt < 0 && sl[i] > 0.5f) sideAt = seen + i;
+        }
+        seen += frames;
+        sl = nullptr;
+        return true;
+    }
+    std::vector<ParamInfo> params() override { return {}; }
+    void setParam(int, float) override {}
+    bool paramValue(int, float&, std::string&) override { return false; }
+    std::vector<uint8_t> state() override { return {}; }
+    bool setState(const std::vector<uint8_t>&) override { return true; }
+    bool hasEditor() override { return false; }
+    void openEditor(const std::string&) override {}
+    void closeEditor() override {}
+};
 
 }  // namespace
 
@@ -412,6 +545,114 @@ int main() {
         expect(b.of("bass").ms < 1, "looks older than kKeep are forgotten");
         b.keepOnly({"keys"});
         expect(b.of("bass").plugin.empty(), "a track no longer played is forgotten");
+    }
+    // ---- an instrument switched off while a note is held, the note off coming meanwhile: no stuck note ----
+    {
+        Chain c(20, 48000, [](std::vector<uint8_t>) {});
+        auto synth = testSlot("Test:Bridge:Synth:1", "Test Synth");
+        c.setSlots({synth});
+        c.refreshLatency();
+        auto o = tapByPos(c);
+        feedOne(c, 1, 0, 0, {{0, 0x90, 60, 100, 0}});
+        feedOne(c, 1, kBlock, 0);
+        synth->bypass = true;
+        feedOne(c, 1, 2 * kBlock, 0);
+        feedOne(c, 1, 3 * kBlock, 0, {{10, 0x80, 60, 0, 0}});  // the note ends while it's off
+        synth->bypass = false;
+        for (int i = 4; i < 8; ++i) feedOne(c, 1, i * kBlock, 0);
+        expect(span(*o, kBlock, 2 * kBlock).first > 0.2f, "the note sounds while held");
+        expect(span(*o, 5 * kBlock, 8 * kBlock).first < 1e-6f, "an instrument switched on again doesn't play a note that ended while it was off");
+        c.setTap(nullptr);
+    }
+    // ---- a MIDI device switched off mid-note: the instrument lets go of the note it played ----
+    {
+        Chain c(21, 48000, [](std::vector<uint8_t>) {});
+        auto up = slotFor(std::make_shared<UpTwo>(), "Up Two");
+        auto synth = testSlot("Test:Bridge:Synth:1", "Test Synth");
+        c.setSlots({up, synth});
+        c.refreshLatency();
+        auto o = tapByPos(c);
+        feedOne(c, 1, 0, 0, {{0, 0x90, 60, 100, 0}});
+        up->bypass = true;
+        feedOne(c, 1, kBlock, 0, {{10, 0x80, 60, 0, 0}});
+        for (int i = 2; i < 5; ++i) feedOne(c, 1, i * kBlock, 0);
+        expect(span(*o, 0, kBlock).first > 0.2f, "the device's note sounds");
+        expect(span(*o, 2 * kBlock, 5 * kBlock).first < 1e-6f, "switched off mid-note, its note still ends at the note off");
+        c.setTap(nullptr);
+    }
+    // ---- a plug-in with latency switched on again plays nothing from before, and leaves no hole ----
+    for (const bool lowLatency : {false, true}) {
+        const std::string how = lowLatency ? " (Low Latency Monitoring)" : " (bypass)";
+        Chain c(22, 48000, [](std::vector<uint8_t>) {});
+        auto d = testSlot("Test:Bridge:Delay:1", "Test Delay");  // 1000 frames late, 1x
+        c.setSlots({d});
+        const int lat = c.refreshLatency();
+        auto o = tapByPos(c);
+        int32_t pos = 0;
+        for (int i = 0; i < 8; ++i, pos += kBlock) feedOne(c, 1, pos, 1);
+        if (lowLatency) c.setLowLatency(true, 256);
+        else d->bypass = true;
+        feedOne(c, 1, pos, 1), pos += kBlock;  // the fade out: it still hears sound
+        for (int i = 0; i < 8; ++i, pos += kBlock) feedOne(c, 1, pos, 0);
+        if (lowLatency) c.setLowLatency(false, 256);
+        else d->bypass = false;
+        const int32_t back = pos;
+        for (int i = 0; i < 4; ++i, pos += kBlock) feedOne(c, 1, pos, 0);
+        expect(span(*o, back - lat, pos - lat).first < 1e-6f, "on again, no audio from before it went off" + how);
+        // On again while the track sounds: what comes out stays the track's sound throughout (no gap while it fills;
+        // with Low Latency the positions before `on` are the latency change's own crossfade).
+        if (lowLatency) c.setLowLatency(true, 256);
+        else d->bypass = true;
+        for (int i = 0; i < 4; ++i, pos += kBlock) feedOne(c, 1, pos, 1);
+        const int32_t on = pos;
+        if (lowLatency) c.setLowLatency(false, 256);
+        else d->bypass = false;
+        for (int i = 0; i < 6; ++i, pos += kBlock) feedOne(c, 1, pos, 1);
+        const auto [hi, lo] = span(*o, lowLatency ? on : on - lat, pos - lat);
+        expect(lo > 0.99f && hi < 1.01f, "on again while it sounds, no gap or jump" + how + " (" + std::to_string(lo) + ".." + std::to_string(hi) + ")");
+        c.setTap(nullptr);
+    }
+    // ---- a jump while playing whose first block came too late: the chain resets, no stuck note ----
+    {
+        Chain c(23, 48000, [](std::vector<uint8_t>) {});
+        auto synth = testSlot("Test:Bridge:Synth:1", "Test Synth");
+        auto busy = std::make_shared<Probe>();
+        c.setSlots({synth, slotFor(busy, "Busy")});
+        c.refreshLatency();
+        auto o = tapByPos(c);
+        feedOne(c, 1, 0, 0, {{0, 0x90, 60, 100, 0}});
+        busy->stallMs = 1200;  // the computer falls behind: blocks wait over kStaleMs
+        pushOne(c, 1, kBlock, 0);
+        std::this_thread::sleep_for(std::chrono::milliseconds(50));
+        pushOne(c, 2, 0, 0, {{0, 0x80, 60, 0, 0}}, kPlaying | kSoft);  // the jump's first block lets go of note 60
+        pushOne(c, 2, kBlock, 0, {}, kPlaying | kSoft);
+        for (int t = 0; t < 1000 && c.backlog() > 0; ++t) std::this_thread::sleep_for(std::chrono::milliseconds(5));
+        for (int i = 2; i < 5; ++i) feedOne(c, 2, i * kBlock, 0, {}, kPlaying | kSoft);
+        expect(c.takeStats().late >= 1, "the jump's first block was dropped as too late");
+        expect(span(*o, 2 * kBlock, 5 * kBlock).first < 1e-6f, "a soft jump missing its first block resets: no stuck note");
+        c.setTap(nullptr);
+    }
+    // ---- a sidechain lines up with the track's audio after plug-ins with latency ----
+    {
+        Chain c(24, 48000, [](std::vector<uint8_t>) {});
+        auto probe = std::make_shared<Probe>();
+        c.setSlots({testSlot("Test:Bridge:Delay:1", "Look-ahead"), slotFor(probe, "Ducker")});
+        c.refreshLatency();
+        auto o = tapByPos(c);
+        for (int b = 0; b < 4; ++b) {
+            std::vector<float> main(kBlock, 0.0f), sc(kBlock, 0.0f);
+            if (b == 1) main[100] = sc[100] = 1.0f;
+            BlockHeader h{};
+            h.type = kAudioIn, h.channels = 2, h.epoch = 1, h.pos = b * kBlock, h.frames = kBlock, h.flags = kPlaying;
+            h.sigNum = h.sigDen = 4, h.bpm = 120;
+            c.pushBlock(h, main.data(), main.data(), nullptr, sc.data(), sc.data());
+            for (int t = 0; t < 4000 && c.backlog() > 0; ++t) std::this_thread::sleep_for(std::chrono::microseconds(250));
+        }
+        std::this_thread::sleep_for(std::chrono::milliseconds(10));
+        expect(probe->mainAt > 0 && probe->mainAt == probe->sideAt,
+               "a plug-in hears its sidechain at the same moment as the track (" + std::to_string(probe->mainAt) + " / " +
+                   std::to_string(probe->sideAt) + ")");
+        c.setTap(nullptr);
     }
     std::printf("%s\n", bad ? "FAILED" : "all passed");
     return bad ? 1 : 0;
