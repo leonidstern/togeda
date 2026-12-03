@@ -61,6 +61,12 @@ when either block was edited by hand, and still compares every color, size, corn
 10. **One for one.** A GPUI screen ported from the web keeps the web's sizes, words and order; where it differs on
     purpose, a comment says why. The two editors are checked side by side when a screen lands.
 
+## The lab
+
+`lab` (docs/dev/native.md "Component lab") shows every token and kit control in all its states, in a window or as
+pictures and words. A control added to the kit gets a page there (a test fails without one); check a kit change on its
+page before and after.
+
 ## The check
 
 `node .github/ds-check.mjs` reads the files (no build, about a second) and fails on:
@@ -81,5 +87,5 @@ logo's own colors), or on the line before with `ds-ok-next: <reason>` where a co
 second use of the same value is a token.
 
 What the check can't see, a person checks on screenshots: spacing that reads differently from the web, truncated
-text, wrong words in sentences, hover-only parts. Editor screenshots: `cargo run --bin panels` (PANELS.md) and
+text, wrong words in sentences, hover-only parts. Editor screenshots: `shots` and
 `guide-shots` (docs/dev/native.md "Guide pictures").

@@ -8,7 +8,7 @@ use crate::header::{self as hd, Painted};
 use crate::inserts::{self, Kind, Line};
 use crate::kit::theme::T_MICRO;
 
-fn r4(r: (f32, f32, f32, f32)) -> Bounds<Pixels> { rect(r.0, r.1, r.2, r.3) }
+use crate::kit::bounds4 as r4;
 fn boxed(window: &mut Window, r: (f32, f32, f32, f32), color: Hsla) {
     window.paint_quad(quad(r4(r), Corners::all(px(theme::R1)), color, Edges::default(), transparent_black(), BorderStyle::default()));
 }
@@ -40,10 +40,10 @@ fn centered(window: &mut Window, cx: &mut App, s: &str, r: (f32, f32, f32, f32),
 }
 fn at(ox: f32, y: f32, r: (f32, f32, f32, f32)) -> (f32, f32, f32, f32) { (ox + r.0, y + r.1, r.2, r.3) }
 
-/// The "0.0" or "C" box: the page's color with a faint frame, the value centered (accent while a lane plays it).
+/// The "0.0" or "C" box: the S button's grey (fill-3) with no frame (H6, then "this grey maybe as S", Leo 2026-12-02),
+/// the value centered (accent while a lane plays it).
 fn value_box(window: &mut Window, cx: &mut App, r: (f32, f32, f32, f32), s: &str, automated: bool) {
-    boxed(window, r, hex(theme::PAGE));
-    framed(window, r, hex(theme::FILL_2));
+    boxed(window, r, hex(theme::FILL_3));
     // Tabular digits: the value keeps its place while a fader moves (the counter and toolbar do the same).
     if s.is_empty() { return; }
     let run = TextRun { len: s.len(), font: theme::ui_font_tnum(), color: hex(if automated { theme::ACCENT } else { theme::FG }), background_color: None, underline: None, strikethrough: None };
@@ -64,15 +64,16 @@ fn number_and_solo(window: &mut Window, cx: &mut App, ox: f32, y: f32, label: &s
 }
 
 /// The lines under the name: inserts, "N more", the "+" and the lines after them (Inserts.tsx). `drop` is where a
-/// dragged insert would go.
+/// dragged insert would go. H6 (Leo 2026-12-02, "too much black lines in track header"): an insert is a light fill-1
+/// row (still a slot to drag), the "+" plain words, no frames or black inside the header.
 pub(super) fn paint_lines(window: &mut Window, cx: &mut App, lines: &[Line], ox: f32, y: f32, y0: f32, indent: f32, track_off: bool, drop: Option<usize>) {
     for (i, l) in lines.iter().enumerate() {
         let r = inserts::rect(ox, y, y0, lines, i, indent);
         let ty = r.1 + (r.3 - T_XS - 4.0) / 2.0;
         match l.kind {
             Kind::Insert => {
-                let bg = if l.warn { mix(theme::PAGE.rgb, theme::WARNING.rgb, 0.22) } else { hex(theme::PAGE) };
-                boxed(window, r, bg);
+                boxed(window, r, hex(theme::FILL_1));
+                if l.warn { boxed(window, r, hex(theme::WARNING).opacity(0.22)); }
                 let dim = l.off || track_off;
                 let s = (r.0 + inserts::SQUARE_X, r.1 + (r.3 - inserts::SQUARE) / 2.0, inserts::SQUARE, inserts::SQUARE);
                 if l.warn { boxed(window, s, hex(theme::WARNING)) }
@@ -101,11 +102,10 @@ pub(super) fn paint_lines(window: &mut Window, cx: &mut App, lines: &[Line], ox:
             }
             Kind::More => text(window, cx, &l.name, r.0 + 18.0, r.1 + (r.3 - T_MICRO - 4.0) / 2.0, T_MICRO, hex(theme::FG_2)),
             Kind::Plus => {
-                framed(window, r, hex(theme::PAGE));
                 text(window, cx, &l.name, r.0 + 6.0, ty, T_XS, hex(theme::FG_3));
             }
             Kind::Tail => {
-                framed(window, r, hex(theme::FILL_3));
+                boxed(window, r, hex(theme::FILL_1));
                 let c = if l.warn { theme::DANGER } else if l.off { theme::FG_3 } else { theme::FG_2 };
                 text(window, cx, &l.name, r.0 + 6.0, r.1 + (r.3 - T_MICRO - 4.0) / 2.0, T_MICRO, hex(c));
             }
@@ -141,6 +141,41 @@ pub(super) struct HeadIn<'a> {
     pub takes_open: bool,
     /// A group: whether it is open (its members' rows show).
     pub group_open: bool,
+    /// The track's chat: its messages and whether one is new to this person.
+    pub chat: (usize, bool),
+    /// MIDI Map Mode while it is on (midimap_link::Marks).
+    pub map: Option<&'a crate::midimap_link::Marks>,
+}
+
+/// MIDI Map Mode over a header's mappable boxes (Live's): each tinted in the accent, the picked one framed, a mapped
+/// one covered with its words ("1/CC 7") so its own word never shows through.
+fn map_marks(window: &mut Window, cx: &mut App, m: &crate::midimap_link::Marks, ox: f32, y: f32, boxes: &[((f32, f32, f32, f32), String)]) {
+    for (r, key) in boxes {
+        let Some((picked, text)) = m.of(key) else { continue };
+        let b = at(ox, y, *r);
+        if text.is_some() { boxed(window, b, hex(theme::FILL_3_SOLID)); }
+        boxed(window, b, hex(theme::ACCENT).opacity(if picked { 0.55 } else if text.is_some() { 0.35 } else { 0.25 }));
+        if picked { framed(window, b, hex(theme::ACCENT)); }
+        if let Some(t) = text { centered(window, cx, t, b, T_MICRO, hex(theme::FG), false); }
+    }
+}
+
+/// The chat button (rec 3 of the agent chat page): the chat glyph alone (Leo 2026-12-02, "i dont like number here, just
+/// maybe icon change"): an outline while the track has no messages, filled once it has some, filled in the accent
+/// while one is new to you. Always drawn, in the same place.
+pub(super) fn chat_button(window: &mut Window, _cx: &mut App, r: (f32, f32, f32, f32), count: usize, new: bool) {
+    boxed(window, r, hex(theme::FILL_3_SOLID));
+    let ink = hex(if new { theme::ACCENT } else if count > 0 { theme::FG } else { theme::FG_2 });
+    // The bubble: a rounded box with a tail, 10 x 7, centred.
+    let (gx, gy) = (r.0 + (r.2 - 10.0) / 2.0, r.1 + (r.3 - 9.0) / 2.0);
+    let fill_in = if count > 0 { ink } else { transparent_black() };
+    window.paint_quad(quad(rect(gx, gy, 10.0, 7.0), Corners::all(px(theme::R2)), fill_in, Edges::all(px(theme::LINE_W)), ink, BorderStyle::default()));
+    let mut tail = gpui::PathBuilder::fill();
+    tail.move_to(point(px(gx + 2.0), px(gy + 6.5)));
+    tail.line_to(point(px(gx + 5.0), px(gy + 6.5)));
+    tail.line_to(point(px(gx + 2.0), px(gy + 9.0)));
+    tail.close();
+    if let Ok(p) = tail.build() { window.paint_path(p, ink); }
 }
 
 /// A track's header whose top-left is (ox, y), `h` tall; returns what it laid out.
@@ -162,7 +197,7 @@ pub(super) fn paint_track(window: &mut Window, cx: &mut App, t: &project::Track,
     if !t.lanes.is_empty() { chevron(window, ox + body + 8.0 + if t.group { 20.0 } else { 0.0 }, y + hd::NAME_DY.0 + 9.0, i.takes_open, hex(theme::FG_2)); }
     let name_x = hd::name_x(head.groups.len() as u32, folds);
     // The name: 12 px Medium, wrapped to two lines between words, then the chips after it.
-    let right = if head.can_arm { hd::ARM.0 - 4.0 } else { hd::BODY_R };
+    let right = hd::CHAT.0 - 4.0;
     let mut font_lines = wrap2m(window, &t.name, right - name_x);
     font_lines.truncate(2);
     let dim = head.mute || head.off;
@@ -189,6 +224,7 @@ pub(super) fn paint_track(window: &mut Window, cx: &mut App, t: &project::Track,
         let d = 8.0;
         window.paint_quad(quad(rect(a.0 + (a.2 - d) / 2.0, a.1 + (a.3 - d) / 2.0, d, d), Corners::all(theme::round(d)), hex(if head.armed { theme::WHITE } else { theme::DANGER }), Edges::default(), transparent_black(), BorderStyle::default()));
     }
+    chat_button(window, cx, at(ox, y, hd::CHAT), i.chat.0, i.chat.1);
     // Automation on the track (A): what it shows and the mode, on the line under the name; the inserts move down one.
     let extra = name_h - hd::NAME_DY.1;
     if let Some((r, mode)) = i.auto { lanes::paint::picker(window, cx, r, mode, ox + indent, y + extra); }
@@ -200,6 +236,14 @@ pub(super) fn paint_track(window: &mut Window, cx: &mut App, t: &project::Track,
     if h >= hd::BOXES_MIN_H {
         value_box(window, cx, at(ox, y, hd::VOL), &crate::mixer::values::fmt_vol(i.vol), false);
         if !head.vca { value_box(window, cx, at(ox, y, hd::PAN), &crate::mixer::values::fmt_pan(i.pan), false); }
+    }
+    if let Some(m) = i.map {
+        let mut boxes = vec![(hd::MUTE, format!("mute:{}", t.id)), (hd::SOLO, format!("solo:{}", t.id))];
+        if h >= hd::BOXES_MIN_H {
+            boxes.push((hd::VOL, format!("vol:{}", t.id)));
+            if !head.vca { boxes.push((hd::PAN, format!("pan:{}", t.id))); }
+        }
+        map_marks(window, cx, m, ox, y, &boxes);
     }
     let (mx, my, mw) = hd::METER;
     crate::kit::meter::paint(window, rect(ox + mx, y + my, mw, (h - 2.0 * my).max(0.0)), i.meter);
@@ -241,6 +285,7 @@ pub(super) fn paint_main(window: &mut Window, cx: &mut App, i: &HeadIn, checks: 
         centered(window, cx, word, b, T_XS, hex(if on { theme::WHITE } else { theme::FG }), true);
     }
     value_box(window, cx, at(ox, y, hd::VOL), &crate::mixer::values::fmt_vol(i.vol), false);
+    if let Some(m) = i.map { map_marks(window, cx, m, ox, y, &[(hd::VOL, "vol:master".to_string())]); }
     let (mx, my, mw) = hd::METER;
     crate::kit::meter::paint(window, rect(ox + mx, y + my, mw, (h - 2.0 * my).max(0.0)), i.meter);
     Painted { indent: 0.0, name: (hd::BODY_X, 30.0, hd::NAME_DY.1), chips: vec![], y0, lines }
@@ -249,15 +294,5 @@ pub(super) fn paint_main(window: &mut Window, cx: &mut App, i: &HeadIn, checks: 
 /// A name in at most two lines of `w` px in Medium, broken between words; a word too long for a line breaks anywhere
 /// (the web's `overflow-wrap: anywhere`).
 fn wrap2m(window: &mut Window, s: &str, w: f32) -> Vec<String> {
-    if width_m(window, s, T_SM) <= w { return vec![s.to_string()]; }
-    let words: Vec<&str> = s.split(' ').collect();
-    for k in (1..words.len()).rev() {
-        let a = words[..k].join(" ");
-        if width_m(window, &a, T_SM) <= w { return vec![a, words[k..].join(" ")]; }
-    }
-    // One long word: as many letters as fit on the first line, the rest on the second.
-    let chars: Vec<char> = s.chars().collect();
-    let mut n = chars.len();
-    while n > 1 && width_m(window, &chars[..n].iter().collect::<String>(), T_SM) > w { n -= 1; }
-    vec![chars[..n].iter().collect(), chars[n..].iter().collect()]
+    crate::kit::glyph::wrap_two(s, w, true, |t| width_m(window, t, T_SM))
 }

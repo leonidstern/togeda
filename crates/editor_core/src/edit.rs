@@ -28,7 +28,9 @@ pub const LOOP_MIN: f32 = 48.0;
 /// How near a fade handle, in px, a press grabs it (canvas.ts FADE_GRAB).
 pub const FADE_GRAB: f32 = 7.0;
 /// A fade handle's center under the clip's name bar (canvas.ts `handleY`): `head` is the name bar's height.
-pub fn fade_handle_y(head: f32) -> f32 { 1.0 + head + 4.0 }
+/// A fade handle's centre: on the body's top edge, under the name bar (Leo 2026-12-02, F5: "like corner of square on
+/// edge of line"), half over the name bar and half over the waveform.
+pub fn fade_handle_y(head: f32) -> f32 { 1.0 + head }
 /// A drag held within this many px of the timeline's left or right edge scrolls it (web edgeScroll, Ardour's autoscroll).
 pub const EDGE_SCROLL_PX: f32 = 24.0;
 /// How many px the view scrolls each frame for a pointer at `x` in a lane area from `left` to `right` px (negative:
@@ -105,7 +107,8 @@ pub fn grid_step(ppb: f64) -> f64 {
 pub fn snap(beat: f64, step: f64) -> f64 { (beat / step).round() * step }
 
 /// The track range and fit for a move: (delta in beats, delta in tracks). `grab` is the grabbed clip's start in beats,
-/// `raw` how far the pointer moved. Snaps the grabbed clip's new start to `step` (None: free), keeps every moved clip at
+/// `raw` how far the pointer moved. Moves by whole `step`s (None: free), so a clip on the grid lands on it and a clip off
+/// the grid keeps its distance from it (Pro Tools' Relative Grid, guide "Clips", EDT-GRID-7); keeps every moved clip at
 /// or after 0, and gives up the track shift when a MIDI clip would land on an audio track or the other way round.
 pub fn plan_move(tl: &Project, sel: &[String], grab: f64, raw_beats: f64, raw_tracks: isize, step: Option<f64>) -> (f64, isize) {
     let mut starts = vec![];
@@ -117,7 +120,8 @@ pub fn plan_move(tl: &Project, sel: &[String], grab: f64, raw_beats: f64, raw_tr
         }
     }
     if starts.is_empty() { return (0.0, 0); }
-    let mut d = match step { Some(s) => snap(grab + raw_beats, s) - grab, None => raw_beats };
+    let _ = grab;
+    let mut d = match step { Some(s) => snap(raw_beats, s), None => raw_beats };
     let first = starts.iter().cloned().fold(f64::INFINITY, f64::min);
     if first + d < 0.0 { d = -first; }
     let n = tl.tracks.len() as isize;
@@ -128,6 +132,14 @@ pub fn plan_move(tl: &Project, sel: &[String], grab: f64, raw_beats: f64, raw_tr
     let fits = |dt: isize| rows.iter().all(|&(ti, midi)| { let t = &tl.tracks[(ti as isize + dt) as usize]; t.midi == midi && !t.group && !t.vca });
     while dt != 0 && !fits(dt) { dt -= dt.signum(); }
     (d, dt)
+}
+
+/// Live: a move dragged past the last track (`raw_tracks` further down than the lowest picked clip's track can go)
+/// drops the clips on new tracks there.
+pub fn past_last(tl: &Project, sel: &[String], raw_tracks: isize) -> bool {
+    let sel: HashSet<&str> = sel.iter().map(String::as_str).collect();
+    let hi = tl.tracks.iter().enumerate().filter(|(_, t)| t.clips.iter().any(|c| sel.contains(c.id.as_str()))).map(|(i, _)| i as isize).max();
+    hi.is_some_and(|hi| hi + raw_tracks > tl.tracks.len() as isize - 1)
 }
 
 /// A trim: the new edge in beats. `Left` moves the start (the audio stays where it is), `Right` the end.
@@ -169,6 +181,9 @@ pub struct DragSpec {
 
 /// How near a cut mark, in pixels, a dragged edge snaps to it.
 pub const MARK_PX: f32 = 8.0;
+/// How far an Option-drag moves before it copies (a plain drag: 3 px). Ardour's 12: an Option-click with a shaky
+/// hand selects, it doesn't copy.
+pub const COPY_PX: f32 = 12.0;
 
 /// The nearest mark within `tol` of `beat`.
 pub fn near_mark(beat: f64, marks: &[f64], tol: f64) -> Option<f64> {
@@ -260,6 +275,15 @@ pub fn plan(tl: &Project, d: &DragSpec) -> Plan {
 pub fn roll_neighbor<'a>(tl: &'a Project, id: &str, start: f64, len: f64, left: bool) -> Option<&'a project::Clip> {
     let t = tl.tracks.iter().find(|t| t.clips.iter().any(|c| c.id == id))?;
     t.clips.iter().find(|c| c.id != id && !c.lock && (if left { c.start_beats + c.len_beats - start } else { c.start_beats - (start + len) }).abs() < 1e-4)
+}
+
+/// Shift-click with Live's keys: every clip from the first picked (`anchor`) to the clicked one (`to`), across the
+/// tracks between them and the time from the earliest start to the latest end of the two, in track order.
+pub fn clips_between(tl: &Project, anchor: &str, to: &str) -> Vec<String> {
+    let at = |id: &str| tl.tracks.iter().enumerate().find_map(|(ti, t)| t.clips.iter().find(|c| c.id == id).map(|c| (ti, c.start_beats, c.start_beats + c.len_beats)));
+    let (Some(a), Some(b)) = (at(anchor), at(to)) else { return vec![to.to_string()] };
+    let (r0, r1, s, e) = (a.0.min(b.0), a.0.max(b.0), a.1.min(b.1), a.2.max(b.2));
+    tl.tracks[r0..=r1].iter().flat_map(|t| t.clips.iter().filter(|c| c.start_beats < e - 1e-9 && c.start_beats + c.len_beats > s + 1e-9).map(|c| c.id.clone())).collect()
 }
 
 /// Where the dragged clips would land: (track row, start, length) in beats.
@@ -397,12 +421,6 @@ pub fn same_project(roots: &[loro::ID], song: &[u8]) -> bool {
     roots.iter().any(|r| meta.partial_end_vv.get(&r.peer).is_some_and(|&n| n > r.counter))
 }
 
-/// The plug-in settings the project uses: those its tracks', returns' and Main's inserts point at. The file keeps
-/// only these (songFolder.ts writes `trackCopyNeeds(all).states`): older settings a plug-in window or surfing passed
-/// through stay in memory, so Undo still reaches them, and never grow the file.
-pub fn used_plugins(doc: &loro::LoroDoc, song: &project::Song, all: &BTreeMap<String, Vec<u8>>) -> BTreeMap<String, Vec<u8>> {
-    used_plugins_keeping(doc, song, all, Default::default)
-}
 
 /// The same, also keeping the settings `versions` names (read only when some setting would be dropped): the settings
 /// a version's plug-ins had, so Preview, Restore Version and Bring Back Tracks find them after the project reopens.
@@ -464,7 +482,7 @@ pub fn save_problem(e: &anyhow::Error) -> String {
     let text = format!("{e:#}");
     let full = io.is_some_and(|io| io.kind() == ErrorKind::StorageFull || io.raw_os_error() == Some(28))
         || text.contains("No space left") || text.to_lowercase().contains("quota");
-    if full { return "Not saved: the disk is full. Delete unused files in Project Audio, or free disk space".into(); }
+    if full { return "Not saved: the disk is full. Free some disk space".into(); }
     if io.is_some_and(|io| io.kind() == ErrorKind::PermissionDenied || io.kind() == ErrorKind::ReadOnlyFilesystem || io.raw_os_error() == Some(30)) {
         return "Not saved: Togeda can't write in the project's folder. Check its permissions in the Finder".into();
     }
@@ -617,6 +635,40 @@ impl EditDoc {
         r
     }
 
+    /// Live: clips dropped below the last track go onto new tracks at the end, one per track they came from (in order),
+    /// of the same kind (MIDI or audio) and named as New Track names them, moved (or with `copy` copied) by `dbeats`.
+    /// Returns the ids now holding them. One undo step.
+    pub fn move_clips_to_new_tracks(&mut self, sel: &[String], dbeats: f64, copy: bool) -> Vec<String> {
+        let song = self.song();
+        let tl = self.timeline();
+        let dt = Self::tick_of(dbeats);
+        let free = if copy { sel.to_vec() } else { crate::clipverbs::movable(&song, sel).0 };
+        let picked: HashSet<&str> = free.iter().map(String::as_str).collect();
+        // The source tracks in timeline order, each with its kind.
+        let from: Vec<(String, bool)> = tl.tracks.iter().filter(|t| t.clips.iter().any(|c| picked.contains(c.id.as_str())))
+            .map(|t| (t.id.clone(), t.midi)).collect();
+        if from.is_empty() { return sel.to_vec(); }
+        let r = self.ed.tx(if copy { "Copy Clips to New Track" } else { "Move Clips to New Track" }, |e| {
+            let mut made = std::collections::HashMap::new();
+            let mut last = e.song().tracks.iter().filter(|t| t.kind == "audio").last().map(|t| t.id.clone());
+            for (t, midi) in &from {
+                let n = e.song().tracks.iter().filter(|x| x.midi == *midi && x.kind == "audio").count() + 1;
+                let name = format!("{} {n}", if *midi { "MIDI" } else { "Audio" });
+                let id = if *midi { e.add_midi_track(&name, None, last.as_deref()) } else { e.add_track(&name, None, last.as_deref()) };
+                last = Some(id.clone());
+                made.insert(t.clone(), id);
+            }
+            let moves: Vec<Move> = e.song().clips.iter().filter(|c| picked.contains(c.id.as_str())).filter_map(|c| {
+                let to = made.get(&c.span.t)?;
+                Some(Move { id: c.id.clone(), span: Span { t: to.clone(), s: (c.span.s + dt).max(0.0), ..c.span.clone() }, lane: None })
+            }).collect();
+            let moves = e.accepted_moves(moves, copy);
+            e.place_clips(moves, copy)
+        });
+        self.dirty = true;
+        r
+    }
+
     /// Trims one clip's start or end to `edge_beats` (a timeline position); the audio inside stays where it is.
     pub fn trim(&mut self, id: &str, left: bool, edge_beats: f64) -> bool {
         let song = self.song();
@@ -681,14 +733,12 @@ impl EditDoc {
     pub fn held(&self) -> Option<&str> { self.held.as_deref() }
     /// Why the project's file can't be written where it is (None: it can).
     pub fn read_only(&self) -> Option<&str> { self.read_only.as_deref() }
-    /// Tests: a project opened as if its place were read-only.
-    pub fn set_read_only(&mut self, why: Option<String>) { self.read_only = why; }
     /// Save a Copy… (deeper recs 9): the project with its whole history, versions and plug-in settings into a new
     /// folder `<root>/<name>` (" 2" and on when it exists), with every file of its Audio Files copied beside it. The
     /// copy is the same project (one project, one folder: Projects lists it there). Returns the copy's .togeda.
     pub fn save_copy(&mut self, root: &Path) -> Result<PathBuf> {
         let base = crate::trackcopy::folder_name(&self.name);
-        let folder = (1..).map(|k| root.join(if k == 1 { base.clone() } else { format!("{base} {k}") })).find(|p| !p.exists()).expect("a free name");
+        let folder = project::util::free_dir(root, &base);
         let made = (|| -> Result<PathBuf> {
             for sub in ["Audio Files", "Bounced Files", "Backups"] { std::fs::create_dir_all(folder.join(sub))?; }
             let file = folder.join(format!("{}.togeda", folder.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default()));
@@ -883,6 +933,13 @@ mod tests {
         assert!(save_problem(&gone).contains("moved or deleted"));
         assert!(save_problem(&anyhow::anyhow!("x.lock is being written by an agent; try again")).contains("an agent is writing"));
         assert_eq!(save_problem(&anyhow::anyhow!("odd")), "Not saved: odd");
+    }
+    #[test]
+    fn shift_click_with_live_keys_takes_everything_between() {
+        let t = tl();
+        assert_eq!(clips_between(&t, "a2", "b1"), vec!["a1", "a2", "b1"], "a1 overlaps 2..12 too");
+        assert_eq!(clips_between(&t, "a1", "a1"), vec!["a1"]);
+        assert_eq!(clips_between(&t, "gone", "b1"), vec!["b1"]);
     }
     #[test]
     fn hits_zones_and_tracks() {

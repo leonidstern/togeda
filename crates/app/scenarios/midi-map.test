@@ -1,0 +1,29 @@
+# MIDI Map Mode as Live's (Leo 2026-12-02, MP6 on the lab): Cmd+M turns it on and the Mapping Browser takes the
+# browser's place, a click on a mappable control picks it instead of using it, Cmd+M again or Esc turns it off.
+open: Demo Song
+expect:map_mode=no
+key:cmd-m
+expect:map_mode=yes
+expect:midi_menu=no
+click:458,243  # Bass's volume box: picked, not moved
+expect:map_picked~vol:
+click:458,243  # again: let go of
+expect:map_picked=
+key:escape
+expect:map_mode=no
+# The MIDI menu's Map Mode button does the same, and Cmd+M ends it.
+do:ShowMidi
+expect:midi_menu=yes
+do:MidiMapMode
+expect:map_mode=yes
+expect:midi_menu=no
+key:cmd-m
+expect:map_mode=no
+# Tab into Session View leaves it; Cmd+M there comes back to the Arrangement in Map mode.
+key:cmd-m
+key:tab
+expect:view=session
+expect:map_mode=no
+key:cmd-m
+expect:view=arrangement
+expect:map_mode=yes

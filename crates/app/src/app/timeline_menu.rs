@@ -443,6 +443,9 @@ impl Timeline {
                     }));
                 }
                 items.push(MenuItem::Divider);
+                // The Chat narrowed to this track, over the comment items (rec 4).
+                let (me3, tid) = (me.clone(), t.id.clone());
+                items.push(MenuItem::new(format!("Show Chat for {}", t.name), act(&me3, move |tl, cx| tl.chat_for(&tid, cx))));
                 items.extend(comment("Add Comment to Track…", json!({ "k": "time", "s": 0, "e": null, "track": t.id, "piece": { "k": "track" } }), format!("On {}", t.name)));
                 items
             }

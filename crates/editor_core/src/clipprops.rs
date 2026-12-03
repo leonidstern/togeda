@@ -60,11 +60,6 @@ pub fn with_fade(song: &Song, c: &Clip, f: &Fades, fade_in: bool, ms: f64) -> Fa
     out
 }
 
-/// A fade's length in ticks (the handle's place on the timeline): source frames at the clip's speed.
-pub fn fade_ticks(song: &Song, c: &Clip, frames: f64, fade_in: bool) -> f64 {
-    let from = if fade_in { c.span.o } else { c.span.o + c.span.n - frames };
-    src_to_ticks(song, c, frames, from)
-}
 /// A fade handle dragged to `ticks` from its edge: its length in source frames, clamped to the clip.
 pub fn fade_from_ticks(song: &Song, c: &Clip, f: &Fades, fade_in: bool, ticks: f64) -> f64 {
     let max = (c.span.n - if fade_in { f.fout } else { f.fin }).max(0.0);
@@ -87,7 +82,7 @@ pub fn trim_start(song: &Song, c: &Clip, to: f64) -> Option<Span> {
 /// End or Length typed: the clip's length in ticks, never shorter than a 32nd or past the audio's end.
 pub fn trim_to(song: &Song, c: &Clip, ticks: f64, frames: Option<f64>) -> Option<Span> {
     let mut n = ticks_to_src(song, c, PPQ / 8.0, c.span.o).max(ticks_to_src(song, c, ticks, c.span.o));
-    if let Some(f) = frames { n = n.min(f - c.span.o); }
+    if let (Some(f), None) = (frames, c.ml.filter(|_| !c.midi)) { n = n.min(f - c.span.o); }
     let n = n.round();
     (n != c.span.n && n > 0.0).then(|| Span { n, ..c.span.clone() })
 }

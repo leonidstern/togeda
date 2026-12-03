@@ -4,7 +4,7 @@ Native picture decoding for the GPUI editor, replacing the web view's `<video>`.
 `[workspace]`, like `crates/app`); `crates/app/src/picture.rs` draws it.
 
 Status: spike. The fake source, the cache, the timecode maths and the app's picture model are tested on Linux. The
-AVFoundation source is written but has never run: `.github/workflows/video-spike.yml` (manual) is its first test.
+AVFoundation source runs in the Togeda app on a Mac.
 
 ## Design
 
@@ -52,7 +52,7 @@ and starts a new one 1.5 frames before the target (AVFoundation then decodes fro
 files make a jump cost up to a GOP). Not handled: rotated phone video (`preferredTransform`), variable frame rate
 (the nominal rate is used), HDR / 10-bit (requested as 8-bit BGRA, so the system converts).
 Fallback if reader restarts prove too slow when scrubbing: `AVAssetImageGenerator` with zero tolerances for scrub, the
-reader for play. Measure first (`examples/decode_bench.rs`).
+reader for play. Measure first.
 
 ## Timecode
 
@@ -62,7 +62,7 @@ drop-frame flag. It is kept as `start_frame`, a count of real frames at `fps`; f
 the start of each minute except every tenth (59.94: `;00`-`;03`), so 1800 frames after `01:00:00;00` is `01:01:00;02`.
 `tc_to_frames` is the inverse and rejects labels that do not exist. The maths is the same as the web's
 `arrange/timecode.ts` and the editor core's `panels/timecode.rs` (copied; merge them when the editor gets a workspace).
-Without a timecode track the start is 0 (the project's Start Timecode setting in Project Settings overrides it, as on the
+Without a timecode track the start is 0 (the project's Start Timecode (File › Set Start Timecode…) overrides it, as on the
 web; that wiring is M7). fps comes from the track's minimum frame duration, so 24000/1001 is exact.
 
 ## Audio
@@ -79,9 +79,6 @@ there is no A/V drift to manage: the picture is always the follower of the engin
   at its capacity and leans ahead, backward stepping decodes backward.
 - `cargo test --release --test picture` in `crates/app`: the picture model with an offset, start timecode, 50 frames
   played in real time with at most 2 late.
-- `cargo run --release --example decode_bench -- <movie> | --fake`: ms per frame sequential, per jump, and the worst
-  `want` on the caller thread.
-- Mac: `.github/workflows/video-spike.yml` (manual) makes a 1280x720 29.97 DF movie with ffmpeg and prints the numbers.
 
 ## What remains for M7
 

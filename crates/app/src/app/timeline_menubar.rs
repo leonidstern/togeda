@@ -3,13 +3,13 @@
 //! Standard Track Height, Transport's sections, Audio's Buffer Size ▸ and Rescan): each is one named Undo step and says
 //! what it did in the status line. The plans are in editor_core (menu_verbs, clipverbs, ranges); this file writes them.
 //! What the bar greys now is timeline_canrun.rs's `menu_disabled`.
+use project::util::plural;
 use super::timeline_verbs::AskKind;
 use super::Timeline;
 use editor_core::{clipverbs as cv, menu_verbs as mv, ranges::Insert};
 use gpui::{Context, Window};
 use project::PPQ;
 
-fn plural(n: usize, one: &str) -> String { format!("{n} {one}{}", if n == 1 { "" } else { "s" }) }
 
 impl Timeline {
     // ---------- Edit ----------

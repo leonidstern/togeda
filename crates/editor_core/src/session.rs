@@ -82,9 +82,15 @@ pub fn open(p: &Path) -> Result<Opened> {
 }
 
 /// Where each arrangement clip's audio starts inside its file, in beats of the project tempo.
+/// Where `offsets_of` keeps a looping audio clip's loop start.
+pub fn loop_key(id: &str) -> String { format!("{id}~loop") }
 pub fn offsets_of(song: &Song) -> HashMap<String, f64> {
     let beat_frames = song.rate * 60.0 / song.bpm;
     let mut out: HashMap<String, f64> = song.clips.iter().filter(|c| c.span.o != 0.0).map(|c| (c.id.clone(), c.span.o / beat_frames)).collect();
+    // A looping audio clip's loop start, in the same beats (draw.rs draws each pass from it).
+    for c in song.clips.iter().filter(|c| !c.midi) {
+        if let Some((a, _)) = c.ml { out.insert(loop_key(&c.id), a / beat_frames); }
+    }
     // A comp piece plays its take from where the piece starts (drawn under its own key: project::comp_key).
     for t in song.tracks.iter().filter(|t| !t.lanes.is_empty()) {
         for (c, s, _) in project::edit::Editor::comp_pieces(song, t, None) {
@@ -107,36 +113,25 @@ pub fn build_snapshot_with(song: &Song, tl: &Project, rate: u32, frames: &HashMa
 
 /// What the snapshot is built from (`build_snapshot_with` without the last step).
 pub fn snapshot_input(song: &Song, tl: &Project, rate: u32, frames: &HashMap<String, f64>, patch: impl FnOnce(&mut snapshot::SnapshotInput)) -> snapshot::SnapshotInput {
-    let mut input = snapshot::adapter::from_project(tl, rate as f64, &|h| frames.get(h).copied());
-    input.note_seed = 1; // Engine.noteSeed starts at 1; the live session rerolls it on each play
     let by_id: HashMap<&str, &project::types::Track> = song.tracks.iter().map(|t| (t.id.as_str(), t)).collect();
-    for t in &mut input.tracks {
-        if let Some(s) = by_id.get(t.id.as_str()) {
-            t.volume_db = s.volume_db;
-            t.pan = s.pan;
-            t.mute = s.mute;
-            t.off = s.off;
-            t.safe = s.safe;
-            // An instrument first on a MIDI track plays the notes (and hears the lanes), not the test tone.
-            t.instrument = s.midi && s.fx.first().is_some_and(|f| f.inst && !crate::chains::fx_off(s, f));
-            // A kit's muted pads (and, with a solo on, every pad not soloed) make no sound (model.ts `quietPads`).
-            t.quiet_pitches = s.fx.iter().find(|f| f.kit && !f.bypass).map(crate::kitpads::quiet_pitches).unwrap_or_default();
-        }
-    }
-    mix_of(song, &mut input);
-    // The sounds an agent offered for clips: their lengths are known, so one can be heard without a rebuild.
-    for h in crate::offers::files_of(song) {
-        if let Some(f) = frames.get(&h) { input.files.entry(h).or_insert(*f); }
-    }
-    // The tempo map: clips, notes and automation land on its frames, and warped clips render through it.
-    if let Some(m) = &song.tempo { input.bpm = m.bpm0; input.tempo = m.points.clone(); }
-    snapshot::autos::apply(song, &mut input); // volume and pan lanes in Read (lanes/)
     let scale = rate as f64 / song.rate.max(1.0);
     let fpt = (60.0 / 120.0 / project::PPQ) * rate as f64;
     let fpt_song = (60.0 / 120.0 / project::PPQ) * song.rate;
     let by_clip: HashMap<&str, &project::types::Clip> = song.clips.iter().map(|c| (c.id.as_str(), &**c)).collect();
-    for c in &mut input.clips {
-        let Some(sc) = by_clip.get(c.id.as_str()) else { continue };
+    // One pass: each track and clip row is made from the timeline view and finished from the full reader as it goes.
+    let mut input = snapshot::adapter::from_project_with(tl, rate as f64, &|h| frames.get(h).copied(), &mut |t| {
+        let Some(s) = by_id.get(t.id.as_str()) else { return };
+        t.volume_db = s.volume_db;
+        t.pan = s.pan;
+        t.mute = s.mute;
+        t.off = s.off;
+        t.safe = s.safe;
+        // An instrument first on a MIDI track plays the notes (and hears the lanes), not the test tone.
+        t.instrument = s.midi && s.fx.first().is_some_and(|f| f.inst && !crate::chains::fx_off(s, f));
+        // A kit's muted pads (and, with a solo on, every pad not soloed) make no sound (model.ts `quietPads`).
+        t.quiet_pitches = s.fx.iter().find(|f| f.kit && !f.bypass).map(crate::kitpads::quiet_pitches).unwrap_or_default();
+    }, &mut |c| {
+        let Some(sc) = by_clip.get(c.id.as_str()) else { return };
         c.span.o = (sc.span.o * scale).round();
         c.span.n = (sc.span.n * scale).round();
         c.gain_db = sc.gain_db;
@@ -149,6 +144,8 @@ pub fn snapshot_input(song: &Song, tl: &Project, rate: u32, frames: &HashMap<Str
         c.gp = sc.gp.iter().map(|&(f, db)| (f * scale, db)).collect();
         c.xf = sc.xf.map(|x| x * scale);
         c.xs = sc.xs.as_deref().and_then(|x| serde_json::from_value(serde_json::Value::String(x.into())).ok());
+        // A looping audio clip (pick 28): its loop (start, length) in the file's frames, which snapshot::audio_loops plays pass by pass.
+        if !c.midi { c.ml = sc.ml.filter(|_| sc.blob.is_some()).map(|(a, b)| ((a * scale).round(), (b * scale).round())); }
         // A Time clip starts on its anchor frame while the tempo map is the one it was anchored under (Model.clipFrame).
         if let (Some(tf), Some(m)) = (&sc.tf, &song.tempo) {
             if tf.0 == sc.span.s && tf.2 == project::edit::map_hash(m) { c.frame = Some(tf.1 * scale); }
@@ -172,7 +169,16 @@ pub fn snapshot_input(song: &Song, tl: &Project, rate: u32, frames: &HashMap<Str
             c.cc_lanes = sc.cc.clone();
             c.ml = sc.ml;
         }
+    });
+    input.note_seed = 1; // Engine.noteSeed starts at 1; the live session rerolls it on each play
+    mix_of(song, &mut input);
+    // The sounds an agent offered for clips: their lengths are known, so one can be heard without a rebuild.
+    for h in crate::offers::files_of(song) {
+        if let Some(f) = frames.get(&h) { input.files.entry(h).or_insert(*f); }
     }
+    // The tempo map: clips, notes and automation land on its frames, and warped clips render through it.
+    if let Some(m) = &song.tempo { input.bpm = m.bpm0; input.tempo = m.points.clone(); }
+    snapshot::autos::apply(song, &mut input); // volume and pan lanes in Read (lanes/)
     // Takes play through the comp, at the model's own ticks (the timeline's beats are rounded).
     input.comps = song.tracks.iter().filter(|t| !t.lanes.is_empty()).flat_map(|t| {
         project::edit::Editor::comp_pieces(song, t, None).into_iter().map(|(c, s, e)| snapshot::input::CompIn { track: t.id.clone(), clip: c.id.clone(), s, e })
@@ -245,8 +251,6 @@ pub struct Live {
     pub unknown_files: Vec<String>,
     /// Files in Audio Files the app couldn't read ("<file>: <why>"), skipped so the project still opens.
     pub unreadable: Vec<String>,
-    /// What the snapshot writer says it can't carry yet (kept for display).
-    pub gaps: Vec<String>,
     pub snapshot_bytes: usize,
     /// Frames of each sound by hash (at the device's rate), kept to rebuild the snapshot after an edit; files
     /// dropped in later are added (`import`).
@@ -487,6 +491,8 @@ pub async fn connect_counting(op: &Opened, data_dir: &Path, buffer: u32, loading
                         m.add_from(&port, crate::midi::Played { at: now - a, pos, d });
                     }
                 }
+                // An app with no hardware hub (the headless one) answers hwStatus with "unsupported": no interface, not an error.
+                ServerMsg::Error { for_: Some(f), code: Some(c), .. } if f.starts_with("hw") && c == "unsupported" => {}
                 ServerMsg::Error { code, message, .. } => e2.lock().unwrap().push(format!("{code:?}: {message:?}")),
                 ref hw @ ServerMsg::HwStatus { .. } => p2.store(hw.input_pairs().unwrap_or(0), std::sync::atomic::Ordering::Relaxed),
                 ServerMsg::Plugins { list, hidden, scanning } => {
@@ -537,7 +543,6 @@ pub async fn connect_counting(op: &Opened, data_dir: &Path, buffer: u32, loading
     let _ = client.send(&applink::msg::ClientMsg::MidiOn);
     let _ = client.send(&applink::msg::ClientMsg::MidiFocus); // this window plays and records them
     let _ = client.send(&applink::msg::ClientMsg::Settings); // an older app doesn't answer: Settings shows less
-    let _ = client.send(&applink::msg::ClientMsg::Places);
     // The upload queue (the info bar's "Uploading 2 files, 40%"); the app sends it again whenever an upload moves.
     let _ = client.send(&applink::msg::ClientMsg::SongUploads { req: client.req_id() });
     Ok(Live {
@@ -549,7 +554,6 @@ pub async fn connect_counting(op: &Opened, data_dir: &Path, buffer: u32, loading
         imported,
         unknown_files,
         unreadable,
-        gaps: built.gaps.clone(),
         snapshot_bytes: built.bytes.len(),
         frames: Mutex::new(frames),
         meters,
@@ -843,22 +847,6 @@ impl Live {
         }
     }
     pub fn print_ready(&self, id: &str) -> Option<std::result::Result<(), String>> { self.chains.lock().unwrap().print_ready(id) }
-    /// How many blocks of a print chain missed their moment (outboard gear prints in real time); 0 when the app
-    /// doesn't answer in 2 s (client.ts renderOnce).
-    pub async fn print_late(self: Arc<Self>, id: String) -> i64 {
-        let mut rx = self.client.events();
-        if self.client.send(&applink::msg::ClientMsg::RenderLate { track: id.clone() }).is_err() { return 0; }
-        let wait = async {
-            loop {
-                match rx.recv().await {
-                    Ok(ServerMsg::RenderLate { track, count }) if track == id => return count,
-                    Ok(_) | Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => continue,
-                    Err(_) => return 0,
-                }
-            }
-        };
-        tokio::time::timeout(Duration::from_secs(2), wait).await.unwrap_or(0)
-    }
     pub fn unload_print(&self, id: &str) {
         self.chains.lock().unwrap().prints.remove(id);
         let _ = self.client.send(&applink::msg::ClientMsg::Unchain { track: id.to_string() });
@@ -1100,12 +1088,6 @@ impl Live {
         let _ = self.client.send(&applink::msg::ClientMsg::Plugins);
     }
     pub fn set_in_front(&self, on: bool) { let _ = self.client.send(&applink::msg::ClientMsg::SetInFront { on }); }
-    /// Settings › Places: the system's folder dialog (the app answers with the list), or a place taken off.
-    pub fn add_place(&self) { let _ = self.client.send(&applink::msg::ClientMsg::AddPlace); }
-    pub fn remove_place(&self, id: &str) {
-        let _ = self.client.send(&applink::msg::ClientMsg::RemovePlace { place: id.into() });
-        let _ = self.client.send(&applink::msg::ClientMsg::Places);
-    }
     /// The app's version (its `hello`).
     pub fn version(&self) -> String { self.client.hello().version.clone() }
     /// The Hardware Interface outboard gear plays through ("" automatic); the app answers with its state.
@@ -1261,10 +1243,6 @@ impl Live {
     }
     /// A copy of what the Audio menu shows.
     pub fn audio(&self) -> crate::audio::AudioStatus { self.audio.lock().unwrap().clone() }
-    /// The Main meter (the last peak the app sent; 0 when nothing came yet).
-    pub fn main_peak(&self) -> f64 {
-        self.meters.lock().unwrap().last().copied().unwrap_or(0.0)
-    }
 }
 
 /// The frame heard at `now` (the app's heard frame moved on by the clock), folded into the loop when the engine loops

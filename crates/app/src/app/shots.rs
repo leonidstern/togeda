@@ -41,7 +41,7 @@ impl Shooter {
 
     /// `open` with the window's person named `user` (whose edits, protections and comments these are).
     pub fn open_as(spec: &str, w: f32, h: f32, user: &str) -> anyhow::Result<Self> {
-        let (data, opened, _, _) = load(spec, None)?;
+        let (data, opened, _, _) = load(spec)?;
         let doc = match &opened {
             Some(o) => Some(Doc::new(EditDoc::open(&o.path, user)?, user.into())),
             None => None,
@@ -56,7 +56,7 @@ impl Shooter {
             kit::init(cx);
             crate::info::Info::init(cx);
             commands::init(cx);
-            proj_shell::make_project(proj_shell::ProjectIn { spec, data, doc, shared, bench: false, seconds: None, autoplay: false }, window, cx)
+            proj_shell::make_project(proj_shell::ProjectIn { data, doc, shared }, window, cx)
         })?;
         cx.run_until_parked();
         Ok(Self { cx, win: win.into(), shell: win, frame: Vec::new(), quiet: false })
@@ -157,6 +157,25 @@ impl Shooter {
         Ok(r)
     }
 
+    /// Runs `f` on the window's Shell with its window (the lab's sheets that need data no step can make).
+    pub(crate) fn with_shell<R>(&mut self, f: impl FnOnce(&mut Shell, &mut gpui::Window, &mut gpui::Context<Shell>) -> R) -> anyhow::Result<R> {
+        let r = self.cx.update_window(self.win, |root, window, cx| {
+            let shell = root.downcast::<Shell>().map_err(|_| anyhow::anyhow!("no editor in the window"))?;
+            Ok::<R, anyhow::Error>(shell.update(cx, |s, cx| f(s, window, cx)))
+        })??;
+        self.cx.run_until_parked();
+        Ok(r)
+    }
+    /// Work on the window's browser panel (a Mac's plug-ins and sounds for the guide's pictures).
+    pub(crate) fn with_browser<R>(&mut self, f: impl FnOnce(&mut crate::panels::browser::BrowserPanel, &mut gpui::Context<crate::panels::browser::BrowserPanel>) -> R) -> anyhow::Result<R> {
+        let r = self.cx.update_window(self.win, |root, _, cx| {
+            let shell = root.downcast::<Shell>().map_err(|_| anyhow::anyhow!("no editor in the window"))?;
+            let b = shell.read(cx).browser().ok_or_else(|| anyhow::anyhow!("no browser in the window"))?;
+            Ok::<R, anyhow::Error>(b.update(cx, f))
+        })??;
+        self.cx.run_until_parked();
+        Ok(r)
+    }
     /// Work on the open Audio menu (a status the steps can't reach: there is no Togeda app); an error when it's closed.
     pub(crate) fn with_audio_menu<R>(&mut self, f: impl FnOnce(&mut crate::panels::audio::AudioMenu, &mut gpui::Context<crate::panels::audio::AudioMenu>) -> R) -> anyhow::Result<R> {
         let r = self.cx.update_window(self.win, |root, _, cx| {

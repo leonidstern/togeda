@@ -78,6 +78,10 @@ pub struct Surf {
     pub error: String,
 }
 
+/// What [`Surfs::auto_keep`] says to do with a sound put in from the browser.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AutoKeep { Wait, Keep, Leave }
+
 /// The slots that surf now, by track and key.
 #[derive(Default, Debug)]
 pub struct Surfs { map: BTreeMap<(String, String), Surf> }
@@ -118,15 +122,26 @@ impl Surfs {
         sf.busy = false;
         true
     }
+    /// What a sound put in from the browser does next with its step `n`: wait while it loads, keep it once it plays,
+    /// or leave it (a newer step, a failed one, or the surf ended): only the person's own Keep keeps another sound.
+    pub fn auto_keep(&self, track: &str, key: &str, n: u64) -> AutoKeep {
+        match self.get(track, key) {
+            Some(sf) if sf.seq == n && sf.busy => AutoKeep::Wait,
+            Some(sf) if sf.seq == n && sf.playing.is_some() => AutoKeep::Keep,
+            _ => AutoKeep::Leave,
+        }
+    }
     /// The slots that surf, for the window reads to leave alone.
     pub fn keys(&self) -> Vec<(String, String)> { self.map.keys().cloned().collect() }
 }
 
 /// Which Spectrasonics product a slot is, when the app can read its library (Audio Units on a Mac only).
-pub fn product_of(slot: &FxSlot, library: bool) -> Option<&'static str> {
-    if !library || !slot.format.eq_ignore_ascii_case("AU") { return None; }
-    let n = slot.name.to_lowercase();
-    if !slot.vendor.to_lowercase().contains("spectrasonics") && !["omnisphere", "keyscape", "trilian"].iter().any(|p| n.contains(p)) { return None; }
+pub fn product_of(slot: &FxSlot, library: bool) -> Option<&'static str> { product_for(&slot.vendor, &slot.name, &slot.format, library) }
+/// `product_of` for a plug-in by its maker, name and format (the browser's plug-in rows).
+pub fn product_for(vendor: &str, name: &str, format: &str, library: bool) -> Option<&'static str> {
+    if !library || !format.eq_ignore_ascii_case("AU") { return None; }
+    let n = name.to_lowercase();
+    if !vendor.to_lowercase().contains("spectrasonics") && !["omnisphere", "keyscape", "trilian"].iter().any(|p| n.contains(p)) { return None; }
     if n.contains("keyscape") { Some("Keyscape") } else if n.contains("trilian") { Some("Trilian") } else if n.contains("omnisphere") { Some("Omnisphere") } else { None }
 }
 
@@ -372,6 +387,27 @@ mod tests {
         assert_eq!(k.was.unwrap()["st"], "AAAA");
         assert_eq!(k.step, "Load Preset “Old”");
         assert_eq!(was_item(&surfs, "t", &s2), Some(Item::Was { folder: "Old".into() }));
+    }
+
+    #[test]
+    fn a_sound_from_the_browser_is_kept_only_while_its_own_step_plays() {
+        let s = slot();
+        let item = Item::Mine { name: "A".into(), id: "1".into() };
+        let played = |i: &Item| played_of(i, "AA".into(), BTreeMap::new(), "me", None);
+        // No preview meanwhile: it waits while loading, then keeps what it asked for.
+        let mut surfs = Surfs::default();
+        surfs.begin("t", &s);
+        let n = surfs.step("t", "k1").unwrap();
+        assert_eq!(surfs.auto_keep("t", "k1", n), AutoKeep::Wait);
+        surfs.played("t", "k1", n, played(&item));
+        assert_eq!(surfs.auto_keep("t", "k1", n), AutoKeep::Keep);
+        // A preview picked on the card is a newer step: it waits for the person's own Keep.
+        let m = surfs.step("t", "k1").unwrap();
+        surfs.played("t", "k1", m, played(&Item::Mine { name: "B".into(), id: "2".into() }));
+        assert_eq!(surfs.auto_keep("t", "k1", n), AutoKeep::Leave);
+        // A surf that ended (kept or Back) keeps nothing.
+        surfs.remove("t", "k1");
+        assert_eq!(surfs.auto_keep("t", "k1", n), AutoKeep::Leave);
     }
 
     #[test]

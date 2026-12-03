@@ -70,6 +70,22 @@ impl Timeline {
         self.relayout(cx);
     }
 
+    /// Option+wheel with Live's keys: the track under the pointer taller or shorter, or every track of the selected
+    /// time when there is one (Live). `dy` is the wheel's pixels, up makes it taller.
+    pub(super) fn wheel_height(&mut self, y: f32, dy: f32, cx: &mut Context<Self>) {
+        let ranged = self.range(cx).map(|r| r.tracks).unwrap_or_default();
+        let ids: Vec<String> = if !ranged.is_empty() { ranged } else {
+            match self.track_row(y) { Some(r) => vec![self.data.project.tracks[r].id.clone()], None => return }
+        };
+        let f = (dy * 0.01).exp();
+        for id in &ids {
+            let now = self.data.project.tracks.iter().position(|t| &t.id == id).map_or(0.0, |i| self.data.rows.track_h_of(i));
+            tl::set_heights(std::slice::from_ref(id), Some(tl::clamp_h(now * f)), false);
+        }
+        tl::set_heights(&[], None, true);
+        self.relayout(cx);
+    }
+
     /// A press on a header's free part: the track is selected (Shift or Cmd adds it to the selected tracks, or takes it out)
     /// and a drag moves it. True when it was one.
     /// A press on a header's body: Cmd adds or removes one track, Shift selects every track from the last one picked

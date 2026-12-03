@@ -9,35 +9,15 @@ pub fn run() -> anyhow::Result<()> {
     macshell::mac::mark("run start");
     let args: Vec<String> = std::env::args().skip(1).collect();
     let mut spec = "synthetic:100x50".to_string();
-    let mut bench = false;
-    let mut media = None;
-    let mut seconds = None;
     let mut app_data = session::default_data_dir();
     let mut no_app = false;
-    let mut autoplay = false;
-    let mut check_only = false;
     let mut it = args.iter();
     while let Some(a) = it.next() {
         match a.as_str() {
-            "--bench" => {
-                bench = true;
-                if let Some(s) = it.next() {
-                    spec = s.clone();
-                }
-            }
-            "--check" => {
-                check_only = true;
-                if let Some(s) = it.next() {
-                    spec = s.clone();
-                }
-            }
-            "--media" => media = it.next().map(PathBuf::from),
             "--app-data" => app_data = it.next().map(PathBuf::from).unwrap_or(app_data),
             "--no-app" => no_app = true,
-            "--play" => autoplay = true,
-            "--seconds" => seconds = it.next().and_then(|s| s.parse::<f64>().ok()),
             "-h" | "--help" => {
-                println!("gpui-timeline [project folder|file.togeda|synthetic:TxC] [--app-data DIR] [--no-app] [--play] [--seconds N] [--media DIR]\ngpui-timeline --check <project> [--app-data DIR] [--seconds N]\ngpui-timeline --bench <file.togeda|synthetic:TxC> [--media DIR]");
+                println!("gpui-timeline [project folder|file.togeda|synthetic:TxC] [--app-data DIR] [--no-app]");
                 return Ok(());
             }
             s => spec = s.to_string(),
@@ -45,12 +25,12 @@ pub fn run() -> anyhow::Result<()> {
     }
     // Whether the last launch quit cleanly (a crash or a forced quit leaves its marker): what was open and playing
     // then decides Recover and safe mode at open (editor_core::crash). This launch's marker goes at a clean quit.
-    if !bench && !check_only && !no_app {
+    if !no_app {
         if let Some(last) = editor_core::crash::start(&app_data) { eprintln!("the last launch didn't quit cleanly: {} projects open, playing {:?}", last.open.len(), last.playing); }
     }
     // The `togeda` command for agents: ~/.togeda/bin/togeda runs this app's own copy (editor_core::cli_shim). Togeda Dev
     // writes it only when none works, so it never takes the command from the installed app.
-    if !bench && !check_only && !no_app {
+    if !no_app {
         std::thread::spawn(|| {
             let Ok(exe) = std::env::current_exe() else { return };
             let (Some(cli), Some(home)) = (editor_core::cli_shim::bundled(&exe), std::env::var_os("HOME")) else { return };
@@ -59,15 +39,15 @@ pub fn run() -> anyhow::Result<()> {
         });
     }
     // The first start after the update from the old window: what it kept for this person comes over, once.
-    let old_last = (!bench && !check_only).then(|| editor_core::migrate::run_launch(&app_data)).flatten();
+    let old_last = editor_core::migrate::run_launch(&app_data);
     #[cfg(feature = "native")]
-    // The engine starts after the window's first frame (see below); `--check` has no window, so it starts at once.
-    let native = (!no_app && !bench).then(|| if check_only { native::start_engine(&app_data, true) } else { native::prepare() });
+    // The engine starts after the window's first frame (see below).
+    let native = (!no_app).then(native::prepare);
     // The tabs the last launch had open: the front one opens now, the rest wait asleep beside it.
     #[allow(unused_mut)]
     let mut around: (Vec<PathBuf>, Vec<PathBuf>) = (vec![], vec![]);
     #[cfg(feature = "native")]
-    if native.is_some() && !check_only && spec == "synthetic:100x50" {
+    if native.is_some() && spec == "synthetic:100x50" {
         let saved = editor_core::prefs::get("tabs").and_then(|v| editor_core::tab_policy::restore(&v, |p| p.exists()));
         if let Some((mut files, front)) = saved {
             let after = files.split_off(front + 1);
@@ -79,16 +59,12 @@ pub fn run() -> anyhow::Result<()> {
         }
     }
     let _ = &old_last;
-    if check_only {
-        return check(&spec, &app_data, seconds.unwrap_or(1.0));
-    }
-
-    let (data, opened, t_open, t_peaks) = load(&spec, media)?;
+    let (data, opened, t_open, t_peaks) = load(&spec)?;
     #[cfg(feature = "native")]
     macshell::mac::mark("project open");
     // A real project edits: the editor opens the same file (per-user undo, saves back to it).
-    let doc = match (&opened, bench) {
-        (Some(o), false) => {
+    let doc = match &opened {
+        Some(o) => {
             let me = editor_core::account::id();
             let mut edit = EditDoc::open(&o.path, &me)?;
             edit.set_peer_record(editor_core::session::default_data_dir());
@@ -106,15 +82,15 @@ pub fn run() -> anyhow::Result<()> {
     );
     let data = Arc::new(data);
     let shared = Arc::new(Shared::default());
-    let tab_file = opened.as_ref().filter(|_| !bench).map(|o| o.path.clone());
+    let tab_file = opened.as_ref().map(|o| o.path.clone());
     #[cfg(feature = "native")]
-    let opened_path = opened.as_ref().filter(|_| !bench).map(|o| o.path.clone());
+    let opened_path = opened.as_ref().map(|o| o.path.clone());
     // The editor's link to the engine: with the engine in this process it connects once that has started (after the
     // first frame), else now.
-    let to_connect = if let (Some(o), false, false) = (opened, bench, no_app) {
+    let to_connect = if let (Some(o), false) = (opened, no_app) {
         Some(o)
     } else {
-        *shared.status.lock().unwrap() = if bench { String::new() } else { "No app: not connected".into() };
+        *shared.status.lock().unwrap() = "No app: not connected".into();
         None
     };
     let tab_link = to_connect.is_some();
@@ -139,9 +115,6 @@ pub fn run() -> anyhow::Result<()> {
             if let Some(p) = &opened_path {
                 native::opened(p, cx); // Open Recent and the next launch's project
             }
-        }
-        if bench {
-            gpui::set_trace_enabled(true);
         }
         let bounds = Bounds::centered(None, size(px(1280.0), px(800.0)), cx); // ds-ok: window size
         #[allow(unused_mut)]
@@ -172,7 +145,7 @@ pub fn run() -> anyhow::Result<()> {
                 super::trace_hooks::init(&app_data, cx);
                 #[cfg(feature = "native")]
                 native_menus::set_editor_menus(cx, std::sync::Arc::new(commands::menus));
-                let shell = proj_shell::make_project(proj_shell::ProjectIn { spec: spec.clone(), data: data.clone(), doc, shared: shared.clone(), bench, seconds, autoplay }, window, cx);
+                let shell = proj_shell::make_project(proj_shell::ProjectIn { data: data.clone(), doc, shared: shared.clone() }, window, cx);
                 if tab_file.is_none() {
                     // No tab bar: the window buttons sit in the toolbar's row (traffic_light_position above).
                     shell.read(cx).timeline().update(cx, |t, _| t.buttons_here = true);
@@ -205,7 +178,7 @@ pub fn run() -> anyhow::Result<()> {
                     // a script), so the engine never waits on a window nobody sees.
                     let go: std::rc::Rc<std::cell::RefCell<Option<Box<dyn FnOnce()>>>> = std::rc::Rc::new(std::cell::RefCell::new(Some(Box::new(move || {
                         if let Some(b) = &booter {
-                            native::boot(b, &boot_dir, false);
+                            native::boot(b, &boot_dir);
                         }
                         if let Some(o) = to_connect {
                             start_app(o, data, shared, dir);

@@ -1,8 +1,8 @@
 //! Togeda › Settings… (Cmd+,): the app's one "Togeda Settings" window (web guide 03-togeda-app.md "Settings", the old
-//! app's App.mm showSettings), its own window beside the projects with three tabs as a row of buttons, the chosen one
+//! app's App.mm showSettings), its own window beside the projects with two tabs as a row of buttons, the chosen one
 //! blue. General: Open at Login, the version and Check for Updates…. Plug-ins: the
-//! formats the picker lists, Keep plug-in windows in front, how many were found with Rescan. Places: the folders
-//! listed under Places, Add Folder… and Remove. MIDI controllers are the MIDI menu's (Leo 2026-12-02). Short settings
+//! formats the picker lists, Keep plug-in windows in front, how many were found with Rescan. No Places tab (the browser's Places
+//! went, Leo 2026-12-02). MIDI controllers are the MIDI menu's (Leo 2026-12-02). Short settings
 //! text (Leo 2026-11-10): settings and numbers, a line only where something needs doing.
 use super::audio::LiveOf;
 use crate::audio::AudioStatus;
@@ -15,11 +15,11 @@ use std::time::Duration;
 pub enum AppSettingsEvent { Close }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
-pub enum Tab { #[default] General, Plugins, Places }
+pub enum Tab { #[default] General, Plugins }
 
 impl Tab {
-    const ALL: [(Tab, &'static str, &'static str); 3] =
-        [(Tab::General, "general", "General"), (Tab::Plugins, "plugins", "Plug-ins"), (Tab::Places, "places", "Places")];
+    const ALL: [(Tab, &'static str, &'static str); 2] =
+        [(Tab::General, "general", "General"), (Tab::Plugins, "plugins", "Plug-ins")];
     #[cfg(test)]
     fn code(self) -> &'static str { Self::ALL.iter().find(|t| t.0 == self).map_or("general", |t| t.1) }
     #[cfg(test)]
@@ -112,25 +112,6 @@ impl AppSettings {
             .child(Push::new("rescan", "Rescan").small().on_click(move |_, _, cx| if let Some(l) = of(cx) { l.rescan() })))
     }
 
-    fn places(&self, live: bool) -> gpui::Div {
-        let st = &self.status;
-        let mut body = div().flex().flex_col().gap(theme::sp(2.));
-        if !live { return body.child(grey("Places work once the Togeda app is running.")); }
-        if st.places.is_empty() { body = body.child(grey("No folders. Add them here or from Places in the browser.")); }
-        for p in &st.places {
-            let (of, id) = (self.live.clone(), p.id.clone());
-            body = body.child(div().flex().items_center().gap(theme::sp(3.))
-                .child(div().flex_1().min_w_0().child(p.name.clone()))
-                .child(Push::new(SharedString::from(format!("remove-{}", p.id)), "Remove").small()
-                    .on_click(move |_, _, cx| if let Some(l) = of(cx) { l.remove_place(&id) })));
-        }
-        if st.can_add_place {
-            let of = self.live.clone();
-            body = body.child(div().flex().child(Push::new("add-place", "Add Folder…").small()
-                .on_click(move |_, _, cx| if let Some(l) = of(cx) { l.add_place() })));
-        }
-        body.child(grey("Folders of samples and stems Togeda lists under Places."))
-    }
 }
 
 fn grey(s: impl Into<SharedString>) -> gpui::Div { div().text_color(theme::c(theme::FG_2)).child(s.into()) }
@@ -148,7 +129,6 @@ impl Render for AppSettings {
         let page = match self.tab {
             Tab::General => self.general(version, cx),
             Tab::Plugins => self.plugins(has_live),
-            Tab::Places => self.places(has_live),
         };
         div()
             .id("app-settings")

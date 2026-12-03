@@ -17,8 +17,8 @@ tracks share a line, so every track still shows.
 
 - The **blue box** is what you see below. Drag it to scroll; it keeps its
   size. Drag one of its ends to set the zoom.
-- **Click** anywhere outside it to go there. **Double-click** to fit the
-  whole project.
+- **Click** anywhere outside it to go there. **Double-click** zooms the
+  window, as a double-click on the toolbar does.
 - **Cmd+Option+O** (Windows: **Ctrl+Alt+O**) hides or shows it.
 
 ![The overview](images/overview.png)
@@ -52,14 +52,17 @@ tracks share a line, so every track still shows.
   Double-click to fit the whole project. A click moves the playhead there.
   With a range selected, small blue flags mark its start and end. Drag one
   to move that end.
-- **Play strip** (bottom): click to play from there. To draw a new loop,
+- **Play strip** (bottom): the time ruler, minutes and seconds from the
+  project's start along its tempo, as in Live (a film project shows the
+  picture's timecode here instead). Click to play from there. To draw a new loop,
   press and hold for a moment, then drag, so a slip while clicking doesn't
   make one. The loop brace sits here. Drag its ends or its middle. It's
   light blue when the loop is on and gray when it's off. While it's on, a
   dark line runs down the tracks at each end. **L** loops the selected clips,
   or turns the loop on and off.
 
-The bar numbers and the play strip are lighter than the tracks, as in Live.
+The bar numbers and the play strip are lighter than the tracks, as in Live:
+each number sits beside a line, and beats read 1.2, 1.3, 1.4.
 When zoomed out, every few bars are numbered; zoomed in,
 the beats and then the sixteenths get numbers too, as bars.beats.sixteenths
 (**3.2**, **3.2.3**). However far you zoom, the place at the left edge stays
@@ -157,8 +160,10 @@ signature changes along.
   so an Option-click that slips doesn't leave a duplicate. A clip off the
   grid keeps its distance from the grid as it moves (Pro Tools' Relative
   Grid). A drag straight up or down to another track keeps its time, even if
-  your hand drifts a little sideways. The arrow keys move the selected clips
-  by the **Nudge** amount (below).
+  your hand drifts a little sideways. Drop clips below the last track and
+  each gets a new track of its own kind, as in Live. Press **Tab** while
+  dragging to carry them into Session View and drop them on slots. The arrow
+  keys move the selected clips by the **Nudge** amount (below).
 - **Select time**: drag anywhere in a clip below its name bar, or on empty
   space. See [Selecting a range](#selecting-a-range) below.
 - **Trim**: drag a clip's left or right edge. Where two clips meet,
@@ -234,7 +239,7 @@ signature changes along.
   **Track Color** goes back to the track's.
 - **Reverse**: **Option+Shift+R**, or **Reverse** in Clip View, plays the
   selected clips backwards. The clip stays where it was, just as long. Togeda
-  writes the reversed audio as a new file in Project Audio, with two seconds
+  writes the reversed audio as a new file in the project's Audio Files, with two seconds
   extra on each side so you can still trim it. **Cmd+Z** goes back.
 - **Consolidate**: **Option+Shift+3** turns the clips in a range, or the
   selected clips, into one new clip per track, as they sound there, with clip
@@ -247,9 +252,27 @@ signature changes along.
 - **Drag past the edge**: drag a clip, an edge, a range, a fade or an
   automation point to the edge of the window and the view scrolls along,
   faster the further out you go. Clips and ranges also scroll up and down.
-- **Grid**: **Option+1** narrows it, **Option+2** widens it, **Option+3**
-  switches it to triplets and back (1/8 to 1/8T), **Option+4** turns Snap on
-  or off. The **Snap** pop-up in the toolbar has every grid, triplets too.
+- **Grid**: new projects start on Live's **adaptive** grid, which follows the
+  zoom: **Narrowest**, **Narrow**, **Medium**, **Wide** or **Widest** lines
+  apart, whatever the zoom. **Option+1** narrows it, **Option+2** widens it,
+  **Option+3** switches it to triplets and back (1/8 to 1/8T), **Option+4**
+  turns Snap on or off and **Option+5** switches between the adaptive grid
+  and the last fixed one. The **Snap** pop-up in the toolbar has every grid,
+  adaptive and triplets too. With Live keys these are **Cmd+1** to **Cmd+5**.
+- **Snap off for a moment**: hold **Cmd** while you drag and the drag ignores
+  the grid; with Snap off, **Cmd** brings it back for that drag. **Option**
+  copies a clip once you've moved it a few pixels, so a small slip on a click
+  never makes a copy.
+- **Live keys' mouse**: with the Live key set, **Shift+click** on a clip's name
+  bar takes every clip between it and the selected one, **Cmd+click** adds or
+  removes one, **Shift+Option+drag** slides the audio or notes inside a clip
+  (a MIDI clip that loops doesn't slide) or selects time on its name bar,
+  **Shift+drag** an edge stretches the clip, and **Option+scroll** makes the
+  track under the pointer taller or shorter. A click on the loop brace picks
+  it and selects its time: then the arrows move it, **Cmd+↑** / **Cmd+↓**
+  double or halve it, **Cmd+→** / **Cmd+←** add or take off a grid step and
+  **Cmd+Shift+L** selects its time again. **Option+→** / **Option+←** move the
+  insert line to the next or previous clip edge.
 - **Nudge**: the **Nudge** pop-up next to Snap sets how far the arrow keys
   move clips: the grid, a note (1/16, 1/32, 1/64) or a time (1, 10 or 100
   ms, or one frame with a picture track). With nothing selected, the arrows move
@@ -272,6 +295,15 @@ showing. Click the name in its header to rename the clip. Below it:
   bar.beat.sixteenth, or drag up and down. **Set** puts Start or End at the
   playhead. To move the clip, drag it.
 - **Gain**, **Fade In** and **Fade Out**, and the fade shape.
+- **Loop** makes an audio clip repeat, as Live's Loop switch: turn it on and
+  drag the clip's right edge past the end of its audio, and the clip as it
+  was plays again and again. A dotted line with notches marks each pass.
+  Turn it off and the clip plays straight through again, cut at the audio's
+  end.
+- Select several audio clips and Clip View edits all of them, as Live's
+  Clip View does: a typed Gain, the −6 to +6 steps (each clip from its own
+  gain), fades and their shape, Loop, Warp, its mode, Transpose and
+  Formants.
 - The [warp settings](07-warping.md) and **Clip FX**. See [Render a plug-in
   onto a clip](08-mixing.md#render-a-plug-in-onto-a-clip).
 
@@ -283,7 +315,10 @@ playhead.
 To look closer, **Cmd+scroll** or pinch over the waveform to zoom at the
 pointer, and scroll to move along. Or drag down on the bar numbers to zoom
 in, up to zoom out, and sideways to move along, as in Live. Double-click them
-to see the whole clip again.
+to see the whole clip again. Zoom out past the clip to see the rest of its
+file, dimmed. Drag the **S** and **E** flags on the bar numbers to move where
+the clip starts and ends, as Live's Start and End markers; the audio stays
+where it plays. They snap to the grid; hold **Cmd** to move them freely.
 
 ![Clip View](images/clip-view.png)
 
@@ -541,7 +576,7 @@ track. A MIDI track's header says **MIDI**.
 - Clips move and paste only onto tracks of their kind. Dragged over the other
   kind of track, a clip stays on its own track.
 - **Duplicate Track** (**Option+Shift+D**, or right-click a header) adds a
-  copy right under the track, named like "Bass.dup1", as Pro Tools does. The
+  copy right under the track, named like "Bass copy", as the Finder names a copy (then "Bass copy 2"). The
   copy has the track's clips, takes, Session View clips, plug-ins with their
   settings, racks, sends, Input and Output, automation, volume, pan and
   color. **Cmd+D** with a track selected and no clips or time selected
@@ -587,10 +622,8 @@ track. A MIDI track's header says **MIDI**.
   selected tracks, in one undo step.
 - **Cmd+Option+F** (**Find Track…**) finds a track by name and scrolls to it.
 - **Hide Track** in the header's menu hides it for you only. Other people
-  still see it. The **Tracks** list in the browser panel has a checkbox per
-  track to hide or show it, **Show All** and **Only Selected**. **N Hidden ·
-  Show All** above the headers shows them all again. Hidden tracks still
-  play.
+  still see it. **N Hidden · Show All** above the headers shows them all
+  again. Hidden tracks still play.
 - **Main** is the last row. When there are more tracks than fit, Main stays
   at the bottom of the view, and the tracks scroll behind it. Scrolled all
   the way down, it sits under the last track again.
@@ -642,7 +675,10 @@ plays to, such as **→ Keys Bus**, when it isn't Main.
   on/off. It needs the Togeda app, which lists your plug-ins.
 - Drag an insert up or down to reorder it, or onto another track's header to
   move it there, racks too. Hold **Option** to copy it instead, settings and
-  all. A preset dragged from the browser lands where you drop it.
+  all. A preset dragged from the browser lands where you drop it. Drop a
+  plug-in or an insert anywhere on a track's lane and it goes at the end of
+  that track's chain; drop it below the last track for a new track with it
+  (an instrument gets a MIDI track named after it).
 - **+**, or **+ Add Plug-in** on a track with none, lists your plug-ins to
   add one at the end. Plug-ins in your [collections](03-togeda-app.md#collections)
   come first. You can also drag one in from the browser's **Plug-ins**
@@ -868,16 +904,20 @@ project, and the row height everywhere, for you only.
 
 ![The piano roll made taller by dragging the Detail View's top edge up](images/piano-roll-tall.png)
 
-**Type exact values.** Select notes and the **Notes** tab shows their
+**Type exact values.** Select notes and the **Notes** panel shows their
 **Pitch**, **Start**, **Length**, **Velocity** and **Chance**, as Bitwig's
 Inspector does. Type a value and every selected note takes it, or drag a
 field up or down (or press **↑ ↓** in it) to move them all by the same
 amount. **Start** moves the selection so its first note starts there. A field
 says **Mixed** when the notes differ.
 
-**Play in key, shape fast.** A MIDI clip's panel beside the piano roll has
-three tabs: **Settings** (Start, End, Length, Loop, Lock for Agents),
-**Notes** (Scale, Fold, Draw, Pitch and Time) and **Tools**:
+**Play in key, shape fast.** One line above the piano roll holds the clip:
+its name, **Start** and **End** (with **Set** to the playhead), **Length**,
+**Loop**, **Lock for Agents** and the note count, as in Live 12. Its
+**Notes** and **Tools** buttons open a panel beside the roll (click again to
+close it): **Notes** (Scale, Fold, Draw, Pitch and Time) and **Tools**. Notes
+are colored by velocity, cool when soft and warm when loud, and the velocity
+lane draws the values as one curve with a dot per note:
 
 - **Scale**: pick the project's key and scale (A Minor, F♯ Dorian…). Rows
   outside it are darker, **↑ ↓** move notes a step in key, and agents are told
@@ -930,11 +970,10 @@ In the piano roll, **Z** zooms to the selected notes (or all of them) and
 
 **Show the lanes you need.** The bar under the grid names the lanes:
 **Velocity**, **Chance**, **Pitch Bend**, **Mod Wheel** and **More** for the
-other controllers. Click a name to show that lane, or to hide it; two show at
-once, one above the other, such as Velocity over Mod Wheel. Drag the bar's
-empty part up or down to make the lanes taller or shorter (double-click it
-for the standard height), and hide them all to give the rows the room. A
-lane's name at the left also picks what that lane shows.
+other controllers. Click a name to show that lane; one lane shows at a time.
+Drag the bar's empty part up or down to make the lane taller or shorter
+(double-click it for the standard height). The lane's name at the left also
+picks what it shows.
 
 **Chance and velocity range.** Show the **Chance** lane, then drag a note's
 stem down so it plays only some of the time. In the velocity lane, **Cmd**-drag a stem to give the note a range: it
@@ -1162,7 +1201,7 @@ with them.
 | Go to the start | **Return** or **Home**, or click Stop again (or double-click it) |
 | One bar back or forward | **,** and **.** |
 | Go to section 1 to 9 | **1** to **9** |
-| Zoom | **Cmd+scroll**, pinch, or **=** and **-** |
+| Zoom (stays on the project: out no further than all of it, never past its end) | **Cmd+scroll**, pinch, or **=** and **-** |
 | Zoom to the selection, and back | **Z**, then **X** (each **X** goes back one zoom) |
 | Zoom the waveforms, not the tracks | **Cmd+Option+]** and **Cmd+Option+[**, or **Option+Shift+scroll** |
 | Fit the project in the window | **W** |

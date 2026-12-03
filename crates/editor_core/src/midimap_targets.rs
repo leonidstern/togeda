@@ -11,7 +11,7 @@
 //! travel: volume follows the fader law, a send is the fader law's quiet part, pan runs left to right. This reads
 //! the project and this person's live values and names the targets; the window moves them.
 use crate::midimap::{TKind, is_global};
-use crate::mixer::values::{db_to_pos, return_letter, send_to_knob, SEND_OFF_DB};
+use crate::mixer::values::{db_to_pos, fmt_pan, fmt_vol, knob_to_send, parse_pan, parse_vol, pos_to_db, return_letter, send_to_knob, SEND_OFF_DB};
 use project::types::Track;
 use project::Song;
 use std::collections::{BTreeSet, HashMap};
@@ -132,6 +132,50 @@ impl View<'_> {
         })
     }
 
+    /// The Mapping Browser's Path and Name (Live's columns): "Drums" and "Pan", "Bass › EQ" and "Gain", "Transport" and
+    /// "Play". None for a target that's gone.
+    pub fn path_name(&self, key: &str) -> Option<(String, String)> {
+        let label = self.label(key)?;
+        let mut parts: Vec<&str> = label.split(" · ").collect();
+        if parts.len() == 1 {
+            let path = match key { "play" | "stop" | "loop" => "Transport", "sel:prev" | "sel:next" => "Tracks", _ => "Session" };
+            return Some((path.to_string(), label));
+        }
+        let name = parts.pop().unwrap_or_default().to_string();
+        let path = parts.join(" › ");
+        Some((if path == "Selected track" { "Selected Track".to_string() } else { path }, name))
+    }
+
+    /// What a knob or fader's kind of value is, for Min and Max: "vol", "pan", "send" or "param" (None: no travel).
+    fn travel(&self, key: &str) -> Option<&'static str> {
+        if self.kind(key) != Some(TKind::Cont) { return None; }
+        let k = key.strip_prefix("sel:").unwrap_or(key);
+        Some(match k.split(':').next().unwrap_or("") { "vol" => "vol", "pan" => "pan", "send" => "send", _ => "param" })
+    }
+
+    /// Min or Max (`v`, 0..1 of the control's travel) in the target's own words: "−∞", "+6.0", "L50", "50 %". Empty for
+    /// a button (toggles and triggers switch, they have no travel).
+    pub fn end_text(&self, key: &str, v: f64) -> String {
+        match self.travel(key) {
+            Some("vol") => fmt_vol(pos_to_db(v)),
+            Some("pan") => fmt_pan(v * 2.0 - 1.0),
+            Some("send") => fmt_vol(knob_to_send(v).max(-60.0)),
+            Some(_) => format!("{:.0} %", v * 100.0),
+            None => String::new(),
+        }
+    }
+
+    /// A typed Min or Max in the target's own words ("-12", "L25", "40 %"), as 0..1 of its travel.
+    pub fn parse_end(&self, key: &str, s: &str) -> Option<f64> {
+        let v = match self.travel(key)? {
+            "vol" => db_to_pos(parse_vol(s)?),
+            "pan" => (parse_pan(s)? + 1.0) / 2.0,
+            "send" => send_to_knob(parse_vol(s)?),
+            _ => s.trim().trim_end_matches('%').trim().parse::<f64>().ok().filter(|n| n.is_finite())? / 100.0,
+        };
+        Some(v.clamp(0.0, 1.0))
+    }
+
     /// Whether a mapping of `key` belongs to every project.
     pub fn global(&self, key: &str) -> bool { is_global(key) }
 }
@@ -174,6 +218,31 @@ mod tests {
         assert_eq!(v.label("sel:send:1").as_deref(), Some("Selected track · Send B"));
         assert!((v.get(&format!("vol:{}", t.id)) - db_to_pos(t.volume_db)).abs() < 1e-9);
         assert_eq!(v.get("loop"), 1.0);
+    }
+
+    #[test]
+    fn the_mapping_browser_names_targets_and_their_ends_in_their_own_words() {
+        let s = song();
+        let t = s.tracks[0].clone();
+        let (live, solo) = (HashMap::new(), BTreeSet::new());
+        let none = |_: &str, _: &str, _: &str| None;
+        let v = View { song: &s, live: &live, solo: &solo, selected: Some(&t.id), playing: false, looping: false, param: &none };
+        assert_eq!(v.path_name("play"), Some(("Transport".into(), "Play".into())));
+        assert_eq!(v.path_name("vol:master"), Some(("Main".into(), "Volume".into())));
+        assert_eq!(v.path_name(&format!("pan:{}", t.id)), Some((t.name.clone(), "Pan".into())));
+        assert_eq!(v.path_name("sel:mute"), Some(("Selected Track".into(), "Mute".into())));
+        assert_eq!(v.path_name("stopall"), Some(("Session".into(), "Stop all clips".into())));
+        assert_eq!(v.path_name("vol:nope"), None);
+        let vol = format!("vol:{}", t.id);
+        assert_eq!(v.end_text(&vol, 0.0), "−∞");
+        assert_eq!(v.end_text(&vol, 1.0), "+6.0");
+        assert_eq!(v.end_text(&format!("pan:{}", t.id), 0.0), "L50");
+        assert_eq!(v.end_text("play", 1.0), "", "a button has no travel");
+        assert_eq!(v.parse_end(&vol, "-inf"), Some(0.0));
+        assert!((v.parse_end(&vol, "0").unwrap() - 0.8).abs() < 1e-9, "0 dB sits at 80 % of the fader");
+        assert_eq!(v.parse_end(&format!("pan:{}", t.id), "R50"), Some(1.0));
+        assert_eq!(v.parse_end(&vol, "loud"), None);
+        assert_eq!(v.parse_end("loop", "1"), None);
     }
 
     #[test]

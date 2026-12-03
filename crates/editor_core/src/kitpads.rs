@@ -4,92 +4,18 @@
 //! Pads are named as Combine into Kit named them (`kitFrom`), else by their file ("Loop Kick" in "Loop Kit" is
 //! "Kick"). Mute and solo are slot keys (`padMute`, `padSolo`) shared by everyone; the snapshot's `quiet_pitches`
 //! make the engine skip those notes.
-use base64::Engine as _;
 use project::edit::kit as k;
 use project::types::{FxSlot, Song, Track};
 use std::collections::BTreeSet;
 
-/// AUSampler plays a zone this far under the file at velocity 127 (measured on the Mac, 2026-11-30).
-pub const KIT_GAIN_DB: f64 = 7.3;
-const AUDIO_REF: &str = "togeda-audio:";
+pub use k::{kit_pads as pads_of, state_with_level, KitPad, KIT_GAIN_DB, LEVEL_MAX, LEVEL_MIN};
 
-/// A pad: its key, file, level and name; `from` is the track it was made from (a kit made from tracks).
-#[derive(Clone, Debug, PartialEq)]
-pub struct KitPad { pub key: i64, pub hash: String, pub gain_db: f64, pub name: String, pub from: Option<String> }
-
-fn tag(line: &str, name: &str) -> Option<String> {
-    let l = line.trim();
-    let (open, close) = (format!("<{name}>"), format!("</{name}>"));
-    l.strip_prefix(&open)?.strip_suffix(&close).map(|s| s.replace("&amp;", "&").replace("&lt;", "<").replace("&gt;", ">"))
-}
-fn depth(line: &str) -> usize { line.chars().take_while(|c| *c == '\t').count() }
-
-/// A kit's zones back from its state (our own XML): key, file and level, in key order; empty when it isn't one.
-pub fn kit_zones(state: &str) -> Vec<k::Zone> {
-    let Ok(bytes) = base64::engine::general_purpose::STANDARD.decode(state.trim()) else { return vec![] };
-    let Ok(xml) = String::from_utf8(bytes) else { return vec![] };
-    let lines: Vec<&str> = xml.lines().collect();
-    let mut refs: std::collections::BTreeMap<String, String> = Default::default();
-    let mut zones: Vec<(String, f64, i64)> = vec![]; // (waveform "Sample:n", gain, key)
-    let mut i = 0;
-    while i < lines.len() {
-        let Some(key) = tag(lines[i], "key") else { i += 1; continue };
-        let d = depth(lines[i]);
-        if key == "file-references" {
-            // the dict after it: <key>Sample:n</key><string>togeda-audio:hash</string>
-            let mut j = i + 2;
-            while j < lines.len() && depth(lines[j]) > d {
-                if let (Some(sk), Some(sv)) = (tag(lines[j], "key"), lines.get(j + 1).and_then(|l| tag(l, "string"))) { refs.insert(sk, sv); j += 1; }
-                j += 1;
-            }
-            i = j;
-            continue;
-        }
-        if key == "Zones" {
-            let mut j = i + 2;
-            let (mut wave, mut gain, mut min) = (0i64, 0.0, 0i64);
-            let mut open = false;
-            while j < lines.len() && depth(lines[j]) > d {
-                let l = lines[j];
-                if depth(l) == d + 1 && l.trim() == "<dict>" { open = true; wave = 0; gain = 0.0; min = 0; }
-                else if depth(l) == d + 1 && l.trim() == "</dict>" && open { zones.push((format!("Sample:{wave}"), gain, min)); open = false; }
-                else if let Some(zk) = tag(l, "key").filter(|_| depth(l) == d + 2) {
-                    let v = lines.get(j + 1).map(|x| x.trim()).unwrap_or("");
-                    let num = |t: &str| tag(t, "integer").or_else(|| tag(t, "real")).and_then(|s| s.parse::<f64>().ok()).unwrap_or(0.0);
-                    match zk.as_str() { "waveform" => wave = num(v) as i64, "gain" => gain = num(v), "min key" => min = num(v) as i64, _ => {} }
-                    j += 1;
-                }
-                j += 1;
-            }
-            i = j;
-            continue;
-        }
-        i += 1;
-    }
-    let mut out: Vec<k::Zone> = zones.into_iter().filter_map(|(w, g, key)| {
-        let hash = refs.get(&w)?.strip_prefix(AUDIO_REF)?.to_string();
-        (hash.len() == 64 && hash.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b)))
-            .then(|| k::Zone { key, hash, gain_db: ((g - KIT_GAIN_DB) * 10.0).round() / 10.0 })
-    }).collect();
-    out.sort_by_key(|z| z.key);
-    out
-}
+/// A kit's zones back from its state: key, file and level, in key order; empty when it isn't one.
+pub fn kit_zones(state: &str) -> Vec<k::Zone> { k::zones(Some(state)) }
 
 /// The pads of a kit: named as Combine into Kit named them, else by their file.
-pub fn kit_pads(song: &Song, track: &Track, slot: &FxSlot) -> Vec<KitPad> {
-    let base = track.name.strip_suffix(" Kit").unwrap_or(&track.name).to_string();
-    kit_zones(slot.state.as_deref().unwrap_or("")).into_iter().map(|z| {
-        let from = track.kit_from.iter().find(|f| f.get("key").and_then(|v| v.as_i64()) == Some(z.key));
-        let file = song.files.iter().find(|f| f.hash == z.hash).map(|f| f.name.trim_end_matches(".wav").trim_end_matches(".WAV").to_string()).unwrap_or_else(|| format!("Pad {}", z.key));
-        let name = from.and_then(|f| f.get("name").and_then(|v| v.as_str()).map(str::to_string))
-            .unwrap_or_else(|| if !base.is_empty() && file.starts_with(&format!("{base} ")) { file[base.len() + 1..].to_string() } else { file });
-        KitPad { key: z.key, hash: z.hash, gain_db: z.gain_db, name, from: from.and_then(|f| f.get("track").and_then(|v| v.as_str()).map(str::to_string)) }
-    }).collect()
-}
+pub fn kit_pads(song: &Song, track: &Track, slot: &FxSlot) -> Vec<KitPad> { pads_of(song, track, slot.state.as_deref()) }
 
-/// A pad's level range on the card's knob and what the engine takes (-60 to +12 dB).
-pub const LEVEL_MIN: f64 = -60.0;
-pub const LEVEL_MAX: f64 = 12.0;
 /// The knob's own range (agents go lower).
 pub const KNOB_LO: f64 = -30.0;
 pub const KNOB_HI: f64 = 12.0;
@@ -98,21 +24,9 @@ pub fn level_from_v(v: f64) -> f64 { ((KNOB_LO + v.clamp(0.0, 1.0) * (KNOB_HI - 
 /// "+3.0 dB", "−6.0 dB".
 pub fn db_text(db: f64) -> String { format!("{}{:.1} dB", if db > 0.0 { "+" } else if db < 0.0 { "−" } else { "" }, db.abs()) }
 
-/// The kit's state with pad `key` at `db`; None when the pad isn't in it.
-pub fn state_with_level(state: &str, key: i64, db: f64) -> Option<(String, f64)> {
-    let mut zones = kit_zones(state);
-    let z = zones.iter_mut().find(|z| z.key == key)?;
-    z.gain_db = db.clamp(LEVEL_MIN, LEVEL_MAX);
-    z.gain_db = (z.gain_db * 10.0).round() / 10.0;
-    let at = z.gain_db;
-    k::state(&zones).ok().map(|s| (s, at))
-}
-
 /// One pad's level (AUSampler's zone gain), the kit's state written again, `kitFrom` too. One edit; no commit.
 pub fn set_pad_level(ed: &mut project::edit::Editor, track: &str, slot: &FxSlot, key: i64, db: f64) -> bool {
-    let Some((st, at)) = state_with_level(slot.state.as_deref().unwrap_or(""), key, db) else { return false };
-    ed.set_kit_from_gain(track, key, at);
-    ed.set_kit(track, &slot.key, &st, false)
+    ed.set_pad_level(track, &slot.key, key, db, false)
 }
 
 /// The notes a kit doesn't play: its muted pads, and with any solo on, every pad not soloed (model.ts `quietPads`).
@@ -189,10 +103,11 @@ mod tests {
     #[test]
     fn a_level_goes_into_the_state_and_is_read_back_clamped() {
         let st = kit(&[(36, 'a', 0.0), (38, 'b', 0.0)]);
+        // Rounds as model.ts's Math.round (half up), like the CLI and the pad's `kitFrom` row: −4.25 is −4.2.
         let (s2, at) = state_with_level(&st, 38, -4.25).unwrap();
-        assert_eq!(at, -4.3);
+        assert_eq!(at, -4.2);
         let z = kit_zones(&s2);
-        assert_eq!((z[0].gain_db, z[1].gain_db), (0.0, -4.3));
+        assert_eq!((z[0].gain_db, z[1].gain_db), (0.0, -4.2));
         assert_eq!(state_with_level(&st, 38, -99.0).unwrap().1, -60.0);
         assert!(state_with_level(&st, 40, 0.0).is_none());
         assert_eq!(level_from_v(level_to_v(-6.0)), -6.0);

@@ -3,6 +3,7 @@
 //! `music` and `ear` measure each bar; this turns that into listening notes, monotony, transitions, a song's measures
 //! for a taste profile, the profile's ranges and the model learned from Keep and Revert. Every function follows its
 //! TypeScript twin step by step, so both CLIs say the same words.
+use togeda_project::util::plural_s as plural;
 use crate::json::*;
 use crate::util::js_round;
 use serde_json::Value;
@@ -28,7 +29,6 @@ pub fn js(x: f64) -> String {
 pub fn bars(a: f64, b: f64) -> String { if a == b { format!("bar {}", js(a)) } else { format!("bars {}-{}", js(a), js(b)) } }
 fn pad_end(t: &str, n: usize) -> String { let l = t.encode_utf16().count(); if l >= n { t.to_string() } else { format!("{t}{}", " ".repeat(n - l)) } }
 fn pw10(x: f64) -> f64 { 10f64.powf(x) }
-fn plural(n: usize) -> &'static str { if n == 1 { "" } else { "s" } }
 
 pub fn taste_dir() -> PathBuf {
     match std::env::var("TOGEDA_TASTE_DIR") {

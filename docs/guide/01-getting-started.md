@@ -158,8 +158,8 @@ shared with you show once you sign in.
   Togeda, so opening its .togeda file brings it back.
 - After 30 days in Trash, a project is deleted with its history and
   versions. Audio it shares with your other projects stays in those.
-- **Project Settings…**, in the open project's right-click menu, sets the
-  project's Start Timecode. See [Start timecode and time
+- **File** › **Set Start Timecode…** sets the project's Start Timecode.
+  See [Start timecode and time
   stamps](04-picture.md#start-timecode-and-time-stamps).
 - **Sign Out** is in the same menu.
 
@@ -169,16 +169,20 @@ shared with you show once you sign in.
 
 - **Toolbar** (top):
   - On the left: the project name, **Snap** and **Nudge**.
-  - In the middle: Play, Stop, the loop, the position, the tempo and the
-    time signature. A film project also shows the timecode.
-  - On the right: the frame rate (film projects), who else is here, and the
-    icons for **Comments**, **Version History**, **Share**, **Export** and
-    **Import**. Point at an icon, and the info bar names it.
+  - In the middle: Play, Stop, the loop, then the tempo, the time signature
+    and the position as small fields, as in Live. A film project also shows
+    the timecode.
+  - On the right: who else is here, and the
+    icons for **Version History**, **Share**, **Export** and
+    **Import**. Point at an icon, and the info bar names it. The Chat opens
+    from **Chat** in the info bar.
   - In a narrow window, the icons on the right move into a **More** menu. In
     a browser, **More** also holds the menus that the Mac app has in its
     menu bar.
-- **Browser** (left): Projects, Project Audio, Recordings, My Library,
-  Plug-ins and Places. Drag anything from here onto a track.
+- **Browser** (left): a row of icons on top for Projects, Sections, My
+  Library and Plug-ins, with your five plug-in Collections as colored squares
+  at its end, then the search. Drag a file or a plug-in from here onto a
+  track. See [Find plug-ins and sounds](03-togeda-app.md#find-plug-ins-and-sounds).
 - **Arrangement** (middle): tracks and clips on a timeline. Press **Tab**
   to switch to [Session View](06-session-view.md), which is also the mixer,
   and Tab again to come back. **Cmd+=**, Pro Tools' Mix window key, works too.
@@ -194,7 +198,7 @@ shared with you show once you sign in.
     length and duration, as Live does. With a picture track, it also shows
     the timecode.
   - On its right: **Audio** opens the Audio menu, the socket icon opens the
-    **MIDI** menu (your controllers, and **MIDI Map** on **Option+M**), the bug icon sends us
+    **MIDI** menu (your controllers, and **Map Mode**, also **Cmd+M**), the bug icon sends us
     feedback, the keyboard icon opens **Keyboard Shortcuts** (**Cmd+/**),
     and the last icon switches between the Arrangement and Session View.
 
@@ -270,16 +274,13 @@ Togeda › Check for Updates… to get the new version.
 - Choose **Import** in the toolbar.
 - Copy files in Finder or Explorer and press **Cmd+V** in Togeda. See
   [Paste audio files](#paste-audio-files).
-- Drag from the browser on the left: the project's own files, **My
-  Library** (audio from all your projects), or **Places** (folders on your
-  computer).
+- Drag from **My Library** in the browser on the left (audio from all your
+  projects), or drag files from the Finder.
 
 Several files come in one at a time, each on its own track. The message at
 the bottom counts them ("Importing 2 of 5"). Files play at once. In an
 online project, they also upload in the background. Short loops are warped
 to the project tempo. See [Warping](07-warping.md).
-
-An empty project offers **Load Demo Song** to bring back the demo.
 
 ### Paste audio files
 

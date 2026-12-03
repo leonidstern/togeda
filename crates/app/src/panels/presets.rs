@@ -242,7 +242,7 @@ impl DevicePanel {
     /// After a rack's name in its title bar (Presets.tsx PresetLine): ‹ name ⌄ › and then Compare, the save arrow and
     /// `more` (the rack's ···), one row when there is room, else Compare and the rest wrap to the right of a second row.
     pub(super) fn preset_line(&mut self, t: &Track, rack_id: &str, more: AnyElement, cx: &mut Context<Self>) -> AnyElement {
-        use crate::kit::glyph::{self, Glyph};
+        use crate::kit::icon::{self, Icon};
         use super::devices::{arrow, tiny};
         let Some(rack) = t.racks.iter().find(|r| r.id == rack_id) else { return more };
         let this = cx.entity().downgrade();
@@ -270,7 +270,7 @@ impl DevicePanel {
         div()
             .flex().flex_1().flex_wrap().items_center().gap_x(theme::sp(0.5)).flex_basis(px(PRESET_MIN)).min_w_0().min_h(theme::sp(5.)).pr(theme::sp(0.5))
             .child(div().flex().flex_1().flex_basis(px(NAME_MIN)).min_w_0().min_h(theme::sp(5.)).items_center().gap(theme::sp(0.5))
-                .child(arrow(format!("fx-prev-{rack_id}"), Glyph::Chevron, 90.0, "Previous rack preset", none).on_click(step(-1)))
+                .child(arrow(format!("fx-prev-{rack_id}"), Icon::Chevron, 90.0, "Previous rack preset", none).on_click(step(-1)))
                 .child(div().id(SharedString::from(format!("fx-preset-{rack_id}")))
                     .role(gpui::Role::Button).aria_label(SharedString::from(format!("Presets for rack: {}", name.clone().unwrap_or_else(|| "no preset".into()))))
                     .flex().flex_1().min_w_0().min_h(theme::sp(5.)).items_center().gap(theme::sp(1.)).px(theme::sp(1.)).py(px(theme::LINE_W))
@@ -283,12 +283,12 @@ impl DevicePanel {
                         let _ = this2.update(cx, |p, cx| { p.presets.menu = Some((PMenu::Rack(id2.clone()), at)); cx.notify(); });
                     })
                     .child(div().min_w_0().text_color(theme::c(if name.is_some() { theme::FG } else { theme::FG_3 })).child(name.clone().unwrap_or_else(|| "No preset".into())))
-                    .child(glyph::icon(Glyph::Chevron, 0.0, theme::c(theme::FG_2))))
-                .child(arrow(format!("fx-next-{rack_id}"), Glyph::Chevron, -90.0, "Next rack preset", none).on_click(step(1))))
+                    .child(icon::glyph(Icon::Chevron, 16).text_color(theme::c(theme::FG_2))))
+                .child(arrow(format!("fx-next-{rack_id}"), Icon::Chevron, -90.0, "Next rack preset", none).on_click(step(1))))
             .child(div().ml_auto().flex().flex_none().min_h(theme::sp(5.)).items_center().gap(theme::sp(0.5))
                 .child(tiny(format!("fx-compare-preset-{rack_id}"), "Compare", comparing, no_compare)
                     .when(!no_compare, |d| d.on_click(on(&this4, move |p, _, cx| p.compare_press(&u3, cx)))))
-                .child(arrow(format!("fx-save-preset-{rack_id}"), Glyph::Save, 0.0, "Save rack preset", false).on_click(on(&this3, move |p, w, cx| p.ask_save(&u2, w, cx))))
+                .child(arrow(format!("fx-save-preset-{rack_id}"), Icon::Save, 0.0, "Save rack preset", false).on_click(on(&this3, move |p, w, cx| p.ask_save(&u2, w, cx))))
                 .child(more))
             .into_any_element()
     }

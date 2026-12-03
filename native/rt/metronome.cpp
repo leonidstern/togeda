@@ -39,8 +39,15 @@ int clickHits(int64_t from, int frames, const TempoMap* map, double bpm, int num
         const double at = bs + k * beat;
         if (at >= q1 - 1e-12) break;
         const int idx = int(std::lround(k));
-        // Linear within the block: a ramp bends a block's 2.7 ms by far less than a frame.
-        const int off = std::clamp(int(std::floor((at - q0) / (q1 - q0) * frames + 1e-6)), 0, frames - 1);
+        // The last frame of the block at or before the beat, from the map itself: a tempo step inside the block
+        // would put a straight line through it frames off (EB-TM5, engine-behavior.md). About 11 looks a block.
+        int lo = 0, hi = frames - 1;
+        while (lo < hi) {
+            const int mid = (lo + hi + 1) / 2;
+            if (quarterOf(double(from + mid), map, bpm, rate) <= at + 1e-9) lo = mid;
+            else hi = mid - 1;
+        }
+        const int off = lo;
         out[n++] = {off, ((idx % bn) + bn) % bn == 0};
         q = at + beat * 0.5;  // past this beat, before the next
     }

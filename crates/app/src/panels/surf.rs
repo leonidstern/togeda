@@ -72,6 +72,66 @@ const PANEL_W: f32 = 260.0; // ds-ok: the popup, as the presets list
 fn values(params: &[applink::msg::ParamInfo]) -> BTreeMap<String, f64> { params.iter().map(|p| (p.id.clone(), p.v.clamp(0.0, 1.0))).collect() }
 
 impl DevicePanel {
+    /// Adds `p` as `add_at` does and, given a sound from inside its row in the browser (Library, Its Presets), puts
+    /// that sound in once the app plays the new plug-in: the card's sound line's step, then its Keep (one Undo step
+    /// after the Add; Leo 2026-12-02, option 5 of the browser variants).
+    pub fn add_with_sound(&mut self, p: &applink::msg::PluginDesc, index: Option<usize>, sound: Option<Item>, cx: &mut Context<Self>) -> Result<(), String> {
+        let track = self.track(cx).map(|t| t.id.clone());
+        if let Err(why) = self.add_at(p, index, cx) {
+            self.doc.update(cx, |d, cx| { d.last_step = Some(why.clone()); cx.notify() });
+            return Err(why);
+        }
+        if let (Some(item), Some(track), Some(key)) = (sound, track, self.sel.first().cloned()) { self.sound_when_ready(track, key, item, cx); }
+        Ok(())
+    }
+    fn sound_when_ready(&mut self, track: String, key: String, item: Item, cx: &mut Context<Self>) {
+        let wait = std::time::Duration::from_millis(200);
+        cx.spawn(async move |this, cx| {
+            let say = |this: &gpui::WeakEntity<Self>, cx: &mut gpui::AsyncApp, why: String| {
+                let _ = this.update(cx, |p, cx| { p.doc.update(cx, |d, cx| { d.last_step = Some(why); cx.notify() }); });
+            };
+            // The app makes the plug-in first (its helper, its settings): up to 30 s.
+            let mut live = None;
+            for _ in 0..150 {
+                match this.update(cx, |p, cx| if p.runs(&track, &key, cx) { p.live.as_ref().and_then(|f| f(cx)) } else { None }) {
+                    Err(_) => return,
+                    Ok(Some(l)) => { live = Some(l); break; }
+                    Ok(None) => cx.background_executor().timer(wait).await,
+                }
+            }
+            let Some(live) = live else { return say(&this, cx, format!("The plug-in didn't start in time for “{}”: pick it on its card.", item.name())) };
+            // A preset file is a number in the app's list of the plug-in's presets.
+            let item = match item {
+                Item::Own { name, folder, .. } => {
+                    let (c, t2, k2) = (live.client.clone(), track.clone(), key.clone());
+                    let list = live.on_runtime(async move { c.plugin_presets(&t2, &k2).await }).await;
+                    let at = match list { Ok(Ok(l)) => l.iter().position(|e| e.file && e.name == name && e.folder == folder), _ => None };
+                    match at {
+                        Some(at) => Item::Own { name, folder, at },
+                        None => return say(&this, cx, format!("“{name}” isn't among the plug-in's presets.")),
+                    }
+                }
+                other => other,
+            };
+            let Some(seq) = this.update(cx, |p, cx| {
+                // A sound the person picked on the card while the list loaded wins: nothing is played or kept.
+                if p.surf.surfs.get(&track, &key).is_some() { return None; }
+                let (t, s) = p.slot_of(&track, &key, cx)?;
+                p.surf_play(&t, &s, item, cx);
+                p.surf.surfs.get(&track, &key).map(|f| f.seq)
+            }).ok().flatten() else { return };
+            // Kept as soon as it plays; a sound that fails says why on the card's line. A sound picked on the card
+            // meanwhile is a newer step: that one waits for the person's own Keep.
+            for _ in 0..150 {
+                match this.update(cx, |p, _| p.surf.surfs.auto_keep(&track, &key, seq)) {
+                    Ok(surf::AutoKeep::Wait) => cx.background_executor().timer(wait).await,
+                    Ok(surf::AutoKeep::Keep) => { let _ = this.update(cx, |p, cx| p.surf_keep(&track, &key, cx)); return; }
+                    _ => return,
+                }
+            }
+        }).detach();
+    }
+
     pub(super) fn slot_of(&self, track: &str, key: &str, cx: &gpui::App) -> Option<(Track, FxSlot)> {
         let d = self.doc.read(cx);
         let t = d.song.tracks.iter().chain(d.song.returns.iter()).chain(d.song.main.iter()).find(|t| t.id == track)?;
@@ -306,13 +366,13 @@ impl DevicePanel {
         let (this2, t2, k2) = (this.clone(), track.clone(), key.clone());
         let (this3, t3, k3) = (this.clone(), track.clone(), key.clone());
         let (this4, t4, k4) = (this.clone(), track.clone(), key.clone());
-        use crate::kit::glyph::{self, Glyph};
+        use crate::kit::icon::{self, Icon};
         use super::devices::{arrow, tiny_said};
         let _ = ready;
         div().flex().flex_col().flex_none().border_b_1().border_color(theme::c(theme::EDGE)).bg(theme::ca(theme::WHITE, 0.04))
             .child(div().flex().flex_wrap().items_center().gap_x(theme::sp(0.5)).pr(theme::sp(0.5)).min_h(theme::sp(5.))
                 .child(div().flex().flex_1().flex_basis(px(NAME_BASIS)).min_w_0().min_h(theme::sp(5.)).items_center().gap(theme::sp(0.5))
-                    .child(arrow(format!("surf-prev-{key}"), Glyph::Chevron, 90.0, &format!("Previous sound for {}", s.name), !ready).when(ready, |d| d.on_click(step(-1))))
+                    .child(arrow(format!("surf-prev-{key}"), Icon::Chevron, 90.0, &format!("Previous sound for {}", s.name), !ready).when(ready, |d| d.on_click(step(-1))))
                     .child(div().id(SharedString::from(format!("surf-name-{key}")))
                         .role(gpui::Role::Button).aria_label(SharedString::from(format!("Sounds for {}: {}", s.name, name.clone().unwrap_or_else(|| "no preset".into()))))
                         .flex().flex_1().min_w_0().min_h(theme::sp(5.)).items_center().gap(theme::sp(1.)).px(theme::sp(1.)).py(px(theme::LINE_W))
@@ -327,8 +387,8 @@ impl DevicePanel {
                             let _ = this2.update(cx, |p, cx| p.open_list(&t2, &k2, at, w, cx));
                         })
                         .child(div().flex_1().min_w_0().text_color(theme::c(if name.is_some() { theme::FG } else { theme::FG_3 })).child(word))
-                        .child(glyph::icon(Glyph::Chevron, 0.0, theme::c(theme::FG_2))))
-                    .child(arrow(format!("surf-next-{key}"), Glyph::Chevron, -90.0, &format!("Next sound for {}", s.name), !ready).when(ready, |d| d.on_click(step(1)))))
+                        .child(icon::glyph(Icon::Chevron, 16).text_color(theme::c(theme::FG_2))))
+                    .child(arrow(format!("surf-next-{key}"), Icon::Chevron, -90.0, &format!("Next sound for {}", s.name), !ready).when(ready, |d| d.on_click(step(1)))))
                 .when(sf.is_some(), |d| d.child(div().ml_auto().flex().flex_none().min_h(theme::sp(5.)).items_center().gap(theme::sp(0.5))
                     .child(tiny_said(format!("surf-keep-{key}"), "Keep", false, !keep, "Keep: the sound playing goes into the project, for everyone, as one Undo step")
                         .when(keep, |d| d.on_click(move |_, _, cx| { let (t, k) = (t3.clone(), k3.clone()); let _ = this3.update(cx, |p, cx| p.surf_keep(&t, &k, cx)); })))

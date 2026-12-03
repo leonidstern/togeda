@@ -40,7 +40,7 @@ impl Shell {
     }
 
     #[allow(clippy::too_many_arguments)]
-    fn ask_quick(&mut self, what: &'static str, verb: &'static str, project: String, left: Vec<String>, window: &mut Window, cx: &mut Context<Self>, go: Go) {
+    pub(in crate::app) fn ask_quick(&mut self, what: &'static str, verb: &'static str, project: String, left: Vec<String>, window: &mut Window, cx: &mut Context<Self>, go: Go) {
         let tl = self.timeline.clone();
         let live: crate::panels::audio::LiveOf = Rc::new(move |cx: &App| tl.read(cx).live());
         let song = self.song_now(cx);

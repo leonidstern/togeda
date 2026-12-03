@@ -23,7 +23,17 @@ impl Timeline {
         let r = self.data.rows.track_at((y - self.view.top() + self.view.y_px).max(0.0)).unwrap_or(0);
         r.min(self.data.project.tracks.len().saturating_sub(1))
     }
-    pub(crate) fn snap_beat(&self, b: f64, free: bool) -> f64 { if free { b.max(0.0) } else { edit::snap(b.max(0.0), self.grid_step()) } }
+    /// Where a click or a time selection lands: `free` is Cmd held (skips the grid with Snap on, brings it back with
+    /// Snap off, as in Live).
+    pub(crate) fn snap_beat(&self, b: f64, free: bool) -> f64 { match self.drag_step(free) { Some(st) => edit::snap(b.max(0.0), st), None => b.max(0.0) } }
+    /// As `snap_beat`, and with snapping on an edge of selected time also lands on a clip's edge, a section, the loop
+    /// or the playhead within a few pixels, as a clip's edges do (Live's cursor snaps to them too).
+    fn snap_range_beat(&self, b: f64, free: bool, cx: &gpui::App) -> f64 {
+        if self.drag_step(free).is_some() {
+            if let Some(m) = edit::near_mark(b, &self.snap_marks(&[], cx), edit::MARK_PX as f64 / self.view.ppb) { return m.max(0.0); }
+        }
+        self.snap_beat(b, free)
+    }
     pub(crate) fn range(&self, cx: &gpui::App) -> Option<TimeRange> { self.doc.as_ref()?.read(cx).range.clone() }
     pub(crate) fn insert(&self, cx: &gpui::App) -> Option<Insert> { self.doc.as_ref()?.read(cx).insert.clone() }
     pub(crate) fn set_marks(&mut self, r: Option<TimeRange>, i: Option<Insert>, cx: &mut Context<Self>) {
@@ -36,7 +46,7 @@ impl Timeline {
     pub(crate) fn range_down(&mut self, x: f32, y: f32, shift: bool, free: bool, cx: &mut Context<Self>) {
         if self.data.project.tracks.is_empty() { return; }
         let row = self.row_at(y);
-        let beat = self.snap_beat(self.beat_at(x), free);
+        let beat = self.snap_range_beat(self.beat_at(x), free, cx);
         if shift {
             let rows = self.rows();
             let anchor = match (self.range(cx), self.insert(cx)) {
@@ -66,7 +76,7 @@ impl Timeline {
         d.moved = true;
         let d = d.clone();
         let rows = self.rows();
-        let b = self.snap_beat(self.beat_at(x), d.free);
+        let b = self.snap_range_beat(self.beat_at(x), d.free, cx);
         let r = TimeRange { s: d.beat0.min(b) * PPQ, e: d.beat0.max(b) * PPQ, tracks: match d.keep { Some((a, b)) => ranges::tracks_between(&rows, a, b), None => ranges::tracks_between(&rows, d.row0, self.row_at(y)) } };
         let Some(doc) = self.doc.clone() else { return };
         // Straight down without a grid step: no time yet, so no clips either (Delete would take them whole).

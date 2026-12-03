@@ -13,13 +13,13 @@ fn open(cx: &mut TestAppContext) -> (Entity<Shell>, Entity<Timeline>, &mut Visua
     let dir = tempfile::tempdir().unwrap();
     let file = crate::fixture::make_project(dir.path(), "Night Drive").unwrap().togeda;
     let spec = file.to_string_lossy().into_owned();
-    let (data, opened, _, _) = load(&spec, None).unwrap();
+    let (data, opened, _, _) = load(&spec).unwrap();
     let doc = Doc::new(EditDoc::open(&opened.unwrap().path, "gpui").unwrap(), "gpui".into());
     let (data, shared) = (Arc::new(data), Arc::new(Shared::default()));
     *shared.status.lock().unwrap() = "No app".into();
     cx.update(|cx| { kit::init(cx); crate::info::Info::init(cx); commands::init(cx); });
     let (host, cx) = cx.add_window_view(move |window, cx| {
-        let shell = proj_shell::make_project(proj_shell::ProjectIn { spec, data, doc: Some(doc), shared, bench: false, seconds: None, autoplay: false }, window, cx);
+        let shell = proj_shell::make_project(proj_shell::ProjectIn { data, doc: Some(doc), shared }, window, cx);
         Host { shell }
     });
     cx.run_until_parked();

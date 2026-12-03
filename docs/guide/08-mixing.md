@@ -83,8 +83,8 @@ them, and exports ignore them.
 ## Automation
 
 **Make your mix move.** Automation changes a track's volume or pan, or
-Main's volume, over time. Press **A**, or click **Automation** above the
-track headers. Each track's automation line shows over its own clips, and
+Main's volume, over time. Press **A**, or click the **Automation** icon (a line through points) above
+the track headers; it lights while automation shows. Each track's automation line shows over its own clips, and
 Main's on Main, as in Live and Logic. No track changes height and nothing
 moves.
 
@@ -359,8 +359,8 @@ no gap, while the project plays. Only you hear them until you keep one.
 - A rack preset keeps every plug-in's settings and the macros with their
   names, values and mappings. A preset never holds the track's volume, sends
   or automation.
-- In the browser's **Plug-ins** section, **Racks** lists your rack presets on
-  top, and a plug-in with presets opens to show them under it. Drag one onto a
+- In the browser's **Plug-ins** list, **Racks** lists your rack presets on
+  top, and a plug-in's **›** shows its presets under **Mine**. Drag one onto a
   track, into Track View or onto the inserts, or double-click it to add it to
   the selected track. Right-click one to put it in a collection, rename or
   delete it. Keys **1** to **5** and **0** work as for plug-ins.

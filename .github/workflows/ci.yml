@@ -138,8 +138,23 @@ jobs:
         with:
           key: editor-${{ runner.os }}-${{ hashFiles('Cargo.lock') }}
       - run: cargo test --locked -p togeda-project -p togeda-editor-core -p togeda-snapshot -p togeda-sync -p togeda-applink -p togeda-cli -p togeda-video -p togeda-macshell
+      # The viewer's tests that play a project (tests/play.rs, part of tests/lanes.rs) talk to a real engine through
+      # daw-bridge-headless and print SKIPPED without it (DAW_BRIDGE_HEADLESS). Only that one target is built, and
+      # kept in the cache by the engine's sources, so a run with no native change costs a cache restore.
+      - if: runner.os == 'macOS'
+        id: headless
+        uses: actions/cache@v4
+        with:
+          path: build/daw-bridge-headless
+          key: bridge-headless-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('native/**') }}
+      - if: runner.os == 'macOS' && steps.headless.outputs.cache-hit != 'true'
+        run: command -v ninja >/dev/null || brew install ninja
+      - if: runner.os == 'macOS' && steps.headless.outputs.cache-hit != 'true'
+        run: cmake -S native -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DTOGEDA_TESTS=OFF && cmake --build build --target daw-bridge-headless
       - if: runner.os == 'macOS'
         run: cargo test --locked -p gpui-timeline --lib --tests
+        env:
+          DAW_BRIDGE_HEADLESS: ${{ github.workspace }}/build/daw-bridge-headless
 
   services:
     needs: changes

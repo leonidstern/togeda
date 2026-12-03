@@ -12,7 +12,7 @@ use gpui::{px, quad, transparent_black, App, BorderStyle, Context, Corners, Edge
 type R = (f32, f32, f32, f32);
 /// What an insert menu's item does to the timeline.
 type MenuAct = Box<dyn Fn(&mut Timeline, &mut Context<Timeline>)>;
-fn rect(r: R) -> gpui::Bounds<gpui::Pixels> { gpui::Bounds { origin: gpui::point(px(r.0), px(r.1)), size: gpui::size(px(r.2), px(r.3)) } }
+use crate::kit::bounds4 as rect;
 fn boxed(window: &mut Window, r: R, color: impl theme::Tok, small: bool) {
     let c = if small { Corners::all(px(theme::R1)) } else { Corners::all(px(theme::R2)) };
     window.paint_quad(quad(rect(r), c, hex(color), Edges::default(), transparent_black(), BorderStyle::default()));
@@ -29,7 +29,18 @@ pub(in crate::app) fn paint_corner(window: &mut Window, cx: &mut App, tracks: us
             continue;
         }
         let lit = *a == Add::Automation && auto_show;
-        boxed(window, r, if lit { theme::ACCENT } else { theme::FILL_3_SOLID }, false);
+        boxed(window, r, if lit { theme::FILL_4_SOLID } else { theme::FILL_3_SOLID }, false);
+        if *a == Add::Automation {
+            // The icon (A4): a 1 px line through three points, two of them marked, as the icon set draws.
+            let (gx, gy) = (r.0 + (r.2 - 16.0) / 2.0, r.1 + (r.3 - 16.0) / 2.0);
+            let ink = hex(if lit { theme::WHITE } else { theme::FG_2 });
+            let pts = [(2.0f32, 12.0f32), (6.0, 6.0), (10.0, 9.0), (14.0, 3.0)];
+            let mut pb = gpui::PathBuilder::stroke(gpui::px(theme::LINE_W));
+            for (k, (x, y)) in pts.iter().enumerate() { let p = gpui::point(gpui::px(gx + x), gpui::px(gy + y)); if k == 0 { pb.move_to(p) } else { pb.line_to(p) } }
+            if let Ok(p) = pb.build() { window.paint_path(p, ink); }
+            for (x, y) in &pts[1..3] { window.paint_quad(gpui::fill(gpui::Bounds::new(gpui::point(gpui::px(gx + x - 1.0), gpui::px(gy + y - 1.0)), gpui::size(gpui::px(2.0), gpui::px(2.0))), ink)); }
+            continue;
+        }
         let w = text_width(window, label, T_XS);
         text(window, cx, label, r.0 + (r.2 - w) / 2.0, r.1 + (r.3 - T_XS - 4.0) / 2.0, T_XS, hex(if lit { theme::WHITE } else { theme::FG }));
     }
@@ -220,8 +231,10 @@ impl Timeline {
 
     /// The header under (x, y) a dragged insert or plug-in would drop on, and the place among its inserts. A VCA has no
     /// plug-ins.
+    /// Over a track's lanes (Live: a device dropped on a track's clips), the place is after its last insert.
     pub(super) fn ins_target(&self, x: f32, y: f32, cx: &App) -> Option<InsOver> {
-        if x < 0.0 || x >= HEADER_W || y < self.view.top() { return None; }
+        if x < 0.0 || y < self.view.top() { return None; }
+        let on_lanes = x >= HEADER_W;
         let song = self.doc.as_ref()?.read(cx).song.clone();
         let (t, key, top) = if self.in_main(y) {
             let m = song.main.as_ref()?;
@@ -235,7 +248,13 @@ impl Timeline {
         if t.vca { return None; }
         let ins: Vec<inserts::Line> = self.data.painted.lock().unwrap().get(&key).map_or(vec![], |p| inserts::inserts_in(&p.lines).to_vec());
         let y0 = self.lines_y0(&key);
-        Some(InsOver { track: t.id.clone(), key, place: inserts::place_at(y - top, y0, &ins) })
+        let place = if on_lanes { ins.len() } else { inserts::place_at(y - top, y0, &ins) };
+        Some(InsOver { track: t.id.clone(), key, place })
+    }
+    /// Live's drop area: under the last track (not on Main), where a dropped plug-in or card makes a new track.
+    pub(super) fn below_tracks(&self, x: f32, y: f32) -> bool {
+        x >= 0.0 && y >= self.view.top() && !self.in_main(y) && self.track_row(y).is_none()
+            && y - self.view.top() + self.view.y_px >= self.data.rows.top(self.data.project.tracks.len())
     }
 
     /// A pressed insert moved: past 3 px it is a drag, and the place under the pointer shows.
@@ -278,17 +297,42 @@ impl Timeline {
         if let Some(doc) = self.doc.clone() { doc.update(cx, |d, cx| d.select_track(Some(to.track.clone()), cx)); }
     }
 
+    /// Live: an insert or card dropped under the last track moves (Option copies) to a new track of its track's kind.
+    pub(super) fn unit_to_new_track(&mut self, from: &str, unit: &str, name: &str, alt: bool, cx: &mut Context<Self>) {
+        let Some(song) = self.doc.as_ref().map(|d| d.read(cx).song.clone()) else { return };
+        let Some(f) = song.tracks.iter().chain(&song.returns).chain(&song.main).find(|t| t.id == from) else { return };
+        let midi = f.midi;
+        let n = song.tracks.iter().filter(|t| t.midi == midi && t.kind == "audio").count() + 1;
+        let track_name = format!("{} {n}", if midi { "MIDI" } else { "Audio" });
+        let last = song.tracks.iter().filter(|t| t.kind == "audio").last().map(|t| t.id.clone());
+        let (from, unit) = (from.to_string(), unit.to_string());
+        let what = if alt { format!("Copy {name} to New Track") } else { format!("Move {name} to New Track") };
+        let id = self.write(&what, cx, |e| {
+            let t = if midi { e.add_midi_track(&track_name, None, last.as_deref()) } else { e.add_track(&track_name, None, last.as_deref()) };
+            e.copy_unit_to(&from, &unit, &t, 0, !alt);
+            t
+        });
+        if let (Some(id), Some(doc)) = (id, self.doc.clone()) { doc.update(cx, |d, cx| d.select_track(Some(id), cx)); }
+    }
+
     /// A card from the device chain dragged over the timeline: where it would drop.
     pub(super) fn card_over(&mut self, pos: gpui::Point<gpui::Pixels>, inside: bool, cx: &mut Context<Self>) {
         let (ox, oy, _, _) = self.area.get();
-        let at = if inside { self.ins_target(f32::from(pos.x) - ox, f32::from(pos.y) - oy, cx) } else { None };
+        let (x, y) = (f32::from(pos.x) - ox, f32::from(pos.y) - oy);
+        let at = if inside { self.ins_target(x, y, cx) } else { None };
+        if inside && at.is_none() && self.below_tracks(x, y) { self.status("Drop here for a new track"); }
         if at != self.ins_over { self.ins_over = at; cx.notify(); }
     }
     /// A card from the device chain dropped on a track header.
     pub(super) fn card_dropped(&mut self, d: &crate::panels::devices::FxDrag, pos: gpui::Point<gpui::Pixels>, alt: bool, cx: &mut Context<Self>) {
         self.ins_over = None;
         let (ox, oy, _, _) = self.area.get();
-        let Some(to) = self.ins_target(f32::from(pos.x) - ox, f32::from(pos.y) - oy, cx) else { cx.notify(); return };
+        let (x, y) = (f32::from(pos.x) - ox, f32::from(pos.y) - oy);
+        let Some(to) = self.ins_target(x, y, cx) else {
+            if self.below_tracks(x, y) { self.unit_to_new_track(&d.track, &d.unit, &d.name, alt, cx); }
+            cx.notify();
+            return;
+        };
         self.drop_unit(&d.track, &d.unit, &d.name, &to, alt, cx);
         cx.notify();
     }
@@ -296,12 +340,17 @@ impl Timeline {
     pub(super) fn plugin_dropped(&mut self, d: &crate::panels::devices::PluginDrag, pos: gpui::Point<gpui::Pixels>, cx: &mut Context<Self>) {
         self.ins_over = None;
         let (ox, oy, _, _) = self.area.get();
-        let Some(to) = self.ins_target(f32::from(pos.x) - ox, f32::from(pos.y) - oy, cx) else { cx.notify(); return };
+        let (x, y) = (f32::from(pos.x) - ox, f32::from(pos.y) - oy);
         let Some(doc) = self.doc.clone() else { return };
+        let Some(to) = self.ins_target(x, y, cx) else {
+            if self.below_tracks(x, y) { let id = d.id.clone(); doc.update(cx, |_, cx| cx.emit(crate::panels::DocEvent::AddPluginOnNewTrack { id })); }
+            cx.notify();
+            return;
+        };
         let Some(t) = doc.read(cx).song.tracks.iter().chain(&doc.read(cx).song.main).find(|t| t.id == to.track).cloned() else { return };
         let index = inserts::chain_index(&t, to.place);
-        let id = d.id.clone();
-        doc.update(cx, |d, cx| { d.select_track(Some(to.track.clone()), cx); cx.emit(crate::panels::DocEvent::AddPlugin { id, index }); });
+        let (id, sound) = (d.id.clone(), d.sound.clone());
+        doc.update(cx, |d, cx| { d.select_track(Some(to.track.clone()), cx); cx.emit(crate::panels::DocEvent::AddPlugin { id, index, sound }); });
         cx.notify();
     }
 

@@ -1,11 +1,11 @@
 //! The overview above the ruler (M5 of the native parity audit; web overview.ts): the whole project, one thin line per
 //! track with its clips, the sections, the loop along the top, the playhead, and a blue box for what the timeline
-//! shows. Drag the box to scroll (it keeps its size), an end of it to zoom, click elsewhere to go there, double-click
-//! to fit the project. Cmd+Option+O shows or hides it (per person, prefs `overview`).
+//! shows. Drag the box to scroll (it keeps its size), an end of it to zoom, click elsewhere to go there, double-click to
+//! zoom the window as on the title bar (Leo 2026-12-02). Cmd+Option+O shows or hides it (per person, prefs `overview`).
 use super::{Timeline, BEATS_PER_BAR, MIN_PPB};
 use crate::kit::theme;
 use crate::overview::{self, Grab};
-use gpui::{canvas, div, fill, point, prelude::*, px, size, AnyElement, Bounds, Context, Hsla, MouseButton, MouseDownEvent,
+use gpui::{canvas, div, fill, prelude::*, px, AnyElement, Bounds, Context, Hsla, MouseButton, MouseDownEvent,
     MouseMoveEvent, MouseUpEvent, Pixels};
 use std::{cell::Cell, rc::Rc};
 
@@ -22,7 +22,7 @@ struct Picture {
     total: f64,
 }
 
-fn rect(x: f32, y: f32, w: f32, h: f32) -> Bounds<Pixels> { Bounds { origin: point(px(x), px(y)), size: size(px(w), px(h)) } }
+use crate::kit::bounds as rect;
 
 impl Timeline {
     /// The lanes' width in px.
@@ -41,11 +41,6 @@ impl Timeline {
     fn project_end(&self) -> f64 {
         self.data.project.tracks.iter().flat_map(|t| t.clips.iter()).map(|c| c.start_beats + c.len_beats).fold(4.0 * BEATS_PER_BAR, f64::max)
     }
-    /// The whole project in view (double-click on the strip).
-    pub(super) fn fit_project(&mut self) {
-        let e = self.project_end();
-        self.set_view(0.0, e * 1.02);
-    }
     pub(super) fn toggle_overview(&mut self, cx: &mut Context<Self>) {
         self.overview_on = !self.overview_on;
         crate::prefs::set("overview", serde_json::Value::Bool(self.overview_on));
@@ -53,8 +48,8 @@ impl Timeline {
     }
     fn strip_total(&self) -> f64 { overview::total(self.project_end(), self.view_range().1, self.ov_held) }
 
-    fn ov_down(&mut self, x: f32, clicks: usize, cx: &mut Context<Self>) {
-        if clicks >= 2 { self.ov_drag = None; self.fit_project(); cx.notify(); return; }
+    /// A press on the strip (a double-click zooms the window instead, as the title bar does).
+    fn ov_down(&mut self, x: f32, cx: &mut Context<Self>) {
         let (sx, w) = (self.ov_strip.get().0, self.ov_strip.get().1);
         let total = self.strip_total();
         let px_of = |b: f64| sx + (b / total) as f32 * w;
@@ -114,10 +109,14 @@ impl Timeline {
                     .id("overview-strip")
                     .flex_1()
                     .h_full()
-                    .on_mouse_down(MouseButton::Left, cx.listener(|this, ev: &MouseDownEvent, _, cx| this.ov_down(f32::from(ev.position.x), ev.click_count, cx)))
+                    .on_mouse_down(MouseButton::Left, cx.listener(|this, ev: &MouseDownEvent, window, cx| {
+                        // A double-click zooms the window, as on the toolbar (the Mac's title bar; Leo 2026-12-02).
+                        if ev.click_count == 2 { this.ov_drag = None; window.titlebar_double_click(); return; }
+                        this.ov_down(f32::from(ev.position.x), cx)
+                    }))
                     .on_mouse_move(cx.listener(|this, ev: &MouseMoveEvent, _, cx| {
                         if ev.pressed_button == Some(MouseButton::Left) { this.ov_move(f32::from(ev.position.x), cx); }
-                        let words = if this.ov_drag.is_some() { "" } else { "Overview: drag the blue box to scroll, an end of it to zoom · click elsewhere to go there · double-click: the whole project · Cmd+Option+O hides it" };
+                        let words = if this.ov_drag.is_some() { "" } else { "Overview: drag the blue box to scroll, an end of it to zoom · click elsewhere to go there · double-click zooms the window · Cmd+Option+O hides it" };
                         crate::info::canvas(cx, words);
                     }))
                     .on_mouse_up(MouseButton::Left, cx.listener(|this, _: &MouseUpEvent, _, cx| this.ov_up(cx)))
@@ -151,12 +150,20 @@ fn paint(p: &Picture, strip: &Rc<Cell<(f32, f32)>>, b: Bounds<Pixels>, window: &
         let c: Hsla = theme::c(if p.looped.on { theme::SEL_TIME } else { theme::FILL_4_SOLID });
         window.paint_quad(fill(rect(x(p.looped.s), oy + 2.0, x(p.looped.e) - x(p.looped.s), 2.0), c));
     }
-    // What the timeline shows: a blue box.
+    // What the timeline shows: everything outside it darkened, no frame (Leo 2026-12-02, O5 on the lab, as Logic).
     let (a, e) = (x(p.view.0), x(p.view.1)); // already on device pixels
     let bw = (e - a).max(2.0);
-    window.paint_quad(fill(rect(a, oy, bw, h), theme::c(theme::FILL_2)));
-    window.paint_quad(gpui::outline(rect(a + 1.0, oy + 1.0, (bw - 2.0).max(2.0), h - 2.0), theme::c(theme::ACCENT), gpui::BorderStyle::default()));
-    window.paint_quad(gpui::outline(rect(a, oy, bw, h), theme::c(theme::ACCENT), gpui::BorderStyle::default()));
-    // The playhead.
-    window.paint_quad(fill(rect(x(p.playhead), oy, 1.0, h), theme::c(theme::FG)));
+    let dim = theme::ca(theme::EDGE, 0.5);
+    if a > ox { window.paint_quad(fill(rect(ox, oy, a - ox, h), dim)); }
+    if a + bw < ox + w { window.paint_quad(fill(rect(a + bw, oy, ox + w - a - bw, h), dim)); }
+    // The playhead over the box, with a small cap as the ruler's (Leo 2026-12-02, "need cursor when zooming", picked
+    // "Playhead in the overview"): kept a pixel inside the strip so the box's edge never hides it at the project's start.
+    let ph = x(p.playhead).clamp(ox + 1.0, ox + w - 2.0);
+    window.paint_quad(fill(rect(ph, oy, 1.0, h), theme::c(theme::FG)));
+    let mut cap = gpui::PathBuilder::fill();
+    cap.move_to(gpui::point(px(ph - 3.5), px(oy)));
+    cap.line_to(gpui::point(px(ph + 4.5), px(oy)));
+    cap.line_to(gpui::point(px(ph + 0.5), px(oy + 5.0)));
+    cap.close();
+    if let Ok(path) = cap.build() { window.paint_path(path, theme::c(theme::FG)); }
 }
