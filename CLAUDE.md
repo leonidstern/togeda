@@ -1716,6 +1716,9 @@ auto-numbered split names, and pencil waveform repair.
 engine-media (`ENG-n`), collab-data (`CD-n`), automation (`AUT-n`), jams
 (`JAM-n`). Requirement IDs in code comments point there. They predate many
 decisions above: where they disagree, this file and the code win.
+`docs/specs/engine-behavior.md` (2026-12-03, Leo's nightly tests ask) is the engine's behavior spec (`EB-n`): the
+tests in `native/tests/engine/*_test.cpp` name its IDs and `engine_bench` its budgets; a change to engine behavior
+updates both.
 
 ## Other DAWs' manuals
 

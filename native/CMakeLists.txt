@@ -150,6 +150,12 @@ add_test(NAME media_test COMMAND media_test)
 add_executable(snapshot_test tests/engine/snapshot_test.cpp)
 target_link_libraries(snapshot_test PRIVATE daw_core)
 add_test(NAME snapshot_test COMMAND snapshot_test ${CMAKE_CURRENT_SOURCE_DIR}/tests/engine/snapshot_v1.bin)
+# The engine behavior spec's tests (docs/specs/engine-behavior.md, EB-*), one binary per area.
+foreach(t transport_loop_test routing_test tempo_midi_test plugin_stream_test render_accuracy_test)
+  add_executable(${t} tests/engine/${t}.cpp)
+  target_link_libraries(${t} PRIVATE daw_core)
+  add_test(NAME ${t} COMMAND ${t})
+endforeach()
 
 endif()  # TOGEDA_TESTS
 
@@ -164,6 +170,9 @@ target_link_libraries(player_bench PRIVATE daw_core)
 # Round 2 benches: snapshot parse and swap, stem passes, warp renders and live streams, decode, peaks, proxies, plug-in lanes.
 add_executable(round2_bench tests/engine/round2_bench.cpp)
 target_link_libraries(round2_bench PRIVATE daw_core daw_media)
+# The spec's performance budgets (EB-B*): CPU per block, plug-in lanes, export speed, MIDI, latency; JSON lines.
+add_executable(engine_bench tests/engine/engine_bench.cpp)
+target_link_libraries(engine_bench PRIVATE daw_core)
 endif()  # TOGEDA_TESTS
 
 if(TOGEDA_ENGINE_ONLY)

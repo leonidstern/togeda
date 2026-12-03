@@ -1,0 +1,132 @@
+# Engine behavior spec (EB)
+
+How Togeda's C++ engine (`native/rt`, `native/include/daw`) must behave, written as rules a test can check.
+Each rule says what a Pro Tools, Logic or Live user expects, where it comes from, and the test that checks it.
+Requirement IDs are `EB-<area><n>`; test files under `native/tests/engine/` name them in their checks.
+
+Units: frames at the engine rate (48 kHz unless a rule says otherwise). A block is what `Player::process` renders
+at once (at most 128 frames); a buffer is what the device asks for (64 to 2048, several blocks).
+
+Reference manuals (indexes in `docs/reference/`): Pro Tools Reference Guide (PT), Logic Pro User Guide (LP),
+Ableton Live 12 Manual (AL).
+
+## T. Transport
+
+| ID | Rule | Why (reference) |
+|----|------|-----------------|
+| EB-T1 | Play from frame P: the first output sample is song frame P. The engine adds no latency of its own when no plug-in is in the path. | PT "Playback starts at the cursor"; a DAW with no plug-ins is sample-exact to the timeline. |
+| EB-T2 | While playing, the position advances by exactly the frames rendered; after N blocks of any sizes adding to F, position = P + F. | No drift between the playhead and the audio (PT, LP). |
+| EB-T3 | The audio at frame X is the same whatever the block size and however the render is split (128, 64, 37, 1 frame blocks give identical samples, declick aside). | Buffer size changes latency only, never the sound (LP "I/O Buffer Size"). |
+| EB-T4 | With declick on, play, stop and a locate while playing fade over `kDeclick` (128 frames): no step in the output larger than the audio's own slope. Export leaves declick off and is the song exactly. | Ardour/PT declick the transport; bounces must not be faded. |
+| EB-T5 | Stop leaves the position exactly where the last heard sample was (no rounding to a block or beat). | Leo 2026-11-30 "should be exact moment"; Live and LP. |
+| EB-T6 | Stopped, the engine outputs silence and zero meters; it never reads clips. | All DAWs. |
+| EB-T7 | A locate while playing jumps on the next block; the audio after the jump is the song at the new frame. | PT/LP click in the ruler while playing. |
+| EB-T8 | An edit while playing (new snapshot) changes what is heard from the next block, crossfaded over `kDeclick` only where the audio under the playhead changed. | Leo 2026-11-29, live edits 7. |
+
+## L. Loop
+
+| ID | Rule | Why |
+|----|------|-----|
+| EB-L1 | With loop on and the playhead inside [start, end), playback reaches end and continues at start in the same block: no gap, no repeated or skipped frame, even when end falls mid-block. | Live/LP cycle: seamless loops. |
+| EB-L2 | A loop of any length, including shorter than a block and not a multiple of the block, plays exactly: frame k after the wrap is start + k. | Short loops in Live's Session View and LP cycle. |
+| EB-L3 | A playhead before the loop start plays through into the loop; one past the end plays on and does not wrap (LP/Live: cycle only affects a playhead that enters it). | LP "Cycle area"; AL "Loop Switch". |
+| EB-L4 | At the wrap, a sound that ends at loop end fades out under the start, and the loop start's downbeat plays at full level (not softened). | Player `fadeNewFull_`; LP cycle declick. |
+| EB-L5 | Turning the loop off while playing continues past the old end without a jump. Changing the loop bounds while playing takes effect at the next wrap. | Live, LP. |
+| EB-L6 | Looping N times gives N identical copies of the loop's audio (no drift, a block-size-independent result). | Loop recording relies on it. |
+
+## TM. Tempo map, bars and click
+
+| ID | Rule | Why |
+|----|------|-----|
+| EB-TM1 | Steady tempo: quarter at frame f = f * bpm / (60 * rate). | Definition. |
+| EB-TM2 | A step at frame F: before F the old tempo, from F the new; quarters are continuous across F. | PT tempo events; LP tempo track. |
+| EB-TM3 | A linear ramp from b0 to b1 between quarters q0 and q1: tempo is linear in quarters (beats), and frame-to-quarter is the integral (continuous, monotonic, invertible). | Leo: ramps move with the beats; LP tempo curves. |
+| EB-TM4 | Signature changes land on bar lines; `barAt` gives the bar start and the signature for any quarter. 6/8 counts eighths: a bar is 3 quarters. | PT meter events. |
+| EB-TM5 | Click: one hit per 1/den note, accent on each bar's first beat, sample-accurate (offset = the frame the beat falls on, rounded the same way at any block size). A beat on a block edge is heard exactly once. | PT Click; LP metronome. |
+| EB-TM6 | The click follows the tempo map (steps, ramps, signatures). | All three. |
+| EB-TM7 | Count-off length is N bars of the tempo and signature at the record start. | PT Countoff. |
+| EB-TM8 | The click never goes into exports, takes or meters (output only). | Leo 2026-12-02. |
+| EB-TM9 | Plug-ins see the tempo, bar and beat of each send block's first frame (`BridgeSendSlot` bpm, beat, bar, sig) from the tempo map. | VST3 ProcessContext / AU host callbacks. |
+
+## M. MIDI timing
+
+| ID | Rule | Why |
+|----|------|-----|
+| EB-M1 | A note on goes to the instrument at the exact frame of the note's start within its block; note off at its end. Same frames at any block size. | Sample-accurate MIDI (Live, LP, PT). |
+| EB-M2 | At one frame, note offs come before note ons (a repeated note retriggers rather than being cut), and controllers come after the offs and before the ons. | Every host. |
+| EB-M3 | Chase: after play or a locate into a long note, the instrument gets a note on at the play frame for every note sounding there, and each controller's value there (its last change before the frame, else its first value). | PT/LP MIDI chase; Live. |
+| EB-M4 | Nothing hangs: every note on gets a note off, also across a stop, a locate, a loop wrap or an edit that removes the note (`soundingPitches`, `held`). | Stuck notes are the classic DAW bug. |
+| EB-M5 | When a block has more events than fit, note offs are kept first, then ons, then controllers thinned to their latest value; order in time is kept; what's dropped is counted. | `fitEvents`. |
+| EB-M6 | At a loop wrap, notes still held at the loop end get their note off at the end frame, and the loop start's notes play at the start frame in the same block. | Live loop of a MIDI clip. |
+
+## P. Plug-in hosting (Bridge streams)
+
+| ID | Rule | Why |
+|----|------|-----|
+| EB-P1 | Latency compensation: a track's processed audio is heard at the same timeline frame as its dry audio would be, whatever the chain's latency (the bridge returns every sample at the position it went in). | PT ADC, LP PDC, Live delay compensation. |
+| EB-P2 | At play, the engine holds silence (`prepare` false) until each stream's first audio is back, at most `kCueMax`, then plays from the play frame. | Starting with plug-ins primed. |
+| EB-P3 | A block that is not back in time plays the track dry for that quantum and counts one dropout per run; never silence (a return plays silence: a dry reverb return would double the tracks). | Host critique 3. |
+| EB-P4 | A play starts its epoch `kPreroll` before the play frame so reverbs and delays ring at the first heard sample. A soft restart while playing (a locate, a loop change) keeps the plug-ins' state and leads in by one `kBridgeBlock`; outboard gear with a cue keeps the full pre-roll. | PT pre-roll. |
+| EB-P5 | A loop change the stream can follow keeps the stream (no restart, plug-in state kept); a change it can't follow restarts with the soft flag. | Leo 2026-11-29 live edits 6/9. |
+| EB-P6 | A send block carries the instrument's note and controller events at their frames within the block (EB-M1 for plug-ins). | Instruments. |
+| EB-P7 | Routing levels: a return or a track others play into waits for its sources' processed audio, so a chain of N plug-in levels plays correctly (each level is one more round trip ahead). Main's plug-ins hear every processed track. | Pro Tools aux/bus chains. |
+| EB-P8 | A plug-in that adds gain 1 and latency L leaves the mix bit-identical to no plug-in (once primed). | Null test, what PT users run. |
+
+## R. Routing and mixing
+
+| ID | Rule | Why |
+|----|------|-----|
+| EB-R1 | Fader law: 0.8 → 0 dB, 1 → +6 dB, about -60 dB just above 0.001, silence at 0.001 and below. | values.ts; Live's fader. |
+| EB-R2 | Pan is a balance law, unity at center: a centered stereo track is unchanged; full left leaves the left channel at unity and silences the right. | Live/LP stereo balance. |
+| EB-R3 | Solo (Live's rules): a soloed track silences the others and their sends; returns stay audible. A soloed return silences other returns and unsoloed tracks' own outputs; sends into it keep running. | AL "Solo"; PT solo-in-place. |
+| EB-R4 | Mute on a track others play into silences them too; solo keeps every track a soloed one plays into or that plays into it. | Live groups. |
+| EB-R5 | A route that would close a loop is dropped (in track order) and that track plays to Main. | No feedback (PT won't allow it either). |
+| EB-R6 | Pre-fader sends ignore the fader and pan; post-fader sends follow both. | PT/LP send modes. |
+| EB-R7 | Automation is straight lines between points, flat before the first and after the last. The engine reads a lane at each block's two ends and ramps between (player.h), so it is exact at block edges; inside a block that holds a lane corner, or on a volume lane (the fader law isn't linear), the result depends on the block grid (open: see Known issues). | AUT spec; all DAWs. |
+| EB-R8 | Fader, pan, send, mute and solo changes ramp (no zipper or click): faders, pans and sends follow a 5 ms time constant; mute and solo gates are linear over 256 frames. | Ardour declicked gain. |
+| EB-R9 | Summing is plain float addition: N identical tracks at unity sum to N times one (no hidden limiter or normalising). | Leo: no master limiter. |
+| EB-R10 | VCA gain multiplies its members' faders; a VCA lane automates it. | PT VCAs. |
+
+## X. Render and export accuracy
+
+| ID | Rule | Why |
+|----|------|-----|
+| EB-X1 | An export of the mix is the playback of the song with declick and live controls off, sample for sample. | "What you hear is what you get" (PT Bounce, LP Bounce). |
+| EB-X2 | Every file starts at frame 0 and has `exportLength` frames (to the last clip end). | MVP rule; files line up in another DAW. |
+| EB-X3 | AsHeard stems of every track and return that reach Main sum to the mix (float tolerance). | LP "Bounce all tracks"; stems null against the mix. |
+| EB-X4 | ForMixing stems are pre-fader, pre-pan, unity; a track whose clips read one channel exports mono. | Export review. |
+| EB-X5 | 24-bit and 32-bit float: no dither, 24-bit clamps at full scale; 16-bit adds TPDF dither of ±1 LSB, the same noise every export. Overs are counted. | PT/LP bounce options. |
+| EB-X6 | WAV headers are valid (PCM 16/24, float with fact), RF64 past 4 GB. | Interop. |
+| EB-X7 | 48 → 44.1 kHz: length = ceil(in * 441 / 480), no delay (a click at frame n lands at n * 44100 / 48000), flat to 20 kHz, ≥ 80 dB stop band. | Files line up. |
+| EB-X8 | Loudness: a 997 Hz sine at -20 dBFS on both channels reads -20.0 ±0.1 LUFS integrated; true peak of a 0 dBFS sine ≤ +0.1 dBTP above its sample peak at 48 kHz for a quarter-rate sine. | ITU-R BS.1770-4, EBU Tech 3341 test signals. |
+| EB-X9 | An export is deterministic: two runs give the same bytes. | Same file twice (render torture). |
+
+## B. Performance budgets (benchmarks, nightly)
+
+Measured by `native/tests/engine/engine_bench.cpp`, one JSON line per measure for the nightly run's perf.json.
+Budgets are guards a nightly run fails on; numbers are recorded night to night.
+
+| ID | Measure | Budget (CI Mac Studio / Linux runner) |
+|----|---------|----------------------------------------|
+| EB-B1 | Player::process, 128-frame block, 16 / 64 / 256 stereo tracks with clips, fades, automation and two returns: mean and p99 µs per block | p99 under 25% of the block's real time (667 µs of 2,667 µs) at 256 tracks (254 tracks + 2 returns: kMaxTracks counts returns) |
+| EB-B2 | The same at 64-frame blocks (buffer 64) | p99 under 333 µs (25% of 1,333 µs) at 64 tracks |
+| EB-B3 | BridgeStreams::prepare + Player::process with 16 / 63 plug-in lanes (kBridgeLinks 64 incl. a return) (instant fake bridge) | p99 under 25% of the block |
+| EB-B4 | Export of a 64-track, 3-minute song: real-time factor | ≥ 50x real time |
+| EB-B5 | MIDI: noteEvents for a track of 10,000 notes, per block | p99 under 20 µs |
+| EB-B6 | Engine latency: frames from Play to the first song sample with no plug-ins | 0 frames (EB-T1) |
+| EB-B7 | Plug-in cue at Play with a chain latency of L (fake bridge answering at once) | ≤ L + 2 blocks + kBridgeBlock, never over kCueMax |
+| EB-B8 | No allocation on the audio thread in any of the above (rt_alloc.h hooks) | 0 |
+
+## Known issues found by these tests
+
+- **Automation depends on the block grid (EB-R7, EB-X1).** Volume and pan lanes and clip gain lines are read at
+  each block's ends and ramped straight between them. An export on the 128-frame grid matches playback at 128-frame
+  blocks exactly, but playback at a 64-sample buffer, or an export of a range that doesn't start on the grid, differs
+  by up to 3e-3 (about -50 dB) under a moving volume lane, and about 2e-6 under a clip gain line.
+  `render_accuracy_test` reports it as KNOWN BUG. Fix option: read lanes on a fixed 128-frame grid of timeline
+  frames (or per sample on a volume lane's corners), so every block size gives the same samples.
+- **A click on a tempo step inside a block landed late (EB-TM5/TM6). Fixed.** `clickHits` placed a beat by a
+  straight line through the block, so a beat on a tempo step inside the block came up to several frames late (4 at a
+  37-frame block, 120 → 60 BPM). It now finds the frame from the tempo map (`native/rt/metronome.cpp`).
+- **A note off with no note on (EB-M3, open, harmless).** Chasing at a frame where a note ends exactly sends that
+  note's off at the play frame, though its on was never sent. Instruments ignore it.
