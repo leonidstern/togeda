@@ -2085,10 +2085,10 @@ static int deviceTest(int argc, char** argv) {
     if (!side.empty()) {
         Decoded d;
         if (!decodeAny(side, d)) return std::printf("{\"error\":\"the sidechain is not audio\"}\n"), 2;
-        for (size_t i = 0; i < sl.size() && i < d.frames; ++i) { sl[i] = d.planar[i]; sr[i] = d.channels > 1 ? d.planar[d.frames + i] : sl[i]; }
+        for (size_t i = 0; i < signalEnd && i < d.frames; ++i) { sl[i] = d.planar[i]; sr[i] = d.channels > 1 ? d.planar[d.frames + i] : sl[i]; }
     } else {
         const size_t beat = size_t(60.0 / bpm * rate), len = size_t(0.12 * rate);
-        for (size_t b = 0; b < sl.size(); b += beat)
+        for (size_t b = 0; b < signalEnd; b += beat)  // none in the tail, so what rings there is the device's
             for (size_t i = 0; i < len && b + i < sl.size(); ++i) sl[b + i] = sr[b + i] = float(0.8 * std::exp(-double(i) / (0.04 * rate)) * std::sin(2 * M_PI * 60 * double(i) / rate));
     }
     const int nMods = dev->mods();

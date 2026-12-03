@@ -690,7 +690,14 @@ impl Device {
     }
     pub fn hears_sidechain(&self) -> bool { self.read_names().iter().any(|n| n == "sidechain") }
     /// A modulator reading the track's notes (the engine plays it the notes wherever it sits).
-    pub fn hears_notes(&self) -> bool { self.kind == "modulator" && self.read_names().iter().any(|n| PLAY_NAMES.contains(&n.as_str()) || n == "cc") }
+    pub fn hears_notes(&self) -> bool {
+        if self.kind != "modulator" { return false; }
+        let mut calls = vec![];
+        for b in &self.blocks { for (_, a) in &b.inputs { expr::calls(a, &mut calls); } }
+        for (_, a) in &self.mods { expr::calls(a, &mut calls); }
+        for d in &self.displays { if let Some(a) = &d.value { expr::calls(a, &mut calls); } }
+        calls.iter().any(|c| c == "cc") || self.read_names().iter().any(|n| PLAY_NAMES.contains(&n.as_str()))
+    }
     /// Knobs nothing reads: they would do nothing on the card (`check` says so).
     pub fn unused_params(&self) -> Vec<String> {
         let names = self.read_names();
@@ -1166,6 +1173,13 @@ rate = 0.25
         assert!(bad("p = { kind = \"dial\" }").contains("meter, scope or xy"));
         assert!(bad("p = { kind = \"meter\", value = \"zz\" }").contains("unknown name"));
         assert!(bad("p = { kind = \"meter\", value = \"in\", range = [1, 0] }").contains("[low, high]"));
+    }
+
+    #[test]
+    fn a_modulator_reading_only_a_controller_hears_notes() {
+        let d = read("name = \"Wheel\"\nkind = \"modulator\"\n[mods]\nwheel = \"cc(1)\"\n").unwrap();
+        assert!(d.hears_notes());
+        assert!(d.blocks.is_empty(), "{}", d.program(None));
     }
 
     #[test]

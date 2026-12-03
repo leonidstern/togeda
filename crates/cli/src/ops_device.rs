@@ -369,7 +369,7 @@ fn set_values(d: &Device, a: &Args) -> Result<Vec<f64>> {
         let p = &d.params[i];
         let plain = match p.choices.iter().position(|c| c.eq_ignore_ascii_case(x.trim())) {
             Some(c) => p.min + c as f64,
-            None => x.trim().parse::<f64>().map_err(|_| anyhow!("--set {id}: `{x}` is a number{}", if p.choices.is_empty() { String::new() } else { format!(" or one of {}", p.choices.join(", ")) }))?,
+            None => x.trim().parse::<f64>().ok().filter(|v| v.is_finite()).ok_or_else(|| anyhow!("--set {id}: `{x}` is a number{}", if p.choices.is_empty() { String::new() } else { format!(" or one of {}", p.choices.join(", ")) }))?,
         };
         v[i] = p.norm(plain);
     }

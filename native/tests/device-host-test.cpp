@@ -475,6 +475,38 @@ int main() {
             check(p && has(got, 0, 0x90, 60, 100) && has(got, 6000, 0x80, 60, -1) && has(got, 6000, 0x90, 60, 100) && !has(got, 12000, 0x80, 60, -1) && has(got, 18000, 0x80, 60, -1),
                   "a MIDI device's notes on one pitch: the next starts it again, only the last off ends it");
         }
+        // A reset right after a steal: the stolen voice's fade doesn't play on into silence.
+        {
+            auto p = makeDevice(kSine, 48000, 128, err);
+            if (p) play(*p, 2048, {msg(0, 0x90, 69, 127), msg(1000, 0x90, 76, 127), msg(2011, 0x90, 81, 127)});
+            if (p) p->reset();
+            auto after = p ? play(*p, 512, {}) : std::vector<float>{};
+            check(p && after.size() == 512 && peak(after, 0, 512) < 1e-6f, "a reset ends a stolen voice's fade");
+        }
+        // Long notes flooding in: every note sent has room for its off, none is left hanging.
+        {
+            const std::string longer =
+                "TDV1\nname Long\nkind midi\nnode rule 1\nin 0 vn\nin 1 vv\nin 2 k0\nin 3 k1\nin 4 k64\nsource\n";
+            auto p = makeDevice(longer, 48000, 128, err);
+            std::vector<MidiEvent> in;
+            for (int i = 0; i < 1500; ++i) in.push_back(msg(i, 0x90, uint8_t(36 + i % 48), 100));
+            auto got = p ? made(*p, 4096, in) : std::vector<MidiEvent>{};
+            int ons = 0;
+            for (const auto& e : got) ons += (e.status & 0xf0) == 0x90;
+            check(p && ons > 0 && ons <= 512, "a full queue takes a note only with room for its off");
+        }
+    }
+    {  // ---- a modulator with no blocks at all, only a controller ----
+        auto p = makeDevice("TDV1\nname Wheel\nkind modulator\nmod wheel k1 cc\nsource\n", 48000, 512, err);
+        check(p != nullptr, "a modulator of mods only loads");
+        if (p) {
+            std::vector<float> l(512, 0.3f), r(512, -0.3f);
+            BlockTime t;
+            t.rate = 48000;
+            p->process(l.data(), r.data(), 512, t);
+            float out[kMaxMods * kModSteps] = {};
+            check(p->modOut(out, kMaxMods, kModSteps) == 4 && l[0] == 0.3f, "it runs with no output block");
+        }
     }
     {  // ---- a modulator: its sound passes, its outputs come a step every 128 frames (DEV-13) ----
         const std::string m =

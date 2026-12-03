@@ -585,6 +585,7 @@ public:
         chBend_.fill(0), chPress_.fill(0), chSlide_.fill(0);
         cc_.fill(0), keys_.fill(false);
         down_ = 0, lastVel_ = 0;
+        steal_[0] = steal_[1] = 0;
     }
 
     // A new program takes the notes still held, so a new version while a chord is down keeps sounding.
@@ -822,10 +823,13 @@ private:
                 const double d = beats(evalExpr(r.in[2], v, 0), bpm);
                 // Its own length in beats (0: as long as the played note, or the arp step).
                 const double own = beats(evalExpr(r.in[4], v, 0), bpm);
+                // Room for its note-off too, else the note isn't sent (an on with no off would hang).
+                const bool timed = own > 0 || len > 0;
+                if (nq_ + (timed ? 2 : 1) > kQueue || (!timed && pl->n >= kPerNote)) continue;
                 schedule(at + d, uint8_t(0x90 | ch), uint8_t(np), uint8_t(nv));
                 if (own > 0) schedule(at + d + std::max(1.0, own), uint8_t(0x80 | ch), uint8_t(np), 0);
                 else if (len > 0) schedule(at + d + len, uint8_t(0x80 | ch), uint8_t(np), 0);
-                else if (pl->n < kPerNote) { pl->pitch[pl->n] = uint8_t(np); pl->delay[pl->n] = d; ++pl->n; }
+                else { pl->pitch[pl->n] = uint8_t(np); pl->delay[pl->n] = d; ++pl->n; }
             }
         }
     }
@@ -973,7 +977,8 @@ private:
                 run(nd, st[n], inv, out[n]);
             }
         }
-        return out[size_t(std::max(p.output, 0))];  // a modulator has none: its caller doesn't read it
+        static const std::array<double, 2> none{0.0, 0.0};  // a modulator has no output block (maybe no blocks)
+        return p.output >= 0 && size_t(p.output) < out.size() ? out[size_t(p.output)] : none;
     }
 
     void clearVoice(size_t k) DAW_NONBLOCKING {

@@ -436,7 +436,9 @@ bool processSlot(Slot& s, float* left, float* right, int frames, const BlockTime
             bool before = false;
             for (size_t j = 0; j < i; ++j) before = before || s.modsIn[j].index == m.index;
             if (before) continue;
-            float base = m.base;
+            float base = m.base;  // the first readable base among the knob's links
+            for (size_t j = i + 1; j < s.modsIn.size() && !std::isfinite(base); ++j)
+                if (s.modsIn[j].index == m.index) base = s.modsIn[j].base;
             for (const auto& a : s.automation)
                 if (a.index == m.index) base = laneValue(a.pts, bt.sample);
             if (!std::isfinite(base)) continue;

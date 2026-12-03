@@ -296,7 +296,7 @@ out = { kind = "mix", dry = "in", wet = "sat * db(-duck * env * 4)" }
   choice knob reads as its index from 0 (`mode == 1` is "Tape"). `history` and `counter` blocks build your own
   filters and step sequencers; `record` loops what it took. To cut lows hard, chain two `hp` filters (an `lp`
   taken away from the signal leaves most of them). To test a switch that should flip mid-signal, try a copy
-  reading `beat` instead (`repeat = "beat > 2 ? 1 : 0"`).
+  reading `beat` instead (a sample's `loop = "beat > 2 ? 1 : 0"`).
 - **Sidechain.** A device that reads `sidechain` hears another track's clips, before its plug-ins, fader and
   mute (as a key input in Live or Pro Tools: a muted "ghost" kick still ducks, its fader doesn't change how much): `togeda device <p> <track> sidechain <n> Kick` (`none` turns it off). Its card has a Sidechain
   button for the person. Use `compress` with `key = "sidechain"` or a `follower` on `sidechain` for ducking.
