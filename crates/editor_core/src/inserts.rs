@@ -230,6 +230,11 @@ pub fn height(base: f32, n: usize, main: bool) -> f32 {
     base.max(Y0 - GAP + if main { MAIN_EXTRA } else { 0.0 } + n as f32 * STEP)
 }
 
+/// Main's header height, the same whatever its chain holds (Leo 2026-12-03, "do same as live do"): as in Live, Main's
+/// plug-ins live in Track View, not as lines in its header, so a long Main chain never takes the tracks' room. One
+/// line's room under the loudness line keeps space for the automation pickers.
+pub fn main_height(base: f32) -> f32 { height(base, 1, true) }
+
 /// The key Main's number of inserts goes under in `counts` (the mixer's `MAIN_ID`).
 pub const MAIN_KEY: &str = "master";
 
@@ -367,6 +372,12 @@ mod tests {
         assert_eq!(add_at(ADD_X + 52.0 + 1.0, y, h, false), None); // the gap
         assert_eq!(add_at(ADD_X + 3.0, 2.0, h, false), None);
         assert!(a.0 + a.2 <= crate::header::W, "all four fit in the corner");
+    }
+    #[test]
+    fn mains_row_is_as_tall_as_a_track_with_one_line() {
+        use super::*;
+        assert_eq!(main_height(64.0), height(64.0, 1, true), "the same height with any number of plug-ins");
+        assert!(main_height(64.0) >= Y0 + MAIN_EXTRA + AUTO_EXTRA, "room for the name, the loudness line and the pickers");
     }
     #[test]
     fn a_header_fits_its_lines_as_the_web() {

@@ -74,7 +74,7 @@ impl Timeline {
         let mut up = t.parent.clone();
         while let Some(p) = up {
             let Some(g) = song.tracks.iter().find(|x| x.id == p) else { break };
-            groups.insert(0, g.color as u32);
+            groups.insert(0, project::PALETTE[g.color.rem_euclid(12) as usize]); // the doc keeps an index, the header paints RGB
             up = g.parent.clone();
             if groups.len() > 16 { break; }
         }

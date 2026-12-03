@@ -337,8 +337,8 @@ pub(super) fn paint_track(window: &mut Window, cx: &mut App, t: &project::Track,
     Painted { indent, name: (name_x, name_w, name_h), chips, y0, lines, io, across: xs }
 }
 
-/// Main's header (Headers.tsx MasterRow): the name with its loudness under it, Main's inserts one per line, Mono and
-/// Bypass where a track has its number and S, the volume box under Mono, then the meter.
+/// Main's header, as Live's Main track: the name with its loudness under it, Mono and Bypass where a track has its
+/// number and S, the volume box under Mono, then the meter. Its plug-ins are in Track View (a click on the header).
 #[allow(clippy::too_many_arguments)]
 pub(super) fn paint_main(window: &mut Window, cx: &mut App, i: &HeadIn, checks: (bool, bool), loud: Option<[f64; 4]>, ox: f32, y: f32, h: f32) -> Painted {
     window.paint_quad(fill(rect(ox, y, HEADER_W, h), hex(theme::FILL_1_SOLID)));
@@ -358,8 +358,8 @@ pub(super) fn paint_main(window: &mut Window, cx: &mut App, i: &HeadIn, checks: 
     }
     if let Some((r, mode)) = i.auto { lanes::paint::picker(window, cx, r, mode, ox, y + inserts::MAIN_EXTRA); }
     let y0 = inserts::Y0 + inserts::MAIN_EXTRA + if i.auto.is_some() { inserts::AUTO_EXTRA } else { 0.0 };
-    let lines = inserts::fit(i.inserts, &[], inserts::room(h, y0), true, false);
-    paint_lines(window, cx, &lines, ox, y, y0, 0.0, false, i.drop);
+    // No plug-in lines (Leo 2026-12-03, "do same as live do"): Main's chain is in Track View, as Live's Main track.
+    let lines = vec![];
     for (r, on, word) in [(hd::MONO, checks.0, "Mono"), (hd::BYPASS, checks.1, "Bypass")] {
         let b = at(ox, y, r);
         boxed(window, b, hex(if on { theme::ACCENT } else { theme::FILL_2 }));
