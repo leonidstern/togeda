@@ -629,6 +629,11 @@ impl BrowserPanel {
         self.selected = self.rows(cx).into_iter().find(|r| r.group.is_none() && r.title == title).map(|r| r.key);
         cx.notify();
     }
+    /// Shows collection `i` in the list (a click on its name in the sidebar, or Space on it).
+    pub fn show_collection(&mut self, i: usize, cx: &mut Context<Self>) {
+        self.coll = Some(i); self.inside = None; self.selected = None; cx.notify();
+    }
+
     pub fn close_inside(&mut self, cx: &mut Context<Self>) {
         let Some((id, _)) = self.inside.take() else { return };
         self.selected = Some(format!("pl:{id}"));
@@ -987,7 +992,7 @@ impl BrowserPanel {
 }
 
 impl Render for BrowserPanel {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let searching = !self.query.trim().is_empty();
         let rows = self.rows(cx);
         let song_counts: Vec<(Section, usize, String)> = {
@@ -1019,18 +1024,24 @@ impl Render for BrowserPanel {
         // uniform_list draws every row at one height: with second lines, headers take that height too.
         let tall = rows.iter().any(|r| r.sub.is_some());
 
-        let preview = self.section == Section::Library || inside.is_some() || self.playing.is_some();
+        // The preview bar shows where something can play: My Library, a selected file of it (a search from
+        // anywhere finds them too), or while a preview plays.
+        let picked_sound = self.selected.as_ref().and_then(|k| rows.iter().find(|r| &r.key == k)).is_some_and(|r| Self::sound_of(&r.what).is_some());
+        let preview = self.section == Section::Library || picked_sound || self.playing.is_some();
         let crumb = inside.clone().map(|(p, src)| {
             let mut sel = crate::kit::Select::new("inside-src", src.label()).small().fit().info("Where its sounds come from");
             for x in self.sources(&p, cx) { sel = sel.option(x.label(), x.label()); }
             let me = cx.entity().downgrade();
+            let back_me = me.clone();
+            let back_press: std::rc::Rc<dyn Fn(&mut Window, &mut App)> = std::rc::Rc::new(move |_, cx| { back_me.update(cx, |b, cx| b.close_inside(cx)).ok(); });
+            let back_fh = crate::kit::focus::handle(&"inside-back".into(), window, cx);
             div().flex().items_center().gap(theme::sp(2.)).px(theme::sp(2.)).h(px(theme::H_CTL_SM)).flex_none()
-                .child(crate::info::tip(div().id("inside-back"), "Back to the plug-ins").role(gpui::Role::Button).aria_label("Back to Plug-ins")
+                .child(crate::kit::focus::control(crate::info::tip(div().id("inside-back"), "Back to the plug-ins").role(gpui::Role::Button).aria_label("Back to Plug-ins")
                     .flex().items_center().gap(theme::sp(1.)).px(theme::sp(1.)).rounded(px(theme::R1)).cursor_pointer()
                     .hover(|st| st.bg(theme::ca(theme::WHITE, 0.06)))
                     .text_size(px(theme::T_SM)).text_color(theme::c(theme::FG_2)).child("‹")
                     .child(div().font_weight(FontWeight::MEDIUM).text_color(theme::c(theme::FG)).child(p.name.clone()))
-                    .on_click(cx.listener(|this, _, _, cx| this.close_inside(cx))))
+                    .on_click(cx.listener(|this, _, _, cx| this.close_inside(cx))), &back_fh, window, cx, Some(back_press)))
                 .child(div().flex_1())
                 .child(sel.on_change(move |v, _, cx| {
                     let pick = [Src::Lib, Src::Own, Src::Mine].into_iter().find(|x| x.label() == v.as_ref());
@@ -1060,26 +1071,42 @@ impl Render for BrowserPanel {
                 let none = searching && n == 0;
                 let words = if shown.is_empty() { s.name().to_string() } else { format!("{} · {shown}", s.name()) };
                 let count = if s == Section::Plugins && scanning && !shown.is_empty() { format!("{shown}…") } else { shown };
-                side_item(s.name().into(), on, none, format!("{words}: click to show it")).aria_label(s.name())
+                let id: gpui::ElementId = s.name().into();
+                let fh = crate::kit::focus::handle(&id, window, cx);
+                let me = cx.entity().downgrade();
+                let press: std::rc::Rc<dyn Fn(&mut Window, &mut App)> = std::rc::Rc::new(move |_, cx| { me.update(cx, |b, cx| b.set_section(s, cx)).ok(); });
+                let el = side_item(id, on, none, format!("{words}: click to show it")).aria_label(s.name())
                     .child(div().flex_1().min_w_0().child(s.name()))
                     .child(div().flex_none().text_size(px(theme::T_MICRO)).text_color(theme::c(theme::FG_3)).child(count))
                     .on_click(cx.listener(move |this, _, _, cx| this.set_section(s, cx)))
-                    .when(s == Section::Plugins, |d| d.on_mouse_down(gpui::MouseButton::Right, cx.listener(|this, ev: &gpui::MouseDownEvent, window, cx| this.side_menu(MenuOn::PluginsSource, ev.position, window, cx))))
+                    .when(s == Section::Plugins, |d| d.on_mouse_down(gpui::MouseButton::Right, cx.listener(|this, ev: &gpui::MouseDownEvent, window, cx| this.side_menu(MenuOn::PluginsSource, ev.position, window, cx))));
+                crate::kit::focus::control(el, &fh, window, cx, Some(press))
             }))
             .child(side_label("Collections"))
             .children(coll_counts.into_iter().map(|(i, n, name)| {
                 let on = !searching && self.coll == Some(i);
                 let words = if n > 0 { format!("{name} · {n}: click to show it") } else { format!("{name}: empty. Right-click a plug-in, or press {} on one, to put it here.", i + 1) };
-                side_item(("collection", i).into(), on, n == 0, words).aria_label(name.clone())
+                let id: gpui::ElementId = ("collection", i).into();
+                let fh = crate::kit::focus::handle(&id, window, cx);
+                let me = cx.entity().downgrade();
+                let press: std::rc::Rc<dyn Fn(&mut Window, &mut App)> = std::rc::Rc::new(move |_, cx| { me.update(cx, |b, cx| b.show_collection(i, cx)).ok(); });
+                // While its name is a field, the field takes the mouse and the keys (no Tab stop on the row).
+                let editing = self.renaming.as_ref().is_some_and(|r| r.0 == i);
+                let el = side_item(id, on, n == 0, words).aria_label(name.clone())
                     .child(div().flex_none().size(theme::sp(2.5)).rounded(px(theme::R1)).bg(theme::c(COLLECTION_COLORS[i])).when(n == 0 && !on, |d| d.opacity(0.45)))
                     .child(match self.renaming.as_ref().filter(|r| r.0 == i) { Some((_, f)) => div().flex_1().min_w_0().child(f.clone()), None => div().flex_1().min_w_0().child(name) })
                     .on_mouse_down(gpui::MouseButton::Right, cx.listener(move |this, ev: &gpui::MouseDownEvent, window, cx| this.side_menu(MenuOn::Collection(i), ev.position, window, cx)))
                     .when(n > 0, |d| d.child(div().flex_none().text_size(px(theme::T_MICRO)).text_color(theme::c(theme::FG_3)).child(n.to_string())))
                     .on_click(cx.listener(move |this, ev: &gpui::ClickEvent, window, cx| {
                         // A double-click renames it, as the guide says.
-                        if ev.click_count() >= 2 { return this.rename_collection(i, window, cx); }
-                        this.coll = Some(i); this.inside = None; this.selected = None; cx.notify();
-                    }))
+                        // A double-click inside its open field selects words there and keeps what was typed.
+                        if ev.click_count() >= 2 {
+                            if !this.renaming.as_ref().is_some_and(|r| r.0 == i) { this.rename_collection(i, window, cx); }
+                            return;
+                        }
+                        this.show_collection(i, cx);
+                    }));
+                if editing { el } else { crate::kit::focus::control(el, &fh, window, cx, Some(press)) }
             }));
 
         div()

@@ -279,7 +279,7 @@ follow, add one line here in the same PR.
   the Bitwig icon row and the R5 pills): Live 12's sidebar of names (Sources, then the five Collections with counts;
   right-click Rescan Plug-ins / Rename Collection…) beside the results at the same 280 px, filters as chips (+ Filter),
   no "Plug-ins" head or "ready" line, Racks only when there are some, a plug-in's format only when it's there twice,
-  projects one line (Open / "2 h"), the preview bar only in My Library and inside a plug-in. Rows are
+  projects one line (Open / "2 h"), the preview bar only in My Library and on a selected file of it. Rows are
   `kit::ListRow::compact()`: 18 px, 12 px words, fill-3 selected (Medium), the 2 px color bar kept, rows touching.
 - The arrow cursor on buttons and controls, as on a Mac (Leo 2026-12-02, recs of the UI map); the pointing hand
   only on links. A muted or Inactive track's clips fade like a muted clip; selected time is solid light blue

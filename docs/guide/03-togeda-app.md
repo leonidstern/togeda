@@ -640,8 +640,7 @@ selected.
   from your own Spectrasonics library), **Its Presets** (its preset files, the
   ones Logic and the plug-in save) and **Mine** (your saved presets): pick
   one at the top right. The search finds sounds inside it. **‹** before the
-  plug-in's name goes back. A click on a sound plays it to you in the
-  preview bar at the bottom.
+  plug-in's name goes back.
 - **Add a plug-in with a sound:** drag the sound onto a track or into Track
   View, or double-click it to add it to the selected track. The plug-in is
   added, and the sound goes in as soon as it plays, as if you had picked it
