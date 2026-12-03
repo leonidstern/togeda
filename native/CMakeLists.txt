@@ -311,7 +311,8 @@ if(APPLE)
 endif()
 # plug_host/: plug-ins, their chains, helpers' shared memory, scans and outboard gear.
 daw_native_library(daw_plugin_host plugin_host/Chain.cpp plugin_host/Spectrum.cpp plugin_host/Hardware.cpp
-  plugin_host/RemoteHost.cpp plugin_host/TestHost.cpp plugin_host/DeviceHost.cpp plugin_host/Scan.cpp plugin_host/Workgroup.cpp)
+  plugin_host/RemoteHost.cpp plugin_host/TestHost.cpp plugin_host/DeviceHost.cpp plugin_host/Scan.cpp plugin_host/CachePath.cpp
+  plugin_host/Workgroup.cpp)
 target_link_libraries(daw_plugin_host PUBLIC daw_base daw_realtime daw_io)
 # services/: what the socket and the C interface offer. The native engine (NativeEngine.h) is Togeda's own C++
 # engine and media code played through io/.
@@ -452,17 +453,6 @@ if(TOGEDA_TESTS)
     add_dependencies(clap-host-test test-clap-delay)
     add_test(NAME clap-host-test COMMAND clap-host-test ${CMAKE_BINARY_DIR}/test-clap)
     set_tests_properties(clap-host-test PROPERTIES LABELS bridge)
-  endif()
-  if(APPLE)
-    # Scan.cpp (the shared cache path RemoteHost reads) pulls in the format hosts and their windows.
-    foreach(t remote-host-test clap-host-test)
-      if(TARGET ${t})
-        target_sources(${t} PRIVATE ${MAC_PLUGIN_SOURCES})
-        target_compile_definitions(${t} PRIVATE DAW_BRIDGE_AU=1)
-        target_compile_options(${t} PRIVATE $<$<COMPILE_LANGUAGE:OBJCXX>:-fobjc-arc>)
-        target_link_libraries(${t} PRIVATE ${MAC_FRAMEWORKS})
-      endif()
-    endforeach()
   endif()
   add_test(NAME chain-safety-test COMMAND chain-safety-test)
   add_test(NAME device-host-test COMMAND device-host-test)
