@@ -4,7 +4,7 @@
 //! white), the lane as a filled curve with a dot per note (P2 on the component lab, Leo 2026-12-02). Colors and sizes come
 //! from the kit's tokens; the pixel positions come from `layout::Geom`, the same numbers a click is tested against.
 use super::layout::*;
-use super::ops::{lane_of, Lane, Shown};
+use super::ops::{lane_of, Shown};
 use crate::kit::{theme, toggle};
 use gpui::{App, Bounds, ContentMask, Hsla, PathBuilder, Pixels, TextAlign, Window, fill, point, px, size};
 use project::types::Note;
@@ -31,6 +31,8 @@ pub struct Frame {
     pub clip: (f64, f64),
     /// The selection box, roll px: x0, y0, x1, y1.
     pub boxed: Option<(f32, f32, f32, f32)>,
+    /// Step input's line (timeline ticks), while the clip's track is armed and the song stopped.
+    pub step_line: Option<f64>,
 }
 
 fn rb(ox: f32, oy: f32, x: f32, y: f32, w: f32, h: f32) -> Bounds<Pixels> { Bounds::new(point(px(x + ox), px(y + oy)), size(px(w.max(0.0)), px(h.max(0.0)))) }
@@ -50,6 +52,10 @@ pub fn paint(f: &Frame, b: Bounds<Pixels>, window: &mut Window, cx: &mut App) {
     let area = rb(ox, oy, KEYS, RULER, g.grid_w(), gb - RULER);
     window.with_content_mask(Some(ContentMask { bounds: area }), |window| {
         let (x0, x1) = (KEYS, g.w);
+        let hair = 1.0 / window.scale_factor().max(1.0);
+        // The arrangement's lane grey under the grid (Leo 2026-12-03, "for piano roll use same colors maybe and grid
+        // look like as arrangement"); outside the clip stays darker below.
+        block(window, ox, oy, x0, RULER, x1 - x0, gb - RULER, theme::c(theme::FILL_2_TWICE_SOLID));
         // rows: black keys a step darker; with a scale, what's outside it
         let last = (g.top + g.rows() + 1).min(g.list.len());
         for i in g.top..last {
@@ -57,19 +63,24 @@ pub fn paint(f: &Frame, b: Bounds<Pixels>, window: &mut Window, cx: &mut App) {
             let y = RULER + (i - g.top) as f32 * g.row;
             // P2 (Leo 2026-12-02): a faint line under every row; with a scale, what's outside it darker.
             if f.scale.is_some() && !in_scale(f.scale.as_ref(), p) { block(window, ox, oy, x0, y, x1 - x0, g.row, theme::c(theme::SUNK)); }
-            block(window, ox, oy, x0, y + g.row - 1.0, x1 - x0, 1.0, theme::c(theme::FILL_1));
-            // C rows have a line above, the scale's root row one under it
-            if p.rem_euclid(12) == 0 { block(window, ox, oy, x0, y + g.row - 1.0, x1 - x0, 1.0, theme::c(theme::FILL_2)); }
-            if f.scale.as_ref().is_some_and(|s| p.rem_euclid(12) == s.0.rem_euclid(12)) { block(window, ox, oy, x0, y + g.row - 1.0, x1 - x0, 1.0, theme::c(theme::FILL_3)); }
+            // Debossed as the arrangement's track lines: a dark hair, a light one under it; stronger under each C and
+            // the scale's root.
+            let strong = p.rem_euclid(12) == 0 || f.scale.as_ref().is_some_and(|s| p.rem_euclid(12) == s.0.rem_euclid(12));
+            block(window, ox, oy, x0, y + g.row - hair, x1 - x0, hair, theme::ca(theme::EDGE, if strong { 0.5 } else { 0.2 }));
+            block(window, ox, oy, x0, y + g.row, x1 - x0, hair, theme::ca(theme::WHITE, if strong { 0.06 } else { 0.03 }));
         }
         // outside the clip
         let (cs, ce) = (g.x(f.clip.0).clamp(KEYS, g.w), g.x(f.clip.1).clamp(KEYS, g.w));
         block(window, ox, oy, KEYS, RULER, cs - KEYS, gb - RULER, theme::c(theme::SUNK));
         block(window, ox, oy, ce, RULER, g.w - ce, gb - RULER, theme::c(theme::SUNK));
-        vlines(f, window, ox, oy, RULER, gb);
+        vlines(f, window, ox, oy, RULER, gb, true);
         // notes
         for n in &f.ghosts { note(f, n, true, window, cx, ox, oy); }
         for n in &f.notes { note(f, n, false, window, cx, ox, oy); }
+        if let Some(t) = f.step_line {
+            let x = g.x(t);
+            if x >= KEYS && x < g.w { block(window, ox, oy, x, RULER, 1.0, g.grid_bottom() - RULER, theme::c(theme::ACCENT)); }
+        }
         if let Some((a, c, d, e)) = f.boxed {
             let (x, y) = (a.min(d), c.min(e));
             let (w, h) = ((a - d).abs(), (c - e).abs());
@@ -129,7 +140,7 @@ pub fn paint(f: &Frame, b: Bounds<Pixels>, window: &mut Window, cx: &mut App) {
         if i > 0 { block(window, ox, oy, 0.0, ly - 1.0, g.w, 1.0, theme::c(theme::EDGE)); }
         window.with_content_mask(Some(ContentMask { bounds: rb(ox, oy, KEYS, ly, g.grid_w(), g.lane_h) }), |window| {
             block(window, ox, oy, KEYS, ly, g.grid_w(), g.lane_h, theme::c(theme::SUNK));
-            vlines(f, window, ox, oy, ly, ly + g.lane_h);
+            vlines(f, window, ox, oy, ly, ly + g.lane_h, false);
             match shown {
                 Shown::Note(lane) => {
                     for v in [0.0, 0.5, 1.0] { block(window, ox, oy, KEYS, g.lane_at(i, v), g.grid_w(), 1.0, theme::c(theme::FILL_2)); }
@@ -166,11 +177,10 @@ pub fn paint(f: &Frame, b: Bounds<Pixels>, window: &mut Window, cx: &mut App) {
                 Shown::Cc(id) => cc_lane(f, i, id, window, ox, oy),
             }
         });
-        // its short name under the keys: a click there picks what the lane shows
+        // Under the keys, empty: the bar's tabs above pick what the lane shows (Leo 2026-12-03, "maybe remove vel
+        // dropdown hence we have tabs there?").
         block(window, ox, oy, 0.0, ly, KEYS - 1.0, g.lane_h, theme::c(theme::PAGE));
         crate::app::vgroove(window, ox + KEYS - 1.0, oy + ly, g.lane_h); // D8
-        let name = match shown { Shown::Note(Lane::Velocity) => "Vel".to_string(), Shown::Note(Lane::Chance) => "Chance".to_string(), Shown::Cc(id) => snapshot::cc::cc_short(id) };
-        label(window, cx, ox, oy, &format!("{name} ▾"), 4.0, ly + 2.0, 14.0, theme::T_MICRO, theme::c(theme::FG_2), TextAlign::Left);
     }
 }
 
@@ -198,8 +208,15 @@ impl Frame {
     fn sel_pitch(&self, p: i64) -> bool { !self.sel.is_empty() && self.notes.iter().filter(|n| self.sel.contains(&n.id)).all(|n| n.p == p) && self.notes.iter().any(|n| self.sel.contains(&n.id)) }
 }
 
-/// Bar lines, beat lines and the grid's own lines when they are at least 6 px apart.
-fn vlines(f: &Frame, window: &mut Window, ox: f32, oy: f32, y0: f32, y1: f32) {
+/// Where vertical lines go over `n` note rows of height `row` from `y0`: each row's height less the row line's halves
+/// (the light one at its top, the dark one at its foot), so they never cross a row line.
+fn row_spans(y0: f32, row: f32, n: usize, hair: f32, y1: f32) -> Vec<(f32, f32)> {
+    (0..n).map(|i| y0 + i as f32 * row).map(|y| (y + hair, (row - 2.0 * hair).max(0.0))).filter(|(y, h)| *h > 0.0 && *y < y1).collect()
+}
+
+/// Bar lines, beat lines and the grid's own lines when they are at least 6 px apart. Over the note rows (`rows`) they
+/// stop short of each row line, so a crossing is the row line's colors only, as the arrangement's.
+fn vlines(f: &Frame, window: &mut Window, ox: f32, oy: f32, y0: f32, y1: f32, rows: bool) {
     let g = &f.geom;
     let (a, z) = (g.tick(KEYS), g.tick(g.w));
     // Zebra, as the arrangement (Leo 2026-12-02, "maybe also grid as zebra"): every other bar a step lighter.
@@ -208,23 +225,32 @@ fn vlines(f: &Frame, window: &mut Window, ox: f32, oy: f32, y0: f32, y1: f32) {
         while (k as f64) * f.bar <= z {
             if k.rem_euclid(2) == 1 {
                 let (x0, x1) = (g.x(k as f64 * f.bar).max(KEYS), g.x((k + 1) as f64 * f.bar));
-                if x1 > x0 { block(window, ox, oy, x0, y0, x1 - x0, y1 - y0, theme::ca(theme::WHITE, 0.035)); }
+                if x1 > x0 { block(window, ox, oy, x0, y0, x1 - x0, y1 - y0, theme::ca(theme::WHITE, 0.03)); }
             }
             k += 1;
         }
     }
-    let mut each = |step: f64, col: Hsla| {
+    // As the arrangement's grid: one dark hair a line, stronger on bars, on device pixels (light halves only on the
+    // row lines: Leo 2026-12-03, pick 3); each kind skips the places a stronger one takes.
+    let d = window.scale_factor().max(1.0);
+    let hair = 1.0 / d;
+    let snap = |x: f32| ((x + ox) * d).round() / d - ox;
+    let spans = if rows { row_spans(RULER, g.row, (g.top + g.rows() + 1).min(g.list.len()).saturating_sub(g.top), hair, y1) } else { vec![(y0, y1 - y0)] };
+    let mut each = |step: f64, dark: f32, skip: f64| {
         if step * g.ppt < 6.0 { return; }
         let mut t = (a / step).floor() * step;
         while t <= z {
-            let x = g.x(t);
-            if x >= KEYS { block(window, ox, oy, x, y0, 1.0, y1 - y0, col); }
+            let x = snap(g.x(t));
+            let under = skip > 0.0 && skip * g.ppt >= 6.0 && (t / skip - (t / skip).round()).abs() < 1e-9;
+            if x >= KEYS && !under {
+                for &(y, h) in &spans { block(window, ox, oy, x - hair, y, hair, h, theme::ca(theme::EDGE, dark)); }
+            }
             t += step;
         }
     };
-    each(f.step, theme::c(theme::FILL_1));
-    each(PPQ_BEAT, theme::c(theme::FILL_2));
-    each(f.bar, theme::c(theme::FILL_4));
+    each(f.step, 0.04, PPQ_BEAT);
+    each(PPQ_BEAT, 0.08, f.bar);
+    each(f.bar, 0.3, 0.0);
 }
 const PPQ_BEAT: f64 = project::PPQ;
 
@@ -234,8 +260,13 @@ fn note(f: &Frame, n: &Note, ghost: bool, window: &mut Window, cx: &mut App, ox:
     let (x0, x1) = (g.x(n.t + g.shift), g.x(n.t + n.d + g.shift));
     if x1 < KEYS || x0 > g.w || y + g.row < RULER || y > g.grid_bottom() { return; }
     let on = f.sel.contains(&n.id);
-    let w = (x1 - x0 - 1.0).max(2.0);
-    let bounds = rb(ox, oy, x0 + 0.5, y + 1.0, w, g.row - 2.0);
+    // On device pixels, a hair in from each end, so a note on a grid line sits beside it, as on the timeline.
+    let d = window.scale_factor().max(1.0);
+    let hair = 1.0 / d;
+    let snap = |x: f32| ((x + ox) * d).round() / d - ox;
+    let nx = snap(x0) + hair;
+    let w = (snap(x1) - hair - nx).max(2.0);
+    let bounds = rb(ox, oy, nx, y + 1.0, w, g.row - 2.0);
     if ghost {
         toggle::boxed(window, bounds, theme::ca(theme::WHITE, 0.0), Some(theme::c(theme::WHITE)));
         return;
@@ -248,10 +279,10 @@ fn note(f: &Frame, n: &Note, ghost: bool, window: &mut Window, cx: &mut App, ox:
     if on { toggle::boxed(window, bounds, theme::ca(theme::WHITE, 0.0), Some(theme::c(theme::WHITE))); }
     // Locked for agents: a 1 px frame, so it reads as held.
     if n.lk { toggle::boxed(window, rb(ox, oy, x0 + 1.0, y + 1.5, (x1 - x0 - 2.0).max(1.0), g.row - 3.0), theme::ca(theme::WHITE, 0.0), Some(theme::c(if on { theme::WHITE } else { theme::FG }))); }
-    // Its pitch on it where it fits, dark on a light color and light on a dark one.
-    if x1 - x0 > 34.0 && g.row >= 10.0 {
+    // Its pitch on it where it fits with room round it, never as tall as the note.
+    if let Some(sz) = editor_core::roll::layout::note_name_size(g.row, x1 - x0, &[theme::T_MICRO, theme::T_NANO]) {
         let ink = theme::c(theme::PAGE);
-        label(window, cx, ox, oy, &note_name(n.p), x0.max(KEYS) + 4.0, y, g.row, theme::T_MICRO, ink, TextAlign::Left);
+        label(window, cx, ox, oy, &note_name(n.p), x0.max(KEYS) + 3.0, y, g.row, sz, ink, TextAlign::Left);
     }
 }
 
@@ -260,4 +291,21 @@ fn heat(v: f32) -> Hsla {
     let (a, b, t) = (theme::TRACK[1], theme::TRACK[0], v.clamp(0.0, 1.0));
     let ch = |s: u32| (((a >> s) & 255) as f32 * (1.0 - t) + ((b >> s) & 255) as f32 * t).round() as u32;
     theme::c((ch(16) << 16) | (ch(8) << 8) | ch(0))
+}
+
+#[cfg(test)]
+mod row_span_tests {
+    use super::row_spans;
+
+    #[test]
+    fn grid_lines_stop_short_of_every_row_line() {
+        let (row, hair) = (12.0_f32, 0.5_f32);
+        let spans = row_spans(20.0, row, 5, hair, 1000.0);
+        assert_eq!(spans.len(), 5);
+        for i in 1..5 {
+            // Row line i: its dark half on the row above's last device pixel, its light half on this row's first.
+            let at = 20.0 + i as f32 * row;
+            for &(y, h) in &spans { assert!(y + h <= at - hair || y >= at + hair, "span {y}+{h} crosses the row line at {at}"); }
+        }
+    }
 }

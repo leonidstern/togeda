@@ -56,10 +56,13 @@ offscreen shots, Linux). Keep wide colors for signals that should glow; track co
 5. **Type.** One font: Inter on every system (Leo 2026-12-02, "i like chromium inter best", replacing SF Pro
    Display), bundled with the app and the web. The web's `--font-sans` and the native `theme::font_family()` pick the
    same; never name another font. Six sizes: 10, 11, 12, 13 (body), 15
-   (titles), 22. Line height 1.35 (GPUI's own default, 1.618, is too loose: the root sets `theme::LEADING`). Regular
+   (titles), 22, and 7 (`nano`) only for a name drawn inside a piano-roll note. Line height 1.35 (GPUI's own default, 1.618, is too loose: the root sets `theme::LEADING`). Regular
    (400) and Medium (500) only, never Semibold or Bold.
 6. **Lines.** Edges, icons (`svg.icon.stroke`) and drop marks are 1 px; the accent outline round a selected Session
-   slot is 1.5 px. One knob drawing everywhere (the plug-in knob).
+   slot is 1.5 px. One knob drawing everywhere (the plug-in knob). Debossed lines (`kit::groove`, the timeline's and
+   the piano roll's grid): a line across is a dark device pixel over a light one; a line down is the dark pixel alone,
+   and stops short of the lines across it or is drawn before them, so every crossing is one color (Leo 2026-12-03,
+   pick 3 of the crossing options). No line where nothing differs on its two sides (under Main over empty space).
 7. **Full text, nothing on hover only.** Labels show their whole text; long names wrap to two lines between words
    instead of "…" and a tooltip. Tooltips may exist as extras; the info bar says what is under the pointer.
 8. **Words.** Main (never Master) for the main output, project (never song) for what you open and share, the app is

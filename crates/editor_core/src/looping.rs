@@ -1,10 +1,13 @@
 //! Loop Playback (web main.tsx `toggleLoop`, `setLoopEdge`, `loopSelection`, the play strip's loop drag; canvas.ts
-//! `loopLabel`): this person's loop, in beats, never shared. The ruler is three strips as on the web: sections
-//! (0 to `MARKERS_H`), bar numbers (to `BARS_END`) and the play strip with the loop brace (to the ruler's foot).
+//! `loopLabel`): this person's loop, in beats, never shared. The ruler is two rows (Leo 2026-12-03, "make top ruler
+//! same size as time ruler"): sections (0 to `MARKERS_H`), then one row as tall as the time ruler (to `BARS_END`, the
+//! ruler's foot) with the bar numbers, the loop brace over them, the punch range and dropouts.
 
 /// Where the ruler's strips end, from its top (canvas.ts MARKERS_H, BARS_END).
 pub const MARKERS_H: f32 = 18.0;
-pub const BARS_END: f32 = MARKERS_H + 20.0;
+pub const BARS_END: f32 = MARKERS_H + 18.0;
+/// The bar row's foot: a drag there draws a new loop (elsewhere in the row it zooms and scrolls).
+pub const LOOP_BAND: f32 = 6.0;
 /// How near (px) a press must be to a brace end to drag that end (main.tsx `loopEdge`).
 pub const EDGE_GRAB: f32 = 7.0;
 /// A press outside the loop draws a new one only after it is held this long (ms) or moved (main.tsx `loopHold`):

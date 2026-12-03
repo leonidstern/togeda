@@ -317,6 +317,7 @@ struct Bridge::Session {
     std::map<std::tuple<std::string, std::string, uint64_t>, std::set<int>> changed;
     bool midi = false;             // the page takes MIDI controllers ("midiOn")
     std::string thru;              // the track whose instrument plays what the controllers play ("midiThru")
+    std::string heard;             // a piano roll preview's track Native plays live while stopped, in thru's place
     std::set<std::string> surfaces;  // ports a controller file drives ("midiSurface"): never played on `thru`
     bool hardware = false;         // the page asked about outboard gear ("hwStatus"): changes go to it
     bool media = false;            // a window page's media connection (MediaStore.h): only "media" requests
@@ -1798,13 +1799,16 @@ std::vector<std::string> Bridge::lowLatencyNative(const Session& s) {
     return off;
 }
 
-// The track the controllers play, for Native's live instrument while stopped (live edits 5).
+// The track the controllers play, for Native's live instrument while stopped (live edits 5), or a piano roll
+// preview's track while it has that place (`heard`).
 void Bridge::thruNative(const Session& s) {
     if (!native_ || nativeConn_ != s.conn->id) return;
-    const auto k = nativeLinks_.find(s.thru);
-    const auto tr = s.tracks.find(s.thru);
-    if (s.thru.empty() || k == nativeLinks_.end() || tr == s.tracks.end() || !tr->second.chain) native_->setThru(-1, nullptr);
-    else native_->setThru(k->second, tr->second.chain);
+    const std::string& id = s.heard.empty() ? s.thru : s.heard;
+    const auto k = nativeLinks_.find(id);
+    const auto tr = s.tracks.find(id);
+    if (id.empty() || k == nativeLinks_.end() || tr == s.tracks.end() || !tr->second.chain) return native_->setThru(-1, nullptr);
+    native_->setThru(k->second, tr->second.chain);
+    tr->second.chain->wakeLive();  // what's played next isn't dropped while it starts running
 }
 
 // What is heard lags what the engine renders by the output's buffer and the device's own latency (heardAt).
@@ -3476,6 +3480,10 @@ void Bridge::flushMidi() {
     // Played on the armed MIDI track (Leo 2026-11-28, pick 1): its instrument gets notes, controllers and pitch
     // bend straight away, with the next block it plays, while the page records them.
     Session& s = *it->second;
+    if (!s.heard.empty()) {  // a piano roll preview had Native's live track: the controllers' track gets it back
+        s.heard.clear();
+        thruNative(s);
+    }
     if (!s.thru.empty()) {
         auto tr = s.tracks.find(s.thru);
         if (tr != s.tracks.end() && tr->second.chain)
@@ -3502,7 +3510,7 @@ void Bridge::flushMidi() {
     send(s, m);
 }
 
-// "midiOn", "midiFocus", "midiSurface", "midiSet", "midiOut" and "midiTest"; false for anything else.
+// "midiOn", "midiNote", "midiFocus", "midiSurface", "midiSet", "midiOut" and "midiTest"; false for anything else.
 bool Bridge::handleMidi(const SessionPtr& sp, const std::string& t, const json& msg) {
     Session& s = *sp;
     if (t.rfind("midi", 0) != 0) return false;
@@ -3513,10 +3521,35 @@ bool Bridge::handleMidi(const SessionPtr& sp, const std::string& t, const json& 
         sendMidiOwner();
         return true;
     }
+    if (t == "midiNote") {  // {track, d}: a note on or off on that track's instrument now (the piano roll's clicks)
+        const std::string id = str(msg, "track", 200);
+        auto tr = s.tracks.find(id);
+        auto d = msg.find("d");
+        // A project track only: never an export's or render's own chain (render:…), whose prints must hear only their input.
+        if (id.rfind("render:", 0) == 0 || tr == s.tracks.end() || !tr->second.chain || d == msg.end() || !d->is_array() || d->size() != 3)
+            return true;
+        uint8_t b[3];
+        for (int i = 0; i < 3; ++i)  // the status byte, then two data bytes (0..127)
+            b[i] = (*d)[i].is_number_unsigned() ? uint8_t(std::min<unsigned>((*d)[i].get<unsigned>(), i ? 127 : 255)) : 0;
+        if ((b[0] & 0xF0) != 0x80 && (b[0] & 0xF0) != 0x90) return true;
+        // Stopped, Native plays only one track's instrument live: a preview on another track takes that place until
+        // a controller plays or the controllers' track changes (flushMidi, midiThru put it back).
+        const bool on = (b[0] & 0xF0) == 0x90 && b[2] > 0;
+        if (on && native_ && nativeConn_ == s.conn->id) {
+            const std::string want = id == s.thru || !nativeLinks_.count(id) ? std::string() : id;
+            if (want != s.heard) {
+                s.heard = want;
+                thruNative(s);
+            }
+        }
+        tr->second.chain->liveMidi(b, 3);
+        return true;
+    }
     if (!s.midi) return send(s, {{"t", "error"}, {"code", "midi-off"}, {"for", t}}), true;
     if (t == "midiThru") {  // {track} or {track: null}: where controllers play live (pick 1)
         auto tr = msg.find("track");
         s.thru = tr != msg.end() && tr->is_string() ? tr->get<std::string>() : std::string();
+        s.heard.clear();
         thruNative(s);
         return true;
     }

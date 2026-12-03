@@ -1,6 +1,6 @@
 //! Debossed lines (Leo 2026-12-02, D1-D8 on the lab; the lighter panels 2026-12-03): where a panel keeps a line, it is
-//! pressed in instead of drawn black: a device pixel of black at half, then one of white at 6 % below it (`h`) or to
-//! its right (`v`), at the far side of a 1 pt slot. The timeline's canvas paints them with `h` and `v`; a GPUI div
+//! pressed in instead of drawn black: a device pixel of black at half, then one of white at 6 % below it (`h`); a line
+//! down (`v`) is the black pixel alone, so crossings are one color. Both at the far side of a 1 pt slot. The timeline's canvas paints them with `h` and `v`; a GPUI div
 //! keeps its 1 pt border (so nothing moves), colors it `clear()`, and takes `edge(side)` as its last child, which paints
 //! the line in that border's slot.
 use super::theme;
@@ -16,11 +16,12 @@ pub fn h(window: &mut Window, x: f32, y: f32, w: f32) {
     window.paint_quad(fill(super::bounds(x, y + theme::LINE_W - 2.0 * hair, w, hair), theme::ca(theme::EDGE, 0.5)));
     window.paint_quad(fill(super::bounds(x, y + theme::LINE_W - hair, w, hair), theme::ca(theme::WHITE, 0.06)));
 }
-/// A debossed line down, in the 1 pt slot from `x`, its light pixel on the right.
+/// A line down, in the 1 pt slot from `x`: the dark pixel only. Light halves are only on lines across (Leo 2026-12-03,
+/// pick 3 of the crossing options, "check other places where it would be beneficial add as a rule"), so where a line
+/// down meets one across, drawn after it, the crossing is one color.
 pub fn v(window: &mut Window, x: f32, y: f32, h: f32) {
     let hair = 1.0 / window.scale_factor();
     window.paint_quad(fill(super::bounds(x + theme::LINE_W - 2.0 * hair, y, hair, h), theme::ca(theme::EDGE, 0.5)));
-    window.paint_quad(fill(super::bounds(x + theme::LINE_W - hair, y, hair, h), theme::ca(theme::WHITE, 0.06)));
 }
 
 /// The border color of a side `edge` paints: none, so the element's own background shows under the groove.

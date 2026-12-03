@@ -28,6 +28,7 @@ pub mod offers;
 pub mod looping;
 pub mod menu_verbs;
 pub mod midi;
+pub mod qwerty;
 pub mod movwrite;
 pub mod code_picture;
 pub mod midimap;

@@ -39,6 +39,15 @@ pub fn top_index(list: &[u8], top_p: i64, rows: usize) -> usize {
     i.min(list.len().saturating_sub(rows))
 }
 
+/// Z (Live, pick 39): the time from `a` to `b` (timeline ticks) across a grid `w` px wide, with a little room each side.
+pub fn zoom_to(a: f64, b: f64, w: f32) -> (f64, f64) {
+    // At the widest zoom the view holds `most` ticks: the padding shrinks so the notes themselves still fit.
+    let most = w.max(1.0) as f64 / MIN_PPT;
+    let pad = (PPQ / 4.0).max((b - a) * 0.08).min(((most - (b - a)) / 2.0).max(0.0));
+    let (v0, v1) = ((a - pad).max(0.0), b + pad);
+    (v0, (w.max(1.0) as f64 / (v1 - v0).max(1.0)).clamp(MIN_PPT, MAX_PPT))
+}
+
 /// Zooms the time axis by `factor` keeping the tick under px `x` where it is.
 pub fn zoom_at(v0: f64, ppt: f64, x: f32, factor: f64) -> (f64, f64) {
     let at = v0 + (x - KEYS) as f64 / ppt;
@@ -52,6 +61,19 @@ pub fn row_after(row: f32, dy: f32) -> f32 { clamp_row(row - dy / 20.0) }
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn z_fits_the_notes_with_room_each_side() {
+        let (v0, ppt) = zoom_to(1920.0, 9600.0, 400.0);
+        let pad = (9600.0f64 - 1920.0) * 0.08;
+        assert_eq!(v0, 1920.0 - pad);
+        assert!((ppt - 400.0 / (7680.0 + 2.0 * pad)).abs() < 1e-9);
+        assert_eq!(zoom_to(1920.0, 2000.0, 400.0).0, 1920.0 - PPQ / 4.0, "a sixteenth's room at least");
+        assert_eq!(zoom_to(0.0, 10.0, 400.0).0, 0.0, "never before the start");
+        // A span almost as wide as the widest view: the padding gives way so all of it shows.
+        let (v0, ppt) = zoom_to(100_000.0, 220_000.0, 400.0);
+        assert!(v0 <= 100_000.0 && v0 + 400.0 / ppt >= 220_000.0, "the whole span in view");
+    }
 
     #[test]
     fn fits_the_clip_with_a_beat_each_side() {

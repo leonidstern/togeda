@@ -91,7 +91,7 @@ impl Timeline {
         let fade = [(true, x0 + (fin * ppb) as f32), (false, x0 + w - (fout * ppb) as f32)].into_iter()
             .find(|(_, hx)| (x - hx).abs() <= editor_core::edit::FADE_GRAB && (y - hy).abs() <= editor_core::edit::FADE_GRAB).map(|f| f.0);
         let edge = EDGE_PX.min(w / 3.0);
-        let left = if fade.is_some() { None } else if x < x0 + edge { Some(true) } else if x > x0 + w - edge { Some(false) } else if y < top + 1.0 + NAME_H { None } else { return false };
+        let left = if fade.is_some() { None } else if x < x0 + edge { Some(true) } else if x > x0 + w - edge { Some(false) } else if y < top + NAME_H { None } else { return false };
         // Locked takes stay put.
         if self.doc_song(cx).is_some_and(|s| editor_core::clipverbs::movable(&s, std::slice::from_ref(&c.id)).1 > 0) { self.status(editor_core::clipverbs::locked_words(1)); return true; }
         if let Some(doc) = self.doc.clone() { let t = self.data.project.tracks[ti].id.clone(); doc.update(cx, |d, cx| d.select_track(Some(t), cx)); }

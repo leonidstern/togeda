@@ -51,6 +51,8 @@ pub struct ClipData {
     pub id: String,
     pub name: String,
     pub track: String,
+    /// The track's id (what the roll's clicks are heard on).
+    pub track_id: String,
     pub color: u32,
     pub notes: Vec<Note>,
     /// Timeline tick of source tick 0, and where the clip starts and ends on the timeline.
@@ -76,6 +78,7 @@ pub fn clip_data(song: &Song, id: &str) -> Option<ClipData> {
         id: c.id.clone(),
         name: c.name.clone(),
         track: t.map(|t| t.name.clone()).unwrap_or_default(),
+        track_id: c.span.t.clone(),
         color: project::PALETTE[t.map_or(0, |t| t.color.rem_euclid(12)) as usize],
         notes,
         shift: c.span.s - o,
@@ -175,7 +178,24 @@ pub struct RollView {
     fields: Vec<(Field, Entity<TextField>)>,
     /// Where the canvas was last painted: its origin in window px and the geometry of that frame.
     placed: Rc<RefCell<((f32, f32), Geom)>>,
+    /// The app, which plays the notes a click sounds on the clip's instrument (None in tests and shots).
+    live: Option<crate::panels::audio::LiveOf>,
+    /// The note sounding now (track, pitch) and how many have sounded, so only the newest one's timer lets it go.
+    heard: Option<(String, i64)>,
+    heard_n: u64,
+    /// The views before each Z, for X to go back to.
+    zoom_back: Vec<View>,
+    /// Step input's line (timeline ticks): where the next note from the Computer MIDI Keyboard goes, and whether a
+    /// chord is being held there (the line moves on once every key is up).
+    step_at: Option<f64>,
+    chord: bool,
+    /// What `send` would send the app (track, bytes), for tests.
+    #[cfg(test)]
+    pub(crate) sent: Vec<(String, [u8; 3])>,
 }
+
+/// How long a click sounds a note (the web roll's tone was as short).
+const HEAR_MS: u64 = 300;
 
 impl RollView {
     pub fn new(doc: Entity<Doc>, cx: &mut Context<Self>) -> RollView {
@@ -201,11 +221,55 @@ impl RollView {
         crate::drags::watch(cx, |r: &RollView, _| r.drag.is_some(), |r, _| { r.drag = None; r.draft.clear(); r.cc_draft = None; });
         RollView {
             doc, focus: cx.focus_handle(), clip: None, sel: BTreeSet::new(), prefs: Prefs::default(), view: Rc::new(RefCell::new(View::default())),
-            drag: None, draft: vec![], draw: false, tab: Tab::Settings, cfields, cshown: None, mix: None, last_len: 0.0, info: String::new(), said: String::new(), cursor: gpui::CursorStyle::Arrow, ptr: None, cc_draft: None, menu: None, notes_menu: None, fields, placed: Rc::new(RefCell::new(((0.0, 0.0), Geom::default()))),
+            drag: None, draft: vec![], draw: false, tab: Tab::Settings, cfields, cshown: None, mix: None, last_len: 0.0, info: String::new(), said: String::new(), cursor: gpui::CursorStyle::Arrow, ptr: None, cc_draft: None, menu: None, notes_menu: None, fields, placed: Rc::new(RefCell::new(((0.0, 0.0), Geom::default()))), live: None, heard: None, heard_n: 0, zoom_back: vec![], step_at: None, chord: false,
+            #[cfg(test)]
+            sent: vec![],
         }
     }
     /// The mix, whose playhead the Settings tab's Set takes.
     pub fn with_mix(mut self, mix: Entity<crate::mixer::Mix>) -> RollView { self.mix = Some(mix); self }
+    /// The app, so clicks on keys and notes are heard on the clip's instrument.
+    pub fn with_live(mut self, live: crate::panels::audio::LiveOf) -> RollView { self.live = Some(live); self }
+    /// Where the canvas was last painted (window px) and its geometry, for tests.
+    pub fn placed_for_tests(&self) -> ((f32, f32), Geom) { self.placed.borrow().clone() }
+    /// The time view (left tick, px per tick), for tests.
+    pub fn view_x_for_tests(&self) -> Option<(f64, f64)> { self.view.borrow().x }
+    /// The note last sounded (track id, pitch), for tests.
+    pub fn heard(&self) -> Option<&(String, i64)> { self.heard.as_ref() }
+
+    /// Sounds pitch `p` on the clip's track for a moment (Live: a click on a key, a note, a new note or a note moved
+    /// to another pitch plays it), letting go of the one sounding before.
+    fn hear(&mut self, d: &ClipData, p: i64, v: i64, cx: &mut Context<Self>) {
+        if !self.prefs.preview { return; }
+        self.let_go(cx);
+        let (p, v) = (p.clamp(0, 127), v.clamp(1, 127));
+        self.send(&d.track_id, [0x90, p as u8, v as u8], cx);
+        self.heard = Some((d.track_id.clone(), p));
+        self.heard_n += 1;
+        let n = self.heard_n;
+        cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(std::time::Duration::from_millis(HEAR_MS)).await;
+            let _ = this.update(cx, |r, cx| if r.heard_n == n { r.let_go(cx) });
+        }).detach();
+    }
+    /// Preview on or off (the person's, in roll.json, for every MIDI track as Live's switch).
+    fn toggle_preview(&mut self) {
+        self.prefs.preview = !self.prefs.preview;
+        self.info = if self.prefs.preview { "Preview on: clicks on keys and notes are heard".into() } else { "Preview off".into() };
+        self.keep();
+    }
+    /// Preview on or off (tests and shots).
+    pub fn set_preview(&mut self, on: bool) { self.prefs.preview = on; }
+    fn let_go(&mut self, cx: &mut Context<Self>) {
+        if let Some((track, p)) = self.heard.take() { self.send(&track, [0x80, p as u8, 0], cx); }
+    }
+    fn send(&mut self, track: &str, d: [u8; 3], cx: &mut Context<Self>) {
+        #[cfg(test)]
+        self.sent.push((track.to_string(), d));
+        if let Some(l) = self.live.as_ref().and_then(|f| f(cx)) {
+            let _ = l.client.send(&applink::msg::ClientMsg::MidiNote { track: track.to_string(), d: d.to_vec() });
+        }
+    }
     /// The same with the person's saved settings (the window's own; tests and shots use `new`).
     pub fn with_saved_prefs(mut self) -> RollView { self.prefs = Prefs::load(); self }
     pub fn focus_handle(&self) -> &FocusHandle { &self.focus }
@@ -220,6 +284,9 @@ impl RollView {
             self.sel.clear();
             self.drag = None;
             self.draft.clear();
+            self.zoom_back.clear();
+            self.step_at = None;
+            self.chord = false;
             cx.notify();
         }
     }
@@ -258,6 +325,50 @@ impl RollView {
         let mut v: Vec<Note> = d.notes.iter().map(|n| self.draft.iter().find(|x| x.id == n.id).cloned().unwrap_or_else(|| n.clone())).collect();
         v.extend(self.draft.iter().filter(|n| n.id.starts_with("copy:") || n.id.starts_with("new:")).cloned());
         v
+    }
+
+    // ---------- step input ----------
+
+    /// Step input (Live's, Logic's): with the clip's track armed and the song stopped, a note from the Computer MIDI
+    /// Keyboard goes in at the step line, one grid step long at the keyboard's velocity; keys held together make a
+    /// chord there. Whether it took the note (else it only sounds).
+    pub(crate) fn step_note(&mut self, p: u8, v: u8, cx: &mut Context<Self>) -> bool {
+        let Some(d) = self.data(cx) else { return false };
+        let Some(m) = &self.mix else { return false };
+        let (playing, armed) = { let m = m.read(cx); (m.transport.playing, m.armed.clone()) };
+        if playing || armed.as_deref() != Some(d.track_id.as_str()) { return false; }
+        let step = self.step();
+        let inside = |t: f64| t >= d.clip.0 && t < d.clip.1;
+        // A line moved past the clip's end stays there, so the note is refused below rather than wrapping to the start.
+        let at = match self.step_at.filter(|t| *t >= d.clip.0) {
+            Some(t) => t,
+            None => { let ph = self.playhead(cx); if inside(ph) { cell_start(ph, step, d.bar) } else { d.clip.0 } }
+        };
+        if !inside(at) { self.info = "Step input: the clip ends here".into(); cx.notify(); return true; }
+        if !self.chord { self.sel.clear(); }
+        let n = Note { id: String::new(), p: p as i64, t: (at - d.shift).max(0.0), d: step.min(d.clip.1 - at), v: v as i64, lk: false, c: None, r: None, off: false, op: None };
+        let ids = self.write("Step Input", vec![n], vec![], cx);
+        self.sel.extend(ids);
+        self.step_at = Some(at);
+        self.chord = true;
+        cx.notify();
+        true
+    }
+    /// Every key is up: step input's line moves on a grid step.
+    pub(crate) fn step_on(&mut self, cx: &mut Context<Self>) {
+        if !std::mem::take(&mut self.chord) { return; }
+        if let Some(t) = self.step_at.as_mut() { *t += grid_ticks(&self.prefs.grid); }
+        cx.notify();
+    }
+    /// The step line when step input would take a note now (tests read it too).
+    pub(crate) fn step_line(&self, cx: &gpui::App) -> Option<f64> {
+        let d = self.data(cx)?;
+        let m = self.mix.as_ref()?.read(cx);
+        if m.transport.playing || m.armed.as_deref() != Some(d.track_id.as_str()) { return None; }
+        let ph = self.playhead(cx);
+        let inside = |t: f64| t >= d.clip.0 && t < d.clip.1;
+        if self.step_at.is_some_and(|t| t >= d.clip.1) { return None; } // past the end: step input takes no more
+        self.step_at.filter(|t| inside(*t)).or_else(|| Some(if inside(ph) { cell_start(ph, self.step(), d.bar) } else { d.clip.0 }))
     }
 
     // ---------- writing ----------
@@ -388,6 +499,7 @@ impl RollView {
             }
             Region::Keys => {
                 let p = g.pitch_at(y);
+                self.hear(&d, p, 100, cx);
                 let ids: BTreeSet<String> = d.notes.iter().filter(|n| n.p == p).map(|n| n.id.clone()).collect();
                 if m.shift { self.sel.extend(ids); } else { self.sel = ids; }
                 self.info = format!("{}: {} note{} selected", note_name(p), self.sel.len(), if self.sel.len() == 1 { "" } else { "s" });
@@ -400,6 +512,7 @@ impl RollView {
                 } else {
                     let n = self.drawn(&g, &d, x, y, free);
                     let cell = n.t as i64;
+                    self.hear(&d, n.p, n.v, cx);
                     self.draft = vec![Note { id: format!("new:{cell}"), ..n.clone() }];
                     self.drag = Some(Drag::Paint { p: n.p, cells: BTreeSet::from([cell]), made: vec![n] });
                 }
@@ -413,16 +526,19 @@ impl RollView {
                         return;
                     }
                     if m.shift { if !self.sel.remove(&grab.id) { self.sel.insert(grab.id.clone()); } } else if !self.sel.contains(&grab.id) { self.sel = BTreeSet::from([grab.id.clone()]); }
+                    self.hear(&d, grab.p, grab.v, cx);
                     let ids: Vec<String> = self.sel.iter().cloned().collect();
                     if self.sel.contains(&grab.id) { self.drag = Some(Drag::Notes { part, grab, ids, x0: x, y0: y, copy: m.alt, moved: false }); }
                 }
                 None if ev.click_count >= 2 => {
                     let n = new_note(&g, x, y, self.step(), d.bar, self.last_len, free, self.snap_scale(&d));
                     self.last_len = n.d;
+                    self.hear(&d, n.p, n.v, cx);
                     let ids = self.write("Add Note", vec![n], vec![], cx);
                     self.sel = ids.into_iter().collect();
                 }
                 None => {
+                    self.step_at = Some(cell_start(g.tick(x), self.step(), d.bar)); // step input goes on from here
                     let base = if m.shift { self.sel.clone() } else { BTreeSet::new() };
                     if !m.shift { self.sel.clear(); }
                     self.drag = Some(Drag::Box { x0: x, y0: y, x1: x, y1: y, add: m.shift, base });
@@ -453,7 +569,7 @@ impl RollView {
                 None => {}
             },
             // A lane's name (under the keys) picks what it shows.
-            Region::LaneName(i) => self.menu = Some((Some(i), (f32::from(ev.position.x), f32::from(ev.position.y)))),
+            Region::LaneName(_) => {} // the tabs above pick the lane
             // The bar's free part: drag up for taller lanes, a double-click is 52 px again.
             Region::LaneBar if ev.click_count >= 2 => { self.prefs.lane_h = LANE_DEFAULT; self.keep(); }
             Region::LaneBar if !self.prefs.lanes.is_empty() => self.drag = Some(Drag::Size { y0: y, h0: g.lane_h }),
@@ -499,7 +615,7 @@ impl RollView {
             Region::Keys => inspect::hover_line(&inspect::Over::Key(g.pitch_at(y)), b),
             Region::Ruler => inspect::hover_line(&inspect::Over::Ruler, b),
             Region::LaneBar => inspect::hover_line(&inspect::Over::LaneBar, b),
-            Region::LaneName(i) => lane(i).map(|l| inspect::hover_line(&inspect::Over::LaneName(l.name()), b)).unwrap_or_default(),
+            Region::LaneName(_) => String::new(),
             Region::Lane(i) => match lane(i) {
                 Some(Shown::Note(l)) => inspect::hover_line(&inspect::Over::Stems { chance: l == Lane::Chance }, b),
                 Some(Shown::Cc(l)) => {
@@ -546,6 +662,9 @@ impl RollView {
                     Part::Start => resize_start(&moving, &grab, g.tick(x), &g, step, d.bar, free),
                 };
                 if copy && part == Part::Move { for n in &mut out { n.id = format!("copy:{}", n.id); } }
+                // the grabbed note heard again at each new pitch it's moved to
+                let was = self.draft.iter().chain(std::iter::once(&grab)).find(|n| n.id == grab.id || n.id == format!("copy:{}", grab.id)).map(|n| n.p);
+                if let Some(g1) = out.iter().find(|n| n.id == grab.id || n.id == format!("copy:{}", grab.id)) && Some(g1.p) != was { self.hear(&d, g1.p, g1.v, cx); }
                 if let Some(g1) = out.iter().find(|n| n.id == grab.id || n.id == format!("copy:{}", grab.id)) {
                     let what = match part { Part::Move => inspect::Dragging::Move { copy }, Part::Len => inspect::Dragging::Length, Part::Start => inspect::Dragging::Start };
                     let w = inspect::drag_line(what, g1, self.bars(&d, cx));
@@ -733,6 +852,8 @@ impl RollView {
             let picked = this.selected_notes(&d);
             if picked.is_empty() { return; }
             let moved = nudge(&picked, dt, dp, this.snap_scale(&d));
+            // ↑ ↓ heard as a drag to another pitch is (Live): the top note moved
+            if dp != 0 && let Some(n) = moved.iter().max_by_key(|n| n.p) { this.hear(&d, n.p, n.v, cx); }
             this.write(if picked.len() == 1 { "Move Note" } else { "Move Notes" }, moved, vec![], cx);
         };
         match ev.keystroke.key.as_str() {
@@ -759,11 +880,23 @@ impl RollView {
                 let ids = self.write("Duplicate Notes", editor_core::keynav::duplicate_notes(&picked, step), vec![], cx);
                 self.sel = ids.into_iter().collect();
             }
-            "0" if !cmd && !m.alt => {
-                let picked = self.selected_notes(&d);
-                if picked.is_empty() { return; }
-                let (name, put) = editor_core::keynav::toggle_active(&picked);
-                self.write(name, put, vec![], cx);
+            // Z: zoomed to the selected notes (or all of them), X: back (pick 39, Live).
+            "z" if !cmd && !m.alt && !m.shift => {
+                let sel = self.selected_notes(&d);
+                let these = if sel.is_empty() { &d.notes } else { &sel };
+                if these.is_empty() { return; }
+                let a = these.iter().map(|n| n.t).fold(f64::INFINITY, f64::min) + g.shift;
+                let b = these.iter().map(|n| n.t + n.d).fold(f64::NEG_INFINITY, f64::max) + g.shift;
+                let pitches: Vec<i64> = these.iter().map(|n| n.p).collect();
+                let was = self.view.borrow().clone();
+                self.zoom_back.push(was);
+                let mut v = self.view.borrow_mut();
+                v.x = Some(view::zoom_to(a, b, g.grid_w()));
+                v.top_p = Some(view::top_pitch(&pitches, g.rows()));
+            }
+            "x" if !cmd && !m.alt && !m.shift => {
+                let Some(back) = self.zoom_back.pop() else { return };
+                *self.view.borrow_mut() = back;
             }
             // Length from the keyboard (pick 36): a grid step, Option a 1/16 of one.
             "left" | "right" if !cmd && m.shift => {
@@ -838,6 +971,7 @@ impl RollView {
             .child(sep())
             .child(Push::new("roll-notes-panel", "Notes").small().tone(if tab == Tab::Notes { Tone::Lit } else { Tone::Plain }).on_click(open(Tab::Notes)))
             .child(Push::new("roll-tools-panel", "Tools").small().tone(if tab == Tab::Tools { Tone::Lit } else { Tone::Plain }).on_click(open(Tab::Tools)))
+            .child(Push::new("roll-preview", "Preview").small().tone(if self.prefs.preview { Tone::Lit } else { Tone::Plain }).on_click(act(|t, _| t.toggle_preview())))
             .child(div().flex_none().whitespace_nowrap().text_color(theme::c(theme::FG_3)).child(editor_core::roll::settings::count_line(&d.notes)))
             .child(div().flex_1().min_w_0().overflow_x_hidden().whitespace_nowrap().text_color(theme::c(theme::FG_2)).child(self.info.clone()))
     }
@@ -1167,6 +1301,7 @@ impl Render for RollView {
             deferred(anchored().position(point(px(pos.0), px(pos.1))).child(div().occlude().child(Menu::new("roll-notes-menu", items).min_w(200.).on_close(close))))
         });
         let (sel, ghosts) = (self.sel.clone(), vec![]);
+        let step_line = self.step_line(cx);
         let boxed = match &self.drag { Some(Drag::Box { x0, y0, x1, y1, .. }) => Some((*x0, *y0, *x1, *y1)), _ => None };
         let placed = self.placed.clone();
         let this = cx.entity();
@@ -1215,7 +1350,7 @@ impl Render for RollView {
                                 g
                             },
                             move |b, g, window, cx| {
-                                let f = Frame { geom: g, notes: shown.clone(), ghosts: ghosts.clone(), sel: sel.clone(), color, scale: scale.clone(), lanes: lanes.clone(), cc: cc.clone(), bar, step, clip, boxed };
+                                let f = Frame { geom: g, notes: shown.clone(), ghosts: ghosts.clone(), sel: sel.clone(), color, scale: scale.clone(), lanes: lanes.clone(), cc: cc.clone(), bar, step, clip, boxed, step_line };
                                 paint::paint(&f, b, window, cx);
                             },
                         )

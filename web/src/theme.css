@@ -21,8 +21,11 @@
   --font-sans: Inter, sans-serif;
 
   /* tokens.json: begin (made by design/tokens.mjs, don't edit by hand) */
-  /* Six sizes (design audit, Leo 2026-10-28), Regular and Medium only. */
+  /* Six sizes (design audit, Leo 2026-10-28), Regular and Medium only, and nano
+     only for a name inside a drawn piano-roll note (Leo 2026-12-03, "i dont see
+     notes"). */
   --text-*: initial;
+  --text-nano: 7px;
   --text-micro: 10px;
   --text-xs: 11px;
   --text-sm: 12px;
@@ -54,7 +57,7 @@
   --spacing-ctl: 28px;
   --spacing-bar: 40px;
   --spacing-toolbar: 52px;
-  --spacing-ruler: 56px;
+  --spacing-ruler: 36px;
   --spacing-track: 64px;
 
   /* Every color is oklch(L% C H) (Leo 2026-12-03, OKLCH and P3 page):

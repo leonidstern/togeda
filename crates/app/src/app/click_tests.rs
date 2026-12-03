@@ -10,6 +10,12 @@ impl Render for Host {
 
 /// The fixture's project in a shell: its timeline, its doc and the test window.
 pub(super) fn open(cx: &mut TestAppContext) -> (Entity<Timeline>, Entity<Doc>, &mut VisualTestContext, tempfile::TempDir) {
+    let (_, t, d, cx, dir) = open_shell(cx);
+    (t, d, cx, dir)
+}
+
+/// The same, with its shell.
+fn open_shell(cx: &mut TestAppContext) -> (Entity<Shell>, Entity<Timeline>, Entity<Doc>, &mut VisualTestContext, tempfile::TempDir) {
     let dir = tempfile::tempdir().unwrap();
     let file = crate::fixture::make_project(dir.path(), "Night Drive").unwrap().togeda;
     // Each test's project gets its own id: this person's view of a project (selected time, scroll) is kept in the
@@ -31,7 +37,7 @@ pub(super) fn open(cx: &mut TestAppContext) -> (Entity<Timeline>, Entity<Doc>, &
     cx.run_until_parked();
     let shell = host.read_with(cx, |h, _| h.shell.clone());
     let (t, d) = shell.read_with(cx, |s, _| (s.timeline(), s.doc().unwrap()));
-    (t, d, cx, dir)
+    (shell, t, d, cx, dir)
 }
 
 /// A press and release at window (x, y), `n` the click count (2 for a double-click's second).
@@ -156,4 +162,143 @@ fn show_menu_opens_the_selected_clips_menu_when_it_is_scrolled_away(cx: &mut Tes
     let (what, picked) = t.read_with(cx, |t, cx| (t.ctx_menu.as_ref().map(|m| m.what.clone()), t.picked_clips(cx)));
     assert!(matches!(what, Some(super::timeline::timeline_menu::Ctx::Clip { id: ref m, .. }) if *m == id), "{what:?}");
     assert_eq!(picked, vec![id]);
+}
+
+/// A project tab sent behind another in the same window lets go of its Computer MIDI Keyboard's notes, and its
+/// keyboard leaves the keys to the tab in front (CodeRabbit on #644).
+#[gpui::test]
+fn a_tab_behind_lets_go_of_its_keyboard_notes_and_leaves_the_keys(cx: &mut TestAppContext) {
+    let (shell, t, _doc, cx, _dir) = open_shell(cx);
+    t.update(cx, |t, cx| t.toggle_qwerty(cx));
+    cx.simulate_keystrokes("a");
+    assert!(t.read_with(cx, |t, _| !t.qwerty.as_ref().unwrap().idle()), "A is down");
+    // Sent behind (tabs.rs send_behind).
+    shell.update(cx, |s, cx| { s.qwerty_let_go(cx); s.behind = true; });
+    assert!(t.read_with(cx, |t, _| t.qwerty.as_ref().unwrap().idle()), "its note let go");
+    cx.simulate_keystrokes("s");
+    assert!(t.read_with(cx, |t, _| t.qwerty.as_ref().unwrap().idle()), "a tab behind plays nothing");
+}
+
+/// Two computer-keyboard notes of one pitch on two tracks, from two keys (A, then Z for an octave down and K on another
+/// armed track): each key's note-off goes to the track its own note-on went to, whichever key lets go first (CodeRabbit
+/// on #644).
+#[gpui::test]
+fn same_pitch_notes_on_two_tracks_each_get_their_note_off(cx: &mut TestAppContext) {
+    let (t, doc, cx, _dir) = open(cx);
+    let (mut a, mut b) = (String::new(), String::new());
+    doc.update(cx, |d, cx| d.write("Add MIDI Tracks", cx, |e| { a = e.add_midi_track("A", None, None); b = e.add_midi_track("B", None, None); }));
+    cx.run_until_parked();
+    let arm = |id: &str, cx: &mut VisualTestContext| { let id = id.to_string(); t.update(cx, |t, cx| t.mix.update(cx, |m, _| m.armed = Some(id))); };
+    t.update(cx, |t, _| t.qwerty = Some(Default::default()));
+    arm(&a, cx);
+    cx.update(|w, _| w.activate_window()); // an inactive window lets go of held keys when it draws
+    cx.run_until_parked();
+    t.update(cx, |t, cx| t.qwerty_down("a", cx));
+    t.update(cx, |t, cx| t.qwerty_down("z", cx));
+    arm(&b, cx);
+    assert_eq!(t.update(cx, |t, cx| t.qwerty_down("k", cx)), Some(editor_core::qwerty::Press::Note([0x90, 60, 100])), "K is the same C an octave down");
+    assert_eq!(t.read_with(cx, |t, _| t.qwerty_tracks.clone()), vec![("a".to_string(), a.clone()), ("k".to_string(), b.clone())], "both notes are kept");
+    t.update(cx, |t, cx| t.qwerty_up("k", cx));
+    assert_eq!(t.read_with(cx, |t, _| t.qwerty_tracks.clone()), vec![("a".to_string(), a.clone())], "K's note-off went to B, its own track");
+    t.update(cx, |t, cx| t.qwerty_up("a", cx));
+    assert!(t.read_with(cx, |t, _| t.qwerty_tracks.is_empty()), "and A's to A");
+}
+
+/// A key GPUI names otherwise than the keyboard's table (semicolon, ";") still lets go on its own track when the
+/// keyboard is turned off after the armed track changed (CodeRabbit on #644).
+#[gpui::test]
+fn turning_the_keyboard_off_lets_go_on_each_keys_own_track(cx: &mut TestAppContext) {
+    let (t, doc, cx, _dir) = open(cx);
+    let (mut a, mut b) = (String::new(), String::new());
+    doc.update(cx, |d, cx| d.write("Add MIDI Tracks", cx, |e| { a = e.add_midi_track("A", None, None); b = e.add_midi_track("B", None, None); }));
+    cx.run_until_parked();
+    cx.update(|w, _| w.activate_window());
+    cx.run_until_parked();
+    t.update(cx, |t, _| t.qwerty = Some(Default::default()));
+    let id = a.clone();
+    t.update(cx, |t, cx| t.mix.update(cx, |m, _| m.armed = Some(id)));
+    assert!(matches!(t.update(cx, |t, cx| t.qwerty_down("semicolon", cx)), Some(editor_core::qwerty::Press::Note(_))));
+    let id = b.clone();
+    t.update(cx, |t, cx| t.mix.update(cx, |m, _| m.armed = Some(id)));
+    t.update(cx, |t, cx| t.toggle_qwerty(cx));
+    assert!(t.read_with(cx, |t, _| t.qwerty_tracks.is_empty()), "the note-off found A's note, not B");
+}
+
+/// A step chord still held when the window goes behind moves step input on a step, as its key-ups would have
+/// (CodeRabbit on #644).
+#[gpui::test]
+fn a_held_step_chord_let_go_by_the_window_moves_step_input_on(cx: &mut TestAppContext) {
+    let (shell, t, doc, cx, _dir) = open_shell(cx);
+    let (mut track, mut clip) = (String::new(), None);
+    doc.update(cx, |d, cx| d.write("Add MIDI Clip", cx, |e| {
+        track = e.add_midi_track("Keys", None, None);
+        clip = e.add_midi_clip(&track, 0.0, 4.0 * project::PPQ * 4.0, None, &[], None, false);
+    }));
+    let id = track.clone();
+    t.update(cx, |t, cx| t.mix.update(cx, |m, _| m.armed = Some(id)));
+    let roll = shell.read_with(cx, |s, _| s.roll_for_tests()).expect("the shell has a piano roll");
+    // The clip selected: the shell opens it in the roll.
+    let c = clip.clone().unwrap();
+    t.update(cx, |t, cx| { t.sel.replace(vec![c]); t.share_sel(cx); });
+    cx.run_until_parked();
+    t.update(cx, |t, cx| t.toggle_qwerty(cx));
+    cx.update(|w, _| w.activate_window());
+    cx.run_until_parked();
+    let before = roll.read_with(cx, |r, cx| r.step_line(cx)).expect("step input is on");
+    shell.update(cx, |s, cx| { s.qwerty_down("a", cx); s.qwerty_down("d", cx); }); // C and E held: a chord
+    // The window goes behind another app: its next draw lets go of the keys whose key-ups went elsewhere.
+    cx.deactivate_window();
+    cx.run_until_parked();
+    assert!(t.read_with(cx, |t, _| t.qwerty.as_ref().unwrap().idle()), "the chord was let go");
+    let after = roll.read_with(cx, |r, cx| r.step_line(cx)).unwrap();
+    assert!(after > before, "the line moved on a step ({before} -> {after})");
+    // Back in front: the next note goes in at the moved line, not over the chord.
+    cx.update(|w, _| w.activate_window());
+    cx.run_until_parked();
+    shell.update(cx, |s, cx| { s.qwerty_down("g", cx); s.qwerty_up("g", cx); });
+    let c = clip.clone().unwrap();
+    let at: Vec<(i64, f64)> = doc.read_with(cx, |d, _| d.song.clips.iter().find(|x| x.id == c).unwrap().notes.clone().unwrap_or_default().iter().map(|n| (n.p, n.t)).collect());
+    assert!(at.contains(&(67, after)), "G went in at {after}: {at:?}");
+}
+
+/// A track header's right-click menu deletes and duplicates the track, as the guide says (Leo 2026-12-03, "why there
+/// is no delete track").
+#[gpui::test]
+fn a_track_headers_menu_deletes_and_duplicates_the_track(cx: &mut TestAppContext) {
+    use super::timeline::timeline_menu::{CtxMenu, Ctx};
+    let (t, doc, cx, _dir) = open(cx);
+    let id = t.read_with(cx, |t, _| t.data.project.tracks[0].id.clone());
+    let names = |cx: &mut VisualTestContext| doc.read_with(cx, |d, _| d.song.tracks.iter().map(|x| x.name.clone()).collect::<Vec<_>>());
+    let before = names(cx);
+    let run = |label: &'static str, cx: &mut VisualTestContext| {
+        // A right press on a header selects its track first (open_menu).
+        doc.update(cx, |d, cx| d.select_track(Some(id.clone()), cx));
+        let items = t.update(cx, |t, cx| {
+            t.ctx_menu = Some(CtxMenu { at: gpui::point(gpui::px(10.), gpui::px(10.)), what: Ctx::Header { track: id.clone() } });
+            t.open_menu_items(cx).unwrap()
+        });
+        let (grey, act) = crate::kit::menu::find(&items, label).unwrap_or_else(|| panic!("{label}: {:?}", crate::kit::menu::labels(&items)));
+        assert!(!grey, "{label} is greyed");
+        cx.update(|window, cx| act(window, cx));
+        cx.run_until_parked();
+    };
+    run("Duplicate Track", cx);
+    assert_eq!(names(cx).len(), before.len() + 1, "a copy");
+    run("Delete Track", cx);
+    let after = names(cx);
+    assert_eq!(after.len(), before.len(), "{after:?}");
+    assert!(!doc.read_with(cx, |d, _| d.song.tracks.iter().any(|x| x.id == id)), "the track is gone");
+}
+
+/// A selected track's header (and lane) is drawn lit: the painter is told which one (Leo 2026-12-03, "selecting track
+/// should be more visible").
+#[gpui::test]
+fn the_selected_track_is_lit_and_only_it(cx: &mut TestAppContext) {
+    let (t, doc, cx, _dir) = open(cx);
+    let ids: Vec<String> = t.read_with(cx, |t, _| t.data.project.tracks.iter().map(|x| x.id.clone()).collect());
+    doc.update(cx, |d, cx| d.select_track(Some(ids[1].clone()), cx));
+    cx.run_until_parked();
+    let lit: Vec<bool> = t.read_with(cx, |t, cx| { let ov = t.overlay(cx); ids.iter().map(|id| ov.heads[id].sel).collect() });
+    assert!(lit[1], "{lit:?}");
+    assert_eq!(lit.iter().filter(|x| **x).count(), 1, "{lit:?}");
 }

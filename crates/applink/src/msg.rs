@@ -797,6 +797,8 @@ pub enum ClientMsg {
     MidiOn,
     /// The track whose instrument plays what the controllers play right away (None: none), as `midiThru`.
     MidiThru { track: Option<String> },
+    /// A note heard now on a track's instrument, as a controller's (the piano roll's clicks): note on or off bytes.
+    MidiNote { track: String, d: Vec<u8> },
     /// Takes the controllers for this window (it owns their messages and lights).
     MidiFocus,
     /// A controller used (`dir` "in") or given feedback (`dir` "out"), or not.
@@ -971,6 +973,7 @@ mod hw_tests {
         assert_eq!(ClientMsg::MidiFocus.to_text(), r#"{"t":"midiFocus"}"#);
         assert_eq!(ClientMsg::MidiThru { track: Some("t1".into()) }.to_text(), r#"{"t":"midiThru","track":"t1"}"#);
         assert_eq!(ClientMsg::MidiThru { track: None }.to_text(), r#"{"t":"midiThru","track":null}"#);
+        assert_eq!(ClientMsg::MidiNote { track: "t1".into(), d: vec![0x90, 60, 100] }.to_text(), r#"{"t":"midiNote","track":"t1","d":[144,60,100]}"#);
         let mut m = serde_json::Map::new();
         m.insert("req".into(), 4.into());
         assert_eq!(ClientMsg::ExportRun(m.clone()).to_text(), r#"{"t":"exportRun","req":4}"#);

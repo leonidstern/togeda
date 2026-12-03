@@ -13,6 +13,7 @@ mod projects;
 mod trackcopy;
 mod templates;
 mod clean;
+mod qwerty;
 
 /// The Mac's window buttons in the toolbar: their left edge, and the toolbar's left padding that keeps them clear
 /// (three 14 px buttons 20 px apart, then the toolbar's own gap), as the web window's `html.in-app`.
@@ -85,6 +86,8 @@ pub(super) struct Shell {
     loader_wait: crate::kit::wait::Wait,
     /// The window, once it has drawn (a Timeline job asks for a sheet through it).
     win: Option<gpui::AnyWindowHandle>,
+    /// Its project tab is behind another in the same window: the Computer MIDI Keyboard leaves the keys to the front tab.
+    pub(super) behind: bool,
     /// The layer a sheet sits on takes the keyboard when the sheet opens, so Esc closes it (web Sheet).
     sheet_focus: gpui::FocusHandle,
     sheet_new: bool,
@@ -150,7 +153,11 @@ impl Shell {
             }).detach();
             (browser, devices, side)
         });
-        let roll = doc.clone().map(|doc| { let mix = mix.clone(); cx.new(|cx| RollView::new(doc, cx).with_saved_prefs().with_mix(mix)) });
+        let roll = doc.clone().map(|doc| {
+            let (mix, tl) = (mix.clone(), timeline.clone());
+            let live: crate::panels::audio::LiveOf = Rc::new(move |cx: &App| tl.read(cx).live());
+            cx.new(|cx| RollView::new(doc, cx).with_saved_prefs().with_mix(mix).with_live(live))
+        });
         let clip_view = doc.clone().map(|doc| { let mix = mix.clone(); cx.new(|cx| crate::panels::clip::ClipPanel::new(doc, mix, cx)) });
         if let Some(v) = &clip_view { let peaks = timeline.read(cx).data.peaks.clone(); v.update(cx, |v, cx| v.set_peaks(peaks, cx)); }
         if let Some(v) = &clip_view { let tl = timeline.clone(); let live: crate::panels::audio::LiveOf = Rc::new(move |cx: &App| tl.read(cx).live()); v.update(cx, |v, cx| v.set_live(live, cx)); }
@@ -260,7 +267,8 @@ impl Shell {
         // The side panel opens on the tab it was closed on.
         if let (Some(tab), Some((_, _, side))) = (side_open, &panels) { side.update(cx, |s, cx| s.show(tab, cx)); }
         let plugin_pop = panels.as_ref().map(|p| { let d = p.1.clone(); cx.new(|cx| crate::panels::devices::PluginPop::new(d, cx)) });
-        let shell = Shell { plugin_pop, toolbar, browser_open, side_open, timeline, panels, doc, mix, session: None, in_session: false, roll, clip_view, point_view, detail, info, audio: None, sheet: None, export_cancel: None, editor_pic: None, share_behind: None, review_behind: None, opened: std::time::Instant::now(), loader_done: false, loader_wait: Default::default(), missing_closed: false, missing_list: false, conform_ask, win: None, detail_grab: None, detail_drawn: 0.0, sheet_focus: cx.focus_handle(), sheet_new: false };
+        let shell = Shell { plugin_pop, toolbar, browser_open, side_open, timeline, panels, doc, mix, session: None, in_session: false, roll, clip_view, point_view, detail, info, audio: None, sheet: None, export_cancel: None, editor_pic: None, share_behind: None, review_behind: None, opened: std::time::Instant::now(), loader_done: false, loader_wait: Default::default(), missing_closed: false, missing_list: false, conform_ask, win: None, behind: false, detail_grab: None, detail_drawn: 0.0, sheet_focus: cx.focus_handle(), sheet_new: false };
+        Self::watch_qwerty(cx);
         shell.claim_sign_in(cx);
         shell
     }
@@ -1056,7 +1064,11 @@ impl Render for Shell {
         // Tab and Return go back to the window once no sheet is up; a sheet's Main button says again what Return does.
         crate::kit::focus::clear_default(window);
         // A knob's held arrow whose key-up went to another app still ends its Undo step.
-        if !window.is_window_active() { if let Some(d) = &self.doc { d.update(cx, |d, _| d.let_go()); } }
+        if !window.is_window_active() {
+            if let Some(d) = &self.doc { d.update(cx, |d, _| d.let_go()); }
+            // So do the Computer MIDI Keyboard's held notes.
+            self.qwerty_let_go(cx);
+        }
         crate::kit::focus::keep_focus_near(window, cx);
         if self.sheet.is_none() { crate::kit::focus::set_trap(window, None); }
         // The loader waits for the project's plug-ins (60 s at most), then the whole editor shows.
@@ -1134,6 +1146,9 @@ impl Render for Shell {
             .on_action(cx.listener(|this, _: &commands::NewReturnTrack, _, cx| this.timeline.update(cx, |t, cx| { t.new_return(cx); cx.notify() })))
             .on_action(cx.listener(|this, _: &commands::Panic, _, cx| this.timeline.update(cx, |t, cx| { t.panic(cx); cx.notify() })))
             .on_action(cx.listener(|this, _: &commands::ClickToggle, _, cx| this.timeline.update(cx, |t, cx| t.toggle_click(cx))))
+            .on_action(cx.listener(|this, _: &commands::ComputerMidiKeyboard, _, cx| this.timeline.update(cx, |t, cx| t.toggle_qwerty(cx))))
+            // The Computer MIDI Keyboard's keys let go wherever the keyboard is (their presses: `watch_qwerty`).
+            .capture_key_up(cx.listener(|this, ev: &gpui::KeyUpEvent, _, cx| this.qwerty_up(&ev.keystroke.key, cx)))
             .on_action(cx.listener(|this, _: &commands::CountoffToggle, _, cx| this.timeline.update(cx, |t, cx| t.toggle_countoff(cx))))
             .on_action(cx.listener(|this, _: &commands::LowLatencyMonitoring, _, cx| this.timeline.update(cx, |t, cx| t.toggle_low_latency(cx))))
             .on_action(cx.listener(|this, _: &commands::MonoCheck, _, cx| this.mix.update(cx, |m, cx| m.toggle_mono(cx))))

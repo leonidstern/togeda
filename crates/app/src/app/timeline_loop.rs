@@ -282,7 +282,16 @@ impl Timeline {
         cx.notify();
     }
     /// The play strip: from the bar numbers' foot to the ruler's.
-    pub(super) fn in_play_strip(&self, x: f32, y: f32) -> bool { (looping::BARS_END..RULER_H).contains(&y) && x >= self.view.lanes_x() }
+    /// The loop's part of the bar row: the brace (its ends and body) anywhere in the row, and the row's foot for a new
+    /// loop; the rest of the row is the bar numbers'.
+    pub(super) fn in_play_strip(&self, x: f32, y: f32) -> bool {
+        let lx = self.view.lanes_x();
+        if !(looping::MARKERS_H..RULER_H).contains(&y) || x < lx { return false; }
+        if y >= RULER_H - looping::LOOP_BAND { return true; }
+        let (xb, ppb) = (self.view.x_beats, self.view.ppb);
+        let beat = (xb + (x - lx) as f64 / ppb).max(0.0);
+        !matches!(looping::grab(self.looped, x, beat, beat, |b| lx + ((b - xb) * ppb) as f32), looping::Grab::New { .. })
+    }
 }
 
 use crate::edit;

@@ -412,3 +412,110 @@ fn a_view_only_project_refuses_edits(cx: &mut TestAppContext) {
     assert!(["Cut", "Paste", "Delete", "Split", "Undo"].iter().all(|n| off.contains(n)));
     assert!(!off.contains(&"Copy") && !off.contains(&"Select All"));
 }
+
+/// A click on a key or on a note in the piano roll, and ↑ ↓, are heard on the clip's track while Preview is on (Live).
+#[gpui::test]
+fn a_click_on_a_key_or_a_note_in_the_piano_roll_sounds_it(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let file = crate::fixture::make_project(dir.path(), "Roll").unwrap().togeda;
+    let doc = cx.new(|_| crate::panels::Doc::open(&file, "ben").unwrap());
+    let (mut track, mut clip) = (String::new(), None);
+    doc.update(cx, |d, cx| d.write("Add MIDI Clip", cx, |e| {
+        track = e.add_midi_track("Keys", None, None);
+        clip = e.add_midi_clip(&track, 0.0, 4.0 * project::PPQ * 4.0, None, &[(60, 0.0, project::PPQ * 4.0, 90)], None, false);
+    }));
+    let (roll, cx) = cx.add_window_view(|_, cx| crate::roll::RollView::new(doc.clone(), cx));
+    roll.update(cx, |r, cx| r.set_clip(clip.clone(), cx));
+    cx.run_until_parked();
+    assert_eq!(roll.read_with(cx, |r, _| r.heard().cloned()), None, "nothing sounds before a click");
+    let (origin, g) = roll.read_with(cx, |r, _| r.placed_for_tests());
+    // A key: the top row's pitch sounds.
+    let y = editor_core::roll::layout::RULER + g.row / 2.0;
+    let key = g.pitch_at(y);
+    assert_ne!(key, 60);
+    cx.simulate_click(point(px(origin.0 + 10.), px(origin.1 + y)), Modifiers::default()); // ds-ok: a test's own layout
+    assert_eq!(roll.read_with(cx, |r, _| r.heard().cloned()), Some((track.clone(), key)), "the key's pitch, on the clip's track");
+    // The note at C3 (60), clicked in its middle.
+    let (x, y) = (g.x(project::PPQ * 2.0 + g.shift), g.y(60).expect("the note's row is in view") + g.row / 2.0);
+    cx.simulate_click(point(px(origin.0 + x), px(origin.1 + y)), Modifiers::default()); // ds-ok: a test's own layout
+    assert_eq!(roll.read_with(cx, |r, _| r.heard().cloned()), Some((track.clone(), 60)), "the note's pitch");
+    // What goes to the app: the key's note on, its note off before the next note's on.
+    let t = track.clone();
+    assert_eq!(roll.read_with(cx, |r, _| r.sent.clone()), vec![(t.clone(), [0x90, key as u8, 100]), (t.clone(), [0x80, key as u8, 0]), (t.clone(), [0x90, 60, 90])]);
+    // The note lets go by itself a moment later.
+    cx.executor().advance_clock(std::time::Duration::from_millis(400));
+    cx.run_until_parked();
+    assert_eq!(roll.read_with(cx, |r, _| r.sent.last().cloned()), Some((t.clone(), [0x80, 60, 0])), "the note off after 300 ms");
+    assert_eq!(roll.read_with(cx, |r, _| r.heard().cloned()), None);
+    // ↑ moves the selected note a semitone, heard at its new pitch (Live).
+    cx.simulate_keystrokes("up");
+    assert_eq!(roll.read_with(cx, |r, _| r.heard().cloned()), Some((track.clone(), 61)), "↑ is heard");
+    let n = roll.read_with(cx, |r, _| r.sent.len());
+    // Preview off: nothing sounds.
+    roll.update(cx, |r, _| r.set_preview(false));
+    cx.simulate_click(point(px(origin.0 + 10.), px(origin.1 + editor_core::roll::layout::RULER + g.row / 2.0)), Modifiers::default()); // ds-ok: a test's own layout
+    assert_eq!(roll.read_with(cx, |r, _| r.heard().cloned()), Some((track.clone(), 61)), "Preview off: the key isn't heard");
+    assert_eq!(roll.read_with(cx, |r, _| r.sent.len()), n, "and nothing goes to the app");
+}
+
+/// Step input (Live's): with the clip's track armed and the song stopped, notes from the Computer MIDI Keyboard go in
+/// at the step line, a grid step long; keys held together make a chord, and the line moves on once every key is up.
+#[gpui::test]
+fn the_computer_keyboard_steps_notes_into_an_armed_clip(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let file = crate::fixture::make_project(dir.path(), "Steps").unwrap().togeda;
+    let doc = cx.new(|_| crate::panels::Doc::open(&file, "ben").unwrap());
+    let (mut track, mut clip) = (String::new(), None);
+    doc.update(cx, |d, cx| d.write("Add MIDI Clip", cx, |e| {
+        track = e.add_midi_track("Keys", None, None);
+        clip = e.add_midi_clip(&track, 0.0, 4.0 * project::PPQ * 4.0, None, &[], None, false);
+    }));
+    let mix = cx.new(|_| crate::mixer::Mix::default());
+    let (roll, cx) = cx.add_window_view(|_, cx| crate::roll::RollView::new(doc.clone(), cx).with_mix(mix.clone()));
+    roll.update(cx, |r, cx| r.set_clip(clip.clone(), cx));
+    cx.run_until_parked();
+    let notes = |cx: &mut gpui::VisualTestContext| {
+        let c = clip.clone().unwrap();
+        let mut v: Vec<(i64, f64)> = doc.read_with(cx, |d, _| d.song.clips.iter().find(|x| x.id == c).unwrap().notes.clone().unwrap_or_default().iter().map(|n| (n.p, n.t)).collect());
+        v.sort_by(|a, b| a.1.total_cmp(&b.1).then(a.0.cmp(&b.0)));
+        v
+    };
+    // Not armed: the keys only sound.
+    assert!(!roll.update(cx, |r, cx| r.step_note(60, 100, cx)), "not armed: no note goes in");
+    mix.update(cx, |m, _| m.armed = Some(track.clone()));
+    // Armed and stopped: C3 at the clip's start, then E3 and G3 held together a 16th later.
+    let step = project::PPQ / 4.0;
+    assert!(roll.update(cx, |r, cx| r.step_note(60, 100, cx)));
+    roll.update(cx, |r, cx| r.step_on(cx));
+    roll.update(cx, |r, cx| { r.step_note(64, 100, cx); r.step_note(67, 100, cx); r.step_on(cx); });
+    assert_eq!(notes(cx), vec![(60, 0.0), (64, step), (67, step)]);
+    assert_eq!(roll.read_with(cx, |r, cx| r.step_line(cx)), Some(2.0 * step), "the line waits a step on");
+    // Playing: no step input.
+    mix.update(cx, |m, _| m.transport.playing = true);
+    assert!(!roll.update(cx, |r, cx| r.step_note(72, 100, cx)));
+    assert_eq!(notes(cx).len(), 3);
+}
+
+/// Z zooms the piano roll to the selected notes and X goes back (Live; the guide's shortcut list names both).
+#[gpui::test]
+fn z_zooms_the_piano_roll_to_the_notes_and_x_goes_back(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let file = crate::fixture::make_project(dir.path(), "Zoom").unwrap().togeda;
+    let doc = cx.new(|_| crate::panels::Doc::open(&file, "ben").unwrap());
+    let mut clip = None;
+    doc.update(cx, |d, cx| d.write("Add MIDI Clip", cx, |e| {
+        let track = e.add_midi_track("Keys", None, None);
+        clip = e.add_midi_clip(&track, 0.0, 16.0 * project::PPQ * 4.0, None, &[(60, 0.0, project::PPQ, 90)], None, false);
+    }));
+    let (roll, cx) = cx.add_window_view(|_, cx| crate::roll::RollView::new(doc.clone(), cx));
+    roll.update(cx, |r, cx| r.set_clip(clip.clone(), cx));
+    cx.run_until_parked();
+    let (origin, _) = roll.read_with(cx, |r, _| r.placed_for_tests());
+    cx.simulate_click(point(px(origin.0 + 300.), px(origin.1 + 5.)), Modifiers::default()); // the ruler: focus, nothing else // ds-ok: a test's own layout
+    let before = roll.read_with(cx, |r, _| r.view_x_for_tests()).expect("fitted to the clip");
+    cx.simulate_keystrokes("z");
+    let zoomed = roll.read_with(cx, |r, _| r.view_x_for_tests()).unwrap();
+    assert!(zoomed.1 > before.1 * 4.0, "one beat fills the roll ({before:?} -> {zoomed:?})");
+    cx.simulate_keystrokes("x");
+    assert_eq!(roll.read_with(cx, |r, _| r.view_x_for_tests()), Some(before), "X is the view before");
+}

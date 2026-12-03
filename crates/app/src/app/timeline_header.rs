@@ -84,6 +84,7 @@ impl Timeline {
             label: (doc.read(cx).song.tracks.iter().position(|x| x.id == id).unwrap_or(0) + 1).to_string(),
             mute: t.mute,
             solo: self.mix.read(cx).solo.contains(id),
+            sel: false,
         }
     }
     /// What a header hit at (x, dy) is, from what its paint last laid out (name and chips).

@@ -18,12 +18,14 @@ pub struct Prefs {
     /// The lane under the roll (one at a time since 2026-12-02; kept as a list for older prefs).
     pub lanes: Vec<Shown>,
     pub snap_key: bool,
+    /// Preview (Live's switch, Bitwig's Audition): clicks on keys and notes are heard. On by default.
+    pub preview: bool,
     /// The Quantize panel's settings.
     pub q: QSet,
 }
 
 impl Default for Prefs {
-    fn default() -> Self { Prefs { row: ROW_DEFAULT, lane_h: LANE_DEFAULT, fold: Fold::All, grid: "16".into(), lanes: vec![Shown::Note(Lane::Velocity)], snap_key: false, q: QSet::default() } }
+    fn default() -> Self { Prefs { row: ROW_DEFAULT, lane_h: LANE_DEFAULT, fold: Fold::All, grid: "16".into(), lanes: vec![Shown::Note(Lane::Velocity)], snap_key: false, preview: true, q: QSet::default() } }
 }
 
 fn fold_name(f: Fold) -> &'static str { match f { Fold::All => "all", Fold::Notes => "notes", Fold::Scale => "scale" } }
@@ -45,6 +47,7 @@ impl Prefs {
                 None => d.lanes,
             },
             snap_key: v.get("snapKey").and_then(Value::as_bool).unwrap_or(false),
+            preview: v.get("preview").and_then(Value::as_bool).unwrap_or(true),
             q: {
                 let q = v.get("quantize").cloned().unwrap_or(Value::Null);
                 let u = |k: &str, dv: f64| q.get(k).and_then(Value::as_f64).filter(|x| (0.0..=1.0).contains(x)).unwrap_or(dv);
@@ -57,7 +60,7 @@ impl Prefs {
     }
     pub fn to_json(&self) -> String {
         json!({ "row": self.row, "laneH": self.lane_h, "fold": fold_name(self.fold), "grid": self.grid,
-                "lanes": self.lanes.iter().map(Shown::id).collect::<Vec<_>>(), "snapKey": self.snap_key,
+                "lanes": self.lanes.iter().map(Shown::id).collect::<Vec<_>>(), "snapKey": self.snap_key, "preview": self.preview,
                 "quantize": { "strength": self.q.strength, "swing": self.q.swing, "ends": self.q.ends, "groove": self.q.groove, "feel": self.q.feel } })
         .to_string()
     }
@@ -83,7 +86,7 @@ mod tests {
 
     #[test]
     fn round_trips_and_clamps() {
-        let p = Prefs { row: 18.0, lane_h: 80.0, fold: Fold::Notes, grid: "8".into(), lanes: vec![Shown::Cc("pb".into())], snap_key: true, q: QSet { strength: 0.5, swing: 0.25, ends: true, groove: Some("Push".into()), feel: 0.75 } };
+        let p = Prefs { row: 18.0, lane_h: 80.0, fold: Fold::Notes, grid: "8".into(), lanes: vec![Shown::Cc("pb".into())], snap_key: true, preview: false, q: QSet { strength: 0.5, swing: 0.25, ends: true, groove: Some("Push".into()), feel: 0.75 } };
         assert_eq!(Prefs::parse(&p.to_json()), p);
         // out of range values fall back to the defaults, a row height to the range
         let bad = Prefs::parse(r#"{"row": 99, "laneH": 3, "fold": "x", "grid": "7", "lane": 4}"#);

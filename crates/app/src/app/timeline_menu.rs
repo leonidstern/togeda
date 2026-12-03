@@ -442,6 +442,17 @@ impl Timeline {
                         window.dispatch_action(Box::new(crate::commands::SaveAsNewProject), cx);
                     }));
                 }
+                // Duplicate and Delete (the web's track menu, the guide's "right-click a header"): the selected tracks
+                // when this is one of them, named with their count (Leo 2026-12-03, "why there is no delete track").
+                let n = self.picked(&t.id, cx).len();
+                let (d1, d2) = (t.id.clone(), t.id.clone());
+                items.push(MenuItem::Divider);
+                if !t.group && !t.vca {
+                    let word = if n > 1 { format!("Duplicate {n} Tracks") } else { "Duplicate Track".into() };
+                    items.push(keyed(MenuItem::new(word, act(&me, move |tl, cx| tl.duplicate_tracks(&d1, cx))), "Duplicate Track"));
+                }
+                let word = if n > 1 { format!("Delete {n} Tracks") } else if t.group { "Delete Group and Its Tracks".into() } else { "Delete Track".into() };
+                items.push(keyed(MenuItem::new(word, act(&me, move |tl, cx| tl.delete_tracks(&d2, cx))), "Delete Track"));
                 items.push(MenuItem::Divider);
                 // The Chat narrowed to this track, over the comment items (rec 4).
                 let (me3, tid) = (me.clone(), t.id.clone());

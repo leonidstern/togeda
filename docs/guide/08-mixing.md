@@ -808,7 +808,7 @@ interface's direct monitoring.
 ### Dropouts
 
 **Find out why it clicked.** Every dropout you hear while playing gets a **yellow mark** in the ruler's
-play strip and a line in the Audio menu that says where and why, as Ardour
+bar numbers and a line in the Audio menu that says where and why, as Ardour
 marks xruns:
 
 - **Dropout · Bass: Omnisphere**: the plug-in behind it, named with its

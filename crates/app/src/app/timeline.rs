@@ -279,6 +279,11 @@ pub(super) struct Timeline {
     /// The MIDI take being recorded, and the track the app's instrument plays for the controllers (timeline_midi_rec.rs).
     pub(super) midi_rec: Option<timeline_midi_rec::MidiRec>,
     pub(super) midi_thru: Option<String>,
+    /// The track each computer-keyboard note held now went to, by pitch (its note off goes there too).
+    /// Where each sounding computer-keyboard note went, oldest first: a note-off goes to the oldest note-on of its pitch.
+    pub(super) qwerty_tracks: Vec<(String, String)>,
+    /// The Computer MIDI Keyboard while it's on (Cmd+K; timeline_midi_rec.rs).
+    pub(crate) qwerty: Option<editor_core::qwerty::Qwerty>,
     /// The tracks last sent as Native's focus (native_focus).
     pub(super) native_focus: Vec<String>,
     /// MIDI Map mode (timeline_midimap.rs).
@@ -1412,7 +1417,7 @@ impl Timeline {
     }
     /// A fade diamond double-clicked: straight again.
     fn straighten_fade(&mut self, id: &str, fade_in: bool, cx: &mut Context<Self>) { self.set_fade_shape(id, fade_in, project::Shape::Lin, cx) }
-    fn overlay(&self, cx: &App) -> Overlay {
+    pub(super) fn overlay(&self, cx: &App) -> Overlay {
         let mut ov = Overlay { sel: self.sel.set(), looped: self.looped, brace: self.brace_picked, punch: self.punch_ov(), sections: self.sections_ov(cx), pills: self.pills.clone(), tempo: self.tempo_ov(cx), notes: self.notes_ov(cx), ..Default::default() };
         (ov.range, ov.insert) = self.marks_ov(cx);
         ov.song = self.doc.as_ref().map(|d| d.read(cx).song.clone());
@@ -1438,6 +1443,7 @@ impl Timeline {
             let song = doc.read(cx).song.clone();
             let m = self.mix.read(cx);
             ov.heads = self.data.project.tracks.iter().map(|t| (t.id.clone(), self.head_of(&t.id, cx))).collect();
+            for id in doc.read(cx).selected_tracks() { if let Some(h) = ov.heads.get_mut(&id) { h.sel = true; } }
             ov.mix = self.data.project.tracks.iter().map(|t| (t.id.clone(), (m.volume(&song, &t.id), m.pan(&song, &t.id)))).collect();
             ov.mix.insert(mixer::MAIN_ID.into(), (m.volume(&song, mixer::MAIN_ID), 0.0));
             ov.meters = self.data.project.tracks.iter().filter_map(|t| m.meters.get(&t.id).map(|(l, r)| (t.id.clone(), (crate::kit::meter::level(*l), crate::kit::meter::level(*r))))).collect();
@@ -1662,6 +1668,7 @@ impl Render for Timeline {
         let pin_card = self.pin_card_element(cx);
         let strip_panel = self.strip_panel((vw, vh), cx).or_else(|| self.quant_panel((vw, vh), cx)).or_else(|| self.process_panel((vw, vh), cx)).or_else(|| self.fades_panel((vw, vh), cx)).or_else(|| self.ask_panel((vw, vh), cx));
         let view = self.view;
+        let foot = (ov.tempo.clone(), self.data.project.bpm);
         // Alone in the window (a made-up project) the timeline draws its own toolbar; in the shell the shell puts it
         // over the whole window (ToolbarView).
         let toolbar = (!self.in_shell).then(|| self.toolbar(window, cx));
@@ -2252,6 +2259,8 @@ impl Render for Timeline {
                     // VoiceOver's view of the painted headers: names, Mute, Solo, Record Enable, volume and pan.
                     .children(head_a11y),
             )
+            // Live's time ruler at the foot of the tracks, under Main (draw::paint_time_foot).
+            .child(canvas(|_, _, _| (), move |bounds, _, window, cx| draw::paint_time_foot(foot.0.as_ref(), foot.1, view, bounds, window, cx)).w_full().h(px(theme::H_CTL_XS)).flex_none())
             .children(strip_panel)
             .children(toast)
             .children(pin_card)

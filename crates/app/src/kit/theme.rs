@@ -133,7 +133,9 @@ pub const OKLCH: &[(&str, &str, &str)] = &[
     ("sel-time", "oklch(83.70% 0.0557 224.6)", ""),
     ("insert", "oklch(78.43% 0.1122 224.2)", ""),
 ];
-// Six sizes (design audit, Leo 2026-10-28), Regular and Medium only.
+// Six sizes (design audit, Leo 2026-10-28), Regular and Medium only, and nano only for a name inside a drawn
+// piano-roll note (Leo 2026-12-03, "i dont see notes").
+pub const T_NANO: f32 = 7.0;
 pub const T_MICRO: f32 = 10.0;
 pub const T_XS: f32 = 11.0;
 pub const T_SM: f32 = 12.0;
@@ -150,7 +152,7 @@ pub const H_CTL_SM: f32 = 22.0;
 pub const H_CTL: f32 = 28.0;
 pub const H_BAR: f32 = 40.0;
 pub const H_TOOLBAR: f32 = 52.0;
-pub const H_RULER: f32 = 56.0;
+pub const H_RULER: f32 = 36.0;
 pub const H_TRACK: f32 = 64.0;
 
 // 1 px for small parts (20 px tall and under), 2 px for controls, menus, sheets and clips; round only for avatars,

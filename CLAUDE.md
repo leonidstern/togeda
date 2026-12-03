@@ -273,6 +273,8 @@ follow, add one line here in the same PR.
   inside the header (debossed under each track and down the right edge); Main's the same.
   The lighter panels recipe (Leo 2026-12-03, "do it"): Clip View, plug-in cards, mixer strips, browser, Chat box, Export
   and the roll's fields (fill-3 fields, no black lines, debossed dividers via `kit::groove`); Session View not (P-d).
+- A selected track is lit as in Live: its header (fill-2 twice) and its lane (fill-3) a step lighter (Leo 2026-12-03,
+  "selecting track should be more visible", look 1).
   Browser rows are R5 (Leo 2026-12-03, "r5" on the lab's browser row options): separated pills, `kit::ListRow::pill()`,
   a step (sp 1) apart, fill-2 at rest, fill-3 selected (title Medium), the pointer a subtle lift, a 2 px bar in the row's
   color down the left (a section's color, a plug-in's first Collection; blue when selected); lines that only say
@@ -297,10 +299,15 @@ follow, add one line here in the same PR.
   on the lab): out no further than the whole project, the view never past half a screen before its end, and a pointer
   past the clips zooms round the project's end (nav::limit, anchor_on_project). The grid shows faintly over clips too
   (Live, Logic), bar lines debossed, the line between tracks a half-strength device pixel, the playhead's triangle 7 x 5
-  (T2), a clip's loop mark ∞ or its count ×N (LC6), a selected clip a step lighter (S2, no outline), the piano roll
+  (T2) and the playhead drawn last, one white line over everything from the ruler down through Main (Leo 2026-12-03, "timeline white thing should be over everything"), a clip's loop mark ∞ or its count ×N (LC6), a selected clip a step lighter (S2, no outline), the piano roll
   zebra'd too; debossed dividers (`hgroove`/`vgroove`) under track headers, between headers and lanes, under the toolbar,
   on Main's top and the roll's key column, while the ruler's foot, the Detail View's top and the browser's edge stay
   solid (D1-D8); the overview shows what you see by darkening the rest, no blue box (O5) (Leo 2026-12-02).
+- The time ruler (minutes and seconds) runs along the foot of the tracks under Main, as in Live (Leo 2026-12-03, "maybe
+  time timeline indicators to the bottom?"; `draw::paint_time_foot`); the top ruler is
+  two rows (Leo 2026-12-03, "make top ruler same size as time ruler", one 18 px row): sections, then the bar numbers
+  with the loop brace over them (a drag along the row's bottom 6 px draws a new loop, `looping::LOOP_BAND`), the
+  punch range, dropouts and a picture's timecode; no play strip.
 - Main's row (and its automation lanes) stays at the bottom of Arrangement
   View when the tracks don't all fit; with few tracks it sits under the last
   one (Leo 2026-10-28).
@@ -470,7 +477,7 @@ follow, add one line here in the same PR.
   (ui/StepSeq.tsx; Notes › View switches to the roll, per person): a hit is
   a note starting inside the step, a step long; the clip's loop or whole
   clip, 64 steps a page; 1/8, 1/16, 1/32.
-  Native piano roll look (Leo 2026-12-02, P2 and L10 on the component lab; notes N-b): notes in the track's color with square corners,
+  Native piano roll look (Leo 2026-12-02, P2 and L10 on the component lab; notes N-b; 2026-12-03 its grid as the arrangement's: lane grey, debossed bar and row lines, zebra): notes in the track's color with square corners,
   soft rounded keys, the velocity lane a filled curve with dots; the clip's fields on one line above the roll (Live 12),
   Notes and Tools as buttons that open the old panel beside it.
   Piano roll layout (Leo 2026-11-29, "do recs" 71-76 on the Live/Bitwig page): rows 6-24 px (Option+scroll
@@ -765,7 +772,7 @@ follow, add one line here in the same PR.
 - Picture mode in the native app (Leo 2026-12-02, "check picture mode from protools doc and what we built in web
   version ... why u dont migrate it right"): the native editor follows the web's picture mode one for one, not a
   picture docked above the timeline: the picture track's row at the top of the band under the ruler (header, filmstrip
-  from the first frame, cut marks; click shows the frame), the picture's timecode on the ruler's play strip, a floating
+  from the first frame, cut marks; click shows the frame), the picture's timecode on the ruler's bar row, a floating
   window over the timeline (title drags, edges size, double-click fills; Dock in the Detail View, Float), and the frame
   at a dragged clip edge (docs/dev/native.md "Picture").
 - Picture pins and formats (Leo 2026-11-29, "do recs" 1-6, 8, 9, 11, 12,
@@ -995,12 +1002,15 @@ follow, add one line here in the same PR.
   live in the browser. **Pairing is the only trust step: no per-plug-in load
   prompt.** Plug-in favorites are five Live-style colored collections.
 - MIDI clips in the native app (Leo 2026-12-02, M2d on the lab): the clip in its track color with white notes, all
-  the same strength. Before that (web):
+  the same strength; the notes in the waveform's dark ink since 2026-12-03 ("black midi notes on arrangement"). Before that (web):
 - MIDI clips on the timeline (Leo 2026-11-30, look 2 of the MIDI clip page plus 3-6): a dark shade of the track
   color under the name bar with the notes in the track color (Bitwig/Logic), the clip's own pitch range filling the
-  body (rows up to 8 px), notes as strong as their velocity, a dotted line with notches where the loop (`ml`) starts
-  over, a name too long wrapping to more name-bar lines (MIDI clips; the hit test reads `DrawClip.head`), and a 1 px
-  gap at every clip's start so touching clips read apart (audio too). Audio clips keep look D.
+  body (rows up to 8 px), notes as strong as their velocity, Live's notch in the clip's top edge where the loop (`ml`) starts
+  over (Leo 2026-12-03; was a dotted line with notches), a name too long wrapping to more name-bar lines (MIDI clips; the hit test reads `DrawClip.head`). Clips fill
+  their grid cells exactly (Leo 2026-12-03, "fit perfectly in the grid", "check all alignments"): square, no gaps, no
+  lines round them, every debossed line shared by what it divides: the dark half on the side before or above it, the light half below it, and only lines across have a light half (pick 3 of the crossing options, "check other places where it would be beneficial add as a rule": grid lines, a clip's start, `kit::groove::v` and the roll's grid are one dark hair; docs/dev/design-system.md rule 6), the row line the same over clips and lanes, vertical lines stopping short of it so a crossing is one color; no line under Main over empty space (Leo 2026-12-03, "black line under main looks like a bug") (Leo 2026-12-03, "where they interact there several colors on square"; "i dont like that alignment", "half line one part one another so it would look seamless");
+  notes sit a device pixel beside grid lines, in the waveform's ink; the grid over clips is debossed and under the waveform and
+  notes; nothing under Main where it meets the Detail View's edge. Audio clips keep look D.
 - Waveforms like Logic (outer peak + inner RMS); clips solid in track color
   with a darker waveform. Native app (Leo 2026-12-02, W3 on the lab, "i like filled"): the peaks as one filled,
   smoothed shape, not 2 px bars, Clip View too; the ink 75 % of the way to black (V2). Clip gain is drawn as an

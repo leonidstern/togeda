@@ -537,6 +537,10 @@ void Chain::liveMidi(const uint8_t* d, size_t n) {
     liveQ_[nLive_++] = {0, d[0], d[1], uint8_t(n > 2 ? d[2] : 0), 0};
 }
 
+void Chain::wakeLive() {
+    liveTick_.store(nowMs(), std::memory_order_relaxed);
+}
+
 void Chain::panic() {
     {
         std::lock_guard<std::mutex> lock(liveMutex_);

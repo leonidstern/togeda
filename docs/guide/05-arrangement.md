@@ -51,26 +51,27 @@ tracks share a line, so every track still shows.
   half for a copy right after it.
 
   ![The Sections list in the browser, the Chorus selected](images/browser-sections.png)
-- **Bar numbers**: drag up or down to zoom, and sideways to scroll.
-  Double-click to fit the whole project. A click moves the playhead there.
-  With a range selected, small blue flags mark its start and end. Drag one
-  to move that end.
-- **Play strip** (bottom): the time ruler, minutes and seconds from the
-  project's start along its tempo, as in Live (a film project shows the
-  picture's timecode here instead). Click to play from there. To draw a new loop,
-  press and hold for a moment, then drag, so a slip while clicking doesn't
-  make one. The loop brace sits here. Drag its ends or its middle. It's
-  light blue when the loop is on and gray when it's off. While it's on, a
-  dark line runs down the tracks at each end. **L** loops the selected clips,
-  or turns the loop on and off.
+- **Bar numbers**, one row as tall as the time ruler: drag up or down to
+  zoom, and sideways to scroll. Double-click to fit the whole project. A
+  click moves the playhead there. With a range selected, small blue flags
+  mark its start and end. Drag one to move that end.
+- **The loop brace** lies over the bar numbers. Drag its ends or its middle.
+  It's light blue when the loop is on and gray when it's off. While it's on,
+  a dark line runs down the tracks at each end. To draw a new loop, press
+  along the row's bottom edge, hold for a moment, then drag, so a slip while
+  clicking doesn't make one. **L** loops the selected clips, or turns the
+  loop on and off. A film project shows the picture's timecode in this row
+  too.
 
-The bar numbers and the play strip are lighter than the tracks, as in Live:
+Under the tracks, as in Live, the **time ruler** counts minutes and seconds
+from the project's start along its tempo.
+
+The bar numbers are lighter than the tracks, as in Live:
 each number sits beside a line, and beats read 1.2, 1.3, 1.4.
 When zoomed out, every few bars are numbered; zoomed in,
 the beats and then the sixteenths get numbers too, as bars.beats.sixteenths
 (**3.2**, **3.2.3**). However far you zoom, the place at the left edge stays
-on the ruler, so it always says where you are. The play strip carries the
-grid's lines, darker at each bar.
+on the ruler, so it always says where you are.
 
 Selected clips and selected time are light blue, as in Live: a selected
 clip's body turns light blue under its name bar, and a range lights the time
@@ -300,7 +301,7 @@ showing. Click the name in its header to rename the clip. Below it:
 - **Gain**, **Fade In** and **Fade Out**, and the fade shape.
 - **Loop** makes an audio clip repeat, as Live's Loop switch: turn it on and
   drag the clip's right edge past the end of its audio, and the clip as it
-  was plays again and again. A dotted line with notches marks each pass.
+  was plays again and again. A small notch in the clip's top edge marks each pass.
   Turn it off and the clip plays straight through again, cut at the audio's
   end.
 - Select several audio clips and Clip View edits all of them, as Live's
@@ -610,8 +611,8 @@ track. A MIDI track's header says **MIDI**.
   ![An inactive Drums track](images/inactive-track.png)
 - While renaming a track, **Tab** saves the name and opens the next track's,
   **Shift+Tab** the one before.
-- A new track goes right after the selected one. **Cmd+Delete** deletes the
-  selected tracks, in one undo step.
+- A new track goes right after the selected one. **Cmd+Delete**, or **Delete Track** in
+  the header's right-click menu, deletes the selected tracks, in one undo step.
 - **Cmd+Option+F** (**Find Track…**) finds a track by name and scrolls to it.
 - **Hide Track** in the header's menu hides it for you only. Other people
   still see it. **N Hidden · Show All** above the headers shows them all
@@ -826,11 +827,9 @@ with the keys down the left, the bars along the top and each note's velocity
 underneath. Agents can write notes too, through the same project file, and
 you refine them here.
 
-**See the part at a glance.** On the timeline a MIDI clip is a dark shade of
-its track's color, its notes in the color itself and spread over the clip's
-height, so a kick pattern, a bass line and a chord part read apart before you
-open them. Soft notes are faint and hard ones full, so accents and builds
-show. A dotted line with small notches marks each place the clip's loop starts
+**See the part at a glance.** On the timeline a MIDI clip is its track's
+color with its notes dark, like a waveform, spread over the clip's height, so a kick
+pattern, a bass line and a chord part read apart before you open them. A small notch in the clip's top edge marks each place its loop starts
 over, and a name too long for the clip wraps onto a second line instead of
 being cut. Selected time turns light blue with the notes dark, as on audio
 clips.
@@ -869,6 +868,22 @@ In the piano roll:
   of pitches.
 - **Double-click** the grid to add a note one grid step long, and
   **double-click a note** to delete it.
+- **Preview** in the bar above the roll (on to start) plays what you touch on
+  the track's instrument: a key you click, a note you click or add, and a
+  note you move to another pitch with the mouse or **↑ ↓**. Turn it off to
+  edit in silence; it stays as you left it for every MIDI track.
+- **Play notes from your Mac's keyboard.** Transport › **Computer MIDI Keyboard**
+  (**Cmd+K**) turns the letter keys into a piano: **A S D F G H J K L ; '**
+  are the white keys from C3, **W E T Y U O P** the black ones, **Z X** move an
+  octave down and up, and **C V** change the velocity. They play the armed
+  MIDI track, else the selected one, and Record and Capture MIDI take them as
+  a controller's. Text fields keep their keys, and so does any key with Cmd,
+  Option or Control.
+- **Step input.** With the clip's track armed and the song stopped, each
+  note you play on the Computer MIDI Keyboard goes into the clip at the blue step line, one grid step long:
+  keys held together make a chord, and the line moves on a step when you let
+  go. It starts at the playhead (else the clip's start), and a click on the
+  empty grid moves it there.
 - **Drag a note** to move it in time and pitch. Drag its **right edge** to
   change its length, or its **left edge** to move its start. **Option**-drag
   copies it.
@@ -964,8 +979,7 @@ In the piano roll, **Z** zooms to the selected notes (or all of them) and
 **Velocity**, **Chance**, **Pitch Bend**, **Mod Wheel** and **More** for the
 other controllers. Click a name to show that lane; one lane shows at a time.
 Drag the bar's empty part up or down to make the lane taller or shorter
-(double-click it for the standard height). The lane's name at the left also
-picks what it shows.
+(double-click it for the standard height).
 
 **Chance and velocity range.** Show the **Chance** lane, then drag a note's
 stem down so it plays only some of the time. In the velocity lane, **Cmd**-drag a stem to give the note a range: it

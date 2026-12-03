@@ -95,6 +95,7 @@ Duplicate in every set where the DAW's own key can't be used.
 | Play Selection | Option+[ |
 | Record (on the track with Record Enable, else the selected track; a MIDI track records what your controller plays) | R or F9 |
 | Capture MIDI (what you just played on a controller, without Record) | Cmd+Shift+C |
+| Computer MIDI Keyboard on or off (the letter keys play notes; Z X octave, C V velocity) | Cmd+K |
 | Click On or Off (a tick on every beat, only you hear it) | Keypad 7 |
 | Countoff On or Off (Record counts in first) | Keypad 8 |
 | Punch In/Out (the selected time becomes the punch range; with none, on or off) | Cmd+Shift+P |
@@ -259,7 +260,7 @@ to the sound from before.
 | Select a pitch's notes (piano roll) | Click its key (Shift adds); drag down the keys for a range |
 | Scroll sideways | Shift+scroll |
 | Zoom the waveforms | Option+Shift+scroll |
-| Set the loop | Hold on the play strip, then drag |
+| Set the loop | Hold on the bar numbers' bottom edge, then drag |
 | Reorder tracks | Drag a track header |
 | Resize the selected tracks | Option+Shift+drag a track's bottom edge |
 | Mute or solo every track | Option+click M or S |

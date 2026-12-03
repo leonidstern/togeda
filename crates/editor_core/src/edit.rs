@@ -30,7 +30,7 @@ pub const FADE_GRAB: f32 = 7.0;
 /// A fade handle's center under the clip's name bar (canvas.ts `handleY`): `head` is the name bar's height.
 /// A fade handle's centre: on the body's top edge, under the name bar (Leo 2026-12-02, F5: "like corner of square on
 /// edge of line"), half over the name bar and half over the waveform.
-pub fn fade_handle_y(head: f32) -> f32 { 1.0 + head }
+pub fn fade_handle_y(head: f32) -> f32 { head }
 /// A drag held within this many px of the timeline's left or right edge scrolls it (web edgeScroll, Ardour's autoscroll).
 pub const EDGE_SCROLL_PX: f32 = 24.0;
 /// How many px the view scrolls each frame for a pointer at `x` in a lane area from `left` to `right` px (negative:
@@ -68,10 +68,11 @@ pub fn hit_with(tl: &Project, x: f32, y: f32, x_beats: f64, y_px: f32, ppb: f64,
     let t = tl.tracks.get(ti)?;
     let track_h = rows.track_h_of(ti);
     let ty = y + y_px - rows.top(ti); // in the row
-    if ty < 1.0 || ty > track_h - 1.0 { return None; }
+    if ty < 0.0 || ty >= track_h { return None; }
     for (ci, c) in t.clips.iter().enumerate().rev() {
-        let x0 = ((c.start_beats - x_beats) * ppb) as f32 + 1.0;
-        let w = (c.len_beats * ppb) as f32 - 1.0;
+        // As drawn: the clip fills its stretch of the grid edge to edge (draw.rs paint_clip).
+        let x0 = ((c.start_beats - x_beats) * ppb) as f32;
+        let w = (c.len_beats * ppb) as f32;
         if x < x0 || x > x0 + w { continue; }
         // Fade handles sit on the waveform's top corners (at the fade's length in) and win over the edges.
         if let Some(([fin, fout], _)) = &c.fades {
@@ -80,7 +81,7 @@ pub fn hit_with(tl: &Project, x: f32, y: f32, x_beats: f64, y_px: f32, ppb: f64,
             if near(hin) { return Some(Hit { track: ti, clip: ci, id: c.id.clone(), zone: Zone::FadeIn }); }
             if near(hout) { return Some(Hit { track: ti, clip: ci, id: c.id.clone(), zone: Zone::FadeOut }); }
             // The curve's diamond, in the middle of a fade at least 16 px long.
-            let (top, bottom) = (1.0 + head(&c.id), track_h - 3.0);
+            let (top, bottom) = (head(&c.id), track_h - 2.0);
             for (a, b, shape, zone) in [(x0, hin, &c.fades.as_ref().unwrap().1[0], Zone::CurveIn), (hout, x0 + w, &c.fades.as_ref().unwrap().1[1], Zone::CurveOut)] {
                 if b - a < 16.0 { continue; }
                 let (dx, dy) = diamond_at(a, b, shape, top, bottom);
@@ -88,7 +89,7 @@ pub fn hit_with(tl: &Project, x: f32, y: f32, x_beats: f64, y_px: f32, ppb: f64,
             }
         }
         let edge = EDGE_PX.min(w / 3.0);
-        let in_name = ty < 1.0 + head(&c.id);
+        let in_name = ty < head(&c.id);
         // The loop corner: an audio clip with room for it, left of the trim edge.
         let loopable = c.hash.is_some() && !t.midi && w >= LOOP_MIN;
         let zone = if x < x0 + edge { Zone::EdgeL } else if x > x0 + w - edge { Zone::EdgeR } else if loopable && in_name && x > x0 + w - LOOP_GRAB { Zone::Loop } else if in_name { Zone::Name } else { Zone::Body };
@@ -1022,11 +1023,14 @@ mod tests {
     fn hits_zones_and_tracks() {
         let t = tl();
         let r = crate::rows::Rows::uniform(t.tracks.len(), 64.0);
-        // ppb 10, no scroll, track height 64. a1 spans x 1..79.
+        // ppb 10, no scroll, track height 64. a1 spans x 0..80: it fills its grid cells, no gap (Leo 2026-12-03).
         let h = hit(&t, 40.0, 5.0, 0.0, 0.0, 10.0, &r).unwrap();
         assert_eq!((h.id.as_str(), h.zone), ("a1", Zone::Name));
         assert_eq!(hit(&t, 40.0, 40.0, 0.0, 0.0, 10.0, &r).unwrap().zone, Zone::Body);
         assert_eq!(hit(&t, 3.0, 40.0, 0.0, 0.0, 10.0, &r).unwrap().zone, Zone::EdgeL);
+        assert_eq!(hit(&t, 0.5, 40.0, 0.0, 0.0, 10.0, &r).unwrap().zone, Zone::EdgeL, "the clip's first pixel is the clip");
+        assert_eq!(hit(&t, 40.0, 0.5, 0.0, 0.0, 10.0, &r).unwrap().zone, Zone::Name, "its top pixel too");
+        assert_eq!(hit(&t, 40.0, 63.5, 0.0, 0.0, 10.0, &r).unwrap().id, "a1", "and its bottom one, over the track line");
         assert_eq!(hit(&t, 78.0, 40.0, 0.0, 0.0, 10.0, &r).unwrap().zone, Zone::EdgeR);
         assert_eq!(hit(&t, 90.0, 40.0, 0.0, 0.0, 10.0, &r).unwrap().id, "a2");
         assert_eq!(hit(&t, 30.0, 70.0, 0.0, 0.0, 10.0, &r).unwrap().id, "b1");
@@ -1066,7 +1070,7 @@ mod tests {
         // a1: 8 beats at 10 px a beat, a 4-beat fade in (40 px): its diamond is 20 px in, mid-height.
         t.tracks[0].clips[0].fades = Some(([4.0, 0.0], [project::Shape::Lin, project::Shape::Lin]));
         let r = crate::rows::Rows::uniform(t.tracks.len(), 64.0);
-        let (dx, dy) = diamond_at(1.0, 41.0, &project::Shape::Lin, 1.0 + NAME_H, 64.0 - 3.0);
+        let (dx, dy) = diamond_at(1.0, 41.0, &project::Shape::Lin, NAME_H, 64.0 - 2.0);
         let h = hit(&t, dx, dy, 0.0, 0.0, 10.0, &r).unwrap();
         assert_eq!(h.zone, Zone::CurveIn);
         let c = &t.tracks[0].clips[0];

@@ -212,6 +212,8 @@ actions!(
         Panic,
         /// Keypad 7 (Pro Tools), K (Logic): the click on every beat, heard only here (recs 1).
         ClickToggle,
+        /// Cmd+K (Logic's Musical Typing): the letter keys play notes on the armed or selected MIDI track.
+        ComputerMidiKeyboard,
         /// Keypad 8 (Pro Tools), Shift+K (Logic): Record counts in first (recs 2).
         CountoffToggle,
         /// Cmd+Shift+P (Pro Tools' QuickPunch): Record keeps only the punch range, set from the selected time (recs 3).
@@ -673,6 +675,7 @@ table! { $;
     Command { name: "Punch In/Out", menu: "Transport", place: Place::Timeline, keys: same(&["cmd-shift-p"]), action: || Box::new(PunchInOut), line: false },
     Command { name: "Panic (All Notes Off)", menu: "Transport", place: Place::Editor, keys: same(&["cmd-shift-."]), action: || Box::new(Panic), line: true },
     Command { name: "Capture MIDI", menu: "Transport", place: Place::Timeline, keys: same(&["cmd-shift-c"]), action: || Box::new(CaptureMidi), line: false },
+    Command { name: "Computer MIDI Keyboard", menu: "Transport", place: Place::Editor, keys: same(&["cmd-k"]), action: || Box::new(ComputerMidiKeyboard), line: false },
     Command { name: "Go to Start", menu: "Transport", place: Place::Timeline, keys: same(&["enter", "home"]), action: || Box::new(GoToStart), line: false },
     Command { name: "Go to End", menu: "Transport", place: Place::Timeline, keys: same(&["alt-enter", "end"]), action: || Box::new(GoToEnd), line: false },
     Command { name: "Back One Bar", menu: "Transport", place: Place::Timeline, keys: [&[",", "num1"], &[",", "num1"], &[","]], action: || Box::new(BackOneBar), line: false },

@@ -435,6 +435,7 @@ impl Timeline {
         if editor_core::follow::on() { st.checked.push("Automation Follows Edit"); }
         if self.tb.nav.stop_returns { st.checked.push("Stop Returns to Play Start"); }
         if self.click.on { st.checked.push("Click"); }
+        if self.qwerty.is_some() { st.checked.push("Computer MIDI Keyboard"); }
         if self.click.count_in { st.checked.push("Countoff"); }
         if self.punch_on { st.checked.push("Punch In/Out"); }
         if self.click.low_latency { st.checked.push("Low Latency Monitoring"); }
@@ -466,6 +467,33 @@ impl Timeline {
 
     // ---------- The Track menu of the bar (the header's right-click items, on the selected track) ----------
 
+    /// Duplicate Track on `id`, or on the selected tracks when it is one of them (Track menu, header menu).
+    pub(super) fn duplicate_tracks(&mut self, id: &str, cx: &mut Context<Self>) {
+        let ids = self.picked(id, cx);
+        let made = self.write("Duplicate Track", cx, |e| {
+            let scratch = project::edit::Editor::new(e.doc.fork(), None, "duplicate", project::edit::Env::real());
+            let mut out = vec![];
+            for t in &ids {
+                let c = e.copy_tracks_from(&scratch, &project::edit::trackcopy::CopyOpts { ids: vec![t.clone()], after: Some(t.clone()), suffix: project::edit::trackcopy::DUPLICATE.into(), ..Default::default() });
+                out.extend(c.tracks);
+            }
+            out
+        }).unwrap_or_default();
+        match made.first() {
+            Some(n) => {
+                let n = n.clone();
+                if let Some(doc) = self.doc.clone() { doc.update(cx, |d, cx| d.select_track(Some(n), cx)); }
+                self.tell(format!("Duplicated {}", plural(made.len(), "track")));
+            }
+            None => self.tell("That track can't be duplicated: groups, VCAs and returns hold no clips"),
+        }
+    }
+    /// Delete Track on `id`, or on the selected tracks when it is one of them (Track menu, header menu).
+    pub(super) fn delete_tracks(&mut self, id: &str, cx: &mut Context<Self>) {
+        let ids = self.picked(id, cx);
+        self.write("Delete Track", cx, |e| for t in &ids { e.delete_track(t); });
+        if let Some(doc) = self.doc.clone() { doc.update(cx, |d, cx| d.select_track(None, cx)); }
+    }
     /// The track the Track menu acts on: the selected one (a header click or a clip's).
     fn menu_track(&self, cx: &gpui::App) -> Option<String> {
         self.doc.as_ref()?.read(cx).selected_track.clone().filter(|id| self.data.project.tracks.iter().any(|t| &t.id == id))
@@ -480,31 +508,8 @@ impl Timeline {
             }
             TrackCmd::Timebase(tb) => self.set_timebase(&id, tb, false, cx),
             TrackCmd::Inactive => self.make_inactive(&id, cx),
-            TrackCmd::Duplicate => {
-                let ids = self.picked(&id, cx);
-                let made = self.write("Duplicate Track", cx, |e| {
-                    let scratch = project::edit::Editor::new(e.doc.fork(), None, "duplicate", project::edit::Env::real());
-                    let mut out = vec![];
-                    for t in &ids {
-                        let c = e.copy_tracks_from(&scratch, &project::edit::trackcopy::CopyOpts { ids: vec![t.clone()], after: Some(t.clone()), suffix: project::edit::trackcopy::DUPLICATE.into(), ..Default::default() });
-                        out.extend(c.tracks);
-                    }
-                    out
-                }).unwrap_or_default();
-                match made.first() {
-                    Some(n) => {
-                        let n = n.clone();
-                        if let Some(doc) = self.doc.clone() { doc.update(cx, |d, cx| d.select_track(Some(n), cx)); }
-                        self.tell(format!("Duplicated {}", plural(made.len(), "track")));
-                    }
-                    None => self.tell("That track can't be duplicated: groups, VCAs and returns hold no clips"),
-                }
-            }
-            TrackCmd::Delete => {
-                let ids = self.picked(&id, cx);
-                self.write("Delete Track", cx, |e| for t in &ids { e.delete_track(t); });
-                if let Some(doc) = self.doc.clone() { doc.update(cx, |d, cx| d.select_track(None, cx)); }
-            }
+            TrackCmd::Duplicate => self.duplicate_tracks(&id, cx),
+            TrackCmd::Delete => self.delete_tracks(&id, cx),
             TrackCmd::Commit => {
                 let sel = self.doc.as_ref().map(|d| d.read(cx).selected_tracks()).unwrap_or_default();
                 let ids = if sel.len() > 1 && sel.contains(&id) { sel } else { vec![id] };

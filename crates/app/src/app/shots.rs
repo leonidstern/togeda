@@ -17,7 +17,7 @@
 //! selection, the playhead, the info bar), `frame` draws one frame as the app would and keeps its cost (`frame.ms`,
 //! `frame.quads`, `frame.paths`, `frame.glyphs`, `frame.images`, `frame.shadows`), and `expect:key=value` checks one
 //! of them (`=` equal, `~` contains, `<` and `>` numbers; `expect:selected_clips=2`, `expect:info~Split`,
-//! `expect:frame.quads<4000`). A failed expect stops the run with its step and what the window showed.
+//! `expect:frame.quads<4000`); `expect:pixel@x,y=rrggbb` checks the color drawn at a point. A failed expect stops the run with its step and what the window showed.
 //! `shots --test a.test [b.test …]` runs saved scripts: one step a line, `#` comments, `open: <project>` and
 //! `size: WxH` lines first (`resize:WxH` changes it mid-script); every script opens its own window, the run fails (exit 1) when any expect fails.
 use super::*;
@@ -272,6 +272,18 @@ impl Shooter {
     pub fn expect(&mut self, check: &str) -> anyhow::Result<()> {
         let at = check.find(['=', '~', '<', '>']).ok_or_else(|| anyhow::anyhow!("expect:{check}: write key=value, key~part, key<n or key>n"))?;
         let (key, op, want) = (check[..at].trim(), &check[at..at + 1], check[at + 1..].trim());
+        // `pixel@x,y=rrggbb`: the color drawn at a point (in points; shots are 2x), for what words can't say, such as
+        // which of two things is on top.
+        if let Some(xy) = key.strip_prefix("pixel@") {
+            let (x, y) = xy.split_once(',').ok_or_else(|| anyhow::anyhow!("expect:{check}: write pixel@x,y=rrggbb"))?;
+            let (x, y): (f32, f32) = (x.trim().parse()?, y.trim().parse()?);
+            let img = self.shot()?;
+            let w = self.cx.update_window(self.win, |_, window, _| f32::from(window.viewport_size().width))?;
+            let k = img.width() as f32 / w;
+            let [r, g, b, _] = img.get_pixel((x * k) as u32, (y * k) as u32).0;
+            let got = format!("{r:02x}{g:02x}{b:02x}");
+            return if op == "=" && got == want.to_lowercase() { Ok(()) } else { anyhow::bail!("expect:{check} failed: the pixel is {got}") };
+        }
         let state = self.state()?;
         let got = state.iter().find(|(k, _)| *k == key).map(|(_, v)| v.clone())
             .ok_or_else(|| anyhow::anyhow!("expect:{check}: no {key} (keys: {})", state.iter().map(|(k, _)| *k).collect::<Vec<_>>().join(", ")))?;
