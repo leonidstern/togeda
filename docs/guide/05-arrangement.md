@@ -933,45 +933,74 @@ kit in Apple's AUSampler, on a new MIDI track, as Live's Slice to New MIDI
 Track does. A MIDI clip plays the pads exactly where the audio played them,
 so it sounds the same. Then move, quantize, repeat or rewrite the notes.
 
-- **At Transients**: a pad for each hit, cut just before it, with the
-  sensitivity you last used in [Quantize Audio](#quantize-audio).
-- **On Grid**: a pad for each grid line of Snap.
-- **New Drum Kit from Clips**: a pad for each selected clip. Use it for
-  one-shots: a kick, a snare and a hat you've cut by hand.
+- **At Transients**: a real drum kit. Each hit is cut just before it, with
+  the sensitivity you last used in [Quantize Audio](#quantize-audio), and
+  named by its sound: Kick, Snare, Hat, Open Hat, Tom, Cymbal or Perc. The
+  pads sit on the keys General MIDI uses for them (Kick on C1, Snare on D1,
+  Hat on F#1); a second or third sound of one kind, and any Perc, goes from
+  C5 (84) up, so no pad lands on a key that means another drum. Hits that
+  sound alike share one pad, and each note plays it at the hit's own
+  velocity and right on the hit, so a busy beat comes out as a handful of
+  pads you can swap or tweak. A hit with more room before the next one
+  than its pad's sound gets a pad of its own, so no note goes quiet before
+  the next hit. Hats and cymbals share a pad only when they
+  sound very close.
+- **On Grid**: a pad for each grid line of Snap, in order from C1 (36), as
+  an MPC chops a loop.
+- **New Drum Kit from Clips**: a pad for each selected clip, named by its
+  sound. Use it for one-shots: a kick, a snare and a hat you've cut by hand.
 
-The pads sit on keys C1 (36) and up, in order, and each note lasts as long
-as its slice. The audio clips are muted, not deleted, so you can compare
-them. One Cmd+Z takes it all back. A kit holds up to 85 pads.
+Each note lasts as long as its slice, and the pads crossfade where they
+meet, so the kit plays the loop back whole. A warped clip is cut from the
+audio as you hear it at the project's tempo, so its pads fit their places. The audio clips are muted, not
+deleted, so you can compare them. One Cmd+Z takes it all back. A kit holds
+up to 85 pads.
 
-Each pad is a WAV of its own in the project's Audio Files ("Loop Slice 01"
-and on). On someone else's Mac the kit plays once those files have come
-down with the project. Until then its plug-in card says the sounds aren't
-on this computer yet.
+**Hits hidden under other sounds.** Togeda also listens to the hits apart
+from the tones around them: a ghost note on the snare, or a soft hat on the
+ring of a loud one, counts as a hit even with a pad or a bass held under the
+drums. The same hits show in Quantize Audio and Separate at Transients.
+
+Each pad is a WAV of its own in the project's Audio Files ("Loop Kick",
+"Loop Snare 2", "Loop Slice 01"). On someone else's Mac the kit plays once
+those files have come down with the project. Until then its plug-in card
+says the sounds aren't on this computer yet.
 
 ### Agents' edits
 
 **See what an agent changed, and take it back.** When an agent edits the
-project (through Togeda's command line), the edit shows in the Comments
-panel as a thread under the agent's name: what it did and where ("Add Notes
-on Bass · Bass, bars 5–8"), with a pin on those bars. **Listen** loops those
-bars and plays them. **Before** and **After** switch what you hear between
-the project without the agent's edit and with it, like two takes: notes,
-levels, plug-ins and tempo alike, in place and without saving anything. Flip
-them while it plays; playback never stops. Changed notes show as they were
-too. **Revert** takes the edit back and **Keep** keeps it; either one clears
-the thread. Edit ›
-**Revert Last Agent Edit** reverts the newest one. Anything you changed after
-the agent stays as you left it, and **Cmd+Z** brings the agent's edit back.
+project (through Togeda's command line), its runs show in the Comments
+panel's **Chat** as one entry under the agent's name, for as long as they keep
+coming: what changed, in a few words, one thing a line ("New MIDI clip on Lead
+at bar 5", "Pad volume −6 dB"). An edit that changed notes or clips also leaves a
+pin on its track, and the entry links to it ("Lead, bars 5–8 ›"). A change to a
+fader or a plug-in has no pin: it's only in the Chat. **Show Steps** lists the
+commands the agent ran, one a line, for when you want the detail. **Listen**
+loops the bars they changed and plays them (an edit to Main plays from where you
+are). **Before** and **After** switch what you hear between the project without
+the agent's edits and with them, like two takes: notes, levels, plug-ins and
+tempo alike, in place and without saving anything. Flip them while it plays;
+playback never stops. Changed notes show as they were too. **Revert All** takes
+the edits back and **Keep All** keeps them; either one clears the entry and its
+pins. To keep one sound and revert another, open its pin: its card has
+**Revert** and **Keep** for that edit alone. Edit › **Revert Last Agent Edit**
+reverts the newest one. Anything you changed after the agent stays as you left
+it, and **Cmd+Z** brings the agent's edit back.
 
-A project an agent made for you shows as one thread until you edit it: "made
-Windhover test: 4 tracks (Drums, Bass, Chords, Melody), Omnisphere on 4", not a
-thread for each track and plug-in it added. **Revert** takes the whole project
+A project an agent made for you shows as one line until you edit it: "Made the
+project (12 steps)", not a line for each track and plug-in it added. **Revert** takes the whole project
 back to where it started. After your first edit, each agent edit has its own
-thread again.
+line again.
 
 The bars an agent changed are also tinted in its color on the tracks until
 you keep or revert them, so you know where to listen. An agent's edit never lands in the middle of what you're
 doing: while you drag something or type, it waits until you let go.
+
+**Hear it when it's ready.** A track an agent adds plays muted for you while
+the agent is still working on it, and a plug-in it adds to one of your tracks
+stays off. The track's header says **Muted while Claude works**. Both come on
+when the agent is done: when its Ask Agent run ends, or once it has sent nothing
+for 10 seconds. Nobody else's playback changes and nothing is saved.
 
 **Keep playing while the agent works.** An agent's edit comes into the
 project as it plays, the way a collaborator's does: playback doesn't stop
@@ -996,8 +1025,8 @@ crash…), and agents write drums by those names. Agents read roles too, and the
 harmony check leaves drums out.
 
 **Pick from versions.** An agent can offer a few versions as scenes in the
-clip launcher beside the timeline. Launch each one to hear it, and drag the
-one you like onto the timeline. When it asks a question, it gives you choices
+clip launcher beside the timeline (View › Show Clip Launcher). Launch each
+one to hear it, and drag the one you like onto the timeline. When it asks a question, it gives you choices
 to tap under its reply.
 
 **Keep what you love.** Lock notes so agents leave them alone: right-click
@@ -1027,9 +1056,10 @@ with them.
 
 All of them are in [Keyboard shortcuts](11-shortcuts.md).
 
-With **Pro Tools** keys, **Stop** puts the playhead back where play started,
-as in Pro Tools. **Control+N**, or **Stop Returns to Play Start** in the
-ruler's right-click menu, turns that off. Going somewhere off screen while
+**Stop** leaves the playhead exactly where you heard it stop. To have Stop
+put it back where play started, as in Pro Tools, press **Control+N** or
+choose **Stop Returns to Play Start** in the ruler's right-click menu; the
+same again turns it off. Going somewhere off screen while
 stopped, with a section key or a typed position, scrolls the view there.
 
 Click the **Position** display in the toolbar to type where to go, in bars

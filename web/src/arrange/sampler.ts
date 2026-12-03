@@ -142,3 +142,24 @@ export function padWav(chs: Float32Array[], rate = 48000): Uint8Array {
   }
   return b;
 }
+
+/** A pad's fades: 2 ms at 48 kHz. Pads cut inside sound crossfade over it, so back to back they play the audio whole. */
+export const PAD_FADE = 96;
+
+/**
+ * A piece's audio as its pad plays it, from the clip's file `src` (channels): from its cut, faded in over
+ * PAD_FADE (not at the file's start: a hit right there), and on past its end cut by PAD_FADE, faded out there,
+ * so the next pad's fade-in and this fade-out cross at the cut (the slice check, 2026-11-30: pads that each faded
+ * inside their own cut left a 4 ms dip at every cut inside sound). At its clip's end it fades out inside.
+ */
+export function padSlice(src: Float32Array[], p: { clip: { span: { o: number; n: number } }; a: number; b: number }): Float32Array[] {
+  const n = src[0]?.length ?? 0, a = Math.max(0, Math.min(n, p.a)), end = Math.min(n, p.clip.span.o + p.clip.span.n);
+  const b0 = Math.max(a, Math.min(n, p.b)), on = b0 < end && b0 + PAD_FADE <= n, b = on ? b0 + PAD_FADE : b0;
+  const fin = a > 0 ? Math.min(PAD_FADE, Math.floor((b0 - a) / 4)) : 0, fout = on ? PAD_FADE : Math.min(PAD_FADE, Math.floor((b0 - a) / 4));
+  return src.map((ch) => {
+    const r = ch.slice(a, b);
+    for (let k = 0; k < fin; k++) r[k] *= k / fin;
+    for (let k = 0; k < fout; k++) r[r.length - 1 - k] *= (k + (on ? 1 : 0)) / fout; // with the next pad's k / fin: 1 all through
+    return r;
+  });
+}

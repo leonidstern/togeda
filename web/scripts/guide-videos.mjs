@@ -739,7 +739,8 @@ const clips = {
     await pointer(phone, true);
     await A.keyboard.press("Alt+v"); // the picture window away: Anna's side shows the ruler where the pin lands
     await A.click("#comments-toggle");
-    await A.click("[data-cfilter]");
+    await A.click("#comments-tab-pins");
+    await A.click("[data-cperson]");
     await A.getByRole("option", { name: "Reviewers", exact: true }).click();
     await park(phone, { x: 300, y: 600 });
     await sleep(800);

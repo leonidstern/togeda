@@ -12,7 +12,7 @@ import { dirname, join } from "node:path";
 const LOCAL = new Set(["serve", "watch", "tui"]);
 // Settings that only name the run or change what goes to the server's own log: anything else in TOGEDA_* or DAW_*
 // (TOGEDA_FRESH_PRINTS, TOGEDA_PLUGIN_HOST, a test's folders) must match the server's, else the command runs here.
-const PASSED = new Set(["TOGEDA_AGENT", "TOGEDA_AGENT_ICON", "TOGEDA_THREAD", "TOGEDA_DEBUG", "TOGEDA_HOST_LOG", "TOGEDA_NO_SERVE", "TOGEDA_AUTOSERVE", "TOGEDA_SERVE_IDLE", "TOGEDA_SHIM"]);
+const PASSED = new Set(["TOGEDA_AGENT", "TOGEDA_AGENT_ICON", "TOGEDA_THREAD", "TOGEDA_GUARD", "TOGEDA_ASK", "TOGEDA_DEBUG", "TOGEDA_HOST_LOG", "TOGEDA_NO_SERVE", "TOGEDA_AUTOSERVE", "TOGEDA_SERVE_IDLE", "TOGEDA_SHIM"]);
 
 /** The settings a server runs with, as one string (the same on both sides). */
 export function envKey(env = process.env) {
@@ -53,7 +53,7 @@ export async function startServe(argv, bundle, launcher) {
   try {
     const out = openSync(log, "a");
     const env = { ...process.env };
-    for (const k of ["TOGEDA_AGENT", "TOGEDA_AGENT_ICON", "TOGEDA_THREAD"]) delete env[k];
+    for (const k of ["TOGEDA_AGENT", "TOGEDA_AGENT_ICON", "TOGEDA_THREAD", "TOGEDA_GUARD", "TOGEDA_ASK"]) delete env[k];
     const { spawn } = await import("node:child_process"); // only when starting one: every other command loads less
     const child = spawn(process.execPath, [launcher, "serve", "--auto", "--idle", process.env.TOGEDA_SERVE_IDLE ?? "30"], { detached: true, stdio: ["ignore", out, out], env, cwd: homedir() });
     child.unref();
@@ -65,15 +65,16 @@ export async function startServe(argv, bundle, launcher) {
 export async function viaServe(argv, bundle) {
   if (process.env.TOGEDA_NO_SERVE || LOCAL.has(argv[0])) return null;
   const s = liveServe(bundle);
-  if (!s || (s.env !== undefined && s.env !== envKey())) return null;
+  // A serve without a key is from before the guardrails (rec 1): run here rather than talk to it.
+  if (!s || typeof s.key !== "string" || (s.env !== undefined && s.env !== envKey())) return null;
   const stdin = argv.includes("-") && !process.stdin.isTTY ? readFileSync(0, "utf8") : undefined;
-  const env = Object.fromEntries(["TOGEDA_AGENT", "TOGEDA_AGENT_ICON", "TOGEDA_THREAD"].filter((k) => process.env[k]).map((k) => [k, process.env[k]]));
+  const env = Object.fromEntries(["TOGEDA_AGENT", "TOGEDA_AGENT_ICON", "TOGEDA_THREAD", "TOGEDA_GUARD", "TOGEDA_ASK"].filter((k) => process.env[k]).map((k) => [k, process.env[k]]));
   const body = JSON.stringify({ args: argv, cwd: process.cwd(), env, ...(stdin !== undefined ? { stdin } : {}) });
   return new Promise((ok) => {
     const sock = connect(s.port, "127.0.0.1");
     const chunks = [];
     // write, not end: a half-closed socket makes Node's server drop a long command's answer (a bounce).
-    sock.on("connect", () => sock.write(`POST / HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Type: application/json\r\nContent-Length: ${Buffer.byteLength(body)}\r\nConnection: close\r\n\r\n${body}`));
+    sock.on("connect", () => sock.write(`POST / HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Type: application/json\r\nX-Togeda-Key: ${s.key}\r\nContent-Length: ${Buffer.byteLength(body)}\r\nConnection: close\r\n\r\n${body}`));
     sock.on("data", (d) => chunks.push(d));
     sock.on("error", () => ok(null)); // gone meanwhile: run here
     sock.on("end", () => {
@@ -81,13 +82,15 @@ export async function viaServe(argv, bundle) {
       const status = Number(raw.slice(9, 12));
       if (cut < 0 || !status) return ok(null);
       let rest = raw.slice(cut + 4);
+      // A failed command's exit code (errors.ts) rides in x-togeda-exit; 1 from a serve that doesn't send it.
+      const exit = status === 200 ? 0 : Number(/\r\nx-togeda-exit: (\d+)/i.exec(raw.slice(0, cut))?.[1] ?? 1);
       // Node answers chunked: join the chunks.
       if (/\r\ntransfer-encoding: chunked/i.test(raw.slice(0, cut))) {
         let outText = "";
         for (;;) { const nl = rest.indexOf("\r\n"), n = parseInt(rest.slice(0, nl), 16); if (!n) break; const start = nl + 2; outText += Buffer.from(rest.slice(start)).subarray(0, n).toString("utf8"); rest = Buffer.from(rest.slice(start)).subarray(n + 2).toString("utf8"); }
-        return ok({ code: status === 200 ? 0 : 1, out: outText });
+        return ok({ code: exit, out: outText });
       }
-      ok({ code: status === 200 ? 0 : 1, out: rest });
+      ok({ code: exit, out: rest });
     });
   });
 }

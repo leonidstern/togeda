@@ -265,6 +265,46 @@ node .github/optimize/optimize.mjs web /tmp/web.json      # after pnpm build in 
 node .github/optimize/optimize.mjs report web /tmp/web.json /tmp/main-web.json
 ```
 
+## CI on the Mac Studio
+
+CI can run on Leo's Mac Studio instead of GitHub's machines (Leo 2026-11-30,
+"move ci to mac studio"): GitHub's own self-hosted runner (actions/runner)
+runs there as a background service under a hidden user, `togeda-ci`, so jobs
+use none of the Actions minutes and never touch the desktop, open apps, focus
+or sound (the native engine's output is `null` for every job). One repo
+variable decides where jobs go:
+
+- `CI_RUNNER` = `togeda-mac` (GitHub › Settings › Secrets and variables ›
+  Actions › Variables): every job of ci.yml, Deploy staging, Docs site, the
+  Bridge workflow (except Windows), the CLI package's Mac part and release,
+  `@claude`, `/review` and Clean storage run on the Mac Studio.
+- Empty or deleted: everything runs on GitHub as before, no code change.
+
+Always on GitHub: the Bridge's Windows build, the CLI's Linux tools
+(`cli-package.yml` linux and try-linux) and `optimize.yml` (valgrind's
+instruction counts need Linux). With the Mac off or asleep, jobs wait in the
+queue until it's back (up to a day); clear the variable to send them to
+GitHub meanwhile. One runner runs one job at a time.
+
+To set it up (once, in Terminal on the Mac Studio, as yourself):
+
+1. GitHub › togeda › Settings › Actions › Runners › New self-hosted runner ›
+   macOS: copy the token after `--token` (valid one hour).
+2. `bash .github/runner/install-mac.sh <token>`: it installs what CI needs
+   from Homebrew (cmake, ninja, node@22, postgresql@16, openssl@3) and rustup for the
+   CI user, makes the `togeda-ci` user, downloads GitHub's runner (checked
+   against its SHA-256) and starts it at boot as `app.togeda.ci-runner`,
+   at lower priority than your apps. It asks for your password once.
+3. When the runner shows Idle, set `CI_RUNNER` to `togeda-mac`.
+
+On the Mac, Postgres is the CI user's own (port 5433, an empty `togeda_ci`
+database for each job, `.github/runner/postgres.sh`) instead of GitHub's
+Docker service. The smoke job uses the ports 8080, 8081, 8090, 4173 and 8787
+on the Mac while it runs, so a local stack of yours there can make it fail.
+Log: `sudo tail -f /Users/togeda-ci/runner.log`. To remove it:
+`bash .github/runner/install-mac.sh --uninstall`, then remove the runner in
+Settings › Actions › Runners and clear `CI_RUNNER`.
+
 ## Tests on your computer
 
 CI runs only the quick checks (unit tests, builds, smoke, two-browser sync and

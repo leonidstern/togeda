@@ -87,16 +87,25 @@ export class Launcher {
     for (const o of this.over.values()) { o.from = Math.max(0, o.from + d); o.to += d; }
     this.changed();
   }
-  /** Forgets what ended before `pos`. */
+  /** Forgets what ended before `pos`. A track the Session took over that plays nothing now stays off its whole arrangement (Live), so the arrangement loop can run again. */
   prune(pos: number) {
     const n = this.segs.length, m = this.over.size;
     this.segs = this.segs.filter((s) => s.end > pos);
-    for (const [t, o] of this.over) if (o.to <= pos) this.over.delete(t);
-    if (this.segs.length !== n || this.over.size !== m) this.changed();
+    let moved = false;
+    for (const [t, o] of this.over) {
+      if (o.to <= pos) this.over.delete(t);
+      else if (o.to === Infinity && o.from > 0 && !this.segs.some((s) => s.track === t)) { o.from = 0; moved = true; }
+    }
+    if (this.segs.length !== n || this.over.size !== m || moved) this.changed();
   }
 
   /** True while anything is launched or a track is off the arrangement. */
   active(): boolean { return this.segs.length > 0 || this.over.size > 0; }
+  /**
+   * True while a launched clip plays or waits to start: the arrangement loop waits meanwhile
+   * (each clip keeps its own loop). Tracks only left off the arrangement don't stop it.
+   */
+  playing(): boolean { return this.segs.length > 0; }
   /** True while any track is off the arrangement ("Back to Arrangement" lights up). */
   overriding(): boolean { return [...this.over.values()].some((o) => o.to === Infinity); }
   overridden(track: string): boolean { return this.over.get(track)?.to === Infinity; }

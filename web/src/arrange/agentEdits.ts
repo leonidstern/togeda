@@ -158,13 +158,23 @@ function revertChange(doc: LoroDoc, e: AgentEdit["changes"][number]): { put: num
  * made, moved or changed otherwise. Kept per edit id (its diff is fixed).
  */
 const placesMemo = new Map<string, { track: string; s: number; e: number }[]>();
-export function editPlaces(doc: LoroDoc, model: Model, e: AgentEdit): { track: string; s: number; e: number }[] {
+/** `whole`: a track's own settings changed (fader, plug-ins), so the place is all its clips: Listen plays it, no pin goes there. */
+export type EditPlace = { track: string; s: number; e: number; whole?: boolean };
+export function editPlaces(doc: LoroDoc, model: Model, e: AgentEdit): EditPlace[] {
   const got = placesMemo.get(e.id);
   if (got) return got;
   const byCid = new Map<string, string>();
   for (const id of model.clipMap.keys()) { const m = model.clipMap.get(id); if (isContainer(m)) byCid.set((m as Container).id, id); }
-  const out: { track: string; s: number; e: number }[] = [];
+  const out: EditPlace[] = [];
   const whole = (id: string) => { const c = model.clipById(id); if (c) out.push({ track: c.span.t, s: c.span.s, e: model.clipEnd(c) }); };
+  const tracksDone = new Set<string>();
+  const trackWhole = (node: string) => {
+    const id = model.node(node)?.data.get("id"), t = typeof id === "string" ? id : node;
+    if (tracksDone.has(t) || !model.track(t)) return; // Main and returns play everything: no bars of their own
+    tracksDone.add(t);
+    const cs = model.clips().filter((c) => c.span.t === t && !c.lane);
+    if (cs.length) out.push({ track: t, s: Math.min(...cs.map((c) => c.span.s)), e: Math.max(...cs.map((c) => model.clipEnd(c))), whole: true });
+  };
   for (const ch of e.changes) {
     const to: OpId[] = [{ peer: ch.peer, counter: ch.counter + ch.length - 1 }];
     for (const [cid, d] of doc.diff(ch.deps, to, false) as [ContainerID, Diff][]) {
@@ -172,7 +182,13 @@ export function editPlaces(doc: LoroDoc, model: Model, e: AgentEdit): { track: s
       if (cid === model.clipMap.id) { for (const k of Object.keys(d.updated)) whole(k); continue; }
       const clipId = byCid.get(cid);
       const c = clipId ? model.clipById(clipId) : undefined;
-      if (!c) continue;
+      if (!c) {
+        // A track's own settings (fader, pan, mute, plug-ins and their settings: Leo 2026-11-30, "not sure if before
+        // after works" on a fader edit): the bars its clips play in, so Listen and the card's place have something.
+        const path = doc.getPathToContainer(cid);
+        if (path?.[0] === "structure" && typeof path[1] === "string") trackWhole(path[1]);
+        continue;
+      }
       for (const [k, v] of Object.entries(d.updated)) {
         if (k.startsWith("n:") && Array.isArray(v) && c.notes) {
           const [, t, len] = v as number[];
@@ -182,12 +198,38 @@ export function editPlaces(doc: LoroDoc, model: Model, e: AgentEdit): { track: s
     }
   }
   // Whole bars, joined where they touch on a track.
-  const map = model.tempoMap(), bars = out.map((x) => ({ track: x.track, s: map.tickOfBar(Math.floor(map.barAt(x.s) + 1e-9)), e: map.tickOfBar(Math.ceil(map.barAt(x.e) - 1e-9)) }))
+  const map = model.tempoMap(), bars: EditPlace[] = out.map((x) => ({ track: x.track, s: map.tickOfBar(Math.floor(map.barAt(x.s) + 1e-9)), e: map.tickOfBar(Math.ceil(map.barAt(x.e) - 1e-9)), ...(x.whole ? { whole: true } : {}) }))
     .filter((x) => x.e > x.s).sort((a, b) => (a.track < b.track ? -1 : a.track > b.track ? 1 : a.s - b.s));
-  const joined: typeof bars = [];
-  for (const x of bars) { const last = joined.at(-1); if (last && last.track === x.track && x.s <= last.e) last.e = Math.max(last.e, x.e); else joined.push({ ...x }); }
+  const joined: EditPlace[] = [];
+  for (const x of bars) {
+    const last = joined.at(-1);
+    if (last && last.track === x.track && x.s <= last.e) { last.e = Math.max(last.e, x.e); if (!x.whole) delete last.whole; } else joined.push({ ...x });
+  }
   placesMemo.set(e.id, joined);
   return joined;
+}
+
+/** Tracks and plug-ins an edit added ("<track>|<slot key>"), from its commits. */
+const addsMemo = new Map<string, { tracks: string[]; slots: string[] }>();
+export function editAdds(doc: LoroDoc, model: Model, e: AgentEdit): { tracks: string[]; slots: string[] } {
+  const got = addsMemo.get(e.id);
+  if (got) return got;
+  const tracks = new Set<string>(), slots = new Set<string>();
+  const trackOf = (node: string) => { const id = model.node(node)?.data.get("id"); return typeof id === "string" ? id : node; };
+  for (const ch of e.changes) {
+    const to: OpId[] = [{ peer: ch.peer, counter: ch.counter + ch.length - 1 }];
+    for (const [cid, d] of doc.diff(ch.deps, to, false) as [ContainerID, Diff][]) {
+      if (d.type === "tree") { for (const x of d.diff) if (x.action === "create") tracks.add(trackOf(x.target)); continue; }
+      if (d.type !== "map") continue;
+      const path = doc.getPathToContainer(cid);
+      // A plug-in is a map at the track node's "fx:<key>" (Model.fxNode); a new one comes as a container there.
+      if (path?.length !== 2 || path[0] !== "structure" || typeof path[1] !== "string") continue;
+      for (const [k, v] of Object.entries(d.updated)) if (k.startsWith("fx:") && isContainer(v)) slots.add(`${trackOf(path[1])}|${k.slice(3)}`);
+    }
+  }
+  const out = { tracks: [...tracks], slots: [...slots].filter((x) => !tracks.has(x.split("|")[0])) };
+  addsMemo.set(e.id, out);
+  return out;
 }
 
 // ---------- What's still open: not kept, not reverted ----------

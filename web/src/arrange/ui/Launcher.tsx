@@ -6,8 +6,9 @@
 // scene's head onto the timeline puts its clips there (session.ts
 // toArrangement). Agents post variant scenes; you audition them here and keep
 // one. Rows come from the canvas scene like the headers; the frame loop
-// scrolls #launcher-rows with #header-rows. Shown while the project has
-// scenes, unless hidden (View › Hide Clip Launcher, per person).
+// scrolls #launcher-rows with #header-rows. Hidden unless the person shows it
+// (View › Show Clip Launcher, per person): Session View stays in Session View
+// (Leo 2026-11-30, "do not show session view in arrangement view").
 
 import { memo } from "react";
 import { Button } from "react-aria-components";
@@ -29,12 +30,12 @@ const STRIP_H = 20;
 /** At most this many columns show; more scroll sideways. */
 const MAX_SHOWN = 4;
 
-/** Shown in the arrangement: the person's choice, else while there are scenes. */
-export const launcherShown = (st: Pick<LocalState, "launcher" | "view">, scenes: number) =>
-  !REVIEW && st.view !== "session" && (st.launcher ?? scenes > 0);
+/** Shown in the arrangement only when the person asked for it (View › Show Clip Launcher). */
+export const launcherShown = (st: Pick<LocalState, "launcher" | "view">) =>
+  !REVIEW && st.view !== "session" && st.launcher === true;
 /** Its width in the arrangement (0 hidden), so the overview row lines up with the timeline. */
 export const launcherWidth = (st: Pick<LocalState, "launcher" | "view">, scenes: number) =>
-  launcherShown(st, scenes) ? Math.min(Math.max(scenes, 1), MAX_SHOWN) * CELL + 1 : 0;
+  launcherShown(st) ? Math.min(Math.max(scenes, 1), MAX_SHOWN) * CELL + 1 : 0;
 
 export function Launcher() {
   const app = useApp();
@@ -43,7 +44,7 @@ export function Launcher() {
   useSignal(app.rowWindow); // only the rows near the view, as the headers (Headers.tsx)
   const { st, session } = app;
   const scenes = session.data.scenes();
-  if (!launcherShown(st, scenes.length)) return null;
+  if (!launcherShown(st)) return null;
   const rows = app.rows();
   const [w0, w1] = app.rowWin();
   const last = rows.at(-1);

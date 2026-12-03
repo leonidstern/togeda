@@ -71,10 +71,21 @@ export type PlanMark = { bar: number; text: string };
 /** Bars agents leave alone: `from` to `to`, both 1-based and inclusive. */
 export type PlanLock = { from: number; to: number };
 /** What an agent's `togeda check` heard: tension per bar (index 0 is bar 1; null where silent), marks heard by bar. */
-export type PlanHeard = { tension: (number | null)[]; marks: Record<string, boolean>; at: number };
+export type PlanHeard = { tension: (number | null)[]; marks: Record<string, boolean>; at: number; kind?: string };
 /** Bars that show what a word means to the person (both 1-based, inclusive); the word in lower case. */
 export type PlanExample = { word: string; from: number; to: number };
-export type PlanExtra = { vibes: Record<string, string>; marks: PlanMark[]; phrase: number; locks: PlanLock[]; heard: PlanHeard | null; examples: PlanExample[] };
+/**
+ * What the row's one line means (Leo 2026-11-30, "do recs": rec 7 with 1-4, "what else except tension"): the person
+ * picks it per project (Space and Novelty dropped: Leo "can be less?", pick A), 0-10 from the low word to the high one, and `check --mix` hears the same thing. Stored as
+ * `line`; the points stay in `energy` (a new kind keeps the shape, only what it means changes).
+ */
+export const LINES = {
+  tension: { label: "Tension", low: "calm", high: "intense", heard: "loudness and hits" },
+} as const;
+export type LineKind = keyof typeof LINES;
+export const LINE_KINDS = Object.keys(LINES) as LineKind[];
+export const lineKind = (v: unknown): LineKind => (typeof v === "string" && v in LINES ? v as LineKind : "tension");
+export type PlanExtra = { vibes: Record<string, string>; marks: PlanMark[]; phrase: number; locks: PlanLock[]; heard: PlanHeard | null; examples: PlanExample[]; line: LineKind };
 export const PHRASES = [4, 8, 16, 32] as const;
 export const DEFAULT_PHRASE = 16;
 
@@ -93,7 +104,7 @@ export function readExtra(v: unknown): PlanExtra {
     ? { tension: h.tension.map((x) => (typeof x === "number" && Number.isFinite(x) ? x : null)), marks: h.marks && typeof h.marks === "object" ? { ...h.marks } as Record<string, boolean> : {}, at: h.at } : null;
   const examples = Array.isArray(p.examples) ? (p.examples as PlanExample[]).filter((x) => typeof x?.word === "string" && wordOf(x.word) && Number.isInteger(x.from) && Number.isInteger(x.to) && x.from >= 1 && x.to >= x.from)
     .map((x) => ({ word: wordOf(x.word), from: x.from, to: x.to })) : [];
-  return { vibes, marks, phrase, locks: mergeLocks(locks), heard, examples };
+  return { vibes, marks, phrase, locks: mergeLocks(locks), heard, examples, line: lineKind(p.line) };
 }
 
 /** A word as kept: trimmed, lower case, at most 40 characters ("Driving " and "driving" are one word). */
@@ -150,7 +161,7 @@ export function planEmpty(v: unknown): boolean {
   const p = (v && typeof v === "object" ? v : {}) as Record<string, unknown>, x = readExtra(v);
   const any = (k: string) => Array.isArray(p[k]) && (p[k] as unknown[]).length > 0;
   return !any("chords") && !any("energy") && !any("cues") && !Object.keys(x.vibes).length && !x.marks.length && !x.locks.length && !x.examples.length
-    && (p.phrase === undefined || x.phrase === DEFAULT_PHRASE);
+    && (p.phrase === undefined || x.phrase === DEFAULT_PHRASE) && x.line === "tension";
 }
 
 /** The whole stored plan as plain JSON (chords and cues kept as they are). */
@@ -158,10 +169,20 @@ export const storedPlan = (m: Model): Record<string, unknown> => {
   const v = m.meta.get("scorePlan");
   return v && typeof v === "object" ? JSON.parse(JSON.stringify(v)) as Record<string, unknown> : {};
 };
-/** The page's view of the plan: tension marks and its own fields. */
+/** The page's view of the plan: the line's marks (of the kind picked) and its own fields. */
 export type PagePlan = PlanExtra & { energy: EnergyMark[] };
+/**
+ * Each kind keeps its own points (critics' rec 2, Leo 2026-11-30): Tension in `energy` (the score plan's, which
+ * `check` reads), the others in `lines.<kind>`. Switching kinds swaps the line; nothing is relabeled.
+ */
+export function setLinePoints(q: Record<string, unknown>, kind: LineKind, e: EnergyMark[]) {
+  if (kind === "tension") { q.energy = e; return; }
+  const ls = { ...((q.lines && typeof q.lines === "object" ? q.lines : {}) as Record<string, unknown>) };
+  if (e.length) ls[kind] = e; else delete ls[kind];
+  if (Object.keys(ls).length) q.lines = ls; else delete q.lines;
+}
 export function readPagePlan(m: Model): PagePlan {
-  const v = storedPlan(m), e = v.energy;
+  const v = storedPlan(m), kind = lineKind(v.line), e = kind === "tension" ? v.energy : ((v.lines ?? {}) as Record<string, unknown>)[kind];
   const energy = Array.isArray(e) ? (e as EnergyMark[]).filter((x) => typeof x?.from === "number" && (x.level === "build" || (typeof x.level === "number" && x.level >= 0 && x.level <= 10))).sort((a, b) => a.from - b.from) : [];
   return { ...readExtra(v), energy };
 }
@@ -174,6 +195,21 @@ export function writePlan(m: Model, change: (p: Record<string, unknown>) => void
   m.doc.commit();
 }
 
+/**
+ * Phrase lines counted from each section's start (critics' rec 6, Leo 2026-11-30): a section starting at bar 5
+ * with phrases of 8 has lines at 5, 13, … until the next section. `starts` are the sections' first bars.
+ */
+export function phraseFloorIn(bar: number, starts: number[], phrase: number): number {
+  const s0 = Math.max(1, ...starts.filter((s) => s <= bar));
+  return s0 + Math.floor((bar - s0) / phrase) * phrase;
+}
+/** The next phrase line (from sections) at or after `bar`. */
+export function phraseCeilIn(bar: number, starts: number[], phrase: number): number {
+  const f = phraseFloorIn(bar, starts, phrase);
+  if (f === bar) return bar;
+  const next = starts.filter((s) => s > bar);
+  return Math.min(f + phrase, ...next);
+}
 /** The next phrase line at or after `bar` (1-based; lines at 1, 1+phrase, …). */
 export const phraseCeil = (bar: number, phrase: number) => 1 + Math.ceil((bar - 1) / phrase) * phrase;
 export const phraseFloor = (bar: number, phrase: number) => 1 + Math.floor((bar - 1) / phrase) * phrase;

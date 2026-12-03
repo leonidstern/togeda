@@ -28,7 +28,7 @@ env:
 jobs:
   check:
     if: github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success'
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
     outputs:
       ready: ${{ steps.secrets.outputs.ready }}
     steps:
@@ -48,7 +48,7 @@ jobs:
   services:
     needs: check
     if: needs.check.outputs.ready == 'true'
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
     outputs:
       api_url: ${{ steps.domains.outputs.api }}
       relay_url: ${{ steps.domains.outputs.relay }}
@@ -93,6 +93,10 @@ jobs:
           echo "Last deploy ${last:-none}; deploying:${deploy:- nothing}"
           echo "DEPLOY=$deploy" >> "$GITHUB_ENV"
       # Also when nothing deploys: Public URLs below asks Railway for the addresses.
+      # setup-node first: on the Mac Studio the system's npm can't install globally.
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
       - run: npm install -g @railway/cli@4
       - name: Derive the media token key
         if: env.DEPLOY != ''
@@ -100,7 +104,7 @@ jobs:
         # Derived so there is one secret fewer to manage; rotating the
         # Supabase service key rotates it.
         run: |
-          key=$(printf 'daw-media-token:%s' "${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}" | sha256sum | cut -c1-64)
+          key=$(printf 'daw-media-token:%s' "${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}" | shasum -a 256 | cut -c1-64)
           echo "::add-mask::$key"
           echo "MEDIA_TOKEN_SECRET=$key" >> "$GITHUB_ENV"
       - name: Create services if missing
@@ -183,7 +187,7 @@ jobs:
   web:
     needs: [check, services]
     if: always() && needs.check.outputs.ready == 'true'
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
     env:
       CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
       CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
@@ -206,7 +210,7 @@ jobs:
           version: ${{ env.EMSDK_VERSION }}
           actions-cache-folder: emsdk-cache
       - if: steps.cache.outputs.cache-hit != 'true'
-        run: sudo apt-get install -y ninja-build
+        run: command -v ninja >/dev/null || sudo apt-get install -y ninja-build
       - if: steps.cache.outputs.cache-hit != 'true'
         name: Build engine
         run: |
@@ -242,7 +246,7 @@ jobs:
       - name: Deploy media edge worker
         working-directory: edge/media
         run: |
-          key=$(printf 'daw-media-token:%s' "${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}" | sha256sum | cut -c1-64)
+          key=$(printf 'daw-media-token:%s' "${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}" | shasum -a 256 | cut -c1-64)
           echo "::add-mask::$key"
           pnpm exec wrangler deploy --var "APP_ORIGIN:$ORIGINS"
           printf %s "$key" | pnpm exec wrangler secret put MEDIA_TOKEN_SECRET
@@ -250,7 +254,7 @@ jobs:
   smoke:
     needs: web
     if: always() && needs.web.result == 'success'
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
     steps:
       - uses: actions/checkout@v4
         with:

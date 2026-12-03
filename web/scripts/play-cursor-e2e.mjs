@@ -2,7 +2,9 @@
 // stopped, Space and the Play button start at the selected time's start,
 // else at the insert line a click on a track left, else at the playhead. A
 // playhead moved after them (bar numbers, a section, a second Stop) wins
-// until the next click.
+// until the next click. Stop leaves the playhead exactly where it was shown
+// and heard (Leo 2026-11-30, "should be exact moment"), in every key set,
+// even with a long output latency (here a made-up 250 ms, as Bluetooth).
 // Usage: RELAY_BIN=services/target/debug/relay \
 //        node web/scripts/play-cursor-e2e.mjs http://localhost:4173/
 
@@ -25,6 +27,7 @@ await sleep(1000);
 
 const browser = await chromium.launch({ args: ["--autoplay-policy=no-user-gesture-required"] });
 const page = await browser.newPage({ viewport: { width: 1440, height: 860 } });
+await page.addInitScript(() => Object.defineProperty(AudioContext.prototype, "outputLatency", { get: () => 0.25 }));
 page.on("pageerror", (e) => { failed++; console.log("error", e.message); });
 await page.goto(`${APP}arrange.html?project=${randomUUID()}&dev_user=anna&relay=ws://localhost:${PORT}/v1`);
 await page.waitForFunction(() => window.__arrange?.status().text === "Saved", null, { timeout: 20000 });
@@ -56,6 +59,19 @@ async function startWith(how) {
   return stopTick(); // play() starts at st.stopTick
 }
 const stopIt = async () => { await page.keyboard.press("Space"); await page.waitForFunction(() => !__arrange.engine.playing()); await sleep(100); };
+/** Stops (as Stop and Space do) right after a frame and gives how far, in ms, Stop put the playhead from where that frame showed it. */
+const stopGapMs = async () => {
+  const gap = await page.evaluate(async () => {
+    const a = __arrange;
+    await new Promise((r) => requestAnimationFrame(() => setTimeout(r)));
+    const shown = a.scene().playhead;
+    a.act.stop();
+    return ((a.model.ticksToFrames(a.st.stopTick) - a.model.ticksToFrames(shown)) / a.model.rate()) * 1000;
+  });
+  await page.waitForFunction(() => !__arrange.engine.playing());
+  await sleep(100);
+  return gap;
+};
 
 // 1. Playhead at bar 1, a click on track A at bar 5: Space plays from bar 5.
 await page.evaluate(() => __arrange.locate(0));
@@ -65,14 +81,23 @@ ok("Space plays from the insert line", (await startWith("space")) === 4);
 await sleep(600);
 const pos = await playing();
 ok("and the song really plays on from there", pos !== null && pos > 4 && pos < 6, String(pos));
-await stopIt();
-ok("Stop returns to the line, where play started (Pro Tools keys)", (await stopTick()) === 4);
+const gap = await stopGapMs();
+ok("Stop leaves the playhead where it was shown, not where the engine had got to", Math.abs(gap) < 40, `${gap.toFixed(1)} ms`);
+ok("and not back where play started (Pro Tools keys too)", (await stopTick()) > 4.05, String(await stopTick()));
 
 // 2. The line stays: the next Space starts there again; so does the Play button.
 ok("the next Space starts at the line again", (await startWith("space")) === 4);
 await stopIt();
 ok("the Play button starts at the line too", (await startWith("button")) === 4);
 await stopIt();
+
+// 2b. Control+N (Stop Returns to Play Start, Mac only, so set here as it does) brings Pro Tools' return back.
+await page.evaluate(() => localStorage.setItem("daw.stopReturn", "1"));
+ok("with Stop Returns to Play Start on", (await startWith("space")) === 4);
+await sleep(600);
+await stopIt();
+ok("Stop goes back to where play started", (await stopTick()) === 4);
+await page.evaluate(() => localStorage.removeItem("daw.stopReturn"));
 
 // 3. A playhead moved after the click (as the bar numbers do) wins until the next click.
 await page.evaluate((b) => __arrange.locate(8 * b), bar);

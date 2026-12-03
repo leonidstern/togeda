@@ -1,5 +1,6 @@
 // Media library tests: hashing, decoding (WAV with BWF, AIFF, FLAC), peaks,
 // rate conversion, Opus proxies, FLAC takes and latency calibration.
+#include <algorithm>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -658,6 +659,47 @@ void testBeats() {
     check(h.beats.empty(), "beats: none in a steady tone");
 }
 
+// Hits and tones apart (src/media/hpss.cpp): the two layers add up to the audio; findHits keeps findOnsets' hits
+// and adds soft hats on the ring of the loud ones (the slice check of 2026-11-30 missed them).
+void testHits() {
+    const uint32_t rate = 48000;
+    uint32_t seed = 9;
+    auto rnd = [&] { seed = seed * 1664525u + 1013904223u; return float(seed) / 4294967296.f * 2.f - 1.f; };
+    std::vector<float> x(size_t(rate) * 6, 0.f), truth;
+    for (int i = 0; i < 48; ++i) {
+        const size_t at = rate / 10 + size_t(i) * rate / 8;
+        const float a = i % 2 ? 0.08f : 0.5f;
+        const double tau = i % 4 == 3 ? 0.12 : 0.04;
+        float p1 = 0, p2 = 0;
+        for (size_t k = 0; k < rate / 2 && at + k < x.size(); ++k) {
+            const float r = rnd(), d1 = r - p1, d2 = d1 - p2;
+            p1 = r; p2 = d1;
+            x[at + k] += a * 0.5f * d2 * float(std::exp(-double(k) / rate / tau));
+        }
+        truth.push_back(float(at));
+    }
+    // A chord under it all.
+    std::vector<float> y = x;
+    for (size_t i = 0; i < y.size(); ++i) y[i] += 0.2f * float(std::sin(2 * kPi * 220 * double(i) / rate) + std::sin(2 * kPi * 277.18 * double(i) / rate));
+    std::vector<float> p, t;
+    splitLayers(y.data(), y.size(), 1, rate, &p, &t);
+    double e = 0, r = 0;
+    for (size_t i = 0; i < y.size(); ++i) { const double d = p[i] + t[i] - y[i]; e += d * d; r += double(y[i]) * y[i]; }
+    check(10 * std::log10(e / r + 1e-30) < -60, "hits: the percussive and tonal layers add up to the audio");
+    double pp = 0, tt = 0;
+    for (size_t i = 0; i < y.size(); ++i) { pp += double(p[i] - x[i]) * (p[i] - x[i]); tt += double(x[i]) * x[i]; }
+    check(10 * std::log10(pp / tt) < -6, "hits: the percussive layer is mostly the hats, not the chord");
+    auto found = [&](const std::vector<uint32_t>& on) {
+        int n = 0;
+        for (float f : truth) for (uint32_t o : on) if (std::abs(double(o) - f) < rate * 0.012) { ++n; break; }
+        return n;
+    };
+    const auto a = findOnsets(x.data(), x.size(), 1, rate), b = findHits(x.data(), x.size(), 1, rate);
+    for (uint32_t f : a) check(std::find(b.begin(), b.end(), f) != b.end(), "hits: every transient findOnsets finds stays");
+    check(found(b) >= 40 && found(b) > found(a) + 10 && b.size() <= truth.size() + 1, "hits: soft hats on the loud ones' ring are found");
+    std::printf("hits: findOnsets %d of %zu, findHits %d of %zu (%zu found)\n", found(a), truth.size(), found(b), truth.size(), b.size());
+}
+
 }  // namespace
 
 int main() {
@@ -674,6 +716,7 @@ int main() {
     testSpeed();
     testClip();
     testBeats();
+    testHits();
     if (failures) {
         std::printf("%d failure(s)\n", failures);
         return 1;

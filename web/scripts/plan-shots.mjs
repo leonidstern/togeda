@@ -49,7 +49,7 @@ console.log("saved", `${OUT}plan-row.png`);
 
 // Bars 9-16 selected by a drag across the row's empty band, then its menu (right-click inside the selection).
 // Bar lines from the view (st.pxPerTick); the row's marks band, clear of the words and the tension line.
-const barX = (bar) => cv.x + ((bar - 1) * 4 * 960 - geo.scroll) * geo.ppt, rowY = cv.y + geo.top + 24;
+const barX = (bar) => cv.x + ((bar - 1) * 4 * 960 - geo.scroll) * geo.ppt, rowY = cv.y + geo.top + 32;
 await page.mouse.move(barX(10.2), rowY); await page.mouse.down();
 await page.mouse.move(barX(16.5), rowY, { steps: 8 }); await page.mouse.up();
 console.log("selection", await page.evaluate(() => __arrange.st.planSel));
@@ -60,9 +60,10 @@ await page.screenshot({ path: `${OUT}plan-menu.png`, clip: { x: 0, y: 0, width: 
 console.log("saved", `${OUT}plan-menu.png`);
 
 // The Ask Claude sheet from that item.
-await page.getByText("Ask Claude about Bars 9-16", { exact: false }).first().click();
-await page.waitForSelector('[aria-label="Quick words"]', { timeout: 5000 });
+await page.getByText("Ask Claude about Bars", { exact: false }).first().click();
+await page.waitForSelector('input[name="answer"]', { timeout: 5000 });
 await page.waitForTimeout(400);
 await page.screenshot({ path: `${OUT}plan-ask.png` });
 console.log("saved", `${OUT}plan-ask.png`);
+
 await browser.close();

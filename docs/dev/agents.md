@@ -43,9 +43,32 @@ One command at a time, as from a shell; a batch's lines go in `stdin`:
 
 ```sh
 pnpm togeda serve &
-curl -s 127.0.0.1:47870 -d '["mix", "~/Music/Togeda/Beat", "Bass", "--volume", "-4", "--agent", "Claude"]'
-curl -s 127.0.0.1:47870 -d '{"args": ["batch", "/Users/me/Music/Togeda/Beat", "-"], "stdin": "tempo 96\nsection 9 Hook"}'
+K=$(node -p 'require(os.homedir()+"/.togeda/serve.json").key')
+curl -s 127.0.0.1:47870 -H "X-Togeda-Key: $K" -d '["mix", "~/Music/Togeda/Beat", "Bass", "--volume", "-4", "--agent", "Claude"]'
+curl -s 127.0.0.1:47870 -H "X-Togeda-Key: $K" -d '{"args": ["batch", "/Users/me/Music/Togeda/Beat", "-"], "stdin": "tempo 96\nsection 9 Hook"}'
 ```
+
+**Error codes, phase, schema** (Leo 2026-11-30, the Plan row's CLI follow-up):
+a failed `--json` command answers `{ok: false, command, error, code}` and every
+failed run exits with the code's number (usage 2, not_found 3, locked 4, busy 5,
+failed 1; `web/scripts/headless/errors.ts`). A command throws `CliError(code, …)`
+where it knows why (the lock guard does); anything else is read from its words.
+A serve sends the number in `x-togeda-exit` and client.mjs exits with it.
+The Plan row's line means what the person picks (`line`: tension, density, brightness; `LINES`
+in src/arrange/plan.ts, `plan --line`): `check --mix` puts that measure on the plan's scale (`lineMeasure`: dB +
+hits/s ÷ 2, hits/s, or brightness) and checks the score plan's energy only
+when the line is tension. `togeda schema plan|error` prints the JSON Schema of `plan --json`'s result and of
+the error envelope. `plan` gives each section a `phase` from the plan's tension
+(`phaseOf` in scripts/headless/plan.ts): build (a build runs through it), peak,
+lift or fall (2 or more above or below the section before), low, steady.
+
+Serve's key (guardrails rec 1, Leo 2026-11-30): 127.0.0.1 is reachable from
+every web page in a browser, so serve answers only a request with the key
+from its note (`serve.json`, mode 0600, a new key each start) in
+`X-Togeda-Key`, and refuses any request with an `Origin` or `Referer` (a
+page) or a `Host` other than 127.0.0.1/localhost on its port (DNS
+rebinding). The launcher (client.mjs) sends it, and skips a serve without
+one (from before).
 
 **Agent helpers** (Leo 2026-11-28, "do recs, 10, 9, 8"): `--json` and
 `--dry-run` on every command (`changes()` compares two looks at the project);
@@ -173,19 +196,55 @@ togeda-render), cutting-e2e.mjs for the page.
 
 **Drum kits** (pick 5): `kit <p> <clips|tracks> [--hits|--every|--at]`
 slices clips (else a pad a clip) into WAVs in Audio Files and puts them in
-Apple's AUSampler on a new MIDI track, keys 36 up, with a MIDI clip playing
-them where the audio was, each note as long as its slice (AUSampler has no
-one-shot; its release is 60 s); the audio is muted. The kit's state is
-Togeda's own XML (web/src/arrange/sampler.ts: AUSampler's default as read on
-a Mac, one zone a pad) with each sound as `togeda-audio:<sha256>`; the
-project never holds a path. `togeda` puts the project folder's paths in when
-it sends the chain (`slotState`, `localKit`) and fails naming the missing
-sounds, as the app does with its own folder (Bridge::localKit, which holds
-the slot back as "failed" until the page sends it again when the sounds
-land: songFolder `onSongAudio`). What AUSampler hands back is never kept
-(model `kit`: setFxState keeps the slot's state). The page and the CLI share
-kitMake.ts. Test: web/scripts/sampler-test.mjs (the state, no Mac),
-cutting-test.mjs's kit section.
+Apple's AUSampler on a new MIDI track, with a MIDI clip playing them where
+the audio was, each note as long as its slice (AUSampler has no one-shot;
+its release is 60 s); the audio is muted. The kit's state is Togeda's own
+XML (web/src/arrange/sampler.ts: AUSampler's default as read on a Mac, one
+zone a pad) with each sound as `togeda-audio:<sha256>`; the project never
+holds a path. `togeda` puts the project folder's paths in when it sends the
+chain (`slotState`, `localKit`) and fails naming the missing sounds, as the
+app does with its own folder (Bridge::localKit, which holds the slot back as
+"failed" until the page sends it again when the sounds land: songFolder
+`onSongAudio`; `Model.trackCopyNeeds` names a kit's sounds, so the window
+writes them there). What AUSampler hands back is never kept (model `kit`:
+setFxState keeps the slot's state). Pads run 2 ms past their cut and
+crossfade with the next (`padSlice`), so back to back they are the audio
+again. The page and the CLI share kitMake.ts.
+
+Kits sort their hits (Leo 2026-11-30, "recs" 1-5 on the Demucs ideas page;
+web/src/arrange/drumSort.ts): with `--hits` (At Transients) each hit is read
+in two views, its attack and what follows (band levels of two 43 ms frames),
+less what sounded just before it (`beforeOf`: a chord or a ring under the
+hit), and named Kick, Snare, Hat, Open Hat, Tom, Cymbal or Perc from where
+its energy sits, how noisy and how long it is (a kick's pitch falls, a tom's
+holds: `sweep`; a ring cut at the next hit is extrapolated, so a ride is a
+Cymbal); names go on General MIDI's keys, a name's further pads and every
+Perc from key 84 (`KIT_MORE_KEY`). Hits as alike as `--alike` (0.88, hats and
+cymbals 0.03 more and ringing about as long; 1 keeps a pad a hit) with one
+name share the loudest as their pad, each note at a velocity from its level
+(40 log: 127 is the pad's own level) and moved so its hit lands on the pad's
+(`lineUp`: their level lines over the pad's first 10 ms, correlated within
+10 ms of the attacks). The check's timing looks 15 ms either way. A pad is the loudest of its alike hits; a hit whose slot is over 20 ms longer
+than the pad's slice gets its own pad (a pad plays only its own slice, so a
+shorter one left gaps). A low hit is a Tom only when its pitch holds and it
+rings 150 ms or more, and a Tom or Perc alike a Kick at its pitch (the same
+23 Hz bin, or 0.88 alike with some sub under 90 Hz) is a Kick. The CLI cuts pads from the file,
+so a warped clip's pads play at the file's speed (it says so); the window
+cuts them from the clip's warp render. `--every`/`--at` keep chops in order from
+key 36; no slicing names a pad a clip. On a Mac `kit` then bounces the kit
+silently and prints a check: each hit's timing (best lag within 15 ms), its
+level (first 30 ms), the whole level and the null against the audio laid
+where it sat (`--no-check` skips it). Hits come from findHits
+(engine/src/media/hpss.cpp): findOnsets' transients plus the soft hits the
+percussive layer of a harmonic-percussive split finds (sharp rises over both
+the loudest and the quietest of the 27 ms before). Find Loop's chroma keeps
+only what each bin has over its neighbours' median (the tonal part). Tests:
+web/scripts/sampler-test.mjs (state, pads), drum-sort-test.mjs (names,
+alike pads, velocities, crossfades), cutting-test.mjs's kit section,
+engine media_test (layers, soft hats), and hits-bench.mjs (local-tests):
+made-up drums with known hits and names, and your own multitracks listed in
+~/.togeda/hits-takes.json (each drum track's own hits are the truth;
+reported, never failed).
 
 **Named edits, versions and backups** (Leo 2026-11-28, "backups with agent
 edits too, versioning, smart undo"): every commit of a run is named
@@ -386,7 +445,8 @@ The bounce is the same audio as the app's Export (sample for sample on a
 plain mix), without plug-ins (dry) and with warped clips unwarped for now.
 `togeda-render` renders as the page's Export does (`exportView`,
 `daw::Exporter`, `daw::encode`: the mix and every stem sample for sample the
-same as the app's, mono stems for mono tracks), decodes the files on all
+same as the app's, mono stems for mono tracks without plug-ins or an
+instrument), decodes the files on all
 cores, renders stems side by side, and Audio Files' hashes are kept in
 `Bounced Files/.render/hashes.json`: 20 × 3 min, the mix in 0.9 s, all 21
 stems in 1.0 s. `TOGEDA_RENDER_TIMES=1` says where the time went.
@@ -1152,8 +1212,7 @@ comment or reply sent with Ask Agent (`web/src/arrange/agentAsk.ts`, buttons
 in ui/Collab.tsx) writes the song file first, then asks the app
 (`agentAsk {project, thread, text, resume?}`, bridge `Bridge::handleAgents`).
 The app runs `claude -p` through the person's login zsh in the project's
-folder, `TOGEDA_AGENT=claude`, `--allowedTools 'Bash(togeda:*)'`, no
-WebFetch/WebSearch, 15 minutes at most, and answers `agentDone {ok,
+folder, `TOGEDA_AGENT=claude`, sealed (below), 15 minutes at most, and answers `agentDone {ok,
 session, message}`; the page keeps the thread's session (localStorage
 `togeda.agentSessions`) and the next ask resumes it. The task tells it to
 answer with `togeda reply . <thread>`, which comes into the window as any
@@ -1164,6 +1223,33 @@ run of togeda.mjs keeps pointing at this checkout and Node. Output in
 Mac now take comments without signing in (sync client role 0 until they go
 up). The agent hears what is in Audio Files: sounds not yet copied there
 (a Demo Song's) are silent to it.
+
+**Agent guardrails** (Leo 2026-11-30, "do recs" 1-6 on the agent access
+audit; MCP was not taken, the CLI stays). Ask Agent and `togeda tui`'s `a`
+start Claude Code sealed: `--setting-sources ''` (none of the person's
+allow rules, permission mode, hooks or plug-ins), `--strict-mcp-config` (no
+MCP servers), `--tools Bash,Read`, `--allowedTools 'Bash(togeda:*)'
+'Bash(togeda *)' 'Read(./**)'` and `--permission-mode dontAsk`: anything
+else, a pipe, `;`, `&&`, a redirect, `$(…)` or an env prefix on togeda
+included, is refused without asking (checked with Claude Code 2.1.332).
+Many edits go in `togeda batch . --lines '<line>\n<line>'`. The run's env
+has `TOGEDA_GUARD` (the project's folder) and `TOGEDA_ASK` (the person's
+newest words), passed through serve, and every togeda command of it is
+checked by `web/scripts/headless/guard.ts`:
+- writes only the asked project (`saveLocked`), or one whose togeda:// link
+  is in the ask; other projects read only;
+- path arguments only from the project, the projects folders, the sound
+  Places, ~/Music, ~/Splice and ~/.togeda; outputs (`--out`, `--save`,
+  `--csv`, `--mid`, `--frames`, export's file) only inside the project;
+- a web link only when the ask has it (`--on-request` alone no longer
+  does), Freesound only when the ask names it, never `--key`;
+- library forget, taste remove, groove remove and patterns clean only when
+  the ask is a tap ("Picked A: …"), else it says to ask with `--choice`;
+- `comments` answers `{readAsData, comments}`: bodies are quoted data; the
+  task says only the person's newest words are the ask;
+- no serve, tui or new.
+The person's own agents (their Claude Code with a shell) aren't guarded.
+Test: `web/scripts/agent-guard-test.mjs` (local-tests, about 60 s).
 
 Labit's pin manners (Leo 2026-11-28, "borrow labit patterns behaviors", "do
 recs and 6"): `togeda reply <p> <id> --progress "<what you're on>"` (thread
