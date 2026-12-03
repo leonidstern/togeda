@@ -273,22 +273,22 @@ pub async fn push(
     if owners.iter().any(|(_, u)| *u != user) {
         return Err(ApiError(StatusCode::FORBIDDEN, "bad peer"));
     }
-    if doc == "comments" && !common::comments::rules_ok(&d, &user, role, &body) {
-        return Err(ApiError(StatusCode::FORBIDDEN, "comment rules"));
-    }
-    match d.import(&body) {
-        Ok(s) if s.pending.is_none() => {}
-        // Built on ops the server lacks: it would wait unchecked and come back
-        // as a new row on every resend. Like CD-56, send from where we are.
-        Ok(_) => {
-            let body = Json(json!({ "error": "missing", "vv": vv_hex(&d), "seq": entry.seq }));
-            entry.doc = None;
+    if doc == "comments" {
+        // Built on ops the server lacks: the rules can't see it until those come.
+        // Like CD-56, send from where we are. (The owner's project doc keeps such
+        // pieces: a big save goes up one peer at a time, in any order.)
+        if d.fork().import(&body).is_ok_and(|s| s.pending.is_some()) {
+            let vv = hex::encode(have.encode());
+            let body = Json(json!({ "error": "missing", "vv": vv, "seq": entry.seq }));
             return Ok((StatusCode::CONFLICT, body).into_response());
         }
-        Err(_) => {
-            entry.doc = None;
-            return Err(ApiError(StatusCode::BAD_REQUEST, "bad update"));
+        if !common::comments::rules_ok(&d, &user, role, &body) {
+            return Err(ApiError(StatusCode::FORBIDDEN, "comment rules"));
         }
+    }
+    if d.import(&body).is_err() {
+        entry.doc = None;
+        return Err(ApiError(StatusCode::BAD_REQUEST, "bad update"));
     }
     let seq = entry.seq + 1;
     let author = meta.partial_end_vv.keys().next().copied().unwrap_or(0) as i64;

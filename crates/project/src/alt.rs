@@ -416,9 +416,13 @@ mod fold_tests {
     use crate::file::{write_parts, Parts};
 
     #[test]
+    #[cfg(unix)]
     fn a_file_on_another_disk_than_the_trash_goes_to_a_trash_beside_it() {
         let shm = Path::new("/dev/shm");
-        if !shm.is_dir() { return; } // needs a second file system (tmpfs) next to the temp dir's
+        use std::os::unix::fs::MetadataExt;
+        let dev = |p: &Path| fs::metadata(p).map(|m| m.dev()).ok();
+        // Needs a second file system (tmpfs) beside the temp dir's.
+        if dev(shm).is_none() || dev(shm) == dev(&std::env::temp_dir()) { return; }
         let d = std::env::temp_dir().join(format!("togeda-trash-{}", std::process::id()));
         let _ = fs::remove_dir_all(&d);
         fs::create_dir_all(&d).unwrap();

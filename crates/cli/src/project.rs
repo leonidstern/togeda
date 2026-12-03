@@ -297,6 +297,13 @@ pub fn writable(file: &Path, name: &str) -> Result<()> {
 
 /// Writes the project back: a backup of what was there first (Backups/Agents, the newest 5; Backups/, one every
 /// 5 minutes, the newest 10), then the new file in one move.
+/// A copy in the project's Backups (or Backups/Agents): never the file the window has open.
+fn in_backups(file: &Path) -> bool {
+    file.parent().is_some_and(|p| {
+        basename(p) == "Backups" || basename(p) == "Agents" && p.parent().is_some_and(|b| basename(b) == "Backups")
+    })
+}
+
 pub fn save(o: &mut Open) -> Result<()> {
     let lock = with_lock(&o.file)?;
     writable(&o.file, &o.name)?;
@@ -336,7 +343,7 @@ pub fn save(o: &mut Open) -> Result<()> {
         }
         togeda_project::backup::prune_store(&copy);
     }
-    let in_backups = o.file.parent().is_some_and(|p| matches!(basename(p).as_str(), "Backups" | "Agents"));
+    let in_backups = in_backups(&o.file);
     let tmp = PathBuf::from(format!("{}.{}.part", o.file.display(), std::process::id()));
     o.ed.save(&tmp, Some(&o.project), &o.name, now_ms(), o.plugins.clone(), o.versions.clone())?;
     // The window has the project open: it brings the edits in and writes the file (one writer).
@@ -390,6 +397,13 @@ mod window_copy_tests {
 #[cfg(test)]
 mod from_copy_tests {
     use super::*;
+    #[test]
+    fn only_a_copy_in_backups_counts_as_a_backup() {
+        assert!(in_backups(Path::new("/m/Song/Backups/Song 1.togeda")));
+        assert!(in_backups(Path::new("/m/Song/Backups/Agents/Song 1.togeda")));
+        assert!(!in_backups(Path::new("/m/Agents/Agents.togeda")));
+        assert!(!in_backups(Path::new("/m/Song/Song.togeda")));
+    }
     /// The window's unsaved edits came into this run, then the window closed (Don't Save): the run saves nothing.
     #[test]
     fn a_run_on_the_windows_unsaved_edits_never_saves_them_once_the_window_is_gone() {

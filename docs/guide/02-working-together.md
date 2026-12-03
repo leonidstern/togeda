@@ -13,7 +13,7 @@ Then each time you save (**Cmd+S**), what you saved goes online, so people
 with the link hear the newest version. Changes you haven't saved stay on your
 Mac. Their comments come into your Chat within seconds. Offline for a
 while? Your changes wait on your computer and go online when you're back.
-The info bar says **Online copy up to date**, **Sending…** or **Offline**, and **Couldn't send the last save** when the server refused it (try Save again after a smaller change, or check you still own the project).
+The info bar says **Online copy up to date**, **Sending…** or **Offline**, and **Couldn't send the last save** when the server refused it (check that you still own the project; if one change is too big to send, Send Feedback).
 
 ## Who can do what
 
