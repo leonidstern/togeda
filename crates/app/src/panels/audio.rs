@@ -106,7 +106,7 @@ pub struct AudioMenu {
 pub const ENGINE_DOWN: &str = "The audio engine didn't start.";
 /// "<what> needs the audio engine, which didn't start. …": the line for a step that waits on the engine.
 pub fn needs_engine(what: &str) -> String {
-    format!("{what} needs the audio engine, which didn't start. Try Native in the Audio menu starts it again.")
+    format!("{what} needs the audio engine, which didn't start. Choose Try Native in the Audio menu to try again.")
 }
 
 impl EventEmitter<AudioEvent> for AudioMenu {}

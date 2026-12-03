@@ -372,7 +372,7 @@ fn read_sessions(path: &PathBuf) -> Vec<Session> {
 /// A status line that says something went wrong.
 pub fn is_problem(text: &str) -> bool {
     let t = text.to_lowercase();
-    ["couldn't", "can't", "cannot", "failed", "no app", "not sent", "error", "refused", "stopped working", "isn't connected", "didn't start"].iter().any(|w| t.contains(w))
+    ["couldn't", "can't", "cannot", "failed", "no app", "not sent", "error", "refused", "stopped working", "isn't connected", "isn't answering", "didn't start"].iter().any(|w| t.contains(w))
 }
 
 /// Names swapped for their ids, longest first so "Bass 2" goes before "Bass".
@@ -1031,5 +1031,12 @@ mod tests {
         t.looks(T0 + 10_000, &many);
         t.looks(T0 + 15_000, &many);
         assert_eq!(t.events().len(), 7, "3 then the other 2");
+    }
+
+    #[test]
+    fn the_engine_lines_count_as_problems() {
+        assert!(is_problem("The audio engine isn't answering: closed"));
+        assert!(is_problem("Export needs the audio engine, which didn't start."));
+        assert!(!is_problem("Saved"));
     }
 }

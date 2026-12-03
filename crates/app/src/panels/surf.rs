@@ -199,9 +199,10 @@ impl DevicePanel {
 
     /// Plays a sound in the slot, for this person only (a surf starts with the first step).
     pub(super) fn surf_play(&mut self, t: &Track, s: &FxSlot, item: Item, cx: &mut Context<Self>) {
-        let Some(live) = self.live.as_ref().and_then(|f| f(cx)) else { return };
         let me = (t.id.clone(), s.key.clone());
-        if !self.runs(&t.id, &s.key, cx) { self.surf.says.insert(me, super::audio::needs_engine("Surfing sounds")); cx.notify(); return; }
+        let Some(live) = self.live.as_ref().and_then(|f| f(cx)) else { self.surf.says.insert(me, super::audio::needs_engine("Surfing sounds")); cx.notify(); return };
+        // The engine runs, so a slot that isn't "ok" is this plug-in's own trouble (loading, stopped, not found).
+        if !self.runs(&t.id, &s.key, cx) { self.surf.says.insert(me, format!("{} isn't running, so its sounds can't play.", s.name)); cx.notify(); return; }
         if self.surf.surfs.begin(&t.id, s) { live.windows.lock().unwrap().set_surfing(&t.id, &s.key, true); live.chains.lock().unwrap().set_surfing(&t.id, &s.key, true); }
         self.surf.says.remove(&me);
         let Some(n) = self.surf.surfs.step(&t.id, &s.key) else { return };

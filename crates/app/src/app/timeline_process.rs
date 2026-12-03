@@ -436,7 +436,7 @@ impl Timeline {
             return self.status(format!("{}: {} plays its original again. Cmd+Z brings the version back.", r.step_name(), r.name));
         }
         let Some(live) = self.live() else {
-            let m = "Rendering versions again needs the audio engine, which didn't start. Try Native in the Audio menu starts it again.";
+            let m = "Rendering versions again needs the audio engine, which didn't start. Choose Try Native in the Audio menu to try again.";
             if self.process.is_some() { return self.process_fail(m, cx); }
             return self.status(m);
         };
