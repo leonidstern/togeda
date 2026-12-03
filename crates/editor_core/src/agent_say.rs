@@ -289,17 +289,19 @@ pub const RUN_GAP_MS: f64 = 20.0 * 60_000.0;
 
 /// Which runs share one message in the Chat (Leo 2026-12-03, quieter agent chat, pick 1: one message per ask): every
 /// run of one ask (its thread) is one group; a terminal agent's runs (no thread) are one group until the person writes
-/// (`breaks`: the times of the person's messages) or 20 minutes pass. Input `(thread, at)` newest first; groups come out
-/// newest first, each holding its runs' indexes newest first.
-pub fn group_runs(runs: &[(Option<&str>, f64)], breaks: &[f64]) -> Vec<Vec<usize>> {
+/// (`breaks`: the times of the person's messages), 20 minutes pass or another agent runs (its Revert takes back only
+/// its own). Input `(thread, agent, at)` newest first; groups come out newest first, each holding its runs' indexes
+/// newest first.
+pub fn group_runs(runs: &[(Option<&str>, &str, f64)], breaks: &[f64]) -> Vec<Vec<usize>> {
     let mut groups: Vec<(Option<&str>, Vec<usize>)> = vec![];
-    for (i, (t, at)) in runs.iter().enumerate() {
+    for (i, (t, by, at)) in runs.iter().enumerate() {
         let joins = match t {
             Some(t) => groups.iter().position(|(g, _)| *g == Some(*t)),
-            // The terminal group just after this run (newer), when nothing the person wrote sits between them.
+            // The terminal group just after this run (newer), by the same agent, when nothing the person wrote sits
+            // between them.
             None => groups.last().filter(|(g, v)| g.is_none() && {
-                let newer = runs[*v.last().unwrap()].1;
-                newer - at <= RUN_GAP_MS && !breaks.iter().any(|b| b > at && *b < newer)
+                let (_, newer_by, newer) = runs[*v.last().unwrap()];
+                newer_by == *by && newer - at <= RUN_GAP_MS && !breaks.iter().any(|b| b > at && *b < newer)
             }).map(|_| groups.len() - 1),
         };
         match joins { Some(g) => groups[g].1.push(i), None => groups.push((*t, vec![i])) }
@@ -312,20 +314,26 @@ mod group_tests {
     use super::group_runs;
     #[test]
     fn an_asks_runs_share_a_message() {
-        let g = group_runs(&[(Some("a"), 50.0), (Some("b"), 40.0), (Some("a"), 30.0)], &[]);
+        let g = group_runs(&[(Some("a"), "Claude", 50.0), (Some("b"), "Claude", 40.0), (Some("a"), "Claude", 30.0)], &[]);
         assert_eq!(g, vec![vec![0, 2], vec![1]]);
     }
     #[test]
     fn a_terminal_agents_runs_are_one_message_until_the_person_writes() {
         let m = 60_000.0;
         // Newest first: three runs a minute apart, the person wrote between the second and the third.
-        let g = group_runs(&[(None, 10.0 * m), (None, 9.0 * m), (None, 7.0 * m)], &[8.0 * m]);
+        let g = group_runs(&[(None, "Claude", 10.0 * m), (None, "Claude", 9.0 * m), (None, "Claude", 7.0 * m)], &[8.0 * m]);
         assert_eq!(g, vec![vec![0, 1], vec![2]]);
     }
     #[test]
     fn a_terminal_agents_runs_more_than_20_minutes_apart_are_two_messages() {
         let m = 60_000.0;
-        let g = group_runs(&[(None, 60.0 * m), (None, 30.0 * m), (None, 29.0 * m)], &[]);
+        let g = group_runs(&[(None, "Claude", 60.0 * m), (None, "Claude", 30.0 * m), (None, "Claude", 29.0 * m)], &[]);
         assert_eq!(g, vec![vec![0], vec![1, 2]]);
+    }
+    #[test]
+    fn two_terminal_agents_runs_are_two_messages() {
+        let m = 60_000.0;
+        let g = group_runs(&[(None, "Claude", 3.0 * m), (None, "Codex", 2.0 * m), (None, "Claude", 1.0 * m)], &[]);
+        assert_eq!(g, vec![vec![0], vec![1], vec![2]]);
     }
 }

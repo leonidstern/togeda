@@ -382,7 +382,7 @@ impl Doc {
         let e = self.edit.agent_edits().into_iter().find(|e| e.id == id)?;
         let r = self.edit.ed.tx(&format!("Revert {}: {}", e.by, e.what), |ed| ed.revert_agent_edit(&e));
         self.edit.dirty = true;
-        self.reverted_edits.insert(e.id.clone());
+        if r.is_ok() { self.reverted_edits.insert(e.id.clone()); }
         let line = match r {
             Ok(r) if r.kept > 0 => format!("Reverted {}: {} · kept {} newer change{}", e.by, e.what, r.kept, if r.kept == 1 { "" } else { "s" }),
             Ok(_) => format!("Reverted {}: {}", e.by, e.what),

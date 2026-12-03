@@ -620,3 +620,32 @@ fn a_sheet_sits_in_the_middle_of_the_window_and_never_past_its_top(cx: &mut Test
     let y = sheet_body_top(2000.0, cx);
     assert!(y > 16.0 && y < 120.0, "a sheet taller than the window starts on screen, under its title: {y}");
 }
+
+/// An agent's Chat message follows the project: the person's own edit over everything it did hides it, and an Undo of
+/// its Revert brings its buttons back (quieter agent chat, CodeRabbit on #690).
+#[gpui::test]
+fn an_agent_message_follows_the_persons_edits_and_undo(cx: &mut TestAppContext) {
+    use project::edit::TrackFields;
+    let dir = tempfile::tempdir().unwrap();
+    let file = crate::fixture::make_project(dir.path(), "Follow").unwrap().togeda;
+    let doc = cx.new(|_| crate::panels::Doc::open(&file, "anna").unwrap());
+    let mut agent = crate::edit::EditDoc::open(&file, "agent").unwrap();
+    let t = agent.song().tracks[0].id.clone();
+    let was = agent.song().tracks[0].volume_db;
+    let _s = agent.ed.doc.subscribe_pre_commit(Box::new(|p| { p.modifier.set_message("Claude: mix Bass --volume -3"); true }));
+    agent.ed.set_track(&t, TrackFields { volume_db: Some(was - 3.0), ..Default::default() });
+    agent.save().unwrap();
+    let seen = |cx: &mut TestAppContext| doc.update(cx, |d, _| d.agent_groups().iter().map(|g| g.reverted).collect::<Vec<_>>());
+    doc.update(cx, |d, cx| { d.bring_in(cx).unwrap(); });
+    assert_eq!(seen(cx), vec![false], "one message, with its buttons");
+
+    // Revert, then Undo: the message says Reverted, then has its buttons again.
+    doc.update(cx, |d, cx| { let ids: Vec<String> = d.agent_groups()[0].edits.iter().map(|e| e.id.clone()).collect(); d.revert_edits(&ids, cx); });
+    assert_eq!(seen(cx), vec![true], "Reverted");
+    doc.update(cx, |d, cx| { d.undo(cx); });
+    assert_eq!(seen(cx), vec![false], "the Undo brought the edit back, and its buttons");
+
+    // The person sets the fader: nothing the agent did shows any more, so its message goes.
+    doc.update(cx, |d, cx| d.with_edit(cx, |e| e.ed.set_track(&t, TrackFields { volume_db: Some(was - 1.0), ..Default::default() })));
+    assert_eq!(seen(cx), Vec::<bool>::new());
+}

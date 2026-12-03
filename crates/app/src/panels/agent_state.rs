@@ -143,11 +143,11 @@ impl Doc {
         let breaks: Vec<f64> = threads.iter()
             .flat_map(|t| std::iter::once((t.author.as_str(), t.at)).chain(t.replies.iter().map(|r| (r.author.as_str(), r.at))))
             .filter(|(a, _)| !a.starts_with("agent:")).map(|(_, at)| at).collect();
-        let runs: Vec<(Option<&str>, f64)> = edits.iter().map(|e| (e.thread.as_deref(), e.at)).collect();
-        let ids: BTreeSet<&str> = edits.iter().map(|e| e.id.as_str()).collect();
-        // Runs that came or went: what still shows is read again for every message.
-        self.agent.left.retain(|k, _| k.split(',').all(|id| ids.contains(id)));
-        let mut out = vec![];
+        let runs: Vec<(Option<&str>, &str, f64)> = edits.iter().map(|e| (e.thread.as_deref(), e.by.as_str(), e.at)).collect();
+        // What still shows depends on the whole project (the person's own edits, an Undo): read again when it changed,
+        // kept while only the comments or a revert mark did.
+        if self.agent.groups.as_ref().is_none_or(|(s, _)| s.frontiers != stamp.frontiers) { self.agent.left.clear(); }
+        let (mut out, mut unmark) = (vec![], vec![]);
         for g in group_runs(&runs, &breaks) {
             let es: Vec<AgentEdit> = g.iter().map(|&i| edits[i].clone()).collect();
             let key = es.iter().map(|e| e.id.as_str()).collect::<Vec<_>>().join(",");
@@ -155,11 +155,16 @@ impl Doc {
                 Some(l) => l.clone(),
                 None => { let l = what_is_left(&self.edit.ed.doc, &es); self.agent.left.insert(key.clone(), l.clone()); l }
             };
-            let reverted = es.iter().all(|e| self.reverted_edits.contains(&e.id));
+            // Reverted here and nothing of it back: an Undo of the revert brings its buttons back (and forgets the mark).
+            let marked = es.iter().all(|e| self.reverted_edits.contains(&e.id));
+            let reverted = marked && !left.iter().any(|x| *x);
+            if marked && !reverted { unmark.extend(es.iter().map(|e| e.id.clone())); }
             if !reverted && !left.iter().any(|x| *x) { continue; }
             out.push(EditGroup { key, at: es[0].at, thread: es[0].thread.clone(), edits: es, left, reverted });
         }
         out.reverse();
+        for id in &unmark { self.reverted_edits.remove(id); }
+        let stamp = GroupStamp { kept: self.reverted_edits.len(), ..stamp };
         let g = Rc::new(out);
         self.agent.groups = Some((stamp, g.clone()));
         g
@@ -196,7 +201,7 @@ impl Doc {
             Ok::<(), anyhow::Error>(())
         });
         self.edit.dirty = true;
-        for e in &es { self.reverted_edits.insert(e.id.clone()); }
+        if r.is_ok() { for e in &es { self.reverted_edits.insert(e.id.clone()); } }
         let line = match r {
             Ok(()) if kept > 0 => format!("Reverted {} edits by {} · kept {kept} newer change{}", es.len(), es[0].by, if kept == 1 { "" } else { "s" }),
             Ok(()) => format!("Reverted {} edits by {}", es.len(), es[0].by),

@@ -464,7 +464,10 @@ impl SidePanel {
             // An ask's runs come right after the ask (the person's newest message in its thread before them), ahead
             // of the agent's answer; a terminal agent's by time.
             let asked = c.thread.as_ref().and_then(|t| msgs.iter().rposition(|m| &m.thread == t && !m.author.starts_with("agent:") && m.at <= at));
-            slots[asked.map_or_else(|| msgs.partition_point(|m| m.at <= at), |i| i + 1)].push(c.el);
+            let mut slot = asked.map_or_else(|| msgs.partition_point(|m| m.at <= at), |i| i + 1);
+            // A new message answering an ask behind Show Earlier Messages still shows, at the top of what's drawn.
+            if slot < earlier && msgs.get(earlier).is_some_and(|m| at >= m.at) { slot = earlier; }
+            slots[slot].push(c.el);
         }
         for (t, el) in status {
             let at = t.and_then(|t| msgs.iter().rposition(|m| m.thread == t)).map_or(msgs.len(), |i| i + 1);

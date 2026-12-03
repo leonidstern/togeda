@@ -207,3 +207,29 @@ fn what_an_ask_took_back_and_what_the_person_overwrote_is_not_left() {
     assert_eq!(now[1], ("mix Bass --volume -3".to_string(), false));
     assert!(now[0].1, "the new track is still there");
 }
+
+/// A run whose commits sit on both sides of another run's (same name, made twice) is read in the order things were
+/// made: the run that put the volume back between them is what cancels out (CodeRabbit on #690).
+#[test]
+fn runs_are_read_in_the_order_their_commits_were_made() {
+    use project::edit::agent_edits::{agent_edits, what_is_left};
+    use project::edit::TrackFields;
+    let tmp = tempfile::tempdir().unwrap();
+    let f = fixture::make_project(tmp.path(), "Order").unwrap();
+    let mut window = EditDoc::open_with(&f.togeda, "me", Env::fixed(1_700_000_000_000.0)).unwrap();
+    let mut agent = EditDoc::open_with(&f.togeda, "agent", Env::fixed(1_700_000_001_000.0)).unwrap();
+    let t = agent.song().tracks[0].id.clone();
+    let (vol, pan) = (agent.song().tracks[0].volume_db, agent.song().tracks[0].pan);
+    let name = std::sync::Arc::new(std::sync::Mutex::new(String::new()));
+    let n2 = name.clone();
+    let _s = agent.ed.doc.subscribe_pre_commit(Box::new(move |p| { p.modifier.set_message(&n2.lock().unwrap()); true }));
+    let run = |agent: &mut EditDoc, what: &str, f: &dyn Fn(&mut EditDoc)| { *name.lock().unwrap() = format!("Claude: {what}"); f(agent); };
+    run(&mut agent, "mix Bass", &|a| a.ed.set_track(&t, TrackFields { volume_db: Some(vol - 6.0), ..Default::default() }));
+    run(&mut agent, "mix Bass --volume back", &|a| a.ed.set_track(&t, TrackFields { volume_db: Some(vol), ..Default::default() }));
+    run(&mut agent, "mix Bass", &|a| a.ed.set_track(&t, TrackFields { pan: Some(pan + 0.5), ..Default::default() }));
+    agent.save().unwrap();
+    assert!(window.bring_in().unwrap());
+    let es = agent_edits(&window.ed.doc);
+    let left: Vec<(String, bool)> = es.iter().map(|e| e.what.clone()).zip(what_is_left(&window.ed.doc, &es)).collect();
+    assert_eq!(left, vec![("mix Bass".to_string(), true), ("mix Bass --volume back".to_string(), false)]);
+}
