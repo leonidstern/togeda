@@ -591,7 +591,7 @@ pub fn taste_check(target: &str, name: &str) -> Result<(J, String)> {
 fn decide(pos: &[String], as_json: bool) -> Result<String> {
     let (path, kind, rf) = (pos.first(), pos.get(1), pos.get(2));
     let (Some(path), Some(kind)) = (path, kind.filter(|k| *k == "keep" || *k == "revert")) else { bail!("taste decide <project> keep|revert [<edit id> | last]") };
-    let mut o = crate::project::open(path)?;
+    let mut o = crate::project::Writing::unnamed(path)?;
     let sg = o.ed.song();
     let done: Vec<String> = sg.agent_decisions.iter().filter_map(|d| d.get("edit").and_then(Value::as_str).map(str::to_string)).collect();
     drop(sg);
@@ -602,8 +602,7 @@ fn decide(pos: &[String], as_json: bool) -> Result<String> {
     if kind == "revert" { let r = o.ed.revert_agent_edit(&e)?; said = format!(" ({} put back{})", r.put, if r.kept > 0 { format!(", {} newer kept", r.kept) } else { String::new() }); }
     let d = obj(vec![("kind", s(kind.clone())), ("edit", s(e.id.clone())), ("by", s(e.by.clone())), ("what", s(e.what.clone())), ("at", n(now_ms()))]);
     o.ed.doc.get_list("agentDecisions").push(crate::plan::j_loro(&d)).map_err(|x| anyhow!("{x}"))?;
-    o.ed.commit();
-    crate::project::save(&mut o)?;
+    o.save(false)?;
     Ok(if as_json { obj(vec![("ok", J::Bool(true)), ("command", s("taste decide")), ("result", obj(vec![("kind", s(kind.clone())), ("edit", s(e.id.clone())), ("by", s(e.by.clone())), ("what", s(e.what.clone()))]))]).compact() }
         else { format!("{} {}: {}{said}", if kind == "keep" { "kept" } else { "reverted" }, e.by, e.what) })
 }

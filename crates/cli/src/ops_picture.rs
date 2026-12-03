@@ -5,7 +5,7 @@
 use crate::args::Args;
 use crate::cut_list::{is_code_name, read_code};
 use crate::json::{arr, n, num, obj, s, J};
-use crate::project::{open, save, Open};
+use crate::project::{save, Open};
 use crate::util::*;
 use anyhow::{anyhow, bail, Result};
 use serde_json::Value;
@@ -52,16 +52,6 @@ fn envelope(cmd: &str, as_json: bool, dry: bool, result: J) -> String {
     obj(o).compact()
 }
 
-/// nameCommits: every commit of this run is "<agent>: <what>" (with the asking thread, when there is one).
-fn name_commits(o: &mut Open, agent: &str, what: &str) -> loro::Subscription {
-    let t = std::env::var("TOGEDA_THREAD").ok().filter(|t| !t.is_empty() && t.len() <= 64 && t.chars().all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-'));
-    let re = t.map_or(String::new(), |t| format!(" (re: comment {t})"));
-    let keep = (crate::project::NAME_MAX + 50).saturating_sub(re.len());
-    let msg = format!("{}{re}", format!("{agent}: {what}").chars().take(keep).collect::<String>());
-    o.ed.doc.set_record_timestamp(true);
-    o.ed.doc.subscribe_pre_commit(Box::new(move |p| { p.modifier.set_message(&msg); true }))
-}
-
 fn bar_at(o: &Open, frames: f64) -> String {
     let song = o.ed.song();
     let tick = song.tempo.as_ref().expect("tempo map").tick_at(frames);
@@ -94,12 +84,9 @@ pub fn picture(rest: &[String], agent: &str, as_json: bool, dry: bool) -> Result
         let mut cuts: Vec<(usize, f64, Option<String>)> = r.cuts.iter().enumerate().map(|(i, t)| (i + 2, *t, None)).collect();
         let mut attached: Option<String> = None;
         if let Some(to) = a.str("to") {
-            let mut o = open(&to)?;
+            let mut o = if a.has("attach") || a.has("markers") { crate::project::Writing::open(&to, agent, &format!("picture {base}"))? } else { crate::project::Writing::read(&to)? };
             for c in cuts.iter_mut() { c.2 = Some(bar_at(&o, c.1 * RATE)); }
             if a.has("attach") || a.has("markers") {
-                o.agent = agent.to_string(); o.what = format!("picture {base}");
-                let what = o.what.clone();
-                let _names = name_commits(&mut o, agent, &what);
                 if a.has("attach") {
                 let now = o.ed.song().picture.video.clone().filter(|v| v.is_object());
                 let name: String = String::from_utf16_lossy(&base.encode_utf16().take(255).collect::<Vec<u16>>());
@@ -133,13 +120,12 @@ pub fn picture(rest: &[String], agent: &str, as_json: bool, dry: bool) -> Result
                         o.ed.add_marker(tick, &format!("Shot {}", c.0));
                     }
                 }
-                o.ed.doc.commit();
-                drop(_names);
+                o.check()?;
                 if !dry {
                     // (a run asked from a comment checks the project before its file goes in, as the save would)
                     crate::project::writable(&o.file, &o.name)?;
                     if a.has("attach") { copy_in(&file, &o.dir.join("Picture").join(&base), false)?; }
-                    save(&mut o)?;
+                    save(&mut o.o)?;
                 }
             }
         }
@@ -173,12 +159,9 @@ pub fn picture(rest: &[String], agent: &str, as_json: bool, dry: bool) -> Result
     let start_tc = tc_of(0.0);
     let mut attached: Option<String> = None;
     if let Some(to) = a.str("to") {
-        let mut o = open(&to)?;
+        let mut o = if a.has("attach") || a.has("markers") { crate::project::Writing::open(&to, agent, &format!("picture {base}"))? } else { crate::project::Writing::read(&to)? };
         for c in cuts.iter_mut() { c.3 = Some(bar_at(&o, c.1 * RATE)); }
         if a.has("attach") || a.has("markers") {
-            o.agent = agent.to_string(); o.what = format!("picture {base}");
-            let what = o.what.clone();
-            let names = name_commits(&mut o, agent, &what);
             if a.has("attach") {
                 let id = o.ed.new_id();
                 let video = serde_json::json!({ "id": id, "name": base, "size": f("size"), "dur": f("dur"), "w": f("w"), "h": f("h"), "tc": tc_frames, "by": agent });
@@ -193,13 +176,12 @@ pub fn picture(rest: &[String], agent: &str, as_json: bool, dry: bool) -> Result
                     o.ed.add_marker(tick, &format!("Shot {}", c.0));
                 }
             }
-            o.ed.doc.commit();
-            drop(names);
+            o.check()?;
             // The file first, then the song: a window that takes the song in finds the file there.
             // (a run asked from a comment checks the project before its file goes in, as the save would)
             if !dry { crate::project::writable(&o.file, &o.name)?; }
             if !dry && a.has("attach") { copy_in(&file, &o.dir.join("Picture").join(&base), true)?; }
-            if !dry { save(&mut o)?; }
+            if !dry { save(&mut o.o)?; }
         }
     }
     if as_json {

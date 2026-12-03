@@ -344,6 +344,21 @@ fn a_backup_opened_as_the_project_is_written_in_place_and_never_handed_to_the_wi
 
 // ---------------------------------------------------------------- Global: locks and two runs
 
+// G-22: a write outside the op tables waits for the run lock as an op does
+#[test]
+fn taste_decide_waits_for_another_runs_lock() {
+    let sb = Sb::new("g22d");
+    let p = sb.new_project("p");
+    let lock = format!("{}.run.lock", sb.file(&p).display());
+    std::fs::write(&lock, std::process::id().to_string()).unwrap();
+    let freed = std::thread::spawn({ let lock = lock.clone(); move || { std::thread::sleep(std::time::Duration::from_millis(400)); std::fs::remove_file(&lock).unwrap(); } });
+    let t0 = std::time::Instant::now();
+    let r = sb.run(&["taste", "decide", &p, "keep"]);
+    assert!(t0.elapsed() >= std::time::Duration::from_millis(350), "it waited for the lock: {}", r.all());
+    assert!(r.all().contains("kept you: new p"), "{}", r.all());
+    freed.join().unwrap();
+}
+
 // G-23
 #[test]
 fn a_run_lock_of_a_dead_process_or_older_than_ten_minutes_is_stale_and_removed() {

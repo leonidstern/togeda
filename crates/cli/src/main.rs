@@ -289,14 +289,7 @@ pub(crate) fn run(mut argv: Vec<String>) -> Result<String> {
     o.agent = agent.clone();
     o.what = what_of(&cmd, &rest.iter().filter(|x| **x != path).cloned().collect::<Vec<_>>());
     o.ed.doc.set_record_timestamp(true);
-    let _names = if op.write {
-        let t = std::env::var("TOGEDA_THREAD").ok().filter(|t| !t.is_empty() && t.len() <= 64 && t.chars().all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-'));
-        let re = t.map_or(String::new(), |t| format!(" (re: comment {t})"));
-        let full = format!("{agent}: {}", o.what);
-        let keep = (NAME_MAX + 50).saturating_sub(re.len());
-        let msg = format!("{}{re}", full.chars().take(keep).collect::<String>());
-        Some(o.ed.doc.subscribe_pre_commit(Box::new(move |p| { p.modifier.set_message(&msg); true })))
-    } else { None };
+    let _names = op.write.then(|| project::name_commits(&o, &agent, &o.what));
     o.ed.doc.commit();
     let before = o.ed.doc.oplog_vv();
     let look = if op.write && (dry || as_json) { let sg = o.ed.song(); Some(looking(&o, &sg)) } else { None };
@@ -373,12 +366,7 @@ fn batch(rest: &[String], agent: &str, as_json: bool, dry: bool, icon: &Option<S
         }
         full
     };
-    o.ed.doc.set_record_timestamp(true);
-    let t = std::env::var("TOGEDA_THREAD").ok().filter(|t| !t.is_empty() && t.len() <= 64 && t.chars().all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-'));
-    let re = t.map_or(String::new(), |t| format!(" (re: comment {t})"));
-    let keep = (NAME_MAX + 50).saturating_sub(re.len());
-    let msg = format!("{}{re}", format!("{agent}: {all}").chars().take(keep).collect::<String>());
-    let _names = o.ed.doc.subscribe_pre_commit(Box::new(move |p| { p.modifier.set_message(&msg); true }));
+    let _names = project::name_commits(&o, agent, &all);
     o.ed.doc.commit();
     let before = o.ed.doc.oplog_vv();
     ops_alt::set_icon(&mut o, agent, icon);
