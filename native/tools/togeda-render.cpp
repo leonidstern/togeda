@@ -2025,6 +2025,70 @@ std::string analyzeMix(const daw::Snapshot& raw, long long from, long long frame
 // note, soft and hard, a held chord past its voices, a fast run, a pitch bend and the sustain pedal. A device that
 // hears a sidechain gets --side, else a kick on every beat; the JSON then says how far it dips under the side's hits.
 // Modulation outputs and displays come back as their lowest, highest and cycles a beat; a MIDI device's notes as a list.
+// A mod output's cycles a beat (`steps` of its values a beat): the lag at which it best repeats itself (its normalised
+// autocorrelation's first peak near the highest, within half of what was heard, so at least two cycles), refined
+// between values. Counting crossings of the middle missed by the part-cycle at the ends (a 4-beat saw read 4.25) and
+// by shapes that cross more than twice a cycle (a cycloid's x and y). -1: moves but never repeats within 3/4 of what
+// was heard (a single step, random steps, a cycle longer than that). Long runs are averaged down to at most 4096 values first.
+static double cyclesPerBeat(const std::vector<float>& raw, double steps) {
+    size_t every = std::max<size_t>(1, (raw.size() + 4095) / 4096);
+    std::vector<double> x;
+    for (size_t i = 0; i + every <= raw.size(); i += every) {
+        double a = 0;
+        for (size_t j = 0; j < every; ++j) a += raw[i + j];
+        x.push_back(a / double(every));
+    }
+    steps /= double(every);
+    const size_t n = x.size();
+    if (n < 8) return -1;
+    double mean = 0;
+    for (double y : x) mean += y;
+    mean /= double(n);
+    for (double& y : x) y -= mean;
+    const size_t most = n / 2, far = n * 3 / 4;
+    std::vector<double> r(far + 2, 0.0);
+    for (size_t lag = 1; lag <= far + 1 && lag < n; ++lag) {
+        double xy = 0, xx = 0, yy = 0;
+        for (size_t i = 0; i + lag < n; ++i) xy += x[i] * x[i + lag], xx += x[i] * x[i], yy += x[i + lag] * x[i + lag];
+        r[lag] = xx > 0 && yy > 0 ? xy / std::sqrt(xx * yy) : 0;
+    }
+    // Past the first dip (a shape is most like itself at small lags), the best peak; then the first peak near it (a
+    // cycle, not two).
+    size_t from = 1;
+    while (from <= most && r[from] > 0.2) ++from;
+    double best = -1;
+    for (size_t lag = from; lag <= most; ++lag) best = std::max(best, r[lag]);
+    if (best < 0.6) return -1;
+    for (size_t lag = std::max<size_t>(from, 1); lag <= most; ++lag) {
+        if (r[lag] < 0.9 * best || r[lag] < r[lag - 1] || r[lag] < r[lag + 1]) continue;
+        const auto peak = [&](size_t k) { const double a = r[k - 1], b = r[k], c = r[k + 1], d = a - 2 * b + c; return double(k) + (d < 0 ? std::clamp(0.5 * (a - c) / d, -0.5, 0.5) : 0.0); };
+        // The furthest whole number of cycles it still repeats at (up to 3/4 of what was heard) sharpens the length.
+        double at = peak(lag);
+        for (size_t k = 2; size_t(std::lround(at * double(k))) + 2 <= far; ++k) {
+            const size_t m = size_t(std::lround(at * double(k))), w = std::max<size_t>(2, m / 20);
+            size_t top = m;
+            for (size_t j = m > w ? m - w : 1; j <= std::min(far, m + w); ++j) if (r[j] > r[top]) top = j;
+            if (r[top] < 0.8 * best || top >= far) break;
+            at = peak(top) / double(k);
+        }
+        // Then from the signal itself: from its first rise through the middle to the rise nearest a whole number of
+        // those cycles later (other rises within a cycle, a cycloid's, are passed over).
+        std::vector<double> ups;
+        for (size_t i = 1; i < n; ++i) if (x[i - 1] < 0 && x[i] >= 0) ups.push_back(double(i - 1) + -x[i - 1] / (x[i] - x[i - 1]));
+        if (ups.size() >= 2) {
+            const double t0 = ups[0];
+            const double cycles = std::floor((ups.back() - t0) / at + 0.5);
+            if (cycles >= 1) {
+                double near = t0, miss = INFINITY;
+                for (double u : ups) if (std::fabs(u - t0 - cycles * at) < miss) miss = std::fabs(u - t0 - cycles * at), near = u;
+                if (miss < 0.1 * at) at = (near - t0) / cycles;
+            }
+        }
+        return steps / at;
+    }
+    return -1;
+}
+
 static int deviceTest(int argc, char** argv) {
     std::string program;
     {
@@ -2245,14 +2309,10 @@ static int deviceTest(int argc, char** argv) {
     for (size_t m = 0; m < modVals.size(); ++m) {
         const auto& v = modVals[m];
         float lo = INFINITY, hi = -INFINITY;
-        int cross = 0;
-        float mid = 0;
         for (float x : v) lo = std::min(lo, x), hi = std::max(hi, x);
-        if (!v.empty()) mid = 0.5f * (lo + hi);
-        for (size_t i = 1; i < v.size(); ++i) cross += (v[i - 1] < mid) != (v[i] < mid);
-        const double perBeat = v.empty() ? 0 : cross / 2.0 / (double(v.size()) / beat);
+        const double perBeat = v.empty() || hi - lo < 1e-6 ? 0 : cyclesPerBeat(v, beat);
         char b[96];
-        std::snprintf(b, sizeof b, "%s[%.3f,%.3f,%.3f]", m ? "," : "", v.empty() ? 0.0 : lo, v.empty() ? 0.0 : hi, perBeat);
+        std::snprintf(b, sizeof b, "%s[%.3f,%.3f,%.6f]", m ? "," : "", v.empty() ? 0.0 : lo, v.empty() ? 0.0 : hi, perBeat);
         mods += b;
     }
     for (size_t d = 0; d < shownRange.size(); ++d) {

@@ -321,7 +321,7 @@ out = { kind = "mix", dry = "in", wet = "sat * db(-duck * env * 4)" }
   <file>` says what it played (an effect: a sweep, then noise bursts, or `--in <audio>`; an instrument or MIDI
   device: a fixed phrase, C3 = 60) and gives level, DC, how long it rings (to -60 dBFS; it listens past its longest delay or record, so a 20 s tap is heard), CPU, and what to check
   against the ask: the dip under the sidechain (a kick on every beat, or `--side <audio>`), each `[mods]`
-  output's range and cycle in beats, each display's range, a MIDI device's notes (start, pitch, velocity,
+  output's range and cycle in beats (it hears a device with mods for 80 beats; "moves but doesn't repeat" for a step or random), each display's range, a MIDI device's notes (start, pitch, velocity,
   length). `--set depth=12 --set mode=Tape` tries other knob settings, `--bpm` another tempo, `--out x.wav`
   writes what it played (32-bit float, at the `--in` file's rate, else 48 kHz; `--sr 96000` plays it at another; a MIDI device's notes as
   `.mid` or JSON). Run test after every change and fix every `!` line before you add it. Neither check nor test opens a project or starts a background serve.

@@ -303,7 +303,10 @@ pub fn global(rest: &[String]) -> Option<Result<String>> {
                 if d.hears_sidechain() { args.push("--hears-side".into()); }
                 // Long enough to hear its longest delay or record come round (a 20 s tap with no feedback).
                 args.push("--listen".into());
-                args.push(format!("{}", d.listen_seconds()));
+                // A device with mods hears at least 80 beats, so a 16-beat cycle comes round 5 times.
+                let bpm_in = a.str("bpm").and_then(|b| b.parse::<f64>().ok()).filter(|b| *b > 0.0).unwrap_or(120.0);
+                let listen = if d.mods.is_empty() { d.listen_seconds() } else { d.listen_seconds().max(80.0 * 60.0 / bpm_in) };
+                args.push(format!("{listen}"));
                 // A seq plays on its own: on an empty track, unless --phrase plays it keys too.
                 let empty = d.blocks.iter().any(|b| b.kind == "seq") && !a.has("phrase");
                 if empty { args.push("--empty".into()); }
@@ -363,7 +366,7 @@ pub fn global(rest: &[String]) -> Option<Result<String>> {
                 for ((name, _), m) in d.mods.iter().zip(v.get("mods").and_then(serde_json::Value::as_array).cloned().unwrap_or_default()) {
                     let g = |i: usize| m.get(i).and_then(serde_json::Value::as_f64).unwrap_or(0.0);
                     let per = g(2);
-                    said.push(format!("output {name}: {:.2} to {:.2}{}", g(0), g(1), if per > 0.01 { format!(", about {} a cycle at {bpm} BPM", beats_text(1.0 / per)) } else { ", steady".into() }));
+                    said.push(format!("output {name}: {:.2} to {:.2}{}", g(0), g(1), if per > 0.0 { format!(", about {} a cycle at {bpm} BPM", beats_text(1.0 / per)) } else if per < 0.0 || g(1) - g(0) > 1e-3 { ", moves but doesn't repeat (no cycle within 3/4 of what it heard)".into() } else { ", steady".into() }));
                 }
                 for (x, m) in d.displays.iter().zip(v.get("shown").and_then(serde_json::Value::as_array).cloned().unwrap_or_default()) {
                     let g = |i: usize| m.get(i).and_then(serde_json::Value::as_f64);
@@ -376,7 +379,7 @@ pub fn global(rest: &[String]) -> Option<Result<String>> {
                 }
                 if !a.order.iter().any(|(k, _)| k == "set") { } else { said.push(format!("knobs: {}", d.params.iter().zip(&values).map(|(p, v)| format!("{} {}", p.id, p.text(p.plain(*v)))).collect::<Vec<_>>().join(", "))); }
                 Ok(format!("{}\n{}\npeak {:.1} dBFS, RMS {:.1} dBFS, DC {:.4}, rings {:.2} s after {} (to -60 dBFS, heard up to {:.0} s after), CPU {:.2} % of a core (here{}){}{}",
-                    summary(&d), said.join("\n"), f("peakDb"), f("rmsDb"), f("dc"), f("ringsSeconds"), if inst { "the last note" } else { "the input" }, d.listen_seconds() + 4.0, f("cpuPercent"),
+                    summary(&d), said.join("\n"), f("peakDb"), f("rmsDb"), f("dc"), f("ringsSeconds"), if inst { "the last note" } else { "the input" }, listen.min(130.0).max(d.tail) + 4.0, f("cpuPercent"),
                     // An instrument's estimate counts every voice: what it measured a voice, times its voices.
                     if inst && f("cpuAllVoicesPercent") > 0.0 { format!("; about {:.2} % with all {} voices sounding", f("cpuAllVoicesPercent"), d.voices) } else { String::new() },
                     if notes.is_empty() { String::new() } else { format!("\n{}", notes.iter().map(|n| format!("! {n}")).collect::<Vec<_>>().join("\n")) },
