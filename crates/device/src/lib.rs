@@ -147,7 +147,7 @@ const KINDS: &[Kind] = &[
     Kind { name: "impulse", option: None, inputs: &[("trig", "0"), ("rate", "0")], cost: 1.0, about: "1 for one sample on each rise of trig above 0.5, and rate times a second when rate > 0; else 0 (rings pluck, resonator, filters)" },
     Kind { name: "resonator", option: None, inputs: &[("input", "in"), ("freq", "220"), ("decay", "1")], cost: 8.0, about: "one tuned mode rung by input (an impulse, noise, a sound): rings at freq for decay s; stack several at chosen ratios for bells, bars and plates" },
     Kind { name: "sample", option: Some(("sample", SMP, "")), inputs: &[("trig", "1"), ("speed", "1"), ("start", "0"), ("loop", "0")], cost: 6.0, about: "plays a sample from start (0..1 of it) at speed (1 its own pitch, 2 an octave up, negative backwards), again on each rise of trig above 0.5 (in an instrument: trig = \"gate\", speed = \"freq / 261.63\" plays it at its pitch on C4); loop 1 goes round" },
-    Kind { name: "grain", option: Some(("sample", SMP, "")), inputs: &[("pos", "0.5"), ("size", "80"), ("density", "20"), ("speed", "1"), ("spray", "0.05"), ("spread", "0.5")], cost: 40.0, about: "granular: grains of size ms from pos (0..1 of the sample), density a second (up to 16 at once), speed their pitch, spray how far pos wanders, spread how wide they go" },
+    Kind { name: "grain", option: Some(("sample", SMP, "")), inputs: &[("pos", "0.5"), ("size", "80"), ("density", "20"), ("speed", "1"), ("spray", "0.05"), ("spread", "0.5")], cost: 40.0, about: "granular: grains of size ms from pos (0..1 of the sample), density a second (up to 16 at once), speed their pitch, spray how far pos wanders, spread how wide they go; source = \"<a record block>\" instead of a sample plays what that record takes, live: pos is then how far behind its write head (0..1 of its seconds), and grains keep clear of the head (a granular delay; rec 0 freezes it)" },
     Kind { name: "wavetable", option: Some(("sample", SMP, "")), inputs: &[("freq", "440"), ("pos", "0"), ("phase", "0")], cost: 12.0, about: "wavetable oscillator: the sample cut into 2048-sample cycles, pos (0..1) morphs through them, freq in Hz, phase added in cycles" },
     Kind { name: "morph", option: None, inputs: &[("freq", "440"), ("pos", "0"), ("pw", "0.5"), ("phase", "0")], cost: 10.0, about: "oscillator that morphs sine → tri → saw → square as pos goes 0..1" },
     Kind { name: "unison", option: Some(("shape", &["sine", "tri", "saw", "square"], "saw")), inputs: &[("freq", "440"), ("voices", "5"), ("detune", "20"), ("spread", "0.7")], cost: 30.0, about: "1-8 oscillators detuned across detune cents and spread (0..1) across the sides, free-running" },
@@ -158,7 +158,7 @@ const KINDS: &[Kind] = &[
     Kind { name: "stages", option: None, inputs: &[("gate", "0"), ("t1", "10"), ("l1", "1"), ("t2", "200"), ("l2", "0.4"), ("t3", "400"), ("l3", "0.7"), ("release", "300"), ("loop", "0")], cost: 4.0, about: "envelope of three timed stages (t ms to level l) while gate > 0.5, the last level held (or loop 1 goes round), release ms to 0" },
     Kind { name: "chaos", option: Some(("type", &["lorenz", "logistic"], "lorenz")), inputs: &[("rate", "1"), ("amount", "0.8")], cost: 3.0, about: "-1..1 that never repeats: lorenz wanders smoothly, logistic steps rate times a second; amount 0 settles, 1 is wild" },
     Kind { name: "table", option: Some(("table", TBL, "")), inputs: &[("at", "beat * 4"), ("glide", "0")], cost: 2.0, about: "a [tables] list's value at index at (wraps round; at = \"beat * 4\" steps each sixteenth), glide 0 steps, 1 slides to the next" },
-    Kind { name: "record", option: Some(("seconds", &[], "4")), inputs: &[("input", "in"), ("rec", "0"), ("speed", "1"), ("start", "0")], cost: 4.0, about: "records input while rec > 0.5 (up to seconds, the option, 0.1..30), then loops what it took from start (0..1 of it) at speed (negative backwards); while recording it plays the input" },
+    Kind { name: "record", option: Some(("seconds", &[], "4")), inputs: &[("input", "in"), ("rec", "0"), ("speed", "1"), ("start", "0")], cost: 4.0, about: "records input while rec > 0.5 (up to seconds, the option, 0.1..30), then loops what it took from start (0..1 of it) at speed (negative backwards); while recording it plays the input; one a grain reads (source) records round and round, keeping the last seconds" },
     Kind { name: "history", option: None, inputs: &[("input", "0")], cost: 0.5, about: "its input one sample ago: feedback with no delay's length (your own filters, feedback FM); blocks may read each other through it" },
     Kind { name: "counter", option: None, inputs: &[("trig", "0"), ("max", "16"), ("reset", "0")], cost: 0.5, about: "counts each rise of trig above 0.5: 0, 1, … max-1, then 0 again; a rise of reset goes back to 0 (step sequencers with table)" },
 ];
@@ -392,7 +392,14 @@ pub fn read(src: &str) -> Result<Device, String> {
             e(format!("unknown block `{kname}` (did you mean `{near}`?)"))
         })?;
         let mut option = "-".to_string();
-        if let Some((oname, vals, d)) = k.option {
+        // A grain may play a record block's buffer, live: `source = "<record block>"` instead of a sample.
+        let live = kname == "grain" && b.contains_key("source");
+        if live {
+            if b.contains_key("sample") { return Err(e("a grain plays a sample or a source (a record block), not both".into())); }
+            let n = b.get("source").and_then(Value::as_str).ok_or_else(|| e("source is a record block's name in quotes".into()))?;
+            option = format!("@{n}");
+        }
+        if let Some((oname, vals, d)) = k.option.filter(|_| !live) {
             let v = b.get(oname);
             option = if vals == SMP {
                 let n = match v { None => smp.first().map(|x| x.name.clone()).ok_or_else(|| e(format!("needs a sample: add [samples] and {oname} = \"<its name>\"")))?,
@@ -416,7 +423,7 @@ pub fn read(src: &str) -> Result<Device, String> {
             };
         }
         for key in b.keys() {
-            if key != "kind" && k.option.is_none_or(|(o, _, _)| o != key) && !k.inputs.iter().any(|(n, _)| n == key) {
+            if key != "kind" && k.option.is_none_or(|(o, _, _)| o != key) && !k.inputs.iter().any(|(n, _)| n == key) && !(kname == "grain" && key == "source") {
                 let all: Vec<&str> = k.inputs.iter().map(|(n, _)| *n).chain(k.option.map(|o| o.0)).collect();
                 return Err(e(format!("`{kname}` has no `{key}` (it takes {})", if all.is_empty() { "nothing".to_string() } else { all.join(", ") })));
             }
@@ -572,6 +579,14 @@ fn order_stage(src: &str, blocks: Vec<Block>, post: bool, all: &[String], pnames
     let out_i = blocks.iter().position(|b| b.name == "out");
     let mut deps: Vec<BTreeSet<usize>> = vec![BTreeSet::new(); blocks.len()];
     for (i, b) in blocks.iter().enumerate() {
+        // A grain's source: a record block of its own stage, which runs first.
+        if let Some(r) = b.option.strip_prefix('@').filter(|_| b.kind == "grain") {
+            match bidx.get(r) {
+                Some(&j) if blocks[j].kind == "record" => { deps[i].insert(j); }
+                _ => return Err(at(src, &b.name, format!("block `{}`: source `{r}` isn't a record block{}", b.name,
+                    if all.iter().any(|n| n == r) && !bidx.contains_key(r) { if post { " here: it is a voice's, and `[post]` reads what the voices play only as `in`" } else { " here: it is a `[post]` block, which runs once, after the voices" } } else { "" }))),
+            }
+        }
         for (iname, a) in &b.inputs {
             cc_ok(a).map_err(|m| at(src, &b.name, format!("block `{}`: {iname}: {m}", b.name)))?;
             let mut ns = Vec::new();
@@ -822,7 +837,9 @@ impl Device {
         for (i, b) in self.blocks.iter().enumerate() {
             let stage = &stages[usize::from(i >= self.post)];
             if i == self.post { o += &format!("post {}\n", self.voice_out); }
-            o += &format!("node {} {}\n", b.kind, b.option);
+            // A grain playing a record block's buffer names it by its place: `@<node>`.
+            let option = match b.option.strip_prefix('@') { Some(r) if b.kind == "grain" => format!("@{}", stage[r]), _ => b.option.clone() };
+            o += &format!("node {} {}\n", b.kind, option);
             let name = |n: &str| if self.kind == "midi" { midi_namer(n, &pidx, stage, &self.tables) } else { namer(n, &pidx, stage) };
             for (slot, (_, a)) in b.inputs.iter().enumerate() {
                 let (t, _) = expr::rpn(a, &name).expect("checked by read");
@@ -1146,6 +1163,29 @@ out = { kind = \"mix\", dry = \"sq\", wet = \"verb * mix + voices_out * 0\" }\n"
         assert!(read(&POST.replace("osc * amp * 0.1", "voices_out")).unwrap_err().contains("unknown name `voices_out`"));
         // Its tail counts the post stage's delay.
         assert!(d.tail >= 4.0);
+    }
+
+    #[test]
+    fn a_grain_plays_a_record_block_s_buffer_live() {
+        let src = "name = \"Cloud\"\n[blocks]\nbuf = { kind = \"record\", seconds = 4, input = \"in\", rec = 1 }\n\
+                   g = { kind = \"grain\", source = \"buf\", pos = 0.2, size = 90, density = 60 }\nout = { kind = \"mix\", dry = \"in\", wet = \"g\" }\n";
+        let d = read(src).unwrap();
+        let p = d.program(None);
+        // No sample needed: the grain names its record by its place, and runs after it.
+        assert!(p.contains("node record 4\nin 0 i\nin 1 k1\n") && p.contains("node grain @0\nin 0 k0.2\nin 1 k90\nin 2 k60\n"), "{p}");
+        assert!(read(&src.replace("source = \"buf\"", "source = \"out\"")).unwrap_err().contains("isn't a record block"));
+        assert!(read(&src.replace("source = \"buf\"", "source = \"nope\"")).unwrap_err().contains("isn't a record block"));
+        assert!(read(&src.replace("source = \"buf\"", "source = 3")).unwrap_err().contains("record block's name"));
+        assert!(read(&src.replace("[blocks]", "[samples]\nx = \"x.wav\"\n[blocks]").replace("source = \"buf\"", "source = \"buf\", sample = \"x\"")).unwrap_err().contains("not both"));
+        // A grain without a source still needs a sample.
+        assert!(read(&src.replace("source = \"buf\", ", "")).unwrap_err().contains("needs a sample"));
+        // In an instrument's post stage it reads a post record; a voice's record is out of its reach.
+        let inst = "name = \"I\"\nkind = \"instrument\"\n[blocks]\nout = { kind = \"osc\", freq = \"freq\" }\n[post]\n\
+                    buf = { kind = \"record\", input = \"in\", rec = 1 }\ng = { kind = \"grain\", source = \"buf\" }\nout = { kind = \"gain\", input = \"g\" }\n";
+        let i = read(inst).unwrap().program(None);
+        assert!(i.contains("post 0\nnode record 4\n") && i.contains("node grain @1\n"), "{i}");
+        let across = inst.replace("[blocks]\nout = { kind = \"osc\", freq = \"freq\" }", "[blocks]\nvb = { kind = \"record\", input = \"in\", rec = 1 }\nout = { kind = \"osc\", freq = \"freq + vb * 0\" }").replace("source = \"buf\"", "source = \"vb\"");
+        assert!(read(&across).unwrap_err().contains("it is a voice's"), "{}", read(&across).unwrap_err());
     }
 
     #[test]

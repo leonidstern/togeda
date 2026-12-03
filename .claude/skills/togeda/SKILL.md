@@ -302,6 +302,11 @@ out = { kind = "mix", dry = "in", wet = "sat * db(-duck * env * 4)" }
   button for the person. Use `compress` with `key = "sidechain"` or a `follower` on `sidechain` for ducking.
 - **Samples and tables.** `[samples] hit = "hit.wav"` (WAV beside the device file, kept inside the project)
   plays through `sample`, `grain` and `wavetable`; `[tables] steps = [0, 3, 7, 12]` through `table`.
+- **Live granular.** `grain` with `source = "<a record block>"` instead of a sample plays what that record takes,
+  live: `pos` is how far behind its write head (0..1 of its seconds), grains (up to 16 overlapping) keep clear of
+  the head, and the record goes round keeping its last seconds. `rec = 1` is a granular delay, `rec = 0` freezes:
+  `buf = { kind = "record", seconds = 4, input = "in", rec = "freeze == 0" }`, `g = { kind = "grain", source =
+  "buf", pos = 0.05, size = 90, density = 60 }`. Many grains with little spray sound smooth; few or sprayed, grainy.
 - **Modulation.** `[mods] wobble = "lfo1"` (-1..1, every 128 samples) moves other plug-ins' knobs: `device
   <p> <track> map <n> wobble "Pro-Q 3/Gain" --depth 0.5`, `unmap`. A `kind = "modulator"` device passes its
   sound through and only has `[mods]` (no `out`); it hears the track's notes (`note`, `velocity`, `gate`,

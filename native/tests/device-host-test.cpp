@@ -149,8 +149,31 @@ double roughness(const std::vector<float>& x) {
 double toneAt(const std::vector<float>& x, int from, int to, double hz, double rate = 48000) {
     const double w = 2 * 3.14159265358979 * hz / rate, c = 2 * std::cos(w);
     double s1 = 0, s2 = 0;
+    if (x.size() < size_t(to)) return 0;
     for (int i = from; i < to; ++i) { const double s0 = x[size_t(i)] + c * s1 - s2; s2 = s1; s1 = s0; }
     return 2 * std::sqrt(std::max(0.0, s1 * s1 + s2 * s2 - c * s1 * s2)) / double(to - from);
+}
+
+// An effect's output for `in` (mono, both sides), 128 frames a block.
+std::vector<float> through(const std::string& prog, std::vector<float> in) {
+    std::string err;
+    auto p = makeDevice(prog, 48000, 128, err);
+    if (!p) { std::printf("  (%s)\n", err.c_str()); return {}; }
+    std::vector<float> r = in;
+    run(*p, in, r);
+    return in;
+}
+// The steadiest and roughest 5 ms level over x[from, to): highest over lowest RMS.
+double wobble(const std::vector<float>& x, int from, int to) {
+    double lo = 1e9, hi = 0;
+    if (x.size() < size_t(to)) return 1e9;  // nothing played (refused)
+    for (int a = from; a + 240 <= to; a += 240) {
+        double e = 0;
+        for (int i = a; i < a + 240; ++i) e += double(x[size_t(i)]) * x[size_t(i)];
+        e = std::sqrt(e / 240);
+        lo = std::min(lo, e), hi = std::max(hi, e);
+    }
+    return hi / std::max(lo, 1e-9);
 }
 
 }  // namespace
@@ -938,6 +961,46 @@ int main() {
         check(!makeDevice(voice + "post 1\nnode gain -\nin 0 n0\nin 1 k0\noutput 2\nsource\n", 48000, 128, err), "a post block reading a voice's block is refused");
         check(!makeDevice(voice + "post 1\nnode gain -\nin 0 i vg *\nin 1 k0\noutput 2\nsource\n", 48000, 128, err), "a post block reading a voice's gate is refused");
         check(!makeDevice(voice + "post 1\nnode gain -\nin 0 i\nin 1 k0\noutput 1\nsource\n", 48000, 128, err), "a post stage whose output is a voice block is refused");
+    }
+    {  // ---- live grains: `grain` playing a record block's buffer, behind its write head ----
+        // record 4 s of the input (rec as given), grains 80 ms long from 0.02 of it (80 ms) behind the head.
+        const auto cloud = [](const std::string& rec, const std::string& density, const std::string& speed = "k1", const std::string& spray = "k0.01") {
+            return "TDV1\nname G\nnode record 4\nin 0 i\nin 1 " + rec + "\nin 2 k1\nin 3 k0\n"
+                   "node grain @0\nin 0 k0.02\nin 1 k80\nin 2 " + density + "\nin 3 " + speed + "\nin 4 " + spray + "\nin 5 k0\noutput 1\nsource\n";
+        };
+        std::string err;
+        check(makeDevice(cloud("k1", "k100"), 48000, 128, err) != nullptr, "a grain of a record block loads");
+        check(!makeDevice("TDV1\nnode gain -\nin 0 i\nin 1 k0\nnode grain @0\nin 0 k0\nin 1 k80\nin 2 k10\nin 3 k1\nin 4 k0\nin 5 k0\noutput 1\nsource\n", 48000, 128, err),
+              "a grain whose source isn't a record block is refused");
+        const auto silent = through(cloud("k1", "k100"), std::vector<float>(48000, 0.0f));
+        bool zero = !silent.empty();
+        for (float x : silent) zero = zero && x == 0.0f;
+        check(zero, "live grains: silence in, silence out");
+        // 440 Hz for a second, then 660: the grains follow the input, 80 ms behind.
+        std::vector<float> tone(96000);
+        for (size_t i = 0; i < tone.size(); ++i) tone[i] = 0.5f * float(std::sin(2 * 3.14159265358979 * (i < 48000 ? 440.0 : 660.0) * double(i) / 48000));
+        const auto g = through(cloud("k1", "k100"), tone);
+        bool fine = !g.empty();
+        for (float x : g) fine = fine && std::isfinite(x) && std::fabs(x) < 2;
+        check(fine && toneAt(g, 24000, 43200, 440) > 0.05 && toneAt(g, 24000, 43200, 660) < 0.01, "live grains play the input");
+        check(fine && toneAt(g, 62400, 91200, 660) > 0.05 && toneAt(g, 62400, 91200, 440) < 0.01, "and follow it when it changes");
+        // Overlap: 100 grains a second of 80 ms (8 at once, none sprayed) make a steady level; 5 a second, one at a
+        // time, don't.
+        const auto steady = through(cloud("k1", "k100", "k1", "k0"), tone), sparse = through(cloud("k1", "k5", "k1", "k0"), tone);
+        const double dense = wobble(steady, 24000, 43200), apart = wobble(sparse, 24000, 43200);
+        std::printf("  (5 ms level, highest over lowest: 100/s %.2f, 5/s %.1f)\n", dense, apart);
+        check(dense < 1.3 && apart > 10, "overlapping grains (up to 16) keep the level steady");
+        // Freeze: rec only for the first half second (beat < 1 at 120 bpm), then silence in: the grains play on.
+        std::vector<float> burst(96000, 0.0f);
+        for (size_t i = 0; i < 24000; ++i) burst[i] = tone[i];
+        const auto fz = through(cloud("beat k1 <", "k100"), burst);
+        check(!fz.empty() && toneAt(fz, 48000, 72000, 440) > 0.05, "with rec off the grains freeze what it held");
+        // An octave up (speed 2) keeps clear of the head: 880 Hz, steady.
+        const auto up = through(cloud("k1", "k100", "k2", "k0"), tone);
+        // (Its grains start 480 frames apart, out of phase with each other: the octave's crossings, not one clean tone.)
+        const int cu = up.empty() ? 0 : crossings(up, 24000, 43200), cg = g.empty() ? 0 : crossings(g, 24000, 43200);
+        std::printf("  (zero crossings in 0.4 s: speed 1 %d, speed 2 %d)\n", cg, cu);
+        check(cg > 0 && cu > cg * 17 / 10 && cu < cg * 23 / 10 && wobble(up, 24000, 43200) < 1.6, "grains at speed 2 play an octave up without catching the head");
     }
     std::printf(failures ? "%d failed\n" : "all passed\n", failures);
     return failures ? 1 : 0;

@@ -115,7 +115,9 @@ struct ParamDesc {
     }
 };
 
-struct NodeDesc { Kind kind; std::string option; double optNum = 0; std::vector<Expr> in; int sample = -1, sub = 0, table = -1; };
+// source: a grain's record block (it plays what that record takes, live); live: a record a grain reads, which then
+// writes round and round instead of stopping when full.
+struct NodeDesc { Kind kind; std::string option; double optNum = 0; std::vector<Expr> in; int sample = -1, sub = 0, table = -1, source = -1; bool live = false; };
 // A sample a device plays (DEV-14): mono or stereo at its own rate, as floats.
 struct SampleData { std::string name; double rate = 48000; int channels = 1; std::vector<float> pcm; size_t frames() const { return pcm.size() / size_t(channels); } };
 
@@ -289,7 +291,11 @@ bool parse(const std::string& text, Program& p, std::string& err) {
             double v = 0;
             if (num(opt, v)) n.optNum = v;
             if (n.kind == kDelay) n.optNum = std::clamp(n.optNum, 1.0, 4000.0);
-            if (playsSample(n.kind)) {
+            if (n.kind == kGrain && opt.size() > 1 && opt[0] == '@') {  // grains of a record block's buffer, live
+                double v2 = -1;
+                if (!num(opt.substr(1), v2) || v2 < 0 || v2 >= kMaxNodes || v2 != std::floor(v2)) return fail("bad grain source");
+                n.source = int(v2);
+            } else if (playsSample(n.kind)) {
                 for (size_t j = 0; j < p.samples.size(); ++j) if (p.samples[j].name == opt) n.sample = int(j);
                 if (n.sample < 0) return fail("no sample " + opt);
             }
@@ -444,6 +450,15 @@ bool parse(const std::string& text, Program& p, std::string& err) {
                     if (post && t.op >= oNote && t.op <= oRand) return fail("the post stage reads a voice's name");
                 }
         }
+    }
+    for (size_t i = 0; i < p.nodes.size(); ++i) {
+        auto& n = p.nodes[i];
+        if (n.source < 0) continue;
+        line = "grain";
+        const size_t r = size_t(n.source);
+        if (r >= p.nodes.size() || p.nodes[r].kind != kRecord) return fail("a grain's source is a record block");
+        if (p.post >= 0 && (int(r) >= p.post) != (int(i) >= p.post)) return fail("a block reads across the post stage");
+        p.nodes[r].live = true;
     }
     if (!p.instrument) p.voices = 1;
     p.body = body;
@@ -1103,6 +1118,7 @@ private:
     std::vector<std::vector<std::array<double, 2>>> out_;
     std::vector<NodeState> postSt_;                          // an instrument's post stage (its nodes only), once
     std::vector<std::array<double, 2>> postOut_;
+    std::vector<NodeState>* cur_ = nullptr;                  // the nodes `step` runs now (a grain reads its record's)
     std::vector<Voice> vox_;
     float modVals_[kMaxMods][kModSteps] = {};
     float shown_[8][2] = {{INFINITY, -INFINITY}, {INFINITY, -INFINITY}, {INFINITY, -INFINITY}, {INFINITY, -INFINITY},
@@ -1125,6 +1141,7 @@ private:
                                       size_t from, size_t to, int output) DAW_NONBLOCKING {
         const size_t nn = to;
         double inv[kMaxSlots][2];
+        cur_ = &st;
         // A delay plays what it was given before: its output comes first, so blocks may feed back through it.
         for (size_t n = from; n < nn; ++n) {
             NodeState& ns = st[n];
@@ -1300,6 +1317,52 @@ private:
             const double a = sd.pcm[i0 * size_t(sd.channels) + ch], b = sd.pcm[i1 * size_t(sd.channels) + ch];
             out[size_t(c)] = a + (b - a) * f;
         }
+    }
+    // Grains of a record block's buffer (`grain` with a source): up to kGrains at once, each starting `pos` (0..1 of
+    // the record's seconds; no further back than it holds yet) behind the write head and kept clear of it, so a granular delay or freeze runs on live input.
+    // While the record records, the head moves on; once it stops, grains read behind where it stopped (a freeze).
+    void liveGrains(NodeState& s, const NodeState& rs, const double (*in)[2], std::array<double, 2>& out) DAW_NONBLOCKING {
+        const double held = rs.held, cap = double(rs.buf[0].size()) - 2;
+        out[0] = out[1] = 0;
+        if (held < 4 || cap < 4) return;
+        const double size = std::clamp(in[1][0], 5.0, 2000.0), density = std::clamp(in[2][0], 0.0, 400.0);
+        const double speed = std::clamp(in[3][0], -8.0, 8.0), spray = std::clamp(in[4][0], 0.0, 1.0), spread = std::clamp(in[5][0], 0.0, 1.0);
+        const bool moving = rs.stage == 2;
+        s.level += density / sr_;
+        if (s.level >= 1) {
+            s.level -= std::floor(s.level);
+            for (auto& g : s.grains) {
+                if (g.on) continue;
+                const double len = std::min(size * 0.001 * sr_, held * 0.5);
+                // How far behind the head it starts: never where the head will pass it (faster than 1) nor where the
+                // head writes over it (slower), within what the buffer holds.
+                const double lo = 2 + (moving ? std::max(0.0, (speed - 1) * len) : std::max(0.0, speed * len));
+                const double hi = held - 2 - (moving ? std::max(0.0, (1 - speed) * len) : std::max(0.0, -speed * len));
+                const double behind = std::clamp(std::clamp(in[0][0] + spray * rnd(s) * 0.5, 0.0, 1.0) * cap, lo, std::max(lo, hi));
+                const double pan = std::clamp(spread * rnd(s), -1.0, 1.0);
+                double at = double(rs.w) - behind;
+                at -= std::floor(at / held) * held;
+                g = {at, speed, 0, std::max(len, 2.0), std::cos((pan + 1) * 0.25 * kPi), std::sin((pan + 1) * 0.25 * kPi), true};
+                break;
+            }
+        }
+        const double norm = 1.0 / std::sqrt(std::max(1.0, density * size * 0.001));
+        const size_t n = size_t(held);
+        double l = 0, r = 0;
+        for (auto& g : s.grains) {
+            if (!g.on) continue;
+            const double w = 0.5 - 0.5 * std::cos(2 * kPi * g.age / g.len);  // Hann
+            double p = std::fmod(g.pos, held);
+            if (p < 0) p += held;
+            const size_t i0 = std::min(size_t(p), n - 1), i1 = i0 + 1 < n ? i0 + 1 : 0;
+            const double f = p - std::floor(p);
+            l += (rs.buf[0][i0] + (rs.buf[0][i1] - rs.buf[0][i0]) * f) * w * g.l * std::sqrt(2.0);
+            r += (rs.buf[1][i0] + (rs.buf[1][i1] - rs.buf[1][i0]) * f) * w * g.r * std::sqrt(2.0);
+            g.pos += g.step;
+            if (++g.age >= g.len) g.on = false;
+        }
+        out[0] = l * norm;
+        out[1] = r * norm;
     }
     static double rnd(NodeState& ns) DAW_NONBLOCKING {
         ns.rnd ^= ns.rnd << 13; ns.rnd ^= ns.rnd >> 17; ns.rnd ^= ns.rnd << 5;
@@ -1562,6 +1625,7 @@ private:
                 break;
             }
             case kGrain: {
+                if (nd.source >= 0) { liveGrains(s, (*cur_)[size_t(nd.source)], in, out); break; }
                 const SampleData& sd = prog->samples[size_t(nd.sample)];
                 const double frames = double(sd.frames());
                 const double size = std::clamp(in[1][0], 5.0, 2000.0), density = std::clamp(in[2][0], 0.0, 400.0);
@@ -1786,15 +1850,19 @@ private:
                 if (!rec && s.prevTrig > 0.5 && s.stage == 2) s.stage = s.held >= 2 ? 1 : 0, s.phase = 0;
                 s.prevTrig = in[1][0];
                 if (s.stage == 2) {
+                    // One a grain reads (live) goes round: it keeps the last `seconds`, its write head at w.
+                    if (nd.live && size_t(s.w) >= cap) s.w = 0;
                     if (size_t(s.w) < cap) {
                         for (int c = 0; c < 2; ++c) s.buf[c][size_t(s.w)] = std::isfinite(in[0][c]) ? float(std::clamp(in[0][c], -4.0, 4.0)) : 0.0f;
                         ++s.w;
-                        s.held = s.w;
+                        s.held = std::min(s.held + 1, double(cap));
                     }
                     out[0] = in[0][0], out[1] = in[0][1];
                 } else if (s.stage == 1) {
                     const double len = s.held;
-                    double pos = std::fmod(s.phase + std::clamp(in[3][0], 0.0, 1.0) * len, len);
+                    // A full round buffer starts at its oldest frame, the write head.
+                    const double from = nd.live && s.held >= double(cap) ? double(s.w % int(cap)) : 0.0;
+                    double pos = std::fmod(s.phase + from + std::clamp(in[3][0], 0.0, 1.0) * len, len);
                     if (pos < 0) pos += len;
                     const size_t i0 = size_t(pos), i1 = i0 + 1 < size_t(len) ? i0 + 1 : 0;
                     const double f = pos - std::floor(pos);
