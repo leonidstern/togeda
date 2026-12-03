@@ -58,7 +58,6 @@ pub fn build(inp: &SnapshotInput) -> Built {
     // Looping audio clips play as the pieces they are made of (each loop pass its own clip).
     let looped = audio_loops(inp);
     let inp = looped.as_ref().unwrap_or(inp);
-    let mut gaps: Vec<String> = vec![];
     let mut sw = SnapshotWriter::new();
     let map = crate::tempo::map(inp.bpm, &inp.tempo, inp.rate);
     let ticks_to_frames = |t: f64| js_round(map.frame_at(t));
@@ -338,7 +337,7 @@ pub fn build(inp: &SnapshotInput) -> Built {
     let sources = src.ids.iter().enumerate().map(|(i, h)| (i as u32, h.clone())).collect();
     // The renders the snapshot names, for the app to make (engine.ts sendSong: renderSpec of each warp key).
     let renders = src.ids.iter().filter_map(|k| jobs_made.iter().find(|(j, _)| &j.key == k).map(|(j, frames)| j.spec(&map, rate, *frames))).collect();
-    Built { bytes: sw.into_bytes(), sources, renders, gaps }
+    Built { bytes: sw.into_bytes(), sources, renders }
 }
 
 /// The most loop passes one audio clip plays (a 1-beat loop over 1,000 bars stays well under it).

@@ -179,7 +179,7 @@ pub(super) fn check(path: &str, app_data: &Path, seconds: f64) -> anyhow::Result
     let rt = tokio::runtime::Builder::new_multi_thread().enable_all().build()?;
     rt.block_on(async {
         let live = session::connect(&opened, app_data, 256).await?;
-        println!("connected: {} sounds, {} with peaks, snapshot {} bytes, gaps: {}", live.imported, live.peaks.len(), live.snapshot_bytes, live.gaps.len());
+        println!("connected: {} sounds, {} with peaks, snapshot {} bytes", live.imported, live.peaks.len(), live.snapshot_bytes);
         live.play_from(0.0)?;
         tokio::time::sleep(Duration::from_secs_f64(seconds)).await;
         let (t, m) = (live.transport(), live.meters.lock().unwrap().clone());

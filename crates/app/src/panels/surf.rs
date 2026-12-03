@@ -366,13 +366,13 @@ impl DevicePanel {
         let (this2, t2, k2) = (this.clone(), track.clone(), key.clone());
         let (this3, t3, k3) = (this.clone(), track.clone(), key.clone());
         let (this4, t4, k4) = (this.clone(), track.clone(), key.clone());
-        use crate::kit::glyph::{self, Glyph};
+        use crate::kit::icon::{self, Icon};
         use super::devices::{arrow, tiny_said};
         let _ = ready;
         div().flex().flex_col().flex_none().border_b_1().border_color(theme::c(theme::EDGE)).bg(theme::ca(theme::WHITE, 0.04))
             .child(div().flex().flex_wrap().items_center().gap_x(theme::sp(0.5)).pr(theme::sp(0.5)).min_h(theme::sp(5.))
                 .child(div().flex().flex_1().flex_basis(px(NAME_BASIS)).min_w_0().min_h(theme::sp(5.)).items_center().gap(theme::sp(0.5))
-                    .child(arrow(format!("surf-prev-{key}"), Glyph::Chevron, 90.0, &format!("Previous sound for {}", s.name), !ready).when(ready, |d| d.on_click(step(-1))))
+                    .child(arrow(format!("surf-prev-{key}"), Icon::Chevron, 90.0, &format!("Previous sound for {}", s.name), !ready).when(ready, |d| d.on_click(step(-1))))
                     .child(div().id(SharedString::from(format!("surf-name-{key}")))
                         .role(gpui::Role::Button).aria_label(SharedString::from(format!("Sounds for {}: {}", s.name, name.clone().unwrap_or_else(|| "no preset".into()))))
                         .flex().flex_1().min_w_0().min_h(theme::sp(5.)).items_center().gap(theme::sp(1.)).px(theme::sp(1.)).py(px(theme::LINE_W))
@@ -387,8 +387,8 @@ impl DevicePanel {
                             let _ = this2.update(cx, |p, cx| p.open_list(&t2, &k2, at, w, cx));
                         })
                         .child(div().flex_1().min_w_0().text_color(theme::c(if name.is_some() { theme::FG } else { theme::FG_3 })).child(word))
-                        .child(glyph::icon(Glyph::Chevron, 0.0, theme::c(theme::FG_2))))
-                    .child(arrow(format!("surf-next-{key}"), Glyph::Chevron, -90.0, &format!("Next sound for {}", s.name), !ready).when(ready, |d| d.on_click(step(1)))))
+                        .child(icon::glyph(Icon::Chevron, 16).text_color(theme::c(theme::FG_2))))
+                    .child(arrow(format!("surf-next-{key}"), Icon::Chevron, -90.0, &format!("Next sound for {}", s.name), !ready).when(ready, |d| d.on_click(step(1)))))
                 .when(sf.is_some(), |d| d.child(div().ml_auto().flex().flex_none().min_h(theme::sp(5.)).items_center().gap(theme::sp(0.5))
                     .child(tiny_said(format!("surf-keep-{key}"), "Keep", false, !keep, "Keep: the sound playing goes into the project, for everyone, as one Undo step")
                         .when(keep, |d| d.on_click(move |_, _, cx| { let (t, k) = (t3.clone(), k3.clone()); let _ = this3.update(cx, |p, cx| p.surf_keep(&t, &k, cx)); })))

@@ -35,6 +35,13 @@ pub(crate) fn said(d: gpui::Stateful<gpui::Div>, info: Option<gpui::SharedString
     if w.is_empty() { d } else { crate::info::tip(d, w.to_string()) }
 }
 
+/// The box at (x, y), w wide and h tall, in pixels: the one rectangle builder the painters share.
+pub fn bounds(x: f32, y: f32, w: f32, h: f32) -> gpui::Bounds<gpui::Pixels> {
+    gpui::Bounds::new(gpui::point(gpui::px(x), gpui::px(y)), gpui::size(gpui::px(w), gpui::px(h)))
+}
+/// `bounds` from a (x, y, w, h) tuple.
+pub fn bounds4(r: (f32, f32, f32, f32)) -> gpui::Bounds<gpui::Pixels> { bounds(r.0, r.1, r.2, r.3) }
+
 /// A click handler a control keeps.
 pub type OnClick = Rc<dyn Fn(&ClickEvent, &mut Window, &mut App)>;
 

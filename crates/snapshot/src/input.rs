@@ -147,5 +147,4 @@ pub struct Built {
     pub sources: Vec<(u32, String)>,
     /// How each warped clip's render is made (the app makes it, and streams the clip meanwhile).
     pub renders: Vec<crate::warp::RenderSpec>,
-    pub gaps: Vec<String>,
 }

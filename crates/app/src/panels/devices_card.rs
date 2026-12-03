@@ -5,7 +5,8 @@
 //! line, the picture or the knobs (name above, value below), in and out meters while it runs, and a foot with
 //! Plug-in Window and its latency and CPU. A folded device is a strip with its name written bottom to top.
 use super::*;
-use crate::kit::glyph::{self, Glyph};
+use crate::kit::glyph;
+use crate::kit::icon::{self, Icon};
 use crate::kit::toggle::text_w;
 use editor_core::picture::{self as pic, Picture};
 
@@ -30,12 +31,12 @@ pub fn cols(kit: bool, pic: bool, configuring: bool, gear: bool, shown: usize) -
 pub fn card_w(cols: usize, metered: bool) -> f32 { cols as f32 * COL_W + if metered { 15.0 } else { 12.0 } }
 
 /// 20 px square buttons around names (‹ › and the chevrons, web `arrow`).
-pub fn arrow(id: impl Into<SharedString>, g: Glyph, turn: f32, label: &str, disabled: bool) -> gpui::Stateful<gpui::Div> {
+pub fn arrow(id: impl Into<SharedString>, g: Icon, turn: f32, label: &str, disabled: bool) -> gpui::Stateful<gpui::Div> {
     crate::info::tip(div().id(gpui::ElementId::Name(id.into())), label).role(gpui::Role::Button).aria_label(SharedString::from(label.to_string()))
         .flex().flex_none().items_center().justify_center().size(theme::sp(5.))
         .when(disabled, |d| d.opacity(0.4))
         .when(!disabled, |d| d.hover(|s| s.bg(theme::ca(theme::WHITE, 0.06))))
-        .child(glyph::icon(g, turn, theme::c(theme::FG_2)))
+        .child(icon::turned(g, 16, turn).flex_none().text_color(theme::c(theme::FG_2)))
 }
 /// The web's `tiny` button: 18 px, words in 11 px, a 1 px corner.
 pub fn tiny(id: impl Into<SharedString>, label: &str, lit: bool, disabled: bool) -> gpui::Stateful<gpui::Div> {
@@ -217,7 +218,7 @@ impl DevicePanel {
         let badge = (!text.is_empty()).then(|| crate::info::tip(div().id(SharedString::from(format!("fx-badge-{}", s.key))), if stopped { stopped_words } else { text.clone() }).flex().flex_none().items_center().gap(theme::sp(1.)).px(theme::sp(1.5)).py(theme::sp(0.5))
             .text_size(px(theme::T_XS)).line_height(px(14.0)) // ds-ok: the web's own leading and offsets here
             .map(|d| if bad { d.bg(theme::ca(theme::WARNING, 0.14)).text_color(theme::c(theme::WARNING)) } else { d.bg(theme::ca(theme::WHITE, 0.06)).text_color(theme::c(theme::FG_2)) })
-            .child(glyph::icon(Glyph::Info, 0.0, theme::c(if bad { theme::WARNING } else { theme::FG_2 })))
+            .child(icon::glyph(Icon::Info, 16).text_color(theme::c(if bad { theme::WARNING } else { theme::FG_2 })))
             .child(div().flex_1().min_w_0().child(text))
             .children(stopped.then(|| crate::info::tip(div().id(SharedString::from(format!("fx-reload-{}", s.key))), format!("Reload: the app makes {} again from the project's settings", shown_name(s))).role(gpui::Role::Button).aria_label(SharedString::from(format!("Reload {}", shown_name(s))))
                 .flex_none().underline().text_color(theme::c(theme::WARNING)).child("Reload")
@@ -313,7 +314,7 @@ impl DevicePanel {
         let rack = matches!(card, Card::Rack { .. });
         let swap = (!rack).then(|| {
             let u = unit.clone();
-            arrow(format!("fx-swap-{unit}"), Glyph::Swap, 0.0, &format!("Swap {name} for another plug-in"), false)
+            arrow(format!("fx-swap-{unit}"), Icon::Swap, 0.0, &format!("Swap {name} for another plug-in"), false)
                 .when(swapping, |d| d.bg(theme::c(theme::ACCENT)))
                 .on_click(cx.listener(move |p, _, w, cx| {
                     cx.stop_propagation();
@@ -328,13 +329,13 @@ impl DevicePanel {
             .on_drag(drag, |d: &FxDrag, _, _, cx| cx.new(|_| DragGhost(d.name.clone())))
             .on_click(cx.listener(move |p, ev: &gpui::ClickEvent, _, cx| if ev.click_count() == 2 { p.fold(&c4, cx) }))
             .child(dev_switch(format!("fx-on-{unit}"), on, &name, !running && !rack).on_click(cx.listener(move |p, _, _, cx| { cx.stop_propagation(); p.toggle(&c1, cx) })))
-            .child(arrow(format!("fx-fold-{unit}"), Glyph::Chevron, 0.0, &format!("Fold {name}"), false).w(theme::sp(4.))
+            .child(arrow(format!("fx-fold-{unit}"), Icon::Chevron, 0.0, &format!("Fold {name}"), false).w(theme::sp(4.))
                 .on_click(cx.listener(move |p, _, _, cx| { cx.stop_propagation(); p.fold(&c2, cx) })))
             .child(div().flex_1().min_w_0().text_size(px(theme::T_XS)).line_height(px(crate::panels::devices::LEAD_XS)).font_weight(FontWeight::MEDIUM).line_clamp(2).child(name.clone()))
             .when(!on, |d| d.child(chip("Off")))
             .when(approx, |d| d.child(chip("approx.")))
             .children(swap)
-            .child(arrow(format!("fx-more-{unit}"), Glyph::Dots, 0.0, &format!("More for {name}"), false).on_mouse_down(MouseButton::Left, cx.listener(move |p, ev: &MouseDownEvent, _, cx| {
+            .child(arrow(format!("fx-more-{unit}"), Icon::Dots, 0.0, &format!("More for {name}"), false).on_mouse_down(MouseButton::Left, cx.listener(move |p, ev: &MouseDownEvent, _, cx| {
                 cx.stop_propagation();
                 p.menu = Some((c3.clone(), (f32::from(ev.position.x), f32::from(ev.position.y))));
                 cx.notify();
@@ -360,7 +361,7 @@ impl DevicePanel {
             .bg(if picked { theme::ca(theme::ACCENT, 0.35) } else if rack { theme::c(theme::FILL_3) } else { theme::c(theme::FILL_2) })
             .on_click(cx.listener(move |p, ev: &gpui::ClickEvent, _, cx| if ev.click_count() == 2 { p.fold(&c3, cx) }))
             .child(dev_switch(format!("fx-on-{unit}"), on, &name, false).on_click(cx.listener(move |p, _, _, cx| { cx.stop_propagation(); p.toggle(&c1, cx) })))
-            .child(arrow(format!("fx-open-{unit}"), Glyph::Chevron, -90.0, &format!("Open {name}"), false).h(theme::sp(4.))
+            .child(arrow(format!("fx-open-{unit}"), Icon::Chevron, -90.0, &format!("Open {name}"), false).h(theme::sp(4.))
                 .on_click(cx.listener(move |p, _, _, cx| { cx.stop_propagation(); p.fold(&c2, cx) })))
             .child(gpui::canvas(|_, _, _| (), move |b, _, window, cx| {
                 let left = gpui::Bounds::new(b.origin, gpui::size(px(STRIP_LEAD * nl.len() as f32), b.size.height));
