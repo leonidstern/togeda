@@ -75,24 +75,31 @@ pub fn read_pair(a: &[f32], b: &[f32], max_lag: usize) -> Pair {
     let n = a.len().min(b.len());
     let r0 = corr0(a, b);
     let block = BLOCK.min(n.next_power_of_two()).max(64);
-    let mut starts: Vec<(f64, usize)> = (0..n.div_ceil(block)).map(|k| k * block).map(|s| { let e = (s + block).min(n); (energy(&a[s..e]).min(energy(&b[s..e])), s) }).filter(|x| x.0 > 1e-9).collect();
+    let lag = max_lag.min(block / 2);
+    // b's side of each block reaches `lag` past both edges, so a hit that crosses a block's edge between the two still
+    // counts and the blocks are ranked by what b has there too.
+    let wide = |s: usize, e: usize| (s.saturating_sub(lag), (e + lag).min(b.len()));
+    let mut starts: Vec<(f64, usize)> = (0..n.div_ceil(block)).map(|k| k * block).map(|s| { let e = (s + block).min(n); let (bs, be) = wide(s, e); (energy(&a[s..e]).min(energy(&b[bs..be])), s) }).filter(|x| x.0 > 1e-9).collect();
     starts.sort_by(|x, y| y.0.partial_cmp(&x.0).unwrap_or(std::cmp::Ordering::Equal));
     starts.truncate(BLOCKS);
-    let size = (2 * block).next_power_of_two();
-    let lag = max_lag.min(block / 2);
+    let size = (2 * block + 2 * lag).next_power_of_two();
     let mut sum = vec![0.0; 2 * lag + 1];
     let (mut ea, mut eb) = (0.0, 0.0);
     for (_, s) in &starts {
         let e = (s + block).min(n);
+        let (bs, be) = wide(*s, e);
         let (mut ar, mut ai, mut br, mut bi) = (vec![0.0; size], vec![0.0; size], vec![0.0; size], vec![0.0; size]);
-        for i in *s..e { ar[i - s] = a[i] as f64; br[i - s] = b[i] as f64; }
-        ea += energy(&a[*s..e]); eb += energy(&b[*s..e]);
+        // b sits `lag` frames later in its buffer than a (minus what the start of the file cut off), so lag k is at k + lag.
+        let shift = lag - (s - bs);
+        for i in *s..e { ar[i - s] = a[i] as f64; }
+        for i in bs..be { br[i - bs + shift] = b[i] as f64; }
+        ea += energy(&a[*s..e]); eb += energy(&b[*s..e.min(b.len())]);
         fft(&mut ar, &mut ai, false); fft(&mut br, &mut bi, false);
         // conj(A)·B: its inverse at k is Σ a[i]·b[i+k].
         let (mut cr, mut ci) = (vec![0.0; size], vec![0.0; size]);
         for i in 0..size { cr[i] = ar[i] * br[i] + ai[i] * bi[i]; ci[i] = ar[i] * bi[i] - ai[i] * br[i]; }
         fft(&mut cr, &mut ci, true);
-        for (j, k) in (-(lag as i64)..=lag as i64).enumerate() { sum[j] += cr[if k >= 0 { k as usize } else { size - (-k) as usize }]; }
+        for (j, x) in sum.iter_mut().enumerate() { *x += cr[j]; }
     }
     if ea <= 1e-12 || eb <= 1e-12 { return Pair { r0, lag: 0, r_best: r0 }; }
     let norm = (ea * eb).sqrt();
@@ -105,8 +112,9 @@ pub fn read_pair(a: &[f32], b: &[f32], max_lag: usize) -> Pair {
 pub fn sum_loss_db(ea: f64, eb: f64, r: f64, r_best: f64) -> f64 {
     let x = (ea * eb).sqrt();
     let (now, best) = (ea + eb + 2.0 * r * x, ea + eb + 2.0 * r_best.abs() * x);
-    if now <= 1e-15 || best <= 1e-15 { return 0.0; }
-    10.0 * (now / best).log10()
+    if best <= 1e-15 { return 0.0; }
+    // Summed to silence is a loss too, held at -120 dB.
+    10.0 * (now.max(best * 1e-12) / best).log10()
 }
 
 /// A clip's audio `d` frames earlier with the clip where it is: its offset into the file grows by `d` and its length
@@ -115,6 +123,28 @@ pub fn slide_earlier(o: f64, n: f64, d: f64, total: f64) -> Option<(f64, f64)> {
     let o = o + d;
     if o >= total { return None; }
     Some((o, n.min(total - o)))
+}
+
+/// What --align moves: for each group (a track and every later one it reads as the same source), each track's lag
+/// against the group's first, and every track slid earlier by how much later it is than the earliest one. Gives
+/// (track, frames earlier, the track it lines up to) for moves of 2 frames or more. `pairs`: (a, b, lag of b against
+/// a, same source).
+pub fn align_plan(n: usize, pairs: &[(usize, usize, i64, bool)]) -> Vec<(usize, i64, usize)> {
+    let mut done = vec![false; n];
+    let mut out = vec![];
+    for h in 0..n {
+        if done[h] { continue; }
+        let mut group: Vec<(usize, i64)> = vec![(h, 0)];
+        for &(a, b, lag, same) in pairs {
+            if !same { continue; }
+            if a == h && !done[b] { group.push((b, lag)); } else if b == h && !done[a] { group.push((a, -lag)); }
+        }
+        if group.len() < 2 { continue; }
+        for (k, _) in &group { done[*k] = true; }
+        let (first, early) = group.iter().fold((h, 0), |m, (k, l)| if *l < m.1 { (*k, *l) } else { m });
+        for (k, l) in &group { if l - early >= 2 { out.push((*k, l - early, first)); } }
+    }
+    out
 }
 
 struct Stem { name: String, id: String, mono: Vec<f32>, rate: f64 }
@@ -129,8 +159,9 @@ fn phase_op(o: &mut Open, a: &Args) -> Result<Out> {
     for id in &picked { if sg.tracks.iter().any(|t| &t.id == id && t.midi) { bail!("phase: {} is a MIDI track; phase is read between audio tracks", sg.tracks.iter().find(|t| &t.id == id).map_or("", |t| &t.name)); } }
     let want: Vec<(String, String)> = sg.tracks.iter().filter(|t| if picked.is_empty() { !t.mute && !t.midi && !t.group && !t.vca } else { picked.contains(&t.id) }).map(|t| (t.id.clone(), t.name.clone())).collect();
     if picked.len() == 1 { return Err(usage("phase: two tracks or more (or none for every audio track)")); }
-    let tmp = std::env::temp_dir().join(format!("togeda-phase-{}", &uuid().replace('-', "")[..6]));
-    std::fs::create_dir_all(&tmp)?;
+    // its own new folder (create_dir fails on one that is there), removed after
+    let tmp = std::env::temp_dir().join(format!("togeda-phase-{}-{}", std::process::id(), uuid().replace('-', "")));
+    std::fs::create_dir(&tmp)?;
     let res = readbounce::bounce("phase", o, &Req { out: tmp.clone(), tail: 0.0, tail_given: true, stems: true, from: a.str("from").filter(|x| !x.is_empty()), to: a.str("to").filter(|x| !x.is_empty()), heard: true, ..Default::default() });
     let stems = res.and_then(|res| {
         let mut stems: Vec<Stem> = vec![];
@@ -174,36 +205,35 @@ fn phase_op(o: &mut Open, a: &Args) -> Result<Out> {
         if !related(&r.p) || r.p.lag.unsigned_abs() < 2 { return None; }
         let late = if r.p.lag > 0 { r.b } else { r.a };
         if clips_of(&stems[late].id).is_empty() { return None; }
-        Some(format!("togeda phase {} {} {} --align", shell_word(&project), shell_word(&stems[r.a].name), shell_word(&stems[r.b].name)))
+        let w = if within == 10.0 { String::new() } else { format!(" --within {}", num(within)) };
+        Some(format!("togeda phase {} {} {}{w} --align", shell_word(&project), shell_word(&stems[r.a].name), shell_word(&stems[r.b].name)))
     };
-    // --align: each same-source pair's late track slides its audio earlier inside its clips (the clips keep their
-    // place; each loses the offset at its end when the file has no more). A track moves once, and never after it
-    // was the one another lined up to, so a kit's mics all line up to the first one.
+    // --align: each group of tracks of one source (the first track left and every track it reads as the same source)
+    // lines up to the one heard first: the others slide their audio earlier inside their clips by how much later they
+    // are (the clips keep their place; each loses that at its end where the file has no more). One pass lines up the
+    // whole group, so a kit's mics come out together whatever order they are in.
     let mut slid: Vec<String> = vec![];
     let mut any = false;
     if align {
         let files = crate::audio_frames(o);
-        let (mut moved, mut anchors): (Vec<usize>, Vec<usize>) = (vec![], vec![]);
-        for r in &rows {
-            if !related(&r.p) || r.p.lag.unsigned_abs() < 2 { continue; }
-            let (late, early) = if r.p.lag > 0 { (r.b, r.a) } else { (r.a, r.b) };
-            if moved.contains(&late) || anchors.contains(&late) || moved.contains(&early) { continue; }
-            let d = togeda_project::util::js_round(ms(r.p.lag.abs()) / 1000.0 * crate::view::RATE);
+        let pairs: Vec<(usize, usize, i64, bool)> = rows.iter().map(|r| (r.a, r.b, r.p.lag, related(&r.p))).collect();
+        for (k, frames, to) in align_plan(stems.len(), &pairs) {
+            let d = togeda_project::util::js_round(frames as f64 / rate * crate::view::RATE);
             let mut n_clips = 0;
-            for id in clips_of(&stems[late].id) {
+            for id in clips_of(&stems[k].id) {
                 let id = id.trim_start_matches('#').to_string();
                 let Some(c) = sg.clips.iter().find(|c| c.id == id) else { continue };
-                if c.lock { slid.push(format!("{}: {} is locked (Lock Clip), left as it is", stems[late].name, c.name)); continue; }
+                if c.lock { slid.push(format!("{}: {} is locked (Lock Clip), left as it is", stems[k].name, c.name)); continue; }
                 let total = c.blob.as_ref().and_then(|h| files.get(h).copied()).unwrap_or(f64::INFINITY);
                 let mut span = c.span.clone();
-                let Some((so, sn)) = slide_earlier(span.o, span.n, d, total) else { slid.push(format!("{}: {} is shorter than the offset, left as it is", stems[late].name, c.name)); continue; };
+                let Some((so, sn)) = slide_earlier(span.o, span.n, d, total) else { slid.push(format!("{}: {} is shorter than the offset, left as it is", stems[k].name, c.name)); continue; };
                 (span.o, span.n) = (so, sn);
                 o.ed.set_span(&id, span, false);
                 n_clips += 1;
             }
             if n_clips > 0 {
-                moved.push(late); anchors.push(early); any = true;
-                slid.push(format!("{}: audio {} ms earlier in {} clip{} (lined up to {})", stems[late].name, num(ms(r.p.lag.abs())), n_clips, if n_clips == 1 { "" } else { "s" }, stems[early].name));
+                any = true;
+                slid.push(format!("{}: audio {} ms earlier in {} clip{} (lined up to {})", stems[k].name, num(ms(frames)), n_clips, if n_clips == 1 { "" } else { "s" }, stems[to].name));
             }
         }
         if any { o.ed.commit(); } else { o.read_only = true; }
@@ -258,6 +288,24 @@ fn shell_word(p: &str) -> String { if p.chars().all(|c| c.is_ascii_alphanumeric(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn align_lines_a_three_mic_group_up_to_the_earliest_in_one_pass() {
+        // A at 0, B 96 frames late, C 96 early: B and A move, C stays and is the one they line up to.
+        let pairs = [(0, 1, 96, true), (0, 2, -96, true), (1, 2, -192, true)];
+        assert_eq!(align_plan(3, &pairs), vec![(0, 96, 2), (1, 192, 2)]);
+        // a track of another source is left alone
+        assert_eq!(align_plan(3, &[(0, 1, 50, true), (0, 2, 0, false), (1, 2, 0, false)]), vec![(1, 50, 0)]);
+    }
+    #[test]
+    fn a_hit_that_crosses_a_block_edge_between_the_two_is_still_found() {
+        let (mut a, mut b) = (vec![0.0f32; 32768], vec![0.0f32; 32768]);
+        for i in 0..40 { a[16380 + i] = (i as f32 * 0.7).sin(); b[16476 + i] = (i as f32 * 0.7).sin(); }
+        let p = read_pair(&a, &b, 480);
+        assert_eq!(p.lag, 96);
+        assert!(p.r_best > 0.9, "{p:?}");
+    }
+    #[test]
+    fn summed_to_silence_is_a_loss() { assert!(sum_loss_db(1.0, 1.0, -1.0, 1.0) < -100.0); }
     #[test]
     fn align_slides_a_whole_file_clip_and_shortens_it_only_by_the_offset() {
         assert_eq!(slide_earlier(0.0, 192000.0, 72.0, 192000.0), Some((72.0, 191928.0)));

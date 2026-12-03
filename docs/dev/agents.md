@@ -75,9 +75,9 @@ lists every command with its arguments, flags (value, required) and literal word
 `togeda help` prints (crates/cli/src/schema_cmd.rs), plus the global flags and the exit codes. `togeda phase
 <p> [<track>…]` (crates/cli/src/ops_phase.rs) bounces the tracks as heard stems and reads each pair: Pearson
 correlation at 0 over the range, and the cross-correlation over the 8 loudest 16384-frame blocks both play in
-(by FFT) within ±10 ms (`--within`); a pair at 0.3 or more at its best is one source, and gets its offset, polarity,
-the dB it loses summed against lined up; `--align` slides the late track's audio earlier inside its clips
-(the clips stay put; a kit's mics line up to the first one). Tracks have no polarity
+(by FFT) within ±10 ms (`--within`); a pair at 0.3 or more in size at its best (either sign) is one source, and gets its offset, polarity,
+the dB it loses summed against lined up; `--align` lines each group of one source up to the track heard first
+in one pass (the others slide their audio earlier inside their clips; the clips stay put). Tracks have no polarity
 switch yet, so a flipped pair is only reported.
 
 Serve's key (guardrails rec 1, Leo 2026-11-30): 127.0.0.1 is reachable from

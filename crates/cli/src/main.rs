@@ -154,6 +154,7 @@ pub fn help_lines() -> Vec<String> {
     l.extend(GLOBAL_LINES.iter().map(|x| x.to_string()));
     l.push("togeda batch <project> [<file> | - | --lines '<line>\\n<line>…']   many commands in one open and save: lines of \"<command> <args…>\" without the project".into());
     l.push("togeda guide [<section> | --sections]   how to work as an agent: notation, commands, checking a bounce (the repo's togeda skill); one section by a word of its heading".into());
+    l.push("togeda schema <command> | commands [<command>]   the JSON Schema of a command's --json result; commands: every command's arguments and flags as JSON, the global flags and the exit codes".into());
     l.push("togeda agent-brief [--full]   the system prompt of an agent asked from the app or togeda tui: the rules and every command's usage (--full: the whole guide and help)".into());
     l.push("togeda color <project> <track> <0-11>   a track's color by index (Rust CLI only)".into());
     l.extend([

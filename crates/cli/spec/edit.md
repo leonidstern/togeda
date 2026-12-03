@@ -361,13 +361,14 @@ Like: Bitwig and Studio One's DAWproject export (Pro Tools users go through AAF 
   as heard stems. One track given is usage; a MIDI track is refused; fewer than two that play there fails with
   "nothing to read". `--within` is 0.1 to 50 ms (10 by default), else usage.
 - PH-2: each pair: correlation at 0, the best lag within ±within (frames and ms; + is the second track late) and the
-  correlation there; 0.3 or more at its best is the same source. Same-source pairs say lined up (under 2 frames) or
+  correlation there; 0.3 or more in size at its best (either sign: a flipped one counts) is the same source. Same-source pairs say lined up (under 2 frames) or
   who is how many ms behind, polarity flipped when the best is negative, and the dB they lose summed when 1 dB or
   more, with `togeda phase <p> <a> <b> --align`; then the matrix at 0. Without `--align` it writes nothing.
-- PH-4: `--align`: each same-source pair 2 frames or more apart slides the late track's audio earlier by the lag
-  inside its clips (offset + lag; the clips keep their place and lose the lag at their end only where the file runs
-  out), one step. A track moves once and never after another lined up to it, so mics line up to the first one; locked
-  clips stay. Nothing to line up writes nothing and says so. `--json` adds `aligned`.
+- PH-4: `--align`: each group of one source (the first track left and every track it reads as the same source) lines
+  up to the one heard first in one pass: the others slide their audio earlier inside their clips by how much later
+  they are (2 frames or more; offset + lag; the clips keep their place and lose that at their end only where the file
+  runs out), one step; no track moves later. Locked clips stay. Nothing to line up writes nothing and says so.
+  `--json` adds `aligned`. The suggested fix line keeps a `--within` other than 10.
 - PH-3: `--json`: `{tracks, withinMs, matrix, pairs: [{a, b, correlation, best, lagFrames, lagMs, sameSource,
   polarityFlipped, sumLossDb, verdict, fix}]}`.
 

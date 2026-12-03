@@ -59,12 +59,17 @@ pub fn shape_of(usage: &str) -> Shape {
             Tok::Word(w) => {
                 let required = depth == 0 && !sh.alternatives;
                 if let Some(name) = w.strip_prefix("--") {
-                    let value = match toks.get(i + 1) { Some(Tok::Word(v)) if !v.starts_with("--") && v != "…" => { i += 1; Some(v.clone()) } _ => None };
+                    let value = match toks.get(i + 1) { Some(Tok::Word(v)) if !v.starts_with("--") => { i += 1; Some(v.clone()) } _ => None };
                     // a flag's value with alternatives (`--mode a|b`): its choices joined back
                     let value = value.map(|mut v| { while depth > 0 { let (Some(Tok::Bar), Some(Tok::Word(x))) = (toks.get(i + 1), toks.get(i + 2)) else { break }; if x.starts_with("--") { break; } v = format!("{v}|{x}"); i += 2; } v });
                     let name = name.trim_end_matches(['…', ',']).to_string();
                     if let Some(f) = sh.flags.iter_mut().find(|f| f.0 == name) { f.2 |= required; if f.1.is_none() { f.1 = value; } } else { sh.flags.push((name, value, required)); }
                 } else if w.starts_with('<') || w.starts_with('#') {
+                    // flags written inside a placeholder (`<files|links… --on-request>`) are flags too, none required
+                    for f in w.split(|c: char| c.is_whitespace() || "<>|".contains(c)).filter_map(|x| x.strip_prefix("--")) {
+                        let f = f.trim_end_matches(['…', ',']).to_string();
+                        if !f.is_empty() && !sh.flags.iter().any(|x| x.0 == f) { sh.flags.push((f, None, false)); }
+                    }
                     let repeats = w.contains('…');
                     let name = w.replace('…', "");
                     if !sh.args.iter().any(|a| a.0 == name) { sh.args.push((name, required, repeats)); }
@@ -141,6 +146,15 @@ mod tests {
         assert_eq!(sh.flags[2], ("mode".into(), Some("complex|repitch|beats".into()), false));
         assert_eq!(sh.flags[3], ("done".into(), None, false));
     }
+    #[test]
+    fn an_ellipsis_after_a_flag_is_its_value_and_flags_inside_a_placeholder_count() {
+        let sh = shape_of("library <files|links… --on-request> [--category … --mood …]");
+        assert!(sh.flags.contains(&("on-request".into(), None, false)), "{:?}", sh.flags);
+        assert!(sh.flags.contains(&("category".into(), Some("…".into()), false)), "{:?}", sh.flags);
+        assert!(sh.flags.contains(&("mood".into(), Some("…".into()), false)), "{:?}", sh.flags);
+    }
+    #[test]
+    fn schema_itself_is_listed() { assert!(commands().iter().any(|c| matches!(c.get("name"), Some(J::Str(n)) if n == "schema"))); }
     #[test]
     fn top_level_alternatives_make_nothing_surely_required() {
         let sh = shape_of("time <project> insert --at <bar> --bars n | delete --from <bar> --to <bar>");
