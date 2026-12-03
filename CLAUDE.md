@@ -1424,6 +1424,12 @@ follow, add one line here in the same PR.
   green", then "no need this"): an agent's changes show in the Chat and as pins, clips keep their track's color. New from an agent (Leo 2026-11-30, "do
   recs" 1-2): a track it adds plays muted and a plug-in it adds bypassed, for this person only, until it's done (its
   Ask Agent run ends, else 10 s without a run; `arrange/agentHold.ts`), the header says "Muted while Claude works".
+- Quieter agent chat (Leo 2026-12-03, "do recs" 1, 2, 3, 5 on the quieter agent chat page): an agent's edits are one Chat
+  message per ask (a terminal agent's runs until the person writes or 20 min pass; `agent_say::group_runs`), right
+  under the ask, in one line with Listen, Before/After and Revert; no Keep (what isn't reverted stays), Revert turns it
+  into "Reverted" in place; runs that cancel out don't show and a message with nothing left is hidden
+  (`agent_edits::what_is_left`); the working line is one muted line under the ask that becomes the message; Show Steps
+  is in the message's ··· and right-click menu. Not taken: folding older changes (4), changes only in History (6).
 - Chat and pins (Leo 2026-11-30, "do recs" 1-5 on the chat page, "whole project should be like chat in labit"): the
   Comments panel's tabs are Chat · Notes (Leo 2026-11-30, "merge chat and pins": no Pins tab). Chat (`collab.chat()`,
   ui/Collab.tsx ChatList) is every comment and ask, pins included, oldest at the top, a box at the foot (Send, Ask

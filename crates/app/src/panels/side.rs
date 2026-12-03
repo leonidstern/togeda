@@ -390,13 +390,15 @@ impl SidePanel {
         ]
     }
 
-    /// What the agent is doing now: its progress line and Stop, a failed run's why, and what plays held back.
-    fn agent_status(&self, cx: &App) -> Vec<gpui::AnyElement> {
+    /// What the agent is doing now (Leo 2026-12-03, quieter agent chat, pick 2): one muted line under the ask that
+    /// changes in place ("Claude is working · adding track Pad…") with Stop, and becomes the agent's message when it
+    /// is done; a failed run's why and what plays held back go at the foot. Each with the ask it follows (None: the foot).
+    fn agent_status(&self, cx: &App) -> Vec<(Option<String>, gpui::AnyElement)> {
         let d = self.doc.read(cx);
         let mut out = vec![];
         let line = |id: String, text: String, stop: Option<String>| {
             let doc = self.doc.clone();
-            div().id(SharedString::from(id)).flex().items_center().gap(theme::sp(1.5)).px(theme::sp(2.)).py(theme::sp(1.5)).rounded(px(theme::R2)).bg(theme::c(theme::FILL_1))
+            div().id(SharedString::from(id)).flex().items_center().gap(theme::sp(1.5)).px(theme::sp(2.))
                 .text_size(px(theme::T_XS)).text_color(theme::c(theme::FG_2))
                 .child(div().flex_1().min_w_0().child(text))
                 .when_some(stop, move |d, t| d.child(Push::new(SharedString::from(format!("stop-{t}")), "Stop").small().on_click(move |_, _, cx| doc.update(cx, |d, _| d.stop_agent(&t)))))
@@ -405,12 +407,13 @@ impl SidePanel {
         let threads = d.own_threads();
         for t in d.agent.working.keys() {
             let progress = threads.iter().find(|x| &x.id == t).and_then(|x| x.progress.as_ref()).and_then(|p| {
-                Some(format!("{} · {}", author_name(&format!("agent:{}", p.get("by")?.as_str()?.trim_start_matches("agent:"))), p.get("text")?.as_str()?))
+                Some((author_name(&format!("agent:{}", p.get("by")?.as_str()?.trim_start_matches("agent:"))), p.get("text")?.as_str()?.to_string()))
             });
-            out.push(line(format!("run-{t}"), progress.unwrap_or_else(|| "The agent is on it. Its answer and edits show here.".into()), Some(t.clone())));
+            let text = match progress { Some((who, what)) => format!("{who} is working · {what}"), None => "Claude is working…".into() };
+            out.push((Some(t.clone()), line(format!("run-{t}"), text, Some(t.clone()))));
         }
-        for (t, why) in &d.agent.failed { if !d.agent.working.contains_key(t) { out.push(line(format!("failed-{t}"), format!("The agent stopped: {why}"), None)); } }
-        if let Some(h) = d.held_line() { out.push(line("held".into(), h, None)); }
+        for (t, why) in &d.agent.failed { if !d.agent.working.contains_key(t) { out.push((Some(t.clone()), line(format!("failed-{t}"), format!("The agent stopped: {why}"), None))); } }
+        if let Some(h) = d.held_line() { out.push((None, line("held".into(), h, None))); }
         out
     }
 
@@ -420,16 +423,16 @@ impl SidePanel {
         let msgs = narrowed(&d.song, chat(&d.song, &threads, &d.user, &d.reads), &threads, d.narrow.as_ref().map(|n| n.0.as_str()));
         let me = d.user.clone();
         let line = self.line.clone();
-        let edits = d.open_agent_edits();
+        let groups = d.agent_groups_kept();
         let status = self.agent_status(cx);
-        if msgs.is_empty() && edits.is_empty() && status.is_empty() {
+        if msgs.is_empty() && groups.is_empty() && status.is_empty() {
             return hint(match &d.narrow { Some((_, n)) => format!("Nothing on {n} yet. Write one below: it goes on {n}."), None => "No comments yet. Write one below.".into() }).into_any_element();
         }
         let doc = self.doc.clone();
         // Following: at the bottom (within a line) when the last frame was drawn, or a new message is mine (an agent's
         // edit or status line alone never pulls a reader who scrolled up).
         // Counted without the status lines, so a working line that clears as the reply comes doesn't hide the reply.
-        let count = msgs.len() + edits.len();
+        let count = msgs.len() + groups.len();
         let (off, max) = (self.chat_scroll.offset().y, self.chat_scroll.max_offset().y);
         let at_bottom = f32::from(max + off) < 24.0;
         let (seen, seen_msgs) = self.chat_seen.replace((count, msgs.len()));
@@ -452,6 +455,23 @@ impl SidePanel {
             div().absolute().bottom(theme::sp(2.)).left_0().right_0().flex().justify_center()
                 .child(crate::kit::Push::new("chat-latest", "Jump to Latest").small().on_click(move |_, _, cx| { h.scroll_to_bottom(); behind.set(false); cx.refresh_windows(); }))
         });
+        // The agent's messages and its working line go in time order among the others: a message after the last one
+        // written before it, a working or failed line under its ask's newest message; slot i is drawn before message i.
+        let mut slots: Vec<Vec<gpui::AnyElement>> = (0..=msgs.len()).map(|_| vec![]).collect();
+        for c in super::agent_cards::cards(&self.doc, cx) {
+            // Commits keep whole seconds: a run in the second its ask was written still comes after the ask.
+            let at = if c.at > 0.0 { c.at + 999.0 } else { 0.0 };
+            // An ask's runs come right after the ask (the person's newest message in its thread before them), ahead
+            // of the agent's answer; a terminal agent's by time.
+            let asked = c.thread.as_ref().and_then(|t| msgs.iter().rposition(|m| &m.thread == t && !m.author.starts_with("agent:") && m.at <= at));
+            slots[asked.map_or_else(|| msgs.partition_point(|m| m.at <= at), |i| i + 1)].push(c.el);
+        }
+        for (t, el) in status {
+            let at = t.and_then(|t| msgs.iter().rposition(|m| m.thread == t)).map_or(msgs.len(), |i| i + 1);
+            slots[at].push(el);
+        }
+        let tail = slots.pop().unwrap_or_default();
+        let mut slots: Vec<Option<Vec<gpui::AnyElement>>> = slots.into_iter().map(Some).collect();
         div().flex_1().min_h_0().relative().flex().flex_col().child(div()
             .id("chat")
             .track_scroll(&self.chat_scroll)
@@ -462,8 +482,6 @@ impl SidePanel {
             .overflow_y_scroll()
             .flex_1()
             .children(more_btn)
-            .children(super::agent_cards::cards(&self.doc, cx))
-            .children(status)
             .children(msgs.into_iter().enumerate().skip(earlier).map(move |(i, m)| {
                 let doc = doc.clone();
                 let thread = m.thread.clone();
@@ -479,6 +497,7 @@ impl SidePanel {
                 })));
                 // Over the first message you hadn't read: a line with "New".
                 div().flex().flex_col().gap(theme::sp(2.))
+                    .children(slots[i].take().unwrap_or_default())
                     .when(new_line, |d| d.child(
                         div().flex().items_center().gap(theme::sp(1.5)).text_size(px(theme::T_XS)).text_color(theme::c(theme::FG_2))
                             .child(div().flex_1().h(theme::sp(0.25)).bg(theme::c(theme::FILL_4)))
@@ -486,7 +505,8 @@ impl SidePanel {
                             .child(div().flex_1().h(theme::sp(0.25)).bg(theme::c(theme::FILL_4))),
                     ))
                     .child(div().flex().flex_col().child(msg))
-            })))
+            }))
+            .children(tail))
             .children(jump)
             .into_any_element()
     }
@@ -723,6 +743,21 @@ impl Render for SidePanel {
         };
         // The ··· menu: the Mac's own in the Mac app (shown after this frame).
         if crate::kit::menu::native(cx) && let Some(at) = self.more.take() { let items = self.more_items(cx); crate::kit::menu::pop_after(items, at, 0., window, cx); }
+        // An agent message's ··· / right-click menu (Show Steps).
+        let edit_menu = self.doc.read(cx).agent.menu.clone().map(|(key, x, y)| (super::agent_cards::menu_items(&self.doc, &key, cx), x, y));
+        let edit_menu = match edit_menu {
+            Some((items, x, y)) if crate::kit::menu::native(cx) => {
+                self.doc.update(cx, |d, _| d.agent.menu = None);
+                crate::kit::menu::pop_after(items, (x, y), 0., window, cx);
+                None
+            }
+            Some((items, x, y)) => {
+                let doc = self.doc.clone();
+                let close = move |_: &mut Window, cx: &mut App| doc.update(cx, |d, cx| { d.agent.menu = None; cx.notify(); });
+                Some(gpui::deferred(gpui::anchored().position(gpui::point(px(x), px(y))).child(div().occlude().child(crate::kit::Menu::new("edit-menu", items).on_close(close)))))
+            }
+            None => None,
+        };
         let more = self.more.map(|at| {
             let items = self.more_items(cx);
             let this = cx.entity().downgrade();
@@ -762,6 +797,7 @@ impl Render for SidePanel {
             })
             .children(composer)
             .children(more)
+            .children(edit_menu)
     }
 }
 

@@ -97,8 +97,8 @@ pub struct Doc {
     pub hidden: BTreeSet<String>,
     /// Collaborators' edits read in so far (a tab behind shows a dot once this grows: web tabBar `changed`).
     pub remote_edits: u64,
-    /// Agent edits this person kept (their cards go away); per session.
-    pub kept_edits: BTreeSet<String>,
+    /// Agent edits reverted in this window (their Chat message says Reverted); per session.
+    pub reverted_edits: BTreeSet<String>,
     /// The agent edit this person hears the project without (Before), for them only: the engine gets that
     /// project, the doc, the file and everyone else stay as they are.
     pub hear_before: Option<String>,
@@ -186,7 +186,7 @@ impl Doc {
         if !editor_core::track_layout::hidden_of(edit.project_id(), &edit.path).is_empty() {
             editor_core::track_layout::keep_hidden(edit.project_id(), &edit.path, &hidden);
         }
-        Doc { edit, song, reads, review_data: vec![], pick_spot: false, carry: None, user, selected_track: None, device_pick: None, selected_clips: Default::default(), slot_clip: None, track_sel: vec![], hidden, remote_edits: 0, kept_edits: BTreeSet::new(), hear_before: None, preview: None, proc_preview: None, last_step: None, range: None, insert: None, draft: None, agent: Default::default(), online: Default::default(), read_only: false, narrow: None, chats: Default::default(), threads: Default::default(), unread: Default::default() }
+        Doc { edit, song, reads, review_data: vec![], pick_spot: false, carry: None, user, selected_track: None, device_pick: None, selected_clips: Default::default(), slot_clip: None, track_sel: vec![], hidden, remote_edits: 0, reverted_edits: BTreeSet::new(), hear_before: None, preview: None, proc_preview: None, last_step: None, range: None, insert: None, draft: None, agent: Default::default(), online: Default::default(), read_only: false, narrow: None, chats: Default::default(), threads: Default::default(), unread: Default::default() }
     }
     /// Opens a project folder or a .togeda.
     pub fn open(path: &Path, user: &str) -> anyhow::Result<Doc> {
@@ -327,7 +327,7 @@ impl Doc {
     }
     /// Agents' edits still open (not kept, not reverted), newest first.
     pub fn open_agent_edits(&self) -> Vec<AgentEdit> {
-        self.edit.agent_edits().into_iter().filter(|e| !self.kept_edits.contains(&e.id)).collect()
+        self.edit.agent_edits().into_iter().filter(|e| !self.reverted_edits.contains(&e.id)).collect()
     }
     /// The project without the agent's run named by `hear_before`: a fork of the doc with that run taken back.
     /// None when nothing is being compared (or the run is gone).
@@ -382,7 +382,7 @@ impl Doc {
         let e = self.edit.agent_edits().into_iter().find(|e| e.id == id)?;
         let r = self.edit.ed.tx(&format!("Revert {}: {}", e.by, e.what), |ed| ed.revert_agent_edit(&e));
         self.edit.dirty = true;
-        self.kept_edits.insert(e.id.clone());
+        self.reverted_edits.insert(e.id.clone());
         let line = match r {
             Ok(r) if r.kept > 0 => format!("Reverted {}: {} · kept {} newer change{}", e.by, e.what, r.kept, if r.kept == 1 { "" } else { "s" }),
             Ok(_) => format!("Reverted {}: {}", e.by, e.what),

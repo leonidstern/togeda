@@ -150,6 +150,66 @@ fn same(a: &Option<ValueOrContainer>, b: &Option<ValueOrContainer>) -> bool {
     }
 }
 
+/// What of each run in `es` (one ask, any order) still shows in the project: a value it set that is still there and
+/// isn't what the ask found when it started, a track it made that is still there, a move or delete that still holds.
+/// A run the ask took back later (−6 dB, then back, then −3 dB), its own reverts, and a run the person reverted or
+/// overwrote come out `false`: the Chat hides what cancels out (Leo 2026-12-03, quieter agent chat, pick 3).
+pub fn what_is_left(doc: &LoroDoc, es: &[AgentEdit]) -> Vec<bool> {
+    use loro::ContainerID;
+    // Oldest run first, each run's commits oldest first: the first old value seen for a key is the ask's start.
+    let mut order: Vec<usize> = (0..es.len()).collect();
+    order.sort_by_key(|&i| es[i].order);
+    let mut start: HashMap<(ContainerID, String), Option<ValueOrContainer>> = HashMap::new();
+    #[derive(Default)]
+    struct Did { sets: Vec<(ContainerID, String, Option<ValueOrContainer>)>, made: Vec<loro::TreeID>, moved: Vec<(loro::TreeID, loro::TreeParentId)>, gone: Vec<loro::TreeID>, other: bool }
+    let mut did: Vec<Did> = (0..es.len()).map(|_| Did::default()).collect();
+    for &i in &order {
+        let mut pieces = es[i].pieces.clone();
+        pieces.sort_by_key(|p| p.counter);
+        for p in &pieces {
+            let to = Frontiers::from(ID::new(p.peer, p.counter + p.len - 1));
+            let Ok(diff) = doc.diff(&p.deps, &to) else { did[i].other = true; continue };
+            // The same diff backwards gives the values from just before the commit.
+            let back = doc.diff(&to, &p.deps).ok();
+            if let Some(back) = &back {
+                for (cid, d) in back.iter() {
+                    if let Diff::Map(m) = d { for (k, v) in m.updated.iter() { start.entry((cid.clone(), k.to_string())).or_insert_with(|| v.clone()); } }
+                }
+            }
+            for (cid, d) in diff.iter() {
+                match d {
+                    Diff::Map(m) => for (k, v) in m.updated.iter() {
+                        // A key the backwards diff didn't name was missing before (a new part's first values).
+                        start.entry((cid.clone(), k.to_string())).or_insert(None);
+                        did[i].sets.push((cid.clone(), k.to_string(), v.clone()));
+                    },
+                    Diff::Tree(t) => for it in t.diff.iter() {
+                        match &it.action {
+                            loro::TreeExternalDiff::Create { .. } => did[i].made.push(it.target),
+                            loro::TreeExternalDiff::Move { parent, .. } => did[i].moved.push((it.target, *parent)),
+                            loro::TreeExternalDiff::Delete { .. } => did[i].gone.push(it.target),
+                        }
+                    },
+                    _ => did[i].other = true,
+                }
+            }
+        }
+    }
+    let tree = doc.get_tree("structure");
+    let alive = |t: &loro::TreeID| tree.contains(*t) && !tree.is_node_deleted(t).unwrap_or(true);
+    did.iter().map(|d| {
+        d.other
+            || d.made.iter().any(|t| alive(t))
+            || d.moved.iter().any(|(t, p)| alive(t) && tree.parent(*t).as_ref() == Some(p))
+            || d.gone.iter().any(|t| !alive(t))
+            || d.sets.iter().any(|(cid, k, v)| {
+                let Some(Container::Map(now)) = doc.get_container(cid.clone()) else { return false };
+                if now.is_deleted() || !same(&now.get(k), v) { return false; }
+                !start.get(&(cid.clone(), k.clone())).is_some_and(|was| same(was, v))
+            })
+    }).collect()
+}
+
 /// Values put back / things removed, and values someone changed since (left as they are).
 #[derive(Debug, Default, PartialEq)]
 pub struct Reverted { pub put: usize, pub kept: usize }

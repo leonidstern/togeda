@@ -305,8 +305,8 @@ everyone, so show Claude what it means to you.
 
 - In **Notes**, write a line that says **Words**, then one word a line, such
   as "dark: low end up, nothing bright over 8 kHz".
-- **Keep** and **Revert** on Claude's edits teach it too. Togeda remembers the
-  words you asked with, so "more energy" learns from what you kept.
+- **Revert** on Claude's edits teaches it too. Togeda remembers the words you
+  asked with, so "more energy" learns from what you kept and what you reverted.
 
 
 **Get feedback from anyone.** A director, a client or an artist hears one

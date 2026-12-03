@@ -168,3 +168,42 @@ fn make_a_project_with_agent_edits_for_the_screenshot() {
     agent.ed.tx("New track", |e| e.add_track("Pad", None, None));
     agent.save().unwrap();
 }
+
+#[test]
+fn what_an_ask_took_back_and_what_the_person_overwrote_is_not_left() {
+    use project::edit::agent_edits::{agent_edits, what_is_left};
+    use project::edit::TrackFields;
+    let tmp = tempfile::tempdir().unwrap();
+    let f = fixture::make_project(tmp.path(), "Left").unwrap();
+    let mut window = EditDoc::open_with(&f.togeda, "me", Env::fixed(1_700_000_000_000.0)).unwrap();
+    let mut agent = EditDoc::open_with(&f.togeda, "agent", Env::fixed(1_700_000_001_000.0)).unwrap();
+    let t = agent.song().tracks[0].id.clone();
+    let was = agent.song().tracks[0].volume_db;
+    let name = std::sync::Arc::new(std::sync::Mutex::new(String::new()));
+    let n2 = name.clone();
+    let _s = agent.ed.doc.subscribe_pre_commit(Box::new(move |p| { p.modifier.set_message(&n2.lock().unwrap()); true }));
+    let run = |agent: &mut EditDoc, what: &str, f: &dyn Fn(&mut EditDoc)| { *name.lock().unwrap() = format!("Claude: {what}"); f(agent); };
+    run(&mut agent, "mix Bass --volume -6", &|a| a.ed.set_track(&t, TrackFields { volume_db: Some(was - 6.0), ..Default::default() }));
+    run(&mut agent, "mix Bass --volume back", &|a| a.ed.set_track(&t, TrackFields { volume_db: Some(was), ..Default::default() }));
+    run(&mut agent, "mix Bass --volume -3", &|a| a.ed.set_track(&t, TrackFields { volume_db: Some(was - 3.0), ..Default::default() }));
+    run(&mut agent, "track Pad", &|a| { a.ed.add_track("Pad", None, None); });
+    agent.save().unwrap();
+    assert!(window.bring_in().unwrap());
+
+    let es = agent_edits(&window.ed.doc);
+    let left = |es: &[project::edit::agent_edits::AgentEdit], d: &EditDoc| -> Vec<(String, bool)> {
+        es.iter().map(|e| e.what.clone()).zip(what_is_left(&d.ed.doc, es)).collect()
+    };
+    assert_eq!(left(&es, &window), vec![
+        ("track Pad".to_string(), true),
+        ("mix Bass --volume -3".to_string(), true),
+        ("mix Bass --volume back".to_string(), false),
+        ("mix Bass --volume -6".to_string(), false),
+    ]);
+
+    // The person sets the fader themselves: the agent's −3 dB no longer shows.
+    window.ed.set_track(&t, TrackFields { volume_db: Some(was - 2.0), ..Default::default() });
+    let now = left(&es, &window);
+    assert_eq!(now[1], ("mix Bass --volume -3".to_string(), false));
+    assert!(now[0].1, "the new track is still there");
+}

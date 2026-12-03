@@ -1145,23 +1145,33 @@ for a plug-in. The clip's name bar says which one plays ("1 of 4").
 ### Agents' edits
 
 **See what an agent changed, and take it back.** When an agent edits the
-project (through Togeda's command line), its runs show in the Comments
-panel's **Chat** as one entry under the agent's name, for as long as they keep
-coming: what changed, in a few words, one thing a line ("New MIDI clip on Lead
-at bar 5", "Pad volume −6 dB"). An edit that changed notes or clips also leaves a
-pin on its track, and the entry links to it ("Lead, bars 5–8 ›"). A change to a
-fader or a plug-in has no pin: it's only in the Chat. **Show Steps** lists the
-commands the agent ran, one a line, for when you want the detail. **Listen**
-loops the bars they changed and plays them (an edit to Main plays from where you
-are). **Before** and **After** switch what you hear between the project without
-the agent's edits and with them, like two takes: notes, levels, plug-ins and
-tempo alike, in place and without saving anything. Flip them while it plays;
-playback never stops. Changed notes show as they were too. **Revert All** takes
-the edits back and **Keep All** keeps them; either one clears the entry and its
-pins. To keep one sound and revert another, open its pin: its card has
-**Revert** and **Keep** for that edit alone. Edit › **Revert Last Agent Edit**
-reverts the newest one. Anything you changed after the agent stays as you left
-it, and **Cmd+Z** brings the agent's edit back.
+project (through Togeda's command line), everything it did for one ask is one
+message from it in the Comments panel's **Chat**, right under what you asked.
+A terminal agent's runs are one message too, until you write again. The message
+says what changed in one line ("New track Pad, Bass volume −3 dB."). Only what
+is still in the project shows: if the agent tried −6 dB and then settled on
+−3 dB, you read −3 dB, and a run that leaves the project as it was shows
+nothing. While it works, one quiet line under your ask says what it's on
+("Claude is working · adding track Pad…"), with **Stop**. When it's done, that
+line becomes its message.
+
+![Claude's message for one ask](images/agent-chat.png)
+
+An edit that changed notes or clips also leaves a pin on its track, and the
+message links to it ("Lead, bars 5–8 ›"). A change to a fader or a plug-in has
+no pin: it's only in the Chat. **Listen** loops the bars they changed and plays
+them (an edit to Main plays from where you are). **Before** and **After** switch
+what you hear between the project without the agent's edits and with them, like
+two takes: notes, levels, plug-ins and tempo alike, in place and without saving
+anything. Flip them while it plays; playback never stops. Changed notes show as
+they were too. **Revert** takes the edits back, and the message says
+**Reverted**. There's no Keep: what you don't revert stays. **Show Steps**, in
+the message's **···** menu or its right-click menu, lists the commands the agent
+ran, one a line, for when you want the detail. To keep one sound and revert
+another, open its pin: its card has **Revert** for that edit alone.
+Edit › **Revert Last Agent Edit** reverts the newest one. Anything you changed
+after the agent stays as you left it, and **Cmd+Z** brings the agent's edit
+back.
 
 A project an agent made for you shows as one line until you edit it: "Made the
 project (12 steps)", not a line for each track and plug-in it added. **Revert** takes the whole project
