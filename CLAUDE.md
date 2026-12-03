@@ -1753,6 +1753,9 @@ auto-numbered split names, and pencil waveform repair.
   reads through `song_after`; `Work` (an edit's clips by id) borrows the song's ids and lists a lane only when asked.
   The `togeda` CLI's allocator is mimalloc (Leo 2026-12-01, "CLI only" after the Mac numbers: `info` 30 → 23 ms, same
   memory); the editor keeps the system allocator (it would hold about 20 MB more for 1 ms an edit): don't raise again.
+  The shipped `togeda` (npm, the app's Helpers/cli) builds with `--profile cli` (Leo 2026-12-03, "optimize it make it
+  smaller"): no debug info, stripped, fat LTO, size-optimized except Loro and the project read: 133 MB (16.6 stripped) → 12.6 MB
+  on Linux x64, reads as fast.
 - The web view goes from the Mac app (Leo 2026-12-01, "removing webview"): what the page keeps between launches
   (projects on this Mac, the sign-in session, per-person settings) goes through `appState` (web/src/appState.ts),
   never `localStorage` directly; in the Mac window the app keeps it in app-state.json (bridge services/AppState.h) for
