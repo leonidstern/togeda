@@ -184,8 +184,12 @@ impl DevicePanel {
         let Some(t) = self.any_track(&b.track, cx) else { self.blank = None; return };
         // A changed device taken off the track takes its chat with it.
         if let Some(c) = &b.change { if !t.fx.iter().any(|s| s.key == c.key) { self.blank = None; return; } }
-        if !b.running { return; }
         let Some(thread) = b.thread.clone() else { return };
+        // A run asked on the same thread from the Chat shows here too: Send waits for it like for its own.
+        if !b.running {
+            if self.doc.read(cx).agent_working(&thread) { if let Some(b) = self.blank.as_mut() { b.running = true; b.said = None; } }
+            return;
+        }
         let changing = b.change.is_some();
         if !changing && editor_core::devices::new_device_on(&t, &b.before) { self.blank = None; return; }
         let d = self.doc.read(cx);

@@ -1412,6 +1412,13 @@ mod tests {
         // The run ends (nothing working on the thread): the chat stays open for the next change, with nothing to warn.
         panel.update(cx, |p, cx| p.settle_blank(cx));
         assert_eq!(panel.read_with(cx, |p, _| p.blank.as_ref().map(|b| (b.running, b.said.clone()))), Some((false, None)));
+        // A follow-up asked on the same thread from the Chat: the card shows it working and Send waits for it.
+        doc.update(cx, |d, _| { d.agent.working.insert(th.clone(), Default::default()); });
+        panel.update(cx, |p, cx| p.settle_blank(cx));
+        assert_eq!(panel.read_with(cx, |p, _| p.blank.as_ref().map(|b| b.running)), Some(true));
+        doc.update(cx, |d, _| { d.agent.working.remove(&th); });
+        panel.update(cx, |p, cx| p.settle_blank(cx));
+        assert_eq!(panel.read_with(cx, |p, _| p.blank.as_ref().map(|b| (b.running, b.said.clone()))), Some((false, None)));
         // The project turned Read-only while the chat was open: Send posts nothing and says why.
         doc.update(cx, |d, _| d.read_only = true);
         let replies = doc.read_with(cx, |d, _| d.edit.ed.threads().iter().find(|t| t.id == th).map(|t| t.replies.len()));
