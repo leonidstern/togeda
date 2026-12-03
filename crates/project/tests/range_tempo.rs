@@ -108,6 +108,19 @@ fn delete_and_insert_time_refuse_while_the_tempo_track_is_protected() {
     assert_ne!(ed.song().tempo.as_ref().unwrap().points, was);
 }
 
+#[test]
+fn section_copies_and_deletes_refuse_while_the_tempo_track_is_protected() {
+    let mut ed = ramp_song();
+    ed.set_protected(&["tempo".to_string()], true, "Anna");
+    let was = ed.song().tempo.as_ref().unwrap().points.clone();
+    let mk = ed.add_marker(2.0 * BAR, "Verse");
+    assert!(ed.copy_song_range(2.0 * BAR, 4.0 * BAR, 4.0 * BAR, None).is_none());
+    ed.delete_song_range(Some(&mk), 2.0 * BAR, 4.0 * BAR);
+    let s = ed.song();
+    assert_eq!(s.tempo.as_ref().unwrap().points, was);
+    assert!(s.markers.iter().any(|m| m.id == mk), "the section stays");
+}
+
 fn sig_bar(ed: &Editor) -> f64 { ed.song().tempo.as_ref().unwrap().sigs[0].bar }
 
 #[test]

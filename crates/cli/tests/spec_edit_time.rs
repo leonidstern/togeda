@@ -91,6 +91,14 @@ fn tempo_changes_after_the_point_move_with_the_time() {
     let l = e.go("tempo", &[]).out;
     assert!(l.contains("9.1.1: 140 BPM"), "{l}");
 }
+// TIME-4, COM dry runs
+#[test]
+fn a_dry_run_of_a_time_edit_lists_the_tempo_changes_it_moves() {
+    let e = Env::new("time4d");
+    e.go("tempo", &["7=140"]);
+    let r = e.go("time", &["insert", "--at", "3", "--bars", "2", "--dry-run"]);
+    assert!(r.out.contains("tempo changes"), "{}", r.out);
+}
 // TIME-5
 #[test]
 fn time_with_missing_or_bad_arguments_is_a_usage_error() {

@@ -289,6 +289,17 @@ fn auto_clear_removes_the_lane_and_a_range_removes_the_points_inside_it() {
 }
 // AUTO-5
 #[test]
+fn clearing_an_empty_range_is_a_usage_error_and_changes_nothing() {
+    let e = Env::new("auto5z");
+    two_tracks(&e);
+    e.go("auto", &["Kick", "vol", "1=0!", "3=6", "5=6"]);
+    let was = lane(&e, "Kick", "vol");
+    let r = e.t("auto", &["Kick", "vol", "--clear", "--from", "3", "--to", "3"]);
+    assert_eq!(r.code, 2, "{}", r.all());
+    assert_eq!(lane(&e, "Kick", "vol"), was);
+}
+// AUTO-5
+#[test]
 fn clearing_a_range_keeps_the_line_outside_by_points_at_the_edges() {
     let e = Env::new("auto5e");
     two_tracks(&e);

@@ -285,6 +285,7 @@ fn conform(o: &mut Open, a: &Args) -> Result<Out> {
         let c = compare_cuts(&read_prints(&tmp.join("old.prints"))?, &read_prints(&tmp.join("new.prints"))?, fps, &vcuts);
         let base = file.file_name().map_or(String::new(), |f| f.to_string_lossy().to_string());
         if unchanged(&c) { o.read_only = true; return Ok(Out::Text(format!("{base} has the same picture as {old_name}, frame for frame: nothing to conform"))); }
+        if o.ed.time_shut() { bail!("conform moves every track and the tempo map: a protected track or tempo track stops it (unprotect it first); nothing saved"); }
         let id = o.ed.new_id();
         let size = std::fs::metadata(&file).map(|m| m.len() as f64).unwrap_or(0.0);
         let video = serde_json::json!({ "id": id, "name": base, "size": size, "dur": g(&v, "dur"), "w": g(&v, "w"), "h": g(&v, "h"), "tc": js_round(g(&v, "tc") * fps), "by": if o.agent.is_empty() { "Agent".to_string() } else { o.agent.clone() } });

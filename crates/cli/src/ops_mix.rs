@@ -646,6 +646,7 @@ fn auto(o: &mut Open, a: &Args) -> Result<Out> {
         if hold { holds.push(tk); }
         put.push(AutoPut { id: None, tick: tk, v: n, sub: None });
     }
+    if a.has("clear") && from.is_finite() && from == to { return Err(crate::util::usage("auto --clear: --to must be after --from")); }
     let mut remove = remove;
     let lane_pts: Vec<togeda_project::types::AutoPt> = sg.auto_lanes.iter().find(|l| l.node == node && l.target == target).map_or(vec![], |l| l.pts.clone());
     // A point where the lane has one replaces it (AUTO-3).

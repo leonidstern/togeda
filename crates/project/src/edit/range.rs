@@ -19,6 +19,9 @@ impl Editor {
     pub fn has_written_auto(&self) -> bool { self.doc.get_map("autoWr").keys().next().is_some() }
 
     /// True (and `refused` noted) when any track is protected: song-wide time edits wait until none is.
+    /// Song-wide time edits (Insert Silence, Delete Time, section copies, Conform) wait while any track or the tempo
+    /// track is protected: they move every track's material and the tempo map.
+    pub fn time_shut(&mut self) -> bool { self.any_shut() || self.shut("tempo") }
     pub(super) fn any_shut(&mut self) -> bool {
         let ids: Vec<String> = self.song().tracks.iter().map(|t| t.id.clone()).collect();
         ids.iter().any(|id| self.shut(id))
@@ -98,7 +101,7 @@ impl Editor {
 
     /// Insert Silence: `len` ticks of nothing at tick `s` in the whole song. One commit.
     pub fn insert_time(&mut self, s: f64, len: f64) {
-        if self.any_shut() || self.shut("tempo") { return; }
+        if self.time_shut() { return; }
         let len = js_round(len);
         if len <= 0.0 { return; }
         self.settle_auto_all();
@@ -188,7 +191,7 @@ impl Editor {
     /// Delete Time: takes ticks [s, e) out of the whole song. Audio in it goes from every track and take lane;
     /// clips, automation points, sections and time comments after it move up. One commit.
     pub fn delete_time(&mut self, s: f64, e: f64) {
-        if self.any_shut() || self.shut("tempo") { return; }
+        if self.time_shut() { return; }
         let len = js_round(e - s);
         if len <= 0.0 { return; }
         self.settle_auto_all();
@@ -293,7 +296,7 @@ impl Editor {
     }
     /// Copy Section, with the take lanes' clips too when `takes` (Conform moves a shot's takes with it).
     pub(super) fn copy_range(&mut self, s: f64, e: f64, to: f64, marker: Option<&Marker>, takes: bool) -> Option<String> {
-        if self.any_shut() { return None; }
+        if self.time_shut() { return None; }
         let len = js_round(e - s);
         if len <= 0.0 { return None; }
         self.settle_auto_all();
@@ -324,7 +327,7 @@ impl Editor {
 
     /// Delete Section: the marker and its time from the whole song. One commit.
     pub fn delete_song_range(&mut self, marker: Option<&str>, s: f64, e: f64) {
-        if self.any_shut() || js_round(e - s) <= 0.0 { return; }
+        if self.time_shut() || js_round(e - s) <= 0.0 { return; }
         if let Some(id) = marker { let _ = self.doc.get_map("markers").delete(id); self.touch(); }
         self.delete_time(s, e);
     }

@@ -223,6 +223,11 @@ pub fn looking(o: &Open, s: &Song) -> J {
                 }
             }
         }
+        // The tempo and meter maps, so a time edit that only moves them still shows as a change.
+        if let Some(tm) = s.tempo.as_ref() {
+            m.push(("tempoMap".into(), arr(tm.points.iter().map(|p| s_(&format!("{} {} BPM{}", bar(s, p.tick), num(p.bpm), if p.ramp { " ramp" } else { "" }))).collect())));
+            m.push(("meterMap".into(), arr(tm.sigs.iter().map(|x| s_(&format!("{} {}/{}", bar(s, tm.tick_of_bar(x.bar)), x.n, x.d))).collect())));
+        }
         let cl = crate::comments::list_comments(s, o.ed.comments.as_ref(), true, None);
         if let J::Arr(a) = &cl {
             if !a.is_empty() {
@@ -298,6 +303,8 @@ pub fn changes(a: &J, b: &J) -> Vec<Change> {
     field(&mut out, "name".into(), a.get("name"), b.get("name"));
     field(&mut out, "bpm".into(), a.get("bpm"), b.get("bpm"));
     field(&mut out, "signature".into(), a.get("sig"), b.get("sig"));
+    field(&mut out, "tempo changes".into(), a.get("tempoMap"), b.get("tempoMap"));
+    field(&mut out, "meter changes".into(), a.get("meterMap"), b.get("meterMap"));
     field(&mut out, "scale".into(), a.get("scale"), b.get("scale"));
     field(&mut out, "Main volumeDb".into(), a.get("main").and_then(|m| m.get("volumeDb")), b.get("main").and_then(|m| m.get("volumeDb")));
     field(&mut out, "Main automation".into(), a.get("main").and_then(|m| m.get("automation")), b.get("main").and_then(|m| m.get("automation")));
