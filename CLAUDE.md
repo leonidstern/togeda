@@ -635,6 +635,8 @@ follow, add one line here in the same PR.
   and the song's audio still loading; a missing plug-ins bar on open plus a
   list in the Audio menu (information only); Share shows the project address
   with Copy Link after Invite.
+- Duplicate Track names the copy as the Finder does (Leo 2026-12-03, "Bass copy" on the card): "Bass copy", then
+  "Bass copy 2"; a copy of "Bass copy 2" is "Bass copy 3" (`trackcopy::DUPLICATE`).
 - Tracks between projects and versions QoL (Leo 2026-10-29, package 2): one
   copier, `Model.copyTracksFrom` (`arrange/trackCopy.ts`), for Bring Back
   Tracks… (a version card's ··· menu and the Preview banner; deleted-since

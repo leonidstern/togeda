@@ -18,12 +18,29 @@ pub struct CopyOpts {
     pub shift: f64,
     /// Only the source's ticks [s, e): clips cut to fit (take lanes left out), automation points inside.
     pub range: Option<(f64, f64)>,
-    /// Added to a name this project already has, e.g. " (Mix v3)"; else the name gets " 2".
+    /// Added to a name this project already has, e.g. " (Mix v3)" or Duplicate Track's [`DUPLICATE`]; a name still
+    /// taken then gets " 2", " 3" and on ("Bass copy 2"). Without a suffix the name gets " 2".
     pub suffix: String,
     /// The new tracks go right after this one, else at the end.
     pub after: Option<String>,
     /// The groups they are in come too, holding them (Save as New Project); otherwise they land at the top.
     pub groups: bool,
+}
+
+/// Duplicate Track's suffix, as the Mac's Finder names a copy (Leo 2026-12-03): "Bass copy", then "Bass copy 2"; a copy
+/// of "Bass copy 2" is "Bass copy 3", not "Bass copy 2 copy".
+pub const DUPLICATE: &str = " copy";
+
+/// "Bass copy 2" as "Bass" when copies are named with `suffix` " copy": the name the next copy counts from.
+/// A Duplicate's root and the copy number it already has ("Bass copy 2" is ("Bass", 2), "Bass copy" ("Bass", 1),
+/// "Bass" ("Bass", 0)); other suffixes keep the name whole.
+fn copy_root<'a>(name: &'a str, suffix: &str) -> (&'a str, usize) {
+    if suffix != DUPLICATE { return (name, 0); }
+    let (base, n) = match name.rsplit_once(' ') {
+        Some((b, n)) if !n.is_empty() && n.len() <= 9 && n.bytes().all(|c| c.is_ascii_digit()) => (b, n.parse().unwrap_or(1)),
+        _ => (name, 1),
+    };
+    match base.strip_suffix(DUPLICATE).filter(|r| !r.is_empty()) { Some(r) => (r, n), None => (name, 0) }
 }
 
 /// What came in: the new audio tracks (in order), the sends that had no return to go to, and which new track and
@@ -126,9 +143,21 @@ impl Editor {
         let mut fresh: HashMap<String, String> = HashMap::new();
         let mut names: std::collections::HashSet<String> = here.tracks.iter().map(|t| t.name.clone()).collect();
         let mut name_of = |name: &str| {
-            let mut n = if names.contains(name) && !o.suffix.is_empty() { format!("{name}{}", o.suffix).chars().take(64).collect() } else { name.to_string() };
-            let mut i = 2;
-            while names.contains(&n) { n = format!("{} {i}", name.chars().take(58).collect::<String>()); i += 1; }
+            if !names.contains(name) { names.insert(name.to_string()); return name.to_string(); }
+            // The whole suffix and a number always fit in 64 characters: the root gives way.
+            let (root, from) = copy_root(name, &o.suffix);
+            // Numbering goes on from the copy's own number: a copy of "Bass copy 2" is "Bass copy 3" or later.
+            // The number is never cut, so every candidate differs and the search ends.
+            let label = |i: usize| {
+                let num = if i == 1 { String::new() } else { format!(" {i}") };
+                let room = 64usize.saturating_sub(num.chars().count());
+                let keep = room.saturating_sub(o.suffix.chars().count()).max(8);
+                let body: String = root.chars().take(keep).chain(o.suffix.chars()).take(room).collect();
+                body + &num
+            };
+            let mut i = from + 1;
+            while names.contains(&label(i)) { i += 1; }
+            let n = label(i);
             names.insert(n.clone());
             n
         };

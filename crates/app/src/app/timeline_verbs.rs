@@ -488,7 +488,7 @@ impl Timeline {
                     let scratch = project::edit::Editor::new(e.doc.fork(), None, "duplicate", project::edit::Env::real());
                     let mut out = vec![];
                     for t in &ids {
-                        let c = e.copy_tracks_from(&scratch, &project::edit::trackcopy::CopyOpts { ids: vec![t.clone()], after: Some(t.clone()), ..Default::default() });
+                        let c = e.copy_tracks_from(&scratch, &project::edit::trackcopy::CopyOpts { ids: vec![t.clone()], after: Some(t.clone()), suffix: project::edit::trackcopy::DUPLICATE.into(), ..Default::default() });
                         out.extend(c.tracks);
                     }
                     out

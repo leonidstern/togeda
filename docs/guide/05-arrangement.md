@@ -576,7 +576,7 @@ track. A MIDI track's header says **MIDI**.
 - Clips move and paste only onto tracks of their kind. Dragged over the other
   kind of track, a clip stays on its own track.
 - **Duplicate Track** (**Option+Shift+D**, or right-click a header) adds a
-  copy right under the track, named like "Bass.dup1", as Pro Tools does. The
+  copy right under the track, named like "Bass copy", as the Finder names a copy (then "Bass copy 2"). The
   copy has the track's clips, takes, Session View clips, plug-ins with their
   settings, racks, sends, Input and Output, automation, volume, pan and
   color. **Cmd+D** with a track selected and no clips or time selected
