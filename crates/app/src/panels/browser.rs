@@ -473,7 +473,7 @@ impl BrowserPanel {
     fn load_library(&mut self, cx: &mut Context<Self>) {
         use super::state::MyLibrary;
         let Some(live) = self.live.as_ref().and_then(|l| l(cx)) else {
-            self.lib.update(cx, |l, cx| { l.my_library = MyLibrary::Failed("My Library needs the Togeda app, which isn't connected.".into()); cx.notify() });
+            self.lib.update(cx, |l, cx| { l.my_library = MyLibrary::Failed(super::audio::needs_engine("My Library")); cx.notify() });
             return;
         };
         if self.lib.read(cx).my_library == MyLibrary::Loading { return; }
@@ -508,7 +508,7 @@ impl BrowserPanel {
         use editor_core::browse::{Playing, Sound};
         if self.playing.as_ref().is_some_and(|p| p.key == it.key) { return self.stop_preview(cx); }
         let Some(mut sound) = Self::sound_of(&it.what) else { return };
-        let Some(live) = self.live.as_ref().and_then(|l| l(cx)) else { return self.say("Preview needs the Togeda app, which isn't connected.", cx) };
+        let Some(live) = self.live.as_ref().and_then(|l| l(cx)) else { return self.say(&super::audio::needs_engine("Preview"), cx) };
         let (key, title, lib_file) = (it.key.clone(), it.title.clone(), if let What::LibFile(f) = &it.what { Some(f.clone()) } else { None });
         self.playing = Some(Playing { key: key.clone(), title: title.clone(), at_ms: super::now_ms(), delay_s: 0.0, secs: 0.0 });
         cx.notify();
@@ -1398,7 +1398,7 @@ impl BrowserPanel {
                 MyLibrary::Loading | MyLibrary::NotLoaded => "Loading…".into(),
                 MyLibrary::Got(_) => editor_core::browse::LIBRARY_EMPTY.into(),
             },
-            Section::Plugins if !lib.app => "The Togeda app isn't connected.".into(),
+            Section::Plugins if !lib.app => super::audio::ENGINE_DOWN.into(),
             s => empty_text(s).into(),
         }
     }

@@ -81,7 +81,7 @@ impl Shell {
             Ok(x) => x,
             Err(e) => return self.say(cx, e),
         };
-        let Some(live) = self.timeline.read(cx).live() else { return self.say(cx, "Lock to This Mac is kept by the Togeda app, which isn't connected.") };
+        let Some(live) = self.timeline.read(cx).live() else { return self.say(cx, crate::panels::audio::needs_engine("Lock to This Mac")) };
         let shared = self.timeline.read(cx).shared.clone();
         cx.spawn(async move |_, _| {
             let l = live.clone();

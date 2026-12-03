@@ -141,7 +141,7 @@ impl ShareSheet {
     /// Runs `work` on the app connection's runtime and hands its answer back to the sheet.
     fn run<T: Send + 'static, F: Future<Output = T> + Send + 'static>(&mut self, cx: &mut Context<Self>, work: impl FnOnce(applink::Client, Site) -> F, then: impl FnOnce(&mut Self, T, &mut Context<Self>) + 'static) {
         let Some(live) = (self.live)(cx) else {
-            self.stage = Stage::Problem("Sharing needs the Togeda app, which isn't connected.".into());
+            self.stage = Stage::Problem(super::audio::needs_engine("Sharing"));
             return cx.notify();
         };
         let job = live.handle.spawn(work(live.client.clone(), self.site.clone()));

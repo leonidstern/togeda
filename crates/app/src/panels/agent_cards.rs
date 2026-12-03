@@ -61,7 +61,8 @@ fn card(doc: &Entity<Doc>, es: &[AgentEdit], cx: &App) -> gpui::AnyElement {
                 .on_click(move |_, _, cx| doc.update(cx, |_, cx| cx.emit(DocEvent::Show { tick })))
         }))
         .when(open, |d| d.children(steps.into_iter().map(|s| div().text_size(px(theme::T_XS)).text_color(theme::c(theme::FG_3)).child(s))))
-        .child(div().text_size(px(theme::T_XS)).text_color(theme::c(theme::FG_3)).child(super::ago(newest.at, super::now_ms())))
+        // A run whose commits carry no time (older `togeda new`) says nothing rather than "20790 days ago".
+        .when(newest.at > 0.0, |d| d.child(div().text_size(px(theme::T_XS)).text_color(theme::c(theme::FG_3)).child(super::ago(newest.at, super::now_ms()))))
         .child(
             div().flex().flex_wrap().items_center().gap(theme::sp(1.5))
                 .child(Push::new(SharedString::from(format!("listen-{key}")), "Listen").small().on_click(move |_, _, cx| doc_l.update(cx, |d, cx| d.listen_edits(&ids_l, cx))))

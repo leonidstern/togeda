@@ -33,7 +33,7 @@ impl Timeline {
         want.sort();
         want.dedup();
         if want.is_empty() { return self.hit_now(dir, extend, &Found::new(), cx); }
-        let Some(live) = self.live() else { return self.tell("The hits are found in the Togeda app: open the project there.") };
+        let Some(live) = self.live() else { return self.tell(crate::panels::audio::needs_engine("Finding hits")) };
         cx.spawn(async move |this, cx| {
             let got = live.analysis(want).await;
             let _ = this.update(cx, |t, cx| match got {

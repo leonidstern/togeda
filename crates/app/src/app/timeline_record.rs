@@ -30,7 +30,7 @@ impl Timeline {
         if self.midi_rec.is_none() && self.rec_busy { return; }
         if self.midi_record(cx) { return; }
         let Some(doc) = self.doc.clone() else { return };
-        let Some(live) = self.live() else { return self.say("Recording needs the Togeda app") };
+        let Some(live) = self.live() else { return self.say(crate::panels::audio::needs_engine("Recording")) };
         let (song, selected) = { let d = doc.read(cx); (d.song.clone(), d.selected_track.clone()) };
         let armed = self.mix.read(cx).armed.clone();
         let Some(track) = record::target(&song, armed.as_deref(), selected.as_deref()) else {
@@ -123,8 +123,8 @@ impl Timeline {
 
     /// Panic (recs 28): every instrument lets go of every note and every plug-in's tail is cut; playback goes on.
     pub(in crate::app) fn panic(&mut self, _cx: &mut Context<Self>) {
-        let Some(live) = self.live() else { return self.say("Panic needs the Togeda app") };
-        self.say(if live.panic() { "All notes off" } else { "The Togeda app isn't connected" });
+        let Some(live) = self.live() else { return self.say(crate::panels::audio::needs_engine("Panic")) };
+        self.say(if live.panic() { "All notes off" } else { crate::panels::audio::ENGINE_DOWN });
     }
 
     /// The app ended the take because the disk filled up (recs 17): stop and keep what was recorded, as Stop would.
