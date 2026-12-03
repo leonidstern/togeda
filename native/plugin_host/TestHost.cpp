@@ -191,7 +191,11 @@ class TestSynth final : public Plugin {
 public:
     int latency() override { return 0; }
     double tailSeconds() override { return 0; }
-    void reset() override { std::fill(std::begin(on_), std::end(on_), 0.0); volume_ = 1.0f; bend_ = 0.0; }
+    void reset() override {
+        std::fill(std::begin(on_), std::end(on_), 0.0);
+        std::fill(std::begin(kept_), std::end(kept_), false);
+        volume_ = 1.0f, bend_ = 0.0, sustain_ = false;
+    }
     bool instrument() const override { return true; }
     void midi(const MidiEvent* e, int n) override { ev_ = e, nev_ = n; }
     bool process(float* left, float* right, int frames, const BlockTime& t) override {
@@ -205,6 +209,16 @@ public:
             for (; e < nev_ && ev_[e].frame <= i; ++e) {
                 const int kind = ev_[e].status & 0xF0, key = ev_[e].data1 & 0x7F;
                 if (kind == 0xB0 && key == 7) { volume_ = float(ev_[e].data2 & 0x7F) / 127.0f; continue; }  // CC7 Volume
+                if (kind == 0xB0 && key == 64) {  // CC64 Sustain: notes let go of while it's down end when it's up
+                    sustain_ = (ev_[e].data2 & 0x7F) >= 64;
+                    if (!sustain_)
+                        for (int k = 0; k < 128; ++k)
+                            if (kept_[k]) on_[k] = 0, kept_[k] = false;
+                    continue;
+                }
+                if (kind == 0x80 || (kind == 0x90 && ev_[e].data2 == 0)) {
+                    if (sustain_ && on_[key] > 0) { kept_[key] = true; continue; }
+                }
                 if (kind == 0xE0) { bend_ = (double((ev_[e].data2 & 0x7F) << 7 | key) - 8192.0) / 8192.0 * 2.0; continue; }  // ±2 semitones
                 if (kind != 0x90 && kind != 0x80) continue;
                 on_[key] = kind == 0x90 && ev_[e].data2 > 0 ? std::pow(2.0, (key - 69) / 12.0) * 440.0 / t.rate : 0.0;
@@ -230,6 +244,7 @@ public:
 
 private:
     double on_[128] = {}, ph_[128] = {}, bend_ = 0.0;  // bend in semitones
+    bool kept_[128] = {}, sustain_ = false;            // notes the sustain pedal keeps on
     float volume_ = 1.0f;
     const MidiEvent* ev_ = nullptr;
     int nev_ = 0;

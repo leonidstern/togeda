@@ -718,11 +718,13 @@ private:
     uint32_t late_ = 0;    // chain thread: a block sent but given up on, its answer not taken yet
     std::chrono::steady_clock::time_point sentAt_{};  // chain thread: when the last block went
     // Chain thread: what goes with the next block sent (copied into the shared block then).
-    // Drops held controller events (CC, pressure, pitch bend) that a later one of the same kind replaces; false
-    // when nothing could go.
+    // Drops held controller events (CC other than pedals and mode messages, pressure, pitch bend) that a later one of
+    // the same kind replaces; false when nothing could go.
     bool squeeze() {
         auto key = [](const MidiEvent& m) {
             const int kind = m.status & 0xF0;
+            // Pedals (64-69) and channel mode messages (120+) change what notes do: each one stays.
+            if (kind == 0xB0 && ((m.data1 >= 64 && m.data1 <= 69) || m.data1 >= 120)) return -1;
             if (kind == 0xB0 || kind == 0xA0) return (m.status << 8) | m.data1;
             if (kind == 0xD0 || kind == 0xE0) return m.status << 8;
             return -1;
