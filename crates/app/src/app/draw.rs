@@ -3,7 +3,7 @@
 use super::{PIN_R, BEATS_PER_BAR, CELL, CELL_H, Data, HEADER_W, LAUNCH, LauncherOv, Overlay, RULER_H, View};
 use gpui::{
     App, Bounds, ContentMask, Corners, Edges, Font, Hsla, Pixels, TextAlign, TextRun, Window, fill,
-    point, px, quad, size, transparent_black, BorderStyle,
+    point, px, quad, transparent_black, BorderStyle,
 };
 use crate::kit::theme::{self, T_MICRO, T_SM, T_XS};
 use crate::{lanes, samples};
@@ -64,9 +64,7 @@ fn outline(window: &mut Window, x: f32, y: f32, w: f32, h: f32, c: Hsla) {
     window.paint_quad(fill(rect(x + w - t, y, t, h), c));
 }
 
-fn rect(x: f32, y: f32, w: f32, h: f32) -> Bounds<Pixels> {
-    Bounds::new(point(px(x), px(y)), size(px(w), px(h)))
-}
+use crate::kit::bounds as rect;
 
 fn text_font() -> Font {
     theme::ui_font()
@@ -967,15 +965,7 @@ fn paint_brace(window: &mut Window, cx: &mut App, l: &crate::looping::Loop, pick
         text(window, cx, &label, (a + b - lw) / 2.0, top - 2.0, theme::T_MICRO, hex(if l.on { theme::PAGE } else { theme::RULER_TEXT }));
     }
 }
-/// A launch triangle pointing right, `s` px tall, its top-left at (x, y).
-fn tri(window: &mut Window, x: f32, y: f32, s: f32, color: Hsla) {
-    let mut pb = gpui::PathBuilder::fill();
-    pb.move_to(point(px(x), px(y)));
-    pb.line_to(point(px(x + s * 0.85), px(y + s / 2.0)));
-    pb.line_to(point(px(x), px(y + s)));
-    pb.close();
-    if let Ok(p) = pb.build() { window.paint_path(p, color); }
-}
+use crate::kit::toggle::tri;
 /// `s` in lines of at most `w` px, broken between words, at most `most` lines (the last takes the rest; a single word
 /// wider than `w` stays whole and the clip's edge cuts it).
 pub(super) fn wrap_lines(window: &mut Window, s: &str, size: f32, w: f32, most: usize) -> Vec<String> {
@@ -996,14 +986,7 @@ pub(super) fn wrap_lines(window: &mut Window, s: &str, size: f32, w: f32, most: 
 
 /// A name in at most two lines of `w` px, broken between words (no "…": Leo).
 fn wrap2(window: &mut Window, s: &str, size: f32, w: f32) -> Vec<String> {
-    let mut width = |t: &str| text_width(window, t, size);
-    if width(s) <= w { return vec![s.to_string()]; }
-    let words: Vec<&str> = s.split(' ').collect();
-    for k in (1..words.len()).rev() {
-        let a = words[..k].join(" ");
-        if width(&a) <= w { return vec![a, words[k..].join(" ")]; }
-    }
-    vec![s.to_string()]
+    crate::kit::glyph::wrap_two(s, w, false, |t| text_width(window, t, size))
 }
 
 #[allow(clippy::too_many_arguments)]

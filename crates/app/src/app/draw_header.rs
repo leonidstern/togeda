@@ -8,7 +8,7 @@ use crate::header::{self as hd, Painted};
 use crate::inserts::{self, Kind, Line};
 use crate::kit::theme::T_MICRO;
 
-fn r4(r: (f32, f32, f32, f32)) -> Bounds<Pixels> { rect(r.0, r.1, r.2, r.3) }
+use crate::kit::bounds4 as r4;
 fn boxed(window: &mut Window, r: (f32, f32, f32, f32), color: Hsla) {
     window.paint_quad(quad(r4(r), Corners::all(px(theme::R1)), color, Edges::default(), transparent_black(), BorderStyle::default()));
 }
@@ -294,15 +294,5 @@ pub(super) fn paint_main(window: &mut Window, cx: &mut App, i: &HeadIn, checks: 
 /// A name in at most two lines of `w` px in Medium, broken between words; a word too long for a line breaks anywhere
 /// (the web's `overflow-wrap: anywhere`).
 fn wrap2m(window: &mut Window, s: &str, w: f32) -> Vec<String> {
-    if width_m(window, s, T_SM) <= w { return vec![s.to_string()]; }
-    let words: Vec<&str> = s.split(' ').collect();
-    for k in (1..words.len()).rev() {
-        let a = words[..k].join(" ");
-        if width_m(window, &a, T_SM) <= w { return vec![a, words[k..].join(" ")]; }
-    }
-    // One long word: as many letters as fit on the first line, the rest on the second.
-    let chars: Vec<char> = s.chars().collect();
-    let mut n = chars.len();
-    while n > 1 && width_m(window, &chars[..n].iter().collect::<String>(), T_SM) > w { n -= 1; }
-    vec![chars[..n].iter().collect(), chars[n..].iter().collect()]
+    crate::kit::glyph::wrap_two(s, w, true, |t| width_m(window, t, T_SM))
 }

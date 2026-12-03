@@ -12,7 +12,7 @@ use gpui::{px, quad, transparent_black, App, BorderStyle, Context, Corners, Edge
 type R = (f32, f32, f32, f32);
 /// What an insert menu's item does to the timeline.
 type MenuAct = Box<dyn Fn(&mut Timeline, &mut Context<Timeline>)>;
-fn rect(r: R) -> gpui::Bounds<gpui::Pixels> { gpui::Bounds { origin: gpui::point(px(r.0), px(r.1)), size: gpui::size(px(r.2), px(r.3)) } }
+use crate::kit::bounds4 as rect;
 fn boxed(window: &mut Window, r: R, color: impl theme::Tok, small: bool) {
     let c = if small { Corners::all(px(theme::R1)) } else { Corners::all(px(theme::R2)) };
     window.paint_quad(quad(rect(r), c, hex(color), Edges::default(), transparent_black(), BorderStyle::default()));

@@ -5,7 +5,7 @@
 use super::{Timeline, BEATS_PER_BAR, MIN_PPB};
 use crate::kit::theme;
 use crate::overview::{self, Grab};
-use gpui::{canvas, div, fill, point, prelude::*, px, size, AnyElement, Bounds, Context, Hsla, MouseButton, MouseDownEvent,
+use gpui::{canvas, div, fill, prelude::*, px, AnyElement, Bounds, Context, Hsla, MouseButton, MouseDownEvent,
     MouseMoveEvent, MouseUpEvent, Pixels};
 use std::{cell::Cell, rc::Rc};
 
@@ -22,7 +22,7 @@ struct Picture {
     total: f64,
 }
 
-fn rect(x: f32, y: f32, w: f32, h: f32) -> Bounds<Pixels> { Bounds { origin: point(px(x), px(y)), size: size(px(w), px(h)) } }
+use crate::kit::bounds as rect;
 
 impl Timeline {
     /// The lanes' width in px.

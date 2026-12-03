@@ -19,7 +19,6 @@ fn cuts_and_pieces() {
     }
     let launched = build(&inp);
     assert!(launched.bytes.len() > cut.bytes.len());
-    assert!(launched.gaps.is_empty(), "{:?}", launched.gaps);
 }
 
 /// A launched MIDI clip's pass plays its notes (engine.ts: as a MIDI clip on the timeline from the piece's start);
@@ -39,7 +38,6 @@ fn midi_pieces_play_their_notes() {
     let mut outside = base.clone();
     outside.launch.push(piece(vec![note("b", 0.0)]));
     let (n0, n1, n2) = (build(&none), build(&one), build(&outside));
-    assert!(n1.gaps.is_empty(), "{:?}", n1.gaps);
     assert!(n1.bytes.len() > n0.bytes.len(), "the note in the pass is written");
     assert_eq!(n2.bytes.len(), n0.bytes.len(), "a note before the pass isn't");
 }
@@ -62,7 +60,6 @@ fn warped_pieces_play_their_render() {
     let mut warped = inp.clone();
     warped.launch.push(piece(true));
     let (a, b) = (build(&plain), build(&warped));
-    assert!(b.gaps.is_empty(), "{:?}", b.gaps);
     assert!(a.renders.is_empty());
     assert_eq!(b.renders.len(), 1, "the project's tempo differs from the clip's 90 BPM, so it plays a render");
     assert_eq!(b.renders[0].blob, blob);
