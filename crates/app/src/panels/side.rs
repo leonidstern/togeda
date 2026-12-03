@@ -432,13 +432,12 @@ impl SidePanel {
         let at_bottom = f32::from(max + off) < 24.0;
         let (seen, seen_msgs) = self.chat_seen.replace((count, msgs.len()));
         let mine = msgs.len() > seen_msgs && msgs.last().is_some_and(|m| m.mine);
-        if count > seen || (seen == 0 && !status.is_empty()) {
-            if at_bottom || mine || seen == 0 { self.chat_scroll.scroll_to_bottom(); self.chat_behind.set(false); } else {
-                self.chat_behind.set(true);
-                // A reader scrolled up keeps the same first message: the limit grows by what came in.
-                self.chat_limit.set(self.chat_limit.get() + msgs.len().saturating_sub(seen_msgs));
-            }
+        let following = at_bottom || mine || seen == 0;
+        if count > seen || msgs.len() > seen_msgs || (seen == 0 && !status.is_empty()) {
+            if following { self.chat_scroll.scroll_to_bottom(); self.chat_behind.set(false); } else { self.chat_behind.set(true); }
         } else if at_bottom { self.chat_behind.set(false); }
+        // Messages counted on their own: an agent edit kept or reverted while a message comes leaves `count` the same.
+        self.chat_limit.set(limit_after(self.chat_limit.get(), seen_msgs, msgs.len(), following));
         // Only the newest messages are drawn; the rest wait behind Show Earlier Messages.
         let earlier = msgs.len().saturating_sub(self.chat_limit.get());
         let more_btn = (earlier > 0).then(|| {
@@ -753,8 +752,23 @@ impl Render for SidePanel {
     }
 }
 
+/// The Chat's limit after `now` messages where `seen` were: a reader scrolled up keeps the same first message (the limit
+/// grows by what came in); one following the newest keeps the limit, so the list moves on with them.
+fn limit_after(limit: usize, seen: usize, now: usize, following: bool) -> usize {
+    if following || seen == 0 { limit } else { limit + now.saturating_sub(seen) }
+}
+
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_reader_scrolled_up_keeps_the_first_message_as_new_ones_come() {
+        let (limit, seen, now) = (super::CHAT_LIMIT, 200, 203);
+        let first = |limit: usize| now - limit.min(now);
+        assert_eq!(first(super::limit_after(limit, seen, now, false)), seen - limit, "the same first message stays");
+        assert_eq!(super::limit_after(limit, seen, now, true), limit, "at the bottom the list follows the newest");
+        assert_eq!(super::limit_after(limit, seen, seen, false), limit, "nothing new, nothing grows");
+    }
+
     use super::*;
     #[test]
     fn the_chat_marks_new_answered_and_quotes_the_message_before() {
