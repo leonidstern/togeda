@@ -289,7 +289,8 @@ follow, add one line here in the same PR.
   foot; Racks and a collection's Presets closed until clicked, no makers' folders or filter chips; rows of their own
   height (`gpui::list`); the preview bar only in My Library and on a selected file of it. Every word in the browser is
   11 px (Live's size): `kit::ListRow::compact()` rows 18 px, 11 px words, fill-3 selected (Medium), the 2 px color bar
-  kept; the search is `TextField::small()` (22 px).
+  kept; the search stays 28 pt and the source icons 16 px in 28 pt (Leo 2026-12-03, "icons weird and too small", "this
+  also too small" on the search).
 - The arrow cursor on buttons and controls, as on a Mac (Leo 2026-12-02, recs of the UI map); the pointing hand
   only on links. A muted or Inactive track's clips fade like a muted clip; selected time is solid light blue
   inside clips, under the waveform.

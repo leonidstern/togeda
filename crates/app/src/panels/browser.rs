@@ -400,7 +400,7 @@ pub struct BrowserPanel {
 
 impl BrowserPanel {
     pub fn new(doc: Entity<Doc>, lib: Entity<Library>, cx: &mut Context<Self>) -> Self {
-        let search = cx.new(|cx| { let mut f = TextField::new("Search", cx).light().small(); f.lead_icon = Some(crate::kit::icon::Icon::Search); f });
+        let search = cx.new(|cx| { let mut f = TextField::new("Search", cx).light(); f.lead_icon = Some(crate::kit::icon::Icon::Search); f });
         let subs = vec![
             cx.observe(&doc, |_, _, cx| cx.notify()),
             cx.observe(&lib, |_, _, cx| cx.notify()),
@@ -1171,8 +1171,8 @@ impl Render for BrowserPanel {
                 let fh = crate::kit::focus::handle(&id, window, cx);
                 let me = cx.entity().downgrade();
                 let press: std::rc::Rc<dyn Fn(&mut Window, &mut App)> = std::rc::Rc::new(move |_, cx| { me.update(cx, |b, cx| b.set_section(s, cx)).ok(); });
-                let el = source(id, on, format!("{words}: click to show it")).aria_label(s.name()).size(px(theme::H_CTL_SM))
-                    .child(crate::kit::icon::glyph(s.icon(), 14).text_color(theme::c(if none { theme::FILL_4 } else if on { theme::FG } else { theme::FG_2 })))
+                let el = source(id, on, format!("{words}: click to show it")).aria_label(s.name()).size(px(theme::H_CTL))
+                    .child(crate::kit::icon::glyph(s.icon(), 16).text_color(theme::c(if none { theme::FILL_4 } else if on { theme::FG } else { theme::FG_2 })))
                     .on_click(cx.listener(move |this, _, _, cx| this.set_section(s, cx)))
                     .when(s == Section::Plugins, |d| d.on_mouse_down(gpui::MouseButton::Right, cx.listener(|this, ev: &gpui::MouseDownEvent, window, cx| this.side_menu(MenuOn::PluginsSource, ev.position, window, cx))));
                 crate::kit::focus::control(el, &fh, window, cx, Some(press))
@@ -1185,7 +1185,7 @@ impl Render for BrowserPanel {
                 let fh = crate::kit::focus::handle(&id, window, cx);
                 let me = cx.entity().downgrade();
                 let press: std::rc::Rc<dyn Fn(&mut Window, &mut App)> = std::rc::Rc::new(move |_, cx| { me.update(cx, |b, cx| b.show_collection(i, cx)).ok(); });
-                let el = source(id, on, words).aria_label(name.clone()).size(px(theme::H_CTL_XS))
+                let el = source(id, on, words).aria_label(name.clone()).size(px(theme::H_CTL_SM))
                     .child(div().size(theme::sp(2.5)).rounded(px(theme::R1)).bg(theme::c(COLLECTION_COLORS[i])).when(n == 0 && !on, |d| d.opacity(0.45)))
                     .on_mouse_down(gpui::MouseButton::Right, cx.listener(move |this, ev: &gpui::MouseDownEvent, window, cx| this.side_menu(MenuOn::Collection(i), ev.position, window, cx)))
                     .on_click(cx.listener(move |this, ev: &gpui::ClickEvent, window, cx| {
