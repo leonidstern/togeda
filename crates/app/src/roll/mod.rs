@@ -16,6 +16,7 @@
 pub use editor_core::roll::layout;
 pub use editor_core::roll::ops;
 pub mod paint;
+mod pin;
 pub use editor_core::roll::prefs;
 pub use editor_core::roll::view;
 
@@ -1207,7 +1208,7 @@ impl RollView {
 
     /// The bar over the lanes (Live 12's lane buttons): a button per lane (on shows it, at most two), More for the
     /// other controller lanes; its free part sizes the lanes (drawn by the canvas, dragged there).
-    fn lane_bar(&self, bottom: f32, cx: &mut Context<Self>) -> gpui::Stateful<gpui::Div> {
+    fn lane_bar(&self, cx: &mut Context<Self>) -> gpui::Stateful<gpui::Div> {
         let me = cx.entity().downgrade();
         let cur = self.prefs.lanes.clone();
         let btn = |id: String, label: String, on: bool| {
@@ -1222,7 +1223,7 @@ impl RollView {
         };
         let extra = cur.iter().find(|l| !BAR_LANES.contains(&l.id().as_str())).cloned();
         div().id("roll-lanes").role(gpui::Role::Toolbar).aria_label("Lanes under the piano roll")
-            .absolute().left_0().right_0().bottom(px(bottom)).h(px(LANE_BAR)).flex().items_center().gap(theme::sp(1.)).px(theme::sp(1.))
+            .w_full().h(px(LANE_BAR)).flex().items_center().gap(theme::sp(1.)).px(theme::sp(1.))
             .children(BAR_LANES.iter().map(|id| {
                 let l = Shown::parse(id).unwrap();
                 let (me, cur, l2) = (me.clone(), cur.clone(), l.clone());
@@ -1334,17 +1335,10 @@ impl Render for RollView {
         let (step, lanes, color, scale, clip, bar) = (self.step(), self.prefs.lanes.clone(), d.color, d.scale.clone(), d.clip, d.bar);
         let mut cc = d.cc.clone();
         if let Some((l, pts)) = &self.cc_draft { cc.insert(l.clone(), pts.clone()); }
-        // The bar sits on the grid's bottom, held from the roll's bottom by the last frame's lanes (so a Detail View
-        // height drag moves it with the grid in the same frame; new lanes draw again, below); before the roll was first
-        // painted there is no such place, so it waits a frame instead of flashing at the top.
-        // The lanes as they are now (a drag on the bar sizing them, a lane shown or hidden) at the last frame's height.
-        let (bar_bottom, painted) = {
-            let mut g = self.placed.borrow().1.clone();
-            g.lanes = self.prefs.lanes.len();
-            g.lane_h = clamp_lane(self.prefs.lane_h, g.h, self.prefs.row, g.lanes);
-            (g.lane_bar_bottom(), g.w > 0.0 && g.h > 0.0)
-        };
-        let lane_bar = painted.then(|| self.lane_bar(bar_bottom, cx));
+        // The bar sits on the grid's bottom: placed while the roll is laid out, from its height in this frame (the lanes
+        // shrink in a short roll), so it moves with the grid as the Detail View's edge is dragged.
+        let (lane_pref, row, n) = (self.prefs.lane_h, self.prefs.row, self.prefs.lanes.len());
+        let lane_bar = pin::pin_at(self.lane_bar(cx), LANE_BAR, move |h| bar_top(h, lane_pref, row, n));
         // The lanes' menus (a lane's name, More ▾) and the notes' right-click menu: the Mac's own in the Mac app.
         if crate::kit::menu::native(cx) {
             if let Some((at, pos)) = self.menu.take() { let items = self.lane_menu(at, &d, cx); crate::kit::menu::pop_after(items, pos, 0., window, cx); }
@@ -1400,15 +1394,10 @@ impl Render for RollView {
                     .on_pinch(cx.listener(|this, ev: &gpui::PinchEvent, _, cx| this.pinch(ev, cx)))
                     .child(
                         canvas(
-                            move |b: Bounds<Pixels>, window, cx| {
+                            move |b: Bounds<Pixels>, _window, cx| {
                                 let (w, h) = (f32::from(b.size.width), f32::from(b.size.height));
                                 let g = this.read(cx).geom(&data, w, h);
-                                let (was, first) = { let p = &placed.borrow().1; (p.lane_bar_bottom(), !(p.w > 0.0 && p.h > 0.0)) };
                                 *placed.borrow_mut() = ((f32::from(b.origin.x), f32::from(b.origin.y)), g.clone());
-                                if first || (was - g.lane_bar_bottom()).abs() > 0.5 { // the lanes' bar follows, next frame
-                                    let me = this.downgrade();
-                                    window.on_next_frame(move |_, cx| { let _ = me.update(cx, |_, cx| cx.notify()); });
-                                }
                                 g
                             },
                             move |b, g, window, cx| {
@@ -1418,7 +1407,7 @@ impl Render for RollView {
                         )
                         .size_full(),
                     )
-                    .children(lane_bar),
+                    .child(lane_bar),
             ))
             .children(menu)
             .children(notes_menu)
