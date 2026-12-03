@@ -45,6 +45,8 @@ pub(super) struct Tabs {
     /// Tabs connect to the engine through the app link (not with --no-app).
     link: bool,
     app_data: PathBuf,
+    /// A tab's right-click menu drawn by the kit (Linux and the tests; the Mac shows its own): where, and whose file.
+    menu: Option<(gpui::Point<gpui::Pixels>, PathBuf)>,
     _sub: Subscription,
 }
 
@@ -56,6 +58,15 @@ fn same_project(a: &Path, b: &Path) -> bool {
     let canon = |p: &Path| std::fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf());
     let (a, b) = (canon(a), canon(b));
     a == b || a.parent() == Some(b.as_path()) || b.parent() == Some(a.as_path())
+}
+
+/// Shows the project's folder in the Finder, as File › Show in Finder does (a Mac only).
+fn reveal_folder(file: &Path) {
+    let dir = file.parent().unwrap_or(file);
+    #[cfg(feature = "native")]
+    macshell::mac::reveal(dir);
+    #[cfg(not(feature = "native"))]
+    let _ = dir;
 }
 
 fn name_of(f: &Path) -> String {
@@ -157,6 +168,7 @@ impl Tabs {
             TabEvent::Select(i) => this.select(*i, window, cx),
             TabEvent::Close(i) => this.close(*i, window, cx),
             TabEvent::New => this.new_project(window, cx),
+            TabEvent::Menu(i, at) => this.tab_menu(*i, *at, window, cx),
         });
         cx.set_global(Handle { tabs: cx.weak_entity(), window: window.window_handle() });
         let watch = doc.as_ref().map(|d| Self::watch(d, cx));
@@ -173,7 +185,7 @@ impl Tabs {
                 if this.update(cx, |t, cx| t.release_idle(cx)).is_err() { break; }
             }
         }).detach();
-        let this = Tabs { row, tabs, front, closed: vec![], clock: 1, show_row, link, app_data, _sub: sub };
+        let this = Tabs { row, tabs, front, closed: vec![], clock: 1, show_row, link, app_data, menu: None, _sub: sub };
         this.publish(cx);
         this
     }
@@ -505,6 +517,65 @@ impl Tabs {
         cx.notify();
     }
 
+    /// A tab's right-click menu (the old tab row's, web tabBar.ts): the Mac's own menu, the kit's elsewhere.
+    fn tab_menu(&mut self, i: usize, at: gpui::Point<gpui::Pixels>, window: &mut Window, cx: &mut Context<Self>) {
+        if i >= self.tabs.len() { return; }
+        let file = self.file_of(i, cx);
+        if crate::kit::menu::native(cx) {
+            let items = self.tab_menu_items(&file, cx);
+            crate::kit::menu::pop(items, at, window, cx, |_, _| {});
+        } else {
+            self.menu = Some((at, file));
+            cx.notify();
+        }
+    }
+
+    /// Close Tab, Close Other Tabs, Close Tabs to the Right, Reopen Closed Tab, then Show in Finder and Copy Link for
+    /// Agent. Rows name the tab by its file, so a tab that moved while the menu was open is still the one picked.
+    fn tab_menu_items(&self, file: &Path, cx: &mut Context<Self>) -> Vec<crate::kit::menu::MenuItem> {
+        use crate::kit::menu::MenuItem;
+        let (n, at) = (self.tabs.len(), self.find(file, cx).unwrap_or(0));
+        let this = cx.weak_entity();
+        let run = move |f: fn(&mut Tabs, PathBuf, &mut Window, &mut Context<Tabs>), file: &Path| {
+            let (this, file) = (this.clone(), file.to_path_buf());
+            move |w: &mut Window, cx: &mut App| { this.update(cx, |t, cx| f(t, file.clone(), w, cx)).ok(); }
+        };
+        // Rows and greys from `tab_policy::menu`, what each does here.
+        tab_policy::menu(n, at, !self.closed.is_empty()).into_iter().map(|(label, can)| {
+            let act = match label {
+                "-" => return MenuItem::Divider,
+                "Close Tab" => run(|t, f, w, cx| if let Some(i) = t.find(&f, cx) { t.close(i, w, cx) }, file),
+                "Close Other Tabs" => run(|t, f, w, cx| t.close_others(&f, false, w, cx), file),
+                "Close Tabs to the Right" => run(|t, f, w, cx| t.close_others(&f, true, w, cx), file),
+                "Reopen Closed Tab" => run(|t, _, w, cx| t.reopen_closed(w, cx), file),
+                "Show in Finder" => run(|_, f, _, _| reveal_folder(&f), file),
+                _ => run(|t, f, _, cx| t.copy_agent_link(&f, cx), file),
+            };
+            MenuItem::new(label, act).command_key(label).disabled(!can)
+        }).collect()
+    }
+
+    /// Close Other Tabs (`right_only`: Close Tabs to the Right): the kept tab comes to the front first, then each other
+    /// closes as Cmd+W closes it (a running job or unsaved edits ask first).
+    fn close_others(&mut self, keep: &Path, right_only: bool, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(k) = self.find(keep, cx) else { return };
+        let gone: Vec<PathBuf> = tab_policy::others(self.tabs.len(), k, right_only).into_iter().map(|i| self.file_of(i, cx)).collect();
+        if gone.iter().any(|f| same_project(f, &self.file_of(self.front, cx))) { self.select(k, window, cx); }
+        for f in gone { if let Some(i) = self.find(&f, cx) { self.close_tab(i, false, false, window, cx); } }
+    }
+
+    /// Copy Link for Agent on a tab (as File's and Projects'): `togeda://project/<id>/<name>` and what to run.
+    fn copy_agent_link(&self, file: &Path, cx: &mut App) {
+        let Some(i) = self.find(file, cx) else { return };
+        let doc = self.tabs[i].body.as_ref().and_then(|b| b.doc.clone());
+        let id = doc.as_ref().and_then(|d| d.read(cx).edit.project_id().map(String::from)).or_else(|| project::read_parts(file).ok().and_then(|p| p.project));
+        let Some(id) = id else { return self.say(cx, "This project has no link for agents yet.") };
+        let name = doc.map_or_else(|| name_of(file), |d| d.read(cx).edit.name.clone());
+        let here = editor_core::mac_lock::has_folder(&editor_core::session::default_data_dir(), &id);
+        cx.write_to_clipboard(gpui::ClipboardItem::new_string(editor_core::agentlink::text(&id, &name, here)));
+        self.say(cx, "Copied the link for agents.");
+    }
+
     fn reopen_closed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(f) = self.closed.pop() { self.open(f, window, cx); }
     }
@@ -539,6 +610,19 @@ impl Tabs {
     }
 }
 
+impl Tabs {
+    /// The tab menu drawn by the kit (no Mac menu here), until a pick or a click away closes it.
+    fn menu_layer(&mut self, cx: &mut Context<Self>) -> Option<gpui::AnyElement> {
+        use gpui::{anchored, deferred};
+        let (at, file) = self.menu.clone()?;
+        if self.find(&file, cx).is_none() { self.menu = None; return None; }
+        let items = self.tab_menu_items(&file, cx);
+        let me = cx.weak_entity();
+        let close = move |_: &mut Window, cx: &mut App| { me.update(cx, |t, cx| { t.menu = None; cx.notify(); }).ok(); };
+        Some(deferred(anchored().position(at).child(div().occlude().child(crate::kit::menu::Menu::new("tab-menu", items).min_w(200.).on_close(close)))).with_priority(1).into_any_element())
+    }
+}
+
 impl Render for Tabs {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let infos = self.infos(cx);
@@ -559,5 +643,6 @@ impl Render for Tabs {
         show!(d, ShowTab1 = 0, ShowTab2 = 1, ShowTab3 = 2, ShowTab4 = 3, ShowTab5 = 4, ShowTab6 = 5, ShowTab7 = 6, ShowTab8 = 7)
             .when(self.show_row, |d| d.child(div().flex_none().h(px(ROW_H)).w_full().child(self.row.clone())))
             .child(div().flex_1().min_h_0().children(shell))
+            .children(self.menu_layer(cx))
     }
 }
