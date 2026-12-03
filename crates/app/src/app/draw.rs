@@ -967,21 +967,10 @@ fn paint_brace(window: &mut Window, cx: &mut App, l: &crate::looping::Loop, pick
 }
 use crate::kit::toggle::tri;
 /// `s` in lines of at most `w` px, broken between words, at most `most` lines (the last takes the rest; a single word
-/// wider than `w` stays whole and the clip's edge cuts it).
+/// wider than `w` stays whole and the clip's edge cuts it). Never no line: an empty name is one empty line.
 pub(super) fn wrap_lines(window: &mut Window, s: &str, size: f32, w: f32, most: usize) -> Vec<String> {
-    let mut out: Vec<String> = vec![];
-    let mut cur = String::new();
-    for word in s.split(' ') {
-        let next = if cur.is_empty() { word.to_string() } else { format!("{cur} {word}") };
-        if cur.is_empty() || out.len() + 1 >= most || text_width(window, &next, size) <= w {
-            cur = next;
-        } else {
-            out.push(std::mem::take(&mut cur));
-            cur = word.to_string();
-        }
-    }
-    if !cur.is_empty() || out.is_empty() { out.push(cur); }
-    out
+    let lines = crate::kit::glyph::wrap(s, w, most, false, |t| text_width(window, t, size));
+    if lines.is_empty() { vec![String::new()] } else { lines }
 }
 
 /// A name in at most two lines of `w` px, broken between words (no "…": Leo).

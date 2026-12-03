@@ -195,7 +195,10 @@ pub fn compare_cuts(old: &Prints, new: &Prints, fps: f64, new_cuts: &[f64]) -> R
             // The joined run must still show frames of the old cut, from its first to its last.
             let (o0, end) = (last.n0 + use_d, r.n0 + r.len + use_d);
             if o0 < 0 || end > b.n { return false; }
-            (last.n0 + last.len..r.n0).all(|f| dist(&a, f, &b, f + use_d) < SAME)
+            // Every frame that would show another old frame, not only the gap: the run whose shift loses moves to the
+            // winner's. The joined run so far was checked at its own shift already.
+            let from = if use_d == last.o0 - last.n0 { last.n0 + last.len } else { last.n0 };
+            (from..r.n0 + r.len).all(|f| dist(&a, f, &b, f + use_d) < SAME)
         });
         if join {
             let last = merged.last_mut().unwrap();
@@ -210,6 +213,8 @@ pub fn compare_cuts(old: &Prints, new: &Prints, fps: f64, new_cuts: &[f64]) -> R
     for r in &mut merged {
         let score = |k: i64| -> i32 {
             if r.o0 + k < 0 || r.o0 + k + r.len > b.n { return -1; }
+            // A shift that no longer shows the same picture is never a better line-up (a still shot's is).
+            if k != 0 && !(0..r.len).all(|i| dist(&a, r.n0 + i, &b, r.o0 + k + i) < SAME) { return -1; }
             (cut_at(&a, r.n0) && cut_at(&b, r.o0 + k)) as i32 + (cut_at(&a, r.n0 + r.len) && cut_at(&b, r.o0 + k + r.len)) as i32
         };
         let (mut shift, mut top) = (0, score(0));

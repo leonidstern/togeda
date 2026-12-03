@@ -188,6 +188,22 @@ mod tests {
         assert_eq!(c.added, vec![(15, 1)], "{c:?}");
     }
 
+    fn flat(levels: &[f32]) -> Vec<(i64, [f32; PRINT])> { levels.iter().enumerate().map(|(i, v)| (i as i64, [*v; PRINT])).collect() }
+
+    #[test]
+    fn runs_that_touch_join_only_when_the_frames_still_match() {
+        // Old frame 3 is taken out; the cut mark at new frame 3 splits the matching into two runs a frame apart.
+        let c = compare_cuts(&flat(&[0.0, 128.0, 255.0, 128.0, 255.0, 128.0, 0.0]), &flat(&[0.0, 128.0, 255.0, 255.0, 128.0, 0.0]), 24.0, &[3.0 / 24.0]).unwrap();
+        assert_eq!(c.removed, vec![(3, 1)], "{c:?}");
+    }
+
+    #[test]
+    fn lining_up_cut_marks_never_moves_a_run_off_its_picture() {
+        // Two white frames are taken out at the end; the black frames that stay keep their audio.
+        let c = compare_cuts(&flat(&[0.0, 0.0, 255.0, 255.0, 255.0]), &flat(&[0.0, 0.0, 255.0]), 24.0, &[]).unwrap();
+        assert_eq!(c.removed, vec![(3, 2)], "{c:?}");
+    }
+
     #[test]
     fn runs_never_point_past_the_old_picture() {
         let flat = |levels: &[f32]| -> Vec<(i64, [f32; PRINT])> { levels.iter().enumerate().map(|(i, v)| (i as i64, [*v; PRINT])).collect() };
