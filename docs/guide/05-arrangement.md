@@ -889,7 +889,7 @@ In the piano roll:
   a controller's. Text fields keep their keys, and so does any key with Cmd,
   Option or Control.
 - **Step input.** With the clip's track armed and the song stopped, each
-  note you play goes into the clip at the blue step line, one grid step long:
+  note you play on the Computer MIDI Keyboard goes into the clip at the blue step line, one grid step long:
   keys held together make a chord, and the line moves on a step when you let
   go. It starts at the playhead (else the clip's start), and a click on the
   empty grid moves it there.

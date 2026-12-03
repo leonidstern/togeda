@@ -283,6 +283,8 @@ pub(super) struct Timeline {
     /// The MIDI take being recorded, and the track the app's instrument plays for the controllers (timeline_midi_rec.rs).
     pub(super) midi_rec: Option<timeline_midi_rec::MidiRec>,
     pub(super) midi_thru: Option<String>,
+    /// The track each computer-keyboard note held now went to, by pitch (its note off goes there too).
+    pub(super) qwerty_tracks: std::collections::HashMap<u8, String>,
     /// The Computer MIDI Keyboard while it's on (Cmd+K; timeline_midi_rec.rs).
     pub(crate) qwerty: Option<editor_core::qwerty::Qwerty>,
     /// The tracks last sent as Native's focus (native_focus).

@@ -54,11 +54,22 @@ impl Timeline {
 
     /// A note from the computer keyboard, as a controller's: heard on the track the controllers play (armed, else
     /// selected), and kept for Record and Capture MIDI.
+    /// Lets go of every computer-keyboard note still down (the window went behind: their key-ups go to another app).
+    pub(crate) fn qwerty_let_go(&mut self, cx: &mut Context<Self>) {
+        let Some(q) = self.qwerty.as_mut() else { return };
+        if q.idle() { return; }
+        for d in q.release_all() { self.qwerty_play(d, cx); }
+    }
+
     fn qwerty_play(&mut self, d: [u8; 3], cx: &mut Context<Self>) {
-        let Some(track) = self.midi_target(cx) else {
+        // A note off goes to the track its note on went to, even when the armed or selected track changed since.
+        let on = d[0] & 0xf0 == 0x90 && d[2] > 0;
+        let held = if on { None } else { self.qwerty_tracks.remove(&d[1]) };
+        let Some(track) = held.or_else(|| self.midi_target(cx)) else {
             if d[0] & 0xf0 == 0x90 { self.status("Computer MIDI Keyboard: select or arm a MIDI track to play it"); }
             return;
         };
+        if on { self.qwerty_tracks.insert(d[1], track.clone()); }
         let Some(l) = self.live() else { return };
         let _ = l.client.send(&applink::msg::ClientMsg::MidiNote { track, d: d.to_vec() });
         let t = l.transport();

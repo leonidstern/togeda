@@ -12,11 +12,13 @@ impl Shell {
     /// Takes the keyboard's keys ahead of the window's commands while it is on.
     pub(super) fn watch_qwerty(cx: &mut Context<Self>) {
         let me = cx.entity().downgrade();
-        cx.intercept_keystrokes(move |ev, _window, cx| {
+        cx.intercept_keystrokes(move |ev, window, cx| {
             let k = &ev.keystroke;
             if k.modifiers.platform || k.modifiers.control || k.modifiers.alt { return; }
             if ev.context_stack.iter().any(|c| c.contains("TextField")) { return; }
             let Some(shell) = me.upgrade() else { return };
+            // The interceptor hears every window: only this project's window plays this project's keyboard.
+            if shell.read(cx).win.is_some_and(|w| w != window.window_handle()) { return; }
             let key = k.key.clone();
             let took = shell.update(cx, |s: &mut Shell, cx| s.qwerty_down(&key, cx));
             if took { cx.stop_propagation(); }

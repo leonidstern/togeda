@@ -1068,7 +1068,11 @@ impl Render for Shell {
         // Tab and Return go back to the window once no sheet is up; a sheet's Main button says again what Return does.
         crate::kit::focus::clear_default(window);
         // A knob's held arrow whose key-up went to another app still ends its Undo step.
-        if !window.is_window_active() { if let Some(d) = &self.doc { d.update(cx, |d, _| d.let_go()); } }
+        if !window.is_window_active() {
+            if let Some(d) = &self.doc { d.update(cx, |d, _| d.let_go()); }
+            // So do the Computer MIDI Keyboard's held notes.
+            self.timeline.update(cx, |t, cx| t.qwerty_let_go(cx));
+        }
         crate::kit::focus::keep_focus_near(window, cx);
         if self.sheet.is_none() { crate::kit::focus::set_trap(window, None); }
         // The loader waits for the project's plug-ins (60 s at most), then the whole editor shows.

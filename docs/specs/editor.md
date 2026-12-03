@@ -149,11 +149,13 @@ Reference: Live's MIDI editor (Note Stretch, Fold, Multi-Clip), Logic Piano Roll
   a click on a key, a press on a note, a new note and a note moved to another pitch (drag or ↑ ↓) sound that pitch
   for a moment on the clip's track's instrument, playing or stopped. Tested in crates/app's view_tests
   (`a_click_on_a_key_or_a_note_in_the_piano_roll_sounds_it`).
-- **ROLL-11** Z zooms to the selected notes (else all of them) and X goes back (Live). Tested in view_tests
+- **ROLL-11** Z zooms to the selected notes (else all of them) and X goes back (Live), while the Computer MIDI
+  Keyboard is off (on, Z and X move its octave, ROLL-12). Tested in view_tests
   (`z_zooms_the_piano_roll_to_the_notes_and_x_goes_back`).
 - **ROLL-12** Computer MIDI Keyboard (Cmd+K, Live's): A W S E D F T G Y H U J K O L P ; ' play C to F an octave
   and a half up from C3, Z X move the octave, C V the velocity (1, 20, 40 … 120, 127); a key let go after an octave
-  change lets go of its own note. Text fields and keys with Cmd, Option or Control keep their keys. Tested in
+  change lets go of its own note, on the track its note went to; the window going behind lets go of every held
+  note. Text fields and keys with Cmd, Option or Control keep their keys. Tested in
   editor_core::qwerty.
 - **ROLL-13** Step input: with the clip's track armed and the song stopped, a note from the computer keyboard goes in
   at the step line (playhead in the clip, else its start; a click on the empty grid moves it), one grid step long;

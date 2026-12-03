@@ -339,7 +339,8 @@ impl RollView {
         if playing || armed.as_deref() != Some(d.track_id.as_str()) { return false; }
         let step = self.step();
         let inside = |t: f64| t >= d.clip.0 && t < d.clip.1;
-        let at = match self.step_at.filter(|t| inside(*t)) {
+        // A line moved past the clip's end stays there, so the note is refused below rather than wrapping to the start.
+        let at = match self.step_at.filter(|t| *t >= d.clip.0) {
             Some(t) => t,
             None => { let ph = self.playhead(cx); if inside(ph) { cell_start(ph, step, d.bar) } else { d.clip.0 } }
         };
@@ -366,6 +367,7 @@ impl RollView {
         if m.transport.playing || m.armed.as_deref() != Some(d.track_id.as_str()) { return None; }
         let ph = self.playhead(cx);
         let inside = |t: f64| t >= d.clip.0 && t < d.clip.1;
+        if self.step_at.is_some_and(|t| t >= d.clip.1) { return None; } // past the end: step input takes no more
         self.step_at.filter(|t| inside(*t)).or_else(|| Some(if inside(ph) { cell_start(ph, self.step(), d.bar) } else { d.clip.0 }))
     }
 
