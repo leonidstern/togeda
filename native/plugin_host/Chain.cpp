@@ -718,7 +718,6 @@ void Chain::processBlock(const BlockHeader& h, float* left, float* right, bool l
         const bool pathChanged = pathKnown_ && key != pathKey_;
         pathKey_ = key;
         pathKnown_ = true;
-        if (inst != noteSlot_) std::fill(&got_[0][0], &got_[0][0] + sizeof got_, uint8_t(0));  // a new instrument holds nothing
         if (inst && ((inst != noteSlot_ && noteSlot_) || pathChanged)) {
             // Incoming events always go through whole; chased notes take only the room left.
             int k = 0;
@@ -756,13 +755,33 @@ void Chain::processBlock(const BlockHeader& h, float* left, float* right, bool l
             const bool passes = notes && s->plugin->midiEffect();
             // The note path's end (an instrument): after a change of the path it first lets go of what it got.
             const bool atEnd = notes && !passes && !hears;
+            if (atEnd && s.get() != gotSlot_) {  // another instrument at the path's end: it holds nothing yet
+                std::fill(&got_[0][0], &got_[0][0] + sizeof got_, uint8_t(0));
+                gotSlot_ = s.get();
+            }
             if (atEnd && pathChanged) {
+                // Room: the block's note offs always go; the offs for what it got come next; past kMaxEvents the
+                // block's controllers make way first, then its note ons (oldest first).
+                const auto isOff = [](const MidiEvent& e) {
+                    const int k = e.status & 0xF0;
+                    return k == 0x80 || (k == 0x90 && e.data2 == 0);
+                };
+                const auto isOn = [](const MidiEvent& e) { return (e.status & 0xF0) == 0x90 && e.data2 > 0; };
+                int offsIn = 0, onsIn = 0;
+                for (int i = 0; i < nev; ++i) offsIn += isOff(ev[i]) ? 1 : 0, onsIn += isOn(ev[i]) ? 1 : 0;
                 int k = 0;
-                for (int c = 0; c < 16 && k < kMaxEvents; ++c)
-                    for (int p = 0; p < 128 && k < kMaxEvents; ++p)
+                for (int c = 0; c < 16 && k < kMaxEvents - offsIn; ++c)
+                    for (int p = 0; p < 128 && k < kMaxEvents - offsIn; ++p)
                         if (got_[c][p]) instEv_[k++] = {0, uint8_t(0x80 | c), uint8_t(p), 0, 0}, got_[c][p] = 0;
                 if (k > 0) {
-                    for (int i = 0; i < nev && k < kMaxEvents; ++i) instEv_[k++] = ev[i];
+                    int over = std::max(0, k + nev - kMaxEvents);  // events of the block that can't come
+                    const int ctrlIn = nev - offsIn - onsIn;
+                    int skipCtrl = std::min(over, ctrlIn), skipOn = over - skipCtrl;
+                    for (int i = 0; i < nev && k < kMaxEvents; ++i) {
+                        if (!isOff(ev[i]) && !isOn(ev[i]) && skipCtrl > 0) { --skipCtrl; continue; }
+                        if (isOn(ev[i]) && skipOn > 0) { --skipOn; continue; }
+                        instEv_[k++] = ev[i];
+                    }
                     ev = instEv_, nev = k;
                 }
             }
@@ -797,6 +816,13 @@ void Chain::processBlock(const BlockHeader& h, float* left, float* right, bool l
                 }
                 s->scPos = w;
                 side[0] = scBuf_[0], side[1] = scBuf_[1];
+            } else if (!(side[0] && side[1]) && before > 0 && s->scDelay[0].size() == size_t(before) + 1) {
+                // No sidechain in this block: its history moves on with silence, so none of it comes out later.
+                const size_t n = s->scDelay[0].size();
+                for (int i = 0; i < h.frames; ++i) {
+                    s->scDelay[0][s->scPos] = s->scDelay[1][s->scPos] = 0.0f;
+                    s->scPos = (s->scPos + 1) % n;
+                }
             }
             // The dry signal, delayed by the slot's latency so it lines up with the
             // processed one. Kept running so either side of a fade is ready.

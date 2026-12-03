@@ -345,6 +345,7 @@ private:
     // that path (pathKey_): when that changes mid-note, the instrument is let go of what it holds and the notes
     // held now are played through the new path, so a transposed note isn't left on.
     uint8_t got_[16][128] = {};
+    const Slot* gotSlot_ = nullptr;  // the slot got_ is about (compared, never followed)
     uint64_t pathKey_ = 0;
     bool pathKnown_ = false;
     MidiEvent instEv_[kMaxEvents] = {};  // the instrument's events with those note offs first (slotsMutex_)

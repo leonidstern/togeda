@@ -195,12 +195,15 @@ std::shared_ptr<ByPos> tapByPos(Chain& c) {
     }));
     return o;
 }
-// Peak and lowest |sample| of what came out at positions [from, to).
+// Peak and lowest |sample| of what came out at positions [from, to). Any position missing (or an empty range)
+// gives {1e9, 0}, which fails both a silence check and a sound check.
 std::pair<float, float> span(ByPos& o, int32_t from, int32_t to) {
     std::lock_guard<std::mutex> lock(o.m);
     float hi = 0, lo = 1e9f;
-    for (auto it = o.left.lower_bound(from); it != o.left.end() && it->first < to; ++it)
+    int32_t n = 0;
+    for (auto it = o.left.lower_bound(from); it != o.left.end() && it->first < to; ++it, ++n)
         hi = std::max(hi, std::fabs(it->second)), lo = std::min(lo, std::fabs(it->second));
+    if (to <= from || n != to - from) return {1e9f, 0.0f};
     return {hi, lo};
 }
 constexpr int kBlock = 1024;
@@ -546,6 +549,12 @@ int main() {
         b.keepOnly({"keys"});
         expect(b.of("bass").plugin.empty(), "a track no longer played is forgotten");
     }
+    // ---- the checks below read output by position: a position that never came out fails them ----
+    {
+        ByPos none;
+        none.left[0] = 0.0f;
+        expect(span(none, 0, 10).first > 1.0f && span(none, 0, 10).second < 1.0f, "missing output fails a silence or a sound check");
+    }
     // ---- an instrument switched off while a note is held, the note off coming meanwhile: no stuck note ----
     {
         Chain c(20, 48000, [](std::vector<uint8_t>) {});
@@ -652,6 +661,55 @@ int main() {
         expect(probe->mainAt > 0 && probe->mainAt == probe->sideAt,
                "a plug-in hears its sidechain at the same moment as the track (" + std::to_string(probe->mainAt) + " / " +
                    std::to_string(probe->sideAt) + ")");
+        c.setTap(nullptr);
+    }
+    // ---- a MIDI device put in ahead of an instrument mid-note: the note it played before is let go of ----
+    {
+        Chain c(25, 48000, [](std::vector<uint8_t>) {});
+        auto synth = testSlot("Test:Bridge:Synth:1", "Test Synth");
+        c.setSlots({synth});
+        c.refreshLatency();
+        auto o = tapByPos(c);
+        feedOne(c, 1, 0, 0, {{0, 0x90, 60, 100, 0}});
+        c.setSlots({slotFor(std::make_shared<UpTwo>(), "Up Two"), synth});
+        feedOne(c, 1, kBlock, 0);
+        feedOne(c, 1, 2 * kBlock, 0, {{10, 0x80, 60, 0, 0}});
+        for (int i = 3; i < 6; ++i) feedOne(c, 1, i * kBlock, 0);
+        expect(span(*o, kBlock, 2 * kBlock).first > 0.2f, "the held note plays on through the new device");
+        expect(span(*o, 3 * kBlock, 6 * kBlock).first < 1e-6f, "after its note off nothing holds: the note from before the device is let go of");
+        c.setTap(nullptr);
+    }
+    // ---- a full block when the note path changes: the block's own notes still come ----
+    {
+        Chain c(26, 48000, [](std::vector<uint8_t>) {});
+        auto up = slotFor(std::make_shared<UpTwo>(), "Up Two");
+        auto synth = testSlot("Test:Bridge:Synth:1", "Test Synth");
+        c.setSlots({up, synth});
+        c.refreshLatency();
+        auto o = tapByPos(c);
+        feedOne(c, 1, 0, 0, {{0, 0x90, 60, 100, 0}, {500, 0x80, 60, 0, 0}});
+        std::vector<MidiEvent> full(kMaxEvents - 1, MidiEvent{0, 0xB0, 1, 64, 0});  // a dense mod wheel lane
+        full.push_back({900, 0x90, 64, 100, 0});
+        feedOne(c, 1, kBlock, 0, {{0, 0x90, 60, 100, 0}});
+        up->bypass = true;
+        feedOne(c, 1, 2 * kBlock, 0, full);
+        expect(span(*o, 2 * kBlock + 900, 3 * kBlock).first > 0.2f, "a note on at the end of a full block still plays when the path changes");
+        c.setTap(nullptr);
+    }
+    // ---- blocks without sidechain audio move its history on: none of it comes out later ----
+    {
+        Chain c(27, 48000, [](std::vector<uint8_t>) {});
+        auto probe = std::make_shared<Probe>();
+        c.setSlots({testSlot("Test:Bridge:Delay:1", "Look-ahead"), slotFor(probe, "Ducker")});
+        c.refreshLatency();
+        auto o = tapByPos(c);
+        std::vector<float> hit(kBlock, 0.0f), quiet(kBlock, 0.0f);
+        hit[500] = 1.0f;
+        feedOne(c, 1, 0, 0, {}, kPlaying, hit.data());
+        feedOne(c, 1, kBlock, 0);  // no sidechain in this block
+        feedOne(c, 1, 2 * kBlock, 0, {}, kPlaying, quiet.data());
+        expect(probe->sideAt < 0, "a sidechain hit from before a block without sidechain doesn't come out after it (" +
+                                      std::to_string(probe->sideAt) + ")");
         c.setTap(nullptr);
     }
     std::printf("%s\n", bad ? "FAILED" : "all passed");
