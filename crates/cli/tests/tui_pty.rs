@@ -130,7 +130,9 @@ fn compare_with(name: &str, keys: &[&str], prep: &dyn Fn(&Path)) -> String {
     let rs = project(&root, "rs");
     prep(&rs);
     let rust = frame(RS, &[], &rs, keys);
-    if let Some(node) = node_cli() {
+    // (the Arrangement stretches its bars since 2026-12-03 and the old Node one doesn't: its frames are checked alone)
+    let arrangement = rust.contains("\x1b[7m 1 Arrangement ");
+    if let Some(node) = node_cli().filter(|_| !arrangement) {
         let js = project(&root, "js");
         prep(&js);
         let n = frame("node", &[node.to_string_lossy().to_string()], &js, keys);

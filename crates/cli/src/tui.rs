@@ -264,7 +264,7 @@ impl Tui {
         let beats = s.sig.0.max(1) as usize;
         let mut lines: Vec<String> = vec![];
         let mut ruler: Vec<char> = pad_end(" bar", name_w + 1).chars().collect();
-        let marks: std::collections::HashMap<i64, String> = s.markers.iter().map(|k| (col_of(k.tick), k.name.clone())).collect();
+        let marks: std::collections::HashMap<i64, String> = s.markers.iter().map(|k| (col_of(k.tick), k.name.chars().filter(|c| !c.is_control()).collect())).collect();
         // Bar numbers every bar when they fit, else every 2, 4, 8… bars (every 4 at one column a bar).
         let digits = bars.to_string().len() + 1;
         let step = if bw == 1 { 4 } else { let mut n = 1; while n * bw < digits { n *= 2; } n };
@@ -311,7 +311,9 @@ impl Tui {
                 let (mut per, mut held): (Vec<usize>, Vec<bool>) = (vec![], vec![]);
                 if let Ok(ns) = read_bars(s, &t.id, &format!("1-{}", bars + 1)) { for n in ns {
                     let x = (n.at / beats * bw as f64).floor() as usize;
-                    let z = (((n.at + n.length) / beats * bw as f64).ceil() as usize).max(x + 1);
+                    // (held no further than its clip's end, as it sounds)
+                    let end = s.clips.iter().find(|c| c.id == n.clip).map_or(f64::INFINITY, |c| c.end_tick / tpb * bw as f64);
+                    let z = (((n.at + n.length) / beats * bw as f64).min(end).ceil() as usize).max(x + 1);
                     if per.len() <= x { per.resize(x + 1, 0); }
                     if held.len() < z { held.resize(z, false); }
                     per[x] += 1;
