@@ -51,7 +51,7 @@ Agent names and history
 
 Save, backups, "nothing changed"
 
-- G-17: A write run that changes nothing fails with `nothing changed (a protected track, or the same value)`, exit 1,
+- G-17: A write run that changes nothing fails with `nothing changed (the same value)`, exit 1,
   and saves nothing (no backup either).
 - G-18: Before a save the old file is copied to `Backups/Agents/<stem> <stamp> before <agent> <what>.togeda`
   (label cut to 60 characters, `/\:*?"<>|` made spaces); only the newest 5 stay (lean folders, Leo 2026-12-03).

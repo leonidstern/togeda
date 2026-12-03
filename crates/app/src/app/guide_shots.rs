@@ -403,16 +403,6 @@ fn browser_sounds(sh: &mut Shooter, _: &Ids) -> Result<()> {
     sh.with_browser(|b, cx| { b.show_for_picture(None, Some(("vst3:diva", files)), cx); b.open_inside("vst3:diva", cx); })
 }
 
-/// Ben in the room: his pointer on the Vocals.
-fn ben(sh: &mut Shooter, ids: &Ids) -> Result<()> {
-    use crate::presence::Person;
-    let ben = Person {
-        key: "2".into(), user: "ben".into(), color: 1, play: None, view: None, sel: vec![], session: false,
-        cursor: Some((26.0, ids.track("Vocals"))), range: None, drag: None, track: None, slot: None,
-    };
-    sh.people(vec![ben])
-}
-
 /// Ben's comments: a range on the Bass naming Anna, one on the whole project, and Anna's answer to it.
 fn comments_setup(p: &mut Prep) -> Result<()> {
     let mut whole = None;
@@ -578,7 +568,7 @@ fn shots() -> Vec<Shot> {
     // is 48 points from bar 1 at 545), the ruler at 121; rows: Drums 148-226, Bass 230-308, Keys 312-370, Vocals
     // 374-455, Main 460-530; the Detail View from 533. `click:27,25` hides the browser (the lanes then start at 260).
     vec![
-        shot("arrangement", "Arrangement View, the Bass clip selected, Ben's pointer on the Vocals", None, &["click:900,240", "move:1100,700"]).live(ben),
+        shot("arrangement", "Arrangement View, the Bass clip selected", None, &["click:900,240", "move:1100,700"]),
         shot("browser-plugins", "The browser's plug-ins, Audio Effects picked in Kind", Some((0.0, 52.0)), &["move:700,820"]).crop(560, 1300).after(browser_plugins),
         shot("browser-sounds", "Diva's presets inside the browser's list", Some((0.0, 52.0)), &["move:700,820"]).crop(560, 1300).after(browser_sounds),
         shot("inserts", "Track headers with inserts", Some((280.0, 104.0)), &[]),
@@ -607,7 +597,6 @@ fn shots() -> Vec<Shot> {
         shot("quantize-audio", "Quantize Audio on the Drums", None, &["click:700,180", "do:QuantizeAudio"]),
         shot("clip-gain-steps", "Clip View's Gain with its steps", Some((280.0, 575.0)), &["click:900,240"]),
         shot("inactive-track", "An inactive Drums track", Some((0.0, 140.0)), &["click:315,158", "do:MakeInactive", "move:700,820"]),
-        shot("protected-track", "A protected Drums track", Some((282.0, 148.0)), &["click:315,158", "do:ProtectTrack", "move:700,820"]).crop(518, 160),
         shot("warping", "Warp in the Clip View", Some((0.0, 533.0)), &["click:27,25", "click:900,340"]),
         shot("tracks-selected", "Three tracks selected", Some((0.0, 72.0)), &["click:500,215", "shift:500,297", "shift:500,362", "move:700,820"]),
         shot("main-checks", "Main with Mono, Bypass and loudness", Some((280.0, 460.0)), &[]),

@@ -75,7 +75,7 @@ pub fn place(ed: &mut project::edit::Editor, p: &Plan, made: &[(i64, String)]) -
     let state = k::state(&zones)?;
     let list: Vec<Value> = from.iter().map(|k| json!({ "key": k.key, "track": k.track, "tick": k.tick, "frames": k.frames, "gainDb": k.gain_db, "name": k.name, "hash": k.hash })).collect();
     ed.set_kit_from(&p.track, &list);
-    if !ed.set_kit(&p.track, &p.slot, &state, false) { return Err(format!("{} is protected.", p.name)); }
+    if !ed.set_kit(&p.track, &p.slot, &state, false) { return Err(format!("Couldn't change {}.", p.name)); }
     Ok(())
 }
 

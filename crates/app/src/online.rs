@@ -537,7 +537,7 @@ mod tests {
 
     #[test]
     fn a_look_that_cannot_tell_leaves_edits_as_they_were() {
-        let info = |role: &str| sync::api::ProjectInfo { id: "p".into(), name: "x".into(), owner: "o".into(), role: role.into(), me: None, people: vec![], invites: None, link: None };
+        let info = |role: &str| sync::api::ProjectInfo { id: "p".into(), name: "x".into(), owner: "o".into(), role: role.into(), me: None, people: vec![], link: None };
         let on = |id: &str, role: &str| Ok(Standing::Online { id: id.into(), info: info(role) });
         assert!(edits_after(true, &Err("offline".into()), "p"), "offline: still an editor's");
         assert!(!edits_after(false, &Err("offline".into()), "p"));

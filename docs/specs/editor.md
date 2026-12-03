@@ -145,7 +145,7 @@ Reference: Live's MIDI editor (Note Stretch, Fold, Multi-Clip), Logic Piano Roll
 
 ## TRACK: Tracks and headers
 
-Reference: Pro Tools track list, Duplicate Track, Make Inactive, Solo Safe; Logic Protect Track, track stacks;
+Reference: Pro Tools track list, Duplicate Track, Make Inactive, Solo Safe; Logic track stacks;
 Live group tracks.
 
 - **TRACK-1** A new track goes right after the selected one, named "Audio N" / "MIDI N" with the next free N.
@@ -155,8 +155,7 @@ Live group tracks.
 - **TRACK-4** Moving tracks up or down one place keeps their order relative to each other.
 - **TRACK-5** Track height is clamped to the allowed range; dragging a header drops it between rows.
 - **TRACK-6** Make Inactive: the track plays nothing and can't be soloed; the header says "Inactive".
-- **TRACK-7** Protect Track: clip, gain, fade, automation, plug-in, volume, pan and mute edits on it do nothing and say
-  "protected by <name>"; name and color stay free.
+- **TRACK-7** (removed 2026-12-03) Protect Track went: nobody else edits a project; an older file's mark is ignored.
 - **TRACK-8** Group (Cmd+G) puts the selected tracks in a new group in the first one's place, order kept; Ungroup
   puts them back.
 - **TRACK-9** Hiding a track is per person and hidden tracks still play.

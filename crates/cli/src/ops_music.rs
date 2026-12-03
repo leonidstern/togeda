@@ -36,7 +36,7 @@ pub const OPS5: &[Op] = &[
     Op { name: "tidy", usage: "tidy <project> [--dry] [--no-kit]", write: true,
         help: "groups similar sounds (Leo 2026-11-30, sound groups recs 2 and 4): short one-shot MIDI tracks (an instrument and nothing after it, notes of 2 beats or less, at most 2 a beat; not bass, chords or pads), three or more, become one kit (kit --tracks; a track whose hits ring over 1.5 s stays a track), then tracks that share a name (Whoosh A-D, UI Tap and UI Row) go into closed group tracks; --dry only says what it would do, --no-kit makes groups only. One step for Undo and Revert", run: tidy },
     Op { name: "time", usage: "time <project> insert --at <bar> (--bars n | --seconds s) | time <project> delete --from <bar> --to <bar>", write: true,
-        help: "Insert Silence or Delete Time across the whole project: clips, automation, sections and comments move with it (refused while a track is protected)", run: time },
+        help: "Insert Silence or Delete Time across the whole project: clips, automation, sections and comments move with it", run: time },
 ];
 
 fn sp(a: &Args, k: &str) -> Option<String> { a.flags.get(k).cloned().flatten() }
@@ -190,7 +190,7 @@ fn score(o: &mut Open, a: &Args) -> Result<Out> {
         let notes: Vec<Value> = plan.cues.iter().map(|c| json!({"pitch": 60, "at": round_to(tick_of_second(&sg, c.at) / PPQ, 3), "length": 0.25, "velocity": 100})).collect();
         let ticks = nbars * map.ticks_per_bar_at(0.0);
         drop(sg);
-        let Some(id) = o.ed.add_midi_clip(&tr, 0.0, ticks, Some("Cues"), &[], None, true) else { bail!("Cues is protected") };
+        let Some(id) = o.ed.add_midi_clip(&tr, 0.0, ticks, Some("Cues"), &[], None, true) else { bail!("couldn't add a MIDI clip on Cues") };
         crate::ops_mix::put_notes(o, &id, &notes, &[], false)?;
         o.ed.set_track(&tr, togeda_project::edit::TrackFields { mute: Some(true), ..Default::default() });
         o.ed.commit();
@@ -457,7 +457,7 @@ fn pattern(o: &mut Open, a: &Args) -> Result<Out> {
         let ticks = bars * sg.tempo.as_ref().unwrap().ticks_per_bar_at(at);
         drop(sg);
         let cname = if kit.is_some() { format!("{} ({tn})", p.name()) } else { p.name().to_string() };
-        let Some(id) = o.ed.add_midi_clip(&t, at, ticks, Some(&cname), &[], None, true) else { bail!("{} is protected", tr.name) };
+        let Some(id) = o.ed.add_midi_clip(&t, at, ticks, Some(&cname), &[], None, true) else { bail!("couldn\'t add a MIDI clip on {}", tr.name) };
         if !ns.is_empty() {
             let add: Vec<Value> = ns.iter().map(|n| json!({"pitch": n.pitch, "at": n.at, "length": n.length, "velocity": n.velocity})).collect();
             crate::ops_mix::put_notes(o, &id, &add, &[], false)?;

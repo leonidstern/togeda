@@ -272,17 +272,6 @@ fn a_clip_locked_for_agents_refuses_the_whole_note_edit() {
     p.refused("notes", &[&format!("#{c}"), "--clear"], 1);
 }
 
-// GEN-8
-#[test]
-fn a_protected_track_refuses_a_new_clip() {
-    let h = Home::new("gen8");
-    let p = h.project();
-    p.midi_track("Keys");
-    p.protect("Keys");
-    let o = p.refused("midi", &["Keys", "--at", "1"], 1);
-    assert!(o.both().contains("Keys is protected"), "{}", o.both());
-}
-
 // GEN-9
 #[test]
 fn plan_lock_makes_later_midi_writes_into_those_bars_fail_locked() {

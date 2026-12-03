@@ -103,7 +103,7 @@ impl Editor {
     /// in); a plug-in preset replacing a slot in a rack keeps that place and the macro mappings, and one dropped inside
     /// a rack joins it. A preset of the same plug-in goes into the playing slot (same key). Returns the new unit.
     pub fn place_preset(&mut self, track: &str, body: &PresetBody, index: usize, replace: Option<&str>, pref: Option<&Value>) -> Option<String> {
-        if self.shut(track) || body.slots.is_empty() { return None; }
+        if body.slots.is_empty() { return None; }
         let d = self.fx_node(track)?;
         let gone = self.gone();
         let mut fx = Self::chain(&d);
@@ -237,7 +237,6 @@ impl Editor {
 
     /// Which preset a rack (`rack:<id>`) or slot is now (after Save), or none.
     pub fn set_preset_ref(&mut self, track: &str, unit: &str, pref: Option<&Value>) {
-        if self.shut(track) { return; }
         let Some(d) = self.fx_node(track) else { return };
         let m = match unit.strip_prefix("rack:") { Some(r) => Self::rack_map(&d, r), None => Self::fx_map(&d, unit) };
         let Some(m) = m else { return };
@@ -248,7 +247,7 @@ impl Editor {
     /// A macro's value, 0..1, and every parameter it turns (`map:<n>:<slot>:<param>` = [min, max]) at that value: one
     /// commit, so a knob's drag released is one Undo step.
     pub fn set_macro_value(&mut self, track: &str, rack: &str, n: i64, v: f64) {
-        if self.shut(track) || !(0..MACROS).contains(&n) { return; }
+        if !(0..MACROS).contains(&n) { return; }
         let Some(d) = self.fx_node(track) else { return };
         let Some(r) = Self::rack_map(&d, rack) else { return };
         let v = v.clamp(0.0, 1.0);

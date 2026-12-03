@@ -452,25 +452,19 @@ pub fn stamp(file: &Path) -> Stamp {
 /// What an Undo or Redo did: the step's name, the newer values of others it left alone and who they were by.
 #[derive(Clone, Debug, PartialEq, Default)]
 pub struct Undone {
-    pub name: String, pub kept: usize, pub by: Vec<String>,
+    pub name: String, pub kept: usize,
     /// The selection to bring back (Ardour, Leo 2026-10-29): Undo the one from before the step, Redo the one from when
     /// it was undone; whatever the window handed `set_selection` (Null: none kept).
     pub sel: serde_json::Value,
 }
 
-/// "Anna", "Anna and Ben", "Anna, Ben and Cy" (main.tsx listNames).
-pub fn list_names(names: &[String]) -> String {
-    match names.len() { 0..=2 => names.join(" and "), n => format!("{} and {}", names[..n - 1].join(", "), names[n - 1]) }
-}
-
-/// The line for an Undo or Redo: "Undo Split", and when a collaborator's newer change stayed, "Undo Split. Kept a
-/// newer change by Ben." (main.tsx undo toast).
+/// The line for an Undo or Redo: "Undo Split", and when a newer change (an agent's) stayed, "Undo Split. Kept a newer
+/// change."
 pub fn undo_line(redo: bool, u: &Undone) -> String {
     let head = format!("{} {}", if redo { "Redo" } else { "Undo" }, u.name).trim_end().to_string();
     if u.kept == 0 { return head; }
     let what = if u.kept == 1 { "a newer change".to_string() } else { format!("{} newer changes", u.kept) };
-    let who = if u.by.is_empty() { "a collaborator".to_string() } else { list_names(&u.by) };
-    format!("{head}. Kept {what} by {who}.")
+    format!("{head}. Kept {what}.")
 }
 
 /// Why a save failed and what to do, in the person's words (the old window named the cause and the fix, never the raw
@@ -558,7 +552,6 @@ impl EditDoc {
         }
         self.peer_dir = Some(data_dir);
         self.record_peers();
-        self.ed.undo.own_peers = self.own_peer_set();
     }
     fn record_peers(&self) {
         let (Some(dir), Some(id)) = (&self.peer_dir, &self.project) else { return };
@@ -632,7 +625,7 @@ impl EditDoc {
         }
         if moves.is_empty() || (dt == 0.0 && dtracks == 0 && !copy) { return sel.to_vec(); }
         // Automation Follows Edit: the volume and pan lines of the clips that are really placed move with them (a move onto
-        // a protected track or one the clip doesn't fit is refused and takes nothing along).
+        // a track the clip doesn't fit is refused and takes nothing along).
         let follow = crate::follow::on();
         let r = self.ed.tx(if copy { "Copy Clips" } else { "Move Clips" }, |e| {
             let moves = e.accepted_moves(moves, copy);
@@ -716,12 +709,12 @@ impl EditDoc {
     pub fn undo_done(&mut self) -> Option<Undone> {
         let d = self.ed.undo()?;
         self.dirty = true;
-        Some(Undone { name: d.name.unwrap_or_default(), kept: d.kept, by: d.by, sel: d.sel })
+        Some(Undone { name: d.name.unwrap_or_default(), kept: d.kept, sel: d.sel })
     }
     pub fn redo_done(&mut self) -> Option<Undone> {
         let d = self.ed.redo()?;
         self.dirty = true;
-        Some(Undone { name: d.name.unwrap_or_default(), kept: d.kept, by: d.by, sel: d.sel })
+        Some(Undone { name: d.name.unwrap_or_default(), kept: d.kept, sel: d.sel })
     }
 
     /// Imports what another writer (an agent's `togeda` run) saved into the file since: merges, never replaces.

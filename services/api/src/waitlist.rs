@@ -109,23 +109,6 @@ pub(crate) async fn join_on_sign_in(state: &AppState, user: &str) -> Result<()> 
     Ok(())
 }
 
-/// An allowed person invited `email` to a project: let them in too.
-pub(crate) async fn let_in_invited(state: &AppState, inviter: &str, email: &str) -> Result<()> {
-    if !state.gate.on || !standing(state, inviter).await?.0 {
-        return Ok(());
-    }
-    sqlx::query(
-        "insert into waitlist (email, source, let_in_at, let_in_by) values ($1, 'invite', now(), $2::uuid)
-         on conflict (email) do update set let_in_at = coalesce(waitlist.let_in_at, now()),
-           let_in_by = coalesce(waitlist.let_in_by, excluded.let_in_by)",
-    )
-    .bind(email)
-    .bind(inviter)
-    .execute(state.db()?)
-    .await?;
-    Ok(())
-}
-
 pub(crate) async fn admin(state: &AppState, headers: &HeaderMap) -> Result<String> {
     let id = user(state, headers).await?;
     if !standing(state, &id).await?.1 {

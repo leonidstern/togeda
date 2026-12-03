@@ -17,7 +17,7 @@ impl Editor {
         work.index(&HashSet::new());
         let mut seen = HashSet::new();
         for t in tracks {
-            if self.shut(t) || !seen.insert(lane_key(t, &None)) { continue; }
+            if !seen.insert(lane_key(t, &None)) { continue; }
             self.clear_span(&song, t, &None, s, e, &HashSet::new(), &mut work);
         }
         if commit { self.commit(); }

@@ -1,6 +1,6 @@
 //! Who writes: the signed-in account's id, kept in a small file of the app's data folder so a project opens as that
 //! person at once (the session itself is in the Mac's Keychain, reached through the app). "" when signed out, as the
-//! old app did; comments, versions and protect marks carry it, and the relay takes a comment only from its author.
+//! old app did; comments and versions carry it, and the relay takes a comment only from its author.
 use std::path::{Path, PathBuf};
 
 fn file() -> PathBuf { crate::session::default_data_dir().join("account-id") }

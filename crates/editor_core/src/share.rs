@@ -78,7 +78,7 @@ pub struct Session {
     pub expires_at: i64,
     pub email: String,
     pub name: String,
-    /// The account's id (what comments, versions and protect marks are written as); "" when the session lacks one.
+    /// The account's id (what comments and versions are written as); "" when the session lacks one.
     pub id: String,
 }
 
@@ -224,29 +224,15 @@ pub fn link_url(web: &str, project: &str, name: &str, link: &LinkInfo) -> Option
     }
 }
 
-/// The project's own address: it opens the project only for people in it or invited to it (it grants nothing).
-pub fn invite_url(web: &str, project: &str) -> String { format!("{web}/p/{project}") }
-
-pub const ROLES: [(&str, &str); 2] = [("editor", "Can edit"), ("commenter", "Can comment")];
-pub fn role_name(role: &str) -> &str {
-    match role { "owner" => "Owner", "editor" => "Can edit", "commenter" => "Can comment", "viewer" => "Can view", "link" => "Via link", r => r }
-}
-pub const LINK_MODES: [(&str, &str); 4] = [
-    ("off", "Off: only people you invite"), ("view", "Anyone with the link can listen"),
-    ("comment", "Anyone with the link can comment"), ("edit", "Anyone with the link can edit"),
+/// The project link's settings (Leo 2026-12-03: sharing is for listening; nobody else edits a project).
+pub const LINK_MODES: [(&str, &str); 3] = [
+    ("off", "Off"), ("view", "Anyone with the link can listen"), ("comment", "Anyone with the link can comment"),
 ];
+/// The link's setting as the sheet shows it: a link set to edit before 2026-12-03 lets people comment now (the api
+/// gives it the commenter role).
+pub fn link_mode(mode: &str) -> &str { if mode == "edit" { "comment" } else { mode } }
 /// Under the link: who needs an account.
 pub fn link_note(mode: &str) -> &'static str { if mode == "view" { "No account needed to listen." } else { "People sign in, then land in the project." } }
-
-/// The address typed into Invite, trimmed, or the sheet's line.
-pub fn invite_email(typed: &str) -> Result<String, String> {
-    let to = typed.trim();
-    if to.contains('@') { Ok(to.to_string()) } else { Err("Enter an email address.".into()) }
-}
-/// What Invite says once the api took it (`status`: "added" or "invited").
-pub fn invited_line(to: &str, status: &str) -> String {
-    if status == "added" { format!("{to} can open the project now. Send them this link:") } else { format!("Invited {to}. They join when they sign in with that address. Send them this link:") }
-}
 
 // ---------- what this computer knows about the project (the app's state) ----------
 

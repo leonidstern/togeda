@@ -209,7 +209,7 @@ function Waitlist() {
     <section className="max-w-[640px] mx-auto mt-8 flex flex-col gap-3">
       <h1 className="m-0 text-display font-medium">Waitlist</h1>
       <p className="m-0 text-fg-2">
-        Only people you let in can make projects. Anyone can still open a project through a share link or an invite.
+        Only people you let in can make projects. Anyone can still open a project through its share link.
         Togeda doesn't send emails yet, so write to people yourself when you let them in.
       </p>
       <p className="m-0 text-sm text-fg-2" id="admins">Admins, always let in: {admins.join(", ") || "none"}</p>

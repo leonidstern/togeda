@@ -230,9 +230,6 @@ impl Auth {
                 .fetch_one(db)
                 .await
                 .map_err(internal)?;
-                accept_invites(db, &id, &format!("{name}@dev.local"))
-                    .await
-                    .map_err(internal)?;
                 Ok(id)
             }
             Auth::Jwt(jwks) => {
@@ -256,7 +253,6 @@ impl Auth {
                 .fetch_one(db)
                 .await
                 .map_err(internal)?;
-                accept_invites(db, &id, &email).await.map_err(internal)?;
                 Ok(id)
             }
         }
@@ -304,9 +300,9 @@ impl Auth {
         .map_err(err)?;
         let mut via_link = None;
         if let Some((mode, hash, code)) = row {
+            // An edit link from before 2026-12-03 only lets people comment: nobody else edits a project.
             let mode = match mode.as_str() {
-                "edit" => Role::Editor,
-                "comment" => Role::Commenter,
+                "edit" | "comment" => Role::Commenter,
                 _ => Role::Viewer,
             };
             // The link's token or its short code (prettier links).
@@ -314,7 +310,7 @@ impl Auth {
                 .map(link_hash)
                 .is_some_and(|h| h == hash || code.as_ref() == Some(&h));
             match user {
-                // Comment and edit links need sign-in (CD-89, PUX-35).
+                // Comment links need sign-in (CD-89, PUX-35).
                 None if token_ok => via_link = Some(Role::Viewer),
                 None => {}
                 Some(u) if token_ok => {
@@ -396,38 +392,6 @@ impl Auth {
         .map_err(|e| e.to_string())?;
         Ok(role.as_deref().and_then(Role::parse))
     }
-}
-
-/// Turns open invites for this email into memberships (CD-88). Supabase
-/// only issues tokens for confirmed emails (magic link, Google).
-async fn accept_invites(db: &PgPool, user: &str, email: &str) -> Result<(), sqlx::Error> {
-    if email.is_empty() {
-        return Ok(());
-    }
-    // One transaction: if queueing a project's proxies fails, the invites come
-    // back with it and the next sign-in tries them again.
-    let mut tx = db.begin().await?;
-    let joined: Vec<String> = sqlx::query_scalar(
-        "with taken as (
-           delete from invites where lower(email) = lower($2) returning project, role, expires_at
-         )
-         insert into members (project, \"user\", role)
-         select project, $1::uuid, role from taken where expires_at > now()
-         on conflict (project, \"user\") do nothing
-         returning project::text",
-    )
-    .bind(user)
-    .bind(email)
-    .fetch_all(&mut *tx)
-    .await?;
-    // Another member opens these projects: their files get their proxies.
-    for project in joined {
-        sqlx::query("select queue_proxies($1::uuid)")
-            .bind(&project)
-            .execute(&mut *tx)
-            .await?;
-    }
-    tx.commit().await
 }
 
 impl Jwks {

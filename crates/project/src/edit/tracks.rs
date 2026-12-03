@@ -48,7 +48,6 @@ impl Editor {
     }
     /// A track's send to a return: dB (-60 or below is off) and pre-fader.
     pub fn set_send(&mut self, track: &str, ret: &str, db: f64, pre: bool) {
-        if self.shut(track) { return; }
         let Some(n) = self.node(track) else { return };
         let v = if db <= -60.0 { SEND_OFF_DB } else { js_round(db * 10.0) / 10.0 };
         self.data(n).insert(&format!("send:{ret}"), llist(vec![lnum(v), LoroValue::Bool(pre)])).unwrap();
@@ -56,7 +55,6 @@ impl Editor {
     }
     /// Output: the track or return `id` plays into; None for Main (kept as such inside a group).
     pub fn set_audio_to(&mut self, id: &str, to: Option<&str>) {
-        if self.shut(id) { return; }
         let Some(n) = self.node(id) else { return };
         let d = self.data(n);
         if getstr(&d, "kind").as_deref() != Some("audio") || to == Some(id) { return; }
@@ -69,19 +67,13 @@ impl Editor {
     }
     /// Input: the track a take on `id` records from; None for none.
     pub fn set_audio_from(&mut self, id: &str, from: Option<&str>) {
-        if self.shut(id) { return; }
         let Some(n) = self.node(id) else { return };
         let d = self.data(n);
         if getstr(&d, "kind").as_deref() != Some("audio") || from == Some(id) { return; }
         match from { None => d.insert("in", LoroValue::Null).unwrap(), Some(f) => d.insert("in", f).unwrap() }
         self.commit();
     }
-    pub fn set_track(&mut self, id: &str, mut f: TrackFields) {
-        // A protected track keeps its fader and mute; its name and color stay free.
-        if (f.volume_db.is_some() || f.pan.is_some() || f.mute.is_some()) && self.shut(id) {
-            f = TrackFields { name: f.name, color: f.color, ..Default::default() };
-            if f.name.is_none() && f.color.is_none() { return; }
-        }
+    pub fn set_track(&mut self, id: &str, f: TrackFields) {
         let Some(n) = self.node(id) else { return };
         let d = self.data(n);
         if let Some(x) = f.name { d.insert("name", x).unwrap(); }
@@ -93,8 +85,8 @@ impl Editor {
     }
     /// Make Inactive / Active.
     pub fn set_inactive(&mut self, ids: &[String], off: bool) {
-        for id in self.open_tracks(ids) {
-            if let Some(n) = self.node(&id) { let d = self.data(n); if off { d.insert("off", true).unwrap(); } else { d.delete("off").unwrap(); } }
+        for id in ids {
+            if let Some(n) = self.node(id) { let d = self.data(n); if off { d.insert("off", true).unwrap(); } else { d.delete("off").unwrap(); } }
         }
         self.commit();
     }
@@ -132,30 +124,13 @@ impl Editor {
         self.commit();
     }
     pub fn set_timebase(&mut self, ids: &[String], tb: &str) {
-        for id in self.open_tracks(ids) {
-            if let Some(n) = self.node(&id) { let d = self.data(n); if getstr(&d, "kind").as_deref() == Some("audio") { d.insert("tb", tb).unwrap(); } }
-        }
-        self.commit();
-    }
-    /// Protect or unprotect tracks ("tempo" for the tempo track). One commit.
-    pub fn set_protected(&mut self, ids: &[String], on: bool, name: &str) {
-        let at = self.now();
-        let p = lobj(vec![("by", LoroValue::from(self.user.as_str())), ("name", LoroValue::from(crate::util::utf16_prefix(name, 64))), ("at", lnum(at))]);
         for id in ids {
-            if id == "tempo" {
-                let m = self.doc.get_map("meta");
-                if on { m.insert("tempoProtect", p.clone()).unwrap(); } else { m.delete("tempoProtect").unwrap(); }
-                continue;
-            }
-            let Some(n) = self.node(id) else { continue };
-            let d = self.data(n);
-            if on { d.insert("protect", p.clone()).unwrap(); } else { d.delete("protect").unwrap(); }
+            if let Some(n) = self.node(id) { let d = self.data(n); if getstr(&d, "kind").as_deref() == Some("audio") { d.insert("tb", tb).unwrap(); } }
         }
         self.commit();
     }
     /// Soft delete (CD-24).
     pub fn delete_track(&mut self, id: &str) {
-        if self.shut(id) { return; }
         let Some(n) = self.node(id) else { return };
         // A deleted VCA leaves its members at their own faders.
         for m in self.song().tracks.iter().filter(|t| t.vca_of.as_deref() == Some(id)) {
@@ -290,5 +265,33 @@ impl Editor {
         let at = self.now();
         self.data(g).insert("deleted", lobj(vec![("by", LoroValue::from(self.user.as_str())), ("at", lnum(at))])).unwrap();
         self.commit();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_old_files_protect_track_mark_is_ignored() {
+        let doc = loro::LoroDoc::new();
+        doc.set_peer_id(1).unwrap();
+        doc.get_map("meta").insert("bpm", 120).unwrap();
+        doc.commit();
+        let mut e = Editor::new(doc, None, "u1", Env::fixed(1_700_000_000_000.0));
+        let t = e.add_track("Bass", None, None);
+        let mk = e.add_marker(4.0 * PPQ, "Verse");
+        // What Protect Track wrote before 2026-12-03: nobody else edits a project, so nothing reads it now.
+        let mark = lobj(vec![("by", LoroValue::from("u2")), ("name", LoroValue::from("Anna")), ("at", lnum(1.0))]);
+        e.data(e.node(&t).unwrap()).insert("protect", mark.clone()).unwrap();
+        e.doc.get_map("meta").insert("tempoProtect", mark).unwrap();
+        e.commit();
+        e.set_track(&t, TrackFields { volume_db: Some(-30.0), ..Default::default() });
+        e.insert_time(0.0, 4.0 * PPQ);
+        let s = e.song();
+        let bass = s.tracks.iter().find(|x| x.id == t).unwrap();
+        assert_eq!(bass.volume_db, -30.0, "the fader moves");
+        assert_eq!(s.markers.iter().find(|m| m.id == mk).map(|m| m.tick), Some(8.0 * PPQ), "a song-wide time edit goes ahead");
+        assert!(!bass.extra.contains_key("protect") && !s.meta_extra.contains_key("tempoProtect"), "the old keys are left out");
     }
 }

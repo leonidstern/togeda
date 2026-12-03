@@ -55,7 +55,7 @@ pub(in crate::app) struct InsDrag { pub track: String, pub unit: String, pub nam
 pub(in crate::app) struct InsOver { pub track: String, pub key: String, pub place: usize }
 
 impl Timeline {
-    /// Each track's lines after its inserts (Output, a loop, mix group, VCA, Input, Protected by).
+    /// Each track's lines after its inserts (Output, a loop, mix group, VCA, Input).
     pub(super) fn tails_ov(&self, cx: &App) -> std::collections::HashMap<String, Vec<inserts::Line>> {
         let Some(doc) = &self.doc else { return Default::default() };
         let song = &doc.read(cx).song;
@@ -211,8 +211,7 @@ impl Timeline {
                 "loop" => "Its Output would make a feedback loop, so this track plays to the Main track.".into(),
                 "mix" => format!("{}: its volume, mute, solo and selection move with the group's other tracks{}", l.name, if l.off { " (the group is off)" } else { "" }),
                 "vca" => format!("Follows {}: its fader, mute and solo move this track too.", l.name.trim_start_matches("VCA: ")),
-                "from" => format!("Records from {}", l.name.trim_start_matches("← ")),
-                _ => format!("{}: nothing on this track can change until someone unprotects it (right-click the header).", l.name),
+                _ => format!("Records from {}", l.name.trim_start_matches("← ")),
             }),
             _ => {}
         }

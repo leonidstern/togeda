@@ -94,8 +94,10 @@ ok("the cover isn't readable without the project", (await fetch(`${API}/v1/proje
 
 // The api's rules for links (the reviewer test's findings, 2026-10-28).
 await api("carl", "/v1/me");
-await api("anna", `/v1/projects/${project}/members`, "POST", { email: "carl@dev.local", role: "commenter" });
-const carlSees = (await api("carl", `/v1/projects/${project}/reviews`)).reviews?.[0]?.reviewers?.[0];
+// Carl comes in through the project's comment link (no invites since 2026-12-03).
+const linked = await api("anna", `/v1/projects/${project}/link`, "PUT", { mode: "comment" });
+const viaLink = (path) => fetch(`${API}${path}`, { headers: { "X-Daw": PROTOCOL, "X-Dev-User": "carl", "X-Share-Link": linked.code ?? "" } }).then((r) => r.json());
+const carlSees = (await viaLink(`/v1/projects/${project}/reviews`)).reviews?.[0]?.reviewers?.[0];
 ok("someone who only comments doesn't get reviewers' links or emails", !!carlSees && carlSees.token === undefined && carlSees.email === undefined, JSON.stringify(carlSees));
 ok("a comment past the end of the mix is refused", (await raw(null, `/v1/review/${tok}/comments`, "POST", { at: 1e9, body: "far" })).status === 400);
 const poll1 = await (await raw(null, `/v1/review/${tok}?poll=1`)).json(), poll2 = await (await raw(null, `/v1/review/${tok}?poll=1`)).json();

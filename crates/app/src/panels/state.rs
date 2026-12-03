@@ -121,8 +121,6 @@ pub struct Doc {
     pub carry: Option<Carry>,
     /// Ask Agent runs, edits' places and what plays held back (agent_state.rs).
     pub agent: super::agent_state::AgentState,
-    /// Who is who in the room, for Undo's "Kept a newer change by Ben".
-    pub peers: editor_core::presence::PeerNames,
     /// Versions' mixes and Download Originals (online.rs).
     pub online: crate::online::OnlineState,
     /// The room says this person may only comment (a commenter or viewer on an online project): edits are refused.
@@ -163,11 +161,8 @@ impl Doc {
     /// An arrow held on a knob or fader: its writes are one Undo step until `let_go` (see `held_steps`).
     pub fn hold_keys(&mut self) { if self.preview.is_none() && !self.read_only { self.edit.ed.hold(); } }
     pub fn let_go(&mut self) { self.edit.ed.release(); }
-    pub fn new(mut edit: EditDoc, user: String) -> Doc {
+    pub fn new(edit: EditDoc, user: String) -> Doc {
         let song = edit.song();
-        let peers = editor_core::presence::PeerNames::default();
-        let names = peers.clone();
-        edit.ed.undo.peer_name = Box::new(move |p| names.name(p));
         let reads = editor_core::chat::Reads::load(&Self::reads_key(&edit));
         // What the old window kept for this project in it (MIDI mappings, Ask Agent sessions) comes over once.
         let threads: Vec<String> = edit.ed.threads().into_iter().map(|t| t.id).collect();
@@ -178,7 +173,7 @@ impl Doc {
         if !editor_core::track_layout::hidden_of(edit.project_id(), &edit.path).is_empty() {
             editor_core::track_layout::keep_hidden(edit.project_id(), &edit.path, &hidden);
         }
-        Doc { edit, song, reads, review_data: vec![], pick_spot: false, carry: None, user, selected_track: None, device_pick: None, selected_clips: Default::default(), track_sel: vec![], hidden, remote_edits: 0, kept_edits: BTreeSet::new(), hear_before: None, preview: None, proc_preview: None, last_step: None, range: None, insert: None, draft: None, agent: Default::default(), peers, online: Default::default(), read_only: false, narrow: None, chats: Default::default() }
+        Doc { edit, song, reads, review_data: vec![], pick_spot: false, carry: None, user, selected_track: None, device_pick: None, selected_clips: Default::default(), track_sel: vec![], hidden, remote_edits: 0, kept_edits: BTreeSet::new(), hear_before: None, preview: None, proc_preview: None, last_step: None, range: None, insert: None, draft: None, agent: Default::default(), online: Default::default(), read_only: false, narrow: None, chats: Default::default() }
     }
     /// Opens a project folder or a .togeda.
     pub fn open(path: &Path, user: &str) -> anyhow::Result<Doc> {
@@ -253,7 +248,7 @@ impl Doc {
         if self.edit.dirty { self.changed(cx); }
         r
     }
-    /// Cmd+Z: undoes your last step; returns its name. The status line says when a collaborator's newer change stayed.
+    /// Cmd+Z: undoes your last step; returns its name. The status line says when a newer change (an agent's) stayed.
     pub fn undo(&mut self, cx: &mut Context<Self>) -> Option<String> {
         if self.read_only { return None; }
         let u = self.edit.undo_done()?;

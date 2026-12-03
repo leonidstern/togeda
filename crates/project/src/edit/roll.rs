@@ -19,13 +19,13 @@ impl Editor {
     /// Writes notes into a MIDI clip and takes `remove` out (ids as in `Note::id`). A note with an id the clip holds
     /// is replaced (its place, length, velocity, chance and the rest as given); an empty id is a new note. Values are
     /// clamped as the page's reader clamps them. Returns the ids written, in order; None when the clip can't change
-    /// (not MIDI, not on a MIDI track, or on a protected track). Wrap it in `tx` for a named undo step.
+    /// (not MIDI, or not on a MIDI track). Wrap it in `tx` for a named undo step.
     pub fn write_notes(&mut self, clip: &str, notes: &[Note], remove: &[String], commit: bool) -> Option<Vec<String>> {
         let lead = self.notes_lead(clip);
         let song = self.song();
         let c = song.clips.iter().find(|c| c.id == lead)?;
         let have = c.notes.as_ref()?;
-        if !find_track(&song, &c.span.t).is_some_and(|t| t.midi) || self.free(&[lead.clone()]).is_empty() { return None; }
+        if !find_track(&song, &c.span.t).is_some_and(|t| t.midi) { return None; }
         let m = self.clip(&lead)?;
         let mut count = have.len();
         for id in remove { if m.get(&format!("n:{id}")).is_some() { m.delete(&format!("n:{id}")).unwrap(); count = count.saturating_sub(1); } }
@@ -59,7 +59,7 @@ impl Editor {
         let lead = self.notes_lead(clip);
         let song = self.song();
         let Some(c) = song.clips.iter().find(|c| c.id == lead) else { return false };
-        if c.notes.is_none() || !find_track(&song, &c.span.t).is_some_and(|t| t.midi) || self.free(&[lead.clone()]).is_empty() { return false; }
+        if c.notes.is_none() || !find_track(&song, &c.span.t).is_some_and(|t| t.midi) { return false; }
         let clean: Option<Vec<(f64, f64)>> = pts.map(|p| {
             let mut v: Vec<(f64, f64)> = p.iter().filter(|(t, v)| t.is_finite() && v.is_finite() && *t >= 0.0)
                 .take(CC_POINTS_MAX).map(|&(t, v)| (t, v.clamp(0.0, 1.0))).collect();

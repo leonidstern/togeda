@@ -2,8 +2,8 @@
 
 **Open Togeda and start making music.** On a Mac, the **Togeda app** needs
 no account and no internet. Your projects stay on your Mac until you choose
-to share them. Then **Share** puts a project online, and your collaborators
-join you in it.
+to share them. Then **Share** puts a project online, so others can listen,
+comment and review.
 
 Prefer a browser? Open **https://studio.togeda.app** and sign in. There,
 your projects are online from the start.
@@ -45,7 +45,7 @@ Share**. See [Share](#share). The project goes online with its history,
 comments, versions and audio. After that:
 
 - Each change goes online as you make it.
-- Collaborators see your changes at once.
+- People with the link hear your changes at once.
 - The project opens on any computer you sign in on.
 
 An online project keeps working when the internet drops. Your changes wait
@@ -106,7 +106,6 @@ the only way to sign in.
 While you are on the waitlist:
 
 - You can listen to and comment on any project someone shares with you.
-- An invite to a project by email lets you in too.
 - You can't put projects of your own online yet.
 - In the Togeda app, your projects keep working on your Mac.
 
@@ -172,7 +171,7 @@ shared with you show once you sign in.
   - In the middle: Play, Stop, the loop, then the tempo, the time signature
     and the position as small fields, as in Live. A film project also shows
     the timecode.
-  - On the right: who else is here, and the
+  - On the right: the
     icons for **Version History**, **Share**, **Export** and
     **Import**. Point at an icon, and the info bar names it. The Chat opens
     from **Chat** in the info bar.
@@ -204,7 +203,7 @@ shared with you show once you sign in.
 
 Messages appear at the bottom of the window. An error stays until you choose
 **OK**. Undo and Redo name the step, such as "Undo Move Clip: Bass moved".
-See [Undo with others](02-working-together.md#undo-with-others).
+See [Undo](02-working-together.md#undo).
 
 When you open a project again, Togeda brings back your view of it: the same zoom, scroll and playhead.
 
@@ -262,7 +261,7 @@ look for a new version now, choose Togeda › Check for Updates….
 ![The update bar](images/update-bar.png)
 
 If Togeda is older than its online services, the info bar says **Update
-Togeda to keep working together**. Your work on this Mac goes on; choose
+Togeda to keep it online**. Your work on this Mac goes on; choose
 Togeda › Check for Updates… to get the new version.
 
 ## Add audio
@@ -334,8 +333,8 @@ would place them.
 **Start before everything's in.** When you open a project in a new browser, or one shared with you, its audio
 still has to download. Each clip shows in its track color, faded, and fills
 up from left to right as its audio comes in. The name bar says **Loading**
-and how far along it is ("Loading 42%"). If the audio is still on a
-collaborator's computer, it says **Waiting for audio from** and their name.
+and how far along it is ("Loading 42%"). If the audio is still on the
+owner's computer, it says **Waiting for audio from** and their name.
 
 ![A clip filling up as its audio loads](images/loading-clip.png)
 
@@ -359,7 +358,8 @@ opens the same way. Its tracks line up with the picture by timecode. See
 
 ## Share
 
-**Bring people in.** **Share** puts a project online and lets you invite people.
+**Let people listen.** **Share** puts a project online and gives you its link. Nobody else edits it: the
+people you share with listen, comment and review.
 
 ### Put a project online
 
@@ -386,36 +386,16 @@ change goes online. See [Togeda on your Mac](03-togeda-app.md#togeda-on-your-mac
 To send only a mix for review, the project doesn't have to go online. See
 [Togeda on your Mac](03-togeda-app.md#togeda-on-your-mac).
 
-### Invite people
-
-**Invite your band, your client, your mixer.** Once the project is online, **Share** has two tabs: **People** and
-**Review**.
-
-![The Share window, People tab](images/share.png)
-
-**People** is for the project itself. To invite someone:
-
-1. Type their email under **Invite to project**.
-2. Choose **Can comment** or **Can edit**.
-3. Choose **Invite**, then **Copy Link**, and send them the link.
-
-Togeda sends no email. The person joins when they sign in with that
-address. The invite also lets them past the waitlist. The link opens the
-project only for people who are in it or invited, so it's safe to send.
-
-- Owners and editors can invite.
-- Each pending invite has its own **Copy Link**.
-- The owner changes roles and removes people.
-
 ### The project link
 
-**One link for everyone.** **Project link** lets anyone with the link into the project. It can be off,
-or let people listen, comment or edit.
+**One link for everyone.** Once the project is online, **Share** shows its **Project link**. It can be
+off, or let people listen or comment.
 
 - A listen link needs no account. Listeners hear the newest mix (see
   [Listen in a browser](#listen-in-a-browser)). To work on the tracks, they
   open the project in the Togeda app.
-- With a comment or edit link, people sign in first.
+- With a comment link, people sign in first. A link set to edit before
+  December 2026 lets people comment now.
 - The link names the project, such as
   `studio.togeda.app/p/night-drive/K7mQ2xP9vR4tW8nZ`. Only the code at the
   end counts, so renaming the project doesn't break the link.
@@ -428,7 +408,7 @@ and a picture of the arrangement.
 
 ![A project link's preview picture](images/share-card.png)
 
-See [Working together](02-working-together.md) for what each role can do.
+See [Working together](02-working-together.md) for what each link lets people do.
 
 ### Review
 

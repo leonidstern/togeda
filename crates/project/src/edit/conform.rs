@@ -265,10 +265,8 @@ fn tick_of(song: &Song, secs: f64) -> f64 {
 
 impl Editor {
     /// Conform to the new cut. `fps` is the picture's rate and `at` where its first frame plays (seconds); `c` was made
-    /// at that rate. Every edit is its own commit, so call it inside `tx` to make one undo step. False (with `refused`
-    /// noted) when a track is protected: nothing is changed, since song-wide time edits wait until none is.
-    pub fn conform(&mut self, c: &Comparison, fps: f64, at: f64) -> bool {
-        if self.time_shut() { return false; }
+    /// at that rate. Every edit is its own commit, so call it inside `tx` to make one undo step.
+    pub fn conform(&mut self, c: &Comparison, fps: f64, at: f64) {
         let song = self.song();
         let tick_at = |secs: f64| (tick_of(&song, secs) - 1e-6).ceil();
         // The first whole tick at or after a frame of the picture.
@@ -347,7 +345,6 @@ impl Editor {
             if let Some(l) = lock { v.insert("lock", *l).unwrap(); }
         }
         for (id, tick) in &marks { self.set_marker(id, Some(*tick), None, None); }
-        true
     }
 }
 
@@ -395,7 +392,7 @@ mod tests {
         let mut e = fresh();
         let t = shots(&mut e, &[(0, 48), (48, 48), (96, 48)]);
         let c = Comparison { runs: vec![run(0, 0, 48, false), run(48, 96, 48, false)], added: vec![], removed: vec![(48, 48)], old_frames: 144, new_frames: 96 };
-        e.tx("Conform", |e| assert!(e.conform(&c, FPS, 0.0)));
+        e.tx("Conform", |e| e.conform(&c, FPS, 0.0));
         assert_eq!(start_of(&e, &t[0]), vec![f(0)]);
         assert!(start_of(&e, &t[1]).is_empty());
         assert_eq!(start_of(&e, &t[2]), vec![f(48)]);
@@ -413,7 +410,7 @@ mod tests {
         let t = shots(&mut e, &[(0, 48), (48, 48)]);
         // 24 new frames in front of the first shot, 12 more between the two.
         let c = Comparison { runs: vec![run(24, 0, 48, false), run(84, 48, 48, false)], added: vec![(0, 24), (72, 12)], removed: vec![], old_frames: 96, new_frames: 132 };
-        e.tx("Conform", |e| assert!(e.conform(&c, FPS, 0.0)));
+        e.tx("Conform", |e| e.conform(&c, FPS, 0.0));
         assert_eq!(start_of(&e, &t[0]), vec![f(24)]);
         assert_eq!(start_of(&e, &t[1]), vec![f(84)]);
         assert_eq!(mark(&e, "S1"), f(84));
@@ -427,7 +424,7 @@ mod tests {
         let id = e.add_comment(&json!({ "k": "time", "s": f(60), "e": null, "track": null }), "tighten this", &[], None).unwrap();
         // The short shot (old 48..72) now comes first: B A C.
         let c = Comparison { runs: vec![run(0, 48, 24, true), run(24, 0, 48, false), run(72, 72, 48, false)], added: vec![], removed: vec![], old_frames: 120, new_frames: 120 };
-        e.tx("Conform", |e| assert!(e.conform(&c, FPS, 0.0)));
+        e.tx("Conform", |e| e.conform(&c, FPS, 0.0));
         assert_eq!(start_of(&e, &t[1]), vec![f(0)]);
         assert_eq!(start_of(&e, &t[0]), vec![f(24)]);
         assert_eq!(start_of(&e, &t[2]), vec![f(72)]);
@@ -450,28 +447,13 @@ mod tests {
         e.add_clip(NewClip { lane: Some(lane.clone()), ..NewClip::audio(&t[1], f(48), "h", 24.0 * 2000.0, "take") }, false);
         e.commit();
         let c = Comparison { runs: vec![run(0, 48, 24, true), run(24, 0, 48, false), run(72, 72, 48, false)], added: vec![], removed: vec![], old_frames: 120, new_frames: 120 };
-        e.tx("Conform", |e| assert!(e.conform(&c, FPS, 0.0)));
+        e.tx("Conform", |e| e.conform(&c, FPS, 0.0));
         assert_eq!((mark(&e, "S1"), mark(&e, "X"), mark(&e, "Y")), (f(0), f(4), f(12)));
         let song = e.song();
         assert!(song.markers.iter().find(|m| m.id == y).is_some_and(|m| m.time), "the lock stays");
         assert!(song.markers.iter().any(|m| m.id == x));
         let takes: Vec<f64> = song.clips.iter().filter(|c| c.lane.as_deref() == Some(lane.as_str())).map(|c| c.span.s).collect();
         assert_eq!(takes, vec![f(0)], "the take moves with its shot");
-    }
-
-    #[test]
-    fn a_protected_track_holds_conform_back_whole() {
-        let mut e = fresh();
-        let t = shots(&mut e, &[(0, 48), (48, 48), (96, 48)]);
-        let id = e.add_comment(&json!({ "k": "time", "s": f(100), "e": null, "track": null }), "here", &[], None).unwrap();
-        e.set_protected(std::slice::from_ref(&t[0]), true, "Anna");
-        let c = Comparison { runs: vec![run(0, 96, 48, true), run(48, 0, 48, false)], added: vec![], removed: vec![(48, 48)], old_frames: 144, new_frames: 96 };
-        assert!(!e.conform(&c, FPS, 0.0));
-        assert!(e.refused.take().is_some_and(|r| r.by == "Anna"));
-        assert_eq!((start_of(&e, &t[1]), start_of(&e, &t[2])), (vec![f(48)], vec![f(96)]));
-        assert_eq!(mark(&e, "S2"), f(96));
-        let now = e.time_comments().into_iter().find(|(i, _, _)| *i == id).map(|(i, s, _)| s + e.shift_of(&i)).unwrap();
-        assert_eq!(now, f(100), "comments stay too");
     }
 
     #[test]
@@ -487,7 +469,7 @@ mod tests {
         let runs: Vec<Run> = (0..10).map(|k| run(k * 31 + 1, k * 30, 30, false)).collect();
         let added: Vec<(i64, i64)> = (0..10).map(|k| (k * 31, 1)).collect();
         let c = Comparison { runs, added, removed: vec![], old_frames: 300, new_frames: 310 };
-        e.tx("Conform", |e| assert!(e.conform(&c, fps, 0.0)));
+        e.tx("Conform", |e| e.conform(&c, fps, 0.0));
         let want: Vec<f64> = (0..10).map(|k| fr(k * 31 + 1)).collect();
         assert_eq!(start_of(&e, &tr), want);
     }

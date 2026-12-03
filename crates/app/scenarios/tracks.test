@@ -18,6 +18,4 @@ expect:selected_track=
 expect:tracks=5
 do:NewAudioTrack
 expect:tracks=6
-do:ProtectTrack
-expect:protected_tracks=Audio 6
 expect:track_names=Drums, Bass, Keys, Vocals, Guitar, Audio 6

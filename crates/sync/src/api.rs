@@ -131,12 +131,6 @@ pub struct Person {
 }
 
 #[derive(Debug, Clone, Deserialize, PartialEq)]
-pub struct Invite {
-    pub email: String,
-    pub role: String,
-}
-
-#[derive(Debug, Clone, Deserialize, PartialEq)]
 pub struct LinkInfo {
     pub mode: String,
     #[serde(default)]
@@ -156,9 +150,6 @@ pub struct ProjectInfo {
     pub me: Option<String>,
     #[serde(default)]
     pub people: Vec<Person>,
-    /// Editors only.
-    #[serde(default)]
-    pub invites: Option<Vec<Invite>>,
     #[serde(default)]
     pub link: Option<LinkInfo>,
 }
@@ -479,19 +470,7 @@ impl Api {
         self.json(Method::POST, "/v1/projects", Some(serde_json::to_value(new).unwrap()), None).await
     }
 
-    /// Invites `email` as "editor" or "commenter": "added" (they have an
-    /// account and can open it now) or "invited" (they join when they sign in
-    /// with that address).
-    pub async fn invite(&self, id: &str, email: &str, role: &str) -> Result<String> {
-        #[derive(Deserialize)]
-        struct R {
-            status: String,
-        }
-        let r: R = self.json(Method::POST, &format!("/v1/projects/{id}/members"), Some(serde_json::json!({ "email": email, "role": role })), Some(id)).await?;
-        Ok(r.status)
-    }
-
-    /// The project link's mode: "off", "view", "comment" or "edit" (owner only).
+    /// The project link's mode: "off", "view" or "comment" (owner only; an old link's "edit" only lets people comment).
     pub async fn set_link_mode(&self, id: &str, mode: &str) -> Result<()> {
         self.nothing(Method::PUT, &format!("/v1/projects/{id}/link"), Some(serde_json::json!({ "mode": mode })), Some(id)).await
     }

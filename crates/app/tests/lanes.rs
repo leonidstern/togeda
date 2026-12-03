@@ -276,20 +276,6 @@ fn hold_and_typed_values_write_as_one_step_each() {
 }
 
 #[test]
-fn a_protected_track_refuses_lane_edits() {
-    let tmp = tempfile::tempdir().unwrap();
-    let (mut d, _f) = open(tmp.path(), "Protected");
-    let t = track(&d, "Bass");
-    add(&mut d, &t, "vol", 0.0, 0.0);
-    d.ed.tx("Protect Track", |e| e.set_protected(&[t.clone()], true, "Anna"));
-    assert!(d.ed.protected_by(&t).is_some());
-    let label = d.ed.undo.label(false);
-    assert!(!run(&mut d, |d| plan::add_point(&t, "vol", &pts(d, &t, "vol"), 960.0, -3.0)));
-    assert_eq!(d.ed.undo.label(false), label, "a refused edit leaves no step");
-    assert_eq!(pts(&d, &t, "vol").len(), 1);
-}
-
-#[test]
 fn saved_lanes_reload_and_reach_the_snapshot() {
     let tmp = tempfile::tempdir().unwrap();
     let (mut d, f) = open(tmp.path(), "Saved");

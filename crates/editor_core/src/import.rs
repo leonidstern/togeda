@@ -160,9 +160,9 @@ pub fn place_audio_at(e: &mut project::edit::Editor, items: &[(String, f64, Stri
     let mut out = Placed::default();
     let song = e.song();
     let fits = |id: &str| project::edit::holds_clips(project::edit::find_track(&song, id)) && !project::edit::find_track(&song, id).is_some_and(|t| t.midi);
-    // A MIDI or protected track put on: the new track goes right under it.
+    // A MIDI track put on: the new track goes right under it.
     let mut after = onto.filter(|t| project::edit::find_track(&song, t).is_some()).or(after).map(str::to_string);
-    let mut onto = onto.filter(|t| fits(t) && !e.shut(t)).map(str::to_string);
+    let mut onto = onto.filter(|t| fits(t)).map(str::to_string);
     for (i, (hash, frames, name)) in items.iter().enumerate() {
         if *frames <= 0.0 { continue; }
         let tick = ticks.get(i).copied().unwrap_or(0.0);

@@ -16,6 +16,13 @@ possibility"): docs, README and intro pages present Togeda as working on your
 computer first (the Mac app: no account, projects on the Mac) and online when
 you share (Share › Put Online and Share); studio.togeda.app in a browser is
 the other way in, where projects are online from the start.
+No co-editors (Leo 2026-12-03, "no collaborators, we are now only sharing for listening", "clean it up", "clean code
+as well"): nobody else edits a project. Share › Put Online is for others to listen and review (listen view, project
+link off/listen/comment, review links, albums, reviewers' comments); agents still edit. Gone from the app, crates, api
+and pages: presence (others' avatars, cursors, selections, playheads), Follow, Protect Track (older files' `protect` /
+`tempoProtect` keys are ignored), invites, roles and member lists for editing (an old edit link only lets people
+comment), and wording naming another editor ("Kept a newer change by Ben" is "Kept a newer change"). Don't add
+features for several editors; the relay's own presence and peer merging go with the relay.
 
 Keep this file current: when Leo makes a decision that later work must
 follow, add one line here in the same PR.
@@ -266,7 +273,7 @@ follow, add one line here in the same PR.
   (a short warning); explanations live in the guide.
 - The Slab mark (the Bridge icon) is also the Togeda favicon and logo.
 - Toolbar (2026-10-28): transport, loop and displays centered; name, Snap,
-  Nudge left; frame rate, people and one icon strip (Comments, History,
+  Nudge left; frame rate and one icon strip (Comments, History,
   Share, Export, Import) right. Audio, MIDI Map and the view switch are info
   bar icons. Track headers keep a colored line on the left; Leo rejected
   tinting the whole header (2026-10-28).
@@ -635,7 +642,7 @@ follow, add one line here in the same PR.
   Windows Ctrl+Alt) go there, select its bars and stop; one shared Notes tab
   beside Comments (song doc text `notes`, editors write, Undo skips it,
   Stems' Session info.txt takes it; the Export window's own notes box is
-  gone); Follow a collaborator from their toolbar avatar (playhead and view,
+  gone); Follow a collaborator from their toolbar avatar (removed 2026-12-03; playhead and view,
   per person, your own Space or Stop ends it); Pin to Top in Projects (per
   person, account metadata `togedaPins`); the info bar counts your uploads
   and the song's audio still loading; a missing plug-ins bar on open plus a
@@ -659,7 +666,7 @@ follow, add one line here in the same PR.
   /v1/projects/{id}/snapshot` (`?doc=comments`) reads a project as it is now,
   for anyone who can open it. Bars tracks keep their bar, Time tracks their
   time, when the tempo maps differ.
-- Protect Track (Leo 2026-10-29, 19a and 19b): the header's menu and the
+- Protect Track (removed 2026-12-03, no co-editors; was Leo 2026-10-29, 19a and 19b): the header's menu and the
   tempo track's; the track's `protect` key ({by, name, at}, meta
   `tempoProtect`) locks clips, clip gain, fades, automation, plug-ins, volume,
   pan and mute for everyone, checked in the model before anything is written
@@ -677,7 +684,7 @@ follow, add one line here in the same PR.
   take, so the mic is never on out of sight.
 - Undo (Leo 2026-10-29, "do recs" on the undo audit): Cmd+Z undoes only your
   own edits and never puts back a value a collaborator changed since (it says
-  "Kept a newer change by Ben"); each step has a name ("Undo Duplicate: 4
+  "Kept a newer change", no name since 2026-12-03); each step has a name ("Undo Duplicate: 4
   clips removed"); a knob drag or a run of plug-in window moves is one step;
   mixer moves stay undoable (no Pro Tools-style setting). History per tab,
   200 steps. Undo History (Leo 2026-10-29, design A): an Undo tab beside Versions in the History panel (Option+H), no key of its own (Cmd+Option+Z is Pro Tools' Restore Last Selection), newest on top, name and time only, a click goes back or forward to a step. Undo brings back the selection from before the step and Redo the one from when it was undone (Ardour, Leo 2026-10-29 "do recs"); a long Undo History jump runs a few steps per frame, Esc stops it.

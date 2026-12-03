@@ -8,13 +8,11 @@
 //! - `POST /v1/projects {name}`: new project, caller is owner, allowed
 //!   people only (403 `waitlist`). The relay
 //!   writes the genesis when the project first opens (CD-15).
-//! - `GET /v1/projects/{id}`: name, my role, people, invites and the link.
+//! - `GET /v1/projects/{id}`: name, my role, people and the link.
 //! - `PATCH /v1/projects/{id} {name?, trashed?, deleted?}`: rename (editors), trash
 //!   and restore (owner, CD-95); `deleted` empties it from Trash at once.
-//! - `POST .../members {email, role}`: adds a known user at once, else an
-//!   invite that turns into a membership when that email signs in (CD-88).
-//!   `PATCH`/`DELETE .../members/{user}`, `DELETE .../invites/{email}`.
-//! - `PUT .../link {mode}`, `POST .../link/reset` (owner, CD-89).
+//! - No invites or member changes (Leo 2026-12-03: nobody else edits a project; sharing is for listening and review).
+//! - `PUT .../link {mode}` (off, view or comment), `POST .../link/reset` (owner, CD-89).
 //! - `POST .../stop-sharing {delete}` (owner): nobody else keeps access and
 //!   the online copy goes to Trash, or is deleted at the next cleanup.
 //! - `GET`/`POST .../versions`, `GET .../versions/{v}/snapshot` (CD-69 to
@@ -427,16 +425,6 @@ pub async fn get(
         "me": me, "people": people,
     });
     if role.edits() {
-        let invites: Vec<(String, String)> = sqlx::query_as(
-            "select email, role::text from invites where project = $1::uuid and expires_at > now() order by email",
-        )
-        .bind(&project)
-        .fetch_all(db)
-        .await?;
-        out["invites"] = json!(invites
-            .into_iter()
-            .map(|(email, role)| json!({ "email": email, "role": role }))
-            .collect::<Vec<_>>());
         let link: Option<(String, i32, bool)> = sqlx::query_as(
             "select mode::text, generation, code_hash is not null from share_links where project = $1::uuid",
         )
@@ -596,92 +584,6 @@ pub async fn stop_sharing(
 
 // ---------- People ----------
 
-/// Roles a person can be given. "Can view" is gone (Leo 2026-10-28): people
-/// you invite can always comment, and people outside the project get a
-/// review link (reviews.rs). Anyone-with-the-link view stays.
-fn grantable(role: &str) -> Result<&str> {
-    match role {
-        "editor" | "commenter" => Ok(role),
-        _ => Err(bad("role must be editor or commenter")),
-    }
-}
-
-#[derive(Deserialize)]
-pub struct AddMember {
-    email: String,
-    role: String,
-}
-
-pub async fn add_member(
-    State(state): State<AppState>,
-    headers: HeaderMap,
-    Path(project): Path<String>,
-    Json(req): Json<AddMember>,
-) -> Result<Json<Value>> {
-    let (me, role) = access(&state, &headers, &project).await?;
-    // Owner and editors invite, up to editor (PUX 3.1, CD-88).
-    if !role.edits() {
-        return Err(forbidden("editors only"));
-    }
-    let new_role = grantable(&req.role)?;
-    let email = req.email.trim().to_lowercase();
-    if email.len() > 254 || !email.contains('@') || email.contains(char::is_whitespace) {
-        return Err(bad("bad email"));
-    }
-    if let Some(me) = &me {
-        waitlist::let_in_invited(&state, me, &email).await?;
-    }
-    let db = state.db()?;
-    let known: Option<String> = sqlx::query_scalar(
-        "select id::text from users where lower(email) = $1 and deleted_at is null",
-    )
-    .bind(&email)
-    .fetch_optional(db)
-    .await?;
-    let status = if let Some(user) = known {
-        let mut tx = db.begin().await?;
-        // An existing member keeps a higher role (an invite only promotes;
-        // lowering is the owner's role change); the owner stays owner. Role
-        // order is the enum's: owner, editor, commenter, viewer.
-        sqlx::query(
-            "insert into members (project, \"user\", role) values ($1::uuid, $2::uuid, $3::role)
-             on conflict (project, \"user\") do update set role = excluded.role
-             where members.role <> 'owner' and excluded.role < members.role",
-        )
-        .bind(&project)
-        .bind(&user)
-        .bind(new_role)
-        .execute(&mut *tx)
-        .await?;
-        // Another member opens the project: its files get their proxies.
-        sqlx::query("select queue_proxies($1::uuid)")
-            .bind(&project)
-            .execute(&mut *tx)
-            .await?;
-        notify_roles(&mut *tx, &project).await?;
-        tx.commit().await?;
-        "added"
-    } else {
-        let mut token = [0u8; 16];
-        getrandom(&mut token);
-        sqlx::query(
-            "insert into invites (token_hash, project, email, role, invited_by, expires_at)
-             values ($1, $2::uuid, $3, $4::role, $5::uuid, now() + interval '14 days')
-             on conflict (project, lower(email)) do update
-               set role = excluded.role, invited_by = excluded.invited_by, expires_at = excluded.expires_at",
-        )
-        .bind(link_hash(&hex::encode(token)))
-        .bind(&project)
-        .bind(&email)
-        .bind(new_role)
-        .bind(me.as_deref())
-        .execute(db)
-        .await?;
-        "invited"
-    };
-    Ok(Json(json!({ "status": status })))
-}
-
 /// 128 random bits from the OS.
 pub(crate) fn getrandom(out: &mut [u8; 16]) {
     use std::io::Read;
@@ -691,88 +593,6 @@ pub(crate) fn getrandom(out: &mut [u8; 16]) {
         }
     }
     panic!("no OS randomness");
-}
-
-#[derive(Deserialize)]
-pub struct RolePatch {
-    role: String,
-}
-
-pub async fn patch_member(
-    State(state): State<AppState>,
-    headers: HeaderMap,
-    Path((project, member)): Path<(String, String)>,
-    Json(req): Json<RolePatch>,
-) -> Result<StatusCode> {
-    let (_, role) = access(&state, &headers, &project).await?;
-    if role != Role::Owner {
-        return Err(forbidden("owner only"));
-    }
-    if !is_uuid(&member) {
-        return Err(bad("bad user"));
-    }
-    let new_role = grantable(&req.role)?;
-    let mut tx = state.db()?.begin().await?;
-    sqlx::query(
-        "update members set role = $3::role
-         where project = $1::uuid and \"user\" = $2::uuid and role <> 'owner'",
-    )
-    .bind(&project)
-    .bind(&member)
-    .bind(new_role)
-    .execute(&mut *tx)
-    .await?;
-    notify_roles(&mut *tx, &project).await?;
-    tx.commit().await?;
-    Ok(StatusCode::NO_CONTENT)
-}
-
-/// The owner removes anyone else; anyone else can leave.
-pub async fn remove_member(
-    State(state): State<AppState>,
-    headers: HeaderMap,
-    Path((project, member)): Path<(String, String)>,
-) -> Result<StatusCode> {
-    let (me, role) = access(&state, &headers, &project).await?;
-    if !is_uuid(&member) {
-        return Err(bad("bad user"));
-    }
-    if role != Role::Owner && me.as_deref() != Some(member.as_str()) {
-        return Err(forbidden("owner only"));
-    }
-    let mut tx = state.db()?.begin().await?;
-    sqlx::query(
-        "delete from members where project = $1::uuid and \"user\" = $2::uuid and role <> 'owner'",
-    )
-    .bind(&project)
-    .bind(&member)
-    .execute(&mut *tx)
-    .await?;
-    sqlx::query("delete from link_users where project = $1::uuid and \"user\" = $2::uuid")
-        .bind(&project)
-        .bind(&member)
-        .execute(&mut *tx)
-        .await?;
-    notify_roles(&mut *tx, &project).await?;
-    tx.commit().await?;
-    Ok(StatusCode::NO_CONTENT)
-}
-
-pub async fn remove_invite(
-    State(state): State<AppState>,
-    headers: HeaderMap,
-    Path((project, email)): Path<(String, String)>,
-) -> Result<StatusCode> {
-    let (_, role) = access(&state, &headers, &project).await?;
-    if !role.edits() {
-        return Err(forbidden("editors only"));
-    }
-    sqlx::query("delete from invites where project = $1::uuid and lower(email) = lower($2)")
-        .bind(&project)
-        .bind(&email)
-        .execute(state.db()?)
-        .await?;
-    Ok(StatusCode::NO_CONTENT)
 }
 
 // ---------- Share link (CD-89) ----------
@@ -847,7 +667,8 @@ pub async fn put_link(
     if role != Role::Owner {
         return Err(forbidden("owner only"));
     }
-    if !matches!(req.mode.as_str(), "off" | "view" | "comment" | "edit") {
+    // An edit link went with co-editing (Leo 2026-12-03): an old one still opens until its owner picks another mode.
+    if !matches!(req.mode.as_str(), "off" | "view" | "comment") {
         return Err(bad("bad mode"));
     }
     set_link(&state, &project, &req.mode, false).await

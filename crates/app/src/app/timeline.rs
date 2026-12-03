@@ -98,7 +98,7 @@ mod timeline_pins;
 mod timeline_import;
 #[path = "timeline_warp.rs"]
 mod timeline_warp;
-// Track actions on the headers: rename, protect, inactive, timebase, Record Enable.
+// Track actions on the headers: rename, inactive, timebase, Record Enable.
 #[path = "timeline_header.rs"]
 pub(crate) mod timeline_header;
 // The corner's "+ Audio" / "+ MIDI" buttons and the inserts in the track headers.
@@ -120,10 +120,6 @@ mod timeline_conform;
 // The bar numbers' drag zoom, the hand, Waveform Zoom, Stop Returns, the selection's flags, snap targets.
 #[path = "timeline_nav.rs"]
 pub(super) mod timeline_nav;
-
-// Collaborators' avatars and playheads, and Follow.
-#[path = "timeline_people.rs"]
-pub(super) mod timeline_people;
 
 pub(super) struct Timeline {
     pub(super) behind: Behind,
@@ -306,8 +302,6 @@ pub(super) struct Timeline {
     /// The comments with a place, in timeline order, and the card open beside one's dot (timeline_pins.rs).
     pub(super) pins: Vec<crate::pins::Pin>,
     pub(super) pin_open: Option<timeline_pins::OpenPin>,
-    /// The others in the room and who this window follows (timeline_people.rs).
-    pub(super) crowd: timeline_people::Crowd,
     /// Where the pointer last was in the canvas (None once it left): Cmd+V with Finder files pastes on the track under it.
     pub(super) pointer: Option<(f32, f32)>,
 }
@@ -364,7 +358,6 @@ impl Timeline {
                     }))
                 };
                 let added = match made.len() {
-                    0 if !items.is_empty() => "Nothing added: a protected track keeps its slots.".to_string(),
                     0 => String::new(),
                     n => format!("Added {n} clip{}.", if n == 1 { "" } else { "s" }),
                 };
@@ -747,7 +740,6 @@ impl Timeline {
     }
     /// Space: play or stop; while recording, stop keeps the take.
     pub(super) fn play_stop(&mut self, cx: &mut Context<Self>) {
-        self.stop_following(); // the person's own Space or Stop ends Follow
         if self.process_preview_off(cx) { return; } // Render with Plug-in's Preview: Space ends it (AudioSuite)
         if self.midi_rec.is_some() { self.stop_midi_record(cx) } else if self.rec.is_some() { self.stop_record(cx) } else { self.toggle_play() }
     }
@@ -886,7 +878,7 @@ impl Timeline {
         match saved_here {
             Some(Err(e)) => *self.shared.status.lock().unwrap() = format!("{what}: {}", edit::save_problem(&e)),
             Some(Ok(false)) => *self.shared.status.lock().unwrap() = format!("{what}: waiting for an agent to finish writing the file"),
-            // Undo and Redo still say what they took back, as the old app's toast did ("Undo Duplicate", "Kept a newer change by Ben").
+            // Undo and Redo still say what they took back, as the old app's toast did ("Undo Duplicate", "Kept a newer change").
             _ if what.starts_with("Undo") || what.starts_with("Redo") => *self.shared.status.lock().unwrap() = what,
             _ => {}
         }
@@ -1485,8 +1477,6 @@ impl Timeline {
         }
         if let Some(f) = self.take_fade() { ov.fade = Some(f); }
         ov.hover = self.hover_clip.clone();
-        ov.people = self.people_playheads();
-        ov.others = self.people_ov(cx);
         ov.agents = self.agent_cursors(cx);
         ov.proc_at = self.process_preview_at(cx);
         ov.reorder = self.reorder_line();
@@ -1494,10 +1484,9 @@ impl Timeline {
         ov
     }
     fn total_h(&self) -> f32 { self.data.rows.total() }
-    /// Zoom by `f` round canvas x `x`: the beat under the pointer stays put; the person's own zoom ends Follow.
+    /// Zoom by `f` round canvas x `x`: the beat under the pointer stays put.
     fn zoom_at_pointer(&mut self, x: f32, f: f64) {
         let mx = (x - self.view.lanes_x()).max(0.0) as f64;
-        self.stop_following();
         let end = self.end_beats();
         let at = crate::nav::anchor_on_project(self.view.x_beats + mx / self.view.ppb, end);
         let max = crate::samples::max_ppb(self.data.project.bpm);
@@ -1597,7 +1586,6 @@ impl Render for Timeline {
         self.sync_autos(cx);
         // Tracks this person hid last time (kept per project) take no room from the first frame.
         if self.doc.as_ref().is_some_and(|d| d.read(cx).hidden != self.hidden_mine) { self.relayout(cx); }
-        self.check_follow_scroll();
         self.keep_view(cx); // per project, for the next open
         if self.blur_sub.is_none() {
             let focus = self.focus.clone();
@@ -1826,7 +1814,6 @@ impl Render for Timeline {
             .on_action(cx.listener(|this, _: &commands::RenameTrack, window, cx| this.track_menu_cmd(TrackCmd::Rename, window, cx)))
             .on_action(cx.listener(|this, _: &commands::TimebaseBars, window, cx| this.track_menu_cmd(TrackCmd::Timebase("bars"), window, cx)))
             .on_action(cx.listener(|this, _: &commands::TimebaseTime, window, cx| this.track_menu_cmd(TrackCmd::Timebase("time"), window, cx)))
-            .on_action(cx.listener(|this, _: &commands::ProtectTrack, window, cx| this.track_menu_cmd(TrackCmd::Protect, window, cx)))
             .on_action(cx.listener(|this, _: &commands::MakeInactive, window, cx| this.track_menu_cmd(TrackCmd::Inactive, window, cx)))
             .on_action(cx.listener(|this, _: &commands::DuplicateTrack, window, cx| this.track_menu_cmd(TrackCmd::Duplicate, window, cx)))
             .on_action(cx.listener(|this, _: &commands::DeleteTrack, window, cx| this.track_menu_cmd(TrackCmd::Delete, window, cx)))
@@ -2235,7 +2222,6 @@ impl Render for Timeline {
                             this.launch_first = f.clamp(0, n.saturating_sub(this.cells_shown()) as i64) as usize;
                         } else {
                             let (dx, dy) = if ev.modifiers.shift { (dy, dx) } else { (dx, dy) };
-                            if dx != 0.0 { this.stop_following(); } // scrolling along the time ends Follow
                             this.view.x_beats -= dx as f64 / this.view.ppb;
                             this.view.y_px -= dy;
                         }
@@ -2266,7 +2252,6 @@ impl Render for Timeline {
             .children(lane_menu)
             .children(picture_win)
             .children(ctx_menu)
-            .children(self.people_menu(cx))
             .children(self.naming_element())
             .children(self.head_naming_element())
             .children(self.box_typing_element(cx))

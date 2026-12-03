@@ -3,9 +3,8 @@ use super::*;
 
 impl Editor {
     /// A lane's Read switch (shared, as Mute is): off lanes keep their points but don't play. One commit. False when the
-    /// track is protected or isn't there. Other keys of the lane's meta stay as they are.
+    /// track isn't there. Other keys of the lane's meta stay as they are.
     pub fn set_auto_read(&mut self, node: &str, target: &str, read: bool) -> bool {
-        if self.shut(node) { return false; }
         let Some(n) = self.node(node) else { return false };
         let d = self.data(n);
         let key = format!("auto:{target}");

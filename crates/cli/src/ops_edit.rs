@@ -329,7 +329,7 @@ fn scene(o: &mut Open, a: &Args) -> Result<Out> {
         }
     };
     let s2 = song(o);
-    let Some(id) = id.filter(|id| s2.session.clips.iter().any(|x| &x.id == id)) else { bail!("{} can't take that clip in {} (MIDI on MIDI tracks, audio on audio tracks; or it's protected)", tk.name, sc.name) };
+    let Some(id) = id.filter(|id| s2.session.clips.iter().any(|x| &x.id == id)) else { bail!("{} can't take that clip in {} (MIDI on MIDI tracks, audio on audio tracks)", tk.name, sc.name) };
     if let Some(l) = a.flags.get("loop") {
         let on = match l { None => true, Some(v) => v == "on" };
         o.ed.set_slot_clip(&id, togeda_project::edit::SlotFields { r#loop: Some(on), ..Default::default() });
