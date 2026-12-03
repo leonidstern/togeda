@@ -219,6 +219,8 @@ pub struct SidePanel {
     /// How many of the newest messages the Chat draws (Show Earlier Messages adds more): a long project's Chat of
     /// hundreds of messages took ~200 ms to lay out on every open.
     chat_limit: std::cell::Cell<usize>,
+    /// What the Chat lists (its track, or the whole project) when the limit was set: a new scope starts again.
+    chat_scope: Option<String>,
     chat_behind: std::rc::Rc<std::cell::Cell<bool>>,
     kind: Kind,
     tab: Tab,
@@ -272,7 +274,7 @@ impl SidePanel {
         let versions = cx.new(|cx| super::versions::VersionsPanel::new(doc.clone(), cx));
         let notes = cx.new(|cx| super::notes::NotesEditor::new(doc.clone(), cx));
         let tab = if kind == Kind::Comments { Tab::Chat } else { Tab::Undo };
-        SidePanel { chat_scroll: gpui::ScrollHandle::new(), chat_seen: Default::default(), chat_limit: std::cell::Cell::new(CHAT_LIMIT), chat_behind: Default::default(), versions, notes, doc, kind, tab, field, want_focus: false, line: None, picker: false, more: None, comments_tab: Tab::Chat, history_tab: Tab::Undo,
+        SidePanel { chat_scroll: gpui::ScrollHandle::new(), chat_seen: Default::default(), chat_limit: std::cell::Cell::new(CHAT_LIMIT), chat_scope: None, chat_behind: Default::default(), versions, notes, doc, kind, tab, field, want_focus: false, line: None, picker: false, more: None, comments_tab: Tab::Chat, history_tab: Tab::Undo,
             opened_at: super::now_ms(), back: Default::default(), _subs: subs }
     }
     pub fn kind(&self) -> Kind { self.kind }
@@ -672,12 +674,23 @@ impl Render for SidePanel {
         }
         // Opening the Chat reads it: the New line stays over the first unread message until the Chat is left.
         if self.tab == Tab::Chat {
+            // Narrowed to a track or back to the whole project: the newest messages of what it lists now.
+            let scope = self.doc.read(cx).narrow.as_ref().map(|n| n.0.clone());
+            if scope != self.chat_scope {
+                self.chat_scope = scope;
+                self.chat_limit.set(CHAT_LIMIT);
+                self.chat_seen.set((0, 0));
+            }
             let d = self.doc.read(cx);
             // Narrowed, only the threads it shows are read: another track's new ones stay new (its count stays blue).
             // Nothing new anywhere (the kept count): no need to list the messages on every frame.
             let threads = d.threads_kept();
             let msgs = if d.unread() == 0 { vec![] } else { narrowed(&d.song, chat(&d.song, &threads, &d.user, &d.reads), &threads, d.narrow.as_ref().map(|n| n.0.as_str())) };
-            if let Some(m) = msgs.iter().find(|m| m.new) {
+            if let Some(i) = msgs.iter().position(|m| m.new) {
+                // The first unread message and the New line over it are drawn, not left behind Show Earlier Messages
+                // (up to a few pages, so a long unread history still opens at once).
+                self.chat_limit.set(limit_to_show(self.chat_limit.get(), msgs.len(), i));
+                let m = &msgs[i];
                 self.line = Some(m.id.clone());
                 self.doc.update(cx, |d, cx| { d.mark_shown_read(); cx.notify(); });
             }
@@ -758,8 +771,21 @@ fn limit_after(limit: usize, seen: usize, now: usize, following: bool) -> usize 
     if following || seen == 0 { limit } else { limit + now.saturating_sub(seen) }
 }
 
+/// The Chat's limit so the message at `first_new` of `len` is drawn, up to four pages.
+fn limit_to_show(limit: usize, len: usize, first_new: usize) -> usize {
+    limit.max(len.saturating_sub(first_new).min(4 * CHAT_LIMIT))
+}
+
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn the_first_unread_message_is_drawn_when_the_chat_opens() {
+        use super::{limit_to_show, CHAT_LIMIT};
+        assert_eq!(limit_to_show(CHAT_LIMIT, 200, 150), CHAT_LIMIT, "already among the newest");
+        assert_eq!(limit_to_show(CHAT_LIMIT, 200, 50), 150, "the limit reaches back to it");
+        assert_eq!(limit_to_show(CHAT_LIMIT, 1000, 0), 4 * CHAT_LIMIT, "a long unread history stops at four pages");
+    }
+
     #[test]
     fn a_reader_scrolled_up_keeps_the_first_message_as_new_ones_come() {
         let (limit, seen, now) = (super::CHAT_LIMIT, 200, 203);
