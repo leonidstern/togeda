@@ -226,7 +226,7 @@ pub fn render_score(o: &mut Open, f: &Value, opts: Opts) -> Result<Vec<String>> 
         let t = match found {
             Some(t) => t,
             None => {
-                let id = o.ed.add_midi_track(&track, None, None);
+                let id = o.ed.add_midi_track(&crate::util::free_track_name(&o.ed.song(), &track), None, None);
                 let role = part.and_then(|p| opt_s(p, "role")).map(str::to_string).or_else(|| crate::ops_mix::guess_role(&track).map(str::to_string));
                 if let Some(r) = &role { o.ed.set_track_role(&id, Some(r)); }
                 id

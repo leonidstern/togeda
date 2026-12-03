@@ -19,7 +19,7 @@ fn names_of(o: &Open, ids: &[String]) -> Vec<String> { let s = song(o); ids.iter
 fn track_list(o: &Open, list: &str) -> Result<Vec<String>> { list.split(',').map(|x| find_track(&song(o), x.trim()).map(|t| t.id.clone())).collect() }
 
 pub const OPS2: &[Op] = &[
-    Op { name: "return", usage: "return <project>", write: true, help: "a new return track (up to 4)", run: return_op },
+    Op { name: "return", usage: "return <project>", write: true, help: "a new return track (up to 4), named Return A to Return D", run: return_op },
     Op { name: "comment", usage: "comment <project> <words> [--track <track>] [--at <bar>] [--to <bar>] [--notes <#clip>[:id,id]] [--fx <n> --track <track>] [--spot x,y[,w,h] --at <bar>] [--suggest]", write: true,
         help: "a comment from the agent: on a track's bars, a moment, the whole project, some notes of a MIDI clip (--notes), a plug-in (--fx) or a spot on the picture's frame (--spot, parts of the frame from its top left); --suggest: a change you propose there, which the person can tap Do It on", run: comment },
     Op { name: "reply", usage: "reply <project> <comment id> <words> [--done] [--progress <what you're on>] [--choice <A> [--hint <why>] --choice <B> … --recommend A]", write: true,
@@ -28,7 +28,7 @@ pub const OPS2: &[Op] = &[
     Op { name: "send", usage: "send <project> <track> [<return> <dB up to 12>|off] [--pre]", write: true,
         help: "a track's sends to the returns (A-D, by letter, number or name): list (no return), set one's level in dB (pre-fader with --pre), or off", run: send },
     Op { name: "route", usage: "route <project> <track> [--output <track|group|return|main>]", write: true,
-        help: "a track's Output (Pro Tools' word): where it plays into, a group, another track, a return, or Main; no flag says where it plays now", run: route },
+        help: "a track's Output (Pro Tools' word): where it plays into, a group, another track, a return (by name or letter A-D), or Main; no flag says where it plays now", run: route },
     Op { name: "group", usage: "group <project> <name> <track,track…> | group <project> --ungroup <group>", write: true,
         help: "a group track (Logic's summing stack, Cmd+G): the tracks play into it, nested under it; --ungroup puts them back where it was", run: group },
     Op { name: "vca", usage: "vca <project> <name> <track,track…>", write: true,
@@ -50,7 +50,8 @@ pub const OPS2: &[Op] = &[
 fn return_op(o: &mut Open, _: &Args) -> Result<Out> {
     let n = song(o).returns.len();
     if n >= 4 { bail!("{n} returns already (the most)"); }
-    o.ed.add_return("Return");
+    let name = crate::util::free_return_name(&song(o));
+    o.ed.add_return(&name);
     t("return added")
 }
 
@@ -115,7 +116,12 @@ fn route(o: &mut Open, a: &Args) -> Result<Out> {
     };
     drop(sg);
     let Some(want) = a.str("output") else { o.read_only = true; return t(format!("{} → {}", tr.name, where_(o, &tr.id))); };
-    let to = if want.to_lowercase() == "main" { None } else { Some(find_track(&song(o), &want)?.id.clone()) };
+    // A return letter A-D names the return, as `send` does (ROUTE-2).
+    let letter_return = (want.chars().count() == 1 && want.chars().all(|c| matches!(c, 'A'..='D' | 'a'..='d'))).then(|| (want.to_ascii_uppercase().as_bytes()[0] - b'A') as usize);
+    let to = if want.to_lowercase() == "main" { None }
+        else if let Some(r) = letter_return.and_then(|i| song(o).returns.get(i).map(|r| r.id.clone())) { Some(r) }
+        else if letter_return.is_some() && !song(o).tracks.iter().any(|x| x.name == want) { return Err(crate::ops_project::CliError("not_found", format!("no return {want} (togeda return <project> adds one)")).into()); }
+        else { Some(find_track(&song(o), &want)?.id.clone()) };
     if to.as_deref() == Some(tr.id.as_str()) { bail!("{} can't play into itself", tr.name); }
     if tr.kind != "audio" || tr.vca { bail!("{} has no Output to set", tr.name); }
     if let Some(to) = to.as_deref() {
@@ -147,6 +153,7 @@ fn group(o: &mut Open, a: &Args) -> Result<Out> {
         let bad: Vec<String> = ids.iter().filter_map(|id| track_by_id(&sg, id)).filter(|x| x.vca || sg.returns.iter().any(|r| r.id == x.id)).map(|x| format!("{} ({})", x.name, if x.vca { "a VCA" } else { "a return" })).collect();
         if !bad.is_empty() { bail!("VCAs and returns can't be grouped: {}", bad.join(", ")); }
     }
+    let name = &crate::util::free_track_name(&song(o), name);
     let Some(_) = o.ed.group_tracks(&ids, name, false) else { bail!("couldn't group them (VCAs and returns can't be grouped; groups nest at most a few levels deep)") };
     let sg = song(o);
     t(format!("group {name}: {}", sg.tracks.iter().filter(|x| ids.contains(&x.id)).map(|x| x.name.clone()).collect::<Vec<_>>().join(", ")))
@@ -155,6 +162,7 @@ fn group(o: &mut Open, a: &Args) -> Result<Out> {
 fn vca(o: &mut Open, a: &Args) -> Result<Out> {
     let (Some(name), Some(list)) = (a.pos.first(), a.pos.get(1)) else { return Err(crate::util::usage("usage: togeda vca <project> <name> <track,track…>")) };
     let ids = track_list(o, list)?;
+    let name = &crate::util::free_track_name(&song(o), name);
     let Some(id) = o.ed.add_vca(&ids, name) else { bail!("couldn't make it (VCAs follow audio, MIDI and group tracks, not returns or other VCAs)") };
     let sg = song(o);
     let members: Vec<String> = sg.tracks.iter().filter(|x| x.vca_of.as_deref() == Some(id.as_str())).map(|x| x.id.clone()).collect();
@@ -173,6 +181,7 @@ fn mix_group(o: &mut Open, a: &Args) -> Result<Out> {
     }
     let (Some(name), Some(list)) = (a.pos.first(), a.pos.get(1)) else { return Err(crate::util::usage("usage: togeda mix-group <project> <name> <track,track…>")) };
     let ids = track_list(o, list)?;
+    if let Some(g) = song(o).mix_groups.iter().find(|g| g.name.to_lowercase() == name.to_lowercase()) { return Err(crate::util::usage(format!("a mix group named \"{}\" exists: pick another name, or --delete it first", g.name))); }
     let Some(id) = o.ed.add_mix_group(&ids, name) else { bail!("no tracks") };
     let sg = song(o);
     let members: Vec<String> = sg.tracks.iter().filter(|x| x.mix.as_deref() == Some(id.as_str())).map(|x| x.id.clone()).collect();
@@ -357,6 +366,7 @@ fn midi_track(o: &mut Open, a: &Args) -> Result<Out> {
         None => guess_role(&name).map(str::to_string),
     };
     let after = match a.str("after") { Some(r) => Some(find_track(&song(o), &r)?.id.clone()), None => None };
+    let name = crate::util::free_track_name(&song(o), &name);
     let id = o.ed.add_midi_track(&name, None, after.as_deref());
     if let Some(r) = &role { o.ed.set_track_role(&id, Some(r)); }
     let sg = song(o);

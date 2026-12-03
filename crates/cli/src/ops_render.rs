@@ -241,7 +241,7 @@ fn commit(o: &mut Open, a: &Args) -> Result<Out> {
         let file = add_audio(o, &out.to_string_lossy())?;
         let now = song(o);
         let nt = now.tracks.iter().chain(now.returns.iter()).find(|x| x.id == t.id).cloned().unwrap_or_else(|| t.clone());
-        let id = o.ed.add_track(&name, Some(nt.color), None);
+        let id = o.ed.add_track(&crate::util::free_track_name(&o.ed.song(), &name), Some(nt.color), None);
         let after = song(o).tracks.iter().position(|x| x.id == t.id).and_then(|i| song(o).tracks.get(i + 1).map(|x| x.id.clone()));
         o.ed.move_track(&id, after.as_deref().filter(|x| *x != id));
         o.ed.set_track(&id, togeda_project::edit::TrackFields { volume_db: Some(nt.volume_db), pan: Some(nt.pan), ..Default::default() });

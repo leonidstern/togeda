@@ -100,7 +100,7 @@ headless on their Mac with one tool, this command line, and no web tools.
 
 - **Bars** as the app writes them: `5` or `5.1.1` (bar.beat.sixteenth), from
   bar 1. `--to 17` means up to the start of bar 17.
-- **Tracks** by name (`Bass`), number from `info` (`2`) or id; `main` for
+- **Track names are unique** (a taken name gets the next free number: `Kick`, `Kick 2`; renaming onto one is refused; returns are `Return A` to `Return D`). **Tracks** by name (`Bass`; exact first, else any case when only one matches), number from `info` (`2`) or id; `main` for
   Main where it's allowed (mix, fx, auto).
 - **Clips** by `#id` from `info` (quote it in a shell: `'#k1s27hKA'`).
 - Volume in dB, pan -1 (left) to 1 (right), plug-in parameters 0 to 1.

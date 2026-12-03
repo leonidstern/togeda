@@ -667,7 +667,7 @@ fn help_for_a_command_prints_its_usage_and_help_indented() {
     let r = sb.run(&["help", "track"]).ok();
     let l: Vec<&str> = r.out.lines().collect();
     assert_eq!(l[0], "togeda track <project> <name> [--after <track>]");
-    assert_eq!(l[1], "  a new audio track");
+    assert_eq!(l[1], "  a new audio track (a taken name gets the next free number: Kick, Kick 2)");
 }
 
 // HELP-3
@@ -867,7 +867,7 @@ fn info_prints_the_header_sections_tracks_clips_and_returns() {
     assert!(out.contains("Drums  group (folded)  0.0 dB  pan 0") || out.contains("Drums  group  0.0 dB  pan 0"), "{out}");
     assert!(out.contains("Kick  in Drums  -6.0 dB  pan 0  muted"), "{out}");
     assert!(out.contains("Keys  MIDI") && out.contains("  1 notes  #"), "{out}");
-    assert!(l.last().unwrap().starts_with("return Return  0.0 dB"), "{out}");
+    assert!(l.last().unwrap().starts_with("return Return A  0.0 dB"), "{out}");
 }
 
 // INFO-1

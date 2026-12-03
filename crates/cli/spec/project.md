@@ -318,8 +318,9 @@ Like: Pro Tools' Track › New (mono/stereo audio) / Logic's New Audio Track.
 
 - TRK-1: `track <project> <name> [--after <track>]` adds an audio track at the end (after `--after`), prints
   `track <name>  <id>`. No name gives "Audio".
-- TRK-2: A name already taken gets a number ("Kick 2"), as Pro Tools keeps names unique, so later commands can name
-  it. (Gap: duplicates are made; `find_track` then picks the first.)
+- TRK-2: A name already taken (in any case) gets the next free number ("Kick 2", then "Kick 3"), as Pro Tools keeps
+  names unique, in every command that makes a track (track, import onto a new track, midi-track, midi --new, kit,
+  score, group, vca, ...). Renaming onto a taken name is refused (REN-4). The Mac app names its own tracks itself.
 - TRK-3: `--after` an unknown track is not_found.
 
 ## rename
@@ -330,9 +331,10 @@ Like: Pro Tools' double-click on a track name / Logic's Rename Track.
 - REN-2: `rename <project> <new name> --project` sets the project's name (meta name, `project <new>`); the folder
   and file keep their names.
 - REN-3: Without a new name: usage (exit 2).
-- REN-4: Same name: "nothing changed", exit 1. A taken track name gets a number (TRK-2).
+- REN-4: Same name: "nothing changed", exit 1. Another track's name is refused (usage, 2, naming that track):
+  names are unique whatever their case (TRK-2).
 - REN-5: Tracks are found by id, exact name, then 1-based number among tracks; then by a name that matches in
-  any case when only one does. (Gap: names are case-sensitive; sections aren't.)
+  any case when only one does; two such tracks are a usage error (2) listing them.
 
 ## delete
 
@@ -357,7 +359,7 @@ Like: Live's Return tracks (A-D); Pro Tools' Aux Input fed by a bus.
 - RET-1: `return <project>` adds a return track, prints `return added`. At most 4.
 - RET-2: A 5th fails with "4 returns already (the most)", exit 1.
 - RET-3: Each return gets its own name ("Return A" … "Return D", or the first free letter), so `send` and `route`
-  can name one. (Gap: all are "Return".)
+  can name one.
 
 ## route
 
@@ -366,7 +368,7 @@ Like: Pro Tools' track Output selector; Togeda says Output (Pro Tools' word).
 - ROUTE-1: `route <project> <track>` prints `<track> → <where it plays>`: Main, a track, a return or its group. A
   group's member says its group.
 - ROUTE-2: `--output <track|group|return|main>` sets it and prints the new line. Returns also by letter A-D, as
-  `send` takes them. (Gap: letters not taken.)
+  `send` takes them.
 - ROUTE-3: Into itself: refused. A return or a VCA has no Output to set: refused, exit 1.
 - ROUTE-4: A loop (Kick → Snare while Snare → Kick, or into its own group's member) is refused, nothing saved.
 - ROUTE-5: Unknown target: not_found. Same Output again: nothing changed (exit 1).
@@ -400,8 +402,7 @@ Like: Pro Tools' Mix Groups (volume relative, mute, solo, selection; not pan or 
 - MG-1: `mix-group <project> <name> <t1,t2…>` makes a mix group: `mix group <name>: <tracks>`.
 - MG-2: `mix-group <project> --delete <name>`: `mix group <name> deleted (its tracks stay)`. Unknown name:
   not_found, listing the groups.
-- MG-3: A name already used is refused (or the tracks are added to it), never a second group of the same name. (Gap:
-  a second "Vox" is made.)
+- MG-3: A name already used is refused (or the tracks are added to it), never a second group of the same name (the CLI refuses: usage, 2).
 - MG-4: Missing words: usage (exit 2).
 - MG-5: A track is in at most one mix group; adding it to another moves it.
 
@@ -421,11 +422,6 @@ Like: Logic's "Create Track Stack" on many tracks at once, plus Togeda's Combine
 
 ## Gaps
 
-- TRK-2, REN-4: duplicate track names are made; by-name commands then hit the first.
-- REN-5: track names are case-sensitive ("kick" not found) while section names aren't.
-- RET-3: every return is named "Return", so names can't tell them apart.
-- ROUTE-2: `route --output` doesn't take return letters A-D as `send` does.
-- MG-3: `mix-group` with a taken name makes a second group of that name.
 
 ## Test plan
 

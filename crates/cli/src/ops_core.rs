@@ -30,10 +30,10 @@ pub const OPS: &[Op] = &[
     Op { name: "versions", usage: "versions <project>", write: false, help: "the project's saved versions, newest first (named, auto, restore), as History lists them", run: versions },
     Op { name: "json", usage: "json <project>", write: false, help: "the project as JSON", run: json_op },
     Op { name: "import", usage: "import <project> <files…> [--track <name|n|new>] [--at <bar>]", write: true, help: "audio into Audio Files and onto a track (default: a new track per file, at bar 1)", run: import },
-    Op { name: "track", usage: "track <project> <name> [--after <track>]", write: true, help: "a new audio track", run: track_add },
+    Op { name: "track", usage: "track <project> <name> [--after <track>]", write: true, help: "a new audio track (a taken name gets the next free number: Kick, Kick 2)", run: track_add },
     Op { name: "comments", usage: "comments <project> [--all] [--for <agent>] [--csv <file> | --mid <file> | --frames <dir>]",
         write: false, help: "open comments (--all: resolved too) with their place: track and bars, and a pin on the picture's frame and spot; --csv or --mid writes them as Export Comments does (a spreadsheet, or markers for Pro Tools' memory locations, Logic and Cubase); --frames saves each pinned frame with its pin drawn on it (Mac), to look at what a comment means", run: comments },
-    Op { name: "rename", usage: "rename <project> <track|#clip> <new name>", write: true, help: "renames a track, a clip (#id) or, with --project, the project", run: rename },
+    Op { name: "rename", usage: "rename <project> <track|#clip> <new name>", write: true, help: "renames a track (a name another track has is refused), a clip (#id) or, with --project, the project", run: rename },
     Op { name: "delete", usage: "delete <project> <track|#clip…>", write: true, help: "deletes a track or clips (#id)", run: delete },
     Op { name: "mix", usage: "mix <project> <track|main> [--volume -144..12 dB] [--pan -1..1] [--mute on|off] [--active on|off]", write: true, help: "a track's (or Main's) fader, pan and mute (a value outside its range is refused); --active off makes a track inactive (Make Inactive: no playback, plug-ins or solo), on makes it active again", run: mix },
     Op { name: "move", usage: "move <project> <#clip…> [--at <bar>] [--track <track>]", write: true, help: "moves clips to a bar and/or another track", run: move_op },
@@ -187,7 +187,7 @@ fn import(o: &mut Open, a: &Args) -> Result<Out> {
         let file = add_audio(o, f)?;
         let tid = match a.str("track").filter(|x| x != "new") {
             Some(r) => find_track(&song(o), &r)?.id.clone(),
-            None => o.ed.add_track(&file.name, None, None),
+            None => { let n = crate::util::free_track_name(&song(o), &file.name); o.ed.add_track(&n, None, None) }
         };
         let sg = song(o);
         let tr = track_by_id(&sg, &tid);
@@ -207,6 +207,7 @@ fn import(o: &mut Open, a: &Args) -> Result<Out> {
 fn track_add(o: &mut Open, a: &Args) -> Result<Out> {
     let name = { let j = a.pos.join(" "); if j.is_empty() { "Audio".to_string() } else { j } };
     let after = match a.str("after") { Some(r) => Some(find_track(&song(o), &r)?.id.clone()), None => None };
+    let name = crate::util::free_track_name(&song(o), &name);
     let id = o.ed.add_track(&name, None, after.as_deref());
     let sg = song(o);
     t(format!("track {}  {id}", track_by_id(&sg, &id).map_or("undefined", |x| x.name.as_str())))
@@ -226,7 +227,10 @@ fn rename(o: &mut Open, a: &Args) -> Result<Out> {
         o.ed.set_clip(&id, ClipFields { name: Some(to.clone()), ..Default::default() });
         return t(format!("clip {to}"));
     }
-    let id = find_track(&song(o), &what)?.id.clone();
+    let sg = song(o);
+    let id = find_track(&sg, &what)?.id.clone();
+    if let Some(other) = sg.tracks.iter().chain(sg.returns.iter()).find(|x| x.id != id && x.name.to_lowercase() == to.to_lowercase()) { return Err(crate::util::usage(format!("a track named \"{}\" exists: names are unique, pick another", other.name))); }
+    drop(sg);
     o.ed.set_track(&id, TrackFields { name: Some(to.clone()), ..Default::default() });
     t(format!("track {to}"))
 }

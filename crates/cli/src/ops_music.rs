@@ -174,7 +174,7 @@ fn score(o: &mut Open, a: &Args) -> Result<Out> {
     if a.has("cue-track") {
         if plan.cues.is_empty() { bail!("--cue-track: no cues in the plan (--cues 1.75s,4.25s or picture)"); }
         let sg = song(o);
-        let tr = match sg.tracks.iter().find(|x| x.midi && x.name == "Cues") { Some(x) => x.id.clone(), None => { drop(sg); o.ed.add_midi_track("Cues", None, None) } };
+        let tr = match sg.tracks.iter().find(|x| x.midi && x.name == "Cues") { Some(x) => x.id.clone(), None => { drop(sg); o.ed.add_midi_track(&crate::util::free_track_name(&o.ed.song(), "Cues"), None, None) } };
         let sg = song(o);
         let old: Vec<String> = sg.clips.iter().filter(|c| c.span.t == tr).map(|c| c.id.clone()).collect();
         drop(sg);
@@ -448,7 +448,7 @@ fn pattern(o: &mut Open, a: &Args) -> Result<Out> {
         let found = song(o).tracks.iter().find(|x| x.midi && x.name.to_lowercase() == tn.to_lowercase()).map(|x| x.id.clone());
         let t = match found {
             Some(t) => t,
-            None => { let id = o.ed.add_midi_track(tn, None, None); if let Some(r) = crate::ops_mix::guess_role(tn) { o.ed.set_track_role(&id, Some(r)); } id }
+            None => { let id = o.ed.add_midi_track(&crate::util::free_track_name(&o.ed.song(), tn), None, None); if let Some(r) = crate::ops_mix::guess_role(tn) { o.ed.set_track_role(&id, Some(r)); } id }
         };
         let sg = song(o);
         let tr = sg.tracks.iter().find(|x| x.id == t).unwrap().clone();

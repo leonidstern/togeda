@@ -304,12 +304,12 @@ Like: a Pro Tools Mix window strip; Live's mixer.
 
 Like: Pro Tools sends A-J (here A-D); Live's sends to Return tracks A-D.
 
-- SEND-1: `send <p> <track>` lists `A Return: off`, `B Return: -3 dB pre`; no returns: `no returns (togeda return
+- SEND-1: `send <p> <track>` lists `A Return A: off`, `B Return B: -3 dB pre`; no returns: `no returns (togeda return
   <project>)`. Read-only.
 - SEND-2: `send <p> <track> <A-D|1-4|name> <dB>` sets that send; `off` turns it off; prints the list.
 - SEND-3: `--pre` makes it pre-fader; a level change without it keeps the send's pre/post.
 - SEND-4: A level above +12 dB is refused; a return can't send to itself.
-- SEND-5: Unknown return fails `no return <x>; there are: A Return, …`, exit 3; no level is a usage error.
+- SEND-5: Unknown return fails `no return <x>; there are: A Return A, …`, exit 3; no level is a usage error.
 
 ## auto
 

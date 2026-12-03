@@ -150,7 +150,7 @@ fn send_lists_each_return_or_says_there_are_none_and_writes_nothing() {
     with_returns(&e);
     let before = e.bytes();
     let l = e.go("send", &["Kick"]).out;
-    assert_eq!(l.lines().collect::<Vec<_>>(), vec!["A Return: off", "B Return: off"], "{l}");
+    assert_eq!(l.lines().collect::<Vec<_>>(), vec!["A Return A: off", "B Return B: off"], "{l}");
     assert_eq!(before, e.bytes());
 }
 // SEND-2
@@ -159,12 +159,12 @@ fn send_sets_a_level_by_letter_or_number_and_off_turns_it_off() {
     let e = Env::new("send2");
     with_returns(&e);
     let r = e.go("send", &["Kick", "A", "-3"]);
-    assert_eq!(r.out.lines().collect::<Vec<_>>(), vec!["A Return: -3 dB", "B Return: off"]);
+    assert_eq!(r.out.lines().collect::<Vec<_>>(), vec!["A Return A: -3 dB", "B Return B: off"]);
     let r2 = e.go("send", &["Kick", "2", "-6", "--pre"]);
-    assert_eq!(r2.out.lines().collect::<Vec<_>>(), vec!["A Return: -3 dB", "B Return: -6 dB pre"]);
+    assert_eq!(r2.out.lines().collect::<Vec<_>>(), vec!["A Return A: -3 dB", "B Return B: -6 dB pre"]);
     let r3 = e.go("send", &["Kick", "a", "off"]);
-    assert_eq!(r3.out.lines().next().unwrap(), "A Return: off");
-    assert_eq!(e.go("send", &["Snare"]).out.lines().next().unwrap(), "A Return: off", "other tracks untouched");
+    assert_eq!(r3.out.lines().next().unwrap(), "A Return A: off");
+    assert_eq!(e.go("send", &["Snare"]).out.lines().next().unwrap(), "A Return A: off", "other tracks untouched");
 }
 // SEND-3
 #[test]
@@ -173,7 +173,7 @@ fn a_level_change_without_pre_keeps_the_sends_pre_post() {
     with_returns(&e);
     e.go("send", &["Kick", "B", "-6", "--pre"]);
     let r = e.go("send", &["Kick", "B", "-2"]);
-    assert!(r.out.contains("B Return: -2 dB pre"), "{}", r.out);
+    assert!(r.out.contains("B Return B: -2 dB pre"), "{}", r.out);
 }
 // SEND-4
 #[test]
@@ -182,7 +182,7 @@ fn a_send_level_above_plus_12_is_refused() {
     with_returns(&e);
     let r = e.t("send", &["Kick", "A", "40"]);
     assert!(!r.ok(), "{}", r.all());
-    assert!(e.go("send", &["Kick"]).out.contains("A Return: off"));
+    assert!(e.go("send", &["Kick"]).out.contains("A Return A: off"));
     assert!(e.t("send", &["Kick", "A", "12"]).ok());
 }
 // SEND-4
@@ -190,7 +190,7 @@ fn a_send_level_above_plus_12_is_refused() {
 fn a_return_cannot_send_to_itself() {
     let e = Env::new("send4r");
     with_returns(&e);
-    let r = e.t("send", &["Return", "A", "-3"]);
+    let r = e.t("send", &["Return A", "A", "-3"]);
     assert!(!r.ok(), "{}", r.all());
 }
 // SEND-5
@@ -200,7 +200,7 @@ fn an_unknown_return_fails_exit_three_listing_the_returns() {
     with_returns(&e);
     let r = e.t("send", &["Kick", "Z", "0"]);
     assert_eq!(r.code, 3, "{}", r.all());
-    assert!(r.all().contains("no return Z; there are: A Return, B Return"), "{}", r.all());
+    assert!(r.all().contains("no return Z; there are: A Return A, B Return B"), "{}", r.all());
 }
 // SEND-5
 #[test]

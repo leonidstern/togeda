@@ -656,7 +656,7 @@ fn midi_import(o: &mut Open, a: &Args) -> Result<Out> {
     for (i, part) in smf.iter().enumerate() {
         let tr = match &onto { Some(t) => t.id.clone(), None => {
             let tname = if part.name.is_empty() { format!("{name}{}", if many { format!(" {}", i + 1) } else { String::new() }) } else { part.name.clone() };
-            let id = o.ed.add_midi_track(&tname, None, None);
+            let id = o.ed.add_midi_track(&crate::util::free_track_name(&o.ed.song(), &tname), None, None);
             if let Some(r) = crate::ops_mix::guess_role(&tname) { o.ed.set_track_role(&id, Some(r)); } // a role from its name, as midi-track does (MIMP-2)
             id
         } };

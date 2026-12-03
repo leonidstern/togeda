@@ -325,7 +325,7 @@ fn music(rest: &[String], agent: &str, dry: bool, as_json: bool, wrap: Wrap) -> 
         let mut add = |o: &mut Open, name: &str, notes: Vec<Value>| -> Result<()> {
             if notes.is_empty() { return Ok(()); }
             let role = crate::ops_mix::guess_role(name);
-            let t = o.ed.add_midi_track(name, None, None);
+            let t = o.ed.add_midi_track(&crate::util::free_track_name(&o.ed.song(), name), None, None);
             if let Some(r) = role { o.ed.set_track_role(&t, Some(r)); }
             let ticks = bars * o.ed.song().tempo.as_ref().expect("tempo map").ticks_per_bar_at(0.0);
             let Some(id) = o.ed.add_midi_clip(&t, 0.0, ticks, Some(name), &[], None, true) else { bail!("{name} is protected") };

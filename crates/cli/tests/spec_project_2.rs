@@ -611,7 +611,6 @@ fn track_adds_an_audio_track_at_the_end_or_after_another_and_defaults_to_audio()
 
 // TRK-2
 #[test]
-#[ignore = "gap TRK-2: duplicate track names are made"]
 fn a_taken_track_name_gets_a_number() {
     let sb = Sb::new("trk2");
     let p = sb.new_project("p");
@@ -679,14 +678,16 @@ fn rename_to_the_same_name_is_nothing_changed() {
 
 // REN-4, TRK-2
 #[test]
-#[ignore = "gap TRK-2: duplicate track names are made (rename onto a taken name too)"]
-fn rename_onto_a_taken_track_name_gets_a_number() {
+fn rename_onto_a_taken_track_name_is_refused_naming_the_other_track() {
     let sb = Sb::new("ren4b");
     let p = sb.new_project("p");
     sb.run(&["track", &p, "Kick"]).ok();
     sb.run(&["track", &p, "Snare"]).ok();
-    sb.run(&["rename", &p, "Snare", "Kick"]).ok();
-    assert_eq!(sb.tracks(&p), ["Audio 1", "Kick", "Kick 2"]);
+    let before = std::fs::read(sb.file(&p)).unwrap();
+    let r = sb.run(&["rename", &p, "Snare", "kick"]).code(2);
+    assert!(r.err.contains("Kick"), "{}", r.all());
+    assert_eq!(std::fs::read(sb.file(&p)).unwrap(), before);
+    assert_eq!(sb.tracks(&p), ["Audio 1", "Kick", "Snare"]);
 }
 
 // REN-5
@@ -706,7 +707,6 @@ fn tracks_are_found_by_exact_name_and_by_one_based_number() {
 
 // REN-5
 #[test]
-#[ignore = "gap REN-5: track names are case-sensitive (\"kick\" not found)"]
 fn a_track_is_found_by_a_name_that_matches_in_any_case_when_only_one_does() {
     let sb = Sb::new("ren5b");
     let p = sb.new_project("p");
@@ -821,7 +821,6 @@ fn a_fifth_return_is_refused_and_nothing_is_saved() {
 
 // RET-3
 #[test]
-#[ignore = "gap RET-3: every return is named \"Return\""]
 fn each_return_gets_its_own_name() {
     let sb = Sb::new("ret3");
     let p = sb.new_project("p");
@@ -846,8 +845,8 @@ fn route_prints_where_a_track_plays_and_output_sets_it() {
     assert_eq!(sb.run(&["route", &p, "Kick"]).ok().out.trim(), "Kick → Snare");
     assert_eq!(sb.run(&["route", &p, "Kick", "--output", "main"]).ok().out.trim(), "Kick → Main");
     sb.run(&["return", &p]).ok();
-    let r = sb.run(&["route", &p, "Kick", "--output", "Return"]).ok();
-    assert!(r.out.contains("Kick → Return"), "{}", r.all());
+    let r = sb.run(&["route", &p, "Kick", "--output", "Return A"]).ok();
+    assert!(r.out.contains("Kick → Return A"), "{}", r.all());
 }
 
 // ROUTE-1
@@ -861,7 +860,6 @@ fn a_group_members_route_says_its_group() {
 
 // ROUTE-2
 #[test]
-#[ignore = "gap ROUTE-2: `route --output` doesn't take return letters A-D as `send` does"]
 fn route_output_takes_a_return_letter() {
     let sb = Sb::new("route2");
     let p = routed(&sb);
@@ -879,7 +877,7 @@ fn a_track_cannot_play_into_itself_and_a_return_has_no_output_to_set() {
     let before = std::fs::read(sb.file(&p)).unwrap();
     let s = sb.run(&["route", &p, "Kick", "--output", "Kick"]).code(1);
     assert!(s.err.contains("can't play into itself"), "{}", s.all());
-    let r = sb.run(&["route", &p, "Return", "--output", "Kick"]).code(1);
+    let r = sb.run(&["route", &p, "Return A", "--output", "Kick"]).code(1);
     assert!(r.err.contains("no Output to set"), "{}", r.all());
     assert_eq!(std::fs::read(sb.file(&p)).unwrap(), before);
 }
@@ -975,8 +973,8 @@ fn a_return_cannot_be_grouped() {
     let p = routed(&sb);
     sb.run(&["return", &p]).ok();
     let before = std::fs::read(sb.file(&p)).unwrap();
-    sb.run(&["group", &p, "G", "Return"]).code(1);
-    sb.run(&["group", &p, "G", "Return,Kick"]).code(1);
+    sb.run(&["group", &p, "G", "Return A"]).code(1);
+    sb.run(&["group", &p, "G", "Return A,Kick"]).code(1);
     assert_eq!(std::fs::read(sb.file(&p)).unwrap(), before, "nothing saved");
 }
 
@@ -1016,7 +1014,7 @@ fn a_vca_over_a_return_or_another_vca_is_refused() {
     sb.run(&["return", &p]).ok();
     sb.run(&["vca", &p, "Bus", "Kick"]).ok();
     let before = std::fs::read(sb.file(&p)).unwrap();
-    sb.run(&["vca", &p, "X", "Return"]).code(1);
+    sb.run(&["vca", &p, "X", "Return A"]).code(1);
     sb.run(&["vca", &p, "X", "Bus"]).code(1);
     assert_eq!(std::fs::read(sb.file(&p)).unwrap(), before);
 }
@@ -1069,7 +1067,6 @@ fn deleting_an_unknown_mix_group_is_not_found_and_lists_the_groups() {
 
 // MG-3
 #[test]
-#[ignore = "gap MG-3: a taken name makes a second group of the same name"]
 fn a_mix_group_name_already_used_is_refused_or_joined_never_doubled() {
     let sb = Sb::new("mg3");
     let p = routed(&sb);
