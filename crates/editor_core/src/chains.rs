@@ -144,7 +144,7 @@ fn fx_automation_held(song: &Song, node: &str, held: &BTreeSet<(String, String, 
 pub const SAFE_BADGE: &str = "Plays without it: plug-ins are off for this project (safe mode, in the Audio menu)";
 
 pub fn badge(app: bool, unlinked: bool, status: Option<&SlotStatus>) -> (String, bool) {
-    if !app { return ("Plays without it: the Togeda app isn't connected".into(), true); }
+    if !app { return ("Plays without it: the audio engine didn't start".into(), true); }
     if unlinked { return (format!("Plays without it: Togeda runs plug-ins on {LINKS} tracks at most"), true); }
     let Some(s) = status else { return (String::new(), false) };
     match s.status.as_str() {
@@ -482,7 +482,7 @@ mod tests {
         st.status = "missing".into();
         assert!(badge(true, false, Some(&st)).1);
         assert!(badge(true, true, Some(&st)).0.contains("64 tracks"));
-        assert!(badge(false, false, None).0.contains("isn't connected"));
+        assert!(badge(false, false, None).0.contains("didn't start"));
     }
 
     fn auto_song() -> Song {

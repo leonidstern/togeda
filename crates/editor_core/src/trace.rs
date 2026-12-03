@@ -372,7 +372,7 @@ fn read_sessions(path: &PathBuf) -> Vec<Session> {
 /// A status line that says something went wrong.
 pub fn is_problem(text: &str) -> bool {
     let t = text.to_lowercase();
-    ["couldn't", "can't", "cannot", "failed", "no app", "not sent", "error", "refused", "stopped working", "isn't connected"].iter().any(|w| t.contains(w))
+    ["couldn't", "can't", "cannot", "failed", "no app", "not sent", "error", "refused", "stopped working", "isn't connected", "didn't start"].iter().any(|w| t.contains(w))
 }
 
 /// Names swapped for their ids, longest first so "Bass 2" goes before "Bass".

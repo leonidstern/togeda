@@ -55,7 +55,7 @@ impl Timeline {
             return say(self, &format!("“{}” is warped: Commit it (or turn Warp off) before slicing it to a kit", w.name));
         }
         let plan = match kit::plan(&song, &pieces) { Ok(p) => p, Err(e) => return say(self, &e) };
-        let Some(live) = self.live() else { return say(self, "Kits are made in the Togeda app") };
+        let Some(live) = self.live() else { return say(self, &crate::panels::audio::needs_engine("Making a kit")) };
         let first = clip(&plan.pieces[0].clip).expect("planned clip");
         let base = first.name.trim_end_matches(|c: char| c.is_ascii_digit());
         let base = base.strip_suffix(" Slice ").unwrap_or(&first.name).to_string();
@@ -143,7 +143,7 @@ impl Timeline {
         let Some(doc) = self.doc.clone() else { return };
         let song = doc.read(cx).song.clone();
         let plan = match editor_core::kit_update::plan(&song, track) { Ok(p) => p, Err(e) => return say(self, e) };
-        let Some(live) = self.live() else { return say(self, format!("Connect the Togeda app to update {}: it prints the instruments.", plan.name)) };
+        let Some(live) = self.live() else { return say(self, crate::panels::audio::needs_engine(&format!("Updating {}", plan.name))) };
         if !KIT_BUSY.lock().unwrap().insert(track.to_string()) { return; }
         // The sources (kept inactive in their group) print as if on: a copy of the song with them and their groups active.
         let mut on = (*song).clone();

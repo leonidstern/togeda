@@ -116,7 +116,7 @@ impl ReviewSheet {
 
     fn run<T: Send + 'static, F: std::future::Future<Output = T> + Send + 'static>(&mut self, cx: &mut Context<Self>, work: impl FnOnce(applink::Client, Site) -> F, then: impl FnOnce(&mut Self, T, &mut Context<Self>) + 'static) {
         let Some(live) = (self.live)(cx) else {
-            self.stage = Stage::Problem("Sending for review needs the Togeda app, which isn't connected.".into());
+            self.stage = Stage::Problem(super::audio::needs_engine("Sending for review"));
             return cx.notify();
         };
         let job = live.handle.spawn(work(live.client.clone(), self.site.clone()));
@@ -186,7 +186,7 @@ impl ReviewSheet {
         if !matches!(self.stage, Stage::Form { .. }) { return; }
         let typed = self.to.read(cx).text().to_string();
         let people = match review::people(&typed, self.link) { Ok(p) => p, Err(e) => return self.fail(e) };
-        let Some(live) = (self.live)(cx) else { return self.fail("Sending for review needs the Togeda app, which isn't connected.".into()) };
+        let Some(live) = (self.live)(cx) else { return self.fail(super::audio::needs_engine("Sending for review")) };
         let (song, project_name) = { let d = self.doc.read(cx); (d.song.clone(), d.name().to_string()) };
         if song.clips.is_empty() { return self.fail("There's nothing to play yet. Add audio first.".into()); }
         let name = self.name.read(cx).text().to_string();

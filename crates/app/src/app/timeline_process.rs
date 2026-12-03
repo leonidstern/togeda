@@ -142,7 +142,7 @@ impl Timeline {
     }
     /// Plug-in Window: the picked plug-in's own window, on the preview's copy.
     fn process_window(&mut self, cx: &mut Context<Self>) {
-        let Some(live) = self.live() else { return self.process_fail("The plug-in's window needs the Togeda app.", cx) };
+        let Some(live) = self.live() else { return self.process_fail(crate::panels::audio::needs_engine("The plug-in's window"), cx) };
         if self.doc.as_ref().is_none_or(|d| d.read(cx).proc_preview.is_none()) { return self.process_fail("Pick a plug-in first.", cx); }
         let _ = live.client.send(&applink::msg::ClientMsg::Editor { track: process::PREVIEW_TRACK.into(), key: process::PREVIEW_KEY.into() });
         if let Some(p) = self.process.as_mut() { p.window = true; p.error = None; }
@@ -151,7 +151,7 @@ impl Timeline {
     /// Preview on or off.
     fn process_preview_toggle(&mut self, cx: &mut Context<Self>) {
         if self.process.as_ref().is_some_and(|p| p.preview.is_some()) { self.process_preview_off(cx); return; }
-        let Some(live) = self.live() else { return self.process_fail("Preview needs the Togeda app: it runs the plug-in.", cx) };
+        let Some(live) = self.live() else { return self.process_fail(crate::panels::audio::needs_engine("Preview"), cx) };
         let Some(doc) = self.doc.clone() else { return };
         let Some(clip) = self.process_clip(cx) else { return };
         let song = doc.read(cx).song.clone();
@@ -299,7 +299,7 @@ impl Timeline {
     fn process_render_run(&mut self, cx: &mut Context<Self>) {
         let Some(doc) = self.doc.clone() else { return };
         let job = match self.process_plan(cx) { Ok(j) => j, Err(e) => return self.process_fail(e, cx) };
-        let Some(live) = self.live() else { return self.process_fail("Render with Plug-in needs the Togeda app: it runs the plug-in.", cx) };
+        let Some(live) = self.live() else { return self.process_fail(crate::panels::audio::needs_engine("Render with Plug-in"), cx) };
         let Some(p) = self.process.as_ref() else { return };
         let (query, key) = (p.query.read(cx).text().to_string(), p.picked.clone());
         let Some(choice) = self.process_choices(&job, &query, cx).into_iter().find(|c| Some(&c.key) == key.as_ref()) else {
@@ -436,7 +436,7 @@ impl Timeline {
             return self.status(format!("{}: {} plays its original again. Cmd+Z brings the version back.", r.step_name(), r.name));
         }
         let Some(live) = self.live() else {
-            let m = "Rendering versions again needs the Togeda app: it runs the plug-ins.";
+            let m = "Rendering versions again needs the audio engine, which didn't start. Try Native in the Audio menu starts it again.";
             if self.process.is_some() { return self.process_fail(m, cx); }
             return self.status(m);
         };
@@ -537,7 +537,7 @@ impl Timeline {
                 .on_click(move |_, _, cx| { let key = key.clone(); m.update(cx, |t, cx| t.process_pick(key, cx)).ok(); })
                 .into_any_element()
         }).collect();
-        let empty = if live.is_none() { "Plug-ins come from the Togeda app, which isn't connected." } else { "No plug-ins match." };
+        let empty = if live.is_none() { "Plug-ins load once the audio engine starts." } else { "No plug-ins match." };
         let (m1, m2, m3, m4, m5) = (me.clone(), me.clone(), me.clone(), me.clone(), me);
         let previewing = p.preview.is_some();
         let tools = div().flex().gap(theme::sp(2.))
@@ -575,7 +575,7 @@ async fn wait_ready(live: &Arc<editor_core::session::Live>, id: &str, cx: &mut g
     loop {
         match live.print_ready(id) {
             Some(r) => return r,
-            None if since.elapsed() > std::time::Duration::from_secs(120) => return Err("The Togeda app took too long to load the plug-in.".into()),
+            None if since.elapsed() > std::time::Duration::from_secs(120) => return Err("The plug-in took too long to load.".into()),
             None => cx.background_executor().timer(std::time::Duration::from_millis(50)).await,
         }
     }

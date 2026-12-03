@@ -727,7 +727,7 @@ impl Shell {
         self.set_sheet(status.clone().into(), cx);
         cx.notify();
         let Some(live) = live else {
-            return status.update(cx, |s, cx| s.set(Status::Failed("Exports are made in the Togeda app, which isn't connected.".into()), cx));
+            return status.update(cx, |s, cx| s.set(Status::Failed(crate::panels::audio::needs_engine("Export")), cx));
         };
         // An AAF is written here from the project's own clips (the app only decodes and warps the audio).
         if o.kind == crate::panels::export::Kind::Aaf && !measure { return self.run_aaf(o, status, live, cx); }

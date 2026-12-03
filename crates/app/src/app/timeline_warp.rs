@@ -107,7 +107,7 @@ impl Timeline {
         let Some(song) = self.song_now(cx) else { return };
         let Some(c) = song.clips.iter().find(|c| c.id == id).map(|c| (**c).clone()) else { return };
         let Some(hash) = c.blob.clone() else { return self.status("Auto-Warp: this clip has no audio.") };
-        let Some(live) = self.live() else { return self.status("Auto-Warp needs the Togeda app to find the beats.") };
+        let Some(live) = self.live() else { return self.status(crate::panels::audio::needs_engine("Auto-Warp")) };
         self.status(format!("Finding the beats of {}…", c.name));
         let rate = Self::rate_of(&song);
         cx.spawn(async move |this, cx| {

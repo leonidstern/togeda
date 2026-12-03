@@ -40,7 +40,7 @@ impl Timeline {
             let pieces = cutting::pieces_at(&song, clips.iter().map(|c| &**c), |_| lines.clone(), range);
             return then(self, CutPlan { song: song.clone(), clips, range, pieces }, cx);
         }
-        let Some(live) = self.live() else { return say(self, "Hits are found in the Togeda app") };
+        let Some(live) = self.live() else { return say(self, &crate::panels::audio::needs_engine("Finding hits")) };
         let mut tracks: Vec<String> = vec![];
         for c in &clips { if !tracks.contains(&c.span.t) { tracks.push(c.span.t.clone()); } }
         // Every clip on those tracks in the stretch counts (a hit's loudness is against its track's loudest).

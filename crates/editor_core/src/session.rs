@@ -718,14 +718,14 @@ impl Live {
         let states = self.states.lock().unwrap().clone();
         let (id, msg) = self.chains.lock().unwrap().print(song, &states, &live, track, &self.chain_project.0, &self.chain_project.1, self.rate as f64)
             .ok_or_else(|| "That track has no plug-ins.".to_string())?;
-        self.client.send(&msg).map_err(|e| format!("The Togeda app isn't connected: {e}"))?;
+        self.client.send(&msg).map_err(|e| format!("The audio engine isn't answering: {e}"))?;
         Ok(id)
     }
     /// Loads a print copy of one plug-in with its settings (Render with Plug-in); its id. Wait for it with `print_ready`,
     /// let it go with `unload_print`.
     pub fn load_print_plugin(&self, name: &str, plugin: &str, state: Option<String>, params: std::collections::BTreeMap<String, f64>) -> std::result::Result<String, String> {
         let (id, msg) = self.chains.lock().unwrap().print_plugin(name, plugin, state, params, &self.chain_project.0, &self.chain_project.1, self.rate as f64);
-        self.client.send(&msg).map_err(|e| format!("The Togeda app isn't connected: {e}"))?;
+        self.client.send(&msg).map_err(|e| format!("The audio engine isn't answering: {e}"))?;
         Ok(id)
     }
     /// Settings read back from a plug-in's window, kept by hash like the file's own (a chain sent again carries them).

@@ -79,7 +79,7 @@ impl AppSettings {
             })).child(grey("Togeda starts in the background. Its window doesn't open.")));
         }
         let mut row = div().flex().items_center().gap(theme::sp(3.))
-            .child(match version { Some(v) if !v.is_empty() => format!("Version {v}"), _ => "Version: the Togeda app isn't connected".into() });
+            .child(match version { Some(v) if !v.is_empty() => format!("Version {v}"), _ => format!("Version {}", env!("CARGO_PKG_VERSION")) });
         if let Some(check) = self.system.check_updates.clone() {
             row = row.child(Push::new("check-updates", "Check for Updates…").small().on_click(move |_, _, _| check()));
         }
@@ -89,7 +89,7 @@ impl AppSettings {
     fn plugins(&self, live: bool) -> gpui::Div {
         let st = &self.status;
         let mut body = div().flex().flex_col().gap(theme::sp(3.));
-        if !live { return body.child(grey("The plug-in host isn't running.")); }
+        if !live { return body.child(grey(super::audio::needs_engine("Plug-ins"))); }
         if let Some(set) = &st.settings {
             let mut formats = div().flex().flex_wrap().gap(theme::sp(4.));
             for f in &set.formats {

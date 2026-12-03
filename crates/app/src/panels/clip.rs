@@ -525,7 +525,7 @@ impl ClipPanel {
             (Some(e), _) => (Some(e.clone()), theme::DANGER),
             (None, Some(n)) => (Some(n.clone()), theme::WARNING),
             _ if v.busy => (Some("Rendering… The info bar shows how far.".to_string()), theme::FG_2),
-            _ if !v.app => (Some("Connect the Togeda app in Track View.".to_string()), theme::FG_2),
+            _ if !v.app => (Some(super::audio::ENGINE_DOWN.to_string()), theme::FG_2),
             _ if v.picked.is_none() => (Some("Pick a plug-in to render onto this clip.".to_string()), theme::FG_2),
             _ => (None, theme::FG_2),
         };
@@ -542,7 +542,7 @@ impl ClipPanel {
             .id("clip-fx-col").overflow_y_scroll().h_full()
             .flex().flex_col().gap(theme::sp(1.5)).w(px(FX_W)).flex_none().p(theme::sp(2.5))
             .child(row().child(div().font_weight(gpui::FontWeight::MEDIUM).child("Clip FX"))
-                .when(!v.app, |d| d.child(unit("· needs the Togeda app"))))
+                .when(!v.app, |d| d.child(unit("· needs the audio engine"))))
             .child(row().child(label("Version")).child(sel))
             .child(div().h(px(theme::LINE_W)).flex_none().my(theme::sp(0.5)).bg(theme::c(theme::FILL_2)))
             .child(popup("clip-fx-pick", v.picked.clone().unwrap_or_else(|| "Choose Plug-in".into()), v.picked.is_none(), !v.app || v.busy, act(FxAct::Choose)))

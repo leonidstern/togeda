@@ -182,7 +182,7 @@ impl Timeline {
     }
     /// Downloads a My Library file from the project it came in (checked by its SHA-256) into a scratch folder; then it goes in as a dropped file does (kept in Audio Files, one Undo step).
     fn fetch_then_import(&mut self, name: String, from: FileFrom, w: Where, cx: &mut Context<Self>) {
-        let Some(live) = self.live() else { return self.status("Adding files from My Library needs the Togeda app, which isn't connected.") };
+        let Some(live) = self.live() else { return self.status(crate::panels::audio::needs_engine("Adding files from My Library")) };
         self.status(format!("Getting {name}…"));
         let dir = crate::panels::browser::scratch_dir();
         let job = self.shared.job("An import");

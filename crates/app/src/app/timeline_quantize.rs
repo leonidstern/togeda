@@ -235,7 +235,7 @@ impl Timeline {
             (None, _) => "Select a range of time, or clips.".into(),
         };
         let count = match &p {
-            Some(p) if p.waiting.is_some() => if self.live().is_some() { format!("Finding the hits in “{}”…", p.waiting.as_deref().unwrap_or("")) } else { "Quantize Audio finds the hits in the Togeda app.".into() },
+            Some(p) if p.waiting.is_some() => if self.live().is_some() { format!("Finding the hits in “{}”…", p.waiting.as_deref().unwrap_or("")) } else { crate::panels::audio::needs_engine("Quantize Audio") },
             Some(p) if p.moves.is_empty() => "No hits found with these settings.".into(),
             Some(p) => { let k = p.moves.iter().filter(|m| m.to != m.from).count(); format!("{} hit{} found, {k} to move.", p.moves.len(), if p.moves.len() == 1 { "" } else { "s" }) }
             None => String::new(),

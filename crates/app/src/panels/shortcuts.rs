@@ -46,7 +46,7 @@ impl Render for ShortcutsSheet {
         for (menu, rows) in sections {
             let c = (0..3).min_by_key(|i| fill[*i]).unwrap_or(0);
             fill[c] += rows.len() + 2;
-            let rs = rows.into_iter().map(|(n, k)| row(n, mac_symbols(&k.join(" or ")))).collect();
+            let rs = rows.into_iter().map(|(n, k)| row(n, mac_symbols(&keys_line(&k)))).collect();
             cols[c].push(group(menu, rs));
         }
         let mouse = div().flex().flex_col().gap(theme::sp(1.))
@@ -68,6 +68,12 @@ impl Render for ShortcutsSheet {
     }
 }
 
+/// A command's keys as one line that wraps only before an "or" and keeps the key after it on its line: "Delete or Forward
+/// Delete or ⌘B" never leaves "⌘B" alone (non-breaking spaces inside each key and after each "or").
+fn keys_line(keys: &[impl AsRef<str>]) -> String {
+    keys.iter().map(|k| k.as_ref().replace(' ', "\u{a0}")).collect::<Vec<_>>().join(" or\u{a0}")
+}
+
 /// Control, Option, Shift and Cmd as the Mac's symbols (Leo 2026-12-02, "control, option cmd as icons pls", "shift too").
 fn mac_symbols(keys: &str) -> String {
     keys.replace("Control-click", "⌃-click").replace("Option+click", "⌥-click").replace("Control+", "⌃").replace("Option+", "⌥").replace("Shift+", "⇧").replace("Cmd+", "⌘")
@@ -78,5 +84,9 @@ mod symbol_tests {
     #[test]
     fn modifier_words_become_the_macs_symbols() {
         assert_eq!(super::mac_symbols("Cmd+Shift+Z or Control+Option+."), "⌘⇧Z or ⌃⌥.");
+    }
+    #[test]
+    fn a_wrapped_key_line_keeps_or_with_the_key_after_it() {
+        assert_eq!(super::keys_line(&["Delete", "Forward Delete", "Cmd+B"]), "Delete or\u{a0}Forward\u{a0}Delete or\u{a0}Cmd+B");
     }
 }
