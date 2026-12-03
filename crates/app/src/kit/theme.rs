@@ -70,7 +70,7 @@ pub const SEL_TIME: Col = Col::solid(0xa3d2e5); // selected time and clips, Live
 pub const INSERT: Col = Col::solid(0x5cc8ee);
 // Six sizes (design audit, Leo 2026-10-28), Regular and Medium only, and nano only for a name inside a drawn
 // piano-roll note (Leo 2026-12-03, "i dont see notes").
-pub const T_NANO: f32 = 8.0;
+pub const T_NANO: f32 = 7.0;
 pub const T_MICRO: f32 = 10.0;
 pub const T_XS: f32 = 11.0;
 pub const T_SM: f32 = 12.0;

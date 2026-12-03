@@ -25,7 +25,7 @@
      only for a name inside a drawn piano-roll note (Leo 2026-12-03, "i dont see
      notes"). */
   --text-*: initial;
-  --text-nano: 8px;
+  --text-nano: 7px;
   --text-micro: 10px;
   --text-xs: 11px;
   --text-sm: 12px;

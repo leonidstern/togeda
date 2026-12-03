@@ -204,8 +204,8 @@ mod tests {
     #[test]
     fn a_note_name_shows_at_the_default_row_and_never_fills_its_note() {
         use super::note_name_size;
-        let sizes = [10.0, 8.0];
-        assert_eq!(note_name_size(super::ROW_DEFAULT, 80.0, &sizes), Some(8.0), "the default row's notes show a small name");
+        let sizes = [10.0, 7.0];
+        assert_eq!(note_name_size(super::ROW_DEFAULT, 80.0, &sizes), Some(7.0), "the default row's notes show a small name");
         assert_eq!(note_name_size(14.0, 80.0, &sizes), Some(10.0));
         assert_eq!(note_name_size(super::ROW_MIN, 80.0, &sizes), None, "too short for any name");
         assert_eq!(note_name_size(24.0, 20.0, &sizes), None, "too narrow");

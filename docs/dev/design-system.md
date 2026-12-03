@@ -47,7 +47,7 @@ when either block was edited by hand, and still compares every color, size, corn
 5. **Type.** One font: Inter on every system (Leo 2026-12-02, "i like chromium inter best", replacing SF Pro
    Display), bundled with the app and the web. The web's `--font-sans` and the native `theme::font_family()` pick the
    same; never name another font. Six sizes: 10, 11, 12, 13 (body), 15
-   (titles), 22, and 8 (`nano`) only for a name drawn inside a piano-roll note. Line height 1.35 (GPUI's own default, 1.618, is too loose: the root sets `theme::LEADING`). Regular
+   (titles), 22, and 7 (`nano`) only for a name drawn inside a piano-roll note. Line height 1.35 (GPUI's own default, 1.618, is too loose: the root sets `theme::LEADING`). Regular
    (400) and Medium (500) only, never Semibold or Bold.
 6. **Lines.** Edges, icons (`svg.icon.stroke`) and drop marks are 1 px; the accent outline round a selected Session
    slot is 1.5 px. One knob drawing everywhere (the plug-in knob). Debossed lines (`kit::groove`, the timeline's and
