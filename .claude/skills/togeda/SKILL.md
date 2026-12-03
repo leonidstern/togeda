@@ -340,7 +340,8 @@ out = { kind = "mix", dry = "in", wet = "sat * db(-duck * env * 4)" }
   numbers, `sr` and `bpm` only (and a `gain` or `mix` of such) is worked out once a block, not each sample: write
   `time = "60000 / bpm * mtof(note_knob) / 440"` freely; what reads `in`, a block or a note runs each sample (and once
   for each channel when it reads `in`, `sidechain`, `channel` or a block). `check`'s CPU is that estimate; `test`'s is
-  measured (an instrument's also with all its voices sounding, which is what the estimate counts).
+  measured (an instrument's also with all its voices sounding, which is what the estimate counts) and says `!` when
+  that is over the budget the estimate let through.
 - An instrument has `kind = "instrument"` and `voices` (1-16, default 8); it goes first on a MIDI track and
   plays the track's notes. Each voice runs the blocks for one note and reads `note`, `freq`, `velocity` and
   `gate` (1 while held, the sustain pedal too), and from an MPE controller `pressure` and `slide` (0..1),

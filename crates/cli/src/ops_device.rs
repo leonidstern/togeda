@@ -348,6 +348,7 @@ pub fn global(rest: &[String]) -> Option<Result<String>> {
                 if f("peakDb") > -0.1 { notes.push("reaches full scale: lower its gain or drive".into()); }
                 if f("rmsDb") < -80.0 { notes.push(if inst { "almost silent: check `out` plays an osc at `freq` times `gate` or an env" } else { "almost silent: check `out` reads the signal" }.into()); }
                 if f("dc").abs() > 0.01 { notes.push("DC offset: a filter hp at 20 Hz before out helps".into()); }
+                if let Some(n) = over_budget(inst, if inst && f("cpuAllVoicesPercent") > 0.0 { f("cpuAllVoicesPercent") } else { f("cpuPercent") }, rate) { notes.push(n); }
                 // A source block (noise for hiss, an lfo-free osc for a drone) sounds on without input: say which.
                 let source = d.blocks.iter().find(|b| ["noise", "osc", "chaos", "fm", "morph", "unison", "harmonia", "impulse", "pluck"].contains(&b.kind.as_str()));
                 if !inst && sounding { notes.push(match source {
@@ -388,6 +389,15 @@ pub fn global(rest: &[String]) -> Option<Result<String>> {
             _ => unreachable!(),
         }
     })())
+}
+
+/// A measured CPU over the budget (5 % of a core, 20 % for an instrument with all its voices sounding), as at 48 kHz:
+/// `check`'s estimate let it through, but this machine took more.
+fn over_budget(inst: bool, pct: f64, rate: f64) -> Option<String> {
+    let at48 = pct * 48_000.0 / if rate > 0.0 { rate } else { 48_000.0 };
+    let most = if inst { 20.0 } else { 5.0 };
+    (at48.is_finite() && at48 > most).then(|| format!("measured {at48:.1} % of a core{} at 48 kHz, over its budget of {most:.0} %: fewer {} or blocks (the estimate said less; a busy machine reads higher, so test again)",
+        if inst { " with all voices sounding" } else { "" }, if inst { "voices, oscillators" } else { "blocks, expr parts" }))
 }
 
 /// Flags any command takes besides its own.
@@ -530,6 +540,14 @@ mod tests {
         let d = device::read("name = \"X\"\n[params]\nrate = { choices = [\"1/4\", \"1/8\", \"1/16 T\"] }\nmode = { choices = [\"Free\", \"Sync\"] }\n[blocks]\nout = { kind = \"gain\", db = \"rate + mode\" }\n").unwrap();
         let s = summary(&d);
         assert!(s.contains("Rate 1/4 | 1/8 | 1/16 T, Mode Free/Sync"), "{s}");
+    }
+    #[test]
+    fn test_flags_a_measured_cpu_over_budget() {
+        assert!(over_budget(true, 23.0, 48_000.0).unwrap().contains("measured 23.0 % of a core with all voices sounding at 48 kHz, over its budget of 20 %"));
+        assert!(over_budget(true, 17.0, 48_000.0).is_none());
+        assert!(over_budget(false, 6.0, 48_000.0).unwrap().contains("over its budget of 5 %"));
+        // At 96 kHz it does twice the work: 8 % there is 4 % at 48 kHz.
+        assert!(over_budget(false, 8.0, 96_000.0).is_none());
     }
     #[test]
     fn test_words_name_notes_beats_and_counts() {
