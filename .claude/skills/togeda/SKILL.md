@@ -317,7 +317,7 @@ out = { kind = "mix", dry = "in", wet = "sat * db(-duck * env * 4)" }
   { kind = "xy", x = "cutoff", y = "res" }` (a pad moving two knobs). Effects and modulators only.
 - Only a `delay` may feed back into the blocks before it; any other loop is refused.
 - `togeda device check <file>` names the line of a mistake and any knob or block nothing reads (a block neither
-  `out` nor a mod or display hears: it costs CPU for nothing). `togeda device test
+  `out` nor a mod or display hears: it costs CPU for nothing; a MIDI device's rules, arp and seq are never flagged). `togeda device test
   <file>` says what it played (an effect: a sweep, then noise bursts, or `--in <audio>`; an instrument or MIDI
   device: a fixed phrase, C3 = 60) and gives level, DC, how long it rings (to -60 dBFS), CPU, and what to check
   against the ask: the dip under the sidechain (a kick on every beat, or `--side <audio>`), each `[mods]`

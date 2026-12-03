@@ -961,6 +961,8 @@ impl Device {
     /// Blocks nothing reads: neither `out` nor a mod or display reaches them through the blocks it reads, so they
     /// cost CPU and are never heard (a block read only by such a block too).
     pub fn unused_blocks(&self) -> Vec<String> {
+        // A MIDI device's blocks are its rules, arp and seq: each is what it plays.
+        if self.kind == "midi" { return vec![]; }
         // Names resolve within a stage (an instrument's voice blocks, its `[post]` blocks: both may have an `out`).
         let post = self.post.min(self.blocks.len());
         let find = |stage: bool, n: &str| (0..self.blocks.len()).find(|&i| (i >= post) == stage && self.blocks[i].name == n);
@@ -1575,6 +1577,11 @@ out = { kind = \"mix\", dry = \"sq\", wet = \"verb * mix + voices_out * 0\" }\n"
         // An instrument's voices feed its post stage; a live grain plays its record.
         let p = read("name = \"P\"\nkind = \"instrument\"\n[blocks]\nout = { kind = \"osc\", freq = \"freq\" }\nidle = { kind = \"lfo\" }\n[post]\nr = { kind = \"record\", seconds = 2, rec = 1 }\ng = { kind = \"grain\", source = \"r\" }\nout = { kind = \"mix\", dry = \"in\", wet = \"g\" }\n").unwrap();
         assert_eq!(p.unused_blocks(), vec!["idle".to_string()]);
+        // A MIDI device's rules, arp and seq are what it plays: never unread.
+        let q = read("name = \"Q\"\nkind = \"midi\"\n[[notes]]\n[[notes]]\npitch = \"note + 7\"\n[seq]\n").unwrap();
+        assert!(q.unused_blocks().is_empty(), "{:?}", q.unused_blocks());
+        let a = read("name = \"A\"\nkind = \"midi\"\n[arp]\n").unwrap();
+        assert!(a.unused_blocks().is_empty(), "{:?}", a.unused_blocks());
     }
     #[test]
     fn knob_only_maths_is_charged_once_a_block_not_each_sample() {
