@@ -609,7 +609,7 @@ public:
         cur_->reset();
         if (old_ && retire(old_)) old_ = nullptr;
     }
-    bool process(float* left, float* right, int frames, const BlockTime& t) override DAW_NONBLOCKING {
+    bool process(float* left, float* right, int frames, const BlockTime& t) DAW_NONBLOCKING override {
         frames = std::min(frames, maxFrames_);
         if (!old_) {
             if (Runtime* n = pending_.exchange(nullptr)) {
@@ -661,7 +661,7 @@ public:
         latest_->vals[size_t(index)].store(std::clamp(v, 0.0f, 1.0f));
         if (onParamChanged) onParamChanged(index);
     }
-    void automate(int index, float v) override DAW_NONBLOCKING {
+    void automate(int index, float v) DAW_NONBLOCKING override {
         // Chain thread: the playing runtime's value (a new one being handed over takes the main thread's).
         if (index >= 0 && size_t(index) < cur_->prog->params.size()) cur_->vals[size_t(index)].store(std::clamp(v, 0.0f, 1.0f));
     }
