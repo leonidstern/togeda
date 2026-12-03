@@ -439,6 +439,24 @@ int main() {
             check(std::fabs(out[700] - out[300] - 0.48f) < 0.01f, "a bend on its channel moves its note up to 48 semitones");
         }
     }
+    {  // ---- tables and record (DEV-17) ----
+        const std::string tb = "table seq 0 0.1 0.2 0.3\n";
+        const auto t0 = source("node table seq\nin 0 k2.5\nin 1 k0\noutput 0\n", 8, nullptr, tb);
+        const auto tg = source("node table seq\nin 0 k3.75\nin 1 k0.5\noutput 0\n", 8, nullptr, tb);
+        const auto tw = source("node table seq\nin 0 k-1\nin 1 k0\noutput 0\n", 8, nullptr, tb);
+        check(!t0.empty() && std::fabs(t0[0] - 0.2f) < 1e-6f && std::fabs(tg[0] - 0.15f) < 1e-6f && std::fabs(tw[0] - 0.3f) < 1e-6f, "a table steps, glides into the next value and wraps round");
+        check(source("node table nope\nin 0 k0\nin 1 k0\noutput 0\n", 8, nullptr, tb).empty(), "a block naming no table is refused");
+        // Record a slow saw for 2400 frames (rec = an lfo square at 10 Hz: high for its first 2400), then loop it.
+        std::string err2;
+        auto p = makeDevice("TDV1\nname R\nnode lfo square\nin 0 k10\nin 1 k0\nin 2 k0\nnode lfo saw\nin 0 k7\nin 1 k0\nin 2 k0\n"
+                            "node record 1\nin 0 n1\nin 1 n0\nin 2 k1\nin 3 k0\noutput 2\nsource\n", 48000, 128, err2);
+        check(p != nullptr, "a record block loads");
+        if (p) {
+            std::vector<float> l(4000, 0.0f), r(4000, 0.0f);
+            run(*p, l, r);
+            check(std::fabs(l[3000] - l[600]) < 1e-6f && std::fabs(l[2500] - l[100]) < 1e-6f && std::fabs(l[600] - l[100]) > 0.05f, "what it recorded loops after rec lets go");
+        }
+    }
     std::printf(failures ? "%d failed\n" : "all passed\n", failures);
     return failures ? 1 : 0;
 }

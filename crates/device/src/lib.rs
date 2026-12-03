@@ -89,6 +89,8 @@ pub struct Device {
     pub mods: Vec<(String, expr::Ast)>,
     /// Samples it plays (DEV-14), with their audio once `load_samples` read it.
     pub samples: Vec<samples::Sample>,
+    /// Tables of numbers (DEV-17): `[tables] name = [..]`, read by `table` blocks.
+    pub tables: Vec<(String, Vec<f64>)>,
     pub tail: f64,
     pub cost_ns: f64,
     pub source: String,
@@ -100,6 +102,10 @@ struct Kind { name: &'static str, option: Option<(&'static str, &'static [&'stat
 const MS: &[&str] = &[];
 /// An option that names one of the device's samples.
 const SMP: &[&str] = &["(sample)"];
+const TBL: &[&str] = &["(table)"];
+/// Tables a device may have, and the numbers one may hold.
+pub const MAX_TABLES: usize = 16;
+pub const MAX_TABLE: usize = 256;
 const KINDS: &[Kind] = &[
     Kind { name: "gain", option: None, inputs: &[("input", "in"), ("db", "0")], cost: 1.0, about: "input × db(db)" },
     Kind { name: "mix", option: None, inputs: &[("dry", "0"), ("wet", "0")], cost: 1.0, about: "dry + wet" },
@@ -132,6 +138,8 @@ const KINDS: &[Kind] = &[
     Kind { name: "crush", option: None, inputs: &[("input", "in"), ("bits", "8"), ("rate", "11025"), ("mix", "1")], cost: 2.0, about: "bit and rate reduction: bits 1..16 (fractions too), rate in Hz" },
     Kind { name: "stages", option: None, inputs: &[("gate", "0"), ("t1", "10"), ("l1", "1"), ("t2", "200"), ("l2", "0.4"), ("t3", "400"), ("l3", "0.7"), ("release", "300"), ("loop", "0")], cost: 4.0, about: "envelope of three timed stages (t ms to level l) while gate > 0.5, the last level held (or loop 1 goes round), release ms to 0" },
     Kind { name: "chaos", option: Some(("type", &["lorenz", "logistic"], "lorenz")), inputs: &[("rate", "1"), ("amount", "0.8")], cost: 3.0, about: "-1..1 that never repeats: lorenz wanders smoothly, logistic steps rate times a second; amount 0 settles, 1 is wild" },
+    Kind { name: "table", option: Some(("table", TBL, "")), inputs: &[("at", "beat * 4"), ("glide", "0")], cost: 2.0, about: "a [tables] list's value at index at (wraps round; at = \"beat * 4\" steps each sixteenth), glide 0 steps, 1 slides to the next" },
+    Kind { name: "record", option: Some(("seconds", &[], "4")), inputs: &[("input", "in"), ("rec", "0"), ("speed", "1"), ("start", "0")], cost: 4.0, about: "records input while rec > 0.5 (up to seconds, the option, 0.1..30), then loops what it took from start (0..1 of it) at speed (negative backwards); while recording it plays the input" },
 ];
 /// Names an instrument's exprs read for its voice: the note (MIDI number, bend included), its pitch in Hz, how hard
 /// it was played (0..1) and 1 while held (the sustain pedal holds it too).
@@ -143,7 +151,7 @@ const EXPR_NS: f64 = 1.5;
 /// One line per block kind, for `togeda device blocks` and the skill.
 pub fn kinds_help() -> String {
     KINDS.iter().map(|k| {
-        let opt = k.option.map(|(n, vals, d)| if vals == SMP { format!(" {n}=<a sample's name>") } else if vals.is_empty() { format!(" {n}={d}") } else { format!(" {n}={}", vals.join("|")) }).unwrap_or_default();
+        let opt = k.option.map(|(n, vals, d)| if vals == SMP { format!(" {n}=<a sample's name>") } else if vals == TBL { format!(" {n}=<a table's name>") } else if vals.is_empty() { format!(" {n}={d}") } else { format!(" {n}={}", vals.join("|")) }).unwrap_or_default();
         let ins = k.inputs.iter().map(|(n, d)| format!("{n}={d}")).collect::<Vec<_>>().join(" ");
         format!("{:<9}{opt} {ins}  # {}", k.name, k.about)
     }).collect::<Vec<_>>().join("\n")
@@ -177,7 +185,7 @@ pub fn read(src: &str) -> Result<Device, String> {
         match line { Some(n) => format!("line {n}: {}", e.message()), None => e.message().to_string() }
     })?;
     for k in doc.keys() {
-        if !["format", "name", "kind", "voices", "version", "by", "about", "params", "groups", "blocks", "notes", "arp", "mods", "samples"].contains(&k.as_str()) {
+        if !["format", "name", "kind", "voices", "version", "by", "about", "params", "groups", "blocks", "notes", "arp", "mods", "samples", "tables"].contains(&k.as_str()) {
             return Err(at(src, k, format!("unknown key `{k}`")));
         }
     }
@@ -270,7 +278,7 @@ pub fn read(src: &str) -> Result<Device, String> {
         let (blocks, cost) = midi_rules(src, &doc, &params)?;
         return Ok(Device {
             name: one_line(name), kind, voices: 1, version, by: one_line(s("by").unwrap_or_default()), about: one_line(s("about").unwrap_or_default()),
-            params, groups, output: blocks.len(), blocks, mods: vec![], samples: vec![], tail: 0.0, cost_ns: cost, source: src.to_string(),
+            params, groups, output: blocks.len(), blocks, mods: vec![], samples: vec![], tables: vec![], tail: 0.0, cost_ns: cost, source: src.to_string(),
         });
     }
     if doc.contains_key("notes") || doc.contains_key("arp") { return Err(at(src, "notes", "`[[notes]]` and `[arp]` are a MIDI device's (kind = \"midi\")".into())); }
@@ -289,6 +297,21 @@ pub fn read(src: &str) -> Result<Device, String> {
     }
     if smp.len() > samples::MAX_SAMPLES { return Err(at(src, "samples", format!("{} samples, at most {}", smp.len(), samples::MAX_SAMPLES))); }
 
+    // Tables (DEV-17): name = [numbers], stepped through by `table` blocks.
+    let mut tbl: Vec<(String, Vec<f64>)> = Vec::new();
+    if let Some(t) = doc.get("tables") {
+        let t = t.as_table().ok_or_else(|| at(src, "tables", "`tables` is a table of name = [numbers]".into()))?;
+        for (n, v) in t {
+            let e = |m: String| at(src, n, format!("table `{n}`: {m}"));
+            if !ok_name(n) || taken(n) || params.iter().any(|p| &p.id == n) || smp.iter().any(|x| &x.name == n) { return Err(e("names are lowercase letters, digits and _, and not a param's or sample's name".into())); }
+            let a = v.as_array().ok_or_else(|| e("is a list of numbers, like [0, 3, 7, 12]".into()))?;
+            let vals: Vec<f64> = a.iter().map(|x| num(x).filter(|f| f.is_finite())).collect::<Option<_>>().ok_or_else(|| e("holds numbers only".into()))?;
+            if vals.is_empty() || vals.len() > MAX_TABLE { return Err(e(format!("holds 1 to {MAX_TABLE} numbers"))); }
+            tbl.push((n.clone(), vals));
+        }
+    }
+    if tbl.len() > MAX_TABLES { return Err(at(src, "tables", format!("{} tables, at most {MAX_TABLES}", tbl.len()))); }
+
     // Blocks.
     let empty = toml::Table::new();
     let bt = match doc.get("blocks") {
@@ -304,6 +327,7 @@ pub fn read(src: &str) -> Result<Device, String> {
         if !ok_name(bname) || (taken(bname) && bname != "out") { return Err(e("names are lowercase letters, digits and _, and not in, sidechain, sr, beat or pi (nor note, freq, velocity or gate in an instrument)".into())); }
         if pnames.contains(bname.as_str()) { return Err(e("a param has the same name".into())); }
         if smp.iter().any(|x| &x.name == bname) { return Err(e("a sample has the same name".into())); }
+        if tbl.iter().any(|x| &x.0 == bname) { return Err(e("a table has the same name".into())); }
         let b = v.as_table().ok_or_else(|| e("must be a table, like { kind = \"gain\", db = -6 }".into()))?;
         let kname = b.get("kind").and_then(Value::as_str).ok_or_else(|| e("needs a kind".into()))?;
         let k = KINDS.iter().find(|k| k.name == kname).ok_or_else(|| {
@@ -318,10 +342,15 @@ pub fn read(src: &str) -> Result<Device, String> {
                     Some(v) => v.as_str().map(str::to_string).ok_or_else(|| e(format!("{oname} is a sample's name in quotes")))? };
                 if !smp.iter().any(|x| x.name == n) { return Err(e(format!("no sample `{n}` (its samples: {})", if smp.is_empty() { "none".to_string() } else { smp.iter().map(|x| x.name.as_str()).collect::<Vec<_>>().join(", ") }))); }
                 n
+            } else if vals == TBL {
+                let n = match v { None => tbl.first().map(|x| x.0.clone()).ok_or_else(|| e(format!("needs a table: add [tables] and {oname} = \"<its name>\"")))?,
+                    Some(v) => v.as_str().map(str::to_string).ok_or_else(|| e(format!("{oname} is a table's name in quotes")))? };
+                if !tbl.iter().any(|x| x.0 == n) { return Err(e(format!("no table `{n}` (its tables: {})", if tbl.is_empty() { "none".to_string() } else { tbl.iter().map(|x| x.0.as_str()).collect::<Vec<_>>().join(", ") }))); }
+                n
             } else if vals.is_empty() {
-                let lim = if kname == "delay" { 4000.0 } else { 1000.0 };
+                let (low, lim) = match kname { "delay" => (1.0, 4000.0), "record" => (0.1, 30.0), _ => (1.0, 1000.0) };
                 let n = v.map(|v| num(v).ok_or_else(|| e(format!("{oname} is a number")))).transpose()?.unwrap_or_else(|| d.parse().unwrap());
-                if !(1.0..=lim).contains(&n) { return Err(e(format!("{oname} is 1 to {lim}"))); }
+                if !(low..=lim).contains(&n) { return Err(e(format!("{oname} is {low} to {lim}"))); }
                 format!("{n}")
             } else {
                 let s = v.map(|v| v.as_str().map(str::to_string).ok_or_else(|| e(format!("{oname} is one of {}", vals.join(", "))))).transpose()?.unwrap_or_else(|| d.to_string());
@@ -444,7 +473,7 @@ pub fn read(src: &str) -> Result<Device, String> {
     let tail = blocks.iter().filter(|b| ["delay", "comb", "allpass"].contains(&b.kind.as_str())).map(|b| b.option.parse::<f64>().unwrap_or(0.0) / 1000.0 + 2.0).fold(0.0, f64::max).min(10.0);
     Ok(Device {
         name: one_line(name), kind, voices, version, by: one_line(s("by").unwrap_or_default()), about: one_line(s("about").unwrap_or_default()),
-        params, groups, blocks, output, mods, samples: smp, tail, cost_ns: cost, source: src.to_string(),
+        params, groups, blocks, output, mods, samples: smp, tables: tbl, tail, cost_ns: cost, source: src.to_string(),
     })
 }
 
@@ -552,6 +581,7 @@ impl Device {
         if self.kind == "instrument" { o += &format!("kind instrument\nvoices {}\n", self.voices); }
         if self.kind == "midi" || self.kind == "modulator" { o += &format!("kind {}\n", self.kind); }
         for x in &self.samples { if let Some(a) = &x.audio { o += &samples::line(&x.name, a); } }
+        for (n, v) in &self.tables { o += &format!("table {n} {}\n", v.iter().map(|x| format!("{x}")).collect::<Vec<_>>().join(" ")); }
         for p in &self.params {
             o += &format!("param {} {} {} {} {} {} {} {}\n", p.id, p.min, p.max, p.default, if p.log { "log" } else { "lin" }, p.steps, if p.unit.is_empty() { "-" } else { &p.unit }, p.label);
             for c in &p.choices { o += &format!("choice {c}\n"); }
@@ -710,8 +740,8 @@ env = { kind = "follower", input = "sidechain", attack = 5, release = 120 }
 
     #[test]
     fn mistakes_name_the_line() {
-        let e = read("name = \"X\"\n[blocks]\nout = { kind = \"revrb\" }\n").unwrap_err();
-        assert_eq!(e, "line 3: block `out`: unknown block `revrb` (did you mean `delay`?)");
+        let e = read("name = \"X\"\n[blocks]\nout = { kind = \"delya\" }\n").unwrap_err();
+        assert_eq!(e, "line 3: block `out`: unknown block `delya` (did you mean `delay`?)");
         let e = read("name = \"X\"\n[blocks]\nout = { kind = \"gain\", db = \"vol\" }\n").unwrap_err();
         assert_eq!(e, "line 3: block `out`: db: unknown name `vol`");
         let e = read("name = \"X\"\n[blocks]\nout = { kind = \"gain\", speed = 2 }\n").unwrap_err();
@@ -938,5 +968,18 @@ rate = 0.25
         let osc = p.lines().skip_while(|l| !l.starts_with("node osc")).take(6).filter(|l| l.starts_with("in ")).count();
         assert_eq!(osc, 5);
         assert!(read("name = \"X\"\n[blocks]\nout = { kind = \"gain\", db = \"pressure\" }\n").unwrap_err().contains("only in an instrument"));
+    }
+    #[test]
+    fn tables_go_into_the_program_and_record_takes_seconds() {
+        let src = "name = \"Seq\"\n[tables]\nseq = [0, 3, 7, 10.5]\n[blocks]\nt = { kind = \"table\", glide = 0.2 }\nr = { kind = \"record\", seconds = 0.5, rec = \"t > 5\" }\nout = { kind = \"gain\", input = \"r\" }\n";
+        let d = read(src).unwrap();
+        assert_eq!(d.tables, vec![("seq".to_string(), vec![0.0, 3.0, 7.0, 10.5])]);
+        let p = d.program(None);
+        assert!(p.contains("\ntable seq 0 3 7 10.5\n") && p.contains("node table seq") && p.contains("node record 0.5"), "{p}");
+        let bad = |t: &str| read(&format!("name = \"X\"\n{t}\n[blocks]\nout = {{ kind = \"table\" }}\n")).unwrap_err();
+        assert!(bad("").contains("needs a table"));
+        assert!(bad("[tables]\nseq = []").contains("1 to 256"));
+        assert!(bad("[tables]\nseq = [1, \"a\"]").contains("numbers only"));
+        assert!(read("name = \"X\"\n[blocks]\nout = { kind = \"record\", seconds = 60 }\n").unwrap_err().contains("0.1 to 30"));
     }
 }

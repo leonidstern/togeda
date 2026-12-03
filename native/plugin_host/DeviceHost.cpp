@@ -46,13 +46,13 @@ constexpr double kPi = 3.14159265358979323846;
 
 enum Kind : uint8_t { kGain, kMix, kPan, kFilter, kDelay, kAllpass, kComb, kLfo, kEnv, kFollower, kSaturate, kCompress, kSh, kSlew, kNoise, kOsc, kRule, kArp,
                      kFm, kPluck, kImpulse, kResonator, kSample, kGrain, kWavetable,
-                     kMorph, kUnison, kHarmonia, kRingmod, kFreqshift, kCrush, kStages, kChaos, kKinds };
+                     kMorph, kUnison, kHarmonia, kRingmod, kFreqshift, kCrush, kStages, kChaos, kTable, kRecord, kKinds };
 struct KindInfo { const char* name; int inputs; };
 constexpr KindInfo kKindInfo[kKinds] = {
     {"gain", 2}, {"mix", 2}, {"pan", 2}, {"filter", 4}, {"delay", 3}, {"allpass", 3}, {"comb", 4},
     {"lfo", 3}, {"env", 5}, {"follower", 3}, {"saturate", 2}, {"compress", 7}, {"sh", 2}, {"slew", 2}, {"noise", 0}, {"osc", 5}, {"rule", 4}, {"arp", 3},
     {"fm", 4}, {"pluck", 4}, {"impulse", 2}, {"resonator", 3}, {"sample", 4}, {"grain", 6}, {"wavetable", 3},
-    {"morph", 4}, {"unison", 4}, {"harmonia", 5}, {"ringmod", 3}, {"freqshift", 3}, {"crush", 4}, {"stages", 9}, {"chaos", 2},
+    {"morph", 4}, {"unison", 4}, {"harmonia", 5}, {"ringmod", 3}, {"freqshift", 3}, {"crush", 4}, {"stages", 9}, {"chaos", 2}, {"table", 2}, {"record", 4},
 };
 bool hasShape(int k) { return k == kOsc || k == kUnison || k == kHarmonia; }
 bool playsSample(int k) { return k == kSample || k == kGrain || k == kWavetable; }
@@ -108,7 +108,7 @@ struct ParamDesc {
     }
 };
 
-struct NodeDesc { Kind kind; std::string option; double optNum = 0; std::vector<Expr> in; int sample = -1, sub = 0; };
+struct NodeDesc { Kind kind; std::string option; double optNum = 0; std::vector<Expr> in; int sample = -1, sub = 0, table = -1; };
 // A sample a device plays (DEV-14): mono or stereo at its own rate, as floats.
 struct SampleData { std::string name; double rate = 48000; int channels = 1; std::vector<float> pcm; size_t frames() const { return pcm.size() / size_t(channels); } };
 
@@ -123,7 +123,8 @@ struct Program {
     bool midi = false;        // notes in, notes out: `rule` and `arp` nodes (DEV-12)
     bool modulator = false;   // passes its sound through; only its `mod` outputs (DEV-13)
     std::vector<std::string> modNames;  // modulation outputs (DEV-13), -1..1 every kModStep frames
-    std::vector<SampleData> samples;    // DEV-14
+    std::vector<SampleData> samples;  // DEV-14
+    std::vector<std::pair<std::string, std::vector<double>>> tables;  // DEV-17
     std::vector<Expr> mods;
     int voices = 1;
     std::vector<double> values;
@@ -188,6 +189,15 @@ bool parse(const std::string& text, Program& p, std::string& err) {
             if (d.pcm.empty()) return fail("an empty sample");
             p.samples.push_back(std::move(d));
         }
+        else if (key == "table") {
+            std::pair<std::string, std::vector<double>> t;
+            is >> t.first;
+            std::string v;
+            while (is >> v) { double x = 0; if (!num(v, x) || !std::isfinite(x)) return fail("bad table"); t.second.push_back(x); }
+            if (t.first.empty() || t.second.empty() || t.second.size() > 256 || p.tables.size() >= 16) return fail("bad table");
+            for (const auto& o : p.tables) if (o.first == t.first) return fail("two tables of one name");
+            p.tables.push_back(std::move(t));
+        }
         else if (key == "voices") { std::string s; is >> s; double v = 0; if (!num(s, v) || v < 1 || v > kMaxVoices || v != std::floor(v)) return fail("bad voices"); p.voices = int(v); }
         else if (key == "tail") { std::string s; is >> s; double v = 0; if (num(s, v)) p.tail = std::clamp(v, 0.0, 10.0); }
         else if (key == "param") {
@@ -222,6 +232,11 @@ bool parse(const std::string& text, Program& p, std::string& err) {
                 if (n.sample < 0) return fail("no sample " + opt);
             }
             if (hasShape(n.kind)) { n.sub = 2; const char* c[] = {"sine", "tri", "saw", "square"}; for (int j = 0; j < 4; ++j) if (opt == c[j]) n.sub = j; }
+            if (n.kind == kTable) {
+                for (size_t j = 0; j < p.tables.size(); ++j) if (p.tables[j].first == opt) n.table = int(j);
+                if (n.table < 0) return fail("no table " + opt);
+            }
+            if (n.kind == kRecord) n.optNum = std::clamp(n.optNum, 0.1, 30.0);
             if (n.kind == kChaos) n.sub = opt == "logistic" ? 1 : 0;
             if (n.kind == kNoise) { const char* c[] = {"white", "pink", "brown", "blue", "violet"}; for (int j = 0; j < 5; ++j) if (opt == c[j]) n.sub = j; }
             if (n.kind == kAllpass || n.kind == kComb) n.optNum = std::clamp(n.optNum, 1.0, 1000.0);
@@ -448,6 +463,7 @@ public:
                     st_[v][i].buf[0].assign(len, 0.0f);
                     st_[v][i].buf[1].assign(len, 0.0f);
                 }
+                if (n.kind == kRecord) { const size_t len = size_t(std::ceil(n.optNum * rate)) + 2; st_[v][i].buf[0].assign(len, 0.0f); st_[v][i].buf[1].assign(len, 0.0f); }
                 if (n.kind == kPluck) st_[v][i].buf[0].assign(size_t(rate / 20) + 8, 0.0f);  // down to 20 Hz
                 if (n.kind == kGrain) st_[v][i].grains.assign(kGrains, {});
                 if (n.kind == kFreqshift) st_[v][i].hb.assign(130, 0.0);
@@ -1330,6 +1346,42 @@ private:
                     if (s.phase >= 1) s.stage = 0, s.level = 0;
                 }
                 out[0] = out[1] = std::isfinite(s.level) ? s.level : 0.0;
+                break;
+            }
+            case kTable: {
+                const auto& t = prog->tables[size_t(nd.table)].second;
+                const double n = double(t.size()), at = std::isfinite(in[0][0]) ? in[0][0] : 0;
+                double i0 = std::fmod(std::floor(at), n);
+                if (i0 < 0) i0 += n;
+                const double v0 = t[size_t(i0)], v1 = t[size_t(i0 + 1 < n ? i0 + 1 : 0)];
+                const double g = std::clamp(in[1][0], 0.0, 1.0), f = at - std::floor(at);
+                // glide g: the last g of each step slides to the next value
+                out[0] = out[1] = g <= 0 ? v0 : v0 + (v1 - v0) * std::clamp((f - (1 - g)) / g, 0.0, 1.0);
+                break;
+            }
+            case kRecord: {
+                // stage 0 nothing yet, 2 recording, 1 looping what it took; held: frames taken; w: the write head.
+                const bool rec = in[1][0] > 0.5;
+                const size_t cap = s.buf[0].size() - 2;
+                if (rec && s.prevTrig <= 0.5) s.stage = 2, s.w = 0, s.held = 0;
+                if (!rec && s.prevTrig > 0.5 && s.stage == 2) s.stage = s.held >= 2 ? 1 : 0, s.phase = 0;
+                s.prevTrig = in[1][0];
+                if (s.stage == 2) {
+                    if (size_t(s.w) < cap) {
+                        for (int c = 0; c < 2; ++c) s.buf[c][size_t(s.w)] = std::isfinite(in[0][c]) ? float(std::clamp(in[0][c], -4.0, 4.0)) : 0.0f;
+                        ++s.w;
+                        s.held = s.w;
+                    }
+                    out[0] = in[0][0], out[1] = in[0][1];
+                } else if (s.stage == 1) {
+                    const double len = s.held;
+                    double pos = std::fmod(s.phase + std::clamp(in[3][0], 0.0, 1.0) * len, len);
+                    if (pos < 0) pos += len;
+                    const size_t i0 = size_t(pos), i1 = i0 + 1 < size_t(len) ? i0 + 1 : 0;
+                    const double f = pos - std::floor(pos);
+                    for (int c = 0; c < 2; ++c) out[c] = s.buf[c][i0] + (s.buf[c][i1] - s.buf[c][i0]) * f;
+                    s.phase = std::fmod(s.phase + std::clamp(in[2][0], -8.0, 8.0), len);
+                } else out[0] = out[1] = 0;
                 break;
             }
             case kChaos: {
