@@ -194,6 +194,8 @@ pub(super) fn paint_lines(window: &mut Window, cx: &mut App, lines: &[Line], ox:
     }
     if let Some(p) = drop {
         // Above the first line it sits a little higher, clear of the name line.
+        // A place past the shown inserts (after hidden ones) shows under the last shown one.
+        let p = p.min(inserts::inserts_in(lines).len());
         let ly = if p == 0 { y0 - 2.0 } else { inserts::place_line_y(y0, lines, p) };
         window.paint_quad(fill(rect(ox + inserts::X + indent, y + ly, inserts::W - indent, 1.0), hex(theme::ACCENT)));
     }
