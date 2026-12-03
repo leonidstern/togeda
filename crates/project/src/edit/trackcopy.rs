@@ -146,10 +146,12 @@ impl Editor {
             if !names.contains(name) { names.insert(name.to_string()); return name.to_string(); }
             // The whole suffix and a number always fit in 64 characters: the root gives way.
             let (root, from) = copy_root(name, &o.suffix);
-            let keep = 64usize.saturating_sub(o.suffix.chars().count() + 7);
-            let base = format!("{}{}", root.chars().take(keep).collect::<String>(), o.suffix);
             // Numbering goes on from the copy's own number: a copy of "Bass copy 2" is "Bass copy 3" or later.
-            let label = |i: usize| if i == 1 { base.clone() } else { format!("{base} {i}") };
+            let label = |i: usize| {
+                let tail = if i == 1 { o.suffix.clone() } else { format!("{} {i}", o.suffix) };
+                let keep = 64usize.saturating_sub(tail.chars().count()).max(8);
+                root.chars().take(keep).chain(tail.chars()).take(64).collect::<String>()
+            };
             let mut i = from + 1;
             while names.contains(&label(i)) { i += 1; }
             let n = label(i);
