@@ -39,6 +39,8 @@ enum Drag {
     Value { key: String, kind: Kind, v0: f64, y0: f32, travel: f32, with: Vec<(String, f64)> },
     /// The mixer's top edge.
     Grip { y0: f32, h0: f32 },
+    /// The columns' scrollbar thumb: the press's x and the scroll then.
+    Scroll { x0: f32, s0: f32 },
 }
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Kind { Volume, Pan, Send }
@@ -333,6 +335,7 @@ impl SessionView {
             Hit::Stop(c) => words::grid(&words::Spot::Stop { track: name(c) }),
             Hit::StopAll => words::grid(&words::Spot::StopAll),
             Hit::Grip => words::grid(&words::Spot::Grip),
+            Hit::HScroll(_) => "Tracks' scrollbar: drag to scroll the columns (or scroll sideways)".into(),
         }
     }
     /// The name a value drag reads out: the track's, or Main's (`key` as in `Mix::live`).
@@ -488,6 +491,14 @@ impl SessionView {
                 if dbl { self.mixer_h = if self.mixer_h < COMPACT_BELOW { MIXER_DEFAULT } else { 120.0 }; crate::prefs::set("sessionMixer", (self.mixer_h as f64).into()); } else { self.drag = Some(Drag::Grip { y0: y, h0: self.placed.borrow().0.mixer_h }); }
             }
             Hit::Strip(c, compact) => self.strip_down(&song, &cols, c, compact, it.r, x, y, m, dbl, cx),
+            Hit::HScroll(t) => {
+                // A press beside the thumb brings the thumb's middle there first, then it drags from there.
+                if !t.contains(x, y) {
+                    let l = self.placed.borrow().0.clone();
+                    self.scroll.0 = scroll_for_thumb(&l, self.scroll.0, x - (t.x + t.w / 2.0));
+                }
+                self.drag = Some(Drag::Scroll { x0: x, s0: self.scroll.0 });
+            }
         }
         cx.notify();
     }
@@ -699,7 +710,7 @@ impl SessionView {
                 if !self.doc.read(cx).selected_tracks().contains(&id) { self.head_down(&song, &cols, c, Modifiers::default(), cx); }
                 Pop::Track(id)
             }
-            Some(Hit::Strip(..)) | Some(Hit::Grip) => return,
+            Some(Hit::Strip(..)) | Some(Hit::Grip) | Some(Hit::HScroll(_)) => return,
             _ => Pop::Scene(None),
         };
         let o = self.placed.borrow().1;
@@ -1026,6 +1037,11 @@ impl SessionView {
         };
         match d {
             Drag::Grip { y0, h0 } => { self.mixer_h = (h0 + (y0 - y)).max(MIXER_MIN); }
+            Drag::Scroll { x0, s0 } => {
+                // From the press's layout: the thumb's room doesn't change while it moves.
+                let l = self.placed.borrow().0.clone();
+                self.scroll.0 = scroll_for_thumb(&l, s0, x - x0);
+            }
             Drag::Clip { id, x0, y0, moved } => {
                 let moved = moved || (x - x0).abs() + (y - y0).abs() > 4.0;
                 self.drag = Some(Drag::Clip { id, x0, y0, moved });

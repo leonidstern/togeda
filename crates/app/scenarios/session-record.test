@@ -1,0 +1,8 @@
+# R records in Session View too (Record was a timeline-only command; only the button worked there). With no Togeda
+# app connected, recording says it needs the app: that it says anything shows the key reached Record.
+open: Demo Song
+size: 1440x900
+do:ToggleSessionView
+expect:status=No app: not connected
+key:r
+expect:status~Recording

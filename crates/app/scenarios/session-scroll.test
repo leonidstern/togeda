@@ -1,0 +1,6 @@
+# Session View's columns have a scrollbar under the strips when they don't all fit, clear of the Detail View's edge.
+open: Demo Song
+size: 900x800
+do:ToggleSessionView
+move:300,462
+expect:info~scrollbar

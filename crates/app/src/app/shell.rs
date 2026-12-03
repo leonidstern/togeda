@@ -1159,6 +1159,8 @@ impl Render for Shell {
                 cx.notify();
             }))
             .on_action(cx.listener(|this, _: &commands::Save, _, cx| this.timeline.update(cx, |t, cx| t.save(cx))))
+            // R / F9 record in Session View too (the Record button always did), where the timeline has no keyboard.
+            .on_action(cx.listener(|this, _: &commands::Record, _, cx| this.timeline.update(cx, |t, cx| { t.record(cx); cx.notify() })))
             .on_action(cx.listener(|this, _: &commands::Undo, _, cx| this.timeline.update(cx, |t, cx| t.undo(false, cx))))
             .on_action(cx.listener(|this, _: &commands::Redo, _, cx| this.timeline.update(cx, |t, cx| t.undo(true, cx))))
             .on_action(cx.listener(|this, _: &commands::ShowAudio, window, cx| this.toggle_audio(window, cx)))

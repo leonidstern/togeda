@@ -24,7 +24,7 @@ impl Timeline {
     fn say(&self, m: impl Into<String>) { *self.shared.status.lock().unwrap() = m.into(); }
 
     /// Record: starts a take, or stops the one recording and keeps it.
-    pub(super) fn record(&mut self, cx: &mut Context<Self>) {
+    pub(in crate::app) fn record(&mut self, cx: &mut Context<Self>) {
         if self.rec.is_some() { return self.stop_record(cx); }
         // Only one recording mode at a time: a take starting or being saved (audio) comes before anything new.
         if self.midi_rec.is_none() && self.rec_busy { return; }

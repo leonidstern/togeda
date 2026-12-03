@@ -177,6 +177,10 @@ fn paint_item(f: &Frame, l: &Layout, it: &Item, ox: f32, oy: f32, window: &mut W
             window.paint_quad(fill(rb(R::new(r.x, r.y, r.w, 1.0), ox, oy), theme::c(theme::EDGE)));
         }
         Hit::Strip(c, compact) => paint_strip(f, l, *c, *compact, r, ox, oy, window, cx),
+        Hit::HScroll(t) => {
+            window.paint_quad(fill(bnd, theme::c(theme::FILL_1)));
+            window.paint_quad(fill(rb(*t, ox, oy), theme::c(theme::FILL_4)));
+        }
     }
 }
 
@@ -268,7 +272,8 @@ const MARKS: [f64; 9] = [6.0, 0.0, -6.0, -12.0, -18.0, -24.0, -36.0, -48.0, -60.
 fn paint_strip(f: &Frame, _l: &Layout, c: Option<usize>, compact: bool, r: R, ox: f32, oy: f32, window: &mut Window, cx: &mut App) {
     let col = c.map(|c| &f.cols[c]);
     let id = col.map_or(crate::mixer::MAIN_ID, |c| c.id.as_str());
-    let mut panel = theme::c(theme::FILL_2_SOLID);
+    // A selected track's strip is lit a step, as its header is in Arrangement (fill-2 twice; Live lights the strip).
+    let mut panel = theme::c(if col.is_some_and(|c| c.selected) { theme::FILL_2_TWICE_SOLID } else { theme::FILL_2_SOLID });
     if col.is_some_and(|c| c.off) { panel.a = 0.4; }
     toggle::boxed(window, rb(r, ox, oy), panel, None);
     let io = col.is_some_and(|c| !c.ret && !c.vca);

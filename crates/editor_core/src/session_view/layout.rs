@@ -16,11 +16,18 @@ pub const STOP_H: f32 = 29.0; // the Stop row: 3 above, 26 tall
 pub const GRIP_H: f32 = 5.0;
 pub const MIXER_MIN: f32 = 84.0;
 pub const MIXER_DEFAULT: f32 = 300.0;
-/// The tall strip needs this much mixer: Input and Output, sends, peak and volume, pan, the activator, S and Record
-/// Enable stacked (see `strip_parts`). Shorter, the strips turn compact rather than draw pan over the volume box.
-pub const COMPACT_BELOW: f32 = STRIP_PAD_TOP + STRIP_PAD_BOTTOM + FULL_STRIP_H;
+/// The tall strip needs this much mixer: Input and Output, sends, peak and volume, pan, the activator and S stacked
+/// (see `strip_parts`); Record Enable's row comes only with `ARM_ROW` more (Leo 2026-12-03, "do recs": the faders stay
+/// at mid heights, Record Enable is in the track header too). Shorter, the strips turn compact rather than draw pan over
+/// the volume box.
+pub const COMPACT_BELOW: f32 = STRIP_PAD_TOP + STRIP_PAD_BOTTOM + FULL_STRIP_H - ARM_ROW;
 pub const STRIP_PAD_TOP: f32 = 3.0;
-pub const STRIP_PAD_BOTTOM: f32 = 8.0;
+pub const STRIP_PAD_BOTTOM: f32 = 12.0; // room for the scrollbar above the Detail View's edge
+/// The columns' scrollbar: 4 px, square (Leo's UI rules), in the strips' bottom padding, clear of the 6 points the
+/// Detail View's top edge takes for its drag (shell.rs `detail_edge`).
+pub const SCROLLBAR_H: f32 = 4.0;
+pub const SCROLLBAR_ABOVE_EDGE: f32 = 7.0;
+pub const THUMB_MIN: f32 = 24.0;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct R { pub x: f32, pub y: f32, pub w: f32, pub h: f32 }
@@ -53,6 +60,8 @@ pub enum Hit {
     Grip,
     /// A strip: column (None: Main), compact.
     Strip(Option<usize>, bool),
+    /// The columns' scrollbar under the strips (shown only when the columns don't all fit): its thumb.
+    HScroll(R),
 }
 
 /// Which part of the view a rectangle scrolls with, so the painter can clip it.
@@ -182,7 +191,22 @@ pub fn layout(i: &Input) -> Layout {
         if visible(x, COL) { push(&mut out, R::new(x, y + STRIP_PAD_TOP, COL, sh), Hit::Strip(Some(c), compact), Region::Mixer); }
     }
     push(&mut out, R::new(main_x, y + STRIP_PAD_TOP, MAIN, sh), Hit::Strip(None, compact), Region::MainMixer);
+    // The scrollbar, as Live's under its tracks: the thumb's width is the share of the columns in view.
+    if out.max_scroll.0 > 0.0 && left_w > 0.0 {
+        let track = R::new(0.0, i.h - SCROLLBAR_ABOVE_EDGE - SCROLLBAR_H, left_w, SCROLLBAR_H);
+        let tw = (left_w * left_w / content_w).clamp(THUMB_MIN.min(left_w), left_w);
+        let tx = sx / out.max_scroll.0 * (left_w - tw);
+        push(&mut out, track, Hit::HScroll(R::new(tx, track.y, tw, SCROLLBAR_H)), Region::Mixer);
+    }
     out
+}
+
+/// Where the columns scroll to while the scrollbar's thumb is dragged `dx` from where it was pressed at `s0`.
+pub fn scroll_for_thumb(l: &Layout, s0: f32, dx: f32) -> f32 {
+    let Some(it) = l.items.iter().find(|i| matches!(i.hit, Hit::HScroll(_))) else { return s0 };
+    let Hit::HScroll(t) = it.hit else { return s0 };
+    let room = (it.r.w - t.w).max(1.0);
+    (s0 + dx / room * l.max_scroll.0).clamp(0.0, l.max_scroll.0)
 }
 
 // ---------- inside a strip ----------
@@ -204,7 +228,9 @@ pub const IO_H: f32 = 47.0; // Input and Output, one above the other
 pub const SENDS_H: f32 = 34.0;
 /// A tall strip's least height: 6 above, Input and Output, sends, peak and volume (44), pan with its words (42 with
 /// the gap above), the activator (26), S (22) and Record Enable (26), 8 below.
-pub const FULL_STRIP_H: f32 = 6.0 + IO_H + 6.0 + SENDS_H + 6.0 + 44.0 + 4.0 + 42.0 + 26.0 + 22.0 + 26.0 + 8.0;
+pub const FULL_STRIP_H: f32 = 6.0 + IO_H + 6.0 + SENDS_H + 6.0 + 44.0 + 4.0 + 42.0 + 26.0 + 22.0 + ARM_ROW + 8.0;
+/// Record Enable's row under S (22 and the 4 above it).
+pub const ARM_ROW: f32 = 26.0;
 
 /// The parts of a strip `r` with `sends` returns; `track`: false for Main, `pan`: false for a VCA.
 pub fn strip_parts(r: R, compact: bool, track: bool, io: bool, sends: usize, pan: bool, arm: bool) -> Vec<(R, Part)> {
@@ -254,10 +280,12 @@ pub fn strip_parts(r: R, compact: bool, track: bool, io: bool, sends: usize, pan
     let mut b = bottom;
     if track {
         // A strip with no Record Enable (a return, a VCA, a group) keeps its room, so pan, the activator and S sit on
-        // the same rows as every track's (Live).
-        b -= 22.0;
-        if arm { out.push((R::new(inner.x, b, colw, 22.0), Part::Arm)); }
-        b -= 4.0;
+        // the same rows as every track's (Live). A mixer too short for the row drops it on every strip alike.
+        if r.h >= FULL_STRIP_H {
+            b -= 22.0;
+            if arm { out.push((R::new(inner.x, b, colw, 22.0), Part::Arm)); }
+            b -= 4.0;
+        }
         b -= 22.0; out.push((R::new(inner.x, b, colw, 22.0), Part::Solo));
         b -= 26.0; out.push((R::new(inner.x, b, colw, 22.0), Part::Activator));
     } else {
@@ -336,13 +364,35 @@ mod tests {
                     assert!(apart, "{pa:?} {a:?} over {pb:?} {b:?} at mixer {h}");
                 }
             }
-            for want in [Part::Peak, Part::Volume, Part::Pan, Part::Activator, Part::Solo, Part::Arm] {
+            for want in [Part::Peak, Part::Volume, Part::Pan, Part::Activator, Part::Solo] {
                 assert!(p.iter().any(|(_, x)| *x == want), "{want:?} missing at mixer {h}");
             }
+            // Record Enable only once its row fits.
+            assert_eq!(p.iter().any(|(_, x)| *x == Part::Arm), r.h >= FULL_STRIP_H, "Record Enable at mixer {h}");
             h += 1.0;
         }
         let l = layout(&Input { w: 1000.0, h: 700.0, cols: &cols(3), scenes: 2, add_return: false, scroll: (0.0, 0.0), mixer_h: COMPACT_BELOW - 1.0 });
         assert!(l.compact);
+    }
+
+    #[test]
+    fn the_scrollbar_shows_only_when_the_columns_dont_fit_and_follows_the_scroll() {
+        let bar = |l: &Layout| l.items.iter().find_map(|i| match i.hit { Hit::HScroll(t) => Some((i.r, t)), _ => None });
+        let few = layout(&Input { w: 1440.0, h: 900.0, cols: &cols(3), scenes: 2, add_return: true, scroll: (0.0, 0.0), mixer_h: MIXER_DEFAULT });
+        assert!(bar(&few).is_none());
+        let at = |sx: f32| layout(&Input { w: 1000.0, h: 900.0, cols: &cols(30), scenes: 2, add_return: true, scroll: (sx, 0.0), mixer_h: MIXER_DEFAULT });
+        let (track, t0) = bar(&at(0.0)).expect("a scrollbar with 30 columns");
+        assert_eq!(t0.x, 0.0);
+        assert!(t0.w >= THUMB_MIN && t0.w < track.w);
+        assert_eq!(track.h, SCROLLBAR_H);
+        let end = at(1.0e6);
+        let (_, t1) = bar(&end).unwrap();
+        assert!((t1.x + t1.w - track.w).abs() < 0.01, "at the end the thumb meets the right edge");
+        // Dragging the thumb the whole way scrolls the whole way.
+        assert!((scroll_for_thumb(&at(0.0), 0.0, track.w - t0.w) - end.max_scroll.0).abs() < 0.5);
+        // It sits under the strips, inside their bottom padding.
+        let strip = at(0.0).items.iter().find(|i| matches!(i.hit, Hit::Strip(Some(_), _))).unwrap().r;
+        assert!(track.y >= strip.y + strip.h && track.y + track.h <= 900.0 - 6.0, "under the strips, clear of the Detail View's edge");
     }
 
     #[test]

@@ -327,6 +327,10 @@ follow, add one line here in the same PR.
   18 pt slots on a 1 px grid, clips as color bars with their names at 10 px 45 %, a compact scenes column.
   The scenes column (Leo 2026-12-02, SC6): a column like a track's, head "Scenes" over a thin grey line, each scene a
   color bar like a clip (play triangle, name at 10 px 45 %) in the track palette's next slot until sections have colors.
+- Mixer strips (Leo 2026-12-03, "do recs" on the mixer bug hunt, PR #670): a tall strip only when every part fits, Record
+  Enable's row the first to go (then compact boxes); returns, VCAs and groups keep that row so their rows line up with
+  the tracks'; a 4 px scrollbar under the strips when the columns don't fit; a selected track's strip lit a step
+  (fill-2 twice, as its header); Save and Record keys work in Session View.
 - **Session View (Tab) is the mixer.** There is no separate Mixer panel and
   no Alt+M. Clip launches are personal (each person hears their own). The
   arrows scroll the grid to the slot they select, clear of the column heads,
