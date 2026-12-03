@@ -1392,8 +1392,11 @@ follow, add one line here in the same PR.
   Configure's knobs are the pins. editor_core::look, togeda_device::look, panels/devices_looks.rs, `togeda look`.
   No Look line and no ‹ › look stepping (Leo 2026-12-03, "look can be hidden into context menu", "or in footer
   look:mine", "no need look navigator"): the foot's "Look: …" is a button that opens the Look menu (Auto, In This
-  Project, Mine, Shared With Me with a check, then Edit Look, Ask Agent for a Look…, Save Look…, Use Look in Project),
+  Project, Mine with a check, then Edit Look, Ask Agent for a Look…, Save Look…, Use Look in Project),
   also Look › in the card's ··· and right-click menus; Save Look's name field sits in the foot.
+  Looks have no other people (Leo 2026-12-03, "drop [Shared With Me]", "no collaborators we are now only sharing for
+  listening"): no Shared With Me, no `by` author (old files' `by` is read and dropped); In This Project = saved in
+  the project, Mine = all your projects.
 - Plug-in automation (Leo 2026-11-28, "1"): any plug-in parameter has a
   lane (target `fx:<slot>:<param>`, 0..1), opened from the lane's
   right-click Show Plug-in Lane, played by the plug-in host every 128

@@ -14,8 +14,8 @@ use std::path::{Path, PathBuf};
 
 /// Where the card's look comes from (the foot's "Look: …").
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub enum Source { Auto, Mine, Project, Device, Kit, /// Claude's, playing for this person until Keep (AA).
-    Claude, /// A look picked in the Look menu, playing for this person until Keep (AE): its words.
+pub enum Source { Auto, Mine, Project, Device, Kit, /// Claude's, playing as a try until Keep (AA).
+    Claude, /// A look picked in the Look menu, playing as a try until Keep (AE): its words.
     Trying(String) }
 
 impl Source {
@@ -434,7 +434,7 @@ pub fn to_look(params: &[ParamData], r: &Resolved, page: usize) -> Look {
         s.picture = if p.kind == Kind::Display { None } else { p.picture.clone() };
         slots.push(s);
     }
-    Look { name: r.name.clone(), by: None, plugin: None, w: r.w, slots }
+    Look { name: r.name.clone(), plugin: None, w: r.w, slots }
 }
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -444,7 +444,7 @@ pub fn to_look(params: &[ParamData], r: &Resolved, page: usize) -> Look {
 #[derive(Clone, Debug, PartialEq)]
 pub struct Offer { pub label: String, pub group: &'static str, pub look: Look }
 
-/// Looks shared in this project on slots of the same plug-in (`same` says whether a slot is), each once.
+/// The looks in this project (Use Look in Project) on slots of the same plug-in (`same` says whether a slot is), each once.
 pub fn in_project(song: &project::Song, same: &dyn Fn(&project::types::FxSlot) -> bool) -> Vec<Offer> {
     in_tracks(song.tracks.iter().chain(&song.returns).chain(&song.main), same)
 }
@@ -455,27 +455,8 @@ fn in_tracks<'a>(tracks: impl Iterator<Item = &'a project::types::Track>, same: 
         for s in t.fx.iter().filter(|s| same(s)) {
             let Some(l) = s.look.file.as_deref().and_then(|f| parse(f).ok()) else { continue };
             if !seen.insert(to_toml(&l)) { continue; }
-            let label = format!("{}{}", l.name.clone().unwrap_or_else(|| format!("{}'s look", t.name)), l.by.as_ref().map(|b| format!(" ({b})")).unwrap_or_default());
+            let label = l.name.clone().unwrap_or_else(|| format!("{}'s look", t.name));
             out.push(Offer { label, group: "In This Project", look: l });
-        }
-    }
-    out
-}
-
-/// Looks others put in projects you have (Shared With Me): the .togeda files one folder down in `root`, except
-/// `skip`, whose slots of the same plug-in share a look made by someone else than `me`.
-pub fn shared_in(root: &Path, skip: &Path, plugin: &str, name: &str, me: &str) -> Vec<Offer> {
-    let key = key_of(plugin, name);
-    let mut seen = BTreeSet::new();
-    let mut out = vec![];
-    let files = std::fs::read_dir(root).ok().into_iter().flatten().flatten().map(|e| e.path()).filter(|p| p.is_dir())
-        .flat_map(|d| std::fs::read_dir(&d).ok().into_iter().flatten().flatten().map(|e| e.path()).collect::<Vec<_>>())
-        .filter(|p| p.extension().is_some_and(|x| x == "togeda") && p != skip);
-    for f in files.take(200) {
-        let Ok(song) = project::file::open_song(&f) else { continue };
-        for o in in_project(&song, &|s| key_of(&s.plugin, &s.name) == key) {
-            if o.look.by.as_deref().is_none_or(|b| b == me) || !seen.insert(to_toml(&o.look)) { continue; }
-            out.push(Offer { group: "Shared With Me", ..o });
         }
     }
     out
@@ -711,12 +692,12 @@ mod tests {
     #[test]
     fn project_looks_are_listed_once() {
         use project::types::{FxSlot, Track};
-        let l = Look { name: Some("Mix Look".into()), by: Some("Anna".into()), w: 2.0, slots: vec![], ..Default::default() };
+        let l = Look { name: Some("Mix Look".into()), w: 2.0, slots: vec![], ..Default::default() };
         let slot = |k: &str| { let mut s = FxSlot { key: k.into(), plugin: "AU:x".into(), ..Default::default() }; s.look.file = Some(to_toml(&l)); s };
         let tracks = [Track { name: "Bass".into(), fx: vec![slot("a"), slot("b")], ..Default::default() }];
         let o = in_tracks(tracks.iter(), &|s| s.plugin == "AU:x");
         assert_eq!(o.len(), 1);
-        assert_eq!((o[0].label.as_str(), o[0].group), ("Mix Look (Anna)", "In This Project"));
+        assert_eq!((o[0].label.as_str(), o[0].group), ("Mix Look", "In This Project"));
     }
 
     #[test]

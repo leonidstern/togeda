@@ -599,7 +599,7 @@ So every card looks like Togeda, whoever made it.
 - The foot says where the card's look comes from: **Auto**, **Mine**,
   **Project**, **Device**, **Kit** or **Claude**.
 
-A card shows the first look it finds: the one shared in the project, then
+A card shows the first look it finds: the project's, then
 yours, then the one a device brings in its file, then Auto. Pins stay on top of
 any look.
 
@@ -609,9 +609,9 @@ right-click the card.
 
 ![The Look menu, opened from the card's foot](images/card-look-menu.png)
 
-- Pick a look: **Auto**, **In This Project**, **Mine** and **Shared With Me**
-  (looks others put in your projects). A check marks the one on the card.
-- Only you see a look you pick. **Keep** in the foot makes it yours for this
+- Pick a look: **Auto**, **In This Project** or **Mine**. A check marks the
+  one on the card.
+- A look you pick is a try. **Keep** in the foot makes it yours for this
   plug-in, in every project. **Back** goes back.
 - **Save Look…** names the look on the card (in the foot) and keeps it in your
   looks.
@@ -627,8 +627,9 @@ from your words and the plug-in's parameters, and the card shows it at once.
 - **Keep** makes it yours. **Back** goes back to the look from before.
 - Claude can only write a look file, and only Togeda's controls on the grid.
   Togeda checks the file before it shows it.
-- **Use Look in Project** in the Look menu shares the card's look with
-  everyone in the project. **Stop Using Look in Project** takes it back out.
+- **Use Look in Project** in the Look menu keeps the card's look in this
+  project; **Mine** is yours in every project. **Stop Using Look in Project**
+  takes it back out.
 
 **Arrange it by hand.** **Edit Look** in the Look menu shows the grid.
 

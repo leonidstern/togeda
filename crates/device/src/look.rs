@@ -108,11 +108,10 @@ pub fn overlap(a: [f64; 4], b: [f64; 4]) -> bool {
     a[0] + a[2] > b[0] + e && b[0] + b[2] > a[0] + e && a[1] + a[3] > b[1] + e && b[1] + b[3] > a[1] + e
 }
 
-/// A look: a name, who made it, the card's width and its slots.
+/// A look: a name, the card's width and its slots.
 #[derive(Clone, Debug, PartialEq, Default)]
 pub struct Look {
     pub name: Option<String>,
-    pub by: Option<String>,
     pub plugin: Option<String>,
     /// Units across (1..6).
     pub w: f64,
@@ -161,8 +160,9 @@ pub fn parse(src: &str) -> Result<Look, String> {
 /// A look from its table (a look file, or a device file's `[look]`); `src` only names lines in errors.
 pub fn from_table(doc: &toml::Table, src: &str) -> Result<Look, String> {
     for k in doc.keys() {
+        // `by` (who made it) is read and left out: looks have no other people (Leo 2026-12-03); old files keep reading.
         if !["format", "name", "by", "plugin", "size", "slot"].contains(&k.as_str()) {
-            return Err(format!("unknown key `{k}` (a look has name, by, plugin, size and [[slot]]s)"));
+            return Err(format!("unknown key `{k}` (a look has name, plugin, size and [[slot]]s)"));
         }
     }
     if doc.get("format").and_then(Value::as_integer).unwrap_or(FORMAT) > FORMAT { return Err("this look needs a newer Togeda".into()); }
@@ -173,7 +173,7 @@ pub fn from_table(doc: &toml::Table, src: &str) -> Result<Look, String> {
             Some(_) => Err(format!("`{k}` is words, 64 letters at most")),
         }
     };
-    let (name, by, plugin) = (s("name")?, s("by")?, s("plugin")?);
+    let (name, _by, plugin) = (s("name")?, s("by")?, s("plugin")?);
     let size: Vec<f64> = match doc.get("size") {
         None => vec![4.0, BODY_H],
         Some(v) => v.as_array().and_then(|a| a.iter().map(num).collect::<Option<Vec<_>>>()).filter(|a| a.len() == 2).ok_or("size is [across, down], like [4, 3]")?,
@@ -205,7 +205,7 @@ pub fn from_table(doc: &toml::Table, src: &str) -> Result<Look, String> {
         let squash = match t.get("squash") { None => false, Some(Value::Boolean(b)) => *b, Some(_) => return Err(e("squash is true or false".into())) };
         slots.push(Slot { at, kind, param: st("param")?, param_y: st("param_y")?, text: st("text")?, squash, picture: st("picture")? });
     }
-    let look = Look { name, by, plugin, w, slots };
+    let look = Look { name, plugin, w, slots };
     shape(&look, src)?;
     Ok(look)
 }
@@ -260,7 +260,6 @@ pub fn to_toml(l: &Look) -> String {
     let q = |s: &str| Value::String(s.to_string()).to_string();
     let mut o = String::new();
     if let Some(n) = &l.name { o += &format!("name = {}\n", q(n)); }
-    if let Some(b) = &l.by { o += &format!("by = {}\n", q(b)); }
     if let Some(p) = &l.plugin { o += &format!("plugin = {}\n", q(p)); }
     o += &format!("size = [{}, {}]\n", fmt(l.w), fmt(BODY_H));
     for s in &l.slots {
@@ -363,6 +362,13 @@ param = "comp_limit"
         let pads = parse("size = [4, 3]\n[[slot]]\nat = [0, 0, 4, 3]\ncontrol = \"pads\"").unwrap();
         assert!(check(&pads, &ps, false).unwrap_err().contains("kit"));
         check(&pads, &ps, true).unwrap();
+    }
+
+    #[test]
+    fn an_old_files_author_is_read_and_dropped() {
+        let l = parse("name = \"Mix\"\nby = \"Anna\"\nsize = [2, 3]\n").unwrap();
+        assert_eq!(l.name.as_deref(), Some("Mix"));
+        assert!(!to_toml(&l).contains("by"), "looks have no authors (Leo 2026-12-03)");
     }
 
     #[test]

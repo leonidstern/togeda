@@ -1,5 +1,5 @@
 //! Configure (Live's term; web TrackView.tsx Configure): the picture a plug-in's card draws (Automatic, none, or one of
-//! the twelve kinds) and which of its controls are the card's knobs, up to eight, saved in the project for everyone.
+//! the twelve kinds) and which of its controls are the card's knobs, up to eight, saved in the project.
 //! Automatic goes back to what the plug-in says it is and its first eight.
 use super::*;
 use crate::kit::{Checkbox, Select};

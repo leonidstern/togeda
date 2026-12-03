@@ -289,7 +289,7 @@ impl DevicePanel {
         } else if let Some(cl) = &cl {
             if all.is_empty() && self.looks.ask.as_ref().is_none_or(|a| a.key != s.key) && !self.looks.running.contains_key(&(t.id.clone(), s.key.clone())) {
                 let has_state = s.state.is_some() || s.state_hash.is_some();
-                let word = if running { "Loading parameters…".to_string() } else if has_state { format!("Settings saved in the project by {}.", s.by) } else { "No saved settings yet.".into() };
+                let word = if running { "Loading parameters…".to_string() } else if has_state { "Settings saved in the project.".to_string() } else { "No saved settings yet.".into() };
                 body = body.child(div().text_size(px(theme::T_XS)).line_height(px(15.0)).text_color(theme::c(theme::FG_3)).child(word)); // ds-ok: the web's own leading and offsets here
             } else {
                 body = body.child(self.look_body(t, s, &all, cl, running, cx));
@@ -438,7 +438,7 @@ impl DevicePanel {
     #[allow(clippy::too_many_arguments)]
     fn foot_bar(&self, t: &Track, s: &FxSlot, running: bool, total: usize, gear: bool, look: Option<looks::FootLook>, narrow: bool, cx: &mut Context<Self>) -> impl IntoElement {
         let text = self.foot(&t.id, &s.key, total, !s.bypass, cx);
-        let text = if !text.is_empty() || running { text } else if s.info.is_some() { format!("Saved by {}", s.by) } else if s.state.is_some() || s.state_hash.is_some() { "Saved settings".into() } else { String::new() };
+        let text = if !text.is_empty() || running { text } else if s.info.is_some() || s.state.is_some() || s.state_hash.is_some() { "Saved settings".into() } else { String::new() };
         let says = match &look { Some(looks::FootLook::Says(l)) => Some(l.clone()), _ => None };
         // "Look: …" is a button that opens the Look menu (a kit's has none); latency and CPU follow it while it plays.
         let (button, text) = match says {

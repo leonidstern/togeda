@@ -8,11 +8,11 @@
 //! - Edit Look (the grid shows, slots drag and resize on a quarter unit, a tray of what isn't on the card and what a
 //!   slot can be, a line to ask Claude for a change, Revert and Done);
 //! - the Look menu (the foot's "Look: …", and Look › in the card's ··· and right-click menus): Auto, this project's,
-//!   Mine, Shared With Me (only this person sees a pick until Keep), Edit Look, Save Look….
+//!   Mine (a pick plays as a try until Keep), Edit Look, Save Look….
 use super::card::{self, pin_dot, tiny, tiny_said, Fit, COL_W};
 use super::*;
 use crate::kit::icon::{self, Icon};
-use editor_core::look::{self as lk, Kind, Look, Offer, ParamData, Placed, Resolved, Source};
+use editor_core::look::{self as lk, Kind, Look, ParamData, Placed, Resolved, Source};
 use editor_core::picture::{self as pic, Picture};
 use std::cell::Cell;
 use std::collections::BTreeMap;
@@ -67,8 +67,6 @@ pub struct LookUi {
     mine: BTreeMap<String, Option<Look>>,
     /// A device slot's file (its look, groups, choices), by its settings.
     devs: BTreeMap<u64, Option<Rc<Device>>>,
-    /// Shared With Me per plug-in key: None while it is being read.
-    shared: BTreeMap<String, Option<Vec<Offer>>>,
 }
 
 impl LookUi {
@@ -575,8 +573,7 @@ impl DevicePanel {
             let _ = this.update(cx, |p, cx| {
                 p.looks.running.remove(&me);
                 match lk::result(&desk, &params, kit) {
-                    Ok(mut l) => {
-                        l.by = Some("Claude".into());
+                    Ok(l) => {
                         match p.looks.edit.as_mut().filter(|e| (e.track.clone(), e.key.clone()) == me) {
                             Some(e) => { e.draft = l; e.picked = None; }
                             None => { p.looks.trying.insert(me.clone(), Trying { look: Some(l), source: Source::Claude, label: "Claude's look".into() }); }
@@ -603,7 +600,7 @@ impl DevicePanel {
         self.looks.mine.remove(&k);
         let line = match r {
             Err(e) => format!("Couldn't keep the look: {e}"),
-            Ok(()) if s.look.file.is_some() => "Kept as Mine. This card shows the project's look: ··· › Use Look in Project shares yours.".into(),
+            Ok(()) if s.look.file.is_some() => "Kept as Mine. This card shows this project's look: Look › Use Look in Project puts yours here.".into(),
             Ok(()) => format!("{} kept as your look for {}", tr.label, shown_name(&s)),
         };
         self.doc.update(cx, |d, cx| { d.last_step = Some(line); cx.notify() });
@@ -613,12 +610,10 @@ impl DevicePanel {
         self.looks.trying.remove(&Self::me(track, key));
         cx.notify();
     }
-    /// Use Look in Project: the look shown goes into the slot for everyone (one Undo step); again takes it out.
+    /// Use Look in Project: the look shown goes into the project, in the slot (one Undo step); again takes it out.
     pub(super) fn use_in_project(&mut self, track: &str, key: &str, on: bool, cx: &mut Context<Self>) {
-        let user = self.doc.read(cx).edit.ed.user.clone();
         let file = if on {
-            let Some((_, _, mut l)) = self.shown_look(track, key, cx) else { return };
-            if l.by.is_none() { l.by = Some(user); }
+            let Some((_, _, l)) = self.shown_look(track, key, cx) else { return };
             Some(lk::to_toml(&l))
         } else { None };
         let Some((_, s)) = self.slot_of(track, key, cx) else { return };
@@ -789,7 +784,7 @@ impl DevicePanel {
 
     // ---------- the Look menu (AE) ----------
 
-    /// What the Look menu offers: Auto, the project's looks, Mine and saved ones, Shared With Me.
+    /// What the Look menu offers: Auto, the project's looks, Mine and saved ones.
     fn offers(&mut self, s: &FxSlot, cx: &mut Context<Self>) -> Vec<(String, &'static str, Option<Look>)> {
         let key = lk::key_of(&s.plugin, &s.name);
         let mut v: Vec<(String, &'static str, Option<Look>)> = vec![("Auto".into(), "", None)];
@@ -798,24 +793,7 @@ impl DevicePanel {
         let saved = lk::dir().map(|d| lk::saved(&d, &key)).unwrap_or_default();
         if let Some(m) = self.mine_of(&key) && !saved.iter().any(|x| lk::to_toml(x) == lk::to_toml(&m)) { v.push((m.name.clone().unwrap_or_else(|| "Mine".into()), "Mine", Some(m))); }
         for l in saved { v.push((l.name.clone().unwrap_or_else(|| "Look".into()), "Mine", Some(l))); }
-        match self.looks.shared.get(&key) {
-            Some(Some(list)) => for o in list { v.push((o.label.clone(), "Shared With Me", Some(o.look.clone()))); },
-            Some(None) => {}
-            None => self.load_shared(s, cx),
-        }
         v
-    }
-    /// Shared With Me is read off the window's thread, once per plug-in.
-    fn load_shared(&mut self, s: &FxSlot, cx: &mut Context<Self>) {
-        let key = lk::key_of(&s.plugin, &s.name);
-        self.looks.shared.insert(key.clone(), None);
-        let Some(root) = std::env::var_os("HOME").map(|h| std::path::PathBuf::from(h).join("Music").join("Togeda")) else { return };
-        let (plugin, name) = (s.plugin.clone(), s.name.clone());
-        let (skip, me) = { let d = self.doc.read(cx); (d.path().to_path_buf(), d.edit.ed.user.clone()) };
-        cx.spawn(async move |this, cx| {
-            let list = cx.background_executor().spawn(async move { lk::shared_in(&root, &skip, &plugin, &name, &me) }).await;
-            let _ = this.update(cx, |p, cx| { p.looks.shared.insert(key, Some(list)); cx.notify() });
-        }).detach();
     }
 
     pub(crate) fn look_try(&mut self, track: &str, key: &str, label: String, look: Option<Look>, cx: &mut Context<Self>) {
@@ -932,7 +910,6 @@ impl DevicePanel {
                 }
             }
         };
-        let loading = self.looks.shared.get(&pkey).is_some_and(|x| x.is_none());
         let mut v = vec![];
         let mut group = "";
         for (i, (label, g, look)) in list.into_iter().enumerate() {
@@ -940,7 +917,6 @@ impl DevicePanel {
             let (this, t, k, l2) = (this.clone(), track.to_string(), key.to_string(), label.clone());
             v.push(MenuItem::new(label, move |_, cx| { let _ = this.update(cx, |p, cx| { p.menu = None; p.looks.pop = None; p.look_try(&t, &k, l2.clone(), look.clone(), cx) }); }).checked(now == Some(i)));
         }
-        if group != "Shared With Me" { v.push(MenuItem::Heading("Shared With Me".into())); v.push(MenuItem::new(if loading { "Looking in your projects…" } else { "None yet" }, |_, _| {}).disabled(true)); }
         v.push(MenuItem::Divider);
         let item = |label: &str, f: fn(&mut DevicePanel, &str, &str, &mut Window, &mut Context<DevicePanel>)| {
             let (this, t, k) = (this.clone(), track.to_string(), key.to_string());
@@ -972,8 +948,8 @@ impl DevicePanel {
     /// look shows its sparkle first; on a narrow card (under 4 units) only the sparkle and the arrow, the name in the tip.
     pub(super) fn look_button(&self, t: &Track, s: &FxSlot, label: &str, tried: bool, narrow: bool, cx: &mut Context<Self>) -> gpui::AnyElement {
         let (tid, key) = (t.id.clone(), s.key.clone());
-        let tip = if tried { format!("{label}: a look only you see (Keep makes it yours, Back goes back); click for the Look menu") }
-            else { format!("{label}: click for the Look menu (Auto, this project's, yours, shared with you; Edit Look, Ask Agent for a Look…, Save Look…)") };
+        let tip = if tried { format!("{label}: a look you're trying (Keep makes it yours, Back goes back); click for the Look menu") }
+            else { format!("{label}: click for the Look menu (Auto, this project's, yours; Edit Look, Ask Agent for a Look…, Save Look…)") };
         crate::info::tip(div().id(SharedString::from(format!("look-menu-{}", s.key))), tip)
             .role(gpui::Role::Button).aria_label(SharedString::from(format!("Look menu: {label}")))
             .flex().flex_shrink(1.).min_w_0().overflow_hidden().items_center().gap(theme::sp(0.5)).h(px(theme::H_CTL_XS)).px(theme::sp(0.5)).rounded(px(theme::R1))
