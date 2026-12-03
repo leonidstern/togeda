@@ -1307,6 +1307,11 @@ mod tests {
         // The card went but Claude still works on that ask: no second New Device until it ends.
         panel.update(cx, |p, _| p.building = Some("c1".into()));
         assert!(panel.update(cx, |p, cx| p.new_device(cx)).is_err());
+        // Nor a new track for one dropped below the tracks: the tracks and the selection stay as they were.
+        let (n, sel) = doc.read_with(cx, |d, _| (d.song.tracks.len(), d.selected_track.clone()));
+        doc.update(cx, |_, cx| cx.emit(super::super::DocEvent::AddPluginOnNewTrack { id: editor_core::devices::NEW.into() }));
+        cx.run_until_parked();
+        assert_eq!(doc.read_with(cx, |d, _| (d.song.tracks.len(), d.selected_track.clone())), (n, sel));
         doc.update(cx, |d, _| { d.agent.working.remove("c1"); });
         // A run that ends without a device (the one device was there before): the card says so and Build asks again.
         panel.update(cx, |p, cx| { p.new_device(cx).unwrap(); { let b = p.blank.as_mut().unwrap(); b.thread = Some("c2".into()); b.running = true; } });
