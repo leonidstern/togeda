@@ -1,5 +1,5 @@
 //! Spec docs/specs/editor.md TRACK rules, against the project crate's Editor and the header/track_layout logic.
-use project::edit::trackcopy::CopyOpts;
+use project::edit::trackcopy::{CopyOpts, DUPLICATE};
 use loro::ToJson;
 use project::edit::{Editor, Env, NewClip, TrackFields};
 use editor_core::header::{self, Head, Tag};
@@ -59,13 +59,21 @@ fn track_2_duplicate_track_copies_volume_pan_color_and_clips_right_under_it() {
 
 // EDT-TRACK-2
 #[test]
-fn track_2_a_duplicate_is_named_with_a_number_added() {
+fn track_2_a_duplicate_is_named_like_a_finder_copy() {
+    // Leo 2026-12-03: "Bass copy", then "Bass copy 2"; a copy of a copy counts on instead of adding " copy" again.
     let mut e = ed();
     let bass = e.add_track("Bass", None, None);
-    e.add_clip(NewClip::audio(&bass, 0.0, &"a".repeat(64), 48000.0, "Take"), true);
-    let scratch = Editor::new(e.doc.fork(), None, "duplicate", Env::fixed_from(1_700_000_000_000.0, 2000));
-    let c = e.copy_tracks_from(&scratch, &CopyOpts { ids: vec![bass.clone()], after: Some(bass), ..Default::default() });
-    assert_eq!(track(&e, &c.tracks[0]).name, "Bass 2"); // spec guessed "Bass.dup1"; the code adds " 2" (trackcopy.rs CopyOpts::suffix)
+    let dup = |e: &mut Editor, id: &str| {
+        let scratch = Editor::new(e.doc.fork(), None, "duplicate", Env::fixed_from(1_700_000_000_000.0, 2000));
+        let c = e.copy_tracks_from(&scratch, &CopyOpts { ids: vec![id.to_string()], after: Some(id.to_string()), suffix: DUPLICATE.into(), ..Default::default() });
+        track(e, &c.tracks[0]).name.clone()
+    };
+    assert_eq!(dup(&mut e, &bass), "Bass copy");
+    assert_eq!(dup(&mut e, &bass), "Bass copy 2");
+    let copy2 = e.song().tracks.iter().find(|t| t.name == "Bass copy 2").unwrap().id.clone();
+    assert_eq!(dup(&mut e, &copy2), "Bass copy 3");
+    let name = e.add_track("Copy", None, None);
+    assert_eq!(dup(&mut e, &name), "Copy copy", "a name that is only a word stays whole");
 }
 
 // EDT-TRACK-3

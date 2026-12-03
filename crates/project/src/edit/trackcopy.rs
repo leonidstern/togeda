@@ -18,12 +18,24 @@ pub struct CopyOpts {
     pub shift: f64,
     /// Only the source's ticks [s, e): clips cut to fit (take lanes left out), automation points inside.
     pub range: Option<(f64, f64)>,
-    /// Added to a name this project already has, e.g. " (Mix v3)"; else the name gets " 2".
+    /// Added to a name this project already has, e.g. " (Mix v3)" or Duplicate Track's [`DUPLICATE`]; a name still
+    /// taken then gets " 2", " 3" and on ("Bass copy 2"). Without a suffix the name gets " 2".
     pub suffix: String,
     /// The new tracks go right after this one, else at the end.
     pub after: Option<String>,
     /// The groups they are in come too, holding them (Save as New Project); otherwise they land at the top.
     pub groups: bool,
+}
+
+/// Duplicate Track's suffix, as the Mac's Finder names a copy (Leo 2026-12-03): "Bass copy", then "Bass copy 2"; a copy
+/// of "Bass copy 2" is "Bass copy 3", not "Bass copy 2 copy".
+pub const DUPLICATE: &str = " copy";
+
+/// "Bass copy 2" as "Bass" when copies are named with `suffix` " copy": the name the next copy counts from.
+fn copy_root<'a>(name: &'a str, suffix: &str) -> &'a str {
+    if suffix != DUPLICATE { return name; }
+    let base = match name.rsplit_once(' ') { Some((b, n)) if !n.is_empty() && n.bytes().all(|c| c.is_ascii_digit()) => b, _ => name };
+    base.strip_suffix(DUPLICATE).filter(|r| !r.is_empty()).unwrap_or(name)
 }
 
 /// What came in: the new audio tracks (in order), the sends that had no return to go to, and which new track and
@@ -126,9 +138,10 @@ impl Editor {
         let mut fresh: HashMap<String, String> = HashMap::new();
         let mut names: std::collections::HashSet<String> = here.tracks.iter().map(|t| t.name.clone()).collect();
         let mut name_of = |name: &str| {
-            let mut n = if names.contains(name) && !o.suffix.is_empty() { format!("{name}{}", o.suffix).chars().take(64).collect() } else { name.to_string() };
+            let base: String = if names.contains(name) && !o.suffix.is_empty() { format!("{}{}", copy_root(name, &o.suffix), o.suffix).chars().take(64).collect() } else { name.to_string() };
+            let mut n = base.clone();
             let mut i = 2;
-            while names.contains(&n) { n = format!("{} {i}", name.chars().take(58).collect::<String>()); i += 1; }
+            while names.contains(&n) { n = format!("{} {i}", base.chars().take(58).collect::<String>()); i += 1; }
             names.insert(n.clone());
             n
         };
