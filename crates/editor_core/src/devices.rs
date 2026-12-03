@@ -63,6 +63,27 @@ pub fn slot_settings(d: &Device) -> (String, Vec<FxParam>) {
     (base64::engine::general_purpose::STANDARD.encode(program.as_bytes()), params)
 }
 
+/// What a device slot's card says about it, read from the slot's settings (base64 of the program).
+#[derive(Clone, Debug, PartialEq)]
+pub struct SlotInfo { pub name: String, pub by: String, pub version: i64, pub about: String, pub source: String }
+
+pub fn info_of_state(state: &str) -> Option<SlotInfo> {
+    use base64::Engine;
+    let bytes = base64::engine::general_purpose::STANDARD.decode(state.trim()).ok()?;
+    let program = String::from_utf8(bytes).ok().filter(|p| p.starts_with("TDV1\n"))?;
+    let source = device::source_of(&program)?.to_string();
+    let d = device::read(&source).ok()?;
+    Some(SlotInfo { name: d.name, by: d.by, version: d.version, about: d.about, source })
+}
+
+/// A project's device into My Devices (the card's Save to My Devices): what to tell the person.
+pub fn save_to_library(source: &str) -> Result<String, String> {
+    let dir = dir().ok_or("No home folder for My Devices.")?;
+    let (to, said) = device::save_to(&dir, source)?;
+    let name = to.file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_default();
+    Ok(match said { "already in My Devices" => format!("{name} is already in My Devices."), _ => format!("Saved {name} to My Devices.") })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -78,8 +99,11 @@ mod tests {
         let (state, params) = slot_settings(&d);
         assert_eq!(params[0].text, "0.50");
         use base64::Engine;
-        let program = String::from_utf8(base64::engine::general_purpose::STANDARD.decode(state).unwrap()).unwrap();
+        let program = String::from_utf8(base64::engine::general_purpose::STANDARD.decode(&state).unwrap()).unwrap();
         assert!(program.starts_with("TDV1\nname Wide\n") && program.contains("\nvalues 0.5\nsource\n"));
+        let info = info_of_state(&state).unwrap();
+        assert_eq!((info.name.as_str(), info.by.as_str(), info.version), ("Wide", "Claude", 1));
+        assert!(info_of_state("not base64!").is_none());
         assert!(of_entry(tmp.path(), "Togeda:Device:../x").is_none());
         // A file past the format's size is left out without being read whole.
         std::fs::write(tmp.path().join("Huge.togeda-device"), "#".repeat(togeda_device::MAX_FILE + 10)).unwrap();

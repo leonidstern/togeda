@@ -393,6 +393,32 @@ pub fn values_of(program: &str) -> Option<Vec<f64>> {
     program[..end].lines().find_map(|l| l.strip_prefix("values ")).map(|v| v.split_whitespace().filter_map(|x| x.parse().ok()).collect())
 }
 
+/// The file name a device is kept under in My Devices: its name, with the characters no file system takes as `-`.
+pub fn file_stem(name: &str) -> String {
+    let s: String = name.trim().chars().map(|c| if "/\\:*?\"<>|".contains(c) || c.is_control() { '-' } else { c }).collect();
+    let s = s.trim_start_matches('.').to_string();
+    if s.is_empty() { "Device".into() } else { s }
+}
+
+/// Saves a device file into My Devices (`dir`) as `<name>.togeda-device`. A file there already for the same device
+/// is replaced only by the same or a newer version, so a project's older copy never overwrites newer work; the
+/// answer says what happened.
+pub fn save_to(dir: &std::path::Path, src: &str) -> Result<(std::path::PathBuf, &'static str), String> {
+    let d = read(src)?;
+    let to = dir.join(format!("{}.togeda-device", file_stem(&d.name)));
+    if let Ok(old) = std::fs::read_to_string(&to) {
+        if old == src { return Ok((to, "already in My Devices")); }
+        if let Ok(o) = read(&old) {
+            if o.version > d.version {
+                return Err(format!("My Devices has a newer {} (v{}, this is v{})", o.name, o.version, d.version));
+            }
+        }
+    }
+    std::fs::create_dir_all(dir).map_err(|e| format!("can't make {}: {e}", dir.display()))?;
+    std::fs::write(&to, src).map_err(|e| format!("can't write {}: {e}", to.display()))?;
+    Ok((to, "saved to My Devices"))
+}
+
 /// The device file with its `version` set to `v`: the parsed root key, so quoted keys and lines inside multi-line
 /// strings can't fool it, with the rest of the file kept as written.
 pub fn with_version(src: &str, v: i64) -> String {
@@ -512,4 +538,18 @@ env = { kind = "follower", input = "sidechain", attack = 5, release = 120 }
         assert!(read("name = \"X\"\n[params]\nm = { range = [0, 1] }\n[groups]\ng = [\"m\", 7]\n[blocks]\nout = { kind = \"gain\" }\n").is_err());
     }
 
+    #[test]
+    fn saving_to_my_devices_never_replaces_a_newer_version() {
+        let dir = std::env::temp_dir().join(format!("togeda-device-save-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let v = |n: i64| format!("name = \"Wide/Bus\"\nversion = {n}\n[blocks]\nout = {{ kind = \"gain\" }}\n");
+        let (p, said) = save_to(&dir, &v(2)).unwrap();
+        assert_eq!((p.file_name().unwrap().to_str().unwrap(), said), ("Wide-Bus.togeda-device", "saved to My Devices"));
+        assert_eq!(save_to(&dir, &v(2)).unwrap().1, "already in My Devices");
+        assert!(save_to(&dir, &v(1)).unwrap_err().contains("newer"));
+        assert_eq!(std::fs::read_to_string(&p).unwrap(), v(2));
+        assert_eq!(save_to(&dir, &v(3)).unwrap().1, "saved to My Devices");
+        assert_eq!(file_stem("..hidden"), "hidden");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }

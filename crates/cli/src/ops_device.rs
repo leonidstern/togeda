@@ -1,7 +1,7 @@
 //! `togeda device`: user devices (issue #631, DEV-8). A device is a `.togeda-device` file (crates/device) that runs
 //! as the plug-in "Togeda:Device", its program kept as the slot's settings, so it lives inside the project.
 //!
-//! Without a project: `device check|blocks|test|save|list`. With one: `device <project> <track> add|edit|show|export`.
+//! Without a project: `device check|blocks|test|save|list`. With one: `device <project> <track> add|edit|show|export|save`.
 use crate::args::Args;
 use crate::host::{b64_decode, base64};
 use crate::ops_core::{Op, Out};
@@ -114,6 +114,16 @@ fn device_op(o: &mut Open, a: &Args) -> Result<Out> {
             if s.name != d.name { o.ed.rename_fx(&tid, &s.key, &d.name); }
             t(format!("{} on {} is now v{}: {}", d.name, tr.name, d.version, summary(&d)))
         }
+        "save" => {
+            // A device that came in with a project, into My Devices (DEV-7), as the device card's Save to My Devices.
+            o.read_only = true;
+            let s = device_slot(&cur(o), args.first().map_or("", |x| x))?.clone();
+            let p = program_of(o, &s).ok_or_else(|| anyhow!("{} has no device file saved yet", s.name))?;
+            let src = device::source_of(&p).ok_or_else(|| anyhow!("{} has no device file saved", s.name))?.to_string();
+            if dry() { return t(format!("would save {} to My Devices", s.name)); }
+            let (to, said) = device::save_to(&library_dir(), &src).map_err(|e| anyhow!("{e}"))?;
+            t(format!("{said}: {}", to.display()))
+        }
         "show" | "export" => {
             o.read_only = action == "show";
             let s = device_slot(&cur(o), args.first().map_or("", |x| x))?.clone();
@@ -155,15 +165,12 @@ pub fn global(rest: &[String]) -> Option<Result<String>> {
                 Ok(if a.has("program") { d.program(None) } else { format!("ok: {}", summary(&d)) })
             }
             "save" => {
-                let (from, src) = read_file(a.pos.first().map_or("", |x| x))?;
+                let (_, src) = read_file(a.pos.first().map_or("", |x| x))?;
                 let d = check(&src)?;
-                let dir = library_dir();
-                if !dry() { std::fs::create_dir_all(&dir)?; }
-                let name: String = d.name.chars().map(|c| if "/\\:*?\"<>|".contains(c) { '-' } else { c }).collect();
-                let to = dir.join(format!("{name}.togeda-device"));
+                let to = library_dir().join(format!("{}.togeda-device", device::file_stem(&d.name)));
                 if dry() { return Ok(format!("would save to My Devices: {}", to.display())); }
-                if to.canonicalize().ok() != from.canonicalize().ok() { std::fs::write(&to, &src)?; }
-                Ok(format!("saved to My Devices: {}", to.display()))
+                let (to, said) = device::save_to(&library_dir(), &src).map_err(|e| anyhow!("{e}"))?;
+                Ok(format!("{said}: {}", to.display()))
             }
             "test" => {
                 let (_, src) = read_file(a.pos.first().map_or("", |x| x))?;
@@ -195,9 +202,9 @@ pub fn global(rest: &[String]) -> Option<Result<String>> {
 pub fn is_device_file(p: &Path) -> bool { p.extension().is_some_and(|x| x == "togeda-device") }
 
 pub const OPS_DEVICE: &[Op] = &[
-    Op { name: "device", usage: "device <project> <track|main> add <file|name> [--at n] | edit <n> <file> | show <n> | export <n> <file>;  device check <file> [--program] | blocks | test <file> [--in <audio>] [--out <wav>] [--bpm n] | save <file> | list",
+    Op { name: "device", usage: "device <project> <track|main> add <file|name> [--at n] | edit <n> <file> | show <n> | export <n> <file> | save <n>;  device check <file> [--program] | blocks | test <file> [--in <audio>] [--out <wav>] [--bpm n] | save <file> | list",
         write: true,
-        help: "user devices (Max for Live style effects written as a .togeda-device file: Togeda's blocks plus one-sample math, knobs from its params): add one to a track (kept in the project), replace it with a new version (knobs keep their settings), print its file; without a project: check a file, list the blocks and expr functions, hear it (`test`: level, DC, ring, CPU; --out writes what it played), save it to My Devices, list My Devices",
+        help: "user devices (Max for Live style effects written as a .togeda-device file: Togeda's blocks plus one-sample math, knobs from its params): add one to a track (kept in the project), replace it with a new version (knobs keep their settings), print its file, save it to My Devices; without a project: check a file, list the blocks and expr functions, hear it (`test`: level, DC, ring, CPU; --out writes what it played), save it to My Devices, list My Devices",
         run: device_op },
 ];
 
