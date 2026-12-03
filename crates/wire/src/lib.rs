@@ -11,7 +11,7 @@
 /// (and `PROTOCOL` in `web/src/protocol.ts`) when a change means an open page
 /// can no longer work with the new services: the relay and the api then turn
 /// older pages away, and those show "Reload to keep working".
-pub const PROTOCOL: u32 = 6;
+pub const PROTOCOL: u32 = 7;
 /// The relay closes with this code when the client is older than it.
 pub const CLOSE_RELOAD: u16 = 4426;
 /// The relay's WebSocket message cap (CD-50).

@@ -3,14 +3,11 @@
 // (Leo 2026-12-02, web removal step 6); what's left is what those panels still read.
 
 import { createContext, useContext } from "react";
-import type { SyncClient } from "../../sync/client";
+import type { DocClient } from "../../listen/docs";
 import type { PanelSignal, Signal } from "../../ui/store";
 import type { Model } from "../model";
 import type { Collab } from "../collab";
 import type { ReviewSender } from "../../ShareDialog";
-
-/** What the page tells others about this person (CD-44): the listen view sends only its color and where it is. */
-export type Presence = { user: string; colorIdx: number; area: "arr" | "session" };
 
 export const lifted: {
   newAlbum?: () => Promise<void>;
@@ -49,7 +46,7 @@ export type Ctx = {
   layout: Signal;
   playing(): boolean;
   model: Model;
-  sync: SyncClient<Presence>;
+  sync: DocClient;
   st: LocalState;
   collab: () => Collab | null;
   canEdit: () => boolean;

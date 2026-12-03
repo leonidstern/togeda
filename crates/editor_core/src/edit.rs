@@ -540,15 +540,15 @@ impl EditDoc {
     }
     pub fn song(&self) -> Rc<Song> { self.ed.song() }
     /// Records this session's peers (the song's and the comments') as this computer's in `data_dir`'s doc store, now
-    /// and with every save (`share::record_own_peer`): later sessions and the relay count their edits as the person's.
+    /// and with every save (`share::record_own_peer`): later sessions count their edits as the person's (undo).
     /// A project with no record yet (opened before this existed) takes the peers its file holds as this computer's:
     /// they were written here, before any collaborator's edits came in.
     pub fn set_peer_record(&mut self, data_dir: PathBuf) {
         if let Some(id) = &self.project && !data_dir.join("Docs").join(id).join("kv.json").exists() {
             // Agents' runs (their commits carry "<agent>: <what>") aren't this computer's.
             let agents: HashSet<u64> = project::edit::agent_edits::agent_edits(&self.ed.doc).iter().flat_map(|e| e.pieces.iter().map(|p| p.peer)).collect();
-            for p in sync::relay::peers_of(&self.ed.doc).into_iter().filter(|p| !agents.contains(p)) { let _ = crate::share::record_own_peer(&data_dir, id, p); }
-            if let Some(c) = &self.ed.comments { for p in sync::relay::peers_of(c) { let _ = crate::share::record_own_peer(&data_dir, &format!("{id}-comments"), p); } }
+            for p in crate::share::peers_of(&self.ed.doc).into_iter().filter(|p| !agents.contains(p)) { let _ = crate::share::record_own_peer(&data_dir, id, p); }
+            if let Some(c) = &self.ed.comments { for p in crate::share::peers_of(c) { let _ = crate::share::record_own_peer(&data_dir, &format!("{id}-comments"), p); } }
         }
         self.peer_dir = Some(data_dir);
         self.record_peers();

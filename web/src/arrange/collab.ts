@@ -27,7 +27,7 @@ import type * as z from "zod/mini";
 import { commentsCsv, commentsMidi, songStartTc } from "./comment-export";
 import { download } from "../download";
 import * as peer from "./peer";
-import { openProject, type SyncClient } from "../sync/client";
+import { openDoc, type DocClient } from "../listen/docs";
 import { askConfirm, askText } from "../ui/ask";
 import { whenAt } from "./when";
 import { signal } from "../ui/store";
@@ -104,13 +104,9 @@ export type TeamReview = z.output<typeof reviewsReply>["reviews"][number];
 export type Version = { id: string; kind: "auto" | "named" | "restore"; name: string | null; note: string | null; summary: string; at: number; authors: string[]; mix?: boolean };
 export type Banner = { kind: "signin" | "noaccess" | "viewer" | "retry"; text: string };
 
-// eslint-disable-next-line @typescript-eslint/no-explicit-any
-type AnySync = SyncClient<any>;
-
 export type CollabHooks = {
   project: string;
-  relayUrl: string;
-  sync: AnySync;
+  sync: DocClient;
   model: Model;
   /** Moves the mix to the tick; with keepPlaying, it stays put while playing. */
   reveal: (tick: number, o?: { keepPlaying?: boolean }) => void;
@@ -144,7 +140,7 @@ export async function mountCollab(h: CollabHooks) {
   const signed = await signedIn();
   const names = new Map<string, string>();
   let infoAt = 0; // when the people list was last asked for
-  let comments: Awaited<ReturnType<typeof openProject<{ colorIdx: number }>>> | null = null;
+  let comments: DocClient | null = null;
   let cmap: LoroMap | null = null;
   // Collab.threads and chat as last read, and what they were read from.
   let threadMemo: { key: string; reviews: TeamReview[]; list: Thread[] } | null = null;
@@ -804,10 +800,9 @@ export async function mountCollab(h: CollabHooks) {
 
   // ---------- Comments doc (CD-18) ----------
 
-  // It has no presence: whether anyone else is here comes from the project's socket.
-  comments = await openProject<{ colorIdx: number }>({ project, relayUrl: h.relayUrl, devUser: devUser(), doc: "comments", alone: () => sync.alone(),
+  comments = await openDoc({ project, devUser: devUser(), doc: "comments",
     // Comments made here while signed out carry no author: the signed-in person's, before they go up.
-    prepare: async (doc) => { const me = await api("/v1/me", { schema: meReply }).then((r) => r.id).catch(() => null); if (me) claimComments(doc, me); } }, {});
+    prepare: async (doc) => { const me = await api("/v1/me", { schema: meReply }).then((r) => r.id).catch(() => null); if (me) claimComments(doc, me); } });
   cmap = comments.doc.getMap("comments");
   model.timeComments = () => {
     const out: { id: string; s: number; track: string | null }[] = [];

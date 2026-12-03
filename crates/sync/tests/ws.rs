@@ -87,7 +87,7 @@ async fn syncs_over_a_real_websocket() {
     assert!(c.status().joined, "{:?}", c.status());
     {
         let seen = seen.lock().unwrap();
-        assert!(seen[0].0.contains("v=6") && seen[0].0.contains("dev_user=anna"));
+        assert!(seen[0].0.contains("v=7") && seen[0].0.contains("dev_user=anna"));
         assert_eq!(seen[0].1.as_deref(), Some("https://studio.togeda.app"));
     }
     d.get_map("meta").insert("hello", "world").unwrap();

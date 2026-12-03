@@ -172,7 +172,7 @@ async fn stack() -> (Net, Arc<Srv>) {
     let url = format!("http://{}", listener.local_addr().unwrap());
     tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
     let creds = Credentials::dev("anna");
-    let net = Net { api: Api::new(url.clone(), creds.clone()).without_backoff(), edge: Edge::new(url), relay: "ws://fake/v1".into(), origin: None, credentials: creds, transport: Arc::new(sync::WsTransport), wait: Duration::from_secs(5) };
+    let net = Net { api: Api::new(url.clone(), creds).without_backoff(), edge: Edge::new(url) };
     (net, s)
 }
 

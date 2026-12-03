@@ -77,7 +77,7 @@ impl OnlineState {
 /// changes nothing; a standing says whether this person edits the project online under its own id.
 fn edits_after(prev: bool, standing: &Result<Standing, String>, project: &str) -> bool {
     match standing {
-        Ok(Standing::Online { id, info }) if id == project => matches!(info.role.as_str(), "owner" | "editor"),
+        Ok(Standing::Online { id, info }) if id == project => info.role == "owner",
         Ok(_) => false,
         Err(_) => prev,
     }
@@ -113,7 +113,7 @@ impl Global for PutOnline {}
 /// Put Online and Share went through for `online` (the project itself, or its clean copy).
 pub fn put_online(cx: &mut App, online: &str) {
     cx.default_global::<PutOnline>().0.lock().unwrap().insert(online.to_string());
-    crate::collab::recheck(cx);
+    crate::push::recheck(cx);
 }
 
 /// What the window gives `follow`.
@@ -131,7 +131,7 @@ pub type Took = Rc<dyn Fn(&mut App, Vec<(String, Option<project::Peaks>)>)>;
 /// Runs the three for the window's doc until it is gone.
 pub fn follow(doc: &Entity<Doc>, hooks: Hooks, cx: &mut App) {
     if std::env::var_os("TOGEDA_FAKE_ONLINE").is_some() { return fake(doc, cx); }
-    let again = crate::collab::watch_rechecks(cx);
+    let again = crate::push::watch_rechecks(cx);
     let doc = doc.downgrade();
     cx.spawn(async move |cx| {
         let mut due = Instant::now();

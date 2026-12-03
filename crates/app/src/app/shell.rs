@@ -236,13 +236,13 @@ impl Shell {
         }
         // Consolidate, Commit Track and Render with Plug-in check for quick copies through the window.
         cx.subscribe(&timeline, |this, _, ask: &super::timeline::OriginalsAsk, cx| this.timeline_originals(ask, cx)).detach();
-        // An online project's window joins its rooms once the app is connected (and again after Put Online).
+        // An online project's window keeps its online copy current once the app is connected (and again after Put Online).
         if let Some(d) = &doc {
             let (tl, sh) = (timeline.clone(), timeline.read(cx).shared.clone());
             let front = tl.downgrade();
             // In front: the app is the active one and this tab is linked to the engine (only the front tab is).
             let visible = move |cx: &App| cx.active_window().is_some() && front.read_with(cx, |t, _| t.live().is_some()).unwrap_or(false);
-            crate::collab::follow(d, move |cx| tl.read(cx).live(), cx, move |_, line| *sh.status.lock().unwrap() = line, visible);
+            crate::push::follow(d, move |cx| tl.read(cx).live(), cx, move |_, line| *sh.status.lock().unwrap() = line, visible);
             // Reviewers' comments, versions' mixes and Download Originals (online.rs).
             let (t1, t2, sh) = (timeline.clone(), timeline.downgrade(), timeline.read(cx).shared.clone());
             crate::online::follow(d, crate::online::Hooks {

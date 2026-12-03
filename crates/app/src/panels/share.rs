@@ -181,7 +181,7 @@ impl ShareSheet {
     fn sign_in(&mut self, cx: &mut Context<Self>) {
         self.stage = Stage::SignedOut { waiting: true, error: None };
         self.run(cx, |client, site| async move { share::sign_in(&client, &site).await }, |this, got, cx| match got {
-            Ok(_) => { crate::collab::recheck(cx); this.stage = Stage::Loading; this.load(None, cx); }
+            Ok(_) => { crate::push::recheck(cx); this.stage = Stage::Loading; this.load(None, cx); }
             Err(e) => this.stage = Stage::SignedOut { waiting: false, error: Some(e) },
         });
         cx.notify();
@@ -213,7 +213,7 @@ impl ShareSheet {
             if let Ok(online) = &got { crate::online::put_online(cx, &online.id); }
             match got {
             Ok(online) if online.copy.song.is_some() => this.move_to_copy(online, cx),
-            Ok(online) => { crate::collab::recheck(cx); this.stage = Stage::Loading; this.load(Some(online.line()), cx); }
+            Ok(online) => { crate::push::recheck(cx); this.stage = Stage::Loading; this.load(Some(online.line()), cx); }
             Err(e) => if let Stage::Local(l) = &mut this.stage { l.going = None; l.error = Some(e.text()); },
         }});
         cx.notify();

@@ -50,7 +50,7 @@ async fn handle(State(s): State<Arc<S>>, req: Request) -> Response {
     if *s.down.lock().unwrap() {
         return err(503, "try again");
     }
-    if s.newer.load(Ordering::SeqCst) || headers.get("x-daw").and_then(|v| v.to_str().ok()) != Some("6") {
+    if s.newer.load(Ordering::SeqCst) || headers.get("x-daw").and_then(|v| v.to_str().ok()) != Some("7") {
         return (StatusCode::UPGRADE_REQUIRED, axum::Json(json!({ "error": "reload", "protocol": 7 }))).into_response();
     }
     if let Some(t) = s.only_token.lock().unwrap().as_ref() {
@@ -196,7 +196,7 @@ async fn every_call_carries_the_headers_the_page_sends() {
     api.me().await.unwrap();
     let log = s.log.lock().unwrap();
     let h = &log[0].2["h"];
-    assert_eq!((h["x-daw"].as_str(), h["authorization"].as_str(), h["x-share-link"].as_str()), (Some("6"), Some("Bearer secret"), Some("abc123")));
+    assert_eq!((h["x-daw"].as_str(), h["authorization"].as_str(), h["x-share-link"].as_str()), (Some("7"), Some("Bearer secret"), Some("abc123")));
     // A share link goes only with calls about a project.
     assert_eq!(log[1].2["h"]["x-share-link"], Value::Null);
 }
@@ -345,7 +345,7 @@ async fn reviews_come_back_with_their_comments_and_a_reply_goes_to_the_reviewer(
     let post = log.iter().find(|(m, ..)| m == "POST").unwrap();
     assert_eq!(post.1, format!("/v1/projects/{P}/reviews/{R}/comments"));
     assert_eq!((post.2["body"]["parent"].as_str(), post.2["body"]["body"].as_str()), (Some("c1"), Some("Lowered it")));
-    assert_eq!(post.2["h"]["x-daw"], "6");
+    assert_eq!(post.2["h"]["x-daw"], "7");
 }
 
 #[tokio::test]

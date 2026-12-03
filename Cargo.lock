@@ -2263,7 +2263,7 @@ name = "gpui-timeline"
 version = "0.1.0"
 dependencies = [
  "anyhow",
- "async-trait",
+ "axum",
  "gpui",
  "gpui_platform",
  "image",

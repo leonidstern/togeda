@@ -12,7 +12,8 @@
 //! own id made from the project as it is now (`clean_song`), with only the audio it plays and the Project Audio files
 //! the person ticked; the project and its history stay on this computer. "Include history" puts the project itself
 //! online, with its history and named versions. Either way: the api makes the project (`genesis: "client"`), the doc
-//! and the comments go up through the relay, then each audio file is claimed, sent to the media edge and completed.
+//! and the comments go up through the api (`sync::docs::push`), then each audio file is claimed, sent to the media edge
+//! and completed.
 //!
 //! Where it stops (the web does these): the clean copy isn't kept as a second project on this computer and the local
 //! one isn't renamed "(before sharing)" (the editor opens one project a window and doesn't edit online projects yet);
@@ -26,18 +27,17 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 use sync::api::{ClaimAnswer, FileClaim, LinkInfo, NewProject, NewVersion};
-use sync::{Api, Credentials, DocKind, Edge, RelayClient, RelayOptions, TokenSource, Transport};
+use sync::{Api, Credentials, DocKind, Edge, TokenSource};
 
 // ---------- where Togeda's services are ----------
 
 /// Togeda's services. There is one environment (CLAUDE.md "Hosting and deploy"); its public addresses are the
-/// defaults (web/.env.staging) and `TOGEDA_API_URL`, `TOGEDA_RELAY_URL`, `TOGEDA_MEDIA_URL`, `TOGEDA_WEB_ORIGIN`,
+/// defaults (web/.env.staging) and `TOGEDA_API_URL`, `TOGEDA_MEDIA_URL`, `TOGEDA_WEB_ORIGIN`,
 /// `TOGEDA_SUPABASE_URL` and `TOGEDA_SUPABASE_KEY` name others (a local stack). `TOGEDA_DEV_USER` is the local
 /// stack's sign-in (services without Supabase): no browser, that name.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Site {
     pub api: String,
-    pub relay: String,
     pub media: String,
     pub web: String,
     pub supabase: String,
@@ -50,7 +50,6 @@ impl Site {
         let var = |k: &str, d: &str| std::env::var(k).ok().filter(|v| !v.is_empty()).unwrap_or_else(|| d.to_string()).trim_end_matches('/').to_string();
         Site {
             api: var("TOGEDA_API_URL", "https://api-production-ba8b.up.railway.app"),
-            relay: var("TOGEDA_RELAY_URL", "wss://relay-production-4f7a.up.railway.app/v1"),
             media: var("TOGEDA_MEDIA_URL", "https://daw-staging-media.stern-54b.workers.dev"),
             web: var("TOGEDA_WEB_ORIGIN", "https://studio.togeda.app"),
             supabase: var("TOGEDA_SUPABASE_URL", "https://nwwldzxuowsdtsawpkzj.supabase.co"),
@@ -138,7 +137,7 @@ pub async fn sign_in(client: &applink::Client, site: &Site) -> Result<Session, S
     session(client, site).await.ok_or_else(|| SIGN_IN_FAILED.to_string())
 }
 
-/// Tokens for the api and the relay from the app's session: read from its state each time (the app is the only
+/// Tokens for the api from the app's session: read from its state each time (the app is the only
 /// holder, SignIn.h), refreshed by the app when it runs out or the api says 401.
 pub struct AppTokens {
     pub client: applink::Client,
@@ -546,7 +545,7 @@ impl At<'_> {
     }
 }
 
-/// The copy being written: commits in small pieces, under the relay's message cap, with an origin Undo leaves out.
+/// The copy being written: commits in small pieces, under the api's update cap, with an origin Undo leaves out.
 struct Copy<'a> { doc: &'a LoroDoc, ids: Ids, n: usize }
 impl Copy<'_> {
     fn step(&mut self) {
@@ -746,7 +745,7 @@ pub fn clean_comments(src: &LoroDoc, ids: &HashMap<String, String>, me: &str, na
         if field(&c, "deleted").is_some_and(|x| truthy(&x)) {
             continue;
         } // a deleted comment stays behind
-        // Its author first: the copy goes up in pieces, and the relay takes a new comment only with its sender as
+        // Its author first: the copy goes up in pieces, and the api takes a new comment only with its sender as
         // author, in every piece.
         let m = d.insert_container(&id, LoroMap::new())?;
         m.insert("author", me)?;
@@ -777,33 +776,23 @@ pub fn clean_comments(src: &LoroDoc, ids: &HashMap<String, String>, me: &str, na
             cp.step();
         }
     }
-    // Only `comments`: the relay takes nothing else in a comments doc.
+    // Only `comments`: the api takes nothing else in a comments doc.
     cp.commit();
     Ok(doc)
 }
 
 // ---------- putting it online ----------
 
-/// The services, as Put Online reaches them. `transport` is the relay's socket (tests swap it).
+/// The services, as Put Online reaches them.
 #[derive(Clone)]
 pub struct Net {
     pub api: Api,
     pub edge: Edge,
-    pub relay: String,
-    /// The `Origin` the relay expects (the web's address).
-    pub origin: Option<String>,
-    pub credentials: Credentials,
-    pub transport: Arc<dyn Transport>,
-    /// How long the doc may take to reach the relay.
-    pub wait: Duration,
 }
 
 impl Net {
     pub fn of(site: &Site, credentials: Credentials) -> Net {
-        Net {
-            api: Api::new(site.api.clone(), credentials.clone()), edge: Edge::new(site.media.clone()), relay: site.relay.clone(), origin: Some(site.web.clone()),
-            credentials, transport: Arc::new(sync::WsTransport), wait: Duration::from_secs(120),
-        }
+        Net { api: Api::new(site.api.clone(), credentials), edge: Edge::new(site.media.clone()) }
     }
 }
 
@@ -895,7 +884,7 @@ impl Online {
 fn deep_text(doc: &LoroDoc) -> String { doc.get_deep_value().to_json_value().to_string() }
 
 /// A fork of the comments doc with this person's own offline comments (author "" or an older build's "gpui") made
-/// theirs, written as the doc's own peer so the claim goes up in the same update as the comment it fixes (the relay
+/// theirs, written as the doc's own peer so the claim goes up in the same update as the comment it fixes (the api
 /// judges each update by what the doc holds after it).
 fn claimed(c: &LoroDoc, me: &str) -> LoroDoc {
     let f = c.fork();
@@ -904,30 +893,9 @@ fn claimed(c: &LoroDoc, me: &str) -> LoroDoc {
     f
 }
 
-/// Sends `doc` to the project's room and waits until the relay has all of it.
+/// Sends `doc` to the online project, in pieces, until the api has all of it.
 async fn seed(net: &Net, project: &str, kind: DocKind, doc: LoroDoc) -> Result<(), PutError> {
-    let mut o = RelayOptions::new(project, net.relay.clone(), net.credentials.clone());
-    o.doc = kind;
-    o.origin = net.origin.clone();
-    // Edits that came from the file or from other people on this computer go up as this person's (web adoptPeers).
-    o.adopted_peers = own_peers(&doc);
-    let client = RelayClient::spawn(doc, o, net.transport.clone());
-    let mut status = client.watch_status();
-    let joined = tokio::time::timeout(net.wait, async {
-        loop {
-            let s = status.borrow().clone();
-            if s.joined { return Ok(()); }
-            if s.stale { return Err(PutError::of(sync::Error::NeedReload)); }
-            if let Some(p) = s.problem { return Err(PutError::Refused(p)); }
-            if status.changed().await.is_err() { return Err(PutError::Offline); }
-        }
-    }).await.unwrap_or(Err(PutError::Offline));
-    let joined_ok = joined.is_ok();
-    let mut sent = match joined { Ok(()) => client.flush(net.wait).await.map_err(|_| PutError::Offline), Err(e) => Err(e) };
-    // A refusal clears what was pending, so the flush settles Ok: the status says it didn't go up.
-    if let Some(p) = status.borrow().problem.clone() { if sent.is_ok() || joined_ok { sent = Err(PutError::Refused(p)); } }
-    client.close(Duration::from_secs(1)).await;
-    sent
+    sync::docs::push(&net.api, project, kind, &doc, Default::default()).await.map(|_| ()).map_err(PutError::of)
 }
 
 /// Put Online and Share. `song` and `comments` are the project's docs as they are now (forks: nothing is written to
@@ -952,7 +920,7 @@ pub async fn put_online(net: &Net, song: &LoroDoc, comments: Option<&LoroDoc>, p
         Err(e) => return Err(PutError::of(e)),
     }
     say("Sending the project…".into());
-    // What the window will hold when it moves to the copy: forks, as they were when the relay had them.
+    // What the window will hold when it moves to the copy: forks, as they were when the api had them.
     let kept = (!o.history).then(|| (doc.fork(), notes.as_ref().map(LoroDoc::fork)));
     let sent_doc = doc.fork();
     seed(net, &id, DocKind::Project, doc).await?;
@@ -1049,29 +1017,10 @@ pub async fn standing(client: &applink::Client, site: &Site, project: &str) -> R
     }
 }
 
-// ---------- the open window in its rooms (sync/client.ts) ----------
+// ---------- the open window's online copy (crates/app push.rs) ----------
 
-/// The two rooms an online project's window joins, as this person: its project and its comments.
-pub struct Rooms {
-    pub song: RelayOptions,
-    pub comments: RelayOptions,
-}
-
-/// One room of `project` on `site`. The project's room carries the person's presence (`user`: the name the web's
-/// toolbar shows); the comments room has none of its own.
-pub fn room(site: &Site, project: &str, kind: DocKind, credentials: Credentials, user: &str) -> RelayOptions {
-    let mut o = RelayOptions::new(project, site.relay.clone(), credentials);
-    o.doc = kind;
-    o.origin = Some(site.web.clone());
-    if kind == DocKind::Project { o.presence = json!({ "user": user }); }
-    o
-}
-
-/// Edits in `doc` from earlier sessions on this computer (a new peer each time the project opens) go up as this
-/// person's (web adoptPeers); a peer the relay already has in full sends nothing.
-pub fn own_peers(doc: &LoroDoc) -> Vec<loro::PeerID> {
-    sync::relay::peers_of(doc).into_iter().filter(|p| *p != doc.peer_id()).collect()
-}
+/// The peers a doc's ops came from.
+pub fn peers_of(doc: &LoroDoc) -> HashSet<loro::PeerID> { doc.oplog_vv().iter().map(|(p, _)| *p).collect() }
 
 /// The peers the old web window (and a browser's kv) wrote this project with: `peers`, `retired` and `adopted` in
 /// `<data>/Docs/<doc>/kv.json` (docs/dev/doc-store.md). `doc` is the project's id, or `<id>-comments`. Empty when
@@ -1111,26 +1060,14 @@ pub fn record_own_peer(data_dir: &Path, doc: &str, peer: loro::PeerID) -> std::i
     std::fs::rename(&tmp, &file)
 }
 
-/// The peers of `doc` (named `name` in the doc store) that are this computer's, except the one writing now: what the
-/// relay client sends as this person's. A collaborator's ops in the doc are never adopted (CD-55).
-pub fn own_peers_in(doc: &LoroDoc, data_dir: &Path, name: &str) -> Vec<loro::PeerID> {
-    let mine = own_peer_set(data_dir, name);
-    sync::relay::peers_of(doc).into_iter().filter(|p| *p != doc.peer_id() && mine.contains(p)).collect()
-}
-
-/// When `project` is online under its own id and this person can open it: its rooms. None when signed out, only on
-/// this computer, shared as a clean copy (the copy is another project), offline or refused.
-pub async fn rooms(client: &applink::Client, site: &Site, project: &str) -> Option<Rooms> {
+/// When `project` is online under its own id and this person can open it: the api as them, and their role there
+/// ("owner" sends the project; anyone but "viewer" sends comments). None when signed out, only on this computer, shared
+/// as a clean copy (the copy is another project), offline or refused.
+pub async fn online_here(client: &applink::Client, site: &Site, project: &str) -> Option<(Api, String)> {
     match standing(client, site, project).await {
-        Ok(Standing::Online { id, .. }) if id == project => {}
-        _ => return None,
+        Ok(Standing::Online { id, info }) if id == project => Some((Api::new(site.api.clone(), credentials(client, site)), info.role)),
+        _ => None,
     }
-    let user = match &site.dev_user {
-        Some(u) => u.clone(),
-        None => session(client, site).await.map(|s| if s.name.is_empty() { s.email } else { s.name }).unwrap_or_default(),
-    };
-    let c = credentials(client, site);
-    Some(Rooms { song: room(site, project, DocKind::Project, c.clone(), &user), comments: room(site, project, DocKind::Comments, c, &user) })
 }
 
 /// Put Online and Share from the app: `put_online`, then what this computer notes about it in the app's state (a

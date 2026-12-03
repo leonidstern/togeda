@@ -370,6 +370,19 @@ impl Api {
         project: Option<&str>,
         extra: &[(&str, String)],
     ) -> Result<reqwest::Response> {
+        check(self.call_raw(method, path, body, bytes, project, extra).await?).await
+    }
+
+    /// `call` without turning an error status into an error.
+    async fn call_raw(
+        &self,
+        method: Method,
+        path: &str,
+        body: Option<Value>,
+        bytes: Option<Vec<u8>>,
+        project: Option<&str>,
+        extra: &[(&str, String)],
+    ) -> Result<reqwest::Response> {
         let mut token = match (&self.creds.tokens, &self.creds.dev_user) {
             (Some(t), _) => Some(t.token().await?).filter(|t| !t.is_empty()),
             _ => None,
@@ -416,13 +429,27 @@ impl Api {
                     }
                 }
                 if last || r.status().as_u16() < 500 {
-                    return check(r).await;
+                    return Ok(r);
                 }
             }
             let wait = self.retries[i];
             i += 1;
             tokio::time::sleep(wait.mul_f64(0.8 + 0.4 * rand::random::<f64>())).await;
         }
+    }
+
+    /// Bytes in, the status and text out: a 409 is an answer here (docs.rs), other error statuses are errors.
+    pub(crate) async fn call_bytes(&self, method: Method, path: &str, bytes: Vec<u8>, project: &str) -> Result<(u16, String)> {
+        let r = self.call_raw(method, path, None, Some(bytes), Some(project), &[]).await?;
+        let status = r.status().as_u16();
+        let r = if status == 409 { r } else { check(r).await? };
+        Ok((status, r.text().await?))
+    }
+
+    /// A GET's text (a 304 is `Error::Http` 304).
+    pub(crate) async fn get_text(&self, path: &str, project: &str) -> Result<String> {
+        let r = self.call(Method::GET, path, None, None, Some(project), &[]).await?;
+        Ok(r.text().await?)
     }
 
     async fn json<T: serde::de::DeserializeOwned>(&self, method: Method, path: &str, body: Option<Value>, project: Option<&str>) -> Result<T> {

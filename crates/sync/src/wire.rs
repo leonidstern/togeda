@@ -48,6 +48,13 @@ pub enum DocKind {
 }
 
 impl DocKind {
+    /// The api's name for it (`/docs/{doc}/updates`).
+    pub fn as_str(self) -> &'static str {
+        match self {
+            DocKind::Project => "project",
+            DocKind::Comments => "comments",
+        }
+    }
     pub fn can_edit(self, role: Role) -> bool {
         match self {
             DocKind::Project => role.edits(),

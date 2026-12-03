@@ -70,7 +70,7 @@ async fn a_new_client_gets_the_snapshot_and_the_role() {
     assert_eq!(st.text(), "Saved");
     // The query the page sends, with the protocol number.
     let url = &relay.requests()[0];
-    assert!(url.contains("project=11111111%2D1111%2D4111%2D8111%2D111111111111") && url.contains("&key=100&v=6") && url.contains("dev_user=anna"), "{url}");
+    assert!(url.contains("project=11111111%2D1111%2D4111%2D8111%2D111111111111") && url.contains("&key=100&v=7") && url.contains("dev_user=anna"), "{url}");
 }
 
 #[tokio::test(start_paused = true)]

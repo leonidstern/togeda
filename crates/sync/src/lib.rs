@@ -25,6 +25,7 @@
 pub mod account;
 pub mod api;
 pub mod auth;
+pub mod docs;
 pub mod edge;
 pub mod error;
 pub mod outbox;
@@ -47,3 +48,6 @@ pub use ws::WsTransport;
 /// Test support: an in-process relay that speaks the real frames.
 #[doc(hidden)]
 pub mod fake;
+/// Test support: the api's docs routes over docs in memory.
+#[doc(hidden)]
+pub mod fake_docs;
