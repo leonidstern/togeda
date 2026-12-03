@@ -16,6 +16,8 @@ pub fn dir() -> Option<PathBuf> {
 /// A device file's text, if it is no bigger than the format allows (a huge or endless file is never read whole).
 fn read_file(p: &Path) -> Option<String> {
     use std::io::Read;
+    // Regular files only: a pipe or device in the folder would block the list.
+    if !std::fs::metadata(p).ok()?.is_file() { return None; }
     let mut s = String::new();
     std::fs::File::open(p).ok()?.take(device::MAX_FILE as u64 + 1).read_to_string(&mut s).ok()?;
     (s.len() <= device::MAX_FILE).then_some(s)
@@ -83,5 +85,8 @@ mod tests {
         std::fs::write(tmp.path().join("Huge.togeda-device"), "#".repeat(togeda_device::MAX_FILE + 10)).unwrap();
         assert_eq!(as_plugins(tmp.path()).len(), 1);
         assert!(of_entry(tmp.path(), "Togeda:Device:Huge").is_none());
+        // A folder named like a device file is not read.
+        std::fs::create_dir(tmp.path().join("Dir.togeda-device")).unwrap();
+        assert_eq!(as_plugins(tmp.path()).len(), 1);
     }
 }
