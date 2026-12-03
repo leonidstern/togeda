@@ -268,7 +268,19 @@ out = { kind = "mix", dry = "in", wet = "sat * db(-duck * env * 4)" }
 ```
 
 - `togeda device blocks` lists the blocks, their inputs and the expr functions. Inputs are numbers or exprs
-  in quotes reading params, blocks, `in`, `sidechain` (silence for now), `sr`, `beat`.
+  in quotes reading params, blocks, `in`, `sidechain`, `sr`, `beat`, `cc(n)`. `history` and `counter` blocks
+  build your own filters and step sequencers; `record` loops what it took.
+- **Sidechain.** A device that reads `sidechain` hears another track (after its fader, before its own
+  plug-ins): `togeda device <p> <track> sidechain <n> Kick` (`none` turns it off). Its card has a Sidechain
+  button for the person. Use `compress` with `key = "sidechain"` or a `follower` on `sidechain` for ducking.
+- **Samples and tables.** `[samples] hit = "hit.wav"` (WAV beside the device file, kept inside the project)
+  plays through `sample`, `grain` and `wavetable`; `[tables] steps = [0, 3, 7, 12]` through `table`.
+- **Modulation.** `[mods] wobble = "lfo1"` (-1..1, every 128 samples) moves other plug-ins' knobs: `device
+  <p> <track> map <n> wobble "Pro-Q 3/Gain" --depth 0.5`, `unmap`. A `kind = "modulator"` device passes its
+  sound through and only has `[mods]` (no `out`); it hears the track's notes (`note`, `velocity`, `gate`,
+  `pressure`, `slide`, `cc(n)`) wherever it sits.
+- **Displays.** `[display] gr = { kind = "meter", value = "env", range = [0, 1] }`, `scope` the same, `xy =
+  { kind = "xy", x = "cutoff", y = "res" }` (a pad moving two knobs). Effects and modulators only.
 - Only a `delay` may feed back into the blocks before it; any other loop is refused.
 - `togeda device check <file>` names the line of a mistake; `togeda device test <file> [--in <audio>]`
   plays it and gives level, DC, how long it rings and its CPU. Run test after every change and fix what it
@@ -280,7 +292,8 @@ out = { kind = "mix", dry = "in", wet = "sat * db(-duck * env * 4)" }
   instrument, all voices together).
 - An instrument has `kind = "instrument"` and `voices` (1-16, default 8); it goes first on a MIDI track and
   plays the track's notes. Each voice runs the blocks for one note and reads `note`, `freq`, `velocity` and
-  `gate` (1 while held, the sustain pedal too); end the sound with an `env` on `gate`. The `osc` block is the
+  `gate` (1 while held, the sustain pedal too), and from an MPE controller `pressure` and `slide` (0..1),
+  `voice` and `voices`; end the sound with an `env` on `gate`. The `osc` block is the
   oscillator (sine, tri, saw, square). `device test` plays it a phrase and flags a note that never stops.
 
 ```toml

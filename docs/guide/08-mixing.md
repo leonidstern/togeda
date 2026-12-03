@@ -408,6 +408,17 @@ plug-in, and you turn its knobs on its card.
 - Ask for a sound and Claude builds an **instrument** device: it goes first
   on a MIDI track and plays its notes, a voice per note, with velocity, pitch
   bend and the sustain pedal.
+- A device that listens to another track, such as a ducker that dips under
+  the kick, has a **Sidechain** button on its card: pick the track it hears,
+  or **None**. Exports and Commit Track hear it the same way.
+- A device can move other plug-ins' knobs, like an LFO on a filter. Ask
+  Claude for it, and the card names what each of its outputs moves. A
+  **modulator** device passes the sound through untouched and only moves
+  knobs, following the notes you play on that track.
+- A device can carry its own samples, so a granular pad or a sampled hit
+  plays for everyone you share with. Its card can show a meter, a scope or an
+  XY pad that moves two knobs at once.
+- An instrument device answers an MPE controller: pressure and slide per note.
 - A **MIDI device** changes the notes before they reach the instrument:
   chords from one key, echoes, a strum, an arpeggio, notes that play only
   some of the time. It sits first on a MIDI track; turn it off and the notes

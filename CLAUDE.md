@@ -1370,6 +1370,12 @@ follow, add one line here in the same PR.
   blocks, the card): instruments (`kind = "instrument"`, voices reading note/freq/velocity/gate, `osc`), MIDI devices,
   sidechain, a device moving another knob (modulation), samples, richer cards. The card shows the version and who made
   it, Change with Claude, and Save to My Devices (never over a newer version).
+  Built since (Leo 2026-12-03, "do recs" twice on the Max blocks page): `[mods]` move other plug-ins' knobs (`device map`,
+  every 128 samples) and `kind = "modulator"` devices hear the track's notes; `[samples]` (WAVs beside the file, kept in
+  the slot's settings, a plug-in part past MAX_FX_STATE) and `[tables]`; shaping, `record`, `history`, `counter`, MPE
+  `pressure`/`slide`/`voice`; `[display]` meters, scopes and XY pads; sidechain: one source per chain, slot key `sc`
+  (`set_fx_side`, snapshot op 14, blocks of 4 channels, prints too). Devices always run in the app's process (RemoteHost
+  `inProcess`), never in a helper.
 - Plug-in automation (Leo 2026-11-28, "1"): any plug-in parameter has a
   lane (target `fx:<slot>:<param>`, 0..1), opened from the lane's
   right-click Show Plug-in Lane, played by the plug-in host every 128
