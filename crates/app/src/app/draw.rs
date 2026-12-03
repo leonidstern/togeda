@@ -187,13 +187,21 @@ pub fn paint_all(data: &Data, v: View, ov: &Overlay, bounds: Bounds<Pixels>, win
             let x = snap(x_of(b));
             // Debossed (Leo 2026-12-02, "can this line be like dembossed?"), and shared: the dark half before the bar's
             // place, the light half after it (Leo 2026-12-03, "half line one part one another so it would look seamless").
-            window.paint_quad(fill(rect(x - hair, ay, hair, ah), theme::ca(theme::EDGE, 0.3)));
-            window.paint_quad(fill(rect(x, ay, hair, ah), theme::ca(theme::WHITE, 0.06)));
+            // Row by row, stopping short of the row line, so a crossing is the row line's colors only (Leo
+            // 2026-12-03, "where they interact there several colors on square can we avoid that").
+            for i in (first..last).filter(|i| !rows.hidden(*i)) {
+                let (y, h) = between_rows(top(i), th(i), hair);
+                window.paint_quad(fill(rect(x - hair, y, hair, h), theme::ca(theme::EDGE, 0.3)));
+                window.paint_quad(fill(rect(x, y, hair, h), theme::ca(theme::WHITE, 0.06)));
+            }
         }
         if ppb >= 18.0 {
             for (b, _, in_bar, step) in bars.beats(left.floor(), right) {
                 if in_bar != 0 && ppb as f64 * step >= 18.0 {
-                    window.paint_quad(fill(rect(snap(x_of(b)) - hair, ay, hair, ah), theme::ca(theme::EDGE, 0.06)));
+                    for i in (first..last).filter(|i| !rows.hidden(*i)) {
+                        let (y, h) = between_rows(top(i), th(i), hair);
+                        window.paint_quad(fill(rect(snap(x_of(b)) - hair, y, hair, h), theme::ca(theme::EDGE, 0.06)));
+                    }
                 }
             }
         }
@@ -939,9 +947,14 @@ fn clip_start(window: &mut Window, e0: f64, y: f32, h: f32, ax: f32, dpr: f64, d
     if e0 < ax as f64 { return; }
     let hair = (1.0 / dpr) as f32;
     let sx = ((e0 * dpr).round() / dpr) as f32;
-    if let Some(a) = dark { window.paint_quad(fill(rect(sx - hair, y, hair, h - hair), theme::ca(theme::EDGE, a))); }
-    window.paint_quad(fill(rect(sx, y, hair, h - hair), theme::ca(theme::WHITE, 0.12)));
+    let (y, h) = between_rows(y, h, hair);
+    if let Some(a) = dark { window.paint_quad(fill(rect(sx - hair, y, hair, h), theme::ca(theme::EDGE, a))); }
+    window.paint_quad(fill(rect(sx, y, hair, h), theme::ca(theme::WHITE, 0.12)));
 }
+
+/// A row's height between the row lines' halves (the light one at its top, the dark one at its foot), for the
+/// vertical lines, so they never cross the row line.
+fn between_rows(y: f32, h: f32, hair: f32) -> (f32, f32) { (y + hair, (h - 2.0 * hair).max(0.0)) }
 
 /// The line between rows, shared: the dark half the upper row's last device pixel, the light half the next row's
 /// first, the same over clips and empty lanes.
@@ -1056,13 +1069,15 @@ fn paint_clip(
         for (b, bar) in bars.bar_lines(s0, e0) {
             // Debossed like the grid in the empty lanes: a dark hair, a light one after it.
             if bar.rem_euclid(bar_step) != 0 || b >= e0 || b <= c.start_beats + 1e-9 { continue; }
-            window.paint_quad(fill(rect(bx(b) - hair, y0, hair, ch), theme::ca(theme::EDGE, 0.18)));
-            window.paint_quad(fill(rect(bx(b), y0, hair, ch), theme::ca(theme::WHITE, 0.12)));
+            let (y, h) = between_rows(y0, ch, hair);
+            window.paint_quad(fill(rect(bx(b) - hair, y, hair, h), theme::ca(theme::EDGE, 0.18)));
+            window.paint_quad(fill(rect(bx(b), y, hair, h), theme::ca(theme::WHITE, 0.12)));
         }
         if ppb64 >= 18.0 {
             for (b, _, in_bar, step) in bars.beats(s0.floor(), e0) {
                 if in_bar != 0 && ppb64 * step >= 18.0 && b < e0 && b > c.start_beats + 1e-9 {
-                    window.paint_quad(fill(rect(bx(b) - hair, y0, hair, ch), theme::ca(theme::EDGE, 0.08)));
+                    let (y, h) = between_rows(y0, ch, hair);
+                    window.paint_quad(fill(rect(bx(b) - hair, y, hair, h), theme::ca(theme::EDGE, 0.08)));
                 }
             }
         }
