@@ -284,7 +284,8 @@ pub(super) struct Timeline {
     pub(super) midi_rec: Option<timeline_midi_rec::MidiRec>,
     pub(super) midi_thru: Option<String>,
     /// The track each computer-keyboard note held now went to, by pitch (its note off goes there too).
-    pub(super) qwerty_tracks: std::collections::HashMap<u8, String>,
+    /// Where each sounding computer-keyboard note went, oldest first: a note-off goes to the oldest note-on of its pitch.
+    pub(super) qwerty_tracks: Vec<(u8, String)>,
     /// The Computer MIDI Keyboard while it's on (Cmd+K; timeline_midi_rec.rs).
     pub(crate) qwerty: Option<editor_core::qwerty::Qwerty>,
     /// The tracks last sent as Native's focus (native_focus).

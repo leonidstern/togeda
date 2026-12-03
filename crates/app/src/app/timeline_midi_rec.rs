@@ -63,15 +63,15 @@ impl Timeline {
         true
     }
 
-    fn qwerty_play(&mut self, d: [u8; 3], cx: &mut Context<Self>) {
+    pub(in crate::app) fn qwerty_play(&mut self, d: [u8; 3], cx: &mut Context<Self>) {
         // A note off goes to the track its note on went to, even when the armed or selected track changed since.
         let on = d[0] & 0xf0 == 0x90 && d[2] > 0;
-        let held = if on { None } else { self.qwerty_tracks.remove(&d[1]) };
+        let held = if on { None } else { self.qwerty_tracks.iter().position(|(p, _)| *p == d[1]).map(|i| self.qwerty_tracks.remove(i).1) };
         let Some(track) = held.or_else(|| self.midi_target(cx)) else {
             if d[0] & 0xf0 == 0x90 { self.status("Computer MIDI Keyboard: select or arm a MIDI track to play it"); }
             return;
         };
-        if on { self.qwerty_tracks.insert(d[1], track.clone()); }
+        if on { self.qwerty_tracks.push((d[1], track.clone())); }
         let Some(l) = self.live() else { return };
         let _ = l.client.send(&applink::msg::ClientMsg::MidiNote { track, d: d.to_vec() });
         let t = l.transport();

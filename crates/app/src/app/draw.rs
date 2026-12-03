@@ -963,11 +963,14 @@ fn row_line(window: &mut Window, x: f32, w: f32, at: f32, hair: f32) {
     window.paint_quad(fill(rect(x, at, w, hair), theme::ca(theme::WHITE, 0.06)));
 }
 
-fn note_px(n0: f64, n1: f64, dpr: f32) -> (f32, f32) {
+/// A note's x and width inside a clip spanning `clip` (x0, x1): a hair in from each end, never thinner than a device
+/// pixel, and never past the clip's end (at 1x a hair-wide note at the very end would be masked away).
+fn note_px(n0: f64, n1: f64, dpr: f32, clip: (f32, f32)) -> (f32, f32) {
     let (d, hair) = (dpr as f64, 1.0 / dpr);
     let snap = |x: f64| ((x * d).round() / d) as f32;
     let nx = snap(n0) + hair;
-    (nx, (snap(n1) - hair - nx).max(hair))
+    let w = (snap(n1) - hair - nx).max(hair);
+    (nx.min(clip.1 - w).max(clip.0), w)
 }
 
 fn paint_clip(
@@ -1151,9 +1154,7 @@ fn paint_clip(
                 }
                 // On device pixels, a hair in from each end, so a note starting or ending on a grid line sits beside
                 // it, never under it (Leo 2026-12-03, "midi notes on lines").
-                let (nx, nw) = note_px(n0.max(vx0 as f64 - 8.0), n1.min(vx1 as f64 + 8.0), dpr);
-                // A note a hair wide at the clip's very end stays inside it (at 1x the inset could push it past).
-                let nx = nx.min(x0 + cw - nw).max(x0);
+                let (nx, nw) = note_px(n0.max(vx0 as f64 - 8.0), n1.min(vx1 as f64 + 8.0), dpr, (x0, x0 + cw));
                 let ny = first + (hi - p) as f32 * rh;
                 // M2d: every note the same white on the track color, solid (Leo 2026-12-03, "and opacity").
                 window.paint_quad(fill(rect(nx, ny, nw, nh), bright));
@@ -1529,10 +1530,17 @@ mod note_px_tests {
     #[test]
     fn a_note_on_a_grid_line_starts_a_device_pixel_after_it() {
         // A line at x = 100.3 is drawn on the device pixel 100.5 (2x); the note starts on the next one.
-        let (x, w) = note_px(100.3, 120.0, 2.0);
+        let (x, w) = note_px(100.3, 120.0, 2.0, (0.0, 500.0));
         assert_eq!(x, 101.0);
         assert_eq!(x + w, 119.5, "and stops a device pixel before the next line");
-        assert_eq!(note_px(10.0, 10.2, 2.0).1, 0.5, "never thinner than a device pixel");
+        assert_eq!(note_px(10.0, 10.2, 2.0, (0.0, 500.0)).1, 0.5, "never thinner than a device pixel");
+    }
+
+    #[test]
+    fn a_device_pixel_note_at_the_clip_end_stays_inside_the_clip() {
+        // At 1x a clip and its note both span 100..101: the inset alone would put the note at 101, outside.
+        let (x, w) = note_px(100.0, 101.0, 1.0, (100.0, 101.0));
+        assert_eq!((x, w), (100.0, 1.0));
     }
 }
 

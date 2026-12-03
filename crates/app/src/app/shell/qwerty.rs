@@ -28,7 +28,7 @@ impl Shell {
     }
 
     /// A key down: false when the keyboard is off or the key isn't one of its.
-    fn qwerty_down(&mut self, key: &str, cx: &mut Context<Self>) -> bool {
+    pub(in crate::app) fn qwerty_down(&mut self, key: &str, cx: &mut Context<Self>) -> bool {
         let Some(press) = self.timeline.update(cx, |t, cx| t.qwerty_down(key, cx)) else { return false };
         if let Press::Note([_, p, v]) = press {
             if let Some(roll) = self.roll.clone() { roll.update(cx, |r, cx| { r.step_note(p, v, cx); }); }

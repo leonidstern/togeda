@@ -178,3 +178,48 @@ fn a_tab_behind_lets_go_of_its_keyboard_notes_and_leaves_the_keys(cx: &mut TestA
     cx.simulate_keystrokes("s");
     assert!(t.read_with(cx, |t, _| t.qwerty.as_ref().unwrap().idle()), "a tab behind plays nothing");
 }
+
+/// Two computer-keyboard notes of one pitch on two tracks (the armed track changed between them): each note-off goes
+/// to a track a note-on went to, oldest first, so neither track keeps a note sounding (CodeRabbit on #644).
+#[gpui::test]
+fn same_pitch_notes_on_two_tracks_each_get_their_note_off(cx: &mut TestAppContext) {
+    let (t, doc, cx, _dir) = open(cx);
+    let (mut a, mut b) = (String::new(), String::new());
+    doc.update(cx, |d, cx| d.write("Add MIDI Tracks", cx, |e| { a = e.add_midi_track("A", None, None); b = e.add_midi_track("B", None, None); }));
+    cx.run_until_parked();
+    let arm = |id: &str, cx: &mut VisualTestContext| { let id = id.to_string(); t.update(cx, |t, cx| t.mix.update(cx, |m, _| m.armed = Some(id))); };
+    arm(&a, cx);
+    t.update(cx, |t, cx| t.qwerty_play([0x90, 60, 100], cx));
+    arm(&b, cx);
+    t.update(cx, |t, cx| t.qwerty_play([0x90, 60, 100], cx));
+    assert_eq!(t.read_with(cx, |t, _| t.qwerty_tracks.clone()), vec![(60, a.clone()), (60, b.clone())], "both notes are kept");
+    t.update(cx, |t, cx| t.qwerty_play([0x80, 60, 0], cx));
+    assert_eq!(t.read_with(cx, |t, _| t.qwerty_tracks.clone()), vec![(60, b.clone())], "the first note-off went to A");
+    t.update(cx, |t, cx| t.qwerty_play([0x80, 60, 0], cx));
+    assert!(t.read_with(cx, |t, _| t.qwerty_tracks.is_empty()), "and the second to B");
+}
+
+/// A step chord still held when the window goes behind moves step input on a step, as its key-ups would have
+/// (CodeRabbit on #644).
+#[gpui::test]
+fn a_held_step_chord_let_go_by_the_window_moves_step_input_on(cx: &mut TestAppContext) {
+    let (shell, t, doc, cx, _dir) = open_shell(cx);
+    let (mut track, mut clip) = (String::new(), None);
+    doc.update(cx, |d, cx| d.write("Add MIDI Clip", cx, |e| {
+        track = e.add_midi_track("Keys", None, None);
+        clip = e.add_midi_clip(&track, 0.0, 4.0 * project::PPQ * 4.0, None, &[], None, false);
+    }));
+    let id = track.clone();
+    t.update(cx, |t, cx| t.mix.update(cx, |m, _| m.armed = Some(id)));
+    let roll = shell.read_with(cx, |s, _| s.roll_for_tests()).expect("the shell has a piano roll");
+    // The clip selected: the shell opens it in the roll.
+    let c = clip.clone().unwrap();
+    t.update(cx, |t, cx| { t.sel.replace(vec![c]); t.share_sel(cx); });
+    cx.run_until_parked();
+    t.update(cx, |t, cx| t.toggle_qwerty(cx));
+    let before = roll.read_with(cx, |r, cx| r.step_line(cx)).expect("step input is on");
+    shell.update(cx, |s, cx| { s.qwerty_down("a", cx); s.qwerty_down("d", cx); }); // C and E held: a chord
+    shell.update(cx, |s, cx| s.qwerty_let_go(cx));
+    let after = roll.read_with(cx, |r, cx| r.step_line(cx)).unwrap();
+    assert!(after > before, "the line moved on a step ({before} -> {after})");
+}
