@@ -43,6 +43,8 @@ pub fn bypass_words(on: bool) -> &'static str {
 /// the chips follow it on its last line, or wrap under it.
 pub const NAME_DY: (f32, f32) = (4.0, 18.0);
 pub const NAME_LEAD: f32 = 14.0;
+/// The least room a name keeps beside its chips on one line (about five letters); with less, the chips go under it.
+pub const NAME_MIN_W: f32 = 40.0;
 /// A chip's height, and its top within an 18 px line.
 pub const CHIP_H: f32 = 15.0;
 pub const CHIP_DY: f32 = 1.5;
@@ -146,7 +148,7 @@ pub fn hit(head: &Head, x: f32, dy: f32, h: f32, name: (f32, f32, f32), chips: &
 /// The info bar's words for a hit (web Headers.tsx `data-info`).
 pub fn words(h: Hit, head: &Head, name: &str) -> String {
     match h {
-        Hit::Name => "Double-click to rename".into(),
+        Hit::Name => format!("{name} · double-click to rename"),
         Hit::Chat => format!("Chat on {name}: its comments, pins and asks, and the box asks about {name} · the number counts them, blue when one is new"),
         Hit::Arm => if head.armed { format!("{name} is armed: Record records on it · click to disarm") } else { format!("Arm {name} for recording: Record records on it (one track at a time)") },
         Hit::Mute => if head.mute { format!("{name} is off (muted) · click to turn it on · Option-click: every track") } else { format!("{name} is on · click to mute it · Option-click: every track") },

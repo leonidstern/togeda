@@ -191,6 +191,28 @@ fn share_without_the_app_says_so_and_escape_closes_it(cx: &mut TestAppContext) {
     cx.run_until_parked();
 }
 
+/// Share… on an alternative doesn't end at Done: with no sign-in or app needed it offers Use as Main… and Send for
+/// Review…, and Use as Main… asks the window for its confirm (Leo 2026-12-03, "this is weird").
+#[gpui::test]
+fn share_on_an_alternative_offers_use_as_main_and_send_for_review(cx: &mut TestAppContext) {
+    use crate::panels::share::{ShareEvent, ShareSheet};
+    let dir = tempfile::tempdir().unwrap();
+    let file = crate::fixture::make_project(dir.path(), "o11 Spot").unwrap().togeda;
+    let mut main = crate::panels::Doc::open(&file, "anna").unwrap();
+    let (_, alt) = editor_core::alternatives::create(&mut main.edit, "V6").unwrap();
+    let doc = cx.new(|_| crate::panels::Doc::open(&alt, "anna").unwrap());
+    let (view, cx) = cx.add_window_view(|_, cx| ShareSheet::new(doc, Rc::new(|_| None), cx));
+    let got = Rc::new(std::cell::RefCell::new(vec![]));
+    let g = got.clone();
+    let _sub = cx.update(|_, cx| cx.subscribe(&view, move |_, ev: &ShareEvent, _| g.borrow_mut().push(ev.clone())));
+    cx.run_until_parked();
+    assert_eq!(view.read_with(cx, |v, _| v.blocked_seen()), Some((editor_core::share::ALT_TEXT, true)), "no app needed to say it");
+    // Use as Main… is the sheet's Main button: Return presses it (the shell hands Return to `press_default`).
+    assert!(cx.update(|window, cx| crate::kit::focus::press_default(window, cx)), "the sheet has a Main button");
+    cx.run_until_parked();
+    assert_eq!(*got.borrow(), [ShareEvent::UseAsMain]);
+}
+
 /// File › Send for Review… with no Togeda app connected says so and Esc closes it; at its form the name starts as
 /// "<project> v<n>", and Send with nobody to send to says what's missing.
 #[gpui::test]
@@ -518,4 +540,34 @@ fn z_zooms_the_piano_roll_to_the_notes_and_x_goes_back(cx: &mut TestAppContext) 
     assert!(zoomed.1 > before.1 * 4.0, "one beat fills the roll ({before:?} -> {zoomed:?})");
     cx.simulate_keystrokes("x");
     assert_eq!(roll.read_with(cx, |r, _| r.view_x_for_tests()), Some(before), "X is the view before");
+}
+
+/// A sheet whose body is `tall` px high, recording where its body's top is drawn.
+struct SheetProbe { tall: f32, top: Rc<Cell<f32>> }
+impl Render for SheetProbe {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        let top = self.top.clone();
+        let probe = gpui::canvas(move |b, _, _| top.set(f32::from(b.origin.y)), |_, _, _, _| {}).w_full().h(px(self.tall)); // ds-ok: a test's own layout
+        div().size_full().relative().child(crate::kit::sheet::sheet("Delete the picture track?", 400.0, div().child(probe)))
+    }
+}
+
+/// Confirmations sit in the middle of the window, not at its top (Leo 2026-12-03, "should be in central screen"), and a
+/// sheet taller than the window keeps its title on screen and scrolls its body.
+/// Where a sheet's body starts in an 800 by 600 window, for a body `tall` px high.
+fn sheet_body_top(tall: f32, cx: &mut TestAppContext) -> f32 {
+    let top = Rc::new(Cell::new(f32::NAN));
+    let t = top.clone();
+    let (_view, cx) = cx.add_window_view(move |_, _| SheetProbe { tall, top: t });
+    cx.simulate_resize(gpui::size(px(800.), px(600.))); // ds-ok: a test's own layout
+    cx.run_until_parked();
+    top.get()
+}
+
+#[gpui::test]
+fn a_sheet_sits_in_the_middle_of_the_window_and_never_past_its_top(cx: &mut TestAppContext) {
+    let y = sheet_body_top(40.0, cx);
+    assert!(y > 230.0 && y < 330.0, "a small sheet's body is near the middle of a 600 px window, not at its top: {y}");
+    let y = sheet_body_top(2000.0, cx);
+    assert!(y > 16.0 && y < 120.0, "a sheet taller than the window starts on screen, under its title: {y}");
 }

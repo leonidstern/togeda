@@ -232,7 +232,9 @@ alternative, any backup or any saved version still uses.
   next time the project opens a bar offers **Recover**, which brings back
   those edits and their plug-in settings, unsaved until you save (the
   project as it was is a version first), or **Open Last Saved**, which
-  keeps them in Backups.
+  keeps them in Backups. Until you choose, those edits wait in Backups as
+  `<name> (from crash <date>).togeda`, so nothing you do meanwhile writes
+  over them.
 - **Plug-ins off after a crash.** If Togeda quits unexpectedly or stops
   answering while a project loads its plug-ins or plays, that project opens
   with its plug-ins off for this session. Choose **Keep Off** or **Load
@@ -290,7 +292,9 @@ another project beside it.
   deleted one goes to Trash first.
 - **Projects** lists alternatives under their project, folded.
 
-Alternatives stay on this Mac. To share one, use it as Main first.
+Alternatives stay on this Mac. **Share** on an alternative offers **Use as
+Main…**, which puts it in the Main's place so it can go online, and **Send for
+Review…**, which sends only its mix.
 
 **Versions in the file.** Versions of a project on this Mac (**File › Save
 Version…**, and the ones Restore and Use as Main save first) are kept in its
