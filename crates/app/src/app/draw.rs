@@ -1121,7 +1121,8 @@ fn paint_clip(
             for &r in &c.repeats {
                 // Live's loop mark: a small notch cut down into the clip's top edge where the loop starts over, the
                 // body left alone (Leo 2026-12-03, "show live loop marks").
-                let x = ((x_at(r) * dpr as f64).round() / dpr as f64) as f32;
+                // Its tip centered on the debossed grid line there, both hairs (Leo 2026-12-03, "align with line", "with both lines").
+                let x = ((x_at(r) * dpr as f64).round() / dpr as f64) as f32 + 1.0 / dpr;
                 if x <= x0 + 4.0 || x >= x0 + cw - 4.0 || x < vx0 - 4.0 || x > vx1 + 4.0 { continue; }
                 let mut pb = gpui::PathBuilder::fill();
                 pb.move_to(point(px(x - 4.0), px(y0)));
