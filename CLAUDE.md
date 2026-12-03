@@ -254,6 +254,8 @@ follow, add one line here in the same PR.
   inside the header (debossed under each track and down the right edge); Main's the same.
   The lighter panels recipe (Leo 2026-12-03, "do it"): Clip View, plug-in cards, mixer strips, browser, Chat box, Export
   and the roll's fields (fill-3 fields, no black lines, debossed dividers via `kit::groove`); Session View not (P-d).
+- A selected track is lit as in Live: its header (fill-2 twice) and its lane (fill-3) a step lighter (Leo 2026-12-03,
+  "selecting track should be more visible", look 1).
 - The arrow cursor on buttons and controls, as on a Mac (Leo 2026-12-02, recs of the UI map); the pointing hand
   only on links. A muted or Inactive track's clips fade like a muted clip; selected time is solid light blue
   inside clips, under the waveform.
