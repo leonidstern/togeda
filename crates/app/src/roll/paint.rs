@@ -4,7 +4,7 @@
 //! white), the lane as a filled curve with a dot per note (P2 on the component lab, Leo 2026-12-02). Colors and sizes come
 //! from the kit's tokens; the pixel positions come from `layout::Geom`, the same numbers a click is tested against.
 use super::layout::*;
-use super::ops::{lane_of, Lane, Shown};
+use super::ops::{lane_of, Shown};
 use crate::kit::{theme, toggle};
 use gpui::{App, Bounds, ContentMask, Hsla, PathBuilder, Pixels, TextAlign, Window, fill, point, px, size};
 use project::types::Note;
@@ -177,11 +177,10 @@ pub fn paint(f: &Frame, b: Bounds<Pixels>, window: &mut Window, cx: &mut App) {
                 Shown::Cc(id) => cc_lane(f, i, id, window, ox, oy),
             }
         });
-        // its short name under the keys: a click there picks what the lane shows
+        // Under the keys, empty: the bar's tabs above pick what the lane shows (Leo 2026-12-03, "maybe remove vel
+        // dropdown hence we have tabs there?").
         block(window, ox, oy, 0.0, ly, KEYS - 1.0, g.lane_h, theme::c(theme::PAGE));
         crate::app::vgroove(window, ox + KEYS - 1.0, oy + ly, g.lane_h); // D8
-        let name = match shown { Shown::Note(Lane::Velocity) => "Vel".to_string(), Shown::Note(Lane::Chance) => "Chance".to_string(), Shown::Cc(id) => snapshot::cc::cc_short(id) };
-        label(window, cx, ox, oy, &format!("{name} ▾"), 4.0, ly + 2.0, 14.0, theme::T_MICRO, theme::c(theme::FG_2), TextAlign::Left);
     }
 }
 

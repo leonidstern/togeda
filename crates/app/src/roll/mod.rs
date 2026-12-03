@@ -569,7 +569,7 @@ impl RollView {
                 None => {}
             },
             // A lane's name (under the keys) picks what it shows.
-            Region::LaneName(i) => self.menu = Some((Some(i), (f32::from(ev.position.x), f32::from(ev.position.y)))),
+            Region::LaneName(_) => {} // the tabs above pick the lane
             // The bar's free part: drag up for taller lanes, a double-click is 52 px again.
             Region::LaneBar if ev.click_count >= 2 => { self.prefs.lane_h = LANE_DEFAULT; self.keep(); }
             Region::LaneBar if !self.prefs.lanes.is_empty() => self.drag = Some(Drag::Size { y0: y, h0: g.lane_h }),
@@ -615,7 +615,7 @@ impl RollView {
             Region::Keys => inspect::hover_line(&inspect::Over::Key(g.pitch_at(y)), b),
             Region::Ruler => inspect::hover_line(&inspect::Over::Ruler, b),
             Region::LaneBar => inspect::hover_line(&inspect::Over::LaneBar, b),
-            Region::LaneName(i) => lane(i).map(|l| inspect::hover_line(&inspect::Over::LaneName(l.name()), b)).unwrap_or_default(),
+            Region::LaneName(_) => String::new(),
             Region::Lane(i) => match lane(i) {
                 Some(Shown::Note(l)) => inspect::hover_line(&inspect::Over::Stems { chance: l == Lane::Chance }, b),
                 Some(Shown::Cc(l)) => {

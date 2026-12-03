@@ -986,8 +986,7 @@ In the piano roll, **Z** zooms to the selected notes (or all of them) and
 **Velocity**, **Chance**, **Pitch Bend**, **Mod Wheel** and **More** for the
 other controllers. Click a name to show that lane; one lane shows at a time.
 Drag the bar's empty part up or down to make the lane taller or shorter
-(double-click it for the standard height). The lane's name at the left also
-picks what it shows.
+(double-click it for the standard height).
 
 **Chance and velocity range.** Show the **Chance** lane, then drag a note's
 stem down so it plays only some of the time. In the velocity lane, **Cmd**-drag a stem to give the note a range: it

@@ -247,10 +247,11 @@ pub fn paint_all(data: &Data, v: View, ov: &Overlay, bounds: Bounds<Pixels>, win
                 // A faint seam only where the clip before ends right here (Leo 2026-12-03, "bring back between").
                 let joined = (from + k).checked_sub(1).is_some_and(|p| (t.clips[p].start_beats + t.clips[p].len_beats - c.start_beats).abs() < 1e-6);
                 if joined && e0 >= ax as f64 {
-                    // The seam debossed as the grid's lines are: dark, then light.
+                    // The grid's own line over clips, so touching clips read as one grid (Leo 2026-12-03, "like between
+                    // clips can be shared? so it would look like the on same grid?").
                     let sx = ((e0 * dpr_px).round() / dpr_px) as f32;
-                    window.paint_quad(fill(rect(sx, y, hair, th(i) - hair), theme::ca(theme::EDGE, 0.45)));
-                    window.paint_quad(fill(rect(sx + hair, y, hair, th(i) - hair), theme::ca(theme::WHITE, 0.12)));
+                    window.paint_quad(fill(rect(sx, y, hair, th(i)), theme::ca(theme::EDGE, 0.18)));
+                    window.paint_quad(fill(rect(sx + hair, y, hair, th(i)), theme::ca(theme::WHITE, 0.12)));
                 }
                 if !c.gain.is_empty() {
                     let head = data.heads.lock().unwrap().get(&c.id).copied().unwrap_or(NAME_H);
