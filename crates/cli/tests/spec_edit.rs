@@ -997,3 +997,19 @@ fn an_empty_range_cuts_nothing() {
     assert_eq!(r.code, 1, "{}", r.all());
     assert_eq!(before, e.bytes());
 }
+
+// MOVE-6
+#[test]
+fn moved_clips_never_cut_a_selected_clip_that_stays_put() {
+    let e = Env::new("move6b");
+    let a = e.sine("a.wav", 48000, 2.0);
+    let b = e.wav("b.wav", 48000, &sine(48000, 2.0, 300.0, 0.5));
+    let ia = e.import_at(&a, "Audio 1", "1");
+    e.go("track", &["Other"]);
+    let ib = e.import_at(&b, "Other", "1");
+    e.go("move", &[&hash(&ia), &hash(&ib), "--track", "Audio 1"]);
+    let cs = e.clips("Audio 1");
+    let c = cs.iter().find(|c| c["id"] == ia.as_str()).expect("A is still there");
+    assert_eq!(span(c), ("1.1.1".into(), "2.1.1".into()), "A kept whole");
+    assert_eq!(cs.len(), 2);
+}

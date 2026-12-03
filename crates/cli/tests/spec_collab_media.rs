@@ -736,3 +736,14 @@ fn sounds_import_dry_run_saves_and_copies_nothing() {
     assert_eq!(e.bytes(&p), before);
     assert!(files_in(&format!("{p}/Audio Files")).is_empty(), "{:?}", files_in(&format!("{p}/Audio Files")));
 }
+
+// VID-13
+#[test]
+fn check_reports_missing_shots_and_overlaps_even_when_the_picture_tool_is_there() {
+    let (e, p, _) = cut_project("vid13c");
+    e.must(&["video", &p, "set", "shot", "2", "at=3"]);
+    let o = e.run_env(&["video", &p, "check"], &[("TOGEDA_PICTURE", "/bin/true")]);
+    assert!(o.ok(), "{} {}", o.out, o.err);
+    assert!(o.out.contains("a.mov") && o.out.to_lowercase().contains("missing"), "{}", o.out);
+    assert!(o.out.to_lowercase().contains("overlap"), "{}", o.out);
+}

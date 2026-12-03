@@ -298,16 +298,16 @@ const PLAYS: &[(&str, Option<&str>, Option<(f64, f64)>)] = &[("all", None, None)
 pub(crate) fn note_extras(n: &Value, i: usize) -> Result<(Option<f64>, Option<f64>, Option<Value>)> {
     let k = i + 1;
     let chance = jnum(n, "chance");
-    if n.get("chance").is_some() && !chance.is_some_and(|c| (0.0..=1.0).contains(&c)) { bail!("note {k}: chance {} (0-1)", js_str(&n["chance"])); }
+    if n.get("chance").is_some() && !chance.is_some_and(|c| (0.0..=1.0).contains(&c)) { return Err(crate::util::usage(format!("note {k}: chance {} (0-1)", js_str(&n["chance"])))); }
     let range = jnum(n, "range");
-    if n.get("range").is_some() && !range.is_some_and(|c| (0.0..=126.0).contains(&c)) { bail!("note {k}: range {} (0-126)", js_str(&n["range"])); }
+    if n.get("range").is_some() && !range.is_some_and(|c| (0.0..=126.0).contains(&c)) { return Err(crate::util::usage(format!("note {k}: range {} (0-126)", js_str(&n["range"])))); }
     let repeats = jnum(n, "repeats");
-    if n.get("repeats").is_some() && !repeats.is_some_and(|c| c.fract() == 0.0 && (1.0..=16.0).contains(&c)) { bail!("note {k}: repeats {} (1-16)", js_str(&n["repeats"])); }
+    if n.get("repeats").is_some() && !repeats.is_some_and(|c| c.fract() == 0.0 && (1.0..=16.0).contains(&c)) { return Err(crate::util::usage(format!("note {k}: repeats {} (1-16)", js_str(&n["repeats"])))); }
     let curve = jnum(n, "curve");
-    if n.get("curve").is_some() && !curve.is_some_and(|c| (-1.0..=1.0).contains(&c)) { bail!("note {k}: curve {} (-1 to 1)", js_str(&n["curve"])); }
+    if n.get("curve").is_some() && !curve.is_some_and(|c| (-1.0..=1.0).contains(&c)) { return Err(crate::util::usage(format!("note {k}: curve {} (-1 to 1)", js_str(&n["curve"])))); }
     let plays = match n.get("plays") {
         None => None,
-        Some(x) => Some(PLAYS.iter().find(|p| Some(p.0) == x.as_str()).ok_or_else(|| anyhow!("note {k}: plays \"{}\" ({})", js_str(x), PLAYS.iter().map(|p| p.0).collect::<Vec<_>>().join(", ")))?),
+        Some(x) => Some(PLAYS.iter().find(|p| Some(p.0) == x.as_str()).ok_or_else(|| crate::util::usage(format!("note {k}: plays \"{}\" ({})", js_str(x), PLAYS.iter().map(|p| p.0).collect::<Vec<_>>().join(", "))))?),
     };
     let mut op = serde_json::Map::new();
     if let Some(r) = repeats.filter(|r| *r > 1.0) { op.insert("rp".into(), json!(r)); if let Some(c) = curve.filter(|c| *c != 0.0) { op.insert("rc".into(), json!(c)); } }

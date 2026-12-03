@@ -375,8 +375,9 @@ fn check(o: &Open, c: &Cur, out: &mut Vec<String>) -> Result<()> {
         if to - from < 1.2f64.max(words as f64 * 0.25) { out.push(format!("layer {}: on screen {} s, short for {} words", i + 1, num(r3(to - from)), words)); }
     }
     let pic = o.dir.join("Picture");
+    let mut missing = false;
     for p in &placed {
-        if !p.shot.src.is_empty() && !pic.join(&p.shot.src).exists() { out.push(format!("shot {}: {} is missing from Picture/", p.i + 1, p.shot.src)); }
+        if !p.shot.src.is_empty() && !pic.join(&p.shot.src).exists() { missing = true; out.push(format!("shot {}: {} is missing from Picture/", p.i + 1, p.shot.src)); }
     }
     for (k, b) in placed.iter().enumerate() {
         for a in &placed[..k] {
@@ -386,6 +387,7 @@ fn check(o: &Open, c: &Cur, out: &mut Vec<String>) -> Result<()> {
     }
     if placed.is_empty() { return Ok(()); }
     if tool().is_none() { out.push("(black frames, flashes and text on the picture not checked: togeda-picture runs on a Mac)".into()); return Ok(()); }
+    if missing { out.push("(black frames, flashes and text on the picture not checked: a shot's file is missing)".into()); return Ok(()); }
     let mut at: Vec<f64> = vec![];
     let mut t = fd;
     while t < len { at.push(r3(t)); t += 0.5f64.max(len / 400.0); }

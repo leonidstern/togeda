@@ -896,3 +896,15 @@ fn scale_with_no_word_prints_the_current_scale_read_only() {
     assert_eq!(p.good("scale", &[]).trim(), "A Minor");
     assert_eq!(p.bytes(), before);
 }
+
+// GEN-3
+#[test]
+fn bad_note_extras_exit_2() {
+    let h = Home::new("gen3extras");
+    let p = h.project();
+    p.midi_track("Keys");
+    let c = p.clip("Keys", 1, 1, r#"[{"pitch":"C3","at":0,"length":1}]"#);
+    for extra in [r#""chance":2"#, r#""range":200"#, r#""repeats":0"#, r#""curve":5"#, r#""plays":"zz""#] {
+        p.refused("notes", &[&format!("#{c}"), "--add", &format!(r#"[{{"pitch":"G3","at":1,"length":1,{extra}}}]"#)], 2);
+    }
+}

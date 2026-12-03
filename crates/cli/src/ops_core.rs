@@ -310,9 +310,11 @@ fn move_op(o: &mut Open, a: &Args) -> Result<Out> {
     }
     drop(sg);
     let spans: Vec<Span> = moves.iter().map(|m| m.span.clone()).collect();
-    moves.retain(|m| clips.iter().find(|c| c.id == m.id).is_none_or(|c| c.span.s != m.span.s || c.span.t != m.span.t)); // a clip already there stays as it is
-    // As the app's drag does: what lies under the moved clips is cut away (MOVE-6).
-    if !moves.is_empty() { o.ed.place_clips(moves, false); }
+    // A clip already there stays as it is (and where it is in the stack), but the moved ones never cut it.
+    let stay: std::collections::HashSet<String> = moves.iter().filter(|m| clips.iter().find(|c| c.id == m.id).is_some_and(|c| c.span.s == m.span.s && c.span.t == m.span.t)).map(|m| m.id.clone()).collect();
+    moves.retain(|m| !stay.contains(&m.id));
+    // As the app's drag does: what lies under the moved clips is cut away (MOVE-6), but never another selected clip.
+    if !moves.is_empty() { o.ed.place_clips_with(moves, false, &stay); }
     let sg = song(o);
     t(clips.iter().zip(&spans).map(|(c, span)| format!("{} → {} at {}", c.name, track_by_id(&sg, &span.t).map_or("undefined", |x| x.name.as_str()), bar(&sg, span.s))).collect::<Vec<_>>().join("\n"))
 }

@@ -349,7 +349,9 @@ impl Editor {
         ok
     }
     /// Moves clips (or copies them with `copy`), clearing what lies under them in their lanes. Returns the ids placed.
-    pub fn place_clips(&mut self, moves: Vec<Move>, copy: bool) -> Vec<String> {
+    pub fn place_clips(&mut self, moves: Vec<Move>, copy: bool) -> Vec<String> { self.place_clips_with(moves, copy, &HashSet::new()) }
+    /// `place_clips` where the clips in `also` (selected, not moving) are never cut by what is placed, as the moving ones aren't.
+    pub fn place_clips_with(&mut self, moves: Vec<Move>, copy: bool, also: &HashSet<String>) -> Vec<String> {
         let ok = self.accepted_moves(moves, copy);
         if !copy { let ids: Vec<String> = ok.iter().map(|m| m.id.clone()).collect(); self.keep_takes(&ids); }
         let song = self.song(); // keep_takes may have added clips
@@ -378,7 +380,8 @@ impl Editor {
                 placed.push(mv.id.clone());
             }
         }
-        let keep: HashSet<String> = placed.iter().cloned().collect();
+        let mut keep: HashSet<String> = placed.iter().cloned().collect();
+        keep.extend(also.iter().cloned());
         work.index(&keep);
         for id in &placed {
             if let Some(top) = work.get(id).cloned() { self.clear_span(&song, &top.span.t, &top.lane, top.span.s, top.span.s + length_ticks(&song, &top), &keep, &mut work); }

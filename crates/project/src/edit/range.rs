@@ -129,25 +129,36 @@ impl Editor {
         let tm = self.doc.get_map("tempo");
         let at_e = map.points.iter().any(|p| p.tick == from);
         let last_in = e.and_then(|_| map.points.iter().filter(|p| p.tick >= s && p.tick < from).last().map(|p| p.id.clone()));
+        // A deletion from the very start can't leave a point at tick 0: the project's tempo becomes the one in force at `e`.
+        let from_start = e.is_some() && s < 1.0;
         for p in &map.points {
             let v = |tick: f64| llist(vec![lnum(tick), lnum(p.bpm), LoroValue::I64(p.ramp as i64)]);
-            if p.tick >= from { tm.insert(&p.id, v(p.tick + len)).unwrap(); }
+            if p.tick >= from {
+                if from_start && p.tick == from { let _ = tm.delete(&p.id); } else { tm.insert(&p.id, v(p.tick + len)).unwrap(); }
+            }
             else if e.is_some() && p.tick >= s {
-                if !at_e && s >= 1.0 && last_in.as_deref() == Some(p.id.as_str()) { tm.insert(&p.id, v(s)).unwrap(); } else { let _ = tm.delete(&p.id); }
+                if !from_start && !at_e && last_in.as_deref() == Some(p.id.as_str()) { tm.insert(&p.id, v(s)).unwrap(); } else { let _ = tm.delete(&p.id); }
             }
         }
-        let tpb = map.ticks_per_bar_at(s);
-        let nb = js_round(len / tpb);
+        if from_start { self.doc.get_map("meta").insert("bpm", lnum(map.bpm_at(from))).unwrap(); }
+        // Bars moved: the bars the meter map holds between the edit's ends (an insert sits in one meter).
+        let nb = match e { Some(e) => js_round(map.bar_at(e) - map.bar_at(s)) * -1.0, None => js_round(len / map.ticks_per_bar_at(s)) };
         let sm = self.doc.get_map("sigs");
         let at_e = map.sigs.iter().any(|x| map.tick_of_bar(x.bar) == from);
         let last_in = e.and_then(|_| map.sigs.iter().filter(|x| { let t = map.tick_of_bar(x.bar); t >= s && t < from }).last().map(|x| x.id.clone()));
         for x in &map.sigs {
             let t = map.tick_of_bar(x.bar);
             let v = |bar: f64| llist(vec![lnum(bar.max(1.0)), lnum(x.n as f64), LoroValue::I64(x.d as i64)]);
-            if t >= from { sm.insert(&x.id, v(x.bar + nb)).unwrap(); }
-            else if e.is_some() && t >= s {
-                if !at_e && last_in.as_deref() == Some(x.id.as_str()) { sm.insert(&x.id, v(map.bar_at(s).ceil())).unwrap(); } else { let _ = sm.delete(&x.id); }
+            if t >= from {
+                if from_start && t == from { let _ = sm.delete(&x.id); } else { sm.insert(&x.id, v(x.bar + nb)).unwrap(); }
             }
+            else if e.is_some() && t >= s {
+                if !from_start && !at_e && last_in.as_deref() == Some(x.id.as_str()) { sm.insert(&x.id, v(map.bar_at(s).ceil())).unwrap(); } else { let _ = sm.delete(&x.id); }
+            }
+        }
+        if from_start {
+            let sg = map.sig_starts().into_iter().filter(|g| g.1 <= from).last().map_or(map.sig0, |g| (g.2, g.3));
+            self.doc.get_map("meta").insert("sig", llist(vec![lnum(sg.0 as f64), LoroValue::I64(sg.1 as i64)])).unwrap();
         }
     }
 
