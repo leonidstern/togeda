@@ -47,7 +47,7 @@ pub fn snapshot_input(s: &Song) -> SnapshotInput {
     let track_in = |t: &Track, ret: bool| TrackIn {
         id: t.id.clone(), ret, vca: t.vca, off: t.off, mute: t.mute, safe: t.safe, vca_of: t.vca_of.clone(), pan: t.pan, volume_db: t.volume_db,
         sends: t.sends.iter().map(|(r, (db, pre))| (r.clone(), *db, *pre)).collect(),
-        instrument: instrument_of(t),
+        instrument: instrument_of(t) || togeda_project::edit::device_hears_notes(t),
         side: togeda_project::edit::side_of(t),  // a user device's sidechain
         quiet_pitches: {
             let slot = t.fx.iter().find(|f| f.kit && !f.bypass);

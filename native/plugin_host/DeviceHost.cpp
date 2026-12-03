@@ -542,6 +542,7 @@ struct Voice {
     double sinceOff = 0;  // samples since it was let go
     int ch = 0;           // its MIDI channel (MPE: a channel a note)
     double press = 0;     // polyphonic aftertouch on it, 0..1
+    double last[2] = {0, 0};  // what it played last: a stolen voice fades from there instead of clicking
 };
 
 class Runtime {
@@ -571,6 +572,7 @@ public:
                 st_[v][i].rnd ^= uint32_t((i + 97 * v) * 2654435761u);
             }
         smoothCoef_ = msCoef(20, rate);
+        stealCoef_ = msCoef(3, rate);
     }
     std::shared_ptr<const Program> prog;
     std::array<std::atomic<float>, kMaxParams> vals{};  // normalised, set by the main thread
@@ -645,11 +647,14 @@ public:
                     v.press = chPress_[size_t(lastCh_)];
                     v.slide = chSlide_[size_t(lastCh_)];
                 }
-                const auto& o = step(p, v, st_[0], out_[0]);
-                // A state gone past numbers (a filter pushed too far): start its blocks again rather than stay silent.
-                if (!std::isfinite(o[0]) || !std::isfinite(o[1])) clearVoice(0);
-                l = p.modulator ? v.in[0] : o[0];
-                r = p.modulator ? v.in[1] : o[1];
+                const auto& o = step(p, v, st_[0], out_[0]);  // a modulator has no output block: `o` isn't its
+                if (p.modulator) {
+                    l = v.in[0], r = v.in[1];
+                } else {
+                    // A state gone past numbers (a filter pushed too far): start its blocks again, not stay silent.
+                    if (!std::isfinite(o[0]) || !std::isfinite(o[1])) clearVoice(0);
+                    l = o[0], r = o[1];
+                }
                 // Displays: each block's lowest and highest (DEV-19).
                 for (size_t d = 0; d < p.shows.size(); ++d) {
                     if (p.shows[d].e.empty()) continue;
@@ -687,6 +692,7 @@ public:
                     const bool broken = !std::isfinite(o[0]) || !std::isfinite(o[1]);
                     const double a = broken ? 0 : o[0], b = broken ? 0 : o[1];
                     if (broken) clearVoice(k);
+                    x.last[0] = a, x.last[1] = b;
                     l += a;
                     r += b;
                     // Let go and quiet for 50 ms (or let go 30 s, a drone that never ends): the voice is free again.
@@ -696,6 +702,12 @@ public:
                         if (x.quiet > int(sr_ * 0.05) || x.sinceOff > sr_ * 30) { x.on = false; clearVoice(k); }
                     }
                 }
+            }
+            // A stolen voice's last value dies away over a few ms (no click where it was cut).
+            if (p.instrument && (steal_[0] != 0 || steal_[1] != 0)) {
+                l += steal_[0], r += steal_[1];
+                steal_[0] *= stealCoef_, steal_[1] *= stealCoef_;
+                if (std::fabs(steal_[0]) + std::fabs(steal_[1]) < 1e-7) steal_[0] = steal_[1] = 0;
             }
             if (!std::isfinite(l)) l = 0;
             if (!std::isfinite(r)) r = 0;
@@ -758,6 +770,7 @@ public:
         nMade_ = o.nMade_;
         madeBase_ = o.madeBase_;
         for (int i = 0; i < nMade_; ++i) made_[i] = o.made_[i];
+        std::memcpy(sounding_, o.sounding_, sizeof sounding_);
     }
 
 private:
@@ -776,6 +789,7 @@ private:
     int arpAt_ = 0;         // where the arp is in its order
     MidiEvent made_[kMaxEvents];
     int nMade_ = 0, madeBase_ = 0;
+    uint8_t sounding_[16][128] = {};  // notes made and not yet ended, per channel and pitch
 
     void schedule(double at, uint8_t st, uint8_t d1, uint8_t d2) DAW_NONBLOCKING {
         if (nq_ >= kQueue) return;
@@ -892,9 +906,21 @@ private:
         }
         // What is due in this block goes out, at its frame; the rest waits.
         int done = 0;
+        // Notes on one pitch that overlap (an echo over its note, repeats): the second starts it again and only the
+        // last note-off ends it, so no note is cut by another's end.
         while (done < nq_ && q_[done].at < now_ + frames) {
-            if (nMade_ < kMaxEvents) made_[nMade_++] = {int32_t(madeBase_ + std::max(0, int(q_[done].at - now_))), q_[done].st, q_[done].d1, q_[done].d2, 0};
-            ++done;
+            const Sched& q = q_[done++];
+            const int32_t f = int32_t(madeBase_ + std::max(0, int(q.at - now_)));
+            const int type = q.st & 0xF0;
+            uint8_t& n = sounding_[q.st & 0x0F][q.d1 & 0x7F];
+            if (type == 0x90 && q.d2 > 0) {
+                if (n > 0 && nMade_ < kMaxEvents) made_[nMade_++] = {f, uint8_t(0x80 | (q.st & 0x0F)), q.d1, 0, 0};
+                if (n < 255) ++n;
+            } else if (type == 0x80 || type == 0x90) {
+                if (n > 1) { --n; continue; }
+                n = 0;
+            }
+            if (nMade_ < kMaxEvents) made_[nMade_++] = {f, q.st, q.d1, q.d2, 0};
         }
         for (int i = done; i < nq_; ++i) q_[i - done] = q_[i];
         nq_ -= done;
@@ -905,6 +931,7 @@ private:
     double sr_;
     double smooth_[kMaxParams] = {};
     double smoothCoef_ = 0;
+    double steal_[2] = {0, 0}, stealCoef_ = 0;
     std::vector<std::vector<NodeState>> st_;                 // a voice's blocks (one voice for an effect)
     std::vector<std::vector<std::array<double, 2>>> out_;
     std::vector<Voice> vox_;
@@ -946,7 +973,7 @@ private:
                 run(nd, st[n], inv, out[n]);
             }
         }
-        return out[size_t(p.output)];
+        return out[size_t(std::max(p.output, 0))];  // a modulator has none: its caller doesn't read it
     }
 
     void clearVoice(size_t k) DAW_NONBLOCKING {
@@ -982,11 +1009,28 @@ private:
                 uint64_t oldest = UINT64_MAX;
                 for (size_t k = 0; k < vox_.size(); ++k) if (vox_[k].born < oldest) { oldest = vox_[k].born; pick = k; }
             }
-            if (vox_[pick].on) clearVoice(pick);
-            vox_[pick] = Voice{int(m.data1 & 0x7F), (m.data2 & 0x7F) / 127.0, true, true, false, clock_, 0, 0, m.status & 0x0F, 0};
+            // One voice with a key still down: legato, as a mono synth plays it. The voice keeps its state (an env
+            // doesn't start again, a `slew` on `freq` glides) and takes the new note.
+            if (vox_.size() == 1 && vox_[0].on && vox_[0].key) {
+                Voice& x = vox_[0];
+                x.note = int(m.data1 & 0x7F);
+                x.vel = (m.data2 & 0x7F) / 127.0;
+                x.ch = m.status & 0x0F;
+                x.pedal = false;
+                return;
+            }
+            if (vox_[pick].on) {
+                steal_[0] += vox_[pick].last[0], steal_[1] += vox_[pick].last[1];
+                clearVoice(pick);
+            }
+            vox_[pick] = Voice{int(m.data1 & 0x7F), (m.data2 & 0x7F) / 127.0, true, true, false, clock_, 0, 0, m.status & 0x0F, 0, {0, 0}};
         } else if (type == 0x80 || type == 0x90) {
+            // One note-off lets go of one voice of that pitch (the oldest): overlapping notes on a pitch each end on
+            // their own off.
+            Voice* first = nullptr;
             for (Voice& x : vox_)
-                if (x.on && x.key && x.note == int(m.data1 & 0x7F)) { x.key = false; x.pedal = sustain_; }
+                if (x.on && x.key && x.note == int(m.data1 & 0x7F) && (!first || x.born < first->born)) first = &x;
+            if (first) { first->key = false; first->pedal = sustain_; }
         } else if (type == 0xB0 && m.data1 == 64) {
             sustain_ = m.data2 >= 64;
             if (!sustain_) for (Voice& x : vox_) x.pedal = false;
@@ -1229,6 +1273,8 @@ private:
                 break;
             case kSlew: {
                 const double coef = msCoef(in[1][0], sr_);
+                // Its first value is where its input starts (a new voice's pitch, a cutoff), not a glide up from 0.
+                if (s.stage == 0) { s.last[0] = in[0][0], s.last[1] = in[0][1], s.stage = 1; }
                 for (int c = 0; c < 2; ++c) {
                     const double y = in[0][c] + (s.last[c] - in[0][c]) * coef;
                     s.last[c] = std::isfinite(y) ? y : 0.0;  // slews control values too (a cutoff in Hz): no audio clamp

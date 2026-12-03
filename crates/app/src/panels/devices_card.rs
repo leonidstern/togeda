@@ -351,7 +351,7 @@ impl DevicePanel {
             let label = format!("Sidechain: {}", named.as_deref().unwrap_or("None"));
             let k = s.key.clone();
             tiny_said(format!("dev-side-{}", s.key), &label, named.is_some(), false,
-                    format!("The track {name} hears as its sidechain, before that track's plug-ins: click to pick one"))
+                    format!("The track {name} hears as its sidechain, before that track's plug-ins, fader and mute: click to pick one"))
                 .on_click(cx.listener(move |p, e: &gpui::ClickEvent, _, cx| {
                     cx.stop_propagation();
                     let at = e.position();

@@ -383,6 +383,11 @@ int main() {
         c.setMods({{"Half", "wobble", "Knob", "freq", -1.0f, 0.8f}});
         (void)through(c, 2);
         expect(std::fabs(knob->value.load() - 0.3f) < 1e-5f, "a base from the project and a negative depth (" + std::to_string(knob->value.load()) + ")");
+        c.setMods({{"Half", "wobble", "Knob", "freq", 0.4f, 0.25f}, {"Half", "wobble", "Knob", "freq", 0.2f, 0.25f}});
+        (void)through(c, 2);
+        expect(std::fabs(knob->value.load() - 0.55f) < 1e-5f, "two links on one knob add up (" + std::to_string(knob->value.load()) + ")");
+        c.setMods({{"Half", "wobble", "Knob", "freq", -1.0f, 0.8f}});
+        (void)through(c, 2);
         c.setSlots({k});
         (void)through(c, 40);
         expect(std::fabs(knob->value.load() - 0.8f) < 1e-5f, "the device taken out, the knob goes back");

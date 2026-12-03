@@ -11,6 +11,8 @@
 //   when the sustain pedal lifts, steals a voice past its count, and keeps held notes through a new version.
 // - A MIDI device (DEV-12) makes its rules' notes at their delays and lets each go when the played note ends; its arp
 //   steps through held notes on the beat; a rule with its own length rings that long whatever the key did.
+// - Voices: a stolen one fades, one voice plays legato, a slew starts at its input, notes on one pitch each end on
+//   their own off (a MIDI device's too).
 // - Edge cases: the same sound in any block size, NaN and infinity in stay finite, other rates, `bpm`, denormals off
 //   only while a device runs, a flood of notes leaves none hanging.
 // - `left`, `right` and `channel` (il, ir, ch) read the input's two sides from either channel and which one runs.
@@ -429,6 +431,49 @@ int main() {
             int stuck = 0;
             for (int k = 0; k < 128; ++k) stuck += on[k] > 0;
             check(p && !got.empty() && stuck == 0, "a flood of notes through a MIDI device leaves no note hanging");
+        }
+    }
+    {  // ---- voices: stealing, legato, notes on one pitch ----
+        // Two voices, a third note steals one: no jump bigger than a sine's own step (a cut would jump ~0.5).
+        {
+            auto p = makeDevice(kSine, 48000, 128, err);
+            auto out = p ? play(*p, 9600, {msg(0, 0x90, 69, 127), msg(1000, 0x90, 76, 127), msg(2011, 0x90, 81, 127)}) : std::vector<float>{};
+            float jump = 0;
+            for (size_t i = 1990; i < 2100 && i < out.size(); ++i) jump = std::max(jump, std::fabs(out[i] - out[i - 1]));
+            check(p && jump < 0.2f, "a stolen voice fades out instead of clicking");
+        }
+        // One voice: a second key while the first is down is legato (the env doesn't start again); the first key's
+        // off doesn't end it, the second's does.
+        {
+            const std::string mono =
+                "TDV1\nname Mono\nversion 1\ntail 0\nkind instrument\nvoices 1\n"
+                "node env -\nin 0 vg\nin 1 k50\nin 2 k10\nin 3 k1\nin 4 k10\n"
+                "node gain -\nin 0 n0 k0.5 *\nin 1 k0\n"
+                "output 1\nsource\n";
+            auto p = makeDevice(mono, 48000, 128, err);
+            auto out = p ? play(*p, 24000, {msg(0, 0x90, 60, 100), msg(9600, 0x90, 64, 100), msg(12000, 0x80, 60, 0), msg(18000, 0x80, 64, 0)}) : std::vector<float>{};
+            check(p && out.size() == 24000 && out[9700] > 0.49f && out[15000] > 0.49f && out[20000] < 0.01f,
+                  "one voice plays legato: the env holds over the second key and ends with that key");
+        }
+        // A slew starts where its input does: a glide from the first note's pitch, not from 0.
+        {
+            const auto sl = source("node slew -\nin 0 k2\nin 1 k100\noutput 0\n", 8);
+            check(!sl.empty() && std::fabs(sl[0] - 2.0f) < 1e-6f, "a slew's first value is its input's");
+        }
+        // Two notes on one pitch overlap: the first one's off leaves the second sounding.
+        {
+            auto p = makeDevice(kSine, 48000, 128, err);
+            auto out = p ? play(*p, 9600, {msg(0, 0x90, 69, 127), msg(1000, 0x90, 69, 127), msg(2000, 0x80, 69, 0), msg(6000, 0x80, 69, 0)}) : std::vector<float>{};
+            check(p && peak(out, 3000, 4000) > 0.5f && peak(out, 9000, 9600) < 0.01f, "overlapping notes on one pitch each end on their own off");
+        }
+        // A MIDI device's echo over its own note: started again, and only the last off ends it.
+        {
+            const std::string echo =
+                "TDV1\nname Echo\nkind midi\nnode rule 2\nin 0 vn\nin 1 vv\nin 2 vk k0.25 *\nin 3 k1\nin 4 k0\nsource\n";
+            auto p = makeDevice(echo, 48000, 128, err);
+            auto got = p ? made(*p, 24000, {msg(0, 0x90, 60, 100), msg(12000, 0x80, 60, 0)}) : std::vector<MidiEvent>{};
+            check(p && has(got, 0, 0x90, 60, 100) && has(got, 6000, 0x80, 60, -1) && has(got, 6000, 0x90, 60, 100) && !has(got, 12000, 0x80, 60, -1) && has(got, 18000, 0x80, 60, -1),
+                  "a MIDI device's notes on one pitch: the next starts it again, only the last off ends it");
         }
     }
     {  // ---- a modulator: its sound passes, its outputs come a step every 128 frames (DEV-13) ----
