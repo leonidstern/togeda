@@ -185,6 +185,9 @@ pub struct RollView {
     heard_n: u64,
     /// The views before each Z, for X to go back to.
     zoom_back: Vec<View>,
+    /// What `send` would send the app (track, bytes), for tests.
+    #[cfg(test)]
+    pub(crate) sent: Vec<(String, [u8; 3])>,
 }
 
 /// How long a click sounds a note (the web roll's tone was as short).
@@ -215,6 +218,8 @@ impl RollView {
         RollView {
             doc, focus: cx.focus_handle(), clip: None, sel: BTreeSet::new(), prefs: Prefs::default(), view: Rc::new(RefCell::new(View::default())),
             drag: None, draft: vec![], draw: false, tab: Tab::Settings, cfields, cshown: None, mix: None, last_len: 0.0, info: String::new(), said: String::new(), cursor: gpui::CursorStyle::Arrow, ptr: None, cc_draft: None, menu: None, notes_menu: None, fields, placed: Rc::new(RefCell::new(((0.0, 0.0), Geom::default()))), live: None, heard: None, heard_n: 0, zoom_back: vec![],
+            #[cfg(test)]
+            sent: vec![],
         }
     }
     /// The mix, whose playhead the Settings tab's Set takes.
@@ -254,7 +259,9 @@ impl RollView {
     fn let_go(&mut self, cx: &mut Context<Self>) {
         if let Some((track, p)) = self.heard.take() { self.send(&track, [0x80, p as u8, 0], cx); }
     }
-    fn send(&self, track: &str, d: [u8; 3], cx: &mut Context<Self>) {
+    fn send(&mut self, track: &str, d: [u8; 3], cx: &mut Context<Self>) {
+        #[cfg(test)]
+        self.sent.push((track.to_string(), d));
         if let Some(l) = self.live.as_ref().and_then(|f| f(cx)) {
             let _ = l.client.send(&applink::msg::ClientMsg::MidiNote { track: track.to_string(), d: d.to_vec() });
         }

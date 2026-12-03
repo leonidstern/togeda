@@ -215,6 +215,9 @@ public:
     // A controller played live on this track (pick 1): played by the first plug-in with the next block, at its
     // start. Any thread; the audio side never waits for it.
     void liveMidi(const uint8_t* d, size_t n);
+    // Native's live track was just switched to this chain (a piano roll preview while stopped): what comes in now
+    // is kept for its next playLive, not dropped as if nothing ran it.
+    void wakeLive();
     // Panic (Leo 2026-12-02, recs 28; Pro Tools' All MIDI Notes Off): with the next block the first plug-in gets All
     // Sound Off (CC 120), All Notes Off (CC 123) and Sustain off on all 16 channels, the notes it holds and those
     // queued are let go of, and every plug-in is reset (tails cut). Any thread; the chain is woken if stopped.

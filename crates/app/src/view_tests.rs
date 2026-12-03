@@ -443,13 +443,23 @@ fn a_click_on_a_key_or_a_note_in_the_piano_roll_sounds_it(cx: &mut TestAppContex
     let (x, y) = (g.x(project::PPQ * 2.0 + g.shift), g.y(60).expect("the note's row is in view") + g.row / 2.0);
     cx.simulate_click(point(px(origin.0 + x), px(origin.1 + y)), Modifiers::default()); // ds-ok: a test's own layout
     assert_eq!(roll.read_with(cx, |r, _| r.heard().cloned()), Some((track.clone(), 60)), "the note's pitch");
+    // What goes to the app: the key's note on, its note off before the next note's on.
+    let t = track.clone();
+    assert_eq!(roll.read_with(cx, |r, _| r.sent.clone()), vec![(t.clone(), [0x90, key as u8, 100]), (t.clone(), [0x80, key as u8, 0]), (t.clone(), [0x90, 60, 90])]);
+    // The note lets go by itself a moment later.
+    cx.executor().advance_clock(std::time::Duration::from_millis(400));
+    cx.run_until_parked();
+    assert_eq!(roll.read_with(cx, |r, _| r.sent.last().cloned()), Some((t.clone(), [0x80, 60, 0])), "the note off after 300 ms");
+    assert_eq!(roll.read_with(cx, |r, _| r.heard().cloned()), None);
     // ↑ moves the selected note a semitone, heard at its new pitch (Live).
     cx.simulate_keystrokes("up");
     assert_eq!(roll.read_with(cx, |r, _| r.heard().cloned()), Some((track.clone(), 61)), "↑ is heard");
+    let n = roll.read_with(cx, |r, _| r.sent.len());
     // Preview off: nothing sounds.
     roll.update(cx, |r, _| r.set_preview(false));
     cx.simulate_click(point(px(origin.0 + 10.), px(origin.1 + editor_core::roll::layout::RULER + g.row / 2.0)), Modifiers::default()); // ds-ok: a test's own layout
     assert_eq!(roll.read_with(cx, |r, _| r.heard().cloned()), Some((track.clone(), 61)), "Preview off: the key isn't heard");
+    assert_eq!(roll.read_with(cx, |r, _| r.sent.len()), n, "and nothing goes to the app");
 }
 
 /// Z zooms the piano roll to the selected notes and X goes back (Live; the guide's shortcut list names both).
