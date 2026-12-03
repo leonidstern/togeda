@@ -134,7 +134,7 @@ fn paint(o: Sel, b: Bounds<Pixels>, window: &mut Window, cx: &mut App) {
                     window.paint_quad(quad(r(body.0, body.1, body.2, 2.0), top, theme::c(theme::ACCENT), Edges::default(), transparent_black(), BorderStyle::default())); // ds-ok: the 2 px bar
                 }
                 Sel::MidiHandles => if midi {
-                    let hy = y + 1.0 + fade_handle_y(NAME_H) - 1.0; // as paint_fades: on the body's top edge
+                    let hy = y + fade_handle_y(NAME_H); // as paint_fades: on the body's top edge
                     handle(window, ax, hy);
                     handle(window, ax + aw, hy);
                 },
@@ -142,7 +142,7 @@ fn paint(o: Sel, b: Bounds<Pixels>, window: &mut Window, cx: &mut App) {
             }
             // The audio clip's fade handles back on top of a repainted name bar, where paint_fades put them.
             if !midi && matches!(o, Sel::NameBar | Sel::Live) && let Some((len, _)) = &c.fades {
-                let (ppb, hy) = (aw / (LEN_BARS * 4.0), y + 1.0 + fade_handle_y(NAME_H) - 1.0); // ds-ok: four beats a bar
+                let (ppb, hy) = (aw / (LEN_BARS * 4.0), y + fade_handle_y(NAME_H)); // ds-ok: four beats a bar
                 handle(window, ax + len[0] as f32 * ppb, hy);
                 handle(window, ax + aw - len[1] as f32 * ppb, hy);
             }

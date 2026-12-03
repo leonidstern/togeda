@@ -977,8 +977,8 @@ follow, add one line here in the same PR.
   color under the name bar with the notes in the track color (Bitwig/Logic), the clip's own pitch range filling the
   body (rows up to 8 px), notes as strong as their velocity, a dotted line with notches where the loop (`ml`) starts
   over, a name too long wrapping to more name-bar lines (MIDI clips; the hit test reads `DrawClip.head`). Clips fill
-  their stretch of the grid exactly, square, no gaps (Leo 2026-12-03, "fit perfectly in the grid"); a dark hairline on
-  a clip's first pixel keeps touching clips apart (audio too). Audio clips keep look D.
+  their grid cells exactly (Leo 2026-12-03, "fit perfectly in the grid", "check all alignments"): square, no gaps, no
+  lines round them, the track line under them covered, a faint seam only where one clip ends as the next starts. Audio clips keep look D.
 - Waveforms like Logic (outer peak + inner RMS); clips solid in track color
   with a darker waveform. Native app (Leo 2026-12-02, W3 on the lab, "i like filled"): the peaks as one filled,
   smoothed shape, not 2 px bars, Clip View too; the ink 75 % of the way to black (V2). Clip gain is drawn as an
