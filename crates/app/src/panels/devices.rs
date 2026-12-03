@@ -1164,6 +1164,8 @@ impl Render for DevicePanel {
         self.ask_hw(&t, cx);
         let cards = cards(&t);
         let mut row: Vec<gpui::AnyElement> = vec![];
+        // Settle a finished run before anything draws, so the chat beside its device shows it ended.
+        self.settle_blank(cx);
         // A Change with Claude chat stands right after its device; one whose device sits in a rack goes at the end.
         let changing = self.blank.as_ref().and_then(|b| b.change.as_ref()).map(|c| c.key.clone());
         let tail = changing.as_ref().is_some_and(|k| !cards.iter().any(|c| matches!(c, Card::Slot { key, .. } if key == k)));
@@ -1402,12 +1404,21 @@ mod tests {
             d.edit.ed.reply(&id, "Done: v2 has a Mix knob.", &[]);
             id
         });
-        panel.update(cx, |p, _| { let b = p.blank.as_mut().unwrap(); b.thread = Some(th); b.running = true; });
+        panel.update(cx, |p, _| { let b = p.blank.as_mut().unwrap(); b.thread = Some(th.clone()); b.running = true; });
         let words: Vec<_> = panel.read_with(cx, |p, cx| p.blank_lines(cx)).into_iter().map(|l| l.words).collect();
         assert_eq!(words[1..], ["add a Mix knob".to_string(), "Done: v2 has a Mix knob.".to_string()]);
         // The run ends (nothing working on the thread): the chat stays open for the next change, with nothing to warn.
         panel.update(cx, |p, cx| p.settle_blank(cx));
         assert_eq!(panel.read_with(cx, |p, _| p.blank.as_ref().map(|b| (b.running, b.said.clone()))), Some((false, None)));
+        // The project turned Read-only while the chat was open: Send posts nothing and says why.
+        doc.update(cx, |d, _| d.read_only = true);
+        let replies = doc.read_with(cx, |d, _| d.edit.ed.threads().iter().find(|t| t.id == th).map(|t| t.replies.len()));
+        let field = panel.read_with(cx, |p, _| p.blank.as_ref().unwrap().field.clone());
+        field.update(cx, |f, cx| f.set_text("and a softer top", cx));
+        panel.update(cx, |p, cx| p.build_blank(cx));
+        assert_eq!(doc.read_with(cx, |d, _| d.edit.ed.threads().iter().find(|t| t.id == th).map(|t| t.replies.len())), replies);
+        assert!(panel.read_with(cx, |p, _| p.blank.as_ref().and_then(|b| b.said.clone())).unwrap().contains("Read-only"));
+        doc.update(cx, |d, _| d.read_only = false);
         // The device taken off the track: the chat goes with it.
         doc.update(cx, |d, _| { d.edit.ed.remove_units(&track, &["dev1".to_string()]); d.changed_quiet(); });
         panel.update(cx, |p, cx| p.settle_blank(cx));

@@ -102,6 +102,11 @@ impl DevicePanel {
         if words.is_empty() { return; }
         let (track, midi, thread, change) = (b.track.clone(), b.midi, b.thread.clone(), b.change.clone());
         let Some(t) = self.any_track(&track, cx) else { self.blank = None; return cx.notify() };
+        // The project can turn Read-only after the chat opened (an online role read later): nothing is sent then.
+        if self.doc.read(cx).read_only {
+            if let Some(b) = self.blank.as_mut() { b.said = Some("This project is Read-only: File › Save a Copy… to build or change a device.".into()); }
+            return cx.notify();
+        }
         if !self.doc.read(cx).can_ask_agent() {
             if let Some(b) = self.blank.as_mut() { b.said = Some("Couldn't ask Claude: the project has no folder here yet.".into()); }
             return cx.notify();
@@ -200,7 +205,6 @@ impl DevicePanel {
     /// (`after` None), a change's right after its device (`after` its key), else at the end (`tail`: its device is
     /// inside a rack).
     pub(crate) fn blank_card(&mut self, track: &str, after: Option<&str>, tail: bool, window: &mut Window, cx: &mut Context<Self>) -> Option<gpui::AnyElement> {
-        if after.is_none() { self.settle_blank(cx); }
         let here = self.blank.as_ref().is_some_and(|b| b.track == track && match (&b.change, after) {
             (None, None) => true,
             (Some(c), Some(k)) => c.key == k,
