@@ -197,12 +197,13 @@ Leo always has the newest main beside the released app (Leo 2026-12-03, "can i a
 `native/` or the Cargo files. It builds **Togeda Edge** (`bundle.sh --edge`: bundle id
 `com.leonidstern.dawbridge.edge`, no Sparkle updates, engine port 47820 so it opens beside Togeda.app on 47800;
 Togeda Dev takes 47810) into a build folder kept between runs (`_work/togeda/edge-target`, so builds are
-incremental), signs it with the release's Developer ID when the secrets are there (not notarized: built here, never
-downloaded) and installs it with `.github/runner/edge-install.sh` into `/Users/Shared/Togeda Edge/` (the CI user
+incremental), signs it ad hoc (the release's Developer ID stays out of jobs on the copies pull requests share, so macOS may ask
+for the microphone again after an update) and installs it with `.github/runner/edge-install.sh` into `/Users/Shared/Togeda Edge/` (the CI user
 can't write /Applications; `/Applications/Togeda Edge.app` is a link there, made once by hand). An open Edge is never
 replaced: the build waits in `.next/` and goes in at the next merge or the half-hourly check after it's quit. The
 bundle's `TogedaCommit` names the commit. It shares the data folder, projects and plug-in scans with Togeda.app and
-never takes `~/.togeda/bin/togeda` from it. GitHub's machines never run it (only with `CI_RUNNER` = `togeda-mac`);
+never takes `~/.togeda/bin/togeda` from it; run one of the two at a time (both write `app-link.json` and
+`running.json` there). GitHub's machines never run it (only with `CI_RUNNER` = `togeda-mac`);
 Actions › Togeda Edge › Run workflow builds one by hand.
 
 ## Tests on your computer
