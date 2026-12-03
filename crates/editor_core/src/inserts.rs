@@ -248,6 +248,14 @@ pub fn hit_across(px: f32, py: f32, y0: f32, xs: &[(f32, f32)]) -> Option<(usize
 /// Where a dragged insert dropped at `px` goes on that one line: before the first box whose middle is right of it.
 pub fn place_across(px: f32, xs: &[(f32, f32)]) -> usize { xs.iter().position(|(x, w)| px < x + w / 2.0).unwrap_or(xs.len()) }
 
+/// The place among all `total` units a drop at `px` goes to on a one-line header showing the first `shown` of them:
+/// on or past the "+N" box (the hidden ones) it is after them all, at the end of the chain.
+pub fn place_across_all(px: f32, xs: &[(f32, f32)], shown: usize, total: usize) -> usize {
+    let shown = shown.min(xs.len());
+    let p = place_across(px, &xs[..shown]);
+    match xs.get(shown) { Some((x, _)) if p == shown && px >= *x => total, _ => p }
+}
+
 /// What a press at (px, py), relative to the header's top-left, lands on: the line, and whether it was the square.
 pub fn hit(px: f32, py: f32, y0: f32, lines: &[Line], indent: f32) -> Option<(usize, bool)> {
     let px = px - indent;
@@ -301,6 +309,17 @@ mod tests {
         assert_eq!(super::hit_across(95.0, 50.0, 44.0, &xs), Some((1, false)));
         assert_eq!(super::hit_across(80.0, 30.0, 44.0, &xs), None, "above the line");
         assert_eq!((super::place_across(10.0, &xs), super::place_across(70.0, &xs), super::place_across(140.0, &xs)), (0, 1, 2));
+    }
+
+    #[test]
+    fn a_drop_on_or_past_the_more_box_goes_after_the_hidden_plug_ins() {
+        // One insert shown, then "+3" for the three hidden ones: four units in all.
+        let xs = [(16.0, 60.0), (79.0, 20.0)];
+        assert_eq!(super::place_across_all(20.0, &xs, 1, 4), 0, "before the shown insert");
+        assert_eq!(super::place_across_all(60.0, &xs, 1, 4), 1, "between the shown insert and +3");
+        assert_eq!(super::place_across_all(85.0, &xs, 1, 4), 4, "on +3");
+        assert_eq!(super::place_across_all(140.0, &xs, 1, 4), 4, "past +3");
+        assert_eq!(super::place_across_all(140.0, &xs[..1], 1, 1), 1, "no hidden ones: after the last");
     }
 
     #[test]

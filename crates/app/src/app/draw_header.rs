@@ -100,8 +100,10 @@ pub(super) fn across(window: &mut Window, inserts: &[Line], x: f32, right: f32, 
     fn more_w(window: &mut Window, n: usize) -> f32 { text_width(window, &format!("+{n}"), T_MICRO) + 8.0 }
     let mut cx0 = x;
     for (k, l) in inserts.iter().enumerate() {
-        let w = (text_width(window, &l.name, T_XS).ceil() + inserts::NAME_X + 2.0).min(right - x);
+        let mut w = (text_width(window, &l.name, T_XS).ceil() + inserts::NAME_X + 2.0).min(right - x);
         let left = inserts.len() - k - 1;
+        // The first insert always shows, cut short so the "+N" after it still fits.
+        if k == 0 && left > 0 { w = w.min(right - x - 3.0 - more_w(window, left)); }
         let need = if left > 0 { w + 3.0 + more_w(window, left) } else { w };
         if cx0 + need > right && k > 0 {
             let n = inserts.len() - k;

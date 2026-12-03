@@ -248,7 +248,9 @@ impl Timeline {
         if t.vca { return None; }
         let (ins, across): (Vec<inserts::Line>, Vec<(f32, f32)>) = self.data.painted.lock().unwrap().get(&key).map_or((vec![], vec![]), |p| (inserts::inserts_in(&p.lines).to_vec(), p.across.clone()));
         let y0 = self.lines_y0(&key);
-        let place = if on_lanes { ins.len() } else if !across.is_empty() { inserts::place_across(x, &across[..ins.len().min(across.len())]) } else { inserts::place_at(y - top, y0, &ins) };
+        // Lanes and the "+N" box (plug-ins a short header hides) drop after every unit, not after the shown ones.
+        let total = inserts::units(&t).len();
+        let place = if on_lanes { total } else if !across.is_empty() { inserts::place_across_all(x, &across, ins.len(), total) } else { inserts::place_at(y - top, y0, &ins) };
         Some(InsOver { track: t.id.clone(), key, place })
     }
     /// Live's drop area: under the last track (not on Main), where a dropped plug-in or card makes a new track.
