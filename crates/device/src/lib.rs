@@ -149,30 +149,30 @@ const KINDS: &[Kind] = &[
     Kind { name: "delay", option: Some(("max_ms", MS, "1000")), inputs: &[("input", "in"), ("time", "250"), ("feedback", "0")], cost: 11.0, about: "delay, time in ms (max_ms up to 20000); the only block that may feed back into itself" },
     Kind { name: "allpass", option: Some(("max_ms", MS, "100")), inputs: &[("input", "in"), ("time", "10"), ("g", "0.5")], cost: 8.0, about: "Schroeder allpass, time in ms (max_ms up to 1000)" },
     Kind { name: "comb", option: Some(("max_ms", MS, "100")), inputs: &[("input", "in"), ("time", "10"), ("feedback", "0.5"), ("damp", "0")], cost: 9.0, about: "feedback comb with damping, time in ms (max_ms up to 1000)" },
-    Kind { name: "lfo", option: Some(("shape", &["sine", "tri", "saw", "square", "random"], "sine")), inputs: &[("rate", "1"), ("beats", "0"), ("phase", "0")], cost: 7.0, about: "-1..1; rate in Hz, or one cycle every `beats` quarter notes when beats > 0" },
-    Kind { name: "env", option: None, inputs: &[("gate", "0"), ("attack", "10"), ("decay", "100"), ("sustain", "0.7"), ("release", "200")], cost: 4.0, about: "ADSR 0..1 while gate > 0.5, times in ms" },
+    Kind { name: "lfo", option: Some(("shape", &["sine", "tri", "saw", "square", "random"], "sine")), inputs: &[("rate", "1"), ("beats", "0"), ("phase", "0")], cost: 12.0, about: "-1..1; rate in Hz, or one cycle every `beats` quarter notes when beats > 0" },
+    Kind { name: "env", option: None, inputs: &[("gate", "0"), ("attack", "10"), ("decay", "100"), ("sustain", "0.7"), ("release", "200")], cost: 7.0, about: "ADSR 0..1 while gate > 0.5, times in ms" },
     Kind { name: "follower", option: None, inputs: &[("input", "in"), ("attack", "5"), ("release", "100")], cost: 6.0, about: "level 0..1 of the input (both channels), times in ms" },
     Kind { name: "saturate", option: Some(("type", &["soft", "hard", "tube"], "soft")), inputs: &[("input", "in"), ("drive", "0")], cost: 8.0, about: "drive in dB" },
     Kind { name: "compress", option: None, inputs: &[("input", "in"), ("key", "in"), ("threshold", "-18"), ("ratio", "4"), ("attack", "10"), ("release", "100"), ("makeup", "0")], cost: 15.0, about: "compressor, key is what it listens to (dB, ms)" },
     Kind { name: "sh", option: None, inputs: &[("input", "in"), ("trigger", "0")], cost: 2.0, about: "sample and hold on each rise of trigger above 0.5" },
     Kind { name: "slew", option: None, inputs: &[("input", "in"), ("ms", "10")], cost: 6.0, about: "smooths changes over ms" },
-    Kind { name: "noise", option: Some(("color", &["white", "pink", "brown", "blue", "violet"], "white")), inputs: &[], cost: 5.0, about: "noise -1..1: white, pink (-3 dB an octave), brown (-6), blue (+3), violet (+6)" },
-    Kind { name: "osc", option: Some(("shape", &["sine", "tri", "saw", "square"], "saw")), inputs: &[("freq", "440"), ("pw", "0.5"), ("phase", "0"), ("sync", "0"), ("drift", "0")], cost: 7.0, about: "oscillator -1..1 without aliasing, freq in Hz (in an instrument: freq = \"freq\"), pw the square's width, phase added in cycles (FM), sync a leader's Hz it starts over at (0 off), drift 0..1 an analog wander up to ±15 cents" },
-    Kind { name: "fm", option: None, inputs: &[("freq", "440"), ("ratio", "1"), ("index", "1"), ("feedback", "0")], cost: 11.0, about: "two-operator FM: a sine at freq whose phase a sine at freq × ratio moves by index (0..20); feedback (0..1) feeds the modulator into itself" },
-    Kind { name: "pluck", option: None, inputs: &[("freq", "220"), ("trig", "1"), ("decay", "2"), ("tone", "0.5")], cost: 6.0, about: "plucked string (Karplus-Strong): plucked on each rise of trig above 0.5 (in an instrument: trig = \"gate\"), decay in s, tone 0 dark .. 1 bright" },
+    Kind { name: "noise", option: Some(("color", &["white", "pink", "brown", "blue", "violet"], "white")), inputs: &[], cost: 6.0, about: "noise -1..1: white, pink (-3 dB an octave), brown (-6), blue (+3), violet (+6)" },
+    Kind { name: "osc", option: Some(("shape", &["sine", "tri", "saw", "square"], "saw")), inputs: &[("freq", "440"), ("pw", "0.5"), ("phase", "0"), ("sync", "0"), ("drift", "0")], cost: 17.0, about: "oscillator -1..1 without aliasing, freq in Hz (in an instrument: freq = \"freq\"), pw the square's width, phase added in cycles (FM), sync a leader's Hz it starts over at (0 off), drift 0..1 an analog wander up to ±15 cents" },
+    Kind { name: "fm", option: None, inputs: &[("freq", "440"), ("ratio", "1"), ("index", "1"), ("feedback", "0")], cost: 17.0, about: "two-operator FM: a sine at freq whose phase a sine at freq × ratio moves by index (0..20); feedback (0..1) feeds the modulator into itself" },
+    Kind { name: "pluck", option: None, inputs: &[("freq", "220"), ("trig", "1"), ("decay", "2"), ("tone", "0.5")], cost: 9.0, about: "plucked string (Karplus-Strong): plucked on each rise of trig above 0.5 (in an instrument: trig = \"gate\"), decay in s, tone 0 dark .. 1 bright" },
     Kind { name: "impulse", option: None, inputs: &[("trig", "0"), ("rate", "0")], cost: 4.0, about: "1 for one sample on each rise of trig above 0.5, and rate times a second when rate > 0; else 0 (rings pluck, resonator, filters)" },
     Kind { name: "resonator", option: None, inputs: &[("input", "in"), ("freq", "220"), ("decay", "1")], cost: 6.0, about: "one tuned mode rung by input (an impulse, noise, a sound): rings at freq for decay s; stack several at chosen ratios for bells, bars and plates" },
     Kind { name: "sample", option: Some(("sample", SMP, "")), inputs: &[("trig", "1"), ("speed", "1"), ("start", "0"), ("loop", "0")], cost: 4.0, about: "plays a sample from start (0..1 of it) at speed (1 its own pitch, 2 an octave up, negative backwards), again on each rise of trig above 0.5 (in an instrument: trig = \"gate\", speed = \"freq / 261.63\" plays it at its pitch on C4); loop 1 goes round" },
     Kind { name: "grain", option: Some(("sample", SMP, "")), inputs: &[("pos", "0.5"), ("size", "80"), ("density", "20"), ("speed", "1"), ("spray", "0.05"), ("spread", "0.5")], cost: 17.0, about: "granular: grains of size ms from pos (0..1 of the sample), density a second (up to 16 at once), speed their pitch, spray how far pos wanders, spread how wide they go; source = \"<a record block>\" instead of a sample plays what that record takes, live: pos is then how far behind its write head (0..1 of its seconds), and grains keep clear of the head (a granular delay; rec 0 freezes it)" },
     Kind { name: "wavetable", option: Some(("sample", SMP, "")), inputs: &[("freq", "440"), ("pos", "0"), ("phase", "0")], cost: 6.0, about: "wavetable oscillator: the sample cut into 2048-sample cycles, pos (0..1) morphs through them, freq in Hz, phase added in cycles" },
-    Kind { name: "morph", option: None, inputs: &[("freq", "440"), ("pos", "0"), ("pw", "0.5"), ("phase", "0")], cost: 7.0, about: "oscillator that morphs sine → tri → saw → square as pos goes 0..1" },
-    Kind { name: "unison", option: Some(("shape", &["sine", "tri", "saw", "square"], "saw")), inputs: &[("freq", "440"), ("voices", "5"), ("detune", "20"), ("spread", "0.7")], cost: 32.0, about: "1-8 oscillators detuned across detune cents and spread (0..1) across the sides, free-running" },
-    Kind { name: "harmonia", option: Some(("shape", &["sine", "tri", "saw", "square"], "saw")), inputs: &[("freq", "440"), ("a", "7"), ("b", "12"), ("c", "-12"), ("mix", "0.5")], cost: 15.0, about: "an oscillator and three more a, b and c semitones away (chords and octaves from one note), mix their level" },
+    Kind { name: "morph", option: None, inputs: &[("freq", "440"), ("pos", "0"), ("pw", "0.5"), ("phase", "0")], cost: 10.0, about: "oscillator that morphs sine → tri → saw → square as pos goes 0..1" },
+    Kind { name: "unison", option: Some(("shape", &["sine", "tri", "saw", "square"], "saw")), inputs: &[("freq", "440"), ("voices", "5"), ("detune", "20"), ("spread", "0.7")], cost: 37.0, about: "1-8 oscillators detuned across detune cents and spread (0..1) across the sides, free-running" },
+    Kind { name: "harmonia", option: Some(("shape", &["sine", "tri", "saw", "square"], "saw")), inputs: &[("freq", "440"), ("a", "7"), ("b", "12"), ("c", "-12"), ("mix", "0.5")], cost: 19.0, about: "an oscillator and three more a, b and c semitones away (chords and octaves from one note), mix their level" },
     Kind { name: "ringmod", option: None, inputs: &[("input", "in"), ("freq", "200"), ("mix", "1")], cost: 6.0, about: "input times a sine at freq: bells, robots, tremolo below 20 Hz" },
     Kind { name: "freqshift", option: None, inputs: &[("input", "in"), ("shift", "100"), ("mix", "1")], cost: 17.0, about: "moves every partial by shift Hz (-/+): inharmonic, barber-pole in a delay's feedback" },
     Kind { name: "crush", option: None, inputs: &[("input", "in"), ("bits", "8"), ("rate", "11025"), ("mix", "1")], cost: 6.0, about: "bit and rate reduction: bits 1..16 (fractions too), rate in Hz" },
     Kind { name: "stages", option: None, inputs: &[("gate", "0"), ("t1", "10"), ("l1", "1"), ("t2", "200"), ("l2", "0.4"), ("t3", "400"), ("l3", "0.7"), ("release", "300"), ("loop", "0")], cost: 3.0, about: "envelope of three timed stages (t ms to level l) while gate > 0.5, the last level held (or loop 1 goes round), release ms to 0" },
-    Kind { name: "chaos", option: Some(("type", &["lorenz", "logistic"], "lorenz")), inputs: &[("rate", "1"), ("amount", "0.8")], cost: 5.0, about: "-1..1 that never repeats: lorenz wanders smoothly, logistic steps rate times a second; amount 0 settles, 1 is wild" },
+    Kind { name: "chaos", option: Some(("type", &["lorenz", "logistic"], "lorenz")), inputs: &[("rate", "1"), ("amount", "0.8")], cost: 7.0, about: "-1..1 that never repeats: lorenz wanders smoothly, logistic steps rate times a second; amount 0 settles, 1 is wild" },
     Kind { name: "table", option: Some(("table", TBL, "")), inputs: &[("at", "beat * 4"), ("glide", "0")], cost: 5.0, about: "a [tables] list's value at index at (wraps round; at = \"beat * 4\" steps each sixteenth), glide 0 steps, 1 slides to the next" },
     Kind { name: "record", option: Some(("seconds", &[], "4")), inputs: &[("input", "in"), ("rec", "0"), ("speed", "1"), ("start", "0")], cost: 3.0, about: "records input while rec > 0.5 (up to seconds, the option, 0.1..120), then loops what it took from start (0..1 of it) at speed (negative backwards); while recording it plays the input; one a grain reads (source) records round and round, keeping the last seconds" },
     Kind { name: "history", option: None, inputs: &[("input", "0")], cost: 3.0, about: "its input one sample ago: feedback with no delay's length (your own filters, feedback FM); blocks may read each other through it" },
@@ -894,7 +894,9 @@ fn midi_namer(n: &str, pidx: &BTreeMap<&str, usize>, bidx: &BTreeMap<&str, usize
 
 /// The CPU model, in ns a sample (both channels) on the Mac the numbers were measured on (Mac Studio M5 Max,
 /// togeda-render device, 2026-12-03; fitted to the 31 sounding devices of the two agent rounds, 24 of them within
-/// ±25 % of `device test`): each block's own cost (`Kind::cost`, measured with constant inputs, × KIND_SCALE +
+/// ±25 % of `device test`; sources raised 2026-12-03 from per-block runs: an osc costs what a filter does, an lfo
+/// more, and the 35 sounding test devices keep 30 within 25 % of their median while the 10-sine instrument goes from
+/// 0.71 to 0.82 of it): each block's own cost (`Kind::cost`, measured with constant inputs, × KIND_SCALE +
 /// NODE_NS), and each input as the engine works it out: a number or a knob-only part costs nothing a sample (worked
 /// out once a block, or while a knob glides; a gain or mix of knobs only counts as a knob), an input that reads no
 /// channel's own values (in, sidechain, channel, blocks) once, any other once for each channel. An evaluation costs
@@ -1689,6 +1691,19 @@ out = { kind = \"mix\", dry = \"sq\", wet = \"verb * mix + voices_out * 0\" }\n"
         assert!(q.unused_blocks().is_empty(), "{:?}", q.unused_blocks());
         let a = read("name = \"A\"\nkind = \"midi\"\n[arp]\n").unwrap();
         assert!(a.unused_blocks().is_empty(), "{:?}", a.unused_blocks());
+    }
+    #[test]
+    fn many_oscillators_cost_what_they_measure() {
+        // Loop 2's additive instrument: 10 sines a voice, 6 voices, measured 17-23 % with all voices sounding (the
+        // estimate said 11.6). An oscillator costs about what a filter does (togeda-render device, 2026-12-03).
+        let parts: String = (1..=10).map(|k| format!("p{k} = {{ kind = \"osc\", shape = \"sine\", freq = \"min(freq * {k}, 20000)\" }}\n")).collect();
+        let sum: Vec<String> = (1..=10).map(|k| format!("p{k}")).collect();
+        let d = read(&format!("name = \"A\"\nkind = \"instrument\"\nvoices = 6\n[blocks]\namp = {{ kind = \"env\", gate = \"gate\" }}\n{parts}out = {{ kind = \"gain\", input = \"({}) * amp * 0.05\" }}\n", sum.join(" + "))).unwrap();
+        let pct = d.cost_ns / BUDGET_NS * 5.0;
+        assert!(pct > 8.5, "{pct}");
+        let one = read("name = \"O\"\n[blocks]\no = { kind = \"osc\", freq = 220 }\nout = { kind = \"gain\", input = \"in + o\" }\n").unwrap().cost_ns;
+        let flt = read("name = \"F\"\n[blocks]\no = { kind = \"filter\", cutoff = 220 }\nout = { kind = \"gain\", input = \"in + o\" }\n").unwrap().cost_ns;
+        assert!(one >= flt, "an osc {one} ns, a filter {flt} ns");
     }
     #[test]
     fn knob_only_maths_is_charged_once_a_block_not_each_sample() {
