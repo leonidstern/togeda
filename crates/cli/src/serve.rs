@@ -101,9 +101,11 @@ fn wants_stdin(argv: &[String]) -> bool {
 
 /// A command that finds no server of its bundle starts one in the background (it ends after 30 idle minutes, or once
 /// the binary is rebuilt) and runs here meanwhile; the next commands go through it. Not when one of another setting
-/// runs, nor with TOGEDA_NO_SERVE=1 or TOGEDA_AUTOSERVE=0.
+/// runs, nor with TOGEDA_NO_SERVE=1 or TOGEDA_AUTOSERVE=0, nor for a command that needs no project (`device check`,
+/// `test`, `blocks`: a file check would leave a server up for its idle minutes).
 pub fn start_serve(argv: &[String]) {
     let Some(first) = argv.first() else { return };
+    if no_project(argv) { return; }
     if set_in_env("TOGEDA_NO_SERVE") || std::env::var("TOGEDA_AUTOSERVE").is_ok_and(|v| v == "0") || LOCAL.contains(&first.as_str()) || ["help", "guide", "--help", "-h"].contains(&first.as_str()) { return; }
     let b = bundle();
     if live_serve(&b).is_some() { return; }
@@ -124,6 +126,11 @@ pub fn start_serve(argv: &[String]) {
         c.spawn().map(|_| ())
     })();
     if spawned.is_err() { let _ = std::fs::remove_file(&starting); }
+}
+
+/// A command that reads a device file or prints a list, never a project.
+fn no_project(argv: &[String]) -> bool {
+    argv.first().is_some_and(|c| c == "device") && argv.get(1).is_some_and(|v| ["check", "test", "blocks"].contains(&v.as_str()))
 }
 
 // ---------- the server ----------

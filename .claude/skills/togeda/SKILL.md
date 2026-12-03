@@ -324,7 +324,7 @@ out = { kind = "mix", dry = "in", wet = "sat * db(-duck * env * 4)" }
   output's range and cycle in beats, each display's range, a MIDI device's notes (start, pitch, velocity,
   length). `--set depth=12 --set mode=Tape` tries other knob settings, `--bpm` another tempo, `--out x.wav`
   writes what it played (32-bit float, at the `--in` file's rate, else 48 kHz; `--sr 96000` plays it at another; a MIDI device's notes as
-  `.mid` or JSON). Run test after every change and fix every `!` line before you add it.
+  `.mid` or JSON). Run test after every change and fix every `!` line before you add it. Neither check nor test opens a project or starts a background serve.
 - Stereo: every block runs once per channel with `in` that channel's input. `left` and `right` read the
   input's two sides from either channel, `channel` is 0 on the left and 1 on the right: mid/side is `mid =
   (left + right) / 2`, `side = (left - right) / 2`, back out `mid + side * (1 - 2 * channel)`; a widener can

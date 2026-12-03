@@ -1383,7 +1383,7 @@ Args keep every flag in order (`order`) for the repeated --choice/--hint.
 **Round 3** (Leo 2026-11-29, "recs" then "add" on the headless speed outline, options 1-4; headless-speed-test):
 1. Serve starts by itself (`client.mjs` `startServe`): a command that finds no serve of its bundle starts one
    in the background (`serve --auto --idle 30`, its log in `~/.togeda/serve-<bundle hash>.log`, one launcher at a
-   time through `.starting`) and runs here meanwhile; the next ones go through it (`info` 116 → 43 ms in a cloud
+   time through `.starting`) and runs here meanwhile (not `device check`/`test`/`blocks`, which need no project: loop 3); the next ones go through it (`info` 116 → 43 ms in a cloud
    container). An auto serve ends once no launcher can reach it: after 30 minutes without a command (`TOGEDA_SERVE_IDLE`;
    a warm-up doesn't count), once its bundle is rebuilt, or once its note is gone or names another serve (a test's
    throwaway HOME deleted: Leo's Mac had 8 such serves, hours old, 2026-11-30). Only a running command holds it, and no
