@@ -109,7 +109,6 @@ fn comment_with_blank_words_or_a_bad_bar_or_unknown_track_fails_and_saves_nothin
 }
 
 // CMA-10, CMA-11, COL-1
-#[ignore = "gap COL-1 (G4): usage errors exit 1, not 2 (empty words, bad bar, --fx without --track, bad --spot, reply without id, --cut, reply choices and --recommend)"]
 #[test]
 fn usage_errors_exit_2_and_a_missing_thing_exits_3() {
     let e = Env::new("col1");
@@ -190,7 +189,6 @@ fn comment_on_notes_of_an_audio_clip_or_unknown_clip_is_refused_and_saves_nothin
 }
 
 // CMA-6
-#[ignore = "gap CMA-6 (G5): an unknown note id exits 1, not 3"]
 #[test]
 fn comment_on_an_unknown_note_id_exits_3() {
     let e = Env::new("cma6c");
@@ -247,7 +245,6 @@ fn comment_on_a_plug_in_that_is_not_there_fails_and_saves_nothing() {
 }
 
 // CMA-7
-#[ignore = "gap CMA-7 (G4/G5): --fx without --track exits 1 (want 2), a missing plug-in exits 1 (want 3)"]
 #[test]
 fn comment_on_a_plug_in_has_usage_and_not_found_exit_codes() {
     let e = Env::new("cma7c");

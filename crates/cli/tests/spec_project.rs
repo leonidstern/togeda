@@ -522,7 +522,6 @@ fn project_links_find_the_folder_by_the_apps_index_first() {
 
 // G-36
 #[test]
-#[ignore = "gap G-36: a link with no folder here exits 5 (busy) because its words say \"try again\""]
 fn a_link_with_no_folder_here_is_not_found_and_says_to_open_it_in_the_app() {
     let sb = Sb::new("g36");
     let r = sb.run(&["info", "togeda://project/00000000-0000-4000-8000-0000000000aa/x"]).code(3);
@@ -531,7 +530,6 @@ fn a_link_with_no_folder_here_is_not_found_and_says_to_open_it_in_the_app() {
 
 // G-37
 #[test]
-#[ignore = "gap G-37: a share link exits 1, not 2"]
 fn a_share_link_is_refused_as_usage() {
     let sb = Sb::new("g37");
     let r = sb.run(&["info", "https://studio.togeda.app/p/Some-Name/ABCDEFGHIJKLMNOP"]).code(2);
@@ -677,7 +675,6 @@ fn help_for_a_command_prints_its_usage_and_help_indented() {
 
 // HELP-3
 #[test]
-#[ignore = "gap HELP-3: `help <unknown>` exits 0"]
 fn help_for_an_unknown_command_exits_2() {
     let sb = Sb::new("help3");
     let r = sb.run(&["help", "nope"]).code(2);
@@ -1127,7 +1124,6 @@ fn diff_runs_n_goes_back_n_named_runs() {
 
 // DIFF-2
 #[test]
-#[ignore = "gap DIFF-2: `diff --runs x` exits 1, not 2"]
 fn diff_runs_with_a_non_number_is_usage() {
     let sb = Sb::new("diff2b");
     let p = sb.new_project("p");

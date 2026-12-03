@@ -350,9 +350,6 @@ Like: Bitwig and Studio One's DAWproject export (Pro Tools users go through AAF 
 ## Gaps
 
 - COM-2: `1.5` and `1.1.5` are accepted and roll into the next beat or bar (`section 1.5 A` lands at 2.1.1).
-- COM-8: argument errors exit 1, not 2: bad bar positions, `move` without `--at`/`--track`, `copy` without
-  `--at`, `split` without a mode, `trim` without a flag, `cut` without a range, `time` without flags, `gain`/
-  `mix`/`warp`/`tempo` bad values, `fade` with nothing to do, `export` without a format.
 - COM-9: the command's own reason is lost to `nothing changed`: `heal` with nothing to heal, `scene --clear` on an
   empty slot, `strip` with nothing to strip, `trim --slip` at the file's edge.
 - COM-10/IMP-10: `import --dry-run` and `reverse --dry-run` copy or write files into Audio Files; `import` with a

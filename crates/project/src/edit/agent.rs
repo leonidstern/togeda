@@ -24,12 +24,12 @@ pub fn comment_id(now: f64) -> String {
 impl Editor {
     fn thread_map(&self, id: &str) -> Result<LoroMap> {
         let found = self.comments.as_ref().and_then(|c| match c.get_map("comments").get(id) { Some(ValueOrContainer::Container(Container::Map(m))) => Some(m), _ => None });
-        found.ok_or_else(|| anyhow!("no comment \"{id}\" (togeda comments lists them)"))
+        found.ok_or_else(|| crate::link::CliError("not_found", format!("no comment \"{id}\" (togeda comments lists them)")).into())
     }
     /// A new comment from an agent (comments.ts addComment). Returns its id.
     pub fn agent_comment(&mut self, by: &str, body: &str, anchor: &Value, suggest: bool) -> Result<String> {
         let text = utf16_prefix(body.trim(), 4000);
-        if text.is_empty() { bail!("comment: some words to say"); }
+        if text.is_empty() { return Err(crate::link::CliError("usage", "comment: some words to say".into()).into()); }
         let id = comment_id(self.now());
         let at = self.now();
         let heard = llist(self.doc.state_frontiers().iter().map(|f| lobj(vec![("peer", LoroValue::from(f.peer.to_string())), ("counter", LoroValue::I64(f.counter as i64))])).collect());
@@ -52,9 +52,9 @@ impl Editor {
     /// An answer in a thread under the agent's name (comments.ts replyTo).
     pub fn agent_reply(&mut self, by: &str, id: &str, body: &str, resolve: bool, choices: &[(String, Option<String>)], recommend: Option<usize>) -> Result<String> {
         let text = utf16_prefix(body.trim(), 4000);
-        if text.is_empty() { bail!("reply: some words to say"); }
-        if choices.len() == 1 || choices.len() > 6 { bail!("reply: 2 to 6 --choice"); }
-        if !choices.is_empty() && resolve { bail!("reply: a question with choices stays open (no --done)"); }
+        if text.is_empty() { return Err(crate::link::CliError("usage", "reply: some words to say".into()).into()); }
+        if choices.len() == 1 || choices.len() > 6 { return Err(crate::link::usage("reply: 2 to 6 --choice")); }
+        if !choices.is_empty() && resolve { return Err(crate::link::usage("reply: a question with choices stays open (no --done)")); }
         let t = self.thread_map(id)?;
         let at = self.now();
         let rid = comment_id(at);
@@ -91,7 +91,7 @@ impl Editor {
     /// What the agent is on in a thread (`reply --progress`).
     pub fn agent_progress(&mut self, by: &str, id: &str, text: &str) -> Result<String> {
         let line = utf16_prefix(text.trim(), 300);
-        if line.is_empty() { bail!("reply --progress: what you're on now"); }
+        if line.is_empty() { return Err(crate::link::usage("reply --progress: what you're on now")); }
         let t = self.thread_map(id)?;
         let at = self.now();
         t.insert("progress", lobj(vec![("by", LoroValue::from(format!("agent:{by}"))), ("text", LoroValue::from(line.as_str())), ("at", lnum(at))]))?;

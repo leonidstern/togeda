@@ -39,7 +39,7 @@ fn need(o: &Open) -> Result<Cur> {
     if let Some(v) = video_of(o) {
         if v["code"].as_str() != Some("cut") { bail!("the picture is {}, not a cut list: togeda video … add <video> on a project with no picture starts one (or file <list.cut>)", v["name"].as_str().unwrap_or("")); }
     }
-    current(o)?.ok_or_else(|| anyhow!("the project has no cut list yet: togeda video <project> add <video> starts one"))
+    current(o)?.ok_or_else(|| anyhow::Error::from(crate::ops_project::CliError("not_found", "the project has no cut list yet: togeda video <project> add <video> starts one".into())))
 }
 /// Writes the list into the project (one text, the window plays it on the same frame) and its copy into Picture/.
 fn store(o: &mut Open, agent: &str, cur: Option<&Cur>, list: &CutList, name: Option<&str>) -> Result<()> {
@@ -619,7 +619,7 @@ pub fn video(o: &mut Open, a: &Args) -> Result<Out> {
     if sub == "schema" { read(o); return text(include_str!("data/schema_video.json").trim_end_matches('\n').to_string()); }
     if sub == "file" {
         let p = arg(0).map(str::to_string).or_else(|| fstr(a, "file")).unwrap_or_default();
-        if p.is_empty() || !resolve(&p).exists() { bail!("usage: togeda video <project> file <list.cut>"); }
+        if p.is_empty() || !resolve(&p).exists() { return Err(crate::util::usage("usage: togeda video <project> file <list.cut>")); }
         let list = parse_cut(&std::fs::read_to_string(resolve(&p))?).map_err(|e| anyhow!(e))?;
         let cur = current(o)?;
         let name = cur.as_ref().map(|c| c.name.clone()).unwrap_or_else(|| if p.to_lowercase().ends_with(".cut") { basename(Path::new(&p)) } else { "Cut.cut".into() });
@@ -629,7 +629,7 @@ pub fn video(o: &mut Open, a: &Args) -> Result<Out> {
     if sub == "add" {
         let src = arg(0).map(resolve).unwrap_or_default();
         let src_s = src.to_string_lossy().to_string();
-        if arg(0).is_none() || !src.exists() || !is_video(&src_s) { bail!("usage: togeda video <project> add <video.mov|mp4> [--in s] [--out s] [--at t] [--xf s]"); }
+        if arg(0).is_none() || !src.exists() || !is_video(&src_s) { return Err(crate::util::usage("usage: togeda video <project> add <video.mov|mp4> [--in s] [--out s] [--at t] [--xf s]")); }
         let name = basename(&src);
         let dest = o.dir.join("Picture").join(&name);
         if !dry() && resolve(&src_s) != resolve(&dest.to_string_lossy()) && !(dest.exists() && std::fs::metadata(&dest)?.len() == std::fs::metadata(&src)?.len()) {
@@ -705,14 +705,14 @@ pub fn video(o: &mut Open, a: &Args) -> Result<Out> {
     let mut list = c.list.clone();
     if sub == "set" || sub == "remove" || sub == "move" {
         let what = arg(0).unwrap_or("");
-        if what != "shot" && what != "layer" { bail!("usage: togeda video <project> {sub} shot|layer <n> …"); }
+        if what != "shot" && what != "layer" { return Err(crate::util::usage(format!("usage: togeda video <project> {sub} shot|layer <n> …"))); }
         let arr_ = if what == "shot" { &mut list.shots } else { &mut list.layers };
         let i = index(arg(1), arr_.len(), what)?;
         if sub == "remove" { arr_.remove(i); }
         else if sub == "move" { let to = index(arg(2), arr_.len(), what)?; let x = arr_.remove(i); arr_.insert(to, x); }
         else {
             let kv = pairs(o, &args[2.min(args.len())..])?;
-            if kv.is_empty() { bail!("set: key=value, like x=0.5 or in=3.2"); }
+            if kv.is_empty() { return Err(crate::util::usage("set: key=value, like x=0.5 or in=3.2")); }
             let mut next = arr_[i].clone();
             for (k, v) in &kv { match v { Some(v) => jset(&mut next, k, v.clone()), None => jdel(&mut next, k) } }
             arr_[i] = next;
@@ -724,7 +724,7 @@ pub fn video(o: &mut Open, a: &Args) -> Result<Out> {
     if sub == "layer" || sub == "title" {
         let mut kv: Pairs = if sub == "title" { vec![("kind".into(), Some(s("text"))), ("text".into(), arg(0).map(s))] } else { vec![("kind".into(), arg(0).map(s))] };
         for (k, v) in pairs(o, &args[1.min(args.len())..])? { match kv.iter().position(|e| e.0 == k) { Some(p) => kv[p].1 = v, None => kv.push((k, v)) } }
-        if sub == "title" && arg(0).is_none_or(str::is_empty) { bail!("usage: togeda video <project> title \"<words>\" --from t --to t"); }
+        if sub == "title" && arg(0).is_none_or(str::is_empty) { return Err(crate::util::usage("usage: togeda video <project> title \"<words>\" --from t --to t")); }
         let put = |kv: &mut Pairs, k: &str, v: J| match kv.iter().position(|e| e.0 == k) { Some(p) => kv[p].1 = Some(v), None => kv.push((k.to_string(), Some(v))) };
         if a.has("from") { let t = time_of(o, &fany(a, "from"))?; put(&mut kv, "from", n(t)); }
         if a.has("to") { let t = time_of(o, &fany(a, "to"))?; put(&mut kv, "to", n(t)); }
@@ -741,8 +741,8 @@ pub fn video(o: &mut Open, a: &Args) -> Result<Out> {
         let i = index(arg(0), list.layers.len(), "layer")?;
         let kv = pairs(o, &args[1.min(args.len())..])?;
         let tv = kv.iter().find(|e| e.0 == "t").and_then(|e| e.1.clone());
-        let Some(tv) = tv else { bail!("key: t=<seconds from the layer's start> and the values, like t=0 opacity=0 then t=0.5 opacity=1") };
-        for (k, _) in &kv { if k != "t" && k != "ease" && !KEY_PROPS.contains(&k.as_str()) { bail!("key: {k} isn't keyable ({})", KEY_PROPS.join(", ")); } }
+        let Some(tv) = tv else { return Err(crate::util::usage("key: t=<seconds from the layer's start> and the values, like t=0 opacity=0 then t=0.5 opacity=1")) };
+        for (k, _) in &kv { if k != "t" && k != "ease" && !KEY_PROPS.contains(&k.as_str()) { return Err(crate::util::usage(format!("key: {k} isn't keyable ({})", KEY_PROPS.join(", ")))); } }
         let tn = to_number(&tv);
         let l = &mut list.layers[i];
         let old_keys: Vec<J> = jarr(l, "keys").cloned().unwrap_or_default();
@@ -769,7 +769,7 @@ pub fn video(o: &mut Open, a: &Args) -> Result<Out> {
         if sub == "follow" {
             let i = index(arg(0), list.layers.len(), "layer")?;
             let (prop, by, amount) = (arg(1).unwrap_or(""), arg(2).unwrap_or(""), arg(3).map_or(f64::NAN, js_number));
-            if arg(1).is_none() || !KEY_PROPS.contains(&prop) || by.is_empty() || !amount.is_finite() { bail!("usage: togeda video <project> follow <layer> <{}> <loudness|low|mid|high> <amount> [--mix <wav>]", KEY_PROPS.join("|")); }
+            if arg(1).is_none() || !KEY_PROPS.contains(&prop) || by.is_empty() || !amount.is_finite() { return Err(crate::util::usage(format!("usage: togeda video <project> follow <layer> <{}> <loudness|low|mid|high> <amount> [--mix <wav>]", KEY_PROPS.join("|")))); }
             if list.env_of(by).is_none() { bail!("no envelope {by} yet: --mix <wav> makes loudness, low, mid and high"); }
             let l = &mut list.layers[i];
             let mut f: Vec<J> = jarr(l, "follow").cloned().unwrap_or_default().into_iter().filter(|x| !(jstr(x, "prop") == Some(prop) && jstr(x, "by") == Some(by))).collect();
@@ -783,7 +783,7 @@ pub fn video(o: &mut Open, a: &Args) -> Result<Out> {
     if sub == "grid" {
         read(o);
         let by = fstr(a, "by").unwrap_or_else(|| "bar".into());
-        let Some(g) = grid_by(&by) else { bail!("--by bar, beat, half or cue") };
+        let Some(g) = grid_by(&by) else { return Err(crate::util::usage("--by bar, beat, half or cue")) };
         let from = match arg(0) { Some(x) if !x.is_empty() => time_of(o, x)?, _ => 0.0 };
         let to = match arg(1) { Some(x) if !x.is_empty() => time_of(o, x)?, _ => cut_length(&list, &place_shots(&list)) };
         let pts: Vec<GPoint> = grid_of(o, g, to).into_iter().filter(|x| x.t >= from - 1e-6 && x.t <= to + 1e-6).collect();
@@ -793,8 +793,8 @@ pub fn video(o: &mut Open, a: &Args) -> Result<Out> {
     if sub == "snap" {
         let by = fstr(a, "to").unwrap_or_else(|| "beat".into());
         let what = fstr(a, "what").unwrap_or_else(|| "all".into());
-        let Some(g) = grid_by(&by) else { bail!("--to bar, beat, half or cue") };
-        if !["cuts", "layers", "keys", "all"].contains(&what.as_str()) { bail!("--what cuts, layers, keys or all"); }
+        let Some(g) = grid_by(&by) else { return Err(crate::util::usage("--to bar, beat, half or cue")) };
+        if !["cuts", "layers", "keys", "all"].contains(&what.as_str()) { return Err(crate::util::usage("--what cuts, layers, keys or all")); }
         let max = match fnum(a, "max") { Some(m) => m.max(0.0), None => if g == Grid::Bar || g == Grid::Cue { 0.5 } else { 0.25 } };
         let lines = snap(o, &mut list, g, &what, max)?;
         if lines.is_empty() { read(o); return text(format!("everything is on the {} already (or further than --max from them)", if g == Grid::Cue { "cues".to_string() } else { format!("{by}s") })); }
@@ -804,14 +804,14 @@ pub fn video(o: &mut Open, a: &Args) -> Result<Out> {
     }
     if sub == "fit" {
         let i = index(arg(0), list.shots.len(), "shot")?;
-        if arg(1).is_none_or(str::is_empty) || arg(2).is_none_or(str::is_empty) { bail!("usage: togeda video <project> fit <shot> <from> <to> [--stretch]: \"bar 5\" \"bar 9\" plays the shot over those bars"); }
+        if arg(1).is_none_or(str::is_empty) || arg(2).is_none_or(str::is_empty) { return Err(crate::util::usage("usage: togeda video <project> fit <shot> <from> <to> [--stretch]: \"bar 5\" \"bar 9\" plays the shot over those bars")); }
         let (fa, fb) = (time_of(o, arg(1).unwrap())?, time_of(o, arg(2).unwrap())?);
-        if fb <= fa { bail!("fit: <to> after <from>"); }
+        if fb <= fa { return Err(crate::util::usage("fit: <to> after <from>")); }
         let sh = shot_of(&list.shots[i]);
         set_num(&mut list.shots[i], "at", fa);
         if a.has("stretch") {
             let sp = (sh.out - sh.in_) / (fb - fa);
-            if !(0.25..=4.0).contains(&sp) { bail!("fit --stretch: that needs speed {}; 0.25 to 4", num(r3(sp))); }
+            if !(0.25..=4.0).contains(&sp) { return Err(crate::util::usage(format!("fit --stretch: that needs speed {}; 0.25 to 4", num(r3(sp))))); }
             set_num(&mut list.shots[i], "speed", r3(sp));
         } else { set_num(&mut list.shots[i], "out", r3(sh.in_ + (fb - fa) * sh.speed.unwrap_or(1.0))); }
         let nxt = checked(&list)?;
@@ -821,7 +821,7 @@ pub fn video(o: &mut Open, a: &Args) -> Result<Out> {
     if sub == "spot" {
         read(o);
         let xy: Vec<f64> = arg(1).unwrap_or("").split(',').map(js_number).collect();
-        if arg(0).is_none_or(str::is_empty) || xy.len() < 2 || xy.iter().any(|x| !x.is_finite()) { bail!("usage: togeda video <project> spot <time> <x>,<y>[,<w>,<h>] (parts of the frame from its top left)"); }
+        if arg(0).is_none_or(str::is_empty) || xy.len() < 2 || xy.iter().any(|x| !x.is_finite()) { return Err(crate::util::usage("usage: togeda video <project> spot <time> <x>,<y>[,<w>,<h>] (parts of the frame from its top left)")); }
         let t = time_of(o, arg(0).unwrap())?;
         return text(under(&list, t, xy[0], xy[1], xy.get(2).copied().unwrap_or(0.0), xy.get(3).copied().unwrap_or(0.0)).join("\n"));
     }
@@ -834,7 +834,7 @@ pub fn video(o: &mut Open, a: &Args) -> Result<Out> {
     }
     if sub == "describe" {
         read(o);
-        if arg(0).is_none_or(str::is_empty) { bail!("usage: togeda video <project> describe <time>"); }
+        if arg(0).is_none_or(str::is_empty) { return Err(crate::util::usage("usage: togeda video <project> describe <time>")); }
         let t = time_of(o, &args.join(" "))?;
         return text(describe(&c, t));
     }
@@ -844,7 +844,7 @@ pub fn video(o: &mut Open, a: &Args) -> Result<Out> {
         let fd = 1.0 / list.fps;
         let times = |o: &Open, t: &str| -> Result<Vec<f64>> { t.split(',').map(|x| Ok((len - fd).min(0f64.max(time_of(o, x)?)))).collect() };
         if sub == "frames" {
-            let Some(at) = fstr(a, "at") else { bail!("usage: togeda video <project> frames --at 1.5,bar 9,… [--out dir]") };
+            let Some(at) = fstr(a, "at") else { return Err(crate::util::usage("usage: togeda video <project> frames --at 1.5,bar 9,… [--out dir]")) };
             let dir = match fstr(a, "out") { Some(x) => resolve(&x), None => looks(o, &[&format!("frames-{}", stamp())]) };
             let ts = times(o, &at)?;
             let mut targs = vec!["--stills".to_string()];
@@ -855,7 +855,7 @@ pub fn video(o: &mut Open, a: &Args) -> Result<Out> {
         }
         let (ts, labels): (Vec<f64>, Vec<String>);
         if sub == "strip" {
-            if arg(0).is_none_or(str::is_empty) || arg(1).is_none_or(str::is_empty) { bail!("usage: togeda video <project> strip <from> <to> [--n 8]"); }
+            if arg(0).is_none_or(str::is_empty) || arg(1).is_none_or(str::is_empty) { return Err(crate::util::usage("usage: togeda video <project> strip <from> <to> [--n 8]")); }
             let (a0, a1) = (time_of(o, arg(0).unwrap())?, time_of(o, arg(1).unwrap())?);
             let cnt = fnum(a, "n").unwrap_or(8.0).clamp(2.0, 24.0);
             let k = if cnt.is_finite() { cnt.floor() as usize } else { 0 };
@@ -944,7 +944,7 @@ pub fn video(o: &mut Open, a: &Args) -> Result<Out> {
         let rend_text = v.get("rendered").map_or("undefined".to_string(), |r| match r { Value::Number(x) => num(x.as_f64().unwrap_or(0.0)), Value::String(t) => t.clone(), x => x.to_string() });
         return text(format!("{}  {} stretches, {} rendered now, {} kept ({} s)", out.display(), segs.len(), rend_text, num(segs.len() as f64 - rendered), to_fixed((now_ms() - t0) / 1000.0, 1)));
     }
-    bail!("no video {sub}: togeda help video")
+    Err(crate::util::usage(format!("no video {sub}: togeda help video")))
 }
 
 pub const OPS_VIDEO: &[crate::ops_core::Op] = &[

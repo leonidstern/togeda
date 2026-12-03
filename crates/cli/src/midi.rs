@@ -119,7 +119,7 @@ pub fn grid_of(v: &str) -> Result<f64> {
     }
     let n = crate::util::js_number(v);
     if n.is_finite() && n > 0.0 { return Ok(js_round(n * PPQ).max(1.0)); }
-    bail!("\"{v}\" isn't a grid (1/16, 1/8t, or beats)")
+    Err(crate::util::usage(format!("\"{v}\" isn't a grid (1/16, 1/8t, or beats)")))
 }
 
 /// midiTools.ts roll: a seeded number 0..1 per note and play.

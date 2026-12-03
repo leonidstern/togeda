@@ -492,14 +492,15 @@ fn fx_op(o: &mut Open, a: &Args) -> Result<Out> {
         }
         "rack" => {
             let keys: Vec<String> = args.iter().map(|r| slot(&cur(o), r).map(|s| s.key.clone())).collect::<Result<_>>()?;
-            if keys.is_empty() { bail!("rack <n…>: the plug-ins to group"); }
+            if keys.is_empty() { return Err(crate::util::usage("rack <n…>: the plug-ins to group")); }
             let Some(id) = o.ed.group_fx(&tid, &keys) else { bail!("{} is protected", tr.name) };
             if let Some(n) = a.str("name") { o.ed.set_rack(&tid, &id, RackFields { name: Some(n.chars().take(64).collect()), ..Default::default() }); }
             let name = cur(o).racks.iter().find(|r| r.id == id).map_or("Rack".to_string(), |r| r.name.clone());
             return t(format!("{} plug-ins in a rack ({name})", keys.len()));
         }
         "macro" => return macro_cmd(o, a, &tid, &tr, &args),
-        _ => {}
+        "remove" | "bypass" | "move" | "param" | "show" | "fxrack" | "effect" | "omni" | "patch" | "map" | "tweak" | "presets" | "preset" => {}
+        _ => return Err(crate::util::usage(format!("fx action \"{action}\": usage: togeda fx <project> <track> [add|rack|macro|remove|bypass|move|param|show|presets|preset|patch|fxrack|effect]"))),
     }
     let first = args.first().cloned().unwrap_or_default();
     let mut s = slot(&cur(o), &first)?.clone();
@@ -535,7 +536,7 @@ fn fx_op(o: &mut Open, a: &Args) -> Result<Out> {
             let rest = args.iter().skip(1).cloned().collect::<Vec<_>>().join(" ");
             return t(if action == "preset" { plugin_presets(o, &tid, &tr.name, &s, Some(&rest), "", true)?.text } else { plugin_presets(o, &tid, &tr.name, &s, None, &rest, true)?.text });
         }
-        _ => bail!("no fx action \"{action}\""),
+        _ => return Err(crate::util::usage(format!("fx action \"{action}\": usage: togeda fx <project> <track> [add|remove|…]"))),
     }
     t(lines_of(o, &cur(o)))
 }
@@ -596,7 +597,7 @@ fn macro_cmd(o: &mut Open, a: &Args, tid: &str, tr: &Track, args: &[String]) -> 
     };
     let Some(n_arg) = args.get(1) else { o.read_only = true; return t(show(o)); };
     let n = num_of(n_arg, "macro")? - 1.0;
-    if n.fract() != 0.0 || !(0.0..8.0).contains(&n) { bail!("a macro is 1 to 8"); }
+    if n.fract() != 0.0 || !(0.0..8.0).contains(&n) { return Err(crate::util::usage("a macro is 1 to 8")); }
     let n = n as i64;
     let param = |o: &Open, spec: &str| -> Result<(FxSlot, String)> {
         let cut = spec.rfind('/').filter(|c| *c > 0);

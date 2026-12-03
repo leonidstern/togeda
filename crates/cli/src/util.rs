@@ -124,7 +124,7 @@ pub fn js_number(t: &str) -> f64 {
 /// togeda.ts `num(v, what)`: a finite number or "what: a number, not "v"".
 pub fn num_of(v: &str, what: &str) -> anyhow::Result<f64> {
     let n = js_number(v);
-    if n.is_finite() { Ok(n) } else { anyhow::bail!("{what}: a number, not \"{v}\"") }
+    if n.is_finite() { Ok(n) } else { Err(usage(format!("{what}: a number, not \"{v}\""))) }
 }
 
 /// Text a `togeda serve` request carried as the command's standard input (None: read the real one).
@@ -204,3 +204,6 @@ mod tests {
         }
     }
 }
+
+/// A usage error: bad or missing arguments, exit 2 (errors.ts `CliError("usage")`).
+pub fn usage(m: impl Into<String>) -> anyhow::Error { crate::ops_project::CliError("usage", m.into()).into() }

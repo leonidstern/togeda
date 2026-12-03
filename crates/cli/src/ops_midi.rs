@@ -67,7 +67,7 @@ fn cc_lane_of(v: &str) -> Result<String> {
     if let Some(a) = alias { return Ok(a.into()); }
     let n = w.strip_prefix("cc ").or_else(|| w.strip_prefix("cc")).unwrap_or(&w);
     if is_cc_lane(n) { return Ok(if n == "pb" || n == "at" { n.to_string() } else { n.parse::<u32>().unwrap().to_string() }); }
-    bail!("lane {v}: pitch bend, pressure, a CC number 0-119, or one of {}", CC_NAMED.iter().map(|x| x.1).collect::<Vec<_>>().join(", "))
+    Err(crate::util::usage(format!("lane {v}: pitch bend, pressure, a CC number 0-119, or one of {}", CC_NAMED.iter().map(|x| x.1).collect::<Vec<_>>().join(", "))))
 }
 /// The lanes in the order JavaScript gives an object's keys: whole numbers first (ascending), then the rest.
 fn js_key_order<'a, T>(m: &'a std::collections::BTreeMap<String, T>) -> Vec<(&'a String, &'a T)> {
@@ -81,20 +81,22 @@ fn cc(o: &mut Open, a: &Args) -> Result<Out> {
     let r = pos_or_type_error(a, 0)?;
     let sg = song(o);
     let c = clip_ref(&sg, r)?;
-    if a.pos.get(1).is_none_or(|x| x.is_empty()) {
+    let one = if a.pos.get(1).is_some_and(|x| !x.is_empty()) && !a.has("clear") && !a.has("points") { Some(cc_name(&cc_lane_of(&a.pos[1..].join(" "))?)) } else { None };
+    if a.pos.get(1).is_none_or(|x| x.is_empty()) || one.is_some() {
         o.read_only = true;
         if c.notes.is_none() { bail!("clip {} isn't a MIDI clip", c.id); }
         let off = c.span.o / fpt(&sg);
         let out: Vec<(String, J)> = c.cc.as_ref().map(|m| js_key_order(m).into_iter().map(|(id, pts)| (cc_name(id), arr(pts.iter().map(|(t, v)| arr(vec![n(round3((t - off) / PPQ)), n(if id == "pb" { round3(v * 2.0 - 1.0) } else { js_round(v * 127.0) })])).collect()))).collect()).unwrap_or_default();
+        let out = match &one { Some(w) => out.into_iter().filter(|(k, _)| k == w).collect(), None => out };
         return Ok(Out::Json(J::Obj(out)));
     }
     let lane = a.pos[1..].join(" ");
     drop(sg);
     if a.has("clear") { set_cc(o, &c.id, &lane, None)?; return t(format!("{}: {lane} cleared", c.name)); }
-    let Some(raw) = a.str("points") else { bail!("cc: --points [[beat, value], …] or --clear") };
+    let Some(raw) = a.str("points") else { return Err(crate::util::usage("cc: --points [[beat, value], …] or --clear")) };
     let pts: Value = serde_json::from_str(&raw).map_err(|e| anyhow!("{e}"))?;
     let ok = pts.as_array().is_some_and(|l| l.iter().all(|p| p.as_array().is_some_and(|x| x.len() == 2)));
-    if !ok { bail!("--points: [[beat, value], …]"); }
+    if !ok { return Err(crate::util::usage("--points: [[beat, value], …]")); }
     let list: Vec<(Value, Value)> = pts.as_array().unwrap().iter().map(|p| (p[0].clone(), p[1].clone())).collect();
     let k = set_cc(o, &c.id, &lane, Some(&list))?;
     t(format!("{}: {lane}, {k} points", c.name))
@@ -127,7 +129,7 @@ fn set_cc(o: &mut Open, clip: &str, lane: &str, pts: Option<&[(Value, Value)]>) 
 fn scale(o: &mut Open, a: &Args) -> Result<Out> {
     let w = a.pos.join(" ");
     if matches!(w.trim().to_lowercase().as_str(), "none" | "off" | "chromatic") { o.ed.set_scale(None); return t("no scale"); }
-    let Some(s) = parse_scale(&w) else { bail!("\"{w}\" isn't a scale: a root and a name, like \"A minor\" ({})", SCALES.iter().map(|x| x.1).collect::<Vec<_>>().join(", ")) };
+    let Some(s) = parse_scale(&w) else { return Err(crate::util::usage(format!("\"{w}\" isn't a scale: a root and a name, like \"A minor\" ({})", SCALES.iter().map(|x| x.1).collect::<Vec<_>>().join(", ")))) };
     o.ed.set_scale(Some((s.root, &s.mode)));
     t(scale_name(&s))
 }
@@ -138,7 +140,7 @@ fn role(o: &mut Open, a: &Args) -> Result<Out> {
     let tr = find_track(&sg, a.pos.first().map_or("", |x| x))?.clone();
     drop(sg);
     let r = a.pos.get(1).map(String::as_str);
-    if r != Some("none") && !r.is_some_and(|r| ROLES.contains(&r)) { bail!("role: {} or none", ROLES.join(", ")); }
+    if r != Some("none") && !r.is_some_and(|r| ROLES.contains(&r)) { return Err(crate::util::usage(format!("role: {} or none", ROLES.join(", ")))); }
     o.ed.set_track_role(&tr.id, if r == Some("none") { None } else { r });
     t(format!("{}: {}", tr.name, r.unwrap()))
 }
@@ -148,7 +150,7 @@ fn alias(o: &mut Open, a: &Args) -> Result<Out> {
     let ids: Vec<String> = a.pos.iter().map(|r| clip_ref(&sg, r).map(|c| c.id)).collect::<Result<_>>()?;
     drop(sg);
     if a.has("unlink") { o.ed.unlink_aliases(&ids); return t(format!("unlinked {}", ids.len())); }
-    if ids.len() < 2 { bail!("alias: give two clips or more (or --unlink)"); }
+    if ids.len() < 2 { return Err(crate::util::usage("alias: give two clips or more (or --unlink)")); }
     o.ed.link_aliases(&ids);
     t(format!("linked {}: {}", ids.len(), ids.join(", ")))
 }
@@ -201,7 +203,7 @@ fn transform_op(o: &mut Open, a: &Args) -> Result<Out> {
         Some(x) if x.starts_with('#') => vec![find_clip(&sg, &x[1..])?.id.clone()],
         _ => { let tr = find_track(&sg, r.as_deref().unwrap_or(""))?; sg.clips.iter().filter(|c| c.notes.is_some() && c.span.t == tr.id).map(|c| c.id.clone()).collect() }
     };
-    if ids.is_empty() { bail!("transform: {} has no MIDI clips", r.as_deref().unwrap_or("undefined")); }
+    if ids.is_empty() { return Err(crate::ops_project::CliError("not_found", format!("transform: {} has no MIDI clips", r.as_deref().unwrap_or("undefined"))).into()); }
     drop(sg);
     let pick: Option<Vec<String>> = a.str("ids").map(|x| x.split(',').map(str::to_string).collect());
     let picked = |n: &Note| pick.as_ref().is_none_or(|p| p.contains(&n.id));
@@ -288,7 +290,7 @@ fn transform_notes(o: &mut Open, id: &str, tool: &str, set: &Set, ids: Option<&[
     let c = sg.clips.iter().find(|c| c.id == id).cloned().ok_or_else(|| anyhow!("clip {id} isn't a MIDI clip"))?;
     let Some(notes) = &c.notes else { bail!("clip {id} isn't a MIDI clip") };
     on_midi_track(&sg, &c)?;
-    if !TOOLS.contains(&tool) { bail!("no tool \"{tool}\": {}", TOOLS.join(", ")); }
+    if !TOOLS.contains(&tool) { return Err(crate::util::usage(format!("no tool \"{tool}\": {}", TOOLS.join(", ")))); }
     let picked: Vec<Note> = notes.iter().filter(|n| ids.is_none_or(|i| i.contains(&n.id))).cloned().collect();
     let put = transform(tool, &picked, set, song_scale(&sg).as_ref(), origin_of(&sg, &c));
     drop(sg);
@@ -360,10 +362,10 @@ pub fn bars_range(s: &Song, bars: &str) -> Result<(f64, f64)> {
     let t = bars.trim();
     let (x, y) = match t.split_once('-') { Some((x, y)) => (x.trim(), Some(y.trim())), None => (t, None) };
     let digits = |w: &str| !w.is_empty() && w.bytes().all(|b| b.is_ascii_digit());
-    if !digits(x) || y.is_some_and(|y| !digits(y)) { bail!("\"{bars}\" isn't bars: like 5-8 or 5"); }
+    if !digits(x) || y.is_some_and(|y| !digits(y)) { return Err(crate::util::usage(format!("\"{bars}\" isn't bars: like 5-8 or 5"))); }
     let a: f64 = x.parse().unwrap();
     let b: f64 = y.map_or(a, |y| y.parse().unwrap());
-    if a < 1.0 || b < a { bail!("bars {bars}: from 1 up, first to last"); }
+    if a < 1.0 || b < a { return Err(crate::util::usage(format!("bars {bars}: from 1 up, first to last"))); }
     let m = map(s);
     Ok((m.tick_of_bar(a - 1.0), m.tick_of_bar(b)))
 }
@@ -478,7 +480,7 @@ fn copy_bars(o: &mut Open, a: &Args) -> Result<Out> {
     let last_bar = (m.bar_at(t0 + len - 1.0) + 1e-9).floor() + 1.0;
     let mut notes: Vec<Note> = src.iter().map(|n| Note { id: n.id.clone(), p: n.p, t: js_round(n.at * PPQ), d: js_round(n.length * PPQ), v: n.v, lk: false, c: None, r: None, off: false, op: None }).collect();
     if let Some(tl) = &tool {
-        if !TOOLS.contains(&tl.as_str()) { bail!("no tool \"{tl}\": {}", TOOLS.join(", ")); }
+        if !TOOLS.contains(&tl.as_str()) { return Err(crate::util::usage(format!("no tool \"{tl}\": {}", TOOLS.join(", ")))); }
         let put = transform(tl, &notes, &set, song_scale(&sg).as_ref(), 0.0);
         notes = put.iter().enumerate().map(|(i, x)| Note { id: x.id.clone().unwrap_or_else(|| format!("new{i}")), p: x.p as i64, t: x.t, d: x.d, v: x.v as i64, lk: false, c: None, r: None, off: false, op: None }).collect();
     }

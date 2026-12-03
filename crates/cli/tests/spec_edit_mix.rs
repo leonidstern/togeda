@@ -132,7 +132,6 @@ fn mix_with_a_bad_number_names_it() {
 }
 // MIX-7
 #[test]
-#[ignore = "gap COM-8: a bad number exits 1, not 2"]
 fn mix_with_a_bad_number_is_a_usage_error() {
     let e = Env::new("mix7u");
     two_tracks(&e);
@@ -220,7 +219,6 @@ fn a_send_with_no_level_is_refused() {
 }
 // SEND-5
 #[test]
-#[ignore = "gap COM-8: a send with no level exits 1, not 2"]
 fn a_send_with_no_level_is_a_usage_error() {
     let e = Env::new("send5u");
     with_returns(&e);

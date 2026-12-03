@@ -396,12 +396,11 @@ fn groove_save_needs_tracks_and_notes_and_a_known_track() {
     p.refused("groove", &["save", "x"], 2);
     p.refused("groove", &["save", "x", "--tracks", "Nope"], 3);
     p.refused("groove", &["save", "x", "--tracks", "Bass", "--bars", "50-60"], 3);
-    p.refused("groove", &[], 1);
+    p.refused("groove", &[], 2);
 }
 
 // GROOVE-4 (gap)
 #[test]
-#[ignore = "gap GEN-3 (GROOVE-4): no name or verb exits 1, not 2"]
 fn groove_with_no_name_or_verb_is_usage() {
     let h = Home::new("groove4b");
     let p = h.project();

@@ -155,15 +155,15 @@ fn quantize_audio(o: &mut Open, a: &Args) -> Result<Out> {
     if clips.is_empty() { bail!("quantize-audio: no audio clips on those tracks"); }
     let s = match a.str("from") { Some(v) => tick(&sg, &v)?, None => clips.iter().fold(f64::INFINITY, |m, c| m.min(c.span.s)) };
     let e = match a.str("to") { Some(v) => tick(&sg, &v)?, None => clips.iter().fold(f64::NEG_INFINITY, |m, c| m.max(c.span.s + length_ticks(&sg, c))) };
-    if e <= s { bail!("quantize-audio: --to must be after --from"); }
+    if e <= s { return Err(crate::util::usage("quantize-audio: --to must be after --from")); }
     let pct = |f: &str, d: f64| -> Result<f64> { match a.str(f) { Some(v) => Ok(num_of(&v, f)?.clamp(0.0, 100.0) / 100.0), None => Ok(d) } };
     let gtext = a.str("grid").unwrap_or_else(|| "1/16".into());
     let g = gtext.to_lowercase();
     let q = g.strip_prefix("1/").and_then(|r| { let (d, tr) = match r.strip_suffix('t') { Some(d) => (d, true), None => (r, false) }; if !d.is_empty() && d.bytes().all(|b| b.is_ascii_digit()) { Some((d.parse::<f64>().unwrap(), tr)) } else { None } });
-    let Some((den, trip)) = q else { bail!("--grid {}: 1/4, 1/8, 1/16, 1/32 or a triplet like 1/16t", gtext) };
+    let Some((den, trip)) = q else { return Err(crate::util::usage(format!("--grid {}: 1/4, 1/8, 1/16, 1/32 or a triplet like 1/16t", gtext))) };
     // (1/0 or 1/99999999: no grid at all, not a very wide or a zero-width one)
     let grid_ticks = js_round(PPQ * 4.0 / den * if trip { 2.0 / 3.0 } else { 1.0 });
-    if !(grid_ticks.is_finite() && grid_ticks >= 1.0) { bail!("--grid {}: 1/4, 1/8, 1/16, 1/32 or a triplet like 1/16t", gtext) }
+    if !(grid_ticks.is_finite() && grid_ticks >= 1.0) { return Err(crate::util::usage(format!("--grid {}: 1/4, 1/8, 1/16, 1/32 or a triplet like 1/16t", gtext))) }
     let lead = match a.str("lead") { Some(l) => Some(find_track(&sg, &l)?.id.clone()), None => None };
     let v = quantize::Settings {
         method: if a.has("warp") { quantize::Method::Warp } else { quantize::Method::Slices }, lead,

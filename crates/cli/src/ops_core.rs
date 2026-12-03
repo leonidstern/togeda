@@ -109,7 +109,7 @@ fn diff(o: &mut Open, a: &Args) -> Result<Out> {
     o.read_only = true;
     let was = if let Some(c) = a.str("comment") { hist::heard_open(&o.ed.doc, o.ed.comments.as_ref(), &c)? }
         else {
-            let runs = a.str("runs").map(|r| r.parse::<f64>().map_err(|_| anyhow!("runs: a number, not \"{r}\""))).transpose()?;
+            let runs = a.str("runs").map(|r| r.parse::<f64>().map_err(|_| crate::util::usage(format!("runs: a number, not \"{r}\"")))).transpose()?;
             hist::before(&o.ed.doc, a.str("since").as_deref(), runs)?
         };
     let sw = togeda_project::read::read_song(togeda_project::read::Inputs { doc: &was, project_id: None, name_hint: o.name.clone(), comments: None, versions: vec![], plugins: Default::default() });
@@ -242,7 +242,7 @@ fn delete(o: &mut Open, a: &Args) -> Result<Out> {
 }
 fn mix(o: &mut Open, a: &Args) -> Result<Out> {
     let name = a.pos.join(" ");
-    let numf = |k: &str| -> Result<Option<f64>> { a.str(k).map(|v| v.parse::<f64>().ok().filter(|x| x.is_finite()).ok_or_else(|| anyhow!("{k}: a number, not \"{v}\""))).transpose() };
+    let numf = |k: &str| -> Result<Option<f64>> { a.str(k).map(|v| v.parse::<f64>().ok().filter(|x| x.is_finite()).ok_or_else(|| crate::util::usage(format!("{k}: a number, not \"{v}\"")))).transpose() };
     let active = match a.has("active").then(|| a.str("active")) {
         None => None,
         Some(None) => Some(true),
@@ -268,6 +268,7 @@ fn mix(o: &mut Open, a: &Args) -> Result<Out> {
 // ---------- clips ----------
 
 fn move_op(o: &mut Open, a: &Args) -> Result<Out> {
+    if !a.has("at") && !a.has("track") { return Err(crate::util::usage("usage: togeda move <project> <#clip…> [--at <bar>] [--track <track>]: --at or --track")); }
     let mut out = vec![];
     for r in &a.pos {
         let sg = song(o);
@@ -304,7 +305,7 @@ fn copy(o: &mut Open, a: &Args) -> Result<Out> {
 fn split(o: &mut Open, a: &Args) -> Result<Out> {
     if a.pos.is_empty() { bail!("split: which clips (#id) or tracks"); }
     let modes = [a.has("at"), a.has("hits"), a.has("every")].iter().filter(|x| **x).count();
-    if modes != 1 { bail!("split: one of --at <bar>, --hits or --every <grid>"); }
+    if modes != 1 { return Err(crate::util::usage("split: one of --at <bar>, --hits or --every <grid>")); }
     let at = a.str("at");
     if let Some(at) = at.filter(|x| !x.contains(',') && !a.has("from") && !a.has("to")) {
         let ids: Vec<String> = a.pos.iter().map(|p| clip_id(o, p.strip_prefix('#').unwrap_or(p))).collect::<Result<_>>()?;
@@ -316,7 +317,7 @@ fn split(o: &mut Open, a: &Args) -> Result<Out> {
 }
 
 fn trim(o: &mut Open, a: &Args) -> Result<Out> {
-    if !a.has("start") && !a.has("end") && !a.has("slip") { bail!("trim: --start, --end or --slip"); }
+    if !a.has("start") && !a.has("end") && !a.has("slip") { return Err(crate::util::usage("trim: --start, --end or --slip")); }
     let files = crate::audio_frames(o);
     let mut out = vec![];
     for r in &a.pos {
@@ -344,7 +345,7 @@ fn trim(o: &mut Open, a: &Args) -> Result<Out> {
         }
         let before = span.o;
         if let Some(x) = a.str("slip") {
-            let ms = x.parse::<f64>().ok().filter(|v| v.is_finite()).ok_or_else(|| anyhow!("slip: a number, not \"{x}\""))?;
+            let ms = x.parse::<f64>().ok().filter(|v| v.is_finite()).ok_or_else(|| crate::util::usage(format!("slip: a number, not \"{x}\"")))?;
             let d = js_round(ms / 1000.0 * RATE);
             span.o = (total - span.n).min(span.o - d).max(0.0);
         }
@@ -396,7 +397,7 @@ fn tempo(o: &mut Open, a: &Args) -> Result<Out> {
     // Signatures first: they move where later bars start.
     let mut put: Vec<(f64, f64, u32)> = vec![];
     for x in &sigs {
-        let bad = || anyhow!("--sig {x}: <bar>=<n>/<d>, like 25=7/8");
+        let bad = || crate::util::usage(format!("--sig {x}: <bar>=<n>/<d>, like 25=7/8"));
         let (b, rest) = x.trim().split_once('=').ok_or_else(bad)?;
         let (nn, d) = rest.split_once('/').ok_or_else(bad)?;
         if !digits(b) || !digits(nn) || !["1", "2", "4", "8", "16", "32"].contains(&d) { return Err(bad()); }
@@ -407,7 +408,7 @@ fn tempo(o: &mut Open, a: &Args) -> Result<Out> {
     if !later_sigs.is_empty() { o.ed.edit_sigs(&later_sigs, &[]); }
     let mut steps: Vec<(f64, f64, bool)> = vec![];
     for x in &a.pos {
-        let bad = || anyhow!("\"{x}\": <bar>=<bpm> for a step, <bar>=~<bpm> for a ramp");
+        let bad = || crate::util::usage(format!("\"{x}\": <bar>=<bpm> for a step, <bar>=~<bpm> for a ramp"));
         let (b, rest) = x.trim().split_once('=').ok_or_else(bad)?;
         let (ramp, bpm) = match rest.strip_prefix('~') { Some(r) => (true, r), None => (false, rest) };
         if b.is_empty() || !b.bytes().all(|c| c.is_ascii_digit() || c == b'.') || !plain_number(bpm) { return Err(bad()); }
@@ -482,7 +483,7 @@ fn section(o: &mut Open, a: &Args) -> Result<Out> {
     else if op == "delete" { o.ed.delete_song_range(Some(&sec.key), ts, te); }
     else {
         let to = a.str("to").unwrap_or_default();
-        if to.is_empty() { bail!("{op}: say where with --to <section|bar|end>"); }
+        if to.is_empty() { return Err(crate::util::usage(format!("{op}: say where with --to <section|bar|end>"))); }
         let lst: Vec<&togeda_project::types::Section> = sg.sections.iter().filter(|x| x.key != "all" && x.key != "start").collect();
         let map = sg.tempo.as_ref().unwrap();
         let last_end = lst.iter().map(|y| section_span(&sg, &y.key).map_or(0.0, |x| x.1)).fold(f64::NEG_INFINITY, f64::max);

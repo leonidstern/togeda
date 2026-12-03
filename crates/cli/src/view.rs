@@ -49,7 +49,7 @@ pub fn parse_bars_text(map: &TempoMap, s: &str) -> Option<f64> {
     Some(at + (beat - 1.0) * bt + (six - 1.0) * (bt / 4.0))
 }
 pub fn tick(s: &Song, text: &str) -> anyhow::Result<f64> {
-    parse_bars_text(s.tempo.as_ref().expect("tempo map"), text).ok_or_else(|| anyhow::anyhow!("\"{text}\" isn't a bar position (bar.beat.sixteenth, like 5 or 5.1.1)"))
+    parse_bars_text(s.tempo.as_ref().expect("tempo map"), text).ok_or_else(|| crate::util::usage(format!("\"{text}\" isn't a bar position (bar.beat.sixteenth, like 5 or 5.1.1)")))
 }
 pub fn song_end(s: &Song) -> f64 { s.clips.iter().fold(0.0, |a, c| a.max(c.end_tick)) }
 

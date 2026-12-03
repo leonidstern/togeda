@@ -99,7 +99,7 @@ fn error_code(m: &str) -> (&'static str, i32) {
     let flag_colon = m.strip_prefix("--").is_some_and(|r| { let k: String = r.chars().take_while(|c| c.is_ascii_alphanumeric() || *c == '_' || *c == '-').collect(); !k.is_empty() && r[k.len()..].starts_with(':') });
     if lower.starts_with("usage:") || flag_colon || lower.contains("unknown command") || m.contains("no command \"") || lower.contains("is <bar>=") { return ("usage", 2); }
     if lower.contains("locked from claude") { return ("locked", 4); }
-    if word("busy") || word("in use") || word("is taken") || word("try again") { return ("busy", 5); }
+    if word("busy") || word("in use") || word("is taken") { return ("busy", 5); }
     if (lower.starts_with("no ") && m.chars().nth(3).is_some_and(|c| !c.is_whitespace())) || lower.contains("not found") || lower.contains("no such file") || lower.contains("doesn't exist") || lower.contains("isn't there") || m.contains("ENOENT") { return ("not_found", 3); }
     ("failed", 1)
 }
@@ -130,15 +130,16 @@ fn help_lines() -> Vec<String> {
     ]);
     l
 }
-fn help(rest: &[String]) -> String {
-    let Some(w) = rest.first() else { return help_lines().join("\n") };
+fn help(rest: &[String]) -> Result<String> {
+    let Some(w) = rest.first() else { return Ok(help_lines().join("\n")) };
     let want = w.to_lowercase();
-    if let Some(op) = find_op(&want) { return format!("togeda {}\n  {}", op.usage, op.help); }
+    if let Some(op) = find_op(&want) { return Ok(format!("togeda {}\n  {}", op.usage, op.help)); }
     let hits: Vec<String> = help_lines().into_iter().filter(|l| l.to_lowercase().starts_with(&format!("togeda {want} ")) || l.to_lowercase() == format!("togeda {want}")).map(|l| {
         // `l.replace(/ {2,}/, "\n  ")`: the first run of two or more spaces
         match l.find("  ") { Some(i) => { let rest = l[i..].trim_start_matches(' '); format!("{}\n  {rest}", &l[..i]) } None => l }
     }).collect();
-    if hits.is_empty() { format!("no command \"{w}\": togeda help lists them all") } else { hits.join("\n") }
+    if hits.is_empty() { return Err(util::usage(format!("no command \"{w}\": togeda help lists them all"))); }
+    Ok(hits.join("\n"))
 }
 
 // ---------- new ----------
@@ -214,7 +215,7 @@ pub(crate) fn run(mut argv: Vec<String>) -> Result<String> {
     JSON_OUT.store(as_json, Ordering::Relaxed);
     let icon = ops_alt::take_icon(&mut argv)?;
     frames::DRY.store(dry, Ordering::Relaxed);
-    let Some(cmd) = argv.first().cloned() else { return Ok(help(&[])) };
+    let Some(cmd) = argv.first().cloned() else { return help(&[]) };
     let rest: Vec<String> = argv[1..].to_vec();
     let wrap = |v: J, chg: Option<&Vec<Change>>| -> String {
         if as_json {
@@ -227,7 +228,7 @@ pub(crate) fn run(mut argv: Vec<String>) -> Result<String> {
         if dry { return match chg { Some(c) if !c.is_empty() => format!("would change:\n{}", c.iter().map(change_line).collect::<Vec<_>>().join("\n")), _ if cmd == "video" => format!("dry run, nothing saved:\n{}", Out::Json(v.clone()).plain_of(&v)), _ => "would change nothing".into() }; }
         Out::Json(v.clone()).plain_of(&v)
     };
-    if cmd == "help" { return Ok(help(&rest)); }
+    if cmd == "help" { return help(&rest); }
     if cmd == "new" { return new_project(&Args::parse(&rest), &agent); }
     if cmd == "plugins" { return Ok(ops_fx::plugins(&rest)); }
     if cmd == "library" { return library::library(&rest, as_json, &agent); }
@@ -368,7 +369,12 @@ fn batch(rest: &[String], agent: &str, as_json: bool, dry: bool, icon: &Option<S
             if let Err(e) = guard::check_run(&g, &line_argv, &guard::read_roots(), &guard::linked()) { bail!("line {} ({line}): {e:#} (nothing saved)", i + 1) }
         }
         let step = (|| { let guard = if op2.write { ops_project::lock_guard(&o) } else { None }; let r = (op2.run)(&mut o, &args)?; if let Some(g) = guard { g.check(&o)?; } Ok::<_, anyhow::Error>(r) })();
-        match step { Ok(r) => results.push(r.plain()), Err(e) => bail!("line {} ({line}): {e:#} (nothing saved)", i + 1) }
+        match step { Ok(r) => results.push(r.plain()), Err(e) => {
+            let msg = format!("{e:#}");
+            let code = e.downcast_ref::<ops_project::CliError>().map_or_else(|| error_code(&msg).0, |c| c.0);
+            return Err(ops_project::CliError(code, format!("line {} ({line}): {msg} (nothing saved)", i + 1)).into());
+        }
+        }
     }
     o.ed.doc.commit();
     let chg = match &look { Some(l) => { let sg = o.ed.song(); Some(changes(l, &data(&o, &sg))) } None => None };
@@ -394,7 +400,7 @@ pub fn execute(argv: Vec<String>) -> serve::Done {
         Ok(Ok(text)) => serve::Done { ok: true, text, exit: 0 },
         Ok(Err(e)) => {
             let msg = format!("{e:#}");
-            let (code, exit) = e.downcast_ref::<ops_project::CliError>().map_or_else(|| error_code(&msg), |c| (c.0, c.exit()));
+            let (code, exit) = e.downcast_ref::<ops_project::CliError>().map(|c| (c.0, c.exit())).or_else(|| e.downcast_ref::<togeda_project::file::LockBusy>().map(|_| ("busy", 5))).unwrap_or_else(|| error_code(&msg));
             let text = if as_json { obj(vec![("ok", J::Bool(false)), ("command", command.map_or(J::Null, J::Str)), ("error", J::Str(msg)), ("code", J::Str(code.into()))]).compact() } else { msg };
             serve::Done { ok: false, text, exit }
         }

@@ -48,9 +48,9 @@ fn heal(o: &mut Open, a: &Args) -> Result<Out> {
 fn cut(o: &mut Open, a: &Args) -> Result<Out> {
     let sg = song(o);
     let ts: Vec<String> = a.pos.iter().map(|r| find_track(&sg, r).map(|t| t.id.clone())).collect::<Result<_>>()?;
-    if ts.is_empty() || !a.has("from") || !a.has("to") { bail!("cut <project> <track…> --from <bar> --to <bar>"); }
+    if ts.is_empty() || !a.has("from") || !a.has("to") { return Err(crate::util::usage("cut <project> <track…> --from <bar> --to <bar>")); }
     let (s, e) = (tick(&sg, &a.str("from").unwrap())?, tick(&sg, &a.str("to").unwrap())?);
-    if e <= s { bail!("cut: --to must be after --from"); }
+    if e <= s { return Err(crate::util::usage("cut: --to must be after --from")); }
     let shut: Vec<String> = ts.iter().filter(|t| o.ed.shut(t)).map(|t| track_by_id(&sg, t).map_or("undefined".to_string(), |x| x.name.clone())).collect();
     if !shut.is_empty() { bail!("{}: protected", shut.join(", ")); }
     let close = a.has("close");
@@ -282,7 +282,7 @@ fn export(o: &mut Open, a: &Args) -> Result<Out> {
         return text(obj(v).pretty());
     }
     if a.has("dawproject") { return text(crate::dawproject::export_dawproject(o, a.pos.first().map(String::as_str))?); }
-    bail!("export: --m4a or --dawproject")
+    return Err(crate::util::usage("export: --m4a or --dawproject"))
 }
 
 pub const OPS_RENDER: &[Op] = &[

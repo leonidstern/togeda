@@ -65,7 +65,7 @@ Save, backups, "nothing changed"
 Locks and two runs
 
 - G-22: A write run holds `<file>.run.lock` (its pid inside) from open to save. Another write run waits for it,
-  checking every 30 ms, up to 60 s, then fails busy (exit 5). (Gap: today the words give exit 1.)
+  checking every 30 ms, up to 60 s, then fails busy (exit 5). 
 - G-23: A run lock whose pid is dead, or that is older than 10 minutes, is stale: it is removed and the run goes on.
 - G-24: A save also holds `<file>.lock` (shared with the window); held by another, the run fails busy (exit 5) with
   "try again".
@@ -96,10 +96,9 @@ Project paths and links
   port) resolve to the folder the app keeps for that id: first its index `song-folders.json` in the app's data folder
   (`DAW_BRIDGE_DATA`), then a scan of the song roots (`TOGEDA_SONGS`, `DAW_BRIDGE_SONGS`, ~/Music/Togeda, ~/Togeda)
   by the id inside each .togeda. The `<name>` part is ignored.
-- G-36: A link to an id with no folder here fails not_found (exit 3), saying to open it in the app once. (Gap: the
-  words "try again" make it exit 5.)
+- G-36: A link to an id with no folder here fails not_found (exit 3), saying to open it in the app once.
 - G-37: A share link (`/p/<name>/<code>`) is refused as usage (exit 2): "a share link for people, not a project
-  link". (Gap: exits 1.) A malformed link (`togeda://project/short`) is not_found.
+  link". A malformed link (`togeda://project/short`) is not_found.
 - G-38: `--alt "<name>"` works in that alternative's file (Alternatives/<name>/<name>.togeda); an unknown name is
   not_found and lists the alternatives.
 
@@ -129,7 +128,7 @@ Like: Pro Tools' and Logic's Key Commands lists; here the command list.
 - HELP-1: `togeda` and `togeda help` print every command, one per line `togeda <usage>   <help>`, then the notes on
   `<project>`, `--alt`, `--agent`, `--dry-run`, `--json`, the exit codes and `--icon`. Exit 0.
 - HELP-2: `togeda help <command>` prints `togeda <usage>` and its help on the next line, indented two spaces.
-- HELP-3: `togeda help <unknown>` prints `no command "<w>": togeda help lists them all` and exits 2. (Gap: exits 0.)
+- HELP-3: `togeda help <unknown>` prints `no command "<w>": togeda help lists them all` and exits 2.
 - HELP-4: Every line `help` prints is in src/data/help.txt (the brief's copy), except `togeda color`.
 
 ## new
@@ -206,7 +205,7 @@ Like: Pro Tools' Compare (in Undo History) / Logic's alternatives compared.
 
 - DIFF-1: `diff` with no flag shows what changed since before the newest named run (G-9 change lines), or `no
   changes`.
-- DIFF-2: `--runs n` goes back n named runs (distinct names). A non-number is usage (exit 2). (Gap: exit 1.)
+- DIFF-2: `--runs n` goes back n named runs (distinct names). A non-number is usage (exit 2).
 - DIFF-3: `--since 10m|2h|30s|<ISO time>`: every change after that time. Anything else is usage (exit 2).
 - DIFF-4: `--comment <id>` compares with what the person heard when writing that comment; an unknown id is
   not_found; a comment with no `heard` fails and says to use `--since`.
@@ -227,8 +226,7 @@ Like: Logic's Project Alternatives (File › Alternatives).
 - ALT-3: Edits with `--alt <name>` change only that alternative; `info` of the Main is unchanged.
 - ALT-4: `alt <project> rename "<name>" "<new>"` renames the folder, the file and the note; refused while the window
   has the alternative open.
-- ALT-5: No name for new, or fewer than two for rename: usage (exit 2). An unknown op (`delete`) is usage too (Gap:
-  exit 1).
+- ALT-5: No name for new, or fewer than two for rename: usage (exit 2). An unknown op (`delete`) is usage too.
 - ALT-6: `--dry-run` writes nothing. (Gap: `alt new --dry-run` makes it and prints "would change nothing".)
 
 ## fold
@@ -260,7 +258,7 @@ Like: Logic's "Import Alternatives"; Togeda's Combine into One Project.
 - GUIDE-1: `guide` prints .claude/skills/togeda/SKILL.md without its front matter.
 - GUIDE-2: `guide --sections` lists the `## ` headings, one a line.
 - GUIDE-3: `guide <words>` prints every section whose heading contains the words (any case). None: `no section with
-  "<w>"; togeda guide --sections lists them`, exit 2. (Gap: exit 0.)
+  "<w>"; togeda guide --sections lists them`, exit 2.
 
 ## agent-brief
 
@@ -293,7 +291,7 @@ Like: a macro of commands, one Undo step.
 - BATCH-4: A failing line fails the whole batch: `line <n> (<line>): <error> (nothing saved)`, the error's own code,
   nothing saved. An unknown command or a nested `batch` or `new` line is usage (exit 2).
 - BATCH-5: Reads in a batch don't save; a batch of reads takes the run lock but leaves the file as it was.
-- BATCH-6: A batch whose writes change nothing fails "nothing changed" like a single command. (Gap: exits 0.)
+- BATCH-6: A batch whose writes change nothing fails "nothing changed" like a single command.
 - BATCH-7: `--dry-run` runs every line and saves nothing.
 
 ## selection
@@ -305,7 +303,7 @@ Like: reading Pro Tools' Edit selection / Logic's marquee.
   #<clip>[: <pitch>@<at> …]`; nothing: `nothing selected` on line 2.
 - SEL-2: `--json` gives the window's answer as result, keys in its order.
 - SEL-3: No window: "the project isn't open in the Togeda app here: open it there first", exit 1. An older page:
-  "click Restart …", exit 1 (Gap: exit 5). No answer in 10 s: "didn't answer (10 s)".
+  "click Restart …", exit 1. No answer in 10 s: "didn't answer (10 s)".
 - SEL-4: Read only.
 
 ## show
@@ -314,7 +312,7 @@ Like: Pro Tools' Memory Location recall / Logic's Go to Position.
 
 - SHOW-1: `show <project> <bar>[-<bar>] [--track <t>] [--play]` asks the window to select those bars (on one track),
   scroll there and move the playhead (play with `--play`), and prints `shown <from> to <to>[ on <track>][, playing]`.
-- SHOW-2: No bars is usage (exit 2). (Gap: exit 1.)
+- SHOW-2: No bars is usage (exit 2).
 - SHOW-3: Read only; same window errors as SEL-3.
 
 ## track
@@ -386,7 +384,7 @@ Like: Logic's Track Stack (summing) / Pro Tools' folder track with routing; Cmd+
   (nested, playing into it); prints `group <name>: <tracks>`. Groups nest.
 - GRP-2: `group <project> --ungroup <group>` puts its tracks back where it was and removes it: `<group> ungrouped`.
   Not a group: refused, exit 1.
-- GRP-3: Missing name or list: usage (exit 2). (Gap: exit 1, no "usage:" prefix.) Unknown track in the list:
+- GRP-3: Missing name or list: usage (exit 2). Unknown track in the list:
   not_found, nothing grouped.
 - GRP-4: Returns and VCAs can't be grouped: refused, exit 1, nothing saved.
 
@@ -396,7 +394,7 @@ Like: Pro Tools' VCA Master; Logic's VCA.
 
 - VCA-1: `vca <project> <name> <t1,t2…>` adds a VCA track (fader only) over those tracks: `VCA <name> over <tracks>`.
   `mix <project> <vca> --volume -6` moves the members' level by -6 dB in the engine; their own faders stay.
-- VCA-2: Over a return or another VCA: refused, exit 1. Missing words: usage (exit 2). (Gap: exit 1.)
+- VCA-2: Over a return or another VCA: refused, exit 1. Missing words: usage (exit 2).
 - VCA-3: Deleting the VCA leaves its members at their own faders and no `vcaOf` pointing at it.
 - VCA-4: info, json and diff show the VCA and its members (INFO-3, JSON-3, DIFF-6).
 
@@ -409,7 +407,7 @@ Like: Pro Tools' Mix Groups (volume relative, mute, solo, selection; not pan or 
   not_found, listing the groups.
 - MG-3: A name already used is refused (or the tracks are added to it), never a second group of the same name. (Gap:
   a second "Vox" is made.)
-- MG-4: Missing words: usage (exit 2). (Gap: exit 1.)
+- MG-4: Missing words: usage (exit 2).
 - MG-5: A track is in at most one mix group; adding it to another moves it.
 
 ## tidy
@@ -434,7 +432,6 @@ Like: Logic's "Create Track Stack" on many tracks at once, plus Togeda's Combine
 - NEW-9: `new --from <missing>` fails but leaves the new empty folder.
 - NEW-10 / G-11: `new --dry-run` makes the project.
 - ALT-6 / G-11: `alt new --dry-run` makes the alternative and prints "would change nothing".
-- ALT-5: `alt <p> delete` (unknown op) exits 1, not 2.
 - FOLD-3 / G-11: `fold … --dry-run` folds for real (moves files, trashes folders) and answers `dryRun: true`.
 - REN-3: `rename <p> <track>` with no new name renames the track to "".
 - DEL-4: `delete <p>` with no target deletes a track whose name is "".
@@ -447,20 +444,12 @@ Like: Logic's "Create Track Stack" on many tracks at once, plus Togeda's Combine
 - ROUTE-2: `route --output` doesn't take return letters A-D as `send` does.
 - ROUTE-3: a VCA's Output can be set (`route <p> <vca> --output Bass`), though a VCA carries no audio.
 - ROUTE-4: feedback loops (Kick → Snare → Kick) are accepted.
-- GRP-3, VCA-2, MG-4: usage errors of group, vca, mix-group exit 1 (messages lack "usage:").
 - MG-3: `mix-group` with a taken name makes a second group of that name.
 - INFO-3, JSON-3, DIFF-6: VCAs, VCA membership and mix groups are missing from info, json and diff (diff says "no
   changes"; --dry-run says "would change nothing").
 - BRIEF-4, DIFF-6: Notes changes are missing from --dry-run change lines and diff.
 - VER-4: `version --dry-run` says "would change nothing".
 - HIST-4: `history --json` result is one string, not a list.
-- DIFF-2: `diff --runs x` exits 1, not 2.
-- SHOW-2: `show` without bars exits 1, not 2.
-- HELP-3, GUIDE-3: `help <unknown>` and `guide <unknown>` exit 0.
-- G-36: a project link with no folder here exits 5 (busy) because its words say "try again".
-- G-37: a share link exits 1, not 2.
-- SEL-3: "window runs an older page" exits 5 (busy) though retrying won't help until Restart.
-- G-22: the run-lock timeout ("waited 60 s") exits 1, not 5 busy.
 - BATCH-6: a batch whose writes change nothing exits 0.
 - SCH-2: the error schema still says locks are "in the Plan row" (removed 2026-12-02).
 

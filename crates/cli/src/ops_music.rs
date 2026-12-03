@@ -238,7 +238,7 @@ fn time(o: &mut Open, a: &Args) -> Result<Out> {
             } else if a.str("seconds").is_some() || a.has("seconds") {
                 let sec = crate::ops_midi::fnum(a, "seconds", "seconds")?.unwrap();
                 ((map.tick_at(map.frame_at(at) + sec * RATE) - 1e-6).ceil() - at, format!("{} s", a.str("seconds").unwrap_or_else(|| "true".into())))
-            } else { bail!("insert: --bars n or --seconds s") };
+            } else { return Err(crate::util::usage("insert: --bars n or --seconds s")) };
             if !(len > 0.0) { bail!("insert: nothing to insert"); }
             let at_s = bar(&sg, at);
             drop(sg);
@@ -248,13 +248,13 @@ fn time(o: &mut Open, a: &Args) -> Result<Out> {
         Some("delete") => {
             let s0 = tick(&sg, &a.str("from").unwrap_or_default())?;
             let e = tick(&sg, &a.str("to").unwrap_or_default())?;
-            if !(e > s0) { bail!("delete: --to must be after --from"); }
+            if !(e > s0) { return Err(crate::util::usage("delete: --to must be after --from")); }
             let (bs, be) = (bar(&sg, s0), bar(&sg, e));
             drop(sg);
             o.ed.delete_time(s0, e);
             t(format!("deleted {bs} to {be}"))
         }
-        _ => bail!("time <project> insert --at <bar> --bars n | delete --from <bar> --to <bar>"),
+        _ => return Err(crate::util::usage("usage: togeda time <project> insert --at <bar> --bars n | delete --from <bar> --to <bar>")),
     }
 }
 
@@ -337,7 +337,7 @@ fn groove(o: &mut Open, a: &Args) -> Result<Out> {
         let f = crate::gen::saved_file(&name);
         return t(if f.exists() { if !crate::frames::DRY.load(std::sync::atomic::Ordering::Relaxed) { std::fs::remove_file(&f)?; } format!("{name} removed") } else { format!("no saved part {name}") });
     }
-    if verb != "save" || name.is_empty() { bail!("groove <project> save <name> --tracks Kick,Snare --bars 9-12"); }
+    if verb != "save" || name.is_empty() { return Err(crate::util::usage("usage: togeda groove <project> save <name> --tracks Kick,Snare --bars 9-12")); }
     let names: Vec<String> = a.str("tracks").unwrap_or_default().split(',').map(|x| x.trim().to_string()).filter(|x| !x.is_empty()).collect();
     if names.is_empty() { bail!("--tracks: the tracks to keep, as Kick,Snare,Hat"); }
     let sg = song(o);
@@ -441,7 +441,7 @@ fn pattern(o: &mut Open, a: &Args) -> Result<Out> {
         let sg = song(o);
         let tr = sg.tracks.iter().find(|x| x.id == t).unwrap().clone();
         if !tr.midi { bail!("{} is an audio track: MIDI clips go on MIDI tracks (togeda midi-track)", tr.name); }
-        if !(bars > 0.0) { bail!("bars {}: more than 0", num(bars)); }
+        if !(bars > 0.0) { return Err(crate::util::usage(format!("bars {}: more than 0", num(bars)))); }
         let ticks = bars * sg.tempo.as_ref().unwrap().ticks_per_bar_at(at);
         drop(sg);
         let cname = if kit.is_some() { format!("{} ({tn})", p.name()) } else { p.name().to_string() };

@@ -131,7 +131,6 @@ fn alt_without_its_words_is_usage() {
 
 // ALT-5
 #[test]
-#[ignore = "gap ALT-5: an unknown alt op (`delete`) exits 1, not 2"]
 fn alt_with_an_unknown_op_is_usage() {
     let sb = Sb::new("alt5b");
     let p = sb.new_project("p");
@@ -305,7 +304,6 @@ fn guide_with_words_prints_the_sections_whose_heading_has_them_in_any_case() {
 
 // GUIDE-3
 #[test]
-#[ignore = "gap GUIDE-3: `guide <unknown>` exits 0"]
 fn guide_with_an_unknown_word_is_usage() {
     let sb = Sb::new("guide3b");
     let r = sb.run(&["guide", "zzzz"]).code(2);
@@ -450,7 +448,6 @@ fn a_failing_line_fails_the_whole_batch_with_its_own_code_and_saves_nothing() {
 
 // BATCH-4
 #[test]
-#[ignore = "gap NEW: a failing batch line loses its error's code (not_found exits 1, not 3)"]
 fn a_failing_batch_line_keeps_its_errors_own_code() {
     let sb = Sb::new("batch4b");
     let p = sb.new_project("p");
@@ -560,7 +557,6 @@ fn selection_with_no_window_says_to_open_the_project_in_the_app() {
 
 // SEL-3
 #[test]
-#[ignore = "gap SEL-3: the older-page message exits 5 (busy) though retrying won't help until Restart"]
 fn selection_with_an_older_page_says_to_click_restart_and_exits_1() {
     let sb = Sb::new("sel3b");
     let p = sb.new_project("p");
@@ -597,7 +593,6 @@ fn show_asks_the_window_to_select_bars_and_prints_what_was_shown() {
 
 // SHOW-2
 #[test]
-#[ignore = "gap SHOW-2: `show` without bars exits 1, not 2"]
 fn show_without_bars_is_usage() {
     let sb = Sb::new("show2");
     let p = sb.new_project("p");
@@ -978,7 +973,6 @@ fn group_with_an_unknown_track_is_not_found_and_nothing_is_grouped() {
 
 // GRP-3
 #[test]
-#[ignore = "gap GRP-3: group without its words exits 1 and the message lacks \"usage:\""]
 fn group_without_a_name_or_list_is_usage() {
     let sb = Sb::new("grp3b");
     let p = routed(&sb);
@@ -1044,7 +1038,6 @@ fn a_vca_over_a_return_or_another_vca_is_refused() {
 
 // VCA-2
 #[test]
-#[ignore = "gap VCA-2: vca without its words exits 1 and the message lacks \"usage:\""]
 fn vca_without_its_words_is_usage() {
     let sb = Sb::new("vca2b");
     let p = routed(&sb);
@@ -1104,7 +1097,6 @@ fn a_mix_group_name_already_used_is_refused_or_joined_never_doubled() {
 
 // MG-4
 #[test]
-#[ignore = "gap MG-4: mix-group without its words exits 1 and the message lacks \"usage:\""]
 fn mix_group_without_its_words_is_usage() {
     let sb = Sb::new("mg4");
     let p = routed(&sb);

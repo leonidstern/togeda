@@ -319,7 +319,6 @@ fn transform_refuses_an_audio_clip_and_a_bad_grid_and_saves_nothing() {
 
 // XF-17 (gap)
 #[test]
-#[ignore = "gap GEN-3/XF-17: an unknown tool exits 3 (not_found, the message starts \"no tool\"), a bad --grid exits 1"]
 fn an_unknown_tool_and_a_bad_grid_are_usage_errors() {
     let h = Home::new("xf17b");
     let p = h.project();
@@ -330,7 +329,6 @@ fn an_unknown_tool_and_a_bad_grid_are_usage_errors() {
 
 // XF-17 (new: the spec says not_found, the code fails with 1)
 #[test]
-#[ignore = "gap NEW XF-17: a track with no MIDI clips exits 1, the spec says not_found (3)"]
 fn transform_on_a_track_with_no_midi_clips_is_not_found() {
     let h = Home::new("xf17c");
     let p = h.project();
@@ -438,7 +436,7 @@ fn bars_range_that_is_not_a_range_is_refused_and_an_audio_track_too() {
     two_bar_keys(&p);
     p.audio_track("Aud");
     for r in ["0-2", "3-2", "abc"] {
-        let o = p.refused("bars", &["Keys", r], 1);
+        let o = p.refused("bars", &["Keys", r], 2);
         assert!(o.both().contains("bars") || o.both().contains("isn't"), "{r}: {}", o.both());
     }
     let o = p.refused("bars", &["Aud", "1", "--add", r#"[{"pitch":"C3","at":0,"length":1}]"#], 1);
@@ -447,7 +445,6 @@ fn bars_range_that_is_not_a_range_is_refused_and_an_audio_track_too() {
 
 // BARS-6 (gap: usage code)
 #[test]
-#[ignore = "gap GEN-3 (BARS-6): a bad bars range exits 1, not 2"]
 fn a_bad_bars_range_is_a_usage_error() {
     let h = Home::new("bars6b");
     let p = h.project();
@@ -576,7 +573,6 @@ fn alias_needs_two_clips_and_refuses_an_audio_clip() {
 
 // ALIAS-5 (new: the spec says usage, the code exits 1)
 #[test]
-#[ignore = "gap NEW ALIAS-5: alias with fewer than two clips exits 1, the spec says usage (2)"]
 fn alias_with_one_clip_is_a_usage_error() {
     let h = Home::new("alias5c");
     let p = h.project();
@@ -718,18 +714,16 @@ fn copy_bars_refuses_an_audio_target_and_an_unknown_track() {
     let o = p.refused("copy-bars", &["Keys", "1", "--to", "3", "--track-to", "Aud"], 1);
     assert!(o.both().contains("Aud is an audio track"), "{}", o.both());
     p.refused("copy-bars", &["Nope", "1", "--to", "3"], 3);
-    let o = p.refused("copy-bars", &["Keys", "1"], 1);
-    assert!(o.both().contains("--to"), "{}", o.both());
 }
 
 // COPYB-4 (gap)
 #[test]
-#[ignore = "gap GEN-3 (COPYB-4): a missing --to exits 1, not 2"]
 fn copy_bars_without_to_is_a_usage_error() {
     let h = Home::new("copyb4b");
     let p = h.project();
     p.midi_track("Keys");
-    p.refused("copy-bars", &["Keys", "1"], 2);
+    let o = p.refused("copy-bars", &["Keys", "1"], 2);
+    assert!(o.both().contains("--to"), "{}", o.both());
 }
 
 // ===================== harmony =====================
@@ -939,7 +933,7 @@ fn role_with_another_word_is_refused_and_lists_the_roles() {
     let h = Home::new("role2");
     let p = h.project();
     p.midi_track("Keys");
-    let o = p.refused("role", &["Keys", "weird"], 1);
+    let o = p.refused("role", &["Keys", "weird"], 2);
     assert!(o.both().contains("drums, bass, chords, lead, pad or none"), "{}", o.both());
 }
 

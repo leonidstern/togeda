@@ -247,7 +247,6 @@ fn editing_a_project_whose_picture_is_not_a_cut_list_says_what_the_picture_is() 
 }
 
 // VID-3
-#[ignore = "gap NEW: an edit on a project with no cut list exits 1, not 3"]
 #[test]
 fn editing_with_no_cut_list_exits_3() {
     let e = Env::new("vid3b");
@@ -308,7 +307,6 @@ fn set_remove_and_move_edit_one_entry_and_out_of_range_exits_3() {
 }
 
 // VID-5
-#[ignore = "gap NEW: video set with no key=value pairs exits 1, not 2"]
 #[test]
 fn set_with_no_pairs_is_a_usage_error() {
     let (e, p, _) = cut_project("vid5b");
@@ -344,7 +342,6 @@ fn key_sets_a_keyframe_replaces_the_same_time_and_refuses_other_properties() {
 }
 
 // VID-7
-#[ignore = "gap NEW: key of a property that isn't keyable exits 1, not 2"]
 #[test]
 fn key_of_a_property_that_is_not_keyable_is_a_usage_error() {
     let (e, p, _) = cut_project("vid7b");
@@ -378,7 +375,6 @@ fn grid_lists_grid_times_and_is_a_read() {
 }
 
 // VID-9
-#[ignore = "gap COL-1 (G4): video grid --by with a bad word exits 1, not 2"]
 #[test]
 fn grid_with_a_bad_by_word_is_a_usage_error() {
     let (e, p, _) = cut_project("vid9b");
@@ -410,7 +406,6 @@ fn fit_places_a_shot_over_times_by_its_out_or_by_speed_with_stretch() {
 }
 
 // VID-11
-#[ignore = "gap NEW: fit with to <= from or a speed outside 0.25-4 exits 1, not 2"]
 #[test]
 fn fit_with_a_bad_range_or_speed_is_a_usage_error() {
     let (e, p, _) = cut_project("vid11b");
@@ -504,7 +499,6 @@ fn schema_prints_the_cut_lists_json_schema_and_an_unknown_subcommand_fails() {
 }
 
 // VID-16
-#[ignore = "gap VID-16 (G5): an unknown video subcommand exits 3, not 2"]
 #[test]
 fn an_unknown_video_subcommand_is_a_usage_error() {
     let (e, p, _) = cut_project("vid16b");
@@ -575,7 +569,6 @@ fn bars_with_build_or_groove_to_is_refused_and_saves_nothing() {
 }
 
 // HEAR-4
-#[ignore = "gap NEW: music --bars with --build or --groove-to exits 1, not 2 (a usage error)"]
 #[test]
 fn bars_with_groove_to_is_a_usage_error() {
     let e = Env::new("hear4c");
@@ -687,7 +680,6 @@ fn patterns_lists_sources_says_none_found_and_clean_says_removed_or_wasnt_here()
 }
 
 // HEAR-6
-#[ignore = "gap NEW: patterns clean of an unknown source exits 1, not 2 (a usage error)"]
 #[test]
 fn patterns_clean_of_an_unknown_source_is_a_usage_error() {
     let e = Env::new("hear6b");

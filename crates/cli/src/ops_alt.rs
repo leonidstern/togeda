@@ -77,7 +77,7 @@ pub fn alt(rest: &[String], as_json: bool, wrap: Wrap) -> Result<String> {
             let name = rename_alternative(&main_file_of(&path)?, &names[0], &names[1..].join(" "), &|d| window_has(d))?;
             Ok(wrap(if as_json { obj(vec![("name", s(name))]) } else { s(format!("renamed to \"{name}\"")) }, None))
         }
-        _ => bail!("togeda alt: list, new or rename, not \"{op}\""),
+        _ => return Err(crate::util::usage(format!("usage: togeda alt: list, new or rename, not \"{op}\""))),
     }
 }
 

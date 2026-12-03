@@ -38,7 +38,7 @@ fn a_failed_notes_edit_leaves_the_file_byte_identical() {
     let p = h.project();
     p.midi_track("Keys");
     let c = p.clip("Keys", 1, 1, r#"[{"pitch":"C3","at":0,"length":1}]"#);
-    let o = p.refused("notes", &[&format!("#{c}"), "--add", r#"[{"pitch":"G3","at":1,"length":1},{"pitch":"zz","at":2,"length":1}]"#], 1);
+    let o = p.refused("notes", &[&format!("#{c}"), "--add", r#"[{"pitch":"G3","at":1,"length":1},{"pitch":"zz","at":2,"length":1}]"#], 2);
     assert!(o.both().contains("note 2"), "{}", o.both());
 }
 
@@ -90,7 +90,6 @@ fn a_clip_that_cannot_be_written_fails_with_exit_1() {
 // GEN-3 (gap: note fields, --bars 0, bad grid, bad bars ranges, cc lane 120, role word, groove save with no name and
 // copy-bars without --to exit 1)
 #[test]
-#[ignore = "gap GEN-3: bad values exit 1 (failed), not 2 (usage)"]
 fn bad_values_exit_2_not_1() {
     let h = Home::new("gen3gap");
     let p = h.project();
@@ -505,7 +504,6 @@ fn midi_checks_every_note_field_before_writing_and_names_the_note() {
 
 // MIDI-4 (gap: usage code)
 #[test]
-#[ignore = "gap GEN-3 (MIDI-4): a bad note field exits 1, not 2"]
 fn midi_a_bad_note_field_is_a_usage_error() {
     let h = Home::new("midi4b");
     let p = h.project();
@@ -545,7 +543,7 @@ fn midi_bars_zero_is_refused_unknown_track_and_missing_file_are_not_found() {
     let h = Home::new("midi7");
     let p = h.project();
     p.midi_track("Keys");
-    let o = p.refused("midi", &["Keys", "--at", "1", "--bars", "0"], 1);
+    let o = p.refused("midi", &["Keys", "--at", "1", "--bars", "0"], 2);
     assert!(o.both().contains("bars"), "{}", o.both());
     p.refused("midi", &["Nope", "--at", "1"], 3);
     p.refused("midi", &["Keys", "--at", "1", "--file", "no.json"], 3);
@@ -553,7 +551,6 @@ fn midi_bars_zero_is_refused_unknown_track_and_missing_file_are_not_found() {
 
 // MIDI-7 (gap: usage code)
 #[test]
-#[ignore = "gap GEN-3 (MIDI-7): --bars 0 exits 1, not 2"]
 fn midi_bars_zero_is_a_usage_error() {
     let h = Home::new("midi7b");
     let p = h.project();
@@ -654,7 +651,7 @@ fn notes_add_adds_checked_notes_and_prints_the_total() {
     std::fs::write(h.root.join("add.json"), r#"[{"pitch":"B3","at":3.5,"length":0.5}]"#).unwrap();
     let o = p.good("notes", &[&format!("#{c}"), "--file", &h.path("add.json")]);
     assert!(o.contains("5 notes (1 added)"), "{o}");
-    p.refused("notes", &[&format!("#{c}"), "--add", r#"[{"pitch":"A3","at":3,"length":1,"velocity":200}]"#], 1);
+    p.refused("notes", &[&format!("#{c}"), "--add", r#"[{"pitch":"A3","at":3,"length":1,"velocity":200}]"#], 2);
     assert_eq!(p.notes(&c).len(), 5);
 }
 
@@ -805,7 +802,7 @@ fn cc_an_unknown_lane_or_bad_points_is_refused_and_lists_the_lanes() {
     let p = h.project();
     let c = keys_clip(&p);
     let id = format!("#{c}");
-    let o = p.refused("cc", &[&id, "foo", "--points", "[[0,1]]"], 1);
+    let o = p.refused("cc", &[&id, "foo", "--points", "[[0,1]]"], 2);
     assert!(o.both().contains("Pitch Bend") && o.both().contains("Mod Wheel"), "{}", o.both());
     p.refused("cc", &[&id, "mod", "--points", "[1,2]"], 2);
     p.refused("cc", &[&id, "mod", "--points", "[[0]]"], 2);
@@ -813,7 +810,6 @@ fn cc_an_unknown_lane_or_bad_points_is_refused_and_lists_the_lanes() {
 
 // CC-5 (gap)
 #[test]
-#[ignore = "gap CC-5/GEN-3: lane 120 and an unknown word exit 1, not 2; a lane with no flag is an error instead of reading it"]
 fn cc_lane_120_is_usage_and_a_lane_alone_reads_that_lane() {
     let h = Home::new("cc5b");
     let p = h.project();
@@ -890,7 +886,6 @@ fn scale_anything_else_lists_the_names_and_saves_nothing() {
 
 // SCALE-4 (new: the spec says usage, the code exits 1)
 #[test]
-#[ignore = "gap NEW SCALE-4: `scale junk` exits 1 (failed), the spec says usage (2)"]
 fn scale_an_unknown_word_is_a_usage_error() {
     let h = Home::new("scale4b");
     let p = h.project();

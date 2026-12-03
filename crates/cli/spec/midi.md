@@ -362,9 +362,7 @@ Like: Live Drum Rack from slices / Logic Quick Sampler; Togeda's Combine N Track
 
 ## Gaps
 
-- GEN-3: bad values exit 1 (failed), not 2: note fields ("note 1: velocity 200"), `--bars 0`, bad grid, bad bars
-  ranges, `cc` lane 120, `role` word, `groove save` with no name, `copy-bars` without `--to`.
-- GEN-3/XF-17: an unknown transform tool exits 3 (not_found) because the message starts "no tool".
+- ALIAS-5: an audio clip in `alias` gives "nothing changed (a protected track…)" instead of naming the audio clip.
 - GEN-4/GEN-5: `changes` is empty and `--dry-run` says "would change nothing" when notes move without the count
   changing (quantize, transpose, reverse, vary --rotate…); `diff` then says "no changes" after a real quantize.
 - GEN-10/XF-18: transpose, hold, strokes, feel and vary delete and re-add notes, so note ids change and comments on
@@ -377,12 +375,10 @@ Like: Live Drum Rack from slices / Logic Quick Sampler; Togeda's Combine N Track
 - MIDI-9/BARS-3: notes past the clip's end are accepted and never play (`bars 1-4 --add` at beat 12 went into a
   clip ending at bar 3).
 - NOTES-5: `--remove` of an unknown id says "nothing changed (a protected track, or the same value)", exit 1.
-- CC-5: `cc <p> #clip mod` (a lane, no flag) is an error instead of reading that lane.
 - SCALE-5: `scale <p>` with no word is an error ("" isn't a scale) instead of printing the scale.
 - ROLE-2: `role <p> <track>` alone is an error instead of printing the role.
 - XF-12: transpose ignores the project scale, and `--semitones 200` squashes every note onto 127 (G8).
 - XF-16: `transform <track> feel` fails with `no clip "<track>"`; every other tool takes a track.
-- ALIAS-5: an audio clip in `alias` gives "nothing changed (a protected track…)" instead of naming the audio clip.
 - COPYB-1: the copy drops chance, range, repeats and plays.
 - COPYB-2: `--tool transpose` (and hold, thin, strokes) is refused as "no tool".
 - HARM-4: `harmony --json` returns the text as one string.

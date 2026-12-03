@@ -204,7 +204,6 @@ fn macro_with_a_slot_not_in_the_rack_or_an_unknown_rack_is_refused() {
 }
 
 // FX-10
-#[ignore = "gap NEW: a macro outside 1-8 exits 1, not 2"]
 #[test]
 fn macro_outside_1_to_8_is_a_usage_error() {
     let e = Env::new("fx10b");
@@ -215,7 +214,6 @@ fn macro_outside_1_to_8_is_a_usage_error() {
 }
 
 // FX-9
-#[ignore = "gap NEW: rack with no slots exits 1, not 2"]
 #[test]
 fn rack_with_no_slots_is_a_usage_error() {
     let e = Env::new("fx9b");
@@ -251,7 +249,6 @@ fn fx_errors_name_the_track_or_slot_and_what_exists() {
 }
 
 // FX-11
-#[ignore = "gap FX-11 (G5): an unknown fx action exits 3 (\"no plug-in  on ...\"), not 2"]
 #[test]
 fn an_unknown_fx_action_is_a_usage_error() {
     let e = Env::new("fx11b");
@@ -358,7 +355,6 @@ fn cut_past_the_end_of_the_file_is_refused() {
 }
 
 // OFR-4
-#[ignore = "gap OFR-4 (G4): a malformed --cut exits 1, not 2"]
 #[test]
 fn a_malformed_cut_is_a_usage_error() {
     let (e, p, clip) = fixture("ofr4c");
@@ -408,7 +404,6 @@ fn bars_are_kept_and_a_malformed_range_is_refused() {
 }
 
 // OFR-7
-#[ignore = "gap OFR-7 (G4): a malformed --bars exits 1, not 2"]
 #[test]
 fn a_malformed_bars_range_is_a_usage_error() {
     let (e, p, clip) = fixture("ofr7b");
@@ -460,7 +455,6 @@ fn keep_of_an_unknown_option_names_the_ones_there_and_saves_nothing() {
 }
 
 // OFR-9, OFR-13
-#[ignore = "gap OFR-9 (G5): offer --keep of an unknown option and offer of no place exit 1, not 3"]
 #[test]
 fn offer_not_found_errors_exit_3() {
     let (e, p, clip) = fixture("ofr9c");
@@ -527,7 +521,6 @@ fn a_midi_clip_takes_no_audio() {
 }
 
 // OFR-12
-#[ignore = "gap NEW: offer of audio to a MIDI clip exits 1, not 2"]
 #[test]
 fn a_midi_clip_offer_is_a_usage_error() {
     let (e, p, _) = fixture("ofr12b");
@@ -553,7 +546,6 @@ fn a_missing_file_exits_3_and_no_place_or_no_sounds_fail_with_nothing_saved() {
 }
 
 // OFR-13
-#[ignore = "gap OFR-13 (G4): offer with no sounds exits 1, not 2"]
 #[test]
 fn offer_with_no_sounds_is_a_usage_error() {
     let (e, p, clip) = fixture("ofr13b");

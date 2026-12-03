@@ -138,7 +138,6 @@ fn exit_codes_not_found_locked_and_failed() {
 }
 // COM-8
 #[test]
-#[ignore = "gap COM-8: argument errors exit 1, not 2"]
 fn usage_errors_exit_two_for_every_command() {
     let e = Env::new("com8u");
     let a = e.sine("a.wav", 48000, 2.0);
@@ -493,7 +492,6 @@ fn moving_several_clips_keeps_their_distance_from_the_earliest() {
 }
 // MOVE-4
 #[test]
-#[ignore = "gap COM-8: move without --at/--track exits 1, not 2"]
 fn move_with_neither_at_nor_track_is_a_usage_error() {
     let e = Env::new("move4");
     let (a, _) = two_clips(&e);
@@ -542,7 +540,6 @@ fn copy_keeps_the_warp_and_can_go_to_another_track() {
 }
 // COPY-2
 #[test]
-#[ignore = "gap COM-8: copy without --at exits 1, not 2"]
 fn copy_without_at_is_a_usage_error() {
     let e = Env::new("copy2");
     let (a, _) = two_clips(&e);
@@ -666,7 +663,6 @@ fn split_every_with_nothing_to_cut_fails_and_a_bad_grid_is_refused() {
 }
 // SPLIT-6
 #[test]
-#[ignore = "gap COM-8: split with no mode or two modes exits 1, not 2"]
 fn split_needs_exactly_one_of_at_hits_every() {
     let e = Env::new("split6");
     let id = eight(&e);
@@ -759,7 +755,6 @@ fn a_slip_that_cannot_move_names_the_files_edge() {
 }
 // TRIM-7
 #[test]
-#[ignore = "gap COM-8: trim with no flag exits 1, not 2"]
 fn trim_with_no_start_end_or_slip_is_a_usage_error() {
     let e = Env::new("trim7");
     let id = eight(&e);
@@ -783,7 +778,6 @@ fn gain_sets_each_clips_gain_and_info_and_json_show_it() {
 }
 // GAIN-2
 #[test]
-#[ignore = "gap COM-8: a non-number dB exits 1, not 2"]
 fn gain_needs_a_number_and_clips() {
     let e = Env::new("gain2");
     let (a, _) = two_clips(&e);
@@ -920,7 +914,6 @@ fn clips_that_meet_with_no_audio_past_the_cut_say_not_enough_audio() {
 }
 // FADE-7
 #[test]
-#[ignore = "gap COM-8: fade with nothing to do exits 1, not 2"]
 fn fade_with_no_length_shape_or_crossfade_is_a_usage_error() {
     let e = Env::new("fade7");
     let id = eight(&e);
@@ -1002,7 +995,6 @@ fn cut_close_moves_later_clips_earlier_and_leaves_automation() {
 }
 // CUT-3
 #[test]
-#[ignore = "gap COM-8: cut without a range exits 1, not 2"]
 fn cut_needs_a_range_that_ends_after_it_starts() {
     let e = Env::new("cut3");
     eight(&e);

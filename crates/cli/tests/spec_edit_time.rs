@@ -94,7 +94,6 @@ fn tempo_changes_after_the_point_move_with_the_time() {
 }
 // TIME-5
 #[test]
-#[ignore = "gap COM-8: time without --bars/--seconds, with --to before --from or another verb exits 1, not 2"]
 fn time_with_missing_or_bad_arguments_is_a_usage_error() {
     let e = Env::new("time5");
     a_clip(&e);
@@ -250,7 +249,6 @@ fn a_malformed_tempo_point_or_signature_is_refused_with_the_form() {
 }
 // TEMPO-9
 #[test]
-#[ignore = "gap COM-8: malformed tempo points exit 1, not 2"]
 fn a_malformed_tempo_point_is_a_usage_error() {
     let e = Env::new("tempo9u");
     assert_eq!(e.t("tempo", &["5=abc"]).code, 2);
@@ -391,7 +389,6 @@ fn move_into_itself_or_without_to_is_refused() {
 }
 // SEC-8
 #[test]
-#[ignore = "gap COM-8: section move without --to exits 1, not 2"]
 fn move_without_to_is_a_usage_error() {
     let e = Env::new("sec8u");
     sections(&e);
@@ -655,7 +652,6 @@ fn warp_without_on_or_off_says_to_end_with_one() {
 }
 // WARP-7
 #[test]
-#[ignore = "gap COM-8: warp without on/off exits 1, not 2"]
 fn warp_without_on_or_off_is_a_usage_error() {
     let e = Env::new("warp7u");
     let id = a_clip(&e);

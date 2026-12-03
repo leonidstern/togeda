@@ -53,6 +53,7 @@ fn gain(o: &mut Open, a: &Args) -> Result<Out> {
     let mut pos = a.pos.clone();
     let last = pos.pop();
     let db = num_of(last.as_deref().unwrap_or("undefined"), "dB")?;
+    if pos.is_empty() { return Err(crate::util::usage("usage: togeda gain <project> <#clip…> <dB>")); }
     for p in &pos {
         let id = find_clip(&song(o), p.strip_prefix('#').unwrap_or(p))?.id.clone();
         o.ed.set_clip(&id, ClipFields { gain_db: Some(db), ..Default::default() });
@@ -83,7 +84,7 @@ fn send(o: &mut Open, a: &Args) -> Result<Out> {
     let Some(r) = ri.and_then(|i| rets.get(i)) else {
         bail!("no return {rref}; there are: {}", if rets.is_empty() { "none (togeda return <project>)".to_string() } else { rets.iter().enumerate().map(|(i, x)| format!("{} {}", letter(i), x.name)).collect::<Vec<_>>().join(", ") });
     };
-    let Some(level) = level else { bail!("send: a level in dB, or off") };
+    let Some(level) = level else { return Err(crate::util::usage("send: a level in dB, or off")) };
     if level == "off" { o.ed.set_send(&tr.id, &r.id, f64::NEG_INFINITY, false); }
     else { o.ed.set_send(&tr.id, &r.id, num_of(level, "dB")?, a.has("pre")); }
     t(show(o))
@@ -114,7 +115,7 @@ fn group(o: &mut Open, a: &Args) -> Result<Out> {
         o.ed.ungroup(&g.id);
         return t(format!("{} ungrouped", g.name));
     }
-    let (Some(name), Some(list)) = (a.pos.first(), a.pos.get(1)) else { bail!("group <project> <name> <track,track…>") };
+    let (Some(name), Some(list)) = (a.pos.first(), a.pos.get(1)) else { return Err(crate::util::usage("usage: togeda group <project> <name> <track,track…>")) };
     let ids = track_list(o, list)?;
     let Some(_) = o.ed.group_tracks(&ids, name, false) else { bail!("couldn't group them (VCAs and returns can't be grouped; groups nest at most a few levels deep)") };
     let sg = song(o);
@@ -122,7 +123,7 @@ fn group(o: &mut Open, a: &Args) -> Result<Out> {
 }
 
 fn vca(o: &mut Open, a: &Args) -> Result<Out> {
-    let (Some(name), Some(list)) = (a.pos.first(), a.pos.get(1)) else { bail!("vca <project> <name> <track,track…>") };
+    let (Some(name), Some(list)) = (a.pos.first(), a.pos.get(1)) else { return Err(crate::util::usage("usage: togeda vca <project> <name> <track,track…>")) };
     let ids = track_list(o, list)?;
     let Some(id) = o.ed.add_vca(&ids, name) else { bail!("couldn't make it (VCAs follow audio, MIDI and group tracks, not returns or other VCAs)") };
     let sg = song(o);
@@ -140,7 +141,7 @@ fn mix_group(o: &mut Open, a: &Args) -> Result<Out> {
         o.ed.delete_mix_group(&g.id);
         return t(format!("mix group {} deleted (its tracks stay)", g.name));
     }
-    let (Some(name), Some(list)) = (a.pos.first(), a.pos.get(1)) else { bail!("mix-group <project> <name> <track,track…>") };
+    let (Some(name), Some(list)) = (a.pos.first(), a.pos.get(1)) else { return Err(crate::util::usage("usage: togeda mix-group <project> <name> <track,track…>")) };
     let ids = track_list(o, list)?;
     let Some(id) = o.ed.add_mix_group(&ids, name) else { bail!("no tracks") };
     let sg = song(o);
@@ -160,24 +161,24 @@ fn comment(o: &mut Open, a: &Args) -> Result<Out> {
         let ids: Vec<String> = match list.as_deref().filter(|l| !l.is_empty()) { Some(l) => l.split(',').filter(|x| !x.is_empty()).map(str::to_string).collect(), None => notes.iter().map(|n| n.id.clone()).collect() };
         let gone: Vec<&String> = ids.iter().filter(|id| !notes.iter().any(|n| &n.id == *id)).collect();
         if ids.is_empty() || !gone.is_empty() {
-            bail!("comment --notes: {} (togeda notes lists them)", if ids.is_empty() { format!("#{} has no notes", c.id) } else { format!("no note {} in #{}", gone.iter().map(|x| x.as_str()).collect::<Vec<_>>().join(", "), c.id) });
+            return Err(crate::ops_project::CliError(if ids.is_empty() { "failed" } else { "not_found" }, format!("comment --notes: {} (togeda notes lists them)", if ids.is_empty() { format!("#{} has no notes", c.id) } else { format!("no note {} in #{}", gone.iter().map(|x| x.as_str()).collect::<Vec<_>>().join(", "), c.id) })).into());
         }
         json!({"k": "clip", "clip": c.id, "dt": 0, "dl": null, "piece": {"k": "notes", "ids": ids}})
     } else if let Some(fx) = a.str("fx") {
-        let Some(tr) = a.str("track") else { bail!("comment --fx <n>: and --track, whose plug-in") };
+        let Some(tr) = a.str("track") else { return Err(crate::util::usage("comment --fx <n>: and --track, whose plug-in")) };
         let t = if tr.to_lowercase() == "main" { sg.main.clone().ok_or_else(|| anyhow!("no Main"))? } else { find_track(&sg, &tr)?.clone() };
         let i = num_of(&fx, "fx")?;
         let f = if i >= 1.0 && i.fract() == 0.0 { t.fx.get(i as usize - 1) } else { None };
-        let Some(f) = f else { bail!("comment --fx: {} has no plug-in {fx} (togeda fx lists them)", t.name) };
+        let Some(f) = f else { return Err(crate::ops_project::CliError("not_found", format!("comment --fx: {} has no plug-in {fx} (togeda fx lists them)", t.name)).into()) };
         let s = match a.str("at") { Some(x) => tick(&sg, &x)?, None => 0.0 };
         json!({"k": "time", "s": s, "e": null, "track": t.id, "piece": {"k": "fx", "slot": f.key, "name": f.name}})
     } else if let Some(sp) = a.str("spot") {
         let n: Vec<f64> = sp.split(',').map(js_number).collect();
         if sg.picture.video.is_none() { bail!("comment --spot: the project has no picture"); }
         if !(n.len() == 2 || n.len() == 4) || n.iter().any(|x| !(*x >= 0.0 && *x <= 1.0)) || (n.len() == 4 && (n[0] + n[2] > 1.0 || n[1] + n[3] > 1.0)) {
-            bail!("comment --spot x,y or x,y,w,h: parts of the picture from its top left, 0 to 1");
+            return Err(crate::util::usage("comment --spot x,y or x,y,w,h: parts of the picture from its top left, 0 to 1"));
         }
-        let Some(at) = a.str("at") else { bail!("comment --spot: and --at <bar>, the frame it's on") };
+        let Some(at) = a.str("at") else { return Err(crate::util::usage("comment --spot: and --at <bar>, the frame it's on")) };
         json!({"k": "time", "s": tick(&sg, &at)?, "e": null, "track": null, "piece": {"k": "spot", "x": n[0], "y": n[1], "w": n.get(2).copied().unwrap_or(0.0), "h": n.get(3).copied().unwrap_or(0.0)}})
     } else if let Some(at) = a.str("at") {
         let e = match a.str("to") { Some(x) => json!(tick(&sg, &x)?), None => Value::Null };
@@ -210,7 +211,7 @@ fn reply(o: &mut Open, a: &Args) -> Result<Out> {
     }
     let rec = a.flags.get("recommend").and_then(|v| v.clone()).map(|r| r.trim().to_string()).unwrap_or_default();
     let recommend: Option<i64> = if rec.is_empty() { None } else if rec.len() == 1 && rec.chars().all(|c| matches!(c, 'A'..='F' | 'a'..='f')) { Some((rec.to_ascii_uppercase().as_bytes()[0] - b'A') as i64) } else { Some(choices.iter().position(|c| c.0 == rec).map_or(-1, |i| i as i64)) };
-    if let Some(r) = recommend { if r < 0 || r as usize >= choices.len() { bail!("reply: --recommend {rec} isn't one of the choices"); } }
+    if let Some(r) = recommend { if r < 0 || r as usize >= choices.len() { return Err(crate::util::usage(format!("reply: --recommend {rec} isn't one of the choices"))); } }
     let tail = ["done", "resolve"].iter().filter_map(|k| a.flags.get(*k).and_then(|v| v.clone())).next().unwrap_or_default();
     let said = words.iter().cloned().chain(std::iter::once(tail)).filter(|x| !x.is_empty()).collect::<Vec<_>>().join(" ");
     let r = o.ed.agent_reply(&by, &id, &said, a.has("done") || a.has("resolve"), &choices, recommend.map(|r| r as usize))?;
@@ -283,11 +284,11 @@ pub(crate) fn note_extras(n: &Value, i: usize) -> Result<(Option<f64>, Option<f6
 /// midiOps.ts toNote: a note from the agent's words, in the clip's source ticks.
 fn to_note(n: &Value, i: usize, o_ticks: f64) -> Result<NotePut> {
     let k = i + 1;
-    let p = pitch_of(n.get("pitch").unwrap_or(&Value::Null)).ok_or_else(|| anyhow!("note {k}: \"{}\" isn't a pitch (C3 is middle C, or 0-127)", n.get("pitch").map_or("undefined".into(), js_str)))?;
-    let at = jnum(n, "at").filter(|x| x.is_finite() && *x >= 0.0).ok_or_else(|| anyhow!("note {k}: at {} (beats from the clip's start, 0 or more)", n.get("at").map_or("undefined".into(), js_str)))?;
-    let len = jnum(n, "length").filter(|x| x.is_finite() && *x > 0.0).ok_or_else(|| anyhow!("note {k}: length {} (beats, more than 0)", n.get("length").map_or("undefined".into(), js_str)))?;
+    let p = pitch_of(n.get("pitch").unwrap_or(&Value::Null)).ok_or_else(|| crate::util::usage(format!("note {k}: \"{}\" isn't a pitch (C3 is middle C, or 0-127)", n.get("pitch").map_or("undefined".into(), js_str))))?;
+    let at = jnum(n, "at").filter(|x| x.is_finite() && *x >= 0.0).ok_or_else(|| crate::util::usage(format!("note {k}: at {} (beats from the clip's start, 0 or more)", n.get("at").map_or("undefined".into(), js_str))))?;
+    let len = jnum(n, "length").filter(|x| x.is_finite() && *x > 0.0).ok_or_else(|| crate::util::usage(format!("note {k}: length {} (beats, more than 0)", n.get("length").map_or("undefined".into(), js_str))))?;
     let v = match n.get("velocity") { None | Some(Value::Null) => 100.0, Some(x) => x.as_f64().unwrap_or(f64::NAN) };
-    if !v.is_finite() || v < 1.0 || v > 127.0 { bail!("note {k}: velocity {} (1-127)", n.get("velocity").map_or("100".into(), js_str)); }
+    if !v.is_finite() || v < 1.0 || v > 127.0 { return Err(crate::util::usage(format!("note {k}: velocity {} (1-127)", n.get("velocity").map_or("100".into(), js_str)))); }
     let (c, r, op) = note_extras(n, i)?;
     Ok(NotePut {
         p: p as f64, t: js_round(o_ticks + at * PPQ), d: js_round(len * PPQ).max(1.0), v: js_round(v),
@@ -327,7 +328,7 @@ fn midi(o: &mut Open, a: &Args) -> Result<Out> {
     let bars = match a.str("bars") { Some(b) => num_of(&b, "bars")?, None => 1.0 };
     let notes = notes_arg(a, "notes")?;
     if !tr.midi { bail!("{} is an audio track: MIDI clips go on MIDI tracks (togeda midi-track)", tr.name); }
-    if !(bars > 0.0) { bail!("bars {}: more than 0", num(bars)); }
+    if !(bars > 0.0) { return Err(crate::util::usage(format!("bars {}: more than 0", num(bars)))); }
     let ticks = bars * sg.tempo.as_ref().unwrap().ticks_per_bar_at(at);
     drop(sg);
     let name = a.str("name");
@@ -617,7 +618,7 @@ fn auto(o: &mut Open, a: &Args) -> Result<Out> {
 fn warp(o: &mut Open, a: &Args) -> Result<Out> {
     let mut pos = a.pos.clone();
     let on_off = pos.pop();
-    if !matches!(on_off.as_deref(), Some("on" | "off")) { bail!("warp: end with on or off"); }
+    if !matches!(on_off.as_deref(), Some("on" | "off")) { return Err(crate::util::usage("warp: end with on or off")); }
     let on = on_off.as_deref() == Some("on");
     let mode = a.str("mode").unwrap_or_else(|| "complex".into());
     if !["complex", "repitch", "beats"].contains(&mode.as_str()) { bail!("--mode complex, repitch or beats"); }

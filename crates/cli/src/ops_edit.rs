@@ -45,7 +45,7 @@ fn fade(o: &mut Open, a: &Args) -> Result<Out> {
         let Some(v) = a.str(f).or_else(|| a.str("shape")) else { return Ok(None) };
         Ok(Some(match v.to_lowercase().as_str() {
             "lin" | "linear" => json!("lin"), "eqp" | "power" => json!("eqp"), "fast" => json!(0.5), "slow" => json!(-0.5),
-            _ => bail!("--{} {v}: lin, eqp, fast or slow", if given { f } else { "shape" }),
+            _ => return Err(crate::util::usage(format!("--{} {v}: lin, eqp, fast or slow", if given { f } else { "shape" }))),
         }))
     };
     let mut cs: Vec<Clip> = vec![];
@@ -68,8 +68,8 @@ fn fade(o: &mut Open, a: &Args) -> Result<Out> {
     if let Some(ms) = xf_ms {
         let place = a.str("place").unwrap_or_else(|| "before".into());
         let link = a.str("link").unwrap_or_else(|| "auto".into());
-        if !["before", "center", "after"].contains(&place.as_str()) { bail!("--place {place}: before, center or after"); }
-        if !["auto", "eqp", "lin"].contains(&link.as_str()) { bail!("--link {link}: auto, eqp or lin"); }
+        if !["before", "center", "after"].contains(&place.as_str()) { return Err(crate::util::usage(format!("--place {place}: before, center or after"))); }
+        if !["auto", "eqp", "lin"].contains(&link.as_str()) { return Err(crate::util::usage(format!("--link {link}: auto, eqp or lin"))); }
         let map = map_of(&sg);
         let len = map.tick_at(sg.rate * ms / 1000.0);
         let sel: HashSet<&String> = cs.iter().map(|c| &c.id).collect();
@@ -123,7 +123,7 @@ fn fade(o: &mut Open, a: &Args) -> Result<Out> {
         put(&mut next, &c.id, e);
         faded += 1;
     }
-    if next.is_empty() { bail!(if xf_ms.is_some() { "fade --xf: no clips meet here (a crossfade goes where one clip ends and the next starts)" } else { "fade: give --in, --out, a --shape or --xf" }); }
+    if next.is_empty() { if xf_ms.is_some() { bail!("fade --xf: no clips meet here (a crossfade goes where one clip ends and the next starts)"); } return Err(crate::util::usage("fade: give --in, --out, a --shape or --xf")); }
     drop(sg);
     let edits: Vec<(String, Value, Option<f64>, Option<Option<String>>)> = next.into_iter().map(|(id, e)| (id, Value::Array(e.fades), e.xf, e.xs)).collect();
     o.ed.set_fades(&edits);
@@ -204,7 +204,7 @@ pub fn cut_spec(o: &Open, a: &Args, cmd: &str) -> Result<CutSpec> {
         let g = every.to_lowercase();
         let q = g.strip_prefix("1/").and_then(|r| { let (d, t) = match r.strip_suffix('t') { Some(d) => (d, true), None => (r, false) }; if !d.is_empty() && d.bytes().all(|b| b.is_ascii_digit()) { Some((d.parse::<f64>().unwrap(), t)) } else { None } });
         let step = if g == "bar" { map.ticks_per_bar_at(s) } else if g == "beat" { map.beat_ticks_at(s) } else if let Some((d, t)) = q { js_round(PPQ * 4.0 / d * if t { 2.0 / 3.0 } else { 1.0 }) } else { f64::NAN };
-        if !(step > 0.0) { bail!("--every {every}: bar, beat, 1/4, 1/8, 1/16, 1/32 or a triplet like 1/16t"); }
+        if !(step > 0.0) { return Err(crate::util::usage(format!("--every {every}: bar, beat, 1/4, 1/8, 1/16, 1/32 or a triplet like 1/16t"))); }
         (togeda_project::edit::cutting::grid_lines(&sg, s, e, step), format!("on the {g} grid"))
     };
     Ok(CutSpec { cs, what, r, ts, per, lead, hits: a.has("hits") && !a.has("at") })

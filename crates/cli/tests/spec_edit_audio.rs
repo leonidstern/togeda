@@ -445,7 +445,6 @@ fn quantize_audio_refuses_a_bad_grid_an_unknown_lead_and_midi_tracks() {
 }
 // QA-5
 #[test]
-#[ignore = "gap COM-8: a grid quantize-audio can't read exits 1, not 2"]
 fn quantize_audio_with_a_bad_grid_is_a_usage_error() {
     let e = Env::fake("qa5u");
     let a = clicks_wav(&e, "kick.wav", 300.0);
@@ -540,7 +539,6 @@ fn export_dawproject_to_an_unwritable_path_fails_with_the_system_words() {
 }
 // DAWP-6
 #[test]
-#[ignore = "gap COM-8: export with neither --m4a nor --dawproject exits 1, not 2"]
 fn export_without_a_format_is_a_usage_error() {
     let e = Env::fake("dawp6u");
     dawp_project(&e);
