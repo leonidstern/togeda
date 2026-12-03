@@ -674,8 +674,7 @@ impl EditDoc {
             let mut made = std::collections::HashMap::new();
             let mut last = e.song().tracks.iter().filter(|t| t.kind == "audio").last().map(|t| t.id.clone());
             for (t, midi) in &from {
-                let n = e.song().tracks.iter().filter(|x| x.midi == *midi && x.kind == "audio").count() + 1;
-                let name = format!("{} {n}", if *midi { "MIDI" } else { "Audio" });
+                let name = project::edit::new_track_name(&e.song(), *midi);
                 let id = if *midi { e.add_midi_track(&name, None, last.as_deref()) } else { e.add_track(&name, None, last.as_deref()) };
                 last = Some(id.clone());
                 made.insert(t.clone(), id);

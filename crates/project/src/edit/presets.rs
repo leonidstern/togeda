@@ -210,11 +210,7 @@ impl Editor {
     /// Part of the caller's commit.
     fn move_fx_lanes(&mut self, track: &str, d: &LoroMap, moves: &[(String, String)]) {
         if moves.is_empty() { return; }
-        let swap = |t: &str| -> Option<String> {
-            let rest = t.strip_prefix("fx:")?;
-            let (slot, param) = rest.split_once(':')?;
-            moves.iter().find(|(o, _)| o == slot).map(|(_, n)| format!("fx:{n}:{param}"))
-        };
+        let swap = |t: &str| fx::fx_target_with(t, |slot| moves.iter().find(|(o, _)| o == slot).map(|(_, n)| n.clone()));
         for k in d.keys().map(|k| k.to_string()).collect::<Vec<_>>() {
             let Some(t) = k.strip_prefix("auto:") else { continue };
             let Some(nt) = swap(t) else { continue };

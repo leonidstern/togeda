@@ -301,8 +301,7 @@ impl Timeline {
         let Some(song) = self.doc.as_ref().map(|d| d.read(cx).song.clone()) else { return };
         let Some(f) = song.tracks.iter().chain(&song.returns).chain(&song.main).find(|t| t.id == from) else { return };
         let midi = f.midi;
-        let n = song.tracks.iter().filter(|t| t.midi == midi && t.kind == "audio").count() + 1;
-        let track_name = format!("{} {n}", if midi { "MIDI" } else { "Audio" });
+        let track_name = project::edit::new_track_name(&song, midi);
         let last = song.tracks.iter().filter(|t| t.kind == "audio").last().map(|t| t.id.clone());
         let (from, unit) = (from.to_string(), unit.to_string());
         let what = if alt { format!("Copy {name} to New Track") } else { format!("Move {name} to New Track") };
@@ -421,15 +420,11 @@ impl Timeline {
         let i = slot.as_ref().and_then(|s| t.fx.iter().position(|x| x.key == s.key));
         let (first, last) = match i { Some(i) => (i == 0, i + 1 == t.fx.len()), None => (at == 0, at + 1 == us.len()) };
         for (label, dir, off) in [("Move Left", -1i32, first), ("Move Right", 1, last)] {
-            let (tid, k, r, name) = (tid.clone(), k.clone(), rack_id.clone(), u.name.clone());
+            let (tid, k, name) = (tid.clone(), k.clone(), u.name.clone());
             v.push(MenuItem::new(label, act(Box::new(move |t, cx| {
                 let what = format!("Move {name} {}", if dir < 0 { "Left" } else { "Right" });
-                let (tid, k, r) = (tid.clone(), k.clone(), r.clone());
-                t.write(&what, cx, move |e| match (&r, i) {
-                    (Some(r), _) => e.move_rack(&tid, r, dir),
-                    (None, Some(i)) => e.place_unit(&tid, &k, (i as i64 + dir as i64).max(0) as usize),
-                    _ => {}
-                });
+                let (tid, k) = (tid.clone(), k.clone());
+                t.write(&what, cx, move |e| e.move_unit(&tid, &k, dir));
             }))).disabled(off));
         }
         v.push(MenuItem::Divider);

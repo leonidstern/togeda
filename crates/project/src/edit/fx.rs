@@ -30,6 +30,19 @@ pub fn side_of(t: &crate::types::Track) -> Option<String> {
 #[derive(Clone, Debug, PartialEq)]
 pub struct ModMap { pub output: String, pub slot: String, pub param: String, pub depth: f64 }
 
+/// A modulation map's key `mod:<output>:<slot>:<param>` with its slot through `f` (a copy's new keys); None when
+/// `k` isn't one or `f` has no slot for it.
+pub(crate) fn mod_key_with(k: &str, f: impl FnOnce(&str) -> Option<String>) -> Option<String> {
+    let (output, rest) = k.strip_prefix("mod:")?.split_once(':')?;
+    let (slot, param) = rest.split_once(':')?;
+    Some(format!("mod:{output}:{}:{param}", f(slot)?))
+}
+/// A plug-in lane's target `fx:<slot>:<param>` with its slot through `f`; None when `t` isn't one or `f` has none.
+pub(crate) fn fx_target_with(t: &str, f: impl FnOnce(&str) -> Option<String>) -> Option<String> {
+    let (slot, param) = t.strip_prefix("fx:")?.split_once(':')?;
+    Some(format!("fx:{}:{param}", f(slot)?))
+}
+
 /// A slot's modulation maps, in key order.
 pub fn mod_maps(s: &FxSlot) -> Vec<ModMap> {
     s.extra.iter().filter_map(|(k, v)| {
@@ -307,8 +320,7 @@ impl Editor {
             for k in m.keys().map(|k| k.to_string()).filter(|k| k.starts_with("mod:")).collect::<Vec<_>>() {
                 let Some(ValueOrContainer::Value(v)) = m.get(&k) else { continue };
                 m.delete(&k).unwrap();
-                let parts = k["mod:".len()..].split_once(':').and_then(|(o, r)| r.split_once(':').map(|(sl, p)| (o, sl, p)));
-                if let Some((o, sl, p)) = parts { if let Some((_, n)) = fresh.iter().find(|(old, _)| old == sl) { m.insert(&format!("mod:{o}:{n}:{p}"), v).unwrap(); } }
+                if let Some(nk) = mod_key_with(&k, |sl| fresh.iter().find(|(old, _)| old == sl).map(|(_, n)| n.clone())) { m.insert(&nk, v).unwrap(); }
             }
         }
         if let (Some(r), Some(nr)) = (rack_id, &new_rack) {
@@ -390,24 +402,30 @@ impl Editor {
         self.commit();
     }
     /// Moves a rack one unit left (-1) or right (+1), past the slot or rack next to it.
-    pub fn move_rack(&mut self, track: &str, rack: &str, dir: i32) {
+    /// Move Left / Move Right (the insert menu and the card's): a plug-in or a rack (`rack:<id>`) one whole unit along
+    /// its chain, past a rack beside it, never into it; a plug-in inside a rack moves among the rack's own.
+    pub fn move_unit(&mut self, track: &str, unit: &str, dir: i32) {
         let Some(d) = self.fx_node(track) else { return };
         let fx = Self::chain(&d);
+        if let Some(i) = fx.iter().position(|s| s.key == unit && s.rack.is_some()) {
+            let j = i as i64 + dir as i64;
+            if j >= 0 && fx.get(j as usize).is_some_and(|s| s.rack == fx[i].rack) { self.place_unit(track, unit, j as usize); }
+            return;
+        }
         // Units in order: a loose slot is its own, a rack's slots one.
         let mut units: Vec<String> = vec![];
         for s in &fx {
             let u = s.rack.as_ref().map_or(s.key.clone(), |r| format!("rack:{r}"));
             if units.last() != Some(&u) { units.push(u); }
         }
-        let me = format!("rack:{rack}");
-        let Some(i) = units.iter().position(|u| *u == me) else { return };
+        let Some(i) = units.iter().position(|u| u == unit) else { return };
         let j = i as i64 + dir as i64;
         if j < 0 || j as usize >= units.len() { return; }
-        // Where the rack starts in the chain without it, after the move.
-        let without: Vec<&String> = units.iter().filter(|u| **u != me).collect();
+        // Where the unit starts in the chain without it, after the move.
+        let without: Vec<&String> = units.iter().filter(|u| *u != unit).collect();
         let size = |u: &str| match u.strip_prefix("rack:") { Some(r) => fx.iter().filter(|s| s.rack.as_deref() == Some(r)).count(), None => 1 };
         let at: usize = without[..j as usize].iter().map(|u| size(u)).sum();
-        self.place_unit(track, &me, at);
+        self.place_unit(track, unit, at);
     }
     /// Swaps a plug-in for another, as Live's hot-swap: the new one takes the old one's place, rack and on/off, under a
     /// new key (the app loads it fresh); its settings start empty.

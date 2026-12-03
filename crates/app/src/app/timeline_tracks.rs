@@ -175,8 +175,8 @@ impl Timeline {
         let Some(doc) = self.doc.clone() else { return };
         let ids: Vec<String> = { let d = doc.read(cx); d.selected_tracks().into_iter().filter(|x| d.song.tracks.iter().any(|t| &t.id == x && !t.vca)).collect() };
         if ids.is_empty() { return self.status("Select tracks to group first: click their headers"); }
-        let n = doc.read(cx).song.tracks.iter().filter(|t| t.group).count() + 1;
-        let made = doc.update(cx, |d, cx| d.write("Group Tracks", cx, |e| e.group_tracks(&ids, &format!("Group {n}"), false)));
+        let name = project::edit::new_group_name(&doc.read(cx).song);
+        let made = doc.update(cx, |d, cx| d.write("Group Tracks", cx, |e| e.group_tracks(&ids, &name, false)));
         match made {
             Some(id) => {
                 doc.update(cx, |d, cx| d.select_track(Some(id), cx));

@@ -86,7 +86,7 @@ pub fn genesis(doc: &LoroDoc, name: &str, first_track: bool) -> Result<()> {
 
 pub use clips::{ClipFields, Move, NewClip, TakePass};
 pub use time::TempoPut;
-pub use tracks::TrackFields;
+pub use tracks::{free_return_name, free_track_name, new_group_name, new_track_name, numbered_name, TrackFields};
 pub use scene2::notes_in_range;
 pub use session::{launch_q_label, notes_in, notes_in_max, notes_in_pass, played_in, NewSlotClip, SlotFields, LAUNCH_Q};
 pub use undo::{Done, Step};

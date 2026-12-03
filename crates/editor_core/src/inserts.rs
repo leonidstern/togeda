@@ -110,13 +110,16 @@ pub fn lines(t: &Track) -> Vec<Line> {
 }
 
 /// The lines after the inserts (Headers.tsx `tail`), in the web's order: where it plays when that isn't Main (a member
-/// playing into its own group needs none), a feedback loop, its mix group, its VCA, what it records from.
+/// playing into its own group needs none, one playing past it says Main), a feedback loop, its mix group, its VCA, what it records from.
 pub fn tail(song: &Song, t: &Track) -> Vec<Line> {
     let mut v = vec![];
     let name_of = |id: &str| song.tracks.iter().chain(&song.returns).find(|x| x.id == id).map(|x| x.name.clone());
     let route = song.routes.iter().find(|(id, _)| id == &t.id).map(|(_, r)| r);
     if let Some(to) = route.and_then(|r| r.to.as_deref()).filter(|to| Some(*to) != t.parent.as_deref()).and_then(name_of) {
         v.push(Line::new(Kind::Tail, "to", format!("→ {to}")));
+    } else if t.parent.is_some() && route.is_some_and(|r| r.to.is_none() && r.problem.is_none()) {
+        // A group member set to Output › Main plays past its group.
+        v.push(Line::new(Kind::Tail, "to", "→ Main".into()));
     }
     if route.is_some_and(|r| r.problem.as_deref() == Some("loop")) {
         v.push(Line { warn: true, ..Line::new(Kind::Tail, "loop", "Loop: plays to Main".into()) });
