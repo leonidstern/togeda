@@ -397,7 +397,14 @@ pub fn values_of(program: &str) -> Option<Vec<f64>> {
 /// strings can't fool it, with the rest of the file kept as written.
 pub fn with_version(src: &str, v: i64) -> String {
     match src.parse::<toml_edit::DocumentMut>() {
-        Ok(mut doc) => { doc["version"] = toml_edit::value(v); doc.to_string() }
+        Ok(mut doc) => {
+            match doc.get_mut("version").and_then(|i| i.as_value_mut()) {
+                // Keep the old value's spacing and comment (`version = 1 # release`).
+                Some(old) => { let decor = old.decor().clone(); *old = v.into(); *old.decor_mut() = decor; }
+                None => doc["version"] = toml_edit::value(v),
+            }
+            doc.to_string()
+        }
         Err(_) => src.to_string(), // read() reports what's wrong with it
     }
 }
@@ -475,6 +482,7 @@ env = { kind = "follower", input = "sidechain", attack = 5, release = 120 }
     #[test]
     fn version_is_written_in() {
         assert_eq!(with_version("name = \"A\"\nversion = 2\n", 3), "name = \"A\"\nversion = 3\n");
+        assert_eq!(with_version("version = 1 # release\nname = \"A\"\n", 2), "version = 2 # release\nname = \"A\"\n");
         assert_eq!(read(&with_version("name = \"A\"\n[blocks]\nout = { kind = \"gain\" }\n", 2)).unwrap().version, 2);
         assert_eq!(read(&with_version("\"version\" = 1\nname = \"A\"\n[blocks]\nout = { kind = \"gain\" }\n", 2)).unwrap().version, 2);
         let tricky = "name = \"\"\"A\nversion = 1\n\"\"\"\n[blocks]\nout = { kind = \"gain\" }\n";
