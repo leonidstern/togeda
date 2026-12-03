@@ -403,19 +403,16 @@ fn some_plugins(sh: &mut Shooter) -> Result<()> {
 }
 fn browser_plugins(sh: &mut Shooter, _: &Ids) -> Result<()> {
     some_plugins(sh)?;
-    // Makers' folders start closed; two opened, one with a name long enough to wrap.
+    // Audio Effects picked in the filter column, Pro-Q 4 selected (its details at the foot).
     sh.with_browser(|b, cx| {
         b.show_for_picture(Some((editor_core::plugin_filters::Which::Kind, "Audio Effects")), None, cx);
-        b.toggle_group("v:FabFilter", cx);
-        b.toggle_group("v:Plugin Alliance", cx);
+        b.select_for_picture("Pro-Q 4", cx);
     })
 }
 fn collections_browser(sh: &mut Shooter, _: &Ids) -> Result<()> {
     some_plugins(sh)?;
     sh.with_browser(|b, cx| {
         b.collections_for_picture(&[("FabFilter", "Pro-Q 4", 0), ("FabFilter", "Pro-C 2", 0), ("Valhalla DSP", "ValhallaVintageVerb", 0), ("u-he", "Diva", 1), ("FabFilter", "Pro-L 2", 3)], 0, cx);
-        b.toggle_group("v:FabFilter", cx);
-        b.toggle_group("v:Valhalla DSP", cx);
     })
 }
 fn browser_sounds(sh: &mut Shooter, _: &Ids) -> Result<()> {
@@ -611,10 +608,10 @@ fn lab_shots() -> Vec<Shot> {
     };
     use crate::panels::browser::Section as S;
     vec![
-        b("b01-plugins-closed", "Plug-ins: every maker's folder closed", |sh, _| some_plugins(sh)),
-        b("b02-plugins-open", "Plug-ins: two folders open", |sh, _| { some_plugins(sh)?; sh.with_browser(|b, cx| { b.toggle_group("v:FabFilter", cx); b.toggle_group("v:Soundtoys", cx); }) }),
-        b("b03-plugins-selected", "Plug-ins: a plug-in selected", |sh, _| { some_plugins(sh)?; sh.with_browser(|b, cx| { b.toggle_group("v:FabFilter", cx); b.select_for_picture("Pro-Q 4", cx); }) }),
-        b("b04-filter", "Plug-ins: Kind › Audio Effects as a chip", browser_plugins),
+        b("b01-plugins", "Plug-ins: every plug-in by name, the filter column beside", |sh, _| some_plugins(sh)),
+        b("b02-maker", "Plug-ins: Maker › FabFilter picked", |sh, _| { some_plugins(sh)?; sh.with_browser(|b, cx| b.set_filter(editor_core::plugin_filters::Which::Vendor, Some("FabFilter"), cx)) }),
+        b("b03-plugins-selected", "Plug-ins: a plug-in selected, its details at the foot", |sh, _| { some_plugins(sh)?; sh.with_browser(|b, cx| b.select_for_picture("Pro-Q 4", cx)) }),
+        b("b04-filter", "Plug-ins: Kind › Audio Effects, Pro-Q 4 selected", browser_plugins),
         b("b05-search", "Plug-ins: search \"pro\" (results open)", |sh, _| { some_plugins(sh)?; sh.with_browser(|b, cx| b.search_for_picture("pro", cx)) }),
         b("b06-search-none", "Plug-ins: a search with nothing found", |sh, _| { some_plugins(sh)?; sh.with_browser(|b, cx| b.search_for_picture("zzz", cx)) }),
         b("b07-inside", "Inside a plug-in: Diva's preset files", browser_sounds),

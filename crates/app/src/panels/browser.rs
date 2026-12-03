@@ -1,11 +1,13 @@
-//! The browser panel left of the arrangement, as Live 12's browser (Leo 2026-12-03, "do 2, but list imo should be much
-//! smaller" on the browser declutter page; before it Bitwig's icon row, 2026-12-02): the search across the top, a
-//! sidebar of names (Sources: Projects, Sections, My Library, Plug-ins; then the five Collections in their colors, each
-//! with its count) and the results beside it in Live's dense 18 px lines. For plug-ins the filters (Kind, Vendor,
-//! Category, Format) are chips over the results, only those set, and + Filter. A plug-in's › opens its sounds in the
+//! The browser panel left of the arrangement, as Bitwig's Browser Panel with Live's small words (Leo 2026-12-03, the
+//! Bitwig sketch on the browser panel page, "font size smaller like in live (everywhere to fit)"; before it Live 12's
+//! sidebar of names, and Bitwig's icon row before that): a row of source icons on top (Projects, Sections, My Library,
+//! Plug-ins, then the five Collections as color squares), the search under it, and a head line naming what the list
+//! shows. A plug-in list has Bitwig's filter column beside it (Kind, Category, Maker, Format: All and each choice
+//! counted; a click narrows, again shows all) and lists one line a plug-in by name with its maker on the right. A
+//! selected plug-in's maker, kind, categories and formats show at the foot. A plug-in's › opens its sounds in the
 //! list under one line, "‹ Diva" and where they come from (Library, Its Presets, Mine); one dragged onto a track or
 //! double-clicked adds the plug-in with that sound. No Project Audio, Tracks, Recordings or Places (Leo 2026-12-02,
-//! removed). Typing in search shows every source's matches, the sidebar counting them.
+//! removed). Typing in search shows every source's matches, the source icons greying those with none.
 //! A section drags above
 //! or below another in the Sections list to move its time there, Option-drag to copy it (timeline_sections.rs).
 //! My Library lists the account's files (`GET /v1/library`, signed in). A click on one of its files previews it to
@@ -35,12 +37,22 @@ impl Section {
             Section::Plugins => "Plug-ins",
         }
     }
+    /// Its 1 px line icon in the source row.
+    fn icon(self) -> crate::kit::icon::Icon {
+        use crate::kit::icon::Icon;
+        match self {
+            Section::Projects => Icon::Projects,
+            Section::Sections => Icon::Section,
+            Section::Library => Icon::Library,
+            Section::Plugins => Icon::Plug,
+        }
+    }
 }
 
 /// One line of the list, built from the song and the library (plain data, so it can be tested without a window).
 /// What the open kit menu (Linux, tests) is for.
 #[derive(Clone)]
-enum MenuOn { Project(std::path::PathBuf), Filter(Which), AddFilter, Collection(usize), PluginsSource }
+enum MenuOn { Project(std::path::PathBuf), Collection(usize), PluginsSource }
 
 /// A Spectrasonics product's patches as the app read them (folder, name), once per product for the app's life.
 #[derive(Clone, Debug)]
@@ -128,21 +140,20 @@ pub fn plugin_rows(plugins: &[applink::msg::PluginDesc], presets: &[editor_core:
             v.extend(racks.iter().map(|e| preset(e, 1)));
         }
     }
-    let mut by_vendor: std::collections::BTreeMap<String, Vec<&applink::msg::PluginDesc>> = Default::default();
-    for p in plugins {
-        by_vendor.entry(if p.vendor.is_empty() { "Other".into() } else { p.vendor.clone() }).or_default().push(p);
-    }
-    for (vendor, mut list) in by_vendor {
-        // One line a plug-in (Leo 2026-12-03, "some stuff like this" on AU/VST3 twins): its AU on a Mac, else VST3,
-        // else CLAP; the Format filter picks another.
-        list.sort_by_key(|p| (p.name.trim().to_lowercase(), format_rank(&p.format)));
-        list.dedup_by(|b, a| a.name.trim().eq_ignore_ascii_case(b.name.trim()));
-        v.push(header(format!("v:{vendor}"), &vendor, list.len()));
-        for p in &list {
-            let mut it = item(format!("pl:{}", p.id), &p.name, What::Plugin(p.id.clone()));
-            it.indent = 1;
-            v.push(it);
-        }
+    // One line a plug-in (Leo 2026-12-03, "some stuff like this" on AU/VST3 twins): its AU on a Mac, else VST3,
+    // else CLAP; the Format filter picks another. By name with the maker on the right (Bitwig's results list; the
+    // filter column's Maker narrows to one).
+    let mut list: Vec<&applink::msg::PluginDesc> = plugins.iter().collect();
+    list.sort_by_key(|p| (pf::twin_key(p), format_rank(&p.format)));
+    list.dedup_by(|b, a| pf::twin_key(a) == pf::twin_key(b));
+    list.sort_by_key(|p| (p.name.trim().to_lowercase(), pf::twin_key(p).0));
+    for p in list {
+        let mut it = item(format!("pl:{}", p.id), &p.name, What::Plugin(p.id.clone()));
+        // The maker on the right where both fit on the line; else the name keeps the line whole (no word broken) and
+        // the maker is in the info bar and the details at the foot.
+        let maker = pf::vendor_of(p);
+        if p.name.chars().count() + maker.chars().count() <= LINE_CHARS { it.right = Some(maker); }
+        v.push(it);
     }
     v
 }
@@ -164,7 +175,7 @@ fn format_rank(format: &str) -> u8 {
 
 /// Folders that start closed (Leo 2026-12-03, "make everything collapsed at once"): a plug-in list's makers, Racks and
 /// a collection's Presets. Projects' groups and search results start open.
-fn starts_closed(key: &str) -> bool { key.starts_with("v:") || key == "rk" || key == "g:saved" }
+fn starts_closed(key: &str) -> bool { key == "rk" || key == "g:saved" }
 
 fn item(key: impl Into<String>, title: impl Into<String>, what: What) -> Item {
     Item { key: key.into(), group: None, title: title.into(), sub: None, right: None, color: None, indent: 0, dim: false, what, open: true }
@@ -270,6 +281,8 @@ pub fn items(section: Section, song: &Song, open_name: &str, lib: &Library, now:
 /// The sidebar's width (Live 12's browser sidebar, names only); the results take the rest of `theme::W_BROWSER`, so
 /// the timeline keeps its room.
 pub const W_SIDEBAR: f32 = 104.0;
+/// How many 11 px characters a plug-in line holds beside the filter column, name and maker together.
+const LINE_CHARS: usize = 20;
 pub(crate) const COLLECTION_COLORS: [u32; 5] = [theme::DANGER.rgb, theme::TRACK[0], theme::WARNING.rgb, theme::LEVEL.rgb, theme::ACCENT.rgb];
 
 /// The number beside a section (web Browser.tsx sectionCount): Plug-ins once the app has listed them, the others
@@ -385,7 +398,7 @@ pub struct BrowserPanel {
 
 impl BrowserPanel {
     pub fn new(doc: Entity<Doc>, lib: Entity<Library>, cx: &mut Context<Self>) -> Self {
-        let search = cx.new(|cx| { let mut f = TextField::new("Search", cx).light(); f.lead_icon = Some(crate::kit::icon::Icon::Search); f });
+        let search = cx.new(|cx| { let mut f = TextField::new("Search", cx).light().small(); f.lead_icon = Some(crate::kit::icon::Icon::Search); f });
         let subs = vec![
             cx.observe(&doc, |_, _, cx| cx.notify()),
             cx.observe(&lib, |_, _, cx| cx.notify()),
@@ -585,7 +598,7 @@ impl BrowserPanel {
         let now = super::now_ms();
         if self.query.trim().is_empty() {
             let mut v = if let Some(i) = self.coll { self.collection_rows(i, lib) } else if self.section == Section::Plugins {
-                let kept: Vec<applink::msg::PluginDesc> = lib.plugins.iter().filter(|p| self.filters.keeps(p)).cloned().collect();
+                let kept: Vec<applink::msg::PluginDesc> = pf::share_tags(&lib.plugins).into_iter().filter(|p| self.filters.keeps(p)).collect();
                 plugin_rows(&kept, &editor_core::presets::Store::load().entries, !self.filters.any())
             } else {
                 items(self.section, &doc.song, doc.name(), lib, now)
@@ -617,7 +630,7 @@ impl BrowserPanel {
     /// What collection `i` holds: its plug-ins (those the app has found and the filters keep), by maker, then the
     /// presets saved into it.
     fn collection_rows(&self, i: usize, lib: &Library) -> Vec<Item> {
-        let kept: Vec<applink::msg::PluginDesc> = lib.plugins.iter().filter(|p| self.colls.has(&p.vendor, &p.name, i) && self.filters.keeps(p)).cloned().collect();
+        let kept: Vec<applink::msg::PluginDesc> = pf::share_tags(&lib.plugins).into_iter().filter(|p| self.colls.has(&p.vendor, &p.name, i) && self.filters.keeps(p)).collect();
         let mut v = plugin_rows(&kept, &[], false);
         let saved: Vec<Item> = editor_core::presets::Store::load().entries.iter().filter(|e| e.colors & (1 << i) != 0).map(|e| {
             let mut it = item(format!("pr:{}", e.id), &e.name, What::Preset(e.id.clone()));
@@ -788,35 +801,13 @@ impl BrowserPanel {
     /// A filter's menu: Any, then each choice with how many plug-ins it would show; the pick is checked.
     /// The plug-ins the filters choose among: the open collection's, else every one the app found.
     fn filterable(&self, cx: &App) -> Vec<applink::msg::PluginDesc> {
-        let all = &self.lib.read(cx).plugins;
+        let all = pf::share_tags(&self.lib.read(cx).plugins);
         match self.coll {
-            Some(i) => all.iter().filter(|p| self.colls.has(&p.vendor, &p.name, i)).cloned().collect(),
-            None => all.clone(),
+            Some(i) => all.into_iter().filter(|p| self.colls.has(&p.vendor, &p.name, i)).collect(),
+            None => all,
         }
     }
-    fn filter_menu_items(&self, w: Which, cx: &mut Context<Self>) -> Vec<crate::kit::menu::MenuItem> {
-        use crate::kit::menu::MenuItem;
-        let plugins = self.filterable(cx);
-        let now = self.filters.shown(w);
-        let me = cx.entity().downgrade();
-        let pick = move |v: Option<String>| { let me = me.clone(); move |_: &mut Window, cx: &mut App| { me.update(cx, |b, cx| { b.filters.set(w, v.as_deref()); b.menu = None; b.selected = None; cx.notify(); }).ok(); } };
-        let mut items = vec![MenuItem::new("Any", pick(None)).checked(now.is_none()), MenuItem::Divider];
-        for (name, n) in self.filters.options(&plugins, w) {
-            let on = now.as_deref() == Some(name.as_str());
-            items.push(MenuItem::new(format!("{name} · {n}"), pick(Some(name))).checked(on));
-        }
-        items
-    }
-    fn filter_menu(&mut self, w: Which, at: gpui::Point<gpui::Pixels>, width: f32, window: &mut Window, cx: &mut Context<Self>) {
-        if crate::kit::menu::native(cx) {
-            let items = self.filter_menu_items(w, cx);
-            crate::kit::menu::pop_wide(items, at, width, window, cx, |_, _| {});
-        } else {
-            self.menu = Some((at, MenuOn::Filter(w)));
-            cx.notify();
-        }
-    }
-    /// A collection's right-click menu in the sidebar (the guide's Rename Collection…).
+    /// A collection's right-click menu (its square in the source row) (the guide's Rename Collection…).
     fn collection_menu_items(&self, i: usize, cx: &mut Context<Self>) -> Vec<crate::kit::menu::MenuItem> {
         let me = cx.entity().downgrade();
         vec![crate::kit::menu::MenuItem::new("Rename Collection…", move |window, cx| { me.update(cx, |b, cx| { b.menu = None; b.rename_collection(i, window, cx); }).ok(); })]
@@ -858,79 +849,62 @@ impl BrowserPanel {
         self.renaming = Some((i, f));
         cx.notify();
     }
-    /// + Filter's menu: each filter with choices (Category only when the plug-ins have some) as a submenu.
-    fn add_filter_items(&self, cx: &mut Context<Self>) -> Vec<crate::kit::menu::MenuItem> {
+    /// Bitwig's filter column beside a plug-in list (Leo 2026-12-03, the Bitwig sketch): Kind, Category, Maker and
+    /// Format, each with All and its choices counted (a filter with nothing to choose is left out). A click narrows the
+    /// list to that choice, a click on it again (or All) shows all.
+    fn filter_column(&self, window: &mut Window, cx: &mut Context<Self>) -> gpui::AnyElement {
         let plugins = self.filterable(cx);
-        pf::WHICH.iter().copied()
-            .filter(|&w| !self.filters.options(&plugins, w).is_empty())
-            .map(|w| crate::kit::menu::MenuItem::sub(w.label(), self.filter_menu_items(w, cx)))
-            .collect()
-    }
-    /// The filters over a plug-in list, as Live 12's filter tags: one chip per filter that is set (a click picks
-    /// another, × clears it), then + Filter. Nothing set: only + Filter.
-    fn filter_chips(&self, window: &mut Window, cx: &mut Context<Self>) -> gpui::AnyElement {
-        use std::{cell::Cell, rc::Rc};
-        type Area = Rc<Cell<Option<gpui::Bounds<gpui::Pixels>>>>;
-        type Press = Rc<dyn Fn(&mut Window, &mut App)>;
-        let set: Vec<(Which, String)> = pf::WHICH.iter().copied().filter_map(|w| self.filters.shown(w).map(|v| (w, v))).collect();
-        let chip = |id: gpui::ElementId| div().id(id).relative().flex().items_center().gap(theme::sp(1.5)).h(px(theme::H_CTL_XS)).px(theme::sp(1.5))
-            .rounded(px(theme::R1)).cursor_pointer().text_size(px(theme::T_XS));
-        // Where a chip is, so Space or Return opens its menu under it as a click does.
-        let area = |window: &mut Window, cx: &mut Context<Self>, id: gpui::ElementId| -> Area {
-            window.use_keyed_state((id, "area"), cx, |_, _| Rc::new(Cell::new(None))).read(cx).clone()
-        };
-        let under = |a: &Area, window: &Window| a.get().map(|b| gpui::point(b.left(), b.bottom() + theme::sp(1.))).unwrap_or(window.mouse_position());
-        let me = cx.entity().downgrade();
-        let mut chips: Vec<gpui::AnyElement> = vec![];
-        for (w, v) in set {
-            let id: gpui::ElementId = ("filter", w as usize).into();
-            let at = area(window, cx, id.clone());
-            let fh = crate::kit::focus::handle(&id, window, cx);
-            let (me1, at1) = (me.clone(), at.clone());
-            let press: Press = Rc::new(move |window, cx| { let p = under(&at1, window); me1.update(cx, |b, cx| b.filter_menu(w, p, 200., window, cx)).ok(); });
-            let xid: gpui::ElementId = ("filter-clear", w as usize).into();
-            let xfh = crate::kit::focus::handle(&xid, window, cx);
-            let me2 = me.clone();
-            let clear: Press = Rc::new(move |_, cx| { me2.update(cx, |b, cx| { b.filters.clear(w); cx.notify(); }).ok(); });
-            let x = crate::kit::focus::control(div().id(xid).role(gpui::Role::Button).aria_label(format!("Clear the {} filter", w.label()))
-                .text_color(theme::c(theme::FG_2)).hover(|st| st.text_color(theme::c(theme::FG))).child("×")
-                .on_click(cx.listener(move |b, _, _, cx| { cx.stop_propagation(); b.filters.clear(w); cx.notify(); })), &xfh, window, cx, Some(clear));
-            let el = crate::info::tip(chip(id), format!("{}: {v}. Click to pick another; × shows them all.", w.label()))
-                .role(gpui::Role::Button).aria_label(format!("{} filter", w.label()))
-                .bg(theme::c(theme::FILL_3)).text_color(theme::c(theme::FG))
-                .hover(|st| st.bg(theme::c(theme::FILL_4)))
-                .child(gpui::canvas(move |b, _, _| at.set(Some(b)), |_, _, _, _| {}).absolute().top_0().left_0().size_full())
-                .child(v)
-                .child(x)
-                .on_click(cx.listener(move |b, ev: &gpui::ClickEvent, window, cx| { let at = ev.position(); b.filter_menu(w, at, 200., window, cx); }));
-            chips.push(crate::kit::focus::control(el, &fh, window, cx, Some(press)).into_any_element());
+        let label = |t: &'static str| div().px(theme::sp(1.)).pt(theme::sp(1.5)).pb(theme::sp(0.5)).text_size(px(theme::T_MICRO)).text_color(theme::c(theme::FG_3)).child(t);
+        let mut col = div().id("filter-column").w(px(W_SIDEBAR)).flex_none().h_full().overflow_y_scroll().pb(theme::sp(1.)).px(theme::sp(0.5)).relative()
+            .child(div().absolute().top_0().bottom_0().right_0().child(crate::kit::groove::edge(crate::kit::groove::Side::Right)));
+        for (w, word) in [(Which::Kind, "Kind"), (Which::Category, "Category"), (Which::Vendor, "Maker"), (Which::Format, "Format")] {
+            let opts = self.filters.options(&plugins, w);
+            let now = self.filters.shown(w);
+            // One choice and nothing picked: nothing to narrow.
+            if opts.is_empty() || (opts.len() < 2 && now.is_none()) { continue; }
+            col = col.child(label(word));
+            let choices = std::iter::once((None, String::new())).chain(opts.into_iter().map(|(n, c)| (Some(n), c.to_string())));
+            for (k, (value, count)) in choices.enumerate() {
+                let on = value == now;
+                let id: gpui::ElementId = (gpui::SharedString::from(format!("filter-{word}")), k).into();
+                let name = value.clone().unwrap_or_else(|| "All".into());
+                let pick = if on { None } else { value.clone() };
+                let words = match &value { None => format!("{word}: show all"), Some(v) if on => format!("{word}: {v}. Click to show all."), Some(v) => format!("{word}: {v} · {count}. Click to show only these.") };
+                let fh = crate::kit::focus::handle(&id, window, cx);
+                let me = cx.entity().downgrade();
+                let p2 = pick.clone();
+                let press: std::rc::Rc<dyn Fn(&mut Window, &mut App)> = std::rc::Rc::new(move |_, cx| { let p = p2.clone(); me.update(cx, |b, cx| b.set_filter(w, p.as_deref(), cx)).ok(); });
+                let el = crate::info::tip(div().id(id), words).role(gpui::Role::Button).aria_selected(on).aria_label(format!("{word} {name}"))
+                    .flex().items_center().gap(theme::sp(1.)).min_h(px(theme::H_CTL_XS)).px(theme::sp(1.)).rounded(px(theme::R1)).cursor_pointer()
+                    .text_size(px(theme::T_XS)).text_color(theme::c(if on { theme::FG } else { theme::FG_2 }))
+                    .when(on, |d| d.bg(theme::c(theme::FILL_3)).font_weight(FontWeight::MEDIUM))
+                    .when(!on, |d| d.hover(|st| st.bg(theme::ca(theme::WHITE, 0.04))))
+                    .child(div().flex_1().min_w_0().child(name))
+                    .child(div().flex_none().text_size(px(theme::T_MICRO)).text_color(theme::c(theme::FG_3)).child(count))
+                    .on_click(cx.listener(move |b, _, _, cx| b.set_filter(w, pick.as_deref(), cx)));
+                col = col.child(crate::kit::focus::control(el, &fh, window, cx, Some(press)));
+            }
         }
-        let add_id: gpui::ElementId = "filter-add".into();
-        let add_at = area(window, cx, add_id.clone());
-        let add_fh = crate::kit::focus::handle(&add_id, window, cx);
-        let (me3, at3) = (me.clone(), add_at.clone());
-        let add_press: Press = Rc::new(move |window, cx| { let p = under(&at3, window); me3.update(cx, |b, cx| b.add_filter_at(p, window, cx)).ok(); });
-        let add = crate::info::tip(chip(add_id), "Show only some plug-ins: by Kind, Vendor, Category or Format")
-            .role(gpui::Role::Button).aria_label("Add Filter")
-            .text_color(theme::c(theme::FG_2)).border_1().border_color(theme::c(theme::FILL_3))
-            .hover(|st| st.text_color(theme::c(theme::FG)))
-            .child(gpui::canvas(move |b, _, _| add_at.set(Some(b)), |_, _, _, _| {}).absolute().top_0().left_0().size_full())
-            .child("+ Filter")
-            .on_click(cx.listener(|b, ev: &gpui::ClickEvent, window, cx| b.add_filter_at(ev.position(), window, cx)));
-        div().flex().flex_wrap().gap(theme::sp(1.)).px(theme::sp(2.)).pb(theme::sp(1.)).flex_none()
-            .children(chips)
-            .child(crate::kit::focus::control(add, &add_fh, window, cx, Some(add_press)))
-            .into_any_element()
+        col.into_any_element()
     }
-    /// + Filter's menu at `at`.
-    fn add_filter_at(&mut self, at: gpui::Point<gpui::Pixels>, window: &mut Window, cx: &mut Context<Self>) {
-        if crate::kit::menu::native(cx) {
-            let items = self.add_filter_items(cx);
-            crate::kit::menu::pop_wide(items, at, 160., window, cx, |_, _| {});
-        } else {
-            self.menu = Some((at, MenuOn::AddFilter));
-            cx.notify();
-        }
+    /// Filter `w` set to `value` (None: all), from the filter column.
+    pub fn set_filter(&mut self, w: Which, value: Option<&str>, cx: &mut Context<Self>) {
+        self.filters.set(w, value);
+        self.selected = None;
+        cx.notify();
+    }
+    /// The selected plug-in's maker, kind, categories and formats for the foot (Bitwig's info at the browser's foot).
+    fn details(&self, rows: &[Item], cx: &App) -> Option<(String, String)> {
+        let key = self.selected.as_ref()?;
+        let What::Plugin(id) = &rows.iter().find(|r| &r.key == key)?.what else { return None };
+        let all = pf::share_tags(&self.lib.read(cx).plugins);
+        let p = all.iter().find(|p| &p.id == id)?;
+        let kind = if pf::is_instrument(p) { "Instrument" } else { "Audio Effect" };
+        let mut formats: Vec<(u8, String)> = all.iter().filter(|q| pf::twin_key(q) == pf::twin_key(p)).map(|q| (format_rank(&q.format), q.format.to_uppercase())).collect();
+        formats.sort();
+        formats.dedup();
+        let line = std::iter::once(kind.to_string()).chain(pf::categories(p)).chain(std::iter::once(formats.into_iter().map(|f| f.1).collect::<Vec<_>>().join(", "))).collect::<Vec<_>>().join(" · ");
+        Some((format!("{} · {}", p.name, pf::vendor_of(p)), line))
     }
     /// Right-click on a plug-in: which collections it is in, each a click to toggle, and Remove from Collections.
     fn collections_menu(&mut self, id: &str, at: gpui::Point<gpui::Pixels>, window: &mut Window, cx: &mut Context<Self>) {
@@ -1066,8 +1040,6 @@ impl BrowserPanel {
         let (at, on) = self.menu.clone()?;
         let items = match &on {
             MenuOn::Project(f) => self.project_menu_items(f, cx),
-            MenuOn::Filter(w) => self.filter_menu_items(*w, cx),
-            MenuOn::AddFilter => self.add_filter_items(cx),
             MenuOn::Collection(i) => self.collection_menu_items(*i, cx),
             MenuOn::PluginsSource => Self::plugins_menu_items(),
         };
@@ -1138,7 +1110,7 @@ impl Render for BrowserPanel {
                 .child(crate::kit::focus::control(crate::info::tip(div().id("inside-back"), "Back to the plug-ins").role(gpui::Role::Button).aria_label("Back to Plug-ins")
                     .flex().items_center().gap(theme::sp(1.)).px(theme::sp(1.)).rounded(px(theme::R1)).cursor_pointer()
                     .hover(|st| st.bg(theme::ca(theme::WHITE, 0.06)))
-                    .text_size(px(theme::T_SM)).text_color(theme::c(theme::FG_2)).child("‹")
+                    .text_size(px(theme::T_XS)).text_color(theme::c(theme::FG_2)).child("‹")
                     .child(div().font_weight(FontWeight::MEDIUM).text_color(theme::c(theme::FG)).child(p.name.clone()))
                     .on_click(cx.listener(|this, _, _, cx| this.close_inside(cx))), &back_fh, window, cx, Some(back_press)))
                 .child(div().flex_1())
@@ -1147,41 +1119,51 @@ impl Render for BrowserPanel {
                     if let Some(x) = pick { me.update(cx, |b, cx| b.set_source(x, cx)).ok(); }
                 }))
         });
-        let buttons = (!searching && self.coll.is_none() && inside.is_none() && matches!(self.section, Section::Library | Section::Projects))
-            .then(|| div().px(theme::sp(2.)).pb(theme::sp(1.)).flex_none().child(self.head_buttons(cx)));
-        let side_item = |id: gpui::ElementId, on: bool, dim: bool, words: String| {
-            crate::info::tip(div().id(id), words)
-                .role(gpui::Role::Button).aria_selected(on)
-                .flex().items_center().gap(theme::sp(1.)).min_h(px(theme::H_CTL_XS)).px(theme::sp(1.5)).rounded(px(theme::R1)).cursor_pointer()
-                .text_size(px(theme::T_SM))
-                .text_color(theme::c(if on { theme::FG } else if dim { theme::FG_3 } else { theme::FG_2 }))
-                .when(on, |d| d.bg(theme::c(theme::FILL_3)))
-                .when(!on, |d| d.hover(|st| st.bg(theme::ca(theme::WHITE, 0.04))))
-        };
-        let side_label = |t: &'static str| div().px(theme::sp(1.5)).pt(theme::sp(2.)).pb(theme::sp(0.5)).text_size(px(theme::T_MICRO)).text_color(theme::c(theme::FG_3)).child(t);
-        // Live 12's sidebar (Leo 2026-12-03, "do 2" on the browser declutter page): the sources and the five
-        // Collections by name, each with its count; the results beside it.
-        let side = div().w(px(W_SIDEBAR)).flex_none().flex().flex_col().py(theme::sp(1.)).px(theme::sp(1.)).relative()
-            .child(div().absolute().top_0().bottom_0().right_0().child(crate::kit::groove::edge(crate::kit::groove::Side::Right)))
-            .child(side_label("Sources"))
+        // The head line: what the list shows (a collection's name, a field while it's renamed) and its buttons.
+        let head = (inside.is_none()).then(|| {
+            let (name, n) = if searching { ("Found".to_string(), String::new()) } else if let Some(i) = self.coll {
+                (self.colls.name(i), coll_counts.get(i).map(|c| c.1).filter(|&n| n > 0).map(|n| n.to_string()).unwrap_or_default())
+            } else {
+                let c = song_counts.iter().find(|c| c.0 == self.section).map(|c| c.2.clone()).unwrap_or_default();
+                (self.section.name().to_string(), if self.section == Section::Plugins && scanning && !c.is_empty() { format!("{c}…") } else { c })
+            };
+            let field = self.coll.and_then(|i| self.renaming.as_ref().filter(|r| r.0 == i)).map(|r| r.1.clone());
+            div().flex().items_center().gap(theme::sp(2.)).min_h(px(theme::H_CTL_SM)).px(theme::sp(3.)).flex_none()
+                .text_size(px(theme::T_XS))
+                .child(match field {
+                    Some(f) => div().flex_1().min_w_0().child(f).into_any_element(),
+                    None => div().flex_1().min_w_0().flex().gap(theme::sp(1.5)).items_baseline()
+                        .child(div().font_weight(FontWeight::MEDIUM).text_color(theme::c(theme::FG_2)).child(name))
+                        .child(div().text_size(px(theme::T_MICRO)).text_color(theme::c(theme::FG_3)).child(n)).into_any_element(),
+                })
+                .when(!searching && self.coll.is_none() && matches!(self.section, Section::Library | Section::Projects), |d| d.child(self.head_buttons(cx)))
+        });
+        let filters = (plugin_list && !self.lib.read(cx).plugins.is_empty()).then(|| self.filter_column(window, cx));
+        let details = if preview { None } else { self.details(&rows, cx) };
+        // Bitwig's quick source icons, then the Collections as color squares at the row's end (the head line names
+        // the open one; right-click or double-click renames it).
+        let source = |id: gpui::ElementId, on: bool, words: String| crate::info::tip(div().id(id), words)
+            .role(gpui::Role::Button).aria_selected(on)
+            .flex_none().flex().items_center().justify_center().rounded(px(theme::R1)).cursor_pointer()
+            .when(on, |d| d.bg(theme::c(theme::FILL_3)))
+            .when(!on, |d| d.hover(|st| st.bg(theme::ca(theme::WHITE, 0.06))));
+        let sources = div().flex().items_center().gap(theme::sp(0.5)).px(theme::sp(2.)).pt(theme::sp(2.)).flex_none()
             .children(song_counts.into_iter().map(|(s, n, shown)| {
                 let on = !searching && self.coll.is_none() && s == self.section;
-                // Searching, a source with nothing found greys.
+                // Searching, a source with nothing found greys its icon.
                 let none = searching && n == 0;
                 let words = if shown.is_empty() { s.name().to_string() } else { format!("{} · {shown}", s.name()) };
-                let count = if s == Section::Plugins && scanning && !shown.is_empty() { format!("{shown}…") } else { shown };
                 let id: gpui::ElementId = s.name().into();
                 let fh = crate::kit::focus::handle(&id, window, cx);
                 let me = cx.entity().downgrade();
                 let press: std::rc::Rc<dyn Fn(&mut Window, &mut App)> = std::rc::Rc::new(move |_, cx| { me.update(cx, |b, cx| b.set_section(s, cx)).ok(); });
-                let el = side_item(id, on, none, format!("{words}: click to show it")).aria_label(s.name())
-                    .child(div().flex_1().min_w_0().child(s.name()))
-                    .child(div().flex_none().text_size(px(theme::T_MICRO)).text_color(theme::c(theme::FG_3)).child(count))
+                let el = source(id, on, format!("{words}: click to show it")).aria_label(s.name()).size(px(theme::H_CTL_SM))
+                    .child(crate::kit::icon::glyph(s.icon(), 14).text_color(theme::c(if none { theme::FILL_4 } else if on { theme::FG } else { theme::FG_2 })))
                     .on_click(cx.listener(move |this, _, _, cx| this.set_section(s, cx)))
                     .when(s == Section::Plugins, |d| d.on_mouse_down(gpui::MouseButton::Right, cx.listener(|this, ev: &gpui::MouseDownEvent, window, cx| this.side_menu(MenuOn::PluginsSource, ev.position, window, cx))));
                 crate::kit::focus::control(el, &fh, window, cx, Some(press))
             }))
-            .child(side_label("Collections"))
+            .child(div().flex_1())
             .children(coll_counts.into_iter().map(|(i, n, name)| {
                 let on = !searching && self.coll == Some(i);
                 let words = if n > 0 { format!("{name} · {n}: click to show it") } else { format!("{name}: empty. Right-click a plug-in, or press {} on one, to put it here.", i + 1) };
@@ -1189,27 +1171,22 @@ impl Render for BrowserPanel {
                 let fh = crate::kit::focus::handle(&id, window, cx);
                 let me = cx.entity().downgrade();
                 let press: std::rc::Rc<dyn Fn(&mut Window, &mut App)> = std::rc::Rc::new(move |_, cx| { me.update(cx, |b, cx| b.show_collection(i, cx)).ok(); });
-                // While its name is a field, the field takes the mouse and the keys (no Tab stop on the row).
-                let editing = self.renaming.as_ref().is_some_and(|r| r.0 == i);
-                let el = side_item(id, on, n == 0, words).aria_label(name.clone())
-                    .child(div().flex_none().size(theme::sp(2.5)).rounded(px(theme::R1)).bg(theme::c(COLLECTION_COLORS[i])).when(n == 0 && !on, |d| d.opacity(0.45)))
-                    .child(match self.renaming.as_ref().filter(|r| r.0 == i) { Some((_, f)) => div().flex_1().min_w_0().child(f.clone()), None => div().flex_1().min_w_0().child(name) })
+                let el = source(id, on, words).aria_label(name.clone()).size(px(theme::H_CTL_XS))
+                    .child(div().size(theme::sp(2.5)).rounded(px(theme::R1)).bg(theme::c(COLLECTION_COLORS[i])).when(n == 0 && !on, |d| d.opacity(0.45)))
                     .on_mouse_down(gpui::MouseButton::Right, cx.listener(move |this, ev: &gpui::MouseDownEvent, window, cx| this.side_menu(MenuOn::Collection(i), ev.position, window, cx)))
-                    .when(n > 0, |d| d.child(div().flex_none().text_size(px(theme::T_MICRO)).text_color(theme::c(theme::FG_3)).child(n.to_string())))
                     .on_click(cx.listener(move |this, ev: &gpui::ClickEvent, window, cx| {
                         // A double-click renames it, as the guide says.
-                        // A double-click inside its open field selects words there and keeps what was typed.
                         if ev.click_count() >= 2 {
                             if !this.renaming.as_ref().is_some_and(|r| r.0 == i) { this.rename_collection(i, window, cx); }
                             return;
                         }
                         this.show_collection(i, cx);
+                    }))
+                    // F2 renames it from the keyboard.
+                    .on_key_down(cx.listener(move |this, ev: &gpui::KeyDownEvent, window, cx| {
+                        if ev.keystroke.key == "f2" && !this.renaming.as_ref().is_some_and(|r| r.0 == i) { cx.stop_propagation(); this.rename_collection(i, window, cx); }
                     }));
-                // F2 renames it from the keyboard (the field keeps its own keys while it edits).
-                let el = el.on_key_down(cx.listener(move |this, ev: &gpui::KeyDownEvent, window, cx| {
-                    if ev.keystroke.key == "f2" && !this.renaming.as_ref().is_some_and(|r| r.0 == i) { cx.stop_propagation(); this.rename_collection(i, window, cx); }
-                }));
-                if editing { el } else { crate::kit::focus::control(el, &fh, window, cx, Some(press)) }
+                crate::kit::focus::control(el, &fh, window, cx, Some(press))
             }));
 
         div()
@@ -1221,19 +1198,18 @@ impl Render for BrowserPanel {
             .border_r_1()
             .border_color(theme::c(theme::EDGE))
             .text_color(theme::c(theme::FG))
-            .text_size(px(theme::T_BASE))
+            // Live's small words everywhere in the browser (Leo 2026-12-03, "font size smaller like in live").
+            .text_size(px(theme::T_XS))
             .children(menu)
-            // Search across the top, over both columns.
-            .child(div().flex().items_center().px(theme::sp(2.)).py(theme::sp(2.)).flex_none().child(self.search.clone()))
+            .child(sources)
+            .child(div().flex().items_center().px(theme::sp(2.)).py(theme::sp(1.5)).flex_none().child(self.search.clone()))
             // Lighter panels P-e (Leo 2026-12-03): debossed, not black.
             .child(crate::kit::groove::across())
             .child(div().flex().flex_1().min_h_0()
-                .child(side)
-                .child(div().flex_1().min_w_0().flex().flex_col().pt(theme::sp(1.))
+                .children(filters)
+                .child(div().flex_1().min_w_0().flex().flex_col().pt(theme::sp(0.5))
                     .children(crumb)
-                    // The plug-in filters as chips, set ones only, and + Filter (Live 12's filter tags).
-                    .when(plugin_list && !self.lib.read(cx).plugins.is_empty(), |d| d.child(self.filter_chips(window, cx)))
-                    .children(buttons)
+                    .children(head)
             .child(if empty {
                 div()
                     .flex_1()
@@ -1346,6 +1322,10 @@ impl Render for BrowserPanel {
                 .into_any_element()
             })))
             .when(preview, |d| d.child(bar))
+            .when_some(details, |d, (name, line)| d.child(crate::kit::groove::across()).child(
+                div().id("plugin-details").flex_none().px(theme::sp(3.)).py(theme::sp(1.5)).text_size(px(theme::T_XS)).text_color(theme::c(theme::FG_2))
+                    .child(div().font_weight(FontWeight::MEDIUM).text_color(theme::c(theme::FG)).child(name))
+                    .child(div().child(line))))
     }
 }
 
@@ -1496,9 +1476,7 @@ mod tests {
         let s = seen.clone();
         let _sub = cx.update(|_, cx| cx.subscribe(&view, move |_, ev: &BrowserEvent, _| s.borrow_mut().push(ev.clone())));
         let plugins = |cx: &mut gpui::VisualTestContext| view.update(cx, |b, cx| b.rows(cx).iter().filter(|r| matches!(r.what, What::Plugin(_))).map(|r| r.title.clone()).collect::<Vec<_>>());
-        assert!(plugins(cx).is_empty(), "a maker's folder starts closed");
-        view.update(cx, |b, cx| b.toggle_group("v:Maker", cx));
-        assert_eq!(plugins(cx), vec!["Diva", "Pro-Q 4"]);
+        assert_eq!(plugins(cx), vec!["Diva", "Pro-Q 4"], "by name, no makers' folders");
         view.update(cx, |b, _| b.filters.set(Which::Category, Some("EQ")));
         assert_eq!(plugins(cx), vec!["Pro-Q 4"]);
         view.update(cx, |b, _| b.filters = Filters::default());
@@ -1524,22 +1502,26 @@ mod tests {
         assert_eq!(plugins(cx), vec!["Diva", "Pro-Q 4"], "‹ Plug-ins goes back to the list");
     }
 
-    /// Leo 2026-12-03 ("collapse doesnt work, make everything collapsed"): makers' folders start closed, a click on
-    /// one opens only it, and the list keeps the rows above where they were.
+    /// Leo 2026-12-03 (the Bitwig sketch): one line a plug-in by name with its maker on the right; the filter
+    /// column's Maker narrows to one maker and a second click shows all; an Audio Unit is found by its twin's Category.
     #[gpui::test]
-    fn makers_start_closed_and_a_click_opens_one(cx: &mut gpui::TestAppContext) {
+    fn the_filter_column_narrows_the_list_by_maker_and_category(cx: &mut gpui::TestAppContext) {
         let dir = tempfile::tempdir().unwrap();
         let file = editor_core::fixture::make_project(dir.path(), "Night Drive").unwrap().togeda;
         let doc = cx.new(|_| crate::panels::Doc::open(&file, "anna").unwrap());
-        let pd = |id: &str, name: &str, vendor: &str| applink::msg::PluginDesc { id: id.into(), format: "au".into(), name: name.into(), vendor: vendor.into(), version: "1".into(), category: "Effect".into(), tags: None };
-        let lib = cx.new(|_| Library { plugins: vec![pd("a", "Efx", "Arturia"), pd("e1", "Emote", "Eventide"), pd("e2", "UltraTap", "Eventide")], app: true, ..Default::default() });
+        let pd = |id: &str, name: &str, vendor: &str, format: &str, tags: Option<&str>| applink::msg::PluginDesc { id: id.into(), format: format.into(), name: name.into(), vendor: vendor.into(), version: "1".into(), category: "Effect".into(), tags: tags.map(str::to_string) };
+        let lib = cx.new(|_| Library { plugins: vec![pd("a", "Efx", "Arturia", "au", None), pd("e1", "UltraTap", "Eventide", "au", None), pd("e1v", "UltraTap", "Eventide", "vst3", Some("Fx|Delay")), pd("e2", "Emote", "Eventide", "au", None)], app: true, ..Default::default() });
         let (view, cx) = cx.add_window_view(|_, cx| BrowserPanel::new(doc.clone(), lib, cx));
-        let shown = |cx: &mut gpui::VisualTestContext| view.update(cx, |b, cx| b.rows(cx).iter().map(|r| if r.what == What::Header { format!("{} {}", if r.open { "▾" } else { "▸" }, r.group.clone().unwrap_or_default()) } else { r.title.clone() }).collect::<Vec<_>>());
-        assert_eq!(shown(cx), vec!["▸ Arturia", "▸ Eventide"]);
-        view.update(cx, |b, cx| { let r = b.rows(cx); b.sync_list(&r); b.toggle_group("v:Eventide", cx); });
-        assert_eq!(shown(cx), vec!["▸ Arturia", "▾ Eventide", "Emote", "UltraTap"]);
-        view.update(cx, |b, cx| { let r = b.rows(cx); b.sync_list(&r); assert_eq!(b.list.item_count(), 4); b.toggle_group("v:Eventide", cx); });
-        assert_eq!(shown(cx), vec!["▸ Arturia", "▸ Eventide"]);
+        let shown = |cx: &mut gpui::VisualTestContext| view.update(cx, |b, cx| b.rows(cx).iter().map(|r| format!("{} {}", r.title, r.right.clone().unwrap_or_default())).collect::<Vec<_>>());
+        assert_eq!(shown(cx), vec!["Efx Arturia", "Emote Eventide", "UltraTap Eventide"]);
+        view.update(cx, |b, cx| b.set_filter(Which::Vendor, Some("Eventide"), cx));
+        assert_eq!(shown(cx), vec!["Emote Eventide", "UltraTap Eventide"]);
+        view.update(cx, |b, cx| b.set_filter(Which::Vendor, None, cx));
+        view.update(cx, |b, cx| b.set_filter(Which::Category, Some("Delay"), cx));
+        let rows = view.update(cx, |b, cx| b.rows(cx));
+        assert_eq!(rows.iter().map(|r| &r.what).collect::<Vec<_>>(), vec![&What::Plugin("e1".into())], "the AU's line, found by its VST3's tags");
+        let counts = view.update(cx, |b, cx| { b.filters = Filters::default(); b.filters.options(&b.filterable(cx), Which::Vendor) });
+        assert_eq!(counts, vec![("Arturia".to_string(), 1), ("Eventide".to_string(), 2)], "a plug-in in two formats counts once");
     }
 
     /// Leo 2026-12-03 ("togeda doesnt see presets of vst"): with AU and VST3 on one line, Its Presets lists both
@@ -1569,10 +1551,12 @@ mod tests {
     fn a_plug_in_here_twice_is_one_line() {
         let pd = |id: &str, name: &str, format: &str| applink::msg::PluginDesc { id: id.into(), format: format.into(), name: name.into(), vendor: "Softube".into(), version: "1".into(), category: "Effect".into(), tags: None };
         let v = plugin_rows(&[pd("v", "British Class A", "vst3"), pd("a", "British Class A", "au"), pd("s1", "O11 Session", "vst3"), pd("s2", "O11 Session", "vst3"), pd("c", "Compressor", "vst3")], &[], false);
-        let lines: Vec<(&str, &What)> = v.iter().skip(1).map(|r| (r.title.as_str(), &r.what)).collect();
+        let lines: Vec<(&str, &What)> = v.iter().map(|r| (r.title.as_str(), &r.what)).collect();
         assert_eq!(lines, vec![("British Class A", &What::Plugin("a".into())), ("Compressor", &What::Plugin("c".into())), ("O11 Session", &What::Plugin("s1".into()))]);
-        assert_eq!(v[0].right.as_deref(), Some("3"));
-        assert!(v.iter().all(|r| r.right.as_deref() != Some("VST3")));
+        assert_eq!(v[1].right.as_deref(), Some("Softube"), "the maker on the right");
+        assert!(v.iter().all(|r| r.right.as_deref() != Some("VST3")), "never the format");
+        let long = plugin_rows(&[pd("l", "Black Box Analog Design HG-2", "vst3")], &[], false);
+        assert_eq!(long[0].right, None, "a name too long for the maker beside it keeps the line");
     }
 
     #[test]
@@ -1621,10 +1605,10 @@ mod tests {
         ];
         let v = plugin_rows(&plugins, &presets, true);
         let titles: Vec<&str> = v.iter().map(|i| i.title.as_str()).collect();
-        assert_eq!(titles, ["", "Space", "Gone", "", "AUDelay", "AUReverb"], "a plug-in's own presets are inside its row (Mine)");
+        assert_eq!(titles, ["", "Space", "Gone", "AUDelay", "AUReverb"], "a plug-in's own presets are inside its row (Mine)");
         assert_eq!(v[1].sub.as_deref(), Some("AUDelay · AUReverb"));
         assert!(v[2].dim && v[2].sub.as_deref() == Some("Pro-Q 4 · 1 not installed"));
         let filtered = plugin_rows(&plugins, &presets, false);
-        assert_eq!(filtered.iter().map(|i| i.title.as_str()).collect::<Vec<_>>(), ["", "AUDelay", "AUReverb"], "a filter shows plug-ins only");
+        assert_eq!(filtered.iter().map(|i| i.title.as_str()).collect::<Vec<_>>(), ["AUDelay", "AUReverb"], "a filter shows plug-ins only");
     }
 }

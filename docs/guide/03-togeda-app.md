@@ -603,7 +603,7 @@ itself only while its window is closed, so it never stops a playing project.
 - The **Plug-ins** icon in the browser lists every plug-in the app found.
   Drag one onto a track, or into Track View.
 - **Plug-in Window** on a plug-in card opens its own window on your desktop.
-- After installing new plug-ins, right-click **Plug-ins** in the browser and
+- After installing new plug-ins, right-click the **Plug-ins** icon in the browser and
   choose **Rescan Plug-ins**, or choose **Audio › Rescan Plug-ins**.
 
 **See how it's running.** The **Togeda App** button at the top right of
@@ -617,27 +617,27 @@ soon as the load drops. The menu says how much it skipped.
 ### Find plug-ins and sounds
 
 **Find the sound before you add the plug-in.** The browser works like
-Live's. The search sits on top. Under it, a column of names on the left
-switches between **Projects**, **Sections**, **My Library** and **Plug-ins**,
-and lists your five **Collections** in their colors, each with how many it
-holds. The list fills the rest, one short line per item, so you see a lot at
-once. The selected line is lighter, and a thin bar on its left shows its
-color (a plug-in's first Collection, a section's color), blue while it's
-selected.
+Bitwig's, in Live's small type. A row of icons on top switches between
+**Projects**, **Sections**, **My Library** and **Plug-ins**, and your five
+**Collections** sit at its end as color squares. The info bar names the one
+under the pointer. The search is under the row, and a line over the list names
+what it shows. Each item takes one short line, so you see a lot at once. The
+selected line is lighter, and a thin bar on its left shows its color (a
+plug-in's first Collection, a section's color), blue while it's selected.
 
 ![The browser's plug-ins with Audio Effects picked in Kind](images/browser-plugins.png)
 
-- **Filters:** click **+ Filter** over the plug-ins and pick from **Kind**
-  (Instruments or Audio Effects), **Vendor**, **Category** (EQ, Reverb, Synth
-  and so on, from VST3 and CLAP plug-ins) or **Format**; each choice says how
-  many plug-ins it shows. A filter you picked stays as a tag over the list:
-  click it to pick another, **×** shows them all again. Filters work in a
-  collection too.
-- **Makers' folders:** plug-ins sit in a folder per maker, closed until you
-  click one, so even a big collection fits on one screen. A click on the
-  folder's name opens or closes it.
-- **One line a plug-in:** a plug-in you have as AU and VST3 shows once, as its
-  AU (else VST3, else CLAP). Pick **Format** in **+ Filter** to use another.
+- **Plug-ins by name:** each plug-in takes one line, with its maker on the
+  right. A plug-in you have as AU and VST3 shows once, as its AU (else VST3,
+  else CLAP).
+- **Filter column:** a column beside the plug-ins narrows them by **Kind**
+  (Instruments or Audio Effects), **Category** (EQ, Reverb, Synth and so on),
+  **Maker** and **Format**. Each choice says how many plug-ins it shows. Click
+  one to see only those, then click it again (or **All**) to see them all.
+  Filters work in a collection too. Pick **Format** to use another format of
+  a plug-in.
+- **Details:** select a plug-in to see its maker, kind, categories and
+  formats at the foot of the browser.
 - **A plug-in's sounds:** click **›** at the end of a plug-in's line. The list
   shows its sounds, from **Library** (Omnisphere, Keyscape and Trilian patches
   from your own Spectrasonics library), **Its Presets** (its preset files in every format you have, the
@@ -665,10 +665,11 @@ be in more than one.
   same number again takes it out, and **0** takes it out of all of them. In
   the Add plug-in list, press **Down** first to move from the search into
   the list.
-- **See a collection:** click its name in the browser's left column. An
-  empty collection's name is faint.
-- **Rename a collection:** right-click it and choose **Rename Collection…**,
-  or double-click it.
+- **See a collection:** click its color square at the end of the browser's
+  icon row. The line over the list names it. An empty collection's square is
+  faint.
+- **Rename a collection:** right-click its square and choose **Rename
+  Collection…**, or double-click it. Its name becomes a field over the list.
 - Presets go in collections too. See [Presets](08-mixing.md#presets).
 - In the browser, the thin bar on a plug-in's left shows the first collection it's
   in. In the Add plug-in list, its colored dots show all of them. With the search

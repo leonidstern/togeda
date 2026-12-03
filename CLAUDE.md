@@ -275,12 +275,18 @@ follow, add one line here in the same PR.
   and the roll's fields (fill-3 fields, no black lines, debossed dividers via `kit::groove`); Session View not (P-d).
 - A selected track is lit as in Live: its header (fill-2 twice) and its lane (fill-3) a step lighter (Leo 2026-12-03,
   "selecting track should be more visible", look 1).
-  Browser layout (Leo 2026-12-03, "do 2, but list imo should be much smaller" on the browser declutter page, replacing
-  the Bitwig icon row and the R5 pills): Live 12's sidebar of names (Sources, then the five Collections with counts;
-  right-click Rescan Plug-ins / Rename Collection…) beside the results at the same 280 px, filters as chips (+ Filter),
-  no "Plug-ins" head or "ready" line, Racks only when there are some, one line a plug-in (its AU, else VST3, else CLAP; Leo 2026-12-03), makers' folders, Racks and a collection's Presets closed until clicked (Leo 2026-12-03, "make everything collapsed"; Projects' groups and search results open), rows of their own height (`gpui::list`, a long name wraps),
-  projects one line (Open / "2 h"), the preview bar only in My Library and on a selected file of it. Rows are
-  `kit::ListRow::compact()`: 18 px, 12 px words, fill-3 selected (Medium), the 2 px color bar kept, rows touching.
+  Browser layout (Leo 2026-12-03, the Bitwig sketch on the labit browser page: "keep this one but reimagine font size
+  to be smaller like in live (everywhere to fit)"; replacing the Live sidebar of names, which replaced the Bitwig icon
+  row): Bitwig's source icons on top (Projects, Sections, My Library, Plug-ins; the five Collections as color squares at
+  the row's end, right-click Rescan Plug-ins / Rename Collection…, the name field in the head line), the search under
+  it, a head line naming what the list shows (with New Project / Reload Library); plug-in lists get Bitwig's filter
+  column (Kind, Category, Maker, Format: All and each choice counted, one count a plug-in in two formats; an AU takes
+  its twin's Category) beside one line a plug-in by name (its AU, else VST3, else CLAP) with the maker on the right
+  where both fit (`LINE_CHARS`, no word broken), and a selected plug-in's maker, kind, categories and formats at the
+  foot; Racks and a collection's Presets closed until clicked, no makers' folders or filter chips; rows of their own
+  height (`gpui::list`); the preview bar only in My Library and on a selected file of it. Every word in the browser is
+  11 px (Live's size): `kit::ListRow::compact()` rows 18 px, 11 px words, fill-3 selected (Medium), the 2 px color bar
+  kept; the search is `TextField::small()` (22 px).
 - The arrow cursor on buttons and controls, as on a Mac (Leo 2026-12-02, recs of the UI map); the pointing hand
   only on links. A muted or Inactive track's clips fade like a muted clip; selected time is solid light blue
   inside clips, under the waveform.

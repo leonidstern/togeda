@@ -86,6 +86,8 @@ pub struct TextField {
     /// no frame at rest; the accent ring while typed in and the red edge when refused stay. The 1 px edge keeps its
     /// place, so nothing moves.
     pub light: bool,
+    /// Live's small field: 22 px, 11 px words (the browser's search).
+    pub small: bool,
     /// What a paste does with line breaks.
     pub breaks: Breaks,
     /// Typed in place of the words it renames (None: the form's well).
@@ -790,6 +792,7 @@ impl TextField {
             lead_icon: None,
             bare: false,
             light: false,
+            small: false,
             breaks: Breaks::Flatten,
             inline: None,
             digits: false,
@@ -824,6 +827,7 @@ impl TextField {
     pub fn number(cx: &mut Context<Self>) -> Self { let mut t = Self::new("", cx); t.digits = true; t }
     /// `light` set: a field in a lighter panel.
     pub fn light(mut self) -> Self { self.light = true; self }
+    pub fn small(mut self) -> Self { self.small = true; self }
     pub fn text(&self) -> &str { &self.content }
     /// Names an empty-placeholder field for VoiceOver by its row's label (`sheet::field_row_to`).
     pub fn placeholder_or(&mut self, label: &str) { if self.placeholder.is_empty() { self.placeholder = label.to_string().into(); } }
@@ -1019,10 +1023,11 @@ impl Render for TextField {
                 // In place: the words keep their size and place (1 px edge + 2 px in), the box hugs their line.
                 Some(i) => d.h(px(i.h)).px(px(2.)).text_size(px(i.text)).line_height(px((i.text + 2.).min(i.h - 2.)))
                     .when(i.medium, |d| d.font_weight(gpui::FontWeight::MEDIUM)),
+                None if self.small => d.h(px(theme::H_CTL_SM)).px(px(6.)).text_size(px(theme::T_XS)).line_height(px(14.)),
                 None => d.h(px(theme::H_CTL)).px(px(8.)).text_size(px(theme::T_BASE)).line_height(px(18.)),
             })
             .when_some(self.lead.clone(), |d, g| d.gap(px(6.)).child(div().flex_none().text_color(theme::c(theme::FG_3)).child(g)))
-            .when_some(self.lead_icon, |d, i| d.gap(px(6.)).child(super::icon::glyph(i, 16).text_color(theme::c(theme::FG_2))))
+            .when_some(self.lead_icon, |d, i| d.gap(px(if self.small { 4. } else { 6. })).child(super::icon::glyph(i, if self.small { 12 } else { 16 }).text_color(theme::c(theme::FG_2))))
             .child(TextElement { input: cx.entity() })
     }
 }

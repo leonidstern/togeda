@@ -130,7 +130,7 @@ impl RenderOnce for ListRow {
                     .min_w_0()
                     .when(self.pill, |d| d.pl(px(6.)))
                     .when(self.compact && self.color.is_some(), |d| d.pl(px(6.)))
-                    .child(div().text_size(px(if self.compact { theme::T_SM } else { theme::T_BASE })).text_color(theme::c(theme::FG))
+                    .child(div().text_size(px(if self.compact { theme::T_XS } else { theme::T_BASE })).text_color(theme::c(theme::FG))
                         .when((self.pill || self.compact) && self.selected, |d| d.font_weight(FontWeight::MEDIUM)).child(self.title))
                     .when_some(self.sub, |d, s| d.child(div().text_size(px(if self.compact { theme::T_MICRO } else { theme::T_XS })).text_color(theme::c(theme::FG_2)).child(s))),
             )
