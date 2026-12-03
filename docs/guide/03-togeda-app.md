@@ -232,7 +232,9 @@ alternative, any backup or any saved version still uses.
   next time the project opens a bar offers **Recover**, which brings back
   those edits and their plug-in settings, unsaved until you save (the
   project as it was is a version first), or **Open Last Saved**, which
-  keeps them in Backups.
+  keeps them in Backups. Until you choose, those edits wait in Backups as
+  `<name> (from crash <date>).togeda`, so nothing you do meanwhile writes
+  over them.
 - **Plug-ins off after a crash.** If Togeda quits unexpectedly or stops
   answering while a project loads its plug-ins or plays, that project opens
   with its plug-ins off for this session. Choose **Keep Off** or **Load
