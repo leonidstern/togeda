@@ -112,7 +112,7 @@ impl Timeline {
     /// `id`.
     fn insert_in(&self, x: f32, y: f32, key: &str, id: &str, top: f32) -> Option<(String, Vec<inserts::Line>, usize, bool)> {
         let p = self.data.painted.lock().unwrap().get(key).cloned()?;
-        let (i, square) = inserts::hit(x, y - top, p.y0, &p.lines, p.indent)?;
+        let (i, square) = if p.across.is_empty() { inserts::hit(x, y - top, p.y0, &p.lines, p.indent)? } else { inserts::hit_across(x, y - top, p.y0, &p.across)? };
         Some((id.to_string(), p.lines, i, square))
     }
     fn insert_at(&self, x: f32, y: f32, row: usize, _cx: &App) -> Option<(String, Vec<inserts::Line>, usize, bool)> {
@@ -190,6 +190,7 @@ impl Timeline {
         let p = self.data.painted.lock().unwrap().get(&key).cloned()?;
         let i = p.lines.iter().position(|l| l.unit == unit)?;
         let (ox, oy, _, _) = self.area.get();
+        if let Some((x, _)) = p.across.get(i) { return Some((ox + x, oy + top + p.y0 + inserts::H)); }
         Some((ox + inserts::X + p.indent, oy + top + p.y0 + i as f32 * inserts::STEP + inserts::H))
     }
 
@@ -245,9 +246,9 @@ impl Timeline {
             (t.clone(), t.id.clone(), self.row_top(row))
         };
         if t.vca { return None; }
-        let ins: Vec<inserts::Line> = self.data.painted.lock().unwrap().get(&key).map_or(vec![], |p| inserts::inserts_in(&p.lines).to_vec());
+        let (ins, across): (Vec<inserts::Line>, Vec<(f32, f32)>) = self.data.painted.lock().unwrap().get(&key).map_or((vec![], vec![]), |p| (inserts::inserts_in(&p.lines).to_vec(), p.across.clone()));
         let y0 = self.lines_y0(&key);
-        let place = if on_lanes { ins.len() } else { inserts::place_at(y - top, y0, &ins) };
+        let place = if on_lanes { ins.len() } else if !across.is_empty() { inserts::place_across(x, &across[..ins.len().min(across.len())]) } else { inserts::place_at(y - top, y0, &ins) };
         Some(InsOver { track: t.id.clone(), key, place })
     }
     /// Live's drop area: under the last track (not on Main), where a dropped plug-in or card makes a new track.

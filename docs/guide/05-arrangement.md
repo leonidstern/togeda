@@ -585,6 +585,14 @@ track. A MIDI track's header says **MIDI**.
   settings, racks, sends, Input and Output, automation, volume, pan and
   color. **Cmd+D** with a track selected and no clips or time selected
   duplicates the track too, as in Live.
+- **Compact headers, laid out like Live's.** Each header has the name on one line, with the chat
+  button at its end. Under it is **Out**, where the track plays, then the plug-ins on one line. On the
+  right is Live's grid: the track number, **S** and the red dot (**Record Enable**), with volume and pan
+  under them. Click **Out** to pick another track or Main. A long name ends in "…", and the info bar
+  shows it in full.
+- **Make a track taller for more.** From about one and a third times the standard height, a track shows **In**
+  (what it records) under **Out**, then every plug-in on a line of its own. Headers never grow by themselves:
+  the height you give a track is the height it keeps.
 - On the right of each header: the track number turns the track on and off
   (mute), **S** solos it, and the two boxes under them set volume and pan.
   Drag them or scroll over them (**Shift** for 0.1 dB steps), click to type an
@@ -621,7 +629,7 @@ track. A MIDI track's header says **MIDI**.
   at the bottom of the view, and the tracks scroll behind it. Scrolled all
   the way down, it sits under the last track again.
 
-![Track headers with inserts](images/inserts.png)
+![Track headers: Drums made taller shows In and each plug-in](images/inserts.png)
 
 ### Timebase: Bars or Time
 
@@ -646,9 +654,9 @@ project.
 
 ### Inserts
 
-**Your whole chain, right on the track.** Under the track name are the track's plug-ins, one per line, in the order
-they play, as in the Pro Tools Edit window. After them comes where the track
-plays to, such as **→ Keys Bus**, when it isn't Main.
+**Your whole chain, right on the track.** Under **Out** are the track's plug-ins, in the order they play. At the
+standard height they share one line, and **+2** means two more are in Track View. On a taller track each one gets its
+own line, as in the Pro Tools Edit window.
 
 - The square turns a plug-in on and off. Filled is on, and an outline with a
   grey name is off. **Missing** or **Failed** in yellow means it isn't running for
@@ -676,10 +684,9 @@ plays to, such as **→ Keys Bus**, when it isn't Main.
   add one at the end. Plug-ins in your [collections](03-togeda-app.md#collections)
   come first. You can also drag one in from the browser's **Plug-ins**
   section.
-- A track grows to show all its inserts and the **+** under them. Once you
-  drag its height yourself it keeps your size, and if the inserts no longer
-  fit, the last line says how many more and opens Track View. Double-click
-  the bottom edge to let it size itself again.
+- Drag a track's bottom edge down to see all its inserts and the **+** under
+  them. When they don't fit, the last line says how many more there are and opens Track View.
+  Double-click the bottom edge to go back to the standard height.
 - A rack takes one line, with the number of plug-ins in it.
 
 ## Recording
@@ -754,8 +761,8 @@ latency on the recording track and on Main switch off while a take records,
 so what you play comes straight back. They come back when you stop. The
 Audio menu names the ones it switched off; instruments always stay on.
 
-**Pick what a track records.** A track's **Input**, in its right-click menu
-or on its strip in Session View, is one of:
+**Pick what a track records.** A track's **Input** is on its header when the track is tall enough, and in its
+right-click menu or on its strip in Session View. It is one of:
 
 - **None**: the start for every track. It records nothing.
 - **Microphone**: your computer's input, in mono.

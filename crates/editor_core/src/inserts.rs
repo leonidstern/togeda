@@ -238,6 +238,16 @@ pub fn rows(lines: &[Line]) -> usize { lines.iter().map(|l| l.rows.max(1) as usi
 /// How far line `i` is below the first (the rows above it).
 fn top(lines: &[Line], i: usize) -> f32 { rows(&lines[..i.min(lines.len())]) as f32 * STEP + i.saturating_sub(lines.len()) as f32 * STEP }
 fn line_h(l: &Line) -> f32 { l.rows.max(1) as f32 * STEP - GAP }
+/// What a press at (px, py) lands on when a short track's plug-ins share one line at `y0`, each line at `xs`' (x,
+/// width): the line, and whether it was its on/off square.
+pub fn hit_across(px: f32, py: f32, y0: f32, xs: &[(f32, f32)]) -> Option<(usize, bool)> {
+    if py < y0 || py >= y0 + H { return None; }
+    let i = xs.iter().position(|(x, w)| px >= *x && px < x + w)?;
+    Some((i, px < xs[i].0 + SQUARE_X + SQUARE + 2.0))
+}
+/// Where a dragged insert dropped at `px` goes on that one line: before the first box whose middle is right of it.
+pub fn place_across(px: f32, xs: &[(f32, f32)]) -> usize { xs.iter().position(|(x, w)| px < x + w / 2.0).unwrap_or(xs.len()) }
+
 /// What a press at (px, py), relative to the header's top-left, lands on: the line, and whether it was the square.
 pub fn hit(px: f32, py: f32, y0: f32, lines: &[Line], indent: f32) -> Option<(usize, bool)> {
     let px = px - indent;
@@ -284,6 +294,15 @@ pub fn add_at(px: f32, py: f32, h: f32, video: bool) -> Option<Add> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn one_line_plug_ins_hit_by_x() {
+        let xs = [(16.0, 50.0), (69.0, 40.0)];
+        assert_eq!(super::hit_across(20.0, 50.0, 44.0, &xs), Some((0, true)), "the first box's square");
+        assert_eq!(super::hit_across(95.0, 50.0, 44.0, &xs), Some((1, false)));
+        assert_eq!(super::hit_across(80.0, 30.0, 44.0, &xs), None, "above the line");
+        assert_eq!((super::place_across(10.0, &xs), super::place_across(70.0, &xs), super::place_across(140.0, &xs)), (0, 1, 2));
+    }
+
     #[test]
     fn the_corner_buttons_are_found() {
         use super::*;
