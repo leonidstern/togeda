@@ -1319,7 +1319,7 @@ follow, add one line here in the same PR.
 - togeda on npm (Leo 2026-11-28, "2 a, 3 same as on labit"): the package
   `@leonidstern/togeda` (command `togeda`) holds only the built CLI (the Rust build since 2026-12-02, `crates/cli/npm/pack.mjs`) and the Mac and Linux tools, in the public repo
   leonidstern/togeda-cli under labit's licence (PolyForm Small Business);
-  this repo stays private (docs/dev/agents.md). Publishing waits for Leo.
+  this repo stays private (docs/dev/agents.md). Publishing waits for Leo. Platforms: Mac Apple Silicon and Linux x64 only (Leo 2026-12-03, "drop it": no Linux arm64).
 - Agent guardrails (Leo 2026-11-30, "do recs" 1-6; MCP not taken, the CLI stays): serve needs the key in its 0600
   note and refuses web pages (Origin, Host); Ask Agent and tui run Claude Code sealed (no user settings or MCP,
   dontAsk, only togeda and reads in the folder); a run asked from a comment (`TOGEDA_GUARD`, `TOGEDA_ASK`) writes
