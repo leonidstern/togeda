@@ -519,3 +519,33 @@ fn z_zooms_the_piano_roll_to_the_notes_and_x_goes_back(cx: &mut TestAppContext) 
     cx.simulate_keystrokes("x");
     assert_eq!(roll.read_with(cx, |r, _| r.view_x_for_tests()), Some(before), "X is the view before");
 }
+
+/// A sheet whose body is `tall` px high, recording where its body's top is drawn.
+struct SheetProbe { tall: f32, top: Rc<Cell<f32>> }
+impl Render for SheetProbe {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        let top = self.top.clone();
+        let probe = gpui::canvas(move |b, _, _| top.set(f32::from(b.origin.y)), |_, _, _, _| {}).w_full().h(px(self.tall)); // ds-ok: a test's own layout
+        div().size_full().relative().child(crate::kit::sheet::sheet("Delete the picture track?", 400.0, div().child(probe)))
+    }
+}
+
+/// Confirmations sit in the middle of the window, not at its top (Leo 2026-12-03, "should be in central screen"), and a
+/// sheet taller than the window keeps its title on screen and scrolls its body.
+/// Where a sheet's body starts in an 800 by 600 window, for a body `tall` px high.
+fn sheet_body_top(tall: f32, cx: &mut TestAppContext) -> f32 {
+    let top = Rc::new(Cell::new(f32::NAN));
+    let t = top.clone();
+    let (_view, cx) = cx.add_window_view(move |_, _| SheetProbe { tall, top: t });
+    cx.simulate_resize(gpui::size(px(800.), px(600.))); // ds-ok: a test's own layout
+    cx.run_until_parked();
+    top.get()
+}
+
+#[gpui::test]
+fn a_sheet_sits_in_the_middle_of_the_window_and_never_past_its_top(cx: &mut TestAppContext) {
+    let y = sheet_body_top(40.0, cx);
+    assert!(y > 230.0 && y < 330.0, "a small sheet's body is near the middle of a 600 px window, not at its top: {y}");
+    let y = sheet_body_top(2000.0, cx);
+    assert!(y > 16.0 && y < 120.0, "a sheet taller than the window starts on screen, under its title: {y}");
+}

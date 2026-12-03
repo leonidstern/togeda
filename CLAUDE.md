@@ -286,6 +286,9 @@ follow, add one line here in the same PR.
   #8cff5a. Selected time is light blue with the grid through it. Hover is a
   very subtle brightness change. Scrollbars 4 px, square.
 - Pop-ups are at least as wide as their button, same font size.
+- Sheets and confirmations sit in the middle of the window (Leo 2026-12-03, "confirmation modals … should be in central
+  screen pls not in top or from where"): every one is `kit::sheet` (Versions' Delete and Restore too), a sheet taller
+  than the window keeps its title and scrolls.
 - Short settings text (Leo 2026-11-10, "suppose user know details"): menus and popovers
   like the Audio menu show settings and numbers, and a line only where something needs doing
   (a short warning); explanations live in the guide.
