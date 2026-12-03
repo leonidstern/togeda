@@ -143,13 +143,14 @@ pub const T_BASE: f32 = 13.0;
 pub const T_TITLE: f32 = 15.0;
 pub const T_DISPLAY: f32 = 22.0;
 
-// On the 4 px grid. Controls h-ctl-xs to h-ctl; a segmented control is h-ctl outside with items 2 px in (24); bars
-// are the panel tops; the ruler and the bars level with it; the timeline's rows. Main's row is a track row, a take
-// lane is ctl, a list row with a second line is bar (Leo 2026-12-01: same values, one name; sizes used in one place
-// live there).
-pub const H_CTL_XS: f32 = 18.0;
-pub const H_CTL_SM: f32 = 22.0;
-pub const H_CTL: f32 = 28.0;
+// On the 2 px grid. Controls h-ctl-xs to h-ctl, compact as in Live (Leo 2026-12-03, "shrink inputs like live": 20
+// px, their words 11 px, small ones 10); a segmented control is h-ctl outside with items 2 px in (16); bars are the
+// panel tops; the ruler and the bars level with it; the timeline's rows. Main's row is a track row, a take lane is
+// ctl, a list row with a second line is bar (Leo 2026-12-01: same values, one name; sizes used in one place live
+// there).
+pub const H_CTL_XS: f32 = 14.0;
+pub const H_CTL_SM: f32 = 16.0;
+pub const H_CTL: f32 = 20.0;
 pub const H_BAR: f32 = 40.0;
 pub const H_TOOLBAR: f32 = 52.0;
 pub const H_RULER: f32 = 36.0;

@@ -352,10 +352,10 @@ fn warp_off() -> Warp { Warp { on: false, mode: "complex".into(), transpose: 0.0
 fn transpose_text(c: &Clip) -> String { format!("{}", c.warp.as_ref().map_or(0.0, |w| w.transpose).round()) }
 
 fn label(s: &str) -> impl IntoElement {
-    div().w(px(LABEL_W)).flex_none().text_size(px(theme::T_BASE)).text_color(theme::c(theme::FG_2)).child(s.to_string())
+    div().w(px(LABEL_W)).flex_none().text_size(px(theme::T_XS)).text_color(theme::c(theme::FG_2)).child(s.to_string())
 }
 fn row() -> gpui::Div { div().flex().items_center().gap(theme::sp(1.5)).min_h(px(theme::H_CTL_SM)) }
-fn unit(s: &str) -> impl IntoElement { div().text_size(px(theme::T_BASE)).text_color(theme::c(theme::FG_2)).child(s.to_string()) }
+fn unit(s: &str) -> impl IntoElement { div().text_size(px(theme::T_XS)).text_color(theme::c(theme::FG_2)).child(s.to_string()) }
 /// A short help line under a column (the web's text-xs fg-2 lines).
 fn help(s: impl Into<SharedString>, tone: theme::Col) -> gpui::Div {
     div().text_size(px(theme::T_XS)).line_height(gpui::relative(theme::LEADING)).text_color(theme::c(tone)).child(s.into())
@@ -366,7 +366,7 @@ fn divider() -> impl IntoElement { div().w(px(theme::LINE_W)).flex_none().my(the
 fn popup(id: &'static str, text: String, placeholder: bool, disabled: bool, on: impl Fn(&gpui::ClickEvent, &mut Window, &mut gpui::App) + 'static) -> gpui::Stateful<gpui::Div> {
     div().id(id).role(gpui::Role::Button).aria_label(SharedString::from(text.clone()))
         .flex().items_center().gap(theme::sp(1.5)).w_full().h(px(theme::H_CTL)).px(theme::sp(2.)).rounded(px(theme::R2))
-        .bg(theme::c(theme::FILL_3)).text_size(px(theme::T_BASE))
+        .bg(theme::c(theme::FILL_3)).text_size(px(theme::T_XS))
         .when(disabled, |d| d.opacity(0.4))
         .child(div().flex_1().min_w_0().text_color(theme::c(if placeholder { theme::FG_2 } else { theme::FG })).child(text))
         .child(div().text_color(theme::c(theme::FG_2)).child("⌄"))
@@ -384,7 +384,7 @@ impl Render for ClipPanel {
             .w_full()
             .bg(theme::c(theme::PAGE))
             .text_color(theme::c(theme::FG))
-            .text_size(px(theme::T_BASE));
+            .text_size(px(theme::T_XS));
         let Some(c) = self.current(cx) else { return base.into_any_element() };
         self.refresh(&c, window, cx);
         let song = self.doc.read(cx).song.clone();

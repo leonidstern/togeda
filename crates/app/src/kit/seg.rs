@@ -105,9 +105,9 @@ impl RenderOnce for Seg {
                     // Filled: equal shares of the column (the share is the room, so little padding), never wider
                     // than it; else hugging the label (segItemSm px-2, segItem px-3).
                     .when(self.fill, |d| d.flex_1().flex_basis(px(0.)).px(px(4.)).whitespace_nowrap())
-                    .when(!self.fill, |d| d.px(px(if self.small { 8. } else { 12. })))
+                    .when(!self.fill, |d| d.px(px(if self.small { 6. } else { 8. })))
                     .rounded(px(theme::R1))
-                    .text_size(px(if self.small { theme::T_SM } else { theme::T_BASE }))
+                    .text_size(px(if self.small { theme::T_MICRO } else { theme::T_XS }))
                     .text_color(theme::c(if off { theme::FG_3 } else if on { theme::FG } else { theme::FG_2 }))
                     .when(on, |d| d.bg(theme::c(theme::FILL_4)))
                     .when(!on && !off, |d| d.hover(|s| s.bg(theme::ca(theme::WHITE, 0.05))))

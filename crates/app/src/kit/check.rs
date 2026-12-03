@@ -42,7 +42,7 @@ impl RenderOnce for Checkbox {
             .items_center()
             .gap(px(8.))
             .min_h(px(theme::H_CTL_SM))
-            .text_size(px(theme::T_BASE))
+            .text_size(px(theme::T_XS))
             .text_color(theme::c(theme::FG))
             .child(
                 div()
