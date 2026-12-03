@@ -3,8 +3,20 @@
 //! in song-folders.json in its data folder. A link is looked up there; a folder the index doesn't know (moved, another
 //! data folder) is found by the id inside each project's .togeda. Nothing is fetched from anywhere.
 use crate::{alt::ls, file::read_parts};
-use anyhow::{bail, Result};
+use anyhow::Result;
 use std::{fs, path::{Path, PathBuf}};
+
+/// An error with its own CLI code ("usage", "not_found", "locked", "busy"), where the words alone say another one.
+#[derive(Debug)]
+pub struct CliError(pub &'static str, pub String);
+impl std::fmt::Display for CliError { fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result { f.write_str(&self.1) } }
+impl std::error::Error for CliError {}
+impl CliError {
+    pub fn exit(&self) -> i32 { match self.0 { "usage" => 2, "not_found" => 3, "locked" => 4, "busy" => 5, _ => 1 } }
+}
+
+/// A usage error (exit 2).
+pub fn usage(m: impl Into<String>) -> anyhow::Error { CliError("usage", m.into()).into() }
 
 /// What a link text names: a project id, a share link (for people), or nothing.
 #[derive(Debug, PartialEq)]
@@ -87,13 +99,13 @@ fn by_scan(id: &str) -> Option<PathBuf> {
 /// The folder a project link names on this computer; an error saying what to do when there is none.
 pub fn folder_of_link(link: &str) -> Result<PathBuf> {
     let id = match parse_agent_link(link) {
-        Some(Link::Share) => bail!("{link} is a share link for people, not a project link: in Togeda, use Share › Copy Link for Agent"),
+        Some(Link::Share) => return Err(CliError("usage", format!("{link} is a share link for people, not a project link: in Togeda, use Share › Copy Link for Agent")).into()),
         Some(Link::Project(id)) => id,
-        None => bail!("{link} is not a project link"),
+        None => return Err(CliError("not_found", format!("{link} is not a project link")).into()),
     };
     match from_index(&id).or_else(|| by_scan(&id)) {
         Some(d) => Ok(d),
-        None => bail!("project {id} has no folder on this computer yet: open it in the Togeda app here once (it keeps a folder for agents), then try again"),
+        None => Err(CliError("not_found", format!("project {id} has no folder on this computer yet: open it in the Togeda app here once (it keeps a folder for agents), then try again")).into()),
     }
 }
 

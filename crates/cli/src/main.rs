@@ -101,7 +101,7 @@ fn error_code(m: &str) -> (&'static str, i32) {
     let flag_colon = m.strip_prefix("--").is_some_and(|r| { let k: String = r.chars().take_while(|c| c.is_ascii_alphanumeric() || *c == '_' || *c == '-').collect(); !k.is_empty() && r[k.len()..].starts_with(':') });
     if lower.starts_with("usage:") || flag_colon || lower.contains("unknown command") || m.contains("no command \"") || lower.contains("is <bar>=") { return ("usage", 2); }
     if lower.contains("locked from claude") { return ("locked", 4); }
-    if word("busy") || word("in use") || word("is taken") || word("try again") { return ("busy", 5); }
+    if word("busy") || word("in use") || word("is taken") { return ("busy", 5); }
     if (lower.starts_with("no ") && m.chars().nth(3).is_some_and(|c| !c.is_whitespace())) || lower.contains("not found") || lower.contains("no such file") || lower.contains("doesn't exist") || lower.contains("isn't there") || m.contains("ENOENT") { return ("not_found", 3); }
     ("failed", 1)
 }
@@ -133,15 +133,16 @@ fn help_lines() -> Vec<String> {
     ]);
     l
 }
-fn help(rest: &[String]) -> String {
-    let Some(w) = rest.first() else { return help_lines().join("\n") };
+fn help(rest: &[String]) -> Result<String> {
+    let Some(w) = rest.first() else { return Ok(help_lines().join("\n")) };
     let want = w.to_lowercase();
-    if let Some(op) = find_op(&want) { return format!("togeda {}\n  {}", op.usage, op.help); }
+    if let Some(op) = find_op(&want) { return Ok(format!("togeda {}\n  {}", op.usage, op.help)); }
     let hits: Vec<String> = help_lines().into_iter().filter(|l| l.to_lowercase().starts_with(&format!("togeda {want} ")) || l.to_lowercase() == format!("togeda {want}")).map(|l| {
         // `l.replace(/ {2,}/, "\n  ")`: the first run of two or more spaces
         match l.find("  ") { Some(i) => { let rest = l[i..].trim_start_matches(' '); format!("{}\n  {rest}", &l[..i]) } None => l }
     }).collect();
-    if hits.is_empty() { format!("no command \"{w}\": togeda help lists them all") } else { hits.join("\n") }
+    if hits.is_empty() { return Err(util::usage(format!("no command \"{w}\": togeda help lists them all"))); }
+    Ok(hits.join("\n"))
 }
 
 // ---------- new ----------
@@ -150,12 +151,16 @@ fn what_of(cmd: &str, args: &[String]) -> String {
     std::iter::once(cmd.to_string()).chain(args.iter().map(|x| if x.chars().any(char::is_whitespace) && !x.contains(['"', '\'']) { format!("\"{x}\"") } else { x.clone() })).collect::<Vec<_>>().join(" ")
 }
 
-fn new_project(a: &Args, agent: &str) -> Result<String> {
+fn new_project(a: &Args, agent: &str, as_json: bool, wrap: &dyn Fn(J, Option<&Vec<Change>>) -> String) -> Result<String> {
     use togeda_project::edit::{Editor, Env};
-    let dir = resolve(a.pos.first().map_or("", |s| s));
+    if a.pos.is_empty() { bail!("usage: togeda new <folder> [--name <name>] [--from <project> [--sections]]"); }
+    let dir = resolve(&a.pos[0]);
     let name = a.str("name").unwrap_or_else(|| basename(&dir));
     if dir.is_dir() && std::fs::read_dir(&dir)?.filter_map(|e| e.ok()).any(|e| e.file_name().to_string_lossy().ends_with(".togeda")) { bail!("{} already has a project", dir.display()); }
     ops_alt::new_checks(&dir, a)?;
+    // --from is read before anything is made: a project that isn't there leaves no folder behind.
+    let from_src = match a.flags.get("from") { Some(from) => Some(open(&from.clone().unwrap_or_else(|| "true".into()))?), None => None };
+    if frames::DRY.load(Ordering::Relaxed) { return Ok(format!("would make the project \"{name}\" in {}", dir.display())); }
     for sub in ["Audio Files", "Bounced Files", "Backups"] { std::fs::create_dir_all(dir.join(sub))?; }
     let doc = loro::LoroDoc::new();
     togeda_project::edit::genesis(&doc, &name, true)?;
@@ -165,9 +170,7 @@ fn new_project(a: &Args, agent: &str) -> Result<String> {
     // --from <project>: a template (as File › Save as Template… makes): its tracks, groups and returns with their
     // plug-ins and settings, sends, routing, faders, pans, Main's level and plug-ins, tempo and signature; no clips,
     // audio or automation past the start. --sections brings its sections too.
-    if let Some(from) = a.flags.get("from") {
-        let from = from.clone().unwrap_or_else(|| "true".into());
-        let src = open(&from)?;
+    if let Some(src) = from_src {
         o.ed.make_template_from(&src.ed, false, a.has("sections"));
         o.plugins = src.plugins.clone();
         o.ed.commit();
@@ -181,6 +184,7 @@ fn new_project(a: &Args, agent: &str) -> Result<String> {
     save(&mut o)?;
     drop(sub);
     let s = o.ed.song();
+    if as_json { return Ok(wrap(data(&o, &s), None)); }
     Ok(info(&o, &s))
 }
 
@@ -219,7 +223,7 @@ pub(crate) fn run(mut argv: Vec<String>) -> Result<String> {
     frames::DRY.store(dry, Ordering::Relaxed);
     // (a command's own --dry sets it again: a serve or tui runs many commands in one process)
     crate::render::DRY.store(false, Ordering::Relaxed);
-    let Some(cmd) = argv.first().cloned() else { return Ok(help(&[])) };
+    let Some(cmd) = argv.first().cloned() else { return help(&[]) };
     let rest: Vec<String> = argv[1..].to_vec();
     let wrap = |v: J, chg: Option<&Vec<Change>>| -> String {
         if as_json {
@@ -232,8 +236,8 @@ pub(crate) fn run(mut argv: Vec<String>) -> Result<String> {
         if dry { return match chg { Some(c) if !c.is_empty() => format!("would change:\n{}", c.iter().map(change_line).collect::<Vec<_>>().join("\n")), _ if cmd == "video" => format!("dry run, nothing saved:\n{}", Out::Json(v.clone()).plain_of(&v)), _ => "would change nothing".into() }; }
         Out::Json(v.clone()).plain_of(&v)
     };
-    if cmd == "help" { return Ok(help(&rest)); }
-    if cmd == "new" { return new_project(&Args::parse(&rest), &agent); }
+    if cmd == "help" { return help(&rest); }
+    if cmd == "new" { return new_project(&Args::parse(&rest), &agent, as_json, &wrap); }
     if cmd == "plugins" { return Ok(ops_fx::plugins(&rest)); }
     if cmd == "library" { return library::library(&rest, as_json, &agent); }
     if cmd == "device" { if let Some(r) = ops_device::global(&rest) { return r; } }
@@ -258,7 +262,7 @@ pub(crate) fn run(mut argv: Vec<String>) -> Result<String> {
     }
     let Some(op) = find_op(&cmd) else {
         if ["auto", "warp", "send"].contains(&cmd.as_str()) {
-            bail!("togeda {cmd} isn't ported to the Rust CLI yet (see crates/cli/README.md)");
+            bail!("togeda {cmd} isn't built yet");
         }
         bail!("no command \"{cmd}\": togeda help");
     };
@@ -282,17 +286,21 @@ pub(crate) fn run(mut argv: Vec<String>) -> Result<String> {
     } else { None };
     o.ed.doc.commit();
     let before = o.ed.doc.oplog_vv();
-    let look = if op.write && (dry || as_json) { let sg = o.ed.song(); Some(data(&o, &sg)) } else { None };
+    let look = if op.write && (dry || as_json) { let sg = o.ed.song(); Some(looking(&o, &sg)) } else { None };
     // Sections locked from Claude: a write run that changes them is refused, nothing saved.
     let guard = if op.write { ops_project::lock_guard(&o) } else { None };
     if op.write { ops_alt::set_icon(&mut o, &agent, &icon); }
+    let _ = util::nothing_reason();
     let r = (op.run)(&mut o, &a)?;
     if let Some(g) = guard { g.check(&o)?; }
     o.ed.doc.commit();
-    let chg = match &look { Some(l) if !o.read_only => { let sg = o.ed.song(); Some(changes(l, &data(&o, &sg))) } _ => None };
+    let chg = match &look { Some(l) if !o.read_only => { let sg = o.ed.song(); Some(changes(l, &looking(&o, &sg))) } _ => None };
     if op.write && !o.read_only {
-        if dry { return Ok(wrap(r.to_j(), chg.as_ref())); }
-        if o.ed.doc.oplog_vv() == before && !o.comments_changed && !o.parts_changed { bail!("nothing changed (a protected track, or the same value)"); }
+        if dry {
+            if cmd == "version" && !as_json { return Ok(r.plain().replacen("saved version", "would save version", 1)); }
+            return Ok(wrap(r.to_j(), chg.as_ref()));
+        }
+        if o.ed.doc.oplog_vv() == before && !o.comments_changed && !o.parts_changed { bail!("{}", util::nothing_reason()); }
         save(&mut o)?;
     }
     let out = if as_json && cmd == "info" { let sg = o.ed.song(); wrap(data(&o, &sg), chg.as_ref()) }
@@ -361,8 +369,9 @@ fn batch(rest: &[String], agent: &str, as_json: bool, dry: bool, icon: &Option<S
     o.ed.doc.commit();
     let before = o.ed.doc.oplog_vv();
     ops_alt::set_icon(&mut o, agent, icon);
-    let look = if dry || as_json { let sg = o.ed.song(); Some(data(&o, &sg)) } else { None };
+    let look = if dry || as_json { let sg = o.ed.song(); Some(looking(&o, &sg)) } else { None };
     let mut results: Vec<String> = Vec::new();
+    let _ = util::nothing_reason();
     for (i, line) in lines.iter().enumerate() {
         let w = words(line);
         let c = w.first().cloned().unwrap_or_default();
@@ -375,12 +384,19 @@ fn batch(rest: &[String], agent: &str, as_json: bool, dry: bool, icon: &Option<S
             if let Err(e) = guard::check_run(&g, &line_argv, &guard::read_roots(), &guard::linked()) { bail!("line {} ({line}): {e:#} (nothing saved)", i + 1) }
         }
         let step = (|| { let guard = if op2.write { ops_project::lock_guard(&o) } else { None }; let r = (op2.run)(&mut o, &args)?; if let Some(g) = guard { g.check(&o)?; } Ok::<_, anyhow::Error>(r) })();
-        match step { Ok(r) => results.push(r.plain()), Err(e) => bail!("line {} ({line}): {e:#} (nothing saved)", i + 1) }
+        match step { Ok(r) => results.push(r.plain()), Err(e) => {
+            let msg = format!("{e:#}");
+            let code = e.downcast_ref::<ops_project::CliError>().map_or_else(|| error_code(&msg).0, |c| c.0);
+            return Err(ops_project::CliError(code, format!("line {} ({line}): {msg} (nothing saved)", i + 1)).into());
+        }
+        }
     }
     o.ed.doc.commit();
-    let chg = match &look { Some(l) => { let sg = o.ed.song(); Some(changes(l, &data(&o, &sg))) } None => None };
+    let chg = match &look { Some(l) => { let sg = o.ed.song(); Some(changes(l, &looking(&o, &sg))) } None => None };
     if dry { return Ok(wrap(arr(results.into_iter().map(J::Str).collect()), chg.as_ref())); }
-    if o.ed.doc.oplog_vv() != before { save(&mut o)?; }
+    let wrote = lines.iter().any(|l| words(l).first().and_then(|c| find_op(c)).is_some_and(|op| op.write));
+    if o.ed.doc.oplog_vv() != before || o.comments_changed || o.parts_changed { save(&mut o)?; }
+    else if wrote && !o.read_only { bail!("{}", util::nothing_reason()); }
     Ok(if as_json { wrap(arr(results.into_iter().map(J::Str).collect()), chg.as_ref()) } else { results.join("\n") })
 }
 
@@ -401,7 +417,7 @@ pub fn execute(argv: Vec<String>) -> serve::Done {
         Ok(Ok(text)) => serve::Done { ok: true, text, exit: 0 },
         Ok(Err(e)) => {
             let msg = format!("{e:#}");
-            let (code, exit) = e.downcast_ref::<ops_project::CliError>().map_or_else(|| error_code(&msg), |c| (c.0, c.exit()));
+            let (code, exit) = e.downcast_ref::<ops_project::CliError>().map(|c| (c.0, c.exit())).or_else(|| e.downcast_ref::<togeda_project::file::LockBusy>().map(|_| ("busy", 5))).unwrap_or_else(|| error_code(&msg));
             let text = if as_json { obj(vec![("ok", J::Bool(false)), ("command", command.map_or(J::Null, J::Str)), ("error", J::Str(msg)), ("code", J::Str(code.into()))]).compact() } else { msg };
             serve::Done { ok: false, text, exit }
         }

@@ -15,6 +15,8 @@ use togeda_project::edit::conform::{compare_cuts, PRINT};
 fn read_prints(path: &Path, fps: f64) -> Result<Vec<(i64, [f32; PRINT])>> {
     let b = std::fs::read(path)?;
     let rec = 8 + PRINT;
+    // A cut-off last frame would read as picture taken out: refuse the file instead.
+    if b.len() % rec != 0 { bail!("{} is cut off: {} bytes, not whole frames of {rec}", path.display(), b.len()); }
     Ok(b.chunks_exact(rec).map(|r| {
         let at = f64::from_le_bytes(r[..8].try_into().unwrap());
         let mut p = [0f32; PRINT];
@@ -55,6 +57,7 @@ fn conform(o: &mut Open, a: &Args) -> Result<Out> {
         let c = compare_cuts(&read_prints(&tmp.join("old.prints"), fps)?, &read_prints(&tmp.join("new.prints"), fps)?, fps, &vcuts).map_err(|e| anyhow!(e))?;
         let base = file.file_name().map_or(String::new(), |f| f.to_string_lossy().to_string());
         if c.unchanged() { o.read_only = true; return Ok(Out::Text(format!("{base} has the same picture as {old_name}, frame for frame: nothing to conform"))); }
+        if o.ed.time_shut() { bail!("conform moves every track and the tempo map: a protected track or tempo track stops it (unprotect it first); nothing saved"); }
         let id = o.ed.new_id();
         let size = std::fs::metadata(&file).map(|m| m.len() as f64).unwrap_or(0.0);
         let video = serde_json::json!({ "id": id, "name": base, "size": size, "dur": g(&v, "dur"), "w": g(&v, "w"), "h": g(&v, "h"), "tc": js_round(g(&v, "tc") * fps), "by": if o.agent.is_empty() { "Agent".to_string() } else { o.agent.clone() } });
@@ -91,3 +94,23 @@ pub const OPS_CONFORM: &[Op] = &[
     Op { name: "conform", usage: "conform <project> <new cut video> [--from <old cut video>]", write: true,
         help: "Add New Cut and Conform (Mac): compares the new cut with the project's picture frame by frame, moves clips, automation, sections and comments per shot, and makes the new cut the picture (Picture/)", run: conform },
 ];
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_prints_file_cut_off_mid_frame_is_refused() {
+        let dir = std::env::temp_dir().join(format!("togeda-prints-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let p = dir.join("cut.bin");
+        let mut b = vec![];
+        for i in 0..2 { b.extend((i as f64 / 24.0).to_le_bytes()); b.extend([7u8; PRINT]); }
+        std::fs::write(&p, &b).unwrap();
+        assert_eq!(read_prints(&p, 24.0).unwrap().len(), 2);
+        b.truncate(b.len() - 5);
+        std::fs::write(&p, &b).unwrap();
+        assert!(read_prints(&p, 24.0).is_err());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}

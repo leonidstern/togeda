@@ -759,6 +759,8 @@ fn smil_end(text: &str) -> Option<f64> {
 }
 
 /// Reads a code picture's text (readCode): its length, size, frame rate and cut marks.
+/// What `read_code` says when a page's fps is outside 10-120 (a usage error to the caller).
+pub const FPS_REFUSED: &str = "fps is 10 to 120";
 pub fn read_code(name: &str, text: &str) -> Result<CodeInfo, String> {
     if text.encode_utf16().count() > CODE_MAX { return Err(format!("it's {} MB of text, and a code picture can be at most 2 MB", crate::util::to_fixed(text.encode_utf16().count() as f64 / 1e6, 1))); }
     let kind = code_kind(name);
@@ -796,7 +798,9 @@ pub fn read_code(name: &str, text: &str) -> Result<CodeInfo, String> {
     let even = |v: f64| 2f64.max((((v * k) / 2.0) + 0.5).floor() * 2.0);
     let (w, h) = (even(w), even(h));
     let dur = 86400f64.min(pnum(get("duration").as_deref()).or_else(|| smil_end(text)).unwrap_or(30.0));
-    let fps = 120f64.min(10f64.max(pnum(get("fps").as_deref()).unwrap_or(30.0)));
+    // An fps outside 10-120 is refused, not clamped.
+    let fps = pnum(get("fps").as_deref()).unwrap_or(30.0);
+    if !(10.0..=120.0).contains(&fps) { return Err(format!("{FPS_REFUSED}, not {}", crate::json::num(fps))); }
     let cuts = cuts_of(get("cuts").as_deref()).into_iter().filter(|c| *c < dur).collect();
     Ok(CodeInfo { kind, dur, w, h, fps, cuts })
 }

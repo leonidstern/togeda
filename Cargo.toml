@@ -29,6 +29,25 @@ debug = "limited"
 lto = "thin"
 codegen-units = 16
 
+# The `togeda` command shipped to agents (npm and the app's Helpers/cli): small over quick to build.
+[profile.cli]
+inherits = "release"
+debug = false
+strip = true
+lto = "fat"
+codegen-units = 1
+opt-level = "s"
+
+# The hot path stays fast: reading a project (Loro decode and the project read).
+[profile.cli.package.loro-internal]
+opt-level = 3
+[profile.cli.package.generic-btree]
+opt-level = 3
+[profile.cli.package.serde_columnar]
+opt-level = 3
+[profile.cli.package.togeda-project]
+opt-level = 3
+
 # Same pins Zed's workspace applies (patches don't travel with a git dependency).
 [patch.crates-io]
 async-task = { git = "https://github.com/smol-rs/async-task", rev = "41fd3359c75e221bd8b187a8ee361aa309c1714c" }

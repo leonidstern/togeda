@@ -13,7 +13,7 @@ togeda score ~/Music/Togeda/Night\ Drive --file score.json   # the parts you wro
 togeda bounce ~/Music/Togeda/Night\ Drive
 ```
 
-Mac (Apple Silicon) and Linux (x64 and arm64, glibc 2.35 or newer,
+Mac (Apple Silicon) and Linux (x64, glibc 2.35 or newer,
 for CI machines and cloud agents). npm needs Node 18 or newer; `togeda`
 itself is a native program. On Linux, plug-ins are
 VST3 and CLAP, and `picture` is Mac only.

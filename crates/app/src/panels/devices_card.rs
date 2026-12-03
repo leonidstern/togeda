@@ -150,7 +150,7 @@ impl DevicePanel {
             cell.child(crate::info::tip(div().id(SharedString::from(format!("fx-knob-{}-{}", key, k.i))), format!("{}: {}. Click to switch it.", k.name, if on { "on" } else { "off" })).role(gpui::Role::Switch)
                 .aria_label(SharedString::from(k.name.clone())).aria_toggled(if on { gpui::Toggled::True } else { gpui::Toggled::False })
                 .min_h(theme::sp(4.)).max_w_full().px(theme::sp(1.5)).py(theme::sp(0.5)).border_1().text_size(px(theme::T_MICRO)).line_height(px(11.0)).text_center() // ds-ok: the web's own leading and offsets here
-                .map(|d| if on { d.bg(theme::c(theme::ACCENT)).border_color(theme::c(theme::ACCENT)).text_color(theme::c(theme::WHITE)) } else { d.bg(theme::c(theme::PAGE)).border_color(theme::c(theme::FILL_2)).text_color(theme::c(theme::FG_2)) })
+                .map(|d| if on { d.bg(theme::c(theme::ACCENT)).border_color(theme::c(theme::ACCENT)).text_color(theme::c(theme::WHITE)) } else { d.bg(theme::c(theme::FILL_3)).border_color(crate::kit::groove::clear()).text_color(theme::c(theme::FG)) }).rounded(px(theme::R1)) // P-b: off on fill-3, no frame
                 .when(!running, |d| d.opacity(0.6))
                 .child(if text.is_empty() { if on { "On".to_string() } else { "Off".to_string() } } else { text.clone() })
                 .when(running || mapping, |d| d.on_mouse_down(MouseButton::Left, cx.listener(move |p, ev: &MouseDownEvent, _, cx| {
@@ -297,7 +297,9 @@ impl DevicePanel {
         let text = self.foot(&t.id, &s.key, total, !s.bypass, cx);
         let text = if !text.is_empty() || running { text } else if s.info.is_some() { format!("Saved by {}", s.by) } else if s.state.is_some() || s.state_hash.is_some() { "Saved settings".into() } else { String::new() };
         let (tid, k2) = (t.id.clone(), s.key.clone());
-        div().flex().flex_none().items_center().gap(theme::sp(1.)).h(px(theme::H_CTL_SM)).px(theme::sp(1.5)).border_t_1().border_color(theme::c(theme::EDGE))
+        // Lighter panels P-b (Leo 2026-12-03): the line over the foot debossed, not black.
+        div().relative().flex().flex_none().items_center().gap(theme::sp(1.)).h(px(theme::H_CTL_SM)).px(theme::sp(1.5)).border_t_1().border_color(crate::kit::groove::clear())
+            .child(crate::kit::groove::edge(crate::kit::groove::Side::Top))
             .when(!gear, |d| d.child(tiny(format!("fx-window-{}", s.key), "Plug-in Window", false, !running)
                 .when(running, |d| d.on_click(cx.listener(move |p, _, _, cx| { cx.stop_propagation(); p.open_window(&tid, &k2, cx) })))))
             .child(div().flex_1())
@@ -349,8 +351,8 @@ impl DevicePanel {
         let rack = matches!(card, Card::Rack { .. });
         let (c1, c2, c3) = (card.clone(), card.clone(), card.clone());
         let name = card.name().to_string();
-        let lines = glyph::wrap(&name, STRIP_ROOM, |s| text_w(window, s, theme::T_XS, true));
-        let more = preset.as_ref().map(|p| glyph::wrap(&format!("· {p}"), STRIP_ROOM, |s| text_w(window, s, theme::T_XS, false))).unwrap_or_default();
+        let lines = glyph::wrap(&name, STRIP_ROOM, usize::MAX, false, |s| text_w(window, s, theme::T_XS, true));
+        let more = preset.as_ref().map(|p| glyph::wrap(&format!("· {p}"), STRIP_ROOM, usize::MAX, false, |s| text_w(window, s, theme::T_XS, false))).unwrap_or_default();
         let n = (lines.len() + more.len()).max(1) as f32;
         let w = (STRIP_LEAD * n + 6.0).max(STRIP_W);
         let on = card.on();

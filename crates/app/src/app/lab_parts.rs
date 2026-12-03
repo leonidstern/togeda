@@ -93,11 +93,10 @@ fn parts() -> Vec<Part> {
             cell("Kick build, hats, bass, chords", TRACKS, &["do:FitProject", "move:700,820"]).setup(midi_setup),
             cell("A MIDI clip selected", TRACKS, &["do:FitProject", "click:685,380", "move:700,820"]).setup(midi_setup),
         ] },
-        Part { name: "Piano roll", about: "A MIDI clip's notes in the Clip View (Live's mouse moves): the roll, Draw mode, the lanes bar, Expand.", cells: vec![
+        Part { name: "Piano roll", about: "A MIDI clip's notes in the Clip View (Live's mouse moves): the roll, Draw mode, the lanes bar (Expand went with #615: the Detail View's edge drags taller).", cells: vec![
             cell("Bass line", (250.0, 533.0, 1190.0, 327.0), &["do:FitProject", "click:685,380", "move:700,850"]).setup(midi_setup),
             cell("Draw mode (B)", (250.0, 533.0, 1190.0, 327.0), &["do:FitProject", "click:685,380", "move:900,700", "key:b"]).setup(midi_setup),
             cell("Chords", (250.0, 533.0, 1190.0, 327.0), &["do:FitProject", "click:685,450", "move:700,850"]).setup(midi_setup),
-            cell("Expanded (Option+Shift+E)", (0.0, 0.0, 1440.0, 860.0), &["do:FitProject", "click:685,380", "do:ExpandClipView", "move:700,850"]).setup(midi_setup),
         ] },
         Part { name: "Take lanes", about: "The Vocals' three takes under the track, the parts it plays lit.", cells: vec![
             cell("Takes shown", (280.0, 370.0, 1160.0, 300.0), &["click:500,387", "do:ShowTakes", "move:700,820"]),

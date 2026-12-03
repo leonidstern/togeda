@@ -41,16 +41,16 @@ fn text(x: String) -> Result<Out> { Ok(Out::Text(x)) }
 fn heal(o: &mut Open, a: &Args) -> Result<Out> {
     let ids: Vec<String> = audio_clips_of(o, &a.pos, "heal")?.into_iter().map(|c| c.id).collect();
     let out = o.ed.heal(&ids);
-    if out.is_empty() { return text("nothing to heal: no pieces of one clip end to end with the same gain".into()); }
+    if out.is_empty() { return crate::util::nothing_because("nothing to heal: no pieces of one clip end to end with the same gain".into()); }
     text(format!("healed into {} clip{}: {}", out.len(), plural(out.len()), out.iter().map(|i| format!("#{i}")).collect::<Vec<_>>().join(" ")))
 }
 
 fn cut(o: &mut Open, a: &Args) -> Result<Out> {
     let sg = song(o);
     let ts: Vec<String> = a.pos.iter().map(|r| find_track(&sg, r).map(|t| t.id.clone())).collect::<Result<_>>()?;
-    if ts.is_empty() || !a.has("from") || !a.has("to") { bail!("cut <project> <track…> --from <bar> --to <bar>"); }
+    if ts.is_empty() || !a.has("from") || !a.has("to") { return Err(crate::util::usage("cut <project> <track…> --from <bar> --to <bar>")); }
     let (s, e) = (tick(&sg, &a.str("from").unwrap())?, tick(&sg, &a.str("to").unwrap())?);
-    if e <= s { bail!("cut: --to must be after --from"); }
+    if e <= s { return Err(crate::util::usage("cut: --to must be after --from")); }
     let shut: Vec<String> = ts.iter().filter(|t| o.ed.shut(t)).map(|t| track_by_id(&sg, t).map_or("undefined".to_string(), |x| x.name.clone())).collect();
     if !shut.is_empty() { bail!("{}: protected", shut.join(", ")); }
     let close = a.has("close");
@@ -241,7 +241,7 @@ fn commit(o: &mut Open, a: &Args) -> Result<Out> {
         let file = add_audio(o, &out.to_string_lossy())?;
         let now = song(o);
         let nt = now.tracks.iter().chain(now.returns.iter()).find(|x| x.id == t.id).cloned().unwrap_or_else(|| t.clone());
-        let id = o.ed.add_track(&name, Some(nt.color), None);
+        let id = o.ed.add_track(&crate::util::free_track_name(&o.ed.song(), &name), Some(nt.color), None);
         let after = song(o).tracks.iter().position(|x| x.id == t.id).and_then(|i| song(o).tracks.get(i + 1).map(|x| x.id.clone()));
         o.ed.move_track(&id, after.as_deref().filter(|x| *x != id));
         o.ed.set_track(&id, togeda_project::edit::TrackFields { volume_db: Some(nt.volume_db), pan: Some(nt.pan), ..Default::default() });
@@ -281,8 +281,14 @@ fn export(o: &mut Open, a: &Args) -> Result<Out> {
         v.push(("kbps", n(256.0)));
         return text(obj(v).pretty());
     }
-    if a.has("dawproject") { return text(crate::dawproject::export_dawproject(o, a.pos.first().map(String::as_str))?); }
-    bail!("export: --m4a or --dawproject")
+    if a.has("dawproject") {
+        if a.has("from") || a.has("to") { return Err(crate::util::usage("export --dawproject: a DAWproject is the whole project (--from and --to are for --m4a)")); }
+        // The path may follow the flag (`--dawproject out.dawproject`) or come before it (DAWP-2).
+        let after = a.flags.get("dawproject").cloned().flatten();
+        let out = a.pos.first().cloned().or(after);
+        return Ok(Out::Json(crate::dawproject::export_dawproject(o, out.as_deref())?));
+    }
+    return Err(crate::util::usage("export: --m4a or --dawproject"))
 }
 
 pub const OPS_RENDER: &[Op] = &[
@@ -299,7 +305,7 @@ pub const OPS_RENDER: &[Op] = &[
         help: "Consolidate: what plays on each track between the bars (its clips' gain, fades, crossfades and warping; not the fader or plug-ins) becomes one new clip there, gaps as silence; whole clips' span when no bars are given; tracks with takes are left out", run: consolidate },
     Op { name: "commit", usage: "commit <project> <track>", write: true,
         help: "Commit Track (Pro Tools): prints the track through its plug-ins to a new audio track right under it, which takes over its volume, pan, sends, Output and automation; the original stays, muted with its plug-ins off", run: commit },
-    Op { name: "export", usage: "export <project> --m4a | --dawproject [<out>] [--from <bar>] [--to <bar>]",
+    Op { name: "export", usage: "export <project> --m4a [<out>] [--from <bar>] [--to <bar>] | --dawproject [<out>]",
         help: "the mix as M4A (AAC 256 kbps, for listening; the Mac's own encoder) or the project as a .dawproject (its audio inside, 24-bit), as the app's Export", write: false, run: export },
     Op { name: "bounce", usage: "bounce <project> [<out>] [--from <bar>] [--to <bar>] [--track <track> | --stems] [--heard] [--tail s] [--dry]",
         help: "the mix (or a track's stem, or every track's) as 24-bit WAV in Bounced Files/, with LUFS and true peak; a range with --from/--to. Stems are For Mixing (pre-fader, centered) unless --heard (faders, pan, Main's fader), as Export; an alternative's files are named \"<project> (<alternative>)\"", write: false, run: bounce_op },

@@ -8,8 +8,8 @@
 //
 //   node crates/cli/npm/pack.mjs <version> [--out <dir>] --bin <platform>=<dir with its built programs>…
 //
-// Platforms: darwin-arm64 (Apple Silicon only, Leo "no need intel"), linux-x64, linux-arm64. A --bin folder holds
-// `togeda` (cargo build --release -p togeda-cli) and togeda-render; the plug-in host and togeda-picture when built,
+// Platforms: darwin-arm64 (Apple Silicon only, Leo "no need intel") and linux-x64 (no arm64 Linux, Leo 2026-12-03 "drop it"). A --bin folder holds
+// `togeda` (cargo build --profile cli -p togeda-cli) and togeda-render; the plug-in host and togeda-picture when built,
 // and on a Mac the live player togeda-play with the engine library beside it (Leo 2026-12-03, "add it").
 import { execFileSync } from "node:child_process";
 import { chmodSync, copyFileSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -23,8 +23,8 @@ const flag = (k, d) => { const i = args.indexOf(`--${k}`); return i >= 0 ? args[
 const version = args.find((a) => /^\d+\.\d+\.\d+(-[\w.]+)?$/.test(a));
 const bins = args.flatMap((a, i) => (args[i - 1] === "--bin" ? [a] : [])).map((x) => { const [p, d] = x.split("="); return [p, resolve(d ?? "")]; });
 if (!version || !bins.length) throw new Error("usage: pack.mjs <version, e.g. 0.2.0> [--out dir] --bin <platform>=<dir>…");
-const CPU = { "darwin-arm64": ["arm64"], "linux-x64": ["x64"], "linux-arm64": ["arm64"] };
-for (const [p] of bins) if (!CPU[p]) throw new Error(`--bin ${p}: darwin-arm64, linux-x64 or linux-arm64`);
+const CPU = { "darwin-arm64": ["arm64"], "linux-x64": ["x64"] };
+for (const [p] of bins) if (!CPU[p]) throw new Error(`--bin ${p}: darwin-arm64 or linux-x64`);
 const out = resolve(flag("out", join(ROOT, "build", "togeda-cli")));
 const platformsOut = `${out}-platforms`;
 rmSync(out, { recursive: true, force: true });
@@ -76,7 +76,7 @@ const { spawnSync } = require("node:child_process");
 const name = "@leonidstern/togeda-" + process.platform + "-" + process.arch;
 let exe;
 try { exe = require.resolve(name + "/bin/togeda"); } catch {
-  process.stderr.write("togeda: no build for this computer (" + process.platform + " " + process.arch + "). It runs on Macs with Apple Silicon and on Linux x64 and arm64; if this is one, install again without --no-optional (it needs " + name + ").\\n");
+  process.stderr.write("togeda: no build for this computer (" + process.platform + " " + process.arch + "). It runs on Macs with Apple Silicon and on Linux x64; if this is one, install again without --no-optional (it needs " + name + ").\\n");
   process.exit(1);
 }
 const r = spawnSync(exe, process.argv.slice(2), { stdio: "inherit" });

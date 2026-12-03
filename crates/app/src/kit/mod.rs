@@ -7,6 +7,7 @@ pub mod check;
 pub mod field;
 pub mod focus;
 pub mod glyph;
+pub mod groove;
 pub mod icon;
 pub mod menu;
 pub mod row;

@@ -167,7 +167,7 @@ fn loop_op(o: &mut Open, a: &Args) -> Result<Out> {
     let bar_ticks = PPQ * 4.0 * n_ / d_;
     let at = at.unwrap_or_else(|| js_round((c.span.s + src_to_ticks(&sg, &c, pick.s - c.span.o, c.span.o)) / bar_ticks) * bar_ticks);
     drop(sg);
-    let tr = match track.clone() { Some(x) => x, None => o.ed.add_track(&format!("{} Loop", c.name), None, None) };
+    let tr = match track.clone() { Some(x) => x, None => { let n = crate::util::free_track_name(&song(o), &format!("{} Loop", c.name)); o.ed.add_track(&n, None, None) } };
     let sg = song(o);
     if !togeda_project::edit::Editor::fits_at(&sg, &c.id, &tr, true) { bail!("{} can't hold {}", track_by_id(&sg, &tr).map_or("That track".to_string(), |x| x.name.clone()), c.name); }
     let Some(id) = o.ed.copy_clip(&c.id, Span { t: tr.clone(), s: at, o: pick.s, n: pick.e - pick.s }) else { bail!("{} is protected", track_by_id(&sg, &tr).map_or("undefined".to_string(), |x| x.name.clone())) };

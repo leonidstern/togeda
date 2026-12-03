@@ -126,7 +126,7 @@ pub fn new_alternative(from_file: &Path, want: &str) -> Result<(String, PathBuf)
     let file = dir.join(format!("{name}.togeda"));
     let song = doc.export(loro::ExportMode::Snapshot).map_err(|e| anyhow!("export: {e}"))?;
     let part = PathBuf::from(format!("{}.part", file.display()));
-    write_parts(&part, &Parts { project: Some(id.clone()), name: Some(name.clone()), song, comments: parts.comments, plugins: parts.plugins, versions: vec![] }, crate::util::now_ms())?;
+    write_parts(&part, &Parts { project: Some(id.clone()), name: Some(name.clone()), song, comments: parts.comments, plugins: parts.plugins, versions: parts.versions }, crate::util::now_ms())?;
     fs::rename(&part, &file)?;
     write_note(&dir, &AltNote { project: id, alt_of: main_id, name: name.clone() })?;
     Ok((name, file))

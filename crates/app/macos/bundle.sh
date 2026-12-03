@@ -76,10 +76,13 @@ build_one() {
   [ -d "$HELPER" ] && [ -d "$PLUGINS" ] || { echo "helper apps not found in $cmake_build" >&2; exit 1; }
   echo "== The togeda command and its tools"
   cmake --build "$cmake_build" --target togeda-render daw-bridge-headless togeda-picture
-  if [ -n "$triple" ]; then cargo build --release -p togeda-cli -p togeda-play --target "$triple"; else cargo build --release -p togeda-cli -p togeda-play; fi
+  # The command's own profile (Cargo.toml [profile.cli]): no debug info, stripped, whole-program LTO.
+  if [ -n "$triple" ]; then cargo build --profile cli -p togeda-cli --target "$triple"; else cargo build --profile cli -p togeda-cli; fi
+  # The live player builds with the engine's release build (it links libtogeda_engine).
+  if [ -n "$triple" ]; then cargo build --release -p togeda-play --target "$triple"; else cargo build --release -p togeda-play; fi
   CLI_DIR=$rel/bundle-cli
   rm -rf "$CLI_DIR" && mkdir -p "$CLI_DIR"
-  cp "$rel/togeda" "$rel/togeda-play" "$CLI_DIR/"
+  cp "${rel%/release}/cli/togeda" "$rel/togeda-play" "$CLI_DIR/"
   # (togeda-play finds the engine in Contents/Frameworks: its build.rs adds @executable_path/../../Frameworks)
   install_name_tool -delete_rpath "$(dirname "$ENGINE")" "$CLI_DIR/togeda-play" 2>/dev/null || true
   local t f

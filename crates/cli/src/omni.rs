@@ -248,7 +248,7 @@ pub fn patch(o: &mut Open, tid: &str, tr: &Track, s: &FxSlot, name: &str, a: &Ar
             out.push(format!("{} found", ranked.len()));
             return Ok(out.join("\n"));
         }
-        if a.has("audition") { bail!("fx patch --like … --audition plays each candidate through the plug-in host and isn't ported to the Rust CLI yet"); }
+        if a.has("audition") { bail!("fx patch --like … --audition plays each candidate through the plug-in host and isn't built yet"); }
         let best = ranked.first().map_or(0.0, |x| x.1);
         let top: Vec<&(Entry, f64, Vec<String>)> = ranked.iter().filter(|x| x.1 >= best - 0.5).take(8).collect();
         if top.is_empty() { bail!("no {product} {role} patch with {}'s words ({})", p.name, crate::vibe::vibe_line(&words)); }

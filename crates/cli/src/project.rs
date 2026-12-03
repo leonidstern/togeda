@@ -183,7 +183,7 @@ pub fn run_lock(file: &Path) -> Result<FileLock> {
                 }
                 if let Ok(m) = fs::metadata(&lock) { if m.modified().ok().and_then(|t| t.elapsed().ok()).is_some_and(|d| d.as_secs() > 600) { stale = true; } } else { stale = true; }
                 if stale { let _ = fs::remove_file(&lock); continue; }
-                if now_ms() > until { bail!("{} is being written by another togeda (waited 60 s)", basename(file)); }
+                if now_ms() > until { return Err(crate::ops_project::CliError("busy", format!("{} is being written by another togeda (waited 60 s)", basename(file))).into()); }
                 std::thread::sleep(Duration::from_millis(30));
             }
             Err(e) => return Err(e.into()),

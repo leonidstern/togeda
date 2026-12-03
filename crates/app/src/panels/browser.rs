@@ -363,7 +363,7 @@ pub struct BrowserPanel {
 
 impl BrowserPanel {
     pub fn new(doc: Entity<Doc>, lib: Entity<Library>, cx: &mut Context<Self>) -> Self {
-        let search = cx.new(|cx| { let mut f = TextField::new("Search", cx); f.lead_icon = Some(crate::kit::icon::Icon::Search); f });
+        let search = cx.new(|cx| { let mut f = TextField::new("Search", cx).light(); f.lead_icon = Some(crate::kit::icon::Icon::Search); f });
         let subs = vec![
             cx.observe(&doc, |_, _, cx| cx.notify()),
             cx.observe(&lib, |_, _, cx| cx.notify()),
@@ -981,7 +981,8 @@ impl Render for BrowserPanel {
             .child(div().flex().items_center().px(theme::sp(2.)).py(theme::sp(2.)).flex_none().child(self.search.clone()))
             // The plug-in filters, for a list of plug-ins.
             .when(plugin_list, |d| d.child(self.filter_rows(cx)))
-            .child(div().h(px(theme::LINE_W)).flex_none().bg(theme::c(theme::EDGE)))
+            // Lighter panels P-e (Leo 2026-12-03): debossed, not black.
+            .child(crate::kit::groove::across())
             // What the list shows, and its buttons.
             .child(
                 div()
@@ -1198,8 +1199,10 @@ impl BrowserPanel {
             .px(theme::sp(2.5))
             .py(theme::sp(2.))
             .bg(theme::c(theme::FILL_2))
+            // Lighter panels P-e (Leo 2026-12-03): the line over the preview bar debossed, not black.
             .border_t_1()
-            .border_color(theme::c(theme::EDGE))
+            .border_color(crate::kit::groove::clear())
+            .child(crate::kit::groove::edge(crate::kit::groove::Side::Top))
             .child(phones)
             .child(play)
             .child(div().flex_1().min_w_0().flex().flex_col().gap(theme::sp(1.))

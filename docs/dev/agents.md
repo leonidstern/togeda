@@ -468,6 +468,9 @@ Comments (piano roll stage 2): `togeda comments <project>` lists the open
 comments with their place (track, bars), `togeda reply <project> <id> <words>
 [--resolve]` answers in a thread, and `togeda comment <project> <words>
 [--track t --at bar --to bar]` leaves a new one; the author is `agent:<name>`.
+An agent changes only its own (Leo, Frame.io's way): `comment <p> --edit <id> <words>`,
+`comment <p> --delete <id>` (thread or reply id; someone else's is refused, exit 4) and
+`reply <p> <id> --reopen [<words>]` (clears `resolved`); the writes are the app's (`editedAt`, `deleted {by, at}`).
 Comments on pieces (Leo 2026-11-29, recs 1-4 of the comment menu page): a comment
 made from a right-click (Add Comment… or Ask Agent… on notes, a track header, a
 plug-in, an automation lane, a launcher slot or scene; `askItems` in main.tsx) has
@@ -813,7 +816,7 @@ at the next one, the last at the project's end on a whole bar; `section … rena
 marker, Model.setMarker / deleteMarker, the music stays), `fx …
 presets|preset` (the headless plug-in host's `presets` and `loadPreset`; the
 settings and every parameter value saved as Load Preset does), `export
---m4a` (afconvert, the Mac's AAC encoder, 256 kbps) and `--dawproject`
+--m4a` (afconvert, the Mac's AAC encoder, 256 kbps) and `--dawproject` (the whole project: no `--from`/`--to`)
 (dawproject/write.ts, audio decoded by `togeda-render decode`), and `sounds
 --import` moving a loop into the project's key (Project Settings' scale;
 fewest semitones, a minor loop to the relative minor of a major key) with
@@ -1452,14 +1455,15 @@ and labit's licence): `crates/cli/npm/pack.mjs <version> --bin <platform>=<dir>`
 package `@leonidstern/togeda`, command `togeda`. Since 2026-12-02 (Leo, "Both") it is the Rust build (crates/cli),
 for Linux and for Macs without the Togeda app (the app carries its own copy, see the shim above): the main package
 is only a launcher (`togeda.js`, a few lines of Node, no dependencies) that runs this computer's package
-@leonidstern/togeda-<platform> (darwin-arm64, linux-x64, linux-arm64; Leo "go"), which holds `togeda`,
+@leonidstern/togeda-<platform> (darwin-arm64, linux-x64; Leo "go"), which holds `togeda`,
 togeda-render, the plug-in host and togeda-picture on the Mac in bin/ (the command finds its tools beside
 itself); optionalDependencies with os and cpu, so npm installs only this computer's. `guide`'s text is built into
 the command. PolyForm Small Business 1.0.0 (as labit), THIRD-PARTY.md lists the Rust libraries inside. Mac (Apple
-Silicon only, Leo "no need intel") and Linux x64 and arm64 (Leo, "linux build for ci machines or claude cloud").
+Silicon only, Leo "no need intel") and Linux x64 (Leo, "linux build for ci machines or claude cloud"; arm64 dropped
+2026-12-03, "drop it").
 `.github/workflows/cli-package.yml` (a tag `cli-vX.Y.Z`, picks 4a and 5a;
 "Run workflow" builds and tries without publishing) builds the command and the Mac tools
-for Apple Silicon, signs and notarizes them, builds Linux on x64 and arm64 runners,
-packs, tries the install on the Mac and three Linux runners, pushes the package to the public repo
+for Apple Silicon, signs and notarizes them, builds Linux on an x64 runner,
+packs, tries the install on the Mac and two Linux runners (Ubuntu 22.04, 24.04), pushes the package to the public repo
 leonidstern/togeda-cli with a release vX.Y.Z, and publishes to npm with the
 `NPM_TOKEN` secret. This repo stays private.
