@@ -23,8 +23,15 @@ pub fn build_ask(track: &str, midi: bool, words: &str) -> String {
     format!("Build {what} on {track}: {}", words.trim())
 }
 
-/// The device slots on a track (a blank card goes once one more is there than when it asked).
-pub fn count_on(t: &project::types::Track) -> usize { t.fx.iter().filter(|s| s.plugin == PLUGIN_ID).count() }
+/// The keys of a track's device slots (a blank card goes once a device slot is there that wasn't when it asked).
+pub fn keys_on(t: &project::types::Track) -> std::collections::BTreeSet<String> {
+    t.fx.iter().filter(|s| s.plugin == PLUGIN_ID).map(|s| s.key.clone()).collect()
+}
+
+/// Whether a device slot is on the track that wasn't among `before`.
+pub fn new_device_on(t: &project::types::Track, before: &std::collections::BTreeSet<String>) -> bool {
+    t.fx.iter().any(|s| s.plugin == PLUGIN_ID && !before.contains(&s.key))
+}
 
 pub fn dir() -> Option<PathBuf> {
     Some(PathBuf::from(std::env::var_os("HOME")?).join("Music").join("Togeda").join("Devices"))

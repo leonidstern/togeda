@@ -1301,10 +1301,27 @@ mod tests {
         doc.update(cx, |d, cx| { d.write("Add Device", cx, |e| e.add_fx(&t, &NewFx { key: "dv".into(), plugin: editor_core::devices::PLUGIN_ID.into(), name: "Ducker".into(), vendor: "Claude".into(), format: "Togeda".into(), inst: false }, true)); });
         panel.update(cx, |p, cx| p.settle_blank(cx));
         assert!(panel.read_with(cx, |p, _| p.blank.is_none()), "the device's own card stands there now");
-        // A run that ends without a device: the card says so and Build asks again.
-        panel.update(cx, |p, cx| { p.new_device(cx).unwrap(); p.blank.as_mut().unwrap().thread = Some("c2".into()); p.blank.as_mut().unwrap().before = 1; });
+        // A run that ends without a device (the one device was there before): the card says so and Build asks again.
+        panel.update(cx, |p, cx| { p.new_device(cx).unwrap(); p.blank.as_mut().unwrap().thread = Some("c2".into()); });
         panel.update(cx, |p, cx| p.settle_blank(cx));
         assert_eq!(panel.read_with(cx, |p, _| p.blank.as_ref().map(|b| (b.thread.clone(), b.said.is_some()))), Some((None, true)));
+        // The device that was there went and another came, same count: still Claude's new device, the card goes.
+        panel.update(cx, |p, _| { let b = p.blank.as_mut().unwrap(); b.thread = Some("c3".into()); b.before = ["gone".to_string()].into(); });
+        doc.update(cx, |d, _| { d.agent.working.insert("c3".into(), Default::default()); });
+        panel.update(cx, |p, cx| p.settle_blank(cx));
+        assert!(panel.read_with(cx, |p, _| p.blank.is_none()), "a slot it didn't have counts, not the number of slots");
+        // While Claude builds one, New Device… doesn't start a second.
+        panel.update(cx, |p, cx| { p.new_device(cx).unwrap(); p.blank.as_mut().unwrap().thread = Some("c3".into()); });
+        assert!(panel.update(cx, |p, cx| p.new_device(cx)).is_err());
+        doc.update(cx, |d, _| { d.agent.working.clear(); });
+        panel.update(cx, |p, _| p.blank = None);
+        // On a return the card stays (the Track View shows returns too).
+        let ret = doc.update(cx, |d, cx| d.write("Add Return", cx, |e| e.add_return("Verb")));
+        let ret = ret.or_else(|| doc.read_with(cx, |d, _| d.song.returns.first().map(|t| t.id.clone()))).expect("a return");
+        doc.update(cx, |d, cx| d.select_track(Some(ret.clone()), cx));
+        panel.update(cx, |p, cx| p.new_device(cx)).unwrap();
+        panel.update(cx, |p, cx| p.settle_blank(cx));
+        assert!(panel.read_with(cx, |p, _| p.blank.as_ref().is_some_and(|b| b.track == ret)));
     }
 
     #[test]

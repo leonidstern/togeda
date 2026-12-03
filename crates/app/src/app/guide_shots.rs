@@ -423,6 +423,7 @@ fn device_new(sh: &mut Shooter, _: &Ids) -> Result<()> {
     })?;
     sh.with_devices(|d, cx| d.new_device(cx).map_err(anyhow::Error::msg))??;
     sh.settle(50);
+    sh.shot()?; // draws the card, which hands its field the keyboard
     sh.type_text("a delay that ducks under the vocal, with a Wobble knob")
 }
 fn collections_browser(sh: &mut Shooter, _: &Ids) -> Result<()> {

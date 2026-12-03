@@ -922,7 +922,8 @@ impl BrowserPanel {
         [(Which::Kind, "Kind"), (Which::Category, "Category"), (Which::Vendor, "Maker"), (Which::Format, "Format")].into_iter().filter_map(|(w, word)| {
             let mut opts = self.filters.options(plugins, w);
             let now = self.filters.shown(w);
-            if now.is_none() && opts.len() < 2 { return None; }
+            // Kind always shows (Devices stays reachable at 0); the others only when they offer a choice.
+            if w != Which::Kind && now.is_none() && opts.len() < 2 { return None; }
             if let Some(v) = now.filter(|v| !opts.iter().any(|o| &o.0 == v)) { opts.push((v, 0)); }
             Some((w, word, opts))
         }).collect()
@@ -1184,7 +1185,8 @@ impl Render for BrowserPanel {
                 })
                 .when(!searching && self.coll.is_none() && matches!(self.section, Section::Library | Section::Projects), |d| d.child(self.head_buttons(cx)))
         });
-        let filters = (plugin_list && !self.lib.read(cx).plugins.is_empty()).then(|| self.filter_column(window, cx));
+        // Always there on a plug-in list: Kind keeps Devices (and New Device…) in reach with no plug-ins scanned.
+        let filters = plugin_list.then(|| self.filter_column(window, cx));
         // Devices with none kept yet: one sentence over New Device… (rec 1 of the device onboarding page).
         let devices_hint = (plugin_list && self.filters.kind == Some(pf::Kind::Device) && !rows.iter().any(|r| matches!(r.what, What::Plugin(_))))
             .then(|| div().px(theme::sp(3.)).pb(theme::sp(1.5)).text_size(px(theme::T_XS)).text_color(theme::c(theme::FG_2)).child(DEVICES_EMPTY));
@@ -1590,6 +1592,20 @@ mod tests {
         view.update(cx, |b, cx| b.activate(&rows[0], cx));
         cx.run_until_parked();
         assert_eq!(*seen.borrow(), vec![BrowserEvent::AddPlugin(editor_core::devices::NEW.into())]);
+    }
+
+    /// With no plug-ins scanned the Kind column still offers Devices, so New Device… is in reach.
+    #[gpui::test]
+    fn kind_stays_with_no_plugins_so_devices_are_in_reach(cx: &mut gpui::TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        let file = editor_core::fixture::make_project(dir.path(), "Night Drive").unwrap().togeda;
+        let doc = cx.new(|_| crate::panels::Doc::open(&file, "anna").unwrap());
+        let lib = cx.new(|_| Library { app: true, ..Default::default() });
+        let (view, cx) = cx.add_window_view(|_, cx| BrowserPanel::new(doc.clone(), lib, cx));
+        view.update(cx, |b, cx| b.set_section(Section::Plugins, cx));
+        let groups = view.update(cx, |b, cx| b.column_groups(&b.filterable(cx)));
+        assert_eq!(groups.iter().map(|g| g.1).collect::<Vec<_>>(), vec!["Kind"], "only Kind: the others offer no choice");
+        assert!(groups[0].2.iter().any(|o| o.0 == "Devices"));
     }
 
     /// Leo 2026-12-03 (the Bitwig sketch): one line a plug-in by name with its maker on the right; the filter
