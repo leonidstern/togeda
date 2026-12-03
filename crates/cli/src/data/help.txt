@@ -102,7 +102,7 @@ togeda mix-group <project> <name> <track,track…> | mix-group <project> --delet
 togeda time <project> insert --at <bar> (--bars n | --seconds s) | time <project> delete --from <bar> --to <bar> Insert Silence or Delete Time across the whole project: clips, automation, sections and comments move with it (refused while a track is protected)
 togeda commit <project> <track>                                       Commit Track (Pro Tools): prints the track through its plug-ins to a new audio track right under it, which takes over its volume, pan, sends, Output and automation; the original stays, muted with its plug-ins off
 togeda conform <project> <new cut video> [--from <old cut video>]     Add New Cut and Conform (Mac): compares the new cut with the project's picture frame by frame, moves clips, automation, sections and comments per shot, and makes the new cut the picture (Picture/)
-togeda export <project> --m4a | --dawproject [<out>] [--from <bar>] [--to <bar>] the mix as M4A (AAC 256 kbps, for listening; the Mac's own encoder) or the project as a .dawproject (its audio inside, 24-bit), as the app's Export
+togeda export <project> --m4a [<out>] [--from <bar>] [--to <bar>] | --dawproject [<out>] the mix as M4A (AAC 256 kbps, for listening; the Mac's own encoder) or the project as a .dawproject (its audio inside, 24-bit), as the app's Export
 
 <project> is a project folder or its .togeda, or its link (togeda://project/<id>/<name>, from Copy Link for Agent); --alt "<name>" works in its alternative; edits save at once. --agent <name> names the edits; --dry-run says what a
 write would change and saves nothing; --json answers {ok, command, result, changes} (errors: {ok: false, error, code}, exiting

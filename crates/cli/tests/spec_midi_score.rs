@@ -332,16 +332,15 @@ fn check_with_no_rules_and_no_plan_says_what_to_add() {
 
 // CHECK-5
 #[test]
-fn check_mix_fails_naming_that_it_is_not_ported_and_saves_nothing() {
+fn check_mix_fails_naming_that_it_is_not_built_yet_and_saves_nothing() {
     let h = Home::new("check5");
     let p = scored(&h);
     let o = p.refused("check", &["--mix", &h.path("x.wav")], 1);
-    assert!(o.both().contains("isn't ported"), "{}", o.both());
+    assert!(o.both().contains("isn't built yet") && !o.both().contains("ported"), "{}", o.both());
 }
 
-// CHECK-5 (new: with no rules and no plan --mix is ignored)
+// CHECK-5 (with no rules and no plan --mix fails the same way)
 #[test]
-#[ignore = "gap NEW CHECK-5: check --mix is ignored (exit 0) when the project has no score plan"]
 fn check_mix_fails_even_when_there_are_no_rules() {
     let h = Home::new("check5c");
     let p = h.project();

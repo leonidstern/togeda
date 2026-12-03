@@ -1,7 +1,8 @@
 //! `comments --csv|--mid`: Export Comments as comment-export.ts and comments.ts exportComments write it.
 use crate::util::*;
 use crate::view::*;
-use anyhow::{bail, Result};
+use crate::num;
+use anyhow::Result;
 use serde_json::Value;
 use togeda_project::{comments::read_comments, tempo::PPQ, types::Song};
 
@@ -36,7 +37,6 @@ fn posted(at: f64) -> String {
 
 /// The bytes, how many comments.
 pub fn export_comments(s: &Song, doc: Option<&loro::LoroDoc>, mid: bool, all: bool) -> Result<(Vec<u8>, usize)> {
-    if s.picture.video.is_some() { bail!("comments --csv and --mid with a picture (timecode columns) aren't ported to the Rust CLI yet"); }
     let mut list: Vec<Th> = vec![];
     for r in doc.map(read_comments).unwrap_or_default() {
         let resolved = r.resolved.as_ref().is_some_and(|x| !x.is_null());
@@ -60,7 +60,11 @@ pub fn export_comments(s: &Song, doc: Option<&loro::LoroDoc>, mid: bool, all: bo
 fn cell(v: &str) -> String { if v.contains(['"', ',', '\n', '\r']) { format!("\"{}\"", v.replace('"', "\"\"")) } else { v.to_string() } }
 
 fn csv(s: &Song, list: &[Th]) -> Vec<u8> {
-    let mut rows: Vec<Vec<String>> = vec![["Number", "Status", "Start (Bars)", "Start (Time)", "End (Bars)", "End (Time)", "Track", "From", "Comment", "Voice Note", "Replies", "Posted"].iter().map(|x| x.to_string()).collect()];
+    // With a picture: its timecode at the comment's start and end, the frame, and a pin's box (parts of the frame from its top left).
+    let pic = s.picture.video.as_ref().is_some_and(|v| v.is_object());
+    let mut head: Vec<&str> = vec!["Number", "Status", "Start (Bars)", "Start (Time)", "End (Bars)", "End (Time)", "Track", "From", "Comment", "Voice Note", "Replies", "Posted"];
+    if pic { head.extend(["Start (Timecode)", "End (Timecode)", "Frame", "Box X", "Box Y", "Box W", "Box H"]); }
+    let mut rows: Vec<Vec<String>> = vec![head.iter().map(|x| x.to_string()).collect()];
     for (i, t) in list.iter().enumerate() {
         let song = t.anchor["k"] == "song";
         let (st, e) = (tick_of(s, &t.anchor), end_of(s, &t.anchor));
@@ -70,6 +74,17 @@ fn csv(s: &Song, list: &[Th]) -> Vec<u8> {
             if song { "Whole project".into() } else { bar(s, st) }, if song { String::new() } else { clock(s, st) },
             e.map_or(String::new(), |e| bar(s, e)), e.map_or(String::new(), |e| clock(s, e)),
             track, name_of(&t.author), t.body.clone(), t.voice_s.map_or(String::new(), vclock), replies, posted(t.at)]);
+        if pic {
+            let row = rows.last_mut().unwrap();
+            let start = if song { None } else { crate::comments::picture_at(s, st) };
+            row.push(start.as_ref().map_or(String::new(), |x| x.1.clone()));
+            row.push(e.and_then(|e| crate::comments::picture_at(s, e)).map_or(String::new(), |x| x.1));
+            row.push(start.as_ref().map_or(String::new(), |x| x.0.to_string()));
+            match crate::comments::spot_of(s, &t.anchor) {
+                Some(sp) => for v in [sp.x, sp.y, sp.w, sp.h] { row.push(num(js_round(v * 1e4) / 1e4)); },
+                None => row.extend(std::iter::repeat_n(String::new(), 4)),
+            }
+        }
     }
     let text = rows.iter().map(|r| r.iter().map(|c| cell(c)).collect::<Vec<_>>().join(",")).collect::<Vec<_>>().join("\r\n");
     format!("\u{feff}{text}\r\n").into_bytes()
@@ -101,7 +116,10 @@ fn midi(s: &Song, list: &[Th]) -> Vec<u8> {
         // slice(0, 120) counts UTF-16 units
         let (mut cut, mut units) = (String::new(), 0);
         for c in full.chars() { units += c.len_utf16(); if units > 120 { break; } cut.push(c); }
-        events.push((js_round(tick_of(s, &t.anchor)), meta(0x06, format!("{cut}{range}").as_bytes())));
+        // With a picture the marker also says the picture's timecode there.
+        let tc = if t.anchor["k"] == "song" { None } else { crate::comments::picture_at(s, tick_of(s, &t.anchor)) };
+        let at_tc = tc.map_or(String::new(), |x| format!(" @ {}", x.1));
+        events.push((js_round(tick_of(s, &t.anchor)), meta(0x06, format!("{cut}{range}{at_tc}").as_bytes())));
     }
     events.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap_or(std::cmp::Ordering::Equal));
     let mut track: Vec<u8> = vec![];

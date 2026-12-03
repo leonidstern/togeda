@@ -341,7 +341,7 @@ fn scene(o: &mut Open, a: &Args) -> Result<Out> {
 /// Scenes from Sections (session.ts fromSections): a scene per section, each track's clip there cut to it.
 fn from_sections(o: &mut Open) -> Result<usize> {
     let sg = song(o);
-    if sg.tracks.iter().any(|t| !t.lanes.is_empty()) { bail!("scene from-sections: tracks with takes aren't ported to the Rust CLI yet"); }
+    if sg.tracks.iter().any(|t| !t.lanes.is_empty()) { bail!("scene from-sections with tracks that have takes isn't built yet"); }
     let end = song_end(&sg);
     let fpt = o.ed.midi_frames_per_tick();
     let mut made = 0;

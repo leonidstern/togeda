@@ -713,7 +713,18 @@ fn auto(o: &mut Open, a: &Args) -> Result<Out> {
     let pts = &a.pos[2..];
     let target = if spec == "vol" || spec == "pan" || spec.starts_with("fx:") { spec.clone() }
         else if !spec.contains('/') { bail!("auto: vol, pan or <plug-in>/<parameter> (like \"1/gain\"); {}'s plug-ins: {}", tr.name, if tr.fx.is_empty() { "none".to_string() } else { tr.fx.iter().enumerate().map(|(i, f)| format!("{} {}", i + 1, f.name)).collect::<Vec<_>>().join(", ") }); }
-        else { bail!("auto: plug-in parameter lanes by name aren't ported to the Rust CLI yet (use vol or pan, or fx:<slot key>:<param>)") };
+        else {
+            // <plug-in>/<parameter>: the plug-in by number or name on this track, the parameter by id or name as `fx … show` lists them.
+            let cut = spec.rfind('/').filter(|c| *c > 0);
+            let Some(cut) = cut else { return Err(crate::util::usage(format!("auto: \"{spec}\": a plug-in lane is <plug-in>/<parameter>, like \"1/gain\""))) };
+            let f = crate::ops_fx::slot(&tr, &spec[..cut])?;
+            let want = &spec[cut + 1..];
+            let infos: Vec<Value> = f.info.as_ref().and_then(Value::as_array).cloned().unwrap_or_default();
+            let sv = |x: &Value, k: &str| x[k].as_str().unwrap_or("").to_string();
+            let info = infos.iter().find(|x| sv(x, "id") == want || sv(x, "name").to_lowercase() == want.to_lowercase());
+            if want.is_empty() || (!infos.is_empty() && info.is_none()) { return Err(crate::ops_project::CliError("not_found", format!("{} has no parameter \"{want}\" (fx … show lists them)", f.name)).into()); }
+            format!("fx:{}:{}", f.key, info.map_or(want.to_string(), |x| sv(x, "id")))
+        };
     let show = |o: &Open| { let l = line_of(o, &target); if l.is_empty() { "no points".to_string() } else { l } };
     if a.has("shape") {
         let fl = |k: &str| -> Option<String> { match a.flags.get(k) { Some(Some(v)) => Some(v.clone()), Some(None) => Some("true".to_string()), None => None } };

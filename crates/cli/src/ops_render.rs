@@ -282,6 +282,7 @@ fn export(o: &mut Open, a: &Args) -> Result<Out> {
         return text(obj(v).pretty());
     }
     if a.has("dawproject") {
+        if a.has("from") || a.has("to") { return Err(crate::util::usage("export --dawproject: a DAWproject is the whole project (--from and --to are for --m4a)")); }
         // The path may follow the flag (`--dawproject out.dawproject`) or come before it (DAWP-2).
         let after = a.flags.get("dawproject").cloned().flatten();
         let out = a.pos.first().cloned().or(after);
@@ -304,7 +305,7 @@ pub const OPS_RENDER: &[Op] = &[
         help: "Consolidate: what plays on each track between the bars (its clips' gain, fades, crossfades and warping; not the fader or plug-ins) becomes one new clip there, gaps as silence; whole clips' span when no bars are given; tracks with takes are left out", run: consolidate },
     Op { name: "commit", usage: "commit <project> <track>", write: true,
         help: "Commit Track (Pro Tools): prints the track through its plug-ins to a new audio track right under it, which takes over its volume, pan, sends, Output and automation; the original stays, muted with its plug-ins off", run: commit },
-    Op { name: "export", usage: "export <project> --m4a | --dawproject [<out>] [--from <bar>] [--to <bar>]",
+    Op { name: "export", usage: "export <project> --m4a [<out>] [--from <bar>] [--to <bar>] | --dawproject [<out>]",
         help: "the mix as M4A (AAC 256 kbps, for listening; the Mac's own encoder) or the project as a .dawproject (its audio inside, 24-bit), as the app's Export", write: false, run: export },
     Op { name: "bounce", usage: "bounce <project> [<out>] [--from <bar>] [--to <bar>] [--track <track> | --stems] [--heard] [--tail s] [--dry]",
         help: "the mix (or a track's stem, or every track's) as 24-bit WAV in Bounced Files/, with LUFS and true peak; a range with --from/--to. Stems are For Mixing (pre-fader, centered) unless --heard (faders, pan, Main's fader), as Export; an alternative's files are named \"<project> (<alternative>)\"", write: false, run: bounce_op },

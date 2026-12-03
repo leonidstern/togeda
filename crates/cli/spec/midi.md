@@ -315,7 +315,8 @@ Like: no DAW equivalent: a rule check of the MIDI against the brief and the scor
   check. It never writes the project.
 - CHECK-4: no rules and no plan: one line saying what to add. `--json`: `{rules, broken, plan?: {lines, broken},
   together}`.
-- CHECK-5: `--mix <wav>` hears a bounce (mac-only); until ported it fails naming that, and saves nothing.
+- CHECK-5: `--mix <wav>` (hearing a bounce) isn't built yet: in every case, with or without rules or a score plan, it
+  fails "check --mix (hearing a bounce) isn't built yet" (exit 1) and saves nothing.
 
 ## groove
 
@@ -372,7 +373,6 @@ Like: Live Drum Rack from slices / Logic Quick Sampler; Togeda's Combine N Track
 ## Gaps
 
 - COPYB-2: `--tool hold`, `thin` and `strokes` are still refused as "no tool" (transpose works).
-- CHECK-5: `check --mix` isn't ported ("isn't ported to the Rust CLI yet").
 - KITT-3: on Linux with the stand-in render, `kit <p> "One Kit"` says "0 pads", names pads "Kit Bass 2" three times
   and `--pad Kick=-3` finds no pad "Kick" though the kit was made with a pad Kick (check on a Mac).
 

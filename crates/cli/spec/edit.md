@@ -327,8 +327,10 @@ Like: Pro Tools automation breakpoints and Hold; Live clip-free arrangement enve
 - AUTO-6: `--shape duck|ramp|sine|triangle|saw|square --from --to` replaces the range's points with that shape
   (`--every`, `--low/--high` or `--depth`, `--start/--end` for ramps); no range fails `--shape needs --from <bar>
   --to <bar>`.
-- AUTO-7: `<plug-in>/<parameter>` (by name or number, as `1/gain`) and `fx:<slot>:<param>` lanes take 0..1; other
-  values fail.
+- AUTO-7: `<plug-in>/<parameter>` (plug-in by number, key or name on that track; parameter by id or name as `fx …
+  show` lists them, else as typed when the host named none) writes the lane `fx:<slot key>:<param id>`, the same as
+  the `fx:<slot>:<param>` form; both take 0..1, other values fail. No such plug-in: exit 3 naming the track's
+  plug-ins; no such parameter (when the plug-in's parameters are known): exit 3.
 - AUTO-8: A point without `=` is a usage error, exit 2. Main's automation shows in `changes`.
 
 ## export --dawproject
@@ -339,7 +341,8 @@ Like: Bitwig and Studio One's DAWproject export (Pro Tools users go through AAF 
   `<out>`, else `Bounced Files/<project>.dawproject`, and prints `{file, audioFiles, plugins, automationLanes,
   report}`.
 - DAWP-2: The path may follow the flag: `--dawproject out.dawproject` writes there.
-- DAWP-3: `--from`/`--to` export only those bars, or the command refuses them; they are never ignored.
+- DAWP-3: A DAWproject is the whole project: `--from`/`--to` with `--dawproject` is a usage error (exit 2) saying so,
+  and are not in its usage; they stay for `--m4a`.
 - DAWP-4: Read back by `editor_core::dawproject::import_new`, the project has the same tracks, clips (place,
   length, gain), Output routing, groups, returns, sends, faders and pans, and tempo map (steps, ramps,
   signatures); volume automation comes back on the same line as points every 2 beats.
@@ -351,8 +354,6 @@ Like: Bitwig and Studio One's DAWproject export (Pro Tools users go through AAF 
 ## Gaps
 
 - SEC-10: duplicate/copy/move add no edge points: the copy's curve and the curve round it change.
-- AUTO-7: `<plug-in>/<parameter>` lanes fail `aren't ported to the Rust CLI yet`.
-- DAWP-3: `--from`/`--to` are in the usage but ignored.
 ## Test plan
 
 Integration tests run the built binary (`env!("CARGO_BIN_EXE_togeda")`) with `TOGEDA_NO_WINDOW=1

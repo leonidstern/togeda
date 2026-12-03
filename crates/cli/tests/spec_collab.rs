@@ -516,7 +516,6 @@ fn mid_export_marks_project_wide_comments_as_whole_project() {
 }
 
 // CMT-15
-#[ignore = "gap CMT-15 (G7): --csv and --mid refuse any project with a picture"]
 #[test]
 fn csv_and_mid_work_on_a_project_with_a_picture() {
     let e = Env::new("cmt15");
@@ -524,8 +523,29 @@ fn csv_and_mid_work_on_a_project_with_a_picture() {
     let svg = e.write("anim.svg", r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 360" data-duration="10" data-fps="24"><rect/></svg>"#);
     e.must(&["picture", &svg, "--to", &p, "--attach"]);
     e.comment(&p, &["x", "--at", "2"]);
-    assert!(e.run(&["comments", &p, "--csv", &e.path("o.csv")]).ok());
-    assert!(e.run(&["comments", &p, "--mid", &e.path("o.mid")]).ok());
+    e.comment(&p, &["pin", "--spot", "0.25,0.5,0.5,0.25", "--at", "3"]);
+    e.comment(&p, &["whole"]);
+    let f = e.path("o.csv");
+    let o = e.must(&["comments", &p, "--csv", &f]);
+    assert_eq!(o.out.trim(), format!("3 comments → {f}"));
+    let text = String::from_utf8(std::fs::read(&f).unwrap()[3..].to_vec()).unwrap();
+    let rows: Vec<&str> = text.lines().collect();
+    assert!(rows[0].ends_with(",Posted,Start (Timecode),End (Timecode),Frame,Box X,Box Y,Box W,Box H"), "{}", rows[0]);
+    // bar 2 at 120 BPM is 2 s in: frame 48 at 24 fps; bar 3 is frame 96 with the pin's box.
+    assert!(rows[2].ends_with(",00:00:02:00,,48,,,,"), "{}", rows[2]);
+    assert!(rows[3].ends_with(",00:00:04:00,,96,0.25,0.5,0.5,0.25"), "{}", rows[3]);
+    // A whole-project comment has no timecode.
+    assert!(rows[1].ends_with(",,,,,,,"), "{}", rows[1]);
+    // A project without a picture keeps the plain columns.
+    let q = e.project("Q");
+    e.comment(&q, &["x"]);
+    let g = e.path("q.csv");
+    e.must(&["comments", &q, "--csv", &g]);
+    assert!(std::fs::read_to_string(&g).unwrap().lines().next().unwrap().ends_with(",Posted"));
+    let m = e.path("o.mid");
+    e.must(&["comments", &p, "--mid", &m]);
+    let s = String::from_utf8_lossy(&std::fs::read(&m).unwrap()).to_string();
+    assert!(s.contains("1 you: x @ 00:00:02:00") || s.contains("@ 00:00:02:00"), "{s}");
 }
 
 // CMT-16

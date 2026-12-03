@@ -494,15 +494,16 @@ fn export_dawproject_with_the_path_after_the_flag_writes_there() {
 }
 // DAWP-3
 #[test]
-#[ignore = "gap DAWP-3: --from/--to are in the usage but ignored"]
-fn export_dawproject_never_ignores_from_and_to() {
+fn export_dawproject_refuses_from_and_to_because_it_is_the_whole_project() {
     let e = Env::fake("dawp3");
     dawp_project(&e);
-    let full = e.root.join("full.dawproject");
     let part = e.root.join("part.dawproject");
-    e.go("export", &[full.to_str().unwrap(), "--dawproject"]);
-    let r = e.t("export", &[part.to_str().unwrap(), "--dawproject", "--from", "5", "--to", "6"]);
-    if r.ok() { assert_ne!(std::fs::read(&full).unwrap(), std::fs::read(&part).unwrap(), "a range was ignored"); }
+    for flag in ["--from", "--to"] {
+        let r = e.t("export", &[part.to_str().unwrap(), "--dawproject", flag, "5"]);
+        assert_eq!(r.code, 2, "{}", r.all());
+        assert!(r.all().contains("a DAWproject is the whole project"), "{}", r.all());
+    }
+    assert!(!part.exists());
 }
 // DAWP-5
 #[test]

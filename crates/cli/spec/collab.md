@@ -59,7 +59,11 @@ Like: Frame.io's comment list with its CSV and marker export; Pro Tools' Memory 
 - CMT-14: `--mid <file>` writes a Standard MIDI File (format 0, 960 PPQ) with the project's tempo and signature and
   one marker per thread: "<n> <who>: <body>", project-wide ones at 0 with "(whole project)". Pro Tools imports these
   as Memory Locations, Logic and Cubase as markers.
-- CMT-15: --csv and --mid also work on a project with a picture, adding timecode columns.
+- CMT-15: --csv and --mid also work on a project with a picture. The CSV gets seven more columns after Posted:
+  "Start (Timecode),End (Timecode),Frame,Box X,Box Y,Box W,Box H": the picture's timecode (its start timecode
+  counted in) and frame at the comment's start and end, and a pin's box as parts of the frame from its top left;
+  a whole-project comment leaves them empty. Each MIDI marker ends " @ <timecode>" (not whole-project ones).
+  Without a picture the columns and markers are as in CMT-13 and CMT-14.
 - CMT-16: --csv or --mid to a folder that doesn't exist fails, exit 3, naming the path.
 - CMT-17: `--frames <dir>` (Mac) saves each pinned frame with its pin drawn; with no picture it fails "comments
   --frames: the project has no picture", exit 1.
@@ -168,7 +172,7 @@ options": at most 8 a place, plays only for the person until Keep.
   "no file <f>", exit 3. Nothing saved in each case.
 - OFR-14: --dry-run copies no file into Audio Files and lists the new options as changes.
 - OFR-15: `freesound:<id>` needs the network and a key; `--patch`, `--preset` need the plug-in host (mac-only).
-  A kit track's pads are not ported yet and say so.
+  A kit track's pads "isn't built yet", and say so.
 
 ## fx
 
@@ -285,8 +289,6 @@ Like: Logic's Smart Tempo and Live's tempo detection on a reference, plus Logic'
 
 ## Gaps
 
-- G7 CMT-15: --csv and --mid refuse any project with a picture ("not ported to the Rust CLI yet").
-- G18 FX-13, OFR-15: `fx map/tweak` and offer's unported paths say "use the Node togeda", deleted 2026-12-02.
 - G27 HEAR-8: sounds takes tempo and key from the file's name unless --tempo (CLAUDE.md: the audio wins).
 
 Missing against Frame.io (not bugs, need Leo's word): filtering comments by author or date.

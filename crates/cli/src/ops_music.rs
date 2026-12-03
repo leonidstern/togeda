@@ -263,11 +263,11 @@ fn time(o: &mut Open, a: &Args) -> Result<Out> {
 
 fn check(o: &mut Open, a: &Args) -> Result<Out> {
     o.read_only = true;
+    if a.has("mix") { bail!("check --mix (hearing a bounce) isn't built yet"); }
     let sg = song(o);
     let brief = if a.has("rules") { a.str("rules").unwrap_or_default() } else { sg.notes.clone() };
     let (rules, broken) = crate::check::check_brief(&sg, &brief)?;
     let plan = read_plan(&sg);
-    if plan.is_some() && sp(a, "mix").is_some() { bail!("check --mix (hearing a bounce) isn't ported to the Rust CLI yet"); }
     let mut pc: Option<(Vec<String>, Vec<String>)> = None;
     if let Some(p) = &plan {
         let (mut lines, mut br) = crate::check::check_plan(&sg, p)?;

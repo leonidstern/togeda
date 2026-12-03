@@ -18,7 +18,7 @@ const PLUGIN_FOLDER: &str = "Claude";
 
 fn song(o: &Open) -> std::rc::Rc<Song> { o.ed.song() }
 fn text(s: String) -> Result<Out> { Ok(Out::Text(s)) }
-fn nope(what: &str) -> anyhow::Error { anyhow!("offer: {what} isn't ported to the Rust CLI yet (use the Node togeda)") }
+fn nope(what: &str) -> anyhow::Error { anyhow!("offer: {what} isn't built yet") }
 
 enum Place { Clip(String), Fx { track: String, key: String } }
 

@@ -255,7 +255,7 @@ pub(crate) fn run(mut argv: Vec<String>) -> Result<String> {
     }
     let Some(op) = find_op(&cmd) else {
         if ["auto", "warp", "send"].contains(&cmd.as_str()) {
-            bail!("togeda {cmd} isn't ported to the Rust CLI yet (see crates/cli/README.md)");
+            bail!("togeda {cmd} isn't built yet");
         }
         bail!("no command \"{cmd}\": togeda help");
     };

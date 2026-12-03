@@ -816,7 +816,7 @@ at the next one, the last at the project's end on a whole bar; `section … rena
 marker, Model.setMarker / deleteMarker, the music stays), `fx …
 presets|preset` (the headless plug-in host's `presets` and `loadPreset`; the
 settings and every parameter value saved as Load Preset does), `export
---m4a` (afconvert, the Mac's AAC encoder, 256 kbps) and `--dawproject`
+--m4a` (afconvert, the Mac's AAC encoder, 256 kbps) and `--dawproject` (the whole project: no `--from`/`--to`)
 (dawproject/write.ts, audio decoded by `togeda-render decode`), and `sounds
 --import` moving a loop into the project's key (Project Settings' scale;
 fewest semitones, a minor loop to the relative minor of a major key) with

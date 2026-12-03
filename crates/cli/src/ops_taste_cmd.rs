@@ -680,7 +680,7 @@ fn learn(paths: &[String]) -> Result<usize> {
                 Ok(Some(c)) => count += c,
                 Ok(None) => {}
                 // (the vibe read is another port: a refusal for it isn't a decision to skip)
-                Err(e) if e.to_string().contains("isn't ported") => return Err(e),
+                Err(e) if e.to_string().contains("isn't built yet") => return Err(e),
                 Err(e) => say(&format!("taste learn: {}: {e}", basename(Path::new(d)))),
             }
             seen.push(key);

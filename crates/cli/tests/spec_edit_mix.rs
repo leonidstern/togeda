@@ -360,14 +360,29 @@ fn a_plug_in_slot_lane_takes_zero_to_one_and_other_values_fail() {
 }
 // AUTO-7
 #[test]
-#[ignore = "gap AUTO-7: <plug-in>/<parameter> lanes fail `aren't ported to the Rust CLI yet`"]
 fn a_plug_in_parameter_lane_by_name_or_number_takes_zero_to_one() {
     let e = Env::new("auto7n");
     two_tracks(&e);
-    // needs a plug-in on the track; the stand-in host has none, so the failure to find the plug-in is the only
-    // acceptable error, never "aren't ported".
-    let r = e.t("auto", &["Kick", "1/gain", "1=0.5"]);
-    assert!(!r.all().contains("aren't ported"), "{}", r.all());
+    e.go("fx", &["Kick", "add", "Test:Bridge:Gain:1"]);
+    // Slot by number or by its name (any case), parameter by name: the same lane as fx:<slot key>:<param>.
+    e.go("auto", &["Kick", "1/gain", "1=0.5"]);
+    let key = {
+        let list = e.go("auto", &["Kick"]).out;
+        assert!(list.contains("1.1.1=0.5"), "{list}");
+        list
+    };
+    e.go("auto", &["Kick", "test gain/gain", "5=0.25"]);
+    let l = e.go("auto", &["Kick"]).out;
+    assert_eq!(l.lines().count(), 1, "one lane for both spellings: {key} / {l}");
+    assert!(l.contains("1.1.1=0.5") && l.contains("5.1.1=0.25"), "{l}");
+    let before = e.bytes();
+    let bad = e.t("auto", &["Kick", "1/gain", "2=5"]);
+    assert!(!bad.ok(), "{}", bad.all());
+    assert_eq!(before, e.bytes());
+    // A plug-in that isn't on the track is named with what is.
+    let r = e.t("auto", &["Kick", "9/gain", "1=0.5"]);
+    assert!(!r.ok() && r.all().contains("no plug-in 9") && !r.all().contains("ported"), "{}", r.all());
+    assert!(!e.t("auto", &["Snare", "1/gain", "1=0.5"]).ok());
 }
 // AUTO-8
 #[test]
