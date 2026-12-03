@@ -43,7 +43,7 @@ fn picked_color(c: u32) -> u32 {
 }
 
 /// A debossed line in a 1 pt slot (Leo 2026-12-02, D1-D8 on the lab): a dark device pixel, then a light one below
-/// (`hgroove`) or to the right (`vgroove`).
+/// (`hgroove`); a line down (`vgroove`) is the dark pixel alone, drawn before the lines across it.
 pub(crate) fn hgroove(window: &mut Window, x: f32, y: f32, w: f32) { crate::kit::groove::h(window, x, y, w) }
 pub(crate) fn vgroove(window: &mut Window, x: f32, y: f32, h: f32) { crate::kit::groove::v(window, x, y, h) }
 
@@ -185,14 +185,13 @@ pub fn paint_all(data: &Data, v: View, ov: &Overlay, bounds: Bounds<Pixels>, win
         for (b, bar) in bars.bar_lines(left, right) {
             if bar.rem_euclid(bar_step) != 0 { continue; }
             let x = snap(x_of(b));
-            // Debossed (Leo 2026-12-02, "can this line be like dembossed?"), and shared: the dark half before the bar's
-            // place, the light half after it (Leo 2026-12-03, "half line one part one another so it would look seamless").
+            // One dark hair before the bar's place (Leo 2026-12-03, pick 3 of the crossing options: light halves only
+            // on the row lines, so every crossing is one color).
             // Row by row, stopping short of the row line, so a crossing is the row line's colors only (Leo
             // 2026-12-03, "where they interact there several colors on square can we avoid that").
             for i in (first..last).filter(|i| !rows.hidden(*i)) {
                 let (y, h) = between_rows(top(i), th(i), hair);
                 window.paint_quad(fill(rect(x - hair, y, hair, h), theme::ca(theme::EDGE, 0.3)));
-                window.paint_quad(fill(rect(x, y, hair, h), theme::ca(theme::WHITE, 0.06)));
             }
         }
         if ppb >= 18.0 {
@@ -480,12 +479,12 @@ pub fn paint_all(data: &Data, v: View, ov: &Overlay, bounds: Bounds<Pixels>, win
     });
 
     // Main's lane: no clips, the playhead through it.
-    let main_at_foot = rows.main_autos() == 0 && main_y + main_h >= ay + ah - 0.5;
     window.with_content_mask(Some(ContentMask { bounds: rect(ax, main_y - 1.0, aw, main_block + 1.0) }), |window| {
         window.paint_quad(fill(rect(ax, main_y, aw, main_block), hex(theme::PAGE)));
-        // Under Main: debossed as under every track, and nothing at all where Main sits on the Detail View's edge,
-        // which is the line there (Leo 2026-12-03, "black line under main i think its a bug").
-        if !main_at_foot { hgroove(window, ax, main_y + main_h - 1.0, aw); }
+        // Under Main: a line only over its own automation lanes. Nothing where Main sits on the Detail View's edge
+        // (that edge is the line there), nor over the empty space under a short project, which is Main's own color
+        // (Leo 2026-12-03, "black line under main i think its a bug", then "black line under main looks like a bug").
+        if line_under_main(rows.main_autos()) { hgroove(window, ax, main_y + main_h - 1.0, aw); }
         for k in 0..rows.main_autos() { window.paint_quad(fill(rect(ax, main_y + rows.main_auto_top(k) + rows.auto_h() - 1.0, aw, 1.0), hex(theme::EDGE))); }
         if ah_tr < ah { hgroove(window, ax, main_y - 1.0, aw); } // D6
         lanes::paint::paint(window, &ov.lanes, &lanes::Geo::new(v.x_beats, v.y_px, v.ppb, data.rows.clone()), (ax, ay, aw, ah), true); // Main's automation lanes
@@ -598,8 +597,8 @@ pub fn paint_all(data: &Data, v: View, ov: &Overlay, bounds: Bounds<Pixels>, win
                 let lh = rows.lane_h();
                 window.paint_quad(fill(rect(ox, ly, HEADER_W, lh), hex(theme::FILL_1_SOLID)));
                 window.paint_quad(fill(rect(ox, ly, 3.0, lh), hex(t.color)));
-                window.paint_quad(fill(rect(ox, ly + lh - 1.0, HEADER_W, 1.0), hex(theme::EDGE)));
                 vgroove(window, ox + HEADER_W - 1.0, ly, lh); // D2
+                window.paint_quad(fill(rect(ox, ly + lh - 1.0, HEADER_W, 1.0), hex(theme::EDGE)));
                 // Play: hear this take throughout instead of the comp (blue while on).
                 let p = super::TAKE_PLAY_BTN;
                 let on = ov.audition == Some((i, k));
@@ -620,8 +619,8 @@ pub fn paint_all(data: &Data, v: View, ov: &Overlay, bounds: Bounds<Pixels>, win
                 let ly = ay + rows.auto_top(i, r.own.unwrap_or(0)) - v.y_px;
                 let lh = rows.auto_h();
                 lanes::paint::own_header(window, cx, r, ox, ly, HEADER_W, lh, hex(t.color));
-                window.paint_quad(fill(rect(ox, ly + lh - 1.0, HEADER_W, 1.0), hex(theme::EDGE)));
                 vgroove(window, ox + HEADER_W - 1.0, ly, lh); // D2
+                window.paint_quad(fill(rect(ox, ly + lh - 1.0, HEADER_W, 1.0), hex(theme::EDGE)));
             }
         }
     });
@@ -638,15 +637,15 @@ pub fn paint_all(data: &Data, v: View, ov: &Overlay, bounds: Bounds<Pixels>, win
         };
         let painted = draw_header::paint_main(window, cx, &hin, ov.checks, ov.loud, ox, y, main_h);
         data.painted.lock().unwrap().insert(crate::mixer::MAIN_ID.to_string(), painted);
-        if !main_at_foot { hgroove(window, ox, y + main_h - 1.0, HEADER_W); }
-        vgroove(window, ox + HEADER_W - 1.0, y, main_h); // D2
+        vgroove(window, ox + HEADER_W - 1.0, y, main_h); // D2, before the lines across so they keep the crossings
+        if line_under_main(rows.main_autos()) { hgroove(window, ox, y + main_h - 1.0, HEADER_W); }
         if ah_tr < ah { hgroove(window, ox, y - 1.0, HEADER_W); } // D6
         // Its automation: the lane's picker, and the lanes in their own rows under it (name, Read, Off, Hide).
         for r in ov.lanes.rows.iter().filter(|r| r.ti == lanes::geo::MAIN && r.own.is_some()) {
             let ly = y + rows.main_auto_top(r.own.unwrap_or(0));
             lanes::paint::own_header(window, cx, r, ox, ly, HEADER_W, rows.auto_h(), hex(theme::FG));
-            hgroove(window, ox, ly + rows.auto_h() - 1.0, HEADER_W);
             vgroove(window, ox + HEADER_W - 1.0, ly, rows.auto_h()); // D2
+            hgroove(window, ox, ly + rows.auto_h() - 1.0, HEADER_W);
         }
     });
     // Corner above the headers
@@ -938,19 +937,19 @@ fn wrap2(window: &mut Window, s: &str, size: f32, w: f32) -> Vec<String> {
     crate::kit::glyph::wrap_two(s, w, false, |t| text_width(window, t, size))
 }
 
-#[allow(clippy::too_many_arguments)]
-/// A note's x and width in a timeline clip: on device pixels, a hair in from each end, so a note that starts or ends on
-/// a grid or loop line (drawn a hair wide on that pixel) sits beside it, never under it.
-/// A clip's start edge, shared as the grid's lines are: the dark half on the side before it (the lane's or the clip
-/// before's), the light half on the clip.
+/// A clip's start edge: one dark hair on the side before it (the lane's or the clip before's), none where a lane bar
+/// line already sits there. Vertical lines have no light half (pick 3); only row lines do.
 fn clip_start(window: &mut Window, e0: f64, y: f32, h: f32, ax: f32, dpr: f64, dark: Option<f32>) {
     if e0 < ax as f64 { return; }
     let hair = (1.0 / dpr) as f32;
     let sx = ((e0 * dpr).round() / dpr) as f32;
     let (y, h) = between_rows(y, h, hair);
     if let Some(a) = dark { window.paint_quad(fill(rect(sx - hair, y, hair, h), theme::ca(theme::EDGE, a))); }
-    window.paint_quad(fill(rect(sx, y, hair, h), theme::ca(theme::WHITE, 0.12)));
 }
+
+/// Is there a line under Main's row? Only over its own automation lanes: under it is otherwise the Detail View's edge
+/// or the empty space of a short project, in Main's own color, where a line looks like a stray bug.
+fn line_under_main(autos: usize) -> bool { autos > 0 }
 
 /// A row's height between the row lines' halves (the light one at its top, the dark one at its foot), for the
 /// vertical lines, so they never cross the row line.
@@ -1074,7 +1073,6 @@ fn paint_clip(
             if bar.rem_euclid(bar_step) != 0 || b >= e0 || b <= c.start_beats + 1e-9 { continue; }
             let (y, h) = between_rows(y0, ch, hair);
             window.paint_quad(fill(rect(bx(b) - hair, y, hair, h), theme::ca(theme::EDGE, 0.18)));
-            window.paint_quad(fill(rect(bx(b), y, hair, h), theme::ca(theme::WHITE, 0.12)));
         }
         if ppb64 >= 18.0 {
             for (b, _, in_bar, step) in bars.beats(s0.floor(), e0) {
@@ -1544,3 +1542,11 @@ mod note_px_tests {
     }
 }
 
+#[cfg(test)]
+mod line_tests {
+    #[test]
+    fn main_has_no_line_under_it_over_empty_space() {
+        assert!(!super::line_under_main(0));
+        assert!(super::line_under_main(1));
+    }
+}

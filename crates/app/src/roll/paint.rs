@@ -73,7 +73,7 @@ pub fn paint(f: &Frame, b: Bounds<Pixels>, window: &mut Window, cx: &mut App) {
         let (cs, ce) = (g.x(f.clip.0).clamp(KEYS, g.w), g.x(f.clip.1).clamp(KEYS, g.w));
         block(window, ox, oy, KEYS, RULER, cs - KEYS, gb - RULER, theme::c(theme::SUNK));
         block(window, ox, oy, ce, RULER, g.w - ce, gb - RULER, theme::c(theme::SUNK));
-        vlines(f, window, ox, oy, RULER, gb);
+        vlines(f, window, ox, oy, RULER, gb, true);
         // notes
         for n in &f.ghosts { note(f, n, true, window, cx, ox, oy); }
         for n in &f.notes { note(f, n, false, window, cx, ox, oy); }
@@ -140,7 +140,7 @@ pub fn paint(f: &Frame, b: Bounds<Pixels>, window: &mut Window, cx: &mut App) {
         if i > 0 { block(window, ox, oy, 0.0, ly - 1.0, g.w, 1.0, theme::c(theme::EDGE)); }
         window.with_content_mask(Some(ContentMask { bounds: rb(ox, oy, KEYS, ly, g.grid_w(), g.lane_h) }), |window| {
             block(window, ox, oy, KEYS, ly, g.grid_w(), g.lane_h, theme::c(theme::SUNK));
-            vlines(f, window, ox, oy, ly, ly + g.lane_h);
+            vlines(f, window, ox, oy, ly, ly + g.lane_h, false);
             match shown {
                 Shown::Note(lane) => {
                     for v in [0.0, 0.5, 1.0] { block(window, ox, oy, KEYS, g.lane_at(i, v), g.grid_w(), 1.0, theme::c(theme::FILL_2)); }
@@ -208,8 +208,15 @@ impl Frame {
     fn sel_pitch(&self, p: i64) -> bool { !self.sel.is_empty() && self.notes.iter().filter(|n| self.sel.contains(&n.id)).all(|n| n.p == p) && self.notes.iter().any(|n| self.sel.contains(&n.id)) }
 }
 
-/// Bar lines, beat lines and the grid's own lines when they are at least 6 px apart.
-fn vlines(f: &Frame, window: &mut Window, ox: f32, oy: f32, y0: f32, y1: f32) {
+/// Where vertical lines go over `n` note rows of height `row` from `y0`: each row's height less the row line's halves
+/// (the light one at its top, the dark one at its foot), so they never cross a row line.
+fn row_spans(y0: f32, row: f32, n: usize, hair: f32, y1: f32) -> Vec<(f32, f32)> {
+    (0..n).map(|i| y0 + i as f32 * row).map(|y| (y + hair, (row - 2.0 * hair).max(0.0))).filter(|(y, h)| *h > 0.0 && *y < y1).collect()
+}
+
+/// Bar lines, beat lines and the grid's own lines when they are at least 6 px apart. Over the note rows (`rows`) they
+/// stop short of each row line, so a crossing is the row line's colors only, as the arrangement's.
+fn vlines(f: &Frame, window: &mut Window, ox: f32, oy: f32, y0: f32, y1: f32, rows: bool) {
     let g = &f.geom;
     let (a, z) = (g.tick(KEYS), g.tick(g.w));
     // Zebra, as the arrangement (Leo 2026-12-02, "maybe also grid as zebra"): every other bar a step lighter.
@@ -223,28 +230,27 @@ fn vlines(f: &Frame, window: &mut Window, ox: f32, oy: f32, y0: f32, y1: f32) {
             k += 1;
         }
     }
-    // As the arrangement's grid: bars debossed (a dark hair, a light one after it), beats and steps one faint dark
-    // hair, all on device pixels; each kind skips the places a stronger one takes.
+    // As the arrangement's grid: one dark hair a line, stronger on bars, on device pixels (light halves only on the
+    // row lines: Leo 2026-12-03, pick 3); each kind skips the places a stronger one takes.
     let d = window.scale_factor().max(1.0);
     let hair = 1.0 / d;
     let snap = |x: f32| ((x + ox) * d).round() / d - ox;
-    let mut each = |step: f64, dark: f32, light: f32, skip: f64| {
+    let spans = if rows { row_spans(RULER, g.row, (g.top + g.rows() + 1).min(g.list.len()).saturating_sub(g.top), hair, y1) } else { vec![(y0, y1 - y0)] };
+    let mut each = |step: f64, dark: f32, skip: f64| {
         if step * g.ppt < 6.0 { return; }
         let mut t = (a / step).floor() * step;
         while t <= z {
             let x = snap(g.x(t));
             let under = skip > 0.0 && skip * g.ppt >= 6.0 && (t / skip - (t / skip).round()).abs() < 1e-9;
             if x >= KEYS && !under {
-                // Shared as the arrangement's: the dark half before the place, the light half after it.
-                block(window, ox, oy, x - hair, y0, hair, y1 - y0, theme::ca(theme::EDGE, dark));
-                if light > 0.0 { block(window, ox, oy, x, y0, hair, y1 - y0, theme::ca(theme::WHITE, light)); }
+                for &(y, h) in &spans { block(window, ox, oy, x - hair, y, hair, h, theme::ca(theme::EDGE, dark)); }
             }
             t += step;
         }
     };
-    each(f.step, 0.04, 0.0, PPQ_BEAT);
-    each(PPQ_BEAT, 0.08, 0.0, f.bar);
-    each(f.bar, 0.3, 0.06, 0.0);
+    each(f.step, 0.04, PPQ_BEAT);
+    each(PPQ_BEAT, 0.08, f.bar);
+    each(f.bar, 0.3, 0.0);
 }
 const PPQ_BEAT: f64 = project::PPQ;
 
@@ -285,4 +291,21 @@ fn heat(v: f32) -> Hsla {
     let (a, b, t) = (theme::TRACK[1], theme::TRACK[0], v.clamp(0.0, 1.0));
     let ch = |s: u32| (((a >> s) & 255) as f32 * (1.0 - t) + ((b >> s) & 255) as f32 * t).round() as u32;
     theme::c((ch(16) << 16) | (ch(8) << 8) | ch(0))
+}
+
+#[cfg(test)]
+mod row_span_tests {
+    use super::row_spans;
+
+    #[test]
+    fn grid_lines_stop_short_of_every_row_line() {
+        let (row, hair) = (12.0_f32, 0.5_f32);
+        let spans = row_spans(20.0, row, 5, hair, 1000.0);
+        assert_eq!(spans.len(), 5);
+        for i in 1..5 {
+            // Row line i: its dark half on the row above's last device pixel, its light half on this row's first.
+            let at = 20.0 + i as f32 * row;
+            for &(y, h) in &spans { assert!(y + h <= at - hair || y >= at + hair, "span {y}+{h} crosses the row line at {at}"); }
+        }
+    }
 }
