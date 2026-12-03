@@ -206,7 +206,7 @@ fn import(o: &mut Open, a: &Args) -> Result<Out> {
             Some((tmp, lead)) => {
                 let sg = song(o);
                 let map = crate::midi::map(&sg);
-                at = map.tick_at(map.frame_at(at) + lead * 48000.0);
+                at = map.tick_at(map.frame_at(at) + lead * sg.rate);
                 lead_s = *lead;
                 let r = add_audio_as(o, tmp, Some(f));
                 let _ = fs::remove_file(tmp);

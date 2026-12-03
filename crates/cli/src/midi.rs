@@ -87,7 +87,6 @@ pub fn parse_scale(s: &str) -> Option<Scale> {
     let mode = SCALES.iter().find(|(k, l, _)| *k == want || l.to_lowercase() == want || (want == "aeolian" && *k == "minor") || (want == "ionian" && *k == "major"))?.0;
     Some(Scale { root, mode: mode.to_string() })
 }
-pub fn scale_label(mode: &str) -> String { togeda_project::music::scale_label(mode).to_string() }
 pub fn scale_name(s: &Scale) -> String { togeda_project::music::scale_name(s.root, &s.mode) }
 pub fn song_scale(s: &Song) -> Option<Scale> { s.scale.as_ref().filter(|x| x.root >= 0.0 && x.root < 12.0).map(|x| Scale { root: x.root as i64, mode: x.mode.clone() }) }
 pub fn in_scale(s: Option<&Scale>, p: i64) -> bool { togeda_project::music::in_scale(s.map(|s| (s.root, s.mode.as_str())), p) }

@@ -69,11 +69,16 @@ pub fn keep(folder: &Path, from: &Path, bytes: &[u8]) -> Result<PathBuf> {
         for k in 1..10_000 {
             let p = dir.join(if k == 1 { format!("{stem}{ext}") } else { format!("{stem} {k}{ext}") });
             if std::fs::symlink_metadata(&p).is_ok() { continue; }
-            // A link takes the name only while nobody has it; a disk without links (exFAT) gets a rename.
+            // A link takes the name only while nobody has it; a disk without links (exFAT) claims the name with an
+            // empty file first (create_new fails when another import got there) and the rename then fills it.
             match std::fs::hard_link(&tmp, &p) {
                 Ok(()) => return Ok(p),
                 Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
-                Err(_) => { std::fs::rename(&tmp, &p)?; return Ok(p); }
+                Err(_) => match std::fs::OpenOptions::new().write(true).create_new(true).open(&p) {
+                    Ok(_) => { std::fs::rename(&tmp, &p)?; return Ok(p); }
+                    Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
+                    Err(e) => return Err(e.into()),
+                },
             }
         }
         Err(anyhow!("too many files named {stem} in Audio Files"))
