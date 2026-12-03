@@ -25,9 +25,10 @@ comment), and wording naming another editor ("Kept a newer change by Ben" is "Ke
 features for several editors.
 No relay (Leo 2026-12-03, "remove the relay service and live peer sync; what remains goes over plain api calls"; picks
 1a and 2b): the owner's Mac sends the project doc and everyone's comments go up and come down over
-`/v1/projects/{id}/docs/{doc}/updates` (services/api docs.rs, crates/sync docs.rs, crates/app push.rs,
+`/v1/projects/{id}/docs/{doc}/updates` on each Save (only what is saved; comments within 2 s) (services/api docs.rs,
+crates/sync docs.rs, crates/app push.rs,
 web/src/listen/docs.ts; docs/dev/architecture.md "Sharing"); pages and the app poll (15 s in front, 60 s behind).
-No server auto versions (1a: online versions are named ones, Put Online's and reviews'; the app keeps its own).
+No server auto versions (1a: online versions are named ones, Put Online's and reviews'; explicit save left none on the Mac either).
 Session jams wait in `jam_imports` as pending (2b: the import into a project is parked, jam-e2e with it). Don't bring
 back sockets, rooms or live sync.
 
@@ -999,8 +1000,8 @@ follow, add one line here in the same PR.
   Logic's Cycle shape (L3); all Leo 2026-12-02 on the lab. A peak rim under 4 px round the RMS isn't drawn
   (the RMS fills to the peak; Leo 2026-10-29 "drop" the grey outline).
 - Solo server use (Leo 2026-10-29, "ok" on options 1-4; since 2026-12-03 there are no sockets at all): the owner's
-  edits of an online project go up 10 s after the last one, at most once every 30 s (crates/app push.rs); it's the
-  backup. (In the Togeda window, projects stay on the computer until shared: Leo 2026-11-08, see Togeda for Mac.)
+  online project goes up on each Save, and only what is saved (Leo 2026-12-03, explicit save; crates/app push.rs:
+  after Save, Put Online, a named version, Send for Review and on close, never unsaved edits); it's the backup. (In the Togeda window, projects stay on the computer until shared: Leo 2026-11-08, see Togeda for Mac.)
 - Storage cleanup (Leo 2026-10-28): projects in Trash are deleted for good
   after 30 days; a blob no project references is deleted 30 days later;
   unverified uploads after 7 days (media-jobs cleanup.rs). Projects' Trash

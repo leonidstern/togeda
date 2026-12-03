@@ -375,8 +375,9 @@ The online copy (`crates/app/src/push.rs`; no relay since 2026-12-03): once the 
 project is online under its own id (it went up with its history, or opened as an online project) and that the
 signed-in person can open (`share::online_here`) keeps that copy current over plain api calls on the app connection's
 runtime. The first look asks by version vector (what came meanwhile, and where the server stands); then the owner's
-edits go up 10 s after the last one (at most once every 30 s), at once after a `push::recheck` (Put Online, a named
-version, Send for Review, Bring In) and when the window closes; the person's comments within 2 s; and both docs are
+project goes up as saved: after each Save (`EditDoc::saves_done`), after a `push::recheck` (Put Online, a named
+version, Send for Review) and when the window closes, only up to the last Save (`EditDoc::saved_song_vv`,
+`sync::docs::push_upto`: unsaved edits never go up); the person's comments within 2 s; and both docs are
 asked for every 15 s in front, 60 s behind (comments from the listen page, the owner's edits from another Mac; what
 comes in re-reads the song, tells every panel and saves the file). Anyone but the owner sees the project View only.
 The status line says "Online copy up to date", "Sending…" or "Offline".

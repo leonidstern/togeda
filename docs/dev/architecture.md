@@ -58,9 +58,11 @@ then (`services/api/src/docs.rs`, Rust client `crates/sync/src/docs.rs`, page
 - `GET /v1/projects/{id}/snapshot` says its seq in `X-Seq`, where a page's
   asking starts.
 
-The Mac app (`crates/app/src/push.rs`) sends the owner's edits 10 s after the
-last one (at most once every 30 s), at once after Put Online, a named version,
-Send for Review or Bring In, and when the window closes; its own comments
+The Mac app (`crates/app/src/push.rs`) sends the owner's project as it is
+saved: after each Save (`EditDoc::saves_done`), after Put Online, a named
+version or Send for Review, and when the window closes, always only up to the
+last Save (`EditDoc::saved_song_vv`, `sync::docs::push_upto`), never unsaved
+edits; its own comments
 within 2 s; and asks for both docs every 15 s in front, 60 s behind. The
 status line says "Online copy up to date", "Sending…" or "Offline". The listen
 page asks every 15 s while in front and sends its comments within half a

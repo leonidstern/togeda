@@ -5,9 +5,10 @@
 //! is the online project's, and the person signed in to Share can open it (`editor_core::share::online_here`). A
 //! clean copy shared from it is another project, so its original stays here alone.
 //!
-//! * The owner's edits go up 10 s after the last one (at most once every 30 s), and at once after a `recheck` (Put
-//!   Online, a named version, Send for Review, Bring In) and when the window closes. Anyone else's window is View
-//!   only (`Doc::read_only`).
+//! * The owner's project goes up as it is saved (explicit Save, Leo 2026-12-03: the online copy is what the file
+//!   holds, never unsaved edits): after each Save (`EditDoc::saves_done`), after a `recheck` (Put Online, a named
+//!   version, Send for Review) and when the window closes, always only up to the last Save
+//!   (`EditDoc::saved_song_vv`, `sync::docs::push_upto`). Anyone else's window is View only (`Doc::read_only`).
 //! * This person's comments go up within 2 s.
 //! * Both docs are asked for every 15 s while the window is in front, every 60 s behind: comments from the listen
 //!   page, and the owner's edits from another Mac. What comes in re-reads the song (`DocEvent::Changed`, which also
@@ -19,7 +20,7 @@ use std::sync::{atomic::{AtomicBool, Ordering}, Arc, Mutex, Weak};
 use std::time::{Duration, Instant};
 
 use gpui::{App, AsyncApp, Entity, Global, WeakEntity};
-use loro::LoroDoc;
+use loro::{LoroDoc, VersionVector};
 use sync::docs::{self, Server};
 use sync::{Api, DocKind};
 
@@ -42,14 +43,9 @@ pub fn recheck(cx: &App) {
     }
 }
 
-/// The project was saved (or a version named, a review sent): what waits goes up now. The hook for an explicit Save
-/// (claude/explicit-save's `EditDoc::write_locked`, the app's Cmd+S): call it there and the owner's edits go up on
-/// Save (with `PUSH_ON_QUIET` off).
+/// What waits goes up now (a version named, a review sent). Every Save sends by itself: the window watches
+/// `EditDoc::saves_done`.
 pub fn push_now(cx: &App) { recheck(cx) }
-
-/// Whether the owner's edits also go up on their own, 10 s after the last one (today's behaviour). An explicit Save sets
-/// this false and calls `push_now` on each save, so only saved states go online.
-pub static PUSH_ON_QUIET: AtomicBool = AtomicBool::new(true);
 
 /// A flag set by each `recheck` (online.rs looks again then too).
 pub fn watch_rechecks(cx: &mut App) -> Arc<AtomicBool> {
@@ -60,10 +56,6 @@ pub fn watch_rechecks(cx: &mut App) -> Arc<AtomicBool> {
 
 /// Waits after a failed look (no network, the api down): 30 s, then 60 s, at most 5 tries until the next recheck.
 const RETRY: [u64; 5] = [30, 60, 60, 60, 60];
-/// The owner's edits go up this long after the last one ...
-const QUIET: Duration = Duration::from_secs(10);
-/// ... at most this often ...
-const EVERY: Duration = Duration::from_secs(30);
 /// ... and comments within this.
 const COMMENTS: Duration = Duration::from_secs(2);
 /// How often both docs are asked for, in front and behind.
@@ -74,15 +66,6 @@ pub const UP_TO_DATE: &str = "Online copy up to date";
 pub const SENDING: &str = "Sending…";
 pub const OFFLINE: &str = "Offline";
 const OLD: &str = "This Togeda is older than its services. Update Togeda to keep sharing.";
-
-/// Whether the owner's edits go up now: `now` (a recheck), or quiet for `QUIET` and not sent for `EVERY`.
-fn due(unsent_since_edit: Option<Duration>, since_sent: Option<Duration>, now: bool) -> bool {
-    match unsent_since_edit {
-        None => false,
-        Some(_) if now => true,
-        Some(quiet) => quiet >= QUIET && since_sent.is_none_or(|s| s >= EVERY),
-    }
-}
 
 /// Why a window's stay online ended.
 #[derive(Debug, PartialEq)]
@@ -177,7 +160,7 @@ enum Got {
 /// Sends what `doc` has the server lacks, then asks for what came. The first round asks first, by version vector:
 /// what came meanwhile, and where the server stands (so only what it lacks goes up). Runs on the app connection's
 /// runtime.
-async fn round(o: &Online, project: &str, kind: DocKind, doc: &LoroDoc, t: &mut Track, send: bool, ask: bool) -> Got {
+async fn round(o: &Online, project: &str, kind: DocKind, doc: &LoroDoc, t: &mut Track, send: bool, ask: bool, upto: Option<&VersionVector>) -> Got {
     let mut came = false;
     let first = t.after.is_none();
     if first {
@@ -195,7 +178,7 @@ async fn round(o: &Online, project: &str, kind: DocKind, doc: &LoroDoc, t: &mut 
         }
     }
     if send {
-        match docs::push(&o.api, project, kind, doc, t.server.clone()).await {
+        match docs::push_upto(&o.api, project, kind, doc, t.server.clone(), upto).await {
             Ok(at) => { t.server = at; t.sent = Some(Instant::now()); }
             Err(sync::Error::NeedReload) => return Got::Old,
             Err(e) if e.is_later() && e.status() != Some(409) => return Got::Offline,
@@ -225,49 +208,55 @@ async fn run(doc: WeakEntity<Doc>, project: String, o: Online, again: &AtomicBoo
     let (mut st, mut nt) = (Track::default(), Track::default());
     let mut asked: Option<Instant> = None;
     let mut line = String::new();
+    // The project as last saved, how many saves so far, and whether that state still has to go up (the first round
+    // sends what the file holds if the server lacks it: saved while offline).
+    let (mut saves, mut saved) = (u64::MAX, VersionVector::default());
+    let mut want = true;
     let end = loop {
         let now_asked = again.swap(false, Ordering::SeqCst);
-        match doc.read_with(cx, |d, _| d.edit.project_id() != Some(project.as_str())) {
-            Err(_) => break End::Gone,
-            Ok(true) => break End::Moved,
-            Ok(false) => {}
-        }
-        st.look(&song);
+        let Ok((moved, n, vv)) = doc.read_with(cx, |d, _| (d.edit.project_id() != Some(project.as_str()), d.edit.saves_done, d.edit.saved_song_vv())) else { break End::Gone };
+        if moved { break End::Moved; }
+        let fresh = n != saves;
+        if fresh { (saves, saved, want) = (n, vv, true); st.refused = false; }
+        want |= now_asked;
         if let Some(n) = &notes { nt.look(n); }
         let front = cx.update(|cx| visible(cx));
         let every = if front { POLL_FRONT } else { POLL_BEHIND };
         let ask = asked.is_none_or(|a| a.elapsed() >= every) || now_asked;
-        let send_song = owner && if PUSH_ON_QUIET.load(Ordering::Relaxed) { due(st.unsent(&song), st.sent.map(|s| s.elapsed()), now_asked) } else { now_asked && st.unsent(&song).is_some() };
+        // A Save (or a recheck) sends at once; one that didn't get through goes again at the next ask.
+        let unsaved_up = !st.refused && !st.server.vv.includes_vv(&saved);
+        let send_song = owner && want && unsaved_up && (fresh || now_asked || ask);
         let send_notes = comments_ok && notes.as_ref().is_some_and(|n| nt.unsent(n).is_some_and(|q| q >= COMMENTS || now_asked));
         if ask || send_song || send_notes {
-            if send_song || send_notes { cx.update(|cx| say(cx, SENDING.into())); }
-            let (oo, p, s, n) = (o.clone(), project.clone(), song.clone(), notes.clone());
+            if (send_song || send_notes) && line != SENDING { line = SENDING.to_string(); cx.update(|cx| say(cx, SENDING.into())); }
+            let (oo, p, s, n, up) = (o.clone(), project.clone(), song.clone(), notes.clone(), saved.clone());
             let (mut a, mut b) = (std::mem::take(&mut st), std::mem::take(&mut nt));
             let res = o.handle.spawn(async move {
-                let x = round(&oo, &p, DocKind::Project, &s, &mut a, send_song, ask).await;
-                let y = match &n { Some(n) => round(&oo, &p, DocKind::Comments, n, &mut b, send_notes, ask).await, None => Got::Fine { came: false } };
+                let x = round(&oo, &p, DocKind::Project, &s, &mut a, send_song, ask, Some(&up)).await;
+                let y = match &n { Some(n) => round(&oo, &p, DocKind::Comments, n, &mut b, send_notes, ask, None).await, None => Got::Fine { came: false } };
                 (x, y, a, b)
             }).await;
             let Ok((x, y, a, b)) = res else { break End::Gone };
             (st, nt) = (a, b);
             if ask { asked = Some(Instant::now()); }
+            if st.server.vv.includes_vv(&saved) { want = false; }
             let came = matches!(x, Got::Fine { came: true }) || matches!(y, Got::Fine { came: true });
             if came && doc.update(cx, |d, cx| { d.edit_remote_changed(); d.online.look_now = true; d.changed(cx); }).is_err() { break End::Gone; }
             let next = match (&x, &y) {
                 (Got::Old, _) | (_, Got::Old) => OLD,
                 (Got::Offline, _) | (_, Got::Offline) => OFFLINE,
-                _ if st.unsent(&song).is_some() && owner => SENDING,
+                _ if owner && want && !st.refused && !st.server.vv.includes_vv(&saved) => SENDING,
                 _ => UP_TO_DATE,
             };
             if next != line { line = next.to_string(); cx.update(|cx| say(cx, line.clone())); }
         }
         cx.background_executor().timer(Duration::from_millis(250)).await;
     };
-    // The window closed (or moved): what waits goes up now.
+    // The window closed (or moved): what was saved and still waits goes up now (never unsaved edits).
     let (p, s, n) = (project.clone(), song.clone(), notes.clone());
     let oo = o.clone();
     o.handle.spawn(async move {
-        if owner && !st.server.vv.includes_vv(&s.oplog_vv()) { let _ = docs::push(&oo.api, &p, DocKind::Project, &s, st.server).await; }
+        if owner && !st.server.vv.includes_vv(&saved) { let _ = docs::push_upto(&oo.api, &p, DocKind::Project, &s, st.server, Some(&saved)).await; }
         if let (true, Some(n)) = (comments_ok, n) { if !nt.server.vv.includes_vv(&n.oplog_vv()) { let _ = docs::push(&oo.api, &p, DocKind::Comments, &n, nt.server).await; } }
     });
     end
@@ -278,14 +267,16 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_owners_edits_go_up_when_quiet_or_asked_and_not_too_often() {
-        let s = Duration::from_secs;
-        assert!(!due(None, None, true), "nothing to send");
-        assert!(due(Some(s(1)), Some(s(1)), true), "a recheck sends at once");
-        assert!(!due(Some(s(3)), None, false), "still editing");
-        assert!(due(Some(s(10)), None, false), "quiet for 10 s");
-        assert!(!due(Some(s(12)), Some(s(20)), false), "sent 20 s ago");
-        assert!(due(Some(s(12)), Some(s(31)), false));
+    fn a_track_notes_its_docs_changes() {
+        let d = LoroDoc::new();
+        let mut t = Track::default();
+        t.look(&d);
+        d.get_map("m").insert("x", 1).unwrap();
+        d.commit();
+        t.refused = true;
+        t.look(&d);
+        assert!(!t.refused, "a change lets a refused doc try again");
+        assert!(t.unsent(&d).is_some());
     }
 }
 
@@ -362,14 +353,23 @@ mod online_tests {
         settle(cx, "the project online", &|cx| fake.doc(PROJECT, "project").oplog_vv() == anna.read_with(cx, |d, _| d.edit.ed.doc.oplog_vv()));
         settle(cx, "up to date", &|_| said.lock().unwrap().last().map(String::as_str) == Some(UP_TO_DATE));
 
-        // Anna splits a clip and comments; a recheck (a named version) sends at once.
+        // Anna splits a clip and comments. Her comment goes up; the split, unsaved, doesn't, even after a recheck
+        // (a named version) or a while.
+        let online_clips = fake.doc(PROJECT, "project").get_map("clips").len();
         let first = anna.read_with(cx, |d, _| d.song.clips[0].id.clone());
         anna.update(cx, |d, cx| { d.with_edit(cx, |e| e.split(std::slice::from_ref(&first), 8.0)); });
         anna.update(cx, |d, _| { d.edit.ed.add_comment(&serde_json::json!({ "k": "song" }), "Louder bass?", &[], None); });
+        assert!(anna.read_with(cx, |d, _| d.edit.unsaved()), "the split is unsaved");
         again.store(true, Ordering::SeqCst);
-        let clips = anna.read_with(cx, |d, _| d.song.clips.len());
-        settle(cx, "the split online", &|_| fake.doc(PROJECT, "project").get_map("clips").len() >= clips);
         settle(cx, "the comment online", &|_| fake.doc(PROJECT, "comments").get_map("comments").len() == 1);
+        for _ in 0..40 { cx.executor().advance_clock(Duration::from_millis(500)); cx.run_until_parked(); std::thread::sleep(Duration::from_millis(3)); }
+        assert_eq!(fake.doc(PROJECT, "project").get_map("clips").len(), online_clips, "unsaved edits don't go up");
+
+        // Save: the split goes up.
+        anna.update(cx, |d, _| d.edit.save().unwrap());
+        let clips = anna.read_with(cx, |d, _| d.song.clips.len());
+        settle(cx, "the saved split online", &|_| fake.doc(PROJECT, "project").get_map("clips").len() >= clips);
+        settle(cx, "up to date after the save", &|_| said.lock().unwrap().last().map(String::as_str) == Some(UP_TO_DATE));
 
         // Ben comments on the listen page: Anna's window shows it at its next ask.
         let ben = loro::LoroDoc::new();

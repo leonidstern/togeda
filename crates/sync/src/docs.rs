@@ -127,16 +127,34 @@ impl Api {
     }
 }
 
-/// The pieces of `doc` the server at `server` lacks, each under `cap`: the whole difference when it fits, else each
-/// peer's range in halves (a piece may wait on the server for another peer's; the next round sends what is left).
-pub fn pieces(doc: &LoroDoc, server: &VersionVector, cap: usize) -> Result<Vec<Vec<u8>>> {
+/// The pieces of `doc` up to `upto` (None: all of it) the server at `server` lacks, each under `cap`: the whole
+/// difference when it fits, else each peer's range in halves (a piece may wait on the server for another peer's; the
+/// next round sends what is left).
+pub fn pieces(doc: &LoroDoc, server: &VersionVector, upto: Option<&VersionVector>, cap: usize) -> Result<Vec<Vec<u8>>> {
     let err = |e: loro::LoroEncodeError| Error::Protocol(format!("export: {e}"));
-    let all = doc.export(ExportMode::updates(server)).map_err(err)?;
+    let have = match upto {
+        Some(u) => u.clone(),
+        None => doc.oplog_vv(),
+    };
+    let spans: Vec<IdSpan> = have
+        .iter()
+        .filter_map(|(p, end)| {
+            let from = server.get(p).copied().unwrap_or(0);
+            (from < *end).then(|| IdSpan::new(*p, from, *end))
+        })
+        .collect();
+    if spans.is_empty() {
+        return Ok(vec![]);
+    }
+    let all = match upto {
+        None => doc.export(ExportMode::updates(server)),
+        Some(_) => doc.export(ExportMode::updates_in_range(spans)),
+    }
+    .map_err(err)?;
     if all.len() <= cap {
         return Ok(vec![all]);
     }
     let mut out = vec![];
-    let have = doc.oplog_vv();
     let mut peers: Vec<(u64, i32, i32)> =
         have.iter().map(|(p, end)| (*p, server.get(p).copied().unwrap_or(0), *end)).filter(|(_, from, end)| from < end).collect();
     peers.sort();
@@ -158,13 +176,19 @@ pub fn pieces(doc: &LoroDoc, server: &VersionVector, cap: usize) -> Result<Vec<V
 /// Sends what the server lacks of `doc`, starting from `server` (its version vector as last heard; empty is fine).
 /// Returns where the server stands after. A doc the server has in full sends nothing.
 pub async fn push(api: &Api, project: &str, kind: DocKind, doc: &LoroDoc, server: Server) -> Result<Server> {
+    push_upto(api, project, kind, doc, server, None).await
+}
+
+/// `push` of only what `doc` held at `upto` (the project as its file was last saved: unsaved edits never go up).
+pub async fn push_upto(api: &Api, project: &str, kind: DocKind, doc: &LoroDoc, server: Server, upto: Option<&VersionVector>) -> Result<Server> {
+    let target = upto.cloned().unwrap_or_else(|| doc.oplog_vv());
     let mut at = server;
     for _round in 0..8 {
-        if at.vv.includes_vv(&doc.oplog_vv()) {
+        if at.vv.includes_vv(&target) {
             return Ok(at);
         }
         let mut moved = false;
-        for piece in pieces(doc, &at.vv, MAX_UPDATE)? {
+        for piece in pieces(doc, &at.vv, upto, MAX_UPDATE)? {
             match api.push_update(project, kind, piece).await? {
                 Answer::Taken { seq, vv } => {
                     moved |= vv != at.vv;
@@ -182,7 +206,7 @@ pub async fn push(api: &Api, project: &str, kind: DocKind, doc: &LoroDoc, server
             break;
         }
     }
-    if at.vv.includes_vv(&doc.oplog_vv()) {
+    if at.vv.includes_vv(&target) {
         Ok(at)
     } else {
         Err(Error::Protocol("the server didn't take every edit".into()))
@@ -236,15 +260,26 @@ mod tests {
             doc.get_map("clips").insert(&format!("c{i}"), "x".repeat(200)).unwrap();
             doc.commit();
         }
-        let all = pieces(&doc, &VersionVector::default(), 1 << 20).unwrap();
+        let all = pieces(&doc, &VersionVector::default(), None, 1 << 20).unwrap();
         assert_eq!(all.len(), 1);
-        let small = pieces(&doc, &VersionVector::default(), 8 << 10).unwrap();
+        let small = pieces(&doc, &VersionVector::default(), None, 8 << 10).unwrap();
         assert!(small.len() > 4 && small.iter().all(|p| p.len() <= 8 << 10), "{}", small.len());
         let back = LoroDoc::new();
         for p in &small {
             back.import(p).unwrap();
         }
         assert_eq!(back.oplog_vv(), doc.oplog_vv());
+        // Only up to a version vector (the project as it was saved): nothing after it.
+        let saved = doc.oplog_vv();
+        doc.get_map("clips").insert("unsaved", 1).unwrap();
+        doc.commit();
+        let upto = pieces(&doc, &VersionVector::default(), Some(&saved), 1 << 20).unwrap();
+        let part = LoroDoc::new();
+        for p in &upto {
+            part.import(p).unwrap();
+        }
+        assert_eq!(part.oplog_vv(), saved);
+        assert!(part.get_map("clips").get("unsaved").is_none());
         assert_eq!(hex(&[0, 15, 255]), "000fff");
         assert_eq!(vv_of(&hex(&doc.oplog_vv().encode())).unwrap(), doc.oplog_vv());
     }

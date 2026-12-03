@@ -377,6 +377,8 @@ pub struct EditDoc {
     /// The song's and comments' versions the file held at the last Save (or when it opened): anything newer is
     /// unsaved (explicit save, Leo 2026-12-03: the file changes only on File › Save, as in Logic and Pro Tools).
     saved_vv: (loro::VersionVector, loro::VersionVector),
+    /// Saves done since the project opened: the online copy goes up after each (crates/app push.rs watches it).
+    pub saves_done: u64,
     /// A part of the file outside the two docs changed since the last Save (versions, plug-in settings, the id).
     pub parts_changed: bool,
     /// Held while the hidden copy is written (the window's thread or a job): one writer, newest wins (`saves`).
@@ -551,7 +553,7 @@ impl EditDoc {
         let folded = read_only.is_none() && ed.fold_plan();
         let roots = roots_of(&ed.doc);
         let stem = path.file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_default();
-        Ok(EditDoc { ed, path: path.to_path_buf(), name: parts.name.clone().unwrap_or(stem), project: parts.project, plugins: Arc::new(parts.plugins), versions: crate::versions::drop_autos(parts.versions), peer_dir: None, peers_done: Default::default(), dirty: folded, behind: false, wrote: Arc::new(Mutex::new(stamp(path))), saves: Arc::default(), roots, held: None, was: vec![], version_plugins: Default::default(), recovered: None, read_only, saved_vv, parts_changed: false, copy_lock: Arc::default() })
+        Ok(EditDoc { ed, path: path.to_path_buf(), name: parts.name.clone().unwrap_or(stem), project: parts.project, plugins: Arc::new(parts.plugins), versions: crate::versions::drop_autos(parts.versions), peer_dir: None, peers_done: Default::default(), dirty: folded, behind: false, wrote: Arc::new(Mutex::new(stamp(path))), saves: Arc::default(), roots, held: None, was: vec![], version_plugins: Default::default(), recovered: None, read_only, saved_vv, saves_done: 0, parts_changed: false, copy_lock: Arc::default() })
     }
     pub fn song(&self) -> Rc<Song> { self.ed.song() }
     /// Records this session's peers (the song's and the comments') as this computer's in `data_dir`'s doc store, now
@@ -874,6 +876,7 @@ impl EditDoc {
     /// The file holds everything now: nothing is unsaved, and the hidden copy goes.
     fn mark_saved(&mut self) {
         self.saved_vv = (self.ed.doc.oplog_vv(), self.ed.comments.as_ref().map(|c| c.oplog_vv()).unwrap_or_default());
+        self.saves_done += 1;
         self.parts_changed = false;
         self.dirty = false;
         self.behind = false;
@@ -881,6 +884,9 @@ impl EditDoc {
         let _g = self.copy_lock.lock().unwrap();
         let _ = std::fs::remove_file(unsaved_path(&self.path));
     }
+    /// The song as the file holds it (its version vector at the last Save, or when it opened): all the online copy
+    /// takes (push.rs never sends unsaved edits).
+    pub fn saved_song_vv(&self) -> loro::VersionVector { self.saved_vv.0.clone() }
     /// Edits since the last Save (or since it opened): the window's edited dot, and the save question on Quit, Close
     /// and Restart. Agents' edits brought in count too.
     pub fn unsaved(&self) -> bool {

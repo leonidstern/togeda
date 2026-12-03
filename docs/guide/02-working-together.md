@@ -9,9 +9,9 @@ A new project in the Togeda app is yours alone, on your Mac. When you're
 ready, choose **Share › Put Online and Share**. See
 [Share](01-getting-started.md#share).
 
-Then your changes go online a few seconds after you stop, and at once when
-you save a version or send a review, so people with the link hear the newest
-version. Their comments come into your Chat within seconds. Offline for a
+Then each time you save (**Cmd+S**), what you saved goes online, so people
+with the link hear the newest version. Changes you haven't saved stay on your
+Mac. Their comments come into your Chat within seconds. Offline for a
 while? Your changes wait on your computer and go online when you're back.
 The info bar says **Online copy up to date**, **Sending…** or **Offline**.
 
