@@ -345,14 +345,15 @@ bright = { range = [200, 8000], unit = "Hz", default = 1800, curve = "log" }
 osc = { kind = "osc", shape = "square", freq = "freq", pw = 0.4 }
 amp = { kind = "env", gate = "gate", attack = 8, release = 300 }
 flt = { kind = "filter", input = "osc", cutoff = "bright * (0.4 + velocity)" }
-out = { kind = "gain", input = "flt * amp * 0.2" }
+dc  = { kind = "filter", type = "hp", input = "flt", cutoff = 20 }   # a pulse that isn't 0.5 carries DC
+out = { kind = "gain", input = "dc * amp * 0.08" }                  # voices add up: room for a chord
 ```
 
 - A MIDI device (`kind = "midi"`) changes the notes before the instrument: chords, echoes, transposing,
   humanizing, chance, arpeggios. It has no blocks: each `[[notes]]` rule turns every played note into notes
   (`pitch`, `velocity` 0..1, `delay` in beats, `length` in beats, `repeat` with `k` = 0.., `when` a
   condition), reading `note`, `velocity`, `k`, `rand` (0..1, new each time), `beat`, `bpm` and the knobs; a made note
-  lasts its `length`, or with none (0) ends as long after its start as the played note did. `[arp]` plays held notes one at a time (`order` up, down, updown, played,
+  lasts its `length`, or with none (0) ends as long after its start as the played note did. `[arp]` (alone, or after rules) plays held notes one at a time (`order` up, down, updown, played,
   random; `rate` in beats, `octaves`, `gate` 0..1 of a step). It goes on a MIDI track, before the instrument.
   `device test` reports what its test phrase became and any note that never ends.
 

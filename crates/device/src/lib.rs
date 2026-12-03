@@ -601,8 +601,13 @@ fn midi_rules(src: &str, doc: &toml::Table, params: &[Param]) -> Result<(Vec<Blo
         expr::rpn(&a, &|n: &str| namer(n, &pidx, &none)).map_err(|m| at(src, key, format!("{name}: {m}")))?;
         Ok((name.to_string(), a))
     };
-    let rules = doc.get("notes").and_then(Value::as_array).filter(|a| !a.is_empty())
-        .ok_or_else(|| "a MIDI device needs at least one `[[notes]]`: what each played note becomes".to_string())?;
+    // An arp alone plays the held notes as they are: one plain rule under it.
+    let plain = vec![Value::Table(toml::Table::new())];
+    let rules = match doc.get("notes").and_then(Value::as_array).filter(|a| !a.is_empty()) {
+        Some(r) => r,
+        None if doc.contains_key("arp") => &plain,
+        None => return Err("a MIDI device needs at least one `[[notes]]` or an `[arp]`: what each played note becomes".to_string()),
+    };
     if rules.len() > MAX_RULES { return Err(format!("{} [[notes]], at most {MAX_RULES}", rules.len())); }
     let mut blocks = Vec::new();
     for r in rules {
@@ -651,8 +656,8 @@ pub fn look_params(params: &[Param], groups: &[(String, Vec<String>)]) -> Vec<lo
 fn namer(n: &str, pidx: &BTreeMap<&str, usize>, bidx: &BTreeMap<&str, usize>) -> Option<String> {
     match n { "in" => Some("i".into()), "sidechain" => Some("s".into()), "sr" => Some("sr".into()), "beat" => Some("beat".into()),
         "left" | "right" | "channel" | "bpm" if !bidx.contains_key(n) && !pidx.contains_key(n) => Some(match n { "left" => "il", "right" => "ir", "bpm" => "bpm", _ => "ch" }.into()),
-        // An instrument's voice names, unless a block took the name (read() lets that only in an effect).
-        "note" | "freq" | "velocity" | "gate" | "pressure" | "slide" | "voice" | "voices" | "k" | "rand" if !bidx.contains_key(n) => Some(match n {
+        // An instrument's voice names, unless a block or knob took the name (read() lets that only in an effect).
+        "note" | "freq" | "velocity" | "gate" | "pressure" | "slide" | "voice" | "voices" | "k" | "rand" if !bidx.contains_key(n) && !pidx.contains_key(n) => Some(match n {
             "voice" => "vi".into(), "voices" => "vc".into(), n => format!("v{}", &n[..1]) }),
         n => pidx.get(n).map(|i| format!("p{i}")).or_else(|| bidx.get(n).map(|i| format!("n{i}"))) }
 }
@@ -874,6 +879,9 @@ env = { kind = "follower", input = "sidechain", attack = 5, release = 120 }
         assert!(ms.program(None).contains("il ir + k2 / il ir - k1 k2 ch * - * +"), "{}", ms.program(None));
         let e = read("name = \"X\"\n[blocks]\nout = { kind = \"gain\", input = \"mid\" }\n").unwrap_err();
         assert!(e.contains("`left` and `right`") && e.contains("channel"), "{e}");
+        // A knob named like a note's name in an effect is the knob.
+        let k = read("name = \"X\"\n[params]\nnote = { range = [0, 1], default = 0.5 }\n[blocks]\nout = { kind = \"gain\", input = \"in * note\" }\n").unwrap();
+        assert!(k.program(None).contains("in 0 i p0 *"), "{}", k.program(None));
         // A block named `left` from before keeps its name.
         let old = read("name = \"X\"\n[blocks]\nleft = { kind = \"gain\" }\nout = { kind = \"gain\", input = \"left\" }\n").unwrap();
         assert!(old.program(None).contains("in 0 n0"), "{}", old.program(None));
@@ -963,6 +971,9 @@ rate = 0.25
         assert!(p.contains("kind midi\n") && p.contains("node rule 1\nin 0 vn\nin 1 vv\nin 2 k0\nin 3 k1\nin 4 k0\nnode rule 3\n"), "{p}");
         assert!(p.contains("node arp updown\nin 0 k0.25\nin 1 k1\nin 2 k0.5\n") && !p.contains("\noutput "), "{p}");
         assert!(read("name = \"X\"\nkind = \"midi\"\n").unwrap_err().contains("at least one"));
+        // An arp needs no rule of its own: the notes go through as played.
+        let arp = read("name = \"X\"\nkind = \"midi\"\n[arp]\norder = \"up\"\n").unwrap().program(None);
+        assert!(arp.contains("node rule 1\nin 0 vn\nin 1 vv\nin 2 k0\nin 3 k1\nin 4 k0\nnode arp up\n"), "{arp}");
         assert!(read("name = \"X\"\nkind = \"midi\"\n[[notes]]\npitch = \"freq\"\n").unwrap_err().contains("unknown name `freq`"));
         // A rule's own length in beats: a strum's notes ring on together, past the played one.
         let strum = read("name = \"X\"\nkind = \"midi\"\n[[notes]]\nlength = 2\n").unwrap();
