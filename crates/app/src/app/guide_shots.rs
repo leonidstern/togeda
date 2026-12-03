@@ -374,6 +374,7 @@ fn some_plugins(sh: &mut Shooter) -> Result<()> {
     };
     let list = vec![
         pd("vst3:proq4", "VST3", "Pro-Q 4", "FabFilter", "Effect", "Fx|EQ"),
+        pd("au:proq4", "AU", "Pro-Q 4", "FabFilter", "Effect", "Fx|EQ"),
         pd("vst3:proc2", "VST3", "Pro-C 2", "FabFilter", "Effect", "Fx|Dynamics"),
         pd("vst3:prol2", "VST3", "Pro-L 2", "FabFilter", "Effect", "Fx|Dynamics"),
         pd("vst3:vvv", "VST3", "ValhallaVintageVerb", "Valhalla DSP", "Effect", "Fx|Reverb"),
@@ -382,6 +383,15 @@ fn some_plugins(sh: &mut Shooter) -> Result<()> {
         pd("au:aureverb", "AU", "AUMatrixReverb", "Apple", "Effect", ""),
         pd("vst3:diva", "VST3", "Diva", "u-he", "Instrument", "Instrument|Synth"),
         pd("vst3:pianoteq", "VST3", "Pianoteq 8", "Modartt", "Instrument", "Instrument|Piano"),
+        pd("vst3:decap", "VST3", "Decapitator", "Soundtoys", "Effect", "Fx|Distortion"),
+        pd("vst3:echoboy", "VST3", "EchoBoy", "Soundtoys", "Effect", "Fx|Delay"),
+        pd("vst3:ozone", "VST3", "Ozone 11 Maximizer", "iZotope", "Effect", "Fx|Mastering"),
+        pd("vst3:neutron", "VST3", "Neutron 4", "iZotope", "Effect", "Fx|EQ"),
+        pd("au:cla76", "AU", "CLA-76", "Waves", "Effect", "Fx|Dynamics"),
+        pd("au:cla2a", "AU", "CLA-2A", "Waves", "Effect", "Fx|Dynamics"),
+        pd("au:omnisphere", "AU", "Omnisphere", "Spectrasonics", "Instrument", "Instrument|Synth"),
+        pd("au:keyscape", "AU", "Keyscape", "Spectrasonics", "Instrument", "Instrument|Piano"),
+        pd("au:aulowpass", "AU", "AULowpass", "Apple", "Effect", ""),
     ];
     sh.with_browser(|b, cx| {
         b.library().update(cx, |l, cx| { l.plugins = list; l.app = true; cx.notify(); });
@@ -391,6 +401,10 @@ fn some_plugins(sh: &mut Shooter) -> Result<()> {
 fn browser_plugins(sh: &mut Shooter, _: &Ids) -> Result<()> {
     some_plugins(sh)?;
     sh.with_browser(|b, cx| b.show_for_picture(Some((editor_core::plugin_filters::Which::Kind, "Audio Effects")), None, cx))
+}
+fn collections_browser(sh: &mut Shooter, _: &Ids) -> Result<()> {
+    some_plugins(sh)?;
+    sh.with_browser(|b, cx| b.collections_for_picture(&[("FabFilter", "Pro-Q 4", 0), ("FabFilter", "Pro-C 2", 0), ("Valhalla DSP", "ValhallaVintageVerb", 0), ("u-he", "Diva", 1), ("FabFilter", "Pro-L 2", 3)], 0, cx))
 }
 fn browser_sounds(sh: &mut Shooter, _: &Ids) -> Result<()> {
     some_plugins(sh)?;
@@ -585,6 +599,7 @@ fn shots() -> Vec<Shot> {
     vec![
         shot("arrangement", "Arrangement View, the Bass clip selected", None, &["click:900,240", "move:1100,700"]),
         shot("browser-plugins", "The browser's plug-ins, Audio Effects picked in Kind", Some((0.0, 52.0)), &["move:700,820"]).crop(560, 1300).after(browser_plugins),
+        shot("collections-browser", "The Favorites collection in the browser", Some((0.0, 52.0)), &["move:700,820"]).crop(560, 900).after(collections_browser),
         shot("browser-sounds", "Diva's presets inside the browser's list", Some((0.0, 52.0)), &["move:700,820"]).crop(560, 1300).after(browser_sounds),
         shot("inserts", "Track headers with inserts", Some((280.0, 104.0)), &[]),
         shot("clip-view", "Clip View of the Bass clip", Some((0.0, 533.0)), &["click:27,25", "click:800,240", "move:1100,400"]),

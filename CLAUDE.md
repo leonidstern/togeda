@@ -275,10 +275,12 @@ follow, add one line here in the same PR.
   and the roll's fields (fill-3 fields, no black lines, debossed dividers via `kit::groove`); Session View not (P-d).
 - A selected track is lit as in Live: its header (fill-2 twice) and its lane (fill-3) a step lighter (Leo 2026-12-03,
   "selecting track should be more visible", look 1).
-  Browser rows are R5 (Leo 2026-12-03, "r5" on the lab's browser row options): separated pills, `kit::ListRow::pill()`,
-  a step (sp 1) apart, fill-2 at rest, fill-3 selected (title Medium), the pointer a subtle lift, a 2 px bar in the row's
-  color down the left (a section's color, a plug-in's first Collection; blue when selected); lines that only say
-  something (What::Note) stay plain. Other lists keep the plain ListRow.
+  Browser layout (Leo 2026-12-03, "do 2, but list imo should be much smaller" on the browser declutter page, replacing
+  the Bitwig icon row and the R5 pills): Live 12's sidebar of names (Sources, then the five Collections with counts;
+  right-click Rescan Plug-ins / Rename Collection…) beside the results at the same 280 px, filters as chips (+ Filter),
+  no "Plug-ins" head or "ready" line, Racks only when there are some, a plug-in's format only when it's there twice,
+  projects one line (Open / "2 h"), the preview bar only in My Library and inside a plug-in. Rows are
+  `kit::ListRow::compact()`: 18 px, 12 px words, fill-3 selected (Medium), the 2 px color bar kept, rows touching.
 - The arrow cursor on buttons and controls, as on a Mac (Leo 2026-12-02, recs of the UI map); the pointing hand
   only on links. A muted or Inactive track's clips fade like a muted clip; selected time is solid light blue
   inside clips, under the waveform.
