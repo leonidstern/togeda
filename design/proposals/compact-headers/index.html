@@ -1,0 +1,161 @@
+<title>Compact track headers</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500&display=swap" rel="stylesheet">
+<style>
+/* VOICE work: a design review page for Leo, read on a phone
+   IDEA the arrangement itself: each option is a real slice of Togeda's timeline, drawn at true size with its tokens
+   PICTURE the mock timelines, headers left and clips right, same three tracks in every option
+   COLOUR the app's own dark tokens; blue only for on/selected, yellow number, red arm
+   TYPE Inter 400/500 only
+   LAYOUT title and pick on top, then one band per option: mock left, notes right; stacked on a phone */
+:root{color-scheme:dark;--page:#1c1c1e;--bg:#111113;--f1:#252527;--f2:#2e2e30;--f22:#3f3f41;--f3:#474749;--fg:rgba(255,255,255,.88);--fg2:rgba(255,255,255,.6);--fg3:rgba(255,255,255,.36);--acc:#0a84ff;--warn:#ffd60a;--danger:#ff453a;--level:#30d158}
+*{box-sizing:border-box;min-width:0}
+body{background:var(--bg);color:var(--fg);font:15px/1.5 Inter,system-ui,sans-serif;margin:0;overflow-x:clip}
+.band{padding-block:28px;padding-left:max(5vw,16px,env(safe-area-inset-left,0px));padding-right:max(5vw,16px,env(safe-area-inset-right,0px));max-width:1320px;margin:0 auto}
+h1{font-size:34px;line-height:1.08;letter-spacing:-.02em;font-weight:500;margin:0 0 10px}
+h2{font-size:20px;font-weight:500;margin:0 0 6px;letter-spacing:-.01em}
+p{margin:0 0 10px;max-width:68ch;color:var(--fg2)}
+p b,li b{color:var(--fg);font-weight:500}
+.rec{display:inline-block;background:var(--acc);color:#fff;font-size:12px;font-weight:500;padding:1px 7px;border-radius:2px;margin-left:8px;vertical-align:3px}
+.opt{display:grid;grid-template-columns:auto minmax(0,1fr);gap:28px;align-items:start;border-top:1px solid #000;padding-top:28px;margin-top:28px}
+@media(max-width:900px){.opt{grid-template-columns:minmax(0,1fr);gap:14px}}
+.scroll{overflow-x:auto}
+ul{margin:0 0 10px;padding-left:18px;color:var(--fg2)}li{margin:2px 0}
+.refs{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,300px),1fr));gap:20px;margin-top:18px}
+.refs figure{margin:0}.refs img{display:block;border-radius:2px;width:100%;height:auto}
+figcaption{font-size:13px;color:var(--fg2);margin-top:6px}
+/* the mock: true app sizes */
+.mock{font-family:Inter,sans-serif;background:var(--page);display:inline-block;border-radius:2px;overflow:hidden;font-size:11px}
+@media(min-width:1000px){.mock{zoom:1.5}}
+.row{display:flex;position:relative}
+.row+.row{box-shadow:inset 0 1px 0 rgba(0,0,0,.55)}
+.hd{position:relative;background:var(--f2);flex:none}
+.hd.sel{background:var(--f22)}
+.lane{position:relative;width:200px;background:var(--page);flex:none;box-shadow:inset 1px 0 0 rgba(0,0,0,.6)}
+.lane.sel{background:#29292b}
+.clip{position:absolute;top:1px;bottom:1px;border-radius:0;overflow:hidden}
+.clip i{position:absolute;left:0;right:0;top:0;height:13px;font-style:normal;font-size:10px;color:#1c1c1e;padding:0 4px;line-height:13px;white-space:nowrap}
+.clip svg{position:absolute;left:0;top:13px;width:100%;height:calc(100% - 13px)}
+.strip{position:absolute;left:4px;top:6px;bottom:6px;width:4px;border-radius:1px}
+.ab{position:absolute;display:flex;align-items:center;justify-content:center;border-radius:1px;background:var(--f3);color:var(--fg);font-weight:500;font-size:11px;white-space:nowrap;line-height:1}
+.ab.num{background:var(--warn);color:#1c1c1e}
+.ab.solo{background:var(--acc);color:#fff}
+.ab.arm::after{content:"";width:8px;height:8px;border-radius:50%;background:var(--danger)}
+.ab.armon{background:var(--danger)}.ab.armon::after{content:"";width:8px;height:8px;border-radius:50%;background:#fff}
+.ab.val{font-weight:400;font-variant-numeric:tabular-nums}
+.ab.sel{justify-content:space-between;padding:0 5px;font-weight:400;color:var(--fg2)}
+.ab.sel b{font-weight:400;color:var(--fg)}
+.ab.sel::after{content:"";border:3px solid transparent;border-top:4px solid var(--fg2);margin-top:4px;margin-left:4px}
+.ab.seg{background:var(--f22);gap:2px;padding:2px;justify-content:stretch}
+.ab.seg span{flex:1;display:flex;align-items:center;justify-content:center;height:100%;border-radius:1px;font-size:10px;color:var(--fg2)}
+.ab.seg span.on{background:var(--f3);color:var(--fg)}
+.ab.chat{background:var(--f3)}
+.ab.chat::before{content:"";width:9px;height:6px;border:1px solid var(--fg2);border-radius:2px}
+.name{position:absolute;font-size:12px;font-weight:500;color:var(--fg);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;line-height:18px}
+.fold{position:absolute;width:0;height:0;border:4px solid transparent;border-top:5px solid var(--fg2)}
+.fold.closed{border-top-color:transparent;border-left:5px solid var(--fg2);border-right:0}
+.ins{position:absolute;height:16px;background:var(--f1);border-radius:1px;display:flex;align-items:center;font-size:11px;color:var(--fg);white-space:nowrap;overflow:hidden;padding-left:16px}
+.ins::before{content:"";position:absolute;left:5px;top:5px;width:6px;height:6px;border-radius:1px;background:var(--acc)}
+.ins.off::before{background:none;box-shadow:inset 0 0 0 1px var(--fg3)}
+.ins em{font-style:normal;margin-left:auto;padding-right:5px;font-size:10px;color:var(--fg3)}
+.plus{position:absolute;font-size:11px;color:var(--fg3);line-height:16px}
+.fxline{position:absolute;height:18px;display:flex;align-items:center;gap:3px;font-size:10px;white-space:nowrap;overflow:hidden}
+.fxline span{background:var(--f1);border-radius:1px;padding:0 5px;line-height:16px;color:var(--fg)}
+.fxline span.more{background:none;color:var(--fg2);padding:0 2px}
+.fxline span.add{background:none;color:var(--fg3);padding:0 2px}
+.meter{position:absolute;top:6px;bottom:6px;width:5px;background:#18181a;border-radius:1px;overflow:hidden}
+.meter::after{content:"";position:absolute;left:0;right:0;bottom:0;height:var(--m,0%);background:var(--level)}
+.small{font-size:11px;color:var(--fg3);margin-top:6px}
+.tag{display:inline-block;font-size:12px;color:var(--fg2);border:1px solid var(--f3);border-radius:2px;padding:0 6px;margin-right:6px}
+</style>
+
+<div class="band">
+  <h1>Compact track headers</h1>
+  <p>Three ways to make Togeda's track headers as tight as Live's. Each mock is drawn at the app's real sizes and colors, with the same three tracks: Kick (playing, soloed), Bass (selected, armed) and a long name that cuts to one line, as the truncation work does.</p>
+  <p><b>My pick: 1, Live grid.</b> Same 260 px width and 64 px height as now, but every control sits on Live's 3-column grid, Output comes into the header, and a taller track shows more rows (Input, monitoring, every plug-in) the way Live does.</p>
+</div>
+
+<div class="band" id="opts"></div>
+
+<div class="band">
+  <h2 id="reference">For reference</h2>
+  <div class="refs">
+    <figure><img src="now.png" alt="Togeda's current track headers"><figcaption>Togeda now (from the guide): chat and arm on the name line, plug-ins one per line, number, S, 0.0 and C on the right. Headers grow with their plug-ins; Input and Output live in the right-click menu.</figcaption></figure>
+    <figure><img src="live.png" alt="Ableton Live's track headers"><figcaption>Live: name, then Output, routing tap, In/Auto/Off and Input in one column, number, S and arm over volume and pan in another.</figcaption></figure>
+  </div>
+</div>
+
+<script>
+{
+const C={sand:'#d9a066',sea:'#7ab8aa',lav:'#aa9cd4'};
+const tracks=[
+  {name:'Kick',color:C.sand,num:'1',solo:true,arm:false,vol:'0.0',pan:'C',fx:['EQ Eight','Glue Comp'],out:'Main',inp:'In 1-2',mon:2,meter:62},
+  {name:'Bass',color:C.sea,num:'2',solo:false,arm:true,sel:true,vol:'−4.5',pan:'12L',fx:['Omnisphere','Pro-Q 3','Saturn 2','Pro-C 2'],out:'Drums Bus',inp:'None',mon:1,midi:true,meter:40},
+  {name:'Lead Synth Doubled Octave Up',color:C.lav,num:'3',solo:false,arm:false,vol:'−9.0',pan:'C',fx:[],out:'Main',inp:'None',mon:2,meter:18},
+];
+const box=(x,y,w,h,cls,html='')=>`<div class="ab ${cls}" style="left:${x}px;top:${y}px;width:${w}px;height:${h}px">${html}</div>`;
+const sel=(x,y,w,label,val)=>box(x,y,w,18,'sel',`<span>${label} <b>${val}</b></span>`);
+const seg=(x,y,w,on)=>box(x,y,w,18,'seg',['In','Auto','Off'].map((s,i)=>`<span class="${i==on?'on':''}">${s}</span>`).join(''));
+const meter=(x,t)=>`<div class="meter" style="left:${x}px;--m:${t.meter}%"></div>`;
+const strip=t=>`<div class="strip" style="background:${t.color}"></div>`;
+function wave(seed){let s=seed,d='M0 50';for(let i=0;i<=100;i+=2){s=s*16807%2147483647;const a=8+(s%40);d+=` L${i} ${50-a}`}for(let i=100;i>=0;i-=2){s=s*16807%2147483647;const a=8+(s%40);d+=` L${i} ${50+a}`}return `<svg viewBox="0 0 100 100" preserveAspectRatio="none"><path d="${d}Z" fill="rgba(0,0,0,.55)"/></svg>`}
+function notes(seed){let s=seed,r='';for(let i=0;i<12;i++){s=s*16807%2147483647;r+=`<rect x="${i*8+1}" y="${10+(s%70)}" width="6" height="7" fill="rgba(0,0,0,.6)"/>`}return `<svg viewBox="0 0 100 100" preserveAspectRatio="none">${r}</svg>`}
+function lane(t,h,i){
+  const clips=[[6,92],[104,90]];
+  return `<div class="lane ${t.sel?'sel':''}" style="height:${h}px">${clips.map(([x,w],k)=>`<div class="clip" style="left:${x}px;width:${w}px;background:${t.color}"><i>${t.name}</i>${t.midi?notes(7+i*3+k):wave(11+i*5+k)}</div>`).join('')}</div>`;
+}
+const ctlR=(t,x,y)=>box(x,y,30,18,'num',t.num)+box(x+32,y,28,18,t.solo?'solo':'','S')+box(x+62,y,28,18,t.arm?'armon':'arm');
+const valR=(t,x,y)=>box(x,y,44,18,'val',t.vol)+box(x+46,y,44,18,'val',t.pan);
+
+/* 1. Live grid: W 260. Left column 16..150, right grid 156..246, meter 250. Rows on 20 px: 4, 24, 44, 64, 84. */
+function live(t,h){
+  let s=strip(t)+`<div class="fold" style="left:15px;top:10px"></div>`+`<div class="name" style="left:27px;top:4px;width:97px">${t.name}</div>`+box(128,4,22,18,'chat');
+  s+=ctlR(t,156,4)+valR(t,156,24);
+  s+=sel(16,24,134,'Out',t.out);
+  if(h<84){
+    s+=`<div class="fxline" style="left:16px;top:44px;width:134px">${t.fx.length?t.fx.slice(0,2).map(f=>`<span>${f}</span>`).join('')+(t.fx.length>2?`<span class="more">+${t.fx.length-2}</span>`:''):'<span class="add">+ Add Plug-in</span>'}</div>`;
+    if(!t.midi)s+=seg(156,44,90,t.mon);
+  }else{
+    s+=sel(16,44,134,'In',t.midi?'All MIDI':t.inp)+seg(156,44,90,t.mon);
+    t.fx.forEach((f,k)=>s+=`<div class="ins" style="left:16px;top:${66+k*18}px;width:230px">${f}${k==0&&t.midi?'<em>inst</em>':''}</div>`);
+    s+=`<div class="plus" style="left:22px;top:${66+t.fx.length*18}px">+ Add Plug-in</div>`;
+  }
+  return s+meter(250,t);
+}
+/* 2. One row: W 220, H 26. Strip, fold, name, number/S/arm, volume, meter. Taller = option 1's rows. */
+function one(t,h){
+  let s=`<div class="strip" style="background:${t.color};top:4px;bottom:4px"></div>`+`<div class="fold closed" style="left:16px;top:9px"></div>`+`<div class="name" style="left:26px;top:4px;width:66px">${t.name}</div>`;
+  s+=box(94,4,24,18,'num',t.num)+box(120,4,22,18,t.solo?'solo':'','S')+box(144,4,22,18,t.arm?'armon':'arm')+box(168,4,40,18,'val',t.vol);
+  return s+`<div class="meter" style="left:211px;top:4px;bottom:4px;--m:${t.meter}%"></div>`;
+}
+/* 3. Tidy the current: W 260, plug-ins stay one per line; arm and chat join the right grid; I/O as one quiet line. */
+function tidy(t,h){
+  let s=strip(t)+`<div class="name" style="left:16px;top:4px;width:134px">${t.name}</div>`;
+  s+=ctlR(t,156,4)+valR(t,156,24)+box(156,44,44,18,'chat')+box(202,44,44,18,'sel',`<b>${t.out=='Main'?'Main':'Bus'}</b>`);
+  t.fx.forEach((f,k)=>s+=`<div class="ins" style="left:16px;top:${24+k*18}px;width:134px">${f}</div>`);
+  s+=`<div class="plus" style="left:22px;top:${24+t.fx.length*18}px">+ Add Plug-in</div>`;
+  return s+meter(250,t);
+}
+const tidyH=t=>Math.max(64,24+t.fx.length*18+22);
+function mock(fn,W,hs){return `<div class="scroll"><div class="mock">${tracks.map((t,i)=>`<div class="row"><div class="hd ${t.sel?'sel':''}" style="width:${W}px;height:${hs(t,i)}px">${fn(t,hs(t,i))}</div>${lane(t,hs(t,i),i)}</div>`).join('')}</div></div>`}
+
+const opts=[
+  {n:1,title:'Live grid',rec:true,mock:mock(live,260,(t,i)=>i==1?66+t.fx.length*18+22:64),
+   body:`<p><b>Same size as now, Live's order.</b> The name is one line with the fold arrow and chat button. On the right, Live's grid: number, S, arm, then volume and pan. Output moves out of the right-click menu into the header. Plug-ins become one line at 64 px.</p>
+   <ul><li>A taller track shows more rows, as in Live: Input, In/Auto/Off monitoring, then every plug-in one per line. Bass is opened up to show it. The arrow before the name opens and closes those rows, as Live's does.</li>
+   <li>Headers stop growing because of their plug-ins at the default height. Each track keeps the height you give it.</li>
+   <li>Arm moves from the name line into the grid, next to S. MIDI tracks skip monitoring.</li></ul>`},
+  {n:2,title:'One row',mock:mock(one,220,()=>26),
+   body:`<p><b>Live's smallest track height, as a new default.</b> One 26 px row: color line, fold, name, number, S, arm and volume, then the meter. Pan, Output and plug-ins show when you make the track taller (then it's option 1's rows).</p>
+   <ul><li>About twice as many tracks fit on screen. The header is 220 px, so the timeline gets 40 px more.</li>
+   <li>Short names only (about 9 letters before the cut), and plug-ins show only in Track View until you open the track up.</li>
+   <li>Needs a new track height token (26) beside track 64.</li></ul>`},
+  {n:3,title:'Tidy the current',mock:mock(tidy,260,tidyH),
+   body:`<p><b>Smallest change.</b> The name gets the full left column on one line. Plug-ins stay one per line and still grow the header. Arm and chat join the right grid, and a third grid row shows chat and Output.</p>
+   <ul><li>Nothing moves to Track View. A track with 4 plug-ins is still 112 px tall.</li>
+   <li>Not as tight as Live: the plug-in list sets the height, not you.</li></ul>`},
+];
+document.getElementById('opts').innerHTML=opts.map(o=>`<section class="opt"><div>${o.mock}</div><div><h2 id="option-${o.n}">${o.n}. ${o.title}${o.rec?'<span class="rec">Recommended</span>':''}</h2>${o.body}</div></section>`).join('').replace('class="opt"','class="opt" style="border-top:0;margin-top:0;padding-top:0"');
+}
+</script>
