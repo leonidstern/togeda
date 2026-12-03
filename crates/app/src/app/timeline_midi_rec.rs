@@ -67,6 +67,7 @@ impl Timeline {
     pub(in crate::app) fn qwerty_play(&mut self, key: &str, d: [u8; 3], cx: &mut Context<Self>) {
         // A note off goes to the track its key's note on went to, even when the armed or selected track changed since
         // and another key plays the same pitch elsewhere.
+        let key = editor_core::qwerty::norm(key); // "semicolon" down, ";" from release_all: one name
         let on = d[0] & 0xf0 == 0x90 && d[2] > 0;
         let held = if on { None } else { self.qwerty_tracks.iter().position(|(k, _)| k == key).map(|i| self.qwerty_tracks.remove(i).1) };
         let Some(track) = held.or_else(|| self.midi_target(cx)) else {

@@ -37,8 +37,8 @@ impl Default for Qwerty {
     fn default() -> Self { Qwerty { base: 60, vel: 100, held: vec![] } }
 }
 
-/// The key's name as GPUI reports it, in the table's spelling.
-fn norm(key: &str) -> &str {
+/// The key's name as GPUI reports it, in the table's spelling (also how held notes are named).
+pub fn norm(key: &str) -> &str {
     match key { "semicolon" => ";", "quote" | "apostrophe" => "'", k => k }
 }
 

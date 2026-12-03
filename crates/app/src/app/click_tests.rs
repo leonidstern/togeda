@@ -204,6 +204,26 @@ fn same_pitch_notes_on_two_tracks_each_get_their_note_off(cx: &mut TestAppContex
     assert!(t.read_with(cx, |t, _| t.qwerty_tracks.is_empty()), "and A's to A");
 }
 
+/// A key GPUI names otherwise than the keyboard's table (semicolon, ";") still lets go on its own track when the
+/// keyboard is turned off after the armed track changed (CodeRabbit on #644).
+#[gpui::test]
+fn turning_the_keyboard_off_lets_go_on_each_keys_own_track(cx: &mut TestAppContext) {
+    let (t, doc, cx, _dir) = open(cx);
+    let (mut a, mut b) = (String::new(), String::new());
+    doc.update(cx, |d, cx| d.write("Add MIDI Tracks", cx, |e| { a = e.add_midi_track("A", None, None); b = e.add_midi_track("B", None, None); }));
+    cx.run_until_parked();
+    cx.update(|w, _| w.activate_window());
+    cx.run_until_parked();
+    t.update(cx, |t, _| t.qwerty = Some(Default::default()));
+    let id = a.clone();
+    t.update(cx, |t, cx| t.mix.update(cx, |m, _| m.armed = Some(id)));
+    assert!(matches!(t.update(cx, |t, cx| t.qwerty_down("semicolon", cx)), Some(editor_core::qwerty::Press::Note(_))));
+    let id = b.clone();
+    t.update(cx, |t, cx| t.mix.update(cx, |m, _| m.armed = Some(id)));
+    t.update(cx, |t, cx| t.toggle_qwerty(cx));
+    assert!(t.read_with(cx, |t, _| t.qwerty_tracks.is_empty()), "the note-off found A's note, not B");
+}
+
 /// A step chord still held when the window goes behind moves step input on a step, as its key-ups would have
 /// (CodeRabbit on #644).
 #[gpui::test]
