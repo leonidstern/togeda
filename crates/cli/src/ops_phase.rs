@@ -96,10 +96,15 @@ pub fn read_pair(a: &[f32], b: &[f32], max_lag: usize) -> Pair {
         for i in *s..e { ar[i - s] = a[i] as f64; }
         for i in bs..be { br[i - bs + shift] = b[i] as f64; }
         ea += energy(&a[*s..e]);
+        // running sums of b² over the block's wide range, so each lag's energy is one subtraction, not a rescan
+        let mut pre = Vec::with_capacity(be - bs + 1);
+        pre.push(0.0f64);
+        for v in &b[bs..be] { let t = pre[pre.len() - 1] + (*v as f64) * (*v as f64); pre.push(t); }
         for (j, x) in ebk.iter_mut().enumerate() {
             let k = j as i64 - lag as i64;
             let (from, to) = ((*s as i64 + k).max(0) as usize, ((e as i64 + k).max(0) as usize).min(b.len()));
-            if from < to { *x += energy(&b[from..to]); }
+            let (from, to) = (from.clamp(bs, be), to.clamp(bs, be));
+            if from < to { *x += (pre[to - bs] - pre[from - bs]).max(0.0); }
         }
         fft(&mut ar, &mut ai, false); fft(&mut br, &mut bi, false);
         // conj(A)·B: its inverse at k is Σ a[i]·b[i+k].
