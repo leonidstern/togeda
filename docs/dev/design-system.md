@@ -57,7 +57,12 @@ offscreen shots, Linux). Keep wide colors for signals that should glow; track co
    Display), bundled with the app and the web. The web's `--font-sans` and the native `theme::font_family()` pick the
    same; never name another font. Six sizes: 10, 11, 12, 13 (body), 15
    (titles), 22, and 7 (`nano`) only for a name drawn inside a piano-roll note. Line height 1.35 (GPUI's own default, 1.618, is too loose: the root sets `theme::LEADING`). Regular
-   (400) and Medium (500) only, never Semibold or Bold.
+   (400) and Medium (500) only, never Semibold or Bold. Numbers (Leo 2026-12-03, "use tabular numbers, do apple
+   tricks for fonts and numbers"): every text has Inter's tabular digits (`tnum`, `theme::features()`), so a changing
+   or stacked number (counter, dB, pan, BPM, track numbers, counts, times) never shifts; a window root sets them with
+   `.ui_type()` (family and features) and painted text with `theme::ui_font()`, never its own `font_family` or
+   `font_features`. A number's sign is the true minus (−, U+2212, as wide as + and the digits), never a hyphen:
+   `editor_core::typo::signed` / `minus`, never format's `{:+}`.
 6. **Lines.** Edges, icons (`svg.icon.stroke`) and drop marks are 1 px; the accent outline round a selected Session
    slot is 1.5 px. One knob drawing everywhere (the plug-in knob). Debossed lines (`kit::groove`, the timeline's and
    the piano roll's grid): a line across is a dark device pixel over a light one; a line down is the dark pixel alone,
@@ -84,7 +89,8 @@ page before and after.
 `node .github/ds-check.mjs` reads the files (no build, about a second) and fails on:
 
 - GPUI (`crates/app/src`): a `0xRRGGBB` color or `rgb(…)` outside `theme.rs`; `px(<number>)` outside `kit/`;
-  `theme::sp()` off whole pixels; a font named anywhere but `theme::font_family()`; a font weight other than NORMAL or MEDIUM; a corner that isn't `R1`, `R2` or
+  `theme::sp()` off whole pixels; a font named anywhere but `theme::font_family()`; `.font_family(` or
+  `.font_features(` outside theme.rs (roots use `.ui_type()`); a format's `{:+}` sign (also in crates/editor_core); a font weight other than NORMAL or MEDIUM; a corner that isn't `R1`, `R2` or
   `round()`; GPUI's presets (`rounded_md()`, `shadow_lg()`, `text_sm()`, `p_2()`, `gap_4()`); "Master",
   "Togeda Bridge" or British spellings in a string.
 - Web (`web/src`, except the dev pages): Semibold or Bold; corners over 2 px (`rounded-lg`, `rounded-[4px]`,
