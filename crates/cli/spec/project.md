@@ -17,8 +17,9 @@ Output and errors
   its code: 2 usage, 3 not_found, 4 locked, 5 busy, 1 failed.
 - G-2: `--json` (anywhere in the line) answers on stdout with one line `{"ok":true,"command":<word>,"result":<r>}`.
   A write command adds `"changes":[<line>…]` (G-9). A read adds no `changes`.
-- G-3: A failure under `--json` answers on stdout `{"ok":false,"command":<word>,"error":<words>,"code":<code>}` and
-  exits with the code's number. `togeda schema error` describes exactly this shape.
+- G-3: A failure under `--json` answers on stdout `{"ok":false,"command":<word>,"error":<words>,"code":<code>,"hint":<what
+  to do next for that code>}` and exits with the code's number. `togeda schema error` describes exactly this shape.
+  Without `--json` the words alone go to stderr, one line.
 - G-4: A panic answers "togeda: internal error" (in the envelope under `--json`, code failed), exit 1.
 - G-5: Usage errors (exit 2): an unknown command (`no command "x": togeda help`), a command without its project
   (`usage: togeda <usage>`), a missing required word, a bad flag value whose message starts with `--flag:`.
@@ -253,6 +254,10 @@ Like: Logic's "Import Alternatives"; Togeda's Combine into One Project.
   (exit 3) and names the known ones.
 - SCH-2: The error schema's `code` enum is usage, not_found, locked, busy, failed with their exit numbers, and its
   words match this product: locked is "bars the person locked from Claude on their sections".
+- SCH-3: `schema commands` prints `{globalFlags, exitCodes, commands}`: every command of `togeda help` with its usage,
+  help, `write` (null outside the op tables), `args` (name, required, repeats), `flags` (name, value, required),
+  literal `words` and `alternatives`; `exitCodes` has each code's exit number and hint. `schema commands <name>` prints
+  that command alone (both lines for `watch`); an unknown name is usage (exit 2).
 
 ## guide
 
@@ -478,6 +483,7 @@ answers files in `.togeda-inbox/` with `<id>.done`.
 | ALT-1..6 | integration | list empty, new, new same name, --alt edit, rename, unknown op, --dry-run |
 | FOLD-1..4 | integration | "Beat" and "Beat v2" (--force) with the same WAV and one more; --dry, --dry-run, real fold; check .Trash, Alternatives, Audio Files |
 | SCH-1, SCH-2 | integration | schema error/plan/none/info; grep "Plan row" absent |
+| SCH-3, G-3 | integration | schema commands lists every op with its flags; trim's --slip; one command; a failure's hint |
 | GUIDE-1..3 | integration | guide, --sections, a known heading word, an unknown word |
 | ABRIEF-1..3 | integration | agent-brief, --full, TOGEDA_BRIEF=full; HOME untouched |
 | BRIEF-1..4 | integration | empty, text, --add, --file, missing file, same text, --dry-run |

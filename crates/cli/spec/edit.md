@@ -30,7 +30,7 @@ hits, quantize-audio, time, tempo, section, scene, warp, mix, send, auto, export
 - COM-10: `--dry-run` prints `would change:` and one line per change (`+ …`, `- …`, `~ what: a → b`), or `would
   change nothing`, and writes nothing: not the .togeda, not Backups, not Audio Files.
 - COM-11: `--json` prints `{"ok":true,"command":…,"result":…,"changes":[…]}` (`"dryRun":true` with --dry-run);
-  failures print `{"ok":false,"command","error","code"}` on stdout with the same exit code. For these commands
+  failures print `{"ok":false,"command","error","code","hint"}` on stdout with the same exit code. For these commands
   `result` is the plain text as a string, except `scene list` (an array).
 - COM-12: A write whose changes reach bars of a section locked from Claude fails with `bars … are locked from
   Claude …; nothing saved`, exit 4.
@@ -355,6 +355,22 @@ Like: Bitwig and Studio One's DAWproject export (Pro Tools users go through AAF 
 - DAWP-6: Neither `--m4a` nor `--dawproject` is a usage error; an unwritable path fails with its errno words.
 - DAWP-7: With `--json`, `result` is the object, not a string of it.
 
+## phase
+
+- PH-1: `phase <p> [<track>…] [--from --to] [--within <ms>] [--align]` reads the tracks given (else every unmuted audio track)
+  as heard stems. One track given is usage; a MIDI track is refused; fewer than two that play there fails with
+  "nothing to read". `--within` is 0.1 to 50 ms (10 by default), else usage.
+- PH-2: each pair: correlation at 0, the best lag within ±within (frames and ms; + is the second track late) and the
+  correlation there; 0.3 or more at its best is the same source. Same-source pairs say lined up (under 2 frames) or
+  who is how many ms behind, polarity flipped when the best is negative, and the dB they lose summed when 1 dB or
+  more, with `togeda phase <p> <a> <b> --align`; then the matrix at 0. Without `--align` it writes nothing.
+- PH-4: `--align`: each same-source pair 2 frames or more apart slides the late track's audio earlier by the lag
+  inside its clips (offset + lag; the clips keep their place and lose the lag at their end only where the file runs
+  out), one step. A track moves once and never after another lined up to it, so mics line up to the first one; locked
+  clips stay. Nothing to line up writes nothing and says so. `--json` adds `aligned`.
+- PH-3: `--json`: `{tracks, withinMs, matrix, pairs: [{a, b, correlation, best, lagFrames, lagMs, sameSource,
+  polarityFlipped, sumLossDb, verdict, fix}]}`.
+
 ## Gaps
 
 - SEC-10: duplicate/copy/move add no edge points: the copy's curve and the curve round it change.
@@ -416,3 +432,5 @@ bounce). Unit tests call `crate::run` or the Editor in `src/` tests. Read result
 | DAWP-1, DAWP-2, DAWP-3, DAWP-6, DAWP-7 | integration (fake) | clip, automation; out path before and after the flag |
 | DAWP-4 | unit | as `dawproject::tests::a_project_goes_out_as_dawproject_and_comes_back_the_same` (write_dawproject, import_new) |
 | DAWP-5 | integration (fake) | file bytes and `history` unchanged after export |
+| PH-1 | integration | one track, a MIDI track, a bad --within: usage |
+| PH-2, PH-3, PH-4 | unit | `ops_phase::tests` (a late copy, an early one, upside down, different sources, past the window, the slide of a whole-file clip) |

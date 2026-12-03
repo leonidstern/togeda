@@ -68,6 +68,18 @@ the error envelope. `plan` gives each section a `phase` from the plan's tension
 (`phaseOf` in scripts/headless/plan.ts): build (a build runs through it), peak,
 lift or fall (2 or more above or below the section before), low, steady.
 
+**Hints, phase, every command as JSON** (Leo 2026-12-03, "do recs" on the Stratawright comparison, recs 1-3):
+every `--json` failure carries a `hint` for its code (`EXIT_CODES` in crates/cli/src/main.rs: what to do next);
+plain runs keep their one line of words on stderr. `togeda schema commands [<command>]`
+lists every command with its arguments, flags (value, required) and literal words, read from the usage lines
+`togeda help` prints (crates/cli/src/schema_cmd.rs), plus the global flags and the exit codes. `togeda phase
+<p> [<track>…]` (crates/cli/src/ops_phase.rs) bounces the tracks as heard stems and reads each pair: Pearson
+correlation at 0 over the range, and the cross-correlation over the 8 loudest 16384-frame blocks both play in
+(by FFT) within ±10 ms (`--within`); a pair at 0.3 or more at its best is one source, and gets its offset, polarity,
+the dB it loses summed against lined up; `--align` slides the late track's audio earlier inside its clips
+(the clips stay put; a kit's mics line up to the first one). Tracks have no polarity
+switch yet, so a flipped pair is only reported.
+
 Serve's key (guardrails rec 1, Leo 2026-11-30): 127.0.0.1 is reachable from
 every web page in a browser, so serve answers only a request with the key
 from its note (`serve.json`, mode 0600, a new key each start) in

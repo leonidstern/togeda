@@ -19,7 +19,7 @@ A run is `togeda <command> <project> …` with `TOGEDA_NO_WINDOW=1`, `TOGEDA_AGE
   This holds when some notes were already written in the same run (e.g. `bars --replace` with a bad second note).
 - GEN-3: exit codes: 2 usage (a missing or malformed argument, an unknown tool, lane, role or value out of range),
   3 not_found (no such track, clip, section, file, saved part or pattern), 4 locked (the edit reaches a section
-  locked from Claude), 1 failed (anything else). `--json` errors are `{ok: false, command, error, code}`.
+  locked from Claude), 1 failed (anything else). `--json` errors are `{ok: false, command, error, code, hint}`.
 - GEN-4: `--dry-run` saves nothing and prints "would change:" with one line per change, or "would change nothing";
   `--json --dry-run` adds `"dryRun": true`. A note edit that moves, transposes or re-voices notes without changing
   their count must still be listed (e.g. `~ Keys: clip MIDI #id notes moved: 4`).
