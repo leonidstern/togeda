@@ -1,0 +1,96 @@
+name: Togeda Edge
+
+# The latest main on the Mac Studio (Leo 2026-12-03, "can i always have edge build?"): after each merge that
+# touches the app, the Mac Studio's runner builds "Togeda Edge" (bundle.sh --edge: its own bundle id and port, no
+# updates) and puts it in /Users/Shared/Togeda Edge/, beside the installed Togeda.app, which stays the fallback.
+# Only on the Mac Studio (CI_RUNNER togeda-mac); GitHub's machines never run it, so it costs no Actions minutes.
+# An open Edge isn't replaced: the build waits and goes in after you quit it (.github/runner/edge-install.sh).
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'crates/**'
+      - 'native/**'
+      - 'Cargo.toml'
+      - 'Cargo.lock'
+      - 'rust-toolchain.toml'
+      - '.github/workflows/edge.yml'
+      - '.github/runner/edge-install.sh'
+  schedule:
+    - cron: '*/30 * * * *' # puts a waiting build in once Edge is quit
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# The newest main wins: a build still running when another merge lands is dropped (the half-hourly check has its own
+# group, so it never drops a build).
+concurrency:
+  group: togeda-edge-${{ github.event_name == 'schedule' && 'swap' || 'build' }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    if: vars.CI_RUNNER == 'togeda-mac' && github.event_name != 'schedule'
+    # The heavy copy only (mac-studio-1): its build folder stays warm between merges, so a build is incremental, and
+    # pull requests never wait behind it.
+    runs-on: togeda-mac-heavy
+    timeout-minutes: 90
+    env:
+      CARGO_TARGET_DIR: ${{ github.workspace }}/../edge-target
+    steps:
+      - uses: actions/checkout@v4
+      - run: bash .github/runner/slot.sh ${{ runner.environment }}
+      - name: Rust toolchain
+        run: rustup show active-toolchain
+      # The release's Developer ID, without notarizing (Edge is built here, never downloaded): one signature for
+      # every build, so macOS keeps its answers (microphone, Keychain) across updates. Without the secrets it is
+      # signed ad hoc and macOS may ask again after an update.
+      - name: Signing keychain
+        id: sign
+        env:
+          MACOS_CERT_P12: ${{ secrets.MACOS_CERT_P12 }}
+          MACOS_CERT_PASSWORD: ${{ secrets.MACOS_CERT_PASSWORD }}
+        run: |
+          if [ -z "$MACOS_CERT_P12" ] || [ -z "$MACOS_CERT_PASSWORD" ]; then echo "No Developer ID secrets: ad hoc."; exit 0; fi
+          KEYCHAIN="$RUNNER_TEMP/edge.keychain-db"
+          PASS="$(openssl rand -base64 24)"
+          echo "$MACOS_CERT_P12" | base64 --decode > "$RUNNER_TEMP/cert.p12"
+          security create-keychain -p "$PASS" "$KEYCHAIN"
+          security set-keychain-settings -lut 7200 "$KEYCHAIN"
+          security unlock-keychain -p "$PASS" "$KEYCHAIN"
+          security import "$RUNNER_TEMP/cert.p12" -P "$MACOS_CERT_PASSWORD" -A -t cert -f pkcs12 -k "$KEYCHAIN"
+          rm -f "$RUNNER_TEMP/cert.p12"
+          security set-key-partition-list -S apple-tool:,apple: -s -k "$PASS" "$KEYCHAIN" >/dev/null
+          ID=$(security find-identity -v -p codesigning "$KEYCHAIN" | grep "Developer ID Application" | head -1 | sed -E 's/.*"(.*)".*/\1/')
+          [ -n "$ID" ] || { echo "MACOS_CERT_P12 has no Developer ID Application certificate: ad hoc."; exit 0; }
+          echo "SIGN_ID=$ID" >> "$GITHUB_ENV"
+          echo "SIGN_KEYCHAIN=$KEYCHAIN" >> "$GITHUB_ENV"
+      - name: Build Togeda Edge (this Mac's architecture)
+        env:
+          BUILD: ${{ github.run_number }}
+          COMMIT: ${{ github.sha }}
+        run: crates/app/macos/bundle.sh --edge --out "$RUNNER_TEMP/edge"
+      - name: Check it
+        run: |
+          APP="$RUNNER_TEMP/edge/Togeda Edge.app"
+          test "$(plutil -extract CFBundleIdentifier raw "$APP/Contents/Info.plist")" = com.leonidstern.dawbridge.edge
+          "$APP/Contents/Helpers/cli/togeda" help >/dev/null
+          codesign --verify --deep --strict "$APP"
+      - name: Install
+        run: bash .github/runner/edge-install.sh "$RUNNER_TEMP/edge/Togeda Edge.app"
+      - name: Remove the signing keychain
+        if: always()
+        run: security delete-keychain "$RUNNER_TEMP/edge.keychain-db" 2>/dev/null || true
+
+  # Every half hour: a build that waited because Edge was open goes in once it's quit. Seconds: only .github/runner is checked out.
+  swap:
+    if: vars.CI_RUNNER == 'togeda-mac' && github.event_name == 'schedule'
+    runs-on: togeda-mac
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: .github/runner
+      - name: Install a waiting build
+        run: bash .github/runner/edge-install.sh

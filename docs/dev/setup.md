@@ -190,6 +190,21 @@ instead of GitHub's Docker service. Logs: `sudo tail -f
 `bash .github/runner/install-mac.sh --uninstall`, then remove the runners in
 Settings › Actions › Runners and clear `CI_RUNNER`.
 
+### Togeda Edge (the latest main on the Mac Studio)
+
+Leo always has the newest main beside the released app (Leo 2026-12-03, "can i always have edge build?"):
+`.github/workflows/edge.yml` runs on the Mac Studio's heavy copy after each merge to main that touches `crates/`,
+`native/` or the Cargo files. It builds **Togeda Edge** (`bundle.sh --edge`: bundle id
+`com.leonidstern.dawbridge.edge`, no Sparkle updates, engine port 47820 so it opens beside Togeda.app on 47800;
+Togeda Dev takes 47810) into a build folder kept between runs (`_work/togeda/edge-target`, so builds are
+incremental), signs it with the release's Developer ID when the secrets are there (not notarized: built here, never
+downloaded) and installs it with `.github/runner/edge-install.sh` into `/Users/Shared/Togeda Edge/` (the CI user
+can't write /Applications; `/Applications/Togeda Edge.app` is a link there, made once by hand). An open Edge is never
+replaced: the build waits in `.next/` and goes in at the next merge or the half-hourly check after it's quit. The
+bundle's `TogedaCommit` names the commit. It shares the data folder, projects and plug-in scans with Togeda.app and
+never takes `~/.togeda/bin/togeda` from it. GitHub's machines never run it (only with `CI_RUNNER` = `togeda-mac`);
+Actions › Togeda Edge › Run workflow builds one by hand.
+
 ## Tests on your computer
 
 CI runs only the quick checks (unit tests, builds, smoke, two-browser sync and

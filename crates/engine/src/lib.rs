@@ -103,8 +103,10 @@ impl Config {
         let data_dir = std::env::var_os("DAW_BRIDGE_DATA")
             .map(PathBuf::from)
             .unwrap_or_else(|| home.join("Library/Application Support/DAW Bridge"));
-        // DAW_BRIDGE_PORT: another port, beside a running Togeda.app (which holds 47800).
-        let port = std::env::var("DAW_BRIDGE_PORT").ok().and_then(|p| p.parse().ok()).unwrap_or(0);
+        // DAW_BRIDGE_PORT: another port, beside a running Togeda.app (which holds 47800). Togeda Dev and Togeda Edge
+        // have their own, so they open from the Finder beside it (side_port).
+        let port = std::env::var("DAW_BRIDGE_PORT").ok().and_then(|p| p.parse().ok())
+            .unwrap_or_else(|| std::env::current_exe().map(|e| side_port(&e)).unwrap_or(0));
         Config {
             data_dir,
             port,
@@ -134,6 +136,13 @@ impl Config {
 }
 
 /// Contents/Helpers/Togeda Plug-ins.app inside the app bundle this program runs from, if it's there.
+/// The engine's port for a side build of the app, from its bundle's name: Togeda Dev 47810, Togeda Edge 47820 (the
+/// latest main, installed on the Mac Studio after each merge; edge.yml). 0 (the app's own 47800) for Togeda.app.
+pub fn side_port(exe: &std::path::Path) -> u16 {
+    let name = exe.ancestors().nth(3).and_then(|a| a.file_stem()).map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+    if name.ends_with(" Dev") { 47810 } else if name.ends_with(" Edge") { 47820 } else { 0 }
+}
+
 pub fn bundled_plugin_helper() -> Option<PathBuf> {
     let exe = std::env::current_exe().ok()?;
     let contents = exe.parent()?.parent()?;
@@ -310,5 +319,19 @@ impl Engine {
 impl Drop for Engine {
     fn drop(&mut self) {
         unsafe { ffi::togeda_engine_stop(self.raw) }
+    }
+}
+
+#[cfg(test)]
+mod side_port_tests {
+    use super::side_port;
+    use std::path::Path;
+
+    #[test]
+    fn side_builds_open_beside_the_installed_app() {
+        assert_eq!(side_port(Path::new("/Applications/Togeda.app/Contents/MacOS/Togeda")), 0);
+        assert_eq!(side_port(Path::new("/x/Togeda Dev.app/Contents/MacOS/Togeda")), 47810);
+        assert_eq!(side_port(Path::new("/Users/Shared/Togeda Edge/Togeda Edge.app/Contents/MacOS/Togeda")), 47820);
+        assert_eq!(side_port(Path::new("target/release/gpui-timeline")), 0);
     }
 }
