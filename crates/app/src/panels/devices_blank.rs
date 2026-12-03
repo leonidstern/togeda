@@ -36,6 +36,8 @@ pub(crate) struct Blank {
     /// The messages follow the newest (`seen` counts them).
     pub(crate) scroll: gpui::ScrollHandle,
     pub(crate) seen: usize,
+    /// Whether the card last drew Claude as working (Send off, the working bubble): what the person saw.
+    pub(crate) drawn_running: bool,
 }
 
 /// The device a Change with Claude chat is about.
@@ -79,7 +81,7 @@ impl DevicePanel {
             FieldEvent::Cancel => { this.blank = None; cx.notify(); }
             FieldEvent::Changed(_) => cx.notify(),
         }));
-        self.blank = Some(Blank { track: t.id.clone(), change, midi: t.midi, field, thread: None, asked_on: None, running: false, before: editor_core::devices::keys_on(t), said: None, focus: true, scroll: gpui::ScrollHandle::new(), seen: 0 });
+        self.blank = Some(Blank { track: t.id.clone(), change, midi: t.midi, field, thread: None, asked_on: None, running: false, before: editor_core::devices::keys_on(t), said: None, focus: true, scroll: gpui::ScrollHandle::new(), seen: 0, drawn_running: false });
         self.pick = None;
         self.reveal = true;
         self.doc.update(cx, |_, cx| cx.emit(super::super::DocEvent::TrackView));
@@ -220,6 +222,7 @@ impl DevicePanel {
         }
         if lines.len() != b.seen { b.seen = lines.len(); b.scroll.scroll_to_bottom(); }
         let running = b.running;
+        b.drawn_running = running;
         let change = b.change.clone();
         let empty = b.field.read(cx).text().trim().is_empty();
         let (said, field, scroll) = (b.said.clone(), b.field.clone(), b.scroll.clone());

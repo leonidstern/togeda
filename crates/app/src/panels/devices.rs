@@ -1425,6 +1425,28 @@ mod tests {
         assert!(panel.read_with(cx, |p, _| p.blank.is_none()));
     }
 
+    /// A change run that ended shows as ended on the very next frame: the chat beside its device is drawn after the
+    /// run is settled, so Send is on again (CodeRabbit on PR 689).
+    #[gpui::test]
+    fn a_finished_change_shows_on_the_next_frame(cx: &mut gpui::TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        let file = editor_core::fixture::make_project(dir.path(), "Drawn").unwrap().togeda;
+        let doc = cx.new(|_| super::super::Doc::open(&file, "anna").unwrap());
+        let track = doc.read_with(cx, |d, _| d.song.tracks.iter().find(|t| t.kind == "audio").map(|t| t.id.clone()).unwrap());
+        doc.update(cx, |d, cx| {
+            d.edit.ed.add_fx(&track, &project::edit::NewFx { key: "dev1".into(), plugin: editor_core::devices::PLUGIN_ID.into(), name: "Tape Wobble".into(), ..Default::default() }, true);
+            d.changed_quiet();
+            d.select_track(Some(track.clone()), cx);
+        });
+        let (panel, cx) = cx.add_window_view(|_, cx| DevicePanel::new(doc.clone(), cx));
+        panel.update(cx, |p, cx| p.change_device(&track, "dev1", cx)).unwrap();
+        let th = doc.update(cx, |d, _| d.edit.ed.add_comment(&super::blank::device_anchor("dev1", "Tape Wobble", "x"), "add a Mix knob", &[], None).unwrap());
+        // Claude was working on it and has stopped since (nothing works on the thread): the next frame shows it ended.
+        panel.update(cx, |p, cx| { let b = p.blank.as_mut().unwrap(); b.thread = Some(th); b.running = true; cx.notify(); });
+        cx.run_until_parked();
+        assert_eq!(panel.read_with(cx, |p, _| p.blank.as_ref().map(|b| (b.running, b.drawn_running))), Some((false, false)));
+    }
+
     #[test]
     fn the_foot_says_latency_and_cpu() {
         assert_eq!(fmt_latency(96.0), "2.0 ms");
