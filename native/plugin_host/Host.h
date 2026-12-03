@@ -178,6 +178,8 @@ public:
     // after it. midiOut hands over what it made since the last call (frames within the frames processed since then),
     // at most `max`; chain thread, after process().
     virtual bool midiEffect() const { return false; }
+    // Hears the track's notes wherever it sits, passing them on (a device modulator, DEV-18).
+    virtual bool hearsNotes() const { return false; }
     virtual int midiOut(MidiEvent* out, int max) { (void)out, (void)max; return 0; }
     // Modulation (user devices, DEV-13): a plug-in with outputs that move other plug-ins' knobs on its track. mods()
     // says how many; modOut hands over each output's values (-1..1), one per kModStep frames processed since the last

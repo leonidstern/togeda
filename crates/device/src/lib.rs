@@ -140,10 +140,14 @@ const KINDS: &[Kind] = &[
     Kind { name: "chaos", option: Some(("type", &["lorenz", "logistic"], "lorenz")), inputs: &[("rate", "1"), ("amount", "0.8")], cost: 3.0, about: "-1..1 that never repeats: lorenz wanders smoothly, logistic steps rate times a second; amount 0 settles, 1 is wild" },
     Kind { name: "table", option: Some(("table", TBL, "")), inputs: &[("at", "beat * 4"), ("glide", "0")], cost: 2.0, about: "a [tables] list's value at index at (wraps round; at = \"beat * 4\" steps each sixteenth), glide 0 steps, 1 slides to the next" },
     Kind { name: "record", option: Some(("seconds", &[], "4")), inputs: &[("input", "in"), ("rec", "0"), ("speed", "1"), ("start", "0")], cost: 4.0, about: "records input while rec > 0.5 (up to seconds, the option, 0.1..30), then loops what it took from start (0..1 of it) at speed (negative backwards); while recording it plays the input" },
+    Kind { name: "history", option: None, inputs: &[("input", "0")], cost: 0.5, about: "its input one sample ago: feedback with no delay's length (your own filters, feedback FM); blocks may read each other through it" },
+    Kind { name: "counter", option: None, inputs: &[("trig", "0"), ("max", "16"), ("reset", "0")], cost: 0.5, about: "counts each rise of trig above 0.5: 0, 1, … max-1, then 0 again; a rise of reset goes back to 0 (step sequencers with table)" },
 ];
 /// Names an instrument's exprs read for its voice: the note (MIDI number, bend included), its pitch in Hz, how hard
 /// it was played (0..1) and 1 while held (the sustain pedal holds it too).
-pub const VOICE_NAMES: &[&str] = &["note", "freq", "velocity", "gate", "pressure", "slide"];
+pub const VOICE_NAMES: &[&str] = &["note", "freq", "velocity", "gate", "pressure", "slide", "voice", "voices"];
+/// What a modulator reads of what's played on its track (DEV-18): the last note, and whether a key is down.
+pub const PLAY_NAMES: &[&str] = &["note", "freq", "velocity", "gate", "pressure", "slide"];
 /// Voices an instrument may ask for.
 pub const MAX_VOICES: i64 = 16;
 const EXPR_NS: f64 = 1.5;
@@ -209,9 +213,17 @@ pub fn read(src: &str) -> Result<Device, String> {
         Some(v) => v.as_integer().filter(|n| (1..=MAX_VOICES).contains(n)).ok_or_else(|| at(src, "voices", format!("voices is a whole number from 1 to {MAX_VOICES}")))? as usize,
     };
     let midi = kind == "midi";
-    let modulator = kind == "modulator";
     if (inst || midi) && doc.contains_key("mods") { return Err(at(src, "mods", "`[mods]` are an effect's or a modulator's".into())); }
-    let taken = |n: &str| RESERVED.contains(&n) || (inst && VOICE_NAMES.contains(&n)) || (midi && NOTE_NAMES.contains(&n));
+    let modulator = kind == "modulator";
+    let taken = |n: &str| RESERVED.contains(&n) || (inst && VOICE_NAMES.contains(&n)) || (modulator && PLAY_NAMES.contains(&n)) || (midi && NOTE_NAMES.contains(&n));
+    // What's played: a note's names in an instrument, the track's notes in a modulator (DEV-18); cc(n) in both.
+    let plays = |n: &str| (inst && VOICE_NAMES.contains(&n)) || (modulator && PLAY_NAMES.contains(&n));
+    let cc_ok = |a: &expr::Ast| -> Result<(), String> {
+        let mut c = Vec::new();
+        expr::calls(a, &mut c);
+        if c.iter().any(|f| f == "cc") && !inst && !modulator { return Err("cc(n) reads what's played: only in an instrument or a modulator".into()); }
+        Ok(())
+    };
     let version = match doc.get("version") {
         None => 1,
         Some(v) => v.as_integer().filter(|n| (1..=1_000_000_000).contains(n)).ok_or_else(|| at(src, "version", "version is a whole number from 1".into()))?,
@@ -387,18 +399,20 @@ pub fn read(src: &str) -> Result<Device, String> {
     let mut deps: Vec<BTreeSet<usize>> = vec![BTreeSet::new(); blocks.len()];
     for (i, b) in blocks.iter().enumerate() {
         for (iname, a) in &b.inputs {
+            cc_ok(a).map_err(|m| at(src, &b.name, format!("block `{}`: {iname}: {m}", b.name)))?;
             let mut ns = Vec::new();
             expr::names(a, &mut ns);
             for n in ns {
                 if pnames.contains(n.as_str()) || ["in", "sidechain", "sr", "beat", "pi"].contains(&n.as_str()) { continue; }
                 if VOICE_NAMES.contains(&n.as_str()) && !bidx.contains_key(n.as_str()) {
-                    if inst { continue; }
-                    return Err(at(src, &b.name, format!("block `{}`: {iname}: `{n}` is a note's, only in an instrument (kind = \"instrument\")", b.name)));
+                    if plays(&n) { continue; }
+                    return Err(at(src, &b.name, format!("block `{}`: {iname}: `{n}` is a note's, only in an instrument (kind = \"instrument\"){}", b.name,
+                        if PLAY_NAMES.contains(&n.as_str()) { " or a modulator" } else { "" })));
                 }
                 let Some(&j) = bidx.get(n.as_str()) else {
                     return Err(at(src, &b.name, format!("block `{}`: {iname}: unknown name `{n}`", b.name)));
                 };
-                if b.kind != "delay" { deps[i].insert(j); }
+                if b.kind != "delay" && b.kind != "history" { deps[i].insert(j); }
             }
         }
     }
@@ -415,7 +429,7 @@ pub fn read(src: &str) -> Result<Device, String> {
     for i in 0..blocks.len() {
         if let Err(cycle) = visit(i, &deps, &mut state, &mut order, &mut Vec::new()) {
             let names: Vec<&str> = cycle.iter().map(|&c| blocks[c].name.as_str()).collect();
-            return Err(at(src, names[0], format!("blocks {} feed each other with no delay between them", names.join(" → "))));
+            return Err(at(src, names[0], format!("blocks {} feed each other with no delay or history between them", names.join(" → "))));
         }
     }
     let blocks: Vec<Block> = order.iter().map(|&i| blocks[i].clone()).collect();
@@ -433,9 +447,10 @@ pub fn read(src: &str) -> Result<Device, String> {
             let mut ns = Vec::new();
             expr::names(&ast, &mut ns);
             for n in ns {
-                if pnames.contains(n.as_str()) || bidx.contains_key(n.as_str()) || ["in", "sidechain", "sr", "beat", "pi"].contains(&n.as_str()) { continue; }
+                if pnames.contains(n.as_str()) || bidx.contains_key(n.as_str()) || ["in", "sidechain", "sr", "beat", "pi"].contains(&n.as_str()) || (modulator && PLAY_NAMES.contains(&n.as_str())) { continue; }
                 return Err(e(format!("unknown name `{n}`")));
             }
+            cc_ok(&ast).map_err(e)?;
             mods.push((mname.clone(), ast));
         }
     }
@@ -551,7 +566,8 @@ fn midi_rules(src: &str, doc: &toml::Table, params: &[Param]) -> Result<(Vec<Blo
 fn namer(n: &str, pidx: &BTreeMap<&str, usize>, bidx: &BTreeMap<&str, usize>) -> Option<String> {
     match n { "in" => Some("i".into()), "sidechain" => Some("s".into()), "sr" => Some("sr".into()), "beat" => Some("beat".into()),
         // An instrument's voice names, unless a block took the name (read() lets that only in an effect).
-        "note" | "freq" | "velocity" | "gate" | "pressure" | "slide" | "k" | "rand" if !bidx.contains_key(n) => Some(format!("v{}", &n[..1])),
+        "note" | "freq" | "velocity" | "gate" | "pressure" | "slide" | "voice" | "voices" | "k" | "rand" if !bidx.contains_key(n) => Some(match n {
+            "voice" => "vi".into(), "voices" => "vc".into(), n => format!("v{}", &n[..1]) }),
         n => pidx.get(n).map(|i| format!("p{i}")).or_else(|| bidx.get(n).map(|i| format!("n{i}"))) }
 }
 
@@ -981,5 +997,18 @@ rate = 0.25
         assert!(bad("[tables]\nseq = []").contains("1 to 256"));
         assert!(bad("[tables]\nseq = [1, \"a\"]").contains("numbers only"));
         assert!(read("name = \"X\"\n[blocks]\nout = { kind = \"record\", seconds = 60 }\n").unwrap_err().contains("0.1 to 30"));
+    }
+    #[test]
+    fn history_counter_voices_and_modulators_hearing_notes() {
+        // Feedback through history is fine; a voice's index and the voice count compile to their own names.
+        let lp = read("name = \"LP\"\n[blocks]\nh = { kind = \"history\", input = \"out\" }\nout = { kind = \"mix\", dry = \"in * 0.1\", wet = \"h * 0.9\" }\n").unwrap();
+        assert_eq!(lp.blocks.iter().map(|b| b.kind.as_str()).collect::<Vec<_>>(), ["history", "mix"]);
+        let v = read("name = \"V\"\nkind = \"instrument\"\n[blocks]\nout = { kind = \"osc\", freq = \"freq * (1 + voice / voices * 0.01) + cc(1)\" }\n").unwrap().program(None);
+        assert!(v.contains(" vi ") && v.contains(" vc ") && v.contains(" cc "), "{v}");
+        let m = read("name = \"H\"\nkind = \"modulator\"\n[blocks]\ne = { kind = \"env\", gate = \"gate\" }\n[mods]\nheld = \"e * velocity\"\nwheel = \"cc(1)\"\n").unwrap().program(None);
+        assert!(m.contains(" vg") && m.contains("mod held") && m.contains("k1 cc"), "{m}");
+        assert!(read("name = \"X\"\n[blocks]\nout = { kind = \"gain\", db = \"cc(1)\" }\n").unwrap_err().contains("only in an instrument or a modulator"));
+        assert!(read("name = \"X\"\nkind = \"modulator\"\n[mods]\na = \"voice\"\n").is_err());
+        assert!(read("name = \"X\"\n[blocks]\na = { kind = \"gain\", input = \"out\" }\nout = { kind = \"gain\", input = \"a\" }\n").unwrap_err().contains("no delay or history"));
     }
 }

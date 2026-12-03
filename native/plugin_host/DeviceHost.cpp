@@ -46,22 +46,24 @@ constexpr double kPi = 3.14159265358979323846;
 
 enum Kind : uint8_t { kGain, kMix, kPan, kFilter, kDelay, kAllpass, kComb, kLfo, kEnv, kFollower, kSaturate, kCompress, kSh, kSlew, kNoise, kOsc, kRule, kArp,
                      kFm, kPluck, kImpulse, kResonator, kSample, kGrain, kWavetable,
-                     kMorph, kUnison, kHarmonia, kRingmod, kFreqshift, kCrush, kStages, kChaos, kTable, kRecord, kKinds };
+                     kMorph, kUnison, kHarmonia, kRingmod, kFreqshift, kCrush, kStages, kChaos, kTable, kRecord, kHistory, kCounter, kKinds };
 struct KindInfo { const char* name; int inputs; };
 constexpr KindInfo kKindInfo[kKinds] = {
     {"gain", 2}, {"mix", 2}, {"pan", 2}, {"filter", 4}, {"delay", 3}, {"allpass", 3}, {"comb", 4},
     {"lfo", 3}, {"env", 5}, {"follower", 3}, {"saturate", 2}, {"compress", 7}, {"sh", 2}, {"slew", 2}, {"noise", 0}, {"osc", 5}, {"rule", 4}, {"arp", 3},
     {"fm", 4}, {"pluck", 4}, {"impulse", 2}, {"resonator", 3}, {"sample", 4}, {"grain", 6}, {"wavetable", 3},
-    {"morph", 4}, {"unison", 4}, {"harmonia", 5}, {"ringmod", 3}, {"freqshift", 3}, {"crush", 4}, {"stages", 9}, {"chaos", 2}, {"table", 2}, {"record", 4},
+    {"morph", 4}, {"unison", 4}, {"harmonia", 5}, {"ringmod", 3}, {"freqshift", 3}, {"crush", 4}, {"stages", 9}, {"chaos", 2}, {"table", 2}, {"record", 4}, {"history", 1}, {"counter", 3},
 };
+// Blocks that give out what they took before: the others may read them in a loop (feedback).
+bool late(int k) { return k == kDelay || k == kHistory; }
 bool hasShape(int k) { return k == kOsc || k == kUnison || k == kHarmonia; }
 bool playsSample(int k) { return k == kSample || k == kGrain || k == kWavetable; }
 constexpr int kGrains = 16, kTableCycle = 2048;
 
 enum Op : uint8_t {
-    oConst, oParam, oNode, oIn, oSide, oSr, oBeat, oNote, oFreq, oVel, oGate, oPress, oSlide, oK, oRand,  // push
+    oConst, oParam, oNode, oIn, oSide, oSr, oBeat, oNote, oFreq, oVel, oGate, oPress, oSlide, oVoice, oVoices, oK, oRand,  // push
     oNeg, oNot, oSin, oCos, oTan, oTanh, oExp, oLog, oLog2, oSqrt, oAbs, oFloor, oCeil, oFract,  // one in
-    oDb, oToDb, oMtof, oFtom, oSign,
+    oDb, oToDb, oMtof, oFtom, oSign, oCc,
     oAdd, oSub, oMul, oDiv, oMod, oPow, oLt, oGt, oLe, oGe, oEq, oNe, oAnd, oOr, oMin, oMax,      // two in
     oClamp, oSel,                                                                                // three in
 };
@@ -72,12 +74,12 @@ struct NamedOp { const char* name; Op op; };
 constexpr NamedOp kNamed[] = {
     {"neg", oNeg}, {"not", oNot}, {"sin", oSin}, {"cos", oCos}, {"tan", oTan}, {"tanh", oTanh}, {"exp", oExp},
     {"log", oLog}, {"log2", oLog2}, {"sqrt", oSqrt}, {"abs", oAbs}, {"floor", oFloor}, {"ceil", oCeil},
-    {"fract", oFract}, {"db", oDb}, {"todb", oToDb}, {"mtof", oMtof}, {"ftom", oFtom}, {"sign", oSign},
+    {"fract", oFract}, {"db", oDb}, {"todb", oToDb}, {"mtof", oMtof}, {"ftom", oFtom}, {"sign", oSign}, {"cc", oCc},
     {"+", oAdd}, {"-", oSub}, {"*", oMul}, {"/", oDiv}, {"%", oMod}, {"^", oPow}, {"pow", oPow}, {"<", oLt},
     {">", oGt}, {"<=", oLe}, {">=", oGe}, {"==", oEq}, {"!=", oNe}, {"and", oAnd}, {"or", oOr}, {"min", oMin},
     {"max", oMax}, {"clamp", oClamp}, {"sel", oSel},
 };
-int arity(Op o) { return o <= oRand ? 0 : o <= oSign ? 1 : o <= oMax ? 2 : 3; }
+int arity(Op o) { return o <= oRand ? 0 : o <= oCc ? 1 : o <= oMax ? 2 : 3; }
 
 struct ParamDesc {
     std::string id, label, unit;
@@ -271,6 +273,8 @@ bool parse(const std::string& text, Program& p, std::string& err) {
                 else if (t == "vg") tok = {oGate};
                 else if (t == "vp") tok = {oPress};
                 else if (t == "vs") tok = {oSlide};
+                else if (t == "vi") tok = {oVoice};
+                else if (t == "vc") tok = {oVoices};
                 else if (t == "vk") tok = {oK};
                 else if (t == "vr") tok = {oRand};
                 else {
@@ -316,7 +320,7 @@ bool parse(const std::string& text, Program& p, std::string& err) {
     }
     for (const auto& e : p.mods)
         for (const auto& t : e)
-            if ((t.op == oParam && t.i >= p.params.size()) || (t.op == oNode && t.i >= p.nodes.size()) || (t.op >= oNote && t.op <= oRand)) { line = "mod"; return fail("name out of range"); }
+            if ((t.op == oParam && t.i >= p.params.size()) || (t.op == oNode && t.i >= p.nodes.size()) || (t.op >= oNote && t.op <= oRand && !(p.modulator && t.op <= oSlide))) { line = "mod"; return fail("name out of range"); }
     if (!p.mods.empty() && (p.instrument || p.midi)) { line = "mod"; return fail("mods are an effect's or a modulator's"); }
     if (p.modulator && (p.mods.empty() || p.output >= 0)) { line = "mod"; return fail("a modulator has mods and no output"); }
     for (const auto& n : p.nodes)
@@ -337,6 +341,8 @@ struct Vals {
     double in[2], side[2], sr, beat;
     double note = 0, freq = 0, vel = 0, gate = 0;  // an instrument's voice
     double press = 0, slide = 0;                   // its MPE pressure and slide (CC 74), 0..1
+    double voice = 0, voices = 0;                  // which voice this is, how many sound (DEV-18)
+    const double* cc = nullptr;                    // the controllers heard last, 0..1 (DEV-18)
     double k = 0, rnd = 0;                         // a MIDI device's rule: which repeat, a random number
 };
 inline double evalExpr(const Expr& e, const Vals& v, int c) DAW_NONBLOCKING {
@@ -357,6 +363,8 @@ inline double evalExpr(const Expr& e, const Vals& v, int c) DAW_NONBLOCKING {
             case oGate: st[sp++] = v.gate; break;
             case oPress: st[sp++] = v.press; break;
             case oSlide: st[sp++] = v.slide; break;
+            case oVoice: st[sp++] = v.voice; break;
+            case oVoices: st[sp++] = v.voices; break;
             case oK: st[sp++] = v.k; break;
             case oRand: st[sp++] = v.rnd; break;
             default: {
@@ -383,6 +391,7 @@ inline double evalExpr(const Expr& e, const Vals& v, int c) DAW_NONBLOCKING {
                     case oMtof: r = 440.0 * std::pow(2.0, std::clamp(x[0] - 69.0, -200.0, 200.0) / 12.0); break;
                     case oFtom: r = x[0] > 0 ? 69 + 12 * std::log2(x[0] / 440.0) : 0; break;
                     case oSign: r = x[0] > 0 ? 1 : x[0] < 0 ? -1 : 0; break;
+                    case oCc: { const double n = std::isfinite(x[0]) ? std::floor(x[0]) : -1; r = v.cc && n >= 0 && n < 128 ? v.cc[size_t(n)] : 0; break; }
                     case oAdd: r = x[0] + x[1]; break;
                     case oSub: r = x[0] - x[1]; break;
                     case oMul: r = x[0] * x[1]; break;
@@ -480,11 +489,14 @@ public:
         sustain_ = false;
         bend_ = 0;
         chBend_.fill(0), chPress_.fill(0), chSlide_.fill(0);
+        cc_.fill(0), keys_.fill(false);
+        down_ = 0, lastVel_ = 0;
     }
 
     // A new program takes the notes still held, so a new version while a chord is down keeps sounding.
     void adopt(const Runtime& o) DAW_NONBLOCKING {
-        if (!prog->instrument) return;
+        cc_ = o.cc_, keys_ = o.keys_, down_ = o.down_, lastNote_ = o.lastNote_, lastCh_ = o.lastCh_, lastVel_ = o.lastVel_;
+        if (!prog->instrument) { sustain_ = o.sustain_, bend_ = o.bend_, chBend_ = o.chBend_, chPress_ = o.chPress_, chSlide_ = o.chSlide_; return; }
         sustain_ = o.sustain_;
         bend_ = o.bend_;
         chBend_ = o.chBend_, chPress_ = o.chPress_, chSlide_ = o.chSlide_;
@@ -523,9 +535,18 @@ public:
             v.in[0] = inL[s];
             v.in[1] = inR[s];
             v.beat = beat_ = q0 + s * qps;
+            v.cc = cc_.data();
             double l = 0, r = 0;
             if (!p.instrument) {
                 v.nodes = out_[0].data();
+                if (p.modulator) {  // what's played on the track (DEV-18): the last note, and whether a key is down
+                    v.note = lastNote_ + bend_ + chBend_[size_t(lastCh_)];
+                    v.freq = 440.0 * std::pow(2.0, (v.note - 69.0) / 12.0);
+                    v.vel = lastVel_;
+                    v.gate = down_ > 0 || (sustain_ && lastVel_ > 0) ? 1 : 0;
+                    v.press = chPress_[size_t(lastCh_)];
+                    v.slide = chSlide_[size_t(lastCh_)];
+                }
                 const auto& o = step(p, v, st_[0], out_[0]);
                 l = p.modulator ? inL[s] : o[0];
                 r = p.modulator ? inR[s] : o[1];
@@ -540,9 +561,13 @@ public:
                 }
             } else {
                 ++clock_;
+                int on = 0;
+                for (const Voice& x : vox_) on += x.on;
+                v.voices = on;
                 for (size_t k = 0; k < vox_.size(); ++k) {
                     Voice& x = vox_[k];
                     if (!x.on) continue;
+                    v.voice = double(k);
                     v.nodes = out_[k].data();
                     v.note = x.note + bend_ + chBend_[size_t(x.ch)];
                     v.freq = 440.0 * std::pow(2.0, (v.note - 69.0) / 12.0);
@@ -761,6 +786,11 @@ private:
     double bend_ = 0;  // semitones, ±2
     // MPE (DEV-16): channels 2-16 bend their own notes ±48 (MPE's default), and carry pressure and slide (CC 74).
     std::array<double, 16> chBend_{}, chPress_{}, chSlide_{};
+    std::array<double, 128> cc_{};  // the controllers heard last (cc(n) in exprs)
+    // A modulator's view of what's played (DEV-18).
+    std::array<bool, 128> keys_{};
+    int down_ = 0, lastNote_ = 60, lastCh_ = 0;
+    double lastVel_ = 0;
     uint64_t clock_ = 0;
 
     // One sample of the graph for one voice: the blocks' outputs into `out`, the device's output returned.
@@ -769,15 +799,15 @@ private:
         double inv[kMaxSlots][2];
         // A delay plays what it was given before: its output comes first, so blocks may feed back through it.
         for (size_t n = 0; n < nn; ++n) {
-            if (p.nodes[n].kind != kDelay) continue;
             NodeState& ns = st[n];
-            for (int c = 0; c < 2; ++c) out[n][c] = read(ns, c, ns.last[c]);
+            if (p.nodes[n].kind == kDelay) for (int c = 0; c < 2; ++c) out[n][c] = read(ns, c, ns.last[c]);
+            if (p.nodes[n].kind == kHistory) out[n] = {ns.last[0], ns.last[1]};
         }
         // Delays take their input last, once every block has this sample, whatever order they were written in.
         for (int pass = 0; pass < 2; ++pass) {
             for (size_t n = 0; n < nn; ++n) {
                 const NodeDesc& nd = p.nodes[n];
-                if ((nd.kind == kDelay) != (pass == 1)) continue;
+                if (late(nd.kind) != (pass == 1)) continue;
                 const int k = int(nd.in.size());
                 for (int j = 0; j < k; ++j) {
                     inv[j][0] = evalExpr(nd.in[j], v, 0);
@@ -808,8 +838,9 @@ private:
     // A note message: on takes a free voice (else the one let go longest, else the oldest); off lets go, or leaves it
     // to the pedal; CC 64 is the pedal, 120 and 123 stop everything, pitch bend ±2 semitones.
     void note(const MidiEvent& m) DAW_NONBLOCKING {
-        if (!prog->instrument) return;
         const int type = m.status & 0xF0;
+        if (type == 0xB0) cc_[size_t(m.data1 & 0x7F)] = (m.data2 & 0x7F) / 127.0;
+        if (!prog->instrument) { if (prog->modulator) heard(m); return; }
         if (type == 0x90 && m.data2 > 0) {
             size_t pick = vox_.size();
             for (size_t k = 0; k < vox_.size() && pick == vox_.size(); ++k) if (!vox_[k].on) pick = k;
@@ -845,6 +876,26 @@ private:
             for (Voice& x : vox_) if (x.on && x.note == int(m.data1 & 0x7F) && x.ch == (m.status & 0x0F)) x.press = (m.data2 & 0x7F) / 127.0;
         } else if (type == 0xB0 && m.data1 == 74) {
             chSlide_[size_t(m.status & 0x0F)] = (m.data2 & 0x7F) / 127.0;
+        }
+    }
+
+    // A modulator hears the track's notes (DEV-18): keys down, the last note and its channel's bend, pressure, slide.
+    void heard(const MidiEvent& m) DAW_NONBLOCKING {
+        const int type = m.status & 0xF0, ch = m.status & 0x0F, n = m.data1 & 0x7F;
+        if (type == 0x90 && m.data2 > 0) {
+            if (!keys_[size_t(n)]) ++down_;
+            keys_[size_t(n)] = true;
+            lastNote_ = n, lastVel_ = (m.data2 & 0x7F) / 127.0, lastCh_ = ch;
+        } else if (type == 0x80 || type == 0x90) {
+            if (keys_[size_t(n)]) --down_;
+            keys_[size_t(n)] = false;
+        } else if (type == 0xB0 && m.data1 == 64) sustain_ = m.data2 >= 64;
+        else if (type == 0xB0 && (m.data1 == 120 || m.data1 == 123)) { keys_.fill(false); down_ = 0; sustain_ = false; }
+        else if (type == 0xB0 && m.data1 == 74) chSlide_[size_t(ch)] = (m.data2 & 0x7F) / 127.0;
+        else if (type == 0xD0) chPress_[size_t(ch)] = (m.data1 & 0x7F) / 127.0;
+        else if (type == 0xE0) {
+            const double b = (double((m.data2 & 0x7F) << 7 | (m.data1 & 0x7F)) - 8192.0) / 8192.0;
+            if (ch == 0) bend_ = b * 2.0; else chBend_[size_t(ch)] = b * 48.0;
         }
     }
 
@@ -1348,6 +1399,23 @@ private:
                 out[0] = out[1] = std::isfinite(s.level) ? s.level : 0.0;
                 break;
             }
+            case kHistory:
+                // Its output was read before the others ran (step); now it keeps this sample's input for the next.
+                for (int c = 0; c < 2; ++c) s.last[c] = std::isfinite(in[0][c]) ? std::clamp(in[0][c], -1e6, 1e6) : 0.0;
+                break;
+            case kCounter: {
+                const double mx = std::max(1.0, std::floor(std::clamp(in[1][0], 1.0, 65536.0)));
+                if (in[2][0] > 0.5 && s.held <= 0.5) s.stage = 0, s.level = 0;
+                s.held = in[2][0];
+                if (in[0][0] > 0.5 && s.prevTrig <= 0.5) {  // the first rise counts 0, then 1, 2…
+                    s.level = s.stage == 0 ? 0 : std::fmod(s.level + 1, mx);
+                    s.stage = 1;
+                }
+                s.prevTrig = in[0][0];
+                if (s.level >= mx) s.level = 0;
+                out[0] = out[1] = s.level;
+                break;
+            }
             case kTable: {
                 const auto& t = prog->tables[size_t(nd.table)].second;
                 const double n = double(t.size()), at = std::isfinite(in[0][0]) ? in[0][0] : 0;
@@ -1449,6 +1517,7 @@ public:
         instrument_.store(p->instrument);
         midi_.store(p->midi);
         mods_.store(int(p->mods.size()));
+        hears_.store(p->modulator);
         return true;
     }
 
@@ -1461,6 +1530,7 @@ public:
     }
     int sounding() const { return cur_->sounding(); }
     bool midiEffect() const override { return midi_.load(std::memory_order_relaxed); }
+    bool hearsNotes() const override { return hears_.load(std::memory_order_relaxed); }
     int midiOut(MidiEvent* out, int max) DAW_NONBLOCKING override { return cur_->takeMade(out, max); }
     bool maySleep() const override { return !midi_.load(std::memory_order_relaxed) && mods_.load(std::memory_order_relaxed) == 0; }
     int mods() const override { return mods_.load(std::memory_order_relaxed); }
@@ -1594,6 +1664,7 @@ private:
     std::atomic<bool> instrument_{false};  // read by the chain's thread too
     std::atomic<bool> midi_{false};
     std::atomic<int> mods_{0};
+    std::atomic<bool> hears_{false};  // a modulator: the chain hands it the track's notes too
     const MidiEvent* ev_ = nullptr;  // this block's notes (the chain's, alive until process() returns)
     int nev_ = 0;
     std::vector<float> tmpL_, tmpR_, dryL_, dryR_;

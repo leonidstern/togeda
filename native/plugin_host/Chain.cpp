@@ -696,11 +696,13 @@ void Chain::processBlock(const BlockHeader& h, float* left, float* right, bool l
         int nNotes = nEvents, flip = 0;
         for (auto& s : slots_) {
             const bool notes = first && !s->leaving;
-            const MidiEvent* ev = notes ? notesNow : nullptr;
-            const int nev = notes ? nNotes : 0;
+            // A modulator hears what's played wherever it sits and lets the notes past (DEV-18).
+            const bool hears = !s->leaving && s->plugin->hearsNotes();
+            const MidiEvent* ev = notes || hears ? (notes ? notesNow : events) : nullptr;
+            const int nev = notes || hears ? (notes ? nNotes : nEvents) : 0;
             // A MIDI device on passes what it makes to the next plug-in; off (or stopped), the notes go past it as they came.
             const bool passes = notes && s->plugin->midiEffect();
-            if (!s->leaving && !passes) first = false;
+            if (!s->leaving && !passes && !hears) first = false;
             stopped = stopped || s->stopped.load(std::memory_order_relaxed);
             upTo += s->latency;
             const float target = s->bypass || s->leaving || s->lowLatency.load(std::memory_order_relaxed) ? 0.0f : 1.0f;

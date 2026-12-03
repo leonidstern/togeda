@@ -457,6 +457,47 @@ int main() {
             check(std::fabs(l[3000] - l[600]) < 1e-6f && std::fabs(l[2500] - l[100]) < 1e-6f && std::fabs(l[600] - l[100]) > 0.05f, "what it recorded loops after rec lets go");
         }
     }
+    {  // ---- history, counter, voice and voices, modulators hearing notes (DEV-18) ----
+        // A one-pole low-pass of your own: y = 0.1 x + 0.9 y one sample ago, through history.
+        std::string e2;
+        auto lp = makeDevice("TDV1\nname LP\nnode history -\nin 0 n1\nnode mix -\nin 0 i k0.1 *\nin 1 n0 k0.9 *\noutput 1\nsource\n", 48000, 128, e2);
+        check(lp != nullptr, "blocks may read each other through history");
+        if (lp) {
+            std::vector<float> l(256, 1.0f), r(256, 1.0f);
+            run(*lp, l, r);
+            check(std::fabs(l[0] - 0.1f) < 1e-6f && std::fabs(l[1] - 0.19f) < 1e-6f && std::fabs(l[255] - 1.0f) < 1e-3f, "history gives the sample before: a low-pass of your own");
+        }
+        // counter: an impulse 1000 times a second (its first at frame 48), counting 0..3 from the first.
+        const auto cn = source("node impulse -\nin 0 k0\nin 1 k1000\nnode counter -\nin 0 n0\nin 1 k4\nin 2 k0\noutput 1\n", 480);
+        check(!cn.empty() && cn[10] == 0.0f && cn[120] == 1.0f && cn[170] == 2.0f && cn[220] == 3.0f && cn[260] == 0.0f, "counter counts rises and wraps at max");
+        // voice and voices: each voice plays its index / 10.
+        auto vp = makeDevice("TDV1\nname V\nkind instrument\nvoices 4\nnode gain -\nin 0 vi k10 / vc k100 / + vg *\nin 1 k0\noutput 0\nsource\n", 48000, 128, e2);
+        check(vp != nullptr, "an instrument reading voice and voices loads");
+        if (vp) {
+            const auto out = play(*vp, 512, {msg(0, 0x90, 60, 100), msg(256, 0x90, 64, 100)});
+            // one voice: 0/10 + 1/100; two: 0/10 + 1/10 + 2 × 2/100
+            check(std::fabs(out[100] - 0.01f) < 1e-6f && std::fabs(out[400] - 0.14f) < 1e-6f, "voice is each voice's index, voices how many sound");
+        }
+        // A modulator hears notes, velocity, the gate and controllers.
+        auto mp = makeDevice("TDV1\nname H\nkind modulator\nmod n vn k127 /\nmod g vg\nmod w k1 cc\nsource\n", 48000, 512, e2);
+        check(mp != nullptr && mp->hearsNotes(), "a modulator reading notes loads and hears the track");
+        if (mp) {
+            std::vector<float> l(512), r(512);
+            BlockTime t;
+            const MidiEvent ev[] = {msg(0, 0x90, 127, 90), msg(0, 0xB0, 1, 127)};
+            mp->midi(ev, 2);
+            mp->process(l.data(), r.data(), 512, t);
+            float out[kMaxMods * kModSteps] = {};
+            mp->modOut(out, kMaxMods, kModSteps);
+            check(out[0] == 1.0f && out[kModSteps] == 1.0f && out[2 * kModSteps] == 1.0f, "its mods read the note, the gate and cc(1)");
+            const MidiEvent off[] = {msg(0, 0x80, 127, 0)};
+            mp->midi(off, 1);
+            mp->process(l.data(), r.data(), 512, t);
+            mp->modOut(out, kMaxMods, kModSteps);
+            check(out[kModSteps] == 0.0f && out[0] == 1.0f, "the gate falls when the key lifts; the last note stays");
+        }
+        check(!makeDevice("TDV1\nnode gain -\nin 0 i\nin 1 k0\noutput 0\nmod a vg\nsource\n", 48000, 512, e2), "an effect's mods still can't read a note");
+    }
     std::printf(failures ? "%d failed\n" : "all passed\n", failures);
     return failures ? 1 : 0;
 }

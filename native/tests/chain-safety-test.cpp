@@ -283,6 +283,27 @@ int main() {
         (void)through(c, 2);
         expect(synth->notes.load() == 2 && synth->pitchSum.load() == 72 + 62, "a MIDI device turned off lets the notes past as played");
     }
+    // ---- a modulator before the instrument hears the notes and lets them past (DEV-18) ----
+    {
+        std::string err;
+        std::shared_ptr<Plugin> dev = makeDevice("TDV1\nname Hear\nkind modulator\nmod g vg\nsource\n", 48000, 512, err);
+        Chain c(7, 48000, [](std::vector<uint8_t>) {});
+        auto d = std::make_shared<Slot>();
+        d->key = d->pluginId = d->name = "Hear";
+        d->plugin = dev;
+        auto synth = std::make_shared<Synth>();
+        auto s = std::make_shared<Slot>();
+        s->key = s->pluginId = s->name = "Synth";
+        s->plugin = synth;
+        c.setSlots({d, s});
+        c.refreshLatency();
+        (void)through(c, 1);
+        const uint8_t on[3] = {0x90, 60, 100};
+        c.liveMidi(on, 3);
+        (void)through(c, 2);
+        // The chain took its outputs after the block (Slot::modVals).
+        expect(dev && synth->notes.load() == 1 && d->modSteps > 0 && d->modVals[0][d->modSteps - 1] == 1.0f, "the modulator hears the key and the instrument after it still plays it (" + err + ")");
+    }
     // ---- a device's modulation moves another slot's knob (DEV-13) ----
     {
         const std::string half = "TDV1\nname Half\nby test\nversion 1\ntail 0\nkind modulator\nmod wobble k0.5\nsource\nname = \"Half\"\n";
