@@ -311,7 +311,8 @@ if(APPLE)
 endif()
 # plug_host/: plug-ins, their chains, helpers' shared memory, scans and outboard gear.
 daw_native_library(daw_plugin_host plugin_host/Chain.cpp plugin_host/Spectrum.cpp plugin_host/Hardware.cpp
-  plugin_host/RemoteHost.cpp plugin_host/TestHost.cpp plugin_host/DeviceHost.cpp plugin_host/Scan.cpp plugin_host/Workgroup.cpp)
+  plugin_host/RemoteHost.cpp plugin_host/TestHost.cpp plugin_host/DeviceHost.cpp plugin_host/Scan.cpp plugin_host/CachePath.cpp
+  plugin_host/Workgroup.cpp)
 target_link_libraries(daw_plugin_host PUBLIC daw_base daw_realtime daw_io)
 # services/: what the socket and the C interface offer. The native engine (NativeEngine.h) is Togeda's own C++
 # engine and media code played through io/.
@@ -445,6 +446,20 @@ if(TOGEDA_TESTS)
   # The nightly runs every registered test with ctest (docs/dev/nightly.md). Not registered: plugin-reopen-test
   # (opens every installed plug-in: iLok pop-ups) and the benches.
   add_test(NAME remote-host-test COMMAND remote-host-test)
+  if(TARGET test-clap-delay)
+    # A CLAP whose extensions hold no functions (Pro-Q 3's tail) loads and plays; the host never calls them.
+    add_executable(clap-host-test tests/clap-host-test.cpp)
+    target_link_libraries(clap-host-test PRIVATE daw_plugin_host)
+    add_dependencies(clap-host-test test-clap-delay)
+    if(APPLE)  # the CLAP host opens windows (ClapEditor.mm)
+      target_sources(clap-host-test PRIVATE ${MAC_PLUGIN_SOURCES})
+      target_compile_definitions(clap-host-test PRIVATE DAW_BRIDGE_AU=1)
+      target_compile_options(clap-host-test PRIVATE $<$<COMPILE_LANGUAGE:OBJCXX>:-fobjc-arc>)
+      target_link_libraries(clap-host-test PRIVATE ${MAC_FRAMEWORKS})
+    endif()
+    add_test(NAME clap-host-test COMMAND clap-host-test ${CMAKE_BINARY_DIR}/test-clap)
+    set_tests_properties(clap-host-test PROPERTIES LABELS bridge)
+  endif()
   add_test(NAME chain-safety-test COMMAND chain-safety-test)
   add_test(NAME device-host-test COMMAND device-host-test)
   set_tests_properties(remote-host-test chain-safety-test device-host-test PROPERTIES LABELS bridge)

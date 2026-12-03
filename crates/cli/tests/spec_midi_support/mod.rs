@@ -31,7 +31,7 @@ impl Home {
     pub fn run(&self, args: &[&str]) -> Out { self.run_env(args, &[]) }
     pub fn run_env(&self, args: &[&str], env: &[(&str, &str)]) -> Out {
         let mut c = Command::new(BIN);
-        c.args(args).current_dir(&self.root).env("HOME", &self.root).env("TOGEDA_NO_WINDOW", "1").env("TOGEDA_AUTOSERVE", "0")
+        c.args(args).current_dir(&self.root).env("HOME", &self.root).env("TOGEDA_NO_WINDOW", "1").env("TOGEDA_AUTOSERVE", "0").env("TOGEDA_PLUGIN_FORMATS", "test")
             .env("TOGEDA_NO_SERVE", "1").env("TOGEDA_AGENT", "you").env("TOGEDA_PATTERNS", self.root.join("patterns"));
         for (k, v) in env { c.env(k, v); }
         let o = c.output().expect("togeda runs");

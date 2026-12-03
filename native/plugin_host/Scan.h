@@ -52,6 +52,11 @@ ScanResult scanInHelpers(const ScanSpec& spec, const std::vector<std::string>& p
 // A skipped file's name for the window: "Overstayer Saturator.vst3" -> "Overstayer Saturator".
 std::vector<std::string> fileNames(const std::vector<std::string>& paths);
 
+// A file kept for the whole computer beside the shared plug-in scans (~/Library/Caches/Togeda/<name> in the
+// person's real home, whatever HOME says): what every Togeda on it learned about its plug-ins. Empty when
+// DAW_BRIDGE_SCAN_SHARED is "off"; another file named there puts these beside it.
+fs::path sharedCachePath(const std::string& name);
+
 // The app's helper when there is one (macOS: Contents/Helpers/Togeda
 // Helper.app), otherwise this executable: scans and plug-ins in their own
 // process (RemoteHost.h) run in it.
