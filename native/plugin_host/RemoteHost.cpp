@@ -11,6 +11,7 @@
 #include <unistd.h>
 
 #include <algorithm>
+#include <cerrno>
 #include <chrono>
 #include <cmath>
 #include <condition_variable>
@@ -825,7 +826,8 @@ struct FileLock {
         std::error_code e;
         fs::create_directories(f.parent_path(), e);
         fd = ::open((f.string() + ".lock").c_str(), O_RDWR | O_CREAT | O_CLOEXEC, 0644);
-        if (fd >= 0) ::flock(fd, LOCK_EX);
+        while (fd >= 0 && ::flock(fd, LOCK_EX) != 0 && errno == EINTR) {
+        }
     }
     ~FileLock() {
         if (fd >= 0) ::close(fd);  // closing lets go of the lock
