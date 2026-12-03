@@ -18,7 +18,7 @@ impl Timeline {
     pub(crate) fn toggle_qwerty(&mut self, cx: &mut Context<Self>) {
         match self.qwerty.take() {
             Some(mut q) => {
-                for d in q.release_all() { self.qwerty_play(d, cx); }
+                for (k, d) in q.release_all() { self.qwerty_play(&k, d, cx); }
                 self.status("Computer MIDI Keyboard off");
             }
             None => {
@@ -39,7 +39,7 @@ impl Timeline {
         let press = q.down(key);
         let line = q.line();
         match press {
-            Press::Note(d) => self.qwerty_play(d, cx),
+            Press::Note(d) => self.qwerty_play(key, d, cx),
             Press::Octave(_) | Press::Velocity(_) => { self.status(line); cx.notify(); }
             Press::Held | Press::Not => {}
         }
@@ -48,7 +48,7 @@ impl Timeline {
     /// A key let go with the keyboard on: its note off, or None when it played nothing.
     pub(crate) fn qwerty_up(&mut self, key: &str, cx: &mut Context<Self>) -> Option<[u8; 3]> {
         let d = self.qwerty.as_mut()?.up(key)?;
-        self.qwerty_play(d, cx);
+        self.qwerty_play(key, d, cx);
         Some(d)
     }
 
@@ -59,19 +59,21 @@ impl Timeline {
     pub(crate) fn qwerty_let_go(&mut self, cx: &mut Context<Self>) -> bool {
         let Some(q) = self.qwerty.as_mut() else { return false };
         if q.idle() { return false; }
-        for d in q.release_all() { self.qwerty_play(d, cx); }
+        for (k, d) in q.release_all() { self.qwerty_play(&k, d, cx); }
         true
     }
 
-    pub(in crate::app) fn qwerty_play(&mut self, d: [u8; 3], cx: &mut Context<Self>) {
-        // A note off goes to the track its note on went to, even when the armed or selected track changed since.
+    /// `key` is the computer key that played it (one key holds one note at a time).
+    pub(in crate::app) fn qwerty_play(&mut self, key: &str, d: [u8; 3], cx: &mut Context<Self>) {
+        // A note off goes to the track its key's note on went to, even when the armed or selected track changed since
+        // and another key plays the same pitch elsewhere.
         let on = d[0] & 0xf0 == 0x90 && d[2] > 0;
-        let held = if on { None } else { self.qwerty_tracks.iter().position(|(p, _)| *p == d[1]).map(|i| self.qwerty_tracks.remove(i).1) };
+        let held = if on { None } else { self.qwerty_tracks.iter().position(|(k, _)| k == key).map(|i| self.qwerty_tracks.remove(i).1) };
         let Some(track) = held.or_else(|| self.midi_target(cx)) else {
             if d[0] & 0xf0 == 0x90 { self.status("Computer MIDI Keyboard: select or arm a MIDI track to play it"); }
             return;
         };
-        if on { self.qwerty_tracks.push((d[1], track.clone())); }
+        if on { self.qwerty_tracks.push((key.to_string(), track.clone())); }
         let Some(l) = self.live() else { return };
         let _ = l.client.send(&applink::msg::ClientMsg::MidiNote { track, d: d.to_vec() });
         let t = l.transport();

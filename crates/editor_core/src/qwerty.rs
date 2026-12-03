@@ -69,8 +69,8 @@ impl Qwerty {
         let (_, p) = self.held.remove(i);
         Some([0x80, p, 0])
     }
-    /// Every note still down let go (the keyboard turned off, the window lost the keys).
-    pub fn release_all(&mut self) -> Vec<[u8; 3]> { self.held.drain(..).map(|(_, p)| [0x80, p, 0]).collect() }
+    /// Every note still down let go (the keyboard turned off, the window lost the keys), with the key that played it.
+    pub fn release_all(&mut self) -> Vec<(String, [u8; 3])> { self.held.drain(..).map(|(k, p)| (k, [0x80, p, 0])).collect() }
     /// No key held: a step input step is over.
     pub fn idle(&self) -> bool { self.held.is_empty() }
     /// The words for the info bar: "C3–F4 · velocity 100".
@@ -134,7 +134,7 @@ mod tests {
         let mut q = Qwerty::default();
         q.down("a");
         q.down("d");
-        assert_eq!(q.release_all(), vec![[0x80, 60, 0], [0x80, 64, 0]]);
+        assert_eq!(q.release_all(), vec![("a".to_string(), [0x80, 60, 0]), ("d".to_string(), [0x80, 64, 0])]);
         assert!(q.idle());
     }
 }

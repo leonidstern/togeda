@@ -179,8 +179,9 @@ fn a_tab_behind_lets_go_of_its_keyboard_notes_and_leaves_the_keys(cx: &mut TestA
     assert!(t.read_with(cx, |t, _| t.qwerty.as_ref().unwrap().idle()), "a tab behind plays nothing");
 }
 
-/// Two computer-keyboard notes of one pitch on two tracks (the armed track changed between them): each note-off goes
-/// to a track a note-on went to, oldest first, so neither track keeps a note sounding (CodeRabbit on #644).
+/// Two computer-keyboard notes of one pitch on two tracks, from two keys (A, then Z for an octave down and K on another
+/// armed track): each key's note-off goes to the track its own note-on went to, whichever key lets go first (CodeRabbit
+/// on #644).
 #[gpui::test]
 fn same_pitch_notes_on_two_tracks_each_get_their_note_off(cx: &mut TestAppContext) {
     let (t, doc, cx, _dir) = open(cx);
@@ -188,15 +189,19 @@ fn same_pitch_notes_on_two_tracks_each_get_their_note_off(cx: &mut TestAppContex
     doc.update(cx, |d, cx| d.write("Add MIDI Tracks", cx, |e| { a = e.add_midi_track("A", None, None); b = e.add_midi_track("B", None, None); }));
     cx.run_until_parked();
     let arm = |id: &str, cx: &mut VisualTestContext| { let id = id.to_string(); t.update(cx, |t, cx| t.mix.update(cx, |m, _| m.armed = Some(id))); };
+    t.update(cx, |t, _| t.qwerty = Some(Default::default()));
     arm(&a, cx);
-    t.update(cx, |t, cx| t.qwerty_play([0x90, 60, 100], cx));
+    cx.update(|w, _| w.activate_window()); // an inactive window lets go of held keys when it draws
+    cx.run_until_parked();
+    t.update(cx, |t, cx| t.qwerty_down("a", cx));
+    t.update(cx, |t, cx| t.qwerty_down("z", cx));
     arm(&b, cx);
-    t.update(cx, |t, cx| t.qwerty_play([0x90, 60, 100], cx));
-    assert_eq!(t.read_with(cx, |t, _| t.qwerty_tracks.clone()), vec![(60, a.clone()), (60, b.clone())], "both notes are kept");
-    t.update(cx, |t, cx| t.qwerty_play([0x80, 60, 0], cx));
-    assert_eq!(t.read_with(cx, |t, _| t.qwerty_tracks.clone()), vec![(60, b.clone())], "the first note-off went to A");
-    t.update(cx, |t, cx| t.qwerty_play([0x80, 60, 0], cx));
-    assert!(t.read_with(cx, |t, _| t.qwerty_tracks.is_empty()), "and the second to B");
+    assert_eq!(t.update(cx, |t, cx| t.qwerty_down("k", cx)), Some(editor_core::qwerty::Press::Note([0x90, 60, 100])), "K is the same C an octave down");
+    assert_eq!(t.read_with(cx, |t, _| t.qwerty_tracks.clone()), vec![("a".to_string(), a.clone()), ("k".to_string(), b.clone())], "both notes are kept");
+    t.update(cx, |t, cx| t.qwerty_up("k", cx));
+    assert_eq!(t.read_with(cx, |t, _| t.qwerty_tracks.clone()), vec![("a".to_string(), a.clone())], "K's note-off went to B, its own track");
+    t.update(cx, |t, cx| t.qwerty_up("a", cx));
+    assert!(t.read_with(cx, |t, _| t.qwerty_tracks.is_empty()), "and A's to A");
 }
 
 /// A step chord still held when the window goes behind moves step input on a step, as its key-ups would have
