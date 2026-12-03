@@ -205,6 +205,17 @@ pub fn run_ask(ask: &editor_core::agent_ask::Ask, cancel: &std::sync::atomic::At
     editor_core::agent_ask::done(r.code, r.timed_out, r.stopped, &read(ask.out()), &read(ask.err()))
 }
 
+/// Runs one Ask Agent for a Look (editor_core::look: sealed Claude Code in the look's desk, only `togeda look`), waiting
+/// for it: its end, 5 minutes at most, or `cancel`.
+pub fn run_look(desk: &Path, prompt: &str, cancel: &std::sync::atomic::AtomicBool) -> editor_core::agent_ask::Done {
+    let shell = ["/bin/zsh", "/bin/bash"].into_iter().find(|p| Path::new(p).exists()).unwrap_or("/bin/sh");
+    let mut cmd = std::process::Command::new(shell);
+    cmd.args(editor_core::look::args(desk, prompt)).stdin(std::process::Stdio::null()).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null());
+    let r = run_command(cmd, cancel, Duration::from_secs(5 * 60));
+    let read = |p: PathBuf| fs::read_to_string(p).unwrap_or_default();
+    editor_core::agent_ask::done(r.code, r.timed_out, r.stopped, &read(desk.join("run.json")), &read(desk.join("run.err")))
+}
+
 /// How a waited-for process ended.
 #[derive(Debug, Default, PartialEq)]
 pub struct Ended { pub code: Option<i32>, pub timed_out: bool, pub stopped: bool }

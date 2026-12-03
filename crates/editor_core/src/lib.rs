@@ -23,6 +23,7 @@ pub mod collections;
 pub mod commit;
 pub mod detail;
 pub mod loader;
+pub mod look;
 pub mod offers;
 pub mod looping;
 pub mod menu_verbs;

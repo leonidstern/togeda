@@ -442,6 +442,14 @@ impl Editor {
         }
         self.commit();
     }
+    /// Use Look in Project (Leo 2026-12-03, CF): a look file (TOML, checked by the caller) shared with everyone in the
+    /// slot's `lookFile`; None takes it back out.
+    pub fn set_fx_look_file(&mut self, track: &str, key: &str, file: Option<&str>) {
+        if self.shut(track) { return; }
+        let Some(m) = self.fx_node(track).and_then(|d| Self::fx_map(&d, key)) else { return };
+        match file { Some(f) if f.len() <= 16 * 1024 => { m.insert("lookFile", f).unwrap(); } Some(_) => return, None => { let _ = m.delete("lookFile"); } }
+        self.commit();
+    }
     /// A plug-in parameter's value (0..1), as a knob or the plug-in's window sets it. `commit` false while a drag goes on.
     pub fn set_fx_param(&mut self, track: &str, key: &str, param: &str, v: f64, commit: bool) {
         if self.shut(track) { return; }
