@@ -444,6 +444,21 @@ fn projects_setup(_: &mut Prep) -> Result<()> {
     Ok(())
 }
 
+fn show_projects(sh: &mut Shooter, _: &Ids) -> Result<()> {
+    sh.with_browser(|b, cx| b.set_section(crate::panels::browser::Section::Projects, cx))
+}
+/// Colors on the sections, as Section Color gives them.
+fn sections_setup(p: &mut Prep) -> Result<()> {
+    p.edit("anna", |d, _| {
+        let song = d.ed.song();
+        let colors = [6.0, 0.0, 2.0, 0.0, 7.0];
+        for (i, m) in song.markers.iter().enumerate() { d.ed.set_marker(&m.id, None, None, Some(Some(colors[i % colors.len()]))); }
+    })
+}
+fn show_sections(sh: &mut Shooter, _: &Ids) -> Result<()> {
+    sh.with_browser(|b, cx| { b.set_section(crate::panels::browser::Section::Sections, cx); b.select_for_picture("Chorus", cx); })
+}
+
 /// Ep3_v12.mp4 as the picture: 1920x1080 at 23.976 starting 01:00:00:00, four cut marks, the guide audio on the
 /// Keys (the pictures have no AVFoundation: `TOGEDA_FAKE_PICTURE` draws the frames, set in `guide_shots`).
 fn picture_setup(p: &mut Prep) -> Result<()> {
@@ -588,7 +603,8 @@ fn shots() -> Vec<Shot> {
         shot("notes-tab", "The Notes tab", Some((1140.0, 66.0)), &["do:ShowNotes", "move:700,820"]).setup(notes_setup),
         shot("version-menu", "A version's menu", Some((1140.0, 66.0)), &["do:ShowVersionHistory", "click:1416,226"]).setup(version_setup),
         shot("add-tracks", "+ Audio and + MIDI, a MIDI track under Drums", Some((280.0, 104.0)), &["click:315,158", "do:NewMidiTrack", "key:enter", "move:700,820"]),
-        shot("projects", "The Projects section", Some((0.0, 50.0)), &["click:63,127", "move:700,820"]).crop(560, 1620).setup(projects_setup),
+        shot("projects", "The Projects section", Some((0.0, 50.0)), &["move:700,820"]).crop(560, 1620).setup(projects_setup).after(show_projects),
+        shot("browser-sections", "The browser's Sections in their colors, the Chorus selected", Some((0.0, 50.0)), &["move:700,820"]).crop(560, 900).setup(sections_setup).after(show_sections),
         shot("feedback", "Send Feedback", Some((480.0, 72.0)), &["do:SendFeedback"]).crop(960, 888),
         shot("update-bar", "The update bar", Some((0.0, 8.0)), &["update:ready"]),
         shot("app-alternatives", "The Alternatives window with Main and Claude cut", Some((508.0, 70.0)), &["do:Alternatives"]).crop(848, 400).setup(|p| p.edit("anna", |d, _| { let _ = editor_core::alternatives::create(d, "Claude cut"); })),
