@@ -240,7 +240,7 @@ pub fn render_score(o: &mut Open, f: &Value, opts: Opts) -> Result<Vec<String>> 
             if !old.is_empty() { o.ed.soft_delete(&old); }
         }
         let ticks = song_bars * o.ed.song().tempo.as_ref().unwrap().ticks_per_bar_at(0.0);
-        let Some(id) = o.ed.add_midi_clip(&t, 0.0, ticks, Some(&format!("score: {track}")), &[], None, true) else { bail!("{track} is protected") };
+        let Some(id) = o.ed.add_midi_clip(&t, 0.0, ticks, Some(&format!("score: {track}")), &[], None, true) else { bail!("couldn\'t add a MIDI clip on {track}") };
         notes.sort_by(|a, b| a.at.partial_cmp(&b.at).unwrap());
         if !notes.is_empty() {
             let add: Vec<Value> = notes.iter().map(|n| json!({"pitch": n.pitch, "at": n.at, "length": n.length, "velocity": n.velocity})).collect();

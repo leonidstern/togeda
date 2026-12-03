@@ -115,9 +115,6 @@ pub fn kit_from_tracks(o: &mut Open, ids: &[String], name: &str, one_shots: bool
             if !t.midi || t.group || t.vca { bail!("{}: only MIDI tracks become pads (their notes cut the print)", t.name); }
         }
     }
-    for id in ids {
-        if o.ed.shut(id) { let n = song(o).tracks.iter().find(|t| &t.id == id).map_or(String::new(), |t| t.name.clone()); bail!("{n} is protected"); }
-    }
     let mut prints = source_prints(o, ids)?;
     let mut made = kit_from_audio(&song(o), &prints, name, RATE)?;
     let (mut left, mut lines): (Vec<String>, Vec<String>) = (vec![], vec![]);

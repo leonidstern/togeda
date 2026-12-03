@@ -74,7 +74,6 @@ impl Runner {
             "setMasterVolume" => { ed.set_master_volume(f(&a, "db")); Value::Null }
             "setTrackRole" => { ed.set_track_role(&s(&a, "id"), os(&a, "role").as_deref()); Value::Null }
             "setTimebase" => { ed.set_timebase(&strs(&a, "ids"), &s(&a, "tb")); Value::Null }
-            "setProtected" => { ed.set_protected(&strs(&a, "ids"), a["on"].as_bool().unwrap_or(false), &s(&a, "name")); Value::Null }
             "deleteTrack" => { ed.delete_track(&s(&a, "id")); Value::Null }
             "moveTrack" => { ed.move_track(&s(&a, "id"), os(&a, "before").as_deref()); Value::Null }
             "moveIntoGroup" => { ed.move_into_group(&s(&a, "id"), os(&a, "group").as_deref()); Value::Null }

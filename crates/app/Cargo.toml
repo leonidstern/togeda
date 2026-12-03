@@ -19,7 +19,7 @@ path = "src/bin/mkproject.rs"
 
 [dev-dependencies]
 tempfile = "3"
-async-trait = "0.1" # collab.rs's test transport
+axum = "0.8" # push.rs's test server (crates/sync fake_docs behind it)
 serde_json = "1"
 gpui = { workspace = true, features = ["test-support"] } # a window with no screen for tests/views.rs
 

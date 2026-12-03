@@ -1,4 +1,4 @@
-//! Editor tests that need no Node: undo (own steps only, a collaborator's newer change stays), the 200-step cap, protection
+//! Editor tests that need no Node: undo (own steps only, another peer's newer change stays), the 200-step cap
 //! and two Rust replicas converging. The TypeScript model's answers are in tests/golden.rs.
 use std::path::Path;
 use togeda_project::edit::{Editor, Env, TrackFields};
@@ -54,19 +54,6 @@ fn undo_keeps_a_collaborators_newer_change() {
 }
 
 #[test]
-fn undo_says_who_changed_it_since() {
-    let mut a = open(1);
-    let mut b = open(2);
-    let t = a.song().tracks[0].id.clone();
-    a.undo.peer_name = Box::new(|p| (p == "2").then(|| "Ben".to_string()));
-    a.tx("Rename Track", |e| rename(e, &t, "A"));
-    rename(&mut b, &t, "B");
-    a.import(&b.export_snapshot()).unwrap();
-    let d = a.undo().unwrap();
-    assert_eq!((d.kept >= 1, d.by.clone()), (true, vec!["Ben".to_string()]));
-}
-
-#[test]
 fn undo_takes_back_only_own_steps() {
     let mut a = open(1);
     let mut b = open(2);
@@ -109,18 +96,6 @@ fn two_rust_replicas_converge() {
     let ja = serde_json::to_string(&togeda_project::canon::canonical(&a.song())).unwrap();
     let jb = serde_json::to_string(&togeda_project::canon::canonical(&b.song())).unwrap();
     assert_eq!(ja, jb);
-}
-
-#[test]
-fn a_protected_track_refuses_edits() {
-    let mut ed = open(1);
-    let t = ed.song().tracks[0].id.clone();
-    ed.set_protected(&[t.clone()], true, "Anna");
-    let was = ed.song().tracks[0].volume_db;
-    ed.set_track(&t, TrackFields { volume_db: Some(-30.0), ..Default::default() });
-    assert_eq!(ed.song().tracks[0].volume_db, was);
-    ed.set_track(&t, TrackFields { name: Some("still free".into()), ..Default::default() });
-    assert_eq!(name_of(&ed, &t), "still free");
 }
 
 #[test]
@@ -185,20 +160,6 @@ fn shuffle_delete_and_insert_work_on_the_picked_tracks_only() {
     let back = ed.song();
     for (id, s) in &later { assert_eq!(back.clips.iter().find(|x| &x.id == id).unwrap().span.s, *s, "and move out again"); }
     for (id, s) in &other { assert_eq!(back.clips.iter().find(|x| &x.id == id).unwrap().span.s, *s); }
-}
-
-#[test]
-fn undo_does_not_name_the_persons_own_earlier_session_as_someone_else() {
-    let mut a = open(1);
-    let mut b = open(2); // an earlier session of the same person
-    let t = a.song().tracks[0].id.clone();
-    a.undo.peer_name = Box::new(|p| (p == "2").then(|| "Ben".to_string()));
-    a.undo.own_peers = [2].into();
-    a.tx("Rename Track", |e| rename(e, &t, "A"));
-    rename(&mut b, &t, "B");
-    a.import(&b.export_snapshot()).unwrap();
-    let d = a.undo().unwrap();
-    assert_eq!((d.kept >= 1, d.by.clone()), (true, Vec::<String>::new()), "kept the newer value, said nobody");
 }
 
 #[test]

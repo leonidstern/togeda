@@ -696,7 +696,7 @@ fn a_write_that_changes_nothing_fails_and_saves_nothing() {
     let before = e.bytes(&p);
     let o = e.run(&["fx", &p, "Audio 1", "bypass", "1", "on"]);
     assert_eq!(o.code, 1);
-    assert!(o.all().contains("nothing changed (a protected track, or the same value)"), "{}", o.all());
+    assert!(o.all().contains("nothing changed (the same value)"), "{}", o.all());
     assert_eq!(e.bytes(&p), before);
 }
 

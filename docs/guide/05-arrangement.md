@@ -599,23 +599,12 @@ track. A MIDI track's header says **MIDI**.
 - **Cmd+Option+Up** and **Cmd+Option+Down** move the selected tracks up or
   down one place, each press one undo step. It's also in the header's menu.
 - **Make Inactive** in the header's menu (Pro Tools' wording) turns a track
-  off for everyone. It plays nothing, its plug-ins stop running in the Togeda
+  off. It plays nothing, its plug-ins stop running in the Togeda
   app, and it can't be soloed. Its header greys out and says
   **Inactive**. **Make Active** brings it back. Use it for a track you want
   to keep but not hear, and to free CPU on a big project.
 
   ![An inactive Drums track](images/inactive-track.png)
-- **Protect Track** in the header's menu (Logic's) locks a track for
-  everyone. No clips added, moved, trimmed or deleted, and no clip gain,
-  fades, automation, plug-in, volume, pan or mute changes. Its header says
-  **Protected by Anna** with a padlock, and an edit on it says so and does
-  nothing. Its name and color stay free. Anyone who can edit can choose
-  **Protect Track** again to unprotect it. The message says who protected
-  it. The tempo track's menu has it too, so nobody changes the tempo by
-  accident. Delete Time and Insert Time across the project wait until no track
-  is protected, since they would move it.
-
-  ![A protected Drums track](images/protected-track.png)
 - While renaming a track, **Tab** saves the name and opens the next track's,
   **Shift+Tab** the one before.
 - A new track goes right after the selected one. **Cmd+Delete** deletes the
@@ -1156,7 +1145,7 @@ when the agent is done: when its Ask Agent run ends, or once it has sent nothing
 for 10 seconds. Nobody else's playback changes and nothing is saved.
 
 **Keep playing while the agent works.** An agent's edit comes into the
-project as it plays, the way a collaborator's does: playback doesn't stop
+project as it plays: playback doesn't stop
 and nothing reloads. While it plays, the edit waits for the next bar line,
 so it lands on the beat. One that moves things (tempo, signature, sections,
 tracks, or where clips sit) waits for the start of the next section. The info

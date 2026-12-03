@@ -1,4 +1,4 @@
-//! Session View writes (session.ts): scenes, slot clips, move/swap/copy, protection, undo. No Node needed.
+//! Session View writes (session.ts): scenes, slot clips, move/swap/copy, undo. No Node needed.
 use loro::LoroDoc;
 use togeda_project::edit::{Editor, Env, NewClip, NewSlotClip, SlotFields};
 

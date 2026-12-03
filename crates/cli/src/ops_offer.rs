@@ -134,7 +134,7 @@ pub fn offer(o: &mut Open, a: &Args) -> Result<Out> {
     if a.has("list") { o.read_only = true; return text(shown(&song(o), &place)); }
     if a.has("clear") {
         if !offered { bail!("nothing changed ({w} has no sounds to try)"); }
-        if !write(o, &place, None) { bail!("{w} can't be changed (protected or locked)"); }
+        if !write(o, &place, None) { bail!("{w} can't be changed (locked)"); }
         return text(format!("{w}: sounds to try cleared (what plays stays)"));
     }
     if let Some(want) = a.str("keep") {
@@ -306,7 +306,7 @@ pub fn offer(o: &mut Open, a: &Args) -> Result<Out> {
     if next.len() > room {
         bail!("{w}: at most {MAX_OFFERS} sounds to try a place, and these would make {} (--replace swaps the ones there, --clear takes them off)", next.len() - (room - MAX_OFFERS));
     }
-    if !write(o, &place, Some(next)) { bail!("{w} can't be changed (protected or locked)"); }
+    if !write(o, &place, Some(next)) { bail!("{w} can't be changed (locked)"); }
     let mut out = vec![shown(&song(o), &place), "  Nothing heard changed: the person steps through them with ‹ › while playing and keeps one.".to_string()];
     if is_fx { out.push("  In the plug-in card's sound line, Claude list.".to_string()); }
     text(out.join("\n"))

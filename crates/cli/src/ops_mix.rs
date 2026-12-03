@@ -412,7 +412,7 @@ fn midi(o: &mut Open, a: &Args) -> Result<Out> {
     }
     drop(sg);
     let name = a.str("name");
-    let Some(id) = o.ed.add_midi_clip(&tr.id, at, ticks, Some(name.as_deref().unwrap_or("MIDI")), &[], None, true) else { bail!("{} is protected", tr.name) };
+    let Some(id) = o.ed.add_midi_clip(&tr.id, at, ticks, Some(name.as_deref().unwrap_or("MIDI")), &[], None, true) else { bail!("couldn\'t add a MIDI clip on {}", tr.name) };
     put_notes(o, &id, &notes, &[], false)?;
     if let Some(l) = a.str("loop") {
         let beats = num_of(&l, "loop")?;
@@ -497,7 +497,7 @@ pub(crate) fn put_notes(o: &mut Open, id: &str, add: &[Value], remove: &[String]
     let done = o.ed.edit_notes_full(id, &put, &rm, false, true);
     match done.ids.map(|ids| (ids, done.locked)) {
         Some((ids, locked)) => { if let Some((s0, e0)) = extent { lengthen_for_notes(o, id, s0, e0)?; } if locked > 0 { eprintln!("{locked} locked note{} left as {} (locked for agents)", if locked == 1 { "" } else { "s" }, if locked == 1 { "it is" } else { "they are" }); } Ok(ids) }
-        None => bail!("{}", if nl { format!("{cname} on {} is locked for agents: its notes stay as they are", tname.as_deref().unwrap_or("its track")) } else { format!("{} is protected", tname.as_deref().unwrap_or("the track")) }),
+        None => bail!("{}", if nl { format!("{cname} on {} is locked for agents: its notes stay as they are", tname.as_deref().unwrap_or("its track")) } else { format!("the clip on {} isn't a MIDI clip on a MIDI track", tname.as_deref().unwrap_or("its track")) }),
     }
 }
 
@@ -615,7 +615,7 @@ fn auto_shape(o: &mut Open, node: &str, target: &str, f: &ShapeArgs) -> Result<(
     let remove: Vec<String> = sg.auto_lanes.iter().find(|l| l.node == node && l.target == target).map_or(vec![], |l| l.pts.iter().filter(|p| p.tick >= s && p.tick <= e).map(|p| p.id.clone()).collect());
     let put: Vec<AutoPut> = pts.iter().enumerate().map(|(i, p)| AutoPut { id: None, tick: p.0, v: p.1, sub: Some(if i > 0 && pts[i - 1].0 == p.0 { 1.0 } else { 0.0 }) }).collect();
     drop(sg);
-    if !o.ed.edit_auto_range(node, target, &remove, &put, Some((s, e))) { bail!("the track is protected, or too many points"); }
+    if !o.ed.edit_auto_range(node, target, &remove, &put, Some((s, e))) { bail!("too many points on that lane"); }
     Ok(())
 }
 
@@ -664,7 +664,7 @@ fn auto_like(o: &mut Open, node: &str, tr: &togeda_project::types::Track, name: 
                 put.push(AutoPut { id: None, tick: tick(&sg, &js(js_round(i as f64 / energy.len() as f64 * end) + 1.0))?, v: js_round((-8.0 + 8.0 * ev) * 10.0) / 10.0, sub: None });
             }
             drop(sg);
-            if !o.ed.edit_auto_range(node, "vol", &[], &put, None) { bail!("the track is protected, or too many points"); }
+            if !o.ed.edit_auto_range(node, "vol", &[], &put, None) { bail!("too many points on that lane"); }
             said.push(format!("its level along {}'s energy ({} points, \u{2212}8 to 0 dB)", p.name, energy.len()));
         }
     }
@@ -766,7 +766,7 @@ fn auto(o: &mut Open, a: &Args) -> Result<Out> {
     }
     drop(sg);
     let _ = auto_clamp;
-    if !o.ed.edit_auto(&node, &target, &remove, &put) { bail!("the track is protected, or too many points"); }
+    if !o.ed.edit_auto(&node, &target, &remove, &put) { bail!("too many points on that lane"); }
     if !holds.is_empty() {
         let lp: Vec<togeda_project::types::AutoPt> = song(o).auto_lanes.iter().find(|l| l.node == node && l.target == target).map_or(vec![], |l| l.pts.clone());
         let ids: Vec<String> = holds.iter().filter_map(|tk| lp.iter().filter(|p| p.tick == *tk).last()).filter(|p| can_hold(&lp, &p.id) && !is_held(&lp, &p.id)).map(|p| p.id.clone()).collect();

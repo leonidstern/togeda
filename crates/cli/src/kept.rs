@@ -37,7 +37,6 @@ pub fn take(path: &str, file: &Path) -> Result<Open> {
             // what the last run carried over
             o.read = Some(now);
             o.read_only = false; o.comments_changed = false; o.parts_changed = false;
-            o.ed.refused = None;
             return Ok(o);
         }
     }

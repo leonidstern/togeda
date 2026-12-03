@@ -7,7 +7,7 @@ const DEFAULT_FADE_FRAMES: f64 = 192.0;
 impl Editor {
     /// `pieces`: clip id, its pieces (source frames). Returns the clips there are now.
     pub fn cut_into(&mut self, pieces: &[(String, Vec<(f64, f64)>)]) -> Vec<String> {
-        let pieces: Vec<&(String, Vec<(f64, f64)>)> = pieces.iter().filter(|(id, _)| !self.free(&[id.clone()]).is_empty()).collect();
+        let pieces: Vec<&(String, Vec<(f64, f64)>)> = pieces.iter().collect();
         let song = self.song();
         // A clip named twice takes its first list.
         let mut by_id: std::collections::HashMap<&str, &Vec<(f64, f64)>> = std::collections::HashMap::new();

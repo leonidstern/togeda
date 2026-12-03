@@ -377,6 +377,8 @@ pub struct EditDoc {
     /// The song's and comments' versions the file held at the last Save (or when it opened): anything newer is
     /// unsaved (explicit save, Leo 2026-12-03: the file changes only on File › Save, as in Logic and Pro Tools).
     saved_vv: (loro::VersionVector, loro::VersionVector),
+    /// Saves done since the project opened: the online copy goes up after each (crates/app push.rs watches it).
+    pub saves_done: u64,
     /// A part of the file outside the two docs changed since the last Save (versions, plug-in settings, the id).
     pub parts_changed: bool,
     /// Held while the hidden copy is written (the window's thread or a job): one writer, newest wins (`saves`).
@@ -470,25 +472,19 @@ pub fn stamp(file: &Path) -> Stamp {
 /// What an Undo or Redo did: the step's name, the newer values of others it left alone and who they were by.
 #[derive(Clone, Debug, PartialEq, Default)]
 pub struct Undone {
-    pub name: String, pub kept: usize, pub by: Vec<String>,
+    pub name: String, pub kept: usize,
     /// The selection to bring back (Ardour, Leo 2026-10-29): Undo the one from before the step, Redo the one from when
     /// it was undone; whatever the window handed `set_selection` (Null: none kept).
     pub sel: serde_json::Value,
 }
 
-/// "Anna", "Anna and Ben", "Anna, Ben and Cy" (main.tsx listNames).
-pub fn list_names(names: &[String]) -> String {
-    match names.len() { 0..=2 => names.join(" and "), n => format!("{} and {}", names[..n - 1].join(", "), names[n - 1]) }
-}
-
-/// The line for an Undo or Redo: "Undo Split", and when a collaborator's newer change stayed, "Undo Split. Kept a
-/// newer change by Ben." (main.tsx undo toast).
+/// The line for an Undo or Redo: "Undo Split", and when a newer change (an agent's) stayed, "Undo Split. Kept a newer
+/// change."
 pub fn undo_line(redo: bool, u: &Undone) -> String {
     let head = format!("{} {}", if redo { "Redo" } else { "Undo" }, u.name).trim_end().to_string();
     if u.kept == 0 { return head; }
     let what = if u.kept == 1 { "a newer change".to_string() } else { format!("{} newer changes", u.kept) };
-    let who = if u.by.is_empty() { "a collaborator".to_string() } else { list_names(&u.by) };
-    format!("{head}. Kept {what} by {who}.")
+    format!("{head}. Kept {what}.")
 }
 
 /// Why a save failed and what to do, in the person's words (the old window named the cause and the fix, never the raw
@@ -557,23 +553,22 @@ impl EditDoc {
         let folded = read_only.is_none() && ed.fold_plan();
         let roots = roots_of(&ed.doc);
         let stem = path.file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_default();
-        Ok(EditDoc { ed, path: path.to_path_buf(), name: parts.name.clone().unwrap_or(stem), project: parts.project, plugins: Arc::new(parts.plugins), versions: crate::versions::drop_autos(parts.versions), peer_dir: None, peers_done: Default::default(), dirty: folded, behind: false, wrote: Arc::new(Mutex::new(stamp(path))), saves: Arc::default(), roots, held: None, was: vec![], version_plugins: Default::default(), recovered: None, read_only, saved_vv, parts_changed: false, copy_lock: Arc::default() })
+        Ok(EditDoc { ed, path: path.to_path_buf(), name: parts.name.clone().unwrap_or(stem), project: parts.project, plugins: Arc::new(parts.plugins), versions: crate::versions::drop_autos(parts.versions), peer_dir: None, peers_done: Default::default(), dirty: folded, behind: false, wrote: Arc::new(Mutex::new(stamp(path))), saves: Arc::default(), roots, held: None, was: vec![], version_plugins: Default::default(), recovered: None, read_only, saved_vv, saves_done: 0, parts_changed: false, copy_lock: Arc::default() })
     }
     pub fn song(&self) -> Rc<Song> { self.ed.song() }
     /// Records this session's peers (the song's and the comments') as this computer's in `data_dir`'s doc store, now
-    /// and with every save (`share::record_own_peer`): later sessions and the relay count their edits as the person's.
+    /// and with every save (`share::record_own_peer`): later sessions count their edits as the person's (undo).
     /// A project with no record yet (opened before this existed) takes the peers its file holds as this computer's:
     /// they were written here, before any collaborator's edits came in.
     pub fn set_peer_record(&mut self, data_dir: PathBuf) {
         if let Some(id) = &self.project && !data_dir.join("Docs").join(id).join("kv.json").exists() {
             // Agents' runs (their commits carry "<agent>: <what>") aren't this computer's.
             let agents: HashSet<u64> = project::edit::agent_edits::agent_edits(&self.ed.doc).iter().flat_map(|e| e.pieces.iter().map(|p| p.peer)).collect();
-            for p in sync::relay::peers_of(&self.ed.doc).into_iter().filter(|p| !agents.contains(p)) { let _ = crate::share::record_own_peer(&data_dir, id, p); }
-            if let Some(c) = &self.ed.comments { for p in sync::relay::peers_of(c) { let _ = crate::share::record_own_peer(&data_dir, &format!("{id}-comments"), p); } }
+            for p in crate::share::peers_of(&self.ed.doc).into_iter().filter(|p| !agents.contains(p)) { let _ = crate::share::record_own_peer(&data_dir, id, p); }
+            if let Some(c) = &self.ed.comments { for p in crate::share::peers_of(c) { let _ = crate::share::record_own_peer(&data_dir, &format!("{id}-comments"), p); } }
         }
         self.peer_dir = Some(data_dir);
         self.record_peers();
-        self.ed.undo.own_peers = self.own_peer_set();
     }
     fn record_peers(&self) {
         let (Some(dir), Some(id)) = (&self.peer_dir, &self.project) else { return };
@@ -648,7 +643,7 @@ impl EditDoc {
         }
         if moves.is_empty() || (dt == 0.0 && dtracks == 0 && !copy) { return sel.to_vec(); }
         // Automation Follows Edit: the volume and pan lines of the clips that are really placed move with them (a move onto
-        // a protected track or one the clip doesn't fit is refused and takes nothing along).
+        // a track the clip doesn't fit is refused and takes nothing along).
         let follow = crate::follow::on();
         let r = self.ed.tx(if copy { "Copy Clips" } else { "Move Clips" }, |e| {
             let moves = e.accepted_moves(moves, copy);
@@ -732,12 +727,12 @@ impl EditDoc {
     pub fn undo_done(&mut self) -> Option<Undone> {
         let d = self.ed.undo()?;
         self.dirty = true;
-        Some(Undone { name: d.name.unwrap_or_default(), kept: d.kept, by: d.by, sel: d.sel })
+        Some(Undone { name: d.name.unwrap_or_default(), kept: d.kept, sel: d.sel })
     }
     pub fn redo_done(&mut self) -> Option<Undone> {
         let d = self.ed.redo()?;
         self.dirty = true;
-        Some(Undone { name: d.name.unwrap_or_default(), kept: d.kept, by: d.by, sel: d.sel })
+        Some(Undone { name: d.name.unwrap_or_default(), kept: d.kept, sel: d.sel })
     }
 
     /// Imports what another writer (an agent's `togeda` run) saved into the file since: merges, never replaces.
@@ -881,6 +876,7 @@ impl EditDoc {
     /// The file holds everything now: nothing is unsaved, and the hidden copy goes.
     fn mark_saved(&mut self) {
         self.saved_vv = (self.ed.doc.oplog_vv(), self.ed.comments.as_ref().map(|c| c.oplog_vv()).unwrap_or_default());
+        self.saves_done += 1;
         self.parts_changed = false;
         self.dirty = false;
         self.behind = false;
@@ -888,6 +884,9 @@ impl EditDoc {
         let _g = self.copy_lock.lock().unwrap();
         let _ = std::fs::remove_file(unsaved_path(&self.path));
     }
+    /// The song as the file holds it (its version vector at the last Save, or when it opened): all the online copy
+    /// takes (push.rs never sends unsaved edits).
+    pub fn saved_song_vv(&self) -> loro::VersionVector { self.saved_vv.0.clone() }
     /// Edits since the last Save (or since it opened): the window's edited dot, and the save question on Quit, Close
     /// and Restart. Agents' edits brought in count too.
     pub fn unsaved(&self) -> bool {

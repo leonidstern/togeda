@@ -239,7 +239,7 @@ thread_local! { static NOTHING: std::cell::RefCell<Option<String>> = const { std
 /// nothing `main` fails with this reason instead of the general `nothing changed`.
 pub fn nothing_because(why: String) -> anyhow::Result<crate::Out> { NOTHING.with(|n| *n.borrow_mut() = Some(why.clone())); Ok(crate::ops_core::Out::Text(why)) }
 /// The reason a command gave for writing nothing (taken once), else the general line.
-pub fn nothing_reason() -> String { NOTHING.with(|n| n.borrow_mut().take()).unwrap_or_else(|| "nothing changed (a protected track, or the same value)".into()) }
+pub fn nothing_reason() -> String { NOTHING.with(|n| n.borrow_mut().take()).unwrap_or_else(|| "nothing changed (the same value)".into()) }
 
 /// A 32-bit float WAV at 48 kHz from planar channels, with `chunk` (a bext, say) before the data: nothing past full
 /// scale is clipped.

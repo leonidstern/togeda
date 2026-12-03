@@ -48,8 +48,7 @@ One Cargo workspace at the root (`Cargo.toml`, one `Cargo.lock`, one `rust-toolc
 | `crates/editor_core` | `togeda-editor-core` | The editor without GPUI: opening a project for the engine, clip edits and save jobs, selected time, lane, piano roll and Session View geometry, mixer values, timecode | project, applink, snapshot |
 | `crates/project` | `togeda-project` | Reads and edits a `.togeda` (Loro) in plain Rust, same rules as `web/src/arrange/model.ts` | none of ours |
 | `crates/snapshot` | `togeda-snapshot` | Writes the engine's ESN1 snapshot from a project | project, applink |
-| `crates/wire` | `togeda-wire` | The relay protocol defined once: PROTOCOL, frame types, refusal reasons, frame layout; no dependencies; also a path dependency of `services/` (its Dockerfile copies it) | none |
-| `crates/sync` | `togeda-sync` | Sync with the relay and the api | wire |
+| `crates/sync` | `togeda-sync` | The api client: a project's docs over plain calls (`docs.rs` push/pull), versions, uploads, the outbox; `PROTOCOL` (`consts.rs`) | none of ours |
 | `crates/applink` | `togeda-applink` | Client of the engine: direct connections in this process, or its loopback WebSocket | none of ours |
 | `crates/cli` | `togeda-cli` | The Rust `togeda` command line (binary `togeda`) | project |
 | `crates/video` | `togeda-video` | Picture decoding with AVFoundation, frame cache, a fake source for tests | none of ours |
@@ -120,7 +119,7 @@ In the editor (`crates/app/src/picture.rs`, `picture_mount.rs`), as the guide's 
 - **Pins**: **Pin**, then a click on a spot or a drag over a box, then the comment (Enter or **Comment**; Esc or
   **Cancel** drops it). It's a time comment at the playhead with the `spot` piece, as `collab.ts` `commentOnPicture`
   writes it. Pins show on their frame, numbered as in the Chat, a dot while playing; drag your own to move it
-  (`Editor::move_spot`: only the author, as the relay allows). Pins are read again only when the doc changes. Not here
+  (`Editor::move_spot`: only the author, as the api's comment rules allow). Pins are read again only when the doc changes. Not here
   yet: sizing a box from its edges, the faded pin through the rest of its shot, and opening a pin's card from it.
 
 ## Waveforms and deep zoom
@@ -174,7 +173,7 @@ Normalize reads the file's levels and Reverse its samples through the app (`live
 Lock Clip is Pro Tools' Time Lock: `clipverbs::movable` keeps locked clips out of a move, nudge or trim (an
 Option-copy still works) and the status line says so; a locked or muted clip's name bar reads "Locked · Muted · Name".
 The menu bar follows the project (`commands::MenuState`, set by `Timeline::sync_menus`): Undo and Redo carry the step's
-name, Mute Clip, Lock Clip, Protect Track and the Timebase pair carry check marks, Make Inactive flips to Make Active,
+name, Mute Clip, Lock Clip and the Timebase pair carry check marks, Make Inactive flips to Make Active,
 and Clip Color and Track Color are submenus of the twelve names. Not built: Close Gaps (Leo removed Remove Gaps and
 Quantize Clip Starts; Close Gaps stays with the other Time ▸ items), Spot, Trim by dragging past the window edge.
 
@@ -288,12 +287,12 @@ Test: `tests/lanes.rs` `main_has_lanes_like_a_track_and_plays_its_volume`, `rows
 
 Track actions on the headers (`crates/editor_core/src/header.rs`: chips, hit zones, the toast words; `app/timeline_header.rs`).
 A double-click on a name types a new one in place (Return keeps, Esc leaves; also Rename Track… in the menu). Chips after
-the name (on its line) say Protected by <who>, Inactive and Time (Headers.tsx's words, with their info-bar text); an inactive header's
+the name (on its line) say Inactive and Time (Headers.tsx's words, with their info-bar text); an inactive header's
 name, knobs and M/S fade. A round Record Enable button sits left of M and S on audio tracks (red dot, red when armed, this
 person's, one track at a time). The header's right-click menu adds Timebase ▸ (Bars: Follows the Tempo, Time: Stays at Its
-Time, Set All Tracks to Bars/Time), Make Inactive / Make Active and Protect Track (checked). Protect and Make Inactive act
-on all selected tracks when the clicked one is among them; each is one Undo step, said in the info bar. An edit a
-protected track refuses is said as "X is protected by Y: no edits on it until it's unprotected." where these writes run.
+Time, Set All Tracks to Bars/Time) and Make Inactive / Make Active, which acts on all selected tracks when the clicked
+one is among them, one Undo step, said in the info bar. Protect Track was removed (Leo 2026-12-03: nobody else edits a
+project); an older file's `protect` / `tempoProtect` keys are ignored.
 
 ## Header buttons and inserts
 
@@ -337,7 +336,7 @@ tracks have no meter in the timeline header). Main's automation lanes are built 
 - **Only on this computer** (the api doesn't know the project's id): **Put Online and Share**. By default a clean
   copy goes up under a new id (`clean_song`: the project as it is now, only the audio it plays, a Not sent list
   with **Choose Files…**); **Include history** puts the project itself online with its named versions. The api
-  makes the project, the docs go up through the relay (`crates/sync` `RelayClient`), each audio file is claimed
+  makes the project, the docs go up through the api (`sync::docs::push`, in pieces), each audio file is claimed
   (`blobs/check`), sent to the media edge (`sync::Edge`) and completed. A clean copy is noted in the app's state
   (`togeda.sharedCopies`), so Share opens its people and link from then on. Then the window moves to the copy, as
   the web does (`crates/editor_core/src/share_copy.rs`, web `shareCopy.ts`): `put_online` hands back the copy's docs
@@ -348,8 +347,8 @@ tracks have no meter in the timeline header). Main's automation lanes are built 
   `sharedAs` set and doesn't list the copy. The shell opens the copy like an alternative (`moved_to_copy`) and says
   "The project is online. This window now has the online copy; “<Name> (before sharing)” stays on this Mac." Without
   the app shell it says where the copy is.
-- **Online**: Invite by email (Can edit, Can comment) with the project's address and **Copy Link**, the people in
-  it, and the project link's mode and address.
+- **Online**: the project link's mode (Off, listen, comment; an old edit link shows as comment) and address with
+  **Copy Link**. No invites, roles or member list (Leo 2026-12-03: sharing is for listening).
 - **Stop Sharing…** (the owner of the online project; the button here, File › Stop Sharing…, `editor_core::stop_sharing`,
   web `stopSharing.ts`): a confirm with the online copy moved to Trash or deleted now. Then, before anything closes,
   what this Mac lacks comes down: audio originals the project plays or lists (token from `blobs/tokens`, the media
@@ -358,7 +357,7 @@ tracks have no meter in the timeline header). Main's automation lanes are built 
   vector). The run asks the window for what it uses now and repeats until nothing new came in, saves the file once
   to prove it takes writes, calls `POST /v1/projects/{id}/stop-sharing {delete}`, and only then gives the open
   project a new id in the same file and folder (history, comments and versions stay; the window keeps playing it,
-  and leaves its relay rooms). A failure before the server answers leaves the online project as it was and the
+  and stops sending to the online copy). A failure before the server answers leaves the online project as it was and the
   sheet's line says what failed; files that can't come down are named and **Stop Sharing Anyway** goes on without
   them. The app's projects list names the project again (`with_local`). Not done: the app's own id-to-folder index
   (song-folders.json) isn't told about the new id, and it isn't offered from the "(before sharing)" project, whose
@@ -368,18 +367,22 @@ tracks have no meter in the timeline header). Main's automation lanes are built 
   only the new id is written, with a last look for files a collaborator added meanwhile. A close request with no clear
   answer is checked against the server (404/410: closed) and else reported as unknown, never as unchanged.
 
-The services are the one environment's; `TOGEDA_API_URL`, `TOGEDA_RELAY_URL`, `TOGEDA_MEDIA_URL`,
+The services are the one environment's; `TOGEDA_API_URL`, `TOGEDA_MEDIA_URL`,
 `TOGEDA_WEB_ORIGIN`, `TOGEDA_SUPABASE_URL` and `TOGEDA_SUPABASE_KEY` name a local stack, and `TOGEDA_DEV_USER` is
-its sign-in (no browser). Tests use a local fake api and edge and `sync::fake::FakeRelay`, never a real service.
-Working together (`crates/app/src/collab.rs`): once the app is connected, a window whose project is online under its
-own id (it went up with its history, or opened as an online project) and that the signed-in person can open joins its
-two rooms, the project's and the comments' (`share::rooms`), on the app connection's runtime. Edits flow both ways
-(a remote one re-reads the song, tells every panel and saves the file), edits from earlier sessions of the window on
-this Mac go up as the person's (`share::own_peers`, web adoptPeers), the status line says "Saved", "Saving 2
-changes…" or "Offline" with who else is here, and Put Online and Share asks the window to check again
-(`collab::recheck`). Others' playheads, pointers, selections and drags, and Follow: "Presence and Follow" below.
+its sign-in (no browser). Tests use a local fake api and edge with `sync::fake_docs::FakeDocs` behind the docs routes,
+never a real service.
+The online copy (`crates/app/src/push.rs`; no relay since 2026-12-03): once the app is connected, a window whose
+project is online under its own id (it went up with its history, or opened as an online project) and that the
+signed-in person can open (`share::online_here`) keeps that copy current over plain api calls on the app connection's
+runtime. The first look asks by version vector (what came meanwhile, and where the server stands); then the owner's
+project goes up as saved: after each Save (`EditDoc::saves_done`), after a `push::recheck` (Put Online, a named
+version, Send for Review) and when the window closes, only up to the last Save (`EditDoc::saved_song_vv`,
+`sync::docs::push_upto`: unsaved edits never go up); the person's comments within 2 s; and both docs are
+asked for every 15 s in front, 60 s behind (comments from the listen page, the owner's edits from another Mac; what
+comes in re-reads the song, tells every panel and saves the file). Anyone but the owner sees the project View only.
+The status line says "Online copy up to date", "Sending…" or "Offline".
 Not here yet: voice notes and plug-in settings don't go up, and uploads run in the editor
-(not the app's upload queue). Role changes, Remove and Make New Link are the web's still.
+(not the app's upload queue). Make New Link is the web's still.
 
 ### Send for Review
 
@@ -429,21 +432,6 @@ here: Resolve on a reviewer's comment, pins on the timeline for them, voice note
 - `TOGEDA_FAKE_ONLINE=1` fills both with made-up state (2.4 GB held, the newest
   named version with a mix) for screen checks with no app or services. Untested on a Mac: decoding the AAC mix for Listen (Apple's decoder), and the downloads
   against the real media edge.
-
-## Presence and Follow
-
-`editor_core::presence` holds the rules; `collab.rs` runs them and `timeline_people.rs` shows them. The window sends the
-web's own presence fields (`area`, `play`, `view`, `sel`, `cursor` [tick, row key], `drag` {target, value: span},
-`slot`; `user` and `colorIdx` come from the join), in ticks, plus `range`, `track` and `drag.end` that old pages ignore.
-`play` goes about every 200 ms while playing and `null` at once on stop, `view` once it has stood 200 ms, the rest on
-change (asked every 40 ms); the relay client throttles again to 30 frames a second and sends nothing while alone. On the
-lanes each other person in the arrangement shows in their color: a pointer arrow with their name, a ring and name tag
-on the clips they selected (none on a clip I selected too), their selected time faint, a frame where a clip they drag
-would land; in Session View a ring and name on the slot they focused or the clip they selected. `Shooter::people` hands
-a fake peer to a shot. Others show as avatars in their palette color in the toolbar (menu: Follow
-or Stop Following, Go to Playhead) and as thin lines in their color on the lanes while they play. Follow moves the
-playhead with their play, stops and jumps and shows their view while they are stopped; the person's own Space or Stop, a
-scroll or zoom of the view, or the other person leaving ends it. The tests use `crates/sync`'s fake relay.
 
 ## Design tokens
 
@@ -502,7 +490,7 @@ words (`Shell::glance` in shell.rs): `view`, `sheet`, `menu`, `audio_menu`, `plu
 `browser`, `panel` (Render with Plug-in, Quantize Audio or Strip Silence open), `menu_items` (the open right-click menu's rows, greyed ones marked), `status` (the message at the bottom), `playing`, `playhead`, `zoom`, `cursor` (the pointer's look), `info` (the info bar's words), `tracks`, `clips`, `selected_track`,
 `selected_clips`, `selected_clip_names`, `range`, `insert`, `insert_pulses` (the insert line pulses: there is one and nothing plays), `plays_from` (where Play starts
 while stopped), `last_step`, and the song as words: `track_names`,
-`muted_tracks`, `hidden_tracks`, `protected_tracks`, `group_tracks`, `vca_tracks`, `mix_groups`, `sections` ("Verse@16.00", in beats), `bpm`,
+`muted_tracks`, `hidden_tracks`, `group_tracks`, `vca_tracks`, `mix_groups`, `sections` ("Verse@16.00", in beats), `bpm`,
 `selected_clip_starts`, `selected_clip_tracks`, `selected_clip_gains`, `selected_clip_fades`, `selected_clip_muted`, `comments`, `draft` (where a menu's Add Comment… or Ask Agent… comments, "(ask)" for the agent), `chat_box` (the Chat box's words), `armed_track`, `comps` (the
 selected track's comp: "16.00-32.00 Take 3"). `frame` draws one frame the way the app does
 (views that didn't change are replayed) and keeps its cost: `frame.ms`, `frame.quads`, `frame.paths`, `frame.glyphs`,
@@ -527,7 +515,7 @@ expect:frame.quads<4000
 ### Workflow scripts
 
 `crates/app/scenarios/*.test` are the web scenarios' editing steps moved to the native app (clip gain, nudge, fades,
-Split, copy and paste, sections, Delete Time and Insert Silence, takes and comps, groups, Protect Track, track moves,
+Split, copy and paste, sections, Delete Time and Insert Silence, takes and comps, groups, track moves,
 Tab and the Detail View, every right-click menu row in menus.test). `crates/app/scenarios/run.sh` runs each on a fresh Demo Song and a fresh home (a script's edits are saved);
 `web/scripts/local-tests.sh --native` runs them, and every full run does too. Sound stays with the Rust flow tests in
 `crates/app/tests`. A new workflow test is a script here; points are the 1440x900 window's (the Demo Song's bar 1 is at

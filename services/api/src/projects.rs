@@ -6,15 +6,13 @@
 //!   allowed yet joins the waitlist here.
 //! - `GET /v1/projects?filter=mine|shared|trash`: the home grid (PUX-10).
 //! - `POST /v1/projects {name}`: new project, caller is owner, allowed
-//!   people only (403 `waitlist`). The relay
-//!   writes the genesis when the project first opens (CD-15).
-//! - `GET /v1/projects/{id}`: name, my role, people, invites and the link.
+//!   people only (403 `waitlist`). The project's
+//!   doc starts as its owner's Mac sends it (docs.rs).
+//! - `GET /v1/projects/{id}`: name, my role, people and the link.
 //! - `PATCH /v1/projects/{id} {name?, trashed?, deleted?}`: rename (editors), trash
 //!   and restore (owner, CD-95); `deleted` empties it from Trash at once.
-//! - `POST .../members {email, role}`: adds a known user at once, else an
-//!   invite that turns into a membership when that email signs in (CD-88).
-//!   `PATCH`/`DELETE .../members/{user}`, `DELETE .../invites/{email}`.
-//! - `PUT .../link {mode}`, `POST .../link/reset` (owner, CD-89).
+//! - No invites or member changes (Leo 2026-12-03: nobody else edits a project; sharing is for listening and review).
+//! - `PUT .../link {mode}` (off, view or comment), `POST .../link/reset` (owner, CD-89).
 //! - `POST .../stop-sharing {delete}` (owner): nobody else keeps access and
 //!   the online copy goes to Trash, or is deleted at the next cleanup.
 //! - `GET`/`POST .../versions`, `GET .../versions/{v}/snapshot` (CD-69 to
@@ -22,8 +20,8 @@
 //! - `GET .../comment-reads`, `PUT .../comment-reads {threads, at}`: what
 //!   I've read in the comments doc (unread dots); thread `*` is all.
 //!
-//! Every change to people or the link sends `NOTIFY role_change`, so the
-//! relay makes open connections rejoin with their new role (CD-91).
+//! A role or link change counts at the next call: there are no open
+//! connections to tell (no relay since 2026-12-03).
 
 use axum::extract::{Path, Query, State};
 use axum::http::{header, HeaderMap, StatusCode};
@@ -33,7 +31,6 @@ use hmac::{Hmac, Mac};
 use serde::Deserialize;
 use serde_json::{json, Value};
 use sha2::Sha256;
-use sqlx::PgPool;
 
 use common::auth::{is_uuid, link_code, link_hash, AuthError, Role};
 
@@ -133,17 +130,6 @@ pub async fn access(
         (None, None) => Err(ApiError(StatusCode::UNAUTHORIZED, "sign in")),
         (None, Some(_)) => Err(forbidden("no access")),
     }
-}
-
-/// Runs inside the transaction that changes the access (Postgres delivers a
-/// notification on commit and drops it on rollback), so a failure here undoes
-/// the change instead of leaving it unannounced.
-async fn notify_roles<'e>(db: impl sqlx::PgExecutor<'e>, project: &str) -> Result<()> {
-    sqlx::query("select pg_notify('role_change', $1)")
-        .bind(project)
-        .execute(db)
-        .await?;
-    Ok(())
 }
 
 pub(crate) fn link_secret(state: &AppState) -> Result<&str> {
@@ -280,14 +266,14 @@ pub struct NewProject {
     #[serde(default)]
     name: String,
     /// A song the Togeda window made with no network (web/src/localProjects.ts):
-    /// its own id, and `genesis: "client"` (the window made the empty song, so
-    /// the relay doesn't).
+    /// its own id, and `genesis: "client"` (the window made the song; its doc
+    /// comes through docs.rs).
     #[serde(default)]
     id: Option<String>,
     #[serde(default)]
     genesis: Option<String>,
     /// `"reviews"`: a song that stays on the Mac and only sends mixes for
-    /// review (cloud upload pick 2). Needs `id`; the relay never opens it.
+    /// review (cloud upload pick 2). Needs `id`; its docs stay shut (docs.rs).
     #[serde(default)]
     only: Option<String>,
 }
@@ -428,16 +414,6 @@ pub async fn get(
         "me": me, "people": people,
     });
     if role.edits() {
-        let invites: Vec<(String, String)> = sqlx::query_as(
-            "select email, role::text from invites where project = $1::uuid and expires_at > now() order by email",
-        )
-        .bind(&project)
-        .fetch_all(db)
-        .await?;
-        out["invites"] = json!(invites
-            .into_iter()
-            .map(|(email, role)| json!({ "email": email, "role": role }))
-            .collect::<Vec<_>>());
         let link: Option<(String, i32, bool)> = sqlx::query_as(
             "select mode::text, generation, code_hash is not null from share_links where project = $1::uuid",
         )
@@ -528,7 +504,6 @@ pub async fn patch(
         if r.rows_affected() == 0 {
             return Err(ApiError(StatusCode::GONE, "deleted"));
         }
-        notify_roles(&mut *tx, &project).await?;
         tx.commit().await?;
     }
     if req.deleted {
@@ -590,98 +565,11 @@ pub async fn stop_sharing(
     .bind(req.delete)
     .execute(&mut *tx)
     .await?;
-    notify_roles(&mut *tx, &project).await?;
     tx.commit().await?;
     Ok(StatusCode::NO_CONTENT)
 }
 
 // ---------- People ----------
-
-/// Roles a person can be given. "Can view" is gone (Leo 2026-10-28): people
-/// you invite can always comment, and people outside the project get a
-/// review link (reviews.rs). Anyone-with-the-link view stays.
-fn grantable(role: &str) -> Result<&str> {
-    match role {
-        "editor" | "commenter" => Ok(role),
-        _ => Err(bad("role must be editor or commenter")),
-    }
-}
-
-#[derive(Deserialize)]
-pub struct AddMember {
-    email: String,
-    role: String,
-}
-
-pub async fn add_member(
-    State(state): State<AppState>,
-    headers: HeaderMap,
-    Path(project): Path<String>,
-    Json(req): Json<AddMember>,
-) -> Result<Json<Value>> {
-    let (me, role) = access(&state, &headers, &project).await?;
-    // Owner and editors invite, up to editor (PUX 3.1, CD-88).
-    if !role.edits() {
-        return Err(forbidden("editors only"));
-    }
-    let new_role = grantable(&req.role)?;
-    let email = req.email.trim().to_lowercase();
-    if email.len() > 254 || !email.contains('@') || email.contains(char::is_whitespace) {
-        return Err(bad("bad email"));
-    }
-    if let Some(me) = &me {
-        waitlist::let_in_invited(&state, me, &email).await?;
-    }
-    let db = state.db()?;
-    let known: Option<String> = sqlx::query_scalar(
-        "select id::text from users where lower(email) = $1 and deleted_at is null",
-    )
-    .bind(&email)
-    .fetch_optional(db)
-    .await?;
-    let status = if let Some(user) = known {
-        let mut tx = db.begin().await?;
-        // An existing member keeps a higher role (an invite only promotes;
-        // lowering is the owner's role change); the owner stays owner. Role
-        // order is the enum's: owner, editor, commenter, viewer.
-        sqlx::query(
-            "insert into members (project, \"user\", role) values ($1::uuid, $2::uuid, $3::role)
-             on conflict (project, \"user\") do update set role = excluded.role
-             where members.role <> 'owner' and excluded.role < members.role",
-        )
-        .bind(&project)
-        .bind(&user)
-        .bind(new_role)
-        .execute(&mut *tx)
-        .await?;
-        // Another member opens the project: its files get their proxies.
-        sqlx::query("select queue_proxies($1::uuid)")
-            .bind(&project)
-            .execute(&mut *tx)
-            .await?;
-        notify_roles(&mut *tx, &project).await?;
-        tx.commit().await?;
-        "added"
-    } else {
-        let mut token = [0u8; 16];
-        getrandom(&mut token);
-        sqlx::query(
-            "insert into invites (token_hash, project, email, role, invited_by, expires_at)
-             values ($1, $2::uuid, $3, $4::role, $5::uuid, now() + interval '14 days')
-             on conflict (project, lower(email)) do update
-               set role = excluded.role, invited_by = excluded.invited_by, expires_at = excluded.expires_at",
-        )
-        .bind(link_hash(&hex::encode(token)))
-        .bind(&project)
-        .bind(&email)
-        .bind(new_role)
-        .bind(me.as_deref())
-        .execute(db)
-        .await?;
-        "invited"
-    };
-    Ok(Json(json!({ "status": status })))
-}
 
 /// 128 random bits from the OS.
 pub(crate) fn getrandom(out: &mut [u8; 16]) {
@@ -692,88 +580,6 @@ pub(crate) fn getrandom(out: &mut [u8; 16]) {
         }
     }
     panic!("no OS randomness");
-}
-
-#[derive(Deserialize)]
-pub struct RolePatch {
-    role: String,
-}
-
-pub async fn patch_member(
-    State(state): State<AppState>,
-    headers: HeaderMap,
-    Path((project, member)): Path<(String, String)>,
-    Json(req): Json<RolePatch>,
-) -> Result<StatusCode> {
-    let (_, role) = access(&state, &headers, &project).await?;
-    if role != Role::Owner {
-        return Err(forbidden("owner only"));
-    }
-    if !is_uuid(&member) {
-        return Err(bad("bad user"));
-    }
-    let new_role = grantable(&req.role)?;
-    let mut tx = state.db()?.begin().await?;
-    sqlx::query(
-        "update members set role = $3::role
-         where project = $1::uuid and \"user\" = $2::uuid and role <> 'owner'",
-    )
-    .bind(&project)
-    .bind(&member)
-    .bind(new_role)
-    .execute(&mut *tx)
-    .await?;
-    notify_roles(&mut *tx, &project).await?;
-    tx.commit().await?;
-    Ok(StatusCode::NO_CONTENT)
-}
-
-/// The owner removes anyone else; anyone else can leave.
-pub async fn remove_member(
-    State(state): State<AppState>,
-    headers: HeaderMap,
-    Path((project, member)): Path<(String, String)>,
-) -> Result<StatusCode> {
-    let (me, role) = access(&state, &headers, &project).await?;
-    if !is_uuid(&member) {
-        return Err(bad("bad user"));
-    }
-    if role != Role::Owner && me.as_deref() != Some(member.as_str()) {
-        return Err(forbidden("owner only"));
-    }
-    let mut tx = state.db()?.begin().await?;
-    sqlx::query(
-        "delete from members where project = $1::uuid and \"user\" = $2::uuid and role <> 'owner'",
-    )
-    .bind(&project)
-    .bind(&member)
-    .execute(&mut *tx)
-    .await?;
-    sqlx::query("delete from link_users where project = $1::uuid and \"user\" = $2::uuid")
-        .bind(&project)
-        .bind(&member)
-        .execute(&mut *tx)
-        .await?;
-    notify_roles(&mut *tx, &project).await?;
-    tx.commit().await?;
-    Ok(StatusCode::NO_CONTENT)
-}
-
-pub async fn remove_invite(
-    State(state): State<AppState>,
-    headers: HeaderMap,
-    Path((project, email)): Path<(String, String)>,
-) -> Result<StatusCode> {
-    let (_, role) = access(&state, &headers, &project).await?;
-    if !role.edits() {
-        return Err(forbidden("editors only"));
-    }
-    sqlx::query("delete from invites where project = $1::uuid and lower(email) = lower($2)")
-        .bind(&project)
-        .bind(&email)
-        .execute(state.db()?)
-        .await?;
-    Ok(StatusCode::NO_CONTENT)
 }
 
 // ---------- Share link (CD-89) ----------
@@ -830,7 +636,6 @@ pub(crate) async fn set_link(
             .bind(project)
             .fetch_one(&mut *tx)
             .await?;
-    notify_roles(&mut *tx, project).await?;
     tx.commit().await?;
     let on = mode != "off";
     Ok(Json(
@@ -848,7 +653,8 @@ pub async fn put_link(
     if role != Role::Owner {
         return Err(forbidden("owner only"));
     }
-    if !matches!(req.mode.as_str(), "off" | "view" | "comment" | "edit") {
+    // An edit link went with co-editing (Leo 2026-12-03): an old one still opens until its owner picks another mode.
+    if !matches!(req.mode.as_str(), "off" | "view" | "comment") {
         return Err(bad("bad mode"));
     }
     set_link(&state, &project, &req.mode, false).await
@@ -1039,15 +845,7 @@ pub async fn create_version(
     if req.id.is_some() || req.at.is_some() || req.vv.is_some() {
         return Err(bad("id, at and vv go together"));
     }
-    let id = new_version(
-        state.db()?,
-        &project,
-        kind,
-        name,
-        req.note.trim(),
-        me.as_deref(),
-    )
-    .await?;
+    let id = new_version(&state, &project, kind, name, req.note.trim(), me.as_deref()).await?;
     Ok(Json(json!({ "id": id })))
 }
 
@@ -1079,13 +877,7 @@ async fn offline_version(
     // Not in the future, and no older than a month of being offline.
     let at = at.clamp(now - 30.0 * 86_400_000.0, now) / 1000.0;
     let db = state.db()?;
-    let opened = common::history::open(db, state.store().ok(), project, "project", i64::MAX)
-        .await
-        .map_err(|e| {
-            tracing::error!("offline version: {e}");
-            ApiError(StatusCode::INTERNAL_SERVER_ERROR, "history")
-        })?;
-    if !opened.doc.oplog_vv().includes_vv(&vv) {
+    if !crate::docs::has_vv(state, project, &vv).await? {
         return Err(ApiError(StatusCode::CONFLICT, "not here yet"));
     }
     let mut tx = db.begin().await?;
@@ -1215,34 +1007,22 @@ pub async fn delete_version(
     Ok(Json(json!({ "ok": true })))
 }
 
-/// Saves the project as it is now as a version (also Send for Review, reviews.rs).
+/// Saves the project as it is now as a version (also Send for Review, reviews.rs),
+/// with its version vector (CD-69), under the project's lock (docs.rs): a write
+/// is either in it or after it.
 pub(crate) async fn new_version(
-    db: &PgPool,
+    state: &AppState,
     project: &str,
     kind: &str,
     name: &str,
     note: &str,
     me: Option<&str>,
 ) -> Result<String> {
-    // The relay's packing takes the same lock (relay room.rs pack_to): a
-    // version is either placed by it or sees the history it packed.
-    let mut tx = db.begin().await?;
-    sqlx::query("select pg_advisory_xact_lock(4243, hashtext($1))")
-        .bind(project)
-        .execute(&mut *tx)
-        .await?;
+    let (mut tx, seq, vv) = crate::docs::now_vv(state, project).await?;
     let id: String = sqlx::query_scalar(&format!(
-        "with packed as (select seq, vv from snapshots where project = $1::uuid and doc = 'project'
-                         order by seq desc limit 1),
-              last as (select greatest((select max(seq) from update_log where project = $1::uuid and doc = 'project'),
-                                       (select seq from packed)) as seq)
-         insert into versions (project, seq, kind, label, note, created_by, authors, summary, vv)
-         select $1::uuid, coalesce(last.seq, 0),
-                $2, nullif($3, ''), nullif($4, ''), $5::uuid, array[$5::uuid],
-                (select {DISPLAY} from users u where u.id = $5::uuid),
-                -- Nothing after the packed snapshot: the version is exactly it.
-                case when last.seq = (select seq from packed) then (select vv from packed) end
-         from last
+        "insert into versions (project, seq, kind, label, note, created_by, authors, summary, vv)
+         values ($1::uuid, $6, $2, nullif($3, ''), nullif($4, ''), $5::uuid, array[$5::uuid],
+                 (select {DISPLAY} from users u where u.id = $5::uuid), $7)
          returning id::text"
     ))
     .bind(project)
@@ -1250,6 +1030,8 @@ pub(crate) async fn new_version(
     .bind(name)
     .bind(note)
     .bind(me)
+    .bind(seq)
+    .bind(vv)
     .fetch_one(&mut *tx)
     .await?;
     tx.commit().await?;
@@ -1260,7 +1042,7 @@ pub(crate) async fn new_version(
 /// the packed history (CD-58) plus the update rows after it, checked out at
 /// the version's version vector, or (for a version not yet placed) the rows
 /// up to its own. A newest snapshot that won't open falls back to the one
-/// before it and its rows, as the relay does (common history.rs).
+/// before it and its rows, as packing keeps it (common history.rs).
 pub async fn version_snapshot(
     State(state): State<AppState>,
     headers: HeaderMap,
@@ -1305,7 +1087,7 @@ async fn snapshot_of(
     version: Option<&str>,
 ) -> Result<Response> {
     let db = state.db()?;
-    // Packing (relay room.rs) holds this lock exclusively while it places
+    // Packing (common history.rs) holds this lock exclusively while it places
     // versions, records a snapshot and trims rows, so the version, the
     // snapshots and the rows after them are read as one consistent set. (A
     // pack waiting on it no longer holds up the room: it runs off the room.)
@@ -1335,6 +1117,8 @@ async fn snapshot_of(
             ApiError(StatusCode::INTERNAL_SERVER_ERROR, "snapshot")
         })?;
     tx.commit().await?;
+    // Where polling for later updates starts (docs.rs).
+    let seq = opened.last_row.max(opened.newest);
     let doc = opened.doc;
     let bytes = tokio::task::spawn_blocking(move || -> std::result::Result<Vec<u8>, String> {
         let at = match vv {
@@ -1359,12 +1143,17 @@ async fn snapshot_of(
     } else {
         "no-store"
     };
-    Ok((
+    let mut out = (
         [
             (header::CONTENT_TYPE, "application/octet-stream"),
             (header::CACHE_CONTROL, cache),
         ],
         bytes,
     )
-        .into_response())
+        .into_response();
+    if version.is_none() {
+        out.headers_mut()
+            .insert("x-seq", header::HeaderValue::from(seq));
+    }
+    Ok(out)
 }

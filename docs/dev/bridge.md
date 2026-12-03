@@ -229,7 +229,7 @@ their part now. Where to look instead:
   <file>" first, since imported edits can't be an Undo step; the docs import
   the file's song and comments and `adoptPeers` sends its authors' edits like
   this browser's other tabs'). A song still only here takes any file's edits
-  (they go up at Share and the relay binds the unknown peers then). An online
+  (they go up at Share and the api binds the unknown peers then). An online
   song takes only edits whose peers the server already binds to this person
   (the removed `GET /v1/projects/{id}/peers`) or that are this browser's own peers: CD-55
   refuses another account's peers (`bad_peer`, and the song could never sync
@@ -244,14 +244,14 @@ their part now. Where to look instead:
 - Songs only on this computer (`web/src/localProjects.ts`; Leo 2026-11-08
   "online only after sharing"): in the window every New Project starts here,
   with its id made here; the sync client makes the empty song itself
-  (`SyncOptions.local`, the relay's genesis in TS, a `sys:` commit Undo
+  (`SyncOptions.local`, the old server genesis in TS, a `sys:` commit Undo
   leaves out) and connects to nothing. `api()` answers a local song's
   project calls at once (409 "only on this computer"), the outbox keeps its
   writes, the media pipeline keeps its audio as pending uploads
   (`localOnly`), plug-in settings are kept in `web/src/kept.ts`. Share's
   **Put Online and Share** (`putOnline`) makes the project with
-  `{id, name, genesis: "client"}` (`client_genesis`, so the relay doesn't
-  make its own start) and fires `togeda:online`: the sync clients join, the
+  `{id, name, genesis: "client"}` (`client_genesis`: the server never makes
+  a start of its own) and fires `togeda:online`: the sync clients join, the
   outbox and the pending uploads go.
 - What waits for the network (`web/src/outbox.ts`): Save Version, Move to
   Trash and Restore, and preset saves and changes are api calls kept in

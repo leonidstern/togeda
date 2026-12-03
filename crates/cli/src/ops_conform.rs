@@ -57,14 +57,13 @@ fn conform(o: &mut Open, a: &Args) -> Result<Out> {
         let c = compare_cuts(&read_prints(&tmp.join("old.prints"), fps)?, &read_prints(&tmp.join("new.prints"), fps)?, fps, &vcuts).map_err(|e| anyhow!(e))?;
         let base = file.file_name().map_or(String::new(), |f| f.to_string_lossy().to_string());
         if c.unchanged() { o.read_only = true; return Ok(Out::Text(format!("{base} has the same picture as {old_name}, frame for frame: nothing to conform"))); }
-        if o.ed.time_shut() { bail!("conform moves every track and the tempo map: a protected track or tempo track stops it (unprotect it first); nothing saved"); }
         let id = o.ed.new_id();
         let size = std::fs::metadata(&file).map(|m| m.len() as f64).unwrap_or(0.0);
         let video = serde_json::json!({ "id": id, "name": base, "size": size, "dur": g(&v, "dur"), "w": g(&v, "w"), "h": g(&v, "h"), "tc": js_round(g(&v, "tc") * fps), "by": if o.agent.is_empty() { "Agent".to_string() } else { o.agent.clone() } });
         o.ed.add_video_version(&video, Some((rate.fps, rate.df)));
         if !vcuts.is_empty() { o.ed.set_video_cuts(&id, &vcuts); }
         let at = o.ed.song().picture.at.max(0.0);
-        if !o.ed.conform(&c, fps, at) { bail!("{}", o.ed.refused.take().map_or("a track is protected: conform waits until none is".to_string(), |r| format!("{} is protected by {}: conform changes every track, so it waits", r.track, r.by))); }
+        o.ed.conform(&c, fps, at);
         o.ed.doc.commit();
         if !crate::frames::DRY.load(std::sync::atomic::Ordering::Relaxed) {
             let dest = o.dir.join("Picture").join(&base);

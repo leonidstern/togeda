@@ -47,7 +47,6 @@ impl Timeline {
         let from = d.from;
         let Some(z) = d.step(x - self.view.lanes_x(), y, MIN_PPB, max) else { return };
         if first { self.tb.hist.note(from); }
-        self.stop_following();
         self.view.ppb = z.ppb;
         self.view.x_beats = z.x_beats;
         cx.notify();
@@ -91,7 +90,6 @@ impl Timeline {
     pub(super) fn grab_move(&mut self, x: f32, y: f32, ch: f32, cx: &mut Context<Self>) {
         let Some(g) = self.tb.nav.grab else { return };
         let (xb, yp) = g.step(x, y, self.view.ppb);
-        if (xb - self.view.x_beats).abs() > 0.0 { self.stop_following(); }
         self.view.x_beats = xb;
         self.view.y_px = yp;
         self.clamp(ch);
@@ -188,7 +186,6 @@ impl Timeline {
 
     /// Center Playhead (Option+C): the playhead to the middle of the view.
     pub(super) fn center_playhead(&mut self, cx: &mut Context<Self>) {
-        self.stop_following();
         let span = (self.area.get().2 - self.view.lanes_x()).max(1.0) as f64 / self.view.ppb;
         self.view.x_beats = crate::nav::centered(span, self.position());
         cx.notify();

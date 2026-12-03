@@ -50,7 +50,7 @@ Writes behave as in `togeda.ts`:
   all their edits;
 - before each save the file goes to `Backups/Agents/<name> <stamp> before <agent> <what>.togeda` (newest 5, plug-in settings once in `Backups/plugins/`) and, at
   most every 5 minutes, to `Backups/` (newest 10); the new file is written beside it and moved in one step;
-- "nothing changed (a protected track, or the same value)" when a write changed nothing.
+- "nothing changed (the same value)" when a write changed nothing.
 
 ## Mac ports
 

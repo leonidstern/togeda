@@ -27,7 +27,6 @@ impl Editor {
     /// Clip `id` repeats end to end up to tick `end`. The repeats it had before are replaced; an end at or before the
     /// clip's own leaves it alone. Returns the repeats' ids.
     pub fn loop_clip(&mut self, id: &str, end: f64) -> Vec<String> {
-        if self.free(&[id.to_string()]).is_empty() { return vec![]; }
         let song = self.song();
         let Some(src) = song.clips.iter().find(|c| c.id == id).map(|c| (**c).clone()) else { return vec![] };
         let at = self.now();

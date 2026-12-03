@@ -6,11 +6,10 @@
 //   when the tab comes back and when the network does. Its build id differs
 //   from this page's togeda-build meta: "new".
 // - A page the services no longer work with: version.json's protocol differs,
-//   the relay closes with 4426, the api answers 426, or a lazy file of this
-//   build is gone. "reload".
+//   the api answers 426, or a lazy file of this build is gone. "reload".
 //
-// Reloading first writes every edit to IndexedDB (onBeforeReload), so nothing
-// typed is lost: unsent edits go out after the reload.
+// Reloading first sends what waits (onBeforeReload: the listen page's own
+// comments), so nothing typed is lost.
 
 import { signal } from "./ui/store";
 import { PROTOCOL } from "./protocol";

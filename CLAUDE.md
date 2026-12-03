@@ -16,6 +16,21 @@ possibility"): docs, README and intro pages present Togeda as working on your
 computer first (the Mac app: no account, projects on the Mac) and online when
 you share (Share › Put Online and Share); studio.togeda.app in a browser is
 the other way in, where projects are online from the start.
+No co-editors (Leo 2026-12-03, "no collaborators, we are now only sharing for listening", "clean it up", "clean code
+as well"): nobody else edits a project. Share › Put Online is for others to listen and review (listen view, project
+link off/listen/comment, review links, albums, reviewers' comments); agents still edit. Gone from the app, crates, api
+and pages: presence (others' avatars, cursors, selections, playheads), Follow, Protect Track (older files' `protect` /
+`tempoProtect` keys are ignored), invites, roles and member lists for editing (an old edit link only lets people
+comment), and wording naming another editor ("Kept a newer change by Ben" is "Kept a newer change"). Don't add
+features for several editors.
+No relay (Leo 2026-12-03, "remove the relay service and live peer sync; what remains goes over plain api calls"; picks
+1a and 2b): the owner's Mac sends the project doc and everyone's comments go up and come down over
+`/v1/projects/{id}/docs/{doc}/updates` on each Save (only what is saved; comments within 2 s) (services/api docs.rs,
+crates/sync docs.rs, crates/app push.rs,
+web/src/listen/docs.ts; docs/dev/architecture.md "Sharing"); pages and the app poll (15 s in front, 60 s behind).
+No server auto versions (1a: online versions are named ones, Put Online's and reviews'; explicit save left none on the Mac either).
+Session jams wait in `jam_imports` as pending (2b: the import into a project is parked, jam-e2e with it). Don't bring
+back sockets, rooms or live sync.
 
 Keep this file current: when Leo makes a decision that later work must
 follow, add one line here in the same PR.
@@ -107,7 +122,7 @@ follow, add one line here in the same PR.
   job's database and ports come from `.github/runner/slot.sh` (per copy, never fixed), and the long manual jobs
   (GPUI bench, GPUI editor on a Mac) ask for `togeda-mac-heavy`, which only copy 1 carries.
 - **Heavy tests run on Leo's computer** (Leo 2026-10-29): CI's smoke job
-  keeps only smoke and sync-e2e; the other browser e2e tests
+  keeps only smoke; the other browser e2e tests
   run with `web/scripts/local-tests.sh`, optionally nightly. A new e2e test
   goes into that script, not ci.yml. The web editor's own browser tests, benches and the 43 browser scenarios
   were deleted (Leo 2026-12-01, "recs" on the web removal page, step 5; 2026-12-02): what stays in `web/scripts`
@@ -266,7 +281,7 @@ follow, add one line here in the same PR.
   (a short warning); explanations live in the guide.
 - The Slab mark (the Bridge icon) is also the Togeda favicon and logo.
 - Toolbar (2026-10-28): transport, loop and displays centered; name, Snap,
-  Nudge left; frame rate, people and one icon strip (Comments, History,
+  Nudge left; frame rate and one icon strip (Comments, History,
   Share, Export, Import) right. Audio, MIDI Map and the view switch are info
   bar icons. Track headers keep a colored line on the left; Leo rejected
   tinting the whole header (2026-10-28).
@@ -634,7 +649,7 @@ follow, add one line here in the same PR.
   Windows Ctrl+Alt) go there, select its bars and stop; one shared Notes tab
   beside Comments (song doc text `notes`, editors write, Undo skips it,
   Stems' Session info.txt takes it; the Export window's own notes box is
-  gone); Follow a collaborator from their toolbar avatar (playhead and view,
+  gone); Follow a collaborator from their toolbar avatar (removed 2026-12-03; playhead and view,
   per person, your own Space or Stop ends it); Pin to Top in Projects (per
   person, account metadata `togedaPins`); the info bar counts your uploads
   and the song's audio still loading; a missing plug-ins bar on open plus a
@@ -658,7 +673,7 @@ follow, add one line here in the same PR.
   /v1/projects/{id}/snapshot` (`?doc=comments`) reads a project as it is now,
   for anyone who can open it. Bars tracks keep their bar, Time tracks their
   time, when the tempo maps differ.
-- Protect Track (Leo 2026-10-29, 19a and 19b): the header's menu and the
+- Protect Track (removed 2026-12-03, no co-editors; was Leo 2026-10-29, 19a and 19b): the header's menu and the
   tempo track's; the track's `protect` key ({by, name, at}, meta
   `tempoProtect`) locks clips, clip gain, fades, automation, plug-ins, volume,
   pan and mute for everyone, checked in the model before anything is written
@@ -676,7 +691,7 @@ follow, add one line here in the same PR.
   take, so the mic is never on out of sight.
 - Undo (Leo 2026-10-29, "do recs" on the undo audit): Cmd+Z undoes only your
   own edits and never puts back a value a collaborator changed since (it says
-  "Kept a newer change by Ben"); each step has a name ("Undo Duplicate: 4
+  "Kept a newer change", no name since 2026-12-03); each step has a name ("Undo Duplicate: 4
   clips removed"); a knob drag or a run of plug-in window moves is one step;
   mixer moves stay undoable (no Pro Tools-style setting). History per tab,
   200 steps. Undo History (Leo 2026-10-29, design A): an Undo tab beside Versions in the History panel (Option+H), no key of its own (Cmd+Option+Z is Pro Tools' Restore Last Selection), newest on top, name and time only, a click goes back or forward to a step. Undo brings back the selection from before the step and Redo the one from when it was undone (Ardour, Leo 2026-10-29 "do recs"); a long Undo History jump runs a few steps per frame, Esc stops it.
@@ -714,8 +729,9 @@ follow, add one line here in the same PR.
   motions live once, in `web/src/ui/slabMotion.js` (plain JS): the loader
   imports it and `docs/site/build.mjs` writes it into every page.
 - Update bar: "New version is ready" + Reload, never auto-reload. Bump
-  PROTOCOL in both `crates/wire/src/lib.rs` (the relay protocol, shared by the services and crates/sync) and `web/src/protocol.ts`
-  when old open pages can't work with new services.
+  PROTOCOL in `services/common/src/lib.rs`, `crates/sync/src/consts.rs` and `web/src/protocol.ts` together
+  when old open pages or apps can't work with new services (7 since the relay went, 2026-12-03); old apps get 426,
+  so a bump wants a Bridge release right after the merge.
 - Picture/video: the video file stays on each person's computer; a 720p Share
   Copy is uploaded only when the owner chooses it from the track menu (never
   prompted right after Add Video). Review links: reviewers only comment, no
@@ -747,7 +763,7 @@ follow, add one line here in the same PR.
 - Picture pins and formats (Leo 2026-11-29, "do recs" 1-6, 8, 9, 11, 12,
   14-17, 20 on the picture pins page): Pin in the picture window comments on a
   point or box of a frame (anchor piece `spot`, parts of the picture; only its
-  author moves it, as the relay allows), shown on its frame, faded in its shot,
+  author moves it, as the api's comment rules allow), shown on its frame, faded in its shot,
   a dot while playing; the card shows the frame; reviewers pin
   (`review_comments.spot`); `togeda comments --frames`, `comment --spot`; CSV
   box columns. WebM/MKV (own EBML reader, `mkv.ts`); Make Playable Copy… in the
@@ -827,7 +843,7 @@ follow, add one line here in the same PR.
   Offline first, online only after sharing (Leo 2026-11-08): in the window
   every new song starts on this computer with its own id and nothing about it
   (edits, audio, comments, versions, plug-in settings) goes to the server
-  until Share's Put Online and Share (`client_genesis`, no relay start); its
+  until Share's Put Online and Share (`client_genesis`, no server start); its
   folder copy is the backup meanwhile. Songs already online work as before;
   browser tabs make online songs as before. Plan item 9 needed nothing: songs have
   no schema migrations (schema 1, new fields are flat keys read with
@@ -983,12 +999,9 @@ follow, add one line here in the same PR.
   automation line (G7), the tempo track's line white (T2), the canvas zebra'd every other bar (Bitwig), the loop button
   Logic's Cycle shape (L3); all Leo 2026-12-02 on the lab. A peak rim under 4 px round the RMS isn't drawn
   (the RMS fills to the peak; Leo 2026-10-29 "drop" the grey outline).
-- Solo server use (Leo 2026-10-29, "ok" on options 1-4): alone in a project
-  a browser sends no presence, sends edits together every 2 s, and a tab
-  hidden 10 minutes with everything saved closes its sockets. Every edit of
-  an online song still goes to the server: it's the backup. (In the Togeda
-  window, songs stay on the computer until shared: Leo 2026-11-08, see
-  Togeda for Mac.)
+- Solo server use (Leo 2026-10-29, "ok" on options 1-4; since 2026-12-03 there are no sockets at all): the owner's
+  online project goes up on each Save, and only what is saved (Leo 2026-12-03, explicit save; crates/app push.rs:
+  after Save, Put Online, a named version, Send for Review and on close, never unsaved edits); it's the backup. (In the Togeda window, projects stay on the computer until shared: Leo 2026-11-08, see Togeda for Mac.)
 - Storage cleanup (Leo 2026-10-28): projects in Trash are deleted for good
   after 30 days; a blob no project references is deleted 30 days later;
   unverified uploads after 7 days (media-jobs cleanup.rs). Projects' Trash
@@ -1605,7 +1618,7 @@ Loro rebuilt for size (Leo 2026-11-28, "keep og loro": stock loro-crdt in the ap
 not worth a slower open and a binary in the repo), likes on comments (Leo 2026-11-28, "remove likes feature": gone from the
 panel, review pages and the .csv; the api's like route too, the db column and
 the review reply's `likes` fields stay for pages from before; claimComments
-still rewrites old offline `reactions` keys so the relay takes them),
+still rewrites old offline `reactions` keys so the api takes them),
 new comments in Togeda Bridge (banners, an inbox that works with the browser
 closed, reply from a banner; Leo 2026-10-29 "no"),
 the patch nudge and mix commands (`fx … nudge`, `fx … mix`, and a faster nudge by predicting knob effects or a warm patch; Leo 2026-11-29, "drop it": removed; `library fx-sounds` and the sound map stay), and from the QoL audit triage (Leo 2026-10-29, "do them if they improve QoL,
@@ -1621,7 +1634,7 @@ auto-numbered split names, and pencil waveform repair.
   togeda.app (togeda.app/docs, togeda.app/privacy). App downloads and
   update feeds: Pages project `togeda-bridge` at bridge.togeda.app
   (togeda-bridge.pages.dev must keep serving for old installs).
-- Services (relay, api, media-jobs): Railway project `daw-staging`.
+- Services (api, media-jobs): Railway project `daw-staging` (the relay service went 2026-12-03).
   Database and auth: Supabase (EU). Audio: Cloudflare R2, reached only through
   the media edge Worker (`edge/media`); media-jobs has no R2 keys.
 - **main deploys automatically** (deploy-staging.yml after CI). There is one
@@ -1648,8 +1661,8 @@ auto-numbered split names, and pencil waveform repair.
 
 - Stack: C++20 engine, native only (the Togeda app; tests and media-jobs; no Wasm build
   since 2026-11-30), the native GPUI editor; the web pages (listen, review,
-  waitlist) are React + React Aria + Tailwind 4, Loro CRDT docs synced
-  through the Rust relay, Postgres schema `daw`, Zod 4 Mini only at trust
+  waitlist) are React + React Aria + Tailwind 4, Loro CRDT docs sent
+  and polled over the api, Postgres schema `daw`, Zod 4 Mini only at trust
   boundaries (DAWproject/AAF import, Bridge messages, API replies, peer
   edits). Effect-TS is not used.
 - Every Bridge-to-page message needs a Zod schema in
@@ -1742,7 +1755,7 @@ auto-numbered split names, and pencil waveform repair.
 - Review-only projects (cloud upload pick 2): Send for Review or an album
   from a project only on the Mac makes `projects.review_only` with the
   project's own id (`POST /v1/projects {only: "reviews"}`, `localProjects.ts
-  reviewOnly`). The relay refuses to open it, Projects doesn't list it, its
+  reviewOnly`). The api's docs routes refuse it (409), Projects doesn't list it, its
   reviews have no server version (the window keeps one) and no picture; Put
   Online with history turns it into the full project in place, so reviews
   and links stay. The page's api() lets only review calls through for it.
@@ -1849,19 +1862,14 @@ auto-numbered split names, and pencil waveform repair.
   in `public` and the api then panics).
 - Force pushes are often blocked: after a squash merge, restart the branch
   from origin/main and `git merge -s ours` the old branch tip before pushing.
-- Kill local services by PID; `pkill -f relay` can kill your own shell.
-- Relay (Leo 2026-10-29, performance picks 2 and 15): a room forwards an
-  update once it is checked and writes it behind (one batched statement per
-  writer round); the sender's ack waits for the write. Nothing in a room's
-  message path awaits Postgres or the bucket (presence, packing). Packing
-  checks the new snapshot opens before recording it and keeps two
-  generations (the previous snapshot and the rows after it); never trim
-  update_log up to the newest snapshot. Opening goes through
-  `services/common/src/history.rs` (falls back, logs "FELL BACK").
-- Moves in a plug-in's own window go out to the relay together at most
-  every 250 ms (`sync.sendSlowly`, performance pick 1): never one update per
-  Bridge `param` message. Keep committing each move locally: a pending
-  (uncommitted) write makes the model re-read the whole song on every read.
+- Kill local services by PID.
+- Docs over the api (2026-12-03, performance picks 2 and 15 kept): an update is answered only after it is written
+  (under the project's advisory lock 4243, which packing and named versions take too). Packing
+  (`common::history::pack`, past 1,000 unpacked rows) checks the new snapshot opens before recording it and keeps two
+  generations (the previous snapshot and the rows after it); never trim update_log up to the newest snapshot. Opening
+  goes through `services/common/src/history.rs` (falls back, logs "FELL BACK").
+- Keep committing each plug-in window move locally: a pending (uncommitted) write makes the model re-read the whole
+  song on every read.
 
 ## Specs
 

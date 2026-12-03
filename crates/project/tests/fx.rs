@@ -184,16 +184,6 @@ fn two_people_reorder_and_bypass_merge() {
 }
 
 #[test]
-fn a_protected_track_refuses() {
-    let mut ed = open(1);
-    ed.set_protected(&[VOX.to_string()], true, "Anna");
-    assert!(!ed.add_fx(VOX, &plug("x", false), true));
-    ed.set_fx_bypass(VOX, "51eq", true);
-    assert!(!track(&ed, VOX).fx[0].bypass);
-    assert!(ed.refused.is_some());
-}
-
-#[test]
 fn a_knob_drag_is_one_undo_step() {
     let mut ed = open(1);
     // The live part of a drag changes nothing in the project; the end writes the value once.

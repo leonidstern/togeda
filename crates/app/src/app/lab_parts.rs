@@ -45,7 +45,6 @@ fn parts() -> Vec<Part> {
             cell("Stopped", TOOLBAR, &[]),
             cell("Loop on", TOOLBAR, &["do:LoopPlayback"]),
             cell("Snap off", TOOLBAR, &["do:SnapToggle"]),
-            cell("Ben in the room", TOOLBAR, &[]).live(ben),
         ] },
         Part { name: "Displays", about: "Position, loop, the main counter, tempo and signature.", cells: vec![
             cell("Bars", DISPLAYS, &[]),
@@ -66,7 +65,6 @@ fn parts() -> Vec<Part> {
             cell("Drums muted", HEADERS, &["click:315,158", "do:MuteTrack", "move:700,820"]),
             cell("Drums soloed", HEADERS, &["click:315,158", "do:SoloTrack", "move:700,820"]),
             cell("Drums inactive", HEADERS, &["click:315,158", "do:MakeInactive", "move:700,820"]),
-            cell("Drums protected", HEADERS, &["click:315,158", "do:ProtectTrack", "move:700,820"]),
             cell("Group, open", HEADERS, &["click:315,158", "shift:310,240", "do:GroupTracks", "move:700,820"]),
             cell("Group, closed", HEADERS, &["move:700,820"]).setup(group_closed_setup),
             cell("Mix group and VCA", HEADERS, &["move:700,820"]).setup(mix_setup),
@@ -120,7 +118,6 @@ fn parts() -> Vec<Part> {
             cell("Its card open", (540.0, 100.0, 900.0, 480.0), &["do:ShowComments", "click:809,236", "move:700,820"]).setup(comments_setup),
         ] },
         Part { name: "People", about: "Others in the project: their pointer with their name, their avatar in the toolbar.", cells: vec![
-            cell("Ben's pointer on the Vocals", LANES, &[]).live(ben),
         ] },
         Part { name: "Picture", about: "The picture track's row under the ruler: header, filmstrip, cut marks; the floating window.", cells: vec![
             cell("Picture row", (280.0, 52.0, 1160.0, 300.0), &["settle:1500", "move:700,820"]).setup(picture_setup),

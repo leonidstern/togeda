@@ -1,66 +1,62 @@
 # Working together
 
-**One project, everyone in it.** A band in different cities, a producer and
-an artist, a mixer and a client: everyone works in the same project at the
-same time. No files to send back and forth.
+**You make it, they hear it.** A band in different cities, a producer and
+an artist, a mixer and a client: you work on the project, with agents
+beside you, and the others listen, comment and review. Nobody else edits
+it. No files to send back and forth.
 
 A new project in the Togeda app is yours alone, on your Mac. When you're
 ready, choose **Share › Put Online and Share**. See
 [Share](01-getting-started.md#share).
 
-Then every change shows up for everyone as it happens, with each person's
-name on their cursor and playhead. Two people can edit the same track at
-once, and their edits merge. Offline for a while? Your changes wait on your
-computer and go online when you're back. The info bar shows how many are
-still to go.
-
-![Ben moves the Bass clip on his screen; Anna sees his named cursor and the move as it happens](videos/together.mp4)
+Then each time you save (**Cmd+S**), what you saved goes online, so people
+with the link hear the newest version. Changes you haven't saved stay on your
+Mac. Their comments come into your Chat within seconds. Offline for a
+while? Your changes wait on your computer and go online when you're back.
+The info bar says **Online copy up to date**, **Sending…** or **Offline**.
 
 ## Who can do what
 
-**Give everyone the right access.** Each person has a role, and so does the
-project link. Set them in **Share**. See [Share](01-getting-started.md#share).
+**Give everyone the right access.** The project link sets what people who
+open it can do. Set it in **Share**. See [Share](01-getting-started.md#share).
 
-| Role | Can |
+| Who | Can |
 |---|---|
-| **Can listen** (link only) | Play the project, solo tracks, export, and map the **In every project** list to a MIDI controller |
+| **Can listen** | Play the project, solo tracks, export, and map the **In every project** list to a MIDI controller |
 | **Can comment** | All of the above, plus comment, reply and resolve |
-| **Can edit** | Edit the project and invite people |
-| **Owner** | All of the above, plus change roles, remove people, set the project link and **Make New Link** |
+| **Owner** | Edit the project, set the project link, **Make New Link** and **Stop Sharing** |
 
-With **Can comment**, the edit commands are greyed and the info bar says **View only: you can comment on this project**.
+People who comment see the edit commands greyed, and the info bar says **View only: you can comment on this project**.
 
-**Can listen** is only for the project link. People you invite can comment
-or edit. People outside the project review a version instead. See [Sending
+People who aren't in the project review a version instead. See [Sending
 for review](#sending-for-review).
 
-## Shared and personal
+## Yours and the project's
 
-**Check things your own way.** Everything you change in the project is
-shared. A few things play only for you, so each person can check and
+**Check things your own way.** Everything you change in the project goes
+with it. A few things play only for you, so each listener can check and
 audition on their own:
 
 - **Session View launching:** what you launch plays only for you.
 - **Mono** and **Bypass** on Main.
-- **Touch** and **Latch** automation modes. Others see the points you write.
+- **Touch** and **Latch** automation modes.
 - Your **picture offset** on a picture track.
 - Your **MIDI mappings**. They follow you, not the project.
-- **Following** someone (below). It moves your playhead, not theirs.
 
 Plug-ins play on the listener's own computer, through their own Togeda
 app. See [The Togeda app](03-togeda-app.md#use-plug-ins).
 
-### Undo with others
+### Undo
 
-**Undo your edits, never theirs.** **Cmd+Z** undoes only your own edits. If
-someone changed the same thing after you, their change stays, and the
-message says so: "Undo Move Clip. Kept a newer change by Ben."
+**Undo your edits, never an agent's newer ones.** **Cmd+Z** undoes only your
+own edits. If an agent changed the same thing after you, its change stays,
+and the message says so: "Undo Move Clip. Kept a newer change."
 
 - Undo brings back what was selected before the step. A clip you deleted
   comes back selected. Redo brings back what was selected when you undid it.
 - Each open project keeps its own undo history of the last 200 steps, in
   its own tab. Closing the project or quitting Togeda starts a new one.
-- To go back further, or to undo everyone's edits, restore a version. See
+- To go back further, or to undo an agent's edits too, restore a version. See
   [Version history](#version-history).
 
 The **Undo** tab of the History panel (**Option+H**) lists your steps in
@@ -69,7 +65,7 @@ the project is. The grayed steps above it are the ones Redo can put back.
 
 - Click a step to go back, or forward, to just after it.
 - **Opened in this tab** undoes them all.
-- Collaborators' newer changes are kept, as with Cmd+Z.
+- An agent's newer changes are kept, as with Cmd+Z.
 - A long jump plays out while you watch, with "Going back 37 steps: 12
   done" at the bottom of the window. **Esc** stops it where it is. You can
   edit again once it's done or stopped.
@@ -195,24 +191,12 @@ the pins in timeline order, skipping resolved ones.
 **Comments** holds one text for the whole project: lyrics, credits, the mic
 list, delivery specs, to-dos.
 
-- Everyone sees it as it's typed, and two people can write at once.
-- People who can edit write in it. Everyone else reads it, and can select and copy it.
+- You write in it. People who listen or comment read it, and can select and copy it.
 - Paste keeps the text's lines. **Select All** and **Copy** take every line.
 - A Stems export puts it in `Session info.txt`.
 - Typing here isn't a step of the project's Undo.
 
 ![The Notes tab in the Comments panel](images/notes-tab.png)
-
-### Follow someone
-
-**See what they see.** Click a person's picture in the toolbar and choose
-**Follow Ben**. When Ben plays, stops or jumps, your playhead does the same.
-While he's stopped, you see what he sees. You hear the project on your own
-computer, with your own solo and plug-ins.
-
-The info bar says **Following Ben**, with **Stop Following**. Your own
-Space or Stop ends it too. **Go to Ben's Playhead** moves your playhead to
-his, once.
 
 ### On a phone
 
@@ -465,14 +449,6 @@ To send an album for review:
 
 ![Anna sends the Night Drive EP album to Priya: one link for both projects' mixes, in order](videos/album.mp4)
 
-**Bring someone onto every song.** **Invite People…** in the album's menu
-invites one email as **Can edit** or **Can comment** to every project on the
-album now, each with its own **Copy Link**. Projects you add to the album
-later aren't shared this way. Each project's **Share** still lists and
-changes who's in it.
-
-![Invite People to an album](images/album-invite.png)
-
 Each reviewer gets one link, such as `/a/night-drive-ep/<code>`. On a
 computer, it opens with the songs on the left and the song page beside
 them. The album plays straight through, with the gaps you set.
@@ -513,9 +489,11 @@ and when. People who can only listen or comment see just this list.
 Versions are kept as long as the project exists. Togeda doesn't make
 versions by itself: you save one when a moment matters, and Restore,
 Bring In and Use as Main save one of the project as it was first.
+Automatic versions saved online before December 2026 stay too: from the
+last 30 days all of them, before that the last one of each day.
 
 A version's **···** menu has **Rename…** and **Delete Version…**, for
-people who can edit. A deleted version is gone for everyone, and the
+the project's owner. A deleted version is gone for everyone, and the
 project itself doesn't change. A version a review was sent from can't be
 deleted, because reviewers listen to it.
 
@@ -593,10 +571,10 @@ folder, with its own copy of the audio. Open it with **File › Open…**.
 ## Uploading audio
 
 **Everyone hears what you add.** While audio you added is uploading, the info bar says so, such as
-**Uploading 2 files, 40%**. The others can't hear those files yet, and
+**Uploading 2 files, 40%**. People with the link can't hear those files yet, and
 closing the tab asks first. While the project's audio is still coming in,
 the info bar says how much has arrived and who the rest waits for, such as
-**Loading audio: 12 of 40 files, 3 waiting for Ben**.
+**Loading audio: 12 of 40 files, 3 waiting for Anna**.
 
 ### Quick copies
 
@@ -640,4 +618,4 @@ projects](01-getting-started.md#your-projects).
 **Session** app on iPhone or iPad can choose **Connect with Togeda** and
 pick a Togeda project. The jam is recorded with one clip per player and
 lands in the project. Everyone in the room gets a
-link to view and export it. The owner can make them editors from **Share**.
+link to view and export it.

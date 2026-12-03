@@ -28,7 +28,6 @@ mod tabs;
 #[cfg(test)]
 mod click_tests;
 #[cfg(test)]
-mod presence_tests;
 #[cfg(test)]
 mod canrun_tests;
 
@@ -155,7 +154,7 @@ pub struct Overlay {
     /// The automation lanes in view (lanes/).
     pub lanes: lanes::Frame,
     /// Each track's inserts in its header with what the app reports of them, and the lines after them (Output, mix
-    /// group, Input, Protected by); the painter fits them to the header (timeline_inserts.rs).
+    /// group, Input); the painter fits them to the header (timeline_inserts.rs).
     pub inserts: HashMap<String, Vec<crate::inserts::Line>>,
     pub tails: HashMap<String, Vec<crate::inserts::Line>>,
     /// Each track's output level (left, right) on the fader's scale, for the meter at its header's right.
@@ -209,10 +208,6 @@ pub struct Overlay {
     pub tempo: Option<TempoOv>,
     /// Comment pins (timeline_pins.rs).
     pub pins: Vec<PinOv>,
-    /// Others' playheads while they play: beat and color (thin lines in their color).
-    pub people: Vec<(f64, u32)>,
-    /// Others' pointers, selections and drags (timeline_people.rs).
-    pub others: PeopleOv,
     /// Agents' cursors (where an agent's last run changed things): beat, track row (None: off the tracks shown) and name.
     pub agents: Vec<(f64, Option<usize>, String)>,
     /// Render with Plug-in's Preview: the clip's track row and where it plays (beats), a line over the clip.
@@ -221,19 +216,6 @@ pub struct Overlay {
     pub notes: Option<NotesOv>,
     /// The picture track's row at the top of the band under the ruler (timeline_picture_row.rs).
     pub picture: Option<PictureOv>,
-}
-
-/// Others on the timeline, for the painter (draw.rs): each in their color.
-#[derive(Clone, Default)]
-pub struct PeopleOv {
-    /// Pointers: beat, the y of the row's middle (in the rows), color, name.
-    pub cursors: Vec<(f64, f32, u32, String)>,
-    /// Clips being dragged: track row, start and length in beats, color.
-    pub ghosts: Vec<(usize, f64, f64, u32)>,
-    /// Selected clips (not mine): clip id to color and name.
-    pub sel: HashMap<String, (u32, String)>,
-    /// Selected time: start and end beats, its rows, color.
-    pub ranges: Vec<(f64, f64, Vec<usize>, u32)>,
 }
 
 /// A comment's dot on the timeline: its thread, track row (None: the ruler), start (beats), a shift sideways when

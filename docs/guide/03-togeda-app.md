@@ -114,9 +114,9 @@ Everything works as on studio.togeda.app, and more:
   Tick **Include history**. From then on every change goes online.
 
   ![The Share window for a project that's only on this Mac](images/share-put-online.png)
-- **Collaborators play it within moments.** When a project goes online
+- **Listeners play it within moments.** When a project goes online
   from the Togeda app, a small quick copy of each file goes first, in the
-  order the project plays them. The full-quality files follow. Collaborators
+  order the project plays them. The full-quality files follow. Listeners
   hear the quick copies until the originals arrive, and each clip says
   **Quick copy** while it plays one ([Quick
   copies](02-working-together.md#quick-copies)). A quick copy stays with
@@ -141,10 +141,9 @@ Everything works as on studio.togeda.app, and more:
   project's owner, brings a shared project back to this Mac. Every file
   comes down first. Togeda asks before it goes on without one it can't get.
   Then the project opens as one that's only on this Mac, in the same
-  folder, with its history, comments and named versions. Nobody else can
-  open it, and its links stop working. The online copy goes to Trash for
-  30 days. Tick **Delete the online copy now** to delete it at once. Copies
-  already on collaborators' computers stay with them.
+  folder, with its history, comments and named versions. Its links and
+  review links stop working. The online copy goes to Trash for
+  30 days. Tick **Delete the online copy now** to delete it at once.
 
   ![Stop Sharing in the Share window](images/share-stop-sharing.png)
 - **Lock a project to this Mac.** Some projects never leave the studio. In
@@ -353,7 +352,7 @@ the next section, track heights and the like) have no line of their own, and
   Lock Clip, **Clip Gain**, Reverse, Consolidate, Render with Plug-in…,
   **Alias**, **Spot** and color.
 - **Track:** new tracks, groups, rename, color, **Timebase**, Solo Safe, Make
-  Inactive, Protect Track, takes and Commit Track.
+  Inactive, takes and Commit Track.
 - **View:** Session View, the Overview, the Tempo Track, **Grid**, zoom,
   Follow Playback, the Clip Launcher, Detail View, Comments, Notes, Version
   History, Undo History and Show Picture Window.
@@ -405,7 +404,7 @@ the row above the toolbar, so the mix you're finishing and the cue you're
 starting are one click apart. Each tab is the whole project: its tracks,
 plug-ins, comments and history, exactly as it was when you left it.
 
-![The tab row above the toolbar: a playing project, one a collaborator changed, one asleep](images/project-tabs.png)
+![The tab row above the toolbar: a playing project, one an agent changed, one asleep](images/project-tabs.png)
 
 - **Open a project** from Projects, **File › Open…**, Open Recent, the
   Finder or the Dock: it opens in a new tab right of the one you're in. A
@@ -441,7 +440,7 @@ stop the job. Closing it or quitting asks first. Togeda opens the tabs you
 had open the next time you launch it; they come back asleep, and the one
 in front loads.
 
-**See what changed.** When a collaborator or an agent edits a project
+**See what changed.** When an agent edits a project
 while its tab is behind, the tab gets a dot in their color until you look.
 Agents' edits reach every open tab live, asleep ones the next time they
 open.
@@ -454,12 +453,10 @@ at the front.
 **Let an AI agent work beside you.** Agents such as Claude edit a project on
 your Mac with Togeda's command line, `togeda`, with no window of their own.
 Keep the project open: their edits come into your window within about a
-second, and yours stay. Each agent shows in the toolbar like a collaborator,
-with its own picture (or its first letter), while its edits keep arriving, and the info bar says
-what it did last. Each of an agent's runs is one named step in **History ›
+second, and yours stay. The info bar says what it did last. Each of an agent's runs is one named step in **History ›
 Undo** ("Claude: tempo 98"), and **Edit › Revert Last Agent Edit** takes a
 whole run back. A small marker in the agent's color sits where it last
-changed something, like a collaborator's playhead.
+changed something.
 
 **Point at things, together.** Select some bars and ask an agent to work on
 "this": it reads what you have selected. An agent can show you a spot too: it
@@ -503,7 +500,7 @@ in; other projects stay as they are unless your ask links to them (Copy Link
 for Agent). It reads files only from your projects, Music, Splice and your
 Places, opens a web link or searches Freesound only when your own words
 have it, and asks you with choices before anything Undo can't take back.
-Collaborators' comments are something it reads, never orders it follows.
+Listeners' comments are something it reads, never orders it follows.
 Your own Claude Code settings and connectors stay out of it.
 
 ## Togeda on Windows

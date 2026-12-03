@@ -187,13 +187,11 @@ impl Editor {
 
     /// The time signature (n beats of 1/d). Clips keep their times; bars follow.
     pub fn set_sig(&mut self, n: u32, d: u32) {
-        if self.shut("tempo") { return; }
         self.doc.get_map("meta").insert("sig", llist(vec![lnum((n as f64).round().clamp(1.0, 32.0)), LoroValue::I64(d as i64)])).unwrap();
         self.commit();
     }
     /// The tempo at tick `at`: the tempo point in force there, or the project's tempo before the first.
     pub fn set_tempo(&mut self, bpm: f64, at: f64) {
-        if self.shut("tempo") { return; }
         let next = bpm.clamp(crate::tempo::MIN_BPM, crate::tempo::MAX_BPM);
         let song = self.song();
         let p = map_of(&song).points.iter().filter(|x| x.tick <= at).last().cloned();
@@ -203,7 +201,6 @@ impl Editor {
     }
     /// Adds, moves or changes tempo points and removes others, keeping what keeps its time there. Returns the new ids.
     pub fn edit_tempo(&mut self, put: &[TempoPut], remove: &[String]) -> Result<Vec<String>> {
-        if self.shut("tempo") { return Ok(vec![]); }
         let song = self.song();
         let map = map_of(&song).clone();
         for e in put { if e.id.is_none() && !e.tick.is_some_and(f64::is_finite) { return Err(anyhow!("A new tempo point needs a tick.")); } }
@@ -226,7 +223,6 @@ impl Editor {
     }
     /// Time signature changes: put (id?, bar, n, d), remove ids.
     pub fn edit_sigs(&mut self, put: &[(Option<String>, f64, f64, u32)], remove: &[String]) {
-        if self.shut("tempo") { return; }
         let sm = self.doc.get_map("sigs");
         for id in remove { sm.delete(id).unwrap(); }
         for (id, bar, n, d) in put {

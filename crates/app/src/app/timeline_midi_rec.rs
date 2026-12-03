@@ -57,7 +57,6 @@ impl Timeline {
         let Some(track) = self.midi_target(cx) else { return false };
         let Some(l) = self.live() else { return false };
         self.mix.update(cx, |m, cx| m.set_armed(Some(track.clone()), cx));
-        self.stop_following();
         l.midi.lock().unwrap().begin_take();
         if !self.want_playing { self.toggle_play(); }
         if !self.want_playing {
@@ -84,7 +83,7 @@ impl Timeline {
         let last = evs.iter().map(|e| e.0).fold(end, f64::max);
         let had_notes = !evs.is_empty();
         let put = self.put_midi_take(&r.track, midi::to_take(&evs, last), "Record MIDI", cx);
-        // What was played is still in the ring, so a take the track wouldn't take (gone, protected) isn't lost.
+        // What was played is still in the ring, so a take the track wouldn't take (gone) isn't lost.
         if !put && had_notes {
             self.status("Couldn't put the MIDI take on the track. It is kept: select a MIDI track and use Capture MIDI.");
         } else if put && dropped > 0 {
@@ -123,7 +122,7 @@ impl Timeline {
         if take.notes.is_empty() && take.cc.is_empty() { self.status("Nothing was played."); return false; }
         match self.write(name, cx, |e| midi::put_take(e, track, &take, name)).flatten() {
             Some(id) => { self.sel.replace(vec![id]); self.share_sel(cx); cx.notify(); true }
-            None => { self.status("Couldn't put the take on the track (it may be protected)."); false }
+            None => { self.status("Couldn't put the take on the track."); false }
         }
     }
 }

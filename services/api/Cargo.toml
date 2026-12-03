@@ -17,3 +17,8 @@ hmac.workspace = true
 sha2.workspace = true
 hex.workspace = true
 loro = "1.19.1"
+base64 = "0.22"
+
+[dev-dependencies]
+tower = { version = "0.5", features = ["util"] }
+http-body-util = "0.1"
