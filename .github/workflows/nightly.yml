@@ -8,9 +8,6 @@ name: Nightly
 on:
   schedule:
     - cron: "30 2 * * *" # 02:30 UTC
-  # TEMPORARY: proves the run on the Mac Studio before the pull request leaves draft; removed before it's ready.
-  push:
-    branches: [claude/project-thread-7ib0x6]
   workflow_dispatch:
     inputs:
       ref:
@@ -34,7 +31,7 @@ jobs:
     runs-on: ${{ format('{0}-heavy', vars.CI_RUNNER) }}
     timeout-minutes: 180
     env:
-      REF: ${{ inputs.ref || (github.event_name == 'push' && github.ref_name) || 'main' }}
+      REF: ${{ inputs.ref || 'main' }}
     steps:
       - uses: actions/checkout@v4
         with: { ref: "${{ env.REF }}" }
