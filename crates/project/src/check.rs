@@ -251,7 +251,7 @@ pub fn fill_from_backups(s: &mut Salvaged, backups: &[PathBuf]) {
 /// A copy in Backups that is the person's to keep, never pruned with the timed backups: a recovery copy, a damaged
 /// original, a copy from before a newer Togeda converted the file.
 pub fn is_kept_copy(name: &str) -> bool {
-    name.ends_with(" (recovered).togeda") || name.contains(" (damaged ") || name.contains(" (before format ") || name.contains(" (not recovered ")
+    name.ends_with(" (recovered).togeda") || name.contains(" (damaged ") || name.contains(" (before format ") || name.contains(" (not recovered ") || name.contains(" (from crash ")
 }
 
 /// The file's format is older than the one the next save writes: a copy is kept first (rec 3).
