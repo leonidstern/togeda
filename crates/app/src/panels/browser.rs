@@ -393,6 +393,8 @@ pub struct BrowserPanel {
     /// what it was last set up for.
     list: gpui::ListState,
     list_keys: Vec<String>,
+    /// Each row's words that set its height (title, sub, right), so a row whose words change is measured again.
+    list_words: Vec<u64>,
     _subs: Vec<Subscription>,
 }
 
@@ -417,7 +419,7 @@ impl BrowserPanel {
         BrowserPanel { doc, lib, search, query: String::new(), section: Section::Plugins, selected: None, coll: None, colls: editor_core::collections::Collections::load(), picked: vec![], renaming: None, menu: None, sec_over: None,
             live: None, playing: None, preview_on: editor_core::browse::preview_on(), signed_in: false, filters: Filters::default(), inside: None,
             lib_lists: Default::default(), files: Default::default(), flipped: Default::default(),
-            list: gpui::ListState::new(0, gpui::ListAlignment::Top, theme::sp(50.)), list_keys: vec![], _subs: subs }
+            list: gpui::ListState::new(0, gpui::ListAlignment::Top, theme::sp(50.)), list_keys: vec![], list_words: vec![], _subs: subs }
     }
     /// The app link, for previews and My Library.
     pub fn with_live(mut self, live: super::audio::LiveOf) -> Self { self.live = Some(live); self }
@@ -615,6 +617,7 @@ impl BrowserPanel {
         for s in SECTIONS {
             let found: Vec<Item> = items(s, &doc.song, doc.name(), lib, now)
                 .into_iter()
+                .map(|i| self.in_picked_format(i, lib))
                 .filter(|i| i.what != What::Header && matches(&i.title, &self.query))
                 .map(|mut i| { i.indent = 0; i })
                 .chain(if s == Section::Plugins { single_presets(&self.query) } else { vec![] })
@@ -627,6 +630,17 @@ impl BrowserPanel {
         v
     }
 
+    /// A plug-in's line as the Format picked in the filter column, when it's here in that format (the search keeps
+    /// the pick); anything else as it is.
+    fn in_picked_format(&self, mut it: Item, lib: &Library) -> Item {
+        let (What::Plugin(id), Some(f)) = (&it.what, self.filters.format.as_deref()) else { return it };
+        let Some(p) = lib.plugins.iter().find(|p| &p.id == id) else { return it };
+        if let Some(t) = lib.plugins.iter().find(|q| q.format.eq_ignore_ascii_case(f) && pf::twin_key(q) == pf::twin_key(p)) {
+            it.key = format!("pl:{}", t.id);
+            it.what = What::Plugin(t.id.clone());
+        }
+        it
+    }
     /// What collection `i` holds: its plug-ins (those the app has found and the filters keep), by maker, then the
     /// presets saved into it.
     fn collection_rows(&self, i: usize, lib: &Library) -> Vec<Item> {
@@ -1334,7 +1348,19 @@ impl BrowserPanel {
     /// anything else starts it again at the top.
     fn sync_list(&mut self, rows: &[Item]) {
         let keys = rows.iter().map(|r| r.key.as_str());
-        if keys.clone().eq(self.list_keys.iter().map(|k| k.as_str())) { return; }
+        let words: Vec<u64> = rows.iter().map(|r| {
+            use std::hash::{Hash, Hasher};
+            let mut h = std::collections::hash_map::DefaultHasher::new();
+            (&r.title, &r.sub, &r.right).hash(&mut h);
+            h.finish()
+        }).collect();
+        if keys.clone().eq(self.list_keys.iter().map(|k| k.as_str())) {
+            // Same rows: measure again only those whose words changed (a section's note typed in).
+            for (i, (a, b)) in self.list_words.iter().zip(&words).enumerate() { if a != b { self.list.remeasure_items(i..i + 1); } }
+            self.list_words = words;
+            return;
+        }
+        self.list_words = words;
         let new: Vec<String> = keys.map(str::to_string).collect();
         let (a, b) = (&self.list_keys, &new);
         // The same rows before and after one stretch that came or went.
@@ -1522,6 +1548,31 @@ mod tests {
         assert_eq!(rows.iter().map(|r| &r.what).collect::<Vec<_>>(), vec![&What::Plugin("e1".into())], "the AU's line, found by its VST3's tags");
         let counts = view.update(cx, |b, cx| { b.filters = Filters::default(); b.filters.options(&b.filterable(cx), Which::Vendor) });
         assert_eq!(counts, vec![("Arturia".to_string(), 1), ("Eventide".to_string(), 2)], "a plug-in in two formats counts once");
+        // The search keeps the Format picked in the column.
+        let found = view.update(cx, |b, cx| { b.filters.set(Which::Format, Some("VST3")); b.query = "ultra".into(); b.rows(cx) });
+        assert_eq!(found.iter().filter(|r| r.what != What::Header).map(|r| &r.what).collect::<Vec<_>>(), vec![&What::Plugin("e1v".into())]);
+        let found = view.update(cx, |b, cx| { b.filters = Filters::default(); b.rows(cx) });
+        assert_eq!(found.iter().filter(|r| r.what != What::Header).map(|r| &r.what).collect::<Vec<_>>(), vec![&What::Plugin("e1".into())], "no pick: its AU");
+    }
+
+    /// CodeRabbit on #669: the same rows with other words (a section's note typed in) are measured again.
+    #[gpui::test]
+    fn a_row_whose_words_change_is_measured_again(cx: &mut gpui::TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        let file = editor_core::fixture::make_project(dir.path(), "Night Drive").unwrap().togeda;
+        let doc = cx.new(|_| crate::panels::Doc::open(&file, "anna").unwrap());
+        let lib = cx.new(|_| Library::default());
+        let (view, cx) = cx.add_window_view(|_, cx| BrowserPanel::new(doc.clone(), lib, cx));
+        view.update(cx, |b, _| {
+            let mut rows = vec![item("a", "Verse", What::Note), item("b", "Chorus", What::Note)];
+            b.sync_list(&rows);
+            let before = b.list_words.clone();
+            rows[0].sub = Some("dark, sparse and a long note that wraps".into());
+            b.sync_list(&rows);
+            assert_eq!(b.list.item_count(), 2, "the same rows stay");
+            assert_ne!(b.list_words[0], before[0], "the changed row's words are new");
+            assert_eq!(b.list_words[1], before[1]);
+        });
     }
 
     /// Leo 2026-12-03 ("togeda doesnt see presets of vst"): with AU and VST3 on one line, Its Presets lists both
