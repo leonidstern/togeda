@@ -2,26 +2,26 @@
 //! with CD's look files and CE's automatic layout inside them, AA's look from Ask Agent, AD's Edit Look and AE's Look
 //! line. The file format and its checker are togeda_device::look (the `togeda` CLI shares them); this module has what
 //! the editor adds, with no GPUI:
-//! - where looks live: Mine in ~/Music/Togeda/Looks/<plug-in key>.toml (named ones in its folder), the project's in
-//!   the slot's `lookFile` (Use Look in Project), a device's `[look]` inside its .togeda-device;
+//! - where looks live: Mine in ~/Music/Togeda/Looks/<plug-in key>.toml (named ones in its folder), a device's `[look]`
+//!   inside its .togeda-device (a project keeps no looks: Leo 2026-12-03, "use look in project remove it");
 //! - `auto`: a card laid out from the parameter data alone (CE);
-//! - `resolve`: the layers, what this person tries first, then Project, Mine, Device, Auto, with the pins kept and
+//! - `resolve`: the layers, what this person tries first, then Mine, Device, Auto, with the pins kept and
 //!   gone parameters found by id, then by name, else a dashed slot that Auto fills (the fallback);
-//! - the Look menu's list (AE) and the sealed Ask Agent run that writes a look (AA).
+//! - the sealed Ask Agent run that writes a look (AA).
 pub use togeda_device::look::*;
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
 /// Where the card's look comes from (the foot's "Look: …").
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub enum Source { Auto, Mine, Project, Device, Kit, /// Claude's, playing as a try until Keep (AA).
+pub enum Source { Auto, Mine, Device, Kit, /// Claude's, playing as a try until Keep (AA).
     Claude, /// A look picked in the Look menu, playing as a try until Keep (AE): its words.
     Trying(String) }
 
 impl Source {
     pub fn word(&self) -> String {
         match self {
-            Source::Auto => "Auto".into(), Source::Mine => "Mine".into(), Source::Project => "Project".into(), Source::Device => "Device".into(),
+            Source::Auto => "Auto".into(), Source::Mine => "Mine".into(), Source::Device => "Device".into(),
             Source::Kit => "Kit".into(), Source::Claude => "Claude".into(), Source::Trying(s) => s.clone(),
         }
     }
@@ -346,15 +346,14 @@ pub fn auto(params: &[ParamData], pins: &[String], display: Option<&Display>) ->
     Resolved { source: Source::Auto, name: None, w, slots, pages, search: true, off_card }
 }
 
-/// The layers of a card, top first: what this person tries (AA, AE), the project's, Mine, the device's.
+/// The layers of a card, top first: what this person tries (AA, AE), Mine, the device's.
 #[derive(Clone, Debug, Default)]
-pub struct Layers { pub trying: Option<(Look, Source)>, pub project: Option<Look>, pub mine: Option<Look>, pub device: Option<Look> }
+pub struct Layers { pub trying: Option<(Look, Source)>, pub mine: Option<Look>, pub device: Option<Look> }
 
 /// CF: the card's body from its layers (else Auto), with the pins kept. `fill` lets Auto fill a gone parameter's slot
 /// (the card does; Edit Look shows it dashed).
 pub fn resolve(params: &[ParamData], layers: &Layers, pins: &[String], display: Option<&Display>, fill: bool) -> Resolved {
     let pick = layers.trying.clone()
-        .or_else(|| layers.project.clone().map(|l| (l, Source::Project)))
         .or_else(|| layers.mine.clone().map(|l| (l, Source::Mine)))
         .or_else(|| layers.device.clone().map(|l| (l, Source::Device)));
     let Some((look, source)) = pick else { return auto(params, pins, display) };
@@ -435,31 +434,6 @@ pub fn to_look(params: &[ParamData], r: &Resolved, page: usize) -> Look {
         slots.push(s);
     }
     Look { name: r.name.clone(), plugin: None, w: r.w, slots }
-}
-
-// ---------------------------------------------------------------------------------------------------------------
-// The Look menu's list (AE).
-
-/// One look the Look menu offers: its words, under which heading, and the look.
-#[derive(Clone, Debug, PartialEq)]
-pub struct Offer { pub label: String, pub group: &'static str, pub look: Look }
-
-/// The looks in this project (Use Look in Project) on slots of the same plug-in (`same` says whether a slot is), each once.
-pub fn in_project(song: &project::Song, same: &dyn Fn(&project::types::FxSlot) -> bool) -> Vec<Offer> {
-    in_tracks(song.tracks.iter().chain(&song.returns).chain(&song.main), same)
-}
-fn in_tracks<'a>(tracks: impl Iterator<Item = &'a project::types::Track>, same: &dyn Fn(&project::types::FxSlot) -> bool) -> Vec<Offer> {
-    let mut seen = BTreeSet::new();
-    let mut out = vec![];
-    for t in tracks {
-        for s in t.fx.iter().filter(|s| same(s)) {
-            let Some(l) = s.look.file.as_deref().and_then(|f| parse(f).ok()) else { continue };
-            if !seen.insert(to_toml(&l)) { continue; }
-            let label = l.name.clone().unwrap_or_else(|| format!("{}'s look", t.name));
-            out.push(Offer { label, group: "In This Project", look: l });
-        }
-    }
-    out
 }
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -605,18 +579,16 @@ mod tests {
     }
 
     #[test]
-    fn layers_go_project_mine_device_auto() {
+    fn layers_go_trying_mine_device_auto() {
         let ps = vec![p("a", "A", 0), p("b", "B", 0), p("c", "C", 0)];
         let one = |id: &str| Look { w: 2.0, slots: vec![Slot::new(Kind::Knob, [0.0, 0.0, 1.0, 1.0], Some(id))], ..Default::default() };
         let mut l = Layers { device: Some(one("c")), ..Default::default() };
         assert_eq!((resolve(&ps, &l, &[], None, true).source, ids(&resolve(&ps, &l, &[], None, true), &ps)), (Source::Device, vec!["c".to_string()]));
         l.mine = Some(one("b"));
         assert_eq!(resolve(&ps, &l, &[], None, true).source, Source::Mine);
-        l.project = Some(one("a"));
-        assert_eq!(ids(&resolve(&ps, &l, &[], None, true), &ps), ["a"]);
-        l.trying = Some((one("c"), Source::Claude));
+        l.trying = Some((one("a"), Source::Claude));
         let r = resolve(&ps, &l, &[], None, true);
-        assert_eq!((r.source.clone(), r.foot()), (Source::Claude, "Look: Claude".to_string()));
+        assert_eq!((r.source.clone(), r.foot(), ids(&r, &ps)), (Source::Claude, "Look: Claude".to_string(), vec!["a".to_string()]));
         assert_eq!(resolve(&ps, &Layers::default(), &[], None, true).source, Source::Auto);
     }
 
@@ -687,17 +659,6 @@ mod tests {
         let l = device_look(&state).unwrap();
         assert_eq!((l.w, l.slots[0].kind), (2.0, Kind::LargeKnob));
         assert!(device_look("not base64!").is_none());
-    }
-
-    #[test]
-    fn project_looks_are_listed_once() {
-        use project::types::{FxSlot, Track};
-        let l = Look { name: Some("Mix Look".into()), w: 2.0, slots: vec![], ..Default::default() };
-        let slot = |k: &str| { let mut s = FxSlot { key: k.into(), plugin: "AU:x".into(), ..Default::default() }; s.look.file = Some(to_toml(&l)); s };
-        let tracks = [Track { name: "Bass".into(), fx: vec![slot("a"), slot("b")], ..Default::default() }];
-        let o = in_tracks(tracks.iter(), &|s| s.plugin == "AU:x");
-        assert_eq!(o.len(), 1);
-        assert_eq!((o[0].label.as_str(), o[0].group), ("Mix Look", "In This Project"));
     }
 
     #[test]

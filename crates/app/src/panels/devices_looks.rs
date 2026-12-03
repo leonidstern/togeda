@@ -4,7 +4,7 @@
 //! tries, the project's look, Mine, the device's, Auto) and fills what's gone; this draws the slots and owns:
 //! - the title bar's search on big plug-ins (find any parameter, pin it) and the page line;
 //! - Ask Agent for a Look… (the body turns into a prompt; Claude writes a look file, checked, played at once with Back
-//!   and Keep at the foot) and Use Look in Project;
+//!   and Keep at the foot);
 //! - Edit Look (the grid shows, slots drag and resize on a quarter unit, a tray of what isn't on the card and what a
 //!   slot can be, a line to ask Claude for a change, Revert and Done);
 //! - the Look menu (the foot's "Look: …", and Look › in the card's ··· and right-click menus): Auto, this project's,
@@ -133,7 +133,6 @@ impl DevicePanel {
             trying => {
                 let layers = lk::Layers {
                     trying: trying.and_then(|x| x.look.map(|l| (l, x.source))),
-                    project: s.look.file.as_deref().and_then(|f| lk::parse(f).ok()),
                     mine: self.mine_of(&key),
                     device: self.device_of(s, cx).and_then(|d| d.look.clone()),
                 };
@@ -143,7 +142,7 @@ impl DevicePanel {
         CardLook { params, r, pic: old.pic, band: old.band }
     }
 
-    /// What the card shows now, as a look file (Use Look in Project, Save Look…, Edit Look's start).
+    /// What the card shows now, as a look file (Save Look…, Edit Look's start).
     fn shown_look(&mut self, track: &str, key: &str, cx: &gpui::App) -> Option<(FxSlot, Vec<ParamData>, Look)> {
         let (t, s) = self.slot_of(track, key, cx)?;
         let (all, running, _) = self.knobs_of_all(&t.id, &s, cx);
@@ -600,7 +599,6 @@ impl DevicePanel {
         self.looks.mine.remove(&k);
         let line = match r {
             Err(e) => format!("Couldn't keep the look: {e}"),
-            Ok(()) if s.look.file.is_some() => "Kept as Mine. This card shows this project's look: Look › Use Look in Project puts yours here.".into(),
             Ok(()) => format!("{} kept as your look for {}", tr.label, shown_name(&s)),
         };
         self.doc.update(cx, |d, cx| { d.last_step = Some(line); cx.notify() });
@@ -608,19 +606,6 @@ impl DevicePanel {
     }
     pub(super) fn look_back(&mut self, track: &str, key: &str, cx: &mut Context<Self>) {
         self.looks.trying.remove(&Self::me(track, key));
-        cx.notify();
-    }
-    /// Use Look in Project: the look shown goes into the project, in the slot (one Undo step); again takes it out.
-    pub(super) fn use_in_project(&mut self, track: &str, key: &str, on: bool, cx: &mut Context<Self>) {
-        let file = if on {
-            let Some((_, _, l)) = self.shown_look(track, key, cx) else { return };
-            Some(lk::to_toml(&l))
-        } else { None };
-        let Some((_, s)) = self.slot_of(track, key, cx) else { return };
-        self.looks.trying.remove(&Self::me(track, key));
-        let (t, k) = (track.to_string(), key.to_string());
-        let what = format!("{}: {}", shown_name(&s), if on { "Use Look in Project" } else { "Stop Using Look in Project" });
-        self.doc.update(cx, |d, cx| d.write(&what, cx, |e| e.set_fx_look_file(&t, &k, file.as_deref())));
         cx.notify();
     }
 
@@ -784,12 +769,10 @@ impl DevicePanel {
 
     // ---------- the Look menu (AE) ----------
 
-    /// What the Look menu offers: Auto, the project's looks, Mine and saved ones.
-    fn offers(&mut self, s: &FxSlot, cx: &mut Context<Self>) -> Vec<(String, &'static str, Option<Look>)> {
+    /// What the Look menu offers: Auto, then Mine and the saved ones.
+    fn offers(&mut self, s: &FxSlot) -> Vec<(String, &'static str, Option<Look>)> {
         let key = lk::key_of(&s.plugin, &s.name);
         let mut v: Vec<(String, &'static str, Option<Look>)> = vec![("Auto".into(), "", None)];
-        let song = self.doc.read(cx).song.clone();
-        for o in lk::in_project(&song, &|x| lk::key_of(&x.plugin, &x.name) == key) { v.push((o.label, "In This Project", Some(o.look))); }
         let saved = lk::dir().map(|d| lk::saved(&d, &key)).unwrap_or_default();
         if let Some(m) = self.mine_of(&key) && !saved.iter().any(|x| lk::to_toml(x) == lk::to_toml(&m)) { v.push((m.name.clone().unwrap_or_else(|| "Mine".into()), "Mine", Some(m))); }
         for l in saved { v.push((l.name.clone().unwrap_or_else(|| "Look".into()), "Mine", Some(l))); }
@@ -885,22 +868,21 @@ impl DevicePanel {
     }
 
     /// The Look menu (Leo 2026-12-03, "look can be hidden into context menu", "or in footer look:mine"): Auto, the
-    /// offers under their headings with a check on the one shown, then Edit Look, Ask Agent for a Look…, Save Look…
-    /// and Use Look in Project. The foot's "Look: …" opens it; the card's ··· and right-click menus hold it as Look ›.
+    /// offers under their heading with a check on the one shown, then Edit Look, Ask Agent for a Look… and Save Look….
+    /// The foot's "Look: …" opens it; the card's ··· and right-click menus hold it as Look ›.
     pub(super) fn look_menu(&mut self, track: &str, key: &str, cx: &mut Context<Self>) -> Vec<MenuItem> {
         let Some((t, s)) = self.slot_of(track, key, cx) else { return vec![] };
         let this = cx.entity().downgrade();
         let me = Self::me(track, key);
         let pkey = lk::key_of(&s.plugin, &s.name);
-        let list = self.offers(&s, cx);
-        // The one shown: the look tried, else the card's layer (Auto, the project's file, Mine) matched by its file.
+        let list = self.offers(&s);
+        // The one shown: the look tried, else the card's layer (Auto, Mine) matched by its file.
         let now: Option<usize> = match self.looks.trying.get(&me) {
             Some(tr) => list.iter().position(|x| x.0 == tr.label),
             None => {
                 let (all, running, _) = self.knobs_of_all(&t.id, &s, cx);
                 let shown = match self.card_look(&t, &s, &all, running, cx).r.source {
                     Source::Auto => None,
-                    Source::Project => s.look.file.as_deref().and_then(|f| lk::parse(f).ok()).map(|l| lk::to_toml(&l)),
                     Source::Mine => self.mine_of(&pkey).map(|l| lk::to_toml(&l)),
                     _ => Some(String::new()),
                 };
@@ -925,7 +907,6 @@ impl DevicePanel {
         v.push(item("Edit Look", |p, t, k, _, cx| p.open_edit(t, k, cx)));
         v.push(item("Ask Agent for a Look…", |p, t, k, w, cx| p.open_ask(t, k, w, cx)));
         v.push(item("Save Look…", |p, t, k, w, cx| p.open_naming(t, k, w, cx)));
-        v.push(if s.look.file.is_some() { item("Stop Using Look in Project", |p, t, k, _, cx| p.use_in_project(t, k, false, cx)) } else { item("Use Look in Project", |p, t, k, _, cx| p.use_in_project(t, k, true, cx)) });
         v
     }
 
@@ -949,7 +930,7 @@ impl DevicePanel {
     pub(super) fn look_button(&self, t: &Track, s: &FxSlot, label: &str, tried: bool, narrow: bool, cx: &mut Context<Self>) -> gpui::AnyElement {
         let (tid, key) = (t.id.clone(), s.key.clone());
         let tip = if tried { format!("{label}: a look you're trying (Keep makes it yours, Back goes back); click for the Look menu") }
-            else { format!("{label}: click for the Look menu (Auto, this project's, yours; Edit Look, Ask Agent for a Look…, Save Look…)") };
+            else { format!("{label}: click for the Look menu (Auto, yours; Edit Look, Ask Agent for a Look…, Save Look…)") };
         crate::info::tip(div().id(SharedString::from(format!("look-menu-{}", s.key))), tip)
             .role(gpui::Role::Button).aria_label(SharedString::from(format!("Look menu: {label}")))
             .flex().flex_shrink(1.).min_w_0().overflow_hidden().items_center().gap(theme::sp(0.5)).h(px(theme::H_CTL_XS)).px(theme::sp(0.5)).rounded(px(theme::R1))
