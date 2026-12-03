@@ -50,6 +50,8 @@ impl AltSheet {
         AltSheet { shape, name, typed, ticks: vec![], error: String::new(), focus: cx.focus_handle(), _sub: sub }
     }
     pub fn focus_handle(&self) -> &FocusHandle { &self.focus }
+    /// Tickboxes with their first states (Clean Up Project…'s list, under an Ask's message).
+    pub fn with_ticks_set(mut self, ticks: Vec<(String, bool)>) -> Self { self.ticks = ticks; self }
     /// Tickboxes under the name, each off to start.
     pub fn with_ticks(mut self, labels: &[&str]) -> Self { self.ticks = labels.iter().map(|l| (l.to_string(), false)).collect(); self }
     /// Whether tickbox `i` is ticked.
@@ -73,6 +75,13 @@ impl Render for AltSheet {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let err = (!self.error.is_empty()).then(|| div().text_size(px(theme::T_SM)).text_color(theme::c(theme::DANGER)).child(self.error.clone()));
         let cancel = Push::new("cancel", "Cancel").on_click(cx.listener(|_, _, _, cx| cx.emit(AltEvent::Cancel)));
+        let me = cx.entity().downgrade();
+        let ticks: Vec<_> = self.ticks.iter().enumerate().map(|(i, (label, on))| {
+            let me = me.clone();
+            Checkbox::new(("alt-tick", i), label.clone(), *on).on_toggle(move |v, _, cx| {
+                let _ = me.update(cx, |s, cx| { if let Some(t) = s.ticks.get_mut(i) { t.1 = v; } cx.notify(); });
+            })
+        }).collect();
         let (title, body) = match &self.shape {
             Shape::List(entries) => {
                 let mut list = div().id("alt-rows").flex().flex_col().max_h(theme::sp(75.)).overflow_y_scroll();
@@ -87,16 +96,9 @@ impl Render for AltSheet {
             }
             Shape::Name { title, ok, .. } => {
                 let ok_label = ok.clone();
-                let me = cx.entity().downgrade();
-                let ticks: Vec<_> = self.ticks.iter().enumerate().map(|(i, (label, on))| {
-                    let me = me.clone();
-                    Checkbox::new(("alt-tick", i), label.clone(), *on).on_toggle(move |v, _, cx| {
-                        let _ = me.update(cx, |s, cx| { if let Some(t) = s.ticks.get_mut(i) { t.1 = v; } cx.notify(); });
-                    })
-                }).collect();
                 (title.clone(), div().flex().flex_col().gap(theme::sp(2.5))
                     .child({ let f = self.name.clone().expect("a name field"); sheet::field_row_to("Name", 48.0, &f, div().flex_1().child(f.clone()), None, cx) })
-                    .children(ticks)
+                    .child(div().id("alt-ticks").flex().flex_col().max_h(theme::sp(80.)).overflow_y_scroll().children(ticks))
                     .children(err)
                     .child(div().flex().items_center().gap(theme::sp(2.)).child(div().flex_1()).child(cancel)
                         .child(Push::new("ok", ok_label).tone(Tone::Main).disabled(self.typed.trim().is_empty()).on_click(cx.listener(|this, _, _, cx| this.go(cx))))))
@@ -105,6 +107,7 @@ impl Render for AltSheet {
                 let ok_label = ok.clone();
                 (title.clone(), div().flex().flex_col().gap(theme::sp(2.5))
                     .child(div().text_size(px(theme::T_SM)).text_color(theme::c(theme::FG_2)).child(message.clone()))
+                    .child(div().id("alt-ticks").flex().flex_col().max_h(theme::sp(80.)).overflow_y_scroll().children(ticks))
                     .children(err)
                     .child(div().flex().items_center().gap(theme::sp(2.)).child(div().flex_1()).child(cancel)
                         .child(Push::new("ok", ok_label).tone(if *danger { Tone::Danger } else { Tone::Main }).on_click(cx.listener(|this, _, _, cx| this.go(cx))))))

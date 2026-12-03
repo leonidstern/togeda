@@ -34,6 +34,12 @@ pub fn inbox(dir: &Path) -> Vec<Item> {
     for p in names {
         let Some(name) = p.file_name().and_then(|n| n.to_str()) else { continue };
         let Some((id, ext)) = name.rsplit_once('.') else { continue };
+        // An answer no agent came back for (it stopped waiting): gone after 10 minutes (lean folders rec 6).
+        if ext == "done" {
+            let old = fs::metadata(&p).and_then(|m| m.modified()).ok().and_then(|t| t.elapsed().ok()).is_some_and(|d| d.as_secs() > 600);
+            if old { let _ = fs::remove_file(&p); }
+            continue;
+        }
         let kind = match ext { "flush" => Kind::Flush, "ask" => Kind::Ask, "togeda" => Kind::Edit, _ => continue };
         if !id_ok(id) { continue; }
         let mut body = String::new();
@@ -222,6 +228,19 @@ mod tests {
         assert_eq!(fs::read_to_string(b.join("cd34.done")).unwrap(), "{\"x\":1}");
         done(d.path(), "../x", "no");
         assert!(!d.path().join("x.done").exists());
+    }
+
+    #[test]
+    fn an_answer_nobody_came_back_for_goes_after_ten_minutes() {
+        let d = tempfile::tempdir().unwrap();
+        let b = d.path().join(INBOX);
+        fs::create_dir_all(&b).unwrap();
+        fs::write(b.join("ab12.done"), "ok").unwrap();
+        fs::write(b.join("cd34.done"), "ok").unwrap();
+        fs::File::options().write(true).open(b.join("ab12.done")).unwrap().set_modified(std::time::SystemTime::now() - std::time::Duration::from_secs(700)).unwrap();
+        assert!(inbox(d.path()).is_empty());
+        assert!(!b.join("ab12.done").exists(), "old: gone");
+        assert!(b.join("cd34.done").exists(), "new: an agent may still read it");
     }
 
     #[test]

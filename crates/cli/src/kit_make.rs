@@ -139,7 +139,7 @@ pub fn keep_sources(o: &mut Open, kit_track: &str, slot: &str, pads: &[KitSource
     let mut ids: Vec<String> = vec![];
     for k in &from { if !ids.contains(&k.track) { ids.push(k.track.clone()); } }
     let name = o.ed.song().tracks.iter().find(|t| t.id == kit_track).map_or("Kit".to_string(), |t| t.name.clone());
-    let g = o.ed.group_tracks(&ids, &togeda_project::util::utf16_prefix(&format!("{name} Sources"), 64), true);
+    let g = o.ed.group_tracks(&ids, &crate::util::free_track_name(&o.ed.song(), &togeda_project::util::utf16_prefix(&format!("{name} Sources"), 64)), true);
     let mut off = ids.clone();
     if let Some(g) = &g { off.insert(0, g.clone()); }
     o.ed.set_inactive(&off, true);

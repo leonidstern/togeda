@@ -82,6 +82,10 @@ pub struct TextField {
     pub lead_icon: Option<super::icon::Icon>,
     /// No well and no edge: the box around it draws them (a line of the Notes, the Chat's box).
     pub bare: bool,
+    /// The lighter panels' look (Leo 2026-12-03, "do it" on the lab's Lighter panels): the S button's grey (fill-3) with
+    /// no frame at rest; the accent ring while typed in and the red edge when refused stay. The 1 px edge keeps its
+    /// place, so nothing moves.
+    pub light: bool,
     /// What a paste does with line breaks.
     pub breaks: Breaks,
     /// Typed in place of the words it renames (None: the form's well).
@@ -785,6 +789,7 @@ impl TextField {
             lead: None,
             lead_icon: None,
             bare: false,
+            light: false,
             breaks: Breaks::Flatten,
             inline: None,
             digits: false,
@@ -817,6 +822,8 @@ impl TextField {
     }
     /// A field for a number (a time, dB, BPM): tabular digits and no placeholder.
     pub fn number(cx: &mut Context<Self>) -> Self { let mut t = Self::new("", cx); t.digits = true; t }
+    /// `light` set: a field in a lighter panel.
+    pub fn light(mut self) -> Self { self.light = true; self }
     pub fn text(&self) -> &str { &self.content }
     /// Names an empty-placeholder field for VoiceOver by its row's label (`sheet::field_row_to`).
     pub fn placeholder_or(&mut self, label: &str) { if self.placeholder.is_empty() { self.placeholder = label.to_string().into(); } }
@@ -1000,10 +1007,12 @@ impl Render for TextField {
             .on_mouse_up_out(MouseButton::Left, cx.listener(Self::on_mouse_up))
             .on_mouse_move(cx.listener(Self::on_mouse_move))
             .w_full()
-            .rounded(px(theme::R2))
-            .when(!self.bare, |d| d.bg(theme::c(theme::PAGE)))
+            // Under 28 px (an inline field) small parts take 1 px corners.
+            .map(|d| if self.light && self.inline.is_some_and(|i| i.h < theme::H_CTL) { d.rounded(px(theme::R1)) } else { d.rounded(px(theme::R2)) })
+            .when(!self.bare, |d| d.bg(theme::c(if self.light { theme::FILL_3 } else { theme::PAGE })))
             .border_1()
-            .border_color(if self.bare { gpui::transparent_black() } else { theme::c(if self.error.is_some() { theme::DANGER } else if focused { theme::ACCENT } else { theme::FILL_2 }) })
+            .border_color(if self.bare { gpui::transparent_black() } else if self.error.is_some() { theme::c(theme::DANGER) } else if focused { theme::c(theme::ACCENT) }
+                else if self.light { gpui::transparent_black() } else { theme::c(theme::FILL_2) })
             .text_color(theme::c(theme::FG))
             .when(self.digits, |d| d.font_features(theme::tnum()))
             .map(|d| match self.inline {

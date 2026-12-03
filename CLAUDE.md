@@ -252,6 +252,8 @@ follow, add one line here in the same PR.
   Track headers are H6 (Leo 2026-12-02, "too much black lines in track header"): plug-ins on light fill-1 rows with
   no border, "+" / "+ Add Plug-in" as words, 0.0 and C in the S button's grey (fill-3) with no frame, no black lines
   inside the header (debossed under each track and down the right edge); Main's the same.
+  The lighter panels recipe (Leo 2026-12-03, "do it"): Clip View, plug-in cards, mixer strips, browser, Chat box, Export
+  and the roll's fields (fill-3 fields, no black lines, debossed dividers via `kit::groove`); Session View not (P-d).
 - The arrow cursor on buttons and controls, as on a Mac (Leo 2026-12-02, recs of the UI map); the pointing hand
   only on links. A muted or Inactive track's clips fade like a muted clip; selected time is solid light blue
   inside clips, under the waveform.
@@ -1286,6 +1288,14 @@ follow, add one line here in the same PR.
   does routing (route, group, vca, mix-group), the tempo map (steps, ramps,
   signatures), Commit Track, Delete Time / Insert Silence and Conform to a new
   cut (`togeda-picture --prints`).
+- CLI behavior picks (Leo 2026-12-03, "do recs" on the 8 picks of the CLI specs, crates/cli/spec): values out of range are
+  refused with a usage error naming the range, never clamped; track names stay unique ("Kick 2", renaming onto a taken
+  name refused), returns are Return A-D, a taken mix group name is refused; a track name matches in any case when no
+  exact match; `transform … transpose --in-scale` moves by scale steps; a second `midi` clip where one is refuses and
+  names it; notes written past a MIDI clip's end lengthen it to the next bar (refused when the next clip is in the way);
+  agents edit and delete their own comments (`comment --edit/--delete`) and `reply --reopen`; `auto` takes
+  `<plug-in>/<parameter>`, `comments --csv/--mid` work with a picture, `check --mix` and other unbuilt parts say
+  "isn't built yet".
 - UI trim round 2 (Leo 2026-11-29, "do recs" 1-3 and 8-12 on the UI trim
   page, after critics): the Cubase, Studio One and REAPER key sets, Rack Rand
   and the roll's Velocity Shaper and Spread are gone (a saved set reads as
@@ -1311,7 +1321,7 @@ follow, add one line here in the same PR.
 - togeda on npm (Leo 2026-11-28, "2 a, 3 same as on labit"): the package
   `@leonidstern/togeda` (command `togeda`) holds only the built CLI (the Rust build since 2026-12-02, `crates/cli/npm/pack.mjs`) and the Mac and Linux tools, in the public repo
   leonidstern/togeda-cli under labit's licence (PolyForm Small Business);
-  this repo stays private (docs/dev/agents.md). Publishing waits for Leo.
+  this repo stays private (docs/dev/agents.md). Publishing waits for Leo. Platforms: Mac Apple Silicon and Linux x64 only (Leo 2026-12-03, "drop it": no Linux arm64).
 - Agent guardrails (Leo 2026-11-30, "do recs" 1-6; MCP not taken, the CLI stays): serve needs the key in its 0600
   note and refuses web pages (Origin, Host); Ask Agent and tui run Claude Code sealed (no user settings or MCP,
   dontAsk, only togeda and reads in the folder); a run asked from a comment (`TOGEDA_GUARD`, `TOGEDA_ASK`) writes
@@ -1406,7 +1416,7 @@ follow, add one line here in the same PR.
   anywhere; the app reads the picture with AVFoundation (cut marks, Conform's fingerprints, guide audio:
   services/PictureRead.h), the page's worker only when it can't.
   More in the app (Leo 2026-11-30, "11,12,13,14,15,16, 8 and 9?"; 8, warp renders in Browser mode, skipped): in the
-  window plug-in prints are kept on disk in the project folder's Print Cache (newest 2 GB) by their chain's key and
+  window plug-in prints are kept on disk in the Mac's cache folder (newest 4 GB; lean folders 2026-12-03) by their chain's key and
   input; Measure Loudness measures in the app and writes no file; Auto-Warp's beats, hits and Strip Silence's levels
   are found in the app; Save to Computer copies into Bounced Files and shows it in the Finder; an AAF's linked media
   is read from disk; M4A/AAC/ALAC/CAF imports are turned into FLAC with Apple's decoders; voice notes are recorded by
@@ -1496,6 +1506,23 @@ follow, add one line here in the same PR.
   recovery copy (written whenever a save fails) offers Recover (Bring In) / Open Last Saved, and the project that was
   loading plug-ins or playing opens in safe mode for the session (File › Reopen with Plug-ins Off by hand). Anything
   that deletes from Audio Files goes through `project::inuse::unused_audio` (Main, alternatives, backups, whole history).
+- Lean project folders (Leo 2026-12-03, "recs" 1-7 and 12 on the lean folders page): a project folder holds only
+  what is the person's. Plug-in prints and render scratch live in the computer's cache folder (`project::cache`:
+  ~/Library/Caches/Togeda, `TOGEDA_CACHE` first; prints shared by the app and `togeda`, newest 4 GB), never in the
+  folder; the .togeda is Deflate-compressed; backups keep plug-in settings once in `<Main>/Backups/plugins`
+  (`project::backup`, togeda.json `shared`, alternatives' backups use the Main's store), agents' copies the newest 5;
+  `togeda import` keeps only the sounding part of a one-shot in a long silent WAV (`--whole` not) and never copies
+  the same bytes twice; File › Clean Up Project… and `togeda clean` (`project::clean`) list old caches, unused audio,
+  plug-in settings nothing in the history names (ticked) and bounces (unticked), the ticked ones to the Trash.
+  Option 11 (Togeda-made audio as 24-bit FLAC) waits: renders over 0 dBFS would clip.
+  Print less (Leo 2026-12-03, "recs" P1-P4): a chain with silent input, no notes and no automation isn't printed; a
+  whole-project print is indexed by snapshot and slots (`<cache>/Prints/whole/`) so ranges are cut from it; print runs
+  say on stderr what they printed; `--dry` on analyze, masking and spectrum; the skill says look before listening.
+  A small player (Leo 2026-12-03, "s1, s2 and add chat there", "speak with agent in tracks, midi or fx"): `togeda-play`
+  (crates/play, in the app's Helpers/cli and the npm Mac package with the engine library beside it) plays a project live through the engine with no window, edits
+  heard from the next bar; `togeda play`, and tui's Space uses it (bounce + afplay/aplay without it). tui: S solo, `l`
+  listens to the agent's last edit, `[` `]` Before/After, `/` asks Claude about the track, notes or plug-in under the
+  cursor. Not taken: a player window (S4), a player for listeners (S5).
 - Click, Countoff, Punch, Low Latency (Leo 2026-12-02, "do recs" 1-4 on the deeper release-notes list): the native
   app's Click is synthesized in the engine (`daw/metronome.h`, Beep or Wood, no samples) on every beat of the tempo
   map, output only (never takes, exports or meters); Countoff counts 1/2/4 bars in silence before Record (`nativePlay`
@@ -1756,6 +1783,9 @@ auto-numbered split names, and pencil waveform repair.
   reads through `song_after`; `Work` (an edit's clips by id) borrows the song's ids and lists a lane only when asked.
   The `togeda` CLI's allocator is mimalloc (Leo 2026-12-01, "CLI only" after the Mac numbers: `info` 30 → 23 ms, same
   memory); the editor keeps the system allocator (it would hold about 20 MB more for 1 ms an edit): don't raise again.
+  The shipped `togeda` (npm, the app's Helpers/cli) builds with `--profile cli` (Leo 2026-12-03, "optimize it make it
+  smaller"): no debug info, stripped, fat LTO, size-optimized except Loro and the project read: 133 MB (16.6 stripped) → 12.6 MB
+  on Linux x64, reads as fast.
 - The web view goes from the Mac app (Leo 2026-12-01, "removing webview"): what the page keeps between launches
   (projects on this Mac, the sign-in session, per-person settings) goes through `appState` (web/src/appState.ts),
   never `localStorage` directly; in the Mac window the app keeps it in app-state.json (bridge services/AppState.h) for

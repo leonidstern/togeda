@@ -7,13 +7,7 @@ use crate::project::{ask_window, window_has, window_state, Ask, Open, WinState};
 use anyhow::{bail, Result};
 
 /// An error with its own code (errors.ts `CliError`), where the words alone say another one.
-#[derive(Debug)]
-pub struct CliError(pub &'static str, pub String);
-impl std::fmt::Display for CliError { fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result { f.write_str(&self.1) } }
-impl std::error::Error for CliError {}
-impl CliError {
-    pub fn exit(&self) -> i32 { match self.0 { "usage" => 2, "not_found" => 3, "locked" => 4, "busy" => 5, _ => 1 } }
-}
+pub use togeda_project::link::CliError;
 
 // ---------- sections locked from Claude ----------
 
@@ -27,6 +21,17 @@ pub fn lock_guard(o: &Open) -> Option<LockGuard> {
     if locks.is_empty() { return None; }
     let before = togeda_project::locks::locked_print(&s, &locks);
     Some(LockGuard { locks, before })
+}
+/// A track's clips that sit in bars locked from Claude: deleting the track would take them out.
+pub fn track_in_locks(o: &Open, track: &str) -> Result<()> {
+    let s = o.ed.song();
+    let locks = togeda_project::locks::song_locks(&s);
+    let Some(map) = s.tempo.as_ref().filter(|_| !locks.is_empty()) else { return Ok(()) };
+    let ranges: Vec<(f64, f64)> = locks.iter().map(|&(f, t)| (map.tick_of_bar((f - 1) as f64), map.tick_of_bar(t as f64))).collect();
+    if s.clips.iter().any(|c| c.span.t == track && ranges.iter().any(|r| c.span.s < r.1 && c.end_tick > r.0)) {
+        return Err(CliError("locked", "that track has clips in bars locked from Claude (Lock from Claude on their sections): leave it (edit around them, or ask the person to unlock them); nothing saved".into()).into());
+    }
+    Ok(())
 }
 impl LockGuard {
     pub fn check(&self, o: &Open) -> Result<()> {
@@ -91,7 +96,7 @@ fn show(o: &mut Open, a: &Args) -> Result<Out> {
     let first = a.pos.first().cloned().unwrap_or_default();
     let mut parts = first.split('-');
     let (from, to) = (parts.next().unwrap_or(""), parts.next());
-    if from.is_empty() { bail!("show <project> <bar>[-<bar>]: which bars, like 17-25"); }
+    if from.is_empty() { return Err(crate::util::usage("usage: togeda show <project> <bar>[-<bar>]: which bars, like 17-25")); }
     let track = match a.flags.get("track") { Some(Some(t)) => s(t.clone()), _ => J::Null };
     let play = matches!(a.flags.get("play"), Some(None)) || matches!(a.flags.get("play"), Some(Some(v)) if !v.is_empty());
     let r = window_ask(o, &obj(vec![("op", s("show")), ("from", s(from)), ("to", to.map_or(J::Null, s)), ("track", track), ("play", J::Bool(play))]))?;
@@ -174,7 +179,7 @@ pub fn parse_j(t: &str) -> Result<J> {
 
 /// The global commands that need no project; None for any other command.
 pub fn global(cmd: &str, rest: &[String]) -> Option<Result<String>> {
-    match cmd { "schema" => Some(schema(rest)), "guide" => Some(Ok(guide(rest))), "agent-brief" => Some(Ok(agent_brief(rest))), _ => None }
+    match cmd { "schema" => Some(schema(rest)), "guide" => Some(guide(rest)), "agent-brief" => Some(Ok(agent_brief(rest))), _ => None }
 }
 
 const SCHEMAS: [(&str, &str); 3] = [("plan", include_str!("data/schema_plan.json")), ("error", include_str!("data/schema_error.json")), ("video", include_str!("data/schema_video.json"))];
@@ -204,16 +209,16 @@ fn sections_of(all: &str) -> Vec<&str> {
     out
 }
 fn heading(sec: &str) -> &str { let l = sec.split('\n').next().unwrap_or(""); l.strip_prefix("## ").unwrap_or(l) }
-fn guide(rest: &[String]) -> String {
+fn guide(rest: &[String]) -> Result<String> {
     let all = guide_all();
     let parts = sections_of(&all);
-    if rest.first().is_some_and(|w| w == "--sections") { return parts[1..].iter().map(|x| heading(x)).collect::<Vec<_>>().join("\n"); }
+    if rest.first().is_some_and(|w| w == "--sections") { return Ok(parts[1..].iter().map(|x| heading(x)).collect::<Vec<_>>().join("\n")); }
     if !rest.is_empty() {
         let w = rest.join(" ").to_lowercase();
         let hit: Vec<&str> = parts[1..].iter().copied().filter(|x| x.split('\n').next().unwrap_or("").to_lowercase().contains(&w)).collect();
-        return if hit.is_empty() { format!("no section with \"{}\"; togeda guide --sections lists them", rest.join(" ")) } else { hit.join("\n\n") };
+        return if hit.is_empty() { Err(crate::util::usage(format!("no section with \"{}\"; togeda guide --sections lists them", rest.join(" ")))) } else { Ok(hit.join("\n\n")) };
     }
-    all
+    Ok(all)
 }
 
 /// Every command, as `togeda help` lists them in the Node CLI (the brief names commands this CLI doesn't have yet too).

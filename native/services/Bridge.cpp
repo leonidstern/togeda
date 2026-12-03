@@ -2733,7 +2733,7 @@ bool Bridge::handleExport(const SessionPtr& sp, const std::string& t, const json
     job->tempoNote = str(msg, "tempoNote", 200);
     if (msg.contains("prints") && msg["prints"].is_array())
         for (const auto& e : msg["prints"]) {
-            // [index, chain, key?]: the key keeps the print in the project's Print Cache (rec 12).
+            // [index, chain, key?]: the key keeps the print in the shared print cache (rec 12, printCacheDir).
             if (!e.is_array() || e.size() < 2 || e.size() > 3 || !e[0].is_number_integer() || !e[1].is_string()) return fail("bad-request", "A print is missing.");
             const std::string key = e.size() == 3 && e[2].is_string() && e[2].get<std::string>().size() == 64 ? e[2].get<std::string>() : "";
             const int64_t index = e[0].get<int64_t>();
@@ -2771,7 +2771,7 @@ bool Bridge::handleExport(const SessionPtr& sp, const std::string& t, const json
         }
     if (job->passes.empty() || job->end <= job->start) return fail("bad-request", "There is no audio to export.");
     std::error_code ec;
-    if (unlinked(song, song / "Print Cache")) job->cache = song / "Print Cache";
+    job->cache = printCacheDir();
     if (measureOnly) {
         job->passes.resize(1);  // the mix
         job->passes[0].measure = true;
@@ -3056,10 +3056,9 @@ bool Bridge::processRun(const SessionPtr& sp, const json& msg, const json& req, 
     job->sigDen = int(whole(msg, "den", 4, 1, 64));
     job->description = str(msg, "description", 256);
     job->stampAt = std::max(0.0, finite(num(msg, "stampAt", 0), 0));
-    // Kept in the project's Print Cache (rec 12), by the editor's key or else the chain's own.
+    // Kept in the shared print cache (rec 12, printCacheDir), by the editor's key or else the chain's own.
     if (const std::string key = str(msg, "key", 64).size() == 64 ? str(msg, "key", 64) : chainPrintKey(it->second.spec); key.size() == 64) {
-        const fs::path song = songFolderOf(s.conn->id, project);
-        if (!song.empty() && unlinked(song, song / "Print Cache")) job->key = key, job->cache = song / "Print Cache";
+        if (!songFolderOf(s.conn->id, project).empty()) job->key = key, job->cache = printCacheDir();
     }
     const std::string name = str(msg, "name", 250);
     if (!plainName(name) || fs::u8path(name).extension() != ".wav") return fail("bad-request", "That file name can't be used.");

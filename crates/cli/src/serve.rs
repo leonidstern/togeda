@@ -20,7 +20,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 /// Commands that never go to a serve.
-const LOCAL: [&str; 3] = ["serve", "watch", "tui"];
+const LOCAL: [&str; 4] = ["serve", "watch", "tui", "play"];
 /// Settings that only name the run or change what goes to the server's own log: anything else in TOGEDA_* or DAW_*
 /// must match the server's, else the command runs here.
 const PASSED: [&str; 10] = ["TOGEDA_AGENT", "TOGEDA_AGENT_ICON", "TOGEDA_THREAD", "TOGEDA_GUARD", "TOGEDA_ASK", "TOGEDA_DEBUG", "TOGEDA_HOST_LOG", "TOGEDA_NO_SERVE", "TOGEDA_AUTOSERVE", "TOGEDA_SERVE_IDLE"];

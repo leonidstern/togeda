@@ -231,7 +231,7 @@ std::vector<float> printWith(Chain& chain, const ChainInput& input, int64_t at, 
 }
 
 // ---- Print cache on disk (rec 12) ----
-constexpr uint64_t kCacheBytes = 2ull << 30;  // printCache.ts MAX_BYTES, per project folder
+constexpr uint64_t kCacheBytes = 4ull << 30;  // cache.rs PRINTS_MAX: every project's prints together
 
 // A print's key: the chain's (the page's) with what goes in, read once ahead (the input is cheap next to the
 // plug-ins): time, length, tempo, signature, every sample and note.
@@ -384,6 +384,19 @@ void trimPrintCache(const fs::path& dir) {
     uint64_t sum = 0;
     for (const auto& k : all)
         if ((sum += k.b) > kCacheBytes) fs::remove(k.p, ec);
+}
+
+fs::path printCacheDir() {
+    const char* env = std::getenv("TOGEDA_CACHE");
+    if (env && *env) return fs::u8path(env) / "Prints";
+    const char* home = std::getenv("HOME");
+    const fs::path h = home && *home ? fs::u8path(home) : fs::temp_directory_path();
+#if defined(__APPLE__)
+    return h / "Library" / "Caches" / "Togeda" / "Prints";
+#else
+    const char* xdg = std::getenv("XDG_CACHE_HOME");
+    return (xdg && *xdg ? fs::u8path(xdg) / "togeda" : h / ".cache" / "togeda") / "Prints";
+#endif
 }
 
 std::vector<uint8_t> bextChunk(const std::string& description, double at, int rate, int channels, int bits, bool isFloat, std::time_t now) {

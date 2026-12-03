@@ -13,7 +13,7 @@ use anyhow::{anyhow, bail, Result};
 use serde_json::Value;
 
 pub const OPS_SPECTRUM: &[Op] = &[Op {
-    name: "spectrum", usage: "spectrum <project> [--like <profile>] [--from <bar>] [--to <bar>] [--file <wav>]", write: false,
+    name: "spectrum", usage: "spectrum <project> [--like <profile>] [--from <bar>] [--to <bar>] [--file <wav>] [--dry]", write: false,
     help: "the mix's 1/3-octave spectrum (29 bands, 25 Hz-16 kHz, dB under the whole) and its share under 160 Hz; --like: against a profile's (its kept numbers), the bands most off",
     run: spectrum_op,
 }];
@@ -96,6 +96,7 @@ fn unread(f: &std::path::Path, b: &[u8]) -> String {
 }
 
 fn spectrum_op(o: &mut Open, a: &Args) -> Result<Out> {
+    if a.has("dry") { crate::render::DRY.store(true, std::sync::atomic::Ordering::Relaxed); }
     o.read_only = true;
     let file = match a.flags.get("file") { Some(Some(f)) => Some(resolve(f)), _ => None };
     let (rate, ch) = match file {

@@ -181,17 +181,33 @@ pub fn part_state(b: &[u8]) -> String {
 /// `slotState`: what a plug-in gets here. A drum kit's `togeda-audio:` sounds need this folder's Audio Files.
 pub fn slot_state(o: &Open, s: &FxSlot) -> Result<Option<String>> {
     let st = stored_state(o, s);
-    if st.is_some() && s.kit { bail!("{}: a drum kit's settings need the kit's sounds put in (not ported to the Rust CLI yet)", s.name); }
+    if st.is_some() && s.kit { bail!("{}: a drum kit's settings need the kit's sounds put in; that isn't built yet", s.name); }
     Ok(st)
+}
+
+/// The rack's name a slot is in.
+fn rack_name(t: &Track, f: &FxSlot) -> Option<String> {
+    f.rack.as_ref().map(|id| t.racks.iter().find(|r| r.id == *id).map_or("Rack".to_string(), |r| r.name.clone()))
 }
 
 /// The same with settings held by hash read from the file (what `lines()` does through `storedState`).
 fn lines_of(o: &Open, t: &Track) -> String {
     let l: Vec<String> = t.fx.iter().enumerate().map(|(i, f)| {
         let pr = preset_name(stored_state(o, f).as_deref());
-        format!("{} {}{}  {} {}{}  [{}]", i + 1, f.name, pr.map_or(String::new(), |p| format!(": {p}")), f.vendor, f.format, if f.bypass { "  bypassed" } else { "" }, f.key)
+        format!("{} {}{}  {} {}{}{}{}  [{}]", i + 1, f.name, pr.map_or(String::new(), |p| format!(": {p}")), f.vendor, f.format, if f.bypass { "  bypassed" } else { "" },
+            if f.inst { "  instrument" } else { "" }, rack_name(t, f).map_or(String::new(), |r| format!("  in rack {r}")), f.key)
     }).collect();
     if l.is_empty() { format!("{} has no plug-ins", t.name) } else { l.join("\n") }
+}
+
+/// The list as `fx` answers: its lines, or under --json one object per slot.
+fn list_out(o: &Open, t: &Track) -> Out {
+    if !crate::json_out() { return Out::Text(lines_of(o, t)); }
+    Out::Json(crate::json::arr(t.fx.iter().enumerate().map(|(i, f)| crate::json::obj(vec![
+        ("n", crate::json::n((i + 1) as f64)), ("key", crate::json::s(f.key.clone())), ("name", crate::json::s(f.name.clone())), ("vendor", crate::json::s(f.vendor.clone())),
+        ("format", crate::json::s(f.format.clone())), ("bypass", crate::json::J::Bool(f.bypass)), ("rack", rack_name(t, f).map_or(crate::json::J::Null, crate::json::J::Str)),
+        ("instrument", crate::json::J::Bool(f.inst)), ("preset", preset_name(stored_state(o, f).as_deref()).map_or(crate::json::J::Null, crate::json::J::Str)),
+    ])).collect()))
 }
 
 // ---------- through the plug-in host ----------
@@ -351,7 +367,7 @@ fn set_param_shown(o: &mut Open, tid: &str, tname: &str, s: &FxSlot, want: &str,
         };
         let mut asked: Option<String> = None;
         let best: (f64, String);
-        if !in_units(value) { best = set(&mut h, num_of(value, "value (0-1)")?.clamp(0.0, 1.0))?; }
+        if !in_units(value) { best = set(&mut h, crate::util::within(num_of(value, "value (0-1)")?, 0.0, 1.0, "value", "")?)?; }
         else {
             let goal = unit_value(value);
             let word = value.trim().to_lowercase();
@@ -458,7 +474,7 @@ pub fn plugin_presets(o: &mut Open, tid: &str, tname: &str, s: &FxSlot, want: Op
 
 // ---------- fx ----------
 
-fn nope(what: &str) -> anyhow::Error { anyhow!("fx {what} isn't ported to the Rust CLI yet (use the Node togeda)") }
+fn nope(what: &str) -> anyhow::Error { anyhow!("fx {what} isn't built yet") }
 
 fn texts_file(o: &Open, s: &FxSlot) -> PathBuf {
     use sha2::{Digest, Sha256};
@@ -478,7 +494,7 @@ fn fx_op(o: &mut Open, a: &Args) -> Result<Out> {
     drop(sg);
     let tid = tr.id.clone();
     let cur = |o: &Open| -> Track { let s = song(o); track_by_id(&s, &tid).cloned().unwrap_or_else(|| tr.clone()) };
-    let Some(action) = action else { o.read_only = true; return t(lines_of(o, &cur(o))); };
+    let Some(action) = action else { o.read_only = true; return Ok(list_out(o, &cur(o))); };
     match action.as_str() {
         "add" => {
             let p = find_plugin(&args.join(" "))?;
@@ -493,18 +509,19 @@ fn fx_op(o: &mut Open, a: &Args) -> Result<Out> {
             }
             // Its parameters' names and settings, from the plug-in itself, as the app saves them.
             let _ = learn_params(o, &tid, Some(&[key]), None);
-            return t(lines_of(o, &cur(o)));
+            return Ok(list_out(o, &cur(o)));
         }
         "rack" => {
             let keys: Vec<String> = args.iter().map(|r| slot(&cur(o), r).map(|s| s.key.clone())).collect::<Result<_>>()?;
-            if keys.is_empty() { bail!("rack <n…>: the plug-ins to group"); }
+            if keys.is_empty() { return Err(crate::util::usage("rack <n…>: the plug-ins to group")); }
             let Some(id) = o.ed.group_fx(&tid, &keys) else { bail!("{} is protected", tr.name) };
             if let Some(n) = a.str("name") { o.ed.set_rack(&tid, &id, RackFields { name: Some(n.chars().take(64).collect()), ..Default::default() }); }
             let name = cur(o).racks.iter().find(|r| r.id == id).map_or("Rack".to_string(), |r| r.name.clone());
             return t(format!("{} plug-ins in a rack ({name})", keys.len()));
         }
         "macro" => return macro_cmd(o, a, &tid, &tr, &args),
-        _ => {}
+        "remove" | "bypass" | "move" | "param" | "show" | "fxrack" | "effect" | "omni" | "patch" | "map" | "tweak" | "presets" | "preset" => {}
+        _ => return Err(crate::util::usage(format!("fx action \"{action}\": usage: togeda fx <project> <track> [add|rack|macro|remove|bypass|move|param|show|presets|preset|patch|fxrack|effect]"))),
     }
     let first = args.first().cloned().unwrap_or_default();
     let mut s = slot(&cur(o), &first)?.clone();
@@ -516,7 +533,10 @@ fn fx_op(o: &mut Open, a: &Args) -> Result<Out> {
     if learned { s = slot(&cur(o), &s.key)?.clone(); }
     match action.as_str() {
         "remove" => o.ed.remove_units(&tid, &[s.key.clone()]),
-        "bypass" => o.ed.set_fx_bypass(&tid, &s.key, args.get(1).map(String::as_str) != Some("off")),
+        "bypass" => {
+            let on = match args.get(1).map(String::as_str) { Some("on") => true, Some("off") => false, _ => return Err(crate::util::usage("bypass <n> on|off")) };
+            o.ed.set_fx_bypass(&tid, &s.key, on)
+        }
         "move" => { let n = num_of(args.get(1).map_or("undefined", |x| x), "to")?; o.ed.place_fx(&tid, &s.key, (n - 1.0).max(0.0) as usize, false); o.ed.commit(); }
         "param" => {
             let want = args.get(1).cloned().unwrap_or_default();
@@ -529,7 +549,7 @@ fn fx_op(o: &mut Open, a: &Args) -> Result<Out> {
             }
             if in_units(&value) { bail!("{NO_HOST}"); }
             let id = s.info.as_ref().and_then(Value::as_array).and_then(|l| l.iter().find(|p| sv(p, "id") == want || sv(p, "name").to_lowercase() == want.to_lowercase())).map(|p| sv(p, "id")).unwrap_or(want);
-            o.ed.set_fx_param(&tid, &s.key, &id, num_of(&value, "value (0-1)")?.clamp(0.0, 1.0), true);
+            o.ed.set_fx_param(&tid, &s.key, &id, crate::util::within(num_of(&value, "value (0-1)")?, 0.0, 1.0, "value", "")?, true);
         }
         "show" => return show(o, &tid, &tr, &s, learned),
         "fxrack" | "effect" => return t(crate::omni::omnisphere_fx(o, &tid, &tr, &s, &action, &args.iter().skip(1).cloned().collect::<Vec<_>>().join(" "), a)?),
@@ -540,9 +560,9 @@ fn fx_op(o: &mut Open, a: &Args) -> Result<Out> {
             let rest = args.iter().skip(1).cloned().collect::<Vec<_>>().join(" ");
             return t(if action == "preset" { plugin_presets(o, &tid, &tr.name, &s, Some(&rest), "", true)?.text } else { plugin_presets(o, &tid, &tr.name, &s, None, &rest, true)?.text });
         }
-        _ => bail!("no fx action \"{action}\""),
+        _ => return Err(crate::util::usage(format!("fx action \"{action}\": usage: togeda fx <project> <track> [add|remove|…]"))),
     }
-    t(lines_of(o, &cur(o)))
+    Ok(list_out(o, &cur(o)))
 }
 
 fn show(o: &mut Open, tid: &str, tr: &Track, s: &FxSlot, learned: bool) -> Result<Out> {
@@ -601,7 +621,7 @@ fn macro_cmd(o: &mut Open, a: &Args, tid: &str, tr: &Track, args: &[String]) -> 
     };
     let Some(n_arg) = args.get(1) else { o.read_only = true; return t(show(o)); };
     let n = num_of(n_arg, "macro")? - 1.0;
-    if n.fract() != 0.0 || !(0.0..8.0).contains(&n) { bail!("a macro is 1 to 8"); }
+    if n.fract() != 0.0 || !(0.0..8.0).contains(&n) { return Err(crate::util::usage("a macro is 1 to 8")); }
     let n = n as i64;
     let param = |o: &Open, spec: &str| -> Result<(FxSlot, String)> {
         let cut = spec.rfind('/').filter(|c| *c > 0);
@@ -628,7 +648,7 @@ fn macro_cmd(o: &mut Open, a: &Args, tid: &str, tr: &Track, args: &[String]) -> 
     }
     if let Some(nm) = a.str("name") { o.ed.set_macro_name(tid, &rack.id, n, Some(&nm).filter(|x| !x.is_empty()).map(String::as_str)); }
     if let Some(v) = args.get(2) {
-        let v = num_of(v, "value (0-1)")?.clamp(0.0, 1.0);
+        let v = crate::util::within(num_of(v, "value (0-1)")?, 0.0, 1.0, "value", "")?;
         o.ed.set_macro(tid, &rack.id, n, v, false);
         let maps = cur(o).racks.iter().find(|r| r.id == rack.id).map(|r| r.macros[n as usize].maps.clone()).unwrap_or_default();
         for mp in maps { o.ed.set_fx_param(tid, &mp.slot, &mp.param, mp.min + (mp.max - mp.min) * v, false); }

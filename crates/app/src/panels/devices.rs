@@ -246,7 +246,7 @@ pub struct DevicePanel {
 
 impl DevicePanel {
     pub fn new(doc: Entity<Doc>, cx: &mut Context<Self>) -> Self {
-        let search = cx.new(|cx| { let mut f = TextField::new("Search plug-ins", cx); f.lead = Some("⌕".into()); f });
+        let search = cx.new(|cx| { let mut f = TextField::new("Search plug-ins", cx).light(); f.lead = Some("⌕".into()); f });
         let presets = PresetUi::new(cx);
         let mut subs = vec![
             // MIDI Map Mode's tints and mappings on the knobs.
@@ -983,7 +983,8 @@ impl DevicePanel {
         let ring = |d: gpui::Div| d.bg(theme::c(theme::FILL_2)).border_1().border_color(theme::c(theme::FILL_4));
         if *folded {
             let strip = self.strip(c, preset, picked, window, cx);
-            let el = ring(div()).flex().flex_none().h_full().gap(px(theme::LINE_W)).bg(theme::c(theme::EDGE)).child(strip).child(column).into_any_element();
+            // Lighter panels P-b (Leo 2026-12-03): the seam between strip and view column debossed, not black.
+            let el = ring(div()).flex().flex_none().h_full().child(strip).child(crate::kit::groove::down()).child(column).into_any_element();
             return self.unit_shell(&unit, el, cx);
         }
         let naming = self.naming.as_ref().filter(|(r, _)| r == id).map(|(_, f)| f.clone());
@@ -1023,7 +1024,7 @@ impl DevicePanel {
         }
         let el = ring(div()).flex().flex_col().flex_none().h_full()
             .child(title)
-            .child(div().flex().flex_1().min_h_0().gap(px(theme::LINE_W)).bg(theme::c(theme::EDGE)).child(column).child(body))
+            .child(div().flex().flex_1().min_h_0().child(column).child(crate::kit::groove::down()).child(body))
             .into_any_element();
         self.unit_shell(&unit, el, cx)
     }
@@ -1118,13 +1119,14 @@ impl Render for DevicePanel {
             .on_drop(cx.listener(|p, d: &PluginDrag, _, cx| p.dropped_plugin(d, None, cx)))
             .role(gpui::Role::Button)
             .aria_label(if midi { "Add Plug-in or Instrument" } else { "Add Plug-in" })
-            .flex().flex_col().flex_none().items_center().justify_center().gap(theme::sp(1.5)).w(px(ADD_W))
-            .rounded(px(theme::R2)).border_1().border_dashed().border_color(theme::c(theme::FILL_3))
+            // Lighter panels P-b (Leo 2026-12-03): "+ Add Plug-in" as words at the top, no dashed card; the whole column
+            // still takes the click and a drop (its edge lights while something is over it).
+            .flex().flex_col().flex_none().items_start().w(px(ADD_W))
+            .rounded(px(theme::R2)).border_1().border_color(crate::kit::groove::clear())
             .text_size(px(theme::T_SM)).text_color(theme::c(theme::FG_2))
-            .hover(|s| s.bg(theme::ca(theme::WHITE, 0.06)))
+            .hover(|s| s.text_color(theme::c(theme::FG)))
             .on_click(cx.listener(|p, _, w, cx| p.open_picker(Pick::Add, w, cx)))
-            .child(crate::kit::icon::glyph(crate::kit::icon::Icon::Plus, 16).text_color(theme::c(theme::FG_2)))
-            .child(if midi { "Add Plug-in or Instrument" } else { "Add Plug-in" });
+            .child(div().flex().items_center().h(px(theme::H_CTL)).child(if midi { "+ Add Plug-in or Instrument" } else { "+ Add Plug-in" }));
         // The Mac's own menu in the Mac app (shown after this frame); ours elsewhere.
         if crate::kit::menu::native(cx) && let Some((unit, at)) = self.menu.take() { let items = self.menu_items(&unit, cx); crate::kit::menu::pop_after(items, at, 0., window, cx); }
         let menu = self.menu.clone().map(|(unit, at)| {
@@ -1133,9 +1135,10 @@ impl Render for DevicePanel {
             let close = move |_: &mut Window, cx: &mut gpui::App| { let _ = this.update(cx, |p, cx| { p.menu = None; cx.notify(); }); };
             deferred(anchored().position(point(px(at.0), px(at.1))).child(div().occlude().child(Menu::new("fx-menu", items).min_w(180.).on_close(close))))
         });
-        // The devices sit edge to edge in one group with 1 px of the line between them.
-        let group = (!row.is_empty()).then(|| div().flex().flex_none().items_stretch().gap(px(theme::LINE_W)).bg(theme::c(theme::EDGE))
-            .border_1().border_color(theme::c(theme::EDGE)).children(row));
+        // Lighter panels P-b (Leo 2026-12-03): the devices 4 px apart on the page, no black group round and between them
+        // (was edge to edge with 1 px of the line between). The group's 1 px edge stays, clear, so the first card holds.
+        let group = (!row.is_empty()).then(|| div().flex().flex_none().items_stretch().gap(theme::sp(1.))
+            .border_1().border_color(crate::kit::groove::clear()).children(row));
         if std::mem::take(&mut self.reveal) { self.scroll.scroll_to_item(group.is_some() as usize); }
         base.children(group)
             .child(match picker { Some(p) => p, None => add.into_any_element() })

@@ -44,16 +44,8 @@ fn picked_color(c: u32) -> u32 {
 
 /// A debossed line in a 1 pt slot (Leo 2026-12-02, D1-D8 on the lab): a dark device pixel, then a light one below
 /// (`hgroove`) or to the right (`vgroove`).
-pub(crate) fn hgroove(window: &mut Window, x: f32, y: f32, w: f32) {
-    let hair = 1.0 / window.scale_factor();
-    window.paint_quad(fill(rect(x, y + 1.0 - 2.0 * hair, w, hair), theme::ca(theme::EDGE, 0.5)));
-    window.paint_quad(fill(rect(x, y + 1.0 - hair, w, hair), theme::ca(theme::WHITE, 0.06)));
-}
-pub(crate) fn vgroove(window: &mut Window, x: f32, y: f32, h: f32) {
-    let hair = 1.0 / window.scale_factor();
-    window.paint_quad(fill(rect(x + 1.0 - 2.0 * hair, y, hair, h), theme::ca(theme::EDGE, 0.5)));
-    window.paint_quad(fill(rect(x + 1.0 - hair, y, hair, h), theme::ca(theme::WHITE, 0.06)));
-}
+pub(crate) fn hgroove(window: &mut Window, x: f32, y: f32, w: f32) { crate::kit::groove::h(window, x, y, w) }
+pub(crate) fn vgroove(window: &mut Window, x: f32, y: f32, h: f32) { crate::kit::groove::v(window, x, y, h) }
 
 /// A 1.5 px frame.
 fn outline(window: &mut Window, x: f32, y: f32, w: f32, h: f32, c: Hsla) {
@@ -967,21 +959,10 @@ fn paint_brace(window: &mut Window, cx: &mut App, l: &crate::looping::Loop, pick
 }
 use crate::kit::toggle::tri;
 /// `s` in lines of at most `w` px, broken between words, at most `most` lines (the last takes the rest; a single word
-/// wider than `w` stays whole and the clip's edge cuts it).
+/// wider than `w` stays whole and the clip's edge cuts it). Never no line: an empty name is one empty line.
 pub(super) fn wrap_lines(window: &mut Window, s: &str, size: f32, w: f32, most: usize) -> Vec<String> {
-    let mut out: Vec<String> = vec![];
-    let mut cur = String::new();
-    for word in s.split(' ') {
-        let next = if cur.is_empty() { word.to_string() } else { format!("{cur} {word}") };
-        if cur.is_empty() || out.len() + 1 >= most || text_width(window, &next, size) <= w {
-            cur = next;
-        } else {
-            out.push(std::mem::take(&mut cur));
-            cur = word.to_string();
-        }
-    }
-    if !cur.is_empty() || out.is_empty() { out.push(cur); }
-    out
+    let lines = crate::kit::glyph::wrap(s, w, most, false, |t| text_width(window, t, size));
+    if lines.is_empty() { vec![String::new()] } else { lines }
 }
 
 /// A name in at most two lines of `w` px, broken between words (no "…": Leo).

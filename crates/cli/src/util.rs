@@ -124,7 +124,29 @@ pub fn js_number(t: &str) -> f64 {
 /// togeda.ts `num(v, what)`: a finite number or "what: a number, not "v"".
 pub fn num_of(v: &str, what: &str) -> anyhow::Result<f64> {
     let n = js_number(v);
-    if n.is_finite() { Ok(n) } else { anyhow::bail!("{what}: a number, not \"{v}\"") }
+    if n.is_finite() { Ok(n) } else { Err(usage(format!("{what}: a number, not \"{v}\""))) }
+}
+
+/// A typed value inside its range, else a usage error naming the range ("volume is -144 to +12 dB"): values are refused, never clamped.
+pub fn within(v: f64, lo: f64, hi: f64, what: &str, unit: &str) -> anyhow::Result<f64> {
+    if v >= lo && v <= hi { return Ok(v); }
+    let f = |x: f64| if lo < 0.0 && x > 0.0 && unit == " dB" { format!("+{}", fmt_range(x)) } else { fmt_range(x) };
+    Err(usage(format!("{what} is {} to {}{unit}", f(lo), f(hi))))
+}
+fn fmt_range(x: f64) -> String { if x == x.trunc() { format!("{}", x as i64) } else { format!("{x}") } }
+
+/// The name a new track gets: itself when free, else the next free number ("Kick" gives "Kick 2", then "Kick 3").
+/// Names count as taken whatever their case, so one name finds one track.
+pub fn free_track_name(s: &togeda_project::Song, name: &str) -> String {
+    let taken = |n: &str| s.tracks.iter().chain(s.returns.iter()).any(|t| t.name.to_lowercase() == n.to_lowercase());
+    if !taken(name) { return name.to_string(); }
+    let (base, start) = match name.rsplit_once(' ').and_then(|(b, n)| n.parse::<u32>().ok().filter(|k| *k >= 2 && !b.is_empty()).map(|k| (b, k + 1))) { Some(x) => x, None => (name, 2) };
+    (start..).map(|k| format!("{base} {k}")).find(|n| !taken(n)).unwrap()
+}
+/// A new return's name: "Return A" to "Return D", the first letter no return has.
+pub fn free_return_name(s: &togeda_project::Song) -> String {
+    let name = ["A", "B", "C", "D"].iter().map(|l| format!("Return {l}")).find(|n| !s.returns.iter().any(|r| r.name.to_lowercase() == n.to_lowercase())).unwrap_or_else(|| "Return".into());
+    free_track_name(s, &name)
 }
 
 /// Text a `togeda serve` request carried as the command's standard input (None: read the real one).
@@ -204,3 +226,13 @@ mod tests {
         }
     }
 }
+
+/// A usage error: bad or missing arguments, exit 2 (errors.ts `CliError("usage")`).
+pub fn usage(m: impl Into<String>) -> anyhow::Error { crate::ops_project::CliError("usage", m.into()).into() }
+
+thread_local! { static NOTHING: std::cell::RefCell<Option<String>> = const { std::cell::RefCell::new(None) }; }
+/// A command that wrote nothing says why in its own words (COM-9): the text is its result, and when the run saves
+/// nothing `main` fails with this reason instead of the general `nothing changed`.
+pub fn nothing_because(why: String) -> anyhow::Result<crate::Out> { NOTHING.with(|n| *n.borrow_mut() = Some(why.clone())); Ok(crate::ops_core::Out::Text(why)) }
+/// The reason a command gave for writing nothing (taken once), else the general line.
+pub fn nothing_reason() -> String { NOTHING.with(|n| n.borrow_mut().take()).unwrap_or_else(|| "nothing changed (a protected track, or the same value)".into()) }

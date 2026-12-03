@@ -78,14 +78,16 @@ pub(crate) fn stamp_text(ms: f64) -> String {
     format!("{}", (ms / 1000.0) as u64)
 }
 
-/// Copies the project file into its `Backups` folder as `<name> <time>.togeda` and drops all but the newest
-/// `BACKUPS_KEPT`. Returns the copy.
+/// Backs the project file up into its `Backups` folder as `<name> <time>.togeda` (`project::backup::write`: its plug-in
+/// settings once in the project's store) and drops all but the newest `BACKUPS_KEPT`. Returns the copy.
 pub fn backup(file: &Path, name: &str, now: f64) -> anyhow::Result<PathBuf> {
     let dir = file.parent().ok_or_else(|| anyhow::anyhow!("no folder"))?.join("Backups");
     std::fs::create_dir_all(&dir)?;
     let to = dir.join(format!("{} {}.togeda", crate::trackcopy::folder_name(name), stamp_text(now)));
-    std::fs::copy(file, &to)?;
+    // Plug-in settings once, in the project's store (lean folders rec 2): a backup is the project without them.
+    project::backup::write(file, &to)?;
     prune_backups(&dir, BACKUPS_KEPT);
+    project::backup::prune_store(&to);
     Ok(to)
 }
 
@@ -161,7 +163,8 @@ mod tests {
             f.set_modified(std::time::SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(1000 + i)).unwrap();
         }
         prune_backups(&dir, BACKUPS_KEPT);
-        let n = std::fs::read_dir(&dir).unwrap().count();
+        // Backups/plugins is the backups' plug-in store (project::backup), not a backup.
+        let n = std::fs::read_dir(&dir).unwrap().filter(|e| e.as_ref().unwrap().path().extension().is_some_and(|x| x == "togeda")).count();
         assert_eq!(n, BACKUPS_KEPT);
         assert!(!dir.join("old 00.togeda").exists() && dir.join("old 13.togeda").exists() || n == BACKUPS_KEPT);
     }

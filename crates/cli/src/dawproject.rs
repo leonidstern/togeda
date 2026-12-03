@@ -588,12 +588,12 @@ pub fn write_dawproject(o: &Open, title: &str, pcm: &Pcm) -> Result<Made> {
     Ok(Made { zip: zipped, report: w.report, files: entries.iter().filter(|e| e.0.starts_with("audio/")).count(), plugins: pc, lanes: w.lane_count })
 }
 
-/// togeda.ts `audioFiles`: Audio Files' hashes kept by name, size and time in Bounced Files/.render/hashes.json (a folder
-/// that has no Audio Files is left alone; else Bounced Files/.render is made), each file's path by its SHA-256.
+/// togeda.ts `audioFiles`: Audio Files' hashes kept by name, size and time in the project's cache folder (`cache::project`,
+/// hashes.json; a folder that has no Audio Files is left alone), each file's path by its SHA-256.
 fn audio_files(o: &Open) -> Vec<(String, std::path::PathBuf)> {
     let dir = o.dir.join("Audio Files");
     if !dir.exists() { return vec![]; }
-    let keep = o.dir.join("Bounced Files").join(".render").join("hashes.json");
+    let keep = togeda_project::cache::project(&o.dir).join("hashes.json");
     let known: serde_json::Value = std::fs::read_to_string(&keep).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or(serde_json::Value::Null);
     let mut now = serde_json::Map::new();
     let mut out = vec![];
@@ -618,7 +618,7 @@ fn audio_files(o: &Open) -> Vec<(String, std::path::PathBuf)> {
 }
 
 /// togeda.ts `exportAs --dawproject`: the file's path and the answer's JSON.
-pub fn export_dawproject(o: &Open, out: Option<&str>) -> Result<String> {
+pub fn export_dawproject(o: &Open, out: Option<&str>) -> Result<crate::json::J> {
     use crate::json as j;
     let mut pcm: Pcm = HashMap::new();
     for (hash, path) in audio_files(o) { pcm.insert(hash, decode_f32(&path)?); }
@@ -630,7 +630,7 @@ pub fn export_dawproject(o: &Open, out: Option<&str>) -> Result<String> {
         anyhow::anyhow!("{code}: {text}, open '{}'", path.display())
     })?;
     Ok(j::obj(vec![("file", j::s(path.to_string_lossy().to_string())), ("audioFiles", j::n(made.files as f64)), ("plugins", j::n(made.plugins as f64)), ("automationLanes", j::n(made.lanes as f64)),
-        ("report", j::arr(made.report.into_iter().map(j::s).collect()))]).pretty())
+        ("report", j::arr(made.report.into_iter().map(j::s).collect()))]))
 }
 
 #[cfg(test)]

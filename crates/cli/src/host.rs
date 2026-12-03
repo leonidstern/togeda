@@ -210,12 +210,12 @@ pub fn take_turn_wait(wait: bool) -> Result<bool> {
                     return Ok(true);
                 }
                 // (host.busy can't be made and nobody has it: the same deadline, not a wait for ever)
-                if Instant::now() > until { let _ = std::fs::remove_file(&mine); bail!("the plug-in host's turn can't be taken (is {} writable?): try again later", keep.display()); }
+                if Instant::now() > until { let _ = std::fs::remove_file(&mine); return Err(crate::ops_project::CliError("busy", format!("the plug-in host's turn can't be taken (is {} writable?): try again later", keep.display())).into()); }
             }
             Some(w) => {
                 if !wait { let _ = std::fs::remove_file(&mine); return Ok(false); }
                 if w != told { eprintln!("waiting for the plug-in host: {w} has Omnisphere (one at a time)"); told = w.clone(); }
-                if Instant::now() > until { let _ = std::fs::remove_file(&mine); bail!("the plug-in host is still taken by {w}: try again later"); }
+                if Instant::now() > until { let _ = std::fs::remove_file(&mine); return Err(crate::ops_project::CliError("busy", format!("the plug-in host is still taken by {w}: try again later")).into()); }
             }
         }
         std::thread::sleep(Duration::from_millis(200));

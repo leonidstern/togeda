@@ -15,7 +15,7 @@ expect:selected_clip_muted=1
 do:Undo
 expect:selected_clip_muted=0
 do:NudgeRight
-expect:selected_clip_starts=16.25
+expect:selected_clip_starts=18.00  # one step of the adaptive grid (2 beats here)
 do:NudgeLeft
 expect:selected_clip_starts=16.00
 click:780,250  # Bass's body at bar 6: the insert line

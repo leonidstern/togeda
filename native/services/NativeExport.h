@@ -63,7 +63,7 @@ struct ExportJob {
         std::shared_ptr<Chain> chain;
         std::string key;  // the chain's print key (empty: not kept)
     };
-    fs::path cache;  // the project's Print Cache (empty: prints aren't kept)
+    fs::path cache;  // the shared print cache, printCacheDir() (empty: prints aren't kept)
     std::vector<Print> prints;
     double bpm = 120;
     int sigNum = 4, sigDen = 4;
@@ -131,7 +131,7 @@ struct ProcessJob {
     double stampAt = 0;
     fs::path out;
     std::string key;  // the chain's print key (empty: not kept)
-    fs::path cache;   // the project's Print Cache
+    fs::path cache;   // the shared print cache, printCacheDir()
 };
 struct ProcessOut {
     std::string error;  // empty: done; "cancelled" when it was stopped
@@ -152,8 +152,12 @@ uint64_t exportBytes(const ExportJob& job);
 // "340 MB", "1.2 GB".
 std::string sizeWords(uint64_t bytes);
 
-// The newest 2 GB of a Print Cache folder kept, the rest removed (after a print is kept there).
+// The newest 4 GB of the print cache kept, the rest removed (after a print is kept there).
 void trimPrintCache(const fs::path& dir);
+// The print cache every project shares, outside any project folder (lean folders rec 1, Leo 2026-12-03): $TOGEDA_CACHE,
+// else ~/Library/Caches/Togeda on a Mac ($XDG_CACHE_HOME/togeda, else ~/.cache/togeda, elsewhere), then Prints.
+// The same folder as crates/project cache.rs `prints()`, so `togeda` and the app share it.
+fs::path printCacheDir();
 
 // Below this a print is silent (-80 dBFS): where an export's Tail Until Silent ends.
 constexpr float kSilent = 1e-4f;
