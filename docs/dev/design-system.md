@@ -65,6 +65,10 @@ offscreen shots, Linux). Keep wide colors for signals that should glow; track co
    pick 3 of the crossing options). No line where nothing differs on its two sides (under Main over empty space).
 7. **Full text, nothing on hover only.** Labels show their whole text; long names wrap to two lines between words
    instead of "…" and a tooltip. Tooltips may exist as extras; the info bar says what is under the pointer.
+   Except a name the person typed, set into a fixed layout (Leo 2026-12-03, "do not change panel bc of text cut
+   text"): a track name in its header, a name inside a button or a box's words stay on one line and end in "…"
+   (`glyph::ellipsize`, `Push::shrink`, GPUI's `truncate()`), as Live, Bitwig and Logic do, so a long name never
+   moves chips, buttons or rows; the info bar names it whole.
 8. **Words.** Main (never Master) for the main output, project (never song) for what you open and share, the app is
    Togeda (never Togeda Bridge), Output and Input for routing, US spelling (Color, Quantize, canceled), Mac key
    names (Cmd, Option, Shift, Control). Session's Live and Intervals modes on the Session app.
