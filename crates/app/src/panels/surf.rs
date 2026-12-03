@@ -468,7 +468,8 @@ impl DevicePanel {
             .when(empty && items.is_some(), |d| d.child(div().px(theme::sp(1.)).text_size(px(theme::T_XS)).text_color(theme::c(theme::FG_3))
                 .child(if !words.is_empty() { "Nothing matches." } else if o.src == Src::Mine { "No presets of yours for it yet." } else { "It lists none." })));
         let panel = div().id("surf-panel").occlude().flex().flex_col().gap(theme::sp(1.)).p(theme::sp(1.)).w(px(PANEL_W)).rounded(px(theme::R2))
-            .bg(theme::c(theme::FLOAT))  // a hard surface: the card's knobs showed through fill-2 (Leo 2026-12-03).border_1().border_color(theme::c(theme::EDGE)).text_size(px(theme::T_XS))
+            // A hard surface: the card's knobs showed through fill-2 (Leo 2026-12-03).
+            .bg(theme::c(theme::FLOAT)).border_1().border_color(theme::c(theme::EDGE)).text_size(px(theme::T_XS))
             .on_mouse_down_out(move |_, _, cx| { let _ = this_a.update(cx, |p, cx| p.surf_close(true, cx)); })
             .child(self.surf.search.clone())
             .when(sources.len() > 1, |d| d.child({

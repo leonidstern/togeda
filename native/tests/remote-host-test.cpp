@@ -269,7 +269,7 @@ int main(int argc, char** argv) {
     // with nobody at the app they fail at once, never opened again; the app tries again and a load that works clears it.
     setPluginProcess(PluginProcess::PerInstance);  // a new helper each time, which reads DAW_BRIDGE_TEST_HANG
     {
-        const fs::path failedFile = data / "load-failed.json";
+        const fs::path failedFile = data / ("load-failed-" + std::to_string(getpid()) + ".json");  // this run's own
         setenv("DAW_BRIDGE_LOAD_FAILED", failedFile.c_str(), 1);
         const auto attempt = [&](std::string& error, double& took) {
             std::mutex m;

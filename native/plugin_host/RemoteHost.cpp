@@ -3,6 +3,7 @@
 #include <fcntl.h>
 #include <signal.h>
 #include <spawn.h>
+#include <sys/file.h>
 #include <sys/mman.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
@@ -816,10 +817,25 @@ std::string loadFailure(const std::string& id) {
     const auto it = j["failed"].find(id);
     return it != j["failed"].end() && it->is_object() ? it->value("error", std::string("it didn't load")) : std::string();
 }
+// Several Togedas (the app, agents' runs) change the file: each change holds a lock file beside it, so one never
+// writes over what another just added.
+struct FileLock {
+    int fd = -1;
+    explicit FileLock(const fs::path& f) {
+        std::error_code e;
+        fs::create_directories(f.parent_path(), e);
+        fd = ::open((f.string() + ".lock").c_str(), O_RDWR | O_CREAT | O_CLOEXEC, 0644);
+        if (fd >= 0) ::flock(fd, LOCK_EX);
+    }
+    ~FileLock() {
+        if (fd >= 0) ::close(fd);  // closing lets go of the lock
+    }
+};
 void noteLoad(const std::string& id, const std::string& error) {
     const fs::path f = loadFailedFile();
     if (f.empty() || !keepsLoadFailures(id)) return;
     std::lock_guard<std::mutex> lock(gFailedMutex);
+    const FileLock held(f);
     json j = readLoadFailed(f);
     if (error.empty()) {
         if (!j["failed"].contains(id)) return;
@@ -834,6 +850,7 @@ void forgetLoadFailures(const std::string& format) {
     const fs::path f = loadFailedFile();
     if (f.empty()) return;
     std::lock_guard<std::mutex> lock(gFailedMutex);
+    const FileLock held(f);
     json j = readLoadFailed(f);
     bool changed = false;
     for (auto it = j["failed"].begin(); it != j["failed"].end();)
@@ -851,6 +868,10 @@ public:
     RemoteHost(std::unique_ptr<Host> inner, std::string program, fs::path dataDir)
         : inner_(std::move(inner)), program_(std::move(program)), dataDir_(std::move(dataDir)) {
         audio_priority::setDeviceListener(&deviceChanged);  // live helpers follow the output's workgroup (recs 18)
+    }
+    ~RemoteHost() override {
+        std::lock_guard<std::recursive_mutex> lock(alive_->m);  // waits for a load's completion running now
+        alive_->on = false;
     }
 
     std::string format() const override { return inner_->format(); }
@@ -930,7 +951,10 @@ private:
             }
             loading_[id];
         }
-        makeNow(id, rate, maxFrames, extra, group, [this, id, done = std::move(done)](std::unique_ptr<Plugin> p, std::string e, const json& r) {
+        makeNow(id, rate, maxFrames, extra, group, [this, alive = alive_, id, done = std::move(done)](std::unique_ptr<Plugin> p, std::string e, const json& r) {
+            // The helper may answer after the engine shut down and this host is gone.
+            std::lock_guard<std::recursive_mutex> held(alive->m);
+            if (!alive->on) return done(std::move(p), std::move(e), r);
             std::vector<Waiting> waiting;
             {
                 std::lock_guard<std::mutex> lock(mutex_);
@@ -940,7 +964,11 @@ private:
             if (reached) noteLoad(id, ok ? std::string() : e);
             done(std::move(p), e, r);
             for (auto& w : waiting) {
-                if (ok) makeNow(id, w.rate, w.maxFrames, w.extra, w.group, std::move(w.done));  // side by side, as before
+                if (ok)  // side by side, as before; a copy that fails on its own is kept too
+                    makeNow(id, w.rate, w.maxFrames, w.extra, w.group, [id, d = std::move(w.done)](std::unique_ptr<Plugin> p, std::string e, const json& r) {
+                        if (!p && r.is_object()) noteLoad(id, e);
+                        d(std::move(p), std::move(e), r);
+                    });
                 else if (reached) w.done(nullptr, e, json());
                 else make(id, w.rate, w.maxFrames, w.extra, w.group, std::move(w.done));  // it never reached the plug-in
             }
@@ -957,18 +985,19 @@ private:
                                                                     : std::to_string(gNextInst.load()) + "#") +
                                 (group.empty() || mode == PluginProcess::PerInstance ? std::string() : "#" + group);
         std::shared_ptr<HelperLease> lease;
+        std::string error;
         {
             std::lock_guard<std::mutex> lock(mutex_);
             if (auto it = helpers_.find(key); it != helpers_.end()) lease = it->second.lock();
             if (lease && lease->p->dead()) lease.reset();
             if (!lease) {
-                std::string error;
-                auto started = HelperProcess::start(program_, inner_->format(), dataDir_, error, !group.empty());
-                if (!started) return done(nullptr, error, json());
-                lease = std::make_shared<HelperLease>(std::move(started));
-                if (mode != PluginProcess::PerInstance) helpers_[key] = lease;
+                if (auto started = HelperProcess::start(program_, inner_->format(), dataDir_, error, !group.empty())) {
+                    lease = std::make_shared<HelperLease>(std::move(started));
+                    if (mode != PluginProcess::PerInstance) helpers_[key] = lease;
+                }
             }
         }
+        if (!lease) return done(nullptr, error, json());  // not under mutex_: make's completion takes it
         const std::shared_ptr<HelperProcess> helper = lease->p;
         const int inst = gNextInst++;
         const std::string name = "/tgd" + std::to_string(getpid()) + "-" + std::to_string(gNextShm++);
@@ -996,6 +1025,11 @@ private:
     std::mutex mutex_;
     std::map<std::string, std::weak_ptr<HelperLease>> helpers_;
     std::map<std::string, std::vector<Waiting>> loading_;  // in the app: plug-ins being made, and the makes waiting on them
+    struct Alive {
+        std::recursive_mutex m;  // recursive: a completion can start the next load, which can complete at once
+        bool on = true;
+    };
+    std::shared_ptr<Alive> alive_ = std::make_shared<Alive>();
 };
 
 // ---------- The helper's side ----------
