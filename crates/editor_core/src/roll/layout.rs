@@ -17,6 +17,9 @@ pub const LANE_MIN: f32 = 30.0;
 pub const LANE_DEFAULT: f32 = 52.0;
 /// Rows a white key's name shows from (every white key named from this row height; below it only the Cs).
 pub const NAME_ROW: f32 = 14.0;
+/// A note's name shows on it only where the note (a row less a pixel above and below) holds `text` px of type with
+/// 2 px round it, and is `w` px wide (Leo 2026-12-03, "notes now full pill size font": a name as tall as its note).
+pub fn note_name_fits(row: f32, w: f32, text: f32) -> bool { row - 2.0 >= text + 4.0 && w > 34.0 }
 /// Nearest stem a click in the lane takes, px.
 pub const STEM_NEAR: f32 = 5.0;
 
@@ -193,6 +196,15 @@ pub fn clamp_lane(l: f32, h: f32, row: f32, n: usize) -> f32 {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_note_name_needs_room_round_it() {
+        use super::note_name_fits;
+        assert!(!note_name_fits(super::ROW_DEFAULT, 80.0, 10.0), "the default row's notes are too short for a name");
+        assert!(!note_name_fits(14.0, 80.0, 10.0), "a name filling its note's height");
+        assert!(note_name_fits(16.0, 80.0, 10.0));
+        assert!(!note_name_fits(24.0, 30.0, 10.0), "too narrow");
+    }
+
     use super::*;
 
     fn note(id: &str, p: i64, t: f64, d: f64) -> Note { Note { id: id.into(), p, t, d, v: 100, lk: false, c: None, r: None, off: false, op: None } }

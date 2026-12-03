@@ -279,8 +279,8 @@ fn note(f: &Frame, n: &Note, ghost: bool, window: &mut Window, cx: &mut App, ox:
     if on { toggle::boxed(window, bounds, theme::ca(theme::WHITE, 0.0), Some(theme::c(theme::WHITE))); }
     // Locked for agents: a 1 px frame, so it reads as held.
     if n.lk { toggle::boxed(window, rb(ox, oy, x0 + 1.0, y + 1.5, (x1 - x0 - 2.0).max(1.0), g.row - 3.0), theme::ca(theme::WHITE, 0.0), Some(theme::c(if on { theme::WHITE } else { theme::FG }))); }
-    // Its pitch on it where it fits, dark on a light color and light on a dark one.
-    if x1 - x0 > 34.0 && g.row >= 10.0 {
+    // Its pitch on it where it fits with room round it, never as tall as the note.
+    if editor_core::roll::layout::note_name_fits(g.row, x1 - x0, theme::T_MICRO) {
         let ink = theme::c(theme::PAGE);
         label(window, cx, ox, oy, &note_name(n.p), x0.max(KEYS) + 4.0, y, g.row, theme::T_MICRO, ink, TextAlign::Left);
     }
