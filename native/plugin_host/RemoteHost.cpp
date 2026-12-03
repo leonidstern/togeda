@@ -512,10 +512,14 @@ public:
     // MIDI and automation are kept here and copied into the shared block when it's sent: while a block the output
     // gave up on (late) is still with the helper, the shared block is the helper's, and what this block got goes
     // with the next one sent (nothing lost, a note off least of all).
+    // Events held from blocks that never went are already late: they play at frame 0 of the block they go with,
+    // ahead of its own (still in order). When the holding fills up, controller moves give way to note ons and offs:
+    // a held controller with a newer value for the same controller is dropped.
     void midi(const MidiEvent* e, int n) override {
-        n = std::clamp(n, 0, kMaxEvents - nEvents_);
-        std::memcpy(events_ + nEvents_, e, sizeof(MidiEvent) * size_t(n));
-        nEvents_ += n;
+        for (int i = 0; i < n; ++i) {
+            if (nEvents_ == kMaxEvents && !squeeze()) return;
+            events_[nEvents_++] = e[i];
+        }
     }
 
     bool process(float* left, float* right, int frames, const BlockTime& t) override {
@@ -535,7 +539,10 @@ public:
         if (late_) {
             const Wait w = await(late_, t.deadlineNs);
             if (w == Wait::failed) return false;
-            if (w == Wait::late) return silence(left, right, frames);
+            if (w == Wait::late) {
+                for (int i = 0; i < nEvents_; ++i) events_[i].frame = 0;  // this block's events wait with the rest
+                return silence(left, right, frames);
+            }
             late_ = 0;
         }
         std::memcpy(b->left(), left, sizeof(float) * size_t(frames));
@@ -711,6 +718,28 @@ private:
     uint32_t late_ = 0;    // chain thread: a block sent but given up on, its answer not taken yet
     std::chrono::steady_clock::time_point sentAt_{};  // chain thread: when the last block went
     // Chain thread: what goes with the next block sent (copied into the shared block then).
+    // Drops held controller events (CC, pressure, pitch bend) that a later one of the same kind replaces; false
+    // when nothing could go.
+    bool squeeze() {
+        auto key = [](const MidiEvent& m) {
+            const int kind = m.status & 0xF0;
+            if (kind == 0xB0 || kind == 0xA0) return (m.status << 8) | m.data1;
+            if (kind == 0xD0 || kind == 0xE0) return m.status << 8;
+            return -1;
+        };
+        int out = 0;
+        for (int i = 0; i < nEvents_; ++i) {
+            const int k = key(events_[i]);
+            bool replaced = false;
+            if (k >= 0)
+                for (int j = i + 1; j < nEvents_ && !replaced; ++j) replaced = key(events_[j]) == k;
+            if (!replaced) events_[out++] = events_[i];
+        }
+        const bool freed = out < nEvents_;
+        nEvents_ = out;
+        return freed;
+    }
+
     ShmBlock::Auto autos_[ShmBlock::kAutos] = {};
     int nAutos_ = 0;
     MidiEvent events_[kMaxEvents] = {};

@@ -195,6 +195,11 @@ public:
     bool instrument() const override { return true; }
     void midi(const MidiEvent* e, int n) override { ev_ = e, nev_ = n; }
     bool process(float* left, float* right, int frames, const BlockTime& t) override {
+        // DAW_BRIDGE_TEST_PAUSE=file: blocks wait while the file is there (tests of blocks that come back late).
+        static const char* pause = std::getenv("DAW_BRIDGE_TEST_PAUSE");
+        while (pause)
+            if (FILE* f = std::fopen(pause, "r")) std::fclose(f), std::this_thread::sleep_for(std::chrono::milliseconds(1));
+            else break;
         int e = 0;
         for (int i = 0; i < frames; ++i) {
             for (; e < nev_ && ev_[e].frame <= i; ++e) {
