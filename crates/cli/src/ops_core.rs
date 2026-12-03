@@ -154,32 +154,23 @@ pub fn wav_frames(b: &[u8]) -> Option<f64> {
     Some(js_round(frames * 48000.0 / rate))
 }
 /// Puts a file in the project's Audio Files (by content: the same sound once) and in its file list.
-pub fn add_audio(o: &mut Open, path: &str) -> Result<Added> {
-    let p = resolve(path);
-    let bytes = fs::read(&p).map_err(|e| if e.kind() == std::io::ErrorKind::NotFound { anyhow!("ENOENT: no such file or directory, open '{}'", p.display()) } else { anyhow!("{}: {e}", p.display()) })?;
+pub fn add_audio(o: &mut Open, path: &str) -> Result<Added> { add_audio_as(o, &resolve(path), None) }
+/// The same, kept under `named`'s name when given (a trimmed copy keeps the original's name). The copy goes through
+/// the app's `keep`: whole or not at all (a hidden part file first), the same audio under any name once, else "name 2".
+fn add_audio_as(o: &mut Open, p: &std::path::Path, named: Option<&std::path::Path>) -> Result<Added> {
+    let bytes = fs::read(p).map_err(|e| if e.kind() == std::io::ErrorKind::NotFound { anyhow!("ENOENT: no such file or directory, open '{}'", p.display()) } else { anyhow!("{}: {e}", p.display()) })?;
     let hash = sha256_hex(&bytes);
-    let dir = o.dir.join("Audio Files");
-    // Under --dry-run nothing is written: the file is read and described, not copied.
-    let dry = crate::frames::DRY.load(std::sync::atomic::Ordering::Relaxed);
-    if !dry { fs::create_dir_all(&dir)?; }
     let have = song(o).files.iter().find(|f| f.hash == hash && !f.deleted).cloned();
-    let ext = p.extension().map_or(String::new(), |e| format!(".{}", e.to_string_lossy()));
-    let name = stem(&p);
-    let frames = match wav_frames(&bytes) { Some(f) => f, None => probe_other(&p)? };
-    let mut target = dir.join(basename(&p));
-    // A file of that name already there: the same sound is kept, another gets "name 2".
-    let same = |q: &std::path::Path| fs::read(q).map(|b| b == bytes).unwrap_or(false);
-    let mut i = 2;
-    while target.exists() && !same(&target) { target = dir.join(format!("{name} {i}{ext}")); i += 1; }
-    // The same sound already kept under another name: used as it is, never kept twice.
-    let elsewhere = || fs::read_dir(&dir).into_iter().flatten().flatten().map(|e| e.path())
-        .any(|q| q.metadata().is_ok_and(|m| m.len() == bytes.len() as u64) && same(&q));
-    if !dry && !target.exists() && !elsewhere() { fs::copy(&p, &target)?; }
+    let named = named.unwrap_or(p);
+    let name = stem(named);
+    let frames = match wav_frames(&bytes) { Some(f) => f, None => probe_other(p)? };
+    // Under --dry-run nothing is written: the file is read and described, not copied.
+    if !crate::frames::DRY.load(std::sync::atomic::Ordering::Relaxed) { togeda_project::import::keep(&o.dir, named, &bytes)?; }
     if have.is_none() { o.ed.add_file(&hash, &name, frames, None, true); }
     Ok(Added { hash, name: have.map_or(name, |h| h.name), frames })
 }
 fn import(o: &mut Open, a: &Args) -> Result<Out> {
-    let at = match a.str("at") { Some(x) => tick_of(o, &x)?, None => 0.0 };
+    let given = match a.str("at") { Some(x) => Some(tick_of(o, &x)?), None => None };
     let mut out = vec![];
     // A track that isn't there, or a MIDI one, fails before any file is copied.
     if let Some(r) = a.str("track").filter(|x| x != "new") {
@@ -187,31 +178,44 @@ fn import(o: &mut Open, a: &Args) -> Result<Out> {
         let tr = find_track(&sg, &r)?;
         if tr.midi { bail!("{} is a MIDI track: audio goes on audio tracks (--track new)", tr.name); }
     }
+    // Without --at, a WAV with a BWF time stamp lands at its recorded time from the project's Start Timecode, as in
+    // the app (ENG-55: stamps before the start or an hour past it keep their spacing from bar 1).
+    let files: Vec<std::path::PathBuf> = a.pos.iter().map(|f| resolve(f)).collect();
+    let stamps: Vec<Option<f64>> = files.iter().map(|f| if given.is_some() { None } else { head_of(f).and_then(|b| togeda_project::import::stamp_of(&b)) }).collect();
+    let (ats, note) = {
+        let sg = song(o);
+        let map = crate::midi::map(&sg);
+        togeda_project::import::stamped_places(&stamps, togeda_project::import::start_seconds(&sg), given.unwrap_or(0.0), &|sec| map.tick_at(sec * sg.rate))
+    };
     let mut made: Vec<String> = vec![];
-    for f in &a.pos {
+    for (i, f) in files.iter().enumerate() {
         // A one-shot in a long silent WAV keeps only its sound, placed where it sounds (lean folders rec 5);
         // --whole keeps the file as it is.
-        let mut at = at;
-        let trimmed = if a.has("whole") { None } else { fs::read(resolve(f)).ok().and_then(|b| {
+        let mut at = ats[i];
+        let mut lead_s = 0.0;
+        let trimmed = if a.has("whole") { None } else { fs::read(f).ok().and_then(|b| {
             let rate = togeda_project::audio::wav_info(&b, true)?.1;
             let (cut, lead) = togeda_project::audio::trim_wav(&b, 0.5)?;
             let dir = togeda_project::cache::project(&o.dir).join("trim");
             fs::create_dir_all(&dir).ok()?;
-            let tmp = dir.join(format!("{}-{}", std::process::id(), basename(&resolve(f))));
+            let tmp = dir.join(format!("{}-{}", std::process::id(), basename(f)));
             fs::write(&tmp, cut).ok()?;
-            Some((tmp, lead as f64 * 48000.0 / rate))
+            Some((tmp, lead as f64 / rate))
         }) };
         let file = match &trimmed {
             Some((tmp, lead)) => {
                 let sg = song(o);
                 let map = crate::midi::map(&sg);
-                at = map.tick_at(map.frame_at(at) + lead);
-                let r = add_audio(o, &tmp.to_string_lossy());
+                at = map.tick_at(map.frame_at(at) + lead * 48000.0);
+                lead_s = *lead;
+                let r = add_audio_as(o, tmp, Some(f));
                 let _ = fs::remove_file(tmp);
                 r?
             }
-            None => add_audio(o, f)?,
+            None => add_audio_as(o, f, None)?,
         };
+        // The file keeps its time stamp (its first kept sample's), for Spot to Original Time Stamp later.
+        if let Some(x) = stamps[i] { o.ed.set_file_stamp(&file.hash, x + lead_s, false); }
         let tid = match a.str("track").filter(|x| x != "new") {
             Some(r) => find_track(&song(o), &r)?.id.clone(),
             None => { let n = crate::util::free_track_name(&song(o), &file.name); o.ed.add_track(&n, None, None) }
@@ -226,7 +230,15 @@ fn import(o: &mut Open, a: &Args) -> Result<Out> {
         let sg = song(o);
         out.push(format!("{} → {} at {}  #{id}", file.name, track_by_id(&sg, &tid).map_or("undefined", |x| x.name.as_str()), bar(&sg, at)));
     }
+    if !note.is_empty() { out.push(note); }
     t(out.join("\n"))
+}
+/// A file's first megabyte (where a WAV's bext chunk sits), or None when it can't be read.
+fn head_of(p: &std::path::Path) -> Option<Vec<u8>> {
+    use std::io::Read;
+    let mut b = vec![];
+    fs::File::open(p).ok()?.take(1 << 20).read_to_end(&mut b).ok()?;
+    Some(b)
 }
 
 // ---------- tracks ----------

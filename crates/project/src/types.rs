@@ -203,3 +203,15 @@ pub struct Song {
     #[serde(skip)]
     pub tempo: Option<TempoMap>,
 }
+
+/// The slot plays as if bypassed: the track is inactive, the slot is off, or its rack is.
+pub fn fx_off(t: &Track, s: &FxSlot) -> bool {
+    t.off || s.bypass || s.rack.as_ref().is_some_and(|r| t.racks.iter().any(|x| &x.id == r && x.bypass))
+}
+
+/// The notes a kit doesn't play: its muted pads, and with any solo on, every pad not soloed (model.ts `quietPads`).
+pub fn quiet_pitches(slot: &FxSlot) -> Vec<u8> {
+    let Some(p) = slot.pads.as_ref().filter(|_| slot.kit && !slot.bypass) else { return vec![] };
+    if p.mute.is_empty() && p.solo.is_empty() { return vec![]; }
+    (0u8..128).filter(|n| { let n = *n as i64; p.mute.contains(&n) || (!p.solo.is_empty() && !p.solo.contains(&n)) }).collect()
+}

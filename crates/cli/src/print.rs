@@ -237,7 +237,7 @@ pub fn print_one(ws: &mut Ws, j: &Job) -> Result<()> { print_batch(ws, &[j], &mu
 
 // ---------- the plan of a bounce's prints ----------
 
-pub fn fx_off(t: &Track, s: &togeda_project::types::FxSlot) -> bool { t.off || s.bypass || s.rack.as_ref().is_some_and(|r| t.racks.iter().any(|x| &x.id == r && x.bypass)) }
+pub use togeda_project::types::fx_off;
 fn plays(t: &Track) -> bool { t.fx.iter().any(|s| !fx_off(t, s)) }
 
 /// JS's own order of an object's keys: whole-number keys ascending, then the rest as they come.

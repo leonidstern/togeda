@@ -341,6 +341,11 @@ Like: Live 12 Generators/Transformations (Recombine, Span) on one clip / Logic D
 - VARY-4: an unknown `--accents` value or a value out of range (`--busier`, `--sparser`, `--ghosts` 0-1, `--swing`
   0.5-0.67) is usage (2), never clamped; an audio clip is refused.
 
+## bounce
+
+- BOUNCE-1: `bounce` hands togeda-render the snapshot the app builds for the same project
+  (`togeda_snapshot::song::input`), byte for byte: notes as played (chance, repeats), a kit's muted pads, the mix.
+
 ## pattern
 
 Like: Logic Drummer / Live's Groove Pool and drum-rack clips from a pack.
@@ -421,6 +426,7 @@ or the clip's `nl`), saved, then the binary run on it. "fake-render": TOGEDA_REN
 | GROOVE-1..4 | integration | TOGEDA_PATTERNS in temp |
 | VARY-1..2, VARY-4 | integration | drum clip, fixed --seed |
 | VARY-3 | integration | locked notes fixture |
+| BOUNCE-1 | integration | a MIDI clip with a chance note; the stand-in togeda-render keeps the snapshot (FAKE_RENDER_DUMP) |
 | PAT-1..3 | integration | a saved part from GROOVE-1; a project with Kick/Snare/Hat tracks |
 | PAT-4, PAT-5 | integration | a fake take file in TOGEDA_PATTERNS (gmd-… JSON) |
 | KITT-1, KITT-2, KITT-4..6 | integration | fake-render; two MIDI tracks of one-shots |
