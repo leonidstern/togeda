@@ -83,7 +83,6 @@ sanitize() {
   [ "$kind" = thread ] && skip="$skip|native-rates-test"
   echo "sanitize: $kind with $cxx"
   export UBSAN_OPTIONS="halt_on_error=1:print_stacktrace=1:suppressions=$ROOT/tooling/nightly/ubsan.supp"
-  export ASAN_OPTIONS="detect_leaks=0:abort_on_error=0"  # leaks: plug-in hosts keep what they load on purpose
   export TSAN_OPTIONS="halt_on_error=1:second_deadlock_stack=1"
   ulimit -s 262144 2>/dev/null || ulimit -s hard 2>/dev/null || true  # ASan's bigger frames: bridge_test's deep recursion
   cmake -S native -B "build-sanitize-$kind" -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo -DTOGEDA_SANITIZE=$kind \
