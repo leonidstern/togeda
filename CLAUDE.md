@@ -1577,6 +1577,11 @@ follow, add one line here in the same PR.
   before the first card after the leading MIDI devices (`notes_mark_at`, `notes_mark`; none in Review, none without a
   MIDI device or with nothing after them). The order itself is the project's: `settle_note_fx` keeps note-fx slots
   first after every add, move or drop, so a MIDI device dropped after the instrument snaps back ahead of it.
+- Modulators (Leo 2026-12-04, pick 18 on the card variants): an Auto device of kind modulator, or any with `[mods]`
+  (the Ducking Delay), is its motion beside its knobs (`midi_card` "motion"): the block its first output reads draws it
+  (an lfo its wave, a follower a duck, `motion_at`), then a read-only line per map "→ Little Keys · Cutoff" (Map and
+  depth stay in the version line's row). The knob moved gets the track-color ring (`knob::paint_ring`) beside its inked
+  value. Third-party plug-ins' modulators aren't known to the host, so this covers devices only.
 - Card views (Leo 2026-12-04, pick 7 on the card variants): a view column on the chain's left edge, Regular, Compact (Auto
   cards one column, the ranking's first five, the rest in ··· Search Parameters…), Mix (level controls and meters), Review
   (only plug-ins and values Claude's newest ask changed, "N more Claude didn't change" at the end); this person's, prefs

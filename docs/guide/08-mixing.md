@@ -724,6 +724,11 @@ stands between the last MIDI device and the instrument. A MIDI device always
 stays ahead of it: drop one later in the chain and it goes back before the
 instrument.
 
+**Modulators show what they move.** A device that moves other knobs, such as
+an LFO or a sidechain ducker, draws its motion. Under the motion it names
+each target, like **→ Little Keys · Cutoff**. The knob it moves gets a ring
+in the track's color, so you can see the link from both ends.
+
 **Your looks, one click away.** Click **Look: …** in the card's foot for the
 Look menu. The same menu is **Look** in the card's **···** menu and when you
 right-click the card.

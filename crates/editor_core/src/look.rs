@@ -89,6 +89,7 @@ pub fn saved(dir: &Path, key: &str) -> Vec<Look> {
 
 pub use togeda_device::{look_params, Device, SeqStep, ARP_ORDERS, PLUGIN_ID as DEVICE_ID};
 pub use togeda_device::expr::eval as eval_expr;
+pub use togeda_device::expr::names as expr_names;
 
 /// A device slot's file, from its settings: the base64 text a slot keeps, or the bytes kept by their hash.
 pub fn device_file(state_b64: Option<&str>, raw: Option<&[u8]>) -> Option<Device> {

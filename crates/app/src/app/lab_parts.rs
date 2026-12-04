@@ -500,6 +500,9 @@ fn card_parts() -> Vec<Part> {
             c("MIDI device: arpeggiator").setup(midi_setup).after(|sh, ids| { pick(sh, ids.track("Rhodes"))?; device_here(sh, "Rise", RISE, "MIDI")?; devices_do(sh, |p, _, cx| p.held_for_picture(&[48, 52, 55, 59], cx))?; run(sh, ids, "Rhodes", |_| {}) }),
             // Pick 17: MIDI devices, then the instrument, then effects, "notes → sound" where notes become sound.
             c("Where notes become sound").setup(midi_fx_setup).after(|sh, ids| { pick(sh, ids.track("Rhodes"))?; device_here(sh, "Little Keys", LITTLE_KEYS, "Instrument")?; device_here(sh, "Rise", RISE, "MIDI")?; devices_do(sh, |p, _, cx| p.held_for_picture(&[48, 52, 55], cx))?; run(sh, ids, "Rhodes", |_| {}) }),
+            // Pick 18: a modulator draws its motion and names its target; the knob it moves is inked in the track's color.
+            c("Modulator: what it moves").setup(midi_setup).after(|sh, ids| { pick(sh, ids.track("Rhodes"))?; device_here(sh, "Little Keys", LITTLE_KEYS, "Instrument")?; device_here(sh, "Sway", SWAY, "Effect")?; devices_do(sh, |p, _, cx| p.map_for_picture("Sway", "sway", "Little Keys", "cutoff", 0.4, cx))?; run(sh, ids, "Rhodes", |_| {}) }),
+            c("Modulator: a sidechain ducker").setup(cs).after(|sh, ids| { device_on_bass(sh, ids, "Ducking Delay", DUCKER)?; run(sh, ids, "Bass", |_| {}) }),
             // Pick 9: seven plug-ins don't fit the window when the chain opens, so the far cards narrow (top five, one column).
             c("Fit on open: a long chain").setup(long_cs).after(|sh, ids| { pick_bass(sh, ids)?; run(sh, ids, "Bass", |_| {}) }),
             // Pick 3b: four knobs and nothing else are Live's big knobs; Claude's ask moved two (corner, was ticks).
@@ -613,6 +616,11 @@ const STEP_LINES: &str = concat!(
 const RISE: &str = concat!(
     "name = \"Rise\"\nversion = 1\nby = \"Claude\"\nkind = \"midi\"\nabout = \"Plays held chords up and down.\"\n",
     "[arp]\norder = \"updown\"\nrate = 0.25\noctaves = 2\n");
+/// Pick 18: a modulator made with Claude, a slow triangle LFO out as `wobble`.
+const SWAY: &str = concat!(
+    "name = \"Sway\"\nversion = 1\nby = \"Claude\"\nkind = \"modulator\"\nabout = \"A slow triangle that sways a knob.\"\n",
+    "[params]\nrate = { range = [0.1, 10], default = 0.5, unit = \"Hz\", curve = \"log\" }\n",
+    "[blocks]\nl = { kind = \"lfo\", shape = \"tri\", rate = \"rate\" }\n[mods]\nsway = \"l\"\n");
 const WOBBLE: &str = concat!(
     "name = \"Tape Wobble\"\nversion = 2\nby = \"Claude\"\nabout = \"A tape-style pitch wobble.\"\n",
     "[params]\ndepth = { range = [0, 1], default = 0.4 }\nspeed = { range = [0.1, 8], unit = \"Hz\", default = 1.2 }\n",

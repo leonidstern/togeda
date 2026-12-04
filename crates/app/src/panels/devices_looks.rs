@@ -185,6 +185,14 @@ impl DevicePanel {
             }
             _ => r,
         };
+        // Pick 18: a modulator (kind modulator, or a device with mod outputs such as a sidechain ducker) shows its motion.
+        let r = match self.device_of(s, cx).filter(|d| d.kind == "modulator" || !d.mods.is_empty()) {
+            Some(_) if r.source == Source::Auto && !self.looks.trying.contains_key(&me) => {
+                let order = self.ranks.get(&s.key).filter(|o| o.len() == params.len()).cloned();
+                lk::midi_card(&params, &pins, order.as_deref(), h, "motion", 3.0)
+            }
+            _ => r,
+        };
         // Pick 14: a big instrument's pages are its own parameter groups, a tab each, Macros first, each with its display.
         let r = if s.inst && !s.kit && r.source == Source::Auto && params.len() > lk::SYNTH_MIN && !self.looks.trying.contains_key(&me) { lk::synth_tabs(&params, &pins, h).unwrap_or(r) } else { r };
         CardLook { params, r, pic: old.pic, band: old.band }

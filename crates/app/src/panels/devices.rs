@@ -1311,6 +1311,18 @@ impl DevicePanel {
         for k in keys { self.seq_lane.insert(k, lane); }
         cx.notify();
     }
+    /// Maps the plug-in named `from`'s output to `param` of the one named `to`, on whichever track holds both (pick 18).
+    pub fn map_for_picture(&mut self, from: &str, output: &str, to: &str, param: &str, depth: f64, cx: &mut Context<Self>) {
+        let found = self.doc.read(cx).edit.song().tracks.iter().find_map(|t| {
+            let a = t.fx.iter().find(|s| s.name == from)?;
+            let b = t.fx.iter().find(|s| s.name == to)?;
+            Some((t.id.clone(), a.key.clone(), b.key.clone()))
+        });
+        let Some((tid, a, b)) = found else { return };
+        let (output, param) = (output.to_string(), param.to_string());
+        self.doc.update(cx, |d, cx| { d.write("Map", cx, |e| { e.set_fx_mod(&tid, &a, &output, &b, &param, Some(depth), true); }); });
+        cx.notify();
+    }
     pub fn menu_for_picture(&mut self, unit: &str, at: (f32, f32), cx: &mut Context<Self>) {
         self.menu = Some((unit.to_string(), at));
         cx.notify();

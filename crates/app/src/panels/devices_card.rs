@@ -225,6 +225,8 @@ impl DevicePanel {
         let text = match turning { Some(_) => self.knob_text(t, key, k.i, cx).unwrap_or(k.text.clone()), None => k.text.clone() };
         let can = running && macro_.is_none() && !mapping;
         let ink = self.ink_of(t, slot, k, cx);
+        // A device moves it (pick 18): its ring in the track's color, as the modulator names it.
+        let ring = ink.filter(|_| moved_by.is_some());
         let (tid, slot2, k2) = (t.id.clone(), slot.clone(), k.clone());
         // Claude's white corner and where the value was (card system pick 5), as on rows: the corner on the cell, the
         // "was" a tick outside the ring.
@@ -272,6 +274,7 @@ impl DevicePanel {
                     .child(gpui::canvas(|_, _, _| (), move |b, _, window, _| {
                         knob::paint_lit(window, b, v, 0.0, !can && ink.is_none(), if turning.is_some() { theme::c(theme::ACCENT) } else { ink.unwrap_or(theme::c(theme::FG_2)) });
                         if let Some(w) = was { knob::paint_was(window, b, w); }
+                        if let Some(c) = ring { knob::paint_ring(window, b, c); }
                     }).size(px(kface)))
                     .when(running || mapping, |d| d.on_mouse_down(MouseButton::Left, cx.listener(move |p, ev: &MouseDownEvent, _, cx| {
                         cx.stop_propagation();

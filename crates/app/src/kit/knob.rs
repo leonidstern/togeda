@@ -63,6 +63,22 @@ pub fn paint_was(window: &mut Window, b: Bounds<Pixels>, w: f32) {
     }
 }
 
+/// The ring round a knob something else moves (picks 5 and 18): a 1 px circle just outside its face in `color`, the
+/// track's, so the knob and the modulator naming it show the link.
+pub fn paint_ring(window: &mut Window, b: Bounds<Pixels>, color: gpui::Hsla) {
+    let size = f32::from(b.size.width).min(f32::from(b.size.height));
+    let (cx, cy) = (f32::from(b.origin.x) + size / 2.0, f32::from(b.origin.y) + size / 2.0);
+    let r = R * size / 26.0 + 3.0;
+    let mut pb = PathBuilder::stroke(px(1.0));
+    let n = 48;
+    for k in 0..=n {
+        let a = k as f32 / n as f32 * std::f32::consts::TAU;
+        let p = point(px(cx + r * a.cos()), px(cy + r * a.sin()));
+        if k == 0 { pb.move_to(p) } else { pb.line_to(p) }
+    }
+    if let Ok(p) = pb.build() { window.paint_path(p, color); }
+}
+
 /// A drag of `dy` px upward from value `v0`: 150 px for the whole travel, 600 with Shift (fine).
 pub fn drag(v0: f32, dy: f32, fine: bool) -> f32 {
     (v0 + dy / if fine { 600.0 } else { 150.0 }).clamp(0.0, 1.0)

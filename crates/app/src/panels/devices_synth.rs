@@ -7,7 +7,7 @@ use editor_core::look as lk;
 use editor_core::picture::{self as pic, Picture};
 
 /// The words a synth display is named by in a look (`lk::synth_word`).
-pub fn is_synth_word(w: &str) -> bool { matches!(w, "keys" | "filter" | "env" | "osc" | "voices" | "seq" | "arp") }
+pub fn is_synth_word(w: &str) -> bool { matches!(w, "keys" | "filter" | "env" | "osc" | "voices" | "seq" | "arp" | "motion") }
 
 /// A step sequencer's lanes (pick 16), as its tabs name them.
 pub const LANES: [&str; 4] = ["Notes", "Velocity", "Chance", "Length"];
@@ -20,6 +20,19 @@ pub fn grid_rows(pitches: &[f64]) -> (i64, i64) {
     let span = (hi - lo).max(12);
     let lo = lo - (span - (hi - lo)) / 2;
     (lo, lo + span)
+}
+
+/// What a modulator's motion looks like (pick 18), from the block its first output reads: an LFO's wave by its shape,
+/// a follower's duck (a quick drop on each beat, a slow way back), else a sine.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Motion { Wave(String), Duck }
+
+/// The motion's height at `x` (0..1 the width, two beats or cycles across), -1..1.
+pub fn motion_at(m: &Motion, x: f32) -> f32 {
+    match m {
+        Motion::Wave(shape) => wave_named(shape, x * 2.0),
+        Motion::Duck => { let t = (x * 2.0).fract(); 1.0 - 2.0 * (-t * 5.0).exp() }
+    }
 }
 
 /// The envelope's corners on a box `w` × `h` (0, 0 top left), from attack, decay, sustain and release as 0..1: each
@@ -167,6 +180,45 @@ impl DevicePanel {
                         .text_color(theme::c(if held.is_empty() { theme::FG_3 } else { theme::FG })).child(names))
                     .child(div().flex_none().h(px(theme::H_CTL)).rounded(px(theme::R1)).overflow_hidden().child(card::key_strip(held, tcol))).into_any_element()
             }
+            "motion" => {
+                let d = self.device_file(s, cx);
+                let motion = d.as_ref().and_then(|d| {
+                    let (_, a) = d.mods.first()?;
+                    let mut names = vec![];
+                    lk::expr_names(a, &mut names);
+                    let b = d.blocks.iter().find(|b| names.contains(&b.name))?;
+                    Some(match b.kind.as_str() { "lfo" => Motion::Wave(if b.option.is_empty() { "sine".into() } else { b.option.clone() }), "follower" => Motion::Duck, _ => Motion::Wave("sine".into()) })
+                }).unwrap_or(Motion::Wave("sine".into()));
+                // The targets named, read-only: "→ Omnisphere · Level" (a line each; Map sets them).
+                let targets: Vec<String> = project::edit::mod_maps(s).iter().filter_map(|m| {
+                    let to = t.fx.iter().find(|x| x.key == m.slot)?;
+                    let pname = to.info.as_ref().and_then(|v| v.as_array()).and_then(|a| a.iter().find(|p| p["id"].as_str() == Some(m.param.as_str()))).and_then(|p| p["name"].as_str()).unwrap_or(&m.param).to_string();
+                    Some(format!("→ {} · {pname}", shown_name(to)))
+                }).collect();
+                let lines: Vec<gpui::AnyElement> = if targets.is_empty() {
+                    vec![div().text_size(px(theme::T_XS)).text_color(theme::c(theme::FG_3)).child("→ Map, then click a knob").into_any_element()]
+                } else {
+                    targets.into_iter().map(|w| div().text_size(px(theme::T_XS)).text_color(theme::c(theme::FG_2)).whitespace_nowrap().overflow_hidden().child(w).into_any_element()).collect()
+                };
+                let wave = gpui::canvas(|_, _, _| (), move |b, _, window, _| {
+                    window.paint_quad(gpui::fill(b, theme::c(theme::PAGE)));
+                    let pad = 6.0;
+                    let (x0, w) = (f32::from(b.origin.x) + pad, f32::from(b.size.width) - pad * 2.0);
+                    let (mid, amp) = (f32::from(b.origin.y) + f32::from(b.size.height) / 2.0, f32::from(b.size.height) / 2.0 - pad);
+                    let mut pb = gpui::PathBuilder::stroke(px(theme::LINE_W * 1.5)); // ds-ok: a picture's curve, as pictures draw it
+                    let n = 128;
+                    for k in 0..=n {
+                        let x = k as f32 / n as f32;
+                        let p = gpui::point(px(x0 + x * w), px(mid - motion_at(&motion, x) * amp));
+                        if k == 0 { pb.move_to(p) } else { pb.line_to(p) }
+                    }
+                    if let Ok(p) = pb.build() { window.paint_path(p, tcol); }
+                }).size_full();
+                div().size_full().p(inner).flex().flex_col().gap(theme::sp(1.))
+                    .child(crate::info::tip(div().id(SharedString::from(format!("fx-motion-{}", s.key))), "How it moves what it's mapped to").role(gpui::Role::Image).aria_label("Its motion")
+                        .flex_1().min_h_0().rounded(px(theme::R1)).overflow_hidden().child(wave))
+                    .child(div().flex_none().flex().flex_col().gap(theme::sp(0.5)).children(lines)).into_any_element()
+            }
             "voices" => {
                 // Pick 15: how many notes it plays at once, a number as the meters' values are.
                 let n = slot.text.clone().unwrap_or_default();
@@ -217,6 +269,9 @@ mod tests {
         assert!(is_synth_word("env") && is_synth_word("seq") && !is_synth_word("eq"));
         assert_eq!(grid_rows(&[36.0, 39.0, 43.0]), (34, 46), "an octave at least, centered");
         assert_eq!(grid_rows(&[24.0, 48.0]), (24, 48));
+        // A duck drops at each beat and comes back slowly; an LFO's motion is its wave.
+        assert!(motion_at(&Motion::Duck, 0.0) < -0.99 && motion_at(&Motion::Duck, 0.45) > 0.9);
+        assert_eq!(motion_at(&Motion::Wave("square".into()), 0.1), 1.0);
         assert_eq!((wave_named("square", 0.25), wave_named("square", 0.75)), (1.0, -1.0));
         assert!((wave_named("tri", 0.25) - 1.0).abs() < 1e-5 && (wave_named("tri", 0.75) + 1.0).abs() < 1e-5);
     }
