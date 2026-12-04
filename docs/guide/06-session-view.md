@@ -11,7 +11,9 @@ Each column is a track and each row a **scene**. Under each column is that
 track's mixer: this is Togeda's mixer (see [Mixing](08-mixing.md)). With
 more tracks than fit, scroll sideways. The **Scenes** column stays on the
 right, as wide as a track's: each scene is a color bar with its play button
-and name, like a clip, and Main's strip sits under it.
+and name, like a clip, and Main's strip sits under it. Main's **solo/cue**
+switch turns each track's **S** into a headphone, to cue tracks in your
+headphones while the speakers keep the mix (see [Cue](08-mixing.md#cue)).
 
 ![Session View](images/session-view.png)
 

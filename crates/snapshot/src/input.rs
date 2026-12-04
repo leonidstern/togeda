@@ -135,6 +135,12 @@ pub struct SnapshotInput {
     #[serde(default)] pub links: HashMap<String, i32>,
     /// Main's link when its chain plays (a `masterLink` record); None writes no record.
     #[serde(default)] pub main_link: Option<i32>,
+    /// Cue (Live's Solo/Cue switch in Cue mode, this person's): tracks and returns whose audio before the fader goes
+    /// to the cue bus, those heard on the cue alone (a sound being surfed with Preview to Cue), and the cue volume in
+    /// dB. Written only while one is on, so a snapshot without cue keeps its bytes. Playback only: exports pass none.
+    #[serde(default)] pub cue: Vec<String>,
+    #[serde(default)] pub cue_only: Vec<String>,
+    #[serde(default)] pub cue_db: f64,
 }
 
 /// One piece of a track's comp: the part of take `clip` that plays from tick `s` to `e`.

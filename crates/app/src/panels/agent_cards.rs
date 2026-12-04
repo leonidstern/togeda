@@ -87,7 +87,7 @@ fn card(doc: &Entity<Doc>, g: &EditGroup, cx: &App) -> gpui::AnyElement {
         })
         .child(
             div().flex().items_center().gap(theme::sp(1.5)).min_h(theme::sp(4.))
-                .child(div().min_w_0().font_weight(FontWeight::MEDIUM).child(author_name(&g.edits[0].by)))
+                .child(div().min_w_0().font_weight(FontWeight::NORMAL).child(author_name(&g.edits[0].by)))
                 // A run whose commits carry no time (older `togeda new`) says nothing rather than "20790 days ago".
                 .when(g.at > 0.0, |d| d.child(div().flex_none().text_size(px(theme::T_XS)).text_color(theme::c(theme::FG_2)).child(chat_clock(g.at))))
                 .child(div().flex_1())

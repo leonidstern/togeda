@@ -23,8 +23,8 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 /// Pointer travel before a press counts as a drag, in px.
 const DRAG_PX: f32 = 3.0;
-/// How near a time selection's edge a press takes it, in px.
-const RANGE_EDGE_PX: f32 = 4.0;
+/// A selected range's edge in an automation lane takes presses this near (`hit::REACH`, Leo 2026-12-04, hit size).
+pub(crate) const RANGE_EDGE_PX: f32 = editor_core::hit::REACH;
 /// A freehand line keeps the points it needs to stay this close to what was drawn, in px.
 const DRAW_TOL: f64 = 0.75;
 /// The picker lists at most this many lanes.

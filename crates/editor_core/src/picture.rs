@@ -492,7 +492,8 @@ pub fn draw(pic: &Picture, sel: usize, w: f32, h: f32) -> Vec<Mark> {
     let line = |m: &mut Vec<Mark>, pts: Vec<(f32, f32)>, wd: f32, ink: Ink| m.push(Mark::Line { pts, w: wd, ink, alpha: 1.0, dash: false });
     let vline = |m: &mut Vec<Mark>, x: f32| { let x = x.round() + 0.5; m.push(Mark::Line { pts: vec![(x, 0.0), (x, h)], w: 1.0, ink: Ink::Grid, alpha: 1.0, dash: false }) };
     let label = |m: &mut Vec<Mark>, s: &str, x: f32| m.push(Mark::Text { x: x + 3.0, y: h - 3.0, s: s.into(), size: 10.0, ink: Ink::Text, right: false });
-    let corner = |m: &mut Vec<Mark>, s: String| m.push(Mark::Text { x: w - 4.0, y: 11.0, s, size: 10.0, ink: Ink::Text, right: true });
+    // Readouts sit in the top-left corner, always (Leo 2026-12-04, pin "value position should be fixed").
+    let corner = |m: &mut Vec<Mark>, s: String| m.push(Mark::Text { x: 4.0, y: 11.0, s, size: 10.0, ink: Ink::Dot, right: false });
     let words = |m: &mut Vec<Mark>, s: String, x: f32, y: f32, size: f32, ink: Ink| m.push(Mark::Text { x, y, s, size, ink, right: false });
     let dot = |m: &mut Vec<Mark>, x: f32, y: f32| m.push(Mark::Dot { x, y, r: 3.5, ink: Ink::Dot, ring: None });
     let log_x = |f: f64, width: f32| ((f / 20.0).ln() / 1000f64.ln()) as f32 * width;

@@ -47,10 +47,10 @@ function Connect({ me }: { me: Me }) {
     api("/v1/projects?filter=mine", { schema: projectsReply })
       .then((r) => setProjects(r.projects.filter((p) => p.role === "owner" && !p.trashedAt)), () => {});
   }, []);
-  const row = "flex items-center gap-2.5 rounded-2 bg-fill-1 px-3 py-2.5 text-left data-selected:shadow-[inset_0_0_0_2px_var(--color-accent)]";
+  const row = "flex items-center gap-2.5 rounded-2 bg-fill-2 px-3 py-2.5 text-left data-selected:shadow-[inset_0_0_0_2px_var(--color-accent)]";
   return (
     <section id="connect" className="max-w-[420px] mx-auto mt-[6vh] flex flex-col gap-3 text-center">
-      <h1 className="m-0 text-display font-medium">Record {room || "this room"}</h1>
+      <h1 className="m-0 text-display">Record {room || "this room"}</h1>
       <p className="m-0 text-fg-2">The jam is recorded into the project you pick. Everyone in the room gets its link to view and export; you can make them editors from Share.</p>
       <RadioGroup aria-label="Project" value={pick} onChange={setPick} className="flex flex-col gap-1.5">
         <Radio value="new" className={row}><span className="flex-1">New Project</span></Radio>
@@ -91,7 +91,7 @@ const root = createRoot(document.getElementById("root")!);
 
 if (!valid) {
   root.render(<><Bar me={null} /><main className="max-w-[400px] mx-auto mt-[10vh] px-4 text-center">
-    <h1 className="m-0 mb-2 text-display font-medium">Nothing to connect</h1>
+    <h1 className="m-0 mb-2 text-display">Nothing to connect</h1>
     <p className="m-0 text-fg-2">Host a room in Session on your iPhone or iPad, then tap Connect with Togeda in the Room screen.</p>
   </main></>);
 } else if (!(await signedIn())) {

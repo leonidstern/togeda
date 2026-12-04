@@ -88,6 +88,7 @@ Ableton Live 12 Manual (AL).
 | EB-R8 | Fader, pan, send, mute and solo changes ramp (no zipper or click): faders, pans and sends follow a 5 ms time constant; mute and solo gates are linear over 256 frames. | Ardour declicked gain. |
 | EB-R9 | Summing is plain float addition: N identical tracks at unity sum to N times one (no hidden limiter or normalising). | Leo: no master limiter. |
 | EB-R10 | VCA gain multiplies its members' faders; a VCA lane automates it. | PT VCAs. |
+| EB-R11 | Cue (Solo/Cue switch in Cue mode, PFL): a cued track's or return's audio after its plug-ins and before its fader, pan, mute and solo is summed into the cue bus at the cue volume; Main is unchanged. A track heard on the cue alone (a sound surfed with Preview to Cue) leaves Main and its sends while there is a cue bus. The bus is playback only and plays on Cue Out, a second pair of the output device; exports, prints, takes and Main's meters never hear it (its own Cue meter does). With Preview to Cue or Click to Cue ticked and Cue Out playing, the browser's previews and the Click play on Cue Out only, else on Main as before. Tests: native/tests/engine/routing_test.cpp (EB-R11), native-click-test, native-out-test (TOGEDA_OUT_WAV keeps the cue pair in `<file>-cue.wav`), crates/snapshot/tests/native.rs. | Live's Cue. |
 
 ## X. Render and export accuracy
 

@@ -38,6 +38,8 @@ pub enum Ctx {
     PictureWindow,
     /// A track header's Output or Input chooser (its drop-down under the name).
     Io { track: String, input: bool },
+    /// A track header's take chooser: its takes (the one that plays ticked), then Show Takes.
+    Takes { track: String },
 }
 
 pub struct CtxMenu { pub at: Point<Pixels>, pub what: Ctx }
@@ -146,11 +148,11 @@ impl Timeline {
         self.context_down(x, y, gpui::point(gpui::px(ox + x), gpui::px(oy + y)), window, cx);
     }
     pub(crate) fn context_down(&mut self, x: f32, y: f32, at: Point<Pixels>, window: &mut Window, cx: &mut Context<Self>) -> bool {
-        if self.in_main(y) && x >= HEADER_W { return false; } // Main's lane has no menu yet
+        if self.in_pin(y) && x >= HEADER_W { return false; } // the returns' and Main's lanes have no menu yet
         let lanes_x = self.view.lanes_x();
         let beat = |t: &Timeline| edit::snap((t.view.x_beats + (x - lanes_x) as f64 / t.view.ppb).max(0.0), t.grid_step());
         // A take lane's menu is its track's (Show Takes, Copy to Main).
-        let track = (y >= self.view.top()).then(|| self.data.rows.track_at(y - self.view.top() + self.view.y_px)).flatten().and_then(|r| self.data.project.tracks.get(r)).map(|t| t.id.clone());
+        let track = if let Some(k) = self.ret_at(y) { Some(self.data.project.returns[k].id.clone()) } else { (y >= self.view.top()).then(|| self.data.rows.track_at(y - self.view.top() + self.view.y_px)).flatten().and_then(|r| self.data.project.tracks.get(r)).map(|t| t.id.clone()) };
         let take = (x >= lanes_x).then(|| self.lane_at(y)).flatten();
         if !self.in_tempo(y) { self.tempo_sel = None; }
         if self.in_picture(y) { self.picture_context(at, window, cx); return true; }
@@ -224,7 +226,7 @@ impl Timeline {
         let items = self.menu_items(&m.what, cx);
         let me = cx.entity().downgrade();
         let close = move |_: &mut Window, cx: &mut App| { me.update(cx, |t, cx| { t.ctx_menu = None; cx.notify(); }).ok(); };
-        Some(deferred(anchored().position(m.at).child(div().occlude().child(Menu::new("timeline-menu", items).min_w(200.).on_close(close)))).with_priority(1).into_any_element())
+        Some(deferred(anchored().position(m.at).child(div().occlude().child(Menu::new("timeline-menu", items).min_w(200.).on_close(close)))).with_priority(crate::kit::theme::Z_POP).into_any_element())
     }
 
     /// The open menu's rows, as the menu draws them or the Mac's shows them (shots' `pick:` and `state`).
@@ -422,6 +424,27 @@ impl Timeline {
                         if on != crate::lanes::ops::reads(&doc.read(cx).song, &node, "vol") { crate::lanes::ops::commit_read(&doc, &node, "vol", on, cx); }
                     })).checked(checked));
                 }
+                items
+            }
+            Ctx::Takes { track } => {
+                let Some(t) = song.tracks.iter().find(|t| &t.id == track) else { return vec![] };
+                let playing = crate::header::playing_takes(&song, t);
+                let one = (playing.len() == 1).then(|| playing[0].clone());
+                let mut items = vec![];
+                // Parts of several takes play: the comp, ticked, until a take is picked.
+                if playing.len() > 1 { items.push(MenuItem::new("Comp", |_: &mut Window, _: &mut App| {}).checked(true).disabled(true)); }
+                for l in &t.lanes {
+                    let (id, lane) = (track.clone(), l.id.clone());
+                    items.push(MenuItem::new(l.name.clone(), act(&me, move |tl, cx| tl.use_take(&id, &lane, cx))).checked(one.as_deref() == Some(l.id.as_str())));
+                }
+                items.push(MenuItem::Divider);
+                // What a lane selection's Copy to Main offers, when one is on this track.
+                if self.lane_sel.as_ref().is_some_and(|r| &r.track == track) {
+                    items.push(keyed(MenuItem::new("Copy Selection to Main", act(&me, |t, cx| t.copy_to_main(None, cx))), "Copy Selection to Main"));
+                }
+                let id = track.clone();
+                let word = if self.takes_shown.contains(track) { "Hide Takes" } else { "Show Takes" };
+                items.push(keyed(MenuItem::new(word, act(&me, move |tl, cx| tl.toggle_takes(&id, cx))), "Show or Hide Takes"));
                 items
             }
             Ctx::Take { track, lane, tick } => {

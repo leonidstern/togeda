@@ -373,7 +373,7 @@ impl Timeline {
 }
 
 /// The pulse's period in seconds, and its clock (one for every window, so tabs pulse together).
-const PULSE_S: f32 = 1.2;
+const PULSE_S: f32 = crate::kit::theme::M_PULSE.as_secs_f32();
 fn pulse_clock() -> std::time::Instant {
     static START: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
     *START.get_or_init(std::time::Instant::now)

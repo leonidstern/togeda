@@ -86,7 +86,7 @@ mod tests {
     #[test]
     fn defaults_match_the_web() {
         let d = Prefs::default();
-        assert_eq!((d.row, d.lane_h, d.fold, d.grid.as_str(), d.lanes.clone()), (20.0, 52.0, Fold::All, "16", vec![Shown::Note(Lane::Velocity)]));
+        assert_eq!((d.row, d.lane_h, d.fold, d.grid.as_str(), d.lanes.clone()), (18.0, 52.0, Fold::All, "16", vec![Shown::Note(Lane::Velocity)]));
     }
 
     #[test]

@@ -8,7 +8,7 @@ use std::cell::RefCell;
 use std::collections::HashMap;
 
 /// The bar's width.
-pub const BAR_W: f32 = 4.0;
+pub const BAR_W: f32 = crate::kit::theme::P_SCROLLBAR;
 /// The shortest thumb, so a very long list still has one to see.
 pub const MIN_THUMB: f32 = 16.0;
 
@@ -36,19 +36,63 @@ pub trait ScrollBar: Sized {
     fn scroll_bar(self, key: impl Into<SharedString>) -> Self;
 }
 
+/// How wide the thumb takes a press: `hit` 16 pt, inside the list at its right edge, though it is drawn 4 px (Leo
+/// 2026-12-04, hit size). A press there drags the thumb.
+pub const HIT_W: f32 = theme::P_HIT;
+
+/// The thumb's zone in a list's bounds `b` (the thumb at `at`, `th` tall): `HIT_W` wide at the right edge.
+pub fn zone(b: Bounds<Pixels>, at: f32, th: f32) -> Bounds<Pixels> {
+    Bounds::new(point(b.right() - px(HIT_W), b.top() + px(at)), size(px(HIT_W), px(th)))
+}
+
+thread_local! {
+    /// The thumb being dragged: its list's key, the pointer's y when pressed and how far the list was scrolled then.
+    static DRAG: RefCell<Option<(SharedString, f32, f32)>> = const { RefCell::new(None) };
+}
+
 impl ScrollBar for Stateful<Div> {
     fn scroll_bar(self, key: impl Into<SharedString>) -> Self {
-        let h = handle(&key.into());
+        let key = key.into();
+        let h = handle(&key);
         let paint_h = h.clone();
         self.track_scroll(&h).child(
-            canvas(|_, _, _| {}, move |_, _, window, _| {
-                let b = paint_h.bounds();
-                let (view, max, scrolled) = (f32::from(b.size.height), f32::from(paint_h.max_offset().y), -f32::from(paint_h.offset().y));
-                if let Some((at, th)) = thumb(view, max, scrolled) {
+            canvas(
+                {
+                    let h = h.clone();
+                    move |_, window, _| {
+                        let b = h.bounds();
+                        let (view, max, scrolled) = (f32::from(b.size.height), f32::from(h.max_offset().y), -f32::from(h.offset().y));
+                        thumb(view, max, scrolled).map(|(at, th)| window.insert_hitbox(zone(b, at, th), gpui::HitboxBehavior::BlockMouse))
+                    }
+                },
+                move |_, hitbox, window, _| {
+                    let b = paint_h.bounds();
+                    let (view, max, scrolled) = (f32::from(b.size.height), f32::from(paint_h.max_offset().y), -f32::from(paint_h.offset().y));
+                    let Some((at, th)) = thumb(view, max, scrolled) else { return };
                     let r: Bounds<Pixels> = Bounds::new(point(b.right() - px(BAR_W), b.top() + px(at)), size(px(BAR_W), px(th)));
                     window.paint_quad(fill(r, theme::c(theme::FG_3)));
-                }
-            })
+                    let Some(hitbox) = hitbox else { return };
+                    window.set_cursor_style(gpui::CursorStyle::Arrow, &hitbox);
+                    let (k1, k2, k3) = (key.clone(), key.clone(), key.clone());
+                    window.on_mouse_event(move |ev: &gpui::MouseDownEvent, phase, window, cx| {
+                        if phase != gpui::DispatchPhase::Bubble || ev.button != gpui::MouseButton::Left || !hitbox.is_hovered(window) { return; }
+                        DRAG.with(|d| *d.borrow_mut() = Some((k1.clone(), f32::from(ev.position.y), scrolled)));
+                        cx.stop_propagation();
+                    });
+                    let mh = paint_h.clone();
+                    window.on_mouse_event(move |ev: &gpui::MouseMoveEvent, _, window, _| {
+                        let Some((_, y0, s0)) = DRAG.with(|d| d.borrow().clone()).filter(|d| d.0 == k2) else { return };
+                        // The thumb follows the pointer: its travel (the list less the thumb) is the whole scroll.
+                        let travel = (view - th).max(1.0);
+                        let to = (s0 + (f32::from(ev.position.y) - y0) * max / travel).clamp(0.0, max);
+                        mh.set_offset(point(mh.offset().x, px(-to)));
+                        window.refresh();
+                    });
+                    window.on_mouse_event(move |_: &gpui::MouseUpEvent, _, _, _| {
+                        DRAG.with(|d| { if d.borrow().as_ref().is_some_and(|x| x.0 == k3) { *d.borrow_mut() = None; } });
+                    });
+                },
+            )
             .absolute()
             .size_0(),
         )
@@ -58,6 +102,16 @@ impl ScrollBar for Stateful<Div> {
 #[cfg(test)]
 mod tests {
     use super::thumb;
+    /// The 4 px bar takes presses over `hit` 16 pt: a press 7 pt off its middle, inside the list, is on the thumb.
+    #[test]
+    fn the_thumb_takes_presses_sixteen_wide() {
+        use gpui::{point, px, size, Bounds};
+        let list = Bounds::new(point(px(0.), px(0.)), size(px(200.), px(100.))); // ds-ok: a test's own list
+        let z = super::zone(list, 0.0, 50.0);
+        let mid = 200.0 - super::BAR_W / 2.0;
+        assert!(z.contains(&point(px(mid - 7.0), px(10.)))); // ds-ok: 7 pt off the bar
+        assert_eq!(f32::from(z.size.width), crate::kit::theme::P_HIT);
+    }
     #[test]
     fn a_list_that_fits_has_no_bar() {
         assert_eq!(thumb(200.0, 0.0, 0.0), None);

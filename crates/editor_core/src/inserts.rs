@@ -23,6 +23,14 @@ pub const SQUARE: f32 = 8.0;
 pub const SQUARE_X: f32 = 5.0;
 pub const NAME_X: f32 = 20.0;
 
+/// One plug-in row's box, the same on a short header's one line and a tall header's list (Leo 2026-12-04, "plugin
+/// shown different depends on track header size"): H tall, the square at SQUARE_X, the name at NAME_X, as wide as
+/// its name (and tag, 6 px after it) plus 6 px, never past `room`. A tall header only adds rows.
+pub fn insert_w(name_w: f32, tag_w: f32, room: f32) -> f32 {
+    let tag = if tag_w > 0.0 { tag_w + 6.0 } else { 0.0 };
+    (NAME_X + name_w.ceil() + tag + 6.0).min(room).max(NAME_X)
+}
+
 /// One thing in the chain: a plug-in, or a rack standing for its plug-ins.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Unit { pub key: String, pub name: String, pub off: bool, pub rack: bool, pub count: usize }
@@ -290,13 +298,17 @@ pub fn hit(px: f32, py: f32, y0: f32, lines: &[Line], indent: f32) -> Option<(us
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Add { Audio, Midi, Automation, Video }
 pub const ADD_X: f32 = 10.0;
-pub const ADD_H: f32 = 22.0;
+/// 16 pt, as the small pills in the track headers (Leo 2026-12-04, "smaller like in header").
+pub const ADD_H: f32 = 16.0;
 pub const ADD_GAP: f32 = 4.0;
 /// The Automation button is an icon (Leo 2026-12-02, A4: a line through points, lit grey while lanes show); the
 /// info bar names it; it sits after + Video (Leo 2026-12-02, "maybe after video").
-pub const ADD: [(Add, &str, f32); 4] = [(Add::Audio, "+ Audio", 52.0), (Add::Midi, "+ MIDI", 46.0), (Add::Video, "+ Video", 53.0), (Add::Automation, "", 28.0)];
-/// The buttons' top in a corner `h` tall (centered, as the web's column).
-pub fn add_y(h: f32) -> f32 { ((h - ADD_H) / 2.0).floor() }
+pub const ADD: [(Add, &str, f32); 4] = [(Add::Audio, "+ Audio", 46.0), (Add::Midi, "+ MIDI", 40.0), (Add::Video, "+ Video", 47.0), (Add::Automation, "", 22.0)];
+/// The buttons' top in a corner `h` tall: on the browser's search row beside it, centered on the search field (Leo
+/// 2026-12-04, pin 110 "align … audio midi etc with search"), `ADD_LIFT` above the corner's middle.
+pub fn add_y(h: f32) -> f32 { ((h - ADD_H) / 2.0 - ADD_LIFT).floor() }
+/// How far the corner's middle sits below the browser search field's middle.
+pub const ADD_LIFT: f32 = 11.0;
 
 /// A button's rectangle (x, y, w, h) in a corner whose top-left is (x, y) and which is `h` tall.
 pub fn add_rect(x: f32, y: f32, h: f32, i: usize) -> (f32, f32, f32, f32) {
@@ -363,13 +375,13 @@ mod tests {
         use super::*;
         let (h, y) = (56.0, add_y(56.0) + 3.0);
         assert_eq!(add_at(ADD_X + 3.0, y, h, false), Some(Add::Audio));
-        assert_eq!(add_at(ADD_X + 52.0 + ADD_GAP + 3.0, y, h, false), Some(Add::Midi));
+        assert_eq!(add_at(ADD_X + ADD[0].2 + ADD_GAP + 3.0, y, h, false), Some(Add::Midi));
         let v = add_rect(0.0, 0.0, h, 2);
         let a = add_rect(0.0, 0.0, h, 3);
         assert_eq!(add_at(a.0 + 3.0, y, h, false), Some(Add::Automation), "Automation after + Video");
         assert_eq!(add_at(v.0 + 3.0, y, h, false), Some(Add::Video));
         assert_eq!(add_at(v.0 + 3.0, y, h, true), None, "the track count, once there is a picture");
-        assert_eq!(add_at(ADD_X + 52.0 + 1.0, y, h, false), None); // the gap
+        assert_eq!(add_at(ADD_X + ADD[0].2 + 1.0, y, h, false), None); // the gap
         assert_eq!(add_at(ADD_X + 3.0, 2.0, h, false), None);
         assert!(a.0 + a.2 <= crate::header::W, "all four fit in the corner");
     }
@@ -525,5 +537,22 @@ mod tests {
         assert_eq!(drop_kind("t1", "t1", false), Drop::Within);
         assert_eq!(drop_kind("t1", "t2", false), Drop::Move);
         assert_eq!(drop_kind("t1", "t1", true), Drop::Copy);
+    }
+}
+
+#[cfg(test)]
+mod insert_box_tests {
+    use super::*;
+
+    /// The row's box and the name's place are one rule at every header height.
+    #[test]
+    fn a_plug_in_row_is_the_same_box_short_or_tall() {
+        let name_w = 62.0; // "Omnisphere" at 10 pt, about
+        let short = insert_w(name_w, 0.0, W);
+        let tall = insert_w(name_w, 0.0, W);
+        assert_eq!(short, tall);
+        assert!(short < W, "a short name doesn't fill the header");
+        assert_eq!(insert_w(500.0, 0.0, W), W, "a long one stops at the edge");
+        assert!(insert_w(name_w, 20.0, W) > short, "a tag widens it");
     }
 }

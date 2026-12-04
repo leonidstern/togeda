@@ -71,7 +71,7 @@ actions!(
 /// How a field typed in place of words looks: their size and weight, the box just around them (a track's name in its
 /// header, a section's in its pill), not the 28 px well of a form.
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub struct Inline { pub text: f32, pub h: f32, pub medium: bool }
+pub struct Inline { pub text: f32, pub h: f32 }
 
 pub struct TextField {
     focus_handle: FocusHandle,
@@ -101,6 +101,12 @@ pub struct TextField {
     pub error: Option<SharedString>,
     /// Read-only: the text can be selected and copied, never changed (a commenter's Notes).
     pub locked: bool,
+    /// Can't be typed in now: dimmed, no Tab stop (the state contract's disabled).
+    pub disabled: bool,
+    /// The picked things hold different values: empty, it reads as an en dash in the mixed grey.
+    pub mixed: bool,
+    /// Drawn as in state `s` whatever the pointer and keyboard do (the lab's States page).
+    pub shown: Option<super::states::State>,
     /// Earlier texts (and where the selection was) for Undo, and the ones Undo stepped back from for Redo.
     undo: Vec<(SharedString, Range<usize>)>,
     redo: Vec<(SharedString, Range<usize>)>,
@@ -216,6 +222,20 @@ impl TextField {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        // A number field not typed in yet: a single click leaves it alone, a double-click types with the whole value
+        // selected (values are typed on double-click only, `value::types_on`).
+        if self.waits_for_double(window) {
+            if !super::value::types_on(event.click_count) { return; }
+            cx.stop_propagation();
+            window.focus(&self.focus_handle, cx);
+            self.move_to(0, window, cx);
+            self.select_to(self.content.len(), window, cx);
+            return;
+        }
+        // A text field takes the click and the keyboard on a single click: the card, row or panel round it never
+        // takes the focus back (Leo 2026-12-04, "cant write text there": a card's select took it).
+        cx.stop_propagation();
+        window.focus(&self.focus_handle, cx);
         self.is_selecting = true;
         window.request_virtual_keyboard();
 
@@ -650,11 +670,15 @@ impl Element for TextElement {
     ) -> Self::PrepaintState {
         let input = self.input.read(cx);
         let content = input.content.clone();
-        let selected_range = input.selected_range.clone();
+        let selected_range = if input.shown == Some(super::states::State::On) && !input.content.is_empty() { 0..input.content.len() } else { input.selected_range.clone() };
         let cursor = input.cursor_offset();
         let style = window.text_style();
 
-        let (display_text, text_color) = if content.is_empty() {
+        let mixed = input.mixed || input.shown == Some(super::states::State::Mixed);
+        let (display_text, text_color) = if content.is_empty() && mixed {
+            let l = super::states::look(super::states::Control::TextField, super::states::State::Mixed);
+            (SharedString::from(super::states::MIXED_WORD), theme::c(l.word.unwrap_or(theme::FG_3)))
+        } else if content.is_empty() {
             (input.placeholder.clone(), theme::c(theme::FG_3))
         } else if content.contains(['\n', '\r']) {
             // One line on screen: a break shows as a space (the same byte, so every offset stays right).
@@ -732,7 +756,8 @@ impl Element for TextElement {
                             bounds.bottom(),
                         ),
                     ),
-                    theme::ca(theme::ACCENT, 0.35),
+                    // Selected words: the contract's On for a field.
+                    theme::c(super::states::look(super::states::Control::TextField, super::states::State::On).mark.unwrap_or(theme::ACCENT_PICK)),
                 )),
                 None,
             )
@@ -808,6 +833,9 @@ impl TextField {
             error: None,
             tab_out: false,
             locked: false,
+            disabled: false,
+            mixed: false,
+            shown: None,
             undo: vec![],
             redo: vec![],
             selected_range: 0..0,
@@ -836,6 +864,9 @@ impl TextField {
     pub fn number(cx: &mut Context<Self>) -> Self { let mut t = Self::new("", cx); t.digits = true; t }
     /// `light` set: a field in a lighter panel.
     pub fn light(mut self) -> Self { self.light = true; self }
+    /// A 16 pt field, the height of the small pills beside it (Clip/Track, Loop, Mute): Leo 2026-12-04,
+    /// "smaller pills like clip/track/loop size".
+    pub fn sm(mut self) -> Self { self.inline = Some(Inline { text: theme::T_XS, h: theme::H_CTL_SM }); self }
     pub fn text(&self) -> &str { &self.content }
     /// Names an empty-placeholder field for VoiceOver by its row's label (`sheet::field_row_to`).
     pub fn placeholder_or(&mut self, label: &str) { if self.placeholder.is_empty() { self.placeholder = label.to_string().into(); } }
@@ -847,6 +878,8 @@ impl TextField {
         self.selection_reversed = false;
         cx.notify();
     }
+    /// A number field without the keyboard: typing into it starts only on a double-click (or Tab), never a click.
+    pub fn waits_for_double(&self, window: &Window) -> bool { self.digits && !self.locked && !self.focus_handle.is_focused(window) }
     /// Whether this field has the keyboard.
     pub fn focus_handle_is(&self, window: &Window, _cx: &App) -> bool { self.focus_handle.is_focused(window) }
     /// Whether the text is selected as a whole range (a selection is more than a caret).
@@ -863,7 +896,7 @@ impl TextField {
         cx.notify();
     }
     /// Typed in place of words `text` px big on a line `h` px tall (Medium like a track's name, or Regular).
-    pub fn inline(&mut self, text: f32, h: f32, medium: bool) { self.inline = Some(Inline { text, h, medium }); }
+    pub fn inline(&mut self, text: f32, h: f32) { self.inline = Some(Inline { text, h }); }
     /// The whole text selected, so the first key typed replaces it (a name opened for renaming).
     pub fn select_whole(&mut self, cx: &mut Context<Self>) {
         self.selected_range = 0..self.content.len();
@@ -976,7 +1009,13 @@ pub fn bind_keys(cx: &mut App) {
 
 impl Render for TextField {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let focused = self.focus_handle.is_focused(window);
+        use super::states::{self, Control, State};
+        let disabled = self.disabled || self.shown == Some(State::Disabled);
+        // Typed in: the accent edge (the contract's focus mark); from the lab, the ring as well.
+        let focused = self.focus_handle.is_focused(window) || self.shown == Some(State::Focus);
+        let focus_edge = states::look(Control::TextField, State::Focus).mark.unwrap_or(theme::ACCENT);
+        let still = self.shown.filter(|s| matches!(s, State::Hover | State::Pressed)).and_then(|s| states::look(Control::TextField, s).layer);
+        let veil = !self.bare && !disabled;
         div()
             // VoiceOver: a text field named by its placeholder ("Search"), with what is typed as its value.
             .id(("text-field", cx.entity_id()))
@@ -988,10 +1027,15 @@ impl Render for TextField {
             .items_center()
             .key_context("TextField")
             // Fields are always Tab stops (as on every Mac app); Tab and Shift+Tab go to the next and the one before.
-            .track_focus(&self.focus_handle(cx).tab_stop(true))
+            .track_focus(&self.focus_handle(cx).tab_stop(!disabled))
             .on_action(cx.listener(|f, _: &super::focus::FocusNext, w, cx| f.tab(false, w, cx)))
             .on_action(cx.listener(|f, _: &super::focus::FocusPrev, w, cx| f.tab(true, w, cx)))
-            .cursor(CursorStyle::IBeam)
+            .map(|d| if self.waits_for_double(window) {
+                // A single click doesn't give a number field the keyboard (value::types_on); a double-click does.
+                d.cursor(CursorStyle::Arrow).capture_any_mouse_down(|ev: &MouseDownEvent, window, _| {
+                    if !super::value::types_on(ev.click_count) { window.prevent_default(); }
+                })
+            } else { d.cursor(CursorStyle::IBeam) })
             .on_action(cx.listener(Self::backspace))
             .on_action(cx.listener(Self::delete))
             .on_action(cx.listener(Self::left))
@@ -1034,18 +1078,26 @@ impl Render for TextField {
             .map(|d| if self.light && self.inline.is_some_and(|i| i.h < theme::H_CTL) { d.rounded(px(theme::R1)) } else { d.rounded(px(theme::R2)) })
             .when(!self.bare, |d| d.bg(theme::c(if self.light { theme::FILL_3 } else { theme::PAGE })))
             .border_1()
-            .border_color(if self.bare { gpui::transparent_black() } else if self.error.is_some() { theme::c(theme::DANGER) } else if focused { theme::c(theme::ACCENT) }
+            .border_color(if self.bare { gpui::transparent_black() } else if self.error.is_some() { theme::c(theme::DANGER) } else if focused { theme::c(focus_edge) }
                 else if self.light { gpui::transparent_black() } else { theme::c(theme::FILL_2) })
             .text_color(theme::c(theme::FG))
             .map(|d| match self.inline {
                 // In place: the words keep their size and place (1 px edge + 2 px in), the box hugs their line.
-                Some(i) => d.h(px(i.h)).px(px(2.)).text_size(px(i.text)).line_height(px((i.text + 2.).min(i.h - 2.)))
-                    .when(i.medium, |d| d.font_weight(gpui::FontWeight::MEDIUM)),
+                Some(i) => d.h(px(i.h)).px(px(theme::SPACE_INLINE)).text_size(px(i.text)).line_height(px((i.text + 2.).min(i.h - 2.))),
                 None => d.h(px(theme::H_CTL)).px(px(6.)).text_size(px(theme::T_XS)).line_height(px(14.)),
             })
             .when_some(self.lead.clone(), |d, g| d.gap(px(6.)).child(div().flex_none().text_color(theme::c(theme::FG_3)).child(g)))
-            .when_some(self.lead_icon, |d, i| d.gap(px(6.)).child(super::icon::glyph(i, 16).text_color(theme::c(theme::FG_2))))
+            .when_some(self.lead_icon, |d, i| d.gap(px(6.)).child(super::icon::glyph(i, crate::kit::theme::ICON).text_color(theme::c(theme::FG_2))))
             .child(TextElement { input: cx.entity() })
+            // Hover and pressed: a veil over the well (the words show through it).
+            .relative()
+            .group("kit-field")
+            .when(veil, |d| d.child(div().id("veil").absolute().inset_0().rounded(px(theme::R2))
+                .when_some(still, |d, c| d.bg(theme::c(c)))
+                .group_hover("kit-field", |s| s.bg(states::layer(Control::TextField, State::Hover)))
+                .group_active("kit-field", |s| s.bg(states::layer(Control::TextField, State::Pressed)))))
+            .when(self.shown == Some(State::Focus), |d| d.shadow(super::focus::ring()))
+            .when(disabled, |d| d.opacity(states::look(Control::TextField, State::Disabled).opacity))
     }
 }
 
@@ -1083,5 +1135,26 @@ mod tests {
         assert_eq!(word_at(s, 1), 0..4);
         assert_eq!(word_at(s, 6), 5..7);
         assert_eq!(word_at(s, s.len()), 8..9, "past the end: the last word");
+    }
+
+    /// A text field in something that takes the keyboard on a press (a card, a row): one click in the field and typing
+    /// goes in (Save Look's name, Ask Agent for a Look, chat boxes, renames; Leo 2026-12-04, "cant write text there").
+    struct Host { field: Entity<TextField>, focus: FocusHandle }
+    impl Render for Host {
+        fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+            let f = self.focus.clone();
+            div().size_full().track_focus(&self.focus)
+                .on_mouse_down(MouseButton::Left, cx.listener(move |_, _, w, cx| w.focus(&f, cx)))
+                .child(div().w(px(200.)).debug_selector(|| "host-field".into()).child(self.field.clone())) // ds-ok: a test's own layout
+        }
+    }
+    #[gpui::test]
+    fn one_click_in_a_text_field_takes_typing_whatever_holds_it(cx: &mut gpui::TestAppContext) {
+        let (host, cx) = cx.add_window_view(|_, cx| Host { field: cx.new(|cx| TextField::new("Name", cx)), focus: cx.focus_handle() });
+        cx.run_until_parked();
+        let b = cx.debug_bounds("host-field").expect("drawn");
+        cx.simulate_click(b.origin + gpui::point(px(8.), px(6.)), gpui::Modifiers::default());
+        cx.simulate_keystrokes("h i");
+        assert_eq!(host.read_with(cx, |h, cx| h.field.read(cx).text().to_string()), "hi");
     }
 }

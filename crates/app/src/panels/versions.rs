@@ -161,15 +161,15 @@ impl VersionsPanel {
 
     fn asking(&self, ask: &Ask, vp: gpui::Size<gpui::Pixels>, cx: &mut Context<Self>) -> gpui::AnyElement {
         // Lighter panels P-f (Leo 2026-12-03): the line under the strip debossed, not black.
-        let strip = div().flex().flex_col().gap(theme::sp(1.5)).flex_none().p(theme::sp(2.)).border_b_1().border_color(crate::kit::groove::clear())
-            .child(crate::kit::groove::edge(crate::kit::groove::Side::Bottom)).text_size(px(theme::T_BASE));
+        let strip = div().flex().flex_col().gap(theme::sp(1.5)).flex_none().p(theme::sp(2.)).border_b_1().border_color(crate::kit::line::clear())
+            .child(crate::kit::line::edge(crate::kit::line::Side::Bottom)).text_size(px(theme::T_BASE));
         let cancel = Push::new("ver-cancel", "Cancel").small().on_click(cx.listener(|p, _, _, cx| { p.ask = None; cx.notify(); }));
         let named = |id: &str| self.version(id, cx).map(|v| logic::label(&v, &when(v.at))).unwrap_or_default();
         match ask {
             Ask::Save | Ask::Rename(_) => {
                 let (title, ok) = if *ask == Ask::Save { ("Save Version", "Save") } else { ("Rename Version", "Rename") };
                 strip
-                    .child(div().font_weight(FontWeight::MEDIUM).child(title))
+                    .child(div().font_weight(FontWeight::NORMAL).child(title))
                     .child(self.field.clone())
                     .child(div().flex().gap(theme::sp(1.5)).justify_end().child(cancel)
                         .child(Push::new("ver-ok", ok).small().tone(Tone::Main).on_click(cx.listener(|p, _, _, cx| { let t = p.field.read(cx).text().to_string(); p.answer_name(t, cx) }))))
@@ -185,7 +185,7 @@ impl VersionsPanel {
                 };
                 let cancel = Push::new("ver-cancel", "Cancel").on_click(cx.listener(|p, _, _, cx| { p.ask = None; cx.notify(); }));
                 let body = div().flex().flex_col().gap(theme::sp(2.5))
-                    .child(div().text_size(px(theme::T_SM)).text_color(theme::c(theme::FG_2)).child(message))
+                    .child(div().text_size(px(theme::T_XS)).text_color(theme::c(theme::FG_2)).child(message))
                     .child(div().flex().gap(theme::sp(2.)).justify_end().child(cancel)
                         .child(Push::new("ver-do", ok).tone(tone).on_click(cx.listener(|p, _, _, cx| p.confirmed(cx)))));
                 deferred(anchored().position(gpui::Point::default()).child(
@@ -196,7 +196,7 @@ impl VersionsPanel {
                             "enter" => p.confirmed(cx),
                             _ => {}
                         }))
-                        .child(crate::kit::sheet::sheet(title, 400.0, body)))).with_priority(2).into_any_element()
+                        .child(crate::kit::sheet::sheet(title, crate::kit::theme::P_PANEL_LG, body)))).with_priority(crate::kit::theme::Z_SHEET).into_any_element()
             }
         }
     }
@@ -228,7 +228,7 @@ pub fn banner(doc: &Entity<Doc>, cx: &App) -> Option<gpui::AnyElement> {
             .px(theme::sp(3.))
             .bg(theme::c(theme::FILL_2))
             .border_b_1()
-            .border_color(theme::c(theme::EDGE))
+            .border_color(crate::kit::line::edge_color())
             .text_size(px(theme::T_BASE))
             .text_color(theme::c(theme::FG))
             .child(div().flex_1().min_w_0().child(if listen { format!("Listening to {name}. Read-only: nothing here changes the project.") } else { format!("Previewing {name}. Read-only: nothing here changes the project.") }))
@@ -290,16 +290,16 @@ impl Render for VersionsPanel {
                     })
             });
             div().id(("version", i)).flex().flex_col().gap(theme::sp(1.)).px(theme::sp(2.)).py(theme::sp(2.)).rounded(px(theme::R2)).bg(theme::c(theme::FILL_2))
-                .when(on, |d| d.border_1().border_color(theme::c(theme::FILL_4)))
-                .child(div().font_weight(FontWeight::MEDIUM).child(title))
-                .when(!line.is_empty(), |d| d.child(div().text_size(px(theme::T_SM)).text_color(theme::c(theme::FG_2)).child(line)))
+                .when(on, |d| d.border_1().border_color(crate::kit::line::outline()))
+                .child(div().font_weight(FontWeight::NORMAL).child(title))
+                .when(!line.is_empty(), |d| d.child(div().text_size(px(theme::T_XS)).text_color(theme::c(theme::FG_2)).child(line)))
                 .child(div().flex().flex_wrap().items_center().justify_end().gap(theme::sp(1.5))
                     .children(listen)
                     .child(Push::new(SharedString::from(format!("ver-preview-{}", v.id)), "Preview").small().info("Preview: hear and see this version without changing the project").disabled(on).on_click(cx.listener(move |p, _, _, cx| p.preview(&pid, cx))))
                     .child(Push::new(SharedString::from(format!("ver-restore-{}", v.id)), "Restore").small().on_click(cx.listener(move |p, _, _, cx| { p.ask = Some(Ask::Restore(rid.clone())); cx.notify(); })))
                     .child(crate::info::tip(div().id(SharedString::from(format!("ver-more-{}", v.id))), "Bring back tracks from this version, rename it or delete it").role(gpui::Role::Button).aria_label("More for this version")
                         .flex().flex_none().items_center().justify_center().h(px(theme::H_CTL_SM)).min_w(px(theme::H_CTL_SM)).rounded(px(theme::R1))
-                        .text_color(theme::c(theme::FG_2)).hover(|s| s.bg(theme::ca(theme::WHITE, 0.06))).active(|s| s.bg(theme::ca(theme::WHITE, 0.12))).child(crate::kit::icon::glyph(crate::kit::icon::Icon::Dots, 16).text_color(theme::c(theme::FG_2)))
+                        .text_color(theme::c(theme::FG_2)).hover(|s| s.bg(theme::c(theme::HOVER))).active(|s| s.bg(theme::c(theme::PRESSED))).child(crate::kit::icon::glyph(crate::kit::icon::Icon::Dots, crate::kit::theme::ICON).text_color(theme::c(theme::FG_2)))
                         .on_mouse_down(MouseButton::Left, cx.listener(move |p, ev: &MouseDownEvent, _, cx| {
                             cx.stop_propagation();
                             p.menu = Some((mid.clone(), (f32::from(ev.position.x), f32::from(ev.position.y))));
@@ -324,7 +324,7 @@ impl Render for VersionsPanel {
             .children(ask)
             .children(making.map(|m| div().flex_none().px(theme::sp(2.)).pt(theme::sp(2.)).text_size(px(theme::T_XS)).text_color(theme::c(theme::FG_2)).child(m)))
             .child(if empty {
-                div().flex_1().px(theme::sp(3.)).py(theme::sp(3.)).text_size(px(theme::T_SM)).text_color(theme::c(theme::FG_2))
+                div().flex_1().px(theme::sp(3.)).py(theme::sp(3.)).text_size(px(theme::T_XS)).text_color(theme::c(theme::FG_2))
                     .child("No versions yet. Save Version… saves the project under a name.").into_any_element()
             } else {
                 div().id("versions-list").flex().flex_col().gap(theme::sp(2.)).px(theme::sp(2.5)).pt(theme::sp(1.5)).pb(theme::sp(4.)).overflow_y_scroll().flex_1().children(rows).scroll_bar("versions-list").into_any_element()
