@@ -13,6 +13,7 @@
 #   NIGHTLY_KEEP=1                  add this night's perf.json to the history, if every test step passed
 #   NIGHTLY_HISTORY=<dir>           perf.json history (default ~/.togeda-nightly/history)
 #   TORTURE_ROUNDS=<n>              rounds of the MIDI torture test (default 6000, the test's own is 1500)
+#   UNDO_ROUNDS=<n>, UNDO_SEED=<n>  rounds of undo_everything (default 10, a new seed each day of the year; the test's own is 1)
 
 set -uo pipefail
 cd "$(dirname "$0")/../.."
@@ -46,7 +47,10 @@ rust() {
   cargo test --locked "${pkgs[@]}"
 }
 gpui() { cargo test --locked -p gpui-timeline --lib --tests; }
-torture() { TORTURE_ROUNDS=${TORTURE_ROUNDS:-6000} cargo test --locked --release -p togeda-project --test midi_torture; }
+torture() {
+  TORTURE_ROUNDS=${TORTURE_ROUNDS:-6000} cargo test --locked --release -p togeda-project --test midi_torture &&
+    UNDO_SEED=${UNDO_SEED:-$(date +%j)} UNDO_ROUNDS=${UNDO_ROUNDS:-10} cargo test --locked --release -p togeda-project --test undo_everything
+}
 native() {
   cmake -S native -B build-nightly -G Ninja -DCMAKE_BUILD_TYPE=Release \
     && cmake --build build-nightly \

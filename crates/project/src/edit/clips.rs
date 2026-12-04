@@ -506,9 +506,9 @@ impl Editor {
     pub fn set_clip_look(&mut self, ids: &[String], mute: Option<bool>, color: Option<Option<i64>>, lock: Option<bool>) {
         for id in ids {
             let Some(m) = self.clip(&id) else { continue };
-            if let Some(x) = mute { if x { m.insert("mute", true).unwrap(); } else { m.delete("mute").unwrap(); } }
-            if let Some(x) = lock { if x { m.insert("lock", true).unwrap(); } else { m.delete("lock").unwrap(); } }
-            if let Some(x) = color { match x { None => m.delete("color").unwrap(), Some(c) => m.insert("color", LoroValue::I64(c)).unwrap() } }
+            if let Some(x) = mute { if x { m.insert("mute", true).unwrap(); } else if m.get("mute").is_some() { m.delete("mute").unwrap(); } }
+            if let Some(x) = lock { if x { m.insert("lock", true).unwrap(); } else if m.get("lock").is_some() { m.delete("lock").unwrap(); } }
+            if let Some(x) = color { match x { None => if m.get("color").is_some() { m.delete("color").unwrap() }, Some(c) => m.insert("color", LoroValue::I64(c)).unwrap() } }
         }
         self.commit();
     }
@@ -516,7 +516,7 @@ impl Editor {
     pub fn set_clip_spot(&mut self, ids: &[String], spot: bool) {
         for id in ids {
             let Some(m) = self.clip(&id) else { continue };
-            if spot { m.insert("spot", true).unwrap(); } else { m.delete("spot").unwrap(); }
+            if spot { m.insert("spot", true).unwrap(); } else if m.get("spot").is_some() { m.delete("spot").unwrap(); }
         }
         self.commit();
     }
