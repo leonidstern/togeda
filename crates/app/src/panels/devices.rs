@@ -260,6 +260,8 @@ pub struct DevicePanel {
     pub(super) room: std::rc::Rc<std::cell::RefCell<std::collections::HashMap<String, f32>>>,
     /// Cards drawn narrow (two units or less): their preset is in the ··· and right-click menus.
     pub(super) thin: std::collections::HashSet<String>,
+    /// Narrow cards whose parameter search is in their ··· menu, not their head.
+    pub(super) thin_search: std::collections::HashSet<String>,
     /// The values the newest ask set (Claude's corner mark and "was"), read before each frame.
     pub(super) claude: std::rc::Rc<super::agent_state::ClaudeParams>,
     /// The chain's view (this person's, prefs `cardView`).
@@ -320,7 +322,7 @@ impl DevicePanel {
         subs.push(surf.subscribe(cx));
         let sel_track = doc.read(cx).selected_track.clone();
         DevicePanel { configuring: None, doc, lib: None, focus: cx.focus_handle(), sel: vec![], sel_track, menu: None, pick: None, pop_at: None, search, query: String::new(), naming: None, scroll: gpui::ScrollHandle::new(), reveal: false, live: None, asked: Default::default(), asked_on: None, knob: None, mix: None, presets, surf, kit: Default::default(), focus_search: false, bands: Default::default(), looks: Default::default(), dev_info: Default::default(), mod_map: None, colls: Default::default(), blank: None,
-            shown: None, room: Default::default(), thin: Default::default(), claude: Default::default(), view: crate::prefs::get("cardView").and_then(|v| v.as_str().map(editor_core::look::View::from_code)).unwrap_or_default(), ab: Default::default(), building: None, _subs: subs }
+            shown: None, room: Default::default(), thin: Default::default(), thin_search: Default::default(), claude: Default::default(), view: crate::prefs::get("cardView").and_then(|v| v.as_str().map(editor_core::look::View::from_code)).unwrap_or_default(), ab: Default::default(), building: None, _subs: subs }
     }
     /// The app's plug-ins, for the picker (without one, Add Plug-in says none are listed).
     pub fn with_library(mut self, lib: Entity<Library>, cx: &mut Context<Self>) -> Self {
@@ -958,6 +960,13 @@ impl DevicePanel {
                 v.push(MenuItem::new(if on_b { "Compare: Back to A" } else { "Compare: Try B" }, ab));
             }
         }
+        // A narrow card's parameter search is here too, so its head keeps the name.
+        if let Card::Slot { key, .. } = &card {
+            if self.thin_search.contains(key) {
+                let (this, tid, k) = (this.clone(), t.id.clone(), key.clone());
+                v.push(MenuItem::new("Search Parameters…", move |w: &mut Window, cx: &mut gpui::App| { let _ = this.update(cx, |p, cx| { p.menu = None; p.open_search(&tid, &k, w, cx) }); }));
+            }
+        }
         if let Card::Rack { .. } = card { v.push(MenuItem::new("Rename Rack…", run(|p, c, w, cx| { let u = c.unit(); p.rename(&u[5..], w, cx) }))); }
         v.push(MenuItem::Divider);
         v.push(MenuItem::new(if card.folded() { "Unfold" } else { "Fold" }, run(|p, c, _, cx| p.fold(c, cx))));
@@ -1320,7 +1329,7 @@ impl Render for DevicePanel {
         if let Some(b) = self.blank_card(&t.id, None, tail, window, cx) { row.push(b); }
         if review && hidden > 0 {
             let words = if row.is_empty() { "Claude's newest ask changed no plug-in on this track.".to_string() } else { format!("{hidden} more Claude didn't change") };
-            row.push(div().flex_none().w(px(ADD_W)).p(theme::sp(1.)).text_size(px(theme::T_XS)).text_color(theme::c(theme::FG_2)).child(words).into_any_element());
+            row.push(div().flex_none().w(px(ADD_W)).px(theme::sp(1.)).h(px(theme::H_CTL)).flex().items_center().text_size(px(theme::T_XS)).line_height(px(LEAD_XS)).text_color(theme::c(theme::FG_2)).child(words).into_any_element());
         }
         let views = self.chain_views(window, cx);
         let midi = t.midi;

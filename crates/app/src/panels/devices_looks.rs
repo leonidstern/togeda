@@ -31,7 +31,7 @@ const TIGHT: f32 = lk::ROW as f32 * U + 0.5;
 const BLOCK_IN: f32 = 3.0; // ds-ok: a block's margin plus its fill around the well
 const WAS_GRAB: f32 = 7.0; // ds-ok: the "was" line's grab, the line a hair in its middle
 const CORNER: f32 = 3.0; // ds-ok: Claude's white corner, each arm
-const DASH: f32 = 2.0; // ds-ok: the "was" mark's dash at each edge of the row
+const DASH: f32 = 3.0; // ds-ok: the "was" mark's tick along each edge of the row (1 px tall, clear of the words)
 /// A title with no switch before it starts a little in.
 fn switch_pad(_title: &str) -> bool { false }
 /// The body's height (3 units).
@@ -481,11 +481,12 @@ impl DevicePanel {
                 let (tid, s2, k2) = (t.id.clone(), s.clone(), k.clone());
                 div().id(SharedString::from(format!("fx-was-{}-{}", s.key, k.i))).absolute().top_0().bottom_0().left(gpui::relative(w)).ml(px(-(WAS_GRAB / 2.0).floor())).w(px(WAS_GRAB))
                     .child(gpui::canvas(|_, _, _| (), |b, _, window, _| {
-                        // Two short dashes at the row's top and bottom edges, clear of the words between them.
-                        let x = b.origin.x + px((WAS_GRAB / 2.0).floor());
+                        // Two ticks lying along the row's top and bottom edges, a hair tall: a 14 pt row's words reach
+                        // within 2 pt of its edges, so a standing dash ran into their letters ("Inpu¦t").
+                        let x = b.origin.x + px((WAS_GRAB / 2.0).floor() - (DASH / 2.0).floor());
                         let ink = theme::ca(theme::WHITE, 0.6);
-                        for y in [b.origin.y, b.origin.y + b.size.height - px(DASH)] {
-                            window.paint_quad(gpui::fill(gpui::Bounds::new(gpui::point(x, y), gpui::size(px(theme::LINE_W), px(DASH))), ink));
+                        for y in [b.origin.y, b.origin.y + b.size.height - px(theme::LINE_W)] {
+                            window.paint_quad(gpui::fill(gpui::Bounds::new(gpui::point(x, y), gpui::size(px(DASH), px(theme::LINE_W))), ink));
                         }
                     }).size_full())
                     .when(can, |d| d.cursor(gpui::CursorStyle::Arrow).on_mouse_down(MouseButton::Left, cx.listener(move |p, _: &MouseDownEvent, _, cx| { cx.stop_propagation(); p.set_param(&tid, &s2, &k2, w, cx) })))

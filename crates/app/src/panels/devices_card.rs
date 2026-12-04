@@ -286,7 +286,8 @@ impl DevicePanel {
                 .child(div().px(theme::sp(0.5)).rounded(px(theme::R1)).when(on_b, |d| d.bg(theme::c(theme::FILL_4))).text_color(theme::c(if on_b { theme::WHITE } else { theme::FG_2 })).child("B"))
                 .on_mouse_down(MouseButton::Left, cx.listener(move |p, _: &MouseDownEvent, _, cx| { cx.stop_propagation(); p.ab_press(&tt, &ss, cx) })))
         } else { title };
-        let title = if search {
+        if search && thin { self.thin_search.insert(s.key.clone()); } else { self.thin_search.remove(&s.key); }
+        let title = if search && !thin {
             let (tid, key) = (t.id.clone(), s.key.clone());
             // CF: big plug-ins have search in the title bar (find any parameter, pin it).
             title.child(arrow(format!("fx-search-{}", s.key), Icon::Search, 0.0, &format!("Search every parameter of {}", shown_name(s)), false)
@@ -554,6 +555,8 @@ impl DevicePanel {
                 Some(sub) => d.child(div().flex_1().min_w_0().flex().flex_col().py(px(theme::LINE_W))
                     .child(div().min_w_0().whitespace_nowrap().overflow_hidden().text_ellipsis().text_size(px(theme::T_XS)).line_height(px(crate::panels::devices::LEAD_XS)).font_weight(FontWeight::MEDIUM).child(name.clone()))
                     .child(div().ml(-theme::sp(1.)).child(sub))),
+                // A narrow card's name keeps one line too (rule 7): "CLA-76" never breaks at its hyphen.
+                None if narrow => d.child(div().flex_1().min_w_0().whitespace_nowrap().overflow_hidden().text_ellipsis().text_size(px(theme::T_XS)).line_height(px(crate::panels::devices::LEAD_XS)).font_weight(FontWeight::MEDIUM).py(theme::sp(0.5)).child(name.clone())),
                 None => d.child(div().flex_1().min_w_0().text_size(px(theme::T_XS)).line_height(px(crate::panels::devices::LEAD_XS)).font_weight(FontWeight::MEDIUM).py(theme::sp(0.5)).child(name.clone())),
             })
             .when(!on, |d| d.child(chip("Off")))
