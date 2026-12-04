@@ -17,11 +17,11 @@ use project::edit::ClipFields;
 use project::types::{Clip, Warp};
 use std::sync::Arc;
 
-const WARP_W: f32 = 232.0; // the warp column (web 212)
-const FX_W: f32 = 264.0; // the Clip FX column (web 264)
-const LABEL_W: f32 = 64.0; // row labels: "Fade Out", "Seg. BPM"
-const FIELD_W: f32 = 84.0; // a position field holds "999.4.4.240"
-const NUM_W: f32 = 56.0; // a number field
+const WARP_W: f32 = crate::kit::theme::P_PANEL_SM; // the warp column
+const FX_W: f32 = crate::kit::theme::P_PANEL_SM;
+const LABEL_W: f32 = crate::kit::theme::P_LABEL;
+const FIELD_W: f32 = crate::kit::theme::P_FIELD;
+const NUM_W: f32 = crate::kit::theme::P_NUM;
 
 /// What the Clip FX column shows, from the timeline's Render with Plug-in (app/timeline_process.rs).
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -394,10 +394,10 @@ fn popup(id: &'static str, text: String, placeholder: bool, disabled: bool, on: 
     div().id(id).role(gpui::Role::Button).aria_label(SharedString::from(text.clone()))
         .flex().items_center().gap(theme::sp(1.5)).w_full().h(px(theme::H_CTL)).px(theme::sp(2.)).rounded(px(theme::R2))
         .bg(theme::c(theme::FILL_3)).text_size(px(theme::T_XS))
-        .when(disabled, |d| d.opacity(0.4))
+        .when(disabled, |d| d.opacity(theme::O_DISABLED))
         .child(div().flex_1().min_w_0().text_color(theme::c(if placeholder { theme::FG_2 } else { theme::FG })).child(text))
         .child(div().text_color(theme::c(theme::FG_2)).child("⌄"))
-        .when(!disabled, |d| d.hover(|s| s.opacity(0.9)).on_click(on))
+        .when(!disabled, |d| d.hover(|s| s.opacity(theme::O_HOVER)).on_click(on))
 }
 fn boxed(e: Entity<TextField>, w: f32) -> impl IntoElement { div().w(px(w)).flex_none().child(e) }
 

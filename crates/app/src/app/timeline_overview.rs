@@ -103,8 +103,8 @@ impl Timeline {
             .flex_none()
             .flex()
             .border_b_1()
-            .border_color(theme::c(theme::EDGE))
-            .child(div().w(px(self.view.lanes_x())).h_full().flex_none().bg(theme::c(theme::FILL_2_SOLID)).border_r_1().border_color(theme::c(theme::EDGE)))
+            .border_color(crate::kit::line::edge_color())
+            .child(div().w(px(self.view.lanes_x())).h_full().flex_none().bg(theme::c(theme::FILL_2_SOLID)).border_r_1().border_color(crate::kit::line::edge_color()))
             .child(
                 div()
                     .id("overview-strip")
@@ -154,7 +154,7 @@ fn paint(p: &Picture, strip: &Rc<Cell<(f32, f32)>>, kept: &Rc<std::cell::RefCell
     // What the timeline shows: everything outside it darkened, no frame (Leo 2026-12-02, O5 on the lab, as Logic).
     let (a, e) = (x(p.view.0), x(p.view.1)); // already on device pixels
     let bw = (e - a).max(2.0);
-    let dim = theme::ca(theme::EDGE, 0.5);
+    let dim = theme::c(theme::SCRIM);
     if a > ox { window.paint_quad(fill(rect(ox, oy, a - ox, h), dim)); }
     if a + bw < ox + w { window.paint_quad(fill(rect(a + bw, oy, ox + w - a - bw, h), dim)); }
 }

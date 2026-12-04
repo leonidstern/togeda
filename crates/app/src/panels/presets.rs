@@ -17,13 +17,13 @@ use project::edit::RackFields;
 use editor_core::rack_view::{self, Part};
 use project::types::{FxRack, Track};
 
-const KNOB: f32 = 26.0; // ds-ok: the knob's face, as the mixer's
-const KNOB_BOX: f32 = 28.0; // ds-ok: the knob's hit box
+const KNOB: f32 = crate::kit::theme::P_KNOB;
+const KNOB_BOX: f32 = crate::kit::theme::P_KNOB_BOX;
 const MACROS_W: f32 = 136.0; // ds-ok: a rack's macro column (w-[136px])
 const MAPS_W: f32 = 210.0; // ds-ok: Map mode's list beside it (w-[210px])
 const NAME_MIN: f32 = 96.0; // ds-ok: ‹ name › takes this much before Compare and the arrow wrap to a second row
 const PRESET_MIN: f32 = 232.0; // ds-ok: the preset line's share of a rack's title bar before it wraps under the name
-const SHEET_W: f32 = 380.0; // ds-ok: the web's Save sheet is 420, this fits the card row
+const SHEET_W: f32 = crate::kit::theme::P_PANEL_LG;
 
 /// What the ··· of a macro or a rack's preset name opened.
 #[derive(Clone, Debug, PartialEq)]
@@ -274,8 +274,8 @@ impl DevicePanel {
                 .child(div().id(SharedString::from(format!("fx-preset-{rack_id}")))
                     .role(gpui::Role::Button).aria_label(SharedString::from(format!("Presets for rack: {}", name.clone().unwrap_or_else(|| "no preset".into()))))
                     .flex().flex_1().min_w_0().min_h(theme::sp(5.)).items_center().gap(theme::sp(1.)).px(theme::sp(1.)).py(px(theme::LINE_W))
-                    .text_size(px(theme::T_XS)).line_height(px(crate::panels::devices::LEAD_XS))
-                    .hover(|s| s.bg(theme::ca(theme::WHITE, 0.06))).active(|s| s.bg(theme::ca(theme::WHITE, 0.12)))
+                    .text_size(px(theme::T_XS)).line_height(px(crate::kit::theme::TS_LABEL.lead))
+                    .hover(|s| s.bg(theme::c(theme::HOVER))).active(|s| s.bg(theme::c(theme::PRESSED)))
                     .on_hover(crate::info::hover("Rack presets: ‹ and › step through them, the name lists them, Compare plays the preset as loaded, the arrow saves."))
                     .on_mouse_down(MouseButton::Left, move |ev: &MouseDownEvent, _, cx| {
                         cx.stop_propagation();
@@ -283,7 +283,7 @@ impl DevicePanel {
                         let _ = this2.update(cx, |p, cx| { p.presets.menu = Some((PMenu::Rack(id2.clone()), at)); cx.notify(); });
                     })
                     .child(div().min_w_0().text_color(theme::c(if name.is_some() { theme::FG } else { theme::FG_3 })).child(name.clone().unwrap_or_else(|| "No preset".into())))
-                    .child(icon::glyph(Icon::Chevron, 16).text_color(theme::c(theme::FG_2))))
+                    .child(icon::glyph(Icon::Chevron, crate::kit::theme::ICON).text_color(theme::c(theme::FG_2))))
                 .child(arrow(format!("fx-next-{rack_id}"), Icon::Chevron, -90.0, "Next rack preset", none).on_click(step(1))))
             .child(div().ml_auto().flex().flex_none().min_h(theme::sp(5.)).items_center().gap(theme::sp(0.5))
                 .child(tiny(format!("fx-compare-preset-{rack_id}"), "Compare", comparing, no_compare)
@@ -361,7 +361,7 @@ impl DevicePanel {
             let field = naming.as_ref().filter(|(_, k, _)| *k == n as i64).map(|(_, _, f)| f.clone());
             let label = div().id(SharedString::from(format!("fx-macro-name-{rid}-{n}"))).role(gpui::Role::Button)
                     .aria_label(SharedString::from(if mapping.is_some() { format!("Macro {}: {name}, map knobs to it", n + 1) } else { format!("Macro {}: {name}, what it turns; double-click renames", n + 1) }))
-                    .w_full().min_h(theme::sp(5.)).px(theme::sp(1.)).py(theme::sp(0.5)).rounded(px(theme::R1)).text_size(px(theme::T_XS)).line_height(px(crate::panels::devices::LEAD_XS)).text_center()
+                    .w_full().min_h(theme::sp(5.)).px(theme::sp(1.)).py(theme::sp(0.5)).rounded(px(theme::R1)).text_size(px(theme::T_XS)).line_height(px(crate::kit::theme::TS_LABEL.lead)).text_center()
                     .bg(theme::c(if picked { theme::ACCENT } else if m.maps.is_empty() { theme::FILL_2 } else { theme::FILL_3 }))
                     .text_color(theme::c(if picked { theme::WHITE } else if m.maps.is_empty() { theme::FG_3 } else { theme::FG }))
                     .on_mouse_down(MouseButton::Left, move |ev: &MouseDownEvent, window, cx| {
@@ -398,15 +398,15 @@ impl DevicePanel {
                         })
                         .cursor(gpui::CursorStyle::ResizeUpDown) // drag up or down
                         .child(canvas(|_, _, _| (), move |b, _, window, _| knob::paint(window, b, v, 0.0, false)).size(px(KNOB))))
-                    .child(div().flex_1().min_w_0().text_size(px(theme::T_XS)).line_height(px(crate::panels::devices::LEAD_XS)).text_color(theme::c(theme::FG)).line_clamp(2).child(text)))
+                    .child(div().flex_1().min_w_0().text_size(px(theme::T_XS)).line_height(px(crate::kit::theme::TS_LABEL.lead)).text_color(theme::c(theme::FG)).line_clamp(2).child(text)))
         }).collect::<Vec<_>>();
         let (this3, r3) = (this.clone(), rid.clone());
         div().id(SharedString::from(format!("fx-macros-{rid}"))).flex().flex_none().h_full().gap(theme::sp(2.)).p(theme::sp(1.5)).bg(theme::c(theme::FILL_2))
             .child(div().id(SharedString::from(format!("fx-macros-list-{rid}"))).flex().flex_col().flex_none().w(px(MACROS_W)).gap(theme::sp(1.5)).overflow_y_scroll()
                 .children(cells)
                 .children(next.map(|n| div().id(SharedString::from(format!("fx-macro-add-{rid}"))).role(gpui::Role::Button).aria_label("Add a macro")
-                    .flex().flex_none().items_center().justify_center().min_h(theme::sp(6.)).rounded(px(theme::R1)).border_1().border_dashed().border_color(theme::c(theme::FILL_4))
-                    .text_size(px(theme::T_XS)).text_color(theme::c(theme::FG_2)).hover(|s| s.bg(theme::ca(theme::WHITE, 0.06))).active(|s| s.bg(theme::ca(theme::WHITE, 0.12)))
+                    .flex().flex_none().items_center().justify_center().min_h(theme::sp(6.)).rounded(px(theme::R1)).border_1().border_dashed().border_color(crate::kit::line::outline())
+                    .text_size(px(theme::T_XS)).text_color(theme::c(theme::FG_2)).hover(|s| s.bg(theme::c(theme::HOVER))).active(|s| s.bg(theme::c(theme::PRESSED)))
                     .child("+ Macro")
                     .on_click(on(&this3, move |p, _, cx| {
                         let r = r3.clone();
@@ -437,8 +437,8 @@ impl DevicePanel {
                     pn.write(&format!("Unmap Macro {}", n + 1), cx, |e, tid| e.unmap_macro(tid, &r, n as i64, &k, &p));
                 }))))
         }).collect::<Vec<_>>();
-        div().flex().flex_col().flex_none().w(px(MAPS_W)).gap(theme::sp(1.5)).pl(theme::sp(2.)).border_l_1().border_color(theme::c(theme::EDGE))
-            .child(div().text_size(px(theme::T_XS)).line_height(px(16.8)).text_color(theme::c(theme::FG_2)) // ds-ok: the web's own leading and offsets here
+        div().flex().flex_col().flex_none().w(px(MAPS_W)).gap(theme::sp(1.5)).pl(theme::sp(2.)).border_l_1().border_color(crate::kit::line::edge_color())
+            .child(div().text_size(px(theme::T_XS)).line_height(px(theme::TS_BODY.lead)).text_color(theme::c(theme::FG_2))
                 .child(format!("Click a knob in this rack's plug-ins to map it to {name}. Click a mapped knob again to unmap it.")))
             .children(rows)
             .into_any_element()
@@ -637,9 +637,9 @@ impl DevicePanel {
             };
             let delete_name = if let Ask::Delete(id) = &ask { self.presets.store.get(id).map(|e| e.name.clone()) } else { None };
             let body = div().flex().flex_col().gap(theme::sp(2.5))
-                .children(delete_name.map(|n| div().text_size(px(theme::T_SM)).text_color(theme::c(theme::FG_2))
+                .children(delete_name.map(|n| div().text_size(px(theme::T_XS)).text_color(theme::c(theme::FG_2))
                     .child(format!("\"{n}\" goes from your presets. Racks and plug-ins already loaded with it keep their settings."))))
-                .when(!matches!(ask, Ask::Delete(_)), |d| d.child(sheet::field_row_to("Name", 90., &self.presets.name, div().w(theme::sp(60.)).child(self.presets.name.clone()), None, cx)))
+                .when(!matches!(ask, Ask::Delete(_)), |d| d.child(sheet::field_row_to("Name", 90., &self.presets.name, div().w(px(theme::P_PANEL_SM)).child(self.presets.name.clone()), None, cx)))
                 .when(matches!(ask, Ask::Save(_)), |d| d.child(sheet::field_row("Collections", 90., self.collections(cx), Some("Kept on this Mac, for every project.".into()))))
                 .child(div().flex().justify_end().gap(theme::sp(2.))
                     .child(Push::new("preset-cancel", "Cancel").on_click(on(&this, |p, _, cx| { p.presets.ask = None; cx.notify() })))

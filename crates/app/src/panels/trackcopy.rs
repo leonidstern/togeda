@@ -60,7 +60,7 @@ impl Render for TrackPickSheet {
                 })))
                 .child(div().text_size(px(theme::T_XS)).text_color(theme::c(theme::FG_3)).child(r.info.clone())));
         }
-        if self.rows.is_empty() { list = list.child(div().text_size(px(theme::T_SM)).text_color(theme::c(theme::FG_2)).child("It has no audio tracks.")); }
+        if self.rows.is_empty() { list = list.child(div().text_size(px(theme::T_XS)).text_color(theme::c(theme::FG_2)).child("It has no audio tracks.")); }
         let view = cx.entity().downgrade();
         let place = Seg::new("place", if self.place == Place::Time { "time" } else { "insert" }).fill()
             .item("time", "At Their Time").item("insert", "At the Insert Line")
@@ -73,14 +73,14 @@ impl Render for TrackPickSheet {
         let label = if self.busy { "Working…".to_string() } else if n == 0 { format!("{verb} Tracks") } else { format!("{verb} {n} {word}") };
         div().size_full().track_focus(&self.focus)
             .on_key_down(cx.listener(|_, ev: &gpui::KeyDownEvent, _, cx| if ev.keystroke.key == "escape" { cx.emit(PickEvent::Cancel) }))
-            .child(sheet::sheet(title, 420.0,
+            .child(sheet::sheet(title, theme::P_SHEET,
                 div().flex().flex_col().gap(theme::sp(2.5))
                     .child(list.scroll_bar("pick-rows"))
                     .when(!back, |d| d.child(sheet::field_row("Place", 40.0, place, None)))
                     .child(div().text_size(px(theme::T_XS)).text_color(theme::c(theme::FG_2)).child(if back {
                         "They come back at their own time as new tracks. A track that is still here comes back beside it with the version's name."
                     } else { "Sends go to returns with the same name here (up to 4). The audio is copied into this project's folder." }))
-                    .when(!self.error.is_empty(), |d| d.child(div().text_size(px(theme::T_SM)).text_color(theme::c(theme::DANGER)).child(self.error.clone())))
+                    .when(!self.error.is_empty(), |d| d.child(div().text_size(px(theme::T_XS)).text_color(theme::c(theme::DANGER)).child(self.error.clone())))
                     .child(div().flex().items_center().gap(theme::sp(2.))
                         .child(div().flex_1())
                         .child(Push::new("cancel", "Cancel").on_click(cx.listener(|_, _, _, cx| cx.emit(PickEvent::Cancel))))
@@ -135,14 +135,14 @@ impl Render for SaveSheet {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let n = self.plan.tracks.len();
         let view = cx.entity().downgrade();
-        sheet::sheet(format!("New Project from {n} {}", if n == 1 { "Track" } else { "Tracks" }), 420.0,
+        sheet::sheet(format!("New Project from {n} {}", if n == 1 { "Track" } else { "Tracks" }), theme::P_SHEET,
             div().flex().flex_col().gap(theme::sp(2.5))
                 .child(sheet::field_row_to("Name", 48.0, &self.name, div().flex_1().child(self.name.clone()), None, cx))
                 .when_some(self.range_text.clone(), |d, t| d.child(Checkbox::new("only-range", format!("Only {t} (the selection)"), self.only_range).on_toggle(move |on, _, cx| {
                     view.update(cx, |s, cx| { s.only_range = on; cx.notify(); }).ok();
                 })))
                 .child(div().text_size(px(theme::T_XS)).text_color(theme::c(theme::FG_2)).child(format!("{} It becomes a project of its own, with its own copy of the audio.", self.plan.summary)))
-                .when(!self.error.is_empty(), |d| d.child(div().text_size(px(theme::T_SM)).text_color(theme::c(theme::DANGER)).child(self.error.clone())))
+                .when(!self.error.is_empty(), |d| d.child(div().text_size(px(theme::T_XS)).text_color(theme::c(theme::DANGER)).child(self.error.clone())))
                 .child(div().flex().items_center().gap(theme::sp(2.))
                     .child(div().flex_1())
                     .child(Push::new("cancel", "Cancel").on_click(cx.listener(|_, _, _, cx| cx.emit(SaveEvent::Cancel))))

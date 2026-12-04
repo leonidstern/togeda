@@ -7,6 +7,8 @@ pub fn run() -> anyhow::Result<()> {
     LAUNCH.set(Instant::now()).ok();
     #[cfg(feature = "native")]
     macshell::mac::mark("run start");
+    // The theme this Mac keeps (Togeda Settings › General › Theme), before anything draws.
+    crate::kit::theme::load_theme();
     let args: Vec<String> = std::env::args().skip(1).collect();
     let mut spec = "synthetic:100x50".to_string();
     let mut app_data = session::default_data_dir();

@@ -227,7 +227,7 @@ pub struct Overlay {
 #[derive(Clone)]
 pub struct PinOv { pub thread: String, pub row: Option<usize>, pub beat: f64, pub dx: f32, pub color: u32, pub resolved: bool, pub open: bool }
 /// A dot's radius, px.
-pub const PIN_R: f32 = 5.0;
+pub const PIN_R: f32 = crate::kit::theme::P_PIN;
 
 /// A volume or pan box held on a track header: the track, which box, its value (dB or pan) and the pointer's y at the start.
 #[derive(Clone)]

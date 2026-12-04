@@ -107,18 +107,18 @@ impl RenderOnce for Select {
             .when(!self.fit, |d| d.w(px(self.width)))
             .map(|d| if self.small {
                 // web: h-ctl-xs rounded-1 gap-1 pl-1 pr-0.5 text-micro
-                d.h(px(theme::H_CTL_XS)).gap(px(4.)).pl(px(4.)).pr(px(2.)).rounded(px(theme::R1)).text_size(px(theme::T_MICRO))
+                d.h(px(theme::H_CTL_XS)).gap(px(theme::SPACE_TIGHT)).pl(px(4.)).pr(px(2.)).rounded(px(theme::R1)).text_size(px(theme::T_MICRO))
             } else {
                 // web: h-ctl rounded-2 gap-1.5 pl-2 pr-1, the value Medium
-                d.h(px(theme::H_CTL)).gap(px(4.)).pl(px(6.)).pr(px(2.)).rounded(px(theme::R2)).text_size(px(theme::T_XS))
+                d.h(px(theme::H_CTL)).gap(px(theme::SPACE_TIGHT)).pl(px(6.)).pr(px(2.)).rounded(px(theme::R2)).text_size(px(theme::T_XS))
             })
             .bg(theme::c(theme::FILL_3))
             .text_color(theme::c(theme::FG))
             .whitespace_nowrap()
-            .when(self.disabled, |d| d.opacity(0.4))
+            .when(self.disabled, |d| d.opacity(theme::O_DISABLED))
             .when_some(self.prefix.clone(), |d, p| d.child(div().flex_none().text_color(theme::c(theme::FG_2)).child(p)))
             .child(div().flex_1().when(!self.small, |d| d.font_weight(gpui::FontWeight::MEDIUM)).child(label))
-            .child(super::icon::glyph(super::icon::Icon::UpDown, 16).size(px(if self.small { 12. } else { 16. })).text_color(theme::c(theme::FG_2)))
+            .child(super::icon::glyph(super::icon::Icon::UpDown, crate::kit::theme::ICON).size(px(if self.small { 12. } else { 16. })).text_color(theme::c(theme::FG_2)))
             .child(gpui::canvas(move |b, _, _| area.set(Some(b)), |_, _, _, _| {}).absolute().top_0().left_0().size_full())
             .when(!self.disabled, |d| d.on_action(move |_: &super::focus::Press, w, cx| opener(w, cx)))
             .when(!self.disabled, |d| d.on_click(move |_, w, cx| opener2(w, cx)))

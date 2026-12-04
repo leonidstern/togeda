@@ -46,7 +46,7 @@ fn palette(lab: &mut Lab, label: &str, cols: [u32; 10]) -> AnyElement {
         clips = clips.child(super::waves::draw(super::waves::shown(super::waves::clip(&id, names[i % names.len()], Some(s)), c, Some(s)), theme::H_TRACK * 1.4, theme::H_TRACK - 2.0));
     }
     div().flex().flex_col().gap(theme::sp(1.)).pb(theme::sp(3.)).border_b_1().border_color(theme::c(theme::FILL_2))
-        .child(div().text_size(px(theme::T_SM)).text_color(theme::c(theme::FG_2)).child(format!("{label}{}", if low > 0 { format!(" · {low} under 4.5:1 (!)") } else { String::new() })))
+        .child(div().text_size(px(theme::T_XS)).text_color(theme::c(theme::FG_2)).child(format!("{label}{}", if low > 0 { format!(" · {low} under 4.5:1 (!)") } else { String::new() })))
         .child(sw).child(clips).into_any_element()
 }
 

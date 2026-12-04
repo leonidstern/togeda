@@ -252,7 +252,7 @@ impl Timeline {
     fn tb_value(&self, f: Field, cx: &gpui::App) -> String { self.tb_text(f, cx).trim_end_matches(" BPM").to_string() }
     pub(super) fn tb_open(&mut self, f: Field, window: &mut Window, cx: &mut Context<Self>) {
         let (label, value) = (match f { Field::Position => "Position", Field::Bpm => "Tempo in BPM", Field::Sig => "Signature, as 7/8", Field::LoopStart => "Loop start", Field::LoopLen => "Loop length" }, self.tb_value(f, cx));
-        let size = match f { Field::Position => theme::T_TITLE, Field::Bpm | Field::Sig => theme::T_BASE, _ => theme::T_SM };
+        let size = match f { Field::Position | Field::Bpm | Field::Sig => theme::T_BASE, _ => theme::T_XS };
         let field = cx.new(|cx| { let mut t = TextField::new(label, cx); t.inline(size, 24.0, true); t.digits = true; t.set_text(value, cx); t.select_whole(cx); t });
         self._subs.push(cx.subscribe(&field, move |this: &mut Self, _, ev: &FieldEvent, cx| {
             match ev {
@@ -343,8 +343,8 @@ impl Timeline {
         let mut left = gpui::div().flex_1().flex_basis(gpui::relative(0.)).min_w_0().overflow_hidden().flex().items_center().gap(gap)
             .child(info::tip(
                 gpui::div().id("sidebar-toggle").flex_none().flex().items_center().justify_center().w(theme::sp(8.)).h(px(theme::H_CTL)).rounded(px(theme::R2))
-                    .hover(|s| s.bg(theme::ca(theme::WHITE, 0.06))).active(|s| s.bg(theme::ca(theme::WHITE, 0.12)))
-                    .child(icon::glyph(Icon::Sidebar, 20).text_color(theme::c(if self.browser_open { theme::FG } else { theme::FG_2 })))
+                    .hover(|s| s.bg(theme::c(theme::HOVER))).active(|s| s.bg(theme::c(theme::PRESSED)))
+                    .child(icon::glyph(Icon::Sidebar, crate::kit::theme::ICON_LG).text_color(theme::c(if self.browser_open { theme::FG } else { theme::FG_2 })))
                     .on_click(cx.listener(|_, _, _, cx| cx.emit(ToolbarEvent::Browser))),
                 "Show or Hide Browser",
             ))
@@ -355,7 +355,7 @@ impl Timeline {
         // A project whose file can't be written where it is (deeper recs 9): said here, File › Save a Copy… keeps it.
         if let Some(why) = self.doc.as_ref().and_then(|d| d.read(cx).edit.read_only().map(str::to_string)) {
             left = left.child(info::tip(
-                gpui::div().id("read-only").flex_none().text_size(px(theme::T_SM)).text_color(theme::c(theme::FG_2)).child("Read-only"),
+                gpui::div().id("read-only").flex_none().text_size(px(theme::T_XS)).text_color(theme::c(theme::FG_2)).child("Read-only"),
                 format!("Read-only: {why}. Edits aren't saved; File › Save a Copy… keeps them."),
             ));
         }
@@ -414,7 +414,7 @@ impl Timeline {
             // The loop is the arrangement's: the Session View hides it but keeps its room, so the position doesn't jump on Tab.
             let mut lp = icon::seg("loop").when(session, |d| d.invisible());
             if fold < 4 { lp = lp.child(self.loop_field(Field::LoopStart, cx)); }
-            lp = lp.child(marked(commands::keys_said(icon::seg_button_said("loop-toggle", Icon::Loop, "Loop", self.looped.heard().then_some(theme::ACCENT), if self.looped.heard() { theme::WHITE } else { theme::FG }, "Loop On or Off (L)"), "Loop Playback"), "loop")
+            lp = lp.child(marked(commands::keys_said(icon::seg_button_said("loop-toggle", Icon::Loop, "Loop", self.looped.heard().then_some(theme::ACCENT), if self.looped.heard() { theme::ON_ACCENT } else { theme::FG }, "Loop On or Off (L)"), "Loop Playback"), "loop")
                 .on_click(cx.listener(|this, _, _, cx| { if this.midi_map_pick("loop", cx) { return; } this.loop_selection(cx) })));
             if fold < 4 { lp = lp.child(self.loop_field(Field::LoopLen, cx)); }
             centre = centre.child(lp);
@@ -435,8 +435,8 @@ impl Timeline {
             if picture {
                 if let Some(tc) = self.picture_tc(cx) {
                     centre = centre.child(info::tip(gpui::div().id("timecode").flex_none().flex().items_center().h(px(theme::H_CTL)).px(theme::sp(2.5)).rounded(px(theme::R2))
-                        .bg(theme::c(theme::PAGE)).border_1().border_color(theme::c(theme::FILL_2))
-                        .text_size(px(theme::T_TITLE)).font_weight(gpui::FontWeight::MEDIUM).text_color(theme::c(theme::WARNING)).whitespace_nowrap().child(tc),
+                        .bg(theme::c(theme::PAGE)).border_1().border_color(crate::kit::line::clear())
+                        .text_size(px(theme::T_BASE)).font_weight(gpui::FontWeight::MEDIUM).text_color(theme::c(theme::WARNING)).whitespace_nowrap().child(tc),
                         "Timecode of the picture at the playhead. Go to Timecode: Option+G"));
                 }
             }
@@ -486,8 +486,9 @@ impl Timeline {
             .bg(theme::c(theme::FILL_2))
             // D4 (Leo 2026-12-02): the line under the toolbar debossed, a half-strength edge with a light hairline under it.
             .border_b_1()
-            .border_color(theme::ca(theme::EDGE, 0.5))
-            .shadow(vec![gpui::BoxShadow { color: theme::ca(theme::WHITE, 0.06), offset: gpui::point(px(0.0), px(0.5)), blur_radius: px(0.0), spread_radius: px(0.0), inset: false }]) // ds-ok: one Retina pixel of light under the edge
+            .border_color(crate::kit::line::clear())
+            .relative()
+            .child(crate::kit::line::edge(crate::kit::line::Side::Bottom))
             .text_size(px(theme::T_BASE))
             .text_color(theme::c(theme::FG))
             .map(|d| super::shell::title_bar(d, &self.chrome_move))
@@ -505,7 +506,7 @@ impl Timeline {
         let text = self.tb_text(f, cx);
         info::tip(
             gpui::div().id(("tb-field", idx)).flex_none().flex().items_center().justify_center().w(px(50.)).h(theme::sp(6.)).rounded(px(theme::R1)) // ds-ok: the web loop field is 50 px
-                .text_size(px(theme::T_SM)).font_weight(gpui::FontWeight::MEDIUM).whitespace_nowrap().cursor_text()
+                .text_size(px(theme::T_XS)).font_weight(gpui::FontWeight::MEDIUM).whitespace_nowrap().cursor_text()
                 .text_color(theme::c(if self.looped.on { theme::FG } else { theme::FG_2 })).child(text)
                 .on_click(cx.listener(move |this, _, window, cx| this.tb_open(f, window, cx))),
             words,
@@ -577,9 +578,9 @@ impl Timeline {
                     // VoiceOver reads it as it comes without moving the focus: a status, an error as an alert.
                     gpui::div().id("toast").role(if err { gpui::Role::Alert } else { gpui::Role::Status }).aria_label(text.clone())
                         .on_hover(cx.listener(|t, over: &bool, _, _| t.tb.toast_over = *over))
-                        .max_w(px(560.)).flex().items_center().gap(theme::sp(3.)).px(theme::sp(3.5)).py(theme::sp(2.)) // ds-ok: the web toast is at most 560 px
-                        .rounded(px(theme::R2)).bg(theme::c(theme::FILL_2_SOLID)).border_1().border_color(theme::c(if err { theme::DANGER } else { theme::FILL_2 }))
-                        .shadow(theme::shadow_pop()).text_size(px(theme::T_SM)).text_color(theme::c(theme::FG)).occlude()
+                        .max_w(px(560.)).flex().items_center().gap(theme::sp(3.)).px(theme::sp(3.)).py(theme::sp(2.)) // ds-ok: the web toast is at most 560 px
+                        .rounded(px(theme::R2)).bg(theme::c(theme::FILL_2_SOLID)).border_1().border_color(if err { theme::c(theme::DANGER) } else { crate::kit::line::clear() })
+                        .shadow(theme::shadow_pop()).text_size(px(theme::T_XS)).text_color(theme::c(theme::FG)).occlude()
                         .when(err, |d| d.child(gpui::div().flex_none().size(theme::sp(2.)).rounded_full().bg(theme::c(theme::DANGER))))
                         .child(gpui::div().min_w_0().child(text))
                         .when(err, |d| d.child(kit::Push::new("toast-ok", "OK").small().on_click(cx.listener(|t, _, _, cx| {

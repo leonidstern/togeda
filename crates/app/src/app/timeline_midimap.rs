@@ -24,7 +24,7 @@ use std::collections::{BTreeSet, HashMap};
 use std::rc::Rc;
 
 /// The MIDI menu's width (the Audio menu's frame).
-pub const MENU_W: f32 = 420.0;
+pub const MENU_W: f32 = crate::kit::theme::P_SHEET;
 
 /// The map's state in the window.
 #[derive(Default)]
@@ -62,10 +62,10 @@ pub struct MapUi {
 /// A mappable control drawn by the GPUI tree in Map mode (Live's): tinted in the accent, outlined while picked, and once
 /// mapped its words ("1/N 36") over it on a solid ground, so the control under them never shows through.
 pub(crate) fn mark_tint<E: Styled + ParentElement + FluentBuilder>(e: E, picked: bool, text: Option<&str>) -> E {
-    e.bg(theme::ca(theme::ACCENT, if picked { 0.55 } else { 0.25 }))
+    e.bg(theme::c(if picked { theme::ACCENT_STRONG } else { theme::ACCENT_PICK }))
         .when(picked, |d| d.border_1().border_color(theme::c(theme::ACCENT)))
         .when_some(text.map(str::to_string), |d, t| d.child(div().absolute().inset_0().rounded(px(theme::R1)).bg(theme::c(theme::FILL_3_SOLID))
-            .child(div().size_full().flex().items_center().justify_center().rounded(px(theme::R1)).bg(theme::ca(theme::ACCENT, if picked { 0.55 } else { 0.35 }))
+            .child(div().size_full().flex().items_center().justify_center().rounded(px(theme::R1)).bg(theme::c(if picked { theme::ACCENT_STRONG } else { theme::ACCENT_PICK }))
                 .text_size(px(theme::T_MICRO)).text_color(theme::c(theme::FG)).whitespace_nowrap().child(t))))
 }
 
@@ -430,7 +430,7 @@ impl Timeline {
         };
         let word = |s: &str| div().child(s.to_string()).into_any_element();
         let mut table = div().id("mapping-browser-rows").flex().flex_col()
-            .child(cols([word("Path"), word("Name"), word("Ch"), word("Control"), word("Min"), word("Max")], true).border_b_1().border_color(theme::c(theme::FILL_2)));
+            .child(cols([word("Path"), word("Name"), word("Ch"), word("Control"), word("Min"), word("Max")], true).border_b_1().border_color(crate::kit::line::clear()).relative().child(crate::kit::line::edge(crate::kit::line::Side::Bottom)));
         if list.is_empty() { table = table.child(div().px(theme::sp(1.)).py(theme::sp(1.)).child(small("No mappings yet.", theme::FG_3))); }
         for m in &list {
             let picked = row_sel.as_deref() == Some(m.id.as_str());
@@ -449,7 +449,7 @@ impl Timeline {
             let id = m.id.clone();
             let row = cols([word(&path), word(&name), word(&(m.src.ch + 1).to_string()), word(&mm::control_col(&m.src)), lo, hi], false)
                 .id(gpui::SharedString::from(format!("mm-row-{}", m.id))).rounded(px(theme::R1))
-                .when(picked, |d| d.bg(theme::ca(theme::ACCENT, 0.35)))
+                .when(picked, |d| d.bg(theme::c(theme::ACCENT_PICK)))
                 .when(!picked && last.as_deref() == Some(m.id.as_str()), |d| d.bg(theme::c(theme::FILL_2)))
                 .on_mouse_down(MouseButton::Left, cx.listener(move |t, _, window, cx| {
                     t.midimap.row = Some(id.clone());

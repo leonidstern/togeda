@@ -116,11 +116,11 @@ fn paint_item(f: &Frame, l: &Layout, it: &Item, ox: f32, oy: f32, window: &mut W
                 Some(closed) => { fold_chevron(window, R::new(r.x, r.y, FOLD_W, r.h - 2.0), closed, ox, oy); FOLD_W - 4.0 }
                 None => 0.0,
             };
-            label(window, cx, &col.name, r.inset(lead, 0.0, 0.0, 2.0), ox, oy, theme::T_SM, theme::FG, TextAlign::Left, false);
+            label(window, cx, &col.name, r.inset(lead, 0.0, 0.0, 2.0), ox, oy, theme::T_XS, theme::FG, TextAlign::Left, false);
         }
         Hit::AddReturn => {
             toggle::boxed(window, bnd, theme::c(theme::PAGE), Some(theme::c(theme::FILL_2_SOLID)));
-            label(window, cx, "+ Return", r, ox, oy, theme::T_SM, theme::FG_2, TextAlign::Center, false);
+            label(window, cx, "+ Return", r, ox, oy, theme::T_XS, theme::FG_2, TextAlign::Center, false);
         }
         Hit::MainHead => {
             if f.overriding {
@@ -132,7 +132,7 @@ fn paint_item(f: &Frame, l: &Layout, it: &Item, ox: f32, oy: f32, window: &mut W
                 // The scenes column's head, like a track's (Leo 2026-12-02, SC6 on the lab): "Scenes" over a thin grey
                 // line. Launch Quantize is in the toolbar, as the web's (it stays over Session View).
                 window.paint_quad(fill(rb(R::new(r.x, r.y + r.h - 2.0, r.w, 2.0), ox, oy), theme::c(theme::FILL_4_SOLID)));
-                label(window, cx, "Scenes", r.inset(0.0, 0.0, 0.0, 2.0), ox, oy, theme::T_SM, theme::FG, TextAlign::Left, false);
+                label(window, cx, "Scenes", r.inset(0.0, 0.0, 0.0, 2.0), ox, oy, theme::T_XS, theme::FG, TextAlign::Left, false);
             }
         }
         Hit::Blank(_) => {}
@@ -151,30 +151,30 @@ fn paint_item(f: &Frame, l: &Layout, it: &Item, ox: f32, oy: f32, window: &mut W
             let focused = f.focus == Some((None, *i));
             let color = theme::TRACK[project::KEPT[*i % project::KEPT.len()] as usize];
             window.paint_quad(gpui::quad(bnd, gpui::Corners::all(px(theme::R1)), theme::c(color), gpui::Edges::default(), gpui::transparent_black(), gpui::BorderStyle::Solid));
-            tri(window, r.x + ox + 5.0, r.y + oy + r.h / 2.0 - 3.5, 7.0, theme::c(theme::PAGE));
+            tri(window, r.x + ox + 5.0, r.y + oy + r.h / 2.0 - 3.5, 7.0, theme::c(theme::LABEL));
             let name = match f.scenes[*i].as_str() { "" => (i + 1).to_string(), n => n.to_string() };
             let name = fit(window, &name, theme::T_MICRO, false, r.w - 20.0);
-            toggle::text(window, cx, &name, r.x + ox + 15.0, r.y + oy + (r.h - theme::T_MICRO - 4.0) / 2.0, theme::T_MICRO, Hsla { a: 0.45, ..theme::c(theme::PAGE) }, TextAlign::Left, false);
+            toggle::text(window, cx, &name, r.x + ox + 15.0, r.y + oy + (r.h - theme::T_MICRO - 4.0) / 2.0, theme::T_MICRO, Hsla { a: 0.45, ..theme::c(theme::LABEL) }, TextAlign::Left, false);
             if focused { window.paint_quad(gpui::quad(bnd, gpui::Corners::all(px(theme::R1)), gpui::transparent_black(), gpui::Edges::all(px(theme::RING_W)), theme::c(theme::ACCENT), gpui::BorderStyle::Solid)); }
         }
         Hit::AddScene => {
             toggle::boxed(window, bnd, theme::c(theme::PAGE), Some(theme::c(theme::FILL_2_SOLID)));
-            label(window, cx, "Add Scene", r.inset(4.0, 0.0, 0.0, 0.0), ox, oy, theme::T_SM, theme::FG_2, TextAlign::Left, false);
+            label(window, cx, "Add Scene", r.inset(4.0, 0.0, 0.0, 0.0), ox, oy, theme::T_XS, theme::FG_2, TextAlign::Left, false);
         }
         Hit::Stop(c) => {
             let on = f.play.get(c).is_some_and(|p| p.playing.is_some());
             toggle::boxed(window, bnd, theme::c(theme::FILL_2_SOLID), None);
             let sq = R::new(r.x + r.w / 2.0 - 20.0, r.y + r.h / 2.0 - 4.0, 8.0, 8.0);
             toggle::boxed(window, rb(sq, ox, oy), theme::c(if on { theme::LEVEL } else { theme::FG_2 }), None);
-            toggle::text(window, cx, "Stop", sq.x + 14.0 + ox, r.y + oy + (r.h - theme::T_SM - 4.0) / 2.0, theme::T_SM, theme::c(if on { theme::FG } else { theme::FG_2 }), TextAlign::Left, false);
+            toggle::text(window, cx, "Stop", sq.x + 14.0 + ox, r.y + oy + (r.h - theme::T_XS - 4.0) / 2.0, theme::T_XS, theme::c(if on { theme::FG } else { theme::FG_2 }), TextAlign::Left, false);
         }
         Hit::StopAll => {
             toggle::boxed(window, bnd, theme::c(theme::FILL_2_SOLID), None);
             toggle::boxed(window, rb(R::new(r.x + 10.0, r.y + r.h / 2.0 - 4.0, 8.0, 8.0), ox, oy), theme::c(theme::FG_2), None);
-            label(window, cx, "Stop All Clips", r.inset(18.0, 0.0, 0.0, 0.0), ox, oy, theme::T_SM, theme::FG, TextAlign::Left, false);
+            label(window, cx, "Stop All Clips", r.inset(18.0, 0.0, 0.0, 0.0), ox, oy, theme::T_XS, theme::FG, TextAlign::Left, false);
         }
         Hit::Grip => {
-            window.paint_quad(fill(rb(R::new(r.x, r.y, r.w, 1.0), ox, oy), theme::c(theme::EDGE)));
+            window.paint_quad(fill(rb(R::new(r.x, r.y, r.w, 1.0), ox, oy), theme::c(theme::LINE_EDGE)));
         }
         Hit::Strip(c, compact) => paint_strip(f, l, *c, *compact, r, ox, oy, window, cx),
     }
@@ -199,7 +199,7 @@ fn paint_slot(f: &Frame, c: usize, scene: Option<usize>, r: R, ox: f32, oy: f32,
     // A clip is a bar in its track's color with its name small and quiet, as the timeline's clip names (Leo
     // 2026-12-02, S5c on the lab); the launch triangle lights green while it plays and blinks while it waits.
     window.paint_quad(gpui::quad(bnd, gpui::Corners::all(px(theme::R1)), theme::c(col.color), gpui::Edges::default(), gpui::transparent_black(), gpui::BorderStyle::Solid));
-    let ink = theme::PAGE; // every track color takes the page's dark text (design/tokens.json)
+    let ink = theme::LABEL; // every track color takes the page's dark text (design/tokens.json)
     let ts = f.play.get(&c).cloned().unwrap_or_default();
     let mine = ts.playing.as_deref() == Some(k.id.as_str());
     let waiting = ts.pending.as_deref() == Some(k.id.as_str());
@@ -322,7 +322,7 @@ fn paint_strip(f: &Frame, _l: &Layout, c: Option<usize>, compact: bool, r: R, ox
             }
             Part::Activator => toggle::activator(window, cx, rb(b, ox, oy), &col.unwrap().label, !col.unwrap().mute, !f.editable),
             Part::Solo => toggle::solo(window, cx, rb(b, ox, oy), f.solo.contains(id), col.unwrap().safe),
-            Part::Name => label(window, cx, "Main", b, ox, oy, theme::T_SM, theme::FG, if compact { TextAlign::Left } else { TextAlign::Center }, true),
+            Part::Name => label(window, cx, "Main", b, ox, oy, theme::T_XS, theme::FG, if compact { TextAlign::Left } else { TextAlign::Center }, true),
             Part::Fader => {
                 if compact {
                     meter::paint(window, rb(b, ox, oy), (meter.0, meter.1));

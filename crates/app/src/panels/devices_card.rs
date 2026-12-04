@@ -12,15 +12,16 @@ use editor_core::picture::{self as pic, Picture};
 
 /// A knob's column on a card (TrackView.tsx: `cols * 56 + 12`).
 /// Two-line words in 11 px (the web's leading-[13px]).
-pub const LEAD_XS: f32 = 13.0; // ds-ok: the web's leading for 11 px names and values
-pub const COL_W: f32 = 56.0; // ds-ok: a knob's column, as the web's card
-const KNOB_W: f32 = 52.0; // ds-ok: the knob cell (Knob.tsx w-[52px])
-const KNOB_BOX: f32 = 28.0; // ds-ok: the knob's hit box (size-7), its face 26 px
-const METER_W: f32 = 9.0; // ds-ok: in and out bars down a running device's right edge (meters.tsx w-[9px])
-pub const STRIP_W: f32 = 22.0; // ds-ok: a folded device, Live's strip
-const STRIP_LEAD: f32 = 16.0; // ds-ok: a line of the strip's name (leading-[16px])
+pub const LEAD_XS: f32 = theme::TS_LABEL.lead;
+pub const COL_W: f32 = crate::kit::theme::P_KNOB_COL;
+// A knob with its words, inside its column.
+const KNOB_W: f32 = crate::kit::theme::P_KNOB_COL - 2.0 * crate::kit::theme::SPACE_INLINE;
+const KNOB_BOX: f32 = crate::kit::theme::P_KNOB_BOX;
+const METER_W: f32 = crate::kit::theme::P_METER;
+pub const STRIP_W: f32 = crate::kit::theme::P_STRIP;
+const STRIP_LEAD: f32 = theme::TS_BODY.lead; // a line of the strip's name
 const STRIP_ROOM: f32 = 214.0; // ds-ok: room for the name down a strip under its switch and arrow
-pub const VIEW_W: f32 = 22.0; // ds-ok: a rack's view column
+pub const VIEW_W: f32 = crate::kit::theme::P_STRIP;
 
 /// A card's columns of knobs (TrackView.tsx `cols`): a kit's pads 9, a picture, Configure or gear 4, else as many as it
 /// shows, three to four.
@@ -33,8 +34,8 @@ pub fn card_w(cols: usize, metered: bool) -> f32 { cols as f32 * COL_W + if mete
 pub fn arrow(id: impl Into<SharedString>, g: Icon, turn: f32, label: &str, disabled: bool) -> gpui::Stateful<gpui::Div> {
     crate::info::tip(div().id(gpui::ElementId::Name(id.into())), label).role(gpui::Role::Button).aria_label(SharedString::from(label.to_string()))
         .flex().flex_none().items_center().justify_center().size(theme::sp(5.))
-        .when(disabled, |d| d.opacity(0.4))
-        .when(!disabled, |d| d.hover(|s| s.bg(theme::ca(theme::WHITE, 0.06))).active(|s| s.bg(theme::ca(theme::WHITE, 0.12))))
+        .when(disabled, |d| d.opacity(theme::O_DISABLED))
+        .when(!disabled, |d| d.hover(|s| s.bg(theme::c(theme::HOVER))).active(|s| s.bg(theme::c(theme::PRESSED))))
         .child(icon::turned(g, 16, turn).flex_none().text_color(theme::c(theme::FG_2)))
 }
 /// The web's `tiny` button: 18 px, words in 11 px, a 1 px corner.
@@ -46,14 +47,14 @@ pub fn tiny_said(id: impl Into<SharedString>, label: &str, lit: bool, disabled: 
     crate::info::tip(div().id(gpui::ElementId::Name(id.into())), words).role(gpui::Role::Button).aria_label(SharedString::from(label.to_string()))
         .flex().flex_none().items_center().h(px(theme::H_CTL_XS)).px(theme::sp(1.5)).rounded(px(theme::R1))
         .text_size(px(theme::T_XS)).line_height(px(theme::T_XS))
-        .bg(theme::c(if lit { theme::ACCENT } else { theme::FILL_3 })).text_color(theme::c(if lit { theme::WHITE } else { theme::FG }))
-        .when(disabled, |d| d.opacity(0.4))
+        .bg(theme::c(if lit { theme::ACCENT } else { theme::FILL_3 })).text_color(theme::c(if lit { theme::ON_ACCENT } else { theme::FG }))
+        .when(disabled, |d| d.opacity(theme::O_DISABLED))
         .child(label.to_string())
 }
 /// "Off", "approx." beside a name.
 pub fn chip(s: &str) -> impl IntoElement {
-    div().flex_none().px(theme::sp(1.)).border_1().border_color(theme::c(theme::FILL_4)).text_size(px(theme::T_MICRO))
-        .line_height(px(14.0)).font_weight(FontWeight::NORMAL).text_color(theme::c(theme::FG_2)).child(s.to_string()) // ds-ok: the web's own leading and offsets here
+    div().flex_none().px(theme::sp(1.)).border_1().border_color(crate::kit::line::clear()).bg(theme::c(theme::FILL_3)).text_size(px(theme::T_MICRO))
+        .line_height(px(theme::TS_LABEL.lead)).font_weight(FontWeight::NORMAL).text_color(theme::c(theme::FG_2)).child(s.to_string())
 }
 
 /// Live's device switch: a filled 10 px square while on, an outline while off; dimmed while it doesn't run here.
@@ -63,7 +64,7 @@ pub fn dev_switch(id: String, on: bool, name: &str, dim: bool) -> gpui::Stateful
         .aria_label(SharedString::from(if on { format!("Turn off {name}") } else { format!("Turn on {name}") }))
         .aria_toggled(if on { gpui::Toggled::True } else { gpui::Toggled::False })
         .flex().flex_none().items_center().justify_center().size(theme::sp(5.))
-        .child(div().size(theme::sp(2.5)).map(|d| if on { d.bg(theme::c(theme::ACCENT)).when(dim, |d| d.opacity(0.5)) } else { d.border_1().border_color(theme::c(theme::FG_3)) }))
+        .child(div().size(theme::sp(2.5)).map(|d| if on { d.bg(theme::c(theme::ACCENT)).when(dim, |d| d.opacity(theme::O_DIM)) } else { d.border_1().border_color(theme::c(theme::FG_3)) })) // ds-ok: an empty dot, drawn as a ring
 }
 
 /// A knob's name over a picture device: Live-short ("Band 2 Frequency" is "Freq").
@@ -165,7 +166,7 @@ impl DevicePanel {
         // A unit holds one line of name and one of value (56 pt: 13 + 1 + 28 + 1 + 13); a row's cell wraps to two.
         // A long name in a unit is a size smaller (a 56 pt cell holds about 10 letters at 10 pt).
         let small = !row && !large && label.chars().count() > 8;
-        let name = div().w_full().text_size(px(if small { theme::T_MICRO } else { theme::T_XS })).line_height(px(crate::panels::devices::LEAD_XS)).text_color(theme::c(theme::FG_3)).text_center()
+        let name = div().w_full().text_size(px(if small { theme::T_MICRO } else { theme::T_XS })).line_height(px(crate::kit::theme::TS_LABEL.lead)).text_color(theme::c(theme::FG_3)).text_center()
             .map(|d| if row { d.line_clamp(2) } else { d.whitespace_nowrap().overflow_hidden() }).child(label);
         let (kbox, kface) = if large { (KNOB_BOX * 2.0, KNOB_SIZE * 2.0) } else { (KNOB_BOX, KNOB_SIZE) };
         let cell = div().relative().flex().flex_col().items_center().map(|d| if row { d.gap(theme::sp(0.5)).w(px(KNOB_W)) } else { d.gap(px(theme::LINE_W)).w_full() }).child(name);
@@ -173,9 +174,9 @@ impl DevicePanel {
             let on = v >= 0.5;
             cell.child(crate::info::tip(div().id(SharedString::from(format!("fx-knob-{}-{}", key, k.i))), format!("{}: {}. Click to switch it.", k.name, if on { "on" } else { "off" })).role(gpui::Role::Switch)
                 .aria_label(SharedString::from(k.name.clone())).aria_toggled(if on { gpui::Toggled::True } else { gpui::Toggled::False })
-                .min_h(theme::sp(4.)).max_w_full().px(theme::sp(1.5)).py(theme::sp(0.5)).border_1().text_size(px(theme::T_MICRO)).line_height(px(11.0)).text_center() // ds-ok: the web's own leading and offsets here
-                .map(|d| if on { d.bg(theme::c(theme::ACCENT)).border_color(theme::c(theme::ACCENT)).text_color(theme::c(theme::WHITE)) } else { d.bg(theme::c(theme::FILL_3)).border_color(crate::kit::groove::clear()).text_color(theme::c(theme::FG)) }).rounded(px(theme::R1)) // P-b: off on fill-3, no frame
-                .when(!running, |d| d.opacity(0.6))
+                .min_h(theme::sp(4.)).max_w_full().px(theme::sp(1.5)).py(theme::sp(0.5)).border_1().text_size(px(theme::T_MICRO)).line_height(px(theme::TS_CAPTION.lead)).text_center()
+                .map(|d| if on { d.bg(theme::c(theme::ACCENT)).border_color(theme::c(theme::ACCENT)).text_color(theme::c(theme::ON_ACCENT)) } else { d.bg(theme::c(theme::FILL_3)).border_color(crate::kit::groove::clear()).text_color(theme::c(theme::FG)) }).rounded(px(theme::R1)) // P-b: off on fill-3, no frame
+                .when(!running, |d| d.opacity(theme::O_DIM))
                 .child(if text.is_empty() { if on { "On".to_string() } else { "Off".to_string() } } else { text.clone() })
                 .when(running || mapping, |d| d.on_mouse_down(MouseButton::Left, cx.listener(move |p, ev: &MouseDownEvent, _, cx| {
                     cx.stop_propagation();
@@ -202,25 +203,25 @@ impl DevicePanel {
                         cx.stop_propagation();
                         p.knob_down(&tid, &slot2, &k2, f32::from(ev.position.y), ev.modifiers.alt || ev.click_count >= 2, cx)
                     }))))
-                .child(div().w_full().text_size(px(if large { theme::T_BASE } else { theme::T_XS })).line_height(px(crate::panels::devices::LEAD_XS)).text_color(theme::c(theme::FG)).text_center()
+                .child(div().w_full().text_size(px(if large { theme::T_BASE } else { theme::T_XS })).line_height(px(crate::kit::theme::TS_LABEL.lead)).text_color(theme::c(theme::FG)).text_center()
                     .map(|d| if row { d.line_clamp(2) } else { d.whitespace_nowrap().overflow_hidden() }).child(text))
         };
         // Which macro turns it, as Live's badge.
-        let cell = cell.children(macro_.map(|(n, lit)| div().absolute().top(px(15.0)).right(px(-4.0)).px(theme::sp(0.5)).text_size(px(theme::T_MICRO)).line_height(px(12.0)) // ds-ok: the web's own leading and offsets here
-            .bg(theme::c(if lit { theme::ACCENT } else { theme::FILL_3 })).text_color(theme::c(if lit { theme::WHITE } else { theme::FG_2 })).child(format!("M{}", n + 1))));
+        let cell = cell.children(macro_.map(|(n, lit)| div().absolute().top(px(15.0)).right(px(-4.0)).px(theme::sp(0.5)).text_size(px(theme::T_MICRO)).line_height(px(theme::TS_CAPTION.lead)) // ds-ok: the macro badge's offsets over the knob
+            .bg(theme::c(if lit { theme::ACCENT } else { theme::FILL_3 })).text_color(theme::c(if lit { theme::ON_ACCENT } else { theme::FG_2 })).child(format!("M{}", n + 1))));
         // MIDI Map Mode (Live's): a running plug-in's knobs tinted, the picked one outlined, a mapped one's words over its value.
         let midi = (running && !k.id.is_empty()).then(|| crate::midimap_link::marks(cx).and_then(|m| m.of(&editor_core::midimap_targets::param_key(&t.id, key, &k.id)).map(|(p, w)| (p, w.map(str::to_string))))).flatten();
         let cell = match midi {
-            Some((picked, words)) => cell.rounded(px(theme::R1)).bg(theme::ca(theme::ACCENT, if picked { 0.55 } else { 0.25 }))
+            Some((picked, words)) => cell.rounded(px(theme::R1)).bg(theme::c(if picked { theme::ACCENT_STRONG } else { theme::ACCENT_PICK }))
                 .when(picked, |d| d.border_1().border_color(theme::c(theme::ACCENT)))
                 .when_some(words, |d, w| d.child(div().absolute().bottom_0().left_0().right_0().rounded(px(theme::R1)).bg(theme::c(theme::FILL_3_SOLID))
-                    .child(div().rounded(px(theme::R1)).bg(theme::ca(theme::ACCENT, if picked { 0.55 } else { 0.35 })).text_size(px(theme::T_MICRO)).text_color(theme::c(theme::FG)).text_center().child(w)))),
+                    .child(div().rounded(px(theme::R1)).bg(theme::c(if picked { theme::ACCENT_STRONG } else { theme::ACCENT_PICK })).text_size(px(theme::T_MICRO)).text_color(theme::c(theme::FG)).text_center().child(w)))),
             None => cell,
         };
         // Map mode: every knob of the rack's plug-ins is a target with a dashed edge; the chosen macro's are lit.
         let cell = if mapping && !k.id.is_empty() {
             let lit = macro_.is_some_and(|(_, l)| l);
-            cell.border_1().map(|d| if lit { d.border_color(theme::c(theme::ACCENT)).bg(theme::ca(theme::ACCENT, 0.15)) } else { d.border_dashed().border_color(theme::c(theme::FILL_4)) })
+            cell.border_1().map(|d| if lit { d.border_color(theme::c(theme::ACCENT)).bg(theme::c(theme::ACCENT_WASH)) } else { d.border_dashed().border_color(theme::c(theme::FILL_4)) }) // ds-ok: a free cell in the look grid, dashed
         } else { cell };
         match fit {
             Fit::Row => div().w(px(COL_W)).flex().justify_center().child(cell).into_any_element(),
@@ -265,9 +266,9 @@ impl DevicePanel {
         let (t2, k2) = (t.id.clone(), s.key.clone());
         let stopped_words = format!("{} stopped working ({text}). The track plays without it, in time. Reload makes it again from the project's settings.", shown_name(s));
         let badge = (!text.is_empty()).then(|| crate::info::tip(div().id(SharedString::from(format!("fx-badge-{}", s.key))), if stopped && text.starts_with("Stopped") { stopped_words } else { text.clone() }).flex().flex_none().items_center().gap(theme::sp(1.)).px(theme::sp(1.5)).py(theme::sp(0.5))
-            .text_size(px(theme::T_XS)).line_height(px(crate::panels::devices::LEAD_XS))
-            .map(|d| if bad { d.bg(theme::ca(theme::WARNING, 0.14)).text_color(theme::c(theme::WARNING)) } else { d.bg(theme::ca(theme::WHITE, 0.06)).text_color(theme::c(theme::FG_2)) })
-            .child(icon::glyph(Icon::Info, 16).text_color(theme::c(if bad { theme::WARNING } else { theme::FG_2 })))
+            .text_size(px(theme::T_XS)).line_height(px(crate::kit::theme::TS_LABEL.lead))
+            .map(|d| if bad { d.bg(theme::c(theme::WARNING_WASH)).text_color(theme::c(theme::WARNING)) } else { d.bg(theme::c(theme::HOVER)).text_color(theme::c(theme::FG_2)) })
+            .child(icon::glyph(Icon::Info, crate::kit::theme::ICON).text_color(theme::c(if bad { theme::WARNING } else { theme::FG_2 })))
             .child(div().flex_1().min_w_0().child(text))
             .children(stopped.then(|| crate::info::tip(div().id(SharedString::from(format!("fx-reload-{}", s.key))), format!("Reload: the app makes {} again from the project's settings", shown_name(s))).role(gpui::Role::Button).aria_label(SharedString::from(format!("Reload {}", shown_name(s))))
                 .flex_none().underline().text_color(theme::c(theme::WARNING)).child("Reload")
@@ -279,7 +280,7 @@ impl DevicePanel {
             // No card scrolls (Leo 2026-12-02): knobs, picture and pads are sized to fit; only Configure's list of every
             // parameter can be longer than the card.
             .map(|d| if configuring { d.overflow_y_scroll() } else { d.overflow_hidden() })
-            .when(s.bypass, |d| d.opacity(0.55));
+            .when(s.bypass, |d| d.opacity(theme::O_DIM));
         if configuring {
             body = body.child(self.configure_body(t, s, &look, cx));
         } else if gear {
@@ -291,7 +292,7 @@ impl DevicePanel {
             if all.is_empty() && self.looks.ask.as_ref().is_none_or(|a| a.key != s.key) && !self.looks.running.contains_key(&(t.id.clone(), s.key.clone())) {
                 let has_state = s.state.is_some() || s.state_hash.is_some();
                 let word = if running { "Loading parameters…".to_string() } else if has_state { "Settings saved in the project.".to_string() } else { "No saved settings yet.".into() };
-                body = body.child(div().text_size(px(theme::T_XS)).line_height(px(15.0)).text_color(theme::c(theme::FG_3)).child(word)); // ds-ok: the web's own leading and offsets here
+                body = body.child(div().text_size(px(theme::T_XS)).line_height(px(theme::TS_LABEL.lead)).text_color(theme::c(theme::FG_3)).child(word));
             } else {
                 body = body.child(self.look_body(t, s, &all, cl, running, cx));
             }
@@ -306,7 +307,7 @@ impl DevicePanel {
         let _ = window;
         div().id(SharedString::from(format!("fx-card-{}", s.key))).flex().flex_col().flex_none().w(px(width)).h_full().overflow_hidden()
             .bg(theme::c(theme::FILL_2))
-            .when(bad, |d| d.border_1().border_color(theme::ca(theme::WARNING, 0.6)))
+            .when(bad, |d| d.border_1().border_color(theme::c(theme::WARNING)))
             .child(title)
             .children(sound)
             .children(badge)
@@ -357,10 +358,10 @@ impl DevicePanel {
         });
         let (map_buttons, map_lines) = self.mod_rows(t, s, info.as_ref().map(|i| i.outputs.clone()).unwrap_or_default(), cx);
         let (tid, key) = (t.id.clone(), s.key.clone());
-        div().flex().flex_col().flex_none().border_b_1().border_color(theme::c(theme::EDGE)).bg(theme::ca(theme::WHITE, 0.04))
+        div().flex().flex_col().flex_none().border_b_1().border_color(crate::kit::line::edge_color()).bg(theme::c(theme::FILL_1))
             .child(div().flex().flex_wrap().items_center().gap(theme::sp(1.)).px(theme::sp(1.5)).min_h(theme::sp(5.))
                 // The version line keeps to one line; the buttons after it wrap under it when the card is narrow.
-                .child(div().flex_none().whitespace_nowrap().text_size(px(theme::T_XS)).line_height(px(crate::panels::devices::LEAD_XS)).text_color(theme::c(theme::FG_2)).child(words))
+                .child(div().flex_none().whitespace_nowrap().text_size(px(theme::T_XS)).line_height(px(crate::kit::theme::TS_LABEL.lead)).text_color(theme::c(theme::FG_2)).child(words))
                 .child(tiny_said(format!("dev-change-{}", s.key), "Change with Claude", false, false,
                         format!("Change {name} with Claude: a chat beside it, Claude writes its next version"))
                     .on_click(cx.listener(move |p, _, _, cx| {
@@ -369,7 +370,7 @@ impl DevicePanel {
                     })))
                 .children(side)
                 .children(map_buttons))
-            .children(about.map(|a| div().px(theme::sp(1.5)).pb(theme::sp(1.)).text_size(px(theme::T_XS)).line_height(px(crate::panels::devices::LEAD_XS)).text_color(theme::c(theme::FG_3)).child(a)))
+            .children(about.map(|a| div().px(theme::sp(1.5)).pb(theme::sp(1.)).text_size(px(theme::T_XS)).line_height(px(crate::kit::theme::TS_LABEL.lead)).text_color(theme::c(theme::FG_3)).child(a)))
             .children(map_lines)
             .into_any_element()
     }
@@ -380,7 +381,7 @@ impl DevicePanel {
     fn mod_rows(&mut self, t: &Track, s: &FxSlot, outputs: Vec<String>, cx: &mut Context<Self>) -> (Vec<gpui::AnyElement>, Option<gpui::AnyElement>) {
         if outputs.is_empty() { return (Vec::new(), None); }
         let maps = project::edit::mod_maps(s);
-        let small = |d: gpui::Div| d.text_size(px(theme::T_XS)).line_height(px(crate::panels::devices::LEAD_XS));
+        let small = |d: gpui::Div| d.text_size(px(theme::T_XS)).line_height(px(crate::kit::theme::TS_LABEL.lead));
         let mut col = div().flex().flex_col().gap(theme::sp(0.5)).px(theme::sp(1.5)).pb(theme::sp(1.));
         let mut buttons = Vec::new();
         for o in outputs {
@@ -488,13 +489,13 @@ impl DevicePanel {
             else { format!("{name}: drag to move it (Option: copy) · double-click to fold it · ··· for more") };
         crate::info::tip(div().id(SharedString::from(format!("fx-title-{unit}"))), words)
             .flex().flex_none().items_center().gap(theme::sp(1.)).min_h(theme::sp(5.)).pr(theme::sp(0.5))
-            .bg(if picked { theme::ca(theme::ACCENT, 0.35) } else if rack { theme::c(theme::FILL_3) } else { theme::c(theme::FILL_2) })
+            .bg(if picked { theme::c(theme::ACCENT_PICK) } else if rack { theme::c(theme::FILL_3) } else { theme::c(theme::FILL_2) })
             .on_drag(drag, |d: &FxDrag, _, _, cx| cx.new(|_| DragGhost(d.name.clone())))
             .on_click(cx.listener(move |p, ev: &gpui::ClickEvent, _, cx| if ev.click_count() == 2 { p.fold(&c4, cx) }))
             .child(dev_switch(format!("fx-on-{unit}"), on, &name, !running && !rack).on_click(cx.listener(move |p, _, _, cx| { cx.stop_propagation(); p.toggle(&c1, cx) })))
             .child(arrow(format!("fx-fold-{unit}"), Icon::Chevron, 0.0, &format!("Fold {name}"), false).w(theme::sp(4.))
                 .on_click(cx.listener(move |p, _, _, cx| { cx.stop_propagation(); p.fold(&c2, cx) })))
-            .child(div().flex_1().min_w_0().text_size(px(theme::T_XS)).line_height(px(crate::panels::devices::LEAD_XS)).font_weight(FontWeight::MEDIUM).py(theme::sp(0.5)).child(name.clone())) // the whole name, wrapped between words (Leo's no-cut-off rule)
+            .child(div().flex_1().min_w_0().text_size(px(theme::T_XS)).line_height(px(crate::kit::theme::TS_LABEL.lead)).font_weight(FontWeight::MEDIUM).py(theme::sp(0.5)).child(name.clone())) // the whole name, wrapped between words (Leo's no-cut-off rule)
             .when(!on, |d| d.child(chip("Off")))
             .when(approx, |d| d.child(chip("approx.")))
             .children(swap)
@@ -521,7 +522,7 @@ impl DevicePanel {
         let words = format!("{name}{}: folded. Double-click or click the arrow to open it.", preset.as_ref().map_or(String::new(), |p| format!(" · {p}")));
         crate::info::tip(div().id(SharedString::from(format!("fx-strip-{unit}"))), words).role(gpui::Role::Group).aria_label(SharedString::from(format!("{name}, folded")))
             .flex().flex_col().items_center().gap(theme::sp(0.5)).flex_none().w(px(w)).h_full().py(theme::sp(0.5))
-            .bg(if picked { theme::ca(theme::ACCENT, 0.35) } else if rack { theme::c(theme::FILL_3) } else { theme::c(theme::FILL_2) })
+            .bg(if picked { theme::c(theme::ACCENT_PICK) } else if rack { theme::c(theme::FILL_3) } else { theme::c(theme::FILL_2) })
             .on_click(cx.listener(move |p, ev: &gpui::ClickEvent, _, cx| if ev.click_count() == 2 { p.fold(&c3, cx) }))
             .child(dev_switch(format!("fx-on-{unit}"), on, &name, false).on_click(cx.listener(move |p, _, _, cx| { cx.stop_propagation(); p.toggle(&c1, cx) })))
             .child(arrow(format!("fx-open-{unit}"), Icon::Chevron, -90.0, &format!("Open {name}"), false).h(theme::sp(4.))
@@ -555,7 +556,7 @@ fn paint_marks(window: &mut Window, cx: &mut gpui::App, ox: f32, oy: f32, marks:
     use gpui::{PathBuilder, point};
     let ink = |i: pic::Ink, a: f32| {
         let mut c = match i {
-            pic::Ink::Curve => theme::c(theme::ACCENT), pic::Ink::Grid => theme::ca(theme::WHITE, 0.08), pic::Ink::Text => theme::c(theme::FG_3),
+            pic::Ink::Curve => theme::c(theme::ACCENT), pic::Ink::Grid => theme::c(theme::LINE_GRID_WELL), pic::Ink::Text => theme::c(theme::FG_3),
             pic::Ink::Dot => theme::c(theme::FG), pic::Ink::Disp => theme::c(theme::PAGE), pic::Ink::Mark => theme::c(theme::WARNING),
         };
         c.a *= a;

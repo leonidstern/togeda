@@ -531,7 +531,7 @@ fn opt(lab: &mut Lab, code: &str, title: &str, text: &str, frames: Vec<AnyElemen
     div().flex().flex_col().gap(theme::sp(2.)).py(theme::sp(4.)).border_b_1().border_color(theme::c(theme::FILL_2))
         .child(div().flex().flex_col().gap(theme::sp(1.))
             .child(div().text_size(px(theme::T_BASE)).font_weight(FontWeight::MEDIUM).text_color(fg()).child(format!("{code} · {title}")))
-            .child(div().max_w(px(U * 20.)).text_size(px(theme::T_SM)).text_color(fg2()).child(text.to_string())))
+            .child(div().max_w(px(U * 20.)).text_size(px(theme::T_XS)).text_color(fg2()).child(text.to_string())))
         .child(div().flex().flex_wrap().items_start().gap(theme::sp(3.)).children(frames))
         .into_any_element()
 }
@@ -607,8 +607,8 @@ fn anatomy(lab: &mut Lab) -> AnyElement {
     let left = framed("A card on its unit grid (EQ, 4 units)", card(&sp_, Ex { grid: true, spark: Some(false), ..Ex::default() }));
     let right = div().flex().flex_col().gap(theme::sp(1.5)).w(px(NOTE_W * 1.6))
         .children(parts.iter().enumerate().map(|(i, p)| div().flex().gap(theme::sp(2.))
-            .child(div().w(theme::sp(4.)).flex_none().text_size(px(theme::T_SM)).text_color(fg3()).child(format!("{}", i + 1)))
-            .child(div().text_size(px(theme::T_SM)).text_color(fg2()).child(p.to_string()))));
+            .child(div().w(theme::sp(4.)).flex_none().text_size(px(theme::T_XS)).text_color(fg3()).child(format!("{}", i + 1)))
+            .child(div().text_size(px(theme::T_XS)).text_color(fg2()).child(p.to_string()))));
     let catalog: [(&str, f32, f32, C); 13] = [
         ("Knob · 1 × 1", 1., 1., K("Freq", 0.55, "1.2 kHz")), ("Large knob · 2 × 2", 2., 2., KL("Peak Reduction", 0.7, "62")),
         ("Toggle · 1 × ½ (2 steps)", 1., 0.5, T("Limit", true)), ("Two-step · 2 × ½ (3 steps or a pair)", 2., 0.5, Two("Comp", "Limit", false)),
@@ -725,7 +725,7 @@ pub fn card_system(lab: &mut Lab, _: &mut Window, _: &mut gpui::Context<Lab>) ->
     say(lab, format!("Plug-in card system · {what_633}"));
 
     div().flex().flex_col()
-        .child(div().max_w(px(U * 20.)).pb(theme::sp(4.)).text_size(px(theme::T_SM)).text_color(fg2()).child(intro))
+        .child(div().max_w(px(U * 20.)).pb(theme::sp(4.)).text_size(px(theme::T_XS)).text_color(fg2()).child(intro))
         .child(section("The parts every card shares", anatomy(lab)))
         .child(section("CA–CF · six systems, each drawn for the same six plug-ins", systems))
         .child(section("Parameter counts", counts))
