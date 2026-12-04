@@ -159,6 +159,7 @@ async fn cue_out_plays_a_cued_track_pre_fader_on_its_own_pair() {
         name: "cue".into(), bpm: 120.0,
         tracks: vec![Track { id: "t0".into(), name: "Sine".into(), color: PALETTE[0], midi: false, lanes: vec![], comp: vec![], clips: vec![Clip {
             id: "c0".into(), name: "sine".into(), start_beats: 0.0, len_beats: 16.0, hash: Some(hash.clone()), notes: vec![], vel: vec![], repeats: vec![], color: None, mute: false, lock: false, fades: None, gain: vec![] }], ..Default::default() }],
+        returns: vec![],
     };
     let mut input = from_project(&project, RATE as f64, &|h| (h == hash).then_some(RATE as f64 * 8.0));
     input.tracks[0].volume_db = -60.0; // its fader all the way down: Main hears nothing of it
