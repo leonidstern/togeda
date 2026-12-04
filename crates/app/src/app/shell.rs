@@ -1315,7 +1315,7 @@ impl Render for Shell {
             .child(div().flex_1().min_h_0().flex()
             // MIDI Map Mode shows the Mapping Browser in the browser's place (Live's), open or not.
             .when(self.browser_open || map_on, |d| d.child(
-                div().w(px(theme::W_BROWSER)).flex_none().h_full().border_r_1().border_color(crate::kit::line::edge_color())
+                div().w(px(theme::W_BROWSER)).flex_none().h_full() // no edge line: the browser and the headers part by their fills (Leo 2026-12-04, "we can do without this line?")
                     .child(super::trace_hooks::region("#browser", 0.0, 0.0))
                     .child(if map_on { self.timeline.update(cx, |t, cx| t.mapping_browser(cx)) } else { browser.cached(kept()).into_any_element() }),
             ))

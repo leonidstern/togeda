@@ -21,7 +21,8 @@ pub const EDGE: f32 = 5.0;
 pub const ROW_MIN: f32 = 6.0;
 /// Rows twice the old 10 px to start, up to 48 (Leo 2026-12-03, "notes also mega small need bigger maybe 2x").
 pub const ROW_MAX: f32 = 48.0;
-pub const ROW_DEFAULT: f32 = 20.0;
+/// 18 to start: a note (the row less 2) is 16 pt, as tall as the Loop button (Leo 2026-12-04, "this size for midi note pls").
+pub const ROW_DEFAULT: f32 = 18.0;
 pub const LANE_MIN: f32 = 30.0;
 pub const LANE_DEFAULT: f32 = 52.0;
 /// Rows a white key's name shows from (every white key named from this row height; below it only the Cs).

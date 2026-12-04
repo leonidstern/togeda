@@ -269,6 +269,9 @@ follow, add one line here in the same PR.
   grid lines, outlines; focus is the accent ring, marks the playhead/insert/accent. Controls have no outlines (only focus, a
   warning, a field in a well); the well is one step below the page. ds-check fails 2 pt borders, other border colors, black
   at an opacity and device-pixel lines outside the kit; the lab's Lines page shows them.
+  Hairlines and edges (Leo 2026-12-04, pins on the bold themes board): grid lines are one device pixel (`kit::line::grid_v`/
+  `grid_h`), the ruler's ticks (`tick_v`), loop notches and the insert line sit in the grid line's slot exactly; no edge line
+  between the browser and the headers, nor beside the overview (their fills part them).
 - Semantic tokens (Leo 2026-12-04, "do all" on the semantic tokens page FPWDE3g9kL5Rk13hnSvcwY, picks S1-S14): screens read
   roles and parts, never numbers: state and surface roles (hover, pressed, zebra…), accent/warning/selection washes, scrims
   and veils, meter zones, opacities (`O_*`), text styles (`TS_*`, `.text_style()`), spacing by purpose (`SPACE_*`, the
@@ -390,6 +393,8 @@ follow, add one line here in the same PR.
   18 pt slots on a 1 px grid, clips as color bars with their names at 10 px 45 %, a compact scenes column.
   The scenes column (Leo 2026-12-02, SC6): a column like a track's, head "Scenes" over a thin grey line, each scene a
   color bar like a clip (play triangle, name at 10 px 45 %) in the track palette's next slot until sections have colors.
+- Session View's track columns and strips are 80 pt (Leo 2026-12-04, "much slimmer", "30-40%"; was 124); the scenes column
+  and Main's strip stay 124.
 - **Session View (Tab) is the mixer.** There is no separate Mixer panel and
   no Alt+M. Clip launches are personal (each person hears their own). The
   arrows scroll the grid to the slot they select, clear of the column heads,
@@ -543,7 +548,7 @@ follow, add one line here in the same PR.
   Native piano roll look (Leo 2026-12-02, P2 and L10 on the component lab; notes N-b; 2026-12-03 its grid as the arrangement's: lane grey, debossed bar and row lines, zebra): notes in the track's color with square corners,
   soft rounded keys, the velocity lane a filled curve with dots; the clip's fields on one line above the roll (Live 12),
   Notes and Tools as buttons that open the old panel beside it.
-  Piano roll layout (Leo 2026-11-29, "do recs" 71-76 on the Live/Bitwig page): rows 6-48 px, 20 to start (Leo 2026-12-03, "notes also mega small need bigger maybe 2x": older roll.json rows doubled; zoomed out the ruler's numbers and bar lines go every 2, 4, 8 bars, = and − zoom) (Option+scroll
+  Piano roll layout (Leo 2026-11-29, "do recs" 71-76 on the Live/Bitwig page): rows 6-48 px, 18 to start (notes 16 pt, Leo 2026-12-04, "this size for midi note pls"; Leo 2026-12-03, "notes also mega small need bigger maybe 2x": older roll.json rows doubled; zoomed out the ruler's numbers and bar lines go every 2, 4, 8 bars, = and − zoom) (Option+scroll
   or a sideways drag on the keys; every white key named from 14 px), a drag down or up on the roll's ruler zooms
   (Live), a click on a key selects that pitch's notes (a drag down the keys a range), a bar over the lanes with
   Velocity, Chance, Pitch Bend, Mod Wheel and More (one lane at a time since Leo 2026-12-02, "one at a time picked at top"; its free part sizes it), the selected

@@ -230,11 +230,13 @@ fn value_box(window: &mut Window, cx: &mut App, b: R, ox: f32, oy: f32, text: &s
 fn menu_box(window: &mut Window, cx: &mut App, b: R, ox: f32, oy: f32, text: &str, prefix: &str) {
     toggle::boxed(window, rb(b, ox, oy), theme::c(theme::FILL_3_SOLID), None);
     toggle::text(window, cx, prefix, b.x + ox + 5.0, b.y + oy + (b.h - theme::T_MICRO - 4.0) / 2.0, theme::T_MICRO, theme::c(theme::FG_2), TextAlign::Left, false);
-    let lead = toggle::text_w(window, prefix, theme::T_MICRO, false) + 9.0;
-    let vb = R { x: b.x + lead, w: (b.w - lead - 14.0).max(1.0), ..b };
+    // A slim strip's box (COL 80) keeps its words: 4 after the prefix (label insets 6), the chevron in the last 11 px.
+    let slim = b.w < 100.0;
+    let lead = toggle::text_w(window, prefix, theme::T_MICRO, false) + if slim { 3.0 } else { 9.0 };
+    let vb = R { x: b.x + lead, w: (b.w - lead - if slim { 10.0 } else { 14.0 }).max(1.0), ..b };
     label(window, cx, text, vb, ox, oy, theme::T_XS, theme::FG, TextAlign::Left, false);
     // The chevron: two 1 px lines, 7 x 4, centered in the last 14 px.
-    let (cx0, cy0) = (b.x + b.w - 10.5 + ox, b.y + b.h / 2.0 - 1.5 + oy);
+    let (cx0, cy0) = (b.x + b.w - if slim { 9.0 } else { 10.5 } + ox, b.y + b.h / 2.0 - 1.5 + oy);
     let mut pb = PathBuilder::stroke(px(theme::LINE_W));
     pb.move_to(point(px(cx0), px(cy0)));
     pb.line_to(point(px(cx0 + 3.5), px(cy0 + 3.5)));
@@ -330,7 +332,8 @@ fn paint_strip(f: &Frame, _l: &Layout, c: Option<usize>, compact: bool, r: R, ox
                 }
                 let t = fader_track(b);
                 // The meter at the track's right, in its well, then the thumb over it; dB marks to the right.
-                let m = R::new(t.x + t.w - 12.0, t.y, 12.0, t.h);
+                let mw = if t.w < 26.0 { 9.0 } else { 12.0 };
+                let m = R::new(t.x + t.w - mw, t.y, mw, t.h);
                 window.paint_quad(fill(rb(m, ox, oy), theme::c(theme::SUNK)));
                 meter::paint(window, rb(m.inset(2.0, 2.0, 2.0, 2.0), ox, oy), (meter.0, meter.1));
                 let y = t.y + t.h * (1.0 - db_to_pos(vol) as f32);
@@ -341,11 +344,13 @@ fn paint_strip(f: &Frame, _l: &Layout, c: Option<usize>, compact: bool, r: R, ox
                 pb.close();
                 if let Ok(p) = pb.build() { window.paint_path(p, theme::c(theme::FG)); }
                 window.paint_quad(fill(rb(R::new(t.x + 9.0, y - 0.5, t.w - 9.0, 1.0), ox, oy), theme::c(theme::FG)));
-                let mx = t.x + t.w + 6.0;
+                let slim = t.w < 26.0;
+                let mx = t.x + t.w + if slim { 2.0 } else { 6.0 };
+                let (tick, gap) = if slim { (3.0, 4.0) } else { (4.0, 6.0) };
                 for db in MARKS {
                     let my = t.y + t.h * (1.0 - db_to_pos(db) as f32);
-                    window.paint_quad(fill(rb(R::new(mx, my, 4.0, 1.0), ox, oy), theme::c(theme::FILL_4_SOLID)));
-                    toggle::text(window, cx, &format!("{}", db.abs() as i64), mx + 6.0 + ox, my + oy - 7.0, theme::T_MICRO, theme::c(theme::FG_2), TextAlign::Left, false);
+                    window.paint_quad(fill(rb(R::new(mx, my, tick, 1.0), ox, oy), theme::c(theme::FILL_4_SOLID)));
+                    toggle::text(window, cx, &format!("{}", db.abs() as i64), mx + gap + ox, my + oy - 7.0, theme::T_MICRO, theme::c(theme::FG_2), TextAlign::Left, false);
                 }
             }
         }

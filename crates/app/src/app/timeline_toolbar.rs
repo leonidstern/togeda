@@ -374,7 +374,7 @@ impl Timeline {
         if has_doc && !session {
             let me = cx.entity().downgrade();
             let g = self.tb.grid;
-            let mut sel = kit::Select::new("snap", if g.on { g.id() } else { "off".into() }).small().fit().width(64.0);
+            let mut sel = kit::Select::new("snap", if g.on { g.id() } else { "off".into() }).lcd().fit().width(64.0);
             if fold < 1 { sel = sel.prefix("Snap"); }
             for (id, label) in Grid::options() { sel = sel.option(id, label); }
             sel = sel.option("off", "Off");
@@ -387,7 +387,7 @@ impl Timeline {
             })), "Snap value: what clips, edits and selections snap to (Option+4 turns Snap off and on)"));
             if fold < 2 {
                 let me = cx.entity().downgrade();
-                let mut sel = kit::Select::new("nudge", self.tb.nudge.id()).small().fit().width(64.0);
+                let mut sel = kit::Select::new("nudge", self.tb.nudge.id()).lcd().fit().width(64.0);
                 if fold < 1 { sel = sel.prefix("Nudge"); }
                 for n in crate::grid::NUDGES { sel = sel.option(n.id(), n.label()); }
                 left = left.child(info::tip(gpui::div().id("nudge-tip").flex_none().child(sel.on_change(move |id, _, cx| { if let Some(n) = Nudge::from_id(id) { me.update(cx, |t, cx| t.set_nudge(n, cx)).ok(); } })),
@@ -505,7 +505,7 @@ impl Timeline {
         if let Some((_, field)) = self.tb.edit.as_ref().filter(|(o, _)| *o == f) { return div_w(50.0).child(field.clone()).into_any_element(); }
         let text = self.tb_text(f, cx);
         info::tip(
-            gpui::div().id(("tb-field", idx)).flex_none().flex().items_center().justify_center().w(px(50.)).h(theme::sp(6.)).rounded(px(theme::R1)) // ds-ok: the web loop field is 50 px
+            gpui::div().id(("tb-field", idx)).flex_none().flex().items_center().justify_center().w(px(50.)).h(px(icon::SEG_IN)).rounded(px(theme::R1)) // ds-ok: the web loop field is 50 px
                 .text_size(px(theme::T_XS)).font_weight(gpui::FontWeight::MEDIUM).whitespace_nowrap().cursor_text()
                 .text_color(theme::c(if self.looped.on { theme::FG } else { theme::FG_2 })).child(text)
                 .on_click(cx.listener(move |this, _, window, cx| this.tb_open(f, window, cx))),

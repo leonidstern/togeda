@@ -41,13 +41,23 @@ impl Grid {
     /// Its token, as GPUI wants it.
     pub fn color(self) -> Hsla { theme::c(match self { Grid::Beat => theme::LINE_GRID, Grid::Bar => theme::LINE_GRID_BAR, Grid::Well => theme::LINE_GRID_WELL }) }
 }
-/// A grid line down, the 1 pt before `x` (the side before the place it marks, so what starts there starts clean).
+/// A grid line is a hairline: one device pixel (Leo 2026-12-04, "lines can be hairline maybe even 0.5px").
+pub fn hair(window: &Window) -> f32 { 1.0 / window.scale_factor().max(1.0) }
+/// A grid line down, the hairline before `x` (the side before the place it marks, so what starts there starts clean).
 pub fn grid_v(window: &mut Window, x: f32, y: f32, h: f32, g: Grid) {
-    window.paint_quad(fill(super::bounds(x - theme::LINE_W, y, theme::LINE_W, h), g.color()));
+    let w = hair(window);
+    window.paint_quad(fill(super::bounds(x - w, y, w, h), g.color()));
 }
-/// A grid line across (a row's), the 1 pt above `y`.
+/// A grid line across (a row's), the hairline above `y`.
 pub fn grid_h(window: &mut Window, x: f32, y: f32, w: f32, g: Grid) {
-    window.paint_quad(fill(super::bounds(x, y - theme::LINE_W, w, theme::LINE_W), g.color()));
+    let t = hair(window);
+    window.paint_quad(fill(super::bounds(x, y - t, w, t), g.color()));
+}
+/// A ruler's tick down in the grid's slot (the hairline before `x`), so a bar number's line continues the grid line
+/// under it exactly (Leo 2026-12-04, "align it perfectly pls with timeline").
+pub fn tick_v(window: &mut Window, x: f32, y: f32, h: f32, color: Hsla) {
+    let w = hair(window);
+    window.paint_quad(fill(super::bounds(x - w, y, w, h), color));
 }
 /// The edge of the rare control that needs one (a field on a well): its border color.
 pub fn outline() -> Hsla { theme::c(theme::LINE_OUTLINE) }

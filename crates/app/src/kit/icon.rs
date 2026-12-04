@@ -94,8 +94,11 @@ pub fn button_said(id: impl Into<gpui::ElementId>, icon: Icon, name: &'static st
 }
 
 /// The web's `Seg`: a fill-2 track with its items 2 px apart and 2 px inside (h-ctl outside with 24 px items).
+/// A button's height inside a `seg`, which is the box's: as tall as the BPM and position boxes beside it (Leo
+/// 2026-12-04, "this same size as bpm").
+pub const SEG_IN: f32 = theme::H_CTL_SM;
 pub fn seg(id: impl Into<gpui::ElementId>) -> Stateful<Div> {
-    div().id(id).flex_none().flex().items_center().p(px(theme::SPACE_INLINE)).gap(px(theme::SPACE_INLINE)).rounded(px(theme::R2)).bg(theme::c(theme::FILL_2))
+    div().id(id).flex_none().flex().items_center().px(px(theme::SPACE_INLINE)).gap(px(theme::SPACE_INLINE)).rounded(px(theme::R2)).bg(theme::c(theme::FILL_2))
 }
 
 /// One icon button in a `seg` (web `segBtn`: w-9 h-6, 1 px corners, text color fg): `bg` is its fill while on
@@ -111,7 +114,7 @@ pub fn seg_button_said(id: impl Into<gpui::ElementId>, icon: Icon, name: &'stati
         .aria_toggled(if on.is_some() { Toggled::True } else { Toggled::False })
         .relative()
         .flex().flex_none().items_center().justify_center()
-        .w(theme::sp(9.)).h(theme::sp(6.))
+        .w(theme::sp(9.)).h(px(SEG_IN))
         .rounded(px(theme::R1))
         .when_some(on, |d, bg| d.bg(theme::c(bg)))
         .when(on.is_none(), |d| d.hover(|s| s.bg(theme::c(theme::HOVER))))

@@ -1332,7 +1332,7 @@ impl Render for BrowserPanel {
             .size_full()
             .bg(theme::c(theme::FILL_1))
             .border_r_1()
-            .border_color(crate::kit::line::edge_color())
+            .border_color(crate::kit::line::clear()) // no edge line (Leo 2026-12-04, "we can do without this line?")
             .text_color(theme::c(theme::FG))
             // Live's small words everywhere in the browser (Leo 2026-12-03, "font size smaller like in live").
             .text_size(px(theme::T_XS))

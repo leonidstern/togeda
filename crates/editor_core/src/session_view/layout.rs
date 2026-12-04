@@ -3,8 +3,8 @@
 //! mixer to the bottom. One list of rectangles, in paint order, is both what the painter draws and what a click hits,
 //! so the two never disagree. Only what is in view is laid out (a 100-track set lays out ~100 items, not 3,000).
 
-pub const COL: f32 = 124.0; // a track's column, its slots and its strip
-pub const MAIN: f32 = COL; // the scenes column, as wide as a track's (Leo 2026-12-02, SC6), and Main's strip
+pub const COL: f32 = 80.0; // a track's column, its slots and its strip (Leo 2026-12-04, "much slimmer", "30-40%": was 124)
+pub const MAIN: f32 = 124.0; // the scenes column and Main's strip (Stop All Clips, Mono and Bypass keep their words)
 pub const GAP: f32 = 1.0; // between columns and between rows: a 1 px grid (Leo 2026-12-02, S5c on the lab)
 pub const PAD: f32 = 8.0; // the grid's left and right padding
 pub const ADD_RETURN: f32 = 72.0;
@@ -222,7 +222,9 @@ pub fn strip_parts(r: R, compact: bool, track: bool, io: bool, sends: usize, pan
         out.push((R::new(r.x + r.w - 4.0 - 7.0, r.y + 4.0, 7.0, r.h - 8.0), Part::Fader));
         return out.into_iter().filter(|(b, _)| b.y + b.h <= r.y + r.h).collect();
     }
-    let inner = r.inset(6.0, 6.0, 6.0, 8.0);
+    // A slim strip (COL 80) is 4 in at the sides; Main's wide one keeps 6.
+    let side = if r.w < 100.0 { 4.0 } else { 6.0 };
+    let inner = r.inset(side, 6.0, side, 8.0);
     let mut y = inner.y;
     if io {
         out.push((R::new(inner.x, y, inner.w, 22.0), Part::Input));
@@ -242,7 +244,7 @@ pub fn strip_parts(r: R, compact: bool, track: bool, io: bool, sends: usize, pan
     }
     y += SENDS_H + 6.0;
     let bottom = inner.y + inner.h;
-    let colw = 52.0;
+    let colw = if r.w < 100.0 { 30.0 } else { 52.0 };
     out.push((R::new(inner.x, y, colw, 18.0), Part::Peak));
     out.push((R::new(inner.x, y + 22.0, colw, 22.0), Part::Volume));
     // From the bottom up: S, the activator (or Main's name), pan.
@@ -258,12 +260,13 @@ pub fn strip_parts(r: R, compact: bool, track: bool, io: bool, sends: usize, pan
         b -= 4.0 + 26.0 + 12.0;
         out.push((R::new(inner.x + (colw - 26.0) / 2.0, b, 26.0, 26.0), Part::Pan));
     }
-    out.push((R::new(inner.x + colw + 6.0, y, inner.w - colw - 6.0, (bottom - y).max(0.0)), Part::Fader));
+    let fg = if r.w < 100.0 { 4.0 } else { 6.0 };
+    out.push((R::new(inner.x + colw + fg, y, inner.w - colw - fg, (bottom - y).max(0.0)), Part::Fader));
     out.into_iter().filter(|(p, _)| p.y >= r.y && p.y + p.h <= r.y + r.h + 0.5).collect()
 }
 
-/// The fader's travel inside its part: the track 26 px wide with 4 px kept at each end for the thumb.
-pub fn fader_track(f: R) -> R { R::new(f.x, f.y + 4.0, 26.0, (f.h - 8.0).max(1.0)) }
+/// The fader's travel inside its part: the track 20 px wide (26 in a wide strip) with 4 px kept at each end for the thumb.
+pub fn fader_track(f: R) -> R { R::new(f.x, f.y + 4.0, if f.w < 48.0 { 20.0 } else { 26.0 }, (f.h - 8.0).max(1.0)) }
 
 #[cfg(test)]
 mod tests {
@@ -275,9 +278,9 @@ mod tests {
         let c = cols(100);
         let l = layout(&Input { w: 1280.0, h: 800.0, cols: &c, scenes: 80, add_return: true, scroll: (0.0, 0.0), mixer_h: MIXER_DEFAULT });
         let heads = l.items.iter().filter(|i| matches!(i.hit, Hit::Head(_))).count();
-        assert!(heads < 12, "{heads} heads laid out");
-        assert!(l.items.len() < 400, "{} items", l.items.len()); // 18 pt rows: more of them in view, still not 8,000
-        assert!(l.max_scroll.0 > 10_000.0 && l.max_scroll.1 > 1000.0);
+        assert!(heads < 18, "{heads} heads laid out"); // 80 pt columns: ~14 in a 1280 window
+        assert!(l.items.len() < 600, "{} items", l.items.len()); // 18 pt rows: more of them in view, still not 8,000
+        assert!(l.max_scroll.0 > 6_000.0 && l.max_scroll.1 > 1000.0); // 100 columns of 80 pt
     }
 
     #[test]

@@ -63,15 +63,17 @@ offscreen shots, Linux). Keep wide colors for signals that should glow; track co
    `.ui_type()` (family and features) and painted text with `theme::ui_font()`, never its own `font_family` or
    `font_features`. A number's sign is the true minus (−, U+2212, as wide as + and the digits), never a hyphen:
    `editor_core::typo::signed` / `minus`, never format's `{:+}`.
-6. **Lines.** Every line is 1 pt (Leo 2026-12-04, "everything 1pt"), in a line token, drawn through `kit::line`
+6. **Lines.** Every line is 1 pt (Leo 2026-12-04, "everything 1pt") except grid lines, which are hairlines (one device
+   pixel; Leo 2026-12-04, "lines can be hairline"), in a line token, drawn through `kit::line`
    (screens never paint a line or a border color of their own):
-   - **edge** (`line-edge`; `line::edge_h/v`, `edge_color()`): between regions, the toolbar's foot, the browser's
-     edge, the Detail View's top.
+   - **edge** (`line-edge`; `line::edge_h/v`, `edge_color()`): between regions, the toolbar's foot, the Detail View's
+     top. Not where two fills already part (the browser and the headers, the overview's corner).
    - **groove** (`line-dark` over `line-light`; `line::h`, `line::edge(side)`): dividers inside a panel and between
      track rows; across it is a dark half point over a light half point, down (`line::v`) the dark alone, stopping
      short of the lines across it so every crossing is one color (Leo 2026-12-03, pick 3 of the crossing options).
    - **grid** (`line-grid-bar`, `line-grid`, `line-grid-well`; `line::grid_v/h(Grid::Bar|Beat|Well)`): bar lines, beat and row lines in the
-     timeline, the roll and the Clip View.
+     timeline, the roll and the Clip View, in the hairline before the place they mark; the ruler's ticks (`line::tick_v`),
+     loop notches and the insert line take that same slot, so they sit on the grid line, never beside it.
    - **outline** (`line-outline`; `line::outline()`): only a field inside a well. Controls have no outlines (Live):
      only focus (the accent ring), a warning (`warning`) and danger keep an edge.
    - **marks**: the playhead (white), insert line and drop marks (the accent), and icons (`svg.icon.stroke`).

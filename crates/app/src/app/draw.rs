@@ -386,7 +386,9 @@ pub fn paint_all(data: &Data, v: View, ov: &Overlay, bounds: Bounds<Pixels>, win
             let y = top(i);
             // Over a selected clip (light blue) the line is dark, as the grid lines there are (web placeMark `lit`).
             let lit = tracks[i].clips.iter().any(|c| ov.sel.contains(&c.id) && b >= c.start_beats && b < c.start_beats + c.len_beats);
-            window.paint_quad(fill(rect(x_of(b), y, 1.0, th(i) - 1.0), Hsla { a: ov.insert_alpha, ..if lit { hex(theme::PAGE) } else { hex(theme::INSERT) } }));
+            // In the grid's slot (the point before the place, snapped as the grid is), so on a bar or beat it covers that line
+            // instead of sitting beside it (Leo 2026-12-04, "should be exactly on timeline line (instad) not nearby").
+            window.paint_quad(fill(rect(on_px(x_of(b)) - 1.0, y, 1.0, th(i) - 1.0), Hsla { a: ov.insert_alpha, ..if lit { hex(theme::PAGE) } else { hex(theme::INSERT) } }));
         }
         // The line between tracks (Leo 2026-12-02: a device pixel at half strength, "black one is too harsh", then
         // debossed), once, over the lanes and the clips alike, so it runs unbroken along the row.
@@ -476,16 +478,17 @@ pub fn paint_all(data: &Data, v: View, ov: &Overlay, bounds: Bounds<Pixels>, win
         // the numbers' strip high and its number beside it, small (N5), bars bright and beats (1.2, 1.3) quieter; other
         // bars a short notch at the foot. Beats and sixteenths get numbers only when the zoom has room for them.
         for m in &marks {
-            let x = x_of(m.beat).round();
+            let x = on_px(x_of(m.beat)); // the lanes' grid snaps to device pixels the same way
+            let xr = x.round();
             if let Some(label) = &m.label {
                 let bar = m.tick == crate::ruler::Tick::Bar;
-                window.paint_quad(fill(rect(x, oy + MARKERS_H, 1.0, BARS_END - MARKERS_H), hex(if bar { theme::RULER_TICK } else { theme::FILL_2_SOLID })));
+                crate::kit::line::tick_v(window, x, oy + MARKERS_H, BARS_END - MARKERS_H, hex(if bar { theme::RULER_TICK } else { theme::FILL_2_SOLID }));
                 // The number only (the time goes to the time ruler under it).
                 let label = label.split(' ').next().unwrap_or(label);
-                text(window, cx, label, x + 4.0, oy + MARKERS_H + 2.0, theme::T_XS, hex(if bar { theme::RULER_TEXT } else { theme::FG_2 }));
+                text(window, cx, label, xr + 4.0, oy + MARKERS_H + 2.0, theme::T_XS, hex(if bar { theme::RULER_TEXT } else { theme::FG_2 }));
             } else {
                 let h = if m.tick == crate::ruler::Tick::Bar { 6.0 } else { 3.0 };
-                window.paint_quad(fill(rect(x, oy + BARS_END - h, 1.0, h), hex(theme::FILL_2_SOLID)));
+                crate::kit::line::tick_v(window, x, oy + BARS_END - h, h, hex(theme::FILL_2_SOLID));
             }
         }
         // The loop brace over the bar lines' feet, under the numbers (drawn after the lines so they don't cut it).
@@ -1085,8 +1088,9 @@ fn paint_clip(
             for &r in &c.repeats {
                 // Live's loop mark: a small notch cut down into the clip's top edge where the loop starts over, the
                 // body left alone (Leo 2026-12-03, "show live loop marks").
-                // Its tip centered on the debossed grid line there, both hairs (Leo 2026-12-03, "align with line", "with both lines").
-                let x = ((x_at(r) * dpr as f64).round() / dpr as f64) as f32 + 1.0 / dpr;
+                // Its tip centered on the grid's hairline there, the device pixel before the place (Leo 2026-12-04, "align
+                // with timeline this too pls").
+                let x = ((x_at(r) * dpr as f64).round() / dpr as f64) as f32 - 0.5 / dpr;
                 if x <= x0 + 4.0 || x >= x0 + cw - 4.0 || x < vx0 - 4.0 || x > vx1 + 4.0 { continue; }
                 let mut pb = gpui::PathBuilder::fill();
                 pb.move_to(point(px(x - 4.0), px(y0)));

@@ -104,7 +104,7 @@ impl Timeline {
             .flex()
             .border_b_1()
             .border_color(crate::kit::line::edge_color())
-            .child(div().w(px(self.view.lanes_x())).h_full().flex_none().bg(theme::c(theme::FILL_2_SOLID)).border_r_1().border_color(crate::kit::line::edge_color()))
+            .child(div().w(px(self.view.lanes_x())).h_full().flex_none().bg(theme::c(theme::FILL_2_SOLID)).border_r_1().border_color(crate::kit::line::clear()))
             .child(
                 div()
                     .id("overview-strip")
