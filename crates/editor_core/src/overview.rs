@@ -57,10 +57,47 @@ pub fn rows(n: usize, room: f32, scale: f32) -> Vec<(f32, f32)> {
     }).collect()
 }
 
+/// The tracks' lines as one picture `dw` x `dh` device pixels (4 bytes a pixel, see-through where no clip is):
+/// each track's `rows` place (top, height in px, as `rows` gives) and its clips (start, end in beats of a strip `total`
+/// beats long) in its color. A clip is at least a pixel wide and a row at least a pixel tall, as the strip drew them.
+pub fn raster<C, I>(tracks: impl IntoIterator<Item = (([u8; 4], C), (f32, f32))>, total: f64, dw: u32, dh: u32, scale: f32) -> Vec<u8>
+where C: IntoIterator<Item = (f64, f64), IntoIter = I>, I: Iterator<Item = (f64, f64)> {
+    let (w, h) = (dw as usize, dh as usize);
+    let mut buf = vec![0u8; w * h * 4];
+    let total = total.max(1e-9);
+    let col = |t: f64| ((t / total) * dw as f64).round().clamp(0.0, dw as f64) as usize;
+    for ((px, clips), (y, lh)) in tracks {
+        let y0 = ((y * scale).round() as usize).min(h);
+        let y1 = (((y + lh) * scale).round() as usize).max(y0 + 1).min(h);
+        if y0 >= y1 { continue; }
+        for (s, e) in clips {
+            let x0 = col(s).min(w.saturating_sub(1));
+            let x1 = col(e).max(x0 + 1).min(w);
+            for row in y0..y1 {
+                let line = &mut buf[(row * w + x0) * 4..(row * w + x1) * 4];
+                for p in line.chunks_exact_mut(4) { p.copy_from_slice(&px); }
+            }
+        }
+    }
+    buf
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
+    #[test]
+    fn the_tracks_picture_has_each_clip_in_its_color_and_gaps_see_through() {
+        let red = [0, 0, 255, 255];
+        let blue = [255, 0, 0, 255];
+        // Two tracks, 10 beats over 10 px, rows 2 px tall at scale 1.
+        let buf = raster([((red, vec![(0.0, 2.0), (5.0, 5.1)]), (0.0, 2.0)), ((blue, vec![(9.0, 10.0)]), (2.0, 2.0))], 10.0, 10, 4, 1.0);
+        let at = |x: usize, y: usize| <[u8; 4]>::try_from(&buf[(y * 10 + x) * 4..(y * 10 + x) * 4 + 4]).unwrap();
+        assert_eq!((at(0, 0), at(1, 1)), (red, red));
+        assert_eq!(at(2, 0), [0; 4], "a gap is see-through");
+        assert_eq!(at(5, 0), red, "a sliver is a pixel wide");
+        assert_eq!((at(9, 2), at(9, 3), at(9, 1)), (blue, blue, [0; 4]));
+    }
     #[test]
     fn the_box_drags_and_its_ends_zoom() {
         assert_eq!(hit(100.0, 200.0, 102.0), Some(Grab::Left));

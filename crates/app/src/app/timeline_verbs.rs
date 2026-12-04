@@ -40,11 +40,17 @@ impl Timeline {
     pub(super) fn song_now(&self, cx: &gpui::App) -> Option<std::rc::Rc<project::Song>> { self.doc.as_ref().map(|d| d.read(cx).song.clone()) }
     /// The selected time as the plans take it: (start, end, tracks).
     pub(super) fn range_tuple(&self, cx: &gpui::App) -> Option<(f64, f64, Vec<String>)> { self.range(cx).filter(|r| r.e > r.s).map(|r| (r.s, r.e, r.tracks)) }
-    /// The clips a verb acts on (the selected time's, else the selected ones), audio or MIDI, in the main lane or a take lane.
-    pub(super) fn verb_clips(&self, cx: &gpui::App) -> Vec<Clip> {
+    /// The clips `verb_clips` gives, shared rather than copied: for what only reads them (the menus' checks and
+    /// marks, which run on each selection change; copying every clip made Select All in a big session slow).
+    pub(super) fn verb_clips_shared(&self, cx: &gpui::App) -> Vec<std::sync::Arc<Clip>> {
         let Some(song) = self.song_now(cx) else { return vec![] };
         let ids = self.picked_clips(cx);
-        song.clips.iter().filter(|c| ids.contains(&c.id)).map(|c| (**c).clone()).collect()
+        let ids: std::collections::HashSet<&str> = ids.iter().map(String::as_str).collect();
+        song.clips.iter().filter(|c| ids.contains(c.id.as_str())).cloned().collect()
+    }
+    /// The clips a verb acts on (the selected time's, else the selected ones), audio or MIDI, in the main lane or a take lane.
+    pub(super) fn verb_clips(&self, cx: &gpui::App) -> Vec<Clip> {
+        self.verb_clips_shared(cx).iter().map(|c| (**c).clone()).collect()
     }
     /// Locked clips set aside (with the line that says so); what is left may change.
     pub(super) fn unlocked(&self, clips: Vec<Clip>) -> Vec<Clip> {
@@ -430,7 +436,7 @@ impl Timeline {
     pub(crate) fn sync_menus(&self, cx: &mut Context<Self>) {
         let Some(doc) = self.doc.clone() else { return };
         let (undos, redos) = doc.read(cx).editor().undo_steps();
-        let clips = self.verb_clips(cx);
+        let clips = self.verb_clips_shared(cx);
         let mut st = crate::commands::MenuState { undo: undos.last().map(|s| s.name.clone()), redo: redos.first().map(|s| s.name.clone()), key_set: crate::commands::KeySet::saved(), ..Default::default() };
         if editor_core::follow::on() { st.checked.push("Automation Follows Edit"); }
         if self.tb.nav.stop_returns { st.checked.push("Stop Returns to Play Start"); }

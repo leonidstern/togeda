@@ -15,13 +15,40 @@ fn write(m: &Map<String, Value>) {
     let Ok(b) = serde_json::to_vec_pretty(m) else { return };
     let tmp = p.with_extension("json.tmp");
     if std::fs::write(&tmp, b).is_ok() && std::fs::rename(&tmp, &p).is_err() { let _ = std::fs::remove_file(&tmp); }
+    // What was just written is what the next read gets, without parsing it again.
+    let st = stamp(&p);
+    *CACHE.lock().unwrap_or_else(|e| e.into_inner()) = Some((p, st, std::sync::Arc::new(m.clone())));
 }
 
-fn read() -> Map<String, Value> {
-    std::fs::read(path()).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default()
+/// The file as last read or written, by its path and what the disk said about it (size, modified time): redraws ask
+/// for prefs many times a frame (shortcut labels, the Detail View, menus), and reading and parsing the whole file each
+/// time cost milliseconds a frame once it grew (84 KB on a long-used Mac). Another process's write changes the stamp,
+/// so it is read again.
+type Stamp = Option<(u64, std::time::SystemTime)>;
+static CACHE: std::sync::Mutex<Option<(PathBuf, Stamp, std::sync::Arc<Map<String, Value>>)>> = std::sync::Mutex::new(None);
+
+/// How many times the file was parsed (tests check redraw-style reads don't parse it again).
+static PARSES: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+fn stamp(p: &std::path::Path) -> Stamp {
+    std::fs::metadata(p).ok().and_then(|m| Some((m.len(), m.modified().ok()?)))
 }
 
-pub fn get(key: &str) -> Option<Value> { read().remove(key) }
+/// The whole map, from memory while the file is unchanged.
+fn cached() -> std::sync::Arc<Map<String, Value>> {
+    let p = path();
+    let st = stamp(&p);
+    let mut c = CACHE.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some((cp, cs, m)) = c.as_ref() && *cp == p && *cs == st && st.is_some() { return m.clone(); }
+    PARSES.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let m: std::sync::Arc<Map<String, Value>> = std::sync::Arc::new(std::fs::read(&p).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default());
+    *c = Some((p, st, m.clone()));
+    m
+}
+
+fn read() -> Map<String, Value> { (*cached()).clone() }
+
+pub fn get(key: &str) -> Option<Value> { cached().get(key).cloned() }
 pub fn get_bool(key: &str) -> Option<bool> { get(key).and_then(|v| v.as_bool()) }
 pub fn get_f64(key: &str) -> Option<f64> { get(key).and_then(|v| v.as_f64()) }
 pub fn get_str(key: &str) -> Option<String> { get(key).and_then(|v| v.as_str().map(str::to_string)) }
@@ -106,6 +133,17 @@ mod tests {
         assert_eq!(get("view:/Music/Togeda/Song/Song.togeda"), None, "moved to the id's key");
         assert_eq!(get_project("view", Some("abc"), std::path::Path::new("/elsewhere/Renamed.togeda")), Some(Value::from(1)), "a renamed project keeps it");
         assert_eq!(project_key("loop", None, f), "loop:/Music/Togeda/Song/Song.togeda");
+        // Reads come from memory, but another process's write (the file changed on disk) is read again.
+        let file = d.path().join("editor-prefs.json");
+        std::fs::write(&file, r#"{"keys":"logic","other":"a much longer value than before"}"#).unwrap();
+        assert_eq!(get("keys"), Some(Value::from("logic")));
+        assert_eq!(get("k0"), None, "the old map is gone");
+        let n = PARSES.load(std::sync::atomic::Ordering::Relaxed);
+        for _ in 0..50 { let _ = get("keys"); }
+        assert_eq!(PARSES.load(std::sync::atomic::Ordering::Relaxed), n, "a frame's many reads parse the file no more");
+        set("keys", Value::from("live"));
+        assert_eq!(get("keys"), Some(Value::from("live")));
+        assert!(std::fs::read_to_string(&file).unwrap().contains("live"), "written through to disk");
     }
 
     #[test]

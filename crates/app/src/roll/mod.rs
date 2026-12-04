@@ -44,7 +44,7 @@ use view::View;
 
 /// The first MIDI clip among `ids` (what the timeline has selected), the one the roll shows.
 pub fn first_midi_clip(song: &Song, ids: &[String]) -> Option<String> {
-    ids.iter().find(|id| song.clips.iter().any(|c| &c.id == *id && c.notes.is_some())).cloned()
+    project::first_of(song, ids, |c| c.notes.is_some())
 }
 
 /// The Session View's selected clip when it's a MIDI clip, the one the roll shows in Session View (Live).
