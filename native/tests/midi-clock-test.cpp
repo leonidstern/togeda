@@ -9,6 +9,9 @@
 //   - started again after a jump or a loop going round, from the first tick on or after it, with Song Position
 //     counting its sixteenths (14 bits).
 //
+// A block plays at its first frame's tempo: ticks after a step inside a block may be off by up to the block times the
+// tempo ratio until the next block (128 frames in the engine).
+//
 // Before this test the clock counted ticks from frame 0 at the block's tempo, so after a tempo change its ticks (and
 // the synth's beats) left the song's beats, and the tick count jumped.
 //
@@ -157,6 +160,38 @@ int main() {
         }
     }
 
+    {  // A big slowdown inside a block (120 to 30 BPM at quarter 8.05): the block plays on at 120, so its ticks after
+       // the step come early, by at most the block times the tempo ratio; the next block is back on the map.
+        const daw::TempoMap m = mapOf({{0, 120, false}, {8.05, 30, false}}, 48000);
+        const double step = frameOf(m, 8.05);
+        for (int b : {128, 4096}) {
+            MidiClockSchedule c;
+            const auto ts = play(c, &m, 120, 48000, 0, 480000, b);
+            double near = 0, far = 0;
+            const int64_t blockOfStep = int64_t(step) / b * b;
+            for (const Tick& t : ts) {
+                const double e = std::fabs(double(t.frame) - frameOf(m, double(t.k) / 24.0));
+                (t.frame >= blockOfStep && t.frame < blockOfStep + b ? near : far) = std::max(t.frame >= blockOfStep && t.frame < blockOfStep + b ? near : far, e);
+            }
+            expect(counted(ts, 0) && far < 1.0 && near <= 4.0 * b,
+                   "120 to 30 BPM inside blocks of " + std::to_string(b) + ": on the map within a frame outside the step's block, " + num(near) + " frames in it (at most " + std::to_string(4 * b) + ")");
+        }
+    }
+
+    {  // The tempo map changed while playing: the same frame is now 6 quarter notes later. The clock starts again there
+       // (Song Position, Continue) instead of sending the 144 ticks in between at once.
+        const daw::TempoMap a = mapOf({{0, 120, false}}, 48000), b = mapOf({{0, 120, false}, {1, 360, false}}, 48000);
+        MidiClockSchedule c;
+        int restarts = 0;
+        play(c, &a, 120, 48000, 0, 96000, 128, &restarts);
+        BlockTime t;
+        t.sample = 96000, t.rate = 48000, t.playing = true, t.beat = b.quarterAt(96000), t.beatAt = 96000, t.bpm = b.bpmAt(t.beat);
+        expect(!c.follows(t, 48000), "a tempo map changed under the playhead: the next block doesn't carry on (beat " + num(t.beat) + ", clock at 4)");
+        const auto ts = play(c, &b, 120, 48000, 96000, 96000 + 1280, 128, &restarts);
+        expect(restarts == 2 && ts.size() <= 5 && (ts.empty() || ts.front().k >= int64_t(std::floor(t.beat * 24))),
+               "it starts again at the new beat with no burst of ticks (" + std::to_string(ts.size()) + " in 10 blocks)");
+    }
+
     {  // A ramp from 90 to 150 BPM over 8 bars: the clock speeds up with the song's beats.
         const daw::TempoMap m = mapOf({{0, 90, false}, {4, 90, true}, {36, 150, false}}, 48000);
         for (int b : {64, 128, 1000}) {
@@ -175,7 +210,7 @@ int main() {
         // The loop starts 300 frames after a tick: the first tick after it is the next one on.
         const int64_t s = 96000 + 300, e = 192000;
         auto a = play(c, &m, 120, 48000, 0, e, 128, &restarts);
-        expect(c.follows(BlockTime{double(e)}) && !c.follows(BlockTime{double(s)}), "a block at the loop's end would carry on; one at its start doesn't");
+        expect(c.follows(BlockTime{double(e)}, 48000) && !c.follows(BlockTime{double(s)}, 48000), "a block at the loop's end would carry on; one at its start doesn't");
         auto b = play(c, &m, 120, 48000, s, e, 128, &restarts);
         expect(restarts == 2, "the clock started at play and again where the loop went round (" + std::to_string(restarts) + ")");
         expect(!b.empty() && b.front().k == 97 && b.front().frame == 97000, "after the loop: tick 97 first, on frame 97,000");

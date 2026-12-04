@@ -1102,7 +1102,7 @@ private:
             sched_.reset();
             return;
         }
-        if (clockOn_ && !sched_.follows(t)) {  // a loop or a jump: the synth stops, and starts again in step
+        if (clockOn_ && !sched_.follows(t, hub_->rate())) {  // a loop or a jump: the synth stops, and starts again in step
             hub_->clockRan(p, -1);
             clockOn_ = false;
         }
