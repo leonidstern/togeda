@@ -26,9 +26,8 @@ impl Col {
     pub const fn alpha(self, a: f32) -> Self { Col { a, ..self } }
     /// This token as the theme in use has it (`set_theme`).
     pub fn now(self) -> Col {
-        let t = THEME.load(std::sync::atomic::Ordering::Relaxed);
-        if self.id == 0 || t == 0 { return self; }
-        THEMES[t].cols.get(self.id as usize - 1).map_or(self, |c| Col { id: self.id, ..*c })
+        if self.id == 0 { return self; }
+        theme().cols.get(self.id as usize - 1).map_or(self, |c| Col { id: self.id, ..*c })
     }
 }
 
@@ -73,13 +72,39 @@ pub fn track_ink() -> f32 { theme().ink }
 pub fn track_picked() -> f32 { theme().picked }
 /// The theme in use, an index into THEMES.
 static THEME: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
-/// Uses the theme named `key` (unknown keys: the first). The next frame draws in it.
+/// Uses the theme named `key` (unknown keys: the first; "live": the live theme file, kit::theme_live). The next frame
+/// draws in it.
 pub fn set_theme(key: &str) {
+    if key == super::theme_live::KEY {
+        if LIVE.load(std::sync::atomic::Ordering::Relaxed).is_null() && let Err(e) = super::theme_live::reload() { eprintln!("live theme: {e}"); }
+        THEME.store(LIVE_IX, std::sync::atomic::Ordering::Relaxed);
+        return;
+    }
     let i = THEMES.iter().position(|t| t.key == key).unwrap_or(0);
     THEME.store(i, std::sync::atomic::Ordering::Relaxed);
 }
+/// The live theme file's theme, once read (leaked: one a save, kept for the run).
+static LIVE: std::sync::atomic::AtomicPtr<Theme> = std::sync::atomic::AtomicPtr::new(std::ptr::null_mut());
+/// THEME's value while the live file is the theme.
+const LIVE_IX: usize = usize::MAX;
+/// Puts a live theme in place (kit::theme_live reads the file).
+pub fn set_live(t: &'static Theme) { LIVE.store(t as *const Theme as *mut Theme, std::sync::atomic::Ordering::Relaxed); }
+/// The live theme file's theme, if it has been read.
+pub fn live() -> Option<&'static Theme> {
+    // SAFETY: only `set_live` stores here, always a leaked `&'static Theme`.
+    unsafe { LIVE.load(std::sync::atomic::Ordering::Relaxed).as_ref() }
+}
 /// The theme in use.
-pub fn theme() -> &'static Theme { &THEMES[THEME.load(std::sync::atomic::Ordering::Relaxed)] }
+pub fn theme() -> &'static Theme {
+    match THEME.load(std::sync::atomic::Ordering::Relaxed) {
+        LIVE_IX => live().unwrap_or(&THEMES[0]),
+        i => &THEMES[i],
+    }
+}
+/// The key of the theme in use ("live" for the live file).
+pub fn theme_key() -> &'static str {
+    if THEME.load(std::sync::atomic::Ordering::Relaxed) == LIVE_IX { super::theme_live::KEY } else { theme().key }
+}
 /// The theme this Mac keeps (`TOGEDA_THEME` first, then prefs `theme`), put in use; the app calls it at start.
 pub fn load_theme() {
     let key = std::env::var("TOGEDA_THEME").ok().or_else(|| editor_core::prefs::get("theme").and_then(|v| v.as_str().map(str::to_string)));

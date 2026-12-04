@@ -19,6 +19,7 @@ pub mod sheet;
 pub mod states;
 pub mod fader;
 pub mod theme;
+pub mod theme_live;
 pub mod value;
 pub mod wait;
 
@@ -60,6 +61,8 @@ pub fn init(cx: &mut App) {
     focus::bind_keys(cx);
     // Where the Mac's Reduce Motion can't be read (Linux, tests), the env var stills every motion.
     if focus::reduce_motion_env() { cx.set_reduce_motion(true); }
+    // The live theme file: a save redraws every window (quick theme testing, kit::theme_live).
+    if !cfg!(test) { theme_live::watch(cx); }
 }
 pub mod knob;
 pub mod meter;
