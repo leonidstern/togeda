@@ -1,0 +1,106 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Piano roll and clip system</title><link rel="stylesheet" href="style.css">
+<script>
+// Pins sit on pictures in % of their size, so they stay put at any width.
+document.addEventListener('DOMContentLoaded',()=>{document.querySelectorAll('[data-pins]').forEach(w=>{const[W,H]=w.dataset.size.split(',').map(Number);
+JSON.parse(w.dataset.pins).forEach(([n,x,y])=>{const p=document.createElement('span');p.className='pin';p.textContent=n;p.style.left=(x/W*100)+'%';p.style.top=(y/H*100)+'%';w.appendChild(p);});});});
+</script></head><body><main>
+<h1>Piano roll, track and clip: today</h1>
+<p class="lead">The section as the app draws it now: the Detail View (piano roll and audio Clip View), the track headers beside the timeline, and the clips on it. Every picture here was drawn by the real editor offscreen (Night Drive, 1440 × 900 window, with no audio engine, so a few lines say "didn't start"). The proposals are on the next page.</p>
+<nav><a href="variants.html">Proposals →</a><a href="#roll">Piano roll</a><a href="#states">Roll states</a><a href="#audio">Audio Clip View</a><a href="#headers">Track headers</a><a href="#clips">Clips</a><a href="#sizes">Sizes</a><a href="#found">Found while shooting</a><a href="#refs">References</a></nav>
+
+<h2 id="roll">Piano roll: anatomy</h2>
+<p class="sub">A MIDI clip (Hats, looping every bar) open in the Detail View at its starting height, 304 pt.</p>
+<div class="stage"><div class="pinwrap" data-size="1160,330" data-pins='[[1,32,21],[2,150,21],[3,326,21],[4,1040,21],[5,19,53],[6,200,53],[7,520,53],[8,681,53],[9,810,53],[10,970,53],[11,430,74],[12,22,140],[13,560,150],[14,140,243],[15,736,243],[16,190,282]]'><img src="img/roll-hats.png" width="1160" alt="Piano roll"></div></div>
+<ol class="legend">
+<li><span class="n">1</span><div><b>Clip | Track</b><p>The Detail View's switch (Seg).</p></div></li>
+<li><span class="n">2</span><div><b>Color and name</b><p>The clip's color square and its name in a field.</p></div></li>
+<li><span class="n">3</span><div><b>on Hats</b><p>The track it's on.</p></div></li>
+<li><span class="n">4</span><div><b>Mute, Reverse, Zoom to Clip, Hide</b><p>Buttons with their keys; Reverse is grey on MIDI.</p></div></li>
+<li><span class="n">5</span><div><b>Clip name label</b><p>Again, at the fields row's start.</p></div></li>
+<li><span class="n">6</span><div><b>Start, Set, End, Set, Length</b><p>Typed fields with Set buttons (Set copies the insert line).</p></div></li>
+<li><span class="n">7</span><div><b>Loop, its start and length</b><p>A toggle and two fields, shown only with Loop on.</p></div></li>
+<li><span class="n">8</span><div><b>Lock for Agents</b><p>A wide toggle.</p></div></li>
+<li><span class="n">9</span><div><b>Notes, Tools, Preview</b><p>Notes and Tools open a 248 pt panel beside the roll (selected notes' values, Scale, Fold, Grid, Draw, Snap to Key; Quantize).</p></div></li>
+<li><span class="n">10</span><div><b>"8 notes · plays a test tone"</b><p>Status words.</p></div></li>
+<li><span class="n">11</span><div><b>Ruler</b><p>24 pt, bar numbers; drag sideways scrolls, up/down zooms.</p></div></li>
+<li><span class="n">12</span><div><b>Keys</b><p>44 pt; names on white keys from 14 pt rows.</p></div></li>
+<li><span class="n">13</span><div><b>Grid and notes</b><p>Lane grey with zebra and debossed bar and row lines, as the arrangement. Notes in the track's color, square, names inside when tall enough. Outside the loop darker.</p></div></li>
+<li><span class="n">14</span><div><b>Lane bar</b><p>Velocity, Chance, Pitch Bend, Mod Wheel, More ▾; one lane at a time; the picked one blue.</p></div></li>
+<li><span class="n">15</span><div><b>Lane size handle</b><p>The bar's free part sizes the lane.</p></div></li>
+<li><span class="n">16</span><div><b>Lane</b><p>52 pt to start; a filled curve with dots in a dark shade of the track color.</p></div></li>
+</ol>
+
+<h2 id="states">Roll states</h2>
+<div class="grid">
+<figure><img src="img/roll-chords.png" alt=""><figcaption>Chords on a yellow track: names inside the notes.</figcaption></figure>
+<figure><img src="img/roll-selected.png" alt=""><figcaption>All notes selected (Cmd+A): a white outline.</figcaption></figure>
+<figure><img src="img/roll-chance.png" alt=""><figcaption>The Chance lane picked in the lane bar.</figcaption></figure>
+<figure><img src="img/roll-kick.png" alt=""><figcaption>A kick build: 24 drum notes, velocity rising. Drum tracks use the same roll.</figcaption></figure>
+<figure><img src="img/roll-short.png" alt=""><figcaption>The Detail View dragged short: one row of notes is left above the lane bar.</figcaption></figure>
+<figure><img src="img/roll-tall.png" alt=""><figcaption>Dragged tall: rows keep their 20 pt, the grid shows more pitches.</figcaption></figure>
+</div>
+
+<h2 id="audio">Audio Clip View</h2>
+<p class="sub">Three columns (clip 308, Warp 232, Clip FX 264 = 804 pt) and the waveform with whatever is left.</p>
+<div class="stage"><div class="pinwrap" data-size="1440,307" data-pins='[[1,40,18],[2,20,60],[3,250,137],[4,240,189],[5,330,58],[6,400,110],[7,560,58],[8,620,145],[9,816,52],[10,850,116]]'><img src="img/clip-view.png" width="1440" alt="Clip View"></div></div>
+<ol class="legend">
+<li><span class="n">1</span><div><b>Bar</b><p>The same bar as the roll's (1-4 above).</p></div></li>
+<li><span class="n">2</span><div><b>Clip column</b><p>Start, End (Set), Length, Gain, Fade In, Fade Out, Loop: label left, field, unit.</p></div></li>
+<li><span class="n">3</span><div><b>Gain steps</b><p>−6 −1 +1 +6 beside Gain.</p></div></li>
+<li><span class="n">4</span><div><b>Fade shape</b><p>One shape for both fades.</p></div></li>
+<li><span class="n">5</span><div><b>Warp</b><p>The toggle, its mode (Complex), Seg. BPM with ÷2 ×2.</p></div></li>
+<li><span class="n">6</span><div><b>Help words</b><p>"Plays at its own speed…" fill the column while Warp is off.</p></div></li>
+<li><span class="n">7</span><div><b>Clip FX</b><p>Version, Choose Plug-in, Plug-in Window, Preview, Handles, Render.</p></div></li>
+<li><span class="n">8</span><div><b>Status line</b><p>"The audio engine didn't start" (no engine here).</p></div></li>
+<li><span class="n">9</span><div><b>S and E flags</b><p>Drag to trim, on the waveform's ruler.</p></div></li>
+<li><span class="n">10</span><div><b>Gain line</b><p>A dashed line with its value box ("Gain 0.0 dB").</p></div></li>
+</ol>
+<div class="grid" style="margin-top:16px">
+<figure><img src="img/warping.png" alt=""><figcaption>Warp on a clip.</figcaption></figure>
+<figure><img src="img/process-clip.png" alt=""><figcaption>The Clip FX column.</figcaption></figure>
+<figure><img src="img/clip-gain-steps.png" alt=""><figcaption>Gain with its steps.</figcaption></figure>
+</div>
+
+<h2 id="headers">Track headers</h2>
+<p class="sub">Live's grid (picked 2026-12-03): name with chips and the chat button, Out, plug-ins; number, S and Record Enable over volume and pan on the right. 84 pt and taller shows In and every plug-in one per line. Width 260.</p>
+<div class="grid">
+<figure><img src="img/hd-tall.png" alt=""><figcaption>A tall Drums (In, two plug-ins), Bass with an off CLA-76, Vocals with 3 takes, Main.</figcaption></figure>
+<figure><img src="img/hd-midi.png" alt=""><figcaption>MIDI tracks: the MIDI chip, "+ Add Plug-in".</figcaption></figure>
+<figure><img src="img/hd-selected.png" alt=""><figcaption>Headers with a pan field being typed (the blue ring).</figcaption></figure>
+<figure><img src="img/hd-main.png" alt=""><figcaption>Main: Mono, Bypass, loudness, volume.</figcaption></figure>
+</div>
+
+<h2 id="clips">Clips on the timeline</h2>
+<div class="grid">
+<figure><img src="img/clips-midi.png" alt=""><figcaption>MIDI clips: notes in the waveform's dark ink; the loop notch on Hats.</figcaption></figure>
+<figure><img src="img/clips-audio.png" alt=""><figcaption>Audio clips, a Bass split, takes on the Vocals.</figcaption></figure>
+<figure><img src="img/clips-auto.png" alt=""><figcaption>Automation drawn over the clips.</figcaption></figure>
+<figure><img src="img/clips-range.png" alt=""><figcaption>A range over two tracks.</figcaption></figure>
+<figure><img src="img/clips-xfade.png" alt=""><figcaption>A crossfade zoomed in.</figcaption></figure>
+</div>
+
+<h2 id="sizes">Sizes and colors today</h2>
+<table>
+<tr><td>Detail View</td><td>304 pt to start, 140 pt to the window less 280; its top edge drags.</td></tr>
+<tr><td>Bar · fields row</td><td>About 28 · 28 pt; controls 20 pt (ctl), words 11 px.</td></tr>
+<tr><td>Roll</td><td>Ruler 24, keys 44, rows 6–48 (20 to start), lane bar 20, lane 30+ (52 to start), side panel 248.</td></tr>
+<tr><td>Audio Clip View</td><td>Columns 308 + 232 + 264, labels 64, fields 84 / 56, waveform 240 minimum.</td></tr>
+<tr><td>Track header</td><td>260 wide, rows 20, 64 tall to start, tall from 84.</td></tr>
+<tr><td>Fills</td><td>Panel fill-1 rows on the page grey; fields fill-3; the roll's grid is the arrangement's lane grey; the lane a dark shade of the track color.</td></tr>
+<tr><td>Ink</td><td>Notes in the track color (roll), dark ink (timeline); selected white outline; picked lane blue.</td></tr>
+</table>
+
+<h2 id="found">Found while shooting</h2>
+<ol class="legend">
+<li><span class="n">a</span><div><b>Brown lanes</b><p>The velocity and chance lanes are a dark shade of the track color, which on yellow and orange tracks reads brown (Chords, Bass). You rejected brown on the cards.</p></div></li>
+<li><span class="n">b</span><div><b>Eleven kinds of thing in one row</b><p>The fields row mixes a label, fields, greyed Set buttons, toggles, a wide Lock for Agents and status words, with no fixed places for values.</p></div></li>
+<li><span class="n">c</span><div><b>Empty columns</b><p>The audio Clip View's three columns leave large empty areas (under the clip column, the Warp help words) while the waveform gets about 630 pt.</p></div></li>
+<li><span class="n">d</span><div><b>Grey wells vs black wells</b><p>The roll's grid is lane grey; the plug-in cards you picked use near-black wells. Track View and Clip View sit in the same place and now look like two systems.</p></div></li>
+<li><span class="n">e</span><div><b>Short Detail View</b><p>Dragged short, the roll keeps its 20 pt rows and shows one pitch row.</p></div></li>
+</ol>
+
+<h2 id="refs">References</h2>
+<p class="sub">Note editors, clip editors and headers from Live 12, Bitwig, Logic and Max for Live devices, collected on your Mac.</p>
+<div id="refs" class="grid"></div>
+</main></body></html>

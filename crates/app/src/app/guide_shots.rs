@@ -238,7 +238,7 @@ fn none(_: &mut Prep) -> Result<()> { Ok(()) }
 /// The `guide-shots` binary.
 pub fn guide_shots() -> Result<()> {
     let args: Vec<String> = std::env::args().skip(1).collect();
-    let (mut out, mut only, mut full, mut list, mut lab) = (PathBuf::from("docs/guide/images"), None::<Vec<String>>, false, false, false);
+    let (mut out, mut only, mut full, mut list, mut lab, mut roll) = (PathBuf::from("docs/guide/images"), None::<Vec<String>>, false, false, false, false);
     let mut it = args.iter();
     while let Some(a) = it.next() {
         match a.as_str() {
@@ -248,13 +248,15 @@ pub fn guide_shots() -> Result<()> {
             "--list" => list = true,
             // The browser's states for a labit page, not the guide's pictures.
             "--lab" => lab = true,
+            // The piano roll's, Clip View's and headers' states for a labit page.
+            "--lab-roll" => roll = true,
             _ => {
                 println!("guide-shots [--out docs/guide/images] [--only name,name] [--full] [--list]");
                 return Ok(());
             }
         }
     }
-    let shots = if lab { lab_shots() } else { shots() };
+    let shots = if roll { roll_shots() } else if lab { lab_shots() } else { shots() };
     if list {
         for s in &shots { println!("{}.png  {}", s.name, s.what); }
         println!("togeda-settings.png  Togeda Settings on its Plug-ins tab (its own window)");
@@ -695,6 +697,21 @@ fn lab_shots() -> Vec<Shot> {
         b("b13-library", "My Library", |sh, _| sh.with_browser(|b, cx| b.set_section(S::Library, cx))),
         shot("b14-projects", "Projects", Some((0.0, 50.0)), &["move:700,820"]).crop(560, 1600).setup(projects_setup).after(show_projects),
         shot("b15-sections", "Sections, the Chorus selected", Some((0.0, 50.0)), &["move:700,820"]).crop(560, 1600).setup(sections_setup).after(show_sections),
+    ]
+}
+
+/// The piano roll's and Detail View's states (`--lab-roll`), on the MIDI Night Drive at 1440x900.
+fn roll_shots() -> Vec<Shot> {
+    let r = |name: &'static str, what: &'static str, steps: &'static [&'static str]| shot(name, what, None, steps).setup(midi_setup).size(1440.0, 900.0);
+    vec![
+        r("r01-chords", "Chords in the piano roll", &["do:FitProject", "click:700,420", "move:700,880"]),
+        r("r02-selected", "All notes selected", &["do:FitProject", "click:700,420", "click:900,700", "key:cmd-a", "move:700,880"]),
+        r("r03-notes-panel", "The Notes panel open beside the roll, notes selected", &["do:FitProject", "click:700,420", "click:900,700", "key:cmd-a", "click:1042,583", "move:700,880"]),
+        r("r04-tools-panel", "The Tools panel (Quantize)", &["do:FitProject", "click:700,420", "click:1089,583", "move:700,880"]),
+        r("r05-chance", "The Chance lane", &["do:FitProject", "click:700,420", "click:367,813", "move:700,880"]),
+        r("r07-short", "A short Detail View", &["do:FitProject", "click:700,420", "drag:1000,572,1000,740", "move:700,880"]),
+        r("r08-bass", "A bass line", &["do:FitProject", "click:700,300", "move:700,880"]),
+        r("r09-kick", "A kick build (drum notes)", &["do:FitProject", "click:835,200", "move:700,880"]),
     ]
 }
 
