@@ -458,6 +458,8 @@ pub(super) fn synth_search(sh: &mut Shooter, ids: &Ids) -> Result<()> {
 
 /// The Detail View 40 pt taller (`pick`), from its top to the info bar, the whole width.
 const CARDS: (f32, f32, f32, f32) = (0.0, 486.0, 1440.0, 344.0);
+/// The whole window under the toolbar, for a card's menu that is taller than the Detail View.
+const MENU_CUT: (f32, f32, f32, f32) = (0.0, 52.0, 1440.0, 808.0);
 
 /// Every card a page on the plug-in card shows, each as Track View draws it. The app's answers (running, loading,
 /// stopped…) come from `DevicePanel::shown`, as the pictures have no Togeda app.
@@ -503,7 +505,9 @@ fn card_parts() -> Vec<Part> {
             c("Asleep (tab behind)").setup(cs).after(|sh, ids| { pick_bass(sh, ids)?; run(sh, ids, "Bass", |_| {})?; asleep(sh, ids, "Bass") }),
             c("Safe mode").setup(cs).after(|sh, ids| { pick_bass(sh, ids)?; run(sh, ids, "Bass", |_| {})?; devices_do(sh, |p, _, cx| { if let Some(s) = p.shown.as_mut() { s.safe = true; } cx.notify() }) }),
             c("Audio engine didn't start").setup(cs).after(pick_bass),
-            c("The ··· menu").setup(cs).after(|sh, ids| { pick_bass(sh, ids)?; run(sh, ids, "Bass", |_| {})?; devices_do(sh, |p, _, cx| p.menu_for_picture("bassx1", (560.0, 120.0), cx)) }),
+            // Opened at CLA-76's ··· and cut down the whole window under the toolbar, so every item shows (the menu is
+            // taller than the Detail View; it keeps inside the window).
+            cell("The ··· menu", MENU_CUT, &["move:1100,400"]).setup(cs).after(|sh, ids| { pick_bass(sh, ids)?; run(sh, ids, "Bass", |_| {})?; devices_do(sh, |p, _, cx| p.menu_for_picture("bassx1", (560.0, 556.0), cx)) }),
         ] },
         Part { name: "Card looks", about: "The body on its unit grid: Auto, Mine, Claude's look to keep or not, Edit Look, the Look menu, Ask Agent for a Look.", cells: vec![
             c("Mine").setup(ms).after(|sh, ids| { mine_look(sh, ids)?; run(sh, ids, "Bass", |_| {}) }),

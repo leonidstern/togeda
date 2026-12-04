@@ -1355,7 +1355,7 @@ impl Render for DevicePanel {
             let items = self.menu_items(&unit, cx);
             let this = cx.entity().downgrade();
             let close = move |_: &mut Window, cx: &mut gpui::App| { let _ = this.update(cx, |p, cx| { p.menu = None; cx.notify(); }); };
-            deferred(anchored().position(point(px(at.0), px(at.1))).child(div().occlude().child(Menu::new("fx-menu", items).min_w(180.).on_close(close))))
+            deferred(anchored().position(point(px(at.0), px(at.1))).snap_to_window_with_margin(theme::sp(2.)).child(div().occlude().child(Menu::new("fx-menu", items).min_w(180.).on_close(close))))
         });
         // Lighter panels P-b (Leo 2026-12-03): the devices 4 px apart on the page, no black group round and between them
         // (was edge to edge with 1 px of the line between). The group's 1 px edge stays, clear, so the first card holds.
