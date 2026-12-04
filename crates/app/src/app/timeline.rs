@@ -6,6 +6,9 @@ use crate::rows::Slot;
 // Time selection, clipboard and the insert line: a child module, so it reaches the timeline's own parts.
 #[path = "timeline_edit.rs"]
 mod timeline_edit;
+// Its parts by name for steps by name (crate::targets).
+#[path = "timeline_targets.rs"]
+mod timeline_targets;
 // Right-click menus on clips, selected time, lanes, the ruler and headers.
 #[path = "timeline_menu.rs"]
 pub(super) mod timeline_menu;

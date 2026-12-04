@@ -148,6 +148,10 @@ follow, add one line here in the same PR.
   `DAW_NONBLOCKING`, `sanitizer_canary` must trip), `golden_render_test` keeps reference FLACs (a sound change re-records
   with `TOGEDA_GOLDEN_RECORD=1` and says so), `transport-probe-test` checks what a CLAP plug-in reads, and
   `kill_recover` SIGKILLs a saving editor (docs/dev/nightly.md "Sanitizers, golden renders, the transport probe, kills").
+- Agentic UI testing (Leo 2026-12-04, "ok do all" on the 15 options of the agentic UI testing page, separate PRs; UI tests
+  use 50 tracks and about 500 clips, 5,000 only in perf benches): `shots` steps name what they press (`click:@Split`,
+  `drag:@clip:Bass>@lane:Keys|9`; crate::targets, docs/dev/native.md "Steps by name"); new scripts use names, numbers
+  only where the point itself is checked.
 - Performance numbers live in local-tests' `perf.json` (nightly and `--perf`,
   `web/test-results/<date>/`, compared night to night in `perf.txt`); a perf
   PR quotes its before and after from it (Leo 2026-10-29).
