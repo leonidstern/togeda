@@ -563,5 +563,6 @@ impl ClipPanel {
 
 /// The audio clip Clip View shows: the first selected clip that isn't MIDI.
 pub fn first_audio_clip(song: &project::Song, ids: &[String]) -> Option<String> {
-    ids.iter().find(|id| song.clips.iter().any(|c| &c.id == *id && !c.midi && c.notes.is_none())).cloned()
+    let audio: std::collections::HashSet<&str> = song.clips.iter().filter(|c| !c.midi && c.notes.is_none()).map(|c| c.id.as_str()).collect();
+    ids.iter().find(|id| audio.contains(id.as_str())).cloned()
 }

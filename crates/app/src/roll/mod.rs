@@ -44,7 +44,9 @@ use view::View;
 
 /// The first MIDI clip among `ids` (what the timeline has selected), the one the roll shows.
 pub fn first_midi_clip(song: &Song, ids: &[String]) -> Option<String> {
-    ids.iter().find(|id| song.clips.iter().any(|c| &c.id == *id && c.notes.is_some())).cloned()
+    // One pass over the song (a selection of thousands of clips was a search per id on every frame).
+    let midi: std::collections::HashSet<&str> = song.clips.iter().filter(|c| c.notes.is_some()).map(|c| c.id.as_str()).collect();
+    ids.iter().find(|id| midi.contains(id.as_str())).cloned()
 }
 
 /// The Session View's selected clip when it's a MIDI clip, the one the roll shows in Session View (Live).

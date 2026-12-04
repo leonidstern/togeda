@@ -43,7 +43,8 @@ impl Timeline {
     /// The clips a verb acts on (the selected time's, else the selected ones), audio or MIDI, in the main lane or a take lane.
     pub(super) fn verb_clips(&self, cx: &gpui::App) -> Vec<Clip> {
         let Some(song) = self.song_now(cx) else { return vec![] };
-        let ids = self.picked_clips(cx);
+        // A set: the menu bar asks on every refresh, and a selection can be thousands of clips.
+        let ids: std::collections::HashSet<String> = self.picked_clips(cx).into_iter().collect();
         song.clips.iter().filter(|c| ids.contains(&c.id)).map(|c| (**c).clone()).collect()
     }
     /// Locked clips set aside (with the line that says so); what is left may change.

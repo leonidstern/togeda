@@ -1515,7 +1515,8 @@ impl Shell {
             let d = doc.read(cx);
             let s = &d.song;
             let track = |id: &str| project::edit::find_track(s, id).map_or(id.to_string(), |t| t.name.clone());
-            let clip = |id: &str| s.clips.iter().find(|c| c.id == id).map_or(id.to_string(), |c| c.name.clone());
+            let names: std::collections::HashMap<&str, &str> = s.clips.iter().map(|c| (c.id.as_str(), c.name.as_str())).collect();
+            let clip = |id: &str| names.get(id).map_or(id.to_string(), |n| n.to_string());
             g.push(("tracks", s.tracks.len().to_string()));
             g.push(("clips", s.clips.len().to_string()));
             g.push(("selected_track", d.selected_track.as_deref().map_or(String::new(), track)));
@@ -1531,7 +1532,8 @@ impl Shell {
             g.push(("chat_box", self.panels.as_ref().map_or(String::new(), |p| p.2.read(cx).box_text(cx))));
             // The song as words, for scripts that check what an edit did (web scenarios moved over, T2).
             let names = |f: &dyn Fn(&project::types::Track) -> bool| s.tracks.iter().filter(|t| f(t)).map(|t| t.name.clone()).collect::<Vec<_>>().join(", ");
-            let sel: Vec<_> = d.selected_clips.ids().iter().filter_map(|i| s.clips.iter().find(|c| &c.id == i)).collect();
+            let by_id: std::collections::HashMap<&str, &std::sync::Arc<project::types::Clip>> = s.clips.iter().map(|c| (c.id.as_str(), c)).collect();
+            let sel: Vec<_> = d.selected_clips.ids().iter().filter_map(|i| by_id.get(i.as_str()).copied()).collect();
             g.push(("track_names", names(&|_| true)));
             g.push(("muted_tracks", names(&|t| t.mute)));
             g.push(("hidden_tracks", names(&|t| d.hidden.contains(&t.id)))); // for this person (the Tracks list)

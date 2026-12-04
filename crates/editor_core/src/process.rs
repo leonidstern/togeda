@@ -68,7 +68,10 @@ fn proc_at(pv: Option<&Pv>) -> f64 { pv.filter(|p| p.on > 0).map_or(0.0, |p| num
 
 /// The clips Render with Plug-in works on: the selected clips, else the audio clips the selected time touches.
 pub fn picked<'a>(song: &'a Song, ids: &[String], range: Option<(f64, f64, &[String])>) -> Vec<&'a Arc<Clip>> {
-    if !ids.is_empty() { return song.clips.iter().filter(|c| ids.contains(&c.id) && c.lane.is_none()).collect(); }
+    if !ids.is_empty() {
+        let ids: std::collections::HashSet<&str> = ids.iter().map(String::as_str).collect();
+        return song.clips.iter().filter(|c| ids.contains(c.id.as_str()) && c.lane.is_none()).collect();
+    }
     let Some((s, e, tracks)) = range else { return vec![] };
     song.clips.iter().filter(|c| c.lane.is_none() && c.notes.is_none() && tracks.contains(&c.span.t) && c.end_tick > s && c.span.s < e).collect()
 }
