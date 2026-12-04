@@ -464,10 +464,8 @@ impl SidePanel {
             // An ask's runs come right after the ask (the person's newest message in its thread before them), ahead
             // of the agent's answer; a terminal agent's by time.
             let asked = c.thread.as_ref().and_then(|t| msgs.iter().rposition(|m| &m.thread == t && !m.author.starts_with("agent:") && m.at <= at));
-            let mut slot = asked.map_or_else(|| msgs.partition_point(|m| m.at <= at), |i| i + 1);
-            // A new message answering an ask behind Show Earlier Messages still shows, at the top of what's drawn.
-            if slot < earlier && msgs.get(earlier).is_some_and(|m| at >= m.at) { slot = earlier; }
-            slots[slot].push(c.el);
+            let times: Vec<f64> = msgs.iter().map(|m| m.at).collect();
+            slots[card_slot(&times, asked, at, earlier)].push(c.el);
         }
         for (t, el) in status {
             // A working line under an ask behind Show Earlier Messages shows at the top of what's drawn.
@@ -805,6 +803,14 @@ impl Render for SidePanel {
     }
 }
 
+/// Where an agent message goes among the Chat's messages (`times`, oldest first): right after its ask (`asked`), else
+/// by time; one newer than the first drawn message whose ask is behind Show Earlier Messages (the first `earlier`)
+/// goes at the top of what's drawn, so a recent message never hides there.
+fn card_slot(times: &[f64], asked: Option<usize>, at: f64, earlier: usize) -> usize {
+    let slot = asked.map_or_else(|| times.partition_point(|t| *t <= at), |i| i + 1);
+    if slot < earlier && times.get(earlier).is_some_and(|t| at >= *t) { earlier } else { slot }
+}
+
 /// The Chat's limit after `now` messages where `seen` were: a reader scrolled up keeps the same first message (the limit
 /// grows by what came in); one following the newest keeps the limit, so the list moves on with them.
 fn limit_after(limit: usize, seen: usize, now: usize, following: bool) -> usize {
@@ -818,6 +824,16 @@ fn limit_to_show(limit: usize, len: usize, first_new: usize) -> usize {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_recent_agent_message_answering_an_old_ask_is_drawn() {
+        // 100 messages a minute apart, the newest 80 drawn: an answer now to the very first ask shows at the top.
+        let times: Vec<f64> = (0..100).map(|i| i as f64 * 60_000.0).collect();
+        assert_eq!(super::card_slot(&times, Some(0), 100.0 * 60_000.0, 20), 20);
+        // An old answer to an old ask stays with it, behind Show Earlier Messages.
+        assert_eq!(super::card_slot(&times, Some(0), 30_000.0, 20), 1);
+        // With everything drawn it goes right under its ask.
+        assert_eq!(super::card_slot(&times, Some(0), 100.0 * 60_000.0, 0), 1);
+    }
     #[test]
     fn the_first_unread_message_is_drawn_when_the_chat_opens() {
         use super::{limit_to_show, CHAT_LIMIT};
