@@ -63,7 +63,7 @@ fn again() -> Point<Pixels> { point(px(f32::NAN), px(f32::NAN)) }
 /// The Mac's window buttons stay their own size (16 points high) and as far from the left as ever (the toolbar leaves
 /// them the same real room, timeline_toolbar.rs), centered on the editor's row at the zoom.
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
-fn lights_at(p: Point<Pixels>, z: f32) -> Point<Pixels> { point(p.x, (p.y + px(8.)) * z - px(8.)) }
+fn lights_at(p: Point<Pixels>, z: f32) -> Point<Pixels> { point(p.x, (p.y + px(8.)) * z - px(8.)) }  // ds-ok: platform points, not a design size
 
 /// Picks a zoom (percent), keeps it in prefs and redraws every window at it.
 pub fn set(percent: u32, cx: &mut App) {
@@ -390,7 +390,7 @@ impl raw_window_handle::HasDisplayHandle for ZoomWindow {
 #[cfg(test)]
 mod tests {
     use super::{STEPS, div_size, load, percent, saved, zoom, zoom_input};
-    use gpui::{Modifiers, MouseButton, MouseDownEvent, PlatformInput, ScrollDelta, ScrollWheelEvent, point, px, size};
+    use gpui::{Modifiers, MouseButton, MouseDownEvent, PlatformInput, ScrollDelta, ScrollEvent, point, px, size};
 
     /// The setting is kept in this Mac's prefs (`uiZoom`) and read back, held to Live's range; a test run keeps its
     /// prefs in its own folder (editor_core::session::default_data_dir).
@@ -412,14 +412,14 @@ mod tests {
     /// A press on the screen arrives at the zoomed window's point: the screen's position divided by the zoom.
     #[test]
     fn pointer_positions_come_in_divided_by_the_zoom() {
-        let down = PlatformInput::MouseDown(MouseDownEvent { button: MouseButton::Left, position: point(px(300.), px(150.)), modifiers: Modifiers::default(), click_count: 1, first_mouse: false });
+        let down = PlatformInput::MouseDown(MouseDownEvent { button: MouseButton::Left, position: point(px(300.), px(150.)), modifiers: Modifiers::default(), click_count: 1, first_mouse: false });  // ds-ok: platform points, not a design size
         let PlatformInput::MouseDown(m) = zoom_input(down, 1.5) else { panic!("still a press") };
-        assert_eq!(m.position, point(px(200.), px(100.)));
-        let wheel = PlatformInput::Scroll(ScrollWheelEvent { position: point(px(150.), px(75.)), delta: ScrollDelta::Pixels(point(px(30.), px(-15.))), ..Default::default() });
+        assert_eq!(m.position, point(px(200.), px(100.)));  // ds-ok: platform points, not a design size
+        let wheel = PlatformInput::Scroll(ScrollEvent { position: point(px(150.), px(75.)), delta: ScrollDelta::Pixels(point(px(30.), px(-15.))), ..Default::default() });  // ds-ok: platform points, not a design size
         let PlatformInput::Scroll(w) = zoom_input(wheel, 1.5) else { panic!("still a wheel") };
-        assert_eq!(w.position, point(px(100.), px(50.)));
+        assert_eq!(w.position, point(px(100.), px(50.)));  // ds-ok: platform points, not a design size
         let ScrollDelta::Pixels(d) = w.delta else { panic!("still in pixels") };
-        assert_eq!(d, point(px(20.), px(-10.)));
-        assert_eq!(div_size(size(px(2560.), px(1313.)), 2.0), size(px(1280.), px(656.5)));
+        assert_eq!(d, point(px(20.), px(-10.)));  // ds-ok: platform points, not a design size
+        assert_eq!(div_size(size(px(2560.), px(1313.)), 2.0), size(px(1280.), px(656.5)));  // ds-ok: platform points, not a design size
     }
 }

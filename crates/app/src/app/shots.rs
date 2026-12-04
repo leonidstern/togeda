@@ -30,7 +30,7 @@ mod monkey;
 /// The editor on a project, drawn offscreen.
 pub struct Shooter {
     cx: HeadlessAppContext,
-    /// The UI zoom it was opened at (1.5 = 150 %, kit/zoom.rs): window points times it are screen points.
+    /// The UI zoom it was opened at (1.5 = 150 %, app/zoom.rs): window points times it are screen points.
     zoom: f32,
     win: AnyWindowHandle,
     shell: gpui::WindowHandle<super::shell::Shell>,
@@ -65,13 +65,13 @@ impl Shooter {
 
     /// `open` with the window's person named `user` (whose edits and comments these are).
     pub fn open_as(spec: &str, w: f32, h: f32, user: &str) -> anyhow::Result<Self> {
-        // UI zoom (`TOGEDA_ZOOM`, else the kept one; kit/zoom.rs).
-        kit::zoom::load();
-        Self::open_zoomed(spec, w, h, user, kit::zoom::zoom())
+        // UI zoom (`TOGEDA_ZOOM`, else the kept one; app/zoom.rs).
+        super::zoom::load();
+        Self::open_zoomed(spec, w, h, user, super::zoom::zoom())
     }
 
     /// `open_as` at UI zoom `z` (1.5 = 150 %): the same pixels, fewer or more points, drawn at the larger scale, as the
-    /// Mac's window is (kit/zoom.rs).
+    /// Mac's window is (app/zoom.rs).
     pub fn open_zoomed(spec: &str, w: f32, h: f32, user: &str, z: f32) -> anyhow::Result<Self> {
         let (data, opened, _, _) = load(spec)?;
         // Controls note where they are drawn, for steps by name (crate::targets).
@@ -545,7 +545,7 @@ impl Shooter {
             let got = format!("{r:02x}{g:02x}{b:02x}");
             return if op == "=" && got == want.to_lowercase() { Ok(()) } else { anyhow::bail!("expect:{check} failed: the pixel is {got}") };
         }
-        // What a named control measures on the screen, at the UI zoom (kit/zoom.rs): `w@Bass volume`, `h@…` in screen
+        // What a named control measures on the screen, at the UI zoom (app/zoom.rs): `w@Bass volume`, `h@…` in screen
         // points, `dy@a..b` how far below a b is; `overlaps` the controls drawn over each other (neither holding the other); `fits@Bass volume=yes` its
         // words inside it, none cut or reaching its sides.
         if let Some(got) = self.measure(key)? {
@@ -897,7 +897,7 @@ fn read_script(text: &str) -> anyhow::Result<Script> {
         let line = line.split("  #").next().unwrap_or("").trim();
         if line.is_empty() || line.starts_with('#') { continue; }
         if let Some(v) = line.strip_prefix("open:") { sc.spec = v.trim().to_string(); continue; }
-        // `zoom: 150`: the editor at that UI zoom (Settings › General › Zoom, kit/zoom.rs), `size:` still screen points.
+        // `zoom: 150`: the editor at that UI zoom (Settings › General › Zoom, app/zoom.rs), `size:` still screen points.
         if let Some(v) = line.strip_prefix("zoom:") { sc.zoom = v.trim().trim_end_matches('%').trim().parse::<f32>()? / 100.0; continue; }
         if let Some(v) = line.strip_prefix("size:") {
             let (a, b) = v.trim().split_once('x').ok_or_else(|| anyhow::anyhow!("line {}: size: WxH", i + 1))?;

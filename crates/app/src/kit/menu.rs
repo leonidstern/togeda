@@ -399,8 +399,8 @@ pub fn pop(items: Vec<MenuItem>, at: Point<Pixels>, window: &mut Window, cx: &mu
 pub fn pop_wide(items: Vec<MenuItem>, at: Point<Pixels>, min_w: f32, window: &mut Window, cx: &mut App, after: impl FnOnce(&mut Window, &mut App) + 'static) {
     let Some(hook) = cx.try_global::<NativePopup>().map(|h| h.0.clone()) else { return };
     let items = tidy(items);
-    // The Mac's menu is in the window's real points: the editor's times the UI zoom (kit/zoom.rs).
-    let z = super::zoom::zoom();
+    // The Mac's menu is in the window's real points: the editor's times the UI zoom (app/zoom.rs).
+    let z = crate::app::zoom::zoom();
     let mut spec = if min_w > 0. { format!("W\t{}\n", (min_w * z).round()) } else { String::new() };
     let mut acts = Vec::new();
     let rows: Vec<String> = items.iter().filter_map(|it| match it {

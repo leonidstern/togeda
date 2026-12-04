@@ -297,7 +297,7 @@ follow, add one line here in the same PR.
   solid (`clip-name` 1). Held to Ableton Live's own light theme numbers (its theme file, measured, not copied): color on
   page, waveform on clip and name on clip at least Live's (theme.rs `paper_live_contrast_reads_at_least_as_strongly_as_live`).
 - UI zoom (Leo 2026-12-04, "build ui zoom in settings as well", "can u do as plugin without fork?"): Settings › General ›
-  Zoom, 50–200 % in Live's steps, prefs `uiZoom` (this Mac; `TOGEDA_ZOOM` first). No GPUI change: kit/zoom.rs hands GPUI
+  Zoom, 50–200 % in Live's steps, prefs `uiZoom` (this Mac; `TOGEDA_ZOOM` first). No GPUI change: app/zoom.rs hands GPUI
   its own Platform wrapping the Mac's; each window says scale ×z and size ÷z, input positions come in ÷z, so the editor
   lays out in fewer points and rasterizes sharp. NSMenu positions (kit/menu.rs) and the window buttons (toolbar room
   CHROME_W/z) are mapped back to real points. Shots: `Shooter::open_zoomed`, scripts `zoom: 150`, checks `w@`/`h@`/`dy@`

@@ -31,7 +31,7 @@ shots = ["gpui/test-support", "gpui/bench-support", "gpui_platform/test-support"
 
 [dependencies]
 anyhow = "1"
-# kit/zoom.rs passes GPUI's platform calls through: their types.
+# app/zoom.rs passes GPUI's platform calls through: their types.
 futures = "0.3"
 accesskit = "0.24"
 raw-window-handle = "0.6"

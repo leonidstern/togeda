@@ -9,7 +9,7 @@
 //!   lab --compare OLD NEW OUT              before and after: the pictures of NEW that differ from OLD's (two
 //!                                          `--shots` runs, main and the branch), old above new with the change boxed
 use gpui::{AppContext, Bounds, HeadlessAppContext, Keystroke, WindowBounds, WindowOptions, px, size};
-use gpui_timeline::kit::zoom::application;
+use gpui_timeline::app::zoom::application;
 use gpui_timeline::kit;
 use gpui_timeline::lab::{Lab, PAGES};
 use std::path::PathBuf;
