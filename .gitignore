@@ -16,3 +16,4 @@ web/scenario-results/
 crates/fixtures/**/.togeda-window
 crates/fixtures/**/Backups/
 /nightly-results/
+design/themes.live.json

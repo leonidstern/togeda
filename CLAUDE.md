@@ -281,6 +281,13 @@ follow, add one line here in the same PR.
   Themes with their own track palette (Leo 2026-12-04, "bold super contrast options with new track colors", then "just
   theme i commented for now"): a theme's `palette` lists its kept slots' colors; Paper (light, warm) ships beside Graphite,
   Mid Grey, Daylight and High Contrast; the demos Ink, Neon and Mono were left out (branch claude/bold-themes-all-themes).
+- Theme tuner (Leo 2026-12-04, "how i can quickly test new options for themes and track colors, contrasts?", "lets do 1,2"):
+  the lab's Theme tuner page drags a theme's seeds and writes the live file (design/themes.live.json, git-ignored, or
+  `TOGEDA_LIVE_THEME`); `kit::theme_live` watches it and every window redraws within a second, no build (theme "Live file"
+  in Settings, `TOGEDA_THEME=live`). tokens.mjs `--theme FILE` is the one derivation for shipped and live themes (a test
+  holds THEMES to it); Save as Theme writes the seeds into tokens.json `themes` (`--save`). The page shows each track
+  color on a head and a clip and the WCAG contrast, low pairs marked. A held value follows the pointer anywhere in the
+  window (tests/theme_tuner.rs drags it). Note names in the piano roll are as faint as a clip's name (`CLIP_NAME_A`).
 - Values never change on the scroll wheel (Leo 2026-12-04, "Values never change on the scroll wheel"): the wheel only
   scrolls, over headers' volume and pan, strips, knobs and fields too (scenarios/wheel-values.test).
 - Values are typed on double-click only (Leo 2026-12-04, "typing into a value starts only on double-click"): a single
