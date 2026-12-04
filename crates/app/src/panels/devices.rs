@@ -268,6 +268,10 @@ pub struct DevicePanel {
     pub(super) ab_menu: std::collections::HashSet<String>,
     /// Pictures: the notes an instrument's card shows held (pick 13), instead of what plays.
     pub(super) held_shown: Option<std::collections::BTreeSet<i64>>,
+    /// A step sequencer card's lane (pick 16): Notes, Velocity, Chance, Length, by slot key.
+    pub(super) seq_lane: std::collections::HashMap<String, usize>,
+    /// The playing step a lab picture shows (pick 16); while the song plays it is the transport's.
+    pub(super) step_shown: Option<usize>,
     /// The values the newest ask set (Claude's corner mark and "was"), read before each frame.
     pub(super) claude: std::rc::Rc<super::agent_state::ClaudeParams>,
     /// The chain's view (this person's, prefs `cardView`).
@@ -343,7 +347,7 @@ impl DevicePanel {
         subs.push(surf.subscribe(cx));
         let sel_track = doc.read(cx).selected_track.clone();
         DevicePanel { configuring: None, doc, lib: None, focus: cx.focus_handle(), sel: vec![], sel_track, menu: None, pick: None, pop_at: None, search, query: String::new(), naming: None, scroll: gpui::ScrollHandle::new(), reveal: false, live: None, asked: Default::default(), asked_on: None, knob: None, mix: None, presets, surf, kit: Default::default(), focus_search: false, bands: Default::default(), looks: Default::default(), dev_info: Default::default(), mod_map: None, colls: Default::default(), blank: None,
-            shown: None, room: Default::default(), thin: Default::default(), thin_search: Default::default(), ab_menu: Default::default(), held_shown: None, claude: Default::default(), view: crate::prefs::get("cardView").and_then(|v| v.as_str().map(editor_core::look::View::from_code)).unwrap_or_default(), ab: Default::default(), ranks: Default::default(), rank_track: None, fit_track: None, fit: Default::default(), fit_pending: false, fit_drawn: false, widths: vec![], auto_cards: Default::default(),
+            shown: None, room: Default::default(), thin: Default::default(), thin_search: Default::default(), ab_menu: Default::default(), held_shown: None, seq_lane: Default::default(), step_shown: None, claude: Default::default(), view: crate::prefs::get("cardView").and_then(|v| v.as_str().map(editor_core::look::View::from_code)).unwrap_or_default(), ab: Default::default(), ranks: Default::default(), rank_track: None, fit_track: None, fit: Default::default(), fit_pending: false, fit_drawn: false, widths: vec![], auto_cards: Default::default(),
             used: crate::prefs::get("cardUse").and_then(|v| serde_json::from_value(v).ok()).unwrap_or_default(), building: None, _subs: subs }
     }
     /// The app's plug-ins, for the picker (without one, Add Plug-in says none are listed).
@@ -1290,6 +1294,14 @@ impl DevicePanel {
     pub fn page_for_picture(&mut self, key: &str, page: usize, cx: &mut Context<Self>) {
         let tracks: Vec<String> = self.doc.read(cx).edit.song().tracks.iter().filter(|t| t.fx.iter().any(|s| s.key == key)).map(|t| t.id.clone()).collect();
         for t in tracks { self.looks.page.insert((t, key.to_string()), page); }
+        cx.notify();
+    }
+    /// A step sequencer's playing step and lane for a lab picture (pick 16).
+    /// `key` "*" sets the lane of every card on the shown chain (a device's key is made when it's added).
+    pub fn seq_for_picture(&mut self, key: &str, step: usize, lane: usize, cx: &mut Context<Self>) {
+        self.step_shown = Some(step);
+        let keys: Vec<String> = if key == "*" { self.doc.read(cx).edit.song().tracks.iter().flat_map(|t| t.fx.iter().map(|s| s.key.clone())).collect() } else { vec![key.to_string()] };
+        for k in keys { self.seq_lane.insert(k, lane); }
         cx.notify();
     }
     pub fn menu_for_picture(&mut self, unit: &str, at: (f32, f32), cx: &mut Context<Self>) {

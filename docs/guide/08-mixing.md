@@ -711,6 +711,13 @@ shows its wave, its few knobs, how many voices it plays at once, and its
 glide as a number you drag. The keyboard at its foot lights the notes it
 plays.
 
+**MIDI devices show their notes.** A step sequencer shows its steps as a
+grid: each note where it plays, the playing step a lighter column. Tabs above
+switch what the grid shows: **Notes**, **Velocity**, **Chance** (how often a
+step plays) and **Length**. An arpeggiator shows its order and the notes
+it's holding. On the right edge a dot lights for each note, in place of
+the level meters.
+
 **Your looks, one click away.** Click **Look: …** in the card's foot for the
 Look menu. The same menu is **Look** in the card's **···** menu and when you
 right-click the card.

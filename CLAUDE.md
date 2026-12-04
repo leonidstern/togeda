@@ -1567,6 +1567,12 @@ follow, add one line here in the same PR.
   knobs is four cells (`look::small_inst`): its first osc block's wave 2 units square (`wave_named`), its knobs two
   columns beside, its voices as a number, a glide/portamento knob as a drag number (`field_el` narrow: name above),
   and the keyboard strip; device files have no glide of their own yet, so it's a param the device names.
+- MIDI devices (Leo 2026-12-04, pick 16 on the card variants): an Auto device of kind midi is its notes beside one
+  column of its knobs (`look::midi_card`): a `[seq]` is a note grid (`Device::seq_steps` evaluates its exprs with the
+  tables, `chance` over 16 rand values) with lane tabs Notes, Velocity, Chance, Length (`seq_lane`), beats lined and
+  the playing step a lighter column (FILL_2, never blue); an `[arp]` shows its order as a read-only segment and the
+  held notes over a keyboard; rules only, the keys. Its edge is eight dots, one lit per note sounding, no meters; a
+  MIDI device of no knobs still draws. Changing the arp order needs Change with Claude (it's in the file, not a knob).
 - Card views (Leo 2026-12-04, pick 7 on the card variants): a view column on the chain's left edge, Regular, Compact (Auto
   cards one column, the ranking's first five, the rest in ··· Search Parameters…), Mix (level controls and meters), Review
   (only plug-ins and values Claude's newest ask changed, "N more Claude didn't change" at the end); this person's, prefs

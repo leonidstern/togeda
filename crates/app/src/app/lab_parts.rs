@@ -493,6 +493,11 @@ fn card_parts() -> Vec<Part> {
             c("Big synth: the Amp tab and its envelope").setup(big_synth_setup).after(|sh, ids| { pick(sh, ids.track("Rhodes"))?; devices_do(sh, |p, _, cx| p.page_for_picture("omni", 3, cx))?; run(sh, ids, "Rhodes", |_| {}) }),
             // Pick 15: a device made with Claude that plays notes: its wave, its few knobs, voices and glide, the keyboard.
             c("Small instrument: your device").setup(midi_setup).after(|sh, ids| { pick(sh, ids.track("Rhodes"))?; device_here(sh, "Little Keys", LITTLE_KEYS, "Instrument")?; devices_do(sh, |p, _, cx| p.held_for_picture(&[55, 62, 67], cx))?; run(sh, ids, "Rhodes", |_| {}) }),
+            // Pick 16: a MIDI device's display is its notes: a step sequencer's grid with lane tabs, an arpeggiator's order and
+            // held notes; their edge lights a dot per note instead of audio meters.
+            c("MIDI device: step sequencer").setup(midi_setup).after(|sh, ids| { pick(sh, ids.track("Rhodes"))?; device_here(sh, "Step Lines", STEP_LINES, "MIDI")?; devices_do(sh, |p, _, cx| { p.held_for_picture(&[51], cx); p.seq_for_picture("", 5, 0, cx) })?; run(sh, ids, "Rhodes", |_| {}) }),
+            c("MIDI device: step sequencer, Velocity").setup(midi_setup).after(|sh, ids| { pick(sh, ids.track("Rhodes"))?; device_here(sh, "Step Lines", STEP_LINES, "MIDI")?; devices_do(sh, |p, _, cx| p.seq_for_picture("*", 5, 1, cx))?; run(sh, ids, "Rhodes", |_| {}) }),
+            c("MIDI device: arpeggiator").setup(midi_setup).after(|sh, ids| { pick(sh, ids.track("Rhodes"))?; device_here(sh, "Rise", RISE, "MIDI")?; devices_do(sh, |p, _, cx| p.held_for_picture(&[48, 52, 55, 59], cx))?; run(sh, ids, "Rhodes", |_| {}) }),
             // Pick 9: seven plug-ins don't fit the window when the chain opens, so the far cards narrow (top five, one column).
             c("Fit on open: a long chain").setup(long_cs).after(|sh, ids| { pick_bass(sh, ids)?; run(sh, ids, "Bass", |_| {}) }),
             // Pick 3b: four knobs and nothing else are Live's big knobs; Claude's ask moved two (corner, was ticks).
@@ -597,6 +602,15 @@ const LITTLE_KEYS: &str = concat!(
     "glide = { range = [0, 500], default = 40, unit = \"ms\" }\n",
     "[blocks]\nosc = { kind = \"osc\", shape = \"square\", freq = \"freq\" }\namp = { kind = \"env\", gate = \"gate\", attack = \"attack\", release = \"release\" }\n",
     "flt = { kind = \"filter\", input = \"osc\", cutoff = \"cutoff\", q = \"0.7 + res * 6 + glide * 0\" }\nout = { kind = \"gain\", input = \"flt * amp * 0.3\" }\n");
+/// Pick 16: a step sequencer made with Claude (a [seq] over tables) and an arpeggiator.
+const STEP_LINES: &str = concat!(
+    "name = \"Step Lines\"\nversion = 1\nby = \"Claude\"\nkind = \"midi\"\nabout = \"Sixteen steps of a minor line.\"\n",
+    "[params]\nroot = { range = [24, 72], default = 48, step = 1 }\nswing = { range = [0, 1], default = 0.2 }\n",
+    "[tables]\nnotes = [0, 3, 7, 10, 12, 10, 7, 3, 0, 5, 7, 12, 15, 12, 7, 5]\nvel = [1, 0.5, 0.7, 0.5, 0.9, 0.5, 0.7, 0.4, 1, 0.5, 0.7, 0.5, 0.9, 0.6, 0.8, 0.5]\n",
+    "[seq]\nrate = 0.25\nsteps = 16\npitch = \"root + notes[step]\"\nvelocity = \"vel[step] * (1 - swing * 0)\"\nwhen = \"step % 8 != 7 || rand < 0.5\"\nlength = \"step % 4 == 0 ? 2 : 0\"\n");
+const RISE: &str = concat!(
+    "name = \"Rise\"\nversion = 1\nby = \"Claude\"\nkind = \"midi\"\nabout = \"Plays held chords up and down.\"\n",
+    "[arp]\norder = \"updown\"\nrate = 0.25\noctaves = 2\n");
 const WOBBLE: &str = concat!(
     "name = \"Tape Wobble\"\nversion = 2\nby = \"Claude\"\nabout = \"A tape-style pitch wobble.\"\n",
     "[params]\ndepth = { range = [0, 1], default = 0.4 }\nspeed = { range = [0.1, 8], unit = \"Hz\", default = 1.2 }\n",

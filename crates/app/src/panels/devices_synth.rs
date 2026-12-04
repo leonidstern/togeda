@@ -7,7 +7,20 @@ use editor_core::look as lk;
 use editor_core::picture::{self as pic, Picture};
 
 /// The words a synth display is named by in a look (`lk::synth_word`).
-pub fn is_synth_word(w: &str) -> bool { matches!(w, "keys" | "filter" | "env" | "osc" | "voices") }
+pub fn is_synth_word(w: &str) -> bool { matches!(w, "keys" | "filter" | "env" | "osc" | "voices" | "seq" | "arp") }
+
+/// A step sequencer's lanes (pick 16), as its tabs name them.
+pub const LANES: [&str; 4] = ["Notes", "Velocity", "Chance", "Length"];
+
+/// The rows a note grid spans (pick 16): the steps' lowest to highest pitch, at least an octave, centered.
+pub fn grid_rows(pitches: &[f64]) -> (i64, i64) {
+    let lo = pitches.iter().fold(f64::MAX, |a, &b| a.min(b)).round() as i64;
+    let hi = pitches.iter().fold(f64::MIN, |a, &b| a.max(b)).round() as i64;
+    if pitches.is_empty() { return (60, 72); }
+    let span = (hi - lo).max(12);
+    let lo = lo - (span - (hi - lo)) / 2;
+    (lo, lo + span)
+}
 
 /// The envelope's corners on a box `w` × `h` (0, 0 top left), from attack, decay, sustain and release as 0..1: each
 /// time part at least a sliver, the sustain held a fixed quarter.
@@ -81,6 +94,79 @@ impl DevicePanel {
                     if let Ok(p) = pb.build() { window.paint_path(p, tcol); }
                 }).absolute().inset_0().into_any_element())
             }
+            "seq" => {
+                let Some(d) = self.device_file(s, cx) else { return div().into_any_element() };
+                let steps = d.seq_steps(&|id| s.params.get(id).copied()).unwrap_or_default();
+                let lane = self.seq_lane.get(&s.key).copied().unwrap_or(0).min(LANES.len() - 1);
+                let playing = self.step_shown.or_else(|| {
+                    let tr = self.mix.as_ref().map(|m| m.read(cx).transport.clone()).filter(|tr| tr.playing)?;
+                    let b = d.blocks.iter().find(|b| b.kind == "seq")?;
+                    let rate = b.inputs.iter().find(|(n, _)| n == "rate").map_or(0.25, |(_, a)| lk::eval_expr(a, &|_| 0.0)).max(1.0f64 / 64.0);
+                    let beat = tr.pos / (self.doc.read(cx).edit.song().rate * 0.5);
+                    Some(((beat / rate).floor() as i64).rem_euclid(steps.len().max(1) as i64) as usize)
+                });
+                let mut tabs = div().flex_none().h(px(theme::H_CTL_SM)).flex().gap(px(theme::LINE_W)).p(px(theme::LINE_W)).rounded(px(theme::R1)).bg(theme::c(theme::FILL_1));
+                for (j, nm) in LANES.iter().enumerate() {
+                    let (key, lit) = (s.key.clone(), j == lane);
+                    tabs = tabs.child(crate::info::tip(div().id(SharedString::from(format!("fx-lane-{}-{j}", s.key))), format!("Show each step's {}", nm.to_lowercase()))
+                        .role(gpui::Role::Tab).aria_label(*nm).aria_selected(lit)
+                        .flex_1().min_w_0().h_full().flex().items_center().justify_center().rounded(px(theme::R1)).whitespace_nowrap().overflow_hidden()
+                        .when(lit, |d| d.bg(theme::c(theme::FILL_4))).text_size(px(theme::T_MICRO)).text_color(theme::c(if lit { theme::WHITE } else { theme::FG_2 }))
+                        .child(*nm)
+                        .on_mouse_down(gpui::MouseButton::Left, cx.listener(move |p, _: &gpui::MouseDownEvent, _, cx| { cx.stop_propagation(); p.seq_lane.insert(key.clone(), j); cx.notify(); })));
+                }
+                let n = steps.len();
+                let words = format!("{n} steps{}", playing.map_or(String::new(), |k| format!(", step {} playing", k + 1)));
+                let grid = gpui::canvas(|_, _, _| (), move |b, _, window, _| {
+                    let (x0, y0, w, h) = (f32::from(b.origin.x), f32::from(b.origin.y), f32::from(b.size.width), f32::from(b.size.height));
+                    window.paint_quad(gpui::fill(b, theme::c(theme::PAGE)));
+                    if n == 0 { return; }
+                    let cw = w / n as f32;
+                    let rect = |x: f32, y: f32, w: f32, h: f32| gpui::Bounds::new(gpui::point(px(x), px(y)), gpui::size(px(w), px(h)));
+                    // The playing step is a lighter column, never blue; beats are lined.
+                    if let Some(k) = playing { window.paint_quad(gpui::fill(rect(x0 + k as f32 * cw, y0, cw, h), theme::c(theme::FILL_2))); }
+                    for k in (4..n).step_by(4) { window.paint_quad(gpui::fill(rect(x0 + k as f32 * cw, y0, theme::LINE_W, h), theme::c(theme::LINE_GRID_WELL))); }
+                    let ink = |st: &lk::SeqStep| if st.chance >= 1.0 { tcol } else { theme::c(theme::FG_3) };
+                    let pad = 2.0; // ds-ok: a cell's inset in the grid
+                    if lane == 0 {
+                        let (lo, hi) = grid_rows(&steps.iter().map(|x| x.pitch).collect::<Vec<_>>());
+                        let rh = h / (hi - lo + 1) as f32;
+                        for (k, st) in steps.iter().enumerate() {
+                            if st.chance <= 0.0 { continue; }
+                            let row = (hi - st.pitch.round() as i64) as f32;
+                            let len = if st.length > 0.0 { st.length as f32 } else { 1.0 };
+                            window.paint_quad(gpui::fill(rect(x0 + k as f32 * cw + pad / 2.0, y0 + row * rh, (len * cw - pad).max(1.0), rh.max(2.0)), ink(st)));
+                        }
+                    } else {
+                        let top = steps.iter().map(|x| x.length.max(1.0)).fold(1.0f64, f64::max);
+                        for (k, st) in steps.iter().enumerate() {
+                            let v = match lane { 1 => st.velocity, 2 => st.chance, _ => st.length.max(1.0) / top } as f32;
+                            let bh = (h - pad * 2.0) * v.clamp(0.0, 1.0);
+                            window.paint_quad(gpui::fill(rect(x0 + k as f32 * cw + pad, y0 + h - pad - bh, (cw - pad * 2.0).max(1.0), bh), if lane == 2 { ink(st) } else { tcol }));
+                        }
+                    }
+                }).size_full();
+                div().size_full().p(inner).flex().flex_col().gap(theme::sp(0.5)).child(tabs)
+                    .child(crate::info::tip(div().id(SharedString::from(format!("fx-seq-{}", s.key))), words).role(gpui::Role::Image).aria_label("The steps")
+                        .flex_1().min_h_0().rounded(px(theme::R1)).overflow_hidden().child(grid)).into_any_element()
+            }
+            "arp" => {
+                let order = self.device_file(s, cx).and_then(|d| d.arp_order().map(str::to_string)).unwrap_or_default();
+                let held = self.held_of(t, cx);
+                let mut seg = div().flex_none().h(px(theme::H_CTL_SM)).flex().gap(px(theme::LINE_W)).p(px(theme::LINE_W)).rounded(px(theme::R1)).bg(theme::c(theme::FILL_1));
+                for o in lk::ARP_ORDERS {
+                    let lit = *o == order;
+                    let word = match *o { "updown" => "Up/Down".to_string(), w => format!("{}{}", w[..1].to_uppercase(), &w[1..]) };
+                    seg = seg.child(div().flex_1().min_w_0().h_full().flex().items_center().justify_center().rounded(px(theme::R1)).whitespace_nowrap().overflow_hidden()
+                        .when(lit, |d| d.bg(theme::c(theme::FILL_4))).text_size(px(theme::T_MICRO)).text_color(theme::c(if lit { theme::WHITE } else { theme::FG_2 })).child(word));
+                }
+                let names = if held.is_empty() { "No notes held".to_string() } else { held.iter().map(|p| editor_core::roll::layout::note_name(*p)).collect::<Vec<_>>().join(" ") };
+                div().size_full().p(inner).flex().flex_col().gap(theme::sp(1.))
+                    .child(crate::info::tip(div().id(SharedString::from(format!("fx-arp-order-{}", s.key))), format!("Order: {order} (its file sets it: Change with Claude to change it)")).role(gpui::Role::Image).aria_label(SharedString::from(format!("Order {order}"))).child(seg))
+                    .child(div().flex_1().flex().items_center().justify_center().text_size(px(theme::T_BASE)).font_weight(gpui::FontWeight::MEDIUM)
+                        .text_color(theme::c(if held.is_empty() { theme::FG_3 } else { theme::FG })).child(names))
+                    .child(div().flex_none().h(px(theme::H_CTL)).rounded(px(theme::R1)).overflow_hidden().child(card::key_strip(held, tcol))).into_any_element()
+            }
             "voices" => {
                 // Pick 15: how many notes it plays at once, a number as the meters' values are.
                 let n = slot.text.clone().unwrap_or_default();
@@ -128,7 +214,9 @@ mod tests {
     fn the_wave_goes_from_sine_to_saw_with_its_shape() {
         assert!((wave_at(0.0, 0.25) - 1.0).abs() < 1e-5);
         assert!((wave_at(1.0, 0.0) - 0.0).abs() < 1e-5 && wave_at(1.0, 0.49) < -0.9);
-        assert!(is_synth_word("env") && !is_synth_word("eq"));
+        assert!(is_synth_word("env") && is_synth_word("seq") && !is_synth_word("eq"));
+        assert_eq!(grid_rows(&[36.0, 39.0, 43.0]), (34, 46), "an octave at least, centered");
+        assert_eq!(grid_rows(&[24.0, 48.0]), (24, 48));
         assert_eq!((wave_named("square", 0.25), wave_named("square", 0.75)), (1.0, -1.0));
         assert!((wave_named("tri", 0.25) - 1.0).abs() < 1e-5 && (wave_named("tri", 0.75) + 1.0).abs() < 1e-5);
     }

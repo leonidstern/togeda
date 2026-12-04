@@ -87,7 +87,8 @@ pub fn saved(dir: &Path, key: &str) -> Vec<Look> {
     v
 }
 
-pub use togeda_device::{look_params, Device, PLUGIN_ID as DEVICE_ID};
+pub use togeda_device::{look_params, Device, SeqStep, ARP_ORDERS, PLUGIN_ID as DEVICE_ID};
+pub use togeda_device::expr::eval as eval_expr;
 
 /// A device slot's file, from its settings: the base64 text a slot keeps, or the bytes kept by their hash.
 pub fn device_file(state_b64: Option<&str>, raw: Option<&[u8]>) -> Option<Device> {
@@ -512,6 +513,25 @@ pub fn small_inst(params: &[ParamData], pins: &[String], order: Option<&[usize]>
     Some(Resolved { source: Source::Auto, name: None, w, slots, pages: vec![], search: false, off_card: 0, h: BODY_H })
 }
 
+/// Pick 16 (Leo 2026-12-04, "MIDI devices: the notes are the picture"): a MIDI device's display is its notes, `dw`
+/// units wide down the whole body ("seq": a step sequencer's note grid with its lane tabs; "arp": an arpeggiator's
+/// order and held notes), its knobs as blocks in one column beside it; the rest is a search away.
+pub fn midi_card(params: &[ParamData], pins: &[String], order: Option<&[usize]>, h: f64, word: &str, dw: f64) -> Resolved {
+    let h = ((h.max(BODY_H) / ROW).floor() * ROW).max(BODY_H);
+    let mut pinned: Vec<usize> = vec![];
+    for p in pins { if let Some(i) = find(params, p) && !pinned.contains(&i) { pinned.push(i); } }
+    let mut gs: Vec<Group> = (!pinned.is_empty()).then(|| ("Pinned".to_string(), pinned.iter().map(|&i| (i, None)).collect(), true)).into_iter().collect();
+    let rest: Vec<usize> = in_order(params.len(), order).into_iter().filter(|i| !pinned.contains(i)).collect();
+    gs.extend(groups(params, &rest).into_iter().map(|(n, v)| (n, v, false)));
+    let cols = if params.is_empty() { vec![] } else { columns(params, &gs, h) };
+    let mut slots = vec![Placed { picture: Some(word.to_string()), ..Placed::of(Kind::Display, [0.0, 0.0, dw, h], None) }];
+    slots.extend(side_by_side(&cols[..cols.len().min(1)], dw, 0.0));
+    let w = if cols.is_empty() { dw } else { dw + BLOCK_W };
+    let mut r = Resolved { source: Source::Auto, name: None, w, slots, pages: vec![], search: false, off_card: 0, h: BODY_H };
+    r.search = r.shown().len() < params.len();
+    r
+}
+
 /// Pick 8 (Leo 2026-12-04, "One ranked list fills any width"): a narrow card shows its first 5 controls, a wide card's
 /// first page its first 18, whatever the plug-in (a 1,204-parameter synth and a 2-knob device follow the same rule).
 pub const NARROW_TOP: usize = 5;
@@ -838,6 +858,17 @@ mod tests {
         let mut m = ps.clone();
         m[0] = p("cut", "Mode", 3);
         assert!(small_inst(&m, &[], None, BODY_H, "saw", 4).is_none());
+    }
+
+    #[test]
+    fn a_midi_device_is_its_notes_with_its_knobs_beside() {
+        let ps: Vec<ParamData> = ["Root", "Swing", "Gate"].iter().enumerate().map(|(i, n)| p(&format!("k{i}"), n, 0)).collect();
+        let r = midi_card(&ps, &[], None, BODY_H, "seq", 4.0);
+        assert_eq!((r.w, r.slots[0].picture.as_deref(), r.slots[0].at), (6.0, Some("seq"), [0.0, 0.0, 4.0, BODY_H]));
+        assert_eq!(r.slots.iter().filter(|s| s.kind == Kind::Row).count(), 3);
+        assert!(!r.search);
+        // No knobs: the display alone.
+        assert_eq!(midi_card(&[], &[], None, BODY_H, "arp", 3.0).w, 3.0);
     }
 
     #[test]

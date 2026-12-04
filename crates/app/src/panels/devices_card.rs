@@ -363,7 +363,9 @@ impl DevicePanel {
         let sub = (in_title && !thin).then(|| self.title_preset(t, s, true, cx));
         // Pick 13, notes in, sound out: an instrument's held notes (what plays at the playhead, or a picture's).
         let inst = s.inst && !s.kit;
-        let held = if inst { self.held_of(t, cx) } else { Default::default() };
+        // Pick 16: a MIDI device (notes in, notes out) shows note activity on its edge, not audio meters.
+        let midi_dev = self.device_kind(s, cx).as_deref() == Some("midi");
+        let held = if inst || midi_dev { self.held_of(t, cx) } else { Default::default() };
         let tcol = theme::c(project::PALETTE[t.color.rem_euclid(project::PALETTE.len() as i64) as usize]);
         let midi_mark = inst.then(|| {
             let lit = !held.is_empty();
@@ -439,7 +441,8 @@ impl DevicePanel {
         } else if s.kit {
             body = body.child(self.kit_body(t, s, cx));
         } else if let Some(cl) = &cl {
-            if all.is_empty() && self.looks.ask.as_ref().is_none_or(|a| a.key != s.key) && !self.looks.running.contains_key(&(t.id.clone(), s.key.clone())) {
+            // A MIDI device of no knobs still has its notes to show (pick 16).
+            if all.is_empty() && !midi_dev && self.looks.ask.as_ref().is_none_or(|a| a.key != s.key) && !self.looks.running.contains_key(&(t.id.clone(), s.key.clone())) {
                 let has_state = s.state.is_some() || s.state_hash.is_some();
                 let word = if running { "Loading parameters…".to_string() } else if has_state { "Settings saved in the project.".to_string() } else { "No saved settings yet.".into() };
                 body = body.child(div().text_size(px(theme::T_XS)).line_height(px(theme::TS_LABEL.lead)).text_color(theme::c(theme::FG_2)).child(word));
@@ -454,7 +457,16 @@ impl DevicePanel {
             let was = room.borrow().get(&key).copied().unwrap_or(0.0);
             if (was - h).abs() >= 1.0 { room.borrow_mut().insert(key.clone(), h); window.refresh(); }
         }, |_, _, _, _| ()).absolute().top_0().left_0().w(px(theme::LINE_W)).h_full();
-        let inner = div().relative().flex().flex_1().min_h_0().child(measure).child(body)
+        let dots = midi_dev.then(|| {
+            const DOTS: usize = 8;
+            let lit = held.len().min(DOTS);
+            let mut col = div().w(px(METER_W)).flex_none().flex().flex_col().items_center().justify_end().gap(theme::sp(1.)).py(theme::sp(1.5)).pr(theme::sp(0.5));
+            for k in 0..DOTS { col = col.child(div().size(theme::sp(1.)).rounded_full().bg(if DOTS - k <= lit { tcol } else { theme::c(theme::FILL_3) })); }
+            crate::info::tip(div().id(SharedString::from(format!("fx-notes-{}", s.key))), if held.is_empty() { "Notes: a dot lights for each note it plays".to_string() } else { format!("Notes: {} now", held.len()) })
+                .role(gpui::Role::Image).aria_label("Notes now").flex_none().flex().child(col)
+        });
+        let metered = metered && !midi_dev;
+        let inner = div().relative().flex().flex_1().min_h_0().child(measure).child(body).children(dots)
             .when(metered, |d| d.child(div().id(SharedString::from(format!("fx-meters-{}", s.key))).w(px(METER_W)).flex_none().flex().gap(px(theme::LINE_W)).py(theme::sp(1.5)).pr(theme::sp(0.5))
                 .role(gpui::Role::Image).aria_label(if inst { "Level out" } else { "Levels in and out" })
                 .when(s.bypass, |d| d.opacity(theme::O_DISABLED)) // an Off card's meters dim with its body

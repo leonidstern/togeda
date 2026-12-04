@@ -109,6 +109,11 @@ impl DevicePanel {
         self.looks.devs.entry(h).or_insert_with(|| lk::device_file(st.as_deref(), raw.as_deref()).map(Rc::new)).clone()
     }
 
+    /// A device slot's kind (effect, instrument, midi, modulator); None for a plug-in.
+    pub(super) fn device_kind(&mut self, s: &FxSlot, cx: &gpui::App) -> Option<String> { self.device_of(s, cx).map(|d| d.kind.clone()) }
+    /// A device slot's file, for its displays (picks 15 to 18).
+    pub(super) fn device_file(&mut self, s: &FxSlot, cx: &gpui::App) -> Option<Rc<Device>> { self.device_of(s, cx) }
+
     fn mine_of(&mut self, key: &str) -> Option<Look> {
         self.looks.mine.entry(key.to_string()).or_insert_with(|| lk::dir().and_then(|d| lk::mine(&d, key))).clone()
     }
@@ -168,6 +173,15 @@ impl DevicePanel {
                 let shape = d.blocks.iter().find(|b| b.kind == "osc").map_or("saw".to_string(), |b| if b.option.is_empty() { "saw".into() } else { b.option.clone() });
                 let order = self.ranks.get(&s.key).filter(|o| o.len() == params.len()).cloned();
                 lk::small_inst(&params, &pins, order.as_deref(), h, &shape, d.voices).unwrap_or(r)
+            }
+            _ => r,
+        };
+        // Pick 16: a MIDI device's display is its notes: a step sequencer's grid, an arpeggiator's order, else the keys.
+        let r = match self.device_of(s, cx).filter(|d| d.kind == "midi") {
+            Some(d) if r.source == Source::Auto && !self.looks.trying.contains_key(&me) => {
+                let order = self.ranks.get(&s.key).filter(|o| o.len() == params.len()).cloned();
+                let (word, dw) = if d.seq_steps(&|_| None).is_some() { ("seq", 4.0) } else if d.arp_order().is_some() { ("arp", 4.0) } else { ("keys", 3.0) };
+                lk::midi_card(&params, &pins, order.as_deref(), h, word, dw)
             }
             _ => r,
         };
