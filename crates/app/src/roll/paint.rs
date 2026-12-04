@@ -103,7 +103,14 @@ pub fn paint(f: &Frame, b: Bounds<Pixels>, window: &mut Window, cx: &mut App) {
             // A row line under each row, a bar's strength under each C: a hairline, as the arrangement's grid (Leo 2026-12-04).
             block(window, ox, oy, x0, y + g.row - half, x1 - x0, line::hair(window), (if p.rem_euclid(12) == 0 { line::Grid::Bar } else { line::Grid::Beat }).color());
         }
-        vlines(f, window, ox, oy, RULER, gb, true);
+        // Where lines cross, the stronger runs through (Leo 2026-12-04, pin 109 "why not connected here?"): the bar and beat
+        // lines run unbroken over the rows' lines, and the C rows' bar-strength lines go over them again.
+        vlines(f, window, ox, oy, RULER, gb, false);
+        for i in g.top..last {
+            if (g.list[i] as i64).rem_euclid(12) != 0 { continue; }
+            let y = RULER + (i - g.top) as f32 * g.row;
+            block(window, ox, oy, x0, y + g.row - half, x1 - x0, line::hair(window), line::Grid::Bar.color());
+        }
         // notes
         for n in &f.ghosts { note(f, n, true, window, cx, ox, oy); }
         notes(f, window, cx, ox, oy);

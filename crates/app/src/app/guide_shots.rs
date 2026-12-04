@@ -569,6 +569,12 @@ fn session_setup(p: &mut Prep) -> Result<()> {
     })
 }
 
+/// Session View's setup with four returns (a project's most), so the sends box shows two rows (Leo 2026-12-04, pin 108).
+fn four_returns_setup(p: &mut Prep) -> Result<()> {
+    session_setup(p)?;
+    p.edit("anna", |d, _| { for n in ["Plate", "Hall"] { d.ed.add_return(n); } })
+}
+
 /// Projects in Music › Togeda beside the open one, for the Projects list.
 fn projects_setup(_: &mut Prep) -> Result<()> {
     let home = std::env::var_os("HOME").map(PathBuf::from).unwrap_or_default();
@@ -776,6 +782,7 @@ fn shots() -> Vec<Shot> {
             sh.type_text("Could we double this bass line an octave up?")
         }),
         shot("session-view", "Session View with two returns and scenes from the sections", Some((0.0, 0.0)), &["do:ToggleSessionView", "move:700,820"]).setup(session_setup).after(|sh, _| some_plugins(sh)),
+        shot("session-sends", "Session View with four returns, the most a project has", Some((0.0, 0.0)), &["do:ToggleSessionView", "move:700,820"]).crop(2880, 1160).setup(four_returns_setup).after(|sh, _| some_plugins(sh)),
         shot("mixer", "Session View's mixer strips", Some((280.0, 238.0)), &["do:ToggleSessionView", "move:700,820"]).setup(session_setup),
         shot("undo-history", "Undo History after edits on the Bass, two undone", None,
             &["click:900,240", "do:Duplicate", "do:NudgeRight", "do:NudgeRight", "do:MuteClip", "do:Undo", "do:Undo", "do:ShowUndoHistory", "move:1300,200"]),

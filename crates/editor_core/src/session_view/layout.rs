@@ -10,10 +10,10 @@ pub const MAIN: f32 = 80.0; // the scenes column and Main's strip (Leo 2026-12-0
 pub const COL_MIN: f32 = 64.0; // the narrowest a column drags to: a strip's fader and value boxes still fit
 pub const COL_MAX: f32 = 240.0;
 /// The space between the tracks, the returns and Main: three groups, not one row of strips.
-pub const SEP: f32 = 12.0;
-pub const BOX_IN: f32 = 2.0; // a group's panel reaches this far round its columns (the page shows SEP − 2 × BOX_IN between panels)
+pub const SEP: f32 = 0.0; // the groups meet: no page between them (Leo 2026-12-04, pins 105-107 "no gaps")
+pub const BOX_IN: f32 = 0.0; // a group's panel reaches this far round its columns (none: one panel, pins 105-107)
 pub const GAP: f32 = 1.0; // between slots and between rows: a 1 px grid (Leo 2026-12-02, S5c on the lab); strips touch
-pub const PAD: f32 = 8.0; // the grid's left and right padding
+pub const PAD: f32 = 0.0; // the grid's left and right padding: none, it meets the browser and the window's edge (pin 106)
 pub const ADD_RETURN: f32 = 56.0; // "+ return", a small pill on the head row just left of the returns (Leo 2026-12-04, pin 69)
 pub const ADD_TRACK: f32 = 52.0; // "+ track", a small pill on the head row after the last track (pin 69)
 pub const PILL_H: f32 = 16.0; // the head row's small pills, as the strips' In and Out
@@ -188,11 +188,8 @@ pub fn layout(i: &Input) -> Layout {
 
     // The groups' panels, behind everything: tracks (cut where they scroll under the returns), returns, Main.
     let foot = i.h - STRIP_PAD_BOTTOM + BOX_IN;
-    if !tracks.is_empty() {
-        let (x0, x1) = ((PAD - sx - BOX_IN).max(0.0), (tracks_end - sx + BOX_IN).min(left_w));
-        if x1 > x0 { push(&mut out, R::new(x0, 0.0, x1 - x0, foot), Hit::Panel, Region::Free); }
-    }
-    push(&mut out, R::new(fixed_x - BOX_IN, 0.0, main_x + main_w - fixed_x + 2.0 * BOX_IN, foot), Hit::Panel, Region::Free);
+    // One panel under all of them, edge to edge (Leo 2026-12-04, pins 105-107: "no white gaps").
+    push(&mut out, R::new(0.0, 0.0, i.w, foot), Hit::Panel, Region::Free);
     // The spare room between the boxes: the empty slot grid, SEP − BOX_IN of page from each box.
     let (spare_x, spare_w) = { let x0 = (tracks_end - sx + SEP).max(0.0); (x0, left_w - x0) };
     let spare = spare_w >= SLOT_H;
@@ -203,11 +200,11 @@ pub fn layout(i: &Input) -> Layout {
         if visible(c, x, col.w) { push(&mut out, R::new(x, 2.0, col.w - GAP, HEAD_BOX), Hit::Head(c), reg(c, Region::Heads, Region::MainHead)); }
     }
     if i.add_return {
-        if ret_add_x >= 0.0 { push(&mut out, R::new(ret_add_x, (HEAD_H - PILL_H) / 2.0, ADD_RETURN, PILL_H), Hit::AddReturn, Region::MainHead); }
+        if ret_add_x >= 0.0 { push(&mut out, R::new(ret_add_x, 2.0, ADD_RETURN - GAP, HEAD_BOX), Hit::AddReturn, Region::MainHead); }
     }
     {
         let x = add_x - sx;
-        if x + ADD_TRACK >= 0.0 && x <= heads_w { push(&mut out, R::new(x, (HEAD_H - PILL_H) / 2.0, ADD_TRACK, PILL_H), Hit::AddTrack, Region::Heads); }
+        if x + ADD_TRACK >= 0.0 && x <= heads_w { push(&mut out, R::new(x, 2.0, ADD_TRACK - GAP, HEAD_BOX), Hit::AddTrack, Region::Heads); }
     }
     push(&mut out, R::new(main_x, 2.0, main_w, HEAD_BOX), Hit::MainHead, Region::MainHead);
 
@@ -390,10 +387,13 @@ pub fn strip_parts(r: R, sp: &Spec) -> Vec<(R, Part)> {
         // Main's slim strip (MAIN 80): Mono over Bypass, where a track has Input over Output, so both keep their words.
         out.push((R::new(inner.x, y, inner.w, IO_ROW), Part::Mono));
         out.push((R::new(inner.x, y + IO_ROW + ROW_GAP, inner.w, IO_ROW), Part::Bypass));
+        // The Solo/Cue switch under them, the strip's whole width so both words show (G1 of the cue options).
+        out.push((R::new(inner.x, y + 2.0 * (IO_ROW + ROW_GAP), inner.w, IO_ROW), Part::CueSwitch));
     } else if !track {
         let w = (inner.w - ROW_GAP) / 2.0;
         out.push((R::new(inner.x, y, w, IO_ROW), Part::Mono));
         out.push((R::new(inner.x + w + ROW_GAP, y, w, IO_ROW), Part::Bypass));
+        out.push((R::new(inner.x, y + IO_ROW + ROW_GAP, inner.w, IO_ROW), Part::CueSwitch));
     }
     y += IO_H + IN;
     // The sends box (Live): rows of up to three knobs, as tall on every strip (the song's returns size it, so the rows
@@ -433,10 +433,9 @@ pub fn strip_parts(r: R, sp: &Spec) -> Vec<(R, Part)> {
         b -= ROW; out.push((R::new(inner.x, b, colw, ROW), Part::Solo));
         b -= step; out.push((R::new(inner.x, b, colw, ROW), Part::Activator));
     } else {
-        // Main: the Solo/Cue switch in the S row (G1 of the cue options), its name above as a track's activator, the
-        // Cue volume knob where a track's pan sits.
-        b -= ROW; out.push((R::new(inner.x, b, colw, ROW), Part::CueSwitch));
-        b -= step; out.push((R::new(inner.x, b, colw, ROW), Part::Name));
+        // Main: its name at the foot of the button column, as a track's S, the Cue volume knob where a track's pan sits
+        // (G1 of the cue options; the Solo/Cue switch is under Mono and Bypass).
+        b -= ROW; out.push((R::new(inner.x, b, colw, ROW), Part::Name));
         b -= ROW_GAP + 10.0 + KNOB; out.push((R::new(inner.x + (colw - KNOB) / 2.0, b, KNOB, KNOB), Part::CueVol));
     }
     // The fader and its meter span the button column exactly: from the peak's top to the last button's foot (Leo
@@ -554,23 +553,19 @@ mod tests {
             let rest = l.items.iter().filter(|i| i.hit == Hit::Rest).count();
             assert!(rest >= 3, "{rest} rest items");
             assert!(l.items.iter().any(|i| i.hit == Hit::Rest && i.r.x == main.x));
-            // Two panels (tracks; returns with Main), apart: the page shows between them.
+            // One panel under every group, edge to edge: no page between them (pins 105-107).
             let p: Vec<R> = l.items.iter().filter(|i| i.hit == Hit::Panel).map(|i| i.r).collect();
-            assert_eq!(p.len(), 2);
-            assert!(p[0].x + p[0].w < p[1].x);
-            assert!(p[1].x <= ra.x && p[1].x + p[1].w >= main.x + main.w && p[1].y == 0.0);
-            assert!(p[1].y + p[1].h >= main.y + main.h);
-            // The spare room between the boxes holds the empty grid when the tracks leave some (pin 84), SEP − BOX_IN of
-            // page from each box.
+            assert_eq!(p.len(), 1);
+            assert!(p[0].x == 0.0 && p[0].x + p[0].w >= main.x + main.w && p[0].y == 0.0 && p[0].y + p[0].h >= main.y + main.h);
+            // The spare room runs from the last track to the returns, with no gap (pin 84).
             if let Some(sp) = l.items.iter().find(|i| i.hit == Hit::Spare) {
-                assert_eq!(sp.r.x + sp.r.w + SEP - BOX_IN, p[1].x);
-                assert!(sp.r.x - (p[0].x + p[0].w) >= SEP - BOX_IN - 0.01);
+                assert_eq!(sp.r.x + sp.r.w, ra.x);
                 let foot = find(&l, Hit::SpareStop);
                 assert_eq!((foot.x, foot.w, foot.y), (sp.r.x, sp.r.w, sp.r.y + sp.r.h));
             }
-            // "+ return" sits left of the first return, SEP from it, on the head row; "+ track" after the last track.
+            // "+ return" is a head just left of the first return, one grid gap from it; "+ track" after the last track.
             let add = find(&l, Hit::AddReturn);
-            assert_eq!(add.x + add.w + SEP, ra.x);
+            assert_eq!(add.x + add.w + GAP, ra.x);
             assert!(add.y >= 0.0 && add.y + add.h <= HEAD_H);
             // Each column's slots stand in one box behind them.
             assert!(l.items.iter().filter(|i| matches!(i.hit, Hit::Stack(_))).count() >= 3);
@@ -605,10 +600,10 @@ mod tests {
         let mut c = cols(2);
         c.push(Col { id: "ra".into(), ret: true, holds_clips: false, w: COL });
         let l = layout(&Input { add_return: true, ..input(1200.0, 700.0, &c, 3, (0.0, 0.0)) });
-        let p: Vec<R> = l.items.iter().filter(|i| i.hit == Hit::Panel).map(|i| i.r).collect();
         let sp = find(&l, Hit::Spare);
-        assert_eq!(sp.x - (p[0].x + p[0].w), SEP - BOX_IN);
-        assert_eq!(p[1].x - (sp.x + sp.w), SEP - BOX_IN);
+        let last = find(&l, Hit::Stack(Some(1)));
+        assert_eq!(sp.x, last.x + last.w + GAP); // right after the last track (pin 105: no gaps)
+        assert_eq!(sp.x + sp.w, find(&l, Hit::AddReturn).x + ADD_RETURN);
         assert_eq!(sp.y, find(&l, Hit::Stack(Some(0))).y);
         let foot = find(&l, Hit::SpareStop);
         assert_eq!(foot.y, find(&l, Hit::Stop(0)).y);
@@ -673,12 +668,12 @@ mod tests {
         let full = R::new(0.0, 0.0, COL, 224.0);
         assert_eq!(peak(strip_parts(full, &sp(false, true, true, 2, true, true))), peak(strip_parts(full, &sp(false, true, false, 0, true, false))));
         assert_eq!(peak(strip_parts(full, &sp(false, true, true, 2, true, true))), peak(strip_parts(R { w: MAIN, ..full }, &sp(false, false, false, 0, false, false))));
-        // Main: the Solo/Cue switch in the S row, the Cue volume where a track's pan is (G1 of the cue options).
+        // Main: the Solo/Cue switch under Mono and Bypass, the Cue volume where a track's pan is (G1 of the cue options).
         let r = R::new(0.0, 0.0, COL, 224.0);
         let main = strip_parts(r, &sp(false, false, false, 0, false, false));
         let track = strip_parts(r, &sp(false, true, true, 2, true, true));
         let at = |p: &[(R, Part)], w: Part| p.iter().find(|(_, x)| *x == w).map(|(b, _)| *b).unwrap();
-        assert_eq!(at(&main, Part::CueSwitch).y, at(&strip_parts(r, &sp(false, true, true, 2, true, false)), Part::Solo).y);
+        assert!(at(&main, Part::CueSwitch).y > at(&main, Part::Mono).y && at(&main, Part::CueSwitch).y + IO_ROW <= at(&main, Part::Peak).y);
         assert!(at(&main, Part::CueVol).y < at(&main, Part::Name).y && at(&main, Part::CueVol).w == at(&track, Part::Pan).w);
         let compact = strip_parts(R::new(0.0, 0.0, COL, 200.0), &sp(true, false, false, 0, false, false));
         assert!(compact.iter().any(|(_, x)| *x == Part::CueSwitch) && compact.iter().any(|(_, x)| *x == Part::CueVol));

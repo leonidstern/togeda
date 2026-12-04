@@ -100,10 +100,14 @@ fn divider(window: &mut Window, f: &Frame, c: usize, r: R, ox: f32, oy: f32) {
 fn slot_rows(window: &mut Window, x: f32, y0: f32, h: f32, w: f32) {
     let mut y = y0 + SLOT_H;
     while y + GAP <= y0 + h + 0.01 {
-        line::h(window, x, y, w);
+        // One dark hair, no light half: the light half read as a white line over the clip under it (pins 102-104).
+        row_line(window, x, y, w);
         y += SLOT_H + GAP;
     }
 }
+/// A slot row's line: one dark hair in the row gap at `y`, no light half (pins 102-104: the light half read as a white
+/// line over a clip under it).
+fn row_line(window: &mut Window, x: f32, y: f32, w: f32) { let t = line::hair(window); line::grid_h(window, x, y + t, w, line::Grid::Bar); }
 /// A square-cornered fill rounded only at the top or the bottom (a slots box's ends).
 fn ends(window: &mut Window, b: Bounds<Pixels>, color: Hsla, top: bool) {
     let r = px(theme::R2);
@@ -181,11 +185,11 @@ fn paint_item(f: &Frame, l: &Layout, it: &Item, ox: f32, oy: f32, window: &mut W
             };
             label(window, cx, &col.name, r.inset(lead, 0.0, 0.0, 2.0), ox, oy, theme::T_XS, theme::FG, TextAlign::Left, false);
         }
-        // Small pills on the head row, as the strips' In and Out (Leo 2026-12-04, pin 69): "+ return" by the returns,
-        // "+ track" after the last track.
+        // Heads like the tracks' (Leo 2026-12-04, pin 84 "track and return in style of track headings"): "+ Return" by the
+        // returns, "+ Track" after the last track, the words over a thin grey line.
         Hit::AddReturn | Hit::AddTrack => {
-            toggle::boxed(window, bnd, theme::c(theme::FILL_3_SOLID), None);
-            label(window, cx, if it.hit == Hit::AddReturn { "+ Return" } else { "+ Track" }, r, ox, oy, theme::T_XS, theme::FG_2, TextAlign::Center, false);
+            window.paint_quad(fill(rb(R::new(r.x, r.y + r.h - 2.0, r.w, 2.0), ox, oy), theme::c(theme::FILL_4_SOLID)));
+            label(window, cx, if it.hit == Hit::AddReturn { "+ Return" } else { "+ Track" }, r.inset(0.0, 0.0, 0.0, 2.0), ox, oy, theme::T_XS, theme::FG_2, TextAlign::Left, false);
         }
         Hit::MainHead => {
             if f.overriding {
@@ -242,14 +246,15 @@ fn paint_item(f: &Frame, l: &Layout, it: &Item, ox: f32, oy: f32, window: &mut W
         }
         // The Stop row and the mixer under the spare grid: the same ground to the strips' foot, rounded there as a box.
         Hit::SpareStop => {
-            ends(window, bnd, theme::c(SLOTS), false);
-            line::h(window, r.x + ox, r.y + oy, r.w); // the row line over the Stop row, in its gap
+            // Under the Stop row the panel's own grey shows, as under the strips (Leo 2026-12-04, pin 84: "in style of track").
+            window.paint_quad(fill(rb(R::new(r.x, r.y, r.w, STOP_H), ox, oy), theme::c(SLOTS))); // the Stop row, as the tracks'
+            row_line(window, r.x + ox, r.y + oy, r.w); // the row line over the Stop row, in its gap
         }
         Hit::Stop(c) | Hit::StopRow(c) => {
             let w = widened(window, f, *c, r);
             window.paint_quad(fill(rb(w, ox, oy), theme::c(SLOTS))); // square foot on the strips (pin 88)
             divider(window, f, *c, r, ox, oy);
-            line::h(window, r.x + ox, r.y + oy, if joined(f, *c) { r.w + GAP } else { r.w });
+            row_line(window, r.x + ox, r.y + oy, if joined(f, *c) { r.w + GAP } else { r.w });
             if let Hit::Stop(_) = it.hit {
                 let row = R::new(r.x, r.y + GAP, r.w - ARR_W, SLOT_H);
                 let on = f.play.get(c).is_some_and(|p| p.playing.is_some());
@@ -260,7 +265,7 @@ fn paint_item(f: &Frame, l: &Layout, it: &Item, ox: f32, oy: f32, window: &mut W
         }
         Hit::StopAll => {
             window.paint_quad(fill(bnd, theme::c(SLOTS)));
-            line::h(window, r.x + ox, r.y + oy, r.w);
+            row_line(window, r.x + ox, r.y + oy, r.w);
             let row = R::new(r.x, r.y + GAP, r.w - ARR_W, SLOT_H);
             toggle::boxed(window, rb(R::new(row.x + row.w / 2.0 - 3.0, row.y + row.h / 2.0 - 3.0, 6.0, 6.0), ox, oy), theme::c(theme::FG_2), None);
             arrangement_mark(window, R::new(r.x, r.y + GAP, r.w, SLOT_H), f.overriding, ox, oy);
@@ -536,7 +541,7 @@ fn paint_strip(f: &Frame, _l: &Layout, c: Option<usize>, compact: bool, r: R, ox
                     let m = R::new(b.x + b.w + 5.0, b.y, 4.0, b.h);
                     window.paint_quad(fill(rb(m, ox, oy), theme::c(theme::SUNK)));
                     meter::paint(window, rb(m, ox, oy), (f.cue_meter, f.cue_meter));
-                    label(window, cx, &format!("Cue {}", fmt_vol(f.cue_db)), R::new(b.x - 14.0, b.y + b.h, b.w + 28.0, 12.0), ox, oy, theme::T_MICRO, theme::FG_2, TextAlign::Center, false);
+                    label(window, cx, &fmt_vol(f.cue_db), R::new(b.x - 14.0, b.y + b.h, b.w + 28.0, 12.0), ox, oy, theme::T_MICRO, theme::FG_2, TextAlign::Center, false);
                 }
             }
             Part::Fader => {

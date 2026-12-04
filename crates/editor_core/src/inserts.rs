@@ -296,8 +296,11 @@ pub const ADD_GAP: f32 = 4.0;
 /// The Automation button is an icon (Leo 2026-12-02, A4: a line through points, lit grey while lanes show); the
 /// info bar names it; it sits after + Video (Leo 2026-12-02, "maybe after video").
 pub const ADD: [(Add, &str, f32); 4] = [(Add::Audio, "+ Audio", 46.0), (Add::Midi, "+ MIDI", 40.0), (Add::Video, "+ Video", 47.0), (Add::Automation, "", 22.0)];
-/// The buttons' top in a corner `h` tall (centered, as the web's column).
-pub fn add_y(h: f32) -> f32 { ((h - ADD_H) / 2.0).floor() }
+/// The buttons' top in a corner `h` tall: on the browser's search row beside it, centered on the search field (Leo
+/// 2026-12-04, pin 110 "align … audio midi etc with search"), `ADD_LIFT` above the corner's middle.
+pub fn add_y(h: f32) -> f32 { ((h - ADD_H) / 2.0 - ADD_LIFT).floor() }
+/// How far the corner's middle sits below the browser search field's middle.
+pub const ADD_LIFT: f32 = 11.0;
 
 /// A button's rectangle (x, y, w, h) in a corner whose top-left is (x, y) and which is `h` tall.
 pub fn add_rect(x: f32, y: f32, h: f32, i: usize) -> (f32, f32, f32, f32) {
