@@ -245,6 +245,8 @@ public:
     void panic();
     // Tests: panics the chain's thread has carried out.
     int panics() const { return panics_.load(std::memory_order_relaxed); }
+    // Resets that sent the instrument note offs for the notes it held (tests).
+    int letGos() const { return letGos_.load(std::memory_order_relaxed); }
     /** Stopped in Native (Leo 2026-11-29, live edits 5): one block of the chain played now, from silence, with
      *  what the controllers played, into left/right, from the audio thread. False (and nothing written) when the
      *  chain is busy, empty or runs in the interface's cycle, or idle: no controller event for kLiveIdleMs, no
@@ -364,6 +366,7 @@ private:
     std::atomic<int> stops_{0};
     std::atomic<bool> panic_{false};
     std::atomic<int> panics_{0};
+    std::atomic<int> letGos_{0};
     std::atomic<const Slot*> busy_{nullptr};  // the slot in its process call (busyName); compared, never followed
     std::shared_ptr<Slot> busySlot();
     std::mutex namesMutex_;  // named_: the slots as setSlots and sweep left them, read without slotsMutex_
