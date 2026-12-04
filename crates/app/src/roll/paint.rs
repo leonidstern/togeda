@@ -242,7 +242,7 @@ fn dim_outside(f: &Frame, window: &mut Window, ox: f32, oy: f32, y0: f32, y1: f3
     let g = &f.geom;
     let (a, b) = f.lp.map_or(f.clip, |(s, e)| (s.max(f.clip.0), e.min(f.clip.1)));
     let (xa, xb) = (g.x(a).clamp(g.kw(), g.w), g.x(b).clamp(g.kw(), g.w));
-    let shade = theme::c(theme::SHADE);
+    let shade = theme::c(theme::SCRIM);
     block(window, ox, oy, g.kw(), y0, xa - g.kw(), y1 - y0, shade);
     block(window, ox, oy, xb, y0, g.w - xb, y1 - y0, shade);
 }

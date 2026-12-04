@@ -274,6 +274,11 @@ follow, add one line here in the same PR.
   and veils, meter zones, opacities (`O_*`), text styles (`TS_*`, `.text_style()`), spacing by purpose (`SPACE_*`, the
   kit first), part sizes (`P_*`: knobs, icons, panels, columns, marks), motion (`M_*`), layers (`Z_*`) and track color
   uses per theme (`track-use`); design-system.md rule 11, ds-check enforces it, the lab shows each group.
+- Token trim (Leo 2026-12-04, "do recs" 1-8 of the trim list): themes Graphite, Mid Grey, Daylight, High Contrast (Deep,
+  Ink Blue, Night Session, Graphite Mint gone; an old pick reads as Graphite); Push uses hover/pressed; accent-map is
+  accent-pick; shade is scrim; text styles name, label, caption, body; motion fast, base, slow, pulse; layers float, pop,
+  sheet; no knob-sm, knob-cell, field-lg, space group/pad-x. O_HOVER and T_NANO stay (pick 9: both in use). Add a token
+  only when a screen needs it.
 - Compact controls as in Live (Leo 2026-12-03, "shrink inputs like live", Live size on the card): fields, buttons,
   pickers and segments are 20 px (ctl; ctl-sm 16, ctl-xs 14) with 11 px words (small ones 10), set in design/tokens.json;
   the Clip View's labels and units match them.

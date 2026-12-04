@@ -579,18 +579,14 @@ One window, two tabs:
 
 ### Themes
 
-**Your room, your light.** Togeda comes in eight themes. Every one keeps the
+**Your room, your light.** Togeda comes in four themes. Every one keeps the
 same meanings: blue is on or selected, your tracks keep their colors, meters
 and problems still stand out. Only the light changes.
 
 - **Graphite:** the standard look.
-- **Deep:** darker, for dim rooms and long nights.
 - **Mid Grey:** a lighter grey for a bright studio.
 - **Daylight:** light, for daylight and laptops outside.
-- **Ink Blue:** a cool blue grey, like a film mixing room.
 - **High Contrast:** black, with stronger words and buttons.
-- **Night Session:** everything low, for a dark room watching picture.
-- **Graphite Mint:** Graphite with a mint accent.
 
 To change the theme:
 

@@ -122,8 +122,8 @@ impl RenderOnce for Push {
         // A white veil over the fill, whatever its tone: lighter on hover, lighter still while pressed.
         el.relative().group("kit-push")
             .child(div().id("veil").absolute().inset_0().rounded(px(theme::R2))
-                .group_hover("kit-push", |s| s.bg(theme::c(theme::PUSH_HOVER)))
-                .group_active("kit-push", |s| s.bg(theme::c(theme::PUSH_PRESSED))))
+                .group_hover("kit-push", |s| s.bg(theme::c(theme::HOVER)))
+                .group_active("kit-push", |s| s.bg(theme::c(theme::PRESSED))))
             .when_some(on_click, |d, f| d.on_click(move |e, w, cx| f(e, w, cx)))
     }
 }

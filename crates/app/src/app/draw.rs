@@ -783,7 +783,7 @@ fn paint_launcher(l: &LauncherOv, tracks: &[project::Track], rows: &crate::rows:
                         let color = hex(tracks[i].color);
                         window.paint_quad(quad(cell, Corners::all(px(theme::R2)), color, Edges::default(), transparent_black(), BorderStyle::default()));
                         let ink = hex(theme::LABEL); // every track color takes the page's dark text (design/tokens.json)
-                        let blink = LAUNCH.get().is_some_and(|t| t.elapsed().as_millis() / theme::M_BLINK.as_millis() % 2 == 0);
+                        let blink = LAUNCH.get().is_some_and(|t| t.elapsed().as_millis() / theme::M_BASE.as_millis() % 2 == 0);
                         let lit = *state == 1 || ((*state == 2 || *state == 3) && blink);
                         tri(window, x + 6.0, y + 2.0 + CELL_H / 2.0 - 4.0, 8.0, if lit { hex(theme::LEVEL) } else { ink });
                         for (k, line) in lines.iter().enumerate() { text(window, cx, line, x + 17.0, y + 5.0 + k as f32 * 12.0, T_XS, ink); }

@@ -95,21 +95,25 @@ offscreen shots, Linux). Keep wide colors for signals that should glow; track co
 11. **Roles, not numbers** (Leo 2026-12-04, "do all" on the semantic tokens page FPWDE3g9kL5Rk13hnSvcwY). Tokens come
     in three layers: seeds (OKLCH seeds per theme, the type scale, the 2 px grid), roles (what a value is for) and parts
     (one control's sizes). Screens read roles and parts only:
-    - **States and surfaces**: `hover`, `pressed`, `row-hover`, `push-hover`, `push-pressed`, `zebra` (soft, per theme).
-    - **Washes**: `accent-wash` (selected), `accent-map` (can be picked or mapped), `accent-pick` (picked),
+    - **States and surfaces**: `hover`, `pressed`, `row-hover`, `zebra` (soft, per theme).
+    - **Washes**: `accent-wash` (selected), `accent-pick` (can be picked or mapped, a picked key or chip),
       `accent-strong` (picked and held), `warning-wash`, `warning-mark`, `sel-wash`, `sel-edge`.
-    - **Scrims and veils**: `scrim` (behind a sheet), `shade` (outside the view or loop), `on-picture`, `halo` (under a
+    - **Scrims and veils**: `scrim` (behind a sheet, outside the view or loop), `on-picture`, `halo` (under a
       mark), `veil` (over a muted clip).
     - **Meter zones**: `meter`, `meter-clip`.
     - **Opacities** `theme::O_DISABLED`, `O_DIM`, `O_QUIET`, `O_HOVER`; never `.opacity(0.4)`.
-    - **Text styles** `theme::TS_NAME`, `TS_LABEL`, `TS_VALUE`, `TS_CAPTION`, `TS_BODY`, `TS_TITLE`, `TS_DISPLAY` with
+    - **Text styles** `theme::TS_NAME`, `TS_LABEL` (labels and values), `TS_CAPTION`, `TS_BODY` with
       `.text_style()` (size, weight and leading together); a line height is a style's `lead`.
-    - **Spacing** `theme::SPACE_INLINE` 2, `TIGHT` 4, `GAP` 8, `GROUP` 12, `SECTION` 16, `ROW_Y`, `PAD_X`, `PAD_PANEL`;
+    - **Spacing** `theme::SPACE_INLINE` 2, `TIGHT` 4, `GAP` 8, `SECTION` 16, `ROW_Y`, `PAD_PANEL`;
       the kit uses them, screens move to them as they are touched (`sp()` steps stay legal).
-    - **Parts** `theme::P_*`: knobs (sm 22, 26, lg 32, box 28, cell 52, col 56), icons (`theme::ICON` 16, `ICON_LG`
-      20), panels (sm 260, 300, lg 380, sheet 480), columns (label 64, label-lg 112, field 84, field-lg 96, num 56) and
+    - **Parts** `theme::P_*`: knobs (26, lg 32, box 28, col 56; a card's knob cell is its column less 2 px a side), icons (`theme::ICON` 16, `ICON_LG`
+      20), panels (sm 260, 300, lg 380, sheet 480), columns (label 64, label-lg 112, field 84, num 56) and
       the timeline's marks.
-    - **Motion** `theme::M_*` and **layers** `theme::Z_FLOAT` < `Z_POP` < `Z_SHEET` < `Z_TOAST` (deferred priority).
+    - **Motion** `theme::M_FAST` 150 (a wait shows), `M_BASE` 250 (a launch blinks), `M_SLOW` 400 (a wait stays), `M_PULSE`
+      1200 (an agent's edit, a wait's sweep), and **layers** `theme::Z_FLOAT` < `Z_POP` < `Z_SHEET` (deferred priority).
+    - Trimmed the same day (Leo 2026-12-04, "do recs" on the trim list; O_HOVER and T_NANO stay in use): four themes, one state step for Push,
+      three accent washes, four text styles, four motions, three layers, no unused parts. Add a role only when a
+      screen needs it.
     - **Track color uses** per theme (`track-use`: waveform ink, selected step): `theme::track_ink()`, `track_picked()`.
     ds-check fails a color at a literal opacity, `.opacity(<number>)`, a literal line height, knob sizes, literal icon
     sizes, a kit control's literal duration and a literal deferred priority outside the kit. The lab shows each group

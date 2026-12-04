@@ -226,7 +226,7 @@ fn map_marks(window: &mut Window, cx: &mut App, m: &crate::midimap_link::Marks, 
         let Some((picked, text)) = m.of(key) else { continue };
         let b = at(ox, y, *r);
         if text.is_some() { boxed(window, b, hex(theme::FILL_3_SOLID)); }
-        boxed(window, b, hex(if picked { theme::ACCENT_STRONG } else if text.is_some() { theme::ACCENT_PICK } else { theme::ACCENT_MAP }));
+        boxed(window, b, hex(if picked { theme::ACCENT_STRONG } else { theme::ACCENT_PICK }));
         if picked { framed(window, b, hex(theme::ACCENT)); }
         if let Some(t) = text { centered(window, cx, t, b, T_MICRO, hex(theme::FG), false); }
     }

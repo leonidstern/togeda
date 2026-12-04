@@ -14,7 +14,8 @@ use editor_core::picture::{self as pic, Picture};
 /// Two-line words in 11 px (the web's leading-[13px]).
 pub const LEAD_XS: f32 = theme::TS_LABEL.lead;
 pub const COL_W: f32 = crate::kit::theme::P_KNOB_COL;
-const KNOB_W: f32 = crate::kit::theme::P_KNOB_CELL;
+// A knob with its words, inside its column.
+const KNOB_W: f32 = crate::kit::theme::P_KNOB_COL - 2.0 * crate::kit::theme::SPACE_INLINE;
 const KNOB_BOX: f32 = crate::kit::theme::P_KNOB_BOX;
 const METER_W: f32 = crate::kit::theme::P_METER;
 pub const STRIP_W: f32 = crate::kit::theme::P_STRIP;
@@ -211,7 +212,7 @@ impl DevicePanel {
         // MIDI Map Mode (Live's): a running plug-in's knobs tinted, the picked one outlined, a mapped one's words over its value.
         let midi = (running && !k.id.is_empty()).then(|| crate::midimap_link::marks(cx).and_then(|m| m.of(&editor_core::midimap_targets::param_key(&t.id, key, &k.id)).map(|(p, w)| (p, w.map(str::to_string))))).flatten();
         let cell = match midi {
-            Some((picked, words)) => cell.rounded(px(theme::R1)).bg(theme::c(if picked { theme::ACCENT_STRONG } else { theme::ACCENT_MAP }))
+            Some((picked, words)) => cell.rounded(px(theme::R1)).bg(theme::c(if picked { theme::ACCENT_STRONG } else { theme::ACCENT_PICK }))
                 .when(picked, |d| d.border_1().border_color(theme::c(theme::ACCENT)))
                 .when_some(words, |d, w| d.child(div().absolute().bottom_0().left_0().right_0().rounded(px(theme::R1)).bg(theme::c(theme::FILL_3_SOLID))
                     .child(div().rounded(px(theme::R1)).bg(theme::c(if picked { theme::ACCENT_STRONG } else { theme::ACCENT_PICK })).text_size(px(theme::T_MICRO)).text_color(theme::c(theme::FG)).text_center().child(w)))),
