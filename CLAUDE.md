@@ -1037,7 +1037,7 @@ follow, add one line here in the same PR.
   they show): clip half in fixed 84 px slots (Start, Length, Loop), the right half follows the hand (selected notes'
   fields, else the note count; Claude's change in place, pick 14, not built); Grid, Draw, Snap to Key,
   Preview at its end; Set, Lock for Agents, Scale ▸ and Quantize Settings… in the right-click menu (no Notes panel). Pick 3
-  reverses the 2026-12-03 grey-grid pick: the roll sits in a near-black well (token `well`, 14 % L), notes in the track's
+  (a near-black well) was undone the same day (Leo 2026-12-04, "Grey, as before"): the roll's grid is the lane grey again, notes in the track's
   color by velocity (45 % floor), selected white, the rest 70 %; the lane bar on the roll's foot (dots on lanes with data,
   the value at its right end), lanes in the track's color; Fold a word in the corner; scale rows lighter; under 220 px the
   lane closes; the loop a 4 px brace strip, the well dimmed outside it. The thread: a 2 px track-color spine on the row
