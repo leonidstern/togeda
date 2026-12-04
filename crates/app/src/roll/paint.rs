@@ -530,10 +530,11 @@ mod picked_note_tests {
         let n = Note { id: "n".into(), p: 60, t: 0.0, d: 480.0, v: 40, lk: false, c: None, r: None, off: false, op: None };
         for th in theme::THEMES {
             theme::set_theme(th.key);
-            let track = theme::c(0xaa9cd4);
-            let on = ink_of(0xaa9cd4, &n, true, true);
+            let col = project::PALETTE[6];
+            let track = theme::c(col);
+            let on = ink_of(col, &n, true, true);
             assert_eq!(on, Hsla { a: 1.0, ..track }, "{}: the selected note is the track color at full strength", th.key);
-            let off = ink_of(0xaa9cd4, &n, false, true);
+            let off = ink_of(col, &n, false, true);
             assert!(off.a < 1.0 && Hsla { a: 1.0, ..off } == Hsla { a: 1.0, ..track }, "{}: the rest stay the track color, fainter", th.key);
         }
         theme::set_theme("graphite");

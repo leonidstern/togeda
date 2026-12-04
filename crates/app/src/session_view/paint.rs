@@ -385,6 +385,11 @@ fn value_box(window: &mut Window, cx: &mut App, b: R, ox: f32, oy: f32, text: &s
     // The value centers in what the prefix leaves, so a short box never draws it over the letter.
     let lead = prefix.map_or(0.0, |p| toggle::text_w(window, p, theme::T_MICRO) + 7.0);
     let vb = R { x: b.x + lead, w: (b.w - lead).max(1.0), ..b };
+    // A value that fits with 2 pt each side draws whole ("−16.2" in a slim strip's 36 pt box), never cut at a wrap.
+    if toggle::text_w(window, text, theme::T_MICRO) <= vb.w - 4.0 {
+        toggle::text(window, cx, text, vb.x + vb.w / 2.0 + ox, b.y + oy + (b.h - theme::T_MICRO - 4.0) / 2.0, theme::T_MICRO, theme::c(color), TextAlign::Center);
+        return;
+    }
     label(window, cx, text, vb, ox, oy, theme::T_MICRO, color, TextAlign::Center);
 }
 
@@ -602,8 +607,9 @@ fn paint_strip(f: &Frame, _l: &Layout, c: Option<usize>, compact: bool, r: R, ox
                 let y = t.y + t.h * (1.0 - db_to_pos(vol) as f32);
                 crate::kit::fader::thumb(window, t.x + ox, y + oy, t.w, crate::kit::states::State::Rest);
                 let slim = t.w < 20.0;
-                let mx = t.x + t.w + if slim { 2.0 } else { 6.0 };
-                let (tick, gap) = if slim { (3.0, 4.0) } else { (4.0, 6.0) };
+                // Slim (COL 80): the marks 1 pt off the track, words 3 pt on, so "60" fits beside a 36 pt level box.
+                let mx = t.x + t.w + if slim { 1.0 } else { 6.0 };
+                let (tick, gap) = if slim { (3.0, 3.0) } else { (4.0, 6.0) };
                 // The dB marks only where the column leaves room for them (a column dragged narrow drops them).
                 if mx + gap + toggle::text_w(window, "60", theme::T_MICRO) > b.x + b.w + 2.0 { continue; }
                 for db in MARKS {
