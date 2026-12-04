@@ -619,11 +619,11 @@ and a kit's pads. So every card looks like Togeda, whoever made it.
   in each column reaches the card's foot, so a taller Detail View shows more
   rows. A device uses its own groups.
 - An EQ, compressor, reverb or other plug-in Togeda can draw gets its
-  picture in a block of its own, white on black, with the knobs it wants as
-  rows under it. Readouts sit in the picture's top-left corner.
+  picture in a block of its own, drawn in the track's color on black, with
+  the knobs it wants as rows under it. Readouts sit in the picture's top-left corner.
 - Three steps of grey keep it readable: the card, its blocks a step darker,
-  and black wells for rows and pictures. Values are white; a value turns
-  blue only while you hold it.
+  and black wells for rows and pictures. Values and knobs are white and grey;
+  a value turns blue only while you hold it.
 
 **Values you drag, as in Live.** Every value on a card works the same way.
 

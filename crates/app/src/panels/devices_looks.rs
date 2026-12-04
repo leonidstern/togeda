@@ -379,7 +379,7 @@ impl DevicePanel {
             Kind::Toggle => div().flex_none().size(px(ROW_MARK)).flex().items_center().justify_center()
                 .child(div().size(px(ROW_MARK - 4.0)).map(|d| if v >= 0.5 { d.bg(theme::c(theme::ACCENT)) } else { d.border_1().border_color(theme::c(theme::FG_3)) })).into_any_element(),
             Kind::Menu => div().flex_none().size(px(ROW_MARK)).flex().items_center().justify_center().text_size(px(theme::T_MICRO)).text_color(theme::c(theme::FG_3)).child("≡").into_any_element(),
-            _ => gpui::canvas(|_, _, _| (), move |b, _, window, _| crate::kit::knob::paint(window, b, v, 0.0, !can)).flex_none().size(px(ROW_MARK)).into_any_element(),
+            _ => gpui::canvas(|_, _, _| (), move |b, _, window, _| crate::kit::knob::paint_lit(window, b, v, 0.0, !can, theme::c(if held { theme::ACCENT } else { theme::FG_2 }))).flex_none().size(px(ROW_MARK)).into_any_element(),
         };
         let role = match act { Kind::Toggle => gpui::Role::Switch, Kind::Menu => gpui::Role::ComboBox, _ => gpui::Role::Slider };
         let me = cx.entity().downgrade();

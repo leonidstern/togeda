@@ -116,12 +116,15 @@ impl DevicePanel {
     /// The picture: our drawing of the plug-in in its 64 px box; on an EQ a click picks the nearest band.
     pub(super) fn picture_el(&self, t: &Track, s: &FxSlot, p: &Picture, band: Option<usize>, h: f32, cx: &mut Context<Self>) -> gpui::AnyElement {
         let (p2, sel) = (p.clone(), band.unwrap_or(0));
+        // C9 (Leo 2026-12-04, "show when charts or seqs are layered with colors like our track colors"): the picture
+        // draws in its track's color; the controls around it stay neutral.
+        let lit = theme::c(project::PALETTE[t.color.rem_euclid(project::PALETTE.len() as i64) as usize]);
         let bounds = std::rc::Rc::new(std::cell::Cell::new((0.0f32, 1.0f32)));
         let b2 = bounds.clone();
         let canvas = gpui::canvas(|_, _, _| (), move |b, _, window, cx| {
             let (ox, oy, w, h) = (f32::from(b.origin.x), f32::from(b.origin.y), f32::from(b.size.width), f32::from(b.size.height));
             b2.set((ox, w.max(1.0)));
-            paint_marks(window, cx, ox, oy, &pic::draw(&p2, sel, w, h));
+            paint_marks(window, cx, ox, oy, &pic::draw(&p2, sel, w, h), lit);
         }).size_full();
         let eq = matches!(p, Picture::Eq { bands, .. } if bands.len() > 1);
         let (tid, key) = (t.id.clone(), s.key.clone());
@@ -197,7 +200,7 @@ impl DevicePanel {
                         .on_a11y_action(gpui::AccessibleAction::Decrement, { let (me, t, s, k) = (cx.entity().downgrade(), t.id.clone(), slot.clone(), k.clone()); move |_: Option<&gpui::accesskit::ActionData>, _: &mut Window, cx: &mut gpui::App| { me.update(cx, |p, cx| p.knob_key(&t, &s, &k, crate::kit::access::Nudge::Down, false, cx)).ok(); } }))
                     .size(px(kbox)).flex().items_center().justify_center().flex_none()
                     .when(running || mapping, |d| d.cursor(gpui::CursorStyle::ResizeUpDown)) // drag up or down
-                    .child(gpui::canvas(|_, _, _| (), move |b, _, window, _| knob::paint(window, b, v, 0.0, !can)).size(px(kface)))
+                    .child(gpui::canvas(|_, _, _| (), move |b, _, window, _| knob::paint_lit(window, b, v, 0.0, !can, theme::c(if turning.is_some() { theme::ACCENT } else { theme::FG_2 }))).size(px(kface)))
                     .when(running || mapping, |d| d.on_mouse_down(MouseButton::Left, cx.listener(move |p, ev: &MouseDownEvent, _, cx| {
                         cx.stop_propagation();
                         p.knob_down(&tid, &slot2, &k2, f32::from(ev.position.y), ev.modifiers.alt || ev.click_count >= 2, cx)
@@ -561,11 +564,11 @@ impl DevicePanel {
 }
 
 /// Paints a picture's marks at (ox, oy) in the tokens' colors.
-fn paint_marks(window: &mut Window, cx: &mut gpui::App, ox: f32, oy: f32, marks: &[pic::Mark]) {
+fn paint_marks(window: &mut Window, cx: &mut gpui::App, ox: f32, oy: f32, marks: &[pic::Mark], lit: gpui::Hsla) {
     use gpui::{PathBuilder, point};
     let ink = |i: pic::Ink, a: f32| {
         let mut c = match i {
-            pic::Ink::Curve => theme::c(theme::WHITE), pic::Ink::Grid => theme::ca(theme::WHITE, 0.08), pic::Ink::Text => theme::c(theme::FG_3),
+            pic::Ink::Curve => lit, pic::Ink::Grid => theme::ca(theme::WHITE, 0.08), pic::Ink::Text => theme::c(theme::FG_3),
             pic::Ink::Dot => theme::c(theme::FG), pic::Ink::Disp => theme::c(theme::PAGE), pic::Ink::Mark => theme::c(theme::WARNING),
         };
         c.a *= a;

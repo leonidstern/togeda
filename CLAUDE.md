@@ -1498,7 +1498,7 @@ follow, add one line here in the same PR.
   blocks (look kind `block`: a titled box, its own switch optional) of rows (kind `row`: name left, value on the right
   edge, a small knob, switch or steps mark first), stacked in two-unit columns, the last block of a column reaching the
   card's foot (Auto fills the card's room, `look::auto_h`; look files stay 3 units); a picture is its own three-unit
-  block, white on black, readouts top-left, its knobs as rows under it. Three steps: card fill-2-twice, block
+  block in the track's color on black (C9), readouts top-left, its knobs as rows under it; knobs grey until held. Three steps: card fill-2-twice, block
   fill-2-solid, wells page. Values white 10 px, blue only while held. Values drag as Live's (Shift fine, double-click
   or Option-click default, arrows step); no scroll-wheel changes. Next stages: typing a value (needs the host's
   text-to-value), the preset in the title bar, instruments/MIDI/modulator displays, the views.

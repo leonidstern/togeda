@@ -10,7 +10,10 @@ const SWEEP: f32 = 270.0;
 const R: f32 = 11.0; // at 26 px
 
 /// The knob in `b` (square), value `v` 0..1, lit from `zero` (0.5 for pan).
-pub fn paint(window: &mut Window, b: Bounds<Pixels>, v: f32, zero: f32, disabled: bool) {
+pub fn paint(window: &mut Window, b: Bounds<Pixels>, v: f32, zero: f32, disabled: bool) { paint_lit(window, b, v, zero, disabled, theme::c(theme::ACCENT)) }
+
+/// `paint` with the lit part in `lit`: a plug-in card's knobs are neutral until held (C9, Leo 2026-12-04).
+pub fn paint_lit(window: &mut Window, b: Bounds<Pixels>, v: f32, zero: f32, disabled: bool, lit: gpui::Hsla) {
     let size = f32::from(b.size.width).min(f32::from(b.size.height));
     let (cx, cy) = (f32::from(b.origin.x) + size / 2.0, f32::from(b.origin.y) + size / 2.0);
     let r = R * size / 26.0;
@@ -18,7 +21,7 @@ pub fn paint(window: &mut Window, b: Bounds<Pixels>, v: f32, zero: f32, disabled
         let a = (deg - 90.0).to_radians();
         point(px(cx + rr * a.cos()), px(cy + rr * a.sin()))
     };
-    let arc = |window: &mut Window, a: f32, z: f32, color: theme::Col| {
+    let arc = |window: &mut Window, a: f32, z: f32, color: gpui::Hsla| {
         let (d0, d1) = (A0 + a * SWEEP, A0 + z * SWEEP);
         let mut pb = PathBuilder::stroke(px(2.0));
         pb.move_to(at(d0, r));
@@ -28,13 +31,13 @@ pub fn paint(window: &mut Window, b: Bounds<Pixels>, v: f32, zero: f32, disabled
             pb.line_to(at(d0 + (d1 - d0) * i as f32 / n as f32, r));
         }
         if let Ok(p) = pb.build() {
-            window.paint_path(p, theme::c(color));
+            window.paint_path(p, color);
         }
     };
-    arc(window, 0.0, 1.0, theme::FILL_3_SOLID);
+    arc(window, 0.0, 1.0, theme::c(theme::FILL_3_SOLID));
     let v = v.clamp(0.0, 1.0);
     if (v - zero).abs() > 0.004 {
-        arc(window, v.min(zero), v.max(zero), if disabled { theme::FILL_4_SOLID } else { theme::ACCENT });
+        arc(window, v.min(zero), v.max(zero), if disabled { theme::c(theme::FILL_4_SOLID) } else { lit });
     }
     let d = A0 + v * SWEEP;
     let mut pb = PathBuilder::stroke(px(1.5));
