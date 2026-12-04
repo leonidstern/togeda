@@ -7,6 +7,19 @@ import { hex as okHex, isOk, p3, parse as okParse, inSrgb } from "./oklch.mjs";
 
 const ROOT = new URL("..", import.meta.url).pathname;
 const T = JSON.parse(readFileSync(ROOT + "design/tokens.json", "utf8"));
+// The live theme file (Leo 2026-12-04, "lets do 1,2" on quick theme testing): `--theme FILE` prints the theme its seeds
+// make as JSON (the app and the lab read it, so one derivation makes the shipped themes and the live one);
+// `--theme-key KEY` the same for a theme in tokens.json; `--save FILE` writes its seeds into tokens.json `themes` under
+// its `key`, then writes the blocks as usual.
+const arg = (f) => { const i = process.argv.indexOf(f); return i < 0 ? null : process.argv[i + 1]; };
+const liveSeeds = (file) => { const o = JSON.parse(readFileSync(file, "utf8")); const { key, ...seeds } = o; return [key, seeds]; };
+if (arg("--save")) {
+  const [key, seeds] = liveSeeds(arg("--save"));
+  if (!key || !/^[a-z0-9-]+$/.test(key) || !seeds.mode) { console.error("--save: the file needs a key (a-z, 0-9, -) and a mode"); process.exit(1); }
+  T.themes[key] = seeds;
+  writeFileSync(ROOT + "design/tokens.json", JSON.stringify(T, null, 2) + "\n");
+  console.log("wrote design/tokens.json themes." + key);
+}
 const entries = (o) => Object.entries(o).filter(([k]) => !k.startsWith("$"));
 // A solid color is oklch(…) (design/oklch.mjs); a wide one is {oklch, p3, note}: oklch for sRGB, p3 for P3 screens.
 const isWide = (v) => v && typeof v === "object" && !Array.isArray(v) && typeof v.oklch === "string";
@@ -120,16 +133,36 @@ function themeCols(th) {
     if (own.white != null || own.black != null) rgb = lay(rgb, own);
     return "#" + rgb.map((c) => Math.round(c).toString(16).padStart(2, "0")).join("");
   };
+  // Each token as data: how theme.rs writes it (`fmt`), its sRGB hex, alpha and wide (P3) numbers.
   return TOKS.map(([key, v]) => {
-    const f = (n) => (Number.isInteger(n) ? n.toFixed(1) : String(n));
-    if (isTint(v)) return `Col::solid(0x${hexIn(v.of).slice(1)}).alpha(${f(v.a)})`;
-    if (isSoft(v)) return `Col::${soft[key].white != null ? "white" : "black"}(${f(soft[key].white ?? soft[key].black)})`;
-    if (isSolid(v)) return `Col::solid(0x${solidIn(v).slice(1)})`;
-    if (plain[key]) return `Col::solid(0x${okHex(plain[key]).slice(1)})`;
+    if (isTint(v)) return { fmt: "tint", rgb: hexIn(v.of).slice(1), a: v.a };
+    if (isSoft(v)) { const w = soft[key].white != null; return { fmt: w ? "white" : "black", rgb: w ? "ffffff" : "000000", a: soft[key].white ?? soft[key].black }; }
+    if (isSolid(v)) return { fmt: "solid", rgb: solidIn(v).slice(1), a: 1 };
+    if (plain[key]) return { fmt: "solid", rgb: okHex(plain[key]).slice(1), a: 1 };
     const x = val(v);
-    if (isRef(x)) return `Col::solid(0x${hexIn(x).slice(1)})`;
-    return `Col::solid(0x${okHex(x).slice(1)})${isWide(v) ? `.wide([${p3(v.p3).map((c) => c.toFixed(4)).join(", ")}])` : ""}`;
+    if (isRef(x)) return { fmt: "solid", rgb: hexIn(x).slice(1), a: 1 };
+    return { fmt: "solid", rgb: okHex(x).slice(1), a: 1, wide: isWide(v) ? p3(v.p3).map((c) => +c.toFixed(4)) : null };
   });
+}
+const colRs = (o) => {
+  const f = (n) => (Number.isInteger(n) ? n.toFixed(1) : String(n));
+  if (o.fmt === "tint") return `Col::solid(0x${o.rgb}).alpha(${f(o.a)})`;
+  if (o.fmt === "white" || o.fmt === "black") return `Col::${o.fmt}(${f(o.a)})`;
+  return `Col::solid(0x${o.rgb})${o.wide ? `.wide([${o.wide.map((c) => c.toFixed(4)).join(", ")}])` : ""}`;
+};
+// A theme as the app takes it at run time (`--theme`): the same numbers theme.rs's THEMES has.
+function themeData(key, th) {
+  const use = { ...T["track-use"], ...(th["track-use"] ?? {}) };
+  const tracks = th.mode ? T.track.list.filter(Array.isArray).map((e, i) => [okHex(e[0]), th.palette ? moveTrack(th.palette[i], [0, 1]) : moveTrack(e[0], th.track)]) : [];
+  return { key, name: th.name ?? key, light: th.mode === "light", ink: use.ink, picked: use.picked, note: use.note,
+    cols: th.mode ? themeCols(th).map((o) => ({ rgb: parseInt(o.rgb, 16), a: o.a, wide: o.wide ?? null })) : [],
+    tracks: tracks.map(([a, b]) => [parseInt(a.slice(1), 16), parseInt(b.slice(1), 16)]) };
+}
+if (arg("--theme") || arg("--theme-key")) {
+  const [key, seeds] = arg("--theme") ? liveSeeds(arg("--theme")) : [arg("--theme-key"), T.themes[arg("--theme-key")]];
+  if (!seeds) { console.error("no theme " + key); process.exit(1); }
+  console.log(JSON.stringify(themeData(key ?? "live", seeds)));
+  process.exit(0);
 }
 
 // ---------- theme.rs ----------
@@ -150,7 +183,7 @@ for (const [key, th] of entries(T.themes)) {
   // A theme's own track colors (`palette`, the kept slots in order) or the kept ones moved by `track`.
   const kept = T.track.list.filter(Array.isArray).map((e, i) => [okHex(e[0]), th.palette ? moveTrack(th.palette[i], [0, 1]) : moveTrack(e[0], th.track)]);
   rs.push(`    Theme { key: "${key}", name: "${th.name}", light: ${th.mode === "light"}, cols: &[`);
-  for (const c of themeCols(th)) rs.push(`        ${c},`);
+  for (const c of themeCols(th)) rs.push(`        ${colRs(c)},`);
   rs.push(`    ], tracks: &[${kept.map(([a, b]) => `(0x${a.slice(1)}, 0x${b.slice(1)})`).join(", ")}], ${uses} },`);
 }
 rs.push("];");

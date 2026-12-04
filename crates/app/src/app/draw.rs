@@ -1148,7 +1148,7 @@ fn paint_clip(
         let ink = if dim && !folded { theme::FG } else { theme::LABEL };
         // Clip names small and quiet (Leo 2026-12-02, N3e on the lab: 10 px at 45 %), so the waveform leads; the open
         // clip's in its color on the dark bar.
-        let (name_ink, name_a) = (ink, 0.45);
+        let (name_ink, name_a) = (ink, CLIP_NAME_A);
         for (k, line) in names.iter().enumerate() {
             text(window, cx, line, vx0 + 4.0, y0 + 2.0 + k as f32 * NAME_LINE, T_MICRO, Hsla { a: name_a, ..hex(name_ink) });
         }
@@ -1483,6 +1483,9 @@ pub(crate) fn paint_loop_corner(window: &mut Window, x1: f32, y0: f32, ink: them
     if let Ok(p) = pb.build() { window.paint_path(p, color); }
 }
 
+/// How strong a clip's name is on its color: faint, so the clip reads first (the piano roll's note names too, Leo
+/// 2026-12-04, "maybe same faint text color as on clips").
+pub(crate) const CLIP_NAME_A: f32 = 0.45;
 /// A clip's name as its name bar shows it: "Locked · Muted · Name" (main.tsx's clip label).
 fn clip_label(c: &project::Clip) -> String {
     format!("{}{}{}", if c.lock { "Locked · " } else { "" }, if c.mute { "Muted · " } else { "" }, c.name)

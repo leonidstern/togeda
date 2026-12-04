@@ -80,8 +80,10 @@ impl AppSettings {
             })).child(grey("Togeda starts in the background. Its window doesn't open.")));
         }
         // Theme (Leo 2026-12-04, "just build a theme thing"): a setting of this Mac, every window redraws in it.
-        let mut themes = Select::new("theme", theme::theme().key).width(160.);
+        let mut themes = Select::new("theme", theme::theme_key()).width(160.);
         for t in theme::THEMES { themes = themes.option(t.key, t.name); }
+        // The live theme file, where there is one (quick theme testing: the lab's Theme tuner writes it).
+        if crate::kit::theme_live::exists() { themes = themes.option(crate::kit::theme_live::KEY, "Live file"); }
         body = body.child(div().flex().items_center().gap(theme::sp(3.)).child("Theme").child(themes.on_change(|key: &SharedString, _, cx| {
             theme::save_theme(key);
             cx.refresh_windows();

@@ -573,11 +573,28 @@ fn note(f: &Frame, n: &Note, ghost: bool, window: &mut Window, cx: &mut App, ox:
     // A value being dragged in a lane shows on its note, so stacked chord notes say which is which (pick 5).
     let words = match &f.held { Some((id, v)) if *id == n.id => v.clone(), _ => note_name(n.p) };
     if let Some(sz) = editor_core::roll::layout::note_name_size(g.row, x1 - x0, &[theme::T_MICRO, theme::T_NANO]) {
-        let ink = theme::c(theme::LABEL);
+        // Faint, as a clip's name on its clip (Leo 2026-12-04); a dragged value at full strength.
+        let held = f.held.as_ref().is_some_and(|(id, _)| *id == n.id);
+        let ink = name_ink(held);
         label(window, cx, ox, oy, &words, x0.max(g.kw()) + 3.0, y, g.row, sz, ink, TextAlign::Left);
     } else if f.held.as_ref().is_some_and(|(id, _)| *id == n.id) {
         // Too small for words inside: over it.
         label(window, cx, ox, oy, &words, x0.max(g.kw()), y - 14.0, 14.0, theme::T_MICRO, theme::c(theme::WHITE), TextAlign::Left);
+    }
+}
+
+/// A note's name on it: as faint as a clip's name on its clip, a value being dragged at full strength.
+fn name_ink(held: bool) -> Hsla { Hsla { a: if held { 1.0 } else { crate::app::draw::CLIP_NAME_A }, ..theme::c(theme::LABEL) } }
+
+#[cfg(test)]
+mod name_ink_tests {
+    /// Leo 2026-12-04, "maybe same faint text color as on clips": a note's name is the clip name's ink.
+    #[test]
+    fn a_note_name_is_as_faint_as_a_clip_name() {
+        let n = super::name_ink(false);
+        assert_eq!(n.a, crate::app::draw::CLIP_NAME_A);
+        assert_eq!((n.h, n.s, n.l), { let l = crate::kit::theme::c(crate::kit::theme::LABEL); (l.h, l.s, l.l) });
+        assert_eq!(super::name_ink(true).a, 1.0, "a dragged value reads at full strength");
     }
 }
 
