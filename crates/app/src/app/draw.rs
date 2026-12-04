@@ -580,7 +580,7 @@ pub fn paint_all(data: &Data, v: View, ov: &Overlay, bounds: Bounds<Pixels>, win
             inserts: ov.inserts.get(crate::mixer::MAIN_ID).unwrap_or(&none), tail: &none, auto,
             drop: ov.ins_drop.as_ref().filter(|(k, _)| k == crate::mixer::MAIN_ID).map(|(_, p)| *p), takes_open: false, group_open: true, chat: (0, false), map: ov.map.as_deref(),
         };
-        let painted = draw_header::paint_main(window, cx, &hin, ov.checks, ov.loud, ox, y, main_h);
+        let painted = draw_header::paint_main(window, cx, &hin, ov.checks, ov.cue_mode, ov.loud, ox, y, main_h);
         data.painted.lock().unwrap().insert(crate::mixer::MAIN_ID.to_string(), painted);
         vgroove(window, ox + HEADER_W - 1.0, y, main_h); // D2, before the lines across so they keep the crossings
         if line_under_main(rows.main_autos()) { hgroove(window, ox, y + main_h - 1.0, HEADER_W); }

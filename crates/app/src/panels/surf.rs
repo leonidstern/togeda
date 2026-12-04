@@ -205,7 +205,11 @@ impl DevicePanel {
         let Some(live) = self.live.as_ref().and_then(|f| f(cx)) else { self.surf.says.insert(me, super::audio::needs_engine("Surfing sounds")); self.surf.open = None; cx.notify(); return };
         // The engine runs, so a slot that isn't "ok" is this plug-in's own trouble (loading, stopped, not found).
         if !self.runs(&t.id, &s.key, cx) { self.surf.says.insert(me, format!("{} isn't running, so its sounds can't play.", s.name)); self.surf.open = None; cx.notify(); return; }
-        if self.surf.surfs.begin(&t.id, s) { live.windows.lock().unwrap().set_surfing(&t.id, &s.key, true); live.chains.lock().unwrap().set_surfing(&t.id, &s.key, true); }
+        if self.surf.surfs.begin(&t.id, s) {
+            live.windows.lock().unwrap().set_surfing(&t.id, &s.key, true);
+            live.chains.lock().unwrap().set_surfing(&t.id, &s.key, true);
+            self.surf_cue(cx);
+        }
         self.surf.says.remove(&me);
         let Some(n) = self.surf.surfs.step(&t.id, &s.key) else { return };
         let (user, states) = { let d = self.doc.read(cx); (d.edit.ed.user.clone(), d.edit.plugin_states().clone()) };
@@ -311,7 +315,14 @@ impl DevicePanel {
     fn surf_end(&mut self, track: &str, key: &str, cx: &mut Context<Self>) {
         self.surf.surfs.remove(track, key);
         if let Some(live) = self.live.as_ref().and_then(|f| f(cx)) { live.windows.lock().unwrap().set_surfing(track, key, false); live.chains.lock().unwrap().set_surfing(track, key, false); }
+        self.surf_cue(cx);
         cx.notify();
+    }
+    /// Preview to Cue (Leo 2026-12-04, G3): the tracks being surfed, for the Mix to play on Cue Out only.
+    fn surf_cue(&mut self, cx: &mut Context<Self>) {
+        let Some(mix) = self.mix.clone() else { return };
+        let tracks: BTreeSet<String> = self.surf.surfs.keys().into_iter().map(|k| k.0).collect();
+        mix.update(cx, |m, cx| m.set_surfing(tracks, cx));
     }
     /// The list closes: what plays is kept (Return, a click outside) or the sound from before plays again (Esc).
     pub(super) fn surf_close(&mut self, keep: bool, cx: &mut Context<Self>) {

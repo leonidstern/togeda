@@ -17,6 +17,8 @@ pub struct Strip {
     pub input: String, pub output: String,
     /// Main's checks (only I hear them).
     pub mono: bool, pub bypass: bool,
+    /// Cue (G1 of the cue options): the Solo/Cue switch on Cue, this track cued, the Cue volume.
+    pub cue_mode: bool, pub cued: bool, pub cue_db: f64,
 }
 
 fn db(v: f64) -> String { if v <= -60.0 { "off (−inf dB)".into() } else { crate::typo::minus(&format!("{v:.1} dB")) } }
@@ -28,6 +30,9 @@ pub fn strip(part: Part, s: &Strip) -> String {
     match part {
         Part::Activator => format!("{} Option-click: every track.",
             if s.mute { format!("{n} is off (muted). Click to turn it on.") } else { format!("{n} is on (track {}). Click to turn it off.", s.label) }),
+        Part::Solo if s.cue_mode => format!("{} Cmd-click: cue only {n}. Option-click: {}.",
+            if s.cued { format!("{n} is cued: you hear it on Cue Out before its fader. Click to stop cueing it.") } else { format!("Cue {n}: hear it on Cue Out before its fader; Main stays as it is.") },
+            if s.cued { "stop cueing every track" } else { "cue every track" }),
         Part::Solo => format!("{} Option-click: {}. Cmd-click: {}.",
             if s.soloed { format!("{n} is soloed, for you only. Click to unsolo it.") } else { format!("Solo {n}: only you hear it.") },
             if s.soloed { "unsolo every track" } else { "solo every track" },
@@ -49,6 +54,9 @@ pub fn strip(part: Part, s: &Strip) -> String {
         Part::Mono => if s.mono { "Mono is on: you hear Main in mono, to check the mix. Only you hear it.".into() } else { "Mono: hear Main in mono, to check the mix. Only you hear it.".into() },
         Part::Bypass => if s.bypass { "Every plug-in is bypassed: you hear the project dry. Only you hear it.".into() } else { "Bypass all plug-ins: hear the project dry for a before and after. Only you hear it.".into() },
         Part::Name => "Main: the project's output.".into(),
+        Part::CueSwitch => if s.cue_mode { "Cue: each track's S cues it on Cue Out (Audio menu), before its fader. Click solo to solo again.".into() }
+            else { "Solo: each track's S solos it, for you only. Click cue to cue tracks on Cue Out instead.".into() },
+        Part::CueVol => format!("Cue volume: {}. What Cue Out plays, cued tracks and previews. Drag to change it, double-click or Option-click for 0 dB.", db(s.cue_db)),
     }
 }
 

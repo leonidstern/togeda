@@ -44,6 +44,11 @@ pub struct Frame {
     pub peaks: HashMap<String, String>,
     pub meters: HashMap<String, (f32, f32)>,
     pub solo: BTreeSet<String>,
+    /// Cue (G1 of the cue options): the Solo/Cue switch on Cue, the cued tracks, the Cue volume and meter.
+    pub cue_mode: bool,
+    pub cue: BTreeSet<String>,
+    pub cue_db: f64,
+    pub cue_meter: f32,
     pub selected: BTreeSet<String>,
     pub focus: Option<(Option<usize>, usize)>,
     pub drop: Option<(usize, Option<usize>)>,
@@ -323,7 +328,19 @@ fn paint_strip(f: &Frame, _l: &Layout, c: Option<usize>, compact: bool, r: R, ox
                 }
             }
             Part::Activator => toggle::activator(window, cx, rb(b, ox, oy), &col.unwrap().label, !col.unwrap().mute, !f.editable),
+            Part::Solo if f.cue_mode => toggle::cue(window, cx, rb(b, ox, oy), f.cue.contains(id)),
             Part::Solo => toggle::solo(window, cx, rb(b, ox, oy), f.solo.contains(id), col.unwrap().safe),
+            Part::CueSwitch => toggle::solo_cue_switch(window, cx, rb(b, ox, oy), f.cue_mode),
+            Part::CueVol => {
+                if compact { value_box(window, cx, b, ox, oy, &fmt_vol(f.cue_db), Some("cue"), theme::FG); } else {
+                    knob::paint(window, rb(b, ox, oy), db_to_pos(f.cue_db) as f32, 0.0, false);
+                    // The Cue meter beside it, and the value under it as a track's pan says its own.
+                    let m = R::new(b.x + b.w + 5.0, b.y, 4.0, b.h);
+                    window.paint_quad(fill(rb(m, ox, oy), theme::c(theme::SUNK)));
+                    meter::paint(window, rb(m, ox, oy), (f.cue_meter, f.cue_meter));
+                    label(window, cx, &format!("cue {}", fmt_vol(f.cue_db)), R::new(b.x - 14.0, b.y + b.h, b.w + 28.0, 12.0), ox, oy, theme::T_MICRO, theme::FG_2, TextAlign::Center, false);
+                }
+            }
             Part::Name => label(window, cx, "Main", b, ox, oy, theme::T_XS, theme::FG, if compact { TextAlign::Left } else { TextAlign::Center }, true),
             Part::Fader => {
                 if compact {

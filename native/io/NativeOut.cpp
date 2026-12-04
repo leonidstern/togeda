@@ -36,8 +36,17 @@ namespace {
 // engine's helpers join it as they join a real device's (AudioPriority.h).
 class NullOut : public NativeOut {
 public:
-    explicit NullOut(int rate) : rate_(rate) {}
+    // TOGEDA_OUT_CHANNELS=<n>: the channels it says it has (2 unless set), so a test can pick Cue Out on it.
+    explicit NullOut(int rate) : rate_(rate) {
+        if (const char* c = std::getenv("TOGEDA_OUT_CHANNELS"); c && *c) channels_ = std::clamp(std::atoi(c) / 2 * 2, 2, 32);
+    }
     ~NullOut() override { stop(); }
+    void setCue(Cue cue) override { cue_ = std::move(cue); }  // before start()
+    bool setCuePair(int pair) override {
+        const bool ok = pair >= 0 && 2 * pair + 2 <= channels_;
+        pair_ = ok ? pair : 0;
+        return ok;
+    }
     bool start(Render render, std::string&) override {
         stop();
         run_ = true;
@@ -48,7 +57,7 @@ public:
             rt.begin(frames);
             rt.end();
             audio_priority::setDevice(rt.workgroup(), double(frames) / rate_);
-            std::vector<float> l(kMax), r(kMax);
+            std::vector<float> l(kMax), r(kMax), cl(kMax), cr(kMax);
             auto next = std::chrono::steady_clock::now();
             while (run_) {
                 if (const int f = buffer_.load(); f != frames) {
@@ -60,6 +69,7 @@ public:
                 rt.begin(frames);
                 const uint64_t host = clock_ ? clock_() : uint64_t(std::chrono::duration_cast<std::chrono::nanoseconds>(t0.time_since_epoch()).count());
                 render(l.data(), r.data(), frames, host);
+                if (cue_ && pair_.load(std::memory_order_relaxed) > 0) cue_(cl.data(), cr.data(), frames);  // into nowhere, as Main
                 if (speaker_) speaker_(l.data(), r.data(), frames, host);
                 rt.end();
                 if (std::chrono::steady_clock::now() - t0 > period) overloads_.fetch_add(1, std::memory_order_relaxed);
@@ -85,6 +95,8 @@ public:
         i.min = kMin, i.max = kMax;
         i.rate = rate_;
         i.device = "No output (null clock)";
+        i.channels = channels_;
+        i.cuePair = pair_.load();
         return i;
     }
     long overloads() const override { return overloads_.load(std::memory_order_relaxed); }
@@ -100,6 +112,9 @@ private:
     std::thread thread_;
     std::function<uint64_t()> clock_;
     Speaker speaker_;
+    int channels_ = 2;
+    Cue cue_;
+    std::atomic<int> pair_{0};
 };
 
 #ifdef __APPLE__
@@ -126,11 +141,16 @@ public:
         AudioComponent c = AudioComponentFindNext(nullptr, &d);
         if (!c || AudioComponentInstanceNew(c, &unit_) != noErr) return fail("no audio output", error);
         if (hal_ && !aim(wanted())) return fail("the output device didn't open", error);
+        // Cue Out: the unit takes the device's first 2p+2 channels when the device has that cue pair (the ones
+        // between stay silent), else Main's two only.
+        const int pair = cueWant_.load();
+        const bool cueFits = pair > 0 && cue_ && channelsOf(wanted()) >= 2 * pair + 2;
+        cueOn_ = cueFits ? pair : 0;
         AudioStreamBasicDescription f{};
         f.mSampleRate = rate_;
         f.mFormatID = kAudioFormatLinearPCM;
         f.mFormatFlags = kAudioFormatFlagIsFloat | kAudioFormatFlagIsPacked | kAudioFormatFlagIsNonInterleaved;
-        f.mChannelsPerFrame = 2;
+        f.mChannelsPerFrame = cueFits ? UInt32(2 * pair + 2) : 2;
         f.mFramesPerPacket = 1;
         f.mBitsPerChannel = 32;
         f.mBytesPerFrame = 4;
@@ -224,9 +244,35 @@ public:
         setEvents(events);
         return ok;
     }
+    void setCue(Cue cue) override { cue_ = std::move(cue); }  // before start()
+    // A new pair opens the unit again with that many channels (out quietly and back in, as setDevice).
+    bool setCuePair(int pair) override {
+        Render render;
+        {
+            std::lock_guard<std::recursive_mutex> l(mutex_);
+            if (pair == cueWant_.load() && (pair == 0 || cueOn_.load() == pair)) return true;
+            cueWant_ = std::max(0, pair);
+            if (!running_) return pair == 0 || channelsOf(wanted()) >= 2 * pair + 2;
+            render = render_;
+            target_ = 0.0f;
+            for (int i = 0; i < 100 && gain_.load() > 0.0f; ++i) std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        }
+        Events events;
+        {
+            std::lock_guard<std::mutex> l(eventsMutex_);
+            events = events_;
+        }
+        stop();
+        std::string error;
+        failed_ = !start(render, error);
+        setEvents(events);
+        return pair == 0 || cueOn_.load() == pair;
+    }
     Info info() const override {
         std::lock_guard<std::recursive_mutex> l(mutex_);
-        return info_;
+        Info i = info_;
+        i.cuePair = cueOn_.load();
+        return i;
     }
     long overloads() const override { return overloads_.load(std::memory_order_relaxed); }
     int infoVersion() const override { return version_.load(std::memory_order_relaxed); }
@@ -291,6 +337,19 @@ private:
         me->poke();
         return noErr;
     }
+    // A device's output channels, all its streams together.
+    static int channelsOf(AudioDeviceID id) {
+        if (!id) return 0;
+        const AudioObjectPropertyAddress cfg{kAudioDevicePropertyStreamConfiguration, kAudioObjectPropertyScopeOutput, kAudioObjectPropertyElementMain};
+        UInt32 bytes = 0;
+        if (AudioObjectGetPropertyDataSize(id, &cfg, 0, nullptr, &bytes) != noErr || bytes < sizeof(AudioBufferList)) return 0;
+        std::vector<uint8_t> buf(bytes);
+        auto* bl = reinterpret_cast<AudioBufferList*>(buf.data());
+        if (AudioObjectGetPropertyData(id, &cfg, 0, nullptr, &bytes, bl) != noErr) return 0;
+        UInt32 channels = 0;
+        for (UInt32 b = 0; b < bl->mNumberBuffers; ++b) channels += bl->mBuffers[b].mNumberChannels;
+        return int(channels);
+    }
     // Every device with output channels: its UID and name.
     static std::vector<Device> outputs() {
         std::vector<Device> list;
@@ -299,15 +358,7 @@ private:
         std::vector<AudioDeviceID> ids(size / sizeof(AudioDeviceID));
         if (AudioObjectGetPropertyData(kAudioObjectSystemObject, &kDevices, 0, nullptr, &size, ids.data()) != noErr) return list;
         for (AudioDeviceID id : ids) {
-            const AudioObjectPropertyAddress cfg{kAudioDevicePropertyStreamConfiguration, kAudioObjectPropertyScopeOutput, kAudioObjectPropertyElementMain};
-            UInt32 bytes = 0;
-            if (AudioObjectGetPropertyDataSize(id, &cfg, 0, nullptr, &bytes) != noErr || bytes < sizeof(AudioBufferList)) continue;
-            std::vector<uint8_t> buf(bytes);
-            auto* bl = reinterpret_cast<AudioBufferList*>(buf.data());
-            if (AudioObjectGetPropertyData(id, &cfg, 0, nullptr, &bytes, bl) != noErr) continue;
-            UInt32 channels = 0;
-            for (UInt32 b = 0; b < bl->mNumberBuffers; ++b) channels += bl->mBuffers[b].mNumberChannels;
-            if (!channels) continue;
+            if (!channelsOf(id)) continue;
             Device d{text(id, kAudioDevicePropertyDeviceUID), text(id, kAudioObjectPropertyName)};
             if (!d.uid.empty()) list.push_back(std::move(d));
         }
@@ -515,6 +566,7 @@ private:
         }
         if (i.rate > 0) i.deviceMs = 1000.0 * double(latency + safety + stream) / i.rate;
         if (device_) i.uid = text(device_, kAudioDevicePropertyDeviceUID);
+        if (device_) i.channels = std::max(2, channelsOf(device_));
         i.picked = pin_;
         i.devices = outputs();
         info_ = i;
@@ -574,15 +626,27 @@ private:
         DAW_RT_TRUSTED_BEGIN  // a std::function call into NativeEngine::render, itself checked (DAW_NONBLOCKING)
         me->render_(l, r, int(frames), ts && (ts->mFlags & kAudioTimeStampHostTimeValid) ? ts->mHostTime : mach_absolute_time());
         DAW_RT_TRUSTED_END
+        // Cue Out: the cue pair on its two channels, silence on the ones between Main's and it.
+        const UInt32 pair = UInt32(me->cueOn_.load(std::memory_order_relaxed));
+        const UInt32 used = pair && io->mNumberBuffers >= 2 * pair + 2 ? 2 * pair + 2 : 2;
+        for (UInt32 b = 2; b + 2 < used; ++b) std::fill_n(static_cast<float*>(io->mBuffers[b].mData), frames, 0.0f);
+        if (used > 2) {
+            DAW_RT_TRUSTED_BEGIN  // NativeEngine::takeCue, itself checked
+            me->cue_(static_cast<float*>(io->mBuffers[used - 2].mData), static_cast<float*>(io->mBuffers[used - 1].mData), int(frames));
+            DAW_RT_TRUSTED_END
+        }
         // A buffer size change fades out first and back in after (2.7 ms each way).
         float g = me->gain_.load(std::memory_order_relaxed);
         const float to = me->target_.load(std::memory_order_relaxed);
         if (g != 1.0f || to != 1.0f) {
             const float step = 1.0f / 128.0f;
+            float* cl = used > 2 ? static_cast<float*>(io->mBuffers[used - 2].mData) : nullptr;
+            float* cr = used > 2 ? static_cast<float*>(io->mBuffers[used - 1].mData) : nullptr;
             for (UInt32 i = 0; i < frames; ++i) {
                 g = to > g ? std::min(to, g + step) : std::max(to, g - step);
                 l[i] *= g;
                 r[i] *= g;
+                if (cl) cl[i] *= g, cr[i] *= g;
             }
             me->gain_.store(g, std::memory_order_relaxed);
         }
@@ -603,6 +667,8 @@ private:
     std::atomic<float> gain_{1.0f}, target_{1.0f};
     std::atomic<bool> running_{false};
     bool failed_ = false;  // setDevice left no output running
+    Cue cue_;
+    std::atomic<int> cueWant_{0}, cueOn_{0};  // setCuePair's pair, and the one the unit plays (0 when it didn't fit)
     // recs 24
     std::mutex eventsMutex_;
     std::mutex tellMutex_;
@@ -619,37 +685,26 @@ private:
 
 // What an output played, kept as a 32-bit float WAV (TOGEDA_OUT_WAV=<file>; Leo 2026-12-03, sound for tests): any
 // output, the null clock's too, so a test on a computer with no sound card can still listen to what the person
-// would have heard. The audio thread only copies into a ring; a thread of its own writes the file. What doesn't fit
-// (the disk stalled for over 2 s) is dropped and counted on stderr at the end.
+// would have heard. Cue Out, when it plays, goes to a second file beside it, "<file minus .wav>-cue.wav" (Leo
+// 2026-12-04, G1 of the cue options). The audio thread only copies into rings; a thread of its own writes the files.
+// What doesn't fit (the disk stalled for over 2 s) is dropped and counted on stderr at the end.
 class CaptureOut : public NativeOut {
 public:
     CaptureOut(std::unique_ptr<NativeOut> inner, std::string path, int rate)
-        : inner_(std::move(inner)), path_(std::move(path)), rate_(rate), ring_(size_t(rate) * 2 * 2) {}
+        : inner_(std::move(inner)), main_(path, rate), cue_(cuePath(path), rate) {}
     ~CaptureOut() override { stop(); }
     bool start(Render render, std::string& error) override {
         stop();
-        file_ = std::fopen(path_.c_str(), "wb");
-        if (!file_) {
-            error = "can't write " + path_;
+        if (!main_.open()) {
+            error = "can't write " + main_.path;
             return false;
         }
-        uint8_t h[daw::wav::kStreamHeader];
-        daw::wav::streamHeader(h, true, 2, rate_, 32, 0);
-        std::fwrite(h, 1, sizeof h, file_);
-        bytes_ = 0;
-        head_ = tail_ = 0;
-        dropped_ = 0;
+        if (inner_->info().cuePair > 0) cue_.open();
         run_ = true;
         writer_ = std::thread([this] { write(); });
         const bool ok = inner_->start([this, render = std::move(render)](float* l, float* r, int n, uint64_t host) {
             render(l, r, n, host);
-            const size_t size = ring_.size(), head = head_.load(std::memory_order_relaxed);
-            if (size - (head - tail_.load(std::memory_order_acquire)) < size_t(2 * n)) {
-                dropped_.fetch_add(n, std::memory_order_relaxed);
-                return;
-            }
-            for (int i = 0; i < n; ++i) ring_[(head + 2 * i) % size] = l[i], ring_[(head + 2 * i + 1) % size] = r[i];
-            head_.store(head + 2 * size_t(n), std::memory_order_release);
+            main_.push(l, r, n);
         }, error);
         if (!ok) stop();
         return ok;
@@ -659,13 +714,19 @@ public:
         if (!run_) return;
         run_ = false;
         if (writer_.joinable()) writer_.join();
-        uint8_t h[daw::wav::kStreamHeader];
-        daw::wav::streamHeader(h, true, 2, rate_, 32, bytes_);
-        std::fseek(file_, 0, SEEK_SET);
-        std::fwrite(h, 1, sizeof h, file_);
-        std::fclose(file_);
-        file_ = nullptr;
-        if (dropped_) std::fprintf(stderr, "TOGEDA_OUT_WAV: %ld frames didn't fit and were left out\n", dropped_.load());
+        main_.close();
+        cue_.close();
+    }
+    void setCue(Cue cue) override {
+        inner_->setCue([this, cue = std::move(cue)](float* l, float* r, int n) {
+            cue(l, r, n);
+            if (cue_.file) cue_.push(l, r, n);
+        });
+    }
+    bool setCuePair(int pair) override {
+        const bool ok = inner_->setCuePair(pair);
+        if (ok && pair > 0 && !cue_.file && run_) cue_.open();  // the writer picks it up on its next pass
+        return ok;
     }
     void setBuffer(int frames) override { inner_->setBuffer(frames); }
     bool setDevice(const std::string& uid) override { return inner_->setDevice(uid); }
@@ -679,31 +740,77 @@ public:
     }
 
 private:
+    static std::string cuePath(const std::string& path) {
+        const size_t dot = path.size() >= 4 && path.compare(path.size() - 4, 4, ".wav") == 0 ? path.size() - 4 : path.size();
+        return path.substr(0, dot) + "-cue.wav";
+    }
+    // One file: a 2 s ring of interleaved L R the audio thread fills and the writer empties.
+    struct Track {
+        Track(std::string p, int rate) : path(std::move(p)), rate(rate), ring(size_t(rate) * 2 * 2) {}
+        bool open() {
+            std::FILE* f = std::fopen(path.c_str(), "wb");
+            if (!f) return false;
+            uint8_t h[daw::wav::kStreamHeader];
+            daw::wav::streamHeader(h, true, 2, rate, 32, 0);
+            std::fwrite(h, 1, sizeof h, f);
+            bytes = 0;
+            head = tail = 0;
+            dropped = 0;
+            file = f;  // last: the audio thread and the writer start on it from here
+            return true;
+        }
+        void push(const float* l, const float* r, int n) {
+            const size_t size = ring.size(), at = head.load(std::memory_order_relaxed);
+            if (size - (at - tail.load(std::memory_order_acquire)) < size_t(2 * n)) {
+                dropped.fetch_add(n, std::memory_order_relaxed);
+                return;
+            }
+            for (int i = 0; i < n; ++i) ring[(at + 2 * i) % size] = l[i], ring[(at + 2 * i + 1) % size] = r[i];
+            head.store(at + 2 * size_t(n), std::memory_order_release);
+        }
+        void drain() {
+            if (!file) return;
+            const size_t size = ring.size(), at = head.load(std::memory_order_acquire);
+            for (size_t t = tail.load(std::memory_order_relaxed); t < at;) {
+                const size_t n = std::min(at - t, size - t % size);
+                std::fwrite(&ring[t % size], sizeof(float), n, file);
+                bytes += n * sizeof(float);
+                t += n;
+                tail.store(t, std::memory_order_release);
+            }
+        }
+        void close() {
+            if (!file) return;
+            drain();
+            uint8_t h[daw::wav::kStreamHeader];
+            daw::wav::streamHeader(h, true, 2, rate, 32, bytes);
+            std::fseek(file, 0, SEEK_SET);
+            std::fwrite(h, 1, sizeof h, file);
+            std::fclose(file);
+            file = nullptr;
+            if (dropped) std::fprintf(stderr, "TOGEDA_OUT_WAV: %ld frames didn't fit in %s and were left out\n", dropped.load(), path.c_str());
+        }
+        const std::string path;
+        const int rate;
+        std::vector<float> ring;
+        std::atomic<size_t> head{0}, tail{0};
+        std::atomic<long> dropped{0};
+        std::atomic<std::FILE*> file{nullptr};
+        uint64_t bytes = 0;
+    };
     void write() {
         for (bool last = false; !last;) {
             last = !run_;  // one more pass after stop, for what came in meanwhile
-            const size_t size = ring_.size(), head = head_.load(std::memory_order_acquire);
-            for (size_t t = tail_.load(std::memory_order_relaxed); t < head;) {
-                const size_t n = std::min(head - t, size - t % size);
-                std::fwrite(&ring_[t % size], sizeof(float), n, file_);
-                bytes_ += n * sizeof(float);
-                t += n;
-                tail_.store(t, std::memory_order_release);
-            }
+            main_.drain();
+            cue_.drain();
             if (!last) std::this_thread::sleep_for(std::chrono::milliseconds(20));
         }
     }
 
     std::unique_ptr<NativeOut> inner_;
-    const std::string path_;
-    const int rate_;
-    std::vector<float> ring_;  // interleaved L R, 2 s
-    std::atomic<size_t> head_{0}, tail_{0};
-    std::atomic<long> dropped_{0};
+    Track main_, cue_;
     std::atomic<bool> run_{false};
     std::thread writer_;
-    std::FILE* file_ = nullptr;
-    uint64_t bytes_ = 0;
 };
 
 }  // namespace

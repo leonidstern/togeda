@@ -1031,8 +1031,10 @@ impl Timeline {
         let ids: Vec<String> = if meters { session::snapshot_track_ids(&song, &self.data.project) } else { vec![] };
         let peaks = if meters { l.meters.lock().unwrap().clone() } else { vec![] };
         let pairs = l.interface_pairs.load(std::sync::atomic::Ordering::Relaxed);
+        let cue_peak = if meters { l.audio.lock().unwrap().cue_peak } else { 0.0 };
         self.mix.update(cx, |m, cx| {
             m.interface_pairs = pairs;
+            m.cue_meter = cue_peak;
             // Touch and Latch write where it is heard (main.tsx heardTick), not where rendering got to.
             m.set_transport(playback::transport(t.playing, if t.playing { heard } else { t.pos }, l.rate as f64, &song), cx);
             m.auto_tick(&song, cx);
@@ -1445,6 +1447,7 @@ impl Timeline {
         ov.map = self.midimap.map.on.then(|| self.midimap.marks.clone()); // MIDI Map Mode's tints on the headers
         ov.ins_drop = self.ins_over.as_ref().map(|o| (o.key.clone(), o.place));
         ov.checks = { let m = self.mix.read(cx); (m.mono, m.bypass) };
+        ov.cue_mode = self.mix.read(cx).cue_mode;
         ov.loud = self.live().map(|l| l.loudness());
         if let Some(l) = self.live() { ov.drops = crate::audio::drop_marks(&l.audio.lock().unwrap().drop_log, |f| l.beat_of_frame(f)); }
         ov.main_meter = self.mix.read(cx).meters.get(mixer::MAIN_ID).map_or((0.0, 0.0), |(l, r)| (crate::kit::meter::level(*l), crate::kit::meter::level(*r)));
