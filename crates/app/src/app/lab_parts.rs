@@ -486,6 +486,7 @@ fn card_parts() -> Vec<Part> {
             c("View: Compact").setup(tabs_ss).after(|sh, ids| { pick_bass(sh, ids)?; run(sh, ids, "Bass", |_| {})?; devices_do(sh, |p, _, cx| p.view_for_picture(editor_core::look::View::Compact, cx)) }),
             c("View: Mix").setup(auto_cs).after(|sh, ids| { pick_bass(sh, ids)?; run(sh, ids, "Bass", |_| {})?; devices_do(sh, |p, _, cx| p.view_for_picture(editor_core::look::View::Mix, cx)) }),
             c("View: Review").setup(claude_cs).after(|sh, ids| { pick_bass(sh, ids)?; run(sh, ids, "Bass", |_| {})?; devices_do(sh, |p, _, cx| p.view_for_picture(editor_core::look::View::Review, cx)) }),
+            c("View: Review on a track Claude left alone").setup(claude_cs).after(|sh, ids| { pick_drums(sh, ids)?; run(sh, ids, "Drums", |_| {})?; devices_do(sh, |p, _, cx| p.view_for_picture(editor_core::look::View::Review, cx)) }),
             // Pick 8: Env Release (turned 9 times), LFO Rate (5) and Filter Drive (2) lead a Top page; the plug-in's pages follow.
             c("Ranked: the ones you use first").setup(tabs_ss).after(|sh, ids| { pick_bass(sh, ids)?; devices_do(sh, |p, _, cx| p.use_for_picture("guide.synth4", "Synth", &[("p52", 9), ("p75", 5), ("p24", 2)], cx))?; run(sh, ids, "Bass", |_| {}) }),
             c("Ranked, Compact: the first five").setup(tabs_ss).after(|sh, ids| { pick_bass(sh, ids)?; devices_do(sh, |p, _, cx| { p.use_for_picture("guide.synth4", "Synth", &[("p52", 9), ("p75", 5), ("p24", 2)], cx); p.view_for_picture(editor_core::look::View::Compact, cx) })?; run(sh, ids, "Bass", |_| {}) }),

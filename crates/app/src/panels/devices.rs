@@ -1256,6 +1256,9 @@ impl DevicePanel {
     }
 }
 
+/// Why Review can't be picked on this track.
+pub const REVIEW_OFF: &str = "Review: Claude's newest ask changed nothing on this track";
+
 impl DevicePanel {
     /// The picker as a pop-up under a header's line (Inserts.tsx: 240 by 260 px, 4 px under it, kept on screen), drawn
     /// by the window over everything, whether Track View shows or not.
@@ -1277,10 +1280,25 @@ impl DevicePanel {
                 editor_core::look::View::Mix => "Mix: the level controls and meters",
                 editor_core::look::View::Review => "Review: only what Claude's newest ask changed",
             };
-            col = col.child(crate::info::tip(self.view_button(format!("fx-view-{}", v.code()), v.label(), self.view == v, false, window), words)
+            // Review is off on a track Claude's newest ask changed nothing on (the info bar says why).
+            let off = v == editor_core::look::View::Review && !self.track(cx).is_some_and(|t| self.has_review(&t));
+            if off {
+                col = col.child(crate::info::tip(self.view_button(format!("fx-view-{}", v.code()), v.label(), false, false, window).opacity(theme::O_DISABLED).cursor_default(), REVIEW_OFF));
+                continue;
+            }
+            let shown = self.shown_view(cx) == v;
+            col = col.child(crate::info::tip(self.view_button(format!("fx-view-{}", v.code()), v.label(), shown, false, window), words)
                 .on_click(cx.listener(move |p, _, _, cx| { cx.stop_propagation(); p.set_view(v, cx) })));
         }
         col.into_any_element()
+    }
+    /// Claude's newest ask changed a plug-in on `t` (one in a rack counts): Review has something to show.
+    pub fn has_review(&self, t: &project::types::Track) -> bool {
+        t.fx.iter().any(|s| self.claude.keys().any(|(k, _)| k == &s.key))
+    }
+    /// The chain's view as drawn on the shown track: Review falls back to Regular where there's nothing to review.
+    pub fn shown_view(&self, cx: &gpui::App) -> editor_core::look::View {
+        if self.view == editor_core::look::View::Review && !self.track(cx).is_some_and(|t| self.has_review(&t)) { editor_core::look::View::Regular } else { self.view }
     }
     pub fn set_view(&mut self, v: editor_core::look::View, cx: &mut Context<Self>) {
         self.view = v;
@@ -1426,7 +1444,9 @@ impl Render for DevicePanel {
         // Review shows only the plug-ins Claude's newest ask changed.
         let claude = self.claude.clone();
         let changed = |key: &str| claude.keys().any(|(k, _)| k == key);
-        let review = self.view == editor_core::look::View::Review;
+        // Review on a track Claude's newest ask left alone draws as Regular; the pref stays Review, so a track it changed
+        // still opens in Review (Leo 2026-12-04, "review on not mine plugins": the empty line sat on Add Plug-in).
+        let review = self.view == editor_core::look::View::Review && self.has_review(&t);
         let mut hidden = 0;
         // Pick 17: on a MIDI track the chain is MIDI devices, the instrument, effects; a mark stands where notes become sound.
         let flags: Vec<bool> = cards.iter().map(|c| matches!(c, Card::Slot { key, .. } if t.fx.iter().any(|s| &s.key == key && project::edit::is_note_fx(s)))).collect();
@@ -1445,8 +1465,8 @@ impl Render for DevicePanel {
             if let Card::Slot { key, .. } = c { if let Some(b) = self.blank_card(&t.id, Some(key), false, window, cx) { row.push(b); } }
         }
         if let Some(b) = self.blank_card(&t.id, None, tail, window, cx) { row.push(b); }
-        if review && hidden > 0 {
-            let words = if row.is_empty() { "Claude's newest ask changed no plug-in on this track.".to_string() } else { format!("{hidden} more Claude didn't change") };
+        if review && hidden > 0 && !row.is_empty() {
+            let words = format!("{hidden} more Claude didn't change");
             row.push(div().flex_none().w(px(ADD_W)).px(theme::sp(1.)).h(px(theme::H_CTL)).flex().items_center().text_size(px(theme::T_XS)).line_height(px(LEAD_XS)).text_color(theme::c(theme::FG_2)).child(words).into_any_element());
         }
         let views = self.chain_views(window, cx);
@@ -1583,6 +1603,58 @@ mod tests {
         panel.update(cx, |p, cx| p.knob_end(cx));
         assert!(panel.read_with(cx, |p, _| p.knob.is_none()));
         assert_eq!(doc.read_with(cx, |d, _| d.last_step.clone()), None, "a press is no Undo step");
+    }
+
+    /// Leo 2026-12-04, "review on not mine plugins": on a track Claude's newest ask left alone, Review can't be picked
+    /// and a stored Review draws as Regular (no empty line on Add Plug-in); a track Claude changed still opens in Review.
+    #[gpui::test]
+    fn review_draws_as_regular_on_a_track_claude_left_alone(cx: &mut gpui::TestAppContext) {
+        use editor_core::look::View;
+        let dir = tempfile::tempdir().unwrap();
+        let file = editor_core::fixture::make_project(dir.path(), "Review").unwrap().togeda;
+        let doc = cx.new(|_| super::super::Doc::open(&file, "anna").unwrap());
+        let track = doc.read_with(cx, |d, _| d.song.tracks.iter().find(|t| t.kind == "audio").map(|t| t.id.clone()).unwrap());
+        let t2 = track.clone();
+        doc.update(cx, |d, cx| { d.write("Add Plug-in", cx, |e| e.add_fx(&t2, &NewFx { key: "eq1".into(), plugin: "AU:Apple:AUNBandEQ".into(), name: "AUNBandEQ".into(), vendor: "Apple".into(), format: "AU".into(), inst: false }, true)); });
+        doc.update(cx, |d, cx| d.select_track(Some(track.clone()), cx));
+        let panel = cx.new(|cx| DevicePanel::new(doc.clone(), cx));
+        panel.update(cx, |p, cx| p.view_for_picture(View::Review, cx));
+        assert_eq!(panel.read_with(cx, |p, cx| p.shown_view(cx)), View::Regular, "nothing to review: drawn as Regular");
+        assert_eq!(panel.read_with(cx, |p, _| p.view), View::Review, "the pick stays Review");
+        // Claude's newest ask changed this track's plug-in: Review shows.
+        panel.update(cx, |p, _| p.claude = std::rc::Rc::new([(("eq1".to_string(), "gain".to_string()), Some(0.5))].into_iter().collect()));
+        assert_eq!(panel.read_with(cx, |p, cx| p.shown_view(cx)), View::Review);
+    }
+
+    /// Leo 2026-12-04, "cant write text there": on a card, Ask Agent for a Look's field takes typing when it opens and
+    /// after a single click in it; the card round it doesn't take the keyboard back.
+    #[gpui::test]
+    fn ask_for_a_look_takes_typing_on_a_single_click(cx: &mut gpui::TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        let file = editor_core::fixture::make_project(dir.path(), "Ask").unwrap().togeda;
+        let doc = cx.new(|_| super::super::Doc::open(&file, "anna").unwrap());
+        let track = doc.read_with(cx, |d, _| d.song.tracks.iter().find(|t| t.kind == "audio").map(|t| t.id.clone()).unwrap());
+        let t2 = track.clone();
+        doc.update(cx, |d, cx| { d.write("Add Plug-in", cx, |e| e.add_fx(&t2, &NewFx { key: "rad".into(), plugin: "AU:Soundtoys:Little Radiator".into(), name: "Little Radiator".into(), vendor: "Soundtoys".into(), format: "AU".into(), inst: false }, true)); });
+        doc.update(cx, |d, cx| d.select_track(Some(track.clone()), cx));
+        let (panel, cx) = cx.add_window_view(|_, cx| DevicePanel::new(doc.clone(), cx));
+        cx.simulate_resize(gpui::size(gpui::px(1280.), gpui::px(420.))); // ds-ok: a test's own layout
+        cx.run_until_parked();
+        let t3 = track.clone();
+        cx.update(|w, cx| panel.update(cx, |p, cx| p.open_ask(&t3, "rad", w, cx)));
+        cx.run_until_parked();
+        cx.simulate_keystrokes("a");
+        let text = |cx: &mut gpui::VisualTestContext| panel.read_with(cx, |p, cx| p.looks.ask.as_ref().map(|a| a.field.read(cx).text().to_string()));
+        assert_eq!(text(cx).as_deref(), Some("a"), "typing goes in as it opens");
+        // Elsewhere on the card first (the card takes the keyboard), then one click in the field: typing goes in.
+        let b = cx.debug_bounds("look-ask-field").expect("the field is drawn");
+        cx.simulate_click(gpui::point(b.origin.x + gpui::px(4.), b.origin.y - gpui::px(30.)), gpui::Modifiers::default());
+        let foc = |cx: &mut gpui::VisualTestContext| cx.update(|w, cx| { let f = panel.read(cx).looks.ask.as_ref().unwrap().field.clone(); gpui::Focusable::focus_handle(f.read(cx), cx).is_focused(w) });
+        assert!(!foc(cx), "the card took the keyboard");
+        cx.simulate_click(b.origin + gpui::point(gpui::px(12.), gpui::px(8.)), gpui::Modifiers::default());
+        assert!(foc(cx), "one click in the field gives it the keyboard");
+        cx.simulate_keystrokes("space b i g");
+        assert_eq!(text(cx).as_deref(), Some("a big"), "one click, then typing");
     }
 
     /// Rec 2 of the device onboarding page (Leo 2026-12-03): New Device… puts a blank card on the selected track that

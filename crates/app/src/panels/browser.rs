@@ -536,13 +536,15 @@ impl BrowserPanel {
                     let (l2, f2) = (l.clone(), f.clone());
                     let got = l.handle.clone().spawn(async move {
                         let api = sync::Api::new(site.api.clone(), editor_core::share::credentials(&l2.client, &site));
-                        let path = editor_core::browse::fetch_library_file(&api, &sync::Edge::new(site.media.clone()), &f2, &dir).await?;
+                        let path = editor_core::browse::library_file(&api, &sync::Edge::new(site.media.clone()), &f2, &dir, &super::state::Library::project_roots()).await?;
                         let bytes = std::fs::read(&path)?;
                         l2.media.import(&f2.name, 48000, &bytes, Some(&f2.hash), true).await?;
                         anyhow::Ok(())
                     }).await;
                     if !matches!(got, Ok(Ok(()))) {
-                        let _ = this.update(cx, |this, cx| { if this.playing.as_ref().is_some_and(|p| p.key == key) { this.playing = None; } this.say(&format!("Couldn't load {}", f.name), cx); });
+                        // Says why (Leo 2026-12-04: "Couldn't load MIX 0006 …mp3" alone told nothing).
+                        let why = match got { Ok(Err(e)) => e.to_string(), Err(e) => e.to_string(), Ok(Ok(())) => String::new() };
+                        let _ = this.update(cx, |this, cx| { if this.playing.as_ref().is_some_and(|p| p.key == key) { this.playing = None; } this.say(&format!("Couldn't load {}: {why}", f.name), cx); });
                         return;
                     }
                 }

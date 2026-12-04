@@ -729,7 +729,8 @@ switches every card at once:
   is a search away (**Search Parameters…** in the **···** menu).
 - **Mix**: the level controls and meters.
 - **Review**: only what Claude's newest ask changed. The plug-ins it didn't
-  touch are counted at the end.
+  touch are counted at the end. On a track Claude's newest ask didn't
+  change, Review is dimmed and the cards show as Regular.
 
 **Long chains fit.** When you open a track whose chain is wider than the
 panel, the cards at the far end go narrow until it fits. A card you selected

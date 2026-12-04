@@ -226,10 +226,16 @@ impl TextField {
         // selected (values are typed on double-click only, `value::types_on`).
         if self.waits_for_double(window) {
             if !super::value::types_on(event.click_count) { return; }
+            cx.stop_propagation();
+            window.focus(&self.focus_handle, cx);
             self.move_to(0, window, cx);
             self.select_to(self.content.len(), window, cx);
             return;
         }
+        // A text field takes the click and the keyboard on a single click: the card, row or panel round it never
+        // takes the focus back (Leo 2026-12-04, "cant write text there": a card's select took it).
+        cx.stop_propagation();
+        window.focus(&self.focus_handle, cx);
         self.is_selecting = true;
         window.request_virtual_keyboard();
 
@@ -1129,5 +1135,26 @@ mod tests {
         assert_eq!(word_at(s, 1), 0..4);
         assert_eq!(word_at(s, 6), 5..7);
         assert_eq!(word_at(s, s.len()), 8..9, "past the end: the last word");
+    }
+
+    /// A text field in something that takes the keyboard on a press (a card, a row): one click in the field and typing
+    /// goes in (Save Look's name, Ask Agent for a Look, chat boxes, renames; Leo 2026-12-04, "cant write text there").
+    struct Host { field: Entity<TextField>, focus: FocusHandle }
+    impl Render for Host {
+        fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+            let f = self.focus.clone();
+            div().size_full().track_focus(&self.focus)
+                .on_mouse_down(MouseButton::Left, cx.listener(move |_, _, w, cx| w.focus(&f, cx)))
+                .child(div().w(px(200.)).debug_selector(|| "host-field".into()).child(self.field.clone())) // ds-ok: a test's own layout
+        }
+    }
+    #[gpui::test]
+    fn one_click_in_a_text_field_takes_typing_whatever_holds_it(cx: &mut gpui::TestAppContext) {
+        let (host, cx) = cx.add_window_view(|_, cx| Host { field: cx.new(|cx| TextField::new("Name", cx)), focus: cx.focus_handle() });
+        cx.run_until_parked();
+        let b = cx.debug_bounds("host-field").expect("drawn");
+        cx.simulate_click(b.origin + gpui::point(px(8.), px(6.)), gpui::Modifiers::default());
+        cx.simulate_keystrokes("h i");
+        assert_eq!(host.read_with(cx, |h, cx| h.field.read(cx).text().to_string()), "hi");
     }
 }
