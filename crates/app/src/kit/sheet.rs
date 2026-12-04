@@ -29,9 +29,11 @@ pub fn sheet(title: impl Into<SharedString>, w: f32, body: impl IntoElement) -> 
                 // A window shorter than the sheet keeps its title on screen and scrolls the rest.
                 .max_h_full()
                 .mx(px(16.))
+                // The title's words carry about 6 px of line height above them, so the top pad is that much smaller: the words
+                // then sit as far from the top edge as the buttons from the bottom and both sides (Leo 2026-12-04, even margins).
                 .px(px(theme::SPACE_SECTION))
-                .pt(px(14.))
-                .pb(px(14.))
+                .pt(px(theme::SPACE_PAD_PANEL))
+                .pb(px(theme::SPACE_SECTION))
                 .rounded(px(theme::R2))
                 .bg(theme::c(theme::FLOAT))
                 .border_1()

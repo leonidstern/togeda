@@ -480,7 +480,7 @@ impl SidePanel {
             .flex()
             .flex_col()
             .gap(theme::sp(2.))
-            .p(theme::sp(2.))
+            .p(theme::sp(2.5))
             .overflow_y_scroll()
             .flex_1()
             .children(more_btn)
@@ -606,7 +606,7 @@ impl SidePanel {
             (Kind::History, _) => Some(Push::new("ver-save", "Save Version…").small().on_click(cx.listener(|this, _, window, cx| this.save_version(window, cx))).into_any_element()),
             _ => None,
         };
-        div().flex().items_center().gap(theme::sp(1.5)).flex_none().pt(theme::sp(2.5)).pr(theme::sp(2.5)).pb(theme::sp(1.5)).pl(theme::sp(3.))
+        div().flex().items_center().gap(theme::sp(1.5)).flex_none().pt(theme::sp(2.5)).px(theme::sp(2.5)).pb(theme::sp(1.5))
             .child(div().flex_1().min_w_0().text_size(px(theme::T_BASE)).font_weight(FontWeight::MEDIUM).child(title))
             .children(extra)
             .child(button("side-close", Icon::Close, "Close", false, false).on_click(cx.listener(|_, _, _, cx| cx.emit(SideClose))))
@@ -645,7 +645,7 @@ impl SidePanel {
         let field = self.field.clone();
         // Lighter panels P-f (Leo 2026-12-03): the line over the box debossed, the field fill-3 with no frame at rest
         // (its accent ring while typed in stays).
-        div().id("chat-box").flex().flex_col().gap(theme::sp(1.5)).px(theme::sp(2.5)).py(theme::sp(2.)).flex_none().border_t_1().border_color(crate::kit::groove::clear())
+        div().id("chat-box").flex().flex_col().gap(theme::sp(1.5)).p(theme::sp(2.5)).flex_none().border_t_1().border_color(crate::kit::groove::clear())
             .child(crate::kit::groove::edge(crate::kit::groove::Side::Top))
             .when_some(review_note, |d, n| d.child(div().text_size(px(theme::T_XS)).text_color(theme::c(theme::DANGER)).child(n)))
             .child(div().id("chat-field").relative().min_h(theme::sp(12.)).rounded(px(theme::R2)).bg(theme::c(theme::FILL_3)).border_1()
