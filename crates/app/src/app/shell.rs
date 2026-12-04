@@ -47,6 +47,9 @@ pub(super) struct Shell {
     panels: Option<(Entity<BrowserPanel>, Entity<DevicePanel>, Entity<SidePanel>)>,
     /// The plug-in picker a header's "+" or Swap… opens, over everything.
     plugin_pop: Option<Entity<crate::panels::devices::PluginPop>>,
+    /// Puts the keyboard back on the timeline (or Session View) when what had it goes away: a closed panel's field kept
+    /// the window's focus, and Edit › Undo, Cmd+Z and every key did nothing until a click (monkey 2026-12-04).
+    focus_back: Option<gpui::Subscription>,
     /// The Session View (made the first time Tab shows it) and whether it shows in the timeline's place.
     doc: Option<Entity<Doc>>,
     mix: Entity<Mix>,
@@ -276,7 +279,7 @@ impl Shell {
         // The side panel opens on the tab it was closed on.
         if let (Some(tab), Some((_, _, side))) = (side_open, &panels) { side.update(cx, |s, cx| s.show(tab, cx)); }
         let plugin_pop = panels.as_ref().map(|p| { let d = p.1.clone(); cx.new(|cx| crate::panels::devices::PluginPop::new(d, cx)) });
-        let shell = Shell { plugin_pop, toolbar, browser_open, side_open, timeline, panels, doc, mix, session: None, in_session: false, roll, clip_view, point_view, detail, info, audio: None, sheet: None, export_cancel: None, editor_pic: None, share_behind: None, review_behind: None, opened: std::time::Instant::now(), loader_done: false, loader_wait: Default::default(), missing_closed: false, missing_list: false, conform_ask, win: None, behind: false, detail_grab: None, detail_drawn: 0.0, sheet_focus: cx.focus_handle(), sheet_new: false };
+        let shell = Shell { plugin_pop, focus_back: None, toolbar, browser_open, side_open, timeline, panels, doc, mix, session: None, in_session: false, roll, clip_view, point_view, detail, info, audio: None, sheet: None, export_cancel: None, editor_pic: None, share_behind: None, review_behind: None, opened: std::time::Instant::now(), loader_done: false, loader_wait: Default::default(), missing_closed: false, missing_list: false, conform_ask, win: None, behind: false, detail_grab: None, detail_drawn: 0.0, sheet_focus: cx.focus_handle(), sheet_new: false };
         Self::watch_qwerty(cx);
         shell.claim_sign_in(cx);
         shell
@@ -1091,6 +1094,12 @@ impl Shell {
 
 impl Render for Shell {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if self.focus_back.is_none() {
+            self.focus_back = Some(cx.on_focus_lost(window, |this, window, cx| {
+                let f = match (&this.session, this.in_session) { (Some(v), true) => v.read(cx).focus_handle().clone(), _ => this.timeline.read(cx).focus.clone() };
+                window.focus(&f, cx);
+            }));
+        }
         // The feedback trace: this project is in front, and its parts are named where they are drawn.
         super::trace_hooks::front(cx.entity().downgrade(), self.timeline.read(cx).want_playing);
         // A comparison that finishes while an export's status (its progress, Cancel or result) is up waits until it closes.

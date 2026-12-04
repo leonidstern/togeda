@@ -1,0 +1,10 @@
+# Commands and Edit › Undo still reach the project after a panel that had the keyboard closes: the Chat opened (its box takes the keyboard) and closed left the focus on a box no longer drawn, and nothing ran until a click (monkey 2026-12-04).
+open: Demo Song
+size: 1440x900
+do:ShowComments
+do:ShowComments
+keep:song_sig
+do:NewReturnTrack
+changed:song_sig
+do:Undo
+same:song_sig
