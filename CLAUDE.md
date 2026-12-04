@@ -1706,6 +1706,10 @@ follow, add one line here in the same PR.
   the file has another member or a share link on (reviews don't count),
   and until then everyone loads the original.
 
+- Grid cuts refuse past 1,000 pieces (Leo 2026-12-04, "refuse"): Separate Clip and Slice to MIDI Track On Grid count
+  first and change nothing past the limit, with a message (`cutting::MAX_PIECES`, At Transients and `togeda split`/`kit`
+  too).
+
 ### Parked or dropped (don't raise again)
 
 Capture/BPM-detect-when-stopped (dropped), asking the picture's owner to share it (Ask … to Share, Leo 2026-11-30: removed; Link Video… stays), Togeda's own pattern generators, rhythm algorithms, `arrange`

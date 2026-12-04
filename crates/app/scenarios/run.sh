@@ -2,6 +2,7 @@
 # The native app's workflow scripts (the web scenarios moved over, migration gaps T1/T2): each *.test here runs in the
 # editor offscreen (`shots --test`, docs/dev/native.md "Checks without pixels") on its own fresh copy of the Demo Song,
 # since a script's edits are saved. Sound is checked by the Rust flow tests (crates/app/tests, `cargo test`), not here.
+# A script with a line `# project: hostile` gets the monkey's project instead (mkproject --hostile, folder "Demo Song").
 #
 #   crates/app/scenarios/run.sh [name.test ...]     all of them, or some; a line per script, exit 1 when one fails
 #   NO_BUILD=1 ...                                  use target/release as it is
@@ -19,7 +20,12 @@ for f in "${FILES[@]}"; do
   [ -f "$f" ] || f="$HERE/$f"
   d="$TMP/$(basename "$f" .test)"
   mkdir -p "$d"
-  cp -R "$TMP/made/Demo Song" "$d/"
+  if grep -q '^# project: hostile' "$f"; then
+    [ -d "$TMP/hostile" ] || "$BIN/mkproject" "$TMP/hostile" --hostile >/dev/null
+    cp -R "$TMP/hostile/Demo Song" "$d/"
+  else
+    cp -R "$TMP/made/Demo Song" "$d/"
+  fi
   cp "$f" "$d/"
   # A fresh home per script: per-person settings and the kept view (side panel, selection, loop) don't leak in
   # from another script, an earlier run or the Mac's.

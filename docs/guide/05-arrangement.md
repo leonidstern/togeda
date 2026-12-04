@@ -203,7 +203,9 @@ signature changes along.
   the sensitivity you last used in [Quantize Audio](#quantize-audio). On Grid
   cuts on every line of the grid you snap to, or on every beat when Snap is
   off. Nothing moves and no audio is lost, so the pieces play as before.
-  With a range, only the range is cut. One Cmd+Z puts the clip back.
+  With a range, only the range is cut. One Cmd+Z puts the clip back. A cut
+  that would make more than 1,000 pieces changes nothing and says how many:
+  select less or widen the grid.
 - **Repeat**: **Option+R** asks how many times, then places that many copies
   end to end after the selected clips or range, in one undo step.
 - **Spot**: **Option+P** (or **Spot Clip…** in the right-click menu) asks for
