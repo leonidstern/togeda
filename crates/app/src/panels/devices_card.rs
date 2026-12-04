@@ -350,6 +350,7 @@ impl DevicePanel {
             None if s.kit && !configuring => crate::panels::kit::card_width(s).unwrap_or(card_w(9, false)),
             None => card_w(look.cols, metered),
         };
+        self.row_w += width;
         let card = Card::Slot { key: s.key.clone(), name: shown_name(s), maker: String::new(), kind: String::new(), preset: preset_name(s), on: !s.bypass, folded: false };
         let (mut text, mut bad, stopped) = self.badge(&t.id, &s.key, cx).unwrap_or_default();
         // The chain's banner says what holds every card; the card itself keeps quiet (pick 1).
