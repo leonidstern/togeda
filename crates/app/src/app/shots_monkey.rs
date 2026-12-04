@@ -162,6 +162,11 @@ pub fn pattern(name: &str, names: &[String]) -> String {
     let n = name.trim().trim_end_matches(" (grey)");
     // A pop-up button named by the option it shows is one control whatever it shows.
     if let Some(c) = crate::targets::same_control(n) { return c; }
+    // A row or button whose words say its state is one control in either state.
+    for (x, y) in [("Float Picture Window", "Dock in Detail View"), ("Hide Takes", "Show Takes")] { if n == x { return y.to_string(); } }
+    if n.starts_with("Apply to ") && (n.ends_with(" Note") || n.ends_with(" Notes")) { return "Apply to * Notes".into(); }
+    // A Session View strip's In and Out buttons show the route ("Bass input: Microphone"): one each.
+    for k in [" input: ", " output: "] { if let Some((a, _)) = n.split_once(k) { return format!("{}{k}*", pattern(a, names)); } }
     let n = match n.rsplit_once('#') { Some((a, k)) if k.chars().all(|c| c.is_ascii_digit()) && !k.is_empty() => a, _ => n };
     for p in ["clip:", "lane:", "track:", "take:", "bar:"] {
         if let Some(rest) = n.strip_prefix(p) {
@@ -170,7 +175,8 @@ pub fn pattern(name: &str, names: &[String]) -> String {
         }
     }
     let mut out = n.to_string();
-    for w in names { if out.contains(w.as_str()) { out = out.replace(w.as_str(), "*"); } }
+    // Whole words only: the marker "Pre" leaves "Save Preset" alone.
+    for w in names { if out.contains(w.as_str()) { out = replace_words(&out, w, "*"); } }
     // Numbers (bars, scenes, dB, times) as one mark.
     let mut folded = String::new();
     let mut in_num = false;
@@ -196,6 +202,26 @@ pub fn pattern(name: &str, names: &[String]) -> String {
     // History's "Now" row is named by the last step: one row.
     let out = match out.split_once(": where the project is now") { Some(_) => "*: where the project is now".to_string(), None => out };
     if out.ends_with(".wav") && out.starts_with("# ") { return "# *.wav".into(); }
+    out
+}
+
+/// `s` with each `w` that stands as words of its own (no letter or digit just before or after) replaced by `by`.
+fn replace_words(s: &str, w: &str, by: &str) -> String {
+    let mut out = String::new();
+    let mut rest = s;
+    let mut prev: Option<char> = None;
+    while let Some(i) = rest.find(w) {
+        let before = rest[..i].chars().last().or(prev);
+        let after = rest[i + w.len()..].chars().next();
+        let word = |c: Option<char>| c.is_some_and(|c| c.is_alphanumeric());
+        let edge_l = w.chars().next().is_some_and(|c| !c.is_alphanumeric());
+        let edge_r = w.chars().last().is_some_and(|c| !c.is_alphanumeric());
+        out.push_str(&rest[..i]);
+        if (edge_l || !word(before)) && (edge_r || !word(after)) { out.push_str(by); } else { out.push_str(w); }
+        prev = w.chars().last();
+        rest = &rest[i + w.len()..];
+    }
+    out.push_str(rest);
     out
 }
 
@@ -431,7 +457,7 @@ fn sweep(s: &mut Shooter, focus: Option<&Focus>, cov: &mut Coverage, names: &[St
         let mut shown: std::collections::HashSet<String> = std::collections::HashSet::new();
         // Where the sheet is: round what it drew when it first opened (a press may open a panel beside it, the Chat).
         let mut rect: Option<(f32, f32, f32, f32)> = None;
-        for _ in 0..60 {
+        for _ in 0..150 {
             if held(s)?.is_empty() {
                 if opens == 3 { break; }
                 opens += 1;
@@ -854,6 +880,17 @@ fn coverage_text(cov: &Coverage) -> (String, String) {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn names_fold_as_whole_words_and_states_fold_into_one_control() {
+        let names = vec!["Pre".to_string(), "Bass".to_string()];
+        assert_eq!(super::pattern("Save Preset", &names), "Save Preset");
+        assert_eq!(super::pattern("Mute Bass", &names), "Mute *");
+        assert_eq!(super::pattern("Pre · Bar 3", &names), "* · Bar #");
+        assert_eq!(super::pattern("Bass input: Microphone", &names), super::pattern("Bass input: None", &names));
+        assert_eq!(super::pattern("Apply to 3 Notes", &names), super::pattern("Apply to All Notes", &names));
+        assert_eq!(super::pattern("Export 1 File", &names), super::pattern("Export 54 Files", &names));
+    }
+
     #[test]
     fn a_failure_is_the_same_whatever_its_values_and_line() {
         let a = super::failure_key("line 12: same:song_sig failed: song_sig was \"0c86\" and is \"d33c\"");
