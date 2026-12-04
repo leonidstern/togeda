@@ -142,6 +142,12 @@ follow, add one line here in the same PR.
   heavy copy at 02:30 UTC when main changed: every unit suite, ctest (labels engine, bridge, nightly), perf-native and
   perf-engine against the median of the last 7 nights (slowdowns warn, tests fail the run). New tests and benches go
   where docs/dev/nightly.md says.
+- Testing picks from open-source DAWs (Leo 2026-12-04, "do recs" = 1-5 of the testing survey; not 6 shots diff, 7
+  bad plug-in pack, 8 coverage; Ardour's long sessions, frozen files and save-reopen not picked either): the nightly's
+  `sanitize` step builds one sanitizer a night (`-DTOGEDA_SANITIZE=address|thread|realtime`, RealtimeSanitizer on
+  `DAW_NONBLOCKING`, `sanitizer_canary` must trip), `golden_render_test` keeps reference FLACs (a sound change re-records
+  with `TOGEDA_GOLDEN_RECORD=1` and says so), `transport-probe-test` checks what a CLAP plug-in reads, and
+  `kill_recover` SIGKILLs a saving editor (docs/dev/nightly.md "Sanitizers, golden renders, the transport probe, kills").
 - Performance numbers live in local-tests' `perf.json` (nightly and `--perf`,
   `web/test-results/<date>/`, compared night to night in `perf.txt`); a perf
   PR quotes its before and after from it (Leo 2026-10-29).

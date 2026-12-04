@@ -207,27 +207,62 @@ pub struct LockBusy(pub String);
 impl std::fmt::Display for LockBusy { fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result { f.write_str(&self.0) } }
 impl std::error::Error for LockBusy {}
 
-/// A lock whose holder is gone: its process no longer exists. A lock with no readable process id (an older
-/// version's) counts as stale after 10 minutes. A live holder's lock is never taken over, however long it is held.
+/// A lock whose holder is gone: its process no longer exists. A lock with no id (empty: made in place on a disk without
+/// links, its maker may still be about to write) or some other text (an older version's) counts as stale after 10
+/// minutes. `take` links a written lock in, so a Save killed while locking (kill_recover) leaves no empty lock where
+/// links work. A live holder's lock is never taken over, however long it is held.
 fn stale(l: &Path) -> bool {
     let text = std::fs::read_to_string(l).unwrap_or_default();
+    let older_than = |secs: u64| std::fs::metadata(l).ok().and_then(|m| m.modified().ok()).and_then(|t| t.elapsed().ok()).is_none_or(|d| d.as_secs() >= secs);
     match text.split(':').next().and_then(|p| p.trim().parse::<i32>().ok()) {
         Some(pid) if pid > 0 => unsafe { libc::kill(pid, 0) != 0 && std::io::Error::last_os_error().raw_os_error() == Some(libc::ESRCH) },
-        _ => std::fs::metadata(l).ok().and_then(|m| m.modified().ok()).and_then(|t| t.elapsed().ok()).is_none_or(|d| d.as_secs() > 600),
+        _ => older_than(600),
+    }
+}
+
+/// Token files a killed locker left beside the lock (`<lock>.<pid>.<ns>.tmp` whose process is gone): the next lock
+/// taken clears them, so failures don't pile up beside the project.
+fn sweep_tokens(l: &Path) {
+    let (Some(dir), Some(name)) = (l.parent(), l.file_name().and_then(|n| n.to_str())) else { return };
+    let Ok(rd) = std::fs::read_dir(if dir.as_os_str().is_empty() { Path::new(".") } else { dir }) else { return };
+    let me = std::process::id();
+    for e in rd.flatten() {
+        let n = e.file_name();
+        let Some(rest) = n.to_str().and_then(|n| n.strip_prefix(name)).and_then(|r| r.strip_prefix('.')).and_then(|r| r.strip_suffix(".tmp")) else { continue };
+        let Some(pid) = rest.split('.').next().and_then(|p| p.parse::<i32>().ok()) else { continue };
+        let gone = pid > 0 && pid as u32 != me && unsafe { libc::kill(pid, 0) != 0 && std::io::Error::last_os_error().raw_os_error() == Some(libc::ESRCH) };
+        if gone { let _ = std::fs::remove_file(e.path()); }
     }
 }
 
 fn lock_path(file: &Path) -> PathBuf { PathBuf::from(format!("{}.lock", file.display())) }
 
-/// One try: Ok(None) when someone else holds it.
+/// One try: Ok(None) when someone else holds it. The token is written to a file of its own first and that file is
+/// linked in as the lock, so a lock file is never seen empty while its maker lives (a maker paused between making it
+/// and writing its id would block others for 10 minutes if killed there). The token's file is made new (never through
+/// a link someone left at its name). Where links can't be made (some network disks), the lock is made in place.
 fn take(l: &Path) -> Result<Option<FileLock>> {
     use std::io::Write;
     loop {
-        match std::fs::OpenOptions::new().write(true).create_new(true).open(l) {
-            Ok(mut f) => {
-                let ns = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_nanos());
-                let token = format!("{}:{ns}", std::process::id());
-                if let Err(e) = f.write_all(token.as_bytes()) { let _ = std::fs::remove_file(l); return Err(e.into()); }
+        let ns = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_nanos());
+        let token = format!("{}:{ns}", std::process::id());
+        let tmp = PathBuf::from(format!("{}.{}.{ns}.tmp", l.display(), std::process::id()));
+        let wrote = std::fs::OpenOptions::new().write(true).create_new(true).open(&tmp).and_then(|mut f| f.write_all(token.as_bytes()));
+        let linked = wrote.as_ref().map(|_| std::fs::hard_link(&tmp, l)).map_err(|_| ());
+        if wrote.is_ok() { let _ = std::fs::remove_file(&tmp); }
+        let made = match linked {
+            Ok(Ok(())) => Ok(()),
+            Ok(Err(e)) if e.kind() == std::io::ErrorKind::AlreadyExists => Err(e),
+            // No links here (or no room for the token's file): make the lock in place.
+            _ => std::fs::OpenOptions::new().write(true).create_new(true).open(l).and_then(|mut f| {
+                f.write_all(token.as_bytes()).inspect_err(|_| { let _ = std::fs::remove_file(l); })
+            }),
+        };
+        match made {
+            Ok(()) => {
+                // Off the caller's thread (the window takes the lock with no wait): the folder walk never delays it.
+                let lp = l.to_path_buf();
+                let _ = std::thread::Builder::new().name("lock-sweep".into()).spawn(move || sweep_tokens(&lp));
                 return Ok(Some(FileLock { path: l.to_path_buf(), token }));
             }
             Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
@@ -287,6 +322,55 @@ mod tests {
         let l = PathBuf::from(format!("{}.lock", f.display()));
         let held = lock(&f, |_, _| "busy".into()).unwrap();
         assert!(l.exists());
+        drop(held);
+        assert!(!l.exists());
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_token_file_left_by_a_killed_locker_is_cleared_by_the_next_lock() {
+        let dir = std::env::temp_dir().join(format!("togeda-lock-sweep-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let l = dir.join("a.togeda.lock");
+        let dead = dir.join("a.togeda.lock.2147483646.123.tmp"); // no such process
+        let live = dir.join(format!("a.togeda.lock.{}.5.tmp", std::process::id()));
+        std::fs::write(&dead, "x").unwrap();
+        std::fs::write(&live, "x").unwrap();
+        let held = take(&l).unwrap().expect("free");
+        for _ in 0..200 { if !dead.exists() { break; } std::thread::sleep(Duration::from_millis(5)); } // swept behind
+        assert!(!dead.exists() && live.exists(), "only a dead locker's token file goes");
+        drop(held);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_new_lock_holds_its_holders_id_from_the_start() {
+        let dir = std::env::temp_dir().join(format!("togeda-lock-linked-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let l = dir.join("a.togeda.lock");
+        let held = take(&l).unwrap().expect("free");
+        let text = std::fs::read_to_string(&l).unwrap();
+        assert!(text.starts_with(&format!("{}:", std::process::id())), "never empty, so never taken for a dead maker's: {text:?}");
+        assert!(take(&l).unwrap().is_none(), "held");
+        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 1, "no token file left beside it");
+        drop(held);
+        assert!(!l.exists());
+    }
+
+    #[test]
+    fn an_empty_lock_is_kept_ten_minutes_since_its_maker_may_still_write_its_id() {
+        let dir = std::env::temp_dir().join(format!("togeda-lock-empty-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let f = dir.join("a.togeda");
+        let l = PathBuf::from(format!("{}.lock", f.display()));
+        std::fs::write(&l, b"").unwrap(); // made, then killed before its id was written
+        let age = |secs| std::fs::File::options().write(true).open(&l).unwrap().set_modified(std::time::SystemTime::now() - Duration::from_secs(secs)).unwrap();
+        age(30);
+        assert!(lock_for(&f, |_, _| "busy".into(), Duration::ZERO).is_err(), "an empty lock may be a paused writer about to write its id");
+        age(601);
+        let held = lock_for(&f, |_, _| "busy".into(), Duration::ZERO).expect("an empty lock 10 minutes old is a dead writer's");
         drop(held);
         assert!(!l.exists());
         std::fs::remove_dir_all(&dir).unwrap();

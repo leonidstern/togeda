@@ -384,10 +384,13 @@ void Chain::process(std::vector<uint8_t>& block) {
     // Samples are 4-byte aligned in the vector's heap buffer: 64-byte header; the events after them.
     float* left = reinterpret_cast<float*>(block.data() + sizeof h);
     const auto* ev = reinterpret_cast<const MidiEvent*>(block.data() + sizeof h + size_t(h.frames) * h.channels * sizeof(float));
-    if (h.channels == 4) side_[0] = left + 2 * h.frames, side_[1] = left + 3 * h.frames;
+    // The sidechain goes with the call, not through a member: playLive's block may run between (ThreadSanitizer,
+    // 2026-12-04: a member set here outside the slot lock was read by the live block, which then got this block's
+    // sidechain).
+    const float* side[2] = {nullptr, nullptr};
+    if (h.channels == 4) side[0] = left + 2 * h.frames, side[1] = left + 3 * h.frames;
     h.channels = 2;
-    processBlock(h, left, left + h.frames, false, nev ? ev : nullptr, nev);
-    side_[0] = side_[1] = nullptr;
+    processBlock(h, left, left + h.frames, false, nev ? ev : nullptr, nev, side);
 }
 
 namespace {
@@ -559,9 +562,24 @@ bool Chain::playLive(float* left, float* right, int frames, int64_t deadlineNs) 
     liveTick_.store(now, std::memory_order_relaxed);  // still played live: liveMidi keeps what comes in
     if (now - liveMidiAt_.load(std::memory_order_relaxed) > kLiveIdleMs && !liveHeld_ && liveQuiet_ >= kLiveQuietFrames)
         return false;
-    DAW_RT_TRUSTED_BEGIN  // a try: it never waits
-    std::unique_lock<std::mutex> lock(slotsMutex_, std::try_to_lock);  // never waits in the audio thread
-    DAW_RT_TRUSTED_END
+    // A try that never waits, and the unlock at the end in the trusted span too (RealtimeSanitizer, 2026-12-04: the
+    // unlock ran unmarked): unlocking never waits either, it only wakes a waiter.
+    struct TryHold {
+        std::mutex& m;
+        bool owns = false;
+        explicit TryHold(std::mutex& mu) DAW_NONBLOCKING : m(mu) {
+            DAW_RT_TRUSTED_BEGIN
+            owns = m.try_lock();
+            DAW_RT_TRUSTED_END
+        }
+        ~TryHold() DAW_NONBLOCKING {
+            if (!owns) return;
+            DAW_RT_TRUSTED_BEGIN
+            m.unlock();
+            DAW_RT_TRUSTED_END
+        }
+        bool owns_lock() const { return owns; }
+    } lock(slotsMutex_);
     if (!lock.owns_lock() || slots_.empty() || outTail_.load(std::memory_order_acquire)) return false;
     BlockHeader h{};
     h.type = kAudioIn;
@@ -589,7 +607,8 @@ bool Chain::playLive(float* left, float* right, int frames, int64_t deadlineNs) 
     return true;
 }
 
-void Chain::processBlock(const BlockHeader& h, float* left, float* right, bool locked, const MidiEvent* events, int nEvents) {
+void Chain::processBlock(const BlockHeader& h, float* left, float* right, bool locked, const MidiEvent* events, int nEvents,
+                         const float* const* side) {
     // Played live (pick 1): at the block's start, ahead of the block's own events.
     MidiEvent merged[kMaxEvents];
     // Panic (recs 28): All Sound Off, All Notes Off and Sustain off on every channel first, then the block's own.
@@ -788,7 +807,7 @@ void Chain::processBlock(const BlockHeader& h, float* left, float* right, bool l
                     s->asleep.store(false, std::memory_order_relaxed);
                     const double p0 = threadCpuMs(), w0 = nowMs();
                     busy_.store(s.get(), std::memory_order_release);
-                    const bool ok = processSlot(*s, left, right, h.frames, time, blockNo_, ev, nev, side_);
+                    const bool ok = processSlot(*s, left, right, h.frames, time, blockNo_, ev, nev, side);
                     if (s->plugin->mods() > 0) {  // a device's modulation, for the knobs it moves
                         s->modSteps = s->plugin->modOut(&s->modVals[0][0], kMaxMods, kModSteps);
                         s->ranAt = blockNo_;

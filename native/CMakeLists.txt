@@ -39,6 +39,36 @@ endif()
 option(TOGEDA_ENGINE_ONLY "Only the engine libraries, their tests and daw-media" OFF)
 option(TOGEDA_TESTS "Build the tests and benches" ON)
 
+# Sanitizer builds for the nightly (Leo 2026-12-04, recs 1 and 2 of the open-source DAW testing survey; Tracktion Engine
+# and Zrythm run the same): -DTOGEDA_SANITIZE=address builds everything with Clang's AddressSanitizer and
+# UndefinedBehaviorSanitizer, =thread with ThreadSanitizer, =realtime with RealtimeSanitizer (Clang 20+), which stops a
+# test when code marked DAW_NONBLOCKING (daw/rt.h) really locks, allocates or makes a system call while it runs. No
+# other tool: all three come with Clang. tooling/nightly/run.sh's `sanitize` step builds one a night.
+set(TOGEDA_SANITIZE "" CACHE STRING "Sanitizer build: address, thread or realtime (empty: none)")
+if(TOGEDA_SANITIZE)
+  if(TOGEDA_SANITIZE STREQUAL "address")
+    set(_san -fsanitize=address,undefined -fno-sanitize=function,vptr)
+  elseif(TOGEDA_SANITIZE STREQUAL "thread")
+    set(_san -fsanitize=thread)
+  elseif(TOGEDA_SANITIZE STREQUAL "realtime")
+    set(_san -fsanitize=realtime)
+  else()
+    message(FATAL_ERROR "TOGEDA_SANITIZE is address, thread or realtime, not ${TOGEDA_SANITIZE}")
+  endif()
+  include(CheckCXXSourceCompiles)
+  set(CMAKE_REQUIRED_FLAGS "${_san}")
+  set(CMAKE_REQUIRED_LINK_OPTIONS ${_san})
+  string(REPLACE ";" " " CMAKE_REQUIRED_FLAGS "${CMAKE_REQUIRED_FLAGS}")
+  check_cxx_source_compiles("int main() { return 0; }" TOGEDA_SANITIZE_WORKS_${TOGEDA_SANITIZE})
+  unset(CMAKE_REQUIRED_FLAGS)
+  unset(CMAKE_REQUIRED_LINK_OPTIONS)
+  if(NOT TOGEDA_SANITIZE_WORKS_${TOGEDA_SANITIZE})
+    message(FATAL_ERROR "This compiler can't build with ${_san}")
+  endif()
+  add_compile_options(${_san} -fno-omit-frame-pointer -g)
+  add_link_options(${_san})
+endif()
+
 # The engine as a library for the GPUI app (include/togeda_engine.h, crates/engine): everything it links must be
 # position independent.
 option(DAW_BRIDGE_EMBED "Build libtogeda_engine, the engine for the GPUI app" OFF)
@@ -158,6 +188,23 @@ foreach(t transport_loop_test routing_test tempo_midi_test plugin_stream_test re
   add_test(NAME ${t} COMMAND ${t})
   set_tests_properties(${t} PROPERTIES LABELS engine)
 endforeach()
+
+# Golden renders (rec 4 of the DAW testing survey): today's mix, stems and notes against tests/engine/golden/*.flac.
+add_executable(golden_render_test tests/engine/golden_render_test.cpp)
+target_link_libraries(golden_render_test PRIVATE daw_core daw_media)
+add_test(NAME golden_render_test COMMAND golden_render_test ${CMAKE_CURRENT_SOURCE_DIR}/tests/engine/golden)
+set_tests_properties(golden_render_test PROPERTIES LABELS engine)
+
+# Proof the sanitizer is armed: it must stop this program (tests/engine/sanitizer_canary.cpp).
+if(TOGEDA_SANITIZE)
+  add_executable(sanitizer_canary tests/engine/sanitizer_canary.cpp)
+  target_link_libraries(sanitizer_canary PRIVATE daw_core)
+  add_test(NAME sanitizer_canary COMMAND sanitizer_canary)
+  # A trip must end the program with an exit code, not a signal: ctest's WILL_FAIL doesn't turn a crash into a pass,
+  # and on a Mac RealtimeSanitizer and AddressSanitizer abort() by default.
+  set_tests_properties(sanitizer_canary PROPERTIES LABELS engine WILL_FAIL TRUE
+    ENVIRONMENT "RTSAN_OPTIONS=halt_on_error=1:abort_on_error=0;ASAN_OPTIONS=halt_on_error=1:abort_on_error=0;TSAN_OPTIONS=halt_on_error=1:abort_on_error=0")
+endif()
 
 endif()  # TOGEDA_TESTS
 
@@ -483,6 +530,19 @@ if(TOGEDA_TESTS)
     endif()
     add_test(NAME clap-host-test COMMAND clap-host-test ${CMAKE_BINARY_DIR}/test-clap)
     set_tests_properties(clap-host-test PROPERTIES LABELS bridge)
+    # What a plug-in is told about the song's time: the engine's blocks into a chain with the test CLAP as a probe
+    # (Leo 2026-12-04, rec 3 of the DAW testing survey).
+    add_executable(transport-probe-test tests/transport-probe-test.cpp)
+    target_link_libraries(transport-probe-test PRIVATE daw_bridge_core clap_headers)
+    add_dependencies(transport-probe-test test-clap-delay)
+    if(APPLE)
+      target_sources(transport-probe-test PRIVATE ${MAC_PLUGIN_SOURCES})
+      target_compile_definitions(transport-probe-test PRIVATE DAW_BRIDGE_AU=1)
+      target_compile_options(transport-probe-test PRIVATE $<$<COMPILE_LANGUAGE:OBJCXX>:-fobjc-arc>)
+      target_link_libraries(transport-probe-test PRIVATE ${MAC_FRAMEWORKS})
+    endif()
+    add_test(NAME transport-probe-test COMMAND transport-probe-test ${CMAKE_BINARY_DIR}/test-clap)
+    set_tests_properties(transport-probe-test PROPERTIES LABELS bridge)
   endif()
   add_test(NAME chain-safety-test COMMAND chain-safety-test)
   add_test(NAME device-host-test COMMAND device-host-test)

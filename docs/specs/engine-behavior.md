@@ -47,6 +47,7 @@ Ableton Live 12 Manual (AL).
 | EB-TM7 | Count-off length is N bars of the tempo and signature at the record start. | PT Countoff. |
 | EB-TM8 | The click never goes into exports, takes or meters (output only). | Leo 2026-12-02. |
 | EB-TM9 | Plug-ins see the tempo, bar and beat of each send block's first frame (`BridgeSendSlot` bpm, beat, bar, sig) from the tempo map. | VST3 ProcessContext / AU host callbacks. |
+| EB-TM10 | What a plug-in reads is that: a CLAP plug-in's transport (song position in seconds and beats, tempo, signature, bar start, bar number, playing, loop) matches the tempo map at each block's first frame through ramps, steps, signature changes, a loop wrap and a locate (`transport-probe-test`, the test CLAP plug-in's `TEST_CLAP_PROBE` file). | Ardour's and pluginval's transport checks. |
 
 ## M. MIDI timing
 
@@ -102,6 +103,7 @@ Ableton Live 12 Manual (AL).
 | EB-X7 | 48 → 44.1 kHz: length = ceil(in * 441 / 480), no delay (a click at frame n lands at n * 44100 / 48000), flat to 20 kHz, ≥ 80 dB stop band. | Files line up. |
 | EB-X8 | Loudness: a 997 Hz sine at -20 dBFS on both channels reads -20.0 ±0.1 LUFS integrated; true peak of a 0 dBFS sine ≤ +0.1 dBTP above its sample peak at 48 kHz for a quarter-rate sine. | ITU-R BS.1770-4, EBU Tech 3341 test signals. |
 | EB-X9 | An export is deterministic: two runs give the same bytes. | Same file twice (render torture). |
+| EB-X10 | A render is the one kept in the repo: a mix, an AsHeard stem, a ForMixing stem, a return's stem and the test tone's notes match `native/tests/engine/golden/*.flac` within 2 steps of 24 bits (`golden_render_test`); a change meant to change the sound records them again (`TOGEDA_GOLDEN_RECORD=1`) and says so. | Hydrogen's reference exports; Surge's golden output. |
 
 ## B. Performance budgets (benchmarks, nightly)
 
@@ -120,6 +122,15 @@ Budgets are guards a nightly run fails on; numbers are recorded night to night.
 | EB-B8 | No allocation on the audio thread in any of the above (rt_alloc.h hooks) | 0 |
 
 ## Known issues found by these tests
+
+- **Plug-ins were told the wrong bar at a bar line (EB-TM10). Fixed.** The send block carries the bar's start as a
+  whole number of 1/960 quarters behind the beat, so a block starting a hair before a bar line (a ramp's beats aren't
+  whole ticks) came out a tick after it: `barOf` gave the next bar's start while the beat was still in the last, and
+  after a loop wrap a bar start one bar early. It now rounds the bar start to the signature's beat grid
+  (`native/wire/Protocol.h` `barOf`).
+- **A CLAP plug-in's bar number counts every bar at the current signature (EB-TM10, open).** The block header carries
+  no bar count, so the host divides quarters by the bar length now in force; after a change from 4/4 to 3/4 the count
+  is right only when the earlier bars' quarters divide evenly. Fix option: send the bar number in the header.
 
 - **Automation depends on the block grid (EB-R7, EB-X1).** Volume and pan lanes and clip gain lines are read at
   each block's ends and ramped straight between them. An export on the 128-frame grid matches playback at 128-frame

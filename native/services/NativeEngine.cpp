@@ -11,6 +11,7 @@
 #include "AudioPriority.h"
 #include "KeepAwake.h"
 #include "Protocol.h"
+#include "SendHeader.h"
 #include "ShmWait.h"
 #include "daw/media.h"
 #include "daw/snapshot_io.h"
@@ -1159,25 +1160,10 @@ void NativeEngine::pump(int k, Chain& chain) {
     for (; r < w; ++r) {
         const daw::BridgeSendSlot& slot = L.send[r % daw::kBridgeSlots];
         if (slot.epoch != epoch) continue;  // an old epoch's block
-        const int frames = std::clamp(slot.frames, 0, daw::kBridgeBlock);
-        BlockHeader h{};
-        h.type = kAudioIn;
-        h.channels = 2;
-        h.stream = uint16_t(chain.stream());
-        h.epoch = slot.epoch + kEpochBase;
-        h.pos = slot.pos;
-        h.frames = frames;
-        h.flags = slot.flags;
-        h.sigNum = slot.sigNum;
-        h.sigDen = slot.sigDen;
-        h.timeline = slot.timeline;
-        h.bpm = slot.bpm;
-        h.beat = 0;
-        if (slot.flags & daw::kBridgeHasBeat) setBeat(h, slot.beat, slot.bar);  // the tempo map's beat and bar
+        BlockHeader h = sendHeader(slot, chain.stream(), kEpochBase);
         h.sendTime = nowMs();
         // An instrument's notes go along (Leo 2026-11-28): the engine's NoteEvent is the bridge's MidiEvent.
         static_assert(daw::kBridgeEvents <= kMaxEvents, "a send block's events fit a chain's block");
-        static_assert(daw::kBridgeHasBeat == kBeat, "the send slot's beat flag is the block's");
         const int events = std::clamp(slot.events, 0, daw::kBridgeEvents);
         h.events = events;
         // Straight into the chain's ring: nothing allocated per block (C++ upgrades pick 2).
