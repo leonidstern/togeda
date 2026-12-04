@@ -176,7 +176,7 @@ fn head(p: &P, w: &mut Window, cx: &mut App, o: O, t: &Tr, y: f32, h: f32) {
         let iw = hd::METER.0 - 6.0 - H5_INS_X; // ds-ok: 6 pt before the meter
         for (i, name) in t.ins.iter().enumerate() {
             let ry = y + hd::NAME_DY.0 + i as f32 * ins::STEP;
-            p.boxed(w, H5_INS_X, ry, iw, ins::H, theme::c(theme::FILL_1));
+            p.boxed(w, H5_INS_X, ry, iw, ins::H, theme::c(theme::FILL_2));
             insert_words(p, w, cx, name, H5_INS_X, ry, ins::H);
         }
         let ry = y + hd::NAME_DY.0 + t.ins.len() as f32 * ins::STEP;
@@ -197,7 +197,7 @@ fn head(p: &P, w: &mut Window, cx: &mut App, o: O, t: &Tr, y: f32, h: f32) {
                     let r = row(i);
                     match o {
                         O::H1 => p.boxed(w, r.0, r.1, r.2, r.3, theme::c(theme::PAGE)),
-                        O::H6 => p.boxed(w, r.0, r.1, r.2, r.3, theme::c(theme::FILL_1)),
+                        O::H6 => p.boxed(w, r.0, r.1, r.2, r.3, theme::c(theme::FILL_2)),
                         _ => p.hgroove(w, r.0, r.1 + r.3, r.2), // H2: a debossed divider in the 2 pt under each plug-in
                     }
                     insert_words(p, w, cx, name, r.0, r.1, r.3);

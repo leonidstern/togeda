@@ -47,7 +47,7 @@ function Connect({ me }: { me: Me }) {
     api("/v1/projects?filter=mine", { schema: projectsReply })
       .then((r) => setProjects(r.projects.filter((p) => p.role === "owner" && !p.trashedAt)), () => {});
   }, []);
-  const row = "flex items-center gap-2.5 rounded-2 bg-fill-1 px-3 py-2.5 text-left data-selected:shadow-[inset_0_0_0_2px_var(--color-accent)]";
+  const row = "flex items-center gap-2.5 rounded-2 bg-fill-2 px-3 py-2.5 text-left data-selected:shadow-[inset_0_0_0_2px_var(--color-accent)]";
   return (
     <section id="connect" className="max-w-[420px] mx-auto mt-[6vh] flex flex-col gap-3 text-center">
       <h1 className="m-0 text-display font-medium">Record {room || "this room"}</h1>

@@ -690,7 +690,7 @@ fn paint(f: &Frame, b: Bounds<Pixels>, window: &mut Window, cx: &mut gpui::App) 
     // The ruler: bar numbers, then the clip in its color below (the web's look D), as the old Clip View drew it.
     // As the piano roll's ruler (Leo 2026-12-04, pin 81): its fill, a quiet bar-strength hairline at the foot.
     let hair = crate::kit::line::hair(window);
-    quad(window, 0.0, 0.0, w, RULER, theme::c(theme::FILL_1_SOLID));
+    quad(window, 0.0, 0.0, w, RULER, theme::c(theme::FILL_2_SOLID));
     quad(window, 0.0, RULER - hair, w, hair, crate::kit::line::Grid::Bar.color());
     // The ticks on show: the clip's, or the zoomed part of it.
     let tick = |b: f64| f.clip.span.s + (b - whole.b0) / whole.beats * (f.clip.end_tick - f.clip.span.s);

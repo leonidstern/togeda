@@ -10,7 +10,7 @@
 
 use super::state::Doc;
 use crate::clipprops::{self as cp, Shape};
-use crate::kit::{groove, theme, FieldEvent, Push, Select, TextField, Tone};
+use crate::kit::{line, theme, FieldEvent, Push, Select, TextField, Tone};
 use crate::mixer::Mix;
 use gpui::{Context, Entity, Focusable, MouseButton, SharedString, Subscription, Window, div, prelude::*, px};
 use project::edit::ClipFields;
@@ -515,8 +515,8 @@ impl Render for ClipPanel {
         let (left_end, right_end) = match ends { Some(e) => (Some(e.left), Some(e.right)), None => (None, None) };
         let color = c.color.or_else(|| song.tracks.iter().find(|t| t.id == c.span.t).map(|t| t.color)).unwrap_or(0);
         let row = div().id("clip-row").relative().flex().flex_wrap().flex_none().items_center().gap(theme::sp(2.)).min_h(px(theme::H_BAR)).pl(theme::sp(3.)).pr(theme::sp(2.)).py(theme::sp(0.5))
-            .border_b_1().border_color(groove::clear()).child(groove::edge(groove::Side::Bottom))
-            .bg(theme::c(theme::FILL_1_SOLID))
+            .border_b_1().border_color(line::clear()).child(line::edge(line::Side::Bottom))
+            .bg(theme::c(theme::FILL_2_SOLID))
             // The thread (pick 11): the track's color down the row's left edge.
             .child(div().absolute().left_0().top_0().bottom_0().w(theme::sp(0.5)).bg(theme::c(project::PALETTE[color.rem_euclid(12) as usize])))
             .on_mouse_down(MouseButton::Right, cx.listener(|p, ev: &gpui::MouseDownEvent, _, cx| { p.menu = Some((f32::from(ev.position.x), f32::from(ev.position.y))); cx.notify(); }))

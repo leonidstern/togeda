@@ -353,7 +353,7 @@ fn session(p: &P, w: &mut Window, cx: &mut App, light: bool) {
     let col_x = |c: usize| sl::PAD + c as f32 * (sl::COL + sl::GAP);
     let slot_y = |s: usize| sl::HEAD_H + s as f32 * (sl::SLOT_H + sl::GAP);
     let empty = |p: &P, w: &mut Window, x: f32, y: f32, ww: f32, stop: bool| {
-        if light { p.boxed(w, x, y, ww, sl::SLOT_H, theme::R1, theme::c(theme::FILL_1), None); }
+        if light { p.boxed(w, x, y, ww, sl::SLOT_H, theme::R1, theme::c(theme::FILL_2), None); }
         else { p.boxed(w, x, y, ww, sl::SLOT_H, theme::R1, theme::c(theme::PAGE), Some(theme::c(theme::FILL_2_SOLID))); }
         if stop { p.boxed(w, x + ww / 2.0 - 4.0, y + sl::SLOT_H / 2.0 - 4.0, 8.0, 8.0, theme::R1, theme::c(theme::FILL_2_TWICE_SOLID), None); } // ds-ok: paint.rs's stop square
     };
@@ -419,7 +419,7 @@ const BR_H: f32 = 300.0; // ds-ok: the mock's height
 fn browser(p: &P, w: &mut Window, cx: &mut App, light: bool) {
     let bw = theme::W_BROWSER;
     p.block(w, 0.0, 0.0, bw + theme::LINE_W, BR_H, theme::c(theme::PAGE));
-    p.block(w, 0.0, 0.0, bw, BR_H, theme::c(theme::FILL_1));
+    p.block(w, 0.0, 0.0, bw, BR_H, theme::c(theme::FILL_2));
     p.block(w, bw, 0.0, theme::LINE_W, BR_H, theme::c(theme::EDGE)); // the browser's edge stays solid (D-picks)
     let pad = theme::sp(2.).to_f64() as f32;
     // Search, level with the ruler.
@@ -515,8 +515,8 @@ fn export(p: &P, w: &mut Window, cx: &mut App, light: bool) {
     }
     for (i, (n, line, check)) in rows.iter().enumerate() {
         let y = ly + hh + i as f32 * (EX_ROW + gap);
-        if light { p.boxed(w, pad, y, lw, EX_ROW, theme::R1, theme::c(theme::FILL_1), None); }
-        else { p.block(w, pad, y, lw, theme::LINE_W, theme::c(theme::FILL_1)); }
+        if light { p.boxed(w, pad, y, lw, EX_ROW, theme::R1, theme::c(theme::FILL_2), None); }
+        else { p.block(w, pad, y, lw, theme::LINE_W, theme::c(theme::FILL_2)); }
         let mut tx = ix;
         if let Some(on) = check {
             p.boxed(w, tx, y + 5.0, 14.0, 14.0, theme::R1, theme::c(theme::ACCENT), None); // ds-ok: check.rs's 14 pt box
@@ -537,7 +537,7 @@ const PR_FIELD: f32 = 64.0; // ds-ok: roll/mod.rs's 64 pt fields
 fn roll_line(p: &P, w: &mut Window, cx: &mut App, light: bool) {
     let bh = theme::H_CTL;
     p.block(w, 0.0, 0.0, PR_W, PR_H, theme::c(theme::PAGE));
-    p.block(w, 0.0, 0.0, PR_W, bh, theme::c(theme::FILL_1_SOLID));
+    p.block(w, 0.0, 0.0, PR_W, bh, theme::c(theme::FILL_2_SOLID));
     let gap = theme::sp(2.).to_f64() as f32;
     let mut x = gap;
     let word = |p: &P, w: &mut Window, cx: &mut App, x: &mut f32, s: &str, c: Hsla| { p.mid(w, cx, s, *x, 0.0, bh, theme::T_XS, c, false); *x += P::width(w, s, theme::T_XS, false) + gap; };
@@ -561,7 +561,7 @@ fn roll_line(p: &P, w: &mut Window, cx: &mut App, light: bool) {
         let y = bh + i as f32 * rh;
         let black = matches!(i % 12, 1 | 3 | 6 | 8 | 10); // ds-ok: the black keys of an octave
         p.block(w, 0.0, y, kw, rh - theme::LINE_W, theme::c(if black { theme::SUNK } else { theme::FILL_3 }));
-        if black { p.block(w, kw, y, PR_W - kw, rh, theme::c(theme::FILL_1)); }
+        if black { p.block(w, kw, y, PR_W - kw, rh, theme::c(theme::FILL_2)); }
     }
     p.vgroove(w, kw, bh, PR_H - bh);
     p.boxed(w, kw + 40.0, bh + 2.0 * rh, 120.0, rh - 1.0, 0.0, theme::c(track(1)), None); // ds-ok: a note

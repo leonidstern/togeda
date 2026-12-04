@@ -128,7 +128,7 @@ export function SidePanel() {
   if (!c || !c.panel) return null;
   return (
     // In the listen view a phone has it under the mix, not over it (./Listen.tsx).
-    <aside id="panel" className={cx("w-[300px] flex-none flex flex-col bg-fill-1 border-l border-edge min-h-0 max-[699px]:w-auto max-[699px]:border-l-0",
+    <aside id="panel" className={cx("w-[300px] flex-none flex flex-col bg-fill-2 border-l border-edge min-h-0 max-[699px]:w-auto max-[699px]:border-l-0",
       "max-[699px]:flex-1 max-[699px]:border-t")}>
       {c.panel === "comments" ? (c.commentsTab === "notes" ? <Notes c={c} /> : <Comments c={c} />) : <History c={c} />}
     </aside>

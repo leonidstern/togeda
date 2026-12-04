@@ -65,7 +65,7 @@ fn paint_cuts(k: Cut, b: Bounds<Pixels>, window: &mut Window, cx: &mut gpui::App
     let (x0, y0, w, h) = (f32::from(b.origin.x), f32::from(b.origin.y), f32::from(b.size.width), f32::from(b.size.height));
     paint_ruler(Num::Now, Bounds::new(b.origin, size(b.size.width, px(NUM + PLAY))), window, cx);
     let (py, ph) = (y0 + NUM + PLAY, h - NUM - PLAY);
-    window.paint_quad(fill(r(x0, py, w, ph), theme::c(theme::FILL_1_SOLID)));
+    window.paint_quad(fill(r(x0, py, w, ph), theme::c(theme::FILL_2_SOLID)));
     let cuts: Vec<f32> = [1.6f32, 4.0, 6.2, 10.0].iter().map(|b| x0 + 4.0 + b * BAR).collect();
     // The filmstrip: a shot's frames in one shade, the next a little lighter (the made-up picture's own colors are
     // the frames' and stand in as the page's grey steps).
@@ -135,7 +135,7 @@ fn paint_whole(v: Whole, b: Bounds<Pixels>, window: &mut Window, cx: &mut gpui::
     match v {
         Whole::Now | Whole::Beats | Whole::Timecode => {
             let (mk, nm) = (18.0f32, NUM);
-            window.paint_quad(fill(r(x0, y0, w, h), theme::c(theme::FILL_1_SOLID)));
+            window.paint_quad(fill(r(x0, y0, w, h), theme::c(theme::FILL_2_SOLID)));
             for (a, _, n) in SECTIONS { pill(window, cx, bx(a), y0, n); }
             window.paint_quad(fill(r(x0, y0 + mk, w, nm), theme::c(theme::FILL_3_SOLID)));
             let ps = y0 + mk + nm;
@@ -151,7 +151,7 @@ fn paint_whole(v: Whole, b: Bounds<Pixels>, window: &mut Window, cx: &mut gpui::
             }
         }
         Whole::OneStrip => {
-            window.paint_quad(fill(r(x0, y0, w, h), theme::c(theme::FILL_1_SOLID)));
+            window.paint_quad(fill(r(x0, y0, w, h), theme::c(theme::FILL_2_SOLID)));
             for (a, _, n) in SECTIONS { pill(window, cx, bx(a), y0, n); }
             let ps = y0 + 18.0;
             window.paint_quad(fill(r(x0, ps, w, h - 18.0), theme::c(theme::FILL_2_TWICE_SOLID)));
@@ -220,7 +220,7 @@ fn paint_live(bar_w: f32, time: bool, b: Bounds<Pixels>, window: &mut Window, cx
     window.paint_quad(fill(r(x0, y0 + strip - 1.0, w, 1.0), theme::c(theme::EDGE)));
     if time {
         let ty = y0 + strip;
-        window.paint_quad(fill(r(x0, ty, w, 16.0), theme::c(theme::FILL_1_SOLID)));
+        window.paint_quad(fill(r(x0, ty, w, 16.0), theme::c(theme::FILL_2_SOLID)));
         // 120 BPM: a bar is 2 s. A label every 1, 2, 5 or 10 s, as the room allows.
         let px_s = bar_w / 2.0;
         let every = [1.0f32, 2.0, 5.0, 10.0, 30.0].into_iter().find(|e| e * px_s >= 48.0).unwrap_or(60.0);

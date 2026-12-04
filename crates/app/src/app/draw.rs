@@ -48,8 +48,8 @@ fn picked_color(c: u32) -> u32 {
 
 /// A debossed line in a 1 pt slot (Leo 2026-12-02, D1-D8 on the lab): a dark device pixel, then a light one below
 /// (`hgroove`); a line down (`vgroove`) is the dark pixel alone, drawn before the lines across it.
-pub(crate) fn hgroove(window: &mut Window, x: f32, y: f32, w: f32) { crate::kit::groove::h(window, x, y, w) }
-pub(crate) fn vgroove(window: &mut Window, x: f32, y: f32, h: f32) { crate::kit::groove::v(window, x, y, h) }
+pub(crate) fn hgroove(window: &mut Window, x: f32, y: f32, w: f32) { crate::kit::line::h(window, x, y, w) }
+pub(crate) fn vgroove(window: &mut Window, x: f32, y: f32, h: f32) { crate::kit::line::v(window, x, y, h) }
 
 /// A 1.5 px frame.
 fn outline(window: &mut Window, x: f32, y: f32, w: f32, h: f32, c: Hsla) {
@@ -494,7 +494,7 @@ pub fn paint_all(data: &Data, v: View, ov: &Overlay, bounds: Bounds<Pixels>, win
 
     // Ruler, as the old app's canvas.ts drawRuler: the sections strip, the bar numbers lighter (fill-3) and the play
     // strip with the bars' lines through it, as in Live (Leo 2026-10-28).
-    window.paint_quad(fill(rect(ox, oy, w, RULER_H), hex(theme::FILL_1_SOLID)));
+    window.paint_quad(fill(rect(ox, oy, w, RULER_H), hex(theme::FILL_2_SOLID)));
     window.with_content_mask(Some(ContentMask { bounds: rect(ax, oy, aw, RULER_H) }), |window| {
         use crate::looping::{BARS_END, MARKERS_H};
         window.paint_quad(fill(rect(ax, oy + MARKERS_H, aw, BARS_END - MARKERS_H), hex(theme::FILL_3_SOLID)));
@@ -590,7 +590,7 @@ pub fn paint_all(data: &Data, v: View, ov: &Overlay, bounds: Bounds<Pixels>, win
                 // A take lane's header: who recorded it in their color's dot, its name and theirs.
                 let ly = ay + rows.lane_top(i, k) - v.y_px;
                 let lh = rows.lane_h();
-                window.paint_quad(fill(rect(ox, ly, HEADER_W, lh), hex(theme::FILL_1_SOLID)));
+                window.paint_quad(fill(rect(ox, ly, HEADER_W, lh), hex(theme::FILL_2_SOLID)));
                 window.paint_quad(fill(rect(ox, ly, 3.0, lh), hex(t.color)));
                 window.paint_quad(fill(rect(ox, ly + lh - 1.0, HEADER_W, 1.0), hex(theme::EDGE)));
                 // Play: hear this take throughout instead of the comp (blue while on).
@@ -620,7 +620,7 @@ pub fn paint_all(data: &Data, v: View, ov: &Overlay, bounds: Bounds<Pixels>, win
     // The drop area's quiet words in the header column (Live's "Drop Files and Devices Here").
     // Under the headers it takes the headers' own fill, not the page: no bright hole (Leo 2026-12-04, "less visible
     // hole", "i talked about this new drop files section").
-    if let Some((y, h)) = dz { window.paint_quad(fill(rect(ox, y, HEADER_W, h), hex(theme::FILL_1_SOLID))); }
+    if let Some((y, h)) = dz { window.paint_quad(fill(rect(ox, y, HEADER_W, h), hex(theme::FILL_2_SOLID))); }
     if let Some((y, h)) = dz.filter(|d| d.1 >= theme::T_XS + theme::SPACE_SECTION) {
         let tw = text_width(window, super::DROP_WORDS, T_XS);
         window.with_content_mask(Some(ContentMask { bounds: rect(ox, y, HEADER_W, h) }), |window| {
@@ -675,7 +675,7 @@ pub fn paint_all(data: &Data, v: View, ov: &Overlay, bounds: Bounds<Pixels>, win
         }
     });
     // Corner above the headers. No line between the heads and the lanes anywhere: the grounds part them (Leo 2026-12-04, pins 96-98).
-    window.paint_quad(fill(rect(ox, oy, HEADER_W, RULER_H), hex(theme::FILL_1_SOLID)));
+    window.paint_quad(fill(rect(ox, oy, HEADER_W, RULER_H), hex(theme::FILL_2_SOLID)));
     // No line at the corner's foot: the corner and the first header share one fill (Leo 2026-12-04, pin 113: "maybe without
     // this line?").
     if !ov.launcher.as_ref().is_some_and(|l| l.back) { super::timeline::timeline_inserts::paint_corner(window, cx, tracks.len(), ov.auto_show, ov.video, ox, oy); }
@@ -769,7 +769,7 @@ fn paint_tempo(window: &mut Window, cx: &mut App, t: &super::TempoOv, v: View, o
     let x_of = |tick: f64| lx + ((tick / project::PPQ - v.x_beats) * v.ppb) as f32;
     let yb = |b: f64| y_of(b, t.range, y);
     // The header: a white line (T2), the name, the tempo and signature at the playhead, how to add changes.
-    window.paint_quad(fill(rect(ox, y, v.lanes_x(), H), hex(theme::FILL_1_SOLID)));
+    window.paint_quad(fill(rect(ox, y, v.lanes_x(), H), hex(theme::FILL_2_SOLID)));
     window.paint_quad(fill(rect(ox, y, 3.0, H), hex(theme::FG)));
     text(window, cx, "Tempo", ox + 12.0, y + 6.0, T_XS, hex(theme::FG));
     let nw = text_width(window, "Tempo", T_XS);
@@ -1516,7 +1516,7 @@ pub fn paint_time_foot(tempo: Option<&super::TempoOv>, bpm: f64, v: View, bounds
     let (ox, oy) = (f32::from(bounds.origin.x), f32::from(bounds.origin.y));
     let (w, h) = (f32::from(bounds.size.width), f32::from(bounds.size.height));
     let (ax, aw) = (ox + v.lanes_x(), (w - v.lanes_x()).max(0.0));
-    window.paint_quad(fill(bounds, hex(theme::FILL_1_SOLID)));
+    window.paint_quad(fill(bounds, hex(theme::FILL_2_SOLID)));
     // Only over the lanes, a hairline (Leo 2026-12-04, pin 82: no line under the headers).
     window.paint_quad(fill(rect(ax, oy, aw, 1.0 / dpr), line::Grid::Bar.color()));
     let left = v.x_beats;

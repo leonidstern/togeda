@@ -109,7 +109,7 @@ impl Lab {
 
     fn list(&self, cx: &mut Context<Self>) -> AnyElement {
         let mut col = div().id("lab-list").flex().flex_col().w(px(theme::W_HEADER * 0.75)).flex_none().h_full().overflow_y_scroll()
-            .bg(theme::c(theme::FILL_1)).border_r_1().border_color(theme::c(theme::EDGE)).py(theme::sp(1.5));
+            .bg(theme::c(theme::FILL_2)).border_r_1().border_color(theme::c(theme::EDGE)).py(theme::sp(1.5));
         let mut group = None;
         for (i, p) in PAGES.iter().enumerate() {
             if group != Some(p.group) {

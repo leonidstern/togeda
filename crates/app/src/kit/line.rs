@@ -29,10 +29,6 @@ pub fn v(window: &mut Window, x: f32, y: f32, h: f32) {
 pub fn edge_h(window: &mut Window, x: f32, y: f32, w: f32) {
     window.paint_quad(fill(super::bounds(x, y, w, theme::LINE_W), theme::c(theme::LINE_EDGE)));
 }
-/// The same down, in the 1 pt slot from `x`.
-pub fn edge_v(window: &mut Window, x: f32, y: f32, h: f32) {
-    window.paint_quad(fill(super::bounds(x, y, theme::LINE_W, h), theme::c(theme::LINE_EDGE)));
-}
 
 /// Which grid line: a beat's (or a row's), a bar's, or a beat's inside a dark well (the Clip View's waveform).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

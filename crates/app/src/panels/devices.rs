@@ -1207,7 +1207,7 @@ impl DevicePanel {
         if *folded {
             let strip = self.strip(c, preset, picked, window, cx);
             // Lighter panels P-b (Leo 2026-12-03): the seam between strip and view column debossed, not black.
-            let el = ring(div()).flex().flex_none().h_full().child(strip).child(crate::kit::groove::down()).child(column).into_any_element();
+            let el = ring(div()).flex().flex_none().h_full().child(strip).child(crate::kit::line::down()).child(column).into_any_element();
             return self.unit_shell(&unit, el, cx);
         }
         let naming = self.naming.as_ref().filter(|(r, _)| r == id).map(|(_, f)| f.clone());
@@ -1247,7 +1247,7 @@ impl DevicePanel {
         }
         let el = ring(div()).flex().flex_col().flex_none().h_full()
             .child(title)
-            .child(div().flex().flex_1().min_h_0().child(column).child(crate::kit::groove::down()).child(body))
+            .child(div().flex().flex_1().min_h_0().child(column).child(crate::kit::line::down()).child(body))
             .into_any_element();
         self.unit_shell(&unit, el, cx)
     }
@@ -1459,7 +1459,7 @@ impl Render for DevicePanel {
             // Lighter panels P-b (Leo 2026-12-03): "+ Add Plug-in" as words at the top, no dashed card; the whole column
             // still takes the click and a drop (its edge lights while something is over it).
             .flex().flex_col().flex_none().items_start().w(px(ADD_W))
-            .rounded(px(theme::R2)).border_1().border_color(crate::kit::groove::clear())
+            .rounded(px(theme::R2)).border_1().border_color(crate::kit::line::clear())
             .text_size(px(theme::T_XS)).text_color(theme::c(theme::FG_2))
             .hover(|s| s.text_color(theme::c(theme::FG)))
             .on_click(cx.listener(|p, _, w, cx| p.open_picker(Pick::Add, w, cx)))
@@ -1475,7 +1475,7 @@ impl Render for DevicePanel {
         // Lighter panels P-b (Leo 2026-12-03): the devices 4 px apart on the page, no black group round and between them
         // (was edge to edge with 1 px of the line between). The group's 1 px edge stays, clear, so the first card holds.
         let group = (!row.is_empty()).then(|| div().flex().flex_none().items_stretch().gap(theme::sp(1.))
-            .border_1().border_color(crate::kit::groove::clear()).children(row));
+            .border_1().border_color(crate::kit::line::clear()).children(row));
         let banner = group.is_some().then(|| self.chain_note(cx)).flatten().map(|n| crate::info::tip(div().id("fx-chain-note"), n.clone())
             .self_start().flex().flex_col().flex_none().gap(theme::sp(1.)).w(px(ADD_W)).p(theme::sp(1.5)).rounded(px(theme::R2))
             .bg(theme::c(theme::WARNING_WASH)).text_size(px(theme::T_XS)).text_color(theme::c(theme::WARNING))

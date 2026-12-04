@@ -98,14 +98,14 @@ fn scene(p: &P, deb: Option<L>, w: &mut Window, cx: &mut App) {
     p.block(w, 0.0, 0.0, SCENE_W, SCENE_H, theme::c(theme::PAGE));
 
     // The browser (panels/browser.rs): fill-1, a black line down its right edge (shell.rs).
-    p.block(w, 0.0, TY, TX, SCENE_H - TY, theme::c(theme::FILL_1_SOLID));
+    p.block(w, 0.0, TY, TX, SCENE_H - TY, theme::c(theme::FILL_2_SOLID));
     for (k, s) in ["Sounds", "Drums", "Bass", "Keys", "Vocals"].iter().enumerate() {
         p.text(w, cx, s, theme::H_CTL * 0.5, TY + theme::H_CTL * (k as f32 + 0.25), theme::T_XS, theme::c(if k == 0 { theme::FG_2 } else { theme::FG })); // ds-ok: one list row each
     }
 
     // The ruler (draw.rs): the corner over the headers fill-1, over the lanes the sections, the bar numbers and the play strip.
     let ruler_y = TY;
-    p.block(w, TX, ruler_y, SCENE_W - TX, theme::H_RULER, theme::c(theme::FILL_1_SOLID));
+    p.block(w, TX, ruler_y, SCENE_W - TX, theme::H_RULER, theme::c(theme::FILL_2_SOLID));
     let (mk, be) = (crate::looping::MARKERS_H, crate::looping::BARS_END);
     p.block(w, LX, ruler_y + mk, SCENE_W - LX, be - mk, theme::c(theme::FILL_3_SOLID));
     p.block(w, LX, ruler_y + be, SCENE_W - LX, theme::H_RULER - be, theme::c(theme::FILL_2_TWICE_SOLID));
@@ -139,7 +139,7 @@ fn scene(p: &P, deb: Option<L>, w: &mut Window, cx: &mut App) {
 
     // Main's row at the bottom when the tracks don't fit (draw.rs): its top line across headers and lanes.
     p.hline(w, TX, MAIN_Y - 1.0, SCENE_W - TX, on(L::Main));
-    header(p, w, cx, MAIN_Y, MAIN_H, "Main", theme::c(theme::FG), theme::c(theme::FILL_1_SOLID));
+    header(p, w, cx, MAIN_Y, MAIN_H, "Main", theme::c(theme::FG), theme::c(theme::FILL_2_SOLID));
     p.vline(w, LX - 1.0, MAIN_Y, MAIN_H, on(L::HeadEdge));
     p.hline(w, TX, MAIN_Y + MAIN_H - 1.0, HW, false);
 
@@ -157,7 +157,7 @@ fn scene(p: &P, deb: Option<L>, w: &mut Window, cx: &mut App) {
 
     // The piano roll (roll/paint.rs): its ruler fill-1 with a black foot, the keys on the page grey, the grid sunk
     // outside the clip, the keys' column edge black.
-    p.block(w, TX, ROLL, SCENE_W - TX, roll::RULER, theme::c(theme::FILL_1_SOLID));
+    p.block(w, TX, ROLL, SCENE_W - TX, roll::RULER, theme::c(theme::FILL_2_SOLID));
     p.hline(w, TX, ROLL + roll::RULER - 1.0, SCENE_W - TX, false);
     let grid_y = ROLL + roll::RULER;
     let kx = TX + roll::KEYS;

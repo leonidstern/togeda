@@ -107,7 +107,7 @@ fn paint_arr(look: Head, b: Bounds<Pixels>, window: &mut Window, cx: &mut App) {
     let x_of = |beat: f32| ox + beat * bar_w / 4.0; // ds-ok: four beats a bar
     let track = |k: usize| theme::TRACK[project::KEPT[k] as usize];
     // The ruler: sections strip, bar numbers, play strip.
-    block(window, ox, oy, w, ruler, theme::c(theme::FILL_1_SOLID));
+    block(window, ox, oy, w, ruler, theme::c(theme::FILL_2_SOLID));
     block(window, ox, oy + MARKERS_H, w, BARS_END - MARKERS_H, theme::c(theme::FILL_3_SOLID));
     block(window, ox, oy + BARS_END, w, ruler - BARS_END, theme::c(theme::FILL_2_TWICE_SOLID));
     for k in 0..16 { // ds-ok: beats in four bars

@@ -272,7 +272,7 @@ export function Phone({ token, initial, wide = false, autoPlay = false, onEnded,
           {problem && <p role="alert" className="m-0 text-base text-danger">{problem}</p>}
           <p className="m-0 text-xs text-fg-3">Space plays and stops. C comments at the playhead.{hasPic ? " Pin comments on a spot of the picture." : ""} Click the waveform to move.</p>
         </main>
-        <aside id="review-comments" className="w-[340px] flex-none bg-fill-1 border-l border-edge overflow-y-auto px-3 pt-3 pb-4 flex flex-col gap-2">
+        <aside id="review-comments" className="w-[340px] flex-none bg-fill-2 border-l border-edge overflow-y-auto px-3 pt-3 pb-4 flex flex-col gap-2">
           {list}
         </aside>
       </div>

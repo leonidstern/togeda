@@ -81,7 +81,7 @@ export function Album({ code, initial, wide }: { code: string; initial: AlbumVie
         <div key={i}>
           <Button data-album-song={i} isDisabled={!s.token} onPress={() => open(i, !wide || at !== i)}
             className={cx("w-full grid grid-cols-[22px_1fr_auto] gap-2 items-center px-4 py-2.5 border-0 text-left bg-transparent text-fg text-base hover:bg-white/4 disabled:opacity-50",
-              at === i && "bg-fill-1")}>
+              at === i && "bg-fill-2")}>
             <span className="text-fg-3 tabular-nums">{i + 1}</span>
             <span className="min-w-0">
               <span className={cx("block [overflow-wrap:anywhere]", at === i && "text-accent")}>{s.name}</span>
@@ -89,7 +89,7 @@ export function Album({ code, initial, wide }: { code: string; initial: AlbumVie
             </span>
             <span className="text-sm text-fg-2 tabular-nums">{clock(s.duration)}</span>
           </Button>
-          {i < a.songs.length - 1 && <div className="pl-11.5 pr-4 py-0.5 text-micro text-fg-3 border-b border-fill-1">{gapText(s.gap)}</div>}
+          {i < a.songs.length - 1 && <div className="pl-11.5 pr-4 py-0.5 text-micro text-fg-3 border-b border-fill-2">{gapText(s.gap)}</div>}
         </div>
       ))}
     </div>
@@ -182,7 +182,7 @@ function AlbumComments({ code, a, onDone }: { code: string; a: AlbumView; onDone
       <Push primary id="album-send" className="self-end" isDisabled={busy || !draft.trim()} onPress={() => void send(draft, null)}>{busy ? "Sending…" : "Comment"}</Push>
       {problem && <p role="alert" className="m-0 text-base text-danger">{problem}</p>}
       {top.map((c) => (
-        <div key={c.id} data-album-thread={c.id} className={cx("rounded-2 bg-fill-1 px-3 py-2.5 flex flex-col gap-1.5 shadow-[inset_0_0_0_1px_rgba(255,255,255,0.05)]", c.done && "opacity-70")}>
+        <div key={c.id} data-album-thread={c.id} className={cx("rounded-2 bg-fill-2 px-3 py-2.5 flex flex-col gap-1.5 shadow-[inset_0_0_0_1px_rgba(255,255,255,0.05)]", c.done && "opacity-70")}>
           {[c, ...a.comments.filter((x) => x.parent === c.id)].map((m) => (
             <div key={m.id} className="flex gap-2">
               <Avatar name={m.name} color={personColor(m.name)} size={20} />

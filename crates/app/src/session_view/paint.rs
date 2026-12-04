@@ -241,8 +241,8 @@ fn paint_item(f: &Frame, l: &Layout, it: &Item, ox: f32, oy: f32, window: &mut W
         Hit::AddScene => {
             let (cx0, cy0) = ((r.x + ox + r.w / 2.0).round(), (r.y + oy + r.h / 2.0).round());
             let c = theme::c(theme::FILL_4_SOLID);
-            window.paint_quad(fill(Bounds { origin: point(px(cx0 - 4.0), px(cy0 - 1.0)), size: size(px(8.0), px(2.0)) }, c));
-            window.paint_quad(fill(Bounds { origin: point(px(cx0 - 1.0), px(cy0 - 4.0)), size: size(px(2.0), px(8.0)) }, c));
+            window.paint_quad(fill(rb(R::new(cx0 - 4.0, cy0 - 1.0, 8.0, 2.0), 0.0, 0.0), c));
+            window.paint_quad(fill(rb(R::new(cx0 - 1.0, cy0 - 4.0, 2.0, 8.0), 0.0, 0.0), c));
         }
         // The Stop row: the slots box's last row under a hairline, its foot rounded (Leo 2026-12-04, pin 72: "wrap it,
         // without word and put timeline thing there"): the stop square, and at the right the arrangement button.

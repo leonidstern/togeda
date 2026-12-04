@@ -129,7 +129,7 @@ pub fn paint(f: &Frame, b: Bounds<Pixels>, window: &mut Window, cx: &mut App) {
     });
 
     // ----- the ruler: bar numbers over the grid -----
-    block(window, ox, oy, 0.0, 0.0, g.w, RULER, theme::c(theme::FILL_1_SOLID));
+    block(window, ox, oy, 0.0, 0.0, g.w, RULER, theme::c(theme::FILL_2_SOLID));
     // The ruler's foot a bar-strength hairline, quieter than an edge (Leo 2026-12-04, "can be less visible").
     block(window, ox, oy, 0.0, RULER - line::hair(window), g.w, line::hair(window), line::Grid::Bar.color());
     window.with_content_mask(Some(ContentMask { bounds: rb(ox, oy, g.kw(), 0.0, g.grid_w(), RULER) }), |window| {
@@ -253,7 +253,7 @@ pub fn paint(f: &Frame, b: Bounds<Pixels>, window: &mut Window, cx: &mut App) {
         }
     }
     // The bar (its tabs and readout are elements over it).
-    block(window, ox, oy, 0.0, g.bar_y(), g.w, LANE_BAR, theme::c(theme::FILL_1_SOLID));
+    block(window, ox, oy, 0.0, g.bar_y(), g.w, LANE_BAR, theme::c(theme::FILL_2_SOLID));
     block(window, ox, oy, 0.0, g.bar_y(), g.w, 1.0, theme::c(theme::LINE_EDGE));
 }
 

@@ -1052,8 +1052,8 @@ impl RollView {
         // A narrow window wraps the row (as the Detail View's bar did), so every part stays in reach.
         let mut bar = div().id("roll-bar").relative().flex().flex_wrap().flex_none().items_center().gap(theme::sp(2.)).min_h(px(theme::H_BAR)).pl(theme::sp(3.)).pr(theme::sp(2.)).py(theme::sp(0.5))
             // Lighter panels P-h (Leo 2026-12-03): the fields fill-3 with no frame, the line under the row debossed.
-            .border_b_1().border_color(crate::kit::groove::clear()).child(crate::kit::groove::edge(crate::kit::groove::Side::Bottom))
-            .bg(theme::c(theme::FILL_1_SOLID)).text_size(px(theme::T_XS))
+            .border_b_1().border_color(crate::kit::line::clear()).child(crate::kit::line::edge(crate::kit::line::Side::Bottom))
+            .bg(theme::c(theme::FILL_2_SOLID)).text_size(px(theme::T_XS))
             .child(div().absolute().left_0().top_0().bottom_0().w(theme::sp(0.5)).bg(theme::c(d.color)));
         let ends = self.bar.clone().map(|b| b.update(cx, |b, cx| b.ends(window, cx)));
         let (left_end, right_end) = match ends { Some(e) => (Some(e.left), Some(e.right)), None => (None, None) };
@@ -1155,7 +1155,7 @@ impl RollView {
         };
         Some(div().id("roll-side").flex().flex_col().flex_none().w(px(SIDE_W)).h_full().overflow_y_scroll()
             .gap(theme::sp(1.5)).px(theme::sp(2.5)).py(theme::sp(2.))
-            .border_r_1().border_color(crate::kit::line::edge_color()).bg(theme::c(theme::FILL_1))
+            .border_r_1().border_color(crate::kit::line::edge_color()).bg(theme::c(theme::FILL_2))
             .text_size(px(theme::T_BASE))
             .child(body).scroll_bar("roll-side"))
     }

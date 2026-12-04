@@ -21,7 +21,7 @@ fn paint(look: Look, b: Bounds<Pixels>, window: &mut Window) {
         let y = y0 + i as f32 * lh;
         let (ly, lhh) = if matches!(look, Look::Gaps) { (y + 1.0, lh - 2.0) } else { (y, lh) };
         let lane = match look {
-            Look::Alternate if i % 2 == 1 => theme::c(theme::FILL_1_SOLID),
+            Look::Alternate if i % 2 == 1 => theme::c(theme::FILL_2_SOLID),
             Look::Tinted => mix_col(theme::PAGE.rgb, track(*k), 0.07),
             Look::Gaps => base,
             _ => base,

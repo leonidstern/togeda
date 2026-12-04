@@ -38,7 +38,7 @@ fn paint(look: Look, b: Bounds<Pixels>, window: &mut Window) {
     let (ox, oy, w, h) = (f32::from(b.origin.x), f32::from(b.origin.y), f32::from(b.size.width), f32::from(b.size.height));
     let dpr = window.scale_factor().max(1.0);
     let x = |t: f64| ((ox + (t / TOTAL) as f32 * w) * dpr).round() / dpr;
-    window.paint_quad(fill(b, theme::c(theme::FILL_1_SOLID)));
+    window.paint_quad(fill(b, theme::c(theme::FILL_2_SOLID)));
     for (i, (s, e)) in SECTIONS.iter().enumerate() {
         if i % 2 == 0 { window.paint_quad(fill(r(x(*s), oy, x(*e) - x(*s), h), theme::c(theme::FILL_2))); }
     }

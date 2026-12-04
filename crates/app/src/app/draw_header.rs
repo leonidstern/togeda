@@ -130,7 +130,7 @@ fn paint_across(window: &mut Window, cx: &mut App, lines: &[Line], xs: &[(f32, f
         let ty = r.1 + (r.3 - T_XS - 4.0) / 2.0;
         match l.kind {
             Kind::Insert => {
-                boxed(window, r, hex(theme::FILL_1));
+                boxed(window, r, hex(theme::FILL_2));
                 if l.warn { boxed(window, r, hex(theme::WARNING_WASH)); }
                 let s = (r.0 + inserts::SQUARE_X, r.1 + (r.3 - inserts::SQUARE) / 2.0, inserts::SQUARE, inserts::SQUARE);
                 if l.warn { boxed(window, s, hex(theme::WARNING)) }
@@ -161,7 +161,7 @@ pub(super) fn paint_lines(window: &mut Window, cx: &mut App, lines: &[Line], ox:
         let ty = r.1 + (r.3 - T_XS - 4.0) / 2.0;
         match l.kind {
             Kind::Insert => {
-                boxed(window, r, hex(theme::FILL_1));
+                boxed(window, r, hex(theme::FILL_2));
                 if l.warn { boxed(window, r, hex(theme::WARNING_WASH)); }
                 let dim = l.off || track_off;
                 let s = (r.0 + inserts::SQUARE_X, r.1 + (r.3 - inserts::SQUARE) / 2.0, inserts::SQUARE, inserts::SQUARE);
@@ -189,7 +189,7 @@ pub(super) fn paint_lines(window: &mut Window, cx: &mut App, lines: &[Line], ox:
                 text(window, cx, &l.name, r.0 + 6.0, ty, T_XS, hex(theme::FG_3));
             }
             Kind::Tail => {
-                boxed(window, r, hex(theme::FILL_1));
+                boxed(window, r, hex(theme::FILL_2));
                 let c = if l.warn { theme::DANGER } else if l.off { theme::FG_3 } else { theme::FG_2 };
                 let shown = crate::kit::glyph::ellipsize(&l.name, r.2 - 12.0, |s| text_width(window, s, T_MICRO));
                 text(window, cx, &shown, r.0 + 6.0, r.1 + (r.3 - T_MICRO - 4.0) / 2.0, T_MICRO, hex(c));
@@ -353,7 +353,7 @@ pub(super) fn paint_track(window: &mut Window, cx: &mut App, t: &project::Track,
 /// number and S, the volume box under Mono, then the meter. Its plug-ins are in Track View (a click on the header).
 #[allow(clippy::too_many_arguments)]
 pub(super) fn paint_main(window: &mut Window, cx: &mut App, i: &HeadIn, checks: (bool, bool), cue: bool, loud: Option<[f64; 4]>, ox: f32, y: f32, h: f32) -> Painted {
-    window.paint_quad(fill(rect(ox, y, HEADER_W, h), hex(theme::FILL_1_SOLID)));
+    window.paint_quad(fill(rect(ox, y, HEADER_W, h), hex(theme::FILL_2_SOLID)));
     let (sx, sy, sw) = hd::STRIP;
     boxed(window, (ox + sx, y + sy, sw, (h - 2.0 * sy).max(0.0)), hex(theme::FG));
     text_m(window, cx, "Main", ox + hd::BODY_X, y + hd::NAME_DY.0 + 1.0, T_XS, hex(theme::FG));

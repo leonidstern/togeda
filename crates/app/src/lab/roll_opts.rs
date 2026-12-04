@@ -58,20 +58,20 @@ fn paint_roll(look: Look, b: Bounds<Pixels>, window: &mut Window, cx: &mut App) 
         let y = y_of(p);
         let shade = match look.grid {
             Grid::Now | Grid::BarsBeats => black(p).then(|| theme::c(theme::SUNK)),
-            Grid::Rows => Some(if black(p) { theme::c(theme::SUNK_SOLID) } else { theme::c(theme::FILL_1) }),
+            Grid::Rows => Some(if black(p) { theme::c(theme::SUNK_SOLID) } else { theme::c(theme::FILL_2) }),
             Grid::Bare => None,
         };
         if look.keys == Keys::Stripes && black(p) { block(window, gx, y, gw, row, theme::c(theme::SUNK_SOLID)); } else if let Some(c) = shade { block(window, gx, y, gw, row, c); }
-        if look.grid == Grid::Rows { block(window, gx, y + row - 1.0, gw, 1.0, theme::c(theme::FILL_1)); }
+        if look.grid == Grid::Rows { block(window, gx, y + row - 1.0, gw, 1.0, theme::c(theme::FILL_2)); }
         if look.grid == Grid::Now && p.rem_euclid(12) == 0 { block(window, gx, y + row - 1.0, gw, 1.0, theme::c(theme::FILL_2)); }
     }
     for k in 0..=64 {
         let x = (gx + k as f32 * beat_w / 4.0).round();
         let (bar, beat) = (k % 16 == 0, k % 4 == 0);
         let c = match look.grid {
-            Grid::Now => Some(if bar { theme::FILL_4 } else if beat { theme::FILL_2 } else { theme::FILL_1 }),
-            Grid::BarsBeats | Grid::Rows => if bar { Some(theme::FILL_4) } else if beat { Some(theme::FILL_1) } else { None },
-            Grid::Bare => if bar { Some(theme::FILL_3) } else if beat { Some(theme::FILL_1) } else { None },
+            Grid::Now => Some(if bar { theme::FILL_4 } else if beat { theme::FILL_2 } else { theme::FILL_2 }),
+            Grid::BarsBeats | Grid::Rows => if bar { Some(theme::FILL_4) } else if beat { Some(theme::FILL_2) } else { None },
+            Grid::Bare => if bar { Some(theme::FILL_3) } else if beat { Some(theme::FILL_2) } else { None },
         };
         if let Some(c) = c { block(window, x, gy, 1.0, gb - gy, theme::c(c)); }
     }
@@ -96,7 +96,7 @@ fn paint_roll(look: Look, b: Bounds<Pixels>, window: &mut Window, cx: &mut App) 
     }
 
     // The ruler over the grid: bar numbers.
-    block(window, ox, oy, w, RULER, theme::c(theme::FILL_1_SOLID));
+    block(window, ox, oy, w, RULER, theme::c(theme::FILL_2_SOLID));
     block(window, ox, oy + RULER - 1.0, w, 1.0, theme::c(theme::EDGE));
     for bar in 0..4 {
         let x = x_of(bar as f32 * 4.0).round();
@@ -121,7 +121,7 @@ fn paint_roll(look: Look, b: Bounds<Pixels>, window: &mut Window, cx: &mut App) 
             for p in LO..=HI {
                 let y = y_of(p);
                 block(window, ox, y, 12.0, row, theme::c(if black(p) { theme::SUNK_SOLID } else { theme::FG_2 }));
-                block(window, ox, y + row - 1.0, keys_w - 1.0, 1.0, theme::c(theme::FILL_1));
+                block(window, ox, y + row - 1.0, keys_w - 1.0, 1.0, theme::c(theme::FILL_2));
                 crate::app::lab_text(window, cx, &name(p), ox + 16.0, y + (row - theme::T_MICRO) / 2.0 - 2.0, theme::T_MICRO, theme::c(if black(p) { theme::FG_3 } else { theme::FG_2 }));
             }
         }
@@ -188,7 +188,7 @@ fn value(s: &str) -> Div {
 }
 const FIELDS: [(&str, &str, bool); 3] = [("Start", "5.1.1", true), ("End", "9.1.1", true), ("Length", "4.0.0 bars", false)];
 
-fn panel_box() -> Div { div().flex().flex_col().gap(theme::sp(2.)).p(theme::sp(3.)).w(px(theme::W_SIDE)).flex_none().bg(theme::c(theme::FILL_1_SOLID)).rounded(px(theme::R2)) }
+fn panel_box() -> Div { div().flex().flex_col().gap(theme::sp(2.)).p(theme::sp(3.)).w(px(theme::W_SIDE)).flex_none().bg(theme::c(theme::FILL_2_SOLID)).rounded(px(theme::R2)) }
 fn tabs_text() -> Div {
     div().flex().gap(theme::sp(1.)).child(chip("Settings", true)).child(chip("Notes", false)).child(chip("Tools", false))
 }
@@ -234,7 +234,7 @@ fn panel(look: PanelLook) -> AnyElement {
             let item = |s: &str, lit: bool| div().flex().items_center().justify_center().h(px(theme::H_CTL)).w_full().rounded(px(theme::R2))
                 .bg(theme::c(if lit { theme::FILL_4 } else { theme::FILL_2 })).text_size(px(theme::T_MICRO)).text_color(theme::c(theme::FG)).child(s.to_string());
             div().flex().gap(theme::sp(3.))
-                .child(div().flex().flex_col().gap(theme::sp(1.)).p(theme::sp(1.)).w(px(theme::H_TRACK * 0.75)).flex_none().bg(theme::c(theme::FILL_1_SOLID)).rounded(px(theme::R2))
+                .child(div().flex().flex_col().gap(theme::sp(1.)).p(theme::sp(1.)).w(px(theme::H_TRACK * 0.75)).flex_none().bg(theme::c(theme::FILL_2_SOLID)).rounded(px(theme::R2))
                     .child(item("Clip", true)).child(item("Notes", false)).child(item("Tools", false)).child(item("Loop", false)).child(item("Lock", false)))
                 .child(div().flex().flex_col().justify_center().child(words("Folded: the roll gets the room; a click opens the panel on that tab.", theme::FG_2, theme::T_XS)))
                 .into_any_element()
@@ -244,7 +244,7 @@ fn panel(look: PanelLook) -> AnyElement {
             let line = |l: &str, v: &str| div().flex().items_center().gap(theme::sp(2.)).h(px(theme::H_CTL_XS))
                 .child(div().w(px(theme::H_TRACK * 0.75)).flex_none().child(words(l, theme::FG_3, theme::T_XS)))
                 .child(div().flex().items_center().h(px(theme::H_CTL_XS)).px(theme::sp(1.5)).rounded(px(theme::R1)).bg(theme::c(theme::PAGE)).child(words(v, theme::FG, theme::T_XS)));
-            div().flex().flex_col().gap(theme::sp(0.5)).p(theme::sp(2.)).w(px(theme::W_SIDE * 0.6)).flex_none().bg(theme::c(theme::FILL_1_SOLID)).rounded(px(theme::R2))
+            div().flex().flex_col().gap(theme::sp(0.5)).p(theme::sp(2.)).w(px(theme::W_SIDE * 0.6)).flex_none().bg(theme::c(theme::FILL_2_SOLID)).rounded(px(theme::R2))
                 .child(div().flex().gap(theme::sp(2.)).child(words("Settings", theme::FG, theme::T_XS)).child(words("Notes", theme::FG_3, theme::T_XS)).child(words("Tools", theme::FG_3, theme::T_XS)))
                 .child(line("Start", "5.1.1")).child(line("End", "9.1.1")).child(line("Length", "4.0.0"))
                 .child(words("16 notes · test tone · right-click a field to Set", theme::FG_3, theme::T_MICRO))
@@ -254,7 +254,7 @@ fn panel(look: PanelLook) -> AnyElement {
             // Values only, 2 x 2, each field carrying its tiny label inside.
             let f = |l: &str, v: &str| div().flex().flex_col().justify_center().w(px(theme::H_TRACK * 1.25)).h(px(theme::H_CTL)).px(theme::sp(1.5)).rounded(px(theme::R1)).bg(theme::c(theme::PAGE))
                 .child(words(l, theme::FG_3, theme::T_MICRO)).child(words(v, theme::FG, theme::T_XS));
-            div().flex().flex_col().gap(theme::sp(1.)).p(theme::sp(2.)).flex_none().bg(theme::c(theme::FILL_1_SOLID)).rounded(px(theme::R2))
+            div().flex().flex_col().gap(theme::sp(1.)).p(theme::sp(2.)).flex_none().bg(theme::c(theme::FILL_2_SOLID)).rounded(px(theme::R2))
                 .child(div().flex().gap(theme::sp(1.)).child(f("Start", "5.1.1")).child(f("End", "9.1.1")))
                 .child(div().flex().gap(theme::sp(1.)).child(f("Length", "4.0.0")).child(f("Notes", "16")))
                 .into_any_element()
@@ -265,7 +265,7 @@ fn panel(look: PanelLook) -> AnyElement {
             let toggle = |s: &str, on: bool| div().flex().items_center().h(px(theme::H_CTL_XS)).px(theme::sp(1.5)).rounded(px(theme::R1))
                 .bg(theme::c(if on { theme::FILL_4 } else { theme::FILL_2 })).child(words(s, theme::FG, theme::T_XS));
             let line = |l: &str, v: &str| div().flex().items_center().justify_between().h(px(theme::H_CTL_XS)).child(words(l, theme::FG_3, theme::T_XS)).child(words(v, theme::FG, theme::T_XS));
-            div().flex().flex_col().gap(theme::sp(1.)).p(theme::sp(2.)).w(px(theme::W_SIDE * 0.55)).flex_none().bg(theme::c(theme::FILL_1_SOLID)).rounded(px(theme::R2))
+            div().flex().flex_col().gap(theme::sp(1.)).p(theme::sp(2.)).w(px(theme::W_SIDE * 0.55)).flex_none().bg(theme::c(theme::FILL_2_SOLID)).rounded(px(theme::R2))
                 .child(div().flex().gap(theme::sp(3.)).child(tab("Settings", true)).child(tab("Notes", false)).child(tab("Tools", false)))
                 .child(line("Start", "5.1.1")).child(line("End", "9.1.1")).child(line("Length", "4.0.0"))
                 .child(div().flex().gap(theme::sp(1.)).child(toggle("Loop", false)).child(toggle("Lock", false)))
@@ -274,7 +274,7 @@ fn panel(look: PanelLook) -> AnyElement {
         PanelLook::Narrow => {
             // A 96 pt column: label over value, stacked.
             let f = |l: &str, v: &str| div().flex().flex_col().child(words(l, theme::FG_3, theme::T_MICRO)).child(words(v, theme::FG, theme::T_XS));
-            div().flex().flex_col().gap(theme::sp(1.5)).p(theme::sp(2.)).w(px(theme::H_TRACK * 1.5)).flex_none().bg(theme::c(theme::FILL_1_SOLID)).rounded(px(theme::R2))
+            div().flex().flex_col().gap(theme::sp(1.5)).p(theme::sp(2.)).w(px(theme::H_TRACK * 1.5)).flex_none().bg(theme::c(theme::FILL_2_SOLID)).rounded(px(theme::R2))
                 .child(words("Settings ▾", theme::FG, theme::T_XS))
                 .child(f("Start", "5.1.1")).child(f("End", "9.1.1")).child(f("Length", "4.0.0"))
                 .child(words("Loop · Lock", theme::FG_2, theme::T_XS)).child(words("16 notes", theme::FG_3, theme::T_MICRO))
@@ -285,7 +285,7 @@ fn panel(look: PanelLook) -> AnyElement {
             let f = |l: &str, v: &str| div().flex().items_center().gap(theme::sp(1.)).child(words(l, theme::FG_3, theme::T_XS))
                 .child(div().flex().items_center().h(px(theme::H_CTL_XS)).px(theme::sp(1.5)).rounded(px(theme::R1)).bg(theme::c(theme::PAGE)).child(words(v, theme::FG, theme::T_XS)));
             let sep = || div().w(px(theme::LINE_W)).h(px(theme::H_CTL_XS)).bg(theme::c(theme::FILL_3));
-            div().flex().items_center().gap(theme::sp(3.)).h(px(theme::H_CTL)).px(theme::sp(2.)).flex_none().bg(theme::c(theme::FILL_1_SOLID)).rounded(px(theme::R2))
+            div().flex().items_center().gap(theme::sp(3.)).h(px(theme::H_CTL)).px(theme::sp(2.)).flex_none().bg(theme::c(theme::FILL_2_SOLID)).rounded(px(theme::R2))
                 .child(words("Bass line", theme::FG, theme::T_XS)).child(sep())
                 .child(f("Start", "5.1.1")).child(f("End", "9.1.1")).child(f("Length", "4.0.0")).child(sep())
                 .child(words("Loop", theme::FG_2, theme::T_XS)).child(words("Lock", theme::FG_2, theme::T_XS)).child(sep())
@@ -351,14 +351,14 @@ fn paint_fresh(d: Fresh, b: Bounds<Pixels>, window: &mut Window, cx: &mut App) {
         let y = y_of(p);
         match d {
             Fresh::Pills | Fresh::Bold => if black(p) { block(window, gx, y, gw, row, theme::c(theme::SUNK)) },
-            Fresh::Heat => block(window, gx, y + row - 1.0, gw, 1.0, theme::c(theme::FILL_1)),
+            Fresh::Heat => block(window, gx, y + row - 1.0, gw, 1.0, theme::c(theme::FILL_2)),
             Fresh::Caps => if black(p) { block(window, gx, y, gw, row, with_a(mix_col(track, theme::EDGE.rgb, 0.85), 0.5)) },
             Fresh::Mono => if black(p) { block(window, gx, y, gw, row, theme::c(theme::SUNK_SOLID)) },
         }
     }
     for k in 0..=16 {
         let x = x_of(k as f32).round();
-        let c = if k % 4 == 0 { theme::FILL_4 } else { theme::FILL_1 };
+        let c = if k % 4 == 0 { theme::FILL_4 } else { theme::FILL_2 };
         block(window, x, gy, 1.0, gb - gy, theme::c(c));
     }
 
@@ -400,7 +400,7 @@ fn paint_fresh(d: Fresh, b: Bounds<Pixels>, window: &mut Window, cx: &mut App) {
     }
 
     // Ruler.
-    block(window, ox, oy, w, RULER, theme::c(theme::FILL_1_SOLID));
+    block(window, ox, oy, w, RULER, theme::c(theme::FILL_2_SOLID));
     block(window, ox, oy + RULER - 1.0, w, 1.0, theme::c(theme::EDGE));
     for bar in 0..4 {
         let x = x_of(bar as f32 * 4.0).round();
@@ -527,7 +527,7 @@ fn glyph(g: Glyph, ink: theme::Col) -> AnyElement {
 }
 
 fn lane_bar(look: usize) -> AnyElement {
-    let bar = || div().flex().items_center().gap(theme::sp(1.)).h(px(theme::H_CTL)).px(theme::sp(2.)).bg(theme::c(theme::FILL_1_SOLID)).w(px(theme::H_TRACK * 15.5));
+    let bar = || div().flex().items_center().gap(theme::sp(1.)).h(px(theme::H_CTL)).px(theme::sp(2.)).bg(theme::c(theme::FILL_2_SOLID)).w(px(theme::H_TRACK * 15.5));
     let dot = |on: bool| div().size(theme::sp(1.5)).flex_none().rounded(theme::round(6.0)).bg(theme::c(if on { theme::ACCENT } else { theme::FILL_3 }));
     let item = |g: Glyph, s: &str, lit: bool| div().flex().items_center().gap(theme::sp(1.)).h(px(theme::H_CTL_SM)).px(theme::sp(2.)).rounded(px(theme::R1))
         .bg(theme::c(if lit { theme::FILL_4 } else { theme::FILL_2 })).child(glyph(g, if lit { theme::FG } else { theme::FG_2 })).child(words(s, theme::FG, theme::T_XS));
@@ -621,7 +621,7 @@ fn paint_pick(o: Pick, b: Bounds<Pixels>, window: &mut Window, cx: &mut App) {
     let beat_w = gw / 16.0; // ds-ok: four bars of four beats
     let x_of = |beat: f32| gx + beat * beat_w;
     block(window, ox, oy, w, h, theme::c(theme::PAGE));
-    let faint = theme::c(theme::FILL_1); // a band a step over the page, as the arrangement's zebra
+    let faint = theme::c(theme::FILL_2); // a band a step over the page, as the arrangement's zebra
 
     // Bands first (beats or bars every other one lighter), then rows, then the lines down the grid.
     match o.lines {
@@ -634,7 +634,7 @@ fn paint_pick(o: Pick, b: Bounds<Pixels>, window: &mut Window, cx: &mut App) {
         let c_row = p.rem_euclid(12) == 0;
         match o.lines {
             Lines::Now | Lines::BeatZebra => {
-                block(window, gx, y + row - 1.0, gw, 1.0, theme::c(theme::FILL_1));
+                block(window, gx, y + row - 1.0, gw, 1.0, theme::c(theme::FILL_2));
                 if c_row { block(window, gx, y + row - 1.0, gw, 1.0, theme::c(theme::FILL_2)); }
             }
             Lines::BlackRows | Lines::BarZebra => {
@@ -652,11 +652,11 @@ fn paint_pick(o: Pick, b: Bounds<Pixels>, window: &mut Window, cx: &mut App) {
         let x = (gx + k as f32 * beat_w / 4.0).round(); // ds-ok: four sixteenths a beat
         let (bar, beat) = (k % 16 == 0, k % 4 == 0); // ds-ok: sixteenths a bar, a beat
         let c = match o.lines {
-            Lines::Now | Lines::BlackRows => Some(if bar { theme::c(theme::FILL_4) } else if beat { theme::c(theme::FILL_2) } else { theme::c(theme::FILL_1) }),
-            Lines::BeatZebra => if bar { Some(theme::c(theme::FILL_4)) } else if beat { None } else { Some(theme::c(theme::FILL_1)) },
-            Lines::BarZebra => if bar { Some(theme::c(theme::FILL_3)) } else if beat { Some(theme::c(theme::FILL_1)) } else { None },
-            Lines::Soft => Some(if bar { theme::c(theme::FILL_3) } else if beat { theme::c(theme::FILL_1) } else { theme::ca(theme::WHITE, 0.02) }), // ds-ok: barely there
-            Lines::Logic => Some(if bar { theme::c(theme::EDGE) } else if beat { theme::c(theme::FILL_2) } else { theme::c(theme::FILL_1) }),
+            Lines::Now | Lines::BlackRows => Some(if bar { theme::c(theme::FILL_4) } else if beat { theme::c(theme::FILL_2) } else { theme::c(theme::FILL_2) }),
+            Lines::BeatZebra => if bar { Some(theme::c(theme::FILL_4)) } else if beat { None } else { Some(theme::c(theme::FILL_2)) },
+            Lines::BarZebra => if bar { Some(theme::c(theme::FILL_3)) } else if beat { Some(theme::c(theme::FILL_2)) } else { None },
+            Lines::Soft => Some(if bar { theme::c(theme::FILL_3) } else if beat { theme::c(theme::FILL_2) } else { theme::ca(theme::WHITE, 0.02) }), // ds-ok: barely there
+            Lines::Logic => Some(if bar { theme::c(theme::EDGE) } else if beat { theme::c(theme::FILL_2) } else { theme::c(theme::FILL_2) }),
         };
         if let Some(c) = c { block(window, x, gy, 1.0, gb - gy, c); }
     }
@@ -693,7 +693,7 @@ fn paint_pick(o: Pick, b: Bounds<Pixels>, window: &mut Window, cx: &mut App) {
     }
 
     // Ruler.
-    block(window, ox, oy, w, P2_RULER, theme::c(theme::FILL_1_SOLID));
+    block(window, ox, oy, w, P2_RULER, theme::c(theme::FILL_2_SOLID));
     block(window, ox, oy + P2_RULER - 1.0, w, 1.0, theme::c(theme::EDGE));
     for bar in 0..4 { // ds-ok: four bars
         let x = x_of(bar as f32 * 4.0).round(); // ds-ok: beats a bar

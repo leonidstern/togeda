@@ -17,7 +17,7 @@ pub(super) fn paint_picture(window: &mut Window, cx: &mut App, p: &PictureOv, v:
     let hw = v.lanes_x();
     let (lx, lw) = (ox + hw, (w - hw).max(0.0));
     // The header: the picture's white line down its edge (Picture.tsx `strip`), then a line per thing.
-    window.paint_quad(fill(rect(ox, y, hw, p.h), hex(theme::FILL_1_SOLID)));
+    window.paint_quad(fill(rect(ox, y, hw, p.h), hex(theme::FILL_2_SOLID)));
     window.paint_quad(fill(rect(ox, y, 3.0, p.h), hex(theme::FG)));
     let cut_w = pr::cut_w(&p.cut);
     let lines: Vec<Option<pr::Part>> = p.lines.iter().map(|l| l.2).collect();
@@ -91,7 +91,7 @@ pub(super) fn paint_picture(window: &mut Window, cx: &mut App, p: &PictureOv, v:
 
     // The lane: the filmstrip from the picture's first frame to its last, a bar over it, the cut marks.
     window.with_content_mask(Some(ContentMask { bounds: rect(lx, y, lw, p.h - 1.0) }), |window| {
-        window.paint_quad(fill(rect(lx, y, lw, p.h - 1.0), hex(theme::FILL_1_SOLID)));
+        window.paint_quad(fill(rect(lx, y, lw, p.h - 1.0), hex(theme::FILL_2_SOLID)));
         // The overlay's x values are the canvas's own (no origin); the canvas sits at `ox` in the window.
         let (s_x, e_x) = (ox + p.s_x, ox + p.e_x);
         let (x0, x1) = (s_x.max(lx - 2.0), e_x.min(lx + lw + 2.0));

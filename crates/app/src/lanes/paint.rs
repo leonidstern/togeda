@@ -119,7 +119,7 @@ pub fn picker(window: &mut Window, cx: &mut App, r: &RowFrame, mode: &str, x: f3
 
 /// The header of a lane in its own row (top-left (x, y), `h` tall): its color strip, name, and Read, Off and Hide.
 pub fn own_header(window: &mut Window, cx: &mut App, r: &RowFrame, x: f32, y: f32, w: f32, h: f32, color: gpui::Hsla) {
-    boxed(window, bounds(x, y, w, h), theme::c(theme::FILL_1_SOLID), None);
+    boxed(window, bounds(x, y, w, h), theme::c(theme::FILL_2_SOLID), None);
     boxed(window, bounds(x, y, 3.0, h), color, None);
     // The full name, wrapped to two lines between words (no hover-only text).
     let lines = crate::session_view::paint::wrap(window, &r.label, theme::T_XS, false, 86.0, 2);

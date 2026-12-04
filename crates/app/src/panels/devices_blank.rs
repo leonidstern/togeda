@@ -258,7 +258,7 @@ impl DevicePanel {
         let foot = div().flex().flex_none().items_center().gap(theme::sp(1.)).p(theme::sp(1.5)).border_t_1().border_color(crate::kit::line::clear()).relative().child(crate::kit::line::edge(crate::kit::line::Side::Top))
             .child(div().flex_1().min_w_0().overflow_hidden().child(field))
             .child(send);
-        Some(div().id("fx-blank").flex().flex_col().flex_none().w(px(BLANK_W)).h_full().overflow_hidden().bg(theme::c(theme::FILL_1))
+        Some(div().id("fx-blank").flex().flex_col().flex_none().w(px(BLANK_W)).h_full().overflow_hidden().bg(theme::c(theme::FILL_2))
             .child(title).child(msgs).child(foot).into_any_element())
     }
 }

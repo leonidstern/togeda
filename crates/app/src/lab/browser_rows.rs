@@ -36,9 +36,9 @@ fn fill_of(o: O, st: St) -> Option<Hsla> {
         (O::R1, St::Hover) => Some(theme::ca(theme::WHITE, 0.04)), // ds-ok: the kit ListRow's hover
         (O::R2, St::Rest) => Some(theme::c(theme::FILL_3)),
         (O::R2, St::Hover) => Some(lift(theme::FILL_3, 0.04)), // ds-ok: one subtle step
-        (O::R3, St::Rest) | (O::R4, St::Rest) => Some(theme::c(theme::FILL_1)),
+        (O::R3, St::Rest) | (O::R4, St::Rest) => Some(theme::c(theme::FILL_2)),
         (O::R3, St::Selected) => Some(theme::c(theme::FILL_4)),
-        (O::R3, St::Hover) | (O::R4, St::Hover) => Some(lift(theme::FILL_1, 0.03)), // ds-ok: one subtle step
+        (O::R3, St::Hover) | (O::R4, St::Hover) => Some(lift(theme::FILL_2, 0.03)), // ds-ok: one subtle step
         (O::R4, St::Selected) => Some(theme::c(theme::FILL_3)),
         (O::R5, St::Rest) => Some(theme::c(theme::FILL_2)),
         (O::R5, St::Selected) => Some(theme::c(theme::FILL_3)),
@@ -119,7 +119,7 @@ fn head(title: &str) -> Div {
 }
 
 fn panel(on: usize, body: Div) -> Div {
-    div().w(px(theme::W_BROWSER)).flex_none().flex().flex_col().bg(theme::c(theme::FILL_1)).border_r_1().border_color(theme::c(theme::EDGE))
+    div().w(px(theme::W_BROWSER)).flex_none().flex().flex_col().bg(theme::c(theme::FILL_2)).border_r_1().border_color(theme::c(theme::EDGE))
         .child(top(on)).child(body.px(theme::sp(2.)).pt(theme::sp(2.)).pb(theme::sp(4.)))
 }
 

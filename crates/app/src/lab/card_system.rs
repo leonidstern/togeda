@@ -280,8 +280,8 @@ fn control(c: C, w: f32, h: f32) -> AnyElement {
             .child(words(n, fg3())).child(words(v, fg()))).into_any_element(),
         C::H(n) => div().relative().w(px(w)).h(px(h)).flex().items_end().px(theme::sp(0.5))
             .child(micro(n, fg2()).font_weight(FontWeight::MEDIUM))
-            .child(crate::kit::groove::edge(crate::kit::groove::Side::Bottom)).into_any_element(),
-        C::Pg(n, of) => center().px(theme::sp(0.5)).child(div().w_full().h(px(theme::H_CTL_SM)).flex().items_center().gap(theme::sp(0.5)).rounded(px(theme::R1)).bg(theme::c(theme::FILL_1))
+            .child(crate::kit::line::edge(crate::kit::line::Side::Bottom)).into_any_element(),
+        C::Pg(n, of) => center().px(theme::sp(0.5)).child(div().w_full().h(px(theme::H_CTL_SM)).flex().items_center().gap(theme::sp(0.5)).rounded(px(theme::R1)).bg(theme::c(theme::FILL_2))
             .child(icon::turned(Icon::Chevron, GLYPH, 90.0).text_color(fg2()))
             .child(words(n, fg()).font_weight(FontWeight::MEDIUM).whitespace_nowrap())
             .child(icon::glyph(Icon::Chevron, GLYPH).text_color(fg2()))
@@ -335,7 +335,7 @@ fn title_bar(name: &str, ex: &Ex) -> gpui::Div {
 
 /// The sound line (surf.rs) or the Look line: ‹ name ▾ › on fill-1.
 fn line(prefix: Option<&str>, name: &str) -> gpui::Div {
-    div().flex().flex_none().items_center().gap(theme::sp(0.5)).h(theme::sp(5.)).bg(theme::c(theme::FILL_1))
+    div().flex().flex_none().items_center().gap(theme::sp(0.5)).h(theme::sp(5.)).bg(theme::c(theme::FILL_2))
         .child(icon::turned(Icon::Chevron, GLYPH, 90.0).text_color(fg2()))
         .when_some(prefix, |d, p| d.child(words(p, fg3())))
         .child(words(name, fg()).flex_1().min_w_0().whitespace_nowrap())
@@ -346,7 +346,7 @@ fn line(prefix: Option<&str>, name: &str) -> gpui::Div {
 /// The foot; a card under 4 units shows Plug-in Window as its glyph, so the look's source fits beside it.
 fn foot(ft: Foot, narrow: bool) -> gpui::Div {
     let bar = div().relative().flex().flex_none().items_center().gap(theme::sp(1.)).h(px(theme::H_CTL_SM)).px(theme::sp(1.5))
-        .child(crate::kit::groove::edge(crate::kit::groove::Side::Top));
+        .child(crate::kit::line::edge(crate::kit::line::Side::Top));
     match ft {
         Foot::Count(s) => bar.child(if narrow { div().flex().flex_none().items_center().justify_center().size(px(theme::H_CTL_XS)).rounded(px(theme::R1)).bg(theme::c(theme::FILL_3))
                 .child(icon::glyph(Icon::Plug, GLYPH).text_color(fg())) } else { tiny("Plug-in Window", false) }).child(div().flex_1()).child(words(s, fg3()).whitespace_nowrap()),
@@ -540,7 +540,7 @@ fn cards(list: Vec<(&'static str, Spec, Ex)>) -> Vec<AnyElement> { list.into_ite
 
 /// A box of small words (a look file, a list).
 fn text_box(lines: &[&str], w: f32) -> AnyElement {
-    div().flex().flex_col().flex_none().w(px(w)).p(theme::sp(2.)).rounded(px(theme::R2)).bg(theme::c(theme::FILL_1))
+    div().flex().flex_col().flex_none().w(px(w)).p(theme::sp(2.)).rounded(px(theme::R2)).bg(theme::c(theme::FILL_2))
         .children(lines.iter().map(|l| div().text_size(px(theme::T_XS)).line_height(px(LEAD + 2.0)).text_color(if l.starts_with('#') { fg3() } else { fg2() }).child(l.to_string()))) // ds-ok: a code line's leading
         .into_any_element()
 }
@@ -561,7 +561,7 @@ fn menu(rows: &[(&str, bool, bool)], w: f32) -> AnyElement {
 fn chat() -> AnyElement {
     let bubble = |s: &str, mine: bool| div().flex().when(mine, |d| d.justify_end()).child(div().max_w(px(U * 4.)).px(theme::sp(2.)).py(theme::sp(1.5)).rounded(px(theme::R2))
         .bg(theme::c(if mine { theme::FILL_3 } else { theme::FILL_2 })).text_size(px(theme::T_XS)).line_height(px(LEAD)).text_color(fg()).child(s.to_string()));
-    div().flex().flex_col().flex_none().w(px(theme::W_SIDE)).h(px(BODY_H * U + U * 1.25)).rounded(px(theme::R2)).bg(theme::c(theme::FILL_1)).overflow_hidden()
+    div().flex().flex_col().flex_none().w(px(theme::W_SIDE)).h(px(BODY_H * U + U * 1.25)).rounded(px(theme::R2)).bg(theme::c(theme::FILL_2)).overflow_hidden()
         .child(div().flex().items_center().gap(theme::sp(1.)).h(px(theme::H_CTL)).px(theme::sp(2.)).bg(theme::c(theme::FILL_2))
             .child(words("Chat", fg()).font_weight(FontWeight::MEDIUM)).child(div().flex_1()).child(words("Only EQ ×", fg2())))
         .child(div().flex().flex_col().flex_1().gap(theme::sp(2.)).p(theme::sp(2.))
@@ -578,7 +578,7 @@ fn chat() -> AnyElement {
 
 /// Edit Look's tray: what isn't on the card and the controls a slot can be (AD).
 fn tray() -> AnyElement {
-    let row = |s: &str, lit: bool| div().flex().items_center().h(px(theme::H_CTL_XS)).px(theme::sp(1.5)).rounded(px(theme::R1)).bg(theme::c(if lit { theme::FILL_3 } else { theme::FILL_1 }))
+    let row = |s: &str, lit: bool| div().flex().items_center().h(px(theme::H_CTL_XS)).px(theme::sp(1.5)).rounded(px(theme::R1)).bg(theme::c(if lit { theme::FILL_3 } else { theme::FILL_2 }))
         .text_size(px(theme::T_XS)).text_color(if lit { fg() } else { fg2() }).child(s.to_string());
     let chip = |s: &str, lit: bool| div().flex().items_center().h(px(theme::H_CTL_XS)).px(theme::sp(1.5)).rounded(px(theme::R1)).bg(theme::c(if lit { theme::FILL_4 } else { theme::FILL_3 }))
         .text_size(px(theme::T_XS)).text_color(fg()).child(s.to_string());

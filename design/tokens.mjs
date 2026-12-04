@@ -96,7 +96,7 @@ function themeCols(th) {
     edge: dark ? ok(th.page <= 23 ? Math.max(0, th.page - 22.73) : th.page * 0.6, th.tint * 0.5, th.hue) : ok(th.page - 26, th.tint, th.hue),
     page, float: ok(th.float, th.tint, th.hue), white: dark ? "oklch(100.00% 0 0.0)" : ok(16, th.tint, th.hue),
     label: th.label ?? val(T.color.label), "on-accent": th["on-accent"] ?? val(T.color["on-accent"]),
-    well: ok(dark ? Math.max(0, th.page - 5) : Math.min(100, th.page + 3.5), th.tint, th.hue), accent: th.accent, "sel-time": th.sel,
+    accent: th.accent, "sel-time": th.sel,
     insert: dark ? val(T.color.insert) : "oklch(62.00% 0.1300 230.0)",
   };
   for (const w of ["level", "fade-handle", "warning", "danger"]) if (th[w]) plain[w] = th[w];

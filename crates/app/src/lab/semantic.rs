@@ -9,7 +9,7 @@ fn small(s: impl Into<String>) -> gpui::Div {
 }
 fn named(name: &str, what: impl Into<String>) -> gpui::Div {
     div().w(px(theme::P_PANEL_SM)).flex_none().flex().flex_col()
-        .child(div().text_style(theme::TS_NAME).text_color(theme::c(theme::FG)).child(name.to_string()))
+        .child(div().text_style(theme::TS_LABEL).text_color(theme::c(theme::FG)).child(name.to_string()))
         .child(small(what))
 }
 
@@ -17,7 +17,7 @@ pub fn text_styles(lab: &mut Lab, _: &mut Window, _: &mut Context<Lab>) -> AnyEl
     use theme::*;
     let mut col = div().flex().flex_col().gap(px(SPACE_GAP));
     for (n, t, what) in [("body", TS_BODY, "sentences"),
-        ("name", TS_NAME, "a track, plug-in or clip's name"), ("label", TS_LABEL, "a field's label and value"), ("caption", TS_CAPTION, "small notes")] {
+        ("label", TS_LABEL, "a name, a field's label and value"), ("caption", TS_CAPTION, "small notes")] {
         say(lab, format!("Text styles · {n} · {} px · {} · lead {}", t.size, if t.medium { "Medium" } else { "Regular" }, t.lead));
         col = col.child(div().flex().items_start().gap(px(SPACE_GAP))
             .child(named(n, format!("{} px · {} · lead {} · {what}", t.size, if t.medium { "Medium" } else { "Regular" }, t.lead)))
@@ -45,7 +45,7 @@ pub fn spacing(lab: &mut Lab, _: &mut Window, _: &mut Context<Lab>) -> AnyElemen
         boxes = boxes.child(div().flex().flex_col().gap(px(SPACE_TIGHT)).child(named(n, format!("{v} px · {what}")))
             .child(div().w(px(P_PANEL_SM)).flex().flex_col().gap(px(SPACE_GAP)).p(px(v)).rounded(px(R2)).bg(theme::c(FLOAT))
                 .border_1().border_color(crate::kit::line::outline())
-                .child(div().text_style(TS_NAME).child("Title"))
+                .child(div().text_style(TS_LABEL).child("Title"))
                 .child(div().flex().justify_end().gap(px(SPACE_GAP)).children((0..2).map(|_| div().w(px(P_NUM)).h(px(H_CTL)).rounded(px(R2)).bg(theme::c(FILL_3)))))));
     }
     div().flex().flex_col().gap(px(SPACE_SECTION))

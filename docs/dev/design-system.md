@@ -1,7 +1,7 @@
 # Design system
 
 One look for Togeda everywhere: the web app (`web/src`) and the native Mac editor in Rust and GPUI (`crates/app`).
-These are Leo's rules (2026-10-27 to 2026-12-01, CLAUDE.md "UI rules"); this page is the short form every screen
+These are Leo's rules (2026-10-27 to 2026-12-04, CLAUDE.md "UI rules"); this page is the short form every screen
 follows, and `node .github/ds-check.mjs` (run in CI's `changes` job) fails a change that leaves it.
 
 ## Where the values live
@@ -40,9 +40,12 @@ offscreen shots, Linux). Keep wide colors for signals that should glow; track co
    Mac's own (`kit::menu::pop`, Leo 2026-12-01); their items still come from the kit's `MenuItem`.
 3. **Hard and soft surfaces, few colors** (Leo 2026-12-01). Hard surfaces are solid: `page`, `float` (menus,
    pop-ups, sheets) and `edge` (black lines). Everything in the flow is soft, white at an opacity over what it sits
-   on: `fill-1` to `fill-4` (4, 8, 12, 20 %), `sunk` (black 20 %), text `fg`, `fg-2`, `fg-3` (88, 60, 36 %). So a part
-   one level deeper comes out a step lighter by itself. A part drawn over other content (the canvas, absolute or
-   pinned rows, GPUI painting) uses the solid twins (`fill-1-solid` …): soft there would let what's under it through.
+   on: `fill-2` to `fill-4` (8, 12, 20 %), `sunk` (black 20 %), text `fg`, `fg-2`, `fg-3` (88, 60, 36 %). So a part
+   one level deeper comes out a step lighter by itself. Two greys hold a screen together (Leo 2026-12-04, grey option 7,
+   "two greys: frame and work"): the **frame** is `fill-2` (the browser, toolbar, track headers, ruler, the mixer) and
+   the **work** is fill-2 twice (`fill-2-twice-solid`, and `well` the same: slots, the waveform well, the clip
+   editor). There is no `fill-1` any more: it was a third grey for the browser and the ruler. A part drawn over other content (the canvas, absolute or
+   pinned rows, GPUI painting) uses the solid twins (`fill-2-solid` …): soft there would let what's under it through.
    Blue (`accent`) means on or selected, nothing else. `level` (green) for meters, `warning` (amber) for problems and
    the squash meter, `danger` (red) for problems and End/Leave/Stop Hosting on Session. A track's color on its own
    things; people take the track colors by their color index (no palette of their own). Leo's track palette stays:
@@ -51,13 +54,17 @@ offscreen shots, Linux). Keep wide colors for signals that should glow; track co
    (Leo 2026-12-01). A new track color must pass that too.
 4. **Square and compact, like Ableton Live.** Corners 1 px for small parts (20 px tall and under) and 2 px for
    controls, menus, sheets, cards and clips; round only avatars, dots and radios (`theme::round(d)` in GPUI). Control
-   heights from the tokens: 18, 22, 28, 32; segments 24; bars 40; toolbar 52; ruler and the bars level with it 56;
-   timeline rows 64.
+   heights from the tokens, compact as in Live (Leo 2026-12-03, "shrink inputs like live"): `ctl` 20 (fields, buttons,
+   pickers, segments; a segment's items 2 px in), `ctl-sm` 16, `ctl-xs` 14; bars 40; toolbar 52; ruler 36; timeline
+   rows 64. Controls' words are 11, small ones 10.
 5. **Type.** One font: Inter on every system (Leo 2026-12-02, "i like chromium inter best", replacing SF Pro
    Display), bundled with the app and the web. The web's `--font-sans` and the native `theme::font_family()` pick the
-   same; never name another font. Six sizes: 10, 11, 12, 13 (body), 15
-   (titles), 22, and 7 (`nano`) only for a name drawn inside a piano-roll note. Line height 1.35 (GPUI's own default, 1.618, is too loose: the root sets `theme::LEADING`). Regular
-   (400) and Medium (500) only, never Semibold or Bold. Numbers (Leo 2026-12-03, "use tabular numbers, do apple
+   same; never name another font. The app has four sizes (Leo 2026-12-04, "text size a)"): `T_NANO` 8 only for a name
+   inside a piano-roll note, `T_MICRO` 10 for small words, `T_XS` 11 for everything else, `T_BASE` 13 for titles and the
+   big displays; 12, 15 and 22 (`T_SM`, `T_TITLE`, `T_DISPLAY`) are the web pages' only. Line height 1.35 (GPUI's own
+   default, 1.618, is too loose: the root sets `theme::LEADING`). One weight (Leo 2026-12-04, "no bold", "add weight
+   only with color"): Regular (400) everywhere in the app; emphasis is a color step (`fg-2` → `fg`), never Medium or
+   Bold. The web pages still allow Medium, never Semibold or Bold. Numbers (Leo 2026-12-03, "use tabular numbers, do apple
    tricks for fonts and numbers"): every text has Inter's tabular digits (`tnum`, `theme::features()`), so a changing
    or stacked number (counter, dB, pan, BPM, track numbers, counts, times) never shifts; a window root sets them with
    `.ui_type()` (family and features) and painted text with `theme::ui_font()`, never its own `font_family` or
@@ -65,9 +72,10 @@ offscreen shots, Linux). Keep wide colors for signals that should glow; track co
    `editor_core::typo::signed` / `minus`, never format's `{:+}`.
 6. **Lines.** Every line is 1 pt (Leo 2026-12-04, "everything 1pt") except grid lines, which are hairlines (one device
    pixel; Leo 2026-12-04, "lines can be hairline"), in a line token, drawn through `kit::line`
-   (screens never paint a line or a border color of their own):
-   - **edge** (`line-edge`; `line::edge_h/v`, `edge_color()`): between regions, the toolbar's foot, the Detail View's
-     top. Not where two fills already part (the browser and the headers, the overview's corner).
+   (screens never paint a line or a border color of their own; `kit::groove` is gone, it was the old name):
+   - **edge** (`line-edge`; `line::edge_h`, `line::edges()`, `edge_color()`): between regions, the toolbar's foot, the
+     Detail View's top (a one-device-pixel hair on its solid side). Not where two fills already part (the browser and
+     the headers, the overview's corner, the arrangement's headers and lanes).
    - **groove** (`line-dark` over `line-light`; `line::h`, `line::edge(side)`): dividers inside a panel and between
      track rows; across it is a dark half point over a light half point, down (`line::v`) the dark alone, stopping
      short of the lines across it so every crossing is one color (Leo 2026-12-03, pick 3 of the crossing options).
@@ -77,7 +85,7 @@ offscreen shots, Linux). Keep wide colors for signals that should glow; track co
    - **outline** (`line-outline`; `line::outline()`): only a field inside a well. Controls have no outlines (Live):
      only focus (the accent ring), a warning (`warning`) and danger keep an edge.
    - **marks**: the playhead (white), insert line and drop marks (the accent), and icons (`svg.icon.stroke`).
-   The well is one step below the page in every theme. No line where nothing differs on its two sides (under Main
+   The well is the work grey (rule 3) in every theme. No line where nothing differs on its two sides (under Main
    over empty space). ds-check fails 2 pt borders, other border colors, black at an opacity and device-pixel lines
    outside the kit; a fill that is not a line says why with `ds-ok`. The lab's Lines page shows each role.
 7. **Full text, nothing on hover only.** Labels show their whole text; long names wrap to two lines between words
@@ -86,15 +94,22 @@ offscreen shots, Linux). Keep wide colors for signals that should glow; track co
    text"): a track or plug-in name in a header, a name inside a button or a box's words stay on one line and end in "…"
    (`glyph::ellipsize`, `Push::shrink`, GPUI's `truncate()`), as Live, Bitwig and Logic do, so a long name never
    moves chips, buttons or rows; the info bar names it whole.
-8. **Words.** Main (never Master) for the main output, project (never song) for what you open and share, the app is
+8. **Session View is one panel** (Leo 2026-12-04, pins 84, 92, 105-107, 111-125): no page between the browser, the
+   tracks, the spare room, the returns and Main. The empty slot grid fills from the last track to the returns, down
+   the scene rows only, with hairlines at its two edges in the tracks' divider color; below the scenes it is plain.
+   Strips are 80 pt and touch, square, with a hairline only between two strips of one box. "+ Track", "+ Return" are
+   heads like a track's; Add Scene is a drawn +. Slot rows part with one dark hair. A return's strip has an Output.
+   Up to 4 returns show in the sends box, 4 to a row.
+
+9. **Words.** Main (never Master) for the main output, project (never song) for what you open and share, the app is
    Togeda (never Togeda Bridge), Output and Input for routing, US spelling (Color, Quantize, canceled), Mac key
    names (Cmd, Option, Shift, Control). Session's Live and Intervals modes on the Session app.
-9. **Shadows.** Two: `pop` (menus, pop-ups) and `sheet`; a chosen segment has none, it is lighter. GPUI:
+10. **Shadows.** Two: `pop` (menus, pop-ups) and `sheet`; a chosen segment has none, it is lighter. GPUI:
    `theme::shadow_pop()` and `shadow_sheet()`, never GPUI's `shadow_lg()` presets.
-10. **One for one.** A GPUI screen ported from the web keeps the web's sizes, words and order; where it differs on
+11. **One for one.** A GPUI screen ported from the web keeps the web's sizes, words and order; where it differs on
     purpose, a comment says why. The two editors are checked side by side when a screen lands.
 
-11. **Roles, not numbers** (Leo 2026-12-04, "do all" on the semantic tokens page FPWDE3g9kL5Rk13hnSvcwY). Tokens come
+12. **Roles, not numbers** (Leo 2026-12-04, "do all" on the semantic tokens page FPWDE3g9kL5Rk13hnSvcwY). Tokens come
     in three layers: seeds (OKLCH seeds per theme, the type scale, the 2 px grid), roles (what a value is for) and parts
     (one control's sizes). Screens read roles and parts only:
     - **States and surfaces**: `hover`, `pressed`, `row-hover`, `zebra` (soft, per theme).
@@ -104,7 +119,7 @@ offscreen shots, Linux). Keep wide colors for signals that should glow; track co
       mark), `veil` (over a muted clip).
     - **Meter zones**: `meter`, `meter-clip`.
     - **Opacities** `theme::O_DISABLED`, `O_DIM`, `O_QUIET`, `O_HOVER`; never `.opacity(0.4)`.
-    - **Text styles** `theme::TS_NAME`, `TS_LABEL` (labels and values), `TS_CAPTION`, `TS_BODY` with
+    - **Text styles** `theme::TS_LABEL` (names, labels and values), `TS_CAPTION`, `TS_BODY` with
       `.text_style()` (size, weight and leading together); a line height is a style's `lead`.
     - **Spacing** `theme::SPACE_INLINE` 2, `TIGHT` 4, `GAP` 8, `SECTION` 16, `ROW_Y`, `PAD_PANEL`;
       the kit uses them, screens move to them as they are touched (`sp()` steps stay legal).
@@ -115,13 +130,19 @@ offscreen shots, Linux). Keep wide colors for signals that should glow; track co
       words sit as far from the top as the buttons from the bottom. ds-check fails other padding on the containers and
       an inset used outside its kind.
     - **Parts** `theme::P_*`: knobs (26, lg 32, box 28, col 56; a card's knob cell is its column less 2 px a side), icons (`theme::ICON` 16, `ICON_LG`
-      20), panels (sm 260, 300, lg 380, sheet 480), columns (label 64, label-lg 112, field 84, num 56) and
+      20), panels (sm 240, 280, lg 340, sheet 440, sheet-lg 780), columns (label 64, label-lg 112, field 84, num 56) and
       the timeline's marks.
     - **Motion** `theme::M_FAST` 150 (a wait shows), `M_BASE` 250 (a launch blinks), `M_SLOW` 400 (a wait stays), `M_PULSE`
       1200 (an agent's edit, a wait's sweep), and **layers** `theme::Z_FLOAT` < `Z_POP` < `Z_SHEET` (deferred priority).
-    - Trimmed the same day (Leo 2026-12-04, "do recs" on the trim list; O_HOVER and T_NANO stay in use): four themes, one state step for Push,
-      three accent washes, four text styles, four motions, three layers, no unused parts. Add a role only when a
-      screen needs it.
+    - Trimmed the same day (Leo 2026-12-04, "do recs" on the trim list; O_HOVER and T_NANO stay in use): one state
+      step for Push, three accent washes, three text styles, four motions, three layers, no unused parts. Add a role
+      only when a screen needs it.
+    - **Themes** (Leo 2026-12-04): a theme is seeds in tokens.json `themes` (mode, neutral hue and tint, page/float
+      lightness, fill steps, text strengths, accent, selected time, track lightness and chroma, and optionally its own
+      track `palette`); tokens.mjs derives every color per theme into theme.rs (`THEMES`, `Col::now`, `track_now`).
+      Five: Graphite (the first, and the web's), Mid Grey, Daylight, High Contrast and Paper (light, warm, its own track
+      palette). A setting of this Mac (Togeda Settings › General › Theme; `TOGEDA_THEME` and shots `--theme` first).
+      Words on track colors are `LABEL`, on the accent `ON_ACCENT`, never PAGE or WHITE.
     - **Type and panels** (Leo 2026-12-04, "text size a)", "do recs"): the app's text is `T_NANO` 8 (inside a
       piano-roll note), `T_MICRO` 10, `T_XS` 11 and `T_BASE` 13; `T_SM`, `T_TITLE` and `T_DISPLAY` are the web pages'
       only (ds-check). Panels sit on `P_PANEL_SM` 240, `P_PANEL` 280 (the browser and side panels), `P_PANEL_LG` 340 and
@@ -161,7 +182,7 @@ each theme).
 
 - GPUI (`crates/app/src`): a `0xRRGGBB` color or `rgb(…)` outside `theme.rs`; `px(<number>)` outside `kit/`;
   `theme::sp()` off whole pixels; a font named anywhere but `theme::font_family()`; `.font_family(` or
-  `.font_features(` outside theme.rs (roots use `.ui_type()`); a format's `{:+}` sign (also in crates/editor_core); a font weight other than NORMAL or MEDIUM; a corner that isn't `R1`, `R2` or
+  `.font_features(` outside theme.rs (roots use `.ui_type()`); a format's `{:+}` sign (also in crates/editor_core); a font weight other than NORMAL (the lab may show others); a corner that isn't `R1`, `R2` or
   `round()`; GPUI's presets (`rounded_md()`, `shadow_lg()`, `text_sm()`, `p_2()`, `gap_4()`); "Master",
   "Togeda Bridge" or British spellings in a string.
 - Web (`web/src`, except the dev pages): Semibold or Bold; corners over 2 px (`rounded-lg`, `rounded-[4px]`,

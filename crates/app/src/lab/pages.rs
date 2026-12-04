@@ -130,11 +130,11 @@ fn colors(lab: &mut Lab, _: &mut Window, _: &mut Context<Lab>) -> AnyElement {
     use theme::*;
     let groups: [(&str, &[(&'static str, Col, &'static str)]); 10] = [
         ("Hard surfaces", &[("page", PAGE, "the page, lanes, fields"), ("float", FLOAT, "menus, pop-ups, sheets"), ("edge", EDGE, "lines between parts")]),
-        ("Soft fills, over the page", &[("fill-1", FILL_1, "browser, take lanes, ruler"), ("fill-2", FILL_2, "toolbar, headers, a selected row"), ("fill-3", FILL_3, "buttons"), ("fill-4", FILL_4, "a picked segment, a lit toggle"), ("sunk", SUNK, "meters, Main's lane")]),
+        ("Soft fills, over the page", &[("fill-2", FILL_2, "the frame: browser, toolbar, headers, mixer, ruler"), ("fill-3", FILL_3, "buttons"), ("fill-4", FILL_4, "a picked segment, a lit toggle"), ("sunk", SUNK, "meters, Main's lane")]),
         ("Text", &[("fg", FG, "words"), ("fg-2", FG_2, "secondary words"), ("fg-3", FG_3, "tertiary, placeholders")]),
         ("Status", &[("accent", ACCENT, "on or selected, nothing else"), ("level", LEVEL, "meters"), ("warning", WARNING, "problems, squash"), ("danger", DANGER, "problems; Delete, End")]),
         ("Timeline", &[("ruler-tick", RULER_TICK, "the ruler"), ("ruler-text", RULER_TEXT, "the ruler's numbers"), ("sel-time", SEL_TIME, "selected time"), ("insert", INSERT, "the insert line"), ("fade-handle", FADE_HANDLE, "fade handles")]),
-        ("Solid twins, for what is drawn over content", &[("sunk-solid", SUNK_SOLID, ""), ("fill-1-solid", FILL_1_SOLID, ""), ("fill-2-solid", FILL_2_SOLID, ""), ("fill-2-twice", FILL_2_TWICE_SOLID, "a segment track on a panel"), ("fill-3-solid", FILL_3_SOLID, "a button on a panel"), ("fill-4-solid", FILL_4_SOLID, "a picked segment on its track")]),
+        ("Solid twins, for what is drawn over content", &[("sunk-solid", SUNK_SOLID, ""), ("fill-1-solid", FILL_2_SOLID, ""), ("fill-2-solid", FILL_2_SOLID, ""), ("fill-2-twice", FILL_2_TWICE_SOLID, "a segment track on a panel"), ("fill-3-solid", FILL_3_SOLID, "a button on a panel"), ("fill-4-solid", FILL_4_SOLID, "a picked segment on its track")]),
         ("States (S1)", &[("hover", HOVER, "a control or row under the pointer"), ("pressed", PRESSED, "being pressed"), ("row-hover", ROW_HOVER, "a list row"), ("zebra", ZEBRA, "every other bar")]),
         ("Accent and signal washes (S3)", &[("accent-wash", ACCENT_WASH, "a selected row or cell"), ("accent-pick", ACCENT_PICK, "can be picked or mapped, a selected key"), ("accent-strong", ACCENT_STRONG, "picked and held"), ("warning-wash", WARNING_WASH, "behind a warning"), ("warning-mark", WARNING_MARK, "a warning's mark"), ("sel-wash", SEL_WASH, "selected time over a lane"), ("sel-edge", SEL_EDGE, "its edge")]),
         ("Scrims (S4) and veils (S8)", &[("scrim", SCRIM, "behind a sheet, outside what is seen"), ("on-picture", ON_PICTURE, "under words over video"), ("halo", HALO, "under a mark or curve"), ("veil", VEIL, "over a muted clip")]),
@@ -356,7 +356,7 @@ fn menu(lab: &mut Lab, _: &mut Window, _: &mut Context<Lab>) -> AnyElement {
 
 fn rows(lab: &mut Lab, _: &mut Window, _: &mut Context<Lab>) -> AnyElement {
     use kit::{GroupRow, ListRow};
-    let list = div().w(px(theme::W_BROWSER)).flex().flex_col().bg(theme::c(theme::FILL_1))
+    let list = div().w(px(theme::W_BROWSER)).flex().flex_col().bg(theme::c(theme::FILL_2))
         .child(GroupRow::new("g-open", "Projects", true).count("4"))
         .child(ListRow::new("r1", "Calm My Thoughts").sub("Today, 18:40").selected(true))
         .child(ListRow::new("r2", "Heart Coherence").sub("Yesterday").right("2 alternatives"))
@@ -365,7 +365,7 @@ fn rows(lab: &mut Lab, _: &mut Window, _: &mut Context<Lab>) -> AnyElement {
         .child(GroupRow::new("g-closed", "Trash", false).count("2"));
     for w in ["Group · open · 4", "Row · selected · second line", "Row · right words", "Row · indented · dim", "Row · color · long title wraps", "Group · closed · 2"] { say(lab, format!("List rows · {w}")); }
     // R5 (Leo 2026-12-03): the browser's pills, a step apart; point at one for its lift.
-    let pills = div().w(px(theme::W_BROWSER)).flex().flex_col().gap(theme::sp(1.)).p(theme::sp(2.)).bg(theme::c(theme::FILL_1))
+    let pills = div().w(px(theme::W_BROWSER)).flex().flex_col().gap(theme::sp(1.)).p(theme::sp(2.)).bg(theme::c(theme::FILL_2))
         .child(ListRow::new("p1", "Demo Song").sub("Edited now").color(theme::TRACK[0]).pill())
         .child(ListRow::new("p2", "Wedding Edit").sub("Edited now").color(theme::TRACK[6]).pill().selected(true))
         .child(ListRow::new("p3", "Chorus").right("Bar 13").color(theme::TRACK[2]).pill())
@@ -373,7 +373,7 @@ fn rows(lab: &mut Lab, _: &mut Window, _: &mut Context<Lab>) -> AnyElement {
         .child(ListRow::new("p5", "Kick 01.wav").glyph("∿").pill().dim(true));
     for w in ["Pill · color bar · second line", "Pill · selected · blue bar", "Pill · right words", "Pill · no color · tall", "Pill · glyph · dim"] { say(lab, format!("List rows · {w}")); }
     // Live's dense lines (Leo 2026-12-03, "list should be much smaller"): the browser's rows since then.
-    let compact = div().w(px(theme::W_BROWSER - crate::panels::browser::W_SIDEBAR)).flex().flex_col().p(theme::sp(1.)).bg(theme::c(theme::FILL_1))
+    let compact = div().w(px(theme::W_BROWSER - crate::panels::browser::W_SIDEBAR)).flex().flex_col().p(theme::sp(1.)).bg(theme::c(theme::FILL_2))
         .child(GroupRow::new("c-g", "FabFilter", true).compact().count("3"))
         .child(ListRow::new("c1", "Pro-Q 4").compact().indent(1).color(theme::TRACK[0]))
         .child(ListRow::new("c2", "Pro-C 2").compact().indent(1).selected(true))
@@ -508,7 +508,7 @@ fn scroll_bar(lab: &mut Lab, _: &mut Window, _: &mut Context<Lab>) -> AnyElement
     say(lab, "Scroll bar · 4 px · only when it overflows");
     let list = |id: &'static str, n: usize| {
         let rows = (1..=n).map(|i| kit::ListRow::new(gpui::SharedString::from(format!("{id}-{i}")), format!("{i:02} Track {i}.wav")).into_any_element());
-        div().id(id).flex().flex_col().w(px(theme::W_SIDE)).max_h(theme::sp(40.)).overflow_y_scroll().bg(theme::c(theme::FILL_1)).children(rows).scroll_bar(id)
+        div().id(id).flex().flex_col().w(px(theme::W_SIDE)).max_h(theme::sp(40.)).overflow_y_scroll().bg(theme::c(theme::FILL_2)).children(rows).scroll_bar(id)
     };
     div().flex().flex_col()
         .child(section("More than it shows", list("sb-long", 14)))
