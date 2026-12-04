@@ -541,6 +541,18 @@ what is on screen now; a name that isn't there fails with the names near it. In 
 `shots --name a.test` runs a script and prints it with its points as names where one fits (the control under it, a
 clip's name bar, else the lane at its bar and beat); read the comments, keep what was meant, and check with `--test`.
 
+### A live window for agents
+
+`shots --serve <project> [--size WxH] [--out DIR]` keeps one window open and reads a step a line from stdin (option 1
+of the agentic UI testing page): each answer is what the step prints, then `ok` or `error: …`. An agent uses the app
+the way a person would (steps by name, `state`, `targets`, `shot:`), reads what changed, and keeps a use case it found
+with `save:path.test`: the steps that worked so far as a script, the looking steps (`state`, `frame`, `targets`,
+`shot:`) left out, ready for `--test` and `crates/app/scenarios/`. `quit` or the end of stdin ends it.
+
+```sh
+printf 'click:@clip:Bass\nexpect:selected_clip_names=Bass\nsave:bass.test\n' | target/release/shots --serve "Demo Song.togeda"
+```
+
 ### Workflow scripts
 
 `crates/app/scenarios/*.test` are the web scenarios' editing steps moved to the native app (clip gain, nudge, fades,
