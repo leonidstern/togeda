@@ -207,22 +207,25 @@ pub const LINE_GRID_WELL: Col = Col::white(0.06).at(37); // beat lines inside a 
 pub const HOVER: Col = Col::white(0.06).at(38); // a control or row under the pointer (S1 state roles, Leo 2026-12-04)
 pub const PRESSED: Col = Col::white(0.12).at(39); // a control being pressed
 pub const ROW_HOVER: Col = Col::white(0.04).at(40); // a list row under the pointer
-pub const ZEBRA: Col = Col::white(0.03).at(41); // every other bar of the timeline and the roll (Bitwig)
-pub const ACCENT_WASH: Col = Col::solid(0x0a84ff).alpha(0.15).at(42); // a selected row or cell's background (S3 accent washes)
-pub const ACCENT_PICK: Col = Col::solid(0x0a84ff).alpha(0.35).at(43); // something that can be picked or mapped (MIDI Map Mode, a look's free cell), a selected key or chip
-pub const ACCENT_STRONG: Col = Col::solid(0x0a84ff).alpha(0.55).at(44); // picked and held
-pub const WARNING_WASH: Col = Col::solid(0xffd60a).alpha(0.2).at(45); // behind a warning's words
-pub const WARNING_MARK: Col = Col::solid(0xffd60a).alpha(0.35).at(46); // a warning's mark over the timeline (dropped frames)
-pub const SEL_WASH: Col = Col::solid(0xa3d2e5).alpha(0.22).at(47); // selected time over an automation lane
-pub const SEL_EDGE: Col = Col::solid(0xa3d2e5).alpha(0.5).at(48); // its edge
-pub const VEIL: Col = Col::solid(0x1c1c1e).alpha(0.6).at(49); // over a muted clip or an inactive header (track color uses, S8)
-pub const SCRIM: Col = Col::black(0.45).at(50); // behind a sheet, and outside what is seen or looped (the overview, the roll's loop) (S4 scrims)
-pub const ON_PICTURE: Col = Col::black(0.7).at(51); // a box under words over the picture
-pub const HALO: Col = Col::black(0.5).at(52); // under a mark or curve so it reads on any clip
+pub const LIT: Col = Col::white(0.2).at(41); // a control that is on: a lit toggle, a chosen segment or tab (state contract, Leo 2026-12-04 "do recs" 6)
+pub const ROW_PICKED: Col = Col::white(0.12).at(42); // a selected list or menu row (the browser's step; state contract)
+pub const MIXED: Col = Col::white(0.36).at(43); // a value that differs across a multi-selection: its dash or its word (state contract)
+pub const ZEBRA: Col = Col::white(0.03).at(44); // every other bar of the timeline and the roll (Bitwig)
+pub const ACCENT_WASH: Col = Col::solid(0x0a84ff).alpha(0.15).at(45); // a selected row or cell's background (S3 accent washes)
+pub const ACCENT_PICK: Col = Col::solid(0x0a84ff).alpha(0.35).at(46); // something that can be picked or mapped (MIDI Map Mode, a look's free cell), a selected key or chip
+pub const ACCENT_STRONG: Col = Col::solid(0x0a84ff).alpha(0.55).at(47); // picked and held
+pub const WARNING_WASH: Col = Col::solid(0xffd60a).alpha(0.2).at(48); // behind a warning's words
+pub const WARNING_MARK: Col = Col::solid(0xffd60a).alpha(0.35).at(49); // a warning's mark over the timeline (dropped frames)
+pub const SEL_WASH: Col = Col::solid(0xa3d2e5).alpha(0.22).at(50); // selected time over an automation lane
+pub const SEL_EDGE: Col = Col::solid(0xa3d2e5).alpha(0.5).at(51); // its edge
+pub const VEIL: Col = Col::solid(0x1c1c1e).alpha(0.6).at(52); // over a muted clip or an inactive header (track color uses, S8)
+pub const SCRIM: Col = Col::black(0.45).at(53); // behind a sheet, and outside what is seen or looped (the overview, the roll's loop) (S4 scrims)
+pub const ON_PICTURE: Col = Col::black(0.7).at(54); // a box under words over the picture
+pub const HALO: Col = Col::black(0.5).at(55); // under a mark or curve so it reads on any clip
 pub const METER: Col = LEVEL; // a level meter's bar (S13 meter zones)
 pub const METER_CLIP: Col = DANGER; // a level meter above 0 dB
 /// How many color tokens there are (each theme's `cols`).
-pub const COLOR_TOKENS: usize = 54;
+pub const COLOR_TOKENS: usize = 57;
 /// Themes (Leo 2026-12-04, "just build a theme thing"; A1 + A3 of the themes page): a theme is a few seeds, and
 /// design/tokens.mjs derives every color token and the kept track colors from them in OKLCH. The first is the
 /// tokens above, unchanged. A setting of this Mac (prefs `theme`, Togeda Settings › General; `TOGEDA_THEME` first);
@@ -271,6 +274,9 @@ pub const THEMES: &[Theme] = &[
         Col::white(0.06),
         Col::white(0.12),
         Col::white(0.04),
+        Col::white(0.2),
+        Col::white(0.12),
+        Col::white(0.36),
         Col::white(0.03),
         Col::solid(0x1d84f5).alpha(0.15),
         Col::solid(0x1d84f5).alpha(0.35),
@@ -327,6 +333,9 @@ pub const THEMES: &[Theme] = &[
         Col::black(0.054),
         Col::black(0.108),
         Col::black(0.036),
+        Col::black(0.18),
+        Col::black(0.108),
+        Col::black(0.324),
         Col::black(0.027),
         Col::solid(0x0475e1).alpha(0.15),
         Col::solid(0x0475e1).alpha(0.35),
@@ -383,6 +392,9 @@ pub const THEMES: &[Theme] = &[
         Col::white(0.114),
         Col::white(0.228),
         Col::white(0.076),
+        Col::white(0.38),
+        Col::white(0.228),
+        Col::white(0.684),
         Col::white(0.057),
         Col::solid(0x53a0ff).alpha(0.15),
         Col::solid(0x53a0ff).alpha(0.35),

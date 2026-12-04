@@ -617,9 +617,9 @@ impl SidePanel {
     fn tabs(&self, cx: &mut Context<Self>) -> gpui::AnyElement {
         let cur = match self.tab { Tab::Chat => "chat", Tab::Notes => "notes", Tab::Versions => "versions", Tab::Undo => "undo" };
         let view = cx.entity().downgrade();
-        let seg = if self.kind == Kind::Comments { Seg::new("comments-tabs", cur).small().fill().item_said("chat", "Chat", "Every comment and pin, and asking the agent, in the order they were written")
+        let seg = if self.kind == Kind::Comments { Seg::new("comments-tabs", cur).tabs().small().fill().item_said("chat", "Chat", "Every comment and pin, and asking the agent, in the order they were written")
                 .item_said("notes", "Notes", "One text for the whole project: lyrics, credits, mics, delivery specs, to-dos") }
-            else { Seg::new("history-tabs", cur).small().fill().item_said("undo", "Undo", "Your undo steps in this tab, to go back or forward to")
+            else { Seg::new("history-tabs", cur).tabs().small().fill().item_said("undo", "Undo", "Your undo steps in this tab, to go back or forward to")
                 .item_said("versions", "Versions", "Every saved version of the project, and going back to one") };
         div().id("side-tabs").flex_none().px(px(theme::INSET_PANEL)).mb(theme::sp(1.5))
             .child(seg.on_change(move |v: &SharedString, _, cx| {

@@ -54,7 +54,11 @@ line, so every track still shows.
 - **Bar numbers**, one row as tall as the time ruler: drag up or down to
   zoom, and sideways to scroll. Double-click to fit the whole project. A
   click moves the playhead there. With a range selected, small blue flags
-  mark its start and end. Drag one to move that end.
+  mark its start and end. Drag one to move that end. Drag the playhead's
+  triangle to move the playhead. Small marks like these (flags, the
+  triangle, clip edges, fade handles, the loop brace's ends) take a press
+  a little way off them, and the info bar says which one is under the
+  pointer.
 - **The loop brace** is the thin bar along the foot of the bar numbers, so
   the numbers stay readable. Drag its ends or its middle. It's light blue
   when the loop is on and gray when it's off. While it's on, a dark line

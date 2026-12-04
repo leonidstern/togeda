@@ -2,6 +2,7 @@
 //! "use same knobs"): a 270° arc in the button grey, the part from `zero` to the value in the accent (grey when the
 //! knob can't be changed), and a 1.5 px pointer. Knobs, never faders, for anything but a track's volume (Leo
 //! 2026-11-30). `paint` draws it into a canvas; `drag` turns a vertical drag into a value.
+use super::states::{self, Control, State};
 use super::theme;
 use gpui::{Bounds, PathBuilder, Pixels, Window, point, px};
 
@@ -11,6 +12,15 @@ const R: f32 = super::theme::P_KNOB / 2.0 - 2.0; // 11 at the knob token's 26 px
 
 /// The knob in `b` (square), value `v` 0..1, lit from `zero` (0.5 for pan).
 pub fn paint(window: &mut Window, b: Bounds<Pixels>, v: f32, zero: f32, disabled: bool) {
+    paint_in(window, b, v, zero, if disabled { State::Disabled } else { State::Rest });
+}
+
+/// The knob drawn in state `s` (the state contract): a hover or pressed disc behind it, the pointer in the accent
+/// when on or the keyboard is on it (with the ring), the whole arc in the mixed grey and no pointer when the picked
+/// tracks differ, the lit part grey and the knob dimmed when it can't be changed.
+pub fn paint_in(window: &mut Window, b: Bounds<Pixels>, v: f32, zero: f32, s: State) {
+    let l = states::look(Control::Knob, s);
+    let disabled = s == State::Disabled;
     let size = f32::from(b.size.width).min(f32::from(b.size.height));
     let (cx, cy) = (f32::from(b.origin.x) + size / 2.0, f32::from(b.origin.y) + size / 2.0);
     let r = R * size / 26.0;
@@ -28,9 +38,22 @@ pub fn paint(window: &mut Window, b: Bounds<Pixels>, v: f32, zero: f32, disabled
             pb.line_to(at(d0 + (d1 - d0) * i as f32 / n as f32, r));
         }
         if let Ok(p) = pb.build() {
-            window.paint_path(p, theme::c(color));
+            window.paint_path(p, theme::c(color).opacity(l.opacity));
         }
     };
+    if let Some(c) = l.layer {
+        let d = Bounds::new(point(px(cx - size / 2.0), px(cy - size / 2.0)), gpui::size(px(size), px(size)));
+        window.paint_quad(gpui::fill(d, theme::c(c)).corner_radii(px(size / 2.0)));
+    }
+    if l.ring {
+        let d = Bounds::new(point(px(cx - size / 2.0), px(cy - size / 2.0)), gpui::size(px(size), px(size)));
+        window.paint_quad(gpui::outline(d, theme::c(theme::ACCENT), gpui::BorderStyle::Solid).corner_radii(px(size / 2.0)));
+    }
+    if s == State::Mixed {
+        // A value that differs across the picked tracks: the whole arc in the mixed grey, no pointer.
+        arc(window, 0.0, 1.0, l.mark.unwrap_or(theme::FILL_3_SOLID));
+        return;
+    }
     arc(window, 0.0, 1.0, theme::FILL_3_SOLID);
     let v = v.clamp(0.0, 1.0);
     if (v - zero).abs() > 0.004 {
@@ -41,9 +64,14 @@ pub fn paint(window: &mut Window, b: Bounds<Pixels>, v: f32, zero: f32, disabled
     pb.move_to(at(d, 3.0 * size / 26.0));
     pb.line_to(at(d, 10.0 * size / 26.0));
     if let Ok(p) = pb.build() {
-        window.paint_path(p, theme::c(theme::FG));
+        // On (and with the keyboard on it): the pointer in the accent.
+        let on = matches!(s, State::On | State::Focus);
+        window.paint_path(p, theme::c(if on { l.mark.unwrap_or(theme::FG) } else { theme::FG }).opacity(l.opacity));
     }
 }
+
+/// Every state the knob draws (hover and pressed come from the card under the pointer).
+pub const DRAWN: [State; 7] = [State::Rest, State::Hover, State::Pressed, State::Focus, State::Disabled, State::On, State::Mixed];
 
 /// A drag of `dy` px upward from value `v0`: 150 px for the whole travel, 600 with Shift (fine).
 pub fn drag(v0: f32, dy: f32, fine: bool) -> f32 {

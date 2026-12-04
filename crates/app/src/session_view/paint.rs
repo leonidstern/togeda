@@ -336,13 +336,7 @@ fn paint_strip(f: &Frame, _l: &Layout, c: Option<usize>, compact: bool, r: R, ox
                 window.paint_quad(fill(rb(m, ox, oy), theme::c(theme::SUNK)));
                 meter::paint(window, rb(m.inset(2.0, 2.0, 2.0, 2.0), ox, oy), (meter.0, meter.1));
                 let y = t.y + t.h * (1.0 - db_to_pos(vol) as f32);
-                let mut pb = PathBuilder::fill();
-                pb.move_to(point(px(t.x + ox), px(y + oy - 6.0)));
-                pb.line_to(point(px(t.x + ox + 9.0), px(y + oy)));
-                pb.line_to(point(px(t.x + ox), px(y + oy + 6.0)));
-                pb.close();
-                if let Ok(p) = pb.build() { window.paint_path(p, theme::c(theme::FG)); }
-                window.paint_quad(fill(rb(R::new(t.x + 9.0, y - 0.5, t.w - 9.0, 1.0), ox, oy), theme::c(theme::FG)));
+                crate::kit::fader::thumb(window, t.x + ox, y + oy, t.w, crate::kit::states::State::Rest);
                 let mx = t.x + t.w + 6.0;
                 for db in MARKS {
                     let my = t.y + t.h * (1.0 - db_to_pos(db) as f32);

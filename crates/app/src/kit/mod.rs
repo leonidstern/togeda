@@ -17,12 +17,14 @@ pub mod scroll;
 pub mod seg;
 pub mod select;
 pub mod sheet;
+pub mod states;
+pub mod fader;
 pub mod theme;
 pub mod value;
 pub mod wait;
 
 pub use button::{Push, Tone, Tool};
-pub use check::Checkbox;
+pub use check::{Checkbox, Radio};
 pub use field::{Breaks, FieldEvent, PastedLines, TextField};
 pub use menu::{Menu, MenuItem};
 pub use row::{GroupRow, ListRow};
