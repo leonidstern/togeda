@@ -9,6 +9,7 @@
 // - A device's modulation moves another slot's knob from its own value; off or unlinked, the knob goes back (DEV-13).
 //
 //   chain-safety-test
+#include <algorithm>
 #include <atomic>
 #include <chrono>
 #include <cmath>
@@ -125,6 +126,40 @@ public:
 };
 
 // Pushes `blocks` blocks of 0.5 through a live chain and gathers what comes out.
+
+// An instrument that sounds while it holds a note and, like Omnisphere, keeps its voices through a reset: only a note
+// off or All Notes Off lets go (the stuck note, monkey 2026-12-04).
+class Drone final : public Plugin {
+public:
+    bool on[16][128] = {};
+    bool instrument() const override { return true; }
+    void midi(const MidiEvent* e, int n) override {
+        for (int i = 0; i < n; ++i) {
+            const int k = e[i].status & 0xF0, c = e[i].status & 0x0F, p = e[i].data1 & 0x7F;
+            if (k == 0x90 && e[i].data2) on[c][p] = true;
+            else if (k == 0x80 || k == 0x90) on[c][p] = false;
+            else if (k == 0xB0 && (p == 120 || p == 123)) std::fill(on[c], on[c] + 128, false);
+        }
+    }
+    int latency() override { return 0; }
+    double tailSeconds() override { return 0; }
+    void reset() override {}
+    bool process(float* l, float* r, int frames, const BlockTime&) override {
+        bool any = false;
+        for (auto& c : on) for (bool b : c) any = any || b;
+        for (int i = 0; i < frames; ++i) { l[i] += any ? 0.25f : 0.0f; r[i] += any ? 0.25f : 0.0f; }
+        return true;
+    }
+    std::vector<ParamInfo> params() override { return {}; }
+    void setParam(int, float) override {}
+    bool paramValue(int, float&, std::string&) override { return false; }
+    std::vector<uint8_t> state() override { return {}; }
+    bool setState(const std::vector<uint8_t>&) override { return true; }
+    bool hasEditor() override { return false; }
+    void openEditor(const std::string&) override {}
+    void closeEditor() override {}
+};
+
 struct Run {
     std::vector<float> out;
     int blocks = 0;
@@ -300,6 +335,48 @@ int main() {
         block(4, 0, 0, nullptr, 0);
         expect(synth->offs.load() == 2 && c.letGos() == 1, "nothing held, nothing more sent");
         c.setTap(nullptr);
+    }
+    // ---- Sound: after Stop mid-note, the track played live while stopped is silent within 50 ms (monkey 2026-12-04) ----
+    // What Leo heard: the selected MIDI track, played live while stopped (a controller keeps it awake), sounding the
+    // note Stop cut off, until another track was selected.
+    {
+        Chain c(10, 48000, [](std::vector<uint8_t>) {});
+        auto drone = std::make_shared<Drone>();
+        auto s = std::make_shared<Slot>();
+        s->key = s->pluginId = s->name = "Drone";
+        s->plugin = drone;
+        c.setSlots({s});
+        c.refreshLatency();
+        std::vector<float> l(128, 0.0f), r(128, 0.0f);
+        auto done = std::make_shared<std::atomic<int>>(0);
+        c.setTap(std::make_shared<const Chain::Tap>([done](std::vector<uint8_t>&) { (*done)++; }));
+        const MidiEvent on[1] = {{0, 0x90, 36, 100, 0}};
+        BlockHeader h{};
+        h.type = kAudioIn;
+        h.channels = 2;
+        h.stream = uint16_t(c.stream());
+        h.epoch = 1;
+        h.frames = 128;
+        h.flags = kPlaying;
+        h.sigNum = h.sigDen = 4;
+        h.bpm = 120;
+        h.sendTime = nowMs();
+        h.events = 1;
+        c.pushBlock(h, l.data(), r.data(), on);  // playing: the long note starts, then Stop (no more blocks)
+        for (int t = 0; t < 400 && done->load() == 0; ++t) std::this_thread::sleep_for(std::chrono::milliseconds(5));
+        c.setTap(nullptr);
+        const uint8_t cc[3] = {0xB0, 1, 64};  // a controller's knob keeps the selected track's chain awake
+        c.liveMidi(cc, 3);
+        float bl[128], br[128];
+        int ran = 0;
+        float late = 0;  // the loudest sample past the first 50 ms
+        for (int i = 0; i < 48000 / 128; ++i) {  // a second of stopped cycles
+            if (!c.playLive(bl, br, 128)) continue;
+            ++ran;
+            if (i * 128 >= 2400) for (int k = 0; k < 128; ++k) late = std::max({late, std::fabs(bl[k]), std::fabs(br[k])});
+        }
+        expect(ran > 0, "the selected track plays live while stopped");
+        expect(late == 0.0f, "and is silent within 50 ms: Stop's held note doesn't sound on (" + std::to_string(late) + ")");
     }
     // ---- a MIDI device plays into the instrument after it (DEV-12) ----
     {
