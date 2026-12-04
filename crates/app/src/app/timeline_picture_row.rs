@@ -310,7 +310,7 @@ impl Timeline {
         if crate::kit::menu::native(cx) {
             crate::kit::menu::pop(items, at, window, cx, |_, _| {});
         } else {
-            self.ctx_menu = Some(super::timeline_menu::CtxMenu { at, what: super::timeline_menu::Ctx::Picture { cut } });
+            self.ctx_menu = Some(super::timeline_menu::CtxMenu { at, what: super::timeline_menu::Ctx::Picture { cut }, drop: None });
         }
         cx.notify();
     }
@@ -322,7 +322,7 @@ impl Timeline {
             let items = self.rate_items(cx);
             crate::kit::menu::pop(items, at, window, cx, |_, _| {});
         } else {
-            self.ctx_menu = Some(super::timeline_menu::CtxMenu { at, what: super::timeline_menu::Ctx::Picture { cut: false } });
+            self.ctx_menu = Some(super::timeline_menu::CtxMenu { at, what: super::timeline_menu::Ctx::Picture { cut: false }, drop: None });
         }
         cx.notify();
     }

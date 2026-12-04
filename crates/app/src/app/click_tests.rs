@@ -361,7 +361,7 @@ fn a_track_headers_menu_deletes_and_duplicates_the_track(cx: &mut TestAppContext
         // A right press on a header selects its track first (open_menu).
         doc.update(cx, |d, cx| d.select_track(Some(id.clone()), cx));
         let items = t.update(cx, |t, cx| {
-            t.ctx_menu = Some(CtxMenu { at: gpui::point(gpui::px(10.), gpui::px(10.)), what: Ctx::Header { track: id.clone() } });
+            t.ctx_menu = Some(CtxMenu { at: gpui::point(gpui::px(10.), gpui::px(10.)), what: Ctx::Header { track: id.clone() }, drop: None });
             t.open_menu_items(cx).unwrap()
         });
         let (grey, act) = crate::kit::menu::find(&items, label).unwrap_or_else(|| panic!("{label}: {:?}", crate::kit::menu::labels(&items)));

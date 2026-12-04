@@ -1,11 +1,11 @@
 //! A pop-up button (the web kit's Select, no native <select>): the picked option's full name and a chevron; a click
-//! opens a menu under it, at least as wide as the button, with a check on the picked one: the Mac's own in the Mac app
-//! (Leo 2026-12-02, "1": drop-downs as native as the right-click menus, `menu::pop`), our Menu elsewhere. `small()` is the web's
+//! opens a menu under it, at least as wide as the button, with a check on the picked one: our own Menu in every build (Leo 2026-12-04, option 1 on drop-downs; was the Mac's NSMenu), 11 pt, taking the keyboard: arrows,
+//! Return, Esc and typed letters (`Menu::keyboard`). `small()` is the web's
 //! `Select small` (18 px, 10 px text, a caption inside before the value: the toolbar's Snap and Nudge); `fit()` sizes
 //! the button to its words instead of a fixed width.
-use super::{menu::{self, Menu, MenuItem}, theme};
+use super::{menu::{Menu, MenuItem}, theme};
 use super::states::{self, Control, State};
-use gpui::{App, Anchor, Bounds, ElementId, Pixels, FocusHandle, KeyDownEvent, SharedString, Window, anchored, deferred, div, prelude::*, px};
+use gpui::{App, Anchor, Bounds, ElementId, Pixels, FocusHandle, SharedString, Window, anchored, deferred, div, prelude::*, px};
 use std::cell::Cell;
 use std::rc::Rc;
 
@@ -64,13 +64,11 @@ impl RenderOnce for Select {
         let lit = is_open || self.shown == Some(State::On);
         let still = self.shown.filter(|s| matches!(s, State::Hover | State::Pressed | State::Focus)).map(|s| states::look(Control::Select, s));
         let mixed_word = states::look(Control::Select, State::Mixed).word;
-        // While open the menu holds the keys (Esc closes it); the focus goes back where it was after.
-        let focus = window.use_keyed_state((self.id.clone(), "focus"), cx, |_, cx| cx.focus_handle());
+        // While open the menu holds the keys (its own, `Menu::keyboard`); the focus goes back where it was after.
         let was = window.use_keyed_state((self.id.clone(), "was"), cx, |_, _| None::<FocusHandle>);
-        let fh = focus.read(cx).clone();
         // Where the button is, for the Mac's menu under it.
         let area = window.use_keyed_state((self.id.clone(), "area"), cx, |_, _| Rc::new(Cell::new(None::<Bounds<Pixels>>))).read(cx).clone();
-        if is_open && !fh.is_focused(window) { window.focus(&fh, cx); }
+        let button_w = area.get().map_or(0., |b| f32::from(b.size.width));
         let label: SharedString = if self.mixed { states::MIXED_WORD.into() } else {
             self.options.iter().find(|(v, _)| *v == self.value).map(|(_, l)| l.clone()).unwrap_or_else(|| self.value.clone())
         };
@@ -80,7 +78,7 @@ impl RenderOnce for Select {
             o2.update(cx, |o, cx| { *o = false; cx.notify(); });
             if let Some(f) = w2.update(cx, |p, _| p.take()) { w.focus(&f, cx); }
         });
-        let (c1, c2) = (close.clone(), close.clone());
+        let c2 = close.clone();
         let make = {
             let (options, value, cb, mixed) = (self.options.clone(), self.value.clone(), self.on_change.clone(), self.mixed);
             move || -> Vec<MenuItem> {
@@ -92,18 +90,10 @@ impl RenderOnce for Select {
             }
         };
         let items = if is_open { make() } else { vec![] };
-        let (area2, min_w) = (area.clone(), self.width);
-        // Opening it, by a click or by Space or Return while the keyboard is on it.
+                // Opening it, by a click or by Space or Return while the keyboard is on it.
         let opener: Rc<dyn Fn(&mut Window, &mut App)> = {
-            let (make, area2, o1, w1) = (make.clone(), area2, o1, w1);
+            let (o1, w1) = (o1, w1);
             Rc::new(move |w: &mut Window, cx: &mut App| {
-                if menu::native(cx) {
-                    // The Mac's menu, under the button's left edge, at least as wide as the button.
-                    let Some(b) = area2.get() else { return };
-                    let at = gpui::point(b.left(), b.bottom() + px(4.));
-                    menu::pop_wide(make(), at, f32::from(b.size.width).max(min_w), w, cx, |_, _| {});
-                    return;
-                }
                 let opening = !*o1.read(cx);
                 if opening { let f = w.focused(cx); w1.update(cx, |p, _| *p = f); }
                 o1.update(cx, |o, cx| { *o = opening; cx.notify(); });
@@ -160,12 +150,12 @@ impl RenderOnce for Select {
                 d.child(deferred(
                     anchored().anchor(Anchor::TopLeft).snap_to_window_with_margin(px(8.)).child(
                         // occlude: a click on the menu never reaches what lies under it (the side panel's tabs).
-                        div().mt(px(if self.small { theme::H_CTL_XS } else { theme::H_CTL } + 4.)).occlude().track_focus(&fh)
-                            .on_key_down(move |ev: &KeyDownEvent, w, cx| if ev.keystroke.key == "escape" { c1(w, cx); cx.stop_propagation(); })
+                        div().mt(px(if self.small { theme::H_CTL_XS } else { theme::H_CTL } + 4.)).occlude()
                             .child(
                                 Menu::new("select-menu", items)
-                                    .min_w(self.width)
-                                    .text_size(if self.small { theme::T_MICRO } else { theme::T_XS })
+                                    .keyboard()
+                                    .min_w(self.width.max(button_w))
+                                    .text_size(theme::T_XS)
                                     .on_close(move |w, cx| c2(w, cx)),
                             ),
                     ),

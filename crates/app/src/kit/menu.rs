@@ -161,6 +161,25 @@ pub struct Menu {
     nested: bool,
     /// The rows' text size: a small Select's menu is as small as its button (web `smallItem`).
     size: f32,
+    /// A drop-down's menu: it takes the keyboard when it opens (`keyboard`).
+    keys: bool,
+}
+
+/// A drop-down menu's keyboard (Leo 2026-12-02 option 1 on drop-downs, the kit's own menu): the row the arrows are on,
+/// letters typed in the last second (type to select, as the Mac's pop-up buttons), and its focus.
+struct Nav { hi: Option<usize>, typed: String, at: std::time::Instant, focus: gpui::FocusHandle, focused: bool }
+
+/// The row `typed` names: the first one that can run whose words start with it (any case), else None.
+pub fn typed_row(rows: &[(usize, SharedString, bool)], typed: &str) -> Option<usize> {
+    let t = typed.to_lowercase();
+    rows.iter().find(|(_, l, off)| !off && l.to_lowercase().starts_with(&t)).map(|r| r.0)
+}
+/// The next row that can run from `from`, down (`step` 1) or up (-1), stopping at the ends.
+pub fn step_row(rows: &[(usize, SharedString, bool)], from: Option<usize>, step: i32) -> Option<usize> {
+    let live: Vec<usize> = rows.iter().filter(|r| !r.2).map(|r| r.0).collect();
+    if live.is_empty() { return None; }
+    let Some(f) = from.and_then(|f| live.iter().position(|&i| i == f)) else { return Some(if step > 0 { live[0] } else { *live.last().unwrap() }) };
+    Some(live[(f as i32 + step).clamp(0, live.len() as i32 - 1) as usize])
 }
 
 /// The open submenu (by row) and where it was drawn, so a click in it isn't a click outside its parent.
@@ -183,11 +202,14 @@ fn want_sub(o: &gpui::Entity<SubState>, want: Option<usize>, cx: &mut App) {
 
 impl Menu {
     pub fn new(id: impl Into<ElementId>, items: Vec<MenuItem>) -> Self {
-        Menu { id: id.into(), items: tidy(items), min_w: 160., on_close: None, nested: false, size: theme::T_BASE }
+        Menu { id: id.into(), items: tidy(items), min_w: 160., on_close: None, nested: false, size: theme::T_BASE, keys: false }
     }
     /// At least as wide as the button that opened it.
     pub fn min_w(mut self, w: f32) -> Self { self.min_w = w; self }
     pub fn text_size(mut self, size: f32) -> Self { self.size = size; self }
+    /// A drop-down's menu: it takes the keyboard when it opens: Up and Down move along the rows (from the picked one),
+    /// Return runs the row, Esc closes, and typed letters go to the first row that starts with them.
+    pub fn keyboard(mut self) -> Self { self.keys = true; self }
     /// Called after an item runs and on a click outside.
     pub fn on_close(mut self, f: impl Fn(&mut Window, &mut App) + 'static) -> Self { self.on_close = Some(Rc::new(f)); self }
 }
@@ -211,9 +233,56 @@ impl RenderOnce for Menu {
             }).collect();
             canvas(move |b, window, _| if !once.replace(true) { trace_popup(b, items, window) }, |_, _, _, _| {}).absolute().top_0().left_0().size_full()
         });
+        // The keyboard of a drop-down's menu (`keyboard`).
+        let rows: Vec<(usize, SharedString, bool)> = self.items.iter().enumerate().filter_map(|(i, it)| match it { MenuItem::Item { label, disabled, .. } => Some((i, label.clone(), *disabled)), _ => None }).collect();
+        let acts: Vec<(usize, Rc<dyn Fn(&mut Window, &mut App)>)> = self.items.iter().enumerate().filter_map(|(i, it)| match it { MenuItem::Item { act, disabled: false, .. } => Some((i, act.clone())), _ => None }).collect();
+        let picked = self.items.iter().position(|it| matches!(it, MenuItem::Item { checked: true, .. }));
+        let nav = self.keys.then(|| window.use_keyed_state(ElementId::NamedChild(std::sync::Arc::new(self.id.clone()), "nav".into()), cx, |_, cx| Nav { hi: picked, typed: String::new(), at: std::time::Instant::now(), focus: cx.focus_handle(), focused: false }));
+        let hi = nav.as_ref().and_then(|n| n.read(cx).hi);
+        if let Some(n) = &nav && !n.read(cx).focused {
+            let f = n.update(cx, |n, _| { n.focused = true; n.focus.clone() });
+            window.focus(&f, cx);
+        }
+        let keyed = nav.clone().map(|n| {
+            let f = n.read(cx).focus.clone();
+            // Return (and Space before any typing) runs the row the keys are on and closes; a binding (focus.rs
+            // MenuRun in "DropMenu"), since the button's own "Control" binds them too.
+            let run = {
+                let (close, n) = (close.clone(), n.clone());
+                move |_: &super::focus::MenuRun, w: &mut Window, cx: &mut App| {
+                    let hi = n.read(cx).hi;
+                    if let Some(act) = hi.and_then(|h| acts.iter().find(|a| a.0 == h)).map(|a| a.1.clone()) { act(w, cx); }
+                    if let Some(f) = &close { f(w, cx) }
+                    cx.stop_propagation();
+                }
+            };
+            let close = close.clone();
+            (f, run, move |ev: &gpui::KeyDownEvent, w: &mut Window, cx: &mut App| {
+                let k = ev.keystroke.key.as_str();
+                let m = &ev.keystroke.modifiers;
+                if m.platform || m.control || m.alt { return; }
+                let hi = n.read(cx).hi;
+                match k {
+                    "down" | "up" => { let to = step_row(&rows, hi, if k == "down" { 1 } else { -1 }); n.update(cx, |n, cx| { n.hi = to; cx.notify(); }); }
+                    "escape" => { if let Some(f) = &close { f(w, cx) } }
+                    _ => {
+                        let Some(ch) = ev.keystroke.key_char.as_deref().filter(|c| c.chars().all(|c| !c.is_control())) else { return };
+                        n.update(cx, |n, cx| {
+                            if n.at.elapsed() > std::time::Duration::from_secs(1) { n.typed.clear(); }
+                            n.typed.push_str(ch);
+                            n.at = std::time::Instant::now();
+                            if let Some(r) = typed_row(&rows, &n.typed) { n.hi = Some(r); }
+                            cx.notify();
+                        });
+                    }
+                }
+                cx.stop_propagation();
+            })
+        });
         div()
             .id(self.id)
             .role(gpui::Role::Menu)
+            .when_some(keyed, |d, (f, run, on)| d.track_focus(&f).key_context("DropMenu").on_action(run).on_key_down(on))
             .flex()
             .flex_col()
             .min_w(px(self.min_w))
@@ -312,6 +381,7 @@ impl RenderOnce for Menu {
                         .px(px(theme::SPACE_GAP))
                         .rounded(px(theme::R1))
                         .when(disabled, |d| d.opacity(states::look(Control::MenuRow, State::Disabled).opacity))
+                        .when(hi == Some(i) && !disabled, |d| row_look(d, State::Focus))
                         .when(!disabled, |d| {
                             d.group("kit-menu-row").hover(|s| row_style(s, State::Hover)).active(|s| row_style(s, State::Pressed))
                                 .on_click(move |_, w, cx| {
@@ -583,9 +653,23 @@ mod tests {
         assert!(bad.is_empty(), "{}", bad.join("\n"));
     }
 
+    /// A drop-down's keys: arrows skip greyed rows and stop at the ends; typed letters find the first row that starts
+    /// with them, any case.
+    #[test]
+    fn drop_down_keys_step_and_type_to_a_row() {
+        let rows: Vec<(usize, SharedString, bool)> = vec![(0, "1/4".into(), false), (1, "1/8".into(), true), (2, "1/16".into(), false), (4, "Bar".into(), false)];
+        assert_eq!(step_row(&rows, Some(0), 1), Some(2), "past the greyed 1/8");
+        assert_eq!(step_row(&rows, Some(4), 1), Some(4), "stays at the end");
+        assert_eq!(step_row(&rows, None, -1), Some(4), "up with nothing picked: the last");
+        assert_eq!(typed_row(&rows, "b"), Some(4));
+        assert_eq!(typed_row(&rows, "1/1"), Some(2));
+        assert_eq!(typed_row(&rows, "1/8"), None, "a greyed row isn't picked");
+    }
+
     /// Every menu drawn with our `Menu` has the Mac's own in the Mac app too (Leo 2026-12-02, "why not native"): a file
     /// that builds one also asks `native` (and pops the Mac's) or hands its rows to `pop_after` (the lane picker's go through
-    /// `menu_rows` to the timeline).
+    /// `menu_rows` to the timeline). Drop-downs are the exception (Leo 2026-12-04, option 1): the kit's own menu with the
+    /// keyboard (`Menu::keyboard`) in every build.
     #[test]
     fn every_drawn_menu_has_the_macs_own_beside_it() {
         fn walk(d: &std::path::Path, out: &mut Vec<std::path::PathBuf>) {
@@ -599,7 +683,7 @@ mod tests {
         let missing: Vec<String> = files.iter().filter_map(|f| {
             let s = std::fs::read_to_string(f).ok()?;
             if f.ends_with("kit/menu.rs") || f.ends_with("view_tests.rs") { return None; }
-            (s.contains("Menu::new(\"") && !s.contains("menu::native(") && !s.contains("pop_after(") && !s.contains("fn menu_rows(")).then(|| f.display().to_string())
+            (s.contains("Menu::new(\"") && !s.contains("menu::native(") && !s.contains("pop_after(") && !s.contains("fn menu_rows(") && !s.contains(".keyboard()")).then(|| f.display().to_string())
         }).collect();
         assert!(missing.is_empty(), "drawn menus with no Mac menu: {missing:?}");
     }

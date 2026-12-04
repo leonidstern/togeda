@@ -7,7 +7,7 @@
 use super::theme;
 use gpui::{App, BoxShadow, ElementId, FocusHandle, Global, KeyBinding, MouseButton, Stateful, Div, Window, actions, point, prelude::*, px};
 
-actions!(togeda_focus, [FocusNext, FocusPrev, Press]);
+actions!(togeda_focus, [FocusNext, FocusPrev, Press, MenuRun]);
 
 /// Keyboard Navigation, as the Mac's settings say (the Swift shell tells it at start and when Togeda comes to front).
 #[derive(Clone, Copy, Default)]
@@ -27,6 +27,10 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new("shift-tab", FocusPrev, Some("Control")),
         KeyBinding::new("space", Press, Some("Control")),
         KeyBinding::new("enter", Press, Some("Control")),
+        // An open drop-down's menu (menu.rs `Menu::keyboard`) sits inside its button's "Control": its own context is
+        // deeper, so Return and Space run its row instead of pressing the button again.
+        KeyBinding::new("enter", MenuRun, Some("DropMenu")),
+        KeyBinding::new("space", MenuRun, Some("DropMenu")),
         KeyBinding::new("tab", FocusNext, Some("TextField")),
         KeyBinding::new("shift-tab", FocusPrev, Some("TextField")),
         KeyBinding::new("tab", FocusNext, Some("Sheet")),
