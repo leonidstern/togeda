@@ -499,7 +499,7 @@ fn card_parts() -> Vec<Part> {
             c("Asleep (tab behind)").setup(cs).after(|sh, ids| { pick_bass(sh, ids)?; run(sh, ids, "Bass", |_| {})?; asleep(sh, ids, "Bass") }),
             c("Safe mode").setup(cs).after(|sh, ids| { pick_bass(sh, ids)?; run(sh, ids, "Bass", |_| {})?; devices_do(sh, |p, _, cx| { if let Some(s) = p.shown.as_mut() { s.safe = true; } cx.notify() }) }),
             c("Audio engine didn't start").setup(cs).after(pick_bass),
-            c("The ··· menu").setup(cs).after(|sh, ids| { pick_bass(sh, ids)?; run(sh, ids, "Bass", |_| {})?; devices_do(sh, |p, _, cx| p.menu_for_picture("bassx1", (560.0, 520.0), cx)) }),
+            c("The ··· menu").setup(cs).after(|sh, ids| { pick_bass(sh, ids)?; run(sh, ids, "Bass", |_| {})?; devices_do(sh, |p, _, cx| p.menu_for_picture("bassx1", (560.0, 120.0), cx)) }),
         ] },
         Part { name: "Card looks", about: "The body on its unit grid: Auto, Mine, Claude's look to keep or not, Edit Look, the Look menu, Ask Agent for a Look.", cells: vec![
             c("Mine").setup(ms).after(|sh, ids| { mine_look(sh, ids)?; run(sh, ids, "Bass", |_| {}) }),

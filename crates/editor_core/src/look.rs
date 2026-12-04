@@ -386,6 +386,15 @@ fn auto_in(params: &[ParamData], pins: &[String], display: Option<&Display>, h: 
     Resolved { source: Source::Auto, name: None, w, slots, pages, search: true, off_card: 0, h: BODY_H }
 }
 
+/// Auto's body stretched across a card held wider than its columns (a long name, a device's lines): every column
+/// widens alike, so no part of the card stands empty (Leo's pins on Blocks: no free space). Looks keep their places.
+pub fn widen(r: &mut Resolved, w: f64) {
+    if r.source != Source::Auto || !r.pages.is_empty() || r.w <= 0.0 || w <= r.w { return; }
+    let k = w / r.w;
+    for s in r.slots.iter_mut() { s.at[0] *= k; s.at[2] *= k; }
+    r.w = w;
+}
+
 /// A picture's word as a block's title ("dyn" is "Dynamics").
 fn title_of(word: &str) -> String {
     match word {
@@ -792,4 +801,15 @@ mod tests {
         let a = args(d.path(), &pr);
         assert_eq!(&a[..3], ["-lc", SCRIPT, "zsh"]);
     }
+    #[test]
+    fn a_card_held_wider_than_autos_columns_stretches_them_to_its_edge() {
+        let ps = vec![ParamData { id: "a".into(), name: "Depth".into(), ..Default::default() }, ParamData { id: "b".into(), name: "Speed".into(), ..Default::default() }];
+        let mut r = auto(&ps, &[], None);
+        assert_eq!(r.w, BLOCK_W);
+        widen(&mut r, 3.0);
+        assert_eq!(r.w, 3.0);
+        assert!(r.slots.iter().all(|s| s.at[0] + s.at[2] <= 3.0 + 1e-9));
+        assert!(r.slots.iter().any(|s| (s.at[0] + s.at[2] - 3.0).abs() < 1e-9), "something reaches the card's right edge");
+    }
+
 }

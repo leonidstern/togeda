@@ -244,12 +244,15 @@ impl DevicePanel {
         // The look system's card: anything but outboard gear and a kit (its pads are its own body).
         let looked = !gear && !s.kit && !configuring;
         let units = looks::body_units(self.room.borrow().get(&s.key).copied().unwrap_or(0.0));
-        let cl = looked.then(|| self.card_look_h(t, s, &all, running, units, cx));
+        let mut cl = looked.then(|| self.card_look_h(t, s, &all, running, units, cx));
         let metered = running && !s.kit;
+        // A name longer than a two-unit title bar holds keeps the card three units wide (names wrap between words).
+        // A user device is three units at least: its version line, Change with Claude and what its outputs move.
+        // Auto's columns stretch to that width.
+        let min = if all.is_empty() || shown_name(s).chars().count() > 8 || s.plugin == editor_core::devices::PLUGIN_ID { 3.0 } else { 1.0 };
+        if let Some(cl) = cl.as_mut() { editor_core::look::widen(&mut cl.r, min); }
         let width = match &cl {
-            // A name longer than a two-unit title bar holds keeps the card three units wide (names wrap between words).
-            // A user device is three units at least: its version line, Change with Claude and what its outputs move.
-            Some(cl) => card_w((cl.r.w as usize).max(if all.is_empty() || shown_name(s).chars().count() > 8 || s.plugin == editor_core::devices::PLUGIN_ID { 3 } else { 1 }), metered),
+            Some(cl) => card_w((cl.r.w.ceil() as usize).max(min as usize), metered),
             None if s.kit && !configuring => crate::panels::kit::card_width(s).unwrap_or(card_w(9, false)),
             None => card_w(look.cols, metered),
         };
@@ -492,7 +495,8 @@ impl DevicePanel {
         let says = match &look { Some(looks::FootLook::Says(l)) => Some(l.clone()), _ => None };
         // "Look: …" is a button that opens the Look menu (a kit's has none); latency and CPU follow it while it plays.
         let (button, text) = match says {
-            Some(l) if !s.kit => (Some(self.look_button(t, s, &l, false, narrow, cx)), if text.is_empty() || !running { String::new() } else { format!("· {text}") }),
+            // A narrow card's foot keeps the Look button whole: its latency and CPU are the wide card's.
+            Some(l) if !s.kit => (Some(self.look_button(t, s, &l, false, narrow, cx)), if narrow || text.is_empty() || !running { String::new() } else { format!("· {text}") }),
             Some(l) if text.is_empty() || !running => (None, l),
             Some(l) => (None, format!("{l} · {text}")),
             None => (None, text),
@@ -510,7 +514,7 @@ impl DevicePanel {
             .map(|d| match busy {
                 Some(b) => d.child(b),
                 None => d.child(div().flex_1()).children(button)
-                    .when(!text.is_empty(), |d| d.child(div().min_w_0().text_size(px(theme::T_XS)).text_color(theme::c(theme::FG_2)).whitespace_nowrap().overflow_hidden().child(text))),
+                    .when(!text.is_empty(), |d| d.child(div().min_w_0().text_size(px(theme::T_XS)).text_color(theme::c(theme::FG_2)).whitespace_nowrap().overflow_hidden().text_ellipsis().child(text))),
             })
     }
 

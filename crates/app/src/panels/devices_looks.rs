@@ -1125,8 +1125,9 @@ impl DevicePanel {
             .text_size(px(theme::T_XS)).text_color(theme::c(if tried { theme::FG_2 } else { theme::FG_2 })).whitespace_nowrap()
             .hover(|st| st.bg(theme::ca(theme::WHITE, 0.06)).text_color(theme::c(theme::FG)))
             .when(tried, |d| d.child(icon::glyph(Icon::Sparkle, 16).text_color(theme::c(theme::FG_2))))
-            .when(!(tried && narrow), |d| d.child(label.to_string()))
-            .child(icon::glyph(Icon::Chevron, 16).text_color(theme::c(theme::FG_2)))
+            // Cut with "…", never mid-letter (a narrow card's foot).
+            .when(!(tried && narrow), |d| d.child(div().min_w_0().overflow_hidden().text_ellipsis().child(label.to_string())))
+            .child(icon::glyph(Icon::Chevron, 16).flex_none().text_color(theme::c(theme::FG_2)))
             .on_mouse_down(MouseButton::Left, cx.listener(move |p, ev: &MouseDownEvent, _, cx| {
                 cx.stop_propagation();
                 p.open_look_menu(&tid, &key, (f32::from(ev.position.x), f32::from(ev.position.y)), cx);

@@ -208,6 +208,36 @@ fn what_an_ask_took_back_and_what_the_person_overwrote_is_not_left() {
     assert!(now[0].1, "the new track is still there");
 }
 
+#[test]
+fn the_plug_in_values_an_ask_set_are_listed_with_what_they_were_until_someone_sets_them_again() {
+    use project::edit::agent_edits::{agent_edits, params_left};
+    use project::edit::NewFx;
+    let tmp = tempfile::tempdir().unwrap();
+    let f = fixture::make_project(tmp.path(), "Knobs").unwrap();
+    let mut window = EditDoc::open_with(&f.togeda, "me", Env::fixed(1_700_000_000_000.0)).unwrap();
+    let t = window.song().tracks[0].id.clone();
+    window.ed.add_fx(&t, &NewFx { key: "eq1".into(), plugin: "AU:eq".into(), name: "EQ".into(), vendor: "Apple".into(), format: "AU".into(), inst: false }, true);
+    window.ed.set_fx_param(&t, "eq1", "freq", 0.3, true);
+    window.save().unwrap();
+    let mut agent = EditDoc::open_with(&f.togeda, "agent", Env::fixed(1_700_000_001_000.0)).unwrap();
+    let _s = agent.ed.doc.subscribe_pre_commit(Box::new(|p| { p.modifier.set_message("Claude: fx Bass EQ freq"); true }));
+    agent.ed.set_fx_param(&t, "eq1", "freq", 0.55, true);
+    agent.ed.set_fx_param(&t, "eq1", "gain", 0.6, true);
+    agent.save().unwrap();
+    assert!(window.bring_in().unwrap());
+
+    let es = agent_edits(&window.ed.doc);
+    let got = params_left(&window.ed.doc, &es);
+    assert_eq!(got.get(&("eq1".to_string(), "freq".to_string())), Some(&Some(0.3)));
+    assert_eq!(got.get(&("eq1".to_string(), "gain".to_string())), Some(&None), "a value the ask found unset was nothing");
+
+    // The person turns Freq themselves: it is theirs now.
+    window.ed.set_fx_param(&t, "eq1", "freq", 0.4, true);
+    let got = params_left(&window.ed.doc, &es);
+    assert!(!got.contains_key(&("eq1".to_string(), "freq".to_string())));
+    assert!(got.contains_key(&("eq1".to_string(), "gain".to_string())));
+}
+
 /// A run whose commits sit on both sides of another run's (same name, made twice) is read in the order things were
 /// made: the run that put the volume back between them is what cancels out (CodeRabbit on #690).
 #[test]
