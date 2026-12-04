@@ -203,7 +203,11 @@ int tv_thumb(void *handle, double t, double tolerance, uint32_t w, uint32_t hgt,
         NSError *e = nil;
         CGImageRef img = [g copyCGImageAtTime:CMTimeMakeWithSeconds(t + h.firstPts, 60000) actualTime:NULL error:&e];
         if (!img) return 2;
-        CGColorSpaceRef cs = tv_p3 ? CGColorSpaceCreateWithName(kCGColorSpaceDisplayP3) : CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
+        // In the picture's own color space, so a tile's colors are the frames' (tv_read copies the decoder's RGB as it
+        // is; converting to sRGB made tiles 2-3 % more saturated); in Display P3 when the window is.
+        CGColorSpaceRef own = CGImageGetColorSpace(img);
+        CGColorSpaceRef cs = tv_p3 ? CGColorSpaceCreateWithName(kCGColorSpaceDisplayP3)
+            : (own && CGColorSpaceGetModel(own) == kCGColorSpaceModelRGB ? CGColorSpaceRetain(own) : CGColorSpaceCreateWithName(kCGColorSpaceSRGB));
         CGContextRef cx = CGBitmapContextCreate(bgra, w, hgt, 8, (size_t)w * 4, cs, kCGImageAlphaPremultipliedFirst | kCGBitmapByteOrder32Little);
         CGColorSpaceRelease(cs);
         if (!cx) { CGImageRelease(img); return 3; }
