@@ -171,8 +171,7 @@ pub fn drag_words(song: &Song, plan: &crate::edit::Plan, n: usize, copy: bool) -
 pub fn selection(song: &Song, ids: &[String]) -> Option<(String, String, String, String, String)> {
     let map = song.tempo.as_ref()?;
     let (mut n, mut name, mut s, mut e) = (0usize, String::new(), f64::INFINITY, f64::NEG_INFINITY);
-    let picked: std::collections::HashSet<&str> = ids.iter().map(String::as_str).collect();
-    for c in song.clips.iter().filter(|c| picked.contains(c.id.as_str())) {
+    for c in project::clips_of(song, ids) {
         if n == 0 { name = c.name.clone(); }
         n += 1;
         s = s.min(c.span.s);

@@ -230,7 +230,9 @@ rows; `app/timeline_overview.rs` draws it): the whole project, a thin line per t
 sharing device pixel rows when there are many), every other section lighter, the loop along the top, the playhead and a
 blue box for what the timeline shows. Drag the box to scroll (it keeps its size; the strip keeps its length while held),
 an end of it to zoom, click elsewhere to go there, double-click to fit the project. Cmd+Option+O (View › Show or Hide
-Overview) shows or hides it, per person (prefs `overview`).
+Overview) shows or hides it, per person (prefs `overview`). The tracks' lines are drawn into one picture
+(`overview::raster`, `timeline_overview.rs` `Kept`), made again only when the project, the strip's size or its length
+changes: a rectangle per clip was 5,000 quads every redraw in a 100 x 50 project, half of the redraw.
 
 ## Tempo track
 
@@ -668,3 +670,13 @@ DAW_BRIDGE_DATA=$(mktemp -d) target/release/shots "DIR/Night Drive" settle:300 f
 
 Software drawing in a container is slow (the frame part); the handlers' part is what a redraw or an event reads, and a
 profile (`perf record --call-graph dwarf`, `perf report --no-inline`) shows which reads they are.
+
+`mkproject DIR --big 100x50` makes the big project the redraw numbers use. What every redraw reads must not grow with
+the project or the selection (UI speed audit, Leo 2026-12-04): settings come from memory (`prefs` re-reads the file
+only when another process changed it), Clip FX's plan is kept per selection and project version (`fx_copies`), the
+menus read the selected clips shared (`verb_clips_shared`), a selection is looked up with `project::clips_of` /
+`first_of` (never a `contains` per clip), and the window's command checks are one capture listener per command
+(`trace_hooks::hooks`). Session View is drawn once, unseen, about a second after the window is idle (`Shell::warm`),
+so the first Tab finds its text shaped and glyphs made. `scenarios/ui-speed.test` checks the counts (`fx_plans`,
+`overview_pictures`, `session_built` in the glance). Under shots, background tasks run on the window's thread (the
+test scheduler), so a first click that starts `audio_missing`'s hashing, or a drag's save, times them too.

@@ -14,7 +14,9 @@ pub struct OverviewDrag { pub grab: Grab, pub x0: f32, pub view0: (f64, f64), pu
 
 /// What the strip draws, read from the timeline once a frame.
 struct Picture {
-    tracks: Vec<(u32, Vec<(f64, f64)>)>,
+    /// The project as the timeline has it (shared, not copied: the tracks' lines are drawn from it only when the
+    /// kept picture is out of date).
+    data: std::sync::Arc<super::Data>,
     sections: Vec<(f64, f64)>,
     looped: crate::looping::Loop,
     view: (f64, f64),
@@ -87,13 +89,14 @@ impl Timeline {
             (0..starts.len()).filter_map(|i| crate::sections::time(&starts, i, self.project_end(), BEATS_PER_BAR)).collect()
         }).unwrap_or_default();
         let pic = Picture {
-            tracks: self.data.project.tracks.iter().map(|t| (t.color, t.clips.iter().map(|c| (c.start_beats, c.start_beats + c.len_beats)).collect())).collect(),
+            data: self.data.clone(),
             sections,
             looped: self.looped,
             view: self.view_range(),
             total: self.strip_total(),
         };
         let strip = self.ov_strip.clone();
+        let kept = self.ov_pic.clone();
         Some(div()
             .id("overview")
             .h(px(overview::H))
@@ -119,14 +122,14 @@ impl Timeline {
                     }))
                     .on_mouse_up(MouseButton::Left, cx.listener(|this, _: &MouseUpEvent, _, cx| this.ov_up(cx)))
                     .on_mouse_up_out(MouseButton::Left, cx.listener(|this, _: &MouseUpEvent, _, cx| this.ov_up(cx)))
-                    .child(canvas(|_, _, _| (), move |b, _, window, _| paint(&pic, &strip, b, window)).size_full()),
+                    .child(canvas(|_, _, _| (), move |b, _, window, _| paint(&pic, &strip, &kept, b, window)).size_full()),
             )
             .into_any_element())
     }
 }
 
 /// The strip's picture (overview.ts draw and drawBase), and where it is for the pointer.
-fn paint(p: &Picture, strip: &Rc<Cell<(f32, f32)>>, b: Bounds<Pixels>, window: &mut gpui::Window) {
+fn paint(p: &Picture, strip: &Rc<Cell<(f32, f32)>>, kept: &Rc<std::cell::RefCell<Kept>>, b: Bounds<Pixels>, window: &mut gpui::Window) {
     let (ox, oy, w, h) = (f32::from(b.origin.x), f32::from(b.origin.y), f32::from(b.size.width), f32::from(b.size.height));
     strip.set((ox, w));
     let dpr = window.scale_factor().max(1.0);
@@ -136,12 +139,12 @@ fn paint(p: &Picture, strip: &Rc<Cell<(f32, f32)>>, b: Bounds<Pixels>, window: &
     for (i, (s, e)) in p.sections.iter().enumerate() {
         if i % 2 == 0 { window.paint_quad(fill(rect(x(*s), oy, x(*e) - x(*s), h), theme::c(theme::FILL_2))); }
     }
-    // One line per track, squeezed when there are many.
+    // One line per track, squeezed when there are many: drawn into a picture kept until the project, the strip's
+    // size or its length changes (a rectangle per clip was 5,000 quads every redraw in a big project, half of it).
     let (top, room) = (6.0, h - 11.0);
-    for ((color, clips), (y, lh)) in p.tracks.iter().zip(overview::rows(p.tracks.len(), room, window.scale_factor())) {
-        for &(s, e) in clips {
-            window.paint_quad(fill(rect(x(s), oy + top + y, (x(e) - x(s)).max(1.0), lh), theme::c(*color)));
-        }
+    if let Some(img) = kept.borrow_mut().picture(p, w, room, dpr, window) {
+        let ib = rect(ox, oy + top, w, room);
+        let _ = window.paint_image(ib, ib, gpui::Corners::default(), img, 0, false);
     }
     // The loop along the top, light blue while on.
     if p.looped.has() {
@@ -154,4 +157,37 @@ fn paint(p: &Picture, strip: &Rc<Cell<(f32, f32)>>, b: Bounds<Pixels>, window: &
     let dim = theme::ca(theme::EDGE, 0.5);
     if a > ox { window.paint_quad(fill(rect(ox, oy, a - ox, h), dim)); }
     if a + bw < ox + w { window.paint_quad(fill(rect(a + bw, oy, ox + w - a - bw, h), dim)); }
+}
+
+/// The overview's tracks as one picture (device pixels, see-through between clips), made again only when what it
+/// shows changes; pictures let go are dropped from the GPU.
+#[derive(Default)]
+pub struct Kept {
+    key: Option<(usize, u64, u32, u32)>,
+    image: Option<std::sync::Arc<gpui::RenderImage>>,
+    /// How many pictures were made (`overview_pictures` in the shots glance).
+    pub made: u32,
+}
+
+impl Kept {
+    fn picture(&mut self, p: &Picture, w: f32, room: f32, dpr: f32, window: &mut gpui::Window) -> Option<std::sync::Arc<gpui::RenderImage>> {
+        let (dw, dh) = ((w * dpr).round().max(0.0) as u32, (room * dpr).round().max(0.0) as u32);
+        if dw == 0 || dh == 0 || p.data.project.tracks.is_empty() { return None; }
+        let key = (std::sync::Arc::as_ptr(&p.data) as usize, p.total.to_bits(), dw, dh);
+        if self.key != Some(key) {
+            if let Some(old) = self.image.take() { let _ = window.drop_image(old); }
+            let tracks = p.data.project.tracks.iter().map(|t| {
+                let c = gpui::Rgba::from(theme::c(t.color));
+                let px = [(c.b * 255.0).round() as u8, (c.g * 255.0).round() as u8, (c.r * 255.0).round() as u8, 255]; // BGRA, as the GPU takes it
+                (px, t.clips.iter().map(|c| (c.start_beats, c.start_beats + c.len_beats)))
+            });
+            let rows = overview::rows(p.data.project.tracks.len(), room, dpr);
+            let buf = overview::raster(tracks.zip(rows), p.total, dw, dh, dpr);
+            let img = image::RgbaImage::from_raw(dw, dh, buf)?;
+            self.image = Some(std::sync::Arc::new(gpui::RenderImage::new(smallvec::smallvec![image::Frame::new(img)])));
+            self.key = Some(key);
+            self.made += 1;
+        }
+        self.image.clone()
+    }
 }

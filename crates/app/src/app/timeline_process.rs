@@ -206,7 +206,7 @@ impl Timeline {
         let p = self.process.as_ref().filter(|p| p.edit.is_none());
         let picked = p.and_then(|_| self.process_picked(cx)).map(|s| s.plug.name);
         let copy = self.doc.as_ref().is_some_and(|d| d.read(cx).proc_preview.is_some());
-        let copies = match (self.doc.as_ref(), self.process_plan(cx)) { (Some(d), Ok(j)) => j.clips.first().map_or(0, |c| process::copies(&d.read(cx).song, c)), _ => 0 };
+        let copies = self.fx_copies(cx);
         let busy = p.is_some_and(|p| p.busy.is_some());
         crate::panels::clip::FxView {
             app: live.is_some(),
@@ -242,6 +242,23 @@ impl Timeline {
     }
 
     /// What would be rendered: the selected clips, else the audio under the selected time (only the first with This Clip).
+    /// How many clips a render of the selection reaches with All Copies, worked out once for each project version,
+    /// selection and selected time (it walks every clip, and the Clip View asks on every redraw and playing frame).
+    fn fx_copies(&self, cx: &gpui::App) -> usize {
+        use std::hash::{Hash, Hasher};
+        let Some(doc) = self.doc.as_ref() else { return 0 };
+        let mut h = std::collections::hash_map::DefaultHasher::new();
+        (std::rc::Rc::as_ptr(&doc.read(cx).song) as usize, doc.read(cx).song.clips.len()).hash(&mut h);
+        self.sel.ids().hash(&mut h);
+        if let Some(r) = self.range(cx) { r.s.to_bits().hash(&mut h); r.e.to_bits().hash(&mut h); r.tracks.hash(&mut h); }
+        self.process.as_ref().is_none_or(|p| p.all).hash(&mut h);
+        self.live().map(|l| l.frames.lock().unwrap().len()).hash(&mut h);
+        let key = h.finish();
+        if let (Some((k, n)), _) = *self.fx_copies.borrow() && k == key { return n; }
+        let n = match self.process_plan(cx) { Ok(j) => j.clips.first().map_or(0, |c| process::copies(&doc.read(cx).song, c)), _ => 0 };
+        { let mut f = self.fx_copies.borrow_mut(); f.0 = Some((key, n)); f.1 += 1; }
+        n
+    }
     fn process_plan(&self, cx: &gpui::App) -> Result<process::Job, String> {
         let song = self.doc.as_ref().ok_or("Open a project first.")?.read(cx).song.clone();
         let range = self.range(cx);

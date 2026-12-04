@@ -44,7 +44,7 @@ impl Timeline {
         let song = &d.song;
         let (undos, redos) = d.editor().undo_steps();
         let range = self.range(cx).filter(|r| r.e > r.s);
-        let picked = self.verb_clips(cx);
+        let picked = self.verb_clips_shared(cx);
         let midi: Vec<_> = picked.iter().filter(|c| c.notes.is_some()).collect();
         let track = d.selected_track.as_ref().and_then(|id| song.tracks.iter().find(|t| &t.id == id)).map(|t| TrackNow {
             group: t.group, vca: t.vca, ret: false, holds_clips: !t.group && !t.vca,
@@ -62,7 +62,7 @@ impl Timeline {
             picked_main: picked.iter().filter(|c| c.lane.is_none()).count(),
             picked_midi: midi.len(),
             aliased: midi.iter().any(|c| c.alias.is_some()),
-            stamped: editor_core::clip_edit::any_stamped(song, &picked.iter().collect::<Vec<_>>()),
+            stamped: editor_core::clip_edit::any_stamped(song, &picked.iter().map(|c| &**c).collect::<Vec<_>>()),
             range: range.is_some(),
             insert: d.insert.is_some(),
             take_sel: self.lane_sel.is_some(),

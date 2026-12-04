@@ -203,6 +203,10 @@ pub(super) struct Timeline {
     pub(super) ctx_menu: Option<timeline_menu::CtxMenu>,
     /// The clip under the pointer (its fade handles show).
     pub(super) hover_clip: Option<String>,
+    /// How many clips Clip FX would render, kept for the project version and selection it was worked out for: the
+    /// column and its observer ask on every redraw, and working it out walks every clip (timeline_process.rs). With it
+    /// how many times it was worked out (`fx_plans` in the shots glance).
+    pub(super) fx_copies: std::cell::RefCell<(Option<(u64, usize)>, u32)>,
     /// The pointer's look over the canvas (timeline_cursor.rs).
     pub(super) cursor: gpui::CursorStyle,
     /// The tracks this person hid in the Tracks list, as the rows were last laid out with (the Doc keeps them).
@@ -237,6 +241,8 @@ pub(super) struct Timeline {
     pub(super) ov_drag: Option<timeline_overview::OverviewDrag>,
     pub(super) ov_held: Option<f64>,
     pub(super) ov_strip: Rc<Cell<(f32, f32)>>,
+    /// The overview's tracks drawn once into a picture, kept until the project, the strip's size or length changes.
+    pub(super) ov_pic: Rc<std::cell::RefCell<timeline_overview::Kept>>,
     /// The tempo track (timeline_tempo.rs): this person's choice to show it, the selected change, a drag, the change
     /// under the pointer.
     pub(super) tempo_choice: Option<bool>,
