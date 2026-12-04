@@ -69,6 +69,33 @@ pub fn find<'a>(all: &'a [Target], want: &str, w: f32, h: f32) -> Result<&'a Tar
     Err(if near.is_empty() { format!("@{want}: nothing by that name on screen (`targets` lists what is)") } else { format!("@{want}: nothing by that name on screen; near: {}", near.join(", ")) })
 }
 
+/// What looks wrong among the controls drawn (option 6 of the agentic UI testing page, the `looks` line of `shots`'s
+/// state): one partly past the window's edge, two that overlap (a press there is a guess), one under 10 points either
+/// way (too small to hit). Words, timeline parts and a control inside another (a field's button) don't count.
+pub fn problems(all: &[Target], w: f32, h: f32) -> Vec<String> {
+    let is_control = |t: &&Target| matches!(t.kind, "control" | "button" | "switch" | "slider" | "meter") && t.w > 0.5 && t.h > 0.5;
+    let shown: Vec<&Target> = all.iter().filter(is_control).filter(|t| t.x < w && t.y < h && t.x + t.w > 0.0 && t.y + t.h > 0.0).collect();
+    let mut out = vec![];
+    for t in &shown {
+        let over = [(t.x + t.w - w, "right"), (t.y + t.h - h, "bottom"), (-t.x, "left"), (-t.y, "top")];
+        if let Some((by, edge)) = over.iter().copied().filter(|(by, _)| *by > 1.0).max_by(|a, b| a.0.total_cmp(&b.0)) {
+            out.push(format!("outside {}: past the {edge} edge by {by:.0}px", t.text()));
+        }
+        // A meter shows; it isn't pressed, so a thin one is fine.
+        if t.kind != "meter" && (t.w < 10.0 || t.h < 10.0) { out.push(format!("tiny {}", t.text())); }
+    }
+    let inside = |a: &Target, b: &Target| a.x >= b.x - 0.5 && a.y >= b.y - 0.5 && a.x + a.w <= b.x + b.w + 0.5 && a.y + a.h <= b.y + b.h + 0.5;
+    for (i, a) in shown.iter().enumerate() {
+        for b in &shown[i + 1..] {
+            let (ox, oy) = ((a.x + a.w).min(b.x + b.w) - a.x.max(b.x), (a.y + a.h).min(b.y + b.h) - a.y.max(b.y));
+            if ox > 2.0 && oy > 2.0 && !inside(a, b) && !inside(b, a) {
+                out.push(format!("overlap {} and {}: {ox:.0}x{oy:.0}px", a.text(), b.text()));
+            }
+        }
+    }
+    out
+}
+
 fn words_meet(a: &str, b: &str) -> bool {
     let (a, b) = (a.to_lowercase(), b.to_lowercase());
     a.contains(&b) || b.contains(&a) || b.split(|c: char| !c.is_alphanumeric()).filter(|w| w.len() > 2).any(|w| a.contains(w))
@@ -78,6 +105,19 @@ fn words_meet(a: &str, b: &str) -> bool {
 mod tests {
     use super::*;
     fn t(n: &str, x: f32) -> Target { Target::new(n, "button", x, 0.0, 10.0, 10.0) }
+
+    #[test]
+    fn controls_past_the_edge_overlapping_or_too_small_are_named() {
+        let mut all = vec![t("Split", 0.0), t("Solo", 95.0), t("Mute", 40.0), t("Arm", 45.0), Target::new("Dot", "button", 70.0, 0.0, 6.0, 6.0)];
+        all.push(Target::new("Out", "button", 0.0, 20.0, 40.0, 10.0));
+        all.push(Target::new("Out menu", "button", 30.0, 20.0, 10.0, 10.0)); // inside Out: a field's own button
+        all.push(Target::new("Bass", "words", 41.0, 0.0, 10.0, 10.0)); // words don't count
+        let p = problems(&all, 100.0, 100.0);
+        assert!(p.iter().any(|l| l.starts_with("outside Solo") && l.contains("right edge by 5px")), "{p:?}");
+        assert!(p.iter().any(|l| l.starts_with("overlap Mute") && l.contains("and Arm")), "{p:?}");
+        assert!(p.iter().any(|l| l.starts_with("tiny Dot")), "{p:?}");
+        assert_eq!(p.len(), 3, "a control inside another, and words, are fine: {p:?}");
+    }
 
     #[test]
     fn a_name_finds_its_control_and_hash_picks_one_of_several() {

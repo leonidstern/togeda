@@ -312,6 +312,16 @@ impl Shooter {
         let mut g = self.cx.update(|cx| shell.read(cx).map(|s| s.glance(cx)))?;
         let rows = self.menu_rows()?.map(|items| kit::menu::labels(&items).join(", ")).unwrap_or_default();
         g.push(("menu_items", rows));
+        // What looks wrong: the window's parts past its edge or squeezed (the feedback trace's), and controls past the
+        // edge, overlapping or too small to hit (crate::targets::problems); "" when nothing does.
+        let all = self.targets()?;
+        let (looks_parts, w, h) = self.cx.update_window(self.win, |_, window, _| {
+            let v = window.viewport_size();
+            (super::trace_hooks::problems(window), f32::from(v.width), f32::from(v.height))
+        })?;
+        let mut looks = looks_parts;
+        looks.extend(crate::targets::problems(&all, w, h));
+        g.push(("looks", looks.join("; ")));
         g.extend(self.frame.iter().cloned());
         Ok(g)
     }
