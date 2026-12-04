@@ -472,11 +472,10 @@ fn card_parts() -> Vec<Part> {
         ] },
         // Leo 2026-12-04, "plugin looks now all detailed cards i want it to be more graphic on default": the same
         // chain of six (as his: EQ, compressor, delay, reverb, saturation, a big synth) today and in three defaults.
-        Part { name: "Graphic cards", about: "The default card: today's Auto, then three graphic defaults for the same chain.", cells: vec![
-            c("Today: Auto").setup(graphic_setup).after(|sh, ids| { pick_bass(sh, ids)?; run(sh, ids, "Bass", |_| {}) }),
-            c("1 Device: picture and the top 4 knobs").setup(graphic_setup).after(|sh, ids| { pick_bass(sh, ids)?; run(sh, ids, "Bass", |_| {})?; graphic(sh, ids, 1) }),
-            c("2 Picture and 2 big knobs, narrow").setup(graphic_setup).after(|sh, ids| { pick_bass(sh, ids)?; run(sh, ids, "Bass", |_| {})?; graphic(sh, ids, 2) }),
-            c("3 Picture over the top 5 rows").setup(graphic_setup).after(|sh, ids| { pick_bass(sh, ids)?; run(sh, ids, "Bass", |_| {})?; graphic(sh, ids, 3) }),
+        Part { name: "Graphic cards", about: "The chain's views on one chain like Leo's: Graphic, the default (each plug-in's picture over its top five controls), Detailed, Compact.", cells: vec![
+            c("Graphic (default)").setup(graphic_setup).after(|sh, ids| { pick_bass(sh, ids)?; run(sh, ids, "Bass", |_| {}) }),
+            c("Detailed").setup(graphic_setup).after(|sh, ids| { pick_bass(sh, ids)?; run(sh, ids, "Bass", |_| {})?; view(sh, editor_core::look::View::Detailed) }),
+            c("Compact").setup(graphic_setup).after(|sh, ids| { pick_bass(sh, ids)?; run(sh, ids, "Bass", |_| {})?; view(sh, editor_core::look::View::Compact) }),
         ] },
         Part { name: "Card kinds", about: "Third-party VST3 and AU, a big synth, Togeda's own built-ins, a kit, devices people make.", cells: vec![
             c("Third-party, default knobs").setup(knobs_setup).after(|sh, ids| { pick(sh, ids.track("Keys"))?; run(sh, ids, "Keys", |_| {}) }),
@@ -839,7 +838,7 @@ fn big_synth_setup(p: &mut Prep) -> Result<()> {
 }
 fn ks(p: &mut Prep) -> Result<()> { kit_setup(p)?; fill(p) }
 
-// ---------- Graphic cards (options for the default card) ----------
+// ---------- Graphic cards (the default view) ----------
 
 /// The chain: each plug-in with as many parameters as the real one lists (so Auto draws what Leo sees), the ranked
 /// top first.
@@ -869,24 +868,5 @@ fn graphic_setup(p: &mut Prep) -> Result<()> {
         }
     })
 }
-/// Option `n`'s look for every card of the chain, tried as Claude's would be (nothing kept).
-fn graphic(sh: &mut Shooter, ids: &Ids, n: u8) -> Result<()> {
-    let t = ids.track("Bass");
-    devices_do(sh, move |p, _, cx| {
-        for (key, _, _, top) in GRAPHIC {
-            let synth = key == "g-omni";
-            let pic = if synth { "picture = \"filter\"\n" } else { "" };
-            let k = |i: usize| top[i].0;
-            let src = match n {
-                1 => format!("size = [4, 3]\n[[slot]]\nat = [0, 0, 4, 2]\ncontrol = \"display\"\n{pic}{}",
-                    (0..4).map(|i| format!("[[slot]]\nat = [{i}, 2]\ncontrol = \"knob\"\nparam = \"{}\"\n", k(i))).collect::<String>()),
-                2 => format!("size = [2, 3]\n[[slot]]\nat = [0, 0, 2, 1]\ncontrol = \"display\"\n{pic}[[slot]]\nat = [0, 1]\ncontrol = \"knob\"\nparam = \"{}\"\n[[slot]]\nat = [1, 1]\ncontrol = \"knob\"\nparam = \"{}\"\n[[slot]]\nat = [0, 2, 2, 0.5]\ncontrol = \"field\"\nparam = \"{}\"\n", k(0), k(1), k(2)),
-                _ => format!("size = [3, 3]\n[[slot]]\nat = [0, 0, 3, 1]\ncontrol = \"display\"\n{pic}{}[[slot]]\nat = [0, 2.5, 3, 0.5]\ncontrol = \"search\"\n",
-                    (0..4).map(|i| format!("[[slot]]\nat = [0, {}, 3, 0.25]\ncontrol = \"row\"\nparam = \"{}\"\n", 1.25 + i as f64 * 0.25, k(i))).chain(std::iter::once("[[slot]]\nat = [0, 2.25, 3, 0.25]\ncontrol = \"row\"\nparam = \"p0\"\n".to_string())).collect::<String>()),
-            };
-            let l = match editor_core::look::parse(&src) { Ok(l) => Some(l), Err(e) => { eprintln!("look {key} {n}: {e}"); None } };
-            p.looks.trying.insert((t.clone(), key.into()), crate::panels::devices::looks::Trying { look: l, source: editor_core::look::Source::Claude, label: "Graphic".into() });
-        }
-        cx.notify();
-    })
-}
+/// The chain in another view (the view column's buttons).
+fn view(sh: &mut Shooter, v: editor_core::look::View) -> Result<()> { devices_do(sh, move |p, _, cx| p.set_view(v, cx)) }

@@ -175,6 +175,17 @@ pub fn remove(key: &str) {
 mod tests {
     use super::*;
 
+    /// No test run reads or writes this Mac's real prefs or app state (Leo 2026-12-04: a test left `cardView` in them):
+    /// a test binary's data folder is its own, under the temp folder.
+    #[test]
+    fn a_test_run_never_touches_the_real_prefs() {
+        let home = std::env::var_os("HOME").map(std::path::PathBuf::from).unwrap_or_default();
+        let real = home.join("Library/Application Support/DAW Bridge");
+        assert!(crate::session::is_test_binary(), "cargo names its test binaries <crate>-<hash>");
+        assert_ne!(crate::session::default_data_dir(), real);
+        assert!(!path().starts_with(&real), "prefs at {}", path().display());
+    }
+
     #[test]
     fn threads_writing_at_once_lose_no_key() {
         let d = tempfile::tempdir().unwrap();

@@ -16,6 +16,8 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 fn main() -> anyhow::Result<()> {
+    // The lab's parts set views and pick things: its own prefs and app state, never this Mac's.
+    editor_core::session::use_scratch_data("lab");
     let args: Vec<String> = std::env::args().skip(1).collect();
     let (mut shots, mut words, mut page, mut wh) = (None::<PathBuf>, false, None::<String>, (1280.0f32, 860.0f32));
     let (mut sized, mut parts) = (false, true);

@@ -289,7 +289,13 @@ follow, add one line here in the same PR.
   in Settings, `TOGEDA_THEME=live`). tokens.mjs `--theme FILE` is the one derivation for shipped and live themes (a test
   holds THEMES to it); Save as Theme writes the seeds into tokens.json `themes` (`--save`). The page shows each track
   color on a head and a clip and the WCAG contrast, low pairs marked. A held value follows the pointer anywhere in the
-  window (tests/theme_tuner.rs drags it). Note names in the piano roll are as faint as a clip's name (`CLIP_NAME_A`).
+  window (tests/theme_tuner.rs drags it). Note names in the piano roll are as faint as a clip's name (`clip_name_a()`,
+  the theme's `track-use` clip-name, 0.45). The tuner starts from the theme in use (`--theme`), the live file when that's
+  in use.
+- Paper · Live contrast (`paper-live`, Leo 2026-12-04, "give me contrast like live track colors and waveforms for our paper
+  theme"): Paper's page, saturated mid-light clip colors, waveforms and notes 94 % toward black (`track-use` ink), names
+  solid (`clip-name` 1). Held to Ableton Live's own light theme numbers (its theme file, measured, not copied): color on
+  page, waveform on clip and name on clip at least Live's (theme.rs `paper_live_contrast_reads_at_least_as_strongly_as_live`).
 - UI zoom (Leo 2026-12-04, "build ui zoom in settings as well", "can u do as plugin without fork?"): Settings › General ›
   Zoom, 50–200 % in Live's steps, prefs `uiZoom` (this Mac; `TOGEDA_ZOOM` first). No GPUI change: kit/zoom.rs hands GPUI
   its own Platform wrapping the Mac's; each window says scale ×z and size ÷z, input positions come in ÷z, so the editor
@@ -1662,9 +1668,9 @@ follow, add one line here in the same PR.
   beside; now the hit pad is the track's color (words PAGE on it), a muted pad's name FG_3, the page line is tabs
   (`kit::page_starts`: pages of 16 from the view, those holding pads, five nearest) between ‹ and ›, and the strip has
   Listen (`kit_listen`: a MidiNote on, off 300 ms later, to the engine only, nothing written).
-- Card views (Leo 2026-12-04, pick 7 on the card variants): a view column on the chain's left edge, Regular, Compact (Auto
+- Card views (Leo 2026-12-04, pick 7 on the card variants): a view column on the chain's left edge, Graphic (the default, Leo 2026-12-04 "more graphic on default not detailed", pins on the Graphic cards page: a plug-in's Auto card is its picture over its ranking's top five as rows and a search, `look::graphic`; no picture: its top four as big knobs; an instrument's picture by its controls, `inst_word`; devices made with Claude and kits keep their own cards; prefs code stays "regular"), Detailed (the full Auto blocks), Compact (Auto
   cards one column, the ranking's first five, the rest in ··· Search Parameters…), Mix (level controls and meters), Review
-  (only plug-ins and values Claude's newest ask changed, "N more Claude didn't change" at the end; on a track it left alone Review is disabled and the chain draws as Regular,
+  (only plug-ins and values Claude's newest ask changed, "N more Claude didn't change" at the end; on a track it left alone Review is disabled and the chain draws as Graphic,
   the pick kept: Leo 2026-12-04, "review on not mine plugins"); this person's, prefs
   `cardView`. Design and Play views not built.
 - Claude's marks (Leo 2026-12-04, pick 5): a value Claude's newest ask set has a white corner (a shape, never a color);
@@ -1679,7 +1685,7 @@ follow, add one line here in the same PR.
   as knob cells in two rows, three across (`look::big_knobs`, `BIG_KNOBS`), values white under them, inks as on rows, Claude's
   white corner on the cell and its was a tick outside the ring (`knob::paint_was`).
 - Fit on open (Leo 2026-12-04, pick 9 on the card variants): when a chain opens (another track) and runs past the panel in
-  Regular, Auto cards go narrow (Compact's top five, one column) from the far end until it fits (`look::fit_from_end`):
+  Graphic or Detailed, Auto cards go narrow (Compact's top five, one column) from the far end until it fits (`look::fit_from_end`):
   never a selected card or a look the person made (Mine, a device's); it happens once, drawn unseen and measured first,
   then the chain scrolls as before. No card edge to drag yet (option 1 wasn't picked).
 - Plug-in automation (Leo 2026-11-28, "1"): any plug-in parameter has a
