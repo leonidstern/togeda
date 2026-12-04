@@ -258,7 +258,8 @@ private:
     void process(std::vector<uint8_t>& block);
     // The block's plug-ins and its output; `locked`: slotsMutex_ is held (a cycle).
     // `events`: the block's MIDI messages, for the first plug-in (an instrument).
-    void processBlock(const BlockHeader& h, float* left, float* right, bool locked, const MidiEvent* events = nullptr, int nEvents = 0);
+    void processBlock(const BlockHeader& h, float* left, float* right, bool locked, const MidiEvent* events = nullptr, int nEvents = 0,
+                      const float* const* side = nullptr);
     // On the chain's thread: pace the slots, then processBlock, for frames
     // [from, from + n) of a block.
     void processHere(const BlockHeader& h, float* left, float* right, int from, int n);
@@ -327,7 +328,6 @@ private:
 
     // Chain thread.
     int epoch_ = -1;
-    const float* side_[2] = {nullptr, nullptr};  // the block's sidechain audio while process() runs it
     int32_t nextIn_ = 0;
     int32_t base_ = 0;
     // The notes the first plug-in holds (velocity, 0 when off) and which slot got them: a new instrument there
