@@ -196,6 +196,9 @@ pub enum Part {
     Arm, Mono, Bypass,
     /// The Main strip's name in place of the activator and S.
     Name,
+    /// Main's Solo/Cue switch in the S row (Leo 2026-12-04, G1 of the cue options; Live's), and its Cue volume knob
+    /// with the Cue meter where a track's pan sits.
+    CueSwitch, CueVol,
 }
 
 pub const IO_H: f32 = 47.0; // Input and Output, one above the other
@@ -216,7 +219,11 @@ pub fn strip_parts(r: R, compact: bool, track: bool, io: bool, sends: usize, pan
         if pan { out.push((cell(i + 1), Part::Pan)); }
         i += 2;
         if io { let c = cell(i); out.push((R::new(c.x, c.y, inner.w, 22.0), Part::Output)); i += 2; }
-        if !track { out.push((cell(i), Part::Mono)); out.push((cell(i + 1), Part::Bypass)); i += 2; }
+        if !track {
+            out.push((cell(i), Part::Mono)); out.push((cell(i + 1), Part::Bypass)); i += 2;
+            let c = cell(i); out.push((R::new(c.x, c.y, inner.w, 22.0), Part::CueSwitch)); i += 2;
+            out.push((cell(i), Part::CueVol)); i += 2;
+        }
         if arm { out.push((cell(i), Part::Arm)); i += 1; }
         for s in 0..sends { out.push((cell(i + s), Part::Send(s))); }
         out.push((R::new(r.x + r.w - 4.0 - 7.0, r.y + 4.0, 7.0, r.h - 8.0), Part::Fader));
@@ -252,7 +259,10 @@ pub fn strip_parts(r: R, compact: bool, track: bool, io: bool, sends: usize, pan
         b -= 22.0; out.push((R::new(inner.x, b, colw, 22.0), Part::Solo));
         b -= 26.0; out.push((R::new(inner.x, b, colw, 22.0), Part::Activator));
     } else {
-        b -= 22.0; out.push((R::new(inner.x, b, colw, 22.0), Part::Name));
+        b -= 22.0; out.push((R::new(inner.x, b, colw, 22.0), Part::CueSwitch));
+        b -= 26.0; out.push((R::new(inner.x, b, colw, 22.0), Part::Name));
+        b -= 4.0 + 26.0 + 12.0;
+        out.push((R::new(inner.x + (colw - 26.0) / 2.0, b, 26.0, 26.0), Part::CueVol));
     }
     if pan {
         b -= 4.0 + 26.0 + 12.0;
@@ -308,5 +318,13 @@ mod tests {
         }
         let p = strip_parts(R::new(0.0, 0.0, COL, 120.0), true, true, true, 4, true, true);
         assert!(p.iter().any(|(_, x)| *x == Part::Activator));
+        // Main: the Solo/Cue switch in the S row, the Cue volume where a track's pan is (G1 of the cue options).
+        let main = strip_parts(r, false, false, false, 0, false, false);
+        let track = strip_parts(r, false, true, true, 2, true, true);
+        let at = |p: &[(R, Part)], w: Part| p.iter().find(|(_, x)| *x == w).map(|(b, _)| *b).unwrap();
+        assert_eq!(at(&main, Part::CueSwitch).y, at(&strip_parts(r, false, true, true, 2, true, false), Part::Solo).y);
+        assert!(at(&main, Part::CueVol).y < at(&main, Part::Name).y && at(&main, Part::CueVol).w == at(&track, Part::Pan).w);
+        let compact = strip_parts(R::new(0.0, 0.0, COL, 200.0), true, false, false, 0, false, false);
+        assert!(compact.iter().any(|(_, x)| *x == Part::CueSwitch) && compact.iter().any(|(_, x)| *x == Part::CueVol));
     }
 }

@@ -28,6 +28,10 @@ fn writer_matches_the_engine_fixture() {
     // A note an instrument plays (track 1) and a controller change for it (a CC 1 on track 0).
     w.note(1, 24000.0, 4800.0, 0.0125, 0.5, 60, 100, true);
     w.ctrl(0, 12000.0, 0xB0, 1, 64);
+    // Cue: return track 2 cued, track 1 heard on the cue alone, the cue bus at half volume.
+    w.cue(2, false);
+    w.cue(1, true);
+    w.cue_bus(0.5);
     if std::env::var_os("TOGEDA_WRITE_FIXTURE").is_some() {
         std::fs::write(FILE, w.bytes()).unwrap();
     }

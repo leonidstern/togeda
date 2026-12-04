@@ -119,6 +119,45 @@ int main() {
         expect(same, "it holds every frame played, as played (" + std::to_string(frames) + " of " + std::to_string(k) + ")");
         std::filesystem::remove(path);
     }
+    // Cue Out (Leo 2026-12-04, G1 of the cue options): a pair the device doesn't have is refused; on a 4-channel
+    // output pair 1 (outputs 3/4) takes the cue, and TOGEDA_OUT_WAV keeps it in "<file>-cue.wav" beside Main's.
+    {
+        auto two = NativeOut::make(true, 48000);
+        expect(two->info().channels == 2 && !two->setCuePair(1) && two->info().cuePair == 0,
+               "a 2-out output has no cue pair: the pick is refused");
+        const auto path = std::filesystem::temp_directory_path() / "native-out-cue.wav";
+        const auto cuePath = std::filesystem::temp_directory_path() / "native-out-cue-cue.wav";
+        setenv("TOGEDA_OUT_WAV", path.string().c_str(), 1);
+        setenv("TOGEDA_OUT_CHANNELS", "4", 1);
+        auto out = NativeOut::make(true, 48000);
+        unsetenv("TOGEDA_OUT_WAV");
+        unsetenv("TOGEDA_OUT_CHANNELS");
+        long k = 0, kc = 0;
+        out->setCue([&](float* l, float* r, int n) {
+            for (int i = 0; i < n; ++i, ++kc) l[i] = 0.5f, r[i] = -0.5f;
+        });
+        expect(out->setCuePair(1) && out->info().cuePair == 1 && out->info().channels == 4, "a 4-out output takes Cue Out on 3/4");
+        out->start([&](float* l, float* r, int n, uint64_t) {
+            for (int i = 0; i < n; ++i, ++k) l[i] = r[i] = 0.25f;
+        }, error);
+        std::this_thread::sleep_for(std::chrono::milliseconds(300));
+        out->stop();
+        const auto read = [](const std::filesystem::path& p) {
+            std::ifstream f(p, std::ios::binary);
+            std::vector<char> bytes((std::istreambuf_iterator<char>(f)), {});
+            std::vector<float> got(bytes.size() > 80 ? (bytes.size() - 80) / 4 : 0);
+            if (!got.empty()) std::memcpy(got.data(), bytes.data() + 80, got.size() * sizeof(float));
+            return got;
+        };
+        const auto m = read(path), c = read(cuePath);
+        bool mainOk = !m.empty() && m.size() == size_t(2 * k), cueOk = !c.empty() && c.size() == size_t(2 * kc) && kc == k;
+        for (size_t i = 0; mainOk && i < m.size(); ++i) mainOk = m[i] == 0.25f;
+        for (size_t i = 0; cueOk && i < c.size(); ++i) cueOk = c[i] == (i % 2 ? -0.5f : 0.5f);
+        expect(mainOk, "Main's file holds Main only (" + std::to_string(m.size() / 2) + " frames)");
+        expect(cueOk, "the cue file holds the cue pair, frame for frame (" + std::to_string(c.size() / 2) + " frames)");
+        std::filesystem::remove(path);
+        std::filesystem::remove(cuePath);
+    }
     std::printf(bad ? "%d failed\n" : "all passed\n", bad);
     return bad ? 1 : 0;
 }

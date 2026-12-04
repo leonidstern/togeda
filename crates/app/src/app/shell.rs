@@ -409,6 +409,7 @@ impl Shell {
             }
             crate::panels::audio::AudioEvent::Monitor => this.timeline.update(cx, |t, cx| t.sync_monitor(cx)),
             crate::panels::audio::AudioEvent::Click => this.timeline.update(cx, |t, cx| t.click_changed(cx)),
+            crate::panels::audio::AudioEvent::Cue => this.timeline.update(cx, |t, cx| t.cue_changed(cx)),
             crate::panels::audio::AudioEvent::Jump(frame) => this.timeline.update(cx, |t, cx| t.jump_to_frame(*frame, cx)),
             crate::panels::audio::AudioEvent::Safe(on) => { this.timeline.update(cx, |t, cx| t.set_safe(*on, cx)); cx.notify(); }
             crate::panels::audio::AudioEvent::SafeNext => { this.timeline.update(cx, |t, cx| t.safe_load(None, cx)); cx.notify(); }

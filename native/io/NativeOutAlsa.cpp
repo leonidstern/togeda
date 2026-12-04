@@ -74,7 +74,8 @@ public:
     AlsaOut(const Alsa& alsa, std::string device, int rate) : a_(alsa), device_(std::move(device)), rate_(rate) {}
     ~AlsaOut() override { stop(); }
 
-    // Whether the device opens now (make() falls back to the null clock when it doesn't).
+    // Whether the device opens now (make() falls back to the null clock when it doesn't), and how many channels it
+    // takes (8, 4 or 2: Cue Out's pairs).
     bool probe(std::string& error) {
         Alsa::Pcm* pcm = nullptr;
         if (int e = a_.open(&pcm, device_.c_str(), Alsa::kPlayback, 0); e < 0) {
@@ -82,7 +83,22 @@ public:
             return false;
         }
         a_.close(pcm);
+        for (int ch : {8, 4}) {
+            if (a_.open(&pcm, device_.c_str(), Alsa::kPlayback, 0) < 0) break;
+            const bool ok = a_.setParams(pcm, Alsa::kFloatLE, Alsa::kInterleaved, unsigned(ch), unsigned(rate_), 1, 50000) >= 0;
+            a_.close(pcm);
+            if (ok) {
+                channels_ = ch;
+                break;
+            }
+        }
         return true;
+    }
+    void setCue(Cue cue) override { cue_ = std::move(cue); }  // before start()
+    bool setCuePair(int pair) override {  // the thread reopens with the channels it needs
+        const bool ok = pair >= 0 && 2 * pair + 2 <= channels_;
+        cueWant_ = ok ? pair : 0;
+        return ok;
     }
 
     bool start(Render render, std::string& error) override {
@@ -106,6 +122,7 @@ public:
         i.rate = rate_;
         i.device = i.uid = device_;
         i.devices = {{device_, device_}};
+        i.channels = channels_;
         if (!i.buffer) i.buffer = buffer_.load();
         return i;
     }
@@ -122,12 +139,14 @@ private:
 
     bool open(Alsa::Pcm*& pcm, std::string& error) {
         const int frames = buffer_.load();
+        const int pair = cue_ ? cueWant_.load() : 0;
+        const unsigned channels = pair > 0 ? unsigned(2 * pair + 2) : 2;
         if (int e = a_.open(&pcm, device_.c_str(), Alsa::kPlayback, 0); e < 0) {
             error = device_ + ": " + a_.strerror(e);
             return false;
         }
         const unsigned latencyUs = unsigned(2.0 * frames * 1e6 / rate_);
-        if (int e = a_.setParams(pcm, Alsa::kFloatLE, Alsa::kInterleaved, 2, unsigned(rate_), 1, latencyUs); e < 0) {
+        if (int e = a_.setParams(pcm, Alsa::kFloatLE, Alsa::kInterleaved, channels, unsigned(rate_), 1, latencyUs); e < 0) {
             error = device_ + ": " + a_.strerror(e);
             a_.close(pcm);
             pcm = nullptr;
@@ -140,8 +159,10 @@ private:
             std::lock_guard<std::mutex> lock(infoMutex_);
             info_.buffer = int(period);
             info_.deviceMs = size > period ? 1000.0 * double(size - period) / rate_ : 0;
+            info_.cuePair = pair;
         }
         opened_ = frames;
+        openedPair_ = pair;
         infoVersion_.fetch_add(1);
         return true;
     }
@@ -157,10 +178,10 @@ private:
         rt.begin(period);
         rt.end();
         audio_priority::setDevice(rt.workgroup(), double(period) / rate_);
-        std::vector<float> l(kMax), r(kMax), lr(2 * kMax);
+        std::vector<float> l(kMax), r(kMax), cl(kMax), cr(kMax), lr(32 * kMax);
         bool lost = false;
         while (run_) {
-            if (!pcm || buffer_.load() != opened_) {  // gone, or a new Buffer Size: (re)open
+            if (!pcm || buffer_.load() != opened_ || (cue_ && cueWant_.load() != openedPair_)) {  // gone, a new Buffer Size or Cue Out pair: (re)open
                 if (pcm) a_.drop(pcm), a_.close(pcm), pcm = nullptr;
                 std::string error;
                 if (!open(pcm, error)) {
@@ -181,9 +202,18 @@ private:
             rt.begin(n);
             render(l.data(), r.data(), n, host);
             rt.end();
-            for (int i = 0; i < n; ++i) lr[2 * i] = l[i], lr[2 * i + 1] = r[i];
+            // Interleaved: Main on 1/2, Cue Out on its pair, silence between.
+            const int ch = openedPair_ > 0 ? 2 * openedPair_ + 2 : 2;
+            if (ch > 2) {
+                cue_(cl.data(), cr.data(), n);
+                std::fill(lr.begin(), lr.begin() + size_t(ch) * size_t(n), 0.0f);
+            }
+            for (int i = 0; i < n; ++i) {
+                lr[size_t(ch) * i] = l[i], lr[size_t(ch) * i + 1] = r[i];
+                if (ch > 2) lr[size_t(ch) * i + ch - 2] = cl[i], lr[size_t(ch) * i + ch - 1] = cr[i];
+            }
             for (int done = 0; done < n && run_;) {
-                const long w = a_.writei(pcm, lr.data() + 2 * done, static_cast<unsigned long>(n - done));
+                const long w = a_.writei(pcm, lr.data() + size_t(ch) * done, static_cast<unsigned long>(n - done));
                 if (w >= 0) {
                     done += int(w);
                     continue;
@@ -205,6 +235,10 @@ private:
     const int rate_;
     std::atomic<int> buffer_{NativeOut::kDefaultBuffer};
     int opened_ = 0;  // the Buffer Size the device was opened at
+    int openedPair_ = 0;  // the Cue Out pair it was opened with
+    int channels_ = 2;    // what probe() found it takes
+    Cue cue_;
+    std::atomic<int> cueWant_{0};
     std::atomic<long> overloads_{0};
     std::atomic<int> infoVersion_{0};
     std::atomic<bool> run_{false};

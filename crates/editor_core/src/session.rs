@@ -330,6 +330,10 @@ pub async fn connect_counting(op: &Opened, data_dir: &Path, buffer: u32, loading
     // ~/Music/Togeda).
     client.song_open_in(&op.id, &op.song.name, &op.folder).await?;
     let (rate, out) = client.native_on_with(&op.id, Some(buffer), false, Some(crate::audio::saved_rate()), crate::audio::saved_device()).await?;
+    // Cue Out as this Mac keeps it (Leo 2026-12-04, G1 + G3): its answer is the output's newest numbers.
+    let out = if crate::audio::cue_pair() > 0 {
+        client.native_cue(crate::audio::cue_pair(), crate::audio::preview_to_cue(), crate::audio::click_to_cue()).await.ok().or(out)
+    } else { out };
     let rate = rate as u32;
     for f in frames.values_mut() { *f *= rate as f64; }  // seconds until now: the engine's frames
 
@@ -979,12 +983,27 @@ impl Live {
             }
         });
     }
+    /// Cue Out and its ticks as this Mac keeps them (audio::cue_pair, preview_to_cue, click_to_cue), to the app: it
+    /// opens the pair on the output (or says it can't) and its answer lands in `audio`.
+    pub fn send_cue(self: &Arc<Self>) {
+        let me = self.clone();
+        self.handle.spawn(async move {
+            let _turn = me.device_turn.lock().await; // after an Output Device move: the pair is the new device's
+            match me.client.native_cue(crate::audio::cue_pair(), crate::audio::preview_to_cue(), crate::audio::click_to_cue()).await {
+                Ok(out) => { me.audio.lock().unwrap().take(&ServerMsg::NativeOut { out }); }
+                Err(e) => { me.audio.lock().unwrap().note_error(&format!("Cue Out: {e}")); }
+            }
+        });
+    }
     /// Try Native again after an error (the Audio menu's Try Again): the output starts, or the why says what's wrong.
     pub fn try_native(self: &Arc<Self>) {
         let me = self.clone();
         self.handle.spawn(async move {
             match me.client.native_on_with(&me.project, Some(crate::audio::saved_buffer()), false, Some(me.rate), crate::audio::saved_device()).await {
-                Ok((_, Some(out))) => { me.audio.lock().unwrap().take(&ServerMsg::NativeOut { out }); }
+                Ok((_, Some(out))) => {
+                    me.audio.lock().unwrap().take(&ServerMsg::NativeOut { out });
+                    if crate::audio::cue_pair() > 0 { me.send_cue(); }
+                }
                 Ok(_) => {}
                 Err(e) => { me.audio.lock().unwrap().note_error(&e.to_string()); }
             }

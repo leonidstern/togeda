@@ -1497,8 +1497,11 @@ bool Bridge::handlePlaces(const SessionPtr& sp, const std::string& t, const json
 //   nativeOff                     stops it
 //   nativeBuffer {frames}         Buffer Size (Leo 2026-11-09): answers nativeOut {out}
 //   nativeDevice {uid}            Output Device (Leo 2026-12-02): "" follows System Settings; answers nativeOut {out}
+//   nativeCue {pair, preview, click}  Cue Out (Leo 2026-12-04, G1 + G3 of the cue options): the output pair the cue
+//                                 bus plays on (1 = outputs 3/4, 0 off; nativeOn's cue the same), and whether previews and
+//                                 the Click go there instead of Main; answers nativeOut {out}
 //   out: {buffer, min, max, rate, deviceMs, device, note, devices: [{uid, name}], uid,
-//   picked}, sent again as
+//   picked, channels, cuePair}, sent again as
 //   nativeOut when another output is picked
 //   nativeSong {snap (base64 ESN1), sources: [[engine source id, sha256], ...]}
 //   nativePlay {from}, nativeStop, nativeLoop {on, start, end}
@@ -1567,6 +1570,8 @@ bool Bridge::handleNative(const SessionPtr& sp, const std::string& t, const json
             auto onMain = onMain_;
             nativeOut_->setEvents([this, onMain, gen](NativeOut::Event e) { onMain([this, e, gen] { nativeOutEvent(int(e), gen); }); });
         }
+        nativeOut_->setCue([engine](float* l, float* r, int n) { engine->takeCue(l, r, n); });
+        nativeCue(msg.contains("cue") ? msg["cue"] : json::object());  // before start: the output opens with the cue pair's channels
         if (!nativeOut_->start([engine](float* l, float* r, int n, uint64_t host) { engine->render(l, r, n, host); }, error)) {
             nativeOff();
             return fail("native", "The Togeda app couldn't open the sound output: " + error + ".");
@@ -1595,6 +1600,11 @@ bool Bridge::handleNative(const SessionPtr& sp, const std::string& t, const json
             return fail("output", "Neither that output nor the system's output would start.");
         nativeOutVersion_ = nativeOut_->infoVersion();
         latencyNative();
+        return send(s, {{"t", "nativeOut"}, {"out", nativeOutJson()}}), true;
+    }
+    if (t == "nativeCue") {
+        nativeCue(msg);
+        nativeOutVersion_ = nativeOut_->infoVersion();
         return send(s, {{"t", "nativeOut"}, {"out", nativeOutJson()}}), true;
     }
     if (t == "nativeSong") {
@@ -1887,13 +1897,23 @@ void Bridge::focusNative() {
 
 // What the output does now, for the Audio menu: frames per cycle, the range the device allows, its rate, its own
 // latency past the buffer and its name.
+// Cue Out from nativeOn or nativeCue: {pair, preview, click} (pair 0 or missing: off). The engine makes the cue
+// pair only while the output plays one.
+void Bridge::nativeCue(const json& msg) {
+    if (!native_ || !nativeOut_) return;
+    const int pair = int(std::clamp(num(msg, "pair", 0), 0.0, 15.0));
+    const bool live = nativeOut_->setCuePair(pair) && pair > 0;
+    const auto flag = [&](const char* k) { return msg.contains(k) && msg[k].is_boolean() && msg[k].get<bool>(); };
+    native_->setCue(live, flag("preview"), flag("click"));
+}
+
 json Bridge::nativeOutJson() const {
     const NativeOut::Info i = nativeOut_ ? nativeOut_->info() : NativeOut::Info{};
     json devices = json::array();
     for (const auto& d : i.devices) devices.push_back({{"uid", d.uid}, {"name", d.name}});
     return {{"buffer", i.buffer}, {"min", i.min}, {"max", i.max}, {"rate", i.rate}, {"deviceMs", i.deviceMs}, {"device", i.device},
             {"devices", devices},
-            {"uid", i.uid}, {"picked", i.picked}};
+            {"uid", i.uid}, {"picked", i.picked}, {"channels", i.channels}, {"cuePair", i.cuePair}};
 }
 
 void Bridge::nativeOff() {
@@ -2005,6 +2025,7 @@ void Bridge::flushNative() {
     for (double v : st.loud) loud.push_back(std::isfinite(v) ? json(v) : json(nullptr));
     json state = {{"t", "nativeState"}, {"playing", st.playing}, {"pos", double(st.position)}, {"peaks", st.peaks},
                   {"missing", missing}, {"loud", loud}};
+    if (st.cue > 0.0f) state["cue"] = st.cue;  // the Cue meter (Main's strip), only while something is cued
     // The frame heard now (pos is where rendering got to, ahead of it by the output's latency and more): the
     // playhead draws from it and moves on by the clock until the next state.
     double heardFrame = 0;
