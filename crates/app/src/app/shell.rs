@@ -319,7 +319,9 @@ impl Shell {
     }
     /// The Detail View's top edge (Live's splitter): a drag up or down sizes it, a double-click fills the room and back.
     fn detail_edge(&self, h: f32, window_h: f32, cx: &Context<Self>) -> impl IntoElement + use<> {
-        div().id("detail-edge").absolute().top(-theme::sp(1.5)).left_0().w_full().h(theme::sp(3.)).cursor(gpui::CursorStyle::ResizeUpDown)
+        // The edge is a 1 px line; it takes presses over `hit` 16 pt centered on it (Leo 2026-12-04, hit size).
+        crate::info::tip(div().id("detail-edge").absolute().top(px(-theme::P_HIT / 2.0)).left_0().w_full().h(px(theme::P_HIT)).cursor(gpui::CursorStyle::ResizeUpDown),
+            "Detail View's edge: drag up or down to size it · double-click: fill the room and back".to_string())
             .on_mouse_down(gpui::MouseButton::Left, cx.listener(move |this, ev: &gpui::MouseDownEvent, _, cx| {
                 cx.stop_propagation();
                 if ev.click_count >= 2 {

@@ -179,7 +179,9 @@ fn paint_item(f: &Frame, l: &Layout, it: &Item, ox: f32, oy: f32, window: &mut W
             label(window, cx, "Stop All Clips", r.inset(18.0, 0.0, 0.0, 0.0), ox, oy, theme::T_XS, theme::FG, TextAlign::Left, false);
         }
         Hit::Grip => {
-            window.paint_quad(fill(rb(R::new(r.x, r.y, r.w, 1.0), ox, oy), theme::c(theme::LINE_EDGE)));
+            // The zone is `hit::HIT` tall, centered on the 5 px grip row: the line at the row's top.
+            let top = r.y + r.h / 2.0 - editor_core::session_view::layout::GRIP_H / 2.0;
+            window.paint_quad(fill(rb(R::new(r.x, top, r.w, 1.0), ox, oy), theme::c(theme::LINE_EDGE)));
         }
         Hit::Strip(c, compact) => paint_strip(f, l, *c, *compact, r, ox, oy, window, cx),
     }
@@ -351,13 +353,7 @@ fn paint_strip(f: &Frame, _l: &Layout, c: Option<usize>, compact: bool, r: R, ox
                 window.paint_quad(fill(rb(m, ox, oy), theme::c(theme::SUNK)));
                 meter::paint(window, rb(m.inset(2.0, 2.0, 2.0, 2.0), ox, oy), (meter.0, meter.1));
                 let y = t.y + t.h * (1.0 - db_to_pos(vol) as f32);
-                let mut pb = PathBuilder::fill();
-                pb.move_to(point(px(t.x + ox), px(y + oy - 6.0)));
-                pb.line_to(point(px(t.x + ox + 9.0), px(y + oy)));
-                pb.line_to(point(px(t.x + ox), px(y + oy + 6.0)));
-                pb.close();
-                if let Ok(p) = pb.build() { window.paint_path(p, theme::c(theme::FG)); }
-                window.paint_quad(fill(rb(R::new(t.x + 9.0, y - 0.5, t.w - 9.0, 1.0), ox, oy), theme::c(theme::FG)));
+                crate::kit::fader::thumb(window, t.x + ox, y + oy, t.w, crate::kit::states::State::Rest);
                 let mx = t.x + t.w + 6.0;
                 for db in MARKS {
                     let my = t.y + t.h * (1.0 - db_to_pos(db) as f32);

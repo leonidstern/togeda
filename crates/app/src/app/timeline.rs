@@ -1242,7 +1242,7 @@ impl Timeline {
                 }
             });
         }
-        if let Some(w) = self.height_words(y) { return Over::Said(w); }
+        if let Some(w) = self.height_words(x, y, cx) { return Over::Said(w); }
         if self.in_picture(y) { return Over::Said(self.picture_words(x, y, cx)); }
         if self.in_tempo(y) { return Over::Said(self.tempo_words(x, y, cx)); }
         if self.in_notes(y) { return Over::Said(self.notes_words(x, cx)); }
@@ -1265,6 +1265,7 @@ impl Timeline {
                 };
                 return Over::PlayStrip { tick: beat * project::PPQ, on_loop };
             }
+            if let Some(w) = self.ruler_mark_words(x, y, cx) { return Over::Said(w); }
             return Over::Ruler { tick: beat * project::PPQ };
         }
         if self.in_main(y) { return Over::Said(self.main_words(x, y, song, cx)); }
@@ -2044,7 +2045,7 @@ impl Render for Timeline {
                                 cx.notify();
                                 return;
                             }
-                            if this.height_down(y, ev.modifiers.alt, ev.modifiers.shift, ev.click_count >= 2, cx) {
+                            if this.height_down(x, y, ev.modifiers.alt, ev.modifiers.shift, ev.click_count >= 2, cx) {
                                 window.focus(&this.focus, cx);
                                 cx.notify();
                                 return;
@@ -2147,6 +2148,7 @@ impl Render for Timeline {
                         }
                         if this.tb.nav.grab.is_some() && ev.pressed_button.is_some() { let (_, _, _, ch) = this.area.get(); this.grab_move(lx, ly, ch, cx); return; }
                         if this.tb.nav.ruler.is_some() && ev.pressed_button == Some(MouseButton::Left) { this.ruler_move(lx, ly, cx); }
+                        if this.tb.nav.head && ev.pressed_button == Some(MouseButton::Left) { this.head_move(lx, cx); }
                         if this.height_drag.is_some() && ev.pressed_button == Some(MouseButton::Left) { this.height_move(ly, cx); }
                         if this.reorder.is_some() && ev.pressed_button == Some(MouseButton::Left) { this.reorder_move(ly, cx); }
                         if this.ins_drag.is_some() && ev.pressed_button == Some(MouseButton::Left) { this.ins_move(lx, ly, cx); }

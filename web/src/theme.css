@@ -97,7 +97,9 @@
      smaller", "do recs"): 240, 280, 340, 440; the browser and side panels are
      panel. Sheets on three widths (Leo 2026-12-04, "do recs"): a confirmation
      is panel-lg 340, a sheet 440, a big one (Export, Keyboard Shortcuts)
-     sheet-lg 780. */
+     sheet-lg 780. hit: the smallest clickable size (Leo 2026-12-04, "do recs"
+     5): every mark keeps its drawn size, its hit zone grows to at least this,
+     centered on it, the nearest mark winning (editor_core::hit::HIT). */
   --size-knob: 26px;
   --size-knob-lg: 32px;
   --size-knob-box: 28px;
@@ -123,6 +125,7 @@
   --size-scrollbar: 4px;
   --size-meter: 9px;
   --size-strip: 22px;
+  --size-hit: 16px;
 
   /* Durations in ms (S10, Leo 2026-12-04; trimmed to four the same day): waits
      show after fast and stay slow, a launching clip blinks at base, an agent's
@@ -196,6 +199,9 @@
   --color-hover: rgb(255 255 255 / 6%); /* a control or row under the pointer (S1 state roles, Leo 2026-12-04) */
   --color-pressed: rgb(255 255 255 / 12%); /* a control being pressed */
   --color-row-hover: rgb(255 255 255 / 4%); /* a list row under the pointer */
+  --color-lit: rgb(255 255 255 / 20%); /* a control that is on: a lit toggle, a chosen segment or tab (state contract, Leo 2026-12-04 "do recs" 6) */
+  --color-row-picked: rgb(255 255 255 / 12%); /* a selected list or menu row (the browser's step; state contract) */
+  --color-mixed: rgb(255 255 255 / 36%); /* a value that differs across a multi-selection: its dash or its word (state contract) */
   --color-zebra: rgb(255 255 255 / 3%); /* every other bar of the timeline and the roll (Bitwig) */
   --color-accent-wash: rgb(10 132 255 / 15%); /* a selected row or cell's background (S3 accent washes) */
   --color-accent-pick: rgb(10 132 255 / 35%); /* something that can be picked or mapped (MIDI Map Mode, a look's free cell), a selected key or chip */

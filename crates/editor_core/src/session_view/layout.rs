@@ -163,6 +163,10 @@ pub fn layout(i: &Input) -> Layout {
 
     // Stop row, grip, strips.
     let mut y = i.h - bottom_h;
+    // The grip is a 1 px line in a 5 px row; it takes presses over `hit::HIT` centered on it (Leo 2026-12-04, hit size),
+    // pushed first so the Stop boxes and strips around it keep their own presses.
+    let grip_y = y + if i.scenes > 0 { STOP_H } else { 0.0 };
+    push(&mut out, R::new(0.0, grip_y + GRIP_H / 2.0 - crate::hit::REACH, i.w, crate::hit::HIT), Hit::Grip, Region::MainMixer);
     if i.scenes > 0 {
         for (c, col) in i.cols.iter().enumerate() {
             let x = col_x(c);
@@ -171,7 +175,6 @@ pub fn layout(i: &Input) -> Layout {
         push(&mut out, R::new(main_x, y + 3.0, MAIN, STOP_BOX), Hit::StopAll, Region::MainMixer);
         y += STOP_H;
     }
-    push(&mut out, R::new(0.0, y, i.w, GRIP_H), Hit::Grip, Region::MainMixer);
     y += GRIP_H;
     let sh = out.mixer_h - STRIP_PAD_TOP - STRIP_PAD_BOTTOM;
     let compact = out.compact;

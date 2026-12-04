@@ -87,7 +87,7 @@ pub fn tab_row<T: Copy + PartialEq + 'static>(prefix: &'static str, tabs: &[(T, 
     div().flex().gap(theme::sp(0.5)).children(tabs.iter().map(|&(t, label)| {
         let pick = pick.clone();
         Push::new(SharedString::from(format!("{prefix}-{}", label.to_lowercase())), label).small()
-            .tone(if t == now { Tone::Main } else { Tone::Plain })
+            .tone(if t == now { Tone::Lit } else { Tone::Plain }) // the picked tab: lit (the state contract's Tab on)
             .on_click(move |_, w, cx| pick(t, w, cx))
     }))
 }

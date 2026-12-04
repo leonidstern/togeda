@@ -284,6 +284,7 @@ follow, add one line here in the same PR.
   panels are 240, 280, 340, 440 (the browser and side panels 280), and floating panels measure their own height.
   Margins (Leo 2026-12-04, "do it"): one inset per kind of box, set in the kit container (sheet 16, panel 10, pop 8, card 6;
   tokens `inset`), screens never pad a box; ds-check fails other padding there.
+  Hit size and states (Leo 2026-12-04, "do recs" 5 and 6 of the gaps list): every mark is clickable over at least `hit` 16 pt however small it's drawn (nearest wins); every kit control has rest, hover, pressed, focus, disabled, selected and mixed from state tokens, the lab's States page shows them, a test fails a missing one.
   Sheets (Leo 2026-12-04, "do recs" round 3): three widths, a confirmation panel-lg 340, a sheet 440, Export and Keyboard
   Shortcuts sheet-lg 780; columns sized by spacing steps use the part token that matches. Spacing stays on the 2 px grid (no
   sp(0.25/3.5/6.5); Leo "looks good" on the spacing page).

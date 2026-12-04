@@ -52,6 +52,8 @@ pub static PAGES: &[Page] = &[
         about: "A read-only value: a dim label and the value in white tabular digits in a near-black box, never blue.", draw: value },
     Page { name: "Scroll bar", group: Group::Kit, covers: &["scroll"], keys: "",
         about: "A list's 4 px square bar at its right edge, only when the list holds more than it shows: how much shows and where.", draw: scroll_bar },
+    Page { name: "States", group: Group::Kit, covers: &["states", "fader"], keys: "",
+        about: "Every kit control in every state of the state contract (kit/states.rs): rest, hover, pressed, focus (Tab only), disabled, selected or on, and mixed where a value can differ across a selection. Each cell is the control drawn in that state; every state draws from the state tokens only.", draw: super::states_page::states },
     Page { name: "Focus ring", group: Group::Kit, covers: &["focus"], keys: "Tab and Shift+Tab move, Space or Return press",
         about: "With the Mac's Keyboard Navigation on, Tab reaches every control and a 1 px accent ring shows on it; a mouse press never takes the keyboard.", draw: focus },
     Page { name: "Waveforms", group: Group::Timeline, covers: &[], keys: "",

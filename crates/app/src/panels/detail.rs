@@ -153,7 +153,7 @@ impl DetailBar {
         let merged = self.merged;
         let seg = {
             let me = me.clone();
-            let s = Seg::new("detail-view", self.view.code()).item("clip", "Clip").item("track", "Track");
+            let s = Seg::new("detail-view", self.view.code()).tabs().item("clip", "Clip").item("track", "Track");
             (if merged { s.small() } else { s }).on_change(move |v, _, cx| { let v = View::from_code(v); let _ = me.update(cx, |b, cx| b.set_view(v, cx)); })
         };
         let mut bar = div().flex().flex_none().items_center().gap(theme::sp(if merged { 2. } else { 3. })).child(seg);

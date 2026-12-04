@@ -126,6 +126,22 @@ offscreen shots, Linux). Keep wide colors for signals that should glow; track co
       `P_SHEET` 440; a floating panel measures its own height to stay on screen. A sheet is `P_PANEL_LG` 340 (a
       confirmation), `P_SHEET` 440 or `P_SHEET_LG` 780 (Export, Keyboard Shortcuts), never another width.
     - **Track color uses** per theme (`track-use`: waveform ink, selected step): `theme::track_ink()`, `track_picked()`.
+    - **Hit size** (Leo 2026-12-04, "do recs" 5 of the gaps list): every mark is clickable over at least `hit` 16 pt
+      (`theme::P_HIT`; `editor_core::hit::HIT`, half of it `REACH` 8) however small it's drawn, its zone centred on the
+      mark: fade handles, the gain line, the loop brace and its ends, S/E flags, warp and tempo markers, the playhead
+      triangle, automation points, note ends and stems, clip edges, the Detail View's edge, scroll bar thumbs (4 px
+      drawn, 16 grabbed) and dividers. Zones never take a neighbour's press: the nearest mark wins (`hit::nearest`), a
+      mark narrower than 3 zones gets a third of it (`reach_in`), and a widened zone gives way to a control or a clip
+      it overlaps. The info bar names the mark in its widened zone too. app/hit_tests.rs presses 7 pt off each mark;
+      a grab distance under `REACH` or a mark under 16 pt with no zone fails it.
+    - **States** (Leo 2026-12-04, "do recs" 6): every kit control (Push, Tool, Seg, Tab, Select, Checkbox, Radio,
+      TextField, Knob, Fader, ListRow, menu rows) shows rest, hover, pressed, focus (Tab only: the 1 px inset accent
+      ring), disabled (`O_DISABLED`), selected or on, and mixed where a value can differ across a selection (an en
+      dash in `mixed`; Checkbox and Radio an accent box with a dash). Every state draws from the state tokens only
+      (`hover`, `pressed`, `row-hover`, `lit`, `row-picked`, `mixed`, `accent-pick`, the accent and the words on it),
+      read from the contract in kit/states.rs (`states::look`), never a token of the control's own. Hover and
+      pressed are veils over a control's own grey. Each control takes `shown(state)` to draw a state still. The lab's
+      States page shows the grid in every theme; kit/states.rs's tests fail a missing state or one drawn outside it.
     ds-check fails a color at a literal opacity, `.opacity(<number>)`, a literal line height, knob sizes, literal icon
     sizes, a kit control's literal duration and a literal deferred priority outside the kit. The lab shows each group
     (Colors, Text styles, Spacing, Parts, Opacity, motion and layers).
@@ -134,7 +150,8 @@ offscreen shots, Linux). Keep wide colors for signals that should glow; track co
 
 `lab` (docs/dev/native.md "Component lab") shows every token and kit control in all its states, in a window or as
 pictures and words. A control added to the kit gets a page there (a test fails without one); check a kit change on its
-page before and after.
+page before and after. The States page draws every control in every state (`lab --shots DIR --page states --theme KEY` for
+each theme).
 
 ## The check
 
