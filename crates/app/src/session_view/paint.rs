@@ -247,12 +247,12 @@ fn paint_item(f: &Frame, l: &Layout, it: &Item, ox: f32, oy: f32, window: &mut W
         // The Stop row: the slots box's last row under a hairline, its foot rounded (Leo 2026-12-04, pin 72: "wrap it,
         // without word and put timeline thing there"): the stop square, and at the right the arrangement button.
         // The room between the boxes: the same empty grid, no columns (Leo 2026-12-04, pin 84).
-        // It reaches back over the grid gap after the last track, with the columns' dark divider there, not a light gap
+        // It reaches back over the grid gap after the last track, not a light gap
         // (Leo 2026-12-04, pin 115: "what is this gap"). Under the last scene it is plain, as the slots
         // (pin 122).
         Hit::Spare => {
             window.paint_quad(fill(rb(R::new(r.x - GAP, r.y, r.w + GAP, r.h), ox, oy), theme::c(SLOTS)));
-            line::grid_v(window, r.x + ox, r.y + oy, r.h, line::Grid::Bar);
+            // No line down at its edge, as at the returns' side (Leo 2026-12-04, pin 125: "or without like returns").
             // Its rows lined as the slots' beside it, down the scenes only (pin 124: "and this with line").
             slot_rows(window, r.x - GAP + ox, r.y + oy, (f.scenes.len() as f32 * (SLOT_H + GAP)).min(r.h), r.w + GAP);
         }
@@ -260,7 +260,6 @@ fn paint_item(f: &Frame, l: &Layout, it: &Item, ox: f32, oy: f32, window: &mut W
         Hit::SpareStop => {
             // Under the Stop row the panel's own grey shows, as under the strips (Leo 2026-12-04, pin 84: "in style of track").
             window.paint_quad(fill(rb(R::new(r.x - GAP, r.y, r.w + GAP, STOP_H), ox, oy), theme::c(SLOTS))); // the Stop row, as the tracks'
-            line::grid_v(window, r.x + ox, r.y + oy, STOP_H, line::Grid::Bar); // the divider after the last track (pin 115)
             row_line(window, r.x - GAP + ox, r.y + oy, r.w + GAP); // the row line over the Stop row, in its gap
         }
         Hit::Stop(c) | Hit::StopRow(c) => {
