@@ -153,8 +153,10 @@ void golden(const std::string& dir, const std::string& name, const std::vector<f
         std::string err;
         const bool added = enc.add(got.data(), got.size() / std::size_t(channels));
         const std::vector<uint8_t> flac = enc.finish(err);
-        std::ofstream(path, std::ios::binary).write(reinterpret_cast<const char*>(flac.data()), std::streamsize(flac.size()));
-        check(added && !flac.empty(), name + ": reference written to " + path + " " + err);
+        std::ofstream out(path, std::ios::binary);
+        out.write(reinterpret_cast<const char*>(flac.data()), std::streamsize(flac.size()));
+        out.close();
+        check(added && !flac.empty() && bool(out), name + ": reference written to " + path + " " + err);
         return;
     }
     const std::vector<uint8_t> bytes = readFile(path);
@@ -174,7 +176,7 @@ void golden(const std::string& dir, const std::string& name, const std::vector<f
     check(int(dec->info().channels) == channels && read * std::size_t(channels) == got.size(),
           name + ": the same length and channels as the reference (" + std::to_string(got.size() / std::size_t(channels)) +
               " frames, the reference " + std::to_string(read) + ")");
-    if (read * std::size_t(channels) != got.size()) return;
+    if (int(dec->info().channels) != channels || read * std::size_t(channels) != got.size()) return;
     // Both through 24 bits, as the reference was written.
     int64_t worst = 0, first = -1;
     for (std::size_t i = 0; i < got.size(); ++i) {
