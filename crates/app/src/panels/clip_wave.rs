@@ -182,7 +182,7 @@ impl WavePane {
     }
     /// The S or E flag under (x, y) on the ruler: Some(true) for Start.
     fn flag_at(&self, c: &Ctx, x: f32, y: f32) -> Option<bool> {
-        if c.clip.midi || c.clip.lock || !(4.0..4.0 + FLAG_ROW_H).contains(&y) { return None; }
+        if c.clip.midi || c.clip.lock || !(FLAG_Y..FLAG_Y + FLAG_ROW_H).contains(&y) { return None; }
         let (map, g, ..) = self.lay(c);
         let sp = &c.clip.span;
         let (sx, ex) = (g.x_of_frame(&map, sp.o), g.x_of_frame(&map, sp.o + sp.n) - 16.0);
@@ -670,6 +670,7 @@ struct Frame {
 
 const RULER: f32 = 18.0; // the bar numbers' strip on top, the piano roll's height (Leo 2026-12-04, pin 81)
 const FLAG_ROW_H: f32 = 16.0;
+const FLAG_Y: f32 = 1.0; // the S and E flags' top: inside the ruler, above its line (pin 120)
 
 fn paint(f: &Frame, b: Bounds<Pixels>, window: &mut Window, cx: &mut gpui::App) {
     let (ox, oy) = (f32::from(b.origin.x), f32::from(b.origin.y));
@@ -834,8 +835,11 @@ fn paint(f: &Frame, b: Bounds<Pixels>, window: &mut Window, cx: &mut gpui::App) 
             if left { x } else { x - 16.0 }
         } _ => fx };
         if fx < -16.0 || fx > w { continue; }
-        quad(window, fx, 4.0, 16.0, FLAG_ROW_H, col);
-        toggle::text(window, cx, t, ox + fx + 8.0, oy + 7.0, theme::T_XS, ink, TextAlign::Center, true);
+        // Inside the ruler, above its line, clear of the fade handles under it (Leo 2026-12-04, pin 120: "why its here
+        // overlaping?").
+        let fy = FLAG_Y;
+        quad(window, fx, fy, 16.0, FLAG_ROW_H, col);
+        toggle::text(window, cx, t, ox + fx + 8.0, oy + fy + 3.0, theme::T_XS, ink, TextAlign::Center, true);
     }
     // Detected hits, faint ticks along the top (the web's grey ticks): where a double-click snaps a new marker.
     for &hf in f.hits.iter().filter(|h| **h >= f.clip.span.o && **h < f.clip.span.o + f.clip.span.n) {

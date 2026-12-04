@@ -278,7 +278,7 @@ fn strip(p: &P, w: &mut Window, cx: &mut App, light: bool, x: f32, k: usize, num
     let r = sl::R::new(x, theme::sp(1.).to_f64() as f32, sl::COL, MX_H - theme::sp(2.).to_f64() as f32);
     p.boxed(w, r.x, r.y, r.w, r.h, theme::R1, theme::c(theme::FILL_2_SOLID), None);
     let _ = k;
-    for (b, part) in sl::strip_parts(r, &sl::Spec { compact: false, track: true, io: true, sends: 2, returns: 2, pan: true, arm: true, scroll: 0, notes: false }) {
+    for (b, part) in sl::strip_parts(r, &sl::Spec { compact: false, track: true, io: true, out: false, sends: 2, returns: 2, pan: true, arm: true, scroll: 0, notes: false }) {
         let bb = p.r(b.x, b.y, b.w, b.h);
         match part {
             sl::Part::Input | sl::Part::Output => {

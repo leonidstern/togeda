@@ -187,7 +187,8 @@ pub fn layout(i: &Input) -> Layout {
     let reg = |c: usize, scroll: Region, still: Region| if fixed(c) { still } else { scroll };
 
     // The groups' panels, behind everything: tracks (cut where they scroll under the returns), returns, Main.
-    let foot = i.h - STRIP_PAD_BOTTOM + BOX_IN;
+    // Down to the view's foot: no band of page under the strips (Leo 2026-12-04, pin 117: "what is this gap at bottom").
+    let foot = i.h;
     // One panel under all of them, edge to edge (Leo 2026-12-04, pins 105-107: "no white gaps").
     push(&mut out, R::new(0.0, 0.0, i.w, foot), Hit::Panel, Region::Free);
     // The spare room between the boxes: the empty slot grid, SEP − BOX_IN of page from each box.
@@ -320,7 +321,7 @@ pub const IO_ROW: f32 = 16.0; // In and Out as the toolbar's small selects (ctl-
 pub const IO_H: f32 = 2.0 * IO_ROW + ROW_GAP; // Input and Output, one above the other
 pub const KNOB: f32 = 16.0; // a send's or the pan's knob
 pub const SEND_ROW: f32 = KNOB + 8.0; // a row of send knobs and their pre-fader letters
-pub const SENDS_PER_ROW: usize = 3; // knobs in a row of the sends box (3 fit the narrowest column; every strip the same)
+pub const SENDS_PER_ROW: usize = 4; // knobs in a row of the sends box: four returns in one row (Leo 2026-12-04, pin 116)
 const FADER_ROOM: f32 = 120.0; // the fader a taller mixer keeps before the sends box grows past two rows
 const IN: f32 = 4.0; // a strip's inset at the top, the sides and between its groups
 
@@ -330,7 +331,8 @@ const IN: f32 = 4.0; // a strip's inset at the top, the sides and between its gr
 /// `notes`: a MIDI track with no instrument, which plays no sound (Live; Leo 2026-12-04, pin 68, option 1): no fader,
 /// pan or sends, a note meter in the meter's place; its buttons keep their rows.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
-pub struct Spec { pub compact: bool, pub track: bool, pub io: bool, pub sends: usize, pub returns: usize, pub pan: bool, pub arm: bool, pub scroll: usize, pub notes: bool }
+/// `out`: a return's Output alone, where a track has Input (Live's Audio To on a return; Leo 2026-12-04, pin 121).
+pub struct Spec { pub compact: bool, pub track: bool, pub io: bool, pub out: bool, pub sends: usize, pub returns: usize, pub pan: bool, pub arm: bool, pub scroll: usize, pub notes: bool }
 
 /// Rows of send knobs `returns` returns need.
 pub fn send_rows(returns: usize) -> usize { returns.div_ceil(SENDS_PER_ROW) }
@@ -349,7 +351,7 @@ pub fn sends_max_scroll(h: f32, returns: usize) -> usize { send_rows(returns).sa
 
 /// The parts of a strip `r` (Live-style tall strip, or the compact boxes).
 pub fn strip_parts(r: R, sp: &Spec) -> Vec<(R, Part)> {
-    let Spec { compact, track, io, sends, returns, pan, arm, scroll, notes } = *sp;
+    let Spec { compact, track, io, out: ret_out, sends, returns, pan, arm, scroll, notes } = *sp;
     let (sends, pan) = if notes { (0, false) } else { (sends, pan) };
     let mut out = vec![];
     let step = ROW + ROW_GAP;
@@ -364,7 +366,7 @@ pub fn strip_parts(r: R, sp: &Spec) -> Vec<(R, Part)> {
         out.push((cell(i), if notes { Part::LastNote } else { Part::Volume }));
         if pan { out.push((cell(i + 1), Part::Pan)); }
         i += 2;
-        if io { let c = cell(i); out.push((R::new(c.x, c.y, inner.w, ROW), Part::Output)); i += 2; }
+        if io || ret_out { let c = cell(i); out.push((R::new(c.x, c.y, inner.w, ROW), Part::Output)); i += 2; }
         if notes { out.push((cell(i), Part::Channel)); i += 2; }
         if !track {
             out.push((cell(i), Part::Mono)); out.push((cell(i + 1), Part::Bypass)); i += 2;
@@ -383,6 +385,8 @@ pub fn strip_parts(r: R, sp: &Spec) -> Vec<(R, Part)> {
         out.push((R::new(inner.x, y + IO_ROW + ROW_GAP, inner.w, IO_ROW), Part::Output));
         // A MIDI track with no instrument: its channel under Out, in the sends box's room (it has no sends).
         if notes { out.push((R::new(inner.x, y + 2.0 * (IO_ROW + ROW_GAP), inner.w, IO_ROW), Part::Channel)); }
+    } else if ret_out {
+        out.push((R::new(inner.x, y, inner.w, IO_ROW), Part::Output));
     } else if !track && r.w < 100.0 {
         // Main's slim strip (MAIN 80): Mono over Bypass, where a track has Input over Output, so both keep their words.
         out.push((R::new(inner.x, y, inner.w, IO_ROW), Part::Mono));
@@ -396,7 +400,7 @@ pub fn strip_parts(r: R, sp: &Spec) -> Vec<(R, Part)> {
         out.push((R::new(inner.x, y + IO_ROW + ROW_GAP, inner.w, IO_ROW), Part::CueSwitch));
     }
     y += IO_H + IN;
-    // The sends box (Live): rows of up to three knobs, as tall on every strip (the song's returns size it, so the rows
+    // The sends box (Live): rows of up to four knobs, as tall on every strip (the song's returns size it, so the rows
     // below line up); a row with fewer knobs centers them. Rows past what it shows scroll into view.
     let shown = sends_shown(r.h, returns);
     if shown > 0 {
@@ -470,7 +474,7 @@ mod tests {
     }
     /// A strip's spec in a song with `sends` returns (2 when the strip itself has none).
     fn sp(compact: bool, track: bool, io: bool, sends: usize, pan: bool, arm: bool) -> Spec {
-        Spec { compact, track, io, sends, returns: sends.max(2), pan, arm, scroll: 0, notes: false }
+        Spec { compact, track, io, out: false, sends, returns: sends.max(2), pan, arm, scroll: 0, notes: false }
     }
     fn find(l: &Layout, h: Hit) -> R { l.items.iter().find(|i| i.hit == h).unwrap_or_else(|| panic!("{h:?} missing")).r }
 
@@ -681,21 +685,21 @@ mod tests {
 
     #[test]
     fn more_returns_than_the_sends_box_shows_scroll() {
-        // Eight returns: three rows; a default mixer shows two, the wheel scrolls to the third.
+        // Ten returns: three rows of four; a default mixer shows two, the wheel scrolls to the third.
         let h = MIXER_DEFAULT - STRIP_PAD_BOTTOM;
-        assert_eq!((send_rows(8), sends_shown(h, 8), sends_max_scroll(h, 8)), (3, 2, 1));
+        assert_eq!((send_rows(10), sends_shown(h, 10), sends_max_scroll(h, 10)), (3, 2, 1));
         let r = R::new(0.0, 0.0, COL, h);
         let knobs = |scroll: usize| -> Vec<usize> {
-            strip_parts(r, &Spec { scroll, ..sp(false, true, true, 8, true, true) }).into_iter().filter_map(|(_, x)| match x { Part::Send(i) => Some(i), _ => None }).collect()
+            strip_parts(r, &Spec { scroll, ..sp(false, true, true, 10, true, true) }).into_iter().filter_map(|(_, x)| match x { Part::Send(i) => Some(i), _ => None }).collect()
         };
-        assert_eq!(knobs(0), (0..6).collect::<Vec<_>>());
-        assert_eq!(knobs(1), (3..8).collect::<Vec<_>>());
-        assert_eq!(knobs(9), (3..8).collect::<Vec<_>>()); // past the end: the last rows
+        assert_eq!(knobs(0), (0..8).collect::<Vec<_>>());
+        assert_eq!(knobs(1), (4..10).collect::<Vec<_>>());
+        assert_eq!(knobs(9), (4..10).collect::<Vec<_>>()); // past the end: the last rows
         // A return's strip in the same song keeps the box's height, so its peak lines up with the track's.
         let peak = |s: Spec| strip_parts(r, &s).into_iter().find(|(_, x)| *x == Part::Peak).unwrap().0.y;
-        assert_eq!(peak(sp(false, true, true, 8, true, true)), peak(Spec { sends: 0, io: false, arm: false, ..sp(false, true, true, 8, true, true) }));
+        assert_eq!(peak(sp(false, true, true, 10, true, true)), peak(Spec { sends: 0, io: false, arm: false, ..sp(false, true, true, 10, true, true) }));
         // A much taller mixer shows every row.
-        assert_eq!(sends_shown(600.0, 8), 3);
+        assert_eq!(sends_shown(600.0, 10), 3);
     }
 
     #[test]

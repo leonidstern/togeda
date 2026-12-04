@@ -563,6 +563,10 @@ pub fn paint_all(data: &Data, v: View, ov: &Overlay, bounds: Bounds<Pixels>, win
     });
 
     // Headers
+    // The line under each track header sits where the lanes' row line does (`row_line`: dark half the row's last device
+    // pixel, light half the next one's first), drawn after every header and the drop area, so neither covers its light
+    // half (Leo 2026-12-04, pin 114: "why lines are not aligned here perfectly?").
+    let mut head_lines: Vec<f32> = vec![];
     window.with_content_mask(Some(ContentMask { bounds: rect(ox, ay, HEADER_W, ah_tr) }), |window| {
         for i in first..last {
             if rows.hidden(i) { continue; } // inside a closed group
@@ -580,7 +584,7 @@ pub fn paint_all(data: &Data, v: View, ov: &Overlay, bounds: Bounds<Pixels>, win
                 chat: ov.chats.get(&t.id).copied().unwrap_or((0, false)), map: ov.map.as_deref(),
             };
             let painted = draw_header::paint_track(window, cx, t, &hin, ox, y, th(i));
-            hgroove(window, ox, y + th(i) - 1.0, HEADER_W); // D1
+            head_lines.push(y + th(i)); // D1, drawn after the drop area
             data.painted.lock().unwrap().insert(t.id.clone(), painted);
             for (k, lane) in t.lanes.iter().enumerate().take(rows.lanes_of(i)) {
                 // A take lane's header: who recorded it in their color's dot, its name and theirs.
@@ -623,6 +627,9 @@ pub fn paint_all(data: &Data, v: View, ov: &Overlay, bounds: Bounds<Pixels>, win
             text(window, cx, super::DROP_WORDS, ox + ((HEADER_W - tw) / 2.0).max(theme::SPACE_GAP), y + (h - T_XS - 4.0) / 2.0, T_XS, hex(theme::FG_3));
         });
     }
+    window.with_content_mask(Some(ContentMask { bounds: rect(ox, ay, HEADER_W, ah_tr) }), |window| {
+        for at in &head_lines { row_line(window, ox, HEADER_W, *at); }
+    });
     // The returns' headers, pinned above Main: track headers with their letter (A, B), no Output or Input.
     if !rets.is_empty() {
         let rh = rows.ret_h();
@@ -669,8 +676,8 @@ pub fn paint_all(data: &Data, v: View, ov: &Overlay, bounds: Bounds<Pixels>, win
     });
     // Corner above the headers. No line between the heads and the lanes anywhere: the grounds part them (Leo 2026-12-04, pins 96-98).
     window.paint_quad(fill(rect(ox, oy, HEADER_W, RULER_H), hex(theme::FILL_1_SOLID)));
-    // The corner's foot is the headers' own groove (D1), not the ruler's solid edge (Leo 2026-12-04, "this line also feels weird").
-    hgroove(window, ox, oy + RULER_H - 1.0, HEADER_W - 1.0);
+    // No line at the corner's foot: the corner and the first header share one fill (Leo 2026-12-04, pin 113: "maybe without
+    // this line?").
     if !ov.launcher.as_ref().is_some_and(|l| l.back) { super::timeline::timeline_inserts::paint_corner(window, cx, tracks.len(), ov.auto_show, ov.video, ox, oy); }
     if let Some(l) = &ov.launcher {
         if l.back {
