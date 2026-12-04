@@ -93,7 +93,7 @@ fn stress(root: &std::path::Path) -> anyhow::Result<std::path::PathBuf> {
 /// clips one frame long and an hour long, clips playing audio that isn't there, a plug-in that isn't installed, a
 /// tempo ramp from 20 to 999 BPM, a 7/8 bar, nested groups and a muted, hidden mix. Seeded: the same file every time.
 fn hostile(root: &std::path::Path) -> anyhow::Result<std::path::PathBuf> {
-    use project::edit::{Editor, Env, NewClip, NewFx, TempoPut, TrackFields};
+    use project::edit::{ClipFields, Editor, Env, NewClip, NewFx, TempoPut, TrackFields};
     let file = stress(root)?;
     let mut ed = Editor::open(&file, "gpui", Env::real())?;
     let mut seed: u64 = 0x5eed_1234;
@@ -177,6 +177,10 @@ fn hostile(root: &std::path::Path) -> anyhow::Result<std::path::PathBuf> {
     // a few seconds into the session.
     let files: Vec<String> = ed.song().files.iter().map(|f| f.hash.clone()).collect();
     for (i, h) in files.iter().enumerate() { ed.set_file_stamp(h, 4.0 + i as f64 * 3.0, false); }
+    ed.commit();
+    // Clip gain on every seventh clip (−4.5 dB), so Reset Clip Gain has something to reset.
+    let gained: Vec<String> = ed.song().clips.iter().step_by(7).map(|c| c.id.clone()).collect();
+    ed.tx("Clip gain", |e| for id in &gained { e.set_clip(id, ClipFields { gain_db: Some(-4.5), ..Default::default() }); });
     ed.commit();
     // An agent's edit, named as the CLI names its commits (`<agent>: <command line>`), so Revert Last Agent Edit and the
     // Chat's agent rows have one to act on.

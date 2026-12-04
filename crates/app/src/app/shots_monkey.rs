@@ -331,10 +331,15 @@ struct Done { ran: Vec<String>, failed: Option<String>, panic: Option<String> }
 fn perform(s: &mut Shooter, mut unit: Vec<String>, undo: bool, frame_ms: Option<f64>, out: &Path) -> anyhow::Result<Done> {
     // A press held and let go after Esc must leave the song as it was, unless the press first closed a name field
     // with typing in it (that keeps the typing, as it should): then only the rest is checked.
+    // A unit with checks of its own (an Esc-held drag's `keep:` and `same:`) checks itself: no Undo asked of it.
+    let undo = undo && !unit.iter().any(|u| u.starts_with("same:") || u.starts_with("changed:") || u.starts_with("keep:"));
     if unit.first().is_some_and(|u| u == "keep:song_sig") && s.value("naming")? == "yes" {
         unit.retain(|u| u != "keep:song_sig" && u != "same:song_sig");
     }
-    if undo { unit.insert(0, "keep:song_sig".into()); unit.insert(1, "keep:undo_steps".into()); unit.insert(2, "keep:naming".into()); }
+    // The song is kept just before the unit's last step, the edit: the steps that lead to it (a selection drawn, a
+    // menu opened) may move a picked clip, an edit of their own that one Undo of the last step mustn't be asked for.
+    let k = unit.len().saturating_sub(1);
+    if undo { for (i, st) in ["keep:song_sig", "keep:undo_steps", "keep:naming"].into_iter().enumerate() { unit.insert(k + i, st.into()); } }
     let mut ran = vec![];
     let mut failed = None;
     for st in &unit {
@@ -342,6 +347,18 @@ fn perform(s: &mut Shooter, mut unit: Vec<String>, undo: bool, frame_ms: Option<
         if std::env::var_os("MONKEY_TRACE").is_some() { eprintln!("step {st}"); }
         let res = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| s.step(st, out)));
         if t0.elapsed().as_secs_f64() > 1.0 { eprintln!("slow step: {st} took {:.1} s", t0.elapsed().as_secs_f64()); }
+        // MONKEY_TIMES=1: each press, drag, key or command's own time (handlers and what they queued, until idle) and
+        // the frame that shows it, a line each in `<out>/times.tsv` (step, input ms, frame ms, quads, glyphs).
+        if std::env::var_os("MONKEY_TIMES").is_some() && matches!(res, Ok(Ok(_))) && !["keep:", "expect:", "same:", "changed:"].iter().any(|p| st.starts_with(p)) {
+            let input = t0.elapsed().as_secs_f64() * 1e3;
+            if let Ok(f) = s.frame() {
+                let get = |k: &str| f.iter().find(|(n, _)| *n == k).map_or(String::new(), |(_, v)| v.clone());
+                use std::io::Write;
+                if let Ok(mut file) = std::fs::OpenOptions::new().create(true).append(true).open(out.join("times.tsv")) {
+                    let _ = writeln!(file, "{}\t{input:.2}\t{}\t{}\t{}", st.replace('\t', " "), get("frame.ms"), get("frame.quads"), get("frame.glyphs"));
+                }
+            }
+        }
         match res {
             Ok(Ok(_)) => ran.push(st.clone()),
             // A name gone from the screen or a menu row not there: not a failure, the action is skipped.
@@ -354,9 +371,11 @@ fn perform(s: &mut Shooter, mut unit: Vec<String>, undo: bool, frame_ms: Option<
             }
         }
     }
-    // An action whose part was gone: nothing ran but its keeps.
-    if failed.is_none() && undo && ran.len() == 3 { ran.clear(); }
-    if failed.is_none() && undo && ran.len() == 4 {
+    // An action whose last part was gone: its keeps go (nothing was undone).
+    if failed.is_none() && undo && ran.len() < unit.len() && ran.len() >= k + 3 { ran.drain(k..k + 3); }
+    // One action, or a few steps that end in one edit (a selection, its menu, a row): all of them ran, and the song
+    // changed, then one Undo puts it back.
+    if failed.is_none() && undo && ran.len() == unit.len() {
         if s.value("song_sig")? != s.kept_value("song_sig") {
             let (was, now) = (s.kept_value("undo_steps").parse::<usize>().unwrap_or(0), s.value("undo_steps")?.parse::<usize>().unwrap_or(0));
             // Only a field's typing may add a step; otherwise the action must be exactly one.
@@ -369,7 +388,7 @@ fn perform(s: &mut Shooter, mut unit: Vec<String>, undo: bool, frame_ms: Option<
                 ran.push(st.to_string());
                 if let Err(e) = s.step(st, out) { failed = Some(e.to_string()); break; }
             }
-        } else { ran.drain(..3); }
+        } else { ran.drain(k..k + 3); }
     }
     if failed.is_none() && !ran.is_empty() {
         // Sane, and no Undo step left open past the action (a held knob key that never came up).
@@ -432,6 +451,35 @@ fn sweep(s: &mut Shooter, focus: Option<&Focus>, cov: &mut Coverage, names: &[St
             if let Some(f) = d.failed { return Ok(Some(f)); }
         }
     }}; }
+    // 0. Menus whose rows wake with what is picked: a lane's with a time range on it (Delete Time, Insert Silence,
+    // Split), a clip's with that clip picked. Each menu opened inside its selection, its rows not yet picked picked.
+    // First, while the song's start is in view with its clips (later steps scroll off to empty bars).
+    let all = seen_targets(s, cov, names)?;
+    let mut picked_menus: Vec<(Vec<String>, String)> = vec![];
+    if let Some(l) = all.iter().find(|t| t.kind == "lane" && t.name != "lane:Main") {
+        picked_menus.push((vec![format!("drag:@{}|2>@{}|4", l.name, l.name)], format!("right:@{}|3", l.name)));
+    }
+    for c in all.iter().filter(|t| t.kind == "clip" && !t.name.contains('|')).take(3) {
+        let name = step_name(&all, c);
+        picked_menus.push((vec![format!("click:{name}")], format!("right:{name}")));
+    }
+    for (pre, menu) in picked_menus {
+        let d = perform(s, pre.iter().cloned().chain([menu.clone()]).collect(), false, None, out)?;
+        for st in &d.ran { cov.ran(st, names); }
+        if !d.ran.is_empty() { done.push(d.ran); }
+        if let Some(p) = d.panic { return Ok(Some(format!("panic {p}"))); }
+        if s.value("menu")? != "yes" { act!(vec![], false); continue; }
+        let rows: Vec<String> = s.value("menu_items")?.split(" | ").map(|r| r.to_string()).filter(|r| !r.is_empty()).collect();
+        for r in &rows { cov.rows_seen.insert(pattern(r, names)); }
+        act!(vec!["key:escape".to_string()], false);
+        for r in rows {
+            if r.ends_with(" (grey)") || excluded(&r).is_some() || cov.rows_picked.contains(&pattern(&r, names)) { continue; }
+            let was = s.value("undo_steps")?;
+            act!(pre.iter().cloned().chain([menu.clone(), format!("pick:{r}")]).collect(), true);
+            // Taken back, so the next row finds the selection's clips as they were (Delete leaves Insert Silence none).
+            if s.value("undo_steps")? != was { act!(vec!["do:Undo".to_string()], false); }
+        }
+    }
     // Each sheet command with the selection it ran on (Normalize needs a clip), so 1b can open it again.
     let mut sheets: Vec<(String, Vec<String>)> = Vec::new();
     // 1. Commands: each once, where it can run (a greyed one is noted with the feature it was greyed in).
@@ -593,7 +641,8 @@ fn sweep(s: &mut Shooter, focus: Option<&Focus>, cov: &mut Coverage, names: &[St
     Ok(None)
 }
 
-/// Selections that make greyed commands runnable: a clip, a time range on a track with clips, a track, two clips.
+/// Selections that make greyed commands runnable: a clip, a time range on a track with clips, a track, two clips (and
+/// taller waves).
 fn setups(all: &[crate::targets::Target]) -> Vec<Vec<String>> {
     let clips: Vec<&crate::targets::Target> = all.iter().filter(|t| t.kind == "clip" && !t.name.contains('|')).collect();
     let mut out = vec![];
@@ -603,6 +652,8 @@ fn setups(all: &[crate::targets::Target]) -> Vec<Vec<String>> {
     }
     if let Some(t) = all.iter().find(|t| t.kind == "track") { out.push(vec![format!("click:{}", step_name(all, t))]); }
     if let [a, b, ..] = clips.as_slice() { out.push(vec![format!("click:{}", step_name(all, a)), format!("shift:{}", step_name(all, b))]); }
+    // Not a selection: the waves made taller, so Reset Waveform Zoom has something to reset.
+    out.push(vec!["do:WaveformZoomIn".to_string()]);
     out
 }
 
@@ -854,7 +905,8 @@ fn coverage_text(cov: &Coverage) -> (String, String) {
     let ran = can.iter().filter(|(w, _)| cov.commands.contains(w)).count();
     let controls: Vec<(&String, &String)> = cov.seen.iter().filter(|(n, _)| excluded(n).is_none()).collect();
     let touched = controls.iter().filter(|(n, _)| cov.touched.contains(*n)).count();
-    let rows: Vec<&String> = cov.rows_seen.iter().filter(|r| !r.ends_with(" (grey)") && excluded(r).is_none()).collect();
+    // A pop-up's options fold into the pop-up (`targets::one_control`): it counts once, with the controls, not as a row.
+    let rows: Vec<&String> = cov.rows_seen.iter().filter(|r| !r.ends_with(" (grey)") && !r.starts_with("pop-up ") && excluded(r).is_none()).collect();
     let picked = rows.iter().filter(|r| cov.rows_picked.contains(**r)).count();
     let line = format!("coverage: commands {ran}/{}, controls {touched}/{}, menu rows {picked}/{}", can.len(), controls.len(), rows.len());
     let _ = writeln!(t, "{line}\n(excluded: {} commands, {} controls, {} menu rows; see EXCLUDED at the end)\n", cmds.len() - can.len(),

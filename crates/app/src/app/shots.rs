@@ -372,7 +372,8 @@ impl Shooter {
                 .chain(song.tracks.iter().chain(song.returns.iter()).flat_map(|t| t.fx.iter().map(|f| f.name.clone())))
                 .collect()
         }).unwrap_or_default());
-        v.retain(|n| n.chars().count() >= 2);
+        // One letter too (the hostile project's track "x"): coverage folds whole words only.
+        v.retain(|n| !n.trim().is_empty());
         v.sort_by_key(|n| std::cmp::Reverse(n.len()));
         v.dedup();
         Ok(v)
