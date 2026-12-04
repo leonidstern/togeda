@@ -73,6 +73,17 @@
   --spacing-row-y: 2px;
   --spacing-pad-panel: 10px;
 
+  /* Leo 2026-12-04, margin system: one inset per kind of box, set in the kit
+     container, screens never pad a box themselves. sheet: kit::sheet and the
+     Togeda Settings window; panel: floating panels and side panels (head, Chat
+     list, Chat box); pop: the Audio/MIDI menus, the plug-in picker, the pin
+     card; card: plug-in cards. px on the 2 px grid. GPUI: theme::INSET_*;
+     ds-check fails other padding on those containers. */
+  --inset-sheet: 16px;
+  --inset-panel: 10px;
+  --inset-pop: 8px;
+  --inset-card: 6px;
+
   /* How strong a dimmed whole is (S1 state roles, Leo 2026-12-04): disabled
      controls, a bypassed or stopped part, quiet words, a picture under the
      pointer. GPUI: theme::O_*. */

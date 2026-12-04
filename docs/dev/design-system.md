@@ -106,6 +106,12 @@ offscreen shots, Linux). Keep wide colors for signals that should glow; track co
       `.text_style()` (size, weight and leading together); a line height is a style's `lead`.
     - **Spacing** `theme::SPACE_INLINE` 2, `TIGHT` 4, `GAP` 8, `SECTION` 16, `ROW_Y`, `PAD_PANEL`;
       the kit uses them, screens move to them as they are touched (`sp()` steps stay legal).
+    - **Insets** (Leo 2026-12-04, margin system, "do it"): one per kind of box, written once in its kit container,
+      `theme::INSET_SHEET` 16 (sheets, the Settings window), `INSET_PANEL` 10 (floating panels; side panels' head, tabs,
+      Chat list and box), `INSET_POP` 8 (the Audio/MIDI menus, the plug-in picker, the pin card) and `INSET_CARD` 6 (a
+      plug-in card's bars, across). Screens never pad those boxes; a title row takes back its own line height so its
+      words sit as far from the top as the buttons from the bottom. ds-check fails other padding on the containers and
+      an inset used outside its kind.
     - **Parts** `theme::P_*`: knobs (26, lg 32, box 28, col 56; a card's knob cell is its column less 2 px a side), icons (`theme::ICON` 16, `ICON_LG`
       20), panels (sm 260, 300, lg 380, sheet 480), columns (label 64, label-lg 112, field 84, num 56) and
       the timeline's marks.

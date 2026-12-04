@@ -29,9 +29,9 @@ pub fn sheet(title: impl Into<SharedString>, w: f32, body: impl IntoElement) -> 
                 // A window shorter than the sheet keeps its title on screen and scrolls the rest.
                 .max_h_full()
                 .mx(px(16.))
-                .px(px(theme::SPACE_SECTION))
-                .pt(px(14.))
-                .pb(px(14.))
+                // The sheet's inset on every side (Leo 2026-12-04, margin system); the title row takes back its own line
+                // height above the words, so they sit as far from the top edge as the buttons from the bottom.
+                .p(px(theme::INSET_SHEET))
                 .rounded(px(theme::R2))
                 .bg(theme::c(theme::FLOAT))
                 .border_1()
@@ -40,7 +40,7 @@ pub fn sheet(title: impl Into<SharedString>, w: f32, body: impl IntoElement) -> 
                 .text_color(theme::c(theme::FG))
                 .text_size(px(theme::T_BASE))
                 .child(crate::app::trace_hooks::region("#sheet", 0.0, 0.0)) // where it was drawn, for the feedback trace
-                .child(div().text_size(px(theme::T_BASE)).font_weight(FontWeight::MEDIUM).child(title))
+                .child(div().text_size(px(theme::T_BASE)).line_height(px(theme::T_BASE)).font_weight(FontWeight::MEDIUM).child(title))
                 .child(div().id("sheet-body").flex().flex_col().min_h_0().overflow_y_scroll().child(body)),
         )
 }

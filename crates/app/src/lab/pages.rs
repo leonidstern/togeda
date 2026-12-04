@@ -15,7 +15,7 @@ pub static PAGES: &[Page] = &[
     Page { name: "Text styles", group: Group::Foundations, covers: &[], keys: "",
         about: "Named text styles: size, weight and line height together, each with two lines of words.", draw: super::semantic::text_styles },
     Page { name: "Spacing", group: Group::Foundations, covers: &[], keys: "",
-        about: "Spacing by purpose: each role and three controls that far apart.", draw: super::semantic::spacing },
+        about: "Spacing by purpose: each role and three controls that far apart; then the four insets, one per kind of box.", draw: super::semantic::spacing },
     Page { name: "Parts", group: Group::Foundations, covers: &[], keys: "",
         about: "One control's own sizes: knobs, icons, panels, columns and the timeline's marks, each drawn at its size.", draw: super::semantic::parts },
     Page { name: "Opacity, motion and layers", group: Group::Foundations, covers: &[], keys: "",

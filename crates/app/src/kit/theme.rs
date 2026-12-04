@@ -473,6 +473,15 @@ pub const SPACE_SECTION: f32 = 16.0;
 pub const SPACE_ROW_Y: f32 = 2.0;
 pub const SPACE_PAD_PANEL: f32 = 10.0;
 
+// Leo 2026-12-04, margin system: one inset per kind of box, set in the kit container, screens never pad a box
+// themselves. sheet: kit::sheet and the Togeda Settings window; panel: floating panels and side panels (head, Chat
+// list, Chat box); pop: the Audio/MIDI menus, the plug-in picker, the pin card; card: plug-in cards. px on the 2 px
+// grid. GPUI: theme::INSET_*; ds-check fails other padding on those containers.
+pub const INSET_SHEET: f32 = 16.0;
+pub const INSET_PANEL: f32 = 10.0;
+pub const INSET_POP: f32 = 8.0;
+pub const INSET_CARD: f32 = 6.0;
+
 // One control's own sizes (S7, S9, S12, Leo 2026-12-04), px. GPUI: theme::P_*. Panels on four steps, smaller (Leo
 // 2026-12-04, "panels can be smaller", "do recs"): 240, 280, 340, 440; the browser and side panels are panel.
 // Sheets on three widths (Leo 2026-12-04, "do recs"): a confirmation is panel-lg 340, a sheet 440, a big one

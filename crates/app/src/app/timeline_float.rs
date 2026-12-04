@@ -65,7 +65,7 @@ impl Timeline {
             .flex()
             .flex_col()
             .gap(theme::sp(1.5))
-            .p(theme::sp(2.5))
+            .p(px(theme::INSET_PANEL))
             .rounded(px(theme::R2))
             .bg(theme::c(theme::FLOAT))
             .border_1()

@@ -282,6 +282,8 @@ follow, add one line here in the same PR.
   Type and panels (Leo 2026-12-04, "text size a)", "panels can be smaller", "do recs"): the app's text is 8 (names inside
   piano-roll notes), 10, 11 and 13 (12 became 11, 15 became 13; sm/title/display are the web pages' only, ds-check);
   panels are 240, 280, 340, 440 (the browser and side panels 280), and floating panels measure their own height.
+  Margins (Leo 2026-12-04, "do it"): one inset per kind of box, set in the kit container (sheet 16, panel 10, pop 8, card 6;
+  tokens `inset`), screens never pad a box; ds-check fails other padding there.
   Sheets (Leo 2026-12-04, "do recs" round 3): three widths, a confirmation panel-lg 340, a sheet 440, Export and Keyboard
   Shortcuts sheet-lg 780; columns sized by spacing steps use the part token that matches. Spacing stays on the 2 px grid (no
   sp(0.25/3.5/6.5); Leo "looks good" on the spacing page).
