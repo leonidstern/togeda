@@ -1,13 +1,14 @@
 //! Agents in the window (web agentAsk.ts, agentEdits.ts, agentHold.ts, collab.ts chatAnswering): Ask Agent runs, their
 //! sessions and failures, the open edits' places and what they added (cached per edit: a diff is fixed), what plays
-//! held back while an agent works, and the grouped Listen / Revert All / Keep All of an ask's edits. The logic is in
+//! held back while an agent works, and the Chat's agent messages (one per ask, what cancels out left out) and their Listen / Revert. The logic is in
 //! editor_core (agent_ask, agent_say, agent_places, agent_hold); this is the part that owns state and the process.
 use super::state::{Doc, DocEvent};
 use editor_core::agent_ask::{self, Ask, Done, Sessions};
 use editor_core::agent_hold::{self, Busy, Cand, Held};
 use editor_core::agent_places::{edit_adds, edit_places, EditPlace};
+use editor_core::agent_say::group_runs;
 use gpui::Context;
-use project::edit::agent_edits::AgentEdit;
+use project::edit::agent_edits::{what_is_left, AgentEdit};
 use project::Song;
 use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
@@ -27,8 +28,14 @@ pub struct AgentState {
     adds: BTreeMap<String, (Vec<String>, Vec<String>)>,
     /// Plays muted or bypassed for this person while an agent builds it.
     pub held: Held,
-    /// Cards whose command lines are open (Show Steps).
+    /// Messages whose command lines are open (Show Steps in their ··· menu).
     pub steps_open: BTreeSet<String>,
+    /// A message's ··· menu asked for: its key and where (window coordinates).
+    pub menu: Option<(String, f32, f32)>,
+    /// What of each run still shows, per message (its runs' ids), read while the runs stay the same.
+    left: BTreeMap<String, Vec<bool>>,
+    /// The Chat's agent messages as last read, and what they were read from.
+    groups: Option<(GroupStamp, Rc<Vec<EditGroup>>)>,
     /// The edits already there when the project opened were read.
     primed: bool,
     /// Where an agent's newest run changed things (its cursor): who, the tick, the track, when it came in (ms).
@@ -36,6 +43,24 @@ pub struct AgentState {
 }
 
 pub fn now_ms() -> f64 { super::now_ms() }
+
+/// One agent message in the Chat: every run of one ask, or a terminal agent's runs until the person wrote.
+#[derive(Clone, Debug)]
+pub struct EditGroup {
+    /// Its runs' ids joined with commas (Before/After and Show Steps go by it).
+    pub key: String,
+    /// Its runs, newest first, and which of them still show (what cancels out doesn't).
+    pub edits: Vec<AgentEdit>,
+    pub left: Vec<bool>,
+    /// Reverted from this message in this window: it stays, saying so.
+    pub reverted: bool,
+    /// Its newest run's time (ms, 0 when the commits carry none) and the ask it answers.
+    pub at: f64,
+    pub thread: Option<String>,
+}
+
+#[derive(PartialEq)]
+struct GroupStamp { frontiers: loro::Frontiers, threads: usize, kept: usize }
 
 impl Doc {
     /// The Chat's Ask Agent: whether this window can run one (a project folder, no version being previewed).
@@ -102,10 +127,50 @@ impl Doc {
     }
     /// The cached bars of an edit (empty before `fill_places`).
     pub fn agent_places_cached(&self, id: &str) -> Vec<EditPlace> { self.agent.places.get(id).cloned().unwrap_or_default() }
-    /// Reads the bars of the open edits not read yet (the Chat's cards show them).
+    /// Reads the bars of the edits the Chat shows, not read yet.
     pub fn fill_places(&mut self) {
-        for e in self.open_agent_edits() { if !self.agent.places.contains_key(&e.id) { self.edit_places(&e); } }
+        let groups = self.agent_groups();
+        for g in groups.iter() { for e in &g.edits { if !self.agent.places.contains_key(&e.id) { self.edit_places(e); } } }
     }
+    /// The Chat's agent messages, oldest first (read again only when the project, the comments or a revert changed).
+    /// A message whose runs all cancel out is left out, unless it was reverted here (it says Reverted).
+    pub fn agent_groups(&mut self) -> Rc<Vec<EditGroup>> {
+        let threads = self.threads_kept();
+        let stamp = GroupStamp { frontiers: self.edit.ed.doc.oplog_frontiers(), threads: Rc::as_ptr(&threads) as usize, kept: self.reverted_edits.len() };
+        if let Some((s, g)) = &self.agent.groups && *s == stamp { return g.clone(); }
+        let edits = self.edit.agent_edits();
+        // What the person wrote splits a terminal agent's runs.
+        let breaks: Vec<f64> = threads.iter()
+            .flat_map(|t| std::iter::once((t.author.as_str(), t.at)).chain(t.replies.iter().map(|r| (r.author.as_str(), r.at))))
+            .filter(|(a, _)| !a.starts_with("agent:")).map(|(_, at)| at).collect();
+        let runs: Vec<(Option<&str>, &str, f64)> = edits.iter().map(|e| (e.thread.as_deref(), e.by.as_str(), e.at)).collect();
+        // What still shows depends on the whole project (the person's own edits, an Undo): read again when it changed,
+        // kept while only the comments or a revert mark did.
+        if self.agent.groups.as_ref().is_none_or(|(s, _)| s.frontiers != stamp.frontiers) { self.agent.left.clear(); }
+        let (mut out, mut unmark) = (vec![], vec![]);
+        for g in group_runs(&runs, &breaks) {
+            let es: Vec<AgentEdit> = g.iter().map(|&i| edits[i].clone()).collect();
+            let key = es.iter().map(|e| e.id.as_str()).collect::<Vec<_>>().join(",");
+            let left = match self.agent.left.get(&key) {
+                Some(l) => l.clone(),
+                None => { let l = what_is_left(&self.edit.ed.doc, &es); self.agent.left.insert(key.clone(), l.clone()); l }
+            };
+            // Reverted here and nothing of it back: an Undo of the revert brings its buttons back (and forgets the mark).
+            let marked = es.iter().any(|e| self.reverted_edits.contains(&e.id));
+            let reverted = marked && !left.iter().any(|x| *x);
+            if marked && !reverted { unmark.extend(es.iter().filter(|e| self.reverted_edits.contains(&e.id)).map(|e| e.id.clone())); }
+            if !reverted && !left.iter().any(|x| *x) { continue; }
+            out.push(EditGroup { key, at: es[0].at, thread: es[0].thread.clone(), edits: es, left, reverted });
+        }
+        out.reverse();
+        for id in &unmark { self.reverted_edits.remove(id); }
+        let stamp = GroupStamp { kept: self.reverted_edits.len(), ..stamp };
+        let g = Rc::new(out);
+        self.agent.groups = Some((stamp, g.clone()));
+        g
+    }
+    /// The messages as last read (the Chat draws these; `agent_groups` reads them before a frame).
+    pub fn agent_groups_kept(&self) -> Rc<Vec<EditGroup>> { self.agent.groups.as_ref().map(|(_, g)| g.clone()).unwrap_or_default() }
     fn edit_adds_of(&mut self, e: &AgentEdit) -> (Vec<String>, Vec<String>) {
         if let Some(p) = self.agent.adds.get(&e.id) { return p.clone(); }
         let p = edit_adds(&self.edit.ed, e);
@@ -123,7 +188,7 @@ impl Doc {
 
     // ---------- grouped Revert and Keep ----------
 
-    /// Revert All: every run of an ask comes back out as one undo step; values changed since stay.
+    /// A message's Revert: every run of an ask comes back out as one undo step; values changed since stay.
     pub fn revert_edits(&mut self, ids: &[String], cx: &mut Context<Self>) -> Option<String> {
         let mut es: Vec<AgentEdit> = self.edit.agent_edits().into_iter().filter(|e| ids.contains(&e.id)).collect();
         if es.is_empty() { return None; }
@@ -136,7 +201,7 @@ impl Doc {
             Ok::<(), anyhow::Error>(())
         });
         self.edit.dirty = true;
-        for e in &es { self.kept_edits.insert(e.id.clone()); }
+        if r.is_ok() { for e in &es { self.reverted_edits.insert(e.id.clone()); } }
         let line = match r {
             Ok(()) if kept > 0 => format!("Reverted {} edits by {} · kept {kept} newer change{}", es.len(), es[0].by, if kept == 1 { "" } else { "s" }),
             Ok(()) => format!("Reverted {} edits by {}", es.len(), es[0].by),
@@ -146,11 +211,6 @@ impl Doc {
         self.last_step = Some(line.clone());
         self.changed(cx);
         Some(line)
-    }
-    pub fn keep_edits(&mut self, ids: &[String], cx: &mut Context<Self>) {
-        for id in ids { self.kept_edits.insert(id.clone()); }
-        self.held_refresh(cx);
-        cx.notify();
     }
     pub fn toggle_steps(&mut self, key: &str, cx: &mut Context<Self>) {
         if !self.agent.steps_open.remove(key) { self.agent.steps_open.insert(key.to_string()); }

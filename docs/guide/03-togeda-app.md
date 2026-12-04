@@ -485,16 +485,16 @@ type in the Comments panel's **Chat** and choose **Ask Agent** instead of
 **Send**, or write a comment on bars or a clip and choose **Ask Agent** instead
 of **Comment**. Togeda starts Claude on that project: it
 listens to the bars, makes its edits and answers in the thread. The comment
-says **Agent Working…** meanwhile, with **Stop**. To ask again, write a
+shows a line by its name meanwhile, with **Stop**. To ask again, write a
 reply and choose **Ask Agent**: it remembers what it did in that thread. In
 the Chat, while Claude's answer is the newest message, the button says
 **Answer Claude**: what you write answers it, and Claude goes on where it was.
 To ask about one piece, right-click it (some notes, a track, a plug-in, an
 automation lane) and choose **Ask Agent…**: the agent works on just that.
-What it changes for one ask shows as one list in your thread, with one
-**Listen**, **Before** and **After**, **Revert All** and **Keep All**, and a
-link to each pin it left on the tracks.
-While it works, a line by its name says what it's on ("Bouncing the verse").
+What it changes for one ask is one message under your ask, in one line, with
+**Listen**, **Before** and **After**, **Revert**, and a link to each pin it left
+on the tracks. While it works, one quiet line under your ask says what it's on
+("Claude is working · bouncing the verse") and becomes that message when it's done.
 When it needs you to decide, it offers two to six choices with its
 recommendation: tap one and it goes on. A finished ask closes the comment.
 It can also leave suggestions on bars ("Bar 5: the hats are all one

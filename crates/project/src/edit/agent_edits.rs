@@ -7,7 +7,7 @@ use std::collections::HashMap;
 
 /// One commit of a run.
 #[derive(Clone, Debug)]
-pub struct Piece { pub peer: u64, pub counter: i32, pub len: i32, pub deps: Frontiers }
+pub struct Piece { pub peer: u64, pub counter: i32, pub len: i32, pub deps: Frontiers, pub lamport: u32 }
 
 /// One agent run: every commit by one peer that carries one name.
 #[derive(Clone, Debug)]
@@ -132,7 +132,7 @@ pub fn agent_edits_for(doc: &LoroDoc, own: &std::collections::HashSet<u64>) -> V
             let (w, thread) = thread_of(what);
             AgentEdit { id: format!("{}@{}", c.id.peer, c.id.counter), pieces: vec![], by: by.to_string(), what: readable(w), at, order: c.lamport, thread }
         });
-        run.pieces.push(Piece { peer: c.id.peer, counter: c.id.counter, len: c.len as i32, deps: c.deps.clone() });
+        run.pieces.push(Piece { peer: c.id.peer, counter: c.id.counter, len: c.len as i32, deps: c.deps.clone(), lamport: c.lamport });
         run.at = run.at.max(at);
         run.order = run.order.max(c.lamport);
     }
@@ -145,9 +145,77 @@ fn same(a: &Option<ValueOrContainer>, b: &Option<ValueOrContainer>) -> bool {
     match (a, b) {
         (None, None) => true,
         (Some(ValueOrContainer::Container(x)), Some(ValueOrContainer::Container(y))) => x.id() == y.id(),
-        (Some(ValueOrContainer::Value(x)), Some(ValueOrContainer::Value(y))) => x == y,
+        // A number is the same number however it was stored (0 and 0.0: `lnum` keeps whole numbers as integers).
+        (Some(ValueOrContainer::Value(x)), Some(ValueOrContainer::Value(y))) => x == y || match (x, y) {
+            (LoroValue::I64(a), LoroValue::Double(b)) | (LoroValue::Double(b), LoroValue::I64(a)) => *a as f64 == *b,
+            _ => false,
+        },
         _ => false,
     }
+}
+
+/// What of each run in `es` (one ask, any order) still shows in the project: a value it set that is still there and
+/// isn't what the ask found when it started, a track it made that is still there, a move or delete that still holds.
+/// A run the ask took back later (−6 dB, then back, then −3 dB), its own reverts, and a run the person reverted or
+/// overwrote come out `false`: the Chat hides what cancels out (Leo 2026-12-03, quieter agent chat, pick 3).
+pub fn what_is_left(doc: &LoroDoc, es: &[AgentEdit]) -> Vec<bool> {
+    use loro::ContainerID;
+    // Every commit of every run in the order they were made (a run's commits can sit on both sides of another run's):
+    // the first old value seen for a key is the ask's start.
+    let mut pieces: Vec<(usize, &Piece)> = es.iter().enumerate().flat_map(|(i, e)| e.pieces.iter().map(move |p| (i, p))).collect();
+    pieces.sort_by_key(|(_, p)| (p.lamport, p.peer, p.counter));
+    let mut start: HashMap<(ContainerID, String), Option<ValueOrContainer>> = HashMap::new();
+    #[derive(Default)]
+    struct Did { sets: Vec<(ContainerID, String, Option<ValueOrContainer>)>, made: Vec<loro::TreeID>, moved: Vec<(loro::TreeID, loro::TreeParentId)>, gone: Vec<loro::TreeID>, other: bool }
+    let mut did: Vec<Did> = (0..es.len()).map(|_| Did::default()).collect();
+    for (i, p) in pieces {
+        {
+            let to = Frontiers::from(ID::new(p.peer, p.counter + p.len - 1));
+            let Ok(diff) = doc.diff(&p.deps, &to) else { did[i].other = true; continue };
+            // The same diff backwards gives the values from just before the commit.
+            let back = doc.diff(&to, &p.deps).ok();
+            if let Some(back) = &back {
+                for (cid, d) in back.iter() {
+                    if let Diff::Map(m) = d { for (k, v) in m.updated.iter() { start.entry((cid.clone(), k.to_string())).or_insert_with(|| v.clone()); } }
+                }
+            }
+            for (cid, d) in diff.iter() {
+                match d {
+                    Diff::Map(m) => for (k, v) in m.updated.iter() {
+                        // A key the backwards diff didn't name was missing before (a new part's first values).
+                        start.entry((cid.clone(), k.to_string())).or_insert(None);
+                        did[i].sets.push((cid.clone(), k.to_string(), v.clone()));
+                    },
+                    Diff::Tree(t) => for it in t.diff.iter() {
+                        match &it.action {
+                            loro::TreeExternalDiff::Create { .. } => did[i].made.push(it.target),
+                            loro::TreeExternalDiff::Move { parent, .. } => did[i].moved.push((it.target, *parent)),
+                            loro::TreeExternalDiff::Delete { .. } => did[i].gone.push(it.target),
+                        }
+                    },
+                    _ => did[i].other = true,
+                }
+            }
+        }
+    }
+    let tree = doc.get_tree("structure");
+    // A track is gone when its node is, or when it is marked deleted (`delete_track` keeps the node).
+    let alive = |t: &loro::TreeID| tree.contains(*t) && !tree.is_node_deleted(t).unwrap_or(true)
+        && tree.get_meta(*t).ok().is_none_or(|m| matches!(m.get("deleted"), None | Some(ValueOrContainer::Value(LoroValue::Null))));
+    // What the ask wrote on a track it made and that is gone again doesn't show either.
+    let made_gone: std::collections::HashSet<ContainerID> = did.iter().flat_map(|d| d.made.iter())
+        .filter(|t| !alive(t)).filter_map(|t| tree.get_meta(*t).ok().map(|m| m.id())).collect();
+    did.iter().map(|d| {
+        d.other
+            || d.made.iter().any(|t| alive(t))
+            || d.moved.iter().any(|(t, p)| alive(t) && tree.parent(*t).as_ref() == Some(p))
+            || d.gone.iter().any(|t| !alive(t))
+            || d.sets.iter().filter(|(cid, _, _)| !made_gone.contains(cid)).any(|(cid, k, v)| {
+                let Some(Container::Map(now)) = doc.get_container(cid.clone()) else { return false };
+                if now.is_deleted() || !same(&now.get(k), v) { return false; }
+                !start.get(&(cid.clone(), k.clone())).is_some_and(|was| same(was, v))
+            })
+    }).collect()
 }
 
 /// Values put back / things removed, and values someone changed since (left as they are).
