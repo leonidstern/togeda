@@ -329,11 +329,20 @@ fn paint_slot(f: &Frame, c: usize, scene: Option<usize>, r: R, ox: f32, oy: f32,
     // here"): the color runs on over the row gap and a device-pixel line of the dark ink, faint, splits them on every color.
     // Two clips side by side meet without the column's light divider (Leo 2026-12-04, pin 86: "this white line here
     // looks bad"): the divider's pixel takes the clip's color and the same faint dark split.
-    if joined(f, c) && scene.is_some_and(|s| f.clips.contains_key(&(c + 1, s))) {
+    // Beside an empty slot the same (Leo 2026-12-04, board pin 134: "i see small gap here"): the light divider next to a
+    // clip read as a gap.
+    if joined(f, c) && scene.is_some() {
         let hair = line::hair(window);
         // Down over the row gap too when both clips go on below, so no light dot is left where the splits cross.
         let on_below = scene.is_some_and(|s| f.clips.contains_key(&(c, s + 1)) && f.clips.contains_key(&(c + 1, s + 1)));
         let d = R::new(r.x + r.w, r.y, hair, r.h + if on_below { GAP } else { 0.0 });
+        window.paint_quad(fill(rb(d, ox, oy), theme::c(col.color)));
+        window.paint_quad(fill(rb(d, ox, oy), Hsla { a: 0.35, ..theme::c(ink) }));
+    }
+    // An empty slot on the left: its divider's pixel takes the clip's color and the dark split too (pin 134).
+    if c > 0 && joined(f, c - 1) && scene.is_some_and(|s| !f.clips.contains_key(&(c - 1, s))) {
+        let hair = line::hair(window);
+        let d = R::new(r.x - hair, r.y, hair, r.h);
         window.paint_quad(fill(rb(d, ox, oy), theme::c(col.color)));
         window.paint_quad(fill(rb(d, ox, oy), Hsla { a: 0.35, ..theme::c(ink) }));
     }
