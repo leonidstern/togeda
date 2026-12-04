@@ -207,16 +207,15 @@ pub struct LockBusy(pub String);
 impl std::fmt::Display for LockBusy { fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result { f.write_str(&self.0) } }
 impl std::error::Error for LockBusy {}
 
-/// A lock whose holder is gone: its process no longer exists. An empty lock is one whose maker died between making
-/// it and writing its id (kill_recover found a Save killed there blocked every Save for 10 minutes; `take` now links a
-/// written lock in, so only a disk without links or an older version leaves one): stale after 2 s. A lock with some other text (an older version's) counts as stale after 10
-/// minutes. A live holder's lock is never taken over, however long it is held.
+/// A lock whose holder is gone: its process no longer exists. A lock with no id (empty: made in place on a disk without
+/// links, its maker may still be about to write) or some other text (an older version's) counts as stale after 10
+/// minutes. `take` links a written lock in, so a Save killed while locking (kill_recover) leaves no empty lock where
+/// links work. A live holder's lock is never taken over, however long it is held.
 fn stale(l: &Path) -> bool {
     let text = std::fs::read_to_string(l).unwrap_or_default();
     let older_than = |secs: u64| std::fs::metadata(l).ok().and_then(|m| m.modified().ok()).and_then(|t| t.elapsed().ok()).is_none_or(|d| d.as_secs() >= secs);
     match text.split(':').next().and_then(|p| p.trim().parse::<i32>().ok()) {
         Some(pid) if pid > 0 => unsafe { libc::kill(pid, 0) != 0 && std::io::Error::last_os_error().raw_os_error() == Some(libc::ESRCH) },
-        _ if text.is_empty() => older_than(2),
         _ => older_than(600),
     }
 }
@@ -225,16 +224,17 @@ fn lock_path(file: &Path) -> PathBuf { PathBuf::from(format!("{}.lock", file.dis
 
 /// One try: Ok(None) when someone else holds it. The token is written to a file of its own first and that file is
 /// linked in as the lock, so a lock file is never seen empty while its maker lives (a maker paused between making it
-/// and writing its id could otherwise lose it to the empty-lock rule in `stale`). Where links can't be made (some
-/// network disks), the lock is made in place as before.
+/// and writing its id would block others for 10 minutes if killed there). The token's file is made new (never through
+/// a link someone left at its name). Where links can't be made (some network disks), the lock is made in place.
 fn take(l: &Path) -> Result<Option<FileLock>> {
     use std::io::Write;
     loop {
         let ns = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_nanos());
         let token = format!("{}:{ns}", std::process::id());
         let tmp = PathBuf::from(format!("{}.{}.{ns}.tmp", l.display(), std::process::id()));
-        let linked = std::fs::write(&tmp, token.as_bytes()).map_err(anyhow::Error::from).map(|_| std::fs::hard_link(&tmp, l));
-        let _ = std::fs::remove_file(&tmp);
+        let wrote = std::fs::OpenOptions::new().write(true).create_new(true).open(&tmp).and_then(|mut f| f.write_all(token.as_bytes()));
+        let linked = wrote.as_ref().map(|_| std::fs::hard_link(&tmp, l)).map_err(|_| ());
+        if wrote.is_ok() { let _ = std::fs::remove_file(&tmp); }
         let made = match linked {
             Ok(Ok(())) => Ok(()),
             Ok(Err(e)) if e.kind() == std::io::ErrorKind::AlreadyExists => Err(e),
@@ -323,16 +323,17 @@ mod tests {
     }
 
     #[test]
-    fn an_empty_lock_left_by_a_killed_writer_is_taken_over() {
+    fn an_empty_lock_is_kept_ten_minutes_since_its_maker_may_still_write_its_id() {
         let dir = std::env::temp_dir().join(format!("togeda-lock-empty-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let f = dir.join("a.togeda");
         let l = PathBuf::from(format!("{}.lock", f.display()));
         std::fs::write(&l, b"").unwrap(); // made, then killed before its id was written
-        assert!(lock_for(&f, |_, _| "busy".into(), Duration::ZERO).is_err(), "a fresh empty lock may be a writer about to write its id");
-        let old = std::time::SystemTime::now() - Duration::from_secs(3);
-        std::fs::File::options().write(true).open(&l).unwrap().set_modified(old).unwrap();
-        let held = lock_for(&f, |_, _| "busy".into(), Duration::ZERO).expect("an empty lock 3 s old is a dead writer's");
+        let age = |secs| std::fs::File::options().write(true).open(&l).unwrap().set_modified(std::time::SystemTime::now() - Duration::from_secs(secs)).unwrap();
+        age(30);
+        assert!(lock_for(&f, |_, _| "busy".into(), Duration::ZERO).is_err(), "an empty lock may be a paused writer about to write its id");
+        age(601);
+        let held = lock_for(&f, |_, _| "busy".into(), Duration::ZERO).expect("an empty lock 10 minutes old is a dead writer's");
         drop(held);
         assert!(!l.exists());
         std::fs::remove_dir_all(&dir).unwrap();

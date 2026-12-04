@@ -110,12 +110,18 @@ fn round(file: &Path, data: &Path, seed: u64, ms: u64) -> Said {
     // that failed (a Save that panicked) or ended before it would leave the files as they were and pass for nothing.
     let status = kid.wait().expect("the child is reaped");
     use std::os::unix::process::ExitStatusExt;
-    if failed.is_some() || status.signal() != Some(libc::SIGKILL) {
-        panic!("the child ended by itself ({status}) {}: {}", failed.unwrap_or_default(), std::fs::read_to_string(data.with_file_name("child.log")).unwrap_or_default());
+    // Lines it wrote before it died still count (they were written after the work they name), and a panic there or in
+    // its log (stderr) fails the round even when the kill came before it could exit.
+    while let Ok(line) = rx.recv_timeout(Duration::from_millis(200)) {
+        if line.contains("panicked") || line.contains("FAILED") { failed.get_or_insert(line.clone()); }
+        take(&line, &mut said);
     }
-    // Lines it wrote before it died still count (they were written after the work they name).
-    while let Ok(line) = rx.recv_timeout(Duration::from_millis(200)) { take(&line, &mut said); }
     let _ = reader.join();
+    let log = std::fs::read_to_string(data.with_file_name("child.log")).unwrap_or_default();
+    if log.contains("panicked") { failed.get_or_insert_with(|| "a panic in its log".into()); }
+    if failed.is_some() || status.signal() != Some(libc::SIGKILL) {
+        panic!("the child failed or ended by itself ({status}) {}: {log}", failed.unwrap_or_default());
+    }
     said
 }
 
