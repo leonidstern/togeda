@@ -827,6 +827,11 @@ hears it through the mic.
 track plays the first one and the others stay hidden. **U**, or **Show Takes**
 in the track's right-click menu, shows them as lanes under the track.
 
+**Pick a take like an output.** A track with takes has a **Take** chooser in
+its header, under **Out**. It says which take plays ("2 of 3"), or **Comp of
+3** when parts of several play. Click it to play another take whole, to
+**Copy Selection to Main**, or to **Show Takes**.
+
 To build a comp:
 
 1. Drag across a range on a take lane, below the take's name.

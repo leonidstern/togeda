@@ -18,6 +18,15 @@ it folds into compact boxes. In Arrangement View, each track header has the
 same number, **S**, volume and pan boxes, and lists the track's plug-ins
 under its name. See [Inserts](05-arrangement.md#inserts).
 
+**See what a MIDI track plays.** A MIDI track's strip shows its instrument
+where an audio track has **In**, or **+ Instrument** when it has none yet.
+Under **Out** is its MIDI channel (**Ch**). Where an audio track shows its
+peak and volume, it shows the last note heard, name over velocity, and its
+meter is the notes' level, from 1 to 127, in the track's color.
+
+Main's strip has **Mono**, **Bypass** and the solo/cue switch at its top,
+and its Cue volume knob where a track has pan (see [Cue](#cue)).
+
 **Every control works the same way.**
 
 - Drag up or down. Hold **Shift** or **Cmd** for fine steps.
@@ -92,14 +101,13 @@ To cue a track:
 
 1. In the Audio menu's **Output** tab, set **Cue Out** to an output pair of
    your interface, such as **3/4**. Plug your headphones into that pair.
-2. Click **cue** on Main's **solo/cue** switch: in Session View it's on
-   Main's strip where a track has **S**, in Arrangement View under
-   **Bypass** in Main's header.
+2. Click **cue** on Main's **solo/cue** switch: it's under **Bypass**, on
+   Main's strip in Session View and in Main's header in Arrangement View.
 3. Click a track's headphone. **Cmd**-click cues only that track.
    **Option**-click cues every track, or none.
 
-To set how loud Cue Out plays, drag the **cue** knob on Main's strip in
-Session View. The meter next to it shows what Cue Out plays.
+To set how loud Cue Out plays, drag the Cue knob on Main's strip in
+Session View, where a track has pan. The meter next to it shows what Cue Out plays.
 Double-click or **Option**-click it for 0 dB.
 
 - Cue is yours only, like solo. Nobody else in the project hears it.
@@ -206,9 +214,11 @@ lanes play.
 
 **One reverb for the whole band.** **+ Return** after the last column in
 Session View, or **Cmd+Option+R**, adds a return track, up to four (A to D).
-Each track then has a send knob for each return. The letter under a knob
+Each track then has a send knob for each return, up to three to a row. The letter under a knob
 switches that send pre-fader (lit) or post-fader. Put a reverb or delay on the return through [the Togeda
-app](03-togeda-app.md). New projects start with no returns.
+app](03-togeda-app.md). New projects start with no returns. With four, **+ Return** goes away.
+
+![Session View with four returns: two rows of send knobs on each strip](images/session-sends.png)
 
 ## Routing
 
