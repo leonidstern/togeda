@@ -127,18 +127,16 @@ std::vector<ProbeRecord> readProbe(const std::string& file) {
 
 // Plays the engine's blocks through the chain and checks what the probe was told against the map.
 struct Check {
-    int calls = 0, seconds = 0, beats = 0, tempos = 0, sigs = 0, barStarts = 0, barNumbers = 0, playing = 0, loop = 0;
+    int sent = 0, done = 0;  // blocks pushed, blocks the chain gave back
+    int calls = 0, untimed = 0, follows = 0, seconds = 0, beats = 0, tempos = 0, sigs = 0, barStarts = 0, barNumbers = 0, playing = 0, loop = 0;
     int firstBarNumber = -1;  // the first call whose bar_number was wrong (for the message)
     std::string barNumberWhy;
 };
 
 Check run(Chain& chain, const std::string& probeFile, const std::vector<daw::BridgeSendSlot>& blocks, const daw::TempoMap& m,
           bool looping) {
-    // Only what this run sends: the file starts empty.
-    if (FILE* f = std::fopen(probeFile.c_str(), "r+b")) {
-        if (ftruncate(fileno(f), 0) != 0) std::perror("ftruncate");
-        std::fclose(f);
-    }
+    // Only what this run sends: skip the records already there. (Not a truncate: the plug-in keeps the file open at its
+    // old end, so its next write would leave a hole of zeros that reads as calls with no transport.)
     const size_t before = readProbe(probeFile).size();
     auto got = std::make_shared<std::atomic<int>>(0);
     chain.setTap(std::make_shared<const Chain::Tap>([got](std::vector<uint8_t>&) { got->fetch_add(1); }));
@@ -151,18 +149,30 @@ Check run(Chain& chain, const std::string& probeFile, const std::vector<daw::Bri
     }
     for (int t = 0; t < 2000 && got->load() < int(blocks.size()); ++t) std::this_thread::sleep_for(std::chrono::milliseconds(2));
     chain.setTap(nullptr);
+    Check c;
+    c.sent = int(blocks.size());
+    c.done = got->load();
     std::vector<ProbeRecord> recs = readProbe(probeFile);
     recs.erase(recs.begin(), recs.begin() + std::ptrdiff_t(std::min(before, recs.size())));
 
-    Check c;
     size_t b = 0;  // the block the call should be in (a chain may cut a block in pieces)
+    size_t lastB = SIZE_MAX;
+    double nextFrame = 0;  // where the next call should start inside the same block
     for (const ProbeRecord& r : recs) {
-        if (!r.hasTransport) continue;
         c.calls++;
+        if (!r.hasTransport) {  // a call with no transport at all counts against every check
+            c.untimed++;
+            continue;
+        }
         const double frame = r.songSeconds * kRate;
         while (b < blocks.size() && !(frame >= blocks[b].timeline - 0.5 && frame < blocks[b].timeline + blocks[b].frames - 0.5)) b++;
         if (b >= blocks.size()) break;
         c.seconds++;
+        // Each call starts where the one before it ended (a chain may cut a block in pieces), or at its block's start.
+        const double want = b == lastB ? nextFrame : double(blocks[b].timeline);
+        if (std::fabs(frame - want) < 0.5) c.follows++;
+        lastB = b;
+        nextFrame = frame + r.frames;
         const double q = m.quarterAt(frame);
         int n = 0, d = 0;
         double bs = 0;
@@ -191,7 +201,12 @@ Check run(Chain& chain, const std::string& probeFile, const std::vector<daw::Bri
 }
 
 void report(const Check& c, const std::string& where) {
+    expect(c.done == c.sent, where + ": the chain gave back every block (" + std::to_string(c.done) + " of " +
+                                 std::to_string(c.sent) + ")");
     expect(c.calls > 50, where + ": the probe was called (" + std::to_string(c.calls) + " calls)");
+    expect(c.untimed == 0, where + ": every call had a transport (" + std::to_string(c.untimed) + " without)");
+    expect(c.follows == c.calls, where + ": each call starts where the last one ended, or at its block's start (" +
+                                     std::to_string(c.follows) + " of " + std::to_string(c.calls) + ")");
     expect(c.seconds == c.calls, where + ": song_pos_seconds is a place the engine sent, every call");
     expect(c.beats == c.calls, where + ": song_pos_beats is the tempo map's quarter there (" + std::to_string(c.beats) + " of " +
                                    std::to_string(c.calls) + ")");

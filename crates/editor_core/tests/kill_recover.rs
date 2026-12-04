@@ -100,9 +100,19 @@ fn round(file: &Path, data: &Path, seed: u64, ms: u64) -> Said {
         if line.contains("panicked") || line.contains("FAILED") { panic!("the child failed: {line}"); }
     }
     let until = Instant::now() + Duration::from_millis(ms);
-    while let Ok(line) = rx.recv_timeout(until.saturating_duration_since(Instant::now())) { take(&line, &mut said); }
+    let mut failed = None;
+    while let Ok(line) = rx.recv_timeout(until.saturating_duration_since(Instant::now())) {
+        if line.contains("panicked") || line.contains("FAILED") { failed.get_or_insert(line.clone()); }
+        take(&line, &mut said);
+    }
     unsafe { libc::kill(kid.id() as i32, libc::SIGKILL) };
-    let _ = kid.wait(); // reaped: a zombie still counts as alive to the lock and the crash marker
+    // Reaped: a zombie still counts as alive to the lock and the crash marker. It must have died of the kill: a child
+    // that failed (a Save that panicked) or ended before it would leave the files as they were and pass for nothing.
+    let status = kid.wait().expect("the child is reaped");
+    use std::os::unix::process::ExitStatusExt;
+    if failed.is_some() || status.signal() != Some(libc::SIGKILL) {
+        panic!("the child ended by itself ({status}) {}: {}", failed.unwrap_or_default(), std::fs::read_to_string(data.with_file_name("child.log")).unwrap_or_default());
+    }
     // Lines it wrote before it died still count (they were written after the work they name).
     while let Ok(line) = rx.recv_timeout(Duration::from_millis(200)) { take(&line, &mut said); }
     let _ = reader.join();

@@ -200,7 +200,9 @@ if(TOGEDA_SANITIZE)
   add_executable(sanitizer_canary tests/engine/sanitizer_canary.cpp)
   target_link_libraries(sanitizer_canary PRIVATE daw_core)
   add_test(NAME sanitizer_canary COMMAND sanitizer_canary)
-  set_tests_properties(sanitizer_canary PROPERTIES LABELS engine WILL_FAIL TRUE)
+  # A trip must end the program (RealtimeSanitizer only reports by default, which would read as a pass).
+  set_tests_properties(sanitizer_canary PROPERTIES LABELS engine WILL_FAIL TRUE
+    ENVIRONMENT "RTSAN_OPTIONS=halt_on_error=1;ASAN_OPTIONS=halt_on_error=1;TSAN_OPTIONS=halt_on_error=1")
 endif()
 
 endif()  # TOGEDA_TESTS

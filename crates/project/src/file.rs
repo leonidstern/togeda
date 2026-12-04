@@ -208,8 +208,8 @@ impl std::fmt::Display for LockBusy { fn fmt(&self, f: &mut std::fmt::Formatter<
 impl std::error::Error for LockBusy {}
 
 /// A lock whose holder is gone: its process no longer exists. An empty lock is one whose maker died between making
-/// it and writing its id (kill_recover found a Save killed there blocked every Save for 10 minutes): stale after
-/// 2 s, as the id is written right after. A lock with some other text (an older version's) counts as stale after 10
+/// it and writing its id (kill_recover found a Save killed there blocked every Save for 10 minutes; `take` now links a
+/// written lock in, so only a disk without links or an older version leaves one): stale after 2 s. A lock with some other text (an older version's) counts as stale after 10
 /// minutes. A live holder's lock is never taken over, however long it is held.
 fn stale(l: &Path) -> bool {
     let text = std::fs::read_to_string(l).unwrap_or_default();
@@ -223,17 +223,28 @@ fn stale(l: &Path) -> bool {
 
 fn lock_path(file: &Path) -> PathBuf { PathBuf::from(format!("{}.lock", file.display())) }
 
-/// One try: Ok(None) when someone else holds it.
+/// One try: Ok(None) when someone else holds it. The token is written to a file of its own first and that file is
+/// linked in as the lock, so a lock file is never seen empty while its maker lives (a maker paused between making it
+/// and writing its id could otherwise lose it to the empty-lock rule in `stale`). Where links can't be made (some
+/// network disks), the lock is made in place as before.
 fn take(l: &Path) -> Result<Option<FileLock>> {
     use std::io::Write;
     loop {
-        match std::fs::OpenOptions::new().write(true).create_new(true).open(l) {
-            Ok(mut f) => {
-                let ns = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_nanos());
-                let token = format!("{}:{ns}", std::process::id());
-                if let Err(e) = f.write_all(token.as_bytes()) { let _ = std::fs::remove_file(l); return Err(e.into()); }
-                return Ok(Some(FileLock { path: l.to_path_buf(), token }));
-            }
+        let ns = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_nanos());
+        let token = format!("{}:{ns}", std::process::id());
+        let tmp = PathBuf::from(format!("{}.{}.{ns}.tmp", l.display(), std::process::id()));
+        let linked = std::fs::write(&tmp, token.as_bytes()).map_err(anyhow::Error::from).map(|_| std::fs::hard_link(&tmp, l));
+        let _ = std::fs::remove_file(&tmp);
+        let made = match linked {
+            Ok(Ok(())) => Ok(()),
+            Ok(Err(e)) if e.kind() == std::io::ErrorKind::AlreadyExists => Err(e),
+            // No links here (or no room for the token's file): make the lock in place.
+            _ => std::fs::OpenOptions::new().write(true).create_new(true).open(l).and_then(|mut f| {
+                f.write_all(token.as_bytes()).inspect_err(|_| { let _ = std::fs::remove_file(l); })
+            }),
+        };
+        match made {
+            Ok(()) => return Ok(Some(FileLock { path: l.to_path_buf(), token })),
             Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
                 // A dead holder's lock goes.
                 if stale(l) && std::fs::remove_file(l).is_ok() { continue; }
@@ -294,6 +305,21 @@ mod tests {
         drop(held);
         assert!(!l.exists());
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_new_lock_holds_its_holders_id_from_the_start() {
+        let dir = std::env::temp_dir().join(format!("togeda-lock-linked-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let l = dir.join("a.togeda.lock");
+        let held = take(&l).unwrap().expect("free");
+        let text = std::fs::read_to_string(&l).unwrap();
+        assert!(text.starts_with(&format!("{}:", std::process::id())), "never empty, so never taken for a dead maker's: {text:?}");
+        assert!(take(&l).unwrap().is_none(), "held");
+        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 1, "no token file left beside it");
+        drop(held);
+        assert!(!l.exists());
     }
 
     #[test]
