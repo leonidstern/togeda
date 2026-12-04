@@ -567,13 +567,19 @@ again when the window wandered off, and words that pick its parts on screen and 
 anywhere, so the feature also meets the others. A new feature gets a focus here and what it needs in `--hostile`.
 
 It covers everything (Leo 2026-12-04, "cover everything"). A run that is a feature's first (`--no-sweep` skips it)
-sweeps before its random actions: every command of the command table once (one greyed with nothing picked is tried on
+sweeps before its random actions: every command of the command table and Help's keyed items once (one greyed with nothing picked is tried on
 a clip, a time range, a track, then two clips; one greyed in every way is listed "not runnable here" with the feature
 it was greyed in), every kind of control on screen pressed once (its first, one pattern each; a control known only by its hover text is hovered; a command's sheet, such as
 Export, is opened and its own controls pressed too, inside the sheet's box, its choices and popup rows before the
 buttons that end it, left open so a choice that shows more is followed), and every part's right-click menu opened and
-each row picked (a side panel a row opened, such as Quantize Audio, is closed before the next) (a clip's menu on that clip alone), each action undone and checked like
-the random ones. Names fold into patterns (`clip:*|name`, "* volume", "Bar #") so 50 tracks count once. What is
+each row picked (a side panel a row opened, such as Quantize Audio, is closed before the next; a track's or lane's
+menu opens on up to 12 of them, since it differs with the track), a button that opens a menu (the picture window's
+Window ▾) has each row picked, and a panel a command opens (Quantize Audio, Normalize's ask box, Fades) is walked as a
+sheet is, opened again on the clip it needed. After the sweep two random actions in five go to something on screen
+the run hasn't reached (a strip scrolled into view, a mode's choices) and an open menu's unpicked rows go first (a clip's menu on that clip alone), each action undone and checked like
+the random ones. Names fold into patterns (`clip:*|name`, "* volume", "Bar #"; the project's track, clip, marker and plug-in
+names as whole words) so 50 tracks count once; a pop-up button is one control whatever option it shows, and words
+that say a state ("Show Takes" / "Hide Takes", a strip's route) are one too. What is
 never touched on purpose is `EXCLUDED` in shots_monkey.rs with its reason: quitting, closing or switching windows and
 tabs, anything on the network (Share, Put Online, Send for Review, Sign In, feedback, updates, links), web pages and
 the app's own windows, file pickers, Finder and other project folders (Open, Import, Save a Copy, templates,
@@ -594,7 +600,8 @@ The steps it writes: `keep:<key>` notes a state value, `same:<key>` checks it is
 500 clips; 5,000 stay in perf benches) with names in many scripts and very long, clips one frame and an hour long,
 missing audio and a missing plug-in, a tempo ramp from 20 to 999 BPM, a 7/8 bar, nested groups, a MIDI track (notes at
 the keyboard's ends, one-tick and bar-long notes, chords), take lanes, automation with jumps and sections with long
-names close together, and a picture (`Reel 1 v3.mp4`, two minutes at 23.976 with five cuts; under `shots` its
+names close together, an agent's edit (a commit named `Claude: mix "Bass DI" --volume -6`, for Revert Last Agent
+Edit), files with BWF time stamps (Spot to Original Time Stamp), and a picture (`Reel 1 v3.mp4`, two minutes at 23.976 with five cuts; under `shots` its
 frames come from `TOGEDA_FAKE_PICTURE`, so the picture window, its track and its commands run too; the `picture` focus).
 A scenario whose header has `# project: hostile` runs on that project. `crates/app/scenarios/monkey.sh [focus …]` runs every focus and one going anywhere, today's
 seeds, at 960x600, 1440x900 and 2560x1440 (`MONKEY_SIZES`), half the cores at a time (part of `local-tests.sh
@@ -627,6 +634,13 @@ copies of one recording froze the editor (fixed: the Clip View's render plan cou
 `many_copies_picked_plan_in_one_pass`). Its "a fade drag mutes a track" was the harness's: a clip's edges and fade
 handles scrolled under the track headers were still offered, so the press landed on Mute (now only on screen). A run
 that stops answering is killed after `MONKEY_RUN_LIMIT` seconds (300) and fails the round.
+Reaching the rest found: Togeda quit when the pointer went over the left edge of a clip one frame long at the
+project's start (fixed: `plan_trim` leaves a start that has no room; `a_frame_long_clip_at_the_start_trims_without_a_panic`),
+and the toolbar's Snap read "autot" for an adaptive grid with Triplet on (fixed: the choice is offered by its name;
+scenarios/snap-shows-triplet-grid-by-name.test). Two more were the harness's: a send knob under History was "dragged"
+and the press landed on History's undo-all row (now what an occluding panel covers is not offered: `targets::cover`
+on the Chat and History and the picture window), and an Option-press on an automation point deletes it at once, by
+design, so Esc-in-a-drag holds don't use Option.
 
 ### Workflow scripts
 
