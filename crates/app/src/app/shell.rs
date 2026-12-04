@@ -1517,6 +1517,7 @@ impl Shell {
             ("detail", self.detail_glance(cx).to_string()),
             ("detail_h", format!("{:.0}", self.detail_drawn)),
             ("side", tl.side_open.unwrap_or("").to_string()),
+            ("launcher", yes(tl.launcher_on)),
             ("browser", yes(tl.browser_open)),
             ("playing", yes(tl.want_playing)),
             ("playhead", format!("{:.2}", tl.view.playhead)),
@@ -1566,6 +1567,8 @@ impl Shell {
             let names = |f: &dyn Fn(&project::types::Track) -> bool| s.tracks.iter().filter(|t| f(t)).map(|t| t.name.clone()).collect::<Vec<_>>().join(", ");
             let sel: Vec<_> = d.selected_clips.ids().iter().filter_map(|i| s.clips.iter().find(|c| &c.id == i)).collect();
             g.push(("track_names", names(&|_| true)));
+            // Every track's volume and pan, for scripts that check nothing changed them (the wheel only scrolls).
+            g.push(("mix_values", s.tracks.iter().map(|t| format!("{:.1}/{:.2}", t.volume_db, t.pan)).collect::<Vec<_>>().join(" ")));
             g.push(("muted_tracks", names(&|t| t.mute)));
             g.push(("hidden_tracks", names(&|t| d.hidden.contains(&t.id)))); // for this person (the Tracks list)
             g.push(("group_tracks", names(&|t| t.group)));

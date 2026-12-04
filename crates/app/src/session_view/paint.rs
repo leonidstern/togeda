@@ -391,13 +391,13 @@ fn value_box(window: &mut Window, cx: &mut App, b: R, ox: f32, oy: f32, text: &s
 /// In and Out: a menu button as the web kit's Select (the prefix, the pick, a chevron at the right).
 fn menu_box(window: &mut Window, cx: &mut App, b: R, ox: f32, oy: f32, text: &str, prefix: &str) {
     toggle::boxed(window, rb(b, ox, oy), theme::c(theme::FILL_3_SOLID), None);
-    // As the toolbar's small selects (Leo 2026-12-04, pin 59): a 16 pt box, 8 pt words (Leo: "even smaller words"), the caption in FG_2.
-    toggle::text(window, cx, prefix, b.x + ox + 4.0, b.y + oy + (b.h - theme::T_NANO - 4.0) / 2.0, theme::T_NANO, theme::c(theme::FG_2), TextAlign::Left);
+    // As the toolbar's small selects (Leo 2026-12-04, pin 59): a 16 pt box, 10 pt words (8 read too small in Togeda Edge: Leo 2026-12-04, "keep fixes but adapt"), the caption in FG_2.
+    toggle::text(window, cx, prefix, b.x + ox + 4.0, b.y + oy + (b.h - theme::T_MICRO - 4.0) / 2.0, theme::T_MICRO, theme::c(theme::FG_2), TextAlign::Left);
     // A slim strip's box (COL 80) keeps its words: 3 after the caption (label insets 6), the chevron in the last 10 px.
     let slim = b.w < 100.0;
-    let lead = toggle::text_w(window, prefix, theme::T_NANO) + if slim { 2.0 } else { 9.0 };
+    let lead = toggle::text_w(window, prefix, theme::T_MICRO) + if slim { 2.0 } else { 9.0 };
     let vb = R { x: b.x + lead, w: (b.w - lead - if slim { 10.0 } else { 14.0 }).max(1.0), ..b };
-    label(window, cx, text, vb, ox, oy, theme::T_NANO, theme::FG, TextAlign::Left);
+    label(window, cx, text, vb, ox, oy, theme::T_MICRO, theme::FG, TextAlign::Left);
     // The chevron: two 1 px lines, 5 x 2.5, in the last 9 px.
     let (cx0, cy0) = (b.x + b.w - if slim { 9.0 } else { 10.5 } + ox, b.y + b.h / 2.0 - 1.0 + oy);
     let mut pb = PathBuilder::stroke(px(theme::LINE_W));
@@ -460,12 +460,12 @@ fn paint_strip(f: &Frame, _l: &Layout, c: Option<usize>, compact: bool, r: R, ox
             Part::Input if col.is_some_and(|c| c.midi) => match &col.unwrap().instrument {
                 Some((_, name)) => {
                     toggle::boxed(window, rb(b, ox, oy), theme::c(theme::FILL_3_SOLID), None);
-                    label(window, cx, name, b, ox, oy, theme::T_NANO, theme::FG, TextAlign::Left); // as in/out's words
+                    label(window, cx, name, b, ox, oy, theme::T_MICRO, theme::FG, TextAlign::Left); // as in/out's words
                 }
                 // A pill as in/out: no instrument yet (the track plays nothing until one is added).
                 None => {
                     toggle::boxed(window, rb(b, ox, oy), theme::c(theme::FILL_3_SOLID), None);
-                    label(window, cx, "+ Instrument", b, ox, oy, theme::T_NANO, theme::FG_2, TextAlign::Left);
+                    label(window, cx, "+ Instrument", b, ox, oy, theme::T_MICRO, theme::FG_2, TextAlign::Left);
                 }
             },
             Part::Input => menu_box(window, cx, b, ox, oy, &col.unwrap().input, "In"),
@@ -482,7 +482,7 @@ fn paint_strip(f: &Frame, _l: &Layout, c: Option<usize>, compact: bool, r: R, ox
             Part::SendPre(i) => {
                 let (_, pre) = col.unwrap().sends[i];
                 if pre { toggle::boxed(window, rb(b, ox, oy), theme::c(theme::ACCENT), None); }
-                toggle::text(window, cx, &return_letter(i), b.x + ox + b.w / 2.0, b.y + oy, theme::T_NANO, theme::c(if pre { theme::WHITE } else { theme::FG_2 }), TextAlign::Center);
+                toggle::text(window, cx, &return_letter(i), b.x + ox + b.w / 2.0, b.y + oy, theme::T_MICRO, theme::c(if pre { theme::WHITE } else { theme::FG_2 }), TextAlign::Center);
             }
             // The sends box's hint that more rows sit above or below (wheel scrolls them, Live's sends box).
             Part::Sends => {
@@ -556,11 +556,11 @@ fn paint_strip(f: &Frame, _l: &Layout, c: Option<usize>, compact: bool, r: R, ox
                     let slim = t.w < 20.0;
                     let mx = t.x + t.w + if slim { 2.0 } else { 6.0 };
                     let (tick, gap) = if slim { (3.0, 4.0) } else { (4.0, 6.0) };
-                    if mx + gap + toggle::text_w(window, "127", theme::T_NANO) <= b.x + b.w + 2.0 {
+                    if mx + gap + toggle::text_w(window, "127", theme::T_MICRO) <= b.x + b.w + 2.0 {
                         for v in [127.0_f32, 64.0, 1.0] {
                             let my = inner.y + inner.h * (1.0 - v / 127.0);
                             window.paint_quad(fill(rb(R::new(mx, my - 0.5, tick, 1.0), ox, oy), theme::c(theme::FILL_4_SOLID))); // centred on `my`, as the thumb's line (board pin 135: "is it aligned on 0 now?")
-                            toggle::text(window, cx, &format!("{}", v as i64), mx + gap + ox, my + oy - (theme::T_NANO + 4.0) / 2.0, theme::T_NANO, theme::c(theme::FG_2), TextAlign::Left);
+                            toggle::text(window, cx, &format!("{}", v as i64), mx + gap + ox, my + oy - (theme::T_MICRO + 4.0) / 2.0, theme::T_MICRO, theme::c(theme::FG_2), TextAlign::Left);
                         }
                     }
                 }
@@ -605,11 +605,11 @@ fn paint_strip(f: &Frame, _l: &Layout, c: Option<usize>, compact: bool, r: R, ox
                 let mx = t.x + t.w + if slim { 2.0 } else { 6.0 };
                 let (tick, gap) = if slim { (3.0, 4.0) } else { (4.0, 6.0) };
                 // The dB marks only where the column leaves room for them (a column dragged narrow drops them).
-                if mx + gap + toggle::text_w(window, "60", theme::T_NANO) > b.x + b.w + 2.0 { continue; }
+                if mx + gap + toggle::text_w(window, "60", theme::T_MICRO) > b.x + b.w + 2.0 { continue; }
                 for db in MARKS {
                     let my = t.y + t.h * (1.0 - db_to_pos(db) as f32);
                     window.paint_quad(fill(rb(R::new(mx, my - 0.5, tick, 1.0), ox, oy), theme::c(theme::FILL_4_SOLID))); // centred on `my`, as the thumb's line (board pin 135: "is it aligned on 0 now?")
-                    toggle::text(window, cx, &format!("{}", db.abs() as i64), mx + gap + ox, my + oy - (theme::T_NANO + 4.0) / 2.0, theme::T_NANO, theme::c(theme::FG_2), TextAlign::Left);
+                    toggle::text(window, cx, &format!("{}", db.abs() as i64), mx + gap + ox, my + oy - (theme::T_MICRO + 4.0) / 2.0, theme::T_MICRO, theme::c(theme::FG_2), TextAlign::Left);
                 }
             }
         }

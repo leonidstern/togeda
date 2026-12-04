@@ -169,6 +169,10 @@ offscreen shots, Linux). Keep wide colors for signals that should glow; track co
     sizes, a kit control's literal duration and a literal deferred priority outside the kit. The lab shows each group
     (Colors, Text styles, Spacing, Parts, Opacity, motion and layers).
 
+13. **The wheel only scrolls** (Leo 2026-12-04, "Values never change on the scroll wheel"). No volume, pan, knob, fader,
+    field or value box changes on the scroll wheel anywhere: headers, strips, Session View, Clip View, cards. Values move by
+    drag, keys or typing. `crates/app/scenarios/wheel-values.test` wheels over every header box and expects no change.
+
 ## The lab
 
 `lab` (docs/dev/native.md "Component lab") shows every token and kit control in all its states, in a window or as

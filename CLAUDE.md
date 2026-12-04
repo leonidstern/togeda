@@ -271,6 +271,10 @@ follow, add one line here in the same PR.
   Themes with their own track palette (Leo 2026-12-04, "bold super contrast options with new track colors", then "just
   theme i commented for now"): a theme's `palette` lists its kept slots' colors; Paper (light, warm) ships beside Graphite,
   Mid Grey, Daylight and High Contrast; the demos Ink, Neon and Mono were left out (branch claude/bold-themes-all-themes).
+- Values never change on the scroll wheel (Leo 2026-12-04, "Values never change on the scroll wheel"): the wheel only
+  scrolls, over headers' volume and pan, strips, knobs and fields too (scenarios/wheel-values.test).
+- Judge sizes in the real window (Leo 2026-12-04, "find a reason its different from screens"): lab pages show 2x shots
+  at half width (real size), and Edge-vs-shot pairs at real size decide sizes, not zoomed boards.
 - Words keep their case (Leo 2026-12-04, "revert lowercase thing", "ill old"): a lowercase try for captions, buttons and
   units was picked on the layout options page and reverted the same day; don't bring it back.
 - Joins (Leo 2026-12-04, clip-splits pick 2, "i like this"): where clips, scenes or notes touch (Session View, Arrangement,
@@ -295,8 +299,9 @@ follow, add one line here in the same PR.
   accent-pick; shade is scrim; text styles name, label, caption, body; motion fast, base, slow, pulse; layers float, pop,
   sheet; no knob-sm, knob-cell, field-lg, space group/pad-x. O_HOVER and T_NANO stay (pick 9: both in use). Add a token
   only when a screen needs it.
-  Type and panels (Leo 2026-12-04, "text size a)", "panels can be smaller", "do recs"): the app's text is 8 (names inside
-  piano-roll notes, the strips' In/Out: Leo 2026-12-04 T2, board pin 140), 10 (the browser's lists: 8 was "way to small" in Togeda Edge, Leo 2026-12-04), 11 (the toolbar's
+  Type and panels (Leo 2026-12-04, "text size a)", "panels can be smaller", "do recs"): the app's text is 8 (only names inside
+  piano-roll notes), 10 (the browser's lists, the strips' In/Out/Ch, level boxes and fader scale: 8 was "way to small" in
+  Togeda Edge; Leo 2026-12-04, "keep fixes but adapt": today's layouts stay, their sizes read in the real window), 11 (the toolbar's
   project name too, board pin 141) and 13 (12 became 11, 15 became 13; sm/title/display are the web pages' only, ds-check);
   panels are 240, 280, 340, 440 (the browser and side panels 280), and floating panels measure their own height.
   Margins (Leo 2026-12-04, "do it"): one inset per kind of box, set in the kit container (sheet 16, panel 10, pop 8, card 6;

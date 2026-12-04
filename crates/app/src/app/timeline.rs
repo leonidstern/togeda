@@ -532,7 +532,7 @@ impl Timeline {
     }
     fn toggle_launcher(&mut self, cx: &mut Context<Self>) {
         self.launcher_on = !self.launcher_on && self.doc.is_some();
-        crate::prefs::set("launcher", self.launcher_on.into()); // per person, like the web's togeda.launcher
+        crate::prefs::set(super::proj_shell::LAUNCHER_PREF, self.launcher_on.into()); // per person, like the web's togeda.launcher
         self.fit_launcher(cx);
         cx.notify();
     }
@@ -714,16 +714,6 @@ impl Timeline {
         }
         if rec != Some(lanes::record::AutoMode::Latch) { self.mix.update(cx, |m, cx| m.set_live(&key, None, cx)); } // Latch holds it until Stop
         mixer::flush_auto(&self.mix, &doc, cx);
-    }
-    /// The wheel over a volume or pan box: a notch a step (Shift finer), one Undo step each.
-    pub(super) fn box_wheel(&mut self, x: f32, y: f32, up: bool, fine: bool, cx: &mut Context<Self>) -> bool {
-        let Some((id, pan)) = self.box_at(x, y, cx) else { return false };
-        let Some(doc) = self.doc.clone() else { return false };
-        let song = doc.read(cx).song.clone();
-        let m = self.mix.read(cx);
-        let v = crate::mixer::values::notch(pan, if pan { m.pan(&song, &id) } else { m.volume(&song, &id) }, up, fine);
-        if pan { mixer::write_pan(&doc, &id, v, cx) } else { mixer::write_volume(&doc, &id, v, cx) }
-        true
     }
     /// The volume or pan box under canvas (x, y): its track (Main's `MAIN_ID`) and whether it is the pan.
     pub(super) fn box_at(&self, x: f32, y: f32, cx: &App) -> Option<(String, bool)> {
@@ -2228,12 +2218,7 @@ impl Render for Timeline {
                             ScrollDelta::Lines(l) => point(px(l.x * 40.0), px(l.y * 40.0)),
                         };
                         let (dx, dy) = (f32::from(d.x), f32::from(d.y));
-                        if dy != 0.0 && !ev.modifiers.platform && !ev.modifiers.control && !ev.modifiers.alt {
-                            // Over a volume or pan box: the wheel changes it (web ScrubField), Shift finer.
-                            let (_, oy, _, _) = this.area.get();
-                            let (cx_, cy_) = (f32::from(ev.position.x) - ox, f32::from(ev.position.y) - oy);
-                            if this.box_wheel(cx_, cy_, dy > 0.0, ev.modifiers.shift, cx) { cx.notify(); return; }
-                        }
+                        // Values never change on the wheel (Leo 2026-12-04): over a volume or pan box it scrolls as anywhere.
                         if ev.modifiers.alt && ev.modifiers.shift {
                             // Option+Shift+wheel: the waveforms taller or shorter (Pro Tools' waveform zoom).
                             this.wave_zoom_by(crate::navgrab::wave_wheel(if dy != 0.0 { dy } else { dx }), cx);
