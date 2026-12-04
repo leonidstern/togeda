@@ -234,7 +234,9 @@ impl Shooter {
         })?;
         let mut all = crate::targets::drawn();
         let t = self.cx.update(|cx| shell.read(cx).map(|s| s.timeline()))?;
-        all.extend(self.cx.update(|cx| t.read(cx).targets(cx)));
+        // The timeline's parts only while it is in front: behind Session View they are where it last drew them, so a
+        // press "on a clip" landed on a Session View control (Solo Safe, a send's pre-fader switch; monkey 2026-12-04).
+        if !self.cx.update(|cx| shell.read(cx).map(|s| s.showing_session()))? { all.extend(self.cx.update(|cx| t.read(cx).targets(cx))); }
         // The same thing noted twice in one frame (a view drawn in two passes) is one target.
         let mut seen = std::collections::HashSet::new();
         all.retain(|t| seen.insert((t.name.clone(), t.x.to_bits(), t.y.to_bits(), t.w.to_bits(), t.h.to_bits())));
@@ -898,6 +900,21 @@ mod tests {
         let solo = all.iter().find(|t| t.name.starts_with("Solo ")).expect("a track's Solo").clone();
         let (x, y) = solo.center();
         assert_eq!(s.name_of(x, y, false).unwrap().as_deref(), Some(format!("@{}", solo.name).as_str()));
+    }
+
+    /// Behind Session View the timeline's clips can't be pressed by name: a press there landed on Session View's
+    /// controls (monkey 2026-12-04).
+    #[test]
+    fn the_timelines_parts_are_not_targets_while_session_view_is_in_front() {
+        let dir = std::env::temp_dir().join("togeda-shots-behind");
+        let _ = std::fs::remove_dir_all(&dir);
+        let file = crate::fixture::make_project(&dir, "Behind").unwrap().togeda;
+        let mut s = super::Shooter::open(&file.to_string_lossy(), 1200.0, 800.0).unwrap();
+        let clip = s.targets().unwrap().into_iter().find(|t| t.kind == "clip" && !t.name.contains('|')).expect("a clip by name").name;
+        s.step("do:ToggleSessionView", &dir).unwrap();
+        assert!(s.targets().unwrap().iter().all(|t| t.name != clip && !t.name.starts_with("lane:")), "{clip} behind Session View");
+        let err = s.step(&format!("click:@{clip}"), &dir).unwrap_err().to_string();
+        assert!(err.contains("nothing by that name"), "{err}");
     }
 
     /// A live session keeps what it did and leaves out what only looked.

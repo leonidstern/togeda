@@ -584,6 +584,9 @@ after a track drag undid the field's typing, not the drag (fixed: the press keep
 Then (2026-12-04): a Session View fader, pan or send drag let go outside the view stayed open and the next press's
 release wrote it, after that press's own edit, so Undo took back the wrong one (fixed: the release outside ends it,
 a press cancels a leftover drag; scenarios/session-drag-let-go-outside.test).
+Its "Esc doesn't cancel a drag" failures were the harness's: behind Session View `shots` still offered the timeline's
+clips by name, so a held "clip edge" was a press on Solo Safe or a send's pre-fader switch (fixed: the timeline's parts
+are targets only while it is in front; Esc mid-drag itself holds, scenarios/esc-mid-drag.test).
 
 ### Workflow scripts
 

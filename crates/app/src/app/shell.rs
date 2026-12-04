@@ -284,6 +284,8 @@ impl Shell {
     /// The project's document, its timeline and whether an export is running (the tabs ask).
     pub(in crate::app) fn doc(&self) -> Option<Entity<Doc>> { self.doc.clone() }
     pub(in crate::app) fn timeline(&self) -> Entity<Timeline> { self.timeline.clone() }
+    /// Session View in front (the timeline is behind it, its parts not on screen).
+    pub(in crate::app) fn showing_session(&self) -> bool { self.in_session }
     /// The side panel's tab when open ("chat" or "versions").
     #[cfg(test)]
     pub(in crate::app) fn side_open(&self) -> Option<&'static str> { self.side_open }
