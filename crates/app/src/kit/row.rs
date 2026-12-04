@@ -131,7 +131,7 @@ impl RenderOnce for ListRow {
                     .when(self.pill, |d| d.pl(px(6.)))
                     .when(self.compact && self.color.is_some(), |d| d.pl(px(6.)))
                     .child(div().text_size(px(if self.compact { theme::T_XS } else { theme::T_BASE })).text_color(theme::c(theme::FG))
-                        .when((self.pill || self.compact) && self.selected, |d| d.font_weight(FontWeight::MEDIUM)).child(self.title))
+                        .when((self.pill || self.compact) && self.selected, |d| d.font_weight(FontWeight::NORMAL)).child(self.title))
                     .when_some(self.sub, |d, s| d.child(div().text_size(px(if self.compact { theme::T_MICRO } else { theme::T_XS })).text_color(theme::c(theme::FG_2)).child(s))),
             )
             .when_some(self.right, |d, r| {
@@ -188,7 +188,7 @@ impl RenderOnce for GroupRow {
             .text_size(px(if self.compact { theme::T_XS } else { theme::T_XS }))
             .text_color(theme::c(theme::FG_2))
             .child(div().w(px(10.)).child(if self.open { "▾" } else { "▸" }))
-            .child(div().flex_1().font_weight(FontWeight::MEDIUM).child(self.title))
+            .child(div().flex_1().font_weight(FontWeight::NORMAL).child(self.title))
             .when_some(self.count, |d, c| d.child(c))
             .when_some(self.on_toggle, |d, f| d.on_click(move |e, w, cx| f(e, w, cx)))
     }

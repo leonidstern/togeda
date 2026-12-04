@@ -3,7 +3,6 @@
 //! with their keys. The bar owns the person's Clip/Track switch, whether the Detail View is hidden (both kept per
 //! person) and how tall it is (this person's, per project: its top edge drags); the shell mounts what it chooses under it. Reverse is for audio clips (greyed on a MIDI clip).
 use super::state::Doc;
-use crate::commands::key_label;
 use crate::kit::{groove, theme, FieldEvent, Push, Seg, TextField, Tone};
 use editor_core::detail::{follow, Picks, View};
 use gpui::{Context, Entity, EventEmitter, Focusable, SharedString, Subscription, Window, div, prelude::*, px};
@@ -148,7 +147,6 @@ impl DetailBar {
         let clip = self.clip(cx);
         let track_of = |id: &str| song.tracks.iter().find(|t| t.id == id).cloned();
         // Mac glyphs, as the web's keyLabel, so the bar holds on one row.
-        let key = |n: &str| key_label(n).map(|k| format!(" {}", k.replace("Option+", "⌥").replace("Shift+", "⇧").replace("Cmd+", "⌘").replace("Control+", "⌃"))).unwrap_or_default();
         let color_of = |i: i64| project::PALETTE[i.rem_euclid(12) as usize];
         let merged = self.merged;
         let seg = {
@@ -184,7 +182,7 @@ impl DetailBar {
                 if let Some(t) = t {
                     let n = t.fx.len();
                     let main = song.main.iter().any(|m| m.id == t.id);
-                    bar = bar.child(dot(color_of(t.color))).child(div().text_size(px(theme::T_BASE)).font_weight(gpui::FontWeight::MEDIUM).text_color(theme::c(theme::FG)).child(if main { "Main".to_string() } else { t.name.clone() }))
+                    bar = bar.child(dot(color_of(t.color))).child(div().text_size(px(theme::T_BASE)).font_weight(gpui::FontWeight::NORMAL).text_color(theme::c(theme::FG)).child(if main { "Main".to_string() } else { t.name.clone() }))
                         .child(words(format!("{n} plug-in{}", if n == 1 { "" } else { "s" })));
                 } else { bar = bar.child(words("No track selected")); }
             }
@@ -198,12 +196,10 @@ impl DetailBar {
             right = right
                 .child(Push::new("detail-mute", if c.mute { "Muted" } else { "Mute" }).small().tone(if c.mute { Tone::Lit } else { Tone::Plain })
                     .on_click(move |_, _, cx| { let _ = m.update(cx, |b, cx| b.mute(cx)); }))
-                // As the web's bar: Mute and Reverse boxed, Zoom to Clip a plain word (their keys are in the menus).
-                // Reverse is for audio: a MIDI clip's row leaves it out.
-                .when(c.notes.is_none(), |r| r.child(Push::new("detail-reverse", "Reverse").small().on_click(ev(BarEvent::Reverse))))
-                .child(Push::new("detail-zoom", "Zoom to Clip").quiet().on_click(ev(BarEvent::Zoom)));
+                // Mute and Reverse boxed. Zoom to Clip and Hide live in the View menu and their keys (Z, Option+D),
+                // not as words on the row (Leo 2026-12-04, "remove this maybe"). Reverse is for audio only.
+                .when(c.notes.is_none(), |r| r.child(Push::new("detail-reverse", "Reverse").small().on_click(ev(BarEvent::Reverse))));
         }
-        let right = right.child(Push::new("detail-hide", format!("Hide{}", key("Show or Hide Detail View"))).quiet().on_click(ev(BarEvent::Hide)));
         BarEnds { left: bar, right }
     }
 }

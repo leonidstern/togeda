@@ -96,7 +96,7 @@ impl Render for PinCard {
                             .bg(theme::c(dot)).text_size(px(theme::T_XS)).text_color(theme::c(theme::WHITE))
                             .child(crate::pins::initial(&t.author)),
                     )
-                    .child(div().flex_1().font_weight(gpui::FontWeight::MEDIUM).child(SharedString::from(format!("{place}{}", if resolved { " · Resolved" } else { "" }))))
+                    .child(div().flex_1().font_weight(gpui::FontWeight::NORMAL).child(SharedString::from(format!("{place}{}", if resolved { " · Resolved" } else { "" }))))
                     .child(Push::new("pin-close", "Close").small().on_click(move |_, _, cx| { close.update(cx, |_, cx| cx.emit(PinEvent::Close)).ok(); })),
             )
             .child(

@@ -245,7 +245,7 @@ impl DevicePanel {
         };
         let title = crate::info::tip(div().id("blank-title"), tip)
             .flex().flex_none().items_center().gap(theme::sp(1.)).min_h(theme::sp(5.)).pl(theme::sp(1.5)).pr(theme::sp(0.5)).bg(theme::c(theme::FILL_2))
-            .child(div().flex_1().min_w_0().overflow_hidden().text_ellipsis().whitespace_nowrap().text_size(px(theme::T_XS)).line_height(px(crate::kit::theme::TS_LABEL.lead)).font_weight(FontWeight::MEDIUM).child(head))
+            .child(div().flex_1().min_w_0().overflow_hidden().text_ellipsis().whitespace_nowrap().text_size(px(theme::T_XS)).line_height(px(crate::kit::theme::TS_LABEL.lead)).font_weight(FontWeight::NORMAL).child(head))
             .child(close);
         let send = Push::new("blank-build", "Send").small().tone(crate::kit::button::Tone::Main).disabled(running || empty)
             .info(send_tip)

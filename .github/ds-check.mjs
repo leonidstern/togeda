@@ -35,7 +35,8 @@ const SCALE_OK = (n) => Number.isFinite(n) && Math.abs(n * 4 - Math.round(n * 4)
 const rsRules = [
   ["raw color: use a kit::theme color", /\b0x[0-9a-fA-F]{6}\b|\brgba?\(|\bhsla\(/, (f) => f !== THEME_RS],
   ["raw size: use a kit::theme size or theme::sp(steps)", /(?<![\w:])px\(\s*-?\d/, (f) => !f.startsWith(join(GPUI, "kit/"))],
-  ["font weight: Regular or Medium only", /FontWeight::(?!NORMAL\b|MEDIUM\b)\w+/],
+  // One weight (Leo 2026-12-04, "idk if we even need bold fonts, lets add weight only with color"): emphasis by color, FG_2 → FG.
+  ["font weight: Regular only; emphasis by color (FG_2 → FG)", /FontWeight::(?!NORMAL\b)\w+/, (f) => !f.includes("/lab/")],
   ["font: theme::font_family() / theme::ui_font() only (Inter)", /\bfont(_family)?\(\s*"/, (f) => f !== THEME_RS],
   ["type: a window root sets .ui_type() (Inter and tabular digits), never its own font_family", /\.font_family\(/, (f) => f !== THEME_RS],
   ["type: font features come from theme::features() on every text (tabular digits, Leo 2026-12-03)", /\.font_features\(|\bFontFeatures\(/, (f) => f !== THEME_RS],

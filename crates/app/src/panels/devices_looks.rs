@@ -222,7 +222,7 @@ impl DevicePanel {
                     .child(words("No picture", theme::FG_3))).into_any_element(),
             },
             Kind::Heading => div().relative().size_full().flex().items_end().px(theme::sp(0.5))
-                .child(div().text_size(px(theme::T_MICRO)).line_height(px(crate::kit::theme::TS_LABEL.lead)).font_weight(FontWeight::MEDIUM).text_color(theme::c(theme::FG_2)).whitespace_nowrap().overflow_hidden().child(p.text.clone().unwrap_or_default()))
+                .child(div().text_size(px(theme::T_MICRO)).line_height(px(crate::kit::theme::TS_LABEL.lead)).font_weight(FontWeight::NORMAL).text_color(theme::c(theme::FG_2)).whitespace_nowrap().overflow_hidden().child(p.text.clone().unwrap_or_default()))
                 .child(crate::kit::groove::edge(crate::kit::groove::Side::Bottom)).into_any_element(),
             Kind::Page => self.page_line(t, s, &cl.r, page, sw, cx),
             Kind::Search => {
@@ -441,7 +441,7 @@ impl DevicePanel {
             .child(card::arrow(format!("fx-page-prev-{}", s.key), Icon::Chevron, 90.0, "Previous page", n < 2).on_click(cx.listener(step(-1))))
             .child(crate::info::tip(div().id(SharedString::from(format!("fx-page-{}", s.key))), "The card's pages: click for the list")
                 .flex().flex_1().min_w_0().items_center().gap(theme::sp(0.5))
-                .child(words(&name, theme::FG).font_weight(FontWeight::MEDIUM).min_w_0())
+                .child(words(&name, theme::FG).font_weight(FontWeight::NORMAL).min_w_0())
                 .child(icon::glyph(Icon::Chevron, crate::kit::theme::ICON).flex_none().text_color(theme::c(theme::FG_2)))
                 .child(div().flex_1())
                 .child(words(&format!("{} of {n}", page + 1), theme::FG_3).flex_none())

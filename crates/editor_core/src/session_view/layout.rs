@@ -9,18 +9,20 @@ pub const COL: f32 = 80.0; // a column's standard width, its slots and its strip
 pub const MAIN: f32 = 80.0; // the scenes column and Main's strip (Leo 2026-12-04, "smaller main": was 124)
 pub const COL_MIN: f32 = 64.0; // the narrowest a column drags to: a strip's fader and value boxes still fit
 pub const COL_MAX: f32 = 240.0;
+/// The space between the tracks, the returns and Main: three groups, not one row of strips.
+pub const SEP: f32 = 8.0;
 pub const GAP: f32 = 1.0; // between slots and between rows: a 1 px grid (Leo 2026-12-02, S5c on the lab); strips touch
 pub const PAD: f32 = 8.0; // the grid's left and right padding
 pub const ADD_RETURN: f32 = 72.0;
 pub const SLOT_H: f32 = 18.0; // a slot is a thin bar with its name (S5c)
 pub const HEAD_H: f32 = 24.0; // the heads' row: 2 above, 20 tall, 2 below
 pub const HEAD_BOX: f32 = 20.0; // a compact head: the name over a thin line in the track's color
-pub const STOP_BOX: f32 = SLOT_H; // the Stop row as small as a slot (Leo 2026-12-04, "smaller like sessions": was 26)
-pub const STOP_H: f32 = SLOT_H + 2.0 * GAP; // the Stop row: 1 above, a slot tall, 1 below
+pub const STOP_BOX: f32 = ROW; // the Stop row a strip control tall (Leo 2026-12-04, "smaller like sessions", "too big": was 26, then 18)
+pub const STOP_H: f32 = STOP_BOX + 2.0 * GAP; // the Stop row: 1 above, a control tall, 1 below
 pub const EDGE: f32 = 6.0; // the invisible zone over an edge that drags it (the mixer's top, a column's side)
 pub const MIXER_MIN: f32 = 84.0;
-pub const MIXER_DEFAULT: f32 = 232.0; // a full strip and a short fader (Leo 2026-12-04, "can be much smaller": was 300)
-pub const COMPACT_BELOW: f32 = 220.0; // under this a full strip's parts don't fit (`strip_full_h` and the bottom pad)
+pub const MIXER_DEFAULT: f32 = 208.0; // a full strip and a short fader (Leo 2026-12-04, "can be much smaller": was 300)
+pub const COMPACT_BELOW: f32 = 184.0; // under this a full strip's parts don't fit (`strip_full_h` and the bottom pad)
 pub const STRIP_PAD_TOP: f32 = 0.0; // the strips meet the Stop row: the mixer's top edge drags (Leo 2026-12-04, no grip line)
 pub const STRIP_PAD_BOTTOM: f32 = 8.0;
 
@@ -53,6 +55,9 @@ pub enum Hit {
     AddScene,
     /// The empty slots drawn down to the mixer.
     Fill(usize),
+    /// The same empty grid drawn under a column that holds no clips (a return, a group) and under Add Scene: drawn
+    /// only, a click there does nothing.
+    Rest,
     Stop(usize),
     StopAll,
     /// The mixer's top edge (nothing painted): drags its height.
@@ -120,10 +125,11 @@ pub fn layout(i: &Input) -> Layout {
     // The returns, left to right, just left of Main (Live): fixed, with the Main column.
     let rets: Vec<usize> = (0..i.cols.len()).filter(|c| i.cols[*c].ret).collect();
     let tracks: Vec<usize> = (0..i.cols.len()).filter(|c| !i.cols[*c].ret).collect();
-    let fixed_x = main_x - rets.iter().map(|c| i.cols[*c].w).sum::<f32>();
+    // The returns stand apart from Main and the scenes, and from the tracks, by SEP (Leo 2026-12-04, "maybe separate dont glue them").
+    let fixed_x = main_x - SEP - rets.iter().map(|c| i.cols[*c].w).sum::<f32>();
     let mut ret_x = std::collections::HashMap::new();
     { let mut x = fixed_x; for c in &rets { ret_x.insert(*c, x); x += i.cols[*c].w; } }
-    let left_w = fixed_x.max(0.0); // what the track columns scroll inside
+    let left_w = (fixed_x - if rets.is_empty() { 0.0 } else { SEP }).max(0.0); // what the track columns scroll inside
     let stop = if i.scenes > 0 { STOP_H } else { 0.0 };
     let bottom_h = stop + out.mixer_h;
     let grid_top = HEAD_H;
@@ -184,8 +190,12 @@ pub fn layout(i: &Input) -> Layout {
         if fh > 0.0 {
             for (c, col) in i.cols.iter().enumerate() {
                 let x = col_x(c);
-                if visible(c, x, col.w) && col.holds_clips { push(&mut out, R::new(x, y, col.w - GAP, fh), Hit::Fill(c), Region::Grid); }
+                if !visible(c, x, col.w) { continue; }
+                let hit = if col.holds_clips { Hit::Fill(c) } else { Hit::Rest };
+                push(&mut out, R::new(x, y, col.w - GAP, fh), hit, reg(c, Region::Grid, Region::Main));
             }
+            // Under Add Scene the Scenes column keeps the grid too (Leo 2026-12-04, "fill it like in tracks").
+            push(&mut out, R::new(main_x, y, main_w, fh), Hit::Rest, Region::Main);
         }
     }
 
@@ -238,13 +248,13 @@ pub enum Part {
     Name,
 }
 
-/// A strip's rows (Leo 2026-12-04, "unaligned and still big", "can be much smaller"): every box a slot tall (18), 2
-/// apart, on one grid from the strip's top for every column (a return or Main leaves a track's rows empty, never shifts
+/// A strip's rows (Leo 2026-12-04, "unaligned and still big", "can be much smaller", "too big … especially font sizes
+/// and containers", Live's mixer): every box 14 tall (the app's ctl-xs), 2 apart, on one grid from the strip's top for every column (a return or Main leaves a track's rows empty, never shifts
 /// the next ones), the buttons from its bottom.
-pub const ROW: f32 = SLOT_H;
+pub const ROW: f32 = 14.0;
 pub const ROW_GAP: f32 = 2.0;
 pub const IO_H: f32 = 2.0 * ROW + ROW_GAP; // Input and Output, one above the other
-pub const KNOB: f32 = 20.0; // a send's or the pan's knob
+pub const KNOB: f32 = 16.0; // a send's or the pan's knob
 pub const SENDS_H: f32 = KNOB + 8.0; // the knobs and their pre-fader letters
 const IN: f32 = 4.0; // a strip's inset at the top, the sides and between its groups
 
@@ -290,7 +300,7 @@ pub fn strip_parts(r: R, compact: bool, track: bool, io: bool, sends: usize, pan
     for s in 0..sends {
         let x = inner.x + (inner.w - sw) / 2.0 + s as f32 * (KNOB + 4.0);
         out.push((R::new(x, y, KNOB, KNOB), Part::Send(s)));
-        out.push((R::new(x + 5.0, y + KNOB - 1.0, 10.0, 10.0), Part::SendPre(s)));
+        out.push((R::new(x + (KNOB - 10.0) / 2.0, y + KNOB - 1.0, 10.0, 10.0), Part::SendPre(s)));
     }
     y += SENDS_H + IN;
     let bottom = inner.y + inner.h;
@@ -339,7 +349,7 @@ mod tests {
         let heads = l.items.iter().filter(|i| matches!(i.hit, Hit::Head(_))).count();
         assert!(heads < 18, "{heads} heads laid out"); // 80 pt columns: ~14 in a 1280 window
         assert!(l.items.len() < 700, "{} items", l.items.len()); // 18 pt rows: more of them in view, still not 8,000
-        assert!(l.max_scroll.0 > 6_000.0 && l.max_scroll.1 > 1000.0); // 100 columns of 80 pt
+        assert!(l.max_scroll.0 > 6_000.0 && l.max_scroll.1 > 900.0); // 100 columns of 80 pt, 81 rows
     }
 
     #[test]
@@ -357,7 +367,7 @@ mod tests {
         assert!(l.region(Region::Mixer).unwrap().x + l.region(Region::Mixer).unwrap().w <= main_strip.x);
         assert!(l.hit(main_strip.x + 10.0, main_strip.y + 10.0).is_some_and(|i| i.hit == Hit::Strip(None, false)));
         // A short window: the mixer gives way, then turns compact.
-        let l = layout(&input(1000.0, 280.0, &c, 2, (0.0, 0.0)));
+        let l = layout(&input(1000.0, 240.0, &c, 2, (0.0, 0.0)));
         assert!(l.compact && l.mixer_h >= MIXER_MIN);
     }
 
@@ -379,7 +389,7 @@ mod tests {
         assert_eq!(l.hit(b.x + b.w, 10.0).unwrap().hit, Hit::Width(Some(1)));
         // The mixer's top edge drags its height; no painted grip row takes room any more.
         assert_eq!(l.hit(300.0, b.y).unwrap().hit, Hit::Grip);
-        assert_eq!(find(&l, Hit::Stop(0)).h, SLOT_H);
+        assert_eq!(find(&l, Hit::Stop(0)).h, ROW);
         assert_eq!(b.y, 700.0 - l.mixer_h + STRIP_PAD_TOP);
     }
 
@@ -395,15 +405,19 @@ mod tests {
             assert_eq!((main.x, main.w), (1200.0 - PAD - main_w, main_w));
             let rb = find(&l, Hit::Strip(Some(41), false));
             let ra = find(&l, Hit::Strip(Some(40), false));
-            assert_eq!(rb.x + rb.w, main.x); // the returns sit just left of Main, touching
+            assert_eq!(rb.x + rb.w + SEP, main.x); // the returns sit just left of Main, SEP apart
             assert_eq!(ra.x + ra.w, rb.x);
             assert_eq!(rb.w, 100.0);
             // A return's left edge sizes it (the fixed block grows to the left), Main's too.
             assert_eq!(l.hit(ra.x, ra.y + 60.0).unwrap().hit, Hit::Width(Some(40)));
             assert_eq!(l.hit(main.x, main.y + 60.0).unwrap().hit, Hit::Width(None));
             // Tracks scroll under the returns: their region stops at the first return.
-            assert_eq!(l.region(Region::Mixer).unwrap().w, ra.x);
+            assert_eq!(l.region(Region::Mixer).unwrap().w, ra.x - SEP);
             assert!(l.items.iter().any(|i| i.hit == Hit::Blank(40)));
+            // Under the scenes, the returns and the Scenes column keep the empty grid (drawn only).
+            let rest = l.items.iter().filter(|i| i.hit == Hit::Rest).count();
+            assert!(rest >= 3, "{rest} rest items");
+            assert!(l.items.iter().any(|i| i.hit == Hit::Rest && i.r.x == main.x));
         }
     }
 

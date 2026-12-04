@@ -1350,7 +1350,7 @@ impl Render for Shell {
             )
             )
             .when(!detail_hidden, |d| d.child(
-                div().flex_none().h(px(detail_h)).relative().flex().flex_col()
+                div().flex_none().h(px(detail_h)).relative().flex().flex_col().bg(theme::c(theme::PAGE)).shadow(theme::shadow_up())
                     .child(super::trace_hooks::region("#detail", 0.0, 0.0))
                     .children(self.detail.clone())
                     .child(div().flex_1().min_h_0().flex().child(div().flex_1().min_w_0().h_full().child(match (roll, clip_view) {

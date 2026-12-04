@@ -390,7 +390,7 @@ fn pin_element(id: SharedString, n: Option<usize>, s: Spot, lit: bool, dot: bool
         .bg(theme::c(if lit { theme::ACCENT } else { theme::FG }))
         .text_color(theme::c(if lit { theme::ON_ACCENT } else { theme::LABEL }))
         .text_size(px(theme::T_XS))
-        .font_weight(FontWeight::MEDIUM)
+        .font_weight(FontWeight::NORMAL)
         .border_1()
         .border_color(theme::c(theme::LINE_DARK));
     if let Some(n) = n.filter(|_| !dot) {
@@ -451,7 +451,7 @@ impl Render for PictureView {
             let h = f32::from(self.frame.get().size.height);
             let size = if h > 40.0 { (h * ov.size.pct() / 100.0).max(theme::T_XS) } else { theme::T_BASE };
             let mut badge = div().absolute().left(theme::sp(2.)).px(theme::sp(1.5)).py(theme::sp(0.5)).rounded(px(theme::R2))
-                .bg(theme::ca(theme::EDGE, (ov.box_pct / 100.0) as f32)).text_color(theme::c(theme::WHITE)).text_size(px(size)).font_weight(FontWeight::MEDIUM).child(tc); // ds-ok: the timecode box over the picture, a fill
+                .bg(theme::ca(theme::EDGE, (ov.box_pct / 100.0) as f32)).text_color(theme::c(theme::WHITE)).text_size(px(size)).font_weight(FontWeight::NORMAL).child(tc); // ds-ok: the timecode box over the picture, a fill
             badge = if ov.top { badge.top(theme::sp(2.)) } else { badge.bottom(theme::sp(2.)) };
             frame = frame.child(badge);
         }
@@ -478,7 +478,7 @@ impl Render for PictureView {
             .child(SharedString::from(chip_words));
         let grab = div().id("picture-title").flex().flex_1().min_w(theme::sp(30.)).items_center().gap(theme::sp(2.)).h(px(theme::H_CTL_XS)).cursor_grab()
             .on_mouse_down(MouseButton::Left, cx.listener(|_, ev: &MouseDownEvent, _, cx| { cx.stop_propagation(); cx.emit(PictureEvent::Grab { at: ev.position, clicks: ev.click_count }); }))
-            .child(div().font_weight(FontWeight::MEDIUM).child("Picture"))
+            .child(div().font_weight(FontWeight::NORMAL).child("Picture"))
             .child(chip);
         let ev = |e: PictureEvent| { let me = me.clone(); move |_: &gpui::ClickEvent, _: &mut Window, cx: &mut App| me.update(cx, |_, cx| cx.emit(e.clone())) };
         let off = self.person.offset.round() as i64;

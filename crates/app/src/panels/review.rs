@@ -304,7 +304,7 @@ impl ReviewSheet {
 
     fn sent(&self, m: &Made, cx: &mut Context<Self>) -> gpui::Div {
         let mut body = div().flex().flex_col().gap(theme::sp(2.5))
-            .child(div().font_weight(FontWeight::MEDIUM).child(format!("Review v{} is ready.", m.n)))
+            .child(div().font_weight(FontWeight::NORMAL).child(format!("Review v{} is ready.", m.n)))
             .child(grey("Togeda doesn't email reviewers yet. Copy each link and send it yourself."))
             .when_some(m.note.clone(), |d, n| d.child(grey(n)));
         for (i, l) in m.links.iter().enumerate() {

@@ -56,7 +56,7 @@ impl RenderOnce for Checkbox {
                     .border_color(if on { theme::c(theme::ACCENT) } else { crate::kit::line::outline() })
                     .bg(theme::c(if on { theme::ACCENT } else { theme::PAGE }))
                     .text_size(px(theme::T_MICRO))
-                    .text_color(theme::c(theme::WHITE))
+                    .text_color(theme::c(theme::ON_ACCENT))
                     .when(on, |d| d.child("✓")),
             )
             // A long label wraps between words instead of pushing what sits beside the box out of its row.

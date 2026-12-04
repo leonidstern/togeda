@@ -252,7 +252,7 @@ impl Timeline {
     fn tb_value(&self, f: Field, cx: &gpui::App) -> String { self.tb_text(f, cx).trim_end_matches(" BPM").to_string() }
     pub(super) fn tb_open(&mut self, f: Field, window: &mut Window, cx: &mut Context<Self>) {
         let (label, value) = (match f { Field::Position => "Position", Field::Bpm => "Tempo in BPM", Field::Sig => "Signature, as 7/8", Field::LoopStart => "Loop start", Field::LoopLen => "Loop length" }, self.tb_value(f, cx));
-        let size = match f { Field::Position | Field::Bpm | Field::Sig => theme::T_BASE, _ => theme::T_XS };
+        let size = theme::T_XS; // the toolbar's numbers are 11 pt, typed or not (Leo 2026-12-04)
         let field = cx.new(|cx| { let mut t = TextField::new(label, cx); t.inline(size, 24.0, true); t.digits = true; t.set_text(value, cx); t.select_whole(cx); t });
         self._subs.push(cx.subscribe(&field, move |this: &mut Self, _, ev: &FieldEvent, cx| {
             match ev {
@@ -342,14 +342,14 @@ impl Timeline {
         // ---- left
         let mut left = gpui::div().flex_1().flex_basis(gpui::relative(0.)).min_w_0().overflow_hidden().flex().items_center().gap(gap)
             .child(info::tip(
-                gpui::div().id("sidebar-toggle").flex_none().flex().items_center().justify_center().w(theme::sp(8.)).h(px(theme::H_CTL)).rounded(px(theme::R2))
+                gpui::div().id("sidebar-toggle").flex_none().flex().items_center().justify_center().w(theme::sp(6.)).h(px(theme::H_CTL)).rounded(px(theme::R2))
                     .hover(|s| s.bg(theme::c(theme::HOVER))).active(|s| s.bg(theme::c(theme::PRESSED)))
                     .child(icon::glyph(Icon::Sidebar, crate::kit::theme::ICON_LG).text_color(theme::c(if self.browser_open { theme::FG } else { theme::FG_2 })))
                     .on_click(cx.listener(|_, _, _, cx| cx.emit(ToolbarEvent::Browser))),
                 "Show or Hide Browser",
             ))
             .child(info::tip(
-                gpui::div().id("project-name").flex_shrink(1.).min_w(px(72.)).max_w(px(320.)).font_weight(gpui::FontWeight::MEDIUM).line_height(gpui::relative(1.2)).line_clamp(2).child(name.clone()), // ds-ok: the web name is 72-320 px wide
+                gpui::div().id("project-name").flex_shrink(1.).min_w(px(72.)).max_w(px(320.)).font_weight(gpui::FontWeight::NORMAL).line_height(gpui::relative(1.2)).line_clamp(2).child(name.clone()), // ds-ok: the web name is 72-320 px wide
                 format!("{name}: this project."),
             ));
         // A project whose file can't be written where it is (deeper recs 9): said here, File › Save a Copy… keeps it.
@@ -419,24 +419,25 @@ impl Timeline {
             if fold < 4 { lp = lp.child(self.loop_field(Field::LoopLen, cx)); }
             centre = centre.child(lp);
             // The displays as Live's (Leo 2026-12-02, D4 on the lab's toolbar options): no black box, small fields side by
-            // side on the toolbar, the tempo and the signature, then the position a step apart.
+            // side on the toolbar, the tempo and the signature, then the position a step apart. 11 pt like the loop fields
+            // (Leo 2026-12-04, "feels bigger than needed").
             let chip = |id: &'static str| gpui::div().id(id).flex_none().flex().items_center().h(px(theme::H_CTL_SM)).px(theme::sp(2.)).rounded(px(theme::R2)).bg(theme::c(theme::FILL_2));
             centre = centre.child(
                 gpui::div().id("lcd").flex_none().flex().items_center().gap(theme::sp(1.))
                     .child(info::tip(chip("bpm-cap").gap(theme::sp(1.))
-                        .child(self.lcd_field(Field::Bpm, 40.0, theme::T_BASE, "Tempo: click to type BPM", cx))
+                        .child(self.lcd_field(Field::Bpm, 30.0, theme::T_XS, "Tempo: click to type BPM", cx))
                         // The word opens the field too (Live: the whole box is the tempo).
                         .child(gpui::div().id("bpm-word").text_size(px(theme::T_XS)).text_color(theme::c(theme::FG_2)).cursor_text().child("BPM")
                             .on_click(cx.listener(|this, _, window, cx| this.tb_open(Field::Bpm, window, cx)))), "Tempo in BPM: click to type it"))
-                    .child(chip("sig-cap").child(self.lcd_field(Field::Sig, 36.0, theme::T_BASE, "Time signature: click to type, as 7/8", cx)))
+                    .child(chip("sig-cap").child(self.lcd_field(Field::Sig, 28.0, theme::T_XS, "Time signature: click to type, as 7/8", cx)))
                     .child(gpui::div().flex_none().w(theme::sp(2.)))
-                    .child(chip("pos-cap").child(self.lcd_field(Field::Position, if fold < 6 { 64.0 } else { 52.0 }, theme::T_BASE, "Position: click to type a bar or a time and go there · bars.beats.sixteenths (Option+G)", cx))),
+                    .child(chip("pos-cap").child(self.lcd_field(Field::Position, if fold < 6 { 50.0 } else { 42.0 }, theme::T_XS, "Position: click to type a bar or a time and go there · bars.beats.sixteenths (Option+G)", cx))),
             );
             if picture {
                 if let Some(tc) = self.picture_tc(cx) {
                     centre = centre.child(info::tip(gpui::div().id("timecode").flex_none().flex().items_center().h(px(theme::H_CTL)).px(theme::sp(2.5)).rounded(px(theme::R2))
                         .bg(theme::c(theme::PAGE)).border_1().border_color(crate::kit::line::clear())
-                        .text_size(px(theme::T_BASE)).font_weight(gpui::FontWeight::MEDIUM).text_color(theme::c(theme::WARNING)).whitespace_nowrap().child(tc),
+                        .text_size(px(theme::T_BASE)).font_weight(gpui::FontWeight::NORMAL).text_color(theme::c(theme::WARNING)).whitespace_nowrap().child(tc),
                         "Timecode of the picture at the playhead. Go to Timecode: Option+G"));
                 }
             }
@@ -482,6 +483,8 @@ impl Timeline {
             .items_center()
             .gap(gap)
             .px(px(if wide { 12.0 } else { 8.0 }))
+            // The sidebar icon over the browser's first icon, the name close beside it (Leo 2026-12-04, "align it to left better").
+            .pl(theme::sp(1.5))
             .when(pad_l > 0.0, |d| d.pl(px(pad_l)))
             .bg(theme::c(theme::FILL_2))
             // D4 (Leo 2026-12-02): the line under the toolbar debossed, a half-strength edge with a light hairline under it.

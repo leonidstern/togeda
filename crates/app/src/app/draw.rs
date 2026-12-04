@@ -445,18 +445,44 @@ pub fn paint_all(data: &Data, v: View, ov: &Overlay, bounds: Bounds<Pixels>, win
         }
     });
 
-    // The returns' lanes, pinned above Main: no clips, Main's plain color, a row line under each.
+    // The tracks' canvas, zebra and grid on a band with no clips (the returns, Main): one grid down the whole
+    // arrangement, nothing to drop there (Leo 2026-12-04, "should be same grid on main", "and on returns").
+    let grid_band = |window: &mut Window, y: f32, h: f32| {
+        window.paint_quad(fill(rect(ax, y, aw, h), hex(theme::FILL_2_TWICE_SOLID)));
+        let bar_px = ppb * BEATS_PER_BAR as f32;
+        let every = if bar_px >= 8.0 { 1.0 } else { (8.0 / bar_px).ceil() as f64 };
+        let step = BEATS_PER_BAR * every;
+        let mut k = (left / step).floor() as i64;
+        while (k as f64) * step <= right {
+            if k.rem_euclid(2) == 1 { let (x0, x1) = (x_of(k as f64 * step), x_of((k + 1) as f64 * step)); window.paint_quad(fill(rect(x0, y, x1 - x0, h), theme::c(theme::ZEBRA))); }
+            k += 1;
+        }
+        let dpr_px = window.scale_factor().max(1.0) as f64;
+        let snap = |x: f32| ((x as f64 * dpr_px).round() / dpr_px) as f32;
+        let bars = ruler_bars(ov);
+        let shortest = bars.runs.iter().map(|r| r.len).fold(f64::INFINITY, f64::min);
+        let bar_step = if ppb * shortest as f32 >= 8.0 { 1 } else { (8.0 / (ppb * shortest as f32)).ceil() as i64 };
+        let (gy, gh) = between_rows(y, h);
+        for (b, bar) in bars.bar_lines(left, right) { if bar.rem_euclid(bar_step) == 0 { line::grid_v(window, snap(x_of(b)), gy, gh, line::Grid::Bar); } }
+        if ppb >= 18.0 {
+            for (b, _, in_bar, st) in bars.beats(left.floor(), right) { if in_bar != 0 && ppb as f64 * st >= 18.0 { line::grid_v(window, snap(x_of(b)), gy, gh, line::Grid::Beat); } }
+        }
+    };
+    // The returns' lanes, pinned above Main: no clips, the tracks' grid, a row line under each.
     if !rets.is_empty() {
         let rh = rows.ret_h();
         window.with_content_mask(Some(ContentMask { bounds: rect(ax, ret_y(0) - 1.0, aw, rets.len() as f32 * rh + 1.0) }), |window| {
-            window.paint_quad(fill(rect(ax, ret_y(0), aw, rets.len() as f32 * rh), hex(theme::PAGE)));
+            for k in 0..rets.len() { grid_band(window, ret_y(k), rh); }
             hgroove(window, ax, ret_y(0) - 1.0, aw); // D6: the block's top
             for k in 1..rets.len() { row_line(window, ax, aw, ret_y(k)); }
         });
     }
     // Main's lane: no clips, the playhead through it.
     window.with_content_mask(Some(ContentMask { bounds: rect(ax, main_y - 1.0, aw, main_block + 1.0) }), |window| {
-        window.paint_quad(fill(rect(ax, main_y, aw, main_block), hex(theme::PAGE)));
+        // The tracks' canvas and grid, not the page: no bright band between the tracks and Main (Leo 2026-12-04,
+        // "less visible hole", "should be same grid on main").
+        grid_band(window, main_y, main_h);
+        if main_block > main_h { window.paint_quad(fill(rect(ax, main_y + main_h, aw, main_block - main_h), hex(theme::FILL_2_TWICE_SOLID))); }
         // Under Main: a line only over its own automation lanes. Nothing where Main sits on the Detail View's edge
         // (that edge is the line there), nor over the empty space under a short project, which is Main's own color
         // (Leo 2026-12-03, "black line under main i think its a bug", then "black line under main looks like a bug").

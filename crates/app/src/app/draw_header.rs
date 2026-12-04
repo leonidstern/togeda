@@ -17,11 +17,11 @@ fn boxed(window: &mut Window, r: (f32, f32, f32, f32), color: Hsla) {
 fn framed(window: &mut Window, r: (f32, f32, f32, f32), color: Hsla) {
     window.paint_quad(quad(r4(r), Corners::all(px(theme::R1)), transparent_black(), Edges::all(px(theme::LINE_W)), color, BorderStyle::default()));
 }
-/// Medium-weight text (names and the compact controls' words).
+/// The names' and compact controls' words: regular now, no bold in the headers (Leo 2026-12-04, "no bold here pls").
 pub(super) fn text_m(window: &mut Window, cx: &mut App, s: &str, x: f32, y: f32, sz: f32, color: Hsla) {
     if s.is_empty() { return; }
     let mut font = text_font();
-    font.weight = gpui::FontWeight::MEDIUM;
+    font.weight = gpui::FontWeight::NORMAL;
     let run = TextRun { len: s.len(), font, color, background_color: None, underline: None, strikethrough: None };
     let line = window.text_system().shape_line(s.to_string().into(), px(sz), &[run], None);
     line.paint(point(px(x), px(y)), px(sz + 4.0), TextAlign::Left, None, window, cx).ok();
@@ -29,7 +29,7 @@ pub(super) fn text_m(window: &mut Window, cx: &mut App, s: &str, x: f32, y: f32,
 fn width_m(window: &mut Window, s: &str, sz: f32) -> f32 {
     if s.is_empty() { return 0.0; }
     let mut font = text_font();
-    font.weight = gpui::FontWeight::MEDIUM;
+    font.weight = gpui::FontWeight::NORMAL;
     let run = TextRun { len: s.len(), font, color: hex(0), background_color: None, underline: None, strikethrough: None };
     f32::from(window.text_system().shape_line(s.to_string().into(), px(sz), &[run], None).width)
 }

@@ -181,7 +181,7 @@ const SIDE_W: f32 = crate::kit::theme::P_PANEL_SM;
 const LABEL_W: f32 = crate::kit::theme::P_LABEL;
 /// A slot in the row (pick 2): 3 cells of 28, the value's box at its right edge.
 const SLOT_W: f32 = crate::kit::theme::P_FIELD;
-const SLOT_BOX: f32 = 44.0;
+const SLOT_BOX: f32 = 42.0; // hugs "4.0.0" in 11 pt with its insets (Leo 2026-12-04, "smaller pills")
 
 pub struct RollView {
     doc: Entity<Doc>,

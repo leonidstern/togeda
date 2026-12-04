@@ -395,6 +395,8 @@ follow, add one line here in the same PR.
   18 pt slots on a 1 px grid, clips as color bars with their names at 10 px 45 %, a compact scenes column.
   The scenes column (Leo 2026-12-02, SC6): a column like a track's, head "Scenes" over a thin grey line, each scene a
   color bar like a clip (play triangle, name at 10 px 45 %) in the track palette's next slot until sections have colors.
+- One font weight (Leo 2026-12-04, "no bold", "add weight only with color"): Regular everywhere; emphasis is a color
+  step (FG_2 → FG), never Medium or bold. ds-check fails any other FontWeight.
 - Session View's track columns and strips are 80 pt (Leo 2026-12-04, "much slimmer", "30-40%"; was 124); the scenes column
   stays 124, Main is 80 too; returns and Main stay at the right, every column width can be dragged (Leo 2026-12-04).
 - **Session View (Tab) is the mixer.** There is no separate Mixer panel and

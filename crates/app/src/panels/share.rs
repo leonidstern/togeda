@@ -94,7 +94,7 @@ pub struct ShareSheet {
 impl EventEmitter<ShareEvent> for ShareSheet {}
 
 fn grey(s: impl Into<SharedString>) -> gpui::Div { div().text_size(px(theme::T_XS)).text_color(theme::c(theme::FG_2)).child(s.into()) }
-fn head(s: &'static str) -> gpui::Div { div().font_weight(FontWeight::MEDIUM).text_size(px(theme::T_BASE)).child(s) }
+fn head(s: &'static str) -> gpui::Div { div().font_weight(FontWeight::NORMAL).text_size(px(theme::T_BASE)).child(s) }
 fn danger(s: impl Into<SharedString>) -> gpui::Div { div().text_size(px(theme::T_XS)).text_color(theme::c(theme::DANGER)).child(s.into()) }
 /// An address in full, wrapping anywhere.
 fn linkbox(s: impl Into<SharedString>) -> gpui::Div { div().flex_1().min_w_0().text_size(px(theme::T_XS)).child(s.into()) }

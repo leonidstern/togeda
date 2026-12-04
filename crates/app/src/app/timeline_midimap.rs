@@ -484,7 +484,7 @@ impl Timeline {
         let section = |t: String| div().text_size(px(theme::T_XS)).text_color(theme::c(theme::FG_2)).child(t);
         div().id("mapping-browser").size_full().flex().flex_col().gap(theme::sp(3.)).p(theme::sp(2.)).overflow_y_scroll().bg(theme::c(theme::PAGE))
             .child(div().flex().flex_col().gap(theme::sp(1.))
-                .child(div().font_weight(gpui::FontWeight::MEDIUM).child("Mapping Browser"))
+                .child(div().font_weight(gpui::FontWeight::NORMAL).child("Mapping Browser"))
                 .child(div().text_size(px(theme::T_XS)).text_color(theme::c(if learning.is_some() { theme::FG } else { theme::FG_2 })).child(status)))
             .child(table)
             .children(details)

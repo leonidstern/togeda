@@ -62,7 +62,7 @@ pub const ICON_LG: u8 = P_ICON_LG as u8;
 /// Sets a named text style: its size, weight and line height (design/tokens.json `text-style`).
 pub trait TextStyled: gpui::Styled + Sized {
     fn text_style(self, t: TextStyle) -> Self {
-        self.text_size(px(t.size)).line_height(px(t.lead)).font_weight(if t.medium { gpui::FontWeight::MEDIUM } else { gpui::FontWeight::NORMAL })
+        self.text_size(px(t.size)).line_height(px(t.lead)).font_weight(gpui::FontWeight::NORMAL) // one weight: emphasis by color (Leo 2026-12-04)
     }
 }
 impl<T: gpui::Styled> TextStyled for T {}
@@ -687,7 +687,7 @@ pub const O_HOVER: f32 = 0.9;
 
 // Named text styles (S5, Leo 2026-12-04): size from the type scale, weight, line height in px. GPUI: theme::TS_*
 // with `.text_style()` (kit::TextStyled); screens never set their own leading or weight.
-pub const TS_NAME: TextStyle = TextStyle { size: T_XS, medium: true, lead: 13.0 };
+pub const TS_NAME: TextStyle = TextStyle { size: T_XS, medium: false, lead: 13.0 };
 pub const TS_LABEL: TextStyle = TextStyle { size: T_XS, medium: false, lead: 13.0 };
 pub const TS_CAPTION: TextStyle = TextStyle { size: T_MICRO, medium: false, lead: 13.0 };
 pub const TS_BODY: TextStyle = TextStyle { size: T_XS, medium: false, lead: 16.0 };
@@ -835,6 +835,10 @@ pub fn shadow_pop() -> Vec<BoxShadow> {
 /// --shadow-sheet plus --shadow-sheet-near: a sheet, its wide soft shadow and a tight one at its edge.
 pub fn shadow_sheet() -> Vec<BoxShadow> {
     vec![shadow(SHADOW_SHEET_NEAR), shadow(SHADOW_SHEET)]
+}
+/// A soft shadow cast upward, Apple style: the Detail View over the tracks (Leo 2026-12-04, "maybe shadow here").
+pub fn shadow_up() -> Vec<BoxShadow> {
+    vec![shadow((-1.0, 10.0, 0.18))]
 }
 
 #[cfg(test)]

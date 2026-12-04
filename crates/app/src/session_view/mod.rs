@@ -344,6 +344,7 @@ impl SessionView {
             Hit::Slot(c, None) => words::grid(&words::Spot::NewSceneSlot { track: name(c) }),
             Hit::Fill(c) => words::grid(&words::Spot::Slot { track: name(c), clip: None, midi: cols.get(c).is_some_and(|c| c.midi) }),
             Hit::Blank(c) => words::grid(&words::Spot::Blank { track: name(c) }),
+            Hit::Rest => String::new(),
             Hit::Scene(i) => words::grid(&words::Spot::Scene { name: song.session.scenes.get(i).map_or("", |s| s.name.as_str()) }),
             Hit::AddScene => words::grid(&words::Spot::AddScene),
             Hit::Stop(c) => words::grid(&words::Spot::Stop { track: name(c) }),
@@ -488,7 +489,7 @@ impl SessionView {
                 }
             }
             Hit::Slot(c, scene) => self.slot_down(&song, &cols, c, scene, it.r, x, y, m, cx),
-            Hit::Fill(_) | Hit::Blank(_) => { self.sel.clear(); self.slot = None; }
+            Hit::Fill(_) | Hit::Blank(_) | Hit::Rest => { self.sel.clear(); self.slot = None; }
             Hit::Scene(i) if dbl && x >= it.r.x + 22.0 => {
                 let sc = &song.session.scenes[i];
                 self.start_naming(Naming::Scene(sc.id.clone()), it.r, &sc.name, window, cx);

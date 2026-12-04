@@ -724,7 +724,7 @@ impl Render for ExportStatus {
                     .child(Push::new("done", "Done").tone(Tone::Main).on_click(cx.listener(|_, _, _, cx| cx.emit(StatusEvent::Close))))),
             Status::Clipped { title, lines, note, float } => div().flex().flex_col().gap(theme::sp(2.5))
                 .child(div().flex().flex_col().gap(theme::sp(1.)).text_color(theme::c(theme::WARNING))
-                    .child(div().font_weight(gpui::FontWeight::MEDIUM).child(title))
+                    .child(div().font_weight(gpui::FontWeight::NORMAL).child(title))
                     .children(lines.into_iter().map(|l| div().child(l))))
                 .child(div().text_color(theme::c(theme::FG_2)).child(note))
                 .child(foot.flex_wrap()

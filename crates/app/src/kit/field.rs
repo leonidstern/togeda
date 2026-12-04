@@ -1043,7 +1043,7 @@ impl Render for TextField {
             .map(|d| match self.inline {
                 // In place: the words keep their size and place (1 px edge + 2 px in), the box hugs their line.
                 Some(i) => d.h(px(i.h)).px(px(theme::SPACE_INLINE)).text_size(px(i.text)).line_height(px((i.text + 2.).min(i.h - 2.)))
-                    .when(i.medium, |d| d.font_weight(gpui::FontWeight::MEDIUM)),
+                    .when(i.medium, |d| d.font_weight(gpui::FontWeight::NORMAL)),
                 None => d.h(px(theme::H_CTL)).px(px(6.)).text_size(px(theme::T_XS)).line_height(px(14.)),
             })
             .when_some(self.lead.clone(), |d, g| d.gap(px(6.)).child(div().flex_none().text_color(theme::c(theme::FG_3)).child(g)))
