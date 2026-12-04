@@ -1950,6 +1950,17 @@ impl Render for Timeline {
                         MouseButton::Left,
                         cx.listener(|this, ev: &MouseDownEvent, window, cx| {
                             this.tb.edit = None; // a toolbar display being typed closes when the timeline is clicked
+                            // A press outside a track's or clip's name field keeps the typed name and closes it, as in
+                            // the Finder, so the press (and the keys after it: Cmd+Z) go to the timeline, not the field.
+                            if let Some(f) = this.head_naming.as_ref().map(|n| n.field.clone()) && !f.read(cx).holds(ev.position) {
+                                f.update(cx, |f, cx| f.keep_typed(cx));
+                                this.head_naming = None;
+                            }
+                            // A section's name field the same.
+                            if let Some(f) = this.naming.as_ref().map(|n| n.field.clone()) && !f.read(cx).holds(ev.position) {
+                                f.update(cx, |f, cx| f.keep_typed(cx));
+                                this.naming = None;
+                            }
                             this.brace_picked = false; // a click anywhere but the brace lets go of it (loop_up picks it again)
                             // A click on the ruler moves the playhead (the app plays on from there while playing).
                             let (ox, oy, _, _) = this.area.get();

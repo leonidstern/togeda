@@ -118,6 +118,26 @@ fn a_double_click_on_a_track_name_renames_it_with_the_keys(cx: &mut TestAppConte
 }
 
 #[gpui::test]
+fn a_press_outside_a_track_name_field_keeps_the_name_and_gives_the_keys_back(cx: &mut TestAppContext) {
+    // The monkey found it (shots --monkey, seed 11): a press elsewhere left the field holding the keyboard, so after
+    // a track drag Cmd+Z undid the field's typing instead of the drag.
+    let (t, doc, cx, _dir) = open(cx);
+    let (id, x, y) = first_head(&t, cx);
+    let was = doc.read_with(cx, |d, _| d.song.tracks.iter().find(|x| x.id == id).map(|x| x.name.clone())).unwrap();
+    let name_x = t.read_with(cx, |t, _| t.data.painted.lock().unwrap().get(&id).map(|p| p.name.0)).expect("the header was painted");
+    dbl(cx, x + name_x + 4.0, y + 10.0);
+    cx.simulate_keystrokes("cmd-a");
+    cx.simulate_input("Drumz");
+    click(cx, x + super::HEADER_W + 300.0, y + 30.0, 1);
+    assert!(t.read_with(cx, |t, _| t.head_naming.is_none()), "the press closes the field");
+    let name = |cx: &mut VisualTestContext| doc.read_with(cx, |d, _| d.song.tracks.iter().find(|x| x.id == id).map(|x| x.name.clone())).unwrap();
+    assert_eq!(name(cx), "Drumz", "and keeps the typed name, as the Finder does");
+    cx.simulate_keystrokes("cmd-z");
+    cx.run_until_parked();
+    assert_eq!(name(cx), was, "Cmd+Z reaches the project: it undoes the rename, not the field's typing");
+}
+
+#[gpui::test]
 fn rename_clip_opens_on_the_clips_name_bar_and_keeps_the_typed_name(cx: &mut TestAppContext) {
     let (t, doc, cx, _dir) = open(cx);
     let id = t.read_with(cx, |t, _| t.data.project.tracks.iter().flat_map(|t| t.clips.iter()).next().map(|c| c.id.clone())).expect("a clip");

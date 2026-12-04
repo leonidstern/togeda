@@ -2,6 +2,9 @@
 //! Usage: mkproject <dir> [name]
 //!        mkproject <dir> --demo     (the Demo Song a first launch makes, editor_core::demo)
 //!        mkproject <dir> --stress   (the Demo Song with real-world long names and many plug-ins, for visual checks)
+//!        mkproject <dir> --hostile  (the stress project grown to a real session's size, 50 tracks and about 500 clips,
+//!                                    made to break the UI: tiny and very long clips, missing audio and plug-ins,
+//!                                    a tempo ramp from 20 to 999, 7/8, nested groups; agentic UI testing option 11)
 //!        mkproject <dir> --big 100x50   (the benches' big project: tracks x clips of 2 s each, one made-up file; no
 //!                                        audio, for edit, read and drawing costs; web/scripts/perf-native.mjs)
 fn main() -> anyhow::Result<()> {
@@ -16,6 +19,8 @@ fn main() -> anyhow::Result<()> {
         big(std::path::Path::new(&dir), t, c)?
     } else if name == "--stress" {
         stress(std::path::Path::new(&dir))?
+    } else if name == "--hostile" {
+        hostile(std::path::Path::new(&dir))?
     } else {
         gpui_timeline::fixture::make_project(std::path::Path::new(&dir), &name)?.togeda
     };
@@ -76,6 +81,97 @@ fn stress(root: &std::path::Path) -> anyhow::Result<std::path::PathBuf> {
         e.add_return("Slap Delay");
         for n in ["Breakdown with Half-Time Drums and Filtered Keys", "Drop", "Outro (Fade to Silence over Eight Bars)"] { e.add_scene(n, None, false); }
     });
+    ed.commit();
+    let parts = project::file::read_parts(&file)?;
+    let at = ed.now();
+    ed.save(&file, parts.project.as_deref(), parts.name.as_deref().unwrap_or("Demo Song"), at, std::collections::BTreeMap::new(), vec![])?;
+    Ok(file)
+}
+
+/// The stress project grown to 50 tracks and about 500 clips (Leo 2026-12-04: UI tests use a real session's size,
+/// 5,000 clips only in perf benches), with what breaks layouts and hit tests: names in many scripts and very long,
+/// clips one frame long and an hour long, clips playing audio that isn't there, a plug-in that isn't installed, a
+/// tempo ramp from 20 to 999 BPM, a 7/8 bar, nested groups and a muted, hidden mix. Seeded: the same file every time.
+fn hostile(root: &std::path::Path) -> anyhow::Result<std::path::PathBuf> {
+    use project::edit::{Editor, Env, NewClip, NewFx, TempoPut, TrackFields};
+    let file = stress(root)?;
+    let mut ed = Editor::open(&file, "gpui", Env::real())?;
+    let mut seed: u64 = 0x5eed_1234;
+    let mut rnd = move |n: u64| { seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407); (seed >> 33) % n.max(1) };
+    let names = ["Kick In", "Kick Out", "Snare Top (Bottom Mic Flipped, −3 dB)", "Hi-Hat", "OH L", "OH R", "Room Mono Crushed",
+        "Bass DI", "Bass Amp SVT 8x10", "Gtr 1 — Clean Strat Neck Pickup Through a Twin Reverb, Room Mic Blend", "Gtr 2", "Gtr 3 Solo",
+        "Keys", "Rhodes Mk I", "Wurli", "Organ (Leslie Fast)", "Synth Pad", "Arp", "Strings Hi", "Strings Lo", "Brass", "Lead Vox",
+        "Dbl Vox", "Harmony 1", "Harmony 2", "Ad Libs", "BGV Stack", "Choir", "Perc", "Shaker", "Tamb", "Claps", "FX Riser",
+        "FX Downer", "Ambience", "Dialogue A", "Dialogue B", "Foley Footsteps", "ボーカル", "Гитара", "صوت", "🎸 Fuzz", "x",
+        "A Track Whose Name Goes On and On Without Ever Stopping to Breathe or Let the Header Rest"];
+    let have: Vec<(String, f64)> = ed.song().clips.iter().filter_map(|c| c.blob.clone().map(|b| (b, (c.span.o + c.span.n).max(1.0)))).collect();
+    let rate = 48000.0;
+    let tick_per_s = 960.0 * ed.song().bpm.max(1.0) / 60.0;
+    ed.tx("Hostile", |e| {
+        let before = e.song().tracks.len();
+        let mut ids = vec![];
+        for (i, n) in names.iter().enumerate().take(50usize.saturating_sub(before)) {
+            let id = e.add_track(n, Some(project::next_color(i)), None);
+            // About ten clips a track: mostly a few seconds, some a frame long, one an hour; a third play missing audio.
+            let mut at = (rnd(8) as f64) * tick_per_s;
+            for k in 0..(8 + rnd(5)) {
+                let secs = match rnd(20) { 0 => 1.0 / rate, 1 => 3600.0, 2..=4 => 0.05, _ => 1.0 + rnd(12) as f64 };
+                let (blob, len) = match (rnd(3), have.get(rnd(have.len() as u64) as usize)) {
+                    (0, _) | (_, None) => ("f".repeat(64), secs * rate),
+                    (_, Some((b, l))) => (b.clone(), (secs * rate).min(*l)),
+                };
+                e.add_clip(NewClip::audio(&id, at.round(), &blob, len.max(1.0), &format!("{n} {}", k + 1)), false);
+                at += (secs.min(30.0) + rnd(4) as f64) * tick_per_s;
+            }
+            ids.push(id);
+        }
+        // A plug-in that isn't on this computer, on a track and on Main.
+        let missing = NewFx { key: "gone".into(), plugin: "not.installed.Plugin".into(), name: "Plug-in That Isn't Installed".into(), vendor: "Gone Audio".into(), format: "AU".into(), inst: false };
+        if let Some(id) = ids.first() { e.add_fx(id, &missing, false); }
+        // Nested groups, a muted track and a quiet one.
+        if ids.len() > 8 {
+            if let Some(inner) = e.group_tracks(&ids[0..3], "Kick and Snare", false) {
+                let mut outer = vec![inner];
+                outer.extend(ids[3..7].iter().cloned());
+                e.group_tracks(&outer, "Drums Bus (Everything Hit With a Stick)", true);
+            }
+            e.set_track(&ids[8], TrackFields { mute: Some(true), volume_db: Some(-70.0), ..Default::default() });
+        }
+    });
+    ed.commit();
+    // What each feature's monkey needs to find (Leo 2026-12-04, "lots of monkey cases … for each feature"): a MIDI
+    // track with notes at the keyboard's ends, one-tick and bar-long notes and chords, take lanes, automation with
+    // jumps, and sections with long names close together.
+    let bar = 4.0 * 960.0;
+    ed.tx("Hostile features", |e| {
+        let midi = e.add_midi_track("Synth Lead MIDI (Velocity Layers, Mod Wheel Swells)", Some(project::next_color(3)), None);
+        for k in 0..8 {
+            let mut notes = vec![];
+            for j in 0..(4 + rnd(12)) {
+                let pitch = match rnd(10) { 0 => 0, 1 => 127, _ => 36 + rnd(48) as i64 };
+                let len = match rnd(6) { 0 => 1.0, 1 => bar, _ => 240.0 * (1 + rnd(4)) as f64 };
+                notes.push((pitch, (j as f64) * 240.0, len, 1 + rnd(127) as i64));
+            }
+            notes.push((60, 0.0, 960.0, 100)); notes.push((64, 0.0, 960.0, 100)); notes.push((67, 0.0, 960.0, 100));
+            e.add_midi_clip(&midi, (k as f64) * 2.0 * bar, bar * (1 + rnd(2)) as f64, Some(&format!("Lead {}", k + 1)), &notes, None, false);
+        }
+        if let Some(t) = e.song().tracks.iter().find(|t| t.name == "Lead Vox").map(|t| t.id.clone()) {
+            if let Some((blob, len)) = have.first().cloned() {
+                let pass = |n: f64| project::edit::TakePass { tick: 4.0 * bar, offset: 0.0, frames: len.min(8.0 * rate) * n, whole: true };
+                e.add_takes(&t, &blob, "Lead Vox Take", "gpui", "mic", &[pass(1.0), pass(0.5), pass(1.0)], false);
+            }
+            let pts: Vec<project::edit::auto::AutoPut> = (0..24).map(|i| project::edit::auto::AutoPut { id: None, tick: i as f64 * bar / 2.0, v: if i % 3 == 0 { 0.0 } else { (i % 7) as f64 / 7.0 }, sub: None }).collect();
+            e.edit_auto(&t, "volume", &[], &pts);
+        }
+        for (i, n) in ["Intro", "Verse 1 (Sparse, Just Keys and the Whispered Vocal)", "Pre", "Chorus", "Ch", "Bridge @dark, half-time", "Outro"].iter().enumerate() {
+            e.add_marker(i as f64 * 3.0 * bar + if i == 4 { -bar / 4.0 } else { 0.0 }, n);
+        }
+    });
+    ed.commit();
+    // A tempo ramp from 20 up to 999 BPM over bars 9 to 17, and a 7/8 bar.
+    ed.set_tempo(20.0, 0.0);
+    let _ = ed.edit_tempo(&[TempoPut { id: None, tick: Some(8.0 * 4.0 * 960.0), bpm: Some(20.0), ramp: Some(true) }, TempoPut { id: None, tick: Some(16.0 * 4.0 * 960.0), bpm: Some(999.0), ramp: Some(false) }], &[]);
+    ed.edit_sigs(&[(None, 20.0, 7.0, 8)], &[]);
     ed.commit();
     let parts = project::file::read_parts(&file)?;
     let at = ed.now();

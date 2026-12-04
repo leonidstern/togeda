@@ -546,6 +546,42 @@ with `save:path.test`: the steps that worked so far as a script, the looking ste
 printf 'click:@clip:Bass\nexpect:selected_clip_names=Bass\nsave:bass.test\n' | target/release/shots --serve "Demo Song.togeda"
 ```
 
+### The monkey
+
+`shots --monkey <project> [--seed N] [--runs R] [--steps K] [--size WxH] [--out DIR] [--frame-ms MS] [--focus F]`
+(options 5, 10 and 11 of the agentic UI testing page) presses what is on screen by name, drags clip parts, edges, fades, bar numbers,
+the loop band, knobs and the Detail View's edge with and without Option, Cmd and Shift (`drag.alt:`, `drag.cmd.shift:`),
+lets go of some drags after Esc, picks menu rows, types keys, runs commands (none that quit, open files or reach the
+network), resizes and scrolls, and checks after each action: nothing panics, `sane` stays "yes", a drag that changed
+the song is one Undo step (`song_sig` back exactly), no Undo step stays open past an action (`undo_held`: a knob's
+held arrow that never came up), Esc in a timeline drag puts everything back, and with
+`--frame-ms` a frame's work stays under it. Each run is its own process with a fresh home. A failing run is shrunk:
+actions are left out while it still fails at the same check, each try a `--test` on a fresh copy, and what is left is
+written to `<out>/monkey-<seed>.test`. Passing runs leave `<out>/work-<seed>/run.test` to read.
+
+`--focus` keeps three actions in four on one feature (Leo 2026-12-04, "lots of monkey cases … for each feature hence
+its cheap to test, and fast"): clips, fades, tracks, takes, roll, mixer, loop, sections, automation, tempo, detail,
+plugins, chat, browser, keys (`FOCUSES` in shots_monkey.rs). Each has its way in (Session View, the piano roll on
+"Lead 1", take lanes on "Lead Vox", the Chat…; `show:<track>` / `show:clip:<name>` scrolls to it), taken first and
+again when the window wandered off, and words that pick its parts on screen and its commands; the fourth action goes
+anywhere, so the feature also meets the others. A new feature gets a focus here and what it needs in `--hostile`.
+
+The steps it writes: `keep:<key>` notes a state value, `same:<key>` checks it is back, `changed:<key>` that it moved;
+`hold:…` then `up:<point>` lets go later. `song_sig` is the song's words hashed; `sane` names what no edit should leave
+(a clip with no length or before the project, a number that isn't one, two tracks with one id).
+
+`mkproject <dir> --hostile` is the project for it: the stress project grown to a real session's size (50 tracks, about
+500 clips; 5,000 stay in perf benches) with names in many scripts and very long, clips one frame and an hour long,
+missing audio and a missing plug-in, a tempo ramp from 20 to 999 BPM, a 7/8 bar, nested groups, a MIDI track (notes at
+the keyboard's ends, one-tick and bar-long notes, chords), take lanes, automation with jumps and sections with long
+names close together. `crates/app/scenarios/monkey.sh [focus …]` runs every focus and one going anywhere, today's
+seeds, at 960x600 and 2560x1440, half the cores at a time (part of `local-tests.sh --native`); a failing script goes
+into `crates/app/scenarios/` once its bug is fixed.
+
+What it found: a press outside a track's, clip's or section's name field left the field holding the keys, so Cmd+Z
+after a track drag undid the field's typing, not the drag (fixed: the press keeps the typed name, as the Finder does;
+`a_press_outside_a_track_name_field_keeps_the_name_and_gives_the_keys_back`).
+
 ### Workflow scripts
 
 `crates/app/scenarios/*.test` are the web scenarios' editing steps moved to the native app (clip gain, nudge, fades,

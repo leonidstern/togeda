@@ -1490,6 +1490,13 @@ impl Shell {
             ("status", tl.shared.status.lock().unwrap().clone()),
             // Explicit save: "edited" while the project has edits since its last Save (the info bar's Edited), else "saved".
             ("saved", tl.doc.as_ref().map_or("", |d| if d.read(cx).unsaved() { "edited" } else { "saved" }).to_string()),
+            // An arrow held on a knob or fader keeps one Undo step open until its key comes up: "yes" past a step means
+            // every later edit joins it and Undo can't reach them (the monkey checks it after each action).
+            // A name or note field open in place (a track's name, a section's name or Togeda Note): a press elsewhere keeps
+            // its typing as an Undo step of its own.
+            ("naming", yes(tl.naming.is_some() || tl.head_naming.is_some())),
+            ("undo_steps", tl.doc.as_ref().map_or(0, |d| d.read(cx).edit.ed.undo.steps().0.len()).to_string()),
+            ("undo_held", tl.doc.as_ref().map_or("no", |d| if d.read(cx).edit.ed.undo.holding() { "yes" } else { "no" }).to_string()),
             // A floating tool open over the timeline: Render with Plug-in, Quantize Audio, Strip Silence.
             ("panel", if tl.process_shown() { "render with plug-in" } else if tl.quant.is_some() { "quantize audio" } else if tl.strip.is_some() { "strip silence" } else { "" }.to_string()),
         ];
@@ -1528,6 +1535,12 @@ impl Shell {
             g.push(("selected_clip_fades", sel.iter().filter(|c| c.fades.is_some()).count().to_string()));
             g.push(("selected_clip_muted", sel.iter().filter(|c| c.mute).count().to_string()));
             g.push(("comments", s.comments.len().to_string()));
+            // The whole song as one number (its words hashed): `keep:song_sig` and `same:song_sig` check an Undo put
+            // everything back, whatever the edit touched (the monkey's invariants, option 5 of the agentic UI testing
+            // page). `sane` is "yes" unless the song holds something no edit should leave (`song_problems`).
+            g.push(("song_sig", song_sig(s)));
+            let bad = song_problems(s);
+            g.push(("sane", if bad.is_empty() { "yes".to_string() } else { bad.join("; ") }));
             // The selected track's comp: each range copied to Main and the take it plays ("16.00-32.00 Take 3").
             let comps = d.selected_track.as_deref().and_then(|id| project::edit::find_track(s, id)).map_or(String::new(), |t| {
                 let mut v: Vec<_> = t.comps.iter().collect();
@@ -1538,4 +1551,35 @@ impl Shell {
         }
         g
     }
+}
+
+/// The song's words hashed (`serde_json` of `project::types::Song`): two songs with the same content have the same sig.
+impl Shell {
+    /// The open project's song as JSON lines (what `song_sig` hashes, pretty): `same:song_sig` names the lines that
+    /// differ when it fails.
+    pub(super) fn song_lines(&self, cx: &App) -> Vec<String> {
+        self.doc.as_ref().map_or(vec![], |d| serde_json::to_string_pretty(&d.read(cx).song).unwrap_or_default().lines().map(str::to_string).collect())
+    }
+}
+
+pub(crate) fn song_sig(s: &project::types::Song) -> String {
+    use std::hash::{Hash, Hasher};
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    serde_json::to_string(s).unwrap_or_default().hash(&mut h);
+    format!("{:016x}", h.finish())
+}
+
+/// What no edit should leave in a song: a clip that starts before the project or has no length, numbers that aren't
+/// numbers, two tracks with one id. (A deleted track's clips stay, for Bring Back Tracks: CD-24's soft delete.)
+pub(crate) fn song_problems(s: &project::types::Song) -> Vec<String> {
+    let mut out = vec![];
+    let tracks: std::collections::HashSet<&str> = s.tracks.iter().chain(&s.returns).chain(s.main.iter()).map(|t| t.id.as_str()).collect();
+    if tracks.len() < s.tracks.len() + s.returns.len() + s.main.iter().count() { out.push("two tracks share an id".to_string()); }
+    for c in &s.clips {
+        if !(c.span.s.is_finite() && c.span.o.is_finite() && c.span.n.is_finite()) { out.push(format!("clip {} has a number that isn't one", c.name)); }
+        else if c.span.s < 0.0 { out.push(format!("clip {} starts before the project", c.name)); }
+        else if c.span.n <= 0.0 { out.push(format!("clip {} has no length", c.name)); }
+    }
+    if !s.bpm.is_finite() || s.bpm <= 0.0 { out.push(format!("tempo {}", s.bpm)); }
+    out
 }

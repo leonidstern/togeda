@@ -24,6 +24,9 @@ use super::*;
 use gpui::{AnyWindowHandle, HeadlessAppContext, Keystroke, Modifiers, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, PlatformInput, ScrollDelta, ScrollEvent, ScrollSource, TouchPhase};
 use image::RgbaImage;
 
+#[path = "shots_monkey.rs"]
+mod monkey;
+
 /// The editor on a project, drawn offscreen.
 pub struct Shooter {
     cx: HeadlessAppContext,
@@ -33,6 +36,9 @@ pub struct Shooter {
     frame: Vec<(&'static str, String)>,
     /// `--test`: `state` and `frame` steps print nothing, so each script is one line.
     pub quiet: bool,
+    /// Values a `keep:` step noted, for `same:` and `changed:`.
+    kept: std::collections::HashMap<String, String>,
+    kept_song: Vec<String>,  // the song as `keep:song_sig` saw it (JSON lines), for what `same:song_sig` names
 }
 
 impl Shooter {
@@ -61,14 +67,19 @@ impl Shooter {
             proj_shell::make_project(proj_shell::ProjectIn { data, doc, shared }, window, cx)
         })?;
         cx.run_until_parked();
-        Ok(Self { cx, win: win.into(), shell: win, frame: Vec::new(), quiet: false })
+        Ok(Self { cx, win: win.into(), shell: win, frame: Vec::new(), quiet: false, kept: Default::default(), kept_song: vec![] })
     }
 
     /// Keystrokes as GPUI writes them, space-separated: "cmd-e", "tab", "cmd-shift-z".
     pub fn keys(&mut self, keys: &str) -> anyhow::Result<()> {
         let os = self.cx.update(|cx| cx.platform_info().os);
         for k in keys.split(' ').filter(|k| !k.is_empty()) {
-            let ks = Keystroke::parse_with_os(k, os).map_err(|e| anyhow::anyhow!("key {k}: {e}"))?;
+            let mut ks = Keystroke::parse_with_os(k, os).map_err(|e| anyhow::anyhow!("key {k}: {e}"))?;
+            // A key named by its word types its character, as the Mac's own key does ("minus" typed "minus" into a
+            // focused field: the monkey's takes run, 2026-12-04).
+            if ks.key_char.is_none() && !ks.modifiers.control && !ks.modifiers.platform && !ks.modifiers.alt {
+                ks.key_char = typed_char(&ks.key, ks.modifiers.shift);
+            }
             // Down and up, as a real press: Space plays on its key-up (the hand waits for it, timeline_nav.rs).
             self.cx.update_window(self.win, |_, window, cx| {
                 window.dispatch_keystroke(ks.clone(), cx);
@@ -250,7 +261,8 @@ impl Shooter {
             // A take lane low down: below its takes' name bars, where a drag selects for comping.
             return Ok((x, row.y + row.h * if base.starts_with("take:") { 0.75 } else { 0.5 }));
         }
-        Ok(crate::targets::find(&all, name, w, h).map_err(|e| anyhow::anyhow!(e))?.center())
+        let t = crate::targets::find(&all, name, w, h).map_err(|e| anyhow::anyhow!(e))?;
+        crate::targets::press_point(&all, t).map_err(|e| anyhow::anyhow!(e))
     }
 
     /// The name for a point of a step, as `point` reads it back (None: keep the numbers). A control's name when one
@@ -307,13 +319,17 @@ impl Shooter {
 
     /// What the window shows, as words (`Shell::glance`), plus the open right-click menu's rows (`menu_items`) and
     /// the last `frame` step's cost.
-    pub fn state(&mut self) -> anyhow::Result<Vec<(&'static str, String)>> {
+    pub fn state(&mut self) -> anyhow::Result<Vec<(&'static str, String)>> { self.state_with(true) }
+
+    /// `state`, with `looks` only when asked (it draws a frame): `expect:` and `keep:` of other keys skip it.
+    pub fn state_with(&mut self, looks: bool) -> anyhow::Result<Vec<(&'static str, String)>> {
         let shell = self.shell;
         let mut g = self.cx.update(|cx| shell.read(cx).map(|s| s.glance(cx)))?;
         let rows = self.menu_rows()?.map(|items| kit::menu::labels(&items).join(", ")).unwrap_or_default();
         g.push(("menu_items", rows));
         // What looks wrong: the window's parts past its edge or squeezed (the feedback trace's), and controls past the
         // edge, overlapping or too small to hit (crate::targets::problems); "" when nothing does.
+        if !looks { g.extend(self.frame.iter().cloned()); return Ok(g); }
         let all = self.targets()?;
         let (looks_parts, w, h) = self.cx.update_window(self.win, |_, window, _| {
             let v = window.viewport_size();
@@ -324,6 +340,19 @@ impl Shooter {
         g.push(("looks", looks.join("; ")));
         g.extend(self.frame.iter().cloned());
         Ok(g)
+    }
+
+    fn song_lines(&mut self) -> anyhow::Result<Vec<String>> {
+        let shell = self.shell;
+        self.cx.update(|cx| shell.read(cx).map(|s| s.song_lines(cx)))
+    }
+
+    /// What `keep:` noted under `key` ("" when nothing).
+    pub(super) fn kept_value(&self, key: &str) -> String { self.kept.get(key).cloned().unwrap_or_default() }
+
+    /// One value of `state`.
+    pub(super) fn value(&mut self, key: &str) -> anyhow::Result<String> {
+        self.state_with(key == "looks")?.into_iter().find(|(k, _)| *k == key).map(|(_, v)| v).ok_or_else(|| anyhow::anyhow!("state has no {key}"))
     }
 
     /// The timeline's open right-click menu's rows (None when no menu is open).
@@ -385,7 +414,7 @@ impl Shooter {
             let got = format!("{r:02x}{g:02x}{b:02x}");
             return if op == "=" && got == want.to_lowercase() { Ok(()) } else { anyhow::bail!("expect:{check} failed: the pixel is {got}") };
         }
-        let state = self.state()?;
+        let state = self.state_with(key == "looks")?;
         let got = state.iter().find(|(k, _)| *k == key).map(|(_, v)| v.clone())
             .ok_or_else(|| anyhow::anyhow!("expect:{check}: no {key} (keys: {})", state.iter().map(|(k, _)| *k).collect::<Vec<_>>().join(", ")))?;
         let num = |s: &str| s.parse::<f64>().map_err(|_| anyhow::anyhow!("expect:{check}: {s:?} is not a number"));
@@ -441,7 +470,35 @@ impl Shooter {
             return Ok(shot);
         }
         let (k, v) = step.split_once(':').ok_or_else(|| anyhow::anyhow!("step {step}: write kind:value"))?;
+        // A drag with keys held: `drag.alt:…`, `drag.cmd.shift:…` (also `hold.`).
+        let (k, held) = match k.split_once('.') {
+            Some((base @ ("drag" | "hold"), mods)) => {
+                let mut m = Modifiers::default();
+                for p in mods.split('.') {
+                    match p { "alt" => m.alt = true, "cmd" => m.platform = true, "shift" => m.shift = true, "ctrl" => m.control = true, _ => anyhow::bail!("step {step}: keys are alt, cmd, shift, ctrl") }
+                }
+                (base, m)
+            }
+            _ => (k, Modifiers::default()),
+        };
         match k {
+            // `keep:song_sig` notes a state value; `same:song_sig` checks it is back, `changed:song_sig` that it moved.
+            "keep" => {
+                if v == "song_sig" { self.kept_song = self.song_lines()?; }
+                let val = self.value(v)?;
+                self.kept.insert(step[5..].to_string(), val);
+            }
+            "same" | "changed" => {
+                let was = self.kept.get(v).ok_or_else(|| anyhow::anyhow!("{step}: no keep:{v} before it"))?.clone();
+                let now = self.value(v)?;
+                if (now == was) != (k == "same") {
+                    // The song's lines that differ, so a failure says what didn't come back.
+                    let what = if k == "same" && v == "song_sig" { let now_song = self.song_lines()?; song_diff(&self.kept_song, &now_song) } else { String::new() };
+                    anyhow::bail!("{step} failed: {v} was {was:?} and is {now:?}{what}");
+                }
+            }
+            // `up:<point>` lets go of a `hold:` there.
+            "up" => { let (x, y) = self.point(v)?; self.input(PlatformInput::MouseUp(MouseUpEvent { position: point(px(x), px(y)), modifiers: Modifiers::default(), button: MouseButton::Left, click_count: 1 }))?; }
             "key" => self.keys(v)?,
             "do" => self.command(v)?,
             "click" => { let (x, y) = self.point(v)?; self.click(x, y, false)? }
@@ -468,7 +525,7 @@ impl Shooter {
                     anyhow::ensure!(n.len() == 4, "step {step}: write x1,y1,x2,y2 or point>point");
                     ((n[0], n[1]), (n[2], n[3]))
                 };
-                self.drag(from, to, Modifiers::default(), k == "drag")?
+                self.drag(from, to, held, k == "drag")?
             }
             // `scroll:x,y,dx,dy`: a trackpad scroll by points, fractions too.
             "scroll" => {
@@ -495,6 +552,24 @@ impl Shooter {
                 t.load_view(cx);
             })?,
             "wait" => self.wait(v.parse()?),
+            // `show:<track>` or `show:clip:<name>`: the timeline scrolled so it is on screen, as a person scrolls to it
+            // (a monkey's way to a feature on the 50th track).
+            "show" => {
+                let name = v.trim().to_string();
+                let found = self.with_timeline(move |t, cx| {
+                    let (track, beat) = match name.strip_prefix("clip:") {
+                        Some(c) => match t.data.project.tracks.iter().enumerate().find_map(|(i, tr)| tr.clips.iter().find(|k| k.name == c).map(|k| (i, Some(k.start_beats)))) { Some(x) => x, None => return false },
+                        None => match t.data.project.tracks.iter().position(|tr| tr.name == name) { Some(i) => (i, None), None => return false },
+                    };
+                    let id = t.data.project.tracks[track].id.clone();
+                    t.show_track(&id);
+                    if let Some(b) = beat { t.view.x_beats = (b - 1.0).max(-super::BEATS_PER_BAR); }
+                    cx.notify();
+                    true
+                })?;
+                if !found { anyhow::bail!("step {step}: no track or clip named that"); }
+                self.wait(1);
+            }
             // The project loader at <ms> into its show, counting 2 of 12 plug-ins (`loader:1500`); `loader:off` hides it.
             "loader" => {
                 let shot = v.parse::<u64>().ok().map(|t| super::loader::LoaderShot(Some(editor_core::loader::Progress { done: 1, total: 12, name: "Omnisphere".into() }), t));
@@ -510,7 +585,7 @@ impl Shooter {
             }
             "expect" => self.expect(v)?,
             "pick" => self.pick(v)?,
-            _ => anyhow::bail!("step {step}: kinds are key, do, targets, click, right, shift, cmd, alt, dbl, drag, hold, move, scroll, type, wait, settle, reopen, update, shot, expect, pick (and state, frame)"),
+            _ => anyhow::bail!("step {step}: kinds are key, do, targets, click, right, shift, cmd, alt, dbl, drag, hold, up, move, scroll, type, wait, settle, reopen, update, shot, expect, keep, same, changed, pick (and state, frame)"),
         }
         Ok(false)
     }
@@ -523,6 +598,12 @@ pub fn shots() -> anyhow::Result<()> {
     let mut steps = Vec::new();
     if args.first().map(String::as_str) == Some("--test") {
         return run_tests(&args[1..]);
+    }
+    if args.first().map(String::as_str) == Some("--monkey-run") {
+        return monkey::monkey_run(&args[1..]);
+    }
+    if args.first().map(String::as_str) == Some("--monkey") {
+        return monkey::monkey(&args[1..]);
     }
     if args.first().map(String::as_str) == Some("--serve") {
         return serve(&args[1..]);
@@ -722,6 +803,50 @@ fn run_tests(files: &[String]) -> anyhow::Result<()> {
     Ok(())
 }
 
+/// The character a named key types (US layout), as a real keystroke carries it; None for keys that type nothing.
+fn typed_char(key: &str, shift: bool) -> Option<String> {
+    let c = match (key, shift) {
+        ("space", _) => " ",
+        ("minus", false) => "-", ("minus", true) => "_",
+        ("equal", false) => "=", ("equal", true) => "+",
+        ("comma", false) => ",", ("comma", true) => "<",
+        ("period", false) => ".", ("period", true) => ">",
+        ("slash", false) => "/", ("slash", true) => "?",
+        ("semicolon", false) => ";", ("semicolon", true) => ":",
+        ("quote", false) => "'", ("quote", true) => "\"",
+        ("backquote", false) => "`", ("backquote", true) => "~",
+        ("bracketleft", false) => "[", ("bracketleft", true) => "{",
+        ("bracketright", false) => "]", ("bracketright", true) => "}",
+        ("backslash", false) => "\\", ("backslash", true) => "|",
+        (k, false) if k.chars().count() == 1 => return Some(k.to_string()),
+        (k, true) if k.chars().count() == 1 => return Some(k.to_uppercase()),
+        _ => return None,
+    };
+    Some(c.to_string())
+}
+
+/// The lines of two songs that differ, a few on each side with the line before each for context (" (- was, + is)").
+fn song_diff(was: &[String], now: &[String]) -> String {
+    let (mut a, mut b) = (0, 0);
+    let mut out = vec![];
+    while out.len() < 12 && (a < was.len() || b < now.len()) {
+        if a < was.len() && b < now.len() && was[a] == now[b] { a += 1; b += 1; continue; }
+        // Find where they meet again: the nearest line of one side seen in the next 40 of the other.
+        let ahead_b = (b..now.len().min(b + 40)).find(|&j| a < was.len() && now[j] == was[a]);
+        let ahead_a = (a..was.len().min(a + 40)).find(|&i| b < now.len() && was[i] == now[b]);
+        let ctx = if a > 0 { was[a - 1].trim() } else { "" };
+        match (ahead_a, ahead_b) {
+            (_, Some(j)) if ahead_a.is_none_or(|i| j - b <= i - a) => { for l in &now[b..j] { out.push(format!("+ {} (after {ctx})", l.trim())); } b = j; }
+            (Some(i), _) => { for l in &was[a..i] { out.push(format!("- {} (after {ctx})", l.trim())); } a = i; }
+            _ => {
+                if a < was.len() { out.push(format!("- {} (after {ctx})", was[a].trim())); a += 1; }
+                if b < now.len() { out.push(format!("+ {}", now[b].trim())); b += 1; }
+            }
+        }
+    }
+    if out.is_empty() { String::new() } else { format!("; song: {}", out.join(" | ")) }
+}
+
 #[cfg(test)]
 mod tests {
     /// The editor opens, takes a click, a command and a key, and draws at 2x. Needs a renderer: a GPU, or software
@@ -781,6 +906,24 @@ mod tests {
         for st in ["state", "frame", "targets", "targets:clip:", "shot:menu"] { assert!(super::looking(st), "{st}"); }
         for st in ["click:@Split", "expect:view=session", "key:tab", "drag:@clip:Bass>@lane:Keys|9"] { assert!(!super::looking(st), "{st}"); }
     }
+    #[test]
+    fn a_failed_undo_check_names_the_song_lines_that_did_not_come_back() {
+        let l = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        let was = l(&["{", "\"name\": \"Pre\",", "\"about\": null,", "}"]);
+        let now = l(&["{", "\"name\": \"Pre\",", "\"about\": \"minus\",", "}"]);
+        let d = super::song_diff(&was, &now);
+        assert!(d.contains("- \"about\": null,") && d.contains("+ \"about\": \"minus\","), "{d}");
+        assert_eq!(super::song_diff(&was, &was), "");
+    }
+
+    #[test]
+    fn a_key_named_by_its_word_types_its_character() {
+        assert_eq!(super::typed_char("minus", false).as_deref(), Some("-"));
+        assert_eq!(super::typed_char("minus", true).as_deref(), Some("_"));
+        assert_eq!(super::typed_char("a", true).as_deref(), Some("A"));
+        assert_eq!(super::typed_char("escape", false), None);
+    }
+
 
     /// A saved script: its header lines, steps with their line numbers, comments left out.
     #[test]

@@ -837,6 +837,16 @@ impl TextField {
     /// `light` set: a field in a lighter panel.
     pub fn light(mut self) -> Self { self.light = true; self }
     pub fn text(&self) -> &str { &self.content }
+    /// Whether a window point is on the field as last drawn (its words' box and a few points round it): a press
+    /// anywhere else ends an inline rename (see [`TextField::keep_typed`]).
+    pub fn holds(&self, p: gpui::Point<Pixels>) -> bool {
+        self.last_bounds.is_some_and(|b| b.dilate(px(4.0)).contains(&p))
+    }
+    /// Keeps what was typed, as Return does (a press outside an inline rename, as in the Finder).
+    pub fn keep_typed(&mut self, cx: &mut Context<Self>) {
+        if self.marked_range.is_some() { return; }
+        cx.emit(FieldEvent::Submit(self.content.to_string()));
+    }
     /// Names an empty-placeholder field for VoiceOver by its row's label (`sheet::field_row_to`).
     pub fn placeholder_or(&mut self, label: &str) { if self.placeholder.is_empty() { self.placeholder = label.to_string().into(); } }
     /// The caret's byte offset, and where it goes (a line of the Notes taking the caret after Return or Backspace).
