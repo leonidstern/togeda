@@ -111,6 +111,8 @@ pub fn run() -> anyhow::Result<()> {
         app.on_reopen(|cx| native_menus::show_togeda(cx));
     }
     app.run(move |cx: &mut App| {
+        // Settings are written behind the window's thread (prefs::write): the last ones reach the disk before quitting.
+        cx.on_app_quit(|_| async { editor_core::prefs::flush() }).detach();
         #[cfg(feature = "native")]
         if let Some(n) = &native {
             native::in_app(n, cx);

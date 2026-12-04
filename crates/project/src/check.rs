@@ -112,7 +112,11 @@ fn entries(bytes: &[u8]) -> (Vec<(String, Option<Vec<u8>>)>, bool) {
 }
 
 /// Whether bytes are a Loro doc that imports.
-fn imports(b: &[u8]) -> bool { !b.is_empty() && loro::LoroDoc::new().import(b).is_ok() }
+fn imports(b: &[u8]) -> bool { import(b).is_some() }
+fn import(b: &[u8]) -> Option<loro::LoroDoc> {
+    let d = loro::LoroDoc::new();
+    (!b.is_empty() && d.import(b).is_ok()).then_some(d)
+}
 
 /// Reads a `.togeda` part by part (`file::read_parts`, keeping what it can). Fails only when it isn't a project at
 /// all (no file, no entry), or was saved by a newer Togeda.
@@ -145,10 +149,12 @@ pub fn salvage(path: &Path) -> Result<Salvaged> {
             _ => {}
         }
     }
-    match get("song.loro") {
-        Some((_, Some(b))) if imports(b) => s.parts.song = b.clone(),
-        _ => s.found.song_bad = true,
-    }
+    // The song imported once: checked here, and its plug-in slots read from the same doc below.
+    let song = match get("song.loro") {
+        Some((_, Some(b))) => import(b).inspect(|_| s.parts.song = b.clone()),
+        _ => None,
+    };
+    if song.is_none() { s.found.song_bad = true; }
     if let Some((_, b)) = get("comments.loro") {
         match b { Some(b) if imports(b) => s.parts.comments = Some(b.clone()), _ => s.found.comments_bad = true }
     }
@@ -163,17 +169,18 @@ pub fn salvage(path: &Path) -> Result<Salvaged> {
         if !crate::schema::is_sha(hash) { continue; }
         match b { Some(b) if crate::audio::sha256_hex(b) == hash => { s.parts.plugins.insert(hash.to_string(), b.clone()); } _ => s.found.plugins_bad += 1 }
     }
-    if !s.found.song_bad { s.found.plugins_missing = missing_settings(&s.parts); }
+    if let Some(doc) = &song { s.found.plugins_missing = missing_in(doc, &s.parts); }
     Ok(s)
 }
 
 /// The settings the project's plug-in slots point at that `parts` doesn't hold.
 pub fn missing_settings(parts: &Parts) -> BTreeSet<String> {
-    let doc = loro::LoroDoc::new();
-    if doc.import(&parts.song).is_err() { return BTreeSet::new(); }
-    let song = crate::read::read_song(crate::read::Inputs { doc: &doc, project_id: None, name_hint: String::new(), comments: None, versions: vec![], plugins: Default::default() });
-    song.tracks.iter().chain(song.returns.iter()).chain(song.main.iter()).flat_map(|t| t.fx.iter())
-        .filter_map(|s| s.state_hash.clone()).filter(|h| !parts.plugins.contains_key(h)).collect()
+    import(&parts.song).map_or_else(BTreeSet::new, |doc| missing_in(&doc, parts))
+}
+
+/// `missing_settings` of a song already imported: only the track tree is read (`read::slot_settings`), not the song.
+fn missing_in(doc: &loro::LoroDoc, parts: &Parts) -> BTreeSet<String> {
+    crate::read::slot_settings(doc).into_iter().filter(|h| !parts.plugins.contains_key(h)).collect()
 }
 
 /// The settings the project's saved versions name that `parts` doesn't hold (each version read at its mark), so a
@@ -301,12 +308,52 @@ mod tests {
     }
 
     #[test]
+    fn the_settings_named_are_those_a_full_read_finds_without_reading_the_song() {
+        // Tracks, a group's child, returns past the fourth, Main and a deleted slot.
+        let doc = loro::LoroDoc::new();
+        let meta = doc.get_map("meta");
+        meta.insert("schema", 1).unwrap();
+        meta.insert("masterId", "main").unwrap();
+        let tree = doc.get_tree("structure");
+        let sha = |n: u32| crate::audio::sha256_hex(&n.to_le_bytes());
+        let node = |parent: loro::TreeParentId, id: &str, kind: &str, n: u32, extra: Option<&str>| {
+            let t = tree.create(parent).unwrap();
+            let m = tree.get_meta(t).unwrap();
+            m.insert("id", id).unwrap();
+            m.insert("kind", kind).unwrap();
+            let slot = m.insert_container("fx:a", loro::LoroMap::new()).unwrap();
+            slot.insert("plugin", "AU:Test").unwrap();
+            slot.insert("sh", sha(n)).unwrap();
+            if let Some(k) = extra {
+                let gone = m.insert_container(k, loro::LoroMap::new()).unwrap();
+                gone.insert("plugin", "AU:Gone").unwrap();
+                gone.insert("sh", sha(999)).unwrap();
+                gone.insert("deleted", true).unwrap();
+            }
+            (t, m)
+        };
+        node(loro::TreeParentId::Root, "t1", "audio", 1, Some("fx:z"));
+        let (g, gm) = node(loro::TreeParentId::Root, "g1", "audio", 2, None);
+        gm.insert("group", true).unwrap();
+        node(loro::TreeParentId::Node(g), "t2", "audio", 3, None);
+        for r in 0..6 { node(loro::TreeParentId::Root, &format!("r{r}"), "return", 10 + r, None); }
+        node(loro::TreeParentId::Root, "main", "master", 20, None);
+        doc.commit();
+        let song = crate::read::read_song(crate::read::Inputs { doc: &doc, project_id: None, name_hint: String::new(), comments: None, versions: vec![], plugins: Default::default() });
+        let full: BTreeSet<String> = song.tracks.iter().chain(song.returns.iter()).chain(song.main.iter()).flat_map(|t| t.fx.iter()).filter_map(|s| s.state_hash.clone()).collect();
+        assert_eq!(full.len(), 3 + 4 + 1, "tracks, four returns, Main");
+        assert_eq!(crate::read::slot_settings(&doc), full);
+    }
+
+    #[test]
     fn a_sound_file_reads_with_nothing_found() {
         let d = dir("ok");
         let f = d.join("a.togeda");
         let h = crate::audio::sha256_hex(b"omni");
         write_parts(&f, &parts(&h, true), 0.0).unwrap();
+        let reads = crate::read::whole_reads();
         let s = salvage(&f).unwrap();
+        assert_eq!(crate::read::whole_reads(), reads, "the check reads the track tree, not the whole song (120 fps rec 2)");
         assert_eq!(s.found, Found::default());
         assert!(!s.found.damaged() && s.found.words().is_empty());
         assert_eq!((s.format, s.parts.plugins.len()), (Some(FORMAT), 1));

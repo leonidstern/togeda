@@ -473,15 +473,7 @@ impl Timeline {
     /// Duplicate Track on `id`, or on the selected tracks when it is one of them (Track menu, header menu).
     pub(super) fn duplicate_tracks(&mut self, id: &str, cx: &mut Context<Self>) {
         let ids = self.picked(id, cx);
-        let made = self.write("Duplicate Track", cx, |e| {
-            let scratch = project::edit::Editor::new(e.doc.fork(), None, "duplicate", project::edit::Env::real());
-            let mut out = vec![];
-            for t in &ids {
-                let c = e.copy_tracks_from(&scratch, &project::edit::trackcopy::CopyOpts { ids: vec![t.clone()], after: Some(t.clone()), suffix: project::edit::trackcopy::DUPLICATE.into(), ..Default::default() });
-                out.extend(c.tracks);
-            }
-            out
-        }).unwrap_or_default();
+        let made = self.write("Duplicate Track", cx, |e| e.duplicate_tracks(&ids)).unwrap_or_default();
         match made.first() {
             Some(n) => {
                 let n = n.clone();

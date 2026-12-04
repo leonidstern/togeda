@@ -38,7 +38,7 @@ use project::tempo::ticks_per_bar;
 use project::types::Note;
 use project::{Song, PPQ};
 use std::cell::RefCell;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::rc::Rc;
 use view::View;
 
@@ -124,14 +124,23 @@ pub fn clip_data(song: &Song, id: &str) -> Option<ClipData> {
     })
 }
 
+/// The notes a drag took, by id: a set shared by every move of the drag, so a move never copies it.
+type Picked = Rc<HashSet<String>>;
+
+/// The notes among `notes` a drag took, in their order: one lookup a note, so 5,000 selected notes cost
+/// 5,000 lookups a move, not 5,000 x 5,000 compares.
+fn picked(notes: &[Note], ids: &HashSet<String>) -> Vec<Note> {
+    notes.iter().filter(|n| ids.contains(&n.id)).cloned().collect()
+}
+
 /// A held mouse button.
 #[derive(Clone, Debug)]
 enum Drag {
     /// A note (or the selection) taken by `part`; `copy`: Option held, the originals stay.
-    Notes { part: Part, grab: Note, ids: Vec<String>, x0: f32, y0: f32, copy: bool, moved: bool },
+    Notes { part: Part, grab: Note, ids: Picked, x0: f32, y0: f32, copy: bool, moved: bool },
     Box { x0: f32, y0: f32, x1: f32, y1: f32, add: bool, base: BTreeSet<String> },
     /// A stem in lane `i` (Velocity or Chance).
-    Stem { lane: Lane, grab: Note, ids: Vec<String>, moved: bool },
+    Stem { lane: Lane, grab: Note, ids: Picked, moved: bool },
     /// A stroke drawn over controller lane `lane` (shown as lane `i`): its points so far, source ticks.
     CcDraw { lane: String, i: usize, stroke: Vec<(f64, f64)>, last_x: f32 },
     /// A controller lane's point `k`, taken where it was.
@@ -385,8 +394,12 @@ impl RollView {
     fn geom_now(&self) -> Geom { self.placed.borrow().1.clone() }
 
     /// The clip's notes as shown: the drag's draft in place of the originals.
+    /// The draft is looked up by id once (a drag of 5,000 selected notes searched the whole draft for each note:
+    /// 25 million compares a step).
     fn shown(&self, d: &ClipData) -> Vec<Note> {
-        let mut v: Vec<Note> = d.notes.iter().map(|n| self.draft.iter().find(|x| x.id == n.id).cloned().unwrap_or_else(|| n.clone())).collect();
+        if self.draft.is_empty() { return d.notes.clone(); }
+        let by_id: std::collections::HashMap<&str, &Note> = self.draft.iter().map(|n| (n.id.as_str(), n)).collect();
+        let mut v: Vec<Note> = d.notes.iter().map(|n| by_id.get(n.id.as_str()).map(|x| (*x).clone()).unwrap_or_else(|| n.clone())).collect();
         v.extend(self.draft.iter().filter(|n| n.id.starts_with("copy:") || n.id.starts_with("new:")).cloned());
         v
     }
@@ -602,7 +615,7 @@ impl RollView {
                     }
                     if m.shift { if !self.sel.remove(&grab.id) { self.sel.insert(grab.id.clone()); } } else if !self.sel.contains(&grab.id) { self.sel = BTreeSet::from([grab.id.clone()]); }
                     self.hear_note(&d, &grab, cx);
-                    let ids: Vec<String> = self.sel.iter().cloned().collect();
+                    let ids: Picked = Rc::new(self.sel.iter().cloned().collect());
                     if self.sel.contains(&grab.id) { self.drag = Some(Drag::Notes { part, grab, ids, x0: x, y0: y, copy: m.alt, moved: false }); }
                 }
                 None if ev.click_count >= 2 => {
@@ -624,7 +637,7 @@ impl RollView {
                     if let Some(k) = g.stem_at(&shown, x) {
                         let grab = shown[k].clone();
                         if !self.sel.contains(&grab.id) { self.sel = BTreeSet::from([grab.id.clone()]); }
-                        let ids: Vec<String> = self.sel.iter().cloned().collect();
+                        let ids: Picked = Rc::new(self.sel.iter().cloned().collect());
                         self.drag = Some(Drag::Stem { lane, grab, ids, moved: false });
                         self.mouse_drag(x, y, m, cx);
                     }
@@ -734,7 +747,7 @@ impl RollView {
         match drag {
             Drag::Notes { part, grab, ids, x0, y0, copy, moved } => {
                 if !moved && (x - x0).abs() + (y - y0).abs() < 4.0 { return; }
-                let moving: Vec<Note> = d.notes.iter().filter(|n| ids.contains(&n.id)).cloned().collect();
+                let moving = picked(&d.notes, &ids);
                 let raw_dt = (x - x0) as f64 / g.ppt;
                 let mut out = match part {
                     Part::Move => move_notes(&moving, &grab, raw_dt, ((y - y0) / g.row).round() as i32, &g, step, d.bar, free),
@@ -762,7 +775,7 @@ impl RollView {
             }
             Drag::Stem { lane, grab, ids, .. } => {
                 let i = self.prefs.lanes.iter().position(|l| *l == Shown::Note(lane)).unwrap_or(0);
-                let moving: Vec<Note> = d.notes.iter().filter(|n| ids.contains(&n.id)).cloned().collect();
+                let moving = picked(&d.notes, &ids);
                 self.draft = set_lane_value(&moving, &grab, lane, g.lane_value(i, y));
                 if let Some(g1) = self.draft.iter().find(|n| n.id == grab.id) {
                     let what = if lane == Lane::Chance { inspect::Dragging::Chance } else { inspect::Dragging::Velocity };
@@ -1266,13 +1279,9 @@ impl RollView {
         };
         let extra = cur.iter().find(|l| !BAR_LANES.contains(&l.id().as_str())).cloned();
         // The readout: the selected notes' value in the first lane shown, "Mixed" when they differ; a drag's value wins.
-        let picked = self.selected_notes(d);
         let readout = match (self.held_value(), cur.first()) {
             (Some((_, v)), Some(l)) => Some((l.name(), v)),
-            (None, Some(Shown::Note(lane))) if !picked.is_empty() => {
-                let w: BTreeSet<String> = picked.iter().map(|n| lane_words(*lane, n)).collect();
-                Some((Shown::Note(*lane).name(), if w.len() == 1 { w.into_iter().next().unwrap() } else { "Mixed".into() }))
-            }
+            (None, Some(Shown::Note(lane))) => lane_readout(*lane, d.notes.iter().filter(|n| self.sel.contains(&n.id))).map(|w| (Shown::Note(*lane).name(), w)),
             _ => None,
         };
         div().id("roll-lanes").role(gpui::Role::Toolbar).aria_label("Lanes under the piano roll")
@@ -1456,7 +1465,8 @@ impl Render for RollView {
                                 g
                             },
                             move |b, g, window, cx| {
-                                let f = Frame { geom: g, notes: shown.clone(), ghosts: ghosts.clone(), sel: sel.clone(), color, scale: scale.clone(), lanes: lanes.clone(), cc: cc.clone(), bar, step, clip, boxed, step_line, lp, held: held.clone(), fold, pads: pads.clone() };
+                                // The paint runs once a frame (FnOnce): what it reads moves in, never copied again.
+                                let f = Frame { geom: g, notes: shown, ghosts, sel, color, scale, lanes, cc, bar, step, clip, boxed, step_line, lp, held, fold, pads };
                                 paint::paint(&f, b, window, cx);
                             },
                         )
@@ -1525,6 +1535,15 @@ pub fn lane_words(lane: Lane, n: &Note) -> String {
     }
 }
 
+/// The lane bar's readout for the selected notes: their value when they share it, else "Mixed"; nothing with none
+/// selected. Compares the values the words come from, so thousands of selected notes make one string, not thousands.
+pub fn lane_readout<'a>(lane: Lane, mut picked: impl Iterator<Item = &'a Note>) -> Option<String> {
+    let key = |n: &Note| match lane { Lane::Velocity => n.v as i64, Lane::Chance => (n.c.unwrap_or(1.0) * 100.0).round() as i64 };
+    let first = picked.next()?;
+    let k = key(first);
+    Some(if picked.all(|n| key(n) == k) { lane_words(lane, first) } else { "Mixed".into() })
+}
+
 /// What the corner says for a Fold.
 pub fn fold_word(f: Fold) -> &'static str { match f { Fold::All => "All", Fold::Notes => "Notes", Fold::Scale => "Scale" } }
 /// The corner's next Fold: All, Notes, Scale (skipped without a scale), All.
@@ -1547,5 +1566,29 @@ mod corner_tests {
         let n = Note { id: "a".into(), p: 60, t: 0.0, d: 1.0, v: 96, lk: false, c: Some(0.25), r: None, off: false, op: None };
         assert_eq!(lane_words(Lane::Velocity, &n), "96");
         assert_eq!(lane_words(Lane::Chance, &n), "25 %");
+    }
+    #[test]
+    fn the_lane_readout_names_a_shared_value_or_says_mixed() {
+        let mut b = n("b", 1.0);
+        assert_eq!(lane_readout(Lane::Velocity, [n("a", 0.0), b.clone()].iter()).as_deref(), Some("96"));
+        b.v = 80;
+        assert_eq!(lane_readout(Lane::Velocity, [n("a", 0.0), b.clone()].iter()).as_deref(), Some("Mixed"));
+        assert_eq!(lane_readout(Lane::Chance, [n("a", 0.0), b].iter()).as_deref(), Some("100 %"));
+        assert_eq!(lane_readout(Lane::Velocity, std::iter::empty()), None);
+    }
+    fn n(id: &str, t: f64) -> Note { Note { id: id.into(), p: 60, t, d: 1.0, v: 96, lk: false, c: None, r: None, off: false, op: None } }
+    #[test]
+    fn a_drag_takes_the_picked_notes_in_their_order() {
+        let notes = vec![n("a", 0.0), n("b", 1.0), n("c", 2.0), n("d", 3.0)];
+        let ids: HashSet<String> = ["d", "b"].iter().map(|s| s.to_string()).collect();
+        let got: Vec<String> = picked(&notes, &ids).into_iter().map(|n| n.id).collect();
+        assert_eq!(got, ["b", "d"]);
+    }
+    #[test]
+    fn each_move_of_a_drag_shares_its_ids_instead_of_copying_them() {
+        let ids: Picked = Rc::new((0..5000).map(|i| format!("n{i}")).collect());
+        let d = Drag::Notes { part: Part::Move, grab: n("n0", 0.0), ids: ids.clone(), x0: 0.0, y0: 0.0, copy: false, moved: false };
+        let Drag::Notes { ids: moved, .. } = d.clone() else { unreachable!() };
+        assert!(Rc::ptr_eq(&moved, &ids), "a move's copy of the drag points at the same set");
     }
 }
