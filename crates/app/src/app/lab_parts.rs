@@ -218,7 +218,8 @@ fn slug(s: &str) -> String {
 /// Every part (or those whose name or slug is in `only`) shot into `dir` as `part-<page>-<state>.png`.
 pub fn lab_parts(dir: &Path, only: Option<&str>) -> Result<Vec<PartPage>> {
     let want = |n: &str| only.is_none_or(|o| { let o = o.to_lowercase(); o == n.to_lowercase() || o == slug(n) });
-    let all = parts().into_iter().map(|p| ("Timeline parts", p)).chain(panels().into_iter().map(|p| ("Panels, cards and sheets", p)));
+    let all = parts().into_iter().map(|p| ("Timeline parts", p)).chain(panels().into_iter().map(|p| ("Panels, cards and sheets", p)))
+        .chain(card_parts().into_iter().map(|p| ("Plug-in card", p)));
     let picked: Vec<(&'static str, Part)> = all.filter(|(_, p)| want(p.name)).collect();
     if picked.is_empty() { return Ok(vec![]); }
     let w = Work::new("lab")?;
@@ -452,3 +453,165 @@ pub(super) fn synth_search(sh: &mut Shooter, ids: &Ids) -> Result<()> {
         cx.notify();
     })
 }
+
+// ---------- Plug-in card: every element and state (Leo 2026-12-04, "open a lab with design system for plugin card") ----------
+
+/// The Detail View 40 pt taller (`pick`), from its top to the info bar, the whole width.
+const CARDS: (f32, f32, f32, f32) = (0.0, 486.0, 1440.0, 344.0);
+
+/// Every card a page on the plug-in card shows, each as Track View draws it. The app's answers (running, loading,
+/// stopped…) come from `DevicePanel::shown`, as the pictures have no Togeda app.
+fn card_parts() -> Vec<Part> {
+    let c = |label: &'static str| cell(label, CARDS, &["move:1100,400"]);
+    vec![
+        Part { name: "Card anatomy", about: "One card, every part: title bar, sound line, status line, body, meters, foot.", cells: vec![
+            c("Running compressor").setup(cs).after(|sh, ids| { pick_bass(sh, ids)?; run(sh, ids, "Bass", |_| {}) }),
+            c("Running EQ with its picture").setup(es).after(|sh, ids| { pick_drums(sh, ids)?; run(sh, ids, "Drums", |_| {}) }),
+        ] },
+        Part { name: "Card kinds", about: "Third-party VST3 and AU, a big synth, Togeda's own built-ins, a kit, devices people make.", cells: vec![
+            c("Third-party, default knobs").setup(knobs_setup).after(|sh, ids| { pick(sh, ids.track("Keys"))?; run(sh, ids, "Keys", |_| {}) }),
+            c("Big synth: pages").setup(ss).after(|sh, ids| { pick_bass(sh, ids)?; run(sh, ids, "Bass", |_| {}) }),
+            c("Big synth: search").setup(ss).after(|sh, ids| { run_first(sh, ids, "Bass")?; synth_search(sh, ids) }),
+            c("Built-in: Hardware Insert").setup(gear_setup).after(|sh, ids| pick(sh, ids.track("Keys"))),
+            c("Built-in: kit pad grid").setup(ks).after(|sh, ids| { pick_drums(sh, ids)?; run(sh, ids, "Drums", |_| {}) }),
+            c("Togeda device: version line").setup(cs).after(|sh, ids| { device_on_bass(sh, ids, "Tape Wobble", WOBBLE)?; run(sh, ids, "Bass", |_| {}) }),
+            c("Togeda device: sidechain and Map").setup(cs).after(|sh, ids| { device_on_bass(sh, ids, "Ducking Delay", DUCKER)?; run(sh, ids, "Bass", |_| {}) }),
+        ] },
+        Part { name: "Chat cards", about: "New Device… puts a blank chat card at the end of the chain; Change with Claude opens the same chat beside a device.", cells: vec![
+            c("New Device: words typed").setup(cs).after(|sh, ids| { pick_bass(sh, ids)?; run(sh, ids, "Bass", |_| {})?; device_new(sh, ids) }),
+            c("New Device: Claude working").setup(cs).after(|sh, ids| { pick_bass(sh, ids)?; run(sh, ids, "Bass", |_| {})?; device_new(sh, ids)?; devices_do(sh, |p, _, cx| p.blank_working_for_picture(cx)) }),
+            c("Change with Claude").setup(cs).after(|sh, ids| { pick_bass(sh, ids)?; device_change(sh, ids)?; run(sh, ids, "Bass", |_| {}) }),
+        ] },
+        Part { name: "Card states", about: "Selected, off, folded, in a rack, and every line the app says about a plug-in.", cells: vec![
+            c("Selected").setup(cs).after(|sh, ids| { pick_bass(sh, ids)?; run(sh, ids, "Bass", |_| {})?; devices_do(sh, |p, _, cx| p.select_for_picture(vec!["bassx1".into()], cx)) }),
+            c("Off (bypassed)").setup(bs).after(|sh, ids| { pick_bass(sh, ids)?; run(sh, ids, "Bass", |_| {}) }),
+            c("Folded").setup(fs).after(|sh, ids| { pick_bass(sh, ids)?; run(sh, ids, "Bass", |_| {}) }),
+            c("Rack open").setup(rs).after(|sh, ids| { pick(sh, ids.track("Vocals"))?; run(sh, ids, "Vocals", |_| {}) }),
+            c("Rack, one plug-in folded").setup(rfs).after(|sh, ids| { pick(sh, ids.track("Vocals"))?; run(sh, ids, "Vocals", |_| {}) }),
+            c("Loading").setup(cs).after(|sh, ids| { pick_bass(sh, ids)?; run(sh, ids, "Bass", |s| s.status = "loading".into()) }),
+            c("Loading parameters").after(|sh, ids| { pick(sh, ids.track("Keys"))?; run(sh, ids, "Keys", |_| {}) }),
+            c("Stopped working, Reload").setup(cs).after(|sh, ids| { pick_bass(sh, ids)?; run(sh, ids, "Bass", |s| s.status = "stopped".into()) }),
+            c("Didn't load").setup(cs).after(|sh, ids| { pick_bass(sh, ids)?; run(sh, ids, "Bass", |s| { s.status = "failed".into(); s.error = Some("the plug-in's process ended".into()) }) }),
+            c("Not installed").setup(cs).after(|sh, ids| { pick_bass(sh, ids)?; run(sh, ids, "Bass", |s| s.status = "missing".into()) }),
+            c("Too many on the track").setup(cs).after(|sh, ids| { pick_bass(sh, ids)?; run(sh, ids, "Bass", |s| s.status = "limit".into()) }),
+            c("Asleep (tab behind)").setup(cs).after(|sh, ids| { pick_bass(sh, ids)?; run(sh, ids, "Bass", |_| {})?; asleep(sh, ids, "Bass") }),
+            c("Safe mode").setup(cs).after(|sh, ids| { pick_bass(sh, ids)?; run(sh, ids, "Bass", |_| {})?; devices_do(sh, |p, _, cx| { if let Some(s) = p.shown.as_mut() { s.safe = true; } cx.notify() }) }),
+            c("Audio engine didn't start").setup(cs).after(pick_bass),
+            c("The ··· menu").setup(cs).after(|sh, ids| { pick_bass(sh, ids)?; run(sh, ids, "Bass", |_| {})?; devices_do(sh, |p, _, cx| p.menu_for_picture("bassx1", (560.0, 520.0), cx)) }),
+        ] },
+        Part { name: "Card looks", about: "The body on its unit grid: Auto, Mine, Claude's look to keep or not, Edit Look, the Look menu, Ask Agent for a Look.", cells: vec![
+            c("Mine").setup(ms).after(|sh, ids| { mine_look(sh, ids)?; run(sh, ids, "Bass", |_| {}) }),
+            c("Claude's look: Back or Keep").setup(cs).after(|sh, ids| { claude_look(sh, ids)?; run(sh, ids, "Bass", |_| {}) }),
+            c("Edit Look").setup(ms).after(|sh, ids| { edit_look(sh, ids)?; run(sh, ids, "Bass", |_| {}) }),
+            c("Look menu").setup(ms).after(|sh, ids| { look_list(sh, ids)?; run(sh, ids, "Bass", |_| {}) }),
+            c("Ask Agent for a Look").setup(cs).after(|sh, ids| { ask_prompt(sh, ids)?; run(sh, ids, "Bass", |_| {}) }),
+        ] },
+    ]
+}
+
+/// Every plug-in on `track` running as the app would say (latency, CPU, levels), `f` changing the last one's status.
+fn run(sh: &mut Shooter, ids: &Ids, track: &str, f: fn(&mut applink::msg::SlotStatus)) -> Result<()> {
+    let id = if track == "Main" { ids.main.clone().unwrap_or_default() } else { ids.track(track) };
+    let song = sh.with_devices(|d, cx| d.doc.read(cx).edit.song())?;
+    let Some(t) = song.tracks.iter().chain(song.returns.iter()).find(|t| t.id == id).cloned() else { return Ok(()) };
+    let mut shown = crate::panels::devices::Shown::default();
+    let n = t.fx.len();
+    for (i, s) in t.fx.iter().enumerate() {
+        let mut st = applink::msg::SlotStatus { key: s.key.clone(), plugin: s.plugin.clone(), name: None, status: "ok".into(), error: None, warning: None,
+            latency: Some(if i % 2 == 0 { 0.0 } else { 64.0 }), editor: None };
+        if i + 1 == n || s.key == "bassx1" { f(&mut st); }
+        let k = (t.id.clone(), s.key.clone());
+        shown.status.insert(k.clone(), st);
+        shown.load.insert(k.clone(), 0.008 + i as f64 * 0.006);
+        shown.levels.insert(k, (-14.0 + i as f32, -11.0 + i as f32));
+    }
+    devices_do(sh, move |p, _, cx| { p.shown = Some(shown); cx.notify() })
+}
+/// The synth (first on the Bass) running before search opens on it.
+fn run_first(sh: &mut Shooter, ids: &Ids, track: &str) -> Result<()> { pick_bass(sh, ids)?; run(sh, ids, track, |_| {}) }
+fn asleep(sh: &mut Shooter, ids: &Ids, track: &str) -> Result<()> {
+    let t = ids.track(track);
+    devices_do(sh, move |p, _, cx| {
+        if let Some(s) = p.shown.as_mut() { for k in s.status.keys().cloned().collect::<Vec<_>>() { if k.0 == t { s.asleep.insert(k); } } }
+        cx.notify()
+    })
+}
+
+/// The Keys' ValhallaRoom with its eight first parameters (no look: the default knobs).
+fn knobs_setup(p: &mut Prep) -> Result<()> {
+    p.edit("anna", |d, ids| {
+        let t = ids.track("Keys");
+        give_params(d, &t, "keysx0", &ps(&[("mix", "Mix", "%", "28", 0, 0.28), ("predelay", "Predelay", "ms", "12", 0, 0.1), ("decay", "Decay", "s", "2.4", 0, 0.45),
+            ("hicut", "High Cut", "kHz", "8.0", 0, 0.7), ("depth", "Depth", "%", "50", 0, 0.5), ("type", "Reverb Mode", "", "Large Room", 12, 0.3),
+            ("early", "Early Size", "ms", "40", 0, 0.35), ("late", "Late Size", "ms", "120", 0, 0.6), ("diffusion", "Diffusion", "%", "80", 0, 0.8)]));
+    })
+}
+/// The Bass's CLA-76 with its parameters, left bypassed as Night Drive has it.
+fn bypass_setup(p: &mut Prep) -> Result<()> {
+    p.edit("anna", |d, ids| { let t = ids.track("Bass"); give_params(d, &t, "bassx1", &comp_params()); d.ed.set_fx_bypass(&t, "bassx1", true); })
+}
+/// The Bass's CLA-76 on and folded to its strip.
+fn fold_setup(p: &mut Prep) -> Result<()> {
+    comp_setup(p)?;
+    p.edit("anna", |d, ids| { d.ed.set_fx_folded(&ids.track("Bass"), "bassx0", true); })
+}
+/// A Hardware Insert after the Keys' reverb.
+fn gear_setup(p: &mut Prep) -> Result<()> {
+    knobs_setup(p)?;
+    p.edit("anna", |d, ids| {
+        let fx = project::edit::NewFx { key: "gear".into(), plugin: "Hardware:Insert".into(), name: "Hardware Insert".into(), vendor: "Togeda".into(), format: "Togeda".into(), inst: false };
+        d.ed.add_fx(&ids.track("Keys"), &fx, true);
+    })
+}
+
+const WOBBLE: &str = concat!(
+    "name = \"Tape Wobble\"\nversion = 2\nby = \"Claude\"\nabout = \"A tape-style pitch wobble.\"\n",
+    "[params]\ndepth = { range = [0, 1], default = 0.4 }\nspeed = { range = [0.1, 8], unit = \"Hz\", default = 1.2 }\n",
+    "[blocks]\nout = { kind = \"mix\", dry = \"0\", wet = \"dly\" }\nlfo = { kind = \"lfo\", shape = \"sine\", rate = 0.8 }\n",
+    "dly = { kind = \"delay\", max_ms = 60, time = \"20 + depth * 8 * lfo\", feedback = \"0\" }\n");
+const DUCKER: &str = concat!(
+    "name = \"Ducking Delay\"\nversion = 3\nby = \"Claude\"\nabout = \"A delay that ducks under the track it hears.\"\n[params]\n",
+    "time   = { range = [10, 1000], unit = \"ms\", default = 375, curve = \"log\" }\nwobble = { range = [0, 1], default = 0.2 }\n",
+    "duck   = { range = [0, 24], unit = \"dB\", default = 9 }\nmode   = { choices = [\"Clean\", \"Tape\"], default = \"Clean\" }\n[blocks]\n",
+    "out = { kind = \"mix\", dry = \"in\", wet = \"sat * db(-duck * env)\" }\nlfo = { kind = \"lfo\", shape = \"sine\", rate = 0.3 }\n",
+    "dly = { kind = \"delay\", max_ms = 2000, time = \"time * (1 + wobble * 0.02 * lfo)\", feedback = \"0.35 + 0.1 * out\" }\n",
+    "sat = { kind = \"saturate\", input = \"dly\", drive = \"mode == 1 ? 6 : 0\" }\nenv = { kind = \"follower\", input = \"sidechain\", attack = 5, release = 120 }\n",
+    "[mods]\nlevel = \"env\"\n");
+
+/// A device kept in My Devices put on the Bass, as a drag from the browser does.
+fn device_on_bass(sh: &mut Shooter, ids: &Ids, name: &'static str, src: &'static str) -> Result<()> {
+    pick_bass(sh, ids)?;
+    let dir = editor_core::devices::dir().ok_or_else(|| anyhow::anyhow!("no home"))?;
+    std::fs::create_dir_all(&dir)?;
+    std::fs::write(dir.join(format!("{name}.togeda-device")), src)?;
+    let desc = applink::msg::PluginDesc {
+        id: format!("{}{name}", editor_core::devices::MINE), format: "Togeda".into(), name: name.into(), vendor: "Claude".into(),
+        version: "2".into(), category: "Effect".into(), tags: Some("Device".into()),
+    };
+    sh.with_devices(|d, cx| d.add(&desc, cx).map_err(anyhow::Error::msg))??;
+    sh.settle(100);
+    Ok(())
+}
+
+/// Parameters for Night Drive's other plug-ins, so the cards beside the one a picture is about aren't "Loading parameters…".
+fn fill(p: &mut Prep) -> Result<()> {
+    p.edit("anna", |d, ids| {
+        let eq = ps(&[("freq", "Frequency", "Hz", "240", 0, 0.4), ("gain", "Gain", "dB", "-2.5", 0, 0.45), ("q", "Q", "", "0.71", 0, 0.4), ("out", "Output", "dB", "0.0", 0, 0.5)]);
+        let la = ps(&[("peak", "Peak Reduction", "", "42", 0, 0.42), ("gain", "Gain", "dB", "+3.0", 0, 0.55), ("mode", "Mode", "", "Compress", 2, 0.0)]);
+        let echo = ps(&[("time", "Echo Time", "ms", "375", 0, 0.4), ("fb", "Feedback", "%", "32", 0, 0.32), ("mix", "Mix", "%", "18", 0, 0.18), ("sat", "Saturation", "", "3", 0, 0.3)]);
+        let room = ps(&[("mix", "Mix", "%", "22", 0, 0.22), ("decay", "Decay", "s", "1.8", 0, 0.35), ("predelay", "Predelay", "ms", "10", 0, 0.1), ("hicut", "High Cut", "kHz", "9.0", 0, 0.7)]);
+        let deca = ps(&[("drive", "Drive", "", "4.2", 0, 0.42), ("tone", "Tone", "", "0.0", 0, 0.5), ("mix", "Mix", "%", "60", 0, 0.6), ("out", "Output", "dB", "-3.0", 0, 0.45)]);
+        for (t, k, l) in [("Bass", "bassx0", &eq), ("Drums", "drumsx1", &deca), ("Vocals", "vocalsx0", &eq), ("Vocals", "vocalsx1", &la), ("Vocals", "vocalsx2", &echo), ("Vocals", "vocalsx3", &room)] {
+            give_params(d, &ids.track(t), k, l);
+        }
+    })
+}
+fn cs(p: &mut Prep) -> Result<()> { comp_setup(p)?; fill(p) }
+fn ms(p: &mut Prep) -> Result<()> { mine_setup(p)?; fill(p) }
+fn rs(p: &mut Prep) -> Result<()> { fill(p)?; rack_setup(p) }
+fn rfs(p: &mut Prep) -> Result<()> { fill(p)?; rack_fold_setup(p) }
+fn bs(p: &mut Prep) -> Result<()> { bypass_setup(p)?; fill(p) }
+fn fs(p: &mut Prep) -> Result<()> { fold_setup(p)?; fill(p) }
+fn es(p: &mut Prep) -> Result<()> { eq_setup(p)?; fill(p) }
+fn ss(p: &mut Prep) -> Result<()> { synth_setup(p)?; fill(p) }
+fn ks(p: &mut Prep) -> Result<()> { kit_setup(p)?; fill(p) }

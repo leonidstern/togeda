@@ -253,7 +253,25 @@ pub struct DevicePanel {
     blank: Option<blank::Blank>,
     /// The Chat thread of the last device asked for from a blank card: no second one while Claude works on it, card or not.
     building: Option<String>,
+    /// What the app would say of the plug-ins, set for pictures and the lab (`show_for_picture`): with it the cards
+    /// draw as if the app answered, and the app's own answers don't replace it.
+    pub(crate) shown: Option<Shown>,
     pub(super) _subs: Vec<Subscription>,
+}
+
+/// The app's answers for pictures (guide and lab shots have no Togeda app): each slot's status by (track, key), its
+/// CPU share, its levels in and out (dB), a plug-in asleep, and safe mode.
+#[derive(Clone, Debug, Default)]
+pub struct Shown {
+    pub status: std::collections::HashMap<(String, String), applink::msg::SlotStatus>,
+    pub load: std::collections::HashMap<(String, String), f64>,
+    pub levels: std::collections::HashMap<(String, String), (f32, f32)>,
+    pub asleep: std::collections::HashSet<(String, String)>,
+    pub safe: bool,
+}
+impl Shown {
+    fn slot(&self, track: &str, key: &str) -> Option<&applink::msg::SlotStatus> { self.status.get(&(track.to_string(), key.to_string())) }
+    fn ok(&self, track: &str, key: &str) -> bool { self.slot(track, key).is_some_and(|s| s.status == "ok") }
 }
 
 impl DevicePanel {
@@ -291,7 +309,8 @@ impl DevicePanel {
         let surf = super::surf::SurfUi::new(cx);
         subs.push(surf.subscribe(cx));
         let sel_track = doc.read(cx).selected_track.clone();
-        DevicePanel { configuring: None, doc, lib: None, focus: cx.focus_handle(), sel: vec![], sel_track, menu: None, pick: None, pop_at: None, search, query: String::new(), naming: None, scroll: gpui::ScrollHandle::new(), reveal: false, live: None, asked: Default::default(), asked_on: None, knob: None, mix: None, presets, surf, kit: Default::default(), focus_search: false, bands: Default::default(), looks: Default::default(), dev_info: Default::default(), mod_map: None, colls: Default::default(), blank: None, building: None, _subs: subs }
+        DevicePanel { configuring: None, doc, lib: None, focus: cx.focus_handle(), sel: vec![], sel_track, menu: None, pick: None, pop_at: None, search, query: String::new(), naming: None, scroll: gpui::ScrollHandle::new(), reveal: false, live: None, asked: Default::default(), asked_on: None, knob: None, mix: None, presets, surf, kit: Default::default(), focus_search: false, bands: Default::default(), looks: Default::default(), dev_info: Default::default(), mod_map: None, colls: Default::default(), blank: None,
+            shown: None, building: None, _subs: subs }
     }
     /// The app's plug-ins, for the picker (without one, Add Plug-in says none are listed).
     pub fn with_library(mut self, lib: Entity<Library>, cx: &mut Context<Self>) -> Self {
@@ -320,6 +339,12 @@ impl DevicePanel {
     }
     /// Each plug-in's status line under its title: (line, a problem, stopped or didn't load, so Reload shows). None: no app.
     fn badge(&self, track: &str, key: &str, cx: &gpui::App) -> Option<(String, bool, bool)> {
+        if let Some(sh) = &self.shown {
+            if sh.safe { return Some((chains::SAFE_BADGE.into(), true, false)); }
+            let st = sh.slot(track, key);
+            let (l, b) = chains::badge(true, false, st);
+            return Some((l, b, st.is_some_and(|s| s.status == "stopped" || s.status == "failed")));
+        }
         let live = self.live.as_ref()?;
         let Some(live) = live(cx) else { let (l, b) = chains::badge(false, false, None); return Some((l, b, false)) };
         let c = live.chains.lock().unwrap();
@@ -356,14 +381,18 @@ impl DevicePanel {
     /// Every parameter a card can show, whether the plug-in runs here, and how many there are.
     fn knobs_of_all(&self, track: &str, s: &FxSlot, cx: &gpui::App) -> (Vec<KnobView>, bool, usize) {
         let live = self.live.as_ref().and_then(|f| f(cx));
-        let running = live.as_ref().is_some_and(|l| l.chains.lock().unwrap().slot(track, &s.key).is_some_and(|x| x.status == "ok"));
+        let running = match &self.shown {
+            Some(sh) => sh.ok(track, &s.key),
+            None => live.as_ref().is_some_and(|l| l.chains.lock().unwrap().slot(track, &s.key).is_some_and(|x| x.status == "ok")),
+        };
         let listed = live.as_ref().filter(|_| running).and_then(|l| l.plug_params.lock().unwrap().list(track, &s.key).cloned());
         let all: Vec<KnobView> = match listed {
             Some(list) => list.into_iter().map(|p| KnobView {
                 i: p.i, id: p.id, name: p.name, v: p.v as f32, steps: p.steps, def: p.def.map(|d| d as f32),
                 text: if p.unit.is_empty() || p.text.contains(&p.unit) { p.text } else { format!("{} {}", p.text, p.unit) },
             }).collect(),
-            None if running => vec![],
+            // Pictures list the parameters saved in the project as the running plug-in's.
+            None if running && self.shown.is_none() => vec![],
             None => s.info.as_ref().and_then(|v| v.as_array()).map(|a| a.iter().enumerate().map(|(n, p)| {
                 let st = |k: &str| p.get(k).and_then(|x| x.as_str()).unwrap_or("").to_string();
                 let (id, unit, text) = (st("id"), st("unit"), st("text"));
@@ -377,7 +406,9 @@ impl DevicePanel {
         (all, running, total)
     }
     /// A running plug-in's level in or out, in dB (None: nothing measured yet; the app sends no levels to the editor yet).
-    fn level_of(&self, _track: &str, _key: &str, _input: bool, _cx: &gpui::App) -> Option<f32> { None }
+    fn level_of(&self, track: &str, key: &str, input: bool, _cx: &gpui::App) -> Option<f32> {
+        self.shown.as_ref()?.levels.get(&(track.to_string(), key.to_string())).map(|(i, o)| if input { *i } else { *o })
+    }
     fn knob_down(&mut self, track: &str, s: &FxSlot, k: &KnobView, y: f32, alt: bool, cx: &mut Context<Self>) {
         // A rack's Map mode: a click maps the knob to the chosen macro (or unmaps it) instead of turning it.
         if let Some(t) = self.track(cx).filter(|t| t.id == track) && self.map_click(&t, &s.key, &k.id, k.v as f64, cx) { return; }
@@ -508,6 +539,12 @@ impl DevicePanel {
     }
     /// A card's foot text (latency, CPU, or the parameter count).
     fn foot(&self, track: &str, key: &str, count: usize, on: bool, cx: &gpui::App) -> String {
+        if let Some(sh) = &self.shown {
+            if !sh.ok(track, key) { return String::new(); }
+            let k = (track.to_string(), key.to_string());
+            let latency = sh.slot(track, key).and_then(|x| x.latency).unwrap_or(0.0);
+            return foot_text(on && sh.asleep.contains(&k), if on { latency } else { 0.0 }, sh.load.get(&k).copied().filter(|_| on), count);
+        }
         let Some(live) = self.live.as_ref().and_then(|f| f(cx)) else { return String::new() };
         let (ok, latency) = { let c = live.chains.lock().unwrap(); let st = c.slot(track, key); (st.is_some_and(|x| x.status == "ok"), st.and_then(|x| x.latency).unwrap_or(0.0)) };
         if !ok { return String::new(); }
@@ -1097,6 +1134,23 @@ impl DevicePanel {
     /// The picker as a pop-up under a header's line (Inserts.tsx: 240 by 260 px, 4 px under it, kept on screen), drawn
     /// by the window over everything, whether Track View shows or not.
     /// The picker's pop-up is open (a header's + or Swap…).
+    /// Pictures: these cards picked, as clicks on their title bars pick them.
+    pub fn select_for_picture(&mut self, units: Vec<String>, cx: &mut Context<Self>) {
+        self.sel_track = self.track(cx).map(|t| t.id);
+        self.sel = units;
+        cx.notify();
+    }
+    /// Pictures: a card's ··· menu open at `at` (window points).
+    pub fn menu_for_picture(&mut self, unit: &str, at: (f32, f32), cx: &mut Context<Self>) {
+        self.menu = Some((unit.to_string(), at));
+        cx.notify();
+    }
+    /// Pictures: the blank card's chat as while Claude works on what was asked.
+    pub fn blank_working_for_picture(&mut self, cx: &mut Context<Self>) {
+        if let Some(b) = self.blank.as_mut() { b.running = true; }
+        cx.notify();
+    }
+
     pub fn pop_open(&self) -> bool { self.pop_at.is_some() && self.pick.is_some() }
 
     pub fn pop(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Option<gpui::AnyElement> {
