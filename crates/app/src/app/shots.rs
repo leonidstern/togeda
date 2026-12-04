@@ -42,6 +42,8 @@ impl Shooter {
     /// `open` with the window's person named `user` (whose edits and comments these are).
     pub fn open_as(spec: &str, w: f32, h: f32, user: &str) -> anyhow::Result<Self> {
         let (data, opened, _, _) = load(spec)?;
+        // Controls note where they are drawn, for steps by name (crate::targets).
+        crate::targets::set_recording(true);
         let doc = match &opened {
             Some(o) => Some(Doc::new(EditDoc::open(&o.path, user)?, user.into())),
             None => None,
@@ -209,6 +211,85 @@ impl Shooter {
         self.input(PlatformInput::MouseMove(MouseMoveEvent { position: point(px(x), px(y)), modifiers: Modifiers::default(), pressed_button: None }))
     }
 
+    /// Everything that can be pressed by name now (crate::targets): the controls as this frame draws them (cached
+    /// panels drawn again too) and the timeline's parts.
+    pub fn targets(&mut self) -> anyhow::Result<Vec<crate::targets::Target>> {
+        let shell = self.shell;
+        self.cx.update_window(self.win, |root, window, cx| {
+            if let Ok(sh) = root.downcast::<Shell>() { for id in sh.read(cx).cached_views() { cx.notify(id); } }
+            crate::targets::clear();
+            window.refresh();
+            window.draw(cx).clear(cx);
+        })?;
+        let mut all = crate::targets::drawn();
+        let t = self.cx.update(|cx| shell.read(cx).map(|s| s.timeline()))?;
+        all.extend(self.cx.update(|cx| t.read(cx).targets(cx)));
+        // The same thing noted twice in one frame (a view drawn in two passes) is one target.
+        let mut seen = std::collections::HashSet::new();
+        all.retain(|t| seen.insert((t.name.clone(), t.x.to_bits(), t.y.to_bits(), t.w.to_bits(), t.h.to_bits())));
+        Ok(all)
+    }
+
+    /// A point of a step: `x,y` in window points, or `@name` (a control or a timeline part by name, crate::targets:
+    /// `@Split`, `@clip:Bass`, `@clip:Bass|left`, `@track:Keys`, `@bar:9`), or a lane at a bar, `@lane:Keys|9` (bar 9's
+    /// start) or `@lane:Keys|9.3` (its third beat).
+    pub fn point(&mut self, s: &str) -> anyhow::Result<(f32, f32)> {
+        let s = s.trim();
+        let Some(name) = s.strip_prefix('@') else {
+            let (x, y) = s.split_once(',').ok_or_else(|| anyhow::anyhow!("{s}: write x,y or @name"))?;
+            return Ok((x.trim().parse()?, y.trim().parse()?));
+        };
+        let all = self.targets()?;
+        let (w, h) = self.cx.update_window(self.win, |_, window, _| { let v = window.viewport_size(); (f32::from(v.width), f32::from(v.height)) })?;
+        // A lane (or header row) at a bar: the row's middle at that bar's x.
+        if let Some((base, at)) = name.rsplit_once('|') && (base.starts_with("lane:") || base.starts_with("take:") || base == "ruler:loop") && at.split('.').next().is_some_and(|b| b.parse::<i64>().is_ok()) {
+            let row = crate::targets::find(&all, base, w, h).map_err(|e| anyhow::anyhow!(e))?;
+            let (bar, beat) = match at.split_once('.') { Some((b, k)) => (b.parse::<i64>()?, k.parse::<f64>()?), None => (at.parse::<i64>()?, 1.0) };
+            let t = self.cx.update(|cx| self.shell.read(cx).map(|s| s.timeline()))?;
+            let x = self.cx.update(|cx| t.read(cx).x_of_bar(bar, beat - 1.0, cx));
+            // A take lane low down: below its takes' name bars, where a drag selects for comping.
+            return Ok((x, row.y + row.h * if base.starts_with("take:") { 0.75 } else { 0.5 }));
+        }
+        Ok(crate::targets::find(&all, name, w, h).map_err(|e| anyhow::anyhow!(e))?.center())
+    }
+
+    /// The name for a point of a step, as `point` reads it back (None: keep the numbers). A control's name when one
+    /// holds the point (the smallest; its words when it has no other name), a clip's name bar for a click there, else a
+    /// lane at its bar and beat (`@lane:Keys|9.25`, where the time matters). `drag` names only controls: a drag from a
+    /// name bar moves by how far it goes, so its points keep their numbers.
+    pub fn name_of(&mut self, x: f32, y: f32, drag: bool) -> anyhow::Result<Option<String>> {
+        let all = self.targets()?;
+        let inside = |t: &&crate::targets::Target| x >= t.x && x < t.x + t.w && y >= t.y && y < t.y + t.h;
+        let (w, h) = self.cx.update_window(self.win, |_, window, _| { let v = window.viewport_size(); (f32::from(v.width), f32::from(v.height)) })?;
+        // A name that points back at the same target is kept; `#n` when several share it.
+        let back = |t: &crate::targets::Target| -> Option<String> {
+            let same: Vec<&crate::targets::Target> = all.iter().filter(|o| o.name == t.name).collect();
+            let name = if same.len() > 1 { format!("{}#{}", t.name, same.iter().position(|o| *o == t)? + 1) } else { t.name.clone() };
+            (crate::targets::find(&all, &name, w, h).ok()? == t).then_some(name)
+        };
+        let area = |t: &crate::targets::Target| t.w * t.h;
+        let mut controls: Vec<&crate::targets::Target> = all.iter().filter(inside).filter(|t| matches!(t.kind, "control" | "button" | "switch" | "slider" | "meter")).collect();
+        controls.sort_by(|a, b| area(a).total_cmp(&area(b)));
+        if let Some(n) = controls.first().and_then(|t| back(t)) { return Ok(Some(format!("@{n}"))); }
+        let mut words: Vec<&crate::targets::Target> = all.iter().filter(inside).filter(|t| t.kind == "words").collect();
+        words.sort_by(|a, b| area(a).total_cmp(&area(b)));
+        if let Some(n) = words.first().and_then(|t| back(t)) { return Ok(Some(format!("@{n}"))); }
+        if drag { return Ok(None); }
+        if let Some(t) = all.iter().filter(inside).find(|t| t.kind == "clip" && t.name.ends_with("|name"))
+            && let Some(n) = all.iter().find(|o| o.name == t.name.trim_end_matches("|name") && o.x == t.x && o.y == t.y).and_then(|o| back(o)).or_else(|| back(t)) {
+            return Ok(Some(format!("@{n}")));
+        }
+        if let Some(t) = all.iter().filter(inside).find(|t| t.kind == "lane") && let Some(n) = back(t) {
+            let tl = self.cx.update(|cx| self.shell.read(cx).map(|s| s.timeline()))?;
+            let (bar, beats) = self.cx.update(|cx| tl.read(cx).bar_at_x(x, cx));
+            // Quarter beats: a script reads "bar 12, beat 3.75", and a press a few pixels off lands the same.
+            let beat = ((beats + 1.0) * 4.0).round() / 4.0;
+            let at = if (beat - 1.0).abs() < 1e-9 { String::new() } else { format!(".{}", fmt_beat(beat)) };
+            return Ok(Some(format!("@{n}|{bar}{at}")));
+        }
+        Ok(None)
+    }
+
     /// Moves the app's clock on (timers, delayed work, animations).
     pub fn wait(&mut self, ms: u64) {
         self.cx.advance_clock(Duration::from_millis(ms));
@@ -319,6 +400,18 @@ impl Shooter {
     /// `shot:name`); a shot is saved under `out`. Returns whether it was a shot.
     pub fn step(&mut self, step: &str, out: &std::path::Path) -> anyhow::Result<bool> {
         match step {
+            // `targets` lists what can be pressed by name (`targets:clip:` only those starting so).
+            s if s == "targets" || s.starts_with("targets:") => {
+                let only = s.strip_prefix("targets:").unwrap_or("").to_lowercase();
+                let all = self.targets()?;
+                // A control's info-bar words over the same box as its name are findable but not listed again.
+                let same = |a: &crate::targets::Target, b: &crate::targets::Target| (a.x, a.y, a.w, a.h) == (b.x, b.y, b.w, b.h);
+                let shown: Vec<&crate::targets::Target> = all.iter().enumerate()
+                    .filter(|(i, t)| t.kind != "words" || !all[..*i].iter().any(|o| same(o, t)))
+                    .map(|(_, t)| t).filter(|t| t.name.to_lowercase().starts_with(&only)).collect();
+                if !self.quiet { for t in shown { println!("{}", t.text()); } }
+                return Ok(false);
+            }
             "state" => { let g = self.state()?; if !self.quiet { for (k, v) in g { println!("{k}: {v}"); } } return Ok(false); }
             "frame" => { let f = self.frame()?; if !self.quiet { println!("{}", f.iter().map(|(k, v)| format!("{k}={v}")).collect::<Vec<_>>().join(" ")); } return Ok(false); }
             _ => {}
@@ -338,27 +431,34 @@ impl Shooter {
             return Ok(shot);
         }
         let (k, v) = step.split_once(':').ok_or_else(|| anyhow::anyhow!("step {step}: write kind:value"))?;
-        let xy = || -> anyhow::Result<(f32, f32)> {
-            let (x, y) = v.split_once(',').ok_or_else(|| anyhow::anyhow!("step {step}: write x,y"))?;
-            Ok((x.trim().parse()?, y.trim().parse()?))
-        };
         match k {
             "key" => self.keys(v)?,
             "do" => self.command(v)?,
-            "click" => { let (x, y) = xy()?; self.click(x, y, false)? }
-            "right" => { let (x, y) = xy()?; self.click(x, y, true)? }
-            "move" => { let (x, y) = xy()?; self.hover(x, y)? }
+            "click" => { let (x, y) = self.point(v)?; self.click(x, y, false)? }
+            "right" => { let (x, y) = self.point(v)?; self.click(x, y, true)? }
+            "move" => { let (x, y) = self.point(v)?; self.hover(x, y)? }
             // Clicks with keys held: `shift:x,y`, `cmd:x,y`, `alt:x,y`; `dbl:x,y` a double-click.
             "shift" | "cmd" | "alt" | "dbl" => {
-                let (x, y) = xy()?;
+                let (x, y) = self.point(v)?;
                 let m = Modifiers { shift: k == "shift", platform: k == "cmd", alt: k == "alt", ..Default::default() };
                 self.press(x, y, MouseButton::Left, m, if k == "dbl" { 2 } else { 1 })?
             }
-            // `drag:x1,y1,x2,y2` (`hold:…` stops before letting go).
+            // `drag:x1,y1,x2,y2` or `drag:<point>><point>` (`drag:@clip:Bass>@lane:Keys|9`), the second point also as
+            // a move from the first (`drag:@Detail View edge>+0,-200`); `hold:…` stops before letting go.
             "drag" | "hold" => {
-                let n: Vec<f32> = v.split(',').map(|p| p.trim().parse()).collect::<Result<_, _>>()?;
-                anyhow::ensure!(n.len() == 4, "step {step}: write x1,y1,x2,y2");
-                self.drag((n[0], n[1]), (n[2], n[3]), Modifiers::default(), k == "drag")?
+                let (from, to) = if let Some((a, b)) = v.split_once('>') {
+                    let from = self.point(a)?;
+                    let to = match b.trim().strip_prefix('+').or_else(|| b.trim().starts_with('-').then_some(b.trim())) {
+                        Some(d) => { let (dx, dy) = d.split_once(',').ok_or_else(|| anyhow::anyhow!("step {step}: write +dx,dy"))?; (from.0 + dx.trim().parse::<f32>()?, from.1 + dy.trim().parse::<f32>()?) }
+                        None => self.point(b)?,
+                    };
+                    (from, to)
+                } else {
+                    let n: Vec<f32> = v.split(',').map(|p| p.trim().parse()).collect::<Result<_, _>>()?;
+                    anyhow::ensure!(n.len() == 4, "step {step}: write x1,y1,x2,y2 or point>point");
+                    ((n[0], n[1]), (n[2], n[3]))
+                };
+                self.drag(from, to, Modifiers::default(), k == "drag")?
             }
             // `scroll:x,y,dx,dy`: a trackpad scroll by points, fractions too.
             "scroll" => {
@@ -400,7 +500,7 @@ impl Shooter {
             }
             "expect" => self.expect(v)?,
             "pick" => self.pick(v)?,
-            _ => anyhow::bail!("step {step}: kinds are key, do, click, right, shift, cmd, alt, dbl, drag, hold, move, scroll, type, wait, settle, reopen, update, shot, expect, pick (and state, frame)"),
+            _ => anyhow::bail!("step {step}: kinds are key, do, targets, click, right, shift, cmd, alt, dbl, drag, hold, move, scroll, type, wait, settle, reopen, update, shot, expect, pick (and state, frame)"),
         }
         Ok(false)
     }
@@ -413,6 +513,9 @@ pub fn shots() -> anyhow::Result<()> {
     let mut steps = Vec::new();
     if args.first().map(String::as_str) == Some("--test") {
         return run_tests(&args[1..]);
+    }
+    if args.first().map(String::as_str) == Some("--name") {
+        return name_script(args.get(1).ok_or_else(|| anyhow::anyhow!("--name a.test"))?);
     }
     // `--make-bench DIR N`: a project with N comments to time clicks on (guide_shots.rs make_bench).
     if args.first().map(String::as_str) == Some("--make-bench") {
@@ -485,6 +588,48 @@ fn read_script(text: &str) -> anyhow::Result<Script> {
     Ok(sc)
 }
 
+/// `shots --name a.test`: runs the script and prints it with its points as names (`name_of`) where one fits, so an old
+/// script moves to steps by name; points with no name stay. Check the printed script with `--test` before keeping it.
+fn name_script(f: &str) -> anyhow::Result<()> {
+    let path = PathBuf::from(f);
+    let text = std::fs::read_to_string(&path)?;
+    let sc = read_script(&text)?;
+    let spec = match path.parent().map(|d| d.join(&sc.spec)) { Some(p) if p.exists() => p.to_string_lossy().into_owned(), _ => sc.spec.clone() };
+    let out = path.with_extension("shots");
+    let mut s = Shooter::open(&spec, sc.w, sc.h)?;
+    s.quiet = true;
+    let mut lines: Vec<String> = text.lines().map(String::from).collect();
+    for (line, st) in &sc.steps {
+        let named = (|| -> anyhow::Result<Option<String>> {
+            let Some((kind, v)) = st.split_once(':') else { return Ok(None) };
+            let num = |p: &str| -> Option<(f32, f32)> { let (a, b) = p.split_once(',')?; Some((a.trim().parse().ok()?, b.trim().parse().ok()?)) };
+            match kind {
+                "click" | "right" | "shift" | "cmd" | "alt" | "dbl" | "move" => {
+                    let Some((x, y)) = num(v) else { return Ok(None) };
+                    Ok(s.name_of(x, y, kind == "move")?.map(|n| format!("{kind}:{n}")))
+                }
+                "drag" | "hold" => {
+                    let n: Vec<f32> = v.split(',').filter_map(|p| p.trim().parse().ok()).collect();
+                    if n.len() != 4 || v.split(',').count() != 4 { return Ok(None) }
+                    let a = s.name_of(n[0], n[1], true)?;
+                    let b = s.name_of(n[2], n[3], true)?;
+                    Ok(match (a, b) { (Some(a), Some(b)) => Some(format!("{kind}:{a}>{b}")), _ => None })
+                }
+                _ => Ok(None),
+            }
+        })()?;
+        if let Some(n) = named {
+            let l = &mut lines[line - 1];
+            let rest = l.find("  #").map(|i| l[i..].to_string()).unwrap_or_default();
+            let lead: String = l.chars().take_while(|c| c.is_whitespace()).collect();
+            *l = format!("{lead}{n}{rest}");
+        }
+        s.step(st, &out).map_err(|e| anyhow::anyhow!("line {line}: {e}"))?;
+    }
+    println!("{}", lines.join("\n"));
+    Ok(())
+}
+
 /// `shots --test`: each script in its own window; a line per script, and exit 1 when one failed.
 fn run_tests(files: &[String]) -> anyhow::Result<()> {
     let mut failed = 0;
@@ -542,6 +687,29 @@ mod tests {
         assert!(err.contains("view is \"arrangement\""), "{err}");
     }
 
+    /// Steps by name: a control, a clip's name bar and a lane at a bar are pressed by name, and a name that isn't on
+    /// screen fails with what is near it.
+    #[test]
+    fn steps_press_controls_and_clips_by_name() {
+        let dir = std::env::temp_dir().join("togeda-shots-names");
+        let _ = std::fs::remove_dir_all(&dir);
+        let file = crate::fixture::make_project(&dir, "Names").unwrap().togeda;
+        let mut s = super::Shooter::open(&file.to_string_lossy(), 1200.0, 800.0).unwrap();
+        let all = s.targets().unwrap();
+        let clip = all.iter().find(|t| t.kind == "clip" && !t.name.contains('|')).expect("a clip by name").name.clone();
+        s.step(&format!("click:@{clip}"), &dir).unwrap();
+        s.step(&format!("expect:selected_clip_names={}", clip.trim_start_matches("clip:")), &dir).unwrap();
+        let lane = all.iter().find(|t| t.kind == "lane" && t.name != "lane:Main").unwrap().name.clone();
+        s.step(&format!("click:@{lane}|2"), &dir).unwrap();
+        s.step("expect:insert~4.00", &dir).unwrap();
+        let err = s.step("click:@No Such Button", &dir).unwrap_err().to_string();
+        assert!(err.contains("nothing by that name"), "{err}");
+        // A point names itself back: the name found for a control's middle presses the same control.
+        let solo = all.iter().find(|t| t.name.starts_with("Solo ")).expect("a track's Solo").clone();
+        let (x, y) = solo.center();
+        assert_eq!(s.name_of(x, y, false).unwrap().as_deref(), Some(format!("@{}", solo.name).as_str()));
+    }
+
     /// A saved script: its header lines, steps with their line numbers, comments left out.
     #[test]
     fn a_test_script_reads_its_project_size_and_steps() {
@@ -550,3 +718,6 @@ mod tests {
         assert_eq!(sc.steps, vec![(5, "do:SelectAll".to_string()), (6, "expect:selected_clips=7".to_string())]);
     }
 }
+
+/// A beat in a bar for a step's name: "3", "2.5", "1.25".
+fn fmt_beat(b: f64) -> String { let s = format!("{b:.2}"); s.trim_end_matches('0').trim_end_matches('.').to_string() }

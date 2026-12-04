@@ -5,7 +5,7 @@
 open: Demo Song
 size: 1440x900
 expect:side=
-right:400,240  # Bass's header
+right:@track:Bass  # Bass's header
 expect:menu_items~Ask Agent…
 pick:Ask Agent…
 expect:menu=no
@@ -13,59 +13,59 @@ expect:side=chat
 expect:draft=On Bass (ask)
 type:make the bass warmer
 expect:chat_box=make the bass warmer
-right:400,240
+right:@track:Bass
 pick:Add Comment to Track…
 expect:draft=On Bass
 # The track menu's rows.
-right:400,240
+right:@track:Bass
 pick:Make Inactive
 expect:last_step=Make Inactive
-right:400,240
+right:@track:Bass
 pick:Record Enable
 expect:armed_track=Bass
-right:400,240
+right:@track:Bass
 pick:Select Clips on Track
 expect:selected_clip_names=Bass
-right:400,240
+right:@track:Bass
 pick:Role › Bass
 expect:last_step=Role
-right:400,240
+right:@track:Bass
 pick:Commit Track  # no plug-ins on Bass: it says so
 expect:status~nothing to commit
-right:400,240
+right:@track:Bass
 pick:Rename Track…
 type:Low
 key:enter
 expect:track_names=Drums, Low, Keys, Vocals, Guitar
 # The clip menu's rows (the Drums clip's name bar).
-right:900,156
+right:@clip:Drums
 expect:selected_clip_names=Drums
 pick:Ask Agent…
 expect:draft=On Drums (ask)
-right:900,156
+right:@clip:Drums
 pick:Mute Clip
 expect:selected_clip_muted=1
-right:900,156
+right:@clip:Drums
 pick:Clip Gain › Clip Gain Up 1 dB
 expect:selected_clip_gains=1
-right:900,156
+right:@clip:Drums
 pick:Render with Plug-in…
 expect:panel=render with plug-in
-right:900,156
+right:@clip:Drums
 pick:Quantize Audio…
 expect:panel=quantize audio
 # An empty lane, the ruler, selected time.
-right:600,250
+right:@lane:Low|2.2
 pick:Ask Agent…
 expect:draft=At 2.3.1 (ask)  # snapped to the adaptive grid
-right:800,120
+right:@ruler:loop|6.3
 pick:Add Comment Here…
 expect:draft=At 6.3.1
-drag:880,260,1000,260
-right:950,260
+drag:@lane:Keys|8>@lane:Keys|10.5
+right:@clip:Keys
 pick:Ask Agent…
 expect:draft~(ask)
 # Save as New Project… asks for a name in a sheet.
-right:400,240
+right:@track:Low  # Bass, renamed Low above
 pick:Save as New Project…
 expect:sheet=sheet

@@ -74,7 +74,9 @@ pub fn toggle_help(cx: &mut App) {
 
 /// Gives an element words for the bar while the pointer is over it (the web's `data-info`).
 pub fn tip(d: gpui::Stateful<gpui::Div>, words: impl Into<String>) -> gpui::Stateful<gpui::Div> {
-    d.on_hover(hover(words))
+    let words: String = words.into();
+    // While `shots` records, also by its info-bar words (crate::targets): controls with no other name.
+    crate::targets::mark(d, &words, "words").on_hover(hover(words))
 }
 
 /// The hover listener behind `tip`, for an element that sets its own `on_hover` chain.

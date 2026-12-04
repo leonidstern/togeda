@@ -1,16 +1,16 @@
 # Track headers like Pro Tools, Logic and Live: a click picks one, Shift-click every track from the last one picked to
 # it (either way), Cmd-click adds or takes away one.
 open: Demo Song
-click:380,415  # Guitar's header
+click:@track:Guitar  # Guitar's header
 expect:selected_tracks=Guitar
-shift:380,225  # Bass's header, from Guitar upwards
+shift:@track:Bass  # Bass's header, from Guitar upwards
 expect:selected_tracks=Bass, Keys, Vocals, Guitar
-cmd:380,290  # Keys out again
+cmd:@track:Keys  # Keys out again
 expect:selected_tracks=Bass, Vocals, Guitar
-cmd:380,160  # Drums in: the next Shift-click spans from it
+cmd:@track:Drums  # Drums in: the next Shift-click spans from it
 expect:selected_tracks=Bass, Vocals, Guitar, Drums
-shift:380,290  # Keys: Drums to Keys
+shift:@track:Keys  # Keys: Drums to Keys
 expect:selected_tracks=Keys, Bass, Drums
-click:380,290  # Keys, already picked: the selection stays (for a drag), and Keys is where a range starts
-shift:380,160  # Drums: Keys to Drums, not from the last one Cmd-clicked
+click:@track:Keys  # Keys, already picked: the selection stays (for a drag), and Keys is where a range starts
+shift:@track:Drums  # Drums: Keys to Drums, not from the last one Cmd-clicked
 expect:selected_tracks=Drums, Bass, Keys
