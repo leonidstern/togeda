@@ -68,9 +68,11 @@ impl Timeline {
                 // Edges and fade handles only where they are on screen: one scrolled under the headers or off a row
                 // would be a press on whatever covers it (a Mute button, monkey 2026-12-04).
                 let mut part_at = |p: &str, kind: &'static str, x: f32, py: f32, w: f32, ph: f32| {
-                    if x >= left && x + w <= right && py >= vy0 && py + ph <= vy1 { out.push(Target::new(part(p), kind, x, py, w, ph)); }
+                    let (cx_, cy_) = (x + w / 2.0, py + ph / 2.0);
+                    if cx_ >= left && cx_ <= right && cy_ >= vy0 && cy_ <= vy1 { out.push(Target::new(part(p), kind, x, py, w, ph)); }
                 };
-                let mid = (y + head + (y + h)) / 2.0;
+                // An edge grabs along the clip's height: its middle on screen when the row is cut off.
+                let mid = ((y + head).max(vy0) + (y + h).min(vy1)) / 2.0;
                 part_at("left", "edge", x0, mid - 4.0, (edge * 0.5).max(1.0), 8.0);
                 part_at("right", "edge", x1 - (edge * 0.5).max(1.0), mid - 4.0, (edge * 0.5).max(1.0), 8.0);
                 if let Some(([fin, fout], _)) = &c.fades {

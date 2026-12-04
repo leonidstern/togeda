@@ -1,6 +1,6 @@
 # Esc in the middle of a clip edge, move or fade drag, then let go: nothing changes (monkey 2026-12-04).
 open: Demo Song
-size: 960x600
+size: 1440x900
 keep:song_sig
 hold.cmd:@clip:Bass|left>@lane:Drums|5
 key:escape
