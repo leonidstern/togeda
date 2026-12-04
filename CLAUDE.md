@@ -1582,6 +1582,10 @@ follow, add one line here in the same PR.
   (an lfo its wave, a follower a duck, `motion_at`), then a read-only line per map "→ Little Keys · Cutoff" (Map and
   depth stay in the version line's row). The knob moved gets the track-color ring (`knob::paint_ring`) beside its inked
   value. Third-party plug-ins' modulators aren't known to the host, so this covers devices only.
+- Kits (Leo 2026-12-04, pick 19 on the card variants): the kit card's pads stay 4 x 4 with the picked pad's strip
+  beside; now the hit pad is the track's color (words PAGE on it), a muted pad's name FG_3, the page line is tabs
+  (`kit::page_starts`: pages of 16 from the view, those holding pads, five nearest) between ‹ and ›, and the strip has
+  Listen (`kit_listen`: a MidiNote on, off 300 ms later, to the engine only, nothing written).
 - Card views (Leo 2026-12-04, pick 7 on the card variants): a view column on the chain's left edge, Regular, Compact (Auto
   cards one column, the ranking's first five, the rest in ··· Search Parameters…), Mix (level controls and meters), Review
   (only plug-ins and values Claude's newest ask changed, "N more Claude didn't change" at the end); this person's, prefs

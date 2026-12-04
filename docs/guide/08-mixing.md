@@ -729,6 +729,12 @@ an LFO or a sidechain ducker, draws its motion. Under the motion it names
 each target, like **→ Little Keys · Cutoff**. The knob it moves gets a ring
 in the track's color, so you can see the link from both ends.
 
+**Kits are pads.** A drum kit's card is its pads, 4 by 4. A pad lights in
+the track's color when it plays, and a muted pad's name goes grey. There's a
+tab for each page of 16 pads that holds sounds; **‹** and **›** reach the
+empty pages. Click a pad to pick it: beside the pads are its **M**, **S**,
+**Level**, and **Listen**, which plays the pad once so only you hear it.
+
 **Your looks, one click away.** Click **Look: …** in the card's foot for the
 Look menu. The same menu is **Look** in the card's **···** menu and when you
 right-click the card.

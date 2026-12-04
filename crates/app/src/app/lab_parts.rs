@@ -503,6 +503,8 @@ fn card_parts() -> Vec<Part> {
             // Pick 18: a modulator draws its motion and names its target; the knob it moves is inked in the track's color.
             c("Modulator: what it moves").setup(midi_setup).after(|sh, ids| { pick(sh, ids.track("Rhodes"))?; device_here(sh, "Little Keys", LITTLE_KEYS, "Instrument")?; device_here(sh, "Sway", SWAY, "Effect")?; devices_do(sh, |p, _, cx| p.map_for_picture("Sway", "sway", "Little Keys", "cutoff", 0.4, cx))?; run(sh, ids, "Rhodes", |_| {}) }),
             c("Modulator: a sidechain ducker").setup(cs).after(|sh, ids| { device_on_bass(sh, ids, "Ducking Delay", DUCKER)?; run(sh, ids, "Bass", |_| {}) }),
+            // Pick 19: a kit's pages are tabs, the hit pad is in the track's color, a muted pad's name grey, Listen on the picked pad.
+            c("Kit: pages as tabs, a hit pad, Listen").setup(ks).after(|sh, ids| { pick_drums(sh, ids)?; devices_do(sh, |p, _, cx| { p.held_for_picture(&[38], cx); p.mute_pad_for_picture(42, cx) })?; run(sh, ids, "Drums", |_| {}) }),
             // Pick 9: seven plug-ins don't fit the window when the chain opens, so the far cards narrow (top five, one column).
             c("Fit on open: a long chain").setup(long_cs).after(|sh, ids| { pick_bass(sh, ids)?; run(sh, ids, "Bass", |_| {}) }),
             // Pick 3b: four knobs and nothing else are Live's big knobs; Claude's ask moved two (corner, was ticks).

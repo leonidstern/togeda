@@ -34,6 +34,33 @@ pub struct KitUi {
 
 pub fn card_width(s: &FxSlot) -> Option<f32> { s.kit.then_some(KIT_W) }
 
+/// The kit's page tabs (pick 19): the start of each page of 16 that holds a pad, in steps of 16 from the one in view
+/// (a kit's view starts at 36, so its pages are 36–51, 52–67…), in order; past five, the five nearest the view.
+pub fn page_starts(pads: &[i64], view: i64) -> Vec<i64> {
+    let mut v: Vec<i64> = pads.iter().map(|k| kp::view_at(k - (k - view).rem_euclid(kp::PAGE))).chain([view]).collect();
+    v.sort();
+    v.dedup();
+    if v.len() > 5 {
+        v.sort_by_key(|s| (s - view).abs());
+        v.truncate(5);
+        v.sort();
+    }
+    v
+}
+
+#[cfg(test)]
+mod page_tests {
+    use super::*;
+    #[test]
+    fn a_kit_has_a_tab_per_page_with_pads_and_the_one_in_view() {
+        assert_eq!(page_starts(&[36, 38, 42, 51], 36), [36]);
+        assert_eq!(page_starts(&[36, 51, 60], 36), [36, 52]);
+        assert_eq!(page_starts(&[36], 68), [36, 68]);
+        let many: Vec<i64> = (0..8).map(|i| 4 + i * 16).collect();
+        assert_eq!(page_starts(&many, 68), [36, 52, 68, 84, 100]);
+    }
+}
+
 impl DevicePanel {
     fn kit_view(&self, t: &Track, s: &FxSlot, pads: &[kp::KitPad]) -> i64 {
         self.kit.view.get(&(t.id.clone(), s.key.clone())).copied().unwrap_or_else(|| kp::first_view(pads))
@@ -48,6 +75,22 @@ impl DevicePanel {
         let _ = pads;
         self.kit.view.insert((t.id.clone(), s.key.clone()), kp::view_at(to));
         cx.notify();
+    }
+    /// Plays pad `pad` on the track once (Listen, pick 19): a note on now, off 300 ms later, as the roll's preview.
+    fn kit_listen(&mut self, track: &str, pad: i64, cx: &mut Context<Self>) {
+        let Some(live) = self.live.as_ref().and_then(|f| f(cx)) else { return };
+        let p = pad.clamp(0, 127) as u8;
+        let _ = live.client.send(&applink::msg::ClientMsg::MidiNote { track: track.to_string(), d: vec![0x90, p, 100] });
+        let track = track.to_string();
+        cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(std::time::Duration::from_millis(300)).await;
+            let _ = this.update(cx, |p2, cx| { if let Some(l) = p2.live.as_ref().and_then(|f| f(cx)) { let _ = l.client.send(&applink::msg::ClientMsg::MidiNote { track: track.clone(), d: vec![0x80, p, 0] }); } });
+        }).detach();
+    }
+    /// Mutes pad `pad` of the first kit on any track, for a lab picture (pick 19).
+    pub fn mute_pad_for_picture(&mut self, pad: i64, cx: &mut Context<Self>) {
+        let found = self.doc.read(cx).edit.song().tracks.iter().find_map(|t| t.fx.iter().find(|s| s.kit).map(|s| (t.id.clone(), s.key.clone())));
+        if let Some((t, k)) = found { self.kit_switch(&t, &k, pad, false, cx); }
     }
     fn kit_switch(&mut self, track: &str, key: &str, pad: i64, solo: bool, cx: &mut Context<Self>) {
         let Some((_, s)) = self.slot_of(track, key, cx) else { return };
@@ -140,7 +183,7 @@ impl DevicePanel {
         let picked = self.kit.picked.get(&me).copied().filter(|p| pads.iter().any(|x| x.key == *p)).or_else(|| pads.first().map(|p| p.key));
         let lit = match self.mix.as_ref().map(|m| m.read(cx).transport.clone()) {
             Some(tr) if tr.playing => kp::lit_pads(&song, &t.id, tr.pos),
-            _ => Default::default(),
+            _ => self.held_shown.clone().unwrap_or_default(),
         };
         if !lit.is_empty() || self.mix.as_ref().is_some_and(|m| m.read(cx).transport.playing) {
             if !std::mem::replace(&mut self.kit.ticking, true) {
@@ -151,6 +194,7 @@ impl DevicePanel {
             }
         }
         let (track, key) = (t.id.clone(), s.key.clone());
+        let tcol = theme::c(project::PALETTE[t.color.rem_euclid(project::PALETTE.len() as i64) as usize]);
         let weak = cx.entity().downgrade();
         let page = |d: i64, name: &'static str, glyph: &'static str| {
             let (this, t, s) = (weak.clone(), t.clone(), s.clone());
@@ -179,12 +223,14 @@ impl DevicePanel {
                 let cell = div().id(SharedString::from(format!("kit-pad-{key}-{k}"))).role(gpui::Role::Button)
                     .aria_label(SharedString::from(format!("Pad {k} {name}")))
                     .flex().flex_col().flex_1().min_w_0().h(px(PAD_H)).p(theme::sp(1.)).gap(px(theme::LINE_W)).rounded(px(theme::R1))
-                    .bg(theme::c(if lit.contains(&k) { theme::FILL_4_SOLID } else if pad.is_some() { theme::FILL_3_SOLID } else { theme::FILL_1_SOLID }))
+                    // Pick 19: the hit pad in the track's color, its words on it as on any light fill.
+                    .bg(if lit.contains(&k) { tcol } else { theme::c(if pad.is_some() { theme::FILL_3_SOLID } else { theme::FILL_1_SOLID }) })
                     .border_1().border_color(if isp { theme::c(theme::ACCENT) } else { crate::kit::line::edge_color() })
                     .when(quiet, |d| d.opacity(theme::O_DIM))
                     .text_size(px(theme::T_MICRO))
-                    .child(div().flex_1().min_h_0().text_color(theme::c(if pad.is_some() { theme::FG } else { theme::FG_3 })).child(name))
-                    .child(div().flex().items_center().justify_between().text_color(theme::c(theme::FG_2))
+                    // A muted pad's name is grey (pick 19), as an empty one's.
+                    .child(div().flex_1().min_h_0().text_color(if lit.contains(&k) { theme::c(theme::PAGE) } else { theme::c(if pad.is_some() && !muted { theme::FG } else { theme::FG_3 }) }).child(name))
+                    .child(div().flex().items_center().justify_between().text_color(theme::c(if lit.contains(&k) { theme::PAGE } else { theme::FG_2 }))
                         .child(format!("{k}"))
                         .children(pad.map(|_| {
                             let (t1, k1, th1) = (tid.clone(), kid.clone(), this.clone());
@@ -204,11 +250,25 @@ impl DevicePanel {
         }).collect();
         let strip = picked.and_then(|pk| pads.iter().find(|p| p.key == pk)).map(|p| self.kit_strip(t, s, p, cx));
         let (hi, lo) = (view + kp::PAGE - 1, view);
+        // Pick 19: the pages as tabs, one per page of 16 that holds pads (and the one in view), at most five round it.
+        let starts = page_starts(&pads.iter().map(|p| p.key).collect::<Vec<_>>(), view);
+        let mut tabs = div().w_full().h(px(theme::H_CTL_SM)).flex().gap(px(theme::LINE_W)).p(px(theme::LINE_W)).rounded(px(theme::R1)).bg(theme::c(theme::FILL_1));
+        for st in starts {
+            let lit = st == view;
+            let (this, t2, s2, pads2) = (weak.clone(), t.clone(), s.clone(), pads.clone());
+            tabs = tabs.child(div().id(SharedString::from(format!("kit-tab-{key}-{st}"))).role(gpui::Role::Tab).aria_label(SharedString::from(format!("Pads {st} to {}", st + kp::PAGE - 1))).aria_selected(lit)
+                .flex_1().min_w_0().h_full().flex().items_center().justify_center().rounded(px(theme::R1)).whitespace_nowrap().overflow_hidden()
+                .when(lit, |d| d.bg(theme::c(theme::FILL_4))).text_size(px(theme::T_MICRO)).text_color(theme::c(if lit { theme::WHITE } else { theme::FG_2 }))
+                .child(format!("{st}–{}", st + kp::PAGE - 1))
+                .when(!lit, |d| d.on_mouse_down(MouseButton::Left, move |_: &MouseDownEvent, _, cx| { cx.stop_propagation(); let (t, s, pads) = (t2.clone(), s2.clone(), pads2.clone()); let _ = this.update(cx, |p, cx| p.kit_scroll(&t, &s, &pads, st, cx)); })));
+        }
         // Pads on the left, the picked pad and Update Kit on the right: the whole kit fits the card, nothing scrolls.
         let grid = div().flex().flex_col().flex_none().w(px(GRID_W)).gap(theme::sp(1.))
             .child(div().flex().items_center().gap(theme::sp(1.)).text_size(px(theme::T_XS)).text_color(theme::c(theme::FG_2))
-                .child(page(-kp::PAGE, "Previous pads", "‹")).child(crate::info::tip(div().id("kit-pads-view").flex_1().child(format!("Pads {lo}–{hi}")),
-                    format!("Pads {} to {} in view. Use ‹ and › to show others.", roll_note(lo), roll_note(hi)))).child(page(kp::PAGE, "Next pads", "›")))
+                .child(page(-kp::PAGE, "Previous pads", "‹"))
+                .child(crate::info::tip(div().id("kit-pads-view").flex_1().min_w_0(), format!("Pads {} to {} in view. A tab for each page with pads; ‹ and › reach the empty ones.", roll_note(lo), roll_note(hi)))
+                    .child(tabs))
+                .child(page(kp::PAGE, "Next pads", "›")))
             .children(rows);
         let side = div().flex().flex_col().flex_1().min_w_0().gap(theme::sp(1.5)).pl(theme::sp(1.5)).border_l_1().border_color(crate::kit::line::edge_color())
             .children(strip)
@@ -250,6 +310,7 @@ impl DevicePanel {
         let (this, t4, k4) = (cx.entity().downgrade(), track.clone(), key.clone());
         let (th5, t5, k5) = (cx.entity().downgrade(), track.clone(), key.clone());
         let (th6, t6, k6) = (cx.entity().downgrade(), track.clone(), key.clone());
+        let (th9, t9) = (cx.entity().downgrade(), track.clone());
         let (th7, t7, k7, th8, t8, k8) = (cx.entity().downgrade(), track.clone(), key.clone(), cx.entity().downgrade(), track.clone(), key.clone());
         let face = div().id(SharedString::from(format!("kit-level-{key}"))).role(gpui::Role::Slider)
             .aria_label(SharedString::from(format!("Level of pad {k}"))).aria_value(SharedString::from(kp::db_text(db)))
@@ -277,7 +338,10 @@ impl DevicePanel {
                 .child(Tool::new(format!("kit-strip-m-{key}"), "M").on(muted).info(format!("Mute {}: its notes don't play, for everyone", pad.name))
                     .on_click(move |_, _, cx| { let (t, kk) = (t5.clone(), k5.clone()); let _ = th5.update(cx, |p, cx| p.kit_switch(&t, &kk, k, false, cx)); }))
                 .child(Tool::new(format!("kit-strip-s-{key}"), "S").on(soloed).info(format!("Solo {}: only soloed pads play, for everyone", pad.name))
-                    .on_click(move |_, _, cx| { let (t, kk) = (t6.clone(), k6.clone()); let _ = th6.update(cx, |p, cx| p.kit_switch(&t, &kk, k, true, cx)); })))
+                    .on_click(move |_, _, cx| { let (t, kk) = (t6.clone(), k6.clone()); let _ = th6.update(cx, |p, cx| p.kit_switch(&t, &kk, k, true, cx)); }))
+                // Pick 19: Listen plays the pad once, for you only.
+                .child(Tool::new(format!("kit-strip-listen-{key}"), "Listen").info(format!("Listen: hear {} once (only you hear it)", pad.name))
+                    .on_click(move |_, _, cx| { let t = t9.clone(); let _ = th9.update(cx, |p, cx| p.kit_listen(&t, k, cx)); })))
             .child(div().flex().items_center().gap(theme::sp(1.5)).text_size(px(theme::T_XS))
                 .child(face)
                 .child(div().flex().flex_col().child(div().text_color(theme::c(theme::FG_2)).child("Level")).child(div().text_color(theme::c(theme::FG_3)).child(kp::db_text(db)))))
