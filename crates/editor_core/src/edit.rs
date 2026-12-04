@@ -149,6 +149,9 @@ pub fn plan_trim(start: f64, len: f64, zone: Zone, raw_beats: f64, step: Option<
     match zone {
         Zone::EdgeL => {
             let e = match step { Some(s) => snap(start + raw_beats, s), None => start + raw_beats };
+            // A clip shorter than MIN_LEN that ends before MIN_LEN (a frame at the project's start) has no room to
+            // trim its start into: it stays (clamp's min > max panicked; monkey 2026-12-04, roll seed 51).
+            if end - MIN_LEN < 0.0 { return start; }
             e.clamp(0.0, end - MIN_LEN)
         }
         _ => {
@@ -993,6 +996,15 @@ impl EditDoc {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_frame_long_clip_at_the_start_trims_without_a_panic() {
+        // A clip one frame long at beat 0 ends before MIN_LEN: its start has nowhere to go.
+        let len = 1.0 / 48000.0 * 2.0;
+        assert_eq!(super::plan_trim(0.0, len, super::Zone::EdgeL, -0.3, None), 0.0);
+        assert_eq!(super::plan_trim(0.0, len, super::Zone::EdgeL, 0.3, Some(0.25)), 0.0);
+        assert!(super::plan_trim(0.0, len, super::Zone::EdgeR, 0.3, None) >= super::MIN_LEN);
+    }
+
     use super::*;
     use project::{Clip, Track};
 
