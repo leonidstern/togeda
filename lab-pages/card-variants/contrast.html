@@ -1,0 +1,93 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Contrast and numbers</title>
+<style>
+:root{--page:oklch(22.73% 0.0038 286.1);--card:oklch(36% 0.004 286);--blk:oklch(30% 0.004 286);--well:oklch(14% 0.003 286);--line:rgba(0,0,0,.5);--fg:rgba(255,255,255,.95);--fg2:rgba(255,255,255,.66);--fg3:rgba(255,255,255,.42);--accent:oklch(62.43% 0.2056 255.5);--level:oklch(75.56% 0.2082 147);--warn:oklch(88.49% 0.1805 94.8)}
+*{box-sizing:border-box}body{margin:0;background:var(--page);color:var(--fg);font:400 14px/1.5 Inter,-apple-system,system-ui,sans-serif;font-feature-settings:"tnum"}
+main{max-width:1240px;margin:0 auto;padding:36px 16px 80px}h1{font-weight:500;font-size:28px;margin:0 0 6px}h2{font-weight:500;font-size:19px;margin:44px 0 6px;padding-top:16px;border-top:1px solid rgba(255,255,255,.08)}
+p{max-width:800px;color:var(--fg2)}b{font-weight:500;color:var(--fg)}
+.rec{display:inline-block;font-size:11px;font-weight:500;color:#fff;background:var(--accent);padding:0 6px;border-radius:2px;margin-left:6px;vertical-align:2px}
+.stage{background:#111113;padding:16px;overflow-x:auto;border-radius:2px}
+.lane{display:flex;gap:1px;background:#000;width:max-content;align-items:stretch}
+.card{background:var(--card);display:flex;flex-direction:column;font-size:11px;line-height:13px;position:relative}
+.hd{height:20px;display:flex;align-items:center;gap:5px;padding:0 4px 0 6px}
+.sw{width:10px;height:10px;background:var(--accent);border-radius:1px;flex:none}.sw.off{background:none;outline:1px solid var(--fg2);outline-offset:-1px}
+.nm{font-weight:500;flex:1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.sr{height:16px;display:flex;align-items:center;gap:5px;padding:0 6px;color:var(--fg2);font-size:10px}
+.sr .pn{flex:1;color:var(--fg);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.body{display:flex;gap:2px;padding:2px 2px 2px 4px;height:176px;position:relative}
+.blk{background:var(--blk);border-radius:2px;display:flex;flex-direction:column;box-shadow:inset 0 0 0 1px rgba(0,0,0,.35)}
+.bh{height:16px;display:flex;align-items:center;gap:5px;padding:0 5px;font-size:10px;color:var(--fg2);border-bottom:1px solid var(--line)}
+.bh .sw{width:8px;height:8px}.bh b{color:var(--fg);font-weight:500}
+.bb{flex:1;padding:3px;display:flex;flex-direction:column;gap:3px;min-height:0}
+.well{background:var(--well);border-radius:1px;flex:1;overflow:hidden;min-height:24px}.well svg{display:block;width:100%;height:100%}
+.list{background:var(--well);border-radius:1px;font-size:10px}
+.list div{display:flex;justify-content:space-between;height:15px;line-height:15px;padding:0 5px;border-bottom:1px solid rgba(255,255,255,.04)}
+.list div span:first-child{color:var(--fg2)}.list div span:last-child{color:var(--fg)}
+.list div.sel{background:rgba(255,255,255,.1)}
+.krow{display:flex;justify-content:space-around}
+.k{display:flex;flex-direction:column;align-items:center;font-size:10px;width:48px}
+.k .l{color:var(--fg2);height:12px;line-height:12px}.k .v{color:var(--fg);font-size:11px}
+.btns{display:flex;gap:2px}.bt{flex:1;height:16px;line-height:16px;text-align:center;font-size:10px;background:rgba(255,255,255,.1);border-radius:1px;color:var(--fg2)}.bt.on{background:var(--accent);color:#fff}
+.tiny{white-space:nowrap;font-size:10px;color:var(--fg);display:inline-flex;gap:3px;align-items:center;padding:0 3px;height:14px;position:relative}
+.tiny:before,.tiny:after{content:"";position:absolute;width:3px;height:3px;border:1px solid var(--fg3)}.tiny:before{left:0;top:0;border-right:0;border-bottom:0}.tiny:after{right:0;bottom:0;border-left:0;border-top:0}
+.ft{height:16px;display:flex;align-items:center;gap:6px;padding:0 6px;color:var(--fg2);font-size:10px;box-shadow:inset 0 1px 0 rgba(0,0,0,.5)}.ft .sp{flex:1}
+.mt{width:8px;display:flex;gap:1px;align-items:flex-end;padding:4px 0}.mt i{flex:1;background:var(--level)}
+.blk.off{opacity:.5}
+.add{color:var(--fg2);padding:6px 10px;font-size:11px;background:oklch(26% 0.004 286);width:100px}
+
+.hd .pr{display:flex;align-items:center;gap:4px;color:var(--fg2);font-size:10px;max-width:46%;min-width:0}.hd .pr span.pn{color:var(--fg);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.body{height:192px!important}
+.ov{background:rgba(10,10,12,.75);padding:0 3px;border-radius:1px;position:absolute;font-size:10px;line-height:12px;color:var(--fg);pointer-events:none;white-space:nowrap}.ov i{font-style:normal;color:var(--fg2);margin-right:4px}
+.wellr{position:relative}
+.k2{display:flex;align-items:center;gap:4px;height:28px}.k2 .t{white-space:nowrap;min-width:0;overflow:hidden;display:flex;flex-direction:column;font-size:10px;line-height:12px}.k2 .t span:first-child{color:var(--fg2)}.k2 .t span:last-child{color:var(--fg);font-size:11px}
+.kg{display:grid;grid-template-columns:1fr 1fr;gap:2px 4px}
+.vars{display:grid;grid-template-columns:repeat(auto-fill,minmax(360px,1fr));gap:16px}
+.vars figure{margin:0}.vars figcaption{font-size:12px;color:var(--fg2);margin-top:6px;max-width:360px}.vars figcaption b{color:var(--fg)}
+.bb>.btns:last-child,.bb>.tiny:last-child{margin-top:auto}
+</style><style>
+.t2 .list div span:last-child,.t2 .k2 .t span:last-child{background:#000;padding:0 3px;border-radius:1px;color:#fff}
+.t2 .k2 .t span:last-child{display:inline-block}
+.t3 .lane>.card:first-child .blk:nth-child(2) .kg .k2:nth-child(2) .t span:last-child{color:var(--accent)}.t3 .list div.sel span:last-child{color:var(--accent)}
+.t4 .stage{--card:oklch(78% 0.004 286);--blk:oklch(70% 0.004 286);--fg:rgba(0,0,0,.92);--fg2:rgba(0,0,0,.62);--fg3:rgba(0,0,0,.4)}.t4 .well,.t4 .list{background:oklch(16% 0.003 286)}.t4 .list div span:first-child{color:rgba(255,255,255,.6)}.t4 .list div span:last-child{color:#fff}.t4 .bt{background:rgba(0,0,0,.12);color:rgba(0,0,0,.7)}.t4 .bt.on{color:#fff}.t4 .add{color:rgba(255,255,255,.6)}.t4 .ov{color:#fff}.t4 .ov i{color:rgba(255,255,255,.6)}
+.t5 .k2 .t span:last-child,.t5 .list div span:last-child{font-size:12px;font-weight:500;color:#fff}.t5 .ov{font-size:12px;font-weight:500}.t5 .k2 .t span:first-child,.t5 .list div span:first-child{color:rgba(255,255,255,.5)}
+.t6 .list div span:last-child,.t6 .k2 .t span:last-child,.t6 .ov{color:oklch(88.49% 0.1805 94.8)}
+.t7 .list div span:last-child,.t7 .k2 .t span:last-child,.t7 .ov{color:oklch(85% 0.11 210)}
+.opt{margin:0 0 26px}.opt h3{font-weight:500;font-size:15px;margin:0 0 4px;display:flex;gap:8px;align-items:center}.opt p{margin:0 0 10px;font-size:13px}
+.n{width:22px;height:22px;border-radius:50%;background:var(--accent);color:#fff;font-size:11px;display:inline-flex;align-items:center;justify-content:center}.n.o{background:rgba(255,255,255,.14)}
+</style></head><body><main><h1>Contrast and numbers</h1><p>From your pin: options for how values and colors read on a card, the way Live’s themes make numbers stand out. Same CLA-76 and Omnisphere blocks in each. <span class="rec">Rec</span> marks mine; they combine (C2 + C3 + C5).</p><div class="opt t1"><h3><span class="n o">1</span>C1 · Now: white values, grey labels</h3><p>White 95 % values, 66 % labels, black wells. The baseline.</p><div class="stage" id="t1"></div></div><div class="opt t2"><h3><span class="n">2</span>C2 · Values in black boxes<span class=rec>Rec</span></h3><p>Every value sits in a small black box (Live’s number fields), labels plain. Values read as the thing you drag or type, at any brightness.</p><div class="stage" id="t2"></div></div><div class="opt t3"><h3><span class="n">3</span>C3 · Blue while you hold it<span class=rec>Rec</span></h3><p>Values white; only the one you’re dragging (CLA-76’s Output here) and the selected list row read in accent blue, as Live lights what you touch. Blue still means on or selected.</p><div class="stage" id="t3"></div></div><div class="opt t4"><h3><span class="n o">4</span>C4 · Light card, black wells</h3><p>Live’s light themes: a light grey card, dark words, and the wells and lists kept black with white values. The most contrast between panel and display.</p><div class="stage" id="t4"></div></div><div class="opt t5"><h3><span class="n">5</span>C5 · Bigger, brighter numbers<span class=rec>Rec</span></h3><p>Values 12 px Medium in white, labels dimmer at 50 %. Numbers lead, labels step back (Live’s big readouts in EQ Eight and Compressor).</p><div class="stage" id="t5"></div></div><div class="opt t6"><h3><span class="n o">6</span>C6 · Yellow readouts</h3><p>Values in the warning yellow, like Live’s yellow value text in its displays. Clashes with yellow meaning a problem.</p><div class="stage" id="t6"></div></div><div class="opt t7"><h3><span class="n o">7</span>C7 · Cyan readouts</h3><p>Values in a cool cyan, like the readouts in some Live themes. A new color the system doesn’t have yet.</p><div class="stage" id="t7"></div></div></main><script>
+const SW=on=>`<span class="sw${on?'':' off'}"></span>`;
+const knob=(p,sz=28)=>{const R=sz*.39,c=sz/2,P=(t,r)=>{const a=(135+270*t)*Math.PI/180;return[c+r*Math.cos(a),c+r*Math.sin(a)]};const arc=(a,b,r)=>{const[x0,y0]=P(a,r),[x1,y1]=P(b,r);return`M${x0} ${y0}A${r} ${r} 0 ${(b-a)*270>180?1:0} 1 ${x1} ${y1}`};const[x,y]=P(p,R-1),[x2,y2]=P(p,3);
+ return`<svg width="${sz}" height="${sz}" style="flex:none"><path d="${arc(0,1,R)}" fill="none" stroke="rgba(255,255,255,.22)" stroke-width="2"/><path d="${arc(0,Math.max(.01,p),R)}" fill="none" stroke="var(--accent)" stroke-width="2"/><line x1="${x2}" y1="${y2}" x2="${x}" y2="${y}" stroke="#fff" stroke-width="1.5"/></svg>`};
+const K=(l,v,p)=>`<div class="k2">${knob(p,22)}<div class="t"><span>${l}</span><span>${v}</span></div></div>`;
+const KG=(...a)=>`<div class="kg">${a.join('')}</div>`;
+const L=rows=>`<div class="list">${rows.map(([a,b,s])=>`<div class="${s?'sel':''}"><span>${a}</span><span>${b}</span></div>`).join('')}</div>`;
+const B=(t,w,inner,o={})=>`<div class="blk${o.off?' off':''}" style="width:${w}px"><div class="bh">${SW(!o.off)}<b>${t}</b><span style="flex:1"></span>${o.menu?`<span class="tiny">${o.menu} ▾</span>`:''}</div><div class="bb">${inner}</div></div>`;
+const W=(svg,ov='',flex=1)=>{const w=svg.match(/width="([\d.]+)"/)[1],h=svg.match(/height="([\d.]+)"/)[1];return`<div class="well wellr" style="flex:${flex}">${svg.replace('<svg ',`<svg preserveAspectRatio="none" viewBox="0 0 ${w} ${h}" `)}${ov}</div>`};
+const O=(pos,txt)=>`<span class="ov" style="${pos}">${txt}</span>`;
+const BT=(items,on)=>`<div class="btns">${items.map((t,i)=>`<span class="bt${(Array.isArray(on)?on.includes(i):i===on)?' on':''}">${t}</span>`).join('')}</div>`;
+const eq=(w,h)=>{let d='';for(let x=0;x<=w;x+=2){const t=x/w;const y=h/2+8*Math.exp(-((t-.25)**2)/.004)-14*Math.exp(-((t-.55)**2)/.01)+(t<.06?(.06-t)*200:0);d+=(x?'L':'M')+x+' '+y.toFixed(1)}
+ let sp='';for(let x=0;x<w;x+=3){const v=.25+.5*Math.abs(Math.sin(x/17)*Math.cos(x/41));sp+=`<rect x="${x}" y="${h-v*h*.7}" width="2" height="${v*h*.7}" fill="rgba(255,255,255,.07)"/>`}
+ return`<svg width="${w}" height="${h}">${sp}${[.25,.5,.75].map(t=>`<line x1="${w*t}" y1="0" x2="${w*t}" y2="${h}" stroke="rgba(255,255,255,.06)"/>`).join('')}<line x1="0" y1="${h/2}" x2="${w}" y2="${h/2}" stroke="rgba(255,255,255,.12)"/><path d="${d}" fill="none" stroke="#fff" stroke-width="1.4"/><circle cx="${w*.55}" cy="${h/2-14}" r="3.5" fill="var(--accent)"/><circle cx="${w*.25}" cy="${h/2+8}" r="3" fill="none" stroke="#fff"/><circle cx="${w*.04}" cy="${h/2+20}" r="3" fill="none" stroke="#fff"/></svg>`};
+const tr=(w,h)=>{let g='';for(let i=0;i<w/3;i++){const v=.12+.18*Math.abs(Math.sin(i/6));g+=`<rect x="${i*3}" y="0" width="2" height="${v*h}" fill="var(--warn)" opacity=".7"/>`}
+ return`<svg width="${w}" height="${h}">${g}<path d="M4 ${h-4}L${w-4} 4" stroke="rgba(255,255,255,.12)" stroke-dasharray="2 2"/><path d="M4 ${h-4}L${w*.55} ${h*.42}L${w-4} ${h*.3}" fill="none" stroke="#fff" stroke-width="1.4"/><circle cx="${w*.76}" cy="${h*.37}" r="3" fill="#fff"/></svg>`};
+const env=(w,h)=>`<svg width="${w}" height="${h}"><path d="M3 ${h-3}L${w*.12} 5Q${w*.2} ${h*.45} ${w*.34} ${h*.4}L${w*.7} ${h*.4}Q${w*.8} ${h*.9} ${w-3} ${h-3}" fill="rgba(255,255,255,.08)" stroke="#fff" stroke-width="1.4"/></svg>`;
+const flt=(w,h)=>{let d='';for(let x=0;x<=w;x+=2){const t=x/w;let y=h*.35;if(t>.55)y+=(t-.55)*h*2.6;y-=10*Math.exp(-((t-.55)**2)/.002);d+=(x?'L':'M')+x+' '+Math.min(h,y).toFixed(1)}return`<svg width="${w}" height="${h}"><path d="${d}L${w} ${h}L0 ${h}Z" fill="rgba(255,255,255,.08)"/><path d="${d}" fill="none" stroke="#fff" stroke-width="1.4"/><circle cx="${w*.55}" cy="${h*.35-10}" r="3.5" fill="var(--accent)"/></svg>`};
+const lfo=(w,h)=>{let d='';for(let x=0;x<=w;x+=2)d+=(x?'L':'M')+x+' '+(h/2+(h/2-5)*Math.sin(x/w*Math.PI*4)).toFixed(1);return`<svg width="${w}" height="${h}"><line x1="0" y1="${h/2}" x2="${w}" y2="${h/2}" stroke="rgba(255,255,255,.1)"/><path d="${d}" fill="none" stroke="#fff" stroke-width="1.4"/><line x1="${w*.62}" y1="0" x2="${w*.62}" y2="${h}" stroke="rgba(255,255,255,.4)"/></svg>`};
+// sequencer displays
+const grid=(w,h,n,rows,cells,o={})=>{const bw=w/n,rh=h/rows;let s=`<svg width="${w}" height="${h}">`;for(let r=0;r<rows;r++)if(o.zebra&&o.zebra.includes(r%12))s+=`<rect x="0" y="${r*rh}" width="${w}" height="${rh}" fill="rgba(255,255,255,.04)"/>`;
+ for(let i=0;i<=n;i++)s+=`<line x1="${i*bw}" y1="0" x2="${i*bw}" y2="${h}" stroke="rgba(255,255,255,${i%4?'.05':'.16'})"/>`;
+ if(o.hlines)for(let r=1;r<rows;r++)s+=`<line x1="0" y1="${r*rh}" x2="${w}" y2="${r*rh}" stroke="rgba(255,255,255,.06)"/>`;
+ cells.forEach(([i,r,len=1,a=.8])=>s+=`<rect x="${i*bw+1}" y="${r*rh+1}" width="${len*bw-2}" height="${rh-2}" fill="#fff" opacity="${a}"/>`);
+ if(o.play!=null)s+=`<rect x="${o.play*bw}" y="0" width="${bw}" height="${h}" fill="rgba(255,255,255,.12)"/>`;return s+'</svg>'};
+const bars=(w,h,vals,o={})=>{const bw=w/vals.length;let s=`<svg width="${w}" height="${h}">`;vals.forEach((v,i)=>{if(v<0)return;s+=`<rect x="${i*bw+1}" y="${h-v*h}" width="${bw-2}" height="${v*h}" fill="#fff" opacity="${o.a||.55}"/>`});return s+'</svg>'};
+const ring=(cx,cy,r,n,hits,rot,play)=>{let s=`<circle cx="${cx}" cy="${cy}" r="${r}" fill="none" stroke="rgba(255,255,255,.14)"/>`;for(let i=0;i<n;i++){const a=(i/n)*Math.PI*2-Math.PI/2+rot;const x=cx+r*Math.cos(a),y=cy+r*Math.sin(a);const on=hits.includes(i);s+=`<circle cx="${x}" cy="${y}" r="${on?3.2:1.6}" fill="${on?'#fff':'rgba(255,255,255,.3)'}" ${i==play?'stroke="var(--accent)" stroke-width="1.5"':''}/>`}return s};
+const euclid=(w,h)=>`<svg width="${w}" height="${h}">${ring(w/2,h/2,h*.42,16,[0,3,6,10,13],0,6)}${ring(w/2,h/2,h*.29,12,[0,4,8],0,-1)}${ring(w/2,h/2,h*.16,7,[0,2,5],0,-1)}</svg>`;
+const outw=(w,h)=>{let s=`<svg width="${w}" height="${h}">`;const bh=6;[[.78,'L'],[.74,'R']].forEach(([v,t],i)=>{const y=6+i*(bh+3);s+=`<rect x="14" y="${y}" width="${w-20}" height="${bh}" fill="rgba(255,255,255,.08)"/><rect x="14" y="${y}" width="${(w-20)*v}" height="${bh}" fill="var(--level)"/><text x="3" y="${y+6}" font-size="8" fill="rgba(255,255,255,.5)" font-family="Inter">${t}</text>`});const cy=26;s+=`<line x1="14" y1="${cy}" x2="${w-6}" y2="${cy}" stroke="rgba(255,255,255,.18)"/><line x1="${14+(w-20)/2}" y1="${cy-3}" x2="${14+(w-20)/2}" y2="${cy+3}" stroke="rgba(255,255,255,.3)"/><rect x="${14+(w-20)*.82}" y="${cy-3}" width="3" height="6" fill="#fff"/>`;return s+'</svg>'};
+const card=(name,preset,blocks,o={})=>`<div class="card"><div class="hd">${SW(1)}<span class="nm">${name}</span><span class="pr"><span>‹</span><span class="pn">${preset}</span>▾<span>›</span></span><svg width="14" height="14" style="color:var(--fg2);flex:none"><circle cx="3" cy="7" r="1.1" fill="currentColor"/><circle cx="7" cy="7" r="1.1" fill="currentColor"/><circle cx="11" cy="7" r="1.1" fill="currentColor"/></svg></div><div style="display:flex"><div class="body">${blocks}</div>${o.nometer?'':`<div class="mt"><i style="height:${o.m||78}%"></i><i style="height:${(o.m||78)+3}%"></i></div>`}</div><div class="ft"><svg width="12" height="12" style="color:var(--fg2)"><rect x="1.5" y="2.5" width="9" height="7" fill="none" stroke="currentColor"/></svg><span class="sp"></span>${o.foot||''}</div></div>`;
+const lane=(...cards)=>`<div class="lane">${cards.join('')}<div class="add">+ Add Plug-in</div></div>`;
+// effects
+const proq=card('Pro-Q 4','Bass Tidy',B('Bands',190,W(eq(180,120),O('left:4px;top:3px','<i>Band 2</i>Bell')+O('right:4px;bottom:3px','240 Hz · −2.5 dB · Q 0.71'))+BT(['1','2','3','4','5','+'],1),{menu:'Bell'})+B('Output',140,KG(K('Gain','0.0 dB',.5),K('Pan','C',.5),K('Width','100 %',.7),K('Mix','100 %',1))+L([['Phase','Natural'],['Analyzer','Pre+Post']])+BT(['Auto','M/S'],0)+W(outw(130,40),O('left:4px;bottom:2px','<i>Out</i>−3.1 dB')+O('right:4px;bottom:2px','<i>Corr</i>+0.82'))),{foot:'0.4 %'});
+const cla=card('CLA-76','Bass Grab',B('Detector',150,W(tr(140,120),O('left:4px;top:3px','<i>Ratio</i>8:1')+O('right:4px;top:3px','<i>GR</i>−6.2 dB'))+BT(['4','8','12','20','All'],1),{menu:'Program'})+B('Gain',140,KG(K('Input','−24 dB',.6),K('Output','+4.0 dB',.52),K('Attack','3',.35),K('Release','7',.7))+L([['Mix','100 %',1],['Knee','Soft'],['SC HPF','80 Hz']])+W(outw(130,40),O('left:4px;bottom:2px','<i>Out</i>−1.2 dB')+O('right:4px;bottom:2px','<i>Corr</i>+0.95'))),{foot:'1.3 ms&nbsp;&nbsp;1.0 %',m:86});
+const omni=card('Omnisphere','Humble Rhodes',B('Filter',150,W(flt(140,90),O('left:4px;top:3px','<i>Ladder</i>1.8 kHz'))+KG(K('Cutoff','1.8 kHz',.55),K('Reso','32 %',.32),K('Env','+18 %',.6),K('Key','50 %',.5)),{menu:'Ladder'})+B('Amp',140,W(env(130,70),O('right:4px;top:3px','4 ms · 1.2 s'))+L([['Attack','4 ms'],['Decay','420 ms'],['Sustain','60 %'],['Release','1.2 s',1],['Velocity','70 %']]))+B('LFO 1',140,W(lfo(130,60),O('left:4px;top:3px','1/8 · Sine'))+KG(K('Rate','1/8',.4),K('Depth','35 %',.35))+L([['Target','Cutoff'],['Retrig','On']]),{off:1,menu:'Sine'}),{foot:'MIDI&nbsp;&nbsp;6.1 %',m:70});
+
+for(const id of ['t1','t2','t3','t4','t5','t6','t7']) document.getElementById(id).innerHTML=lane(cla,omni);
+</script></body></html>
