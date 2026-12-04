@@ -736,6 +736,8 @@ pub fn shots() -> anyhow::Result<()> {
     // A project's picture is drawn, not decoded (no AVFoundation offscreen): 2 minutes of 1080p at 23.976, as the
     // hostile project's picture says. SAFETY: before any other thread starts.
     if std::env::var_os("TOGEDA_FAKE_PICTURE").is_none() { unsafe { std::env::set_var("TOGEDA_FAKE_PICTURE", "1920x1080@23.976x2877"); } }
+    // Its own prefs and app state: a run (the monkey clicks everything) never changes this Mac's.
+    editor_core::session::use_scratch_data("shots");
     let args: Vec<String> = std::env::args().skip(1).collect();
     let (mut spec, mut out, mut bench, mut w, mut h) = (None::<String>, PathBuf::from("shots"), 0usize, 1440.0f32, 900.0f32);
     let mut steps = Vec::new();

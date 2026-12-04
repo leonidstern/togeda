@@ -1113,6 +1113,16 @@ pub(crate) static PREFS_TEST: std::sync::Mutex<()> = std::sync::Mutex::new(());
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The app's tests never read or write this Mac's prefs or app state (`cardView`, `theme`, `uiZoom`, the
+    /// launcher, panel sizes…): every test binary has a data folder of its own (Leo 2026-12-04).
+    #[test]
+    fn a_test_run_never_touches_the_real_prefs() {
+        let home = std::env::var_os("HOME").map(std::path::PathBuf::from).unwrap_or_default();
+        let real = home.join("Library/Application Support/DAW Bridge");
+        assert!(editor_core::session::is_test_binary());
+        assert!(!editor_core::session::default_data_dir().starts_with(&real), "{}", editor_core::session::default_data_dir().display());
+    }
     #[test]
     fn a_picked_key_set_is_remembered_and_its_keys_are_the_ones_bound() {
         let _g = PREFS_TEST.lock().unwrap_or_else(|e| e.into_inner());

@@ -150,13 +150,34 @@ pub fn snapshot_track_ids(song: &Song, tl: &Project) -> Vec<String> {
         .collect()
 }
 
-/// The Mac app's data folder unless `DAW_BRIDGE_DATA` says otherwise.
+/// The Mac app's data folder unless `DAW_BRIDGE_DATA` says otherwise. A test binary (`is_test_binary`) never
+/// gets the real one: it gets a folder of its own under the temp folder, so no test reads or writes this Mac's prefs
+/// (a card-view test once left `cardView` in the real file, Leo 2026-12-04).
 pub fn default_data_dir() -> PathBuf {
     if let Some(d) = AppLink::data_dir_from_env() {
         return d;
     }
+    if is_test_binary() { return std::env::temp_dir().join(format!("togeda-test-data-{}", std::process::id())); }
     let home = std::env::var_os("HOME").map(PathBuf::from).unwrap_or_default();
     home.join("Library/Application Support/DAW Bridge")
+}
+
+/// Whether this process is a cargo test binary: its file is named `<crate>-<16 hex digits>` (cargo's hash, in
+/// `deps/` or the build folder's `out/`); the app, the CLI and the shots tools never are.
+pub fn is_test_binary() -> bool {
+    let Some(name) = std::env::current_exe().ok().and_then(|e| e.file_name().map(|n| n.to_string_lossy().into_owned())) else { return false };
+    name.rsplit_once('-').is_some_and(|(_, h)| h.len() == 16 && h.bytes().all(|b| b.is_ascii_hexdigit()))
+}
+
+/// For tools that drive the app offscreen (`shots`, `lab --shots`): their own data folder under the temp folder,
+/// unless `DAW_BRIDGE_DATA` names one, so a run never changes this Mac's prefs or app state. Call before any thread
+/// starts.
+pub fn use_scratch_data(tool: &str) {
+    if AppLink::data_dir_from_env().is_some() { return; }
+    let dir = std::env::temp_dir().join(format!("togeda-{tool}-data-{}", std::process::id()));
+    let _ = std::fs::create_dir_all(&dir);
+    // SAFETY: called first thing in main, before other threads.
+    unsafe { std::env::set_var("DAW_BRIDGE_DATA", &dir) };
 }
 
 pub struct Live {
