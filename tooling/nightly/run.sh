@@ -38,8 +38,8 @@ fail_line() {
 fail_detail() {
   if grep -q -E '^The following tests FAILED' "$1"; then
     sed -n '/^The following tests FAILED/,$p' "$1"
-    grep -n -E '\*\*\*(Failed|Timeout|Exception)|\(Failed\)' "$1" | head -20
-    awk '/Start [0-9]+:/{buf=""} {buf=buf $0 "\n"} /\*\*\*(Failed|Timeout|Exception)/{printf "%s", buf; buf=""}' "$1" | tail -150
+    # ctest --output-on-failure prints a failed test's output after its ***Failed line, up to the next test.
+    awk '/\*\*\*(Failed|Timeout|Exception)/{on=1} /Start +[0-9]+:/{on=0} /^The following tests FAILED/{on=0} on' "$1" | tail -150
   else
     tail -80 "$1"
   fi
