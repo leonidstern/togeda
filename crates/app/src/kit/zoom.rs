@@ -57,10 +57,12 @@ struct Hook {
 
 /// `set_traffic_light_position` with this asks a zoomed window to put its buttons where the editor last asked, at the
 /// zoom in use (the window is GPUI's to reach, not this hook's).
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 fn again() -> Point<Pixels> { point(px(f32::NAN), px(f32::NAN)) }
 
 /// The Mac's window buttons stay their own size (16 points high) and as far from the left as ever (the toolbar leaves
 /// them the same real room, timeline_toolbar.rs), centered on the editor's row at the zoom.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 fn lights_at(p: Point<Pixels>, z: f32) -> Point<Pixels> { point(p.x, (p.y + px(8.)) * z - px(8.)) }
 
 /// Picks a zoom (percent), keeps it in prefs and redraws every window at it.
@@ -206,6 +208,10 @@ impl Platform for ZoomPlatform {
     fn read_from_clipboard(&self) -> Option<ClipboardItem> { self.0.read_from_clipboard() }
     fn write_to_clipboard(&self, item: ClipboardItem) { self.0.write_to_clipboard(item) }
     fn read_from_clipboard_async(&self) -> Task<Result<Option<ClipboardItem>, ClipboardReadError>> { self.0.read_from_clipboard_async() }
+    #[cfg(any(target_os = "linux", target_os = "freebsd"))]
+    fn read_from_primary(&self) -> Option<ClipboardItem> { self.0.read_from_primary() }
+    #[cfg(any(target_os = "linux", target_os = "freebsd"))]
+    fn write_to_primary(&self, item: ClipboardItem) { self.0.write_to_primary(item) }
     #[cfg(target_os = "macos")]
     fn read_from_find_pasteboard(&self) -> Option<ClipboardItem> { self.0.read_from_find_pasteboard() }
     #[cfg(target_os = "macos")]
