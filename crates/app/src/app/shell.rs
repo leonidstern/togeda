@@ -1323,7 +1323,7 @@ impl Render for Shell {
                         // It takes the mouse (occlude): a scroll, click or hover over it never reaches the tracks under it.
                         .when(self.side_open.is_some(), |d| d.child(div().absolute().top_0().right_0().bottom_0().w(px(theme::W_SIDE)).occlude().bg(theme::c(theme::PAGE))
                             .border_l_1().border_color(theme::c(theme::EDGE)).shadow(theme::shadow_pop())
-                            .child(super::trace_hooks::region("#side", 0.0, 0.0)).child(side.clone().cached(kept())))), cx))
+                            .child(super::trace_hooks::region("#side", 0.0, 0.0)).child(crate::targets::cover()).child(side.clone().cached(kept())).child(crate::targets::cover_end()))), cx))
                     .when(!detail_hidden, |d| d.child(
                         div().flex_none().h(px(detail_h)).relative().flex().flex_col()
                             .child(super::trace_hooks::region("#detail", 0.0, 0.0))

@@ -102,6 +102,7 @@ impl Timeline {
         let mut win = div()
             .id("picture-window")
             .occlude()
+            .child(crate::targets::cover())
             .relative()
             .w(px(w))
             .h(px(h))
@@ -133,6 +134,7 @@ impl Timeline {
         }
         // A 1 px mark in the corner says it sizes; every edge and corner does.
         win = win.child(div().absolute().right(theme::sp(1.)).bottom(theme::sp(1.)).size(theme::sp(2.)).border_r_1().border_b_1().border_color(theme::ca(theme::WHITE, 0.5)));
+        win = win.child(crate::targets::cover_end());
         Some(gpui::deferred(gpui::anchored().position(gpui::point(px(room.0 + x), px(room.1 + y))).child(win)).with_priority(0).into_any_element())
     }
 

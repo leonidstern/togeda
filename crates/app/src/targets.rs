@@ -25,11 +25,56 @@ thread_local! {
     static DRAWN: RefCell<Vec<Target>> = const { RefCell::new(Vec::new()) };
 }
 
+thread_local! {
+    /// Panels that take the mouse over what is drawn before them (the Chat and History, the picture window): their box
+    /// and the targets drawn under them, from the end of the panel's last drawing (a frame may be drawn in two
+    /// passes; a cached panel notes its own parts only once) to its start.
+    static COVERS: RefCell<Vec<((f32, f32, f32, f32), usize, usize)>> = const { RefCell::new(Vec::new()) };
+    static COVER_END: Cell<usize> = const { Cell::new(0) };
+}
+
+/// A child of a panel that `occlude`s: what was drawn before it under its box can't be pressed (a press lands on the
+/// panel), so `shots` leaves those out (monkey 2026-12-04: a send knob under History was "dragged" and the press
+/// undid every step from History's list). Paints nothing; only while recording.
+pub fn cover() -> gpui::AnyElement {
+    use gpui::{IntoElement, Styled};
+    if !recording() { return gpui::Empty.into_any_element(); }
+    gpui::canvas(move |b: Bounds<Pixels>, _, _| {
+        let n = DRAWN.with(|d| d.borrow().len());
+        let from = COVER_END.with(|e| e.get()).min(n);
+        COVERS.with(|c| c.borrow_mut().push(((b.origin.x.into(), b.origin.y.into(), b.size.width.into(), b.size.height.into()), from, n)));
+    }, |_, _, _, _| {}).absolute().top_0().left_0().size_full().into_any_element()
+}
+
+/// The panel's last child, after `cover`: where its own parts end.
+pub fn cover_end() -> gpui::AnyElement {
+    use gpui::{IntoElement, Styled};
+    if !recording() { return gpui::Empty.into_any_element(); }
+    gpui::canvas(move |_, _, _| { let n = DRAWN.with(|d| d.borrow().len()); COVER_END.with(|e| e.set(n)); }, |_, _, _, _| {})
+        .absolute().top_0().left_0().size_0().into_any_element()
+}
+
+/// What was drawn, without what a later panel covers.
+pub fn uncovered() -> Vec<Target> {
+    let all = drawn();
+    let covers = COVERS.with(|c| c.borrow().clone());
+    all.into_iter().enumerate().filter(|(i, t)| {
+        let (cx, cy) = t.center();
+        !covers.iter().any(|&((x, y, w, h), from, n)| *i >= from && *i < n && cx >= x && cx <= x + w && cy >= y && cy <= y + h)
+    }).map(|(_, t)| t).collect()
+}
+
+/// Whether a panel covers `t`'s middle (for parts drawn under every panel, the timeline's).
+pub fn covered(t: &Target) -> bool {
+    let (cx, cy) = t.center();
+    COVERS.with(|c| c.borrow().iter().any(|&((x, y, w, h), _, _)| cx >= x && cx <= x + w && cy >= y && cy <= y + h))
+}
+
 /// `shots` turns recording on for its window's thread; the app never does.
 pub fn set_recording(on: bool) { RECORDING.with(|r| r.set(on)); }
 pub fn recording() -> bool { RECORDING.with(|r| r.get()) }
 /// Forgets what was drawn (before a frame that draws everything again).
-pub fn clear() { DRAWN.with(|d| d.borrow_mut().clear()); }
+pub fn clear() { DRAWN.with(|d| d.borrow_mut().clear()); COVERS.with(|c| c.borrow_mut().clear()); COVER_END.with(|e| e.set(0)); }
 /// What was drawn since the last `clear`, in drawing order (later ones are on top).
 pub fn drawn() -> Vec<Target> { DRAWN.with(|d| d.borrow().clone()) }
 

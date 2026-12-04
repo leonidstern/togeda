@@ -232,11 +232,11 @@ impl Shooter {
             window.refresh();
             window.draw(cx).clear(cx);
         })?;
-        let mut all = crate::targets::drawn();
+        let mut all = crate::targets::uncovered();
         let t = self.cx.update(|cx| shell.read(cx).map(|s| s.timeline()))?;
         // The timeline's parts only while it is in front: behind Session View they are where it last drew them, so a
         // press "on a clip" landed on a Session View control (Solo Safe, a send's pre-fader switch; monkey 2026-12-04).
-        if !self.cx.update(|cx| shell.read(cx).map(|s| s.showing_session()))? { all.extend(self.cx.update(|cx| t.read(cx).targets(cx))); }
+        if !self.cx.update(|cx| shell.read(cx).map(|s| s.showing_session()))? { all.extend(self.cx.update(|cx| t.read(cx).targets(cx)).into_iter().filter(|t| !crate::targets::covered(t))); }
         // The same thing noted twice in one frame (a view drawn in two passes) is one target.
         let mut seen = std::collections::HashSet::new();
         all.retain(|t| seen.insert((t.name.clone(), t.x.to_bits(), t.y.to_bits(), t.w.to_bits(), t.h.to_bits())));
