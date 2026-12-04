@@ -159,11 +159,26 @@ fn free_path(dir: &Path, name: &str) -> PathBuf {
 }
 /// Into the Trash (the Mac's, else a .Trash beside the projects), never deleted.
 pub fn to_trash(path: &Path) -> Result<PathBuf> {
-    let bin = if cfg!(target_os = "macos") { PathBuf::from(std::env::var("HOME").unwrap_or_default()).join(".Trash") } else { path.parent().unwrap_or(Path::new("")).join(".Trash") };
+    // A test run never fills this Mac's Trash: its folders go to a .Trash beside them, as on Linux. Five CI runner
+    // copies share one user's ~/.Trash, and two runs picked the same free name at once (main's editor job, 2026-12-04).
+    let bin = if cfg!(target_os = "macos") && !is_test_binary() { PathBuf::from(std::env::var("HOME").unwrap_or_default()).join(".Trash") } else { path.parent().unwrap_or(Path::new("")).join(".Trash") };
     fs::create_dir_all(&bin)?;
-    let to = free_path(&bin, &base(path));
-    fs::rename(path, &to)?;
-    Ok(to)
+    // Another process can take the free name between the look and the move: take the next one then.
+    let mut tries = 0;
+    loop {
+        let to = free_path(&bin, &base(path));
+        match fs::rename(path, &to) {
+            Ok(()) => return Ok(to),
+            Err(_) if tries < 8 && to.exists() => tries += 1,
+            Err(e) => return Err(e.into()),
+        }
+    }
+}
+
+/// Whether this process is a cargo test binary (`<crate>-<16 hex digits>`), as editor_core's `session::is_test_binary`.
+fn is_test_binary() -> bool {
+    let Some(name) = std::env::current_exe().ok().and_then(|e| e.file_name().map(|n| n.to_string_lossy().into_owned())) else { return false };
+    name.rsplit_once('-').is_some_and(|(_, h)| h.len() == 16 && h.bytes().all(|b| b.is_ascii_hexdigit()))
 }
 
 pub struct FoldStep { pub from: PathBuf, pub name: String, pub project: Option<String>, pub moved: usize, pub same: usize, pub bounced: usize, pub picture: usize, pub alts: usize, pub trash: String }
@@ -424,5 +439,26 @@ mod fold_tests {
         assert_eq!(read_parts(&moved).unwrap().plugins, plugins);
         assert!(!d.join("Song/Alternatives/v2/Backups/plugins").exists());
         let _ = fs::remove_dir_all(&d);
+    }
+}
+
+#[cfg(test)]
+mod trash_tests {
+    use super::*;
+
+    #[test]
+    fn a_test_run_trashes_beside_the_folder_and_takes_the_next_free_name() {
+        let root = std::env::temp_dir().join(format!("togeda-trash-test-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        let dir = root.join("Night Drive v2");
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(dir.join("a.txt"), b"x").unwrap();
+        let taken = root.join(".Trash/Night Drive v2");
+        fs::create_dir_all(&taken).unwrap();
+        fs::write(taken.join("b.txt"), b"y").unwrap();
+        let to = to_trash(&dir).unwrap();
+        assert_eq!(to, root.join(".Trash/Night Drive v2 2"));
+        assert!(to.join("a.txt").is_file() && taken.join("b.txt").is_file() && !dir.exists());
+        let _ = fs::remove_dir_all(&root);
     }
 }
