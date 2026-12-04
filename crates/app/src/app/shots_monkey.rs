@@ -86,7 +86,7 @@ pub const FOCUSES: &[Focus] = &[
     Focus { name: "loop", setup: &[], back: Some(("view", "arrangement")), words: &["ruler:loop", "bar:", "Loop", "Punch", "Locate", "Playhead", "Insert"] },
     Focus { name: "sections", setup: &[], back: Some(("view", "arrangement")), words: &["Section", "section", "Marker", "marker", "Verse", "Chorus", "Intro", "Bridge", "Outro", "Togeda Note"] },
     Focus { name: "automation", setup: &["show:Lead Vox", "key:a"], back: Some(("view", "arrangement")), words: &["Automation", "automation", "Volume", "volume", "Pan", "Lane", "Touch", "Latch", "point", "Lead Vox"] },
-    Focus { name: "picture", setup: &["do:ShowPictureWindow"], back: Some(("view", "arrangement")), words: &["Picture", "picture", "Cut", "Pops", "2-Pop", "Timecode", "Spot", "Size", "Reel", "frame"] },
+    Focus { name: "picture", setup: &["do:ShowPictureWindow"], back: Some(("picture_window", "yes")), words: &["Picture", "picture", "Cut", "Pops", "2-Pop", "Timecode", "Spot", "Size", "Reel", "frame"] },
     Focus { name: "tempo", setup: &["do:ShowTempoTrack"], back: Some(("view", "arrangement")), words: &["Tempo", "tempo", "BPM", "Signature", "Ramp", "Time", "Bars"] },
     Focus { name: "detail", setup: &["show:clip:Lead Vox 1", "click:@clip:Lead Vox 1", "do:ShowDetailView"], back: None, words: &["Detail View edge", "Clip View", "Track View", "Gain", "Warp", "Loop", "Start", "End", "Transpose", "Plug-in", "card"] },
     Focus { name: "plugins", setup: &["click:@track:Bass", "do:ClipOrTrackView"], back: None, words: &["Plug-in", "plug-in", "Bypass", "Rack", "rack", "Macro", "knob", "Preset", "Look", "card"] },
@@ -357,6 +357,12 @@ fn perform(s: &mut Shooter, mut unit: Vec<String>, undo: bool, frame_ms: Option<
     Ok(Done { ran, failed, panic: None })
 }
 
+/// The sheet open, else the side panel a command opened (Quantize Audio, Normalize): what the sweep walks through.
+fn held(s: &mut Shooter) -> anyhow::Result<String> {
+    let sheet = s.value("sheet")?;
+    Ok(if sheet.is_empty() { s.value("panel")? } else { sheet })
+}
+
 /// Steps that bring the window back after a sweep step: a name field, menu or sheet closed, playback stopped, the view
 /// it started in, and the feature's own place.
 fn tidy(s: &mut Shooter, view0: &str, focus: Option<&Focus>) -> anyhow::Result<Vec<String>> {
@@ -386,7 +392,7 @@ fn sweep(s: &mut Shooter, focus: Option<&Focus>, cov: &mut Coverage, names: &[St
         if !d.ran.is_empty() { done.push(d.ran); }
         if let Some(p) = d.panic { return Ok(Some(format!("panic {p}"))); }
         if let Some(f) = d.failed { return Ok(Some(f)); }
-        last_sheet = s.value("sheet")?;
+        last_sheet = held(s)?;
         let t = tidy(s, &view0, focus)?;
         if !t.is_empty() {
             let d = perform(s, t, false, None, out)?;
@@ -424,13 +430,13 @@ fn sweep(s: &mut Shooter, focus: Option<&Focus>, cov: &mut Coverage, names: &[St
         // Where the sheet is: round what it drew when it first opened (a press may open a panel beside it, the Chat).
         let mut rect: Option<(f32, f32, f32, f32)> = None;
         for _ in 0..60 {
-            if s.value("sheet")?.is_empty() {
+            if held(s)?.is_empty() {
                 if opens == 3 { break; }
                 opens += 1;
                 let d = perform(s, setup.iter().cloned().chain([format!("do:{a}")]).collect(), false, None, out)?;
                 if !d.ran.is_empty() { done.push(d.ran); }
                 if let Some(p) = d.panic { return Ok(Some(format!("panic {p}"))); }
-                if s.value("sheet")?.is_empty() { break; }
+                if held(s)?.is_empty() { break; }
             }
             let all = seen_targets(s, cov, names)?;
             if rect.is_none() {
@@ -456,7 +462,7 @@ fn sweep(s: &mut Shooter, focus: Option<&Focus>, cov: &mut Coverage, names: &[St
             let d = perform(s, vec![format!("click:{name}")], true, frame_ms, out)?;
             // What the press showed in the sheet (Stems' formats and files): the sheet grew. A press that opened a
             // panel beside it (the Chat) grows nothing.
-            if !s.value("sheet")?.is_empty() && (s.value("side")?, s.value("panel")?) == side0 {
+            if !held(s)?.is_empty() && (s.value("side")?, s.value("panel")?) == side0 {
                 for o in s.targets()?.iter().filter(|o| !behind.contains(&o.name) && !shown.contains(&o.name)) {
                     // A sheet grows down (or up), never sideways: what shows beside it is another panel.
                     if let Some(r) = rect.as_mut() && o.x + o.w / 2.0 >= r.0 && o.x + o.w / 2.0 <= r.2 { *r = (r.0, r.1.min(o.y), r.2, r.3.max(o.y + o.h)); }
@@ -472,7 +478,7 @@ fn sweep(s: &mut Shooter, focus: Option<&Focus>, cov: &mut Coverage, names: &[St
                 for r in &rows { cov.rows_seen.insert(pattern(r, names)); }
                 act!(vec!["key:escape".to_string()], false);
                 for r in rows {
-                    if r.ends_with(" (grey)") || excluded(&r).is_some() || cov.rows_picked.contains(&pattern(&r, names)) || s.value("sheet")?.is_empty() { continue; }
+                    if r.ends_with(" (grey)") || excluded(&r).is_some() || cov.rows_picked.contains(&pattern(&r, names)) || held(s)?.is_empty() { continue; }
                     let now = seen_targets(s, cov, names)?;
                     // The popup's button may have taken the row's name: press what is at its place.
                     let Some(b) = now.iter().find(|o| (o.x - t.x).abs() < 1.0 && (o.y - t.y).abs() < 1.0) else { break };
@@ -485,7 +491,7 @@ fn sweep(s: &mut Shooter, focus: Option<&Focus>, cov: &mut Coverage, names: &[St
                 }
             }
         }
-        if !s.value("sheet")?.is_empty() { act!(vec!["key:escape".to_string()], false); }
+        if !held(s)?.is_empty() { act!(vec!["key:escape".to_string()], false); }
     }
     // 2. Controls: each kind pressed once (the first drawn of each pattern).
     let mut tried = std::collections::BTreeSet::new();
@@ -513,7 +519,7 @@ fn sweep(s: &mut Shooter, focus: Option<&Focus>, cov: &mut Coverage, names: &[St
                 act!(vec![format!("click:{name}"), format!("pick:{r}")], true);
             }
         } else {
-            last_sheet = s.value("sheet")?;
+            last_sheet = held(s)?;
             let t = tidy(s, &view0, focus)?;
             if !t.is_empty() {
                 let d = perform(s, t, false, None, out)?;
