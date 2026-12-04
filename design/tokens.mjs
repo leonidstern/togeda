@@ -146,7 +146,8 @@ rs.push("pub const THEMES: &[Theme] = &[");
 for (const [key, th] of entries(T.themes)) {
   const use = { ...T["track-use"], ...(th["track-use"] ?? {}) }, uses = `ink: ${use.ink}, picked: ${use.picked}`;
   if (!th.mode) { rs.push(`    Theme { key: "${key}", name: "${th.name}", light: false, cols: &[], tracks: &[], ${uses} },`); continue; }
-  const kept = T.track.list.filter(Array.isArray).map((e) => [okHex(e[0]), moveTrack(e[0], th.track)]);
+  // A theme's own track colors (`palette`, the kept slots in order) or the kept ones moved by `track`.
+  const kept = T.track.list.filter(Array.isArray).map((e, i) => [okHex(e[0]), th.palette ? moveTrack(th.palette[i], [0, 1]) : moveTrack(e[0], th.track)]);
   rs.push(`    Theme { key: "${key}", name: "${th.name}", light: ${th.mode === "light"}, cols: &[`);
   for (const c of themeCols(th)) rs.push(`        ${c},`);
   rs.push(`    ], tracks: &[${kept.map(([a, b]) => `(0x${a.slice(1)}, 0x${b.slice(1)})`).join(", ")}], ${uses} },`);
