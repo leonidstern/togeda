@@ -400,3 +400,43 @@ fn sizing_a_track_lays_the_rows_out_again_without_copying_the_clips(cx: &mut Tes
     assert!(same_project && same_offsets, "the project and clip offsets are shared, not copied");
     assert!(h > before.2, "the track is taller: {} -> {h}", before.2);
 }
+
+/// The take chooser (Leo 2026-12-04, "put takes same as out, with selector"): a track with takes shows "Take 1 of 3" on
+/// a row under Output, a click opens its menu (the takes, the one that plays ticked, then Show Takes), and picking a
+/// take makes it play throughout in one Undo step.
+#[gpui::test]
+fn the_take_chooser_opens_its_menu_and_a_pick_plays_that_take_in_one_step(cx: &mut TestAppContext) {
+    let (t, doc, cx, _dir) = open(cx);
+    let (id, x, y) = first_head(&t, cx);
+    let mut lanes = vec![];
+    let tid = id.clone();
+    // Each take in its own step, so each lane's number follows the one before (as recorded passes do).
+    for n in 1..=3 {
+        doc.update(cx, |d, cx| d.write("Record", cx, |e| {
+            let l = e.add_lane(&tid, &format!("Take {n}"), "", "", false);
+            e.add_clip(project::edit::NewClip { lane: Some(l.clone()), ..project::edit::NewClip::audio(&tid, 0.0, "b", 48000.0, "v") }, false);
+            lanes.push(l);
+        }));
+    }
+    cx.run_until_parked();
+    let word = |cx: &mut VisualTestContext| t.read_with(cx, |t, cx| t.head_of(&id, cx).take);
+    assert_eq!(word(cx).as_deref(), Some("1 of 3"));
+    let io = t.read_with(cx, |t, _| t.data.painted.lock().unwrap().get(&id).map(|p| p.io)).expect("the header was painted");
+    let take = io.take.expect("a 64 px track with takes shows the chooser");
+    assert_eq!(Some(take), io.out.map(|o| o + crate::header::ROW), "on its own row under Output");
+    click(cx, x + 40.0, y + take + 9.0, 1);
+    let opened = t.read_with(cx, |t, _| t.ctx_menu.as_ref().map(|m| m.what.clone()));
+    assert!(matches!(opened, Some(super::timeline_menu::Ctx::Takes { .. })), "the take menu opened: {opened:?}");
+    let rows: Vec<(String, bool)> = t.update(cx, |t, cx| t.open_menu_items(cx)).unwrap().iter().filter_map(|i| match i {
+        crate::kit::menu::MenuItem::Item { label, checked, .. } => Some((label.to_string(), *checked)),
+        _ => None,
+    }).collect();
+    assert_eq!(rows, [("Take 1".into(), true), ("Take 2".into(), false), ("Take 3".into(), false), ("Show Takes".into(), false)]);
+    let (tr, lane) = (id.clone(), lanes[1].clone());
+    t.update(cx, |t, cx| { t.ctx_menu = None; t.use_take(&tr, &lane, cx); });
+    cx.run_until_parked();
+    assert_eq!(word(cx).as_deref(), Some("2 of 3"), "picked: take 2 plays");
+    doc.update(cx, |d, cx| { d.undo(cx); });
+    cx.run_until_parked();
+    assert_eq!(word(cx).as_deref(), Some("1 of 3"), "one Undo step takes it back");
+}

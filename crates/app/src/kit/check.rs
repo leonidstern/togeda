@@ -82,7 +82,7 @@ impl RenderOnce for Checkbox {
                     .border_color(lit.mark.map(theme::c).unwrap_or_else(crate::kit::line::outline))
                     .bg(theme::c(lit.mark.unwrap_or(theme::PAGE)))
                     .text_size(px(theme::T_MICRO))
-                    .text_color(theme::c(lit.word.unwrap_or(theme::WHITE)))
+                    .text_color(theme::c(lit.word.unwrap_or(theme::ON_ACCENT)))
                     .when(still.is_some_and(|l| l.ring), |d| d.shadow(super::focus::ring()))
                     // Hover and pressed: a veil on the box (the row is the target, the box shows it).
                     .child(div().id("veil").absolute().inset_0().map(|d| if self.round { d.rounded(theme::round(size)) } else { d.rounded(px(theme::R1)) })
@@ -91,7 +91,7 @@ impl RenderOnce for Checkbox {
                             .group_active("kit-check", |s| s.bg(states::layer(me, State::Pressed)))))
                     .when(self.mixed, |d| d.child(states::MIXED_WORD))
                     .when(on && !self.round, |d| d.child("✓"))
-                    .when(on && self.round, |d| d.child(div().size(px(6.)).rounded(theme::round(6.)).bg(theme::c(lit.word.unwrap_or(theme::WHITE))))),
+                    .when(on && self.round, |d| d.child(div().size(px(6.)).rounded(theme::round(6.)).bg(theme::c(lit.word.unwrap_or(theme::ON_ACCENT))))),
             )
             // A long label wraps between words instead of pushing what sits beside the box out of its row.
             .child(div().flex_1().min_w_0().child(self.label))

@@ -7,7 +7,7 @@
 //! lanes' bar is the roll's foot. Colors and sizes come from the kit's tokens; the pixel positions come from
 //! `layout::Geom`, the same numbers a click is tested against.
 use super::layout::*;
-use super::ops::{lane_of, Shown};
+use super::ops::{lane_of, Lane, Shown};
 use crate::kit::{line, theme, toggle};
 use gpui::{App, Bounds, ContentMask, Hsla, PathBuilder, Pixels, TextAlign, Window, fill, point, px, size};
 use project::types::Note;
@@ -100,10 +100,17 @@ pub fn paint(f: &Frame, b: Bounds<Pixels>, window: &mut Window, cx: &mut App) {
                 None => 0.0,
             };
             if lit > 0.0 { block(window, ox, oy, x0, y, x1 - x0, g.row - half, theme::ca(theme::WHITE, lit)); } // ds-ok: scale rows a step lighter, the step set above
-            // A row line under each row, a bar's strength under each C (kit::line's grid, 1 pt, centered on the row's foot).
-            block(window, ox, oy, x0, y + g.row - half, x1 - x0, theme::LINE_W, (if p.rem_euclid(12) == 0 { line::Grid::Bar } else { line::Grid::Beat }).color());
+            // A row line under each row, a bar's strength under each C: a hairline, as the arrangement's grid (Leo 2026-12-04).
+            block(window, ox, oy, x0, y + g.row - half, x1 - x0, line::hair(window), (if p.rem_euclid(12) == 0 { line::Grid::Bar } else { line::Grid::Beat }).color());
         }
-        vlines(f, window, ox, oy, RULER, gb, true);
+        // Where lines cross, the stronger runs through (Leo 2026-12-04, pin 109 "why not connected here?"): the bar and beat
+        // lines run unbroken over the rows' lines, and the C rows' bar-strength lines go over them again.
+        vlines(f, window, ox, oy, RULER, gb, false);
+        for i in g.top..last {
+            if (g.list[i] as i64).rem_euclid(12) != 0 { continue; }
+            let y = RULER + (i - g.top) as f32 * g.row;
+            block(window, ox, oy, x0, y + g.row - half, x1 - x0, line::hair(window), line::Grid::Bar.color());
+        }
         // notes
         for n in &f.ghosts { note(f, n, true, window, cx, ox, oy); }
         notes(f, window, cx, ox, oy);
@@ -123,7 +130,8 @@ pub fn paint(f: &Frame, b: Bounds<Pixels>, window: &mut Window, cx: &mut App) {
 
     // ----- the ruler: bar numbers over the grid -----
     block(window, ox, oy, 0.0, 0.0, g.w, RULER, theme::c(theme::FILL_1_SOLID));
-    block(window, ox, oy, 0.0, RULER - 1.0, g.w, 1.0, theme::c(theme::LINE_EDGE));
+    // The ruler's foot a bar-strength hairline, quieter than an edge (Leo 2026-12-04, "can be less visible").
+    block(window, ox, oy, 0.0, RULER - line::hair(window), g.w, line::hair(window), line::Grid::Bar.color());
     window.with_content_mask(Some(ContentMask { bounds: rb(ox, oy, g.kw(), 0.0, g.grid_w(), RULER) }), |window| {
         // Zoomed out, the numbers go every 2, 4, 8 … bars and the ticks with the bar lines (Live), never crowding.
         let bar_px = f.bar * g.ppt;
@@ -133,8 +141,12 @@ pub fn paint(f: &Frame, b: Bounds<Pixels>, window: &mut Window, cx: &mut App) {
             let t = k as f64 * f.bar;
             let x = g.x(t);
             if x > g.w { break; }
-            block(window, ox, oy, x, RULER * 0.4, 1.0, RULER * 0.6, theme::c(theme::RULER_TICK));
-            if k >= 0 && k.rem_euclid(every) == 0 { label(window, cx, ox, oy, &format!("{}", k + 1), x + 4.0, 0.0, RULER - LOOP_STRIP, theme::T_XS, theme::c(theme::RULER_TEXT), TextAlign::Left); }
+            // The tick the bar line's own hairline, on the device pixel the grid's line takes (Leo 2026-12-04, "not exactly on grid").
+            let d = window.scale_factor().max(1.0);
+            let xs = ((x + ox) * d).round() / d - ox;
+            block(window, ox, oy, xs - 1.0 / d, RULER * 0.4, 1.0 / d, RULER * 0.6, theme::c(theme::RULER_TICK));
+            // Numbers small and grey, as the "All" in the corner (Leo 2026-12-04).
+            if k >= 0 && k.rem_euclid(every) == 0 { label(window, cx, ox, oy, &format!("{}", k + 1), xs + 3.0, 0.0, RULER - LOOP_STRIP, theme::T_MICRO, theme::c(theme::FG_3), TextAlign::Left); }
             k += ticks;
         }
         // The loop as the arrangement's brace (pick 10): a thin filled strip along the ruler's foot, light blue.
@@ -189,9 +201,11 @@ pub fn paint(f: &Frame, b: Bounds<Pixels>, window: &mut Window, cx: &mut App) {
         window.with_content_mask(Some(ContentMask { bounds: rb(ox, oy, g.kw(), ly, g.grid_w(), g.lane_h) }), |window| {
             block(window, ox, oy, g.kw(), ly, g.grid_w(), g.lane_h, theme::c(theme::PAGE));
             vlines(f, window, ox, oy, ly, ly + g.lane_h, false);
+            // The lane's value lines, faint hairlines at its top, middle and foot: the corner's labels sit on them.
+            let hair = line::hair(window);
+            for (v, _) in lane_scale(shown) { block(window, ox, oy, g.kw(), g.lane_at(i, v).round(), g.grid_w(), hair, line::Grid::Beat.color()); }
             match shown {
                 Shown::Note(lane) => {
-                    for v in [0.5, 1.0] { block(window, ox, oy, g.kw(), g.lane_at(i, v), g.grid_w(), 1.0, line::Grid::Beat.color()); }
                     // The values as one filled curve through each note's start in the track's color (pick 4: the
                     // track's color on the well, no brown), a dot there (the hit test takes the same x and value).
                     let bottom = ly + g.lane_h;
@@ -225,13 +239,56 @@ pub fn paint(f: &Frame, b: Bounds<Pixels>, window: &mut Window, cx: &mut App) {
             }
             dim_outside(f, window, ox, oy, ly, ly + g.lane_h);
         });
-        // Under the keys, empty: the bar's tabs pick what the lane shows.
+        // Under the keys (Leo 2026-12-04, lane corner pick 1): the lane's scale in small grey numbers on its value lines,
+        // right-aligned at the lane's edge; the first note lane's middle gives way to the selected notes' value field while notes are selected
+        // (an element over the canvas, `corner_field`) when the lane is tall enough for it.
         block(window, ox, oy, 0.0, ly, g.kw() - 1.0, g.lane_h, theme::c(theme::PAGE));
         crate::app::vgroove(window, ox + g.kw() - 1.0, oy + ly, g.lane_h); // D8
+        let field = i == 0 && matches!(shown, Shown::Note(_)) && corner_field(g.lane_h) && (!f.sel.is_empty() || f.held.is_some());
+        let lead = theme::T_MICRO + 4.0;
+        for (k, (v, s)) in lane_scale(shown).iter().enumerate() {
+            if k == 1 && (field || g.lane_h < CORNER_MID_MIN) { continue; }
+            let top = (g.lane_at(i, *v).round() - lead / 2.0).clamp(ly + 1.0, ly + g.lane_h - lead - 1.0);
+            label(window, cx, ox, oy, s, g.kw() - 1.0 - CORNER_INSET, top, lead, theme::T_MICRO, theme::c(theme::FG_3), TextAlign::Right);
+        }
     }
     // The bar (its tabs and readout are elements over it).
     block(window, ox, oy, 0.0, g.bar_y(), g.w, LANE_BAR, theme::c(theme::FILL_1_SOLID));
     block(window, ox, oy, 0.0, g.bar_y(), g.w, 1.0, theme::c(theme::LINE_EDGE));
+}
+
+/// The lane's scale as the corner under the keys labels it: (value 0..1, words) at its top, middle and foot. Velocity
+/// 127 · 64 · 1, Chance 100% · 50% · 0%, pitch bend +100 · 0 · −100 (its shown range), other controllers 127 · 64 · 0.
+pub fn lane_scale(l: &Shown) -> [(f64, String); 3] {
+    let at = |a: &str, b: &str, c: &str| [(1.0, a.to_string()), (0.5, b.to_string()), (0.0, c.to_string())];
+    match l {
+        Shown::Note(Lane::Velocity) => at("127", "64", "1"),
+        Shown::Note(Lane::Chance) => at("100%", "50%", "0%"),
+        Shown::Cc(id) if id == "pb" => at("+100", "0", "\u{2212}100"),
+        Shown::Cc(id) => at(&snapshot::cc::cc_shown(id, 1.0), &snapshot::cc::cc_shown(id, 0.5), &snapshot::cc::cc_shown(id, 0.0)),
+    }
+}
+/// The corner's right inset: the labels end this far before the keys' groove, the field starts as far from the left.
+pub const CORNER_INSET: f32 = 3.0;
+/// A lane this tall or taller has room for the value field between its top and foot labels.
+pub const CORNER_FIELD_MIN: f32 = 48.0;
+/// Under this the middle label is left out (it would touch the top and foot ones).
+const CORNER_MID_MIN: f32 = 40.0;
+/// Does a lane `lane_h` px tall show the selected notes' value field in its corner?
+pub fn corner_field(lane_h: f32) -> bool { lane_h >= CORNER_FIELD_MIN }
+
+#[cfg(test)]
+mod scale_tests {
+    use super::*;
+    #[test]
+    fn each_lane_labels_its_top_middle_and_foot() {
+        let words = |l: Shown| lane_scale(&l).map(|(_, s)| s);
+        assert_eq!(words(Shown::Note(Lane::Velocity)), ["127", "64", "1"]);
+        assert_eq!(words(Shown::Note(Lane::Chance)), ["100%", "50%", "0%"]);
+        assert_eq!(words(Shown::Cc("pb".into())), ["+100", "0", "\u{2212}100"]);
+        assert_eq!(words(Shown::Cc("1".into())), ["127", "64", "0"]);
+        assert_eq!(lane_scale(&Shown::Note(Lane::Velocity)).map(|(v, _)| v), [1.0, 0.5, 0.0]);
+    }
 }
 
 /// The loop brace's height in the roll's ruler (the arrangement's).
@@ -313,7 +370,7 @@ fn vlines(f: &Frame, window: &mut Window, ox: f32, oy: f32, y0: f32, y1: f32, ro
             let x = snap(g.x(t));
             let under = skip > 0.0 && skip * g.ppt >= 6.0 && (t / skip - (t / skip).round()).abs() < 1e-9;
             if x >= g.kw() && !under {
-                for &(y, h) in &spans { block(window, ox, oy, x - theme::LINE_W, y, theme::LINE_W, h, kind.color()); }
+                for &(y, h) in &spans { block(window, ox, oy, x - 1.0 / d, y, 1.0 / d, h, kind.color()); } // a hairline, as the arrangement's (Leo 2026-12-04, "hairlines for pianoroll too?")
             }
             t += step;
         }

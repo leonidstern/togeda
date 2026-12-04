@@ -850,6 +850,9 @@ impl TextField {
     pub fn number(cx: &mut Context<Self>) -> Self { let mut t = Self::new("", cx); t.digits = true; t }
     /// `light` set: a field in a lighter panel.
     pub fn light(mut self) -> Self { self.light = true; self }
+    /// A 16 pt field, the height of the small pills beside it (Clip/Track, Loop, Mute): Leo 2026-12-04,
+    /// "smaller pills like clip/track/loop size".
+    pub fn sm(mut self) -> Self { self.inline = Some(Inline { text: theme::T_XS, h: theme::H_CTL_SM, medium: false }); self }
     pub fn text(&self) -> &str { &self.content }
     /// Names an empty-placeholder field for VoiceOver by its row's label (`sheet::field_row_to`).
     pub fn placeholder_or(&mut self, label: &str) { if self.placeholder.is_empty() { self.placeholder = label.to_string().into(); } }
@@ -1060,7 +1063,7 @@ impl Render for TextField {
             .map(|d| match self.inline {
                 // In place: the words keep their size and place (1 px edge + 2 px in), the box hugs their line.
                 Some(i) => d.h(px(i.h)).px(px(theme::SPACE_INLINE)).text_size(px(i.text)).line_height(px((i.text + 2.).min(i.h - 2.)))
-                    .when(i.medium, |d| d.font_weight(gpui::FontWeight::MEDIUM)),
+                    .when(i.medium, |d| d.font_weight(gpui::FontWeight::NORMAL)),
                 None => d.h(px(theme::H_CTL)).px(px(6.)).text_size(px(theme::T_XS)).line_height(px(14.)),
             })
             .when_some(self.lead.clone(), |d, g| d.gap(px(6.)).child(div().flex_none().text_color(theme::c(theme::FG_3)).child(g)))

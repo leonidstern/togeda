@@ -278,7 +278,7 @@ fn strip(p: &P, w: &mut Window, cx: &mut App, light: bool, x: f32, k: usize, num
     let r = sl::R::new(x, theme::sp(1.).to_f64() as f32, sl::COL, MX_H - theme::sp(2.).to_f64() as f32);
     p.boxed(w, r.x, r.y, r.w, r.h, theme::R1, theme::c(theme::FILL_2_SOLID), None);
     let _ = k;
-    for (b, part) in sl::strip_parts(r, false, true, true, 2, true, true) {
+    for (b, part) in sl::strip_parts(r, &sl::Spec { compact: false, track: true, io: true, sends: 2, returns: 2, pan: true, arm: true, scroll: 0, notes: false }) {
         let bb = p.r(b.x, b.y, b.w, b.h);
         match part {
             sl::Part::Input | sl::Part::Output => {
@@ -343,8 +343,9 @@ fn mixer_strips(p: &P, w: &mut Window, cx: &mut App, light: bool) {
 // ---- P-d: Session View slots (session_view/paint.rs) ----
 const SV_COLS: usize = 3;
 const SV_SCENES: usize = 4;
+const GRIP_H: f32 = 5.0; // ds-ok: the grip row this option was drawn with (Session View has none since 2026-12-04)
 const SV_W: f32 = 2.0 * sl::PAD + SV_COLS as f32 * (sl::COL + sl::GAP) + sl::ADD_RETURN + 4.0 + sl::MAIN; // ds-ok: 4 pt before the scenes
-const SV_H: f32 = sl::HEAD_H + SV_SCENES as f32 * (sl::SLOT_H + sl::GAP) + sl::SLOT_H + sl::STOP_H + sl::GRIP_H + 24.0; // ds-ok: and a strip's top
+const SV_H: f32 = sl::HEAD_H + SV_SCENES as f32 * (sl::SLOT_H + sl::GAP) + sl::SLOT_H + sl::STOP_H + GRIP_H + 24.0; // ds-ok: and a strip's top
 fn session(p: &P, w: &mut Window, cx: &mut App, light: bool) {
     p.block(w, 0.0, 0.0, SV_W, SV_H, theme::c(theme::PAGE));
     let names = ["Drums", "Bass", "Keys"];
@@ -410,7 +411,7 @@ fn session(p: &P, w: &mut Window, cx: &mut App, light: bool) {
     p.mid(w, cx, "Stop All Clips", mx + 22.0, sy, sl::STOP_BOX, theme::T_XS, fg(), false); // ds-ok: after the square
     let gy = sy + sl::STOP_BOX;
     p.hline(w, light, 0.0, gy, SV_W);
-    for c in 0..SV_COLS { p.boxed(w, col_x(c), gy + sl::GRIP_H, sl::COL, SV_H - gy - sl::GRIP_H + 2.0, theme::R1, theme::c(theme::FILL_2_SOLID), None); } // ds-ok: the strips run on below
+    for c in 0..SV_COLS { p.boxed(w, col_x(c), gy + GRIP_H, sl::COL, SV_H - gy - GRIP_H + 2.0, theme::R1, theme::c(theme::FILL_2_SOLID), None); } // ds-ok: the strips run on below
 }
 
 // ---- P-e: the browser panel (panels/browser.rs) ----

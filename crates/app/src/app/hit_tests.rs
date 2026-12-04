@@ -159,7 +159,7 @@ fn marks() -> Vec<Mark> {
         m("piano roll lanes' edge", theme::LINE_W, ec::roll::layout::LANE_EDGE),
         m("track edge (divider)", theme::LINE_W, ec::track_layout::EDGE_REACH),
         m("Detail View edge (divider)", theme::LINE_W, theme::P_HIT / 2.0),
-        m("Session View mixer grip (divider)", ec::session_view::layout::GRIP_H, ec::hit::REACH),
+        m("Session View mixer and column edges (dividers)", theme::LINE_W, ec::session_view::layout::EDGE / 2.0),
         m("picture window edge", theme::LINE_W, ec::hit::REACH),
         m("scroll bar", crate::kit::scroll::BAR_W, crate::kit::scroll::HIT_W / 2.0),
     ]
@@ -177,7 +177,6 @@ fn no_mark_under_hit_size_lacks_a_widened_zone() {
 const NOT_ZONES: &[(&str, &str)] = &[
     ("track_layout.rs EDGE_GRAB", "the track edge's core where a clip or a header's control is under it (EDGE_REACH elsewhere)"),
     ("roll/layout.rs LANE_EDGE_CORE", "the lanes' edge's core where a note is under it (LANE_EDGE elsewhere)"),
-    ("session_view/layout.rs GRIP_H", "the grip row's drawn height; its zone is hit::HIT"),
     ("kit/theme.rs P_GRAB", "a narrow clip's drawn grab strip; its zone is the name bar"),
     ("app/draw.rs GRAB_STRIP", "the same strip, drawn"),
 ];

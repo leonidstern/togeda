@@ -35,7 +35,8 @@ const SCALE_OK = (n) => Number.isFinite(n) && Math.abs(n * 4 - Math.round(n * 4)
 const rsRules = [
   ["raw color: use a kit::theme color", /\b0x[0-9a-fA-F]{6}\b|\brgba?\(|\bhsla\(/, (f) => f !== THEME_RS],
   ["raw size: use a kit::theme size or theme::sp(steps)", /(?<![\w:])px\(\s*-?\d/, (f) => !f.startsWith(join(GPUI, "kit/"))],
-  ["font weight: Regular or Medium only", /FontWeight::(?!NORMAL\b|MEDIUM\b)\w+/],
+  // One weight (Leo 2026-12-04, "idk if we even need bold fonts, lets add weight only with color"): emphasis by color, FG_2 → FG.
+  ["font weight: Regular only; emphasis by color (FG_2 → FG)", /FontWeight::(?!NORMAL\b)\w+/, (f) => !f.includes("/lab/")],
   ["font: theme::font_family() / theme::ui_font() only (Inter)", /\bfont(_family)?\(\s*"/, (f) => f !== THEME_RS],
   ["type: a window root sets .ui_type() (Inter and tabular digits), never its own font_family", /\.font_family\(/, (f) => f !== THEME_RS],
   ["type: font features come from theme::features() on every text (tabular digits, Leo 2026-12-03)", /\.font_features\(|\bFontFeatures\(/, (f) => f !== THEME_RS],
@@ -154,6 +155,15 @@ palette.forEach((v, i) => {
     const ratio = (lum(e[0]) + 0.05) / (page + 0.05);
     if (ratio < 4.5) problems.push(`design/tokens.json  track ${i} ${okHex(e[0])} (${e[1]}): page text on it is ${ratio.toFixed(2)}:1, under 4.5:1; every track color takes the same dark label`);
   });
+  // A theme's own track colors (`palette`): one per kept slot, its label at 4.5:1 or better on each (Leo 2026-12-04).
+  for (const [key, th] of Object.entries(T.themes)) if (th.palette) {
+    if (th.palette.length !== kept.length) problems.push(`design/tokens.json  theme ${key}: palette has ${th.palette.length} colors, the kept slots are ${kept.length}`);
+    const lab = lum(th.label ?? T.color.label[0]);
+    th.palette.forEach((c, i) => {
+      const [a, b] = [lum(c), lab].sort((x, y) => y - x), ratio = (a + 0.05) / (b + 0.05);
+      if (ratio < 4.5) problems.push(`design/tokens.json  theme ${key} palette ${i} ${okHex(c)}: its label on it is ${ratio.toFixed(2)}:1, under 4.5:1`);
+    });
+  }
   const list = (file, re) => ((readFileSync(join(ROOT, file), "utf8").match(re) || [, ""])[1]).split(",").map((s) => s.trim()).filter(Boolean).map(Number);
   for (const [file, re] of [["web/src/palette.ts", /export const KEPT = \[([^\]]*)\]/], ["crates/project/src/lib.rs", /pub const KEPT: \[i64; \d+\] = \[([^\]]*)\]/]]) {
     if (list(file, re).join() !== kept.join()) problems.push(`${file}  KEPT is [${list(file, re)}], design/tokens.json keeps [${kept}]`);

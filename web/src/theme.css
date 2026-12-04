@@ -145,7 +145,7 @@
   /* Named text styles (S5, Leo 2026-12-04): size from the type scale, weight,
      line height in px. GPUI: theme::TS_* with `.text_style()`
      (kit::TextStyled); screens never set their own leading or weight. */
-  --text-style-name: 500 11px/13px;
+  --text-style-name: 400 11px/13px;
   --text-style-label: 400 11px/13px;
   --text-style-caption: 400 10px/13px;
   --text-style-body: 400 11px/16px;

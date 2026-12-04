@@ -17,6 +17,7 @@ pub struct Select {
     width: f32,
     fit: bool,
     small: bool,
+    lcd: bool,
     prefix: Option<SharedString>,
     disabled: bool,
     mixed: bool,
@@ -27,7 +28,7 @@ pub struct Select {
 
 impl Select {
     pub fn new(id: impl Into<ElementId>, value: impl Into<SharedString>) -> Self {
-        Select { id: id.into(), options: vec![], value: value.into(), width: 160., fit: false, small: false, prefix: None, disabled: false, mixed: false, shown: None, info: None, on_change: None }
+        Select { id: id.into(), options: vec![], value: value.into(), width: 160., fit: false, small: false, lcd: false, prefix: None, disabled: false, mixed: false, shown: None, info: None, on_change: None }
     }
     /// What the info bar says while the pointer is over it (else its caption and the chosen option).
     pub fn info(mut self, w: impl Into<SharedString>) -> Self { self.info = Some(w.into()); self }
@@ -43,6 +44,9 @@ impl Select {
     /// As wide as its words (the web's Select in a flex row); `width` is then only the menu's least width.
     pub fn fit(mut self) -> Self { self.fit = true; self }
     pub fn small(mut self) -> Self { self.small = true; self }
+    /// The toolbar's display style, as the BPM box beside it (Leo 2026-12-04, "this same style as bpm"): 16 pt, fill-2,
+    /// the caption quiet, the value regular like the loop fields, both 11 pt.
+    pub fn lcd(mut self) -> Self { self.small = true; self.lcd = true; self }
     /// A caption in the button before the value, in the secondary color ("Snap", "Nudge").
     pub fn prefix(mut self, p: impl Into<SharedString>) -> Self { self.prefix = Some(p.into()); self }
     pub fn on_change(mut self, f: impl Fn(&SharedString, &mut Window, &mut App) + 'static) -> Self {
@@ -120,14 +124,16 @@ impl RenderOnce for Select {
             .flex_none()
             .items_center()
             .when(!self.fit, |d| d.w(px(self.width)))
-            .map(|d| if self.small {
+            .map(|d| if self.lcd {
+                d.h(px(theme::H_CTL_SM)).gap(theme::sp(1.)).pl(theme::sp(2.)).pr(px(theme::SPACE_INLINE)).rounded(px(theme::R2)).text_size(px(theme::T_XS)) // "smaller font maybe" (Leo 2026-12-04)
+            } else if self.small {
                 // web: h-ctl-xs rounded-1 gap-1 pl-1 pr-0.5 text-micro
-                d.h(px(theme::H_CTL_XS)).gap(px(theme::SPACE_TIGHT)).pl(px(4.)).pr(px(2.)).rounded(px(theme::R1)).text_size(px(theme::T_MICRO))
+                d.h(px(theme::H_CTL_XS)).gap(px(theme::SPACE_TIGHT)).pl(px(4.)).pr(px(2.)).rounded(px(theme::R2)).text_size(px(theme::T_MICRO)) // R2 like every control beside it (Leo 2026-12-04, "corners here feels weird")
             } else {
                 // web: h-ctl rounded-2 gap-1.5 pl-2 pr-1, the value Medium
                 d.h(px(theme::H_CTL)).gap(px(theme::SPACE_TIGHT)).pl(px(6.)).pr(px(2.)).rounded(px(theme::R2)).text_size(px(theme::T_XS))
             })
-            .bg(theme::c(theme::FILL_3))
+            .bg(theme::c(if self.lcd { theme::FILL_2 } else { theme::FILL_3 }))
             .text_color(theme::c(theme::FG))
             .whitespace_nowrap()
             .when(lit, |d| d.bg(states::layer(Control::Select, State::On)))
@@ -139,8 +145,8 @@ impl RenderOnce for Select {
                     .group_active("kit-select", |s| s.bg(states::layer(Control::Select, State::Pressed)))))
             .when(still.is_some_and(|l| l.ring), |d| d.shadow(super::focus::ring()))
             .when(self.disabled, |d| d.opacity(states::look(Control::Select, State::Disabled).opacity))
-            .when_some(self.prefix.clone(), |d, p| d.child(div().flex_none().text_color(theme::c(theme::FG_2)).child(p)))
-            .child(div().flex_1().when(!self.small, |d| d.font_weight(gpui::FontWeight::MEDIUM))
+            .when_some(self.prefix.clone(), |d, p| d.child(div().flex_none().text_color(theme::c(theme::FG_2)).when(self.lcd, |d| d.text_size(px(theme::T_XS))).child(p)))
+            .child(div().flex_1().when(!self.small && !self.lcd, |d| d.font_weight(gpui::FontWeight::NORMAL))
                 .when_some(mixed_word.filter(|_| self.mixed), |d, c| d.text_color(theme::c(c))).child(label))
             .child(super::icon::glyph(super::icon::Icon::UpDown, crate::kit::theme::ICON).size(px(if self.small { 12. } else { 16. })).text_color(theme::c(theme::FG_2)))
             .child(gpui::canvas(move |b, _, _| area.set(Some(b)), |_, _, _, _| {}).absolute().top_0().left_0().size_full())

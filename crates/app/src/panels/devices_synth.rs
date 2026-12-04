@@ -91,7 +91,7 @@ impl DevicePanel {
                 let names = if held.is_empty() { "No notes".to_string() } else { held.iter().map(|p| editor_core::roll::layout::note_name(*p)).collect::<Vec<_>>().join(" ") };
                 boxed(crate::info::tip(div().id(SharedString::from(format!("fx-synth-keys-{}", s.key))), words).role(gpui::Role::Image).aria_label("Notes held now")
                     .size_full().flex().flex_col().justify_end().gap(theme::sp(1.)).p(theme::sp(1.))
-                    .child(div().flex_1().flex().items_center().justify_center().text_size(px(theme::T_BASE)).font_weight(gpui::FontWeight::MEDIUM)
+                    .child(div().flex_1().flex().items_center().justify_center().text_size(px(theme::T_BASE)).font_weight(gpui::FontWeight::NORMAL)
                         .text_color(theme::c(if held.is_empty() { theme::FG_3 } else { theme::FG })).child(names))
                     .child(div().flex_none().h(px(theme::H_CTL)).rounded(px(theme::R1)).overflow_hidden().child(card::key_strip(held, tcol))).into_any_element())
             }
@@ -176,7 +176,7 @@ impl DevicePanel {
                 let names = if held.is_empty() { "No notes held".to_string() } else { held.iter().map(|p| editor_core::roll::layout::note_name(*p)).collect::<Vec<_>>().join(" ") };
                 div().size_full().p(inner).flex().flex_col().gap(theme::sp(1.))
                     .child(crate::info::tip(div().id(SharedString::from(format!("fx-arp-order-{}", s.key))), format!("Order: {order} (its file sets it: Change with Claude to change it)")).role(gpui::Role::Image).aria_label(SharedString::from(format!("Order {order}"))).child(seg))
-                    .child(div().flex_1().flex().items_center().justify_center().text_size(px(theme::T_BASE)).font_weight(gpui::FontWeight::MEDIUM)
+                    .child(div().flex_1().flex().items_center().justify_center().text_size(px(theme::T_BASE)).font_weight(gpui::FontWeight::NORMAL)
                         .text_color(theme::c(if held.is_empty() { theme::FG_3 } else { theme::FG })).child(names))
                     .child(div().flex_none().h(px(theme::H_CTL)).rounded(px(theme::R1)).overflow_hidden().child(card::key_strip(held, tcol))).into_any_element()
             }
@@ -225,7 +225,7 @@ impl DevicePanel {
                 div().size_full().p(inner).child(crate::info::tip(div().id(SharedString::from(format!("fx-voices-{}", s.key))), format!("{n} voices: notes it plays at once"))
                     .size_full().flex().flex_col().items_center().justify_center()
                     .child(div().text_size(px(theme::T_MICRO)).text_color(theme::c(theme::FG_2)).child("Voices"))
-                    .child(div().text_size(px(theme::T_BASE)).font_weight(gpui::FontWeight::MEDIUM).text_color(theme::c(theme::WHITE)).child(n))).into_any_element()
+                    .child(div().text_size(px(theme::T_BASE)).font_weight(gpui::FontWeight::NORMAL).text_color(theme::c(theme::WHITE)).child(n))).into_any_element()
             }
             _ => {
                 let named = slot.text.clone();

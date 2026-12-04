@@ -579,7 +579,7 @@ One window, two tabs:
 
 ### Themes
 
-**Your room, your light.** Togeda comes in four themes. Every one keeps the
+**Your room, your light.** Togeda comes in five themes. Every one keeps the
 same meanings: blue is on or selected, your tracks keep their colors, meters
 and problems still stand out. Only the light changes.
 
@@ -587,6 +587,7 @@ and problems still stand out. Only the light changes.
 - **Mid Grey:** a lighter grey for a bright studio.
 - **Daylight:** light, for daylight and laptops outside.
 - **High Contrast:** black, with stronger words and buttons.
+- **Paper:** light and warm, with its own deeper track colors.
 
 To change the theme:
 

@@ -118,7 +118,8 @@ impl RenderOnce for Push {
             .font_weight(FontWeight::NORMAL)
             .when(self.full, |d| d.w_full())
             .when(self.shrink, |d| d.flex_shrink(1.).min_w_0().overflow_hidden())
-            .child(if self.shrink { div().min_w_0().truncate().child(self.label).into_any_element() } else { self.label.into_any_element() });
+            .child({ let l: SharedString = self.label.clone();
+                if self.shrink { div().min_w_0().truncate().child(l).into_any_element() } else { l.into_any_element() } });
         if self.disabled {
             return el.opacity(states::look(Control::Push, State::Disabled).opacity);
         }

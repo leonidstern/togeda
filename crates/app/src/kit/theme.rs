@@ -62,7 +62,7 @@ pub const ICON_LG: u8 = P_ICON_LG as u8;
 /// Sets a named text style: its size, weight and line height (design/tokens.json `text-style`).
 pub trait TextStyled: gpui::Styled + Sized {
     fn text_style(self, t: TextStyle) -> Self {
-        self.text_size(px(t.size)).line_height(px(t.lead)).font_weight(if t.medium { gpui::FontWeight::MEDIUM } else { gpui::FontWeight::NORMAL })
+        self.text_size(px(t.size)).line_height(px(t.lead)).font_weight(gpui::FontWeight::NORMAL) // one weight: emphasis by color (Leo 2026-12-04)
     }
 }
 impl<T: gpui::Styled> TextStyled for T {}
@@ -230,7 +230,9 @@ pub const COLOR_TOKENS: usize = 57;
 /// design/tokens.mjs derives every color token and the kept track colors from them in OKLCH. The first is the
 /// tokens above, unchanged. A setting of this Mac (prefs `theme`, Togeda Settings › General; `TOGEDA_THEME` first);
 /// the web pages keep the first. `fg` is text at three strengths; `steps` scales the soft fills; `track` moves the
-/// kept colors' lightness and chroma (hue kept).
+/// kept colors' lightness and chroma (hue kept). A theme may carry its own track colors: `palette` lists the kept
+/// slots' colors in order (retired slots still show as their `as` slot), each eased into sRGB, the theme's `label`
+/// at 4.5:1 or better on every one (Leo 2026-12-04, "bold super contrast options with new track colors"; Paper).
 pub const THEMES: &[Theme] = &[
     Theme { key: "graphite", name: "Graphite", light: false, cols: &[], tracks: &[], ink: 0.75, picked: 0.25 },
     Theme { key: "mid-grey", name: "Mid Grey", light: false, cols: &[
@@ -410,6 +412,65 @@ pub const THEMES: &[Theme] = &[
         Col::solid(0x30d158),
         Col::solid(0xff453a),
     ], tracks: &[(0xd9a066, 0xfab772), (0xc97b63, 0xeb8f73), (0xc8b04a, 0xe6c94e), (0x9fbe7a, 0xb5da89), (0x7ab8aa, 0x8ad4c3), (0x7fafd0, 0x91c9f0), (0xaa9cd4, 0xc4b3f5), (0xd49bc0, 0xf4b1dc), (0xe4c493, 0xffdeab), (0xb3b3b3, 0xcdcdcd)], ink: 0.75, picked: 0.25 },
+    Theme { key: "paper", name: "Paper", light: true, cols: &[
+        Col::solid(0xa4a4a4),
+        Col::solid(0xf8f8f8),
+        Col::solid(0xffffff),
+        Col::solid(0x0d0d0d),
+        Col::solid(0x030303),
+        Col::solid(0xffffff),
+        Col::solid(0xffffff),
+        Col::black(0.078),
+        Col::black(0.052),
+        Col::black(0.104),
+        Col::black(0.156),
+        Col::black(0.26),
+        Col::black(1.0),
+        Col::black(0.75),
+        Col::black(0.55),
+        Col::solid(0xe5e5e5),
+        Col::solid(0xebebeb),
+        Col::solid(0xdedede),
+        Col::solid(0xc7c7c7),
+        Col::solid(0xbcbcbc),
+        Col::solid(0x939393),
+        Col::solid(0x0162d4),
+        Col::solid(0x019b37),
+        Col::solid(0x469e00),
+        Col::solid(0xdea80b),
+        Col::solid(0xd81617),
+        Col::solid(0x7a7a7a),
+        Col::solid(0x2f2f2f),
+        Col::solid(0x80d1f0),
+        Col::solid(0x0993c1),
+        Col::solid(0xa4a4a4),
+        Col::black(0.14),
+        Col::white(0.7),
+        Col::black(0.05),
+        Col::black(0.14),
+        Col::black(0.14),
+        Col::black(0.06),
+        Col::black(0.078),
+        Col::black(0.156),
+        Col::black(0.052),
+        Col::black(0.26),
+        Col::black(0.156),
+        Col::black(0.468),
+        Col::black(0.039),
+        Col::solid(0x0162d4).alpha(0.15),
+        Col::solid(0x0162d4).alpha(0.35),
+        Col::solid(0x0162d4).alpha(0.55),
+        Col::solid(0xdea80b).alpha(0.2),
+        Col::solid(0xdea80b).alpha(0.35),
+        Col::solid(0x80d1f0).alpha(0.22),
+        Col::solid(0x80d1f0).alpha(0.5),
+        Col::solid(0xf8f8f8).alpha(0.6),
+        Col::black(0.3),
+        Col::black(0.7),
+        Col::white(0.7),
+        Col::solid(0x019b37),
+        Col::solid(0xd81617),
+    ], tracks: &[(0xd9a066, 0xb96f00), (0xc97b63, 0xd4552b), (0xc8b04a, 0x9a8206), (0x9fbe7a, 0x669402), (0x7ab8aa, 0x0b9884), (0x7fafd0, 0x078ccb), (0xaa9cd4, 0x8e69dc), (0xd49bc0, 0xc353a2), (0xe4c493, 0xcf910a), (0xb3b3b3, 0x868686)], ink: 0.75, picked: 0.25 },
 ];
 /// Each color token written in OKLCH, by its name in tokens.json: (name, oklch, wide oklch or "").
 pub const OKLCH: &[(&str, &str, &str)] = &[
@@ -472,7 +533,7 @@ pub const O_HOVER: f32 = 0.9;
 
 // Named text styles (S5, Leo 2026-12-04): size from the type scale, weight, line height in px. GPUI: theme::TS_*
 // with `.text_style()` (kit::TextStyled); screens never set their own leading or weight.
-pub const TS_NAME: TextStyle = TextStyle { size: T_XS, medium: true, lead: 13.0 };
+pub const TS_NAME: TextStyle = TextStyle { size: T_XS, medium: false, lead: 13.0 };
 pub const TS_LABEL: TextStyle = TextStyle { size: T_XS, medium: false, lead: 13.0 };
 pub const TS_CAPTION: TextStyle = TextStyle { size: T_MICRO, medium: false, lead: 13.0 };
 pub const TS_BODY: TextStyle = TextStyle { size: T_XS, medium: false, lead: 16.0 };
@@ -632,6 +693,10 @@ pub fn shadow_pop() -> Vec<BoxShadow> {
 /// --shadow-sheet plus --shadow-sheet-near: a sheet, its wide soft shadow and a tight one at its edge.
 pub fn shadow_sheet() -> Vec<BoxShadow> {
     vec![shadow(SHADOW_SHEET_NEAR), shadow(SHADOW_SHEET)]
+}
+/// A soft shadow cast upward, Apple style: the Detail View over the tracks (Leo 2026-12-04, "maybe shadow here").
+pub fn shadow_up() -> Vec<BoxShadow> {
+    vec![shadow((-1.0, 10.0, 0.18))]
 }
 
 #[cfg(test)]

@@ -65,10 +65,10 @@ impl Timeline {
         self.doc.as_ref().and_then(|d| d.read(cx).song.tracks.iter().find(|t| t.id == id).map(|t| t.name.clone())).unwrap_or_else(|| "The track".into())
     }
     /// What the header of track `id` shows besides its name.
-    pub(super) fn head_of(&self, id: &str, cx: &App) -> Head {
+    pub(in crate::app) fn head_of(&self, id: &str, cx: &App) -> Head {
         let Some(doc) = &self.doc else { return Head::default() };
         let song = &doc.read(cx).song;
-        let Some(t) = song.tracks.iter().find(|t| t.id == id) else { return Head::default() };
+        let Some(t) = song.tracks.iter().chain(song.returns.iter()).find(|t| t.id == id) else { return Head::default() };
         // The groups it sits in, outermost first.
         let mut groups = vec![];
         let mut up = t.parent.clone();
@@ -81,12 +81,16 @@ impl Timeline {
         let members = if t.vca { Some((true, song.tracks.iter().filter(|x| x.vca_of.as_deref() == Some(id)).count())) }
             else if t.group { Some((false, song.tracks.iter().filter(|x| x.parent.as_deref() == Some(id)).count())) } else { None };
         Head {
-            midi: t.midi, takes: t.lanes.len(), members, vca: t.vca, groups, safe: t.safe,
+            midi: t.midi, takes: t.lanes.len(), take: header::take_word(song, t), members, vca: t.vca, groups, safe: t.safe,
             time: t.timebase == "time",
             off: t.off,
             armed: self.mix.read(cx).armed.as_deref() == Some(id),
             can_arm: header::can_arm(t),
-            label: (doc.read(cx).song.tracks.iter().position(|x| x.id == id).unwrap_or(0) + 1).to_string(),
+            // A return's number is its letter (Live's A, B).
+            label: match song.returns.iter().position(|x| x.id == id) {
+                Some(k) => editor_core::mixer::values::return_letter(k),
+                None => (song.tracks.iter().position(|x| x.id == id).unwrap_or(0) + 1).to_string(),
+            },
             mute: t.mute,
             solo: self.mix.read(cx).solo.contains(id),
             cue: { let m = self.mix.read(cx); m.cue_mode.then(|| m.cue.contains(id)) },
@@ -179,8 +183,22 @@ impl Timeline {
             Some(Hit::Name) if dbl => { self.rename_track(&id, window, cx); true }
             Some(Hit::Output) => { self.io_menu_at(&id, false, x, top + dy_of(&self.data.painted, &id, false), window, cx); true }
             Some(Hit::Input) => { self.io_menu_at(&id, true, x, top + dy_of(&self.data.painted, &id, true), window, cx); true }
+            Some(Hit::Take) => {
+                let dy = self.data.painted.lock().unwrap().get(&id).and_then(|p| p.io.take).unwrap_or(header::NAME_DY.0 + 2.0 * header::ROW);
+                self.take_menu_at(&id, top + dy, window, cx);
+                true
+            }
             _ => false,
         }
+    }
+
+    /// A header's take chooser (Leo 2026-12-04, "put takes same as out, with selector"): its menu under it, as Output's.
+    fn take_menu_at(&mut self, id: &str, row_y: f32, window: &mut Window, cx: &mut Context<Self>) {
+        let indent = self.data.painted.lock().unwrap().get(id).map_or(0.0, |p| p.indent);
+        let r = header::io_rect(indent, 0.0);
+        let (ox, oy, _, _) = self.area.get();
+        let at = gpui::point(px(ox + r.0), px(oy + row_y + r.3 + 2.0));
+        self.open_ctx(super::timeline_menu::Ctx::Takes { track: id.to_string() }, at, r.2, window, cx);
     }
 
     /// A header's Output or Input chooser: its menu under it (the right-click menu's Output ▸ / Input ▸ rows).
@@ -206,7 +224,7 @@ impl Timeline {
     pub(super) fn mute_track(&mut self, id: &str, alt: bool, cx: &mut Context<Self>) {
         let Some(doc) = self.doc.clone() else { return };
         let song = doc.read(cx).song.clone();
-        let Some(t) = song.tracks.iter().find(|t| t.id == id) else { return };
+        let Some(t) = song.tracks.iter().chain(song.returns.iter()).find(|t| t.id == id) else { return };
         let (mute, name) = (!t.mute, t.name.clone());
         let ids: Vec<String> = if alt { song.tracks.iter().map(|t| t.id.clone()).collect() } else { mixer::targets(&song, id, &doc.read(cx).selected_tracks(), true) };
         mixer::write_mute(&doc, &ids, mute, cx);

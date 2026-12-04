@@ -32,7 +32,7 @@ impl Timeline {
             if self.ruler_mark_at(x, y, cx).is_some() { return C::ResizeLeftRight; } // a flag or the playhead's triangle
             return C::ResizeUpDown; // the bar numbers: drag down or up to zoom, sideways to scroll
         }
-        if self.in_main(y) { return C::Arrow; }
+        if self.in_pin(y) { return C::Arrow; }
         let Some(slot) = self.slot_at(y) else { return C::Arrow };
         if x < HEADER_W {
             let row = slot.track();

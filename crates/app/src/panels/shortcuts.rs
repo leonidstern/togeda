@@ -37,7 +37,7 @@ impl Render for ShortcutsSheet {
             .child(div().flex_1().min_w_0().child(name.to_string()))
             .child(div().flex_none().max_w(theme::sp(48.)).text_color(theme::c(theme::FG_2)).text_right().child(keys));
         let group = |title: &str, rows: Vec<gpui::Div>| div().flex().flex_col().gap(theme::sp(1.))
-            .child(div().pb(theme::sp(1.)).mb(theme::sp(1.)).border_b_1().border_color(crate::kit::line::edge_color()).font_weight(gpui::FontWeight::MEDIUM).child(title.to_string()))
+            .child(div().pb(theme::sp(1.)).mb(theme::sp(1.)).border_b_1().border_color(crate::kit::line::edge_color()).font_weight(gpui::FontWeight::NORMAL).child(title.to_string()))
             .children(rows);
         // Three columns by length: the longer groups first so none runs far past the others.
         let mut cols: [Vec<gpui::Div>; 3] = Default::default();
@@ -51,7 +51,7 @@ impl Render for ShortcutsSheet {
             cols[c].push(group(menu, rs));
         }
         let mouse = div().flex().flex_col().gap(theme::sp(1.))
-            .child(div().pb(theme::sp(1.)).mb(theme::sp(1.)).border_b_1().border_color(crate::kit::line::edge_color()).font_weight(gpui::FontWeight::MEDIUM).child("Mouse"))
+            .child(div().pb(theme::sp(1.)).mb(theme::sp(1.)).border_b_1().border_color(crate::kit::line::edge_color()).font_weight(gpui::FontWeight::NORMAL).child("Mouse"))
             .children(editor_core::shortcuts::GESTURES.iter().map(|(what, how)| div().flex().items_baseline().gap(theme::sp(3.))
                 .child(div().w(px(theme::P_PANEL)).flex_none().child(what.to_string()))
                 .child(div().flex_1().min_w_0().text_color(theme::c(theme::FG_2)).child(mac_symbols(how)))));

@@ -181,7 +181,7 @@ const SIDE_W: f32 = crate::kit::theme::P_PANEL_SM;
 const LABEL_W: f32 = crate::kit::theme::P_LABEL;
 /// A slot in the row (pick 2): 3 cells of 28, the value's box at its right edge.
 const SLOT_W: f32 = crate::kit::theme::P_FIELD;
-const SLOT_BOX: f32 = 44.0;
+const SLOT_BOX: f32 = 42.0; // hugs "4.0.0" in 11 pt with its insets (Leo 2026-12-04, "smaller pills")
 
 pub struct RollView {
     doc: Entity<Doc>,
@@ -219,6 +219,8 @@ pub struct RollView {
     notes_menu: Option<(f32, f32)>,
     /// The Notes inspector's fields (Bitwig's): the selected notes' values, typed.
     fields: Vec<(Field, Entity<TextField>)>,
+    /// The lane corner's field under the keys (lane corner pick 1): the selected notes' value in the first lane, typed.
+    lane_field: Entity<TextField>,
     /// Where the canvas was last painted: its origin in window px and the geometry of that frame.
     placed: Rc<RefCell<((f32, f32), Geom)>>,
     /// The app, which plays the notes a click sounds on the clip's instrument (None in tests and shots).
@@ -259,7 +261,7 @@ mod hear_tests {
 impl RollView {
     pub fn new(doc: Entity<Doc>, cx: &mut Context<Self>) -> RollView {
         cx.subscribe(&doc, |_, _, _: &DocEvent, cx| cx.notify()).detach();
-        let fields: Vec<(Field, Entity<TextField>)> = FIELDS.iter().map(|f| (*f, cx.new(|cx| TextField::number(cx).light()))).collect();
+        let fields: Vec<(Field, Entity<TextField>)> = FIELDS.iter().map(|f| (*f, cx.new(|cx| TextField::number(cx).light().sm()))).collect();
         for (f, e) in &fields {
             let f = *f;
             cx.subscribe(e, move |this: &mut RollView, _, ev: &FieldEvent, cx| {
@@ -267,7 +269,7 @@ impl RollView {
                 cx.notify();
             }).detach();
         }
-        let cfields: Vec<(CF, Entity<TextField>)> = CF_ALL.iter().map(|f| (*f, cx.new(|cx| TextField::number(cx).light()))).collect();
+        let cfields: Vec<(CF, Entity<TextField>)> = CF_ALL.iter().map(|f| (*f, cx.new(|cx| TextField::number(cx).light().sm()))).collect();
         for (f, e) in &cfields {
             let f = *f;
             cx.subscribe(e, move |this: &mut RollView, _, ev: &FieldEvent, cx| {
@@ -276,11 +278,16 @@ impl RollView {
                 cx.notify();
             }).detach();
         }
+        let lane_field = cx.new(|cx| TextField::number(cx).light().sm());
+        cx.subscribe(&lane_field, |this: &mut RollView, _, ev: &FieldEvent, cx| {
+            if let FieldEvent::Submit(t) = ev { this.lane_typed(t, cx); }
+            cx.notify();
+        }).detach();
         // A note, stem, controller or box drag: no command in its middle; Esc leaves the notes as they were.
         crate::drags::watch(cx, |r: &RollView, _| r.drag.is_some(), |r, _| { r.drag = None; r.draft.clear(); r.cc_draft = None; });
         RollView {
             doc, focus: cx.focus_handle(), clip: None, sel: BTreeSet::new(), prefs: Prefs::default(), view: Rc::new(RefCell::new(View::default())),
-            drag: None, draft: vec![], draw: false, tab: Tab::Settings, cfields, cshown: None, mix: None, last_len: 0.0, info: String::new(), said: String::new(), cursor: gpui::CursorStyle::Arrow, ptr: None, cc_draft: None, menu: None, notes_menu: None, fields, placed: Rc::new(RefCell::new(((0.0, 0.0), Geom::default()))), live: None, heard: None, heard_n: 0, zoom_back: vec![], step_at: None, chord: false, bar: None,
+            drag: None, draft: vec![], draw: false, tab: Tab::Settings, cfields, cshown: None, mix: None, last_len: 0.0, info: String::new(), said: String::new(), cursor: gpui::CursorStyle::Arrow, ptr: None, cc_draft: None, menu: None, notes_menu: None, fields, lane_field, placed: Rc::new(RefCell::new(((0.0, 0.0), Geom::default()))), live: None, heard: None, heard_n: 0, zoom_back: vec![], step_at: None, chord: false, bar: None,
             #[cfg(test)]
             sent: vec![],
         }
@@ -478,6 +485,22 @@ impl RollView {
         let t = if mixed { "Mixed".to_string() } else { t };
         if let Some((_, e)) = self.fields.iter().find(|(x, _)| *x == f) { e.update(cx, |e, cx| e.set_text(t, cx)); }
     }
+    /// A value typed in the lane corner's field goes to every selected note in the first lane shown (Velocity or
+    /// Chance), one undo step through the same write as a stem drag.
+    pub fn lane_typed(&mut self, text: &str, cx: &mut Context<Self>) {
+        let Some(d) = self.data(cx) else { return };
+        let Some(Shown::Note(lane)) = self.prefs.lanes.first().cloned() else { return };
+        let picked = self.selected_notes(&d);
+        match lane_set(lane, &picked, text) {
+            Some(put) => { self.write(lane_undo(lane), put, vec![], cx); }
+            None => self.info = format!("{}: not changed", Shown::Note(lane).name()),
+        }
+        let Some(d) = self.data(cx) else { return }; // as written
+        let t = corner_words(lane, d.notes.iter().filter(|n| self.sel.contains(&n.id)));
+        self.lane_field.update(cx, |e, cx| e.set_text(t, cx));
+    }
+    /// Shows a lane under the notes (tests and shots).
+    pub fn show_lane(&mut self, l: Shown) { self.prefs.lanes = vec![l]; }
     fn selected_notes(&self, d: &ClipData) -> Vec<Note> { d.notes.iter().filter(|n| self.sel.contains(&n.id)).cloned().collect() }
     fn delete_selected(&mut self, cx: &mut Context<Self>) {
         let ids: Vec<String> = self.sel.iter().cloned().collect();
@@ -1263,7 +1286,7 @@ impl RollView {
         let me = cx.entity().downgrade();
         let cur = self.prefs.lanes.clone();
         let has = |l: &Shown| match l {
-            Shown::Note(Lane::Velocity) => !d.notes.is_empty(),
+            Shown::Note(Lane::Velocity) => false, // every note has one: a dot there says nothing (Leo 2026-12-04, pin 100)
             Shown::Note(Lane::Chance) => d.notes.iter().any(|n| n.c.is_some_and(|c| c < 1.0)),
             Shown::Cc(id) => d.cc.get(id).is_some_and(|p| !p.is_empty()),
         };
@@ -1275,7 +1298,7 @@ impl RollView {
                 .text_size(px(theme::T_XS)).hover(|s| s.opacity(theme::O_HOVER))
                 .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                 .child(label)
-                .when(dot, |b| b.child(div().size(theme::sp(1.)).flex_none().rounded(theme::round(4.)).bg(theme::c(if on { theme::WHITE } else { theme::FG_2 }))))
+                .when(dot, |b| b.child(div().size(theme::sp(1.)).flex_none().rounded(theme::round(4.)).bg(theme::c(if on { theme::ON_ACCENT } else { theme::FG_2 }))))
         };
         let extra = cur.iter().find(|l| !BAR_LANES.contains(&l.id().as_str())).cloned();
         // The readout: the selected notes' value in the first lane shown, "Mixed" when they differ; a drag's value wins.
@@ -1402,6 +1425,7 @@ impl Render for RollView {
         // shrink in a short roll), so it moves with the grid as the Detail View's edge is dragged.
         let (lane_pref, row, n) = (self.prefs.lane_h, self.prefs.row, self.prefs.lanes.len());
         let lane_bar = pin::pin_at(self.lane_bar(&d, cx), LANE_BAR, move |h| bar_top(h, lane_pref, row, n));
+        let corner = self.corner(&d, window, cx).map(|c| pin::pin_at(c, theme::H_CTL_SM, move |h| corner_top(h, lane_pref, row, n)));
         // The lanes' menus (a lane's name, More ▾) and the notes' right-click menu: the Mac's own in the Mac app.
         if crate::kit::menu::native(cx) {
             if let Some((at, pos)) = self.menu.take() { let items = self.lane_menu(at, &d, cx); crate::kit::menu::pop_after(items, pos, 0., window, cx); }
@@ -1472,6 +1496,7 @@ impl Render for RollView {
                         )
                         .size_full(),
                     )
+                    .children(corner)
                     .child(lane_bar),
             ))
             .children(menu)
@@ -1519,6 +1544,23 @@ impl RollView {
 }
 
 impl RollView {
+    /// The lane corner's field (lane corner pick 1), under the keys on the first lane's middle line: the selected
+    /// notes' value there, "–" where they differ. None on a controller lane or with no note selected.
+    fn corner(&mut self, d: &ClipData, window: &mut Window, cx: &mut Context<Self>) -> Option<gpui::Div> {
+        let Some(Shown::Note(lane)) = self.prefs.lanes.first().cloned() else { return None };
+        // with nothing selected the field is left out and the middle label shows (Leo 2026-12-04, "what is this grey square")
+        if self.sel.is_empty() && self.held_value().is_none() { return None; }
+        let text = match self.held_value() { Some((_, v)) => v, None => corner_words(lane, d.notes.iter().filter(|n| self.sel.contains(&n.id))) };
+        let e = self.lane_field.clone();
+        if !e.read(cx).focus_handle(cx).is_focused(window) && e.read(cx).text() != text { e.update(cx, |e, cx| e.set_text(text, cx)); }
+        let kw = if d.pads.is_some() { PAD_KEYS } else { KEYS };
+        Some(div().w_full().h(px(theme::H_CTL_SM)).flex().pl(px(paint::CORNER_INSET))
+            .child(div().id("roll-lane-value").w(px(kw - 1.0 - 2.0 * paint::CORNER_INSET)).flex_none()
+                .aria_label(SharedString::from(format!("{} of the selected notes", Shown::Note(lane).name())))
+                // the roll takes the focus on a press: the field keeps it
+                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                .child(e)))
+    }
     /// The value a lane drag holds now, as its note shows it (pick 5): the grabbed note's velocity or chance.
     fn held_value(&self) -> Option<(String, String)> {
         let Some(Drag::Stem { lane, grab, .. }) = &self.drag else { return None };
@@ -1542,6 +1584,100 @@ pub fn lane_readout<'a>(lane: Lane, mut picked: impl Iterator<Item = &'a Note>) 
     let first = picked.next()?;
     let k = key(first);
     Some(if picked.all(|n| key(n) == k) { lane_words(lane, first) } else { "Mixed".into() })
+}
+
+/// The lane corner's field top in a roll `h` px tall (roll px): centered on the first lane's middle line, the canvas's
+/// own sums; NaN while the lanes are closed or too short for it.
+fn corner_top(h: f32, pref: f32, row: f32, n: usize) -> f32 {
+    let lanes = lanes_shown(h, n);
+    if lanes == 0 { return f32::NAN; }
+    let lane_h = clamp_lane(pref, h, row, lanes);
+    if !paint::corner_field(lane_h) { return f32::NAN; }
+    let ly = h - LANE_BAR - lanes as f32 * (lane_h + 1.0) + 1.0;
+    (ly + lane_h - 4.0 - (lane_h - 10.0) * 0.5).round() - theme::H_CTL_SM / 2.0
+}
+
+/// What the lane corner's field shows for the selected notes: their value, "–" when they differ, empty with none.
+pub fn corner_words<'a>(lane: Lane, picked: impl Iterator<Item = &'a Note>) -> String {
+    match lane_readout(lane, picked) { None => String::new(), Some(w) if w == "Mixed" => "\u{2013}".into(), Some(w) => w }
+}
+
+/// A value typed in the lane corner (Velocity 1-127, Chance 0-100, "%" allowed) for every selected note, read and
+/// clamped as the row's typed fields read it. None when it doesn't read or changes nothing.
+pub fn lane_set(lane: Lane, picked: &[Note], text: &str) -> Option<Vec<Note>> {
+    let f = match lane { Lane::Velocity => Field::Velocity, Lane::Chance => Field::Chance };
+    inspect::typed(f, picked, text, Bars { shift: 0.0, tpb: 1.0, beat: 1.0 }).map(|(_, put)| put)
+}
+/// The undo step's name: the stem drag's.
+fn lane_undo(lane: Lane) -> &'static str { if lane == Lane::Chance { "Set Chance" } else { "Set Velocity" } }
+
+#[cfg(test)]
+mod lane_corner_tests {
+    use super::*;
+    fn n(id: &str, v: i64, c: Option<f64>) -> Note { Note { id: id.into(), p: 60, t: 0.0, d: 240.0, v, lk: false, c, r: None, off: false, op: None } }
+
+    #[test]
+    fn the_corner_shows_one_value_a_dash_when_mixed_and_nothing_with_none() {
+        let one = [n("a", 96, None)];
+        assert_eq!(corner_words(Lane::Velocity, one.iter()), "96");
+        let two = [n("a", 96, None), n("b", 40, Some(0.5))];
+        assert_eq!(corner_words(Lane::Velocity, two.iter()), "\u{2013}");
+        assert_eq!(corner_words(Lane::Chance, two.iter()), "\u{2013}");
+        assert_eq!(corner_words(Lane::Velocity, [].iter()), "");
+    }
+
+    #[test]
+    fn a_typed_value_goes_to_one_note_or_to_every_selected_note() {
+        // one note
+        let put = lane_set(Lane::Velocity, &[n("a", 96, None)], "110").expect("changed");
+        assert_eq!(put.iter().map(|n| n.v).collect::<Vec<_>>(), vec![110]);
+        // mixed: every note takes the value, clamped to 1-127
+        let two = [n("a", 96, None), n("b", 40, Some(0.5))];
+        assert_eq!(lane_set(Lane::Velocity, &two, "64").unwrap().iter().map(|n| n.v).collect::<Vec<_>>(), vec![64, 64]);
+        assert_eq!(lane_set(Lane::Velocity, &two, "300").unwrap().iter().map(|n| n.v).collect::<Vec<_>>(), vec![127, 127]);
+        // Chance in percent, 100 % stored as none
+        let c = lane_set(Lane::Chance, &two, "25%").unwrap();
+        assert_eq!(c.iter().map(|n| n.c).collect::<Vec<_>>(), vec![Some(0.25), Some(0.25)]);
+        assert_eq!(lane_set(Lane::Chance, &two, "100").unwrap().iter().map(|n| n.c).collect::<Vec<_>>(), vec![None, None]);
+        // the dash, words, nothing selected or no change: nothing written
+        assert!(lane_set(Lane::Velocity, &two, "\u{2013}").is_none());
+        assert!(lane_set(Lane::Velocity, &[], "64").is_none());
+        assert!(lane_set(Lane::Velocity, &[n("a", 64, None)], "64").is_none());
+    }
+
+    /// Typed in the roll: every selected note takes the value in one undo step, and Undo brings back each note's own.
+    #[gpui::test]
+    fn the_corner_field_sets_the_selected_notes_in_one_undo_step(cx: &mut gpui::TestAppContext) {
+        use gpui::AppContext as _;
+        let dir = tempfile::tempdir().unwrap();
+        let file = crate::fixture::make_project(dir.path(), "Corner").unwrap().togeda;
+        let doc = cx.new(|_| crate::panels::Doc::open(&file, "ben").unwrap());
+        let mut clip = None;
+        doc.update(cx, |d, cx| d.write("Add MIDI Clip", cx, |e| {
+            let track = e.add_midi_track("Keys", None, None);
+            clip = e.add_midi_clip(&track, 0.0, 4.0 * PPQ * 4.0, None, &[(60, 0.0, PPQ, 90), (64, PPQ, PPQ, 50), (67, 2.0 * PPQ, PPQ, 30)], None, false);
+        }));
+        let (roll, cx) = cx.add_window_view(|_, cx| RollView::new(doc.clone(), cx));
+        roll.update(cx, |r, cx| { r.set_clip(clip.clone(), cx); r.show_lane(Shown::Note(Lane::Velocity)); });
+        cx.run_until_parked();
+        let c = clip.clone().unwrap();
+        let vels = |cx: &mut gpui::VisualTestContext| {
+            let mut v: Vec<(i64, i64)> = doc.read_with(cx, |d, _| d.song.clips.iter().find(|x| x.id == c).unwrap().notes.clone().unwrap_or_default().iter().map(|n| (n.p, n.v)).collect());
+            v.sort();
+            v
+        };
+        let id_of = |p: i64, cx: &mut gpui::VisualTestContext| doc.read_with(cx, |d, _| d.song.clips.iter().find(|x| x.id == c).unwrap().notes.clone().unwrap().iter().find(|n| n.p == p).unwrap().id.clone());
+        // one note
+        let a = id_of(60, cx);
+        roll.update(cx, |r, cx| { r.select([a]); r.lane_typed("100", cx); });
+        assert_eq!(vels(cx), vec![(60, 100), (64, 50), (67, 30)]);
+        // two notes with different values
+        let (b, d2) = (id_of(64, cx), id_of(67, cx));
+        roll.update(cx, |r, cx| { r.select([b, d2]); r.lane_typed("77", cx); });
+        assert_eq!(vels(cx), vec![(60, 100), (64, 77), (67, 77)]);
+        doc.update(cx, |d, cx| d.undo(cx));
+        assert_eq!(vels(cx), vec![(60, 100), (64, 50), (67, 30)], "one undo step brings back both");
+    }
 }
 
 /// What the corner says for a Fold.

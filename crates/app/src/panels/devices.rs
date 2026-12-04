@@ -1114,7 +1114,7 @@ impl DevicePanel {
         let total = self.lib.as_ref().map_or(0, |l| l.read(cx).plugins.len());
         let (kept, rest) = self.offered(cx);
         let inn = |p: &PluginDesc| (0..editor_core::presets::COLLECTIONS.len()).filter(|i| self.colls.has(&p.vendor, &p.name, *i)).collect::<Vec<_>>();
-        let head = |s: &'static str| div().px(theme::sp(1.5)).pt(theme::sp(1.)).pb(theme::sp(0.5)).text_size(px(theme::T_MICRO)).font_weight(FontWeight::MEDIUM)
+        let head = |s: &'static str| div().px(theme::sp(1.5)).pt(theme::sp(1.)).pb(theme::sp(0.5)).text_size(px(theme::T_MICRO)).font_weight(FontWeight::NORMAL)
             .text_color(theme::c(theme::FG_3)).child(s).into_any_element();
         let option = |p: PluginDesc, cx: &mut Context<Self>| {
             let q = p.clone();
@@ -1222,7 +1222,7 @@ impl DevicePanel {
         let rid = id.clone();
         let name_el = match naming {
             Some(f) => div().flex_1().min_w_0().child(f).into_any_element(),
-            None => div().id(SharedString::from(format!("fx-rack-name-{id}"))).flex_1().min_w_0().text_size(px(theme::T_XS)).font_weight(FontWeight::MEDIUM).child(name.clone())
+            None => div().id(SharedString::from(format!("fx-rack-name-{id}"))).flex_1().min_w_0().text_size(px(theme::T_XS)).font_weight(FontWeight::NORMAL).child(name.clone())
                 .on_click(cx.listener(move |p, ev: &gpui::ClickEvent, w, cx| if ev.click_count() == 2 { cx.stop_propagation(); p.rename(&rid, w, cx) })).into_any_element(),
         };
         let title = div().id(SharedString::from(format!("fx-title-{unit}"))).flex().flex_none().flex_wrap().items_center().gap_x(theme::sp(1.)).pr(theme::sp(0.5))

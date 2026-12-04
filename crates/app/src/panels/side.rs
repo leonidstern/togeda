@@ -173,7 +173,7 @@ pub fn message(id: impl Into<gpui::ElementId>, m: &Msg, me: &str) -> gpui::State
         ))
         .child(
             div().flex().items_center().gap(theme::sp(1.5)).min_h(theme::sp(4.))
-                .when(!m.mine, |d| d.child(div().min_w_0().font_weight(FontWeight::MEDIUM).child(author_name(&m.author))))
+                .when(!m.mine, |d| d.child(div().min_w_0().font_weight(FontWeight::NORMAL).child(author_name(&m.author))))
                 .when(m.mine, |d| d.child(div().flex_1()))
                 .child(div().flex_none().text_size(px(theme::T_XS)).text_color(theme::c(theme::FG_2)).child(chat_clock(m.at)))
                 .when(m.answered, |d| d.child(div().id("answered").aria_label("Answered").text_size(px(theme::T_XS)).text_color(theme::c(theme::FG)).child("✓")))
@@ -185,7 +185,7 @@ pub fn message(id: impl Into<gpui::ElementId>, m: &Msg, me: &str) -> gpui::State
             d.child(div().pl(theme::sp(1.5)).border_l_1().border_color(theme::c(theme::FG_3)).text_size(px(theme::T_XS)).text_color(theme::c(theme::FG_2)) // ds-ok: a quote's bar, words' color
                 // One line: the quoted words end in "…" inside the card (design-system rule 7), never past its edge.
                 .child(div().flex().min_w_0().gap_x(theme::sp(1.))
-                    .child(div().flex_none().font_weight(FontWeight::MEDIUM).text_color(theme::c(theme::FG)).child(who))
+                    .child(div().flex_none().font_weight(FontWeight::NORMAL).text_color(theme::c(theme::FG)).child(who))
                     .child(div().flex_1().min_w_0().truncate().child(q))))
         })
         .child(div().text_size(px(theme::T_BASE)).child(with_mentions(&m.body, &m.mentions)))
@@ -607,7 +607,7 @@ impl SidePanel {
             _ => None,
         };
         div().id("side-head").flex().items_center().gap(theme::sp(1.5)).flex_none().pt(px(theme::INSET_PANEL)).px(px(theme::INSET_PANEL)).mb(theme::sp(1.5))
-            .child(div().flex_1().min_w_0().text_size(px(theme::T_BASE)).font_weight(FontWeight::MEDIUM).child(title))
+            .child(div().flex_1().min_w_0().text_size(px(theme::T_BASE)).font_weight(FontWeight::NORMAL).child(title))
             .children(extra)
             .child(button("side-close", Icon::Close, "Close", false, false).on_click(cx.listener(|_, _, _, cx| cx.emit(SideClose))))
             .into_any_element()
@@ -679,7 +679,7 @@ impl SidePanel {
         let doc = self.doc.clone();
         Some(div().flex().items_center().gap(theme::sp(1.5)).mx(theme::sp(2.5)).mb(theme::sp(1.)).px(theme::sp(2.)).h(px(theme::H_CTL_SM)).flex_none()
             .rounded(px(theme::R2)).bg(theme::c(theme::FILL_2)).text_size(px(theme::T_XS))
-            .child(div().min_w_0().flex_shrink(1.).truncate().font_weight(FontWeight::MEDIUM).text_color(theme::c(theme::FG)).child(format!("Only {name}")))
+            .child(div().min_w_0().flex_shrink(1.).truncate().font_weight(FontWeight::NORMAL).text_color(theme::c(theme::FG)).child(format!("Only {name}")))
             .child(div().flex_none().whitespace_nowrap().text_color(theme::c(theme::FG_2)).child(format!("{shown} of {total}")))
             .child(div().flex_1())
             .child(crate::info::tip(div().id("narrow-off").px(theme::sp(1.)).rounded(px(theme::R1)).text_color(theme::c(theme::FG)).hover(|s| s.bg(theme::c(theme::FILL_3))).child("×"), "Show the whole project's Chat again")

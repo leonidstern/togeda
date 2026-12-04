@@ -696,11 +696,11 @@ impl DevicePanel {
             // With the preset under it, the name keeps one line ending in "…" (design-system rule 7); else the whole name wraps.
             .map(|d| match sub {
                 Some(sub) => d.child(div().flex_1().min_w_0().flex().flex_col().py(px(theme::LINE_W))
-                    .child(div().min_w_0().whitespace_nowrap().overflow_hidden().text_ellipsis().text_size(px(theme::T_XS)).line_height(px(crate::panels::devices::LEAD_XS)).font_weight(FontWeight::MEDIUM).child(name.clone()))
+                    .child(div().min_w_0().whitespace_nowrap().overflow_hidden().text_ellipsis().text_size(px(theme::T_XS)).line_height(px(crate::panels::devices::LEAD_XS)).font_weight(FontWeight::NORMAL).child(name.clone()))
                     .child(div().ml(-theme::sp(1.)).child(sub))),
                 // A narrow card's name keeps one line too (rule 7): "CLA-76" never breaks at its hyphen.
-                None if narrow => d.child(div().flex_1().min_w_0().whitespace_nowrap().overflow_hidden().text_ellipsis().text_size(px(theme::T_XS)).line_height(px(crate::panels::devices::LEAD_XS)).font_weight(FontWeight::MEDIUM).py(theme::sp(0.5)).child(name.clone())),
-                None => d.child(div().flex_1().min_w_0().text_size(px(theme::T_XS)).line_height(px(crate::panels::devices::LEAD_XS)).font_weight(FontWeight::MEDIUM).py(theme::sp(0.5)).child(name.clone())),
+                None if narrow => d.child(div().flex_1().min_w_0().whitespace_nowrap().overflow_hidden().text_ellipsis().text_size(px(theme::T_XS)).line_height(px(crate::panels::devices::LEAD_XS)).font_weight(FontWeight::NORMAL).py(theme::sp(0.5)).child(name.clone())),
+                None => d.child(div().flex_1().min_w_0().text_size(px(theme::T_XS)).line_height(px(crate::panels::devices::LEAD_XS)).font_weight(FontWeight::NORMAL).py(theme::sp(0.5)).child(name.clone())),
             })
             .children(mark)
             .when(!on, |d| d.child(chip("Off")))

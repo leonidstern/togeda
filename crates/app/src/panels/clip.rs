@@ -20,8 +20,10 @@ use std::sync::Arc;
 const WARP_W: f32 = crate::kit::theme::P_PANEL_SM; // the warp column
 const FX_W: f32 = crate::kit::theme::P_PANEL_SM;
 const LABEL_W: f32 = crate::kit::theme::P_LABEL;
-const FIELD_W: f32 = crate::kit::theme::P_FIELD;
 const NUM_W: f32 = crate::kit::theme::P_NUM;
+/// The Clip row's value pills hug their words, as the loop fields (50) (Leo 2026-12-04, "smaller pills").
+const ROW_W: f32 = 50.0; // ds-ok: the loop field's width
+const ROW_NUM_W: f32 = 40.0; // ds-ok: a 3-digit number in 11 pt
 
 /// What the Clip FX column shows, from the timeline's Render with Plug-in (app/timeline_process.rs).
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -87,7 +89,7 @@ impl Task {
 impl ClipPanel {
     pub fn new(doc: Entity<Doc>, mix: Entity<Mix>, cx: &mut Context<Self>) -> Self {
         let mut subs = vec![cx.observe(&doc, |_, _, cx| cx.notify())];
-        let fields: Vec<_> = ALL.iter().map(|&f| (f, cx.new(|cx| TextField::number(cx).light()))).collect();
+        let fields: Vec<_> = ALL.iter().map(|&f| (f, cx.new(|cx| TextField::number(cx).light().sm()))).collect();
         for (f, e) in &fields {
             let f = *f;
             subs.push(cx.subscribe(e, move |this: &mut Self, _, ev: &FieldEvent, cx| match ev {
@@ -437,7 +439,7 @@ impl Render for ClipPanel {
         }));
         let shape = match (&fades.sin, &fades.sout) { (Shape::Lin, Shape::Lin) => "lin", (Shape::Eqp, Shape::Eqp) => "eqp", _ => "curve" };
         let me2 = me.clone();
-        let shape_sel = Select::new("fade-shape", shape).width(NUM_W * 2.0)
+        let shape_sel = Select::new("fade-shape", shape).width(NUM_W * 2.0).small()
             .option("eqp", "Equal Power").option("lin", "Linear").when(shape == "curve", |s| s.option("curve", "Curved"))
             .on_change(move |v, _, cx| {
                 let sh = match v.as_ref() { "eqp" => Shape::Eqp, "lin" => Shape::Lin, _ => return };
@@ -454,7 +456,7 @@ impl Render for ClipPanel {
         let has_audio = c.blob.is_some();
         let mode = c.warp.as_ref().map(|w| w.mode.clone()).unwrap_or_else(|| "complex".into());
         let me4 = me.clone();
-        let mode_sel = Select::new("warp-mode", SharedString::from(mode)).width(NUM_W * 2.0).disabled(!has_audio)
+        let mode_sel = Select::new("warp-mode", SharedString::from(mode)).width(NUM_W * 2.0).small().disabled(!has_audio)
             .option("beats", "Beats").option("repitch", "Re-Pitch").option("complex", "Complex")
             .on_change(move |v, _, cx| {
                 let m = v.to_string();
@@ -465,7 +467,7 @@ impl Render for ClipPanel {
         let many = self.group(cx).len();
         let sep = || div().flex_none().w(px(theme::LINE_W)).h(px(theme::H_CTL_XS)).bg(theme::c(theme::FILL_3));
         let slot = |s: &'static str, e: Entity<TextField>, w: f32| div().flex().flex_none().items_center().gap(theme::sp(1.))
-            .child(div().whitespace_nowrap().text_color(theme::c(theme::FG_3)).child(s)).child(boxed(e, w));
+            .child(div().whitespace_nowrap().text_color(theme::c(theme::FG_3)).child(s.to_string())).child(boxed(e, w));
         // The clip's half (pick 9): Start and Length, then Warp's state, always in sight (a folded Warp hid it).
         let warp_btn = Push::new("clip-warp", "Warp").small().tone(if warp_on { Tone::Lit } else { Tone::Plain }).disabled(!has_audio)
             .on_click(on(&me, Box::new(move |p, c, cx| {
@@ -480,11 +482,11 @@ impl Render for ClipPanel {
                 if !all.is_empty() { p.write(if on { "Warp On" } else { "Warp Off" }, cx, move |e| for (id, w) in all { e.set_warp(&id, &w, None); }); }
             })));
         let clip_half = div().flex().flex_none().items_center().gap(theme::sp(2.))
-            .child(slot("Start", self.field(F::Start), FIELD_W))
-            .child(slot("Length", self.field(F::Length), FIELD_W))
+            .child(slot("Start", self.field(F::Start), ROW_W))
+            .child(slot("Length", self.field(F::Length), ROW_W))
             .child(sep())
             .child(warp_btn).child(mode_sel)
-            .child(slot("Seg. BPM", self.field(F::Bpm), NUM_W))
+            .child(slot("Seg. BPM", self.field(F::Bpm), ROW_NUM_W))
             .child(Push::new("bpm-half", "÷2").small().disabled(!has_audio || bpm / 2.0 < 20.0).on_click(on(&me, Box::new(move |p, c, cx| p.seg_bpm(c, bpm / 2.0, cx)))))
             .child(Push::new("bpm-double", "×2").small().disabled(!has_audio || bpm * 2.0 > 999.0).on_click(on(&me, Box::new(move |p, c, cx| p.seg_bpm(c, bpm * 2.0, cx)))));
         let task = self.task;
@@ -496,8 +498,8 @@ impl Render for ClipPanel {
         let long = c.wb.is_none() && song.files.iter().find(|f| Some(&f.hash) == c.blob.as_ref()).is_some_and(|f| f.frames / song.rate.max(1.0) > editor_core::warp_plan::LOOP_SECONDS);
         let task_half: gpui::AnyElement = match task {
             Task::Gain => div().flex().flex_none().flex_wrap().items_center().gap(theme::sp(2.))
-                .child(slot("Gain", self.field(F::Gain), NUM_W)).child(steps)
-                .child(slot("Fade In", self.field(F::FadeIn), NUM_W)).child(slot("Fade Out", self.field(F::FadeOut), NUM_W)).child(shape_sel)
+                .child(slot("Gain", self.field(F::Gain), ROW_NUM_W)).child(steps)
+                .child(slot("Fade In", self.field(F::FadeIn), ROW_NUM_W)).child(slot("Fade Out", self.field(F::FadeOut), ROW_NUM_W)).child(shape_sel)
                 .child(Push::new("clip-loop", "Loop").small().tone(if c.ml.is_some() { Tone::Lit } else { Tone::Plain })
                     .disabled(!has_audio || c.lock).info("Loop: drag the clip's end and its audio plays again and again")
                     .on_click(on(&me, Box::new(move |p, c, cx| p.toggle_loop(c, cx)))))

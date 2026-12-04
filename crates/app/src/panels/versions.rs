@@ -169,7 +169,7 @@ impl VersionsPanel {
             Ask::Save | Ask::Rename(_) => {
                 let (title, ok) = if *ask == Ask::Save { ("Save Version", "Save") } else { ("Rename Version", "Rename") };
                 strip
-                    .child(div().font_weight(FontWeight::MEDIUM).child(title))
+                    .child(div().font_weight(FontWeight::NORMAL).child(title))
                     .child(self.field.clone())
                     .child(div().flex().gap(theme::sp(1.5)).justify_end().child(cancel)
                         .child(Push::new("ver-ok", ok).small().tone(Tone::Main).on_click(cx.listener(|p, _, _, cx| { let t = p.field.read(cx).text().to_string(); p.answer_name(t, cx) }))))
@@ -291,7 +291,7 @@ impl Render for VersionsPanel {
             });
             div().id(("version", i)).flex().flex_col().gap(theme::sp(1.)).px(theme::sp(2.)).py(theme::sp(2.)).rounded(px(theme::R2)).bg(theme::c(theme::FILL_2))
                 .when(on, |d| d.border_1().border_color(crate::kit::line::outline()))
-                .child(div().font_weight(FontWeight::MEDIUM).child(title))
+                .child(div().font_weight(FontWeight::NORMAL).child(title))
                 .when(!line.is_empty(), |d| d.child(div().text_size(px(theme::T_XS)).text_color(theme::c(theme::FG_2)).child(line)))
                 .child(div().flex().flex_wrap().items_center().justify_end().gap(theme::sp(1.5))
                     .children(listen)

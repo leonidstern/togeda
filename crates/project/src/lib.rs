@@ -64,8 +64,12 @@ pub const KEPT: [i64; 10] = [0, 1, 2, 4, 5, 6, 7, 8, 10, 11];
 /// The color index the n-th new track takes.
 pub fn next_color(n: usize) -> i64 { KEPT[n % KEPT.len()] }
 
-#[derive(Debug, Clone)]
-pub struct Project { pub name: String, pub bpm: f64, pub tracks: Vec<Track> }
+#[derive(Debug, Clone, Default)]
+pub struct Project {
+    pub name: String, pub bpm: f64, pub tracks: Vec<Track>,
+    /// The return tracks (A to D), in order: rows pinned above Main at the foot of the arrangement, with no clips.
+    pub returns: Vec<Track>,
+}
 #[derive(Debug, Clone, Default)]
 pub struct Track {
     pub id: String, pub name: String, pub color: u32, pub midi: bool,
@@ -244,7 +248,8 @@ impl Song {
             t.clips.sort_by(by_start);
             for l in &mut t.lanes { l.clips.sort_by(by_start); }
         }
-        Project { name: self.name.clone(), bpm: self.bpm, tracks }
+        let returns = self.returns.iter().map(|t| Track { id: t.id.clone(), name: t.name.clone(), color: PALETTE[t.color.rem_euclid(12) as usize], ..Default::default() }).collect();
+        Project { name: self.name.clone(), bpm: self.bpm, tracks, returns }
     }
 }
 
@@ -269,7 +274,7 @@ pub fn synthetic(tracks: usize, clips_per_track: usize) -> Project {
         }).collect();
         Track { id: format!("t{i}"), name: format!("Track {}", i + 1), color: PALETTE[i % 12], midi, clips, lanes: vec![], comp: vec![], ..Default::default() }
     }).collect();
-    Project { name: "Synthetic".into(), bpm: 124.0, tracks }
+    Project { name: "Synthetic".into(), bpm: 124.0, tracks, returns: vec![] }
 }
 
 /// Waveform summary (peaks-v1, "PKS1", little-endian; native/include/daw/media.h).

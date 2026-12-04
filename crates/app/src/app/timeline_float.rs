@@ -80,7 +80,7 @@ impl Timeline {
                 .on_mouse_down(gpui::MouseButton::Left, move |ev, _, cx| {
                     m1.update(cx, |t, cx| { t.float.drag = Some((f32::from(ev.position.x), f32::from(ev.position.y), at)); cx.notify(); }).ok();
                 })
-                .child(div().flex_1().font_weight(gpui::FontWeight::MEDIUM).child(title))
+                .child(div().flex_1().font_weight(gpui::FontWeight::NORMAL).child(title))
                 .child(Push::new("float-close", "Close").small().on_click(move |_, _, cx| { m2.update(cx, |t, cx| close(t, cx)).ok(); })))
             .child(body);
         gpui::deferred(gpui::anchored().position(gpui::point(px(at.0), px(at.1))).child(panel)).into_any_element()

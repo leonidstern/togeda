@@ -16,14 +16,14 @@ use crate::panels::browser::FileFrom;
 pub struct Where { pub onto: Option<String>, pub after: Option<String>, pub tick: f64, pub paste: bool }
 
 impl Timeline {
-    /// The track under the pointer when it is over a track's row (not Main, not below the tracks).
+    /// The track under the pointer when it is over a track's row (not the returns or Main, not below the tracks).
     pub(super) fn track_under_pointer(&self) -> Option<String> {
         let (x, y) = self.pointer?;
         self.track_at_xy(x, y)
     }
     fn track_at_xy(&self, x: f32, y: f32) -> Option<String> {
         let _ = x;
-        if y < self.view.top() || self.in_main(y) { return None; }
+        if y < self.view.top() || self.in_pin(y) { return None; }
         let row = self.data.rows.track_at((y - self.view.top() + self.view.y_px).max(0.0))?;
         self.data.project.tracks.get(row).map(|t| t.id.clone())
     }

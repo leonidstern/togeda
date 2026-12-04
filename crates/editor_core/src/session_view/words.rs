@@ -17,6 +17,8 @@ pub struct Strip {
     pub input: String, pub output: String,
     /// Main's checks (only I hear them).
     pub mono: bool, pub bypass: bool,
+    /// A MIDI track: its strip shows its instrument (the first plug-in's name, None: none yet) in the Input's place.
+    pub midi: bool, pub instrument: Option<String>,
     /// Cue (G1 of the cue options): the Solo/Cue switch on Cue, this track cued, the Cue volume.
     pub cue_mode: bool, pub cued: bool, pub cue_db: f64,
 }
@@ -48,12 +50,20 @@ pub fn strip(part: Part, s: &Strip) -> String {
             Some((l, _, _, pre)) => format!("Send {l} is {}. Click to switch.", if *pre { "pre-fader: it doesn't follow the volume" } else { "post-fader: it follows the volume" }),
             None => String::new(),
         },
+        Part::Input if s.midi => match &s.instrument {
+            Some(i) => format!("{n}'s instrument: {i}. Click to open or close its window."),
+            None => format!("{n} has no instrument. Click to add one."),
+        },
         Part::Input => format!("{n}'s Input: {}. Click to choose where it records from.", s.input),
         Part::Output => format!("{n}'s Output: {}. Click to choose where it plays.", s.output),
         Part::Arm => if s.armed { format!("{n} is armed: Record records on it. Click to disarm it.") } else { format!("Arm {n}: Record records on it (one track at a time).") },
         Part::Mono => if s.mono { "Mono is on: you hear Main in mono, to check the mix. Only you hear it.".into() } else { "Mono: hear Main in mono, to check the mix. Only you hear it.".into() },
         Part::Bypass => if s.bypass { "Every plug-in is bypassed: you hear the project dry. Only you hear it.".into() } else { "Bypass all plug-ins: hear the project dry for a before and after. Only you hear it.".into() },
         Part::Name => "Main: the project's output.".into(),
+        Part::Notes => format!("{n}'s notes as they play, by velocity: it has no instrument, so it makes no sound. Add one with + instrument, or send it to a MIDI port with Out."),
+        Part::Channel => format!("{n}'s MIDI channel: 1. The notes go out on it once Out names a MIDI port."),
+        Part::LastNote => format!("{n}'s last note played: its name and velocity."),
+        Part::Sends => format!("{n}'s sends: one knob per return. Scroll for more when there are more returns than show."),
         Part::CueSwitch => if s.cue_mode { "Cue: each track's S cues it on Cue Out (Audio menu), before its fader. Click solo to solo again.".into() }
             else { "Solo: each track's S solos it, for you only. Click cue to cue tracks on Cue Out instead.".into() },
         Part::CueVol => format!("Cue volume: {}. What Cue Out plays, cued tracks and previews. Drag to change it, double-click or Option-click for 0 dB.", db(s.cue_db)),
@@ -65,6 +75,7 @@ pub enum Spot<'a> {
     /// A column head: the track's name, whether it is a group (its chevron folds it).
     Head { name: &'a str, group: bool },
     AddReturn,
+    AddTrack,
     /// Main's head: `overriding` while launched clips play over the arrangement.
     MainHead { overriding: bool },
     /// A slot on `track`: its clip's name, or empty; `midi`: the track's slots hold MIDI clips.
@@ -78,6 +89,10 @@ pub enum Spot<'a> {
     Stop { track: &'a str },
     StopAll,
     Grip,
+    /// The Stop row's arrangement button: a track's (None: Main's, every track), `off`: off its arrangement now.
+    Arrangement { track: Option<&'a str>, off: bool },
+    /// The edge of a column (or Main's) that sizes it.
+    Width { name: &'a str },
 }
 
 pub fn grid(s: &Spot) -> String {
@@ -85,6 +100,7 @@ pub fn grid(s: &Spot) -> String {
         Spot::Head { name, group } => format!("{name}: click to select the track (Shift or Cmd: more) · double-click to rename · right-click for its menu{}",
             if *group { " · the arrow opens or closes the group, for you" } else { "" }),
         Spot::AddReturn => "New return track (up to 4)".into(),
+        Spot::AddTrack => "New audio track, after the last one (Track › New MIDI Track for a MIDI one)".into(),
         Spot::MainHead { overriding: true } => "Main · launched clips play over the arrangement: click for Back to Arrangement".into(),
         Spot::MainHead { .. } => "Main: scenes are in this column, Main's strip under them".into(),
         Spot::Slot { track, clip: Some(c), .. } => format!("{c}, {track}: ▶ launches it over the arrangement · drag it to another slot to move it, Option-drag to copy · double-click the name to rename · right-click for more"),
@@ -97,6 +113,11 @@ pub fn grid(s: &Spot) -> String {
         Spot::Stop { track } => format!("Stop {track}: its launched clip stops, the arrangement plays again"),
         Spot::StopAll => "Stop All Clips: every launched clip stops".into(),
         Spot::Grip => "Resize the mixer: drag up or down · double-click: compact or full".into(),
+        Spot::Arrangement { track: Some(t), off: true } => format!("{t} plays a launched clip: click and it plays the arrangement again"),
+        Spot::Arrangement { track: Some(t), off: false } => format!("{t} plays the arrangement"),
+        Spot::Arrangement { track: None, off: true } => "Back to Arrangement: every track plays the arrangement again".into(),
+        Spot::Arrangement { track: None, off: false } => "Every track plays the arrangement".into(),
+        Spot::Width { name } => format!("Resize {name}'s column: drag left or right · double-click: back to its standard width"),
     }
 }
 

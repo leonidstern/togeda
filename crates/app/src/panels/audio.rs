@@ -153,12 +153,12 @@ impl AudioMenu {
 
 /// A group of a tab: its name, then its settings.
 fn section(title: &'static str) -> gpui::Div {
-    div().flex().flex_col().gap(theme::sp(1.5)).child(div().font_weight(FontWeight::MEDIUM).child(title))
+    div().flex().flex_col().gap(theme::sp(1.5)).child(div().font_weight(FontWeight::NORMAL).child(title))
 }
 /// A group's name with its value at the right ("Buffer Size  256 samples · 5.3 ms").
 fn head(title: &'static str, value: impl Into<SharedString>) -> gpui::Div {
     div().flex().items_center().gap(theme::sp(2.))
-        .child(div().flex_1().font_weight(FontWeight::MEDIUM).child(title))
+        .child(div().flex_1().font_weight(FontWeight::NORMAL).child(title))
         .child(div().text_color(theme::c(theme::FG_2)).child(value.into()))
 }
 fn line(s: impl Into<SharedString>) -> gpui::Div { div().text_color(theme::c(theme::FG_2)).child(s.into()) }

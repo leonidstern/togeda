@@ -151,12 +151,12 @@ impl RenderOnce for ListRow {
                     .min_w_0()
                     .when(self.pill, |d| d.pl(px(6.)))
                     .when(self.compact && self.color.is_some(), |d| d.pl(px(6.)))
-                    .child(div().text_size(px(if self.compact { theme::T_XS } else { theme::T_BASE })).text_color(theme::c(theme::FG))
-                        .when((self.pill || self.compact) && self.selected, |d| d.font_weight(FontWeight::MEDIUM)).child(self.title))
+                    .child(div().text_size(px(if self.compact { theme::T_MICRO } else { theme::T_BASE })) /* compact = the browser: its heading's size (Leo 2026-12-04, pin 87) */.text_color(theme::c(theme::FG))
+                        .when((self.pill || self.compact) && self.selected, |d| d.font_weight(FontWeight::NORMAL)).child(self.title))
                     .when_some(self.sub, |d, s| d.child(div().text_size(px(if self.compact { theme::T_MICRO } else { theme::T_XS })).text_color(theme::c(theme::FG_2)).child(s))),
             )
             .when_some(self.right, |d, r| {
-                d.child(div().flex_none().text_size(px(theme::T_XS)).text_color(theme::c(theme::FG_2)).child(r))
+                d.child(div().flex_none().text_size(px(if self.compact { theme::T_MICRO } else { theme::T_XS })).text_color(theme::c(theme::FG_2)).child(r))
             })
             .children(self.trailing)
             .on_click(move |e, w, cx| {
@@ -206,10 +206,10 @@ impl RenderOnce for GroupRow {
             .gap(px(6.))
             .h(px(if self.compact { theme::H_CTL_XS } else { theme::H_ROW }))
             .px(px(if self.compact { 4. } else { 8. }))
-            .text_size(px(if self.compact { theme::T_XS } else { theme::T_XS }))
+            .text_size(px(if self.compact { theme::T_MICRO } else { theme::T_XS }))
             .text_color(theme::c(theme::FG_2))
             .child(div().w(px(10.)).child(if self.open { "▾" } else { "▸" }))
-            .child(div().flex_1().font_weight(FontWeight::MEDIUM).child(self.title))
+            .child(div().flex_1().font_weight(FontWeight::NORMAL).child(self.title))
             .when_some(self.count, |d, c| d.child(c))
             .when_some(self.on_toggle, |d, f| d.on_click(move |e, w, cx| f(e, w, cx)))
     }

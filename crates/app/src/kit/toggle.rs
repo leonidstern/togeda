@@ -11,7 +11,7 @@ pub use theme::ui_font;
 pub fn text(window: &mut Window, cx: &mut App, s: &str, x: f32, y: f32, sz: f32, color: Hsla, align: TextAlign, medium: bool) {
     if s.is_empty() { return; }
     let mut f = ui_font();
-    if medium { f.weight = gpui::FontWeight::MEDIUM; }
+    if medium { f.weight = gpui::FontWeight::NORMAL; }
     let run = TextRun { len: s.len(), font: f, color, background_color: None, underline: None, strikethrough: None };
     let line = window.text_system().shape_line(s.to_string().into(), px(sz), &[run], None);
     let w = f32::from(line.width);
@@ -22,7 +22,7 @@ pub fn text(window: &mut Window, cx: &mut App, s: &str, x: f32, y: f32, sz: f32,
 pub fn text_w(window: &mut Window, s: &str, sz: f32, medium: bool) -> f32 {
     if s.is_empty() { return 0.0; }
     let mut f = ui_font();
-    if medium { f.weight = gpui::FontWeight::MEDIUM; }
+    if medium { f.weight = gpui::FontWeight::NORMAL; }
     let run = TextRun { len: s.len(), font: f, color: theme::c(theme::FG), background_color: None, underline: None, strikethrough: None };
     f32::from(window.text_system().shape_line(s.to_string().into(), px(sz), &[run], None).width)
 }

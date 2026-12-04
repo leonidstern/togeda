@@ -89,6 +89,7 @@ async fn native_plays_the_rust_snapshot() {
                 id: "c1".into(), name: "riff".into(), start_beats: 0.0, len_beats: 8.0, hash: None,
                 notes: vec![(60, 0.0, 1.0), (64, 1.0, 1.0), (67, 2.0, 1.0), (72, 3.0, 1.0)], vel: vec![100; 4], repeats: vec![], color: None, mute: false, lock: false, fades: None, gain: vec![] }], ..Default::default() },
         ],
+        returns: vec![],
     };
     let input = from_project(&project, RATE as f64, &|h| (h == hash).then_some(RATE as f64 * 8.0));
     let built = build(&input);

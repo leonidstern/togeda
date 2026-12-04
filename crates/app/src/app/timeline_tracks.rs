@@ -52,7 +52,7 @@ impl Timeline {
     /// either side (Leo 2026-12-04, hit size) where no other part does, and its old 3 px over a header's control or a
     /// clip, so it never takes a neighbor's zone.
     pub(super) fn track_edge(&self, x: f32, y: f32, cx: &gpui::App) -> Option<(usize, f32)> {
-        if y < self.view.top() || self.in_main(y) { return None; }
+        if y < self.view.top() || self.in_pin(y) { return None; }
         let rects = self.track_rects();
         let near = tl::edge_at(&rects, y);
         if near.is_some() { return near; }
