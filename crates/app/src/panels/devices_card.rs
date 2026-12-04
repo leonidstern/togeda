@@ -508,7 +508,7 @@ impl DevicePanel {
             .child(title)
             .children(sound)
             .children(badge)
-            .children(said.map(|w| div().px(theme::sp(1.5)).py(theme::sp(0.5)).text_size(px(theme::T_XS)).text_color(theme::c(theme::WARNING)).child(w)))
+            .children(said.map(|w| div().px(px(theme::INSET_CARD)).py(theme::sp(0.5)).text_size(px(theme::T_XS)).text_color(theme::c(theme::WARNING)).child(w)))
             .child(inner)
             .children(keys)
             .children(ask)
@@ -654,7 +654,7 @@ impl DevicePanel {
             arrow(format!("fx-window-{}", s.key), Icon::Plug, 0.0, "Plug-in Window: open the plug-in's own window", !running).h(px(theme::H_CTL_XS)).w(px(theme::H_CTL_XS)).rounded(px(theme::R1)).bg(theme::c(theme::FILL_3))
         } else { tiny(format!("fx-window-{}", s.key), "Plug-in Window", false, !running) };
         // Lighter panels P-b (Leo 2026-12-03): the line over the foot debossed, not black.
-        div().relative().flex().flex_none().items_center().gap(theme::sp(1.)).h(px(theme::H_CTL_SM)).px(theme::sp(1.5)).border_t_1().border_color(crate::kit::groove::clear())
+        div().relative().flex().flex_none().items_center().gap(theme::sp(1.)).h(px(theme::H_CTL_SM)).px(px(theme::INSET_CARD)).border_t_1().border_color(crate::kit::groove::clear())
             .child(crate::kit::groove::edge(crate::kit::groove::Side::Top))
             .when(!gear && busy.is_none(), |d| d.child(window_button
                 .when(running, |d| d.on_click(cx.listener(move |p, _, _, cx| { cx.stop_propagation(); p.open_window(&tid, &k2, cx) })))))

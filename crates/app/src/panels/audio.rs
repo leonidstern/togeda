@@ -71,7 +71,7 @@ pub fn pop(id: &'static str, label: &'static str, width: f32) -> gpui::Stateful<
         .flex()
         .flex_col()
         .gap(theme::sp(3.))
-        .p(theme::sp(3.))
+        .p(px(theme::INSET_POP))
         .rounded(px(theme::R2))
         .bg(theme::c(theme::FLOAT))
         .border_1()

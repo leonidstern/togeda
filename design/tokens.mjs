@@ -48,6 +48,7 @@ css.push(cssNote(T.radius.$note), "  --radius-*: initial;", ...entries(T.radius)
 css.push(cssNote(T.shadow.$note), "  --shadow-*: initial;", ...entries(T.shadow).map(([k, s]) => `  --shadow-${k}: ${shadowCss(s)};`), "");
 css.push(cssNote(T.height.$note), ...entries(T.height).map(([k, v]) => `  --spacing-${k}: ${v}px;`), "");
 css.push(cssNote(T.space.$note), ...entries(T.space).map(([k, v]) => `  --spacing-${k}: ${v}px;`), "");
+css.push(cssNote(T.inset.$note), ...entries(T.inset).map(([k, v]) => `  --inset-${k}: ${v}px;`), "");
 css.push(cssNote(T.opacity.$note), ...entries(T.opacity).map(([k, v]) => `  --opacity-${k}: ${v};`), "");
 css.push(cssNote(T.part.$note), ...entries(T.part).map(([k, v]) => `  --size-${k}: ${v}px;`), "");
 css.push(cssNote(T.motion.$note), ...entries(T.motion).map(([k, v]) => `  --motion-${k}: ${v}ms;`), "");
@@ -165,6 +166,7 @@ const fl = (n) => (Number.isInteger(n) ? n.toFixed(1) : String(n));
 rs.push(wrap(T.opacity.$note, "// "), ...entries(T.opacity).map(([k, v]) => `pub const O_${RS(k)}: f32 = ${fl(v)};`), "");
 rs.push(wrap(T["text-style"].$note, "// "), ...entries(T["text-style"]).map(([k, v]) => `pub const TS_${RS(k)}: TextStyle = TextStyle { size: T_${RS(v.size)}, medium: ${v.weight >= 500}, lead: ${fl(v.lead)} };`), "");
 rs.push(wrap(T.space.$note, "// "), ...entries(T.space).map(([k, v]) => `pub const SPACE_${RS(k)}: f32 = ${fl(v)};`), "");
+rs.push(wrap(T.inset.$note, "// "), ...entries(T.inset).map(([k, v]) => `pub const INSET_${RS(k)}: f32 = ${fl(v)};`), "");
 rs.push(wrap(T.part.$note, "// "), ...entries(T.part).map(([k, v]) => `pub const P_${RS(k)}: f32 = ${fl(v)};`), "");
 rs.push(wrap(T.motion.$note, "// "), ...entries(T.motion).map(([k, v]) => `pub const M_${RS(k)}: std::time::Duration = std::time::Duration::from_millis(${v});`), "");
 rs.push(wrap(T.layer.$note, "// "), ...entries(T.layer).map(([k, v]) => `pub const Z_${RS(k)}: usize = ${v};`));
