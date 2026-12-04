@@ -153,7 +153,7 @@ pub fn page(lab: &mut Lab, _: &mut Window, cx: &mut Context<Lab>) -> AnyElement 
 
     // ---- what it starts from, the mode, the name, Save
     let themes = seeded();
-    let mut from = Select::new("tune-from", lab.tuner.base.clone()).width(theme::H_TRACK * 1.75);
+    let mut from = Select::new("tune-from", lab.tuner.base.clone()).width(theme::H_TRACK * 2.5);
     if theme_live::exists() { from = from.option("live", "Live file"); }
     for (k, n, _) in &themes { from = from.option(k.clone(), n.clone()); }
     let from = from.on_change(cx.listener(|me, v: &SharedString, _, cx| {
@@ -268,6 +268,22 @@ pub fn page(lab: &mut Lab, _: &mut Window, cx: &mut Context<Lab>) -> AnyElement 
             .child(waves::draw_look(shown, theme::H_TRACK * 7.0, theme::H_TRACK - 2.0, theme::track_ink(), 1.0)));
     }
 
+    // ---- audio clips with waveforms (Leo 2026-12-04, "show waveforms"): a drum loop, a bass and a vocal in every track
+    // color, at a track's default height and a tall one, painted as the app paints a clip; they follow every drag.
+    let audio = [(waves::Sound::Drums, "Drums"), (waves::Sound::Bass, "Bass"), (waves::Sound::Vocal, "Vocal")];
+    let strip = |h: f32, tag: &str| {
+        let mut row = div().flex().flex_wrap().gap(theme::sp(1.));
+        for (k, slot) in project::KEPT.iter().enumerate() {
+            let raw = theme::TRACK[*slot as usize];
+            let (snd, n) = audio[k % audio.len()];
+            let c = waves::shown(waves::clip(&format!("tune-{tag}{k}"), n, Some(snd)), raw, Some(snd));
+            row = row.child(waves::draw_look(c, theme::H_TRACK * 3.5, h, theme::track_ink(), 1.0));
+        }
+        row
+    };
+    say(lab, "Theme tuner · Audio clips · default height and tall");
+    let audio_clips = div().flex().flex_col().gap(theme::sp(2.)).child(strip(theme::H_TRACK - 2.0, "n")).child(strip(theme::H_TRACK * 2.5, "t"));
+
     // ---- contrast: WCAG ratios, low ones marked (text 4.5, Text 3 and graphics 3)
     let float_rgb = over(theme::FLOAT, [0.0; 3]);
     let well = over(theme::WELL, page_rgb);
@@ -323,6 +339,7 @@ pub fn page(lab: &mut Lab, _: &mut Window, cx: &mut Context<Lab>) -> AnyElement 
         .child(section("Theme", top))
         .child(section("Seeds: hold one and move up or down, Shift finer; each move writes the live file", div().flex().flex_col().gap(theme::sp(1.)).child(grid).children(palette_note)))
         .child(section("Track colors: the head's number and the clip's name in Label, the waveform in the theme's ink", tracks))
+        .child(section("Audio clips: drums, bass and vocal in each track color, a track's height and tall", audio_clips))
         .child(section(&format!("Contrast (WCAG): text on the surfaces · {sum}"), table))
         .child(section("Contrast: on each track color", tr))
         .child(section("Contrast: on the accent", accent))

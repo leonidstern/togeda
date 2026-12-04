@@ -22,7 +22,7 @@ pub fn exists() -> bool { path().is_file() }
 
 struct OutCol { rgb: u32, a: f32, wide: Option<[f32; 3]> }
 /// A theme as `tokens.mjs --theme` prints it.
-pub struct Derived { key: String, name: String, light: bool, ink: f32, picked: f32, note: f32, clip_name: f32, cols: Vec<OutCol>, tracks: Vec<(u32, u32)> }
+pub struct Derived { key: String, name: String, light: bool, ink: f32, picked: f32, note: f32, clip_name: f32, cols: Vec<OutCol>, tracks_p3: Vec<[f32; 3]>, tracks: Vec<(u32, u32)> }
 impl Derived {
     fn parse(s: &str) -> Result<Derived, String> {
         let v: serde_json::Value = serde_json::from_str(s).map_err(|e| e.to_string())?;
@@ -33,22 +33,26 @@ impl Derived {
             wide: match c["wide"].as_array() { Some(w) if w.len() == 3 => Some([f(&w[0])?, f(&w[1])?, f(&w[2])?]), _ => None },
         })).collect::<Result<Vec<_>, &str>>()?;
         let tracks = v["tracks"].as_array().ok_or("no tracks")?.iter().map(|t| Ok((u(&t[0])?, u(&t[1])?))).collect::<Result<Vec<_>, &str>>()?;
+        let tracks_p3 = v["tracksP3"].as_array().map(|a| a.iter().map(|w| Ok([f(&w[0])?, f(&w[1])?, f(&w[2])?])).collect::<Result<Vec<_>, &str>>())
+            .transpose()?.unwrap_or_default();
         Ok(Derived { key: v["key"].as_str().unwrap_or(KEY).into(), name: v["name"].as_str().unwrap_or("Live").into(),
-            light: v["light"].as_bool().unwrap_or(false), ink: f(&v["ink"])?, picked: f(&v["picked"])?, note: f(&v["note"])?, clip_name: f(&v["clipName"])?, cols, tracks })
+            light: v["light"].as_bool().unwrap_or(false), ink: f(&v["ink"])?, picked: f(&v["picked"])?, note: f(&v["note"])?, clip_name: f(&v["clipName"])?, cols, tracks_p3, tracks })
     }
     /// Its color tokens, in tokens.json's order.
     pub fn cols(&self) -> Vec<Col> {
         self.cols.iter().map(|c| { let k = Col::solid(c.rgb).alpha(c.a); match c.wide { Some(w) => k.wide(w), None => k } }).collect()
     }
     pub fn tracks(&self) -> &[(u32, u32)] { &self.tracks }
+    pub fn tracks_p3(&self) -> &[[f32; 3]] { &self.tracks_p3 }
     pub fn light(&self) -> bool { self.light }
     pub fn use_amounts(&self) -> (f32, f32, f32, f32) { (self.ink, self.picked, self.note, self.clip_name) }
     /// As a theme the app can use (kept for the run: a few kB each save).
     fn leak(self) -> &'static Theme {
         let cols: &'static [Col] = Box::leak(self.cols().into_boxed_slice());
         let tracks: &'static [(u32, u32)] = Box::leak(self.tracks.into_boxed_slice());
+        let tracks_p3: &'static [[f32; 3]] = Box::leak(self.tracks_p3.into_boxed_slice());
         let _ = self.key;
-        Box::leak(Box::new(Theme { key: KEY, name: Box::leak(format!("Live file ({})", self.name).into_boxed_str()), light: self.light, cols, tracks, ink: self.ink, picked: self.picked, note: self.note, clip_name: self.clip_name }))
+        Box::leak(Box::new(Theme { key: KEY, name: Box::leak(format!("Live file ({})", self.name).into_boxed_str()), light: self.light, cols, tracks, tracks_p3, ink: self.ink, picked: self.picked, note: self.note, clip_name: self.clip_name }))
     }
 }
 
@@ -116,6 +120,7 @@ mod tests {
             let d = derive_key(t.key).unwrap_or_else(|e| panic!("{}: {e}", t.key));
             assert_eq!(d.cols(), t.cols, "{}: colors", t.key);
             assert_eq!(d.tracks(), t.tracks, "{}: track colors", t.key);
+            assert_eq!(d.tracks_p3(), t.tracks_p3, "{}: wide track colors", t.key);
             assert_eq!(d.light(), t.light, "{}: light", t.key);
             assert_eq!(d.use_amounts(), (t.ink, t.picked, t.note, t.clip_name), "{}: track use", t.key);
         }

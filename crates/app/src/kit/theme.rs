@@ -39,6 +39,8 @@ pub struct Theme {
     pub light: bool,
     pub cols: &'static [Col],
     pub tracks: &'static [(u32, u32)],
+    /// The same track colors past sRGB, as Display P3 numbers, in a P3 window (`palette-p3`; empty: `tracks` as they are).
+    pub tracks_p3: &'static [[f32; 3]],
     /// How far a waveform's ink goes from its track color toward the edge (design/tokens.json `track-use`).
     pub ink: f32,
     /// How far a selected clip's color goes toward white.
@@ -181,7 +183,11 @@ pub trait Tok: Copy {
     fn hsla(self) -> Hsla;
 }
 impl Tok for u32 {
-    fn hsla(self) -> Hsla { to_hsla(track_now(self), None, 1.0) }
+    fn hsla(self) -> Hsla {
+        let th = theme();
+        let wide = if p3_on() { th.tracks.iter().position(|t| t.0 == self || t.1 == self).and_then(|i| th.tracks_p3.get(i).copied()) } else { None };
+        to_hsla(track_now(self), wide, 1.0)
+    }
 }
 impl Tok for Col {
     fn hsla(self) -> Hsla { let c = self.now(); to_hsla(c.rgb, c.wide, c.a) }
@@ -271,7 +277,7 @@ pub const COLOR_TOKENS: usize = 55;
 /// slots' colors in order (retired slots still show as their `as` slot), each eased into sRGB, the theme's `label`
 /// at 4.5:1 or better on every one (Leo 2026-12-04, "bold super contrast options with new track colors"; Paper).
 pub const THEMES: &[Theme] = &[
-    Theme { key: "graphite", name: "Graphite", light: false, cols: &[], tracks: &[], ink: 0.75, picked: 0.25, note: 0.0, clip_name: 0.45 },
+    Theme { key: "graphite", name: "Graphite", light: false, cols: &[], tracks: &[], tracks_p3: &[], ink: 0.75, picked: 0.25, note: 0.0, clip_name: 0.45 },
     Theme { key: "mid-grey", name: "Mid Grey", light: false, cols: &[
         Col::solid(0x191a1b),
         Col::solid(0x3c3d3f),
@@ -328,7 +334,7 @@ pub const THEMES: &[Theme] = &[
         Col::black(0.5),
         Col::solid(0x30d158),
         Col::solid(0xff453a),
-    ], tracks: &[(0xd9a066, 0xe3a96f), (0xc97b63, 0xd3846c), (0xc8b04a, 0xd2ba54), (0x9fbe7a, 0xa8c883), (0x7ab8aa, 0x83c2b3), (0x7fafd0, 0x88b8da), (0xaa9cd4, 0xb3a5de), (0xd49bc0, 0xdea4ca), (0xe4c493, 0xeece9c), (0xb3b3b3, 0xbdbdbd)], ink: 0.75, picked: 0.25, note: 0.0, clip_name: 0.45 },
+    ], tracks: &[(0xd9a066, 0xe3a96f), (0xc97b63, 0xd3846c), (0xc8b04a, 0xd2ba54), (0x9fbe7a, 0xa8c883), (0x7ab8aa, 0x83c2b3), (0x7fafd0, 0x88b8da), (0xaa9cd4, 0xb3a5de), (0xd49bc0, 0xdea4ca), (0xe4c493, 0xeece9c), (0xb3b3b3, 0xbdbdbd)], tracks_p3: &[], ink: 0.75, picked: 0.25, note: 0.0, clip_name: 0.45 },
     Theme { key: "daylight", name: "Daylight", light: true, cols: &[
         Col::solid(0x96989b),
         Col::solid(0xe9ebee),
@@ -385,7 +391,7 @@ pub const THEMES: &[Theme] = &[
         Col::white(0.7),
         Col::solid(0x01a93d),
         Col::solid(0xe62d26),
-    ], tracks: &[(0xd9a066, 0xe2a568), (0xc97b63, 0xd28066), (0xc8b04a, 0xd0b649), (0x9fbe7a, 0xa4c57d), (0x7ab8aa, 0x7dbfb0), (0x7fafd0, 0x83b6d8), (0xaa9cd4, 0xb1a2dd), (0xd49bc0, 0xdca0c7), (0xe4c493, 0xecca96), (0xb3b3b3, 0xb9b9b9)], ink: 0.75, picked: 0.25, note: 0.0, clip_name: 0.45 },
+    ], tracks: &[(0xd9a066, 0xe2a568), (0xc97b63, 0xd28066), (0xc8b04a, 0xd0b649), (0x9fbe7a, 0xa4c57d), (0x7ab8aa, 0x7dbfb0), (0x7fafd0, 0x83b6d8), (0xaa9cd4, 0xb1a2dd), (0xd49bc0, 0xdca0c7), (0xe4c493, 0xecca96), (0xb3b3b3, 0xb9b9b9)], tracks_p3: &[], ink: 0.75, picked: 0.25, note: 0.0, clip_name: 0.45 },
     Theme { key: "high-contrast", name: "High Contrast", light: false, cols: &[
         Col::solid(0x000000),
         Col::solid(0x020202),
@@ -442,7 +448,7 @@ pub const THEMES: &[Theme] = &[
         Col::black(0.5),
         Col::solid(0x30d158),
         Col::solid(0xff453a),
-    ], tracks: &[(0xd9a066, 0xfab772), (0xc97b63, 0xeb8f73), (0xc8b04a, 0xe6c94e), (0x9fbe7a, 0xb5da89), (0x7ab8aa, 0x8ad4c3), (0x7fafd0, 0x91c9f0), (0xaa9cd4, 0xc4b3f5), (0xd49bc0, 0xf4b1dc), (0xe4c493, 0xffdeab), (0xb3b3b3, 0xcdcdcd)], ink: 0.75, picked: 0.25, note: 0.0, clip_name: 0.45 },
+    ], tracks: &[(0xd9a066, 0xfab772), (0xc97b63, 0xeb8f73), (0xc8b04a, 0xe6c94e), (0x9fbe7a, 0xb5da89), (0x7ab8aa, 0x8ad4c3), (0x7fafd0, 0x91c9f0), (0xaa9cd4, 0xc4b3f5), (0xd49bc0, 0xf4b1dc), (0xe4c493, 0xffdeab), (0xb3b3b3, 0xcdcdcd)], tracks_p3: &[], ink: 0.75, picked: 0.25, note: 0.0, clip_name: 0.45 },
     Theme { key: "paper", name: "Paper", light: true, cols: &[
         Col::solid(0xa4a4a4),
         Col::solid(0xf8f8f8),
@@ -499,7 +505,7 @@ pub const THEMES: &[Theme] = &[
         Col::white(0.7),
         Col::solid(0x019b37),
         Col::solid(0xd81617),
-    ], tracks: &[(0xd9a066, 0xb96f00), (0xc97b63, 0xd4552b), (0xc8b04a, 0x9a8206), (0x9fbe7a, 0x669402), (0x7ab8aa, 0x0b9884), (0x7fafd0, 0x078ccb), (0xaa9cd4, 0x8e69dc), (0xd49bc0, 0xc353a2), (0xe4c493, 0xcf910a), (0xb3b3b3, 0x868686)], ink: 0.75, picked: 0.25, note: 0.0, clip_name: 0.45 },
+    ], tracks: &[(0xd9a066, 0xb96f00), (0xc97b63, 0xd4552b), (0xc8b04a, 0x9a8206), (0x9fbe7a, 0x669402), (0x7ab8aa, 0x0b9884), (0x7fafd0, 0x078ccb), (0xaa9cd4, 0x8e69dc), (0xd49bc0, 0xc353a2), (0xe4c493, 0xcf910a), (0xb3b3b3, 0x868686)], tracks_p3: &[], ink: 0.75, picked: 0.25, note: 0.0, clip_name: 0.45 },
     Theme { key: "paper-live", name: "Paper · Live contrast", light: true, cols: &[
         Col::solid(0xa4a4a4),
         Col::solid(0xf8f8f8),
@@ -556,7 +562,64 @@ pub const THEMES: &[Theme] = &[
         Col::white(0.7),
         Col::solid(0x019b37),
         Col::solid(0xd81617),
-    ], tracks: &[(0xd9a066, 0xeb8909), (0xc97b63, 0xff725f), (0xc8b04a, 0xc1a20b), (0x9fbe7a, 0x3cc102), (0x7ab8aa, 0x00bcad), (0x7fafd0, 0x3cacff), (0xaa9cd4, 0xad8dff), (0xd49bc0, 0xff5cc4), (0xe4c493, 0xd49807), (0xb3b3b3, 0xa4a4a4)], ink: 0.94, picked: 0.25, note: 0.0, clip_name: 1.00 },
+    ], tracks: &[(0xd9a066, 0xeb8909), (0xc97b63, 0xff725f), (0xc8b04a, 0xc1a20b), (0x9fbe7a, 0x3cc102), (0x7ab8aa, 0x00bcad), (0x7fafd0, 0x3cacff), (0xaa9cd4, 0xad8dff), (0xd49bc0, 0xff5cc4), (0xe4c493, 0xd49807), (0xb3b3b3, 0xa4a4a4)], tracks_p3: &[], ink: 0.94, picked: 0.25, note: 0.0, clip_name: 1.00 },
+    Theme { key: "paper-live-p3", name: "Paper · Live contrast P3", light: true, cols: &[
+        Col::solid(0xa4a4a4),
+        Col::solid(0xf8f8f8),
+        Col::solid(0xffffff),
+        Col::solid(0x0d0d0d),
+        Col::solid(0x030303),
+        Col::solid(0xffffff),
+        Col::solid(0xc7c7c7),
+        Col::black(0.078),
+        Col::black(0.104),
+        Col::black(0.156),
+        Col::black(0.26),
+        Col::black(1.0),
+        Col::black(0.75),
+        Col::black(0.55),
+        Col::solid(0xe5e5e5),
+        Col::solid(0xdedede),
+        Col::solid(0xc7c7c7),
+        Col::solid(0xbcbcbc),
+        Col::solid(0x939393),
+        Col::solid(0x0162d4),
+        Col::solid(0x019b37),
+        Col::solid(0x469e00),
+        Col::solid(0xdea80b),
+        Col::solid(0xd81617),
+        Col::solid(0x747474),
+        Col::solid(0x2c2c2c),
+        Col::solid(0x80d1f0),
+        Col::solid(0x0993c1),
+        Col::solid(0xa4a4a4),
+        Col::black(0.14),
+        Col::white(0.7),
+        Col::black(0.05),
+        Col::black(0.14),
+        Col::black(0.14),
+        Col::black(0.06),
+        Col::black(0.078),
+        Col::black(0.156),
+        Col::black(0.052),
+        Col::black(0.26),
+        Col::black(0.156),
+        Col::black(0.468),
+        Col::black(0.039),
+        Col::solid(0x0162d4).alpha(0.15),
+        Col::solid(0x0162d4).alpha(0.35),
+        Col::solid(0x0162d4).alpha(0.55),
+        Col::solid(0xdea80b).alpha(0.2),
+        Col::solid(0xdea80b).alpha(0.35),
+        Col::solid(0x80d1f0).alpha(0.22),
+        Col::solid(0x80d1f0).alpha(0.5),
+        Col::solid(0xf8f8f8).alpha(0.6),
+        Col::black(0.3),
+        Col::black(0.7),
+        Col::white(0.7),
+        Col::solid(0x019b37),
+        Col::solid(0xd81617),
+    ], tracks: &[(0xd9a066, 0xeb8909), (0xc97b63, 0xff725f), (0xc8b04a, 0xc1a20b), (0x9fbe7a, 0x3cc102), (0x7ab8aa, 0x00bcad), (0x7fafd0, 0x3cacff), (0xaa9cd4, 0xad8dff), (0xd49bc0, 0xff5cc4), (0xe4c493, 0xd49807), (0xb3b3b3, 0xa4a4a4)], tracks_p3: &[[0.9004, 0.5359, 0.0254], [0.9992, 0.4149, 0.3236], [0.7542, 0.6375, 0.0176], [0.3408, 0.7608, 0.0101], [0.0070, 0.7521, 0.6927], [0.3363, 0.6661, 0.9979], [0.6605, 0.5455, 0.9999], [0.9991, 0.2732, 0.7839], [0.8214, 0.5965, 0.0000], [0.6447, 0.6447, 0.6447]], ink: 0.94, picked: 0.25, note: 0.0, clip_name: 1.00 },
     Theme { key: "paper-ink", name: "Paper · Deep ink", light: true, cols: &[
         Col::solid(0xa4a4a4),
         Col::solid(0xf8f8f8),
@@ -613,7 +676,64 @@ pub const THEMES: &[Theme] = &[
         Col::white(0.7),
         Col::solid(0x019b37),
         Col::solid(0xd81617),
-    ], tracks: &[(0xd9a066, 0x905203), (0xc97b63, 0xba0d01), (0xc8b04a, 0x766202), (0x9fbe7a, 0x227702), (0x7ab8aa, 0x00736a), (0x7fafd0, 0x0068a5), (0xaa9cd4, 0x703dc6), (0xd49bc0, 0xaa167d), (0xe4c493, 0x815b04), (0xb3b3b3, 0x636363)], ink: 0.75, picked: 0.25, note: 0.0, clip_name: 0.45 },
+    ], tracks: &[(0xd9a066, 0x905203), (0xc97b63, 0xba0d01), (0xc8b04a, 0x766202), (0x9fbe7a, 0x227702), (0x7ab8aa, 0x00736a), (0x7fafd0, 0x0068a5), (0xaa9cd4, 0x703dc6), (0xd49bc0, 0xaa167d), (0xe4c493, 0x815b04), (0xb3b3b3, 0x636363)], tracks_p3: &[], ink: 0.75, picked: 0.25, note: 0.0, clip_name: 0.45 },
+    Theme { key: "paper-ink-p3", name: "Paper · Deep ink P3", light: true, cols: &[
+        Col::solid(0xa4a4a4),
+        Col::solid(0xf8f8f8),
+        Col::solid(0xffffff),
+        Col::solid(0x0d0d0d),
+        Col::solid(0xfcfcfc),
+        Col::solid(0xffffff),
+        Col::solid(0xc7c7c7),
+        Col::black(0.078),
+        Col::black(0.104),
+        Col::black(0.156),
+        Col::black(0.26),
+        Col::black(1.0),
+        Col::black(0.75),
+        Col::black(0.55),
+        Col::solid(0xe5e5e5),
+        Col::solid(0xdedede),
+        Col::solid(0xc7c7c7),
+        Col::solid(0xbcbcbc),
+        Col::solid(0x939393),
+        Col::solid(0x0162d4),
+        Col::solid(0x019b37),
+        Col::solid(0x469e00),
+        Col::solid(0xdea80b),
+        Col::solid(0xd81617),
+        Col::solid(0x747474),
+        Col::solid(0x2c2c2c),
+        Col::solid(0x80d1f0),
+        Col::solid(0x0993c1),
+        Col::solid(0xa4a4a4),
+        Col::black(0.14),
+        Col::white(0.7),
+        Col::black(0.05),
+        Col::black(0.14),
+        Col::black(0.14),
+        Col::black(0.06),
+        Col::black(0.078),
+        Col::black(0.156),
+        Col::black(0.052),
+        Col::black(0.26),
+        Col::black(0.156),
+        Col::black(0.468),
+        Col::black(0.039),
+        Col::solid(0x0162d4).alpha(0.15),
+        Col::solid(0x0162d4).alpha(0.35),
+        Col::solid(0x0162d4).alpha(0.55),
+        Col::solid(0xdea80b).alpha(0.2),
+        Col::solid(0xdea80b).alpha(0.35),
+        Col::solid(0x80d1f0).alpha(0.22),
+        Col::solid(0x80d1f0).alpha(0.5),
+        Col::solid(0xf8f8f8).alpha(0.6),
+        Col::black(0.3),
+        Col::black(0.7),
+        Col::white(0.7),
+        Col::solid(0x019b37),
+        Col::solid(0xd81617),
+    ], tracks: &[(0xd9a066, 0x905203), (0xc97b63, 0xba0d01), (0xc8b04a, 0x766202), (0x9fbe7a, 0x227702), (0x7ab8aa, 0x00736a), (0x7fafd0, 0x0068a5), (0xaa9cd4, 0x703dc6), (0xd49bc0, 0xaa167d), (0xe4c493, 0x815b04), (0xb3b3b3, 0x636363)], tracks_p3: &[[0.5523, 0.3185, 0.0000], [0.6988, 0.0612, 0.0005], [0.4580, 0.3840, 0.0064], [0.1985, 0.4717, 0.0000], [0.0134, 0.4606, 0.4229], [0.0000, 0.3962, 0.7012], [0.4312, 0.0000, 0.8978], [0.6476, 0.0000, 0.4922], [0.4993, 0.3586, 0.0108], [0.3886, 0.3886, 0.3886]], ink: 0.75, picked: 0.25, note: 0.0, clip_name: 0.45 },
     Theme { key: "paper-jewel", name: "Paper · Jewel", light: true, cols: &[
         Col::solid(0xa4a4a4),
         Col::solid(0xf8f8f8),
@@ -670,7 +790,7 @@ pub const THEMES: &[Theme] = &[
         Col::white(0.7),
         Col::solid(0x019b37),
         Col::solid(0xd81617),
-    ], tracks: &[(0xd9a066, 0x6a3a00), (0xc97b63, 0x8a0700), (0xc8b04a, 0x564700), (0x9fbe7a, 0x165701), (0x7ab8aa, 0x01544d), (0x7fafd0, 0x014b79), (0xaa9cd4, 0x512b92), (0xd49bc0, 0x7d0d5b), (0xe4c493, 0x5f4202), (0xb3b3b3, 0x484848)], ink: 0.75, picked: 0.25, note: 0.0, clip_name: 0.45 },
+    ], tracks: &[(0xd9a066, 0x6a3a00), (0xc97b63, 0x8a0700), (0xc8b04a, 0x564700), (0x9fbe7a, 0x165701), (0x7ab8aa, 0x01544d), (0x7fafd0, 0x014b79), (0xaa9cd4, 0x512b92), (0xd49bc0, 0x7d0d5b), (0xe4c493, 0x5f4202), (0xb3b3b3, 0x484848)], tracks_p3: &[], ink: 0.75, picked: 0.25, note: 0.0, clip_name: 0.45 },
     Theme { key: "paper-vivid", name: "Paper · Vivid", light: true, cols: &[
         Col::solid(0xa4a4a4),
         Col::solid(0xf8f8f8),
@@ -727,7 +847,7 @@ pub const THEMES: &[Theme] = &[
         Col::white(0.7),
         Col::solid(0x019b37),
         Col::solid(0xd81617),
-    ], tracks: &[(0xd9a066, 0xc97405), (0xc97b63, 0xf53f2d), (0xc8b04a, 0xa58a07), (0x9fbe7a, 0x33a800), (0x7ab8aa, 0x06a295), (0x7fafd0, 0x0593e6), (0xaa9cd4, 0x9966ff), (0xd49bc0, 0xe141aa), (0xe4c493, 0xb68103), (0xb3b3b3, 0x8c8c8c)], ink: 0.75, picked: 0.25, note: 0.0, clip_name: 0.45 },
+    ], tracks: &[(0xd9a066, 0xc97405), (0xc97b63, 0xf53f2d), (0xc8b04a, 0xa58a07), (0x9fbe7a, 0x33a800), (0x7ab8aa, 0x06a295), (0x7fafd0, 0x0593e6), (0xaa9cd4, 0x9966ff), (0xd49bc0, 0xe141aa), (0xe4c493, 0xb68103), (0xb3b3b3, 0x8c8c8c)], tracks_p3: &[], ink: 0.75, picked: 0.25, note: 0.0, clip_name: 0.45 },
     Theme { key: "dark-neon", name: "Graphite · Neon", light: false, cols: &[
         Col::solid(0x000000),
         Col::solid(0x1c1c1e),
@@ -784,7 +904,64 @@ pub const THEMES: &[Theme] = &[
         Col::black(0.5),
         Col::solid(0x30d158),
         Col::solid(0xff453a),
-    ], tracks: &[(0xd9a066, 0xffa752), (0xc97b63, 0xffa192), (0xc8b04a, 0xdfbb02), (0x9fbe7a, 0x6fdb55), (0x7ab8aa, 0x0bdac9), (0x7fafd0, 0x80c5ff), (0xaa9cd4, 0xc3affe), (0xd49bc0, 0xff95d3), (0xe4c493, 0xf4b00c), (0xb3b3b3, 0xbebebe)], ink: 0.75, picked: 0.25, note: 0.0, clip_name: 0.45 },
+    ], tracks: &[(0xd9a066, 0xffa752), (0xc97b63, 0xffa192), (0xc8b04a, 0xdfbb02), (0x9fbe7a, 0x6fdb55), (0x7ab8aa, 0x0bdac9), (0x7fafd0, 0x80c5ff), (0xaa9cd4, 0xc3affe), (0xd49bc0, 0xff95d3), (0xe4c493, 0xf4b00c), (0xb3b3b3, 0xbebebe)], tracks_p3: &[], ink: 0.75, picked: 0.25, note: 0.0, clip_name: 0.45 },
+    Theme { key: "dark-neon-p3", name: "Graphite · Neon P3", light: false, cols: &[
+        Col::solid(0x000000),
+        Col::solid(0x1c1c1e),
+        Col::solid(0x29292b),
+        Col::solid(0xffffff),
+        Col::solid(0x030303),
+        Col::solid(0xffffff),
+        Col::solid(0x3f3f41),
+        Col::black(0.2),
+        Col::white(0.08),
+        Col::white(0.12),
+        Col::white(0.2),
+        Col::white(0.92),
+        Col::white(0.66),
+        Col::white(0.42),
+        Col::solid(0x161618),
+        Col::solid(0x2e2e30),
+        Col::solid(0x3f3f41),
+        Col::solid(0x474749),
+        Col::solid(0x656567),
+        Col::solid(0x1d84f5),
+        Col::solid(0x30d158).wide([0.2645, 0.8362, 0.2886]),
+        Col::solid(0x8cff5a).wide([0.6342, 0.9992, 0.3901]),
+        Col::solid(0xffd60a),
+        Col::solid(0xff453a).wide([0.9707, 0.2519, 0.2008]),
+        Col::solid(0x929293),
+        Col::solid(0xd5d5d6),
+        Col::solid(0xafd9ea),
+        Col::solid(0x5cc8ee),
+        Col::solid(0x000000),
+        Col::black(0.45),
+        Col::white(0.06),
+        Col::black(0.08),
+        Col::black(0.3),
+        Col::white(0.12),
+        Col::white(0.06),
+        Col::white(0.06),
+        Col::white(0.12),
+        Col::white(0.04),
+        Col::white(0.2),
+        Col::white(0.12),
+        Col::white(0.36),
+        Col::white(0.03),
+        Col::solid(0x1d84f5).alpha(0.15),
+        Col::solid(0x1d84f5).alpha(0.35),
+        Col::solid(0x1d84f5).alpha(0.55),
+        Col::solid(0xffd60a).alpha(0.2),
+        Col::solid(0xffd60a).alpha(0.35),
+        Col::solid(0xafd9ea).alpha(0.22),
+        Col::solid(0xafd9ea).alpha(0.5),
+        Col::solid(0x1c1c1e).alpha(0.6),
+        Col::black(0.45),
+        Col::black(0.7),
+        Col::black(0.5),
+        Col::solid(0x30d158),
+        Col::solid(0xff453a),
+    ], tracks: &[(0xd9a066, 0xffa752), (0xc97b63, 0xffa192), (0xc8b04a, 0xdfbb02), (0x9fbe7a, 0x6fdb55), (0x7ab8aa, 0x0bdac9), (0x7fafd0, 0x80c5ff), (0xaa9cd4, 0xc3affe), (0xd49bc0, 0xff95d3), (0xe4c493, 0xf4b00c), (0xb3b3b3, 0xbebebe)], tracks_p3: &[[0.9979, 0.6431, 0.2518], [0.9975, 0.6163, 0.5409], [0.8689, 0.7348, 0.0000], [0.4044, 0.8921, 0.0140], [0.0165, 0.8736, 0.8053], [0.5479, 0.7666, 0.9963], [0.7516, 0.6840, 0.9965], [0.9983, 0.5535, 0.8385], [0.9436, 0.6887, 0.0166], [0.7432, 0.7432, 0.7432]], ink: 0.75, picked: 0.25, note: 0.0, clip_name: 0.45 },
     Theme { key: "dark-pastel", name: "Graphite · Bright pastel", light: false, cols: &[
         Col::solid(0x000000),
         Col::solid(0x1c1c1e),
@@ -841,7 +1018,7 @@ pub const THEMES: &[Theme] = &[
         Col::black(0.5),
         Col::solid(0x30d158),
         Col::solid(0xff453a),
-    ], tracks: &[(0xd9a066, 0xffcca0), (0xc97b63, 0xffc9bf), (0xc8b04a, 0xecd78a), (0x9fbe7a, 0xb5e8a9), (0x7ab8aa, 0x85ede0), (0x7fafd0, 0xb6ddfe), (0xaa9cd4, 0xdad0ff), (0xd49bc0, 0xffc3e4), (0xe4c493, 0xfad18a), (0xb3b3b3, 0xd7d7d7)], ink: 0.75, picked: 0.25, note: 0.0, clip_name: 0.45 },
+    ], tracks: &[(0xd9a066, 0xffcca0), (0xc97b63, 0xffc9bf), (0xc8b04a, 0xecd78a), (0x9fbe7a, 0xb5e8a9), (0x7ab8aa, 0x85ede0), (0x7fafd0, 0xb6ddfe), (0xaa9cd4, 0xdad0ff), (0xd49bc0, 0xffc3e4), (0xe4c493, 0xfad18a), (0xb3b3b3, 0xd7d7d7)], tracks_p3: &[], ink: 0.75, picked: 0.25, note: 0.0, clip_name: 0.45 },
     Theme { key: "dark-bold", name: "Graphite · Bold", light: false, cols: &[
         Col::solid(0x000000),
         Col::solid(0x1c1c1e),
@@ -898,7 +1075,7 @@ pub const THEMES: &[Theme] = &[
         Col::black(0.5),
         Col::solid(0x30d158),
         Col::solid(0xff453a),
-    ], tracks: &[(0xd9a066, 0xe38305), (0xc97b63, 0xff6551), (0xc8b04a, 0xba9c0a), (0x9fbe7a, 0x4dba30), (0x7ab8aa, 0x0cb6a8), (0x7fafd0, 0x1fa6ff), (0xaa9cd4, 0xa884ff), (0xd49bc0, 0xf061ba), (0xe4c493, 0xcd9205), (0xb3b3b3, 0x9e9e9e)], ink: 0.75, picked: 0.25, note: 0.0, clip_name: 0.45 },
+    ], tracks: &[(0xd9a066, 0xe38305), (0xc97b63, 0xff6551), (0xc8b04a, 0xba9c0a), (0x9fbe7a, 0x4dba30), (0x7ab8aa, 0x0cb6a8), (0x7fafd0, 0x1fa6ff), (0xaa9cd4, 0xa884ff), (0xd49bc0, 0xf061ba), (0xe4c493, 0xcd9205), (0xb3b3b3, 0x9e9e9e)], tracks_p3: &[], ink: 0.75, picked: 0.25, note: 0.0, clip_name: 0.45 },
     Theme { key: "studio-black", name: "Studio Black", light: false, cols: &[
         Col::solid(0x000000),
         Col::solid(0x000000),
@@ -955,7 +1132,7 @@ pub const THEMES: &[Theme] = &[
         Col::black(0.5),
         Col::solid(0x30d158),
         Col::solid(0xff453a),
-    ], tracks: &[(0xd9a066, 0xffb068), (0xc97b63, 0xffab9d), (0xc8b04a, 0xe6c103), (0x9fbe7a, 0x75e25c), (0x7ab8aa, 0x06e2d0), (0x7fafd0, 0x8ecbff), (0xaa9cd4, 0xc8b7ff), (0xd49bc0, 0xffa2d7), (0xe4c493, 0xfcb60d), (0xb3b3b3, 0xc4c4c4)], ink: 0.75, picked: 0.25, note: 0.0, clip_name: 0.45 },
+    ], tracks: &[(0xd9a066, 0xffb068), (0xc97b63, 0xffab9d), (0xc8b04a, 0xe6c103), (0x9fbe7a, 0x75e25c), (0x7ab8aa, 0x06e2d0), (0x7fafd0, 0x8ecbff), (0xaa9cd4, 0xc8b7ff), (0xd49bc0, 0xffa2d7), (0xe4c493, 0xfcb60d), (0xb3b3b3, 0xc4c4c4)], tracks_p3: &[], ink: 0.75, picked: 0.25, note: 0.0, clip_name: 0.45 },
     Theme { key: "slate", name: "Slate", light: false, cols: &[
         Col::solid(0x090e13),
         Col::solid(0x1c2832),
@@ -1012,7 +1189,7 @@ pub const THEMES: &[Theme] = &[
         Col::black(0.5),
         Col::solid(0x30d158),
         Col::solid(0xff453a),
-    ], tracks: &[(0xd9a066, 0xf4993c), (0xc97b63, 0xff8b79), (0xc8b04a, 0xcfaf1d), (0x9fbe7a, 0x7ac869), (0x7ab8aa, 0x12ccbc), (0x7fafd0, 0x61b9ff), (0xaa9cd4, 0xb89eff), (0xd49bc0, 0xf387c7), (0xe4c493, 0xe2a520), (0xb3b3b3, 0xb1b1b1)], ink: 0.75, picked: 0.25, note: 0.0, clip_name: 0.45 },
+    ], tracks: &[(0xd9a066, 0xf4993c), (0xc97b63, 0xff8b79), (0xc8b04a, 0xcfaf1d), (0x9fbe7a, 0x7ac869), (0x7ab8aa, 0x12ccbc), (0x7fafd0, 0x61b9ff), (0xaa9cd4, 0xb89eff), (0xd49bc0, 0xf387c7), (0xe4c493, 0xe2a520), (0xb3b3b3, 0xb1b1b1)], tracks_p3: &[], ink: 0.75, picked: 0.25, note: 0.0, clip_name: 0.45 },
     Theme { key: "midnight", name: "Midnight", light: false, cols: &[
         Col::solid(0x000000),
         Col::solid(0x070e23),
@@ -1069,7 +1246,7 @@ pub const THEMES: &[Theme] = &[
         Col::black(0.5),
         Col::solid(0x30d158),
         Col::solid(0xff453a),
-    ], tracks: &[(0xd9a066, 0xff9c33), (0xc97b63, 0xff9685), (0xc8b04a, 0xd8b501), (0x9fbe7a, 0x77d163), (0x7ab8aa, 0x0fd3c3), (0x7fafd0, 0x71bfff), (0xaa9cd4, 0xbda7ff), (0xd49bc0, 0xff89cf), (0xe4c493, 0xecaa0b), (0xb3b3b3, 0xb7b7b7)], ink: 0.75, picked: 0.25, note: 0.0, clip_name: 0.45 },
+    ], tracks: &[(0xd9a066, 0xff9c33), (0xc97b63, 0xff9685), (0xc8b04a, 0xd8b501), (0x9fbe7a, 0x77d163), (0x7ab8aa, 0x0fd3c3), (0x7fafd0, 0x71bfff), (0xaa9cd4, 0xbda7ff), (0xd49bc0, 0xff89cf), (0xe4c493, 0xecaa0b), (0xb3b3b3, 0xb7b7b7)], tracks_p3: &[], ink: 0.75, picked: 0.25, note: 0.0, clip_name: 0.45 },
     Theme { key: "sand", name: "Sand", light: true, cols: &[
         Col::solid(0x9f978c),
         Col::solid(0xf2eade),
@@ -1126,7 +1303,7 @@ pub const THEMES: &[Theme] = &[
         Col::white(0.7),
         Col::solid(0x019b37),
         Col::solid(0xd81617),
-    ], tracks: &[(0xd9a066, 0x814800), (0xc97b63, 0x933428), (0xc8b04a, 0x695701), (0x9fbe7a, 0x296818), (0x7ab8aa, 0x04665e), (0x7fafd0, 0x005c94), (0xaa9cd4, 0x5f4598), (0xd49bc0, 0x883468), (0xe4c493, 0x735103), (0xb3b3b3, 0x585858)], ink: 0.75, picked: 0.25, note: 0.0, clip_name: 0.45 },
+    ], tracks: &[(0xd9a066, 0x814800), (0xc97b63, 0x933428), (0xc8b04a, 0x695701), (0x9fbe7a, 0x296818), (0x7ab8aa, 0x04665e), (0x7fafd0, 0x005c94), (0xaa9cd4, 0x5f4598), (0xd49bc0, 0x883468), (0xe4c493, 0x735103), (0xb3b3b3, 0x585858)], tracks_p3: &[], ink: 0.75, picked: 0.25, note: 0.0, clip_name: 0.45 },
     Theme { key: "daylight-ink", name: "Daylight · Deep ink", light: true, cols: &[
         Col::solid(0x96989b),
         Col::solid(0xe9ebee),
@@ -1183,7 +1360,7 @@ pub const THEMES: &[Theme] = &[
         Col::white(0.7),
         Col::solid(0x01a93d),
         Col::solid(0xe62d26),
-    ], tracks: &[(0xd9a066, 0x905203), (0xc97b63, 0xb71c0e), (0xc8b04a, 0x766202), (0x9fbe7a, 0x227702), (0x7ab8aa, 0x00736a), (0x7fafd0, 0x0068a5), (0xaa9cd4, 0x6f41c1), (0xd49bc0, 0xa7207b), (0xe4c493, 0x815b04), (0xb3b3b3, 0x636363)], ink: 0.75, picked: 0.25, note: 0.0, clip_name: 0.45 },
+    ], tracks: &[(0xd9a066, 0x905203), (0xc97b63, 0xb71c0e), (0xc8b04a, 0x766202), (0x9fbe7a, 0x227702), (0x7ab8aa, 0x00736a), (0x7fafd0, 0x0068a5), (0xaa9cd4, 0x6f41c1), (0xd49bc0, 0xa7207b), (0xe4c493, 0x815b04), (0xb3b3b3, 0x636363)], tracks_p3: &[], ink: 0.75, picked: 0.25, note: 0.0, clip_name: 0.45 },
 ];
 /// Each color token written in OKLCH, by its name in tokens.json: (name, oklch, wide oklch or "").
 pub const OKLCH: &[(&str, &str, &str)] = &[
@@ -1462,6 +1639,20 @@ mod theme_tests {
         for (i, t) in THEMES.iter().enumerate() {
             let label = if i == 0 { LABEL } else { t.cols[LABEL.id as usize - 1] };
             for &(_, to) in t.tracks { assert!(ratio(label.rgb, to) >= 4.5, "{}: {to:06x} under 4.5:1 with its label", t.key); }
+        }
+    }
+
+    /// The P3 themes' track colors go past sRGB (Leo 2026-12-04, "show with d3 profile colors"): one wide color per
+    /// track color, each at least as colorful as its sRGB twin, the grey left alone.
+    #[test]
+    fn p3_track_colors_are_wider_than_their_srgb_twins() {
+        let spread = |v: [f32; 3]| v.iter().cloned().fold(f32::MIN, f32::max) - v.iter().cloned().fold(f32::MAX, f32::min);
+        let p3s: Vec<_> = THEMES.iter().filter(|t| !t.tracks_p3.is_empty()).collect();
+        assert!(p3s.len() >= 3, "Live contrast, Deep ink and Neon in P3");
+        for t in p3s {
+            assert_eq!(t.tracks_p3.len(), t.tracks.len(), "{}", t.key);
+            let wider = t.tracks.iter().zip(t.tracks_p3).filter(|((_, to), w)| spread(**w) > spread(srgb_to_p3(*to)) + 0.02).count();
+            assert!(wider >= t.tracks.len() - 2, "{}: only {wider} wider", t.key);
         }
     }
 

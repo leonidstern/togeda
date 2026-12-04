@@ -573,14 +573,17 @@ fn session_setup(p: &mut Prep) -> Result<()> {
 /// A project like Leo's (Leo 2026-12-04, "find a reason its different from screens"): eleven MIDI tracks, each with
 /// Omnisphere as its instrument, no returns, real volumes and a pan, the first muted, the mixer at his height (prefs
 /// `sessionMixer` 316) and Paper's window size, so the real-window pictures draw what his window draws.
-fn leo_setup(p: &mut Prep) -> Result<()> {
+fn leo_setup(p: &mut Prep) -> Result<()> { leo_tracks(p, &[]) }
+/// Leo's eleven MIDI tracks under Night Drive's Drums and Bass, so audio waveforms show too (theme pictures).
+fn leo_audio_setup(p: &mut Prep) -> Result<()> { leo_tracks(p, &["Drums", "Bass"]) }
+fn leo_tracks(p: &mut Prep, keep: &'static [&'static str]) -> Result<()> {
     crate::prefs::set("sessionMixer", serde_json::json!(316.0));
-    p.edit("anna", |d, ids| {
-        for (_, id) in &ids.tracks { d.ed.delete_track(id); }
+    p.edit("anna", move |d, ids| {
+        for (n, id) in &ids.tracks { if !keep.contains(&n.as_str()) { d.ed.delete_track(id); } }
         let song = d.ed.song();
         for r in song.returns.iter().map(|r| r.id.clone()).collect::<Vec<_>>() { d.ed.delete_track(&r); }
         let vols = [-9.4, -16.2, -10.3, -12.0, -11.1, -34.0, -4.2, -7.3, -7.5, -11.9, -12.4];
-        let mut after: Option<String> = None;
+        let mut after: Option<String> = keep.last().and_then(|k| ids.tracks.iter().find(|(n, _)| n == k)).map(|(_, id)| id.clone());
         for (i, name) in ["Synth", "Pad", "Sub", "Riser", "Impact", "Chord", "Kick", "Snare", "Hat", "Open Hat", "Ride"].into_iter().enumerate() {
             let t = d.ed.add_midi_track(name, Some(project::KEPT[i % project::KEPT.len()]), after.as_deref());
             d.ed.add_fx(&t, &NewFx { inst: true, ..fx(&format!("omni{i}"), "Omnisphere", "Spectrasonics") }, true);
@@ -811,6 +814,8 @@ fn shots() -> Vec<Shot> {
         // Leo's window (2560 x 1313 on his Mac Studio) and a project like his: lab pictures at the real size (2026-12-04).
         shot("real-arrangement", "Leo's window: eleven Omnisphere tracks in Arrangement", None, &["move:1300,1200"]).setup(leo_setup).size(2560.0, 1313.0).after(|sh, _| some_plugins(sh)),
         shot("real-session", "Leo's window: eleven Omnisphere tracks in Session View", None, &["do:ToggleSessionView", "move:1300,1200"]).setup(leo_setup).size(2560.0, 1313.0).after(|sh, _| some_plugins(sh)),
+        shot("real-audio-arrangement", "Leo's window with Drums and Bass audio above the eleven Omnisphere tracks", None, &["move:1300,1200"]).setup(leo_audio_setup).size(2560.0, 1313.0).after(|sh, _| some_plugins(sh)),
+        shot("real-audio-session", "The same in Session View", None, &["do:ToggleSessionView", "move:1300,1200"]).setup(leo_audio_setup).size(2560.0, 1313.0).after(|sh, _| some_plugins(sh)),
         shot("browser-plugins", "The browser's plug-ins, Audio Effects picked in Kind", Some((0.0, 52.0)), &["move:700,820"]).crop(560, 1300).after(browser_plugins),
         shot("device-new", "Devices in the browser and a blank New Device on the Bass, its words typed", None, &["click:310,240", "move:700,820"]).after(device_new),
         shot("device-change", "A device on the Bass with Change with Claude's chat beside it, the change typed", None, &["click:310,240", "move:700,820"]).after(device_change),
