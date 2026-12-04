@@ -169,7 +169,7 @@ impl DevicePanel {
         // A unit holds one line of name and one of value (56 pt: 13 + 1 + 28 + 1 + 13); a row's cell wraps to two.
         // A long name in a unit is a size smaller (a 56 pt cell holds about 10 letters at 10 pt).
         let small = !row && !large && label.chars().count() > 8;
-        let name = div().w_full().text_size(px(if small { theme::T_MICRO } else { theme::T_XS })).line_height(px(crate::panels::devices::LEAD_XS)).text_color(theme::c(theme::FG_3)).text_center()
+        let name = div().w_full().text_size(px(if small { theme::T_MICRO } else { theme::T_XS })).line_height(px(crate::panels::devices::LEAD_XS)).text_color(theme::c(theme::FG_2)).text_center()
             .map(|d| if row { d.line_clamp(2) } else { d.whitespace_nowrap().overflow_hidden() }).child(label);
         let (kbox, kface) = if large { (KNOB_BOX * 2.0, KNOB_SIZE * 2.0) } else { (KNOB_BOX, KNOB_SIZE) };
         let cell = div().relative().flex().flex_col().items_center().map(|d| if row { d.gap(theme::sp(0.5)).w(px(KNOB_W)) } else { d.gap(px(theme::LINE_W)).w_full() }).child(name);
@@ -306,7 +306,7 @@ impl DevicePanel {
             if all.is_empty() && self.looks.ask.as_ref().is_none_or(|a| a.key != s.key) && !self.looks.running.contains_key(&(t.id.clone(), s.key.clone())) {
                 let has_state = s.state.is_some() || s.state_hash.is_some();
                 let word = if running { "Loading parameters…".to_string() } else if has_state { "Settings saved in the project.".to_string() } else { "No saved settings yet.".into() };
-                body = body.child(div().text_size(px(theme::T_XS)).line_height(px(15.0)).text_color(theme::c(theme::FG_3)).child(word)); // ds-ok: the web's own leading and offsets here
+                body = body.child(div().text_size(px(theme::T_XS)).line_height(px(15.0)).text_color(theme::c(theme::FG_2)).child(word)); // ds-ok: the web's own leading and offsets here
             } else {
                 body = body.child(self.look_body(t, s, &all, cl, running, cx));
             }
@@ -321,6 +321,7 @@ impl DevicePanel {
         let inner = div().relative().flex().flex_1().min_h_0().child(measure).child(body)
             .when(metered, |d| d.child(div().id(SharedString::from(format!("fx-meters-{}", s.key))).w(px(METER_W)).flex_none().flex().gap(px(theme::LINE_W)).py(theme::sp(1.5)).pr(theme::sp(0.5))
                 .role(gpui::Role::Image).aria_label("Levels in and out")
+                .when(s.bypass, |d| d.opacity(0.4)) // an Off card's meters dim with its body
                 .child(self.meter_bar(&t.id, &s.key, true, cx)).child(self.meter_bar(&t.id, &s.key, false, cx))));
         let foot_look = match &cl { Some(c) => Some(self.foot_look(t, s, c)), None if s.kit => Some(looks::FootLook::Says("Look: Kit".into())), None => None };
         let narrow = cl.as_ref().is_some_and(|c| c.r.w < 4.0);
@@ -392,7 +393,7 @@ impl DevicePanel {
                     })))
                 .children(side)
                 .children(map_buttons))
-            .children(about.map(|a| div().px(theme::sp(1.5)).pb(theme::sp(1.)).text_size(px(theme::T_XS)).line_height(px(crate::panels::devices::LEAD_XS)).text_color(theme::c(theme::FG_3)).child(a)))
+            .children(about.map(|a| div().px(theme::sp(1.5)).pb(theme::sp(1.)).text_size(px(theme::T_XS)).line_height(px(crate::panels::devices::LEAD_XS)).text_color(theme::c(theme::FG_2)).child(a)))
             .children(map_lines)
             .into_any_element()
     }
@@ -486,7 +487,7 @@ impl DevicePanel {
             .map(|d| match busy {
                 Some(b) => d.child(b),
                 None => d.child(div().flex_1()).children(button)
-                    .when(!text.is_empty(), |d| d.child(div().min_w_0().text_size(px(theme::T_XS)).text_color(theme::c(theme::FG_3)).whitespace_nowrap().overflow_hidden().child(text))),
+                    .when(!text.is_empty(), |d| d.child(div().min_w_0().text_size(px(theme::T_XS)).text_color(theme::c(theme::FG_2)).whitespace_nowrap().overflow_hidden().child(text))),
             })
     }
 
@@ -558,7 +559,7 @@ impl DevicePanel {
                 .on_click(cx.listener(move |p, _, _, cx| { cx.stop_propagation(); p.fold(&c2, cx) })))
             .child(gpui::canvas(|_, _, _| (), move |b, _, window, cx| {
                 let left = gpui::Bounds::new(b.origin, gpui::size(px(STRIP_LEAD * nl.len() as f32), b.size.height));
-                glyph::paint_vertical(window, cx, left, &nl, theme::T_XS, STRIP_LEAD, true, theme::c(if on { theme::FG } else { theme::FG_3 }));
+                glyph::paint_vertical(window, cx, left, &nl, theme::T_XS, STRIP_LEAD, true, theme::c(if on { theme::FG } else { theme::FG_2 }));
                 let right = gpui::Bounds::new(gpui::point(b.origin.x + px(STRIP_LEAD * nl.len() as f32), b.origin.y), gpui::size(px(STRIP_LEAD * ml.len() as f32), b.size.height));
                 glyph::paint_vertical(window, cx, right, &ml, theme::T_XS, STRIP_LEAD, false, theme::c(theme::FG_2));
             }).w(px(STRIP_LEAD * n)).flex_1().min_h_0())
@@ -585,7 +586,7 @@ fn paint_marks(window: &mut Window, cx: &mut gpui::App, ox: f32, oy: f32, marks:
     use gpui::{PathBuilder, point};
     let ink = |i: pic::Ink, a: f32| {
         let mut c = match i {
-            pic::Ink::Curve => lit, pic::Ink::Grid => theme::ca(theme::WHITE, 0.08), pic::Ink::Text => theme::c(theme::FG_3),
+            pic::Ink::Curve => lit, pic::Ink::Grid => theme::ca(theme::WHITE, 0.08), pic::Ink::Text => theme::c(theme::FG_2),
             pic::Ink::Dot => theme::c(theme::FG), pic::Ink::Disp => theme::c(theme::PAGE), pic::Ink::Mark => theme::c(theme::WARNING),
         };
         c.a *= a;

@@ -441,7 +441,7 @@ impl DevicePanel {
                     let _ = this2.update(cx, |p, cx| p.open_list(&t2, &k2, at, w, cx));
                 })
                 .child(div().min_w_0().whitespace_nowrap().overflow_hidden().text_ellipsis().text_size(px(theme::T_MICRO)).line_height(px(theme::T_MICRO))
-                    .text_color(theme::c(if name.is_some() { theme::FG_2 } else { theme::FG_3 })).child(word))
+                    .text_color(theme::c(theme::FG_2)).child(word))
                 .child(icon::glyph(Icon::Chevron, 12).flex_none().text_color(theme::c(theme::FG_3))))
             .when(steps, |d| d.child(step(1, -90.0, format!("Next sound for {}", s.name))))
             .into_any_element()

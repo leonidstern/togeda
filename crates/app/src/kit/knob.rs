@@ -23,7 +23,8 @@ pub fn paint_lit(window: &mut Window, b: Bounds<Pixels>, v: f32, zero: f32, disa
     };
     let arc = |window: &mut Window, a: f32, z: f32, color: gpui::Hsla| {
         let (d0, d1) = (A0 + a * SWEEP, A0 + z * SWEEP);
-        let mut pb = PathBuilder::stroke(px(2.0));
+        // Lines thin with the knob (Leo 2026-12-04, "dial can be slimmer lines for this size"): 2 pt at 26 pt, 1 pt small.
+        let mut pb = PathBuilder::stroke(px((2.0 * size / 26.0).clamp(1.0, 2.0)));
         pb.move_to(at(d0, r));
         // Short steps instead of an arc command: same look at these sizes, no flag bookkeeping.
         let n = (((d1 - d0) / 6.0).ceil() as i32).max(1);
@@ -40,7 +41,7 @@ pub fn paint_lit(window: &mut Window, b: Bounds<Pixels>, v: f32, zero: f32, disa
         arc(window, v.min(zero), v.max(zero), if disabled { theme::c(theme::FILL_4_SOLID) } else { lit });
     }
     let d = A0 + v * SWEEP;
-    let mut pb = PathBuilder::stroke(px(1.5));
+    let mut pb = PathBuilder::stroke(px((1.5 * size / 26.0).clamp(1.0, 1.5)));
     pb.move_to(at(d, 3.0 * size / 26.0));
     pb.line_to(at(d, 10.0 * size / 26.0));
     if let Ok(p) = pb.build() {
