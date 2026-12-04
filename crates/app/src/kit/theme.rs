@@ -44,6 +44,8 @@ pub struct Theme {
     pub ink: f32,
     /// How far a selected clip's color goes toward white.
     pub picked: f32,
+    /// How far a selected note goes from its track color at full strength toward white (0: the color itself).
+    pub note: f32,
 }
 
 /// A named text style (design/tokens.json `text-style`): a type size, Medium or Regular, a line height in px. Applied
@@ -71,6 +73,8 @@ impl<T: gpui::Styled> TextStyled for T {}
 pub fn track_ink() -> f32 { theme().ink }
 /// The theme in use's selected-clip step toward white (`track-use` picked).
 pub fn track_picked() -> f32 { theme().picked }
+/// The theme in use's selected-note step toward white (`track-use` note).
+pub fn track_note() -> f32 { theme().note }
 /// The theme in use, an index into THEMES.
 static THEME: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
 /// Uses the theme named `key` (unknown keys: the first). The next frame draws in it.
@@ -234,7 +238,7 @@ pub const COLOR_TOKENS: usize = 55;
 /// slots' colors in order (retired slots still show as their `as` slot), each eased into sRGB, the theme's `label`
 /// at 4.5:1 or better on every one (Leo 2026-12-04, "bold super contrast options with new track colors"; Paper).
 pub const THEMES: &[Theme] = &[
-    Theme { key: "graphite", name: "Graphite", light: false, cols: &[], tracks: &[], ink: 0.75, picked: 0.25 },
+    Theme { key: "graphite", name: "Graphite", light: false, cols: &[], tracks: &[], ink: 0.75, picked: 0.25, note: 0.0 },
     Theme { key: "mid-grey", name: "Mid Grey", light: false, cols: &[
         Col::solid(0x191a1b),
         Col::solid(0x3c3d3f),
@@ -291,7 +295,7 @@ pub const THEMES: &[Theme] = &[
         Col::black(0.5),
         Col::solid(0x30d158),
         Col::solid(0xff453a),
-    ], tracks: &[(0xd9a066, 0xe3a96f), (0xc97b63, 0xd3846c), (0xc8b04a, 0xd2ba54), (0x9fbe7a, 0xa8c883), (0x7ab8aa, 0x83c2b3), (0x7fafd0, 0x88b8da), (0xaa9cd4, 0xb3a5de), (0xd49bc0, 0xdea4ca), (0xe4c493, 0xeece9c), (0xb3b3b3, 0xbdbdbd)], ink: 0.75, picked: 0.25 },
+    ], tracks: &[(0xd9a066, 0xe3a96f), (0xc97b63, 0xd3846c), (0xc8b04a, 0xd2ba54), (0x9fbe7a, 0xa8c883), (0x7ab8aa, 0x83c2b3), (0x7fafd0, 0x88b8da), (0xaa9cd4, 0xb3a5de), (0xd49bc0, 0xdea4ca), (0xe4c493, 0xeece9c), (0xb3b3b3, 0xbdbdbd)], ink: 0.75, picked: 0.25, note: 0.0 },
     Theme { key: "daylight", name: "Daylight", light: true, cols: &[
         Col::solid(0x96989b),
         Col::solid(0xe9ebee),
@@ -348,7 +352,7 @@ pub const THEMES: &[Theme] = &[
         Col::white(0.7),
         Col::solid(0x01a93d),
         Col::solid(0xe62d26),
-    ], tracks: &[(0xd9a066, 0xe2a568), (0xc97b63, 0xd28066), (0xc8b04a, 0xd0b649), (0x9fbe7a, 0xa4c57d), (0x7ab8aa, 0x7dbfb0), (0x7fafd0, 0x83b6d8), (0xaa9cd4, 0xb1a2dd), (0xd49bc0, 0xdca0c7), (0xe4c493, 0xecca96), (0xb3b3b3, 0xb9b9b9)], ink: 0.75, picked: 0.25 },
+    ], tracks: &[(0xd9a066, 0xe2a568), (0xc97b63, 0xd28066), (0xc8b04a, 0xd0b649), (0x9fbe7a, 0xa4c57d), (0x7ab8aa, 0x7dbfb0), (0x7fafd0, 0x83b6d8), (0xaa9cd4, 0xb1a2dd), (0xd49bc0, 0xdca0c7), (0xe4c493, 0xecca96), (0xb3b3b3, 0xb9b9b9)], ink: 0.75, picked: 0.25, note: 0.0 },
     Theme { key: "high-contrast", name: "High Contrast", light: false, cols: &[
         Col::solid(0x000000),
         Col::solid(0x020202),
@@ -405,7 +409,7 @@ pub const THEMES: &[Theme] = &[
         Col::black(0.5),
         Col::solid(0x30d158),
         Col::solid(0xff453a),
-    ], tracks: &[(0xd9a066, 0xfab772), (0xc97b63, 0xeb8f73), (0xc8b04a, 0xe6c94e), (0x9fbe7a, 0xb5da89), (0x7ab8aa, 0x8ad4c3), (0x7fafd0, 0x91c9f0), (0xaa9cd4, 0xc4b3f5), (0xd49bc0, 0xf4b1dc), (0xe4c493, 0xffdeab), (0xb3b3b3, 0xcdcdcd)], ink: 0.75, picked: 0.25 },
+    ], tracks: &[(0xd9a066, 0xfab772), (0xc97b63, 0xeb8f73), (0xc8b04a, 0xe6c94e), (0x9fbe7a, 0xb5da89), (0x7ab8aa, 0x8ad4c3), (0x7fafd0, 0x91c9f0), (0xaa9cd4, 0xc4b3f5), (0xd49bc0, 0xf4b1dc), (0xe4c493, 0xffdeab), (0xb3b3b3, 0xcdcdcd)], ink: 0.75, picked: 0.25, note: 0.0 },
     Theme { key: "paper", name: "Paper", light: true, cols: &[
         Col::solid(0xa4a4a4),
         Col::solid(0xf8f8f8),
@@ -462,7 +466,7 @@ pub const THEMES: &[Theme] = &[
         Col::white(0.7),
         Col::solid(0x019b37),
         Col::solid(0xd81617),
-    ], tracks: &[(0xd9a066, 0xb96f00), (0xc97b63, 0xd4552b), (0xc8b04a, 0x9a8206), (0x9fbe7a, 0x669402), (0x7ab8aa, 0x0b9884), (0x7fafd0, 0x078ccb), (0xaa9cd4, 0x8e69dc), (0xd49bc0, 0xc353a2), (0xe4c493, 0xcf910a), (0xb3b3b3, 0x868686)], ink: 0.75, picked: 0.25 },
+    ], tracks: &[(0xd9a066, 0xb96f00), (0xc97b63, 0xd4552b), (0xc8b04a, 0x9a8206), (0x9fbe7a, 0x669402), (0x7ab8aa, 0x0b9884), (0x7fafd0, 0x078ccb), (0xaa9cd4, 0x8e69dc), (0xd49bc0, 0xc353a2), (0xe4c493, 0xcf910a), (0xb3b3b3, 0x868686)], ink: 0.75, picked: 0.25, note: 0.0 },
 ];
 /// Each color token written in OKLCH, by its name in tokens.json: (name, oklch, wide oklch or "").
 pub const OKLCH: &[(&str, &str, &str)] = &[

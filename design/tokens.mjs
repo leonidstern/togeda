@@ -145,7 +145,7 @@ rs.push(`/// How many color tokens there are (each theme's \`cols\`).\npub const
 rs.push(wrap(T.themes.$note, "/// "));
 rs.push("pub const THEMES: &[Theme] = &[");
 for (const [key, th] of entries(T.themes)) {
-  const use = { ...T["track-use"], ...(th["track-use"] ?? {}) }, uses = `ink: ${use.ink}, picked: ${use.picked}`;
+  const use = { ...T["track-use"], ...(th["track-use"] ?? {}) }, uses = `ink: ${use.ink}, picked: ${use.picked}, note: ${use.note.toFixed(1)}`;
   if (!th.mode) { rs.push(`    Theme { key: "${key}", name: "${th.name}", light: false, cols: &[], tracks: &[], ${uses} },`); continue; }
   // A theme's own track colors (`palette`, the kept slots in order) or the kept ones moved by `track`.
   const kept = T.track.list.filter(Array.isArray).map((e, i) => [okHex(e[0]), th.palette ? moveTrack(th.palette[i], [0, 1]) : moveTrack(e[0], th.track)]);
