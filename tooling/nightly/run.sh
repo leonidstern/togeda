@@ -53,7 +53,9 @@ step() {
   [ "$r" = Fail ] && { FAILED=1; line="$line: $(fail_line "$OUT/$name.log")"; }
   echo "$line" | tee -a "$OUT/summary.md"
   # The artifact keeps the whole log one day; the job's own log keeps what failed, readable without downloading it.
-  [ "$r" = Fail ] && { echo "::group::$name: what failed"; fail_detail "$OUT/$name.log"; echo "::endgroup::"; }
+  # stop-commands: a test's own output never runs as a workflow command.
+  [ "$r" = Fail ] && { local tok="nightly-$RANDOM$RANDOM"; echo "::group::$name: what failed"; echo "::stop-commands::$tok"
+    fail_detail "$OUT/$name.log"; echo "::$tok::"; echo "::endgroup::"; }
   [ "$r" = Fail ]
 }
 test_step() { step "$@" && TESTS_FAILED=1; return 0; }

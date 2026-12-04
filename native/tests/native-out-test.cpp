@@ -43,8 +43,9 @@ long rate_after_start(const std::atomic<long>& frames) {
 
 // rate_ok: the device's rate check. On a CI runner (CI set) a slow rate only warns: the Mac Studio's runner is a hidden
 // user without the console, and Core Audio runs its interface at about 40 % rate there (Leo 2026-12-04, "warn only").
-void rate_ok(bool ok, const std::string& what) {
-    if (!ok && std::getenv("CI")) std::printf("warn %s (slow on this CI runner's user)\n", what.c_str());
+// No frames at all still fails there.
+void rate_ok(long got, bool ok, const std::string& what) {
+    if (!ok && got > 0 && std::getenv("CI")) std::printf("warn %s (slow on this CI runner's user)\n", what.c_str());
     else expect(ok, what);
 }
 
@@ -70,7 +71,7 @@ int main() {
     }
     const long shared = rate_after_start(frames);
     show(*out, "shared");
-    rate_ok(shared > NativeEngine::kDefaultRate / 2, "it asks for sound (" + std::to_string(shared) + " frames in 1 s)");
+    rate_ok(shared, shared > NativeEngine::kDefaultRate / 2, "it asks for sound (" + std::to_string(shared) + " frames in 1 s)");
     out->stop();
     // At another engine rate (Leo 2026-12-02, Engine Rate): the output asks for that many frames a second, and the
     // device runs at it when it can (the null clock always).
@@ -83,7 +84,7 @@ int main() {
             }, error)) {
             const long got = rate_after_start(n96);
             show(*o96, "96 kHz");
-            rate_ok(got > 96000 * 3 / 4, "at 96 kHz it asks for 96 kHz of frames (" + std::to_string(got) + " in 1 s)");
+            rate_ok(got, got > 96000 * 3 / 4, "at 96 kHz it asks for 96 kHz of frames (" + std::to_string(got) + " in 1 s)");
             o96->stop();
         }
         auto n = NativeOut::make(true, 44100);
