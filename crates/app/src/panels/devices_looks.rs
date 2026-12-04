@@ -580,6 +580,21 @@ impl DevicePanel {
             cx.notify();
         } };
         let (tid, key) = (t.id.clone(), s.key.clone());
+        // Named page tabs (pick 3 of the components): when every page's name fits on the line, each is a tab.
+        if let Some(names) = tab_names(&r.pages, w - f32::from(theme::sp(1.))) {
+            let mut row = div().w(px(w - f32::from(theme::sp(1.)))).h(px(theme::H_CTL_SM)).flex().gap(px(theme::LINE_W)).p(px(theme::LINE_W)).rounded(px(theme::R1)).bg(theme::c(theme::FILL_1));
+            for (j, nm) in names.into_iter().enumerate() {
+                let me = me.clone();
+                let lit = j == page;
+                row = row.child(crate::info::tip(div().id(SharedString::from(format!("fx-tab-{}-{j}", s.key))), format!("Page {}: {}", j + 1, r.pages[j].name))
+                    .role(gpui::Role::Tab).aria_label(SharedString::from(r.pages[j].name.clone())).aria_selected(lit)
+                    .flex_1().min_w_0().h_full().flex().items_center().justify_center().rounded(px(theme::R1)).whitespace_nowrap().overflow_hidden()
+                    .when(lit, |d| d.bg(theme::c(theme::FILL_4))).text_size(px(theme::T_MICRO)).text_color(theme::c(if lit { theme::WHITE } else { theme::FG_2 }))
+                    .child(nm)
+                    .when(!lit, |d| d.on_mouse_down(MouseButton::Left, cx.listener(move |p, _: &MouseDownEvent, _, cx| { cx.stop_propagation(); p.looks.page.insert(me.clone(), j); cx.notify(); }))));
+            }
+            return div().size_full().flex().items_center().px(theme::sp(0.5)).child(row).into_any_element();
+        }
         div().size_full().flex().items_center().px(theme::sp(0.5)).child(div().w(px(w - f32::from(theme::sp(1.)))).h(px(theme::H_CTL_SM)).flex().items_center().gap(theme::sp(0.5)).rounded(px(theme::R1)).bg(theme::c(theme::FILL_1))
             .child(card::arrow(format!("fx-page-prev-{}", s.key), Icon::Chevron, 90.0, "Previous page", n < 2).on_click(cx.listener(step(-1))))
             .child(crate::info::tip(div().id(SharedString::from(format!("fx-page-{}", s.key))), "The card's pages: click for the list")
@@ -1176,5 +1191,31 @@ mod tests {
     fn a_unit_is_a_knob_cell_and_the_body_three() {
         assert_eq!(U, 56.0);
         assert_eq!(body_h(), 168.0);
+    }
+}
+
+/// The pages' names as tabs, when they all fit in `w` (about 5.5 pt a letter and 8 pt of edge each): the whole names, else
+/// their first parts ("Osc A" of "Osc A – Filter") when those differ; None keeps the page line.
+fn tab_names(pages: &[lk::Page], w: f32) -> Option<Vec<String>> {
+    if !(2..=6).contains(&pages.len()) { return None; }
+    let fits = |ns: &[String]| ns.iter().map(|n| n.chars().count() as f32 * 5.5 + 8.0 + 1.0).sum::<f32>() <= w;
+    let whole: Vec<String> = pages.iter().map(|p| p.name.clone()).collect();
+    if fits(&whole) { return Some(whole); }
+    let first: Vec<String> = pages.iter().map(|p| p.name.split(" – ").next().unwrap_or(&p.name).to_string()).collect();
+    let unique = first.iter().collect::<std::collections::BTreeSet<_>>().len() == first.len();
+    (unique && fits(&first)).then_some(first)
+}
+
+#[cfg(test)]
+mod tab_tests {
+    use super::*;
+    fn pg(n: &str) -> lk::Page { lk::Page { name: n.into(), slots: vec![] } }
+
+    #[test]
+    fn pages_whose_names_fit_become_tabs_and_too_many_keep_the_page_line() {
+        assert_eq!(tab_names(&[pg("Osc"), pg("Filter"), pg("Amp")], 200.0), Some(vec!["Osc".into(), "Filter".into(), "Amp".into()]));
+        assert_eq!(tab_names(&[pg("Osc A – Filter"), pg("Env – LFO")], 100.0), Some(vec!["Osc A".into(), "Env".into()]));
+        assert_eq!(tab_names(&(0..8).map(|i| pg(&format!("P{i}"))).collect::<Vec<_>>(), 500.0), None);
+        assert_eq!(tab_names(&[pg("A very long page name"), pg("Another long one")], 60.0), None);
     }
 }

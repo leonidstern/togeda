@@ -471,6 +471,7 @@ fn card_parts() -> Vec<Part> {
         Part { name: "Card kinds", about: "Third-party VST3 and AU, a big synth, Togeda's own built-ins, a kit, devices people make.", cells: vec![
             c("Third-party, default knobs").setup(knobs_setup).after(|sh, ids| { pick(sh, ids.track("Keys"))?; run(sh, ids, "Keys", |_| {}) }),
             c("Big synth: pages").setup(ss).after(|sh, ids| { pick_bass(sh, ids)?; run(sh, ids, "Bass", |_| {}) }),
+            c("Synth: page tabs").setup(tabs_ss).after(|sh, ids| { pick_bass(sh, ids)?; run(sh, ids, "Bass", |_| {}) }),
             c("Big synth: search").setup(ss).after(|sh, ids| { run_first(sh, ids, "Bass")?; synth_search(sh, ids) }),
             c("Built-in: Hardware Insert").setup(gear_setup).after(|sh, ids| pick(sh, ids.track("Keys"))),
             c("Built-in: kit pad grid").setup(ks).after(|sh, ids| { pick_drums(sh, ids)?; run(sh, ids, "Drums", |_| {}) }),
@@ -614,4 +615,25 @@ fn bs(p: &mut Prep) -> Result<()> { bypass_setup(p)?; fill(p) }
 fn fs(p: &mut Prep) -> Result<()> { fold_setup(p)?; fill(p) }
 fn es(p: &mut Prep) -> Result<()> { eq_setup(p)?; fill(p) }
 fn ss(p: &mut Prep) -> Result<()> { synth_setup(p)?; fill(p) }
+/// A synth of four sections, 22 parameters each: more than three columns, so pages, whose names fit as tabs.
+fn tabs_ss(p: &mut Prep) -> Result<()> {
+    p.edit("anna", |d, ids| {
+        let t = ids.track("Bass");
+        let fx = project::edit::NewFx { key: "synth".into(), plugin: "guide.synth4".into(), name: "Synth".into(), vendor: "Togeda".into(), format: "VST3".into(), inst: false };
+        d.ed.add_fx(&t, &fx, false);
+        d.ed.place_fx(&t, "synth", 0, true);
+        let words = ["Cutoff", "Resonance", "Drive", "Level", "Tune", "Attack", "Decay", "Sustain", "Release", "Rate", "Depth"];
+        let mut list = vec![];
+        for (gi, g) in ["Osc", "Filter", "Env", "LFO"].iter().enumerate() {
+            for k in 0..22usize {
+                let i = gi * 22 + k;
+                let w = words[k % words.len()];
+                let name = if k < words.len() { format!("{g} {w}") } else { format!("{g} {w} 2") };
+                list.push((format!("p{i}"), name, String::new(), format!("{}", (i * 7) % 100), 0, ((i * 37) % 100) as f64 / 100.0));
+            }
+        }
+        give_params(d, &t, "synth", &list);
+    })?;
+    fill(p)
+}
 fn ks(p: &mut Prep) -> Result<()> { kit_setup(p)?; fill(p) }

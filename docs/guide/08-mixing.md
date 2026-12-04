@@ -644,8 +644,9 @@ and a kit's pads. So every card looks like Togeda, whoever made it.
   side by side: click one. A row with more steps opens a menu of them.
 - A block's mode sits in its title line, on the right: click it for the
   choices. A block of switches is a column of buttons, two to a line.
-- More than fits goes on pages: **‹** and **›** on the page line step through
-  them, and its name lists them.
+- More than fits goes on pages. When their names fit, each page is a tab:
+  click one. Otherwise **‹** and **›** on the page line step through them, and
+  its name lists them.
 - On a big plug-in, the magnifier in the title bar searches every parameter.
   Matches show as values you drag up or down. Click the ring by one to pin it
   to the card. **Esc** closes the search.
