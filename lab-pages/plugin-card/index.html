@@ -1,0 +1,98 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Plug-in card system</title>
+<style>
+:root{--page:#1c1c1e;--f1:rgba(255,255,255,.04);--f2:rgba(255,255,255,.08);--f3:rgba(255,255,255,.12);--fg:rgba(255,255,255,.88);--fg2:rgba(255,255,255,.6);--fg3:rgba(255,255,255,.36);--accent:#0a84ff;--warn:#ffd60a}
+*{box-sizing:border-box}body{margin:0;background:var(--page);color:var(--fg);font:400 14px/1.45 Inter,-apple-system,system-ui,sans-serif;font-feature-settings:"tnum"}
+main{max-width:1240px;margin:0 auto;padding:40px 16px 80px}
+h1{font-weight:500;font-size:28px;margin:0 0 6px}h2{font-weight:500;font-size:19px;margin:56px 0 4px;padding-top:16px;border-top:1px solid var(--f2)}
+.lead{color:var(--fg2);max-width:760px;margin:0 0 8px}.sub{color:var(--fg2);max-width:760px;margin:0 0 20px}
+b{font-weight:500}code{font:12px ui-monospace,Menlo,monospace;color:var(--fg2)}
+nav{display:flex;flex-wrap:wrap;gap:6px;margin:18px 0 0}nav a{color:var(--fg);text-decoration:none;background:var(--f2);padding:3px 8px;border-radius:2px;font-size:12px}
+.anat{display:grid;grid-template-columns:minmax(0,1.1fr) minmax(0,1fr);gap:28px;align-items:start}
+.anat .img{position:relative;background:#111;border-radius:2px}.anat img{width:100%;display:block}
+.pin{position:absolute;transform:translate(-50%,-50%);width:15px;height:15px;border-radius:50%;background:var(--accent);color:#fff;font-size:9px;font-weight:500;display:flex;align-items:center;justify-content:center;box-shadow:0 0 0 1.5px #1c1c1e;opacity:.92}
+ol{list-style:none;margin:0;padding:0;display:grid;gap:10px}li{display:flex;gap:10px}li .n{flex:none;width:20px;height:20px;border-radius:50%;background:var(--accent);color:#fff;font-size:11px;display:flex;align-items:center;justify-content:center;margin-top:1px}li p{margin:2px 0 0;color:var(--fg2);font-size:13px}
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(360px,1fr));gap:20px}
+figure{margin:0;background:var(--f1);border-radius:2px;overflow:hidden}figure.wide{grid-column:1/-1}
+.shot{background:#141415;overflow-x:auto}.shot img{display:block;height:292px;width:auto}
+figcaption{padding:10px 12px 12px;display:grid;gap:3px}figcaption span{color:var(--fg2);font-size:13px}
+table{border-collapse:collapse;width:100%;font-size:13px}td{padding:7px 10px;border-bottom:1px solid var(--f2);vertical-align:top}td:first-child{font-weight:500;white-space:nowrap}td:last-child{color:var(--fg2)}
+.found li{display:block;padding:10px 12px;background:rgba(255,214,10,.08);border-left:2px solid var(--warn);border-radius:2px}.found p{margin:3px 0 0;color:var(--fg2)}
+@media(max-width:820px){.anat{grid-template-columns:1fr}.grid{grid-template-columns:1fr}}
+</style></head><body><main>
+<h1>Plug-in card system</h1>
+<p class="lead">Every plug-in on a track is one card in Track View: Live's device, edge to edge with 1 px between. Third-party VST3, AU and CLAP plug-ins, Togeda's built-ins, kits and the devices you make with Claude all share one anatomy and one set of controls.</p>
+<p class="sub">Every picture here is drawn by the real native editor offscreen (the same <code>shots</code> renderer the guide uses, Night Drive project). Running, loading and stopped states are what the Togeda app would answer; nothing is a mockup.</p>
+<nav><a href="#anatomy">Anatomy</a><a href="#tokens">Sizes and colors</a><a href="#kinds">Kinds</a><a href="#chat">Chat cards</a><a href="#states">States</a><a href="#status">Status lines</a><a href="#looks">Looks</a><a href="#found">Found while shooting</a></nav>
+
+<h2 id="anatomy">Anatomy</h2>
+<p class="sub">Title bar, sound line, status line (only when there's something to say), body, meters, foot. The CLA-76 here runs; Pro-Q 4 beside it shows the same parts narrower.</p>
+<div class="anat"><div class="img"><img src="img/card-anatomy-running-compressor.png" alt="A running compressor card"><span class="pin" style="left:34.77%;top:8.90%">1</span><span class="pin" style="left:40.05%;top:8.90%">2</span><span class="pin" style="left:48.56%;top:8.90%">3</span><span class="pin" style="left:67.75%;top:8.90%">4</span><span class="pin" style="left:73.38%;top:8.90%">5</span><span class="pin" style="left:47.96%;top:11.30%">6</span><span class="pin" style="left:44.60%;top:21.58%">7</span><span class="pin" style="left:62.35%;top:58.90%">8</span><span class="pin" style="left:71.94%;top:51.37%">9</span><span class="pin" style="left:35.49%;top:91.78%">10</span><span class="pin" style="left:46.16%;top:91.78%">11</span><span class="pin" style="left:65.35%;top:91.78%">12</span></div><ol><li><span class="n">1</span><div><b>Switch</b><p>Live's device switch: filled 10 px accent square while on, outline while off, dimmed while the plug-in doesn't run here.</p></div></li><li><span class="n">2</span><div><b>Fold arrow</b><p>Folds the card to a 22 px strip, name written bottom to top. Double-click on the title bar does the same.</p></div></li><li><span class="n">3</span><div><b>Name</b><p>11 px Medium, the plug-in's own name (inserts keep it). Drag the title bar to move, Option to copy.</p></div></li><li><span class="n">4</span><div><b>Swap</b><p>Swaps for another plug-in from the picker, settings of the old one dropped. Lit accent while the picker is open.</p></div></li><li><span class="n">5</span><div><b>··· menu</b><p>Turn Off, Swap…, Fold, Move Left/Right, Group Plug-ins, Configure…, Load/Save Preset, Look ›, Delete, Add Comment…, Ask Agent…</p></div></li><li><span class="n">6</span><div><b>Sound line</b><p>‹ name ▾ ›: the plug-in's presets, Library and Mine to surf; steps play only for you until Keep or Back.</p></div></li><li><span class="n">7</span><div><b>Knob</b><p>Kit knob, 26 px face in a 56 px column. Name above (FG_2), value below (FG). Rows of up to four.</p></div></li><li><span class="n">8</span><div><b>Menu control</b><p>A parameter with 4–16 steps is a menu with its name and value, not a knob.</p></div></li><li><span class="n">9</span><div><b>Meters</b><p>In and out, 3 px bars down the right edge while the plug-in runs: green to −10 dB, amber to 0, red over.</p></div></li><li><span class="n">10</span><div><b>Plug-in Window</b><p>Opens the plug-in's own window; a glyph on cards under four units, words on wider ones. A second click closes it.</p></div></li><li><span class="n">11</span><div><b>Look button</b><p>"Look: Auto" opens the Look menu (Auto, Mine, Edit Look, Ask Agent for a Look…, Save Look…).</p></div></li><li><span class="n">12</span><div><b>Latency and CPU</b><p>While it runs: latency in ms, then CPU. Off: parameter count; asleep: "Asleep: silent".</p></div></li></ol></div>
+<div class="grid" style="margin-top:24px"><figure class="wide"><div class="shot"><img src="img/card-anatomy-running-eq-with-its-picture.png" alt="Body as a picture" loading="lazy"></div><figcaption><b>Body as a picture</b><span>An EQ in Auto draws its curve (bands as dots, the picked one filled) and the picked band's knobs under it, its output on the right. Search sits in the title bar of plug-ins with many parameters; an approx. chip shows where a picture is Togeda's guess (ValhallaRoom's decay in Kinds).</span></figcaption></figure></div>
+
+<h2 id="tokens">Sizes and colors</h2>
+<p class="sub">From the tokens in design/tokens.json and the card code (devices_card.rs). Square corners, 1 px lines, Regular to Medium only.</p>
+<table><tr><td>Card fill</td><td><code>FILL_2 · white 8 %</code></td><td>The card body and title bar; a rack's title bar is FILL_3.</td></tr><tr><td>Selected</td><td><code>ACCENT at 35 %</code></td><td>The title bar (or strip) of a picked card. Blue means on or selected, nothing else.</td></tr><tr><td>Problem</td><td><code>WARNING #ffd60a</code></td><td>Status line at 14 % behind warning text, 1 px border at 60 % round the card.</td></tr><tr><td>Neutral status</td><td><code>white 6 %</code></td><td>Status lines that aren't problems (Loading…, a plug-in's own warning).</td></tr><tr><td>Unit</td><td><code>56 pt</code></td><td>A knob column: 26 px face in a 28 px hit box, 52 px cell. Card width = columns × 56 + 12 (15 with meters).</td></tr><tr><td>Body</td><td><code>3 units, 168 pt</code></td><td>Live's device height; no card scrolls (Configure's list excepted).</td></tr><tr><td>Title bar</td><td><code>20 pt min</code></td><td>Switch 10 px in 20, fold 16, name 11 px Medium, 13 px leading.</td></tr><tr><td>Folded strip</td><td><code>22 pt</code></td><td>Name and preset written bottom to top, 16 px a line; a rack's view column is 22 pt too.</td></tr><tr><td>Foot</td><td><code>16 pt (ctl-sm)</code></td><td>Debossed line over it (kit::groove), never black.</td></tr><tr><td>Meters</td><td><code>9 pt</code></td><td>Two 3 px bars, 1 px apart.</td></tr><tr><td>Small buttons</td><td><code>14 pt (ctl-xs)</code></td><td>tiny: Change with Claude, Sidechain, Map, Reload's neighbours. 11 px words, 1 px corner, FILL_3, accent when lit.</td></tr><tr><td>Words</td><td><code>11 px / 10 px</code></td><td>Names, values and lines at T_XS; chips (Off, approx.) at T_MICRO with a FILL_4 outline.</td></tr></table>
+
+<h2 id="kinds">Kinds</h2>
+<p class="sub">Same frame, different bodies. The title bar, sound line and foot never change; only the body and an extra line under the title do.</p>
+<div class="grid">
+<figure class=""><div class="shot"><img src="img/card-kinds-third-party-default-knobs.png" alt="Third-party, default knobs" loading="lazy"></div><figcaption><b>Third-party, default knobs</b><span>No look picked: the first eight parameters as knobs, four across (ValhallaRoom). Configure… picks which.</span></figcaption></figure>
+<figure class=""><div class="shot"><img src="img/card-kinds-big-synth-pages.png" alt="Big plug-in: pages" loading="lazy"></div><figcaption><b>Big plug-in: pages</b><span>1,204 parameters: the look shows a page, "1 of 10" with arrows, and search in the title bar.</span></figcaption></figure>
+<figure class=""><div class="shot"><img src="img/card-kinds-big-synth-search.png" alt="Big plug-in: search" loading="lazy"></div><figcaption><b>Big plug-in: search</b><span>Search finds any parameter; the ring pins it to the card.</span></figcaption></figure>
+<figure class=""><div class="shot"><img src="img/card-kinds-built-in-hardware-insert.png" alt="Built-in: Hardware Insert" loading="lazy"></div><figcaption><b>Built-in: Hardware Insert</b><span>Togeda's own plug-in for outboard gear. No sound line; it says where it runs until the app answers.</span></figcaption></figure>
+<figure class="wide"><div class="shot"><img src="img/card-kinds-built-in-kit-pad-grid.png" alt="Built-in: kit" loading="lazy"></div><figcaption><b>Built-in: kit</b><span>A kit Togeda made (AUSampler) shows Live's Drum Rack grid, 4 × 4 a page, the picked pad's M, S, Level on the right. Foot says Look: Kit.</span></figcaption></figure>
+<figure class=""><div class="shot"><img src="img/card-kinds-togeda-device-version-line.png" alt="Togeda device" loading="lazy"></div><figcaption><b>Togeda device</b><span>A device you made: under the title, its version and who made it, Change with Claude, and its one-line about.</span></figcaption></figure>
+<figure class=""><div class="shot"><img src="img/card-kinds-togeda-device-sidechain-and-map.png" alt="Device with sidechain and Map" loading="lazy"></div><figcaption><b>Device with sidechain and Map</b><span>A device that hears a sidechain gets a Sidechain: None button; one with modulation outputs gets Map level. Its [display] draws above the knobs.</span></figcaption></figure>
+</div>
+
+<h2 id="chat">Chat cards</h2>
+<p class="sub">A chat in the chain, 264 pt wide: Claude asks first, your words and its answers as messages, a box with Send at the foot. × or Esc takes it away.</p>
+<div class="grid">
+<figure class="wide"><div class="shot"><img src="img/chat-cards-new-device-words-typed.png" alt="New Device…" loading="lazy"></div><figcaption><b>New Device…</b><span>A blank card at the end of the chain, only on screen until Claude's device lands on the track.</span></figcaption></figure>
+<figure class="wide"><div class="shot"><img src="img/chat-cards-new-device-claude-working.png" alt="New Device: Claude working" loading="lazy"></div><figcaption><b>New Device: Claude working</b><span>Send is off and a working bubble shows while the run goes.</span></figcaption></figure>
+<figure class="wide"><div class="shot"><img src="img/chat-cards-change-with-claude.png" alt="Change with Claude" loading="lazy"></div><figcaption><b>Change with Claude</b><span>The same chat right after the device it changes; it stays open for the next change.</span></figcaption></figure>
+</div>
+
+<h2 id="states">States</h2>
+<div class="grid">
+<figure class=""><div class="shot"><img src="img/card-states-selected.png" alt="Selected" loading="lazy"></div><figcaption><b>Selected</b><span>The title bar at accent 35 %. Shift adds, Delete removes, Cmd+G groups into a rack.</span></figcaption></figure>
+<figure class=""><div class="shot"><img src="img/card-states-off-bypassed.png" alt="Off" loading="lazy"></div><figcaption><b>Off</b><span>Outline switch, an Off chip, the body at 55 %. Foot shows the parameter count instead of CPU.</span></figcaption></figure>
+<figure class=""><div class="shot"><img src="img/card-states-folded.png" alt="Folded" loading="lazy"></div><figcaption><b>Folded</b><span>A 22 pt strip, switch and arrow on top, the name bottom to top.</span></figcaption></figure>
+<figure class=""><div class="shot"><img src="img/card-states-asleep-tab-behind.png" alt="Asleep" loading="lazy"></div><figcaption><b>Asleep</b><span>A project tab behind: plug-ins unloaded, the foot says Asleep: silent.</span></figcaption></figure>
+<figure class="wide"><div class="shot"><img src="img/card-states-rack-open.png" alt="Rack" loading="lazy"></div><figcaption><b>Rack</b><span>Title bar in FILL_3 with the preset line, the view column (Macros, Devices, Map) and its plug-ins' own cards.</span></figcaption></figure>
+<figure class="wide"><div class="shot"><img src="img/card-states-rack-one-plug-in-folded.png" alt="Rack, a plug-in folded" loading="lazy"></div><figcaption><b>Rack, a plug-in folded</b><span>A folded plug-in inside a rack keeps its place as a strip.</span></figcaption></figure>
+<figure class=""><div class="shot"><img src="img/card-states-the-menu.png" alt="The ··· menu" loading="lazy"></div><figcaption><b>The ··· menu</b><span>Same items as the right-click menu, Ask Agent… last.</span></figcaption></figure>
+<figure class=""><div class="shot"><img src="img/card-states-loading-parameters.png" alt="Loading parameters" loading="lazy"></div><figcaption><b>Loading parameters</b><span>Running, its parameter list not in yet.</span></figcaption></figure>
+</div>
+
+<h2 id="status">Status lines</h2>
+<p class="sub">One line under the sound line when the app has something to say. Problems are amber with a border round the card; a stopped or failed plug-in gets Reload. The track always plays without it, in time.</p>
+<div class="grid">
+<figure class=""><div class="shot"><img src="img/card-states-loading.png" alt="Loading…" loading="lazy"></div><figcaption><b>Loading…</b><span>Neutral: white 6 % behind FG_2 words.</span></figcaption></figure>
+<figure class=""><div class="shot"><img src="img/card-states-stopped-working-reload.png" alt="Stopped working" loading="lazy"></div><figcaption><b>Stopped working</b><span>It ran, then stopped; Reload makes it again from the project's settings.</span></figcaption></figure>
+<figure class=""><div class="shot"><img src="img/card-states-didn-t-load.png" alt="Didn&#x27;t load" loading="lazy"></div><figcaption><b>Didn&#x27;t load</b><span>With the app's reason, and Reload.</span></figcaption></figure>
+<figure class=""><div class="shot"><img src="img/card-states-not-installed.png" alt="Not installed on this Mac" loading="lazy"></div><figcaption><b>Not installed on this Mac</b><span>Settings kept; plays without it.</span></figcaption></figure>
+<figure class=""><div class="shot"><img src="img/card-states-too-many-on-the-track.png" alt="Too many plug-ins on this track" loading="lazy"></div><figcaption><b>Too many plug-ins on this track</b><span>Past the host's 64 a track.</span></figcaption></figure>
+<figure class=""><div class="shot"><img src="img/card-states-safe-mode.png" alt="Safe mode" loading="lazy"></div><figcaption><b>Safe mode</b><span>Plug-ins off for this project, from the Audio menu.</span></figcaption></figure>
+<figure class=""><div class="shot"><img src="img/card-states-audio-engine-didn-t-start.png" alt="Audio engine didn&#x27;t start" loading="lazy"></div><figcaption><b>Audio engine didn&#x27;t start</b><span>Every card says so; knobs show the values saved in the project.</span></figcaption></figure>
+</div>
+
+<h2 id="looks">Looks</h2>
+<p class="sub">The body is a look on a unit grid (56 pt cells, 3 units tall, 1–6 wide) with kit controls only. Layers: what you're trying, Mine, the device's own, Auto.</p>
+<div class="grid">
+<figure class=""><div class="shot"><img src="img/card-looks-mine.png" alt="Mine" loading="lazy"></div><figcaption><b>Mine</b><span>Your own look for this plug-in: a large Input, the squash meter, Output and Ratio. Foot says Look: Mine.</span></figcaption></figure>
+<figure class=""><div class="shot"><img src="img/card-looks-look-menu.png" alt="Look menu" loading="lazy"></div><figcaption><b>Look menu</b><span>From the foot's Look button: your looks with a check, then Edit Look, Ask Agent for a Look…, Save Look….</span></figcaption></figure>
+<figure class=""><div class="shot"><img src="img/card-looks-claude-s-look-back-or-keep.png" alt="Claude&#x27;s look" loading="lazy"></div><figcaption><b>Claude&#x27;s look</b><span>Plays only for you until Keep or Back, in the foot.</span></figcaption></figure>
+<figure class=""><div class="shot"><img src="img/card-looks-ask-agent-for-a-look.png" alt="Ask Agent for a Look" loading="lazy"></div><figcaption><b>Ask Agent for a Look</b><span>The prompt in the body, Cancel and Ask.</span></figcaption></figure>
+<figure class="wide"><div class="shot"><img src="img/card-looks-edit-look.png" alt="Edit Look" loading="lazy"></div><figcaption><b>Edit Look</b><span>The grid shows, a slot picked (accent outline, size handle), the tray beside: width, controls not on the card, the slot's kind, Ask Claude for a change. Revert and Done in the foot.</span></figcaption></figure>
+</div>
+
+<h2 id="found">Found while shooting</h2>
+<p class="sub">Things these pictures show that break the design system's own rules.</p>
+<ol class="found">
+<li><b>Knob names cut on both sides</b><p>"Gain Reduction" shows as "ain Reductic": centered text wider than its 56 pt column overflows both ways with no ellipsis (rule 7: one line ending in …).</p></li>
+<li><b>Plug-in names wrap on narrow cards</b><p>"Pro-Q 4" breaks into two lines on a two-unit card, and "ValhallaRoom" breaks inside the word ("ValhallaRoo / m") when an approx. chip and the error border take room. Since 2026-12-03 names in headers stay on one line ending in "…".</p></li>
+<li><b>Foot text cut mid-word</b><p>The foot reads "Look: Aut · CPU 0" and "1.3 ms · CPU 1" (the % gone), and on the four-unit EQ the Look button's arrow runs into "· CPU 0.8": latency and CPU need to drop first, or end in "…".</p></li>
+</ol>
+</main></body></html>
