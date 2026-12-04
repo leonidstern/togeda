@@ -1507,7 +1507,18 @@ follow, add one line here in the same PR.
   2026-12-04 "on small sizes can put it in context"); pages whose names fit are tabs (`tab_names`). Inks: a value a lane plays or a macro or
   device turns is in the track's color (`ink_of`). A/B in a wide card's head (narrow: ··· Compare), parameters only,
   kept for the session (`ab_press`); a device's version is one row with Sidechain and Map, Change with Claude… at the foot. Next stages: typing a value (needs the host's
-  text-to-value), the preset in the title bar, instruments/MIDI/modulator displays, the views.
+  text-to-value), instruments/MIDI/modulator displays.
+- Card views (Leo 2026-12-04, pick 7 on the card variants): a view column on the chain's left edge, Regular, Compact (Auto
+  cards one column, the ranking's first five, the rest in ··· Search Parameters…), Mix (level controls and meters), Review
+  (only plug-ins and values Claude's newest ask changed, "N more Claude didn't change" at the end); this person's, prefs
+  `cardView`. Design and Play views not built.
+- Claude's marks (Leo 2026-12-04, pick 5): a value Claude's newest ask set has a white corner (a shape, never a color);
+  where it was before that ask or this surf is two 3 x 1 px ticks along a row's top and bottom edges (a click goes back),
+  a tick outside a knob's ring.
+- Ranked list (Leo 2026-12-04, pick 8): each Auto card orders its controls pins, changed by Claude or a surf, played by
+  a lane, used most, then the plug-in's order (`look::ranked`, `Signals`); a paged card's first page is Top (`WIDE_TOP`
+  18), narrow shows `NARROW_TOP` 5. Use is learned only on Auto cards, per Mac (prefs `cardUse`), ranked when a chain
+  opens and frozen while it's open; Forget What I Use in ··· resets a plug-in.
 - Big knobs (Leo 2026-12-04, "Big knobs (Live)" on the card variants): in Auto, a plug-in of up to six knobs and nothing
   else (no pages, no search) is Live's small device, no blocks: up to three as large 2 x 2 knobs side by side, four to six
   as knob cells in two columns (`look::big_knobs`, `BIG_KNOBS`), values white under them, inks as on rows, Claude's

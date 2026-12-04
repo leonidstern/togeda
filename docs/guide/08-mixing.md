@@ -662,6 +662,39 @@ and a kit's pads. So every card looks like Togeda, whoever made it.
 A card shows the first look it finds: yours, then the one a device brings in
 its file, then Auto. Pins stay on top of any look.
 
+**Small plug-ins, big knobs.** A plug-in with up to six knobs and nothing else
+gets big knobs across its card, as Live's small devices do: up to three side
+by side, four to six in two columns, each value under its knob.
+
+**What Claude changed, at a glance.** A value Claude's newest ask set has a
+small white corner. Where it stood before shows as small marks: at the row's
+edges, or a tick outside a knob's ring. Click a row's marks to go back.
+
+**The controls you use come first.** In Auto, each card ranks its controls:
+your pins, then what Claude changed, then what a lane plays, then the ones you
+turn most, then the plug-in's own order. A big plug-in's first page is
+**Top**, and a narrow card shows the first five.
+
+- Togeda learns what you turn only on cards in Auto, and only on this Mac.
+- The order is made when a track's chain opens and stays while it's open, so
+  a control you can see never moves.
+- **Forget What I Use** in the card's **···** menu starts that plug-in over.
+
+**A view for what you're doing.** The column on the chain's left edge
+switches every card at once:
+
+- **Regular**: the cards as they are.
+- **Compact**: every card one column, the first five of its ranking. The rest
+  is a search away (**Search Parameters…** in the **···** menu).
+- **Mix**: the level controls and meters.
+- **Review**: only what Claude's newest ask changed. The plug-ins it didn't
+  touch are counted at the end.
+
+**Long chains fit.** When you open a track whose chain is wider than the
+panel, the cards at the far end go narrow until it fits. A card you selected
+or a look of your own keeps its width. This happens only when the chain
+opens; after that it scrolls.
+
 **Your looks, one click away.** Click **Look: …** in the card's foot for the
 Look menu. The same menu is **Look** in the card's **···** menu and when you
 right-click the card.
