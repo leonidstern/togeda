@@ -222,7 +222,7 @@ pub struct DevicePanel {
     reveal: bool,
     /// The app's connection: what it says of each plug-in (Loading, Not installed, Stopped working) and Reload.
     pub(super) live: Option<crate::panels::audio::LiveOf>,
-    /// Plug-ins whose parameters were asked of the app (track, key), and the knob being turned.
+    /// Hardware plug-ins whose gear was asked of the app (track, "hw:" key), and the knob being turned.
     asked: std::collections::BTreeSet<(String, String)>,
     /// The connection `asked` belongs to (a Weak holds its allocation, so a new connection never shares its address).
     asked_on: Option<std::sync::Weak<std::sync::Mutex<editor_core::plugparams::PlugParams>>>,
@@ -336,20 +336,14 @@ impl DevicePanel {
         }
     }
 
-    /// Asks the app for the parameters of every running plug-in on the card row that it hasn't listed yet.
-    fn ask_params(&mut self, t: &Track, cx: &gpui::App) {
+    /// Asks the app for the parameters of every running plug-in that isn't listed yet (the timeline asks too, every
+    /// half second, for every track: this one is for the frame a card first shows).
+    fn ask_params(&mut self, cx: &gpui::App) {
         let Some(live) = self.live.as_ref().and_then(|f| f(cx)) else { return };
-        // Asked once per connection: a reconnect has an empty list cache and asks again.
-        if !self.asked_on.as_ref().is_some_and(|w| std::ptr::eq(w.as_ptr(), std::sync::Arc::as_ptr(&live.plug_params))) {
-            self.asked.clear();
-            self.asked_on = Some(std::sync::Arc::downgrade(&live.plug_params));
-        }
-        for s in &t.fx {
-            let k = (t.id.clone(), s.key.clone());
-            if self.asked.contains(&k) { continue; }
-            let ok = live.chains.lock().unwrap().slot(&t.id, &s.key).is_some_and(|x| x.status == "ok");
-            if !ok || live.plug_params.lock().unwrap().list(&t.id, &s.key).is_some() { continue; }
-            if live.client.send(&ClientMsg::Params { track: t.id.clone(), key: s.key.clone() }).is_ok() { self.asked.insert(k); }
+        let song = self.doc.read(cx).song.clone();
+        let want = { let chains = live.chains.lock().unwrap(); live.plug_params.lock().unwrap().to_ask(&song, |t, k| chains.slot(t, k).is_some_and(|x| x.status == "ok")) };
+        for (track, key) in want {
+            if live.client.send(&ClientMsg::Params { track: track.clone(), key: key.clone() }).is_err() { live.plug_params.lock().unwrap().unask(&track, &key); }
         }
     }
     /// A slot's parameters: from the running plug-in, else (without the app) the names and values saved in the project.
@@ -363,7 +357,8 @@ impl DevicePanel {
                 i: p.i, id: p.id, name: p.name, v: p.v as f32, steps: p.steps, def: p.def.map(|d| d as f32),
                 text: if p.unit.is_empty() || p.text.contains(&p.unit) { p.text } else { format!("{} {}", p.text, p.unit) },
             }).collect(),
-            None if running => vec![],
+            // Running, its list still on the way: the names and values saved in the project stand in, so the card
+            // doesn't blink from words to knobs (the list replaces them in place).
             None => s.info.as_ref().and_then(|v| v.as_array()).map(|a| a.iter().enumerate().map(|(n, p)| {
                 let st = |k: &str| p.get(k).and_then(|x| x.as_str()).unwrap_or("").to_string();
                 let (id, unit, text) = (st("id"), st("unit"), st("text"));
@@ -1162,7 +1157,7 @@ impl Render for DevicePanel {
             let s = if names.is_empty() { format!("{} moves no tracks yet: right-click a track and pick it under VCA.", t.name) } else { format!("{} moves the volume, mute and solo of {}.", t.name, names.join(", ")) };
             return base.child(div().p(theme::sp(1.)).text_size(px(theme::T_SM)).text_color(theme::c(theme::FG_2)).child(s)).into_any_element();
         }
-        self.ask_params(&t, cx);
+        self.ask_params(cx);
         self.ask_hw(&t, cx);
         let cards = cards(&t);
         let mut row: Vec<gpui::AnyElement> = vec![];

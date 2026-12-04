@@ -18,10 +18,21 @@ impl Timeline {
                 // Knob moves are looked at often (a held knob lets go 400 ms after its last move); reads twice a second.
                 cx.background_executor().timer(Duration::from_millis(100)).await;
                 n += 1;
-                if this.update(cx, |t, cx| { t.take_window_moves(cx); if n % 5 == 0 { t.take_notes(cx); t.take_rec_full(cx); t.take_account_keys(cx); t.take_window_reads(cx); } }).is_err() { break; }
+                if this.update(cx, |t, cx| { t.take_window_moves(cx); if n % 5 == 0 { t.take_notes(cx); t.take_rec_full(cx); t.take_account_keys(cx); t.take_window_reads(cx); t.ask_all_params(cx); } }).is_err() { break; }
             }
         })
         .detach();
+    }
+
+    /// Asks the app for the parameters of every plug-in that runs and isn't listed yet, whichever track is on show,
+    /// so a card's knobs are there when it opens.
+    fn ask_all_params(&mut self, cx: &mut Context<Self>) {
+        let (Some(live), Some(doc)) = (self.live(), self.doc.clone()) else { return };
+        let song = doc.read(cx).song.clone();
+        let want = { let chains = live.chains.lock().unwrap(); live.plug_params.lock().unwrap().to_ask(&song, |t, k| chains.slot(t, k).is_some_and(|x| x.status == "ok")) };
+        for (track, key) in want {
+            if live.client.send(&applink::msg::ClientMsg::Params { track: track.clone(), key: key.clone() }).is_err() { live.plug_params.lock().unwrap().unask(&track, &key); }
+        }
     }
 
     /// What the app's errors and missing files made: the info bar says it (the web toasted each).
