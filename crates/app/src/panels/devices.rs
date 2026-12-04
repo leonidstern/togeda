@@ -1609,7 +1609,7 @@ mod tests {
     /// Leo 2026-12-04, "review on not mine plugins": on a track Claude's newest ask left alone, Review can't be picked
     /// and a stored Review draws as Graphic (no empty line on Add Plug-in); a track Claude changed still opens in Review.
     #[gpui::test]
-    fn review_draws_as_regular_on_a_track_claude_left_alone(cx: &mut gpui::TestAppContext) {
+    fn review_draws_as_graphic_on_a_track_claude_left_alone(cx: &mut gpui::TestAppContext) {
         use editor_core::look::View;
         let dir = tempfile::tempdir().unwrap();
         let file = editor_core::fixture::make_project(dir.path(), "Review").unwrap().togeda;
@@ -1625,6 +1625,45 @@ mod tests {
         // Claude's newest ask changed this track's plug-in: Review shows.
         panel.update(cx, |p, _| p.claude = std::rc::Rc::new([(("eq1".to_string(), "gain".to_string()), Some(0.5))].into_iter().collect()));
         assert_eq!(panel.read_with(cx, |p, cx| p.shown_view(cx)), View::Review);
+    }
+
+    /// Leo 2026-12-04, "i want it to be more graphic on default not detailed": an EQ with many parameters opens as its
+    /// curve over its top five rows and a search (Graphic, the default view); Detailed shows its blocks.
+    #[gpui::test]
+    fn a_plug_in_card_is_graphic_by_default_and_detailed_on_request(cx: &mut gpui::TestAppContext) {
+        use editor_core::look::{Kind, View};
+        let dir = tempfile::tempdir().unwrap();
+        let file = editor_core::fixture::make_project(dir.path(), "Graphic").unwrap().togeda;
+        let doc = cx.new(|_| super::super::Doc::open(&file, "anna").unwrap());
+        let track = doc.read_with(cx, |d, _| d.song.tracks.iter().find(|t| t.kind == "audio").map(|t| t.id.clone()).unwrap());
+        let t2 = track.clone();
+        doc.update(cx, |d, cx| { d.write("Add Plug-in", cx, |e| {
+            e.add_fx(&t2, &NewFx { key: "eq1".into(), plugin: "VST3:FabFilter:Pro-Q 4".into(), name: "Pro-Q 4".into(), vendor: "FabFilter".into(), format: "VST3".into(), inst: false }, true);
+            e.set_fx_look(&t2, "eq1", Some(Some("eq")), None);
+            let mut list = vec![serde_json::json!({"id": "f", "name": "Band 1 Frequency", "unit": "Hz", "text": "240"}), serde_json::json!({"id": "g", "name": "Band 1 Gain", "unit": "dB", "text": "-2.5"}), serde_json::json!({"id": "q", "name": "Band 1 Q", "unit": "", "text": "0.71"})];
+            for i in 0..30 { list.push(serde_json::json!({"id": format!("p{i}"), "name": format!("Mod {i}"), "unit": "", "text": "0"})); }
+            e.set_fx_window_state(&t2, "eq1", "VST3:FabFilter:Pro-Q 4", None, &serde_json::Value::Array(list), &Default::default());
+            e.set_fx_param(&t2, "eq1", "f", 0.4, true);
+        }); });
+        doc.update(cx, |d, cx| d.select_track(Some(track.clone()), cx));
+        let panel = cx.new(|cx| DevicePanel::new(doc.clone(), cx));
+        let look = |panel: &gpui::Entity<DevicePanel>, cx: &mut gpui::TestAppContext| panel.update(cx, |p, cx| {
+            let (t, s) = p.slot_of(&track, "eq1", cx).unwrap();
+            let (all, running, _) = p.knobs_of_all(&t.id, &s, cx);
+            let mut cl = p.card_look_h(&t, &s, &all, running, 6.0, cx);
+            p.apply_view(&s, &mut cl, 6.0);
+            cl.r
+        });
+        assert_eq!(panel.read_with(cx, |p, _| p.view), View::Graphic, "Graphic is the default view");
+        let r = look(&panel, cx);
+        let kinds: Vec<Kind> = r.slots.iter().map(|s| s.kind).collect();
+        assert_eq!(kinds.iter().filter(|k| **k == Kind::Display).count(), 1, "the curve: {kinds:?}");
+        assert_eq!(kinds.iter().filter(|k| **k == Kind::Row).count(), editor_core::look::GRAPHIC_TOP, "the top five as rows");
+        assert!(kinds.contains(&Kind::Search) && r.search, "the rest a search away");
+        assert_eq!(r.w, 3.0, "one picture wide");
+        panel.update(cx, |p, cx| p.set_view(View::Detailed, cx));
+        let d = look(&panel, cx);
+        assert!(d.w > r.w && d.shown().len() > editor_core::look::GRAPHIC_TOP, "Detailed: its blocks, wider ({} units, {} shown)", d.w, d.shown().len());
     }
 
     /// Leo 2026-12-04, "cant write text there": on a card, Ask Agent for a Look's field takes typing when it opens and

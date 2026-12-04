@@ -470,7 +470,7 @@ pub fn graphic(params: &[ParamData], order: &[usize], word: Option<&str>, h: f64
     let more = params.len() > rows.len();
     let foot = if more { 0.5 } else { 0.0 };
     let rows_h = rows.len() as f64 * ROW;
-    let mut slots = vec![Placed { picture: Some(word.to_string()), ..Placed::of(Kind::Display, [0.0, 0.0, DW, (h - rows_h - foot - ROW).max(1.0)], None) }];
+    let mut slots = vec![Placed { picture: Some(word.to_string()), ..Placed::of(Kind::Display, [0.0, 0.0, DW, (h - rows_h - foot).max(1.0)], None) }];
     let y0 = h - foot - rows_h;
     for (k, &i) in rows.iter().enumerate() {
         slots.push(Placed { label: Some(crate::picture::short_name(&params[i].name)), ..Placed::of(Kind::Row, [0.0, y0 + k as f64 * ROW, DW, ROW], Some(i)) });
@@ -1214,6 +1214,24 @@ mod tests {
         let shown: Vec<usize> = r.slots.iter().filter_map(|s| s.param).collect();
         assert_eq!(shown, vec![1, 3]);
         assert!(r.search, "the others are a search away");
+    }
+
+    /// Graphic (Leo 2026-12-04): the picture fills the body over the top five rows in ranking order and the search;
+    /// without a picture the top four are big knobs, no wider than the picture would be.
+    #[test]
+    fn graphic_is_the_picture_over_the_top_five() {
+        let ps: Vec<ParamData> = (0..20).map(|i| ParamData { id: format!("p{i}"), name: format!("P {i}"), ..Default::default() }).collect();
+        let order: Vec<usize> = (0..20).rev().collect();
+        let r = graphic(&ps, &order, Some("eq"), 6.0);
+        let rows: Vec<usize> = r.slots.iter().filter(|s| s.kind == Kind::Row).filter_map(|s| s.param).collect();
+        assert_eq!(rows, [19, 18, 17, 16, 15]);
+        let pic = r.slots.iter().find(|s| s.kind == Kind::Display).unwrap();
+        let first_row = r.slots.iter().find(|s| s.kind == Kind::Row).unwrap();
+        assert!((pic.at[1] + pic.at[3] - first_row.at[1]).abs() < 1e-9, "the rows start right under the picture");
+        let search = r.slots.iter().find(|s| s.kind == Kind::Search).unwrap();
+        assert!((search.at[1] + search.at[3] - 6.0).abs() < 1e-9, "the search sits at the foot");
+        let k = graphic(&ps[..6], &[0, 1, 2, 3, 4, 5], None, 6.0);
+        assert!(k.w <= 3.0 && k.shown().len() == 4 && k.search);
     }
 
     #[test]

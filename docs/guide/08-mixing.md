@@ -724,13 +724,18 @@ turn most, then the plug-in's own order. A big plug-in's first page is
 **A view for what you're doing.** The column on the chain's left edge
 switches every card at once:
 
-- **Regular**: the cards as they are.
+- **Graphic** (the start): each plug-in's picture, its EQ curve, delay
+  taps or reverb tail, with five controls under it (pinned, changed and
+  most-used first). The rest
+  is a search away. A plug-in without a picture shows its top four as big
+  knobs.
+- **Detailed**: every control on the card, in its groups.
 - **Compact**: every card one column, the first five of its ranking. The rest
   is a search away (**Search Parameters…** in the **···** menu).
 - **Mix**: the level controls and meters.
 - **Review**: only what Claude's newest ask changed. The plug-ins it didn't
   touch are counted at the end. On a track Claude's newest ask didn't
-  change, Review is dimmed and the cards show as Regular.
+  change, Review is dimmed and the cards show as Graphic.
 
 **Long chains fit.** When you open a track whose chain is wider than the
 panel, the cards at the far end go narrow until it fits. A card you selected
