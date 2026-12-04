@@ -334,13 +334,16 @@ settings the same way.
 
 #### Surf sounds
 
-**Hear every sound while it plays.** Under each plug-in card's title, the
-sound line steps through the plug-in's sounds and plays each one at once, with
-no gap, while the project plays. Only you hear them until you keep one.
+**Hear every sound while it plays.** The sound's name sits in each plug-in
+card's title bar, under the plug-in's name. It steps through the plug-in's
+sounds and plays each one at once, with no gap, while the project plays. Only
+you hear them until you keep one. While you surf, the sound line opens under
+the title with **Keep** and **Back**.
 
 ![Surfing a plug-in's sounds](images/surf-list.png)
 
 - **‹** and **›** play the previous and next sound. The name opens the list.
+  On a narrow card, use the list; **Swap…** is in its **···** menu.
 - The list shows **Its Presets** (the plug-in's own presets and preset files,
   FabFilter's, Valhalla's, SSL's, Eventide's and UADx's own files included)
   and **Mine** (your presets for it). Omnisphere, Keyscape and Trilian in the

@@ -259,7 +259,12 @@ impl DevicePanel {
         let swapping = self.pick == Some(Pick::Swap(s.key.clone()));
         let search = cl.as_ref().is_some_and(|c| c.r.search && !all.is_empty());
         let searching = self.looks.search.as_ref().is_some_and(|q| q.track == t.id && q.key == s.key);
-        let title = self.title_bar(&t.id, &card, picked, running, look.pic.as_ref().is_some_and(|p| p.approx()), swapping, cx);
+        let device = s.plugin == editor_core::devices::PLUGIN_ID;
+        // The preset sits in the title bar under the name (Leo's pin); surfing or a warning opens the whole sound line.
+        let in_title = text.is_empty() && !device && !gear && !s.kit && !self.sound_line_open(t, s);
+        let thin = cl.as_ref().is_some_and(|c| c.r.w <= 2.0);
+        let sub = in_title.then(|| self.title_preset(t, s, !thin, cx));
+        let title = self.title_bar(&t.id, &card, picked, running, look.pic.as_ref().is_some_and(|p| p.approx()), swapping, sub, thin, cx);
         let title = if search {
             let (tid, key) = (t.id.clone(), s.key.clone());
             // CF: big plug-ins have search in the title bar (find any parameter, pin it).
@@ -267,9 +272,8 @@ impl DevicePanel {
                 .when(searching, |d| d.bg(theme::c(theme::ACCENT)))
                 .on_click(cx.listener(move |p, _, w, cx| { cx.stop_propagation(); p.open_search(&tid, &key, w, cx) })))
         } else { title };
-        let device = s.plugin == editor_core::devices::PLUGIN_ID;
         // A status (Loading, Stopped working, Not on this Mac) takes the sound line's place, so no card grows (pick 1).
-        let sound = if !text.is_empty() { None } else if device { Some(self.device_line(t, s, cx)) } else { (!gear && !s.kit).then(|| self.sound_line(t, s, cx)) };
+        let sound = if !text.is_empty() || in_title { None } else if device { Some(self.device_line(t, s, cx)) } else { (!gear && !s.kit).then(|| self.sound_line(t, s, cx)) };
         let (t2, k2) = (t.id.clone(), s.key.clone());
         let stopped_words = format!("{} stopped working ({text}). The track plays without it, in time. Reload makes it again from the project's settings.", shown_name(s));
         let badge = (!text.is_empty()).then(|| crate::info::tip(div().id(SharedString::from(format!("fx-badge-{}", s.key))), if stopped && text.starts_with("Stopped") { stopped_words } else { text.clone() }).flex().flex_none().items_center().gap(theme::sp(1.)).px(theme::sp(1.5)).py(theme::sp(0.5))
@@ -484,14 +488,15 @@ impl DevicePanel {
     }
 
     /// A card's or rack's title bar: switch, fold arrow, name (two lines), Off and approx. chips, swap and ···.
-    pub(super) fn title_bar(&self, track: &str, card: &Card, picked: bool, running: bool, approx: bool, swapping: bool, cx: &mut Context<Self>) -> gpui::Stateful<gpui::Div> {
+    pub(super) fn title_bar(&self, track: &str, card: &Card, picked: bool, running: bool, approx: bool, swapping: bool, sub: Option<gpui::AnyElement>, narrow: bool, cx: &mut Context<Self>) -> gpui::Stateful<gpui::Div> {
         let unit = card.unit();
         let on = card.on();
         let name = card.name().to_string();
         let drag = FxDrag { track: track.to_string(), unit: unit.clone(), name: name.clone() };
         let (c1, c2, c3, c4) = (card.clone(), card.clone(), unit.clone(), card.clone());
         let rack = matches!(card, Card::Rack { .. });
-        let swap = (!rack).then(|| {
+        // A narrow card leaves Swap… to its ··· menu, so its name keeps the room (Swap… is there too).
+        let swap = (!rack && !narrow).then(|| {
             let u = unit.clone();
             arrow(format!("fx-swap-{unit}"), Icon::Swap, 0.0, &format!("Swap {name} for another plug-in"), false)
                 .when(swapping, |d| d.bg(theme::c(theme::ACCENT)))
@@ -510,7 +515,13 @@ impl DevicePanel {
             .child(dev_switch(format!("fx-on-{unit}"), on, &name, !running && !rack).on_click(cx.listener(move |p, _, _, cx| { cx.stop_propagation(); p.toggle(&c1, cx) })))
             .child(arrow(format!("fx-fold-{unit}"), Icon::Chevron, 0.0, &format!("Fold {name}"), false).w(theme::sp(4.))
                 .on_click(cx.listener(move |p, _, _, cx| { cx.stop_propagation(); p.fold(&c2, cx) })))
-            .child(div().flex_1().min_w_0().text_size(px(theme::T_XS)).line_height(px(crate::panels::devices::LEAD_XS)).font_weight(FontWeight::MEDIUM).py(theme::sp(0.5)).child(name.clone())) // the whole name, wrapped between words (Leo's no-cut-off rule)
+            // With the preset under it, the name keeps one line ending in "…" (design-system rule 7); else the whole name wraps.
+            .map(|d| match sub {
+                Some(sub) => d.child(div().flex_1().min_w_0().flex().flex_col().py(px(theme::LINE_W))
+                    .child(div().min_w_0().whitespace_nowrap().overflow_hidden().text_ellipsis().text_size(px(theme::T_XS)).line_height(px(crate::panels::devices::LEAD_XS)).font_weight(FontWeight::MEDIUM).child(name.clone()))
+                    .child(div().ml(-theme::sp(1.)).child(sub))),
+                None => d.child(div().flex_1().min_w_0().text_size(px(theme::T_XS)).line_height(px(crate::panels::devices::LEAD_XS)).font_weight(FontWeight::MEDIUM).py(theme::sp(0.5)).child(name.clone())),
+            })
             .when(!on, |d| d.child(chip("Off")))
             .when(approx, |d| d.child(chip("approx.")))
             .children(swap)
