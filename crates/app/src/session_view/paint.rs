@@ -333,8 +333,9 @@ fn paint_slot(f: &Frame, c: usize, scene: Option<usize>, r: R, ox: f32, oy: f32,
     // clip read as a gap.
     if joined(f, c) && scene.is_some() {
         let hair = line::hair(window);
-        // Down over the row gap too when both clips go on below, so no light dot is left where the splits cross.
-        let on_below = scene.is_some_and(|s| f.clips.contains_key(&(c, s + 1)) && f.clips.contains_key(&(c + 1, s + 1)));
+        // Down over the row gap too when the split goes on below (a clip on either side there), so no light dot is left
+        // where the splits cross (Leo 2026-12-04, board pins 136-139: "same pixel dot?").
+        let on_below = scene.is_some_and(|s| f.clips.contains_key(&(c, s + 1)) || f.clips.contains_key(&(c + 1, s + 1)));
         let d = R::new(r.x + r.w, r.y, hair, r.h + if on_below { GAP } else { 0.0 });
         window.paint_quad(fill(rb(d, ox, oy), theme::c(col.color)));
         window.paint_quad(fill(rb(d, ox, oy), Hsla { a: 0.35, ..theme::c(ink) }));
@@ -342,7 +343,8 @@ fn paint_slot(f: &Frame, c: usize, scene: Option<usize>, r: R, ox: f32, oy: f32,
     // An empty slot on the left: its divider's pixel takes the clip's color and the dark split too (pin 134).
     if c > 0 && joined(f, c - 1) && scene.is_some_and(|s| !f.clips.contains_key(&(c - 1, s))) {
         let hair = line::hair(window);
-        let d = R::new(r.x - hair, r.y, hair, r.h);
+        let on_below = scene.is_some_and(|s| f.clips.contains_key(&(c - 1, s + 1)) || f.clips.contains_key(&(c, s + 1)));
+        let d = R::new(r.x - hair, r.y, hair, r.h + if on_below { GAP } else { 0.0 });
         window.paint_quad(fill(rb(d, ox, oy), theme::c(col.color)));
         window.paint_quad(fill(rb(d, ox, oy), Hsla { a: 0.35, ..theme::c(ink) }));
     }
@@ -548,7 +550,7 @@ fn paint_strip(f: &Frame, _l: &Layout, c: Option<usize>, compact: bool, r: R, ox
                     if mx + gap + toggle::text_w(window, "127", theme::T_NANO) <= b.x + b.w + 2.0 {
                         for v in [127.0_f32, 64.0, 1.0] {
                             let my = inner.y + inner.h * (1.0 - v / 127.0);
-                            window.paint_quad(fill(rb(R::new(mx, my, tick, 1.0), ox, oy), theme::c(theme::FILL_4_SOLID)));
+                            window.paint_quad(fill(rb(R::new(mx, my - 0.5, tick, 1.0), ox, oy), theme::c(theme::FILL_4_SOLID))); // centred on `my`, as the thumb's line (board pin 135: "is it aligned on 0 now?")
                             toggle::text(window, cx, &format!("{}", v as i64), mx + gap + ox, my + oy - (theme::T_NANO + 4.0) / 2.0, theme::T_NANO, theme::c(theme::FG_2), TextAlign::Left);
                         }
                     }
@@ -597,7 +599,7 @@ fn paint_strip(f: &Frame, _l: &Layout, c: Option<usize>, compact: bool, r: R, ox
                 if mx + gap + toggle::text_w(window, "60", theme::T_NANO) > b.x + b.w + 2.0 { continue; }
                 for db in MARKS {
                     let my = t.y + t.h * (1.0 - db_to_pos(db) as f32);
-                    window.paint_quad(fill(rb(R::new(mx, my, tick, 1.0), ox, oy), theme::c(theme::FILL_4_SOLID)));
+                    window.paint_quad(fill(rb(R::new(mx, my - 0.5, tick, 1.0), ox, oy), theme::c(theme::FILL_4_SOLID))); // centred on `my`, as the thumb's line (board pin 135: "is it aligned on 0 now?")
                     toggle::text(window, cx, &format!("{}", db.abs() as i64), mx + gap + ox, my + oy - (theme::T_NANO + 4.0) / 2.0, theme::T_NANO, theme::c(theme::FG_2), TextAlign::Left);
                 }
             }
