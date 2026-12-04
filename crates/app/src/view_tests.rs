@@ -698,6 +698,31 @@ fn an_agent_message_follows_the_persons_edits_and_undo(cx: &mut TestAppContext) 
     assert_eq!(seen(cx), Vec::<bool>::new());
 }
 
+/// An edit of the person's (Add Scene) checks the agent's messages against the project again but never reads the
+/// agent's runs from the history again: that walk, on every edit, stalled the window for seconds in a long-used
+/// project (Leo 2026-12-04, "adding scenes is super laggy", "loader almost every click").
+#[gpui::test]
+fn an_edit_checks_agent_messages_without_reading_the_history_again(cx: &mut TestAppContext) {
+    use project::edit::TrackFields;
+    let dir = tempfile::tempdir().unwrap();
+    let file = crate::fixture::make_project(dir.path(), "Quick").unwrap().togeda;
+    let doc = cx.new(|_| crate::panels::Doc::open(&file, "anna").unwrap());
+    let mut agent = crate::edit::EditDoc::open(&file, "agent").unwrap();
+    let t = agent.song().tracks[0].id.clone();
+    let _s = agent.ed.doc.subscribe_pre_commit(Box::new(|p| { p.modifier.set_message("Claude: mix Bass --volume -3"); true }));
+    agent.ed.set_track(&t, TrackFields { volume_db: Some(-3.0), ..Default::default() });
+    agent.save().unwrap();
+    doc.update(cx, |d, cx| { d.bring_in(cx).unwrap(); });
+    let shown = |cx: &mut TestAppContext| doc.update(cx, |d, _| { let n = d.agent_groups().len(); d.claude_params(); n });
+    assert_eq!(shown(cx), 1);
+    let read = project::edit::agent_edits::traces_read();
+    for _ in 0..5 {
+        doc.update(cx, |d, cx| { d.write("Add Scene", cx, |e| e.add_scene("", None, true)); });
+        assert_eq!(shown(cx), 1, "the message still shows: the scene changed nothing it did");
+    }
+    assert_eq!(project::edit::agent_edits::traces_read(), read, "five edits read no run from the history again");
+}
+
 /// A message's Revert puts a value the ask changed twice back to what the ask found (−6 dB, then −3 dB: back to 0),
 /// though only the −3 dB shows in its line (CodeRabbit on #690).
 #[gpui::test]

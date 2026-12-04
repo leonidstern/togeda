@@ -40,7 +40,7 @@ Picked from what open-source DAWs and plug-in hosts test with (Leo 2026-12-04, r
   Under ThreadSanitizer `rt_alloc.h` counts no allocations (its runtime owns operator new).
 - **Golden renders** (`golden_render_test`, label `engine`, CI too): a mix, three kinds of stem and the test tone's
   notes rendered from made-up sources and compared with `native/tests/engine/golden/*.flac` within 2 steps of 24 bits.
-  A change meant to change the sound records them again with `TOGEDA_GOLDEN_RECORD=1 golden_render_test
+  A change meant to change the sound records them again with `TOGEDA_GOLDEN_RECORD=1 build/golden_render_test
   native/tests/engine/golden` and says so in its pull request.
 - **Transport probe** (`transport-probe-test`, label `bridge`): the CLAP test plug-in writes every block's transport
   to the file in `TEST_CLAP_PROBE`, and the test checks song position, tempo, signature, bar start, bar number, playing

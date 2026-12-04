@@ -91,6 +91,7 @@ sanitize() {
   local cxx="" c
   for c in ${CXX:-} clang++-21 clang++-20 clang++ /opt/homebrew/opt/llvm/bin/clang++ /usr/local/opt/llvm/bin/clang++; do
     command -v "$c" >/dev/null 2>&1 || continue
+    "$c" --version 2>/dev/null | grep -qi clang || continue  # CXX may be GCC
     local san=$kind; [ "$kind" = address ] && san=address,undefined
     if echo 'int main(){return 0;}' | "$c" -x c++ -fsanitize=$san - -o "$OUT/.san-probe" >/dev/null 2>&1; then cxx=$(command -v "$c"); break; fi
   done
