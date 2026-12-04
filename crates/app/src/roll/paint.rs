@@ -34,6 +34,8 @@ pub struct Frame {
     pub clip: (f64, f64),
     /// The selection box, roll px: x0, y0, x1, y1.
     pub boxed: Option<(f32, f32, f32, f32)>,
+    /// The Doc's time selection over this clip's track, in timeline ticks: shaded as on the Arrangement.
+    pub range: Option<(f64, f64)>,
     /// Step input's line (timeline ticks), while the clip's track is armed and the song stopped.
     pub step_line: Option<f64>,
     /// The clip's loop on the timeline (ticks), drawn as the brace in the ruler; outside it the well dims.
@@ -113,6 +115,10 @@ pub fn paint(f: &Frame, b: Bounds<Pixels>, window: &mut Window, cx: &mut App) {
         }
         // notes
         for n in &f.ghosts { note(f, n, true, window, cx, ox, oy, None); }
+        if let Some((s, e)) = f.range {
+            let (a, b) = (g.x(s).max(g.kw()), g.x(e).min(g.w));
+            if b > a { block(window, ox, oy, a, RULER, b - a, g.grid_bottom() - RULER, Hsla { a: 0.35, ..theme::c(theme::SEL_TIME) }); }
+        }
         notes(f, window, cx, ox, oy);
         // Outside the clip, and outside its loop, the well and what's in it dim (pick 10).
         dim_outside(f, window, ox, oy, RULER, gb);

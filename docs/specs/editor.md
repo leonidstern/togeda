@@ -82,6 +82,10 @@ Reference: Pro Tools Selector and Edit selection, Shuffle, Cut Time / Insert Tim
 - **SEL-9** Restore Last Selection walks back through earlier selections, and forward again.
 - **SEL-10** Clicking the tracks never moves the playhead; it sets the insert line. Critique: the most common Live
   complaint from Pro Tools users is the click-moves-playhead behavior.
+- **SEL-11** One time selection for the Arrangement and the Detail View (Live; Leo 2026-12-04, "selecting on
+  arrangement should select in clip as well?"): a range over a MIDI clip's track shows the same time shaded in the
+  piano roll and selects the notes that start inside it; a box drawn in the roll is the Arrangement's range on that
+  track. Tested in crates/app's view_tests (`a_time_selection_is_one_for_the_arrangement_and_the_piano_roll`).
 
 ## LOOP: Loop and moving around
 

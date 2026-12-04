@@ -594,6 +594,47 @@ fn z_zooms_the_piano_roll_to_the_notes_and_x_goes_back(cx: &mut TestAppContext) 
     assert_eq!(roll.read_with(cx, |r, _| r.view_x_for_tests()), Some(before), "X is the view before");
 }
 
+/// EDT-SEL-11 (Leo 2026-12-04, "selecting on arrangement should select in clip as well?"): a time selection on the
+/// Arrangement over a clip's track selects the notes starting in it in the piano roll, and a box drawn in the roll is
+/// the Arrangement's selection on that track.
+#[gpui::test]
+fn a_time_selection_is_one_for_the_arrangement_and_the_piano_roll(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let file = crate::fixture::make_project(dir.path(), "Sel").unwrap().togeda;
+    let doc = cx.new(|_| crate::panels::Doc::open(&file, "ben").unwrap());
+    let (mut clip, mut track) = (None, String::new());
+    let q = project::PPQ;
+    doc.update(cx, |d, cx| d.write("Add MIDI Clip", cx, |e| {
+        track = e.add_midi_track("Keys", None, None);
+        let notes: Vec<(i64, f64, f64, i64)> = (0..8).map(|i| (60 + i, i as f64 * q, q / 2.0, 90)).collect();
+        clip = e.add_midi_clip(&track, 0.0, 8.0 * q, None, &notes, None, false);
+    }));
+    let (roll, cx) = cx.add_window_view(|_, cx| crate::roll::RollView::new(doc.clone(), cx));
+    roll.update(cx, |r, cx| r.set_clip(clip.clone(), cx));
+    cx.run_until_parked();
+    // Arrangement -> roll: beats 2 to 5 pick the notes starting at 2, 3 and 4.
+    doc.update(cx, |d, cx| { d.range = Some(editor_core::ranges::TimeRange { s: 2.0 * q, e: 5.0 * q, tracks: vec![track.clone()] }); cx.notify(); });
+    cx.run_until_parked();
+    assert_eq!(roll.read_with(cx, |r, _| r.selected().len()), 3, "the notes starting inside the range");
+    // A range on another track leaves the roll's notes alone.
+    doc.update(cx, |d, cx| { d.range = Some(editor_core::ranges::TimeRange { s: 0.0, e: 8.0 * q, tracks: vec!["other".into()] }); cx.notify(); });
+    cx.run_until_parked();
+    assert_eq!(roll.read_with(cx, |r, _| r.selected().len()), 3);
+    // Roll -> Arrangement: a box over empty grid sets the Doc's range on the clip's track.
+    doc.update(cx, |d, cx| { d.range = None; cx.notify(); });
+    cx.run_until_parked();
+    let (origin, g) = roll.read_with(cx, |r, _| r.placed_for_tests());
+    let (x0, x1) = (g.x(1.0 * q) + 2.0, g.x(3.0 * q) - 2.0);
+    let y = g.y(70).or(g.y(56)).expect("a row on screen") + g.row / 2.0;
+    cx.simulate_mouse_down(point(px(origin.0 + x0), px(origin.1 + y)), gpui::MouseButton::Left, Modifiers::default());
+    cx.simulate_mouse_move(point(px(origin.0 + x1), px(origin.1 + y)), Some(gpui::MouseButton::Left), Modifiers::default());
+    cx.simulate_mouse_up(point(px(origin.0 + x1), px(origin.1 + y)), gpui::MouseButton::Left, Modifiers::default());
+    cx.run_until_parked();
+    let r = doc.read_with(cx, |d, _| d.range.clone()).expect("the box is the Arrangement's range");
+    assert_eq!(r.tracks, vec![track]);
+    assert!((r.s - q).abs() < q / 4.0 && (r.e - 3.0 * q).abs() < q / 4.0, "{r:?}");
+}
+
 /// A sheet whose body is `tall` px high, recording where its body's top is drawn.
 struct SheetProbe { tall: f32, top: Rc<Cell<f32>> }
 impl Render for SheetProbe {

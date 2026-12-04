@@ -905,6 +905,10 @@ In the piano roll:
 - **Click a key** to hear it and select every note of that pitch. **Shift**
   adds them to the selection, and a drag down or up the keys selects a range
   of pitches.
+- **One selection for both.** Select time over a MIDI clip in the
+  Arrangement and the piano roll shades the same time and selects the notes
+  that start in it; drag a box in the roll and that time is selected on the
+  Arrangement too.
 - **Double-click** the grid to add a note one grid step long, and
   **double-click a note** to delete it.
 - **Preview** in the bar above the roll (on to start) plays what you touch on
