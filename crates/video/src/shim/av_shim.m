@@ -191,8 +191,14 @@ int tv_thumb(void *handle, double t, double tolerance, uint32_t w, uint32_t hgt,
         TVHandle *h = (__bridge TVHandle *)handle;
         if (!w || !hgt || (size_t)w * hgt * 4 > cap) return 1;
         if (!h.thumbs) {
+            // The generator draws the first enabled video track; when tv_read's track is another, the caller decodes
+            // the frame instead, so tiles always show what frames show.
+            AVAssetTrack *first = nil;
+            for (AVAssetTrack *v in [h.asset tracksWithMediaType:AVMediaTypeVideo]) { if (v.enabled) { first = v; break; } }
+            if (!first || first.trackID != h.track.trackID) return 4;
             AVAssetImageGenerator *g = [AVAssetImageGenerator assetImageGeneratorWithAsset:h.asset];
-            g.appliesPreferredTrackTransform = YES;
+            // tv_read hands frames over unrotated, so tiles stay unrotated too (same orientation and aspect).
+            g.appliesPreferredTrackTransform = NO;
             h.thumbs = g;
         }
         AVAssetImageGenerator *g = h.thumbs;
@@ -212,6 +218,9 @@ int tv_thumb(void *handle, double t, double tolerance, uint32_t w, uint32_t hgt,
         CGColorSpaceRelease(cs);
         if (!cx) { CGImageRelease(img); return 3; }
         CGContextSetInterpolationQuality(cx, kCGInterpolationHigh);
+        // Opaque: a picture with alpha (HEVC with alpha) lands on black, as the BGRA promise says.
+        CGContextSetRGBFillColor(cx, 0, 0, 0, 1);
+        CGContextFillRect(cx, CGRectMake(0, 0, w, hgt));
         CGContextDrawImage(cx, CGRectMake(0, 0, w, hgt), img);
         CGContextRelease(cx);
         CGImageRelease(img);

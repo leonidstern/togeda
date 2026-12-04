@@ -23,10 +23,11 @@ fn write_file(p: &std::path::Path, m: &Map<String, Value>) -> bool {
 }
 
 /// After a write: memory is read from the disk again only once the disk holds what memory does (no newer set
-/// meanwhile, and the write worked; a failed one keeps the setting in memory for this launch).
+/// meanwhile, and the write worked; a failed one keeps the setting in memory for this launch). The next read parses
+/// the file once instead of trusting a stamp taken after the write: another process may have written in between.
 fn written(p: &std::path::Path, m: &std::sync::Arc<Map<String, Value>>, ok: bool) {
     let mut c = CACHE.lock().unwrap_or_else(|e| e.into_inner());
-    if ok && let Some(e) = c.as_mut() && e.0 == p && std::sync::Arc::ptr_eq(&e.2, m) { e.1 = stamp(p); e.3 = false; }
+    if ok && let Some(e) = c.as_mut() && e.0 == p && std::sync::Arc::ptr_eq(&e.2, m) { e.1 = None; e.3 = false; }
 }
 
 /// The new map is what every read gets at once; the disk gets it behind (Leo 2026-12-04, "do recs" on the 120 fps
