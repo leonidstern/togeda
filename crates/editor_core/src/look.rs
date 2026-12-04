@@ -423,9 +423,10 @@ fn big_knobs(params: &[ParamData], pinned: &[usize], order: Option<&[usize]>, h:
         let y = snap((h - 2.0) / 2.0);
         (2.0 * n as f64, seq.iter().enumerate().map(|(k, &i)| Placed { pinned: pinned.contains(&i), ..Placed::of(Kind::LargeKnob, [2.0 * k as f64, y, 2.0, 2.0], Some(i)) }).collect())
     } else {
-        let rows = n.div_ceil(2);
-        let gap = snap((h - rows as f64) / (rows as f64 + 1.0));
-        (2.0, seq.iter().enumerate().map(|(k, &i)| Placed { pinned: pinned.contains(&i), ..Placed::of(Kind::Knob, [(k % 2) as f64, gap + (k / 2) as f64 * (1.0 + gap), 1.0, 1.0], Some(i)) }).collect())
+        // Two rows, as many columns as it takes: six knobs sit 3 × 2, so a value never runs into the label below it.
+        let cols = n.div_ceil(2);
+        let gap = snap((h - 2.0) / 3.0);
+        (cols as f64, seq.iter().enumerate().map(|(k, &i)| Placed { pinned: pinned.contains(&i), ..Placed::of(Kind::Knob, [(k % cols) as f64, gap + (k / cols) as f64 * (1.0 + gap), 1.0, 1.0], Some(i)) }).collect())
     };
     Some(Resolved { source: Source::Auto, name: None, w, slots, pages: vec![], search: false, off_card: 0, h: BODY_H })
 }
@@ -709,10 +710,11 @@ mod tests {
         let r = auto(&ps, &[], None);
         assert_eq!((r.w, r.search), (4.0, false));
         assert_eq!(r.slots.iter().map(|s| (s.kind, s.at)).collect::<Vec<_>>(), [(Kind::LargeKnob, [0.0, 0.5, 2.0, 2.0]), (Kind::LargeKnob, [2.0, 0.5, 2.0, 2.0])]);
-        // Five knobs: knob cells two to a row down the body; a pin leads.
+        // Five knobs: knob cells in two rows, three across; a pin leads.
         let ps: Vec<ParamData> = ["a", "b", "c", "d", "e"].iter().map(|n| p(n, &n.to_uppercase(), 0)).collect();
         let r = auto(&ps, &["c".into()], None);
-        assert_eq!((r.w, r.slots.len(), r.slots[0].kind, r.slots[0].pinned), (2.0, 5, Kind::Knob, true));
+        assert_eq!((r.w, r.slots.len(), r.slots[0].kind, r.slots[0].pinned), (3.0, 5, Kind::Knob, true));
+        assert_eq!(r.slots.iter().map(|s| s.at[0]).collect::<Vec<_>>(), [0.0, 1.0, 2.0, 0.0, 1.0]);
         assert_eq!(ids(&r, &ps), ["c", "a", "b", "d", "e"]);
         assert!(r.slots.iter().all(|s| s.at[1] + s.at[3] <= BODY_H));
         // A menu among them, or seven knobs: rows as before.

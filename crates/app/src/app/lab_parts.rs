@@ -485,6 +485,8 @@ fn card_parts() -> Vec<Part> {
             c("Big synth: search").setup(ss).after(|sh, ids| { run_first(sh, ids, "Bass")?; synth_search(sh, ids) }),
             c("Built-in: Hardware Insert").setup(gear_setup).after(|sh, ids| pick(sh, ids.track("Keys"))),
             c("Built-in: kit pad grid").setup(ks).after(|sh, ids| { pick_drums(sh, ids)?; run(sh, ids, "Drums", |_| {}) }),
+            // Pick 13: an instrument says MIDI in its head (the dot lit while notes sound), one output bar, held notes on its keyboard strip.
+            c("Instrument: notes in, sound out").setup(inst_setup).after(|sh, ids| { pick(sh, ids.track("Rhodes"))?; devices_do(sh, |p, _, cx| p.held_for_picture(&[48, 60, 64, 67, 71], cx))?; run(sh, ids, "Rhodes", |_| {}) }),
             // Pick 9: seven plug-ins don't fit the window when the chain opens, so the far cards narrow (top five, one column).
             c("Fit on open: a long chain").setup(long_cs).after(|sh, ids| { pick_bass(sh, ids)?; run(sh, ids, "Bass", |_| {}) }),
             // Pick 3b: four knobs and nothing else are Live's big knobs; Claude's ask moved two (corner, was ticks).
@@ -724,6 +726,20 @@ fn tabs_ss_last(p: &mut Prep) -> Result<()> {
             }
         }
         give_params(d, &t, "synth", &list);
+    })
+}
+/// Pick 13: a MIDI track "Rhodes" with an instrument (Omnisphere, six knobs) first in its chain and an EQ after it.
+fn inst_setup(p: &mut Prep) -> Result<()> {
+    cs(p)?;
+    p.edit("anna", |d, ids| {
+        let keys = ids.track("Keys");
+        let t = d.ed.add_midi_track("Rhodes", Some(2), Some(&keys));
+        let fx = project::edit::NewFx { key: "omni".into(), plugin: "guide.omni".into(), name: "Omnisphere".into(), vendor: "Spectrasonics".into(), format: "AU".into(), inst: true };
+        d.ed.add_fx(&t, &fx, true);
+        give_params(d, &t, "omni", &ps(&[("cut", "Cutoff", "kHz", "1.8", 0, 0.55), ("res", "Resonance", "%", "32", 0, 0.32), ("env", "Env Amount", "%", "+18", 0, 0.59), ("att", "Attack", "ms", "4", 0, 0.1), ("rel", "Release", "ms", "420", 0, 0.45), ("lvl", "Level", "dB", "-3.0", 0, 0.7)]));
+        let eq = project::edit::NewFx { key: "rhodeseq".into(), plugin: "guide.rhodeseq".into(), name: "Pro-Q 4".into(), vendor: "FabFilter".into(), format: "VST3".into(), inst: false };
+        d.ed.add_fx(&t, &eq, true);
+        give_params(d, &t, "rhodeseq", &ps(&[("freq", "Frequency", "Hz", "240", 0, 0.4), ("gain", "Gain", "dB", "-2.5", 0, 0.45), ("q", "Q", "", "0.71", 0, 0.4), ("out", "Output", "dB", "0.0", 0, 0.5)]));
     })
 }
 fn ks(p: &mut Prep) -> Result<()> { kit_setup(p)?; fill(p) }

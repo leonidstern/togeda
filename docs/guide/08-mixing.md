@@ -695,6 +695,12 @@ panel, the cards at the far end go narrow until it fits. A card you selected
 or a look of your own keeps its width. This happens only when the chain
 opens; after that it scrolls.
 
+**Instruments show notes in, sound out.** An instrument's card says **MIDI**
+in its head, with a dot that lights in the track's color with each note. Its
+meter on the right edge is one bar, the sound coming out. A small keyboard at
+the foot of the card lights the notes being played right now; hover it to
+read their names.
+
 **Your looks, one click away.** Click **Look: …** in the card's foot for the
 Look menu. The same menu is **Look** in the card's **···** menu and when you
 right-click the card.

@@ -66,6 +66,16 @@ pub fn head_extras(width: f32, name_w: f32, extras: &[(f32, bool)]) -> Vec<bool>
     }).collect()
 }
 
+/// Pick 13: the keyboard strip's keys, C2 to C5 (48..84, three octaves so a key stays wide enough to read on a narrow
+/// card), widened by whole octaves to take in any held note.
+pub fn strip_keys(held: &std::collections::BTreeSet<i64>) -> (i64, i64) {
+    let lo = held.first().map_or(48, |&p| 48.min(p.div_euclid(12) * 12));
+    let hi = held.last().map_or(84, |&p| 84.max(p.div_euclid(12) * 12 + 12));
+    (lo.max(0), hi.min(128))
+}
+/// A key's place on a piano strip: black keys are C#, D#, F#, G#, A#.
+pub fn is_black(p: i64) -> bool { matches!(p.rem_euclid(12), 1 | 3 | 6 | 8 | 10) }
+
 pub fn chip(s: &str) -> impl IntoElement {
     div().flex_none().px(theme::sp(1.)).border_1().border_color(crate::kit::line::clear()).bg(theme::c(theme::FILL_3)).text_size(px(theme::T_MICRO))
         .line_height(px(theme::TS_LABEL.lead)).font_weight(FontWeight::NORMAL).text_color(theme::c(theme::FG_2)).child(s.to_string())
@@ -313,6 +323,32 @@ impl DevicePanel {
         // A narrow card's preset is in its ··· and right-click menus, so its title stays one line (Leo 2026-12-04).
         if in_title && thin { self.thin.insert(s.key.clone()); } else { self.thin.remove(&s.key); }
         let sub = (in_title && !thin).then(|| self.title_preset(t, s, true, cx));
+        // Pick 13, notes in, sound out: an instrument's held notes (what plays at the playhead, or a picture's).
+        let inst = s.inst && !s.kit;
+        let held: std::collections::BTreeSet<i64> = if !inst { Default::default() } else if let Some(h) = &self.held_shown { h.clone() } else {
+            match self.mix.as_ref().map(|m| m.read(cx).transport.clone()) {
+                Some(tr) if tr.playing => {
+                    if !std::mem::replace(&mut self.kit.ticking, true) {
+                        cx.spawn(async move |this, cx| {
+                            cx.background_executor().timer(std::time::Duration::from_millis(60)).await;
+                            let _ = this.update(cx, |p, cx| { p.kit.ticking = false; cx.notify(); });
+                        }).detach();
+                    }
+                    editor_core::kitpads::lit_pads(&self.doc.read(cx).song, &t.id, tr.pos)
+                }
+                _ => Default::default(),
+            }
+        };
+        let tcol = theme::c(project::PALETTE[t.color.rem_euclid(project::PALETTE.len() as i64) as usize]);
+        let midi_mark = inst.then(|| {
+            let lit = !held.is_empty();
+            crate::info::tip(div().id(SharedString::from(format!("fx-midi-{}", s.key))), if lit { format!("MIDI in: {} notes now", held.len()) } else { "MIDI in: the dot lights with each note".to_string() })
+                .flex_none().flex().items_center().gap(px(3.0)) // ds-ok: the dot's gap, as the mockup
+                .text_size(px(theme::T_MICRO)).text_color(theme::c(theme::FG_2))
+                .child(div().size(theme::sp(1.)).rounded(px(theme::R1)).bg(if lit { tcol } else { theme::c(theme::FG_3) }))
+                .child("MIDI").into_any_element()
+        });
+        let midi_w = if inst { crate::kit::toggle::text_w(window, "MIDI", theme::T_MICRO, false) + 11.0 } else { 0.0 }; // ds-ok: the dot, its gap and the head's gap
         // The name gets the head's room first: extras that would cut it go to ··· (Swap, then Search, then A|B, then approx.).
         let approx = look.pic.as_ref().is_some_and(|p| p.approx());
         let wants_ab = !thin && !device && !gear && !s.kit && !all.is_empty();
@@ -325,10 +361,10 @@ impl DevicePanel {
         let approx_w = crate::kit::toggle::text_w(window, "approx.", theme::T_MICRO, false) + 12.0; // ds-ok: the chip's padding and its gap
         // "Off" always shows: its room comes before any extra's.
         let off_w = if s.bypass { crate::kit::toggle::text_w(window, "Off", theme::T_MICRO, false) + 12.0 } else { 0.0 }; // ds-ok: the chip's padding and its gap
-        let fits = head_extras(width - off_w, name_w, &[(24.0, !thin), (24.0, search && !thin), (32.0, wants_ab), (approx_w, approx)]); // ds-ok: an arrow and its gap, A|B and its gap
+        let fits = head_extras(width - off_w - midi_w, name_w, &[(24.0, !thin), (24.0, search && !thin), (32.0, wants_ab), (approx_w, approx)]); // ds-ok: an arrow and its gap, A|B and its gap
         let (swap_fits, search_fits, ab_fits, approx_fits) = (fits[0], fits[1], fits[2], fits[3]);
         if wants_ab && !ab_fits { self.ab_menu.insert(s.key.clone()); } else { self.ab_menu.remove(&s.key); }
-        let title = self.title_bar(&t.id, &card, picked, running, approx && approx_fits, swapping, sub, thin, !swap_fits, cx);
+        let title = self.title_bar(&t.id, &card, picked, running, approx && approx_fits, swapping, sub, thin, !swap_fits, midi_mark, cx);
         // A/B in the head (pick 10): wide cards; a narrow card's is in its ··· menu.
         let title = if wants_ab && ab_fits {
             let on_b = self.ab.get(&s.key).is_some_and(|x| x.0);
@@ -395,9 +431,34 @@ impl DevicePanel {
         }, |_, _, _, _| ()).absolute().top_0().left_0().w(px(theme::LINE_W)).h_full();
         let inner = div().relative().flex().flex_1().min_h_0().child(measure).child(body)
             .when(metered, |d| d.child(div().id(SharedString::from(format!("fx-meters-{}", s.key))).w(px(METER_W)).flex_none().flex().gap(px(theme::LINE_W)).py(theme::sp(1.5)).pr(theme::sp(0.5))
-                .role(gpui::Role::Image).aria_label("Levels in and out")
+                .role(gpui::Role::Image).aria_label(if inst { "Level out" } else { "Levels in and out" })
                 .when(s.bypass, |d| d.opacity(theme::O_DISABLED)) // an Off card's meters dim with its body
-                .child(self.meter_bar(&t.id, &s.key, true, cx)).child(self.meter_bar(&t.id, &s.key, false, cx))));
+                // An instrument's notes have no input level: one bar, the output (pick 13).
+                .when(inst, |d| d.justify_end())
+                .when(!inst, |d| d.child(self.meter_bar(&t.id, &s.key, true, cx))).child(self.meter_bar(&t.id, &s.key, false, cx))));
+        // The keyboard strip (pick 13): the notes held now in the track's color, at the body's foot.
+        let keys = inst.then(|| {
+            let (lo, hi) = strip_keys(&held);
+            let words = if held.is_empty() { "Keyboard: the notes it plays light here".to_string() } else { format!("Keyboard: {} held", held.iter().map(|p| editor_core::roll::layout::note_name(*p)).collect::<Vec<_>>().join(", ")) };
+            crate::info::tip(div().id(SharedString::from(format!("fx-keys-{}", s.key))), words).role(gpui::Role::Image).aria_label("Notes held now")
+                .flex_none().h(px(theme::H_CTL_XS)).mx(theme::sp(1.5)).mb(theme::sp(1.))
+                .child(gpui::canvas(|_, _, _| (), move |b, _, window, _| {
+                    window.paint_quad(gpui::fill(b, theme::c(theme::PAGE)));
+                    let whites: Vec<i64> = (lo..hi).filter(|p| !is_black(*p)).collect();
+                    let n = whites.len().max(1) as f32;
+                    let (x0, y0, w, h) = (f32::from(b.origin.x), f32::from(b.origin.y), f32::from(b.size.width), f32::from(b.size.height));
+                    let kw = w / n;
+                    for (i, p) in whites.iter().enumerate() {
+                        let r = gpui::Bounds::new(gpui::point(px(x0 + i as f32 * kw), px(y0)), gpui::size(px(kw - theme::LINE_W), px(h)));
+                        window.paint_quad(gpui::fill(r, if held.contains(p) { tcol } else { theme::c(theme::FG_3) }));
+                    }
+                    for p in (lo..hi).filter(|p| is_black(*p)) {
+                        let i = whites.iter().position(|w| *w > p).unwrap_or(whites.len()) as f32;
+                        let r = gpui::Bounds::new(gpui::point(px(x0 + i * kw - kw * 0.3), px(y0)), gpui::size(px(kw * 0.6), px(h * 0.6)));
+                        window.paint_quad(gpui::fill(r, if held.contains(&p) { tcol } else { theme::c(theme::PAGE) }));
+                    }
+                }).size_full())
+        });
         // A device's Ask row (pick 12): "Change with Claude…" as a field at the body's foot; a click opens the chat.
         let ask = (device && quiet).then(|| {
             let (tid, key) = (t.id.clone(), s.key.clone());
@@ -423,6 +484,7 @@ impl DevicePanel {
             .children(badge)
             .children(said.map(|w| div().px(theme::sp(1.5)).py(theme::sp(0.5)).text_size(px(theme::T_XS)).text_color(theme::c(theme::WARNING)).child(w)))
             .child(inner)
+            .children(keys)
             .children(ask)
             .child(foot)
             .into_any_element()
@@ -578,7 +640,7 @@ impl DevicePanel {
     }
 
     /// A card's or rack's title bar: switch, fold arrow, name (two lines), Off and approx. chips, swap and ···.
-    pub(super) fn title_bar(&self, track: &str, card: &Card, picked: bool, running: bool, approx: bool, swapping: bool, sub: Option<gpui::AnyElement>, narrow: bool, no_swap: bool, cx: &mut Context<Self>) -> gpui::Stateful<gpui::Div> {
+    pub(super) fn title_bar(&self, track: &str, card: &Card, picked: bool, running: bool, approx: bool, swapping: bool, sub: Option<gpui::AnyElement>, narrow: bool, no_swap: bool, mark: Option<gpui::AnyElement>, cx: &mut Context<Self>) -> gpui::Stateful<gpui::Div> {
         let unit = card.unit();
         let on = card.on();
         let name = card.name().to_string();
@@ -614,6 +676,7 @@ impl DevicePanel {
                 None if narrow => d.child(div().flex_1().min_w_0().whitespace_nowrap().overflow_hidden().text_ellipsis().text_size(px(theme::T_XS)).line_height(px(crate::panels::devices::LEAD_XS)).font_weight(FontWeight::MEDIUM).py(theme::sp(0.5)).child(name.clone())),
                 None => d.child(div().flex_1().min_w_0().text_size(px(theme::T_XS)).line_height(px(crate::panels::devices::LEAD_XS)).font_weight(FontWeight::MEDIUM).py(theme::sp(0.5)).child(name.clone())),
             })
+            .children(mark)
             .when(!on, |d| d.child(chip("Off")))
             .when(approx, |d| d.child(chip("approx.")))
             .children(swap)
@@ -742,6 +805,15 @@ mod tests {
         assert_eq!(head_extras(183.0, 75.0, &ex), vec![false, false, true, false]);
         // No room at all: every extra goes to ···, the name keeps what is left.
         assert_eq!(head_extras(120.0, 75.0, &ex), vec![false, false, false, false]);
+    }
+
+    #[test]
+    fn the_keyboard_strip_spans_c2_to_c5_and_widens_by_octaves_for_held_notes() {
+        let set = |v: &[i64]| v.iter().copied().collect::<std::collections::BTreeSet<i64>>();
+        assert_eq!(strip_keys(&set(&[])), (48, 84));
+        assert_eq!(strip_keys(&set(&[60, 64, 67])), (48, 84));
+        assert_eq!(strip_keys(&set(&[28, 100])), (24, 108));
+        assert!(is_black(61) && !is_black(60) && is_black(70) && !is_black(71));
     }
 
     #[test]

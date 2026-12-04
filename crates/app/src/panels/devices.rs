@@ -264,6 +264,8 @@ pub struct DevicePanel {
     pub(super) thin_search: std::collections::HashSet<String>,
     /// Cards whose A|B didn't fit beside the whole name: Compare is in their ··· menu.
     pub(super) ab_menu: std::collections::HashSet<String>,
+    /// Pictures: the notes an instrument's card shows held (pick 13), instead of what plays.
+    pub(super) held_shown: Option<std::collections::BTreeSet<i64>>,
     /// The values the newest ask set (Claude's corner mark and "was"), read before each frame.
     pub(super) claude: std::rc::Rc<super::agent_state::ClaudeParams>,
     /// The chain's view (this person's, prefs `cardView`).
@@ -339,7 +341,7 @@ impl DevicePanel {
         subs.push(surf.subscribe(cx));
         let sel_track = doc.read(cx).selected_track.clone();
         DevicePanel { configuring: None, doc, lib: None, focus: cx.focus_handle(), sel: vec![], sel_track, menu: None, pick: None, pop_at: None, search, query: String::new(), naming: None, scroll: gpui::ScrollHandle::new(), reveal: false, live: None, asked: Default::default(), asked_on: None, knob: None, mix: None, presets, surf, kit: Default::default(), focus_search: false, bands: Default::default(), looks: Default::default(), dev_info: Default::default(), mod_map: None, colls: Default::default(), blank: None,
-            shown: None, room: Default::default(), thin: Default::default(), thin_search: Default::default(), ab_menu: Default::default(), claude: Default::default(), view: crate::prefs::get("cardView").and_then(|v| v.as_str().map(editor_core::look::View::from_code)).unwrap_or_default(), ab: Default::default(), ranks: Default::default(), rank_track: None, fit_track: None, fit: Default::default(), fit_pending: false, fit_drawn: false, widths: vec![], auto_cards: Default::default(),
+            shown: None, room: Default::default(), thin: Default::default(), thin_search: Default::default(), ab_menu: Default::default(), held_shown: None, claude: Default::default(), view: crate::prefs::get("cardView").and_then(|v| v.as_str().map(editor_core::look::View::from_code)).unwrap_or_default(), ab: Default::default(), ranks: Default::default(), rank_track: None, fit_track: None, fit: Default::default(), fit_pending: false, fit_drawn: false, widths: vec![], auto_cards: Default::default(),
             used: crate::prefs::get("cardUse").and_then(|v| serde_json::from_value(v).ok()).unwrap_or_default(), building: None, _subs: subs }
     }
     /// The app's plug-ins, for the picker (without one, Add Plug-in says none are listed).
@@ -1275,6 +1277,11 @@ impl DevicePanel {
     pub fn use_for_picture(&mut self, plugin: &str, name: &str, turns: &[(&str, u32)], cx: &mut Context<Self>) {
         self.used.insert(editor_core::look::key_of(plugin, name), turns.iter().map(|(id, n)| (id.to_string(), *n)).collect());
         self.ranks.clear();
+        cx.notify();
+    }
+    /// Pictures: an instrument's card as if these notes were held now (pick 13).
+    pub fn held_for_picture(&mut self, notes: &[i64], cx: &mut Context<Self>) {
+        self.held_shown = Some(notes.iter().copied().collect());
         cx.notify();
     }
     pub fn menu_for_picture(&mut self, unit: &str, at: (f32, f32), cx: &mut Context<Self>) {

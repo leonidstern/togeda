@@ -1553,6 +1553,10 @@ follow, add one line here in the same PR.
 - A card's head gives the name its room first (Leo 2026-12-04, "Ech…" and "No pre…" on 3-unit cards): the name and the
   preset line under it are measured, "Off" always shows, and Swap, then Search, then A|B, then "approx." go to the ···
   menu when they would cut either (`head_extras`); only a head with nothing left to move ends its preset in "…".
+- Notes in, sound out (Leo 2026-12-04, pick 13 on the card variants): an instrument card's head says "MIDI" after a dot
+  in the track's color while a note sounds (FG_3 when quiet), its edge meter is the output bar only, and a keyboard strip
+  at the body's foot lights the held notes in the track's color (`strip_keys`, C2..C5 widened by octaves; notes from
+  `kitpads::lit_pads` while playing, `held_for_picture` in lab shots).
 - Card views (Leo 2026-12-04, pick 7 on the card variants): a view column on the chain's left edge, Regular, Compact (Auto
   cards one column, the ranking's first five, the rest in ··· Search Parameters…), Mix (level controls and meters), Review
   (only plug-ins and values Claude's newest ask changed, "N more Claude didn't change" at the end); this person's, prefs
@@ -1566,7 +1570,7 @@ follow, add one line here in the same PR.
   opens and frozen while it's open; Forget What I Use in ··· resets a plug-in.
 - Big knobs (Leo 2026-12-04, "Big knobs (Live)" on the card variants): in Auto, a plug-in of up to six knobs and nothing
   else (no pages, no search) is Live's small device, no blocks: up to three as large 2 x 2 knobs side by side, four to six
-  as knob cells in two columns (`look::big_knobs`, `BIG_KNOBS`), values white under them, inks as on rows, Claude's
+  as knob cells in two rows, three across (`look::big_knobs`, `BIG_KNOBS`), values white under them, inks as on rows, Claude's
   white corner on the cell and its was a tick outside the ring (`knob::paint_was`).
 - Fit on open (Leo 2026-12-04, pick 9 on the card variants): when a chain opens (another track) and runs past the panel in
   Regular, Auto cards go narrow (Compact's top five, one column) from the far end until it fits (`look::fit_from_end`):

@@ -29,7 +29,7 @@ pub struct KitUi {
     drag: Option<PadDrag>,
     /// An offered sound this person hears on a pad: (track, slot) -> (pad, option id).
     trying: BTreeMap<(String, String), (i64, String)>,
-    ticking: bool,
+    pub(super) ticking: bool,
 }
 
 pub fn card_width(s: &FxSlot) -> Option<f32> { s.kit.then_some(KIT_W) }
