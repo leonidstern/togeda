@@ -77,11 +77,12 @@ std::shared_ptr<Slot> slotOf(Odd::Kind k, const std::string& name) {
 // An instrument that counts the controller messages it gets and its resets (Panic, recs 28).
 class Synth final : public Plugin {
 public:
-    std::atomic<int> cc120{0}, cc123{0}, sustainOff{0}, resets{0}, notes{0}, pitchSum{0};
+    std::atomic<int> cc120{0}, cc123{0}, sustainOff{0}, resets{0}, notes{0}, pitchSum{0}, offs{0};
     bool instrument() const override { return true; }
     void midi(const MidiEvent* e, int n) override {
         for (int i = 0; i < n; ++i) {
             if ((e[i].status & 0xF0) == 0x90 && e[i].data2) notes++, pitchSum += e[i].data1;
+            if ((e[i].status & 0xF0) == 0x80 || ((e[i].status & 0xF0) == 0x90 && !e[i].data2)) offs++;
             if ((e[i].status & 0xF0) != 0xB0) continue;
             if (e[i].data1 == 120) cc120++;
             if (e[i].data1 == 123) cc123++;
@@ -253,6 +254,52 @@ int main() {
         expect(synth->cc120.load() == 16 && synth->cc123.load() == 16 && synth->sustainOff.load() == 16,
                "the instrument gets All Sound Off, All Notes Off and Sustain off on all 16 channels");
         expect(synth->resets.load() - before - plain == plain + 1 && c.panics() == 1, "and every plug-in is reset once more (tails cut)");
+    }
+    // ---- Stop mid-note, then the chain runs again: the instrument lets go (monkey 2026-12-04) ----
+    // Leo 2026-12-04: Sub's long MIDI note sounded on for ever when he clicked Sub's lane while stopped. Stop left
+    // the note on in Omnisphere; the next block (played live on the selected track) reset the chain, and a reset
+    // doesn't make an instrument let go.
+    {
+        Chain c(9, 48000, [](std::vector<uint8_t>) {});
+        auto synth = std::make_shared<Synth>();
+        auto s = std::make_shared<Slot>();
+        s->key = s->pluginId = s->name = "Synth";
+        s->plugin = synth;
+        c.setSlots({s});
+        c.refreshLatency();
+        std::vector<float> l(128, 0.0f), r(128, 0.0f);
+        auto done = std::make_shared<std::atomic<int>>(0);
+        c.setTap(std::make_shared<const Chain::Tap>([done](std::vector<uint8_t>&) { (*done)++; }));
+        const auto block = [&](int32_t epoch, int64_t pos, uint32_t flags, const MidiEvent* ev, int n) {
+            BlockHeader h{};
+            h.type = kAudioIn;
+            h.channels = 2;
+            h.stream = uint16_t(c.stream());
+            h.epoch = epoch;
+            h.pos = pos;
+            h.frames = 128;
+            h.flags = flags;
+            h.sigNum = h.sigDen = 4;
+            h.bpm = 120;
+            h.sendTime = nowMs();
+            h.events = n;
+            const int before = done->load();
+            c.pushBlock(h, l.data(), r.data(), ev);
+            for (int t = 0; t < 400 && done->load() == before; ++t) std::this_thread::sleep_for(std::chrono::milliseconds(5));
+        };
+        const MidiEvent on[2] = {{0, 0x90, 36, 100, 0}, {0, 0x91, 48, 90, 0}};
+        block(1, 0, kPlaying, on, 2);  // a long note starts (and one on channel 2)
+        block(1, 128, kPlaying, nullptr, 0);
+        expect(synth->notes.load() == 2 && synth->offs.load() == 0, "the notes start and nothing lets go yet");
+        block(2, 4096, kPlaying | kSoft, nullptr, 0);  // a loop jump while playing keeps them
+        expect(synth->offs.load() == 0, "a soft jump keeps the held notes on");
+        // Stopped: the blocks end with the notes still on. Then the chain runs again from elsewhere.
+        block(3, 0, 0, nullptr, 0);
+        expect(synth->offs.load() == 2 && c.letGos() == 1, "a reset sends a note off for each held note (" + std::to_string(synth->offs.load()) + ")");
+        expect(synth->sustainOff.load() == 2 && synth->cc123.load() == 2, "and Sustain off and All Notes Off on the channels that held them");
+        block(4, 0, 0, nullptr, 0);
+        expect(synth->offs.load() == 2 && c.letGos() == 1, "nothing held, nothing more sent");
+        c.setTap(nullptr);
     }
     // ---- a MIDI device plays into the instrument after it (DEV-12) ----
     {
