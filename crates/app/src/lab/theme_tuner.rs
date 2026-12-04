@@ -10,9 +10,10 @@ use serde_json::{Map, Value};
 
 /// Where a seed sits in a theme's JSON: a number, a number in a list, or one of an oklch() string's L, C, H.
 #[derive(Clone, Copy)]
-enum At { Num(&'static str), Arr(&'static str, usize), Ok(&'static str, usize) }
+enum At { Num(&'static str), Arr(&'static str, usize), Ok(&'static str, usize), Pal(usize, usize) }
 
 /// One drag value: its words, where it sits, its range and how many decimals it shows.
+#[derive(Clone, Copy)]
 struct Seed { label: &'static str, at: At, lo: f32, hi: f32, dp: usize }
 
 const SEEDS: &[Seed] = &[
@@ -35,6 +36,13 @@ const SEEDS: &[Seed] = &[
     Seed { label: "Label L", at: At::Ok("label", 0), lo: 0.0, hi: 100.0, dp: 1 },
 ];
 
+/// Drag value `i`: a theme seed, or past them each track color's L, C and H (the palette, in slot order).
+fn seed_at(i: usize) -> Seed {
+    if i < SEEDS.len() { return SEEDS[i]; }
+    let (c, k) = ((i - SEEDS.len()) / 3, (i - SEEDS.len()) % 3);
+    Seed { label: ["L", "C", "H"][k], at: At::Pal(c, k), lo: 0.0, hi: [100.0, 0.37, 360.0][k], dp: [1, 3, 0][k] }
+}
+
 /// The tuner's state, kept in the Lab.
 pub struct Tuner {
     /// The seeds being tuned (a tokens.json `themes` entry).
@@ -43,6 +51,8 @@ pub struct Tuner {
     base: SharedString,
     /// A drag in progress: (seed, pointer y, value then as 0..1).
     drag: Option<(usize, f32, f32)>,
+    /// The theme whose palette was picked over these seeds ("" none).
+    pal_from: SharedString,
     name: Entity<kit::TextField>,
     said: String,
 }
@@ -76,18 +86,19 @@ fn ok_write(v: [f32; 3]) -> String { format!("oklch({:.2}% {:.4} {:.1})", v[0], 
 
 impl Tuner {
     pub fn new(cx: &mut Context<Lab>) -> Self {
-        let (base, seeds) = match live_seeds() {
-            Some(m) => ("live".to_string(), m),
-            None => {
-                let all = seeded();
-                let want = theme::theme_key();
-                all.iter().find(|(k, ..)| k == want).or_else(|| all.iter().find(|(k, ..)| k == "mid-grey")).or(all.first())
-                    .map(|(k, _, m)| (k.clone(), m.clone())).unwrap_or_default()
-            }
+        // Starts from the theme in use (`--theme`), the live file when that is what's in use.
+        let all = seeded();
+        let want = theme::theme_key();
+        let named = all.iter().find(|(k, ..)| k == want).map(|(k, _, m)| (k.clone(), m.clone()));
+        let (base, seeds) = match (named, live_seeds()) {
+            (Some(t), _) if want != theme_live::KEY => t,
+            (_, Some(m)) => ("live".to_string(), m),
+            (t, None) => t.or_else(|| all.iter().find(|(k, ..)| k == "mid-grey").or(all.first()).map(|(k, _, m)| (k.clone(), m.clone())))
+                .unwrap_or_default(),
         };
         let n = seeds.get("name").and_then(Value::as_str).unwrap_or("My theme").to_string();
         let name = cx.new(|cx| { let mut t = kit::TextField::new("Theme name", cx).sm(); t.set_text(n, cx); t });
-        Tuner { seeds, base: base.into(), drag: None, name, said: String::new() }
+        Tuner { seeds, base: base.into(), drag: None, pal_from: SharedString::default(), name, said: String::new() }
     }
 
     fn get(&self, s: &Seed) -> f32 { seed_get(&self.seeds, s) }
@@ -115,6 +126,7 @@ fn seed_get(seeds: &Map<String, Value>, s: &Seed) -> f32 {
         At::Num(k) => f(seeds.get(k)),
         At::Arr(k, i) => f(seeds.get(k).and_then(|a| a.get(i))).max(if k == "track" && i == 1 && seeds.get(k).is_none() { 1.0 } else { f32::MIN }),
         At::Ok(k, i) => ok_parse(seeds.get(k).and_then(Value::as_str).unwrap_or(if k == "label" { "oklch(20% 0 0)" } else { "oklch(60% 0.15 255)" }))[i],
+        At::Pal(c, i) => ok_parse(seeds.get("palette").and_then(|p| p.get(c)).and_then(Value::as_str).unwrap_or("oklch(60% 0 0)"))[i],
     }
 }
 fn seed_set(seeds: &mut Map<String, Value>, s: &Seed, v: f32) {
@@ -127,6 +139,13 @@ fn seed_set(seeds: &mut Map<String, Value>, s: &Seed, v: f32) {
             if let Some(a) = a.as_array_mut() && i < a.len() { a[i] = r(v).into(); }
         }
         At::Ok(k, i) => { let mut o = ok_parse(seeds.get(k).and_then(Value::as_str).unwrap_or("oklch(50% 0 0)")); o[i] = v; seeds.insert(k.into(), ok_write(o).into()); }
+        At::Pal(c, i) => {
+            if let Some(p) = seeds.get_mut("palette").and_then(Value::as_array_mut) && let Some(e) = p.get_mut(c) {
+                let mut o = ok_parse(e.as_str().unwrap_or("oklch(60% 0 0)"));
+                o[i] = v;
+                *e = ok_write(o).into();
+            }
+        }
     }
 }
 
@@ -145,6 +164,23 @@ fn over(t: Col, under: [f32; 3]) -> [f32; 3] {
 }
 fn hexish(c: [f32; 3]) -> Hsla { theme::c(((c[0].round() as u32) << 16) | ((c[1].round() as u32) << 8) | c[2].round() as u32) }
 
+/// A drag value: held and moved up or down (Shift finer), the live file written on every move.
+fn drag_cell(lab: &Lab, i: usize, cx: &mut Context<Lab>) -> gpui::Stateful<gpui::Div> {
+    let s = seed_at(i);
+    let v = lab.tuner.get(&s);
+    let held = lab.tuner.drag.is_some_and(|d| d.0 == i);
+    let w = if i < SEEDS.len() { theme::H_TRACK * 2.0 } else { theme::H_TRACK * 1.1 };
+    div().id(("tune-seed", i)).debug_selector(move || format!("tune-seed-{i}")).flex().items_center().justify_between().gap(theme::sp(1.)).w(px(w))
+        .cursor(gpui::CursorStyle::ResizeUpDown)
+        .on_mouse_down(gpui::MouseButton::Left, cx.listener(move |me, ev: &gpui::MouseDownEvent, _, cx| {
+            let s = seed_at(i);
+            me.tuner.drag = Some((i, f32::from(ev.position.y), (me.tuner.get(&s) - s.lo) / (s.hi - s.lo)));
+            cx.notify();
+        }))
+        .child(div().text_size(px(theme::T_XS)).text_color(theme::c(theme::FG_2)).child(s.label))
+        .child(kit::value::value_box(format!("{:.*}", s.dp, v)).when(held, |d| d.bg(theme::c(theme::ACCENT)).text_color(theme::c(theme::ON_ACCENT))))
+}
+
 /// The tuner page.
 pub fn page(lab: &mut Lab, _: &mut Window, cx: &mut Context<Lab>) -> AnyElement {
     let reads = theme_live::GENERATION.load(std::sync::atomic::Ordering::Relaxed);
@@ -152,7 +188,7 @@ pub fn page(lab: &mut Lab, _: &mut Window, cx: &mut Context<Lab>) -> AnyElement 
 
     // ---- what it starts from, the mode, the name, Save
     let themes = seeded();
-    let mut from = Select::new("tune-from", lab.tuner.base.clone()).width(theme::H_TRACK * 1.75);
+    let mut from = Select::new("tune-from", lab.tuner.base.clone()).width(theme::H_TRACK * 2.5);
     if theme_live::exists() { from = from.option("live", "Live file"); }
     for (k, n, _) in &themes { from = from.option(k.clone(), n.clone()); }
     let from = from.on_change(cx.listener(|me, v: &SharedString, _, cx| {
@@ -161,6 +197,7 @@ pub fn page(lab: &mut Lab, _: &mut Window, cx: &mut Context<Lab>) -> AnyElement 
             let n = m.get("name").and_then(Value::as_str).unwrap_or("My theme").to_string();
             me.tuner.seeds = m;
             me.tuner.base = v.clone();
+            me.tuner.pal_from = SharedString::default();
             me.tuner.name.update(cx, |t, cx| t.set_text(n, cx));
             me.tuner.write(cx);
             cx.notify();
@@ -204,18 +241,8 @@ pub fn page(lab: &mut Lab, _: &mut Window, cx: &mut Context<Lab>) -> AnyElement 
     // ---- the seeds, as drag values
     let mut grid = div().flex().flex_wrap().gap_x(theme::sp(4.)).gap_y(theme::sp(1.));
     for (i, s) in SEEDS.iter().enumerate() {
-        let v = lab.tuner.get(s);
-        say(lab, format!("Theme tuner · Seeds · {} · {:.*}", s.label, s.dp, v));
-        let held = lab.tuner.drag.is_some_and(|d| d.0 == i);
-        grid = grid.child(div().id(("tune-seed", i)).debug_selector(move || format!("tune-seed-{i}")).flex().items_center().justify_between().gap(theme::sp(1.)).w(px(theme::H_TRACK * 2.0))
-            .cursor(gpui::CursorStyle::ResizeUpDown)
-            .on_mouse_down(gpui::MouseButton::Left, cx.listener(move |me, ev: &gpui::MouseDownEvent, _, cx| {
-                let s = &SEEDS[i];
-                me.tuner.drag = Some((i, f32::from(ev.position.y), (me.tuner.get(s) - s.lo) / (s.hi - s.lo)));
-                cx.notify();
-            }))
-            .child(div().text_size(px(theme::T_XS)).text_color(theme::c(theme::FG_2)).child(s.label))
-            .child(kit::value::value_box(format!("{:.*}", s.dp, v)).when(held, |d| d.bg(theme::c(theme::ACCENT)).text_color(theme::c(theme::ON_ACCENT)))));
+        say(lab, format!("Theme tuner · Seeds · {} · {:.*}", s.label, s.dp, lab.tuner.get(s)));
+        grid = grid.child(drag_cell(lab, i, cx));
     }
     // A held value follows the pointer anywhere in the window (it soon leaves the value's own row), as a knob does.
     if lab.tuner.drag.is_some() {
@@ -227,9 +254,9 @@ pub fn page(lab: &mut Lab, _: &mut Window, cx: &mut Context<Lab>) -> AnyElement 
                 m1.update(cx, |me, cx| {
                     let Some((k, y0, v0)) = me.tuner.drag else { return };
                     if ev.pressed_button != Some(gpui::MouseButton::Left) { me.tuner.drag = None; cx.notify(); return; }
-                    let s = &SEEDS[k];
+                    let s = seed_at(k);
                     let n = kit::knob::drag(v0, y0 - f32::from(ev.position.y), ev.modifiers.shift);
-                    me.tuner.set(s, s.lo + n * (s.hi - s.lo));
+                    me.tuner.set(&s, s.lo + n * (s.hi - s.lo));
                     me.tuner.write(cx);
                     cx.notify();
                 });
@@ -240,7 +267,35 @@ pub fn page(lab: &mut Lab, _: &mut Window, cx: &mut Context<Lab>) -> AnyElement 
             });
         }).absolute().size_0());
     }
-    let palette_note = lab.tuner.seeds.contains_key("palette").then(|| small("This theme lists its own track colors (palette): Tracks L and C don't move them.".into()));
+    // ---- the track palette (Leo 2026-12-04, "add in theme picker d3 pallette so i can play with it"): any theme's
+    // palette (the d3 schemes too) over this theme's greys, then each color's L, C and H as drag values.
+    let pals: Vec<(String, String)> = seeded().into_iter().filter(|(_, _, m)| m.contains_key("palette")).map(|(k, n, _)| (k, n)).collect();
+    let mut pick = Select::new("tune-palette", lab.tuner.pal_from.clone()).width(theme::H_TRACK * 2.5);
+    pick = pick.option("", "This theme's own");
+    for (k, n) in &pals { pick = pick.option(k.clone(), n.clone()); }
+    let pick = pick.on_change(cx.listener(|me, v: &SharedString, _, cx| {
+        let from = seeded().into_iter().find(|(k, ..)| k == v.as_ref()).map(|t| t.2);
+        if let Some(m) = from {
+            for k in ["palette", "label"] { if let Some(x) = m.get(k) { me.tuner.seeds.insert(k.into(), x.clone()); } }
+            me.tuner.seeds.insert("track".into(), serde_json::json!([0, 1]));
+            me.tuner.pal_from = v.clone();
+            me.tuner.write(cx);
+        }
+        cx.notify();
+    }));
+    say(lab, "Theme tuner · Track palette");
+    let mut pal_rows = div().flex().flex_col().gap(theme::sp(1.)).child(div().flex().items_center().gap(theme::sp(2.)).child(small("Palette".into())).child(pick));
+    let n_pal = lab.tuner.seeds.get("palette").and_then(Value::as_array).map_or(0, Vec::len);
+    if n_pal == 0 { pal_rows = pal_rows.child(small("This theme moves the shipped track colors (Tracks L and C): pick a palette to set each color.".into())); }
+    let mut pal_grid = div().flex().flex_wrap().gap_x(theme::sp(4.)).gap_y(theme::sp(1.));
+    for c in 0..n_pal.min(project::KEPT.len()) {
+        let raw = theme::TRACK[project::KEPT[c] as usize];
+        let mut one = div().flex().items_center().gap(theme::sp(1.)).child(div().w(px(theme::H_CTL_SM)).h(px(theme::H_CTL_SM)).flex_none().bg(theme::c(raw)));
+        for k in 0..3 { one = one.child(drag_cell(lab, SEEDS.len() + c * 3 + k, cx)); }
+        pal_grid = pal_grid.child(one);
+    }
+    let pal_rows = pal_rows.child(pal_grid);
+    let palette_note = lab.tuner.seeds.contains_key("palette").then(|| small("This theme lists its own track colors (palette): Tracks L and C move them all together.".into()));
 
     // ---- the track colors: a head and a clip each
     let page_rgb = over(theme::PAGE, [0.0; 3]);
@@ -251,9 +306,9 @@ pub fn page(lab: &mut Lab, _: &mut Window, cx: &mut Context<Lab>) -> AnyElement 
     for (k, slot) in project::KEPT.iter().enumerate() {
         let raw = theme::TRACK[*slot as usize];
         let fill = rgb(theme::track_now(raw)); // ds-ok: contrast maths on the theme's own rgb
-        let label = over(theme::LABEL.alpha(crate::app::draw::CLIP_NAME_A), fill); // the clip's name as drawn: faint
+        let label = over(theme::LABEL.alpha(crate::app::draw::clip_name_a()), fill); // the clip's name as drawn: faint
         // The waveform as app/draw.rs draws it: the track color toward the edge black by the theme's ink.
-        let e = rgb(theme::EDGE.rgb); // ds-ok: contrast maths on the theme's own rgb
+        let e = rgb(theme::track_ink_to()); // ds-ok: contrast maths on the theme's own rgb
         let ink = { let r = rgb(raw); [0, 1, 2].map(|i| (r[i] * (1.0 - theme::track_ink()) + e[i] * theme::track_ink()).floor()) }; // ds-ok: contrast maths on the theme's own rgb
         contrast_tracks.push((names[k], ratio(label, fill), ratio(ink, fill)));
         say(lab, format!("Theme tuner · Tracks · {}", names[k]));
@@ -266,6 +321,22 @@ pub fn page(lab: &mut Lab, _: &mut Window, cx: &mut Context<Lab>) -> AnyElement 
         tracks = tracks.child(div().flex().items_center().gap(theme::sp(0.5)).child(head)
             .child(waves::draw_look(shown, theme::H_TRACK * 7.0, theme::H_TRACK - 2.0, theme::track_ink(), 1.0)));
     }
+
+    // ---- audio clips with waveforms (Leo 2026-12-04, "show waveforms"): a drum loop, a bass and a vocal in every track
+    // color, at a track's default height and a tall one, painted as the app paints a clip; they follow every drag.
+    let audio = [(waves::Sound::Drums, "Drums"), (waves::Sound::Bass, "Bass"), (waves::Sound::Vocal, "Vocal")];
+    let strip = |h: f32, tag: &str| {
+        let mut row = div().flex().flex_wrap().gap(theme::sp(1.));
+        for (k, slot) in project::KEPT.iter().enumerate() {
+            let raw = theme::TRACK[*slot as usize];
+            let (snd, n) = audio[k % audio.len()];
+            let c = waves::shown(waves::clip(&format!("tune-{tag}{k}"), n, Some(snd)), raw, Some(snd));
+            row = row.child(waves::draw_look(c, theme::H_TRACK * 3.5, h, theme::track_ink(), 1.0));
+        }
+        row
+    };
+    say(lab, "Theme tuner · Audio clips · default height and tall");
+    let audio_clips = div().flex().flex_col().gap(theme::sp(2.)).child(strip(theme::H_TRACK - 2.0, "n")).child(strip(theme::H_TRACK * 2.5, "t"));
 
     // ---- contrast: WCAG ratios, low ones marked (text 4.5, Text 3 and graphics 3)
     let float_rgb = over(theme::FLOAT, [0.0; 3]);
@@ -304,11 +375,11 @@ pub fn page(lab: &mut Lab, _: &mut Window, cx: &mut Context<Lab>) -> AnyElement 
         if *w < 3.0 { lows += 1; }
         let raw = theme::TRACK[project::KEPT[k] as usize];
         let fill = rgb(theme::track_now(raw)); // ds-ok: contrast maths on the theme's own rgb
-        let e = rgb(theme::EDGE.rgb); // ds-ok: contrast maths on the theme's own rgb
+        let e = rgb(theme::track_ink_to()); // ds-ok: contrast maths on the theme's own rgb
         let ink = { let r = rgb(raw); [0, 1, 2].map(|i| (r[i] * (1.0 - theme::track_ink()) + e[i] * theme::track_ink()).floor()) }; // ds-ok: contrast maths on the theme's own rgb
         say(lab, format!("Theme tuner · Contrast · {n} · label {l:.1} · waveform {w:.1}"));
         tr = tr.child(div().flex().gap(theme::sp(2.)).child(div().w(px(theme::H_TRACK * 1.5)).flex_none().text_size(px(theme::T_XS)).text_color(theme::c(theme::FG_2)).child(n.to_string()))
-            .child(cell(*l, 4.5, fill, over(theme::LABEL.alpha(crate::app::draw::CLIP_NAME_A), fill))).child(cell(*w, 3.0, fill, ink)));
+            .child(cell(*l, 4.5, fill, over(theme::LABEL.alpha(crate::app::draw::clip_name_a()), fill))).child(cell(*w, 3.0, fill, ink)));
     }
     let acc = over(theme::ACCENT, page_rgb);
     let on = over(theme::ON_ACCENT, acc);
@@ -321,7 +392,9 @@ pub fn page(lab: &mut Lab, _: &mut Window, cx: &mut Context<Lab>) -> AnyElement 
     div().flex().flex_col()
         .child(section("Theme", top))
         .child(section("Seeds: hold one and move up or down, Shift finer; each move writes the live file", div().flex().flex_col().gap(theme::sp(1.)).child(grid).children(palette_note)))
+        .child(section("Track palette: any theme's (the d3 schemes too) over this theme's greys; each color's L, C and H", pal_rows))
         .child(section("Track colors: the head's number and the clip's name in Label, the waveform in the theme's ink", tracks))
+        .child(section("Audio clips: drums, bass and vocal in each track color, a track's height and tall", audio_clips))
         .child(section(&format!("Contrast (WCAG): text on the surfaces · {sum}"), table))
         .child(section("Contrast: on each track color", tr))
         .child(section("Contrast: on the accent", accent))
@@ -331,6 +404,30 @@ pub fn page(lab: &mut Lab, _: &mut Window, cx: &mut Context<Lab>) -> AnyElement 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A track color's L, C and H are drag values past the seeds: moving one rewrites that palette entry only.
+    #[test]
+    fn a_palette_color_drags_by_its_own_l_c_h() {
+        let mut m = Map::new();
+        m.insert("palette".into(), serde_json::json!(["oklch(60.00% 0.1500 30.0)", "oklch(70.00% 0.1000 140.0)"]));
+        let h = seed_at(SEEDS.len() + 3 + 2); // the second color's H
+        assert_eq!(h.label, "H");
+        assert!((seed_get(&m, &h) - 140.0).abs() < 1e-3);
+        seed_set(&mut m, &h, 200.0);
+        assert_eq!(m["palette"][1], "oklch(70.00% 0.1000 200.0)");
+        assert_eq!(m["palette"][0], "oklch(60.00% 0.1500 30.0)");
+    }
+
+    /// The d3 schemes are in the Start from list, on Paper and on Graphite, each with its ten track colors.
+    #[test]
+    fn the_d3_schemes_are_themes_to_start_from() {
+        let all = seeded();
+        for k in ["paper-d3-tableau10", "graphite-d3-tableau10", "paper-d3-category10", "graphite-d3-observable10", "paper-d3-set1", "paper-d3-paired", "graphite-d3-accent"] {
+            let (_, name, m) = all.iter().find(|(key, ..)| key == k).unwrap_or_else(|| panic!("{k}"));
+            assert!(name.contains("d3"), "{name}");
+            assert_eq!(m["palette"].as_array().map(Vec::len), Some(10), "{k}");
+        }
+    }
 
     /// Black on white is 21:1 and a color on itself 1:1 (WCAG's own ends).
     #[test]

@@ -22,6 +22,9 @@ fn dragging_a_seed_writes_the_live_file_and_the_theme_follows(cx: &mut TestAppCo
     cx.update(|cx| { gpui_timeline::kit::init(cx); gpui_timeline::commands::init(cx); });
     let (lab, cx) = cx.add_window_view(|_, cx| { let mut l = Lab::new(cx); assert!(l.open("Theme tuner", cx)); l });
     cx.run_until_parked();
+    // Audio clips with waveforms under the values (Leo 2026-12-04, "show waveforms"): drawn, a track's height and tall.
+    let said = lab.read_with(cx, |l, _| l.said.clone());
+    assert!(said.iter().any(|w| w.starts_with("Theme tuner · Audio clips")), "the audio clips are on the page");
 
     // Page L (seed 2): held and moved up 60 px.
     let b = cx.debug_bounds("tune-seed-2").expect("the Page L value is drawn");

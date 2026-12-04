@@ -584,7 +584,7 @@ fn note(f: &Frame, n: &Note, ghost: bool, window: &mut Window, cx: &mut App, ox:
 }
 
 /// A note's name on it: as faint as a clip's name on its clip, a value being dragged at full strength.
-fn name_ink(held: bool) -> Hsla { Hsla { a: if held { 1.0 } else { crate::app::draw::CLIP_NAME_A }, ..theme::c(theme::LABEL) } }
+fn name_ink(held: bool) -> Hsla { Hsla { a: if held { 1.0 } else { crate::app::draw::clip_name_a() }, ..theme::c(theme::LABEL) } }
 
 #[cfg(test)]
 mod name_ink_tests {
@@ -592,7 +592,7 @@ mod name_ink_tests {
     #[test]
     fn a_note_name_is_as_faint_as_a_clip_name() {
         let n = super::name_ink(false);
-        assert_eq!(n.a, crate::app::draw::CLIP_NAME_A);
+        assert_eq!(n.a, crate::app::draw::clip_name_a());
         assert_eq!((n.h, n.s, n.l), { let l = crate::kit::theme::c(crate::kit::theme::LABEL); (l.h, l.s, l.l) });
         assert_eq!(super::name_ink(true).a, 1.0, "a dragged value reads at full strength");
     }
