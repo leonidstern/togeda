@@ -472,6 +472,7 @@ fn card_parts() -> Vec<Part> {
             c("Third-party, default knobs").setup(knobs_setup).after(|sh, ids| { pick(sh, ids.track("Keys"))?; run(sh, ids, "Keys", |_| {}) }),
             c("Big synth: pages").setup(ss).after(|sh, ids| { pick_bass(sh, ids)?; run(sh, ids, "Bass", |_| {}) }),
             c("Values a lane plays, in the track's color").setup(auto_cs).after(|sh, ids| { pick_bass(sh, ids)?; run(sh, ids, "Bass", |_| {}) }),
+            c("Claude's corner and where a value was").setup(claude_cs).after(|sh, ids| { pick_bass(sh, ids)?; run(sh, ids, "Bass", |_| {}) }),
             c("Synth: page tabs").setup(tabs_ss).after(|sh, ids| { pick_bass(sh, ids)?; run(sh, ids, "Bass", |_| {}) }),
             c("Big synth: search").setup(ss).after(|sh, ids| { run_first(sh, ids, "Bass")?; synth_search(sh, ids) }),
             c("Built-in: Hardware Insert").setup(gear_setup).after(|sh, ids| pick(sh, ids.track("Keys"))),
@@ -618,6 +619,23 @@ fn auto_cs(p: &mut Prep) -> Result<()> {
             let put = [project::edit::auto::AutoPut { id: None, tick: 0.0, v, sub: None }, project::edit::auto::AutoPut { id: None, tick: 3840.0, v: v - 0.2, sub: None }];
             d.ed.edit_auto(&t, &format!("fx:bassx1:{param}"), &[], &put);
         }
+    })?;
+    fill(p)
+}
+/// Claude's ask turned the compressor's Input and Release up: white corners, and dashed lines where they were.
+fn claude_cs(p: &mut Prep) -> Result<()> {
+    comp_setup(p)?;
+    p.edit("anna", |d, ids| {
+        let t = ids.track("Bass");
+        d.ed.set_fx_param(&t, "bassx1", "input", 0.35, true);
+        d.ed.set_fx_param(&t, "bassx1", "release", 0.3, true);
+    })?;
+    p.edit("claude", |d, ids| {
+        let t = ids.track("Bass");
+        d.ed.doc.set_record_timestamp(true);
+        d.ed.doc.set_next_commit_message("Claude: fx Bass CLA-76 --input 0.7 --release 0.6");
+        d.ed.set_fx_param(&t, "bassx1", "input", 0.7, false);
+        d.ed.set_fx_param(&t, "bassx1", "release", 0.6, true);
     })?;
     fill(p)
 }
