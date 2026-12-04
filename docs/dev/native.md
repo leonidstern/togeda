@@ -559,7 +559,7 @@ https://claude.ai/artifact/KJYcENhZrb2SuFivcCpWZ1).
 
 ## Guide pictures
 
-`guide-shots` retakes the user guide's pictures (docs/guide/images) from the native editor with the Shooter, offscreen:
+`guide-shots` retakes the user guide's pictures (docs/guide/images) from the native editor with the Shooter, offscreen. Pictures are re-shot all at once before a release, not in each PR (CLAUDE.md "Docs move with the UI"):
 
 ```sh
 cargo build --release -p gpui-timeline --bin guide-shots --features shots

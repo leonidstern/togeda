@@ -89,10 +89,12 @@ follow, add one line here in the same PR.
   a short/ambiguous request, write up options with a recommendation (and
   mockups for UI), then wait for his go before writing code.
 - **Docs move with the UI.** Every PR that adds, removes or changes something
-  a user sees also updates `docs/guide/*.md` and re-shoots the affected
-  `docs/guide/images/*.png` in the same PR (the native editor's `guide-shots`,
-  offscreen, see docs/dev/native.md "Guide pictures"). Removed features come out of the
+  a user sees also updates `docs/guide/*.md` in the same PR. Removed features come out of the
   guide. The guide is public at togeda.app/docs and deploys from main.
+  Guide pictures wait for a release (Leo 2026-12-04, "yes" to re-shooting only before a release): PRs don't re-shoot
+  `docs/guide/images/*.png`; before a Bridge release run, one PR re-shoots them all with the native editor's
+  `guide-shots` (offscreen, docs/dev/native.md "Guide pictures") and merges first. A new picture still gets its
+  `shot(...)` line in the PR that needs it.
 - **Guide videos move with the UI too** (Leo 2026-10-29): silent 2x 60 fps loops
   in `docs/guide/videos/` showing collaboration and film/TV work (together,
   comment, review, history, picture, cut, spot, stamps, aaf, deliver,
