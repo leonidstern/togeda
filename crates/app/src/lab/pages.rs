@@ -12,6 +12,14 @@ pub static PAGES: &[Page] = &[
         about: "One font, six sizes, Regular and Medium only, tabular digits and the true minus; control heights, corners, spacing steps and the two shadows.", draw: type_sizes },
     Page { name: "Lines", group: Group::Foundations, covers: &["line"], keys: "",
         about: "The line system: seven roles, every one 1 pt in a line token, drawn through kit::line. Each on the page and on a fill, then six times as big.", draw: super::lines::lines },
+    Page { name: "Text styles", group: Group::Foundations, covers: &[], keys: "",
+        about: "Named text styles: size, weight and line height together, each with two lines of words.", draw: super::semantic::text_styles },
+    Page { name: "Spacing", group: Group::Foundations, covers: &[], keys: "",
+        about: "Spacing by purpose: each role and three controls that far apart.", draw: super::semantic::spacing },
+    Page { name: "Parts", group: Group::Foundations, covers: &[], keys: "",
+        about: "One control's own sizes: knobs, icons, panels, columns and the timeline's marks, each drawn at its size.", draw: super::semantic::parts },
+    Page { name: "Opacity, motion and layers", group: Group::Foundations, covers: &[], keys: "",
+        about: "Dimming strengths on a button, durations, what draws over what, and the theme's track color uses.", draw: super::semantic::motion_layers },
     Page { name: "Icons", group: Group::Foundations, covers: &["icon", "glyph"], keys: "",
         about: "The icon set (1 px line drawings, filled for the transport) and the small glyphs of cards, plain, lit and grey.", draw: icons },
     Page { name: "Push", group: Group::Kit, covers: &["button"], keys: "Space or Return presses it once Tab reached it; Return presses a sheet's Main",
@@ -118,13 +126,17 @@ fn swatch(lab: &mut Lab, name: &'static str, col: theme::Col, what: &'static str
 
 fn colors(lab: &mut Lab, _: &mut Window, _: &mut Context<Lab>) -> AnyElement {
     use theme::*;
-    let groups: [(&str, &[(&'static str, Col, &'static str)]); 6] = [
+    let groups: [(&str, &[(&'static str, Col, &'static str)]); 10] = [
         ("Hard surfaces", &[("page", PAGE, "the page, lanes, fields"), ("float", FLOAT, "menus, pop-ups, sheets"), ("edge", EDGE, "lines between parts")]),
         ("Soft fills, over the page", &[("fill-1", FILL_1, "browser, take lanes, ruler"), ("fill-2", FILL_2, "toolbar, headers, a selected row"), ("fill-3", FILL_3, "buttons"), ("fill-4", FILL_4, "a picked segment, a lit toggle"), ("sunk", SUNK, "meters, Main's lane")]),
         ("Text", &[("fg", FG, "words"), ("fg-2", FG_2, "secondary words"), ("fg-3", FG_3, "tertiary, placeholders")]),
         ("Status", &[("accent", ACCENT, "on or selected, nothing else"), ("level", LEVEL, "meters"), ("warning", WARNING, "problems, squash"), ("danger", DANGER, "problems; Delete, End")]),
         ("Timeline", &[("ruler-tick", RULER_TICK, "the ruler"), ("ruler-text", RULER_TEXT, "the ruler's numbers"), ("sel-time", SEL_TIME, "selected time"), ("insert", INSERT, "the insert line"), ("fade-handle", FADE_HANDLE, "fade handles")]),
         ("Solid twins, for what is drawn over content", &[("sunk-solid", SUNK_SOLID, ""), ("fill-1-solid", FILL_1_SOLID, ""), ("fill-2-solid", FILL_2_SOLID, ""), ("fill-2-twice", FILL_2_TWICE_SOLID, "a segment track on a panel"), ("fill-3-solid", FILL_3_SOLID, "a button on a panel"), ("fill-4-solid", FILL_4_SOLID, "a picked segment on its track")]),
+        ("States (S1)", &[("hover", HOVER, "a control or row under the pointer"), ("pressed", PRESSED, "being pressed"), ("row-hover", ROW_HOVER, "a list row"), ("push-hover", PUSH_HOVER, "a Push face"), ("push-pressed", PUSH_PRESSED, "a Push face pressed"), ("zebra", ZEBRA, "every other bar")]),
+        ("Accent and signal washes (S3)", &[("accent-wash", ACCENT_WASH, "a selected row or cell"), ("accent-map", ACCENT_MAP, "can be picked or mapped"), ("accent-pick", ACCENT_PICK, "the picked one"), ("accent-strong", ACCENT_STRONG, "picked and held"), ("warning-wash", WARNING_WASH, "behind a warning"), ("warning-mark", WARNING_MARK, "a warning's mark"), ("sel-wash", SEL_WASH, "selected time over a lane"), ("sel-edge", SEL_EDGE, "its edge")]),
+        ("Scrims (S4) and veils (S8)", &[("scrim", SCRIM, "behind a sheet"), ("shade", SHADE, "outside what is seen or looped"), ("on-picture", ON_PICTURE, "under words over video"), ("halo", HALO, "under a mark or curve"), ("veil", VEIL, "over a muted clip")]),
+        ("Meter zones (S13)", &[("meter", METER, "a level"), ("meter-clip", METER_CLIP, "above 0 dB")]),
     ];
     let mut out = div().flex().flex_col();
     for (title, toks) in groups {

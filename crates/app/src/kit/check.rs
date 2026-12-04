@@ -40,7 +40,7 @@ impl RenderOnce for Checkbox {
             .aria_toggled(if on { Toggled::True } else { Toggled::False })
             .flex()
             .items_center()
-            .gap(px(8.))
+            .gap(px(theme::SPACE_GAP))
             .min_h(px(theme::H_CTL_SM))
             .text_size(px(theme::T_XS))
             .text_color(theme::c(theme::FG))

@@ -30,7 +30,7 @@ pub struct Ask {
 type Key = (String, Option<i64>);
 type Reversed = (String, String, f64, Vec<(Clip, f64, cv::Points, cv::Points)>);
 
-const PANEL_W: f32 = 300.0;
+const PANEL_W: f32 = crate::kit::theme::P_PANEL;
 const PANEL_H: f32 = 150.0;
 const PREF_PEAK: &str = "normalizePeak";
 

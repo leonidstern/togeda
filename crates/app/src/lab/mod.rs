@@ -26,6 +26,7 @@ mod browser_rows;
 mod panels_light;
 mod card_system;
 mod lines;
+mod semantic;
 
 use crate::kit::theme::UiType;
 use crate::kit::{self, theme};

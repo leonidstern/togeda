@@ -39,14 +39,14 @@ mod blank;
 pub(crate) use card::{arrow, tiny, tiny_said, LEAD_XS, VIEW_W};
 
 pub const HEIGHT: f32 = 304.0; // Detail View: a fixed 304 px (Leo 2026-10-28)
-const PICKER_W: f32 = 240.0; // ds-ok: the web's picker card
+const PICKER_W: f32 = crate::kit::theme::P_PANEL_SM;
 const POP_H: f32 = 260.0; // ds-ok: the web's picker pop-up (Inserts.tsx h-[260px])
 const ADD_W: f32 = 180.0; // ds-ok: the web's Add Plug-in card
 /// The picker lists at most this many plug-ins that match.
 const LIST_MAX: usize = 60;
 /// A card shows this many knobs when Configure picked none (two rows of four, TrackView.tsx KNOBS).
 const KNOBS: usize = 8;
-const KNOB_SIZE: f32 = 26.0; // ds-ok: the knob face, as the mixer's
+const KNOB_SIZE: f32 = crate::kit::theme::P_KNOB;
 
 /// One knob on a card: a plug-in parameter (or, without the app, the value saved in the project).
 #[derive(Clone, Debug, PartialEq)]
@@ -960,7 +960,7 @@ impl DevicePanel {
                 .on_click(cx.listener(move |this, _, _, cx| this.picked(&q, cx)))
                 .child(div().flex_1().min_w_0().flex().flex_col()
                     .child(p.name.clone())
-                    .child(div().text_size(px(theme::T_MICRO)).opacity(0.7).child(format!("{} · {} · {}", p.vendor, p.category, p.format))))
+                    .child(div().text_size(px(theme::T_MICRO)).opacity(theme::O_QUIET).child(format!("{} · {} · {}", p.vendor, p.category, p.format))))
                 .child(div().flex_none().flex().items_center().gap(theme::sp(1.))
                     .children(dots.into_iter().map(|i| div().size(theme::sp(2.)).rounded(px(theme::R1)).bg(theme::c(super::browser::COLLECTION_COLORS[i])))))
                 .into_any_element()
@@ -986,7 +986,7 @@ impl DevicePanel {
             .on_mouse_down_out(cx.listener(|p, _, _, cx| { if p.pick.is_some() { p.pick = None; cx.notify(); } }))
             .child(self.search.clone())
             .child(div().id("fx-picker-list").role(gpui::Role::ListBox).aria_label("Plug-ins").flex_1().min_h_0().overflow_y_scroll().flex().flex_col().gap(px(theme::LINE_W)).children(rows).scroll_bar("fx-picker-list"))
-            .when(nk + nr > 0, |d| d.child(div().px(theme::sp(1.5)).text_size(px(theme::T_MICRO)).line_height(px(13.5)).text_color(theme::c(theme::FG_3)) // ds-ok: the web's own leading and offsets here
+            .when(nk + nr > 0, |d| d.child(div().px(theme::sp(1.5)).text_size(px(theme::T_MICRO)).line_height(px(theme::TS_CAPTION.lead)).text_color(theme::c(theme::FG_3))
                 .child("Return adds the first plug-in in the list.")))
     }
 
@@ -1061,7 +1061,7 @@ impl DevicePanel {
                 .on_click(cx.listener(move |p, ev: &gpui::ClickEvent, w, cx| if ev.click_count() == 2 { cx.stop_propagation(); p.rename(&rid, w, cx) })).into_any_element(),
         };
         let title = div().id(SharedString::from(format!("fx-title-{unit}"))).flex().flex_none().flex_wrap().items_center().gap_x(theme::sp(1.)).pr(theme::sp(0.5))
-            .bg(if picked { theme::ca(theme::ACCENT, 0.35) } else { theme::c(theme::FILL_3) })
+            .bg(if picked { theme::c(theme::ACCENT_PICK) } else { theme::c(theme::FILL_3) })
             .on_drag(drag, |d: &FxDrag, _, _, cx| cx.new(|_| DragGhost(d.name.clone())))
             .on_click(cx.listener(move |p, ev: &gpui::ClickEvent, _, cx| if ev.click_count() == 2 { p.fold(&c3, cx) }))
             .child(div().flex().flex_1().min_w(px(120.0)).h(theme::sp(5.)).items_center().gap(theme::sp(1.)) // ds-ok: the name's part wraps the preset line below it under 120 px
@@ -1072,7 +1072,7 @@ impl DevicePanel {
                 .when(!*on, |d| d.child(card::chip("Off"))))
             .child(self.preset_line(t, id, more, cx));
         let _ = c5;
-        let mut body = div().flex().flex_1().min_h_0().gap(px(theme::LINE_W)).when(!*on, |d| d.opacity(0.55));
+        let mut body = div().flex().flex_1().min_h_0().gap(px(theme::LINE_W)).when(!*on, |d| d.opacity(theme::O_DIM));
         if rack.as_ref().is_some_and(|r| r.show_macros) { body = body.child(self.macros_block(t, id, cx)); }
         if rack.as_ref().is_none_or(|r| r.show_devices) {
             let mut inner: Vec<&FxSlot> = t.fx.iter().filter(|x| x.rack.as_deref() == Some(id.as_str())).collect();
@@ -1102,7 +1102,7 @@ impl DevicePanel {
         }
         let midi = self.track(cx).is_some_and(|t| t.midi);
         let el = div().occlude().w(px(PICKER_W)).h(px(POP_H)).text_color(theme::c(theme::FG)).child(self.picker(midi, true, cx));
-        Some(deferred(anchored().position(point(px(x), px(y) + theme::sp(1.))).snap_to_window_with_margin(theme::sp(2.)).child(el)).with_priority(2).into_any_element())
+        Some(deferred(anchored().position(point(px(x), px(y) + theme::sp(1.))).snap_to_window_with_margin(theme::sp(2.)).child(el)).with_priority(crate::kit::theme::Z_SHEET).into_any_element())
     }
 }
 

@@ -8,7 +8,7 @@ use std::cell::RefCell;
 use std::collections::HashMap;
 
 /// The bar's width.
-pub const BAR_W: f32 = 4.0;
+pub const BAR_W: f32 = crate::kit::theme::P_SCROLLBAR;
 /// The shortest thumb, so a very long list still has one to see.
 pub const MIN_THUMB: f32 = 16.0;
 

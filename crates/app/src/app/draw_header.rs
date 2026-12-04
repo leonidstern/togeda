@@ -127,7 +127,7 @@ fn paint_across(window: &mut Window, cx: &mut App, lines: &[Line], xs: &[(f32, f
         match l.kind {
             Kind::Insert => {
                 boxed(window, r, hex(theme::FILL_1));
-                if l.warn { boxed(window, r, hex(theme::WARNING).opacity(0.22)); }
+                if l.warn { boxed(window, r, hex(theme::WARNING_WASH)); }
                 let s = (r.0 + inserts::SQUARE_X, r.1 + (r.3 - inserts::SQUARE) / 2.0, inserts::SQUARE, inserts::SQUARE);
                 if l.warn { boxed(window, s, hex(theme::WARNING)) }
                 else if l.off { framed(window, s, hex(theme::FG_3)) }
@@ -158,7 +158,7 @@ pub(super) fn paint_lines(window: &mut Window, cx: &mut App, lines: &[Line], ox:
         match l.kind {
             Kind::Insert => {
                 boxed(window, r, hex(theme::FILL_1));
-                if l.warn { boxed(window, r, hex(theme::WARNING).opacity(0.22)); }
+                if l.warn { boxed(window, r, hex(theme::WARNING_WASH)); }
                 let dim = l.off || track_off;
                 let s = (r.0 + inserts::SQUARE_X, r.1 + (r.3 - inserts::SQUARE) / 2.0, inserts::SQUARE, inserts::SQUARE);
                 if l.warn { boxed(window, s, hex(theme::WARNING)) }
@@ -226,7 +226,7 @@ fn map_marks(window: &mut Window, cx: &mut App, m: &crate::midimap_link::Marks, 
         let Some((picked, text)) = m.of(key) else { continue };
         let b = at(ox, y, *r);
         if text.is_some() { boxed(window, b, hex(theme::FILL_3_SOLID)); }
-        boxed(window, b, hex(theme::ACCENT).opacity(if picked { 0.55 } else if text.is_some() { 0.35 } else { 0.25 }));
+        boxed(window, b, hex(if picked { theme::ACCENT_STRONG } else if text.is_some() { theme::ACCENT_PICK } else { theme::ACCENT_MAP }));
         if picked { framed(window, b, hex(theme::ACCENT)); }
         if let Some(t) = text { centered(window, cx, t, b, T_MICRO, hex(theme::FG), false); }
     }
@@ -336,7 +336,7 @@ pub(super) fn paint_track(window: &mut Window, cx: &mut App, t: &project::Track,
     crate::kit::meter::paint(window, rect(ox + mx, y + my, mw, (h - 2.0 * my).max(0.0)), i.meter);
     if head.off {
         // Pro Tools' Make Inactive: the inserts and the controls at 40 % (a veil in the header's color).
-        let veil = hex(theme::FILL_2_SOLID).opacity(0.6);
+        let veil = hex(theme::VEIL);
         window.paint_quad(fill(rect(ox + body, y + y0 - 1.0, hd::BODY_R - body, (h - y0).max(0.0)), veil));
         window.paint_quad(fill(rect(ox + hd::MUTE.0, y + 2.0, HEADER_W - hd::MUTE.0 - 2.0, h - 4.0), veil));
     }

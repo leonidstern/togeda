@@ -22,7 +22,7 @@ use editor_core::process::{self, Plug, Settings};
 use gpui::{AnyElement, Context, Entity, Subscription, div, prelude::*, px};
 use std::sync::{atomic::{AtomicBool, Ordering}, Arc};
 
-const PANEL_W: f32 = 380.0; // the Quantize panel's width
+const PANEL_W: f32 = crate::kit::theme::P_PANEL_LG;
 const PANEL_H: f32 = 420.0; // about its height, for keeping it in view
 const LIST_H: f32 = 224.0; // eight list rows
 /// The list shows at most this many of the app's plug-ins that match.

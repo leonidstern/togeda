@@ -80,11 +80,11 @@ impl RenderOnce for Push {
         let (info, word) = (self.info.clone(), self.label.clone());
         if self.text {
             let el = super::said(div().id(self.id), info, &word).role(Role::Button).aria_label(self.label.clone())
-                .when(self.disabled, |d| d.aria_description("dimmed")).flex().flex_none().items_center().px(px(4.)).rounded(px(theme::R2))
+                .when(self.disabled, |d| d.aria_description("dimmed")).flex().flex_none().items_center().px(px(theme::SPACE_TIGHT)).rounded(px(theme::R2))
                 .text_size(px(theme::T_XS)).text_color(theme::c(if self.disabled { theme::FG_3 } else { theme::FG }))
                 .child(self.label);
             if self.disabled { return el; }
-            return super::focus::control(el, &fh, window, cx, press).hover(|s| s.bg(theme::ca(theme::WHITE, 0.06))).active(|s| s.bg(theme::ca(theme::WHITE, 0.12)))
+            return super::focus::control(el, &fh, window, cx, press).hover(|s| s.bg(theme::c(theme::HOVER))).active(|s| s.bg(theme::c(theme::PRESSED)))
                 .when_some(on_click, |d, f| d.on_click(move |e, w, cx| f(e, w, cx)));
         }
         let el = super::said(div().id(self.id), info, &word)
@@ -110,7 +110,7 @@ impl RenderOnce for Push {
             .when(self.shrink, |d| d.flex_shrink(1.).min_w_0().overflow_hidden())
             .child(if self.shrink { div().min_w_0().truncate().child(self.label).into_any_element() } else { self.label.into_any_element() });
         if self.disabled {
-            return el.opacity(0.4);
+            return el.opacity(theme::O_DISABLED);
         }
         if self.pending {
             // Working: a dot runs along the bottom edge; the word and the fill stay (UI SDK keeps the label).
@@ -118,12 +118,12 @@ impl RenderOnce for Push {
         }
         let el = super::focus::control(el, &fh, window, cx, press);
         // Hover lightens and a press lightens more (Vercel: interactions raise contrast, nothing fades).
-        if self.quiet { return el.hover(|s| s.bg(theme::ca(theme::WHITE, 0.06))).active(|s| s.bg(theme::ca(theme::WHITE, 0.12))).when_some(on_click, |d, f| d.on_click(move |e, w, cx| f(e, w, cx))); }
+        if self.quiet { return el.hover(|s| s.bg(theme::c(theme::HOVER))).active(|s| s.bg(theme::c(theme::PRESSED))).when_some(on_click, |d, f| d.on_click(move |e, w, cx| f(e, w, cx))); }
         // A white veil over the fill, whatever its tone: lighter on hover, lighter still while pressed.
         el.relative().group("kit-push")
             .child(div().id("veil").absolute().inset_0().rounded(px(theme::R2))
-                .group_hover("kit-push", |s| s.bg(theme::ca(theme::WHITE, 0.08)))
-                .group_active("kit-push", |s| s.bg(theme::ca(theme::WHITE, 0.16))))
+                .group_hover("kit-push", |s| s.bg(theme::c(theme::PUSH_HOVER)))
+                .group_active("kit-push", |s| s.bg(theme::c(theme::PUSH_PRESSED))))
             .when_some(on_click, |d, f| d.on_click(move |e, w, cx| f(e, w, cx)))
     }
 }
@@ -169,16 +169,16 @@ impl RenderOnce for Tool {
             .flex()
             .flex_none()
             .items_center()
-            .gap(px(4.))
+            .gap(px(theme::SPACE_TIGHT))
             .h(px(theme::H_CTL_SM))
             .min_w(px(theme::H_CTL_SM))
-            .px(px(4.))
+            .px(px(theme::SPACE_TIGHT))
             .rounded(px(theme::R2))
             .when(self.on, |d| d.bg(theme::c(theme::FILL_4)))
             .text_color(theme::c(if self.on { theme::WHITE } else { theme::FG_2 }))
             .text_size(px(theme::T_XS))
-            .hover(|s| s.bg(theme::ca(theme::WHITE, 0.06)))
-            .active(|s| s.bg(theme::ca(theme::WHITE, 0.12)))
+            .hover(|s| s.bg(theme::c(theme::HOVER)))
+            .active(|s| s.bg(theme::c(theme::PRESSED)))
             .child(div().flex().justify_center().min_w(px(12.)).child(self.glyph))
             .when_some(self.name, |d, n| d.child(n))
             .when_some(self.on_click, |d, f| d.on_click(move |e, w, cx| f(e, w, cx)))

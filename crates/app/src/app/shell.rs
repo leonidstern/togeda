@@ -1060,7 +1060,7 @@ impl Shell {
                     let (id, doc) = (id.clone(), self.doc.clone());
                     let by = if m.by.is_empty() { String::new() } else { format!(" · added by {}", m.by.join(", ")) };
                     rows = rows.child(div().id(("missing", n)).flex().flex_wrap().gap(theme::sp(1.)).px(theme::sp(1.)).rounded(px(theme::R1))
-                        .hover(|s| s.bg(theme::ca(theme::WHITE, 0.06))).active(|s| s.bg(theme::ca(theme::WHITE, 0.12)))
+                        .hover(|s| s.bg(theme::c(theme::HOVER))).active(|s| s.bg(theme::c(theme::PRESSED)))
                         .on_click(cx.listener(move |this, _, _, cx| {
                             this.timeline.update(cx, |t, cx| { t.show_track(&id); cx.notify(); });
                             if let Some(d) = &doc { let id = id.clone(); d.update(cx, |d, cx| { d.select_track(Some(id), cx); cx.emit(crate::panels::DocEvent::TrackView); }); }
@@ -1338,7 +1338,7 @@ impl Render for Shell {
                     .child(self.preview_guard(div().flex_1().min_h_0().relative()
                         // At least the ruler and one track, and room for a clip beside the headers.
                         .child(super::trace_hooks::region(if self.in_session { "#session" } else { "#timeline" }, theme::W_HEADER + 120.0, theme::H_RULER + 40.0))
-                        .children(warm.map(|v| div().absolute().inset_0().opacity(0.0).child(v)))
+                        .children(warm.map(|v| div().absolute().inset_0().opacity(0.0).child(v))) // ds-ok: warmed up out of sight
                         .child(main)
                         // The Chat and History float over the timeline's right edge (Leo 2026-12-02, "Float over the
                         // timeline"): the tracks keep their width, so opening the Chat never looks like a zoom.

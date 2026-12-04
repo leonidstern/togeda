@@ -25,7 +25,7 @@ fn slab(window: &mut Window, b: Bounds<Pixels>, t_ms: u64, still: bool) {
         for &p in &s.pts[1..] { pb.line_to(at(p)); }
         pb.close();
         let col = match s.paint { ld::Paint::Dim => theme::FILL_2_SOLID, ld::Paint::Lit => theme::WHITE, ld::Paint::Cut => theme::PAGE };
-        if let Ok(path) = pb.build() { window.paint_path(path, theme::ca(col, s.alpha)); }
+        if let Ok(path) = pb.build() { window.paint_path(path, theme::ca(col, s.alpha)); } // ds-ok: the logo's motion fades
     }
 }
 

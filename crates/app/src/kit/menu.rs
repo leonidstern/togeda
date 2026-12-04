@@ -211,7 +211,7 @@ impl RenderOnce for Menu {
             .flex()
             .flex_col()
             .min_w(px(self.min_w))
-            .p(px(4.))
+            .p(px(theme::SPACE_TIGHT))
             .rounded(px(theme::R2))
             .bg(theme::c(theme::FLOAT))
             .border_1()
@@ -235,7 +235,7 @@ impl RenderOnce for Menu {
                     .gap(px(3.))
                     .pl(px(28.)) // under the labels, past the check column
                     .pr(px(8.))
-                    .py(px(4.))
+                    .py(px(theme::SPACE_TIGHT))
                     .children(swatches.into_iter().enumerate().map(|(k, sw)| {
                         let close = close.clone();
                         let act = sw.act.clone();
@@ -256,7 +256,7 @@ impl RenderOnce for Menu {
                     }))
                     .into_any_element(),
                 MenuItem::Heading(t) => div()
-                    .px(px(8.)).pt(px(4.)).pb(px(2.))
+                    .px(px(theme::SPACE_GAP)).pt(px(4.)).pb(px(2.))
                     .text_size(px(theme::T_XS)).text_color(theme::c(theme::FG_3))
                     .child(t).into_any_element(),
                 MenuItem::Sub { label, items } => {
@@ -272,9 +272,9 @@ impl RenderOnce for Menu {
                         .relative()
                         .flex()
                         .items_center()
-                        .gap(px(8.))
+                        .gap(px(theme::SPACE_GAP))
                         .h(px(super::seg::SEG_ITEM))
-                        .px(px(8.))
+                        .px(px(theme::SPACE_GAP))
                         .rounded(px(theme::R1))
                         .when(shown == Some(i), |d| d.bg(theme::c(theme::ACCENT)).text_color(theme::c(theme::ON_ACCENT)))
                         .on_hover({ let o = o.clone(); move |over, _, cx| if *over { want_sub(&o, Some(i), cx) } })
@@ -301,11 +301,11 @@ impl RenderOnce for Menu {
                         .when_some(key.clone(), |d, k| d.aria_keyshortcuts(crate::commands::aria_keys(&k)))
                         .flex()
                         .items_center()
-                        .gap(px(8.))
+                        .gap(px(theme::SPACE_GAP))
                         .h(px(super::seg::SEG_ITEM))
-                        .px(px(8.))
+                        .px(px(theme::SPACE_GAP))
                         .rounded(px(theme::R1))
-                        .when(disabled, |d| d.opacity(0.4))
+                        .when(disabled, |d| d.opacity(theme::O_DISABLED))
                         .when(!disabled, |d| {
                             d.hover(|s| s.bg(theme::c(theme::ACCENT)).text_color(theme::c(theme::ON_ACCENT)))
                                 .on_click(move |_, w, cx| {

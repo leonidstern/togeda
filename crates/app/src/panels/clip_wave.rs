@@ -28,8 +28,8 @@ use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 use std::sync::{Arc, Mutex};
 
-const FLAG_W: f32 = 8.0;
-const FLAG_H: f32 = 10.0;
+const FLAG_W: f32 = crate::kit::theme::P_FLAG_W;
+const FLAG_H: f32 = crate::kit::theme::P_FLAG_H;
 const COL_STEP: f32 = 2.0;
 
 /// A marker being dragged: its index, the beat it had and where the pointer started (pane px).

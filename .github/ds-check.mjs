@@ -51,8 +51,15 @@ const rsRules = [
   // kit::line; black or white at a chosen opacity isn't a line color.
   ["line: 1 pt only (kit::line)", /\.border(_[tblrxy])?_[2-9]\(\)/],
   ["line: a border takes kit::line's colors (edge_color, outline, clear, edge), the accent, warning or danger", /\.border_color\((?!\s*(crate::kit::)?(line|groove)::|\s*theme::c\(theme::(ACCENT|WARNING|DANGER|LINE_[A-Z_]+)\)|\s*if\b)/, (f) => !f.startsWith(join(GPUI, "kit/")) && !f.startsWith(join(GPUI, "lab/"))],
-  ["line: black at an opacity isn't a token; use a line token (kit::line) or say why with ds-ok", /theme::ca\(theme::EDGE,/, (f) => !f.startsWith(join(GPUI, "kit/")) && !f.startsWith(join(GPUI, "lab/"))],
   ["line: no device-pixel lines outside kit::line (everything 1 pt)", /1\.0 \/ window\.scale_factor\(\)/, (f) => !f.startsWith(join(GPUI, "kit/")) && !f.startsWith(join(GPUI, "lab/"))],
+  // Semantic tokens (Leo 2026-12-04, "do all" on the semantic tokens page): screens use roles, never a number.
+  ["role: a color at a chosen opacity isn't a token; use a role (hover, pressed, accent-wash, scrim, shade, halo…) or theme::O_*", /theme::ca\([^,]+, [0-9]/, (f) => !f.startsWith(join(GPUI, "kit/")) && !f.startsWith(join(GPUI, "lab/"))],
+  ["role: dim with theme::O_DISABLED, O_DIM, O_QUIET or O_HOVER", /\.opacity\([0-9]/, (f) => !f.startsWith(join(GPUI, "kit/")) && !f.startsWith(join(GPUI, "lab/"))],
+  ["text style: a line height is a text style's lead (theme::TS_*)", /line_height\(px\([0-9]/, (f) => !f.startsWith(join(GPUI, "kit/")) && !f.startsWith(join(GPUI, "lab/"))],
+  ["part: knob sizes are theme::P_KNOB*", /const [A-Z_]*KNOB[A-Z_]*: f32 = [0-9]/, (f) => !f.startsWith(join(GPUI, "lab/")) && !f.endsWith("kit/theme.rs")],
+  ["part: icon sizes are theme::ICON or ICON_LG", /\b(glyph|turned)\([^;]*?, [0-9]+\)/, (f) => !f.startsWith(join(GPUI, "lab/"))],
+  ["motion: a kit control's timing is a motion token (theme::M_*)", /(?<!t0 \+ )Duration::from_millis\([0-9]/, (f) => f.startsWith(join(GPUI, "kit/")) && !f.endsWith("theme.rs")],
+  ["layer: what draws over what is a layer token (theme::Z_*)", /with_priority\([0-9]/, (f) => !f.startsWith(join(GPUI, "lab/"))],
   ["word: the main output is Main", /"[^"]*\bMaster\b[^"]*"/],
   ["word: US spelling", /"[^"]*\b([Cc]olour|[Cc]entre|[Cc]ancelled|[Nn]ormalis|[Qq]uantis|[Ss]ynchronis|[Bb]ehaviour)\w*[^"]*"/],
   ["word: the app is Togeda, never Togeda Bridge", /"[^"]*Togeda Bridge[^"]*"/],

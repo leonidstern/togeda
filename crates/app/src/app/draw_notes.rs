@@ -43,7 +43,7 @@ pub(super) fn paint_note_locks(window: &mut Window, p: &NotesOv, v: View, ox: f3
         for s in p.secs.iter().filter(|s| s.locked) {
             let (x0, x1) = (x_of(s.s).round(), x_of(s.e).round());
             if x1 < lx || x0 > lx + lw { continue; }
-            window.paint_quad(fill(rect(x0, top, x1 - x0, oy + h - top), theme::ca(theme::FG, 0.05)));
+            window.paint_quad(fill(rect(x0, top, x1 - x0, oy + h - top), theme::c(theme::FILL_1)));
             window.paint_quad(fill(rect(x0, top, 1.0, oy + h - top), theme::c(theme::LINE_OUTLINE)));
             window.paint_quad(fill(rect(x1 - 1.0, top, 1.0, oy + h - top), theme::c(theme::LINE_OUTLINE)));
         }

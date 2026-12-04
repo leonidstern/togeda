@@ -99,7 +99,7 @@ pub fn paint(f: &Frame, b: Bounds<Pixels>, window: &mut Window, cx: &mut App) {
                 None if !is_black(p) => 0.035,
                 None => 0.0,
             };
-            if lit > 0.0 { block(window, ox, oy, x0, y, x1 - x0, g.row - half, theme::ca(theme::WHITE, lit)); }
+            if lit > 0.0 { block(window, ox, oy, x0, y, x1 - x0, g.row - half, theme::ca(theme::WHITE, lit)); } // ds-ok: scale rows a step lighter, the step set above
             // A row line under each row, a bar's strength under each C (kit::line's grid, 1 pt, centered on the row's foot).
             block(window, ox, oy, x0, y + g.row - half, x1 - x0, theme::LINE_W, (if p.rem_euclid(12) == 0 { line::Grid::Bar } else { line::Grid::Beat }).color());
         }
@@ -116,7 +116,7 @@ pub fn paint(f: &Frame, b: Bounds<Pixels>, window: &mut Window, cx: &mut App) {
         if let Some((a, c, d, e)) = f.boxed {
             let (x, y) = (a.min(d), c.min(e));
             let (w, h) = ((a - d).abs(), (c - e).abs());
-            block(window, ox, oy, x, y, w, h, theme::ca(theme::ACCENT, 0.15));
+            block(window, ox, oy, x, y, w, h, theme::c(theme::ACCENT_WASH));
             for (bx, by, bw, bh) in [(x, y, w, 1.0), (x, y + h - 1.0, w, 1.0), (x, y, 1.0, h), (x + w - 1.0, y, 1.0, h)] { block(window, ox, oy, bx, by, bw, bh, theme::c(theme::ACCENT)); }
         }
     });
@@ -176,7 +176,7 @@ pub fn paint(f: &Frame, b: Bounds<Pixels>, window: &mut Window, cx: &mut App) {
         // The pitch every selected note is on: its key lit.
         for i in g.top..last {
             let p = g.list[i] as i64;
-            if f.sel_pitch(p) { block(window, ox, oy, 0.0, RULER + (i - g.top) as f32 * g.row, g.kw() - 1.0, g.row, theme::ca(theme::ACCENT, 0.35)); }
+            if f.sel_pitch(p) { block(window, ox, oy, 0.0, RULER + (i - g.top) as f32 * g.row, g.kw() - 1.0, g.row, theme::c(theme::ACCENT_PICK)); }
         }
     });
     crate::app::vgroove(window, ox + g.kw() - 1.0, oy + RULER, gb - RULER); // D8: debossed (Leo 2026-12-02)
@@ -208,7 +208,7 @@ pub fn paint(f: &Frame, b: Bounds<Pixels>, window: &mut Window, cx: &mut App) {
                     if started {
                         area.line_to(at(last, bottom));
                         area.close();
-                        if let Ok(p) = area.build() { window.paint_path(p, theme::ca(f.color, 0.3)); }
+                        if let Ok(p) = area.build() { window.paint_path(p, theme::ca(f.color, 0.3)); } // ds-ok: the velocity lane's fill in the track's color
                     }
                     let any = !f.sel.is_empty();
                     for n in &f.notes {
@@ -235,14 +235,14 @@ pub fn paint(f: &Frame, b: Bounds<Pixels>, window: &mut Window, cx: &mut App) {
 }
 
 /// The loop brace's height in the roll's ruler (the arrangement's).
-const LOOP_STRIP: f32 = 4.0;
+const LOOP_STRIP: f32 = crate::kit::theme::P_LOOP_STRIP;
 
 /// Dims the well between `y0` and `y1` outside the clip and, while it loops, outside its loop (pick 10).
 fn dim_outside(f: &Frame, window: &mut Window, ox: f32, oy: f32, y0: f32, y1: f32) {
     let g = &f.geom;
     let (a, b) = f.lp.map_or(f.clip, |(s, e)| (s.max(f.clip.0), e.min(f.clip.1)));
     let (xa, xb) = (g.x(a).clamp(g.kw(), g.w), g.x(b).clamp(g.kw(), g.w));
-    let shade = theme::ca(theme::EDGE, 0.3); // ds-ok: shades the roll outside the loop, a fill
+    let shade = theme::c(theme::SHADE);
     block(window, ox, oy, g.kw(), y0, xa - g.kw(), y1 - y0, shade);
     block(window, ox, oy, xb, y0, g.w - xb, y1 - y0, shade);
 }
@@ -290,7 +290,7 @@ fn vlines(f: &Frame, window: &mut Window, ox: f32, oy: f32, y0: f32, y1: f32, ro
         while (k as f64) * group <= z {
             if k.rem_euclid(2) == 1 {
                 let (x0, x1) = (g.x(k as f64 * group).max(g.kw()), g.x((k + 1) as f64 * group));
-                if x1 > x0 { block(window, ox, oy, x0, y0, x1 - x0, y1 - y0, theme::ca(theme::WHITE, 0.03)); }
+                if x1 > x0 { block(window, ox, oy, x0, y0, x1 - x0, y1 - y0, theme::c(theme::ZEBRA)); }
             }
             k += 1;
         }
@@ -333,7 +333,7 @@ fn note(f: &Frame, n: &Note, ghost: bool, window: &mut Window, cx: &mut App, ox:
     let w = (snap(x1) - hair - nx).max(2.0);
     let bounds = rb(ox, oy, nx, y + 1.0, w, g.row - 2.0);
     if ghost {
-        toggle::boxed(window, bounds, theme::ca(theme::WHITE, 0.0), Some(theme::c(theme::WHITE)));
+        toggle::boxed(window, bounds, crate::kit::line::clear(), Some(theme::c(theme::WHITE)));
         return;
     }
     // The track's color with square corners, as strong as its velocity (never under 45 %), fainter with a chance under
@@ -342,7 +342,7 @@ fn note(f: &Frame, n: &Note, ghost: bool, window: &mut Window, cx: &mut App, ox:
     let a = if n.off { 0.6 } else if on { 1.0 } else { note_alpha(n.v, n.c, !f.sel.is_empty()) };
     window.paint_quad(fill(bounds, Hsla { a, ..base }));
     // Locked for agents: a 1 px frame, so it reads as held.
-    if n.lk { toggle::boxed(window, rb(ox, oy, x0 + 1.0, y + 1.5, (x1 - x0 - 2.0).max(1.0), g.row - 3.0), theme::ca(theme::WHITE, 0.0), Some(theme::c(if on { theme::WHITE } else { theme::FG }))); }
+    if n.lk { toggle::boxed(window, rb(ox, oy, x0 + 1.0, y + 1.5, (x1 - x0 - 2.0).max(1.0), g.row - 3.0), crate::kit::line::clear(), Some(theme::c(if on { theme::WHITE } else { theme::FG }))); }
     // Its pitch on it where it fits with room round it, never as tall as the note.
     // A value being dragged in a lane shows on its note, so stacked chord notes say which is which (pick 5).
     let words = match &f.held { Some((id, v)) if *id == n.id => v.clone(), _ => note_name(n.p) };

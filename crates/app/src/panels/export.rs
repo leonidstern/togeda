@@ -435,7 +435,7 @@ fn video_card(song: &Song, o: &ExportOpts, range: Option<(f64, f64)>) -> gpui::D
             let f = ts::frames(song, &p, range);
             let tc = |n: i64| togeda_video::timecode::frames_to_tc(p.tc + n, togeda_video::timecode::Rate { fps: p.fps, df: p.df });
             rows.push(("Timecode", match f {
-                Some(f) if o.burn_in => div().child(div().px(theme::sp(1.5)).bg(theme::ca(theme::EDGE, 0.8)).text_color(theme::c(theme::WHITE)).child(tc(f.first))).into_any_element(), // ds-ok: the burn-in box over the picture, a fill
+                Some(f) if o.burn_in => div().child(div().px(theme::sp(1.5)).bg(theme::c(theme::ON_PICTURE)).text_color(theme::c(theme::WHITE)).child(tc(f.first))).into_any_element(),
                 Some(f) => text(format!("{}, not drawn on the picture", tc(f.first))),
                 None => text("–".into()),
             }));

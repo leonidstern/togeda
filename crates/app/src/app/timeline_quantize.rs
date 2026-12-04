@@ -14,10 +14,10 @@ use project::PPQ;
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
-const PANEL_W: f32 = 380.0; // the web sheet's 460 less its padding and wider labels
+const PANEL_W: f32 = crate::kit::theme::P_PANEL_LG;
 const PANEL_H: f32 = 470.0; // about its height, for keeping it in view
-const LABEL_W: f32 = 112.0; // "Find Hits In"
-const PCT_W: f32 = 52.0; // a percent field
+const LABEL_W: f32 = crate::kit::theme::P_LABEL_LG;
+const PCT_W: f32 = crate::kit::theme::P_NUM;
 const SELECT_W: f32 = 180.0; // "1/16 Triplet", a track's name
 const PREF: &str = "quantize";
 /// Grid steps in ticks and their names (the web sheet's GRIDS).
@@ -245,7 +245,7 @@ impl Timeline {
         let field = |f: F| q.fields.iter().find(|x| x.0 == f).map(|x| x.1.clone()).unwrap();
         let label = |s: &str| div().w(px(LABEL_W)).flex_none().text_color(theme::c(theme::FG_2)).child(s.to_string());
         let row = || div().flex().items_center().gap(theme::sp(2.)).min_h(px(theme::H_CTL_SM));
-        let pct = |f: F, on: bool| div().flex().items_center().gap(theme::sp(1.5)).when(!on, |d| d.opacity(0.4))
+        let pct = |f: F, on: bool| div().flex().items_center().gap(theme::sp(1.5)).when(!on, |d| d.opacity(theme::O_DISABLED))
             .child(div().w(px(PCT_W)).flex_none().child(field(f))).child(if f == F::Xfade { "ms" } else { "%" });
         let slices = v.method == Method::Slices;
         let mut lead = Select::new("quantize-lead", v.lead.clone().filter(|l| names.iter().any(|n| &n.0 == l)).unwrap_or_default())
@@ -277,7 +277,7 @@ impl Timeline {
             .child(row().child(label("Strength")).child(pct(F::Strength, true)))
             .child(row().child(label("Swing")).child(pct(F::Swing, true)))
             .child(row().child(label("Sensitivity")).child(pct(F::Sensitivity, true)))
-            .child(row().child(div().w(px(LABEL_W)).flex_none().when(!slices, |d| d.opacity(0.4)).child(fill))
+            .child(row().child(div().w(px(LABEL_W)).flex_none().when(!slices, |d| d.opacity(theme::O_DISABLED)).child(fill))
                 .child(div().text_color(theme::c(theme::FG_2)).child("Crossfade")).child(pct(F::Xfade, slices && v.fill)))
             .child(small(format!("{how} On the timeline, yellow lines are the hits and dark lines where they go. Click a yellow line to take a hit out, {alt}-click to add one. Separate cuts at the hits and moves nothing."), theme::FG_2))
             .child(div().flex().items_center().gap(theme::sp(2.)).child(count)

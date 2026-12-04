@@ -11,8 +11,8 @@ use std::collections::BTreeSet;
 
 /// Point squares are skipped when more than this many are in view (a recorded ride): the line is enough.
 const MAX_MARKERS: usize = 400;
-const MARK: f32 = 3.5; // a point's radius (canvas.ts: dots)
-const MARK_HOT: f32 = 4.5;
+const MARK: f32 = crate::kit::theme::P_MARK;
+const MARK_HOT: f32 = crate::kit::theme::P_MARK_HOT;
 
 #[derive(Clone, Debug, Default)]
 pub struct RowFrame {
@@ -70,9 +70,9 @@ pub fn paint(window: &mut Window, f: &Frame, geo: &Geo, area: (f32, f32, f32, f3
         if let Some((s, e)) = r.range {
             let (top, bottom) = geo.range(r.ti);
             let (x0, x1) = ((ax + geo.x_of(s)).max(ax), (ax + geo.x_of(e)).min(ax + aw));
-            if x1 > x0 { boxed(window, bounds(x0, ay + top, x1 - x0, bottom - top), theme::ca(theme::SEL_TIME, 0.22), Some(theme::ca(theme::SEL_TIME, 0.5))); }
+            if x1 > x0 { boxed(window, bounds(x0, ay + top, x1 - x0, bottom - top), theme::c(theme::SEL_WASH), Some(theme::c(theme::SEL_EDGE))); }
         }
-        let (line, halo) = if r.read { (theme::c(theme::FG), theme::ca(theme::EDGE, 0.5)) } else { (theme::c(theme::FG_3), theme::ca(theme::EDGE, 0.3)) }; // ds-ok: a halo under the curve, not a line
+        let (line, halo) = if r.read { (theme::c(theme::FG), theme::c(theme::HALO)) } else { (theme::c(theme::FG_3), theme::c(theme::HALO)) };
         let at = |l: Vec<(f32, f32)>| -> Vec<(f32, f32)> { l.into_iter().map(|(x, y)| (ax + x, ay + y)).collect() };
         let l = at(polyline(geo, r.ti, &r.pts, &r.target, r.static_v, 0.0, aw));
         stroke(window, &l, 3.5, halo);

@@ -13,7 +13,8 @@ const isWide = (v) => v && typeof v === "object" && !Array.isArray(v) && typeof 
 const val = (v) => (Array.isArray(v) ? v[0] : isWide(v) ? v.oklch : v);
 const note = (v) => (Array.isArray(v) ? v[1] : v && typeof v === "object" ? v.note ?? null : null);
 const isRef = (v) => typeof v === "string" && !v.startsWith("#") && !isOk(v);
-const isSoft = (v) => v && typeof v === "object" && !Array.isArray(v) && !v.over && !isWide(v);
+const isTint = (v) => v && typeof v === "object" && !Array.isArray(v) && typeof v.of === "string";
+const isSoft = (v) => v && typeof v === "object" && !Array.isArray(v) && !v.over && !isWide(v) && !isTint(v);
 const isSolid = (v) => v && typeof v === "object" && !Array.isArray(v) && v.over;
 const hexOf = (k) => { const v = val(T.color[k]); return isRef(v) ? hexOf(v) : okHex(v); };
 const rgbOf = (h) => [1, 3, 5].map((i) => parseInt(h.slice(i, i + 2), 16));
@@ -26,7 +27,8 @@ const solidHex = (v) => {
   return "#" + rgb.map((c) => Math.round(c).toString(16).padStart(2, "0")).join("");
 };
 const softCss = (s) => `rgb(${s.white != null ? "255 255 255" : "0 0 0"} / ${Math.round((s.white ?? s.black) * 100)}%)`;
-const cssColor = (v) => (isSoft(v) ? softCss(v) : isSolid(v) ? solidHex(v) : isRef(val(v)) ? `var(--color-${val(v)})` : okHex(val(v)));
+const tintCss = (v) => `rgb(${rgbOf(hexOf(v.of)).join(" ")} / ${Math.round(v.a * 100)}%)`;
+const cssColor = (v) => (isTint(v) ? tintCss(v) : isSoft(v) ? softCss(v) : isSolid(v) ? solidHex(v) : isRef(val(v)) ? `var(--color-${val(v)})` : okHex(val(v)));
 const RS = (k) => k.toUpperCase().replace(/-/g, "_");
 const wrap = (text, pre, width = 116) => {
   const out = [];
@@ -45,6 +47,12 @@ css.push(cssNote(T.type.$note), "  --text-*: initial;", ...entries(T.type).map((
 css.push(cssNote(T.radius.$note), "  --radius-*: initial;", ...entries(T.radius).map(([k, v]) => `  --radius-${k}: ${v}px;`), "");
 css.push(cssNote(T.shadow.$note), "  --shadow-*: initial;", ...entries(T.shadow).map(([k, s]) => `  --shadow-${k}: ${shadowCss(s)};`), "");
 css.push(cssNote(T.height.$note), ...entries(T.height).map(([k, v]) => `  --spacing-${k}: ${v}px;`), "");
+css.push(cssNote(T.space.$note), ...entries(T.space).map(([k, v]) => `  --spacing-${k}: ${v}px;`), "");
+css.push(cssNote(T.opacity.$note), ...entries(T.opacity).map(([k, v]) => `  --opacity-${k}: ${v};`), "");
+css.push(cssNote(T.part.$note), ...entries(T.part).map(([k, v]) => `  --size-${k}: ${v}px;`), "");
+css.push(cssNote(T.motion.$note), ...entries(T.motion).map(([k, v]) => `  --motion-${k}: ${v}ms;`), "");
+css.push(cssNote(T.layer.$note), ...entries(T.layer).map(([k, v]) => `  --layer-${k}: ${v};`), "");
+css.push(cssNote(T["text-style"].$note), ...entries(T["text-style"]).map(([k, v]) => `  --text-style-${k}: ${v.weight} ${T.type[v.size]}px/${v.lead}px;`), "");
 css.push(cssNote(T.color.$note));
 for (const [k, v] of entries(T.color)) {
   const n = note(v);
@@ -72,7 +80,7 @@ function themeCols(th) {
   const dark = th.mode !== "light", k = th.steps;
   const soft = {}, solid = {};
   const page = ok(th.page, th.tint, th.hue);
-  for (const [key, v] of TOKS) if (isSoft(v) && key.startsWith("line-")) {
+  for (const [key, v] of TOKS) if (isSoft(v) && (key.startsWith("line-") || v.keep)) {
     // Lines keep their own ink (a dark line stays dark in a dark theme); a light theme has its own strengths.
     const s = dark ? v : v.light ?? v;
     soft[key] = s.white != null ? { white: s.white } : { black: s.black };
@@ -113,6 +121,7 @@ function themeCols(th) {
   };
   return TOKS.map(([key, v]) => {
     const f = (n) => (Number.isInteger(n) ? n.toFixed(1) : String(n));
+    if (isTint(v)) return `Col::solid(0x${hexIn(v.of).slice(1)}).alpha(${f(v.a)})`;
     if (isSoft(v)) return `Col::${soft[key].white != null ? "white" : "black"}(${f(soft[key].white ?? soft[key].black)})`;
     if (isSolid(v)) return `Col::solid(0x${solidIn(v).slice(1)})`;
     if (plain[key]) return `Col::solid(0x${okHex(plain[key]).slice(1)})`;
@@ -127,7 +136,7 @@ const rs = [];
 rs.push(wrap(T.color.$note, "// "));
 TOKS.forEach(([k, v], i) => {
   const n = note(v), x = val(v);
-  const body = isSoft(v) ? `Col = Col::${v.white != null ? "white" : "black"}(${(v.white ?? v.black)}).at(${i + 1})`
+  const body = isTint(v) ? `Col = Col::solid(0x${hexOf(v.of).slice(1)}).alpha(${v.a}).at(${i + 1})` : isSoft(v) ? `Col = Col::${v.white != null ? "white" : "black"}(${(v.white ?? v.black)}).at(${i + 1})`
     : `Col = ${isRef(x) ? RS(x) : `Col::solid(0x${(isSolid(v) ? solidHex(v) : okHex(x)).slice(1)})${isWide(v) ? `.wide([${p3(v.p3).map((c) => c.toFixed(4)).join(", ")}])` : ""}.at(${i + 1})`}`;
   rs.push(`pub const ${RS(k)}: ${body};${n ? ` // ${n}` : ""}`);
 });
@@ -135,22 +144,30 @@ rs.push(`/// How many color tokens there are (each theme's \`cols\`).\npub const
 rs.push(wrap(T.themes.$note, "/// "));
 rs.push("pub const THEMES: &[Theme] = &[");
 for (const [key, th] of entries(T.themes)) {
-  if (!th.mode) { rs.push(`    Theme { key: "${key}", name: "${th.name}", light: false, cols: &[], tracks: &[] },`); continue; }
+  const use = { ...T["track-use"], ...(th["track-use"] ?? {}) }, uses = `ink: ${use.ink}, picked: ${use.picked}`;
+  if (!th.mode) { rs.push(`    Theme { key: "${key}", name: "${th.name}", light: false, cols: &[], tracks: &[], ${uses} },`); continue; }
   const kept = T.track.list.filter(Array.isArray).map((e) => [okHex(e[0]), moveTrack(e[0], th.track)]);
   rs.push(`    Theme { key: "${key}", name: "${th.name}", light: ${th.mode === "light"}, cols: &[`);
   for (const c of themeCols(th)) rs.push(`        ${c},`);
-  rs.push(`    ], tracks: &[${kept.map(([a, b]) => `(0x${a.slice(1)}, 0x${b.slice(1)})`).join(", ")}] },`);
+  rs.push(`    ], tracks: &[${kept.map(([a, b]) => `(0x${a.slice(1)}, 0x${b.slice(1)})`).join(", ")}], ${uses} },`);
 }
 rs.push("];");
 // Each written color's oklch(…) as tokens.json has it, and the wide (P3) one where there is one: the lab shows them.
 rs.push("/// Each color token written in OKLCH, by its name in tokens.json: (name, oklch, wide oklch or \"\").");
 rs.push("pub const OKLCH: &[(&str, &str, &str)] = &[");
-for (const [k, v] of entries(T.color)) if (isOk(val(v))) rs.push(`    ("${k}", "${val(v)}", "${isWide(v) ? v.p3 : ""}"),`);
+for (const [k, v] of entries(T.color)) if (!isTint(v) && !isSoft(v) && isOk(val(v))) rs.push(`    ("${k}", "${val(v)}", "${isWide(v) ? v.p3 : ""}"),`);
 rs.push("];");
 rs.push(wrap(T.type.$note, "// "), ...entries(T.type).map(([k, v]) => `pub const T_${RS(k)}: f32 = ${v.toFixed(1)};`), "");
 rs.push(wrap(T.height.$note, "// "), ...entries(T.height).map(([k, v]) => `pub const H_${RS(k)}: f32 = ${v.toFixed(1)};`), "");
 rs.push(wrap(T.radius.$note, "// "), ...entries(T.radius).map(([k, v]) => `pub const R${k}: f32 = ${v.toFixed(1)};`), "");
-rs.push(wrap(T.shadow.$note, "// "), ...entries(T.shadow).map(([k, s]) => `pub const SHADOW_${RS(k)}: (f32, f32, f32) = (${s.y.toFixed(1)}, ${s.blur.toFixed(1)}, ${s.alpha}); // y, blur, alpha`));
+rs.push(wrap(T.shadow.$note, "// "), ...entries(T.shadow).map(([k, s]) => `pub const SHADOW_${RS(k)}: (f32, f32, f32) = (${s.y.toFixed(1)}, ${s.blur.toFixed(1)}, ${s.alpha}); // y, blur, alpha`), "");
+const fl = (n) => (Number.isInteger(n) ? n.toFixed(1) : String(n));
+rs.push(wrap(T.opacity.$note, "// "), ...entries(T.opacity).map(([k, v]) => `pub const O_${RS(k)}: f32 = ${fl(v)};`), "");
+rs.push(wrap(T["text-style"].$note, "// "), ...entries(T["text-style"]).map(([k, v]) => `pub const TS_${RS(k)}: TextStyle = TextStyle { size: T_${RS(v.size)}, medium: ${v.weight >= 500}, lead: ${fl(v.lead)} };`), "");
+rs.push(wrap(T.space.$note, "// "), ...entries(T.space).map(([k, v]) => `pub const SPACE_${RS(k)}: f32 = ${fl(v)};`), "");
+rs.push(wrap(T.part.$note, "// "), ...entries(T.part).map(([k, v]) => `pub const P_${RS(k)}: f32 = ${fl(v)};`), "");
+rs.push(wrap(T.motion.$note, "// "), ...entries(T.motion).map(([k, v]) => `pub const M_${RS(k)}: std::time::Duration = std::time::Duration::from_millis(${v});`), "");
+rs.push(wrap(T.layer.$note, "// "), ...entries(T.layer).map(([k, v]) => `pub const Z_${RS(k)}: usize = ${v};`));
 const rsBlock = rs.join("\n");
 
 // ---------- write or check ----------

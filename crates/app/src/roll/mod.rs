@@ -169,9 +169,9 @@ enum CF { Start, End, Length, LoopStart, LoopLen }
 const CF_ALL: [CF; 5] = [CF::Start, CF::End, CF::Length, CF::LoopStart, CF::LoopLen];
 /// The column's width (web 248).
 const SIDE_W: f32 = 248.0;
-const LABEL_W: f32 = 64.0;
+const LABEL_W: f32 = crate::kit::theme::P_LABEL;
 /// A slot in the row (pick 2): 3 cells of 28, the value's box at its right edge.
-const SLOT_W: f32 = 84.0;
+const SLOT_W: f32 = crate::kit::theme::P_FIELD;
 const SLOT_BOX: f32 = 44.0;
 
 pub struct RollView {
@@ -1259,7 +1259,7 @@ impl RollView {
                 .when(on, |d| d.aria_toggled(gpui::Toggled::True))
                 .flex().flex_none().items_center().gap(theme::sp(1.)).h(px(theme::H_CTL_XS)).px(theme::sp(1.5)).rounded(px(theme::R1))
                 .bg(theme::c(if on { theme::ACCENT } else { theme::FILL_3 })).text_color(theme::c(if on { theme::ON_ACCENT } else { theme::FG_2 }))
-                .text_size(px(theme::T_XS)).hover(|s| s.opacity(0.9))
+                .text_size(px(theme::T_XS)).hover(|s| s.opacity(theme::O_HOVER))
                 .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                 .child(label)
                 .when(dot, |b| b.child(div().size(theme::sp(1.)).flex_none().rounded(theme::round(4.)).bg(theme::c(if on { theme::WHITE } else { theme::FG_2 }))))

@@ -130,7 +130,7 @@ pub(super) fn paint_ruler_tc(window: &mut Window, cx: &mut App, p: &PictureOv, o
     for (x, label) in &p.tc {
         let x = &(ox + *x);
         if *x < lx || *x > rx { continue; }
-        window.paint_quad(fill(rect(x.round(), y0, 1.0, RULER_H - 1.0 - crate::looping::MARKERS_H), theme::ca(theme::WARNING, 0.35)));
-        text(window, cx, label, x.round() + 4.0, y0 + 1.0, T_XS, theme::ca(theme::WARNING, 0.85));
+        window.paint_quad(fill(rect(x.round(), y0, 1.0, RULER_H - 1.0 - crate::looping::MARKERS_H), theme::c(theme::WARNING_MARK)));
+        text(window, cx, label, x.round() + 4.0, y0 + 1.0, T_XS, theme::c(theme::WARNING));
     }
 }

@@ -83,7 +83,7 @@ impl RenderOnce for ListRow {
             .flex()
             .flex_none()
             .items_center()
-            .gap(px(8.))
+            .gap(px(theme::SPACE_GAP))
             .when(!self.compact, |d| d.min_h(px(if self.sub.is_some() || self.tall { theme::H_BAR } else { theme::H_ROW })).rounded(px(theme::R2)))
             // Compact: Live's lines. The color bar stays at the left edge; a fill only when selected.
             .when(self.compact, |d| {
@@ -94,16 +94,16 @@ impl RenderOnce for ListRow {
                     .pr(px(6.))
                     .pl(px(if self.color.is_some() { 0. } else { 8. }))
                     .when(self.selected, |d| d.bg(theme::c(theme::FILL_3)))
-                    .when(!self.selected, |d| d.hover(|s| s.bg(theme::ca(theme::WHITE, 0.04))))
+                    .when(!self.selected, |d| d.hover(|s| s.bg(theme::c(theme::ROW_HOVER))))
                     .when_some(self.color, |d, c| d.child(div().w(px(2.)).flex_none().self_stretch()
                         .bg(if self.selected { theme::c(theme::ACCENT) } else { theme::c(c) })))
             })
             .when(!self.pill && !self.compact, |d| {
-                d.py(px(2.))
+                d.py(px(theme::SPACE_ROW_Y))
                     .pl(px(8. + 14. * self.indent as f32))
                     .pr(px(8.))
                     .when(self.selected, |d| d.bg(theme::c(theme::FILL_2)))
-                    .when(!self.selected, |d| d.hover(|s| s.bg(theme::ca(theme::WHITE, 0.04))))
+                    .when(!self.selected, |d| d.hover(|s| s.bg(theme::c(theme::ROW_HOVER))))
             })
             // R5: the block, its fill by state, its color as a thin bar (blue when selected); text where a bar's row puts it.
             .when(self.pill, |d| {
@@ -117,7 +117,7 @@ impl RenderOnce for ListRow {
                         .bg(if self.selected { theme::c(theme::ACCENT) } else { theme::c(c) })))
             })
             .children(self.leading)
-            .when(self.dim, |d| d.opacity(0.5))
+            .when(self.dim, |d| d.opacity(theme::O_DIM))
             .when_some(self.color.filter(|_| !self.pill && !self.compact), |d, c| d.child(div().flex_none().size(px(10.)).rounded(px(theme::R1)).bg(theme::c(c))))
             .when_some(self.glyph, |d, g| {
                 d.child(div().flex_none().min_w(px(14.)).text_color(theme::c(theme::FG_2)).text_size(px(theme::T_SM)).child(g))

@@ -15,7 +15,7 @@ use editor_core::roll::layout::note_name as roll_note;
 const KIT_W: f32 = 436.0; // ds-ok: four pads across (292) and the picked pad's column beside them (Leo 2026-12-02, no scrolling cards)
 const GRID_W: f32 = 292.0; // ds-ok: the pad grid's column
 const PAD_H: f32 = 46.0; // ds-ok: a pad: its name, its key and M S; four rows fit the Detail View with no scrolling
-const KNOB_SIZE: f32 = 32.0; // ds-ok: the picked pad's Level knob
+const KNOB_SIZE: f32 = crate::kit::theme::P_KNOB_LG;
 
 /// The Level knob being turned.
 #[derive(Clone, Debug)]
@@ -181,7 +181,7 @@ impl DevicePanel {
                     .flex().flex_col().flex_1().min_w_0().h(px(PAD_H)).p(theme::sp(1.)).gap(px(theme::LINE_W)).rounded(px(theme::R1))
                     .bg(theme::c(if lit.contains(&k) { theme::FILL_4_SOLID } else if pad.is_some() { theme::FILL_3_SOLID } else { theme::FILL_1_SOLID }))
                     .border_1().border_color(if isp { theme::c(theme::ACCENT) } else { crate::kit::line::edge_color() })
-                    .when(quiet, |d| d.opacity(0.55))
+                    .when(quiet, |d| d.opacity(theme::O_DIM))
                     .text_size(px(theme::T_MICRO))
                     .child(div().flex_1().min_h_0().text_color(theme::c(if pad.is_some() { theme::FG } else { theme::FG_3 })).child(name))
                     .child(div().flex().items_center().justify_between().text_color(theme::c(theme::FG_2))

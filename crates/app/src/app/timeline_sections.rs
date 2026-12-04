@@ -136,7 +136,7 @@ impl Timeline {
         let (ox, oy, _, _) = self.area.get();
         Some(gpui::deferred(gpui::anchored().position(gpui::point(px(ox + n.x), px(oy + n.y))).child(
             gpui::div().occlude().w(px(n.w)).child(n.field.clone()),
-        )).with_priority(1).into_any_element())
+        )).with_priority(crate::kit::theme::Z_POP).into_any_element())
     }
 
     /// Duplicate Section, Move Section Earlier/Later, Delete Section and Its Time: every track's clips and automation.

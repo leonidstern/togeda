@@ -92,6 +92,29 @@ offscreen shots, Linux). Keep wide colors for signals that should glow; track co
 10. **One for one.** A GPUI screen ported from the web keeps the web's sizes, words and order; where it differs on
     purpose, a comment says why. The two editors are checked side by side when a screen lands.
 
+11. **Roles, not numbers** (Leo 2026-12-04, "do all" on the semantic tokens page FPWDE3g9kL5Rk13hnSvcwY). Tokens come
+    in three layers: seeds (OKLCH seeds per theme, the type scale, the 2 px grid), roles (what a value is for) and parts
+    (one control's sizes). Screens read roles and parts only:
+    - **States and surfaces**: `hover`, `pressed`, `row-hover`, `push-hover`, `push-pressed`, `zebra` (soft, per theme).
+    - **Washes**: `accent-wash` (selected), `accent-map` (can be picked or mapped), `accent-pick` (picked),
+      `accent-strong` (picked and held), `warning-wash`, `warning-mark`, `sel-wash`, `sel-edge`.
+    - **Scrims and veils**: `scrim` (behind a sheet), `shade` (outside the view or loop), `on-picture`, `halo` (under a
+      mark), `veil` (over a muted clip).
+    - **Meter zones**: `meter`, `meter-clip`.
+    - **Opacities** `theme::O_DISABLED`, `O_DIM`, `O_QUIET`, `O_HOVER`; never `.opacity(0.4)`.
+    - **Text styles** `theme::TS_NAME`, `TS_LABEL`, `TS_VALUE`, `TS_CAPTION`, `TS_BODY`, `TS_TITLE`, `TS_DISPLAY` with
+      `.text_style()` (size, weight and leading together); a line height is a style's `lead`.
+    - **Spacing** `theme::SPACE_INLINE` 2, `TIGHT` 4, `GAP` 8, `GROUP` 12, `SECTION` 16, `ROW_Y`, `PAD_X`, `PAD_PANEL`;
+      the kit uses them, screens move to them as they are touched (`sp()` steps stay legal).
+    - **Parts** `theme::P_*`: knobs (sm 22, 26, lg 32, box 28, cell 52, col 56), icons (`theme::ICON` 16, `ICON_LG`
+      20), panels (sm 260, 300, lg 380, sheet 480), columns (label 64, label-lg 112, field 84, field-lg 96, num 56) and
+      the timeline's marks.
+    - **Motion** `theme::M_*` and **layers** `theme::Z_FLOAT` < `Z_POP` < `Z_SHEET` < `Z_TOAST` (deferred priority).
+    - **Track color uses** per theme (`track-use`: waveform ink, selected step): `theme::track_ink()`, `track_picked()`.
+    ds-check fails a color at a literal opacity, `.opacity(<number>)`, a literal line height, knob sizes, literal icon
+    sizes, a kit control's literal duration and a literal deferred priority outside the kit. The lab shows each group
+    (Colors, Text styles, Spacing, Parts, Opacity, motion and layers).
+
 ## The lab
 
 `lab` (docs/dev/native.md "Component lab") shows every token and kit control in all its states, in a window or as

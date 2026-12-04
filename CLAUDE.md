@@ -269,6 +269,11 @@ follow, add one line here in the same PR.
   grid lines, outlines; focus is the accent ring, marks the playhead/insert/accent. Controls have no outlines (only focus, a
   warning, a field in a well); the well is one step below the page. ds-check fails 2 pt borders, other border colors, black
   at an opacity and device-pixel lines outside the kit; the lab's Lines page shows them.
+- Semantic tokens (Leo 2026-12-04, "do all" on the semantic tokens page FPWDE3g9kL5Rk13hnSvcwY, picks S1-S14): screens read
+  roles and parts, never numbers: state and surface roles (hover, pressed, zebra…), accent/warning/selection washes, scrims
+  and veils, meter zones, opacities (`O_*`), text styles (`TS_*`, `.text_style()`), spacing by purpose (`SPACE_*`, the
+  kit first), part sizes (`P_*`: knobs, icons, panels, columns, marks), motion (`M_*`), layers (`Z_*`) and track color
+  uses per theme (`track-use`); design-system.md rule 11, ds-check enforces it, the lab shows each group.
 - Compact controls as in Live (Leo 2026-12-03, "shrink inputs like live", Live size on the card): fields, buttons,
   pickers and segments are 20 px (ctl; ctl-sm 16, ctl-xs 14) with 11 px words (small ones 10), set in design/tokens.json;
   the Clip View's labels and units match them.

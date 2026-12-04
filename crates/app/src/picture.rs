@@ -529,7 +529,7 @@ impl Render for PictureView {
         // After a play that fell behind: on the picture, how many frames came late and where it began (a click goes there).
         if let Some((late, from)) = self.pass.filter(|p| p.0 > 0 && !self.playing) {
             frame = frame.child(div().id("picture-late").absolute().left(theme::sp(2.)).right(theme::sp(2.)).bottom(theme::sp(2.)).flex().justify_center()
-                .child(div().cursor_pointer().px(theme::sp(1.5)).rounded(px(theme::R1)).bg(theme::ca(theme::EDGE, 0.7)).text_color(theme::c(theme::WARNING)).text_size(px(theme::T_XS)) // ds-ok: a label over the picture, a fill
+                .child(div().cursor_pointer().px(theme::sp(1.5)).rounded(px(theme::R1)).bg(theme::c(theme::ON_PICTURE)).text_color(theme::c(theme::WARNING)).text_size(px(theme::T_XS))
                     .child(SharedString::from(format!("{late} frame{} came late in the last play, from {}", if late == 1 { "" } else { "s" }, self.model.info().timecode(self.model.info().index_at((from - self.model.offset - self.model.shift).max(0.0)))))))
                 .on_click(cx.listener(|this, _, _, cx| if let Some((_, from)) = this.pass { cx.emit(PictureEvent::GoTo(from)); })));
         }

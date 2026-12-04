@@ -62,6 +62,85 @@
   --spacing-ruler: 36px;
   --spacing-track: 64px;
 
+  /* Spacing by purpose (S6, Leo 2026-12-04), px on the 2 px grid. GPUI:
+     theme::SPACE_*. */
+  --spacing-inline: 2px;
+  --spacing-tight: 4px;
+  --spacing-gap: 8px;
+  --spacing-group: 12px;
+  --spacing-section: 16px;
+  --spacing-row-y: 2px;
+  --spacing-pad-x: 8px;
+  --spacing-pad-panel: 10px;
+
+  /* How strong a dimmed whole is (S1 state roles, Leo 2026-12-04): disabled
+     controls, a bypassed or stopped part, quiet words, a picture under the
+     pointer. GPUI: theme::O_*. */
+  --opacity-disabled: 0.4;
+  --opacity-dim: 0.55;
+  --opacity-quiet: 0.7;
+  --opacity-hover: 0.9;
+
+  /* One control's own sizes (S7, S9, S12, Leo 2026-12-04), px. GPUI:
+     theme::P_*. */
+  --size-knob-sm: 22px;
+  --size-knob: 26px;
+  --size-knob-lg: 32px;
+  --size-knob-box: 28px;
+  --size-knob-cell: 52px;
+  --size-knob-col: 56px;
+  --size-icon: 16px;
+  --size-icon-lg: 20px;
+  --size-panel-sm: 260px;
+  --size-panel: 300px;
+  --size-panel-lg: 380px;
+  --size-sheet: 480px;
+  --size-label: 64px;
+  --size-label-lg: 112px;
+  --size-field: 84px;
+  --size-field-lg: 96px;
+  --size-num: 56px;
+  --size-mark: 3.5px;
+  --size-mark-hot: 4.5px;
+  --size-pin: 5px;
+  --size-grab: 6px;
+  --size-flag-w: 8px;
+  --size-flag-h: 10px;
+  --size-loop-strip: 4px;
+  --size-scrollbar: 4px;
+  --size-meter: 9px;
+  --size-strip: 22px;
+
+  /* Durations in ms (S10, Leo 2026-12-04): Togeda moves little; waits show
+     after wait-show and stay wait-stay. GPUI: theme::M_*. */
+  --motion-fast: 150ms;
+  --motion-base: 250ms;
+  --motion-slow: 400ms;
+  --motion-wait-show: 150ms;
+  --motion-wait-stay: 400ms;
+  --motion-blink: 250ms;
+  --motion-pulse: 1200ms;
+  --motion-sweep: 900ms;
+
+  /* What draws over what (S11, Leo 2026-12-04): GPUI's deferred priority, float
+     (the picture window, plug-in pickers) under pop (menus, inline fields)
+     under sheet under toast. GPUI: theme::Z_*. */
+  --layer-float: 0;
+  --layer-pop: 1;
+  --layer-sheet: 2;
+  --layer-toast: 3;
+
+  /* Named text styles (S5, Leo 2026-12-04): size from the type scale, weight,
+     line height in px. GPUI: theme::TS_* with `.text_style()`
+     (kit::TextStyled); screens never set their own leading or weight. */
+  --text-style-name: 500 11px/13px;
+  --text-style-label: 400 11px/13px;
+  --text-style-value: 400 11px/13px;
+  --text-style-caption: 400 10px/13px;
+  --text-style-body: 400 12px/16px;
+  --text-style-title: 500 15px/20px;
+  --text-style-display: 500 22px/28px;
+
   /* Every color is oklch(L% C H) (Leo 2026-12-03, OKLCH and P3 page):
      design/oklch.mjs turns it into the sRGB hex the web uses and into Display
      P3 numbers for the Mac app, whose windows are color-managed in Display P3;
@@ -108,6 +187,27 @@
   --color-line-grid-bar: rgb(0 0 0 / 30%); /* bar lines in the timeline and the roll */
   --color-line-outline: rgb(255 255 255 / 12%); /* the rare control that needs an edge (a field on a well) */
   --color-line-grid-well: rgb(255 255 255 / 6%); /* beat lines inside a well (the Clip View's waveform) */
+  --color-hover: rgb(255 255 255 / 6%); /* a control or row under the pointer (S1 state roles, Leo 2026-12-04) */
+  --color-pressed: rgb(255 255 255 / 12%); /* a control being pressed */
+  --color-row-hover: rgb(255 255 255 / 4%); /* a list row under the pointer */
+  --color-push-hover: rgb(255 255 255 / 8%); /* a Push button's face under the pointer */
+  --color-push-pressed: rgb(255 255 255 / 16%); /* a Push button's face being pressed */
+  --color-zebra: rgb(255 255 255 / 3%); /* every other bar of the timeline and the roll (Bitwig) */
+  --color-accent-wash: rgb(10 132 255 / 15%); /* a selected row or cell's background (S3 accent washes) */
+  --color-accent-map: rgb(10 132 255 / 25%); /* something that can be picked or mapped (MIDI Map Mode, a look's free cell) */
+  --color-accent-pick: rgb(10 132 255 / 35%); /* the picked one among them, a selected key or chip */
+  --color-accent-strong: rgb(10 132 255 / 55%); /* picked and held */
+  --color-warning-wash: rgb(255 214 10 / 20%); /* behind a warning's words */
+  --color-warning-mark: rgb(255 214 10 / 35%); /* a warning's mark over the timeline (dropped frames) */
+  --color-sel-wash: rgb(163 210 229 / 22%); /* selected time over an automation lane */
+  --color-sel-edge: rgb(163 210 229 / 50%); /* its edge */
+  --color-veil: rgb(28 28 30 / 60%); /* over a muted clip or an inactive header (track color uses, S8) */
+  --color-scrim: rgb(0 0 0 / 45%); /* behind a sheet (S4 scrims) */
+  --color-shade: rgb(0 0 0 / 40%); /* outside what is seen or looped (the overview, the roll's loop) */
+  --color-on-picture: rgb(0 0 0 / 70%); /* a box under words over the picture */
+  --color-halo: rgb(0 0 0 / 50%); /* under a mark or curve so it reads on any clip */
+  --color-meter: var(--color-level); /* a level meter's bar (S13 meter zones) */
+  --color-meter-clip: var(--color-danger); /* a level meter above 0 dB */
 
   /* Track colors by the model's color index (CD-10). Earthy, muted palette (Leo
      2026-12-02, P5 on the component lab; was Leo's palette of 2026-10-27); new

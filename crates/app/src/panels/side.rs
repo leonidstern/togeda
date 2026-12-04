@@ -164,11 +164,11 @@ pub fn message(id: impl Into<gpui::ElementId>, m: &Msg, me: &str) -> gpui::State
         .bg(theme::c(if m.mine { theme::FILL_3 } else { theme::FILL_2 }))
         .when(m.mine, |d| d.self_end())
         .when(!m.mine, |d| d.self_start())
-        .when(m.resolved, |d| d.opacity(0.8))
+        .when(m.resolved, |d| d.opacity(theme::O_QUIET))
         // A pin's messages say where it is; a click opens its card on the track.
         .when_some(m.place.clone().filter(|_| m.tick.is_some()), |d, p| d.child(
             div().flex().items_start().gap(theme::sp(1.)).text_size(px(theme::T_XS)).text_color(theme::c(theme::FG_2))
-                .child(glyph(Icon::Pin, 16).text_color(theme::c(theme::FG_2)))
+                .child(glyph(Icon::Pin, crate::kit::theme::ICON).text_color(theme::c(theme::FG_2)))
                 .child(div().flex_1().min_w_0().child(if m.resolved { format!("{p} · Resolved") } else { p })),
         ))
         .child(
@@ -538,7 +538,7 @@ impl SidePanel {
                 .text_color(theme::c(match kind { K::Redo => theme::FG_3, K::Start => theme::FG_2, _ => theme::FG }))
                 .when(matches!(kind, K::Now | K::Back), |d| d.bg(theme::c(theme::FILL_2)))
                 .when(kind == K::Now, |d| d.border_l_1().border_color(theme::c(theme::ACCENT)))
-                .hover(|s| s.bg(theme::ca(theme::WHITE, 0.06))).active(|s| s.bg(theme::ca(theme::WHITE, 0.12)))
+                .hover(|s| s.bg(theme::c(theme::HOVER))).active(|s| s.bg(theme::c(theme::PRESSED)))
                 .child(div().flex_1().min_w_0().child(name))
                 .child(div().flex_none().text_size(px(theme::T_XS)).text_color(theme::c(if kind == K::Redo { theme::FG_3 } else { theme::FG_2 })).child(chat_clock(at)))
                 .on_click(move |_, _, cx| {

@@ -8,9 +8,9 @@ use crate::lanes::{ops, plan, values, Lanes};
 use gpui::{Context, Entity, Focusable, Subscription, Window, div, prelude::*, px};
 use project::types::AutoPt;
 
-const LABEL_W: f32 = 64.0;
-const FIELD_W: f32 = 96.0;
-const COL_W: f32 = 300.0;
+const LABEL_W: f32 = crate::kit::theme::P_LABEL;
+const FIELD_W: f32 = crate::kit::theme::P_FIELD_LG;
+const COL_W: f32 = crate::kit::theme::P_PANEL;
 const NOTE_W: f32 = 360.0;
 
 pub struct PointPanel {

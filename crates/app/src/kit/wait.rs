@@ -6,8 +6,8 @@ use gpui::{Animation, AnimationExt, AnyElement, ElementId, Window, div, prelude:
 use std::time::{Duration, Instant};
 
 /// How long a wait goes unseen, and how long it stays once seen.
-pub const SHOW_AFTER: Duration = Duration::from_millis(150);
-pub const STAY_AT_LEAST: Duration = Duration::from_millis(400);
+pub const SHOW_AFTER: Duration = super::theme::M_WAIT_SHOW;
+pub const STAY_AT_LEAST: Duration = super::theme::M_WAIT_STAY;
 
 /// One wait's look over time: `busy` is whether the work still runs, called each frame (or on each change).
 #[derive(Clone, Debug, Default)]
@@ -41,7 +41,7 @@ impl Wait {
 pub fn bar(id: ElementId, _: &mut Window) -> AnyElement {
     div().absolute().left_0().right_0().bottom_0().h(px(theme::LINE_W)).overflow_hidden().child(
         div().id(id).absolute().top_0().h_full().w(relative(0.3)).bg(theme::ca(theme::WHITE, 0.6))
-            .with_animation("kit-wait", Animation::new(Duration::from_millis(900)).repeat(), |d, t| d.left(relative(t * 0.7))),
+            .with_animation("kit-wait", Animation::new(super::theme::M_SWEEP).repeat(), |d, t| d.left(relative(t * 0.7))),
     ).into_any_element()
 }
 

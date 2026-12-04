@@ -11,10 +11,10 @@ use gpui::{AnyElement, Bounds, Context, Entity, Pixels, PathBuilder, Subscriptio
 use project::Shape;
 use std::cell::RefCell;
 
-const PANEL_W: f32 = 480.0;
+const PANEL_W: f32 = crate::kit::theme::P_SHEET;
 const PANEL_H: f32 = 400.0;
-const LABEL_W: f32 = 104.0;
-const MS_W: f32 = 56.0;
+const LABEL_W: f32 = crate::kit::theme::P_LABEL_LG;
+const MS_W: f32 = crate::kit::theme::P_NUM;
 const SHAPE_W: f32 = 150.0;
 
 thread_local! {
@@ -147,7 +147,7 @@ impl Timeline {
         let me = cx.entity().downgrade();
         // A control's change: writes the settings through `g`.
         let set = |g: Set| { let me = me.clone(); move |s: &str, cx: &mut gpui::App| { me.update(cx, |t, cx| t.fades_change(g, s, cx)).ok(); } };
-        let ms_box = |field: Entity<TextField>, on: bool| div().flex().items_center().gap(theme::sp(1.5)).when(!on, |d| d.opacity(0.4))
+        let ms_box = |field: Entity<TextField>, on: bool| div().flex().items_center().gap(theme::sp(1.5)).when(!on, |d| d.opacity(theme::O_DISABLED))
             .child(div().w(px(MS_W)).flex_none().child(field)).child(small("ms", theme::FG_2));
         let shapes = |id: &'static str, s: &Shape, on: bool, g: Set| {
             let mut sel = Select::new(id, fd::shape_id(s)).width(SHAPE_W).disabled(!on);
@@ -173,7 +173,7 @@ impl Timeline {
                 .child(shapes("fades-out-shape", &v.fout.shape, v.fout.on, |v, k| v.fout.shape = fd::shape_of(k, &v.fout.shape))));
         // Crossfades: off when no clips meet; across a range they reach its ends.
         let xf_check: AnyElement = if edits > 0 { check("fades-xf", "Crossfades", v.xf.on, |v, s| v.xf.on = !s.is_empty()).into_any_element() }
-            else { div().opacity(0.4).child(Checkbox::new("fades-xf", "Crossfades", false)).into_any_element() };
+            else { div().opacity(theme::O_DISABLED).child(Checkbox::new("fades-xf", "Crossfades", false)).into_any_element() };
         let mut link = Select::new("fades-xf-link", v.xf.link.clone()).width(SHAPE_W).disabled(!can_xf);
         for (k, l) in fd::LINKS { link = link.option(k, l); }
         let u = set(|v, k| v.xf.link = k.into());
@@ -218,7 +218,7 @@ impl Timeline {
 
 /// The fade's curve as the engine plays it (FadesSheet.tsx Curve): 40 x 20 px on the page color, in the accent.
 fn curve(shape: Shape, rising: bool, on: bool) -> impl IntoElement {
-    div().w(theme::sp(10.)).h(theme::sp(5.)).flex_none().rounded(px(theme::R1)).bg(theme::c(theme::PAGE)).when(!on, |d| d.opacity(0.4))
+    div().w(theme::sp(10.)).h(theme::sp(5.)).flex_none().rounded(px(theme::R1)).bg(theme::c(theme::PAGE)).when(!on, |d| d.opacity(theme::O_DISABLED))
         .child(canvas(|_, _, _| (), move |b: Bounds<Pixels>, _, window: &mut Window, _| {
             let (x0, y0) = (f32::from(b.origin.x), f32::from(b.origin.y));
             let mut pb = PathBuilder::stroke(px(theme::LINE_W));

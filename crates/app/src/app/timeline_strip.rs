@@ -22,9 +22,9 @@ const FIELDS: [(&str, &str, &str); 5] = [
     ("End Pad", "ms", "Kept after it, so its tail rings out"),
 ];
 const LIMITS: [(f64, f64); 5] = [(-96.0, 0.0), (0.0, 10_000.0), (0.0, 10_000.0), (0.0, 2_000.0), (0.0, 5_000.0)];
-const PANEL_W: f32 = 300.0; // the web panel's width
+const PANEL_W: f32 = crate::kit::theme::P_PANEL;
 const PANEL_H: f32 = 330.0; // about its height, for keeping it in view
-const NUM_W: f32 = 64.0; // a setting's field
+const NUM_W: f32 = crate::kit::theme::P_LABEL;
 const UNIT_W: f32 = 22.0; // "dB", "ms"
 const PREF: &str = "strip";
 

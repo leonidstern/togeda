@@ -295,7 +295,7 @@ impl Timeline {
         };
         Some(gpui::deferred(gpui::anchored().position(gpui::point(px(ox + x), px(oy + top + dy))).child(
             gpui::div().occlude().w(px(w)).child(n.field.clone()),
-        )).with_priority(1).into_any_element())
+        )).with_priority(crate::kit::theme::Z_POP).into_any_element())
     }
 
     /// Make Inactive / Make Active: no playback and no plug-ins.
@@ -423,6 +423,6 @@ impl Timeline {
                     window.focus(&this.focus, cx);
                     cx.notify();
                 })),
-        )).with_priority(1).into_any_element())
+        )).with_priority(crate::kit::theme::Z_POP).into_any_element())
     }
 }

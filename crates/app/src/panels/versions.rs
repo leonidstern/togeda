@@ -196,7 +196,7 @@ impl VersionsPanel {
                             "enter" => p.confirmed(cx),
                             _ => {}
                         }))
-                        .child(crate::kit::sheet::sheet(title, 400.0, body)))).with_priority(2).into_any_element()
+                        .child(crate::kit::sheet::sheet(title, 400.0, body)))).with_priority(crate::kit::theme::Z_SHEET).into_any_element()
             }
         }
     }
@@ -299,7 +299,7 @@ impl Render for VersionsPanel {
                     .child(Push::new(SharedString::from(format!("ver-restore-{}", v.id)), "Restore").small().on_click(cx.listener(move |p, _, _, cx| { p.ask = Some(Ask::Restore(rid.clone())); cx.notify(); })))
                     .child(crate::info::tip(div().id(SharedString::from(format!("ver-more-{}", v.id))), "Bring back tracks from this version, rename it or delete it").role(gpui::Role::Button).aria_label("More for this version")
                         .flex().flex_none().items_center().justify_center().h(px(theme::H_CTL_SM)).min_w(px(theme::H_CTL_SM)).rounded(px(theme::R1))
-                        .text_color(theme::c(theme::FG_2)).hover(|s| s.bg(theme::ca(theme::WHITE, 0.06))).active(|s| s.bg(theme::ca(theme::WHITE, 0.12))).child(crate::kit::icon::glyph(crate::kit::icon::Icon::Dots, 16).text_color(theme::c(theme::FG_2)))
+                        .text_color(theme::c(theme::FG_2)).hover(|s| s.bg(theme::c(theme::HOVER))).active(|s| s.bg(theme::c(theme::PRESSED))).child(crate::kit::icon::glyph(crate::kit::icon::Icon::Dots, crate::kit::theme::ICON).text_color(theme::c(theme::FG_2)))
                         .on_mouse_down(MouseButton::Left, cx.listener(move |p, ev: &MouseDownEvent, _, cx| {
                             cx.stop_propagation();
                             p.menu = Some((mid.clone(), (f32::from(ev.position.x), f32::from(ev.position.y))));
