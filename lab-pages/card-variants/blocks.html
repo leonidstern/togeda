@@ -42,13 +42,17 @@ p{max-width:800px;color:var(--fg2)}b{font-weight:500;color:var(--fg)}
 .kg{display:grid;grid-template-columns:1fr 1fr;gap:2px 4px}
 .vars{display:grid;grid-template-columns:repeat(auto-fill,minmax(360px,1fr));gap:16px}
 .vars figure{margin:0}.vars figcaption{font-size:12px;color:var(--fg2);margin-top:6px;max-width:360px}.vars figcaption b{color:var(--fg)}
+.kg{display:block!important;background:var(--well);border-radius:1px;font-size:10px}.k2{display:flex;align-items:center;gap:4px;height:15px;padding:0 5px 0 3px;border-bottom:1px solid rgba(255,255,255,.04)}.k2 svg{flex:none}.k2 .kl{color:var(--fg2);white-space:nowrap}.k2 .t{margin-left:auto;color:var(--fg);white-space:nowrap;text-align:right}.k2 .t span{font-size:10px!important}
+.ovs{position:absolute;left:4px;top:3px;display:flex;gap:2px;pointer-events:none}.ovs .ov{position:static}
+body,.card{font-variant-numeric:tabular-nums}.list div span:last-child{text-align:right;font-size:10px}.well{min-height:22px}
 .bb>.btns:last-child,.bb>.tiny:last-child{margin-top:auto}
+/*value-rule*/
 </style></head><body><main>
 <h1>Building blocks</h1>
 <p>From your pins: Entanglement's building blocks, TriComp's layering (black panels in a grey card, dark tables, bright values), Ferro's list and Reels' buttons and tiny menu. A card's body becomes a row of <b>blocks</b>: each a titled box with its own switch, holding a display, a list, knobs or buttons. Grey card, darker blocks, black wells, white values: three steps of layering, no colored fills.</p>
 
 <h2>20 · Blocks <span class="rec">Rec</span></h2>
-<p>A block is 2–6 cells wide and always the body's full height, filled edge to edge: its display grows to take what the controls leave, and lists show as many rows as fit (more scroll in place). The preset moved into the card's title bar, so the body gets 16 pt more. Readouts sit inside the wells (Ratio, GR, frequency) instead of under them, and knobs are 26 pt with their label and value beside them, two to a row. A block's head is 16 pt: a small switch (the section's own on/off, as M4L devices have), the title, and a tiny menu on the right when it has modes. Plug-ins get blocks from their own parameter groups (Pro-Q's bands, a synth's Filter and Amp); a device file names its blocks. Fill rule: when a block has room left, its display grows; with no display, the last button row sits on the block's bottom edge (lists stay at the top), so space collects in one place in the middle, never under the controls. A block that's off dims. Folding a block leaves its 22 pt head as a strip.</p>
+<p>A block is 2–6 cells wide and always the body's full height, filled edge to edge: its display grows to take what the controls leave, and lists show as many rows as fit (more scroll in place). The preset moved into the card's title bar, so the body gets 16 pt more. Readouts sit inside the wells (Ratio, GR, frequency) instead of under them, and every value sits in one place, as on the Steps card: a row with its label on the left and the value on the right edge (a small knob at the row’s start where it is a knob), and display readouts in the top-left corner. A block's head is 16 pt: a small switch (the section's own on/off, as M4L devices have), the title, and a tiny menu on the right when it has modes. Plug-ins get blocks from their own parameter groups (Pro-Q's bands, a synth's Filter and Amp); a device file names its blocks. Fill rule: when a block has room left, its display grows; with no display, the last button row sits on the block's bottom edge (lists stay at the top), so space collects in one place in the middle, never under the controls. A block that's off dims. Folding a block leaves its 22 pt head as a strip.</p>
 <div class="stage" id="a"></div>
 
 <h2>On a synth and a MIDI device</h2>
@@ -63,11 +67,11 @@ p{max-width:800px;color:var(--fg2)}b{font-weight:500;color:var(--fg)}
 const SW=on=>`<span class="sw${on?'':' off'}"></span>`;
 const knob=(p,sz=28)=>{const R=sz*.39,c=sz/2,P=(t,r)=>{const a=(135+270*t)*Math.PI/180;return[c+r*Math.cos(a),c+r*Math.sin(a)]};const arc=(a,b,r)=>{const[x0,y0]=P(a,r),[x1,y1]=P(b,r);return`M${x0} ${y0}A${r} ${r} 0 ${(b-a)*270>180?1:0} 1 ${x1} ${y1}`};const[x,y]=P(p,R-1),[x2,y2]=P(p,3);
  return`<svg width="${sz}" height="${sz}" style="flex:none"><path d="${arc(0,1,R)}" fill="none" stroke="rgba(255,255,255,.22)" stroke-width="2"/><path d="${arc(0,Math.max(.01,p),R)}" fill="none" stroke="var(--accent)" stroke-width="2"/><line x1="${x2}" y1="${y2}" x2="${x}" y2="${y}" stroke="#fff" stroke-width="1.5"/></svg>`};
-const K=(l,v,p)=>`<div class="k2">${knob(p,22)}<div class="t"><span>${l}</span><span>${v}</span></div></div>`;
+const K=(l,v,p)=>`<div class="k2">${knob(p,13)}<span class="kl">${l}</span><div class="t"><span>${v}</span></div></div>`;
 const KG=(...a)=>`<div class="kg">${a.join('')}</div>`;
 const L=rows=>`<div class="list">${rows.map(([a,b,s])=>`<div class="${s?'sel':''}"><span>${a}</span><span>${b}</span></div>`).join('')}</div>`;
 const B=(t,w,inner,o={})=>`<div class="blk${o.off?' off':''}" style="width:${w}px"><div class="bh">${SW(!o.off)}<b>${t}</b><span style="flex:1"></span>${o.menu?`<span class="tiny">${o.menu} ▾</span>`:''}</div><div class="bb">${inner}</div></div>`;
-const W=(svg,ov='',flex=1)=>{const w=svg.match(/width="([\d.]+)"/)[1],h=svg.match(/height="([\d.]+)"/)[1];return`<div class="well wellr" style="flex:${flex}">${svg.replace('<svg ',`<svg preserveAspectRatio="none" viewBox="0 0 ${w} ${h}" `)}${ov}</div>`};
+const W=(svg,ov='',flex=1)=>{const w=svg.match(/width="([\d.]+)"/)[1],h=svg.match(/height="([\d.]+)"/)[1];return`<div class="well wellr" style="flex:${flex}">${svg.replace('<svg ',`<svg preserveAspectRatio="none" viewBox="0 0 ${w} ${h}" `)}${ov?`<span class="ovs">${ov}</span>`:''}</div>`};
 const O=(pos,txt)=>`<span class="ov" style="${pos}">${txt}</span>`;
 const BT=(items,on)=>`<div class="btns">${items.map((t,i)=>`<span class="bt${(Array.isArray(on)?on.includes(i):i===on)?' on':''}">${t}</span>`).join('')}</div>`;
 const eq=(w,h)=>{let d='';for(let x=0;x<=w;x+=2){const t=x/w;const y=h/2+8*Math.exp(-((t-.25)**2)/.004)-14*Math.exp(-((t-.55)**2)/.01)+(t<.06?(.06-t)*200:0);d+=(x?'L':'M')+x+' '+y.toFixed(1)}
