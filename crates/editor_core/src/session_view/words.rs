@@ -55,6 +55,7 @@ pub fn strip(part: Part, s: &Strip) -> String {
         Part::Mono => if s.mono { "Mono is on: you hear Main in mono, to check the mix. Only you hear it.".into() } else { "Mono: hear Main in mono, to check the mix. Only you hear it.".into() },
         Part::Bypass => if s.bypass { "Every plug-in is bypassed: you hear the project dry. Only you hear it.".into() } else { "Bypass all plug-ins: hear the project dry for a before and after. Only you hear it.".into() },
         Part::Name => "Main: the project's output.".into(),
+        Part::Notes => format!("{n}'s notes as they play, by velocity: it has no instrument, so it makes no sound. Add one with + instrument, or send it to a MIDI port with Out."),
         Part::Sends => format!("{n}'s sends: one knob per return. Scroll for more when there are more returns than show."),
     }
 }

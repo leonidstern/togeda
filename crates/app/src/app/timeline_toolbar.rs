@@ -447,17 +447,18 @@ impl Timeline {
         if has_doc {
             // The Chat's way in is the info bar's "Chat" (Leo 2026-12-02, rec 9): no Comments icon here.
             let panel = self.side_open;
-            let mut strip = icon::seg("project-strip")
-                .child(commands::keys_said(icon::seg_button_said("history-toggle", Icon::History, "History", (panel == Some("versions")).then_some(theme::FILL_4), theme::FG, "History (Option+H): your undo steps, and every saved version."), "Show Version History")
-                    .on_click(cx.listener(|_, _, _, cx| cx.emit(ToolbarEvent::Side("versions")))))
-                .child(icon::seg_button_said("share", Icon::Share, "Share", None, theme::FG, "Share: put the project online for listening, or send the mix for review.")
-                    .on_click(|_, window, cx| window.dispatch_action(Box::new(commands::Share), cx)));
+            // Each icon its own pill (Leo 2026-12-04, "make it as icons each in own").
+            let mut strip = gpui::div().id("project-strip").flex_none().flex().items_center().gap(gap)
+                .child(icon::seg("pill-history").child(commands::keys_said(icon::seg_button_said("history-toggle", Icon::History, "History", (panel == Some("versions")).then_some(theme::FILL_4), theme::FG, "History (Option+H): your undo steps, and every saved version."), "Show Version History")
+                    .on_click(cx.listener(|_, _, _, cx| cx.emit(ToolbarEvent::Side("versions"))))))
+                .child(icon::seg("pill-share").child(icon::seg_button_said("share", Icon::Share, "Share", None, theme::FG, "Share: put the project online for listening, or send the mix for review.")
+                    .on_click(|_, window, cx| window.dispatch_action(Box::new(commands::Share), cx))));
             if fold < 3 || !more {
                 strip = strip
-                    .child(commands::keys_said(icon::seg_button_said("export", Icon::Export, "Export", None, theme::FG, format!("Export{}: the mix, stems, an AAF or video.", commands::key_label("Export…").map_or(String::new(), |k| format!(" ({k})")))), "Export…")
-                        .on_click(|_, window, cx| window.dispatch_action(Box::new(commands::Export), cx)))
-                    .child(icon::seg_button_said("import", Icon::Import, "Import", None, theme::FG, "Import: audio files, a whole project from another DAW as a .dawproject file, or a video editor's sequence as an .aaf file.")
-                        .on_click(|_, window, cx| window.dispatch_action(Box::new(commands::ImportAudio), cx)));
+                    .child(icon::seg("pill-export").child(commands::keys_said(icon::seg_button_said("export", Icon::Export, "Export", None, theme::FG, format!("Export{}: the mix, stems, an AAF or video.", commands::key_label("Export…").map_or(String::new(), |k| format!(" ({k})")))), "Export…")
+                        .on_click(|_, window, cx| window.dispatch_action(Box::new(commands::Export), cx))))
+                    .child(icon::seg("pill-import").child(icon::seg_button_said("import", Icon::Import, "Import", None, theme::FG, "Import: audio files, a whole project from another DAW as a .dawproject file, or a video editor's sequence as an .aaf file.")
+                        .on_click(|_, window, cx| window.dispatch_action(Box::new(commands::ImportAudio), cx))));
             }
             right = right.child(strip);
             if fold >= 3 && more {

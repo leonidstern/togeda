@@ -233,11 +233,11 @@ pub fn paint(f: &Frame, b: Bounds<Pixels>, window: &mut Window, cx: &mut App) {
             dim_outside(f, window, ox, oy, ly, ly + g.lane_h);
         });
         // Under the keys (Leo 2026-12-04, lane corner pick 1): the lane's scale in small grey numbers on its value lines,
-        // right-aligned at the lane's edge; the first note lane's middle gives way to the selected notes' value field
+        // right-aligned at the lane's edge; the first note lane's middle gives way to the selected notes' value field while notes are selected
         // (an element over the canvas, `corner_field`) when the lane is tall enough for it.
         block(window, ox, oy, 0.0, ly, g.kw() - 1.0, g.lane_h, theme::c(theme::PAGE));
         crate::app::vgroove(window, ox + g.kw() - 1.0, oy + ly, g.lane_h); // D8
-        let field = i == 0 && matches!(shown, Shown::Note(_)) && corner_field(g.lane_h);
+        let field = i == 0 && matches!(shown, Shown::Note(_)) && corner_field(g.lane_h) && (!f.sel.is_empty() || f.held.is_some());
         let lead = theme::T_MICRO + 4.0;
         for (k, (v, s)) in lane_scale(shown).iter().enumerate() {
             if k == 1 && (field || g.lane_h < CORNER_MID_MIN) { continue; }

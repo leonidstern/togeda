@@ -81,6 +81,10 @@ pub enum Hit {
     /// A group's panel behind its columns, from the heads down to the strips' foot (Leo 2026-12-04, "do them each own
     /// placeholders"): the tracks, the returns, Main with the scenes. Drawn first; a click on it does nothing.
     Panel,
+    /// The page between the tracks' box and the fixed one, filled with the empty slot grid from the first scene down
+    /// (Leo 2026-12-04, pin 84: "fill space with white grid as well maybe"), and its Stop-row foot. Drawn only.
+    Spare,
+    SpareStop,
 }
 
 /// Which part of the view a rectangle scrolls with, so the painter can clip it. `Main` and `MainMixer` are the fixed
@@ -141,11 +145,12 @@ pub fn layout(i: &Input) -> Layout {
     // The returns, left to right, just left of Main (Live): fixed, with the Main column.
     let rets: Vec<usize> = (0..i.cols.len()).filter(|c| i.cols[*c].ret).collect();
     let tracks: Vec<usize> = (0..i.cols.len()).filter(|c| !i.cols[*c].ret).collect();
-    // The returns stand apart from Main and the scenes, and from the tracks, by SEP (Leo 2026-12-04, "maybe separate dont glue them").
-    let fixed_x = main_x - SEP - rets.iter().map(|c| i.cols[*c].w).sum::<f32>();
+    // The returns touch Main and the scenes, one box (Leo 2026-12-04, pin 85: "do not separate them with main, glue it");
+    // the tracks stand apart from them by SEP.
+    let fixed_x = main_x - rets.iter().map(|c| i.cols[*c].w).sum::<f32>();
     let mut ret_x = std::collections::HashMap::new();
     { let mut x = fixed_x; for c in &rets { ret_x.insert(*c, x); x += i.cols[*c].w; } }
-    let left_w = (fixed_x - if rets.is_empty() { 0.0 } else { SEP }).max(0.0); // what the track columns scroll inside
+    let left_w = (fixed_x - SEP).max(0.0); // what the track columns scroll inside
     let bottom_h = STOP_H + out.mixer_h;
     let grid_top = HEAD_H;
     let grid_h = (i.h - grid_top - bottom_h).max(0.0);
@@ -158,7 +163,7 @@ pub fn layout(i: &Input) -> Layout {
     let content_w = add_x + ADD_TRACK + SEP;
     // "+ return" stands just left of the returns (or of Main with none), SEP from them, outside their panel; the track
     // heads scroll under it.
-    let ret_add_x = fixed_x - if rets.is_empty() { 0.0 } else { SEP } - ADD_RETURN;
+    let ret_add_x = fixed_x - SEP - ADD_RETURN;
     let rows = i.scenes as f32 + 1.0; // the scenes and the Add Scene row
     let content_h = rows * (SLOT_H + GAP);
     out.max_scroll = ((content_w - left_w).max(0.0), (content_h - grid_h).max(0.0));
@@ -186,8 +191,10 @@ pub fn layout(i: &Input) -> Layout {
         let (x0, x1) = ((PAD - sx - BOX_IN).max(0.0), (tracks_end - sx + BOX_IN).min(left_w));
         if x1 > x0 { push(&mut out, R::new(x0, 0.0, x1 - x0, foot), Hit::Panel, Region::Free); }
     }
-    if !rets.is_empty() { push(&mut out, R::new(fixed_x - BOX_IN, 0.0, main_x - SEP - fixed_x + 2.0 * BOX_IN, foot), Hit::Panel, Region::Free); }
-    push(&mut out, R::new(main_x - BOX_IN, 0.0, main_w + 2.0 * BOX_IN, foot), Hit::Panel, Region::Free);
+    push(&mut out, R::new(fixed_x - BOX_IN, 0.0, main_x + main_w - fixed_x + 2.0 * BOX_IN, foot), Hit::Panel, Region::Free);
+    // The spare room between the boxes: the empty slot grid, SEP − BOX_IN of page from each box.
+    let (spare_x, spare_w) = { let x0 = (tracks_end - sx + SEP).max(0.0); (x0, left_w - x0) };
+    let spare = spare_w >= SLOT_H;
 
     // Heads: one grid gap apart, as the slots under them.
     for (c, col) in i.cols.iter().enumerate() {
@@ -211,6 +218,7 @@ pub fn layout(i: &Input) -> Layout {
         if visible(c, x, col.w) { push(&mut out, R::new(x, stack_y, col.w - GAP, stack_h), Hit::Stack(Some(c)), reg(c, Region::Grid, Region::Main)); }
     }
     push(&mut out, R::new(main_x, stack_y, main_w, stack_h), Hit::Stack(None), Region::Main);
+    if spare { push(&mut out, R::new(spare_x, stack_y, spare_w, stack_h), Hit::Spare, Region::Grid); }
 
     // Slots, scenes, the Add Scene row, and the fill below it.
     for r in 0..=i.scenes {
@@ -251,6 +259,7 @@ pub fn layout(i: &Input) -> Layout {
         push(&mut out, R::new(x, y, col.w - GAP, STOP_H), hit, reg(c, Region::Mixer, Region::MainMixer));
     }
     push(&mut out, R::new(main_x, y, main_w, STOP_H), Hit::StopAll, Region::MainMixer);
+    if spare { push(&mut out, R::new(spare_x, y, spare_w, STOP_H), Hit::SpareStop, Region::Mixer); }
     y += STOP_H;
     let top = y;
     let sh = out.mixer_h - STRIP_PAD_TOP - STRIP_PAD_BOTTOM;
@@ -291,6 +300,8 @@ pub enum Part {
     Name,
     /// The sends box around the knobs (the wheel scrolls it when it holds more rows than it shows).
     Sends,
+    /// A MIDI track with no instrument (Live): in the meter's place, the notes it plays, by velocity.
+    Notes,
 }
 
 /// A strip's rows (Leo 2026-12-04, "unaligned and still big", "can be much smaller", "too big … especially font sizes
@@ -308,9 +319,11 @@ const IN: f32 = 4.0; // a strip's inset at the top, the sides and between its gr
 
 /// What a strip shows, for `strip_parts`. `sends`: this strip's knobs (a track's: one per return; 0 for a return, a VCA,
 /// Main); `returns`: the song's returns, which size the sends box on every strip so the rows below line up; `scroll`:
-/// the sends box's first row (one for every strip, scrolled with the wheel when it holds more rows than it shows).
+/// the sends box's first row (one for every strip, scrolled with the wheel when it holds more rows than it shows);
+/// `notes`: a MIDI track with no instrument, which plays no sound (Live; Leo 2026-12-04, pin 68, option 1): no fader,
+/// pan or sends, a note meter in the meter's place; its buttons keep their rows.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
-pub struct Spec { pub compact: bool, pub track: bool, pub io: bool, pub sends: usize, pub returns: usize, pub pan: bool, pub arm: bool, pub scroll: usize }
+pub struct Spec { pub compact: bool, pub track: bool, pub io: bool, pub sends: usize, pub returns: usize, pub pan: bool, pub arm: bool, pub scroll: usize, pub notes: bool }
 
 /// Rows of send knobs `returns` returns need.
 pub fn send_rows(returns: usize) -> usize { returns.div_ceil(SENDS_PER_ROW) }
@@ -329,7 +342,8 @@ pub fn sends_max_scroll(h: f32, returns: usize) -> usize { send_rows(returns).sa
 
 /// The parts of a strip `r` (Live-style tall strip, or the compact boxes).
 pub fn strip_parts(r: R, sp: &Spec) -> Vec<(R, Part)> {
-    let Spec { compact, track, io, sends, returns, pan, arm, scroll } = *sp;
+    let Spec { compact, track, io, sends, returns, pan, arm, scroll, notes } = *sp;
+    let (sends, pan) = if notes { (0, false) } else { (sends, pan) };
     let mut out = vec![];
     let step = ROW + ROW_GAP;
     if compact {
@@ -340,14 +354,14 @@ pub fn strip_parts(r: R, sp: &Spec) -> Vec<(R, Part)> {
         let mut i = 0;
         if track { out.push((cell(0), Part::Activator)); out.push((cell(1), Part::Solo)); } else { out.push((R::new(inner.x, inner.y, inner.w, ROW), Part::Name)); }
         i += 2;
-        out.push((cell(i), Part::Volume));
+        if !notes { out.push((cell(i), Part::Volume)); }
         if pan { out.push((cell(i + 1), Part::Pan)); }
         i += 2;
         if io { let c = cell(i); out.push((R::new(c.x, c.y, inner.w, ROW), Part::Output)); i += 2; }
         if !track { out.push((cell(i), Part::Mono)); out.push((cell(i + 1), Part::Bypass)); i += 2; }
         if arm { out.push((cell(i), Part::Arm)); i += 1; }
         for s in 0..sends { out.push((cell(i + s), Part::Send(s))); }
-        out.push((R::new(r.x + r.w - IN - 7.0, r.y + IN, 7.0, r.h - 2.0 * IN), Part::Fader));
+        out.push((R::new(r.x + r.w - IN - 7.0, r.y + IN, 7.0, r.h - 2.0 * IN), if notes { Part::Notes } else { Part::Fader }));
         return out.into_iter().filter(|(b, _)| b.y + b.h <= r.y + r.h).collect();
     }
     let inner = r.inset(IN, IN, IN, IN);
@@ -388,8 +402,10 @@ pub fn strip_parts(r: R, sp: &Spec) -> Vec<(R, Part)> {
     }
     let bottom = inner.y + inner.h;
     let colw = if r.w < 100.0 { 30.0 } else { 52.0 };
-    out.push((R::new(inner.x, y, colw, ROW), Part::Peak));
-    out.push((R::new(inner.x, y + step, colw, ROW), Part::Volume));
+    if !notes {
+        out.push((R::new(inner.x, y, colw, ROW), Part::Peak));
+        out.push((R::new(inner.x, y + step, colw, ROW), Part::Volume));
+    }
     // From the bottom up: S, the activator (or Main's name), pan.
     let mut b = bottom;
     if track {
@@ -408,7 +424,7 @@ pub fn strip_parts(r: R, sp: &Spec) -> Vec<(R, Part)> {
         out.push((R::new(inner.x + (colw - KNOB) / 2.0, b, KNOB, KNOB), Part::Pan));
     }
     let fg = IN;
-    out.push((R::new(inner.x + colw + fg, y, inner.w - colw - fg, (fader_bottom - y).max(0.0)), Part::Fader));
+    out.push((R::new(inner.x + colw + fg, y, inner.w - colw - fg, (fader_bottom - y).max(0.0)), if notes { Part::Notes } else { Part::Fader }));
     out.into_iter().filter(|(p, _)| p.y >= r.y && p.y + p.h <= r.y + r.h + 0.5).collect()
 }
 
@@ -432,7 +448,7 @@ mod tests {
     }
     /// A strip's spec in a song with `sends` returns (2 when the strip itself has none).
     fn sp(compact: bool, track: bool, io: bool, sends: usize, pan: bool, arm: bool) -> Spec {
-        Spec { compact, track, io, sends, returns: sends.max(2), pan, arm, scroll: 0 }
+        Spec { compact, track, io, sends, returns: sends.max(2), pan, arm, scroll: 0, notes: false }
     }
     fn find(l: &Layout, h: Hit) -> R { l.items.iter().find(|i| i.hit == h).unwrap_or_else(|| panic!("{h:?} missing")).r }
 
@@ -502,7 +518,7 @@ mod tests {
             assert_eq!((main.x, main.w), (1200.0 - PAD - main_w, main_w));
             let rb = find(&l, Hit::Strip(Some(41), false));
             let ra = find(&l, Hit::Strip(Some(40), false));
-            assert_eq!(rb.x + rb.w + SEP, main.x); // the returns sit just left of Main, SEP apart
+            assert_eq!(rb.x + rb.w, main.x); // the returns touch Main: one box (pin 85)
             assert_eq!(ra.x + ra.w, rb.x);
             assert_eq!(rb.w, 100.0);
             // A return's left edge sizes it (the fixed block grows to the left), Main's too.
@@ -515,12 +531,20 @@ mod tests {
             let rest = l.items.iter().filter(|i| i.hit == Hit::Rest).count();
             assert!(rest >= 3, "{rest} rest items");
             assert!(l.items.iter().any(|i| i.hit == Hit::Rest && i.r.x == main.x));
-            // Three panels (tracks, returns, Main), apart: the page shows between them.
+            // Two panels (tracks; returns with Main), apart: the page shows between them.
             let p: Vec<R> = l.items.iter().filter(|i| i.hit == Hit::Panel).map(|i| i.r).collect();
-            assert_eq!(p.len(), 3);
-            assert!(p[0].x + p[0].w < p[1].x && p[1].x + p[1].w < p[2].x);
-            assert!(p[1].x <= ra.x && p[1].x + p[1].w >= rb.x + rb.w && p[2].x <= main.x && p[2].y == 0.0);
-            assert!(p[2].y + p[2].h >= main.y + main.h);
+            assert_eq!(p.len(), 2);
+            assert!(p[0].x + p[0].w < p[1].x);
+            assert!(p[1].x <= ra.x && p[1].x + p[1].w >= main.x + main.w && p[1].y == 0.0);
+            assert!(p[1].y + p[1].h >= main.y + main.h);
+            // The spare room between the boxes holds the empty grid when the tracks leave some (pin 84), SEP − BOX_IN of
+            // page from each box.
+            if let Some(sp) = l.items.iter().find(|i| i.hit == Hit::Spare) {
+                assert_eq!(sp.r.x + sp.r.w + SEP - BOX_IN, p[1].x);
+                assert!(sp.r.x - (p[0].x + p[0].w) >= SEP - BOX_IN - 0.01);
+                let foot = find(&l, Hit::SpareStop);
+                assert_eq!((foot.x, foot.w, foot.y), (sp.r.x, sp.r.w, sp.r.y + sp.r.h));
+            }
             // "+ return" sits left of the first return, SEP from it, on the head row; "+ track" after the last track.
             let add = find(&l, Hit::AddReturn);
             assert_eq!(add.x + add.w + SEP, ra.x);
@@ -528,6 +552,37 @@ mod tests {
             // Each column's slots stand in one box behind them.
             assert!(l.items.iter().filter(|i| matches!(i.hit, Hit::Stack(_))).count() >= 3);
         }
+    }
+
+    #[test]
+    fn a_midi_track_with_no_instrument_shows_its_notes_not_a_fader() {
+        let r = R::new(0.0, 0.0, COL, 289.0);
+        let full = strip_parts(r, &sp(false, true, true, 2, true, true));
+        let bare = strip_parts(r, &Spec { notes: true, ..sp(false, true, true, 2, true, true) });
+        let get = |p: &[(R, Part)], x: Part| p.iter().find(|(_, k)| *k == x).map(|(b, _)| *b);
+        for gone in [Part::Fader, Part::Volume, Part::Peak, Part::Pan, Part::Sends, Part::Send(0)] { assert!(get(&bare, gone).is_none(), "{gone:?}"); }
+        // The note meter takes the meter's place; the buttons and In/Out keep their rows.
+        assert_eq!(get(&bare, Part::Notes), get(&full, Part::Fader));
+        for keep in [Part::Input, Part::Output, Part::Activator, Part::Solo, Part::Arm] { assert_eq!(get(&bare, keep), get(&full, keep), "{keep:?}"); }
+        let compact = strip_parts(R::new(0.0, 0.0, COL, 150.0), &Spec { notes: true, ..sp(true, true, true, 2, true, true) });
+        assert!(get(&compact, Part::Notes).is_some() && get(&compact, Part::Volume).is_none() && get(&compact, Part::Fader).is_none());
+    }
+
+    #[test]
+    fn the_room_between_the_boxes_holds_the_empty_grid() {
+        let mut c = cols(2);
+        c.push(Col { id: "ra".into(), ret: true, holds_clips: false, w: COL });
+        let l = layout(&Input { add_return: true, ..input(1200.0, 700.0, &c, 3, (0.0, 0.0)) });
+        let p: Vec<R> = l.items.iter().filter(|i| i.hit == Hit::Panel).map(|i| i.r).collect();
+        let sp = find(&l, Hit::Spare);
+        assert_eq!(sp.x - (p[0].x + p[0].w), SEP - BOX_IN);
+        assert_eq!(p[1].x - (sp.x + sp.w), SEP - BOX_IN);
+        assert_eq!(sp.y, find(&l, Hit::Stack(Some(0))).y);
+        let foot = find(&l, Hit::SpareStop);
+        assert_eq!(foot.y, find(&l, Hit::Stop(0)).y);
+        assert_eq!(foot.y + foot.h, find(&l, Hit::Strip(Some(0), false)).y);
+        // "+ track" and "+ return" stay on the head row above it.
+        assert!(find(&l, Hit::AddTrack).y + PILL_H <= HEAD_H && find(&l, Hit::AddReturn).y + PILL_H <= HEAD_H);
     }
 
     #[test]

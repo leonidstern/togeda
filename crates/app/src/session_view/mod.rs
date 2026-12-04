@@ -140,7 +140,9 @@ pub fn columns(song: &Song, selected: &[String], mix: &Mix) -> Vec<ColView> {
 }
 #[allow(clippy::too_many_arguments)]
 fn col_of(song: &Song, t: &project::types::Track, label: String, name: String, ret: bool, selected: &[String], mix: &Mix, name_of: &dyn Fn(&str) -> Option<String>) -> ColView {
-    let output = match mixer::route_to(song, &t.id) { None => "Main".to_string(), Some(o) => name_of(&o).unwrap_or_else(|| "Main".into()) };
+    // A MIDI track with no instrument plays to a MIDI port, not an audio bus (Live): none until one is picked.
+    let bare_midi = t.midi && !ret && t.fx.is_empty();
+    let output = if bare_midi { "none".to_string() } else { match mixer::route_to(song, &t.id) { None => "Main".to_string(), Some(o) => name_of(&o).unwrap_or_else(|| "Main".into()) } };
     let input = match t.input.as_deref() { None => "None".to_string(), Some("mic") => "Microphone".into(), Some(i) if i.starts_with("hw:") => format!("In {}", i[3..].parse::<usize>().map_or("1-2".into(), |n| format!("{}-{}", n * 2 + 1, n * 2 + 2))), Some(i) => name_of(i).unwrap_or_else(|| "None".into()) };
     ColView {
         id: t.id.clone(), name, label, color: project::PALETTE[t.color.rem_euclid(12) as usize], ret,
@@ -280,7 +282,16 @@ impl SessionView {
             clips.insert((ci, si), ClipView { id: c.id.clone(), name: c.name.clone(), notes, wave });
         }
         let pos = mix.transport.pos;
-        let play = cols.iter().enumerate().map(|(i, c)| (i, mix.launcher.state(&c.id, pos))).collect();
+        let play: HashMap<usize, editor_core::session_view::launcher::TrackState> = cols.iter().enumerate().map(|(i, c)| (i, mix.launcher.state(&c.id, pos))).collect();
+        // The note meter's notes: what the playing clip sounds at its loop position (a MIDI track with no instrument).
+        let notes_on = cols.iter().enumerate().filter(|(_, c)| c.midi && c.instrument.is_none() && !c.ret).filter_map(|(i, _)| {
+            let id = play.get(&i)?.playing.as_ref()?;
+            let c = song.session.clips.iter().find(|c| &c.id == id)?;
+            let fpt = 60.0 / 120.0 / 960.0 * song.rate.max(1.0);
+            let (a, len) = (c.o / fpt, c.len.max(1.0));
+            let at = a + play[&i].phase * len;
+            Some((i, c.notes.as_ref()?.iter().filter(|n| !n.off && n.t <= at && at < n.t + n.d).map(|n| n.v as f32 / 127.0).collect()))
+        }).collect();
         let mut ids: Vec<String> = cols.iter().map(|c| c.id.clone()).collect();
         ids.push(mixer::MAIN_ID.into());
         let focus = self.slot.as_ref().and_then(|(t, s)| {
@@ -296,7 +307,7 @@ impl SessionView {
             selected: self.sel.iter().cloned().collect(),
             focus, drop: self.drop, overriding: mix.launcher.overriding(),
             editable: self.editable(cx),
-            armed: mix.armed.clone(), mono: mix.mono, bypass: mix.bypass, sends_scroll: self.sends_scroll,
+            armed: mix.armed.clone(), mono: mix.mono, bypass: mix.bypass, sends_scroll: self.sends_scroll, notes_on,
             t: self.opened.elapsed().as_secs_f32(),
             cols, scenes, clips, play,
         }
@@ -346,7 +357,7 @@ impl SessionView {
             Hit::Slot(c, None) => words::grid(&words::Spot::NewSceneSlot { track: name(c) }),
             Hit::Fill(c) => words::grid(&words::Spot::Slot { track: name(c), clip: None, midi: cols.get(c).is_some_and(|c| c.midi) }),
             Hit::Blank(c) => words::grid(&words::Spot::Blank { track: name(c) }),
-            Hit::Rest | Hit::Panel | Hit::Stack(_) | Hit::StopRow(_) => String::new(),
+            Hit::Rest | Hit::Panel | Hit::Spare | Hit::SpareStop | Hit::Stack(_) | Hit::StopRow(_) => String::new(),
             Hit::Scene(i) => words::grid(&words::Spot::Scene { name: song.session.scenes.get(i).map_or("", |s| s.name.as_str()) }),
             Hit::AddScene => words::grid(&words::Spot::AddScene),
             Hit::Stop(c) if x >= it.r.x + it.r.w - ARR_W => words::grid(&words::Spot::Arrangement { track: Some(name(c)), off: cols.get(c).is_some_and(|c| c.off_arr) }),
@@ -500,7 +511,7 @@ impl SessionView {
                 }
             }
             Hit::Slot(c, scene) => self.slot_down(&song, &cols, c, scene, it.r, x, y, m, cx),
-            Hit::Fill(_) | Hit::Blank(_) | Hit::Rest | Hit::Panel | Hit::Stack(_) | Hit::StopRow(_) => { self.sel.clear(); self.slot = None; }
+            Hit::Fill(_) | Hit::Blank(_) | Hit::Rest | Hit::Panel | Hit::Spare | Hit::SpareStop | Hit::Stack(_) | Hit::StopRow(_) => { self.sel.clear(); self.slot = None; }
             Hit::Scene(i) if dbl && x >= it.r.x + 22.0 => {
                 let sc = &song.session.scenes[i];
                 self.start_naming(Naming::Scene(sc.id.clone()), it.r, &sc.name, window, cx);
@@ -615,7 +626,7 @@ impl SessionView {
                 }
             }
             Part::Peak => { self.mix.update(cx, |mx, _| mx.reset_peak(&id)); }
-            Part::Sends => return, // the box itself: only the wheel scrolls it
+            Part::Sends | Part::Notes => return, // the sends box itself (only the wheel scrolls it); the note meter
             Part::Volume | Part::Fader => {
                 if reset {
                     let ids = if col.is_some() { mixer::targets(song, &id, &self.doc.read(cx).selected_tracks(), true) } else { vec![id.clone()] };
@@ -726,6 +737,12 @@ impl SessionView {
                 let on = now.as_deref() == Some(t.as_str());
                 items.push(MenuItem::new(name, pick(Some(t))).checked(on));
             }
+        } else if mixer::track(&song, &id).is_some_and(|t| t.midi && t.fx.is_empty()) {
+            // A MIDI track with no instrument (Live): its notes go to a MIDI port and channel. The song keeps no
+            // per-track MIDI output yet, so only None is real; the ports list here once the app hands them over.
+            items.push(MenuItem::new("None", |_, _| {}).checked(true));
+            items.push(MenuItem::Divider);
+            items.push(MenuItem::new("No MIDI output ports", |_, _| {}).disabled(true));
         } else {
             let now = mixer::route_to(&song, &id);
             let pick = |to: Option<String>| { let (doc, id) = (doc.clone(), id.clone()); move |_: &mut Window, cx: &mut gpui::App| mixer::write_output(&doc, &id, to.as_deref(), cx) };

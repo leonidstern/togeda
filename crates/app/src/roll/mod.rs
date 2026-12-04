@@ -1545,9 +1545,11 @@ impl RollView {
 
 impl RollView {
     /// The lane corner's field (lane corner pick 1), under the keys on the first lane's middle line: the selected
-    /// notes' value there, "–" where they differ, empty with none selected. None on a controller lane.
+    /// notes' value there, "–" where they differ. None on a controller lane or with no note selected.
     fn corner(&mut self, d: &ClipData, window: &mut Window, cx: &mut Context<Self>) -> Option<gpui::Div> {
         let Some(Shown::Note(lane)) = self.prefs.lanes.first().cloned() else { return None };
+        // with nothing selected the field is left out and the middle label shows (Leo 2026-12-04, "what is this grey square")
+        if self.sel.is_empty() && self.held_value().is_none() { return None; }
         let text = match self.held_value() { Some((_, v)) => v, None => corner_words(lane, d.notes.iter().filter(|n| self.sel.contains(&n.id))) };
         let e = self.lane_field.clone();
         if !e.read(cx).focus_handle(cx).is_focused(window) && e.read(cx).text() != text { e.update(cx, |e, cx| e.set_text(text, cx)); }
