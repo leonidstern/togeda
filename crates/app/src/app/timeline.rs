@@ -876,6 +876,7 @@ impl Timeline {
         let mut data = data_of(tl, session::offsets_of(&song), false, self.data.peaks.clone(), &self.takes_shown, &self.closed_groups, &mine, &autos, &crate::inserts::counts(&song));
         data.samples = self.data.samples.clone(); // the files' samples stay: an edit doesn't change them
         data.tags = crate::offers::tags(&song);
+        data.open = Mutex::new(self.data.open.lock().unwrap().clone());
         self.data = Arc::new(data);
         self.refresh_pins(cx);
         // Only a save problem, Undo or Redo is a message: an edit's own name stays in Edit › Undo and History, never a toast on each
@@ -1540,6 +1541,7 @@ impl Timeline {
         let mut data = data_of(d.project.clone(), d.offsets.clone(), d.synth, d.peaks.clone(), &self.takes_shown, &self.closed_groups, &mine, &autos, &d.fx);
         data.samples = d.samples.clone();
         data.tags = d.tags.clone();
+        data.open = Mutex::new(d.open.lock().unwrap().clone());
         data.heads = Mutex::new(d.heads.lock().unwrap().clone());
         data.painted = Mutex::new(d.painted.lock().unwrap().clone());
         self.data = Arc::new(data);

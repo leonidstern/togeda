@@ -125,6 +125,8 @@ pub struct Data {
     pub fx: HashMap<String, usize>,
     /// "2 of 4" on a clip's name bar when other sounds are offered for it (sound options), by clip id.
     pub tags: HashMap<String, String>,
+    /// The clip the Detail View shows (the thread, pick 11): its name bar turns inside out.
+    pub open: Mutex<Option<String>>,
 }
 
 /// What the painter adds over the project: the selection and where a drag would drop.

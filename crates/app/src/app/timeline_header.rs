@@ -90,6 +90,7 @@ impl Timeline {
             mute: t.mute,
             solo: self.mix.read(cx).solo.contains(id),
             sel: false,
+            status: header::status(doc.read(cx).agent.held.tracks.get(id).map(String::as_str)),
             // The header's Output and Input choosers, as the right-click menu offers them (none on a VCA; no Input on
             // a MIDI track, a group or a return).
             output: (!t.vca && t.kind != "return").then(|| mixer::io_word(song, id, false)),

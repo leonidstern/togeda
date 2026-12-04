@@ -4,10 +4,18 @@
 //! a note sits at `n.t + shift` on the timeline (`shift` = the clip's start minus where its source begins).
 use project::types::Note;
 
-pub const RULER: f32 = 24.0;
+/// The arrangement's one-row ruler (Leo 2026-12-04, roll pick 1: 18 pt, was 24).
+pub const RULER: f32 = 18.0;
 pub const KEYS: f32 = 44.0;
-/// The bar over the lanes (their buttons; its free part sizes them).
+/// The keys column on a drum track, wide enough for pad names (pick 7).
+pub const PAD_KEYS: f32 = 76.0;
+/// The lanes' bar on the roll's bottom edge (their tabs and readout; Leo 2026-12-04, roll pick 4: at the foot, so it
+/// never moves when the lanes are sized).
 pub const LANE_BAR: f32 = 20.0;
+/// Px over the line between the notes and the lanes that size the lanes (drag up: taller).
+pub const LANE_EDGE: f32 = 3.0;
+/// Under this height the roll is short (pick 8): the lanes close to their bar, the notes take the room.
+pub const SHORT: f32 = 220.0;
 /// Px of a note's ends that change its length or start.
 pub const EDGE: f32 = 5.0;
 pub const ROW_MIN: f32 = 6.0;
@@ -69,6 +77,15 @@ pub fn rows_list(fold: Fold, notes: &[Note], scale: Option<&Scale>) -> Vec<u8> {
     }
 }
 
+/// A drum clip's rows (pick 7): the kit's pads and every pitch a note is on, top to bottom by key; the pads' names
+/// are what the keys say.
+pub fn pad_rows(pads: &std::collections::BTreeMap<i64, String>, notes: &[Note]) -> Vec<u8> {
+    let mut v: Vec<u8> = pads.keys().map(|p| (*p).clamp(0, 127) as u8).chain(notes.iter().map(|n| n.p.clamp(0, 127) as u8)).collect();
+    v.sort_unstable_by(|a, b| b.cmp(a));
+    v.dedup();
+    v
+}
+
 /// The roll's geometry for one frame.
 #[derive(Clone, Debug, Default)]
 pub struct Geom {
@@ -86,24 +103,28 @@ pub struct Geom {
     pub lanes: usize,
     /// Timeline tick of source tick 0.
     pub shift: f64,
+    /// The keys column's width: KEYS, or PAD_KEYS on a drum track (pick 7); 0 reads as KEYS.
+    pub keys: f32,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub enum Region { Ruler, Keys, Grid, LaneBar, Lane(usize), LaneName(usize), Corner, Out }
+pub enum Region { Ruler, Keys, Grid, LaneEdge, LaneBar, Lane(usize), LaneName(usize), Corner, Out }
 
 /// Which part of a note a point is on.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Part { Move, Len, Start }
 
 impl Geom {
+    /// The keys column's width.
+    pub fn kw(&self) -> f32 { if self.keys > 0.0 { self.keys } else { KEYS } }
     /// The lanes' height together.
-    pub fn lanes_h(&self) -> f32 { if self.lanes == 0 { 0.0 } else { self.lanes as f32 * (self.lane_h + 1.0) - 1.0 } }
+    pub fn lanes_h(&self) -> f32 { if self.lanes == 0 { 0.0 } else { self.lanes as f32 * (self.lane_h + 1.0) } }
     pub fn grid_bottom(&self) -> f32 { self.h - self.lanes_h() - LANE_BAR }
-    pub fn grid_w(&self) -> f32 { (self.w - KEYS).max(1.0) }
+    pub fn grid_w(&self) -> f32 { (self.w - self.kw()).max(1.0) }
     /// Rows that fit.
     pub fn rows(&self) -> usize { (((self.grid_bottom() - RULER) / self.row).floor() as usize).max(1) }
-    pub fn x(&self, tick: f64) -> f32 { KEYS + ((tick - self.v0) * self.ppt) as f32 }
-    pub fn tick(&self, x: f32) -> f64 { self.v0 + (x - KEYS) as f64 / self.ppt }
+    pub fn x(&self, tick: f64) -> f32 { self.kw() + ((tick - self.v0) * self.ppt) as f32 }
+    pub fn tick(&self, x: f32) -> f64 { self.v0 + (x - self.kw()) as f64 / self.ppt }
     /// Top of a pitch's row (None: folded away).
     pub fn y(&self, p: i64) -> Option<f32> {
         let i = self.list.iter().position(|q| *q as i64 == p)?;
@@ -119,16 +140,19 @@ impl Geom {
         self.list.iter().position(|q| *q as i64 == p).unwrap_or_else(|| self.list.iter().enumerate().min_by_key(|(_, q)| (**q as i64 - p).abs()).map_or(0, |(i, _)| i))
     }
     pub fn max_top(&self) -> usize { self.list.len().saturating_sub(self.rows()) }
-    /// Top of lane `i`.
-    pub fn lane_y(&self, i: usize) -> f32 { self.grid_bottom() + LANE_BAR + i as f32 * (self.lane_h + 1.0) }
+    /// Top of lane `i` (the lanes sit between the notes and the bar).
+    pub fn lane_y(&self, i: usize) -> f32 { self.grid_bottom() + 1.0 + i as f32 * (self.lane_h + 1.0) }
+    /// Top of the lanes' bar: always the roll's foot.
+    pub fn bar_y(&self) -> f32 { self.h - LANE_BAR }
     pub fn region(&self, x: f32, y: f32) -> Region {
         if x < 0.0 || y < 0.0 || x >= self.w || y >= self.h { return Region::Out; }
-        if y < RULER { return if x < KEYS { Region::Corner } else { Region::Ruler }; }
-        if y < self.grid_bottom() { return if x < KEYS { Region::Keys } else { Region::Grid }; }
-        if y < self.lane_y(0) { return Region::LaneBar; }
+        if y < RULER { return if x < self.kw() { Region::Corner } else { Region::Ruler }; }
+        if y >= self.bar_y() { return Region::LaneBar; }
+        if self.lanes > 0 && (y - self.grid_bottom()).abs() <= LANE_EDGE { return Region::LaneEdge; }
+        if y < self.grid_bottom() { return if x < self.kw() { Region::Keys } else { Region::Grid }; }
         let i = ((y - self.lane_y(0)) / (self.lane_h + 1.0)).floor() as usize;
-        if i >= self.lanes || y >= self.lane_y(i) + self.lane_h { return Region::Out; }
-        if x >= KEYS { Region::Lane(i) } else { Region::LaneName(i) }
+        if self.lanes == 0 || i >= self.lanes || y < self.lane_y(0) || y >= self.lane_y(i) + self.lane_h { return Region::Out; }
+        if x >= self.kw() { Region::Lane(i) } else { Region::LaneName(i) }
     }
     /// The note under a point and which part of it (its ends change length and start, from 15 px wide). Later notes on top.
     pub fn hit_note(&self, notes: &[Note], x: f32, y: f32) -> Option<(usize, Part)> {
@@ -164,18 +188,27 @@ pub fn clamp_row(r: f32) -> f32 { r.round().clamp(ROW_MIN, ROW_MAX) }
 /// height is what the person asked for; a second lane or a shorter view shows less of it.
 /// The lanes' bar's top in a roll `h` px tall, with `n` lanes of `pref` px asked for (the canvas's own sums: the
 /// lanes as clamped, a px between them, the bar over them).
-pub fn bar_top(h: f32, pref: f32, row: f32, n: usize) -> f32 {
-    let lanes = if n == 0 { 0.0 } else { n as f32 * (clamp_lane(pref, h, row, n) + 1.0) - 1.0 };
-    h - lanes - LANE_BAR
-}
+pub fn bar_top(h: f32, _pref: f32, _row: f32, _n: usize) -> f32 { h - LANE_BAR }
+/// How many lanes a roll `h` px tall shows of the `n` picked: none while it is short (pick 8, the bar stays).
+pub fn lanes_shown(h: f32, n: usize) -> usize { if h < SHORT { 0 } else { n } }
 
 pub fn clamp_lane(l: f32, h: f32, row: f32, n: usize) -> f32 {
     let n = n.max(1) as f32;
-    let free = h - RULER - LANE_BAR - (n - 1.0);
+    let free = h - RULER - LANE_BAR - n;
     // The notes keep 8 rows, or half the room of a short roll: a short Detail View shrinks the lanes under LANE_MIN
     // rather than leave no notes to see.
     let keep = (8.0 * row).min(free / 2.0);
     l.max(LANE_MIN).min(((free - keep) / n).floor().max(0.0))
+}
+
+#[cfg(test)]
+mod pad_tests {
+    #[test]
+    fn a_drum_clip_shows_its_pads_and_the_pitches_its_notes_are_on_highest_first() {
+        let pads = std::collections::BTreeMap::from([(36, "Kick".to_string()), (38, "Snare".to_string())]);
+        let n = |p: i64| project::types::Note { id: p.to_string(), p, t: 0.0, d: 1.0, v: 100, lk: false, c: None, r: None, off: false, op: None };
+        assert_eq!(super::pad_rows(&pads, &[n(42), n(36)]), vec![42, 38, 36]);
+    }
 }
 
 #[cfg(test)]
@@ -196,7 +229,7 @@ mod tests {
     use super::*;
 
     fn note(id: &str, p: i64, t: f64, d: f64) -> Note { Note { id: id.into(), p, t, d, v: 100, lk: false, c: None, r: None, off: false, op: None } }
-    fn geom() -> Geom { Geom { w: 444.0, h: 300.0, row: 10.0, v0: 0.0, ppt: 0.1, list: (0..=127u8).rev().collect(), top: 127 - 72, lane_h: 52.0, lanes: 1, shift: 0.0 } }
+    fn geom() -> Geom { Geom { w: 444.0, h: 300.0, row: 10.0, v0: 0.0, ppt: 0.1, list: (0..=127u8).rev().collect(), top: 127 - 72, lane_h: 52.0, lanes: 1, shift: 0.0, keys: 0.0 } }
 
     #[test]
     fn names_follow_live_c3_is_60() {
@@ -220,8 +253,8 @@ mod tests {
         assert_eq!(g.pitch_at(RULER + 25.0), 70);
         assert_eq!(g.pitch_at(RULER - 5.0), 73, "scrolled rows above are still rows");
         assert_eq!(g.pitch_at(-5000.0), 127, "clamped to the rows there are");
-        assert_eq!(g.grid_bottom(), 300.0 - 52.0 - LANE_BAR);
-        assert_eq!(g.rows(), ((228.0 - RULER) / 10.0) as usize);
+        assert_eq!(g.grid_bottom(), 300.0 - 53.0 - LANE_BAR);
+        assert_eq!(g.rows(), ((227.0 - RULER) / 10.0) as usize);
     }
 
     #[test]
@@ -231,13 +264,16 @@ mod tests {
         assert_eq!(g.region(100.0, 5.0), Region::Ruler);
         assert_eq!(g.region(10.0, 100.0), Region::Keys);
         assert_eq!(g.region(100.0, 100.0), Region::Grid);
-        assert_eq!(g.region(100.0, g.grid_bottom() + 3.0), Region::LaneBar);
-        assert_eq!(g.region(100.0, g.lane_y(0) + 3.0), Region::Lane(0));
-        assert_eq!(g.region(10.0, g.lane_y(0) + 3.0), Region::LaneName(0), "under the keys: the lane's name");
+        assert_eq!(g.region(100.0, g.grid_bottom()), Region::LaneEdge, "the line over the lanes sizes them");
+        assert_eq!(g.region(100.0, g.lane_y(0) + 8.0), Region::Lane(0));
+        assert_eq!(g.region(10.0, g.lane_y(0) + 8.0), Region::LaneName(0), "under the keys: the lane's name");
+        assert_eq!(g.region(100.0, g.h - 3.0), Region::LaneBar, "the bar is the roll's foot");
         assert_eq!(g.region(500.0, 10.0), Region::Out);
         let mut none = geom();
         none.lanes = 0;
-        assert_eq!(none.region(100.0, none.grid_bottom() + LANE_BAR + 2.0), Region::Out);
+        assert_eq!(none.grid_bottom(), none.bar_y(), "no lanes: the notes reach the bar");
+        assert_eq!(none.region(100.0, none.bar_y() - 2.0), Region::Grid, "no edge to size without lanes");
+        assert_eq!(none.region(100.0, none.bar_y() + 2.0), Region::LaneBar);
     }
 
     #[test]
@@ -298,23 +334,30 @@ mod tests {
         assert_eq!(clamp_row(99.0), 48.0);
         assert_eq!(clamp_row(10.4), 10.0);
         assert_eq!(clamp_lane(10.0, 400.0, 10.0, 1), 30.0);
-        assert_eq!(clamp_lane(500.0, 300.0, 10.0, 1), 300.0 - RULER - LANE_BAR - 80.0);
-        assert_eq!(clamp_lane(500.0, 300.0, 10.0, 2), ((300.0 - RULER - LANE_BAR - 80.0 - 1.0) / 2.0f32).floor());
+        assert_eq!(clamp_lane(500.0, 300.0, 10.0, 1), 300.0 - RULER - LANE_BAR - 1.0 - 80.0);
+        assert_eq!(clamp_lane(500.0, 300.0, 10.0, 2), ((300.0 - RULER - LANE_BAR - 2.0 - 80.0) / 2.0f32).floor());
     }
 
     #[test]
-    fn the_lanes_bar_sits_on_the_grids_edge_at_every_height_even_where_a_short_roll_squeezes_the_lanes() {
+    fn the_lanes_bar_is_the_rolls_foot_at_every_height_and_the_lanes_sit_on_it() {
         use super::*;
-        // The bar is placed from the roll's height in the same frame; the canvas's grid must end where it starts. At
-        // 200 px the lanes are squeezed (they depend on the height), where a bar from the last frame's height wobbled.
         for n in 0..=2 {
             for h in [90.0, 160.0, 200.0, 240.0, 300.0, 600.0] {
                 let lane_h = clamp_lane(LANE_DEFAULT * 2.0, h, ROW_DEFAULT, n);
-                let g = Geom { w: 800.0, h, row: ROW_DEFAULT, v0: 0.0, ppt: 0.1, list: vec![], top: 0, lane_h, lanes: n, shift: 0.0 };
-                assert_eq!(bar_top(h, LANE_DEFAULT * 2.0, ROW_DEFAULT, n), g.grid_bottom(), "{n} lanes, {h} px");
+                let g = Geom { w: 800.0, h, row: ROW_DEFAULT, v0: 0.0, ppt: 0.1, list: vec![], top: 0, lane_h, lanes: n, shift: 0.0, keys: 0.0 };
+                assert_eq!(bar_top(h, LANE_DEFAULT * 2.0, ROW_DEFAULT, n), g.bar_y(), "{n} lanes, {h} px");
+                assert_eq!(g.grid_bottom() + g.lanes_h(), g.bar_y(), "{n} lanes, {h} px: the lanes end on the bar");
             }
         }
         assert!(clamp_lane(LANE_DEFAULT * 2.0, 200.0, ROW_DEFAULT, 1) < LANE_DEFAULT * 2.0, "200 px squeezes the lane");
+    }
+
+    #[test]
+    fn a_short_roll_closes_its_lanes_to_the_bar() {
+        use super::*;
+        assert_eq!(lanes_shown(SHORT - 1.0, 2), 0);
+        assert_eq!(lanes_shown(SHORT, 1), 1);
+        assert_eq!(lanes_shown(600.0, 2), 2);
     }
 
     #[test]
@@ -340,7 +383,7 @@ mod tests {
         // Two lanes: the grid gives up the second one's room, the second sits 1 px under the first.
         let mut two = geom();
         two.lanes = 2;
-        assert_eq!(two.grid_bottom(), 300.0 - 105.0 - LANE_BAR);
+        assert_eq!(two.grid_bottom(), 300.0 - 106.0 - LANE_BAR);
         assert_eq!(two.lane_y(1), two.lane_y(0) + 53.0);
         assert_eq!(two.region(100.0, two.lane_y(1) + 3.0), Region::Lane(1));
         assert_eq!(two.region(100.0, two.lane_y(0) + 52.5), Region::Out, "the line between them");

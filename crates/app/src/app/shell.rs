@@ -201,6 +201,9 @@ impl Shell {
                 crate::panels::detail::BarEvent::Reverse => this.timeline.update(cx, |t, cx| { t.reverse_clips(cx); cx.notify() }),
             }).detach();
             cx.observe(d, |_, _, cx| cx.notify()).detach();
+            // The roll and the Clip View draw the bar's ends in their one row (pick 1).
+            if let Some(r) = &roll { let d = d.clone(); r.update(cx, |r, cx| r.set_bar(d, cx)); }
+            if let Some(v) = &clip_view { let d = d.clone(); v.update(cx, |v, cx| v.set_bar(d, cx)); }
         }
         // Bring Back Tracks… asks for the window's sheet.
         if let Some(d) = &doc {
@@ -1165,6 +1168,16 @@ impl Render for Shell {
         let points_open = self.point_view.as_ref().is_some_and(|p| p.read(cx).active(cx));
         let audio = if points_open { None } else { audio };
         let clip_view = self.clip_view.clone().filter(|v| { v.update(cx, |v, cx| v.set_clip(audio.clone(), cx)); audio.is_some() && show_clip });
+        // The roll and the Clip View carry the bar in their row (pick 1); the bar draws itself only over Track View,
+        // an empty Clip View and the automation point panel.
+        let merged = (roll.is_some() || clip_view.is_some()) && !(points_open && show_clip);
+        // The thread (pick 11): the timeline turns the open clip's name bar inside out while its row shows.
+        {
+            let now = if merged && !self.detail.as_ref().is_some_and(|b| b.read(cx).hidden()) { open.clone() } else { None };
+            let changed = { let d = &self.timeline.read(cx).data; let mut o = d.open.lock().unwrap(); if *o != now { *o = now; true } else { false } };
+            if changed { self.timeline.update(cx, |_, cx| cx.notify()); }
+        }
+        if let Some(b) = &self.detail { b.update(cx, |b, cx| b.set_merged(merged, cx)); }
         let detail_hidden = self.detail.as_ref().is_some_and(|b| b.read(cx).hidden());
         let window_h = f32::from(window.viewport_size().height);
         let detail_h = editor_core::detail::clamp_height(self.detail.as_ref().map_or(editor_core::detail::HEIGHT, |b| b.update(cx, |b, cx| b.height(cx))), window_h);

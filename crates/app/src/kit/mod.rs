@@ -16,6 +16,7 @@ pub mod seg;
 pub mod select;
 pub mod sheet;
 pub mod theme;
+pub mod value;
 pub mod wait;
 
 pub use button::{Push, Tone, Tool};
@@ -27,6 +28,7 @@ pub use scroll::ScrollBar;
 pub use seg::Seg;
 pub use select::Select;
 pub use theme::{c, ca, Col, Tok};
+pub use value::{value_box, value_row};
 
 use gpui::{ClickEvent, App, Window};
 use std::rc::Rc;

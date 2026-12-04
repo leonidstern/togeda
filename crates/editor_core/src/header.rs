@@ -79,6 +79,9 @@ pub struct Head {
     /// Selected, for me only: the header and its lane a step lighter (Leo 2026-12-03, "selecting track should be more
     /// visible").
     pub sel: bool,
+    /// The status slot (roll pick 12): a line that takes the plug-in line's place while something needs saying
+    /// ("Muted while Claude works"); None shows the plug-ins.
+    pub status: Option<String>,
     /// What its Output and Input drop-downs say ("Main", "Drums Bus", "In 1-2", "None"); None: the track has no such
     /// drop-down (a VCA has neither; MIDI tracks, groups and returns have no Input).
     pub output: Option<String>, pub input: Option<String>,
@@ -103,6 +106,9 @@ impl Head {
         v
     }
 }
+
+/// The status slot's words for a track (pick 12): what holds it back, else nothing (the plug-ins show).
+pub fn status(held_by: Option<&str>) -> Option<String> { held_by.map(|a| format!("Muted while {a} works")) }
 
 /// A chip's width for a label (10 px text, 6 px padding each side).
 pub fn chip_w(label: &str) -> f32 { (label.chars().count() as f32 * 5.6).round() + 12.0 }
@@ -212,6 +218,11 @@ pub fn inactive_said(names: &[String], off: bool) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn the_status_slot_says_who_holds_the_track_back_and_is_empty_otherwise() {
+        assert_eq!(status(Some("Claude")).as_deref(), Some("Muted while Claude works"));
+        assert_eq!(status(None), None);
+    }
     fn head() -> Head { Head { time: true, off: true, armed: false, can_arm: true, midi: true, takes: 2, ..Default::default() } }
     #[test]
     fn tags_in_the_webs_order() {
