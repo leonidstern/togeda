@@ -200,9 +200,10 @@ if(TOGEDA_SANITIZE)
   add_executable(sanitizer_canary tests/engine/sanitizer_canary.cpp)
   target_link_libraries(sanitizer_canary PRIVATE daw_core)
   add_test(NAME sanitizer_canary COMMAND sanitizer_canary)
-  # A trip must end the program (RealtimeSanitizer only reports by default, which would read as a pass).
+  # A trip must end the program with an exit code, not a signal: ctest's WILL_FAIL doesn't turn a crash into a pass,
+  # and on a Mac RealtimeSanitizer and AddressSanitizer abort() by default.
   set_tests_properties(sanitizer_canary PROPERTIES LABELS engine WILL_FAIL TRUE
-    ENVIRONMENT "RTSAN_OPTIONS=halt_on_error=1;ASAN_OPTIONS=halt_on_error=1;TSAN_OPTIONS=halt_on_error=1")
+    ENVIRONMENT "RTSAN_OPTIONS=halt_on_error=1:abort_on_error=0;ASAN_OPTIONS=halt_on_error=1:abort_on_error=0;TSAN_OPTIONS=halt_on_error=1:abort_on_error=0")
 endif()
 
 endif()  # TOGEDA_TESTS
