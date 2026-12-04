@@ -173,6 +173,13 @@ fn hostile(root: &std::path::Path) -> anyhow::Result<std::path::PathBuf> {
     let _ = ed.edit_tempo(&[TempoPut { id: None, tick: Some(8.0 * 4.0 * 960.0), bpm: Some(20.0), ramp: Some(true) }, TempoPut { id: None, tick: Some(16.0 * 4.0 * 960.0), bpm: Some(999.0), ramp: Some(false) }], &[]);
     ed.edit_sigs(&[(None, 20.0, 7.0, 8)], &[]);
     ed.commit();
+    // An agent's edit, named as the CLI names its commits (`<agent>: <command line>`), so Revert Last Agent Edit and the
+    // Chat's agent rows have one to act on.
+    if let Some(t) = ed.song().tracks.iter().find(|t| t.name == "Bass DI").map(|t| t.id.clone()) {
+        ed.doc.set_next_commit_message("Claude: mix \"Bass DI\" --volume -6");
+        ed.tx("Agent edit", |e| e.set_track(&t, TrackFields { volume_db: Some(-6.0), ..Default::default() }));
+        ed.commit();
+    }
     // A picture, so its track, window and commands are there to reach: a stand-in file in Picture/ (shots draws its
     // frames from TOGEDA_FAKE_PICTURE, no AVFoundation), 2 minutes of 1080p at 23.976 from 01:00:00:00, five cuts.
     let pic = file.parent().unwrap().join("Picture");
