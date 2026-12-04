@@ -259,7 +259,12 @@ fn take(l: &Path) -> Result<Option<FileLock>> {
             }),
         };
         match made {
-            Ok(()) => { sweep_tokens(l); return Ok(Some(FileLock { path: l.to_path_buf(), token })); }
+            Ok(()) => {
+                // Off the caller's thread (the window takes the lock with no wait): the folder walk never delays it.
+                let lp = l.to_path_buf();
+                let _ = std::thread::Builder::new().name("lock-sweep".into()).spawn(move || sweep_tokens(&lp));
+                return Ok(Some(FileLock { path: l.to_path_buf(), token }));
+            }
             Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
                 // A dead holder's lock goes.
                 if stale(l) && std::fs::remove_file(l).is_ok() { continue; }
@@ -333,6 +338,7 @@ mod tests {
         std::fs::write(&dead, "x").unwrap();
         std::fs::write(&live, "x").unwrap();
         let held = take(&l).unwrap().expect("free");
+        for _ in 0..200 { if !dead.exists() { break; } std::thread::sleep(Duration::from_millis(5)); } // swept behind
         assert!(!dead.exists() && live.exists(), "only a dead locker's token file goes");
         drop(held);
         std::fs::remove_dir_all(&dir).unwrap();
