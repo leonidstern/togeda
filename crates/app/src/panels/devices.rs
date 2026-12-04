@@ -1274,12 +1274,13 @@ impl DevicePanel {
         cx.notify();
     }
     /// Pictures: a card's ··· menu open at `at` (window points).
-    /// The chain's view column (card system pick 7), down its left edge like a rack's: Regular, Compact, Mix, Review.
+    /// The chain's view column (card system pick 7), down its left edge like a rack's: Graphic, Detailed, Compact, Mix, Review.
     fn chain_views(&self, window: &mut Window, cx: &mut Context<Self>) -> gpui::AnyElement {
         let mut col = div().flex().flex_col().flex_none().gap(theme::sp(0.5));
         for v in editor_core::look::View::ALL {
             let words = match v {
-                editor_core::look::View::Regular => "Regular: the cards as they are",
+                editor_core::look::View::Graphic => "Graphic: each plug-in's picture and its top five controls, the rest a search away",
+                editor_core::look::View::Detailed => "Detailed: every control on the card, in its groups",
                 editor_core::look::View::Compact => "Compact: every card one column, the rest a search away",
                 editor_core::look::View::Mix => "Mix: the level controls and meters",
                 editor_core::look::View::Review => "Review: only what Claude's newest ask changed",
@@ -1302,7 +1303,7 @@ impl DevicePanel {
     }
     /// The chain's view as drawn on the shown track: Review falls back to Regular where there's nothing to review.
     pub fn shown_view(&self, cx: &gpui::App) -> editor_core::look::View {
-        if self.view == editor_core::look::View::Review && !self.track(cx).is_some_and(|t| self.has_review(&t)) { editor_core::look::View::Regular } else { self.view }
+        if self.view == editor_core::look::View::Review && !self.track(cx).is_some_and(|t| self.has_review(&t)) { editor_core::look::View::Graphic } else { self.view }
     }
     pub fn set_view(&mut self, v: editor_core::look::View, cx: &mut Context<Self>) {
         self.view = v;
@@ -1449,7 +1450,7 @@ impl Render for DevicePanel {
         // Review shows only the plug-ins Claude's newest ask changed.
         let claude = self.claude.clone();
         let changed = |key: &str| claude.keys().any(|(k, _)| k == key);
-        // Review on a track Claude's newest ask left alone draws as Regular; the pref stays Review, so a track it changed
+        // Review on a track Claude's newest ask left alone draws as Graphic; the pref stays Review, so a track it changed
         // still opens in Review (Leo 2026-12-04, "review on not mine plugins": the empty line sat on Add Plug-in).
         let review = self.view == editor_core::look::View::Review && self.has_review(&t);
         let mut hidden = 0;
@@ -1516,7 +1517,7 @@ impl Render for DevicePanel {
         let room = f32::from(self.scroll.bounds().size.width);
         let gaps = (cards.len() as f32 + 3.0) * f32::from(theme::sp(2.));
         let fits = room > 0.0 && self.row_w + ADD_W + gaps + FIT_SLACK <= room;
-        let fitting = self.fit_pending && self.view == editor_core::look::View::Regular && can_narrow && !fits;
+        let fitting = self.fit_pending && matches!(self.view, editor_core::look::View::Graphic | editor_core::look::View::Detailed) && can_narrow && !fits;
         if fitting {
             self.fit_drawn = true;
             cx.on_next_frame(window, |_, _, cx| cx.notify());
@@ -1618,9 +1619,9 @@ mod tests {
     }
 
     /// Leo 2026-12-04, "review on not mine plugins": on a track Claude's newest ask left alone, Review can't be picked
-    /// and a stored Review draws as Regular (no empty line on Add Plug-in); a track Claude changed still opens in Review.
+    /// and a stored Review draws as Graphic (no empty line on Add Plug-in); a track Claude changed still opens in Review.
     #[gpui::test]
-    fn review_draws_as_regular_on_a_track_claude_left_alone(cx: &mut gpui::TestAppContext) {
+    fn review_draws_as_graphic_on_a_track_claude_left_alone(cx: &mut gpui::TestAppContext) {
         use editor_core::look::View;
         let dir = tempfile::tempdir().unwrap();
         let file = editor_core::fixture::make_project(dir.path(), "Review").unwrap().togeda;
@@ -1631,11 +1632,54 @@ mod tests {
         doc.update(cx, |d, cx| d.select_track(Some(track.clone()), cx));
         let panel = cx.new(|cx| DevicePanel::new(doc.clone(), cx));
         panel.update(cx, |p, cx| p.view_for_picture(View::Review, cx));
-        assert_eq!(panel.read_with(cx, |p, cx| p.shown_view(cx)), View::Regular, "nothing to review: drawn as Regular");
+        assert_eq!(panel.read_with(cx, |p, cx| p.shown_view(cx)), View::Graphic, "nothing to review: drawn as Graphic");
         assert_eq!(panel.read_with(cx, |p, _| p.view), View::Review, "the pick stays Review");
         // Claude's newest ask changed this track's plug-in: Review shows.
         panel.update(cx, |p, _| p.claude = std::rc::Rc::new([(("eq1".to_string(), "gain".to_string()), Some(0.5))].into_iter().collect()));
         assert_eq!(panel.read_with(cx, |p, cx| p.shown_view(cx)), View::Review);
+    }
+
+    /// Leo 2026-12-04, "i want it to be more graphic on default not detailed": an EQ with many parameters opens as its
+    /// curve over its top five rows and a search (Graphic, the default view); Detailed shows its blocks.
+    #[gpui::test]
+    fn a_plug_in_card_is_graphic_by_default_and_detailed_on_request(cx: &mut gpui::TestAppContext) {
+        use editor_core::look::{Kind, View};
+        let dir = tempfile::tempdir().unwrap();
+        let file = editor_core::fixture::make_project(dir.path(), "Graphic").unwrap().togeda;
+        let doc = cx.new(|_| super::super::Doc::open(&file, "anna").unwrap());
+        // Its own prefs folder: picking Detailed below is kept in prefs (`cardView`), never this Mac's real ones.
+        let _g = crate::commands::PREFS_TEST.lock().unwrap_or_else(|e| e.into_inner());
+        let dir = tempfile::tempdir().unwrap();
+        unsafe { std::env::set_var("DAW_BRIDGE_DATA", dir.path()); }
+        let track = doc.read_with(cx, |d, _| d.song.tracks.iter().find(|t| t.kind == "audio").map(|t| t.id.clone()).unwrap());
+        let t2 = track.clone();
+        doc.update(cx, |d, cx| { d.write("Add Plug-in", cx, |e| {
+            e.add_fx(&t2, &NewFx { key: "eq1".into(), plugin: "VST3:FabFilter:Pro-Q 4".into(), name: "Pro-Q 4".into(), vendor: "FabFilter".into(), format: "VST3".into(), inst: false }, true);
+            e.set_fx_look(&t2, "eq1", Some(Some("eq")), None);
+            let mut list = vec![serde_json::json!({"id": "f", "name": "Band 1 Frequency", "unit": "Hz", "text": "240"}), serde_json::json!({"id": "g", "name": "Band 1 Gain", "unit": "dB", "text": "-2.5"}), serde_json::json!({"id": "q", "name": "Band 1 Q", "unit": "", "text": "0.71"})];
+            for i in 0..30 { list.push(serde_json::json!({"id": format!("p{i}"), "name": format!("Mod {i}"), "unit": "", "text": "0"})); }
+            e.set_fx_window_state(&t2, "eq1", "VST3:FabFilter:Pro-Q 4", None, &serde_json::Value::Array(list), &Default::default());
+            e.set_fx_param(&t2, "eq1", "f", 0.4, true);
+        }); });
+        doc.update(cx, |d, cx| d.select_track(Some(track.clone()), cx));
+        let panel = cx.new(|cx| DevicePanel::new(doc.clone(), cx));
+        let look = |panel: &gpui::Entity<DevicePanel>, cx: &mut gpui::TestAppContext| panel.update(cx, |p, cx| {
+            let (t, s) = p.slot_of(&track, "eq1", cx).unwrap();
+            let (all, running, _) = p.knobs_of_all(&t.id, &s, cx);
+            let mut cl = p.card_look_h(&t, &s, &all, running, 6.0, cx);
+            p.apply_view(&s, &mut cl, 6.0);
+            cl.r
+        });
+        assert_eq!(panel.read_with(cx, |p, _| p.view), View::Graphic, "Graphic is the default view");
+        let r = look(&panel, cx);
+        let kinds: Vec<Kind> = r.slots.iter().map(|s| s.kind).collect();
+        assert_eq!(kinds.iter().filter(|k| **k == Kind::Display).count(), 1, "the curve: {kinds:?}");
+        assert_eq!(kinds.iter().filter(|k| **k == Kind::Row).count(), editor_core::look::GRAPHIC_TOP, "the top five as rows");
+        assert!(kinds.contains(&Kind::Search) && r.search, "the rest a search away");
+        assert_eq!(r.w, 3.0, "one picture wide");
+        panel.update(cx, |p, cx| p.set_view(View::Detailed, cx));
+        let d = look(&panel, cx);
+        assert!(d.w > r.w && d.shown().len() > editor_core::look::GRAPHIC_TOP, "Detailed: its blocks, wider ({} units, {} shown)", d.w, d.shown().len());
     }
 
     /// Leo 2026-12-04, "cant write text there": on a card, Ask Agent for a Look's field takes typing when it opens and

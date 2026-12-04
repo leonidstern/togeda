@@ -329,7 +329,7 @@ impl DevicePanel {
         let min = if all.is_empty() || shown_name(s).chars().count() > 8 || s.plugin == editor_core::devices::PLUGIN_ID { 3.0 } else { 1.0 };
         if cl.as_ref().is_some_and(|c| c.r.source == editor_core::look::Source::Auto) { self.auto_cards.insert(s.key.clone()); } else { self.auto_cards.remove(&s.key); }
         let auto = cl.as_ref().is_some_and(|c| c.r.source == editor_core::look::Source::Auto);
-        let regular = self.view == editor_core::look::View::Regular;
+        let regular = matches!(self.view, editor_core::look::View::Graphic | editor_core::look::View::Detailed);
         if let Some(cl) = cl.as_mut() {
             self.apply_view(s, cl, units);
             // Pick 9: what narrowing would save (an Auto card in Regular only: never a look the person made).

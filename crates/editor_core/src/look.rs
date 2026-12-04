@@ -450,6 +450,42 @@ pub fn synth_word(group: &str) -> Option<&'static str> {
     else { None }
 }
 
+/// How many controls a Graphic card shows under its picture (the rest a search away).
+pub const GRAPHIC_TOP: usize = 5;
+
+/// The Graphic card (Leo 2026-12-04, pins on the Graphic plug-in cards page: option 1's picture with option 3's rows):
+/// the plug-in's picture (`word`, three units wide) over its top `GRAPHIC_TOP` controls in their ranking (`order`, pins
+/// first) as rows, and a search for the rest under them. Without a picture, its top four as big knobs (Live's small
+/// devices) when they are knobs, else as rows.
+pub fn graphic(params: &[ParamData], order: &[usize], word: Option<&str>, h: f64) -> Resolved {
+    const DW: f64 = 3.0;
+    let h = ((h.max(BODY_H) / ROW).floor() * ROW).max(BODY_H);
+    let Some(word) = word else {
+        let mut r = auto_only(params, &top(order, 4), h);
+        r.w = r.w.min(DW);
+        r.search = params.len() > 4;
+        return r;
+    };
+    let rows = top(order, GRAPHIC_TOP);
+    let more = params.len() > rows.len();
+    let foot = if more { 0.5 } else { 0.0 };
+    let rows_h = rows.len() as f64 * ROW;
+    let mut slots = vec![Placed { picture: Some(word.to_string()), ..Placed::of(Kind::Display, [0.0, 0.0, DW, (h - rows_h - foot).max(1.0)], None) }];
+    let y0 = h - foot - rows_h;
+    for (k, &i) in rows.iter().enumerate() {
+        slots.push(Placed { label: Some(crate::picture::short_name(&params[i].name)), ..Placed::of(Kind::Row, [0.0, y0 + k as f64 * ROW, DW, ROW], Some(i)) });
+    }
+    if more { slots.push(Placed::of(Kind::Search, [0.0, h - foot, DW, foot], None)); }
+    Resolved { source: Source::Auto, name: None, w: DW, slots, pages: vec![], search: more, off_card: 0, h }
+}
+
+/// The picture an instrument's Graphic card shows (it has no effect's picture): the filter curve when it has a cutoff,
+/// else its envelope when it has an attack, else the keys.
+pub fn inst_word(params: &[ParamData]) -> &'static str {
+    let has = |w: &str| params.iter().any(|p| p.name.to_lowercase().contains(w));
+    if has("cutoff") { "filter" } else if has("attack") { "env" } else { "keys" }
+}
+
 /// A big instrument's card (pick 14): a page per parameter group (three or more groups, else None), Macros first, pins
 /// as the first page's first block; a tab with a display has it three units wide on its left, its blocks beside it, and
 /// what doesn't fit is a search away.
@@ -573,16 +609,18 @@ fn in_order(n: usize, order: Option<&[usize]>) -> Vec<usize> {
     v
 }
 
-/// The chain's views (card system pick 7, Leo 2026-12-04): the same cards, filtered and sized. Regular is the cards as
-/// they are; Compact makes every card one column, the rest a search away; Mix keeps the level controls; Review keeps
-/// what Claude's newest ask changed (a card it didn't touch isn't shown).
+/// The chain's views (card system pick 7, Leo 2026-12-04): the same cards, filtered and sized. Graphic, the default
+/// (Leo 2026-12-04, "i want it to be more graphic on default not detailed"), is each plug-in's picture over its top five
+/// controls with the rest a search away (`graphic`); Detailed is the cards with every block; Compact makes every card one
+/// column; Mix keeps the level controls; Review keeps what Claude's newest ask changed.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
-pub enum View { #[default] Regular, Compact, Mix, Review }
+pub enum View { #[default] Graphic, Detailed, Compact, Mix, Review }
 
 impl View {
-    pub const ALL: [View; 4] = [View::Regular, View::Compact, View::Mix, View::Review];
-    pub fn label(self) -> &'static str { match self { View::Regular => "Regular", View::Compact => "Compact", View::Mix => "Mix", View::Review => "Review" } }
-    pub fn code(self) -> &'static str { match self { View::Regular => "regular", View::Compact => "compact", View::Mix => "mix", View::Review => "review" } }
+    pub const ALL: [View; 5] = [View::Graphic, View::Detailed, View::Compact, View::Mix, View::Review];
+    pub fn label(self) -> &'static str { match self { View::Graphic => "Graphic", View::Detailed => "Detailed", View::Compact => "Compact", View::Mix => "Mix", View::Review => "Review" } }
+    /// Kept in prefs: "regular" (the default before Detailed came) is Graphic.
+    pub fn code(self) -> &'static str { match self { View::Graphic => "regular", View::Detailed => "detailed", View::Compact => "compact", View::Mix => "mix", View::Review => "review" } }
     pub fn from_code(c: &str) -> View { View::ALL.into_iter().find(|v| v.code() == c).unwrap_or_default() }
 }
 
@@ -1176,6 +1214,24 @@ mod tests {
         let shown: Vec<usize> = r.slots.iter().filter_map(|s| s.param).collect();
         assert_eq!(shown, vec![1, 3]);
         assert!(r.search, "the others are a search away");
+    }
+
+    /// Graphic (Leo 2026-12-04): the picture fills the body over the top five rows in ranking order and the search;
+    /// without a picture the top four are big knobs, no wider than the picture would be.
+    #[test]
+    fn graphic_is_the_picture_over_the_top_five() {
+        let ps: Vec<ParamData> = (0..20).map(|i| ParamData { id: format!("p{i}"), name: format!("P {i}"), ..Default::default() }).collect();
+        let order: Vec<usize> = (0..20).rev().collect();
+        let r = graphic(&ps, &order, Some("eq"), 6.0);
+        let rows: Vec<usize> = r.slots.iter().filter(|s| s.kind == Kind::Row).filter_map(|s| s.param).collect();
+        assert_eq!(rows, [19, 18, 17, 16, 15]);
+        let pic = r.slots.iter().find(|s| s.kind == Kind::Display).unwrap();
+        let first_row = r.slots.iter().find(|s| s.kind == Kind::Row).unwrap();
+        assert!((pic.at[1] + pic.at[3] - first_row.at[1]).abs() < 1e-9, "the rows start right under the picture");
+        let search = r.slots.iter().find(|s| s.kind == Kind::Search).unwrap();
+        assert!((search.at[1] + search.at[3] - 6.0).abs() < 1e-9, "the search sits at the foot");
+        let k = graphic(&ps[..6], &[0, 1, 2, 3, 4, 5], None, 6.0);
+        assert!(k.w <= 3.0 && k.shown().len() == 4 && k.search);
     }
 
     #[test]

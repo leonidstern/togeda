@@ -1656,9 +1656,9 @@ follow, add one line here in the same PR.
   beside; now the hit pad is the track's color (words PAGE on it), a muted pad's name FG_3, the page line is tabs
   (`kit::page_starts`: pages of 16 from the view, those holding pads, five nearest) between ‹ and ›, and the strip has
   Listen (`kit_listen`: a MidiNote on, off 300 ms later, to the engine only, nothing written).
-- Card views (Leo 2026-12-04, pick 7 on the card variants): a view column on the chain's left edge, Regular, Compact (Auto
+- Card views (Leo 2026-12-04, pick 7 on the card variants): a view column on the chain's left edge, Graphic (the default, Leo 2026-12-04 "more graphic on default not detailed", pins on the Graphic cards page: a plug-in's Auto card is its picture over its ranking's top five as rows and a search, `look::graphic`; no picture: its top four as big knobs; an instrument's picture by its controls, `inst_word`; devices made with Claude and kits keep their own cards; prefs code stays "regular"), Detailed (the full Auto blocks), Compact (Auto
   cards one column, the ranking's first five, the rest in ··· Search Parameters…), Mix (level controls and meters), Review
-  (only plug-ins and values Claude's newest ask changed, "N more Claude didn't change" at the end; on a track it left alone Review is disabled and the chain draws as Regular,
+  (only plug-ins and values Claude's newest ask changed, "N more Claude didn't change" at the end; on a track it left alone Review is disabled and the chain draws as Graphic,
   the pick kept: Leo 2026-12-04, "review on not mine plugins"); this person's, prefs
   `cardView`. Design and Play views not built.
 - Claude's marks (Leo 2026-12-04, pick 5): a value Claude's newest ask set has a white corner (a shape, never a color);
@@ -1673,7 +1673,7 @@ follow, add one line here in the same PR.
   as knob cells in two rows, three across (`look::big_knobs`, `BIG_KNOBS`), values white under them, inks as on rows, Claude's
   white corner on the cell and its was a tick outside the ring (`knob::paint_was`).
 - Fit on open (Leo 2026-12-04, pick 9 on the card variants): when a chain opens (another track) and runs past the panel in
-  Regular, Auto cards go narrow (Compact's top five, one column) from the far end until it fits (`look::fit_from_end`):
+  Graphic or Detailed, Auto cards go narrow (Compact's top five, one column) from the far end until it fits (`look::fit_from_end`):
   never a selected card or a look the person made (Mine, a device's); it happens once, drawn unseen and measured first,
   then the chain scrolls as before. No card edge to drag yet (option 1 wasn't picked).
 - Plug-in automation (Leo 2026-11-28, "1"): any plug-in parameter has a
