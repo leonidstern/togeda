@@ -55,20 +55,17 @@ pub const EXCLUDED: &[(&str, &str)] = &[
     ("Trash", "moves projects to the Trash"), ("Delete Immediately", "deletes projects"),
     ("Alternative", "switches the window to another folder of the project"), ("Use as Main", "switches the project's Main"),
     ("Bring Tracks to Main", "another folder of the project"),
-    ("Picture", "needs a picture track: the hostile project has none"), ("Video", "needs a video file"),
-    ("Cut Mark", "needs a picture track"), ("New Cut", "needs a picture track"), ("Earlier Cut", "needs a picture track"),
-    ("Pops", "needs a picture track"), ("2-Pop", "needs a picture track"), ("Guide Audio", "needs a picture track"),
-    ("Playable Copy", "needs a picture track"), ("Timecode Overlay", "needs a picture track"), ("Offset for You", "needs a picture track"),
-    ("Quarter Size", "needs a picture track"), ("Half Size", "needs a picture track"), ("Actual Size", "needs a picture track"),
-    ("Double Size", "needs a picture track"), ("Full Screen", "needs a picture track"),
+    // The picture is the hostile project's stand-in (frames drawn, no file to read): what needs a real video stays out.
+    ("New Cut", "picks a video file outside the run's folder"),
+    ("Earlier Cut", "picks a video file outside the run's folder"), ("Guide Audio", "reads the video's sound (the stand-in has none)"),
+    ("Playable Copy", "the Finder picks a video and AVFoundation copies it"), ("Share Picture Copy", "network: uploads the picture"),
+    ("Full Screen", "takes over the screen"),
     ("Ask Agent", "starts Claude Code"), ("Ask Claude", "starts Claude Code"), ("Answer Claude", "starts Claude Code"),
     ("Rescan Plug-ins", "opens every plug-in on the Mac (iLok windows)"),
-    // Separate Clip and Slice to MIDI Track on Grid (commands and the menus' "› On Grid" rows): on the hostile
-    // project's hour-long clips under its 999 BPM ramp one makes tens of thousands of clips, and the editor stops
-    // answering for minutes (the cut's commit, then every menu refresh copying the picked clips). Open for Leo.
-    ("› On Grid", "on an hour-long clip makes tens of thousands of clips; the editor stops answering for minutes"),
-    ("on Grid", "on an hour-long clip makes tens of thousands of clips; the editor stops answering for minutes"),
 ];
+
+/// A sheet's buttons that end it (`Export 54 Files`, `Done`): the sweep presses them after the sheet's choices.
+const CLOSERS: &[&str] = &["Export", "Done", "Cancel", "Save", "Close", "Send", "Set", "Add", "Delete", "Restore", "OK", "Measure", "Bounce", "Make", "Put", "Apply", "Render", "Commit", "Clean", "Keep", "Throw"];
 
 /// Why the monkey leaves `name` alone, if it does.
 pub fn excluded(name: &str) -> Option<&'static str> { EXCLUDED.iter().find(|(w, _)| name.contains(w)).map(|(_, r)| *r) }
@@ -89,6 +86,7 @@ pub const FOCUSES: &[Focus] = &[
     Focus { name: "loop", setup: &[], back: Some(("view", "arrangement")), words: &["ruler:loop", "bar:", "Loop", "Punch", "Locate", "Playhead", "Insert"] },
     Focus { name: "sections", setup: &[], back: Some(("view", "arrangement")), words: &["Section", "section", "Marker", "marker", "Verse", "Chorus", "Intro", "Bridge", "Outro", "Togeda Note"] },
     Focus { name: "automation", setup: &["show:Lead Vox", "key:a"], back: Some(("view", "arrangement")), words: &["Automation", "automation", "Volume", "volume", "Pan", "Lane", "Touch", "Latch", "point", "Lead Vox"] },
+    Focus { name: "picture", setup: &["do:ShowPictureWindow"], back: Some(("view", "arrangement")), words: &["Picture", "picture", "Cut", "Pops", "2-Pop", "Timecode", "Spot", "Size", "Reel", "frame"] },
     Focus { name: "tempo", setup: &["do:ShowTempoTrack"], back: Some(("view", "arrangement")), words: &["Tempo", "tempo", "BPM", "Signature", "Ramp", "Time", "Bars"] },
     Focus { name: "detail", setup: &["show:clip:Lead Vox 1", "click:@clip:Lead Vox 1", "do:ShowDetailView"], back: None, words: &["Detail View edge", "Clip View", "Track View", "Gain", "Warp", "Loop", "Start", "End", "Transpose", "Plug-in", "card"] },
     Focus { name: "plugins", setup: &["click:@track:Bass", "do:ClipOrTrackView"], back: None, words: &["Plug-in", "plug-in", "Bypass", "Rack", "rack", "Macro", "knob", "Preset", "Look", "card"] },
@@ -149,7 +147,7 @@ impl Coverage {
         match base {
             "do" => { self.commands.insert(words_of(v)); }
             "pick" => { self.rows_picked.insert(pattern(v, names)); }
-            "click" | "right" | "dbl" | "shift" | "cmd" | "alt" | "drag" | "hold" => {
+            "click" | "right" | "dbl" | "shift" | "cmd" | "alt" | "drag" | "hold" | "move" => {
                 let from = v.split('>').next().unwrap_or(v);
                 if let Some(n) = from.strip_prefix('@') { self.touched.insert(pattern(n, names)); }
             }
@@ -209,10 +207,10 @@ fn action(s: &mut Shooter, rng: &mut Rng, cmds: &[String], focus: Option<&Focus>
     if let Some(f) = focus && let Some((k, v)) = f.back && get(k) != v && get("menu") != "yes" && get("sheet").is_empty() && rng.chance(70) {
         return Ok(f.setup.iter().map(|x| x.to_string()).collect());
     }
-    if get("menu") == "yes" { for r in get("menu_items").split(", ").filter(|r| !r.is_empty()) { cov.rows_seen.insert(pattern(r, names)); } }
+    if get("menu") == "yes" { for r in get("menu_items").split(" | ").filter(|r| !r.is_empty()) { cov.rows_seen.insert(pattern(r, names)); } }
     // An open menu: mostly pick a row; a sheet: mostly leave it.
     if get("menu") == "yes" && rng.chance(60) {
-        let rows: Vec<String> = get("menu_items").split(", ").map(|r| r.trim_end_matches(" (grey)").to_string())
+        let rows: Vec<String> = get("menu_items").split(" | ").map(|r| r.trim_end_matches(" (grey)").to_string())
             .filter(|r| !r.is_empty() && excluded(r).is_none()).collect();
         if let Some(r) = rng.pick(&rows) { return Ok(vec![format!("pick:{r}")]); }
     }
@@ -348,7 +346,7 @@ fn tidy(s: &mut Shooter, view0: &str, focus: Option<&Focus>) -> anyhow::Result<V
     let get = |k: &str| st.iter().find(|(n, _)| *n == k).map(|(_, v)| v.clone()).unwrap_or_default();
     let mut v = vec![];
     if get("naming") == "yes" || get("menu") == "yes" || !get("sheet").is_empty() || get("audio_menu") == "yes" || get("midi_menu") == "yes"
-        || get("plugin_picker") == "yes" || get("map_mode") == "yes" { v.push("key:escape".to_string()); }
+        || get("plugin_picker") == "yes" || get("map_mode") == "yes" || !get("panel").is_empty() { v.push("key:escape".to_string()); }
     if get("playing") == "yes" { v.push("do:PlayStop".to_string()); }
     if get("view") != view0 { v.push("do:ToggleSessionView".to_string()); }
     if let Some(f) = focus && let Some((k, val)) = f.back && get(k) != val && get("view") == view0 { v.extend(f.setup.iter().map(|x| x.to_string())); }
@@ -403,7 +401,9 @@ fn sweep(s: &mut Shooter, focus: Option<&Focus>, cov: &mut Coverage, names: &[St
         // Left open between presses, so a choice that shows more (Stems shows which tracks) is followed.
         let mut opens = 0;
         let mut shown: std::collections::HashSet<String> = std::collections::HashSet::new();
-        for _ in 0..40 {
+        // Where the sheet is: round what it drew when it first opened (a press may open a panel beside it, the Chat).
+        let mut rect: Option<(f32, f32, f32, f32)> = None;
+        for _ in 0..60 {
             if s.value("sheet")?.is_empty() {
                 if opens == 3 { break; }
                 opens += 1;
@@ -413,21 +413,56 @@ fn sweep(s: &mut Shooter, focus: Option<&Focus>, cov: &mut Coverage, names: &[St
                 if s.value("sheet")?.is_empty() { break; }
             }
             let all = seen_targets(s, cov, names)?;
-            let fresh = |t: &&crate::targets::Target| { let p = pattern(&t.name, names); !behind.contains(&t.name) && !tried.contains(&p) && !cov.touched.contains(&p) && excluded(&t.name).is_none() };
+            if rect.is_none() {
+                let own: Vec<&crate::targets::Target> = all.iter().filter(|t| !behind.contains(&t.name)).collect();
+                if own.is_empty() { break; }
+                rect = Some(own.iter().fold((f32::MAX, f32::MAX, f32::MIN, f32::MIN), |r, t| (r.0.min(t.x), r.1.min(t.y), r.2.max(t.x + t.w), r.3.max(t.y + t.h))));
+            }
+            let (x0, y0, x1, y1) = rect.unwrap();
+            let inside = |t: &crate::targets::Target| { let (cx_, cy_) = (t.x + t.w / 2.0, t.y + t.h / 2.0); cx_ >= x0 && cx_ <= x1 && cy_ >= y0 && cy_ <= y1 };
+            let fresh = |t: &&crate::targets::Target| { let p = pattern(&t.name, names); inside(t) && !behind.contains(&t.name) && !tried.contains(&p) && !cov.touched.contains(&p) && excluded(&t.name).is_none() };
             // What the last press showed first (Stems' track list before the Mix button next to it).
-            let Some(t) = all.iter().filter(fresh).find(|t| !shown.contains(&t.name)).or_else(|| all.iter().find(fresh)) else { break };
+            // Else from the foot up: the mode buttons on top (Stems, Mix) last, so what one mode shows is pressed first.
+            // The sheet's own verbs (Export 54 Files, Done, Cancel) close it: they go after every choice.
+            let closes = |t: &crate::targets::Target| CLOSERS.iter().any(|w| t.name == *w || t.name.starts_with(&format!("{w} ")));
+            let Some(t) = all.iter().filter(fresh).find(|t| !shown.contains(&t.name) && !closes(t))
+                .or_else(|| all.iter().rev().filter(fresh).find(|t| !closes(t)))
+                .or_else(|| all.iter().filter(fresh).find(|t| !shown.contains(&t.name)))
+                .or_else(|| all.iter().rev().find(fresh)) else { break };
             tried.insert(pattern(&t.name, names));
             let name = step_name(&all, t);
             shown = all.iter().map(|t| t.name.clone()).collect();
+            let side0 = (s.value("side")?, s.value("panel")?);
             let d = perform(s, vec![format!("click:{name}")], true, frame_ms, out)?;
+            // What the press showed in the sheet (Stems' formats and files): the sheet grew. A press that opened a
+            // panel beside it (the Chat) grows nothing.
+            if !s.value("sheet")?.is_empty() && (s.value("side")?, s.value("panel")?) == side0 {
+                for o in s.targets()?.iter().filter(|o| !behind.contains(&o.name) && !shown.contains(&o.name)) {
+                    // A sheet grows down (or up), never sideways: what shows beside it is another panel.
+                    if let Some(r) = rect.as_mut() && o.x + o.w / 2.0 >= r.0 && o.x + o.w / 2.0 <= r.2 { *r = (r.0, r.1.min(o.y), r.2, r.3.max(o.y + o.h)); }
+                }
+            }
             for st in &d.ran { cov.ran(st, names); }
             if !d.ran.is_empty() { done.push(d.ran); }
             if let Some(p) = d.panic { return Ok(Some(format!("panic {p}"))); }
             if let Some(f) = d.failed { return Ok(Some(f)); }
-            // A popup the press opened (a format list): its rows count as seen and it closes.
+            // A popup the press opened (a format list): each of its rows picked, the popup opened again for each.
             if s.value("menu")? == "yes" {
-                for r in s.value("menu_items")?.split(", ").filter(|r| !r.is_empty()) { cov.rows_seen.insert(pattern(r, names)); }
+                let rows: Vec<String> = s.value("menu_items")?.split(" | ").filter(|r| !r.is_empty()).map(String::from).collect();
+                for r in &rows { cov.rows_seen.insert(pattern(r, names)); }
                 act!(vec!["key:escape".to_string()], false);
+                for r in rows {
+                    if r.ends_with(" (grey)") || excluded(&r).is_some() || cov.rows_picked.contains(&pattern(&r, names)) || s.value("sheet")?.is_empty() { continue; }
+                    let now = seen_targets(s, cov, names)?;
+                    // The popup's button may have taken the row's name: press what is at its place.
+                    let Some(b) = now.iter().find(|o| (o.x - t.x).abs() < 1.0 && (o.y - t.y).abs() < 1.0) else { break };
+                    let d = perform(s, vec![format!("click:{}", step_name(&now, b)), format!("pick:{r}")], true, frame_ms, out)?;
+                    for st in &d.ran { cov.ran(st, names); }
+                    if !d.ran.is_empty() { done.push(d.ran); }
+                    if let Some(p) = d.panic { return Ok(Some(format!("panic {p}"))); }
+                    if let Some(f) = d.failed { return Ok(Some(f)); }
+                    if s.value("menu")? == "yes" { act!(vec!["key:escape".to_string()], false); }
+                }
             }
         }
         if !s.value("sheet")?.is_empty() { act!(vec!["key:escape".to_string()], false); }
@@ -438,7 +473,9 @@ fn sweep(s: &mut Shooter, focus: Option<&Focus>, cov: &mut Coverage, names: &[St
         let all = seen_targets(s, cov, names)?;
         let Some(t) = all.iter().find(|t| { let p = pattern(&t.name, names); !tried.contains(&p) && !cov.touched.contains(&p) }) else { break };
         tried.insert(pattern(&t.name, names));
-        act!(vec![format!("click:{}", step_name(&all, t))], true);
+        // Words that explain what is under the pointer (the info bar's) are reached by pointing at them.
+        let how = if t.kind == "words" { "move" } else { "click" };
+        act!(vec![format!("{how}:{}", step_name(&all, t))], true);
     }
     // 3. Right-click menus: each kind of part's menu opened once and each of its rows picked.
     let mut menus = std::collections::BTreeSet::new();
@@ -453,7 +490,7 @@ fn sweep(s: &mut Shooter, focus: Option<&Focus>, cov: &mut Coverage, names: &[St
         if !d.ran.is_empty() { done.push(d.ran); }
         if let Some(p) = d.panic { return Ok(Some(format!("panic {p}"))); }
         if s.value("menu")? != "yes" { act!(vec![], false); continue; }
-        let rows: Vec<String> = s.value("menu_items")?.split(", ").map(|r| r.to_string()).filter(|r| !r.is_empty()).collect();
+        let rows: Vec<String> = s.value("menu_items")?.split(" | ").map(|r| r.to_string()).filter(|r| !r.is_empty()).collect();
         for r in &rows { cov.rows_seen.insert(pattern(r, names)); }
         act!(vec!["key:escape".to_string()], false);
         for r in rows {
