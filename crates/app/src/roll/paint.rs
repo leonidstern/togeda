@@ -7,7 +7,7 @@
 //! lanes' bar is the roll's foot. Colors and sizes come from the kit's tokens; the pixel positions come from
 //! `layout::Geom`, the same numbers a click is tested against.
 use super::layout::*;
-use super::ops::{lane_of, Shown};
+use super::ops::{lane_of, Lane, Shown};
 use crate::kit::{line, theme, toggle};
 use gpui::{App, Bounds, ContentMask, Hsla, PathBuilder, Pixels, TextAlign, Window, fill, point, px, size};
 use project::types::Note;
@@ -194,9 +194,11 @@ pub fn paint(f: &Frame, b: Bounds<Pixels>, window: &mut Window, cx: &mut App) {
         window.with_content_mask(Some(ContentMask { bounds: rb(ox, oy, g.kw(), ly, g.grid_w(), g.lane_h) }), |window| {
             block(window, ox, oy, g.kw(), ly, g.grid_w(), g.lane_h, theme::c(theme::PAGE));
             vlines(f, window, ox, oy, ly, ly + g.lane_h, false);
+            // The lane's value lines, faint hairlines at its top, middle and foot: the corner's labels sit on them.
+            let hair = line::hair(window);
+            for (v, _) in lane_scale(shown) { block(window, ox, oy, g.kw(), g.lane_at(i, v).round(), g.grid_w(), hair, line::Grid::Beat.color()); }
             match shown {
                 Shown::Note(lane) => {
-                    for v in [0.5, 1.0] { block(window, ox, oy, g.kw(), g.lane_at(i, v), g.grid_w(), 1.0, line::Grid::Beat.color()); }
                     // The values as one filled curve through each note's start in the track's color (pick 4: the
                     // track's color on the well, no brown), a dot there (the hit test takes the same x and value).
                     let bottom = ly + g.lane_h;
@@ -230,13 +232,56 @@ pub fn paint(f: &Frame, b: Bounds<Pixels>, window: &mut Window, cx: &mut App) {
             }
             dim_outside(f, window, ox, oy, ly, ly + g.lane_h);
         });
-        // Under the keys, empty: the bar's tabs pick what the lane shows.
+        // Under the keys (Leo 2026-12-04, lane corner pick 1): the lane's scale in small grey numbers on its value lines,
+        // right-aligned at the lane's edge; the first note lane's middle gives way to the selected notes' value field
+        // (an element over the canvas, `corner_field`) when the lane is tall enough for it.
         block(window, ox, oy, 0.0, ly, g.kw() - 1.0, g.lane_h, theme::c(theme::PAGE));
         crate::app::vgroove(window, ox + g.kw() - 1.0, oy + ly, g.lane_h); // D8
+        let field = i == 0 && matches!(shown, Shown::Note(_)) && corner_field(g.lane_h);
+        let lead = theme::T_MICRO + 4.0;
+        for (k, (v, s)) in lane_scale(shown).iter().enumerate() {
+            if k == 1 && (field || g.lane_h < CORNER_MID_MIN) { continue; }
+            let top = (g.lane_at(i, *v).round() - lead / 2.0).clamp(ly + 1.0, ly + g.lane_h - lead - 1.0);
+            label(window, cx, ox, oy, s, g.kw() - 1.0 - CORNER_INSET, top, lead, theme::T_MICRO, theme::c(theme::FG_3), TextAlign::Right);
+        }
     }
     // The bar (its tabs and readout are elements over it).
     block(window, ox, oy, 0.0, g.bar_y(), g.w, LANE_BAR, theme::c(theme::FILL_1_SOLID));
     block(window, ox, oy, 0.0, g.bar_y(), g.w, 1.0, theme::c(theme::LINE_EDGE));
+}
+
+/// The lane's scale as the corner under the keys labels it: (value 0..1, words) at its top, middle and foot. Velocity
+/// 127 · 64 · 1, Chance 100% · 50% · 0%, pitch bend +100 · 0 · −100 (its shown range), other controllers 127 · 64 · 0.
+pub fn lane_scale(l: &Shown) -> [(f64, String); 3] {
+    let at = |a: &str, b: &str, c: &str| [(1.0, a.to_string()), (0.5, b.to_string()), (0.0, c.to_string())];
+    match l {
+        Shown::Note(Lane::Velocity) => at("127", "64", "1"),
+        Shown::Note(Lane::Chance) => at("100%", "50%", "0%"),
+        Shown::Cc(id) if id == "pb" => at("+100", "0", "\u{2212}100"),
+        Shown::Cc(id) => at(&snapshot::cc::cc_shown(id, 1.0), &snapshot::cc::cc_shown(id, 0.5), &snapshot::cc::cc_shown(id, 0.0)),
+    }
+}
+/// The corner's right inset: the labels end this far before the keys' groove, the field starts as far from the left.
+pub const CORNER_INSET: f32 = 3.0;
+/// A lane this tall or taller has room for the value field between its top and foot labels.
+pub const CORNER_FIELD_MIN: f32 = 48.0;
+/// Under this the middle label is left out (it would touch the top and foot ones).
+const CORNER_MID_MIN: f32 = 40.0;
+/// Does a lane `lane_h` px tall show the selected notes' value field in its corner?
+pub fn corner_field(lane_h: f32) -> bool { lane_h >= CORNER_FIELD_MIN }
+
+#[cfg(test)]
+mod scale_tests {
+    use super::*;
+    #[test]
+    fn each_lane_labels_its_top_middle_and_foot() {
+        let words = |l: Shown| lane_scale(&l).map(|(_, s)| s);
+        assert_eq!(words(Shown::Note(Lane::Velocity)), ["127", "64", "1"]);
+        assert_eq!(words(Shown::Note(Lane::Chance)), ["100%", "50%", "0%"]);
+        assert_eq!(words(Shown::Cc("pb".into())), ["+100", "0", "\u{2212}100"]);
+        assert_eq!(words(Shown::Cc("1".into())), ["127", "64", "0"]);
+        assert_eq!(lane_scale(&Shown::Note(Lane::Velocity)).map(|(v, _)| v), [1.0, 0.5, 0.0]);
+    }
 }
 
 /// The loop brace's height in the roll's ruler (the arrangement's).

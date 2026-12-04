@@ -543,6 +543,9 @@ fn session_setup(p: &mut Prep) -> Result<()> {
         for (i, name) in [(1, "Arp"), (2, "Pad"), (3, "Arp")] {
             if let Some(sc) = scenes.get(i) { d.ed.add_slot_midi(&synth, sc, BAR * 2.0, name, &[], None, true); }
         }
+        // A MIDI track with no instrument yet: its strip shows the "+ instrument" pill (Leo 2026-12-04, pin 68 follow-up).
+        let bare = d.ed.add_midi_track("MIDI 2", Some(7), None);
+        if let Some(sc) = scenes.get(2) { d.ed.add_slot_midi(&bare, sc, BAR * 2.0, "Bass", &[], None, true); }
     })
 }
 

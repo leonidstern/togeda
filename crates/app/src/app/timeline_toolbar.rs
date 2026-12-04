@@ -387,7 +387,7 @@ impl Timeline {
                     .child(self.lcd_field(Field::Sig, 18.0, theme::T_XS, "Time signature: click to type, as 7/8", cx)),
             );
             // The loop is the arrangement's: the Session View hides it but keeps its room, so the position doesn't jump on Tab.
-            let mut lp = icon::seg("loop").when(session, |d| d.invisible());
+            let mut lp = icon::seg("loop"); // in both views, as Live (Leo 2026-12-04)
             if fold < 4 { lp = lp.child(self.loop_field(Field::LoopStart, cx)); }
             lp = lp.child(marked(commands::keys_said(icon::seg_button_said("loop-toggle", Icon::Loop, "Loop", self.looped.heard().then_some(theme::ACCENT), if self.looped.heard() { theme::ON_ACCENT } else { theme::FG }, "Loop On or Off (L)"), "Loop Playback"), "loop")
                 .on_click(cx.listener(|this, _, _, cx| { if this.midi_map_pick("loop", cx) { return; } this.loop_selection(cx) })));
@@ -408,7 +408,7 @@ impl Timeline {
         if has_doc && session { // Session View always offers Launch Quantize (web toolbar)
             if let Some(doc) = self.doc.clone() {
                 let lq = doc.read(cx).song.session.launch_q.clone();
-                let mut sel = kit::Select::new("launch-q", lq).fit().width(84.0).prefix("launch");
+                let mut sel = kit::Select::new("launch-q", lq).lcd().fit().width(64.0).prefix("launch"); // as snap: the transport's height (Leo 2026-12-04, pin 76)
                 for q in project::edit::LAUNCH_Q { sel = sel.option(q, project::edit::launch_q_label(q)); }
                 edit = edit.child(sel.on_change(move |v, _, cx| {
                     let v = v.to_string();

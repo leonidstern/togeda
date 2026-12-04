@@ -51,11 +51,8 @@ fn strip(v: &mut Vec<(Spot, Act)>, f: &Frame, c: Option<usize>, compact: bool, r
     let col = c.and_then(|c| f.cols.get(c));
     if c.is_some() && col.is_none() { return; }
     let (id, name) = col.map_or(("main", "Main".to_string()), |k| (k.id.as_str(), k.name.clone()));
-    let io = col.is_some_and(|k| !k.ret && !k.vca);
-    let sends = if io { f.returns.len() } else { 0 };
-    let pan = col.is_some_and(|k| !k.vca);
     let vol = col.map_or(f.main_volume, |k| k.volume);
-    for (b, part) in strip_parts(r, compact, col.is_some(), io, sends, pan, col.is_some_and(|k| k.can_arm)) {
+    for (b, part) in strip_parts(r, &super::paint::spec(col, f.returns.len(), compact, f.sends_scroll)) {
         let slider = |what: &str, text: String, now: f64, min: f64, max: f64| (format!("{name} {what}"), Kind::Slider { text, now, min, max });
         let made = match &part {
             Part::Activator => col.map(|k| (format!("Mute {name}"), Kind::Toggle(k.mute))),
@@ -74,7 +71,7 @@ fn strip(v: &mut Vec<(Spot, Act)>, f: &Frame, c: Option<usize>, compact: bool, r
             }),
             Part::Output => col.map(|k| (format!("{name} output: {}", k.output), Kind::Button)),
             Part::Fader => Some((format!("{name} level"), Kind::Meter(f.peaks.get(id).map_or("off".into(), |t| format!("peak {t} dB"))))),
-            Part::Peak | Part::Name => None,
+            Part::Peak | Part::Name | Part::Sends => None,
         };
         // The volume box is the slider in both layouts; the Fader part is the level meter (its drawing is the fader and meter).
         if let Some((label, kind)) = made {

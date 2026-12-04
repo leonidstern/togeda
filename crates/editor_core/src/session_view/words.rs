@@ -55,6 +55,7 @@ pub fn strip(part: Part, s: &Strip) -> String {
         Part::Mono => if s.mono { "Mono is on: you hear Main in mono, to check the mix. Only you hear it.".into() } else { "Mono: hear Main in mono, to check the mix. Only you hear it.".into() },
         Part::Bypass => if s.bypass { "Every plug-in is bypassed: you hear the project dry. Only you hear it.".into() } else { "Bypass all plug-ins: hear the project dry for a before and after. Only you hear it.".into() },
         Part::Name => "Main: the project's output.".into(),
+        Part::Sends => format!("{n}'s sends: one knob per return. Scroll for more when there are more returns than show."),
     }
 }
 
@@ -77,6 +78,8 @@ pub enum Spot<'a> {
     Stop { track: &'a str },
     StopAll,
     Grip,
+    /// The Stop row's arrangement button: a track's (None: Main's, every track), `off`: off its arrangement now.
+    Arrangement { track: Option<&'a str>, off: bool },
     /// The edge of a column (or Main's) that sizes it.
     Width { name: &'a str },
 }
@@ -99,6 +102,10 @@ pub fn grid(s: &Spot) -> String {
         Spot::Stop { track } => format!("Stop {track}: its launched clip stops, the arrangement plays again"),
         Spot::StopAll => "Stop All Clips: every launched clip stops".into(),
         Spot::Grip => "Resize the mixer: drag up or down · double-click: compact or full".into(),
+        Spot::Arrangement { track: Some(t), off: true } => format!("{t} plays a launched clip: click and it plays the arrangement again"),
+        Spot::Arrangement { track: Some(t), off: false } => format!("{t} plays the arrangement"),
+        Spot::Arrangement { track: None, off: true } => "Back to Arrangement: every track plays the arrangement again".into(),
+        Spot::Arrangement { track: None, off: false } => "Every track plays the arrangement".into(),
         Spot::Width { name } => format!("Resize {name}'s column: drag left or right · double-click: back to its standard width"),
     }
 }

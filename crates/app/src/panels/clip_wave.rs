@@ -668,7 +668,7 @@ struct Frame {
     edge: Option<(bool, f32)>,
 }
 
-const RULER: f32 = 22.0; // the bar numbers' strip on top (the web's RULER)
+const RULER: f32 = 18.0; // the bar numbers' strip on top, the piano roll's height (Leo 2026-12-04, pin 81)
 const FLAG_ROW_H: f32 = 16.0;
 
 fn paint(f: &Frame, b: Bounds<Pixels>, window: &mut Window, cx: &mut gpui::App) {
@@ -687,14 +687,19 @@ fn paint(f: &Frame, b: Bounds<Pixels>, window: &mut Window, cx: &mut gpui::App) 
     let col = theme::c(f.color);
     let ink = theme::c(theme::LABEL);
     // The ruler: bar numbers, then the clip in its color below (the web's look D), as the old Clip View drew it.
-    quad(window, 0.0, 0.0, w, RULER, theme::c(theme::FILL_2));
-    quad(window, 0.0, RULER - 1.0, w, 1.0, theme::c(theme::LINE_EDGE));
+    // As the piano roll's ruler (Leo 2026-12-04, pin 81): its fill, a quiet bar-strength hairline at the foot.
+    let hair = crate::kit::line::hair(window);
+    quad(window, 0.0, 0.0, w, RULER, theme::c(theme::FILL_1_SOLID));
+    quad(window, 0.0, RULER - hair, w, hair, crate::kit::line::Grid::Bar.color());
     // The ticks on show: the clip's, or the zoomed part of it.
     let tick = |b: f64| f.clip.span.s + (b - whole.b0) / whole.beats * (f.clip.end_tick - f.clip.span.s);
     let marks = f.tempo.as_ref().map(|m| wv::bar_marks(m, tick(g.b0), tick(g.b0 + g.beats), w, 40.0)).unwrap_or_default();
     for (x, bar) in marks {
-        quad(window, x.round(), 0.0, 1.0, RULER, theme::c(theme::RULER_TICK));
-        toggle::text(window, cx, &bar.to_string(), ox + x.round() + 4.0, oy + 5.0, theme::T_XS, theme::c(theme::FG_2), TextAlign::Left, false);
+        // The roll's ticks and numbers: a hairline from 40 % down, the number small and grey.
+        let d = window.scale_factor().max(1.0);
+        let xs = ((x + ox) * d).round() / d - ox;
+        quad(window, xs - hair, RULER * 0.4, hair, RULER * 0.6, theme::c(theme::RULER_TICK));
+        toggle::text(window, cx, &bar.to_string(), ox + xs + 3.0, oy + (RULER - theme::T_MICRO - 4.0) / 2.0, theme::T_MICRO, theme::c(theme::FG_3), TextAlign::Left, false);
     }
     let (top, bottom) = (RULER + 4.0, h - 4.0);
     // The near-black well with the waveform in the track's color as its ink (roll pick 3, the cards' well).

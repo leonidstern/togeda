@@ -1068,8 +1068,9 @@ fn paint_clip(
     let open = !dim && data.open.lock().unwrap().as_deref() == Some(c.id.as_str());
     // Pick A (Leo 2026-12-04, "why its selected white?"): the open clip's name bar is its own color a step darker,
     // its name in the accent's white, in every theme.
-    if open { window.paint_quad(fill(rect(x0, y0, cw, head), hex(color))); window.paint_quad(fill(rect(x0, y0, cw, head), Hsla { a: 0.35, ..hex(theme::EDGE) })); }
-    else if !dim || folded { window.paint_quad(fill(rect(x0, y0, cw, head), hex(color))); }
+    // Leo 2026-12-04 (pin 75): the whole open clip a step darker, name bar and body alike, its words unchanged.
+    if !dim || folded { window.paint_quad(fill(rect(x0, y0, cw, head), hex(color))); }
+    if open { window.paint_quad(fill(clip, Hsla { a: 0.22, ..hex(theme::EDGE) })); }
     // The clip fills its stretch of the grid edge to edge, square, with no line round it (Leo 2026-12-03, "fit
     // perfectly in the grid", "clip also has some lines around can we remove them").
     if vx1 <= vx0 || cw < COLOR_ONLY {
@@ -1136,7 +1137,7 @@ fn paint_clip(
         let ink = if dim && !folded { theme::FG } else { theme::LABEL };
         // Clip names small and quiet (Leo 2026-12-02, N3e on the lab: 10 px at 45 %), so the waveform leads; the open
         // clip's in its color on the dark bar.
-        let (name_ink, name_a) = if open { (theme::ON_ACCENT, 1.0) } else { (ink, 0.45) };
+        let (name_ink, name_a) = (ink, 0.45);
         for (k, line) in names.iter().enumerate() {
             text(window, cx, line, vx0 + 4.0, y0 + 2.0 + k as f32 * NAME_LINE, T_MICRO, Hsla { a: name_a, ..hex(name_ink) });
         }
@@ -1513,7 +1514,8 @@ pub fn paint_time_foot(tempo: Option<&super::TempoOv>, bpm: f64, v: View, bounds
     let (w, h) = (f32::from(bounds.size.width), f32::from(bounds.size.height));
     let (ax, aw) = (ox + v.lanes_x(), (w - v.lanes_x()).max(0.0));
     window.paint_quad(fill(bounds, hex(theme::FILL_1_SOLID)));
-    window.paint_quad(fill(rect(ox, oy, w, 1.0), hex(theme::EDGE)));
+    // Only over the lanes, a hairline (Leo 2026-12-04, pin 82: no line under the headers).
+    window.paint_quad(fill(rect(ax, oy, aw, 1.0 / dpr), line::Grid::Bar.color()));
     let left = v.x_beats;
     let right = left + aw as f64 / v.ppb;
     let x_of = |beat: f64| ax + ((beat - left) * v.ppb) as f32;

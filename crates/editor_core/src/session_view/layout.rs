@@ -10,7 +10,7 @@ pub const MAIN: f32 = 80.0; // the scenes column and Main's strip (Leo 2026-12-0
 pub const COL_MIN: f32 = 64.0; // the narrowest a column drags to: a strip's fader and value boxes still fit
 pub const COL_MAX: f32 = 240.0;
 /// The space between the tracks, the returns and Main: three groups, not one row of strips.
-pub const SEP: f32 = 8.0;
+pub const SEP: f32 = 12.0;
 pub const BOX_IN: f32 = 2.0; // a group's panel reaches this far round its columns (the page shows SEP − 2 × BOX_IN between panels)
 pub const GAP: f32 = 1.0; // between slots and between rows: a 1 px grid (Leo 2026-12-02, S5c on the lab); strips touch
 pub const PAD: f32 = 8.0; // the grid's left and right padding
@@ -20,8 +20,9 @@ pub const PILL_H: f32 = 16.0; // the head row's small pills, as the strips' In a
 pub const SLOT_H: f32 = 16.0; // a slot is a thin bar with its name (S5c), as tall as the In/Out pills (Leo 2026-12-04, pin 66: was 18)
 pub const HEAD_H: f32 = 24.0; // the heads' row: 2 above, 20 tall, 2 below
 pub const HEAD_BOX: f32 = 20.0; // a compact head: the name over a thin line in the track's color
-pub const STOP_BOX: f32 = ROW; // the Stop row a strip control tall (Leo 2026-12-04, "smaller like sessions", "too big": was 26, then 18)
-pub const STOP_H: f32 = STOP_BOX + 2.0 * GAP; // the Stop row: 1 above, a control tall, 1 below
+pub const STOP_BOX: f32 = SLOT_H; // the Stop row is the last row of each column's slots box (Leo 2026-12-04, pin 72: "wrap it, without word")
+pub const STOP_H: f32 = SLOT_H + GAP; // the Stop row: its hairline, then a slot tall
+pub const ARR_W: f32 = 14.0; // the Stop row's arrangement button at its right (Live's: the track back to the timeline)
 pub const EDGE: f32 = 6.0; // the invisible zone over an edge that drags it (the mixer's top, a column's side)
 pub const MIXER_MIN: f32 = 84.0;
 pub const MIXER_DEFAULT: f32 = 212.0; // a full strip and a short fader (Leo 2026-12-04, "can be much smaller": was 300)
@@ -53,7 +54,7 @@ pub enum Hit {
     AddTrack,
     /// A column's slots wrapped in one box (Leo 2026-12-04, pin 67: "connected, wrapped"), behind them: hairlines part
     /// the slots. Drawn only (a click between slots does nothing).
-    Stack,
+    Stack(Option<usize>),
     MainHead,
     /// A slot: column, scene row (None: the Add Scene row).
     Slot(usize, Option<usize>),
@@ -61,6 +62,8 @@ pub enum Hit {
     Blank(usize),
     Scene(usize),
     AddScene,
+    /// A column's Stop row with no Stop (a return, a group): the slots box's last row, empty.
+    StopRow(usize),
     /// The empty slots drawn down to the mixer.
     Fill(usize),
     /// The same empty grid drawn under a column that holds no clips (a return, a group) and under Add Scene: drawn
@@ -123,10 +126,12 @@ pub struct Input<'a> {
 }
 
 /// The mixer's height on a window this tall: it gives way so two rows of slots always show (test rerun U4).
-pub fn mixer_height(h: f32, wanted: f32, scenes: usize) -> f32 {
-    let stop = if scenes > 0 { STOP_H } else { 0.0 };
-    MIXER_MIN.max(wanted.min(h - HEAD_H - 2.0 * (SLOT_H + GAP) - stop))
+pub fn mixer_height(h: f32, wanted: f32, _scenes: usize) -> f32 {
+    MIXER_MIN.max(wanted.min(mixer_max(h)))
 }
+/// The tallest the mixer drags to on a window this tall: two rows of slots stay (Leo 2026-12-04, "on top of stop so i can
+/// resize mixer").
+pub fn mixer_max(h: f32) -> f32 { h - HEAD_H - 2.0 * (SLOT_H + GAP) - STOP_H }
 
 pub fn layout(i: &Input) -> Layout {
     let mut out = Layout { mixer_h: mixer_height(i.h, i.mixer_h, i.scenes), ..Default::default() };
@@ -141,8 +146,7 @@ pub fn layout(i: &Input) -> Layout {
     let mut ret_x = std::collections::HashMap::new();
     { let mut x = fixed_x; for c in &rets { ret_x.insert(*c, x); x += i.cols[*c].w; } }
     let left_w = (fixed_x - if rets.is_empty() { 0.0 } else { SEP }).max(0.0); // what the track columns scroll inside
-    let stop = if i.scenes > 0 { STOP_H } else { 0.0 };
-    let bottom_h = stop + out.mixer_h;
+    let bottom_h = STOP_H + out.mixer_h;
     let grid_top = HEAD_H;
     let grid_h = (i.h - grid_top - bottom_h).max(0.0);
     // Each track column's left edge in the content, before scrolling.
@@ -204,9 +208,9 @@ pub fn layout(i: &Input) -> Layout {
     let stack_h = (grid_top + grid_h - stack_y).max(0.0);
     for (c, col) in i.cols.iter().enumerate() {
         let x = col_x(c);
-        if visible(c, x, col.w) { push(&mut out, R::new(x, stack_y, col.w - GAP, stack_h), Hit::Stack, reg(c, Region::Grid, Region::Main)); }
+        if visible(c, x, col.w) { push(&mut out, R::new(x, stack_y, col.w - GAP, stack_h), Hit::Stack(Some(c)), reg(c, Region::Grid, Region::Main)); }
     }
-    push(&mut out, R::new(main_x, stack_y, main_w, stack_h), Hit::Stack, Region::Main);
+    push(&mut out, R::new(main_x, stack_y, main_w, stack_h), Hit::Stack(None), Region::Main);
 
     // Slots, scenes, the Add Scene row, and the fill below it.
     for r in 0..=i.scenes {
@@ -236,16 +240,18 @@ pub fn layout(i: &Input) -> Layout {
         }
     }
 
-    // Stop row (as small as a slot), strips (touching), then the invisible edges that drag.
+    // The Stop row: each slots box's last row (its hairline above it), fixed over the mixer; then the strips (touching),
+    // then the invisible edges that drag.
     let mut y = i.h - bottom_h;
-    if i.scenes > 0 {
-        for (c, col) in i.cols.iter().enumerate() {
-            let x = col_x(c);
-            if visible(c, x, col.w) && col.holds_clips && !col.ret { push(&mut out, R::new(x, y + GAP, col.w - GAP, STOP_BOX), Hit::Stop(c), Region::Mixer); }
-        }
-        push(&mut out, R::new(main_x, y + GAP, main_w, STOP_BOX), Hit::StopAll, Region::MainMixer);
-        y += STOP_H;
+    let stop_top = y;
+    for (c, col) in i.cols.iter().enumerate() {
+        let x = col_x(c);
+        if !visible(c, x, col.w) { continue; }
+        let hit = if col.holds_clips && !col.ret { Hit::Stop(c) } else { Hit::StopRow(c) };
+        push(&mut out, R::new(x, y, col.w - GAP, STOP_H), hit, reg(c, Region::Mixer, Region::MainMixer));
     }
+    push(&mut out, R::new(main_x, y, main_w, STOP_H), Hit::StopAll, Region::MainMixer);
+    y += STOP_H;
     let top = y;
     let sh = out.mixer_h - STRIP_PAD_TOP - STRIP_PAD_BOTTOM;
     let compact = out.compact;
@@ -265,8 +271,8 @@ pub fn layout(i: &Input) -> Layout {
         }
     }
     for (ey, eh) in [(0.0, HEAD_H), (top, sh + STRIP_PAD_TOP)] { push(&mut out, R::new(main_x - half, ey, EDGE, eh), Hit::Width(None), Region::Free); }
-    // The mixer's top edge drags its height (no line: the strips' top is the edge).
-    push(&mut out, R::new(0.0, top - half, i.w, EDGE), Hit::Grip, Region::Free);
+    // The edge over the Stop row drags the mixer's height (Leo 2026-12-04, "on top of stop so i can resize mixer"); no line.
+    push(&mut out, R::new(0.0, stop_top - half, i.w, EDGE), Hit::Grip, Region::Free);
     out
 }
 
@@ -283,6 +289,8 @@ pub enum Part {
     Arm, Mono, Bypass,
     /// The Main strip's name in place of the activator and S.
     Name,
+    /// The sends box around the knobs (the wheel scrolls it when it holds more rows than it shows).
+    Sends,
 }
 
 /// A strip's rows (Leo 2026-12-04, "unaligned and still big", "can be much smaller", "too big … especially font sizes
@@ -293,11 +301,35 @@ pub const ROW_GAP: f32 = 2.0;
 pub const IO_ROW: f32 = 16.0; // In and Out as the toolbar's small selects (ctl-sm; Leo 2026-12-04, pin 59)
 pub const IO_H: f32 = 2.0 * IO_ROW + ROW_GAP; // Input and Output, one above the other
 pub const KNOB: f32 = 16.0; // a send's or the pan's knob
-pub const SENDS_H: f32 = KNOB + 8.0; // the knobs and their pre-fader letters
+pub const SEND_ROW: f32 = KNOB + 8.0; // a row of send knobs and their pre-fader letters
+pub const SENDS_PER_ROW: usize = 3; // knobs in a row of the sends box (3 fit the narrowest column; every strip the same)
+const FADER_ROOM: f32 = 120.0; // the fader a taller mixer keeps before the sends box grows past two rows
 const IN: f32 = 4.0; // a strip's inset at the top, the sides and between its groups
 
-/// The parts of a strip `r` with `sends` returns; `track`: false for Main, `pan`: false for a VCA.
-pub fn strip_parts(r: R, compact: bool, track: bool, io: bool, sends: usize, pan: bool, arm: bool) -> Vec<(R, Part)> {
+/// What a strip shows, for `strip_parts`. `sends`: this strip's knobs (a track's: one per return; 0 for a return, a VCA,
+/// Main); `returns`: the song's returns, which size the sends box on every strip so the rows below line up; `scroll`:
+/// the sends box's first row (one for every strip, scrolled with the wheel when it holds more rows than it shows).
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Spec { pub compact: bool, pub track: bool, pub io: bool, pub sends: usize, pub returns: usize, pub pan: bool, pub arm: bool, pub scroll: usize }
+
+/// Rows of send knobs `returns` returns need.
+pub fn send_rows(returns: usize) -> usize { returns.div_ceil(SENDS_PER_ROW) }
+/// The sends box's rows on a strip `h` tall (Leo 2026-12-04, pin 62 follow-up, "like live does its own box"): two rows,
+/// fewer when the strip is short, more when the mixer is dragged taller; past that it scrolls.
+pub fn sends_shown(h: f32, returns: usize) -> usize {
+    let n = send_rows(returns);
+    if n == 0 { return 0; }
+    let base = strip_full_h(0);
+    let fit = ((h - base - IN) / SEND_ROW).floor().max(1.0) as usize;
+    let cap = 2 + ((h - base - IN - 2.0 * SEND_ROW - FADER_ROOM) / SEND_ROW).floor().max(0.0) as usize;
+    n.min(fit).min(cap).max(1)
+}
+/// How far the sends box scrolls (rows) on a strip `h` tall.
+pub fn sends_max_scroll(h: f32, returns: usize) -> usize { send_rows(returns).saturating_sub(sends_shown(h, returns)) }
+
+/// The parts of a strip `r` (Live-style tall strip, or the compact boxes).
+pub fn strip_parts(r: R, sp: &Spec) -> Vec<(R, Part)> {
+    let Spec { compact, track, io, sends, returns, pan, arm, scroll } = *sp;
     let mut out = vec![];
     let step = ROW + ROW_GAP;
     if compact {
@@ -333,19 +365,27 @@ pub fn strip_parts(r: R, compact: bool, track: bool, io: bool, sends: usize, pan
         out.push((R::new(inner.x + w + ROW_GAP, y, w, IO_ROW), Part::Bypass));
     }
     y += IO_H + IN;
-    // Send knobs centered in their row, 4 apart (every strip keeps the row, so the peaks below line up).
-    // One knob per return in one row (Leo 2026-12-04, pin 62: "show if there is 4 sends"): 4 apart, 2 apart when that is
-    // what fits, and smaller knobs only where even that doesn't (a narrow column with 4 returns).
-    let n = sends as f32;
-    let gap = if n * KNOB + (n - 1.0).max(0.0) * 4.0 <= inner.w { 4.0 } else { 2.0 };
-    let k = KNOB.min(((inner.w - (n - 1.0).max(0.0) * gap) / n.max(1.0)).floor());
-    let sw = n * k + (n - 1.0).max(0.0) * gap;
-    for s in 0..sends {
-        let x = inner.x + (inner.w - sw) / 2.0 + s as f32 * (k + gap);
-        out.push((R::new(x, y + (KNOB - k) / 2.0, k, k), Part::Send(s)));
-        out.push((R::new(x + (k - 10.0) / 2.0, y + KNOB - 1.0, 10.0, 10.0), Part::SendPre(s)));
+    // The sends box (Live): rows of up to three knobs, as tall on every strip (the song's returns size it, so the rows
+    // below line up); a row with fewer knobs centers them. Rows past what it shows scroll into view.
+    let shown = sends_shown(r.h, returns);
+    if shown > 0 {
+        let bx = R::new(inner.x, y, inner.w, shown as f32 * SEND_ROW);
+        let gap = 4.0;
+        let k = KNOB.min(((inner.w - (SENDS_PER_ROW - 1) as f32 * gap) / SENDS_PER_ROW as f32).floor());
+        let first = scroll.min(sends_max_scroll(r.h, returns));
+        for s in 0..sends {
+            let row = s / SENDS_PER_ROW;
+            if row < first || row >= first + shown { continue; }
+            let m = (sends - row * SENDS_PER_ROW).min(SENDS_PER_ROW) as f32;
+            let sw = m * k + (m - 1.0) * gap;
+            let x = inner.x + (inner.w - sw) / 2.0 + (s % SENDS_PER_ROW) as f32 * (k + gap);
+            let ry = bx.y + (row - first) as f32 * SEND_ROW;
+            out.push((R::new(x, ry + (KNOB - k) / 2.0, k, k), Part::Send(s)));
+            out.push((R::new(x + (k - 10.0) / 2.0, ry + KNOB - 1.0, 10.0, 10.0), Part::SendPre(s)));
+        }
+        if sends > 0 { out.push((bx, Part::Sends)); } // after the knobs: a hit finds a knob first
+        y += bx.h + IN;
     }
-    y += SENDS_H + IN;
     let bottom = inner.y + inner.h;
     let colw = if r.w < 100.0 { 30.0 } else { 52.0 };
     out.push((R::new(inner.x, y, colw, ROW), Part::Peak));
@@ -361,7 +401,7 @@ pub fn strip_parts(r: R, compact: bool, track: bool, io: bool, sends: usize, pan
         b -= ROW; out.push((R::new(inner.x, b, colw, ROW), Part::Name));
     }
     // The fader and its meter span the button column exactly: from the peak's top to the last button's foot (Leo
-    // 2026-12-04, pin 70: "align meter with it").
+    // 2026-12-04, pin 70: "align meter with it"); a taller mixer makes them taller, the buttons keep their size.
     let fader_bottom = bottom;
     if pan {
         b -= ROW_GAP + 10.0 + KNOB; // the knob, its value under it
@@ -372,8 +412,12 @@ pub fn strip_parts(r: R, compact: bool, track: bool, io: bool, sends: usize, pan
     out.into_iter().filter(|(p, _)| p.y >= r.y && p.y + p.h <= r.y + r.h + 0.5).collect()
 }
 
-/// The tallest a full strip's parts need (with Record Enable and pan): under it the mixer turns compact.
-pub fn strip_full_h() -> f32 { IN + IO_H + IN + SENDS_H + IN + 2.0 * (ROW + ROW_GAP) + KNOB + 10.0 + ROW_GAP + 3.0 * ROW + 2.0 * ROW_GAP + IN }
+/// The tallest a full strip's parts need (with Record Enable and pan) with `send_rows` rows of sends; under it (one
+/// row) the mixer turns compact.
+pub fn strip_full_h(send_rows: usize) -> f32 {
+    let sends = if send_rows > 0 { send_rows as f32 * SEND_ROW + IN } else { 0.0 };
+    IN + IO_H + IN + sends + 2.0 * (ROW + ROW_GAP) + KNOB + 10.0 + ROW_GAP + 3.0 * ROW + 2.0 * ROW_GAP + IN
+}
 
 /// The fader's travel inside its part: the track 16 px wide (20 in a wide strip), the part's whole height (the meter lines
 /// up with the buttons beside it; the thumb may stand out half its height at the ends).
@@ -385,6 +429,10 @@ mod tests {
     fn cols(n: usize) -> Vec<Col> { (0..n).map(|i| Col { id: format!("t{i}"), ret: false, holds_clips: true, w: COL }).collect() }
     fn input<'a>(w: f32, h: f32, cols: &'a [Col], scenes: usize, scroll: (f32, f32)) -> Input<'a> {
         Input { w, h, cols, scenes, add_return: false, scroll, mixer_h: MIXER_DEFAULT, main_w: MAIN }
+    }
+    /// A strip's spec in a song with `sends` returns (2 when the strip itself has none).
+    fn sp(compact: bool, track: bool, io: bool, sends: usize, pan: bool, arm: bool) -> Spec {
+        Spec { compact, track, io, sends, returns: sends.max(2), pan, arm, scroll: 0 }
     }
     fn find(l: &Layout, h: Hit) -> R { l.items.iter().find(|i| i.hit == h).unwrap_or_else(|| panic!("{h:?} missing")).r }
 
@@ -434,10 +482,12 @@ mod tests {
         let e = l.hit(b.x + b.w, b.y + 60.0).unwrap();
         assert_eq!(e.hit, Hit::Width(Some(1)));
         assert_eq!(l.hit(b.x + b.w, 10.0).unwrap().hit, Hit::Width(Some(1)));
-        // The mixer's top edge drags its height; no painted grip row takes room any more.
-        assert_eq!(l.hit(300.0, b.y).unwrap().hit, Hit::Grip);
-        assert_eq!(find(&l, Hit::Stop(0)).h, ROW);
+        // The Stop row is each slots box's last row, right over the strips; the edge over it drags the mixer's height.
+        let stop = find(&l, Hit::Stop(0));
+        assert_eq!((stop.h, stop.y + stop.h), (STOP_H, b.y));
+        assert_eq!(l.hit(300.0, stop.y).unwrap().hit, Hit::Grip);
         assert_eq!(b.y, 700.0 - l.mixer_h + STRIP_PAD_TOP);
+        assert_eq!(find(&l, Hit::StopAll).y, stop.y); // Main's stop-all in the same row
     }
 
     #[test]
@@ -476,32 +526,35 @@ mod tests {
             assert_eq!(add.x + add.w + SEP, ra.x);
             assert!(add.y >= 0.0 && add.y + add.h <= HEAD_H);
             // Each column's slots stand in one box behind them.
-            assert!(l.items.iter().filter(|i| i.hit == Hit::Stack).count() >= 3);
+            assert!(l.items.iter().filter(|i| matches!(i.hit, Hit::Stack(_))).count() >= 3);
         }
     }
 
     #[test]
     fn strip_parts_fit() {
         let r = R::new(0.0, 0.0, COL, 289.0);
-        let p = strip_parts(r, false, true, true, 2, true, true);
+        let p = strip_parts(r, &sp(false, true, true, 2, true, true));
         for want in [Part::Input, Part::Output, Part::Send(1), Part::Peak, Part::Volume, Part::Pan, Part::Activator, Part::Solo, Part::Arm, Part::Fader] {
             assert!(p.iter().any(|(_, x)| *x == want), "{want:?} missing");
         }
-        let p = strip_parts(R::new(0.0, 0.0, COL, 120.0), true, true, true, 4, true, true);
+        let p = strip_parts(R::new(0.0, 0.0, COL, 120.0), &sp(true, true, true, 4, true, true));
         assert!(p.iter().any(|(_, x)| *x == Part::Activator));
-        // Four returns: four send knobs in one row, inside the strip, on the sends' row; a narrow column too.
-        for w in [COL, COL_MIN] {
-            let r = R::new(0.0, 0.0, w, 289.0);
-            let p = strip_parts(r, false, true, true, 4, true, true);
+        // Four and six returns: every knob in the sends box (two rows of three), inside the strip, none over another; a
+        // narrow column too.
+        for (n, w) in [(4, COL), (4, COL_MIN), (6, COL), (6, COL_MIN)] {
+            let r = R::new(0.0, 0.0, w, MIXER_DEFAULT - STRIP_PAD_BOTTOM);
+            let p = strip_parts(r, &sp(false, true, true, n, true, true));
             let k: Vec<R> = p.iter().filter(|(_, x)| matches!(x, Part::Send(_))).map(|(b, _)| *b).collect();
-            assert_eq!(k.len(), 4);
+            assert_eq!(k.len(), n, "{n} at {w}");
             assert!(k.iter().all(|b| b.x >= r.x + 4.0 - 0.01 && b.x + b.w <= r.x + w - 4.0 + 0.01), "{w}: {k:?}");
-            assert!(k.windows(2).all(|p| p[0].x + p[0].w < p[1].x && (p[0].y + p[0].h / 2.0 - p[1].y - p[1].h / 2.0).abs() < 0.01));
+            for (i, a) in k.iter().enumerate() { for b in &k[i + 1..] { assert!(a.x + a.w <= b.x || b.x + b.w <= a.x || a.y + a.h <= b.y || b.y + b.h <= a.y); } }
+            let bx = p.iter().find(|(_, x)| *x == Part::Sends).unwrap().0;
+            assert!(k.iter().all(|b| b.y >= bx.y && b.y + b.h <= bx.y + bx.h));
         }
         // The fader's meter spans the button column: the peak's top to the last button's foot (track, return, Main).
         for (track, io, arm) in [(true, true, true), (true, false, false), (false, false, false)] {
             let r = R::new(0.0, 0.0, COL, 220.0);
-            let p = strip_parts(r, false, track, io, 2, track, arm);
+            let p = strip_parts(r, &sp(false, track, io, 2, track, arm));
             let get = |w: Part| p.iter().find(|(_, x)| *x == w).unwrap().0;
             let t = fader_track(get(Part::Fader));
             let low = p.iter().filter(|(_, x)| matches!(x, Part::Arm | Part::Solo | Part::Name)).map(|(b, _)| b.y + b.h).fold(0.0, f32::max);
@@ -509,28 +562,65 @@ mod tests {
         }
         // Main's slim strip keeps Mono and Bypass, one over the other, inside it.
         let r = R::new(0.0, 0.0, MAIN, 289.0);
-        let p = strip_parts(r, false, false, false, 0, true, false);
+        let p = strip_parts(r, &sp(false, false, false, 0, true, false));
         let mono = p.iter().find(|(_, x)| *x == Part::Mono).unwrap().0;
         let byp = p.iter().find(|(_, x)| *x == Part::Bypass).unwrap().0;
         assert!(byp.y > mono.y && mono.x + mono.w <= r.w && byp.x + byp.w <= r.w);
         // The narrowest column still fits a whole strip.
-        let p = strip_parts(R::new(0.0, 0.0, COL_MIN, 289.0), false, true, true, 2, true, true);
+        let p = strip_parts(R::new(0.0, 0.0, COL_MIN, 289.0), &sp(false, true, true, 2, true, true));
         assert!(p.iter().all(|(b, _)| b.x >= 0.0 && b.x + b.w <= COL_MIN));
         // The smallest full strip holds every part without overlaps; under it the mixer is compact.
-        assert!(COMPACT_BELOW >= strip_full_h() + STRIP_PAD_BOTTOM);
+        assert!(COMPACT_BELOW >= strip_full_h(1) + STRIP_PAD_BOTTOM);
         let r = R::new(0.0, 0.0, COL, COMPACT_BELOW - STRIP_PAD_BOTTOM);
-        let p = strip_parts(r, false, true, true, 2, true, true);
-        assert_eq!(p.iter().filter(|(_, x)| !matches!(x, Part::Send(_) | Part::SendPre(_))).count(), 9);
+        let p = strip_parts(r, &sp(false, true, true, 2, true, true));
+        assert_eq!(p.iter().filter(|(_, x)| !matches!(x, Part::Send(_) | Part::SendPre(_) | Part::Sends)).count(), 9);
         for (i, (a, pa)) in p.iter().enumerate() {
             for (b, pb) in &p[i + 1..] {
                 let over = a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h;
-                assert!(!over || matches!((pa, pb), (Part::Send(_), Part::SendPre(_)) | (Part::SendPre(_), Part::Send(_))), "{pa:?} over {pb:?}");
+                assert!(!over || matches!((pa, pb), (Part::Send(_) | Part::SendPre(_), Part::Send(_) | Part::SendPre(_) | Part::Sends)), "{pa:?} over {pb:?}");
             }
         }
         // Every column's rows sit on one grid: a return's (no Input) and Main's peak are where a track's is.
         let peak = |p: Vec<(R, Part)>| p.into_iter().find(|(_, x)| *x == Part::Peak).unwrap().0.y;
         let full = R::new(0.0, 0.0, COL, 224.0);
-        assert_eq!(peak(strip_parts(full, false, true, true, 2, true, true)), peak(strip_parts(full, false, true, false, 0, true, false)));
-        assert_eq!(peak(strip_parts(full, false, true, true, 2, true, true)), peak(strip_parts(R { w: MAIN, ..full }, false, false, false, 0, false, false)));
+        assert_eq!(peak(strip_parts(full, &sp(false, true, true, 2, true, true))), peak(strip_parts(full, &sp(false, true, false, 0, true, false))));
+        assert_eq!(peak(strip_parts(full, &sp(false, true, true, 2, true, true))), peak(strip_parts(R { w: MAIN, ..full }, &sp(false, false, false, 0, false, false))));
+    }
+
+    #[test]
+    fn more_returns_than_the_sends_box_shows_scroll() {
+        // Eight returns: three rows; a default mixer shows two, the wheel scrolls to the third.
+        let h = MIXER_DEFAULT - STRIP_PAD_BOTTOM;
+        assert_eq!((send_rows(8), sends_shown(h, 8), sends_max_scroll(h, 8)), (3, 2, 1));
+        let r = R::new(0.0, 0.0, COL, h);
+        let knobs = |scroll: usize| -> Vec<usize> {
+            strip_parts(r, &Spec { scroll, ..sp(false, true, true, 8, true, true) }).into_iter().filter_map(|(_, x)| match x { Part::Send(i) => Some(i), _ => None }).collect()
+        };
+        assert_eq!(knobs(0), (0..6).collect::<Vec<_>>());
+        assert_eq!(knobs(1), (3..8).collect::<Vec<_>>());
+        assert_eq!(knobs(9), (3..8).collect::<Vec<_>>()); // past the end: the last rows
+        // A return's strip in the same song keeps the box's height, so its peak lines up with the track's.
+        let peak = |s: Spec| strip_parts(r, &s).into_iter().find(|(_, x)| *x == Part::Peak).unwrap().0.y;
+        assert_eq!(peak(sp(false, true, true, 8, true, true)), peak(Spec { sends: 0, io: false, arm: false, ..sp(false, true, true, 8, true, true) }));
+        // A much taller mixer shows every row.
+        assert_eq!(sends_shown(600.0, 8), 3);
+    }
+
+    #[test]
+    fn a_taller_mixer_makes_the_meter_taller_not_the_buttons() {
+        let c = cols(2);
+        let parts = |mixer_h: f32| {
+            let l = layout(&Input { mixer_h, ..input(1000.0, 900.0, &c, 2, (0.0, 0.0)) });
+            let s = find(&l, Hit::Strip(Some(0), false));
+            (l.mixer_h, strip_parts(s, &sp(false, true, true, 2, true, true)))
+        };
+        let ((h0, a), (h1, b)) = (parts(MIXER_DEFAULT), parts(MIXER_DEFAULT + 200.0));
+        assert_eq!(h1 - h0, 200.0);
+        let get = |p: &Vec<(R, Part)>, w: Part| p.iter().find(|(_, x)| *x == w).unwrap().0;
+        assert_eq!(get(&b, Part::Fader).h - get(&a, Part::Fader).h, 200.0);
+        for w in [Part::Solo, Part::Volume, Part::Peak, Part::Input, Part::Pan] { assert_eq!(get(&a, w).h, get(&b, w).h, "{w:?}"); }
+        // It stops where two rows of slots still show.
+        let l = layout(&Input { mixer_h: 5_000.0, ..input(1000.0, 900.0, &c, 2, (0.0, 0.0)) });
+        assert_eq!(l.mixer_h, mixer_max(900.0));
     }
 }

@@ -990,11 +990,11 @@ impl BrowserPanel {
                 let press: std::rc::Rc<dyn Fn(&mut Window, &mut App)> = std::rc::Rc::new(move |_, cx| { let p = p2.clone(); me.update(cx, |b, cx| b.set_filter(w, p.as_deref(), cx)).ok(); });
                 let el = crate::info::tip(div().id(id), words).role(gpui::Role::Button).aria_selected(on).aria_label(format!("{word} {name}"))
                     .flex().items_center().gap(theme::sp(1.)).min_h(px(theme::H_CTL_XS)).px(theme::sp(1.)).rounded(px(theme::R1)).cursor_pointer()
-                    .text_size(px(theme::T_MICRO)).text_color(theme::c(if on { theme::FG } else { theme::FG_2 }))
+                    .text_size(px(theme::T_XS)).text_color(theme::c(if on { theme::FG } else { theme::FG_2 })) // the list's size (Leo 2026-12-04, pin 77)
                     .when(on, |d| d.bg(theme::c(theme::FILL_3)))
                     .when(!on, |d| d.hover(|st| st.bg(theme::c(theme::ROW_HOVER))))
                     .child(div().flex_1().min_w_0().child(name))
-                    .child(div().flex_none().text_size(px(theme::T_MICRO)).text_color(theme::c(theme::FG_3)).child(count))
+                    .child(div().flex_none().text_size(px(theme::T_XS)).text_color(theme::c(theme::FG_3)).child(count))
                     .on_click(cx.listener(move |b, _, _, cx| b.set_filter(w, pick.as_deref(), cx)));
                 col = col.child(crate::kit::focus::control(el, &fh, window, cx, Some(press)));
             }
