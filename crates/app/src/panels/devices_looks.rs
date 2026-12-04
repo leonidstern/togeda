@@ -162,6 +162,15 @@ impl DevicePanel {
             let order = self.rank_of(t, s, &params, &pins, cx);
             if order.iter().copied().eq(0..params.len()) { r } else { lk::auto_ranked(&params, &pins, display.as_ref(), h, &order) }
         } else { r };
+        // Pick 15: a device made with Claude that plays notes and has a few knobs is its wave, knobs, voices and glide.
+        let r = match self.device_of(s, cx).filter(|d| d.kind == "instrument") {
+            Some(d) if r.source == Source::Auto && !self.looks.trying.contains_key(&me) => {
+                let shape = d.blocks.iter().find(|b| b.kind == "osc").map_or("saw".to_string(), |b| if b.option.is_empty() { "saw".into() } else { b.option.clone() });
+                let order = self.ranks.get(&s.key).filter(|o| o.len() == params.len()).cloned();
+                lk::small_inst(&params, &pins, order.as_deref(), h, &shape, d.voices).unwrap_or(r)
+            }
+            _ => r,
+        };
         // Pick 14: a big instrument's pages are its own parameter groups, a tab each, Macros first, each with its display.
         let r = if s.inst && !s.kit && r.source == Source::Auto && params.len() > lk::SYNTH_MIN && !self.looks.trying.contains_key(&me) { lk::synth_tabs(&params, &pins, h).unwrap_or(r) } else { r };
         CardLook { params, r, pic: old.pic, band: old.band }
@@ -284,7 +293,7 @@ impl DevicePanel {
             Kind::Toggle => match k { Some(k) => self.toggle_el(t, s, &k, label, sh <= TIGHT, p.pinned, cl.params.get(p.param.unwrap_or(0)).is_some_and(|d| d.button), running, cx), None => div().into_any_element() },
             Kind::TwoStep => match k { Some(k) => self.two_step_el(t, s, &k, &cl.params[p.param.unwrap_or(0)], running, cx), None => div().into_any_element() },
             Kind::Menu => match k { Some(k) if sh <= TIGHT => self.corner_menu_el(t, s, &k, running, cx), Some(k) => self.menu_el(t, s, &k, if sw < 2.0 * U { Some(String::new()) } else { label }, running, cx), None => div().into_any_element() },
-            Kind::Field => match k { Some(k) => self.field_el(t, s, &k, label, running, cx), None => div().into_any_element() },
+            Kind::Field => match k { Some(k) => self.field_el(t, s, &k, label, sw < 1.5 * U, running, cx), None => div().into_any_element() },
             Kind::Meter => match k {
                 Some(k) => meter_el(&label.unwrap_or_else(|| pic::short_name(&k.name)), &k.text, k.v, p.squash, sh).into_any_element(),
                 None => div().into_any_element(),
@@ -293,7 +302,7 @@ impl DevicePanel {
                 (Some(x), Some(y)) => self.xy_el(t, s, x, y, running, cx),
                 _ => div().into_any_element(),
             },
-            Kind::Display if p.picture.as_deref().is_some_and(super::synth::is_synth_word) => self.synth_display(t, s, all, cl, p.picture.as_deref().unwrap_or_default(), page, sh, cx),
+            Kind::Display if p.picture.as_deref().is_some_and(super::synth::is_synth_word) => self.synth_display(t, s, all, cl, p, page, sh, cx),
             Kind::Display => match &cl.pic {
                 Some(pc) => div().size_full().p(theme::sp(0.5)).child(self.picture_box(t, s, pc, cl.band, sh - f32::from(theme::sp(1.)), cx)).into_any_element(),
                 None => div().size_full().p(theme::sp(0.5)).child(div().size_full().flex().items_center().justify_center().rounded(px(theme::R1)).bg(theme::c(theme::PAGE))
@@ -429,17 +438,21 @@ impl DevicePanel {
             .into_any_element()
     }
 
-    fn field_el(&mut self, t: &Track, s: &FxSlot, k: &KnobView, label: Option<String>, running: bool, cx: &mut Context<Self>) -> gpui::AnyElement {
+    /// A number to drag; in a one-unit cell (a small instrument's glide, pick 15) its name stands above it as a knob's does.
+    #[allow(clippy::too_many_arguments)]
+    fn field_el(&mut self, t: &Track, s: &FxSlot, k: &KnobView, label: Option<String>, narrow: bool, running: bool, cx: &mut Context<Self>) -> gpui::AnyElement {
         let (tid, s2, k2) = (t.id.clone(), s.clone(), k.clone());
         let turning = self.knob.as_ref().filter(|d| d.track == t.id && d.key == s.key && d.i == k.i).is_some();
         let text = if turning { self.knob_text(t, &s.key, k.i, cx).unwrap_or(k.text.clone()) } else { k.text.clone() };
         let name = label.unwrap_or_else(|| pic::short_name(&k.name));
         div().size_full().flex().items_center().px(theme::sp(0.5)).when(!running, |d| d.opacity(theme::O_DIM))
+            .when(narrow, |d| d.flex_col().justify_center().gap(theme::sp(0.5)).child(words(&name, theme::FG_2)))
             .child(crate::info::tip(div().id(SharedString::from(format!("fx-field-{}-{}", s.key, k.i))), format!("{} {text}: drag up or down (Shift: fine) · double-click: its default", k.name))
                 .role(gpui::Role::Slider).aria_label(SharedString::from(format!("{} {text}", k.name)))
                 .w_full().h(px(theme::H_CTL_SM)).flex().items_center().justify_between().gap(theme::sp(1.)).px(theme::sp(1.)).rounded(px(theme::R2)).bg(theme::c(theme::FILL_3))
                 .when(turning, |d| d.bg(theme::c(theme::FILL_4)))
-                .child(words(&name, theme::FG_2).min_w_0())
+                .when(narrow, |d| d.justify_center())
+                .when(!narrow, |d| d.child(words(&name, theme::FG_2).min_w_0()))
                 .child(words(&text, if turning { theme::ACCENT } else { theme::WHITE }).flex_none())
                 .when(running, |d| d.cursor(gpui::CursorStyle::ResizeUpDown).on_mouse_down(MouseButton::Left, cx.listener(move |p, ev: &MouseDownEvent, _, cx| {
                     cx.stop_propagation();
@@ -769,7 +782,7 @@ impl DevicePanel {
                 .role(gpui::Role::Button).aria_label(SharedString::from(format!("Pin {name}"))).flex_none().size(theme::sp(2.5)).rounded(theme::round(f32::from(theme::sp(2.5))))
                 .map(|d| if pinned { d.bg(theme::c(theme::ACCENT)) } else { d.border_1().border_color(theme::c(theme::FG_3)) }) // ds-ok: an empty pin dot, drawn as a ring
                 .on_mouse_down(MouseButton::Left, cx.listener(move |p, _: &MouseDownEvent, _, cx| { cx.stop_propagation(); p.toggle_pin(&tid, &key, &id, &name, cx) }));
-            let cell = self.field_el(t, s, k, Some(k.name.clone()), running, cx);
+            let cell = self.field_el(t, s, k, Some(k.name.clone()), false, running, cx);
             let row_h = U * lk::SNAP as f32 * 2.0;
             grid = grid.child(div().absolute().left(px((n % per) as f32 * cw)).top(px((n / per) as f32 * row_h)).w(px(cw)).h(px(row_h))
                 .flex().items_center().pl(theme::sp(0.5)).child(ring).child(div().flex_1().min_w_0().h_full().child(cell)));

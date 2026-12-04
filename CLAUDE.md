@@ -1563,6 +1563,10 @@ follow, add one line here in the same PR.
   `devices_synth.rs`: held notes over a keyboard, the low-pass curve, the envelope, the wave) and its foot keeps no
   keyboard strip. An instrument never gets an effect's picture (a "Reverb" knob made Omnisphere a reverb). Groups are
   the device's or name prefixes; the host doesn't pass VST3 units, AU groups or CLAP modules yet.
+- Small instruments (Leo 2026-12-04, pick 15 on the card variants): an Auto device of kind instrument with up to six
+  knobs is four cells (`look::small_inst`): its first osc block's wave 2 units square (`wave_named`), its knobs two
+  columns beside, its voices as a number, a glide/portamento knob as a drag number (`field_el` narrow: name above),
+  and the keyboard strip; device files have no glide of their own yet, so it's a param the device names.
 - Card views (Leo 2026-12-04, pick 7 on the card variants): a view column on the chain's left edge, Regular, Compact (Auto
   cards one column, the ranking's first five, the rest in ··· Search Parameters…), Mix (level controls and meters), Review
   (only plug-ins and values Claude's newest ask changed, "N more Claude didn't change" at the end); this person's, prefs

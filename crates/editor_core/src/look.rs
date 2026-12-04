@@ -483,6 +483,35 @@ pub fn synth_tabs(params: &[ParamData], pins: &[String], h: f64) -> Option<Resol
     Some(Resolved { source: Source::Auto, name: None, w, slots, pages, search: true, off_card: 0, h: BODY_H })
 }
 
+/// Pick 15 (Leo 2026-12-04, "Small instruments and your devices"): an instrument of a few knobs (a device made with
+/// Claude) is four cells: its oscillator as the display (two units square, the wave named by `shape`), its knobs in
+/// two columns beside it, its voices as a number under the display, and a glide knob (a parameter named glide or
+/// portamento) as a number beside that. None past six parameters or for anything but knobs.
+pub fn small_inst(params: &[ParamData], pins: &[String], order: Option<&[usize]>, h: f64, shape: &str, voices: usize) -> Option<Resolved> {
+    let n = params.len();
+    if n == 0 || n > BIG_KNOBS || params.iter().any(|p| row_act(p) != Kind::Knob) { return None; }
+    let h = ((h.max(BODY_H) / ROW).floor() * ROW).max(BODY_H);
+    let is_glide = |p: &ParamData| { let l = p.name.to_lowercase(); l.contains("glide") || l.contains("porta") };
+    let glide = params.iter().position(is_glide);
+    let mut pinned: Vec<usize> = vec![];
+    for p in pins { if let Some(i) = find(params, p) && !pinned.contains(&i) && Some(i) != glide { pinned.push(i); } }
+    let mut seq = pinned.clone();
+    seq.extend(in_order(n, order).into_iter().filter(|i| !pinned.contains(i) && Some(*i) != glide));
+    let snap = |v: f64| (v / SNAP).floor() * SNAP;
+    let mut slots = vec![
+        Placed { picture: Some("osc".into()), text: Some(shape.to_string()), ..Placed::of(Kind::Display, [0.0, 0.0, 2.0, h - 1.0], None) },
+        Placed { picture: Some("voices".into()), text: Some(voices.to_string()), ..Placed::of(Kind::Display, [0.0, h - 1.0, 1.0, 1.0], None) },
+    ];
+    if let Some(g) = glide { slots.push(Placed { label: Some("Glide".into()), ..Placed::of(Kind::Field, [1.0, h - 1.0, 1.0, 1.0], Some(g)) }); }
+    let rows = seq.len().div_ceil(2).max(1);
+    let gap = snap((h - rows as f64) / (rows as f64 + 1.0));
+    for (k, &i) in seq.iter().enumerate() {
+        slots.push(Placed { pinned: pinned.contains(&i), ..Placed::of(Kind::Knob, [2.0 + (k % 2) as f64, gap + (k / 2) as f64 * (1.0 + gap), 1.0, 1.0], Some(i)) });
+    }
+    let w = if seq.len() > 1 { 4.0 } else { 3.0 };
+    Some(Resolved { source: Source::Auto, name: None, w, slots, pages: vec![], search: false, off_card: 0, h: BODY_H })
+}
+
 /// Pick 8 (Leo 2026-12-04, "One ranked list fills any width"): a narrow card shows its first 5 controls, a wide card's
 /// first page its first 18, whatever the plug-in (a 1,204-parameter synth and a 2-knob device follow the same rule).
 pub const NARROW_TOP: usize = 5;
@@ -792,6 +821,23 @@ mod tests {
         assert!(r.search && r.slots[0].kind == Kind::Page);
         // Two groups are not a big synth.
         assert!(synth_tabs(&ps[..4], &[], BODY_H).is_none());
+    }
+
+    #[test]
+    fn a_small_instrument_is_its_wave_its_knobs_its_voices_and_glide() {
+        let ps: Vec<ParamData> = [("cut", "Cutoff"), ("res", "Resonance"), ("att", "Attack"), ("glide", "Glide"), ("rel", "Release")].iter().map(|(i, n)| p(i, n, 0)).collect();
+        let r = small_inst(&ps, &["rel".into()], None, BODY_H, "saw", 4).unwrap();
+        assert_eq!(r.w, 4.0);
+        assert_eq!((r.slots[0].picture.as_deref(), r.slots[0].text.as_deref(), r.slots[0].at), (Some("osc"), Some("saw"), [0.0, 0.0, 2.0, BODY_H - 1.0]));
+        assert_eq!((r.slots[1].picture.as_deref(), r.slots[1].text.as_deref()), (Some("voices"), Some("4")));
+        assert_eq!((r.slots[2].kind, r.slots[2].param), (Kind::Field, Some(3)));
+        let knobs: Vec<usize> = r.slots.iter().filter(|s| s.kind == Kind::Knob).filter_map(|s| s.param).collect();
+        assert_eq!(knobs, [4, 0, 1, 2], "the pin leads; glide is a number, not a knob");
+        assert!(r.slots.iter().all(|s| s.at[0] + s.at[2] <= r.w && s.at[1] + s.at[3] <= BODY_H));
+        // A menu among them, or seven: not a small instrument.
+        let mut m = ps.clone();
+        m[0] = p("cut", "Mode", 3);
+        assert!(small_inst(&m, &[], None, BODY_H, "saw", 4).is_none());
     }
 
     #[test]

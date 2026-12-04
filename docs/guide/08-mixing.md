@@ -706,6 +706,11 @@ each of its own groups, with **Macros** first. Five tabs show; **More** lists
 the rest. Each tab brings what helps on it: the notes being played on
 Macros, the filter curve on Filter, the envelope on Amp, the wave on Osc.
 
+**Small instruments are four cells.** An instrument you made with Claude
+shows its wave, its few knobs, how many voices it plays at once, and its
+glide as a number you drag. The keyboard at its foot lights the notes it
+plays.
+
 **Your looks, one click away.** Click **Look: …** in the card's foot for the
 Look menu. The same menu is **Look** in the card's **···** menu and when you
 right-click the card.

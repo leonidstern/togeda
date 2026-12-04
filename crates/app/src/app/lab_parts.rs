@@ -491,6 +491,8 @@ fn card_parts() -> Vec<Part> {
             c("Big synth: tabs from its groups, Macros first").setup(big_synth_setup).after(|sh, ids| { pick(sh, ids.track("Rhodes"))?; devices_do(sh, |p, _, cx| p.held_for_picture(&[48, 60, 64, 67], cx))?; run(sh, ids, "Rhodes", |_| {}) }),
             c("Big synth: the Filter tab and its curve").setup(big_synth_setup).after(|sh, ids| { pick(sh, ids.track("Rhodes"))?; devices_do(sh, |p, _, cx| p.page_for_picture("omni", 2, cx))?; run(sh, ids, "Rhodes", |_| {}) }),
             c("Big synth: the Amp tab and its envelope").setup(big_synth_setup).after(|sh, ids| { pick(sh, ids.track("Rhodes"))?; devices_do(sh, |p, _, cx| p.page_for_picture("omni", 3, cx))?; run(sh, ids, "Rhodes", |_| {}) }),
+            // Pick 15: a device made with Claude that plays notes: its wave, its few knobs, voices and glide, the keyboard.
+            c("Small instrument: your device").setup(midi_setup).after(|sh, ids| { pick(sh, ids.track("Rhodes"))?; device_here(sh, "Little Keys", LITTLE_KEYS, "Instrument")?; devices_do(sh, |p, _, cx| p.held_for_picture(&[55, 62, 67], cx))?; run(sh, ids, "Rhodes", |_| {}) }),
             // Pick 9: seven plug-ins don't fit the window when the chain opens, so the far cards narrow (top five, one column).
             c("Fit on open: a long chain").setup(long_cs).after(|sh, ids| { pick_bass(sh, ids)?; run(sh, ids, "Bass", |_| {}) }),
             // Pick 3b: four knobs and nothing else are Live's big knobs; Claude's ask moved two (corner, was ticks).
@@ -587,6 +589,14 @@ fn gear_setup(p: &mut Prep) -> Result<()> {
     })
 }
 
+/// Pick 15: a small instrument made with Claude, a square wave, four knobs and glide.
+const LITTLE_KEYS: &str = concat!(
+    "name = \"Little Keys\"\nversion = 1\nby = \"Claude\"\nkind = \"instrument\"\nvoices = 6\nabout = \"A square-wave keys sound.\"\n",
+    "[params]\ncutoff = { range = [100, 12000], default = 2400, unit = \"Hz\", curve = \"log\" }\nres = { range = [0, 1], default = 0.3 }\n",
+    "attack = { range = [1, 2000], default = 8, unit = \"ms\", curve = \"log\" }\nrelease = { range = [5, 4000], default = 400, unit = \"ms\", curve = \"log\" }\n",
+    "glide = { range = [0, 500], default = 40, unit = \"ms\" }\n",
+    "[blocks]\nosc = { kind = \"osc\", shape = \"square\", freq = \"freq\" }\namp = { kind = \"env\", gate = \"gate\", attack = \"attack\", release = \"release\" }\n",
+    "flt = { kind = \"filter\", input = \"osc\", cutoff = \"cutoff\", q = \"0.7 + res * 6 + glide * 0\" }\nout = { kind = \"gain\", input = \"flt * amp * 0.3\" }\n");
 const WOBBLE: &str = concat!(
     "name = \"Tape Wobble\"\nversion = 2\nby = \"Claude\"\nabout = \"A tape-style pitch wobble.\"\n",
     "[params]\ndepth = { range = [0, 1], default = 0.4 }\nspeed = { range = [0.1, 8], unit = \"Hz\", default = 1.2 }\n",
@@ -604,12 +614,17 @@ const DUCKER: &str = concat!(
 /// A device kept in My Devices put on the Bass, as a drag from the browser does.
 fn device_on_bass(sh: &mut Shooter, ids: &Ids, name: &'static str, src: &'static str) -> Result<()> {
     pick_bass(sh, ids)?;
+    device_here(sh, name, src, "Effect")
+}
+
+/// A device kept in My Devices put on the picked track (an instrument on a MIDI track, picks 15 to 18).
+fn device_here(sh: &mut Shooter, name: &'static str, src: &'static str, category: &str) -> Result<()> {
     let dir = editor_core::devices::dir().ok_or_else(|| anyhow::anyhow!("no home"))?;
     std::fs::create_dir_all(&dir)?;
     std::fs::write(dir.join(format!("{name}.togeda-device")), src)?;
     let desc = applink::msg::PluginDesc {
         id: format!("{}{name}", editor_core::devices::MINE), format: "Togeda".into(), name: name.into(), vendor: "Claude".into(),
-        version: "2".into(), category: "Effect".into(), tags: Some("Device".into()),
+        version: "2".into(), category: category.into(), tags: Some("Device".into()),
     };
     sh.with_devices(|d, cx| d.add(&desc, cx).map_err(anyhow::Error::msg))??;
     sh.settle(100);
@@ -746,6 +761,12 @@ fn inst_setup(p: &mut Prep) -> Result<()> {
         give_params(d, &t, "rhodeseq", &ps(&[("freq", "Frequency", "Hz", "240", 0, 0.4), ("gain", "Gain", "dB", "-2.5", 0, 0.45), ("q", "Q", "", "0.71", 0, 0.4), ("out", "Output", "dB", "0.0", 0, 0.5)]));
     })
 }
+/// An empty MIDI track, Rhodes, under Keys (picks 15 to 18 put devices on it).
+fn midi_setup(p: &mut Prep) -> Result<()> {
+    cs(p)?;
+    p.edit("anna", |d, ids| { let keys = ids.track("Keys"); d.ed.add_midi_track("Rhodes", Some(2), Some(&keys)); })
+}
+
 /// Pick 14: a big synth on Rhodes, its parameters in eight groups by name (Macros last in the plug-in's order).
 fn big_synth_setup(p: &mut Prep) -> Result<()> {
     cs(p)?;
