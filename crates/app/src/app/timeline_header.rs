@@ -133,6 +133,9 @@ impl Timeline {
             let (top, h) = (self.main_top() + top0, self.data.rows.main_h());
             spots.extend(head_spots(mixer::MAIN_ID, "Main", &Head::default(), self.mix.read(cx).volume(&song, mixer::MAIN_ID), 0.0, top, h));
         }
+        // Nor what runs past the arrangement's bottom: a short window clips Main's row as it paints (monkey 2026-12-04:
+        // its volume, half under Detail View, read as overlapping Warp).
+        spots.retain(|(s, _)| s.r.1 + s.r.3 <= bottom + 0.5);
         spots.into_iter().map(|(s, act)| {
             let el = s.element();
             let me = cx.entity().downgrade();
