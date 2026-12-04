@@ -179,7 +179,9 @@ pub fn pattern(name: &str, names: &[String]) -> String {
     }
     // A copy made during the run ("Bass copy", "Bass copy 2") is the same kind of thing as its original.
     // Tracks the run made have their default names ("Audio 3", "MIDI 2", "Return B").
-    let folded = folded.replace("Audio #", "*").replace("MIDI #", "*");
+    let folded = folded.replace("Audio #", "*").replace("MIDI #", "*").replace("Group #", "*");
+    // A count's word is one word whatever the count: "Export # Files" is "Export # File", "# Bars" "# Bar".
+    let folded = folded.split(' ').scan(false, |after, w| { let o = if *after && w.len() > 3 && w.ends_with('s') { w[..w.len() - 1].to_string() } else { w.to_string() }; *after = w == "#"; Some(o) }).collect::<Vec<_>>().join(" ");
     let folded = folded.replace("* copy #", "*").replace("* copy", "*");
     // What changes with the song is one control: a history row's step (“Cut”), a plug-in's name after "for", a file name.
     let mut out = String::new();
@@ -189,6 +191,8 @@ pub fn pattern(name: &str, names: &[String]) -> String {
     }
     let out = match out.split_once(" sound for ") { Some((a, _)) => format!("{a} sound for *"), None => out };
     let out = out.replace(" undoes # steps", " undoes # step");
+    // History's "Now" row is named by the last step: one row.
+    let out = match out.split_once(": where the project is now") { Some(_) => "*: where the project is now".to_string(), None => out };
     if out.ends_with(".wav") && out.starts_with("# ") { return "# *.wav".into(); }
     out
 }
@@ -268,7 +272,10 @@ fn action(s: &mut Shooter, rng: &mut Rng, cmds: &[String], focus: Option<&Focus>
             let Some(g) = rng.pick(&grabs) else { return Ok(vec![]) };
             let to = lane_at(rng).unwrap_or_else(|| "+40,0".into());
             let (from, end) = (step_name(&all, g), to.clone());
-            vec!["keep:song_sig".into(), format!("hold{}:{from}>{end}", mods(rng)), "key:escape".into(), format!("up:{}", if end.starts_with('+') { from.clone() } else { end }), "same:song_sig".into()]
+            // Not Option: an Option-press on an automation point deletes it at once, as a click does (Pro Tools,
+            // Logic), and a point can sit on a small clip's fade handle (monkey 2026-12-04, automation seed 28).
+            let m = match mods(rng) { ".alt" => "", ".cmd.alt" => ".cmd", m => m };
+            vec!["keep:song_sig".into(), format!("hold{m}:{from}>{end}"), "key:escape".into(), format!("up:{}", if end.starts_with('+') { from.clone() } else { end }), "same:song_sig".into()]
         }
         65..=79 => vec![format!("key:{}", rng.pick(KEYS).unwrap())],
         80..=92 => match rng.pick(cmds) { Some(c) => vec![format!("do:{c}")], None => vec![] },
@@ -388,24 +395,26 @@ fn sweep(s: &mut Shooter, focus: Option<&Focus>, cov: &mut Coverage, names: &[St
             if let Some(f) = d.failed { return Ok(Some(f)); }
         }
     }}; }
-    let mut sheets: Vec<String> = Vec::new();
+    // Each sheet command with the selection it ran on (Normalize needs a clip), so 1b can open it again.
+    let mut sheets: Vec<(String, Vec<String>)> = Vec::new();
     // 1. Commands: each once, where it can run (a greyed one is noted with the feature it was greyed in).
     for (words, a) in all_commands() {
         if excluded(&words).is_some() || matches!(a.as_str(), "Undo" | "Redo") { continue; }
         // Greyed with nothing picked: try it on a clip, a time range, a track, then two clips.
         let mut ready = !s.greyed()?.contains(&words.as_str());
+        let mut used = vec![];
         if !ready {
             for setup in setups(&s.targets()?) {
-                act!(setup, false);
-                if !s.greyed()?.contains(&words.as_str()) { ready = true; break; }
+                act!(setup.clone(), false);
+                if !s.greyed()?.contains(&words.as_str()) { ready = true; used = setup; break; }
             }
         }
         if !ready { cov.greyed.entry(words).or_insert_with(|| fname.to_string()); continue; }
         act!(vec![format!("do:{a}")], true);
-        if !last_sheet.is_empty() { sheets.push(a.clone()); }
+        if !last_sheet.is_empty() { sheets.push((a.clone(), used)); }
     }
     // 1b. What a command's sheet holds (Export, Bounce, Save Version …): each kind of its controls pressed once.
-    for a in sheets {
+    for (a, setup) in sheets {
         let mut tried = std::collections::BTreeSet::new();
         // The sheet's own controls: those drawn only while it is open.
         let behind: std::collections::HashSet<String> = s.targets()?.into_iter().map(|t| t.name).collect();
@@ -418,7 +427,7 @@ fn sweep(s: &mut Shooter, focus: Option<&Focus>, cov: &mut Coverage, names: &[St
             if s.value("sheet")?.is_empty() {
                 if opens == 3 { break; }
                 opens += 1;
-                let d = perform(s, vec![format!("do:{a}")], false, None, out)?;
+                let d = perform(s, setup.iter().cloned().chain([format!("do:{a}")]).collect(), false, None, out)?;
                 if !d.ran.is_empty() { done.push(d.ran); }
                 if let Some(p) = d.panic { return Ok(Some(format!("panic {p}"))); }
                 if s.value("sheet")?.is_empty() { break; }
@@ -486,15 +495,46 @@ fn sweep(s: &mut Shooter, focus: Option<&Focus>, cov: &mut Coverage, names: &[St
         tried.insert(pattern(&t.name, names));
         // Words that explain what is under the pointer (the info bar's) are reached by pointing at them.
         let how = if t.kind == "words" { "move" } else { "click" };
-        act!(vec![format!("{how}:{}", step_name(&all, t))], true);
+        let name = step_name(&all, t);
+        let d = perform(s, vec![format!("{how}:{name}")], true, frame_ms, out)?;
+        for st in &d.ran { cov.ran(st, names); }
+        if !d.ran.is_empty() { done.push(d.ran); }
+        if let Some(p) = d.panic { return Ok(Some(format!("panic {p}"))); }
+        if let Some(f) = d.failed { return Ok(Some(f)); }
+        // A button that opens a menu (the picture window's Window ▾, Snap, Launch): each of its rows picked, the
+        // menu opened again for each.
+        if how == "click" && s.value("menu")? == "yes" {
+            let rows: Vec<String> = s.value("menu_items")?.split(" | ").filter(|r| !r.is_empty()).map(String::from).collect();
+            for r in &rows { cov.rows_seen.insert(pattern(r, names)); }
+            act!(vec!["key:escape".to_string()], false);
+            for r in rows {
+                if r.ends_with(" (grey)") || excluded(&r).is_some() || cov.rows_picked.contains(&pattern(&r, names)) { continue; }
+                if crate::targets::find(&seen_targets(s, cov, names)?, &name, f32::MAX, f32::MAX).is_err() { break; }
+                act!(vec![format!("click:{name}"), format!("pick:{r}")], true);
+            }
+        } else {
+            last_sheet = s.value("sheet")?;
+            let t = tidy(s, &view0, focus)?;
+            if !t.is_empty() {
+                let d = perform(s, t, false, None, out)?;
+                if !d.ran.is_empty() { done.push(d.ran); }
+                if let Some(p) = d.panic { return Ok(Some(format!("panic {p}"))); }
+                if let Some(f) = d.failed { return Ok(Some(f)); }
+            }
+        }
     }
     // 3. Right-click menus: each kind of part's menu opened once and each of its rows picked.
-    let mut menus = std::collections::BTreeSet::new();
+    // A track's or lane's menu differs with what it is (a group, takes, automation shown, MIDI): those open on
+    // several of them, a row already picked skipped.
+    let mut menus: std::collections::BTreeMap<String, usize> = std::collections::BTreeMap::new();
+    let mut opened = std::collections::HashSet::new();
     let mut picks = 0;
-    for _ in 0..200 {
+    for _ in 0..300 {
         let all = seen_targets(s, cov, names)?;
-        let Some(t) = all.iter().find(|t| !menus.contains(&pattern(&t.name, names)) && matches!(t.kind, "clip" | "track" | "lane" | "bar" | "ruler" | "slider" | "button" | "control" | "edge" | "fade")) else { break };
-        menus.insert(pattern(&t.name, names));
+        let room = |t: &crate::targets::Target| menus.get(&pattern(&t.name, names)).copied().unwrap_or(0) < if matches!(t.kind, "track" | "lane") { 12 } else { 1 };
+        let Some(t) = all.iter().find(|t| !opened.contains(&t.name) && room(t) && matches!(t.kind, "clip" | "track" | "lane" | "bar" | "ruler" | "slider" | "button" | "control" | "edge" | "fade")) else { break };
+        *menus.entry(pattern(&t.name, names)).or_insert(0) += 1;
+        opened.insert(t.name.clone());
         let name = step_name(&all, t);
         let d = perform(s, vec![format!("right:{name}")], false, None, out)?;
         for st in &d.ran { cov.ran(st, names); }

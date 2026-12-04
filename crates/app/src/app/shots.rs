@@ -368,6 +368,8 @@ impl Shooter {
                 .chain(song.markers.iter().map(|m| m.name.clone()))
                 .chain(song.session.scenes.iter().map(|s| s.name.clone()))
                 .chain(song.clips.iter().map(|c| c.name.clone()))
+                // Plug-in names: "More for Pro-DS" and "More for Little AlterBoy" are one control.
+                .chain(song.tracks.iter().chain(song.returns.iter()).flat_map(|t| t.fx.iter().map(|f| f.name.clone())))
                 .collect()
         }).unwrap_or_default());
         v.retain(|n| n.chars().count() >= 2);
