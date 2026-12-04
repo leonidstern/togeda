@@ -7,6 +7,7 @@ use gpui::{
 };
 use crate::kit::theme::{self, T_MICRO, T_SM, T_XS};
 use crate::{lanes, samples};
+use super::draw_keep;
 use crate::edit::{name_head, NAME_H, NAME_LINE};
 use std::sync::Mutex;
 use std::time::Instant;
@@ -111,6 +112,7 @@ pub fn paint_all(data: &Data, v: View, ov: &Overlay, bounds: Bounds<Pixels>, win
     let quiet = |id: &str| ov.heads.get(id).is_some_and(|h| h.mute || h.off);
     let sel_on = |i: usize| ov.range.as_ref().filter(|r| r.2.contains(&i)).map(|r| (r.0, r.1));
     let t_start = Instant::now();
+    draw_keep::frame();
     // The view's left edge on a whole device pixel: a trackpad scrolls by fractions of a pixel, and drawn at those
     // fractions every clip edge, name, bar number and section label shimmered as it moved. Snapped, everything at a
     // given beat moves in whole device pixels and looks the same in every frame.
@@ -961,7 +963,10 @@ fn paint_clip(
         .then(|| if c.repeats.is_empty() { "∞".to_string() } else { format!("×{}", c.repeats.len() + 1) });
     let names = if cw >= NAMED && vx1 > vx0 {
         let most = if midi { (((ch * 0.5 - NAME_H) / NAME_LINE).floor() as usize + 1).max(1) } else { 1 };
-        wrap_lines(window, &clip_label(c), T_MICRO, (vx1 - vx0 - 8.0).max(1.0), most)
+        let w = (vx1 - vx0 - 8.0).max(1.0);
+        // Kept between frames (draw_keep): the same words in the same width wrap the same way.
+        let k = draw_keep::key((&c.name, c.lock, c.mute, w.to_bits(), most, dpr.to_bits()));
+        draw_keep::names(k, || wrap_lines(window, &clip_label(c), T_MICRO, w, most))
     } else { vec![] };
     let head = name_head(names.len());
     {
@@ -1161,31 +1166,39 @@ fn paint_clip(
         }
         let step = 2.0f32;
         let g = samples::Grid::new(origin, vx0 as f64, vx1 as f64, step as f64, dpr);
-        let cols = real.map(|(_, pk)| {
-            let fpc = pk.rate as f64 * 60.0 / data.project.bpm / ppb64 * step as f64; // frames a column
-            match lp {
-                None => pk.columns_at(g.first as f64 * fpc, fpc, g.n),
-                Some(a) => {
-                    let fpb = pk.rate as f64 * 60.0 / data.project.bpm;
-                    (0..g.n).map(|k| {
-                        let t = (g.first + k as i64) as f64 * step as f64 / ppb64 - skip; // beats from the clip's start
-                        let pass = c.repeats.partition_point(|&r| r <= t);
-                        let fb = if pass == 0 { skip + t } else { a + (t - c.repeats[pass - 1]) };
-                        pk.columns_at(fb * fpb, fpc, 1)[0]
-                    }).collect()
-                }
-            }
-        });
-        let seed = fnv(&c.id);
-        let col = |k: usize| match &cols {
-            Some(cols) => cols[k],
-            None if !data.synth => (-0.02, 0.02), // a sound the app doesn't have (yet): a flat line
-            None => synth_col(seed, (g.first + k as i64) as f64 * step as f64 / ppb64 - skip),
-        };
         // The peaks as one filled shape (Leo 2026-12-02, W3 on the lab's waveform options, "i like filled"): the top
         // edge left to right, the bottom back, each column the mean of it and its neighbours so the edge reads smooth,
         // at least a pixel thick so silence stays a line.
-        if g.n > 0 {
+        // Kept between frames (draw_keep) by everything the shape is made of: the audio (and how much of its peaks
+        // are here), the clip's place in it, the zoom, its place on screen and its height.
+        let wave_key = draw_keep::key((
+            (c.hash.as_deref(), real.map(|(_, pk)| (pk.levels.len(), pk.levels.last().map(|l| l.count), pk.rate, pk.frames)), data.synth, fnv(&c.id)),
+            (origin.to_bits(), g.first, g.n, step.to_bits(), ppb64.to_bits(), data.project.bpm.to_bits()),
+            (skip.to_bits(), lp.map(f64::to_bits), c.repeats.iter().fold(0u64, |h, r| h.rotate_left(7) ^ r.to_bits())),
+            (mid.to_bits(), amp.to_bits(), wz.to_bits()),
+        ));
+        if g.n > 0 && let Some(p) = draw_keep::wave(wave_key, || {
+            let cols = real.map(|(_, pk)| {
+                let fpc = pk.rate as f64 * 60.0 / data.project.bpm / ppb64 * step as f64; // frames a column
+                match lp {
+                    None => pk.columns_at(g.first as f64 * fpc, fpc, g.n),
+                    Some(a) => {
+                        let fpb = pk.rate as f64 * 60.0 / data.project.bpm;
+                        (0..g.n).map(|k| {
+                            let t = (g.first + k as i64) as f64 * step as f64 / ppb64 - skip; // beats from the clip's start
+                            let pass = c.repeats.partition_point(|&r| r <= t);
+                            let fb = if pass == 0 { skip + t } else { a + (t - c.repeats[pass - 1]) };
+                            pk.columns_at(fb * fpb, fpc, 1)[0]
+                        }).collect()
+                    }
+                }
+            });
+            let seed = fnv(&c.id);
+            let col = |k: usize| match &cols {
+                Some(cols) => cols[k],
+                None if !data.synth => (-0.02, 0.02), // a sound the app doesn't have (yet): a flat line
+                None => synth_col(seed, (g.first + k as i64) as f64 * step as f64 / ppb64 - skip),
+            };
             let edge = |k: usize, top: bool| {
                 let (a, z) = (k.saturating_sub(1), (k + 1).min(g.n - 1));
                 let v = |i: usize| { let (mn, mx) = col(i); crate::navgrab::wave_draw(if top { mx } else { mn }, wz) };
@@ -1199,8 +1212,8 @@ fn paint_clip(
             for k in 1..g.n { pb.line_to(point(px(x(k)), px(edge(k, true)))); }
             for k in (0..g.n).rev() { pb.line_to(point(px(x(k)), px(edge(k, false)))); }
             pb.close();
-            if let Ok(p) = pb.build() { window.paint_path(p, dark); }
-        }
+            pb.build().ok()
+        }) { window.paint_path(p, dark); }
     });
     // Clip Mute: faded as the web's (alpha 0.4 over the track).
     if c.mute || quiet { window.paint_quad(quad(clip, Corners::default(), Hsla { a: 0.6, ..hex(theme::PAGE) }, Edges::default(), transparent_black(), BorderStyle::default())); }

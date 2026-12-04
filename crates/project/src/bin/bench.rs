@@ -1,6 +1,7 @@
 //! cargo run --release --bin bench -- [file.togeda] [runs=5]
 //! cargo run --release --bin bench -- --tempo [file.togeda] [edits=30]: what one tempo change costs.
 //! cargo run --release --bin bench -- --edit [file.togeda] [edits=30]: what one edit costs (write, re-read, timeline, save).
+//! cargo run --release --bin bench -- --dup [file.togeda] [runs=5]: what Duplicate Track costs (copy, re-read).
 //! Cold open = read zip + import Loro snapshot + build Project. Peak RSS = VmHWM (Linux) / ru_maxrss (mac).
 use std::{path::PathBuf, time::Instant};
 fn peak_rss_mb() -> f64 {
@@ -22,6 +23,26 @@ fn med(v: &mut Vec<f64>) -> f64 { v.sort_by(|a, b| a.partial_cmp(b).unwrap()); v
 
 /// One edit the way the editor's window does it after a drag: move a clip (one undo step), read the song again,
 /// build the timeline view, save the file. Medians over `edits` moves of different clips.
+fn dup_bench(path: PathBuf, runs: usize) {
+    use togeda_project::edit::{Editor, Env};
+    let mut ed = Editor::open(&path, "bench", Env::real()).expect("open");
+    // Only tracks Duplicate Track copies (they hold clips: not groups, VCAs or returns).
+    let song = ed.song();
+    let ids: Vec<String> = song.tracks.iter().filter(|t| !t.group && !t.vca && song.clips.iter().any(|c| c.span.t == t.id)).map(|t| t.id.clone()).collect();
+    drop(song);
+    if ids.is_empty() { eprintln!("bench --dup needs a project with a track that holds clips"); std::process::exit(2); }
+    for i in 0..runs {
+        let id = ids[i % ids.len()].clone();
+        let t = Instant::now();
+        let made = ed.tx("Duplicate Track", |e| e.duplicate_tracks(std::slice::from_ref(&id)));
+        let copy = ms(t);
+        if made.is_empty() { eprintln!("bench --dup: {id} wasn't copied"); std::process::exit(1); }
+        let t = Instant::now();
+        let _ = ed.song();
+        println!("duplicate {}: copy {copy:.1} ms, read after {:.1} ms", i + 1, ms(t));
+    }
+}
+
 fn edit_bench(path: PathBuf, edits: usize) {
     use togeda_project::edit::{clips::Move, Editor, Env};
     let mut ed = Editor::open(&path, "bench", Env::real()).expect("open");
@@ -79,6 +100,11 @@ fn main() {
         a.next();
         let path = a.next().map(PathBuf::from).unwrap_or_else(|| PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../fixtures/big.togeda"));
         return tempo_bench(path, a.next().and_then(|r| r.parse().ok()).unwrap_or(30));
+    }
+    if a.peek().map(String::as_str) == Some("--dup") {
+        a.next();
+        let path = a.next().map(PathBuf::from).unwrap_or_else(|| PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../fixtures/big.togeda"));
+        return dup_bench(path, a.next().and_then(|r| r.parse().ok()).unwrap_or(5));
     }
     if a.peek().map(String::as_str) == Some("--edit") {
         a.next();
