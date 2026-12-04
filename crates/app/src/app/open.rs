@@ -28,7 +28,8 @@ pub(super) fn fetch_samples(l: &Arc<Live>, data: &Data, want: Vec<(String, u64)>
 /// `closed`: the groups folded on this screen (their members take no room; their clips show on the group's row).
 /// `mine`: the tracks this person hid in the browser's Tracks list (they and their members take no room).
 #[allow(clippy::too_many_arguments)]
-pub(super) fn data_of(project: Project, offsets: HashMap<String, f64>, synth: bool, peaks: Arc<Mutex<HashMap<String, Peaks>>>, takes: &HashSet<String>, closed: &HashSet<String>, mine: &std::collections::BTreeSet<String>, autos: &[usize], fx: &HashMap<String, usize>) -> Data {
+pub(super) fn data_of(project: impl Into<Arc<Project>>, offsets: impl Into<Arc<HashMap<String, f64>>>, synth: bool, peaks: Arc<Mutex<HashMap<String, Peaks>>>, takes: &HashSet<String>, closed: &HashSet<String>, mine: &std::collections::BTreeSet<String>, autos: &[usize], fx: &HashMap<String, usize>) -> Data {
+    let project: Arc<Project> = project.into();
     let max_len = project
         .tracks
         .iter()
@@ -40,7 +41,7 @@ pub(super) fn data_of(project: Project, offsets: HashMap<String, f64>, synth: bo
         .flat_map(|t| t.clips.iter().map(|c| c.start_beats + c.len_beats))
         .fold(16.0, f64::max);
     let rows = Arc::new(rows_of(&project, takes, autos, fx).with_hidden(&hidden_of(&project, closed, mine)));
-    Data { project, peaks, samples: Arc::default(), offsets, synth, max_len, end_beats, heads: Mutex::new(HashMap::new()), painted: Mutex::default(), rows, autos: autos.to_vec(), fx: fx.clone(), tags: HashMap::new() }
+    Data { project, peaks, samples: Arc::default(), offsets: offsets.into(), synth, max_len, end_beats, heads: Mutex::new(HashMap::new()), painted: Mutex::default(), rows, autos: autos.to_vec(), fx: fx.clone(), tags: HashMap::new() }
 }
 
 /// Which tracks take no room: inside a closed group (web main.tsx `inClosedGroup`), or hidden by this person in the

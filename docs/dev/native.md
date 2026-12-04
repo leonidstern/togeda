@@ -694,4 +694,5 @@ glance). Settings are written by a thread of their own (`prefs::write`: memory h
 disk gets the newest map behind; `prefs::flush` at quit and in tests). Opening a project checks it with one import and
 reads only the track tree for the plug-in settings it names (`read::slot_settings`), not the whole song.
 Duplicate Track hands the fork it copies from the song already read (`Editor::duplicate_tracks`); `bench --dup`
-times it and `read::whole_reads` counts whole reads in tests.
+times it and `read::whole_reads` counts whole reads in tests. The timeline's `Data` shares the project and the clips' offsets (`Arc`), so laying the rows out again (Option+scroll
+or a dragged track edge, take lanes, hidden tracks) copies no clips: `relayout` makes only the rows.
