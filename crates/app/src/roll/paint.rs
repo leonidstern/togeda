@@ -85,9 +85,9 @@ pub fn paint(f: &Frame, b: Bounds<Pixels>, window: &mut Window, cx: &mut App) {
     window.with_content_mask(Some(ContentMask { bounds: area }), |window| {
         let (x0, x1) = (g.kw(), g.w);
         let hair = 1.0 / window.scale_factor().max(1.0);
-        // The well (pick 3): near-black, the plug-in cards' picture well; rows of the scale a step lighter, its root a
+        // The grid (Leo 2026-12-04, back to grey from pick 3): the arrangement lane's grey; rows of the scale a step lighter, its root a
         // step more (Live 12's scale rows, pick 6); without a scale the white keys' rows.
-        block(window, ox, oy, x0, RULER, x1 - x0, gb - RULER, theme::c(theme::WELL));
+        block(window, ox, oy, x0, RULER, x1 - x0, gb - RULER, theme::c(theme::PAGE));
         let last = (g.top + g.rows() + 1).min(g.list.len());
         for i in g.top..last {
             let p = g.list[i] as i64;
@@ -186,7 +186,7 @@ pub fn paint(f: &Frame, b: Bounds<Pixels>, window: &mut Window, cx: &mut App) {
         let ly = g.lane_y(i);
         block(window, ox, oy, 0.0, ly - 1.0, g.w, 1.0, theme::c(theme::EDGE));
         window.with_content_mask(Some(ContentMask { bounds: rb(ox, oy, g.kw(), ly, g.grid_w(), g.lane_h) }), |window| {
-            block(window, ox, oy, g.kw(), ly, g.grid_w(), g.lane_h, theme::c(theme::WELL));
+            block(window, ox, oy, g.kw(), ly, g.grid_w(), g.lane_h, theme::c(theme::PAGE));
             vlines(f, window, ox, oy, ly, ly + g.lane_h, false);
             match shown {
                 Shown::Note(lane) => {
@@ -242,7 +242,7 @@ fn dim_outside(f: &Frame, window: &mut Window, ox: f32, oy: f32, y0: f32, y1: f3
     let g = &f.geom;
     let (a, b) = f.lp.map_or(f.clip, |(s, e)| (s.max(f.clip.0), e.min(f.clip.1)));
     let (xa, xb) = (g.x(a).clamp(g.kw(), g.w), g.x(b).clamp(g.kw(), g.w));
-    let shade = theme::ca(theme::WELL, 0.6);
+    let shade = theme::ca(theme::EDGE, 0.3);
     block(window, ox, oy, g.kw(), y0, xa - g.kw(), y1 - y0, shade);
     block(window, ox, oy, xb, y0, g.w - xb, y1 - y0, shade);
 }

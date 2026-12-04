@@ -959,7 +959,7 @@ with the loop's start and length. Its right half follows you:
 At the row's end: **Grid** (1/4 to 1/32), **Draw** (**B**), **Snap to Key**
 (with a scale), **Preview**, then **Mute**, **Zoom to Clip** and **Hide**.
 
-**Play in key, shape fast.** The roll sits in a near-black well with the
+**Play in key, shape fast.** The roll sits on the timeline's grey with the
 notes in the track's color, as strong as their velocity; selected notes turn
 white. Right-click the roll for the rest:
 
