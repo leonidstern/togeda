@@ -279,6 +279,7 @@ impl DevicePanel {
         let sound = if !text.is_empty() || in_title { None } else if device { Some(self.device_line(t, s, cx)) } else { (!gear && !s.kit).then(|| self.sound_line(t, s, cx)) };
         let (t2, k2) = (t.id.clone(), s.key.clone());
         let stopped_words = format!("{} stopped working ({text}). The track plays without it, in time. Reload makes it again from the project's settings.", shown_name(s));
+        let quiet = text.is_empty();
         let badge = (!text.is_empty()).then(|| crate::info::tip(div().id(SharedString::from(format!("fx-badge-{}", s.key))), if stopped && text.starts_with("Stopped") { stopped_words } else { text.clone() }).flex().flex_none().items_center().gap(theme::sp(1.)).px(theme::sp(1.5)).py(theme::sp(0.5))
             .text_size(px(theme::T_XS)).line_height(px(crate::panels::devices::LEAD_XS))
             .map(|d| if bad { d.bg(theme::ca(theme::WARNING, 0.14)).text_color(theme::c(theme::WARNING)) } else { d.bg(theme::ca(theme::WHITE, 0.06)).text_color(theme::c(theme::FG_2)) })
@@ -323,6 +324,18 @@ impl DevicePanel {
                 .role(gpui::Role::Image).aria_label("Levels in and out")
                 .when(s.bypass, |d| d.opacity(0.4)) // an Off card's meters dim with its body
                 .child(self.meter_bar(&t.id, &s.key, true, cx)).child(self.meter_bar(&t.id, &s.key, false, cx))));
+        // A device's Ask row (pick 12): "Change with Claude…" as a field at the body's foot; a click opens the chat.
+        let ask = (device && quiet).then(|| {
+            let (tid, key) = (t.id.clone(), s.key.clone());
+            div().flex_none().px(theme::sp(1.5)).pb(theme::sp(1.)).child(crate::info::tip(div().id(SharedString::from(format!("dev-change-{}", s.key))), format!("Change {} with Claude: a chat beside it, Claude writes its next version", shown_name(s)))
+                .role(gpui::Role::Button).aria_label(SharedString::from(format!("Change {} with Claude", shown_name(s))))
+                .w_full().h(px(theme::H_CTL_SM)).flex().items_center().px(theme::sp(1.)).rounded(px(theme::R2)).bg(theme::c(theme::FILL_3))
+                .text_size(px(theme::T_XS)).text_color(theme::c(theme::FG_2)).child("Change with Claude…")
+                .on_click(cx.listener(move |p, _, _, cx| {
+                    cx.stop_propagation();
+                    if let Err(why) = p.change_device(&tid, &key, cx) { p.doc.update(cx, |d, _| d.last_step = Some(why)); cx.notify(); }
+                })))
+        });
         let foot_look = match &cl { Some(c) => Some(self.foot_look(t, s, c)), None if s.kit => Some(looks::FootLook::Says("Look: Kit".into())), None => None };
         let narrow = cl.as_ref().is_some_and(|c| c.r.w < 4.0);
         let foot = self.foot_bar(t, s, running, total, gear, foot_look, narrow, cx);
@@ -336,6 +349,7 @@ impl DevicePanel {
             .children(badge)
             .children(said.map(|w| div().px(theme::sp(1.5)).py(theme::sp(0.5)).text_size(px(theme::T_XS)).text_color(theme::c(theme::WARNING)).child(w)))
             .child(inner)
+            .children(ask)
             .child(foot)
             .into_any_element()
     }
@@ -380,20 +394,17 @@ impl DevicePanel {
                 }))
         });
         let (map_buttons, map_lines) = self.mod_rows(t, s, info.as_ref().map(|i| i.outputs.clone()).unwrap_or_default(), cx);
-        let (tid, key) = (t.id.clone(), s.key.clone());
+        // One sound-row line (pick 12): Claude's dot, the version and who made it, then Sidechain and Map on the right
+        // (pick 10). What it does is in the info bar; Change with Claude is the Ask row at the body's foot.
+        let tip = about.unwrap_or_else(|| format!("{name}: {words}"));
         div().flex().flex_col().flex_none().border_b_1().border_color(theme::c(theme::EDGE)).bg(theme::ca(theme::WHITE, 0.04))
             .child(div().flex().flex_wrap().items_center().gap(theme::sp(1.)).px(theme::sp(1.5)).min_h(theme::sp(5.))
-                // The version line keeps to one line; the buttons after it wrap under it when the card is narrow.
-                .child(div().flex_none().whitespace_nowrap().text_size(px(theme::T_XS)).line_height(px(crate::panels::devices::LEAD_XS)).text_color(theme::c(theme::FG_2)).child(words))
-                .child(tiny_said(format!("dev-change-{}", s.key), "Change with Claude", false, false,
-                        format!("Change {name} with Claude: a chat beside it, Claude writes its next version"))
-                    .on_click(cx.listener(move |p, _, _, cx| {
-                        cx.stop_propagation();
-                        if let Err(why) = p.change_device(&tid, &key, cx) { p.doc.update(cx, |d, _| d.last_step = Some(why)); cx.notify(); }
-                    })))
+                .child(crate::info::tip(div().id(SharedString::from(format!("dev-version-{}", s.key))), tip)
+                    .flex().flex_1().min_w_0().items_center().gap(theme::sp(1.))
+                    .child(div().flex_none().size(theme::sp(1.5)).rounded(px(theme::R1)).bg(theme::c(theme::ACCENT)))
+                    .child(div().min_w_0().whitespace_nowrap().overflow_hidden().text_ellipsis().text_size(px(theme::T_XS)).line_height(px(crate::panels::devices::LEAD_XS)).text_color(theme::c(theme::FG_2)).child(words)))
                 .children(side)
                 .children(map_buttons))
-            .children(about.map(|a| div().px(theme::sp(1.5)).pb(theme::sp(1.)).text_size(px(theme::T_XS)).line_height(px(crate::panels::devices::LEAD_XS)).text_color(theme::c(theme::FG_2)).child(a)))
             .children(map_lines)
             .into_any_element()
     }
