@@ -38,7 +38,7 @@ impl Select {
     pub fn fit(mut self) -> Self { self.fit = true; self }
     pub fn small(mut self) -> Self { self.small = true; self }
     /// The toolbar's display style, as the BPM box beside it (Leo 2026-12-04, "this same style as bpm"): 16 pt, fill-2,
-    /// the caption quiet, the value Medium, both 11 pt.
+    /// the caption quiet, the value regular like the loop fields, both 11 pt.
     pub fn lcd(mut self) -> Self { self.small = true; self.lcd = true; self }
     /// A caption in the button before the value, in the secondary color ("Snap", "Nudge").
     pub fn prefix(mut self, p: impl Into<SharedString>) -> Self { self.prefix = Some(p.into()); self }
@@ -123,7 +123,7 @@ impl RenderOnce for Select {
             .whitespace_nowrap()
             .when(self.disabled, |d| d.opacity(theme::O_DISABLED))
             .when_some(self.prefix.clone(), |d, p| d.child(div().flex_none().text_color(theme::c(theme::FG_2)).when(self.lcd, |d| d.text_size(px(theme::T_XS))).child(p)))
-            .child(div().flex_1().when(!self.small || self.lcd, |d| d.font_weight(gpui::FontWeight::MEDIUM)).child(label))
+            .child(div().flex_1().when(!self.small && !self.lcd, |d| d.font_weight(gpui::FontWeight::MEDIUM)).child(label)) // lcd: regular, as the loop fields ("drop this bold", Leo 2026-12-04)
             .child(super::icon::glyph(super::icon::Icon::UpDown, crate::kit::theme::ICON).size(px(if self.small { 12. } else { 16. })).text_color(theme::c(theme::FG_2)))
             .child(gpui::canvas(move |b, _, _| area.set(Some(b)), |_, _, _, _| {}).absolute().top_0().left_0().size_full())
             .when(!self.disabled, |d| d.on_action(move |_: &super::focus::Press, w, cx| opener(w, cx)))

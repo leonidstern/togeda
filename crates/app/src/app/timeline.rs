@@ -1210,7 +1210,7 @@ impl Timeline {
             return;
         }
         let (ax, ay) = (x - self.view.lanes_x(), y - self.view.top());
-        let under = (ax >= 0.0 && !self.in_main(y)).then(|| edit::hit(&self.data.project, ax, ay, self.view.x_beats, self.view.y_px, self.view.ppb, &self.data.rows)).flatten().map(|h| h.id);
+        let under = (ax >= 0.0 && !self.in_pin(y)).then(|| edit::hit(&self.data.project, ax, ay, self.view.x_beats, self.view.y_px, self.view.ppb, &self.data.rows)).flatten().map(|h| h.id);
         if under != self.hover_clip { self.hover_clip = under; cx.notify(); }
         let over = self.over_at(x, y, &song, cx);
         let can_edit = !self.doc.as_ref().is_some_and(|d| d.read(cx).read_only);
@@ -1266,6 +1266,8 @@ impl Timeline {
             return Over::Ruler { tick: beat * project::PPQ };
         }
         if self.in_main(y) { return Over::Said(self.main_words(x, y, song, cx)); }
+        if let Some(w) = self.ret_words(x, y, cx) { return Over::Said(w); }
+        if self.in_drop_zone(y) { return Over::Said(format!("{}: each makes a new track", DROP_WORDS)); }
         let Some(slot) = self.slot_at(y) else { return Over::Nothing };
         let row = slot.track();
         let t = &self.data.project.tracks[row];
@@ -1450,11 +1452,12 @@ impl Timeline {
         if let Some(doc) = &self.doc {
             let song = doc.read(cx).song.clone();
             let m = self.mix.read(cx);
-            ov.heads = self.data.project.tracks.iter().map(|t| (t.id.clone(), self.head_of(&t.id, cx))).collect();
+            let all = || self.data.project.tracks.iter().chain(self.data.project.returns.iter()); // the returns' headers too
+            ov.heads = all().map(|t| (t.id.clone(), self.head_of(&t.id, cx))).collect();
             for id in doc.read(cx).selected_tracks() { if let Some(h) = ov.heads.get_mut(&id) { h.sel = true; } }
-            ov.mix = self.data.project.tracks.iter().map(|t| (t.id.clone(), (m.volume(&song, &t.id), m.pan(&song, &t.id)))).collect();
+            ov.mix = all().map(|t| (t.id.clone(), (m.volume(&song, &t.id), m.pan(&song, &t.id)))).collect();
             ov.mix.insert(mixer::MAIN_ID.into(), (m.volume(&song, mixer::MAIN_ID), 0.0));
-            ov.meters = self.data.project.tracks.iter().filter_map(|t| m.meters.get(&t.id).map(|(l, r)| (t.id.clone(), (crate::kit::meter::level(*l), crate::kit::meter::level(*r))))).collect();
+            ov.meters = all().filter_map(|t| m.meters.get(&t.id).map(|(l, r)| (t.id.clone(), (crate::kit::meter::level(*l), crate::kit::meter::level(*r))))).collect();
             let word = |a: lanes::record::AutoMode| a.label().to_string();
             ov.modes = self.data.project.tracks.iter().map(|t| (t.id.clone(), word(m.auto_mode(&t.id)))).collect();
             if let Some(n) = lanes::ops::main_node(&song) { ov.modes.insert(mixer::MAIN_ID.into(), word(m.auto_mode(n))); }
@@ -1563,7 +1566,7 @@ impl Timeline {
         }
     }
     /// What a canvas y is over: a track's row or one of its take lanes.
-    pub(super) fn slot_at(&self, y: f32) -> Option<Slot> { if y < self.view.top() || self.in_main(y) { None } else { self.data.rows.at(y - self.view.top() + self.view.y_px) } }
+    pub(super) fn slot_at(&self, y: f32) -> Option<Slot> { if y < self.view.top() || self.in_pin(y) { None } else { self.data.rows.at(y - self.view.top() + self.view.y_px) } }
     /// The track whose own row is under a canvas y (a take lane is not).
     pub(super) fn track_row(&self, y: f32) -> Option<usize> { match self.slot_at(y)? { Slot::Track(t) => Some(t), Slot::Lane(..) | Slot::Auto(..) => None } }
     /// A track row's top in the canvas.
@@ -1576,7 +1579,7 @@ impl Timeline {
     pub(super) fn geo(&self) -> lanes::Geo { lanes::Geo::new(self.view.x_beats, self.view.y_px, self.view.ppb, self.data.rows.clone()) }
     /// `h` is the canvas's height (ruler included).
     fn clamp(&mut self, h: f32) {
-        let max_y = crate::rows::main_scroll_max(self.total_h(), (h - self.view.top()).max(0.0), self.data.rows.main_block_h());
+        let max_y = self.data.rows.scroll_max((h - self.view.top()).max(0.0));
         self.view.y_px = self.view.y_px.clamp(0.0, max_y);
         self.view.ppb = self.view.ppb.clamp(MIN_PPB, crate::samples::max_ppb(self.data.project.bpm));
         // Scrolling stops half a screen before the project's end (Z2).
@@ -2032,6 +2035,13 @@ impl Render for Timeline {
                                 return;
                             }
                             let lm = Self::lane_mods(&ev.modifiers);
+                            if this.ret_at(y).is_some() {
+                                // A return's row, pinned above Main: its header; its lane holds no clips.
+                                this.ret_down(x, y, ev.click_count >= 2, ev.modifiers.alt, cx);
+                                window.focus(&this.focus, cx);
+                                cx.notify();
+                                return;
+                            }
                             if this.in_main(y) {
                                 // Main's block: the volume knob and inserts, then its lanes; nothing under it is a track.
                                 let _ = this.on_main_row(y) && this.main_down(x, y, ev.click_count >= 2, ev.modifiers.alt, cx)

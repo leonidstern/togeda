@@ -374,9 +374,11 @@ follow, add one line here in the same PR.
   two rows (Leo 2026-12-03, "make top ruler same size as time ruler", one 18 px row): sections, then the bar numbers
   with the loop brace as a thin filled strip under them (Leo 2026-12-03, "loop slightly below", "smaller and filled": 4 px along the row's foot, grabbed and drawn in its bottom 6 px, `looping::LOOP_BAND`; the numbers above are the playhead's), the
   punch range, dropouts and a picture's timecode; no play strip.
-- Main's row (and its automation lanes) stays at the bottom of Arrangement
-  View when the tracks don't all fit; with few tracks it sits under the last
-  one (Leo 2026-10-28).
+- Returns and Main are pinned to the foot of Arrangement View as in Live (Leo 2026-12-04, A1 + B1 + B2 on the
+  Arrangement recs; was "Main under the last track while they fit", 2026-10-28): the return tracks (letter A-D in the
+  number box) right above Main and its automation lanes, whatever the track count; the tracks scroll above them
+  (`Rows::pin_top`). The space between the last track and the block is the drop area: "Drop files and plug-ins here"
+  (FG_3, T_XS) in the header column, the lanes' canvas, zebra and grid running on through it.
 
 ## Product decisions already made
 
@@ -394,7 +396,7 @@ follow, add one line here in the same PR.
   The scenes column (Leo 2026-12-02, SC6): a column like a track's, head "Scenes" over a thin grey line, each scene a
   color bar like a clip (play triangle, name at 10 px 45 %) in the track palette's next slot until sections have colors.
 - Session View's track columns and strips are 80 pt (Leo 2026-12-04, "much slimmer", "30-40%"; was 124); the scenes column
-  and Main's strip stay 124.
+  stays 124, Main is 80 too; returns and Main stay at the right, every column width can be dragged (Leo 2026-12-04).
 - **Session View (Tab) is the mixer.** There is no separate Mixer panel and
   no Alt+M. Clip launches are personal (each person hears their own). The
   arrows scroll the grid to the slot they select, clear of the column heads,

@@ -97,6 +97,8 @@ pub const TAKE_COPY_BTN: (f32, f32, f32, f32) = (HEADER_W - 96.0, 4.0, 88.0, the
 pub const TAKE_PLAY_BTN: (f32, f32, f32, f32) = (10.0, 4.0, 20.0, theme::H_CTL - 8.0);
 pub const HEADER_W: f32 = theme::W_HEADER; // the web's track headers
 pub const BEATS_PER_BAR: f64 = 4.0;
+/// The quiet words in the drop area between the last track and the pinned returns and Main (Live's).
+pub const DROP_WORDS: &str = "Drop files and plug-ins here";
 pub const ZOOM_NOTCH: f64 = 1.28; // Leo: 1.28x per wheel notch
 pub const MIN_PPB: f64 = 0.05;
 

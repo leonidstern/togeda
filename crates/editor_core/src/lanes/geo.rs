@@ -33,8 +33,8 @@ impl Geo {
     pub fn new(x_beats: f64, y_px: f32, ppb: f64, rows: Arc<Rows>) -> Geo { Geo { x_beats, y_px, ppb, rows, focus: None } }
     /// This geometry for track `ti`'s own automation row `k`.
     pub fn own(&self, ti: usize, k: usize) -> Geo { Geo { focus: Some((self.rows.auto_top(ti, k), self.rows.auto_h())), ..self.clone() } }
-    /// This geometry for a row of Main's block, `top` px under the arrangement's top (Main sits at the bottom or under
-    /// the last track, wherever the view is scrolled) and `h` tall: Main's own row, or one of its own automation rows.
+    /// This geometry for a row of Main's block, `top` px under the arrangement's top (Main is pinned at the foot under the
+    /// returns, wherever the view is scrolled) and `h` tall: Main's own row, or one of its own automation rows.
     pub fn main_row(&self, top: f32, h: f32) -> Geo { Geo { focus: Some((top + self.y_px, h)), ..self.clone() } }
     pub fn is_own(&self) -> bool { self.focus.is_some() }
     pub fn x_of(&self, tick: f64) -> f32 { ((tick / PPQ - self.x_beats) * self.ppb) as f32 }

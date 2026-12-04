@@ -971,7 +971,7 @@ impl Shell {
         let doc = self.doc.clone().expect("a project is open");
         let mix = self.mix.clone();
         let peaks = self.timeline.read(cx).data.peaks.clone();
-        let v = cx.new(|cx| { let mut v = SessionView::new(doc.clone(), mix, cx); v.set_peaks(peaks); v });
+        let v = cx.new(|cx| { let mut v = SessionView::new(doc.clone(), mix, cx); v.set_peaks(peaks); { let tl = self.timeline.clone(); v.set_live(Rc::new(move |cx: &App| tl.read(cx).live())); } v });
         let tl = self.timeline.clone();
         cx.subscribe(&v, move |this, _, ev: &crate::session_view::SessionEvent, cx| match ev {
             crate::session_view::SessionEvent::Files { paths, track, scene } =>
@@ -1312,7 +1312,8 @@ impl Render for Shell {
             .bg(theme::c(theme::PAGE))
             // The toolbar spans the window, as the old app's; under it the browser, the timeline and the side panel.
             .child(self.toolbar.clone())
-            .child(div().flex_1().min_h_0().flex()
+            // The Detail View spans the window under the browser and the tracks (Leo 2026-12-04, "full width").
+            .child(div().flex_1().min_h_0().flex().flex_col().child(div().flex_1().min_h_0().flex()
             // MIDI Map Mode shows the Mapping Browser in the browser's place (Live's), open or not.
             .when(self.browser_open || map_on, |d| d.child(
                 div().w(px(theme::W_BROWSER)).flex_none().h_full() // no edge line: the browser and the headers part by their fills (Leo 2026-12-04, "we can do without this line?")
@@ -1346,24 +1347,25 @@ impl Render for Shell {
                         .when(self.side_open.is_some(), |d| d.child(div().absolute().top_0().right_0().bottom_0().w(px(theme::W_SIDE)).occlude().bg(theme::c(theme::PAGE))
                             .border_l_1().border_color(crate::kit::line::edge_color()).shadow(theme::shadow_pop())
                             .child(super::trace_hooks::region("#side", 0.0, 0.0)).child(side.clone().cached(kept())))), cx))
-                    .when(!detail_hidden, |d| d.child(
-                        div().flex_none().h(px(detail_h)).relative().flex().flex_col()
-                            .child(super::trace_hooks::region("#detail", 0.0, 0.0))
-                            .children(self.detail.clone())
-                            .child(div().flex_1().min_h_0().flex().child(div().flex_1().min_w_0().h_full().child(match (roll, clip_view) {
-                                _ if points_open && show_clip => div().size_full().children(self.point_view.clone()).into_any_element(),
-                                (Some(r), _) => r.into_any_element(),
-                                (None, Some(v)) => v.into_any_element(),
-                                (None, None) if show_clip => div().size_full().bg(theme::c(theme::PAGE)).flex().items_center().justify_center()
-                                    .text_size(px(theme::T_XS)).text_color(theme::c(theme::FG_2)).child("Select a clip to see its details.").into_any_element(),
-                                (None, None) => devices.cached(kept()).into_any_element(),
-                            }))
-                            // Dock in Detail View (Picture.tsx PictureDock): the picture right of the clip or track, at its shape.
-                            .children(docked_pic.map(|(pv, a)| div().flex_none().h_full().aspect_ratio(a).max_w(gpui::relative(0.45)).border_l_1()
-                                .border_color(crate::kit::line::edge_color()).bg(theme::c(theme::EDGE)).child(pv))))
-                            .child(edge),
-                    )),
             )
+            )
+            .when(!detail_hidden, |d| d.child(
+                div().flex_none().h(px(detail_h)).relative().flex().flex_col()
+                    .child(super::trace_hooks::region("#detail", 0.0, 0.0))
+                    .children(self.detail.clone())
+                    .child(div().flex_1().min_h_0().flex().child(div().flex_1().min_w_0().h_full().child(match (roll, clip_view) {
+                        _ if points_open && show_clip => div().size_full().children(self.point_view.clone()).into_any_element(),
+                        (Some(r), _) => r.into_any_element(),
+                        (None, Some(v)) => v.into_any_element(),
+                        (None, None) if show_clip => div().size_full().bg(theme::c(theme::PAGE)).flex().items_center().justify_center()
+                            .text_size(px(theme::T_XS)).text_color(theme::c(theme::FG_2)).child("Select a clip to see its details.").into_any_element(),
+                        (None, None) => devices.cached(kept()).into_any_element(),
+                    }))
+                    // Dock in Detail View (Picture.tsx PictureDock): the picture right of the clip or track, at its shape.
+                    .children(docked_pic.map(|(pv, a)| div().flex_none().h_full().aspect_ratio(a).max_w(gpui::relative(0.45)).border_l_1()
+                        .border_color(crate::kit::line::edge_color()).bg(theme::c(theme::EDGE)).child(pv))))
+                    .child(edge),
+            )),
             )
             .child(self.info.clone())
             .children(floating)

@@ -290,11 +290,12 @@ pub fn hit(px: f32, py: f32, y0: f32, lines: &[Line], indent: f32) -> Option<(us
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Add { Audio, Midi, Automation, Video }
 pub const ADD_X: f32 = 10.0;
-pub const ADD_H: f32 = 22.0;
+/// 16 pt, as the small pills in the track headers (Leo 2026-12-04, "smaller like in header").
+pub const ADD_H: f32 = 16.0;
 pub const ADD_GAP: f32 = 4.0;
 /// The Automation button is an icon (Leo 2026-12-02, A4: a line through points, lit grey while lanes show); the
 /// info bar names it; it sits after + Video (Leo 2026-12-02, "maybe after video").
-pub const ADD: [(Add, &str, f32); 4] = [(Add::Audio, "+ Audio", 52.0), (Add::Midi, "+ MIDI", 46.0), (Add::Video, "+ Video", 53.0), (Add::Automation, "", 28.0)];
+pub const ADD: [(Add, &str, f32); 4] = [(Add::Audio, "+ Audio", 46.0), (Add::Midi, "+ MIDI", 40.0), (Add::Video, "+ Video", 47.0), (Add::Automation, "", 22.0)];
 /// The buttons' top in a corner `h` tall (centered, as the web's column).
 pub fn add_y(h: f32) -> f32 { ((h - ADD_H) / 2.0).floor() }
 
@@ -363,13 +364,13 @@ mod tests {
         use super::*;
         let (h, y) = (56.0, add_y(56.0) + 3.0);
         assert_eq!(add_at(ADD_X + 3.0, y, h, false), Some(Add::Audio));
-        assert_eq!(add_at(ADD_X + 52.0 + ADD_GAP + 3.0, y, h, false), Some(Add::Midi));
+        assert_eq!(add_at(ADD_X + ADD[0].2 + ADD_GAP + 3.0, y, h, false), Some(Add::Midi));
         let v = add_rect(0.0, 0.0, h, 2);
         let a = add_rect(0.0, 0.0, h, 3);
         assert_eq!(add_at(a.0 + 3.0, y, h, false), Some(Add::Automation), "Automation after + Video");
         assert_eq!(add_at(v.0 + 3.0, y, h, false), Some(Add::Video));
         assert_eq!(add_at(v.0 + 3.0, y, h, true), None, "the track count, once there is a picture");
-        assert_eq!(add_at(ADD_X + 52.0 + 1.0, y, h, false), None); // the gap
+        assert_eq!(add_at(ADD_X + ADD[0].2 + 1.0, y, h, false), None); // the gap
         assert_eq!(add_at(ADD_X + 3.0, 2.0, h, false), None);
         assert!(a.0 + a.2 <= crate::header::W, "all four fit in the corner");
     }

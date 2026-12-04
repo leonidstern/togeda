@@ -135,11 +135,15 @@ pub fn paint_all(data: &Data, v: View, ov: &Overlay, bounds: Bounds<Pixels>, win
     let shown = rows.visible(v.y_px, v.y_px + ah);
     let (first, last) = (shown.start, shown.end);
     let top = |i: usize| ay + rows.top(i) - v.y_px;
-    // Main's row: under the last track, or at the bottom with the tracks scrolling behind it (the tracks' area ends there).
+    // The returns and Main, pinned at the foot whatever the track count (Live's): the tracks' area ends at their top.
     let (main_h, main_block) = (rows.main_h(), rows.main_block_h()); // the row, and with its own automation rows
     let th = |i: usize| rows.track_h_of(i);
-    let main_y = ay + crate::rows::main_top(rows.total(), v.y_px, ah, main_block);
-    let ah_tr = if crate::rows::main_pinned(rows.total(), v.y_px, ah, main_block) { (ah - main_block).max(0.0) } else { ah };
+    let main_y = ay + rows.main_top(ah);
+    let ah_tr = rows.pin_top(ah);
+    let rets = &data.project.returns;
+    let ret_y = |k: usize| ay + rows.ret_top(ah, k);
+    // Live's drop area between the last track and the pinned block: the grid runs on through it (B2).
+    let dz = rows.drop_zone(v.y_px, ah).map(|(t, h)| (ay + t, h));
 
     let peaks = data.peaks.lock().unwrap();
     window.paint_quad(fill(bounds, hex(theme::PAGE)));
@@ -156,6 +160,8 @@ pub fn paint_all(data: &Data, v: View, ov: &Overlay, bounds: Bounds<Pixels>, win
             let lit = ov.heads.get(&tracks[i].id).is_some_and(|h| h.sel);
             window.paint_quad(fill(rect(ax, y, aw, th(i)), hex(if lit { theme::FILL_3_SOLID } else { theme::FILL_2_TWICE_SOLID })));
         }
+        // The drop area reads as more timeline, not a hole: the lanes' canvas, zebra and grid go on down to the returns.
+        if let Some((y, h)) = dz { window.paint_quad(fill(rect(ax, y, aw, h), hex(theme::FILL_2_TWICE_SOLID))); }
         // Zebra, as Bitwig's (Leo 2026-12-02, C6 "but maybe make zebra lines"): every other bar a step lighter, on the
         // tracks, following the grid's bar step when zoomed far out.
         {
@@ -170,6 +176,7 @@ pub fn paint_all(data: &Data, v: View, ov: &Overlay, bounds: Bounds<Pixels>, win
                         if rows.hidden(i) { continue; }
                         window.paint_quad(fill(rect(x0, top(i), x1 - x0, th(i)), theme::c(theme::ZEBRA)));
                     }
+                    if let Some((y, h)) = dz { window.paint_quad(fill(rect(x0, y, x1 - x0, h), theme::c(theme::ZEBRA))); }
                 }
                 k += 1;
             }
@@ -203,6 +210,7 @@ pub fn paint_all(data: &Data, v: View, ov: &Overlay, bounds: Bounds<Pixels>, win
                 let (y, h) = between_rows(top(i), th(i));
                 line::grid_v(window, x, y, h, line::Grid::Bar);
             }
+            if let Some((y, h)) = dz { let (y, h) = between_rows(y, h); line::grid_v(window, x, y, h, line::Grid::Bar); }
         }
         if ppb >= 18.0 {
             for (b, _, in_bar, step) in bars.beats(left.floor(), right) {
@@ -211,6 +219,7 @@ pub fn paint_all(data: &Data, v: View, ov: &Overlay, bounds: Bounds<Pixels>, win
                         let (y, h) = between_rows(top(i), th(i));
                         line::grid_v(window, snap(x_of(b)), y, h, line::Grid::Beat);
                     }
+                    if let Some((y, h)) = dz { let (y, h) = between_rows(y, h); line::grid_v(window, snap(x_of(b)), y, h, line::Grid::Beat); }
                 }
             }
         }
@@ -436,6 +445,15 @@ pub fn paint_all(data: &Data, v: View, ov: &Overlay, bounds: Bounds<Pixels>, win
         }
     });
 
+    // The returns' lanes, pinned above Main: no clips, Main's plain color, a row line under each.
+    if !rets.is_empty() {
+        let rh = rows.ret_h();
+        window.with_content_mask(Some(ContentMask { bounds: rect(ax, ret_y(0) - 1.0, aw, rets.len() as f32 * rh + 1.0) }), |window| {
+            window.paint_quad(fill(rect(ax, ret_y(0), aw, rets.len() as f32 * rh), hex(theme::PAGE)));
+            hgroove(window, ax, ret_y(0) - 1.0, aw); // D6: the block's top
+            for k in 1..rets.len() { row_line(window, ax, aw, ret_y(k)); }
+        });
+    }
     // Main's lane: no clips, the playhead through it.
     window.with_content_mask(Some(ContentMask { bounds: rect(ax, main_y - 1.0, aw, main_block + 1.0) }), |window| {
         window.paint_quad(fill(rect(ax, main_y, aw, main_block), hex(theme::PAGE)));
@@ -444,7 +462,7 @@ pub fn paint_all(data: &Data, v: View, ov: &Overlay, bounds: Bounds<Pixels>, win
         // (Leo 2026-12-03, "black line under main i think its a bug", then "black line under main looks like a bug").
         if line_under_main(rows.main_autos()) { hgroove(window, ax, main_y + main_h - 1.0, aw); }
         for k in 0..rows.main_autos() { window.paint_quad(fill(rect(ax, main_y + rows.main_auto_top(k) + rows.auto_h() - 1.0, aw, 1.0), hex(theme::EDGE))); }
-        if ah_tr < ah { hgroove(window, ax, main_y - 1.0, aw); } // D6
+        hgroove(window, ax, main_y - 1.0, aw); // D6: the block's top, or the line under the last return
         lanes::paint::paint(window, &ov.lanes, &lanes::Geo::new(v.x_beats, v.y_px, v.ppb, data.rows.clone()), (ax, ay, aw, ah), true); // Main's automation lanes
     });
 
@@ -572,6 +590,36 @@ pub fn paint_all(data: &Data, v: View, ov: &Overlay, bounds: Bounds<Pixels>, win
             }
         }
     });
+    // The drop area's quiet words in the header column (Live's "Drop Files and Devices Here").
+    if let Some((y, h)) = dz.filter(|d| d.1 >= theme::T_XS + theme::SPACE_SECTION) {
+        let tw = text_width(window, super::DROP_WORDS, T_XS);
+        window.with_content_mask(Some(ContentMask { bounds: rect(ox, y, HEADER_W, h) }), |window| {
+            text(window, cx, super::DROP_WORDS, ox + ((HEADER_W - tw) / 2.0).max(theme::SPACE_GAP), y + (h - T_XS - 4.0) / 2.0, T_XS, hex(theme::FG_3));
+        });
+    }
+    // The returns' headers, pinned above Main: track headers with their letter (A, B), no Output or Input.
+    if !rets.is_empty() {
+        let rh = rows.ret_h();
+        window.with_content_mask(Some(ContentMask { bounds: rect(ox, ret_y(0) - 1.0, HEADER_W, rets.len() as f32 * rh + 1.0) }), |window| {
+            let none: Vec<crate::inserts::Line> = vec![];
+            for (k, t) in rets.iter().enumerate() {
+                let y = ret_y(k);
+                let head = ov.heads.get(&t.id).cloned().unwrap_or_default();
+                let (vol, pan) = ov.mix.get(&t.id).copied().unwrap_or((0.0, 0.0));
+                let hin = draw_header::HeadIn {
+                    head: &head, vol, pan, meter: ov.meters.get(&t.id).copied().unwrap_or((0.0, 0.0)),
+                    inserts: ov.inserts.get(&t.id).unwrap_or(&none), tail: &none, auto: None,
+                    drop: ov.ins_drop.as_ref().filter(|(key, _)| key == &t.id).map(|(_, p)| *p), takes_open: false, group_open: true,
+                    chat: (0, false), map: ov.map.as_deref(),
+                };
+                let painted = draw_header::paint_track(window, cx, t, &hin, ox, y, rh);
+                data.painted.lock().unwrap().insert(t.id.clone(), painted);
+                vgroove(window, ox + HEADER_W - 1.0, y, rh); // D2
+                if k > 0 { hgroove(window, ox, y - 1.0, HEADER_W); }
+            }
+            hgroove(window, ox, ret_y(0) - 1.0, HEADER_W); // D6: the block's top
+        });
+    }
     // Main's header (Headers.tsx MasterRow): a white strip, its name, the volume knob.
     window.with_content_mask(Some(ContentMask { bounds: rect(ox, main_y - 1.0, HEADER_W, main_block + 1.0) }), |window| {
         let y = main_y;
@@ -587,7 +635,7 @@ pub fn paint_all(data: &Data, v: View, ov: &Overlay, bounds: Bounds<Pixels>, win
         data.painted.lock().unwrap().insert(crate::mixer::MAIN_ID.to_string(), painted);
         vgroove(window, ox + HEADER_W - 1.0, y, main_h); // D2, before the lines across so they keep the crossings
         if line_under_main(rows.main_autos()) { hgroove(window, ox, y + main_h - 1.0, HEADER_W); }
-        if ah_tr < ah { hgroove(window, ox, y - 1.0, HEADER_W); } // D6
+        hgroove(window, ox, y - 1.0, HEADER_W); // D6: the block's top, or the line under the last return
         // Its automation: the lane's picker, and the lanes in their own rows under it (name, Read, Off, Hide).
         for r in ov.lanes.rows.iter().filter(|r| r.ti == lanes::geo::MAIN && r.own.is_some()) {
             let ly = y + rows.main_auto_top(r.own.unwrap_or(0));
@@ -1405,7 +1453,7 @@ pub fn paint_lab_clip(c: &project::Clip, color: u32, midi: bool, peaks: Option<p
     use std::collections::{BTreeSet, HashMap, HashSet};
     let mut have = HashMap::new();
     if let (Some(h), Some(p)) = (&c.hash, peaks) { have.insert(h.clone(), p); }
-    let project = project::Project { name: String::new(), bpm: 120.0, tracks: vec![] };
+    let project = project::Project { name: String::new(), bpm: 120.0, tracks: vec![], returns: vec![] };
     let data = super::open::data_of(project, HashMap::new(), false, std::sync::Arc::new(Mutex::new(have)), &HashSet::new(), &HashSet::new(), &BTreeSet::new(), &[], &HashMap::new());
     let (ax, y, aw, h) = (f32::from(bounds.origin.x), f32::from(bounds.origin.y), f32::from(bounds.size.width), f32::from(bounds.size.height));
     let ppb = aw as f64 / c.len_beats.max(1e-6);

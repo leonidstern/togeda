@@ -1,7 +1,8 @@
 //! Paints the Session View from its layout (one canvas, like the timeline): heads, slots with their clips, scenes in
-//! the Main column, the Stop row, the mixer grip and the strips. Colors and sizes come from the kit's tokens.
+//! the Main column, the Stop row and the strips (touching, a hairline between them; the edges that size the mixer and
+//! the columns are not painted). Colors and sizes come from the kit's tokens.
 use super::layout::*;
-use crate::kit::{knob, meter, theme, toggle};
+use crate::kit::{knob, line, meter, theme, toggle};
 use crate::mixer::values::*;
 use gpui::{App, Bounds, ContentMask, Hsla, PathBuilder, Pixels, TextAlign, Window, fill, point, px, size};
 use std::collections::{BTreeSet, HashMap};
@@ -17,6 +18,8 @@ pub struct ColView {
     /// Each return's send: dB and pre-fader.
     pub sends: Vec<(f64, bool)>,
     pub input: String, pub output: String,
+    /// A MIDI track's instrument, shown where an audio track has its Input: the first plug-in's (unit key, name).
+    pub instrument: Option<(String, String)>,
     pub selected: bool,
     /// A group track: Some(closed for me). Its chevron folds it.
     pub fold: Option<bool>,
@@ -127,7 +130,12 @@ fn paint_item(f: &Frame, l: &Layout, it: &Item, ox: f32, oy: f32, window: &mut W
                 toggle::boxed(window, bnd, theme::c(theme::FILL_3_SOLID), None);
                 let d = R::new(r.x + 8.0, r.y + r.h / 2.0 - 4.0, 8.0, 8.0);
                 window.paint_quad(gpui::quad(rb(d, ox, oy), gpui::Corners::all(theme::round(8.0)), theme::c(theme::WARNING), gpui::Edges::default(), gpui::transparent_black(), gpui::BorderStyle::Solid));
-                label(window, cx, "Back to Arrangement", r.inset(16.0, 0.0, 0.0, 0.0), ox, oy, theme::T_BASE, theme::FG, TextAlign::Left, false);
+                // Main's column is slim (80): the words on two tight lines rather than cut.
+                let lines = wrap(window, "Back to Arrangement", theme::T_MICRO, false, r.w - 22.0, 2);
+                let top = r.y + (r.h - lines.len() as f32 * theme::T_MICRO) / 2.0 - 2.0;
+                for (i, line) in lines.iter().enumerate() {
+                    toggle::text(window, cx, line, r.x + ox + 20.0, top + oy + i as f32 * theme::T_MICRO, theme::T_MICRO, theme::c(theme::FG), TextAlign::Left, false);
+                }
             } else {
                 // The scenes column's head, like a track's (Leo 2026-12-02, SC6 on the lab): "Scenes" over a thin grey
                 // line. Launch Quantize is in the toolbar, as the web's (it stays over Session View).
@@ -170,12 +178,13 @@ fn paint_item(f: &Frame, l: &Layout, it: &Item, ox: f32, oy: f32, window: &mut W
         }
         Hit::StopAll => {
             toggle::boxed(window, bnd, theme::c(theme::FILL_2_SOLID), None);
-            toggle::boxed(window, rb(R::new(r.x + 10.0, r.y + r.h / 2.0 - 4.0, 8.0, 8.0), ox, oy), theme::c(theme::FG_2), None);
-            label(window, cx, "Stop All Clips", r.inset(18.0, 0.0, 0.0, 0.0), ox, oy, theme::T_XS, theme::FG, TextAlign::Left, false);
+            toggle::boxed(window, rb(R::new(r.x + 6.0, r.y + r.h / 2.0 - 4.0, 8.0, 8.0), ox, oy), theme::c(theme::FG_2), None);
+            // Main's slim column: "Stop All" where the whole name doesn't fit (the info bar says it whole).
+            let words = if toggle::text_w(window, "Stop All Clips", theme::T_XS, false) <= r.w - 26.0 { "Stop All Clips" } else { "Stop All" };
+            label(window, cx, words, r.inset(14.0, 0.0, 0.0, 0.0), ox, oy, theme::T_XS, theme::FG, TextAlign::Left, false);
         }
-        Hit::Grip => {
-            window.paint_quad(fill(rb(R::new(r.x, r.y, r.w, 1.0), ox, oy), theme::c(theme::LINE_EDGE)));
-        }
+        // The mixer's top edge and the columns' edges drag; nothing is drawn (Leo 2026-12-04, "no need this line").
+        Hit::Grip | Hit::Width(_) => {}
         Hit::Strip(c, compact) => paint_strip(f, l, *c, *compact, r, ox, oy, window, cx),
     }
 }
@@ -270,7 +279,9 @@ fn paint_strip(f: &Frame, _l: &Layout, c: Option<usize>, compact: bool, r: R, ox
     let id = col.map_or(crate::mixer::MAIN_ID, |c| c.id.as_str());
     let mut panel = theme::c(theme::FILL_2_SOLID);
     if col.is_some_and(|c| c.off) { panel.a = 0.4; }
-    toggle::boxed(window, rb(r, ox, oy), panel, None);
+    // The strips touch (Leo 2026-12-04, "make them all connected"): square panels, a hairline at each one's left.
+    window.paint_quad(fill(rb(r, ox, oy), panel));
+    line::grid_v(window, r.x + ox + line::hair(window), r.y + oy, r.h, line::Grid::Beat);
     let io = col.is_some_and(|c| !c.ret && !c.vca);
     let sends = if io { f.returns.len() } else { 0 };
     let pan = col.is_some_and(|c| !c.vca);
@@ -291,8 +302,15 @@ fn paint_strip(f: &Frame, _l: &Layout, c: Option<usize>, compact: bool, r: R, ox
                 toggle::boxed(window, rb(b, ox, oy), theme::c(if on { theme::ACCENT } else { theme::FILL_3_SOLID }), None);
                 label(window, cx, txt, b, ox, oy, theme::T_MICRO, if on { theme::WHITE } else { theme::FG }, TextAlign::Center, true); // 10 pt, as the strips' words (Leo 2026-12-04, "smaller fonts")
             }
-            // A MIDI track has no Input (its notes come from controllers through the app): its place stays empty.
-            Part::Input if col.is_some_and(|c| c.midi) => {}
+            // A MIDI track has no Input (its notes come from controllers through the app): its instrument is there instead
+            // (Leo 2026-12-04, rec D1, one strip for MIDI tracks), or "+ Instrument" while it has none.
+            Part::Input if col.is_some_and(|c| c.midi) => match &col.unwrap().instrument {
+                Some((_, name)) => {
+                    toggle::boxed(window, rb(b, ox, oy), theme::c(theme::FILL_3_SOLID), None);
+                    label(window, cx, name, b, ox, oy, theme::T_MICRO, theme::FG, TextAlign::Left, false);
+                }
+                None => label(window, cx, "+ Instrument", b, ox, oy, theme::T_MICRO, theme::FG_2, TextAlign::Left, false),
+            },
             Part::Input => menu_box(window, cx, b, ox, oy, &col.unwrap().input, "In"),
             Part::Output => menu_box(window, cx, b, ox, oy, &col.unwrap().output, "Out"),
             Part::Send(i) => {
@@ -320,7 +338,7 @@ fn paint_strip(f: &Frame, _l: &Layout, c: Option<usize>, compact: bool, r: R, ox
                 let p = col.unwrap().pan;
                 if compact { value_box(window, cx, b, ox, oy, &fmt_pan(p), None, theme::FG); } else {
                     knob::paint(window, rb(b, ox, oy), ((p + 1.0) / 2.0) as f32, 0.5, !f.editable);
-                    label(window, cx, &fmt_pan(p), R::new(b.x - 8.0, b.y + b.h, b.w + 16.0, 12.0), ox, oy, theme::T_MICRO, theme::FG_2, TextAlign::Center, false);
+                    label(window, cx, &fmt_pan(p), R::new(b.x - 8.0, b.y + b.h, b.w + 16.0, 10.0), ox, oy, theme::T_MICRO, theme::FG_2, TextAlign::Center, false);
                 }
             }
             Part::Activator => toggle::activator(window, cx, rb(b, ox, oy), &col.unwrap().label, !col.unwrap().mute, !f.editable),
@@ -333,21 +351,23 @@ fn paint_strip(f: &Frame, _l: &Layout, c: Option<usize>, compact: bool, r: R, ox
                 }
                 let t = fader_track(b);
                 // The meter at the track's right, in its well, then the thumb over it; dB marks to the right.
-                let mw = if t.w < 26.0 { 9.0 } else { 12.0 };
+                let mw = if t.w < 20.0 { 8.0 } else { 10.0 };
                 let m = R::new(t.x + t.w - mw, t.y, mw, t.h);
                 window.paint_quad(fill(rb(m, ox, oy), theme::c(theme::SUNK)));
                 meter::paint(window, rb(m.inset(2.0, 2.0, 2.0, 2.0), ox, oy), (meter.0, meter.1));
                 let y = t.y + t.h * (1.0 - db_to_pos(vol) as f32);
                 let mut pb = PathBuilder::fill();
-                pb.move_to(point(px(t.x + ox), px(y + oy - 6.0)));
-                pb.line_to(point(px(t.x + ox + 9.0), px(y + oy)));
-                pb.line_to(point(px(t.x + ox), px(y + oy + 6.0)));
+                pb.move_to(point(px(t.x + ox), px(y + oy - 5.0)));
+                pb.line_to(point(px(t.x + ox + 7.0), px(y + oy)));
+                pb.line_to(point(px(t.x + ox), px(y + oy + 5.0)));
                 pb.close();
                 if let Ok(p) = pb.build() { window.paint_path(p, theme::c(theme::FG)); }
-                window.paint_quad(fill(rb(R::new(t.x + 9.0, y - 0.5, t.w - 9.0, 1.0), ox, oy), theme::c(theme::FG)));
-                let slim = t.w < 26.0;
+                window.paint_quad(fill(rb(R::new(t.x + 7.0, y - 0.5, t.w - 7.0, 1.0), ox, oy), theme::c(theme::FG)));
+                let slim = t.w < 20.0;
                 let mx = t.x + t.w + if slim { 2.0 } else { 6.0 };
                 let (tick, gap) = if slim { (3.0, 4.0) } else { (4.0, 6.0) };
+                // The dB marks only where the column leaves room for them (a column dragged narrow drops them).
+                if mx + gap + toggle::text_w(window, "60", theme::T_MICRO, false) > b.x + b.w + 2.0 { continue; }
                 for db in MARKS {
                     let my = t.y + t.h * (1.0 - db_to_pos(db) as f32);
                     window.paint_quad(fill(rb(R::new(mx, my, tick, 1.0), ox, oy), theme::c(theme::FILL_4_SOLID)));

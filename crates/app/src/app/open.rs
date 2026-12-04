@@ -53,7 +53,7 @@ pub(super) fn hidden_of(project: &Project, closed: &HashSet<String>, mine: &std:
 pub(super) fn made_closed(project: &Project) -> HashSet<String> { project.tracks.iter().filter(|t| t.group && t.closed).map(|t| t.id.clone()).collect() }
 
 /// The rows of `project` with the take lanes of the tracks in `takes` showing and `autos` automation lanes in their own
-/// rows under each track, then Main's (`Lanes::own_counts`); `_fx` (each track's number of inserts, no longer used) (`inserts::counts`, Main's under
+/// rows under each track, then Main's, the returns pinned above Main (`Lanes::own_counts`); `_fx` (each track's number of inserts, no longer used) (`inserts::counts`, Main's under
 /// `MAIN_ID`). Main is `inserts::main_height`. A track is as tall as the person made it, else
 /// the standard height: its header never grows for its plug-ins (Live grid, Leo 2026-12-03); a taller one lists them.
 pub(super) fn rows_of(project: &Project, takes: &HashSet<String>, autos: &[usize], _fx: &HashMap<String, usize>) -> crate::rows::Rows {
@@ -61,7 +61,7 @@ pub(super) fn rows_of(project: &Project, takes: &HashSet<String>, autos: &[usize
     let heights = project.tracks.iter().map(|t| editor_core::track_layout::height_of(&t.id).unwrap_or(TRACK_H));
     let main = crate::inserts::main_height(TRACK_H);
     let n = project.tracks.len(); // `autos` is each track's count, then Main's last (`Lanes::own_counts`)
-    crate::rows::Rows::with_heights(TRACK_H, heights, crate::rows::LANE_H, lanes, crate::rows::AUTO_H, autos.iter().take(n).copied()).with_main(main).with_main_autos(autos.get(n).copied().unwrap_or(0))
+    crate::rows::Rows::with_heights(TRACK_H, heights, crate::rows::LANE_H, lanes, crate::rows::AUTO_H, autos.iter().take(n).copied()).with_main(main).with_main_autos(autos.get(n).copied().unwrap_or(0)).with_returns(project.returns.len())
 }
 
 /// The project the window shows: a made-up one, or a real one through the full reader. `opened` is kept for the app.

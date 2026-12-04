@@ -1340,7 +1340,8 @@ impl Render for BrowserPanel {
             .child(sources)
             .child(div().flex().items_center().px(theme::sp(2.)).py(theme::sp(1.5)).flex_none().child(self.search.clone()))
             // Lighter panels P-e (Leo 2026-12-03): debossed, not black.
-            .child(crate::kit::groove::across())
+            // Inset to the search box's sides: the line closes inside the panel, never dangles at its edge (Leo 2026-12-04).
+            .child(div().px(theme::sp(2.)).flex_none().child(crate::kit::groove::across()))
             .child(div().flex().flex_1().min_h_0()
                 .children(filters)
                 .child(div().flex_1().min_w_0().flex().flex_col().pt(theme::sp(0.5))

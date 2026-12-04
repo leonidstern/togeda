@@ -506,7 +506,7 @@ impl Timeline {
         let text = self.tb_text(f, cx);
         info::tip(
             gpui::div().id(("tb-field", idx)).flex_none().flex().items_center().justify_center().w(px(50.)).h(px(icon::SEG_IN)).rounded(px(theme::R1)) // ds-ok: the web loop field is 50 px
-                .text_size(px(theme::T_XS)).font_weight(gpui::FontWeight::MEDIUM).whitespace_nowrap().cursor_text()
+                .text_size(px(theme::T_XS)).whitespace_nowrap().cursor_text()
                 .text_color(theme::c(if self.looped.on { theme::FG } else { theme::FG_2 })).child(text)
                 .on_click(cx.listener(move |this, _, window, cx| this.tb_open(f, window, cx))),
             words,
@@ -520,7 +520,7 @@ impl Timeline {
         let text = self.tb_text(f, cx);
         let text = if f == Field::Bpm { text.trim_end_matches(" BPM").to_string() } else { text };
         let d = gpui::div().id(("tb-field", idx)).flex_none().flex().items_center().min_w(px(w)).h_full()
-            .text_size(px(size)).font_weight(gpui::FontWeight::MEDIUM).whitespace_nowrap().cursor_text()
+            .text_size(px(size)).whitespace_nowrap().cursor_text()
             // The signature as "4 / 4", the slash in the secondary grey (web ToolbarSig).
             .map(|d| match (f, text.split_once('/')) {
                 (Field::Sig, Some((n, den))) => d.gap(theme::sp(1.)).child(n.to_string())

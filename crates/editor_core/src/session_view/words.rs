@@ -17,6 +17,8 @@ pub struct Strip {
     pub input: String, pub output: String,
     /// Main's checks (only I hear them).
     pub mono: bool, pub bypass: bool,
+    /// A MIDI track: its strip shows its instrument (the first plug-in's name, None: none yet) in the Input's place.
+    pub midi: bool, pub instrument: Option<String>,
 }
 
 fn db(v: f64) -> String { if v <= -60.0 { "off (−inf dB)".into() } else { crate::typo::minus(&format!("{v:.1} dB")) } }
@@ -42,6 +44,10 @@ pub fn strip(part: Part, s: &Strip) -> String {
         Part::SendPre(i) => match s.sends.get(i) {
             Some((l, _, _, pre)) => format!("Send {l} is {}. Click to switch.", if *pre { "pre-fader: it doesn't follow the volume" } else { "post-fader: it follows the volume" }),
             None => String::new(),
+        },
+        Part::Input if s.midi => match &s.instrument {
+            Some(i) => format!("{n}'s instrument: {i}. Click to open or close its window."),
+            None => format!("{n} has no instrument. Click to add one."),
         },
         Part::Input => format!("{n}'s Input: {}. Click to choose where it records from.", s.input),
         Part::Output => format!("{n}'s Output: {}. Click to choose where it plays.", s.output),
@@ -70,6 +76,8 @@ pub enum Spot<'a> {
     Stop { track: &'a str },
     StopAll,
     Grip,
+    /// The edge of a column (or Main's) that sizes it.
+    Width { name: &'a str },
 }
 
 pub fn grid(s: &Spot) -> String {
@@ -89,6 +97,7 @@ pub fn grid(s: &Spot) -> String {
         Spot::Stop { track } => format!("Stop {track}: its launched clip stops, the arrangement plays again"),
         Spot::StopAll => "Stop All Clips: every launched clip stops".into(),
         Spot::Grip => "Resize the mixer: drag up or down · double-click: compact or full".into(),
+        Spot::Width { name } => format!("Resize {name}'s column: drag left or right · double-click: back to its standard width"),
     }
 }
 

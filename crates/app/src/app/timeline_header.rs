@@ -68,7 +68,7 @@ impl Timeline {
     pub(super) fn head_of(&self, id: &str, cx: &App) -> Head {
         let Some(doc) = &self.doc else { return Head::default() };
         let song = &doc.read(cx).song;
-        let Some(t) = song.tracks.iter().find(|t| t.id == id) else { return Head::default() };
+        let Some(t) = song.tracks.iter().chain(song.returns.iter()).find(|t| t.id == id) else { return Head::default() };
         // The groups it sits in, outermost first.
         let mut groups = vec![];
         let mut up = t.parent.clone();
@@ -86,7 +86,11 @@ impl Timeline {
             off: t.off,
             armed: self.mix.read(cx).armed.as_deref() == Some(id),
             can_arm: header::can_arm(t),
-            label: (doc.read(cx).song.tracks.iter().position(|x| x.id == id).unwrap_or(0) + 1).to_string(),
+            // A return's number is its letter (Live's A, B).
+            label: match song.returns.iter().position(|x| x.id == id) {
+                Some(k) => editor_core::mixer::values::return_letter(k),
+                None => (song.tracks.iter().position(|x| x.id == id).unwrap_or(0) + 1).to_string(),
+            },
             mute: t.mute,
             solo: self.mix.read(cx).solo.contains(id),
             sel: false,
@@ -205,7 +209,7 @@ impl Timeline {
     pub(super) fn mute_track(&mut self, id: &str, alt: bool, cx: &mut Context<Self>) {
         let Some(doc) = self.doc.clone() else { return };
         let song = doc.read(cx).song.clone();
-        let Some(t) = song.tracks.iter().find(|t| t.id == id) else { return };
+        let Some(t) = song.tracks.iter().chain(song.returns.iter()).find(|t| t.id == id) else { return };
         let (mute, name) = (!t.mute, t.name.clone());
         let ids: Vec<String> = if alt { song.tracks.iter().map(|t| t.id.clone()).collect() } else { mixer::targets(&song, id, &doc.read(cx).selected_tracks(), true) };
         mixer::write_mute(&doc, &ids, mute, cx);
@@ -215,7 +219,7 @@ impl Timeline {
     pub(super) fn solo_track(&mut self, id: &str, alt: bool, cmd: bool, cx: &mut Context<Self>) {
         let Some(doc) = self.doc.clone() else { return };
         let song = doc.read(cx).song.clone();
-        let Some(t) = song.tracks.iter().find(|t| t.id == id) else { return };
+        let Some(t) = song.tracks.iter().chain(song.returns.iter()).find(|t| t.id == id) else { return };
         if cmd {
             mixer::write_solo_safe(&doc, id, !t.safe, cx);
             return self.status(format!("Solo safe {} for {}.", if t.safe { "off" } else { "on" }, t.name));

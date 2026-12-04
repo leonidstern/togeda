@@ -723,7 +723,7 @@ fn shots() -> Vec<Shot> {
     // is 48 points from bar 1 at 545), the ruler at 121; rows: Drums 148-226, Bass 230-308, Keys 312-370, Vocals
     // 374-455, Main 460-530; the Detail View from 533. `click:27,25` hides the browser (the lanes then start at 260).
     vec![
-        shot("arrangement", "Arrangement View, the Bass clip selected", None, &["click:900,240", "move:1100,700"]),
+        shot("arrangement", "Arrangement View, the Bass clip selected", None, &["click:900,240", "move:1100,700"]).after(|sh, _| some_plugins(sh)),
         shot("browser-plugins", "The browser's plug-ins, Audio Effects picked in Kind", Some((0.0, 52.0)), &["move:700,820"]).crop(560, 1300).after(browser_plugins),
         shot("device-new", "Devices in the browser and a blank New Device on the Bass, its words typed", None, &["click:310,240", "move:700,820"]).after(device_new),
         shot("device-change", "A device on the Bass with Change with Claude's chat beside it, the change typed", None, &["click:310,240", "move:700,820"]).after(device_change),
@@ -731,7 +731,7 @@ fn shots() -> Vec<Shot> {
         shot("browser-sounds", "Diva's presets inside the browser's list", Some((0.0, 52.0)), &["move:700,820"]).crop(560, 1300).after(browser_sounds),
         shot("inserts", "Track headers: Drums made taller lists its plug-ins and Input", Some((280.0, 104.0)), &["drag:420,189,420,266", "move:700,700"]),
         shot("clip-view", "Clip View of the Bass clip", Some((0.0, 533.0)), &["click:27,25", "click:800,240", "move:1100,400"]),
-        shot("export", "Export over the Drums clip", None, &["click:700,180", "do:Export", "move:700,700"]),
+        shot("export", "Export over the Drums clip", None, &["click:700,180", "do:Export", "move:700,700"]).after(|sh, _| some_plugins(sh)),
         shot("comments", "Comments: Ben's pin on the Bass with its card open, the Chat", None, &["do:ShowComments", "click:809,236", "move:700,820"]).setup(comments_setup),
         shot("agent-chat", "Anna's ask, Claude's one message with Listen, Before and Revert, and its answer", Some((1145.0, 55.0)), &["do:ShowComments", "move:700,820"]).crop(590, 970).setup(agent_chat_setup),
         shot("new-comment", "New Comment with the Bass clip selected: the box at the Chat's foot", Some((880.0, 380.0)), &["click:900,240", "do:ShowComments"]).after(|sh, _| {
@@ -740,7 +740,7 @@ fn shots() -> Vec<Shot> {
             sh.shot()?;
             sh.type_text("Could we double this bass line an octave up?")
         }),
-        shot("session-view", "Session View with a return and scenes from the sections", Some((0.0, 0.0)), &["do:ToggleSessionView", "move:700,820"]).setup(session_setup),
+        shot("session-view", "Session View with a return and scenes from the sections", Some((0.0, 0.0)), &["do:ToggleSessionView", "move:700,820"]).setup(session_setup).after(|sh, _| some_plugins(sh)),
         shot("mixer", "Session View's mixer strips", Some((280.0, 238.0)), &["do:ToggleSessionView", "move:700,820"]).setup(session_setup),
         shot("undo-history", "Undo History after edits on the Bass, two undone", None,
             &["click:900,240", "do:Duplicate", "do:NudgeRight", "do:NudgeRight", "do:MuteClip", "do:Undo", "do:Undo", "do:ShowUndoHistory", "move:1300,200"]),
@@ -781,7 +781,7 @@ fn shots() -> Vec<Shot> {
         shot("section-notes", "Togeda Notes on the sections, the Chorus locked from Claude", Some((0.0, 0.0)), &["do:FitProject", "move:700,820"]).crop(2880, 760).setup(section_notes_setup),
         shot("section-menu", "A section's menu: Edit Togeda Note…, Lock from Claude", Some((540.0, 95.0)), &["do:FitProject", "right:700,166"]).crop(1000, 800).setup(section_notes_setup),
         shot("automation", "Automation on the tracks", None, &["do:FitProject", "key:a", "move:700,820"]).setup(auto_setup),
-        shot("piano-roll", "A bass line in the piano roll", None, &["do:FitProject", "click:700,350", "move:700,880"]).setup(midi_setup).size(1440.0, 900.0),
+        shot("piano-roll", "A bass line in the piano roll", None, &["do:FitProject", "click:700,350", "move:700,880"]).setup(midi_setup).size(1440.0, 900.0).after(|sh, _| some_plugins(sh)),
         shot("piano-roll-tall", "The piano roll made taller by dragging the Detail View's top edge up", None, &["do:FitProject", "click:700,350", "drag:1000,572,1000,330", "move:700,880"]).setup(midi_setup).size(1440.0, 900.0),
         shot("midi-clips", "MIDI clips on the timeline", Some((280.0, 140.0)), &["do:FitProject"]).setup(midi_setup),
         shot("mix-groups", "A mix group and a VCA", Some((280.0, 90.0)), &["move:700,820"]).setup(mix_setup),

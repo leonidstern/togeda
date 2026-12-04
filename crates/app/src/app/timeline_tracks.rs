@@ -19,7 +19,7 @@ impl Timeline {
 
     /// A press on a track's bottom edge (headers and lanes alike). True when it was one.
     pub(super) fn height_down(&mut self, y: f32, alt: bool, shift: bool, dbl: bool, cx: &mut Context<Self>) -> bool {
-        if y < self.view.top() || self.in_main(y) { return false; }
+        if y < self.view.top() || self.in_pin(y) { return false; }
         let rects = self.track_rects();
         let Some((i, h0)) = tl::edge_at(&rects, y) else { return false };
         let id = self.data.project.tracks[i].id.clone();
@@ -53,7 +53,7 @@ impl Timeline {
     /// The info bar's words while pointing at a track's bottom edge or dragging it.
     pub(super) fn height_words(&self, y: f32) -> Option<String> {
         if let Some(d) = &self.height_drag { return Some(format!("Track height: {} px · Option: every track · Option+Shift: the selected tracks", d.last.round())); }
-        (y >= self.view.top() && !self.in_main(y) && tl::edge_at(&self.track_rects(), y).is_some())
+        (y >= self.view.top() && !self.in_pin(y) && tl::edge_at(&self.track_rects(), y).is_some())
             .then(|| "Track edge: drag to resize · double-click: standard height · Option: every track · Option+Shift: the selected tracks".to_string())
     }
 

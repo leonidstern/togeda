@@ -31,7 +31,7 @@ impl Timeline {
             }
             return C::ResizeUpDown; // the bar numbers: drag down or up to zoom, sideways to scroll
         }
-        if self.in_main(y) { return C::Arrow; }
+        if self.in_pin(y) { return C::Arrow; }
         let Some(slot) = self.slot_at(y) else { return C::Arrow };
         if x < HEADER_W {
             let row = slot.track();

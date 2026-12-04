@@ -146,11 +146,11 @@ impl Timeline {
         self.context_down(x, y, gpui::point(gpui::px(ox + x), gpui::px(oy + y)), window, cx);
     }
     pub(crate) fn context_down(&mut self, x: f32, y: f32, at: Point<Pixels>, window: &mut Window, cx: &mut Context<Self>) -> bool {
-        if self.in_main(y) && x >= HEADER_W { return false; } // Main's lane has no menu yet
+        if self.in_pin(y) && x >= HEADER_W { return false; } // the returns' and Main's lanes have no menu yet
         let lanes_x = self.view.lanes_x();
         let beat = |t: &Timeline| edit::snap((t.view.x_beats + (x - lanes_x) as f64 / t.view.ppb).max(0.0), t.grid_step());
         // A take lane's menu is its track's (Show Takes, Copy to Main).
-        let track = (y >= self.view.top()).then(|| self.data.rows.track_at(y - self.view.top() + self.view.y_px)).flatten().and_then(|r| self.data.project.tracks.get(r)).map(|t| t.id.clone());
+        let track = if let Some(k) = self.ret_at(y) { Some(self.data.project.returns[k].id.clone()) } else { (y >= self.view.top()).then(|| self.data.rows.track_at(y - self.view.top() + self.view.y_px)).flatten().and_then(|r| self.data.project.tracks.get(r)).map(|t| t.id.clone()) };
         let take = (x >= lanes_x).then(|| self.lane_at(y)).flatten();
         if !self.in_tempo(y) { self.tempo_sel = None; }
         if self.in_picture(y) { self.picture_context(at, window, cx); return true; }

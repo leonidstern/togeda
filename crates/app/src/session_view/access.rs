@@ -67,7 +67,11 @@ fn strip(v: &mut Vec<(Spot, Act)>, f: &Frame, c: Option<usize>, compact: bool, r
             Part::Pan => col.map(|k| slider("pan", pan_words(k.pan), k.pan, -1.0, 1.0)),
             Part::Send(i) => col.and_then(|k| k.sends.get(*i)).map(|(db, _)| slider(&format!("send {}", return_letter(*i)), vol_words(*db), send_to_knob(*db), 0.0, 1.0)),
             Part::SendPre(i) => col.and_then(|k| k.sends.get(*i)).map(|(_, pre)| (format!("{name} send {} pre-fader", return_letter(*i)), Kind::Toggle(*pre))),
-            Part::Input => col.filter(|k| !k.midi).map(|k| (format!("{name} input: {}", k.input), Kind::Button)),
+            Part::Input => col.map(|k| match (k.midi, &k.instrument) {
+                (true, Some((_, i))) => (format!("{name} instrument: {i}"), Kind::Button),
+                (true, None) => (format!("Add an instrument to {name}"), Kind::Button),
+                _ => (format!("{name} input: {}", k.input), Kind::Button),
+            }),
             Part::Output => col.map(|k| (format!("{name} output: {}", k.output), Kind::Button)),
             Part::Fader => Some((format!("{name} level"), Kind::Meter(f.peaks.get(id).map_or("off".into(), |t| format!("peak {t} dB"))))),
             Part::Peak | Part::Name => None,

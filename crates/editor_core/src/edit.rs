@@ -1002,7 +1002,7 @@ mod tests {
             Track { id: "a".into(), name: "A".into(), color: 0, midi: false, lanes: vec![], comp: vec![], clips: vec![clip("a1", 0.0, 8.0), clip("a2", 8.0, 4.0)], ..Default::default() },
             Track { id: "b".into(), name: "B".into(), color: 0, midi: false, lanes: vec![], comp: vec![], clips: vec![clip("b1", 2.0, 4.0)], ..Default::default() },
             Track { id: "m".into(), name: "M".into(), color: 0, midi: true, lanes: vec![], comp: vec![], clips: vec![clip("m1", 0.0, 4.0)], ..Default::default() },
-        ] }
+        ], returns: vec![] }
     }
 
     #[test]
@@ -1514,7 +1514,7 @@ mod tests {
 
     #[test]
     fn edges_snap_to_cut_marks_before_the_grid() {
-        let tl = Project { name: String::new(), bpm: 120.0, tracks: vec![] };
+        let tl = Project { name: String::new(), bpm: 120.0, tracks: vec![], returns: vec![] };
         let mut d = DragSpec { zone: Zone::Name, ids: vec![], grab_id: "c".into(), grab_start: 4.0, grab_len: 2.0, raw_beats: 1.3, raw_tracks: 0, step: Some(1.0), marks: vec![5.4, 20.0], mark_tol: 0.25, mode: Mode::Move, raw_dy: 0.0, fine: false };
         // Move: the start lands at 5.3, next to the cut at 5.4, so it goes there (not to the grid's 5).
         assert_eq!(near_mark(5.3, &d.marks, d.mark_tol), Some(5.4));
