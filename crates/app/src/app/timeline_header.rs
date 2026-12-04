@@ -123,7 +123,11 @@ impl Timeline {
             let (top, h) = (self.row_top(i), self.data.rows.track_h_of(i));
             if top + h < top0 || top > bottom { continue; }
             let m = self.mix.read(cx);
-            spots.extend(head_spots(&t.id, &t.name, &self.head_of(&t.id, cx), m.volume(&song, &t.id), m.pan(&song, &t.id), top, h));
+            // Only what shows: a row under Main's header (it stays at the bottom when the tracks don't all fit) has no
+            // controls to find (VoiceOver read them, and `shots`'s `looks` found them under Main's).
+            let main_y = if self.avail_h() > 0.0 { self.main_top() + top0 } else { f32::MAX };
+            spots.extend(head_spots(&t.id, &t.name, &self.head_of(&t.id, cx), m.volume(&song, &t.id), m.pan(&song, &t.id), top, h)
+                .into_iter().filter(|(s, _)| s.r.1 + s.r.3 <= main_y + 0.5));
         }
         if self.avail_h() > 0.0 {
             let (top, h) = (self.main_top() + top0, self.data.rows.main_h());

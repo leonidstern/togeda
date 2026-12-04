@@ -1,0 +1,19 @@
+# Nothing looks wrong (option 6 of the agentic UI testing page): no part of the window past its edge or squeezed, no
+# control past the edge, overlapping another or too small to hit, at the smallest window and a big one, in each view.
+open: Demo Song
+size: 960x600
+expect:looks=
+click:@clip:Bass  # the Detail View open
+expect:looks=
+do:ShowMidi
+expect:looks=
+key:escape
+do:ShowAudio
+expect:looks=
+key:escape
+resize:1440x900
+do:ToggleSessionView
+expect:looks=
+do:ToggleSessionView
+resize:2560x1440
+expect:looks=
