@@ -284,25 +284,64 @@ mod tests {
     }
 }
 
-/// Which edits share one card in the Chat: every run of one ask (its thread) is one group; a terminal agent's runs
-/// stand alone. Input newest first; groups come out newest first, each holding its edits' indexes newest first.
-pub fn group_edits(threads: &[Option<&str>]) -> Vec<Vec<usize>> {
+/// A terminal agent's runs further apart than this are separate messages (web Collab.tsx).
+pub const RUN_GAP_MS: f64 = 20.0 * 60_000.0;
+
+/// Which runs share one message in the Chat (Leo 2026-12-03, quieter agent chat, pick 1: one message per ask): every
+/// run of one ask (its thread) is one group; a terminal agent's runs (no thread) are one group until the person writes
+/// (`breaks`: the times of the person's messages), 20 minutes pass or another agent runs (its Revert takes back only
+/// its own). Input `(thread, agent, at)` newest first; groups come out newest first, each holding its runs' indexes
+/// newest first.
+pub fn group_runs(runs: &[(Option<&str>, &str, f64)], breaks: &[f64]) -> Vec<Vec<usize>> {
     let mut groups: Vec<(Option<&str>, Vec<usize>)> = vec![];
-    for (i, t) in threads.iter().enumerate() {
-        match t.and_then(|t| groups.iter_mut().find(|(g, _)| *g == Some(t))) {
-            Some((_, v)) => v.push(i),
-            None => groups.push((*t, vec![i])),
-        }
+    for (i, (t, by, at)) in runs.iter().enumerate() {
+        let joins = match t {
+            Some(t) => groups.iter().position(|(g, _)| *g == Some(*t)),
+            // The terminal group just after this run (newer), by the same agent, when nothing the person wrote sits
+            // between them.
+            None => groups.last().filter(|(g, v)| g.is_none() && {
+                let last = *v.last().unwrap();
+                let (_, newer_by, newer) = runs[last];
+                newer_by == *by && newer - at <= RUN_GAP_MS && !breaks.iter().any(|b| b > at && *b < newer)
+                    // nor another agent's run (an ask's) between them
+                    && runs[last + 1..i].iter().all(|(_, agent, _)| agent == by)
+            }).map(|_| groups.len() - 1),
+        };
+        match joins { Some(g) => groups[g].1.push(i), None => groups.push((*t, vec![i])) }
     }
     groups.into_iter().map(|(_, v)| v).collect()
 }
 
 #[cfg(test)]
 mod group_tests {
-    use super::group_edits;
+    use super::group_runs;
     #[test]
-    fn an_asks_runs_share_a_card() {
-        let g = group_edits(&[Some("a"), None, Some("b"), Some("a"), None]);
-        assert_eq!(g, vec![vec![0, 3], vec![1], vec![2], vec![4]]);
+    fn an_asks_runs_share_a_message() {
+        let g = group_runs(&[(Some("a"), "Claude", 50.0), (Some("b"), "Claude", 40.0), (Some("a"), "Claude", 30.0)], &[]);
+        assert_eq!(g, vec![vec![0, 2], vec![1]]);
+    }
+    #[test]
+    fn a_terminal_agents_runs_are_one_message_until_the_person_writes() {
+        let m = 60_000.0;
+        // Newest first: three runs a minute apart, the person wrote between the second and the third.
+        let g = group_runs(&[(None, "Claude", 10.0 * m), (None, "Claude", 9.0 * m), (None, "Claude", 7.0 * m)], &[8.0 * m]);
+        assert_eq!(g, vec![vec![0, 1], vec![2]]);
+    }
+    #[test]
+    fn a_terminal_agents_runs_more_than_20_minutes_apart_are_two_messages() {
+        let m = 60_000.0;
+        let g = group_runs(&[(None, "Claude", 60.0 * m), (None, "Claude", 30.0 * m), (None, "Claude", 29.0 * m)], &[]);
+        assert_eq!(g, vec![vec![0], vec![1, 2]]);
+    }
+    #[test]
+    fn two_terminal_agents_runs_are_two_messages() {
+        let m = 60_000.0;
+        let g = group_runs(&[(None, "Claude", 3.0 * m), (None, "Codex", 2.0 * m), (None, "Claude", 1.0 * m)], &[]);
+        assert_eq!(g, vec![vec![0], vec![1], vec![2]]);
+    }
+    #[test]
+    fn another_agents_ask_between_splits_a_terminal_agents_runs() {
+        let g = group_runs(&[(Some("ask"), "Codex", 50.0), (None, "Claude", 40.0), (Some("ask"), "Codex", 30.0), (None, "Claude", 20.0)], &[]);
+        assert_eq!(g, vec![vec![0, 2], vec![1], vec![3]]);
     }
 }

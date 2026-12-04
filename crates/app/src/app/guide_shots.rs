@@ -482,6 +482,33 @@ fn comments_setup(p: &mut Prep) -> Result<()> {
     p.edit("anna", |d, _| { if let Some(id) = whole { d.ed.reply(&id, "Thanks! The new bridge helps too.", &[]); } })
 }
 
+/// Anna asks Claude about the bass; Claude's runs come in as `togeda` commits on her thread (one tried −6 dB and was
+/// taken back), then its answer: the Chat shows one message for the ask.
+fn agent_chat_setup(p: &mut Prep) -> Result<()> {
+    let mut ask = None;
+    p.edit("anna", |d, ids| {
+        ask = d.ed.add_comment(&json!({"k": "time", "s": bar(8.0), "e": bar(16.0), "track": ids.track("Bass")}), "Make the bass sit lower and add a pad under the chorus.", &[], None);
+    })?;
+    let Some(ask) = ask else { return Ok(()) };
+    p.edit("claude", |d, ids| {
+        let bass = ids.track("Bass");
+        d.ed.doc.set_record_timestamp(true);
+        let name = std::sync::Arc::new(std::sync::Mutex::new(String::new()));
+        let n2 = name.clone();
+        let _s = d.ed.doc.subscribe_pre_commit(Box::new(move |c| { c.modifier.set_message(&n2.lock().unwrap()); true }));
+        let vol = d.song().tracks.iter().find(|t| t.id == bass).map_or(0.0, |t| t.volume_db);
+        let run = |d: &mut EditDoc, what: &str, f: &dyn Fn(&mut EditDoc)| { *name.lock().unwrap() = format!("Claude: {what} (re: comment {ask})"); f(d); };
+        let set = |d: &mut EditDoc, db: f64| d.ed.set_track(&bass, project::edit::TrackFields { volume_db: Some(db), ..Default::default() });
+        run(d, "mix Bass --volume -6", &|d| set(d, vol - 6.0));
+        run(d, &format!("mix Bass --volume {vol}"), &|d| set(d, vol));
+        run(d, "mix Bass --volume -3", &|d| set(d, vol - 3.0));
+        run(d, "track Pad", &|d| { d.ed.add_track("Pad", None, None); });
+    })?;
+    // Its answer comes a moment after its runs (commits keep whole seconds).
+    std::thread::sleep(std::time::Duration::from_millis(1100));
+    p.edit("agent:Claude", |d, _| { d.ed.reply(&ask, "Bass down 3 dB, and a Pad track ready for the chorus.", &[]); })
+}
+
 fn notes_setup(p: &mut Prep) -> Result<()> {
     p.edit("anna", |d, _| {
         editor_core::notes::write(&mut d.ed, "Delivery: −14 LUFS, true peak −1 dBTP, 48 kHz 24-bit WAV\nMics: SM7B on the vocal, a pair of 414s on the guitar\nLyrics v3 are in the Vocals comment\n\nTo do\n- Ben: the bass at bar 13\n- Anna: comp the second verse");
@@ -686,6 +713,7 @@ fn shots() -> Vec<Shot> {
         shot("clip-view", "Clip View of the Bass clip", Some((0.0, 533.0)), &["click:27,25", "click:800,240", "move:1100,400"]),
         shot("export", "Export over the Drums clip", None, &["click:700,180", "do:Export", "move:700,700"]),
         shot("comments", "Comments: Ben's pin on the Bass with its card open, the Chat", None, &["do:ShowComments", "click:809,236", "move:700,820"]).setup(comments_setup),
+        shot("agent-chat", "Anna's ask, Claude's one message with Listen, Before and Revert, and its answer", Some((1145.0, 55.0)), &["do:ShowComments", "move:700,820"]).crop(590, 970).setup(agent_chat_setup),
         shot("new-comment", "New Comment with the Bass clip selected: the box at the Chat's foot", Some((880.0, 380.0)), &["click:900,240", "do:ShowComments"]).after(|sh, _| {
             sh.with_timeline(|t, cx| t.new_comment(editor_core::chat::Where::Clip, cx))?;
             sh.settle(50);
