@@ -1,7 +1,7 @@
 // The real sound output for Native playback (io/NativeOut.h): silence through
 // it for a second once it has started (a USB interface can take over half a
 // second to wake), at 48 and 96 kHz. Silence because tests never sound out loud
-// (the nightly runs on a studio Mac with its interface on). On CI the null clock stands in. Prints what the output says about
+// (the nightly runs on a studio Mac with its interface on). On CI a slow rate is a warning. Prints what the output says about
 // itself. A machine with no sound output (CI) says so and passes: nothing to
 // play to. Then TOGEDA_OUT_WAV: the null clock keeps what it played in a WAV, sample for sample.
 //
@@ -41,6 +41,13 @@ long rate_after_start(const std::atomic<long>& frames) {
     return frames.load() - first;
 }
 
+// rate_ok: the device's rate check. On a CI runner (CI set) a slow rate only warns: the Mac Studio's runner is a hidden
+// user without the console, and Core Audio runs its interface at about 40 % rate there (Leo 2026-12-04, "warn only").
+void rate_ok(bool ok, const std::string& what) {
+    if (!ok && std::getenv("CI")) std::printf("warn %s (slow on this CI runner's user)\n", what.c_str());
+    else expect(ok, what);
+}
+
 void show(const NativeOut& out, const char* when) {
     const NativeOut::Info i = out.info();
     std::printf("     %s: %s, %d samples (%d to %d) at %.0f Hz, %.1f ms device\n", when, i.device.c_str(), i.buffer, i.min,
@@ -50,11 +57,7 @@ void show(const NativeOut& out, const char* when) {
 }  // namespace
 
 int main() {
-    // On a CI runner (CI set) the real device isn't tested: the Mac Studio's runner is a hidden user without the
-    // console, and Core Audio runs its interface at about 40 % rate there (Leo 2026-12-04). The null clock instead.
-    const bool ci = std::getenv("CI") != nullptr;
-    if (ci) std::printf("     CI: the null clock stands in for the real output\n");
-    auto out = NativeOut::make(ci);
+    auto out = NativeOut::make(false);
     std::atomic<long> frames{0};
     const auto render = [&](float* l, float* r, int n, uint64_t) {
         for (int i = 0; i < n; ++i) l[i] = r[i] = 0;
@@ -67,12 +70,12 @@ int main() {
     }
     const long shared = rate_after_start(frames);
     show(*out, "shared");
-    expect(shared > NativeEngine::kDefaultRate / 2, "it asks for sound (" + std::to_string(shared) + " frames in 1 s)");
+    rate_ok(shared > NativeEngine::kDefaultRate / 2, "it asks for sound (" + std::to_string(shared) + " frames in 1 s)");
     out->stop();
     // At another engine rate (Leo 2026-12-02, Engine Rate): the output asks for that many frames a second, and the
     // device runs at it when it can (the null clock always).
     {
-        auto o96 = NativeOut::make(ci, 96000);
+        auto o96 = NativeOut::make(false, 96000);
         std::atomic<long> n96{0};
         if (o96->start([&](float* l, float* r, int n, uint64_t) {
                 for (int i = 0; i < n; ++i) l[i] = r[i] = 0;
@@ -80,7 +83,7 @@ int main() {
             }, error)) {
             const long got = rate_after_start(n96);
             show(*o96, "96 kHz");
-            expect(got > 96000 * 3 / 4, "at 96 kHz it asks for 96 kHz of frames (" + std::to_string(got) + " in 1 s)");
+            rate_ok(got > 96000 * 3 / 4, "at 96 kHz it asks for 96 kHz of frames (" + std::to_string(got) + " in 1 s)");
             o96->stop();
         }
         auto n = NativeOut::make(true, 44100);
