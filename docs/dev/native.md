@@ -566,6 +566,26 @@ plugins, chat, browser, keys (`FOCUSES` in shots_monkey.rs). Each has its way in
 again when the window wandered off, and words that pick its parts on screen and its commands; the fourth action goes
 anywhere, so the feature also meets the others. A new feature gets a focus here and what it needs in `--hostile`.
 
+It covers everything (Leo 2026-12-04, "cover everything"). A run that is a feature's first (`--no-sweep` skips it)
+sweeps before its random actions: every command of the command table once (one greyed with nothing picked is tried on
+a clip, a time range, a track, then two clips; one greyed in every way is listed "not runnable here" with the feature
+it was greyed in), every kind of control on screen pressed once (its first, one pattern each; a control known only by its hover text is hovered; a command's sheet, such as
+Export, is opened and its own controls pressed too, inside the sheet's box, its choices and popup rows before the
+buttons that end it, left open so a choice that shows more is followed), and every part's right-click menu opened and
+each row picked (a side panel a row opened, such as Quantize Audio, is closed before the next) (a clip's menu on that clip alone), each action undone and checked like
+the random ones. Names fold into patterns (`clip:*|name`, "* volume", "Bar #") so 50 tracks count once. What is
+never touched on purpose is `EXCLUDED` in shots_monkey.rs with its reason: quitting, closing or switching windows and
+tabs, anything on the network (Share, Put Online, Send for Review, Sign In, feedback, updates, links), web pages and
+the app's own windows, file pickers, Finder and other project folders (Open, Import, Save a Copy, templates,
+alternatives, Trash, a new or earlier cut's video), the picture's sound (the stand-in has none), asking Claude and
+Rescan Plug-ins (iLok windows). Separate Clip and Slice to MIDI Track on Grid once made tens of thousands of clips on
+the hostile project's hour-long clips and the editor stopped answering for minutes; past 1,000 pieces they now refuse
+(`cutting::MAX_PIECES`, scenario on-grid-refuses-past-the-limit). Each run
+writes `coverage.json`; `shots --monkey-coverage <out> <dirs or files…>` merges them into `<out>/coverage.txt`
+(commands never run and why, controls by kind with the ones never touched, menu rows never picked, EXCLUDED) and
+prints `coverage: commands a/b, controls c/d, menu rows e/f`. `MONKEY_TRACE=1` prints each step; a step over 1 s is
+always named on stderr.
+
 The steps it writes: `keep:<key>` notes a state value, `same:<key>` checks it is back, `changed:<key>` that it moved;
 `hold:…` then `up:<point>` lets go later. `song_sig` is the song's words hashed; `sane` names what no edit should leave
 (a clip with no length or before the project, a number that isn't one, two tracks with one id).
@@ -574,9 +594,12 @@ The steps it writes: `keep:<key>` notes a state value, `same:<key>` checks it is
 500 clips; 5,000 stay in perf benches) with names in many scripts and very long, clips one frame and an hour long,
 missing audio and a missing plug-in, a tempo ramp from 20 to 999 BPM, a 7/8 bar, nested groups, a MIDI track (notes at
 the keyboard's ends, one-tick and bar-long notes, chords), take lanes, automation with jumps and sections with long
-names close together. `crates/app/scenarios/monkey.sh [focus …]` runs every focus and one going anywhere, today's
-seeds, at 960x600 and 2560x1440, half the cores at a time (part of `local-tests.sh --native`); a failing script goes
-into `crates/app/scenarios/` once its bug is fixed.
+names close together, and a picture (`Reel 1 v3.mp4`, two minutes at 23.976 with five cuts; under `shots` its
+frames come from `TOGEDA_FAKE_PICTURE`, so the picture window, its track and its commands run too; the `picture` focus).
+A scenario whose header has `# project: hostile` runs on that project. `crates/app/scenarios/monkey.sh [focus …]` runs every focus and one going anywhere, today's
+seeds, at 960x600, 1440x900 and 2560x1440 (`MONKEY_SIZES`), half the cores at a time (part of `local-tests.sh
+--native`), and ends with the round's coverage.txt and `coverage:` line; a failing script goes into
+`crates/app/scenarios/` once its bug is fixed. One seed's round (153 runs, 17 focuses) takes about 2½ minutes on the Mac Studio.
 
 What it found: a press outside a track's, clip's or section's name field left the field holding the keys, so Cmd+Z
 after a track drag undid the field's typing, not the drag (fixed: the press keeps the typed name, as the Finder does;
@@ -591,6 +614,19 @@ And Undo after a section rename "came back wrong": a drag on a volume or pan box
 one that went sideways or over something else counted as a click, opened the box for typing and that box took Cmd+Z
 (fixed: a held box follows the pointer anywhere, any 3-point move is a drag, an unchanged value writes no step;
 `a_sideways_drag_on_a_volume_box_is_a_drag_not_a_click`, scenarios/knob-drag-sideways.test).
+The sweep then found: Cmd+Z with Save Version's empty name field in front only rang the bell (fixed: a field with
+nothing to undo hands Undo and Redo on to the project; `edit_menu_items_go_to_a_field_that_has_the_keyboard`,
+scenarios/undo-past-an-empty-field.test); after the Chat (or a panel whose field had the keyboard) closed, no command
+and no Undo ran until a click, the focus being left on a field no longer drawn (fixed: the editor takes the keyboard
+back; scenarios/keys-after-a-panel-closes.test); and with thousands of clips picked every redraw and menu refresh
+searched the song once per picked clip (fixed: one pass with a set, in the roll's and Clip View's pick, the menus'
+`verb_clips`, Render with Plug-in's plan and the trace's glance). Its "Undo of Insert Silence came back wrong" was
+the harness's: a comment's time shift of 0 is the same as none (`song_sig` leaves them out). Then Warp on several
+clips at once was one Undo step per clip (fixed: the clips' warps are held as one step until the last one is done). Picking thousands of
+copies of one recording froze the editor (fixed: the Clip View's render plan counts what it leaves out in one pass;
+`many_copies_picked_plan_in_one_pass`). Its "a fade drag mutes a track" was the harness's: a clip's edges and fade
+handles scrolled under the track headers were still offered, so the press landed on Mute (now only on screen). A run
+that stops answering is killed after `MONKEY_RUN_LIMIT` seconds (300) and fails the round.
 
 ### Workflow scripts
 
