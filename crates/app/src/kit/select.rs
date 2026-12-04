@@ -38,7 +38,7 @@ impl Select {
     pub fn fit(mut self) -> Self { self.fit = true; self }
     pub fn small(mut self) -> Self { self.small = true; self }
     /// The toolbar's display style, as the BPM box beside it (Leo 2026-12-04, "this same style as bpm"): 16 pt, fill-2,
-    /// the caption small and quiet, the value at the display's size.
+    /// the caption quiet, the value Medium, both 11 pt.
     pub fn lcd(mut self) -> Self { self.small = true; self.lcd = true; self }
     /// A caption in the button before the value, in the secondary color ("Snap", "Nudge").
     pub fn prefix(mut self, p: impl Into<SharedString>) -> Self { self.prefix = Some(p.into()); self }
@@ -110,7 +110,7 @@ impl RenderOnce for Select {
             .items_center()
             .when(!self.fit, |d| d.w(px(self.width)))
             .map(|d| if self.lcd {
-                d.h(px(theme::H_CTL_SM)).gap(theme::sp(1.)).pl(theme::sp(2.)).pr(px(theme::SPACE_INLINE)).rounded(px(theme::R2)).text_size(px(theme::T_BASE))
+                d.h(px(theme::H_CTL_SM)).gap(theme::sp(1.)).pl(theme::sp(2.)).pr(px(theme::SPACE_INLINE)).rounded(px(theme::R2)).text_size(px(theme::T_XS)) // "smaller font maybe" (Leo 2026-12-04)
             } else if self.small {
                 // web: h-ctl-xs rounded-1 gap-1 pl-1 pr-0.5 text-micro
                 d.h(px(theme::H_CTL_XS)).gap(px(theme::SPACE_TIGHT)).pl(px(4.)).pr(px(2.)).rounded(px(theme::R2)).text_size(px(theme::T_MICRO)) // R2 like every control beside it (Leo 2026-12-04, "corners here feels weird")

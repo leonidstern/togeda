@@ -599,7 +599,8 @@ pub fn paint_all(data: &Data, v: View, ov: &Overlay, bounds: Bounds<Pixels>, win
     // Corner above the headers
     window.paint_quad(fill(rect(ox, oy, HEADER_W, RULER_H), hex(theme::FILL_1_SOLID)));
     vgroove(window, ox + HEADER_W - 1.0, oy, RULER_H); // D2
-    window.paint_quad(fill(rect(ox, oy + RULER_H - 1.0, HEADER_W, 1.0), hex(theme::EDGE)));
+    // The corner's foot is the headers' own groove (D1), not the ruler's solid edge (Leo 2026-12-04, "this line also feels weird").
+    hgroove(window, ox, oy + RULER_H - 1.0, HEADER_W - 1.0);
     if !ov.launcher.as_ref().is_some_and(|l| l.back) { super::timeline::timeline_inserts::paint_corner(window, cx, tracks.len(), ov.auto_show, ov.video, ox, oy); }
     if let Some(l) = &ov.launcher {
         if l.back {

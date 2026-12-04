@@ -234,7 +234,8 @@ fn menu_box(window: &mut Window, cx: &mut App, b: R, ox: f32, oy: f32, text: &st
     let slim = b.w < 100.0;
     let lead = toggle::text_w(window, prefix, theme::T_MICRO, false) + if slim { 3.0 } else { 9.0 };
     let vb = R { x: b.x + lead, w: (b.w - lead - if slim { 10.0 } else { 14.0 }).max(1.0), ..b };
-    label(window, cx, text, vb, ox, oy, theme::T_XS, theme::FG, TextAlign::Left, false);
+    // 10 pt in a slim strip, as its caption (Leo 2026-12-04, "smaller fonts here").
+    label(window, cx, text, vb, ox, oy, if slim { theme::T_MICRO } else { theme::T_XS }, theme::FG, TextAlign::Left, false);
     // The chevron: two 1 px lines, 7 x 4, centered in the last 14 px.
     let (cx0, cy0) = (b.x + b.w - if slim { 9.0 } else { 10.5 } + ox, b.y + b.h / 2.0 - 1.5 + oy);
     let mut pb = PathBuilder::stroke(px(theme::LINE_W));
@@ -288,7 +289,7 @@ fn paint_strip(f: &Frame, _l: &Layout, c: Option<usize>, compact: bool, r: R, ox
             Part::Mono | Part::Bypass => {
                 let (on, txt) = if part == Part::Mono { (f.mono, "Mono") } else { (f.bypass, "Bypass") };
                 toggle::boxed(window, rb(b, ox, oy), theme::c(if on { theme::ACCENT } else { theme::FILL_3_SOLID }), None);
-                label(window, cx, txt, b, ox, oy, theme::T_XS, if on { theme::WHITE } else { theme::FG }, TextAlign::Center, true);
+                label(window, cx, txt, b, ox, oy, theme::T_MICRO, if on { theme::WHITE } else { theme::FG }, TextAlign::Center, true); // 10 pt, as the strips' words (Leo 2026-12-04, "smaller fonts")
             }
             // A MIDI track has no Input (its notes come from controllers through the app): its place stays empty.
             Part::Input if col.is_some_and(|c| c.midi) => {}
