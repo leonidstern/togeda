@@ -32,7 +32,7 @@ impl EventEmitter<BarEvent> for DetailBar {}
 
 impl DetailBar {
     pub fn new(doc: Entity<Doc>, cx: &mut Context<Self>) -> Self {
-        let name = cx.new(|cx| TextField::new("", cx).light());
+        let name = cx.new(|cx| TextField::new("", cx).light().sm());
         let subs = vec![
             cx.observe(&doc, |_, _, cx| cx.notify()),
             cx.subscribe(&name, |this: &mut Self, _, ev: &FieldEvent, cx| match ev {

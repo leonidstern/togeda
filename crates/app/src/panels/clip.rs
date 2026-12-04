@@ -87,7 +87,7 @@ impl Task {
 impl ClipPanel {
     pub fn new(doc: Entity<Doc>, mix: Entity<Mix>, cx: &mut Context<Self>) -> Self {
         let mut subs = vec![cx.observe(&doc, |_, _, cx| cx.notify())];
-        let fields: Vec<_> = ALL.iter().map(|&f| (f, cx.new(|cx| TextField::number(cx).light()))).collect();
+        let fields: Vec<_> = ALL.iter().map(|&f| (f, cx.new(|cx| TextField::number(cx).light().sm()))).collect();
         for (f, e) in &fields {
             let f = *f;
             subs.push(cx.subscribe(e, move |this: &mut Self, _, ev: &FieldEvent, cx| match ev {
@@ -437,7 +437,7 @@ impl Render for ClipPanel {
         }));
         let shape = match (&fades.sin, &fades.sout) { (Shape::Lin, Shape::Lin) => "lin", (Shape::Eqp, Shape::Eqp) => "eqp", _ => "curve" };
         let me2 = me.clone();
-        let shape_sel = Select::new("fade-shape", shape).width(NUM_W * 2.0)
+        let shape_sel = Select::new("fade-shape", shape).width(NUM_W * 2.0).small()
             .option("eqp", "Equal Power").option("lin", "Linear").when(shape == "curve", |s| s.option("curve", "Curved"))
             .on_change(move |v, _, cx| {
                 let sh = match v.as_ref() { "eqp" => Shape::Eqp, "lin" => Shape::Lin, _ => return };
@@ -454,7 +454,7 @@ impl Render for ClipPanel {
         let has_audio = c.blob.is_some();
         let mode = c.warp.as_ref().map(|w| w.mode.clone()).unwrap_or_else(|| "complex".into());
         let me4 = me.clone();
-        let mode_sel = Select::new("warp-mode", SharedString::from(mode)).width(NUM_W * 2.0).disabled(!has_audio)
+        let mode_sel = Select::new("warp-mode", SharedString::from(mode)).width(NUM_W * 2.0).small().disabled(!has_audio)
             .option("beats", "Beats").option("repitch", "Re-Pitch").option("complex", "Complex")
             .on_change(move |v, _, cx| {
                 let m = v.to_string();

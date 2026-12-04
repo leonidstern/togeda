@@ -259,7 +259,7 @@ mod hear_tests {
 impl RollView {
     pub fn new(doc: Entity<Doc>, cx: &mut Context<Self>) -> RollView {
         cx.subscribe(&doc, |_, _, _: &DocEvent, cx| cx.notify()).detach();
-        let fields: Vec<(Field, Entity<TextField>)> = FIELDS.iter().map(|f| (*f, cx.new(|cx| TextField::number(cx).light()))).collect();
+        let fields: Vec<(Field, Entity<TextField>)> = FIELDS.iter().map(|f| (*f, cx.new(|cx| TextField::number(cx).light().sm()))).collect();
         for (f, e) in &fields {
             let f = *f;
             cx.subscribe(e, move |this: &mut RollView, _, ev: &FieldEvent, cx| {

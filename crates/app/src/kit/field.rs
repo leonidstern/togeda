@@ -836,6 +836,9 @@ impl TextField {
     pub fn number(cx: &mut Context<Self>) -> Self { let mut t = Self::new("", cx); t.digits = true; t }
     /// `light` set: a field in a lighter panel.
     pub fn light(mut self) -> Self { self.light = true; self }
+    /// A 16 pt field, the height of the small pills beside it (Clip/Track, Loop, Mute): Leo 2026-12-04,
+    /// "smaller pills like clip/track/loop size".
+    pub fn sm(mut self) -> Self { self.inline = Some(Inline { text: theme::T_XS, h: theme::H_CTL_SM, medium: false }); self }
     pub fn text(&self) -> &str { &self.content }
     /// Names an empty-placeholder field for VoiceOver by its row's label (`sheet::field_row_to`).
     pub fn placeholder_or(&mut self, label: &str) { if self.placeholder.is_empty() { self.placeholder = label.to_string().into(); } }

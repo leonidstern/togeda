@@ -100,8 +100,8 @@ pub fn paint(f: &Frame, b: Bounds<Pixels>, window: &mut Window, cx: &mut App) {
                 None => 0.0,
             };
             if lit > 0.0 { block(window, ox, oy, x0, y, x1 - x0, g.row - half, theme::ca(theme::WHITE, lit)); } // ds-ok: scale rows a step lighter, the step set above
-            // A row line under each row, a bar's strength under each C (kit::line's grid, 1 pt, centered on the row's foot).
-            block(window, ox, oy, x0, y + g.row - half, x1 - x0, theme::LINE_W, (if p.rem_euclid(12) == 0 { line::Grid::Bar } else { line::Grid::Beat }).color());
+            // A row line under each row, a bar's strength under each C: a hairline, as the arrangement's grid (Leo 2026-12-04).
+            block(window, ox, oy, x0, y + g.row - half, x1 - x0, line::hair(window), (if p.rem_euclid(12) == 0 { line::Grid::Bar } else { line::Grid::Beat }).color());
         }
         vlines(f, window, ox, oy, RULER, gb, true);
         // notes
@@ -313,7 +313,7 @@ fn vlines(f: &Frame, window: &mut Window, ox: f32, oy: f32, y0: f32, y1: f32, ro
             let x = snap(g.x(t));
             let under = skip > 0.0 && skip * g.ppt >= 6.0 && (t / skip - (t / skip).round()).abs() < 1e-9;
             if x >= g.kw() && !under {
-                for &(y, h) in &spans { block(window, ox, oy, x - theme::LINE_W, y, theme::LINE_W, h, kind.color()); }
+                for &(y, h) in &spans { block(window, ox, oy, x - 1.0 / d, y, 1.0 / d, h, kind.color()); } // a hairline, as the arrangement's (Leo 2026-12-04, "hairlines for pianoroll too?")
             }
             t += step;
         }
