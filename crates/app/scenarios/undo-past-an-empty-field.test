@@ -1,0 +1,9 @@
+# Cmd+Z with an empty name field in front undoes the project, not nothing: Save Version's field had the keyboard and only rang the bell (monkey 2026-12-04).
+open: Demo Song
+size: 1440x900
+do:SaveVersion
+keep:song_sig
+do:NewReturnTrack
+changed:song_sig
+key:cmd-z
+same:song_sig

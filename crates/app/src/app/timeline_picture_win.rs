@@ -60,6 +60,11 @@ impl Timeline {
     }
 
     /// The floating window, when the picture shows and isn't docked or in a window of its own.
+    /// Whether the picture floats in the window now (the glance's `picture_window`).
+    pub(crate) fn picture_window_shown(&self, cx: &gpui::App) -> bool {
+        self.picture.as_ref().filter(|_| self.picture_on && self.picture_top.is_none()).is_some_and(|pv| { let v = pv.read(cx); !v.docked() || v.full() })
+    }
+
     pub(super) fn picture_window(&mut self, view: (f32, f32), cx: &mut Context<Self>) -> Option<AnyElement> {
         let pv = self.picture.clone().filter(|_| self.picture_on && self.picture_top.is_none())?;
         let (docked, full) = { let v = pv.read(cx); (v.docked(), v.full()) };
@@ -104,6 +109,7 @@ impl Timeline {
         let inner = div()
             .id("picture-window")
             .occlude()
+            .child(crate::targets::cover())
             .relative()
             .w(px(w))
             .h(px(h))
@@ -137,6 +143,7 @@ impl Timeline {
                     m.update(cx, |t, cx| { t.pic_win.grab = Some(Grab { edge, x0: f32::from(ev.position.x), y0: f32::from(ev.position.y), start: (x, y, w, h), now: (x, y, w), moved: false }); cx.notify(); }).ok();
                 }));
         }
+        let win = win.child(crate::targets::cover_end());
         Some(gpui::deferred(gpui::anchored().position(gpui::point(px(room.0 + x), px(room.1 + y))).child(win)).with_priority(crate::kit::theme::Z_FLOAT).into_any_element())
     }
 

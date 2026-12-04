@@ -493,6 +493,8 @@ impl SessionView {
 
     fn mouse_down(&mut self, ev: &MouseDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         window.focus(&self.focus, cx);
+        // A drag whose release never came here (the window lost the mouse) goes back, never written by a later release.
+        if self.drag.is_some() { self.cancel_drag(cx); }
         // A click beside an open menu only closes it (the menu itself blocks clicks from reaching the view).
         if self.menu.take().is_some() { cx.notify(); return; }
         if let Some((_, _, f)) = &self.naming {
@@ -1634,6 +1636,9 @@ impl Render for SessionView {
             }))
             .on_mouse_move(cx.listener(Self::mouse_move))
             .on_mouse_up(MouseButton::Left, cx.listener(Self::mouse_up))
+            // A drag let go outside the view ends there too: else it stayed and the next press's release wrote it,
+            // after (and so undone before) that press's own edit (monkey 2026-12-04).
+            .on_mouse_up_out(MouseButton::Left, cx.listener(Self::mouse_up))
             .on_drag_move::<ExternalPaths>(cx.listener(Self::files_over))
             .on_drop(cx.listener(Self::files_dropped))
             .on_drop(cx.listener(|this, d: &crate::panels::devices::PluginDrag, window, cx| this.plugin_dropped(d, window, cx)))

@@ -47,6 +47,9 @@ pub(super) struct Shell {
     panels: Option<(Entity<BrowserPanel>, Entity<DevicePanel>, Entity<SidePanel>)>,
     /// The plug-in picker a header's "+" or Swap… opens, over everything.
     plugin_pop: Option<Entity<crate::panels::devices::PluginPop>>,
+    /// Puts the keyboard back on the timeline (or Session View) when what had it goes away: a closed panel's field kept
+    /// the window's focus, and Edit › Undo, Cmd+Z and every key did nothing until a click (monkey 2026-12-04).
+    focus_back: Option<gpui::Subscription>,
     /// The Session View (made the first time Tab shows it) and whether it shows in the timeline's place.
     doc: Option<Entity<Doc>>,
     mix: Entity<Mix>,
@@ -282,7 +285,7 @@ impl Shell {
         // The side panel opens on the tab it was closed on.
         if let (Some(tab), Some((_, _, side))) = (side_open, &panels) { side.update(cx, |s, cx| s.show(tab, cx)); }
         let plugin_pop = panels.as_ref().map(|p| { let d = p.1.clone(); cx.new(|cx| crate::panels::devices::PluginPop::new(d, cx)) });
-        let shell = Shell { plugin_pop, toolbar, browser_open, side_open, timeline, panels, doc, mix, session: None, in_session: false, roll, clip_view, point_view, detail, info, audio: None, sheet: None, export_cancel: None, editor_pic: None, share_behind: None, review_behind: None, opened: std::time::Instant::now(), loader_done: false, warm: 0, loader_wait: Default::default(), missing_closed: false, missing_list: false, conform_ask, win: None, behind: false, detail_grab: None, detail_drawn: 0.0, sheet_focus: cx.focus_handle(), sheet_new: false };
+        let shell = Shell { plugin_pop, focus_back: None, toolbar, browser_open, side_open, timeline, panels, doc, mix, session: None, in_session: false, roll, clip_view, point_view, detail, info, audio: None, sheet: None, export_cancel: None, editor_pic: None, share_behind: None, review_behind: None, opened: std::time::Instant::now(), loader_done: false, warm: 0, loader_wait: Default::default(), missing_closed: false, missing_list: false, conform_ask, win: None, behind: false, detail_grab: None, detail_drawn: 0.0, sheet_focus: cx.focus_handle(), sheet_new: false };
         Self::watch_qwerty(cx);
         shell.claim_sign_in(cx);
         shell
@@ -290,6 +293,8 @@ impl Shell {
     /// The project's document, its timeline and whether an export is running (the tabs ask).
     pub(in crate::app) fn doc(&self) -> Option<Entity<Doc>> { self.doc.clone() }
     pub(in crate::app) fn timeline(&self) -> Entity<Timeline> { self.timeline.clone() }
+    /// Session View in front (the timeline is behind it, its parts not on screen).
+    pub(in crate::app) fn showing_session(&self) -> bool { self.in_session }
     /// The side panel's tab when open ("chat" or "versions").
     #[cfg(test)]
     pub(in crate::app) fn side_open(&self) -> Option<&'static str> { self.side_open }
@@ -500,7 +505,9 @@ impl Shell {
                 // Return with no field or button taking it: the sheet's Main (blue) button, as the Mac's default button.
                 else if ev.keystroke.key == "enter" && !m.modified() && crate::kit::focus::press_default(window, cx) { cx.stop_propagation(); }
             }))
+            .child(crate::targets::cover_all())
             .child(v)
+            .child(crate::targets::cover_end())
     }
     fn close_sheet(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(v) = &self.sheet { editor_core::trace::log("sheet", format!("{} closed", super::trace_hooks::sheet_name(v))); }
@@ -1117,6 +1124,12 @@ impl Shell {
 
 impl Render for Shell {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if self.focus_back.is_none() {
+            self.focus_back = Some(cx.on_focus_lost(window, |this, window, cx| {
+                let f = match (&this.session, this.in_session) { (Some(v), true) => v.read(cx).focus_handle().clone(), _ => this.timeline.read(cx).focus.clone() };
+                window.focus(&f, cx);
+            }));
+        }
         // The feedback trace: this project is in front, and its parts are named where they are drawn.
         super::trace_hooks::front(cx.entity().downgrade(), self.timeline.read(cx).want_playing);
         // A comparison that finishes while an export's status (its progress, Cancel or result) is up waits until it closes.
@@ -1129,8 +1142,9 @@ impl Render for Shell {
         // Tab and Return go back to the window once no sheet is up; a sheet's Main button says again what Return does.
         crate::kit::focus::clear_default(window);
         // A knob's held arrow whose key-up went to another app still ends its Undo step.
+        // (Not a Warp press still finding its clips' tempos: that step closes when the last is done.)
         if !window.is_window_active() {
-            if let Some(d) = &self.doc { d.update(cx, |d, _| d.let_go()); }
+            if let Some(d) = &self.doc && self.timeline.read(cx).warp_batch.get() == 0 { d.update(cx, |d, _| d.let_go()); }
             // So do the Computer MIDI Keyboard's held notes.
             self.qwerty_let_go(cx);
         }
@@ -1357,12 +1371,15 @@ impl Render for Shell {
                         // It takes the mouse (occlude): a scroll, click or hover over it never reaches the tracks under it.
                         .when(self.side_open.is_some(), |d| d.child(div().absolute().top_0().right_0().bottom_0().w(px(theme::W_SIDE)).occlude().bg(theme::c(theme::PAGE))
                             .border_l_1().border_color(crate::kit::line::edge_color()).shadow(theme::shadow_pop())
-                            .child(super::trace_hooks::region("#side", 0.0, 0.0)).child(side.clone().cached(kept())))), cx))
+                            .child(super::trace_hooks::region("#side", 0.0, 0.0)).child(crate::targets::cover()).child(side.clone().cached(kept())).child(crate::targets::cover_end()))), cx))
             )
             )
             .when(!detail_hidden, |d| d.child(
                 div().flex_none().h(px(detail_h)).relative().flex().flex_col().bg(theme::c(theme::PAGE)).shadow(theme::shadow_up())
                     .child(super::trace_hooks::region("#detail", 0.0, 0.0))
+                    // The timeline's tracks are clipped only as they paint, so their targets run on under Detail View
+                    // (monkey 2026-12-04: the Main track's volume read as overlapping Warp): it covers them.
+                    .child(crate::targets::cover_all())
                     .children(self.detail.clone())
                     .child(div().flex_1().min_h_0().flex().child(div().flex_1().min_w_0().h_full().child(match (roll, clip_view) {
                         _ if points_open && show_clip => div().size_full().children(self.point_view.clone()).into_any_element(),
@@ -1375,7 +1392,8 @@ impl Render for Shell {
                     // Dock in Detail View (Picture.tsx PictureDock): the picture right of the clip or track, at its shape.
                     .children(docked_pic.map(|(pv, a)| div().flex_none().h_full().aspect_ratio(a).max_w(gpui::relative(0.45)).border_l_1()
                         .border_color(crate::kit::line::edge_color()).bg(theme::c(theme::EDGE)).child(pv))))
-                    .child(edge),
+                    .child(edge)
+                    .child(crate::targets::cover_end()),
             )),
             )
             .child(self.info.clone())
@@ -1539,6 +1557,7 @@ impl Shell {
             ("side", tl.side_open.unwrap_or("").to_string()),
             ("launcher", yes(tl.launcher_on)),
             ("browser", yes(tl.browser_open)),
+            ("picture_window", yes(tl.picture_window_shown(cx))),
             ("playing", yes(tl.want_playing)),
             ("playhead", format!("{:.2}", tl.view.playhead)),
             ("insert_pulses", if tl.insert_pulses(cx) { "yes" } else { "no" }.to_string()),
@@ -1562,15 +1581,23 @@ impl Shell {
             ("status", tl.shared.status.lock().unwrap().clone()),
             // Explicit save: "edited" while the project has edits since its last Save (the info bar's Edited), else "saved".
             ("saved", tl.doc.as_ref().map_or("", |d| if d.read(cx).unsaved() { "edited" } else { "saved" }).to_string()),
+            // An arrow held on a knob or fader keeps one Undo step open until its key comes up: "yes" past a step means
+            // every later edit joins it and Undo can't reach them (the monkey checks it after each action).
+            // A name or note field open in place (a track's name, a section's name or Togeda Note): a press elsewhere keeps
+            // its typing as an Undo step of its own.
+            ("naming", yes(tl.naming.is_some() || tl.head_naming.is_some())),
+            ("undo_steps", tl.doc.as_ref().map_or(0, |d| d.read(cx).edit.ed.undo.steps().0.len()).to_string()),
+            ("undo_held", tl.doc.as_ref().map_or("no", |d| if d.read(cx).edit.ed.undo.holding() { "yes" } else { "no" }).to_string()),
             // A floating tool open over the timeline: Render with Plug-in, Quantize Audio, Strip Silence.
-            ("panel", if tl.process_shown() { "render with plug-in" } else if tl.quant.is_some() { "quantize audio" } else if tl.strip.is_some() { "strip silence" } else { "" }.to_string()),
+            ("panel", if tl.process_shown() { "render with plug-in" } else if tl.quant.is_some() { "quantize audio" } else if tl.strip.is_some() { "strip silence" } else if tl.ask.is_some() { "ask" } else if tl.fades.is_some() { "fades" } else { "" }.to_string()),
             ("typing", self.typing_glance(cx)),
         ];
         if let Some(doc) = &self.doc {
             let d = doc.read(cx);
             let s = &d.song;
             let track = |id: &str| project::edit::find_track(s, id).map_or(id.to_string(), |t| t.name.clone());
-            let clip = |id: &str| s.clips.iter().find(|c| c.id == id).map_or(id.to_string(), |c| c.name.clone());
+            let names: std::collections::HashMap<&str, &str> = s.clips.iter().map(|c| (c.id.as_str(), c.name.as_str())).collect();
+            let clip = |id: &str| names.get(id).map_or(id.to_string(), |n| n.to_string());
             g.push(("tracks", s.tracks.len().to_string()));
             g.push(("clips", s.clips.len().to_string()));
             g.push(("selected_track", d.selected_track.as_deref().map_or(String::new(), track)));
@@ -1586,7 +1613,8 @@ impl Shell {
             g.push(("chat_box", self.panels.as_ref().map_or(String::new(), |p| p.2.read(cx).box_text(cx))));
             // The song as words, for scripts that check what an edit did (web scenarios moved over, T2).
             let names = |f: &dyn Fn(&project::types::Track) -> bool| s.tracks.iter().filter(|t| f(t)).map(|t| t.name.clone()).collect::<Vec<_>>().join(", ");
-            let sel: Vec<_> = d.selected_clips.ids().iter().filter_map(|i| s.clips.iter().find(|c| &c.id == i)).collect();
+            let by_id: std::collections::HashMap<&str, &std::sync::Arc<project::types::Clip>> = s.clips.iter().map(|c| (c.id.as_str(), c)).collect();
+            let sel: Vec<_> = d.selected_clips.ids().iter().filter_map(|i| by_id.get(i.as_str()).copied()).collect();
             g.push(("track_names", names(&|_| true)));
             // Every track's volume and pan, for scripts that check nothing changed them (the wheel only scrolls).
             g.push(("mix_values", s.tracks.iter().map(|t| format!("{:.1}/{:.2}", t.volume_db, t.pan)).collect::<Vec<_>>().join(" ")));
@@ -1603,6 +1631,12 @@ impl Shell {
             g.push(("selected_clip_fades", sel.iter().filter(|c| c.fades.is_some()).count().to_string()));
             g.push(("selected_clip_muted", sel.iter().filter(|c| c.mute).count().to_string()));
             g.push(("comments", s.comments.len().to_string()));
+            // The whole song as one number (its words hashed): `keep:song_sig` and `same:song_sig` check an Undo put
+            // everything back, whatever the edit touched (the monkey's invariants, option 5 of the agentic UI testing
+            // page). `sane` is "yes" unless the song holds something no edit should leave (`song_problems`).
+            g.push(("song_sig", song_sig(s)));
+            let bad = song_problems(s);
+            g.push(("sane", if bad.is_empty() { "yes".to_string() } else { bad.join("; ") }));
             // The selected track's comp: each range copied to Main and the take it plays ("16.00-32.00 Take 3").
             let comps = d.selected_track.as_deref().and_then(|id| project::edit::find_track(s, id)).map_or(String::new(), |t| {
                 let mut v: Vec<_> = t.comps.iter().collect();
@@ -1613,4 +1647,43 @@ impl Shell {
         }
         g
     }
+}
+
+/// The song's words hashed (`serde_json` of `project::types::Song`): two songs with the same content have the same sig.
+impl Shell {
+    /// The open project's song as JSON lines (what `song_sig` hashes, pretty): `same:song_sig` names the lines that
+    /// differ when it fails.
+    pub(super) fn song_lines(&self, cx: &App) -> Vec<String> {
+        self.doc.as_ref().map_or(vec![], |d| serde_json::to_string_pretty(&song_as_heard(&d.read(cx).song)).unwrap_or_default().lines().map(str::to_string).collect())
+    }
+}
+
+/// The song for comparing: a comment's time shift of 0 is the same as none (Undo of Insert Silence leaves 0s behind,
+/// as project/tests/undo_everything.rs reads them).
+fn song_as_heard(s: &project::types::Song) -> serde_json::Value {
+    let mut v = serde_json::to_value(s).unwrap_or_default();
+    if let Some(serde_json::Value::Object(m)) = v.get_mut("shifts") { m.retain(|_, x| x.as_f64() != Some(0.0)); }
+    v
+}
+
+pub(crate) fn song_sig(s: &project::types::Song) -> String {
+    use std::hash::{Hash, Hasher};
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    serde_json::to_string(&song_as_heard(s)).unwrap_or_default().hash(&mut h);
+    format!("{:016x}", h.finish())
+}
+
+/// What no edit should leave in a song: a clip that starts before the project or has no length, numbers that aren't
+/// numbers, two tracks with one id. (A deleted track's clips stay, for Bring Back Tracks: CD-24's soft delete.)
+pub(crate) fn song_problems(s: &project::types::Song) -> Vec<String> {
+    let mut out = vec![];
+    let tracks: std::collections::HashSet<&str> = s.tracks.iter().chain(&s.returns).chain(s.main.iter()).map(|t| t.id.as_str()).collect();
+    if tracks.len() < s.tracks.len() + s.returns.len() + s.main.iter().count() { out.push("two tracks share an id".to_string()); }
+    for c in &s.clips {
+        if !(c.span.s.is_finite() && c.span.o.is_finite() && c.span.n.is_finite()) { out.push(format!("clip {} has a number that isn't one", c.name)); }
+        else if c.span.s < 0.0 { out.push(format!("clip {} starts before the project", c.name)); }
+        else if c.span.n <= 0.0 { out.push(format!("clip {} has no length", c.name)); }
+    }
+    if !s.bpm.is_finite() || s.bpm <= 0.0 { out.push(format!("tempo {}", s.bpm)); }
+    out
 }

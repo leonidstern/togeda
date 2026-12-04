@@ -40,14 +40,16 @@ pub fn spots(f: &Frame, l: &Layout) -> Vec<(Spot, Act)> {
             }
             Hit::Stop(c) => if let Some(k) = col(*c) { v.push((Spot::new(format!("session-stop-{}", k.id), format!("Stop clips on {}", k.name), Kind::Button, rect(it.r)), Act::Stop(*c))); },
             Hit::StopAll => v.push((Spot::new("session-stop-all", "Stop all clips", Kind::Button, rect(it.r)), Act::StopAll)),
-            Hit::Strip(c, compact) => strip(&mut v, f, *c, *compact, it.r),
+            Hit::Strip(c, compact) => strip(&mut v, f, *c, *compact, it.r, l.region(it.region)),
             _ => {}
         }
     }
     v
 }
 
-fn strip(v: &mut Vec<(Spot, Act)>, f: &Frame, c: Option<usize>, compact: bool, r: R) {
+/// A strip's controls; with its region, only those wholly in it: a track's strip scrolled half under the returns'
+/// shows its left part only (monkey 2026-12-04: Gtr 1's input read as overlapping a return's output).
+fn strip(v: &mut Vec<(Spot, Act)>, f: &Frame, c: Option<usize>, compact: bool, r: R, region: Option<R>) {
     let col = c.and_then(|c| f.cols.get(c));
     if c.is_some() && col.is_none() { return; }
     let (id, name) = col.map_or(("main", "Main".to_string()), |k| (k.id.as_str(), k.name.clone()));
@@ -80,6 +82,7 @@ fn strip(v: &mut Vec<(Spot, Act)>, f: &Frame, c: Option<usize>, compact: bool, r
             Part::Peak | Part::Name | Part::Sends => None,
         };
         // The volume box is the slider in both layouts; the Fader part is the level meter (its drawing is the fader and meter).
+        if let Some(g) = region && !(b.x >= g.x - 0.5 && b.y >= g.y - 0.5 && b.x + b.w <= g.x + g.w + 0.5 && b.y + b.h <= g.y + g.h + 0.5) { continue; }
         if let Some((label, kind)) = made {
             let key = format!("session-{}-{id}", format!("{part:?}").to_lowercase());
             v.push((Spot::new(key, label, kind, rect(b)), Act::Strip { c, compact, strip: r, part, b }));

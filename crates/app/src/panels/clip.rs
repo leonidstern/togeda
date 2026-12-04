@@ -474,6 +474,12 @@ impl Render for ClipPanel {
                 let on = !c.warp.as_ref().is_some_and(|w| w.on);
                 // No tempo of its own yet: the timeline guesses a loop's or finds a song's beats, clip by clip.
                 let (fresh, known): (Vec<Arc<Clip>>, Vec<Arc<Clip>>) = p.group(cx).into_iter().filter(|c| c.blob.is_some()).partition(|c| on && c.wb.is_none());
+                // One press is one Undo step, however many clips find their tempo first (the timeline lets go once the
+                // last is done).
+                if fresh.len() + usize::from(!known.is_empty()) > 1 && !fresh.is_empty() {
+                    let n = fresh.len();
+                    p.doc.update(cx, |d, cx| { d.hold_keys(); cx.emit(crate::panels::state::DocEvent::WarpBatch(n)) });
+                }
                 for c in fresh {
                     let clip = c.id.clone();
                     p.doc.update(cx, |_, cx| cx.emit(crate::panels::state::DocEvent::Warp { clip, auto: false }));

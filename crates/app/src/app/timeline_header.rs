@@ -133,6 +133,9 @@ impl Timeline {
             let (top, h) = (self.main_top() + top0, self.data.rows.main_h());
             spots.extend(head_spots(mixer::MAIN_ID, "Main", &Head::default(), self.mix.read(cx).volume(&song, mixer::MAIN_ID), 0.0, top, h));
         }
+        // Nor what runs past the arrangement's bottom: a short window clips Main's row as it paints (monkey 2026-12-04:
+        // its volume, half under Detail View, read as overlapping Warp).
+        spots.retain(|(s, _)| s.r.1 + s.r.3 <= bottom + 0.5);
         spots.into_iter().map(|(s, act)| {
             let el = s.element();
             let me = cx.entity().downgrade();
@@ -178,8 +181,8 @@ impl Timeline {
         let key = match hit { Some(Hit::Vol) => Some("vol"), Some(Hit::Pan) => Some("pan"), Some(Hit::Mute) => Some("mute"), Some(Hit::Solo) => Some("solo"), _ => None };
         if let Some(k) = key.filter(|_| self.midimap.map.on) { return self.midi_map_pick(&format!("{k}:{id}"), cx); }
         match hit {
-            Some(Hit::Vol) => { self.box_down(&id, false, y, dbl, alt, cx); true }
-            Some(Hit::Pan) => { self.box_down(&id, true, y, dbl, alt, cx); true }
+            Some(Hit::Vol) => { self.box_down(&id, false, x, y, dbl, alt, cx); true }
+            Some(Hit::Pan) => { self.box_down(&id, true, x, y, dbl, alt, cx); true }
             Some(Hit::Arm) => { self.arm_track(&id, cx); true }
             Some(Hit::Chat) => { self.chat_for(&id, cx); true }
             Some(Hit::Mute) => { self.mute_track(&id, alt, cx); true }

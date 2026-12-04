@@ -39,8 +39,8 @@ impl Timeline {
         let key = match hit { Some(Hit::Vol) => Some("vol"), Some(Hit::Pan) => Some("pan"), Some(Hit::Mute) => Some("mute"), Some(Hit::Solo) => Some("solo"), _ => None };
         if let Some(k) = key.filter(|_| self.midimap.map.on) { return self.midi_map_pick(&format!("{k}:{id}"), cx); }
         match hit {
-            Some(Hit::Vol) => self.box_down(&id, false, y, dbl, alt, cx),
-            Some(Hit::Pan) => self.box_down(&id, true, y, dbl, alt, cx),
+            Some(Hit::Vol) => self.box_down(&id, false, x, y, dbl, alt, cx),
+            Some(Hit::Pan) => self.box_down(&id, true, x, y, dbl, alt, cx),
             Some(Hit::Mute) => self.mute_track(&id, alt, cx),
             Some(Hit::Solo) => self.solo_track(&id, alt, false, cx),
             _ => doc.update(cx, |d, cx| d.select_track(Some(id), cx)),
@@ -96,7 +96,7 @@ impl Timeline {
         }
         if self.midi_map_pick("vol:master", cx) { return true; } // MIDI Map Mode picks Main's volume
         let _ = doc;
-        self.box_down(mixer::MAIN_ID, false, y, dbl, alt, cx);
+        self.box_down(mixer::MAIN_ID, false, x, y, dbl, alt, cx);
         true
     }
     /// Main's Mono (Some(false)) or Bypass (Some(true)) button under a canvas point.

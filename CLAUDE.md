@@ -152,6 +152,8 @@ follow, add one line here in the same PR.
   use 50 tracks and about 500 clips, 5,000 only in perf benches): `shots` steps name what they press (`click:@Split`,
   `drag:@clip:Bass>@lane:Keys|9`; crate::targets, docs/dev/native.md "Steps by name"); new scripts use names, numbers
   only where the point itself is checked.
+- The monkey covers everything (Leo 2026-12-04, "cover everything"): every command, control and menu row is touched by
+  the default round or listed in EXCLUDED with a reason; coverage.txt says what isn't.
 - Performance numbers live in local-tests' `perf.json` (nightly and `--perf`,
   `web/test-results/<date>/`, compared night to night in `perf.txt`); a perf
   PR quotes its before and after from it (Leo 2026-10-29).
@@ -1875,6 +1877,10 @@ follow, add one line here in the same PR.
   option 4): uploads always get peaks; the proxy is made once a project with
   the file has another member or a share link on (reviews don't count),
   and until then everyone loads the original.
+
+- Grid cuts refuse past 1,000 pieces (Leo 2026-12-04, "refuse"): Separate Clip and Slice to MIDI Track On Grid count
+  first and change nothing past the limit, with a message (`cutting::MAX_PIECES`, At Transients and `togeda split`/`kit`
+  too).
 
 ### Parked or dropped (don't raise again)
 

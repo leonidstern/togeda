@@ -1,0 +1,8 @@
+# Selecting another track keeps its plug-in row on screen in every frame: no blank frame while the chain is measured (monkey 2026-12-04)
+# Leo 2026-12-04: "when select track selecting different midi notes i see flicker with track plugin". The chain that
+# opens was drawn unseen for a frame to be measured (pick 9), even when nothing in it could narrow.
+open: Demo Song
+click:@track:Drums
+flicker:click:@track:Bass
+flicker:click:@track:Keys
+flicker:click:@track:Drums

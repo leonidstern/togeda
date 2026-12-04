@@ -44,6 +44,9 @@ pub fn parse_pan(s: &str) -> Option<f64> {
 pub fn scrub(pan: bool, v0: f64, dy_up: f64, fine: bool) -> f64 {
     if pan { (v0 + dy_up * if fine { 0.005 } else { 0.01 }).clamp(-1.0, 1.0) } else { (v0 + dy_up * if fine { 0.1 } else { 0.5 }).clamp(VOL_MIN, VOL_MAX) }
 }
+/// Whether a pointer moved (`dx`, `dy` points from the press) is still a click on a volume or pan box: under 3 points
+/// every way. A drag sideways is a drag too (it changes nothing), never a click that opens the box for typing.
+pub fn knob_still(dx: f32, dy: f32) -> bool { dx.abs() < 3.0 && dy.abs() < 3.0 }
 pub fn notch(pan: bool, v0: f64, up: bool, fine: bool) -> f64 {
     let d = if pan { if fine { 0.02 } else { 0.04 } } else if fine { 0.1 } else { 1.0 };
     let v = v0 + if up { d } else { -d };
@@ -58,6 +61,12 @@ pub fn return_letter(i: usize) -> String { char::from(b'A' + (i as u8 % 26)).to_
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn a_sideways_drag_on_a_volume_box_is_a_drag_not_a_click() {
+        assert!(knob_still(2.0, -2.0));
+        assert!(!knob_still(300.0, 0.0), "sideways");
+        assert!(!knob_still(0.0, -3.0), "up");
+    }
     #[test]
     fn law_and_text() {
         assert_eq!(db_to_pos(0.0), 0.8);

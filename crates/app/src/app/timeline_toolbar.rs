@@ -421,7 +421,14 @@ impl Timeline {
             let g = self.tb.grid;
             let mut sel = kit::Select::new("snap", if g.on { g.id() } else { "off".into() }).lcd().fit().width(64.0);
             if fold < 1 { sel = sel.prefix("Snap"); }
-            for (id, label) in Grid::options() { sel = sel.option(id, label); }
+            let mut opts = Grid::options();
+            // An adaptive grid with Triplet on ("Medium T") isn't one of the pop-up's choices: it goes in after its
+            // straight level, so the button shows its name, not its id ("autot"; monkey 2026-12-04).
+            if g.on && !opts.iter().any(|(id, _)| *id == g.id()) {
+                let at = opts.iter().position(|(id, _)| *id == g.id().trim_end_matches('t')).map_or(opts.len(), |i| i + 1);
+                opts.insert(at, (g.id(), g.label()));
+            }
+            for (id, label) in opts { sel = sel.option(id, label); }
             sel = sel.option("off", "Off");
             edit = edit.child(info::tip(gpui::div().id("snap-tip").flex_none().child(sel.on_change(move |id, _, cx| {
                 let id = id.to_string();

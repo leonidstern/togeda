@@ -38,6 +38,8 @@ impl Timeline {
         if at == At::Grid {
             let lines = cutting::grid_lines(&song, s, e, self.grid_or_auto() * PPQ);
             let pieces = cutting::pieces_at(&song, clips.iter().map(|c| &**c), |_| lines.clone(), range);
+            // Past the limit nothing changes (Leo 2026-12-04, "refuse").
+            if let Some(m) = cutting::too_many(&pieces, "On Grid", "Select less or widen the grid.") { return say(self, &m); }
             return then(self, CutPlan { song: song.clone(), clips, range, pieces }, cx);
         }
         let Some(live) = self.live() else { return say(self, &crate::panels::audio::needs_engine("Finding hits")) };
@@ -58,6 +60,7 @@ impl Timeline {
                 let per: std::collections::HashMap<String, Vec<f64>> = tracks.iter()
                     .map(|tr| (tr.clone(), cutting::cuts(&hits, Some(tr), sens, merge, s, e).into_iter().map(|x| x - pre).collect())).collect();
                 let pieces = cutting::pieces_at(&song, clips.iter().map(|c| &**c), |c| per.get(&c.span.t).cloned().unwrap_or_default(), range);
+                if let Some(m) = cutting::too_many(&pieces, "At Transients", "Select less.") { say(t, &m); return cx.notify(); }
                 say(t, "");
                 then(t, CutPlan { song: song.clone(), clips, range, pieces }, cx);
                 cx.notify();
