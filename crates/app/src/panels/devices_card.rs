@@ -161,6 +161,7 @@ impl DevicePanel {
         let moved_by = t.fx.iter().find(|d| project::edit::mod_maps(d).iter().any(|m| m.slot == slot.key && m.param == k.id)).map(shown_name);
         let text = match turning { Some(_) => self.knob_text(t, key, k.i, cx).unwrap_or(k.text.clone()), None => k.text.clone() };
         let can = running && macro_.is_none() && !mapping;
+        let ink = self.ink_of(t, slot, k, cx);
         let (tid, slot2, k2) = (t.id.clone(), slot.clone(), k.clone());
         let row = matches!(fit, Fit::Row);
         let large = matches!(fit, Fit::Large(..));
@@ -200,13 +201,13 @@ impl DevicePanel {
                         .on_a11y_action(gpui::AccessibleAction::Decrement, { let (me, t, s, k) = (cx.entity().downgrade(), t.id.clone(), slot.clone(), k.clone()); move |_: Option<&gpui::accesskit::ActionData>, _: &mut Window, cx: &mut gpui::App| { me.update(cx, |p, cx| p.knob_key(&t, &s, &k, crate::kit::access::Nudge::Down, false, cx)).ok(); } }))
                     .size(px(kbox)).flex().items_center().justify_center().flex_none()
                     .when(running || mapping, |d| d.cursor(gpui::CursorStyle::ResizeUpDown)) // drag up or down
-                    .child(gpui::canvas(|_, _, _| (), move |b, _, window, _| knob::paint_lit(window, b, v, 0.0, !can, theme::c(if turning.is_some() { theme::ACCENT } else { theme::FG_2 }))).size(px(kface)))
+                    .child(gpui::canvas(|_, _, _| (), move |b, _, window, _| knob::paint_lit(window, b, v, 0.0, !can && ink.is_none(), if turning.is_some() { theme::c(theme::ACCENT) } else { ink.unwrap_or(theme::c(theme::FG_2)) })).size(px(kface)))
                     .when(running || mapping, |d| d.on_mouse_down(MouseButton::Left, cx.listener(move |p, ev: &MouseDownEvent, _, cx| {
                         cx.stop_propagation();
                         p.knob_down(&tid, &slot2, &k2, f32::from(ev.position.y), ev.modifiers.alt || ev.click_count >= 2, cx)
                     }))))
                 // Values white, blue only while held (C3, Leo 2026-12-04).
-                .child(div().w_full().text_size(px(if large { theme::T_BASE } else { theme::T_XS })).line_height(px(crate::panels::devices::LEAD_XS)).text_color(theme::c(if turning.is_some() { theme::ACCENT } else { theme::WHITE })).text_center()
+                .child(div().w_full().text_size(px(if large { theme::T_BASE } else { theme::T_XS })).line_height(px(crate::panels::devices::LEAD_XS)).text_color(if turning.is_some() { theme::c(theme::ACCENT) } else { ink.unwrap_or(theme::c(theme::WHITE)) }).text_center()
                     .map(|d| if row { d.line_clamp(2) } else { d.whitespace_nowrap().overflow_hidden() }).child(text))
         };
         // Which macro turns it, as Live's badge.

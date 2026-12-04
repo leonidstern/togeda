@@ -257,6 +257,15 @@ impl DevicePanel {
         }
     }
 
+    /// A value moved by something else is in the track's color (inks, pick 5): a lane plays it, a macro or a device turns it.
+    pub(super) fn ink_of(&self, t: &Track, s: &FxSlot, k: &KnobView, cx: &Context<Self>) -> Option<gpui::Hsla> {
+        if k.id.is_empty() { return None; }
+        let song = self.doc.read(cx).edit.song();
+        let lane = song.auto_lanes.iter().any(|l| l.node == t.id && l.target.strip_prefix("fx:").and_then(|r| r.strip_prefix(s.key.as_str())).and_then(|r| r.strip_prefix(':')) == Some(k.id.as_str()));
+        let moved = t.fx.iter().any(|d| project::edit::mod_maps(d).iter().any(|m| m.slot == s.key && m.param == k.id));
+        (lane || moved || self.macro_of(t, &s.key, &k.id).is_some()).then(|| theme::c(project::PALETTE[t.color.rem_euclid(project::PALETTE.len() as i64) as usize]))
+    }
+
     /// Sets a parameter as a finished knob drag does: the plug-in plays it, the project keeps it, one Undo step.
     fn set_param(&mut self, t: &str, s: &FxSlot, k: &KnobView, v: f32, cx: &mut Context<Self>) {
         if crate::midimap_link::on() { if !k.id.is_empty() { crate::midimap_link::arm(editor_core::midimap_targets::param_key(t, &s.key, &k.id)); } return; }
@@ -390,6 +399,7 @@ impl DevicePanel {
         // A long name goes Live-short ("Band 2 Frequency" is "Freq") so the value keeps its place on the right edge.
         let name = label.unwrap_or_else(|| if k.name.chars().count() > 14 { pic::short_name(&k.name) } else { k.name.clone() });
         let can = running && self.macro_of(t, &s.key, &k.id).is_none();
+        let ink = self.ink_of(t, s, k, cx);
         let (tid, s2, k2) = (t.id.clone(), s.clone(), k.clone());
         let words = match act {
             Kind::Toggle => format!("{}: {text}. Click to switch it.", k.name),
@@ -401,7 +411,7 @@ impl DevicePanel {
             Kind::Toggle => div().flex_none().size(px(ROW_MARK)).flex().items_center().justify_center()
                 .child(div().size(px(ROW_MARK - 4.0)).map(|d| if v >= 0.5 { d.bg(theme::c(theme::ACCENT)) } else { d.border_1().border_color(theme::c(theme::FG_3)) })).into_any_element(),
             Kind::Menu => div().flex_none().size(px(ROW_MARK)).flex().items_center().justify_center().text_size(px(theme::T_MICRO)).text_color(theme::c(theme::FG_3)).child("≡").into_any_element(),
-            _ => gpui::canvas(|_, _, _| (), move |b, _, window, _| crate::kit::knob::paint_lit(window, b, v, z0, !can, theme::c(if held { theme::ACCENT } else { theme::FG_2 }))).flex_none().size(px(ROW_MARK)).into_any_element(),
+            _ => gpui::canvas(|_, _, _| (), move |b, _, window, _| crate::kit::knob::paint_lit(window, b, v, z0, !can && ink.is_none(), if held { theme::c(theme::ACCENT) } else { ink.unwrap_or(theme::c(theme::FG_2)) })).flex_none().size(px(ROW_MARK)).into_any_element(),
         };
         let role = match act { Kind::Toggle => gpui::Role::Switch, Kind::Menu => gpui::Role::ComboBox, _ => gpui::Role::Slider };
         // Segments (3 or 4 short choices) take the value's place: every choice shown, the picked one lit, a click picks.
@@ -422,7 +432,7 @@ impl DevicePanel {
             let z = lk::zero_of(pd);
             let (a, b) = if v >= z { (z, v) } else { (v, z) };
             div().absolute().top_0().bottom_0().left(gpui::relative(a)).w(gpui::relative((b - a).max(0.0)))
-                .bg(if held { theme::c(theme::ACCENT).opacity(0.3) } else { theme::c(theme::FILL_2) })
+                .bg(if held { theme::c(theme::ACCENT).opacity(0.3) } else { ink.map(|c| c.opacity(0.3)).unwrap_or(theme::c(theme::FILL_2)) })
         });
         let me = cx.entity().downgrade();
         let held_doc = self.doc.downgrade();
@@ -435,7 +445,7 @@ impl DevicePanel {
             .children(level)
             .child(if segs.is_some() { div().flex_none().size(px(ROW_MARK)).into_any_element() } else { mark })
             .child(div().flex_1().min_w_0().whitespace_nowrap().overflow_hidden().text_ellipsis().text_color(theme::c(theme::FG_2)).child(name))
-            .map(|d| match segs { Some(sg) => d.child(sg), None => d.child(div().flex_none().whitespace_nowrap().text_color(theme::c(if held { theme::ACCENT } else { theme::WHITE })).child(text)) });
+            .map(|d| match segs { Some(sg) => d.child(sg), None => d.child(div().flex_none().whitespace_nowrap().text_color(if held { theme::c(theme::ACCENT) } else { ink.unwrap_or(theme::c(theme::WHITE)) }).child(text)) });
         // A pin's dot sits at the row's start, clear of the value (Auto's pins are their own block).
         let _ = pinned;
         let row = match act {

@@ -640,6 +640,8 @@ and a kit's pads. So every card looks like Togeda, whoever made it.
 - Click a value, then press the arrow keys to step it.
 - A row fills to its value, so you read levels at a glance. Pan and ranges
   across zero, such as Gain, fill from the middle.
+- A value an automation lane plays, or a macro or device turns, is in the
+  track's color, so you see what moves by itself.
 - A row with two steps switches on a click. Three or four short choices show
   side by side: click one. A row with more steps opens a menu of them.
 - A block's mode sits in its title line, on the right: click it for the

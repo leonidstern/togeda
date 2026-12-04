@@ -471,6 +471,7 @@ fn card_parts() -> Vec<Part> {
         Part { name: "Card kinds", about: "Third-party VST3 and AU, a big synth, Togeda's own built-ins, a kit, devices people make.", cells: vec![
             c("Third-party, default knobs").setup(knobs_setup).after(|sh, ids| { pick(sh, ids.track("Keys"))?; run(sh, ids, "Keys", |_| {}) }),
             c("Big synth: pages").setup(ss).after(|sh, ids| { pick_bass(sh, ids)?; run(sh, ids, "Bass", |_| {}) }),
+            c("Values a lane plays, in the track's color").setup(auto_cs).after(|sh, ids| { pick_bass(sh, ids)?; run(sh, ids, "Bass", |_| {}) }),
             c("Synth: page tabs").setup(tabs_ss).after(|sh, ids| { pick_bass(sh, ids)?; run(sh, ids, "Bass", |_| {}) }),
             c("Big synth: search").setup(ss).after(|sh, ids| { run_first(sh, ids, "Bass")?; synth_search(sh, ids) }),
             c("Built-in: Hardware Insert").setup(gear_setup).after(|sh, ids| pick(sh, ids.track("Keys"))),
@@ -608,6 +609,18 @@ fn fill(p: &mut Prep) -> Result<()> {
     })
 }
 fn cs(p: &mut Prep) -> Result<()> { comp_setup(p)?; fill(p) }
+/// The CLA-76 with a lane on its Input and its Release: their values in the Bass's color.
+fn auto_cs(p: &mut Prep) -> Result<()> {
+    comp_setup(p)?;
+    p.edit("anna", |d, ids| {
+        let t = ids.track("Bass");
+        for (param, v) in [("input", 0.62), ("release", 0.7)] {
+            let put = [project::edit::auto::AutoPut { id: None, tick: 0.0, v, sub: None }, project::edit::auto::AutoPut { id: None, tick: 3840.0, v: v - 0.2, sub: None }];
+            d.ed.edit_auto(&t, &format!("fx:bassx1:{param}"), &[], &put);
+        }
+    })?;
+    fill(p)
+}
 fn ms(p: &mut Prep) -> Result<()> { mine_setup(p)?; fill(p) }
 fn rs(p: &mut Prep) -> Result<()> { fill(p)?; rack_setup(p) }
 fn rfs(p: &mut Prep) -> Result<()> { fill(p)?; rack_fold_setup(p) }
