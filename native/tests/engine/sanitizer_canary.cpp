@@ -23,6 +23,13 @@
 #define CANARY_REALTIME 1
 #endif
 #endif
+// GCC says so with its own macros.
+#if defined(__SANITIZE_ADDRESS__) && !defined(CANARY_ADDRESS)
+#define CANARY_ADDRESS 1
+#endif
+#if defined(__SANITIZE_THREAD__) && !defined(CANARY_THREAD)
+#define CANARY_THREAD 1
+#endif
 
 namespace {
 volatile int shared = 0;
@@ -51,8 +58,9 @@ int main() {
     std::vector<int> v;
     grow(v);
 #else
+    // Not a sanitizer build: say so and exit 0, which WILL_FAIL makes a failure (a 1 would read as a pass).
     std::puts("FAIL not a sanitizer build");
-    return 1;
+    return 0;
 #endif
     std::puts("FAIL the sanitizer let it through");
     return 0;  // ctest's WILL_FAIL turns this into the failure

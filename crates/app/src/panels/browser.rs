@@ -536,13 +536,15 @@ impl BrowserPanel {
                     let (l2, f2) = (l.clone(), f.clone());
                     let got = l.handle.clone().spawn(async move {
                         let api = sync::Api::new(site.api.clone(), editor_core::share::credentials(&l2.client, &site));
-                        let path = editor_core::browse::fetch_library_file(&api, &sync::Edge::new(site.media.clone()), &f2, &dir).await?;
+                        let path = editor_core::browse::library_file(&api, &sync::Edge::new(site.media.clone()), &f2, &dir, &super::state::Library::project_roots()).await?;
                         let bytes = std::fs::read(&path)?;
                         l2.media.import(&f2.name, 48000, &bytes, Some(&f2.hash), true).await?;
                         anyhow::Ok(())
                     }).await;
                     if !matches!(got, Ok(Ok(()))) {
-                        let _ = this.update(cx, |this, cx| { if this.playing.as_ref().is_some_and(|p| p.key == key) { this.playing = None; } this.say(&format!("Couldn't load {}", f.name), cx); });
+                        // Says why (Leo 2026-12-04: "Couldn't load MIX 0006 …mp3" alone told nothing).
+                        let why = match got { Ok(Err(e)) => e.to_string(), Err(e) => e.to_string(), Ok(Ok(())) => String::new() };
+                        let _ = this.update(cx, |this, cx| { if this.playing.as_ref().is_some_and(|p| p.key == key) { this.playing = None; } this.say(&format!("Couldn't load {}: {why}", f.name), cx); });
                         return;
                     }
                 }
@@ -946,7 +948,7 @@ impl BrowserPanel {
         self.coll = Some(i);
         self.inside = None;
         let name = self.colls.name(i);
-        let f = cx.new(|cx| { let mut f = TextField::new("Collection name", cx); f.inline(theme::T_SM, theme::H_CTL_XS, false); f.set_text(name, cx); f.select_whole(cx); f });
+        let f = cx.new(|cx| { let mut f = TextField::new("Collection name", cx); f.inline(theme::T_XS, theme::H_CTL_XS); f.set_text(name, cx); f.select_whole(cx); f });
         self._subs.push(cx.subscribe(&f, move |this: &mut Self, _, ev: &FieldEvent, cx| {
             match ev {
                 FieldEvent::Submit(s) => {
@@ -971,9 +973,11 @@ impl BrowserPanel {
     /// list to that choice, a click on it again (or All) shows all.
     fn filter_column(&self, window: &mut Window, cx: &mut Context<Self>) -> gpui::AnyElement {
         let plugins = self.filterable(cx);
-        let label = |t: &'static str| div().px(theme::sp(1.)).pt(theme::sp(1.5)).pb(theme::sp(0.5)).text_size(px(theme::T_MICRO)).text_color(theme::c(theme::FG_3)).child(t);
-        let mut col = div().id("filter-column").w(px(W_SIDEBAR)).flex_none().h_full().overflow_y_scroll().pb(theme::sp(1.)).px(theme::sp(0.5)).relative()
-            .child(div().absolute().top_0().bottom_0().right_0().child(crate::kit::groove::edge(crate::kit::groove::Side::Right)));
+        // Each heading is the list's head line's box, so "Kind" sits on the row of "Plug-ins 19" beside it (Leo 2026-12-04,
+        // board pin 148: "align it maybe same row").
+        let label = |t: &'static str| div().px(theme::sp(1.)).min_h(px(theme::H_CTL_SM)).flex().items_center().text_size(px(theme::T_MICRO)).text_color(theme::c(theme::FG_3)).child(t);
+        let mut col = div().id("filter-column").w(px(W_SIDEBAR)).flex_none().h_full().overflow_y_scroll().pt(theme::sp(0.5)).pb(theme::sp(1.)) /* level with the list's head line and rows (pin 148) */.px(theme::sp(0.5)).relative()
+            .child(div().absolute().top_0().bottom_0().right_0().child(crate::kit::line::edge(crate::kit::line::Side::Right)));
         for (w, word, opts) in self.column_groups(&plugins) {
             let now = self.filters.shown(w);
             col = col.child(label(word));
@@ -990,9 +994,9 @@ impl BrowserPanel {
                 let press: std::rc::Rc<dyn Fn(&mut Window, &mut App)> = std::rc::Rc::new(move |_, cx| { let p = p2.clone(); me.update(cx, |b, cx| b.set_filter(w, p.as_deref(), cx)).ok(); });
                 let el = crate::info::tip(div().id(id), words).role(gpui::Role::Button).aria_selected(on).aria_label(format!("{word} {name}"))
                     .flex().items_center().gap(theme::sp(1.)).min_h(px(theme::H_CTL_XS)).px(theme::sp(1.)).rounded(px(theme::R1)).cursor_pointer()
-                    .text_size(px(theme::T_XS)).text_color(theme::c(if on { theme::FG } else { theme::FG_2 }))
-                    .when(on, |d| d.bg(theme::c(theme::FILL_3)).font_weight(FontWeight::MEDIUM))
-                    .when(!on, |d| d.hover(|st| st.bg(theme::ca(theme::WHITE, 0.04))))
+                    .text_size(px(theme::T_MICRO)).text_color(theme::c(if on { theme::FG } else { theme::FG_2 })) // the list's and headings' size (Leo 2026-12-04, pins 77, 87)
+                    .when(on, |d| d.bg(theme::c(theme::FILL_3)))
+                    .when(!on, |d| d.hover(|st| st.bg(theme::c(theme::ROW_HOVER))))
                     .child(div().flex_1().min_w_0().child(name))
                     .child(div().flex_none().text_size(px(theme::T_MICRO)).text_color(theme::c(theme::FG_3)).child(count))
                     .on_click(cx.listener(move |b, _, _, cx| b.set_filter(w, pick.as_deref(), cx)));
@@ -1172,7 +1176,7 @@ impl BrowserPanel {
         };
         let me = cx.entity().downgrade();
         let close = move |_: &mut Window, cx: &mut App| { me.update(cx, |t, cx| { t.menu = None; cx.notify(); }).ok(); };
-        Some(deferred(anchored().position(at).child(div().occlude().child(crate::kit::menu::Menu::new("projects-menu", items).min_w(200.).on_close(close)))).with_priority(1).into_any_element())
+        Some(deferred(anchored().position(at).child(div().occlude().child(crate::kit::menu::Menu::new("projects-menu", items).min_w(200.).on_close(close)))).with_priority(crate::kit::theme::Z_POP).into_any_element())
     }
 
     fn head_buttons(&self, cx: &mut Context<Self>) -> gpui::AnyElement {
@@ -1236,9 +1240,9 @@ impl Render for BrowserPanel {
             div().flex().items_center().gap(theme::sp(2.)).px(theme::sp(2.)).h(px(theme::H_CTL_SM)).flex_none()
                 .child(crate::kit::focus::control(crate::info::tip(div().id("inside-back"), "Back to the plug-ins").role(gpui::Role::Button).aria_label("Back to Plug-ins")
                     .flex().items_center().gap(theme::sp(1.)).px(theme::sp(1.)).rounded(px(theme::R1)).cursor_pointer()
-                    .hover(|st| st.bg(theme::ca(theme::WHITE, 0.06)))
-                    .text_size(px(theme::T_XS)).text_color(theme::c(theme::FG_2)).child("‹")
-                    .child(div().font_weight(FontWeight::MEDIUM).text_color(theme::c(theme::FG)).child(p.name.clone()))
+                    .hover(|st| st.bg(theme::c(theme::HOVER)))
+                    .text_size(px(theme::T_MICRO)).text_color(theme::c(theme::FG_2)).child("‹")
+                    .child(div().text_color(theme::c(theme::FG)).child(p.name.clone()))
                     .on_click(cx.listener(|this, _, _, cx| this.close_inside(cx))), &back_fh, window, cx, Some(back_press)))
                 .child(div().flex_1())
                 .child(sel.on_change(move |v, _, cx| {
@@ -1261,11 +1265,11 @@ impl Render for BrowserPanel {
             };
             let field = self.coll.and_then(|i| self.renaming.as_ref().filter(|r| r.0 == i)).map(|r| r.1.clone());
             div().flex().items_center().gap(theme::sp(2.)).min_h(px(theme::H_CTL_SM)).px(theme::sp(3.)).flex_none()
-                .text_size(px(theme::T_XS))
+                .text_size(px(theme::T_MICRO))
                 .child(match field {
                     Some(f) => div().flex_1().min_w_0().child(f).into_any_element(),
                     None => div().flex_1().min_w_0().flex().gap(theme::sp(1.5)).items_baseline()
-                        .child(div().font_weight(FontWeight::MEDIUM).text_color(theme::c(theme::FG_2)).child(name))
+                        .child(div().text_color(theme::c(theme::FG_2)).child(name))
                         .child(div().text_size(px(theme::T_MICRO)).text_color(theme::c(theme::FG_3)).child(n)).into_any_element(),
                 })
                 .when(!searching && self.coll.is_none() && matches!(self.section, Section::Library | Section::Projects), |d| d.child(self.head_buttons(cx)))
@@ -1274,7 +1278,7 @@ impl Render for BrowserPanel {
         let filters = plugin_list.then(|| self.filter_column(window, cx));
         // Devices with none kept yet: one sentence over New Device… (rec 1 of the device onboarding page).
         let devices_hint = (plugin_list && self.filters.kind == Some(pf::Kind::Device) && !rows.iter().any(|r| matches!(r.what, What::Plugin(_))))
-            .then(|| div().px(theme::sp(3.)).pb(theme::sp(1.5)).text_size(px(theme::T_XS)).text_color(theme::c(theme::FG_2)).child(DEVICES_EMPTY));
+            .then(|| div().px(theme::sp(3.)).pb(theme::sp(1.5)).text_size(px(theme::T_MICRO)).text_color(theme::c(theme::FG_2)).child(DEVICES_EMPTY));
         let details = if preview { None } else { self.details(&rows, cx) };
         // Bitwig's quick source icons, then the Collections as color squares at the row's end (the head line names
         // the open one; right-click or double-click renames it).
@@ -1282,7 +1286,7 @@ impl Render for BrowserPanel {
             .role(gpui::Role::Button).aria_selected(on)
             .flex_none().flex().items_center().justify_center().rounded(px(theme::R1)).cursor_pointer()
             .when(on, |d| d.bg(theme::c(theme::FILL_3)))
-            .when(!on, |d| d.hover(|st| st.bg(theme::ca(theme::WHITE, 0.06))));
+            .when(!on, |d| d.hover(|st| st.bg(theme::c(theme::HOVER))));
         let sources = div().flex().items_center().gap(theme::sp(0.5)).px(theme::sp(2.)).pt(theme::sp(2.)).flex_none()
             .children(song_counts.into_iter().map(|(s, n, shown)| {
                 let on = !searching && self.coll.is_none() && s == self.section;
@@ -1294,7 +1298,7 @@ impl Render for BrowserPanel {
                 let me = cx.entity().downgrade();
                 let press: std::rc::Rc<dyn Fn(&mut Window, &mut App)> = std::rc::Rc::new(move |_, cx| { me.update(cx, |b, cx| b.set_section(s, cx)).ok(); });
                 let el = source(id, on, format!("{words}: click to show it")).aria_label(s.name()).size(px(theme::H_CTL))
-                    .child(crate::kit::icon::glyph(s.icon(), 16).text_color(theme::c(if none { theme::FILL_4 } else if on { theme::FG } else { theme::FG_2 })))
+                    .child(crate::kit::icon::glyph(s.icon(), crate::kit::theme::ICON).text_color(theme::c(if none { theme::FILL_4 } else if on { theme::FG } else { theme::FG_2 })))
                     .on_click(cx.listener(move |this, _, _, cx| this.set_section(s, cx)))
                     .when(s == Section::Plugins, |d| d.on_mouse_down(gpui::MouseButton::Right, cx.listener(|this, ev: &gpui::MouseDownEvent, window, cx| this.side_menu(MenuOn::PluginsSource, ev.position, window, cx))));
                 crate::kit::focus::control(el, &fh, window, cx, Some(press))
@@ -1308,7 +1312,7 @@ impl Render for BrowserPanel {
                 let me = cx.entity().downgrade();
                 let press: std::rc::Rc<dyn Fn(&mut Window, &mut App)> = std::rc::Rc::new(move |_, cx| { me.update(cx, |b, cx| b.show_collection(i, cx)).ok(); });
                 let el = source(id, on, words).aria_label(name.clone()).size(px(theme::H_CTL_SM))
-                    .child(div().size(theme::sp(2.5)).rounded(px(theme::R1)).bg(theme::c(COLLECTION_COLORS[i])).when(n == 0 && !on, |d| d.opacity(0.45)))
+                    .child(div().size(theme::sp(2.5)).rounded(px(theme::R1)).bg(theme::c(COLLECTION_COLORS[i])).when(n == 0 && !on, |d| d.opacity(theme::O_DIM)))
                     .on_mouse_down(gpui::MouseButton::Right, cx.listener(move |this, ev: &gpui::MouseDownEvent, window, cx| this.side_menu(MenuOn::Collection(i), ev.position, window, cx)))
                     .on_click(cx.listener(move |this, ev: &gpui::ClickEvent, window, cx| {
                         // A double-click renames it, as the guide says.
@@ -1330,17 +1334,19 @@ impl Render for BrowserPanel {
             .flex()
             .flex_col()
             .size_full()
-            .bg(theme::c(theme::FILL_1))
+            .bg(theme::c(theme::FILL_2))
             .border_r_1()
-            .border_color(theme::c(theme::EDGE))
+            .border_color(crate::kit::line::clear()) // no edge line (Leo 2026-12-04, "we can do without this line?")
             .text_color(theme::c(theme::FG))
-            // Live's small words everywhere in the browser (Leo 2026-12-03, "font size smaller like in live").
-            .text_size(px(theme::T_XS))
+            // Live's small words everywhere in the browser (Leo 2026-12-03, "font size smaller like in live"; 2026-12-04,
+            // "much smaller text size pls": 10 pt).
+            .text_size(px(theme::T_MICRO))
             .children(menu)
             .child(sources)
             .child(div().flex().items_center().px(theme::sp(2.)).py(theme::sp(1.5)).flex_none().child(self.search.clone()))
             // Lighter panels P-e (Leo 2026-12-03): debossed, not black.
-            .child(crate::kit::groove::across())
+            // Inset to the search box's sides: the line closes inside the panel, never dangles at its edge (Leo 2026-12-04).
+            .child(div().px(theme::sp(2.)).flex_none().child(crate::kit::line::across()))
             .child(div().flex().flex_1().min_h_0()
                 .children(filters)
                 .child(div().flex_1().min_w_0().flex().flex_col().pt(theme::sp(0.5))
@@ -1352,7 +1358,7 @@ impl Render for BrowserPanel {
                     .flex_1()
                     .px(theme::sp(4.))
                     .py(theme::sp(2.))
-                    .text_size(px(theme::T_XS))
+                    .text_size(px(theme::T_MICRO))
                     .text_color(theme::c(theme::FG_3))
                     .child(if inside.is_some() { self.inside_empty(cx) } else if searching { "Nothing found.".to_string() } else if self.coll.is_some() && self.filters.any() { "No plug-in here passes the filters.".to_string() } else if self.coll.is_some() { "Nothing in this collection yet. Right-click a plug-in to add it.".to_string() } else if plugin_list && self.filters.any() { "No plug-in passes the filters.".to_string() } else { empty_line })
                     .into_any_element()
@@ -1376,7 +1382,7 @@ impl Render for BrowserPanel {
                                 let (v7, id) = (view.clone(), id.clone());
                                 r = r.trailing(crate::info::tip(div().id(("sounds", i)), "Show its sounds: Library, Its Presets and Mine").role(gpui::Role::Button).aria_label("Show Sounds")
                                     .w(px(theme::H_CTL_XS)).h(px(theme::H_CTL_XS)).flex().items_center().justify_center().rounded(px(theme::R1)).cursor_pointer()
-                                    .text_color(theme::c(theme::FG_2)).hover(|st| st.bg(theme::ca(theme::WHITE, 0.08)).text_color(theme::c(theme::FG)))
+                                    .text_color(theme::c(theme::FG_2)).hover(|st| st.bg(theme::c(theme::HOVER)).text_color(theme::c(theme::FG)))
                                     .child("›")
                                     .on_click(move |_, _, cx| { cx.stop_propagation(); v7.update(cx, |b, cx| b.open_inside(&id, cx)).ok(); }));
                             }
@@ -1460,9 +1466,9 @@ impl Render for BrowserPanel {
                 .into_any_element()
             })))
             .when(preview, |d| d.child(bar))
-            .when_some(details, |d, (name, line)| d.child(crate::kit::groove::across()).child(
-                div().id("plugin-details").flex_none().px(theme::sp(3.)).py(theme::sp(1.5)).text_size(px(theme::T_XS)).text_color(theme::c(theme::FG_2))
-                    .child(div().font_weight(FontWeight::MEDIUM).text_color(theme::c(theme::FG)).child(name))
+            .when_some(details, |d, (name, line)| d.child(crate::kit::line::across()).child(
+                div().id("plugin-details").flex_none().px(theme::sp(3.)).py(theme::sp(1.5)).text_size(px(theme::T_MICRO)).text_color(theme::c(theme::FG_2))
+                    .child(div().text_color(theme::c(theme::FG)).child(name))
                     .child(div().child(line))))
     }
 }
@@ -1526,9 +1532,9 @@ impl BrowserPanel {
         // Preview on Click: the headphones, lit blue while on (web PreviewBar).
         let phones = crate::info::tip(square("preview-on-click", "Preview on Click"), if on { "Preview on click is on" } else { "Preview on click is off" })
             .aria_toggled(if on { gpui::Toggled::True } else { gpui::Toggled::False })
-            .when(on, |d| d.bg(theme::ca(theme::ACCENT, 0.15)))
-            .when(!on, |d| d.hover(|s| s.bg(theme::ca(theme::WHITE, 0.06))).active(|s| s.bg(theme::ca(theme::WHITE, 0.12))))
-            .child(icon::glyph(icon::Icon::Headphones, 16).text_color(theme::c(if on { theme::ACCENT } else { theme::FG_2 })))
+            .when(on, |d| d.bg(theme::c(theme::ACCENT_WASH)))
+            .when(!on, |d| d.hover(|s| s.bg(theme::c(theme::HOVER))).active(|s| s.bg(theme::c(theme::PRESSED))))
+            .child(icon::glyph(icon::Icon::Headphones, crate::kit::theme::ICON).text_color(theme::c(if on { theme::ACCENT } else { theme::FG_2 })))
             .on_click(move |_, _, cx| {
                 v1.update(cx, |this, cx| {
                     this.preview_on = !this.preview_on;
@@ -1538,8 +1544,8 @@ impl BrowserPanel {
                 }).ok();
             });
         let play = crate::info::tip(square("preview-play", if playing { "Stop Preview" } else { "Play Preview" }), if playing { "Stop Preview" } else { "Play Preview: plays the picked file or clip, for you only" }).bg(theme::c(theme::FILL_2))
-            .child(icon::glyph(if playing { icon::Icon::StopSm } else { icon::Icon::PlaySm }, 16).text_color(theme::c(theme::FG)))
-            .when(!playing && !has_target, |b| b.opacity(0.4))
+            .child(icon::glyph(if playing { icon::Icon::StopSm } else { icon::Icon::PlaySm }, crate::kit::theme::ICON).text_color(theme::c(theme::FG)))
+            .when(!playing && !has_target, |b| b.opacity(theme::O_DISABLED))
             .when(playing || has_target, |b| b.on_click(move |_, _, cx| {
                 v2.update(cx, |this, cx| { if this.playing.is_some() { this.stop_preview(cx); } else if let Some(t) = target.clone() { this.preview(&t, cx); } }).ok();
             }));
@@ -1554,12 +1560,12 @@ impl BrowserPanel {
             .bg(theme::c(theme::FILL_2))
             // Lighter panels P-e (Leo 2026-12-03): the line over the preview bar debossed, not black.
             .border_t_1()
-            .border_color(crate::kit::groove::clear())
-            .child(crate::kit::groove::edge(crate::kit::groove::Side::Top))
+            .border_color(crate::kit::line::clear())
+            .child(crate::kit::line::edge(crate::kit::line::Side::Top))
             .child(phones)
             .child(play)
             .child(div().flex_1().min_w_0().flex().flex_col().gap(theme::sp(1.))
-                .child(div().text_size(px(theme::T_XS)).text_color(theme::c(if playing || has_target { theme::FG } else { theme::FG_2 })).child(line))
+                .child(div().text_size(px(theme::T_MICRO)).text_color(theme::c(if playing || has_target { theme::FG } else { theme::FG_2 })).child(line))
                 .child(div().h(theme::sp(0.5)).w_full().rounded(px(theme::R1)).bg(theme::c(theme::FILL_2))
                     .child(div().h_full().w(gpui::relative(progress)).bg(theme::c(theme::FG)))))
             .into_any_element()

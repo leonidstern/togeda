@@ -14,6 +14,7 @@ mod native;
 #[cfg(feature = "native")]
 pub(crate) mod native_menus;
 mod draw;
+mod draw_keep;
 pub use draw::{paint_lab_clip, with_lab_look};
 pub(crate) use draw::{paint_loop_corner, text as lab_text, vgroove};
 pub(crate) mod timeline;
@@ -27,6 +28,8 @@ mod proj_shell;
 mod tabs;
 #[cfg(test)]
 mod click_tests;
+#[cfg(test)]
+mod hit_tests;
 #[cfg(test)]
 #[cfg(test)]
 mod canrun_tests;
@@ -96,18 +99,21 @@ pub const TAKE_COPY_BTN: (f32, f32, f32, f32) = (HEADER_W - 96.0, 4.0, 88.0, the
 pub const TAKE_PLAY_BTN: (f32, f32, f32, f32) = (10.0, 4.0, 20.0, theme::H_CTL - 8.0);
 pub const HEADER_W: f32 = theme::W_HEADER; // the web's track headers
 pub const BEATS_PER_BAR: f64 = 4.0;
+/// The quiet words in the drop area between the last track and the pinned returns and Main (Live's).
+pub const DROP_WORDS: &str = "Drop files and plug-ins here";
 pub const ZOOM_NOTCH: f64 = 1.28; // Leo: 1.28x per wheel notch
 pub const MIN_PPB: f64 = 0.05;
 
 /// Everything the painter needs, shared cheaply with the canvas closure.
 pub struct Data {
-    pub project: Project,
+    /// Shared, so laying the rows out again (a track height, take lanes) never copies the clips.
+    pub project: Arc<Project>,
     /// Waveform summaries by file hash; the app's answers arrive after the window is up.
     pub peaks: Arc<Mutex<HashMap<String, Peaks>>>,
     /// Samples read for a deep zoom (past the finest peak), by file hash and chunk.
     pub samples: Arc<Mutex<crate::samples::Samples>>,
     /// Where a clip's audio starts inside its file, in beats (the full reader's `span.o`).
-    pub offsets: HashMap<String, f64>,
+    pub offsets: Arc<HashMap<String, f64>>,
     /// A made-up project: files without peaks draw a made-up waveform (a real project draws a flat line).
     pub synth: bool,
     /// Longest clip per track, so a visible-range search can start from a binary search.
@@ -125,6 +131,8 @@ pub struct Data {
     pub fx: HashMap<String, usize>,
     /// "2 of 4" on a clip's name bar when other sounds are offered for it (sound options), by clip id.
     pub tags: HashMap<String, String>,
+    /// The clip the Detail View shows (the thread, pick 11): its name bar turns inside out.
+    pub open: Mutex<Option<String>>,
 }
 
 /// What the painter adds over the project: the selection and where a drag would drop.
@@ -170,6 +178,8 @@ pub struct Overlay {
     pub main_meter: (f32, f32),
     /// Main's Mono and Bypass checks, lit while on (mixer::Mix, for me only).
     pub checks: (bool, bool),
+    /// The Solo/Cue switch on Cue (G1 of the cue options): S shows a headphone, Main's switch says cue.
+    pub cue_mode: bool,
     /// Main's loudness while the app plays: momentary, short-term, integrated LUFS and true peak (None without the app).
     pub loud: Option<[f64; 4]>,
     /// The picture's cut marks, in beats (yellow lines in the ruler).
@@ -223,11 +233,12 @@ pub struct Overlay {
 #[derive(Clone)]
 pub struct PinOv { pub thread: String, pub row: Option<usize>, pub beat: f64, pub dx: f32, pub color: u32, pub resolved: bool, pub open: bool }
 /// A dot's radius, px.
-pub const PIN_R: f32 = 5.0;
+pub const PIN_R: f32 = crate::kit::theme::P_PIN;
 
-/// A volume or pan box held on a track header: the track, which box, its value (dB or pan) and the pointer's y at the start.
+/// A volume or pan box held on a track header: the track, which box, its value (dB or pan), the pointer's y at the start
+/// and whether it was a double-click (released without a drag, it types: `kit::types_on`).
 #[derive(Clone)]
-struct KnobDrag { id: String, pan: bool, v0: f64, y0: f32, moved: bool }
+struct KnobDrag { id: String, pan: bool, v0: f64, y0: f32, moved: bool, types: bool }
 
 /// A press in the clip launcher: a scene head or a cell; a drag past the launcher puts its clips on the timeline.
 #[derive(Clone)]

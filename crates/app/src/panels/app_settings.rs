@@ -1,13 +1,13 @@
 //! Togeda › Settings… (Cmd+,): the app's one "Togeda Settings" window (web guide 03-togeda-app.md "Settings", the old
 //! app's App.mm showSettings), its own window beside the projects with two tabs as a row of buttons, the chosen one
-//! blue. General: Open at Login, the version and Check for Updates…. Plug-ins: the
+//! blue. General: Open at Login, Theme, the version and Check for Updates…. Plug-ins: the
 //! formats the picker lists, Keep plug-in windows in front, how many were found with Rescan. No Places tab (the browser's Places
 //! went, Leo 2026-12-02). MIDI controllers are the MIDI menu's (Leo 2026-12-02). Short settings
 //! text (Leo 2026-11-10): settings and numbers, a line only where something needs doing.
 use crate::kit::theme::UiType;
 use super::audio::LiveOf;
 use crate::audio::AudioStatus;
-use crate::kit::{theme, Checkbox, Push, Tone};
+use crate::kit::{theme, Checkbox, Push, Select, Tone};
 use gpui::{Context, EventEmitter, FocusHandle, KeyDownEvent, SharedString, Window, div, prelude::*, px};
 use std::rc::Rc;
 use std::time::Duration;
@@ -79,6 +79,13 @@ impl AppSettings {
                 }
             })).child(grey("Togeda starts in the background. Its window doesn't open.")));
         }
+        // Theme (Leo 2026-12-04, "just build a theme thing"): a setting of this Mac, every window redraws in it.
+        let mut themes = Select::new("theme", theme::theme().key).width(160.);
+        for t in theme::THEMES { themes = themes.option(t.key, t.name); }
+        body = body.child(div().flex().items_center().gap(theme::sp(3.)).child("Theme").child(themes.on_change(|key: &SharedString, _, cx| {
+            theme::save_theme(key);
+            cx.refresh_windows();
+        })));
         let mut row = div().flex().items_center().gap(theme::sp(3.))
             .child(match version { Some(v) if !v.is_empty() => format!("Version {v}"), _ => format!("Version {}", env!("CARGO_PKG_VERSION")) });
         if let Some(check) = self.system.check_updates.clone() {
@@ -137,12 +144,10 @@ impl Render for AppSettings {
             .flex()
             .flex_col()
             .gap(theme::sp(4.))
-            .pt(theme::sp(3.))
-            .px(theme::sp(4.))
-            .pb(theme::sp(4.))
-            .bg(theme::c(theme::FILL_1_SOLID))
+            .p(px(theme::INSET_SHEET))
+            .bg(theme::c(theme::FILL_2_SOLID))
             .text_color(theme::c(theme::FG))
-            .text_size(px(theme::T_SM))
+            .text_size(px(theme::T_XS))
             .ui_type()
             .track_focus(&self.focus)
             // Esc closes the window, as Cmd+W.

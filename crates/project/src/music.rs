@@ -106,3 +106,32 @@ pub fn quantize_groove(notes: &[Note], g: &Groove, strength: f64, feel: f64, end
         .collect()
 }
 
+
+// ---------- drums ----------
+
+/// A General MIDI drum's name, as the CLI and the piano roll's drum keys say it (midiOps.ts DRUMS).
+pub fn drum_name(p: i64) -> Option<&'static str> {
+    Some(match p { 35 => "kick 2", 36 => "kick", 37 => "rim", 38 => "snare", 39 => "clap", 40 => "snare 2", 41 => "floor tom", 42 => "hat", 43 => "tom 3", 44 => "pedal hat", 45 => "low tom", 46 => "open hat", 47 => "tom 2", 48 => "tom 2b",
+        49 => "crash", 50 => "tom 1", 51 => "ride", 52 => "china", 53 => "ride bell", 54 => "tambourine", 55 => "splash", 56 => "cowbell", 57 => "crash 2", 62 => "conga high", 64 => "conga low", 70 => "shaker", _ => return None })
+}
+
+/// A drum track (roll pick 7): its role is Drums, its first plug-in is a kit Togeda made, or its name says so
+/// (whole words: "Drums", "Beat", "Kit", "Perc").
+pub fn is_drum_track(t: &crate::types::Track) -> bool {
+    if t.role.as_deref() == Some("drums") || t.fx.first().is_some_and(|f| f.kit) { return true; }
+    let l = t.name.to_lowercase();
+    l.split(|c: char| !c.is_alphanumeric()).any(|w| matches!(w, "drum" | "drums" | "beat" | "beats" | "kit" | "perc" | "percussion"))
+}
+
+#[cfg(test)]
+mod drum_tests {
+    #[test]
+    fn a_track_named_drums_or_with_the_drums_role_is_a_drum_track_and_a_chat_track_is_not() {
+        let t = |name: &str, role: Option<&str>| crate::types::Track { name: name.into(), role: role.map(str::to_string), ..Default::default() };
+        assert!(super::is_drum_track(&t("Drums", None)));
+        assert!(super::is_drum_track(&t("Lead", Some("drums"))));
+        assert!(super::is_drum_track(&t("909 Kit", None)));
+        assert!(!super::is_drum_track(&t("Chat", None)));
+        assert_eq!(super::drum_name(36), Some("kick"));
+    }
+}

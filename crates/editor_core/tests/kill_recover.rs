@@ -100,12 +100,28 @@ fn round(file: &Path, data: &Path, seed: u64, ms: u64) -> Said {
         if line.contains("panicked") || line.contains("FAILED") { panic!("the child failed: {line}"); }
     }
     let until = Instant::now() + Duration::from_millis(ms);
-    while let Ok(line) = rx.recv_timeout(until.saturating_duration_since(Instant::now())) { take(&line, &mut said); }
+    let mut failed = None;
+    while let Ok(line) = rx.recv_timeout(until.saturating_duration_since(Instant::now())) {
+        if line.contains("panicked") || line.contains("FAILED") { failed.get_or_insert(line.clone()); }
+        take(&line, &mut said);
+    }
     unsafe { libc::kill(kid.id() as i32, libc::SIGKILL) };
-    let _ = kid.wait(); // reaped: a zombie still counts as alive to the lock and the crash marker
-    // Lines it wrote before it died still count (they were written after the work they name).
-    while let Ok(line) = rx.recv_timeout(Duration::from_millis(200)) { take(&line, &mut said); }
+    // Reaped: a zombie still counts as alive to the lock and the crash marker. It must have died of the kill: a child
+    // that failed (a Save that panicked) or ended before it would leave the files as they were and pass for nothing.
+    let status = kid.wait().expect("the child is reaped");
+    use std::os::unix::process::ExitStatusExt;
+    // Lines it wrote before it died still count (they were written after the work they name), and a panic there or in
+    // its log (stderr) fails the round even when the kill came before it could exit.
+    while let Ok(line) = rx.recv_timeout(Duration::from_millis(200)) {
+        if line.contains("panicked") || line.contains("FAILED") { failed.get_or_insert(line.clone()); }
+        take(&line, &mut said);
+    }
     let _ = reader.join();
+    let log = std::fs::read_to_string(data.with_file_name("child.log")).unwrap_or_default();
+    if log.contains("panicked") { failed.get_or_insert_with(|| "a panic in its log".into()); }
+    if failed.is_some() || status.signal() != Some(libc::SIGKILL) {
+        panic!("the child failed or ended by itself ({status}) {}: {log}", failed.unwrap_or_default());
+    }
     said
 }
 

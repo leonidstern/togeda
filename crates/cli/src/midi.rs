@@ -44,10 +44,7 @@ pub fn sounding(s: &Song, c: &Clip) -> Vec<(Note, f64, f64)> {
 
 pub const SHOWN: [&str; 12] = ["C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"];
 pub fn pitch_name(p: i64) -> String { format!("{}{}", SHOWN[p.rem_euclid(12) as usize], p.div_euclid(12) - 2) }
-pub fn drum_name(p: i64) -> Option<&'static str> {
-    Some(match p { 35 => "kick 2", 36 => "kick", 37 => "rim", 38 => "snare", 39 => "clap", 40 => "snare 2", 41 => "floor tom", 42 => "hat", 43 => "tom 3", 44 => "pedal hat", 45 => "low tom", 46 => "open hat", 47 => "tom 2", 48 => "tom 2b",
-        49 => "crash", 50 => "tom 1", 51 => "ride", 52 => "china", 53 => "ride bell", 54 => "tambourine", 55 => "splash", 56 => "cowbell", 57 => "crash 2", 62 => "conga high", 64 => "conga low", 70 => "shaker", _ => return None })
-}
+pub use togeda_project::music::drum_name;
 /// midiOps.ts nameOn: a drum's name on a drum track, else the note.
 pub fn name_on(drums: bool, p: i64) -> String { if drums { drum_name(p).map_or_else(|| pitch_name(p), str::to_string) } else { pitch_name(p) } }
 

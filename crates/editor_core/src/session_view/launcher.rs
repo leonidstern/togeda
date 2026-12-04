@@ -80,6 +80,16 @@ impl Launcher {
         for o in self.over.values_mut() { o.to = o.to.min(at); }
         self.version += 1;
     }
+    /// One track plays its arrangement again from `at` (Live's arrangement button on a track); the others keep theirs.
+    pub fn back_track(&mut self, track: &str, at: f64) {
+        self.cut(track, at);
+        match self.over.get_mut(track) {
+            Some(o) if o.from >= at => { self.over.remove(track); }
+            Some(o) => o.to = o.to.min(at),
+            None => {}
+        }
+        self.version += 1;
+    }
     /// The transport stopped: clips stop; the tracks they took over stay off the whole arrangement.
     pub fn stopped(&mut self) {
         self.segs.clear();
@@ -328,5 +338,16 @@ mod tests {
         assert_eq!(uncut(100.0, 200.0, cut(200.0, f64::INFINITY)), vec![(100.0, 200.0)]);
         assert_eq!(uncut(0.0, 1000.0, cut(200.0, 600.0)), vec![(0.0, 200.0), (600.0, 1000.0)]);
         assert!(uncut(300.0, 100.0, cut(200.0, 600.0)).is_empty());
+    }
+
+    #[test]
+    fn one_track_goes_back_to_its_arrangement() {
+        let mut h = Launcher::default();
+        h.launch("a", clip("f", 0.0, 400.0, 400.0), 1000.0);
+        h.launch("b", clip("g", 0.0, 400.0, 400.0), 1000.0);
+        h.back_track("a", 5000.0);
+        assert!(!h.overridden("a") && h.overridden("b") && h.overriding());
+        assert_eq!(h.cuts()["a"].to, 5000.0);
+        assert!(h.state("a", 6000.0).playing.is_none());
     }
 }

@@ -1242,6 +1242,7 @@ NativeEngine::State NativeEngine::take() {
     for (int t = 0; t < n; ++t) st.peaks[std::size_t(t)] = peaks_[t].exchange(0.0f, std::memory_order_relaxed);
     st.peaks[std::size_t(n)] = peaks_[daw::kMaxTracks].exchange(0.0f, std::memory_order_relaxed);
     for (int i = 0; i < 4; ++i) st.loud[i] = loud_[i].load(std::memory_order_relaxed);
+    st.cue = cuePeak_.exchange(0.0f, std::memory_order_relaxed);
     std::lock_guard<std::mutex> l(mutex_);
     st.missing.swap(newlyMissing_);
     return st;
@@ -1274,10 +1275,21 @@ void NativeEngine::render(float* l, float* r, int frames, uint64_t host) DAW_NON
         heardPlaying_.store(transport_.playing ? 1 : 0, std::memory_order_relaxed);
         heardSeq_.store(seq + 2, std::memory_order_release);
     }
+    // Cue Out: the cue pair is made beside Main, frame for frame (takeCue hands it to the output).
+    const bool cueLive = cueLive_.load(std::memory_order_relaxed) != 0;
+    player_.cueL = cueLive ? pflL_ : nullptr;
+    player_.cueR = cueLive ? pflR_ : nullptr;
+    cueFrames_ = std::min(frames, kCueMax);
+    std::fill(cueOutL_, cueOutL_ + cueFrames_, 0.0f);
+    std::fill(cueOutR_, cueOutR_ + cueFrames_, 0.0f);
+    const auto cueAt = [&](int i, float cl, float cr) {
+        if (i < kCueMax) cueOutL_[i] = cl, cueOutR_[i] = cr;
+    };
     // What's left of the last block first.
     while (done < frames && leftAt_ < leftN_) {
         l[done] = leftL_[leftAt_];
         r[done] = leftR_[leftAt_];
+        cueAt(done, leftCL_[leftAt_], leftCR_[leftAt_]);
         ++done;
         ++leftAt_;
     }
@@ -1395,6 +1407,8 @@ void NativeEngine::render(float* l, float* r, int frames, uint64_t host) DAW_NON
         // Straight into the output when a whole block fits, else through the leftover buffer.
         float* outL = want >= B ? l + done : leftL_;
         float* outR = want >= B ? r + done : leftR_;
+        // The cue pair's block (Cue Out): the player's cue bus, then the Click and previews when they go there.
+        float blkCL[B] = {}, blkCR[B] = {};
         // Plug-in tracks: processed audio from their chains, or dry when late.
         // While the streams cue up at play the transport waits, in silence.
         const float* ext[daw::kMaxTracks];
@@ -1510,8 +1524,15 @@ void NativeEngine::render(float* l, float* r, int frames, uint64_t host) DAW_NON
         }
         if (mono_.load(std::memory_order_relaxed))
             for (int i = 0; i < B; ++i) outL[i] = outR[i] = 0.5f * (outL[i] + outR[i]);
-        // Click and Countoff, after everything Main measures and records: the output only.
+        // The cue bus of this block (silent unless played: process() leaves it so when nothing is cued).
+        if (cueLive && played) {
+            std::copy(pflL_, pflL_ + B, blkCL);
+            std::copy(pflR_, pflR_ + B, blkCR);
+            if (player_.cuePeak > cuePeak_.load(std::memory_order_relaxed)) cuePeak_.store(player_.cuePeak, std::memory_order_relaxed);
+        }
+        // Click and Countoff, after everything Main measures and records: the output only (Click to Cue: the cue pair).
         {
+            const bool clickToCue = cueLive && clickCue_.load(std::memory_order_relaxed) != 0;
             daw::ClickHit hits[16];
             int nh = 0;
             if (counting_) {
@@ -1539,17 +1560,22 @@ void NativeEngine::render(float* l, float* r, int frames, uint64_t host) DAW_NON
                 }
             }
             if (nh > 0 || clickVoice_.ringing())
-                clickVoice_.add(outL, outR, B, hits, nh, clickGain_.load(std::memory_order_relaxed),
-                                clickSound_.load(std::memory_order_relaxed), double(rate_));
+                clickVoice_.add(clickToCue ? blkCL : outL, clickToCue ? blkCR : outR, B, hits, nh,
+                                clickGain_.load(std::memory_order_relaxed), clickSound_.load(std::memory_order_relaxed),
+                                double(rate_));
         }
         if (want >= B) {
+            for (int i = 0; i < B; ++i) cueAt(done + i, blkCL[i], blkCR[i]);
             done += B;
         } else {
+            std::copy(blkCL, blkCL + B, leftCL_);
+            std::copy(blkCR, blkCR + B, leftCR_);
             leftN_ = B;
             leftAt_ = 0;
             while (done < frames) {
                 l[done] = leftL_[leftAt_];
                 r[done] = leftR_[leftAt_];
+                cueAt(done, leftCL_[leftAt_], leftCR_[leftAt_]);
                 ++done;
                 ++leftAt_;
             }
@@ -1592,13 +1618,37 @@ void NativeEngine::render(float* l, float* r, int frames, uint64_t host) DAW_NON
     }
     if (const Preview* p = previewCur_) {
         const int64_t n = int64_t(p->l.size());
+        // Preview to Cue: on the cue pair only (while the output plays one), else Main as before.
+        const bool toCue = cueLive && previewCue_.load(std::memory_order_relaxed) != 0;
         for (int i = 0; i < frames && previewAt_ < n; ++i, ++previewAt_) {
             if (previewAt_ < 0) continue;
-            l[i] += kPreviewGain * p->l[std::size_t(previewAt_)];
-            r[i] += kPreviewGain * p->r[std::size_t(previewAt_)];
+            const float pl = kPreviewGain * p->l[std::size_t(previewAt_)], pr = kPreviewGain * p->r[std::size_t(previewAt_)];
+            if (!toCue) {
+                l[i] += pl;
+                r[i] += pr;
+            } else if (i < kCueMax) {
+                cueOutL_[i] += pl;
+                cueOutR_[i] += pr;
+            }
         }
         previewAtOut_.store(previewAt_, std::memory_order_relaxed);
         previewAck_.store(p->gen, std::memory_order_release);
+    }
+}
+
+void NativeEngine::setCue(bool live, bool preview, bool click) {
+    previewCue_.store(preview ? 1 : 0, std::memory_order_relaxed);
+    clickCue_.store(click ? 1 : 0, std::memory_order_relaxed);
+    cueLive_.store(live ? 1 : 0, std::memory_order_release);
+}
+
+void NativeEngine::takeCue(float* l, float* r, int frames) DAW_NONBLOCKING {
+    const int n = std::clamp(std::min(frames, cueFrames_), 0, kCueMax);
+    std::copy(cueOutL_, cueOutL_ + n, l);
+    std::copy(cueOutR_, cueOutR_ + n, r);
+    if (frames > n) {
+        std::fill(l + n, l + frames, 0.0f);
+        std::fill(r + n, r + frames, 0.0f);
     }
 }
 

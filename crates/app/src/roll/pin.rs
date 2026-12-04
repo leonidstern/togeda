@@ -10,11 +10,13 @@ pub struct PinAt {
     child: AnyElement,
     h: f32,
     top: Box<dyn Fn(f32) -> f32>,
+    shown: bool,
 }
 
-/// `child`, `h` px tall and the roll's width, with its top at `top(roll height)`.
+/// `child`, `h` px tall and the roll's width, with its top at `top(roll height)`; a top of NaN leaves it out this frame
+/// (the lane corner's field while the lanes are closed or too short for it).
 pub fn pin_at(child: impl IntoElement, h: f32, top: impl Fn(f32) -> f32 + 'static) -> PinAt {
-    PinAt { child: child.into_any_element(), h, top: Box::new(top) }
+    PinAt { child: child.into_any_element(), h, top: Box::new(top), shown: false }
 }
 
 impl Element for PinAt {
@@ -34,10 +36,12 @@ impl Element for PinAt {
     }
     fn prepaint(&mut self, _: Option<&GlobalElementId>, _: Option<&gpui::InspectorElementId>, b: Bounds<Pixels>, _: &mut (), window: &mut Window, cx: &mut App) {
         let top = (self.top)(f32::from(b.size.height));
+        self.shown = !top.is_nan();
+        if !self.shown { return; }
         let space = size(AvailableSpace::Definite(b.size.width), AvailableSpace::Definite(px(self.h)));
         self.child.prepaint_as_root(point(b.origin.x, b.origin.y + px(top)), space, window, cx);
     }
     fn paint(&mut self, _: Option<&GlobalElementId>, _: Option<&gpui::InspectorElementId>, _: Bounds<Pixels>, _: &mut (), _: &mut (), window: &mut Window, cx: &mut App) {
-        self.child.paint(window, cx);
+        if self.shown { self.child.paint(window, cx); }
     }
 }

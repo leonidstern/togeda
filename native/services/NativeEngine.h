@@ -136,6 +136,7 @@ public:
         // Main's loudness while playing (daw::LiveLoudness): momentary, short-term,
         // integrated (LUFS) and true peak (dBTP); -inf before there is any.
         double loud[4] = {-INFINITY, -INFINITY, -INFINITY, -INFINITY};
+        float cue = 0.0f;  // the cue bus's peak since the last take (after the cue volume), 0 with no cue on
     };
     State take();
     // Plug-in returns that weren't back in time since play started, summed over
@@ -217,6 +218,13 @@ public:
     void preview(std::shared_ptr<Preview> p);
     // Frames of the preview heard so far (before its start: negative).
     int64_t previewAt() const { return previewAtOut_.load(std::memory_order_relaxed); }
+
+    // ---- Cue Out (Leo 2026-12-04, G1 and G3 of the cue options; daw/player.h "Cue", EB-R11) ----
+    // Main thread: whether the output plays a cue pair now (`live`), and whether the browser's previews and the Click
+    // go to it instead of Main (Preview to Cue, Click to Cue; only while `live`).
+    void setCue(bool live, bool preview, bool click);
+    // The output's thread, right after render(): the cue pair for the frames render just made (silent when no cue).
+    void takeCue(float* l, float* r, int frames) DAW_NONBLOCKING;
 
 private:
     // ---- Preview: the audio thread plays previewWant_ (one object for a whole cycle); an older one is freed on the
@@ -480,6 +488,15 @@ private:
     // A block of 128 rendered ahead when the output asks for frames that aren't a multiple of it.
     float leftL_[daw::Player::kMaxBlock] = {}, leftR_[daw::Player::kMaxBlock] = {};
     int leftN_ = 0, leftAt_ = 0;
+    // Cue Out: the player's cue bus for a block, the cue pair render made for this cycle (takeCue hands it out) and
+    // its leftover of the last block, as leftL_ for Main.
+    static constexpr int kCueMax = 8192;
+    float pflL_[daw::Player::kMaxBlock] = {}, pflR_[daw::Player::kMaxBlock] = {};
+    float cueOutL_[kCueMax] = {}, cueOutR_[kCueMax] = {};
+    float leftCL_[daw::Player::kMaxBlock] = {}, leftCR_[daw::Player::kMaxBlock] = {};
+    int cueFrames_ = 0;
+    std::atomic<int> cueLive_{0}, previewCue_{0}, clickCue_{0};
+    std::atomic<float> cuePeak_{0.0f};
 
     // ---- Live warp streams (daw/stream.h, part 3) ----
     // A warped clip whose render isn't made here yet (just edited, or the song

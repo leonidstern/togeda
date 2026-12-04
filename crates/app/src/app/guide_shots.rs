@@ -238,23 +238,28 @@ fn none(_: &mut Prep) -> Result<()> { Ok(()) }
 /// The `guide-shots` binary.
 pub fn guide_shots() -> Result<()> {
     let args: Vec<String> = std::env::args().skip(1).collect();
-    let (mut out, mut only, mut full, mut list, mut lab) = (PathBuf::from("docs/guide/images"), None::<Vec<String>>, false, false, false);
+    let (mut out, mut only, mut full, mut list, mut lab, mut roll) = (PathBuf::from("docs/guide/images"), None::<Vec<String>>, false, false, false, false);
+    if let Ok(t) = std::env::var("TOGEDA_THEME") { crate::kit::theme::set_theme(&t); }
     let mut it = args.iter();
     while let Some(a) = it.next() {
         match a.as_str() {
             "--out" => out = it.next().map(PathBuf::from).unwrap_or(out),
+            // Pictures in a theme (design/tokens.json `themes`).
+            "--theme" => crate::kit::theme::set_theme(it.next().map_or("", String::as_str)),
             "--only" => only = it.next().map(|s| s.split(',').map(str::to_string).collect()),
             "--full" => full = true,
             "--list" => list = true,
             // The browser's states for a labit page, not the guide's pictures.
             "--lab" => lab = true,
+            // The piano roll's, Clip View's and headers' states for a labit page.
+            "--lab-roll" => roll = true,
             _ => {
                 println!("guide-shots [--out docs/guide/images] [--only name,name] [--full] [--list]");
                 return Ok(());
             }
         }
     }
-    let shots = if lab { lab_shots() } else { shots() };
+    let shots = if roll { roll_shots() } else if lab { lab_shots() } else { shots() };
     if list {
         for s in &shots { println!("{}.png  {}", s.name, s.what); }
         println!("togeda-settings.png  Togeda Settings on its Plug-ins tab (its own window)");
@@ -322,7 +327,7 @@ fn mac_status() -> editor_core::audio::AudioStatus {
     let uad = HwDevice { id: "uad".into(), name: "Apollo Twin".into(), ins: 10, outs: 6, buffer: Some(256) };
     editor_core::audio::AudioStatus {
         out: Some(applink::msg::NativeOutInfo { buffer: 256, min: 32, max: 4096, rate: 48000.0, device_ms: 1.4, device: "Mac Studio Speakers".into(),
-            can_exclusive: None, exclusive: None, note: None, uid: "spk".into(), picked: String::new(),
+            can_exclusive: None, exclusive: None, note: None, uid: "spk".into(), picked: String::new(), channels: 2, cue_pair: 0,
             devices: vec![OutDevice { uid: "spk".into(), name: "Mac Studio Speakers".into() }, OutDevice { uid: "uad".into(), name: "Apollo Twin".into() }] }),
         plugins: 214,
         hardware: Some(Hardware { devices: vec![uad.clone()], picked: "uad".into(), open: true, device: Some(uad), round_trip: Some(298.0), measured: true, ..Default::default() }),
@@ -338,6 +343,24 @@ fn audio_tab(sh: &mut Shooter, tab: crate::panels::audio::Tab) -> Result<()> {
     Ok(())
 }
 fn audio_out(sh: &mut Shooter, _: &Ids) -> Result<()> { audio_tab(sh, crate::panels::audio::Tab::Output) }
+/// Cue Out (Leo 2026-12-04, G1 + G3 of the cue options): the Apollo Twin picked (6 outputs), Cue Out on 3/4 and
+/// Preview to Cue ticked.
+fn audio_cue(sh: &mut Shooter, _: &Ids) -> Result<()> {
+    editor_core::audio::save_cue_pair(1);
+    editor_core::audio::save_preview_to_cue(true);
+    editor_core::audio::save_click_to_cue(false);
+    let mut st = mac_status();
+    if let Some(o) = st.out.as_mut() { o.device = "Apollo Twin".into(); o.uid = "uad".into(); o.picked = "uad".into(); o.channels = 6; o.cue_pair = 1; o.device_ms = 2.1; }
+    sh.command("ShowAudio")?;
+    sh.with_audio_menu(move |m, cx| { m.show_status(st, cx); m.set_tab(crate::panels::audio::Tab::Output, cx); })?;
+    Ok(())
+}
+/// Cue mode in the mixer (G1): the Solo/Cue switch on cue, the Vocals cued, the Cue volume at -6 dB.
+fn cue_on(sh: &mut Shooter, ids: &Ids) -> Result<()> {
+    let v = ids.track("Vocals");
+    sh.with_timeline(move |t, cx| t.mix.update(cx, |m, cx| { m.set_cue_mode(true, cx); m.cue.insert(v); m.cue_db = -6.0; cx.notify(); }))?;
+    Ok(())
+}
 fn audio_in(sh: &mut Shooter, _: &Ids) -> Result<()> { audio_tab(sh, crate::panels::audio::Tab::Input) }
 /// The MIDI menu, two controllers connected.
 fn midi_menu(sh: &mut Shooter) -> Result<()> {
@@ -526,7 +549,51 @@ fn version_setup(p: &mut Prep) -> Result<()> {
 
 /// A return, and a scene from each section.
 fn session_setup(p: &mut Prep) -> Result<()> {
-    p.edit("anna", |d, _| { d.ed.add_return("Return"); d.ed.scenes_from_sections(); })
+    // Two returns, so every track strip shows a send knob for each (Leo 2026-12-04, pin 62).
+    // A MIDI track with its instrument and MIDI clips, so its strip shows how a MIDI track's differs (pin 68).
+    p.edit("anna", |d, _| {
+        d.ed.add_return("Reverb");
+        d.ed.add_return("Delay");
+        d.ed.scenes_from_sections();
+        let synth = d.ed.add_midi_track("Synth", Some(6), None);
+        d.ed.add_fx(&synth, &NewFx { inst: true, ..fx("synthx0", "Diva", "u-he") }, true);
+        let scenes: Vec<String> = d.ed.song().session.scenes.iter().map(|s| s.id.clone()).collect();
+        for (i, name) in [(1, "Arp"), (2, "Pad"), (3, "Arp")] {
+            if let Some(sc) = scenes.get(i) { d.ed.add_slot_midi(&synth, sc, BAR * 2.0, name, &[], None, true); }
+        }
+        // A MIDI track with no instrument yet: its strip shows the "+ instrument" pill (Leo 2026-12-04, pin 68 follow-up).
+        let bare = d.ed.add_midi_track("MIDI 2", Some(7), None);
+        if let Some(sc) = scenes.get(2) { d.ed.add_slot_midi(&bare, sc, BAR * 2.0, "Bass", &[], None, true); }
+        // Its strip's last note played, as after a pass (shots don't play): C3 at 96 (Leo 2026-12-04, pin 101).
+        crate::session_view::heard_note(&bare, 60, 96);
+    })
+}
+
+
+/// A project like Leo's (Leo 2026-12-04, "find a reason its different from screens"): eleven MIDI tracks, each with
+/// Omnisphere as its instrument, no returns, real volumes and a pan, the first muted, the mixer at his height (prefs
+/// `sessionMixer` 316) and Paper's window size, so the real-window pictures draw what his window draws.
+fn leo_setup(p: &mut Prep) -> Result<()> {
+    crate::prefs::set("sessionMixer", serde_json::json!(316.0));
+    p.edit("anna", |d, ids| {
+        for (_, id) in &ids.tracks { d.ed.delete_track(id); }
+        let song = d.ed.song();
+        for r in song.returns.iter().map(|r| r.id.clone()).collect::<Vec<_>>() { d.ed.delete_track(&r); }
+        let vols = [-9.4, -16.2, -10.3, -12.0, -11.1, -34.0, -4.2, -7.3, -7.5, -11.9, -12.4];
+        let mut after: Option<String> = None;
+        for (i, name) in ["Synth", "Pad", "Sub", "Riser", "Impact", "Chord", "Kick", "Snare", "Hat", "Open Hat", "Ride"].into_iter().enumerate() {
+            let t = d.ed.add_midi_track(name, Some(project::KEPT[i % project::KEPT.len()]), after.as_deref());
+            d.ed.add_fx(&t, &NewFx { inst: true, ..fx(&format!("omni{i}"), "Omnisphere", "Spectrasonics") }, true);
+            d.ed.set_track(&t, project::edit::TrackFields { volume_db: Some(vols[i]), pan: if i == 7 { Some(-0.16) } else { None }, mute: (i == 0).then_some(true), ..Default::default() });
+            after = Some(t);
+        }
+    })
+}
+
+/// Session View's setup with four returns (a project's most), so the sends box shows two rows (Leo 2026-12-04, pin 108).
+fn four_returns_setup(p: &mut Prep) -> Result<()> {
+    session_setup(p)?;
+    p.edit("anna", |d, _| { for n in ["Plate", "Hall"] { d.ed.add_return(n); } })
 }
 
 /// Projects in Music › Togeda beside the open one, for the Projects list.
@@ -639,6 +706,21 @@ fn midi_setup(p: &mut Prep) -> Result<()> {
     })
 }
 
+/// Leo's C3 row (2026-12-04): short notes each starting inside the last, a long one under them, one selected.
+fn overlap_setup(p: &mut Prep) -> Result<()> {
+    p.edit("anna", |d, ids| {
+        for t in ["Bass", "Keys", "Vocals", "Guitar"] { d.ed.delete_track(&ids.track(t)); }
+        let drums = ids.track("Drums");
+        let bass = d.ed.add_midi_track("Bass", Some(1), Some(&drums));
+        let q = PPQ;
+        let mut notes: Vec<(i64, f64, f64, i64)> = (0..24).map(|i| (60, i as f64 * q * 0.3, q * 0.7, 70 + (i % 5) * 10)).collect();
+        notes.push((60, 8.0 * q, 6.0 * q, 100));
+        notes.extend((0..6).map(|i| (60, 9.0 * q + i as f64 * q / 2.0, q / 4.0, 90)));
+        notes.extend([(64, 0.0, 2.0 * q, 90), (64, q, 2.0 * q, 60), (67, 2.0 * q, q, 110)]);
+        d.ed.add_midi_clip(&bass, bar(5.0), 4.0 * BAR, Some("Bass line"), &notes, None, true);
+    })
+}
+
 /// The Bass cut at bar 9 with a crossfade across the edit.
 fn crossfade_setup(p: &mut Prep) -> Result<()> {
     p.edit("anna", |d, ids| {
@@ -698,12 +780,30 @@ fn lab_shots() -> Vec<Shot> {
     ]
 }
 
+/// The piano roll's and Detail View's states (`--lab-roll`), on the MIDI Night Drive at 1440x900.
+fn roll_shots() -> Vec<Shot> {
+    let r = |name: &'static str, what: &'static str, steps: &'static [&'static str]| shot(name, what, None, steps).setup(midi_setup).size(1440.0, 900.0);
+    vec![
+        r("r01-chords", "Chords in the piano roll", &["do:FitProject", "click:700,420", "move:700,880"]),
+        r("r02-selected", "All notes selected", &["do:FitProject", "click:700,420", "click:900,700", "key:cmd-a", "move:700,880"]),
+        r("r03-notes-panel", "The Notes panel open beside the roll, notes selected", &["do:FitProject", "click:700,420", "click:900,700", "key:cmd-a", "click:1042,583", "move:700,880"]),
+        r("r04-tools-panel", "The Tools panel (Quantize)", &["do:FitProject", "click:700,420", "click:1089,583", "move:700,880"]),
+        r("r05-chance", "The Chance lane", &["do:FitProject", "click:700,420", "click:367,813", "move:700,880"]),
+        r("r07-short", "A short Detail View", &["do:FitProject", "click:700,420", "drag:1000,572,1000,740", "move:700,880"]),
+        r("r08-bass", "A bass line", &["do:FitProject", "click:700,300", "move:700,880"]),
+        r("r09-kick", "A kick build (drum notes)", &["do:FitProject", "click:835,200", "move:700,880"]),
+    ]
+}
+
 fn shots() -> Vec<Shot> {
     // Points in the 1440x860 window with Night Drive open: the browser 0-280, headers 280-540, lanes from 540 (a bar
     // is 48 points from bar 1 at 545), the ruler at 121; rows: Drums 148-226, Bass 230-308, Keys 312-370, Vocals
     // 374-455, Main 460-530; the Detail View from 533. `click:27,25` hides the browser (the lanes then start at 260).
     vec![
-        shot("arrangement", "Arrangement View, the Bass clip selected", None, &["click:900,240", "move:1100,700"]),
+        shot("arrangement", "Arrangement View, the Bass clip selected", None, &["click:900,240", "move:1100,700"]).after(|sh, _| some_plugins(sh)),
+        // Leo's window (2560 x 1313 on his Mac Studio) and a project like his: lab pictures at the real size (2026-12-04).
+        shot("real-arrangement", "Leo's window: eleven Omnisphere tracks in Arrangement", None, &["move:1300,1200"]).setup(leo_setup).size(2560.0, 1313.0).after(|sh, _| some_plugins(sh)),
+        shot("real-session", "Leo's window: eleven Omnisphere tracks in Session View", None, &["do:ToggleSessionView", "move:1300,1200"]).setup(leo_setup).size(2560.0, 1313.0).after(|sh, _| some_plugins(sh)),
         shot("browser-plugins", "The browser's plug-ins, Audio Effects picked in Kind", Some((0.0, 52.0)), &["move:700,820"]).crop(560, 1300).after(browser_plugins),
         shot("device-new", "Devices in the browser and a blank New Device on the Bass, its words typed", None, &["click:310,240", "move:700,820"]).after(device_new),
         shot("device-change", "A device on the Bass with Change with Claude's chat beside it, the change typed", None, &["click:310,240", "move:700,820"]).after(device_change),
@@ -711,7 +811,7 @@ fn shots() -> Vec<Shot> {
         shot("browser-sounds", "Diva's presets inside the browser's list", Some((0.0, 52.0)), &["move:700,820"]).crop(560, 1300).after(browser_sounds),
         shot("inserts", "Track headers: Drums made taller lists its plug-ins and Input", Some((280.0, 104.0)), &["drag:420,189,420,266", "move:700,700"]),
         shot("clip-view", "Clip View of the Bass clip", Some((0.0, 533.0)), &["click:27,25", "click:800,240", "move:1100,400"]),
-        shot("export", "Export over the Drums clip", None, &["click:700,180", "do:Export", "move:700,700"]),
+        shot("export", "Export over the Drums clip", None, &["click:700,180", "do:Export", "move:700,700"]).after(|sh, _| some_plugins(sh)),
         shot("comments", "Comments: Ben's pin on the Bass with its card open, the Chat", None, &["do:ShowComments", "click:809,236", "move:700,820"]).setup(comments_setup),
         shot("agent-chat", "Anna's ask, Claude's one message with Listen, Before and Revert, and its answer", Some((1145.0, 55.0)), &["do:ShowComments", "move:700,820"]).crop(590, 970).setup(agent_chat_setup),
         shot("new-comment", "New Comment with the Bass clip selected: the box at the Chat's foot", Some((880.0, 380.0)), &["click:900,240", "do:ShowComments"]).after(|sh, _| {
@@ -720,7 +820,8 @@ fn shots() -> Vec<Shot> {
             sh.shot()?;
             sh.type_text("Could we double this bass line an octave up?")
         }),
-        shot("session-view", "Session View with a return and scenes from the sections", Some((0.0, 0.0)), &["do:ToggleSessionView", "move:700,820"]).setup(session_setup),
+        shot("session-view", "Session View with two returns and scenes from the sections", Some((0.0, 0.0)), &["do:ToggleSessionView", "move:700,820"]).setup(session_setup).after(|sh, _| some_plugins(sh)),
+        shot("session-sends", "Session View with four returns, the most a project has", Some((0.0, 0.0)), &["do:ToggleSessionView", "move:700,820"]).crop(2880, 1160).setup(four_returns_setup).after(|sh, _| some_plugins(sh)),
         shot("mixer", "Session View's mixer strips", Some((280.0, 238.0)), &["do:ToggleSessionView", "move:700,820"]).setup(session_setup),
         shot("undo-history", "Undo History after edits on the Bass, two undone", None,
             &["click:900,240", "do:Duplicate", "do:NudgeRight", "do:NudgeRight", "do:MuteClip", "do:Undo", "do:Undo", "do:ShowUndoHistory", "move:1300,200"]),
@@ -733,23 +834,23 @@ fn shots() -> Vec<Shot> {
         shot("update-bar", "The update bar", Some((0.0, 8.0)), &["update:ready"]),
         shot("app-alternatives", "The Alternatives window with Main and Claude cut", Some((508.0, 325.0)), &["do:Alternatives"]).crop(848, 416).setup(|p| p.edit("anna", |d, _| { let _ = editor_core::alternatives::create(d, "Claude cut"); })),
         shot("overview", "The overview", Some((540.0, 52.0)), &[]).crop(1800, 76),
-        shot("fades-dialog", "The Fades dialog", Some((950.0, 150.0)), &["click:900,240", "do:FadesDialog"]),
+        shot("fades-dialog", "The Fades dialog", Some((960.0, 100.0)), &["click:900,240", "do:FadesDialog"]),
         shot("quantize-audio", "Quantize Audio on the Drums", None, &["click:700,180", "do:QuantizeAudio"]),
         shot("clip-gain-steps", "Clip View's Gain with its steps", Some((280.0, 575.0)), &["click:900,240"]),
         shot("inactive-track", "An inactive Drums track", Some((0.0, 140.0)), &["click:315,158", "do:MakeInactive", "move:700,820"]),
         shot("warping", "Warp in the Clip View", Some((0.0, 533.0)), &["click:27,25", "click:900,340"]),
         shot("tracks-selected", "Three tracks selected", Some((0.0, 72.0)), &["click:500,215", "shift:500,297", "shift:500,362", "move:700,820"]),
-        shot("main-checks", "Main with Mono, Bypass and loudness", Some((280.0, 460.0)), &[]),
+        shot("main-checks", "Main with Mono, Bypass, the solo/cue switch and loudness", Some((280.0, 452.0)), &[]),
         shot("group-tracks", "A group track, open", Some((0.0, 72.0)), &["click:315,158", "shift:310,240", "do:GroupTracks", "move:700,820"]),
         shot("range", "A range over Bass and Keys", Some((0.0, 60.0)), &["drag:1000,260,1200,330"]),
         shot("process-clip", "The Clip FX column in the Clip View", None, &["click:900,240", "move:1100,700"]),
         shot("export-plugins", "Export: Plug-ins Printed or Left Out", Some((330.0, 100.0)), &["click:700,180", "do:Export", "move:700,820"]),
-        shot("aaf-export", "Export as AAF", Some((330.0, 280.0)), &["click:700,180", "do:Export", "click:663,165", "move:700,820"]),
+        shot("aaf-export", "Export as AAF", Some((330.0, 280.0)), &["click:700,180", "do:Export", "click:663,199", "move:700,820"]),
         shot("midi-map", "MIDI Map Mode: the controls tinted, the Mapping Browser in the browser's place", None, &["move:700,820"]).live(midi_map),
         shot("midi-menu", "The MIDI menu: two controllers with Use and Feedback, the Launchkey sending", Some((1006.0, 664.0)), &[]).live(midi_controllers).crop(852, 340),
         shot("clip-launcher", "The clip launcher beside the timeline", Some((280.0, 60.0)), &["do:ShowClipLauncher"]).setup(session_setup),
         shot("rack", "Track View of the Vocals with a rack", Some((0.0, 533.0)), &["click:27,25", "click:55,387"]).setup(rack_setup),
-        shot("card-auto", "An EQ's card in Auto: its curve, the picked band's knobs, its output", Some((280.0, 486.0)), &["move:1100,400"]).setup(eq_setup).after(pick_drums).crop(1100, 688),
+        shot("card-auto", "An EQ's card in Auto: its curve in a block with the picked band's rows, the other bands beside it", Some((280.0, 486.0)), &["move:1100,400"]).setup(eq_setup).after(pick_drums).crop(1100, 688),
         shot("card-look-menu", "The Look menu opened from the foot of a compressor with a look of your own", Some((280.0, 486.0)), &["move:1100,400"]).setup(mine_setup).after(look_list).crop(1300, 688),
         shot("card-claude-look", "Claude's look playing on a card: Back or Keep", Some((280.0, 486.0)), &["move:1100,400"]).setup(comp_setup).after(claude_look).crop(1100, 688),
         shot("card-edit-look", "Edit Look: the unit grid, a slot picked, the tray", Some((280.0, 486.0)), &["move:1100,400"]).setup(mine_setup).after(edit_look).crop(1300, 688),
@@ -761,13 +862,17 @@ fn shots() -> Vec<Shot> {
         shot("section-notes", "Togeda Notes on the sections, the Chorus locked from Claude", Some((0.0, 0.0)), &["do:FitProject", "move:700,820"]).crop(2880, 760).setup(section_notes_setup),
         shot("section-menu", "A section's menu: Edit Togeda Note…, Lock from Claude", Some((540.0, 95.0)), &["do:FitProject", "right:700,166"]).crop(1000, 800).setup(section_notes_setup),
         shot("automation", "Automation on the tracks", None, &["do:FitProject", "key:a", "move:700,820"]).setup(auto_setup),
-        shot("piano-roll", "A bass line in the piano roll", None, &["do:FitProject", "click:700,350", "move:700,880"]).setup(midi_setup).size(1440.0, 900.0),
+        shot("piano-roll", "A bass line in the piano roll", None, &["do:FitProject", "click:700,350", "move:700,880"]).setup(midi_setup).size(1440.0, 900.0).after(|sh, _| some_plugins(sh)),
+        shot("piano-roll-overlap", "Overlapping notes on one row: each its own part, names never piled", None, &["do:FitProject", "click:700,225", "move:700,880"]).setup(overlap_setup).size(1440.0, 900.0),
         shot("piano-roll-tall", "The piano roll made taller by dragging the Detail View's top edge up", None, &["do:FitProject", "click:700,350", "drag:1000,572,1000,330", "move:700,880"]).setup(midi_setup).size(1440.0, 900.0),
         shot("midi-clips", "MIDI clips on the timeline", Some((280.0, 140.0)), &["do:FitProject"]).setup(midi_setup),
         shot("mix-groups", "A mix group and a VCA", Some((280.0, 90.0)), &["move:700,820"]).setup(mix_setup),
         shot("vca-strip", "A VCA's strip in Session View", Some((560.0, 60.0)), &["do:ToggleSessionView", "move:700,820"]).setup(mix_setup),
         shot("group-closed", "A group track, closed", Some((0.0, 72.0)), &["move:700,820"]).setup(group_closed_setup),
         shot("audio-menu", "The Audio menu's Output tab: Output Device, Engine Rate at 48 kHz, Buffer Size, latency", Some((1090.0, 466.0)), &[]).live(audio_out).crop(684, 736),
+        shot("audio-cue", "The Audio menu's Output tab with Cue Out on outputs 3/4 of an Apollo Twin, Preview to Cue ticked", Some((1090.0, 466.0)), &[]).live(audio_cue).crop(684, 736),
+        shot("cue-mixer", "Session View's mixer in Cue mode: the S buttons are headphones, the Vocals cued, Main's switch on cue", Some((280.0, 238.0)), &["do:ToggleSessionView", "move:700,820"]).setup(session_setup).live(cue_on).crop(2320, 600),
+        shot("cue-main", "Main's strip in Cue mode: the solo/cue switch and the Cue volume", Some((1300.0, 238.0)), &["do:ToggleSessionView", "move:700,820"]).setup(session_setup).live(cue_on).crop(280, 600),
         shot("audio-input", "The Audio menu's Input tab: the interface, Calibrate, Input Monitoring", Some((1090.0, 494.0)), &[]).live(audio_in).crop(684, 680),
         shot("picture-track", "The picture track at the top with its window", None, &["do:ShowPictureWindow", "settle:1500", "move:700,820"]).setup(picture_setup),
         shot("picture-header", "The picture track's header and filmstrip", Some((280.0, 120.0)), &["settle:1500", "move:700,820"]).crop(1240, 336).setup(picture_setup),

@@ -34,10 +34,11 @@ pub fn bind_keys(cx: &mut App) {
     ]);
 }
 
-/// The ring a control shows while the keyboard is on it: 1 px of the accent just outside its edge, drawn as a
-/// shadow so nothing moves.
+/// The ring a control shows while the keyboard is on it: a 1 px accent rim on its edge, drawn as an inset shadow so
+/// nothing moves. Inset (the States page, 2026-12-04): a shadow outside the edge sits behind the control, and a
+/// translucent control (a Push's grey, a Seg, a list row) showed it as a blue fill instead of a ring.
 pub fn ring() -> Vec<BoxShadow> {
-    vec![BoxShadow { color: theme::c(theme::ACCENT), offset: point(px(0.), px(0.)), blur_radius: px(0.), spread_radius: px(1.), inset: false }]
+    vec![BoxShadow { color: theme::c(theme::ACCENT), offset: point(px(0.), px(0.)), blur_radius: px(0.), spread_radius: px(1.), inset: true }]
 }
 
 /// A focus handle a stateless control keeps between frames, under its own id.

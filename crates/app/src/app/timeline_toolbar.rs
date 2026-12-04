@@ -14,7 +14,7 @@ use crate::{edit, info, timefmt};
 use gpui::{prelude::*, px, AnyElement, Context, Entity, Window};
 use project::PPQ;
 
-/// A toolbar display that types: a click turns it into a text field in place.
+/// A toolbar display that types: a double-click (`kit::types_on`) turns it into a text field in place.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Field { Position, Bpm, Sig, LoopStart, LoopLen }
 
@@ -118,13 +118,19 @@ impl Timeline {
     /// = and -: round the playhead while it is in view, else round the middle of the view.
     pub(super) fn zoom_key(&mut self, factor: f64, cx: &mut Context<Self>) {
         let z = self.zoom_now();
+        self.tb.hist.note(z);
+        let n = self.key_zoom(factor);
+        self.show_zoom(n, cx);
+    }
+    /// Where = (factor above 1) or - would take the view, without going there (the filmstrip reads those pictures
+    /// ahead while idle).
+    pub(super) fn key_zoom(&self, factor: f64) -> Zoom {
+        let z = self.zoom_now();
         let span = self.lanes_width() / z.ppb;
         let p = self.position();
         let anchor = if (z.x_beats..=z.x_beats + span).contains(&p) { p } else { z.x_beats + span / 2.0 };
-        self.tb.hist.note(z);
         let n = nav::zoom_at(z, nav::anchor_on_project(anchor, self.end_of_project()), factor, MIN_PPB, self.max_ppb());
-        let n = nav::limit(n, self.end_of_project(), self.lanes_width(), MIN_PPB, self.max_ppb());
-        self.show_zoom(n, cx);
+        nav::limit(n, self.end_of_project(), self.lanes_width(), MIN_PPB, self.max_ppb())
     }
     pub(super) fn fit_project_in_window(&mut self, cx: &mut Context<Self>) {
         let z = self.zoom_now();
@@ -246,8 +252,8 @@ impl Timeline {
     fn tb_value(&self, f: Field, cx: &gpui::App) -> String { self.tb_text(f, cx).trim_end_matches(" BPM").to_string() }
     pub(super) fn tb_open(&mut self, f: Field, window: &mut Window, cx: &mut Context<Self>) {
         let (label, value) = (match f { Field::Position => "Position", Field::Bpm => "Tempo in BPM", Field::Sig => "Signature, as 7/8", Field::LoopStart => "Loop start", Field::LoopLen => "Loop length" }, self.tb_value(f, cx));
-        let size = match f { Field::Position => theme::T_TITLE, Field::Bpm | Field::Sig => theme::T_BASE, _ => theme::T_SM };
-        let field = cx.new(|cx| { let mut t = TextField::new(label, cx); t.inline(size, 24.0, true); t.digits = true; t.set_text(value, cx); t.select_whole(cx); t });
+        let size = theme::T_XS; // the toolbar's numbers are 11 pt, typed or not (Leo 2026-12-04)
+        let field = cx.new(|cx| { let mut t = TextField::new(label, cx); t.inline(size, 24.0); t.digits = true; t.set_text(value, cx); t.select_whole(cx); t });
         self._subs.push(cx.subscribe(&field, move |this: &mut Self, _, ev: &FieldEvent, cx| {
             match ev {
                 FieldEvent::Submit(s) => { this.tb.edit = None; this.tb_apply(f, s, cx); }
@@ -324,8 +330,8 @@ impl Timeline {
             // The centre loses the loop fields at 4; both views reserve the same room, so Tab never moves the position.
             let centre = 116.0 + if fold < 4 { 148.0 } else { 44.0 } + 250.0 + if picture { 130.0 } else { 0.0 } + 16.0;
             let half = (w - pad_l - 24.0 - centre) / 2.0;
-            let left = 32.0 + 72.0f32.max(name_w.min(half - 130.0)) + if fold < 1 { 200.0 } else if fold < 2 { 140.0 } else { 70.0 } + 24.0;
-            let right = if fold < 3 || !more { 196.0 } else { 120.0 + 50.0 } + if picture { 90.0 } else { 0.0 } + 16.0;
+            let left = 32.0 + 72.0f32.max(name_w.min(half - 130.0)) + 24.0;
+            let right = if fold < 1 { 200.0 } else if fold < 2 { 140.0 } else { 70.0 } + if fold < 3 || !more { 196.0 } else { 120.0 + 50.0 } + if picture { 90.0 } else { 0.0 } + 16.0;
             left.max(right) <= half
         };
         let fold = [0usize, 1, 2, 3, 4, 6].into_iter().find(|f| need(*f)).unwrap_or(6);
@@ -336,59 +342,23 @@ impl Timeline {
         // ---- left
         let mut left = gpui::div().flex_1().flex_basis(gpui::relative(0.)).min_w_0().overflow_hidden().flex().items_center().gap(gap)
             .child(info::tip(
-                gpui::div().id("sidebar-toggle").flex_none().flex().items_center().justify_center().w(theme::sp(8.)).h(px(theme::H_CTL)).rounded(px(theme::R2))
-                    .hover(|s| s.bg(theme::ca(theme::WHITE, 0.06))).active(|s| s.bg(theme::ca(theme::WHITE, 0.12)))
-                    .child(icon::glyph(Icon::Sidebar, 20).text_color(theme::c(if self.browser_open { theme::FG } else { theme::FG_2 })))
+                gpui::div().id("sidebar-toggle").flex_none().flex().items_center().justify_center().w(theme::sp(6.)).h(px(theme::H_CTL)).rounded(px(theme::R2))
+                    .hover(|s| s.bg(theme::c(theme::HOVER))).active(|s| s.bg(theme::c(theme::PRESSED)))
+                    .child(icon::glyph(Icon::Sidebar, crate::kit::theme::ICON_LG).text_color(theme::c(if self.browser_open { theme::FG } else { theme::FG_2 })))
                     .on_click(cx.listener(|_, _, _, cx| cx.emit(ToolbarEvent::Browser))),
                 "Show or Hide Browser",
             ))
             .child(info::tip(
-                gpui::div().id("project-name").flex_shrink(1.).min_w(px(72.)).max_w(px(320.)).font_weight(gpui::FontWeight::MEDIUM).line_height(gpui::relative(1.2)).line_clamp(2).child(name.clone()), // ds-ok: the web name is 72-320 px wide
+                gpui::div().id("project-name").text_size(px(theme::T_XS)) /* 11, a step under the toolbar (Leo 2026-12-04, board pin 141 "smaller name", "go t2") */.flex_shrink(1.).min_w(px(72.)).max_w(px(320.)).font_weight(gpui::FontWeight::NORMAL).line_height(gpui::relative(1.2)).line_clamp(2).child(name.clone()), // ds-ok: the web name is 72-320 px wide
                 format!("{name}: this project."),
             ));
         // A project whose file can't be written where it is (deeper recs 9): said here, File › Save a Copy… keeps it.
         if let Some(why) = self.doc.as_ref().and_then(|d| d.read(cx).edit.read_only().map(str::to_string)) {
             left = left.child(info::tip(
-                gpui::div().id("read-only").flex_none().text_size(px(theme::T_SM)).text_color(theme::c(theme::FG_2)).child("Read-only"),
+                gpui::div().id("read-only").flex_none().text_size(px(theme::T_XS)).text_color(theme::c(theme::FG_2)).child("Read-only"),
                 format!("Read-only: {why}. Edits aren't saved; File › Save a Copy… keeps them."),
             ));
         }
-        let mut left = left.child(gpui::div().flex_1());
-        if has_doc && session { // Session View always offers Launch Quantize (web toolbar)
-            if let Some(doc) = self.doc.clone() {
-                let lq = doc.read(cx).song.session.launch_q.clone();
-                let mut sel = kit::Select::new("launch-q", lq).fit().width(84.0).prefix("Launch");
-                for q in project::edit::LAUNCH_Q { sel = sel.option(q, project::edit::launch_q_label(q)); }
-                left = left.child(sel.on_change(move |v, _, cx| {
-                    let v = v.to_string();
-                    doc.update(cx, |d, cx| { d.write("Launch Quantize", cx, |e| e.set_launch_q(&v)); });
-                }));
-            }
-        }
-        if has_doc && !session {
-            let me = cx.entity().downgrade();
-            let g = self.tb.grid;
-            let mut sel = kit::Select::new("snap", if g.on { g.id() } else { "off".into() }).small().fit().width(64.0);
-            if fold < 1 { sel = sel.prefix("Snap"); }
-            for (id, label) in Grid::options() { sel = sel.option(id, label); }
-            sel = sel.option("off", "Off");
-            left = left.child(info::tip(gpui::div().id("snap-tip").flex_none().child(sel.on_change(move |id, _, cx| {
-                let id = id.to_string();
-                me.update(cx, |t, cx| {
-                    let g = if id == "off" { Grid { on: false, ..t.tb.grid } } else { match t.tb.grid.with_id(&id) { Some(g) => Grid { on: true, ..g }, None => return } };
-                    t.set_grid(g, cx);
-                }).ok();
-            })), "Snap value: what clips, edits and selections snap to (Option+4 turns Snap off and on)"));
-            if fold < 2 {
-                let me = cx.entity().downgrade();
-                let mut sel = kit::Select::new("nudge", self.tb.nudge.id()).small().fit().width(64.0);
-                if fold < 1 { sel = sel.prefix("Nudge"); }
-                for n in crate::grid::NUDGES { sel = sel.option(n.id(), n.label()); }
-                left = left.child(info::tip(gpui::div().id("nudge-tip").flex_none().child(sel.on_change(move |id, _, cx| { if let Some(n) = Nudge::from_id(id) { me.update(cx, |t, cx| t.set_nudge(n, cx)).ok(); } })),
-                    "Nudge amount: what the arrow keys move clips by"));
-            }
-        }
-
         // ---- centre
         let mut centre = gpui::div().flex_none().flex().items_center().gap(gap);
         if has_doc {
@@ -405,54 +375,90 @@ impl Timeline {
                     .child(commands::keys_said(icon::seg_button_said("record", Icon::Record, "Record", rec_on.then_some(theme::DANGER), if rec_on { theme::WHITE } else { theme::DANGER }, "Record a take on the armed track, or on a new track (R)"), "Record")
                         .on_click(cx.listener(|this, _, _, cx| { this.record(cx); cx.notify() }))),
             );
+            // One display in the middle, as Logic's (Leo 2026-12-04, toolbar option 3): position · tempo · signature in a
+            // single small box, 11 pt, the dots in the secondary grey.
+            let dot = || gpui::div().flex_none().text_size(px(theme::T_XS)).text_color(theme::c(theme::FG_2)).child("·");
+            centre = centre.child(
+                gpui::div().id("lcd").flex_none().flex().items_center().gap(theme::sp(1.5)).h(px(theme::H_CTL_SM)).px(theme::sp(2.)).rounded(px(theme::R2)).bg(theme::c(theme::FILL_2))
+                    .child(self.lcd_field(Field::Position, if fold < 6 { 40.0 } else { 34.0 }, theme::T_XS, "Position: double-click to type a bar or a time and go there · bars.beats.sixteenths (Option+G)", cx))
+                    .child(dot())
+                    .child(self.lcd_field(Field::Bpm, 18.0, theme::T_XS, "Tempo in BPM: double-click to type it", cx))
+                    .child(dot())
+                    .child(self.lcd_field(Field::Sig, 18.0, theme::T_XS, "Time signature: double-click to type, as 7/8", cx)),
+            );
             // The loop is the arrangement's: the Session View hides it but keeps its room, so the position doesn't jump on Tab.
-            let mut lp = icon::seg("loop").when(session, |d| d.invisible());
+            let mut lp = icon::seg("loop"); // in both views, as Live (Leo 2026-12-04)
             if fold < 4 { lp = lp.child(self.loop_field(Field::LoopStart, cx)); }
-            lp = lp.child(marked(commands::keys_said(icon::seg_button_said("loop-toggle", Icon::Loop, "Loop", self.looped.heard().then_some(theme::ACCENT), if self.looped.heard() { theme::WHITE } else { theme::FG }, "Loop On or Off (L)"), "Loop Playback"), "loop")
+            lp = lp.child(marked(commands::keys_said(icon::seg_button_said("loop-toggle", Icon::Loop, "Loop", self.looped.heard().then_some(theme::ACCENT), if self.looped.heard() { theme::ON_ACCENT } else { theme::FG }, "Loop On or Off (L)"), "Loop Playback"), "loop")
                 .on_click(cx.listener(|this, _, _, cx| { if this.midi_map_pick("loop", cx) { return; } this.loop_selection(cx) })));
             if fold < 4 { lp = lp.child(self.loop_field(Field::LoopLen, cx)); }
             centre = centre.child(lp);
-            // The displays as Live's (Leo 2026-12-02, D4 on the lab's toolbar options): no black box, small fields side by
-            // side on the toolbar, the tempo and the signature, then the position a step apart.
-            let chip = |id: &'static str| gpui::div().id(id).flex_none().flex().items_center().h(px(theme::H_CTL_SM)).px(theme::sp(2.)).rounded(px(theme::R2)).bg(theme::c(theme::FILL_2));
-            centre = centre.child(
-                gpui::div().id("lcd").flex_none().flex().items_center().gap(theme::sp(1.))
-                    .child(info::tip(chip("bpm-cap").gap(theme::sp(1.))
-                        .child(self.lcd_field(Field::Bpm, 40.0, theme::T_BASE, "Tempo: click to type BPM", cx))
-                        // The word opens the field too (Live: the whole box is the tempo).
-                        .child(gpui::div().id("bpm-word").text_size(px(theme::T_XS)).text_color(theme::c(theme::FG_2)).cursor_text().child("BPM")
-                            .on_click(cx.listener(|this, _, window, cx| this.tb_open(Field::Bpm, window, cx)))), "Tempo in BPM: click to type it"))
-                    .child(chip("sig-cap").child(self.lcd_field(Field::Sig, 36.0, theme::T_BASE, "Time signature: click to type, as 7/8", cx)))
-                    .child(gpui::div().flex_none().w(theme::sp(2.)))
-                    .child(chip("pos-cap").child(self.lcd_field(Field::Position, if fold < 6 { 64.0 } else { 52.0 }, theme::T_BASE, "Position: click to type a bar or a time and go there · bars.beats.sixteenths (Option+G)", cx))),
-            );
             if picture {
                 if let Some(tc) = self.picture_tc(cx) {
                     centre = centre.child(info::tip(gpui::div().id("timecode").flex_none().flex().items_center().h(px(theme::H_CTL)).px(theme::sp(2.5)).rounded(px(theme::R2))
-                        .bg(theme::c(theme::PAGE)).border_1().border_color(theme::c(theme::FILL_2))
-                        .text_size(px(theme::T_TITLE)).font_weight(gpui::FontWeight::MEDIUM).text_color(theme::c(theme::WARNING)).whitespace_nowrap().child(tc),
+                        .bg(theme::c(theme::PAGE)).border_1().border_color(crate::kit::line::clear())
+                        .text_size(px(theme::T_BASE)).font_weight(gpui::FontWeight::NORMAL).text_color(theme::c(theme::WARNING)).whitespace_nowrap().child(tc),
                         "Timecode of the picture at the playhead. Go to Timecode: Option+G"));
                 }
             }
         }
 
+        // Snap, Nudge (or Launch Quantize) start the right side (Leo 2026-12-04, toolbar option 3, Logic's order).
+        let mut edit = gpui::div().flex_none().flex().items_center().gap(gap);
+        if has_doc && session { // Session View always offers Launch Quantize (web toolbar)
+            if let Some(doc) = self.doc.clone() {
+                let lq = doc.read(cx).song.session.launch_q.clone();
+                let mut sel = kit::Select::new("launch-q", lq).lcd().fit().width(64.0).prefix("Launch"); // as snap: the transport's height (Leo 2026-12-04, pin 76)
+                for q in project::edit::LAUNCH_Q { sel = sel.option(q, project::edit::launch_q_label(q)); }
+                edit = edit.child(sel.on_change(move |v, _, cx| {
+                    let v = v.to_string();
+                    doc.update(cx, |d, cx| { d.write("Launch Quantize", cx, |e| e.set_launch_q(&v)); });
+                }));
+            }
+        }
+        if has_doc && !session {
+            let me = cx.entity().downgrade();
+            let g = self.tb.grid;
+            let mut sel = kit::Select::new("snap", if g.on { g.id() } else { "off".into() }).lcd().fit().width(64.0);
+            if fold < 1 { sel = sel.prefix("Snap"); }
+            for (id, label) in Grid::options() { sel = sel.option(id, label); }
+            sel = sel.option("off", "Off");
+            edit = edit.child(info::tip(gpui::div().id("snap-tip").flex_none().child(sel.on_change(move |id, _, cx| {
+                let id = id.to_string();
+                me.update(cx, |t, cx| {
+                    let g = if id == "off" { Grid { on: false, ..t.tb.grid } } else { match t.tb.grid.with_id(&id) { Some(g) => Grid { on: true, ..g }, None => return } };
+                    t.set_grid(g, cx);
+                }).ok();
+            })), "Snap value: what clips, edits and selections snap to (Option+4 turns Snap off and on)"));
+            if fold < 2 {
+                let me = cx.entity().downgrade();
+                let mut sel = kit::Select::new("nudge", self.tb.nudge.id()).lcd().fit().width(64.0);
+                if fold < 1 { sel = sel.prefix("Nudge"); }
+                for n in crate::grid::NUDGES { sel = sel.option(n.id(), n.label()); }
+                edit = edit.child(info::tip(gpui::div().id("nudge-tip").flex_none().child(sel.on_change(move |id, _, cx| { if let Some(n) = Nudge::from_id(id) { me.update(cx, |t, cx| t.set_nudge(n, cx)).ok(); } })),
+                    "Nudge amount: what the arrow keys move clips by"));
+            }
+        }
+
         // ---- right
         let mut right = gpui::div().flex_1().flex_basis(gpui::relative(0.)).min_w_0().overflow_hidden().flex().items_center().justify_end().gap(gap);
+        right = right.child(edit);
         // The frame rate is the picture header's rate line (Leo 2026-12-02), not a toolbar field.
         if has_doc {
             // The Chat's way in is the info bar's "Chat" (Leo 2026-12-02, rec 9): no Comments icon here.
             let panel = self.side_open;
-            let mut strip = icon::seg("project-strip")
-                .child(commands::keys_said(icon::seg_button_said("history-toggle", Icon::History, "History", (panel == Some("versions")).then_some(theme::FILL_4), theme::FG, "History (Option+H): your undo steps, and every saved version."), "Show Version History")
-                    .on_click(cx.listener(|_, _, _, cx| cx.emit(ToolbarEvent::Side("versions")))))
-                .child(icon::seg_button_said("share", Icon::Share, "Share", None, theme::FG, "Share: put the project online for listening, or send the mix for review.")
-                    .on_click(|_, window, cx| window.dispatch_action(Box::new(commands::Share), cx)));
+            // Each icon its own pill (Leo 2026-12-04, "make it as icons each in own"), hugging it as the browser's (pin 119).
+            let mut strip = gpui::div().id("project-strip").flex_none().flex().items_center().gap(gap)
+                .child(icon::seg_tight("pill-history").child(commands::keys_said(icon::seg_icon_said("history-toggle", Icon::History, "History", (panel == Some("versions")).then_some(theme::FILL_4), theme::FG, "History (Option+H): your undo steps, and every saved version."), "Show Version History")
+                    .on_click(cx.listener(|_, _, _, cx| cx.emit(ToolbarEvent::Side("versions"))))))
+                .child(icon::seg_tight("pill-share").child(icon::seg_icon_said("share", Icon::Share, "Share", None, theme::FG, "Share: put the project online for listening, or send the mix for review.")
+                    .on_click(|_, window, cx| window.dispatch_action(Box::new(commands::Share), cx))));
             if fold < 3 || !more {
                 strip = strip
-                    .child(commands::keys_said(icon::seg_button_said("export", Icon::Export, "Export", None, theme::FG, format!("Export{}: the mix, stems, an AAF or video.", commands::key_label("Export…").map_or(String::new(), |k| format!(" ({k})")))), "Export…")
-                        .on_click(|_, window, cx| window.dispatch_action(Box::new(commands::Export), cx)))
-                    .child(icon::seg_button_said("import", Icon::Import, "Import", None, theme::FG, "Import: audio files, a whole project from another DAW as a .dawproject file, or a video editor's sequence as an .aaf file.")
-                        .on_click(|_, window, cx| window.dispatch_action(Box::new(commands::ImportAudio), cx)));
+                    .child(icon::seg_tight("pill-export").child(commands::keys_said(icon::seg_icon_said("export", Icon::Export, "Export", None, theme::FG, format!("Export{}: the mix, stems, an AAF or video.", commands::key_label("Export…").map_or(String::new(), |k| format!(" ({k})")))), "Export…")
+                        .on_click(|_, window, cx| window.dispatch_action(Box::new(commands::Export), cx))))
+                    .child(icon::seg_tight("pill-import").child(icon::seg_icon_said("import", Icon::Import, "Import", None, theme::FG, "Import: audio files, a whole project from another DAW as a .dawproject file, or a video editor's sequence as an .aaf file.")
+                        .on_click(|_, window, cx| window.dispatch_action(Box::new(commands::ImportAudio), cx))));
             }
             right = right.child(strip);
             if fold >= 3 && more {
@@ -476,12 +482,15 @@ impl Timeline {
             .items_center()
             .gap(gap)
             .px(px(if wide { 12.0 } else { 8.0 }))
+            // The sidebar icon over the browser's first icon, the name close beside it (Leo 2026-12-04, "align it to left better").
+            .pl(theme::sp(1.5))
             .when(pad_l > 0.0, |d| d.pl(px(pad_l)))
             .bg(theme::c(theme::FILL_2))
             // D4 (Leo 2026-12-02): the line under the toolbar debossed, a half-strength edge with a light hairline under it.
             .border_b_1()
-            .border_color(theme::ca(theme::EDGE, 0.5))
-            .shadow(vec![gpui::BoxShadow { color: theme::ca(theme::WHITE, 0.06), offset: gpui::point(px(0.0), px(0.5)), blur_radius: px(0.0), spread_radius: px(0.0), inset: false }]) // ds-ok: one Retina pixel of light under the edge
+            .border_color(crate::kit::line::clear())
+            .relative()
+            .child(crate::kit::line::edge(crate::kit::line::Side::Bottom))
             .text_size(px(theme::T_BASE))
             .text_color(theme::c(theme::FG))
             .map(|d| super::shell::title_bar(d, &self.chrome_move))
@@ -493,36 +502,36 @@ impl Timeline {
 
     /// A loop field in the loop's segment (web LoopField): 50 px, Small Medium, grey while the loop is off.
     fn loop_field(&self, f: Field, cx: &mut Context<Self>) -> AnyElement {
-        let (idx, words) = if f == Field::LoopStart { (3usize, "Loop Start: where the loop begins, in bars.beats.sixteenths. Click to type. Set Loop Start I · Set Loop End O") }
-            else { (4, "Loop Length: how long the loop is, in bars.beats.sixteenths. Click to type. Set Loop Start I · Set Loop End O") };
+        let (idx, words) = if f == Field::LoopStart { (3usize, "Loop Start: where the loop begins, in bars.beats.sixteenths. Double-click to type. Set Loop Start I · Set Loop End O") }
+            else { (4, "Loop Length: how long the loop is, in bars.beats.sixteenths. Double-click to type. Set Loop Start I · Set Loop End O") };
         if let Some((_, field)) = self.tb.edit.as_ref().filter(|(o, _)| *o == f) { return div_w(50.0).child(field.clone()).into_any_element(); }
         let text = self.tb_text(f, cx);
         info::tip(
-            gpui::div().id(("tb-field", idx)).flex_none().flex().items_center().justify_center().w(px(50.)).h(theme::sp(6.)).rounded(px(theme::R1)) // ds-ok: the web loop field is 50 px
-                .text_size(px(theme::T_SM)).font_weight(gpui::FontWeight::MEDIUM).whitespace_nowrap().cursor_text()
+            gpui::div().id(("tb-field", idx)).debug_selector(move || format!("tb-field-{idx}")).flex_none().flex().items_center().justify_center().w(px(50.)).h(px(icon::SEG_IN)).rounded(px(theme::R1)) // ds-ok: the web loop field is 50 px
+                .text_size(px(theme::T_XS)).whitespace_nowrap().cursor_text()
                 .text_color(theme::c(if self.looped.on { theme::FG } else { theme::FG_2 })).child(text)
-                .on_click(cx.listener(move |this, _, window, cx| this.tb_open(f, window, cx))),
+                .on_click(cx.listener(move |this, ev: &gpui::ClickEvent, window, cx| if kit::types_on_click(ev) { this.tb_open(f, window, cx) })),
             words,
         ).into_any_element()
     }
 
-    /// A display in the LCD box: transparent on the page's black, Medium, click to type.
+    /// A display in the LCD box: transparent on the page's black, Medium, double-click to type (`kit::types_on`).
     fn lcd_field(&self, f: Field, w: f32, size: f32, words: &'static str, cx: &mut Context<Self>) -> AnyElement {
         let idx: usize = match f { Field::Position => 0, Field::Bpm => 1, _ => 2 };
         if let Some((_, field)) = self.tb.edit.as_ref().filter(|(o, _)| *o == f) { return div_w(w).child(field.clone()).into_any_element(); }
         let text = self.tb_text(f, cx);
         let text = if f == Field::Bpm { text.trim_end_matches(" BPM").to_string() } else { text };
-        let d = gpui::div().id(("tb-field", idx)).flex_none().flex().items_center().min_w(px(w)).h_full()
-            .text_size(px(size)).font_weight(gpui::FontWeight::MEDIUM).whitespace_nowrap().cursor_text()
+        let d = gpui::div().id(("tb-field", idx)).debug_selector(move || format!("tb-field-{idx}")).flex_none().flex().items_center().min_w(px(w)).h_full()
+            .text_size(px(size)).whitespace_nowrap().cursor_text()
             // The signature as "4 / 4", the slash in the secondary grey (web ToolbarSig).
             .map(|d| match (f, text.split_once('/')) {
-                (Field::Sig, Some((n, den))) => d.gap(theme::sp(1.)).child(n.to_string())
+                (Field::Sig, Some((n, den))) => d.child(n.to_string())
                     .child(gpui::div().text_color(theme::c(theme::FG_2)).child("/")).child(den.to_string()),
                 _ => d.child(text),
             })
-            .on_click(cx.listener(move |this, _, window, cx| this.tb_open(f, window, cx)));
-        let d = match f { Field::Position => d.justify_center(), Field::Bpm => d.justify_end(), _ => d.justify_center() };
-        if f == Field::Bpm { d.into_any_element() } else { info::tip(d, words).into_any_element() }
+            .on_click(cx.listener(move |this, ev: &gpui::ClickEvent, window, cx| if kit::types_on_click(ev) { this.tb_open(f, window, cx) }));
+        let d = d.justify_center();
+        info::tip(d, words).into_any_element()
     }
 
     /// The picture's timecode at the playhead (web ToolbarTimecode).
@@ -571,9 +580,9 @@ impl Timeline {
                     // VoiceOver reads it as it comes without moving the focus: a status, an error as an alert.
                     gpui::div().id("toast").role(if err { gpui::Role::Alert } else { gpui::Role::Status }).aria_label(text.clone())
                         .on_hover(cx.listener(|t, over: &bool, _, _| t.tb.toast_over = *over))
-                        .max_w(px(560.)).flex().items_center().gap(theme::sp(3.)).px(theme::sp(3.5)).py(theme::sp(2.)) // ds-ok: the web toast is at most 560 px
-                        .rounded(px(theme::R2)).bg(theme::c(theme::FILL_2_SOLID)).border_1().border_color(theme::c(if err { theme::DANGER } else { theme::FILL_2 }))
-                        .shadow(theme::shadow_pop()).text_size(px(theme::T_SM)).text_color(theme::c(theme::FG)).occlude()
+                        .max_w(px(560.)).flex().items_center().gap(theme::sp(3.)).px(theme::sp(3.)).py(theme::sp(2.)) // ds-ok: the web toast is at most 560 px
+                        .rounded(px(theme::R2)).bg(theme::c(theme::FILL_2_SOLID)).border_1().border_color(if err { theme::c(theme::DANGER) } else { crate::kit::line::clear() })
+                        .shadow(theme::shadow_pop()).text_size(px(theme::T_XS)).text_color(theme::c(theme::FG)).occlude()
                         .when(err, |d| d.child(gpui::div().flex_none().size(theme::sp(2.)).rounded_full().bg(theme::c(theme::DANGER))))
                         .child(gpui::div().min_w_0().child(text))
                         .when(err, |d| d.child(kit::Push::new("toast-ok", "OK").small().on_click(cx.listener(|t, _, _, cx| {

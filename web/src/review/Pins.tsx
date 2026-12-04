@@ -112,7 +112,7 @@ export function ReviewPins({ aspect, threads, time, fps, shotOf, open, draft, pi
             <span aria-label={p.id ? `Comment ${p.n} on this spot` : "Your new pin"} data-pin-head
               className={cx("absolute -translate-x-1/2 -translate-y-1/2 rounded-full flex items-center justify-center tabular-nums select-none cursor-pointer",
                 pinning ? "pointer-events-none" : "pointer-events-auto",
-                dot ? "size-2" : "size-5 text-xs font-medium",
+                dot ? "size-2" : "size-5 text-xs",
                 p.open ? "bg-accent text-white" : "bg-fg text-bg shadow-[0_0_0_1px_rgba(0,0,0,0.6)]")}
               onClick={() => p.id && onOpen(p.id)}>{dot ? "" : p.n}</span>
           </div>

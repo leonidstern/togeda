@@ -3,8 +3,7 @@
 //! with their keys. The bar owns the person's Clip/Track switch, whether the Detail View is hidden (both kept per
 //! person) and how tall it is (this person's, per project: its top edge drags); the shell mounts what it chooses under it. Reverse is for audio clips (greyed on a MIDI clip).
 use super::state::Doc;
-use crate::commands::key_label;
-use crate::kit::{groove, theme, FieldEvent, Push, Seg, TextField, Tone};
+use crate::kit::{line, theme, FieldEvent, Push, Seg, TextField, Tone};
 use editor_core::detail::{follow, Picks, View};
 use gpui::{Context, Entity, EventEmitter, Focusable, SharedString, Subscription, Window, div, prelude::*, px};
 use project::edit::ClipFields;
@@ -24,13 +23,15 @@ pub struct DetailBar {
     height: editor_core::detail::HeightCache,
     /// What the name field last showed (clip id, name), so a rename elsewhere refreshes it.
     shown: Option<(String, String)>,
+    /// The roll or the Clip View draws the bar's ends in its own row (pick 1).
+    merged: bool,
     _subs: Vec<Subscription>,
 }
 impl EventEmitter<BarEvent> for DetailBar {}
 
 impl DetailBar {
     pub fn new(doc: Entity<Doc>, cx: &mut Context<Self>) -> Self {
-        let name = cx.new(|cx| TextField::new("", cx).light());
+        let name = cx.new(|cx| TextField::new("", cx).light().sm());
         let subs = vec![
             cx.observe(&doc, |_, _, cx| cx.notify()),
             cx.subscribe(&name, |this: &mut Self, _, ev: &FieldEvent, cx| match ev {
@@ -41,7 +42,7 @@ impl DetailBar {
         ];
         let view = crate::prefs::get("detail").and_then(|v| v.as_str().map(View::from_code)).unwrap_or(View::Track);
         let hidden = crate::prefs::get_bool("detailHidden") == Some(true);
-        DetailBar { doc, name, view, hidden, picks: Picks::default(), height: Default::default(), shown: None, _subs: subs }
+        DetailBar { doc, name, view, hidden, picks: Picks::default(), height: Default::default(), shown: None, merged: false, _subs: subs }
     }
     pub fn view(&self) -> View { self.view }
     pub fn hidden(&self) -> bool { self.hidden }
@@ -129,30 +130,31 @@ impl DetailBar {
 
 fn dot(c: u32) -> impl IntoElement { div().size(theme::sp(2.)).flex_none().rounded(px(theme::R1)).bg(theme::c(c)) }
 fn words(s: impl Into<SharedString>) -> gpui::Div {
-    div().text_size(px(theme::T_SM)).text_color(theme::c(theme::FG_2)).child(s.into())
+    div().text_size(px(theme::T_XS)).text_color(theme::c(theme::FG_2)).child(s.into())
 }
 
-impl Render for DetailBar {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+/// The bar's two ends (roll pick 1): the Clip | Track switch, the color square and the name at its start; Mute,
+/// Reverse, Zoom to Clip and Hide at its end. The piano roll and the Clip View put them in their own one row, so the
+/// Detail View has no second bar over a clip; Track View and an empty Clip View draw them as the bar.
+pub struct BarEnds { pub left: gpui::Div, pub right: gpui::Div }
+
+impl DetailBar {
+    /// While the roll or the Clip View shows (the shell's pick), they draw the ends in their row and the bar draws nothing.
+    pub fn set_merged(&mut self, on: bool, cx: &mut Context<Self>) { if self.merged != on { self.merged = on; cx.notify(); } }
+    pub fn ends(&mut self, window: &mut Window, cx: &mut Context<Self>) -> BarEnds {
         let song = self.doc.read(cx).song.clone();
         let me = cx.entity().downgrade();
         let clip = self.clip(cx);
         let track_of = |id: &str| song.tracks.iter().find(|t| t.id == id).cloned();
         // Mac glyphs, as the web's keyLabel, so the bar holds on one row.
-        let key = |n: &str| key_label(n).map(|k| format!(" {}", k.replace("Option+", "⌥").replace("Shift+", "⇧").replace("Cmd+", "⌘").replace("Control+", "⌃"))).unwrap_or_default();
         let color_of = |i: i64| project::PALETTE[i.rem_euclid(12) as usize];
+        let merged = self.merged;
         let seg = {
             let me = me.clone();
-            Seg::new("detail-view", self.view.code()).item("clip", "Clip").item("track", "Track")
-                .on_change(move |v, _, cx| { let v = View::from_code(v); let _ = me.update(cx, |b, cx| b.set_view(v, cx)); })
+            let s = Seg::new("detail-view", self.view.code()).tabs().item("clip", "Clip").item("track", "Track");
+            (if merged { s.small() } else { s }).on_change(move |v, _, cx| { let v = View::from_code(v); let _ = me.update(cx, |b, cx| b.set_view(v, cx)); })
         };
-        let mut bar = div()
-            .flex().flex_none().items_center().gap(theme::sp(3.)).px(theme::sp(3.)).min_h(px(theme::H_BAR))
-            // Lighter panels P-a (Leo 2026-12-03): the line under the bar debossed; its top stays solid (D-picks).
-            .bg(theme::c(theme::FILL_2)).border_t_1().border_b_1().border_color(groove::clear())
-            .child(groove::edges(&[groove::Side::Bottom], Some(groove::Side::Top)))
-            .text_size(px(theme::T_SM)).flex_wrap()
-            .child(seg);
+        let mut bar = div().flex().flex_none().items_center().gap(theme::sp(if merged { 2. } else { 3. })).child(seg);
         match (self.view, &clip) {
             (View::Clip, Some(c)) => {
                 let track = track_of(&c.span.t);
@@ -166,9 +168,12 @@ impl Render for DetailBar {
                     }
                 }
                 // As wide as the name (no cut-off words where the bar has room), 160 to 480 px; a longer one scrolls.
+                // In the merged row the name field is shorter (up to 140 px) and the track's name goes to the info bar.
                 let name_w = editor_core::detail::name_field_w(c.name.chars().count());
-                bar = bar.child(dot(col)).child(div().w(px(name_w)).min_w(theme::sp(40.)).flex_shrink(1.).child(self.name.clone()))
-                    .child(words(format!("on {}", track.map_or("?".to_string(), |t| t.name))));
+                bar = bar.child(dot(col));
+                bar = if merged { bar.child(div().w(px(name_w.min(140.))).min_w(theme::sp(30.)).flex_shrink(1.).child(self.name.clone())) }
+                    else { bar.child(div().w(px(name_w)).min_w(theme::sp(40.)).flex_shrink(1.).child(self.name.clone()))
+                        .child(words(format!("on {}", track.map_or("?".to_string(), |t| t.name)))) };
             }
             (View::Clip, None) => bar = bar.child(words("No clip selected")),
             (View::Track, _) => {
@@ -177,24 +182,39 @@ impl Render for DetailBar {
                 if let Some(t) = t {
                     let n = t.fx.len();
                     let main = song.main.iter().any(|m| m.id == t.id);
-                    bar = bar.child(dot(color_of(t.color))).child(div().text_size(px(theme::T_BASE)).font_weight(gpui::FontWeight::MEDIUM).text_color(theme::c(theme::FG)).child(if main { "Main".to_string() } else { t.name.clone() }))
+                    bar = bar.child(dot(color_of(t.color))).child(div().text_size(px(theme::T_BASE)).font_weight(gpui::FontWeight::NORMAL).text_color(theme::c(theme::FG)).child(if main { "Main".to_string() } else { t.name.clone() }))
                         .child(words(format!("{n} plug-in{}", if n == 1 { "" } else { "s" })));
                 } else { bar = bar.child(words("No track selected")); }
             }
         }
         let ev = |e: BarEvent| { let me = me.clone(); move |_: &gpui::ClickEvent, _: &mut Window, cx: &mut gpui::App| { let _ = me.update(cx, |_, cx| cx.emit(e)); } };
         // The right-hand buttons wrap as one group and stay at the right (a narrow window), never split over two rows.
-        let mut right = div().flex().flex_none().items_center().gap(theme::sp(3.)).ml_auto();
+        let mut right = div().flex().flex_none().items_center().gap(theme::sp(if merged { 2. } else { 3. })).ml_auto();
         // A Session clip has no Mute, Reverse or place on the timeline to zoom to (Live's Clip View for one has none).
         if let (View::Clip, Some(c)) = (self.view, clip.as_ref().filter(|c| !crate::roll::is_slot_clip(&song, &c.id))) {
             let m = me.clone();
             right = right
                 .child(Push::new("detail-mute", if c.mute { "Muted" } else { "Mute" }).small().tone(if c.mute { Tone::Lit } else { Tone::Plain })
                     .on_click(move |_, _, cx| { let _ = m.update(cx, |b, cx| b.mute(cx)); }))
-                // As the web's bar: Mute and Reverse boxed, Zoom to Clip a plain word (their keys are in the menus).
-                .child(Push::new("detail-reverse", "Reverse").small().disabled(c.notes.is_some()).on_click(ev(BarEvent::Reverse)))
-                .child(Push::new("detail-zoom", "Zoom to Clip").quiet().on_click(ev(BarEvent::Zoom)));
+                // Mute and Reverse boxed. Zoom to Clip and Hide live in the View menu and their keys (Z, Option+D),
+                // not as words on the row (Leo 2026-12-04, "remove this maybe"). Reverse is for audio only.
+                .when(c.notes.is_none(), |r| r.child(Push::new("detail-reverse", "Reverse").small().on_click(ev(BarEvent::Reverse))));
         }
-        bar.child(right.child(Push::new("detail-hide", format!("Hide{}", key("Show or Hide Detail View"))).quiet().on_click(ev(BarEvent::Hide))))
+        BarEnds { left: bar, right }
     }
 }
+
+impl Render for DetailBar {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if self.merged { return div(); }
+        let BarEnds { left, right } = self.ends(window, cx);
+        div()
+            .flex().flex_none().items_center().gap(theme::sp(3.)).px(theme::sp(3.)).min_h(px(theme::H_BAR))
+            // Lighter panels P-a (Leo 2026-12-03): the line under the bar debossed; its top stays solid (D-picks).
+            .bg(theme::c(theme::FILL_2)).border_t_1().border_b_1().border_color(line::clear())
+            .child(line::edges(&[line::Side::Bottom], Some(line::Side::Top)))
+            .text_size(px(theme::T_XS)).flex_wrap()
+            .child(left).child(right)
+    }
+}
+

@@ -12,10 +12,10 @@ use std::sync::Arc;
 pub const MAIN: usize = usize::MAX;
 /// Space above and below the lane's range inside a track row.
 pub const BOX_PAD: f32 = 6.0;
-/// A point is grabbed within this many px.
-pub const GRAB: f32 = 8.0;
+/// A point is grabbed within this many px (`hit::REACH`).
+pub const GRAB: f32 = crate::hit::REACH;
 /// A press this close to the line is on it.
-pub const ONLINE: f32 = 5.0;
+pub const ONLINE: f32 = crate::hit::REACH;
 /// The pickers in a track header while automation shows (Headers.tsx AutoControls, from the header's left and the
 /// row's top, on the line under the name; the inserts move down one): what the lane automates, and the mode.
 pub const PICKER: (f32, f32, f32, f32) = (crate::header::BODY_X, 24.0, 70.0, 18.0);
@@ -33,8 +33,8 @@ impl Geo {
     pub fn new(x_beats: f64, y_px: f32, ppb: f64, rows: Arc<Rows>) -> Geo { Geo { x_beats, y_px, ppb, rows, focus: None } }
     /// This geometry for track `ti`'s own automation row `k`.
     pub fn own(&self, ti: usize, k: usize) -> Geo { Geo { focus: Some((self.rows.auto_top(ti, k), self.rows.auto_h())), ..self.clone() } }
-    /// This geometry for a row of Main's block, `top` px under the arrangement's top (Main sits at the bottom or under
-    /// the last track, wherever the view is scrolled) and `h` tall: Main's own row, or one of its own automation rows.
+    /// This geometry for a row of Main's block, `top` px under the arrangement's top (Main is pinned at the foot under the
+    /// returns, wherever the view is scrolled) and `h` tall: Main's own row, or one of its own automation rows.
     pub fn main_row(&self, top: f32, h: f32) -> Geo { Geo { focus: Some((top + self.y_px, h)), ..self.clone() } }
     pub fn is_own(&self) -> bool { self.focus.is_some() }
     pub fn x_of(&self, tick: f64) -> f32 { ((tick / PPQ - self.x_beats) * self.ppb) as f32 }
@@ -177,7 +177,7 @@ mod tests {
         let pts = vec![p("a", 0.0, 0.0)];
         let y = m.y_of(MAIN, to_frac("vol", 0.0));
         assert_eq!(hit(&m, MAIN, &pts, "vol", 0.0, 0.0, y), LaneHit::Point("a".into()));
-        assert!(matches!(hit(&m, MAIN, &[], "vol", 0.0, 40.0, 345.0), LaneHit::Empty { .. }));
+        assert!(matches!(hit(&m, MAIN, &[], "vol", 0.0, 40.0, 392.0), LaneHit::Empty { .. }));
     }
     #[test]
     fn own_header_buttons_do_not_overlap() {
