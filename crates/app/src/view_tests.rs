@@ -404,7 +404,7 @@ impl Render for EditHost {
 }
 
 /// Edit › Undo, Cut, Copy, Paste and Select All (and Cmd+Z) with a text field typed in act on the field, never on the
-/// project behind it; with nothing typed in they reach the project.
+/// project behind it; with nothing typed in (or nothing left to undo) they reach the project.
 #[gpui::test]
 fn edit_menu_items_go_to_a_field_that_has_the_keyboard(cx: &mut TestAppContext) {
     use crate::commands as c;
@@ -429,6 +429,10 @@ fn edit_menu_items_go_to_a_field_that_has_the_keyboard(cx: &mut TestAppContext) 
     cx.simulate_keystrokes("cmd-z"); // typed Cmd+Z too: back to the empty field before the paste
     assert_eq!(view.read_with(cx, |v, cx| v.field.read(cx).text().to_string()), "");
     assert_eq!(view.read_with(cx, |v, _| v.project.clone()), ["paste"], "the project saw none of it");
+    // Nothing left to undo in the field: Cmd+Z and Edit › Undo go on to the project (monkey 2026-12-04).
+    cx.simulate_keystrokes("cmd-z");
+    cx.dispatch_action(c::Undo);
+    assert_eq!(view.read_with(cx, |v, _| v.project.clone()), ["paste", "undo", "undo"], "an empty field hands Undo on");
 }
 
 /// The Notes keep a pasted text's lines; Select All and Copy take every line; a commenter's Notes don't change.

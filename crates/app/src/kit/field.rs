@@ -273,9 +273,21 @@ impl TextField {
             }
         }
     }
-    /// Edit › Undo and Cmd+Z with this field typed in: the field's own last change, never the project's.
-    fn undo(&mut self, _: &Undo, window: &mut Window, cx: &mut Context<Self>) { self.step_history(false, window, cx) }
-    fn redo(&mut self, _: &Redo, window: &mut Window, cx: &mut Context<Self>) { self.step_history(true, window, cx) }
+    /// Edit › Undo and Cmd+Z with this field typed in: the field's own last change. With nothing typed to undo, the key
+    /// becomes the project's Undo (as a Mac text field hands it on to its document), never only the bell.
+    fn undo(&mut self, _: &Undo, window: &mut Window, cx: &mut Context<Self>) { self.key_history(false, window, cx) }
+    fn redo(&mut self, _: &Redo, window: &mut Window, cx: &mut Context<Self>) { self.key_history(true, window, cx) }
+    fn key_history(&mut self, redo: bool, window: &mut Window, cx: &mut Context<Self>) {
+        if self.locked || self.can_step(redo) { return self.step_history(redo, window, cx); }
+        let a: Box<dyn gpui::Action> = if redo { Box::new(crate::commands::Redo) } else { Box::new(crate::commands::Undo) };
+        window.dispatch_action(a, cx);
+    }
+    fn can_step(&self, redo: bool) -> bool { !(if redo { &self.redo } else { &self.undo }).is_empty() }
+    /// The menu bar's Undo and Redo: the field's own change, else on to the project behind it.
+    fn menu_history(&mut self, redo: bool, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.locked && !self.can_step(redo) { return cx.propagate(); }
+        self.step_history(redo, window, cx)
+    }
     fn step_history(&mut self, redo: bool, window: &mut Window, cx: &mut Context<Self>) {
         if self.locked { return window.play_system_bell(); }
         let Some((text, sel)) = (if redo { self.redo.pop() } else { self.undo.pop() }) else { return window.play_system_bell() };
@@ -1028,9 +1040,10 @@ impl Render for TextField {
             .on_action(cx.listener(Self::cancel))
             .on_action(cx.listener(Self::undo))
             .on_action(cx.listener(Self::redo))
-            // Edit's items reach the field that has the keyboard, not the project behind it.
-            .on_action(cx.listener(|f, _: &crate::commands::Undo, w, cx| f.step_history(false, w, cx)))
-            .on_action(cx.listener(|f, _: &crate::commands::Redo, w, cx| f.step_history(true, w, cx)))
+            // Edit's items reach the field that has the keyboard, not the project behind it (Undo and Redo only while
+            // the field has its own step).
+            .on_action(cx.listener(|f, _: &crate::commands::Undo, w, cx| f.menu_history(false, w, cx)))
+            .on_action(cx.listener(|f, _: &crate::commands::Redo, w, cx| f.menu_history(true, w, cx)))
             .on_action(cx.listener(|f, _: &crate::commands::Cut, w, cx| f.cut(&Cut, w, cx)))
             .on_action(cx.listener(|f, _: &crate::commands::Copy, w, cx| f.copy(&Copy, w, cx)))
             .on_action(cx.listener(|f, _: &crate::commands::Paste, w, cx| f.paste(&Paste, w, cx)))
