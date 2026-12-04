@@ -14,7 +14,7 @@ use crate::{edit, info, timefmt};
 use gpui::{prelude::*, px, AnyElement, Context, Entity, Window};
 use project::PPQ;
 
-/// A toolbar display that types: a click turns it into a text field in place.
+/// A toolbar display that types: a double-click (`kit::types_on`) turns it into a text field in place.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Field { Position, Bpm, Sig, LoopStart, LoopLen }
 
@@ -380,11 +380,11 @@ impl Timeline {
             let dot = || gpui::div().flex_none().text_size(px(theme::T_XS)).text_color(theme::c(theme::FG_2)).child("·");
             centre = centre.child(
                 gpui::div().id("lcd").flex_none().flex().items_center().gap(theme::sp(1.5)).h(px(theme::H_CTL_SM)).px(theme::sp(2.)).rounded(px(theme::R2)).bg(theme::c(theme::FILL_2))
-                    .child(self.lcd_field(Field::Position, if fold < 6 { 40.0 } else { 34.0 }, theme::T_XS, "Position: click to type a bar or a time and go there · bars.beats.sixteenths (Option+G)", cx))
+                    .child(self.lcd_field(Field::Position, if fold < 6 { 40.0 } else { 34.0 }, theme::T_XS, "Position: double-click to type a bar or a time and go there · bars.beats.sixteenths (Option+G)", cx))
                     .child(dot())
-                    .child(self.lcd_field(Field::Bpm, 18.0, theme::T_XS, "Tempo in BPM: click to type it", cx))
+                    .child(self.lcd_field(Field::Bpm, 18.0, theme::T_XS, "Tempo in BPM: double-click to type it", cx))
                     .child(dot())
-                    .child(self.lcd_field(Field::Sig, 18.0, theme::T_XS, "Time signature: click to type, as 7/8", cx)),
+                    .child(self.lcd_field(Field::Sig, 18.0, theme::T_XS, "Time signature: double-click to type, as 7/8", cx)),
             );
             // The loop is the arrangement's: the Session View hides it but keeps its room, so the position doesn't jump on Tab.
             let mut lp = icon::seg("loop"); // in both views, as Live (Leo 2026-12-04)
@@ -502,26 +502,26 @@ impl Timeline {
 
     /// A loop field in the loop's segment (web LoopField): 50 px, Small Medium, grey while the loop is off.
     fn loop_field(&self, f: Field, cx: &mut Context<Self>) -> AnyElement {
-        let (idx, words) = if f == Field::LoopStart { (3usize, "Loop Start: where the loop begins, in bars.beats.sixteenths. Click to type. Set Loop Start I · Set Loop End O") }
-            else { (4, "Loop Length: how long the loop is, in bars.beats.sixteenths. Click to type. Set Loop Start I · Set Loop End O") };
+        let (idx, words) = if f == Field::LoopStart { (3usize, "Loop Start: where the loop begins, in bars.beats.sixteenths. Double-click to type. Set Loop Start I · Set Loop End O") }
+            else { (4, "Loop Length: how long the loop is, in bars.beats.sixteenths. Double-click to type. Set Loop Start I · Set Loop End O") };
         if let Some((_, field)) = self.tb.edit.as_ref().filter(|(o, _)| *o == f) { return div_w(50.0).child(field.clone()).into_any_element(); }
         let text = self.tb_text(f, cx);
         info::tip(
-            gpui::div().id(("tb-field", idx)).flex_none().flex().items_center().justify_center().w(px(50.)).h(px(icon::SEG_IN)).rounded(px(theme::R1)) // ds-ok: the web loop field is 50 px
+            gpui::div().id(("tb-field", idx)).debug_selector(move || format!("tb-field-{idx}")).flex_none().flex().items_center().justify_center().w(px(50.)).h(px(icon::SEG_IN)).rounded(px(theme::R1)) // ds-ok: the web loop field is 50 px
                 .text_size(px(theme::T_XS)).whitespace_nowrap().cursor_text()
                 .text_color(theme::c(if self.looped.on { theme::FG } else { theme::FG_2 })).child(text)
-                .on_click(cx.listener(move |this, _, window, cx| this.tb_open(f, window, cx))),
+                .on_click(cx.listener(move |this, ev: &gpui::ClickEvent, window, cx| if kit::types_on_click(ev) { this.tb_open(f, window, cx) })),
             words,
         ).into_any_element()
     }
 
-    /// A display in the LCD box: transparent on the page's black, Medium, click to type.
+    /// A display in the LCD box: transparent on the page's black, Medium, double-click to type (`kit::types_on`).
     fn lcd_field(&self, f: Field, w: f32, size: f32, words: &'static str, cx: &mut Context<Self>) -> AnyElement {
         let idx: usize = match f { Field::Position => 0, Field::Bpm => 1, _ => 2 };
         if let Some((_, field)) = self.tb.edit.as_ref().filter(|(o, _)| *o == f) { return div_w(w).child(field.clone()).into_any_element(); }
         let text = self.tb_text(f, cx);
         let text = if f == Field::Bpm { text.trim_end_matches(" BPM").to_string() } else { text };
-        let d = gpui::div().id(("tb-field", idx)).flex_none().flex().items_center().min_w(px(w)).h_full()
+        let d = gpui::div().id(("tb-field", idx)).debug_selector(move || format!("tb-field-{idx}")).flex_none().flex().items_center().min_w(px(w)).h_full()
             .text_size(px(size)).whitespace_nowrap().cursor_text()
             // The signature as "4 / 4", the slash in the secondary grey (web ToolbarSig).
             .map(|d| match (f, text.split_once('/')) {
@@ -529,7 +529,7 @@ impl Timeline {
                     .child(gpui::div().text_color(theme::c(theme::FG_2)).child("/")).child(den.to_string()),
                 _ => d.child(text),
             })
-            .on_click(cx.listener(move |this, _, window, cx| this.tb_open(f, window, cx)));
+            .on_click(cx.listener(move |this, ev: &gpui::ClickEvent, window, cx| if kit::types_on_click(ev) { this.tb_open(f, window, cx) }));
         let d = d.justify_center();
         info::tip(d, words).into_any_element()
     }

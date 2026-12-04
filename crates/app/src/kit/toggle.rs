@@ -65,7 +65,7 @@ pub fn solo_cue_switch(window: &mut Window, cx: &mut App, b: Bounds<Pixels>, cue
     let (x, y, w, h) = (f32::from(b.origin.x), f32::from(b.origin.y), f32::from(b.size.width), f32::from(b.size.height));
     let half = w / 2.0;
     let sz = if half < 28.0 { theme::T_MICRO } else { theme::T_XS }; // the arrangement's narrow switch
-    for (i, (word, on)) in [("solo", !cue), ("cue", cue)].into_iter().enumerate() {
+    for (i, (word, on)) in [("Solo", !cue), ("Cue", cue)].into_iter().enumerate() {
         let hx = x + i as f32 * half;
         if on { boxed(window, Bounds::new(point(px(hx), px(y)), gpui::size(px(half), px(h))), theme::c(theme::ACCENT), None); }
         text(window, cx, word, hx + half / 2.0, y + (h - sz - 4.0) / 2.0, sz, theme::c(if on { theme::ON_ACCENT } else { theme::FG_2 }), TextAlign::Center);

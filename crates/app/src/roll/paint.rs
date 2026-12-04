@@ -2,7 +2,7 @@
 //! the loop brace, Fold in the corner, the keys as soft rounded keys, and the notes in a near-black well with the track's
 //! color as their ink (Leo 2026-12-04, roll picks 3, 6, 10: the plug-in cards' well): rows of the project's scale a step
 //! lighter and its root a step more, faint light grid lines, notes in the track's color with square corners, as strong as
-//! their velocity (never under 45 %), selected ones white with the rest at 70 %, and outside the clip or its loop the
+//! their velocity (never under 45 %), selected ones in the track's color at full strength with the rest at 70 %, and outside the clip or its loop the
 //! well dimmed. The lanes sit under the notes in the same well, the velocity a filled curve in the track's color, and the
 //! lanes' bar is the roll's foot. Colors and sizes come from the kit's tokens; the pixel positions come from
 //! `layout::Geom`, the same numbers a click is tested against.
@@ -34,6 +34,8 @@ pub struct Frame {
     pub clip: (f64, f64),
     /// The selection box, roll px: x0, y0, x1, y1.
     pub boxed: Option<(f32, f32, f32, f32)>,
+    /// The Doc's time selection over this clip's track, in timeline ticks: shaded as on the Arrangement.
+    pub range: Option<(f64, f64)>,
     /// Step input's line (timeline ticks), while the clip's track is armed and the song stopped.
     pub step_line: Option<f64>,
     /// The clip's loop on the timeline (ticks), drawn as the brace in the ruler; outside it the well dims.
@@ -112,7 +114,11 @@ pub fn paint(f: &Frame, b: Bounds<Pixels>, window: &mut Window, cx: &mut App) {
             block(window, ox, oy, x0, y + g.row - half, x1 - x0, line::hair(window), line::Grid::Bar.color());
         }
         // notes
-        for n in &f.ghosts { note(f, n, true, window, cx, ox, oy); }
+        for n in &f.ghosts { note(f, n, true, window, cx, ox, oy, None); }
+        if let Some((s, e)) = f.range {
+            let (a, b) = (g.x(s).max(g.kw()), g.x(e).min(g.w));
+            if b > a { block(window, ox, oy, a, RULER, b - a, g.grid_bottom() - RULER, Hsla { a: 0.35, ..theme::c(theme::SEL_TIME) }); }
+        }
         notes(f, window, cx, ox, oy);
         // Outside the clip, and outside its loop, the well and what's in it dim (pick 10).
         dim_outside(f, window, ox, oy, RULER, gb);
@@ -221,7 +227,7 @@ pub fn paint(f: &Frame, b: Bounds<Pixels>, window: &mut Window, cx: &mut App) {
                     }
                     let any = !f.sel.is_empty();
                     // Dots too close to tell apart (more than one every DOT_GAP px on average) aren't drawn, selected or
-                    // not (selected notes are white in the grid): the curve says the values, and 5,000 dots were half a
+                    // not (selected notes are at full strength in the grid): the curve says the values, and 5,000 dots were half a
                     // frame.
                     let crowded = dots_crowded(f.notes.iter().map(|n| g.x(n.t + g.shift)), g.kw(), g.w);
                     for n in f.notes.iter() {
@@ -441,35 +447,44 @@ fn notes(f: &Frame, window: &mut Window, cx: &mut App, ox: f32, oy: f32) {
     let d = window.scale_factor().max(1.0);
     let hair = 1.0 / d;
     let snap = |x: f32| ((x + ox) * d).round() / d - ox;
+    let mut rows: BTreeMap<i64, Vec<&Note>> = BTreeMap::new();
+    for n in f.notes.iter() { rows.entry(n.p).or_default().push(n); }
     let mut plain: Vec<Plain> = Vec::new();
-    for n in f.notes.iter() {
-        let Some(y) = g.y(n.p) else { continue };
-        let (x0, x1) = (g.x(n.t + g.shift), g.x(n.t + n.d + g.shift));
-        if x1 < g.kw() || x0 > g.w || y + g.row < RULER || y > g.grid_bottom() { continue; }
-        let held = f.held.as_ref().is_some_and(|(id, _)| *id == n.id);
-        if n.lk || held || editor_core::roll::layout::note_name_size(g.row, x1 - x0, &[theme::T_MICRO, theme::T_NANO]).is_some() {
-            note(f, n, false, window, cx, ox, oy);
-            continue;
+    let mut seams: Vec<(f32, f32, &Note, &Note)> = Vec::new();
+    for (p, row) in &rows {
+        let Some(y) = g.y(*p) else { continue };
+        if y + g.row < RULER || y > g.grid_bottom() { continue; }
+        // Each stretch of the row is the latest-starting note's over it: overlaps draw once, in one note's ink, and a
+        // name has only its own note's part (Leo 2026-12-04, a C3 row of overlapping notes piled up).
+        let spans: Vec<(f64, f64)> = row.iter().map(|n| (n.t, n.t + n.d)).collect();
+        let parts = editor_core::roll::layout::row_owners(&spans);
+        for (k, &(i, a, b)) in parts.iter().enumerate() {
+            let n = row[i];
+            let (x0, x1) = (g.x(a + g.shift), g.x(b + g.shift));
+            // The later note's start where it meets the one before: a seam, as notes end to end.
+            if k > 0 && (a - n.t).abs() < 1e-9 && let Some(&(j, _, pb)) = parts.get(k - 1) && j != i && (pb - a).abs() < 1e-9 {
+                seams.push((snap(x0), y, row[j], n));
+            }
+            if x1 < g.kw() || x0 > g.w { continue; }
+            let first = (a - n.t).abs() < 1e-9;
+            let held = f.held.as_ref().is_some_and(|(id, _)| *id == n.id);
+            if first && (n.lk || held || editor_core::roll::layout::note_name_size(g.row, x1 - x0, &[theme::T_MICRO, theme::T_NANO]).is_some()) {
+                note(f, n, false, window, cx, ox, oy, Some((x0, x1)));
+                continue;
+            }
+            let nx = snap(x0) + hair;
+            let w = (snap(x1) - hair - nx).max(2.0);
+            plain.push((y, nx, nx + w, note_ink(f, n)));
         }
-        let nx = snap(x0) + hair;
-        let w = (snap(x1) - hair - nx).max(2.0);
-        plain.push((y, nx, nx + w, note_ink(f, n)));
     }
     for (y, a, b, ink) in merge_plain(plain) {
         window.paint_quad(fill(rb(ox, oy, a, y + 1.0, b - a, g.row - 2.0), ink));
     }
-    // Notes end to end on one row touch: the two hairs between them take the later note's ink, the first its own
-    // darker shade (Leo 2026-12-04, clip-splits option 2, "and for piano roll", "yes").
-    let mut ends: Vec<(i64, f64, &Note)> = f.notes.iter().map(|n| (n.p, n.t, n)).collect();
-    ends.sort_by(|a, b| a.0.cmp(&b.0).then(a.1.total_cmp(&b.1)));
-    for w in ends.windows(2) {
-        let (a, b) = (w[0].2, w[1].2);
-        if a.p != b.p || (a.t + a.d - b.t).abs() > 1e-9 { continue; }
-        let Some(y) = g.y(b.p) else { continue };
-        let x = snap(g.x(b.t + g.shift));
-        if x < g.kw() || x > g.w || y + g.row < RULER || y > g.grid_bottom() { continue; }
-        let ink = note_ink(f, b);
-        window.paint_quad(fill(rb(ox, oy, x - hair, y + 1.0, 2.0 * hair, g.row - 2.0), ink));
+    // Where a note starts at the end of, or inside, the one before on its row: the two hairs between them take the
+    // later note's ink, the first its own darker shade (Leo 2026-12-04, clip-splits option 2, "and for piano roll").
+    for (x, y, a, b) in seams {
+        if x < g.kw() || x > g.w { continue; }
+        window.paint_quad(fill(rb(ox, oy, x - hair, y + 1.0, 2.0 * hair, g.row - 2.0), note_ink(f, b)));
         window.paint_quad(fill(rb(ox, oy, x - hair, y + 1.0, hair, g.row - 2.0), crate::kit::line::seam(note_ink(f, a))));
     }
 }
@@ -494,18 +509,50 @@ pub fn merge_plain(mut plain: Vec<Plain>) -> Vec<Plain> {
 }
 
 /// A note's ink: the track's color as strong as its velocity (never under 45 %), fainter with a chance under 100 %,
-/// grey while deactivated; selected notes white, the rest at 70 % while any are (pick 3).
-fn note_ink(f: &Frame, n: &Note) -> Hsla {
-    let on = f.sel.contains(&n.id);
-    let base = if n.off { theme::c(theme::FILL_4_SOLID) } else if on { theme::c(theme::WHITE) } else { theme::c(f.color) };
-    let a = if n.off { 0.6 } else if on { 1.0 } else { note_alpha(n.v, n.c, !f.sel.is_empty()) };
+/// grey while deactivated; selected notes the track's color at full strength (the theme's `track-use` note step
+/// toward white; Leo 2026-12-04: a fixed white came out black in Paper), the rest at 70 % while any are (pick 3).
+fn note_ink(f: &Frame, n: &Note) -> Hsla { ink_of(f.color, n, f.sel.contains(&n.id), !f.sel.is_empty()) }
+
+fn ink_of(color: u32, n: &Note, on: bool, any: bool) -> Hsla {
+    let base = if n.off { theme::c(theme::FILL_4_SOLID) } else if on { picked_note(theme::c(color)) } else { theme::c(color) };
+    let a = if n.off { 0.6 } else if on { 1.0 } else { note_alpha(n.v, n.c, any) };
     Hsla { a, ..base }
 }
 
-fn note(f: &Frame, n: &Note, ghost: bool, window: &mut Window, cx: &mut App, ox: f32, oy: f32) {
+#[cfg(test)]
+mod picked_note_tests {
+    use super::*;
+
+    /// Leo 2026-12-04, "active on note is black should be probably in note color active": a selected note is its
+    /// track's color at full strength in every theme, never a fixed white that turns black in a light theme.
+    #[test]
+    fn a_selected_note_is_its_track_color_in_every_theme() {
+        let n = Note { id: "n".into(), p: 60, t: 0.0, d: 480.0, v: 40, lk: false, c: None, r: None, off: false, op: None };
+        for th in theme::THEMES {
+            theme::set_theme(th.key);
+            let col = project::PALETTE[6];
+            let track = theme::c(col);
+            let on = ink_of(col, &n, true, true);
+            assert_eq!(on, Hsla { a: 1.0, ..track }, "{}: the selected note is the track color at full strength", th.key);
+            let off = ink_of(col, &n, false, true);
+            assert!(off.a < 1.0 && Hsla { a: 1.0, ..off } == Hsla { a: 1.0, ..track }, "{}: the rest stay the track color, fainter", th.key);
+        }
+        theme::set_theme("graphite");
+    }
+}
+
+/// A selected note's color: the track's own, `track-use` note of the way toward white.
+fn picked_note(c: Hsla) -> Hsla {
+    let t = theme::track_note();
+    Hsla { l: c.l + (1.0 - c.l) * t, s: c.s * (1.0 - t), ..c }
+}
+
+/// A note, or its own part of its row (`part`, x from to) when later notes overlap it.
+#[allow(clippy::too_many_arguments)]
+fn note(f: &Frame, n: &Note, ghost: bool, window: &mut Window, cx: &mut App, ox: f32, oy: f32, part: Option<(f32, f32)>) {
     let g = &f.geom;
     let Some(y) = g.y(n.p) else { return };
-    let (x0, x1) = (g.x(n.t + g.shift), g.x(n.t + n.d + g.shift));
+    let (x0, x1) = part.unwrap_or((g.x(n.t + g.shift), g.x(n.t + n.d + g.shift)));
     if x1 < g.kw() || x0 > g.w || y + g.row < RULER || y > g.grid_bottom() { return; }
     let on = f.sel.contains(&n.id);
     // On device pixels, a hair in from each end, so a note on a grid line sits beside it, as on the timeline.
@@ -521,7 +568,7 @@ fn note(f: &Frame, n: &Note, ghost: bool, window: &mut Window, cx: &mut App, ox:
     }
     window.paint_quad(fill(bounds, note_ink(f, n)));
     // Locked for agents: a 1 px frame, so it reads as held.
-    if n.lk { toggle::boxed(window, rb(ox, oy, x0 + 1.0, y + 1.5, (x1 - x0 - 2.0).max(1.0), g.row - 3.0), crate::kit::line::clear(), Some(theme::c(if on { theme::WHITE } else { theme::FG }))); }
+    if n.lk { toggle::boxed(window, rb(ox, oy, x0 + 1.0, y + 1.5, (x1 - x0 - 2.0).max(1.0), g.row - 3.0), crate::kit::line::clear(), Some(theme::c(if on { theme::LABEL } else { theme::FG }))); }
     // Its pitch on it where it fits with room round it, never as tall as the note.
     // A value being dragged in a lane shows on its note, so stacked chord notes say which is which (pick 5).
     let words = match &f.held { Some((id, v)) if *id == n.id => v.clone(), _ => note_name(n.p) };

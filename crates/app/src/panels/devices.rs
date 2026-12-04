@@ -457,6 +457,9 @@ impl DevicePanel {
     fn level_of(&self, track: &str, key: &str, input: bool, _cx: &gpui::App) -> Option<f32> {
         self.shown.as_ref()?.levels.get(&(track.to_string(), key.to_string())).map(|(i, o)| if input { *i } else { *o })
     }
+    /// A press on a card's value: `alt` (an Option-click, `kit::ValuePress::Reset`) sets its default, else it is held to
+    /// drag. A double-click doesn't reset (values are typed on double-click: plug-in values wait for the host's
+    /// text-to-value, so for now it is held like a click).
     fn knob_down(&mut self, track: &str, s: &FxSlot, k: &KnobView, y: f32, alt: bool, cx: &mut Context<Self>) {
         // A rack's Map mode: a click maps the knob to the chosen macro (or unmaps it) instead of turning it.
         if let Some(t) = self.track(cx).filter(|t| t.id == track) && self.map_click(&t, &s.key, &k.id, k.v as f64, cx) { return; }

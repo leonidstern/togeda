@@ -124,6 +124,11 @@ pub fn clip_data(song: &Song, id: &str) -> Option<ClipData> {
     })
 }
 
+/// The notes starting in ticks `s`..`e` of the timeline (a note's start is its tick plus the clip's `shift`).
+pub fn notes_in_range(notes: &[Note], shift: f64, s: f64, e: f64) -> BTreeSet<String> {
+    notes.iter().filter(|n| n.t + shift >= s && n.t + shift < e).map(|n| n.id.clone()).collect()
+}
+
 /// The notes a drag took, by id: a set shared by every move of the drag, so a move never copies it.
 type Picked = Rc<HashSet<String>>;
 
@@ -239,6 +244,9 @@ pub struct RollView {
     /// What `send` would send the app (track, bytes), for tests.
     #[cfg(test)]
     pub(crate) sent: Vec<(String, [u8; 3])>,
+    /// The Doc's time selection as this roll last took it: a new one over this clip's track selects the notes that
+    /// start inside it (Live: one selection for the Arrangement and the Detail View).
+    seen_range: Option<editor_core::ranges::TimeRange>,
 }
 
 /// How long a click sounds a note (the web roll's tone was as short).
@@ -261,6 +269,7 @@ mod hear_tests {
 impl RollView {
     pub fn new(doc: Entity<Doc>, cx: &mut Context<Self>) -> RollView {
         cx.subscribe(&doc, |_, _, _: &DocEvent, cx| cx.notify()).detach();
+        cx.observe(&doc, |_, _, cx| cx.notify()).detach();
         let fields: Vec<(Field, Entity<TextField>)> = FIELDS.iter().map(|f| (*f, cx.new(|cx| TextField::number(cx).light().sm()))).collect();
         for (f, e) in &fields {
             let f = *f;
@@ -287,7 +296,7 @@ impl RollView {
         crate::drags::watch(cx, |r: &RollView, _| r.drag.is_some(), |r, _| { r.drag = None; r.draft.clear(); r.cc_draft = None; });
         RollView {
             doc, focus: cx.focus_handle(), clip: None, sel: BTreeSet::new(), prefs: Prefs::default(), view: Rc::new(RefCell::new(View::default())),
-            drag: None, draft: vec![], draw: false, tab: Tab::Settings, cfields, cshown: None, mix: None, last_len: 0.0, info: String::new(), said: String::new(), cursor: gpui::CursorStyle::Arrow, ptr: None, cc_draft: None, menu: None, notes_menu: None, fields, lane_field, placed: Rc::new(RefCell::new(((0.0, 0.0), Geom::default()))), live: None, heard: None, heard_n: 0, zoom_back: vec![], step_at: None, chord: false, bar: None,
+            drag: None, draft: vec![], draw: false, tab: Tab::Settings, cfields, cshown: None, mix: None, last_len: 0.0, info: String::new(), said: String::new(), cursor: gpui::CursorStyle::Arrow, ptr: None, cc_draft: None, menu: None, notes_menu: None, fields, lane_field, placed: Rc::new(RefCell::new(((0.0, 0.0), Geom::default()))), live: None, heard: None, heard_n: 0, zoom_back: vec![], step_at: None, chord: false, bar: None, seen_range: None,
             #[cfg(test)]
             sent: vec![],
         }
@@ -889,6 +898,18 @@ impl RollView {
                 // a click on one of several selected notes picks just that one
                 if ids.len() > 1 && !self.sel.is_empty() { self.sel = BTreeSet::from([grab.id]); }
             }
+            Drag::Box { x0, x1, .. } if (x1 - x0).abs() > 2.0 => {
+                // The box's time is the Arrangement's selection too, on this clip's track (EDT-SEL-11).
+                if let Some(d) = self.data(cx) {
+                    let g = self.placed.borrow().1.clone();
+                    let (a, b) = (g.tick(x0.min(x1)).max(d.clip.0), g.tick(x0.max(x1)).min(d.clip.1));
+                    if b > a {
+                        let r = editor_core::ranges::TimeRange { s: a, e: b, tracks: vec![d.track_id.clone()] };
+                        self.seen_range = Some(r.clone());
+                        self.doc.update(cx, |doc, cx| { doc.range = Some(r); cx.notify(); });
+                    }
+                }
+            }
             Drag::Stem { lane, moved: true, .. } => {
                 let what = if lane == Lane::Chance { "Chance" } else { "Velocity" };
                 self.write(&format!("Set {what}"), draft, vec![], cx);
@@ -1415,6 +1436,13 @@ impl Render for RollView {
         // notes a collaborator or Undo took out leave the selection
         let have: BTreeSet<&str> = d.notes.iter().map(|n| n.id.as_str()).collect();
         self.sel.retain(|id| have.contains(id.as_str()));
+        // A time selection made on the Arrangement over this clip's track picks the notes starting in it.
+        let range = self.doc.read(cx).range.clone();
+        if range != self.seen_range {
+            if let Some(r) = range.as_ref().filter(|r| r.tracks.contains(&d.track_id)) { self.sel = notes_in_range(&d.notes, d.shift, r.s, r.e); }
+            self.seen_range = range.clone();
+        }
+        let shade = range.filter(|r| r.tracks.contains(&d.track_id)).map(|r| (r.s, r.e));
         let top = self.top_bar(&d, window, cx);
         let side = self.panel(&d, window, cx);
         let shown = self.shown(&d);
@@ -1490,7 +1518,7 @@ impl Render for RollView {
                             },
                             move |b, g, window, cx| {
                                 // The paint runs once a frame (FnOnce): what it reads moves in, never copied again.
-                                let f = Frame { geom: g, notes: shown, ghosts, sel, color, scale, lanes, cc, bar, step, clip, boxed, step_line, lp, held, fold, pads };
+                                let f = Frame { geom: g, notes: shown, ghosts, sel, color, scale, lanes, cc, bar, step, clip, boxed, step_line, lp, held, fold, pads, range: shade };
                                 paint::paint(&f, b, window, cx);
                             },
                         )

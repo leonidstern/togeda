@@ -31,7 +31,7 @@ pub use scroll::ScrollBar;
 pub use seg::Seg;
 pub use select::Select;
 pub use theme::{c, ca, Col, Tok};
-pub use value::{value_box, value_row};
+pub use value::{types_on, types_on_click, value_box, value_press, value_row, ValuePress};
 
 use gpui::{ClickEvent, App, Window};
 use std::rc::Rc;

@@ -442,7 +442,8 @@ impl Timeline {
                 let text = if cont { view.end_text(&m.target, if max { m.max } else { m.min }) } else { String::new() };
                 let (id, key) = (m.id.clone(), m.target.clone());
                 div().id(gpui::SharedString::from(format!("mm-{}-{}", if max { "max" } else { "min" }, m.id))).min_h(px(theme::H_CTL_XS)).cursor_text().child(text)
-                    .when(cont, |d| d.on_mouse_down(MouseButton::Left, cx.listener(move |t, _, window, cx| { cx.stop_propagation(); t.midi_type_end(&id, &key, max, window, cx); })))
+                    // A click selects the row; a double-click types (kit::types_on).
+                    .when(cont, |d| d.on_mouse_down(MouseButton::Left, cx.listener(move |t, ev: &gpui::MouseDownEvent, window, cx| { if !crate::kit::types_on(ev.click_count) { return; } cx.stop_propagation(); t.midi_type_end(&id, &key, max, window, cx); })))
                     .into_any_element()
             };
             let (lo, hi) = (end(false), end(true));
@@ -538,7 +539,7 @@ impl Timeline {
         self.midi_map_delete(&id, cx)
     }
 
-    /// A click on a row's Min or Max: a field in its place, the value selected, typed in the target's own words.
+    /// A double-click on a row's Min or Max: a field in its place, the value selected, typed in the target's own words.
     fn midi_type_end(&mut self, id: &str, key: &str, max: bool, window: &mut Window, cx: &mut Context<Self>) {
         let Some(doc) = self.doc.clone() else { return };
         let Some(m) = self.midimap.map.mappings.iter().find(|m| m.id == id).cloned() else { return };

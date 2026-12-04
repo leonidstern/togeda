@@ -25,8 +25,8 @@ pub const STOP_H: f32 = SLOT_H + GAP; // the Stop row: its hairline, then a slot
 pub const ARR_W: f32 = 14.0; // the Stop row's arrangement button at its right (Live's: the track back to the timeline)
 pub const EDGE: f32 = crate::hit::HIT; // the invisible zone (`hit` 16 pt, Leo 2026-12-04) over an edge that drags it (the mixer's top, a column's side)
 pub const MIXER_MIN: f32 = 84.0;
-pub const MIXER_DEFAULT: f32 = 212.0; // a full strip and a short fader (Leo 2026-12-04, "can be much smaller": was 300)
-pub const COMPACT_BELOW: f32 = 188.0; // under this a full strip's parts don't fit (`strip_full_h` and the bottom pad)
+pub const MIXER_DEFAULT: f32 = 224.0; // a full strip, two rows of sends and a short fader (Leo 2026-12-04, "can be much smaller": was 300; 212 before the boxes went back to 16)
+pub const COMPACT_BELOW: f32 = 198.0; // under this a full strip's parts don't fit (`strip_full_h` and the bottom pad)
 pub const STRIP_PAD_TOP: f32 = 0.0; // the strips meet the Stop row: the mixer's top edge drags (Leo 2026-12-04, no grip line)
 pub const STRIP_PAD_BOTTOM: f32 = 8.0;
 
@@ -315,9 +315,9 @@ pub enum Part {
 /// A strip's rows (Leo 2026-12-04, "unaligned and still big", "can be much smaller", "too big … especially font sizes
 /// and containers", Live's mixer): every box 14 tall (the app's ctl-xs), 2 apart, on one grid from the strip's top for every column (a return or Main leaves a track's rows empty, never shifts
 /// the next ones), the buttons from its bottom.
-pub const ROW: f32 = 14.0;
+pub const ROW: f32 = 16.0; // ctl-sm: back from 14 (Leo 2026-12-04, "too small" in Togeda Edge)
 pub const ROW_GAP: f32 = 2.0;
-pub const IO_ROW: f32 = 12.0; // In, Out and Ch 12 tall (Leo 2026-12-04, board pin 130 "much smaller", strip-pack "now but with this in outs"; was ctl-sm 16)
+pub const IO_ROW: f32 = 16.0; // In, Out and Ch as the toolbar's small selects (ctl-sm); 12 (board pin 130) read too small in Togeda Edge (Leo 2026-12-04)
 pub const IO_H: f32 = 2.0 * IO_ROW + ROW_GAP; // Input and Output, one above the other
 pub const KNOB: f32 = 16.0; // a send's or the pan's knob
 pub const SEND_ROW: f32 = KNOB + 8.0; // a row of send knobs and their pre-fader letters
@@ -380,6 +380,9 @@ pub fn strip_parts(r: R, sp: &Spec) -> Vec<(R, Part)> {
     }
     let inner = r.inset(IN, IN, IN, IN);
     let mut y = inner.y;
+    // Main's slim strip stacks three rows (Mono, Bypass, the Solo/Cue switch) where a track has two: the level boxes and
+    // the fader start under the third (Leo 2026-12-04, "main also skewed": the switch sat over −∞ and 0.0).
+    let top_h = if !track && !io && !ret_out && r.w < 100.0 { 3.0 * IO_ROW + 2.0 * ROW_GAP } else { IO_H };
     if io {
         out.push((R::new(inner.x, y, inner.w, IO_ROW), Part::Input));
         out.push((R::new(inner.x, y + IO_ROW + ROW_GAP, inner.w, IO_ROW), Part::Output));
@@ -422,8 +425,9 @@ pub fn strip_parts(r: R, sp: &Spec) -> Vec<(R, Part)> {
         y += bx.h + IN;
     }
     if notes && io { y = y.max(inner.y + 3.0 * IO_ROW + 2.0 * ROW_GAP + IN); } // clear of the channel box
+    y = y.max(inner.y + top_h + IN); // clear of Main's third row (its sends box room, when the song has returns, already is)
     let bottom = inner.y + inner.h;
-    let colw = if r.w < 100.0 { 30.0 } else { 52.0 };
+    let colw = if r.w < 100.0 { 36.0 } else { 52.0 }; // wide enough for "−16.2" and "−∞" at 10 pt (Leo 2026-12-04, Edge cut −9.4 to "−9.")
     if notes {
         out.push((R::new(inner.x, y, colw, ROW + step), Part::LastNote));
     } else {
@@ -681,6 +685,35 @@ mod tests {
         assert!(at(&main, Part::CueVol).y < at(&main, Part::Name).y && at(&main, Part::CueVol).w == at(&track, Part::Pan).w);
         let compact = strip_parts(R::new(0.0, 0.0, COL, 200.0), &sp(true, false, false, 0, false, false));
         assert!(compact.iter().any(|(_, x)| *x == Part::CueSwitch) && compact.iter().any(|(_, x)| *x == Part::CueVol));
+    }
+
+    /// No two controls of any strip overlap, at any mixer height and returns count (Leo 2026-12-04, "main also skewed":
+    /// Main's Solo/Cue switch sat over its −∞ and 0.0 boxes).
+    #[test]
+    fn no_strip_controls_overlap() {
+        let kinds = [
+            Spec { track: true, io: true, sends: 2, pan: true, arm: true, ..Default::default() },
+            Spec { track: true, io: true, pan: true, arm: true, notes: true, ..Default::default() },
+            Spec { out: true, pan: true, ..Default::default() }, // a return
+            Spec::default(), // Main
+        ];
+        for returns in [0usize, 1, 2, 4] {
+            for w in [COL_MIN, COL, MAIN, 124.0, COL_MAX] {
+                for h in (COMPACT_BELOW as i32 - STRIP_PAD_BOTTOM as i32..520).step_by(7) {
+                    for k in kinds {
+                        let sp = Spec { returns, sends: if k.sends > 0 { returns } else { 0 }, ..k };
+                        let p = strip_parts(R::new(0.0, 0.0, w, h as f32), &sp);
+                        let ctl = |x: &Part| !matches!(x, Part::Send(_) | Part::SendPre(_) | Part::Sends);
+                        for (i, (a, pa)) in p.iter().enumerate().filter(|(_, (_, x))| ctl(x)) {
+                            for (b, pb) in p[i + 1..].iter().filter(|(_, x)| ctl(x)) {
+                                let over = a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h;
+                                assert!(!over, "{w}x{h}, {returns} returns, {sp:?}: {pa:?} {a:?} over {pb:?} {b:?}");
+                            }
+                        }
+                    }
+                }
+            }
+        }
     }
 
     #[test]
