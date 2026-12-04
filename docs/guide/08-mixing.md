@@ -635,8 +635,12 @@ and a kit's pads. So every card looks like Togeda, whoever made it.
 - Drag a value up or down to change it. Hold **Shift** to drag finely.
 - Double-click it, or **Option**-click it, for its default.
 - Click a value, then press the arrow keys to step it.
-- A row with two steps switches on a click. A row with more steps opens a
-  menu of them.
+- A row fills to its value, so you read levels at a glance. Pan and ranges
+  across zero, such as Gain, fill from the middle.
+- A row with two steps switches on a click. Three or four short choices show
+  side by side: click one. A row with more steps opens a menu of them.
+- A block's mode sits in its title line, on the right: click it for the
+  choices. A block of switches is a column of buttons, two to a line.
 - More than fits goes on pages: **‹** and **›** on the page line step through
   them, and its name lists them.
 - On a big plug-in, the magnifier in the title bar searches every parameter.

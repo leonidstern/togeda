@@ -201,6 +201,19 @@ pub fn row_act(p: &ParamData) -> Kind {
     match auto_kind_of(p) { Kind::Toggle => Kind::Toggle, Kind::TwoStep | Kind::Menu => Kind::Menu, _ => Kind::Knob }
 }
 
+/// Where a parameter's level starts filling from, 0..1: the middle of a pan or a range across zero (Gain −12..12 dB),
+/// else its bottom (the Level field, Ferro's pin).
+pub fn zero_of(p: &ParamData) -> f32 {
+    if p.name.to_ascii_lowercase().split_whitespace().any(|w| w == "pan" || w == "balance") { return 0.5; }
+    match p.range { Some((lo, hi)) if lo < 0.0 && hi > 0.0 => (-lo / (hi - lo)) as f32, _ => 0.0 }
+}
+
+/// A row's steps as segments (pick 3 of the components): a menu of 3 or 4 short choices shows them all on the row.
+pub fn segments_of(p: &ParamData) -> Option<&[String]> {
+    (row_act(p) == Kind::Menu && (3..=4).contains(&p.steps) && p.choices.len() == p.steps as usize && p.choices.iter().map(|c| c.chars().count()).sum::<usize>() <= 12)
+        .then_some(p.choices.as_slice())
+}
+
 /// A group's key from a name: its first word, or two when the second is a number or one letter ("Band 2", "Osc A").
 fn prefix(name: &str) -> Option<String> {
     let w: Vec<&str> = name.split_whitespace().collect();
@@ -254,29 +267,49 @@ fn columns(params: &[ParamData], gs: &[Group], h: f64) -> Vec<Vec<Placed>> {
         cols.push(std::mem::take(cur));
     };
     for (name, items, pinned) in gs {
-        let mut rest: &[(usize, Option<String>)] = items;
+        // A group's mode (its first parameter of 3 to 64 steps) goes in its block's head as the tiny corner menu
+        // (Reels, Leo's pin); a group of switches only is a column of buttons, two to a row (Reels' buttons).
+        let mode = (!*pinned && items.len() > 1).then(|| items.iter().position(|(i, _)| row_act(&params[*i]) == Kind::Menu)).flatten();
+        let items: Vec<(usize, Option<String>)> = items.iter().enumerate().filter(|(k, _)| Some(*k) != mode).map(|(_, x)| x.clone()).collect();
+        let buttons = !*pinned && items.len() >= 2 && items.iter().all(|(i, _)| row_act(&params[*i]) == Kind::Toggle && !params[*i].button);
+        let per_row = if buttons { 2 } else { 1 };
+        let mut rest: &[(usize, Option<String>)] = &items;
+        let mut first = true;
         while !rest.is_empty() {
             let free = cap - used;
-            let whole = rest.len() + 1;
+            let lines = rest.len().div_ceil(per_row);
+            let whole = lines + 1;
             if used > 0 && (free < 2 || (whole > free && whole <= cap)) {
                 close(&mut cur, &mut cols);
                 used = 0;
                 continue;
             }
-            let n = rest.len().min(cap - used - 1);
+            let n_lines = lines.min(cap - used - 1);
+            let n = (n_lines * per_row).min(rest.len());
             let y0 = used as f64 * ROW;
-            cur.push(Placed::words(Kind::Block, [0.0, y0, BLOCK_W, (n + 1) as f64 * ROW], name));
-            for (k, (i, l)) in rest[..n].iter().enumerate() {
-                cur.push(Placed { label: l.clone(), pinned: *pinned, ..Placed::of(Kind::Row, [0.0, y0 + (k + 1) as f64 * ROW, BLOCK_W, ROW], Some(*i)) });
+            cur.push(Placed::words(Kind::Block, [0.0, y0, BLOCK_W, (n_lines + 1) as f64 * ROW], name));
+            if let (true, Some(m)) = (first, mode) {
+                let (i, l) = &items_mode(gs_items(gs, name), m);
+                // The title keeps what its words need (about 5.5 pt a letter and 10 pt of edge), the menu the rest.
+                let title_w = (((name.chars().count() as f64 * 5.5 + 10.0) / 56.0) / SNAP).ceil() * SNAP;
+                let w = (BLOCK_W - title_w).clamp(1.0, 1.5);
+                cur.push(Placed { label: l.clone(), ..Placed::of(Kind::Menu, [BLOCK_W - w, y0, w, ROW], Some(*i)) });
             }
-            used += n + 1;
+            for (k, (i, l)) in rest[..n].iter().enumerate() {
+                let at = if buttons { [(k % 2) as f64 * BLOCK_W / 2.0, y0 + (k / 2 + 1) as f64 * ROW, BLOCK_W / 2.0, ROW] } else { [0.0, y0 + (k + 1) as f64 * ROW, BLOCK_W, ROW] };
+                cur.push(Placed { label: l.clone(), pinned: *pinned, ..Placed::of(if buttons { Kind::Toggle } else { Kind::Row }, at, Some(*i)) });
+            }
+            used += n_lines + 1;
             rest = &rest[n..];
+            first = false;
         }
     }
     close(&mut cur, &mut cols);
-    let _ = params;
     cols
 }
+
+fn gs_items<'a>(gs: &'a [Group], name: &str) -> &'a [(usize, Option<String>)] { gs.iter().find(|g| g.0 == name).map(|g| g.1.as_slice()).unwrap_or(&[]) }
+fn items_mode(items: &[(usize, Option<String>)], m: usize) -> (usize, Option<String>) { items[m].clone() }
 
 /// Columns side by side from x0, as one list of slots.
 fn side_by_side(cols: &[Vec<Placed>], x0: f64, y0: f64) -> Vec<Placed> {
@@ -528,15 +561,46 @@ mod tests {
     }
 
     #[test]
-    fn three_params_make_one_block_of_rows_that_reaches_the_foot() {
+    fn three_params_make_one_block_of_rows_with_its_mode_in_the_corner() {
         let ps = vec![p("t", "Thresh", 0), p("r", "Release", 0), p("m", "Mode", 3)];
         let r = auto(&ps, &[], None);
         assert_eq!((r.w, r.source.clone(), r.pages.len(), r.search), (2.0, Source::Auto, 0, false));
         assert_eq!(r.slots.iter().map(|s| (s.kind, s.at)).collect::<Vec<_>>(), [
             (Kind::Block, [0.0, 0.0, 2.0, BODY_H]),
-            (Kind::Row, [0.0, 0.25, 2.0, 0.25]), (Kind::Row, [0.0, 0.5, 2.0, 0.25]), (Kind::Row, [0.0, 0.75, 2.0, 0.25]),
+            (Kind::Menu, [0.75, 0.0, 1.25, 0.25]),
+            (Kind::Row, [0.0, 0.25, 2.0, 0.25]), (Kind::Row, [0.0, 0.5, 2.0, 0.25]),
         ]);
+        assert_eq!(ids(&r, &ps), ["m", "t", "r"]);
         assert_eq!(r.slots[0].text.as_deref(), Some("Main"));
+    }
+
+    #[test]
+    fn levels_fill_from_the_middle_of_a_pan_or_a_range_across_zero() {
+        let mut g = p("g", "Gain", 0);
+        g.range = Some((-12.0, 12.0));
+        assert_eq!((zero_of(&g), zero_of(&p("pn", "Pan", 0)), zero_of(&p("m", "Mix", 0))), (0.5, 0.5, 0.0));
+        let mut d = p("d", "Drive", 0);
+        d.range = Some((-6.0, 18.0));
+        assert_eq!(zero_of(&d), 0.25);
+    }
+
+    #[test]
+    fn three_or_four_short_choices_are_segments_and_longer_ones_a_menu() {
+        let mut m = p("m", "Mode", 3);
+        m.choices = vec!["A".into(), "B".into(), "C".into()];
+        assert_eq!(segments_of(&m).map(|c| c.len()), Some(3));
+        m.choices = vec!["Vintage".into(), "Modern".into(), "Clean".into()];
+        assert!(segments_of(&m).is_none());
+    }
+
+    #[test]
+    fn a_group_of_switches_is_a_column_of_buttons_two_to_a_row() {
+        let ps = vec![p("a", "Stereo", 2), p("b", "Link", 2), p("c", "Auto", 2)];
+        let r = auto(&ps, &[], None);
+        assert_eq!(r.slots.iter().map(|s| (s.kind, s.at)).collect::<Vec<_>>(), [
+            (Kind::Block, [0.0, 0.0, 2.0, BODY_H]),
+            (Kind::Toggle, [0.0, 0.25, 1.0, 0.25]), (Kind::Toggle, [1.0, 0.25, 1.0, 0.25]), (Kind::Toggle, [0.0, 0.5, 1.0, 0.25]),
+        ]);
     }
 
     #[test]

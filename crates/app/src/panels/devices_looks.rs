@@ -25,6 +25,8 @@ use editor_core::look::Device;
 pub const U: f32 = COL_W;
 /// A row's small knob or switch, its height (a row is 14 pt).
 const ROW_MARK: f32 = 12.0; // ds-ok: the knob drawn small in a 14 pt row
+/// A slot this tall or less is a 14 pt line: a block's head or a button column's line.
+const TIGHT: f32 = lk::ROW as f32 * U + 0.5;
 /// From a block's edge to the well inside it (the block's 1 pt margin and 2 pt of fill).
 const BLOCK_IN: f32 = 3.0; // ds-ok: a block's margin plus its fill around the well
 /// A title with no switch before it starts a little in.
@@ -217,9 +219,9 @@ impl DevicePanel {
                 Some(k) => self.knob_fit(t, s, &k, true, running, if p.kind == Kind::LargeKnob || p.at[2] >= 2.0 { Fit::Large(label, p.pinned) } else { Fit::Unit(label, p.pinned) }, cx),
                 None => div().into_any_element(),
             },
-            Kind::Toggle => match k { Some(k) => self.toggle_el(t, s, &k, label, p.pinned, cl.params.get(p.param.unwrap_or(0)).is_some_and(|d| d.button), running, cx), None => div().into_any_element() },
+            Kind::Toggle => match k { Some(k) => self.toggle_el(t, s, &k, label, sh <= TIGHT, p.pinned, cl.params.get(p.param.unwrap_or(0)).is_some_and(|d| d.button), running, cx), None => div().into_any_element() },
             Kind::TwoStep => match k { Some(k) => self.two_step_el(t, s, &k, &cl.params[p.param.unwrap_or(0)], running, cx), None => div().into_any_element() },
-            Kind::Menu => match k { Some(k) => self.menu_el(t, s, &k, if sw < 2.0 * U { Some(String::new()) } else { label }, running, cx), None => div().into_any_element() },
+            Kind::Menu => match k { Some(k) if sh <= TIGHT => self.corner_menu_el(t, s, &k, running, cx), Some(k) => self.menu_el(t, s, &k, if sw < 2.0 * U { Some(String::new()) } else { label }, running, cx), None => div().into_any_element() },
             Kind::Field => match k { Some(k) => self.field_el(t, s, &k, label, running, cx), None => div().into_any_element() },
             Kind::Meter => match k {
                 Some(k) => meter_el(&label.unwrap_or_else(|| pic::short_name(&k.name)), &k.text, k.v, p.squash, sh).into_any_element(),
@@ -264,16 +266,17 @@ impl DevicePanel {
     }
 
     #[allow(clippy::too_many_arguments)]
-    fn toggle_el(&mut self, t: &Track, s: &FxSlot, k: &KnobView, label: Option<String>, pinned: bool, button: bool, running: bool, cx: &mut Context<Self>) -> gpui::AnyElement {
+    fn toggle_el(&mut self, t: &Track, s: &FxSlot, k: &KnobView, label: Option<String>, tight: bool, pinned: bool, button: bool, running: bool, cx: &mut Context<Self>) -> gpui::AnyElement {
         let (tid, s2, k2) = (t.id.clone(), s.clone(), k.clone());
         let name = label.unwrap_or_else(|| pic::short_name(&k.name));
         if button { return self.button_el(t, s, k, name, pinned, running, cx); }
         let on = k.v >= 0.5;
-        div().relative().size_full().flex().items_center().justify_center().px(theme::sp(0.5))
+        // In a block's button column (14 pt lines, Reels' buttons) a button fills its line less a hair each side.
+        div().relative().size_full().flex().items_center().justify_center().map(|d| if tight { d.px(px(BLOCK_IN)).py(px(theme::LINE_W)) } else { d.px(theme::sp(0.5)) })
             .child(crate::info::tip(div().id(SharedString::from(format!("fx-toggle-{}-{}", s.key, k.i))), format!("{}: {}. Click to switch it.", k.name, if on { "on" } else { "off" }))
                 .role(gpui::Role::Switch).aria_label(SharedString::from(k.name.clone())).aria_toggled(if on { gpui::Toggled::True } else { gpui::Toggled::False })
-                .flex().items_center().justify_center().w_full().h(px(theme::H_CTL_XS)).px(theme::sp(1.)).rounded(px(theme::R1))
-                .text_size(px(theme::T_MICRO)).whitespace_nowrap().overflow_hidden()
+                .flex().items_center().justify_center().w_full().map(|d| if tight { d.h_full() } else { d.h(px(theme::H_CTL_XS)) }).px(theme::sp(1.)).rounded(px(theme::R1))
+                .text_size(px(theme::T_MICRO)).whitespace_nowrap().overflow_hidden().text_ellipsis()
                 .bg(theme::c(if on { theme::ACCENT } else { theme::FILL_3 })).text_color(theme::c(if on { theme::WHITE } else { theme::FG }))
                 .when(!running, |d| d.opacity(0.6))
                 .child(name)
@@ -336,6 +339,24 @@ impl DevicePanel {
             .into_any_element()
     }
 
+    /// A block's tiny corner menu (Reels, Leo's pin): its group's mode in the right half of the block's head, the
+    /// value and a chevron only, white words on the block fill; a click opens the steps.
+    fn corner_menu_el(&mut self, t: &Track, s: &FxSlot, k: &KnobView, running: bool, cx: &mut Context<Self>) -> gpui::AnyElement {
+        let (tid, key, i) = (t.id.clone(), s.key.clone(), k.i);
+        div().size_full().flex().items_center().justify_end().px(px(BLOCK_IN)).when(!running, |d| d.opacity(0.6))
+            .child(crate::info::tip(div().id(SharedString::from(format!("fx-corner-{}-{}", s.key, k.i))), format!("{}: {}. Click for its steps.", k.name, k.text))
+                .role(gpui::Role::ComboBox).aria_label(SharedString::from(k.name.clone()))
+                .min_w_0().flex().items_center().gap(theme::sp(0.5))
+                .child(div().min_w_0().whitespace_nowrap().overflow_hidden().text_ellipsis().text_size(px(theme::T_MICRO)).line_height(px(theme::T_MICRO)).text_color(theme::c(theme::WHITE)).child(k.text.clone()))
+                .child(icon::glyph(Icon::Chevron, 12).flex_none().text_color(theme::c(theme::FG_2)))
+                .when(running, |d| d.on_mouse_down(MouseButton::Left, cx.listener(move |p, ev: &MouseDownEvent, _, cx| {
+                    cx.stop_propagation();
+                    p.looks.pop = Some((Pop::Steps(tid.clone(), key.clone(), i), (f32::from(ev.position.x), f32::from(ev.position.y))));
+                    cx.notify();
+                }))))
+            .into_any_element()
+    }
+
     fn field_el(&mut self, t: &Track, s: &FxSlot, k: &KnobView, label: Option<String>, running: bool, cx: &mut Context<Self>) -> gpui::AnyElement {
         let (tid, s2, k2) = (t.id.clone(), s.clone(), k.clone());
         let turning = self.knob.as_ref().filter(|d| d.track == t.id && d.key == s.key && d.i == k.i).is_some();
@@ -375,29 +396,51 @@ impl DevicePanel {
             Kind::Menu => format!("{}: {text}. Click for its steps.", k.name),
             _ => format!("{} {text}: drag up or down (Shift: fine) · double-click or Option-click: its default", k.name),
         };
+        let z0 = lk::zero_of(pd);
         let mark: gpui::AnyElement = match act {
             Kind::Toggle => div().flex_none().size(px(ROW_MARK)).flex().items_center().justify_center()
                 .child(div().size(px(ROW_MARK - 4.0)).map(|d| if v >= 0.5 { d.bg(theme::c(theme::ACCENT)) } else { d.border_1().border_color(theme::c(theme::FG_3)) })).into_any_element(),
             Kind::Menu => div().flex_none().size(px(ROW_MARK)).flex().items_center().justify_center().text_size(px(theme::T_MICRO)).text_color(theme::c(theme::FG_3)).child("≡").into_any_element(),
-            _ => gpui::canvas(|_, _, _| (), move |b, _, window, _| crate::kit::knob::paint_lit(window, b, v, 0.0, !can, theme::c(if held { theme::ACCENT } else { theme::FG_2 }))).flex_none().size(px(ROW_MARK)).into_any_element(),
+            _ => gpui::canvas(|_, _, _| (), move |b, _, window, _| crate::kit::knob::paint_lit(window, b, v, z0, !can, theme::c(if held { theme::ACCENT } else { theme::FG_2 }))).flex_none().size(px(ROW_MARK)).into_any_element(),
         };
         let role = match act { Kind::Toggle => gpui::Role::Switch, Kind::Menu => gpui::Role::ComboBox, _ => gpui::Role::Slider };
+        // Segments (3 or 4 short choices) take the value's place: every choice shown, the picked one lit, a click picks.
+        let segs = lk::segments_of(pd).map(|cs| {
+            let n = cs.len();
+            let at = (v * (n - 1) as f32).round() as usize;
+            let mut seg = div().flex_none().h(px(ROW_MARK)).flex().gap(px(theme::LINE_W));
+            for (j, c) in cs.iter().enumerate() {
+                let (tid, s2, k2) = (t.id.clone(), s.clone(), k.clone());
+                seg = seg.child(div().id(SharedString::from(format!("fx-seg-{}-{}-{j}", s.key, k.i))).px(theme::sp(1.)).h_full().flex().items_center().rounded(px(theme::R1))
+                    .bg(theme::c(if j == at { theme::FILL_4 } else { theme::FILL_2 })).text_color(theme::c(if j == at { theme::WHITE } else { theme::FG_3 })).child(c.clone())
+                    .when(can && j != at, |d| d.on_mouse_down(MouseButton::Left, cx.listener(move |p, _: &MouseDownEvent, _, cx| { cx.stop_propagation(); p.set_param(&tid, &s2, &k2, j as f32 / (n - 1) as f32, cx) }))));
+            }
+            seg
+        });
+        // The Level field (Ferro's pin): a knob's row fills to its value, from the middle for a pan or a range across zero.
+        let level = (act == Kind::Knob).then(|| {
+            let z = lk::zero_of(pd);
+            let (a, b) = if v >= z { (z, v) } else { (v, z) };
+            div().absolute().top_0().bottom_0().left(gpui::relative(a)).w(gpui::relative((b - a).max(0.0)))
+                .bg(if held { theme::c(theme::ACCENT).opacity(0.3) } else { theme::c(theme::FILL_2) })
+        });
         let me = cx.entity().downgrade();
         let held_doc = self.doc.downgrade();
         let row = crate::info::tip(div().id(SharedString::from(format!("fx-row-{}-{}", s.key, k.i))), words).role(role)
             .aria_label(SharedString::from(format!("{} {text}", k.name)))
-            .size_full().flex().items_center().gap(theme::sp(1.)).pl(px(theme::LINE_W)).pr(theme::sp(1.))
+            .relative().size_full().flex().items_center().gap(theme::sp(1.)).pl(px(theme::LINE_W)).pr(theme::sp(1.))
             .bg(theme::c(theme::PAGE)).border_b_1().border_color(theme::c(theme::FILL_1))
             .text_size(px(theme::T_MICRO)).line_height(px(theme::T_MICRO))
             .when(!running, |d| d.opacity(0.6))
-            .child(mark)
+            .children(level)
+            .child(if segs.is_some() { div().flex_none().size(px(ROW_MARK)).into_any_element() } else { mark })
             .child(div().flex_1().min_w_0().whitespace_nowrap().overflow_hidden().text_ellipsis().text_color(theme::c(theme::FG_2)).child(name))
-            .child(div().flex_none().whitespace_nowrap().text_color(theme::c(if held { theme::ACCENT } else { theme::WHITE })).child(text));
+            .map(|d| match segs { Some(sg) => d.child(sg), None => d.child(div().flex_none().whitespace_nowrap().text_color(theme::c(if held { theme::ACCENT } else { theme::WHITE })).child(text)) });
         // A pin's dot sits at the row's start, clear of the value (Auto's pins are their own block).
         let _ = pinned;
         let row = match act {
             Kind::Toggle => row.when(can, |d| d.on_mouse_down(MouseButton::Left, cx.listener(move |p, _: &MouseDownEvent, _, cx| { cx.stop_propagation(); p.set_param(&tid, &s2, &k2, if k2.v >= 0.5 { 0.0 } else { 1.0 }, cx) }))),
-            Kind::Menu => row.when(can, |d| d.on_mouse_down(MouseButton::Left, cx.listener(move |p, ev: &MouseDownEvent, _, cx| {
+            Kind::Menu => row.when(can && lk::segments_of(pd).is_none(), |d| d.on_mouse_down(MouseButton::Left, cx.listener(move |p, ev: &MouseDownEvent, _, cx| {
                 cx.stop_propagation();
                 p.looks.pop = Some((Pop::Steps(tid.clone(), s2.key.clone(), k2.i), (f32::from(ev.position.x), f32::from(ev.position.y))));
                 cx.notify();

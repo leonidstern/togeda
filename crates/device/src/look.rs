@@ -38,9 +38,9 @@ pub struct KindInfo { pub kind: Kind, pub word: &'static str, pub label: &'stati
 pub const KINDS: &[KindInfo] = &[
     KindInfo { kind: Kind::Knob, word: "knob", label: "Knob", w: (1.0, 2.0), h: (1.0, 2.0), holds: "any parameter; 1 x 1, or 2 x 2 drawn large" },
     KindInfo { kind: Kind::LargeKnob, word: "large-knob", label: "Large Knob", w: (2.0, 2.0), h: (2.0, 2.0), holds: "any parameter, 2 x 2" },
-    KindInfo { kind: Kind::Toggle, word: "toggle", label: "Toggle", w: (1.0, 2.0), h: (0.5, 0.5), holds: "a parameter with 2 steps" },
+    KindInfo { kind: Kind::Toggle, word: "toggle", label: "Toggle", w: (1.0, 2.0), h: (0.25, 0.5), holds: "a parameter with 2 steps" },
     KindInfo { kind: Kind::TwoStep, word: "two-step", label: "Two-Step", w: (1.0, 2.0), h: (0.5, 0.5), holds: "a parameter with 2 or 3 steps" },
-    KindInfo { kind: Kind::Menu, word: "menu", label: "Menu", w: (1.0, 2.0), h: (0.5, 0.5), holds: "a parameter with 2 to 16 steps, or a choice knob of up to 64" },
+    KindInfo { kind: Kind::Menu, word: "menu", label: "Menu", w: (1.0, 2.0), h: (0.25, 0.5), holds: "a parameter with 2 to 16 steps, or a choice knob of up to 64" },
     KindInfo { kind: Kind::Field, word: "field", label: "Field", w: (1.0, 2.0), h: (0.5, 0.5), holds: "any parameter: its name and value, drag to change" },
     KindInfo { kind: Kind::Meter, word: "meter", label: "Meter", w: (1.0, 1.0), h: (2.0, 3.0), holds: "any parameter as a level; squash = true hangs it from the top (gain reduction)" },
     KindInfo { kind: Kind::Xy, word: "xy", label: "XY", w: (2.0, 2.0), h: (2.0, 2.0), holds: "two parameters without steps: param across, param_y up" },

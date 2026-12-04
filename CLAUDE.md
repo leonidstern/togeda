@@ -1500,7 +1500,9 @@ follow, add one line here in the same PR.
   card's foot (Auto fills the card's room, `look::auto_h`; look files stay 3 units); a picture is its own three-unit
   block in the track's color on black (C9), readouts top-left, its knobs as rows under it; knobs grey until held. Three steps: card fill-2-twice, block
   fill-2-solid, wells page. Values white 10 px, blue only while held. Values drag as Live's (Shift fine, double-click
-  or Option-click default, arrows step); no scroll-wheel changes. Next stages: typing a value (needs the host's
+  or Option-click default, arrows step); no scroll-wheel changes. Components (pick 3): a knob row fills to its value (Level field, from the middle for pan or a range across
+  zero, `look::zero_of`), 3-4 short choices are segments (`segments_of`), a group's mode is the block head's corner menu,
+  a group of switches is buttons two to a line; read-only outputs as meters wait for the host's read-only flag. Next stages: typing a value (needs the host's
   text-to-value), the preset in the title bar, instruments/MIDI/modulator displays, the views.
 - Plug-in automation (Leo 2026-11-28, "1"): any plug-in parameter has a
   lane (target `fx:<slot>:<param>`, 0..1), opened from the lane's
