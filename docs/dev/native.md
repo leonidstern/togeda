@@ -687,6 +687,17 @@ with its page. Pictures grow to the page's height. On Focus ring the pictures Ta
 shows; hover and press are only live in the window. Timeline parts and panels get pages in later steps (the outline:
 https://claude.ai/artifact/KJYcENhZrb2SuFivcCpWZ1).
 
+### Theme tuner
+
+The lab's Theme tuner page is the quick way to try a theme: hold a seed's value (hue, tint, page and float lightness,
+fill steps, the three text strengths, accent, selection, track lightness and chroma, label) and move up or down, Shift
+finer. Each move writes `design/themes.live.json` (git-ignored; `TOGEDA_LIVE_THEME` for another file), and the lab and
+a running app with Settings › General › Theme › Live file (or `TOGEDA_THEME=live`) redraw in it within a second, with
+no build. Under the seeds: every kept track color on a head and a clip, and the WCAG contrast of text on each surface
+and of a clip's name and waveform on each track color, low pairs marked. Save as Theme puts the seeds into
+design/tokens.json `themes`; the next build ships it. `node design/tokens.mjs --theme FILE` prints the theme a seeds
+file makes, the same derivation the shipped themes come from.
+
 ## Guide pictures
 
 `guide-shots` retakes the user guide's pictures (docs/guide/images) from the native editor with the Shooter, offscreen. Pictures are re-shot all at once before a release, not in each PR (CLAUDE.md "Docs move with the UI"):

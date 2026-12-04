@@ -12,6 +12,7 @@ mod states_page;
 pub(super) mod waves;
 mod lines;
 mod semantic;
+pub mod theme_tuner;
 
 use crate::kit::theme::UiType;
 use crate::kit::{self, theme};
@@ -60,6 +61,8 @@ pub struct Lab {
     pub knob_from: Option<(f32, f32)>,
     /// Drawn for a picture: the page grows instead of scrolling and the keys line is left out (the gallery says them).
     pub fit: bool,
+    /// The Theme tuner's seeds and drag.
+    pub tuner: theme_tuner::Tuner,
 }
 
 impl Lab {
@@ -80,7 +83,7 @@ impl Lab {
         ];
         cx.observe_global::<crate::info::Info>(|_, cx| cx.notify()).detach();
         let state_fields = states_page::fields(cx);
-        Lab { page: 0, said: vec![], fields, state_fields, checks: [false, true, false, true], seg: "16".into(), select: "Bar".into(), knob: 0.35, knob_from: None, fit: false }
+        Lab { page: 0, said: vec![], fields, state_fields, checks: [false, true, false, true], seg: "16".into(), select: "Bar".into(), knob: 0.35, knob_from: None, fit: false, tuner: theme_tuner::Tuner::new(cx) }
     }
 
     pub fn open(&mut self, name: &str, cx: &mut Context<Self>) -> bool {
