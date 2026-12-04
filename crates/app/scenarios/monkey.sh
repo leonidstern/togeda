@@ -50,6 +50,8 @@ for d in "$TMP"/out-*; do
     fails=$((fails + 1))
   done
 done
+# A run that stopped answering (killed after MONKEY_RUN_LIMIT s) has no script: it fails the round all the same.
+fails=$((fails + $(grep -c 'stopped answering' "$TMP/lines" || true)))
 "$BIN/shots" --monkey-coverage "$OUT" "$TMP"/out-* || true
 echo "monkey: $(grep -c '  ok ' "$TMP/lines" || true) runs passed, $fails failed, ${#FOCUSES[@]} focuses, $(( $(date +%s) - start )) s"
 [ $fails = 0 ] || { echo "failing scripts in $OUT"; exit 1; }

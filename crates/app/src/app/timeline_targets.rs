@@ -65,16 +65,21 @@ impl Timeline {
                     let by0 = (y + head + 2.0).max(vy0);
                     out.push(Target::new(part("body"), "clip", nx0.min(vx1), by0, (nx1 - nx0).max(1.0), (y + h - 2.0).min(vy1) - by0));
                 }
+                // Edges and fade handles only where they are on screen: one scrolled under the headers or off a row
+                // would be a press on whatever covers it (a Mute button, monkey 2026-12-04).
+                let mut part_at = |p: &str, kind: &'static str, x: f32, py: f32, w: f32, ph: f32| {
+                    if x >= left && x + w <= right && py >= vy0 && py + ph <= vy1 { out.push(Target::new(part(p), kind, x, py, w, ph)); }
+                };
                 let mid = (y + head + (y + h)) / 2.0;
-                out.push(Target::new(part("left"), "edge", x0, mid - 4.0, (edge * 0.5).max(1.0), 8.0));
-                out.push(Target::new(part("right"), "edge", x1 - (edge * 0.5).max(1.0), mid - 4.0, (edge * 0.5).max(1.0), 8.0));
+                part_at("left", "edge", x0, mid - 4.0, (edge * 0.5).max(1.0), 8.0);
+                part_at("right", "edge", x1 - (edge * 0.5).max(1.0), mid - 4.0, (edge * 0.5).max(1.0), 8.0);
                 if let Some(([fin, fout], _)) = &c.fades {
                     let hy = y + edit::fade_handle_y(head);
-                    out.push(Target::new(part("fadein"), "fade", x0 + (*fin * v.ppb) as f32 - 1.0, hy - 1.0, 2.0, 2.0));
-                    out.push(Target::new(part("fadeout"), "fade", x1 - (*fout * v.ppb) as f32 - 1.0, hy - 1.0, 2.0, 2.0));
+                    part_at("fadein", "fade", x0 + (*fin * v.ppb) as f32 - 1.0, hy - 1.0, 2.0, 2.0);
+                    part_at("fadeout", "fade", x1 - (*fout * v.ppb) as f32 - 1.0, hy - 1.0, 2.0, 2.0);
                 }
                 if c.hash.is_some() && !t.midi && x1 - x0 >= edit::LOOP_MIN {
-                    out.push(Target::new(part("loop"), "clip", x1 - edge - edit::LOOP_GRAB + 2.0, y + 1.0, edit::LOOP_GRAB - 4.0, head - 2.0));
+                    part_at("loop", "clip", x1 - edge - edit::LOOP_GRAB + 2.0, y + 1.0, edit::LOOP_GRAB - 4.0, head - 2.0);
                 }
             }
         }

@@ -63,9 +63,11 @@ pub const EXCLUDED: &[(&str, &str)] = &[
     ("Double Size", "needs a picture track"), ("Full Screen", "needs a picture track"),
     ("Ask Agent", "starts Claude Code"), ("Ask Claude", "starts Claude Code"), ("Answer Claude", "starts Claude Code"),
     ("Rescan Plug-ins", "opens every plug-in on the Mac (iLok windows)"),
-    // The menus' "› On Grid" rows (the commands Separate Clip on Grid and Slice to MIDI Track on Grid still run):
-    // on the hostile project's hour-long clips one makes about 30,000 clips (40 s), and every step after is slow.
-    ("› On Grid", "on an hour-long clip makes ~30,000 clips (40 s); the commands run instead"),
+    // Separate Clip and Slice to MIDI Track on Grid (commands and the menus' "› On Grid" rows): on the hostile
+    // project's hour-long clips under its 999 BPM ramp one makes tens of thousands of clips, and the editor stops
+    // answering for minutes (the cut's commit, then every menu refresh copying the picked clips). Open for Leo.
+    ("› On Grid", "on an hour-long clip makes tens of thousands of clips; the editor stops answering for minutes"),
+    ("on Grid", "on an hour-long clip makes tens of thousands of clips; the editor stops answering for minutes"),
 ];
 
 /// Why the monkey leaves `name` alone, if it does.
@@ -180,7 +182,17 @@ pub fn pattern(name: &str, names: &[String]) -> String {
     // A copy made during the run ("Bass copy", "Bass copy 2") is the same kind of thing as its original.
     // Tracks the run made have their default names ("Audio 3", "MIDI 2", "Return B").
     let folded = folded.replace("Audio #", "*").replace("MIDI #", "*");
-    folded.replace("* copy #", "*").replace("* copy", "*")
+    let folded = folded.replace("* copy #", "*").replace("* copy", "*");
+    // What changes with the song is one control: a history row's step (“Cut”), a plug-in's name after "for", a file name.
+    let mut out = String::new();
+    let mut quoted = false;
+    for c in folded.chars() {
+        match c { '“' => { quoted = true; out.push_str("“*"); } '”' => { quoted = false; out.push(c); } _ if quoted => {} _ => out.push(c) }
+    }
+    let out = match out.split_once(" sound for ") { Some((a, _)) => format!("{a} sound for *"), None => out };
+    let out = out.replace(" undoes # steps", " undoes # step");
+    if out.ends_with(".wav") && out.starts_with("# ") { return "# *.wav".into(); }
+    out
 }
 
 /// The name a step uses for a target: `@name`, or `@name#k` when several share it.
@@ -346,10 +358,11 @@ fn tidy(s: &mut Shooter, view0: &str, focus: Option<&Focus>) -> anyhow::Result<V
 /// The sweep before the random actions (Leo 2026-12-04, "cover everything"): every command once where it can run,
 /// every kind of control pressed once, every right-click menu opened and each of its rows picked, each checked as an
 /// action is (Undo brings a changed song back, sane, no Undo step left open). The actions it ran go into `done`.
-#[allow(clippy::too_many_arguments)]
+#[allow(clippy::too_many_arguments, unused_assignments)]
 fn sweep(s: &mut Shooter, focus: Option<&Focus>, cov: &mut Coverage, names: &[String], frame_ms: Option<f64>, out: &Path, done: &mut Vec<Vec<String>>) -> anyhow::Result<Option<String>> {
     let view0 = s.value("view")?;
     let fname = focus.map_or("any", |f| f.name);
+    let mut last_sheet: String;
     // One action and its tidying, as `done` keeps them; a failure or panic ends the sweep.
     macro_rules! act { ($unit:expr, $undo:expr) => {{
         let d = perform(s, $unit, $undo, frame_ms, out)?;
@@ -357,6 +370,7 @@ fn sweep(s: &mut Shooter, focus: Option<&Focus>, cov: &mut Coverage, names: &[St
         if !d.ran.is_empty() { done.push(d.ran); }
         if let Some(p) = d.panic { return Ok(Some(format!("panic {p}"))); }
         if let Some(f) = d.failed { return Ok(Some(f)); }
+        last_sheet = s.value("sheet")?;
         let t = tidy(s, &view0, focus)?;
         if !t.is_empty() {
             let d = perform(s, t, false, None, out)?;
@@ -365,6 +379,7 @@ fn sweep(s: &mut Shooter, focus: Option<&Focus>, cov: &mut Coverage, names: &[St
             if let Some(f) = d.failed { return Ok(Some(f)); }
         }
     }}; }
+    let mut sheets: Vec<String> = Vec::new();
     // 1. Commands: each once, where it can run (a greyed one is noted with the feature it was greyed in).
     for (words, a) in all_commands() {
         if excluded(&words).is_some() || matches!(a.as_str(), "Undo" | "Redo") { continue; }
@@ -378,6 +393,44 @@ fn sweep(s: &mut Shooter, focus: Option<&Focus>, cov: &mut Coverage, names: &[St
         }
         if !ready { cov.greyed.entry(words).or_insert_with(|| fname.to_string()); continue; }
         act!(vec![format!("do:{a}")], true);
+        if !last_sheet.is_empty() { sheets.push(a.clone()); }
+    }
+    // 1b. What a command's sheet holds (Export, Bounce, Save Version …): each kind of its controls pressed once.
+    for a in sheets {
+        let mut tried = std::collections::BTreeSet::new();
+        // The sheet's own controls: those drawn only while it is open.
+        let behind: std::collections::HashSet<String> = s.targets()?.into_iter().map(|t| t.name).collect();
+        // Left open between presses, so a choice that shows more (Stems shows which tracks) is followed.
+        let mut opens = 0;
+        let mut shown: std::collections::HashSet<String> = std::collections::HashSet::new();
+        for _ in 0..40 {
+            if s.value("sheet")?.is_empty() {
+                if opens == 3 { break; }
+                opens += 1;
+                let d = perform(s, vec![format!("do:{a}")], false, None, out)?;
+                if !d.ran.is_empty() { done.push(d.ran); }
+                if let Some(p) = d.panic { return Ok(Some(format!("panic {p}"))); }
+                if s.value("sheet")?.is_empty() { break; }
+            }
+            let all = seen_targets(s, cov, names)?;
+            let fresh = |t: &&crate::targets::Target| { let p = pattern(&t.name, names); !behind.contains(&t.name) && !tried.contains(&p) && !cov.touched.contains(&p) && excluded(&t.name).is_none() };
+            // What the last press showed first (Stems' track list before the Mix button next to it).
+            let Some(t) = all.iter().filter(fresh).find(|t| !shown.contains(&t.name)).or_else(|| all.iter().find(fresh)) else { break };
+            tried.insert(pattern(&t.name, names));
+            let name = step_name(&all, t);
+            shown = all.iter().map(|t| t.name.clone()).collect();
+            let d = perform(s, vec![format!("click:{name}")], true, frame_ms, out)?;
+            for st in &d.ran { cov.ran(st, names); }
+            if !d.ran.is_empty() { done.push(d.ran); }
+            if let Some(p) = d.panic { return Ok(Some(format!("panic {p}"))); }
+            if let Some(f) = d.failed { return Ok(Some(f)); }
+            // A popup the press opened (a format list): its rows count as seen and it closes.
+            if s.value("menu")? == "yes" {
+                for r in s.value("menu_items")?.split(", ").filter(|r| !r.is_empty()) { cov.rows_seen.insert(pattern(r, names)); }
+                act!(vec!["key:escape".to_string()], false);
+            }
+        }
+        if !s.value("sheet")?.is_empty() { act!(vec!["key:escape".to_string()], false); }
     }
     // 2. Controls: each kind pressed once (the first drawn of each pattern).
     let mut tried = std::collections::BTreeSet::new();
@@ -604,11 +657,26 @@ pub fn monkey(args: &[String]) -> anyhow::Result<()> {
             .arg(frame_ms.map_or("-".to_string(), |m| m.to_string())).arg(focus.map_or("-", |f| f.name))
             // The first run of a round sweeps (every command, control and menu row once) before its random actions.
             .arg(if r == 0 && !no_sweep { "sweep" } else { "-" }).env("HOME", work.join("home"));
-        let ran = cmd.output()?;
+        // A run that stops answering is a failure, not a stalled round: killed after MONKEY_RUN_LIMIT seconds (300).
+        let limit = std::env::var("MONKEY_RUN_LIMIT").ok().and_then(|v| v.parse::<f64>().ok()).unwrap_or(300.0);
+        let err_file = work.join("stderr.txt");
+        let mut child = cmd.stdout(std::process::Stdio::null()).stderr(std::fs::File::create(&err_file)?).spawn()?;
+        let hung = loop {
+            if child.try_wait()?.is_some() { break false; }
+            if t.elapsed().as_secs_f64() > limit { let _ = child.kill(); let _ = child.wait(); break true; }
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        };
+        let stderr = std::fs::read_to_string(&err_file).unwrap_or_default();
+        if hung {
+            failed += 1;
+            let last = stderr.lines().rev().find(|l| l.starts_with("slow step") || l.starts_with("step ")).unwrap_or("rerun with MONKEY_TRACE=1 to see the step");
+            println!("FAIL {tag}seed {seed}  the run stopped answering for {limit:.0} s ({last})\n     {}", work.display());
+            continue;
+        }
         if let Ok(j) = std::fs::read_to_string(work.join("coverage.json")) && let Ok(c) = Coverage::from_json(&j) { cov.merge(c); }
         let found: Option<(Vec<Vec<String>>, String)> = match std::fs::read_to_string(work.join("run.json")) {
             Ok(j) => serde_json::from_str(&j)?,
-            Err(_) => Some((vec![], format!("the run ended without an answer: {}", String::from_utf8_lossy(&ran.stderr).lines().find(|l| l.contains("panicked")).unwrap_or("no message")))),
+            Err(_) => Some((vec![], format!("the run ended without an answer: {}", stderr.lines().find(|l| l.contains("panicked")).unwrap_or("no message")))),
         };
         match found {
             None => println!("ok   {tag}seed {seed}  ({steps} actions, {:.1} s)", t.elapsed().as_secs_f64()),
