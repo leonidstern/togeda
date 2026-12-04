@@ -145,6 +145,7 @@ impl Coverage {
     }
     /// Notes what one step that ran touched.
     fn ran(&mut self, step: &str, names: &[String]) {
+        let step = step.strip_prefix("flicker:").unwrap_or(step);
         let Some((kind, v)) = step.split_once(':') else { return };
         let base = kind.split('.').next().unwrap_or(kind);
         match base {
@@ -338,6 +339,16 @@ fn perform(s: &mut Shooter, mut unit: Vec<String>, undo: bool, frame_ms: Option<
     }
     // The song is kept just before the unit's last step, the edit: the steps that lead to it (a selection drawn, a
     // menu opened) may move a picked clip, an edit of their own that one Undo of the last step mustn't be asked for.
+    // Watched frame by frame (`flicker:`): presses, keys, commands and menu rows; not drags, whose marks rightly move
+    // and come back as the pointer passes (MONKEY_FLICKER=0 leaves it out).
+    if watching() {
+        for st in unit.iter_mut() {
+            if ["click:", "right:", "dbl:", "shift:", "cmd:", "alt:", "key:", "do:", "pick:"].iter().any(|p| st.starts_with(p)) { *st = format!("flicker:{st}"); }
+        }
+    }
+    // Layout problems (`looks`) the action brings: noted before it, checked after (MONKEY_LOOKS=0 leaves it out).
+    let looks = std::env::var("MONKEY_LOOKS").map_or(true, |v| v != "0") && unit.iter().any(|u| u.starts_with("flicker:") || u.starts_with("drag"));
+    if looks { unit.insert(0, "keep:looks".into()); }
     let k = unit.len().saturating_sub(1);
     if undo { for (i, st) in ["keep:song_sig", "keep:undo_steps", "keep:naming"].into_iter().enumerate() { unit.insert(k + i, st.into()); } }
     let mut ran = vec![];
@@ -354,13 +365,26 @@ fn perform(s: &mut Shooter, mut unit: Vec<String>, undo: bool, frame_ms: Option<
             if let Ok(f) = s.frame() {
                 let get = |k: &str| f.iter().find(|(n, _)| *n == k).map_or(String::new(), |(_, v)| v.clone());
                 use std::io::Write;
+                let _ = std::fs::create_dir_all(out);
                 if let Ok(mut file) = std::fs::OpenOptions::new().create(true).append(true).open(out.join("times.tsv")) {
                     let _ = writeln!(file, "{}\t{input:.2}\t{}\t{}\t{}", st.replace('\t', " "), get("frame.ms"), get("frame.quads"), get("frame.glyphs"));
                 }
             }
         }
+        // Release builds: each watched step's own time (press to settled) and its slowest frame, a line each in
+        // `<out>/budget.tsv`; the round reports a kind of step over budget (100 ms, 8.3 ms) by the median of its
+        // times (monkey.sh), so one slow moment of the machine isn't a finding.
+        if !cfg!(debug_assertions) && st.starts_with("flicker:") && matches!(res, Ok(Ok(_))) {
+            use std::io::Write;
+            let _ = std::fs::create_dir_all(out);
+            if let Ok(mut file) = std::fs::OpenOptions::new().create(true).append(true).open(out.join("budget.tsv")) {
+                let _ = writeln!(file, "{}\t{:.2}\t{:.2}", st.trim_start_matches("flicker:").replace('\t', " "), s.step_ms, s.watch_max);
+            }
+        }
         match res {
             Ok(Ok(_)) => ran.push(st.clone()),
+            // A flicker is a finding, not a name gone from the screen.
+            Ok(Err(e)) if e.to_string().starts_with("flicker:") => { ran.push(st.clone()); failed = Some(e.to_string()); break; }
             // A name gone from the screen or a menu row not there: not a failure, the action is skipped.
             Ok(Err(_)) if !(st.starts_with("same:") || st.starts_with("expect:")) => break,
             Ok(Err(e)) => { ran.push(st.clone()); failed = Some(e.to_string()); break; }
@@ -392,7 +416,7 @@ fn perform(s: &mut Shooter, mut unit: Vec<String>, undo: bool, frame_ms: Option<
     }
     if failed.is_none() && !ran.is_empty() {
         // Sane, and no Undo step left open past the action (a held knob key that never came up).
-        for st in ["expect:sane=yes", "expect:undo_held=no"] {
+        for st in ["expect:sane=yes", "expect:undo_held=no"].into_iter().chain(looks.then_some("nolooks:new")) {
             ran.push(st.into());
             if let Err(e) = s.step(st, out) { failed = Some(e.to_string()); break; }
         }
@@ -406,6 +430,9 @@ fn perform(s: &mut Shooter, mut unit: Vec<String>, undo: bool, frame_ms: Option<
     }
     Ok(Done { ran, failed, panic: None })
 }
+
+/// Whether actions are watched frame by frame for flicker (on unless MONKEY_FLICKER=0).
+fn watching() -> bool { std::env::var("MONKEY_FLICKER").map_or(true, |v| v != "0") }
 
 /// The sheet open, else the side panel a command opened (Quantize Audio, Normalize): what the sweep walks through.
 fn held(s: &mut Shooter) -> anyhow::Result<String> {
@@ -668,7 +695,13 @@ fn failure_key(msg: &str) -> String {
 
 /// Copies a project's folder (or a folder holding it) for one try, and gives the .togeda's path in the copy.
 fn fresh_copy(project: &Path, into: &Path) -> anyhow::Result<PathBuf> {
-    let (folder, file) = if project.is_dir() { (project.to_path_buf(), None) } else { (project.parent().unwrap_or(Path::new(".")).to_path_buf(), project.file_name().map(PathBuf::from)) };
+    let (mut folder, mut file) = if project.is_dir() { (project.to_path_buf(), None) } else { (project.parent().unwrap_or(Path::new(".")).to_path_buf(), project.file_name().map(PathBuf::from)) };
+    // An alternative plays its Main's Audio Files: the Main's folder is copied, the alternative opened inside it.
+    if let (Some(alts), Some(f)) = (folder.parent().filter(|a| a.file_name().is_some_and(|n| n == "Alternatives")), file.clone())
+        && let (Some(main), Some(alt)) = (alts.parent(), folder.file_name()) {
+        file = Some(Path::new("Alternatives").join(alt).join(f));
+        folder = main.to_path_buf();
+    }
     let _ = std::fs::remove_dir_all(into);
     copy_dir(&folder, into)?;
     Ok(match file { Some(f) => into.join(f), None => into.to_path_buf() })

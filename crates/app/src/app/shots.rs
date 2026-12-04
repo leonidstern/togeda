@@ -39,7 +39,23 @@ pub struct Shooter {
     /// Values a `keep:` step noted, for `same:` and `changed:`.
     kept: std::collections::HashMap<String, String>,
     kept_song: Vec<String>,  // the song as `keep:song_sig` saw it (JSON lines), for what `same:song_sig` names
+    /// `flicker:<step>`: every frame drawn while the step's work runs (a frame after each task, as the app draws on
+    /// the next vsync while work goes on), as what each 24 pt tile of the window shows; None when not watching.
+    watch: Option<Vec<std::collections::HashMap<u32, u64>>>,
+    /// Where the pointer last went (points): the tiles round it may change and change back (a pressed look).
+    pointer: (f32, f32),
+    /// The last `flicker:` step's time spent drawing and reading its frames (left out of its own time) and its
+    /// slowest frame's draw, both in ms.
+    pub watch_ms: f64,
+    pub watch_max: f64,
+    /// The last `flicker:` step's own time, press to settled, its frames' drawing left out (ms).
+    pub step_ms: f64,
 }
+
+/// Frames kept a step at most: past it the work runs without frames (a long step's cost stays bounded).
+const WATCH_FRAMES: usize = 40;
+/// A tile of the window, in points, for `flicker:`.
+const TILE: f32 = 24.0;
 
 impl Shooter {
     /// Opens `spec` (a project folder, a .togeda or `synthetic:TxC`) in a window of `w`x`h` points (shots are 2x).
@@ -67,7 +83,7 @@ impl Shooter {
             proj_shell::make_project(proj_shell::ProjectIn { data, doc, shared }, window, cx)
         })?;
         cx.run_until_parked();
-        Ok(Self { cx, win: win.into(), shell: win, frame: Vec::new(), quiet: false, kept: Default::default(), kept_song: vec![] })
+        Ok(Self { cx, win: win.into(), shell: win, frame: Vec::new(), quiet: false, kept: Default::default(), kept_song: vec![], watch: None, pointer: (-1000.0, -1000.0), watch_ms: 0.0, watch_max: 0.0, step_ms: 0.0 })
     }
 
     /// Keystrokes as GPUI writes them, space-separated: "cmd-e", "tab", "cmd-shift-z".
@@ -85,7 +101,7 @@ impl Shooter {
                 window.dispatch_keystroke(ks.clone(), cx);
                 window.dispatch_event(PlatformInput::KeyUp(gpui::KeyUpEvent { keystroke: ks }), cx);
             })?;
-            self.cx.run_until_parked();
+            self.park();
         }
         Ok(())
     }
@@ -95,14 +111,79 @@ impl Shooter {
         let full = if name.contains("::") { name.to_string() } else { format!("togeda::{name}") };
         let action = self.cx.update(|cx| cx.build_action(&full, None)).map_err(|e| anyhow::anyhow!("command {name}: {e}"))?;
         self.cx.update_window(self.win, |_, window, cx| window.dispatch_action(action, cx))?;
-        self.cx.run_until_parked();
+        self.park();
         Ok(())
     }
 
     fn input(&mut self, e: PlatformInput) -> anyhow::Result<()> {
+        let at = match &e {
+            PlatformInput::MouseMove(m) => Some(m.position),
+            PlatformInput::MouseDown(m) => Some(m.position),
+            PlatformInput::MouseUp(m) => Some(m.position),
+            PlatformInput::Scroll(m) => Some(m.position),
+            _ => None,
+        };
+        if let Some(p) = at { self.pointer = (f32::from(p.x), f32::from(p.y)); }
         self.cx.update_window(self.win, |_, window, cx| { window.dispatch_event(e, cx); })?;
-        self.cx.run_until_parked();
+        self.park();
         Ok(())
+    }
+
+    /// Runs what the step queued. Watching (`flicker:`), a frame is drawn after each task, as the app's next frame
+    /// would show it while work goes on.
+    fn park(&mut self) {
+        if self.watch.is_none() { self.cx.run_until_parked(); return; }
+        self.watch_frame();
+        let bg = self.cx.background_executor.clone();
+        for _ in 0..10_000 {
+            if !bg.tick() { break; }
+            self.watch_frame();
+        }
+        self.cx.run_until_parked();
+        self.watch_frame();
+    }
+
+    /// One frame drawn the app's way (views that didn't change replayed), kept as each tile's look.
+    fn watch_frame(&mut self) {
+        if self.watch.as_ref().is_none_or(|w| w.len() >= WATCH_FRAMES) { return; }
+        let t0 = Instant::now();
+        let tiles = self.cx.update_window(self.win, |_, window, cx| {
+            let t = Instant::now();
+            window.draw(cx).clear(cx);
+            let ms = t.elapsed().as_secs_f64() * 1e3;
+            (ms, tiles_of(window.rendered_scene(), window.scale_factor()))
+        });
+        if let (Ok((ms, t)), Some(w)) = (tiles, self.watch.as_mut()) { w.push(t); self.watch_max = self.watch_max.max(ms); }
+        self.watch_ms += t0.elapsed().as_secs_f64() * 1e3;
+    }
+
+    /// `flicker:<step>`: the step, watched frame by frame, then a little real time for other threads' answers. Fails
+    /// when a part of the window away from the pointer changes and then changes back (a look for a frame or more that
+    /// nothing asked for: a plug-in row blanking while a track is selected), naming what is there.
+    pub fn flicker(&mut self, inner: &str, out: &std::path::Path) -> anyhow::Result<bool> {
+        self.watch = Some(vec![]);
+        self.watch_frame();
+        (self.watch_ms, self.watch_max) = (0.0, 0.0);
+        let t0 = Instant::now();
+        let res = self.step(inner, out);
+        self.step_ms = (t0.elapsed().as_secs_f64() * 1e3 - self.watch_ms).max(0.0);
+        for _ in 0..4 { std::thread::sleep(Duration::from_millis(8)); self.park(); }
+        let frames = self.watch.take().unwrap_or_default();
+        let shot = res?;
+        let bad = flickered(&frames, self.pointer);
+        if bad.is_empty() { return Ok(shot); }
+        let all = self.targets()?;
+        let mut names: Vec<String> = vec![];
+        for &(tx, ty, a, b) in &bad {
+            let (x, y) = (tx as f32 * TILE, ty as f32 * TILE);
+            let here = all.iter().filter(|t| t.x < x + TILE && t.x + t.w > x && t.y < y + TILE && t.y + t.h > y)
+                .min_by(|p, q| (p.w * p.h).total_cmp(&(q.w * q.h)))
+                .map_or_else(|| format!("{x:.0},{y:.0}"), |t| format!("{} ({x:.0},{y:.0})", t.name));
+            let n = format!("{here} frames {a}-{b}");
+            if !names.contains(&n) { names.push(n); }
+        }
+        names.truncate(6);
+        anyhow::bail!("flicker:{inner}: changed and changed back in {} of {} frames: {}", bad.len(), frames.len(), names.join("; "))
     }
 
     /// A trackpad scroll at a point by `dx`, `dy` points (fractions too, as a trackpad sends them).
@@ -489,6 +570,7 @@ impl Shooter {
         }
         // `timed:<step>`: how long a press takes to show (click to first frame): the step's own work (handlers and
         // what they queued) and then the frame that shows it, after a frame that brings the window up to date.
+        if let Some(inner) = step.strip_prefix("flicker:") { return self.flicker(inner, out); }
         if let Some(inner) = step.strip_prefix("timed:") {
             self.frame()?;
             let t = Instant::now();
@@ -536,6 +618,18 @@ impl Shooter {
                     } else { String::new() };
                     anyhow::bail!("{step} failed: {v} was {was:?} and is {now:?}{what}");
                 }
+            }
+            // `nolooks:new`: no layout problem (`looks`) the window didn't have at `keep:looks` (problems told apart by
+            // their words, numbers left out: one that moved a pixel is the same one).
+            "nolooks" => {
+                let was = self.kept.get("looks").ok_or_else(|| anyhow::anyhow!("{step}: no keep:looks before it"))?.clone();
+                let now = self.value("looks")?;
+                let fold = |s: &str| -> std::collections::BTreeSet<String> {
+                    s.split("; ").filter(|p| !p.is_empty()).map(|p| p.chars().map(|c| if c.is_ascii_digit() { '#' } else { c }).collect::<String>()).collect()
+                };
+                let (a, b) = (fold(&was), fold(&now));
+                let new: Vec<&str> = now.split("; ").filter(|p| !p.is_empty() && !a.contains(&fold(p).into_iter().next().unwrap_or_default())).collect();
+                if b.difference(&a).next().is_some() { anyhow::bail!("{step} failed: new layout problems: {}", new.join("; ")); }
             }
             // `up:<point>` lets go of a `hold:` there.
             "up" => { let (x, y) = self.point(v)?; self.input(PlatformInput::MouseUp(MouseUpEvent { position: point(px(x), px(y)), modifiers: Modifiers::default(), button: MouseButton::Left, click_count: 1 }))?; }
@@ -997,3 +1091,47 @@ mod tests {
 
 /// A beat in a bar for a step's name: "3", "2.5", "1.25".
 fn fmt_beat(b: f64) -> String { let s = format!("{b:.2}"); s.trim_end_matches('0').trim_end_matches('.').to_string() }
+
+/// What each `TILE` of a frame shows: a hash of the quads, glyphs, images and underlines drawn there (by the visible
+/// part's center), their places and colors; the draw order left out (it moves when anything before it changes).
+fn tiles_of(sc: &gpui::Scene, scale: f32) -> std::collections::HashMap<u32, u64> {
+    use std::hash::{Hash, Hasher};
+    let mut h: std::collections::HashMap<u32, std::collections::hash_map::DefaultHasher> = Default::default();
+    let mut put = |b: &gpui::Bounds<gpui::ScaledPixels>, m: &gpui::ContentMask<gpui::ScaledPixels>, what: &dyn Fn(&mut std::collections::hash_map::DefaultHasher)| {
+        let v = b.intersect(&m.bounds);
+        if v.size.width.0 <= 0.0 || v.size.height.0 <= 0.0 { return; }
+        let (cx, cy) = ((v.origin.x.0 + v.size.width.0 / 2.0) / scale, (v.origin.y.0 + v.size.height.0 / 2.0) / scale);
+        if cx < 0.0 || cy < 0.0 { return; }
+        let key = ((cy / TILE) as u32) << 16 | (cx / TILE) as u32;
+        let e = h.entry(key).or_default();
+        for f in [v.origin.x.0, v.origin.y.0, v.size.width.0, v.size.height.0] { ((f * 4.0).round() as i64).hash(e); }
+        what(e);
+    };
+    for q in &sc.quads { put(&q.bounds, &q.content_mask, &|e| { format!("{:?}{:?}", q.background, q.border_color).hash(e); }); }
+    for g in &sc.monochrome_sprites { put(&g.bounds, &g.content_mask, &|e| { format!("{:?}{:?}", g.tile.tile_id, g.color).hash(e); }); }
+    for g in &sc.subpixel_sprites { put(&g.bounds, &g.content_mask, &|e| { format!("{:?}{:?}", g.tile.tile_id, g.color).hash(e); }); }
+    for g in &sc.polychrome_sprites { put(&g.bounds, &g.content_mask, &|e| { format!("{:?}{}", g.tile.tile_id, g.opacity).hash(e); }); }
+    for u in &sc.underlines { put(&u.bounds, &u.content_mask, &|e| { format!("{:?}", u.color).hash(e); }); }
+    h.into_iter().map(|(k, v)| (k, v.finish())).collect()
+}
+
+/// Tiles that showed one look, then another, then the first again across `frames`, away from the pointer (its tile
+/// and the ones round it): (tile x, tile y, first frame of the other look, the frame it came back).
+fn flickered(frames: &[std::collections::HashMap<u32, u64>], pointer: (f32, f32)) -> Vec<(u32, u32, usize, usize)> {
+    let (px_, py_) = ((pointer.0 / TILE).floor() as i64, (pointer.1 / TILE).floor() as i64);
+    let keys: std::collections::BTreeSet<u32> = frames.iter().flat_map(|f| f.keys().copied()).collect();
+    let mut out = vec![];
+    for k in keys {
+        let (tx, ty) = (k & 0xFFFF, k >> 16);
+        if (tx as i64 - px_).abs() <= 1 && (ty as i64 - py_).abs() <= 1 { continue; }
+        let seq: Vec<u64> = frames.iter().map(|f| f.get(&k).copied().unwrap_or(0)).collect();
+        // A look seen before, left, and back: the earliest such return.
+        'find: for j in 1..seq.len() {
+            if seq[j] == seq[j - 1] { continue; }
+            for kk in j + 1..seq.len() {
+                if seq[kk] != seq[kk - 1] && seq[..j].contains(&seq[kk]) && seq[kk] != seq[j] { out.push((tx, ty, j, kk)); break 'find; }
+            }
+        }
+    }
+    out
+}
