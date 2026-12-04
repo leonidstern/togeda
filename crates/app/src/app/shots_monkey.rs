@@ -35,13 +35,41 @@ const KEYS: &[&str] = &["cmd-z", "cmd-shift-z", "escape", "tab", "delete", "back
     "alt-left", "alt-right", "shift-left", "cmd-a", "cmd-c", "cmd-v", "cmd-x", "cmd-d", "cmd-e", "b", "s", "a", "f", "i", "o", "r", "k",
     "cmd-1", "cmd-2", "alt-5", "equal", "minus", "cmd-m"];
 
-/// Commands that leave the window, the computer or the network, or quit: never pressed by the monkey.
-const NEVER: &[&str] = &["Quit", "Close", "Open", "Minimize", "Hide", "Finder", "Restart", "Feedback", "Help", "Website", "Share",
-    "Online", "Upload", "Download", "Sign", "Import", "Link", "Template", "Reopen", "NewProject", "NewWindow", "Tab", "Update",
-    "Guide", "Licenses", "About", "Settings", "Alternative", "Stop Sharing", "StopSharing", "Fold", "Trash", "Video", "Picture", "Agent"];
+/// What the monkey never touches, and why (Leo 2026-12-04, "cover everything": every command, control and menu row is
+/// touched by the default round or listed here). Matched as words in a command's menu words, a control's name or a menu
+/// row; `coverage.txt` lists what each one kept out.
+pub const EXCLUDED: &[(&str, &str)] = &[
+    ("Quit", "quits the app"),
+    ("Close Tab", "closes the project's tab"), ("Close Window", "closes the window"), ("Reopen", "reopens a tab or the project"),
+    ("Next Tab", "switches to another project's tab"), ("Previous Tab", "switches to another project's tab"),
+    ("Minimize", "leaves the window"), ("Hide", "leaves the window"),
+    ("Share", "network: puts the project online"), ("Send for Review", "network: uploads a mix"), ("Stop Sharing", "network"),
+    ("Put Online", "network"), ("Sign In", "network: Google sign-in"), ("Sign Out", "network"), ("Feedback", "network: sends feedback"),
+    ("from Link", "network: downloads a link"), ("Update", "network: app updates"),
+    ("Help", "opens a web page"), ("Guide", "opens a web page"), ("Website", "opens a web page"), ("About", "the app's own window"),
+    ("Licenses", "the app's own window"), ("Togeda Settings", "the app's own Settings window"),
+    ("Import", "picks files outside the run's folder"), ("Open", "picks files outside the run's folder"),
+    ("Show in Finder", "opens the Finder"), ("Save as New Project", "makes another project folder"),
+    ("Save a Copy", "writes outside the run's folder"), ("Template", "writes to ~/Music/Togeda/Templates"),
+    ("New Project", "switches the window to another project"), ("Combine into One Project", "folds other project folders in"),
+    ("Trash", "moves projects to the Trash"), ("Delete Immediately", "deletes projects"),
+    ("Alternative", "switches the window to another folder of the project"), ("Use as Main", "switches the project's Main"),
+    ("Bring Tracks to Main", "another folder of the project"),
+    ("Picture", "needs a picture track: the hostile project has none"), ("Video", "needs a video file"),
+    ("Cut Mark", "needs a picture track"), ("New Cut", "needs a picture track"), ("Earlier Cut", "needs a picture track"),
+    ("Pops", "needs a picture track"), ("2-Pop", "needs a picture track"), ("Guide Audio", "needs a picture track"),
+    ("Playable Copy", "needs a picture track"), ("Timecode Overlay", "needs a picture track"), ("Offset for You", "needs a picture track"),
+    ("Quarter Size", "needs a picture track"), ("Half Size", "needs a picture track"), ("Actual Size", "needs a picture track"),
+    ("Double Size", "needs a picture track"), ("Full Screen", "needs a picture track"),
+    ("Ask Agent", "starts Claude Code"), ("Ask Claude", "starts Claude Code"), ("Answer Claude", "starts Claude Code"),
+    ("Rescan Plug-ins", "opens every plug-in on the Mac (iLok windows)"),
+    // The menus' "› On Grid" rows (the commands Separate Clip on Grid and Slice to MIDI Track on Grid still run):
+    // on the hostile project's hour-long clips one makes about 30,000 clips (40 s), and every step after is slow.
+    ("› On Grid", "on an hour-long clip makes ~30,000 clips (40 s); the commands run instead"),
+];
 
-/// Menu rows the monkey doesn't pick (the same reasons).
-const NEVER_ROWS: &[&str] = &["Ask Agent", "Show in Finder", "Save as New Project", "Import", "Share", "Send for Review", "Delete Immediately", "Empty Trash", "Video", "Picture", "Open"];
+/// Why the monkey leaves `name` alone, if it does.
+pub fn excluded(name: &str) -> Option<&'static str> { EXCLUDED.iter().find(|(w, _)| name.contains(w)).map(|(_, r)| *r) }
 
 /// A feature the monkey works on (`--focus`, Leo 2026-12-04: "lots of monkey cases … for each feature hence its cheap
 /// to test, and fast"): steps that bring the window there, run first and again when it wandered off (`back`: a state
@@ -71,11 +99,88 @@ fn focus_named(name: &str) -> anyhow::Result<&'static Focus> {
     FOCUSES.iter().find(|f| f.name == name).ok_or_else(|| anyhow::anyhow!("--focus: {name} isn't one of {}", FOCUSES.iter().map(|f| f.name).collect::<Vec<_>>().join(", ")))
 }
 
-fn commands() -> Vec<String> {
-    crate::commands::COMMANDS.iter()
-        .map(|c| (c.action)().name().trim_start_matches("togeda::").to_string())
-        .filter(|n| !NEVER.iter().any(|w| n.contains(w)))
-        .collect()
+/// The commands the monkey runs, by action name (what `do:` takes).
+fn commands() -> Vec<String> { all_commands().into_iter().filter(|(w, _)| excluded(w).is_none()).map(|(_, a)| a).collect() }
+/// Every command: its menu words and its action name.
+fn all_commands() -> Vec<(String, String)> {
+    crate::commands::COMMANDS.iter().map(|c| (c.name.to_string(), (c.action)().name().trim_start_matches("togeda::").to_string())).collect()
+}
+fn words_of(action: &str) -> String { all_commands().into_iter().find(|(_, a)| a == action).map_or_else(|| action.to_string(), |(w, _)| w) }
+
+/// What runs touched against what they could see (`coverage.json` per run, `coverage.txt` per round).
+#[derive(Default)]
+pub struct Coverage {
+    /// Commands run, by menu words.
+    pub commands: std::collections::BTreeSet<String>,
+    /// Commands greyed where the sweep tried them (menu words → the focus).
+    pub greyed: std::collections::BTreeMap<String, String>,
+    /// Controls drawn, as patterns (`clip:*|left`, `* volume`) → kind.
+    pub seen: std::collections::BTreeMap<String, String>,
+    pub touched: std::collections::BTreeSet<String>,
+    /// Menu rows shown and picked (patterns too).
+    pub rows_seen: std::collections::BTreeSet<String>,
+    pub rows_picked: std::collections::BTreeSet<String>,
+}
+impl Coverage {
+    fn to_json(&self) -> String {
+        serde_json::json!({ "commands": self.commands, "greyed": self.greyed, "seen": self.seen, "touched": self.touched,
+            "rows_seen": self.rows_seen, "rows_picked": self.rows_picked }).to_string()
+    }
+    fn from_json(j: &str) -> anyhow::Result<Coverage> {
+        let v: serde_json::Value = serde_json::from_str(j)?;
+        let set = |k: &str| v[k].as_array().map(|a| a.iter().filter_map(|x| x.as_str().map(String::from)).collect()).unwrap_or_default();
+        let map = |k: &str| v[k].as_object().map(|o| o.iter().map(|(a, b)| (a.clone(), b.as_str().unwrap_or("").to_string())).collect()).unwrap_or_default();
+        Ok(Coverage { commands: set("commands"), greyed: map("greyed"), seen: map("seen"), touched: set("touched"), rows_seen: set("rows_seen"), rows_picked: set("rows_picked") })
+    }
+    pub fn merge(&mut self, o: Coverage) {
+        self.commands.extend(o.commands);
+        for (k, v) in o.greyed { self.greyed.entry(k).or_insert(v); }
+        for (k, v) in o.seen { self.seen.entry(k).or_insert(v); }
+        self.touched.extend(o.touched);
+        self.rows_seen.extend(o.rows_seen);
+        self.rows_picked.extend(o.rows_picked);
+    }
+    /// Notes what one step that ran touched.
+    fn ran(&mut self, step: &str, names: &[String]) {
+        let Some((kind, v)) = step.split_once(':') else { return };
+        let base = kind.split('.').next().unwrap_or(kind);
+        match base {
+            "do" => { self.commands.insert(words_of(v)); }
+            "pick" => { self.rows_picked.insert(pattern(v, names)); }
+            "click" | "right" | "dbl" | "shift" | "cmd" | "alt" | "drag" | "hold" => {
+                let from = v.split('>').next().unwrap_or(v);
+                if let Some(n) = from.strip_prefix('@') { self.touched.insert(pattern(n, names)); }
+            }
+            _ => {}
+        }
+    }
+}
+
+/// A control's or row's name with the project's own names and numbers folded out, so one kind of control counts once:
+/// `clip:Bass 2|left` is `clip:*|left`, `lane:Keys|9.3` is `lane:*`, "Mute Bass" is "Mute *", "scene 12" is "scene #".
+pub fn pattern(name: &str, names: &[String]) -> String {
+    let n = name.trim().trim_end_matches(" (grey)");
+    let n = match n.rsplit_once('#') { Some((a, k)) if k.chars().all(|c| c.is_ascii_digit()) && !k.is_empty() => a, _ => n };
+    for p in ["clip:", "lane:", "track:", "take:", "bar:"] {
+        if let Some(rest) = n.strip_prefix(p) {
+            let part = if p == "clip:" { rest.rsplit_once('|').filter(|(_, b)| b.chars().all(|c| c.is_ascii_alphabetic())).map_or(String::new(), |(_, b)| format!("|{b}")) } else { String::new() };
+            return format!("{p}*{part}");
+        }
+    }
+    let mut out = n.to_string();
+    for w in names { if out.contains(w.as_str()) { out = out.replace(w.as_str(), "*"); } }
+    // Numbers (bars, scenes, dB, times) as one mark.
+    let mut folded = String::new();
+    let mut in_num = false;
+    for c in out.chars() {
+        if c.is_ascii_digit() { if !in_num { folded.push('#'); in_num = true; } }
+        else if in_num && (c == '.' || c == ':') { }
+        else { in_num = false; folded.push(c); }
+    }
+    // A copy made during the run ("Bass copy", "Bass copy 2") is the same kind of thing as its original.
+    // Tracks the run made have their default names ("Audio 3", "MIDI 2", "Return B").
+    let folded = folded.replace("Audio #", "*").replace("MIDI #", "*");
+    folded.replace("* copy #", "*").replace("* copy", "*")
 }
 
 /// The name a step uses for a target: `@name`, or `@name#k` when several share it.
@@ -85,21 +190,22 @@ fn step_name(all: &[crate::targets::Target], t: &crate::targets::Target) -> Stri
 }
 
 /// One action as steps, made from what the window shows now.
-fn action(s: &mut Shooter, rng: &mut Rng, cmds: &[String], focus: Option<&Focus>) -> anyhow::Result<Vec<String>> {
+fn action(s: &mut Shooter, rng: &mut Rng, cmds: &[String], focus: Option<&Focus>, cov: &mut Coverage, names: &[String]) -> anyhow::Result<Vec<String>> {
     let st = s.state_with(false)?;
     let get = |k: &str| st.iter().find(|(n, _)| *n == k).map(|(_, v)| v.clone()).unwrap_or_default();
     // Wandered off the feature: back to it (its steps are an action like any other, so a failure's script has them).
     if let Some(f) = focus && let Some((k, v)) = f.back && get(k) != v && get("menu") != "yes" && get("sheet").is_empty() && rng.chance(70) {
         return Ok(f.setup.iter().map(|x| x.to_string()).collect());
     }
+    if get("menu") == "yes" { for r in get("menu_items").split(", ").filter(|r| !r.is_empty()) { cov.rows_seen.insert(pattern(r, names)); } }
     // An open menu: mostly pick a row; a sheet: mostly leave it.
     if get("menu") == "yes" && rng.chance(60) {
         let rows: Vec<String> = get("menu_items").split(", ").map(|r| r.trim_end_matches(" (grey)").to_string())
-            .filter(|r| !r.is_empty() && !NEVER_ROWS.iter().any(|w| r.contains(w))).collect();
+            .filter(|r| !r.is_empty() && excluded(r).is_none()).collect();
         if let Some(r) = rng.pick(&rows) { return Ok(vec![format!("pick:{r}")]); }
     }
     if !get("sheet").is_empty() && rng.chance(50) { return Ok(vec!["key:escape".into()]); }
-    let mut all = s.targets()?;
+    let mut all = seen_targets(s, cov, names)?;
     // Mostly the feature's own parts and commands (three in four actions).
     let narrow = focus.is_some_and(|f| !f.words.is_empty()) && rng.chance(75);
     let fcmds: Vec<String>;
@@ -148,6 +254,178 @@ fn action(s: &mut Shooter, rng: &mut Rng, cmds: &[String], focus: Option<&Focus>
         93..=95 => vec![format!("resize:{}x{}", 960 + rng.below(1600), 600 + rng.below(840))],
         _ => vec![format!("scroll:{},{},{},{}", 560 + rng.below(800), 140 + rng.below(400), rng.below(200) as i64 - 100, rng.below(200) as i64 - 100)],
     })
+}
+
+/// What can be pressed now, noted as seen; without what the monkey leaves alone.
+fn seen_targets(s: &mut Shooter, cov: &mut Coverage, names: &[String]) -> anyhow::Result<Vec<crate::targets::Target>> {
+    let mut all = s.targets()?;
+    for t in &all { cov.seen.entry(pattern(&t.name, names)).or_insert_with(|| t.kind.to_string()); }
+    all.retain(|t| excluded(&t.name).is_none());
+    Ok(all)
+}
+
+/// What one action did: the steps that ran (with their checks) and the failure, if any.
+struct Done { ran: Vec<String>, failed: Option<String>, panic: Option<String> }
+
+/// Runs one action's steps with the monkey's checks. `undo`: when the action changed the song, Undo must bring it back
+/// exactly (one step; two when its press first closed a name field with typing in it) and Redo goes on.
+fn perform(s: &mut Shooter, mut unit: Vec<String>, undo: bool, frame_ms: Option<f64>, out: &Path) -> anyhow::Result<Done> {
+    // A press held and let go after Esc must leave the song as it was, unless the press first closed a name field
+    // with typing in it (that keeps the typing, as it should): then only the rest is checked.
+    if unit.first().is_some_and(|u| u == "keep:song_sig") && s.value("naming")? == "yes" {
+        unit.retain(|u| u != "keep:song_sig" && u != "same:song_sig");
+    }
+    if undo { unit.insert(0, "keep:song_sig".into()); unit.insert(1, "keep:undo_steps".into()); unit.insert(2, "keep:naming".into()); }
+    let mut ran = vec![];
+    let mut failed = None;
+    for st in &unit {
+        let t0 = std::time::Instant::now();
+        if std::env::var_os("MONKEY_TRACE").is_some() { eprintln!("step {st}"); }
+        let res = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| s.step(st, out)));
+        if t0.elapsed().as_secs_f64() > 1.0 { eprintln!("slow step: {st} took {:.1} s", t0.elapsed().as_secs_f64()); }
+        match res {
+            Ok(Ok(_)) => ran.push(st.clone()),
+            // A name gone from the screen or a menu row not there: not a failure, the action is skipped.
+            Ok(Err(_)) if !(st.starts_with("same:") || st.starts_with("expect:")) => break,
+            Ok(Err(e)) => { ran.push(st.clone()); failed = Some(e.to_string()); break; }
+            Err(p) => {
+                ran.push(st.clone());
+                let why = p.downcast_ref::<String>().cloned().or_else(|| p.downcast_ref::<&str>().map(|s| s.to_string())).unwrap_or_default();
+                return Ok(Done { ran, failed: None, panic: Some(why) });
+            }
+        }
+    }
+    // An action whose part was gone: nothing ran but its keeps.
+    if failed.is_none() && undo && ran.len() == 3 { ran.clear(); }
+    if failed.is_none() && undo && ran.len() == 4 {
+        if s.value("song_sig")? != s.kept_value("song_sig") {
+            let (was, now) = (s.kept_value("undo_steps").parse::<usize>().unwrap_or(0), s.value("undo_steps")?.parse::<usize>().unwrap_or(0));
+            // Only a field's typing may add a step; otherwise the action must be exactly one.
+            let undos = if s.kept_value("naming") == "yes" && now == was + 2 { 2 } else { 1 };
+            let mut steps = vec!["changed:song_sig"];
+            steps.extend(std::iter::repeat_n("do:Undo", undos));
+            steps.push("same:song_sig");
+            steps.extend(std::iter::repeat_n("do:Redo", undos));
+            for st in steps {
+                ran.push(st.to_string());
+                if let Err(e) = s.step(st, out) { failed = Some(e.to_string()); break; }
+            }
+        } else { ran.drain(..3); }
+    }
+    if failed.is_none() && !ran.is_empty() {
+        // Sane, and no Undo step left open past the action (a held knob key that never came up).
+        for st in ["expect:sane=yes", "expect:undo_held=no"] {
+            ran.push(st.into());
+            if let Err(e) = s.step(st, out) { failed = Some(e.to_string()); break; }
+        }
+    }
+    if failed.is_none() && let Some(ms) = frame_ms && !ran.is_empty() {
+        s.step("frame", out)?;
+        let st = format!("expect:frame.ms<{ms}");
+        ran.push("frame".into());
+        ran.push(st.clone());
+        if let Err(e) = s.step(&st, out) { failed = Some(e.to_string()); }
+    }
+    Ok(Done { ran, failed, panic: None })
+}
+
+/// Steps that bring the window back after a sweep step: a name field, menu or sheet closed, playback stopped, the view
+/// it started in, and the feature's own place.
+fn tidy(s: &mut Shooter, view0: &str, focus: Option<&Focus>) -> anyhow::Result<Vec<String>> {
+    let st = s.state_with(false)?;
+    let get = |k: &str| st.iter().find(|(n, _)| *n == k).map(|(_, v)| v.clone()).unwrap_or_default();
+    let mut v = vec![];
+    if get("naming") == "yes" || get("menu") == "yes" || !get("sheet").is_empty() || get("audio_menu") == "yes" || get("midi_menu") == "yes"
+        || get("plugin_picker") == "yes" || get("map_mode") == "yes" { v.push("key:escape".to_string()); }
+    if get("playing") == "yes" { v.push("do:PlayStop".to_string()); }
+    if get("view") != view0 { v.push("do:ToggleSessionView".to_string()); }
+    if let Some(f) = focus && let Some((k, val)) = f.back && get(k) != val && get("view") == view0 { v.extend(f.setup.iter().map(|x| x.to_string())); }
+    Ok(v)
+}
+
+/// The sweep before the random actions (Leo 2026-12-04, "cover everything"): every command once where it can run,
+/// every kind of control pressed once, every right-click menu opened and each of its rows picked, each checked as an
+/// action is (Undo brings a changed song back, sane, no Undo step left open). The actions it ran go into `done`.
+#[allow(clippy::too_many_arguments)]
+fn sweep(s: &mut Shooter, focus: Option<&Focus>, cov: &mut Coverage, names: &[String], frame_ms: Option<f64>, out: &Path, done: &mut Vec<Vec<String>>) -> anyhow::Result<Option<String>> {
+    let view0 = s.value("view")?;
+    let fname = focus.map_or("any", |f| f.name);
+    // One action and its tidying, as `done` keeps them; a failure or panic ends the sweep.
+    macro_rules! act { ($unit:expr, $undo:expr) => {{
+        let d = perform(s, $unit, $undo, frame_ms, out)?;
+        for st in &d.ran { cov.ran(st, names); }
+        if !d.ran.is_empty() { done.push(d.ran); }
+        if let Some(p) = d.panic { return Ok(Some(format!("panic {p}"))); }
+        if let Some(f) = d.failed { return Ok(Some(f)); }
+        let t = tidy(s, &view0, focus)?;
+        if !t.is_empty() {
+            let d = perform(s, t, false, None, out)?;
+            if !d.ran.is_empty() { done.push(d.ran); }
+            if let Some(p) = d.panic { return Ok(Some(format!("panic {p}"))); }
+            if let Some(f) = d.failed { return Ok(Some(f)); }
+        }
+    }}; }
+    // 1. Commands: each once, where it can run (a greyed one is noted with the feature it was greyed in).
+    for (words, a) in all_commands() {
+        if excluded(&words).is_some() || matches!(a.as_str(), "Undo" | "Redo") { continue; }
+        // Greyed with nothing picked: try it on a clip, a time range, a track, then two clips.
+        let mut ready = !s.greyed()?.contains(&words.as_str());
+        if !ready {
+            for setup in setups(&s.targets()?) {
+                act!(setup, false);
+                if !s.greyed()?.contains(&words.as_str()) { ready = true; break; }
+            }
+        }
+        if !ready { cov.greyed.entry(words).or_insert_with(|| fname.to_string()); continue; }
+        act!(vec![format!("do:{a}")], true);
+    }
+    // 2. Controls: each kind pressed once (the first drawn of each pattern).
+    let mut tried = std::collections::BTreeSet::new();
+    for _ in 0..600 {
+        let all = seen_targets(s, cov, names)?;
+        let Some(t) = all.iter().find(|t| { let p = pattern(&t.name, names); !tried.contains(&p) && !cov.touched.contains(&p) }) else { break };
+        tried.insert(pattern(&t.name, names));
+        act!(vec![format!("click:{}", step_name(&all, t))], true);
+    }
+    // 3. Right-click menus: each kind of part's menu opened once and each of its rows picked.
+    let mut menus = std::collections::BTreeSet::new();
+    let mut picks = 0;
+    for _ in 0..200 {
+        let all = seen_targets(s, cov, names)?;
+        let Some(t) = all.iter().find(|t| !menus.contains(&pattern(&t.name, names)) && matches!(t.kind, "clip" | "track" | "lane" | "bar" | "ruler" | "slider" | "button" | "control" | "edge" | "fade")) else { break };
+        menus.insert(pattern(&t.name, names));
+        let name = step_name(&all, t);
+        let d = perform(s, vec![format!("right:{name}")], false, None, out)?;
+        for st in &d.ran { cov.ran(st, names); }
+        if !d.ran.is_empty() { done.push(d.ran); }
+        if let Some(p) = d.panic { return Ok(Some(format!("panic {p}"))); }
+        if s.value("menu")? != "yes" { act!(vec![], false); continue; }
+        let rows: Vec<String> = s.value("menu_items")?.split(", ").map(|r| r.to_string()).filter(|r| !r.is_empty()).collect();
+        for r in &rows { cov.rows_seen.insert(pattern(r, names)); }
+        act!(vec!["key:escape".to_string()], false);
+        for r in rows {
+            if picks >= 400 { break; }
+            if r.ends_with(" (grey)") || excluded(&r).is_some() || cov.rows_picked.contains(&pattern(&r, names)) { continue; }
+            picks += 1;
+            // A clip's menu on that clip alone, as a person right-clicks one (not the whole song picked by an earlier Select All).
+            let pre = if t.kind == "clip" { vec![format!("click:{name}")] } else { vec![] };
+            act!(pre.into_iter().chain([format!("right:{name}"), format!("pick:{r}")]).collect(), true);
+        }
+    }
+    Ok(None)
+}
+
+/// Selections that make greyed commands runnable: a clip, a time range on a track with clips, a track, two clips.
+fn setups(all: &[crate::targets::Target]) -> Vec<Vec<String>> {
+    let clips: Vec<&crate::targets::Target> = all.iter().filter(|t| t.kind == "clip" && !t.name.contains('|')).collect();
+    let mut out = vec![];
+    if let Some(c) = clips.first() { out.push(vec![format!("click:{}", step_name(all, c))]); }
+    if let Some(l) = all.iter().find(|t| t.kind == "lane" && t.name != "lane:Main") {
+        out.push(vec![format!("drag:@{}|2>@{}|4", l.name, l.name)]);
+    }
+    if let Some(t) = all.iter().find(|t| t.kind == "track") { out.push(vec![format!("click:{}", step_name(all, t))]); }
+    if let [a, b, ..] = clips.as_slice() { out.push(vec![format!("click:{}", step_name(all, a)), format!("shift:{}", step_name(all, b))]); }
+    out
 }
 
 /// What failed: the step and the check's words, without the values that change from run to run.
@@ -236,8 +514,10 @@ fn shrink(project: &Path, size: (f32, f32), mut units: Vec<Vec<String>>, key: &s
     Ok(units)
 }
 
-/// One run: actions until a check fails (or `steps` are done). The failing actions, and the failure.
-fn run_once(project: &Path, size: (f32, f32), seed: u64, steps: usize, frame_ms: Option<f64>, focus: Option<&Focus>, work: &Path) -> anyhow::Result<Option<(Vec<Vec<String>>, String)>> {
+/// One run: the sweep (`sweep`), then actions until a check fails (or `steps` are done). The failing actions, and the
+/// failure. What it touched goes to `<work>/coverage.json`.
+#[allow(clippy::too_many_arguments)]
+fn run_once(project: &Path, size: (f32, f32), seed: u64, steps: usize, frame_ms: Option<f64>, focus: Option<&Focus>, do_sweep: bool, work: &Path) -> anyhow::Result<Option<(Vec<Vec<String>>, String)>> {
     let copy = fresh_copy(project, &work.join("project"))?;
     let mut s = Shooter::open(&copy.to_string_lossy(), size.0, size.1)?;
     s.quiet = true;
@@ -245,72 +525,30 @@ fn run_once(project: &Path, size: (f32, f32), seed: u64, steps: usize, frame_ms:
     let cmds = commands();
     let out = work.join("shots");
     let mut done: Vec<Vec<String>> = vec![];
+    let mut cov = Coverage::default();
+    let names = s.project_names()?;
+    let keep_cov = |cov: &Coverage| std::fs::write(work.join("coverage.json"), cov.to_json());
     // The feature's way in comes first.
-    let mut first: Option<Vec<String>> = focus.map(|f| f.setup.iter().map(|x| x.to_string()).collect()).filter(|v: &Vec<String>| !v.is_empty());
-    for _ in 0..steps {
-        let mut unit = match first.take() { Some(u) => u, None => action(&mut s, &mut rng, &cmds, focus)? };
-        if unit.is_empty() { continue; }
-        // A press held and let go after Esc must leave the song as it was, unless the press first closed a name field
-        // with typing in it (that keeps the typing, as it should): then only the rest is checked.
-        if unit.first().is_some_and(|u| u == "keep:song_sig") && s.value("naming")? == "yes" {
-            unit.retain(|u| u != "keep:song_sig" && u != "same:song_sig");
-        }
-        let is_drag = unit.len() == 1 && unit[0].starts_with("drag");
-        if is_drag { unit.insert(0, "keep:song_sig".into()); unit.insert(1, "keep:undo_steps".into()); unit.insert(2, "keep:naming".into()); }
-        let mut ran = vec![];
-        let mut failed = None;
-        for st in &unit {
-            let res = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| s.step(st, &out)));
-            match res {
-                Ok(Ok(_)) => ran.push(st.clone()),
-                // A name gone from the screen or a menu row not there: not a failure, the action is skipped.
-                Ok(Err(e)) if !(st.starts_with("same:") || st.starts_with("expect:")) => { let _ = e; break; }
-                Ok(Err(e)) => { ran.push(st.clone()); failed = Some(e.to_string()); break; }
-                Err(p) => {
-                    ran.push(st.clone());
-                    let why = p.downcast_ref::<String>().cloned().or_else(|| p.downcast_ref::<&str>().map(|s| s.to_string())).unwrap_or_default();
-                    done.push(ran);
-                    return Ok(Some((done, format!("panic {why}"))));
-                }
-            }
-        }
-        // A drag whose part was gone: nothing ran but its keeps.
-        if failed.is_none() && is_drag && ran.len() == 3 { ran.clear(); }
-        if failed.is_none() && is_drag && ran.len() == 4 {
-            // The drag changed the song: Undo must bring it back exactly, one step for the drag (and one more when its
-            // press first closed a field with typing in it, which keeps the typing as its own step).
-            if s.value("song_sig")? != s.kept_value("song_sig") {
-                let (was, now) = (s.kept_value("undo_steps").parse::<usize>().unwrap_or(0), s.value("undo_steps")?.parse::<usize>().unwrap_or(0));
-                // Only a field's typing may add a step; otherwise the drag must be exactly one.
-                let undos = if s.kept_value("naming") == "yes" && now == was + 2 { 2 } else { 1 };
-                let mut steps = vec!["changed:song_sig"];
-                steps.extend(std::iter::repeat_n("do:Undo", undos));
-                steps.push("same:song_sig");
-                steps.extend(std::iter::repeat_n("do:Redo", undos));
-                for st in steps {
-                    ran.push(st.to_string());
-                    if let Err(e) = s.step(st, &out) { failed = Some(e.to_string()); break; }
-                }
-            } else { ran.drain(..3); }
-        }
-        if failed.is_none() && !ran.is_empty() {
-            // Sane, and no Undo step left open past the action (a held knob key that never came up).
-            for st in ["expect:sane=yes", "expect:undo_held=no"] {
-                ran.push(st.into());
-                if let Err(e) = s.step(st, &out) { failed = Some(e.to_string()); break; }
-            }
-        }
-        if failed.is_none() && let Some(ms) = frame_ms && !ran.is_empty() {
-            s.step("frame", &out)?;
-            let st = format!("expect:frame.ms<{ms}");
-            ran.push("frame".into());
-            ran.push(st.clone());
-            if let Err(e) = s.step(&st, &out) { failed = Some(e.to_string()); }
-        }
-        if ran.is_empty() { continue; }
-        done.push(ran);
-        if let Some(f) = failed { return Ok(Some((done, f))); }
+    let first: Vec<String> = focus.map(|f| f.setup.iter().map(|x| x.to_string()).collect()).unwrap_or_default();
+    if !first.is_empty() {
+        let d = perform(&mut s, first, false, frame_ms, &out)?;
+        for st in &d.ran { cov.ran(st, &names); }
+        if !d.ran.is_empty() { done.push(d.ran); }
+        if let Some(p) = d.panic { keep_cov(&cov)?; return Ok(Some((done, format!("panic {p}")))); }
+        if let Some(f) = d.failed { keep_cov(&cov)?; return Ok(Some((done, f))); }
     }
+    if do_sweep && let Some(f) = sweep(&mut s, focus, &mut cov, &names, frame_ms, &out, &mut done)? { keep_cov(&cov)?; return Ok(Some((done, f))); }
+    for _ in 0..steps {
+        let unit = action(&mut s, &mut rng, &cmds, focus, &mut cov, &names)?;
+        if unit.is_empty() { continue; }
+        let is_drag = unit.len() == 1 && unit[0].starts_with("drag");
+        let d = perform(&mut s, unit, is_drag, frame_ms, &out)?;
+        for st in &d.ran { cov.ran(st, &names); }
+        if !d.ran.is_empty() { done.push(d.ran); }
+        if let Some(p) = d.panic { keep_cov(&cov)?; return Ok(Some((done, format!("panic {p}")))); }
+        if let Some(f) = d.failed { keep_cov(&cov)?; return Ok(Some((done, f))); }
+    }
+    keep_cov(&cov)?;
     // What it did, to read (`<out>/work-<seed>/run.test`), a script that passes.
     std::fs::write(work.join("run.test"), script(&copy.to_string_lossy(), size, &done))?;
     Ok(None)
@@ -318,11 +556,11 @@ fn run_once(project: &Path, size: (f32, f32), seed: u64, steps: usize, frame_ms:
 
 /// `shots --monkey-run <project> <seed> <steps> <WxH> <work> <frame-ms|->`: one run, its answer in `<work>/run.json`.
 pub fn monkey_run(args: &[String]) -> anyhow::Result<()> {
-    let [project, seed, steps, size, work, frame, focus] = args else { anyhow::bail!("--monkey-run takes 7 values") };
+    let [project, seed, steps, size, work, frame, focus, sweep] = args else { anyhow::bail!("--monkey-run takes 8 values") };
     let focus = if focus == "-" { None } else { Some(focus_named(focus)?) };
     let (w, h) = size.split_once('x').ok_or_else(|| anyhow::anyhow!("WxH"))?;
     let work = PathBuf::from(work);
-    let found = run_once(Path::new(project), (w.parse()?, h.parse()?), seed.parse()?, steps.parse()?, frame.parse().ok(), focus, &work)?;
+    let found = run_once(Path::new(project), (w.parse()?, h.parse()?), seed.parse()?, steps.parse()?, frame.parse().ok(), focus, sweep == "sweep", &work)?;
     std::fs::write(work.join("run.json"), serde_json::to_string(&found)?)?;
     Ok(())
 }
@@ -330,6 +568,7 @@ pub fn monkey_run(args: &[String]) -> anyhow::Result<()> {
 pub fn monkey(args: &[String]) -> anyhow::Result<()> {
     let (mut project, mut seed, mut runs, mut steps, mut size, mut out, mut frame_ms) = (None::<PathBuf>, 1u64, 1usize, 200usize, (1440.0f32, 900.0f32), PathBuf::from("monkey"), None::<f64>);
     let mut focus: Option<&'static Focus> = None;
+    let mut no_sweep = false;
     let mut it = args.iter();
     while let Some(a) = it.next() {
         let mut val = || it.next().cloned().ok_or_else(|| anyhow::anyhow!("{a} needs a value"));
@@ -340,6 +579,7 @@ pub fn monkey(args: &[String]) -> anyhow::Result<()> {
             "--out" => out = PathBuf::from(val()?),
             "--frame-ms" => frame_ms = Some(val()?.parse()?),
             "--focus" => focus = Some(focus_named(&val()?)?),
+            "--no-sweep" => no_sweep = true,
             "--size" => { let v = val()?; let (w, h) = v.split_once('x').ok_or_else(|| anyhow::anyhow!("--size WxH"))?; size = (w.parse()?, h.parse()?); }
             p => project = Some(PathBuf::from(p)),
         }
@@ -349,6 +589,7 @@ pub fn monkey(args: &[String]) -> anyhow::Result<()> {
     std::fs::create_dir_all(&out)?;
     let out = std::fs::canonicalize(&out)?;
     let mut failed = 0;
+    let mut cov = Coverage::default();
     for r in 0..runs as u64 {
         let seed = seed + r;
         let tag = focus.map_or(String::new(), |f| format!("{}-", f.name));
@@ -360,8 +601,11 @@ pub fn monkey(args: &[String]) -> anyhow::Result<()> {
         std::fs::create_dir_all(work.join("home"))?;
         let mut cmd = std::process::Command::new(std::env::current_exe()?);
         cmd.arg("--monkey-run").arg(&project).arg(seed.to_string()).arg(steps.to_string()).arg(format!("{}x{}", size.0, size.1)).arg(&work)
-            .arg(frame_ms.map_or("-".to_string(), |m| m.to_string())).arg(focus.map_or("-", |f| f.name)).env("HOME", work.join("home"));
+            .arg(frame_ms.map_or("-".to_string(), |m| m.to_string())).arg(focus.map_or("-", |f| f.name))
+            // The first run of a round sweeps (every command, control and menu row once) before its random actions.
+            .arg(if r == 0 && !no_sweep { "sweep" } else { "-" }).env("HOME", work.join("home"));
         let ran = cmd.output()?;
+        if let Ok(j) = std::fs::read_to_string(work.join("coverage.json")) && let Ok(c) = Coverage::from_json(&j) { cov.merge(c); }
         let found: Option<(Vec<Vec<String>>, String)> = match std::fs::read_to_string(work.join("run.json")) {
             Ok(j) => serde_json::from_str(&j)?,
             Err(_) => Some((vec![], format!("the run ended without an answer: {}", String::from_utf8_lossy(&ran.stderr).lines().find(|l| l.contains("panicked")).unwrap_or("no message")))),
@@ -384,8 +628,64 @@ pub fn monkey(args: &[String]) -> anyhow::Result<()> {
             }
         }
     }
+    std::fs::write(out.join("coverage.json"), cov.to_json())?;
     if failed > 0 { anyhow::bail!("{failed} of {runs} runs failed"); }
     Ok(())
+}
+
+/// `shots --monkey-coverage <dest dir> <coverage.json | dir> …`: what a round's runs touched against what exists, in
+/// `<dest>/coverage.txt` (commands by menu words, controls and menu rows as patterns, each never-touched one listed,
+/// EXCLUDED with its reasons), and one line `coverage: commands a/b, controls c/d, menu rows e/f`.
+pub fn monkey_coverage(args: &[String]) -> anyhow::Result<()> {
+    let (dest, inputs) = args.split_first().ok_or_else(|| anyhow::anyhow!("--monkey-coverage <dest> <coverage.json|dir>…"))?;
+    let mut cov = Coverage::default();
+    for i in inputs {
+        let p = Path::new(i);
+        let file = if p.is_dir() { p.join("coverage.json") } else { p.to_path_buf() };
+        if let Ok(j) = std::fs::read_to_string(&file) { cov.merge(Coverage::from_json(&j)?); }
+    }
+    let (text, line) = coverage_text(&cov);
+    std::fs::create_dir_all(dest)?;
+    std::fs::write(Path::new(dest).join("coverage.txt"), text)?;
+    println!("{line}");
+    Ok(())
+}
+
+/// The report: three tables (commands, controls by kind, menu rows) with counts and what was never touched, then
+/// EXCLUDED.
+fn coverage_text(cov: &Coverage) -> (String, String) {
+    use std::fmt::Write;
+    let mut t = String::new();
+    let cmds = all_commands();
+    let can: Vec<&(String, String)> = cmds.iter().filter(|(w, _)| excluded(w).is_none()).collect();
+    let ran = can.iter().filter(|(w, _)| cov.commands.contains(w)).count();
+    let controls: Vec<(&String, &String)> = cov.seen.iter().filter(|(n, _)| excluded(n).is_none()).collect();
+    let touched = controls.iter().filter(|(n, _)| cov.touched.contains(*n)).count();
+    let rows: Vec<&String> = cov.rows_seen.iter().filter(|r| !r.ends_with(" (grey)") && excluded(r).is_none()).collect();
+    let picked = rows.iter().filter(|r| cov.rows_picked.contains(**r)).count();
+    let line = format!("coverage: commands {ran}/{}, controls {touched}/{}, menu rows {picked}/{}", can.len(), controls.len(), rows.len());
+    let _ = writeln!(t, "{line}\n(excluded: {} commands, {} controls, {} menu rows; see EXCLUDED at the end)\n", cmds.len() - can.len(),
+        cov.seen.len() - controls.len(), cov.rows_seen.iter().filter(|r| excluded(r).is_some()).count());
+    let _ = writeln!(t, "## Commands never run ({})", can.len() - ran);
+    for (w, _) in can.iter().filter(|(w, _)| !cov.commands.contains(w)) {
+        match cov.greyed.get(w) { Some(f) => { let _ = writeln!(t, "  {w}  (not runnable here: greyed in focus {f})"); } None => { let _ = writeln!(t, "  {w}"); } }
+    }
+    let _ = writeln!(t, "\n## Controls by kind (touched/drawn)");
+    let mut kinds: std::collections::BTreeMap<&str, (usize, usize, Vec<&str>)> = Default::default();
+    for (n, k) in &controls {
+        let e = kinds.entry(k.as_str()).or_default();
+        e.1 += 1;
+        if cov.touched.contains(*n) { e.0 += 1 } else { e.2.push(n.as_str()) }
+    }
+    for (k, (a, b, never)) in &kinds {
+        let _ = writeln!(t, "  {k}: {a}/{b}");
+        for n in never { let _ = writeln!(t, "    never: {n}"); }
+    }
+    let _ = writeln!(t, "\n## Menu rows never picked ({})", rows.len() - picked);
+    for r in rows.iter().filter(|r| !cov.rows_picked.contains(**r)) { let _ = writeln!(t, "  {r}"); }
+    let _ = writeln!(t, "\n## EXCLUDED (never touched on purpose)");
+    for (w, why) in EXCLUDED { let _ = writeln!(t, "  {w}: {why}"); }
+    (t, line)
 }
 
 #[cfg(test)]

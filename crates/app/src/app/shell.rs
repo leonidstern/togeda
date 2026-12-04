@@ -1572,14 +1572,22 @@ impl Shell {
     /// The open project's song as JSON lines (what `song_sig` hashes, pretty): `same:song_sig` names the lines that
     /// differ when it fails.
     pub(super) fn song_lines(&self, cx: &App) -> Vec<String> {
-        self.doc.as_ref().map_or(vec![], |d| serde_json::to_string_pretty(&d.read(cx).song).unwrap_or_default().lines().map(str::to_string).collect())
+        self.doc.as_ref().map_or(vec![], |d| serde_json::to_string_pretty(&song_as_heard(&d.read(cx).song)).unwrap_or_default().lines().map(str::to_string).collect())
     }
+}
+
+/// The song for comparing: a comment's time shift of 0 is the same as none (Undo of Insert Silence leaves 0s behind,
+/// as project/tests/undo_everything.rs reads them).
+fn song_as_heard(s: &project::types::Song) -> serde_json::Value {
+    let mut v = serde_json::to_value(s).unwrap_or_default();
+    if let Some(serde_json::Value::Object(m)) = v.get_mut("shifts") { m.retain(|_, x| x.as_f64() != Some(0.0)); }
+    v
 }
 
 pub(crate) fn song_sig(s: &project::types::Song) -> String {
     use std::hash::{Hash, Hasher};
     let mut h = std::collections::hash_map::DefaultHasher::new();
-    serde_json::to_string(s).unwrap_or_default().hash(&mut h);
+    serde_json::to_string(&song_as_heard(s)).unwrap_or_default().hash(&mut h);
     format!("{:016x}", h.finish())
 }
 

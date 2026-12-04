@@ -62,6 +62,11 @@ pub fn find(items: &[MenuItem], path: &str) -> Option<(bool, Rc<dyn Fn(&mut Wind
     items.iter().find_map(|it| match (it, rest) {
         (MenuItem::Item { label, disabled, act, .. }, None) if label.as_ref() == head => Some((*disabled, act.clone())),
         (MenuItem::Sub { label, items }, Some(r)) if label.as_ref() == head => find(items, r),
+        // A color row: "Clip Color › 3" is its third square, "Clip Color" the first that isn't the current one.
+        (MenuItem::Colors { label, swatches }, r) if label.as_ref() == head => match r {
+            Some(n) => swatches.get(n.parse::<usize>().ok()?.checked_sub(1)?),
+            None => swatches.iter().find(|w| !w.on),
+        }.map(|w| (false, w.act.clone())),
         _ => None,
     })
 }

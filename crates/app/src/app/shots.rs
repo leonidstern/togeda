@@ -349,6 +349,32 @@ impl Shooter {
         self.cx.update(|cx| shell.read(cx).map(|s| s.song_lines(cx)))
     }
 
+    /// The menu bar's commands that can't run now (greyed: no selected time, clip or track), by their menu words.
+    pub(super) fn greyed(&mut self) -> anyhow::Result<Vec<&'static str>> {
+        let shell = self.shell;
+        let t = self.cx.update(|cx| shell.read(cx).map(|s| s.timeline()))?;
+        Ok(self.cx.update(|cx| t.read(cx).menu_disabled(cx)))
+    }
+
+    /// The project's own names (tracks, returns, sections, scenes, clips), longest first: the monkey's coverage folds
+    /// them out of control names ("Bass volume" is "* volume").
+    pub(super) fn project_names(&mut self) -> anyhow::Result<Vec<String>> {
+        let shell = self.shell;
+        let t = self.cx.update(|cx| shell.read(cx).map(|s| s.timeline()))?;
+        let mut v: Vec<String> = self.cx.update(|cx| t.read(cx).doc.as_ref().map(|d| {
+            let song = &d.read(cx).song;
+            song.tracks.iter().chain(song.returns.iter()).map(|t| t.name.clone())
+                .chain(song.markers.iter().map(|m| m.name.clone()))
+                .chain(song.session.scenes.iter().map(|s| s.name.clone()))
+                .chain(song.clips.iter().map(|c| c.name.clone()))
+                .collect()
+        }).unwrap_or_default());
+        v.retain(|n| n.chars().count() >= 2);
+        v.sort_by_key(|n| std::cmp::Reverse(n.len()));
+        v.dedup();
+        Ok(v)
+    }
+
     /// What `keep:` noted under `key` ("" when nothing).
     pub(super) fn kept_value(&self, key: &str) -> String { self.kept.get(key).cloned().unwrap_or_default() }
 
@@ -495,7 +521,15 @@ impl Shooter {
                 let now = self.value(v)?;
                 if (now == was) != (k == "same") {
                     // The song's lines that differ, so a failure says what didn't come back.
-                    let what = if k == "same" && v == "song_sig" { let now_song = self.song_lines()?; song_diff(&self.kept_song, &now_song) } else { String::new() };
+                    let what = if k == "same" && v == "song_sig" {
+                        let now_song = self.song_lines()?;
+                        // SHOTS_SONG_DIFF=dir: both songs whole, for a diff tool.
+                        if let Ok(d) = std::env::var("SHOTS_SONG_DIFF") {
+                            let _ = std::fs::write(Path::new(&d).join("kept.json"), self.kept_song.join("\n"));
+                            let _ = std::fs::write(Path::new(&d).join("now.json"), now_song.join("\n"));
+                        }
+                        song_diff(&self.kept_song, &now_song)
+                    } else { String::new() };
                     anyhow::bail!("{step} failed: {v} was {was:?} and is {now:?}{what}");
                 }
             }
@@ -603,6 +637,9 @@ pub fn shots() -> anyhow::Result<()> {
     }
     if args.first().map(String::as_str) == Some("--monkey-run") {
         return monkey::monkey_run(&args[1..]);
+    }
+    if args.first().map(String::as_str) == Some("--monkey-coverage") {
+        return monkey::monkey_coverage(&args[1..]);
     }
     if args.first().map(String::as_str) == Some("--monkey") {
         return monkey::monkey(&args[1..]);
