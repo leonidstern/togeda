@@ -24,7 +24,7 @@ fn med(v: &mut Vec<f64>) -> f64 { v.sort_by(|a, b| a.partial_cmp(b).unwrap()); v
 /// One edit the way the editor's window does it after a drag: move a clip (one undo step), read the song again,
 /// build the timeline view, save the file. Medians over `edits` moves of different clips.
 fn dup_bench(path: PathBuf, runs: usize) {
-    use togeda_project::edit::{trackcopy, Editor, Env};
+    use togeda_project::edit::{Editor, Env};
     let mut ed = Editor::open(&path, "bench", Env::real()).expect("open");
     for i in 0..runs {
         let song = ed.song();
