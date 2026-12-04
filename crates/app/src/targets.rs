@@ -71,9 +71,9 @@ thread_local! {
 }
 
 /// Notes that `names` are one control's (a pop-up button's options), while recording.
-pub fn one_control(names: &[String]) {
-    if !recording() || names.len() < 2 { return; }
-    let canon = format!("⟨{}⟩", names.join(" / "));
+pub fn one_control(id: &str, names: &[String]) {
+    if !recording() || names.is_empty() { return; }
+    let canon = format!("pop-up {id}");
     ALIASES.with(|a| { let mut a = a.borrow_mut(); for n in names { a.entry(n.clone()).or_insert_with(|| canon.clone()); } });
 }
 

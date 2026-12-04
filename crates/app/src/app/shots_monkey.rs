@@ -103,7 +103,10 @@ fn focus_named(name: &str) -> anyhow::Result<&'static Focus> {
 fn commands() -> Vec<String> { all_commands().into_iter().filter(|(w, _)| excluded(w).is_none()).map(|(_, a)| a).collect() }
 /// Every command: its menu words and its action name.
 fn all_commands() -> Vec<(String, String)> {
-    crate::commands::COMMANDS.iter().map(|c| (c.name.to_string(), (c.action)().name().trim_start_matches("togeda::").to_string())).collect()
+    // The Help menu's keyed items (Keyboard Shortcuts) too: they open sheets like commands.
+    crate::commands::COMMANDS.iter().map(|c| (c.name.to_string(), (c.action)().name().trim_start_matches("togeda::").to_string()))
+        .chain(crate::commands::HELP_KEYS.iter().map(|h| (h.name.to_string(), (h.action)().name().trim_start_matches("togeda::").to_string())))
+        .collect()
 }
 fn words_of(action: &str) -> String { all_commands().into_iter().find(|(_, a)| a == action).map_or_else(|| action.to_string(), |(w, _)| w) }
 
