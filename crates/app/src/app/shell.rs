@@ -1509,6 +1509,9 @@ impl Shell {
             ("fx_plans", tl.fx_copies.borrow().1.to_string()),
             ("overview_pictures", tl.ov_pic.borrow().made.to_string()),
             ("session_built", yes(self.session.is_some())),
+            // The filmstrip: shown tiles still waiting for their own picture, and pictures made in all.
+            ("film_missing", tl.film_glance().0.to_string()),
+            ("film_made", tl.film_glance().1.to_string()),
             ("cursor", format!("{:?}", tl.cursor)),
             ("info", cx.try_global::<crate::info::Info>().map_or(String::new(), |i| i.text().to_string())),
             // The status line a step left (shown as the message at the bottom), so a menu item that only explains is seen.

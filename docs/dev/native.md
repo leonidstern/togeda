@@ -98,7 +98,12 @@ In the editor (`crates/app/src/picture.rs`, `picture_mount.rs`), as the guide's 
   rate and size, Starts, the last play's late frames, the 2-pop line, Guide or + Guide Audio; Show and Lock over this
   person's offset and the Sync box) and a filmstrip from the picture's first frame, tiles as wide as the picture is at
   the strip's height. The strip has its own reader (`filmstrip.rs`, a thread of its own: tiles at their size in device
-  pixels, 16 M pixels kept, least recently drawn go first), never the window's. A click on the strip shows that frame
+  pixels, 16 M pixels kept, least recently drawn go first), never the window's. On each change of the tiles the
+  timeline asks for the shown ones middle first, then one zoom step in and out and a screen each side to read while
+  idle; what neither list holds is forgotten, so a zoom never waits on the zoom before's tiles. A tile without its
+  picture yet borrows the nearest made one at its place. On a Mac a tile comes from AVAssetImageGenerator at its size,
+  the keyframe nearest within half a tile (`FrameSource::thumb_at`, av_shim.m `tv_thumb`): about 12 ms on any file,
+  against 26 to 200 ms for a full frame and a shrink (Leo 2026-12-04, recs 1-5 on the filmstrip zoom page). A click on the strip shows that frame
   (snapped); a right-click anywhere on the row opens the track's menu. The picture's timecode runs along the ruler's
   play strip (`ruler_tc`).
 - **The picture window** (`picture.rs`, `app/timeline_picture_win.rs`; web PictureWindow and PictureDock) floats over

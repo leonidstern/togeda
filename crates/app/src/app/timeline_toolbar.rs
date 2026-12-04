@@ -118,13 +118,19 @@ impl Timeline {
     /// = and -: round the playhead while it is in view, else round the middle of the view.
     pub(super) fn zoom_key(&mut self, factor: f64, cx: &mut Context<Self>) {
         let z = self.zoom_now();
+        self.tb.hist.note(z);
+        let n = self.key_zoom(factor);
+        self.show_zoom(n, cx);
+    }
+    /// Where = (factor above 1) or - would take the view, without going there (the filmstrip reads those pictures
+    /// ahead while idle).
+    pub(super) fn key_zoom(&self, factor: f64) -> Zoom {
+        let z = self.zoom_now();
         let span = self.lanes_width() / z.ppb;
         let p = self.position();
         let anchor = if (z.x_beats..=z.x_beats + span).contains(&p) { p } else { z.x_beats + span / 2.0 };
-        self.tb.hist.note(z);
         let n = nav::zoom_at(z, nav::anchor_on_project(anchor, self.end_of_project()), factor, MIN_PPB, self.max_ppb());
-        let n = nav::limit(n, self.end_of_project(), self.lanes_width(), MIN_PPB, self.max_ppb());
-        self.show_zoom(n, cx);
+        nav::limit(n, self.end_of_project(), self.lanes_width(), MIN_PPB, self.max_ppb())
     }
     pub(super) fn fit_project_in_window(&mut self, cx: &mut Context<Self>) {
         let z = self.zoom_now();

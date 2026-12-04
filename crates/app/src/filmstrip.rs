@@ -1,30 +1,52 @@
 //! The picture track's filmstrip (web video.ts thumb, canvas.ts drawPicture; Pro Tools' Frames View): small pictures
 //! of the video along the timeline. A reader of its own on its own thread (never the picture window's, so a scroll
-//! never holds up the frame under the playhead): the timeline asks for a frame at a tile's size in device pixels, gets
-//! it if it was made, else None and the request goes in the queue. Made pictures are kept by pixels (16 M), the least
-//! recently drawn go first. Requests are read in frame order, so a strip reads forward through the file.
+//! never holds up the frame under the playhead). Each time the strip's tiles change, the timeline says which pictures
+//! it shows (`ask`, middle first) and which it may want next (a screen to each side, one zoom step in and out); the
+//! reader makes what is shown first, then the rest while idle, and forgets what neither list holds any more, so after
+//! a zoom it never works on the zoom before's tiles (Leo 2026-12-04, recs 1-5 on the filmstrip zoom page). A tile
+//! with no picture yet borrows the nearest one already made at its place (`nearby`). Pictures come at the tile's size
+//! straight from the platform when it can (`FrameSource::thumb_at`: Apple's thumbnail maker, the keyframe nearest
+//! within half a tile), else a full frame is decoded and shrunk. Made pictures are kept by pixels (16 M), the least
+//! recently drawn go first.
 use gpui::RenderImage;
-use std::collections::{BTreeSet, HashMap};
+use std::collections::HashMap;
 use std::sync::{Arc, Condvar, Mutex};
 use togeda_video::FrameSource;
 
-type Key = (i64, u32, u32);
+/// A picture: the frame and its size in device pixels.
+pub type Key = (i64, u32, u32);
+/// A picture asked for, and how far (seconds) the frame shown may be from it: half a tile's span.
+pub type Ask = (Key, f64);
 
 #[derive(Default)]
 struct State {
     made: HashMap<Key, (Arc<RenderImage>, u64)>,
     pixels: u64,
-    wanted: BTreeSet<Key>,
+    /// What the strip shows, middle first, then what it may show next: the reader takes the first not made.
+    shown: Vec<Ask>,
+    ahead: Vec<Ask>,
     tick: u64,
     stop: bool,
-    /// The picture being made now (taken from `wanted`, not yet in `made`): not asked for again meanwhile.
+    /// The picture being made now: not asked for again meanwhile.
     making: Option<Key>,
-    /// How many pictures have been made: a reader that saw fewer draws again.
+    /// How many shown pictures have been made: a reader that saw fewer draws again.
     count: u64,
+    /// How many pictures were made in all (tests).
+    made_all: u64,
     /// A frame the reader can't make (past the end, a decode error): asked again only after a while.
     failed: HashMap<Key, u64>,
     /// Pictures let go: the window drops them from the GPU's atlas (`take_gone`).
     gone: Vec<Arc<RenderImage>>,
+}
+
+impl State {
+    fn wants(&self, k: &Key) -> bool {
+        !self.made.contains_key(k) && self.making != Some(*k) && !self.failed.get(k).is_some_and(|t| self.tick - t < 2000)
+    }
+    /// The next picture to make: the first shown one not made, else the first of the rest.
+    fn next(&self) -> Option<Ask> {
+        self.shown.iter().chain(self.ahead.iter()).find(|(k, _)| self.wants(k)).copied()
+    }
 }
 
 pub struct Filmstrip {
@@ -34,8 +56,6 @@ pub struct Filmstrip {
 }
 
 const KEEP_PIXELS: u64 = 16_000_000;
-/// At most this many requests wait; older ones (scrolled past) go.
-const QUEUE: usize = 96;
 
 impl Filmstrip {
     pub fn new(mut source: Box<dyn FrameSource>) -> Self {
@@ -43,18 +63,25 @@ impl Filmstrip {
         let state: Arc<(Mutex<State>, Condvar)> = Arc::default();
         let st = state.clone();
         let fps = info.fps.max(1.0);
+        let last = (info.frames() - 1).max(0);
         let _ = std::thread::Builder::new().name("filmstrip".into()).spawn(move || loop {
-            let key = {
+            let (key, tol) = {
                 let (m, cv) = &*st;
                 let mut s = m.lock().unwrap();
-                while s.wanted.is_empty() && !s.stop { s = cv.wait(s).unwrap(); }
-                if s.stop { return; }
-                let key = s.wanted.pop_first().unwrap();
-                s.making = Some(key);
-                key
+                let next = loop {
+                    if s.stop { return; }
+                    if let Some(n) = s.next() { break n; }
+                    s = cv.wait(s).unwrap();
+                };
+                s.making = Some(next.0);
+                next
             };
             let (frame, w, h) = key;
-            let made = source.frame_at((frame as f64 + 0.5) / fps).ok().map(|f| scaled(f, w, h));
+            let t = (frame.clamp(0, last) as f64 + 0.5) / fps;
+            let made = match source.thumb_at(t, tol, w, h) {
+                Some(bgra) => image::RgbaImage::from_raw(w, h, bgra).map(|img| Arc::new(RenderImage::new(smallvec::smallvec![image::Frame::new(img)]))),
+                None => source.frame_at(t).ok().map(|f| scaled(f, w, h)),
+            };
             let (m, _) = &*st;
             let mut s = m.lock().unwrap();
             s.tick += 1;
@@ -62,7 +89,8 @@ impl Filmstrip {
             let tick = s.tick;
             match made {
                 Some(img) => {
-                    s.count += 1;
+                    if s.shown.iter().any(|(k, _)| *k == key) { s.count += 1; }
+                    s.made_all += 1;
                     s.pixels += w as u64 * h as u64;
                     s.made.insert(key, (img, tick));
                     while s.pixels > KEEP_PIXELS && s.made.len() > 1 {
@@ -79,21 +107,30 @@ impl Filmstrip {
 
     pub fn fps(&self) -> f64 { self.fps }
     pub fn frames(&self) -> i64 { self.frames }
+    /// A frame as the strip keys it (inside the video).
+    pub fn key(&self, frame: i64, w: u32, h: u32) -> Key { (frame.clamp(0, (self.frames - 1).max(0)), w.max(1), h.max(1)) }
 
-    /// The picture of `frame` at `w` x `h` device pixels, or None while it is made (then it is asked for).
-    pub fn thumb(&self, frame: i64, w: u32, h: u32) -> Option<Arc<RenderImage>> {
-        let key = (frame.clamp(0, (self.frames - 1).max(0)), w.max(1), h.max(1));
+    /// What the strip shows now (middle first) and what it may show next: everything else waiting is dropped.
+    pub fn ask(&self, shown: Vec<Ask>, ahead: Vec<Ask>) {
         let (m, cv) = &*self.state;
         let mut s = m.lock().unwrap();
+        s.shown = shown;
+        s.ahead = ahead;
+        cv.notify_one();
+    }
+    /// The picture of a key, if made (and it counts as just drawn).
+    pub fn thumb(&self, key: Key) -> Option<Arc<RenderImage>> {
+        let mut s = self.state.0.lock().unwrap();
         s.tick += 1;
         let tick = s.tick;
-        if let Some(v) = s.made.get_mut(&key) { v.1 = tick; return Some(v.0.clone()); }
-        if s.failed.get(&key).is_some_and(|t| tick - t < 2000) { return None; }
-        if s.making == Some(key) { return None; }
-        s.wanted.insert(key);
-        while s.wanted.len() > QUEUE { let k = *s.wanted.iter().next_back().unwrap(); s.wanted.remove(&k); }
-        cv.notify_one();
-        None
+        s.made.get_mut(&key).map(|v| { v.1 = tick; v.0.clone() })
+    }
+    /// The made picture of the same size nearest to `key`'s frame, at most `within` frames away: what a tile shows
+    /// until its own is made (the zoom before's picture at that place).
+    pub fn nearby(&self, key: Key, within: i64) -> Option<Arc<RenderImage>> {
+        let s = self.state.0.lock().unwrap();
+        s.made.iter().filter(|(k, _)| k.1 == key.1 && k.2 == key.2 && (k.0 - key.0).abs() <= within)
+            .min_by_key(|(k, _)| ((k.0 - key.0).abs(), k.0)).map(|(_, v)| v.0.clone())
     }
     /// Pictures let go since the last call, for `Window::drop_image`; all of them once the strip is closed.
     pub fn take_gone(&self) -> Vec<Arc<RenderImage>> { std::mem::take(&mut self.state.0.lock().unwrap().gone) }
@@ -104,10 +141,20 @@ impl Filmstrip {
         s.pixels = 0;
         all
     }
-    /// Pictures still being made: the timeline draws again until there are none.
-    /// How many pictures have been made so far.
+    /// How many shown pictures have been made so far.
     pub fn made_count(&self) -> u64 { self.state.0.lock().unwrap().count }
-    pub fn busy(&self) -> bool { let s = self.state.0.lock().unwrap(); !s.wanted.is_empty() || s.making.is_some() }
+    /// How many pictures were made in all, shown or read ahead.
+    pub fn made_all(&self) -> u64 { self.state.0.lock().unwrap().made_all }
+    /// Shown pictures still being made: the timeline draws again until there are none (reading ahead doesn't count).
+    pub fn busy(&self) -> bool {
+        let s = self.state.0.lock().unwrap();
+        s.shown.iter().any(|(k, _)| !s.made.contains_key(k) && !s.failed.contains_key(k))
+    }
+    /// Shown tiles with no picture of their own yet.
+    pub fn missing(&self) -> usize {
+        let s = self.state.0.lock().unwrap();
+        s.shown.iter().filter(|(k, _)| !s.made.contains_key(k)).count()
+    }
 }
 
 impl Drop for Filmstrip {
@@ -130,17 +177,68 @@ fn scaled(f: togeda_video::Frame, w: u32, h: u32) -> Arc<RenderImage> {
 mod tests {
     use super::*;
 
+    /// A decoder that takes 5 ms a frame, as a real one takes tens: asks made a moment apart land before it's done.
+    struct Slow(togeda_video::FakeSource);
+    impl FrameSource for Slow {
+        fn open(_: &std::path::Path) -> togeda_video::Result<Self> { unreachable!() }
+        fn info(&self) -> &togeda_video::Info { self.0.info() }
+        fn seek(&mut self, t: f64) -> togeda_video::Result<()> { self.0.seek(t) }
+        fn frame_at(&mut self, t: f64) -> togeda_video::Result<togeda_video::Frame> {
+            std::thread::sleep(std::time::Duration::from_millis(5));
+            self.0.frame_at(t)
+        }
+    }
+
+    fn settle(s: &Filmstrip) {
+        let t0 = std::time::Instant::now();
+        while s.busy() && t0.elapsed().as_secs() < 5 { std::thread::sleep(std::time::Duration::from_millis(5)); }
+    }
+
     #[test]
     fn frames_come_later_and_stay() {
         let s = Filmstrip::new(Box::new(togeda_video::FakeSource::new(64, 36, 24.0, 48)));
-        assert!(s.thumb(10, 32, 18).is_none());
-        let t0 = std::time::Instant::now();
-        while s.busy() && t0.elapsed().as_secs() < 5 { std::thread::sleep(std::time::Duration::from_millis(5)); }
-        let img = s.thumb(10, 32, 18).expect("made");
+        let k = s.key(10, 32, 18);
+        assert!(s.thumb(k).is_none());
+        s.ask(vec![(k, 0.0)], vec![]);
+        settle(&s);
+        let img = s.thumb(k).expect("made");
         assert_eq!((img.size(0).width.0, img.size(0).height.0), (32, 18));
         // Past the end: the last frame.
-        let _ = s.thumb(500, 32, 18);
-        while s.busy() && t0.elapsed().as_secs() < 5 { std::thread::sleep(std::time::Duration::from_millis(5)); }
-        assert!(s.thumb(47, 32, 18).is_some());
+        assert_eq!(s.key(500, 32, 18), (47, 32, 18));
+    }
+
+    #[test]
+    fn a_new_ask_drops_the_tiles_no_longer_shown() {
+        let s = Filmstrip::new(Box::new(Slow(togeda_video::FakeSource::new(64, 36, 24.0, 2000))));
+        // A zoom asks for 40 tiles, the next one for 4 others at once: the 40 are forgotten, not made first.
+        s.ask((0..40).map(|i| (s.key(i * 40, 32, 18), 0.0)).collect(), vec![]);
+        let now: Vec<Ask> = (0..4).map(|i| (s.key(1001 + i, 32, 18), 0.0)).collect();
+        s.ask(now.clone(), vec![]);
+        settle(&s);
+        assert!(now.iter().all(|(k, _)| s.thumb(*k).is_some()));
+        assert!(s.made_all() <= 6, "at most the picture being made when the zoom came, and the 4 shown: {}", s.made_all());
+    }
+
+    #[test]
+    fn shown_tiles_come_before_reading_ahead_and_ahead_follows_when_idle() {
+        let s = Filmstrip::new(Box::new(Slow(togeda_video::FakeSource::new(64, 36, 24.0, 2000))));
+        let ahead: Vec<Ask> = (0..8).map(|i| (s.key(i, 32, 18), 0.0)).collect();
+        s.ask(vec![(s.key(900, 32, 18), 0.0)], ahead.clone());
+        settle(&s);
+        assert!(s.thumb(s.key(900, 32, 18)).is_some());
+        assert!(s.made_all() <= 2, "the shown tile came first: {} made", s.made_all());
+        let t0 = std::time::Instant::now();
+        while s.made_all() < 9 && t0.elapsed().as_secs() < 5 { std::thread::sleep(std::time::Duration::from_millis(5)); }
+        assert!(ahead.iter().all(|(k, _)| s.thumb(*k).is_some()), "read ahead once the shown ones are made");
+    }
+
+    #[test]
+    fn a_tile_borrows_the_nearest_made_picture_of_its_size() {
+        let s = Filmstrip::new(Box::new(togeda_video::FakeSource::new(64, 36, 24.0, 200)));
+        s.ask(vec![(s.key(100, 32, 18), 0.0), (s.key(40, 16, 9), 0.0)], vec![]);
+        settle(&s);
+        assert!(s.nearby(s.key(110, 32, 18), 12).is_some(), "the picture 10 frames away stands in");
+        assert!(s.nearby(s.key(130, 32, 18), 12).is_none(), "too far: grey");
+        assert!(s.nearby(s.key(42, 32, 18), 12).is_none(), "another size isn't borrowed");
     }
 }
