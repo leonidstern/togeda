@@ -357,6 +357,15 @@ impl DevicePanel {
         // A plug-in that didn't load gets Reload too (Leo 2026-12-03: Pro-Q 3's "process ended" card had no way back).
         Some((l, b, !unlinked && st.is_some_and(|s| s.status == "stopped" || s.status == "failed")))
     }
+    /// What holds every card at once (pick 1, the critics' second panel): the engine didn't start, or safe mode. One
+    /// banner says it at the chain's start instead of a line and a yellow edge on every card.
+    pub(super) fn chain_note(&self, cx: &gpui::App) -> Option<String> {
+        if let Some(sh) = &self.shown { return sh.safe.then(|| chains::SAFE_BADGE.to_string()); }
+        let live = self.live.as_ref()?;
+        let Some(live) = live(cx) else { return Some(chains::badge(false, false, None).0) };
+        let c = live.chains.lock().unwrap();
+        c.safe.then(|| chains::SAFE_BADGE.to_string())
+    }
     fn reload(&self, track: &str, key: &str, cx: &gpui::App) {
         if let Some(live) = self.live.as_ref().and_then(|f| f(cx)) {
             let _ = live.client.send(&applink::msg::ClientMsg::Reload { track: track.into(), key: key.into() });
@@ -1259,8 +1268,12 @@ impl Render for DevicePanel {
         // (was edge to edge with 1 px of the line between). The group's 1 px edge stays, clear, so the first card holds.
         let group = (!row.is_empty()).then(|| div().flex().flex_none().items_stretch().gap(theme::sp(1.))
             .border_1().border_color(crate::kit::groove::clear()).children(row));
-        if std::mem::take(&mut self.reveal) { self.scroll.scroll_to_item(group.is_some() as usize); }
-        base.children(group)
+        let banner = group.is_some().then(|| self.chain_note(cx)).flatten().map(|n| crate::info::tip(div().id("fx-chain-note"), n.clone())
+            .self_start().flex().flex_col().flex_none().gap(theme::sp(1.)).w(px(ADD_W)).p(theme::sp(1.5)).rounded(px(theme::R2))
+            .bg(theme::ca(theme::WARNING, 0.14)).text_size(px(theme::T_XS)).text_color(theme::c(theme::WARNING))
+            .child(crate::kit::icon::glyph(crate::kit::icon::Icon::Info, 16).text_color(theme::c(theme::WARNING))).child(n));
+        if std::mem::take(&mut self.reveal) { self.scroll.scroll_to_item(banner.is_some() as usize + group.is_some() as usize); }
+        base.children(banner).children(group)
             .child(match picker { Some(p) => p, None => add.into_any_element() })
             .children(menu)
             .children(self.preset_overlay(&t, window, cx))

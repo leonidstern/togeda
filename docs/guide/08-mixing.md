@@ -557,6 +557,11 @@ render will drop later versions.
 **approx.** in the title bar means the picture is a sketch from the plug-in's
 settings.
 
+**One line says what's wrong.** When a plug-in is loading, stopped working or
+isn't on this Mac, the card says so where its preset line goes, so no card
+grows. When something holds every card at once (the audio engine didn't
+start, or safe mode), one note at the start of the chain says it.
+
 To choose for yourself, pick **Configure…** in a card's **…** menu:
 
 - **Picture**: **Automatic** (what Togeda found), **No picture**, or any of
