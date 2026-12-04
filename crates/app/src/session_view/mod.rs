@@ -42,6 +42,8 @@ enum Drag {
     /// A column's edge (`key`: its track id, or "main"): its width at the press and the press's x; `left`: the edge is the
     /// column's left one (a return's or Main's: they keep to the right and grow to the left).
     Width { key: String, x0: f32, w0: f32, left: bool },
+    /// Main's Cue volume knob: dB at the press and the press's y (heard as it moves, kept on release).
+    Cue { db0: f64, y0: f32 },
 }
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Kind { Volume, Pan, Send }
@@ -315,6 +317,7 @@ impl SessionView {
             peaks: ids.iter().map(|i| (i.clone(), mix.peak_text(i))).collect(),
             meters: mix.meters.iter().map(|(k, (l, r))| (k.clone(), (crate::kit::meter::level(*l), crate::kit::meter::level(*r)))).collect(),
             solo: mix.solo.clone(),
+            cue_mode: mix.cue_mode, cue: mix.cue.clone(), cue_db: mix.cue_db, cue_meter: crate::kit::meter::level(mix.cue_meter),
             selected: self.sel.iter().cloned().collect(),
             focus, drop: self.drop, overriding: mix.launcher.overriding(),
             editable: self.editable(cx),
@@ -331,13 +334,15 @@ impl SessionView {
         let mix = self.mix.read(cx);
         let id = col.map_or(mixer::MAIN_ID.to_string(), |c| c.id.clone());
         match col {
-            None => words::Strip { name: "Main".into(), main: true, volume: mix.volume(song, mixer::MAIN_ID), pan: mix.pan(song, mixer::MAIN_ID), mono: mix.mono, bypass: mix.bypass, ..Default::default() },
+            None => words::Strip { name: "Main".into(), main: true, volume: mix.volume(song, mixer::MAIN_ID), pan: mix.pan(song, mixer::MAIN_ID), mono: mix.mono, bypass: mix.bypass,
+                cue_mode: mix.cue_mode, cue_db: mix.cue_db, ..Default::default() },
             Some(c) => words::Strip {
                 name: c.name.clone(), label: c.label.clone(), main: false, mute: c.mute, soloed: mix.solo.contains(&id), safe: c.safe,
                 armed: mix.armed.as_deref() == Some(id.as_str()), volume: c.volume, pan: c.pan,
                 sends: song.returns.iter().enumerate().zip(&c.sends).map(|((i, r), (db, pre))| (return_letter(i), r.name.clone(), *db, *pre)).collect(),
                 input: c.input.clone(), output: c.output.clone(), mono: false, bypass: false,
                 midi: c.midi, instrument: c.instrument.as_ref().map(|(_, n)| n.clone()),
+                cue_mode: mix.cue_mode, cued: mix.cue.contains(&id), cue_db: mix.cue_db,
             },
         }
     }
@@ -622,6 +627,24 @@ impl SessionView {
                 let ids: Vec<String> = if m.alt { cols.iter().map(|c| c.id.clone()).collect() } else { mixer::targets(song, &id, &self.doc.read(cx).selected_tracks(), true) };
                 mixer::write_mute(&self.doc, &ids, !col.mute, cx);
                 self.info = format!("{} is {}.", col.name, if col.mute { "on" } else { "off (muted)" });
+            }
+            // Cue mode (G1): S cues the track for me; Cmd-click cues it alone, Option-click every track.
+            Part::Solo if mix.cue_mode => {
+                let col = col.unwrap();
+                let all: Vec<String> = cols.iter().map(|c| c.id.clone()).collect();
+                let was = mix.cue.contains(&id);
+                self.mix.update(cx, |mx, cx| mx.toggle_cue(&id, m.platform, m.alt.then_some(all.as_slice()), cx));
+                let cued = self.mix.read(cx).cue.contains(&id);
+                self.info = if cued { format!("{} is cued: you hear it on Cue Out, before its fader.", col.name) } else if was { format!("{} is no longer cued.", col.name) } else { String::new() };
+            }
+            Part::CueSwitch => {
+                let cue = crate::kit::toggle::switch_cue_at(b.x, b.w, x);
+                self.mix.update(cx, |mx, cx| mx.set_cue_mode(cue, cx));
+                self.info = if cue { "Cue: S cues tracks on Cue Out (Audio menu), before their faders.".into() } else { "Solo: S solos tracks again, for you only.".into() };
+            }
+            Part::CueVol => {
+                if reset { self.mix.update(cx, |mx, cx| mx.set_cue_db(0.0, true, cx)); return; }
+                self.drag = Some(Drag::Cue { db0: mix.cue_db, y0: y });
             }
             Part::Solo => {
                 let col = col.unwrap();
@@ -1149,6 +1172,13 @@ impl SessionView {
                 if c != self.cursor { self.cursor = c; cx.notify(); }
                 self.drop = if moved { match self.hit_at(x, y).map(|i| i.hit) { Some(Hit::Slot(c, s)) => Some((c, s)), Some(Hit::Fill(c)) => Some((c, None)), _ => None } } else { None };
             }
+            Drag::Cue { db0, y0 } => {
+                let v = knob::drag(db_to_pos(db0) as f32, y0 - y, ev.modifiers.shift) as f64;
+                let db = pos_to_db(v);
+                self.mix.update(cx, |m, cx| m.set_cue_db(db, false, cx));
+                crate::info::drag(cx, &format!("Cue volume {}", fmt_vol(db)));
+                self.drag = Some(Drag::Cue { db0, y0 });
+            }
             Drag::Value { key, kind, v0, y0, travel, with } => {
                 let fine = ev.modifiers.shift;
                 let v = match kind {
@@ -1179,6 +1209,12 @@ impl SessionView {
     /// Esc in a drag's middle: a clip stays in its slot, a fader, pan or send goes back to where it was.
     fn cancel_drag(&mut self, cx: &mut Context<Self>) {
         self.drop = None;
+        if let Some(Drag::Cue { db0, .. }) = &self.drag {
+            let db0 = *db0;
+            self.drag = None;
+            self.mix.update(cx, |m, cx| m.set_cue_db(db0, true, cx));
+            return;
+        }
         if let Some(Drag::Value { key, with, .. }) = self.drag.take() {
             let song = self.song(cx);
             self.mix.update(cx, |m, cx| { m.auto_drop(&song, &key); m.set_live(&key, None, cx); for (x, _) in &with { m.set_live(x, None, cx); } });
@@ -1267,6 +1303,7 @@ impl SessionView {
                 }
                 self.mix.update(cx, |m, cx| { if !hold { m.set_live(&key, None, cx); } for (x, _) in &with { m.set_live(x, None, cx); } });
             }
+            Drag::Cue { .. } => { let db = self.mix.read(cx).cue_db; self.mix.update(cx, |m, cx| m.set_cue_db(db, true, cx)); }
             _ => {}
         }
         mixer::flush_auto(&self.mix, &self.doc, cx);
@@ -1585,7 +1622,7 @@ impl SessionView {
     fn cursor_at(&self, x: f32, y: f32, alt: bool, cx: &gpui::App) -> gpui::CursorStyle {
         use gpui::CursorStyle as C;
         match &self.drag {
-            Some(Drag::Value { .. }) => return C::ResizeUpDown,
+            Some(Drag::Value { .. }) | Some(Drag::Cue { .. }) => return C::ResizeUpDown,
             Some(Drag::Grip { .. }) => return C::ResizeRow,
             Some(Drag::Width { .. }) => return C::ResizeLeftRight,
             Some(Drag::Clip { moved: true, .. }) => return if alt { C::DragCopy } else { C::ClosedHand },

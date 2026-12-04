@@ -2,6 +2,7 @@
 //! Push tones: Plain (button grey), Lit (a toggle that is on: lit grey, Leo's few-colors rule), Main (blue: the one
 //! main action of a sheet), Danger (red text: Delete, Stop Sharing). Hover is a subtle brightness step only.
 use super::{OnClick, theme};
+use super::states::{self, Control, State};
 use gpui::{App, ElementId, FontWeight, SharedString, Window, div, prelude::*, px};
 use gpui::{Role, Toggled};
 use std::rc::Rc;
@@ -23,11 +24,12 @@ pub struct Push {
     shrink: bool,
     info: Option<SharedString>,
     on_click: Option<OnClick>,
+    shown: Option<State>,
 }
 
 impl Push {
     pub fn new(id: impl Into<ElementId>, label: impl Into<SharedString>) -> Self {
-        Push { id: id.into(), label: label.into(), tone: Tone::Plain, small: false, disabled: false, pending: false, full: false, text: false, quiet: false, shrink: false, info: None, on_click: None }
+        Push { id: id.into(), label: label.into(), tone: Tone::Plain, small: false, disabled: false, pending: false, full: false, text: false, quiet: false, shrink: false, info: None, on_click: None, shown: None }
     }
     /// What the info bar says while the pointer is over it (else its word).
     pub fn info(mut self, w: impl Into<SharedString>) -> Self { self.info = Some(w.into()); self }
@@ -48,6 +50,8 @@ impl Push {
     /// Gives way when the row is short: its word on one line, cut at the end with "…" (a word with a name in it, such
     /// as Ask Claude about <track>; Leo 2026-12-03). The info bar and VoiceOver still have the whole word.
     pub fn shrink(mut self) -> Self { self.shrink = true; self }
+    /// Drawn as in state `s` whatever the pointer does (the lab's States page).
+    pub fn shown(mut self, s: State) -> Self { self.shown = Some(s); self }
     pub fn on_click(mut self, f: impl Fn(&gpui::ClickEvent, &mut Window, &mut App) + 'static) -> Self {
         // The feedback trace keeps which control was pressed (its id, never its words).
         let id = self.id.to_string();
@@ -58,14 +62,18 @@ impl Push {
 pub(crate) fn tone_colors(t: Tone) -> (theme::Col, theme::Col) {
     match t {
         Tone::Plain => (theme::FILL_3, theme::FG),
-        Tone::Lit => (theme::FILL_4, theme::WHITE),
+        Tone::Lit => (states::look(Control::Push, State::On).layer.unwrap_or(theme::FILL_4), theme::WHITE),
         Tone::Main => (theme::ACCENT, theme::ON_ACCENT),
         Tone::Danger => (theme::FILL_3, theme::DANGER),
     }
 }
 
 impl RenderOnce for Push {
-    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+    fn render(mut self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        // A state shown for the lab: dimmed and lit are the control's own flags; hover, pressed and focus are drawn still.
+        if self.shown == Some(State::Disabled) { self.disabled = true; }
+        if self.shown == Some(State::On) { self.tone = Tone::Lit; }
+        let still = self.shown.filter(|s| matches!(s, State::Hover | State::Pressed | State::Focus)).map(|s| states::look(Control::Push, s));
         let (bg, fg) = tone_colors(self.tone);
         let fh = super::focus::handle(&self.id, window, cx);
         let wait_id = gpui::ElementId::Name(format!("{}-wait", self.id).into());
@@ -83,8 +91,10 @@ impl RenderOnce for Push {
                 .when(self.disabled, |d| d.aria_description("dimmed")).flex().flex_none().items_center().px(px(theme::SPACE_TIGHT)).rounded(px(theme::R2))
                 .text_size(px(theme::T_XS)).text_color(theme::c(if self.disabled { theme::FG_3 } else { theme::FG }))
                 .child(self.label);
-            if self.disabled { return el; }
-            return super::focus::control(el, &fh, window, cx, press).hover(|s| s.bg(theme::c(theme::HOVER))).active(|s| s.bg(theme::c(theme::PRESSED)))
+            if self.disabled { return el.opacity(states::look(Control::Push, State::Disabled).opacity); }
+            return super::focus::control(el, &fh, window, cx, press)
+                .hover(|s| s.bg(states::layer(Control::Push, State::Hover))).active(|s| s.bg(states::layer(Control::Push, State::Pressed)))
+                .when_some(still, |d, l| d.when_some(l.layer, |d, c| d.bg(theme::c(c))).when(l.ring, |d| d.shadow(super::focus::ring())))
                 .when_some(on_click, |d, f| d.on_click(move |e, w, cx| f(e, w, cx)));
         }
         let el = super::said(div().id(self.id), info, &word)
@@ -111,7 +121,7 @@ impl RenderOnce for Push {
             .child({ let l: SharedString = self.label.clone();
                 if self.shrink { div().min_w_0().truncate().child(l).into_any_element() } else { l.into_any_element() } });
         if self.disabled {
-            return el.opacity(theme::O_DISABLED);
+            return el.opacity(states::look(Control::Push, State::Disabled).opacity);
         }
         if self.pending {
             // Working: a dot runs along the bottom edge; the word and the fill stay (UI SDK keeps the label).
@@ -119,12 +129,18 @@ impl RenderOnce for Push {
         }
         let el = super::focus::control(el, &fh, window, cx, press);
         // Hover lightens and a press lightens more (Vercel: interactions raise contrast, nothing fades).
-        if self.quiet { return el.hover(|s| s.bg(theme::c(theme::HOVER))).active(|s| s.bg(theme::c(theme::PRESSED))).when_some(on_click, |d, f| d.on_click(move |e, w, cx| f(e, w, cx))); }
+        let el = el.when(still.is_some_and(|l| l.ring), |d| d.shadow(super::focus::ring()));
+        if self.quiet {
+            return el.hover(|s| s.bg(states::layer(Control::Push, State::Hover))).active(|s| s.bg(states::layer(Control::Push, State::Pressed)))
+                .when_some(still.and_then(|l| l.layer), |d, c| d.bg(theme::c(c)))
+                .when_some(on_click, |d, f| d.on_click(move |e, w, cx| f(e, w, cx)));
+        }
         // A white veil over the fill, whatever its tone: lighter on hover, lighter still while pressed.
         el.relative().group("kit-push")
             .child(div().id("veil").absolute().inset_0().rounded(px(theme::R2))
-                .group_hover("kit-push", |s| s.bg(theme::c(theme::HOVER)))
-                .group_active("kit-push", |s| s.bg(theme::c(theme::PRESSED))))
+                .when_some(still.and_then(|l| l.layer), |d, c| d.bg(theme::c(c)))
+                .group_hover("kit-push", |s| s.bg(states::layer(Control::Push, State::Hover)))
+                .group_active("kit-push", |s| s.bg(states::layer(Control::Push, State::Pressed))))
             .when_some(on_click, |d, f| d.on_click(move |e, w, cx| f(e, w, cx)))
     }
 }
@@ -137,18 +153,24 @@ pub struct Tool {
     glyph: SharedString,
     name: Option<SharedString>,
     on: bool,
+    disabled: bool,
     info: Option<SharedString>,
     on_click: Option<OnClick>,
+    shown: Option<State>,
 }
 
 impl Tool {
     pub fn new(id: impl Into<ElementId>, glyph: impl Into<SharedString>) -> Self {
-        Tool { id: id.into(), glyph: glyph.into(), name: None, on: false, info: None, on_click: None }
+        Tool { id: id.into(), glyph: glyph.into(), name: None, on: false, disabled: false, info: None, on_click: None, shown: None }
     }
     /// What the info bar says while the pointer is over it (else its name).
     pub fn info(mut self, w: impl Into<SharedString>) -> Self { self.info = Some(w.into()); self }
     pub fn named(mut self, name: impl Into<SharedString>) -> Self { self.name = Some(name.into()); self }
     pub fn on(mut self, on: bool) -> Self { self.on = on; self }
+    /// Can't be pressed now: dimmed (the state contract's disabled).
+    pub fn disabled(mut self, d: bool) -> Self { self.disabled = d; self }
+    /// Drawn as in state `s` whatever the pointer does (the lab's States page).
+    pub fn shown(mut self, s: State) -> Self { self.shown = Some(s); self }
     pub fn on_click(mut self, f: impl Fn(&gpui::ClickEvent, &mut Window, &mut App) + 'static) -> Self {
         let id = self.id.to_string();
         self.on_click = Some(Rc::new(move |e, w, cx| { editor_core::trace::press(id.as_str()); f(e, w, cx) })); self
@@ -156,7 +178,11 @@ impl Tool {
 }
 
 impl RenderOnce for Tool {
-    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+    fn render(mut self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        if self.shown == Some(State::Disabled) { self.disabled = true; }
+        if self.shown == Some(State::On) { self.on = true; }
+        let still = self.shown.filter(|s| matches!(s, State::Hover | State::Pressed | State::Focus)).map(|s| states::look(Control::Tool, s));
+        if self.disabled { self.on_click = None; }
         let word = self.name.clone().unwrap_or_default();
         let fh = super::focus::handle(&self.id, window, cx);
         let press: Option<Rc<dyn Fn(&mut Window, &mut App)>> = self.on_click.clone()
@@ -175,11 +201,12 @@ impl RenderOnce for Tool {
             .min_w(px(theme::H_CTL_SM))
             .px(px(theme::SPACE_TIGHT))
             .rounded(px(theme::R2))
-            .when(self.on, |d| d.bg(theme::c(theme::FILL_4)))
+            .when(self.on, |d| d.bg(states::layer(Control::Tool, State::On)))
             .text_color(theme::c(if self.on { theme::WHITE } else { theme::FG_2 }))
             .text_size(px(theme::T_XS))
-            .hover(|s| s.bg(theme::c(theme::HOVER)))
-            .active(|s| s.bg(theme::c(theme::PRESSED)))
+            .when(!self.disabled, |d| d.hover(|s| s.bg(states::layer(Control::Tool, State::Hover))).active(|s| s.bg(states::layer(Control::Tool, State::Pressed))))
+            .when_some(still, |d, l| d.when_some(l.layer, |d, c| d.bg(theme::c(c))).when(l.ring, |d| d.shadow(super::focus::ring())))
+            .when(self.disabled, |d| d.opacity(states::look(Control::Tool, State::Disabled).opacity))
             .child(div().flex().justify_center().min_w(px(12.)).child(self.glyph))
             .when_some(self.name, |d, n| d.child(n))
             .when_some(self.on_click, |d, f| d.on_click(move |e, w, cx| f(e, w, cx)))

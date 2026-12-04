@@ -23,7 +23,7 @@ pub const HEAD_BOX: f32 = 20.0; // a compact head: the name over a thin line in 
 pub const STOP_BOX: f32 = SLOT_H; // the Stop row is the last row of each column's slots box (Leo 2026-12-04, pin 72: "wrap it, without word")
 pub const STOP_H: f32 = SLOT_H + GAP; // the Stop row: its hairline, then a slot tall
 pub const ARR_W: f32 = 14.0; // the Stop row's arrangement button at its right (Live's: the track back to the timeline)
-pub const EDGE: f32 = 6.0; // the invisible zone over an edge that drags it (the mixer's top, a column's side)
+pub const EDGE: f32 = crate::hit::HIT; // the invisible zone (`hit` 16 pt, Leo 2026-12-04) over an edge that drags it (the mixer's top, a column's side)
 pub const MIXER_MIN: f32 = 84.0;
 pub const MIXER_DEFAULT: f32 = 212.0; // a full strip and a short fader (Leo 2026-12-04, "can be much smaller": was 300)
 pub const COMPACT_BELOW: f32 = 188.0; // under this a full strip's parts don't fit (`strip_full_h` and the bottom pad)
@@ -309,6 +309,9 @@ pub enum Part {
     Channel,
     /// Its last note played, name over velocity, where a track has its peak and volume.
     LastNote,
+    /// Main's Solo/Cue switch in the S row (Leo 2026-12-04, G1 of the cue options; Live's), and its Cue volume knob
+    /// with the Cue meter where a track's pan sits.
+    CueSwitch, CueVol,
 }
 
 /// A strip's rows (Leo 2026-12-04, "unaligned and still big", "can be much smaller", "too big … especially font sizes
@@ -366,7 +369,11 @@ pub fn strip_parts(r: R, sp: &Spec) -> Vec<(R, Part)> {
         i += 2;
         if io { let c = cell(i); out.push((R::new(c.x, c.y, inner.w, ROW), Part::Output)); i += 2; }
         if notes { out.push((cell(i), Part::Channel)); i += 2; }
-        if !track { out.push((cell(i), Part::Mono)); out.push((cell(i + 1), Part::Bypass)); i += 2; }
+        if !track {
+            out.push((cell(i), Part::Mono)); out.push((cell(i + 1), Part::Bypass)); i += 2;
+            let c = cell(i); out.push((R::new(c.x, c.y, inner.w, ROW), Part::CueSwitch)); i += 2;
+            out.push((cell(i), Part::CueVol)); i += 2;
+        }
         if arm { out.push((cell(i), Part::Arm)); i += 1; }
         for s in 0..sends { out.push((cell(i + s), Part::Send(s))); }
         out.push((R::new(r.x + r.w - IN - 7.0, r.y + IN, 7.0, r.h - 2.0 * IN), if notes { Part::Notes } else { Part::Fader }));
@@ -426,8 +433,11 @@ pub fn strip_parts(r: R, sp: &Spec) -> Vec<(R, Part)> {
         b -= ROW; out.push((R::new(inner.x, b, colw, ROW), Part::Solo));
         b -= step; out.push((R::new(inner.x, b, colw, ROW), Part::Activator));
     } else {
-        // Main's name at the foot of the button column, as a track's S (the painter centers it, never cut).
-        b -= ROW; out.push((R::new(inner.x, b, colw, ROW), Part::Name));
+        // Main: the Solo/Cue switch in the S row (G1 of the cue options), its name above as a track's activator, the
+        // Cue volume knob where a track's pan sits.
+        b -= ROW; out.push((R::new(inner.x, b, colw, ROW), Part::CueSwitch));
+        b -= step; out.push((R::new(inner.x, b, colw, ROW), Part::Name));
+        b -= ROW_GAP + 10.0 + KNOB; out.push((R::new(inner.x + (colw - KNOB) / 2.0, b, KNOB, KNOB), Part::CueVol));
     }
     // The fader and its meter span the button column exactly: from the peak's top to the last button's foot (Leo
     // 2026-12-04, pin 70: "align meter with it"); a taller mixer makes them taller, the buttons keep their size.
@@ -635,7 +645,7 @@ mod tests {
             let p = strip_parts(r, &sp(false, track, io, 2, track, arm));
             let get = |w: Part| p.iter().find(|(_, x)| *x == w).unwrap().0;
             let t = fader_track(get(Part::Fader));
-            let low = p.iter().filter(|(_, x)| matches!(x, Part::Arm | Part::Solo | Part::Name)).map(|(b, _)| b.y + b.h).fold(0.0, f32::max);
+            let low = p.iter().filter(|(_, x)| matches!(x, Part::Arm | Part::Solo | Part::Name | Part::CueSwitch)).map(|(b, _)| b.y + b.h).fold(0.0, f32::max);
             assert_eq!((t.y, t.y + t.h), (get(Part::Peak).y, low), "{track} {io}");
         }
         // Main's slim strip keeps Mono and Bypass, one over the other, inside it.
@@ -663,6 +673,15 @@ mod tests {
         let full = R::new(0.0, 0.0, COL, 224.0);
         assert_eq!(peak(strip_parts(full, &sp(false, true, true, 2, true, true))), peak(strip_parts(full, &sp(false, true, false, 0, true, false))));
         assert_eq!(peak(strip_parts(full, &sp(false, true, true, 2, true, true))), peak(strip_parts(R { w: MAIN, ..full }, &sp(false, false, false, 0, false, false))));
+        // Main: the Solo/Cue switch in the S row, the Cue volume where a track's pan is (G1 of the cue options).
+        let r = R::new(0.0, 0.0, COL, 224.0);
+        let main = strip_parts(r, &sp(false, false, false, 0, false, false));
+        let track = strip_parts(r, &sp(false, true, true, 2, true, true));
+        let at = |p: &[(R, Part)], w: Part| p.iter().find(|(_, x)| *x == w).map(|(b, _)| *b).unwrap();
+        assert_eq!(at(&main, Part::CueSwitch).y, at(&strip_parts(r, &sp(false, true, true, 2, true, false)), Part::Solo).y);
+        assert!(at(&main, Part::CueVol).y < at(&main, Part::Name).y && at(&main, Part::CueVol).w == at(&track, Part::Pan).w);
+        let compact = strip_parts(R::new(0.0, 0.0, COL, 200.0), &sp(true, false, false, 0, false, false));
+        assert!(compact.iter().any(|(_, x)| *x == Part::CueSwitch) && compact.iter().any(|(_, x)| *x == Part::CueVol));
     }
 
     #[test]

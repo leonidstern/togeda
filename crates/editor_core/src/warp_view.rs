@@ -7,8 +7,8 @@ use project::types::Span;
 
 /// No segment shorter than this many beats between two markers (web warpmap.ts MIN_MARKER_BEATS).
 pub const MIN_MARKER_BEATS: f64 = 1.0 / 64.0;
-/// A marker's line is grabbed this many px either side.
-pub const GRAB_PX: f32 = 4.0;
+/// A marker's line is grabbed this many px either side (`hit::REACH`, Leo 2026-12-04, hit size).
+pub const GRAB_PX: f32 = crate::hit::REACH;
 
 /// The pane's mapping between pixels and the clip's beats.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -223,9 +223,10 @@ mod tests {
     }
 
     #[test]
-    fn hits_the_line_within_four_px_else_the_nearest() {
+    fn hits_the_line_within_reach_else_the_nearest() {
         let xs = [10.0, 100.0, 300.0];
         assert_eq!(hit_marker(&xs, 103.5), Some(1));
+        assert_eq!(hit_marker(&xs, 107.0), Some(1), "7 px off the line");
         assert_eq!(hit_marker(&xs, 110.0), None);
         assert_eq!(nearest(&xs, 250.0), Some(2));
         assert_eq!(nearest(&[], 5.0), None);

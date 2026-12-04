@@ -12,12 +12,16 @@ pub const PAD_KEYS: f32 = 76.0;
 /// The lanes' bar on the roll's bottom edge (their tabs and readout; Leo 2026-12-04, roll pick 4: at the foot, so it
 /// never moves when the lanes are sized).
 pub const LANE_BAR: f32 = 20.0;
-/// Px over the line between the notes and the lanes that size the lanes (drag up: taller).
-pub const LANE_EDGE: f32 = 3.0;
+/// Px over the line between the notes and the lanes that size the lanes (drag up: taller): `hit::REACH` either side
+/// (Leo 2026-12-04, hit size), but a note there keeps its press (`region_over`); within `LANE_EDGE_CORE` the line wins.
+pub const LANE_EDGE: f32 = crate::hit::REACH;
+pub const LANE_EDGE_CORE: f32 = 3.0;
 /// Under this height the roll is short (pick 8): the lanes close to their bar, the notes take the room.
 pub const SHORT: f32 = 220.0;
-/// Px of a note's ends that change its length or start.
-pub const EDGE: f32 = 5.0;
+/// Px of a note's ends that change its length or start: `hit::REACH` either side of the end (outside the note, the
+/// nearest note's end; inside, at most a third of it), from `NARROW` px wide.
+pub const EDGE: f32 = crate::hit::REACH;
+pub const NARROW: f32 = 15.0;
 pub const ROW_MIN: f32 = 6.0;
 /// Rows twice the old 10 px to start, up to 48 (Leo 2026-12-03, "notes also mega small need bigger maybe 2x").
 pub const ROW_MAX: f32 = 48.0;
@@ -35,8 +39,8 @@ pub fn note_name_size(row: f32, w: f32, sizes: &[f32]) -> Option<f32> {
 }
 /// Inter's capital height as a share of its size.
 const CAP: f32 = 0.727;
-/// Nearest stem a click in the lane takes, px.
-pub const STEM_NEAR: f32 = 5.0;
+/// Nearest stem a click in the lane takes, px (`hit::REACH`).
+pub const STEM_NEAR: f32 = crate::hit::REACH;
 
 const NAMES: [&str; 12] = ["C", "C♯", "D", "D♯", "E", "F", "F♯", "G", "G♯", "A", "A♯", "B"];
 /// C3 is middle C (60), as in Live and Logic.
@@ -155,18 +159,33 @@ impl Geom {
         if self.lanes == 0 || i >= self.lanes || y < self.lane_y(0) || y >= self.lane_y(i) + self.lane_h { return Region::Out; }
         if x >= self.kw() { Region::Lane(i) } else { Region::LaneName(i) }
     }
-    /// The note under a point and which part of it (its ends change length and start, from 15 px wide). Later notes on top.
+    /// The region at (x, y), with a note keeping its press where the lanes' edge reaches over the grid (hit size: a
+    /// zone never takes a neighbor's).
+    pub fn region_over(&self, notes: &[Note], x: f32, y: f32) -> Region {
+        let r = self.region(x, y);
+        if r == Region::LaneEdge && y < self.grid_bottom() - LANE_EDGE_CORE && self.hit_note(notes, x, y).is_some() { return Region::Grid; }
+        r
+    }
+    /// The note under a point and which part of it (its ends change length and start, from `NARROW` px wide). Later notes
+    /// on top. Outside every note, the nearest note end in its row within `EDGE` (hit size, Leo 2026-12-04).
     pub fn hit_note(&self, notes: &[Note], x: f32, y: f32) -> Option<(usize, Part)> {
-        if self.region(x, y) != Region::Grid { return None; }
+        if !(x >= self.kw() && x < self.w && y >= RULER && y < self.grid_bottom()) { return None; }
+        let mut outside: Option<(usize, Part, f32)> = None;
         for (i, n) in notes.iter().enumerate().rev() {
             let Some(ny) = self.y(n.p) else { continue };
             let (x0, x1) = (self.x(n.t + self.shift), self.x(n.t + n.d + self.shift));
-            if y < ny || y >= ny + self.row || x < x0 - 1.0 || x > x1 + 1.0 { continue; }
-            let wide = x1 - x0 > EDGE * 3.0;
-            let part = if wide && x > x1 - EDGE { Part::Len } else if wide && x < x0 + EDGE { Part::Start } else { Part::Move };
+            if y < ny || y >= ny + self.row { continue; }
+            if x < x0 - 1.0 || x > x1 + 1.0 {
+                let (d, part) = if x < x0 { (x0 - x, Part::Start) } else { (x - x1, Part::Len) };
+                if d <= EDGE && outside.as_ref().is_none_or(|o| d < o.2) { outside = Some((i, part, d)); }
+                continue;
+            }
+            let wide = x1 - x0 > NARROW;
+            let e = crate::hit::reach_in(x1 - x0);
+            let part = if wide && x > x1 - e { Part::Len } else if wide && x < x0 + e { Part::Start } else { Part::Move };
             return Some((i, part));
         }
-        None
+        outside.map(|(i, part, _)| (i, part))
     }
     /// The note whose stem is nearest `x` in the lane, within `STEM_NEAR` px.
     pub fn stem_at(&self, notes: &[Note], x: f32) -> Option<usize> {
@@ -231,6 +250,29 @@ mod tests {
 
     fn note(id: &str, p: i64, t: f64, d: f64) -> Note { Note { id: id.into(), p, t, d, v: 100, lk: false, c: None, r: None, off: false, op: None } }
     fn geom() -> Geom { Geom { w: 444.0, h: 300.0, row: 10.0, v0: 0.0, ppt: 0.1, list: (0..=127u8).rev().collect(), top: 127 - 72, lane_h: 52.0, lanes: 1, shift: 0.0, keys: 0.0 } }
+
+    /// Hit size (Leo 2026-12-04): a note's ends take presses 7 px off either side, the stems and the lanes' edge too, and
+    /// a note keeps its press where the edge reaches over it.
+    #[test]
+    fn note_ends_stems_and_the_lane_edge_take_presses_seven_px_off() {
+        let g = geom();
+        let p = g.list[g.top + 2] as i64; // a row on screen
+        let n = [note("a", p, 1000.0, 1000.0)];
+        let (x0, x1, y) = (g.x(1000.0), g.x(2000.0), g.y(p).unwrap() + 2.0);
+        assert_eq!(g.hit_note(&n, x1 + 7.0, y), Some((0, Part::Len)), "7 px past the end");
+        assert_eq!(g.hit_note(&n, x1 - 7.0, y), Some((0, Part::Len)), "7 px inside the end");
+        assert_eq!(g.hit_note(&n, x0 - 7.0, y), Some((0, Part::Start)), "7 px before the start");
+        assert_eq!(g.hit_note(&n, x0 - 9.0, y), None, "past the reach");
+        assert_eq!(g.stem_at(&n, x0 + 7.0), Some(0), "7 px off the stem");
+        let gb = g.grid_bottom();
+        assert_eq!(g.region(100.0, gb + 7.0), Region::LaneEdge, "7 px under the lanes' edge");
+        assert_eq!(g.region(100.0, gb - 7.0), Region::LaneEdge, "7 px over it");
+        let mid = gb - 6.0;
+        let low = g.pitch_at(mid); // the row over the edge
+        assert_eq!(g.region(100.0, mid), Region::LaneEdge);
+        let over = [note("b", low, 0.0, 100_000.0)];
+        assert_eq!(g.region_over(&over, 100.0, mid), Region::Grid, "a note there keeps its press");
+    }
 
     #[test]
     fn names_follow_live_c3_is_60() {

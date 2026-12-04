@@ -408,6 +408,70 @@ int main() {
         check(near(render(w).l[3], 0.5f), "EB-R10 a member's volume lane and the VCA multiply");
     }
 
+    {  // EB-R11: cue (pre-listen): cued tracks before their faders into the cue bus; Main unchanged.
+        struct Cued { Out o; std::vector<float> l, r; float peak = 0; };
+        auto cueRender = [](Mix& m) {
+            m.s.prepare();
+            daw::Player p;
+            daw::Transport t;
+            t.playing = true;
+            float l[128], r[128], c0[128], c1[128], master = 0;
+            std::vector<float> peaks(m.s.tracks.size() + 1);
+            p.cueL = c0;
+            p.cueR = c1;
+            RT(p.process(m.s, t, l, r, 128, peaks.data(), master));
+            Cued c;
+            c.o.l.assign(l, l + 128);
+            c.o.r.assign(r, r + 128);
+            c.l.assign(c0, c0 + 128);
+            c.r.assign(c1, c1 + 128);
+            c.peak = p.cuePeak;
+            return c;
+        };
+        Mix m;  // tracks 1 and 2, return A fed post-fader by track 1
+        m.track(1.0f);
+        m.track(2.0f);
+        const int a = m.ret(0);
+        m[0].send[0] = 0.5f;
+        m[0].gain = 0.5f;
+        m[1].gain = 0.25f;
+        const Cued none = cueRender(m);
+        check(near(none.o.l[5], 0.5f + 0.5f + 0.25f) && none.l[5] == 0.0f && none.peak == 0.0f,
+              "EB-R11 with no cue on the cue bus is silent");
+        m[1].cue = true;
+        Cued c = cueRender(m);
+        check(c.o.l[5] == none.o.l[5] && c.o.r[5] == none.o.r[5], "EB-R11 a cue leaves Main unchanged (PFL, not solo in place)");
+        check(c.l[5] == 2.0f && c.r[5] == 2.0f && c.peak == 2.0f, "EB-R11 a cued track is heard before its fader");
+        m[1].pan = -1.0f;
+        m[1].mute = true;
+        c = cueRender(m);
+        check(c.l[5] == 2.0f && c.r[5] == 2.0f && near(c.o.l[5], 0.75f), "EB-R11 the cue ignores the track's pan and mute");
+        m[1].mute = false;
+        m[1].pan = 0.0f;
+        m[0].cue = true;
+        m[a].cue = true;
+        c = cueRender(m);
+        check(near(c.l[5], 1.0f + 2.0f + 0.25f), "EB-R11 cued tracks and a cued return (its input, before its fader) sum");
+        m[0].cue = m[a].cue = false;
+        m.s.cueGain = 0.5f;
+        c = cueRender(m);
+        check(near(c.l[5], 1.0f), "EB-R11 the cue volume scales the cue bus");
+        m.s.cueGain = 1.0f;
+        m[1].cue = false;
+        m[1].cueOnly = true;
+        c = cueRender(m);
+        check(c.l[5] == 2.0f && near(c.o.l[5], 0.75f), "EB-R11 a track heard on the cue alone leaves Main");
+        check(near(render(m).l[5], 1.25f), "EB-R11 without cue buffers (an export) a cue-only track plays to Main");
+        Mix q;  // a soloed other track: the cued track is still heard on the cue
+        q.track(1.0f);
+        q.track(2.0f);
+        q[0].solo = true;
+        q[1].cue = true;
+        c = cueRender(q);
+        check(c.o.l[5] == 1.0f && c.l[5] == 2.0f, "EB-R11 a track silenced by another's solo is still heard on the cue");
+        check(render(q).l[5] == 1.0f, "EB-R11 a player with no cue buffers plays Main as before");
+    }
+
     check(rt::allocs == 0, "EB-R9 the audio path (process) allocates nothing");
     if (failures || knownBugs) std::fprintf(stderr, "%d failed, %d known bugs\n", failures, knownBugs);
     else std::puts("routing_test: all passed");

@@ -121,6 +121,17 @@ bool readSnapshot(const uint8_t* data, std::size_t size, Snapshot& s) {
                 if (TrackPlay* t = track(i)) t->out = to;
                 break;
             }
+            case 15: {  // cue
+                const uint32_t i = f.u32();
+                const bool only = f.u8() != 0;
+                if (!f.ok) return false;
+                if (TrackPlay* t = track(i)) (only ? t->cueOnly : t->cue) = true;
+                break;
+            }
+            case 16:  // cuebus
+                s.cueGain = std::max(0.0f, f.f32());
+                if (!f.ok) return false;
+                break;
             case 14: {  // side
                 const uint32_t i = f.u32();
                 const int from = f.i32();

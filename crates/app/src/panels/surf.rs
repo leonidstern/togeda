@@ -205,7 +205,11 @@ impl DevicePanel {
         let Some(live) = self.live.as_ref().and_then(|f| f(cx)) else { self.surf.says.insert(me, super::audio::needs_engine("Surfing sounds")); self.surf.open = None; cx.notify(); return };
         // The engine runs, so a slot that isn't "ok" is this plug-in's own trouble (loading, stopped, not found).
         if !self.runs(&t.id, &s.key, cx) { self.surf.says.insert(me, format!("{} isn't running, so its sounds can't play.", s.name)); self.surf.open = None; cx.notify(); return; }
-        if self.surf.surfs.begin(&t.id, s) { live.windows.lock().unwrap().set_surfing(&t.id, &s.key, true); live.chains.lock().unwrap().set_surfing(&t.id, &s.key, true); }
+        if self.surf.surfs.begin(&t.id, s) {
+            live.windows.lock().unwrap().set_surfing(&t.id, &s.key, true);
+            live.chains.lock().unwrap().set_surfing(&t.id, &s.key, true);
+            self.surf_cue(cx);
+        }
         self.surf.says.remove(&me);
         let Some(n) = self.surf.surfs.step(&t.id, &s.key) else { return };
         let (user, states) = { let d = self.doc.read(cx); (d.edit.ed.user.clone(), d.edit.plugin_states().clone()) };
@@ -311,7 +315,14 @@ impl DevicePanel {
     fn surf_end(&mut self, track: &str, key: &str, cx: &mut Context<Self>) {
         self.surf.surfs.remove(track, key);
         if let Some(live) = self.live.as_ref().and_then(|f| f(cx)) { live.windows.lock().unwrap().set_surfing(track, key, false); live.chains.lock().unwrap().set_surfing(track, key, false); }
+        self.surf_cue(cx);
         cx.notify();
+    }
+    /// Preview to Cue (Leo 2026-12-04, G3): the tracks being surfed, for the Mix to play on Cue Out only.
+    fn surf_cue(&mut self, cx: &mut Context<Self>) {
+        let Some(mix) = self.mix.clone() else { return };
+        let tracks: BTreeSet<String> = self.surf.surfs.keys().into_iter().map(|k| k.0).collect();
+        mix.update(cx, |m, cx| m.set_surfing(tracks, cx));
     }
     /// The list closes: what plays is kept (Return, a click outside) or the sound from before plays again (Esc).
     pub(super) fn surf_close(&mut self, keep: bool, cx: &mut Context<Self>) {
@@ -328,7 +339,7 @@ impl DevicePanel {
         self.surf.open = None;
     }
 
-    fn open_list(&mut self, track: &str, key: &str, at: (f32, f32), window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn open_list(&mut self, track: &str, key: &str, at: (f32, f32), window: &mut Window, cx: &mut Context<Self>) {
         let Some((t, s)) = self.slot_of(track, key, cx) else { return };
         let sources = surf::sources_of(&s, self.app_can_library(cx));
         let src = self.surf.last.get(&(track.to_string(), key.to_string())).copied().filter(|x| sources.contains(x)).unwrap_or(sources[0]);
@@ -399,6 +410,57 @@ impl DevicePanel {
                         .on_click(move |_, _, cx| { let (t, k) = (t4.clone(), k4.clone()); let _ = this4.update(cx, |p, cx| p.surf_back(&t, &k, cx)); })))))
             .children(said.map(|w| div().px(theme::sp(2.)).pb(theme::sp(0.5)).text_size(px(theme::T_XS)).text_color(theme::c(theme::WARNING)).child(w)))
             .into_any_element()
+    }
+
+    /// The preset in the title bar (Leo's pin on blocks, "preset in title bar"): under the plug-in's name, the sound's
+    /// name in small words with ‹ and › to step and a click to list them. Surfing (Keep and Back) or a sound's warning
+    /// still opens the whole sound line under the title.
+    pub(super) fn title_preset(&mut self, t: &Track, s: &FxSlot, steps: bool, cx: &mut Context<Self>) -> AnyElement {
+        use crate::kit::icon::{self, Icon};
+        let this = cx.entity().downgrade();
+        let (track, key) = (t.id.clone(), s.key.clone());
+        let name = surf::shown_name(&self.surf.surfs, &t.id, s);
+        let ready = self.runs(&t.id, &s.key, cx);
+        let word = name.clone().unwrap_or_else(|| "No preset".into());
+        let step = |dir: i32, turn: f32, label: String| {
+            let (this, track, key) = (this.clone(), track.clone(), key.clone());
+            crate::info::tip(div().id(SharedString::from(format!("surf-{}-{key}", if dir < 0 { "prev" } else { "next" }))), label.clone())
+                .role(gpui::Role::Button).aria_label(SharedString::from(label))
+                .flex_none().size(theme::sp(3.)).flex().items_center().justify_center()
+                .when(!ready, |d| d.opacity(theme::O_DISABLED))
+                .child(icon::turned(Icon::Chevron, 12, turn).text_color(theme::c(theme::FG_2)))
+                .when(ready, |d| d.on_mouse_down(MouseButton::Left, move |_: &MouseDownEvent, _, cx| {
+                    cx.stop_propagation();
+                    let (track, key) = (track.clone(), key.clone());
+                    let _ = this.update(cx, |p, cx| p.surf_step(&track, &key, dir, cx));
+                }))
+        };
+        let (this2, t2, k2) = (this.clone(), track.clone(), key.clone());
+        div().flex().items_center().min_w_0().h(theme::sp(3.))
+            // A narrow card keeps only the name and its list; ‹ › and the arrow keys of the list still step.
+            .when(steps, |d| d.child(step(-1, 90.0, format!("Previous sound for {}", s.name))))
+            .when(!steps, |d| d.ml(theme::sp(1.)))
+            .child(div().id(SharedString::from(format!("surf-name-{key}"))).role(gpui::Role::Button)
+                .aria_label(SharedString::from(format!("Sounds for {}: {}", s.name, name.clone().unwrap_or_else(|| "no preset".into()))))
+                .flex().min_w_0().items_center().gap(theme::sp(0.5)).px(theme::sp(0.5)).rounded(px(theme::R1))
+                .hover(|st| st.bg(theme::c(theme::HOVER)))
+                .on_hover(crate::info::hover(format!("Sounds for {}: click to list them (Library, its presets, yours); ‹ and › step through them", s.name)))
+                .on_mouse_down(MouseButton::Left, move |ev: &MouseDownEvent, w, cx| {
+                    cx.stop_propagation();
+                    let at = (f32::from(ev.position.x), f32::from(ev.position.y));
+                    let (t2, k2) = (t2.clone(), k2.clone());
+                    let _ = this2.update(cx, |p, cx| p.open_list(&t2, &k2, at, w, cx));
+                })
+                .child(div().min_w_0().whitespace_nowrap().overflow_hidden().text_ellipsis().text_size(px(theme::T_MICRO)).line_height(px(theme::T_MICRO))
+                    .text_color(theme::c(theme::FG_2)).child(word))
+                .child(icon::glyph(Icon::Chevron, theme::ICON).flex_none().text_color(theme::c(theme::FG_3))))
+            .when(steps, |d| d.child(step(1, -90.0, format!("Next sound for {}", s.name))))
+            .into_any_element()
+    }
+
+    /// Whether the card needs its whole sound line (surfing's Keep and Back, or a sound's warning).
+    pub(super) fn sound_line_open(&self, t: &Track, s: &FxSlot) -> bool {
+        self.surf.surfs.get(&t.id, &s.key).is_some() || self.surf.says.contains_key(&(t.id.clone(), s.key.clone()))
     }
 
     /// The list popup: search, sources, folders and sounds; a click plays one, Return keeps, Esc goes back.

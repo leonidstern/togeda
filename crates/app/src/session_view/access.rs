@@ -56,7 +56,10 @@ fn strip(v: &mut Vec<(Spot, Act)>, f: &Frame, c: Option<usize>, compact: bool, r
         let slider = |what: &str, text: String, now: f64, min: f64, max: f64| (format!("{name} {what}"), Kind::Slider { text, now, min, max });
         let made = match &part {
             Part::Activator => col.map(|k| (format!("Mute {name}"), Kind::Toggle(k.mute))),
+            Part::Solo if f.cue_mode => Some((format!("Cue {name}"), Kind::Toggle(f.cue.contains(id)))),
             Part::Solo => Some((format!("Solo {name}"), Kind::Toggle(f.solo.contains(id)))),
+            Part::CueSwitch => Some(("Cue mode: S cues tracks".to_string(), Kind::Toggle(f.cue_mode))),
+            Part::CueVol => Some(slider("cue volume", vol_words(f.cue_db), f.cue_db, VOL_MIN, VOL_MAX)),
             Part::Arm => Some((format!("Record Enable {name}"), Kind::Toggle(f.armed.as_deref() == Some(id)))),
             Part::Mono => Some(("Mono".to_string(), Kind::Toggle(f.mono))),
             Part::Bypass => Some(("Bypass".to_string(), Kind::Toggle(f.bypass))),

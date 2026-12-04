@@ -5,7 +5,7 @@
 /// The strip's height (web OVERVIEW_H).
 pub const H: f32 = 38.0;
 /// How near (px) a press must be to the box's ends to drag that end.
-pub const EDGE: f32 = 5.0;
+pub const EDGE: f32 = crate::hit::REACH;
 
 /// The beats across the strip: the project's end or the view's, whichever is later, and never less than while the
 /// pointer holds it (`held`): a box dragged past the project's end would otherwise shrink the strip under the pointer.
@@ -19,8 +19,9 @@ pub enum Grab { Left, Right, Move }
 
 /// The part of the box at `x` (px), the box's ends at `a` and `b` (px): its ends, inside it, or nothing.
 pub fn hit(a: f32, b: f32, x: f32) -> Option<Grab> {
-    if (x - a).abs() <= EDGE && b - a > 2.0 * EDGE { return Some(Grab::Left); }
-    if (x - b).abs() <= EDGE { return Some(Grab::Right); }
+    // A box too short for two ends keeps only its right one; else the nearer end.
+    let ends = if b - a > 2.0 * EDGE { vec![(Grab::Left, x - a), (Grab::Right, x - b)] } else { vec![(Grab::Right, x - b)] };
+    if let Some(g) = crate::hit::nearest(ends) { return Some(g); }
     (x > a && x < b).then_some(Grab::Move)
 }
 

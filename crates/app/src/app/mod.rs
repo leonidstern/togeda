@@ -29,6 +29,8 @@ mod tabs;
 #[cfg(test)]
 mod click_tests;
 #[cfg(test)]
+mod hit_tests;
+#[cfg(test)]
 #[cfg(test)]
 mod canrun_tests;
 
@@ -176,6 +178,8 @@ pub struct Overlay {
     pub main_meter: (f32, f32),
     /// Main's Mono and Bypass checks, lit while on (mixer::Mix, for me only).
     pub checks: (bool, bool),
+    /// The Solo/Cue switch on Cue (G1 of the cue options): S shows a headphone, Main's switch says cue.
+    pub cue_mode: bool,
     /// Main's loudness while the app plays: momentary, short-term, integrated LUFS and true peak (None without the app).
     pub loud: Option<[f64; 4]>,
     /// The picture's cut marks, in beats (yellow lines in the ruler).

@@ -49,6 +49,11 @@ pub struct Frame {
     pub peaks: HashMap<String, String>,
     pub meters: HashMap<String, (f32, f32)>,
     pub solo: BTreeSet<String>,
+    /// Cue (G1 of the cue options): the Solo/Cue switch on Cue, the cued tracks, the Cue volume and meter.
+    pub cue_mode: bool,
+    pub cue: BTreeSet<String>,
+    pub cue_db: f64,
+    pub cue_meter: f32,
     pub selected: BTreeSet<String>,
     pub focus: Option<(Option<usize>, usize)>,
     pub drop: Option<(usize, Option<usize>)>,
@@ -468,6 +473,7 @@ fn paint_strip(f: &Frame, _l: &Layout, c: Option<usize>, compact: bool, r: R, ox
                 toggle::boxed(window, rb(b, ox, oy), bg, None);
                 label(window, cx, &col.unwrap().label, b, ox, oy, theme::T_MICRO, if on { theme::LABEL } else { theme::FG_3 }, TextAlign::Center, false);
             }
+            Part::Solo if f.cue_mode => toggle::cue(window, cx, rb(b, ox, oy), f.cue.contains(id)),
             Part::Solo => {
                 let (on, safe) = (f.solo.contains(id), col.unwrap().safe);
                 let ring = safe.then(|| theme::c(if on { theme::FG } else { theme::FG_2 }));
@@ -522,6 +528,17 @@ fn paint_strip(f: &Frame, _l: &Layout, c: Option<usize>, compact: bool, r: R, ox
                     value_box(window, cx, R { y: b.y + b.h - ROW, h: ROW, ..b }, ox, oy, &vel, None, theme::FG_2);
                 }
             }
+            Part::CueSwitch => toggle::solo_cue_switch(window, cx, rb(b, ox, oy), f.cue_mode),
+            Part::CueVol => {
+                if compact { value_box(window, cx, b, ox, oy, &fmt_vol(f.cue_db), Some("Cue"), theme::FG); } else {
+                    knob::paint(window, rb(b, ox, oy), db_to_pos(f.cue_db) as f32, 0.0, false);
+                    // The Cue meter beside it, and the value under it as a track's pan says its own.
+                    let m = R::new(b.x + b.w + 5.0, b.y, 4.0, b.h);
+                    window.paint_quad(fill(rb(m, ox, oy), theme::c(theme::SUNK)));
+                    meter::paint(window, rb(m, ox, oy), (f.cue_meter, f.cue_meter));
+                    label(window, cx, &format!("Cue {}", fmt_vol(f.cue_db)), R::new(b.x - 14.0, b.y + b.h, b.w + 28.0, 12.0), ox, oy, theme::T_MICRO, theme::FG_2, TextAlign::Center, false);
+                }
+            }
             Part::Fader => {
                 if compact {
                     meter::paint(window, rb(b, ox, oy), (meter.0, meter.1));
@@ -534,13 +551,7 @@ fn paint_strip(f: &Frame, _l: &Layout, c: Option<usize>, compact: bool, r: R, ox
                 window.paint_quad(fill(rb(m, ox, oy), theme::c(theme::SUNK)));
                 meter::paint(window, rb(m.inset(2.0, 2.0, 2.0, 2.0), ox, oy), (meter.0, meter.1));
                 let y = t.y + t.h * (1.0 - db_to_pos(vol) as f32);
-                let mut pb = PathBuilder::fill();
-                pb.move_to(point(px(t.x + ox), px(y + oy - 5.0)));
-                pb.line_to(point(px(t.x + ox + 7.0), px(y + oy)));
-                pb.line_to(point(px(t.x + ox), px(y + oy + 5.0)));
-                pb.close();
-                if let Ok(p) = pb.build() { window.paint_path(p, theme::c(theme::FG)); }
-                window.paint_quad(fill(rb(R::new(t.x + 7.0, y - 0.5, t.w - 7.0, 1.0), ox, oy), theme::c(theme::FG)));
+                crate::kit::fader::thumb(window, t.x + ox, y + oy, t.w, crate::kit::states::State::Rest);
                 let slim = t.w < 20.0;
                 let mx = t.x + t.w + if slim { 2.0 } else { 6.0 };
                 let (tick, gap) = if slim { (3.0, 4.0) } else { (4.0, 6.0) };

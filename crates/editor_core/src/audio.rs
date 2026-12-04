@@ -65,6 +65,40 @@ pub fn save_rate(rate: u32) {
     if ENGINE_RATES.contains(&rate) { crate::prefs::set("engineRate", rate.into()); }
 }
 
+// ---- Cue (Leo 2026-12-04, "do recs" G1 and G3 of the cue options; Live's Solo/Cue) ----
+
+/// The Solo/Cue switch, this person's (prefs "soloCue"): true is Cue (each track's S cues it into Cue Out).
+pub fn solo_cue() -> bool { crate::prefs::get_bool("soloCue").unwrap_or(false) }
+pub fn save_solo_cue(cue: bool) { crate::prefs::set("soloCue", cue.into()); }
+/// Cue volume on Main's strip, this Mac's (prefs "cueDb"), -60 (off) to +6 dB, as a fader.
+pub fn cue_db() -> f64 { crate::prefs::get_f64("cueDb").unwrap_or(0.0).clamp(CUE_DB_MIN, CUE_DB_MAX) }
+pub fn save_cue_db(db: f64) { crate::prefs::set("cueDb", db.clamp(CUE_DB_MIN, CUE_DB_MAX).into()); }
+pub const CUE_DB_MIN: f64 = -60.0;
+pub const CUE_DB_MAX: f64 = 6.0;
+/// Cue Out: the output pair the cue plays on, this Mac's (prefs "cueOut"): 1 is outputs 3/4, 0 Off (the default).
+pub fn cue_pair() -> u32 { crate::prefs::get_f64("cueOut").map_or(0, |v| v.clamp(0.0, 15.0) as u32) }
+pub fn save_cue_pair(pair: u32) { crate::prefs::set("cueOut", pair.into()); }
+/// Preview to Cue and Click to Cue (the Audio menu's ticks): previews and sound surfing, and the Click, go to Cue Out
+/// only while it plays.
+pub fn preview_to_cue() -> bool { crate::prefs::get_bool("previewToCue").unwrap_or(false) }
+pub fn save_preview_to_cue(on: bool) { crate::prefs::set("previewToCue", on.into()); }
+pub fn click_to_cue() -> bool { crate::prefs::get_bool("clickToCue").unwrap_or(false) }
+pub fn save_click_to_cue(on: bool) { crate::prefs::set("clickToCue", on.into()); }
+
+/// "3/4" for pair 1: the output channels a pair is.
+pub fn pair_name(pair: u32) -> String { format!("{}/{}", 2 * pair + 1, 2 * pair + 2) }
+/// Cue Out's choices on this output: Off, then each pair after Main's (1/2). Empty past Off on a 2-out device: the
+/// menu is off there and says `CUE_NEEDS_PAIR`.
+pub fn cue_options(out: &NativeOutInfo) -> Vec<(u32, String)> {
+    let pairs = (out.channels.max(2) / 2) as u32;
+    let mut v = vec![(0, "Off".to_string())];
+    v.extend((1..pairs.min(16)).map(|p| (p, pair_name(p))));
+    v
+}
+pub const CUE_NEEDS_PAIR: &str = "needs a second output pair";
+/// Whether the output plays Cue Out now (the pair asked for and the device took it).
+pub fn cue_live(out: Option<&NativeOutInfo>) -> bool { out.is_some_and(|o| o.cue_pair > 0) }
+
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Hardware {
     pub devices: Vec<HwDevice>,
@@ -135,6 +169,9 @@ pub struct AudioStatus {
     pub missing_new: usize,
     /// The plug-ins Low Latency Monitoring has switched off now (recs 4; the app's `nativeLowLatency` answer).
     pub low_off: Vec<String>,
+    /// The cue bus's newest peak (linear, after the cue volume), for the Cue meter on Main's strip; 0 with nothing
+    /// cued. Read with the meters, so it doesn't count as a change.
+    pub cue_peak: f64,
     /// Counts every change, so a view redraws only when something it shows moved.
     pub stamp: u64,
 }
@@ -177,7 +214,8 @@ impl PluginSettings {
 impl AudioStatus {
     /// Folds one message from the app in; true when something the menu shows changed.
     pub fn take(&mut self, msg: &ServerMsg) -> bool {
-        if let ServerMsg::NativeState { missing, rec_full, .. } = msg {
+        if let ServerMsg::NativeState { missing, rec_full, cue, .. } = msg {
+            self.cue_peak = cue.unwrap_or(0.0);
             self.note_missing(missing);
             if *rec_full { self.rec_full = true; self.stamp += 1; }
         }
@@ -432,7 +470,7 @@ mod tests {
 
     #[test]
     fn files_the_app_lacks_are_said_once_each_in_the_webs_words() {
-        let state = |m: &[&str]| ServerMsg::NativeState { playing: false, pos: 0.0, peaks: vec![], missing: m.iter().map(|s| s.to_string()).collect(), loud: None, drops: None, heard: None, rec_full: false };
+        let state = |m: &[&str]| ServerMsg::NativeState { playing: false, pos: 0.0, peaks: vec![], missing: m.iter().map(|s| s.to_string()).collect(), loud: None, drops: None, heard: None, rec_full: false, cue: None };
         let mut st = AudioStatus::default();
         st.take(&state(&["h1"]));
         st.take(&state(&["h1"]));
@@ -465,7 +503,23 @@ mod tests {
     }
 
     fn out(buffer: i64) -> NativeOutInfo {
-        NativeOutInfo { buffer, min: 64, max: 2048, rate: 48000.0, device_ms: 4.5, device: "MacBook Pro Speakers".into(), can_exclusive: None, exclusive: None, note: None, devices: vec![], uid: String::new(), picked: String::new() }
+        NativeOutInfo { buffer, min: 64, max: 2048, rate: 48000.0, device_ms: 4.5, device: "MacBook Pro Speakers".into(), can_exclusive: None, exclusive: None, note: None, devices: vec![], uid: String::new(), picked: String::new(), channels: 2, cue_pair: 0 }
+    }
+
+    /// Cue Out (Leo 2026-12-04, G1): Off and the pairs after Main's; a 2-out device only has Off (the menu says it
+    /// needs a second pair); the Cue meter follows nativeState's cue and drops to 0 when it's gone.
+    #[test]
+    fn cue_out_lists_the_pairs_after_mains_and_the_cue_meter_follows_the_state() {
+        assert_eq!(cue_options(&out(256)), vec![(0, "Off".to_string())]);
+        let six = NativeOutInfo { channels: 6, cue_pair: 1, ..out(256) };
+        assert_eq!(cue_options(&six), vec![(0, "Off".to_string()), (1, "3/4".to_string()), (2, "5/6".to_string())]);
+        assert!(cue_live(Some(&six)) && !cue_live(Some(&out(256))) && !cue_live(None));
+        let mut st = AudioStatus::default();
+        let state = |cue: Option<f64>| ServerMsg::NativeState { playing: true, pos: 0.0, peaks: vec![], missing: vec![], loud: None, drops: None, heard: None, rec_full: false, cue };
+        st.take(&state(Some(0.5)));
+        assert_eq!(st.cue_peak, 0.5);
+        st.take(&state(None));
+        assert_eq!(st.cue_peak, 0.0);
     }
 
     #[test]

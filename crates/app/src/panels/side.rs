@@ -480,7 +480,7 @@ impl SidePanel {
             .flex()
             .flex_col()
             .gap(theme::sp(2.))
-            .p(theme::sp(2.))
+            .p(px(theme::INSET_PANEL))
             .overflow_y_scroll()
             .flex_1()
             .children(more_btn)
@@ -606,7 +606,7 @@ impl SidePanel {
             (Kind::History, _) => Some(Push::new("ver-save", "Save Version…").small().on_click(cx.listener(|this, _, window, cx| this.save_version(window, cx))).into_any_element()),
             _ => None,
         };
-        div().flex().items_center().gap(theme::sp(1.5)).flex_none().pt(theme::sp(2.5)).pr(theme::sp(2.5)).pb(theme::sp(1.5)).pl(theme::sp(3.))
+        div().id("side-head").flex().items_center().gap(theme::sp(1.5)).flex_none().pt(px(theme::INSET_PANEL)).px(px(theme::INSET_PANEL)).mb(theme::sp(1.5))
             .child(div().flex_1().min_w_0().text_size(px(theme::T_BASE)).font_weight(FontWeight::NORMAL).child(title))
             .children(extra)
             .child(button("side-close", Icon::Close, "Close", false, false).on_click(cx.listener(|_, _, _, cx| cx.emit(SideClose))))
@@ -617,11 +617,11 @@ impl SidePanel {
     fn tabs(&self, cx: &mut Context<Self>) -> gpui::AnyElement {
         let cur = match self.tab { Tab::Chat => "chat", Tab::Notes => "notes", Tab::Versions => "versions", Tab::Undo => "undo" };
         let view = cx.entity().downgrade();
-        let seg = if self.kind == Kind::Comments { Seg::new("comments-tabs", cur).small().fill().item_said("chat", "Chat", "Every comment and pin, and asking the agent, in the order they were written")
+        let seg = if self.kind == Kind::Comments { Seg::new("comments-tabs", cur).tabs().small().fill().item_said("chat", "Chat", "Every comment and pin, and asking the agent, in the order they were written")
                 .item_said("notes", "Notes", "One text for the whole project: lyrics, credits, mics, delivery specs, to-dos") }
-            else { Seg::new("history-tabs", cur).small().fill().item_said("undo", "Undo", "Your undo steps in this tab, to go back or forward to")
+            else { Seg::new("history-tabs", cur).tabs().small().fill().item_said("undo", "Undo", "Your undo steps in this tab, to go back or forward to")
                 .item_said("versions", "Versions", "Every saved version of the project, and going back to one") };
-        div().flex_none().px(theme::sp(2.5)).pb(theme::sp(1.5))
+        div().id("side-tabs").flex_none().px(px(theme::INSET_PANEL)).mb(theme::sp(1.5))
             .child(seg.on_change(move |v: &SharedString, _, cx| {
                 let v = v.to_string();
                 view.update(cx, |this, cx| this.show(&v, cx)).ok();
@@ -645,7 +645,7 @@ impl SidePanel {
         let field = self.field.clone();
         // Lighter panels P-f (Leo 2026-12-03): the line over the box debossed, the field fill-3 with no frame at rest
         // (its accent ring while typed in stays).
-        div().id("chat-box").flex().flex_col().gap(theme::sp(1.5)).px(theme::sp(2.5)).py(theme::sp(2.)).flex_none().border_t_1().border_color(crate::kit::groove::clear())
+        div().id("chat-box").flex().flex_col().gap(theme::sp(1.5)).p(px(theme::INSET_PANEL)).flex_none().border_t_1().border_color(crate::kit::groove::clear())
             .child(crate::kit::groove::edge(crate::kit::groove::Side::Top))
             .when_some(review_note, |d, n| d.child(div().text_size(px(theme::T_XS)).text_color(theme::c(theme::DANGER)).child(n)))
             .child(div().id("chat-field").relative().min_h(theme::sp(12.)).rounded(px(theme::R2)).bg(theme::c(theme::FILL_3)).border_1()

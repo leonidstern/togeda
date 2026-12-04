@@ -93,6 +93,7 @@ impl Timeline {
             },
             mute: t.mute,
             solo: self.mix.read(cx).solo.contains(id),
+            cue: { let m = self.mix.read(cx); m.cue_mode.then(|| m.cue.contains(id)) },
             sel: false,
             status: header::status(doc.read(cx).agent.held.tracks.get(id).map(String::as_str)),
             // The header's Output and Input choosers, as the right-click menu offers them (none on a VCA; no Input on
@@ -233,7 +234,14 @@ impl Timeline {
     pub(super) fn solo_track(&mut self, id: &str, alt: bool, cmd: bool, cx: &mut Context<Self>) {
         let Some(doc) = self.doc.clone() else { return };
         let song = doc.read(cx).song.clone();
-        let Some(t) = song.tracks.iter().chain(song.returns.iter()).find(|t| t.id == id) else { return };
+        let Some(t) = song.tracks.iter().find(|t| t.id == id) else { return };
+        // Cue mode (G1 of the cue options): S cues it on Cue Out; Cmd-click cues it alone, Option-click every track.
+        if self.mix.read(cx).cue_mode {
+            let all: Vec<String> = song.tracks.iter().map(|t| t.id.clone()).collect();
+            self.mix.update(cx, |m, cx| m.toggle_cue(id, cmd, alt.then_some(all.as_slice()), cx));
+            let cued = self.mix.read(cx).cue.contains(id);
+            return self.status(if cued { format!("{} is cued: you hear it on Cue Out, before its fader.", t.name) } else { format!("{} is no longer cued.", t.name) });
+        }
         if cmd {
             mixer::write_solo_safe(&doc, id, !t.safe, cx);
             return self.status(format!("Solo safe {} for {}.", if t.safe { "off" } else { "on" }, t.name));

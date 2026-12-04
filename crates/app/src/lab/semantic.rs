@@ -36,7 +36,22 @@ pub fn spacing(lab: &mut Lab, _: &mut Window, _: &mut Context<Lab>) -> AnyElemen
         col = col.child(div().flex().items_center().gap(px(SPACE_GAP)).child(named(n, format!("{v} px · {what}")))
             .child(div().flex().gap(px(v)).children((0..3).map(|_| div().w(px(H_CTL)).h(px(H_CTL)).rounded(px(R2)).bg(theme::c(FILL_3))))));
     }
-    section("Spacing by purpose (theme::SPACE_*), on the 2 px grid", col)
+    // Insets (Leo 2026-12-04, margin system): one per kind of box, set in its kit container; each box drawn with a title
+    // row and a button row, its inset on every side.
+    let mut boxes = div().flex().flex_wrap().items_start().gap(px(SPACE_SECTION));
+    for (n, v, what) in [("sheet", INSET_SHEET, "sheets, the Settings window"), ("panel", INSET_PANEL, "floating and side panels"),
+        ("pop", INSET_POP, "Audio/MIDI menus, the plug-in picker, the pin card"), ("card", INSET_CARD, "a plug-in card's bars, across")] {
+        say(lab, format!("Insets · {n} · {v} px"));
+        boxes = boxes.child(div().flex().flex_col().gap(px(SPACE_TIGHT)).child(named(n, format!("{v} px · {what}")))
+            .child(div().w(px(P_PANEL_SM)).flex().flex_col().gap(px(SPACE_GAP)).p(px(v)).rounded(px(R2)).bg(theme::c(FLOAT))
+                .border_1().border_color(crate::kit::line::outline())
+                .child(div().text_style(TS_NAME).child("Title"))
+                .child(div().flex().justify_end().gap(px(SPACE_GAP)).children((0..2).map(|_| div().w(px(P_NUM)).h(px(H_CTL)).rounded(px(R2)).bg(theme::c(FILL_3)))))));
+    }
+    div().flex().flex_col().gap(px(SPACE_SECTION))
+        .child(section("Spacing by purpose (theme::SPACE_*), on the 2 px grid", col))
+        .child(section("Insets: one per kind of box (theme::INSET_*), set in the kit container", boxes))
+        .into_any_element()
 }
 
 pub fn parts(lab: &mut Lab, _: &mut Window, _: &mut Context<Lab>) -> AnyElement {

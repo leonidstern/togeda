@@ -101,6 +101,12 @@ pub struct TextField {
     pub error: Option<SharedString>,
     /// Read-only: the text can be selected and copied, never changed (a commenter's Notes).
     pub locked: bool,
+    /// Can't be typed in now: dimmed, no Tab stop (the state contract's disabled).
+    pub disabled: bool,
+    /// The picked things hold different values: empty, it reads as an en dash in the mixed grey.
+    pub mixed: bool,
+    /// Drawn as in state `s` whatever the pointer and keyboard do (the lab's States page).
+    pub shown: Option<super::states::State>,
     /// Earlier texts (and where the selection was) for Undo, and the ones Undo stepped back from for Redo.
     undo: Vec<(SharedString, Range<usize>)>,
     redo: Vec<(SharedString, Range<usize>)>,
@@ -650,11 +656,15 @@ impl Element for TextElement {
     ) -> Self::PrepaintState {
         let input = self.input.read(cx);
         let content = input.content.clone();
-        let selected_range = input.selected_range.clone();
+        let selected_range = if input.shown == Some(super::states::State::On) && !input.content.is_empty() { 0..input.content.len() } else { input.selected_range.clone() };
         let cursor = input.cursor_offset();
         let style = window.text_style();
 
-        let (display_text, text_color) = if content.is_empty() {
+        let mixed = input.mixed || input.shown == Some(super::states::State::Mixed);
+        let (display_text, text_color) = if content.is_empty() && mixed {
+            let l = super::states::look(super::states::Control::TextField, super::states::State::Mixed);
+            (SharedString::from(super::states::MIXED_WORD), theme::c(l.word.unwrap_or(theme::FG_3)))
+        } else if content.is_empty() {
             (input.placeholder.clone(), theme::c(theme::FG_3))
         } else if content.contains(['\n', '\r']) {
             // One line on screen: a break shows as a space (the same byte, so every offset stays right).
@@ -732,7 +742,8 @@ impl Element for TextElement {
                             bounds.bottom(),
                         ),
                     ),
-                    theme::c(theme::ACCENT_PICK),
+                    // Selected words: the contract's On for a field.
+                    theme::c(super::states::look(super::states::Control::TextField, super::states::State::On).mark.unwrap_or(theme::ACCENT_PICK)),
                 )),
                 None,
             )
@@ -808,6 +819,9 @@ impl TextField {
             error: None,
             tab_out: false,
             locked: false,
+            disabled: false,
+            mixed: false,
+            shown: None,
             undo: vec![],
             redo: vec![],
             selected_range: 0..0,
@@ -979,7 +993,13 @@ pub fn bind_keys(cx: &mut App) {
 
 impl Render for TextField {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let focused = self.focus_handle.is_focused(window);
+        use super::states::{self, Control, State};
+        let disabled = self.disabled || self.shown == Some(State::Disabled);
+        // Typed in: the accent edge (the contract's focus mark); from the lab, the ring as well.
+        let focused = self.focus_handle.is_focused(window) || self.shown == Some(State::Focus);
+        let focus_edge = states::look(Control::TextField, State::Focus).mark.unwrap_or(theme::ACCENT);
+        let still = self.shown.filter(|s| matches!(s, State::Hover | State::Pressed)).and_then(|s| states::look(Control::TextField, s).layer);
+        let veil = !self.bare && !disabled;
         div()
             // VoiceOver: a text field named by its placeholder ("Search"), with what is typed as its value.
             .id(("text-field", cx.entity_id()))
@@ -991,7 +1011,7 @@ impl Render for TextField {
             .items_center()
             .key_context("TextField")
             // Fields are always Tab stops (as on every Mac app); Tab and Shift+Tab go to the next and the one before.
-            .track_focus(&self.focus_handle(cx).tab_stop(true))
+            .track_focus(&self.focus_handle(cx).tab_stop(!disabled))
             .on_action(cx.listener(|f, _: &super::focus::FocusNext, w, cx| f.tab(false, w, cx)))
             .on_action(cx.listener(|f, _: &super::focus::FocusPrev, w, cx| f.tab(true, w, cx)))
             .cursor(CursorStyle::IBeam)
@@ -1037,7 +1057,7 @@ impl Render for TextField {
             .map(|d| if self.light && self.inline.is_some_and(|i| i.h < theme::H_CTL) { d.rounded(px(theme::R1)) } else { d.rounded(px(theme::R2)) })
             .when(!self.bare, |d| d.bg(theme::c(if self.light { theme::FILL_3 } else { theme::PAGE })))
             .border_1()
-            .border_color(if self.bare { gpui::transparent_black() } else if self.error.is_some() { theme::c(theme::DANGER) } else if focused { theme::c(theme::ACCENT) }
+            .border_color(if self.bare { gpui::transparent_black() } else if self.error.is_some() { theme::c(theme::DANGER) } else if focused { theme::c(focus_edge) }
                 else if self.light { gpui::transparent_black() } else { theme::c(theme::FILL_2) })
             .text_color(theme::c(theme::FG))
             .map(|d| match self.inline {
@@ -1049,6 +1069,15 @@ impl Render for TextField {
             .when_some(self.lead.clone(), |d, g| d.gap(px(6.)).child(div().flex_none().text_color(theme::c(theme::FG_3)).child(g)))
             .when_some(self.lead_icon, |d, i| d.gap(px(6.)).child(super::icon::glyph(i, crate::kit::theme::ICON).text_color(theme::c(theme::FG_2))))
             .child(TextElement { input: cx.entity() })
+            // Hover and pressed: a veil over the well (the words show through it).
+            .relative()
+            .group("kit-field")
+            .when(veil, |d| d.child(div().id("veil").absolute().inset_0().rounded(px(theme::R2))
+                .when_some(still, |d, c| d.bg(theme::c(c)))
+                .group_hover("kit-field", |s| s.bg(states::layer(Control::TextField, State::Hover)))
+                .group_active("kit-field", |s| s.bg(states::layer(Control::TextField, State::Pressed)))))
+            .when(self.shown == Some(State::Focus), |d| d.shadow(super::focus::ring()))
+            .when(disabled, |d| d.opacity(states::look(Control::TextField, State::Disabled).opacity))
     }
 }
 

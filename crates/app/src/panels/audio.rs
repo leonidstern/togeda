@@ -30,7 +30,10 @@ pub enum AudioEvent { Close, /// A dropout in the list was clicked: the playhead
     /// Load Next Track (safe mode): the next track whose plug-ins are off loads them.
     SafeNext,
     /// Engine Rate picked (Hz): the pref is written, the window starts the engine again at it.
-    Rate(u32) }
+    Rate(u32),
+    /// Cue Out or Preview to Cue / Click to Cue changed (the prefs are written and sent to the app): the window
+    /// sends the snapshot again (surfed tracks may go to Cue only).
+    Cue }
 
 /// How the menu reaches the app's connection (the window's; None until it connected, or with --no-app).
 pub type LiveOf = Rc<dyn Fn(&App) -> Option<Arc<Live>>>;
@@ -68,7 +71,7 @@ pub fn pop(id: &'static str, label: &'static str, width: f32) -> gpui::Stateful<
         .flex()
         .flex_col()
         .gap(theme::sp(3.))
-        .p(theme::sp(3.))
+        .p(px(theme::INSET_POP))
         .rounded(px(theme::R2))
         .bg(theme::c(theme::FLOAT))
         .border_1()
@@ -84,7 +87,7 @@ pub fn tab_row<T: Copy + PartialEq + 'static>(prefix: &'static str, tabs: &[(T, 
     div().flex().gap(theme::sp(0.5)).children(tabs.iter().map(|&(t, label)| {
         let pick = pick.clone();
         Push::new(SharedString::from(format!("{prefix}-{}", label.to_lowercase())), label).small()
-            .tone(if t == now { Tone::Main } else { Tone::Plain })
+            .tone(if t == now { Tone::Lit } else { Tone::Plain }) // the picked tab: lit (the state contract's Tab on)
             .on_click(move |_, w, cx| pick(t, w, cx))
     }))
 }
@@ -257,6 +260,7 @@ impl AudioMenu {
                 .child(div().text_color(theme::c(theme::FG_2)).child(if has_pick { format!("Runs at {}", audio::khz(out.rate)) } else { format!("{device} · {}", audio::khz(out.rate)) }))
                 .children(audio::device_line(out).map(warn))
                 .when(total > HIGH_LATENCY_MS, |d| d.child(warn("Slow output, likely Bluetooth: use wired headphones or your interface."))))
+            .child(self.cue_section(out, cx))
             .child(section("Engine Rate").child(rates)
                 .when(out.rate > 0.0 && (out.rate - running as f64).abs() > 0.5, |d| d.child(line(format!("{device} runs at {}: macOS converts.", audio::khz(out.rate))))))
             .child(div().flex().flex_col().gap(theme::sp(1.5))
@@ -276,6 +280,38 @@ impl AudioMenu {
             .children(audio::drop_kinds(st).into_iter().map(line))
             .when(!st.drop_log.is_empty(), |d| d.child(self.drop_list(cx)));
         body
+    }
+
+    /// Cue Out (Leo 2026-12-04, G1 + G3 of the cue options): a pair of this output for what the S buttons cue in Cue
+    /// mode (Live's Cue Out), and previews and the Click there instead of Main. This Mac's.
+    fn cue_section(&self, out: &applink::msg::NativeOutInfo, cx: &mut Context<Self>) -> gpui::Div {
+        let view = cx.entity().downgrade();
+        let options = audio::cue_options(out);
+        let wanted = audio::cue_pair();
+        let none = options.len() < 2;
+        let mut sel = Select::new("audio-cue-out", if none { "0".to_string() } else { wanted.to_string() }).width(WIDTH - 28.).disabled(none)
+            .info("Cue Out: the output pair the cued tracks, and previews or the Click when ticked, play on.");
+        for (p, label) in &options { sel = sel.option(p.to_string(), label.clone()); }
+        let v = view.clone();
+        let sel = sel.on_change(move |s: &SharedString, _, cx| {
+            let Ok(p) = s.parse::<u32>() else { return };
+            audio::save_cue_pair(p);
+            v.update(cx, |m, cx| { m.with_live(cx, |l| l.send_cue()); cx.emit(AudioEvent::Cue); cx.notify(); }).ok();
+        });
+        let tick = |id: &'static str, label: &'static str, on: bool, save: fn(bool)| {
+            let v = view.clone();
+            Checkbox::new(id, label, on).on_toggle(move |on, _, cx| {
+                save(on);
+                v.update(cx, |m, cx| { m.with_live(cx, |l| l.send_cue()); cx.emit(AudioEvent::Cue); cx.notify(); }).ok();
+            })
+        };
+        let off_here = !none && wanted > 0 && out.cue_pair != wanted as i64 && out.channels > 0;
+        section("Cue Out").child(sel)
+            .when(none, |d| d.child(line(audio::CUE_NEEDS_PAIR)))
+            .when(off_here, |d| d.child(warn(format!("{} isn't on this output: Cue Out is off.", audio::pair_name(wanted)))))
+            .child(div().flex().items_center().gap(theme::sp(2.))
+                .child(tick("audio-preview-cue", "Preview to Cue", audio::preview_to_cue(), audio::save_preview_to_cue))
+                .child(tick("audio-click-cue", "Click to Cue", audio::click_to_cue(), audio::save_click_to_cue)))
     }
 
     /// Input: the interface outboard gear and inputs use, how far back takes move (Calibrate), Input Monitoring.

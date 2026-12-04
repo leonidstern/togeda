@@ -1,6 +1,7 @@
 //! A segmented control (web kit's Seg): h-ctl outside, 24 px items inside its 2 px padding, the chosen one in `sel`
 //! grey with the seg shadow, text Base (Small: 18 px items, Sm text). Also the panels' tab bars (Chat · Notes, Versions
 //! · Undo). `fill()` spreads the items over the column, as the Export sheet's rows.
+use super::states::{self, Control, State};
 use super::theme;
 use gpui::{App, ElementId, SharedString, Window, div, prelude::*, px};
 use gpui::{Role, Toggled};
@@ -15,12 +16,26 @@ pub struct Seg {
     fill: bool,
     info: Option<SharedString>,
     on_change: Option<Rc<dyn Fn(&SharedString, &mut Window, &mut App)>>,
+    disabled: bool,
+    mixed: bool,
+    tabs: bool,
+    shown: Option<State>,
 }
 
 impl Seg {
     pub fn new(id: impl Into<ElementId>, value: impl Into<SharedString>) -> Self {
-        Seg { id: id.into(), items: vec![], value: value.into(), small: false, fill: false, info: None, on_change: None }
+        Seg { id: id.into(), items: vec![], value: value.into(), small: false, fill: false, info: None, on_change: None,
+            disabled: false, mixed: false, tabs: false, shown: None }
     }
+    /// None of it can be picked now: dimmed.
+    pub fn disabled(mut self, d: bool) -> Self { self.disabled = d; self }
+    /// The picked things differ: no item is chosen and the items read in the mixed grey.
+    pub fn mixed(mut self, m: bool) -> Self { self.mixed = m; self }
+    /// A panel's tab bar (Chat · Notes): the same look, the contract's Tab (no mixed).
+    pub fn tabs(mut self) -> Self { self.tabs = true; self }
+    /// Drawn as in state `s` whatever the pointer does (the lab's States page): hover and pressed on the first item
+    /// that isn't chosen, focus as the ring.
+    pub fn shown(mut self, s: State) -> Self { self.shown = Some(s); self }
     /// What the info bar says while the pointer is over any of its items (else each item's label).
     pub fn info(mut self, w: impl Into<SharedString>) -> Self { self.info = Some(w.into()); self }
     pub fn item(mut self, value: impl Into<SharedString>, label: impl Into<SharedString>) -> Self {
@@ -56,7 +71,15 @@ pub fn step(off: &[bool], at: usize, by: i32) -> Option<usize> {
 }
 
 impl RenderOnce for Seg {
-    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+    fn render(mut self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let me = if self.tabs { Control::Tab } else { Control::Seg };
+        if self.shown == Some(State::Disabled) { self.disabled = true; }
+        if self.shown == Some(State::Mixed) && me.has_mixed() { self.mixed = true; }
+        if self.disabled { self.on_change = None; }
+        let still = self.shown.filter(|s| matches!(s, State::Hover | State::Pressed)).map(|s| states::look(me, s));
+        let ring = self.shown == Some(State::Focus);
+        let first_off = self.items.iter().position(|it| it.0 != self.value && !it.2);
+        let mixed_word = states::look(me, State::Mixed).word;
         let item_h = if self.small { theme::H_CTL_XS } else { SEG_ITEM };
         // One Tab stop for the whole control; ← and → pick the neighbor, Home and End the ends (UI SDK roving focus,
         // the Mac's segmented control).
@@ -89,8 +112,11 @@ impl RenderOnce for Seg {
             .gap(px(theme::SPACE_INLINE))
             .rounded(px(theme::R2))
             .bg(theme::c(theme::FILL_2))
+            .when(ring, |d| d.shadow(super::focus::ring()))
+            .when(self.disabled, |d| d.opacity(states::look(me, State::Disabled).opacity))
             .children(self.items.into_iter().enumerate().map(|(i, (v, label, off, words))| {
-                let on = v == self.value;
+                let on = v == self.value && !self.mixed;
+                let forced = still.filter(|_| Some(i) == first_off).and_then(|l| l.layer);
                 let cb = self.on_change.clone().filter(|_| !off);
                 super::said(div().id(i), words.or_else(|| self.info.clone()), &label)
                     .role(Role::RadioButton)
@@ -108,9 +134,10 @@ impl RenderOnce for Seg {
                     .when(!self.fill, |d| d.px(px(if self.small { 6. } else { 8. })))
                     .rounded(px(theme::R1))
                     .text_size(px(if self.small { theme::T_MICRO } else { theme::T_XS }))
-                    .text_color(theme::c(if off { theme::FG_3 } else if on { theme::FG } else { theme::FG_2 }))
-                    .when(on, |d| d.bg(theme::c(theme::FILL_4)))
-                    .when(!on && !off, |d| d.hover(|s| s.bg(theme::c(theme::HOVER))))
+                    .text_color(theme::c(if off { theme::FG_3 } else if on { theme::FG } else if self.mixed { mixed_word.unwrap_or(theme::FG_2) } else { theme::FG_2 }))
+                    .when(on, |d| d.bg(states::layer(me, State::On)))
+                    .when(!on && !off && !self.disabled, |d| d.hover(|s| s.bg(states::layer(me, State::Hover))).active(|s| s.bg(states::layer(me, State::Pressed))))
+                    .when_some(forced, |d, c| d.bg(theme::c(c)))
                     .child(label)
                     .when_some(cb, |d, f| d.on_click(move |_, w, cx| f(&v, w, cx)))
             }))

@@ -127,6 +127,14 @@ pub fn build(inp: &SnapshotInput) -> Built {
     for (i, t) in all.iter().enumerate() {
         if let Some(from) = t.side.as_deref().and_then(|f| index.get(f)).filter(|f| **f != i) { sw.side(i as u32, *from as i32); }
     }
+    // Cue (pre-listen): only while a track or return that plays has it on, so a snapshot without one keeps its bytes.
+    let mut cued = false;
+    for (i, t) in all.iter().enumerate() {
+        if t.off || t.vca { continue; }
+        let only = inp.cue_only.contains(&t.id);
+        if only || inp.cue.contains(&t.id) { sw.cue(i as u32, only); cued = true; }
+    }
+    if cued { sw.cue_bus(if inp.cue_db <= -60.0 { 0.0 } else { 10f64.powf(inp.cue_db / 20.0) }); }
 
     // Clips.
     let mut src = Sources { files: &inp.files, ids: vec![], at: HashMap::new() };

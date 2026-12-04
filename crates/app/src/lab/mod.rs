@@ -8,6 +8,7 @@
 //! one line on what it is, the keys it takes, and `draw`. `draw` lays its states out with `Grid`, which also writes
 //! each cell's words ("Push · Main · Off") for `--words` and for agents that check without pixels.
 mod pages;
+mod states_page;
 pub(super) mod waves;
 mod ruler_opts;
 mod line_opts;
@@ -64,6 +65,8 @@ pub struct Lab {
     pub said: Vec<String>,
     /// The text fields of the Text field page (fields keep state, so they live here).
     pub fields: Vec<(&'static str, Entity<kit::TextField>)>,
+    /// The States page's text fields, one per state.
+    pub state_fields: Vec<Entity<kit::TextField>>,
     /// Checkboxes, segments and selects that change when clicked.
     pub checks: [bool; 4],
     pub seg: SharedString,
@@ -92,7 +95,8 @@ impl Lab {
             ("Long", field(cx, "Bring Back Tracks from Before Anna's notes, version 3", |_, _| {})),
         ];
         cx.observe_global::<crate::info::Info>(|_, cx| cx.notify()).detach();
-        Lab { page: 0, said: vec![], fields, checks: [false, true, false, true], seg: "16".into(), select: "Bar".into(), knob: 0.35, knob_from: None, fit: false }
+        let state_fields = states_page::fields(cx);
+        Lab { page: 0, said: vec![], fields, state_fields, checks: [false, true, false, true], seg: "16".into(), select: "Bar".into(), knob: 0.35, knob_from: None, fit: false }
     }
 
     pub fn open(&mut self, name: &str, cx: &mut Context<Self>) -> bool {

@@ -327,7 +327,7 @@ fn mac_status() -> editor_core::audio::AudioStatus {
     let uad = HwDevice { id: "uad".into(), name: "Apollo Twin".into(), ins: 10, outs: 6, buffer: Some(256) };
     editor_core::audio::AudioStatus {
         out: Some(applink::msg::NativeOutInfo { buffer: 256, min: 32, max: 4096, rate: 48000.0, device_ms: 1.4, device: "Mac Studio Speakers".into(),
-            can_exclusive: None, exclusive: None, note: None, uid: "spk".into(), picked: String::new(),
+            can_exclusive: None, exclusive: None, note: None, uid: "spk".into(), picked: String::new(), channels: 2, cue_pair: 0,
             devices: vec![OutDevice { uid: "spk".into(), name: "Mac Studio Speakers".into() }, OutDevice { uid: "uad".into(), name: "Apollo Twin".into() }] }),
         plugins: 214,
         hardware: Some(Hardware { devices: vec![uad.clone()], picked: "uad".into(), open: true, device: Some(uad), round_trip: Some(298.0), measured: true, ..Default::default() }),
@@ -343,6 +343,24 @@ fn audio_tab(sh: &mut Shooter, tab: crate::panels::audio::Tab) -> Result<()> {
     Ok(())
 }
 fn audio_out(sh: &mut Shooter, _: &Ids) -> Result<()> { audio_tab(sh, crate::panels::audio::Tab::Output) }
+/// Cue Out (Leo 2026-12-04, G1 + G3 of the cue options): the Apollo Twin picked (6 outputs), Cue Out on 3/4 and
+/// Preview to Cue ticked.
+fn audio_cue(sh: &mut Shooter, _: &Ids) -> Result<()> {
+    editor_core::audio::save_cue_pair(1);
+    editor_core::audio::save_preview_to_cue(true);
+    editor_core::audio::save_click_to_cue(false);
+    let mut st = mac_status();
+    if let Some(o) = st.out.as_mut() { o.device = "Apollo Twin".into(); o.uid = "uad".into(); o.picked = "uad".into(); o.channels = 6; o.cue_pair = 1; o.device_ms = 2.1; }
+    sh.command("ShowAudio")?;
+    sh.with_audio_menu(move |m, cx| { m.show_status(st, cx); m.set_tab(crate::panels::audio::Tab::Output, cx); })?;
+    Ok(())
+}
+/// Cue mode in the mixer (G1): the Solo/Cue switch on cue, the Vocals cued, the Cue volume at -6 dB.
+fn cue_on(sh: &mut Shooter, ids: &Ids) -> Result<()> {
+    let v = ids.track("Vocals");
+    sh.with_timeline(move |t, cx| t.mix.update(cx, |m, cx| { m.set_cue_mode(true, cx); m.cue.insert(v); m.cue_db = -6.0; cx.notify(); }))?;
+    Ok(())
+}
 fn audio_in(sh: &mut Shooter, _: &Ids) -> Result<()> { audio_tab(sh, crate::panels::audio::Tab::Input) }
 /// The MIDI menu, two controllers connected.
 fn midi_menu(sh: &mut Shooter) -> Result<()> {
@@ -776,7 +794,7 @@ fn shots() -> Vec<Shot> {
         shot("inactive-track", "An inactive Drums track", Some((0.0, 140.0)), &["click:315,158", "do:MakeInactive", "move:700,820"]),
         shot("warping", "Warp in the Clip View", Some((0.0, 533.0)), &["click:27,25", "click:900,340"]),
         shot("tracks-selected", "Three tracks selected", Some((0.0, 72.0)), &["click:500,215", "shift:500,297", "shift:500,362", "move:700,820"]),
-        shot("main-checks", "Main with Mono, Bypass and loudness", Some((280.0, 460.0)), &[]),
+        shot("main-checks", "Main with Mono, Bypass, the solo/cue switch and loudness", Some((280.0, 452.0)), &[]),
         shot("group-tracks", "A group track, open", Some((0.0, 72.0)), &["click:315,158", "shift:310,240", "do:GroupTracks", "move:700,820"]),
         shot("range", "A range over Bass and Keys", Some((0.0, 60.0)), &["drag:1000,260,1200,330"]),
         shot("process-clip", "The Clip FX column in the Clip View", None, &["click:900,240", "move:1100,700"]),
@@ -786,7 +804,7 @@ fn shots() -> Vec<Shot> {
         shot("midi-menu", "The MIDI menu: two controllers with Use and Feedback, the Launchkey sending", Some((1006.0, 664.0)), &[]).live(midi_controllers).crop(852, 340),
         shot("clip-launcher", "The clip launcher beside the timeline", Some((280.0, 60.0)), &["do:ShowClipLauncher"]).setup(session_setup),
         shot("rack", "Track View of the Vocals with a rack", Some((0.0, 533.0)), &["click:27,25", "click:55,387"]).setup(rack_setup),
-        shot("card-auto", "An EQ's card in Auto: its curve, the picked band's knobs, its output", Some((280.0, 486.0)), &["move:1100,400"]).setup(eq_setup).after(pick_drums).crop(1100, 688),
+        shot("card-auto", "An EQ's card in Auto: its curve in a block with the picked band's rows, the other bands beside it", Some((280.0, 486.0)), &["move:1100,400"]).setup(eq_setup).after(pick_drums).crop(1100, 688),
         shot("card-look-menu", "The Look menu opened from the foot of a compressor with a look of your own", Some((280.0, 486.0)), &["move:1100,400"]).setup(mine_setup).after(look_list).crop(1300, 688),
         shot("card-claude-look", "Claude's look playing on a card: Back or Keep", Some((280.0, 486.0)), &["move:1100,400"]).setup(comp_setup).after(claude_look).crop(1100, 688),
         shot("card-edit-look", "Edit Look: the unit grid, a slot picked, the tray", Some((280.0, 486.0)), &["move:1100,400"]).setup(mine_setup).after(edit_look).crop(1300, 688),
@@ -805,6 +823,9 @@ fn shots() -> Vec<Shot> {
         shot("vca-strip", "A VCA's strip in Session View", Some((560.0, 60.0)), &["do:ToggleSessionView", "move:700,820"]).setup(mix_setup),
         shot("group-closed", "A group track, closed", Some((0.0, 72.0)), &["move:700,820"]).setup(group_closed_setup),
         shot("audio-menu", "The Audio menu's Output tab: Output Device, Engine Rate at 48 kHz, Buffer Size, latency", Some((1090.0, 466.0)), &[]).live(audio_out).crop(684, 736),
+        shot("audio-cue", "The Audio menu's Output tab with Cue Out on outputs 3/4 of an Apollo Twin, Preview to Cue ticked", Some((1090.0, 466.0)), &[]).live(audio_cue).crop(684, 736),
+        shot("cue-mixer", "Session View's mixer in Cue mode: the S buttons are headphones, the Vocals cued, Main's switch on cue", Some((280.0, 238.0)), &["do:ToggleSessionView", "move:700,820"]).setup(session_setup).live(cue_on).crop(2320, 600),
+        shot("cue-main", "Main's strip in Cue mode: the solo/cue switch and the Cue volume", Some((1300.0, 238.0)), &["do:ToggleSessionView", "move:700,820"]).setup(session_setup).live(cue_on).crop(280, 600),
         shot("audio-input", "The Audio menu's Input tab: the interface, Calibrate, Input Monitoring", Some((1090.0, 494.0)), &[]).live(audio_in).crop(684, 680),
         shot("picture-track", "The picture track at the top with its window", None, &["do:ShowPictureWindow", "settle:1500", "move:700,820"]).setup(picture_setup),
         shot("picture-header", "The picture track's header and filmstrip", Some((280.0, 120.0)), &["settle:1500", "move:700,820"]).crop(1240, 336).setup(picture_setup),
