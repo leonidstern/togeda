@@ -93,11 +93,11 @@ pub struct ShareSheet {
 }
 impl EventEmitter<ShareEvent> for ShareSheet {}
 
-fn grey(s: impl Into<SharedString>) -> gpui::Div { div().text_size(px(theme::T_SM)).text_color(theme::c(theme::FG_2)).child(s.into()) }
+fn grey(s: impl Into<SharedString>) -> gpui::Div { div().text_size(px(theme::T_XS)).text_color(theme::c(theme::FG_2)).child(s.into()) }
 fn head(s: &'static str) -> gpui::Div { div().font_weight(FontWeight::MEDIUM).text_size(px(theme::T_BASE)).child(s) }
-fn danger(s: impl Into<SharedString>) -> gpui::Div { div().text_size(px(theme::T_SM)).text_color(theme::c(theme::DANGER)).child(s.into()) }
+fn danger(s: impl Into<SharedString>) -> gpui::Div { div().text_size(px(theme::T_XS)).text_color(theme::c(theme::DANGER)).child(s.into()) }
 /// An address in full, wrapping anywhere.
-fn linkbox(s: impl Into<SharedString>) -> gpui::Div { div().flex_1().min_w_0().text_size(px(theme::T_SM)).child(s.into()) }
+fn linkbox(s: impl Into<SharedString>) -> gpui::Div { div().flex_1().min_w_0().text_size(px(theme::T_XS)).child(s.into()) }
 
 impl ShareSheet {
     pub fn new(doc: Entity<Doc>, live: LiveOf, cx: &mut Context<Self>) -> Self {
@@ -398,11 +398,11 @@ impl ShareSheet {
         let mut body = div().flex().flex_col().gap(theme::sp(2.5)).child(grey(l.blocked.unwrap_or(share::put_online_text(clean))));
         if let (None, Some(plan)) = (l.blocked, &l.plan) {
             if clean {
-                body = body.child(div().text_size(px(theme::T_SM)).child(plan.sends_line(&l.keep)));
+                body = body.child(div().text_size(px(theme::T_XS)).child(plan.sends_line(&l.keep)));
                 if plan.sent_bytes(&l.keep) > 5_000_000_000 { body = body.child(grey(share::BIG_TEXT)); }
                 if !plan.unused.is_empty() {
                     body = body.child(div().flex().items_center().gap(theme::sp(2.))
-                        .child(div().flex_1().min_w_0().text_size(px(theme::T_SM)).child(plan.not_sent_line(&l.keep).unwrap_or_else(|| "Every file in the project is sent.".into())))
+                        .child(div().flex_1().min_w_0().text_size(px(theme::T_XS)).child(plan.not_sent_line(&l.keep).unwrap_or_else(|| "Every file in the project is sent.".into())))
                         .child(Push::new("choose", if l.choosing { "Done Choosing" } else { "Choose Files…" }).small().disabled(going.is_some())
                             .on_click(cx.listener(|this, _, _, cx| { if let Stage::Local(l) = &mut this.stage { l.choosing = !l.choosing; } cx.notify(); }))));
                 }

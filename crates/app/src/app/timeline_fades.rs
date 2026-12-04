@@ -12,7 +12,6 @@ use project::Shape;
 use std::cell::RefCell;
 
 const PANEL_W: f32 = crate::kit::theme::P_SHEET;
-const PANEL_H: f32 = 400.0;
 const LABEL_W: f32 = crate::kit::theme::P_LABEL_LG;
 const MS_W: f32 = crate::kit::theme::P_NUM;
 const SHAPE_W: f32 = 150.0;
@@ -200,9 +199,9 @@ impl Timeline {
                 .on_click(move |_, _, cx| { w.update(cx, |t, cx| t.fades_pick(&n, cx)).ok(); }));
         }
         let (m1, m2) = (me.clone(), me.clone());
-        body = body.child(list).child(div().flex().flex_wrap().items_center().gap(theme::sp(2.))
+        body = body.child(list).child(div().flex().items_center().gap(theme::sp(2.))
             .child(div().w(px(LABEL_W)).flex_none())
-            .child(div().w(px(SHAPE_W)).flex_none().child(name_field))
+            .child(div().flex_1().min_w_0().child(name_field))
             .child(Push::new("fades-preset-save", "Save Preset").small().info("Save Preset: keeps these settings under the typed name, on this computer")
                 .on_click(move |_, _, cx| { m1.update(cx, |t, cx| t.fades_preset(true, cx)).ok(); }))
             .child(Push::new("fades-preset-delete", "Delete Preset").small().info("Delete Preset: removes the preset with the typed name")
@@ -212,7 +211,7 @@ impl Timeline {
         body = body.child(div().flex().justify_end().gap(theme::sp(2.))
             .child(Push::new("fades-cancel", "Cancel").on_click(move |_, _, cx| { a.update(cx, |t, cx| t.fades_close(cx)).ok(); }))
             .child(Push::new("fades-ok", "Apply").tone(Tone::Main).on_click(move |_, _, cx| { b.update(cx, |t, cx| t.fades_apply(cx)).ok(); })));
-        Some(self.float_panel("fades-panel", "Fades", (PANEL_W, PANEL_H), room, |t, cx| t.fades_close(cx), body, cx))
+        Some(self.float_panel("fades-panel", "Fades", PANEL_W, room, |t, cx| t.fades_close(cx), body, cx))
     }
 }
 

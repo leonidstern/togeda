@@ -23,7 +23,6 @@ const FIELDS: [(&str, &str, &str); 5] = [
 ];
 const LIMITS: [(f64, f64); 5] = [(-96.0, 0.0), (0.0, 10_000.0), (0.0, 10_000.0), (0.0, 2_000.0), (0.0, 5_000.0)];
 const PANEL_W: f32 = crate::kit::theme::P_PANEL;
-const PANEL_H: f32 = 330.0; // about its height, for keeping it in view
 const NUM_W: f32 = crate::kit::theme::P_LABEL;
 const UNIT_W: f32 = 22.0; // "dB", "ms"
 const PREF: &str = "strip";
@@ -187,6 +186,6 @@ impl Timeline {
                 .child(Push::new("strip-separate", "Separate").disabled(!ready).on_click(move |_, _, cx| { m2.update(cx, |t, cx| t.strip_apply(true, cx)).ok(); }))
                 .child(Push::new("strip-go", "Strip").tone(Tone::Main).disabled(!ready).on_click(move |_, _, cx| { m3.update(cx, |t, cx| t.strip_apply(false, cx)).ok(); })))
             .child(small("Separate cuts at the same places and keeps everything.", theme::FG_3));
-        Some(self.float_panel("strip-panel", "Strip Silence", (PANEL_W, PANEL_H), room, |t, cx| t.strip_close(cx), body, cx))
+        Some(self.float_panel("strip-panel", "Strip Silence", PANEL_W, room, |t, cx| t.strip_close(cx), body, cx))
     }
 }

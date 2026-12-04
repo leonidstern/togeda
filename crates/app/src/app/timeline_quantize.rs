@@ -15,7 +15,6 @@ use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 const PANEL_W: f32 = crate::kit::theme::P_PANEL_LG;
-const PANEL_H: f32 = 470.0; // about its height, for keeping it in view
 const LABEL_W: f32 = crate::kit::theme::P_LABEL_LG;
 const PCT_W: f32 = crate::kit::theme::P_NUM;
 const SELECT_W: f32 = 180.0; // "1/16 Triplet", a track's name
@@ -280,7 +279,7 @@ impl Timeline {
             .child(row().child(div().w(px(LABEL_W)).flex_none().when(!slices, |d| d.opacity(theme::O_DISABLED)).child(fill))
                 .child(div().text_color(theme::c(theme::FG_2)).child("Crossfade")).child(pct(F::Xfade, slices && v.fill)))
             .child(small(format!("{how} On the timeline, yellow lines are the hits and dark lines where they go. Click a yellow line to take a hit out, {alt}-click to add one. Separate cuts at the hits and moves nothing."), theme::FG_2))
-            .child(div().flex().items_center().gap(theme::sp(2.)).child(count)
+            .child(div().flex().items_center().gap(theme::sp(2.)).child(div().flex_1().min_w_0().child(count))
                 .when(!by_hand.is_empty(), |d| d.child(div().text_color(theme::c(theme::FG_2)).child(format!("By hand: {by_hand}.")))
                     .child(Push::new("quantize-reset-hits", "Reset Hits").small().on_click(move |_, _, cx| {
                         m4.update(cx, |t, cx| if let Some(q) = t.quant.as_mut() { q.add.clear(); q.remove.clear(); cx.notify(); }).ok();
@@ -290,6 +289,6 @@ impl Timeline {
                 .child(Push::new("quantize-cancel", "Cancel").on_click(move |_, _, cx| { m1.update(cx, |t, cx| t.quant_close(cx)).ok(); }))
                 .child(Push::new("quantize-separate", "Separate").disabled(!ready).on_click(move |_, _, cx| { m2.update(cx, |t, cx| t.quant_separate(cx)).ok(); }))
                 .child(Push::new("quantize-ok", "Apply").tone(Tone::Main).disabled(!ready).on_click(move |_, _, cx| { m3.update(cx, |t, cx| t.quant_apply(cx)).ok(); })));
-        Some(self.float_panel("quantize-panel", "Quantize Audio", (PANEL_W, PANEL_H), room, |t, cx| t.quant_close(cx), body, cx))
+        Some(self.float_panel("quantize-panel", "Quantize Audio", PANEL_W, room, |t, cx| t.quant_close(cx), body, cx))
     }
 }

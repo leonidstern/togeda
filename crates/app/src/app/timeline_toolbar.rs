@@ -246,7 +246,7 @@ impl Timeline {
     fn tb_value(&self, f: Field, cx: &gpui::App) -> String { self.tb_text(f, cx).trim_end_matches(" BPM").to_string() }
     pub(super) fn tb_open(&mut self, f: Field, window: &mut Window, cx: &mut Context<Self>) {
         let (label, value) = (match f { Field::Position => "Position", Field::Bpm => "Tempo in BPM", Field::Sig => "Signature, as 7/8", Field::LoopStart => "Loop start", Field::LoopLen => "Loop length" }, self.tb_value(f, cx));
-        let size = match f { Field::Position => theme::T_TITLE, Field::Bpm | Field::Sig => theme::T_BASE, _ => theme::T_SM };
+        let size = match f { Field::Position | Field::Bpm | Field::Sig => theme::T_BASE, _ => theme::T_XS };
         let field = cx.new(|cx| { let mut t = TextField::new(label, cx); t.inline(size, 24.0, true); t.digits = true; t.set_text(value, cx); t.select_whole(cx); t });
         self._subs.push(cx.subscribe(&field, move |this: &mut Self, _, ev: &FieldEvent, cx| {
             match ev {
@@ -349,7 +349,7 @@ impl Timeline {
         // A project whose file can't be written where it is (deeper recs 9): said here, File › Save a Copy… keeps it.
         if let Some(why) = self.doc.as_ref().and_then(|d| d.read(cx).edit.read_only().map(str::to_string)) {
             left = left.child(info::tip(
-                gpui::div().id("read-only").flex_none().text_size(px(theme::T_SM)).text_color(theme::c(theme::FG_2)).child("Read-only"),
+                gpui::div().id("read-only").flex_none().text_size(px(theme::T_XS)).text_color(theme::c(theme::FG_2)).child("Read-only"),
                 format!("Read-only: {why}. Edits aren't saved; File › Save a Copy… keeps them."),
             ));
         }
@@ -430,7 +430,7 @@ impl Timeline {
                 if let Some(tc) = self.picture_tc(cx) {
                     centre = centre.child(info::tip(gpui::div().id("timecode").flex_none().flex().items_center().h(px(theme::H_CTL)).px(theme::sp(2.5)).rounded(px(theme::R2))
                         .bg(theme::c(theme::PAGE)).border_1().border_color(crate::kit::line::clear())
-                        .text_size(px(theme::T_TITLE)).font_weight(gpui::FontWeight::MEDIUM).text_color(theme::c(theme::WARNING)).whitespace_nowrap().child(tc),
+                        .text_size(px(theme::T_BASE)).font_weight(gpui::FontWeight::MEDIUM).text_color(theme::c(theme::WARNING)).whitespace_nowrap().child(tc),
                         "Timecode of the picture at the playhead. Go to Timecode: Option+G"));
                 }
             }
@@ -500,7 +500,7 @@ impl Timeline {
         let text = self.tb_text(f, cx);
         info::tip(
             gpui::div().id(("tb-field", idx)).flex_none().flex().items_center().justify_center().w(px(50.)).h(theme::sp(6.)).rounded(px(theme::R1)) // ds-ok: the web loop field is 50 px
-                .text_size(px(theme::T_SM)).font_weight(gpui::FontWeight::MEDIUM).whitespace_nowrap().cursor_text()
+                .text_size(px(theme::T_XS)).font_weight(gpui::FontWeight::MEDIUM).whitespace_nowrap().cursor_text()
                 .text_color(theme::c(if self.looped.on { theme::FG } else { theme::FG_2 })).child(text)
                 .on_click(cx.listener(move |this, _, window, cx| this.tb_open(f, window, cx))),
             words,
@@ -574,7 +574,7 @@ impl Timeline {
                         .on_hover(cx.listener(|t, over: &bool, _, _| t.tb.toast_over = *over))
                         .max_w(px(560.)).flex().items_center().gap(theme::sp(3.)).px(theme::sp(3.5)).py(theme::sp(2.)) // ds-ok: the web toast is at most 560 px
                         .rounded(px(theme::R2)).bg(theme::c(theme::FILL_2_SOLID)).border_1().border_color(if err { theme::c(theme::DANGER) } else { crate::kit::line::clear() })
-                        .shadow(theme::shadow_pop()).text_size(px(theme::T_SM)).text_color(theme::c(theme::FG)).occlude()
+                        .shadow(theme::shadow_pop()).text_size(px(theme::T_XS)).text_color(theme::c(theme::FG)).occlude()
                         .when(err, |d| d.child(gpui::div().flex_none().size(theme::sp(2.)).rounded_full().bg(theme::c(theme::DANGER))))
                         .child(gpui::div().min_w_0().child(text))
                         .when(err, |d| d.child(kit::Push::new("toast-ok", "OK").small().on_click(cx.listener(|t, _, _, cx| {

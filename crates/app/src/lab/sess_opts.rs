@@ -74,7 +74,7 @@ fn paint(look: Look, b: Bounds<Pixels>, window: &mut Window, cx: &mut gpui::App)
         let hb = if matches!(look, Look::CompactHeads | Look::Best) { (x, y0 + 2.0, col - 1.0, head - 4.0) } else { (x, y0 + 6.0, col, 26.0) };
         window.paint_quad(fill(rr(hb.0, hb.1, hb.2, hb.3), theme::c(theme::FILL_2_SOLID)));
         window.paint_quad(fill(rr(hb.0, hb.1, 3.0, hb.3), theme::c(track(*c))));
-        let sz = if matches!(look, Look::CompactHeads | Look::Best) { theme::T_SM } else { theme::T_BASE };
+        let sz = if matches!(look, Look::CompactHeads | Look::Best) { theme::T_XS } else { theme::T_BASE };
         text(window, cx, name, hb.0 + 9.0, hb.1 + (hb.3 - sz) / 2.0 - 2.0, sz, theme::c(theme::FG));
         if !matches!(look, Look::CompactHeads | Look::Best) {
             // Today's head buttons: record, the number and S on the right.
@@ -86,7 +86,7 @@ fn paint(look: Look, b: Bounds<Pixels>, window: &mut Window, cx: &mut gpui::App)
     }
     // The scenes' column head.
     window.paint_quad(fill(rr(scene_x, y0 + if matches!(look, Look::CompactHeads | Look::Best) { 2.0 } else { 6.0 }, scene_w, if matches!(look, Look::CompactHeads | Look::Best) { head - 4.0 } else { 26.0 }), theme::c(theme::FILL_2_SOLID)));
-    text(window, cx, "Main", scene_x + 6.0, y0 + if matches!(look, Look::CompactHeads | Look::Best) { 5.0 } else { 11.0 }, theme::T_SM, theme::c(theme::FG));
+    text(window, cx, "Main", scene_x + 6.0, y0 + if matches!(look, Look::CompactHeads | Look::Best) { 5.0 } else { 11.0 }, theme::T_XS, theme::c(theme::FG));
     let top = y0 + head;
     let row = slot + gap;
     let ncols = TRACKS.len();
@@ -159,7 +159,7 @@ fn paint(look: Look, b: Bounds<Pixels>, window: &mut Window, cx: &mut gpui::App)
         if !grid_lines { window.paint_quad(fill(rr(scene_x, sy, scene_w, sh), theme::c(theme::FILL_2_SOLID))); }
         else { window.paint_quad(fill(rr(scene_x, top + s as f32 * row, scene_w, 1.0), line)); }
         tri(window, scene_x + 8.0, sy + (sh - 8.0) / 2.0, 8.0, theme::c(theme::FG_2));
-        text(window, cx, scene, scene_x + 20.0, sy + (sh - theme::T_SM) / 2.0 - 2.0, theme::T_SM, theme::c(theme::FG));
+        text(window, cx, scene, scene_x + 20.0, sy + (sh - theme::T_XS) / 2.0 - 2.0, theme::T_XS, theme::c(theme::FG));
     }
     // The Stop row.
     let stop_y = top + SCENES.len() as f32 * row + 4.0;
@@ -169,7 +169,7 @@ fn paint(look: Look, b: Bounds<Pixels>, window: &mut Window, cx: &mut gpui::App)
         if matches!(look, Look::Now) { window.paint_quad(fill(rr(x, stop_y, col, stop_h), theme::c(theme::FILL_2_SOLID))); }
         let on = k == PLAYING.0;
         window.paint_quad(fill(rr(x + 10.0, stop_y + stop_h / 2.0 - 4.0, 8.0, 8.0), theme::c(if on { theme::LEVEL } else { theme::FG_2 })));
-        text(window, cx, "Stop", x + 24.0, stop_y + (stop_h - theme::T_SM) / 2.0 - 2.0, theme::T_SM, theme::c(if on { theme::FG } else { theme::FG_2 }));
+        text(window, cx, "Stop", x + 24.0, stop_y + (stop_h - theme::T_XS) / 2.0 - 2.0, theme::T_XS, theme::c(if on { theme::FG } else { theme::FG_2 }));
     }
 }
 
@@ -229,17 +229,17 @@ fn paint_s5_sc(level: u8, sc: Sc, b: Bounds<Pixels>, window: &mut Window, cx: &m
     for (k, (name, c)) in TRACKS.iter().enumerate() {
         let x = left + k as f32 * col;
         if level >= 1 {
-            text(window, cx, name, x + 6.0, y0 + 3.0, theme::T_SM, theme::c(theme::FG));
+            text(window, cx, name, x + 6.0, y0 + 3.0, theme::T_XS, theme::c(theme::FG));
             window.paint_quad(fill(rr(x + 1.0, y0 + head - 3.0, col - 2.0, 2.0), theme::c(track(*c))));
         }
     }
     match sc {
         Sc::Track | Sc::Color => {
-            text(window, cx, "Scenes", scene_x + 6.0, y0 + 3.0, theme::T_SM, theme::c(theme::FG));
+            text(window, cx, "Scenes", scene_x + 6.0, y0 + 3.0, theme::T_XS, theme::c(theme::FG));
             window.paint_quad(fill(rr(scene_x + 1.0, y0 + head - 3.0, col - 2.0, 2.0), theme::c(theme::FG_3)));
         }
         Sc::Chips | Sc::Labels => {}
-        _ => text(window, cx, "Main", scene_x + 6.0, y0 + 3.0, theme::T_SM, theme::c(theme::FG)),
+        _ => text(window, cx, "Main", scene_x + 6.0, y0 + 3.0, theme::T_XS, theme::c(theme::FG)),
     }
     let top = y0 + head;
     let ncols = TRACKS.len();
@@ -321,7 +321,7 @@ fn paint_s5_sc(level: u8, sc: Sc, b: Bounds<Pixels>, window: &mut Window, cx: &m
         let x = left + k as f32 * col;
         let on = k == PLAYING.0;
         window.paint_quad(fill(rr(x + 8.0, stop_y + 5.0, 8.0, 8.0), theme::c(if on { theme::LEVEL } else { theme::FG_2 })));
-        text(window, cx, "Stop", x + 22.0, stop_y + 2.0, theme::T_SM, theme::c(if on { theme::FG } else { theme::FG_2 }));
+        text(window, cx, "Stop", x + 22.0, stop_y + 2.0, theme::T_XS, theme::c(if on { theme::FG } else { theme::FG_2 }));
     }
 }
 

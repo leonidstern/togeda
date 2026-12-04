@@ -120,7 +120,7 @@ impl RenderOnce for ListRow {
             .when(self.dim, |d| d.opacity(theme::O_DIM))
             .when_some(self.color.filter(|_| !self.pill && !self.compact), |d, c| d.child(div().flex_none().size(px(10.)).rounded(px(theme::R1)).bg(theme::c(c))))
             .when_some(self.glyph, |d, g| {
-                d.child(div().flex_none().min_w(px(14.)).text_color(theme::c(theme::FG_2)).text_size(px(theme::T_SM)).child(g))
+                d.child(div().flex_none().min_w(px(14.)).text_color(theme::c(theme::FG_2)).text_size(px(theme::T_XS)).child(g))
             })
             .child(
                 div()
@@ -185,7 +185,7 @@ impl RenderOnce for GroupRow {
             .gap(px(6.))
             .h(px(if self.compact { theme::H_CTL_XS } else { theme::H_ROW }))
             .px(px(if self.compact { 4. } else { 8. }))
-            .text_size(px(if self.compact { theme::T_XS } else { theme::T_SM }))
+            .text_size(px(if self.compact { theme::T_XS } else { theme::T_XS }))
             .text_color(theme::c(theme::FG_2))
             .child(div().w(px(10.)).child(if self.open { "▾" } else { "▸" }))
             .child(div().flex_1().font_weight(FontWeight::MEDIUM).child(self.title))

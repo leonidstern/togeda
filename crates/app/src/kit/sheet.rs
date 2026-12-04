@@ -40,7 +40,7 @@ pub fn sheet(title: impl Into<SharedString>, w: f32, body: impl IntoElement) -> 
                 .text_color(theme::c(theme::FG))
                 .text_size(px(theme::T_BASE))
                 .child(crate::app::trace_hooks::region("#sheet", 0.0, 0.0)) // where it was drawn, for the feedback trace
-                .child(div().text_size(px(theme::T_TITLE)).font_weight(FontWeight::MEDIUM).child(title))
+                .child(div().text_size(px(theme::T_BASE)).font_weight(FontWeight::MEDIUM).child(title))
                 .child(div().id("sheet-body").flex().flex_col().min_h_0().overflow_y_scroll().child(body)),
         )
 }

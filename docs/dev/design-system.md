@@ -114,6 +114,10 @@ offscreen shots, Linux). Keep wide colors for signals that should glow; track co
     - Trimmed the same day (Leo 2026-12-04, "do recs" on the trim list; O_HOVER and T_NANO stay in use): four themes, one state step for Push,
       three accent washes, four text styles, four motions, three layers, no unused parts. Add a role only when a
       screen needs it.
+    - **Type and panels** (Leo 2026-12-04, "text size a)", "do recs"): the app's text is `T_NANO` 8 (inside a
+      piano-roll note), `T_MICRO` 10, `T_XS` 11 and `T_BASE` 13; `T_SM`, `T_TITLE` and `T_DISPLAY` are the web pages'
+      only (ds-check). Panels sit on `P_PANEL_SM` 240, `P_PANEL` 280 (the browser and side panels), `P_PANEL_LG` 340 and
+      `P_SHEET` 440; a floating panel measures its own height to stay on screen.
     - **Track color uses** per theme (`track-use`: waveform ink, selected step): `theme::track_ink()`, `track_picked()`.
     ds-check fails a color at a literal opacity, `.opacity(<number>)`, a literal line height, knob sizes, literal icon
     sizes, a kit control's literal duration and a literal deferred priority outside the kit. The lab shows each group

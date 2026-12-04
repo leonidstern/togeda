@@ -74,7 +74,7 @@ pub fn pop(id: &'static str, label: &'static str, width: f32) -> gpui::Stateful<
         .border_1()
         .border_color(crate::kit::line::outline())
         .shadow(theme::shadow_pop())
-        .text_size(px(theme::T_SM))
+        .text_size(px(theme::T_XS))
         .text_color(theme::c(theme::FG))
 }
 

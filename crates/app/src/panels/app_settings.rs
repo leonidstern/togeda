@@ -149,7 +149,7 @@ impl Render for AppSettings {
             .pb(theme::sp(4.))
             .bg(theme::c(theme::FILL_1_SOLID))
             .text_color(theme::c(theme::FG))
-            .text_size(px(theme::T_SM))
+            .text_size(px(theme::T_XS))
             .ui_type()
             .track_focus(&self.focus)
             // Esc closes the window, as Cmd+W.

@@ -946,7 +946,7 @@ impl BrowserPanel {
         self.coll = Some(i);
         self.inside = None;
         let name = self.colls.name(i);
-        let f = cx.new(|cx| { let mut f = TextField::new("Collection name", cx); f.inline(theme::T_SM, theme::H_CTL_XS, false); f.set_text(name, cx); f.select_whole(cx); f });
+        let f = cx.new(|cx| { let mut f = TextField::new("Collection name", cx); f.inline(theme::T_XS, theme::H_CTL_XS, false); f.set_text(name, cx); f.select_whole(cx); f });
         self._subs.push(cx.subscribe(&f, move |this: &mut Self, _, ev: &FieldEvent, cx| {
             match ev {
                 FieldEvent::Submit(s) => {

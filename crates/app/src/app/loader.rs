@@ -41,7 +41,7 @@ pub(super) fn view(p: Option<&ld::Progress>, t_ms: u64, still: bool) -> gpui::Di
         .flex().flex_col().items_center().justify_center().gap(theme::sp(2.5))
         .child(canvas(|_, _, _| (), move |b, _, window, _| slab(window, b, t_ms, still))
             .flex_none().w(px(W)).h(px(20.0 * UNIT))) // ds-ok: the logo's box
-        .child(div().flex_none().whitespace_nowrap().text_size(px(theme::T_SM)).text_color(theme::c(theme::FG_3)).child("Opening the project"))
+        .child(div().flex_none().whitespace_nowrap().text_size(px(theme::T_XS)).text_color(theme::c(theme::FG_3)).child("Opening the project"))
         .child(div().flex_none().whitespace_nowrap().h(px(theme::T_XS * theme::LEADING)).text_size(px(theme::T_XS)).text_color(theme::c(theme::FG_3)).child(line))
         .child(div().flex_none().w(px(BAR_W)).h(px(theme::LINE_W)).bg(theme::c(theme::FILL_2)).when(p.is_some_and(|p| p.total > 0), |d| {
             d.child(div().h_full().w(px(BAR_W * p.map_or(0.0, ld::fraction))).bg(theme::c(theme::FG_3)))

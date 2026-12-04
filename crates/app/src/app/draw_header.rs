@@ -279,10 +279,10 @@ pub(super) fn paint_track(window: &mut Window, cx: &mut App, t: &project::Track,
     // the chips alone, never by how long the name is.
     let inline = chips_w <= right - name_x - hd::NAME_MIN_W;
     let room = if inline { right - name_x - chips_w } else { right - name_x };
-    let shown = crate::kit::glyph::ellipsize(&t.name, room.max(0.0), |s| width_m(window, s, T_SM));
+    let shown = crate::kit::glyph::ellipsize(&t.name, room.max(0.0), |s| width_m(window, s, T_XS));
     let dim = head.mute || head.off;
-    text_m(window, cx, &shown, ox + name_x, y + hd::NAME_DY.0 + 1.0, T_SM, hex(if dim { theme::FG_3 } else { theme::FG }));
-    let name_w = width_m(window, &shown, T_SM);
+    text_m(window, cx, &shown, ox + name_x, y + hd::NAME_DY.0 + 1.0, T_XS, hex(if dim { theme::FG_3 } else { theme::FG }));
+    let name_w = width_m(window, &shown, T_XS);
     let (x0, line_dy) = if inline { (name_x + name_w, hd::NAME_DY.0) } else { (name_x - 4.0, hd::NAME_DY.0 + hd::NAME_DY.1 + 2.0) };
     let chips = hd::chips_by(&tags, x0, line_dy, name_x, &|l| tags.iter().position(|(_, x)| x == l).map_or_else(|| hd::chip_w(l), |i| widths[i]));
     for ((tag, label), (_, cx0, cy, w)) in tags.iter().zip(&chips) {
@@ -350,7 +350,7 @@ pub(super) fn paint_main(window: &mut Window, cx: &mut App, i: &HeadIn, checks: 
     window.paint_quad(fill(rect(ox, y, HEADER_W, h), hex(theme::FILL_1_SOLID)));
     let (sx, sy, sw) = hd::STRIP;
     boxed(window, (ox + sx, y + sy, sw, (h - 2.0 * sy).max(0.0)), hex(theme::FG));
-    text_m(window, cx, "Main", ox + hd::BODY_X, y + hd::NAME_DY.0 + 1.0, T_SM, hex(theme::FG));
+    text_m(window, cx, "Main", ox + hd::BODY_X, y + hd::NAME_DY.0 + 1.0, T_XS, hex(theme::FG));
     // Its loudness on a line of its own, so the numbers show in full next to Mono and Bypass (integrated and true peak).
     // Before the engine measures anything it reads −∞ (MainChecks.tsx Loudness `short`).
     {

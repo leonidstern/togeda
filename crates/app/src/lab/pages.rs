@@ -116,7 +116,7 @@ fn swatch(lab: &mut Lab, name: &'static str, col: theme::Col, what: &'static str
     div().flex().flex_col().gap(theme::sp(1.)).w(px(theme::H_TRACK * 2.0))
         .child(div().h(px(theme::H_BAR)).rounded(px(theme::R2)).bg(theme::c(theme::PAGE)).border_1().border_color(theme::c(theme::EDGE))
             .child(div().size_full().rounded(px(theme::R2)).bg(theme::c(col))))
-        .child(div().text_size(px(theme::T_SM)).child(name))
+        .child(div().text_size(px(theme::T_XS)).child(name))
         .child(small(if col.a < 1.0 { format!("{} {:.0} %", if col.rgb == 0 { "black" } else { "white" }, col.a * 100.0) } else { format!("#{:06x}", col.rgb) }))
         .children(theme::OKLCH.iter().find(|o| o.0 == name).map(|o| small(o.1)))
         .children(theme::OKLCH.iter().find(|o| o.0 == name && !o.2.is_empty()).map(|o| small(format!("P3 screens: {}", o.2))))
@@ -151,7 +151,7 @@ fn colors(lab: &mut Lab, _: &mut Window, _: &mut Context<Lab>) -> AnyElement {
         let k = contrast(*rgb, PAGE.rgb);
         say(lab, format!("Colors · track {} · #{rgb:06x} · {k:.1}:1{}", i + 1, if kept { "" } else { " · retired" }));
         w = w.child(div().flex().flex_col().gap(theme::sp(1.)).w(px(H_TRACK * 2.0))
-            .child(div().h(px(H_CTL)).px(theme::sp(1.5)).flex().items_center().rounded(px(R2)).bg(theme::c(*rgb)).text_color(theme::c(PAGE)).text_size(px(T_SM)).child(format!("Audio {}", i + 1)))
+            .child(div().h(px(H_CTL)).px(theme::sp(1.5)).flex().items_center().rounded(px(R2)).bg(theme::c(*rgb)).text_color(theme::c(PAGE)).text_size(px(T_XS)).child(format!("Audio {}", i + 1)))
             .child(small(format!("#{rgb:06x} · {k:.1}:1")))
             .child(small(if kept { "in the menus" } else { "retired: shows as slate blue" })));
     }
@@ -161,7 +161,7 @@ fn colors(lab: &mut Lab, _: &mut Window, _: &mut Context<Lab>) -> AnyElement {
 fn type_sizes(lab: &mut Lab, _: &mut Window, _: &mut Context<Lab>) -> AnyElement {
     use theme::*;
     let mut t = div().flex().flex_col().gap(theme::sp(2.));
-    for (name, sz) in [("display", T_DISPLAY), ("title", T_TITLE), ("base", T_BASE), ("sm", T_SM), ("xs", T_XS), ("micro", T_MICRO), ("nano", T_NANO)] {
+    for (name, sz) in [("base", T_BASE), ("xs", T_XS), ("micro", T_MICRO), ("nano", T_NANO)] {
         for (wn, w) in [("Regular", FontWeight::NORMAL), ("Medium", FontWeight::MEDIUM)] {
             say(lab, format!("Type · {name} {sz} px · {wn}"));
             t = t.child(div().flex().items_baseline().gap(theme::sp(3.))

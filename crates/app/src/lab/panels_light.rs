@@ -117,11 +117,11 @@ fn clip_view(p: &P, w: &mut Window, cx: &mut App, light: bool) {
     let (sx, sy, sw, sh) = (12.0, (bar - 24.0) / 2.0, 96.0, 24.0); // ds-ok: detail.rs px 3, a 24 pt segment
     p.boxed(w, sx, sy, sw, sh, theme::R2, theme::c(theme::FILL_2), None);
     p.boxed(w, sx + 2.0, sy + 2.0, sw / 2.0 - 2.0, sh - 4.0, theme::R2, theme::c(theme::FILL_4), None); // ds-ok: the chosen segment, 2 pt in
-    p.centered(w, cx, "Clip", (sx, sy, sw / 2.0, sh), theme::T_SM, fg(), true);
-    p.centered(w, cx, "Track", (sx + sw / 2.0, sy, sw / 2.0, sh), theme::T_SM, fg2(), false);
+    p.centered(w, cx, "Clip", (sx, sy, sw / 2.0, sh), theme::T_XS, fg(), true);
+    p.centered(w, cx, "Track", (sx + sw / 2.0, sy, sw / 2.0, sh), theme::T_XS, fg2(), false);
     p.boxed(w, 120.0, (bar - 8.0) / 2.0, 8.0, 8.0, theme::R1, theme::c(track(1)), None); // ds-ok: the clip's color square, 12 pt after the segment
     field(p, w, cx, light, false, (140.0, (bar - theme::H_CTL) / 2.0, 140.0, theme::H_CTL), "Bass", fg()); // ds-ok: the name field
-    p.mid(w, cx, "on Bass", 292.0, 0.0, bar, theme::T_SM, fg2(), false); // ds-ok: 12 pt after the name
+    p.mid(w, cx, "on Bass", 292.0, 0.0, bar, theme::T_XS, fg2(), false); // ds-ok: 12 pt after the name
     p.push(w, cx, "Mute", CV_W - 60.0, (bar - theme::H_CTL_SM) / 2.0, theme::T_BASE, theme::c(theme::FILL_3), fg()); // ds-ok: at the bar's right
     // The clip column: label, field, then Set, a unit or the gain steps (rows 28 pt, 6 apart, 10 in).
     let rows: [(&str, &str, f32); 5] = [("Start", "5.1.1", CV_FIELD), ("End", "29.1.1", CV_FIELD), ("Length", "24.0.0", CV_FIELD), ("Gain", "0.0", CV_NUM), ("Fade Out", "0", CV_NUM)];
@@ -262,11 +262,11 @@ fn plugin_cards(p: &P, w: &mut Window, cx: &mut App, light: bool) {
     card(p, w, cx, light, x0 + c1 + gap, y, 2, h, "Decapitator", false);
     let ax = x0 + c1 + gap + c2 + theme::LINE_W + pad;
     if light {
-        p.mid(w, cx, "+ Add Plug-in", ax, pad, theme::H_CTL, theme::T_SM, fg2(), false);
+        p.mid(w, cx, "+ Add Plug-in", ax, pad, theme::H_CTL, theme::T_XS, fg2(), false);
     } else {
         p.dashed(w, ax, pad, ADD_W, PB_H - 2.0 * pad, theme::c(theme::FILL_3));
-        p.centered(w, cx, "+", (ax, pad, ADD_W, PB_H / 2.0 - 4.0), theme::T_TITLE, fg2(), false); // ds-ok: the plus over the words
-        p.centered(w, cx, "Add Plug-in", (ax, PB_H / 2.0, ADD_W, theme::H_CTL_SM), theme::T_SM, fg2(), false);
+        p.centered(w, cx, "+", (ax, pad, ADD_W, PB_H / 2.0 - 4.0), theme::T_BASE, fg2(), false); // ds-ok: the plus over the words
+        p.centered(w, cx, "Add Plug-in", (ax, PB_H / 2.0, ADD_W, theme::H_CTL_SM), theme::T_XS, fg2(), false);
     }
 }
 
@@ -371,7 +371,7 @@ fn session(p: &P, w: &mut Window, cx: &mut App, light: bool) {
         let x = col_x(c);
         let hb = sl::HEAD_BOX;
         let hy = (sl::HEAD_H - hb) / 2.0;
-        p.mid(w, cx, names[c], x, hy, hb - 2.0, theme::T_SM, fg(), false);
+        p.mid(w, cx, names[c], x, hy, hb - 2.0, theme::T_XS, fg(), false);
         p.block(w, x, hy + hb - 2.0, sl::COL, 2.0, theme::c(track(c))); // ds-ok: paint.rs's 2 pt color line
         for s in 0..SV_SCENES {
             match clips[c][s] { Some(n) => bar(p, w, cx, x, slot_y(s), sl::COL, track(c), n), None => empty(p, w, x, slot_y(s), sl::COL, true) }
@@ -381,21 +381,21 @@ fn session(p: &P, w: &mut Window, cx: &mut App, light: bool) {
     // "+ Return" after the last column, at the heads' row.
     let ax = col_x(SV_COLS);
     let hy = (sl::HEAD_H - sl::HEAD_BOX) / 2.0;
-    if light { p.centered(w, cx, "+ Return", (ax, hy, sl::ADD_RETURN, sl::HEAD_BOX), theme::T_SM, fg2(), false); }
+    if light { p.centered(w, cx, "+ Return", (ax, hy, sl::ADD_RETURN, sl::HEAD_BOX), theme::T_XS, fg2(), false); }
     else {
         p.boxed(w, ax, hy, sl::ADD_RETURN, sl::HEAD_BOX, theme::R1, theme::c(theme::PAGE), Some(theme::c(theme::FILL_2_SOLID)));
-        p.centered(w, cx, "+ Return", (ax, hy, sl::ADD_RETURN, sl::HEAD_BOX), theme::T_SM, fg2(), false);
+        p.centered(w, cx, "+ Return", (ax, hy, sl::ADD_RETURN, sl::HEAD_BOX), theme::T_XS, fg2(), false);
     }
     // The scenes column at the right: "Scenes", the scene bars, Add Scene.
     let mx = SV_W - sl::PAD - sl::MAIN;
-    p.mid(w, cx, "Scenes", mx, hy, sl::HEAD_BOX - 2.0, theme::T_SM, fg(), false);
+    p.mid(w, cx, "Scenes", mx, hy, sl::HEAD_BOX - 2.0, theme::T_XS, fg(), false);
     p.block(w, mx, hy + sl::HEAD_BOX - 2.0, sl::MAIN, 2.0, theme::c(theme::FILL_4_SOLID)); // ds-ok: paint.rs's 2 pt line
     for s in 0..SV_SCENES { bar(p, w, cx, mx, slot_y(s), sl::MAIN, track(s + 3), &(s + 1).to_string()); }
     let ay = slot_y(SV_SCENES);
-    if light { p.mid(w, cx, "Add Scene", mx + 4.0, ay, sl::SLOT_H, theme::T_SM, fg2(), false); } // ds-ok: paint.rs's 4 pt in
+    if light { p.mid(w, cx, "Add Scene", mx + 4.0, ay, sl::SLOT_H, theme::T_XS, fg2(), false); } // ds-ok: paint.rs's 4 pt in
     else {
         p.boxed(w, mx, ay, sl::MAIN, sl::SLOT_H, theme::R1, theme::c(theme::PAGE), Some(theme::c(theme::FILL_2_SOLID)));
-        p.mid(w, cx, "Add Scene", mx + 4.0, ay, sl::SLOT_H, theme::T_SM, fg2(), false); // ds-ok: paint.rs's 4 pt in
+        p.mid(w, cx, "Add Scene", mx + 4.0, ay, sl::SLOT_H, theme::T_XS, fg2(), false); // ds-ok: paint.rs's 4 pt in
     }
     // The Stop row, then the mixer's grip (black along its top today) and the strips' tops.
     let sy = ay + sl::SLOT_H + sl::GAP + (sl::STOP_H - sl::STOP_BOX);
@@ -403,11 +403,11 @@ fn session(p: &P, w: &mut Window, cx: &mut App, light: bool) {
         let x = col_x(c);
         p.boxed(w, x, sy, sl::COL, sl::STOP_BOX, theme::R1, theme::c(theme::FILL_2_SOLID), None);
         p.boxed(w, x + sl::COL / 2.0 - 20.0, sy + sl::STOP_BOX / 2.0 - 4.0, 8.0, 8.0, theme::R1, fg2(), None); // ds-ok: paint.rs's stop square
-        p.mid(w, cx, "Stop", x + sl::COL / 2.0 - 6.0, sy, sl::STOP_BOX, theme::T_SM, fg2(), false); // ds-ok: paint.rs's word after the square
+        p.mid(w, cx, "Stop", x + sl::COL / 2.0 - 6.0, sy, sl::STOP_BOX, theme::T_XS, fg2(), false); // ds-ok: paint.rs's word after the square
     }
     p.boxed(w, mx, sy, sl::MAIN, sl::STOP_BOX, theme::R1, theme::c(theme::FILL_2_SOLID), None);
     p.boxed(w, mx + 10.0, sy + sl::STOP_BOX / 2.0 - 4.0, 8.0, 8.0, theme::R1, fg2(), None); // ds-ok: paint.rs's stop square
-    p.mid(w, cx, "Stop All Clips", mx + 22.0, sy, sl::STOP_BOX, theme::T_SM, fg(), false); // ds-ok: after the square
+    p.mid(w, cx, "Stop All Clips", mx + 22.0, sy, sl::STOP_BOX, theme::T_XS, fg(), false); // ds-ok: after the square
     let gy = sy + sl::STOP_BOX;
     p.hline(w, light, 0.0, gy, SV_W);
     for c in 0..SV_COLS { p.boxed(w, col_x(c), gy + sl::GRIP_H, sl::COL, SV_H - gy - sl::GRIP_H + 2.0, theme::R1, theme::c(theme::FILL_2_SOLID), None); } // ds-ok: the strips run on below
@@ -434,7 +434,7 @@ fn browser(p: &P, w: &mut Window, cx: &mut App, light: bool) {
         let (x, y) = (pad + (i % 2) as f32 * colw, theme::H_RULER + (i / 2) as f32 * theme::H_CTL);
         if i == 1 { p.boxed(w, x, y, colw - 4.0, theme::H_CTL, theme::R2, theme::c(theme::FILL_3), None); } // ds-ok: 4 pt between the columns
         p.boxed(w, x + pad + 2.0, y + 8.0, 12.0, 12.0, theme::R1, theme::ca(theme::ACCENT, 0.0), Some(theme::c(theme::ACCENT))); // ds-ok: the section's icon
-        p.mid(w, cx, n, x + pad + 24.0, y, theme::H_CTL, theme::T_SM, if i == 1 { theme::c(theme::WHITE) } else { fg() }, i == 1); // ds-ok: after the icon
+        p.mid(w, cx, n, x + pad + 24.0, y, theme::H_CTL, theme::T_XS, if i == 1 { theme::c(theme::WHITE) } else { fg() }, i == 1); // ds-ok: after the icon
         let cw = P::width(w, c, theme::T_XS, false);
         p.mid(w, cx, c, x + colw - 4.0 - pad - cw, y, theme::H_CTL, theme::T_XS, fg3(), false); // ds-ok: 4 pt between the columns
     }
@@ -460,7 +460,7 @@ fn browser(p: &P, w: &mut Window, cx: &mut App, light: bool) {
     p.boxed(w, bx + theme::H_CTL + pad, py + pad, theme::H_CTL, theme::H_CTL, theme::R2, theme::c(theme::FILL_3), None);
     p.centered(w, cx, "▶", (bx + theme::H_CTL + pad, py + pad, theme::H_CTL, theme::H_CTL), theme::T_MICRO, fg2(), false);
     let tx = bx + 2.0 * (theme::H_CTL + pad);
-    p.text(w, cx, "Demo Vocals take 1.wav", tx, py + pad, theme::T_SM, fg(), false);
+    p.text(w, cx, "Demo Vocals take 1.wav", tx, py + pad, theme::T_XS, fg(), false);
     p.block(w, tx, py + pad + 22.0, bw - tx - pad, 2.0, theme::c(theme::FILL_3)); // ds-ok: the progress line
 }
 
@@ -495,7 +495,7 @@ const EX_ROW: f32 = 40.0; // ds-ok: a file's two lines with export.rs's padding
 fn export(p: &P, w: &mut Window, cx: &mut App, light: bool) {
     p.block(w, 0.0, 0.0, EX_W, EX_H, theme::c(theme::FLOAT));
     let pad = 12.0; // ds-ok: the sheet's inset in the mock
-    p.text(w, cx, "File name", pad, 8.0, theme::T_SM, fg(), false); // ds-ok: the label over the field
+    p.text(w, cx, "File name", pad, 8.0, theme::T_XS, fg(), false); // ds-ok: the label over the field
     field(p, w, cx, light, false, (pad, 30.0, EX_W - 2.0 * pad, theme::H_CTL), "Night Drive - 120bpm - 48k24 - stems", fg()); // ds-ok: under the label
     let ly = 66.0; // ds-ok: the list under the field
     let lw = EX_W - 2.0 * pad;
@@ -522,7 +522,7 @@ fn export(p: &P, w: &mut Window, cx: &mut App, light: bool) {
             if *on { p.centered(w, cx, "✓", (tx, y + 5.0, 14.0, 14.0), theme::T_MICRO, theme::c(theme::WHITE), false); } // ds-ok: check.rs's 14 pt box
             tx += 22.0; // ds-ok: check.rs gap 8
         }
-        p.text(w, cx, n, tx, y + 4.0, theme::T_SM, fg(), false); // ds-ok: export.rs py 1
+        p.text(w, cx, n, tx, y + 4.0, theme::T_XS, fg(), false); // ds-ok: export.rs py 1
         p.text(w, cx, line, tx, y + 21.0, theme::T_XS, fg3(), false); // ds-ok: the second line
         let mw = P::width(w, "Stereo", theme::T_XS, false);
         p.text(w, cx, "Stereo", pad + lw - theme::sp(2.).to_f64() as f32 - mw, y + 5.0, theme::T_XS, fg3(), false); // ds-ok: level with the name

@@ -637,7 +637,7 @@ impl DevicePanel {
             };
             let delete_name = if let Ask::Delete(id) = &ask { self.presets.store.get(id).map(|e| e.name.clone()) } else { None };
             let body = div().flex().flex_col().gap(theme::sp(2.5))
-                .children(delete_name.map(|n| div().text_size(px(theme::T_SM)).text_color(theme::c(theme::FG_2))
+                .children(delete_name.map(|n| div().text_size(px(theme::T_XS)).text_color(theme::c(theme::FG_2))
                     .child(format!("\"{n}\" goes from your presets. Racks and plug-ins already loaded with it keep their settings."))))
                 .when(!matches!(ask, Ask::Delete(_)), |d| d.child(sheet::field_row_to("Name", 90., &self.presets.name, div().w(theme::sp(60.)).child(self.presets.name.clone()), None, cx)))
                 .when(matches!(ask, Ask::Save(_)), |d| d.child(sheet::field_row("Collections", 90., self.collections(cx), Some("Kept on this Mac, for every project.".into()))))

@@ -31,7 +31,6 @@ type Key = (String, Option<i64>);
 type Reversed = (String, String, f64, Vec<(Clip, f64, cv::Points, cv::Points)>);
 
 const PANEL_W: f32 = crate::kit::theme::P_PANEL;
-const PANEL_H: f32 = 150.0;
 const PREF_PEAK: &str = "normalizePeak";
 
 
@@ -424,7 +423,7 @@ impl Timeline {
         let body = body.child(div().flex().justify_end().gap(theme::sp(2.))
             .child(Push::new("ask-cancel", "Cancel").on_click(move |_, _, cx| { m1.update(cx, |t, cx| t.ask_close(cx)).ok(); }))
             .child(Push::new("ask-go", go.to_string()).tone(Tone::Main).on_click(move |_, _, cx| { m2.update(cx, |t, cx| t.ask_go(cx)).ok(); })));
-        Some(self.float_panel("ask-panel", title, (PANEL_W, PANEL_H), room, |t, cx| t.ask_close(cx), body, cx))
+        Some(self.float_panel("ask-panel", title, PANEL_W, room, |t, cx| t.ask_close(cx), body, cx))
     }
 
     // ---------- The menu bar follows the project ----------

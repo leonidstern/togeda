@@ -195,7 +195,7 @@ pub struct DragGhost(pub String);
 impl Render for DragGhost {
     fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
         div().px(theme::sp(2.)).h(px(theme::H_CTL_SM)).flex().items_center().rounded(px(theme::R2)).bg(theme::c(theme::FLOAT))
-            .border_1().border_color(theme::c(theme::ACCENT)).text_size(px(theme::T_SM)).text_color(theme::c(theme::FG)).child(self.0.clone())
+            .border_1().border_color(theme::c(theme::ACCENT)).text_size(px(theme::T_XS)).text_color(theme::c(theme::FG)).child(self.0.clone())
     }
 }
 
@@ -955,7 +955,7 @@ impl DevicePanel {
             let q = p.clone();
             let dots = inn(&p);
             div().id(SharedString::from(format!("fx-insert-{}", p.id))).role(gpui::Role::ListBoxOption).aria_label(SharedString::from(p.name.clone()))
-                .flex().items_center().gap(theme::sp(2.)).px(theme::sp(1.5)).py(theme::sp(0.5)).rounded(px(theme::R1)).text_size(px(theme::T_SM))
+                .flex().items_center().gap(theme::sp(2.)).px(theme::sp(1.5)).py(theme::sp(0.5)).rounded(px(theme::R1)).text_size(px(theme::T_XS))
                 .hover(|s| s.bg(theme::c(theme::ACCENT)).text_color(theme::c(theme::ON_ACCENT)))
                 .on_click(cx.listener(move |this, _, _, cx| this.picked(&q, cx)))
                 .child(div().flex_1().min_w_0().flex().flex_col()
@@ -1155,7 +1155,7 @@ impl Render for DevicePanel {
             let song = self.doc.read(cx).song.clone();
             let names: Vec<String> = song.tracks.iter().filter(|x| x.vca_of.as_deref() == Some(t.id.as_str())).map(|x| x.name.clone()).collect();
             let s = if names.is_empty() { format!("{} moves no tracks yet: right-click a track and pick it under VCA.", t.name) } else { format!("{} moves the volume, mute and solo of {}.", t.name, names.join(", ")) };
-            return base.child(div().p(theme::sp(1.)).text_size(px(theme::T_SM)).text_color(theme::c(theme::FG_2)).child(s)).into_any_element();
+            return base.child(div().p(theme::sp(1.)).text_size(px(theme::T_XS)).text_color(theme::c(theme::FG_2)).child(s)).into_any_element();
         }
         self.ask_params(cx);
         self.ask_hw(&t, cx);
@@ -1188,7 +1188,7 @@ impl Render for DevicePanel {
             // still takes the click and a drop (its edge lights while something is over it).
             .flex().flex_col().flex_none().items_start().w(px(ADD_W))
             .rounded(px(theme::R2)).border_1().border_color(crate::kit::groove::clear())
-            .text_size(px(theme::T_SM)).text_color(theme::c(theme::FG_2))
+            .text_size(px(theme::T_XS)).text_color(theme::c(theme::FG_2))
             .hover(|s| s.text_color(theme::c(theme::FG)))
             .on_click(cx.listener(|p, _, w, cx| p.open_picker(Pick::Add, w, cx)))
             .child(div().flex().items_center().h(px(theme::H_CTL)).child(if midi { "+ Add Plug-in or Instrument" } else { "+ Add Plug-in" }));

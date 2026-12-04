@@ -59,13 +59,13 @@ impl Render for AskSheet {
         let lw = 190.0;
         let mut body = div().flex().flex_col().gap(theme::sp(2.5));
         if !self.ask.message.is_empty() {
-            body = body.child(div().text_size(px(theme::T_SM)).text_color(theme::c(theme::FG_2)).child(SharedString::from(self.ask.message.clone())));
+            body = body.child(div().text_size(px(theme::T_XS)).text_color(theme::c(theme::FG_2)).child(SharedString::from(self.ask.message.clone())));
         }
         for ((label, _), f) in self.ask.fields.iter().zip(&self.fields) {
             body = body.child(sheet::field_row_to(label, lw, f, div().w(theme::sp(40.)).child(f.clone()), None, cx));
         }
         body = body
-            .when_some(self.error.clone(), |d, e| d.child(div().text_size(px(theme::T_SM)).text_color(theme::c(theme::DANGER)).child(SharedString::from(e))))
+            .when_some(self.error.clone(), |d, e| d.child(div().text_size(px(theme::T_XS)).text_color(theme::c(theme::DANGER)).child(SharedString::from(e))))
             .child(div().flex().justify_end().gap(theme::sp(2.))
                 .child(Push::new("ask-cancel", SharedString::from(if self.ask.cancel.is_empty() { "Cancel".to_string() } else { self.ask.cancel.clone() }))
                     .on_click(cx.listener(|_, _, _, cx| cx.emit(AskEvent::Close))))

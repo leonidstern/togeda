@@ -23,7 +23,6 @@ use gpui::{AnyElement, Context, Entity, Subscription, div, prelude::*, px};
 use std::sync::{atomic::{AtomicBool, Ordering}, Arc};
 
 const PANEL_W: f32 = crate::kit::theme::P_PANEL_LG;
-const PANEL_H: f32 = 420.0; // about its height, for keeping it in view
 const LIST_H: f32 = 224.0; // eight list rows
 /// The list shows at most this many of the app's plug-ins that match.
 const LIB_MAX: usize = 40;
@@ -581,7 +580,7 @@ impl Timeline {
                 .child(Push::new("process-cancel", if busy { "Cancel Render" } else { "Cancel" }).on_click(move |_, _, cx| { m1.update(cx, |t, cx| t.process_close(cx)).ok(); }))
                 .child(Push::new("process-ok", if busy { "Rendering…" } else { "Render" }).tone(Tone::Main).disabled(!ready)
                     .on_click(move |_, _, cx| { m3.update(cx, |t, cx| t.process_render(cx)).ok(); })));
-        Some(self.float_panel("process-panel", if edit.is_some() { "Edit Settings" } else { "Render with Plug-in" }, (PANEL_W, PANEL_H), room, |t, cx| t.process_close(cx), body, cx))
+        Some(self.float_panel("process-panel", if edit.is_some() { "Edit Settings" } else { "Render with Plug-in" }, PANEL_W, room, |t, cx| t.process_close(cx), body, cx))
     }
 }
 

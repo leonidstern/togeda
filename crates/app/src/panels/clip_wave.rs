@@ -755,7 +755,7 @@ fn paint(f: &Frame, b: Bounds<Pixels>, window: &mut Window, cx: &mut gpui::App) 
             }
         }
         // Peaks still loading (or no audio): the clip's color as it is, with the words, as the web drew it.
-        None => toggle::text(window, cx, if f.clip.blob.is_some() { "Loading audio…" } else { "No audio" }, ox + w * 0.5, oy + mid - 6.0, theme::T_SM, theme::c(theme::FG_2), TextAlign::Center, false),
+        None => toggle::text(window, cx, if f.clip.blob.is_some() { "Loading audio…" } else { "No audio" }, ox + w * 0.5, oy + mid - 6.0, theme::T_XS, theme::c(theme::FG_2), TextAlign::Center, false),
     }
     drop(peaks);
     // Fades: the part a fade quiets shaded, its curve as a line, handles on the top corners, a diamond in the middle.

@@ -185,7 +185,7 @@ impl VersionsPanel {
                 };
                 let cancel = Push::new("ver-cancel", "Cancel").on_click(cx.listener(|p, _, _, cx| { p.ask = None; cx.notify(); }));
                 let body = div().flex().flex_col().gap(theme::sp(2.5))
-                    .child(div().text_size(px(theme::T_SM)).text_color(theme::c(theme::FG_2)).child(message))
+                    .child(div().text_size(px(theme::T_XS)).text_color(theme::c(theme::FG_2)).child(message))
                     .child(div().flex().gap(theme::sp(2.)).justify_end().child(cancel)
                         .child(Push::new("ver-do", ok).tone(tone).on_click(cx.listener(|p, _, _, cx| p.confirmed(cx)))));
                 deferred(anchored().position(gpui::Point::default()).child(
@@ -292,7 +292,7 @@ impl Render for VersionsPanel {
             div().id(("version", i)).flex().flex_col().gap(theme::sp(1.)).px(theme::sp(2.)).py(theme::sp(2.)).rounded(px(theme::R2)).bg(theme::c(theme::FILL_2))
                 .when(on, |d| d.border_1().border_color(crate::kit::line::outline()))
                 .child(div().font_weight(FontWeight::MEDIUM).child(title))
-                .when(!line.is_empty(), |d| d.child(div().text_size(px(theme::T_SM)).text_color(theme::c(theme::FG_2)).child(line)))
+                .when(!line.is_empty(), |d| d.child(div().text_size(px(theme::T_XS)).text_color(theme::c(theme::FG_2)).child(line)))
                 .child(div().flex().flex_wrap().items_center().justify_end().gap(theme::sp(1.5))
                     .children(listen)
                     .child(Push::new(SharedString::from(format!("ver-preview-{}", v.id)), "Preview").small().info("Preview: hear and see this version without changing the project").disabled(on).on_click(cx.listener(move |p, _, _, cx| p.preview(&pid, cx))))
@@ -324,7 +324,7 @@ impl Render for VersionsPanel {
             .children(ask)
             .children(making.map(|m| div().flex_none().px(theme::sp(2.)).pt(theme::sp(2.)).text_size(px(theme::T_XS)).text_color(theme::c(theme::FG_2)).child(m)))
             .child(if empty {
-                div().flex_1().px(theme::sp(3.)).py(theme::sp(3.)).text_size(px(theme::T_SM)).text_color(theme::c(theme::FG_2))
+                div().flex_1().px(theme::sp(3.)).py(theme::sp(3.)).text_size(px(theme::T_XS)).text_color(theme::c(theme::FG_2))
                     .child("No versions yet. Save Version… saves the project under a name.").into_any_element()
             } else {
                 div().id("versions-list").flex().flex_col().gap(theme::sp(2.)).px(theme::sp(2.5)).pt(theme::sp(1.5)).pb(theme::sp(4.)).overflow_y_scroll().flex_1().children(rows).scroll_bar("versions-list").into_any_element()

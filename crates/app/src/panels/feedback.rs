@@ -72,7 +72,7 @@ pub struct FeedbackSheet {
 }
 impl EventEmitter<FeedbackEvent> for FeedbackSheet {}
 
-fn grey(s: impl Into<SharedString>) -> gpui::Div { div().text_size(px(theme::T_SM)).text_color(theme::c(theme::FG_2)).child(s.into()) }
+fn grey(s: impl Into<SharedString>) -> gpui::Div { div().text_size(px(theme::T_XS)).text_color(theme::c(theme::FG_2)).child(s.into()) }
 fn note(s: &'static str) -> gpui::Div { grey(s).pl(theme::sp(5.5)) }
 
 impl FeedbackSheet {

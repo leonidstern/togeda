@@ -253,7 +253,7 @@ impl Render for NotesEditor {
                 .children(rows)
                 .when(empty, |d| d.child(div().absolute().top_0().left_0().right_0().px(theme::sp(2.)).py(theme::sp(2.5)).text_color(theme::c(theme::FG_3)).child(HINT)))
                 .scroll_bar(format!("notes-{}", cx.entity_id()))) // its own scroll per window
-            .child(div().flex_none().text_size(px(theme::T_SM)).text_color(theme::c(theme::FG_2))
+            .child(div().flex_none().text_size(px(theme::T_XS)).text_color(theme::c(theme::FG_2))
                 .child("Everyone in the project sees this as you type. Stems exports put it in Session info.txt."))
     }
 }

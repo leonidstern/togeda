@@ -23,7 +23,7 @@ pub(super) fn paint_picture(window: &mut Window, cx: &mut App, p: &PictureOv, v:
     let lines: Vec<Option<pr::Part>> = p.lines.iter().map(|l| l.2).collect();
     let parts = pr::parts(HEADER_W, cut_w, &lines);
     let at = |k: pr::Part| parts.iter().find(|q| q.0 == k).map(|q| rect(ox + q.1, y + q.2, q.3, q.4));
-    draw_header::text_m(window, cx, "Picture", ox + pr::TEXT_X, y + pr::TOP + 2.0, T_SM, hex(theme::FG));
+    draw_header::text_m(window, cx, "Picture", ox + pr::TEXT_X, y + pr::TOP + 2.0, T_XS, hex(theme::FG));
     if let Some(b) = at(pr::Part::Cut) {
         window.paint_quad(quad(b, Corners::all(px(theme::R1)), hex(theme::FILL_3_SOLID), Edges::default(), transparent_black(), BorderStyle::default()));
         text(window, cx, &p.cut, f32::from(b.origin.x) + 6.0, f32::from(b.origin.y) + 1.0, T_XS, hex(theme::FG));
@@ -116,9 +116,9 @@ pub(super) fn paint_picture(window: &mut Window, cx: &mut App, p: &PictureOv, v:
             window.paint_quad(fill(rect(x, bottom - 6.0, 2.0, 6.0), hex(theme::WARNING)));
         }
         if let Some(t) = &p.text {
-            let lines = wrap_lines(window, t, T_SM, (x1 - x0 - 24.0).max(80.0), 2);
+            let lines = wrap_lines(window, t, T_XS, (x1 - x0 - 24.0).max(80.0), 2);
             for (k, l) in lines.iter().enumerate() {
-                text(window, cx, l, x0.max(lx) + 12.0, sy + sh / 2.0 - 9.0 * lines.len() as f32 + k as f32 * 18.0, T_SM, hex(theme::WHITE));
+                text(window, cx, l, x0.max(lx) + 12.0, sy + sh / 2.0 - 9.0 * lines.len() as f32 + k as f32 * 18.0, T_XS, hex(theme::WHITE));
             }
         }
     });

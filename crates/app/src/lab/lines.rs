@@ -45,7 +45,7 @@ fn paint(window: &mut Window, role: Role, x: f32, y: f32, w: f32, h: f32, k: f32
 
 fn row(name: &str, token: &str, role: Role) -> AnyElement {
     let words = div().w(theme::sp(60.)).flex_none().flex().flex_col()
-        .child(div().text_size(px(theme::T_SM)).text_color(theme::c(theme::FG)).child(name.to_string()))
+        .child(div().text_size(px(theme::T_XS)).text_color(theme::c(theme::FG)).child(name.to_string()))
         .child(div().text_size(px(theme::T_XS)).text_color(theme::c(theme::FG_3)).child(token.to_string()));
     let real = canvas(|_, _, _| (), move |b, _, window, _| paint(window, role, f32::from(b.origin.x), f32::from(b.origin.y), W, H, 1.0)).w(px(W)).h(px(H));
     let big = canvas(|_, _, _| (), move |b, _, window, _| {

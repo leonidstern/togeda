@@ -168,7 +168,7 @@ mod panel_tests {
 enum CF { Start, End, Length, LoopStart, LoopLen }
 const CF_ALL: [CF; 5] = [CF::Start, CF::End, CF::Length, CF::LoopStart, CF::LoopLen];
 /// The column's width (web 248).
-const SIDE_W: f32 = 248.0;
+const SIDE_W: f32 = crate::kit::theme::P_PANEL_SM;
 const LABEL_W: f32 = crate::kit::theme::P_LABEL;
 /// A slot in the row (pick 2): 3 cells of 28, the value's box at its right edge.
 const SLOT_W: f32 = crate::kit::theme::P_FIELD;
@@ -1378,7 +1378,7 @@ fn bind(me: gpui::WeakEntity<RollView>, f: fn(&mut RollView, &str)) -> impl Fn(&
 impl Render for RollView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let Some(d) = self.data(cx) else {
-            return div().size_full().bg(theme::c(theme::PAGE)).flex().items_center().justify_center().text_size(px(theme::T_SM)).text_color(theme::c(theme::FG_2)).child("Select a MIDI clip to edit its notes.").into_any_element();
+            return div().size_full().bg(theme::c(theme::PAGE)).flex().items_center().justify_center().text_size(px(theme::T_XS)).text_color(theme::c(theme::FG_2)).child("Select a MIDI clip to edit its notes.").into_any_element();
         };
         // notes a collaborator or Undo took out leave the selection
         let have: BTreeSet<&str> = d.notes.iter().map(|n| n.id.as_str()).collect();

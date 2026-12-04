@@ -279,6 +279,9 @@ follow, add one line here in the same PR.
   accent-pick; shade is scrim; text styles name, label, caption, body; motion fast, base, slow, pulse; layers float, pop,
   sheet; no knob-sm, knob-cell, field-lg, space group/pad-x. O_HOVER and T_NANO stay (pick 9: both in use). Add a token
   only when a screen needs it.
+  Type and panels (Leo 2026-12-04, "text size a)", "panels can be smaller", "do recs"): the app's text is 8 (names inside
+  piano-roll notes), 10, 11 and 13 (12 became 11, 15 became 13; sm/title/display are the web pages' only, ds-check);
+  panels are 240, 280, 340, 440 (the browser and side panels 280), and floating panels measure their own height.
 - Compact controls as in Live (Leo 2026-12-03, "shrink inputs like live", Live size on the card): fields, buttons,
   pickers and segments are 20 px (ctl; ctl-sm 16, ctl-xs 14) with 11 px words (small ones 10), set in design/tokens.json;
   the Clip View's labels and units match them.

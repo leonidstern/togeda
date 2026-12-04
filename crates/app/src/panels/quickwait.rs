@@ -81,9 +81,9 @@ impl Render for QuickWait {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let title = quick::still_line(self.left);
         let body = div().flex().flex_col().gap(theme::sp(3.))
-            .child(div().text_size(px(theme::T_SM)).text_color(theme::c(theme::FG_2)).child(quick::body(&self.what, &self.verb, self.left, self.waiting)))
-            .children(self.unsure.then(|| div().text_size(px(theme::T_SM)).text_color(theme::c(theme::FG_2)).child("Couldn't check the originals just now. Trying again.")))
-            .children(self.gave_up.then(|| div().text_size(px(theme::T_SM)).text_color(theme::c(theme::WARNING))
+            .child(div().text_size(px(theme::T_XS)).text_color(theme::c(theme::FG_2)).child(quick::body(&self.what, &self.verb, self.left, self.waiting)))
+            .children(self.unsure.then(|| div().text_size(px(theme::T_XS)).text_color(theme::c(theme::FG_2)).child("Couldn't check the originals just now. Trying again.")))
+            .children(self.gave_up.then(|| div().text_size(px(theme::T_XS)).text_color(theme::c(theme::WARNING))
                 .child(format!("Couldn't check the originals. Try again, or {} with the quick copies.", self.verb.to_lowercase()))))
             .child(div().flex().justify_end().gap(theme::sp(2.))
                 .child(Push::new("cancel", "Cancel").on_click(cx.listener(|_, _, _, cx| cx.emit(QuickEvent::Done(Choice::Cancel)))))

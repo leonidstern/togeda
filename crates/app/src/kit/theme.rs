@@ -416,9 +416,10 @@ pub const OKLCH: &[(&str, &str, &str)] = &[
     ("sel-time", "oklch(83.70% 0.0557 224.6)", ""),
     ("insert", "oklch(78.43% 0.1122 224.2)", ""),
 ];
-// Six sizes (design audit, Leo 2026-10-28), Regular and Medium only, and nano only for a name inside a drawn
-// piano-roll note (Leo 2026-12-03, "i dont see notes").
-pub const T_NANO: f32 = 7.0;
+// The app uses four sizes (Leo 2026-12-04, "text size a)"): 8 only for a name inside a drawn piano-roll note, 10
+// small words, 11 everything else, 13 titles and the big displays; Regular and Medium only. sm, title and display
+// stay only for the web pages (listen, review, waitlist); the app never reads them (ds-check).
+pub const T_NANO: f32 = 8.0;
 pub const T_MICRO: f32 = 10.0;
 pub const T_XS: f32 = 11.0;
 pub const T_SM: f32 = 12.0;
@@ -462,7 +463,7 @@ pub const O_HOVER: f32 = 0.9;
 pub const TS_NAME: TextStyle = TextStyle { size: T_XS, medium: true, lead: 13.0 };
 pub const TS_LABEL: TextStyle = TextStyle { size: T_XS, medium: false, lead: 13.0 };
 pub const TS_CAPTION: TextStyle = TextStyle { size: T_MICRO, medium: false, lead: 13.0 };
-pub const TS_BODY: TextStyle = TextStyle { size: T_SM, medium: false, lead: 16.0 };
+pub const TS_BODY: TextStyle = TextStyle { size: T_XS, medium: false, lead: 16.0 };
 
 // Spacing by purpose (S6, Leo 2026-12-04), px on the 2 px grid. GPUI: theme::SPACE_*.
 pub const SPACE_INLINE: f32 = 2.0;
@@ -472,17 +473,18 @@ pub const SPACE_SECTION: f32 = 16.0;
 pub const SPACE_ROW_Y: f32 = 2.0;
 pub const SPACE_PAD_PANEL: f32 = 10.0;
 
-// One control's own sizes (S7, S9, S12, Leo 2026-12-04), px. GPUI: theme::P_*.
+// One control's own sizes (S7, S9, S12, Leo 2026-12-04), px. GPUI: theme::P_*. Panels on four steps, smaller (Leo
+// 2026-12-04, "panels can be smaller", "do recs"): 240, 280, 340, 440; the browser and side panels are panel.
 pub const P_KNOB: f32 = 26.0;
 pub const P_KNOB_LG: f32 = 32.0;
 pub const P_KNOB_BOX: f32 = 28.0;
 pub const P_KNOB_COL: f32 = 56.0;
 pub const P_ICON: f32 = 16.0;
 pub const P_ICON_LG: f32 = 20.0;
-pub const P_PANEL_SM: f32 = 260.0;
-pub const P_PANEL: f32 = 300.0;
-pub const P_PANEL_LG: f32 = 380.0;
-pub const P_SHEET: f32 = 480.0;
+pub const P_PANEL_SM: f32 = 240.0;
+pub const P_PANEL: f32 = 280.0;
+pub const P_PANEL_LG: f32 = 340.0;
+pub const P_SHEET: f32 = 440.0;
 pub const P_LABEL: f32 = 64.0;
 pub const P_LABEL_LG: f32 = 112.0;
 pub const P_FIELD: f32 = 84.0;
@@ -566,9 +568,9 @@ pub fn load_fonts(cx: &mut App) {
 
 pub const H_ROW: f32 = H_CTL; // a one-line list row
 
-// Widths of the window's columns (the web's defaults).
-pub const W_BROWSER: f32 = 280.0;
-pub const W_SIDE: f32 = 300.0;
+// Widths of the window's columns: the browser and side panels on one panel step (Leo 2026-12-04, "do recs").
+pub const W_BROWSER: f32 = P_PANEL;
+pub const W_SIDE: f32 = P_PANEL;
 pub const W_HEADER: f32 = 260.0; // track headers
 
 // Corners: R1 and R2 above.

@@ -39,7 +39,7 @@ pub fn activator(window: &mut Window, cx: &mut App, b: Bounds<Pixels>, label: &s
     if disabled { bg.a = 0.6; }
     boxed(window, b, bg, None);
     let (x, y, w, h) = (f32::from(b.origin.x), f32::from(b.origin.y), f32::from(b.size.width), f32::from(b.size.height));
-    text(window, cx, label, x + w / 2.0, y + (h - theme::T_SM - 4.0) / 2.0, theme::T_SM, theme::c(fg), TextAlign::Center, true);
+    text(window, cx, label, x + w / 2.0, y + (h - theme::T_XS - 4.0) / 2.0, theme::T_XS, theme::c(fg), TextAlign::Center, true);
 }
 
 /// S: soloed (for me) or not; `safe` draws Solo Safe's ring.

@@ -21,11 +21,13 @@
   --font-sans: Inter, sans-serif;
 
   /* tokens.json: begin (made by design/tokens.mjs, don't edit by hand) */
-  /* Six sizes (design audit, Leo 2026-10-28), Regular and Medium only, and nano
-     only for a name inside a drawn piano-roll note (Leo 2026-12-03, "i dont see
-     notes"). */
+  /* The app uses four sizes (Leo 2026-12-04, "text size a)"): 8 only for a name
+     inside a drawn piano-roll note, 10 small words, 11 everything else, 13
+     titles and the big displays; Regular and Medium only. sm, title and display
+     stay only for the web pages (listen, review, waitlist); the app never reads
+     them (ds-check). */
   --text-*: initial;
-  --text-nano: 7px;
+  --text-nano: 8px;
   --text-micro: 10px;
   --text-xs: 11px;
   --text-sm: 12px;
@@ -80,17 +82,19 @@
   --opacity-hover: 0.9;
 
   /* One control's own sizes (S7, S9, S12, Leo 2026-12-04), px. GPUI:
-     theme::P_*. */
+     theme::P_*. Panels on four steps, smaller (Leo 2026-12-04, "panels can be
+     smaller", "do recs"): 240, 280, 340, 440; the browser and side panels are
+     panel. */
   --size-knob: 26px;
   --size-knob-lg: 32px;
   --size-knob-box: 28px;
   --size-knob-col: 56px;
   --size-icon: 16px;
   --size-icon-lg: 20px;
-  --size-panel-sm: 260px;
-  --size-panel: 300px;
-  --size-panel-lg: 380px;
-  --size-sheet: 480px;
+  --size-panel-sm: 240px;
+  --size-panel: 280px;
+  --size-panel-lg: 340px;
+  --size-sheet: 440px;
   --size-label: 64px;
   --size-label-lg: 112px;
   --size-field: 84px;
@@ -127,7 +131,7 @@
   --text-style-name: 500 11px/13px;
   --text-style-label: 400 11px/13px;
   --text-style-caption: 400 10px/13px;
-  --text-style-body: 400 12px/16px;
+  --text-style-body: 400 11px/16px;
 
   /* Every color is oklch(L% C H) (Leo 2026-12-03, OKLCH and P3 page):
      design/oklch.mjs turns it into the sRGB hex the web uses and into Display

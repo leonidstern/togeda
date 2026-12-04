@@ -17,7 +17,7 @@ use project::edit::ClipFields;
 use project::types::{Clip, Warp};
 use std::sync::Arc;
 
-const WARP_W: f32 = 232.0; // the warp column (web 212)
+const WARP_W: f32 = crate::kit::theme::P_PANEL_SM; // the warp column
 const FX_W: f32 = crate::kit::theme::P_PANEL_SM;
 const LABEL_W: f32 = crate::kit::theme::P_LABEL;
 const FIELD_W: f32 = crate::kit::theme::P_FIELD;

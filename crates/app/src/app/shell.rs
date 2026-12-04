@@ -1072,7 +1072,7 @@ impl Shell {
             }
         }
         Some(div().id("missing-bar").role(gpui::Role::Status).flex_none().flex().flex_col().gap(theme::sp(1.5)).px(theme::sp(3.)).py(theme::sp(1.5))
-            .bg(theme::c(theme::FILL_2)).border_b_1().border_color(crate::kit::line::edge_color()).text_size(px(theme::T_SM)).text_color(theme::c(theme::FG))
+            .bg(theme::c(theme::FILL_2)).border_b_1().border_color(crate::kit::line::edge_color()).text_size(px(theme::T_XS)).text_color(theme::c(theme::FG))
             .child(div().flex().flex_wrap().items_center().gap(theme::sp(2.5))
                 .child(div().flex_1().min_w_0().child(editor_core::missing::bar_words(&list)))
                 .child(crate::kit::Push::new("missing-list", if self.missing_list { "Hide List" } else { "Show List" }).small()
@@ -1355,7 +1355,7 @@ impl Render for Shell {
                                 (Some(r), _) => r.into_any_element(),
                                 (None, Some(v)) => v.into_any_element(),
                                 (None, None) if show_clip => div().size_full().bg(theme::c(theme::PAGE)).flex().items_center().justify_center()
-                                    .text_size(px(theme::T_SM)).text_color(theme::c(theme::FG_2)).child("Select a clip to see its details.").into_any_element(),
+                                    .text_size(px(theme::T_XS)).text_color(theme::c(theme::FG_2)).child("Select a clip to see its details.").into_any_element(),
                                 (None, None) => devices.cached(kept()).into_any_element(),
                             }))
                             // Dock in Detail View (Picture.tsx PictureDock): the picture right of the clip or track, at its shape.
@@ -1464,7 +1464,7 @@ fn update_bar(cx: &App) -> Option<gpui::AnyElement> {
     cx.try_global::<UpdateReady>()?;
     Some(div().id("update-bar").role(gpui::Role::Status).flex().flex_none().items_center().gap(theme::sp(2.5)).min_h(px(theme::H_BAR)).px(theme::sp(3.)).py(theme::sp(1.))
         .bg(theme::c(theme::FILL_2)).border_b_1().border_color(crate::kit::line::edge_color())
-        .text_size(px(theme::T_SM)).text_color(theme::c(theme::FG))
+        .text_size(px(theme::T_XS)).text_color(theme::c(theme::FG))
         .child(div().flex_1().min_w_0().child("New version is ready"))
         .child(crate::kit::Push::new("update-restart", "Restart").small().tone(crate::kit::Tone::Main)
             .on_click(|_, _, _cx| {

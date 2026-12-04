@@ -89,7 +89,7 @@ fn header(p: &P, w: &mut Window, cx: &mut App, y: f32, h: f32, name: &str, color
     let (sx, sy, sw) = editor_core::header::STRIP;
     p.block(w, TX, y, HW, h, bg);
     p.soft_box(w, TX + sx, y + sy, sw, h - 2.0 * sy, color);
-    p.text(w, cx, name, TX + editor_core::header::BODY_X + 4.0, y + editor_core::header::NAME_DY.0, theme::T_SM, theme::c(theme::FG)); // ds-ok: the name's inset
+    p.text(w, cx, name, TX + editor_core::header::BODY_X + 4.0, y + editor_core::header::NAME_DY.0, theme::T_XS, theme::c(theme::FG)); // ds-ok: the name's inset
 }
 
 /// The whole made-up window, with `deb` debossed (None: as now).
@@ -100,7 +100,7 @@ fn scene(p: &P, deb: Option<L>, w: &mut Window, cx: &mut App) {
     // The browser (panels/browser.rs): fill-1, a black line down its right edge (shell.rs).
     p.block(w, 0.0, TY, TX, SCENE_H - TY, theme::c(theme::FILL_1_SOLID));
     for (k, s) in ["Sounds", "Drums", "Bass", "Keys", "Vocals"].iter().enumerate() {
-        p.text(w, cx, s, theme::H_CTL * 0.5, TY + theme::H_CTL * (k as f32 + 0.25), theme::T_SM, theme::c(if k == 0 { theme::FG_2 } else { theme::FG })); // ds-ok: one list row each
+        p.text(w, cx, s, theme::H_CTL * 0.5, TY + theme::H_CTL * (k as f32 + 0.25), theme::T_XS, theme::c(if k == 0 { theme::FG_2 } else { theme::FG })); // ds-ok: one list row each
     }
 
     // The ruler (draw.rs): the corner over the headers fill-1, over the lanes the sections, the bar numbers and the play strip.
@@ -113,7 +113,7 @@ fn scene(p: &P, deb: Option<L>, w: &mut Window, cx: &mut App) {
     let mut n = 1;
     while x < SCENE_W {
         p.block(w, x, ruler_y + be, 1.0, theme::H_RULER - be, theme::c(theme::FILL_2_SOLID));
-        p.text(w, cx, &n.to_string(), x + 4.0, ruler_y + mk + 3.0, theme::T_SM, theme::c(theme::RULER_TEXT)); // ds-ok: the number's inset
+        p.text(w, cx, &n.to_string(), x + 4.0, ruler_y + mk + 3.0, theme::T_XS, theme::c(theme::RULER_TEXT)); // ds-ok: the number's inset
         x += BAR;
         n += 1;
     }
@@ -151,9 +151,9 @@ fn scene(p: &P, deb: Option<L>, w: &mut Window, cx: &mut App) {
     let seg_w = theme::H_TRACK * 1.75; // ds-ok: "Clip | Track"
     p.soft_box(w, TX + 12.0, seg_y, seg_w, theme::H_CTL_SM, theme::c(theme::FILL_2_TWICE_SOLID)); // ds-ok: px-3
     p.soft_box(w, TX + 14.0, seg_y + 2.0, seg_w / 2.0 - 2.0, theme::H_CTL_SM - 4.0, theme::c(theme::FILL_4_SOLID)); // ds-ok: the chosen half, 2 pt in
-    p.text(w, cx, "Clip", TX + 30.0, seg_y + 4.0, theme::T_SM, theme::c(theme::FG)); // ds-ok: centered in its half
-    p.text(w, cx, "Track", TX + 12.0 + seg_w / 2.0 + 12.0, seg_y + 4.0, theme::T_SM, theme::c(theme::FG)); // ds-ok: centered in its half
-    p.text(w, cx, "Bass line", TX + 12.0 + seg_w + 16.0, seg_y + 4.0, theme::T_SM, theme::c(theme::FG_2)); // ds-ok: gap-3
+    p.text(w, cx, "Clip", TX + 30.0, seg_y + 4.0, theme::T_XS, theme::c(theme::FG)); // ds-ok: centered in its half
+    p.text(w, cx, "Track", TX + 12.0 + seg_w / 2.0 + 12.0, seg_y + 4.0, theme::T_XS, theme::c(theme::FG)); // ds-ok: centered in its half
+    p.text(w, cx, "Bass line", TX + 12.0 + seg_w + 16.0, seg_y + 4.0, theme::T_XS, theme::c(theme::FG_2)); // ds-ok: gap-3
 
     // The piano roll (roll/paint.rs): its ruler fill-1 with a black foot, the keys on the page grey, the grid sunk
     // outside the clip, the keys' column edge black.
@@ -182,7 +182,7 @@ fn scene(p: &P, deb: Option<L>, w: &mut Window, cx: &mut App) {
     p.block(w, 0.0, 0.0, SCENE_W, TY, theme::c(theme::FILL_2_SOLID));
     p.text(w, cx, "Demo project", 12.0, TY * 0.5 - 9.0, theme::T_BASE, theme::c(theme::FG)); // ds-ok: px-3, centered
     p.soft_box(w, theme::W_BROWSER * 0.5, (TY - theme::H_CTL) / 2.0, theme::H_TRACK, theme::H_CTL, theme::c(theme::FILL_3_SOLID)); // ds-ok: the Snap button
-    p.text(w, cx, "Bar ▾", theme::W_BROWSER * 0.5 + 12.0, TY * 0.5 - 8.0, theme::T_SM, theme::c(theme::FG)); // ds-ok: its words
+    p.text(w, cx, "Bar ▾", theme::W_BROWSER * 0.5 + 12.0, TY * 0.5 - 8.0, theme::T_XS, theme::c(theme::FG)); // ds-ok: its words
     p.hline(w, 0.0, TY - 1.0, SCENE_W, on(L::Toolbar));
 }
 

@@ -444,7 +444,7 @@ fn video_card(song: &Song, o: &ExportOpts, range: Option<(f64, f64)>) -> gpui::D
         }
         _ => {}
     }
-    let mut grid = div().flex().flex_col().gap(theme::sp(1.)).px(theme::sp(2.)).py(theme::sp(1.5)).mt(theme::sp(0.5)).rounded(px(theme::R1)).bg(theme::c(theme::FILL_1)).text_size(px(theme::T_SM)); // P-g: a fill-1 row as the files'
+    let mut grid = div().flex().flex_col().gap(theme::sp(1.)).px(theme::sp(2.)).py(theme::sp(1.5)).mt(theme::sp(0.5)).rounded(px(theme::R1)).bg(theme::c(theme::FILL_1)).text_size(px(theme::T_XS)); // P-g: a fill-1 row as the files'
     for (k, v) in rows {
         grid = grid.child(div().flex().gap(theme::sp(2.)).child(div().w(theme::sp(16.)).flex_none().text_color(theme::c(theme::FG_2)).child(k)).child(div().flex_1().min_w_0().child(v)));
     }
@@ -507,7 +507,7 @@ impl Render for ExportSheet {
             let line = editor_core::export::range_line(&song, range_v, span, looped.is_some(), self.has_selection);
             left = left.child(sheet::field_row("Range", lw, seg, (o.range != Range::Bars).then_some(line.clone())));
             if o.range == Range::Bars {
-                left = left.child(div().pl(px(lw + 10.)).flex().items_center().gap(theme::sp(1.5)).text_size(px(theme::T_SM)).text_color(theme::c(theme::FG_2))
+                left = left.child(div().pl(px(lw + 10.)).flex().items_center().gap(theme::sp(1.5)).text_size(px(theme::T_XS)).text_color(theme::c(theme::FG_2))
                     .child("Bars").child(div().w(theme::sp(14.)).child(self.bar_fields.0.clone()))
                     .child("to").child(div().w(theme::sp(14.)).child(self.bar_fields.1.clone()))
                     .child(line));
@@ -587,7 +587,7 @@ impl Render for ExportSheet {
         let file_row = |name: String, meta: String, line: Option<String>| {
             div().flex().flex_col().px(theme::sp(2.)).py(theme::sp(1.)).mt(theme::sp(0.5)).rounded(px(theme::R1)).bg(theme::c(theme::FILL_1))
                 .child(div().flex().items_center().gap(theme::sp(2.))
-                    .child(div().flex_1().min_w_0().text_size(px(theme::T_SM)).child(name))
+                    .child(div().flex_1().min_w_0().text_size(px(theme::T_XS)).child(name))
                     .child(div().flex_none().whitespace_nowrap().text_size(px(theme::T_XS)).text_color(theme::c(theme::FG_3)).child(meta)))
                 .when_some(line, |d, l| d.child(div().text_size(px(theme::T_XS)).text_color(theme::c(theme::FG_3)).child(l)))
         };
@@ -651,7 +651,7 @@ impl Render for ExportSheet {
             if video { files = files.child(video_card(&song, &o, share_range)); }
         }
         let right = div().flex().flex_col().gap(theme::sp(1.5)).flex_1().min_w_0()
-            .child(div().text_size(px(theme::T_SM)).text_color(theme::c(theme::FG_2)).child("File name"))
+            .child(div().text_size(px(theme::T_XS)).text_color(theme::c(theme::FG_2)).child("File name"))
             .child(self.name.clone())
             .child(files.scroll_bar(format!("export-files-{}", cx.entity_id())))
             .when(stems, |d| d.child(div().text_size(px(theme::T_XS)).text_color(theme::c(theme::FG_3)).child(if song.notes.trim().is_empty() {

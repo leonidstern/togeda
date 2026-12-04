@@ -34,16 +34,16 @@ fn paint_ruler(n: Num, b: Bounds<Pixels>, window: &mut Window, cx: &mut gpui::Ap
             Num::Now => {
                 window.paint_quad(fill(r(x, foot - 8.0, 1.0, 8.0), tick));
                 window.paint_quad(fill(r(x, foot - 8.0, 3.0, 1.0), tick));
-                crate::app::lab_text(window, cx, &label, x + 5.0, foot - 15.0, theme::T_SM, ink);
+                crate::app::lab_text(window, cx, &label, x + 5.0, foot - 15.0, theme::T_XS, ink);
             }
             Num::Line => {
                 window.paint_quad(fill(r(x, y0, 1.0, NUM), tick));
-                crate::app::lab_text(window, cx, &label, x + 4.0, foot - 16.0, theme::T_SM, ink);
+                crate::app::lab_text(window, cx, &label, x + 4.0, foot - 16.0, theme::T_XS, ink);
             }
-            Num::Bare => crate::app::lab_text(window, cx, &label, x + 3.0, foot - 16.0, theme::T_SM, ink),
+            Num::Bare => crate::app::lab_text(window, cx, &label, x + 3.0, foot - 16.0, theme::T_XS, ink),
             Num::Foot => {
                 window.paint_quad(fill(r(x, foot - 4.0, 1.0, 4.0), tick));
-                crate::app::lab_text(window, cx, &label, x + 3.0, foot - 17.0, theme::T_SM, ink);
+                crate::app::lab_text(window, cx, &label, x + 3.0, foot - 17.0, theme::T_XS, ink);
             }
             Num::Small => {
                 window.paint_quad(fill(r(x, foot - 6.0, 1.0, 6.0), tick));
@@ -52,7 +52,7 @@ fn paint_ruler(n: Num, b: Bounds<Pixels>, window: &mut Window, cx: &mut gpui::Ap
             Num::Phrase => {
                 let strong = bar % 4 == 1;
                 window.paint_quad(fill(r(x, if strong { y0 } else { foot - 5.0 }, 1.0, if strong { NUM } else { 5.0 }), tick));
-                crate::app::lab_text(window, cx, &label, x + 4.0, foot - 16.0, theme::T_SM, if strong { ink } else { theme::c(theme::FG_3) });
+                crate::app::lab_text(window, cx, &label, x + 4.0, foot - 16.0, theme::T_XS, if strong { ink } else { theme::c(theme::FG_3) });
             }
         }
         bar += 1;

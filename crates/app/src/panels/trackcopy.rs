@@ -60,7 +60,7 @@ impl Render for TrackPickSheet {
                 })))
                 .child(div().text_size(px(theme::T_XS)).text_color(theme::c(theme::FG_3)).child(r.info.clone())));
         }
-        if self.rows.is_empty() { list = list.child(div().text_size(px(theme::T_SM)).text_color(theme::c(theme::FG_2)).child("It has no audio tracks.")); }
+        if self.rows.is_empty() { list = list.child(div().text_size(px(theme::T_XS)).text_color(theme::c(theme::FG_2)).child("It has no audio tracks.")); }
         let view = cx.entity().downgrade();
         let place = Seg::new("place", if self.place == Place::Time { "time" } else { "insert" }).fill()
             .item("time", "At Their Time").item("insert", "At the Insert Line")
@@ -80,7 +80,7 @@ impl Render for TrackPickSheet {
                     .child(div().text_size(px(theme::T_XS)).text_color(theme::c(theme::FG_2)).child(if back {
                         "They come back at their own time as new tracks. A track that is still here comes back beside it with the version's name."
                     } else { "Sends go to returns with the same name here (up to 4). The audio is copied into this project's folder." }))
-                    .when(!self.error.is_empty(), |d| d.child(div().text_size(px(theme::T_SM)).text_color(theme::c(theme::DANGER)).child(self.error.clone())))
+                    .when(!self.error.is_empty(), |d| d.child(div().text_size(px(theme::T_XS)).text_color(theme::c(theme::DANGER)).child(self.error.clone())))
                     .child(div().flex().items_center().gap(theme::sp(2.))
                         .child(div().flex_1())
                         .child(Push::new("cancel", "Cancel").on_click(cx.listener(|_, _, _, cx| cx.emit(PickEvent::Cancel))))
@@ -142,7 +142,7 @@ impl Render for SaveSheet {
                     view.update(cx, |s, cx| { s.only_range = on; cx.notify(); }).ok();
                 })))
                 .child(div().text_size(px(theme::T_XS)).text_color(theme::c(theme::FG_2)).child(format!("{} It becomes a project of its own, with its own copy of the audio.", self.plan.summary)))
-                .when(!self.error.is_empty(), |d| d.child(div().text_size(px(theme::T_SM)).text_color(theme::c(theme::DANGER)).child(self.error.clone())))
+                .when(!self.error.is_empty(), |d| d.child(div().text_size(px(theme::T_XS)).text_color(theme::c(theme::DANGER)).child(self.error.clone())))
                 .child(div().flex().items_center().gap(theme::sp(2.))
                     .child(div().flex_1())
                     .child(Push::new("cancel", "Cancel").on_click(cx.listener(|_, _, _, cx| cx.emit(SaveEvent::Cancel))))

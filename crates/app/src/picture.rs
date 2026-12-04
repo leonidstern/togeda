@@ -449,14 +449,14 @@ impl Render for PictureView {
         let ov = self.person.overlay.clone();
         if ov.on {
             let h = f32::from(self.frame.get().size.height);
-            let size = if h > 40.0 { (h * ov.size.pct() / 100.0).max(theme::T_SM) } else { theme::T_BASE };
+            let size = if h > 40.0 { (h * ov.size.pct() / 100.0).max(theme::T_XS) } else { theme::T_BASE };
             let mut badge = div().absolute().left(theme::sp(2.)).px(theme::sp(1.5)).py(theme::sp(0.5)).rounded(px(theme::R2))
                 .bg(theme::ca(theme::EDGE, (ov.box_pct / 100.0) as f32)).text_color(theme::c(theme::WHITE)).text_size(px(size)).font_weight(FontWeight::MEDIUM).child(tc); // ds-ok: the timecode box over the picture, a fill
             badge = if ov.top { badge.top(theme::sp(2.)) } else { badge.bottom(theme::sp(2.)) };
             frame = frame.child(badge);
         }
         if let Some(e) = self.model.error() {
-            frame = frame.child(div().absolute().top(theme::sp(2.)).left(theme::sp(2.)).text_color(theme::c(theme::WARNING)).text_size(px(theme::T_SM)).child(SharedString::from(e)));
+            frame = frame.child(div().absolute().top(theme::sp(2.)).left(theme::sp(2.)).text_color(theme::c(theme::WARNING)).text_size(px(theme::T_XS)).child(SharedString::from(e)));
         }
 
         // The title bar (Picture.tsx PictureWindow / PictureDock): Picture and the sync chip, which drag the window;

@@ -25,8 +25,8 @@ fn kind_word(k: Kind) -> &'static str {
 
 fn row(i: usize, c: &Change) -> impl IntoElement {
     div().id(("conform-row", i)).flex().gap(theme::sp(2.5)).items_start()
-        .child(div().w(theme::sp(14.)).flex_none().text_size(px(theme::T_SM)).text_color(theme::c(theme::FG_2)).child(kind_word(c.kind)))
-        .child(div().flex_1().text_size(px(theme::T_SM)).child(SharedString::from(c.text.clone())))
+        .child(div().w(theme::sp(14.)).flex_none().text_size(px(theme::T_XS)).text_color(theme::c(theme::FG_2)).child(kind_word(c.kind)))
+        .child(div().flex_1().text_size(px(theme::T_XS)).child(SharedString::from(c.text.clone())))
 }
 
 impl Focusable for ConformSheet { fn focus_handle(&self, _: &gpui::App) -> FocusHandle { self.focus.clone() } }
@@ -38,10 +38,10 @@ impl Render for ConformSheet {
             .p(theme::sp(2.5)).rounded(px(theme::R2)).bg(theme::c(theme::PAGE))
             .children(r.changes.iter().enumerate().map(|(i, c)| row(i, c))).scroll_bar("conform-changes");
         let body = div().flex().flex_col().gap(theme::sp(2.5))
-            .child(div().text_size(px(theme::T_SM)).text_color(theme::c(theme::FG_2)).child(SharedString::from(format!("What changed from {} to {}:", r.from_label, r.to_label))))
+            .child(div().text_size(px(theme::T_XS)).text_color(theme::c(theme::FG_2)).child(SharedString::from(format!("What changed from {} to {}:", r.from_label, r.to_label))))
             .child(list)
-            .child(div().text_size(px(theme::T_SM)).text_color(theme::c(theme::FG_2)).child("Conform moves every clip, automation point, section and comment with the picture it was on. Taken-out picture takes its sound with it, new picture gets silence, and moved shots take theirs along. One Undo puts everything back."))
-            .when_some(self.error.clone(), |d, e| d.child(div().text_size(px(theme::T_SM)).text_color(theme::c(theme::DANGER)).child(SharedString::from(e))))
+            .child(div().text_size(px(theme::T_XS)).text_color(theme::c(theme::FG_2)).child("Conform moves every clip, automation point, section and comment with the picture it was on. Taken-out picture takes its sound with it, new picture gets silence, and moved shots take theirs along. One Undo puts everything back."))
+            .when_some(self.error.clone(), |d, e| d.child(div().text_size(px(theme::T_XS)).text_color(theme::c(theme::DANGER)).child(SharedString::from(e))))
             .child(div().flex().justify_end().gap(theme::sp(2.))
                 .child(Push::new("conform-cancel", "Cancel").on_click(cx.listener(|_, _, _, cx| cx.emit(ConformEvent::Close))))
                 .child(Push::new("conform-ok", "Conform").tone(Tone::Main).on_click(cx.listener(|_, _, _, cx| cx.emit(ConformEvent::Conform)))));

@@ -71,7 +71,7 @@ impl Render for TabRow {
             .bg(theme::c(theme::SUNK))
             .border_b_1()
             .border_color(crate::kit::line::edge_color())
-            .text_size(px(theme::T_SM))
+            .text_size(px(theme::T_XS))
             .text_color(theme::c(theme::FG_2))
             // More tabs than fit scroll sideways; + and the empty title bar stay in view.
             .child(div().id("tab-list").flex().items_stretch().min_w_0().flex_shrink(1.).overflow_x_scroll().children(self.tabs.iter().enumerate().map(|(i, t)| {
@@ -128,7 +128,7 @@ impl Render for TabRow {
                     .items_center()
                     .justify_center()
                     .w(px(HEIGHT))
-                    .text_size(px(theme::T_TITLE))
+                    .text_size(px(theme::T_BASE))
                     .text_color(theme::c(theme::FG_2))
                     .hover(|s| s.bg(theme::c(theme::FILL_1)).text_color(theme::c(theme::FG)))
                     .child("+")
