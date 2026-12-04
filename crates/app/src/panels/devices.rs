@@ -44,6 +44,8 @@ pub const HEIGHT: f32 = 304.0; // Detail View: a fixed 304 px (Leo 2026-10-28)
 const PICKER_W: f32 = crate::kit::theme::P_PANEL_SM;
 const POP_H: f32 = 260.0; // ds-ok: the web's picker pop-up (Inserts.tsx h-[260px])
 const ADD_W: f32 = 180.0; // ds-ok: the web's Add Plug-in card
+/// Room left over in pick 9's guess (the views column, borders): a chain this close to the edge is measured unseen.
+const FIT_SLACK: f32 = 160.0; // ds-ok: a margin in a width guess, not drawn
 /// The picker lists at most this many plug-ins that match.
 const LIST_MAX: usize = 60;
 /// A card shows this many knobs when Configure picked none (two rows of four, TrackView.tsx KNOBS).
@@ -296,6 +298,8 @@ pub struct DevicePanel {
     pub(super) fit_pending: bool,
     pub(super) fit_drawn: bool,
     pub(super) widths: Vec<(String, f32, bool)>,
+    /// The cards' widths summed as they are built this frame (pick 9's guess at whether the chain fits).
+    pub(super) row_w: f32,
     /// Cards showing the Auto look (by slot key): only turns there teach what you use.
     pub(super) auto_cards: std::collections::HashSet<String>,
     /// What this person turns on Auto cards (prefs `cardUse`): plug-in key → parameter id → turns.
@@ -354,7 +358,7 @@ impl DevicePanel {
         subs.push(surf.subscribe(cx));
         let sel_track = doc.read(cx).selected_track.clone();
         DevicePanel { configuring: None, doc, lib: None, focus: cx.focus_handle(), sel: vec![], sel_track, menu: None, pick: None, pop_at: None, search, query: String::new(), naming: None, scroll: gpui::ScrollHandle::new(), reveal: false, live: None, asked: Default::default(), asked_on: None, knob: None, mix: None, presets, surf, kit: Default::default(), focus_search: false, bands: Default::default(), looks: Default::default(), dev_info: Default::default(), mod_map: None, colls: Default::default(), blank: None,
-            shown: None, room: Default::default(), thin: Default::default(), thin_search: Default::default(), ab_menu: Default::default(), held_shown: None, seq_lane: Default::default(), step_shown: None, claude: Default::default(), view: crate::prefs::get("cardView").and_then(|v| v.as_str().map(editor_core::look::View::from_code)).unwrap_or_default(), ab: Default::default(), ranks: Default::default(), rank_track: None, fit_track: None, fit: Default::default(), fit_pending: false, fit_drawn: false, widths: vec![], auto_cards: Default::default(),
+            shown: None, room: Default::default(), thin: Default::default(), thin_search: Default::default(), ab_menu: Default::default(), held_shown: None, seq_lane: Default::default(), step_shown: None, claude: Default::default(), view: crate::prefs::get("cardView").and_then(|v| v.as_str().map(editor_core::look::View::from_code)).unwrap_or_default(), ab: Default::default(), ranks: Default::default(), rank_track: None, fit_track: None, fit: Default::default(), fit_pending: false, fit_drawn: false, widths: vec![], row_w: 0.0, auto_cards: Default::default(),
             used: crate::prefs::get("cardUse").and_then(|v| serde_json::from_value(v).ok()).unwrap_or_default(), building: None, _subs: subs }
     }
     /// The app's plug-ins, for the picker (without one, Add Plug-in says none are listed).
@@ -1435,6 +1439,7 @@ impl Render for DevicePanel {
             self.fit_now();
         }
         self.widths.clear();
+        self.row_w = 0.0;
         let cards = cards(&t);
         let mut row: Vec<gpui::AnyElement> = vec![];
         // Settle a finished run before anything draws, so the chat beside its device shows it ended.
@@ -1505,7 +1510,14 @@ impl Render for DevicePanel {
             .bg(theme::c(theme::WARNING_WASH)).text_size(px(theme::T_XS)).text_color(theme::c(theme::WARNING))
             .child(crate::kit::icon::glyph(crate::kit::icon::Icon::Info, theme::ICON).text_color(theme::c(theme::WARNING))).child(n));
         if std::mem::take(&mut self.reveal) { self.scroll.scroll_to_item(banner.is_some() as usize + group.is_some() as usize); }
-        let fitting = self.fit_pending && matches!(self.view, editor_core::look::View::Graphic | editor_core::look::View::Detailed);
+        // Drawn unseen only when narrowing could change it: a card that can narrow, and a row that may not fit the
+        // panel as it last was (Leo 2026-12-04, "when select track … i see flicker with track plugin": every track
+        // switch blanked the plug-ins for a frame or more, an empty chain's Add Plug-in too).
+        let can_narrow = self.widths.iter().any(|(_, save, can)| *can && *save > 0.5);
+        let room = f32::from(self.scroll.bounds().size.width);
+        let gaps = (cards.len() as f32 + 3.0) * f32::from(theme::sp(2.));
+        let fits = room > 0.0 && self.row_w + ADD_W + gaps + FIT_SLACK <= room;
+        let fitting = self.fit_pending && matches!(self.view, editor_core::look::View::Graphic | editor_core::look::View::Detailed) && can_narrow && !fits;
         if fitting {
             self.fit_drawn = true;
             cx.on_next_frame(window, |_, _, cx| cx.notify());
@@ -1635,6 +1647,10 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let file = editor_core::fixture::make_project(dir.path(), "Graphic").unwrap().togeda;
         let doc = cx.new(|_| super::super::Doc::open(&file, "anna").unwrap());
+        // Its own prefs folder: picking Detailed below is kept in prefs (`cardView`), never this Mac's real ones.
+        let _g = crate::commands::PREFS_TEST.lock().unwrap_or_else(|e| e.into_inner());
+        let dir = tempfile::tempdir().unwrap();
+        unsafe { std::env::set_var("DAW_BRIDGE_DATA", dir.path()); }
         let track = doc.read_with(cx, |d, _| d.song.tracks.iter().find(|t| t.kind == "audio").map(|t| t.id.clone()).unwrap());
         let t2 = track.clone();
         doc.update(cx, |d, cx| { d.write("Add Plug-in", cx, |e| {

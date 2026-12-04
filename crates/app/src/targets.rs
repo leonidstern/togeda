@@ -25,11 +25,78 @@ thread_local! {
     static DRAWN: RefCell<Vec<Target>> = const { RefCell::new(Vec::new()) };
 }
 
+thread_local! {
+    /// Panels that take the mouse over what is drawn before them (the Chat and History, the picture window): their box
+    /// and the targets drawn under them, from the end of the panel's last drawing (a frame may be drawn in two
+    /// passes; a cached panel notes its own parts only once) to its start.
+    static COVERS: RefCell<Vec<((f32, f32, f32, f32), usize, usize)>> = const { RefCell::new(Vec::new()) };
+    static COVER_END: Cell<usize> = const { Cell::new(0) };
+}
+
+/// A child of a panel that `occlude`s: what was drawn before it under its box can't be pressed (a press lands on the
+/// panel), so `shots` leaves those out (monkey 2026-12-04: a send knob under History was "dragged" and the press
+/// undid every step from History's list). Paints nothing; only while recording.
+pub fn cover() -> gpui::AnyElement { cover_from(false) }
+
+/// `cover` for a layer over the whole window (a sheet: Export, Settings…): everything drawn before it is under it,
+/// the panels' parts too (monkey 2026-12-04: the mixer's switches under Export read as overlapping its pop-ups).
+pub fn cover_all() -> gpui::AnyElement { cover_from(true) }
+
+fn cover_from(all: bool) -> gpui::AnyElement {
+    use gpui::{IntoElement, Styled};
+    if !recording() { return gpui::Empty.into_any_element(); }
+    gpui::canvas(move |b: Bounds<Pixels>, _, _| {
+        let n = DRAWN.with(|d| d.borrow().len());
+        let from = if all { 0 } else { COVER_END.with(|e| e.get()).min(n) };
+        COVERS.with(|c| c.borrow_mut().push(((b.origin.x.into(), b.origin.y.into(), b.size.width.into(), b.size.height.into()), from, n)));
+    }, |_, _, _, _| {}).absolute().top_0().left_0().size_full().into_any_element()
+}
+
+/// The panel's last child, after `cover`: where its own parts end.
+pub fn cover_end() -> gpui::AnyElement {
+    use gpui::{IntoElement, Styled};
+    if !recording() { return gpui::Empty.into_any_element(); }
+    gpui::canvas(move |_, _, _| { let n = DRAWN.with(|d| d.borrow().len()); COVER_END.with(|e| e.set(n)); }, |_, _, _, _| {})
+        .absolute().top_0().left_0().size_0().into_any_element()
+}
+
+/// What was drawn, without what a later panel covers.
+pub fn uncovered() -> Vec<Target> {
+    let all = drawn();
+    let covers = COVERS.with(|c| c.borrow().clone());
+    all.into_iter().enumerate().filter(|(i, t)| {
+        let (cx, cy) = t.center();
+        !covers.iter().any(|&((x, y, w, h), from, n)| *i >= from && *i < n && cx >= x && cx <= x + w && cy >= y && cy <= y + h)
+    }).map(|(_, t)| t).collect()
+}
+
+thread_local! {
+    /// A pop-up button's names: it is named by the option it shows ("Snap: Narrow"), so each option's name is the same
+    /// control for coverage (`same_control`). First drawn wins.
+    static ALIASES: RefCell<std::collections::HashMap<String, String>> = RefCell::new(std::collections::HashMap::new());
+}
+
+/// Notes that `names` are one control's (a pop-up button's options), while recording.
+pub fn one_control(id: &str, names: &[String]) {
+    if !recording() || names.is_empty() { return; }
+    let canon = format!("pop-up {id}");
+    ALIASES.with(|a| { let mut a = a.borrow_mut(); for n in names { a.entry(n.clone()).or_insert_with(|| canon.clone()); } });
+}
+
+/// The control `name` is, for coverage: a pop-up button's options are one.
+pub fn same_control(name: &str) -> Option<String> { ALIASES.with(|a| a.borrow().get(name).cloned()) }
+
+/// Whether a panel covers `t`'s middle (for parts drawn under every panel, the timeline's).
+pub fn covered(t: &Target) -> bool {
+    let (cx, cy) = t.center();
+    COVERS.with(|c| c.borrow().iter().any(|&((x, y, w, h), _, _)| cx >= x && cx <= x + w && cy >= y && cy <= y + h))
+}
+
 /// `shots` turns recording on for its window's thread; the app never does.
 pub fn set_recording(on: bool) { RECORDING.with(|r| r.set(on)); }
 pub fn recording() -> bool { RECORDING.with(|r| r.get()) }
 /// Forgets what was drawn (before a frame that draws everything again).
-pub fn clear() { DRAWN.with(|d| d.borrow_mut().clear()); }
+pub fn clear() { DRAWN.with(|d| d.borrow_mut().clear()); COVERS.with(|c| c.borrow_mut().clear()); COVER_END.with(|e| e.set(0)); }
 /// What was drawn since the last `clear`, in drawing order (later ones are on top).
 pub fn drawn() -> Vec<Target> { DRAWN.with(|d| d.borrow().clone()) }
 
@@ -38,7 +105,11 @@ pub fn drawn() -> Vec<Target> { DRAWN.with(|d| d.borrow().clone()) }
 pub fn mark(d: Stateful<Div>, name: &str, kind: &'static str) -> Stateful<Div> {
     if !recording() || name.is_empty() { return d; }
     let name = name.to_string();
-    d.child(gpui::canvas(move |b: Bounds<Pixels>, _, _| {
+    d.child(gpui::canvas(move |b: Bounds<Pixels>, window, _| {
+        // Only the part a scroll or a clip shows: a list row scrolled out of view can't be pressed (monkey
+        // 2026-12-04: Export's file rows below its list read as past the window's edge and under its Cancel).
+        let b = b.intersect(&window.content_mask().bounds);
+        if b.size.width <= gpui::px(0.0) || b.size.height <= gpui::px(0.0) { return; }
         DRAWN.with(|v| v.borrow_mut().push(Target::new(name.clone(), kind, b.origin.x.into(), b.origin.y.into(), b.size.width.into(), b.size.height.into())));
     }, |_, _, _, _| {}).absolute().top_0().left_0().size_full())
 }
@@ -67,6 +138,29 @@ pub fn find<'a>(all: &'a [Target], want: &str, w: f32, h: f32) -> Result<&'a Tar
     near.dedup();
     near.truncate(8);
     Err(if near.is_empty() { format!("@{want}: nothing by that name on screen (`targets` lists what is)") } else { format!("@{want}: nothing by that name on screen; near: {}", near.join(", ")) })
+}
+
+/// Where to press `t`: its middle, or else the point of it nearest the middle that no control drawn after it (on top)
+/// covers; an error naming the cover when all of it is under one (Main's strip over a Session View column scrolled
+/// beneath it: the monkey pressed "Guitar pan" and reset Main's volume, 2026-12-04).
+pub fn press_point(all: &[Target], t: &Target) -> Result<(f32, f32), String> {
+    let is_control = |o: &Target| matches!(o.kind, "control" | "button" | "switch" | "slider" | "meter");
+    let at = all.iter().rposition(|o| o == t).unwrap_or(0);
+    let holds = |o: &Target, x: f32, y: f32| x >= o.x && x < o.x + o.w && y >= o.y && y < o.y + o.h;
+    // A control inside `t` (a field's own button) or holding all of it (a row's backing) doesn't hide it.
+    let hides = |o: &Target| is_control(o) && !(o.x >= t.x && o.y >= t.y && o.x + o.w <= t.x + t.w && o.y + o.h <= t.y + t.h)
+        && !(t.x >= o.x && t.y >= o.y && t.x + t.w <= o.x + o.w && t.y + t.h <= o.y + o.h);
+    let above: Vec<&Target> = all[at + 1..].iter().filter(|o| hides(o)).collect();
+    let free = |x: f32, y: f32| !above.iter().any(|o| holds(o, x, y));
+    let (cx, cy) = t.center();
+    if free(cx, cy) { return Ok((cx, cy)); }
+    let mut best: Option<(f32, (f32, f32))> = None;
+    for i in 0..8 { for j in 0..8 {
+        let (x, y) = (t.x + t.w * (i as f32 + 0.5) / 8.0, t.y + t.h * (j as f32 + 0.5) / 8.0);
+        let d = (x - cx).powi(2) + (y - cy).powi(2);
+        if free(x, y) && best.is_none_or(|b| d < b.0) { best = Some((d, (x, y))); }
+    } }
+    best.map(|b| b.1).ok_or_else(|| format!("@{}: covered by {}", t.name, above.iter().find(|o| holds(o, cx, cy)).map_or("another control", |o| o.name.as_str())))
 }
 
 /// What looks wrong among the controls drawn (option 6 of the agentic UI testing page, the `looks` line of `shots`'s
@@ -105,6 +199,21 @@ fn words_meet(a: &str, b: &str) -> bool {
 mod tests {
     use super::*;
     fn t(n: &str, x: f32) -> Target { Target::new(n, "button", x, 0.0, 10.0, 10.0) }
+
+    #[test]
+    fn a_press_goes_to_the_part_of_a_control_nothing_drawn_over_it_covers() {
+        let pan = Target::new("Guitar pan", "slider", 846.0, 181.0, 50.0, 22.0);
+        let main = Target::new("Main volume", "slider", 832.0, 181.0, 50.0, 22.0);
+        let (x, _) = press_point(&[pan.clone(), main.clone()], &pan).unwrap();
+        assert!(x >= 882.0, "right of Main's fader, which is drawn on top: {x}");
+        let all = [main.clone(), pan.clone()]; // Main under the pan: the middle is fine
+        assert_eq!(press_point(&all, &pan).unwrap(), pan.center());
+        let wide = Target::new("Main strip", "control", 800.0, 170.0, 200.0, 40.0);
+        // Two controls drawn over it, each over half: no free point left.
+        let halves = [pan.clone(), Target::new("Left", "slider", 840.0, 175.0, 32.0, 40.0), Target::new("Right", "slider", 870.0, 175.0, 40.0, 40.0)];
+        assert!(press_point(&halves, &pan).unwrap_err().contains("covered by"), "{:?}", press_point(&halves, &pan));
+        assert_eq!(press_point(&[pan.clone(), wide], &pan).unwrap(), pan.center(), "a control holding all of it is its backing");
+    }
 
     #[test]
     fn controls_past_the_edge_overlapping_or_too_small_are_named() {

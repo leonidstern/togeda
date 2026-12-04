@@ -585,3 +585,18 @@ fn a_trimmed_one_shot_keeps_its_name_and_nothing_half_written_is_left() {
     assert!(r.out.starts_with("Click → Click at "), "{}", r.out);
     assert_eq!(e.audio_files(), vec!["Click.wav".to_string()], "the original's name, no part files");
 }
+
+// Grid cuts refuse past 1,000 pieces (Leo 2026-12-04, "refuse"; monkey 2026-12-04)
+#[test]
+fn split_every_past_the_limit_is_refused_and_changes_nothing() {
+    let e = Env::new("splitmax");
+    let w = e.sine("long.wav", 8000, 140.0); // 70 bars at 120 BPM
+    e.import(&w);
+    let before = e.bytes();
+    let r = e.t("split", &["long", "--every", "1/32"]);
+    assert!(!r.ok(), "{}", r.all());
+    assert!(r.all().contains("would make 2,240 pieces; the limit is 1,000."), "{}", r.all());
+    assert_eq!(e.bytes(), before, "nothing written");
+    e.go("split", &["long", "--every", "bar"]);
+    assert_eq!(e.clips("long").len(), 70);
+}

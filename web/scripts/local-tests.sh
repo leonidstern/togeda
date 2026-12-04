@@ -13,7 +13,7 @@
 #   web/scripts/local-tests.sh                 everything, about 20 to 25 min
 #   web/scripts/local-tests.sh --e2e           only the browser tests
 #   E2E_ONLY="review-e2e album-e2e" web/scripts/local-tests.sh --e2e   only those
-#   web/scripts/local-tests.sh --native        only the native app's workflow scripts (crates/app/scenarios, about 1 min
+#   web/scripts/local-tests.sh --native        only the native app's workflow scripts and the monkey (crates/app/scenarios, about 3 min
 #                                              after the build; part of every full run, before the browser tests)
 #   web/scripts/local-tests.sh --perf          only the performance numbers, about 10 min
 #   PERF=1 web/scripts/local-tests.sh          everything, then the performance numbers
@@ -127,6 +127,8 @@ T0=$(date +%s)
 if [ "$MODE" = all ] || [ "$MODE" = native ]; then
   step "Native app"
   "$ROOT/crates/app/scenarios/run.sh" > "$OUT/native.txt" 2>&1 || true
+  # The monkey and drag fuzzer on the hostile project (failing runs shrunk to scripts in $OUT/monkey).
+  MONKEY_OUT="$OUT/monkey" NO_BUILD=1 "$ROOT/crates/app/scenarios/monkey.sh" >> "$OUT/native.txt" 2>&1 || true
   tee -a "$LOG" < "$OUT/native.txt"
 fi
 native_summary() {

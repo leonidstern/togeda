@@ -293,9 +293,21 @@ impl TextField {
             }
         }
     }
-    /// Edit › Undo and Cmd+Z with this field typed in: the field's own last change, never the project's.
-    fn undo(&mut self, _: &Undo, window: &mut Window, cx: &mut Context<Self>) { self.step_history(false, window, cx) }
-    fn redo(&mut self, _: &Redo, window: &mut Window, cx: &mut Context<Self>) { self.step_history(true, window, cx) }
+    /// Edit › Undo and Cmd+Z with this field typed in: the field's own last change. With nothing typed to undo, the key
+    /// becomes the project's Undo (as a Mac text field hands it on to its document), never only the bell.
+    fn undo(&mut self, _: &Undo, window: &mut Window, cx: &mut Context<Self>) { self.key_history(false, window, cx) }
+    fn redo(&mut self, _: &Redo, window: &mut Window, cx: &mut Context<Self>) { self.key_history(true, window, cx) }
+    fn key_history(&mut self, redo: bool, window: &mut Window, cx: &mut Context<Self>) {
+        if self.locked || self.can_step(redo) { return self.step_history(redo, window, cx); }
+        let a: Box<dyn gpui::Action> = if redo { Box::new(crate::commands::Redo) } else { Box::new(crate::commands::Undo) };
+        window.dispatch_action(a, cx);
+    }
+    fn can_step(&self, redo: bool) -> bool { !(if redo { &self.redo } else { &self.undo }).is_empty() }
+    /// The menu bar's Undo and Redo: the field's own change, else on to the project behind it.
+    fn menu_history(&mut self, redo: bool, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.locked && !self.can_step(redo) { return cx.propagate(); }
+        self.step_history(redo, window, cx)
+    }
     fn step_history(&mut self, redo: bool, window: &mut Window, cx: &mut Context<Self>) {
         if self.locked { return window.play_system_bell(); }
         let Some((text, sel)) = (if redo { self.redo.pop() } else { self.undo.pop() }) else { return window.play_system_bell() };
@@ -868,6 +880,16 @@ impl TextField {
     /// "smaller pills like clip/track/loop size".
     pub fn sm(mut self) -> Self { self.inline = Some(Inline { text: theme::T_XS, h: theme::H_CTL_SM }); self }
     pub fn text(&self) -> &str { &self.content }
+    /// Whether a window point is on the field as last drawn (its words' box and a few points round it): a press
+    /// anywhere else ends an inline rename (see [`TextField::keep_typed`]).
+    pub fn holds(&self, p: gpui::Point<Pixels>) -> bool {
+        self.last_bounds.is_some_and(|b| b.dilate(px(4.0)).contains(&p))
+    }
+    /// Keeps what was typed, as Return does (a press outside an inline rename, as in the Finder).
+    pub fn keep_typed(&mut self, cx: &mut Context<Self>) {
+        if self.marked_range.is_some() { return; }
+        cx.emit(FieldEvent::Submit(self.content.to_string()));
+    }
     /// Names an empty-placeholder field for VoiceOver by its row's label (`sheet::field_row_to`).
     pub fn placeholder_or(&mut self, label: &str) { if self.placeholder.is_empty() { self.placeholder = label.to_string().into(); } }
     /// The caret's byte offset, and where it goes (a line of the Notes taking the caret after Return or Backspace).
@@ -1062,9 +1084,10 @@ impl Render for TextField {
             .on_action(cx.listener(Self::cancel))
             .on_action(cx.listener(Self::undo))
             .on_action(cx.listener(Self::redo))
-            // Edit's items reach the field that has the keyboard, not the project behind it.
-            .on_action(cx.listener(|f, _: &crate::commands::Undo, w, cx| f.step_history(false, w, cx)))
-            .on_action(cx.listener(|f, _: &crate::commands::Redo, w, cx| f.step_history(true, w, cx)))
+            // Edit's items reach the field that has the keyboard, not the project behind it (Undo and Redo only while
+            // the field has its own step).
+            .on_action(cx.listener(|f, _: &crate::commands::Undo, w, cx| f.menu_history(false, w, cx)))
+            .on_action(cx.listener(|f, _: &crate::commands::Redo, w, cx| f.menu_history(true, w, cx)))
             .on_action(cx.listener(|f, _: &crate::commands::Cut, w, cx| f.cut(&Cut, w, cx)))
             .on_action(cx.listener(|f, _: &crate::commands::Copy, w, cx| f.copy(&Copy, w, cx)))
             .on_action(cx.listener(|f, _: &crate::commands::Paste, w, cx| f.paste(&Paste, w, cx)))

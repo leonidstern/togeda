@@ -238,7 +238,7 @@ pub const PIN_R: f32 = crate::kit::theme::P_PIN;
 /// A volume or pan box held on a track header: the track, which box, its value (dB or pan), the pointer's y at the start
 /// and whether it was a double-click (released without a drag, it types: `kit::types_on`).
 #[derive(Clone)]
-struct KnobDrag { id: String, pan: bool, v0: f64, y0: f32, moved: bool, types: bool }
+struct KnobDrag { id: String, pan: bool, v0: f64, x0: f32, y0: f32, moved: bool, types: bool }
 
 /// A press in the clip launcher: a scene head or a cell; a drag past the launcher puts its clips on the timeline.
 #[derive(Clone)]

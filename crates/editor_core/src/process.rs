@@ -527,6 +527,25 @@ mod tests {
     }
 
     #[test]
+    fn many_copies_picked_plan_in_one_pass() {
+        // The Clip View asks for the plan on every redraw: thousands of copies picked froze the editor (monkey 2026-12-04).
+        // Ten times the copies may take about ten times as long, not a hundred.
+        let (_d, doc) = doc();
+        let time = |n: usize| {
+            let mut song = (*doc.song()).clone();
+            let c = first_audio(&song);
+            for i in 0..n { let mut x = (*c).clone(); x.id = format!("copy{i}"); song.clips.push(Arc::new(x)); }
+            let ids: Vec<String> = song.clips.iter().filter(|x| x.blob == c.blob).map(|x| x.id.clone()).collect();
+            let t = std::time::Instant::now();
+            let j = plan_for(&song, &ids, None, &|_| Some(1.0e7), true).unwrap();
+            assert!(j.clips.len() > n);
+            t.elapsed().as_secs_f64()
+        };
+        let (small, big) = (time(2_000), time(20_000));
+        assert!(big < small * 30.0 + 0.02, "2,000 copies {small:.4} s, 20,000 copies {big:.4} s");
+    }
+
+    #[test]
     fn this_clip_renders_one_copy_all_copies_every_one() {
         let (_d, mut doc) = doc();
         let c = first_audio(&doc.song());

@@ -553,6 +553,102 @@ with `save:path.test`: the steps that worked so far as a script, the looking ste
 printf 'click:@clip:Bass\nexpect:selected_clip_names=Bass\nsave:bass.test\n' | target/release/shots --serve "Demo Song.togeda"
 ```
 
+### The monkey
+
+`shots --monkey <project> [--seed N] [--runs R] [--steps K] [--size WxH] [--out DIR] [--frame-ms MS] [--focus F]`
+(options 5, 10 and 11 of the agentic UI testing page) presses what is on screen by name, drags clip parts, edges, fades, bar numbers,
+the loop band, knobs and the Detail View's edge with and without Option, Cmd and Shift (`drag.alt:`, `drag.cmd.shift:`),
+lets go of some drags after Esc, picks menu rows, types keys, runs commands (none that quit, open files or reach the
+network), resizes and scrolls, and checks after each action: nothing panics, `sane` stays "yes", a drag that changed
+the song is one Undo step (`song_sig` back exactly), no Undo step stays open past an action (`undo_held`: a knob's
+held arrow that never came up), Esc in a timeline drag puts everything back, and with
+`--frame-ms` a frame's work stays under it. Each run is its own process with a fresh home. A failing run is shrunk:
+actions are left out while it still fails at the same check, each try a `--test` on a fresh copy, and what is left is
+written to `<out>/monkey-<seed>.test`. Passing runs leave `<out>/work-<seed>/run.test` to read.
+
+`--focus` keeps three actions in four on one feature (Leo 2026-12-04, "lots of monkey cases … for each feature hence
+its cheap to test, and fast"): clips, fades, tracks, takes, roll, mixer, loop, sections, automation, tempo, detail,
+plugins, chat, browser, keys (`FOCUSES` in shots_monkey.rs). Each has its way in (Session View, the piano roll on
+"Lead 1", take lanes on "Lead Vox", the Chat…; `show:<track>` / `show:clip:<name>` scrolls to it), taken first and
+again when the window wandered off, and words that pick its parts on screen and its commands; the fourth action goes
+anywhere, so the feature also meets the others. A new feature gets a focus here and what it needs in `--hostile`.
+
+It covers everything (Leo 2026-12-04, "cover everything"). A run that is a feature's first (`--no-sweep` skips it)
+sweeps before its random actions: every command of the command table and Help's keyed items once (one greyed with nothing picked is tried on
+a clip, a time range, a track, then two clips; one greyed in every way is listed "not runnable here" with the feature
+it was greyed in), every kind of control on screen pressed once (its first, one pattern each; a control known only by its hover text is hovered; a command's sheet, such as
+Export, is opened and its own controls pressed too, inside the sheet's box, its choices and popup rows before the
+buttons that end it, left open so a choice that shows more is followed), and every part's right-click menu opened and
+each row picked (a side panel a row opened, such as Quantize Audio, is closed before the next; a track's or lane's
+menu opens on up to 12 of them, since it differs with the track), a button that opens a menu (the picture window's
+Window ▾) has each row picked, and a panel a command opens (Quantize Audio, Normalize's ask box, Fades) is walked as a
+sheet is, opened again on the clip it needed. After the sweep two random actions in five go to something on screen
+the run hasn't reached (a strip scrolled into view, a mode's choices) and an open menu's unpicked rows go first (a clip's menu on that clip alone), each action undone and checked like
+the random ones. Names fold into patterns (`clip:*|name`, "* volume", "Bar #"; the project's track, clip, marker and plug-in
+names as whole words) so 50 tracks count once; a pop-up button is one control whatever option it shows, and words
+that say a state ("Show Takes" / "Hide Takes", a strip's route) are one too. What is
+never touched on purpose is `EXCLUDED` in shots_monkey.rs with its reason: quitting, closing or switching windows and
+tabs, anything on the network (Share, Put Online, Send for Review, Sign In, feedback, updates, links), web pages and
+the app's own windows, file pickers, Finder and other project folders (Open, Import, Save a Copy, templates,
+alternatives, Trash, a new or earlier cut's video), the picture's sound (the stand-in has none), asking Claude and
+Rescan Plug-ins (iLok windows). Separate Clip and Slice to MIDI Track on Grid once made tens of thousands of clips on
+the hostile project's hour-long clips and the editor stopped answering for minutes; past 1,000 pieces they now refuse
+(`cutting::MAX_PIECES`, scenario on-grid-refuses-past-the-limit). Each run
+writes `coverage.json`; `shots --monkey-coverage <out> <dirs or files…>` merges them into `<out>/coverage.txt`
+(commands never run and why, controls by kind with the ones never touched, menu rows never picked, EXCLUDED) and
+prints `coverage: commands a/b, controls c/d, menu rows e/f`. `MONKEY_TRACE=1` prints each step; a step over 1 s is
+always named on stderr.
+
+The steps it writes: `keep:<key>` notes a state value, `same:<key>` checks it is back, `changed:<key>` that it moved;
+`hold:…` then `up:<point>` lets go later. `song_sig` is the song's words hashed; `sane` names what no edit should leave
+(a clip with no length or before the project, a number that isn't one, two tracks with one id).
+
+`mkproject <dir> --hostile` is the project for it: the stress project grown to a real session's size (50 tracks, about
+500 clips; 5,000 stay in perf benches) with names in many scripts and very long, clips one frame and an hour long,
+missing audio and a missing plug-in, a tempo ramp from 20 to 999 BPM, a 7/8 bar, nested groups, a MIDI track (notes at
+the keyboard's ends, one-tick and bar-long notes, chords), take lanes, automation with jumps and sections with long
+names close together, an agent's edit (a commit named `Claude: mix "Bass DI" --volume -6`, for Revert Last Agent
+Edit), files with BWF time stamps (Spot to Original Time Stamp), and a picture (`Reel 1 v3.mp4`, two minutes at 23.976 with five cuts; under `shots` its
+frames come from `TOGEDA_FAKE_PICTURE`, so the picture window, its track and its commands run too; the `picture` focus).
+A scenario whose header has `# project: hostile` runs on that project. `crates/app/scenarios/monkey.sh [focus …]` runs every focus and one going anywhere, today's
+seeds, at 960x600, 1440x900 and 2560x1440 (`MONKEY_SIZES`), half the cores at a time (part of `local-tests.sh
+--native`), and ends with the round's coverage.txt and `coverage:` line; a failing script goes into
+`crates/app/scenarios/` once its bug is fixed. One seed's round (153 runs, 17 focuses) takes about 2½ minutes on the Mac Studio.
+
+What it found: a press outside a track's, clip's or section's name field left the field holding the keys, so Cmd+Z
+after a track drag undid the field's typing, not the drag (fixed: the press keeps the typed name, as the Finder does;
+`a_press_outside_a_track_name_field_keeps_the_name_and_gives_the_keys_back`).
+Then (2026-12-04): a Session View fader, pan or send drag let go outside the view stayed open and the next press's
+release wrote it, after that press's own edit, so Undo took back the wrong one (fixed: the release outside ends it,
+a press cancels a leftover drag; scenarios/session-drag-let-go-outside.test).
+Its "Esc doesn't cancel a drag" failures were the harness's: behind Session View `shots` still offered the timeline's
+clips by name, so a held "clip edge" was a press on Solo Safe or a send's pre-fader switch (fixed: the timeline's parts
+are targets only while it is in front; Esc mid-drag itself holds, scenarios/esc-mid-drag.test).
+And Undo after a section rename "came back wrong": a drag on a volume or pan box saw only moves over the timeline, so
+one that went sideways or over something else counted as a click, opened the box for typing and that box took Cmd+Z
+(fixed: a held box follows the pointer anywhere, any 3-point move is a drag, an unchanged value writes no step;
+`a_sideways_drag_on_a_volume_box_is_a_drag_not_a_click`, scenarios/knob-drag-sideways.test).
+The sweep then found: Cmd+Z with Save Version's empty name field in front only rang the bell (fixed: a field with
+nothing to undo hands Undo and Redo on to the project; `edit_menu_items_go_to_a_field_that_has_the_keyboard`,
+scenarios/undo-past-an-empty-field.test); after the Chat (or a panel whose field had the keyboard) closed, no command
+and no Undo ran until a click, the focus being left on a field no longer drawn (fixed: the editor takes the keyboard
+back; scenarios/keys-after-a-panel-closes.test); and with thousands of clips picked every redraw and menu refresh
+searched the song once per picked clip (fixed: one pass with a set, in the roll's and Clip View's pick, the menus'
+`verb_clips`, Render with Plug-in's plan and the trace's glance). Its "Undo of Insert Silence came back wrong" was
+the harness's: a comment's time shift of 0 is the same as none (`song_sig` leaves them out). Then Warp on several
+clips at once was one Undo step per clip (fixed: the clips' warps are held as one step until the last one is done). Picking thousands of
+copies of one recording froze the editor (fixed: the Clip View's render plan counts what it leaves out in one pass;
+`many_copies_picked_plan_in_one_pass`). Its "a fade drag mutes a track" was the harness's: a clip's edges and fade
+handles scrolled under the track headers were still offered, so the press landed on Mute (now only on screen). A run
+that stops answering is killed after `MONKEY_RUN_LIMIT` seconds (300) and fails the round.
+Reaching the rest found: Togeda quit when the pointer went over the left edge of a clip one frame long at the
+project's start (fixed: `plan_trim` leaves a start that has no room; `a_frame_long_clip_at_the_start_trims_without_a_panic`),
+and the toolbar's Snap read "autot" for an adaptive grid with Triplet on (fixed: the choice is offered by its name;
+scenarios/snap-shows-triplet-grid-by-name.test). Two more were the harness's: a send knob under History was "dragged"
+and the press landed on History's undo-all row (now what an occluding panel covers is not offered: `targets::cover`
+on the Chat and History and the picture window), and an Option-press on an automation point deletes it at once, by
+design, so Esc-in-a-drag holds don't use Option.
+
 ### Workflow scripts
 
 `crates/app/scenarios/*.test` are the web scenarios' editing steps moved to the native app (clip gain, nudge, fades,

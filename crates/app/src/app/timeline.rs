@@ -126,6 +126,9 @@ mod timeline_conform;
 pub(super) mod timeline_nav;
 
 pub(super) struct Timeline {
+    /// Clips the Clip View's Warp still turns on (each finds its tempo first): their writes are one Undo step, held
+    /// open until the last is done (`warp_one_done`).
+    pub(super) warp_batch: Cell<usize>,
     pub(super) behind: Behind,
     /// A press on the toolbar's empty space, until the pointer moves (then the window moves) or lets go.
     pub(super) chrome_move: Rc<Cell<bool>>,
@@ -228,6 +231,9 @@ pub(super) struct Timeline {
     pub(super) loop_drag: Option<timeline_loop::LoopDrag>,
     /// The loop brace was clicked with Live's keys: the arrows move and size it (Live's brace keys, pick 11).
     pub(super) brace_picked: bool,
+    /// The press went down on the lanes or the ruler (a moment), not a track's header: only then does the mouse-up
+    /// finish a comment's spot pick (Add Comment), so a pan or volume drag on a header stays only that.
+    pub(super) press_on_time: bool,
     /// A press on a section's pill, and a section's name being typed.
     pub(super) sec_drag: Option<timeline_sections::SectionDrag>,
     pub(super) naming: Option<timeline_sections::Naming>,
@@ -678,7 +684,7 @@ impl Timeline {
     /// A press on a volume or pan box ("0.0", "C") of track `id` (Main's `MAIN_ID`): a drag scrubs it, a double-click
     /// types a value (`kit::value_press`: never a single click), an Option-click resets it (0 dB, center). One Undo step
     /// each (ScrubField). `dbl`: a second click (`kit::types_on`).
-    pub(super) fn box_down(&mut self, id: &str, pan: bool, y: f32, dbl: bool, alt: bool, cx: &mut Context<Self>) {
+    pub(super) fn box_down(&mut self, id: &str, pan: bool, x: f32, y: f32, dbl: bool, alt: bool, cx: &mut Context<Self>) {
         let Some(doc) = self.doc.clone() else { return };
         let press = crate::kit::ValuePress::of(dbl, alt);
         if press == crate::kit::ValuePress::Reset {
@@ -689,12 +695,14 @@ impl Timeline {
         let song = doc.read(cx).song.clone();
         let m = self.mix.read(cx);
         let v0 = if pan { m.pan(&song, id) } else { m.volume(&song, id) };
-        self.knob = Some(KnobDrag { id: id.to_string(), pan, v0, y0: y, moved: false, types: press == crate::kit::ValuePress::Type });
+        self.knob = Some(KnobDrag { id: id.to_string(), pan, v0, x0: x, y0: y, moved: false, types: press == crate::kit::ValuePress::Type });
     }
     fn knob_key(k: &KnobDrag) -> String { if k.pan { format!("pan:{}", k.id) } else { k.id.clone() } }
-    fn knob_move(&mut self, y: f32, fine: bool, cx: &mut Context<Self>) {
+    fn knob_move(&mut self, x: f32, y: f32, fine: bool, cx: &mut Context<Self>) {
         let Some(k) = self.knob.as_mut() else { return };
-        if !k.moved && (y - k.y0).abs() < 3.0 { return; } // a double-click types instead
+        // A double-click types instead; a drag any way is a drag (only up and down change the value), so a sideways one
+        // never opens the box, which took the keys and Cmd+Z after it (monkey 2026-12-04).
+        if !k.moved && crate::mixer::values::knob_still(x - k.x0, y - k.y0) { return; }
         k.moved = true;
         let k = k.clone();
         let v = crate::mixer::values::scrub(k.pan, k.v0, (k.y0 - y) as f64, fine);
@@ -715,7 +723,8 @@ impl Timeline {
         // While Touch or Latch records, the move is automation's and the static value stays.
         let song = doc.read(cx).song.clone();
         let rec = self.mix.update(cx, |m, _| m.auto_drop(&song, &key));
-        if let Some(v) = v.filter(|_| rec.is_none()) {
+        // A drag that ends where it started (sideways) writes nothing: no Undo step for no change.
+        if let Some(v) = v.filter(|v| rec.is_none() && *v != k.v0) {
             if k.pan { mixer::write_pan(&doc, &k.id, v, cx) } else { mixer::write_volume(&doc, &k.id, v, cx) }
         }
         if rec != Some(lanes::record::AutoMode::Latch) { self.mix.update(cx, |m, cx| m.set_live(&key, None, cx)); } // Latch holds it until Stop
@@ -1331,7 +1340,7 @@ impl Timeline {
         crate::info::drag(cx, "");
         if self.drop_carried(cx) { cx.notify(); return; }
         self.range_up(cx);
-        self.finish_pick(cx);
+        if std::mem::take(&mut self.press_on_time) { self.finish_pick(cx); }
         let Some(d) = self.drag.take() else { return };
         if !d.moved || (d.mode == editor_core::edit::Mode::Move && matches!(d.hit.zone, Zone::Body)) || self.doc.is_none() {
             return;
@@ -1958,10 +1967,22 @@ impl Render for Timeline {
                         MouseButton::Left,
                         cx.listener(|this, ev: &MouseDownEvent, window, cx| {
                             this.tb.edit = None; // a toolbar display being typed closes when the timeline is clicked
+                            // A press outside a track's or clip's name field keeps the typed name and closes it, as in
+                            // the Finder, so the press (and the keys after it: Cmd+Z) go to the timeline, not the field.
+                            if let Some(f) = this.head_naming.as_ref().map(|n| n.field.clone()) && !f.read(cx).holds(ev.position) {
+                                f.update(cx, |f, cx| f.keep_typed(cx));
+                                this.head_naming = None;
+                            }
+                            // A section's name field the same.
+                            if let Some(f) = this.naming.as_ref().map(|n| n.field.clone()) && !f.read(cx).holds(ev.position) {
+                                f.update(cx, |f, cx| f.keep_typed(cx));
+                                this.naming = None;
+                            }
                             this.brace_picked = false; // a click anywhere but the brace lets go of it (loop_up picks it again)
                             // A click on the ruler moves the playhead (the app plays on from there while playing).
                             let (ox, oy, _, _) = this.area.get();
                             let (x, y) = (f32::from(ev.position.x) - ox, f32::from(ev.position.y) - oy);
+                            this.press_on_time = x >= this.view.lanes_x();
                             if this.hand_ready(&ev.modifiers) {
                                 // The hand: Space held (or Cmd+Option) and a drag grabs the view.
                                 this.grab_down(x, y);
@@ -2136,11 +2157,6 @@ impl Render for Timeline {
                             if let Some(Some(w)) = this.lane_call(cx, |l, e, _, _| l.drag_words(e)) { crate::info::drag(cx, &w); }
                             cx.notify();
                         }
-                        if this.knob.is_some() && ev.pressed_button == Some(MouseButton::Left) {
-                            let (_, oy, _, _) = this.area.get();
-                            this.knob_move(f32::from(ev.position.y) - oy, ev.modifiers.shift, cx);
-                            cx.notify();
-                        }
                         if this.take_edit.is_some() && ev.pressed_button == Some(MouseButton::Left) {
                             this.take_edit_move(lx, ly, ev.modifiers.platform, ev.modifiers.alt);
                             cx.notify();
@@ -2286,6 +2302,29 @@ impl Render for Timeline {
             .children(self.head_naming_element())
             .children(self.box_typing_element(cx))
             .children(self.file_drop_element())
+            .children(self.knob_follow(cx))
+    }
+}
+
+impl Timeline {
+    /// While a volume or pan box is held, the pointer anywhere in the window drags it, as a held knob does in Pro Tools
+    /// and Live: the timeline's own move listener sees only moves over it, and a drag that went over something else
+    /// (or something drawn over it) kept no move, so the release counted as a click and opened the box for typing
+    /// (monkey 2026-12-04).
+    fn knob_follow(&self, cx: &mut Context<Self>) -> Option<gpui::AnyElement> {
+        self.knob.as_ref()?;
+        let me = cx.entity().downgrade();
+        Some(canvas(|_, _, _| (), move |_, _, window, _| {
+            let m = me.clone();
+            window.on_mouse_event(move |ev: &MouseMoveEvent, phase, _, cx| {
+                if phase != gpui::DispatchPhase::Capture || ev.pressed_button != Some(MouseButton::Left) { return; }
+                m.update(cx, |t, cx| {
+                    let (ox, oy, _, _) = t.area.get();
+                    t.knob_move(f32::from(ev.position.x) - ox, f32::from(ev.position.y) - oy, ev.modifiers.shift, cx);
+                    cx.notify();
+                }).ok();
+            });
+        }).absolute().size_0().into_any_element())
     }
 }
 

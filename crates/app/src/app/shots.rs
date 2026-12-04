@@ -24,6 +24,9 @@ use super::*;
 use gpui::{AnyWindowHandle, HeadlessAppContext, Keystroke, Modifiers, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, PlatformInput, ScrollDelta, ScrollEvent, ScrollSource, TouchPhase};
 use image::RgbaImage;
 
+#[path = "shots_monkey.rs"]
+mod monkey;
+
 /// The editor on a project, drawn offscreen.
 pub struct Shooter {
     cx: HeadlessAppContext,
@@ -33,7 +36,26 @@ pub struct Shooter {
     frame: Vec<(&'static str, String)>,
     /// `--test`: `state` and `frame` steps print nothing, so each script is one line.
     pub quiet: bool,
+    /// Values a `keep:` step noted, for `same:` and `changed:`.
+    kept: std::collections::HashMap<String, String>,
+    kept_song: Vec<String>,  // the song as `keep:song_sig` saw it (JSON lines), for what `same:song_sig` names
+    /// `flicker:<step>`: every frame drawn while the step's work runs (a frame after each task, as the app draws on
+    /// the next vsync while work goes on), as what each 24 pt tile of the window shows; None when not watching.
+    watch: Option<Vec<std::collections::HashMap<u32, u64>>>,
+    /// Where the pointer last went (points): the tiles round it may change and change back (a pressed look).
+    pointer: (f32, f32),
+    /// The last `flicker:` step's time spent drawing and reading its frames (left out of its own time) and its
+    /// slowest frame's draw, both in ms.
+    pub watch_ms: f64,
+    pub watch_max: f64,
+    /// The last `flicker:` step's own time, press to settled, its frames' drawing left out (ms).
+    pub step_ms: f64,
 }
+
+/// Frames kept a step at most: past it the work runs without frames (a long step's cost stays bounded).
+const WATCH_FRAMES: usize = 40;
+/// A tile of the window, in points, for `flicker:`.
+const TILE: f32 = 24.0;
 
 impl Shooter {
     /// Opens `spec` (a project folder, a .togeda or `synthetic:TxC`) in a window of `w`x`h` points (shots are 2x).
@@ -61,20 +83,25 @@ impl Shooter {
             proj_shell::make_project(proj_shell::ProjectIn { data, doc, shared }, window, cx)
         })?;
         cx.run_until_parked();
-        Ok(Self { cx, win: win.into(), shell: win, frame: Vec::new(), quiet: false })
+        Ok(Self { cx, win: win.into(), shell: win, frame: Vec::new(), quiet: false, kept: Default::default(), kept_song: vec![], watch: None, pointer: (-1000.0, -1000.0), watch_ms: 0.0, watch_max: 0.0, step_ms: 0.0 })
     }
 
     /// Keystrokes as GPUI writes them, space-separated: "cmd-e", "tab", "cmd-shift-z".
     pub fn keys(&mut self, keys: &str) -> anyhow::Result<()> {
         let os = self.cx.update(|cx| cx.platform_info().os);
         for k in keys.split(' ').filter(|k| !k.is_empty()) {
-            let ks = Keystroke::parse_with_os(k, os).map_err(|e| anyhow::anyhow!("key {k}: {e}"))?;
+            let mut ks = Keystroke::parse_with_os(k, os).map_err(|e| anyhow::anyhow!("key {k}: {e}"))?;
+            // A key named by its word types its character, as the Mac's own key does ("minus" typed "minus" into a
+            // focused field: the monkey's takes run, 2026-12-04).
+            if ks.key_char.is_none() && !ks.modifiers.control && !ks.modifiers.platform && !ks.modifiers.alt {
+                ks.key_char = typed_char(&ks.key, ks.modifiers.shift);
+            }
             // Down and up, as a real press: Space plays on its key-up (the hand waits for it, timeline_nav.rs).
             self.cx.update_window(self.win, |_, window, cx| {
                 window.dispatch_keystroke(ks.clone(), cx);
                 window.dispatch_event(PlatformInput::KeyUp(gpui::KeyUpEvent { keystroke: ks }), cx);
             })?;
-            self.cx.run_until_parked();
+            self.park();
         }
         Ok(())
     }
@@ -84,14 +111,85 @@ impl Shooter {
         let full = if name.contains("::") { name.to_string() } else { format!("togeda::{name}") };
         let action = self.cx.update(|cx| cx.build_action(&full, None)).map_err(|e| anyhow::anyhow!("command {name}: {e}"))?;
         self.cx.update_window(self.win, |_, window, cx| window.dispatch_action(action, cx))?;
-        self.cx.run_until_parked();
+        self.park();
         Ok(())
     }
 
     fn input(&mut self, e: PlatformInput) -> anyhow::Result<()> {
+        let at = match &e {
+            PlatformInput::MouseMove(m) => Some(m.position),
+            PlatformInput::MouseDown(m) => Some(m.position),
+            PlatformInput::MouseUp(m) => Some(m.position),
+            PlatformInput::Scroll(m) => Some(m.position),
+            _ => None,
+        };
+        if let Some(p) = at { self.pointer = (f32::from(p.x), f32::from(p.y)); }
         self.cx.update_window(self.win, |_, window, cx| { window.dispatch_event(e, cx); })?;
-        self.cx.run_until_parked();
+        self.park();
         Ok(())
+    }
+
+    /// Runs what the step queued. Watching (`flicker:`), a frame is drawn after each task, as the app's next frame
+    /// would show it while work goes on.
+    fn park(&mut self) {
+        if self.watch.is_none() { self.cx.run_until_parked(); return; }
+        self.watch_frame();
+        let bg = self.cx.background_executor.clone();
+        for _ in 0..10_000 {
+            if !bg.tick() { break; }
+            self.watch_frame();
+        }
+        self.cx.run_until_parked();
+        self.watch_frame();
+    }
+
+    /// One frame drawn the app's way (views that didn't change replayed), kept as each tile's look.
+    fn watch_frame(&mut self) {
+        if self.watch.as_ref().is_none_or(|w| w.len() >= WATCH_FRAMES) { return; }
+        let t0 = Instant::now();
+        let tiles = self.cx.update_window(self.win, |_, window, cx| {
+            let t = Instant::now();
+            window.draw(cx).clear(cx);
+            let ms = t.elapsed().as_secs_f64() * 1e3;
+            (ms, tiles_of(window.rendered_scene(), window.scale_factor()))
+        });
+        if let (Ok((ms, t)), Some(w)) = (tiles, self.watch.as_mut()) { w.push(t); self.watch_max = self.watch_max.max(ms); }
+        self.watch_ms += t0.elapsed().as_secs_f64() * 1e3;
+        // SHOTS_FRAMES=<dir>: each watched frame as a picture, to see what a `flicker:` failure saw (not timed).
+        if let Ok(dir) = std::env::var("SHOTS_FRAMES") && let Ok(img) = self.cx.capture_screenshot(self.win) {
+            let n = self.watch.as_ref().map_or(0, Vec::len);
+            let _ = std::fs::create_dir_all(&dir);
+            let _ = img.save(Path::new(&dir).join(format!("frame-{n:02}.png")));
+        }
+    }
+
+    /// `flicker:<step>`: the step, watched frame by frame, then a little real time for other threads' answers. Fails
+    /// when a part of the window away from the pointer changes and then changes back (a look for a frame or more that
+    /// nothing asked for: a plug-in row blanking while a track is selected), naming what is there.
+    pub fn flicker(&mut self, inner: &str, out: &std::path::Path) -> anyhow::Result<bool> {
+        self.watch = Some(vec![]);
+        self.watch_frame();
+        (self.watch_ms, self.watch_max) = (0.0, 0.0);
+        let t0 = Instant::now();
+        let res = self.step(inner, out);
+        self.step_ms = (t0.elapsed().as_secs_f64() * 1e3 - self.watch_ms).max(0.0);
+        for _ in 0..4 { std::thread::sleep(Duration::from_millis(8)); self.park(); }
+        let frames = self.watch.take().unwrap_or_default();
+        let shot = res?;
+        let bad = flickered(&frames, self.pointer);
+        if bad.is_empty() { return Ok(shot); }
+        let all = self.targets()?;
+        let mut names: Vec<String> = vec![];
+        for &(tx, ty, a, b) in &bad {
+            let (x, y) = (tx as f32 * TILE, ty as f32 * TILE);
+            let here = all.iter().filter(|t| t.x < x + TILE && t.x + t.w > x && t.y < y + TILE && t.y + t.h > y)
+                .min_by(|p, q| (p.w * p.h).total_cmp(&(q.w * q.h)))
+                .map_or_else(|| format!("{x:.0},{y:.0}"), |t| format!("{} ({x:.0},{y:.0})", t.name));
+            let n = format!("{here} frames {a}-{b}");
+            if !names.contains(&n) { names.push(n); }
+        }
+        names.truncate(6);
+        anyhow::bail!("flicker:{inner}: changed and changed back in {} of {} frames: {}", bad.len(), frames.len(), names.join("; "))
     }
 
     /// A trackpad scroll at a point by `dx`, `dy` points (fractions too, as a trackpad sends them).
@@ -221,9 +319,11 @@ impl Shooter {
             window.refresh();
             window.draw(cx).clear(cx);
         })?;
-        let mut all = crate::targets::drawn();
+        let mut all = crate::targets::uncovered();
         let t = self.cx.update(|cx| shell.read(cx).map(|s| s.timeline()))?;
-        all.extend(self.cx.update(|cx| t.read(cx).targets(cx)));
+        // The timeline's parts only while it is in front: behind Session View they are where it last drew them, so a
+        // press "on a clip" landed on a Session View control (Solo Safe, a send's pre-fader switch; monkey 2026-12-04).
+        if !self.cx.update(|cx| shell.read(cx).map(|s| s.showing_session()))? { all.extend(self.cx.update(|cx| t.read(cx).targets(cx)).into_iter().filter(|t| !crate::targets::covered(t))); }
         // The same thing noted twice in one frame (a view drawn in two passes) is one target.
         let mut seen = std::collections::HashSet::new();
         all.retain(|t| seen.insert((t.name.clone(), t.x.to_bits(), t.y.to_bits(), t.w.to_bits(), t.h.to_bits())));
@@ -250,7 +350,8 @@ impl Shooter {
             // A take lane low down: below its takes' name bars, where a drag selects for comping.
             return Ok((x, row.y + row.h * if base.starts_with("take:") { 0.75 } else { 0.5 }));
         }
-        Ok(crate::targets::find(&all, name, w, h).map_err(|e| anyhow::anyhow!(e))?.center())
+        let t = crate::targets::find(&all, name, w, h).map_err(|e| anyhow::anyhow!(e))?;
+        crate::targets::press_point(&all, t).map_err(|e| anyhow::anyhow!(e))
     }
 
     /// The name for a point of a step, as `point` reads it back (None: keep the numbers). A control's name when one
@@ -307,13 +408,18 @@ impl Shooter {
 
     /// What the window shows, as words (`Shell::glance`), plus the open right-click menu's rows (`menu_items`) and
     /// the last `frame` step's cost.
-    pub fn state(&mut self) -> anyhow::Result<Vec<(&'static str, String)>> {
+    pub fn state(&mut self) -> anyhow::Result<Vec<(&'static str, String)>> { self.state_with(true) }
+
+    /// `state`, with `looks` only when asked (it draws a frame): `expect:` and `keep:` of other keys skip it.
+    pub fn state_with(&mut self, looks: bool) -> anyhow::Result<Vec<(&'static str, String)>> {
         let shell = self.shell;
         let mut g = self.cx.update(|cx| shell.read(cx).map(|s| s.glance(cx)))?;
-        let rows = self.menu_rows()?.map(|items| kit::menu::labels(&items).join(", ")).unwrap_or_default();
+        // " | " between rows: a row's own words may hold ", " ("Input › Synth Lead MIDI (Velocity Layers, Mod Wheel …)").
+        let rows = self.menu_rows()?.map(|items| kit::menu::labels(&items).join(" | ")).unwrap_or_default();
         g.push(("menu_items", rows));
         // What looks wrong: the window's parts past its edge or squeezed (the feedback trace's), and controls past the
         // edge, overlapping or too small to hit (crate::targets::problems); "" when nothing does.
+        if !looks { g.extend(self.frame.iter().cloned()); return Ok(g); }
         let all = self.targets()?;
         let (looks_parts, w, h) = self.cx.update_window(self.win, |_, window, _| {
             let v = window.viewport_size();
@@ -324,6 +430,48 @@ impl Shooter {
         g.push(("looks", looks.join("; ")));
         g.extend(self.frame.iter().cloned());
         Ok(g)
+    }
+
+    fn song_lines(&mut self) -> anyhow::Result<Vec<String>> {
+        let shell = self.shell;
+        self.cx.update(|cx| shell.read(cx).map(|s| s.song_lines(cx)))
+    }
+
+    /// The menu bar's commands that can't run now (greyed: no selected time, clip or track), by their menu words.
+    pub(super) fn greyed(&mut self) -> anyhow::Result<Vec<&'static str>> {
+        let shell = self.shell;
+        let t = self.cx.update(|cx| shell.read(cx).map(|s| s.timeline()))?;
+        Ok(self.cx.update(|cx| t.read(cx).menu_disabled(cx)))
+    }
+
+    /// The project's own names (tracks, returns, sections, scenes, clips), longest first: the monkey's coverage folds
+    /// them out of control names ("Bass volume" is "* volume").
+    pub(super) fn project_names(&mut self) -> anyhow::Result<Vec<String>> {
+        let shell = self.shell;
+        let t = self.cx.update(|cx| shell.read(cx).map(|s| s.timeline()))?;
+        let mut v: Vec<String> = self.cx.update(|cx| t.read(cx).doc.as_ref().map(|d| {
+            let song = &d.read(cx).song;
+            song.tracks.iter().chain(song.returns.iter()).map(|t| t.name.clone())
+                .chain(song.markers.iter().map(|m| m.name.clone()))
+                .chain(song.session.scenes.iter().map(|s| s.name.clone()))
+                .chain(song.clips.iter().map(|c| c.name.clone()))
+                // Plug-in names: "More for Pro-DS" and "More for Little AlterBoy" are one control.
+                .chain(song.tracks.iter().chain(song.returns.iter()).flat_map(|t| t.fx.iter().map(|f| f.name.clone())))
+                .collect()
+        }).unwrap_or_default());
+        // One letter too (the hostile project's track "x"): coverage folds whole words only.
+        v.retain(|n| !n.trim().is_empty());
+        v.sort_by_key(|n| std::cmp::Reverse(n.len()));
+        v.dedup();
+        Ok(v)
+    }
+
+    /// What `keep:` noted under `key` ("" when nothing).
+    pub(super) fn kept_value(&self, key: &str) -> String { self.kept.get(key).cloned().unwrap_or_default() }
+
+    /// One value of `state`.
+    pub(super) fn value(&mut self, key: &str) -> anyhow::Result<String> {
+        self.state_with(key == "looks")?.into_iter().find(|(k, _)| *k == key).map(|(_, v)| v).ok_or_else(|| anyhow::anyhow!("state has no {key}"))
     }
 
     /// The timeline's open right-click menu's rows (None when no menu is open).
@@ -385,7 +533,7 @@ impl Shooter {
             let got = format!("{r:02x}{g:02x}{b:02x}");
             return if op == "=" && got == want.to_lowercase() { Ok(()) } else { anyhow::bail!("expect:{check} failed: the pixel is {got}") };
         }
-        let state = self.state()?;
+        let state = self.state_with(key == "looks")?;
         let got = state.iter().find(|(k, _)| *k == key).map(|(_, v)| v.clone())
             .ok_or_else(|| anyhow::anyhow!("expect:{check}: no {key} (keys: {})", state.iter().map(|(k, _)| *k).collect::<Vec<_>>().join(", ")))?;
         let num = |s: &str| s.parse::<f64>().map_err(|_| anyhow::anyhow!("expect:{check}: {s:?} is not a number"));
@@ -428,6 +576,7 @@ impl Shooter {
         }
         // `timed:<step>`: how long a press takes to show (click to first frame): the step's own work (handlers and
         // what they queued) and then the frame that shows it, after a frame that brings the window up to date.
+        if let Some(inner) = step.strip_prefix("flicker:") { return self.flicker(inner, out); }
         if let Some(inner) = step.strip_prefix("timed:") {
             self.frame()?;
             let t = Instant::now();
@@ -441,7 +590,55 @@ impl Shooter {
             return Ok(shot);
         }
         let (k, v) = step.split_once(':').ok_or_else(|| anyhow::anyhow!("step {step}: write kind:value"))?;
+        // A drag with keys held: `drag.alt:…`, `drag.cmd.shift:…` (also `hold.`).
+        let (k, held) = match k.split_once('.') {
+            Some((base @ ("drag" | "hold"), mods)) => {
+                let mut m = Modifiers::default();
+                for p in mods.split('.') {
+                    match p { "alt" => m.alt = true, "cmd" => m.platform = true, "shift" => m.shift = true, "ctrl" => m.control = true, _ => anyhow::bail!("step {step}: keys are alt, cmd, shift, ctrl") }
+                }
+                (base, m)
+            }
+            _ => (k, Modifiers::default()),
+        };
         match k {
+            // `keep:song_sig` notes a state value; `same:song_sig` checks it is back, `changed:song_sig` that it moved.
+            "keep" => {
+                if v == "song_sig" { self.kept_song = self.song_lines()?; }
+                let val = self.value(v)?;
+                self.kept.insert(step[5..].to_string(), val);
+            }
+            "same" | "changed" => {
+                let was = self.kept.get(v).ok_or_else(|| anyhow::anyhow!("{step}: no keep:{v} before it"))?.clone();
+                let now = self.value(v)?;
+                if (now == was) != (k == "same") {
+                    // The song's lines that differ, so a failure says what didn't come back.
+                    let what = if k == "same" && v == "song_sig" {
+                        let now_song = self.song_lines()?;
+                        // SHOTS_SONG_DIFF=dir: both songs whole, for a diff tool.
+                        if let Ok(d) = std::env::var("SHOTS_SONG_DIFF") {
+                            let _ = std::fs::write(Path::new(&d).join("kept.json"), self.kept_song.join("\n"));
+                            let _ = std::fs::write(Path::new(&d).join("now.json"), now_song.join("\n"));
+                        }
+                        song_diff(&self.kept_song, &now_song)
+                    } else { String::new() };
+                    anyhow::bail!("{step} failed: {v} was {was:?} and is {now:?}{what}");
+                }
+            }
+            // `nolooks:new`: no layout problem (`looks`) the window didn't have at `keep:looks` (problems told apart by
+            // their words, numbers left out: one that moved a pixel is the same one).
+            "nolooks" => {
+                let was = self.kept.get("looks").ok_or_else(|| anyhow::anyhow!("{step}: no keep:looks before it"))?.clone();
+                let now = self.value("looks")?;
+                let fold = |s: &str| -> std::collections::BTreeSet<String> {
+                    s.split("; ").filter(|p| !p.is_empty()).map(|p| p.chars().map(|c| if c.is_ascii_digit() { '#' } else { c }).collect::<String>()).collect()
+                };
+                let (a, b) = (fold(&was), fold(&now));
+                let new: Vec<&str> = now.split("; ").filter(|p| !p.is_empty() && !a.contains(&fold(p).into_iter().next().unwrap_or_default())).collect();
+                if b.difference(&a).next().is_some() { anyhow::bail!("{step} failed: new layout problems: {}", new.join("; ")); }
+            }
+            // `up:<point>` lets go of a `hold:` there.
+            "up" => { let (x, y) = self.point(v)?; self.input(PlatformInput::MouseUp(MouseUpEvent { position: point(px(x), px(y)), modifiers: Modifiers::default(), button: MouseButton::Left, click_count: 1 }))?; }
             "key" => self.keys(v)?,
             "do" => self.command(v)?,
             "click" => { let (x, y) = self.point(v)?; self.click(x, y, false)? }
@@ -468,7 +665,7 @@ impl Shooter {
                     anyhow::ensure!(n.len() == 4, "step {step}: write x1,y1,x2,y2 or point>point");
                     ((n[0], n[1]), (n[2], n[3]))
                 };
-                self.drag(from, to, Modifiers::default(), k == "drag")?
+                self.drag(from, to, held, k == "drag")?
             }
             // `scroll:x,y,dx,dy`: a trackpad scroll by points, fractions too.
             "scroll" => {
@@ -495,6 +692,24 @@ impl Shooter {
                 t.load_view(cx);
             })?,
             "wait" => self.wait(v.parse()?),
+            // `show:<track>` or `show:clip:<name>`: the timeline scrolled so it is on screen, as a person scrolls to it
+            // (a monkey's way to a feature on the 50th track).
+            "show" => {
+                let name = v.trim().to_string();
+                let found = self.with_timeline(move |t, cx| {
+                    let (track, beat) = match name.strip_prefix("clip:") {
+                        Some(c) => match t.data.project.tracks.iter().enumerate().find_map(|(i, tr)| tr.clips.iter().find(|k| k.name == c).map(|k| (i, Some(k.start_beats)))) { Some(x) => x, None => return false },
+                        None => match t.data.project.tracks.iter().position(|tr| tr.name == name) { Some(i) => (i, None), None => return false },
+                    };
+                    let id = t.data.project.tracks[track].id.clone();
+                    t.show_track(&id);
+                    if let Some(b) = beat { t.view.x_beats = (b - 1.0).max(-super::BEATS_PER_BAR); }
+                    cx.notify();
+                    true
+                })?;
+                if !found { anyhow::bail!("step {step}: no track or clip named that"); }
+                self.wait(1);
+            }
             // The project loader at <ms> into its show, counting 2 of 12 plug-ins (`loader:1500`); `loader:off` hides it.
             "loader" => {
                 let shot = v.parse::<u64>().ok().map(|t| super::loader::LoaderShot(Some(editor_core::loader::Progress { done: 1, total: 12, name: "Omnisphere".into() }), t));
@@ -510,7 +725,7 @@ impl Shooter {
             }
             "expect" => self.expect(v)?,
             "pick" => self.pick(v)?,
-            _ => anyhow::bail!("step {step}: kinds are key, do, targets, click, right, shift, cmd, alt, dbl, drag, hold, move, scroll, type, wait, settle, reopen, update, shot, expect, pick (and state, frame)"),
+            _ => anyhow::bail!("step {step}: kinds are key, do, targets, click, right, shift, cmd, alt, dbl, drag, hold, up, move, scroll, type, wait, settle, reopen, update, shot, expect, keep, same, changed, pick (and state, frame)"),
         }
         Ok(false)
     }
@@ -518,11 +733,23 @@ impl Shooter {
 
 /// The `shots` binary.
 pub fn shots() -> anyhow::Result<()> {
+    // A project's picture is drawn, not decoded (no AVFoundation offscreen): 2 minutes of 1080p at 23.976, as the
+    // hostile project's picture says. SAFETY: before any other thread starts.
+    if std::env::var_os("TOGEDA_FAKE_PICTURE").is_none() { unsafe { std::env::set_var("TOGEDA_FAKE_PICTURE", "1920x1080@23.976x2877"); } }
     let args: Vec<String> = std::env::args().skip(1).collect();
     let (mut spec, mut out, mut bench, mut w, mut h) = (None::<String>, PathBuf::from("shots"), 0usize, 1440.0f32, 900.0f32);
     let mut steps = Vec::new();
     if args.first().map(String::as_str) == Some("--test") {
         return run_tests(&args[1..]);
+    }
+    if args.first().map(String::as_str) == Some("--monkey-run") {
+        return monkey::monkey_run(&args[1..]);
+    }
+    if args.first().map(String::as_str) == Some("--monkey-coverage") {
+        return monkey::monkey_coverage(&args[1..]);
+    }
+    if args.first().map(String::as_str) == Some("--monkey") {
+        return monkey::monkey(&args[1..]);
     }
     if args.first().map(String::as_str) == Some("--serve") {
         return serve(&args[1..]);
@@ -725,6 +952,50 @@ fn run_tests(files: &[String]) -> anyhow::Result<()> {
     Ok(())
 }
 
+/// The character a named key types (US layout), as a real keystroke carries it; None for keys that type nothing.
+fn typed_char(key: &str, shift: bool) -> Option<String> {
+    let c = match (key, shift) {
+        ("space", _) => " ",
+        ("minus", false) => "-", ("minus", true) => "_",
+        ("equal", false) => "=", ("equal", true) => "+",
+        ("comma", false) => ",", ("comma", true) => "<",
+        ("period", false) => ".", ("period", true) => ">",
+        ("slash", false) => "/", ("slash", true) => "?",
+        ("semicolon", false) => ";", ("semicolon", true) => ":",
+        ("quote", false) => "'", ("quote", true) => "\"",
+        ("backquote", false) => "`", ("backquote", true) => "~",
+        ("bracketleft", false) => "[", ("bracketleft", true) => "{",
+        ("bracketright", false) => "]", ("bracketright", true) => "}",
+        ("backslash", false) => "\\", ("backslash", true) => "|",
+        (k, false) if k.chars().count() == 1 => return Some(k.to_string()),
+        (k, true) if k.chars().count() == 1 => return Some(k.to_uppercase()),
+        _ => return None,
+    };
+    Some(c.to_string())
+}
+
+/// The lines of two songs that differ, a few on each side with the line before each for context (" (- was, + is)").
+fn song_diff(was: &[String], now: &[String]) -> String {
+    let (mut a, mut b) = (0, 0);
+    let mut out = vec![];
+    while out.len() < 12 && (a < was.len() || b < now.len()) {
+        if a < was.len() && b < now.len() && was[a] == now[b] { a += 1; b += 1; continue; }
+        // Find where they meet again: the nearest line of one side seen in the next 40 of the other.
+        let ahead_b = (b..now.len().min(b + 40)).find(|&j| a < was.len() && now[j] == was[a]);
+        let ahead_a = (a..was.len().min(a + 40)).find(|&i| b < now.len() && was[i] == now[b]);
+        let ctx = if a > 0 { was[a - 1].trim() } else { "" };
+        match (ahead_a, ahead_b) {
+            (_, Some(j)) if ahead_a.is_none_or(|i| j - b <= i - a) => { for l in &now[b..j] { out.push(format!("+ {} (after {ctx})", l.trim())); } b = j; }
+            (Some(i), _) => { for l in &was[a..i] { out.push(format!("- {} (after {ctx})", l.trim())); } a = i; }
+            _ => {
+                if a < was.len() { out.push(format!("- {} (after {ctx})", was[a].trim())); a += 1; }
+                if b < now.len() { out.push(format!("+ {}", now[b].trim())); b += 1; }
+            }
+        }
+    }
+    if out.is_empty() { String::new() } else { format!("; song: {}", out.join(" | ")) }
+}
+
 #[cfg(test)]
 mod tests {
     /// The editor opens, takes a click, a command and a key, and draws at 2x. Needs a renderer: a GPU, or software
@@ -778,12 +1049,45 @@ mod tests {
         assert_eq!(s.name_of(x, y, false).unwrap().as_deref(), Some(format!("@{}", solo.name).as_str()));
     }
 
+    /// Behind Session View the timeline's clips can't be pressed by name: a press there landed on Session View's
+    /// controls (monkey 2026-12-04).
+    #[test]
+    fn the_timelines_parts_are_not_targets_while_session_view_is_in_front() {
+        let dir = std::env::temp_dir().join("togeda-shots-behind");
+        let _ = std::fs::remove_dir_all(&dir);
+        let file = crate::fixture::make_project(&dir, "Behind").unwrap().togeda;
+        let mut s = super::Shooter::open(&file.to_string_lossy(), 1200.0, 800.0).unwrap();
+        let clip = s.targets().unwrap().into_iter().find(|t| t.kind == "clip" && !t.name.contains('|')).expect("a clip by name").name;
+        s.step("do:ToggleSessionView", &dir).unwrap();
+        assert!(s.targets().unwrap().iter().all(|t| t.name != clip && !t.name.starts_with("lane:")), "{clip} behind Session View");
+        let err = s.step(&format!("click:@{clip}"), &dir).unwrap_err().to_string();
+        assert!(err.contains("nothing by that name"), "{err}");
+    }
+
     /// A live session keeps what it did and leaves out what only looked.
     #[test]
     fn a_saved_session_keeps_doing_steps_not_looking_ones() {
         for st in ["state", "frame", "targets", "targets:clip:", "shot:menu"] { assert!(super::looking(st), "{st}"); }
         for st in ["click:@Split", "expect:view=session", "key:tab", "drag:@clip:Bass>@lane:Keys|9"] { assert!(!super::looking(st), "{st}"); }
     }
+    #[test]
+    fn a_failed_undo_check_names_the_song_lines_that_did_not_come_back() {
+        let l = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        let was = l(&["{", "\"name\": \"Pre\",", "\"about\": null,", "}"]);
+        let now = l(&["{", "\"name\": \"Pre\",", "\"about\": \"minus\",", "}"]);
+        let d = super::song_diff(&was, &now);
+        assert!(d.contains("- \"about\": null,") && d.contains("+ \"about\": \"minus\","), "{d}");
+        assert_eq!(super::song_diff(&was, &was), "");
+    }
+
+    #[test]
+    fn a_key_named_by_its_word_types_its_character() {
+        assert_eq!(super::typed_char("minus", false).as_deref(), Some("-"));
+        assert_eq!(super::typed_char("minus", true).as_deref(), Some("_"));
+        assert_eq!(super::typed_char("a", true).as_deref(), Some("A"));
+        assert_eq!(super::typed_char("escape", false), None);
+    }
+
 
     /// A saved script: its header lines, steps with their line numbers, comments left out.
     #[test]
@@ -796,3 +1100,47 @@ mod tests {
 
 /// A beat in a bar for a step's name: "3", "2.5", "1.25".
 fn fmt_beat(b: f64) -> String { let s = format!("{b:.2}"); s.trim_end_matches('0').trim_end_matches('.').to_string() }
+
+/// What each `TILE` of a frame shows: a hash of the quads, glyphs, images and underlines drawn there (by the visible
+/// part's center), their places and colors; the draw order left out (it moves when anything before it changes).
+fn tiles_of(sc: &gpui::Scene, scale: f32) -> std::collections::HashMap<u32, u64> {
+    use std::hash::{Hash, Hasher};
+    let mut h: std::collections::HashMap<u32, std::collections::hash_map::DefaultHasher> = Default::default();
+    let mut put = |b: &gpui::Bounds<gpui::ScaledPixels>, m: &gpui::ContentMask<gpui::ScaledPixels>, what: &dyn Fn(&mut std::collections::hash_map::DefaultHasher)| {
+        let v = b.intersect(&m.bounds);
+        if v.size.width.0 <= 0.0 || v.size.height.0 <= 0.0 { return; }
+        let (cx, cy) = ((v.origin.x.0 + v.size.width.0 / 2.0) / scale, (v.origin.y.0 + v.size.height.0 / 2.0) / scale);
+        if cx < 0.0 || cy < 0.0 { return; }
+        let key = ((cy / TILE) as u32) << 16 | (cx / TILE) as u32;
+        let e = h.entry(key).or_default();
+        for f in [v.origin.x.0, v.origin.y.0, v.size.width.0, v.size.height.0] { ((f * 4.0).round() as i64).hash(e); }
+        what(e);
+    };
+    for q in &sc.quads { put(&q.bounds, &q.content_mask, &|e| { format!("{:?}{:?}", q.background, q.border_color).hash(e); }); }
+    for g in &sc.monochrome_sprites { put(&g.bounds, &g.content_mask, &|e| { format!("{:?}{:?}", g.tile.tile_id, g.color).hash(e); }); }
+    for g in &sc.subpixel_sprites { put(&g.bounds, &g.content_mask, &|e| { format!("{:?}{:?}", g.tile.tile_id, g.color).hash(e); }); }
+    for g in &sc.polychrome_sprites { put(&g.bounds, &g.content_mask, &|e| { format!("{:?}{}", g.tile.tile_id, g.opacity).hash(e); }); }
+    for u in &sc.underlines { put(&u.bounds, &u.content_mask, &|e| { format!("{:?}", u.color).hash(e); }); }
+    h.into_iter().map(|(k, v)| (k, v.finish())).collect()
+}
+
+/// Tiles that showed one look, then another, then the first again across `frames`, away from the pointer (its tile
+/// and the ones round it): (tile x, tile y, first frame of the other look, the frame it came back).
+fn flickered(frames: &[std::collections::HashMap<u32, u64>], pointer: (f32, f32)) -> Vec<(u32, u32, usize, usize)> {
+    let (px_, py_) = ((pointer.0 / TILE).floor() as i64, (pointer.1 / TILE).floor() as i64);
+    let keys: std::collections::BTreeSet<u32> = frames.iter().flat_map(|f| f.keys().copied()).collect();
+    let mut out = vec![];
+    for k in keys {
+        let (tx, ty) = (k & 0xFFFF, k >> 16);
+        if (tx as i64 - px_).abs() <= 1 && (ty as i64 - py_).abs() <= 1 { continue; }
+        let seq: Vec<u64> = frames.iter().map(|f| f.get(&k).copied().unwrap_or(0)).collect();
+        // A look seen before, left, and back: the earliest such return.
+        'find: for j in 1..seq.len() {
+            if seq[j] == seq[j - 1] { continue; }
+            for kk in j + 1..seq.len() {
+                if seq[kk] != seq[kk - 1] && seq[..j].contains(&seq[kk]) && seq[kk] != seq[j] { out.push((tx, ty, j, kk)); break 'find; }
+            }
+        }
+    }
+    out
+}
