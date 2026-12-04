@@ -220,7 +220,9 @@ fn paint_item(f: &Frame, l: &Layout, it: &Item, ox: f32, oy: f32, window: &mut W
             window.paint_quad(fill(rb(w, ox, oy), theme::c(SLOTS)));
             if let Some(c) = c { divider(window, f, *c, r, ox, oy); }
             let rw = if c.is_some_and(|c| joined(f, c)) { r.w + GAP } else { r.w };
-            slot_rows(window, r.x + ox, r.y + oy, r.h, rw);
+            // Row lines only down the scenes' rows: the empty rows under them are plain (Leo 2026-12-04, pin 122: "empty
+            // slots rows below scenes, apper with lines").
+            slot_rows(window, r.x + ox, r.y + oy, (f.scenes.len() as f32 * (SLOT_H + GAP)).min(r.h), rw);
         }
         Hit::Blank(_) | Hit::Fill(_) | Hit::Rest => {}
         Hit::Scene(i) => {
