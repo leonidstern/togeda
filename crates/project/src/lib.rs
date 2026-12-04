@@ -290,6 +290,24 @@ impl Peaks {
     }
     /// As `columns`, from a frame that may be fractional or before the file (those columns are silent): the timeline
     /// asks for columns tied to the file's frame 0 (editor_core::samples::Grid), so scrolling never re-cuts them.
+    /// Columns `k0..k0+n` of a grid `frames_per_col` wide from frame 0 (column k covers k·w to (k+1)·w): the same
+    /// values whichever range is asked for, so a range kept from one frame matches what the next would read.
+    pub fn columns_k(&self, k0: i64, frames_per_col: f64, n: usize) -> Vec<(f32, f32)> {
+        let lv = self.levels.iter().rev().find(|l| l.frames_per_peak as f64 <= frames_per_col.max(1.0)).unwrap_or(&self.levels[0]);
+        (0..n).map(|i| { let k = k0 + i as i64; self.column_of(lv, k as f64 * frames_per_col, (k + 1) as f64 * frames_per_col) }).collect()
+    }
+    fn column_of(&self, lv: &PeakLevel, fa: f64, fb: f64) -> (f32, f32) {
+        if fb <= 0.0 { return (0.0, 0.0); }
+        let per = lv.frames_per_peak as f64;
+        let a = (fa.max(0.0) / per) as usize;
+        let b = ((fb / per).ceil() as usize).max(a + 1);
+        let (mut lo, mut hi) = (127i16, -127i16);
+        for p in a..b.min(lv.count as usize) {
+            let (l, h) = lv.data[p * self.channels as usize];
+            lo = lo.min(l as i16); hi = hi.max(h as i16);
+        }
+        if lo > hi { (0.0, 0.0) } else { (lo as f32 / 127.0, hi as f32 / 127.0) }
+    }
     pub fn columns_at(&self, from_frame: f64, frames_per_px: f64, px: usize) -> Vec<(f32, f32)> {
         let lv = self.levels.iter().rev().find(|l| l.frames_per_peak as f64 <= frames_per_px.max(1.0)).unwrap_or(&self.levels[0]);
         let per = lv.frames_per_peak as f64;

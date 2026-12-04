@@ -206,14 +206,15 @@ pub fn paint(f: &Frame, b: Bounds<Pixels>, window: &mut Window, cx: &mut App) {
                         if let Ok(p) = area.build() { window.paint_path(p, theme::ca(f.color, 0.3)); }
                     }
                     let any = !f.sel.is_empty();
-                    // Dots too close to tell apart (more than one every DOT_GAP px on average) aren't drawn, but for the
-                    // selected notes': the curve says the values, and 5,000 dots were half a frame.
+                    // Dots too close to tell apart (more than one every DOT_GAP px on average) aren't drawn, selected or
+                    // not (selected notes are white in the grid): the curve says the values, and 5,000 dots were half a
+                    // frame.
                     let crowded = dots_crowded(f.notes.iter().map(|n| g.x(n.t + g.shift)), g.kw(), g.w);
                     for n in f.notes.iter() {
                         let x = g.x(n.t + g.shift);
                         if x < g.kw() - 4.0 || x > g.w + 4.0 { continue; }
+                        if crowded { break; }
                         let on = f.sel.contains(&n.id);
-                        if crowded && !on { continue; }
                         let y = g.lane_at(i, lane_of(n, *lane));
                         let dot = rb(ox, oy, x - 3.0, y - 3.0, 6.0, 6.0);
                         let ink = if on { theme::c(theme::WHITE) } else { Hsla { a: if any { 0.7 } else { 1.0 }, ..theme::c(f.color) } };
@@ -374,8 +375,9 @@ pub fn curve_points(pts: impl Iterator<Item = (f32, f32)>, x0: f32, x1: f32, wid
 /// One note's box with nothing else on it (too small for its name, not locked, not held): `(row y, x0, x1, ink)`.
 type Plain = (f32, f32, f32, Hsla);
 
-/// The notes. Boxes with nothing on them that overlap on the same row in the same ink are one box, and notes thinner
-/// than `THIN` px (a note is never drawn under 2 px) that touch on a row become one box with their strongest ink: a zoomed-out clip of 5,000 notes was 5,000 boxes,
+/// The notes. Boxes with nothing on them that overlap or meet on the same row are one box: in the same ink, or with
+/// their strongest ink when one is thinner than `THIN` px (a note is never drawn under 2 px, so zoomed out they pile
+/// up). A gap between notes always shows: a zoomed-out clip of 5,000 notes was 5,000 boxes,
 /// each costing GPUI a place in its order tree. Notes with words, a lock frame or a held value draw one by one.
 pub const THIN: f32 = 2.5;
 fn notes(f: &Frame, window: &mut Window, cx: &mut App, ox: f32, oy: f32) {
@@ -397,21 +399,20 @@ fn notes(f: &Frame, window: &mut Window, cx: &mut App, ox: f32, oy: f32) {
         let w = (snap(x1) - hair - nx).max(2.0);
         plain.push((y, nx, nx + w, note_ink(f, n)));
     }
-    for (y, a, b, ink) in merge_plain(plain, hair) {
+    for (y, a, b, ink) in merge_plain(plain) {
         window.paint_quad(fill(rb(ox, oy, a, y + 1.0, b - a, g.row - 2.0), ink));
     }
 }
 
 /// Joins `plain` boxes as `notes` says (sorted by row, then x).
-pub fn merge_plain(mut plain: Vec<Plain>, hair: f32) -> Vec<Plain> {
+pub fn merge_plain(mut plain: Vec<Plain>) -> Vec<Plain> {
     plain.sort_by(|p, q| p.0.total_cmp(&q.0).then(p.1.total_cmp(&q.1)));
     let mut out: Vec<Plain> = Vec::with_capacity(plain.len());
     for p in plain {
-        // Each box sits a hair in from its note's ends, so notes end to end are two hairs apart.
-        if let Some(l) = out.last_mut() && l.0 == p.0 && p.1 <= l.2 + 2.0 * hair + 0.01 {
+        // Only boxes that overlap or meet: a gap between notes, however thin, stays on screen.
+        if let Some(l) = out.last_mut() && l.0 == p.0 && p.1 <= l.2 + 0.01 {
             let thin = l.2 - l.1 < THIN || p.2 - p.1 < THIN;
-            let overlap = p.1 < l.2;
-            if thin || (overlap && l.3 == p.3) {
+            if thin || l.3 == p.3 {
                 l.2 = l.2.max(p.2);
                 if p.3.a > l.3.a { l.3 = p.3; }
                 continue;
@@ -488,26 +489,31 @@ mod dense_tests {
 
     #[test]
     fn a_zoomed_out_row_of_thin_notes_is_one_box_with_its_strongest_ink() {
-        let hair = 0.5;
-        // 200 notes 2 px wide end to end on one row, velocities varying.
-        let plain: Vec<Plain> = (0..200).map(|i| { let x = i as f32 * 3.0; (10.0, x + hair, x + 2.0 + hair, ink(0.45 + (i % 5) as f32 * 0.1)) }).collect();
-        let out = merge_plain(plain, hair);
+        // 200 notes drawn 2 px wide but 1.5 px apart (zoomed out) on one row, velocities varying.
+        let plain: Vec<Plain> = (0..200).map(|i| { let x = i as f32 * 1.5; (10.0, x, x + 2.0, ink(0.45 + (i % 5) as f32 * 0.1)) }).collect();
+        let out = merge_plain(plain);
         assert_eq!(out.len(), 1);
         assert_eq!(out[0].3.a, 0.85);
-        assert!(out[0].2 > 590.0);
+        assert!(out[0].2 > 300.0);
+    }
+
+    #[test]
+    fn a_gap_between_thin_notes_stays() {
+        let plain: Vec<Plain> = (0..4).map(|i| { let x = i as f32 * 3.0; (10.0, x, x + 2.0, ink(0.8)) }).collect();
+        assert_eq!(merge_plain(plain).len(), 4);
     }
 
     #[test]
     fn wide_notes_end_to_end_keep_their_own_boxes() {
         let hair = 0.5;
         let plain: Vec<Plain> = (0..4).map(|i| { let x = i as f32 * 20.0; (10.0, x + hair, x + 20.0 - hair, ink(0.8)) }).collect();
-        assert_eq!(merge_plain(plain, hair).len(), 4);
+        assert_eq!(merge_plain(plain).len(), 4);
     }
 
     #[test]
     fn notes_on_other_rows_never_join() {
         let plain: Vec<Plain> = vec![(10.0, 0.0, 2.0, ink(1.0)), (20.0, 0.0, 2.0, ink(1.0))];
-        assert_eq!(merge_plain(plain, 0.5).len(), 2);
+        assert_eq!(merge_plain(plain).len(), 2);
     }
 
     #[test]

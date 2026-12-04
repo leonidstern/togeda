@@ -1177,28 +1177,37 @@ fn paint_clip(
             (skip.to_bits(), lp.map(f64::to_bits), c.repeats.iter().fold(0u64, |h, r| h.rotate_left(7) ^ r.to_bits())),
             (mid.to_bits(), amp.to_bits(), wz.to_bits()),
         ));
+        // The columns' values by what they're read from alone (not the clip's place on screen, its height or Waveform
+        // Zoom): a scroll, an overview drag or another track's height only moves them (draw_keep::columns).
+        let cols_key = draw_keep::key((
+            (c.hash.as_deref(), real.map(|(_, pk)| (pk.levels.len(), pk.levels.last().map(|l| l.count), pk.rate, pk.frames)), data.synth, fnv(&c.id)),
+            (step.to_bits(), ppb64.to_bits(), data.project.bpm.to_bits()),
+            (skip.to_bits(), lp.map(f64::to_bits), c.repeats.iter().fold(0u64, |h, r| h.rotate_left(7) ^ r.to_bits())),
+        ));
         if g.n > 0 && let Some(p) = draw_keep::wave(wave_key, || {
-            let cols = real.map(|(_, pk)| {
-                let fpc = pk.rate as f64 * 60.0 / data.project.bpm / ppb64 * step as f64; // frames a column
-                match lp {
-                    None => pk.columns_at(g.first as f64 * fpc, fpc, g.n),
-                    Some(a) => {
-                        let fpb = pk.rate as f64 * 60.0 / data.project.bpm;
-                        (0..g.n).map(|k| {
-                            let t = (g.first + k as i64) as f64 * step as f64 / ppb64 - skip; // beats from the clip's start
-                            let pass = c.repeats.partition_point(|&r| r <= t);
-                            let fb = if pass == 0 { skip + t } else { a + (t - c.repeats[pass - 1]) };
-                            pk.columns_at(fb * fpb, fpc, 1)[0]
-                        }).collect()
+            let (cols, at) = draw_keep::columns(cols_key, g.first, g.n, |k0, len| {
+                let seed = fnv(&c.id);
+                match real {
+                    Some((_, pk)) => {
+                        let fpc = pk.rate as f64 * 60.0 / data.project.bpm / ppb64 * step as f64; // frames a column
+                        match lp {
+                            None => pk.columns_k(k0, fpc, len),
+                            Some(a) => {
+                                let fpb = pk.rate as f64 * 60.0 / data.project.bpm;
+                                (0..len).map(|i| {
+                                    let t = (k0 + i as i64) as f64 * step as f64 / ppb64 - skip; // beats from the clip's start
+                                    let pass = c.repeats.partition_point(|&r| r <= t);
+                                    let fb = if pass == 0 { skip + t } else { a + (t - c.repeats[pass - 1]) };
+                                    pk.columns_at(fb * fpb, fpc, 1)[0]
+                                }).collect()
+                            }
+                        }
                     }
+                    None if !data.synth => vec![(-0.02, 0.02); len], // a sound the app doesn't have (yet): a flat line
+                    None => (0..len).map(|i| synth_col(seed, (k0 + i as i64) as f64 * step as f64 / ppb64 - skip)).collect(),
                 }
             });
-            let seed = fnv(&c.id);
-            let col = |k: usize| match &cols {
-                Some(cols) => cols[k],
-                None if !data.synth => (-0.02, 0.02), // a sound the app doesn't have (yet): a flat line
-                None => synth_col(seed, (g.first + k as i64) as f64 * step as f64 / ppb64 - skip),
-            };
+            let col = |k: usize| cols[at + k];
             let edge = |k: usize, top: bool| {
                 let (a, z) = (k.saturating_sub(1), (k + 1).min(g.n - 1));
                 let v = |i: usize| { let (mn, mx) = col(i); crate::navgrab::wave_draw(if top { mx } else { mn }, wz) };
