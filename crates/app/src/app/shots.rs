@@ -155,6 +155,12 @@ impl Shooter {
         });
         if let (Ok((ms, t)), Some(w)) = (tiles, self.watch.as_mut()) { w.push(t); self.watch_max = self.watch_max.max(ms); }
         self.watch_ms += t0.elapsed().as_secs_f64() * 1e3;
+        // SHOTS_FRAMES=<dir>: each watched frame as a picture, to see what a `flicker:` failure saw (not timed).
+        if let Ok(dir) = std::env::var("SHOTS_FRAMES") && let Ok(img) = self.cx.capture_screenshot(self.win) {
+            let n = self.watch.as_ref().map_or(0, Vec::len);
+            let _ = std::fs::create_dir_all(&dir);
+            let _ = img.save(Path::new(&dir).join(format!("frame-{n:02}.png")));
+        }
     }
 
     /// `flicker:<step>`: the step, watched frame by frame, then a little real time for other threads' answers. Fails
