@@ -1,0 +1,247 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Plug-in card system v2</title>
+<style>
+:root{--page:oklch(22.73% 0.0038 286.1);--card:oklch(29.5% 0.004 286);--f1:rgba(255,255,255,.04);--f2:rgba(255,255,255,.08);--f3:rgba(255,255,255,.12);--f4:rgba(255,255,255,.2);--sunk:rgba(0,0,0,.2);--fg:rgba(255,255,255,.88);--fg2:rgba(255,255,255,.6);--fg3:rgba(255,255,255,.36);--accent:oklch(62.43% 0.2056 255.5);--level:oklch(75.56% 0.2082 147);--warn:oklch(88.49% 0.1805 94.8);--danger:oklch(66.33% 0.2236 28.3);
+--clay:oklch(66.07% 0.1041 37.9);--sage:oklch(76.19% 0.098 128.5);--steel:oklch(73.19% 0.0701 239);--claude:rgba(255,255,255,.88)}
+*{box-sizing:border-box}body{margin:0;background:var(--page);color:var(--fg);font:400 14px/1.45 Inter,-apple-system,system-ui,sans-serif;font-feature-settings:"tnum"}
+main{max-width:1240px;margin:0 auto;padding:40px 16px 80px}
+h1{font-weight:500;font-size:28px;margin:0 0 6px}h2{font-weight:500;font-size:19px;margin:56px 0 4px;padding-top:16px;border-top:1px solid var(--f2)}h3{font-weight:500;font-size:15px;margin:0}
+.lead{color:var(--fg2);max-width:800px;margin:0 0 8px}.sub{color:var(--fg2);max-width:800px;margin:0 0 18px}
+b{font-weight:500}code{font:12px ui-monospace,Menlo,monospace;color:var(--fg2)}
+nav{display:flex;flex-wrap:wrap;gap:6px;margin:18px 0 0}nav a{color:var(--fg);text-decoration:none;background:var(--f2);padding:3px 8px;border-radius:2px;font-size:12px}
+.rec{display:inline-block;font-size:11px;font-weight:500;color:#fff;background:var(--accent);padding:0 6px;border-radius:2px;margin-left:6px;vertical-align:2px}
+.alt{display:inline-block;font-size:11px;color:var(--fg2);background:var(--f3);padding:0 6px;border-radius:2px;margin-left:6px;vertical-align:2px}
+.n{flex:none;width:22px;height:22px;border-radius:50%;background:var(--accent);color:#fff;font-size:11px;display:inline-flex;align-items:center;justify-content:center}
+.box{background:var(--f1);border-radius:2px;margin:0 0 20px;overflow:hidden}
+.box header{padding:12px 14px 4px;display:flex;gap:10px;align-items:center}
+.box>p{margin:0;padding:0 14px 12px 46px;color:var(--fg2);font-size:13px;max-width:860px}
+.stage{background:#141415;overflow-x:auto;padding:16px}
+.row{display:flex;gap:28px;align-items:flex-start;flex-wrap:wrap}
+.cap{font-size:11px;color:var(--fg3);margin:6px 0 0;max-width:240px}
+table{border-collapse:collapse;width:100%;font-size:13px}td{padding:7px 10px;border-bottom:1px solid var(--f2);vertical-align:top}td:first-child{white-space:nowrap;font-weight:500}td:last-child{color:var(--fg2)}
+/* the card */
+.lane{display:flex;align-items:stretch;gap:1px;background:#000;width:max-content}
+.card{background:var(--card);display:flex;flex-direction:column;position:relative;font-size:11px;line-height:13px}
+.spine{position:absolute;left:0;top:0;bottom:0;width:2px}
+.hd{height:20px;display:flex;align-items:center;gap:4px;padding:0 3px 0 8px}
+.card.sel .hd{background:color-mix(in oklch,var(--accent) 35%,var(--card))}
+.sw{width:10px;height:10px;background:var(--accent);flex:none;border-radius:1px}.sw.off{background:none;outline:1px solid var(--fg2);outline-offset:-1px}
+.nm{font-weight:500;flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.ic{width:14px;height:14px;flex:none;color:var(--fg2)}
+.sr{height:16px;display:flex;align-items:center;gap:5px;padding:0 6px 0 8px;color:var(--fg2);font-size:10px;background:rgba(255,255,255,.03)}
+.sr .pn{flex:1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;color:var(--fg)}
+.bd{position:relative;margin:4px 6px 4px 8px}
+.bd.grid{background-image:linear-gradient(rgba(255,255,255,.06) 1px,transparent 1px),linear-gradient(90deg,rgba(255,255,255,.06) 1px,transparent 1px);background-size:28px 28px}
+.it{position:absolute;display:flex;flex-direction:column;align-items:center;justify-content:flex-start}
+.lb{font-size:10px;color:var(--fg2);height:12px;line-height:12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:100%}
+.vl{font-size:11px;height:13px;line-height:13px;white-space:nowrap}
+.nb{height:14px;line-height:14px;font-size:10px;background:var(--sunk);border-radius:1px;padding:0 4px;width:100%;text-align:center;white-space:nowrap}
+.nb.sel{outline:1px solid var(--accent);outline-offset:-1px}
+.mn{height:16px;line-height:16px;font-size:10px;background:var(--f3);border-radius:1px;padding:0 4px;width:100%;display:flex;justify-content:space-between;align-items:center;white-space:nowrap}
+.tg{height:16px;line-height:16px;font-size:10px;background:var(--f3);border-radius:1px;width:100%;text-align:center}
+.tg.on{background:var(--accent);color:#fff}
+.seg{display:flex;height:16px;background:var(--f2);border-radius:1px;padding:1px;gap:1px;width:100%}.seg span{flex:1;text-align:center;font-size:10px;line-height:14px;color:var(--fg2);border-radius:1px}.seg span.on{background:var(--f4);color:var(--fg)}
+.dp{background:rgba(0,0,0,.28);border-radius:1px;overflow:hidden}
+.ft{height:16px;display:flex;align-items:center;gap:6px;padding:0 6px 0 8px;color:var(--fg2);font-size:10px;box-shadow:inset 0 1px 0 rgba(0,0,0,.45),inset 0 2px 0 rgba(255,255,255,.04);margin-top:auto}
+.ft .sp{flex:1}
+.mt{position:absolute;right:3px;top:40px;bottom:20px;width:7px;display:flex;gap:1px;align-items:flex-end}.mt i{flex:1;background:var(--level)}
+.jt{width:20px;background:#141415;display:flex;flex-direction:column;align-items:center;padding:24px 0 6px;gap:5px}
+.jt .m{width:7px;flex:1;display:flex;gap:1px;background:rgba(0,0,0,.4)}.jt .m i{flex:1;align-self:flex-end;background:var(--level)}
+.jt .d{font-size:9px;color:var(--fg2);writing-mode:vertical-rl;transform:rotate(180deg);white-space:nowrap}.jt .d.up{color:var(--fg)}
+.st{height:16px;display:flex;align-items:center;gap:6px;padding:0 6px 0 8px;font-size:10px;background:color-mix(in oklch,var(--warn) 14%,var(--card));color:var(--warn)}
+.st.n{background:rgba(255,255,255,.06);color:var(--fg2);width:auto;height:16px;border-radius:0;justify-content:flex-start;display:flex}
+.chip{font-size:10px;padding:0 4px;border-radius:1px;background:var(--f3);color:var(--fg);height:14px;line-height:14px;white-space:nowrap}
+.dot{width:5px;height:5px;border-radius:50%;display:inline-block;flex:none}
+.ask{height:20px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;margin:0 6px 6px 8px;border-radius:1px;background:var(--sunk);display:flex;align-items:center;padding:0 6px;color:var(--fg3);font-size:11px}
+.add{color:var(--fg2);padding:6px 10px;font-size:11px;background:oklch(26% 0.004 286);width:100px}
+.prob{outline:1px solid color-mix(in oklch,var(--warn) 60%,transparent);outline-offset:-1px}
+.fold{width:22px;background:var(--card);position:relative}.fold .v{position:absolute;left:4px;top:28px;writing-mode:vertical-rl;transform:rotate(180deg);font-size:11px;font-weight:500;white-space:nowrap}
+.legend{display:grid;grid-template-columns:repeat(auto-fill,minmax(260px,1fr));gap:12px 24px;margin:0;padding:0;list-style:none}
+.legend li{display:flex;gap:10px}.legend li p{margin:2px 0 0;color:var(--fg2);font-size:13px}
+@media(max-width:700px){.box>p{padding-left:14px}}
+</style></head><body><main>
+<h1>Plug-in card system, lean</h1>
+<p class="lead">One frame, one grid, eight components. Every card in a chain, a third-party plug-in, a kit, a device you made with Claude, is built from the same parts on the same 28 pt half-unit grid, and nothing else. What makes it ours is not decoration: the track's color, the signal between cards, and what Claude and you changed, drawn with the parts we already have.</p>
+<p class="sub">Mocked in HTML from the real tokens (design/tokens.json); the lab page "Plug-in card system" shows today's card from the app itself. Numbered picks, <span class="rec" style="margin:0">Rec</span> on the ones I recommend.</p>
+<nav><a href="#frame">1 Frame</a><a href="#grid">2 Grid</a><a href="#parts">3 Components</a><a href="#marks">4 Marks</a><a href="#joints">5 Joints</a><a href="#states">6 States</a><a href="#v">Whole-chain variants A B C</a><a href="#cut">What goes</a></nav>
+
+<h2 id="frame">1 · Frame <span class="rec">Rec</span></h2>
+<p class="sub">Three zones, always in this order, nothing floats between them.</p>
+<div class="box"><div class="stage"><div class="row"><div id="frame-pic"></div>
+<ol class="legend" style="flex:1;min-width:280px">
+<li><span class="n">H</span><div><b>Head, 20 pt</b><p>Switch, name on one line ending in "…", marks, Swap, ···. A 2 px track-color spine down the left edge of the whole card. Selected: the head at accent 35 %.</p></div></li>
+<li><span class="n">S</span><div><b>Sound row, 16 pt</b><p>‹ preset ▾ › for plug-ins, "v2 · Claude" and Change… for your devices. One line, 10 px. A status (problem, loading) takes this row's place instead of adding one.</p></div></li>
+<li><span class="n">B</span><div><b>Body, 6 × 28 pt = 168 pt</b><p>Live's device height, never scrolls. Components placed on the grid.</p></div></li>
+<li><span class="n">F</span><div><b>Foot, 16 pt</b><p>Plug-in Window, then right-aligned latency (only when not 0) and CPU. Look words only when not Auto.</p></div></li>
+</ol></div></div></div>
+
+<h2 id="grid">2 · Grid <span class="rec">Rec</span></h2>
+<p class="sub">Today the unit is a 56 pt knob cell. Halving it to 28 pt lets small controls (numbers, toggles, menus) sit two to a knob's space, the way Max for Live devices pack a card, without a second system. Card width = cells × 28 + 14.</p>
+<div class="box"><div class="stage"><div class="row" id="grid-pic"></div></div></div>
+
+<h2 id="parts">3 · Components</h2>
+<p class="sub">Eight, each with a fixed size in cells. Anything a plug-in or a device needs is one of these; a device file can't draw anything else.</p>
+<div class="box"><div class="stage"><div class="row" id="parts-pic"></div></div></div>
+<table>
+<tr><td>Knob</td><td>2 × 2</td><td>Label, 26 px face, value. Continuous values. Live's look.</td></tr>
+<tr><td>Number</td><td>2 × 1</td><td>Label over a sunk box; drag up/down or type. Live's numeric box: the dense control Max devices live on. New.</td></tr>
+<tr><td>Menu</td><td>2–4 × 1</td><td>A parameter with 2–16 steps. Today's menu control, shorter.</td></tr>
+<tr><td>Toggle</td><td>1–2 × 1</td><td>On/off parameter: fill-3, lit accent when on (blue = on).</td></tr>
+<tr><td>Tabs</td><td>2–6 × 1</td><td>Pages of a big plug-in (replaces "1 of 10" arrows) or a device's modes. The kit's Seg.</td></tr>
+<tr><td>Display</td><td>w × h, min 2 × 2</td><td>A sunk well: EQ curve, transfer curve, scope, LFO, XY, steps, pads. Lines in the track color, the picked point in accent. Today's [display] and EQ picture, one well style.</td></tr>
+<tr><td>Meter</td><td>in the joint</td><td>See 5. Inside the card only for a level the plug-in makes itself (gain reduction), as a display.</td></tr>
+<tr><td>Ask row</td><td>full width × 1</td><td>Devices only: "Change with Claude…" field at the body's foot; opens the chat card.</td></tr>
+</table>
+
+<h2 id="marks">4 · Marks: what makes it ours <span class="rec">Rec</span></h2>
+<p class="sub">Three marks any component can carry, the same on every control. No new colors: the track's, Claude's (agents' color as in the Chat), and the fg-3 grey.</p>
+<div class="box"><div class="stage"><div class="row" id="marks-pic"></div></div></div>
+<ol class="legend" style="padding:0 0 8px">
+<li><span class="n">a</span><div><b>Was</b><p>A dashed ghost needle (knob) or "was 180 Hz" (number) after your change, a preset step or Claude's edit. Click goes back. Gone after Keep. Before/After per control.</p></div></li>
+<li><span class="n">b</span><div><b>Claude changed</b><p>A dot in Claude's color by the label; the head counts them. Goes with Revert or after 20 min, as the Chat's grouping does.</p></div></li>
+<li><span class="n">c</span><div><b>Moving</b><p>Automated: a track-color dot on the control. Modulated by a device or lane: its range as a wide track-color ring (knob) or bar (number) under the value.</p></div></li>
+</ol>
+
+<h2 id="joints">5 · Joints <span class="rec">Rec</span></h2>
+<p class="sub">Meters leave the cards and go between them: each joint is the level leaving one plug-in and entering the next, with the change it made. The chain reads as one signal, left to right, and every card gets its 9 pt back. No DAW shows gain staging in the chain itself.</p>
+<div class="box"><div class="stage" id="joint-pic"></div></div>
+<p class="sub">5b <span class="alt">Alternative</span> keep meters in the card, as today, but the card's own two bars only.</p>
+
+<h2 id="states">6 · States</h2>
+<p class="sub">Same frame; a state changes one zone. Problems take the sound row and outline the card in warning, never a bigger card.</p>
+<div class="box"><div class="stage"><div class="row" id="states-pic"></div></div></div>
+
+<h2 id="v">Whole-chain variants</h2>
+<p class="sub">The same chain (Pro-Q 4, CLA-76, your Tape Wobble, on Bass) built three ways from the system above. They differ only in how bodies are laid out.</p>
+<div id="variants"></div>
+
+<h2 id="cut">What goes</h2>
+<table>
+<tr><td>Separate meters in each card</td><td>Joints carry them (5).</td></tr>
+<tr><td>"1 of 10" page arrows</td><td>Tabs (3).</td></tr>
+<tr><td>The device's three-line version block</td><td>One sound-row line plus the Ask row.</td></tr>
+<tr><td>"Look: Auto" in the foot</td><td>In ···; the foot says the look only when it isn't Auto.</td></tr>
+<tr><td>Two-line names, labels cut both sides</td><td>One line with "…" (rule 7); labels shorten from the end.</td></tr>
+<tr><td>Different display styles (EQ picture, device [display])</td><td>One Display well.</td></tr>
+</table>
+</main>
+<script>
+const T={clay:'var(--clay)',sage:'var(--sage)',claude:'var(--claude)'};
+const I={swap:'<svg class="ic" viewBox="0 0 14 14"><path d="M3 6a4 4 0 0 1 7-2.5M11 8a4 4 0 0 1-7 2.5M10 1.5v2h-2M4 12.5v-2h2" fill="none" stroke="currentColor"/></svg>',
+more:'<svg class="ic" viewBox="0 0 14 14"><circle cx="3" cy="7" r="1.1" fill="currentColor"/><circle cx="7" cy="7" r="1.1" fill="currentColor"/><circle cx="11" cy="7" r="1.1" fill="currentColor"/></svg>',
+win:'<svg class="ic" style="width:12px;height:12px" viewBox="0 0 12 12"><rect x="1.5" y="2.5" width="9" height="7" fill="none" stroke="currentColor"/><path d="M1.5 4.5h9" stroke="currentColor"/></svg>',
+chev:'<svg width="8" height="8" viewBox="0 0 8 8"><path d="M1.5 3l2.5 2.5L6.5 3" fill="none" stroke="currentColor"/></svg>'};
+const U=28;
+function knobSvg(p,o={},col){const R=11,c=14,span=270;const P=(t,r)=>{const a=(135+span*t)*Math.PI/180;return[c+r*Math.cos(a),c+r*Math.sin(a)]};
+ const arc=(a,b,r)=>{const[x0,y0]=P(a,r),[x1,y1]=P(b,r);return`M${x0.toFixed(2)} ${y0.toFixed(2)}A${r} ${r} 0 ${(b-a)*span>180?1:0} 1 ${x1.toFixed(2)} ${y1.toFixed(2)}`};
+ let s=`<svg width="28" height="28" viewBox="0 0 28 28"><path d="${arc(0,1,R)}" fill="none" stroke="rgba(255,255,255,.2)" stroke-width="2"/>`;
+ if(o.ring)s+=`<path d="${arc(o.ring[0],o.ring[1],R)}" fill="none" stroke="${col}" stroke-width="5" opacity=".5"/>`;
+ s+=`<path d="${arc(0,Math.max(.002,p),R)}" fill="none" stroke="var(--accent)" stroke-width="2"/>`;
+ if(o.was!=null){const[x,y]=P(o.was,R-1),[x2,y2]=P(o.was,4);s+=`<line x1="${x2}" y1="${y2}" x2="${x}" y2="${y}" stroke="rgba(255,255,255,.4)" stroke-width="1.5" stroke-dasharray="2 1.5"/>`}
+ const[x,y]=P(p,R-1),[x2,y2]=P(p,4);s+=`<line x1="${x2}" y1="${y2}" x2="${x}" y2="${y}" stroke="var(--fg)" stroke-width="1.5"/>`;
+ if(o.auto)s+=`<circle cx="25" cy="3" r="2" fill="${col}"/>`;return s+'</svg>'}
+function lbl(c,col){return `<span class="lb">${c.claude?`<span class="dot" style="background:var(--claude);margin-right:3px;vertical-align:1px"></span>`:''}${c.l}</span>`}
+function item(c,col){const st=`left:${c.x*U}px;top:${c.y*U}px;width:${c.w*U}px;height:${c.h*U}px`;
+ if(c.t=='knob')return`<div class="it" style="${st}">${lbl(c,col)}${knobSvg(c.p,c,col)}<span class="vl">${c.v}</span>${c.was!=null&&c.wv?'':''}</div>`;
+ if(c.t=='num'){const bar=c.ring?`<span style="position:absolute;left:${c.ring[0]*100}%;width:${(c.ring[1]-c.ring[0])*100}%;bottom:0;height:2px;background:${col};opacity:.7"></span>`:'';
+  return`<div class="it" style="${st};padding:0 2px;align-items:stretch">${lbl(c,col)}<span class="nb${c.sel?' sel':''}" style="position:relative">${c.v}${c.auto?`<span class="dot" style="background:${col};position:absolute;right:2px;top:5px;width:4px;height:4px"></span>`:''}${bar}</span>${c.wv?`<span style="font-size:9px;color:var(--fg3);text-align:center;height:0;overflow:visible;margin-top:1px">was ${c.wv}</span>`:''}</div>`}
+ if(c.t=='menu')return`<div class="it" style="${st};padding:6px 2px 0;align-items:stretch"><span class="mn"><span><span style="color:var(--fg2)">${c.l}</span> ${c.v}</span>${I.chev}</span></div>`;
+ if(c.t=='tog')return`<div class="it" style="${st};padding:6px 2px 0;align-items:stretch"><span class="tg${c.on?' on':''}">${c.l}</span></div>`;
+ if(c.t=='tabs')return`<div class="it" style="${st};padding:6px 2px 0;align-items:stretch"><span class="seg">${c.items.map((s,i)=>`<span class="${i==c.on?'on':''}">${s}</span>`).join('')}</span></div>`;
+ if(c.t=='disp')return`<div class="it dp" style="${st.replace(/width:(\d+)px/,(m,a)=>`width:${a-4}px`).replace(/height:(\d+)px/,(m,a)=>`height:${a-4}px`)};margin:2px">${disp(c.kind,c.w*U-4,c.h*U-4,col)}</div>`;
+ if(c.t=='ask')return`<div class="it" style="${st};padding:6px 2px 0;align-items:stretch"><span class="ask" style="margin:0">Change with Claude…</span></div>`;
+ return''}
+function disp(k,w,h,col){let s=`<svg width="${w}" height="${h}" viewBox="0 0 ${w} ${h}">`;
+ for(let i=1;i<4;i++)s+=`<line x1="${w*i/4}" y1="0" x2="${w*i/4}" y2="${h}" stroke="rgba(255,255,255,.05)"/>`;s+=`<line x1="0" y1="${h/2}" x2="${w}" y2="${h/2}" stroke="rgba(255,255,255,.08)"/>`;
+ if(k=='eq'){let d='';for(let x=0;x<=w;x+=2){const t=x/w;const y=h/2-14*Math.exp(-((t-.22)**2)/.004)*-0.4-10*Math.exp(-((t-.55)**2)/.01)+8*Math.exp(-((t-.82)**2)/.006)+(t<.08?(.08-t)*120:0);d+=(x?'L':'M')+x+' '+y.toFixed(1)}
+  s+=`<path d="${d}L${w} ${h}L0 ${h}Z" fill="${col}" opacity=".18"/><path d="${d}" fill="none" stroke="${col}" stroke-width="1.5"/>`;
+  [[.22,.5],[.55,-.5],[.82,.3]].forEach(([t],i)=>{const x=t*w;const y=i==1?h/2-10:i==2?h/2+8:h/2+5.6;s+=`<circle cx="${x}" cy="${y}" r="3.5" fill="${i==1?'var(--accent)':'none'}" stroke="${i==1?'var(--accent)':col}" stroke-width="1.2"/>`})}
+ if(k=='comp'){const th=.45;let d='M4 '+(h-4);const X=v=>4+v*(w-8),Y=v=>h-4-v*(h-8);d=`M${X(0)} ${Y(0)}L${X(th)} ${Y(th)}L${X(1)} ${Y(th+(1-th)/4)}`;s+=`<path d="M${X(0)} ${Y(0)}L${X(1)} ${Y(1)}" stroke="rgba(255,255,255,.12)" stroke-dasharray="2 2"/><path d="${d}" fill="none" stroke="${col}" stroke-width="1.5"/><circle cx="${X(.72)}" cy="${Y(th+(.72-th)/4)}" r="3" fill="var(--fg)"/>`;
+  s+=`<rect x="${w-8}" y="4" width="4" height="${h*0.34}" fill="var(--warn)" opacity=".85"/>`}
+ if(k=='lfo'){let d='';for(let x=0;x<=w;x+=2){const y=h/2+(h/2-6)*.7*Math.sin(x/w*Math.PI*4.5);d+=(x?'L':'M')+x+' '+y.toFixed(1)}s+=`<path d="${d}" fill="none" stroke="${col}" stroke-width="1.5"/><line x1="${w*.62}" y1="0" x2="${w*.62}" y2="${h}" stroke="var(--fg)" opacity=".6"/>`}
+ if(k=='xy'){s+=`<circle cx="${w*.64}" cy="${h*.36}" r="5" fill="none" stroke="var(--accent)" stroke-width="1.5"/><line x1="${w*.64}" y1="0" x2="${w*.64}" y2="${h}" stroke="${col}" opacity=".4"/><line x1="0" y1="${h*.36}" x2="${w}" y2="${h*.36}" stroke="${col}" opacity=".4"/>`}
+ if(k=='steps'){const n=8,bw=w/n;for(let i=0;i<n;i++){const v=[.8,.3,.55,.2,.9,.4,.65,.35][i];s+=`<rect x="${i*bw+1}" y="${h-v*h}" width="${bw-2}" height="${v*h}" fill="${i==4?'var(--accent)':col}" opacity="${i==4?1:.6}"/>`}}
+ return s+'</svg>'}
+function card(c,o){const col=o.col||T.clay;const cells=c.cells;const w=cells*U+14+(o.meters?9:0);
+ let h=`<div class="card${o.sel&&c.sel?' sel':''}${c.prob?' prob':''}" style="width:${w}px">`;
+ if(!o.nospine)h+=`<span class="spine" style="background:${col}"></span>`;
+ const cl=c.items.filter(x=>x.claude).length;
+ h+=`<div class="hd"><span class="sw${c.off?' off':''}"></span><span class="nm">${c.name}</span>${cl?`<span style="display:flex;align-items:center;gap:3px;color:var(--fg2);font-size:10px"><span class="dot" style="background:var(--claude)"></span>${cl}</span>`:''}${I.swap}${I.more}</div>`;
+ if(c.status)h+=`<div class="st${c.statusN?' n':''}">${c.status}${c.statusBtn?`<span style="flex:1"></span><span class="chip">${c.statusBtn}</span>`:''}</div>`;
+ else if(c.dev)h+=`<div class="sr"><span class="dot" style="background:var(--claude)"></span><span class="pn">v2 · Claude</span><span style="color:var(--fg2)">Versions ${I.chev}</span></div>`;
+ else h+=`<div class="sr"><span>‹</span><span class="pn">${c.preset}</span>${I.chev}<span>›</span></div>`;
+ h+=`<div class="bd${o.grid?' grid':''}" style="height:${6*U}px;width:${cells*U}px;${c.off?'opacity:.55':''}">${c.items.map(x=>item(x,col)).join('')}</div>`;
+ if(o.meters)h+=`<div class="mt"><i style="height:${c.out[0]*100}%"></i><i style="height:${c.out[1]*100}%"></i></div>`;
+ h+=`<div class="ft">${I.win}<span class="sp"></span>${c.foot||`${c.lat&&c.lat!='0 ms'?c.lat+'&nbsp;&nbsp;':''}${c.cpu}`}</div></div>`;return h}
+function joint(lv,d,first){return`<div class="jt"><div class="m"><i style="height:${lv[0]*100}%"></i><i style="height:${lv[1]*100}%"></i></div><span class="d${d&&d.startsWith('+')?' up':''}">${d}</span></div>`}
+function lane(cards,o={}){let h='<div class="lane">';if(o.joints)h+=joint([.7,.72],'In');cards.forEach(c=>{h+=card(c,o);if(o.joints)h+=joint(c.out,c.gain+' dB')});return h+'<div class="add">+ Add Plug-in</div></div>'}
+// Variant A: knob-first (today's, on the new frame)
+const A=[
+ {name:'Pro-Q 4',preset:'No preset',cells:6,out:[.78,.8],gain:'−0.4',cpu:'0.4 %',items:[
+  {t:'knob',x:0,y:0,w:2,h:2,l:'Frequency',v:'240 Hz',p:.38,was:.3,claude:1},{t:'knob',x:2,y:0,w:2,h:2,l:'Gain',v:'−2.5 dB',p:.42},{t:'knob',x:4,y:0,w:2,h:2,l:'Q',v:'0.71',p:.3},
+  {t:'knob',x:0,y:2,w:2,h:2,l:'Output',v:'0.0 dB',p:.5,ring:[.4,.62],auto:1},{t:'menu',x:2,y:2,w:4,h:1,l:'Shape',v:'Bell'},{t:'tog',x:2,y:3,w:2,h:1,l:'Solo'},{t:'tog',x:4,y:3,w:2,h:1,l:'On',on:1}]},
+ {name:'CLA-76',preset:'Bass Grab',cells:6,out:[.86,.9],gain:'+4.0',lat:'1.3 ms',cpu:'1.0 %',sel:1,items:[
+  {t:'knob',x:0,y:0,w:2,h:2,l:'Input',v:'−24 dB',p:.6},{t:'knob',x:2,y:0,w:2,h:2,l:'Output',v:'+4.0 dB',p:.52,was:.44,claude:1},{t:'knob',x:4,y:0,w:2,h:2,l:'Attack',v:'3',p:.35},
+  {t:'knob',x:0,y:2,w:2,h:2,l:'Release',v:'7',p:.7},{t:'knob',x:2,y:2,w:2,h:2,l:'GR',v:'−6.2 dB',p:.3},{t:'menu',x:4,y:2,w:2,h:1,l:'',v:'4:1'}]},
+ {name:'Tape Wobble',dev:1,cells:4,out:[.84,.86],gain:'−0.2',cpu:'2.0 %',items:[
+  {t:'knob',x:0,y:0,w:2,h:2,l:'Depth',v:'0.40',p:.4,ring:[.25,.6]},{t:'knob',x:2,y:0,w:2,h:2,l:'Speed',v:'1.20 Hz',p:.3,auto:1},{t:'ask',x:0,y:5,w:4,h:1}]}];
+// Variant B: display + knobs (rec)
+const B=[
+ {name:'Pro-Q 4',preset:'No preset',cells:6,out:[.78,.8],gain:'−0.4',cpu:'0.4 %',items:[
+  {t:'disp',kind:'eq',x:0,y:0,w:6,h:3},{t:'knob',x:0,y:3,w:2,h:2,l:'Frequency',v:'240 Hz',p:.38,was:.3,claude:1},{t:'knob',x:2,y:3,w:2,h:2,l:'Gain',v:'−2.5 dB',p:.42},{t:'knob',x:4,y:3,w:2,h:2,l:'Q',v:'0.71',p:.3},
+  {t:'tabs',x:0,y:5,w:6,h:1,items:['1','2','3','4','5'],on:1}]},
+ {name:'CLA-76',preset:'Bass Grab',cells:6,out:[.86,.9],gain:'+4.0',lat:'1.3 ms',cpu:'1.0 %',sel:1,items:[
+  {t:'disp',kind:'comp',x:0,y:0,w:4,h:3},{t:'num',x:4,y:0,w:2,h:1,l:'Ratio',v:'4:1'},{t:'num',x:4,y:1,w:2,h:1,l:'Attack',v:'3'},{t:'num',x:4,y:2,w:2,h:1,l:'Release',v:'7'},
+  {t:'knob',x:0,y:3,w:2,h:2,l:'Input',v:'−24 dB',p:.6},{t:'knob',x:2,y:3,w:2,h:2,l:'Output',v:'+4.0 dB',p:.52,was:.44,claude:1},{t:'num',x:4,y:3,w:2,h:1,l:'GR',v:'−6.2 dB'}]},
+ {name:'Tape Wobble',dev:1,cells:4,out:[.84,.86],gain:'−0.2',cpu:'2.0 %',items:[
+  {t:'disp',kind:'lfo',x:0,y:0,w:4,h:2},{t:'knob',x:0,y:2,w:2,h:2,l:'Depth',v:'0.40',p:.4,ring:[.25,.6]},{t:'knob',x:2,y:2,w:2,h:2,l:'Speed',v:'1.20 Hz',p:.3,auto:1},{t:'ask',x:0,y:5,w:4,h:1}]}];
+// Variant C: dense numbers (Max style)
+const C=[
+ {name:'Pro-Q 4',preset:'No preset',cells:5,out:[.78,.8],gain:'−0.4',cpu:'0.4 %',items:[
+  {t:'disp',kind:'eq',x:0,y:0,w:5,h:4},{t:'num',x:0,y:4,w:2,h:1,l:'Freq',v:'240 Hz',claude:1,wv:'180'},{t:'num',x:2,y:4,w:2,h:1,l:'Gain',v:'−2.5 dB'},{t:'num',x:4,y:4,w:1,h:1,l:'Q',v:'0.7'},
+  {t:'num',x:0,y:5,w:2,h:1,l:'Output',v:'0.0 dB',auto:1,ring:[.4,.62]},{t:'menu',x:2,y:5,w:3,h:1,l:'',v:'Bell'}]},
+ {name:'CLA-76',preset:'Bass Grab',cells:4,out:[.86,.9],gain:'+4.0',lat:'1.3 ms',cpu:'1.0 %',sel:1,items:[
+  {t:'disp',kind:'comp',x:0,y:0,w:4,h:3},{t:'num',x:0,y:3,w:2,h:1,l:'Input',v:'−24 dB'},{t:'num',x:2,y:3,w:2,h:1,l:'Output',v:'+4.0 dB',claude:1,sel:1},
+  {t:'num',x:0,y:4,w:2,h:1,l:'Attack',v:'3'},{t:'num',x:2,y:4,w:2,h:1,l:'Release',v:'7'},{t:'tabs',x:0,y:5,w:4,h:1,items:['4','8','12','20','All'],on:0}]},
+ {name:'Tape Wobble',dev:1,cells:4,out:[.84,.86],gain:'−0.2',cpu:'2.0 %',items:[
+  {t:'disp',kind:'lfo',x:0,y:0,w:4,h:3},{t:'num',x:0,y:3,w:2,h:1,l:'Depth',v:'0.40',ring:[.25,.6]},{t:'num',x:2,y:3,w:2,h:1,l:'Speed',v:'1.20 Hz',auto:1},{t:'ask',x:0,y:5,w:4,h:1}]}];
+// frame picture
+document.getElementById('frame-pic').innerHTML=lane([B[1]],{joints:0});
+// grid
+document.getElementById('grid-pic').innerHTML=[['2 cells (1 unit)',{name:'Utility',preset:'Default',cells:2,items:[{t:'knob',x:0,y:0,w:2,h:2,l:'Gain',v:'0.0 dB',p:.5},{t:'num',x:0,y:2,w:2,h:1,l:'Width',v:'100 %'},{t:'tog',x:0,y:3,w:2,h:1,l:'Mono'},{t:'tog',x:0,y:4,w:1,h:1,l:'L'},{t:'tog',x:1,y:4,w:1,h:1,l:'R'}],cpu:'0.1 %'}],
+ ['4 cells',{name:'Tape Wobble',dev:1,cells:4,items:B[2].items,cpu:'2.0 %'}],['6 cells',{name:'CLA-76',preset:'Bass Grab',cells:6,items:B[1].items,cpu:'1.0 %',lat:'1.3 ms'}]]
+ .map(([t,c])=>`<div><div class="cap" style="margin:0 0 6px">${t}</div>${lane([c],{grid:1})}</div>`).join('');
+// parts
+const P=(c,cap,w=4,hh=2)=>`<div><div class="lane" style="background:none"><div class="card" style="width:${w*U+14}px"><div class="bd" style="height:${hh*U}px;width:${w*U}px">${item({...c,x:0,y:0},T.clay)}</div></div></div><div class="cap">${cap}</div></div>`;
+document.getElementById('parts-pic').innerHTML=[
+ P({t:'knob',w:2,h:2,l:'Frequency',v:'240 Hz',p:.38},'Knob 2×2',2),
+ P({t:'num',w:2,h:1,l:'Attack',v:'3 ms'},'Number 2×1',2,1),P({t:'num',w:2,h:1,l:'Output',v:'+4.0 dB',sel:1},'Number, typing',2,1),
+ P({t:'menu',w:3,h:1,l:'Shape',v:'Bell'},'Menu 3×1',3,1),P({t:'tog',w:2,h:1,l:'Solo'},'Toggle off',2,1),P({t:'tog',w:2,h:1,l:'Solo',on:1},'Toggle on',2,1),
+ P({t:'tabs',w:5,h:1,items:['Osc','Filter','Amp','FX','Mod'],on:1},'Tabs 5×1',5,1),
+ P({t:'disp',kind:'eq',w:6,h:3},'Display: EQ',6,3),P({t:'disp',kind:'comp',w:3,h:3},'Display: transfer',3,3),P({t:'disp',kind:'lfo',w:4,h:2},'Display: LFO / scope',4,2),
+ P({t:'disp',kind:'xy',w:3,h:3},'Display: XY',3,3),P({t:'disp',kind:'steps',w:4,h:2},'Display: steps',4,2),P({t:'ask',w:4,h:1},'Ask row (devices)',4,1)].join('');
+// marks
+document.getElementById('marks-pic').innerHTML=[
+ P({t:'knob',w:2,h:2,l:'Frequency',v:'240 Hz',p:.38,was:.28},'a · Was (knob)',2),P({t:'num',w:2,h:1,l:'Freq',v:'240 Hz',wv:'180 Hz'},'a · Was (number)',2,2),
+ P({t:'knob',w:2,h:2,l:'Output',v:'+4.0 dB',p:.52,claude:1,was:.44},'b · Claude changed + was',2),P({t:'num',w:2,h:1,l:'Output',v:'+4.0 dB',claude:1},'b · on a number',2,1),
+ P({t:'knob',w:2,h:2,l:'Speed',v:'1.20 Hz',p:.3,auto:1},'c · Automated',2),P({t:'knob',w:2,h:2,l:'Depth',v:'0.40',p:.4,ring:[.25,.6]},'c · Modulated',2),P({t:'num',w:2,h:1,l:'Depth',v:'0.40',ring:[.25,.6]},'c · Modulated number',2,1)].join('');
+// joints
+document.getElementById('joint-pic').innerHTML=`<div style="margin:0 0 6px" class="cap">5 · Joints (meters between cards)</div>`+lane(B,{joints:1})+`<div style="margin:20px 0 6px" class="cap">5b · Meters in each card</div>`+lane(B,{meters:1});
+// states
+const base=B[2];
+document.getElementById('states-pic').innerHTML=[
+ ['Selected',{...B[1],sel:1},{sel:1}],
+ ['Off',{...base,off:1,foot:'Off · 4 parameters'}],
+ ['Loading',{...base,status:'Loading…',statusN:1,items:[]}],
+ ['Stopped working',{...base,prob:1,status:'Stopped working',statusBtn:'Reload',items:base.items}],
+ ['Not installed',{name:'Decapitator',cells:4,prob:1,status:'Not on this Mac',items:[],foot:'Plays without it'}],
+ ['Asleep (tab behind)',{...base,status:'Asleep',statusN:1,foot:'silent'}]]
+ .map(([t,c,o])=>`<div><div class="cap" style="margin:0 0 6px">${t}</div>${lane([c],o||{})}</div>`).join('')+
+ `<div><div class="cap" style="margin:0 0 6px">Folded</div><div class="lane"><div class="fold" style="height:${20+16+6*U+8+16}px"><span class="spine" style="background:var(--clay)"></span><span class="sw" style="position:absolute;left:6px;top:6px"></span><span class="v">CLA-76 · Bass Grab</span></div><div class="add">+ Add Plug-in</div></div></div>`;
+// variants
+const V=[['A','Knobs first',0,'Today\'s card on the new frame: knobs on the grid, menus and toggles in half cells, no displays unless the plug-in has a picture. Closest to Live.',A],
+ ['B','Display over controls',1,'Each card leads with one display (curve, transfer, LFO) and puts the main knobs under it; side numbers for set-and-forget values. Reads like Live 12\'s newer devices and the better Max devices, still one system.',B],
+ ['C','Numbers first',0,'Max for Live density: a big display and number boxes, knobs only where a hand turns them. The most compact; narrower cards, more of the chain on screen.',C]];
+document.getElementById('variants').innerHTML=V.map(([k,t,r,d,cs])=>`<section class="box"><header><span class="n">${k}</span><h3>${t}${r?'<span class="rec">Rec</span>':'<span class="alt">Alternative</span>'}</h3></header><p>${d}</p><div class="stage">${lane(cs,{joints:1,sel:1})}<div class="cap" style="margin:14px 0 6px">On Lead (sage)</div>${lane(cs.slice(0,2),{joints:1,col:T.sage})}</div></section>`).join('');
+</script>
+</body></html>
