@@ -585,6 +585,13 @@ fn leo_setup(p: &mut Prep) -> Result<()> {
             let t = d.ed.add_midi_track(name, Some(project::KEPT[i % project::KEPT.len()]), after.as_deref());
             d.ed.add_fx(&t, &NewFx { inst: true, ..fx(&format!("omni{i}"), "Omnisphere", "Spectrasonics") }, true);
             d.ed.set_track(&t, project::edit::TrackFields { volume_db: Some(vols[i]), pan: if i == 7 { Some(-0.16) } else { None }, mute: (i == 0).then_some(true), ..Default::default() });
+            // Clips across the song's sections, as his (Intro 1, Verse 5, Chorus 13, Verse 2 21, Outro 29), each track
+            // in its own sections, so every track color shows on clips.
+            let notes: Vec<(i64, f64, f64, i64)> = (0..8).map(|k| (48 + ((k * 5 + i as i64 * 3) % 12), k as f64 * PPQ, PPQ * 0.9, 90)).collect();
+            for (n, (from, len)) in [(1.0, 4.0), (5.0, 8.0), (13.0, 8.0), (21.0, 8.0), (29.0, 4.0)].into_iter().enumerate() {
+                if (n + i) % 4 == 3 { continue; }
+                d.ed.add_midi_clip(&t, bar(from), len * BAR, Some(name), &notes, None, true);
+            }
             after = Some(t);
         }
     })

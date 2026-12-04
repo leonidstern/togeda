@@ -1172,7 +1172,7 @@ fn paint_clip(
         let by = y0 + head;
         let bh = ch - head;
         let mid = by + bh * 0.5;
-        let dark = if dim { Hsla { a: 0.8, ..hex(color) } } else { mix(color, theme::EDGE.rgb, wave_ink()) };
+        let dark = if dim { Hsla { a: 0.8, ..hex(color) } } else { mix(color, theme::track_ink_to(), wave_ink()) };
         // canvas.ts: a dotted line with a notch at the top and bottom where a loop starts over (a MIDI clip's, also
         // over a stretch with no notes, or a looping audio clip's).
         let x_at = |beat: f64| ax as f64 + (c.start_beats + beat - left) * ppb64;

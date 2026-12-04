@@ -240,7 +240,7 @@ pub fn page(lab: &mut Lab, _: &mut Window, cx: &mut Context<Lab>) -> AnyElement 
             });
         }).absolute().size_0());
     }
-    let palette_note = lab.tuner.seeds.contains_key("palette").then(|| small("This theme lists its own track colors (palette): Tracks L and C don't move them.".into()));
+    let palette_note = lab.tuner.seeds.contains_key("palette").then(|| small("This theme lists its own track colors (palette): Tracks L and C move them all together.".into()));
 
     // ---- the track colors: a head and a clip each
     let page_rgb = over(theme::PAGE, [0.0; 3]);
@@ -253,7 +253,7 @@ pub fn page(lab: &mut Lab, _: &mut Window, cx: &mut Context<Lab>) -> AnyElement 
         let fill = rgb(theme::track_now(raw)); // ds-ok: contrast maths on the theme's own rgb
         let label = over(theme::LABEL.alpha(crate::app::draw::CLIP_NAME_A), fill); // the clip's name as drawn: faint
         // The waveform as app/draw.rs draws it: the track color toward the edge black by the theme's ink.
-        let e = rgb(theme::EDGE.rgb); // ds-ok: contrast maths on the theme's own rgb
+        let e = rgb(theme::track_ink_to()); // ds-ok: contrast maths on the theme's own rgb
         let ink = { let r = rgb(raw); [0, 1, 2].map(|i| (r[i] * (1.0 - theme::track_ink()) + e[i] * theme::track_ink()).floor()) }; // ds-ok: contrast maths on the theme's own rgb
         contrast_tracks.push((names[k], ratio(label, fill), ratio(ink, fill)));
         say(lab, format!("Theme tuner · Tracks · {}", names[k]));
@@ -304,7 +304,7 @@ pub fn page(lab: &mut Lab, _: &mut Window, cx: &mut Context<Lab>) -> AnyElement 
         if *w < 3.0 { lows += 1; }
         let raw = theme::TRACK[project::KEPT[k] as usize];
         let fill = rgb(theme::track_now(raw)); // ds-ok: contrast maths on the theme's own rgb
-        let e = rgb(theme::EDGE.rgb); // ds-ok: contrast maths on the theme's own rgb
+        let e = rgb(theme::track_ink_to()); // ds-ok: contrast maths on the theme's own rgb
         let ink = { let r = rgb(raw); [0, 1, 2].map(|i| (r[i] * (1.0 - theme::track_ink()) + e[i] * theme::track_ink()).floor()) }; // ds-ok: contrast maths on the theme's own rgb
         say(lab, format!("Theme tuner · Contrast · {n} · label {l:.1} · waveform {w:.1}"));
         tr = tr.child(div().flex().gap(theme::sp(2.)).child(div().w(px(theme::H_TRACK * 1.5)).flex_none().text_size(px(theme::T_XS)).text_color(theme::c(theme::FG_2)).child(n.to_string()))

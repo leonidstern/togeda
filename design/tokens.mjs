@@ -153,7 +153,7 @@ const colRs = (o) => {
 // A theme as the app takes it at run time (`--theme`): the same numbers theme.rs's THEMES has.
 function themeData(key, th) {
   const use = { ...T["track-use"], ...(th["track-use"] ?? {}) };
-  const tracks = th.mode ? T.track.list.filter(Array.isArray).map((e, i) => [okHex(e[0]), th.palette ? moveTrack(th.palette[i], [0, 1]) : moveTrack(e[0], th.track)]) : [];
+  const tracks = th.mode ? T.track.list.filter(Array.isArray).map((e, i) => [okHex(e[0]), th.palette ? moveTrack(th.palette[i], th.track ?? [0, 1]) : moveTrack(e[0], th.track)]) : [];
   return { key, name: th.name ?? key, light: th.mode === "light", ink: use.ink, picked: use.picked, note: use.note,
     cols: th.mode ? themeCols(th).map((o) => ({ rgb: parseInt(o.rgb, 16), a: o.a, wide: o.wide ?? null })) : [],
     tracks: tracks.map(([a, b]) => [parseInt(a.slice(1), 16), parseInt(b.slice(1), 16)]) };
@@ -181,7 +181,7 @@ for (const [key, th] of entries(T.themes)) {
   const use = { ...T["track-use"], ...(th["track-use"] ?? {}) }, uses = `ink: ${use.ink}, picked: ${use.picked}, note: ${use.note.toFixed(1)}`;
   if (!th.mode) { rs.push(`    Theme { key: "${key}", name: "${th.name}", light: false, cols: &[], tracks: &[], ${uses} },`); continue; }
   // A theme's own track colors (`palette`, the kept slots in order) or the kept ones moved by `track`.
-  const kept = T.track.list.filter(Array.isArray).map((e, i) => [okHex(e[0]), th.palette ? moveTrack(th.palette[i], [0, 1]) : moveTrack(e[0], th.track)]);
+  const kept = T.track.list.filter(Array.isArray).map((e, i) => [okHex(e[0]), th.palette ? moveTrack(th.palette[i], th.track ?? [0, 1]) : moveTrack(e[0], th.track)]);
   rs.push(`    Theme { key: "${key}", name: "${th.name}", light: ${th.mode === "light"}, cols: &[`);
   for (const c of themeCols(th)) rs.push(`        ${colRs(c)},`);
   rs.push(`    ], tracks: &[${kept.map(([a, b]) => `(0x${a.slice(1)}, 0x${b.slice(1)})`).join(", ")}], ${uses} },`);
