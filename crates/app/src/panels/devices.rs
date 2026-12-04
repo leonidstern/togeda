@@ -262,6 +262,8 @@ pub struct DevicePanel {
     pub(super) thin: std::collections::HashSet<String>,
     /// Narrow cards whose parameter search is in their ··· menu, not their head.
     pub(super) thin_search: std::collections::HashSet<String>,
+    /// Cards whose A|B didn't fit beside the whole name: Compare is in their ··· menu.
+    pub(super) ab_menu: std::collections::HashSet<String>,
     /// The values the newest ask set (Claude's corner mark and "was"), read before each frame.
     pub(super) claude: std::rc::Rc<super::agent_state::ClaudeParams>,
     /// The chain's view (this person's, prefs `cardView`).
@@ -337,7 +339,7 @@ impl DevicePanel {
         subs.push(surf.subscribe(cx));
         let sel_track = doc.read(cx).selected_track.clone();
         DevicePanel { configuring: None, doc, lib: None, focus: cx.focus_handle(), sel: vec![], sel_track, menu: None, pick: None, pop_at: None, search, query: String::new(), naming: None, scroll: gpui::ScrollHandle::new(), reveal: false, live: None, asked: Default::default(), asked_on: None, knob: None, mix: None, presets, surf, kit: Default::default(), focus_search: false, bands: Default::default(), looks: Default::default(), dev_info: Default::default(), mod_map: None, colls: Default::default(), blank: None,
-            shown: None, room: Default::default(), thin: Default::default(), thin_search: Default::default(), claude: Default::default(), view: crate::prefs::get("cardView").and_then(|v| v.as_str().map(editor_core::look::View::from_code)).unwrap_or_default(), ab: Default::default(), ranks: Default::default(), rank_track: None, fit_track: None, fit: Default::default(), fit_pending: false, fit_drawn: false, widths: vec![], auto_cards: Default::default(),
+            shown: None, room: Default::default(), thin: Default::default(), thin_search: Default::default(), ab_menu: Default::default(), claude: Default::default(), view: crate::prefs::get("cardView").and_then(|v| v.as_str().map(editor_core::look::View::from_code)).unwrap_or_default(), ab: Default::default(), ranks: Default::default(), rank_track: None, fit_track: None, fit: Default::default(), fit_pending: false, fit_drawn: false, widths: vec![], auto_cards: Default::default(),
             used: crate::prefs::get("cardUse").and_then(|v| serde_json::from_value(v).ok()).unwrap_or_default(), building: None, _subs: subs }
     }
     /// The app's plug-ins, for the picker (without one, Add Plug-in says none are listed).
@@ -991,6 +993,11 @@ impl DevicePanel {
                 v.push(MenuItem::new("Next Sound", step(1)));
                 let ab = { let (this, tid, k) = (this.clone(), t.id.clone(), key.clone()); move |_: &mut Window, cx: &mut gpui::App| { let _ = this.update(cx, |p, cx| { p.menu = None; if let Some(t) = p.track(cx).filter(|t| t.id == tid) { if let Some(s) = t.fx.iter().find(|s| s.key == k).cloned() { p.ab_press(&t, &s, cx) } } }); } };
                 let on_b = self.ab.get(key).is_some_and(|x| x.0);
+                v.push(MenuItem::new(if on_b { "Compare: Back to A" } else { "Compare: Try B" }, ab));
+            } else if self.ab_menu.contains(key) {
+                let ab = { let (this, tid, k) = (this.clone(), t.id.clone(), key.clone()); move |_: &mut Window, cx: &mut gpui::App| { let _ = this.update(cx, |p, cx| { p.menu = None; if let Some(t) = p.track(cx).filter(|t| t.id == tid) { if let Some(s) = t.fx.iter().find(|s| s.key == k).cloned() { p.ab_press(&t, &s, cx) } } }); } };
+                let on_b = self.ab.get(key).is_some_and(|x| x.0);
+                v.push(MenuItem::Divider);
                 v.push(MenuItem::new(if on_b { "Compare: Back to A" } else { "Compare: Try B" }, ab));
             }
         }

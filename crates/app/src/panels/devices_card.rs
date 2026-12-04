@@ -52,6 +52,20 @@ pub fn tiny_said(id: impl Into<SharedString>, label: &str, lit: bool, disabled: 
         .child(label.to_string())
 }
 /// "Off", "approx." beside a name.
+/// The head's fixed parts beside the name: switch, fold arrow, ···, the gaps between them and the right pad.
+const HEAD_FIXED: f32 = 20.0 + 16.0 + 20.0 + 3.0 * 4.0 + 2.0; // ds-ok: sp(5) + sp(4) + sp(5), three sp(1) gaps, sp(0.5)
+
+/// Which of the head's extras fit beside the whole name (Leo's no-cut-name rule): given in the order they give way
+/// (Swap, Search, A|B, approx.), each its width with its gap and whether the card has it; an extra that doesn't fit
+/// goes to the ··· menu, so the name keeps its room first.
+pub fn head_extras(width: f32, name_w: f32, extras: &[(f32, bool)]) -> Vec<bool> {
+    let mut room = width - HEAD_FIXED - name_w - extras.iter().filter(|e| e.1).map(|e| e.0).sum::<f32>();
+    extras.iter().map(|&(w, want)| {
+        if !want { return false; }
+        if room >= 0.0 { true } else { room += w; false }
+    }).collect()
+}
+
 pub fn chip(s: &str) -> impl IntoElement {
     div().flex_none().px(theme::sp(1.)).border_1().border_color(crate::kit::line::clear()).bg(theme::c(theme::FILL_3)).text_size(px(theme::T_MICRO))
         .line_height(px(theme::TS_LABEL.lead)).font_weight(FontWeight::NORMAL).text_color(theme::c(theme::FG_2)).child(s.to_string())
@@ -299,9 +313,24 @@ impl DevicePanel {
         // A narrow card's preset is in its ··· and right-click menus, so its title stays one line (Leo 2026-12-04).
         if in_title && thin { self.thin.insert(s.key.clone()); } else { self.thin.remove(&s.key); }
         let sub = (in_title && !thin).then(|| self.title_preset(t, s, true, cx));
-        let title = self.title_bar(&t.id, &card, picked, running, look.pic.as_ref().is_some_and(|p| p.approx()), swapping, sub, thin, cx);
+        // The name gets the head's room first: extras that would cut it go to ··· (Swap, then Search, then A|B, then approx.).
+        let approx = look.pic.as_ref().is_some_and(|p| p.approx());
+        let wants_ab = !thin && !device && !gear && !s.kit && !all.is_empty();
+        // The preset under the name counts too (its words with ‹ ▾ ›), so neither line is cut while an extra could move.
+        let preset_w = sub.is_some().then(|| {
+            let word = editor_core::surf::shown_name(&self.surf.surfs, &t.id, s).unwrap_or_else(|| "No preset".into());
+            crate::kit::toggle::text_w(window, &word, theme::T_XS, false) + 40.0 // ds-ok: ‹ and › (12 each), ▾ (16)
+        }).unwrap_or(0.0);
+        let name_w = crate::kit::toggle::text_w(window, &shown_name(s), theme::T_XS, true).max(preset_w);
+        let approx_w = crate::kit::toggle::text_w(window, "approx.", theme::T_MICRO, false) + 12.0; // ds-ok: the chip's padding and its gap
+        // "Off" always shows: its room comes before any extra's.
+        let off_w = if s.bypass { crate::kit::toggle::text_w(window, "Off", theme::T_MICRO, false) + 12.0 } else { 0.0 }; // ds-ok: the chip's padding and its gap
+        let fits = head_extras(width - off_w, name_w, &[(24.0, !thin), (24.0, search && !thin), (32.0, wants_ab), (approx_w, approx)]); // ds-ok: an arrow and its gap, A|B and its gap
+        let (swap_fits, search_fits, ab_fits, approx_fits) = (fits[0], fits[1], fits[2], fits[3]);
+        if wants_ab && !ab_fits { self.ab_menu.insert(s.key.clone()); } else { self.ab_menu.remove(&s.key); }
+        let title = self.title_bar(&t.id, &card, picked, running, approx && approx_fits, swapping, sub, thin, !swap_fits, cx);
         // A/B in the head (pick 10): wide cards; a narrow card's is in its ··· menu.
-        let title = if !thin && !device && !gear && !s.kit && !all.is_empty() {
+        let title = if wants_ab && ab_fits {
             let on_b = self.ab.get(&s.key).is_some_and(|x| x.0);
             let (tt, ss) = (t.clone(), s.clone());
             title.child(crate::info::tip(div().id(SharedString::from(format!("fx-ab-{}", s.key))), if on_b { "Compare: B plays. Click for A (both are kept until you close the project)".to_string() } else { "Compare: A plays. Click to try B, a copy you can change".to_string() })
@@ -312,8 +341,8 @@ impl DevicePanel {
                 .child(div().px(theme::sp(0.5)).rounded(px(theme::R1)).when(on_b, |d| d.bg(theme::c(theme::FILL_4))).text_color(theme::c(if on_b { theme::WHITE } else { theme::FG_2 })).child("B"))
                 .on_mouse_down(MouseButton::Left, cx.listener(move |p, _: &MouseDownEvent, _, cx| { cx.stop_propagation(); p.ab_press(&tt, &ss, cx) })))
         } else { title };
-        if search && thin { self.thin_search.insert(s.key.clone()); } else { self.thin_search.remove(&s.key); }
-        let title = if search && !thin {
+        if search && !search_fits { self.thin_search.insert(s.key.clone()); } else { self.thin_search.remove(&s.key); }
+        let title = if search && search_fits {
             let (tid, key) = (t.id.clone(), s.key.clone());
             // CF: big plug-ins have search in the title bar (find any parameter, pin it).
             title.child(arrow(format!("fx-search-{}", s.key), Icon::Search, 0.0, &format!("Search every parameter of {}", shown_name(s)), false)
@@ -549,7 +578,7 @@ impl DevicePanel {
     }
 
     /// A card's or rack's title bar: switch, fold arrow, name (two lines), Off and approx. chips, swap and ···.
-    pub(super) fn title_bar(&self, track: &str, card: &Card, picked: bool, running: bool, approx: bool, swapping: bool, sub: Option<gpui::AnyElement>, narrow: bool, cx: &mut Context<Self>) -> gpui::Stateful<gpui::Div> {
+    pub(super) fn title_bar(&self, track: &str, card: &Card, picked: bool, running: bool, approx: bool, swapping: bool, sub: Option<gpui::AnyElement>, narrow: bool, no_swap: bool, cx: &mut Context<Self>) -> gpui::Stateful<gpui::Div> {
         let unit = card.unit();
         let on = card.on();
         let name = card.name().to_string();
@@ -557,7 +586,7 @@ impl DevicePanel {
         let (c1, c2, c3, c4) = (card.clone(), card.clone(), unit.clone(), card.clone());
         let rack = matches!(card, Card::Rack { .. });
         // A narrow card leaves Swap… to its ··· menu, so its name keeps the room (Swap… is there too).
-        let swap = (!rack && !narrow).then(|| {
+        let swap = (!rack && !narrow && !no_swap).then(|| {
             let u = unit.clone();
             arrow(format!("fx-swap-{unit}"), Icon::Swap, 0.0, &format!("Swap {name} for another plug-in"), false)
                 .when(swapping, |d| d.bg(theme::c(theme::ACCENT)))
@@ -704,6 +733,17 @@ fn paint_marks(window: &mut Window, cx: &mut gpui::App, ox: f32, oy: f32, marks:
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn a_long_name_keeps_the_head_and_extras_go_to_the_menu_in_order() {
+        let ex = [(24.0, true), (24.0, true), (32.0, true), (40.0, false)];
+        // A wide card: everything fits beside the name.
+        assert_eq!(head_extras(400.0, 80.0, &ex), vec![true, true, true, false]);
+        // Three units (183 pt) and "ValhallaRoom" (~75 pt): Swap and Search give way, A|B stays.
+        assert_eq!(head_extras(183.0, 75.0, &ex), vec![false, false, true, false]);
+        // No room at all: every extra goes to ···, the name keeps what is left.
+        assert_eq!(head_extras(120.0, 75.0, &ex), vec![false, false, false, false]);
+    }
+
     #[test]
     fn cards_are_as_wide_as_their_knobs() {
         assert_eq!(cols(false, false, false, false, 1), 3);

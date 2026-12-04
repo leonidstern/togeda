@@ -1550,6 +1550,9 @@ follow, add one line here in the same PR.
   device turns is in the track's color (`ink_of`). A/B in a wide card's head (narrow: ··· Compare), parameters only,
   kept for the session (`ab_press`); a device's version is one row with Sidechain and Map, Change with Claude… at the foot. Next stages: typing a value (needs the host's
   text-to-value), instruments/MIDI/modulator displays.
+- A card's head gives the name its room first (Leo 2026-12-04, "Ech…" and "No pre…" on 3-unit cards): the name and the
+  preset line under it are measured, "Off" always shows, and Swap, then Search, then A|B, then "approx." go to the ···
+  menu when they would cut either (`head_extras`); only a head with nothing left to move ends its preset in "…".
 - Card views (Leo 2026-12-04, pick 7 on the card variants): a view column on the chain's left edge, Regular, Compact (Auto
   cards one column, the ranking's first five, the rest in ··· Search Parameters…), Mix (level controls and meters), Review
   (only plug-ins and values Claude's newest ask changed, "N more Claude didn't change" at the end); this person's, prefs
