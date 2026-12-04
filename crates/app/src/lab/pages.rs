@@ -38,6 +38,8 @@ pub static PAGES: &[Page] = &[
         about: "The activator (the track's number: lit while it plays, grey when muted) and S (solo for this person, a ring when Solo Safe).", draw: toggles },
     Page { name: "Wait", group: Group::Kit, covers: &["wait"], keys: "",
         about: "Work in progress: nothing for the first 150 ms, then a line runs along the bottom edge and stays at least 400 ms.", draw: wait },
+    Page { name: "Value", group: Group::Kit, covers: &["value"], keys: "",
+        about: "A read-only value: a dim label and the value in white tabular digits in a near-black box, never blue.", draw: value },
     Page { name: "Scroll bar", group: Group::Kit, covers: &["scroll"], keys: "",
         about: "A list's 4 px square bar at its right edge, only when the list holds more than it shows: how much shows and where.", draw: scroll_bar },
     Page { name: "Focus ring", group: Group::Kit, covers: &["focus"], keys: "Tab and Shift+Tab move, Space or Return press",
@@ -56,6 +58,8 @@ pub static PAGES: &[Page] = &[
         about: "Track palettes to pick from, as swatches and as clips with their waveforms. P1 is today's.", draw: super::color_opts::color_options },
     Page { name: "Piano roll options", group: Group::Timeline, covers: &[], keys: "",
         about: "The piano roll's parts to pick from: note shapes (N-), velocity lane shades (V-), grid (G-), left panel (L), keys (K), grid (G), notes (N), velocity lane (V). The first of each is today's.", draw: super::roll_opts::roll_options },
+    Page { name: "Roll parts", group: Group::Timeline, covers: &[], keys: "",
+        about: "The two drawings the piano roll and Clip View add to the card system's parts (pick 17): Keys (44 pt; pads 76 on a drum track) and the Brace (the loop as a 4 pt filled strip).", draw: roll_parts },
     Page { name: "Session View options", group: Group::Timeline, covers: &[], keys: "",
         about: "The Session View smaller and with thin lines, to pick from. S1 is today's.", draw: super::sess_opts::session_options },
     Page { name: "Canvas options", group: Group::Timeline, covers: &[], keys: "",
@@ -449,6 +453,38 @@ fn wait(lab: &mut Lab, window: &mut Window, _: &mut Context<Lab>) -> AnyElement 
         .child(section(&format!("A button's work in progress (nothing for {} ms, then at least {} ms)", kit::wait::SHOW_AFTER.as_millis(), kit::wait::STAY_AT_LEAST.as_millis()), g))
         .child(section("The line under any part", bar))
         .into_any_element()
+}
+
+fn value(lab: &mut Lab, _: &mut Window, _: &mut Context<Lab>) -> AnyElement {
+    say(lab, "Value · white digits in the well");
+    let g = Grid::new(lab, "Value", &["One value", "Mixed", "Long"])
+        .row("Row", vec![kit::value_row("Velocity", "96").into_any_element(), kit::value_row("Chance", "Mixed").into_any_element(), kit::value_row("Pitch Bend", "−8191").into_any_element()])
+        .row("Box", vec![kit::value_box("1.1.1").into_any_element(), kit::value_box("Mixed").into_any_element(), kit::value_box("00:01:02:12").into_any_element()])
+        .done();
+    section("On the piano roll's lanes bar and its row", g)
+}
+
+fn roll_parts(lab: &mut Lab, _: &mut Window, _: &mut Context<Lab>) -> AnyElement {
+    use crate::roll::layout::{KEYS, PAD_KEYS};
+    say(lab, format!("Keys {KEYS} pt · pads {PAD_KEYS} pt · brace 4 pt"));
+    let row_h = theme::H_CTL_XS;
+    let key = |name: Option<&str>, black: bool, w: f32| div().h(px(row_h)).flex().items_center().child(
+        div().h(px(row_h - 2.0)).w(px(if black { (w * 0.6).round() } else { w - 5.0 })).ml(theme::sp(0.5)).rounded(px(theme::R2))
+            .bg(theme::c(if black { theme::SUNK_SOLID } else { theme::FILL_3_SOLID }))
+            .flex().items_center().justify_end().pr(theme::sp(1.)).text_size(px(theme::T_MICRO)).text_color(theme::c(theme::FG_2))
+            .children(name.map(str::to_string)));
+    let piano = div().w(px(KEYS)).flex().flex_col().bg(theme::c(theme::PAGE))
+        .children([("C4", false), ("", true), ("A#3", false), ("", true), ("G#3", false), ("", true), ("F3", false), ("E3", false)]
+            .map(|(n, b)| key((!n.is_empty()).then_some(n), b, KEYS)));
+    let pad = |name: &str| div().h(px(row_h)).flex().items_center().child(div().h(px(row_h - 2.0)).w(px(PAD_KEYS - 5.0)).ml(theme::sp(0.5)).rounded(px(theme::R2))
+        .bg(theme::c(theme::FILL_3_SOLID)).flex().items_center().pl(theme::sp(1.)).text_size(px(theme::T_MICRO)).text_color(theme::c(theme::FG_2)).child(name.to_string()));
+    let pads = div().w(px(PAD_KEYS)).flex().flex_col().bg(theme::c(theme::PAGE)).children(["Open Hat", "Hat", "Clap", "Snare", "Rim", "Kick"].map(pad));
+    let brace = div().w(theme::sp(60.)).h(px(theme::H_CTL_XS + 4.0)).relative().bg(theme::c(theme::WELL))
+        .child(div().absolute().left(theme::sp(16.)).w(theme::sp(30.)).bottom(theme::sp(0.25)).h(theme::sp(1.)).bg(theme::c(theme::SEL_TIME)));
+    let g = Grid::new(lab, "Roll parts", &["Keys", "Pads", "Brace"])
+        .row("Part", vec![piano.into_any_element(), pads.into_any_element(), brace.into_any_element()])
+        .done();
+    section("Drawn by the roll's painter; here at their sizes", g)
 }
 
 fn scroll_bar(lab: &mut Lab, _: &mut Window, _: &mut Context<Lab>) -> AnyElement {
