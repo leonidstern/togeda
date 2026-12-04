@@ -739,6 +739,24 @@ impl DevicePanel {
             }).w(px(STRIP_LEAD * n)).flex_1().min_h_0())
     }
 
+    /// Pick 17: where notes become sound, a 22 pt column between the last MIDI device and the instrument, "notes →
+    /// sound" written bottom to top between two lines.
+    pub(crate) fn notes_mark(&self, window: &mut Window) -> gpui::AnyElement {
+        const WORDS: &str = "notes → sound";
+        let h = text_w(window, WORDS, theme::T_XS, false) + 4.0; // ds-ok: the words' room
+        let lines = vec![WORDS.to_string()];
+        let line = || div().w(px(theme::LINE_W)).flex_1().bg(theme::c(theme::LINE_OUTLINE));
+        crate::info::tip(div().id("fx-notes-to-sound"), "Notes become sound here: MIDI devices play into the instrument, effects take its sound")
+            .role(gpui::Role::Image).aria_label("Notes become sound here")
+            .flex_none().w(px(22.0)).h_full().py(theme::sp(2.)).flex().flex_col().items_center().gap(theme::sp(1.)) // ds-ok: the mark's 22 pt, as the mockup
+            .child(line())
+            .child(gpui::canvas(|_, _, _| (), move |b, _, window, cx| {
+                glyph::paint_vertical(window, cx, b, &lines, theme::T_XS, 16.0, false, theme::c(theme::FG_2)); // ds-ok: one line's room
+            }).flex_none().w(px(16.0)).h(px(h))) // ds-ok: one line's room
+            .child(line())
+            .into_any_element()
+    }
+
     /// One of a rack's view buttons, written bottom to top (Live's view column): Macros, Devices, Map.
     pub(crate) fn view_button(&self, id: String, label: &'static str, on: bool, map: bool, window: &mut Window) -> gpui::Stateful<gpui::Div> {
         let h = text_w(window, label, theme::T_XS, false) + 12.0;

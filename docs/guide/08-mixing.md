@@ -718,6 +718,12 @@ step plays) and **Length**. An arpeggiator shows its order and the notes
 it's holding. On the right edge a dot lights for each note, in place of
 the level meters.
 
+**Where notes become sound.** On a MIDI track the chain runs MIDI devices
+first, then the instrument, then effects. A thin **notes → sound** mark
+stands between the last MIDI device and the instrument. A MIDI device always
+stays ahead of it: drop one later in the chain and it goes back before the
+instrument.
+
 **Your looks, one click away.** Click **Look: …** in the card's foot for the
 Look menu. The same menu is **Look** in the card's **···** menu and when you
 right-click the card.

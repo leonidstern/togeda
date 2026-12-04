@@ -498,6 +498,8 @@ fn card_parts() -> Vec<Part> {
             c("MIDI device: step sequencer").setup(midi_setup).after(|sh, ids| { pick(sh, ids.track("Rhodes"))?; device_here(sh, "Step Lines", STEP_LINES, "MIDI")?; devices_do(sh, |p, _, cx| { p.held_for_picture(&[51], cx); p.seq_for_picture("", 5, 0, cx) })?; run(sh, ids, "Rhodes", |_| {}) }),
             c("MIDI device: step sequencer, Velocity").setup(midi_setup).after(|sh, ids| { pick(sh, ids.track("Rhodes"))?; device_here(sh, "Step Lines", STEP_LINES, "MIDI")?; devices_do(sh, |p, _, cx| p.seq_for_picture("*", 5, 1, cx))?; run(sh, ids, "Rhodes", |_| {}) }),
             c("MIDI device: arpeggiator").setup(midi_setup).after(|sh, ids| { pick(sh, ids.track("Rhodes"))?; device_here(sh, "Rise", RISE, "MIDI")?; devices_do(sh, |p, _, cx| p.held_for_picture(&[48, 52, 55, 59], cx))?; run(sh, ids, "Rhodes", |_| {}) }),
+            // Pick 17: MIDI devices, then the instrument, then effects, "notes → sound" where notes become sound.
+            c("Where notes become sound").setup(midi_fx_setup).after(|sh, ids| { pick(sh, ids.track("Rhodes"))?; device_here(sh, "Little Keys", LITTLE_KEYS, "Instrument")?; device_here(sh, "Rise", RISE, "MIDI")?; devices_do(sh, |p, _, cx| p.held_for_picture(&[48, 52, 55], cx))?; run(sh, ids, "Rhodes", |_| {}) }),
             // Pick 9: seven plug-ins don't fit the window when the chain opens, so the far cards narrow (top five, one column).
             c("Fit on open: a long chain").setup(long_cs).after(|sh, ids| { pick_bass(sh, ids)?; run(sh, ids, "Bass", |_| {}) }),
             // Pick 3b: four knobs and nothing else are Live's big knobs; Claude's ask moved two (corner, was ticks).
@@ -779,6 +781,18 @@ fn inst_setup(p: &mut Prep) -> Result<()> {
 fn midi_setup(p: &mut Prep) -> Result<()> {
     cs(p)?;
     p.edit("anna", |d, ids| { let keys = ids.track("Keys"); d.ed.add_midi_track("Rhodes", Some(2), Some(&keys)); })
+}
+
+/// Rhodes with a Pro-Q 4 after where its instrument goes (pick 17 puts a MIDI device and an instrument before it).
+fn midi_fx_setup(p: &mut Prep) -> Result<()> {
+    cs(p)?;
+    p.edit("anna", |d, ids| {
+        let keys = ids.track("Keys");
+        let t = d.ed.add_midi_track("Rhodes", Some(2), Some(&keys));
+        let eq = project::edit::NewFx { key: "rhodeseq".into(), plugin: "guide.rhodeseq".into(), name: "Pro-Q 4".into(), vendor: "FabFilter".into(), format: "VST3".into(), inst: false };
+        d.ed.add_fx(&t, &eq, true);
+        give_params(d, &t, "rhodeseq", &ps(&[("freq", "Frequency", "Hz", "240", 0, 0.4), ("gain", "Gain", "dB", "-2.5", 0, 0.45), ("q", "Q", "", "0.71", 0, 0.4), ("out", "Output", "dB", "0.0", 0, 0.5)]));
+    })
 }
 
 /// Pick 14: a big synth on Rhodes, its parameters in eight groups by name (Macros last in the plug-in's order).

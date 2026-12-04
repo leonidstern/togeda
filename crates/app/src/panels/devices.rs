@@ -143,6 +143,13 @@ pub fn cards(t: &Track) -> Vec<Card> {
     out
 }
 
+/// Pick 17: the card the "notes → sound" mark stands before: the first after the MIDI devices (`notes` says which
+/// cards are), none when no MIDI device leads or nothing follows them.
+pub fn notes_mark_at(notes: &[bool]) -> Option<usize> {
+    let n = notes.iter().take_while(|x| **x).count();
+    (n > 0 && n < notes.len()).then_some(n)
+}
+
 /// Where a card starts in the chain (index of its first plug-in in the track's play order).
 fn first_index(t: &Track, unit: &str) -> Option<usize> {
     match unit.strip_prefix("rack:") {
@@ -1406,7 +1413,11 @@ impl Render for DevicePanel {
         let changed = |key: &str| claude.keys().any(|(k, _)| k == key);
         let review = self.view == editor_core::look::View::Review;
         let mut hidden = 0;
-        for c in cards.iter() {
+        // Pick 17: on a MIDI track the chain is MIDI devices, the instrument, effects; a mark stands where notes become sound.
+        let flags: Vec<bool> = cards.iter().map(|c| matches!(c, Card::Slot { key, .. } if t.fx.iter().any(|s| &s.key == key && project::edit::is_note_fx(s)))).collect();
+        let mark = notes_mark_at(&flags).filter(|_| !review);
+        for (ci, c) in cards.iter().enumerate() {
+            if mark == Some(ci) { row.push(self.notes_mark(window)); }
             if review {
                 let any = match c { Card::Slot { key, .. } => changed(key), Card::Rack { inner, .. } => inner.iter().any(|(k, _, _)| changed(k)) };
                 if !any { hidden += 1; continue; }
@@ -1493,6 +1504,14 @@ fn note(s: &str) -> gpui::Div {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_notes_mark_stands_after_the_midi_devices_before_the_instrument() {
+        assert_eq!(notes_mark_at(&[true, true, false, false]), Some(2));
+        assert_eq!(notes_mark_at(&[false, false]), None, "no MIDI device, no mark");
+        assert_eq!(notes_mark_at(&[true]), None, "nothing it plays into yet");
+        assert_eq!(notes_mark_at(&[]), None);
+    }
 
     fn pd(id: &str, name: &str, cat: &str) -> PluginDesc {
         PluginDesc { id: id.into(), format: "au".into(), name: name.into(), vendor: "Apple".into(), version: "1".into(), category: cat.into(), tags: None }

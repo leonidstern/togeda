@@ -1573,6 +1573,10 @@ follow, add one line here in the same PR.
   the playing step a lighter column (FILL_2, never blue); an `[arp]` shows its order as a read-only segment and the
   held notes over a keyboard; rules only, the keys. Its edge is eight dots, one lit per note sounding, no meters; a
   MIDI device of no knobs still draws. Changing the arp order needs Change with Claude (it's in the file, not a knob).
+- Notes → sound (Leo 2026-12-04, pick 17 on the card variants): on a MIDI track a 22 pt "notes → sound" column stands
+  before the first card after the leading MIDI devices (`notes_mark_at`, `notes_mark`; none in Review, none without a
+  MIDI device or with nothing after them). The order itself is the project's: `settle_note_fx` keeps note-fx slots
+  first after every add, move or drop, so a MIDI device dropped after the instrument snaps back ahead of it.
 - Card views (Leo 2026-12-04, pick 7 on the card variants): a view column on the chain's left edge, Regular, Compact (Auto
   cards one column, the ranking's first five, the rest in ··· Search Parameters…), Mix (level controls and meters), Review
   (only plug-ins and values Claude's newest ask changed, "N more Claude didn't change" at the end); this person's, prefs
