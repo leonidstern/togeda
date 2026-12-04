@@ -470,7 +470,8 @@ impl SidePanel {
             slots[slot].push(c.el);
         }
         for (t, el) in status {
-            let at = t.and_then(|t| msgs.iter().rposition(|m| m.thread == t)).map_or(msgs.len(), |i| i + 1);
+            // A working line under an ask behind Show Earlier Messages shows at the top of what's drawn.
+            let at = t.and_then(|t| msgs.iter().rposition(|m| m.thread == t)).map_or(msgs.len(), |i| i + 1).max(earlier);
             slots[at].push(el);
         }
         let tail = slots.pop().unwrap_or_default();

@@ -649,3 +649,35 @@ fn an_agent_message_follows_the_persons_edits_and_undo(cx: &mut TestAppContext) 
     doc.update(cx, |d, cx| d.with_edit(cx, |e| e.ed.set_track(&t, TrackFields { volume_db: Some(was - 1.0), ..Default::default() })));
     assert_eq!(seen(cx), Vec::<bool>::new());
 }
+
+/// A message's Revert puts a value the ask changed twice back to what the ask found (−6 dB, then −3 dB: back to 0),
+/// though only the −3 dB shows in its line (CodeRabbit on #690).
+#[gpui::test]
+fn a_messages_revert_puts_back_what_the_ask_found(cx: &mut TestAppContext) {
+    use project::edit::TrackFields;
+    let dir = tempfile::tempdir().unwrap();
+    let file = crate::fixture::make_project(dir.path(), "Twice").unwrap().togeda;
+    let doc = cx.new(|_| crate::panels::Doc::open(&file, "anna").unwrap());
+    let mut agent = crate::edit::EditDoc::open(&file, "agent").unwrap();
+    let t = agent.song().tracks[0].id.clone();
+    let was = agent.song().tracks[0].volume_db;
+    let name = std::sync::Arc::new(std::sync::Mutex::new(String::new()));
+    let n2 = name.clone();
+    let _s = agent.ed.doc.subscribe_pre_commit(Box::new(move |p| { p.modifier.set_message(&n2.lock().unwrap()); true }));
+    for (what, db) in [("mix Bass --volume -6", -6.0), ("mix Bass --volume -3", -3.0)] {
+        *name.lock().unwrap() = format!("Claude: {what}");
+        agent.ed.set_track(&t, TrackFields { volume_db: Some(was + db), ..Default::default() });
+    }
+    agent.save().unwrap();
+    doc.update(cx, |d, cx| { d.bring_in(cx).unwrap(); });
+    doc.update(cx, |d, cx| {
+        let g = d.agent_groups()[0].clone();
+        assert_eq!(g.left, vec![true, false], "only the −3 dB shows");
+        let ids = crate::panels::agent_cards::revert_ids(d, &g);
+        d.revert_edits(&ids, cx);
+    });
+    let now = doc.read_with(cx, |d, _| d.song.tracks.iter().find(|x| x.id == t).unwrap().volume_db);
+    assert_eq!(now, was, "back to what the ask found");
+    assert_eq!(doc.update(cx, |d, _| d.agent_groups().iter().map(|g| g.reverted).collect::<Vec<_>>()), vec![true]);
+}
+

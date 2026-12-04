@@ -300,8 +300,11 @@ pub fn group_runs(runs: &[(Option<&str>, &str, f64)], breaks: &[f64]) -> Vec<Vec
             // The terminal group just after this run (newer), by the same agent, when nothing the person wrote sits
             // between them.
             None => groups.last().filter(|(g, v)| g.is_none() && {
-                let (_, newer_by, newer) = runs[*v.last().unwrap()];
+                let last = *v.last().unwrap();
+                let (_, newer_by, newer) = runs[last];
                 newer_by == *by && newer - at <= RUN_GAP_MS && !breaks.iter().any(|b| b > at && *b < newer)
+                    // nor another agent's run (an ask's) between them
+                    && runs[last + 1..i].iter().all(|(_, agent, _)| agent == by)
             }).map(|_| groups.len() - 1),
         };
         match joins { Some(g) => groups[g].1.push(i), None => groups.push((*t, vec![i])) }
@@ -335,5 +338,10 @@ mod group_tests {
         let m = 60_000.0;
         let g = group_runs(&[(None, "Claude", 3.0 * m), (None, "Codex", 2.0 * m), (None, "Claude", 1.0 * m)], &[]);
         assert_eq!(g, vec![vec![0], vec![1], vec![2]]);
+    }
+    #[test]
+    fn another_agents_ask_between_splits_a_terminal_agents_runs() {
+        let g = group_runs(&[(Some("ask"), "Codex", 50.0), (None, "Claude", 40.0), (Some("ask"), "Codex", 30.0), (None, "Claude", 20.0)], &[]);
+        assert_eq!(g, vec![vec![0, 2], vec![1], vec![3]]);
     }
 }

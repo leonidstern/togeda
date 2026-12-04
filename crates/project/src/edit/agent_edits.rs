@@ -199,13 +199,18 @@ pub fn what_is_left(doc: &LoroDoc, es: &[AgentEdit]) -> Vec<bool> {
         }
     }
     let tree = doc.get_tree("structure");
-    let alive = |t: &loro::TreeID| tree.contains(*t) && !tree.is_node_deleted(t).unwrap_or(true);
+    // A track is gone when its node is, or when it is marked deleted (`delete_track` keeps the node).
+    let alive = |t: &loro::TreeID| tree.contains(*t) && !tree.is_node_deleted(t).unwrap_or(true)
+        && tree.get_meta(*t).ok().is_none_or(|m| matches!(m.get("deleted"), None | Some(ValueOrContainer::Value(LoroValue::Null))));
+    // What the ask wrote on a track it made and that is gone again doesn't show either.
+    let made_gone: std::collections::HashSet<ContainerID> = did.iter().flat_map(|d| d.made.iter())
+        .filter(|t| !alive(t)).filter_map(|t| tree.get_meta(*t).ok().map(|m| m.id())).collect();
     did.iter().map(|d| {
         d.other
             || d.made.iter().any(|t| alive(t))
             || d.moved.iter().any(|(t, p)| alive(t) && tree.parent(*t).as_ref() == Some(p))
             || d.gone.iter().any(|t| !alive(t))
-            || d.sets.iter().any(|(cid, k, v)| {
+            || d.sets.iter().filter(|(cid, _, _)| !made_gone.contains(cid)).any(|(cid, k, v)| {
                 let Some(Container::Map(now)) = doc.get_container(cid.clone()) else { return false };
                 if now.is_deleted() || !same(&now.get(k), v) { return false; }
                 !start.get(&(cid.clone(), k.clone())).is_some_and(|was| same(was, v))

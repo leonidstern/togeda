@@ -233,3 +233,26 @@ fn runs_are_read_in_the_order_their_commits_were_made() {
     let left: Vec<(String, bool)> = es.iter().map(|e| e.what.clone()).zip(what_is_left(&window.ed.doc, &es)).collect();
     assert_eq!(left, vec![("mix Bass".to_string(), true), ("mix Bass --volume back".to_string(), false)]);
 }
+
+/// A track an ask made and deleted again (`delete_track` only marks it) leaves nothing to show (CodeRabbit on #690).
+#[test]
+fn a_track_made_and_deleted_in_one_ask_is_not_left() {
+    use project::edit::agent_edits::{agent_edits, what_is_left};
+    let tmp = tempfile::tempdir().unwrap();
+    let f = fixture::make_project(tmp.path(), "Gone").unwrap();
+    let mut window = EditDoc::open_with(&f.togeda, "me", Env::fixed(1_700_000_000_000.0)).unwrap();
+    let mut agent = EditDoc::open_with(&f.togeda, "agent", Env::fixed(1_700_000_001_000.0)).unwrap();
+    let name = std::sync::Arc::new(std::sync::Mutex::new(String::new()));
+    let n2 = name.clone();
+    let _s = agent.ed.doc.subscribe_pre_commit(Box::new(move |p| { p.modifier.set_message(&n2.lock().unwrap()); true }));
+    *name.lock().unwrap() = "Claude: track Pad (re: comment c1)".into();
+    let id = agent.ed.add_track("Pad", None, None);
+    *name.lock().unwrap() = "Claude: delete Pad (re: comment c1)".into();
+    agent.ed.delete_track(&id);
+    agent.save().unwrap();
+    assert!(window.bring_in().unwrap());
+    let es = agent_edits(&window.ed.doc);
+    assert_eq!(es.len(), 2);
+    assert_eq!(what_is_left(&window.ed.doc, &es), vec![false, false]);
+}
+

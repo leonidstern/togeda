@@ -40,6 +40,12 @@ pub fn menu_items(doc: &Entity<Doc>, key: &str, cx: &App) -> Vec<MenuItem> {
     vec![MenuItem::new(if open { "Hide Steps" } else { "Show Steps" }, move |_, cx| doc.update(cx, |d, cx| d.toggle_steps(&key, cx)))]
 }
 
+/// What a message's Revert takes back: every run of the ask not reverted before (newest first), so a value it changed
+/// twice goes back to what the ask found; values the person changed since stay.
+pub fn revert_ids(d: &Doc, g: &EditGroup) -> Vec<String> {
+    g.edits.iter().filter(|e| !d.reverted_edits.contains(&e.id)).map(|e| e.id.clone()).collect()
+}
+
 fn card(doc: &Entity<Doc>, g: &EditGroup, cx: &App) -> gpui::AnyElement {
     use crate::kit::icon::{button, Icon};
     let d = doc.read(cx);
@@ -60,8 +66,7 @@ fn card(doc: &Entity<Doc>, g: &EditGroup, cx: &App) -> gpui::AnyElement {
         }).take(6).collect()
     };
     let (doc_l, doc_b, doc_r, doc_m, doc_rc) = (doc.clone(), doc.clone(), doc.clone(), doc.clone(), doc.clone());
-    // Revert takes back only what still shows (a run reverted before or taken back stays out).
-    let ids_r: Vec<String> = g.edits.iter().zip(&g.left).filter(|(_, l)| **l).map(|(e, _)| e.id.clone()).collect();
+    let ids_r = revert_ids(d, g);
     let ids_l = ids.clone();
     let (key_b, key_m, key_rc) = (key.clone(), key.clone(), key.clone());
     div()
