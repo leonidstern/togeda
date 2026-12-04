@@ -30,8 +30,8 @@ const TIGHT: f32 = lk::ROW as f32 * U + 0.5;
 /// From a block's edge to the well inside it (the block's 1 pt margin and 2 pt of fill).
 const BLOCK_IN: f32 = 3.0; // ds-ok: a block's margin plus its fill around the well
 const WAS_GRAB: f32 = 7.0; // ds-ok: the "was" line's grab, the line a hair in its middle
-const CORNER: f32 = 4.0; // ds-ok: Claude's white corner, each arm
-const DASH: (f32, f32) = (2.0, 3.5); // ds-ok: the "was" line's dash and its period
+const CORNER: f32 = 3.0; // ds-ok: Claude's white corner, each arm
+const DASH: f32 = 3.0; // ds-ok: the "was" mark's dash at each edge of the row
 /// A title with no switch before it starts a little in.
 fn switch_pad(_title: &str) -> bool { false }
 /// The body's height (3 units).
@@ -415,7 +415,7 @@ impl DevicePanel {
             _ => format!("{} {text}: drag up or down (Shift: fine) · double-click or Option-click: its default", k.name),
         };
         if claude.is_some() { words.push_str(" · Claude set it (white corner)"); }
-        if was.is_some() { words.push_str(" · the dashed line is where it was: click it to go back"); }
+        if was.is_some() { words.push_str(" · the marks at its edges show where it was: click them to go back"); }
         let z0 = lk::zero_of(pd);
         let mark: gpui::AnyElement = match act {
             Kind::Toggle => div().flex_none().size(px(ROW_MARK)).flex().items_center().justify_center()
@@ -454,19 +454,18 @@ impl DevicePanel {
             .when(!running, |d| d.opacity(0.6))
             .children(level)
             .when(claude.is_some(), |d| d
-                .child(div().absolute().top_0().left_0().w(px(CORNER)).h(px(theme::LINE_W)).bg(theme::c(theme::WHITE)))
-                .child(div().absolute().top_0().left_0().w(px(theme::LINE_W)).h(px(CORNER)).bg(theme::c(theme::WHITE))))
+                // In the row's top right corner, clear of the knob's ring and above the value.
+                .child(div().absolute().top_0().right_0().w(px(CORNER)).h(px(theme::LINE_W)).bg(theme::c(theme::WHITE)))
+                .child(div().absolute().top_0().right_0().w(px(theme::LINE_W)).h(px(CORNER)).bg(theme::c(theme::WHITE))))
             .children(was.map(|w| {
                 let (tid, s2, k2) = (t.id.clone(), s.clone(), k.clone());
                 div().id(SharedString::from(format!("fx-was-{}-{}", s.key, k.i))).absolute().top_0().bottom_0().left(gpui::relative(w)).ml(px(-(WAS_GRAB / 2.0).floor())).w(px(WAS_GRAB))
                     .child(gpui::canvas(|_, _, _| (), |b, _, window, _| {
-                        // Dashes 2 on, 1.5 off, a hair wide, in the middle of the 7 pt grab.
+                        // Two short dashes at the row's top and bottom edges, clear of the words between them.
                         let x = b.origin.x + px((WAS_GRAB / 2.0).floor());
-                        let mut y = f32::from(b.origin.y);
-                        let end = f32::from(b.origin.y + b.size.height);
-                        while y < end {
-                            window.paint_quad(gpui::fill(gpui::Bounds::new(gpui::point(x, px(y)), gpui::size(px(theme::LINE_W), px(DASH.0.min(end - y)))), theme::ca(theme::WHITE, 0.5)));
-                            y += DASH.1;
+                        let ink = theme::ca(theme::WHITE, 0.6);
+                        for y in [b.origin.y, b.origin.y + b.size.height - px(DASH)] {
+                            window.paint_quad(gpui::fill(gpui::Bounds::new(gpui::point(x, y), gpui::size(px(theme::LINE_W), px(DASH))), ink));
                         }
                     }).size_full())
                     .when(can, |d| d.cursor(gpui::CursorStyle::Arrow).on_mouse_down(MouseButton::Left, cx.listener(move |p, _: &MouseDownEvent, _, cx| { cx.stop_propagation(); p.set_param(&tid, &s2, &k2, w, cx) })))

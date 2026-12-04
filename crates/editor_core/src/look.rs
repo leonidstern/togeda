@@ -386,6 +386,49 @@ fn auto_in(params: &[ParamData], pins: &[String], display: Option<&Display>, h: 
     Resolved { source: Source::Auto, name: None, w, slots, pages, search: true, off_card: 0, h: BODY_H }
 }
 
+/// The chain's views (card system pick 7, Leo 2026-12-04): the same cards, filtered and sized. Regular is the cards as
+/// they are; Compact makes every card one column, the rest a search away; Mix keeps the level controls; Review keeps
+/// what Claude's newest ask changed (a card it didn't touch isn't shown).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub enum View { #[default] Regular, Compact, Mix, Review }
+
+impl View {
+    pub const ALL: [View; 4] = [View::Regular, View::Compact, View::Mix, View::Review];
+    pub fn label(self) -> &'static str { match self { View::Regular => "Regular", View::Compact => "Compact", View::Mix => "Mix", View::Review => "Review" } }
+    pub fn code(self) -> &'static str { match self { View::Regular => "regular", View::Compact => "compact", View::Mix => "mix", View::Review => "review" } }
+    pub fn from_code(c: &str) -> View { View::ALL.into_iter().find(|v| v.code() == c).unwrap_or_default() }
+}
+
+/// A level control by its name: gain, level, volume, output and input, mix and dry/wet, threshold, makeup, drive, trim,
+/// ceiling (whole words, any case).
+pub fn is_level(p: &ParamData) -> bool {
+    const WORDS: &[&str] = &["gain", "level", "volume", "vol", "output", "out", "input", "in", "mix", "dry", "wet", "dry/wet", "threshold", "thresh", "makeup", "drive", "trim", "ceiling"];
+    p.name.to_lowercase().split(|c: char| !c.is_alphanumeric() && c != '/').any(|w| WORDS.contains(&w))
+}
+
+/// Auto over only the parameters `keep` (indices into `params`), its slots naming the indices in `params`.
+pub fn auto_only(params: &[ParamData], keep: &[usize], h: f64) -> Resolved {
+    let sub: Vec<ParamData> = keep.iter().filter_map(|&i| params.get(i).cloned()).collect();
+    let mut r = auto_h(&sub, &[], None, h);
+    let back = |i: &mut Option<usize>| { if let Some(x) = i { *x = keep[*x]; } };
+    for s in r.slots.iter_mut() { back(&mut s.param); back(&mut s.param_y); }
+    for pg in r.pages.iter_mut() { for s in pg.slots.iter_mut() { back(&mut s.param); back(&mut s.param_y); } }
+    r.search = r.search || keep.len() < params.len();
+    r
+}
+
+/// One column of `r`: its first page's first column, the rest behind the search (Compact).
+pub fn one_column(r: &mut Resolved) {
+    if r.w <= BLOCK_W && r.pages.is_empty() { return; }
+    let mut slots = if r.pages.is_empty() { std::mem::take(&mut r.slots) } else { r.pages[0].slots.iter().map(|s| Placed { at: [s.at[0], s.at[1] - 0.5, s.at[2], s.at[3]], ..s.clone() }).collect() };
+    slots.retain(|s| s.at[0] < BLOCK_W - 1e-9 && s.kind != Kind::Page);
+    for s in slots.iter_mut() { s.at[2] = s.at[2].min(BLOCK_W - s.at[0]); }
+    r.slots = slots;
+    r.pages.clear();
+    r.w = BLOCK_W;
+    r.search = true;
+}
+
 /// Auto's body stretched across a card held wider than its columns (a long name, a device's lines): every column
 /// widens alike, so no part of the card stands empty (Leo's pins on Blocks: no free space). Looks keep their places.
 pub fn widen(r: &mut Resolved, w: f64) {
@@ -810,6 +853,34 @@ mod tests {
         assert_eq!(r.w, 3.0);
         assert!(r.slots.iter().all(|s| s.at[0] + s.at[2] <= 3.0 + 1e-9));
         assert!(r.slots.iter().any(|s| (s.at[0] + s.at[2] - 3.0).abs() < 1e-9), "something reaches the card's right edge");
+    }
+
+    #[test]
+    fn mix_keeps_the_level_controls_by_their_names() {
+        let p = |n: &str| ParamData { name: n.into(), ..Default::default() };
+        assert!(is_level(&p("Output Gain")) && is_level(&p("Dry/Wet")) && is_level(&p("Threshold")) && is_level(&p("IN")));
+        assert!(!is_level(&p("Attack")) && !is_level(&p("Inner Width")) && !is_level(&p("Ratio")));
+    }
+
+    #[test]
+    fn auto_over_a_few_parameters_names_them_by_their_place_in_the_whole_list() {
+        let ps: Vec<ParamData> = ["Attack", "Gain", "Ratio", "Mix"].iter().map(|n| ParamData { id: n.to_lowercase(), name: (*n).into(), ..Default::default() }).collect();
+        let r = auto_only(&ps, &[1, 3], BODY_H);
+        let shown: Vec<usize> = r.slots.iter().filter_map(|s| s.param).collect();
+        assert_eq!(shown, vec![1, 3]);
+        assert!(r.search, "the others are a search away");
+    }
+
+    #[test]
+    fn compact_keeps_one_column_and_the_rest_behind_the_search() {
+        let ps: Vec<ParamData> = (0..30).map(|i| ParamData { id: format!("p{i}"), name: format!("Knob {i}"), group: Some(format!("G{}", i / 6)), ..Default::default() }).collect();
+        let mut r = auto(&ps, &[], None);
+        assert!(r.w > BLOCK_W || !r.pages.is_empty());
+        one_column(&mut r);
+        assert_eq!(r.w, BLOCK_W);
+        assert!(r.pages.is_empty() && r.search);
+        assert!(r.slots.iter().all(|s| s.at[0] + s.at[2] <= BLOCK_W + 1e-9 && s.at[1] >= 0.0));
+        assert!(r.slots.iter().any(|s| s.param.is_some()));
     }
 
 }
