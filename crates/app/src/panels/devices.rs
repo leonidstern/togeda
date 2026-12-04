@@ -1623,6 +1623,37 @@ mod tests {
         assert_eq!(panel.read_with(cx, |p, cx| p.shown_view(cx)), View::Review);
     }
 
+    /// Leo 2026-12-04, "cant write text there": on a card, Ask Agent for a Look's field takes typing when it opens and
+    /// after a single click in it; the card round it doesn't take the keyboard back.
+    #[gpui::test]
+    fn ask_for_a_look_takes_typing_on_a_single_click(cx: &mut gpui::TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        let file = editor_core::fixture::make_project(dir.path(), "Ask").unwrap().togeda;
+        let doc = cx.new(|_| super::super::Doc::open(&file, "anna").unwrap());
+        let track = doc.read_with(cx, |d, _| d.song.tracks.iter().find(|t| t.kind == "audio").map(|t| t.id.clone()).unwrap());
+        let t2 = track.clone();
+        doc.update(cx, |d, cx| { d.write("Add Plug-in", cx, |e| e.add_fx(&t2, &NewFx { key: "rad".into(), plugin: "AU:Soundtoys:Little Radiator".into(), name: "Little Radiator".into(), vendor: "Soundtoys".into(), format: "AU".into(), inst: false }, true)); });
+        doc.update(cx, |d, cx| d.select_track(Some(track.clone()), cx));
+        let (panel, cx) = cx.add_window_view(|_, cx| DevicePanel::new(doc.clone(), cx));
+        cx.simulate_resize(gpui::size(gpui::px(1280.), gpui::px(420.))); // ds-ok: a test's own layout
+        cx.run_until_parked();
+        let t3 = track.clone();
+        cx.update(|w, cx| panel.update(cx, |p, cx| p.open_ask(&t3, "rad", w, cx)));
+        cx.run_until_parked();
+        cx.simulate_keystrokes("a");
+        let text = |cx: &mut gpui::VisualTestContext| panel.read_with(cx, |p, cx| p.looks.ask.as_ref().map(|a| a.field.read(cx).text().to_string()));
+        assert_eq!(text(cx).as_deref(), Some("a"), "typing goes in as it opens");
+        // Elsewhere on the card first (the card takes the keyboard), then one click in the field: typing goes in.
+        let b = cx.debug_bounds("look-ask-field").expect("the field is drawn");
+        cx.simulate_click(gpui::point(b.origin.x + gpui::px(4.), b.origin.y - gpui::px(30.)), gpui::Modifiers::default());
+        let foc = |cx: &mut gpui::VisualTestContext| cx.update(|w, cx| { let f = panel.read(cx).looks.ask.as_ref().unwrap().field.clone(); gpui::Focusable::focus_handle(f.read(cx), cx).is_focused(w) });
+        assert!(!foc(cx), "the card took the keyboard");
+        cx.simulate_click(b.origin + gpui::point(gpui::px(12.), gpui::px(8.)), gpui::Modifiers::default());
+        assert!(foc(cx), "one click in the field gives it the keyboard");
+        cx.simulate_keystrokes("space b i g");
+        assert_eq!(text(cx).as_deref(), Some("a big"), "one click, then typing");
+    }
+
     /// Rec 2 of the device onboarding page (Leo 2026-12-03): New Device… puts a blank card on the selected track that
     /// is never in the project; Esc takes it away, and it goes once a device comes onto the track.
     #[gpui::test]
