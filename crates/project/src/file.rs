@@ -220,6 +220,21 @@ fn stale(l: &Path) -> bool {
     }
 }
 
+/// Token files a killed locker left beside the lock (`<lock>.<pid>.<ns>.tmp` whose process is gone): the next lock
+/// taken clears them, so failures don't pile up beside the project.
+fn sweep_tokens(l: &Path) {
+    let (Some(dir), Some(name)) = (l.parent(), l.file_name().and_then(|n| n.to_str())) else { return };
+    let Ok(rd) = std::fs::read_dir(if dir.as_os_str().is_empty() { Path::new(".") } else { dir }) else { return };
+    let me = std::process::id();
+    for e in rd.flatten() {
+        let n = e.file_name();
+        let Some(rest) = n.to_str().and_then(|n| n.strip_prefix(name)).and_then(|r| r.strip_prefix('.')).and_then(|r| r.strip_suffix(".tmp")) else { continue };
+        let Some(pid) = rest.split('.').next().and_then(|p| p.parse::<i32>().ok()) else { continue };
+        let gone = pid > 0 && pid as u32 != me && unsafe { libc::kill(pid, 0) != 0 && std::io::Error::last_os_error().raw_os_error() == Some(libc::ESRCH) };
+        if gone { let _ = std::fs::remove_file(e.path()); }
+    }
+}
+
 fn lock_path(file: &Path) -> PathBuf { PathBuf::from(format!("{}.lock", file.display())) }
 
 /// One try: Ok(None) when someone else holds it. The token is written to a file of its own first and that file is
@@ -244,7 +259,7 @@ fn take(l: &Path) -> Result<Option<FileLock>> {
             }),
         };
         match made {
-            Ok(()) => return Ok(Some(FileLock { path: l.to_path_buf(), token })),
+            Ok(()) => { sweep_tokens(l); return Ok(Some(FileLock { path: l.to_path_buf(), token })); }
             Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
                 // A dead holder's lock goes.
                 if stale(l) && std::fs::remove_file(l).is_ok() { continue; }
@@ -304,6 +319,22 @@ mod tests {
         assert!(l.exists());
         drop(held);
         assert!(!l.exists());
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_token_file_left_by_a_killed_locker_is_cleared_by_the_next_lock() {
+        let dir = std::env::temp_dir().join(format!("togeda-lock-sweep-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let l = dir.join("a.togeda.lock");
+        let dead = dir.join("a.togeda.lock.2147483646.123.tmp"); // no such process
+        let live = dir.join(format!("a.togeda.lock.{}.5.tmp", std::process::id()));
+        std::fs::write(&dead, "x").unwrap();
+        std::fs::write(&live, "x").unwrap();
+        let held = take(&l).unwrap().expect("free");
+        assert!(!dead.exists() && live.exists(), "only a dead locker's token file goes");
+        drop(held);
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
