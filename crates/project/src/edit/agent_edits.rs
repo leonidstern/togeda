@@ -159,14 +159,44 @@ fn same(a: &Option<ValueOrContainer>, b: &Option<ValueOrContainer>) -> bool {
 /// A run the ask took back later (−6 dB, then back, then −3 dB), its own reverts, and a run the person reverted or
 /// overwrote come out `false`: the Chat hides what cancels out (Leo 2026-12-03, quieter agent chat, pick 3).
 pub fn what_is_left(doc: &LoroDoc, es: &[AgentEdit]) -> Vec<bool> {
-    use loro::ContainerID;
+    let (start, did) = trace(doc, es);
+    left_of(doc, &start, &did)
+}
+
+type Starts = HashMap<(loro::ContainerID, String), Option<ValueOrContainer>>;
+#[derive(Default)]
+struct Did { sets: Vec<(loro::ContainerID, String, Option<ValueOrContainer>)>, made: Vec<loro::TreeID>, moved: Vec<(loro::TreeID, loro::TreeParentId)>, gone: Vec<loro::TreeID>, other: bool }
+
+/// A set of `es` that still shows: the key holds what the run wrote and the ask didn't find it there.
+fn still(doc: &LoroDoc, start: &Starts, cid: &loro::ContainerID, k: &str, v: &Option<ValueOrContainer>) -> bool {
+    let Some(Container::Map(now)) = doc.get_container(cid.clone()) else { return false };
+    if now.is_deleted() || !same(&now.get(k), v) { return false; }
+    !start.get(&(cid.clone(), k.to_string())).is_some_and(|was| same(was, v))
+}
+
+/// The plug-in parameters `es` set that still hold, by (slot key, parameter id), with what the ask found there (None:
+/// unset): the card's Claude mark and its "was" (Leo 2026-12-04, card system pick 5).
+pub fn params_left(doc: &LoroDoc, es: &[AgentEdit]) -> HashMap<(String, String), Option<f64>> {
+    let (start, did) = trace(doc, es);
+    let mut out = HashMap::new();
+    for (cid, k, v) in did.iter().flat_map(|d| d.sets.iter()) {
+        let Some(param) = k.strip_prefix("p:") else { continue };
+        if !still(doc, &start, cid, k, v) { continue; }
+        // The slot's map sits under "fx:<key>" in its track's map.
+        let Some(path) = doc.get_path_to_container(cid) else { continue };
+        let Some(slot) = path.last().and_then(|(_, i)| match i { loro::Index::Key(s) => s.strip_prefix("fx:").map(str::to_string), _ => None }) else { continue };
+        let was = start.get(&(cid.clone(), k.clone())).and_then(|w| match w { Some(ValueOrContainer::Value(LoroValue::Double(f))) => Some(*f), Some(ValueOrContainer::Value(LoroValue::I64(i))) => Some(*i as f64), _ => None });
+        out.insert((slot, param.to_string()), was);
+    }
+    out
+}
+
+fn trace(doc: &LoroDoc, es: &[AgentEdit]) -> (Starts, Vec<Did>) {
     // Every commit of every run in the order they were made (a run's commits can sit on both sides of another run's):
     // the first old value seen for a key is the ask's start.
     let mut pieces: Vec<(usize, &Piece)> = es.iter().enumerate().flat_map(|(i, e)| e.pieces.iter().map(move |p| (i, p))).collect();
     pieces.sort_by_key(|(_, p)| (p.lamport, p.peer, p.counter));
-    let mut start: HashMap<(ContainerID, String), Option<ValueOrContainer>> = HashMap::new();
-    #[derive(Default)]
-    struct Did { sets: Vec<(ContainerID, String, Option<ValueOrContainer>)>, made: Vec<loro::TreeID>, moved: Vec<(loro::TreeID, loro::TreeParentId)>, gone: Vec<loro::TreeID>, other: bool }
+    let mut start: Starts = HashMap::new();
     let mut did: Vec<Did> = (0..es.len()).map(|_| Did::default()).collect();
     for (i, p) in pieces {
         {
@@ -198,6 +228,11 @@ pub fn what_is_left(doc: &LoroDoc, es: &[AgentEdit]) -> Vec<bool> {
             }
         }
     }
+    (start, did)
+}
+
+fn left_of(doc: &LoroDoc, start: &Starts, did: &[Did]) -> Vec<bool> {
+    use loro::ContainerID;
     let tree = doc.get_tree("structure");
     // A track is gone when its node is, or when it is marked deleted (`delete_track` keeps the node).
     let alive = |t: &loro::TreeID| tree.contains(*t) && !tree.is_node_deleted(t).unwrap_or(true)
@@ -210,11 +245,7 @@ pub fn what_is_left(doc: &LoroDoc, es: &[AgentEdit]) -> Vec<bool> {
             || d.made.iter().any(|t| alive(t))
             || d.moved.iter().any(|(t, p)| alive(t) && tree.parent(*t).as_ref() == Some(p))
             || d.gone.iter().any(|t| !alive(t))
-            || d.sets.iter().filter(|(cid, _, _)| !made_gone.contains(cid)).any(|(cid, k, v)| {
-                let Some(Container::Map(now)) = doc.get_container(cid.clone()) else { return false };
-                if now.is_deleted() || !same(&now.get(k), v) { return false; }
-                !start.get(&(cid.clone(), k.clone())).is_some_and(|was| same(was, v))
-            })
+            || d.sets.iter().filter(|(cid, _, _)| !made_gone.contains(cid)).any(|(cid, k, v)| still(doc, start, cid, k, v))
     }).collect()
 }
 
