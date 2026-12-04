@@ -36,6 +36,8 @@ mod card;
 pub(crate) mod looks;
 #[path = "devices_blank.rs"]
 mod blank;
+#[path = "devices_synth.rs"]
+mod synth;
 pub(crate) use card::{arrow, tiny, tiny_said, LEAD_XS, VIEW_W};
 
 pub const HEIGHT: f32 = 304.0; // Detail View: a fixed 304 px (Leo 2026-10-28)
@@ -1282,6 +1284,12 @@ impl DevicePanel {
     /// Pictures: an instrument's card as if these notes were held now (pick 13).
     pub fn held_for_picture(&mut self, notes: &[i64], cx: &mut Context<Self>) {
         self.held_shown = Some(notes.iter().copied().collect());
+        cx.notify();
+    }
+    /// A card's page for a lab picture (pick 14): the slot `key` on whichever track holds it.
+    pub fn page_for_picture(&mut self, key: &str, page: usize, cx: &mut Context<Self>) {
+        let tracks: Vec<String> = self.doc.read(cx).edit.song().tracks.iter().filter(|t| t.fx.iter().any(|s| s.key == key)).map(|t| t.id.clone()).collect();
+        for t in tracks { self.looks.page.insert((t, key.to_string()), page); }
         cx.notify();
     }
     pub fn menu_for_picture(&mut self, unit: &str, at: (f32, f32), cx: &mut Context<Self>) {

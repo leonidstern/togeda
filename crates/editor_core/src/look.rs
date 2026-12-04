@@ -410,7 +410,7 @@ fn auto_in(params: &[ParamData], pins: &[String], display: Option<&Display>, h: 
 /// Big knobs (Leo 2026-12-04, "Big knobs (Live)" for a card whose few controls left its body mostly empty): when every
 /// parameter is a knob and all of them fit the body as knob cells, Auto lays them out as knobs across it, as Live's
 /// small devices do, instead of rows at the top. Up to three are large knobs (two units square) side by side in the
-/// middle of the body; four to six are knob cells, two columns down the body. Pins and the ranking keep their order.
+/// middle of the body; four to six are knob cells in two rows, three across. Pins and the ranking keep their order.
 pub const BIG_KNOBS: usize = 6;
 
 fn big_knobs(params: &[ParamData], pinned: &[usize], order: Option<&[usize]>, h: f64) -> Option<Resolved> {
@@ -429,6 +429,58 @@ fn big_knobs(params: &[ParamData], pinned: &[usize], order: Option<&[usize]>, h:
         (cols as f64, seq.iter().enumerate().map(|(k, &i)| Placed { pinned: pinned.contains(&i), ..Placed::of(Kind::Knob, [(k % cols) as f64, gap + (k / cols) as f64 * (1.0 + gap), 1.0, 1.0], Some(i)) }).collect())
     };
     Some(Resolved { source: Source::Auto, name: None, w, slots, pages: vec![], search: false, off_card: 0, h: BODY_H })
+}
+
+/// Pick 14 (Leo 2026-12-04, "Big synths: named tabs, Macros first"): a big instrument's pages are its own parameter
+/// groups, one tab each, Macros first and the rest in the plug-in's order (the card shows five tabs, then More).
+pub const SYNTH_TABS: usize = 5;
+/// An instrument past this many parameters is a big synth (its card has tabs, as search shows past 16).
+pub const SYNTH_MIN: usize = 16;
+
+/// The display a synth tab brings, from its group's name: the keyboard on Macros, the filter curve on Filter, the
+/// envelope on Amp or Env, the wave on Osc; other tabs are blocks only.
+pub fn synth_word(group: &str) -> Option<&'static str> {
+    let g = group.to_lowercase();
+    if g.contains("macro") { Some("keys") }
+    else if g.contains("filt") { Some("filter") }
+    else if g.contains("amp") || g.contains("env") { Some("env") }
+    else if g.contains("osc") || g.contains("wave") { Some("osc") }
+    else { None }
+}
+
+/// A big instrument's card (pick 14): a page per parameter group (three or more groups, else None), Macros first, pins
+/// as the first page's first block; a tab with a display has it three units wide on its left, its blocks beside it, and
+/// what doesn't fit is a search away.
+pub fn synth_tabs(params: &[ParamData], pins: &[String], h: f64) -> Option<Resolved> {
+    const DW: f64 = 3.0;
+    let h = ((h.max(BODY_H) / ROW).floor() * ROW).max(BODY_H);
+    let mut pinned: Vec<usize> = vec![];
+    for p in pins { if let Some(i) = find(params, p) && !pinned.contains(&i) { pinned.push(i); } }
+    let rest: Vec<usize> = (0..params.len()).filter(|i| !pinned.contains(i)).collect();
+    let mut gs = groups(params, &rest);
+    if gs.len() < 3 { return None; }
+    if let Some(m) = gs.iter().position(|g| g.0.to_lowercase().contains("macro")) { let g = gs.remove(m); gs.insert(0, g); }
+    let top = 0.5;
+    let mut w: f64 = 0.0;
+    let mut pages: Vec<Page> = vec![];
+    for (k, (name, items)) in gs.into_iter().enumerate() {
+        let word = synth_word(&name);
+        let x0 = if word.is_some() { DW } else { 0.0 };
+        let mut g: Vec<Group> = vec![];
+        if k == 0 && !pinned.is_empty() { g.push(("Pinned".to_string(), pinned.iter().map(|&i| (i, None)).collect(), true)); }
+        g.push((name.clone(), items, false));
+        let cols = columns(params, &g, h - top);
+        let fit = ((MAX_W - x0) / BLOCK_W).floor() as usize;
+        let n = cols.len().min(fit);
+        let mut slots: Vec<Placed> = vec![];
+        if let Some(wd) = word { slots.push(Placed { picture: Some(wd.to_string()), ..Placed::of(Kind::Display, [0.0, top, DW, h - top], None) }); }
+        slots.extend(side_by_side(&cols[..n], x0, top));
+        w = w.max(x0 + n as f64 * BLOCK_W);
+        pages.push(Page { name, slots });
+    }
+    let w = w.clamp(BLOCK_W * 2.0, MAX_W);
+    let slots = vec![Placed::words(Kind::Page, [0.0, 0.0, w, 0.5], &format!("{} pages", pages.len()))];
+    Some(Resolved { source: Source::Auto, name: None, w, slots, pages, search: true, off_card: 0, h: BODY_H })
 }
 
 /// Pick 8 (Leo 2026-12-04, "One ranked list fills any width"): a narrow card shows its first 5 controls, a wide card's
@@ -723,6 +775,23 @@ mod tests {
         assert!(auto(&m, &[], None).slots.iter().any(|s| s.kind == Kind::Block));
         let seven: Vec<ParamData> = (0..7).map(|i| p(&format!("k{i}"), &format!("K{i}"), 0)).collect();
         assert!(auto(&seven, &[], None).slots.iter().any(|s| s.kind == Kind::Block));
+    }
+
+    #[test]
+    fn a_big_synth_has_a_tab_per_group_macros_first_each_with_its_display() {
+        // The plug-in's own groups (VST3 units, AU groups, CLAP modules; a device's [groups]).
+        let names = [("Osc", "Shape"), ("Osc", "Tune"), ("Filter", "Cutoff"), ("Filter", "Resonance"), ("Amp", "Attack"), ("Amp", "Release"), ("LFO", "Rate"), ("LFO", "Depth"), ("Macros", "Bright"), ("Macros", "Motion")];
+        let ps: Vec<ParamData> = names.iter().enumerate().map(|(i, (g, n))| ParamData { group: Some(g.to_string()), ..p(&format!("p{i}"), n, 0) }).collect();
+        let r = synth_tabs(&ps, &["p6".into()], BODY_H).unwrap();
+        assert_eq!(r.pages.iter().map(|p| p.name.as_str()).collect::<Vec<_>>(), ["Macros", "Osc", "Filter", "Amp", "LFO"]);
+        let word = |k: usize| r.pages[k].slots.iter().find(|s| s.kind == Kind::Display).and_then(|s| s.picture.clone());
+        assert_eq!((word(0).as_deref(), word(1).as_deref(), word(2).as_deref(), word(3).as_deref(), word(4)), (Some("keys"), Some("osc"), Some("filter"), Some("env"), None));
+        // The pin leads the first page; nothing reaches past the card.
+        assert!(r.pages[0].slots.iter().any(|s| s.pinned && s.param == Some(6)));
+        assert!(r.pages.iter().flat_map(|p| &p.slots).all(|s| s.at[0] + s.at[2] <= r.w + 1e-9));
+        assert!(r.search && r.slots[0].kind == Kind::Page);
+        // Two groups are not a big synth.
+        assert!(synth_tabs(&ps[..4], &[], BODY_H).is_none());
     }
 
     #[test]

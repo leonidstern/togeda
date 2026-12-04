@@ -1557,6 +1557,12 @@ follow, add one line here in the same PR.
   in the track's color while a note sounds (FG_3 when quiet), its edge meter is the output bar only, and a keyboard strip
   at the body's foot lights the held notes in the track's color (`strip_keys`, C2..C5 widened by octaves; notes from
   `kitpads::lit_pads` while playing, `held_for_picture` in lab shots).
+- Big synths (Leo 2026-12-04, pick 14 on the card variants): an Auto instrument past 16 parameters (`SYNTH_MIN`) with
+  three or more groups has a page per group (`look::synth_tabs`), Macros first, five tabs then More (the Pages list);
+  a tab named Macros, Filter, Amp/Env or Osc brings a display three units wide (`synth_word`, drawn in
+  `devices_synth.rs`: held notes over a keyboard, the low-pass curve, the envelope, the wave) and its foot keeps no
+  keyboard strip. An instrument never gets an effect's picture (a "Reverb" knob made Omnisphere a reverb). Groups are
+  the device's or name prefixes; the host doesn't pass VST3 units, AU groups or CLAP modules yet.
 - Card views (Leo 2026-12-04, pick 7 on the card variants): a view column on the chain's left edge, Regular, Compact (Auto
   cards one column, the ranking's first five, the rest in ··· Search Parameters…), Mix (level controls and meters), Review
   (only plug-ins and values Claude's newest ask changed, "N more Claude didn't change" at the end); this person's, prefs

@@ -73,6 +73,26 @@ pub fn strip_keys(held: &std::collections::BTreeSet<i64>) -> (i64, i64) {
     let hi = held.last().map_or(84, |&p| 84.max(p.div_euclid(12) * 12 + 12));
     (lo.max(0), hi.min(128))
 }
+/// The keyboard strip (picks 13 and 14): C2..C5 widened by octaves for the held notes, held keys in `tcol`.
+pub fn key_strip(held: std::collections::BTreeSet<i64>, tcol: gpui::Hsla) -> impl IntoElement {
+    let (lo, hi) = strip_keys(&held);
+    gpui::canvas(|_, _, _| (), move |b, _, window, _| {
+        window.paint_quad(gpui::fill(b, theme::c(theme::PAGE)));
+        let whites: Vec<i64> = (lo..hi).filter(|p| !is_black(*p)).collect();
+        let n = whites.len().max(1) as f32;
+        let (x0, y0, w, h) = (f32::from(b.origin.x), f32::from(b.origin.y), f32::from(b.size.width), f32::from(b.size.height));
+        let kw = w / n;
+        for (i, p) in whites.iter().enumerate() {
+            let r = gpui::Bounds::new(gpui::point(px(x0 + i as f32 * kw), px(y0)), gpui::size(px(kw - theme::LINE_W), px(h)));
+            window.paint_quad(gpui::fill(r, if held.contains(p) { tcol } else { theme::c(theme::FG_3) }));
+        }
+        for p in (lo..hi).filter(|p| is_black(*p)) {
+            let i = whites.iter().position(|w| *w > p).unwrap_or(whites.len()) as f32;
+            let r = gpui::Bounds::new(gpui::point(px(x0 + i * kw - kw * 0.3), px(y0)), gpui::size(px(kw * 0.6), px(h * 0.6)));
+            window.paint_quad(gpui::fill(r, if held.contains(&p) { tcol } else { theme::c(theme::PAGE) }));
+        }
+    }).size_full()
+}
 /// A key's place on a piano strip: black keys are C#, D#, F#, G#, A#.
 pub fn is_black(p: i64) -> bool { matches!(p.rem_euclid(12), 1 | 3 | 6 | 8 | 10) }
 
@@ -136,6 +156,24 @@ impl DevicePanel {
         };
         let shown = if s.look.knobs.is_some() { knobs.len() } else { all.len() };
         Look { cols: cols(s.kit, picture.is_some(), configuring, gear, shown), pic: picture, knobs, band }
+    }
+
+    /// An instrument track's held notes (picks 13 and 14): what plays at the playhead, or a picture's; while playing
+    /// the card redraws as the kit card does.
+    pub(super) fn held_of(&mut self, t: &Track, cx: &mut Context<Self>) -> std::collections::BTreeSet<i64> {
+        if let Some(h) = &self.held_shown { return h.clone(); }
+        match self.mix.as_ref().map(|m| m.read(cx).transport.clone()) {
+            Some(tr) if tr.playing => {
+                if !std::mem::replace(&mut self.kit.ticking, true) {
+                    cx.spawn(async move |this, cx| {
+                        cx.background_executor().timer(std::time::Duration::from_millis(60)).await;
+                        let _ = this.update(cx, |p, cx| { p.kit.ticking = false; cx.notify(); });
+                    }).detach();
+                }
+                editor_core::kitpads::lit_pads(&self.doc.read(cx).song, &t.id, tr.pos)
+            }
+            _ => Default::default(),
+        }
     }
 
     /// The picture: our drawing of the plug-in in its 64 px box; on an EQ a click picks the nearest band.
@@ -325,20 +363,7 @@ impl DevicePanel {
         let sub = (in_title && !thin).then(|| self.title_preset(t, s, true, cx));
         // Pick 13, notes in, sound out: an instrument's held notes (what plays at the playhead, or a picture's).
         let inst = s.inst && !s.kit;
-        let held: std::collections::BTreeSet<i64> = if !inst { Default::default() } else if let Some(h) = &self.held_shown { h.clone() } else {
-            match self.mix.as_ref().map(|m| m.read(cx).transport.clone()) {
-                Some(tr) if tr.playing => {
-                    if !std::mem::replace(&mut self.kit.ticking, true) {
-                        cx.spawn(async move |this, cx| {
-                            cx.background_executor().timer(std::time::Duration::from_millis(60)).await;
-                            let _ = this.update(cx, |p, cx| { p.kit.ticking = false; cx.notify(); });
-                        }).detach();
-                    }
-                    editor_core::kitpads::lit_pads(&self.doc.read(cx).song, &t.id, tr.pos)
-                }
-                _ => Default::default(),
-            }
-        };
+        let held = if inst { self.held_of(t, cx) } else { Default::default() };
         let tcol = theme::c(project::PALETTE[t.color.rem_euclid(project::PALETTE.len() as i64) as usize]);
         let midi_mark = inst.then(|| {
             let lit = !held.is_empty();
@@ -350,7 +375,7 @@ impl DevicePanel {
         });
         let midi_w = if inst { crate::kit::toggle::text_w(window, "MIDI", theme::T_MICRO, false) + 11.0 } else { 0.0 }; // ds-ok: the dot, its gap and the head's gap
         // The name gets the head's room first: extras that would cut it go to ··· (Swap, then Search, then A|B, then approx.).
-        let approx = look.pic.as_ref().is_some_and(|p| p.approx());
+        let approx = !inst && look.pic.as_ref().is_some_and(|p| p.approx()); // an instrument draws no effect picture
         let wants_ab = !thin && !device && !gear && !s.kit && !all.is_empty();
         // The preset under the name counts too (its words with ‹ ▾ ›), so neither line is cut while an extra could move.
         let preset_w = sub.is_some().then(|| {
@@ -437,27 +462,13 @@ impl DevicePanel {
                 .when(inst, |d| d.justify_end())
                 .when(!inst, |d| d.child(self.meter_bar(&t.id, &s.key, true, cx))).child(self.meter_bar(&t.id, &s.key, false, cx))));
         // The keyboard strip (pick 13): the notes held now in the track's color, at the body's foot.
-        let keys = inst.then(|| {
-            let (lo, hi) = strip_keys(&held);
+        // A big synth's keyboard is its Macros tab's display (pick 14), so its foot keeps none.
+        let synth = cl.as_ref().is_some_and(|c| c.r.pages.iter().flat_map(|p| &p.slots).any(|p| p.picture.as_deref() == Some("keys")));
+        let keys = (inst && !synth).then(|| {
             let words = if held.is_empty() { "Keyboard: the notes it plays light here".to_string() } else { format!("Keyboard: {} held", held.iter().map(|p| editor_core::roll::layout::note_name(*p)).collect::<Vec<_>>().join(", ")) };
             crate::info::tip(div().id(SharedString::from(format!("fx-keys-{}", s.key))), words).role(gpui::Role::Image).aria_label("Notes held now")
                 .flex_none().h(px(theme::H_CTL_XS)).mx(theme::sp(1.5)).mb(theme::sp(1.))
-                .child(gpui::canvas(|_, _, _| (), move |b, _, window, _| {
-                    window.paint_quad(gpui::fill(b, theme::c(theme::PAGE)));
-                    let whites: Vec<i64> = (lo..hi).filter(|p| !is_black(*p)).collect();
-                    let n = whites.len().max(1) as f32;
-                    let (x0, y0, w, h) = (f32::from(b.origin.x), f32::from(b.origin.y), f32::from(b.size.width), f32::from(b.size.height));
-                    let kw = w / n;
-                    for (i, p) in whites.iter().enumerate() {
-                        let r = gpui::Bounds::new(gpui::point(px(x0 + i as f32 * kw), px(y0)), gpui::size(px(kw - theme::LINE_W), px(h)));
-                        window.paint_quad(gpui::fill(r, if held.contains(p) { tcol } else { theme::c(theme::FG_3) }));
-                    }
-                    for p in (lo..hi).filter(|p| is_black(*p)) {
-                        let i = whites.iter().position(|w| *w > p).unwrap_or(whites.len()) as f32;
-                        let r = gpui::Bounds::new(gpui::point(px(x0 + i * kw - kw * 0.3), px(y0)), gpui::size(px(kw * 0.6), px(h * 0.6)));
-                        window.paint_quad(gpui::fill(r, if held.contains(&p) { tcol } else { theme::c(theme::PAGE) }));
-                    }
-                }).size_full())
+                .child(key_strip(held.clone(), tcol))
         });
         // A device's Ask row (pick 12): "Change with Claude…" as a field at the body's foot; a click opens the chat.
         let ask = (device && quiet).then(|| {

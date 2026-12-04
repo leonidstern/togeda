@@ -701,6 +701,11 @@ meter on the right edge is one bar, the sound coming out. A small keyboard at
 the foot of the card lights the notes being played right now; hover it to
 read their names.
 
+**Big synths have tabs.** An instrument with many parameters gets a tab for
+each of its own groups, with **Macros** first. Five tabs show; **More** lists
+the rest. Each tab brings what helps on it: the notes being played on
+Macros, the filter curve on Filter, the envelope on Amp, the wave on Osc.
+
 **Your looks, one click away.** Click **Look: …** in the card's foot for the
 Look menu. The same menu is **Look** in the card's **···** menu and when you
 right-click the card.

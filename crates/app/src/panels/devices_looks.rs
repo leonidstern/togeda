@@ -133,7 +133,9 @@ impl DevicePanel {
     pub(super) fn card_look(&mut self, t: &Track, s: &FxSlot, all: &[KnobView], running: bool, cx: &gpui::App) -> CardLook { self.card_look_h(t, s, all, running, lk::BODY_H, cx) }
     /// The card's look with Auto in a body `h` units tall (the card draws Auto into all its room; look files keep 3).
     pub(super) fn card_look_h(&mut self, t: &Track, s: &FxSlot, all: &[KnobView], running: bool, h: f64, cx: &gpui::App) -> CardLook {
-        let old = self.look_of(t, s, all, running, cx);
+        let mut old = self.look_of(t, s, all, running, cx);
+        // An instrument draws no effect's picture (a "Reverb" knob doesn't make it a reverb): its displays are its own.
+        if s.inst && !s.kit { old.pic = None; old.band = None; }
         let params = self.params_of(s, all, cx);
         let display = old.pic.as_ref().map(|p| display_of(p, old.band));
         let pins: Vec<String> = s.look.knobs.clone().unwrap_or_default();
@@ -160,6 +162,8 @@ impl DevicePanel {
             let order = self.rank_of(t, s, &params, &pins, cx);
             if order.iter().copied().eq(0..params.len()) { r } else { lk::auto_ranked(&params, &pins, display.as_ref(), h, &order) }
         } else { r };
+        // Pick 14: a big instrument's pages are its own parameter groups, a tab each, Macros first, each with its display.
+        let r = if s.inst && !s.kit && r.source == Source::Auto && params.len() > lk::SYNTH_MIN && !self.looks.trying.contains_key(&me) { lk::synth_tabs(&params, &pins, h).unwrap_or(r) } else { r };
         CardLook { params, r, pic: old.pic, band: old.band }
     }
 
@@ -289,6 +293,7 @@ impl DevicePanel {
                 (Some(x), Some(y)) => self.xy_el(t, s, x, y, running, cx),
                 _ => div().into_any_element(),
             },
+            Kind::Display if p.picture.as_deref().is_some_and(super::synth::is_synth_word) => self.synth_display(t, s, all, cl, p.picture.as_deref().unwrap_or_default(), page, sh, cx),
             Kind::Display => match &cl.pic {
                 Some(pc) => div().size_full().p(theme::sp(0.5)).child(self.picture_box(t, s, pc, cl.band, sh - f32::from(theme::sp(1.)), cx)).into_any_element(),
                 None => div().size_full().p(theme::sp(0.5)).child(div().size_full().flex().items_center().justify_center().rounded(px(theme::R1)).bg(theme::c(theme::PAGE))
@@ -659,7 +664,7 @@ impl DevicePanel {
     }
 
     /// A picture in a display slot, `h` tall (an EQ's band picks with a click, as the card's picture always did).
-    fn picture_box(&mut self, t: &Track, s: &FxSlot, p: &Picture, band: Option<usize>, h: f32, cx: &mut Context<Self>) -> gpui::AnyElement {
+    pub(super) fn picture_box(&mut self, t: &Track, s: &FxSlot, p: &Picture, band: Option<usize>, h: f32, cx: &mut Context<Self>) -> gpui::AnyElement {
         div().size_full().rounded(px(theme::R1)).overflow_hidden().child(self.picture_el(t, s, p, band, h, cx)).into_any_element()
     }
 
@@ -675,7 +680,11 @@ impl DevicePanel {
         } };
         let (tid, key) = (t.id.clone(), s.key.clone());
         // Named page tabs (pick 3 of the components): when every page's name fits on the line, each is a tab.
-        if let Some(names) = tab_names(&r.pages, w - f32::from(theme::sp(1.))) {
+        // Past five pages the tabs are the first five, then More (pick 14): it lists the rest.
+        let more = r.pages.len() > lk::SYNTH_TABS;
+        const MORE_W: f32 = 48.0; // ds-ok: "More" and its chevron at T_MICRO
+        let shown = &r.pages[..r.pages.len().min(lk::SYNTH_TABS)];
+        if let Some(names) = tab_names(shown, w - f32::from(theme::sp(1.)) - if more { MORE_W } else { 0.0 }) {
             let mut row = div().w(px(w - f32::from(theme::sp(1.)))).h(px(theme::H_CTL_SM)).flex().gap(px(theme::LINE_W)).p(px(theme::LINE_W)).rounded(px(theme::R1)).bg(theme::c(theme::FILL_1));
             for (j, nm) in names.into_iter().enumerate() {
                 let me = me.clone();
@@ -686,6 +695,21 @@ impl DevicePanel {
                     .when(lit, |d| d.bg(theme::c(theme::FILL_4))).text_size(px(theme::T_MICRO)).text_color(theme::c(if lit { theme::WHITE } else { theme::FG_2 }))
                     .child(nm)
                     .when(!lit, |d| d.on_mouse_down(MouseButton::Left, cx.listener(move |p, _: &MouseDownEvent, _, cx| { cx.stop_propagation(); p.looks.page.insert(me.clone(), j); cx.notify(); }))));
+            }
+            if more {
+                let lit = page >= lk::SYNTH_TABS;
+                let (tid, key) = (tid.clone(), key.clone());
+                let rest = r.pages[lk::SYNTH_TABS..].iter().map(|p| p.name.as_str()).collect::<Vec<_>>().join(", ");
+                row = row.child(crate::info::tip(div().id(SharedString::from(format!("fx-tab-more-{}", s.key))), format!("More pages: {rest}"))
+                    .role(gpui::Role::Tab).aria_label("More pages").aria_selected(lit)
+                    .flex_none().w(px(MORE_W)).h_full().flex().items_center().justify_center().gap(px(2.0)).rounded(px(theme::R1)) // ds-ok: the chevron's gap
+                    .when(lit, |d| d.bg(theme::c(theme::FILL_4))).text_size(px(theme::T_MICRO)).text_color(theme::c(if lit { theme::WHITE } else { theme::FG_2 }))
+                    .child("More").child(icon::glyph(Icon::Chevron, crate::kit::theme::ICON))
+                    .on_mouse_down(MouseButton::Left, cx.listener(move |p, ev: &MouseDownEvent, _, cx| {
+                        cx.stop_propagation();
+                        p.looks.pop = Some((Pop::Pages(tid.clone(), key.clone()), (f32::from(ev.position.x), f32::from(ev.position.y))));
+                        cx.notify();
+                    })));
             }
             return div().size_full().flex().items_center().px(theme::sp(0.5)).child(row).into_any_element();
         }

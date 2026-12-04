@@ -487,6 +487,10 @@ fn card_parts() -> Vec<Part> {
             c("Built-in: kit pad grid").setup(ks).after(|sh, ids| { pick_drums(sh, ids)?; run(sh, ids, "Drums", |_| {}) }),
             // Pick 13: an instrument says MIDI in its head (the dot lit while notes sound), one output bar, held notes on its keyboard strip.
             c("Instrument: notes in, sound out").setup(inst_setup).after(|sh, ids| { pick(sh, ids.track("Rhodes"))?; devices_do(sh, |p, _, cx| p.held_for_picture(&[48, 60, 64, 67, 71], cx))?; run(sh, ids, "Rhodes", |_| {}) }),
+            // Pick 14: a big synth's tabs are its own groups, Macros first, five then More; each tab brings its display.
+            c("Big synth: tabs from its groups, Macros first").setup(big_synth_setup).after(|sh, ids| { pick(sh, ids.track("Rhodes"))?; devices_do(sh, |p, _, cx| p.held_for_picture(&[48, 60, 64, 67], cx))?; run(sh, ids, "Rhodes", |_| {}) }),
+            c("Big synth: the Filter tab and its curve").setup(big_synth_setup).after(|sh, ids| { pick(sh, ids.track("Rhodes"))?; devices_do(sh, |p, _, cx| p.page_for_picture("omni", 2, cx))?; run(sh, ids, "Rhodes", |_| {}) }),
+            c("Big synth: the Amp tab and its envelope").setup(big_synth_setup).after(|sh, ids| { pick(sh, ids.track("Rhodes"))?; devices_do(sh, |p, _, cx| p.page_for_picture("omni", 3, cx))?; run(sh, ids, "Rhodes", |_| {}) }),
             // Pick 9: seven plug-ins don't fit the window when the chain opens, so the far cards narrow (top five, one column).
             c("Fit on open: a long chain").setup(long_cs).after(|sh, ids| { pick_bass(sh, ids)?; run(sh, ids, "Bass", |_| {}) }),
             // Pick 3b: four knobs and nothing else are Live's big knobs; Claude's ask moved two (corner, was ticks).
@@ -740,6 +744,29 @@ fn inst_setup(p: &mut Prep) -> Result<()> {
         let eq = project::edit::NewFx { key: "rhodeseq".into(), plugin: "guide.rhodeseq".into(), name: "Pro-Q 4".into(), vendor: "FabFilter".into(), format: "VST3".into(), inst: false };
         d.ed.add_fx(&t, &eq, true);
         give_params(d, &t, "rhodeseq", &ps(&[("freq", "Frequency", "Hz", "240", 0, 0.4), ("gain", "Gain", "dB", "-2.5", 0, 0.45), ("q", "Q", "", "0.71", 0, 0.4), ("out", "Output", "dB", "0.0", 0, 0.5)]));
+    })
+}
+/// Pick 14: a big synth on Rhodes, its parameters in eight groups by name (Macros last in the plug-in's order).
+fn big_synth_setup(p: &mut Prep) -> Result<()> {
+    cs(p)?;
+    p.edit("anna", |d, ids| {
+        let keys = ids.track("Keys");
+        let t = d.ed.add_midi_track("Rhodes", Some(2), Some(&keys));
+        let fx = project::edit::NewFx { key: "omni".into(), plugin: "guide.omnibig".into(), name: "Omnisphere".into(), vendor: "Spectrasonics".into(), format: "AU".into(), inst: true };
+        d.ed.add_fx(&t, &fx, true);
+        let groups: [(&str, &[(&str, &str, &str, f64)]); 8] = [
+            ("Osc", &[("Shape", "%", "62", 0.62), ("Tune", "st", "0", 0.5), ("Detune", "ct", "+7", 0.56), ("Level", "dB", "-2.0", 0.7), ("Phase", "°", "0", 0.0), ("Sync", "%", "0", 0.0), ("Unison", "", "3", 0.3), ("Spread", "%", "40", 0.4)]),
+            ("Filter", &[("Cutoff", "kHz", "1.8", 0.55), ("Resonance", "%", "32", 0.32), ("Env", "%", "+18", 0.59), ("Drive", "%", "12", 0.12), ("Key", "%", "50", 0.5), ("Vel", "%", "20", 0.2), ("Slope", "dB", "24", 0.5), ("Mix", "%", "100", 1.0)]),
+            ("Amp", &[("Attack", "ms", "4", 0.1), ("Decay", "ms", "380", 0.4), ("Sustain", "%", "70", 0.7), ("Release", "ms", "420", 0.45), ("Vel", "%", "60", 0.6), ("Pan", "", "C", 0.5), ("Level", "dB", "-3.0", 0.7), ("Width", "%", "100", 1.0)]),
+            ("LFO", &[("Rate", "Hz", "2.4", 0.3), ("Depth", "%", "18", 0.18), ("Shape", "", "Sine", 0.0), ("Delay", "ms", "0", 0.0), ("Fade", "ms", "200", 0.2), ("Phase", "°", "90", 0.25)]),
+            ("Mod", &[("Wheel", "%", "0", 0.0), ("Aftertouch", "%", "30", 0.3), ("Env 2", "%", "0", 0.0), ("Env 3", "%", "0", 0.0), ("Random", "%", "0", 0.0), ("Pitch Bend", "st", "2", 0.2)]),
+            ("FX", &[("Reverb", "%", "24", 0.24), ("Delay", "%", "12", 0.12), ("Chorus", "%", "30", 0.3), ("Drive", "%", "0", 0.0), ("Size", "%", "60", 0.6), ("Time", "ms", "375", 0.4)]),
+            ("Arp", &[("Rate", "", "1/16", 0.5), ("Gate", "%", "80", 0.8), ("Swing", "%", "0", 0.0), ("Octaves", "", "2", 0.3), ("Steps", "", "16", 1.0), ("Vel", "%", "100", 1.0)]),
+            ("Macros", &[("Bright", "%", "55", 0.55), ("Motion", "%", "30", 0.3), ("Space", "%", "40", 0.4), ("Grit", "%", "10", 0.1)]),
+        ];
+        let mut list: Vec<(String, String, String, String, i64, f64)> = vec![];
+        for (g, items) in groups { for (n, u, txt, v) in items { list.push((format!("{}_{}", g.to_lowercase(), n.to_lowercase().replace(' ', "")), format!("{g} {n}"), u.to_string(), txt.to_string(), 0, *v)); } }
+        give_params(d, &t, "omni", &list);
     })
 }
 fn ks(p: &mut Prep) -> Result<()> { kit_setup(p)?; fill(p) }
