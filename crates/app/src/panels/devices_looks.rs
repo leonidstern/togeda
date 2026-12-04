@@ -31,7 +31,7 @@ const TIGHT: f32 = lk::ROW as f32 * U + 0.5;
 const BLOCK_IN: f32 = 3.0; // ds-ok: a block's margin plus its fill around the well
 const WAS_GRAB: f32 = 7.0; // ds-ok: the "was" line's grab, the line a hair in its middle
 const CORNER: f32 = 3.0; // ds-ok: Claude's white corner, each arm
-const DASH: f32 = 3.0; // ds-ok: the "was" mark's dash at each edge of the row
+const DASH: f32 = 2.0; // ds-ok: the "was" mark's dash at each edge of the row
 /// A title with no switch before it starts a little in.
 fn switch_pad(_title: &str) -> bool { false }
 /// The body's height (3 units).
@@ -156,6 +156,26 @@ impl DevicePanel {
             }
         };
         CardLook { params, r, pic: old.pic, band: old.band }
+    }
+
+    /// The chain's view on a card's body: Compact one column, Mix its level controls, Review what Claude changed.
+    pub(super) fn apply_view(&self, s: &FxSlot, cl: &mut CardLook, h: f64) {
+        use lk::View;
+        let keep = |f: &dyn Fn(usize, &ParamData) -> bool| -> Vec<usize> { cl.params.iter().enumerate().filter(|(i, p)| f(*i, p)).map(|(i, _)| i).collect() };
+        match self.view {
+            View::Regular => {}
+            View::Compact => lk::one_column(&mut cl.r),
+            View::Mix => {
+                let mut k = keep(&|_, p| lk::is_level(p));
+                if k.is_empty() { k = (0..cl.params.len().min(2)).collect(); }
+                cl.r = lk::auto_only(&cl.params, &k, h);
+                lk::one_column(&mut cl.r);
+            }
+            View::Review => {
+                let k = keep(&|_, p| self.claude.contains_key(&(s.key.clone(), p.id.clone())));
+                if !k.is_empty() { cl.r = lk::auto_only(&cl.params, &k, h); }
+            }
+        }
     }
 
     /// What the card shows now, as a look file (Save Look…, Edit Look's start).

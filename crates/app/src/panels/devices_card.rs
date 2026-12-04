@@ -250,7 +250,10 @@ impl DevicePanel {
         // A user device is three units at least: its version line, Change with Claude and what its outputs move.
         // Auto's columns stretch to that width.
         let min = if all.is_empty() || shown_name(s).chars().count() > 8 || s.plugin == editor_core::devices::PLUGIN_ID { 3.0 } else { 1.0 };
-        if let Some(cl) = cl.as_mut() { editor_core::look::widen(&mut cl.r, min); }
+        if let Some(cl) = cl.as_mut() {
+            self.apply_view(s, cl, units);
+            editor_core::look::widen(&mut cl.r, min);
+        }
         let width = match &cl {
             Some(cl) => card_w((cl.r.w.ceil() as usize).max(min as usize), metered),
             None if s.kit && !configuring => crate::panels::kit::card_width(s).unwrap_or(card_w(9, false)),

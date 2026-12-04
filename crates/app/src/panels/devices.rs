@@ -262,6 +262,8 @@ pub struct DevicePanel {
     pub(super) thin: std::collections::HashSet<String>,
     /// The values the newest ask set (Claude's corner mark and "was"), read before each frame.
     pub(super) claude: std::rc::Rc<super::agent_state::ClaudeParams>,
+    /// The chain's view (this person's, prefs `cardView`).
+    pub(super) view: editor_core::look::View,
     /// A/B per card (pick 10): per slot key, whether B shows and the other side's values (parameter id, index, value).
     pub(super) ab: std::collections::HashMap<String, (bool, Vec<(String, i64, f32)>)>,
     pub(super) _subs: Vec<Subscription>,
@@ -318,7 +320,7 @@ impl DevicePanel {
         subs.push(surf.subscribe(cx));
         let sel_track = doc.read(cx).selected_track.clone();
         DevicePanel { configuring: None, doc, lib: None, focus: cx.focus_handle(), sel: vec![], sel_track, menu: None, pick: None, pop_at: None, search, query: String::new(), naming: None, scroll: gpui::ScrollHandle::new(), reveal: false, live: None, asked: Default::default(), asked_on: None, knob: None, mix: None, presets, surf, kit: Default::default(), focus_search: false, bands: Default::default(), looks: Default::default(), dev_info: Default::default(), mod_map: None, colls: Default::default(), blank: None,
-            shown: None, room: Default::default(), thin: Default::default(), claude: Default::default(), ab: Default::default(), building: None, _subs: subs }
+            shown: None, room: Default::default(), thin: Default::default(), claude: Default::default(), view: crate::prefs::get("cardView").and_then(|v| v.as_str().map(editor_core::look::View::from_code)).unwrap_or_default(), ab: Default::default(), building: None, _subs: subs }
     }
     /// The app's plug-ins, for the picker (without one, Add Plug-in says none are listed).
     pub fn with_library(mut self, lib: Entity<Library>, cx: &mut Context<Self>) -> Self {
@@ -1191,6 +1193,28 @@ impl DevicePanel {
         cx.notify();
     }
     /// Pictures: a card's ··· menu open at `at` (window points).
+    /// The chain's view column (card system pick 7), down its left edge like a rack's: Regular, Compact, Mix, Review.
+    fn chain_views(&self, window: &mut Window, cx: &mut Context<Self>) -> gpui::AnyElement {
+        let mut col = div().flex().flex_col().flex_none().gap(theme::sp(0.5));
+        for v in editor_core::look::View::ALL {
+            let words = match v {
+                editor_core::look::View::Regular => "Regular: the cards as they are",
+                editor_core::look::View::Compact => "Compact: every card one column, the rest a search away",
+                editor_core::look::View::Mix => "Mix: the level controls and meters",
+                editor_core::look::View::Review => "Review: only what Claude's newest ask changed",
+            };
+            col = col.child(crate::info::tip(self.view_button(format!("fx-view-{}", v.code()), v.label(), self.view == v, false, window), words)
+                .on_click(cx.listener(move |p, _, _, cx| { cx.stop_propagation(); p.set_view(v, cx) })));
+        }
+        col.into_any_element()
+    }
+    pub fn set_view(&mut self, v: editor_core::look::View, cx: &mut Context<Self>) {
+        self.view = v;
+        crate::prefs::set("cardView", v.code().into());
+        cx.notify();
+    }
+    /// Pictures: the chain in a view (not kept in the prefs).
+    pub fn view_for_picture(&mut self, v: editor_core::look::View, cx: &mut Context<Self>) { self.view = v; cx.notify(); }
     pub fn menu_for_picture(&mut self, unit: &str, at: (f32, f32), cx: &mut Context<Self>) {
         self.menu = Some((unit.to_string(), at));
         cx.notify();
@@ -1276,7 +1300,16 @@ impl Render for DevicePanel {
         // A Change with Claude chat stands right after its device; one whose device sits in a rack goes at the end.
         let changing = self.blank.as_ref().and_then(|b| b.change.as_ref()).map(|c| c.key.clone());
         let tail = changing.as_ref().is_some_and(|k| !cards.iter().any(|c| matches!(c, Card::Slot { key, .. } if key == k)));
+        // Review shows only the plug-ins Claude's newest ask changed.
+        let claude = self.claude.clone();
+        let changed = |key: &str| claude.keys().any(|(k, _)| k == key);
+        let review = self.view == editor_core::look::View::Review;
+        let mut hidden = 0;
         for c in cards.iter() {
+            if review {
+                let any = match c { Card::Slot { key, .. } => changed(key), Card::Rack { inner, .. } => inner.iter().any(|(k, _, _)| changed(k)) };
+                if !any { hidden += 1; continue; }
+            }
             let el = match c {
                 Card::Slot { key, .. } => match t.fx.iter().find(|s| &s.key == key).cloned() { Some(s) => self.slot_unit(&t, &s, window, cx), None => continue },
                 Card::Rack { .. } => self.rack_unit(&t, c, window, cx),
@@ -1285,6 +1318,11 @@ impl Render for DevicePanel {
             if let Card::Slot { key, .. } = c { if let Some(b) = self.blank_card(&t.id, Some(key), false, window, cx) { row.push(b); } }
         }
         if let Some(b) = self.blank_card(&t.id, None, tail, window, cx) { row.push(b); }
+        if review && hidden > 0 {
+            let words = if row.is_empty() { "Claude's newest ask changed no plug-in on this track.".to_string() } else { format!("{hidden} more Claude didn't change") };
+            row.push(div().flex_none().w(px(ADD_W)).p(theme::sp(1.)).text_size(px(theme::T_XS)).text_color(theme::c(theme::FG_2)).child(words).into_any_element());
+        }
+        let views = self.chain_views(window, cx);
         let midi = t.midi;
         let picker = (self.pick.is_some() && self.pop_at.is_none()).then(|| self.picker(midi, false, cx).into_any_element());
         let add = div().id("fx-add")
@@ -1319,7 +1357,7 @@ impl Render for DevicePanel {
             .bg(theme::ca(theme::WARNING, 0.14)).text_size(px(theme::T_XS)).text_color(theme::c(theme::WARNING))
             .child(crate::kit::icon::glyph(crate::kit::icon::Icon::Info, 16).text_color(theme::c(theme::WARNING))).child(n));
         if std::mem::take(&mut self.reveal) { self.scroll.scroll_to_item(banner.is_some() as usize + group.is_some() as usize); }
-        base.children(banner).children(group)
+        base.child(views).children(banner).children(group)
             .child(match picker { Some(p) => p, None => add.into_any_element() })
             .children(menu)
             .children(self.preset_overlay(&t, window, cx))
