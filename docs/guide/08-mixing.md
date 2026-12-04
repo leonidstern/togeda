@@ -78,7 +78,38 @@ and Main's plug-ins under its name. Next to its volume:
 Mono and Bypass change only what you hear. Nobody else in the project hears
 them, and exports ignore them.
 
-![Main with Mono, Bypass and loudness](images/main-checks.png)
+![Main with Mono, Bypass, the solo/cue switch and loudness](images/main-checks.png)
+
+## Cue
+
+**Check a track in your headphones while the room hears the mix.** Cue works
+as in Ableton Live. Switch **solo** to **cue** on Main, and each track's
+**S** turns into a headphone. A cued track plays on **Cue Out**, a second
+pair of outputs on your interface, after its plug-ins and before its fader
+(PFL). Main doesn't change, so the speakers keep playing the mix.
+
+To cue a track:
+
+1. In the Audio menu's **Output** tab, set **Cue Out** to an output pair of
+   your interface, such as **3/4**. Plug your headphones into that pair.
+2. Click **cue** on Main's **solo/cue** switch: in Session View it's on
+   Main's strip where a track has **S**, in Arrangement View under
+   **Bypass** in Main's header.
+3. Click a track's headphone. **Cmd**-click cues only that track.
+   **Option**-click cues every track, or none.
+
+To set how loud Cue Out plays, drag the **cue** knob on Main's strip in
+Session View. The meter next to it shows what Cue Out plays.
+Double-click or **Option**-click it for 0 dB.
+
+- Cue is yours only, like solo. Nobody else in the project hears it.
+- Exports, prints, takes and Main's meters never include Cue Out.
+- The switch and the cue volume are kept on this Mac.
+- With **Cue Out** off, cueing a track does nothing you can hear.
+
+![The mixer in Cue mode: the Vocals cued, Main's switch on cue](images/cue-mixer.png)
+
+![Main's strip in Cue mode: the solo/cue switch and the Cue volume](images/cue-main.png)
 
 ## Automation
 
@@ -784,8 +815,8 @@ until you or Claude fill it.
 **Low latency, no surprises.** **Audio** in the info bar opens
 the Audio menu, in three tabs, as in Live, Logic and Bitwig:
 
-- **Output**: **Output Device**, **Engine Rate**, **Buffer Size** and the
-  latency they make, and the dropouts heard while playing. Dropouts while
+- **Output**: **Output Device**, **Cue Out**, **Engine Rate**, **Buffer
+  Size** and the latency they make, and the dropouts heard while playing. Dropouts while
   nothing plays don't count.
 - **Input**: the **Hardware Interface**, **Calibrate** and **Input
   Monitoring**.
@@ -796,6 +827,25 @@ The menu opens on the tab you used last. MIDI has its own menu, the socket
 icon next to it (see [MIDI controllers](10-midi-controllers.md)).
 
 ![The Audio menu's Output tab: the device, Engine Rate and Buffer Size](images/audio-menu.png)
+
+### Cue Out
+
+**Your headphones get their own mix.** **Cue Out** is a pair of outputs
+of your Output Device, such as **3/4** on your interface, for what you cue
+([Cue](#cue)). It starts **Off**. On an output with only two channels, like
+the Mac's speakers, it's off and says **needs a second output pair**.
+
+To send previews and the Click to your headphones only:
+
+1. Set **Cue Out** to a pair.
+2. Tick **Preview to Cue** for previews in My Library and sound surfing on a
+   plug-in card, and **Click to Cue** for the Click.
+
+They then play only on Cue Out, so the speakers keep the mix. With Cue Out
+off, they play on Main as before. Cue Out and the ticks are kept on this
+Mac.
+
+![The Audio menu's Output tab with Cue Out on 3/4, Preview to Cue ticked](images/audio-cue.png)
 
 ### Native playback (Togeda app)
 

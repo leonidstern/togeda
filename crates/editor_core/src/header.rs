@@ -22,6 +22,8 @@ pub const ARM: (f32, f32, f32, f32) = (218.0, 4.0, 28.0, 18.0);
 /// Main's row has Mono and Bypass in the top row, two cells wide each.
 pub const MONO: (f32, f32, f32, f32) = (156.0, 4.0, 44.0, 18.0);
 pub const BYPASS: (f32, f32, f32, f32) = (202.0, 4.0, 44.0, 18.0);
+/// Main's Solo/Cue switch under Bypass (Leo 2026-12-04, G1 of the cue options; Live's, on its Main track).
+pub const CUE_SWITCH: (f32, f32, f32, f32) = (202.0, 24.0, 44.0, 18.0);
 /// The volume and pan boxes ("0.0", "C") under them, shown on a header 48 px tall or more.
 pub const VOL: (f32, f32, f32, f32) = (156.0, 24.0, 44.0, 18.0);
 pub const PAN: (f32, f32, f32, f32) = (202.0, 24.0, 44.0, 18.0);
@@ -76,6 +78,8 @@ pub struct Head {
     pub label: String, pub mute: bool,
     /// Soloed, for me only.
     pub solo: bool,
+    /// With the Solo/Cue switch on Cue: whether it is cued (S shows a headphone); None in Solo mode.
+    pub cue: Option<bool>,
     /// Selected, for me only: the header and its lane a step lighter (Leo 2026-12-03, "selecting track should be more
     /// visible").
     pub sel: bool,
@@ -185,6 +189,12 @@ pub fn hit(head: &Head, x: f32, dy: f32, h: f32, name: (f32, f32, f32), chips: &
     (x >= name.0 && x < name.0 + name.1.max(24.0) && dy >= NAME_DY.0 && dy < NAME_DY.0 + name.2).then_some(Hit::Name)
 }
 
+/// Main's Solo/Cue switch's words.
+pub fn cue_switch_words(cue: bool) -> &'static str {
+    if cue { "Cue: each track's S cues it on Cue Out (Audio menu), before its fader · click solo to solo again" }
+    else { "Solo: each track's S solos it, for you only · click cue to cue tracks on Cue Out instead (Audio menu)" }
+}
+
 /// The info bar's words for a hit (web Headers.tsx `data-info`).
 pub fn words(h: Hit, head: &Head, name: &str) -> String {
     match h {
@@ -192,6 +202,8 @@ pub fn words(h: Hit, head: &Head, name: &str) -> String {
         Hit::Chat => format!("Chat on {name}: its comments, pins and asks, and the box asks about {name} · the number counts them, blue when one is new"),
         Hit::Arm => if head.armed { format!("{name} is armed: Record records on it · click to disarm") } else { format!("Arm {name} for recording: Record records on it (one track at a time)") },
         Hit::Mute => if head.mute { format!("{name} is off (muted) · click to turn it on · Option-click: every track") } else { format!("{name} is on · click to mute it · Option-click: every track") },
+        Hit::Solo if head.cue.is_some() => if head.cue == Some(true) { format!("{name} is cued: you hear it on Cue Out, before its fader · click to stop · Cmd-click: cue it alone") }
+            else { format!("Cue {name}: hear it on Cue Out before its fader, Main stays as it is · Cmd-click: cue it alone · Option-click: every track") },
         Hit::Solo => if head.solo { format!("{name} is soloed, for you only · click to turn it off") } else { format!("Solo {name}: only you hear the soloed tracks · Cmd-click: Solo Safe") },
         Hit::Vol => format!("{name} volume: drag or scroll to change it, click to type, double-click or Option-click for 0 dB"),
         Hit::Output => format!("{name} Output: where it plays · {}", head.output.as_deref().unwrap_or("Main")),

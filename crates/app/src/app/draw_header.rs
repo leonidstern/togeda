@@ -56,14 +56,18 @@ fn value_box(window: &mut Window, cx: &mut App, r: (f32, f32, f32, f32), s: &str
 /// Live's activator (the number, yellow while it plays), S (blue while soloed for me; Solo Safe framed) and Record Enable
 /// (a red dot, white on red while armed): the grid's top row.
 #[allow(clippy::too_many_arguments)]
-fn number_and_solo(window: &mut Window, cx: &mut App, ox: f32, y: f32, label: &str, on: bool, solo: bool, safe: bool, arm: Option<bool>) {
+fn number_and_solo(window: &mut Window, cx: &mut App, ox: f32, y: f32, label: &str, on: bool, solo: bool, safe: bool, arm: Option<bool>, cue: Option<bool>) {
     let m = at(ox, y, hd::MUTE);
     boxed(window, m, hex(if on { theme::WARNING } else { theme::FILL_2 }));
     centered(window, cx, label, m, T_XS, hex(if on { theme::LABEL } else { theme::FG_3 }), true);
     let s = at(ox, y, hd::SOLO);
-    boxed(window, s, hex(if solo { theme::ACCENT } else { theme::FILL_3 }));
-    if safe { framed(window, s, hex(if solo { theme::FG } else { theme::FG_2 })); }
-    centered(window, cx, "S", s, T_XS, hex(if solo { theme::WHITE } else { theme::FG }), true);
+    if let Some(cued) = cue {
+        crate::kit::toggle::cue(window, cx, r4(s), cued); // Cue mode (G1): S is a headphone
+    } else {
+        boxed(window, s, hex(if solo { theme::ACCENT } else { theme::FILL_3 }));
+        if safe { framed(window, s, hex(if solo { theme::FG } else { theme::FG_2 })); }
+        centered(window, cx, "S", s, T_XS, hex(if solo { theme::WHITE } else { theme::FG }), true);
+    }
     if let Some(armed) = arm {
         let a = at(ox, y, hd::ARM);
         boxed(window, a, hex(if armed { theme::DANGER } else { theme::FILL_3 }));
@@ -319,7 +323,7 @@ pub(super) fn paint_track(window: &mut Window, cx: &mut App, t: &project::Track,
         (lines, xs)
     } else { (vec![], vec![]) };
     // Right: Live's grid, the number, S and Record Enable over the volume and pan boxes.
-    number_and_solo(window, cx, ox, y, &head.label, !head.mute, head.solo, head.safe, head.can_arm.then_some(head.armed));
+    number_and_solo(window, cx, ox, y, &head.label, !head.mute, head.solo, head.safe, head.can_arm.then_some(head.armed), head.cue);
     if h >= hd::BOXES_MIN_H {
         value_box(window, cx, at(ox, y, hd::VOL), &crate::mixer::values::fmt_vol(i.vol), false);
         if !head.vca { value_box(window, cx, at(ox, y, hd::PAN), &crate::mixer::values::fmt_pan(i.pan), false); }
@@ -346,7 +350,7 @@ pub(super) fn paint_track(window: &mut Window, cx: &mut App, t: &project::Track,
 /// Main's header, as Live's Main track: the name with its loudness under it, Mono and Bypass where a track has its
 /// number and S, the volume box under Mono, then the meter. Its plug-ins are in Track View (a click on the header).
 #[allow(clippy::too_many_arguments)]
-pub(super) fn paint_main(window: &mut Window, cx: &mut App, i: &HeadIn, checks: (bool, bool), loud: Option<[f64; 4]>, ox: f32, y: f32, h: f32) -> Painted {
+pub(super) fn paint_main(window: &mut Window, cx: &mut App, i: &HeadIn, checks: (bool, bool), cue: bool, loud: Option<[f64; 4]>, ox: f32, y: f32, h: f32) -> Painted {
     window.paint_quad(fill(rect(ox, y, HEADER_W, h), hex(theme::FILL_1_SOLID)));
     let (sx, sy, sw) = hd::STRIP;
     boxed(window, (ox + sx, y + sy, sw, (h - 2.0 * sy).max(0.0)), hex(theme::FG));
@@ -372,6 +376,8 @@ pub(super) fn paint_main(window: &mut Window, cx: &mut App, i: &HeadIn, checks: 
         centered(window, cx, word, b, T_XS, hex(if on { theme::WHITE } else { theme::FG }), true);
     }
     value_box(window, cx, at(ox, y, hd::VOL), &crate::mixer::values::fmt_vol(i.vol), false);
+    // The Solo/Cue switch under Bypass (G1 of the cue options), as Live's Main track has it.
+    crate::kit::toggle::solo_cue_switch(window, cx, r4(at(ox, y, hd::CUE_SWITCH)), cue);
     if let Some(m) = i.map { map_marks(window, cx, m, ox, y, &[(hd::VOL, "vol:master".to_string())]); }
     let (mx, my, mw) = hd::METER;
     crate::kit::meter::paint(window, rect(ox + mx, y + my, mw, (h - 2.0 * my).max(0.0)), i.meter);

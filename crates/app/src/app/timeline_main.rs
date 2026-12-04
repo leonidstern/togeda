@@ -32,6 +32,13 @@ impl Timeline {
             return true;
         }
         let dy = y - (self.main_top() + self.view.top());
+        if x < HEADER_W && crate::header::on(crate::header::CUE_SWITCH, x, dy) {
+            let r = crate::header::CUE_SWITCH;
+            let cue = crate::kit::toggle::switch_cue_at(r.0, r.2, x);
+            self.mix.update(cx, |m, cx| m.set_cue_mode(cue, cx));
+            self.status(if cue { "Cue: S cues tracks on Cue Out (Audio menu), before their faders" } else { "Solo: S solos tracks again, for you only" });
+            return true;
+        }
         if x >= crate::header::BODY_X && x < crate::header::BODY_R && dy >= crate::header::NAME_DY.0 + crate::header::NAME_DY.1 - 1.0 && dy < crate::header::NAME_DY.0 + crate::header::NAME_DY.1 + crate::inserts::MAIN_EXTRA {
             // The loudness line: a click starts integrated loudness and the true peak again.
             if let Some(l) = self.live() { l.loud_reset(); self.status("Loudness measured again from now"); }
@@ -66,6 +73,8 @@ impl Timeline {
         } else if let Some(bypass) = self.main_check_at(x, y).filter(|_| x < HEADER_W) {
             let m = self.mix.read(cx);
             (if bypass { crate::header::bypass_words(m.bypass) } else { crate::header::mono_words(m.mono) }).into()
+        } else if x < HEADER_W && crate::header::on(crate::header::CUE_SWITCH, x, y - (self.main_top() + self.view.top())) {
+            crate::header::cue_switch_words(self.mix.read(cx).cue_mode).into()
         } else if x < HEADER_W && crate::header::on(crate::header::VOL, x, y - (self.main_top() + self.view.top())) {
             crate::header::words(crate::header::Hit::Vol, &crate::header::Head::default(), "Main")
         } else if x < HEADER_W {

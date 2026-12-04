@@ -152,6 +152,11 @@ impl Timeline {
         self.sync_menus(cx);
         cx.notify();
     }
+    /// Cue Out or Preview to Cue changed in the Audio menu: the snapshot goes again (surfed tracks to Cue only or back).
+    pub(in crate::app) fn cue_changed(&mut self, cx: &mut Context<Self>) {
+        let mix = self.mix.clone();
+        self.on_mix(mix, &crate::mixer::MixEvent::Solo, cx);
+    }
     fn change_click(&mut self, cx: &mut Context<Self>, f: impl FnOnce(&mut record::ClickPrefs) -> String) {
         let mut c = record::ClickPrefs::load();
         let said = f(&mut c);
