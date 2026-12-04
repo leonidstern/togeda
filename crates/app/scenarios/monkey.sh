@@ -21,7 +21,7 @@ mkdir -p "$OUT"
 "$BIN/mkproject" "$TMP/hostile" --hostile >/dev/null
 SEED="${MONKEY_SEED:-$((10#$(date +%j) * 100))}"
 FOCUSES=("$@")
-[ ${#FOCUSES[@]} -gt 0 ] || FOCUSES=(any clips fades tracks takes roll mixer loop sections automation tempo detail plugins chat browser keys)
+[ ${#FOCUSES[@]} -gt 0 ] || FOCUSES=(any clips fades tracks takes roll mixer loop sections automation tempo picture detail plugins chat browser keys)
 JOBS="${MONKEY_JOBS:-$(( ($(getconf _NPROCESSORS_ONLN 2>/dev/null || echo 4) + 1) / 2 ))}"
 export BIN TMP SEED
 export RUNS="${MONKEY_RUNS:-3}" STEPS="${MONKEY_STEPS:-120}"

@@ -327,7 +327,8 @@ impl Shooter {
     pub fn state_with(&mut self, looks: bool) -> anyhow::Result<Vec<(&'static str, String)>> {
         let shell = self.shell;
         let mut g = self.cx.update(|cx| shell.read(cx).map(|s| s.glance(cx)))?;
-        let rows = self.menu_rows()?.map(|items| kit::menu::labels(&items).join(", ")).unwrap_or_default();
+        // " | " between rows: a row's own words may hold ", " ("Input › Synth Lead MIDI (Velocity Layers, Mod Wheel …)").
+        let rows = self.menu_rows()?.map(|items| kit::menu::labels(&items).join(" | ")).unwrap_or_default();
         g.push(("menu_items", rows));
         // What looks wrong: the window's parts past its edge or squeezed (the feedback trace's), and controls past the
         // edge, overlapping or too small to hit (crate::targets::problems); "" when nothing does.
@@ -629,6 +630,9 @@ impl Shooter {
 
 /// The `shots` binary.
 pub fn shots() -> anyhow::Result<()> {
+    // A project's picture is drawn, not decoded (no AVFoundation offscreen): 2 minutes of 1080p at 23.976, as the
+    // hostile project's picture says. SAFETY: before any other thread starts.
+    if std::env::var_os("TOGEDA_FAKE_PICTURE").is_none() { unsafe { std::env::set_var("TOGEDA_FAKE_PICTURE", "1920x1080@23.976x2877"); } }
     let args: Vec<String> = std::env::args().skip(1).collect();
     let (mut spec, mut out, mut bench, mut w, mut h) = (None::<String>, PathBuf::from("shots"), 0usize, 1440.0f32, 900.0f32);
     let mut steps = Vec::new();

@@ -173,6 +173,15 @@ fn hostile(root: &std::path::Path) -> anyhow::Result<std::path::PathBuf> {
     let _ = ed.edit_tempo(&[TempoPut { id: None, tick: Some(8.0 * 4.0 * 960.0), bpm: Some(20.0), ramp: Some(true) }, TempoPut { id: None, tick: Some(16.0 * 4.0 * 960.0), bpm: Some(999.0), ramp: Some(false) }], &[]);
     ed.edit_sigs(&[(None, 20.0, 7.0, 8)], &[]);
     ed.commit();
+    // A picture, so its track, window and commands are there to reach: a stand-in file in Picture/ (shots draws its
+    // frames from TOGEDA_FAKE_PICTURE, no AVFoundation), 2 minutes of 1080p at 23.976 from 01:00:00:00, five cuts.
+    let pic = file.parent().unwrap().join("Picture");
+    std::fs::create_dir_all(&pic)?;
+    std::fs::write(pic.join("Reel 1 v3.mp4"), b"hostile picture")?;
+    let v = serde_json::json!({"id": "r1v3", "name": "Reel 1 v3.mp4", "size": 15, "dur": 120.0, "w": 1920, "h": 1080, "tc": 86400, "by": "gpui"});
+    ed.set_video(Some(&v), Some((24000.0 / 1001.0, false)));
+    ed.set_video_cuts("r1v3", &[3.2, 7.9, 12.4, 19.0, 27.5]);
+    ed.commit();
     let parts = project::file::read_parts(&file)?;
     let at = ed.now();
     ed.save(&file, parts.project.as_deref(), parts.name.as_deref().unwrap_or("Demo Song"), at, std::collections::BTreeMap::new(), vec![])?;
