@@ -88,7 +88,7 @@ pub(super) fn across(window: &mut Window, inserts: &[Line], x: f32, right: f32, 
     fn more_w(window: &mut Window, n: usize) -> f32 { text_width(window, &format!("+{n}"), T_MICRO) + 8.0 }
     let mut cx0 = x;
     for (k, l) in inserts.iter().enumerate() {
-        let mut w = (text_width(window, &l.name, T_XS).ceil() + inserts::NAME_X + 2.0).min(right - x);
+        let mut w = inserts::insert_w(text_width(window, &l.name, T_XS), 0.0, right - x);
         let left = inserts.len() - k - 1;
         // The first insert always shows, cut short so the "+N" after it still fits.
         if k == 0 && left > 0 { w = w.min(right - x - 3.0 - more_w(window, left)); }
@@ -107,23 +107,35 @@ pub(super) fn across(window: &mut Window, inserts: &[Line], x: f32, right: f32, 
     (lines, xs)
 }
 
+/// One plug-in row in its box `r` (H tall), short header or tall: the fill, the on/off square, the name at NAME_X
+/// cut with "…", its tag (latency, a rack's count, why it isn't running) after the name at the right end.
+fn insert_row(window: &mut Window, cx: &mut App, r: (f32, f32, f32, f32), l: &Line, dim: bool) {
+    boxed(window, r, hex(theme::FILL_2));
+    if l.warn { boxed(window, r, hex(theme::WARNING_WASH)); }
+    let s = (r.0 + inserts::SQUARE_X, r.1 + (r.3 - inserts::SQUARE) / 2.0, inserts::SQUARE, inserts::SQUARE);
+    if l.warn { boxed(window, s, hex(theme::WARNING)) }
+    else if l.off { framed(window, s, hex(theme::FG_3)) }
+    else { boxed(window, s, hex(theme::ACCENT)) }
+    let tag_w = match &l.tag {
+        Some(tag) => {
+            let w = text_width(window, tag, T_MICRO);
+            text(window, cx, tag, r.0 + r.2 - 6.0 - w, r.1 + (r.3 - T_MICRO - 4.0) / 2.0, T_MICRO, hex(if l.warn { theme::WARNING } else { theme::FG_3 }));
+            w + 6.0
+        }
+        None => 0.0,
+    };
+    let room = r.2 - inserts::NAME_X - 6.0 - tag_w;
+    let shown = crate::kit::glyph::ellipsize(&l.name, room.max(0.0), |s| text_width(window, s, T_XS));
+    text(window, cx, &shown, r.0 + inserts::NAME_X, r.1 + (r.3 - T_XS - 4.0) / 2.0, T_XS, hex(if dim { theme::FG_3 } else { theme::FG }));
+}
+
 /// Paints the one-line plug-ins of `across` at the row whose top is `y0` (from the header's top at `y`).
 fn paint_across(window: &mut Window, cx: &mut App, lines: &[Line], xs: &[(f32, f32)], ox: f32, y: f32, y0: f32, track_off: bool, drop: Option<usize>) {
     for (l, (x, w)) in lines.iter().zip(xs) {
         let r = (ox + x, y + y0, *w, inserts::H);
         let ty = r.1 + (r.3 - T_XS - 4.0) / 2.0;
         match l.kind {
-            Kind::Insert => {
-                boxed(window, r, hex(theme::FILL_2));
-                if l.warn { boxed(window, r, hex(theme::WARNING_WASH)); }
-                let s = (r.0 + inserts::SQUARE_X, r.1 + (r.3 - inserts::SQUARE) / 2.0, inserts::SQUARE, inserts::SQUARE);
-                if l.warn { boxed(window, s, hex(theme::WARNING)) }
-                else if l.off { framed(window, s, hex(theme::FG_3)) }
-                else { boxed(window, s, hex(theme::ACCENT)) }
-                let room = r.2 - inserts::NAME_X;
-                let shown = crate::kit::glyph::ellipsize(&l.name, room.max(0.0), |s| text_width(window, s, T_XS));
-                text(window, cx, &shown, r.0 + inserts::NAME_X - 4.0, ty, T_XS, hex(if l.off || track_off { theme::FG_3 } else { theme::FG }));
-            }
+            Kind::Insert => insert_row(window, cx, r, l, l.off || track_off),
             Kind::More => text(window, cx, &l.name, r.0 + 4.0, r.1 + (r.3 - T_MICRO - 4.0) / 2.0, T_MICRO, hex(theme::FG_2)),
             Kind::Plus => text(window, cx, &l.name, r.0 + 6.0, ty, T_XS, hex(theme::FG_3)),
             Kind::Tail => {}
@@ -145,30 +157,12 @@ pub(super) fn paint_lines(window: &mut Window, cx: &mut App, lines: &[Line], ox:
         let ty = r.1 + (r.3 - T_XS - 4.0) / 2.0;
         match l.kind {
             Kind::Insert => {
-                boxed(window, r, hex(theme::FILL_2));
-                if l.warn { boxed(window, r, hex(theme::WARNING_WASH)); }
-                let dim = l.off || track_off;
-                let s = (r.0 + inserts::SQUARE_X, r.1 + (r.3 - inserts::SQUARE) / 2.0, inserts::SQUARE, inserts::SQUARE);
-                if l.warn { boxed(window, s, hex(theme::WARNING)) }
-                else if l.off { framed(window, s, hex(theme::FG_3)) }
-                else { boxed(window, s, hex(theme::ACCENT)) }
-                // The tag at the right end: latency, a rack's count, or why it isn't running.
-                let tag_w = match &l.tag {
-                    Some(tag) => {
-                        let w = text_width(window, tag, T_MICRO);
-                        text(window, cx, tag, r.0 + r.2 - 6.0 - w, r.1 + (r.3 - T_MICRO - 4.0) / 2.0, T_MICRO, hex(if l.warn { theme::WARNING } else { theme::FG_3 }));
-                        w + 6.0
-                    }
-                    None => 0.0,
-                };
-                // The name on one line, cut with "…" before its tag (Leo 2026-12-03: a long name never moves the
-                // lines under it or runs past the header).
-                let room = r.2 - inserts::NAME_X - 6.0 - tag_w;
-                let color = hex(if dim { theme::FG_3 } else { theme::FG });
-                let shown = crate::kit::glyph::ellipsize(&l.name, room.max(0.0), |s| text_width(window, s, T_XS));
-                text(window, cx, &shown, r.0 + inserts::NAME_X, ty, T_XS, color);
+                // As wide as its name, as on a short header's one line: a tall header only adds rows.
+                let tag_w = l.tag.as_ref().map_or(0.0, |t| text_width(window, t, T_MICRO));
+                let w = inserts::insert_w(text_width(window, &l.name, T_XS), tag_w, r.2);
+                insert_row(window, cx, (r.0, r.1, w, inserts::H), l, l.off || track_off);
             }
-            Kind::More => text(window, cx, &l.name, r.0 + 18.0, r.1 + (r.3 - T_MICRO - 4.0) / 2.0, T_MICRO, hex(theme::FG_2)),
+            Kind::More => text(window, cx, &l.name, r.0 + 4.0, r.1 + (r.3 - T_MICRO - 4.0) / 2.0, T_MICRO, hex(theme::FG_2)),
             Kind::Plus => {
                 text(window, cx, &l.name, r.0 + 6.0, ty, T_XS, hex(theme::FG_3));
             }

@@ -342,7 +342,7 @@ follow, add one line here in the same PR.
   and the roll's fields (fill-3 fields, no black lines, debossed dividers via `kit::line`); Session View not (P-d).
 - Track headers are Live's grid (Leo 2026-12-03, option 1 of the compact header page, "do pr on compact trackhead"):
   name on one line with the chat button, Out under it, plug-ins on one line; number, S and Record Enable over volume
-  and pan on the right; a track 84 px or taller (`header::TALL_H`) shows In and every plug-in one per line. Headers
+  and pan on the right; a track 84 px or taller (`header::TALL_H`) shows In and every plug-in one per line; a plug-in row is one box at any height (18 tall, square, name at 20, as wide as its name: `inserts::insert_w`; Leo 2026-12-04, "plugin shown different depends on track header size"). Headers
   never grow for their plug-ins (the person's height or 64). No per-track In/Auto/Off monitoring yet.
 - A selected track is lit as in Live: its header (fill-2 twice) and its lane (fill-3) a step lighter (Leo 2026-12-03,
   "selecting track should be more visible", look 1).

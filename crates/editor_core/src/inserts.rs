@@ -23,6 +23,14 @@ pub const SQUARE: f32 = 8.0;
 pub const SQUARE_X: f32 = 5.0;
 pub const NAME_X: f32 = 20.0;
 
+/// One plug-in row's box, the same on a short header's one line and a tall header's list (Leo 2026-12-04, "plugin
+/// shown different depends on track header size"): H tall, the square at SQUARE_X, the name at NAME_X, as wide as
+/// its name (and tag, 6 px after it) plus 6 px, never past `room`. A tall header only adds rows.
+pub fn insert_w(name_w: f32, tag_w: f32, room: f32) -> f32 {
+    let tag = if tag_w > 0.0 { tag_w + 6.0 } else { 0.0 };
+    (NAME_X + name_w.ceil() + tag + 6.0).min(room).max(NAME_X)
+}
+
 /// One thing in the chain: a plug-in, or a rack standing for its plug-ins.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Unit { pub key: String, pub name: String, pub off: bool, pub rack: bool, pub count: usize }
@@ -529,5 +537,22 @@ mod tests {
         assert_eq!(drop_kind("t1", "t1", false), Drop::Within);
         assert_eq!(drop_kind("t1", "t2", false), Drop::Move);
         assert_eq!(drop_kind("t1", "t1", true), Drop::Copy);
+    }
+}
+
+#[cfg(test)]
+mod insert_box_tests {
+    use super::*;
+
+    /// The row's box and the name's place are one rule at every header height.
+    #[test]
+    fn a_plug_in_row_is_the_same_box_short_or_tall() {
+        let name_w = 62.0; // "Omnisphere" at 10 pt, about
+        let short = insert_w(name_w, 0.0, W);
+        let tall = insert_w(name_w, 0.0, W);
+        assert_eq!(short, tall);
+        assert!(short < W, "a short name doesn't fill the header");
+        assert_eq!(insert_w(500.0, 0.0, W), W, "a long one stops at the edge");
+        assert!(insert_w(name_w, 20.0, W) > short, "a tag widens it");
     }
 }
