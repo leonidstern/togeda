@@ -210,12 +210,23 @@ fn action(s: &mut Shooter, rng: &mut Rng, cmds: &[String], focus: Option<&Focus>
     if get("menu") == "yes" { for r in get("menu_items").split(" | ").filter(|r| !r.is_empty()) { cov.rows_seen.insert(pattern(r, names)); } }
     // An open menu: mostly pick a row; a sheet: mostly leave it.
     if get("menu") == "yes" && rng.chance(60) {
-        let rows: Vec<String> = get("menu_items").split(" | ").map(|r| r.trim_end_matches(" (grey)").to_string())
-            .filter(|r| !r.is_empty() && excluded(r).is_none()).collect();
-        if let Some(r) = rng.pick(&rows) { return Ok(vec![format!("pick:{r}")]); }
+        let rows: Vec<String> = get("menu_items").split(" | ").filter(|r| !r.is_empty() && !r.ends_with(" (grey)") && excluded(r).is_none())
+            .map(String::from).collect();
+        // A row this run hasn't picked yet first.
+        let new: Vec<String> = rows.iter().filter(|r| !cov.rows_picked.contains(&pattern(r, names))).cloned().collect();
+        if let Some(r) = rng.pick(if new.is_empty() { &rows } else { &new }) { return Ok(vec![format!("pick:{r}")]); }
     }
-    if !get("sheet").is_empty() && rng.chance(50) { return Ok(vec!["key:escape".into()]); }
+    if !get("sheet").is_empty() && rng.chance(30) { return Ok(vec!["key:escape".into()]); }
     let mut all = seen_targets(s, cov, names)?;
+    // Something on screen that no step of this run has reached yet (what a press, scroll or sheet showed since the
+    // sweep: a strip scrolled into view, a mode's choices), two actions in five: pressed, or pointed at for words.
+    if rng.chance(40) {
+        let new: Vec<&crate::targets::Target> = all.iter().filter(|t| !cov.touched.contains(&pattern(&t.name, names))).collect();
+        if let Some(t) = rng.pick(&new) {
+            let how = if t.kind == "words" { "move" } else { "click" };
+            return Ok(vec![format!("{how}:{}", step_name(&all, t))]);
+        }
+    }
     // Mostly the feature's own parts and commands (three in four actions).
     let narrow = focus.is_some_and(|f| !f.words.is_empty()) && rng.chance(75);
     let fcmds: Vec<String>;
