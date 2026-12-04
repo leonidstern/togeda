@@ -85,6 +85,45 @@ for (const file of walk(join(ROOT, "crates/editor_core/src"), (p) => p.endsWith(
   ls.forEach((l, i) => { if (!excused(ls, i) && /\{[\w.]*:(.?[<^>])?\+/.test(code(l))) say(file, i + 1, "number sign: a format's + flag writes a hyphen for minus; use typo::signed", l); });
 }
 
+// ---------- insets: one per kind of box, set in the kit container ----------
+// Leo 2026-12-04 (margin system, "do it"): a box's padding is its kind's inset (tokens `inset`: sheet, panel, pop, card),
+// written once in its container; screens never pad those boxes. Each container is found by an anchor, and its own
+// chain (up to its first child or the function's end) may pad only with its INSET_* (a card's bars: across only, their
+// height is their own). An INSET_* elsewhere is misuse.
+{
+  const BOXES = [
+    ["crates/app/src/kit/sheet.rs", '.id("sheet")', "SHEET"],
+    ["crates/app/src/panels/app_settings.rs", '.id("app-settings")', "SHEET"],
+    ["crates/app/src/app/timeline_float.rs", ".role(gpui::Role::Dialog)", "PANEL"],
+    ["crates/app/src/panels/side.rs", 'div().id("side-head")', "PANEL"],
+    ["crates/app/src/panels/side.rs", 'div().id("side-tabs")', "PANEL"],
+    ["crates/app/src/panels/side.rs", '.id("chat")\n', "PANEL"],
+    ["crates/app/src/panels/side.rs", 'div().id("chat-box")', "PANEL"],
+    ["crates/app/src/panels/audio.rs", "pub fn pop(", "POP"],
+    ["crates/app/src/panels/pin_card.rs", '.id("pin-card")', "POP"],
+    ["crates/app/src/panels/devices.rs", '.id("fx-picker")', "POP"],
+    ["crates/app/src/panels/devices_card.rs", "// Lighter panels P-b (Leo 2026-12-03): the line over the foot", "CARD", "x"],
+    ["crates/app/src/panels/devices_card.rs", ".children(said.map(|w| div()", "CARD", "x"],
+  ];
+  const lineOf = (src, i) => src.slice(0, i).split("\n").length;
+  for (const [file, anchor, kind, axes] of BOXES) {
+    const src = readFileSync(join(ROOT, file), "utf8"), a = src.indexOf(anchor);
+    if (a < 0) { problems.push(`${file}  insets: the ${kind.toLowerCase()} container ${JSON.stringify(anchor)} is gone; update .github/ds-check.mjs BOXES`); continue; }
+    const ends = [src.indexOf(".child(", a + anchor.length), src.indexOf(".children(", a + anchor.length), src.indexOf("\n}\n", a)].filter((i) => i > 0);
+    const chain = src.slice(a, Math.min(...ends));
+    for (const m of chain.matchAll(/\.(p|px|py|pt|pb|pl|pr)\(((?:[^()]|\([^()]*\))*)\)/g))
+      if (!(axes === "x" && /^p[ytb]$/.test(m[1])) && !m[2].includes(`INSET_${kind}`)) say(join(ROOT, file), lineOf(src, a + m.index), "insets", `a ${kind.toLowerCase()} pads with its inset only: ${m[0]} → .${m[1]}(px(theme::INSET_${kind}))`);
+  }
+  const home = { SHEET: ["kit/sheet.rs", "panels/app_settings.rs"], PANEL: ["app/timeline_float.rs", "panels/side.rs"], POP: ["panels/audio.rs", "panels/pin_card.rs", "panels/devices.rs"], CARD: ["panels/devices_card.rs"] };
+  for (const file of walk(GPUI, (p) => p.endsWith(".rs"))) {
+    const rel = relative(GPUI, file);
+    if (rel === "kit/theme.rs" || rel.startsWith("lab/")) continue;
+    readFileSync(file, "utf8").split("\n").forEach((l, i) => {
+      for (const m of l.matchAll(/INSET_([A-Z]+)/g)) if (home[m[1]] && !home[m[1]].includes(rel)) say(file, i + 1, "insets", `INSET_${m[1]} belongs to ${home[m[1]].join(", ")}: ${l}`);
+    });
+  }
+}
+
 // ---------- the GPUI track palette against theme.css ----------
 // Every other token is written into both apps by design/tokens.mjs (checked below); project::PALETTE lives in the
 // project crate, so it is compared here.

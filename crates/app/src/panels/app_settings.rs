@@ -144,7 +144,7 @@ impl Render for AppSettings {
             .flex()
             .flex_col()
             .gap(theme::sp(4.))
-            .p(theme::sp(4.))
+            .p(px(theme::INSET_SHEET))
             .bg(theme::c(theme::FILL_1_SOLID))
             .text_color(theme::c(theme::FG))
             .text_size(px(theme::T_XS))

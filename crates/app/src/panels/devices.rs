@@ -979,7 +979,7 @@ impl DevicePanel {
             .id("fx-picker")
             .role(gpui::Role::Dialog)
             .aria_label(match &self.pick { Some(Pick::Swap(_)) => "Swap for", _ => if midi { "Add Plug-in or Instrument" } else { "Add Plug-in" } })
-            .flex().flex_col().flex_none().w(px(PICKER_W)).h_full().gap(theme::sp(1.5)).p(theme::sp(2.))
+            .flex().flex_col().flex_none().w(px(PICKER_W)).h_full().gap(theme::sp(1.5)).p(px(theme::INSET_POP))
             .rounded(px(theme::R2)).border_1()
             .when(!pop, |d| d.bg(theme::c(theme::FILL_2)).border_color(crate::kit::line::clear()))
             .when(pop, |d| d.bg(theme::c(theme::FLOAT)).border_color(crate::kit::line::outline()).shadow(theme::shadow_pop()))
