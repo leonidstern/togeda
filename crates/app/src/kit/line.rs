@@ -95,6 +95,26 @@ pub fn edges(sides: &[Side], solid: Option<Side>) -> gpui::Div {
     }).size_full())
 }
 
+/// A debossed line inside the element's `side`, over its own fill (no border slot): the dark half point at the edge's
+/// inner side, the light one outside it, across or down. The browser's right edge takes it (Leo 2026-12-04, board pin
+/// 133, "do groove"): a line down with its light half, where nothing crosses it.
+pub fn groove(side: Side) -> gpui::Div {
+    div().absolute().top_0().left_0().right_0().bottom_0().child(canvas(|_, _, _| (), move |b, _, window, _| {
+        let (x, y, w, hh) = (f32::from(b.origin.x), f32::from(b.origin.y), f32::from(b.size.width), f32::from(b.size.height));
+        let (l, half) = (theme::LINE_W, theme::LINE_W / 2.0);
+        let (dark, light) = (theme::c(theme::LINE_DARK), theme::c(theme::LINE_LIGHT));
+        match side {
+            Side::Top => h(window, x, y, w),
+            Side::Bottom => h(window, x, y + hh - l, w),
+            Side::Left | Side::Right => {
+                let x0 = if side == Side::Left { x } else { x + w - l };
+                window.paint_quad(fill(super::bounds(x0, y, half, hh), dark));
+                window.paint_quad(fill(super::bounds(x0 + half, y, half, hh), light));
+            }
+        }
+    }).size_full())
+}
+
 /// A debossed line across as its own 1 pt row (in place of a 1 pt black div).
 pub fn across() -> impl IntoElement {
     canvas(|_, _, _| (), |b, _, window, _| h(window, f32::from(b.origin.x), f32::from(b.origin.y), f32::from(b.size.width)))

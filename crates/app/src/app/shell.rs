@@ -1319,9 +1319,12 @@ impl Render for Shell {
             .child(div().flex_1().min_h_0().flex().flex_col().child(div().flex_1().min_h_0().flex()
             // MIDI Map Mode shows the Mapping Browser in the browser's place (Live's), open or not.
             .when(self.browser_open || map_on, |d| d.child(
-                div().w(px(theme::W_BROWSER)).flex_none().h_full() // no edge line: the browser and the headers part by their fills (Leo 2026-12-04, "we can do without this line?")
+                div().w(px(theme::W_BROWSER)).flex_none().h_full().relative()
                     .child(super::trace_hooks::region("#browser", 0.0, 0.0))
-                    .child(if map_on { self.timeline.update(cx, |t, cx| t.mapping_browser(cx)) } else { browser.cached(kept()).into_any_element() }),
+                    .child(if map_on { self.timeline.update(cx, |t, cx| t.mapping_browser(cx)) } else { browser.cached(kept()).into_any_element() })
+                    // A debossed line inside its right edge parts it from the Arrangement or Session View (Leo 2026-12-04,
+                    // board pin 133 "maybe debossed line between browser and arrangement/session", strip-pack "do groove").
+                    .child(crate::kit::line::groove(crate::kit::line::Side::Right)),
             ))
             .child(
                 div()
