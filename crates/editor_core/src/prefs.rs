@@ -10,13 +10,23 @@ static LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
 /// Writes the whole file by a temp file and a rename, so a reader never sees half of it. Runs on the writer thread
 /// (`hand_off`), never on the window's.
-fn write_file(p: &std::path::Path, m: &Map<String, Value>) {
+/// Whether the file now holds `m`.
+fn write_file(p: &std::path::Path, m: &Map<String, Value>) -> bool {
     if let Some(d) = p.parent() { let _ = std::fs::create_dir_all(d); }
-    let Ok(b) = serde_json::to_vec_pretty(m) else { return };
+    let Ok(b) = serde_json::to_vec_pretty(m) else { return false };
     let tmp = p.with_extension("json.tmp");
-    if std::fs::write(&tmp, b).is_ok() && std::fs::rename(&tmp, p).is_err() { let _ = std::fs::remove_file(&tmp); }
+    let ok = std::fs::write(&tmp, b).is_ok() && std::fs::rename(&tmp, p).is_ok();
+    if !ok { let _ = std::fs::remove_file(&tmp); }
     #[cfg(test)]
     WROTE_ON.lock().unwrap_or_else(|e| e.into_inner()).push(std::thread::current().id());
+    ok
+}
+
+/// After a write: memory is read from the disk again only once the disk holds what memory does (no newer set
+/// meanwhile, and the write worked; a failed one keeps the setting in memory for this launch).
+fn written(p: &std::path::Path, m: &std::sync::Arc<Map<String, Value>>, ok: bool) {
+    let mut c = CACHE.lock().unwrap_or_else(|e| e.into_inner());
+    if ok && let Some(e) = c.as_mut() && e.0 == p && std::sync::Arc::ptr_eq(&e.2, m) { e.1 = stamp(p); e.3 = false; }
 }
 
 /// The new map is what every read gets at once; the disk gets it behind (Leo 2026-12-04, "do recs" on the 120 fps
@@ -37,25 +47,27 @@ static BELL: std::sync::Condvar = std::sync::Condvar::new();
 static WROTE_ON: std::sync::Mutex<Vec<std::thread::ThreadId>> = std::sync::Mutex::new(Vec::new());
 
 fn hand_off(p: PathBuf, m: std::sync::Arc<Map<String, Value>>) {
-    static WRITER: std::sync::Once = std::sync::Once::new();
-    WRITER.call_once(|| {
-        let _ = std::thread::Builder::new().name("prefs".into()).spawn(|| loop {
+    // The writer thread, started once; if it couldn't start, settings are written here, as before.
+    static WRITER: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    let running = *WRITER.get_or_init(|| {
+        std::thread::Builder::new().name("prefs".into()).spawn(|| loop {
             let (p, m) = {
                 let mut o = OUT.lock().unwrap_or_else(|e| e.into_inner());
                 while o.next.is_none() { o = BELL.wait(o).unwrap_or_else(|e| e.into_inner()); }
                 o.busy = true;
                 o.next.take().unwrap()
             };
-            write_file(&p, &m);
-            // Read from memory again only once the disk holds what memory does (no newer set meanwhile).
-            {
-                let mut c = CACHE.lock().unwrap_or_else(|e| e.into_inner());
-                if let Some(e) = c.as_mut() && e.0 == p && std::sync::Arc::ptr_eq(&e.2, &m) { e.1 = stamp(&p); e.3 = false; }
-            }
+            let ok = write_file(&p, &m);
+            written(&p, &m, ok);
             OUT.lock().unwrap_or_else(|e| e.into_inner()).busy = false;
             BELL.notify_all();
-        });
+        }).is_ok()
     });
+    if !running {
+        let ok = write_file(&p, &m);
+        written(&p, &m, ok);
+        return;
+    }
     OUT.lock().unwrap_or_else(|e| e.into_inner()).next = Some((p, m));
     BELL.notify_all();
 }

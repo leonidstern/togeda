@@ -105,7 +105,9 @@ impl Filmstrip {
                     s.made_all += 1;
                     if let Some(old) = s.made.insert(key, (img, tick, tol)) { s.gone.push(old.0); } else { s.pixels += w as u64 * h as u64; }
                     while s.pixels > s.keep && s.made.len() > 1 {
-                        let Some(old) = s.made.iter().min_by_key(|(_, v)| v.1).map(|(k, _)| *k) else { break };
+                        // Never a shown picture: a strip larger than the keep keeps them all rather than making one,
+                        // dropping another and making that one again.
+                        let Some(old) = s.made.iter().filter(|(k, _)| !s.shown.iter().any(|a| a.0 == **k)).min_by_key(|(_, v)| v.1).map(|(k, _)| *k) else { break };
                         if let Some((img, _, _)) = s.made.remove(&old) { s.gone.push(img); }
                         s.pixels = s.pixels.saturating_sub(old.1 as u64 * old.2 as u64);
                     }
@@ -169,7 +171,7 @@ impl Filmstrip {
     /// Shown pictures still being made: the timeline draws again until there are none (reading ahead doesn't count).
     pub fn busy(&self) -> bool {
         let s = self.state.0.lock().unwrap();
-        s.shown.iter().any(|(k, _)| !s.made.contains_key(k) && !s.failed.contains_key(k))
+        s.shown.iter().any(|a| s.making == Some(a.0) || s.wants(a))
     }
     /// Shown tiles with no picture of their own yet.
     pub fn missing(&self) -> usize {
@@ -330,5 +332,35 @@ mod more_tests {
         assert_eq!(s.made_all(), 1, "the same tolerance reuses it");
         s.ask(vec![(k, 0.1)], vec![]);
         assert!(wait(|| s.made_all() == 2), "a closer ask makes it again");
+    }
+}
+
+#[cfg(test)]
+mod keep_tests {
+    use super::*;
+
+    #[test]
+    fn shown_pictures_stay_even_past_the_keep() {
+        let s = Filmstrip::new(Box::new(togeda_video::FakeSource::new(64, 36, 24.0, 200)));
+        s.set_keep(2 * 32 * 18);
+        let shown: Vec<Ask> = (0..6).map(|i| (s.key(i * 10, 32, 18), 0.0)).collect();
+        s.ask(shown.clone(), vec![]);
+        let t0 = std::time::Instant::now();
+        while s.busy() && t0.elapsed().as_secs() < 5 { std::thread::sleep(std::time::Duration::from_millis(2)); }
+        std::thread::sleep(std::time::Duration::from_millis(50));
+        assert_eq!(s.made_all(), 6, "each made once, none dropped and made again");
+        assert!(shown.iter().all(|(k, _)| s.thumb(*k).is_some()));
+    }
+
+    #[test]
+    fn a_picture_being_made_closer_keeps_the_strip_busy() {
+        let s = Filmstrip::new(Box::new(togeda_video::FakeSource::new(64, 36, 24.0, 200)));
+        let k = s.key(100, 32, 18);
+        s.ask(vec![(k, 2.0)], vec![]);
+        let t0 = std::time::Instant::now();
+        while s.made_all() < 1 && t0.elapsed().as_secs() < 5 { std::thread::sleep(std::time::Duration::from_millis(2)); }
+        s.state.0.lock().unwrap().making = Some((0, 1, 1)); // hold the reader off for a moment
+        s.state.0.lock().unwrap().shown = vec![(k, 0.1)];
+        assert!(s.busy(), "the closer picture is still to come: draw again until it is here");
     }
 }

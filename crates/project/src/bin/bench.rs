@@ -26,13 +26,17 @@ fn med(v: &mut Vec<f64>) -> f64 { v.sort_by(|a, b| a.partial_cmp(b).unwrap()); v
 fn dup_bench(path: PathBuf, runs: usize) {
     use togeda_project::edit::{Editor, Env};
     let mut ed = Editor::open(&path, "bench", Env::real()).expect("open");
+    // Only tracks Duplicate Track copies (they hold clips: not groups, VCAs or returns).
+    let song = ed.song();
+    let ids: Vec<String> = song.tracks.iter().filter(|t| !t.group && !t.vca && song.clips.iter().any(|c| c.span.t == t.id)).map(|t| t.id.clone()).collect();
+    drop(song);
+    if ids.is_empty() { eprintln!("bench --dup needs a project with a track that holds clips"); std::process::exit(2); }
     for i in 0..runs {
-        let song = ed.song();
-        let id = song.tracks[i % song.tracks.len()].id.clone();
-        drop(song);
+        let id = ids[i % ids.len()].clone();
         let t = Instant::now();
-        ed.tx("Duplicate Track", |e| e.duplicate_tracks(&[id.clone()]));
+        let made = ed.tx("Duplicate Track", |e| e.duplicate_tracks(std::slice::from_ref(&id)));
         let copy = ms(t);
+        if made.is_empty() { eprintln!("bench --dup: {id} wasn't copied"); std::process::exit(1); }
         let t = Instant::now();
         let _ = ed.song();
         println!("duplicate {}: copy {copy:.1} ms, read after {:.1} ms", i + 1, ms(t));
