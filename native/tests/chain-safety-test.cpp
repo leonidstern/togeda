@@ -378,6 +378,40 @@ int main() {
         expect(ran > 0, "the selected track plays live while stopped");
         expect(late == 0.0f, "and is silent within 50 ms: Stop's held note doesn't sound on (" + std::to_string(late) + ")");
     }
+    // ---- Sound: a key held while another track is picked (a lane click, a deselect) doesn't sound on (monkey 2026-12-04) ----
+    // Stopped, the selected track plays live. A key held while another track's lane is clicked lets go on that track:
+    // this one kept the note, frozen, and sounded it again the next time it was selected, for ever.
+    {
+        Chain c(11, 48000, [](std::vector<uint8_t>) {});
+        auto drone = std::make_shared<Drone>();
+        auto s = std::make_shared<Slot>();
+        s->key = s->pluginId = s->name = "Drone";
+        s->plugin = drone;
+        c.setSlots({s});
+        c.refreshLatency();
+        float bl[128], br[128];
+        c.wakeLive();
+        const uint8_t on[3] = {0x90, 36, 100};
+        c.liveMidi(on, 3);  // the key goes down on the selected track
+        float before = 0;
+        for (int i = 0; i < 8; ++i)
+            if (c.playLive(bl, br, 128)) before = std::max(before, std::fabs(bl[0]));
+        expect(before > 0.0f, "a key held on the selected track sounds live");
+        c.letGoLive();  // another track picked (NativeEngine::setThru): the key's note off goes there
+        c.wakeLive();   // later, this track is picked again
+        int ran = 0;
+        float late = 0;
+        for (int i = 0; i < 48000 / 128; ++i) {
+            if (!c.playLive(bl, br, 128)) continue;
+            ++ran;
+            if (i * 128 >= 2400) for (int k = 0; k < 128; ++k) late = std::max({late, std::fabs(bl[k]), std::fabs(br[k])});
+        }
+        expect(ran > 0, "picked again, it plays live");
+        expect(late == 0.0f, "and is silent within 50 ms: the key let go elsewhere doesn't sound on (" + std::to_string(late) + ")");
+        // Played back while picked away from, its own notes stay: only a live block lets go.
+        expect(c.letGos() >= 1, "the held note was let go");
+    }
+
     // ---- a MIDI device plays into the instrument after it (DEV-12) ----
     {
         const std::string up =

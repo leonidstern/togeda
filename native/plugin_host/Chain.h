@@ -243,6 +243,9 @@ public:
     // Sound Off (CC 120), All Notes Off (CC 123) and Sustain off on all 16 channels, the notes it holds and those
     // queued are let go of, and every plug-in is reset (tails cut). Any thread; the chain is woken if stopped.
     void panic();
+    // No longer the track the controllers play (NativeEngine::setThru): the next block lets go of the notes it
+    // holds, which were played live and whose note offs now go to another track.
+    void letGoLive();
     // Tests: panics the chain's thread has carried out.
     int panics() const { return panics_.load(std::memory_order_relaxed); }
     // Resets that sent the instrument note offs for the notes it held (tests).
@@ -365,6 +368,7 @@ private:
     std::atomic<int> late_{0};
     std::atomic<int> stops_{0};
     std::atomic<bool> panic_{false};
+    std::atomic<bool> letGoLive_{false};
     std::atomic<int> panics_{0};
     std::atomic<int> letGos_{0};
     std::atomic<const Slot*> busy_{nullptr};  // the slot in its process call (busyName); compared, never followed

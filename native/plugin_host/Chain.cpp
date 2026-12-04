@@ -540,6 +540,10 @@ void Chain::liveMidi(const uint8_t* d, size_t n) {
     liveQ_[nLive_++] = {0, d[0], d[1], uint8_t(n > 2 ? d[2] : 0), 0};
 }
 
+void Chain::letGoLive() {
+    letGoLive_.store(true, std::memory_order_release);
+}
+
 void Chain::wakeLive() {
     liveTick_.store(nowMs(), std::memory_order_relaxed);
 }
@@ -637,6 +641,27 @@ void Chain::processBlock(const BlockHeader& h, float* left, float* right, bool l
             for (int i = 0; i < nEvents && k < kMaxEvents; ++i) merged[k++] = events[i];
             nLive_ = 0;
             events = merged, nEvents = k;
+        }
+    }
+    // No longer the track played live (letGoLive): note offs for what it holds, then Sustain off and All Notes Off on
+    // those channels, ahead of what is played now. A key held while another track was picked let go there, and the
+    // note sounded again as soon as this track was played live once more (monkey 2026-12-04, sound round).
+    MidiEvent released[kMaxEvents];
+    // Live blocks only: playing, the chain's own notes are the arrangement's (a track picked mid-song cut them).
+    if (monitorBlock_ && !panic && letGoLive_.exchange(false, std::memory_order_acq_rel)) {
+        int k = 0;
+        const int room = kMaxEvents - std::min(nEvents, kMaxEvents);
+        bool on[16] = {};
+        for (int c = 0; c < 16; ++c)
+            for (int p = 0; p < 128; ++p)
+                if (held_[c][p] && k < room) released[k++] = {0, uint8_t(0x80 | c), uint8_t(p), 0, 0}, on[c] = true;
+        for (int c = 0; c < 16; ++c)
+            for (uint8_t cc : {uint8_t(64), uint8_t(123)})
+                if (on[c] && k < room) released[k++] = {0, uint8_t(0xB0 | c), cc, 0, 0};
+        if (k > 0) {
+            for (int i = 0; i < nEvents && k < kMaxEvents; ++i) released[k++] = events[i];
+            events = released, nEvents = k;
+            letGos_.fetch_add(1, std::memory_order_relaxed);
         }
     }
     // The plug-ins' CPU time, not wall time: waiting for the slot lock or

@@ -1854,7 +1854,7 @@ void NativeEngine::setThru(int link, std::shared_ptr<Chain> chain) {
     const uint64_t now = thruBlocks_.load(std::memory_order_acquire);
     constexpr uint64_t kHeld = UINT64_MAX;
     for (auto& [c, since] : thruKept_)
-        if (c != chain && since == kHeld) since = now;
+        if (c != chain && since == kHeld) since = now, c->letGoLive();  // its held notes' offs now go elsewhere
     std::erase_if(thruKept_, [&](const auto& e) { return e.first != chain && e.second != kHeld && now >= e.second + 2; });
     bool kept = false;
     for (auto& [c, since] : thruKept_)
