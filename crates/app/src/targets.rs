@@ -138,7 +138,9 @@ mod tests {
         let all = [main.clone(), pan.clone()]; // Main under the pan: the middle is fine
         assert_eq!(press_point(&all, &pan).unwrap(), pan.center());
         let wide = Target::new("Main strip", "control", 800.0, 170.0, 200.0, 40.0);
-        assert!(press_point(&[pan.clone(), Target::new("Cover", "slider", 840.0, 175.0, 70.0, 40.0)], &pan).unwrap_err().contains("covered by Cover"));
+        // Two controls drawn over it, each over half: no free point left.
+        let halves = [pan.clone(), Target::new("Left", "slider", 840.0, 175.0, 32.0, 40.0), Target::new("Right", "slider", 870.0, 175.0, 40.0, 40.0)];
+        assert!(press_point(&halves, &pan).unwrap_err().contains("covered by"), "{:?}", press_point(&halves, &pan));
         assert_eq!(press_point(&[pan.clone(), wide], &pan).unwrap(), pan.center(), "a control holding all of it is its backing");
     }
 

@@ -12,7 +12,7 @@ set -eo pipefail
 ROOT="$(cd "$(dirname "$0")/../../.." && pwd)"
 BIN="$ROOT/target/release"
 [ "${NO_BUILD:-0}" = 1 ] || cargo build --release -q --manifest-path "$ROOT/Cargo.toml" -p gpui-timeline --features shots --bin shots --bin mkproject
-TMP="$(mktemp -d)"
+TMP="$(cd "$(mktemp -d)" && pwd -P)"  # resolved: macOS writes /var/folders as /private/var/folders in the scripts
 trap 'rm -rf "$TMP"' EXIT
 OUT="${MONKEY_OUT:-$ROOT/target/monkey}"
 mkdir -p "$OUT"
