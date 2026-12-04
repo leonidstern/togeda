@@ -227,6 +227,9 @@ pub(super) struct Timeline {
     pub(super) loop_drag: Option<timeline_loop::LoopDrag>,
     /// The loop brace was clicked with Live's keys: the arrows move and size it (Live's brace keys, pick 11).
     pub(super) brace_picked: bool,
+    /// The press went down on the lanes or the ruler (a moment), not a track's header: only then does the mouse-up
+    /// finish a comment's spot pick (Add Comment), so a pan or volume drag on a header stays only that.
+    pub(super) press_on_time: bool,
     /// A press on a section's pill, and a section's name being typed.
     pub(super) sec_drag: Option<timeline_sections::SectionDrag>,
     pub(super) naming: Option<timeline_sections::Naming>,
@@ -1332,7 +1335,7 @@ impl Timeline {
         crate::info::drag(cx, "");
         if self.drop_carried(cx) { cx.notify(); return; }
         self.range_up(cx);
-        self.finish_pick(cx);
+        if std::mem::take(&mut self.press_on_time) { self.finish_pick(cx); }
         let Some(d) = self.drag.take() else { return };
         if !d.moved || (d.mode == editor_core::edit::Mode::Move && matches!(d.hit.zone, Zone::Body)) || self.doc.is_none() {
             return;
@@ -1971,6 +1974,7 @@ impl Render for Timeline {
                             // A click on the ruler moves the playhead (the app plays on from there while playing).
                             let (ox, oy, _, _) = this.area.get();
                             let (x, y) = (f32::from(ev.position.x) - ox, f32::from(ev.position.y) - oy);
+                            this.press_on_time = x >= this.view.lanes_x();
                             if this.hand_ready(&ev.modifiers) {
                                 // The hand: Space held (or Cmd+Option) and a drag grabs the view.
                                 this.grab_down(x, y);

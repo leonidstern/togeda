@@ -150,6 +150,7 @@ pub(super) fn make_project(p: ProjectIn, window: &mut Window, cx: &mut App) -> E
             launch_jump: None,
             loop_drag: None,
             brace_picked: false,
+            press_on_time: false,
             sec_drag: None,
             naming: None,
             head_naming: None,
