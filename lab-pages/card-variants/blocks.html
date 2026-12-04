@@ -1,0 +1,71 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Building blocks</title>
+<style>
+:root{--page:oklch(22.73% 0.0038 286.1);--card:oklch(36% 0.004 286);--blk:oklch(30% 0.004 286);--well:oklch(14% 0.003 286);--line:rgba(0,0,0,.5);--fg:rgba(255,255,255,.95);--fg2:rgba(255,255,255,.66);--fg3:rgba(255,255,255,.42);--accent:oklch(62.43% 0.2056 255.5);--level:oklch(75.56% 0.2082 147);--warn:oklch(88.49% 0.1805 94.8)}
+*{box-sizing:border-box}body{margin:0;background:var(--page);color:var(--fg);font:400 14px/1.5 Inter,-apple-system,system-ui,sans-serif;font-feature-settings:"tnum"}
+main{max-width:1240px;margin:0 auto;padding:36px 16px 80px}h1{font-weight:500;font-size:28px;margin:0 0 6px}h2{font-weight:500;font-size:19px;margin:44px 0 6px;padding-top:16px;border-top:1px solid rgba(255,255,255,.08)}
+p{max-width:800px;color:var(--fg2)}b{font-weight:500;color:var(--fg)}
+.rec{display:inline-block;font-size:11px;font-weight:500;color:#fff;background:var(--accent);padding:0 6px;border-radius:2px;margin-left:6px;vertical-align:2px}
+.stage{background:#111113;padding:16px;overflow-x:auto;border-radius:2px}
+.lane{display:flex;gap:1px;background:#000;width:max-content;align-items:stretch}
+.card{background:var(--card);display:flex;flex-direction:column;font-size:11px;line-height:13px;position:relative}
+.hd{height:20px;display:flex;align-items:center;gap:5px;padding:0 4px 0 6px}
+.sw{width:10px;height:10px;background:var(--accent);border-radius:1px;flex:none}.sw.off{background:none;outline:1px solid var(--fg2);outline-offset:-1px}
+.nm{font-weight:500;flex:1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.sr{height:16px;display:flex;align-items:center;gap:5px;padding:0 6px;color:var(--fg2);font-size:10px}
+.sr .pn{flex:1;color:var(--fg);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.body{display:flex;gap:4px;padding:4px 4px 4px 6px;height:176px;position:relative}
+.blk{background:var(--blk);border-radius:2px;display:flex;flex-direction:column;box-shadow:inset 0 0 0 1px rgba(0,0,0,.35)}
+.bh{height:16px;display:flex;align-items:center;gap:5px;padding:0 5px;font-size:10px;color:var(--fg2);border-bottom:1px solid var(--line)}
+.bh .sw{width:8px;height:8px}.bh b{color:var(--fg);font-weight:500}
+.bb{flex:1;padding:4px;display:flex;flex-direction:column;gap:3px}
+.well{background:var(--well);border-radius:1px;flex:1;overflow:hidden}
+.list{background:var(--well);border-radius:1px;font-size:10px}
+.list div{display:flex;justify-content:space-between;height:15px;line-height:15px;padding:0 5px;border-bottom:1px solid rgba(255,255,255,.04)}
+.list div span:first-child{color:var(--fg2)}.list div span:last-child{color:var(--fg)}
+.list div.sel{background:rgba(255,255,255,.1)}
+.krow{display:flex;justify-content:space-around}
+.k{display:flex;flex-direction:column;align-items:center;font-size:10px;width:48px}
+.k .l{color:var(--fg2);height:12px;line-height:12px}.k .v{color:var(--fg);font-size:11px}
+.btns{display:flex;gap:2px}.bt{flex:1;height:16px;line-height:16px;text-align:center;font-size:10px;background:rgba(255,255,255,.1);border-radius:1px;color:var(--fg2)}.bt.on{background:var(--accent);color:#fff}
+.tiny{white-space:nowrap;font-size:10px;color:var(--fg);display:inline-flex;gap:3px;align-items:center;padding:0 3px;height:14px;position:relative}
+.tiny:before,.tiny:after{content:"";position:absolute;width:3px;height:3px;border:1px solid var(--fg3)}.tiny:before{left:0;top:0;border-right:0;border-bottom:0}.tiny:after{right:0;bottom:0;border-left:0;border-top:0}
+.ft{height:16px;display:flex;align-items:center;gap:6px;padding:0 6px;color:var(--fg2);font-size:10px;box-shadow:inset 0 1px 0 rgba(0,0,0,.5)}.ft .sp{flex:1}
+.mt{width:8px;display:flex;gap:1px;align-items:flex-end;padding:4px 0}.mt i{flex:1;background:var(--level)}
+.blk.off{opacity:.5}
+.add{color:var(--fg2);padding:6px 10px;font-size:11px;background:oklch(26% 0.004 286);width:100px}
+</style></head><body><main>
+<h1>Building blocks</h1>
+<p>From your pins: Entanglement's building blocks, TriComp's layering (black panels in a grey card, dark tables, bright values), Ferro's list and Reels' buttons and tiny menu. A card's body becomes a row of <b>blocks</b>: each a titled box with its own switch, holding a display, a list, knobs or buttons. Grey card, darker blocks, black wells, white values: three steps of layering, no colored fills.</p>
+
+<h2>20 · Blocks <span class="rec">Rec</span></h2>
+<p>A block is 2–6 cells wide and the body's full height (or half, stacked). Its head is 16 pt: a small switch (the section's own on/off, as M4L devices have), the title, and a tiny menu on the right when it has modes. Plug-ins get blocks from their own parameter groups (Pro-Q's bands, a synth's Filter and Amp); a device file names its blocks. A block that's off dims. Folding a block leaves its 22 pt head as a strip.</p>
+<div class="stage" id="a"></div>
+
+<h2>On a synth and a MIDI device</h2>
+<div class="stage" id="b"></div>
+
+<h2>Layering, three steps</h2>
+<p><b>Card</b> grey (36 % L) · <b>block</b> a step darker (30 %) with a 1 px inner edge · <b>well</b> near black (14 %) for displays and lists. Values are white 95 %, labels 66 %. Blue only for on and selected; meters green; nothing brown.</p>
+</main><script>
+const SW=on=>`<span class="sw${on?'':' off'}"></span>`;
+const knob=(p)=>{const R=11,c=14,P=(t,r)=>{const a=(135+270*t)*Math.PI/180;return[c+r*Math.cos(a),c+r*Math.sin(a)]};const arc=(a,b,r)=>{const[x0,y0]=P(a,r),[x1,y1]=P(b,r);return`M${x0} ${y0}A${r} ${r} 0 ${(b-a)*270>180?1:0} 1 ${x1} ${y1}`};const[x,y]=P(p,R-1),[x2,y2]=P(p,4);
+ return`<svg width="28" height="28"><path d="${arc(0,1,R)}" fill="none" stroke="rgba(255,255,255,.22)" stroke-width="2"/><path d="${arc(0,Math.max(.01,p),R)}" fill="none" stroke="var(--accent)" stroke-width="2"/><line x1="${x2}" y1="${y2}" x2="${x}" y2="${y}" stroke="#fff" stroke-width="1.5"/></svg>`};
+const K=(l,v,p)=>`<div class="k"><span class="l">${l}</span>${knob(p)}<span class="v">${v}</span></div>`;
+const L=rows=>`<div class="list">${rows.map(([a,b,s])=>`<div class="${s?'sel':''}"><span>${a}</span><span>${b}</span></div>`).join('')}</div>`;
+const B=(t,w,inner,o={})=>`<div class="blk${o.off?' off':''}" style="width:${w}px${o.h?';height:'+o.h+'px':''}"><div class="bh">${SW(!o.off)}<b>${t}</b><span style="flex:1"></span>${o.menu?`<span class="tiny">${o.menu} ▾</span>`:''}</div><div class="bb">${inner}</div></div>`;
+const col=(...a)=>`<div style="display:flex;flex-direction:column;gap:4px">${a.join('')}</div>`;
+const W=(svg,h)=>`<div class="well" style="${h?'flex:none;height:'+h+'px':''}">${svg}</div>`;
+const eq=(w,h)=>{let d='';for(let x=0;x<=w;x+=2){const t=x/w;const y=h/2+6*Math.exp(-((t-.25)**2)/.004)-10*Math.exp(-((t-.55)**2)/.01)+(t<.06?(.06-t)*160:0);d+=(x?'L':'M')+x+' '+y.toFixed(1)}return`<svg width="${w}" height="${h}"><line x1="0" y1="${h/2}" x2="${w}" y2="${h/2}" stroke="rgba(255,255,255,.1)"/><path d="${d}L${w} ${h}L0 ${h}Z" fill="rgba(255,255,255,.08)"/><path d="${d}" fill="none" stroke="#fff" stroke-width="1.4"/><circle cx="${w*.55}" cy="${h/2-10}" r="3.5" fill="var(--accent)"/><circle cx="${w*.25}" cy="${h/2+6}" r="3" fill="none" stroke="#fff"/></svg>`};
+const tr=(w,h)=>`<svg width="${w}" height="${h}"><path d="M4 ${h-4}L${w*.5} ${h*.45}L${w-4} ${h*.3}" fill="none" stroke="#fff" stroke-width="1.4"/><circle cx="${w*.72}" cy="${h*.38}" r="3" fill="#fff"/></svg>`;
+const gr=(w,h)=>`<svg width="${w}" height="${h}">${Array.from({length:Math.floor(w/3)},(_,i)=>{const v=.25+.25*Math.abs(Math.sin(i/5));return`<rect x="${i*3}" y="0" width="2" height="${v*h}" fill="var(--warn)" opacity=".85"/>`}).join('')}</svg>`;
+const env=(w,h)=>`<svg width="${w}" height="${h}"><path d="M3 ${h-3}L${w*.12} 4Q${w*.2} ${h*.45} ${w*.34} ${h*.4}L${w*.7} ${h*.4}Q${w*.8} ${h*.9} ${w-3} ${h-3}" fill="none" stroke="#fff" stroke-width="1.4"/></svg>`;
+const flt=(w,h)=>{let d='';for(let x=0;x<=w;x+=2){const t=x/w;let y=h*.35;if(t>.55)y+=(t-.55)*h*2.6;y-=9*Math.exp(-((t-.55)**2)/.002);d+=(x?'L':'M')+x+' '+Math.min(h,y).toFixed(1)}return`<svg width="${w}" height="${h}"><path d="${d}" fill="none" stroke="#fff" stroke-width="1.4"/><circle cx="${w*.55}" cy="${h*.35-9}" r="3.5" fill="var(--accent)"/></svg>`};
+const seq=(w,h)=>{const n=16,bw=w/n,rh=h/6;let s=`<svg width="${w}" height="${h}">`;for(let i=0;i<n;i+=4)s+=`<line x1="${i*bw}" y1="0" x2="${i*bw}" y2="${h}" stroke="rgba(255,255,255,.14)"/>`;[0,2,4,1,3,5,2,0,1,3,4,2,0,5,3,1].forEach((r,i)=>{if(i%5!=3)s+=`<rect x="${i*bw+1}" y="${r*rh+1}" width="${bw-2}" height="${rh-2}" fill="#fff" opacity="${i==9?1:.7}"/>`});return s+`<rect x="${9*bw}" y="0" width="${bw}" height="${h}" fill="rgba(255,255,255,.14)"/></svg>`};
+const card=(name,preset,blocks,o={})=>`<div class="card"><div class="hd">${SW(1)}<span class="nm">${name}</span><svg width="14" height="14" style="color:var(--fg2)"><circle cx="3" cy="7" r="1.1" fill="currentColor"/><circle cx="7" cy="7" r="1.1" fill="currentColor"/><circle cx="11" cy="7" r="1.1" fill="currentColor"/></svg></div><div class="sr"><span>‹</span><span class="pn">${preset}</span>▾<span>›</span></div><div style="display:flex"><div class="body">${blocks}</div>${o.nometer?'':`<div class="mt"><i style="height:${o.m||78}%"></i><i style="height:${(o.m||78)+3}%"></i></div>`}</div><div class="ft"><svg width="12" height="12" style="color:var(--fg2)"><rect x="1.5" y="2.5" width="9" height="7" fill="none" stroke="currentColor"/></svg><span class="sp"></span>${o.foot||''}</div></div>`;
+const proq=card('Pro-Q 4','Bass Tidy',B('Bands',156,W(eq(146,62),62)+L([['Band 2','Bell',1],['Freq','240 Hz'],['Gain','−2.5 dB'],['Q','0.71']]),{menu:'Bell'})+col(B('Output',96,`<div class="krow">${K('Gain','0.0 dB',.5)}</div>`,{h:82}),B('Analyzer',96,`<div class="btns"><span class="bt on">Pre</span><span class="bt on">Post</span></div><div class="btns"><span class="bt on">Auto</span><span class="bt">M/S</span></div>`,{h:82,menu:'Slow'})),{foot:'0.4 %'});
+const cla=card('CLA-76','Bass Grab',B('Detector',128,W(tr(118,64),64)+`<div class="btns"><span class="bt">4</span><span class="bt on">8</span><span class="bt">12</span><span class="bt">20</span><span class="bt">All</span></div>`,{menu:'Ratio'})+B('Gain',112,`<div class="krow">${K('Input','−24 dB',.6)}${K('Output','+4.0 dB',.52)}</div>`+W(gr(102,40),40)+L([['GR','−6.2 dB']]))+B('Timing',104,L([['Attack','3'],['Release','7'],['Mix','100 %',1]])+`<span class="tiny" style="align-self:flex-start">Program ▾</span>`,{off:0}),{foot:'1.3 ms&nbsp;&nbsp;1.0 %',m:86});
+document.getElementById('a').innerHTML=`<div class="lane">${proq}${cla}<div class="add">+ Add Plug-in</div></div>`;
+const omni=card('Omnisphere','Humble Rhodes',B('Filter',140,W(flt(130,60),60)+`<div class="krow">${K('Cutoff','1.8 kHz',.55)}${K('Reso','32 %',.32)}</div>`,{menu:'Ladder'})+B('Amp',140,W(env(130,60),60)+L([['Attack','4 ms'],['Release','1.2 s',1],['Velocity','70 %']]))+B('LFO 1',104,`<div class="krow">${K('Rate','1/8',.4)}</div>`+L([['Depth','35 %'],['→','Cutoff']]),{off:1,menu:'Sine'}),{foot:'MIDI&nbsp;&nbsp;6.1 %',m:70});
+const steps=card('Steps','v2 · Claude',B('Notes',196,W(seq(186,92),92)+`<div class="btns"><span class="bt on">Notes</span><span class="bt">Vel</span><span class="bt">Chance</span><span class="bt">Length</span></div>`,{menu:'1/16'})+B('Play',96,L([['Steps','16'],['Swing','12 %'],['Scale','D min']])+`<div class="btns"><span class="bt on">Follow</span></div>`),{nometer:1,foot:'0.1 %'});
+document.getElementById('b').innerHTML=`<div class="lane">${steps}${omni}<div class="add">+ Add Plug-in</div></div>`;
+</script></body></html>
