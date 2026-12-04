@@ -71,6 +71,7 @@ Ableton Live 12 Manual (AL).
 | EB-P6 | A send block carries the instrument's note and controller events at their frames within the block (EB-M1 for plug-ins). | Instruments. |
 | EB-P7 | Routing levels: a return or a track others play into waits for its sources' processed audio, so a chain of N plug-in levels plays correctly (each level is one more round trip ahead). Main's plug-ins hear every processed track. | Pro Tools aux/bus chains. |
 | EB-P8 | A plug-in that adds gain 1 and latency L leaves the mix bit-identical to no plug-in (once primed). | Null test, what PT users run. |
+| EB-P9 | Hardware Instrument's MIDI Clock: tick k at quarter k / 24 of the song's tempo map (within a frame on steady tempo and steps on a block's edge, within the block of a step inside one), each tick once and in order across steps and ramps, at any block size and Engine Rate; after a locate or a loop going round it starts again on a sixteenth with Song Position (k / 6, held at 16,383). Tested by `native/tests/midi-clock-test.cpp`. | Ardour's MIDI clock tests; Logic's and Live's sync to outboard sequencers. |
 
 ## R. Routing and mixing
 
@@ -130,3 +131,7 @@ Budgets are guards a nightly run fails on; numbers are recorded night to night.
   37-frame block, 120 → 60 BPM). It now finds the frame from the tempo map (`native/rt/metronome.cpp`).
 - **A note off with no note on (EB-M3, open, harmless).** Chasing at a frame where a note ends exactly sends that
   note's off at the play frame, though its on was never sent. Instruments ignore it.
+- **MIDI Clock left the song's beats after a tempo change (EB-P9). Fixed.** Hardware Instrument counted its ticks
+  from frame 0 at the block's tempo, ignoring the tempo map: after a step from 120 to 150 BPM at bar 3 its ticks (and
+  the synth's beats) were up to 38,400 frames (0.8 s) off and the tick count jumped; after a ramp, 4.6 s off. It now
+  counts quarters on the map (`native/plugin_host/MidiClock.h`) and sends every tick once.

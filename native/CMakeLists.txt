@@ -457,6 +457,11 @@ if(TOGEDA_TESTS)
   # User devices (issue #631): programs checked again, the delay's timing, settings, swaps, limits.
   add_executable(device-host-test tests/device-host-test.cpp)
   target_link_libraries(device-host-test PRIVATE daw_plugin_host)
+  # A Hardware Instrument's MIDI Clock on the song's tempo map: steps, ramps, loops, block sizes, rates (MidiClock.h).
+  add_executable(midi-clock-test tests/midi-clock-test.cpp)
+  target_link_libraries(midi-clock-test PRIVATE daw_plugin_host daw_core)
+  add_test(NAME midi-clock-test COMMAND midi-clock-test)
+  set_tests_properties(midi-clock-test PROPERTIES LABELS bridge)
   # The nightly runs every registered test with ctest (docs/dev/nightly.md). Not registered: plugin-reopen-test
   # (opens every installed plug-in: iLok pop-ups) and the benches.
   add_test(NAME remote-host-test COMMAND remote-host-test)

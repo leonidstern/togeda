@@ -1,4 +1,5 @@
 #include "Hardware.h"
+#include "MidiClock.h"
 
 #include <algorithm>
 #include <chrono>
@@ -677,7 +678,7 @@ public:
                     if (clockOn_) hub_->clockRan(port(), -1);  // a jump: the synth stops, and starts again in step
                 }
                 clockOn_ = false;
-                timeline_ = NAN;
+                sched_.reset();
             }
             epoch_ = epoch, next_ = pos + frames, pos_ = pos;
             return;
@@ -700,7 +701,7 @@ public:
             }
             if (clockOn_) hub_->clockRan(port(), -1);  // a jump: the synth stops, and starts again in step
             clockOn_ = false;
-            timeline_ = NAN;
+            sched_.reset();
         }
         else if (live && pos >= start_ + kPreroll && anchor_ + pos < hub_->now() + 2 * hub_->buffer()) {
             // Live, the page's stream follows its playback, which starts once
@@ -712,7 +713,7 @@ public:
             anchor_ = hub_->now() + std::max(4 * hub_->buffer() + 512, pipe() - frames) - pos;
             if (clockOn_) hub_->clockRan(port(), -1);  // the synth starts again in step
             clockOn_ = false;
-            timeline_ = NAN;
+            sched_.reset();
         }
         else if (!live && anchor_ + pos < hub_->now()) {
             // A render's block after its moment to go out (Leo 2026-11-28, pick 13): the print has a gap here.
@@ -1089,34 +1090,32 @@ private:
         if (tell && onParamChanged) onParamChanged(indexOf("delay"));
     }
 
-    // MIDI Clock for the block [pos, pos + frames): 24 a beat at the song's
-    // tempo, each sent for the moment its place goes out (as the audio of an
-    // insert would), so the synth's sound comes back where its beat is. It
-    // starts on a sixteenth: Song Position, Continue, then the clock.
+    // MIDI Clock for the block [pos, pos + frames): 24 a beat on the song's
+    // tempo map (MidiClock.h), each sent for the moment its place goes out (as
+    // the audio of an insert would), so the synth's sound comes back where its
+    // beat is. It starts on a sixteenth: Song Position, Continue, then the clock.
     void clock(int32_t pos, int frames, const BlockTime& t) {
         const std::string p = tCycleIo != INT64_MIN ? portInCycle() : port();
         if (!clock_ || p.empty() || !t.playing || t.bpm <= 0) {
             if (clockOn_) hub_->clockRan(p, -1);
             clockOn_ = false;
+            sched_.reset();
             return;
         }
-        if (clockOn_ && std::isfinite(timeline_) && std::fabs(t.sample - timeline_) > 1.0) {  // a loop or a jump
+        if (clockOn_ && !sched_.follows(t)) {  // a loop or a jump: the synth stops, and starts again in step
             hub_->clockRan(p, -1);
             clockOn_ = false;
         }
-        timeline_ = t.sample + frames;
-        const double perTick = hub_->rate() * 60.0 / (t.bpm * 24.0);
-        const int64_t first = int64_t(std::ceil(t.sample / perTick)), last = int64_t(std::ceil((t.sample + frames) / perTick)) - 1;
         // Inside the interface's cycle the clock can go out with this cycle.
         const int64_t soonest = tCycleIo != INT64_MIN ? tCycleIo : hub_->now() + 2 * hub_->buffer();
         int64_t ran = -1;
-        for (int64_t k = std::max<int64_t>(0, first); k <= last; ++k) {
-            const int64_t f = anchor_ + pos + int64_t(std::floor(double(k) * perTick - t.sample));
-            if (f < soonest) continue;
+        sched_.run(t, frames, hub_->rate(), [&](int64_t k, int off) {
+            const int64_t f = anchor_ + pos + off;
+            if (f < soonest) return;
             const uint64_t when = hub_->hostAt(f);
             if (!clockOn_) {
-                if (k % 6) continue;
-                const int64_t spp = std::min<int64_t>(k / 6, 0x3fff);
+                if (k % 6) return;
+                const int spp = MidiClockSchedule::songPosition(k);
                 const uint8_t start[5] = {0xF2, uint8_t(spp & 0x7f), uint8_t((spp >> 7) & 0x7f), 0xFB, 0xF8};
                 hub_->midi(p, start, 3, when);
                 hub_->midi(p, start + 3, 1, when);
@@ -1127,7 +1126,7 @@ private:
                 hub_->midi(p, &tick, 1, when);
             }
             ran = f;
-        }
+        });
         if (ran >= 0) hub_->clockRan(p, ran);
     }
 
@@ -1157,7 +1156,7 @@ private:
     bool paced_ = false, anchored_ = false, live_ = true;
     int64_t anchor_ = 0;
     bool clockOn_ = false;
-    double timeline_ = NAN;
+    MidiClockSchedule sched_;
     std::vector<float> dry_[2];
     std::vector<int64_t> sentAt_;  // in cycles: the io frame each position went out at, INT64_MIN if it didn't
     std::vector<float> sendL_, sendR_, wetL_, wetR_;
