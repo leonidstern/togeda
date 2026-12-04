@@ -94,6 +94,18 @@ fn widened(window: &Window, f: &Frame, c: usize, r: R) -> R { if joined(f, c) { 
 fn divider(window: &mut Window, f: &Frame, c: usize, r: R, ox: f32, oy: f32) {
     if joined(f, c) { line::grid_v(window, r.x + r.w + GAP + ox, r.y + oy, r.h, line::Grid::Bar); }
 }
+/// The slots' lines as the Arrangement's lanes (Leo 2026-12-04, pin 89: "same style as arrangement? for colors/lines?"):
+/// the row line between tracks (`line::h`, debossed, in the 1 pt gap under each slot) and the bar line's color down
+/// between columns (`divider`), on the lanes' ground (`SLOTS`). The row lines run over the divider so a crossing is one
+/// color (rows drawn after it, as draw.rs's row lines after the bar lines). `w` reaches the next column when joined.
+fn slot_rows(window: &mut Window, x: f32, y0: f32, h: f32, w: f32) {
+    let mut y = y0 + SLOT_H;
+    while y + GAP <= y0 + h + 0.01 {
+        // One dark hair, no light half: the light half read as a white line over the clip under it (pins 102-104).
+        row_line(window, x, y, w);
+        y += SLOT_H + GAP;
+    }
+}
 /// A slot row's line: one dark hair in the row gap at `y`, no light half (pins 102-104: the light half read as a white
 /// line over a clip under it).
 fn row_line(window: &mut Window, x: f32, y: f32, w: f32) { let t = line::hair(window); line::grid_h(window, x, y + t, w, line::Grid::Bar); }
@@ -206,8 +218,9 @@ fn paint_item(f: &Frame, l: &Layout, it: &Item, ox: f32, oy: f32, window: &mut W
             let w = c.map_or(r, |c| widened(window, f, c, r));
             // Square at the top too, so an empty top cell looks as a clip there does (Leo 2026-12-04, pin 95).
             window.paint_quad(fill(rb(w, ox, oy), theme::c(SLOTS)));
-            // No lines in the slots, just the ground and the clips' colors (Leo 2026-12-04, pin 122: "maybe keep it cleaner
-            // without lines, just color").
+            if let Some(c) = c { divider(window, f, *c, r, ox, oy); }
+            let rw = if c.is_some_and(|c| joined(f, c)) { r.w + GAP } else { r.w };
+            slot_rows(window, r.x + ox, r.y + oy, r.h, rw);
         }
         Hit::Blank(_) | Hit::Fill(_) | Hit::Rest => {}
         Hit::Scene(i) => {
@@ -229,9 +242,11 @@ fn paint_item(f: &Frame, l: &Layout, it: &Item, ox: f32, oy: f32, window: &mut W
         // without word and put timeline thing there"): the stop square, and at the right the arrangement button.
         // The room between the boxes: the same empty grid, no columns (Leo 2026-12-04, pin 84).
         // It reaches back over the grid gap after the last track, with the columns' dark divider there, not a light gap
-        // (Leo 2026-12-04, pin 115: "what is this gap").
+        // (Leo 2026-12-04, pin 115: "what is this gap"). No row lines: the empty room is just color, the slots keep theirs
+        // (pin 122: "not in slots, only in empty ones, slots stay").
         Hit::Spare => {
             window.paint_quad(fill(rb(R::new(r.x - GAP, r.y, r.w + GAP, r.h), ox, oy), theme::c(SLOTS)));
+            line::grid_v(window, r.x + ox, r.y + oy, r.h, line::Grid::Bar);
         }
         // The Stop row and the mixer under the spare grid: the same ground to the strips' foot, rounded there as a box.
         Hit::SpareStop => {
