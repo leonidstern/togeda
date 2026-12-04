@@ -84,6 +84,9 @@ const cssBlock = css.join("\n");
 const ok = (l, c, h) => `oklch(${l.toFixed(2)}% ${c.toFixed(4)} ${h.toFixed(1)})`;
 const TOKS = entries(T.color);
 // The kept track colors moved by a theme's [lightness, chroma] (hue kept), chroma eased until it fits sRGB.
+// A theme's wide track colors (`palette-p3`, oklch past sRGB): their Display P3 numbers, drawn in a P3 window; the
+// sRGB `palette` stays for the web and the offscreen pictures.
+const tracksP3 = (th) => (th["palette-p3"] ?? []).map((s) => p3(s).map((c) => +c.toFixed(4)));
 const moveTrack = (s, [dl, kc]) => {
   const [L, C, H] = okParse(s);
   let l = Math.min(95, Math.max(5, L * 100 + dl)), c = C * kc;
@@ -153,10 +156,10 @@ const colRs = (o) => {
 // A theme as the app takes it at run time (`--theme`): the same numbers theme.rs's THEMES has.
 function themeData(key, th) {
   const use = { ...T["track-use"], ...(th["track-use"] ?? {}) };
-  const tracks = th.mode ? T.track.list.filter(Array.isArray).map((e, i) => [okHex(e[0]), th.palette ? moveTrack(th.palette[i], [0, 1]) : moveTrack(e[0], th.track)]) : [];
-  return { key, name: th.name ?? key, light: th.mode === "light", ink: use.ink, picked: use.picked, note: use.note,
+  const tracks = th.mode ? T.track.list.filter(Array.isArray).map((e, i) => [okHex(e[0]), th.palette ? moveTrack(th.palette[i], th.track ?? [0, 1]) : moveTrack(e[0], th.track)]) : [];
+  return { key, name: th.name ?? key, light: th.mode === "light", ink: use.ink, picked: use.picked, note: use.note, clipName: use["clip-name"],
     cols: th.mode ? themeCols(th).map((o) => ({ rgb: parseInt(o.rgb, 16), a: o.a, wide: o.wide ?? null })) : [],
-    tracks: tracks.map(([a, b]) => [parseInt(a.slice(1), 16), parseInt(b.slice(1), 16)]) };
+    tracks: tracks.map(([a, b]) => [parseInt(a.slice(1), 16), parseInt(b.slice(1), 16)]), tracksP3: tracksP3(th) };
 }
 if (arg("--theme") || arg("--theme-key")) {
   const [key, seeds] = arg("--theme") ? liveSeeds(arg("--theme")) : [arg("--theme-key"), T.themes[arg("--theme-key")]];
@@ -178,13 +181,13 @@ rs.push(`/// How many color tokens there are (each theme's \`cols\`).\npub const
 rs.push(wrap(T.themes.$note, "/// "));
 rs.push("pub const THEMES: &[Theme] = &[");
 for (const [key, th] of entries(T.themes)) {
-  const use = { ...T["track-use"], ...(th["track-use"] ?? {}) }, uses = `ink: ${use.ink}, picked: ${use.picked}, note: ${use.note.toFixed(1)}`;
-  if (!th.mode) { rs.push(`    Theme { key: "${key}", name: "${th.name}", light: false, cols: &[], tracks: &[], ${uses} },`); continue; }
+  const use = { ...T["track-use"], ...(th["track-use"] ?? {}) }, uses = `ink: ${use.ink}, picked: ${use.picked}, note: ${use.note.toFixed(1)}, clip_name: ${use["clip-name"].toFixed(2)}`;
+  if (!th.mode) { rs.push(`    Theme { key: "${key}", name: "${th.name}", light: false, cols: &[], tracks: &[], tracks_p3: &[], ${uses} },`); continue; }
   // A theme's own track colors (`palette`, the kept slots in order) or the kept ones moved by `track`.
-  const kept = T.track.list.filter(Array.isArray).map((e, i) => [okHex(e[0]), th.palette ? moveTrack(th.palette[i], [0, 1]) : moveTrack(e[0], th.track)]);
+  const kept = T.track.list.filter(Array.isArray).map((e, i) => [okHex(e[0]), th.palette ? moveTrack(th.palette[i], th.track ?? [0, 1]) : moveTrack(e[0], th.track)]);
   rs.push(`    Theme { key: "${key}", name: "${th.name}", light: ${th.mode === "light"}, cols: &[`);
   for (const c of themeCols(th)) rs.push(`        ${colRs(c)},`);
-  rs.push(`    ], tracks: &[${kept.map(([a, b]) => `(0x${a.slice(1)}, 0x${b.slice(1)})`).join(", ")}], ${uses} },`);
+  rs.push(`    ], tracks: &[${kept.map(([a, b]) => `(0x${a.slice(1)}, 0x${b.slice(1)})`).join(", ")}], tracks_p3: &[${tracksP3(th).map((v) => `[${v.map((c) => c.toFixed(4)).join(", ")}]`).join(", ")}], ${uses} },`);
 }
 rs.push("];");
 // Each written color's oklch(…) as tokens.json has it, and the wide (P3) one where there is one: the lab shows them.
