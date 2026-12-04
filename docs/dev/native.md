@@ -685,3 +685,13 @@ menus read the selected clips shared (`verb_clips_shared`), a selection is looke
 so the first Tab finds its text shaped and glyphs made. `scenarios/ui-speed.test` checks the counts (`fx_plans`,
 `overview_pictures`, `session_built` in the glance). Under shots, background tasks run on the window's thread (the
 test scheduler), so a first click that starts `audio_missing`'s hashing, or a drag's save, times them too.
+
+For 120 fps (Leo 2026-12-04, "do recs" on the 120 fps check): each clip's waveform shape and wrapped name are kept
+from one frame to the next (`app/draw_keep.rs`), keyed by everything they're made of (the audio and how much of its
+peaks are here, the zoom, the clip's place on screen, its height, Waveform Zoom), so a click, a selection or a
+right-click draws them without making them again, while a zoom or a scroll makes them as before (`wave_builds` in the
+glance). Settings are written by a thread of their own (`prefs::write`: memory has the new value at once, the
+disk gets the newest map behind; `prefs::flush` at quit and in tests). Opening a project checks it with one import and
+reads only the track tree for the plug-in settings it names (`read::slot_settings`), not the whole song.
+Duplicate Track hands the fork it copies from the song already read (`Editor::duplicate_tracks`); `bench --dup`
+times it and `read::whole_reads` counts whole reads in tests.

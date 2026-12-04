@@ -323,6 +323,8 @@ impl Editor {
 
     // ---------- reading ----------
 
+    /// `read::whole_reads`: whole songs read on this thread.
+    pub fn whole_reads() -> usize { crate::read::whole_reads() }
     /// The song as the page reads it (kept until the next write).
     pub fn song(&self) -> Rc<Song> { self.song_after(None) }
     /// `song()` when the caller knows which roots the writes not committed yet touched (and that none were pending
@@ -333,6 +335,7 @@ impl Editor {
         // Writes not committed yet send no events: read everything, and leave what's kept for after the commit.
         let s = if self.doc.get_pending_txn_len() > 0 && wrote.is_none() { read_song(inputs()) } else {
             let mut dirty = self.changed.lock().unwrap().replace(Dirty::default());
+            if dirty.is_none() { crate::read::count_whole(); }
             if let (Some(d), Some(w)) = (dirty.as_mut(), wrote) { d.roots.extend(w.iter().map(|r| r.to_string())); }
             let mut kept = self.kept.borrow_mut();
             if dirty.is_none() { *kept = ReadCache::default(); }

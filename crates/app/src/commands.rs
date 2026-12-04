@@ -1130,6 +1130,7 @@ mod tests {
         KeySet::Logic.save();
         assert_eq!(KeySet::saved(), KeySet::Logic);
         KeySet::ProTools.save();
+        crate::prefs::flush(); // written behind: on disk before the folder goes
         let _ = std::fs::remove_dir_all(&dir);
     }
 
