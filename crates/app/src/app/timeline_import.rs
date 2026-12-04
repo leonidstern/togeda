@@ -194,7 +194,7 @@ impl Timeline {
                     let l = live.clone();
                     live.handle.spawn(async move {
                         let api = sync::Api::new(site.api.clone(), editor_core::share::credentials(&l.client, &site));
-                        editor_core::browse::fetch_library_file(&api, &sync::Edge::new(site.media.clone()), &f, &dir).await
+                        editor_core::browse::library_file(&api, &sync::Edge::new(site.media.clone()), &f, &dir, &crate::panels::state::Library::project_roots()).await
                     }).await.unwrap_or_else(|e| Err(anyhow::anyhow!("{e}")))
                 }
             };
