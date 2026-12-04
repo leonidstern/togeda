@@ -20,10 +20,11 @@ pub struct View {
     pub fitted: Option<String>,
 }
 
-/// The clip with a beat on either side across a grid `w` px wide: (v0, ppt).
+/// The clip edge to edge across a grid `w` px wide: (v0, ppt). No shaded beat either side (Leo 2026-12-04,
+/// "why here is empty?" → "yes": the roll opens on the clip itself).
 pub fn fit(start: f64, end: f64, w: f32) -> (f64, f64) {
-    let v0 = (start - PPQ).max(0.0);
-    let v1 = end + PPQ;
+    let v0 = start.max(0.0);
+    let v1 = end;
     (v0, (w.max(1.0) as f64 / (v1 - v0).max(PPQ)).clamp(MIN_PPT, MAX_PPT))
 }
 
@@ -100,10 +101,10 @@ mod tests {
     }
 
     #[test]
-    fn fits_the_clip_with_a_beat_each_side() {
+    fn fits_the_clip_edge_to_edge() {
         let (v0, ppt) = fit(3840.0, 7680.0, 480.0);
-        assert_eq!(v0, 3840.0 - 960.0);
-        assert!((ppt - 480.0 / (3840.0 + 1920.0)).abs() < 1e-9);
+        assert_eq!(v0, 3840.0);
+        assert!((ppt - 480.0 / 3840.0).abs() < 1e-9);
         assert_eq!(fit(0.0, 960.0, 100.0).0, 0.0, "never before 0");
     }
 

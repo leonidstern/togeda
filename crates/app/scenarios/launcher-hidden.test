@@ -1,0 +1,7 @@
+# A new window's Arrangement has no clip launcher: it shows only when the person asks (View › Show Clip Launcher;
+# Leo 2026-11-30, "do not show session view in arrangement view"; 2026-12-04, "dont show sessions there in arrangement").
+open: Demo Song
+size: 1440x900
+frame
+expect:launcher=no
+expect:view=arrangement

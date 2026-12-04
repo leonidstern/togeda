@@ -758,11 +758,14 @@ pub fn shots() -> anyhow::Result<()> {
         println!("{}", super::guide_shots::make_bench(&dir, n)?.display());
         return Ok(());
     }
+    if let Ok(t) = std::env::var("TOGEDA_THEME") { crate::kit::theme::set_theme(&t); }
     let mut it = args.iter();
     while let Some(a) = it.next() {
         match a.as_str() {
             "--out" => out = it.next().map(PathBuf::from).unwrap_or(out),
             "--bench" => bench = it.next().and_then(|s| s.parse().ok()).unwrap_or(10),
+            // Draws in a theme (design/tokens.json `themes`); TOGEDA_THEME does the same.
+            "--theme" => crate::kit::theme::set_theme(it.next().map_or("", String::as_str)),
             "--size" => {
                 if let Some((a, b)) = it.next().and_then(|s| s.split_once('x')) { w = a.parse()?; h = b.parse()?; }
             }

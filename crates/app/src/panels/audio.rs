@@ -30,7 +30,10 @@ pub enum AudioEvent { Close, /// A dropout in the list was clicked: the playhead
     /// Load Next Track (safe mode): the next track whose plug-ins are off loads them.
     SafeNext,
     /// Engine Rate picked (Hz): the pref is written, the window starts the engine again at it.
-    Rate(u32) }
+    Rate(u32),
+    /// Cue Out or Preview to Cue / Click to Cue changed (the prefs are written and sent to the app): the window
+    /// sends the snapshot again (surfed tracks may go to Cue only).
+    Cue }
 
 /// How the menu reaches the app's connection (the window's; None until it connected, or with --no-app).
 pub type LiveOf = Rc<dyn Fn(&App) -> Option<Arc<Live>>>;
@@ -45,7 +48,7 @@ pub type MissingOf = Rc<dyn Fn(&App) -> Option<Vec<editor_core::missing::Missing
 pub type WhyOf = Rc<dyn Fn(&App) -> Option<String>>;
 pub type RetryFn = Rc<dyn Fn(&App)>;
 
-pub const WIDTH: f32 = 340.0;
+pub const WIDTH: f32 = crate::kit::theme::P_PANEL_LG;
 
 /// The Audio menu's tabs; the one last shown opens again (this run of the app).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -68,13 +71,13 @@ pub fn pop(id: &'static str, label: &'static str, width: f32) -> gpui::Stateful<
         .flex()
         .flex_col()
         .gap(theme::sp(3.))
-        .p(theme::sp(3.5))
+        .p(px(theme::INSET_POP))
         .rounded(px(theme::R2))
         .bg(theme::c(theme::FLOAT))
         .border_1()
-        .border_color(theme::ca(theme::WHITE, 0.08))
+        .border_color(crate::kit::line::outline())
         .shadow(theme::shadow_pop())
-        .text_size(px(theme::T_SM))
+        .text_size(px(theme::T_XS))
         .text_color(theme::c(theme::FG))
 }
 
@@ -84,7 +87,7 @@ pub fn tab_row<T: Copy + PartialEq + 'static>(prefix: &'static str, tabs: &[(T, 
     div().flex().gap(theme::sp(0.5)).children(tabs.iter().map(|&(t, label)| {
         let pick = pick.clone();
         Push::new(SharedString::from(format!("{prefix}-{}", label.to_lowercase())), label).small()
-            .tone(if t == now { Tone::Main } else { Tone::Plain })
+            .tone(if t == now { Tone::Lit } else { Tone::Plain }) // the picked tab: lit (the state contract's Tab on)
             .on_click(move |_, w, cx| pick(t, w, cx))
     }))
 }
@@ -150,12 +153,12 @@ impl AudioMenu {
 
 /// A group of a tab: its name, then its settings.
 fn section(title: &'static str) -> gpui::Div {
-    div().flex().flex_col().gap(theme::sp(1.5)).child(div().font_weight(FontWeight::MEDIUM).child(title))
+    div().flex().flex_col().gap(theme::sp(1.5)).child(div().font_weight(FontWeight::NORMAL).child(title))
 }
 /// A group's name with its value at the right ("Buffer Size  256 samples · 5.3 ms").
 fn head(title: &'static str, value: impl Into<SharedString>) -> gpui::Div {
     div().flex().items_center().gap(theme::sp(2.))
-        .child(div().flex_1().font_weight(FontWeight::MEDIUM).child(title))
+        .child(div().flex_1().font_weight(FontWeight::NORMAL).child(title))
         .child(div().text_color(theme::c(theme::FG_2)).child(value.into()))
 }
 fn line(s: impl Into<SharedString>) -> gpui::Div { div().text_color(theme::c(theme::FG_2)).child(s.into()) }
@@ -176,7 +179,7 @@ pub fn controllers(st: &AudioStatus, live: bool, of: &LiveOf, lit: &[String]) ->
         let err = inp.and_then(|p| p.error.clone()).or_else(|| out.and_then(|p| p.error.clone()));
         let on = lit.iter().any(|p| *p == name);
         let dot = div().flex_none().size(theme::sp(1.5)).rounded_full()
-            .bg(if on { theme::c(theme::LEVEL) } else { theme::ca(theme::WHITE, 0.12) });
+            .bg(if on { theme::c(theme::LEVEL) } else { theme::c(theme::PRESSED) });
         let mut row = div().flex().items_center().gap(theme::sp(3.))
             .child(div().flex().items_center().gap(theme::sp(2.)).flex_1().min_w_0().child(dot)
                 .child(div().min_w_0().child(name.clone()).when_some(err, |d, e| d.child(warn(e)))));
@@ -202,7 +205,7 @@ impl AudioMenu {
             let (bar, in_bar) = ((beat / 4.0).floor() as i64 + 1, beat % 4.0 + 1.0);
             let frame = l.frame;
             list = list.child(div().id(("audio-drop", i)).flex().gap(theme::sp(2.)).px(theme::sp(1.)).rounded(px(theme::R1)).cursor_pointer()
-                .hover(|s| s.bg(theme::ca(theme::WHITE, 0.06))).active(|s| s.bg(theme::ca(theme::WHITE, 0.12)))
+                .hover(|s| s.bg(theme::c(theme::HOVER))).active(|s| s.bg(theme::c(theme::PRESSED)))
                 .on_click(cx.listener(move |_, _, _, cx| cx.emit(AudioEvent::Jump(frame))))
                 .child(div().flex_none().text_color(theme::c(theme::FG_2)).child(format!("{bar}.{}", in_bar.floor() as i64)))
                 .child(div().min_w_0().child(audio::drop_text(l))));
@@ -257,6 +260,7 @@ impl AudioMenu {
                 .child(div().text_color(theme::c(theme::FG_2)).child(if has_pick { format!("Runs at {}", audio::khz(out.rate)) } else { format!("{device} · {}", audio::khz(out.rate)) }))
                 .children(audio::device_line(out).map(warn))
                 .when(total > HIGH_LATENCY_MS, |d| d.child(warn("Slow output, likely Bluetooth: use wired headphones or your interface."))))
+            .child(self.cue_section(out, cx))
             .child(section("Engine Rate").child(rates)
                 .when(out.rate > 0.0 && (out.rate - running as f64).abs() > 0.5, |d| d.child(line(format!("{device} runs at {}: macOS converts.", audio::khz(out.rate))))))
             .child(div().flex().flex_col().gap(theme::sp(1.5))
@@ -276,6 +280,38 @@ impl AudioMenu {
             .children(audio::drop_kinds(st).into_iter().map(line))
             .when(!st.drop_log.is_empty(), |d| d.child(self.drop_list(cx)));
         body
+    }
+
+    /// Cue Out (Leo 2026-12-04, G1 + G3 of the cue options): a pair of this output for what the S buttons cue in Cue
+    /// mode (Live's Cue Out), and previews and the Click there instead of Main. This Mac's.
+    fn cue_section(&self, out: &applink::msg::NativeOutInfo, cx: &mut Context<Self>) -> gpui::Div {
+        let view = cx.entity().downgrade();
+        let options = audio::cue_options(out);
+        let wanted = audio::cue_pair();
+        let none = options.len() < 2;
+        let mut sel = Select::new("audio-cue-out", if none { "0".to_string() } else { wanted.to_string() }).width(WIDTH - 28.).disabled(none)
+            .info("Cue Out: the output pair the cued tracks, and previews or the Click when ticked, play on.");
+        for (p, label) in &options { sel = sel.option(p.to_string(), label.clone()); }
+        let v = view.clone();
+        let sel = sel.on_change(move |s: &SharedString, _, cx| {
+            let Ok(p) = s.parse::<u32>() else { return };
+            audio::save_cue_pair(p);
+            v.update(cx, |m, cx| { m.with_live(cx, |l| l.send_cue()); cx.emit(AudioEvent::Cue); cx.notify(); }).ok();
+        });
+        let tick = |id: &'static str, label: &'static str, on: bool, save: fn(bool)| {
+            let v = view.clone();
+            Checkbox::new(id, label, on).on_toggle(move |on, _, cx| {
+                save(on);
+                v.update(cx, |m, cx| { m.with_live(cx, |l| l.send_cue()); cx.emit(AudioEvent::Cue); cx.notify(); }).ok();
+            })
+        };
+        let off_here = !none && wanted > 0 && out.cue_pair != wanted as i64 && out.channels > 0;
+        section("Cue Out").child(sel)
+            .when(none, |d| d.child(line(audio::CUE_NEEDS_PAIR)))
+            .when(off_here, |d| d.child(warn(format!("{} isn't on this output: Cue Out is off.", audio::pair_name(wanted)))))
+            .child(div().flex().items_center().gap(theme::sp(2.))
+                .child(tick("audio-preview-cue", "Preview to Cue", audio::preview_to_cue(), audio::save_preview_to_cue))
+                .child(tick("audio-click-cue", "Click to Cue", audio::click_to_cue(), audio::save_click_to_cue)))
     }
 
     /// Input: the interface outboard gear and inputs use, how far back takes move (Calibrate), Input Monitoring.
@@ -388,7 +424,7 @@ impl AudioMenu {
                     let id = id.clone();
                     let by = if m.by.is_empty() { String::new() } else { format!(" · added by {}", m.by.join(", ")) };
                     list = list.child(div().id(("audio-missing", n)).flex().flex_wrap().gap(theme::sp(1.)).px(theme::sp(1.)).rounded(px(theme::R1)).cursor_pointer()
-                        .hover(|s| s.bg(theme::ca(theme::WHITE, 0.06))).active(|s| s.bg(theme::ca(theme::WHITE, 0.12)))
+                        .hover(|s| s.bg(theme::c(theme::HOVER))).active(|s| s.bg(theme::c(theme::PRESSED)))
                         .on_click(cx.listener(move |_, _, _, cx| cx.emit(AudioEvent::Track(id.clone()))))
                         .child(div().text_color(theme::c(theme::WARNING)).child(m.name.clone()))
                         .child(div().text_color(theme::c(theme::FG_3)).child(format!("· {track}{by}"))));
@@ -404,7 +440,7 @@ impl AudioMenu {
             for (i, h) in top.into_iter().enumerate() {
                 let track = h.track.clone();
                 list = list.child(div().id(("audio-heavy", i)).flex().gap(theme::sp(2.)).px(theme::sp(1.)).rounded(px(theme::R1)).cursor_pointer()
-                    .hover(|s| s.bg(theme::ca(theme::WHITE, 0.06))).active(|s| s.bg(theme::ca(theme::WHITE, 0.12)))
+                    .hover(|s| s.bg(theme::c(theme::HOVER))).active(|s| s.bg(theme::c(theme::PRESSED)))
                     .on_click(cx.listener(move |_, _, _, cx| cx.emit(AudioEvent::Track(track.clone()))))
                     .child(div().flex_1().min_w_0().child(format!("{} · {}", h.name, h.track_name)))
                     .child(div().flex_none().text_color(theme::c(theme::FG_2)).child(if h.asleep { "Asleep".to_string() } else { format!("{:.*}%", if h.load < 0.1 { 1 } else { 0 }, h.load * 100.0) })));

@@ -65,10 +65,10 @@ impl Timeline {
         self.doc.as_ref().and_then(|d| d.read(cx).song.tracks.iter().find(|t| t.id == id).map(|t| t.name.clone())).unwrap_or_else(|| "The track".into())
     }
     /// What the header of track `id` shows besides its name.
-    pub(super) fn head_of(&self, id: &str, cx: &App) -> Head {
+    pub(in crate::app) fn head_of(&self, id: &str, cx: &App) -> Head {
         let Some(doc) = &self.doc else { return Head::default() };
         let song = &doc.read(cx).song;
-        let Some(t) = song.tracks.iter().find(|t| t.id == id) else { return Head::default() };
+        let Some(t) = song.tracks.iter().chain(song.returns.iter()).find(|t| t.id == id) else { return Head::default() };
         // The groups it sits in, outermost first.
         let mut groups = vec![];
         let mut up = t.parent.clone();
@@ -81,15 +81,21 @@ impl Timeline {
         let members = if t.vca { Some((true, song.tracks.iter().filter(|x| x.vca_of.as_deref() == Some(id)).count())) }
             else if t.group { Some((false, song.tracks.iter().filter(|x| x.parent.as_deref() == Some(id)).count())) } else { None };
         Head {
-            midi: t.midi, takes: t.lanes.len(), members, vca: t.vca, groups, safe: t.safe,
+            midi: t.midi, takes: t.lanes.len(), take: header::take_word(song, t), members, vca: t.vca, groups, safe: t.safe,
             time: t.timebase == "time",
             off: t.off,
             armed: self.mix.read(cx).armed.as_deref() == Some(id),
             can_arm: header::can_arm(t),
-            label: (doc.read(cx).song.tracks.iter().position(|x| x.id == id).unwrap_or(0) + 1).to_string(),
+            // A return's number is its letter (Live's A, B).
+            label: match song.returns.iter().position(|x| x.id == id) {
+                Some(k) => editor_core::mixer::values::return_letter(k),
+                None => (song.tracks.iter().position(|x| x.id == id).unwrap_or(0) + 1).to_string(),
+            },
             mute: t.mute,
             solo: self.mix.read(cx).solo.contains(id),
+            cue: { let m = self.mix.read(cx); m.cue_mode.then(|| m.cue.contains(id)) },
             sel: false,
+            status: header::status(doc.read(cx).agent.held.tracks.get(id).map(String::as_str)),
             // The header's Output and Input choosers, as the right-click menu offers them (none on a VCA; no Input on
             // a MIDI track, a group or a return).
             output: (!t.vca && t.kind != "return").then(|| mixer::io_word(song, id, false)),
@@ -181,8 +187,22 @@ impl Timeline {
             Some(Hit::Name) if dbl => { self.rename_track(&id, window, cx); true }
             Some(Hit::Output) => { self.io_menu_at(&id, false, x, top + dy_of(&self.data.painted, &id, false), window, cx); true }
             Some(Hit::Input) => { self.io_menu_at(&id, true, x, top + dy_of(&self.data.painted, &id, true), window, cx); true }
+            Some(Hit::Take) => {
+                let dy = self.data.painted.lock().unwrap().get(&id).and_then(|p| p.io.take).unwrap_or(header::NAME_DY.0 + 2.0 * header::ROW);
+                self.take_menu_at(&id, top + dy, window, cx);
+                true
+            }
             _ => false,
         }
+    }
+
+    /// A header's take chooser (Leo 2026-12-04, "put takes same as out, with selector"): its menu under it, as Output's.
+    fn take_menu_at(&mut self, id: &str, row_y: f32, window: &mut Window, cx: &mut Context<Self>) {
+        let indent = self.data.painted.lock().unwrap().get(id).map_or(0.0, |p| p.indent);
+        let r = header::io_rect(indent, 0.0);
+        let (ox, oy, _, _) = self.area.get();
+        let at = gpui::point(px(ox + r.0), px(oy + row_y + r.3 + 2.0));
+        self.open_ctx(super::timeline_menu::Ctx::Takes { track: id.to_string() }, at, r.2, window, cx);
     }
 
     /// A header's Output or Input chooser: its menu under it (the right-click menu's Output ▸ / Input ▸ rows).
@@ -208,7 +228,7 @@ impl Timeline {
     pub(super) fn mute_track(&mut self, id: &str, alt: bool, cx: &mut Context<Self>) {
         let Some(doc) = self.doc.clone() else { return };
         let song = doc.read(cx).song.clone();
-        let Some(t) = song.tracks.iter().find(|t| t.id == id) else { return };
+        let Some(t) = song.tracks.iter().chain(song.returns.iter()).find(|t| t.id == id) else { return };
         let (mute, name) = (!t.mute, t.name.clone());
         let ids: Vec<String> = if alt { song.tracks.iter().map(|t| t.id.clone()).collect() } else { mixer::targets(&song, id, &doc.read(cx).selected_tracks(), true) };
         mixer::write_mute(&doc, &ids, mute, cx);
@@ -219,6 +239,13 @@ impl Timeline {
         let Some(doc) = self.doc.clone() else { return };
         let song = doc.read(cx).song.clone();
         let Some(t) = song.tracks.iter().find(|t| t.id == id) else { return };
+        // Cue mode (G1 of the cue options): S cues it on Cue Out; Cmd-click cues it alone, Option-click every track.
+        if self.mix.read(cx).cue_mode {
+            let all: Vec<String> = song.tracks.iter().map(|t| t.id.clone()).collect();
+            self.mix.update(cx, |m, cx| m.toggle_cue(id, cmd, alt.then_some(all.as_slice()), cx));
+            let cued = self.mix.read(cx).cue.contains(id);
+            return self.status(if cued { format!("{} is cued: you hear it on Cue Out, before its fader.", t.name) } else { format!("{} is no longer cued.", t.name) });
+        }
         if cmd {
             mixer::write_solo_safe(&doc, id, !t.safe, cx);
             return self.status(format!("Solo safe {} for {}.", if t.safe { "off" } else { "on" }, t.name));
@@ -243,7 +270,7 @@ impl Timeline {
         // Tab from the last row in view goes to one below it: that row comes into view, so its field shows.
         self.reveal_row(row);
         let name = self.track_name(id, cx);
-        let f = cx.new(|cx| { let mut f = TextField::new("Track name", cx); f.inline(crate::kit::theme::T_SM, header::NAME_DY.1, true); f.tab_out = true; f.set_text(name, cx); f.select_whole(cx); f });
+        let f = cx.new(|cx| { let mut f = TextField::new("Track name", cx); f.inline(crate::kit::theme::T_XS, header::NAME_DY.1); f.tab_out = true; f.set_text(name, cx); f.select_whole(cx); f });
         // Tab keeps the name and renames the next track, Shift+Tab the one before (Logic); none there: it just keeps it.
         let from = id.to_string();
         self._subs.push(cx.subscribe_in(&f, window, move |this: &mut Self, _, ev: &crate::kit::field::TabOut, window, cx| {
@@ -298,7 +325,7 @@ impl Timeline {
         };
         Some(gpui::deferred(gpui::anchored().position(gpui::point(px(ox + x), px(oy + top + dy))).child(
             gpui::div().occlude().w(px(w)).child(n.field.clone()),
-        )).with_priority(1).into_any_element())
+        )).with_priority(crate::kit::theme::Z_POP).into_any_element())
     }
 
     /// Make Inactive / Make Active: no playback and no plug-ins.
@@ -377,7 +404,7 @@ impl Timeline {
         (before, after)
     }
 
-    /// A click on a volume or pan box: its value in a field over it, selected, to type a new one ("-6", "L25", "C").
+    /// A double-click on a volume or pan box: its value in a field over it, selected, to type a new one ("-6", "L25", "C").
     pub(super) fn type_box(&mut self, id: &str, pan: bool, window: &mut Window, cx: &mut Context<Self>) {
         let Some(doc) = self.doc.clone() else { return };
         let song = doc.read(cx).song.clone();
@@ -406,7 +433,7 @@ impl Timeline {
         cx.notify();
     }
     /// The typed box's field over its box (None when its row scrolled out of view).
-    pub(super) fn box_typing_element(&self, cx: &mut Context<Self>) -> Option<gpui::AnyElement> {
+    pub(super) fn box_typing_element(&self, _cx: &mut Context<Self>) -> Option<gpui::AnyElement> {
         let b = self.box_typing.as_ref()?;
         let top = if b.track == mixer::MAIN_ID { self.main_top() + self.view.top() } else {
             let row = self.data.project.tracks.iter().position(|t| t.id == b.track)?;
@@ -416,16 +443,7 @@ impl Timeline {
         let (ox, oy, _, _) = self.area.get();
         let r = if b.pan { header::PAN } else { header::VOL };
         Some(gpui::deferred(gpui::anchored().position(gpui::point(px(ox + r.0 - 4.0), px(oy + top + r.1 - 3.0))).child(
-            // The first click of a double-click opened this field: the second still resets (0 dB, center).
-            gpui::div().occlude().w(px(r.2 + 8.0)).child(b.field.clone())
-                .capture_any_mouse_down(cx.listener(|this, ev: &gpui::MouseDownEvent, window, cx| {
-                    if ev.click_count < 2 { return; }
-                    let Some(b) = this.box_typing.take() else { return };
-                    this.box_down(&b.track, b.pan, 0.0, 0.0, true, false, cx);
-                    cx.stop_propagation();
-                    window.focus(&this.focus, cx);
-                    cx.notify();
-                })),
-        )).with_priority(1).into_any_element())
+            gpui::div().occlude().w(px(r.2 + 8.0)).child(b.field.clone()),
+        )).with_priority(crate::kit::theme::Z_POP).into_any_element())
     }
 }

@@ -16,14 +16,14 @@ use crate::panels::browser::FileFrom;
 pub struct Where { pub onto: Option<String>, pub after: Option<String>, pub tick: f64, pub paste: bool }
 
 impl Timeline {
-    /// The track under the pointer when it is over a track's row (not Main, not below the tracks).
+    /// The track under the pointer when it is over a track's row (not the returns or Main, not below the tracks).
     pub(super) fn track_under_pointer(&self) -> Option<String> {
         let (x, y) = self.pointer?;
         self.track_at_xy(x, y)
     }
     fn track_at_xy(&self, x: f32, y: f32) -> Option<String> {
         let _ = x;
-        if y < self.view.top() || self.in_main(y) { return None; }
+        if y < self.view.top() || self.in_pin(y) { return None; }
         let row = self.data.rows.track_at((y - self.view.top() + self.view.y_px).max(0.0))?;
         self.data.project.tracks.get(row).map(|t| t.id.clone())
     }
@@ -194,7 +194,7 @@ impl Timeline {
                     let l = live.clone();
                     live.handle.spawn(async move {
                         let api = sync::Api::new(site.api.clone(), editor_core::share::credentials(&l.client, &site));
-                        editor_core::browse::fetch_library_file(&api, &sync::Edge::new(site.media.clone()), &f, &dir).await
+                        editor_core::browse::library_file(&api, &sync::Edge::new(site.media.clone()), &f, &dir, &crate::panels::state::Library::project_roots()).await
                     }).await.unwrap_or_else(|e| Err(anyhow::anyhow!("{e}")))
                 }
             };
@@ -236,7 +236,7 @@ impl Timeline {
         let (ox, oy, _, _) = self.area.get();
         Some(gpui::deferred(gpui::anchored().position(gpui::point(gpui::px(ox + x), gpui::px(oy + y))).child(
             gpui::div().w(gpui::px(crate::kit::theme::LINE_W)).h(gpui::px(h)).bg(crate::kit::theme::c(crate::kit::theme::ACCENT)),
-        )).with_priority(1).into_any_element())
+        )).with_priority(crate::kit::theme::Z_POP).into_any_element())
     }
 
     /// File › Find Missing Audio… (deeper recs 10): the project's files missing from Audio Files are looked for under

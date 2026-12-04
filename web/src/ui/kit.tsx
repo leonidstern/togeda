@@ -93,7 +93,7 @@ export function Avatar({ name, color, size = 24, className, title, ring }: { nam
   return (
     <span
       data-info={title}
-      className={cx("avatar rounded-full inline-grid place-items-center font-medium text-page flex-none", className)}
+      className={cx("avatar rounded-full inline-grid place-items-center text-page flex-none", className)}
       style={{ width: size, height: size, fontSize: size <= 22 ? 10 : 11, background: color, ...(ring ? { border: `2px solid ${ring}` } : {}) }}
     >{(name[0] ?? "?").toUpperCase()}</span>
   );
@@ -142,8 +142,8 @@ export function Sheet({ isOpen, onOpenChange, children, id, label, className, di
 }
 
 export const sheetBody = "px-5 pt-4.5 pb-4 flex flex-col gap-3.5";
-export const sheetH2 = "m-0 text-title font-medium";
-export const sheetH3 = "m-0 mb-1.5 text-xs font-medium text-fg-2";
+export const sheetH2 = "m-0 text-title";
+export const sheetH3 = "m-0 mb-1.5 text-xs text-fg-2";
 
 // ---------- Menus, pop-up buttons, check boxes (Leo 2026-10-27: our own
 // controls only, never the browser's) ----------
@@ -193,7 +193,7 @@ export function Select({ value, options, onChange, label, prefix, small, invalid
         invalid ? "text-danger shadow-[inset_0_0_0_1px_var(--color-danger)]" : "text-fg")}>
         {prefix}
         {/* Clipped across only: the trimmed text box ends at the baseline, and descenders hang below it. */}
-        <SelectValue className={cx("lbl flex-1 whitespace-nowrap", small ? "min-w-0 overflow-x-clip" : "font-medium")} />
+        <SelectValue className={cx("lbl flex-1 whitespace-nowrap", small ? "min-w-0 overflow-x-clip" : "")} />
         <Icon name="updown" className={cx("flex-none text-fg-2", small && "scale-75")} />
       </Button>
       {/* As wide as the pop-up button (wider only for a long name) and in its type size (Leo 2026-10-28). */}

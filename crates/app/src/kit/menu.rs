@@ -5,6 +5,7 @@
 //! Right-click menus are the Mac's own in the Mac app (Leo 2026-12-01, "yes" to native context menus): where the
 //! shell installed `NativePopup`, `native(cx)` is true and `pop` shows the same items as an NSMenu; elsewhere (Linux,
 //! tests) the owner draws `Menu` as before.
+use super::states::{self, Control, State};
 use super::theme;
 use gpui::{App, Bounds, ElementId, Global, Pixels, Point, SharedString, Window, canvas, div, prelude::*, px};
 use std::cell::Cell;
@@ -216,11 +217,11 @@ impl RenderOnce for Menu {
             .flex()
             .flex_col()
             .min_w(px(self.min_w))
-            .p(px(4.))
+            .p(px(theme::SPACE_TIGHT))
             .rounded(px(theme::R2))
             .bg(theme::c(theme::FLOAT))
             .border_1()
-            .border_color(theme::ca(theme::WHITE, 0.1))
+            .border_color(crate::kit::line::outline())
             .shadow(theme::shadow_pop())
             .text_size(px(self.size))
             .text_color(theme::c(theme::FG))
@@ -240,7 +241,7 @@ impl RenderOnce for Menu {
                     .gap(px(3.))
                     .pl(px(28.)) // under the labels, past the check column
                     .pr(px(8.))
-                    .py(px(4.))
+                    .py(px(theme::SPACE_TIGHT))
                     .children(swatches.into_iter().enumerate().map(|(k, sw)| {
                         let close = close.clone();
                         let act = sw.act.clone();
@@ -261,7 +262,7 @@ impl RenderOnce for Menu {
                     }))
                     .into_any_element(),
                 MenuItem::Heading(t) => div()
-                    .px(px(8.)).pt(px(4.)).pb(px(2.))
+                    .px(px(theme::SPACE_GAP)).pt(px(4.)).pb(px(2.))
                     .text_size(px(theme::T_XS)).text_color(theme::c(theme::FG_3))
                     .child(t).into_any_element(),
                 MenuItem::Sub { label, items } => {
@@ -277,11 +278,11 @@ impl RenderOnce for Menu {
                         .relative()
                         .flex()
                         .items_center()
-                        .gap(px(8.))
+                        .gap(px(theme::SPACE_GAP))
                         .h(px(super::seg::SEG_ITEM))
-                        .px(px(8.))
+                        .px(px(theme::SPACE_GAP))
                         .rounded(px(theme::R1))
-                        .when(shown == Some(i), |d| d.bg(theme::c(theme::ACCENT)).text_color(theme::c(theme::WHITE)))
+                        .when(shown == Some(i), |d| row_look(d, State::Focus))
                         .on_hover({ let o = o.clone(); move |over, _, cx| if *over { want_sub(&o, Some(i), cx) } })
                         .child(div().w(px(12.)))
                         .child(div().flex_1().child(label))
@@ -306,25 +307,57 @@ impl RenderOnce for Menu {
                         .when_some(key.clone(), |d, k| d.aria_keyshortcuts(crate::commands::aria_keys(&k)))
                         .flex()
                         .items_center()
-                        .gap(px(8.))
+                        .gap(px(theme::SPACE_GAP))
                         .h(px(super::seg::SEG_ITEM))
-                        .px(px(8.))
+                        .px(px(theme::SPACE_GAP))
                         .rounded(px(theme::R1))
-                        .when(disabled, |d| d.opacity(0.4))
+                        .when(disabled, |d| d.opacity(states::look(Control::MenuRow, State::Disabled).opacity))
                         .when(!disabled, |d| {
-                            d.hover(|s| s.bg(theme::c(theme::ACCENT)).text_color(theme::c(theme::WHITE)))
+                            d.group("kit-menu-row").hover(|s| row_style(s, State::Hover)).active(|s| row_style(s, State::Pressed))
                                 .on_click(move |_, w, cx| {
                                     act(w, cx);
                                     if let Some(f) = &close { f(w, cx) }
                                 })
                         })
-                        .child(div().w(px(12.)).child(if checked { "✓" } else { "" }))
+                        .child(check_mark(checked))
                         .child(div().flex_1().child(label))
                         .when_some(key, |d, k| d.child(div().text_color(theme::c(theme::FG_3)).child(k)))
                         .into_any_element()
                 }
             }))
     }
+}
+
+/// A menu row's highlight in state `s` (hover, pressed, the keyboard's row): the contract's accent with its words.
+fn row_style(s: gpui::StyleRefinement, st: State) -> gpui::StyleRefinement {
+    let l = states::look(Control::MenuRow, st);
+    let s = match l.layer { Some(c) => s.bg(theme::c(c)), None => s };
+    match l.word { Some(c) => s.text_color(theme::c(c)), None => s }
+}
+fn row_look<E: Styled + gpui::prelude::FluentBuilder>(d: E, st: State) -> E {
+    let l = states::look(Control::MenuRow, st);
+    d.when_some(l.layer, |d, c| d.bg(theme::c(c))).when_some(l.word, |d, c| d.text_color(theme::c(c)))
+}
+/// The check of a picked row: in the accent at rest, in the highlight's words under the pointer.
+fn check_mark(checked: bool) -> gpui::Div {
+    let on = states::look(Control::MenuRow, State::On).word.unwrap_or(theme::FG);
+    let lit = states::look(Control::MenuRow, State::Hover).word.unwrap_or(theme::FG);
+    div().w(px(12.)).text_color(theme::c(on)).group_hover("kit-menu-row", move |s| s.text_color(theme::c(lit)))
+        .child(if checked { "✓" } else { "" })
+}
+
+/// One menu row drawn still in state `s` (the lab's States page): the same looks a live row takes.
+pub fn sample_row(label: &str, key: Option<&str>, checked: bool, s: State) -> impl IntoElement {
+    let on = s == State::On || checked;
+    div().flex().items_center().gap(px(theme::SPACE_GAP)).h(px(super::seg::SEG_ITEM)).px(px(theme::SPACE_GAP)).rounded(px(theme::R1))
+        .text_size(px(theme::T_XS)).text_color(theme::c(theme::FG))
+        .map(|d| if matches!(s, State::Hover | State::Pressed | State::Focus) { row_look(d, s) } else { d })
+        .when(s == State::Disabled, |d| d.opacity(states::look(Control::MenuRow, State::Disabled).opacity))
+        .child(if matches!(s, State::Hover | State::Pressed | State::Focus) {
+            div().w(px(12.)).child(if on { "✓" } else { "" })
+        } else { check_mark(on) })
+        .child(div().flex_1().child(label.to_string()))
+        .when_some(key.map(str::to_string), |d, k| d.child(div().text_color(theme::c(theme::FG_3)).child(k)))
 }
 
 /// A menu that opened, for the feedback trace: where the press that opened it was, its top and height, the window's

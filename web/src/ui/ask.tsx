@@ -69,7 +69,7 @@ function Body({ q, close }: { q: Question; close: (a: string | boolean | FormAns
   if (q.kind === "words") return <WordsBody q={q} close={close} />;
   return (
     <Form className="flex flex-col gap-3" onSubmit={(e) => { e.preventDefault(); close(q.kind === "text" ? v : true); }}>
-      <h2 className="m-0 text-title font-medium">{q.title}</h2>
+      <h2 className="m-0 text-title">{q.title}</h2>
       {q.kind === "confirm" && q.message && <p className="m-0 text-fg-2 text-sm leading-[1.45] whitespace-pre-line">{q.message}</p>}
       {/* The label shows above the field: it often says what to type ("Timecode (HH:MM:SS:FF)"), and nothing hides behind a hover. */}
       {q.kind === "text" && (
@@ -95,7 +95,7 @@ function FormBody({ q, close }: { q: Extract<Question, { kind: "form" }>; close:
   const empty = q.fields.some((f) => !vals[f.id]?.trim());
   return (
     <Form className="flex flex-col gap-3" onSubmit={(e) => { e.preventDefault(); if (!empty) close({ fields: vals, choice: q.choice ? pick : null }); }}>
-      <h2 className="m-0 text-title font-medium">{q.title}</h2>
+      <h2 className="m-0 text-title">{q.title}</h2>
       {q.message && <p className="m-0 text-fg-2 text-sm leading-[1.45]">{q.message}</p>}
       {q.fields.map((f, i) => (
         <label key={f.id} className="flex flex-col gap-1 text-sm text-fg-2">
@@ -124,7 +124,7 @@ function WordsBody({ q, close }: { q: Extract<Question, { kind: "words" }>; clos
   const [v, setV] = useState("");
   return (
     <Form className="flex flex-col gap-3" onSubmit={(e) => { e.preventDefault(); if (v.trim()) close(v.trim()); }}>
-      <h2 className="m-0 text-title font-medium">{q.title}</h2>
+      <h2 className="m-0 text-title">{q.title}</h2>
       {!!q.context?.length && <ul className="m-0 pl-0 list-none flex flex-col gap-0.5 text-sm text-fg-2" aria-label="The plan here" data-plan-context>
         {q.context.map((l) => <li key={l}>{l}</li>)}
       </ul>}

@@ -24,7 +24,7 @@ use std::collections::{BTreeSet, HashMap};
 use std::rc::Rc;
 
 /// The MIDI menu's width (the Audio menu's frame).
-pub const MENU_W: f32 = 420.0;
+pub const MENU_W: f32 = crate::kit::theme::P_SHEET;
 
 /// The map's state in the window.
 #[derive(Default)]
@@ -62,10 +62,10 @@ pub struct MapUi {
 /// A mappable control drawn by the GPUI tree in Map mode (Live's): tinted in the accent, outlined while picked, and once
 /// mapped its words ("1/N 36") over it on a solid ground, so the control under them never shows through.
 pub(crate) fn mark_tint<E: Styled + ParentElement + FluentBuilder>(e: E, picked: bool, text: Option<&str>) -> E {
-    e.bg(theme::ca(theme::ACCENT, if picked { 0.55 } else { 0.25 }))
+    e.bg(theme::c(if picked { theme::ACCENT_STRONG } else { theme::ACCENT_PICK }))
         .when(picked, |d| d.border_1().border_color(theme::c(theme::ACCENT)))
         .when_some(text.map(str::to_string), |d, t| d.child(div().absolute().inset_0().rounded(px(theme::R1)).bg(theme::c(theme::FILL_3_SOLID))
-            .child(div().size_full().flex().items_center().justify_center().rounded(px(theme::R1)).bg(theme::ca(theme::ACCENT, if picked { 0.55 } else { 0.35 }))
+            .child(div().size_full().flex().items_center().justify_center().rounded(px(theme::R1)).bg(theme::c(if picked { theme::ACCENT_STRONG } else { theme::ACCENT_PICK }))
                 .text_size(px(theme::T_MICRO)).text_color(theme::c(theme::FG)).whitespace_nowrap().child(t))))
 }
 
@@ -430,7 +430,7 @@ impl Timeline {
         };
         let word = |s: &str| div().child(s.to_string()).into_any_element();
         let mut table = div().id("mapping-browser-rows").flex().flex_col()
-            .child(cols([word("Path"), word("Name"), word("Ch"), word("Control"), word("Min"), word("Max")], true).border_b_1().border_color(theme::c(theme::FILL_2)));
+            .child(cols([word("Path"), word("Name"), word("Ch"), word("Control"), word("Min"), word("Max")], true).border_b_1().border_color(crate::kit::line::clear()).relative().child(crate::kit::line::edge(crate::kit::line::Side::Bottom)));
         if list.is_empty() { table = table.child(div().px(theme::sp(1.)).py(theme::sp(1.)).child(small("No mappings yet.", theme::FG_3))); }
         for m in &list {
             let picked = row_sel.as_deref() == Some(m.id.as_str());
@@ -442,14 +442,15 @@ impl Timeline {
                 let text = if cont { view.end_text(&m.target, if max { m.max } else { m.min }) } else { String::new() };
                 let (id, key) = (m.id.clone(), m.target.clone());
                 div().id(gpui::SharedString::from(format!("mm-{}-{}", if max { "max" } else { "min" }, m.id))).min_h(px(theme::H_CTL_XS)).cursor_text().child(text)
-                    .when(cont, |d| d.on_mouse_down(MouseButton::Left, cx.listener(move |t, _, window, cx| { cx.stop_propagation(); t.midi_type_end(&id, &key, max, window, cx); })))
+                    // A click selects the row; a double-click types (kit::types_on).
+                    .when(cont, |d| d.on_mouse_down(MouseButton::Left, cx.listener(move |t, ev: &gpui::MouseDownEvent, window, cx| { if !crate::kit::types_on(ev.click_count) { return; } cx.stop_propagation(); t.midi_type_end(&id, &key, max, window, cx); })))
                     .into_any_element()
             };
             let (lo, hi) = (end(false), end(true));
             let id = m.id.clone();
             let row = cols([word(&path), word(&name), word(&(m.src.ch + 1).to_string()), word(&mm::control_col(&m.src)), lo, hi], false)
                 .id(gpui::SharedString::from(format!("mm-row-{}", m.id))).rounded(px(theme::R1))
-                .when(picked, |d| d.bg(theme::ca(theme::ACCENT, 0.35)))
+                .when(picked, |d| d.bg(theme::c(theme::ACCENT_PICK)))
                 .when(!picked && last.as_deref() == Some(m.id.as_str()), |d| d.bg(theme::c(theme::FILL_2)))
                 .on_mouse_down(MouseButton::Left, cx.listener(move |t, _, window, cx| {
                     t.midimap.row = Some(id.clone());
@@ -484,7 +485,7 @@ impl Timeline {
         let section = |t: String| div().text_size(px(theme::T_XS)).text_color(theme::c(theme::FG_2)).child(t);
         div().id("mapping-browser").size_full().flex().flex_col().gap(theme::sp(3.)).p(theme::sp(2.)).overflow_y_scroll().bg(theme::c(theme::PAGE))
             .child(div().flex().flex_col().gap(theme::sp(1.))
-                .child(div().font_weight(gpui::FontWeight::MEDIUM).child("Mapping Browser"))
+                .child(div().font_weight(gpui::FontWeight::NORMAL).child("Mapping Browser"))
                 .child(div().text_size(px(theme::T_XS)).text_color(theme::c(if learning.is_some() { theme::FG } else { theme::FG_2 })).child(status)))
             .child(table)
             .children(details)
@@ -538,7 +539,7 @@ impl Timeline {
         self.midi_map_delete(&id, cx)
     }
 
-    /// A click on a row's Min or Max: a field in its place, the value selected, typed in the target's own words.
+    /// A double-click on a row's Min or Max: a field in its place, the value selected, typed in the target's own words.
     fn midi_type_end(&mut self, id: &str, key: &str, max: bool, window: &mut Window, cx: &mut Context<Self>) {
         let Some(doc) = self.doc.clone() else { return };
         let Some(m) = self.midimap.map.mappings.iter().find(|m| m.id == id).cloned() else { return };
@@ -546,7 +547,7 @@ impl Timeline {
         let (live, solo) = (HashMap::new(), BTreeSet::new());
         let none = |_: &str, _: &str, _: &str| None;
         let now = self.midi_view(&song, &live, &solo, None, &none).end_text(key, if max { m.max } else { m.min });
-        let f = cx.new(|cx| { let mut f = TextField::new(if max { "Max" } else { "Min" }, cx); f.digits = true; f.inline(theme::T_XS, theme::H_CTL_XS, false); f.set_text(now, cx); f.select_whole(cx); f });
+        let f = cx.new(|cx| { let mut f = TextField::new(if max { "Max" } else { "Min" }, cx); f.digits = true; f.inline(theme::T_XS, theme::H_CTL_XS); f.set_text(now, cx); f.select_whole(cx); f });
         let (id2, key2) = (id.to_string(), key.to_string());
         self._subs.push(cx.subscribe(&f, move |this: &mut Self, _, ev: &FieldEvent, cx| {
             match ev {

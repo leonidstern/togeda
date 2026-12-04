@@ -3,7 +3,7 @@ export function Ended({ text }: { text: string }) {
   return (
     <div className="h-full grid place-items-center bg-page text-fg px-6">
       <div className="max-w-[420px] flex flex-col gap-3 text-center">
-        <b className="font-medium text-title">Togeda</b>
+        <b className="text-title">Togeda</b>
         <p id="review-ended" className="m-0 text-fg-2 leading-[1.4]">{text}</p>
       </div>
     </div>

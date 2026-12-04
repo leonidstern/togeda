@@ -466,6 +466,18 @@ impl Client {
         .await
     }
 
+    /// Cue Out: the output pair for the cue bus (0 off) and where previews and the Click go; the app answers
+    /// `nativeOut` (its `cue_pair` says whether the device took the pair).
+    pub async fn native_cue(&self, pair: u32, preview: bool, click: bool) -> Result<NativeOutInfo> {
+        let mut rx = self.events();
+        self.send(&ClientMsg::NativeCue { pair, preview, click })?;
+        Client::wait_for(&mut rx, "nativeCue", REQUEST_TIMEOUT, |m| match m {
+            ServerMsg::NativeOut { out } => Some(out.clone()),
+            _ => None,
+        })
+        .await
+    }
+
     /// The song hand-off: `bytes` is an ESN1 snapshot (web/src/arrange/snapshot.ts; the Rust side that writes
     /// them comes later), `sources` maps its engine source ids to a file's SHA-256 (or a warp render's key),
     /// `links` which track's plug-in chain each engine link is, `renders` how warped clips' renders are made.

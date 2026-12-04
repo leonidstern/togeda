@@ -91,6 +91,10 @@ pub trait FrameSource: Send {
     /// The frame on screen at `t` seconds into the picture (clamped). Sequential calls (t, t + 1 frame, ...) are the
     /// cheap case; a jump costs a seek.
     fn frame_at(&mut self, t: f64) -> Result<Frame>;
+    /// A small picture of the frame near `t` (at most `tolerance` seconds off) at exactly `w` x `h` pixels, as BGRA
+    /// bytes (opaque, `w * h * 4`), when the platform makes one cheaper than `frame_at` and a shrink (the filmstrip's
+    /// tiles). None: use `frame_at`.
+    fn thumb_at(&mut self, _t: f64, _tolerance: f64, _w: u32, _h: u32) -> Option<Vec<u8>> { None }
 }
 
 /// The platform's real source for a file: AVFoundation on macOS, nothing elsewhere (use `FakeSource` in tests).

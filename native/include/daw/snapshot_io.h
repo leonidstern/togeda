@@ -32,6 +32,9 @@
 //             a controller change for the track's instrument (CC, channel pressure, pitch bend)
 //  14 side    u32 i, i32 from                          track i's plug-ins hear track `from` (its audio before
 //                                                      its plug-ins) as their sidechain (user devices)
+//  15 cue     u32 i, u8 only                           track i's cue (pre-listen) is on: its audio before its
+//                                                      fader goes to the cue bus; only 1: heard on the cue alone
+//  16 cuebus  f32 gain                                 the cue bus's volume (linear); written only with cue records
 //
 // Sources, seq and streams are the shell's to set.
 #pragma once

@@ -50,7 +50,7 @@ pub fn apply(old: &Old, prefs: &mut dyn Prefs, paths: &HashMap<String, PathBuf>)
         .map(|v| crate::collections::Collections::from_json(&v).to_json()));
     put("fadePresets", old.json("togeda.fades").or_else(|| old.account("togedaFades"))
         .map(|v| json!(crate::fade_dialog::presets_from_web(&v))).filter(|v| v.as_array().is_some_and(|a| !a.is_empty())));
-    for (from, to) in [("daw.infoHelp", "infoHelp"), ("togeda.launcher", "launcher"), ("daw.stopReturn", "stopReturn"), ("daw.overview", "overview"),
+    for (from, to) in [("daw.infoHelp", "infoHelp"), ("daw.stopReturn", "stopReturn"), ("daw.overview", "overview"),
         ("togeda.autoFollows", "autoFollows"), ("togeda.inputMonitor", "inputMonitor"), ("daw-plugin-sleep", "sleepSilent"),
         ("daw.detailHidden", "detailHidden"), ("daw.previewOn", "previewOn")] {
         put(to, flag(old.get(from)).map(Value::Bool));

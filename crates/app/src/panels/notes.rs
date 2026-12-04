@@ -238,7 +238,7 @@ impl Render for NotesEditor {
             .capture_any_mouse_down(cx.listener(|this, _, _, cx| this.end_all(cx)))
             .child(div().id("notes").relative().flex_1().min_h_0().py(theme::sp(1.)).overflow_y_scroll()
                 // Lighter panels P-f (Leo 2026-12-03): fill-3 with no frame at rest, the accent ring while typed in.
-                .rounded(px(theme::R2)).bg(theme::c(theme::FILL_3)).border_1().border_color(if focused { theme::c(theme::ACCENT) } else { crate::kit::groove::clear() })
+                .rounded(px(theme::R2)).bg(theme::c(theme::FILL_3)).border_1().border_color(if focused { theme::c(theme::ACCENT) } else { crate::kit::line::clear() })
                 .text_size(px(theme::T_BASE)).cursor_text()
                 // A click under the last line puts the caret at its end.
                 .on_click(cx.listener(move |this, _, window, cx| {
@@ -253,7 +253,7 @@ impl Render for NotesEditor {
                 .children(rows)
                 .when(empty, |d| d.child(div().absolute().top_0().left_0().right_0().px(theme::sp(2.)).py(theme::sp(2.5)).text_color(theme::c(theme::FG_3)).child(HINT)))
                 .scroll_bar(format!("notes-{}", cx.entity_id()))) // its own scroll per window
-            .child(div().flex_none().text_size(px(theme::T_SM)).text_color(theme::c(theme::FG_2))
+            .child(div().flex_none().text_size(px(theme::T_XS)).text_color(theme::c(theme::FG_2))
                 .child("Everyone in the project sees this as you type. Stems exports put it in Session info.txt."))
     }
 }

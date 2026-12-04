@@ -378,6 +378,36 @@ fn walk<'a>(nodes: &'a V, parent: Option<String>, depth: u32, out: &mut Vec<Walk
     }
 }
 
+/// The plug-in settings (`sh`) the song's tracks, returns and Main name, read from the track tree alone: what
+/// `read_song` would give in `fx[].state_hash`, without reading clips, automation and the rest (opening a big project
+/// read it all just for these, Leo 2026-12-04 120 fps rec 2).
+pub(crate) fn slot_settings(doc: &loro::LoroDoc) -> std::collections::BTreeSet<String> {
+    let tree = doc.get_tree("structure").get_value_with_meta();
+    let meta = doc.get_map("meta").get_value();
+    let master = or_str(mget(&meta, "masterId"));
+    let mut walked = vec![];
+    walk(&tree, None, 0, &mut walked);
+    let kind = |w: &Walked| text(mget(w.n, "meta").and_then(|d| mget(d, "kind")));
+    let mut out = std::collections::BTreeSet::new();
+    let mut take = |n: &V| {
+        let d = mget(n, "meta").cloned().unwrap_or(V::Null);
+        out.extend(read_fx(&d).into_iter().filter_map(|s| s.state_hash));
+    };
+    for w in walked.iter().filter(|w| kind(w).as_deref() == Some("audio")) { take(w.n); }
+    for w in walked.iter().filter(|w| kind(w).as_deref() == Some("return")).take(MAX_RETURNS) { take(w.n); }
+    if let Some(m) = master {
+        fn all<'a>(nodes: &'a V, out: &mut Vec<&'a V>) {
+            if let V::List(l) = nodes { for n in l.iter() { out.push(n); if let Some(c) = mget(n, "children") { all(c, out); } } }
+        }
+        let mut nodes = vec![];
+        all(&tree, &mut nodes);
+        let hit = nodes.iter().copied().find(|n| text(mget(n, "id")).as_deref() == Some(m.as_str()))
+            .or_else(|| nodes.iter().copied().find(|n| or_str(mget(n, "meta").and_then(|d| mget(d, "id"))).as_deref() == Some(m.as_str())));
+        if let Some(n) = hit { take(n); }
+    }
+    out
+}
+
 fn read_node(n: &V, kind: &str, parent: Option<String>, depth: u32, ctx: &Ctx) -> Track {
     let empty = V::Null;
     let d = mget(n, "meta").unwrap_or(&empty);
@@ -690,7 +720,14 @@ pub struct Inputs<'a> {
     pub plugins: BTreeMap<String, usize>,
 }
 
-pub fn read_song(inp: Inputs) -> Song { read_song_with(inp, None) }
+pub fn read_song(inp: Inputs) -> Song { count_whole(); read_song_with(inp, None) }
+
+thread_local! { static WHOLE_READS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) }; }
+/// A whole song read on this thread (`whole_reads`).
+pub(crate) fn count_whole() { WHOLE_READS.with(|c| c.set(c.get() + 1)); }
+/// How many times this thread read a whole song (not only what changed): tests check that an edit or an open that
+/// shouldn't read the project again doesn't.
+pub fn whole_reads() -> usize { WHOLE_READS.with(std::cell::Cell::get) }
 
 /// `read_song`, reading only what changed since `cache` was filled (`None`, or an empty cache: everything).
 /// The doc must have nothing pending: events (and so `Dirty`) come at a commit.

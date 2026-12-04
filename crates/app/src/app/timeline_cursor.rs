@@ -14,7 +14,7 @@ impl Timeline {
         if self.hand_ready(m) { return C::OpenHand; } // Space, Cmd+Option or Control+Option: a press grabs the view
         let alt = m.alt;
         if self.launch_at(x, y, cx).is_some() { return C::PointingHand; }
-        if self.height_words(y).is_some() { return C::ResizeUpDown; }
+        if self.height_words(x, y, cx).is_some() { return C::ResizeUpDown; }
         if self.in_picture(y) { return if x >= self.view.lanes_x() { C::PointingHand } else { C::Arrow }; }
         if self.in_tempo(y) || self.in_notes(y) { return C::Arrow; }
         if y < RULER_H {
@@ -29,9 +29,10 @@ impl Timeline {
                     crate::looping::Grab::New { .. } => C::PointingHand,
                 };
             }
+            if self.ruler_mark_at(x, y, cx).is_some() { return C::ResizeLeftRight; } // a flag or the playhead's triangle
             return C::ResizeUpDown; // the bar numbers: drag down or up to zoom, sideways to scroll
         }
-        if self.in_main(y) { return C::Arrow; }
+        if self.in_pin(y) { return C::Arrow; }
         let Some(slot) = self.slot_at(y) else { return C::Arrow };
         if x < HEADER_W {
             let row = slot.track();
@@ -56,6 +57,7 @@ impl Timeline {
     /// While a drag runs, its own cursor wherever the pointer goes.
     fn drag_cursor(&self) -> Option<C> {
         if self.tb.nav.grab.is_some() { return Some(C::ClosedHand); }
+        if self.tb.nav.head { return Some(C::ResizeLeftRight); }
         if self.tb.nav.ruler.is_some() { return Some(C::ResizeUpDown); }
         if self.height_drag.is_some() || self.knob.is_some() { return Some(C::ResizeUpDown); }
         if self.reorder.is_some() || self.launch_drag.is_some() || self.lane_drag.is_some() { return Some(C::ClosedHand); }

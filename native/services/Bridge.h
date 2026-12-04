@@ -341,6 +341,7 @@ private:
     std::vector<std::string> lowLatencyNative(const Session& s);
     void nativeOff();
     nlohmann::json nativeOutJson() const;
+    void nativeCue(const nlohmann::json& msg);
     void flushNative();
     // The output went away or came back, or the Mac slept or woke (NativeOut::Event, recs 24): main thread.
     void nativeOutEvent(int event, int generation);

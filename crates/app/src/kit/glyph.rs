@@ -70,13 +70,13 @@ pub fn ellipsize(s: &str, room: f32, mut width: impl FnMut(&str) -> f32) -> Stri
     chars[..lo].iter().collect::<String>().trim_end().to_string() + "\u{2026}"
 }
 
-/// Words written bottom to top in `b`, one column per line from the left, `size` px, `medium` weight, in `color`. The
+/// Words written bottom to top in `b`, one column per line from the left, `size` px, Regular, in `color`. The
 /// lines start at the bottom of the box.
-pub fn paint_vertical(window: &mut Window, cx: &mut App, b: Bounds<Pixels>, lines: &[String], size: f32, lead: f32, medium: bool, color: Hsla) {
+pub fn paint_vertical(window: &mut Window, cx: &mut App, b: Bounds<Pixels>, lines: &[String], size: f32, lead: f32, color: Hsla) {
     if lines.is_empty() { return; }
     let (w, h) = (f32::from(b.size.width), f32::from(b.size.height));
     let family = esc(&format!("{}, sans-serif", theme::font_family())); // Inter, served to GPUI's SVG text by icon::Assets
-    let weight = if medium { 500 } else { 400 };
+    let weight = 400; // one weight (Leo 2026-12-04, "no bold")
     let mut texts = String::new();
     for (i, l) in lines.iter().enumerate() {
         // Each column's baseline sits a little right of the middle of its line, as text in a 16 px line does.

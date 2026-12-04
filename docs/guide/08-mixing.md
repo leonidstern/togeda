@@ -18,6 +18,15 @@ it folds into compact boxes. In Arrangement View, each track header has the
 same number, **S**, volume and pan boxes, and lists the track's plug-ins
 under its name. See [Inserts](05-arrangement.md#inserts).
 
+**See what a MIDI track plays.** A MIDI track's strip shows its instrument
+where an audio track has **In**, or **+ Instrument** when it has none yet.
+Under **Out** is its MIDI channel (**Ch**). Where an audio track shows its
+peak and volume, it shows the last note heard, name over velocity, and its
+meter is the notes' level, from 1 to 127, in the track's color.
+
+Main's strip has **Mono**, **Bypass** and the solo/cue switch at its top,
+and its Cue volume knob where a track has pan (see [Cue](#cue)).
+
 **Every control works the same way.**
 
 - Drag up or down. Hold **Shift** or **Cmd** for fine steps.
@@ -78,7 +87,37 @@ and Main's plug-ins under its name. Next to its volume:
 Mono and Bypass change only what you hear. Nobody else in the project hears
 them, and exports ignore them.
 
-![Main with Mono, Bypass and loudness](images/main-checks.png)
+![Main with Mono, Bypass, the solo/cue switch and loudness](images/main-checks.png)
+
+## Cue
+
+**Check a track in your headphones while the room hears the mix.** Cue works
+as in Ableton Live. Switch **solo** to **cue** on Main, and each track's
+**S** turns into a headphone. A cued track plays on **Cue Out**, a second
+pair of outputs on your interface, after its plug-ins and before its fader
+(PFL). Main doesn't change, so the speakers keep playing the mix.
+
+To cue a track:
+
+1. In the Audio menu's **Output** tab, set **Cue Out** to an output pair of
+   your interface, such as **3/4**. Plug your headphones into that pair.
+2. Click **cue** on Main's **solo/cue** switch: it's under **Bypass**, on
+   Main's strip in Session View and in Main's header in Arrangement View.
+3. Click a track's headphone. **Cmd**-click cues only that track.
+   **Option**-click cues every track, or none.
+
+To set how loud Cue Out plays, drag the Cue knob on Main's strip in
+Session View, where a track has pan. The meter next to it shows what Cue Out plays.
+Double-click or **Option**-click it for 0 dB.
+
+- Cue is yours only, like solo. Nobody else in the project hears it.
+- Exports, prints, takes and Main's meters never include Cue Out.
+- The switch and the cue volume are kept on this Mac.
+- With **Cue Out** off, cueing a track does nothing you can hear.
+
+![The mixer in Cue mode: the Vocals cued, Main's switch on cue](images/cue-mixer.png)
+
+![Main's strip in Cue mode: the solo/cue switch and the Cue volume](images/cue-main.png)
 
 ## Automation
 
@@ -175,9 +214,11 @@ lanes play.
 
 **One reverb for the whole band.** **+ Return** after the last column in
 Session View, or **Cmd+Option+R**, adds a return track, up to four (A to D).
-Each track then has a send knob for each return. The letter under a knob
+Each track then has a send knob for each return, up to three to a row. The letter under a knob
 switches that send pre-fader (lit) or post-fader. Put a reverb or delay on the return through [the Togeda
-app](03-togeda-app.md). New projects start with no returns.
+app](03-togeda-app.md). New projects start with no returns. With four, **+ Return** goes away.
+
+![Session View with four returns: two rows of send knobs on each strip](images/session-sends.png)
 
 ## Routing
 
@@ -334,13 +375,17 @@ settings the same way.
 
 #### Surf sounds
 
-**Hear every sound while it plays.** Under each plug-in card's title, the
-sound line steps through the plug-in's sounds and plays each one at once, with
-no gap, while the project plays. Only you hear them until you keep one.
+**Hear every sound while it plays.** The sound's name sits in each plug-in
+card's title bar, under the plug-in's name. It steps through the plug-in's
+sounds and plays each one at once, with no gap, while the project plays. Only
+you hear them until you keep one. While you surf, the sound line opens under
+the title with **Keep** and **Back**.
 
 ![Surfing a plug-in's sounds](images/surf-list.png)
 
 - **‹** and **›** play the previous and next sound. The name opens the list.
+  On a narrow card the title keeps one line: the sound, **Previous Sound**,
+  **Next Sound** and **Swap…** are in its **···** and right-click menus.
 - The list shows **Its Presets** (the plug-in's own presets and preset files,
   FabFilter's, Valhalla's, SSL's, Eventide's and UADx's own files included)
   and **Mine** (your presets for it). Omnisphere, Keyscape and Trilian in the
@@ -557,6 +602,11 @@ render will drop later versions.
 **approx.** in the title bar means the picture is a sketch from the plug-in's
 settings.
 
+**One line says what's wrong.** When a plug-in is loading, stopped working or
+isn't on this Mac, the card says so where its preset line goes, so no card
+grows. When something holds every card at once (the audio engine didn't
+start, or safe mode), one note at the start of the chain says it.
+
 To choose for yourself, pick **Configure…** in a card's **…** menu:
 
 - **Picture**: **Automatic** (what Togeda found), **No picture**, or any of
@@ -604,21 +654,46 @@ plays dry.
 
 **Every plug-in, one clear card.** A plug-in's card lays its controls out on a
 grid, the same way for a three-knob gate and a synth with a thousand
-parameters. Only Togeda's own controls go on it: knobs, large knobs, switches,
-menus, value fields, meters, XY pads, the plug-in's picture and a kit's pads.
-So every card looks like Togeda, whoever made it.
+parameters. Only Togeda's own controls go on it: rows, blocks, knobs, large
+knobs, switches, menus, value fields, meters, XY pads, the plug-in's picture
+and a kit's pads. So every card looks like Togeda, whoever made it.
 
 ![An EQ's card in Auto](images/card-auto.png)
 
-- The grid's square is one knob, and a card is three squares tall and one to
+- The grid's square is one knob, and a look is three squares tall and one to
   six wide. Controls snap to a quarter square.
-- **Auto** builds the card from what the plug-in says about its parameters.
-  Names that start alike ("Band 2 …", "Env …") make a group with a heading.
-  Two steps make a switch, three a two-way switch, up to 16 a menu, the rest
-  knobs. An EQ shows its curve with the picked band's knobs under it. A device
-  uses its own groups.
-- More than fits goes on pages: **‹** and **›** on the page line step through
-  them, and its name lists them.
+- **Auto** builds the card from what the plug-in says about its parameters, in
+  **blocks**: names that start alike ("Band 2 …", "Env …") make a block with
+  that title, and every parameter is a **row** in it, its name on the left
+  and its value on the right edge. Blocks stack in columns and the last one
+  in each column reaches the card's foot, so a taller Detail View shows more
+  rows. A device uses its own groups.
+- An EQ, compressor, reverb or other plug-in Togeda can draw gets its
+  picture in a block of its own, drawn in the track's color on black, with
+  the knobs it wants as rows under it. Readouts sit in the picture's top-left corner.
+- Three steps of grey keep it readable: the card, its blocks a step darker,
+  and black wells for rows and pictures. Values and knobs are white and grey;
+  a value turns blue only while you hold it.
+
+**Values you drag, as in Live.** Every value on a card works the same way.
+
+- Drag a value up or down to change it. Hold **Shift** to drag finely.
+- Double-click it, or **Option**-click it, for its default.
+- Click a value, then press the arrow keys to step it.
+- A row fills to its value, so you read levels at a glance. Pan and ranges
+  across zero, such as Gain, fill from the middle.
+- A value an automation lane plays, or a macro or device turns, is in the
+  track's color, so you see what moves by itself.
+- A row with two steps switches on a click. Three or four short choices show
+  side by side: click one. A row with more steps opens a menu of them.
+- A block's mode sits in its title line, on the right: click it for the
+  choices. A block of switches is a column of buttons, two to a line.
+- **A** and **B** in a card's title compare two settings. Click **B** to try
+  a copy you can change, then switch back and forth; each switch is one Undo
+  step. On a narrow card, use **Compare** in its **···** menu.
+- More than fits goes on pages. When their names fit, each page is a tab:
+  click one. Otherwise **‹** and **›** on the page line step through them, and
+  its name lists them.
 - On a big plug-in, the magnifier in the title bar searches every parameter.
   Matches show as values you drag up or down. Click the ring by one to pin it
   to the card. **Esc** closes the search.
@@ -627,6 +702,80 @@ So every card looks like Togeda, whoever made it.
 
 A card shows the first look it finds: yours, then the one a device brings in
 its file, then Auto. Pins stay on top of any look.
+
+**Small plug-ins, big knobs.** A plug-in with up to six knobs and nothing else
+gets big knobs across its card, as Live's small devices do: up to three side
+by side, four to six in two columns, each value under its knob.
+
+**What Claude changed, at a glance.** A value Claude's newest ask set has a
+small white corner. Where it stood before shows as small marks: at the row's
+edges, or a tick outside a knob's ring. Click a row's marks to go back.
+
+**The controls you use come first.** In Auto, each card ranks its controls:
+your pins, then what Claude changed, then what a lane plays, then the ones you
+turn most, then the plug-in's own order. A big plug-in's first page is
+**Top**, and a narrow card shows the first five.
+
+- Togeda learns what you turn only on cards in Auto, and only on this Mac.
+- The order is made when a track's chain opens and stays while it's open, so
+  a control you can see never moves.
+- **Forget What I Use** in the card's **···** menu starts that plug-in over.
+
+**A view for what you're doing.** The column on the chain's left edge
+switches every card at once:
+
+- **Regular**: the cards as they are.
+- **Compact**: every card one column, the first five of its ranking. The rest
+  is a search away (**Search Parameters…** in the **···** menu).
+- **Mix**: the level controls and meters.
+- **Review**: only what Claude's newest ask changed. The plug-ins it didn't
+  touch are counted at the end. On a track Claude's newest ask didn't
+  change, Review is dimmed and the cards show as Regular.
+
+**Long chains fit.** When you open a track whose chain is wider than the
+panel, the cards at the far end go narrow until it fits. A card you selected
+or a look of your own keeps its width. This happens only when the chain
+opens; after that it scrolls.
+
+**Instruments show notes in, sound out.** An instrument's card says **MIDI**
+in its head, with a dot that lights in the track's color with each note. Its
+meter on the right edge is one bar, the sound coming out. A small keyboard at
+the foot of the card lights the notes being played right now; hover it to
+read their names.
+
+**Big synths have tabs.** An instrument with many parameters gets a tab for
+each of its own groups, with **Macros** first. Five tabs show; **More** lists
+the rest. Each tab brings what helps on it: the notes being played on
+Macros, the filter curve on Filter, the envelope on Amp, the wave on Osc.
+
+**Small instruments are four cells.** An instrument you made with Claude
+shows its wave, its few knobs, how many voices it plays at once, and its
+glide as a number you drag. The keyboard at its foot lights the notes it
+plays.
+
+**MIDI devices show their notes.** A step sequencer shows its steps as a
+grid: each note where it plays, the playing step a lighter column. Tabs above
+switch what the grid shows: **Notes**, **Velocity**, **Chance** (how often a
+step plays) and **Length**. An arpeggiator shows its order and the notes
+it's holding. On the right edge a dot lights for each note, in place of
+the level meters.
+
+**Where notes become sound.** On a MIDI track the chain runs MIDI devices
+first, then the instrument, then effects. A thin **notes → sound** mark
+stands between the last MIDI device and the instrument. A MIDI device always
+stays ahead of it: drop one later in the chain and it goes back before the
+instrument.
+
+**Modulators show what they move.** A device that moves other knobs, such as
+an LFO or a sidechain ducker, draws its motion. Under the motion it names
+each target, like **→ Little Keys · Cutoff**. The knob it moves gets a ring
+in the track's color, so you can see the link from both ends.
+
+**Kits are pads.** A drum kit's card is its pads, 4 by 4. A pad lights in
+the track's color when it plays, and a muted pad's name goes grey. There's a
+tab for each page of 16 pads that holds sounds; **‹** and **›** reach the
+empty pages. Click a pad to pick it: beside the pads are its **M**, **S**,
+**Level**, and **Listen**, which plays the pad once so only you hear it.
 
 **Your looks, one click away.** Click **Look: …** in the card's foot for the
 Look menu. The same menu is **Look** in the card's **···** menu and when you
@@ -677,8 +826,8 @@ until you or Claude fill it.
 **Low latency, no surprises.** **Audio** in the info bar opens
 the Audio menu, in three tabs, as in Live, Logic and Bitwig:
 
-- **Output**: **Output Device**, **Engine Rate**, **Buffer Size** and the
-  latency they make, and the dropouts heard while playing. Dropouts while
+- **Output**: **Output Device**, **Cue Out**, **Engine Rate**, **Buffer
+  Size** and the latency they make, and the dropouts heard while playing. Dropouts while
   nothing plays don't count.
 - **Input**: the **Hardware Interface**, **Calibrate** and **Input
   Monitoring**.
@@ -689,6 +838,25 @@ The menu opens on the tab you used last. MIDI has its own menu, the socket
 icon next to it (see [MIDI controllers](10-midi-controllers.md)).
 
 ![The Audio menu's Output tab: the device, Engine Rate and Buffer Size](images/audio-menu.png)
+
+### Cue Out
+
+**Your headphones get their own mix.** **Cue Out** is a pair of outputs
+of your Output Device, such as **3/4** on your interface, for what you cue
+([Cue](#cue)). It starts **Off**. On an output with only two channels, like
+the Mac's speakers, it's off and says **needs a second output pair**.
+
+To send previews and the Click to your headphones only:
+
+1. Set **Cue Out** to a pair.
+2. Tick **Preview to Cue** for previews in My Library and sound surfing on a
+   plug-in card, and **Click to Cue** for the Click.
+
+They then play only on Cue Out, so the speakers keep the mix. With Cue Out
+off, they play on Main as before. Cue Out and the ticks are kept on this
+Mac.
+
+![The Audio menu's Output tab with Cue Out on 3/4, Preview to Cue ticked](images/audio-cue.png)
 
 ### Native playback (Togeda app)
 

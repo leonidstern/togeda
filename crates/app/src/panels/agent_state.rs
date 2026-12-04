@@ -8,7 +8,7 @@ use editor_core::agent_hold::{self, Busy, Cand, Held};
 use editor_core::agent_places::{edit_adds, edit_places, EditPlace};
 use editor_core::agent_say::group_runs;
 use gpui::Context;
-use project::edit::agent_edits::{what_is_left, AgentEdit};
+use project::edit::agent_edits::{params_left, what_is_left, AgentEdit};
 use project::Song;
 use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
@@ -40,7 +40,12 @@ pub struct AgentState {
     primed: bool,
     /// Where an agent's newest run changed things (its cursor): who, the tick, the track, when it came in (ms).
     cursor: Option<(String, f64, String, f64)>,
+    /// The plug-in values the newest ask set that still hold (slot key, parameter id → what it found), and what they
+    /// were read from: the cards' Claude mark and "was".
+    params: Option<(loro::Frontiers, Rc<ClaudeParams>)>,
 }
+
+pub type ClaudeParams = std::collections::HashMap<(String, String), Option<f64>>;
 
 pub fn now_ms() -> f64 { super::now_ms() }
 
@@ -169,6 +174,18 @@ impl Doc {
         self.agent.groups = Some((stamp, g.clone()));
         g
     }
+    /// The values the newest ask (one Chat message, not reverted) set on plug-ins that still hold, read again when the
+    /// project changed.
+    pub fn claude_params(&mut self) -> Rc<ClaudeParams> {
+        let f = self.edit.ed.doc.oplog_frontiers();
+        if let Some((s, p)) = &self.agent.params && *s == f { return p.clone(); }
+        let groups = self.agent_groups();
+        let newest = groups.iter().filter(|g| !g.reverted).max_by(|a, b| a.at.total_cmp(&b.at));
+        let p = Rc::new(newest.map(|g| params_left(&self.edit.ed.doc, &g.edits)).unwrap_or_default());
+        self.agent.params = Some((f, p.clone()));
+        p
+    }
+    pub fn claude_params_kept(&self) -> Rc<ClaudeParams> { self.agent.params.as_ref().map(|(_, p)| p.clone()).unwrap_or_default() }
     /// The messages as last read (the Chat draws these; `agent_groups` reads them before a frame).
     pub fn agent_groups_kept(&self) -> Rc<Vec<EditGroup>> { self.agent.groups.as_ref().map(|(_, g)| g.clone()).unwrap_or_default() }
     fn edit_adds_of(&mut self, e: &AgentEdit) -> (Vec<String>, Vec<String>) {
