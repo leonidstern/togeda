@@ -92,6 +92,10 @@ impl RenderOnce for Select {
         };
         let opener2 = opener.clone();
         let word: SharedString = match &self.prefix { Some(p) => format!("{p}: {label}").into(), None => label.clone() };
+        if crate::targets::recording() {
+            let names: Vec<String> = self.options.iter().map(|(_, l)| match &self.prefix { Some(p) => format!("{p}: {l}"), None => l.to_string() }).collect();
+            crate::targets::one_control(&names);
+        }
         let fh_btn = super::focus::handle(&self.id, window, cx);
         let el = super::said(div().id(self.id.clone()), self.info.clone(), &word);
         let el = if self.disabled { el } else { super::focus::control(el, &fh_btn, window, cx, None) };

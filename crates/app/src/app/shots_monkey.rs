@@ -160,6 +160,8 @@ impl Coverage {
 /// `clip:Bass 2|left` is `clip:*|left`, `lane:Keys|9.3` is `lane:*`, "Mute Bass" is "Mute *", "scene 12" is "scene #".
 pub fn pattern(name: &str, names: &[String]) -> String {
     let n = name.trim().trim_end_matches(" (grey)");
+    // A pop-up button named by the option it shows is one control whatever it shows.
+    if let Some(c) = crate::targets::same_control(n) { return c; }
     let n = match n.rsplit_once('#') { Some((a, k)) if k.chars().all(|c| c.is_ascii_digit()) && !k.is_empty() => a, _ => n };
     for p in ["clip:", "lane:", "track:", "take:", "bar:"] {
         if let Some(rest) = n.strip_prefix(p) {

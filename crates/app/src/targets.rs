@@ -64,6 +64,22 @@ pub fn uncovered() -> Vec<Target> {
     }).map(|(_, t)| t).collect()
 }
 
+thread_local! {
+    /// A pop-up button's names: it is named by the option it shows ("Snap: Narrow"), so each option's name is the same
+    /// control for coverage (`same_control`). First drawn wins.
+    static ALIASES: RefCell<std::collections::HashMap<String, String>> = RefCell::new(std::collections::HashMap::new());
+}
+
+/// Notes that `names` are one control's (a pop-up button's options), while recording.
+pub fn one_control(names: &[String]) {
+    if !recording() || names.len() < 2 { return; }
+    let canon = format!("⟨{}⟩", names.join(" / "));
+    ALIASES.with(|a| { let mut a = a.borrow_mut(); for n in names { a.entry(n.clone()).or_insert_with(|| canon.clone()); } });
+}
+
+/// The control `name` is, for coverage: a pop-up button's options are one.
+pub fn same_control(name: &str) -> Option<String> { ALIASES.with(|a| a.borrow().get(name).cloned()) }
+
 /// Whether a panel covers `t`'s middle (for parts drawn under every panel, the timeline's).
 pub fn covered(t: &Target) -> bool {
     let (cx, cy) = t.center();

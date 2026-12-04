@@ -1511,7 +1511,7 @@ impl Shell {
             ("undo_steps", tl.doc.as_ref().map_or(0, |d| d.read(cx).edit.ed.undo.steps().0.len()).to_string()),
             ("undo_held", tl.doc.as_ref().map_or("no", |d| if d.read(cx).edit.ed.undo.holding() { "yes" } else { "no" }).to_string()),
             // A floating tool open over the timeline: Render with Plug-in, Quantize Audio, Strip Silence.
-            ("panel", if tl.process_shown() { "render with plug-in" } else if tl.quant.is_some() { "quantize audio" } else if tl.strip.is_some() { "strip silence" } else { "" }.to_string()),
+            ("panel", if tl.process_shown() { "render with plug-in" } else if tl.quant.is_some() { "quantize audio" } else if tl.strip.is_some() { "strip silence" } else if tl.ask.is_some() { "ask" } else if tl.fades.is_some() { "fades" } else { "" }.to_string()),
         ];
         if let Some(doc) = &self.doc {
             let d = doc.read(cx);
