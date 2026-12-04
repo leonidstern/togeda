@@ -172,8 +172,8 @@ impl Timeline {
         let key = match hit { Some(Hit::Vol) => Some("vol"), Some(Hit::Pan) => Some("pan"), Some(Hit::Mute) => Some("mute"), Some(Hit::Solo) => Some("solo"), _ => None };
         if let Some(k) = key.filter(|_| self.midimap.map.on) { return self.midi_map_pick(&format!("{k}:{id}"), cx); }
         match hit {
-            Some(Hit::Vol) => { self.box_down(&id, false, y, dbl, alt, cx); true }
-            Some(Hit::Pan) => { self.box_down(&id, true, y, dbl, alt, cx); true }
+            Some(Hit::Vol) => { self.box_down(&id, false, x, y, dbl, alt, cx); true }
+            Some(Hit::Pan) => { self.box_down(&id, true, x, y, dbl, alt, cx); true }
             Some(Hit::Arm) => { self.arm_track(&id, cx); true }
             Some(Hit::Chat) => { self.chat_for(&id, cx); true }
             Some(Hit::Mute) => { self.mute_track(&id, alt, cx); true }
@@ -421,7 +421,7 @@ impl Timeline {
                 .capture_any_mouse_down(cx.listener(|this, ev: &gpui::MouseDownEvent, window, cx| {
                     if ev.click_count < 2 { return; }
                     let Some(b) = this.box_typing.take() else { return };
-                    this.box_down(&b.track, b.pan, 0.0, true, false, cx);
+                    this.box_down(&b.track, b.pan, 0.0, 0.0, true, false, cx);
                     cx.stop_propagation();
                     window.focus(&this.focus, cx);
                     cx.notify();

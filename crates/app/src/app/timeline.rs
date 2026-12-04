@@ -671,7 +671,7 @@ impl Timeline {
     }
     /// A press on a volume or pan box ("0.0", "C") of track `id` (Main's `MAIN_ID`): a drag scrubs it, a click types a
     /// value, a double-click or Option-click resets it (0 dB, center). One Undo step each (ScrubField).
-    pub(super) fn box_down(&mut self, id: &str, pan: bool, y: f32, dbl: bool, alt: bool, cx: &mut Context<Self>) {
+    pub(super) fn box_down(&mut self, id: &str, pan: bool, x: f32, y: f32, dbl: bool, alt: bool, cx: &mut Context<Self>) {
         let Some(doc) = self.doc.clone() else { return };
         if dbl || alt {
             self.box_typing = None;
@@ -681,12 +681,14 @@ impl Timeline {
         let song = doc.read(cx).song.clone();
         let m = self.mix.read(cx);
         let v0 = if pan { m.pan(&song, id) } else { m.volume(&song, id) };
-        self.knob = Some(KnobDrag { id: id.to_string(), pan, v0, y0: y, moved: false });
+        self.knob = Some(KnobDrag { id: id.to_string(), pan, v0, x0: x, y0: y, moved: false });
     }
     fn knob_key(k: &KnobDrag) -> String { if k.pan { format!("pan:{}", k.id) } else { k.id.clone() } }
-    fn knob_move(&mut self, y: f32, fine: bool, cx: &mut Context<Self>) {
+    fn knob_move(&mut self, x: f32, y: f32, fine: bool, cx: &mut Context<Self>) {
         let Some(k) = self.knob.as_mut() else { return };
-        if !k.moved && (y - k.y0).abs() < 3.0 { return; } // a click types instead
+        // A click types instead; a drag any way is a drag (only up and down change the value), so a sideways one never
+        // opens the box, which took the keys and Cmd+Z after it (monkey 2026-12-04).
+        if !k.moved && crate::mixer::values::knob_still(x - k.x0, y - k.y0) { return; }
         k.moved = true;
         let k = k.clone();
         let v = crate::mixer::values::scrub(k.pan, k.v0, (k.y0 - y) as f64, fine);
@@ -706,7 +708,8 @@ impl Timeline {
         // While Touch or Latch records, the move is automation's and the static value stays.
         let song = doc.read(cx).song.clone();
         let rec = self.mix.update(cx, |m, _| m.auto_drop(&song, &key));
-        if let Some(v) = v.filter(|_| rec.is_none()) {
+        // A drag that ends where it started (sideways) writes nothing: no Undo step for no change.
+        if let Some(v) = v.filter(|v| rec.is_none() && *v != k.v0) {
             if k.pan { mixer::write_pan(&doc, &k.id, v, cx) } else { mixer::write_volume(&doc, &k.id, v, cx) }
         }
         if rec != Some(lanes::record::AutoMode::Latch) { self.mix.update(cx, |m, cx| m.set_live(&key, None, cx)); } // Latch holds it until Stop
@@ -2132,11 +2135,6 @@ impl Render for Timeline {
                             if let Some(Some(w)) = this.lane_call(cx, |l, e, _, _| l.drag_words(e)) { crate::info::drag(cx, &w); }
                             cx.notify();
                         }
-                        if this.knob.is_some() && ev.pressed_button == Some(MouseButton::Left) {
-                            let (_, oy, _, _) = this.area.get();
-                            this.knob_move(f32::from(ev.position.y) - oy, ev.modifiers.shift, cx);
-                            cx.notify();
-                        }
                         if this.take_edit.is_some() && ev.pressed_button == Some(MouseButton::Left) {
                             this.take_edit_move(lx, ly, ev.modifiers.platform, ev.modifiers.alt);
                             cx.notify();
@@ -2286,6 +2284,29 @@ impl Render for Timeline {
             .children(self.head_naming_element())
             .children(self.box_typing_element(cx))
             .children(self.file_drop_element())
+            .children(self.knob_follow(cx))
+    }
+}
+
+impl Timeline {
+    /// While a volume or pan box is held, the pointer anywhere in the window drags it, as a held knob does in Pro Tools
+    /// and Live: the timeline's own move listener sees only moves over it, and a drag that went over something else
+    /// (or something drawn over it) kept no move, so the release counted as a click and opened the box for typing
+    /// (monkey 2026-12-04).
+    fn knob_follow(&self, cx: &mut Context<Self>) -> Option<gpui::AnyElement> {
+        self.knob.as_ref()?;
+        let me = cx.entity().downgrade();
+        Some(canvas(|_, _, _| (), move |_, _, window, _| {
+            let m = me.clone();
+            window.on_mouse_event(move |ev: &MouseMoveEvent, phase, _, cx| {
+                if phase != gpui::DispatchPhase::Capture || ev.pressed_button != Some(MouseButton::Left) { return; }
+                m.update(cx, |t, cx| {
+                    let (ox, oy, _, _) = t.area.get();
+                    t.knob_move(f32::from(ev.position.x) - ox, f32::from(ev.position.y) - oy, ev.modifiers.shift, cx);
+                    cx.notify();
+                }).ok();
+            });
+        }).absolute().size_0().into_any_element())
     }
 }
 

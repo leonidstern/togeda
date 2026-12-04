@@ -587,6 +587,10 @@ a press cancels a leftover drag; scenarios/session-drag-let-go-outside.test).
 Its "Esc doesn't cancel a drag" failures were the harness's: behind Session View `shots` still offered the timeline's
 clips by name, so a held "clip edge" was a press on Solo Safe or a send's pre-fader switch (fixed: the timeline's parts
 are targets only while it is in front; Esc mid-drag itself holds, scenarios/esc-mid-drag.test).
+And Undo after a section rename "came back wrong": a drag on a volume or pan box saw only moves over the timeline, so
+one that went sideways or over something else counted as a click, opened the box for typing and that box took Cmd+Z
+(fixed: a held box follows the pointer anywhere, any 3-point move is a drag, an unchanged value writes no step;
+`a_sideways_drag_on_a_volume_box_is_a_drag_not_a_click`, scenarios/knob-drag-sideways.test).
 
 ### Workflow scripts
 
