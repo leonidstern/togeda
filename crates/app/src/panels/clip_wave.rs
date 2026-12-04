@@ -43,6 +43,10 @@ enum Kind { Pt(usize), Line, Fade(bool), Curve(bool, f64) }
 #[derive(Clone, Copy, Debug)]
 struct Grab { kind: Kind, x0: f32, y0: f32, moved: bool, gain0: f64 }
 
+/// What a press in the waveform took hold of, so the Clip View's row shows that task (pick 9).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum WaveTook { Gain, Warp }
+
 pub struct WavePane {
     /// A gain or fade gesture in progress and what it has so far (the clip's own until it ends).
     grab: Option<Grab>,
@@ -83,6 +87,8 @@ pub struct WavePane {
 
 /// What a gesture needs of the clip, read once.
 struct Ctx { clip: Arc<Clip>, rate: f64, bpm: f64, src: f64 }
+
+impl gpui::EventEmitter<WaveTook> for WavePane {}
 
 impl WavePane {
     pub fn new(doc: Entity<Doc>, cx: &mut Context<Self>) -> Self {
@@ -354,6 +360,7 @@ impl WavePane {
                 self.grab = Some(Grab { kind, x0: x, y0: y, moved: false, gain0: c.clip.gain_db });
                 self.gbase = Some((c.clip.gain_db, c.clip.gp.clone()));
                 if !matches!(kind, Kind::Pt(_)) { self.pt = None; }
+                cx.emit(WaveTook::Gain);
             }
             return cx.notify();
         }
@@ -385,6 +392,7 @@ impl WavePane {
                 self.picked = Some(c.clip.wm[i].f);
                 self.drag = Some(Drag { i, beat: c.clip.wm[i].b, x0: x, moved: false, slide: ev.modifiers.shift });
                 self.base = Some(c.clip.wm.clone());
+                cx.emit(WaveTook::Warp);
             }
         } else if let Some(f) = (ev.click_count < 2).then(|| self.hit_under(&c, &g, &map, x)).flatten() {
             // Live's grey marker on a hit: a press on it makes a warp marker there, and the drag moves it.
@@ -689,12 +697,13 @@ fn paint(f: &Frame, b: Bounds<Pixels>, window: &mut Window, cx: &mut gpui::App) 
         toggle::text(window, cx, &bar.to_string(), ox + x.round() + 4.0, oy + 5.0, theme::T_XS, theme::c(theme::FG_2), TextAlign::Left, false);
     }
     let (top, bottom) = (RULER + 4.0, h - 4.0);
-    quad(window, 0.0, RULER, w, h - RULER, gpui::Hsla { a: 0.85, ..col });
+    // The near-black well with the waveform in the track's color as its ink (roll pick 3, the cards' well).
+    quad(window, 0.0, RULER, w, h - RULER, theme::c(theme::WELL));
     // Beat lines, once they are at least a few px apart.
     if g.ppb() >= 12.0 {
         let mut beat = g.b0.ceil();
         while g.x_of_beat(beat) < w {
-            quad(window, g.x_of_beat(beat), RULER, 1.0, h - RULER, gpui::Hsla { a: 0.12, ..ink });
+            quad(window, g.x_of_beat(beat), RULER, 1.0, h - RULER, theme::ca(theme::WHITE, 0.05));
             beat += 1.0;
         }
     }
@@ -742,11 +751,11 @@ fn paint(f: &Frame, b: Bounds<Pixels>, window: &mut Window, cx: &mut gpui::App) 
                 for k in 1..n { pb.line_to(gpui::point(px(ox + cols[k].0), px(oy + edge(k, true)))); }
                 for k in (0..n).rev() { pb.line_to(gpui::point(px(ox + cols[k].0), px(oy + edge(k, false)))); }
                 pb.close();
-                if let Ok(p) = pb.build() { window.paint_path(p, gpui::Hsla { a: 0.85, ..ink }); }
+                if let Ok(p) = pb.build() { window.paint_path(p, gpui::Hsla { a: 0.85, ..col }); }
             }
         }
         // Peaks still loading (or no audio): the clip's color as it is, with the words, as the web drew it.
-        None => toggle::text(window, cx, if f.clip.blob.is_some() { "Loading audio…" } else { "No audio" }, ox + w * 0.5, oy + mid - 6.0, theme::T_SM, ink, TextAlign::Center, false),
+        None => toggle::text(window, cx, if f.clip.blob.is_some() { "Loading audio…" } else { "No audio" }, ox + w * 0.5, oy + mid - 6.0, theme::T_SM, theme::c(theme::FG_2), TextAlign::Center, false),
     }
     drop(peaks);
     // Fades: the part a fade quiets shaded, its curve as a line, handles on the top corners, a diamond in the middle.

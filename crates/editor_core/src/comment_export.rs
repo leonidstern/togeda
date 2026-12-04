@@ -64,6 +64,21 @@ fn picture(s: &Song) -> Option<(Rate, f64, f64)> {
 }
 fn tc_of(s: &Song, map: &project::tempo::TempoMap, p: (Rate, f64, f64), t: f64) -> String { tc_at(p.1, p.2, p.0, map.frame_at(t) / s.rate.max(1.0)) }
 
+/// A timeline tick as the picture's timecode (roll pick 16), None without a picture.
+pub fn tick_tc(s: &Song, t: f64) -> Option<String> {
+    let p = picture(s)?;
+    let map = s.tempo.as_ref()?;
+    Some(tc_of(s, map, p, t))
+}
+/// Typed timecode as a timeline tick, None without a picture or when it doesn't read.
+pub fn tc_tick(s: &Song, text: &str) -> Option<f64> {
+    let (r, tc, at) = picture(s)?;
+    let map = s.tempo.as_ref()?;
+    let f = crate::panels::timecode::tc_to_frames(text.trim(), r)?;
+    let sec = at + (f - tc) / r.fps;
+    (sec >= 0.0).then(|| map.tick_at(sec * s.rate))
+}
+
 /// The timecode at the project's start (00:59:58:00 with the picture's first frame 01:00:01:00 3 s in) as its text
 /// and h, m, s, f and hundredths of a frame, with the rate. None without a picture.
 pub fn start_tc(s: &Song) -> Option<(String, [i64; 5], Rate)> {
@@ -190,6 +205,22 @@ pub fn write(folder: &std::path::Path, name: &str, s: &Song, threads: &[Thread],
     if let Some(d) = p.parent() { std::fs::create_dir_all(d)?; }
     std::fs::write(&p, if mid { midi(s, threads, all) } else { csv(s, threads, all) })?;
     Ok((p, count(threads, all)))
+}
+
+#[cfg(test)]
+mod tc_tests {
+    #[test]
+    fn a_project_without_a_picture_has_no_timecode_for_its_clips() {
+        let doc = loro::LoroDoc::new();
+        let meta = doc.get_map("meta");
+        meta.insert("bpm", 120).unwrap();
+        meta.insert("rate", 48000).unwrap();
+        doc.commit();
+        let ed = project::edit::Editor::new(doc, None, "ben", project::edit::Env::fixed(0.0));
+        let song = ed.song();
+        assert_eq!(super::tick_tc(&song, 0.0), None);
+        assert_eq!(super::tc_tick(&song, "01:00:00:00"), None);
+    }
 }
 
 #[cfg(test)]

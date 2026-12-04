@@ -1026,6 +1026,20 @@ follow, add one line here in the same PR.
   chain with gear runs inside the interface's own I/O cycle, so the insert's
   latency is just the round trip (Delay from Ping, else Calibrate's or an
   estimate of two cycles); Browser keeps the ~0.1 s pipe on top.
+- Roll and clip system (Leo 2026-12-04, "do recs" = picks 1-14, 16, 17, then "skip 14", on the labit page "Piano roll and clip system"):
+  one row over the roll and the Clip View, the Detail View's bar merged in (`DetailBar::ends`, no bar of its own while
+  they show): clip half in fixed 84 px slots (Start, Length, Loop), the right half follows the hand (selected notes'
+  fields, else the note count; Claude's change in place, pick 14, not built); Grid, Draw, Snap to Key,
+  Preview at its end; Set, Lock for Agents, Scale ▸ and Quantize Settings… in the right-click menu (no Notes panel). Pick 3
+  reverses the 2026-12-03 grey-grid pick: the roll sits in a near-black well (token `well`, 14 % L), notes in the track's
+  color by velocity (45 % floor), selected white, the rest 70 %; the lane bar on the roll's foot (dots on lanes with data,
+  the value at its right end), lanes in the track's color; Fold a word in the corner; scale rows lighter; under 220 px the
+  lane closes; the loop a 4 px brace strip, the well dimmed outside it. The thread: a 2 px track-color spine on the row
+  and the open clip's name bar inside out on the timeline (`Data::open`). Audio Clip View: waveform full width, a task
+  Choice (Gain and Fades · Warp · Clip FX; grabbing a fade/gain or a marker picks it), Warp's state always in the row.
+  Drum tracks (`project::music::is_drum_track`) show pad names on 76 px keys and only their rows. With a picture Start is
+  timecode. Header status slot replaces the plug-in line ("Muted while Claude works"). Clips by width: marks from 120 px,
+  name from 40, a 6 px grab strip under it, color only under 8. Kit `value_row`/`value_box`; lab pages Value, Roll parts.
 - Detail View (Clip/Track View) starts at 304 px and its top edge drags it taller or shorter, as Live's (Leo
   2026-12-02, "piano roll expanding by dragging", "not by button"): no Expand button or key; a double-click on the
   edge fills the room and back; the height is the person's, per project (prefs `detailH:<project>`, the last one

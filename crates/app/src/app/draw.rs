@@ -909,6 +909,12 @@ fn note_px(n0: f64, n1: f64, dpr: f32, clip: (f32, f32)) -> (f32, f32) {
     (nx.min(clip.1 - w).max(clip.0), w)
 }
 
+/// Clips by width (pick 13): marks from this wide, the name from NAMED, under it a grab strip, under COLOR_ONLY the color.
+const WIDE_MARKS: f32 = 120.0;
+const NAMED: f32 = 40.0;
+const GRAB_STRIP: f32 = 6.0;
+const COLOR_ONLY: f32 = 8.0;
+
 fn paint_clip(
     data: &Data,
     peaks: &std::collections::HashMap<String, project::Peaks>,
@@ -949,9 +955,11 @@ fn paint_clip(
     // A MIDI clip's name too long for its name bar wraps to more name-bar lines (CLAUDE.md "MIDI clips on the
     // timeline"; no "…"), at most as many as leave half the clip for the notes. The hit test reads the same height.
     // The loop corner's words (LC6: ∞, or ×N on a looped clip) at the name bar's right end, when the clip shows its end.
-    let loop_mark = (!dim && !midi && c.hash.is_some() && cw >= editor_core::edit::LOOP_MIN && x0 + cw <= ax + aw)
+    // Clips by width (pick 13): the loop count and "2 of 4" from 120 px, the name from 40, under 40 a grab strip where
+    // the name bar is (it still moves the clip), under 8 only the color.
+    let loop_mark = (!dim && !midi && c.hash.is_some() && cw >= editor_core::edit::LOOP_MIN.max(WIDE_MARKS) && x0 + cw <= ax + aw)
         .then(|| if c.repeats.is_empty() { "∞".to_string() } else { format!("×{}", c.repeats.len() + 1) });
-    let names = if cw > 28.0 && vx1 > vx0 {
+    let names = if cw >= NAMED && vx1 > vx0 {
         let most = if midi { (((ch * 0.5 - NAME_H) / NAME_LINE).floor() as usize + 1).max(1) } else { 1 };
         wrap_lines(window, &clip_label(c), T_MICRO, (vx1 - vx0 - 8.0).max(1.0), most)
     } else { vec![] };
@@ -969,11 +977,18 @@ fn paint_clip(
         transparent_black(),
         BorderStyle::default(),
     ));
-    if !dim || folded { window.paint_quad(fill(rect(x0, y0, cw, head), hex(color))); }
+    // The thread (pick 11): the clip the Detail View shows has its name bar inside out, near-black with its name in the
+    // clip's color, so you see which clip the row below is about; nothing else changes.
+    let open = !dim && data.open.lock().unwrap().as_deref() == Some(c.id.as_str());
+    if open { window.paint_quad(fill(rect(x0, y0, cw, head), hex(theme::WELL))); }
+    else if !dim || folded { window.paint_quad(fill(rect(x0, y0, cw, head), hex(color))); }
     // The clip fills its stretch of the grid edge to edge, square, with no line round it (Leo 2026-12-03, "fit
     // perfectly in the grid", "clip also has some lines around can we remove them").
-    if vx1 <= vx0 {
+    if vx1 <= vx0 || cw < COLOR_ONLY {
         return;
+    }
+    if names.is_empty() && !dim {
+        window.paint_quad(fill(rect(x0, y0, cw, GRAB_STRIP), Hsla { a: 0.22, ..hex(theme::EDGE) }));
     }
     // Selected time inside the clip: the whole clip's height solid light blue, name bar too, the waves and notes on
     // top (Leo 2026-10-28, "selected time is light blue with the grid through it"; 2026-12-03, "selection is wrong i
@@ -1032,12 +1047,14 @@ fn paint_clip(
     window.with_content_mask(Some(ContentMask { bounds: clip }), |window| {
         // One label color on every track color (Leo 2026-12-01: the colors that needed white text are retired).
         let ink = if dim && !folded { theme::FG } else { theme::PAGE };
-        // Clip names small and quiet (Leo 2026-12-02, N3e on the lab: 10 px at 45 %), so the waveform leads.
+        // Clip names small and quiet (Leo 2026-12-02, N3e on the lab: 10 px at 45 %), so the waveform leads; the open
+        // clip's in its color on the dark bar.
+        let (name_ink, name_a) = if open { (theme::Col::solid(color), 0.9) } else { (ink, 0.45) };
         for (k, line) in names.iter().enumerate() {
-            text(window, cx, line, vx0 + 4.0, y0 + 2.0 + k as f32 * NAME_LINE, T_MICRO, Hsla { a: 0.45, ..hex(ink) });
+            text(window, cx, line, vx0 + 4.0, y0 + 2.0 + k as f32 * NAME_LINE, T_MICRO, Hsla { a: name_a, ..hex(name_ink) });
         }
         // "2 of 4" at the name bar's right end while other sounds are offered for the clip (sound options).
-        if let Some(tag) = data.tags.get(&c.id).filter(|_| !names.is_empty()) {
+        if let Some(tag) = data.tags.get(&c.id).filter(|_| !names.is_empty() && cw >= WIDE_MARKS) {
             let w = text_width(window, tag, T_XS);
             let name_w = names.iter().map(|l| text_width(window, l, T_XS)).fold(0.0, f32::max);
             if vx1 - vx0 > name_w + w + 16.0 { text(window, cx, tag, vx1 - w - 4.0, y0 + 1.0, T_XS, Hsla { a: 0.7, ..hex(ink) }); }

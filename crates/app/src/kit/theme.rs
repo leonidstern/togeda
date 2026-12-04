@@ -96,6 +96,7 @@ pub const EDGE: Col = Col::solid(0x000000); // edges and lines between parts
 pub const PAGE: Col = Col::solid(0x1c1c1e); // the page, lanes, fields; text on light fills (avatars, pins, a lit mute)
 pub const FLOAT: Col = Col::solid(0x2c2c2e); // menus, pop-ups, sheets: hard surfaces over the flow
 pub const WHITE: Col = Col::solid(0xffffff);
+pub const WELL: Col = Col::solid(0x09090b); // the near-black well under notes, waveforms and plug-in pictures, the track's color the ink in it (Leo 2026-12-04, roll pick 3)
 pub const SUNK: Col = Col::black(0.2); // meters, the Main lane, folder lanes
 pub const FILL_1: Col = Col::white(0.04); // the browser panel, take lanes, the ruler, the selected lane
 pub const FILL_2: Col = Col::white(0.08); // toolbar, track headers, a segmented control's track, a selected row, dividers
@@ -125,6 +126,7 @@ pub const OKLCH: &[(&str, &str, &str)] = &[
     ("page", "oklch(22.73% 0.0038 286.1)", ""),
     ("float", "oklch(29.39% 0.0036 286.2)", ""),
     ("white", "oklch(100.00% 0 0.0)", ""),
+    ("well", "oklch(14.00% 0.0040 286.0)", ""),
     ("accent", "oklch(62.43% 0.2056 255.5)", ""),
     ("level", "oklch(75.56% 0.2082 147.0)", "oklch(75.56% 0.2700 147.0)"),
     ("fade-handle", "oklch(89.95% 0.2265 137.7)", "oklch(89.95% 0.2500 137.7)"),
