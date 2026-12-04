@@ -1103,7 +1103,7 @@ follow, add one line here in the same PR.
   fields, else the note count; Claude's change in place, pick 14, not built); Grid, Draw, Snap to Key,
   Preview at its end; Set, Lock for Agents, Scale ▸ and Quantize Settings… in the right-click menu (no Notes panel). Pick 3
   (a near-black well) was undone the same day (Leo 2026-12-04, "Grey, as before"): the roll's grid is the lane grey again, notes in the track's
-  color by velocity (45 % floor), selected in the track color at full strength with LABEL words (`track-use` note, every theme; Leo 2026-12-04, a fixed white came out black in Paper), the rest 70 %; the lane bar on the roll's foot (dots on lanes with data,
+  color by velocity (45 % floor), overlapping notes on a row each their own part (the latest-starting note owns a stretch, its name only in its own part, a seam where it starts; Leo 2026-12-04), selected in the track color at full strength with LABEL words (`track-use` note, every theme; Leo 2026-12-04, a fixed white came out black in Paper), the rest 70 %; the lane bar on the roll's foot (dots on lanes with data,
   none on Velocity, which every note has: pin 100; the value at its right end), lanes in the track's color; Fold a word in the corner; scale rows lighter; under 220 px the
   lane closes; the loop a 4 px brace strip, the well dimmed outside it. The thread: a 2 px track-color spine on the row
   and the open clip a step darker on the timeline, name bar and body alike, its words unchanged (Leo 2026-12-04, pick A

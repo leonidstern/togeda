@@ -569,6 +569,27 @@ fn session_setup(p: &mut Prep) -> Result<()> {
     })
 }
 
+
+/// A project like Leo's (Leo 2026-12-04, "find a reason its different from screens"): eleven MIDI tracks, each with
+/// Omnisphere as its instrument, no returns, real volumes and a pan, the first muted, the mixer at his height (prefs
+/// `sessionMixer` 316) and Paper's window size, so the real-window pictures draw what his window draws.
+fn leo_setup(p: &mut Prep) -> Result<()> {
+    crate::prefs::set("sessionMixer", serde_json::json!(316.0));
+    p.edit("anna", |d, ids| {
+        for (_, id) in &ids.tracks { d.ed.delete_track(id); }
+        let song = d.ed.song();
+        for r in song.returns.iter().map(|r| r.id.clone()).collect::<Vec<_>>() { d.ed.delete_track(&r); }
+        let vols = [-9.4, -16.2, -10.3, -12.0, -11.1, -34.0, -4.2, -7.3, -7.5, -11.9, -12.4];
+        let mut after: Option<String> = None;
+        for (i, name) in ["Synth", "Pad", "Sub", "Riser", "Impact", "Chord", "Kick", "Snare", "Hat", "Open Hat", "Ride"].into_iter().enumerate() {
+            let t = d.ed.add_midi_track(name, Some(project::KEPT[i % project::KEPT.len()]), after.as_deref());
+            d.ed.add_fx(&t, &NewFx { inst: true, ..fx(&format!("omni{i}"), "Omnisphere", "Spectrasonics") }, true);
+            d.ed.set_track(&t, project::edit::TrackFields { volume_db: Some(vols[i]), pan: if i == 7 { Some(-0.16) } else { None }, mute: (i == 0).then_some(true), ..Default::default() });
+            after = Some(t);
+        }
+    })
+}
+
 /// Session View's setup with four returns (a project's most), so the sends box shows two rows (Leo 2026-12-04, pin 108).
 fn four_returns_setup(p: &mut Prep) -> Result<()> {
     session_setup(p)?;
@@ -685,6 +706,21 @@ fn midi_setup(p: &mut Prep) -> Result<()> {
     })
 }
 
+/// Leo's C3 row (2026-12-04): short notes each starting inside the last, a long one under them, one selected.
+fn overlap_setup(p: &mut Prep) -> Result<()> {
+    p.edit("anna", |d, ids| {
+        for t in ["Bass", "Keys", "Vocals", "Guitar"] { d.ed.delete_track(&ids.track(t)); }
+        let drums = ids.track("Drums");
+        let bass = d.ed.add_midi_track("Bass", Some(1), Some(&drums));
+        let q = PPQ;
+        let mut notes: Vec<(i64, f64, f64, i64)> = (0..24).map(|i| (60, i as f64 * q * 0.3, q * 0.7, 70 + (i % 5) * 10)).collect();
+        notes.push((60, 8.0 * q, 6.0 * q, 100));
+        notes.extend((0..6).map(|i| (60, 9.0 * q + i as f64 * q / 2.0, q / 4.0, 90)));
+        notes.extend([(64, 0.0, 2.0 * q, 90), (64, q, 2.0 * q, 60), (67, 2.0 * q, q, 110)]);
+        d.ed.add_midi_clip(&bass, bar(5.0), 4.0 * BAR, Some("Bass line"), &notes, None, true);
+    })
+}
+
 /// The Bass cut at bar 9 with a crossfade across the edit.
 fn crossfade_setup(p: &mut Prep) -> Result<()> {
     p.edit("anna", |d, ids| {
@@ -765,6 +801,9 @@ fn shots() -> Vec<Shot> {
     // 374-455, Main 460-530; the Detail View from 533. `click:27,25` hides the browser (the lanes then start at 260).
     vec![
         shot("arrangement", "Arrangement View, the Bass clip selected", None, &["click:900,240", "move:1100,700"]).after(|sh, _| some_plugins(sh)),
+        // Leo's window (2560 x 1313 on his Mac Studio) and a project like his: lab pictures at the real size (2026-12-04).
+        shot("real-arrangement", "Leo's window: eleven Omnisphere tracks in Arrangement", None, &["move:1300,1200"]).setup(leo_setup).size(2560.0, 1313.0).after(|sh, _| some_plugins(sh)),
+        shot("real-session", "Leo's window: eleven Omnisphere tracks in Session View", None, &["do:ToggleSessionView", "move:1300,1200"]).setup(leo_setup).size(2560.0, 1313.0).after(|sh, _| some_plugins(sh)),
         shot("browser-plugins", "The browser's plug-ins, Audio Effects picked in Kind", Some((0.0, 52.0)), &["move:700,820"]).crop(560, 1300).after(browser_plugins),
         shot("device-new", "Devices in the browser and a blank New Device on the Bass, its words typed", None, &["click:310,240", "move:700,820"]).after(device_new),
         shot("device-change", "A device on the Bass with Change with Claude's chat beside it, the change typed", None, &["click:310,240", "move:700,820"]).after(device_change),
@@ -824,6 +863,7 @@ fn shots() -> Vec<Shot> {
         shot("section-menu", "A section's menu: Edit Togeda Note…, Lock from Claude", Some((540.0, 95.0)), &["do:FitProject", "right:700,166"]).crop(1000, 800).setup(section_notes_setup),
         shot("automation", "Automation on the tracks", None, &["do:FitProject", "key:a", "move:700,820"]).setup(auto_setup),
         shot("piano-roll", "A bass line in the piano roll", None, &["do:FitProject", "click:700,350", "move:700,880"]).setup(midi_setup).size(1440.0, 900.0).after(|sh, _| some_plugins(sh)),
+        shot("piano-roll-overlap", "Overlapping notes on one row: each its own part, names never piled", None, &["do:FitProject", "click:700,225", "move:700,880"]).setup(overlap_setup).size(1440.0, 900.0),
         shot("piano-roll-tall", "The piano roll made taller by dragging the Detail View's top edge up", None, &["do:FitProject", "click:700,350", "drag:1000,572,1000,330", "move:700,880"]).setup(midi_setup).size(1440.0, 900.0),
         shot("midi-clips", "MIDI clips on the timeline", Some((280.0, 140.0)), &["do:FitProject"]).setup(midi_setup),
         shot("mix-groups", "A mix group and a VCA", Some((280.0, 90.0)), &["move:700,820"]).setup(mix_setup),

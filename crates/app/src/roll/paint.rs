@@ -112,7 +112,7 @@ pub fn paint(f: &Frame, b: Bounds<Pixels>, window: &mut Window, cx: &mut App) {
             block(window, ox, oy, x0, y + g.row - half, x1 - x0, line::hair(window), line::Grid::Bar.color());
         }
         // notes
-        for n in &f.ghosts { note(f, n, true, window, cx, ox, oy); }
+        for n in &f.ghosts { note(f, n, true, window, cx, ox, oy, None); }
         notes(f, window, cx, ox, oy);
         // Outside the clip, and outside its loop, the well and what's in it dim (pick 10).
         dim_outside(f, window, ox, oy, RULER, gb);
@@ -441,35 +441,44 @@ fn notes(f: &Frame, window: &mut Window, cx: &mut App, ox: f32, oy: f32) {
     let d = window.scale_factor().max(1.0);
     let hair = 1.0 / d;
     let snap = |x: f32| ((x + ox) * d).round() / d - ox;
+    let mut rows: BTreeMap<i64, Vec<&Note>> = BTreeMap::new();
+    for n in f.notes.iter() { rows.entry(n.p).or_default().push(n); }
     let mut plain: Vec<Plain> = Vec::new();
-    for n in f.notes.iter() {
-        let Some(y) = g.y(n.p) else { continue };
-        let (x0, x1) = (g.x(n.t + g.shift), g.x(n.t + n.d + g.shift));
-        if x1 < g.kw() || x0 > g.w || y + g.row < RULER || y > g.grid_bottom() { continue; }
-        let held = f.held.as_ref().is_some_and(|(id, _)| *id == n.id);
-        if n.lk || held || editor_core::roll::layout::note_name_size(g.row, x1 - x0, &[theme::T_MICRO, theme::T_NANO]).is_some() {
-            note(f, n, false, window, cx, ox, oy);
-            continue;
+    let mut seams: Vec<(f32, f32, &Note, &Note)> = Vec::new();
+    for (p, row) in &rows {
+        let Some(y) = g.y(*p) else { continue };
+        if y + g.row < RULER || y > g.grid_bottom() { continue; }
+        // Each stretch of the row is the latest-starting note's over it: overlaps draw once, in one note's ink, and a
+        // name has only its own note's part (Leo 2026-12-04, a C3 row of overlapping notes piled up).
+        let spans: Vec<(f64, f64)> = row.iter().map(|n| (n.t, n.t + n.d)).collect();
+        let parts = editor_core::roll::layout::row_owners(&spans);
+        for (k, &(i, a, b)) in parts.iter().enumerate() {
+            let n = row[i];
+            let (x0, x1) = (g.x(a + g.shift), g.x(b + g.shift));
+            // The later note's start where it meets the one before: a seam, as notes end to end.
+            if k > 0 && (a - n.t).abs() < 1e-9 && let Some(&(j, _, pb)) = parts.get(k - 1) && j != i && (pb - a).abs() < 1e-9 {
+                seams.push((snap(x0), y, row[j], n));
+            }
+            if x1 < g.kw() || x0 > g.w { continue; }
+            let first = (a - n.t).abs() < 1e-9;
+            let held = f.held.as_ref().is_some_and(|(id, _)| *id == n.id);
+            if first && (n.lk || held || editor_core::roll::layout::note_name_size(g.row, x1 - x0, &[theme::T_MICRO, theme::T_NANO]).is_some()) {
+                note(f, n, false, window, cx, ox, oy, Some((x0, x1)));
+                continue;
+            }
+            let nx = snap(x0) + hair;
+            let w = (snap(x1) - hair - nx).max(2.0);
+            plain.push((y, nx, nx + w, note_ink(f, n)));
         }
-        let nx = snap(x0) + hair;
-        let w = (snap(x1) - hair - nx).max(2.0);
-        plain.push((y, nx, nx + w, note_ink(f, n)));
     }
     for (y, a, b, ink) in merge_plain(plain) {
         window.paint_quad(fill(rb(ox, oy, a, y + 1.0, b - a, g.row - 2.0), ink));
     }
-    // Notes end to end on one row touch: the two hairs between them take the later note's ink, the first its own
-    // darker shade (Leo 2026-12-04, clip-splits option 2, "and for piano roll", "yes").
-    let mut ends: Vec<(i64, f64, &Note)> = f.notes.iter().map(|n| (n.p, n.t, n)).collect();
-    ends.sort_by(|a, b| a.0.cmp(&b.0).then(a.1.total_cmp(&b.1)));
-    for w in ends.windows(2) {
-        let (a, b) = (w[0].2, w[1].2);
-        if a.p != b.p || (a.t + a.d - b.t).abs() > 1e-9 { continue; }
-        let Some(y) = g.y(b.p) else { continue };
-        let x = snap(g.x(b.t + g.shift));
-        if x < g.kw() || x > g.w || y + g.row < RULER || y > g.grid_bottom() { continue; }
-        let ink = note_ink(f, b);
-        window.paint_quad(fill(rb(ox, oy, x - hair, y + 1.0, 2.0 * hair, g.row - 2.0), ink));
+    // Where a note starts at the end of, or inside, the one before on its row: the two hairs between them take the
+    // later note's ink, the first its own darker shade (Leo 2026-12-04, clip-splits option 2, "and for piano roll").
+    for (x, y, a, b) in seams {
+        if x < g.kw() || x > g.w { continue; }
+        window.paint_quad(fill(rb(ox, oy, x - hair, y + 1.0, 2.0 * hair, g.row - 2.0), note_ink(f, b)));
         window.paint_quad(fill(rb(ox, oy, x - hair, y + 1.0, hair, g.row - 2.0), crate::kit::line::seam(note_ink(f, a))));
     }
 }
@@ -531,10 +540,12 @@ fn picked_note(c: Hsla) -> Hsla {
     Hsla { l: c.l + (1.0 - c.l) * t, s: c.s * (1.0 - t), ..c }
 }
 
-fn note(f: &Frame, n: &Note, ghost: bool, window: &mut Window, cx: &mut App, ox: f32, oy: f32) {
+/// A note, or its own part of its row (`part`, x from to) when later notes overlap it.
+#[allow(clippy::too_many_arguments)]
+fn note(f: &Frame, n: &Note, ghost: bool, window: &mut Window, cx: &mut App, ox: f32, oy: f32, part: Option<(f32, f32)>) {
     let g = &f.geom;
     let Some(y) = g.y(n.p) else { return };
-    let (x0, x1) = (g.x(n.t + g.shift), g.x(n.t + n.d + g.shift));
+    let (x0, x1) = part.unwrap_or((g.x(n.t + g.shift), g.x(n.t + n.d + g.shift)));
     if x1 < g.kw() || x0 > g.w || y + g.row < RULER || y > g.grid_bottom() { return; }
     let on = f.sel.contains(&n.id);
     // On device pixels, a hair in from each end, so a note on a grid line sits beside it, as on the timeline.
