@@ -485,6 +485,8 @@ fn card_parts() -> Vec<Part> {
             c("Big synth: search").setup(ss).after(|sh, ids| { run_first(sh, ids, "Bass")?; synth_search(sh, ids) }),
             c("Built-in: Hardware Insert").setup(gear_setup).after(|sh, ids| pick(sh, ids.track("Keys"))),
             c("Built-in: kit pad grid").setup(ks).after(|sh, ids| { pick_drums(sh, ids)?; run(sh, ids, "Drums", |_| {}) }),
+            // Pick 3b: four knobs and nothing else are Live's big knobs; Claude's ask moved two (corner, was ticks).
+            c("Big knobs: Claude's corner and where a value was").setup(claude_eq).after(|sh, ids| { pick_bass(sh, ids)?; run(sh, ids, "Bass", |_| {}) }),
             c("Togeda device: version line").setup(cs).after(|sh, ids| { device_on_bass(sh, ids, "Tape Wobble", WOBBLE)?; run(sh, ids, "Bass", |_| {}) }),
             c("Togeda device: sidechain and Map").setup(cs).after(|sh, ids| { device_on_bass(sh, ids, "Ducking Delay", DUCKER)?; run(sh, ids, "Bass", |_| {}) }),
         ] },
@@ -648,6 +650,17 @@ fn claude_cs(p: &mut Prep) -> Result<()> {
         d.ed.set_fx_param(&t, "bassx1", "release", 0.6, true);
     })?;
     fill(p)
+}
+/// Claude's ask turned the Bass's Pro-Q 4 Frequency and Gain: its big knobs get the white corner and the was ticks.
+fn claude_eq(p: &mut Prep) -> Result<()> {
+    cs(p)?;
+    p.edit("claude", |d, ids| {
+        let t = ids.track("Bass");
+        d.ed.doc.set_record_timestamp(true);
+        d.ed.doc.set_next_commit_message("Claude: fx Bass Pro-Q 4 --freq 0.62 --gain 0.3");
+        d.ed.set_fx_param(&t, "bassx0", "freq", 0.62, false);
+        d.ed.set_fx_param(&t, "bassx0", "gain", 0.3, true);
+    })
 }
 fn ms(p: &mut Prep) -> Result<()> { mine_setup(p)?; fill(p) }
 fn rs(p: &mut Prep) -> Result<()> { fill(p)?; rack_setup(p) }

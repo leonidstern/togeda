@@ -30,7 +30,7 @@ const TIGHT: f32 = lk::ROW as f32 * U + 0.5;
 /// From a block's edge to the well inside it (the block's 1 pt margin and 2 pt of fill).
 const BLOCK_IN: f32 = 3.0; // ds-ok: a block's margin plus its fill around the well
 const WAS_GRAB: f32 = 7.0; // ds-ok: the "was" line's grab, the line a hair in its middle
-const CORNER: f32 = 3.0; // ds-ok: Claude's white corner, each arm
+pub(super) const CORNER: f32 = 3.0; // ds-ok: Claude's white corner, each arm
 const DASH: f32 = 3.0; // ds-ok: the "was" mark's tick along each edge of the row (1 px tall, clear of the words)
 /// A title with no switch before it starts a little in.
 fn switch_pad(_title: &str) -> bool { false }

@@ -368,6 +368,7 @@ fn auto_in(params: &[ParamData], pins: &[String], display: Option<&Display>, h: 
         r.search = params.len() > 16 || r.shown().len() < params.len();
         return r;
     }
+    if let Some(r) = big_knobs(params, &pinned, order, h) { return r; }
     let rest: Vec<usize> = in_order(params.len(), order).into_iter().filter(|i| !pinned.contains(i)).collect();
     let mut gs: Vec<Group> = pin_group.clone().into_iter().collect();
     gs.extend(groups(params, &rest).into_iter().map(|(n, v)| (n, v, false)));
@@ -406,6 +407,29 @@ fn auto_in(params: &[ParamData], pins: &[String], display: Option<&Display>, h: 
     Resolved { source: Source::Auto, name: None, w, slots, pages, search: true, off_card: 0, h: BODY_H }
 }
 
+/// Big knobs (Leo 2026-12-04, "Big knobs (Live)" for a card whose few controls left its body mostly empty): when every
+/// parameter is a knob and all of them fit the body as knob cells, Auto lays them out as knobs across it, as Live's
+/// small devices do, instead of rows at the top. Up to three are large knobs (two units square) side by side in the
+/// middle of the body; four to six are knob cells, two columns down the body. Pins and the ranking keep their order.
+pub const BIG_KNOBS: usize = 6;
+
+fn big_knobs(params: &[ParamData], pinned: &[usize], order: Option<&[usize]>, h: f64) -> Option<Resolved> {
+    let n = params.len();
+    if n == 0 || n > BIG_KNOBS || params.iter().any(|p| row_act(p) != Kind::Knob) { return None; }
+    let mut seq: Vec<usize> = pinned.to_vec();
+    seq.extend(in_order(n, order).into_iter().filter(|i| !pinned.contains(i)));
+    let snap = |v: f64| (v / SNAP).floor() * SNAP;
+    let (w, slots): (f64, Vec<Placed>) = if n <= 3 {
+        let y = snap((h - 2.0) / 2.0);
+        (2.0 * n as f64, seq.iter().enumerate().map(|(k, &i)| Placed { pinned: pinned.contains(&i), ..Placed::of(Kind::LargeKnob, [2.0 * k as f64, y, 2.0, 2.0], Some(i)) }).collect())
+    } else {
+        let rows = n.div_ceil(2);
+        let gap = snap((h - rows as f64) / (rows as f64 + 1.0));
+        (2.0, seq.iter().enumerate().map(|(k, &i)| Placed { pinned: pinned.contains(&i), ..Placed::of(Kind::Knob, [(k % 2) as f64, gap + (k / 2) as f64 * (1.0 + gap), 1.0, 1.0], Some(i)) }).collect())
+    };
+    Some(Resolved { source: Source::Auto, name: None, w, slots, pages: vec![], search: false, off_card: 0, h: BODY_H })
+}
+
 /// Pick 8 (Leo 2026-12-04, "One ranked list fills any width"): a narrow card shows its first 5 controls, a wide card's
 /// first page its first 18, whatever the plug-in (a 1,204-parameter synth and a 2-knob device follow the same rule).
 pub const NARROW_TOP: usize = 5;
@@ -425,7 +449,7 @@ impl Signals {
 pub fn ranked(params: &[ParamData], pins: &[String], sig: &Signals) -> Vec<usize> {
     let mut out: Vec<usize> = vec![];
     for p in pins { if let Some(i) = find(params, p) && !out.contains(&i) { out.push(i); } }
-    let mut tier = |out: &mut Vec<usize>, f: &dyn Fn(&ParamData) -> bool| { for (i, p) in params.iter().enumerate() { if f(p) && !out.contains(&i) { out.push(i); } } };
+    let tier = |out: &mut Vec<usize>, f: &dyn Fn(&ParamData) -> bool| { for (i, p) in params.iter().enumerate() { if f(p) && !out.contains(&i) { out.push(i); } } };
     tier(&mut out, &|p| sig.changed.contains(&p.id));
     tier(&mut out, &|p| sig.automated.contains(&p.id));
     let mut used: Vec<(usize, u32)> = params.iter().enumerate().filter_map(|(i, p)| sig.used.get(&p.id).filter(|n| **n > 0).map(|n| (i, *n))).filter(|(i, _)| !out.contains(i)).collect();
@@ -666,6 +690,27 @@ mod tests {
     fn ids(r: &Resolved, params: &[ParamData]) -> Vec<String> { r.slots.iter().filter_map(|s| s.param.map(|i| params[i].id.clone())).collect() }
 
     #[test]
+    fn a_few_knobs_are_big_knobs_across_the_body() {
+        // Tape Wobble: two knobs, large, side by side in the middle of a 3-unit body.
+        let ps = vec![p("d", "Depth", 0), p("s", "Speed", 0)];
+        let r = auto(&ps, &[], None);
+        assert_eq!((r.w, r.search), (4.0, false));
+        assert_eq!(r.slots.iter().map(|s| (s.kind, s.at)).collect::<Vec<_>>(), [(Kind::LargeKnob, [0.0, 0.5, 2.0, 2.0]), (Kind::LargeKnob, [2.0, 0.5, 2.0, 2.0])]);
+        // Five knobs: knob cells two to a row down the body; a pin leads.
+        let ps: Vec<ParamData> = ["a", "b", "c", "d", "e"].iter().map(|n| p(n, &n.to_uppercase(), 0)).collect();
+        let r = auto(&ps, &["c".into()], None);
+        assert_eq!((r.w, r.slots.len(), r.slots[0].kind, r.slots[0].pinned), (2.0, 5, Kind::Knob, true));
+        assert_eq!(ids(&r, &ps), ["c", "a", "b", "d", "e"]);
+        assert!(r.slots.iter().all(|s| s.at[1] + s.at[3] <= BODY_H));
+        // A menu among them, or seven knobs: rows as before.
+        let mut m = ps.clone();
+        m[4] = p("e", "Mode", 3);
+        assert!(auto(&m, &[], None).slots.iter().any(|s| s.kind == Kind::Block));
+        let seven: Vec<ParamData> = (0..7).map(|i| p(&format!("k{i}"), &format!("K{i}"), 0)).collect();
+        assert!(auto(&seven, &[], None).slots.iter().any(|s| s.kind == Kind::Block));
+    }
+
+    #[test]
     fn controls_rank_pinned_changed_automated_used_then_the_plug_ins_order() {
         let ps: Vec<ParamData> = ["a", "b", "c", "d", "e", "f", "g"].iter().map(|n| p(n, &n.to_uppercase(), 0)).collect();
         let mut sig = Signals::default();
@@ -684,11 +729,11 @@ mod tests {
     #[test]
     fn a_ranking_orders_blocks_and_rows_and_a_paged_card_starts_on_top() {
         // Two groups: the used Out control brings its block first, its rows in rank order.
-        let ps = vec![p("a", "Mod Rate", 0), p("b", "Mod Depth", 0), p("c", "Out Mix", 0), p("d", "Out Width", 0)];
+        let ps = vec![p("a", "Mod Rate", 0), p("b", "Mod Depth", 0), p("c", "Out Mix", 0), p("d", "Out Width", 0), p("e", "Out Sync", 2)];
         let mut sig = Signals::default();
         sig.used.insert("d".into(), 3);
         let r = auto_ranked(&ps, &[], None, BODY_H, &ranked(&ps, &[], &sig));
-        assert_eq!(ids(&r, &ps), ["d", "c", "a", "b"]);
+        assert_eq!(ids(&r, &ps), ["d", "c", "e", "a", "b"]);
         assert_eq!(r.slots[0].text.as_deref(), Some("Out"));
         // No signal: the same card as Auto.
         assert_eq!(auto_ranked(&ps, &[], None, BODY_H, &ranked(&ps, &[], &Signals::default())), auto_h(&ps, &[], None, BODY_H));
@@ -945,7 +990,8 @@ mod tests {
     }
     #[test]
     fn a_card_held_wider_than_autos_columns_stretches_them_to_its_edge() {
-        let ps = vec![ParamData { id: "a".into(), name: "Depth".into(), ..Default::default() }, ParamData { id: "b".into(), name: "Speed".into(), ..Default::default() }];
+        // A switch among them keeps rows (two knobs alone are big knobs).
+        let ps = vec![ParamData { id: "a".into(), name: "Depth".into(), ..Default::default() }, ParamData { id: "b".into(), name: "Speed".into(), ..Default::default() }, ParamData { id: "c".into(), name: "Sync".into(), steps: 2, ..Default::default() }];
         let mut r = auto(&ps, &[], None);
         assert_eq!(r.w, BLOCK_W);
         widen(&mut r, 3.0);

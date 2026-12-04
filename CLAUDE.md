@@ -1508,6 +1508,10 @@ follow, add one line here in the same PR.
   device turns is in the track's color (`ink_of`). A/B in a wide card's head (narrow: ··· Compare), parameters only,
   kept for the session (`ab_press`); a device's version is one row with Sidechain and Map, Change with Claude… at the foot. Next stages: typing a value (needs the host's
   text-to-value), the preset in the title bar, instruments/MIDI/modulator displays, the views.
+- Big knobs (Leo 2026-12-04, "Big knobs (Live)" on the card variants): in Auto, a plug-in of up to six knobs and nothing
+  else (no pages, no search) is Live's small device, no blocks: up to three as large 2 x 2 knobs side by side, four to six
+  as knob cells in two columns (`look::big_knobs`, `BIG_KNOBS`), values white under them, inks as on rows, Claude's
+  white corner on the cell and its was a tick outside the ring (`knob::paint_was`).
 - Plug-in automation (Leo 2026-11-28, "1"): any plug-in parameter has a
   lane (target `fx:<slot>:<param>`, 0..1), opened from the lane's
   right-click Show Plug-in Lane, played by the plug-in host every 128

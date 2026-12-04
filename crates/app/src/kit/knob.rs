@@ -49,6 +49,20 @@ pub fn paint_lit(window: &mut Window, b: Bounds<Pixels>, v: f32, zero: f32, disa
     }
 }
 
+/// Where a knob's value was (card system pick 5): a short tick just outside the ring at `w`, as the rows' edge marks.
+pub fn paint_was(window: &mut Window, b: Bounds<Pixels>, w: f32) {
+    let size = f32::from(b.size.width).min(f32::from(b.size.height));
+    let (cx, cy) = (f32::from(b.origin.x) + size / 2.0, f32::from(b.origin.y) + size / 2.0);
+    let r = R * size / 26.0;
+    let a = (A0 + w.clamp(0.0, 1.0) * SWEEP - 90.0).to_radians();
+    let mut pb = PathBuilder::stroke(px(1.0));
+    pb.move_to(point(px(cx + (r + 2.0) * a.cos()), px(cy + (r + 2.0) * a.sin())));
+    pb.line_to(point(px(cx + (r + 5.0) * a.cos()), px(cy + (r + 5.0) * a.sin())));
+    if let Ok(p) = pb.build() {
+        window.paint_path(p, theme::ca(theme::WHITE, 0.6));
+    }
+}
+
 /// A drag of `dy` px upward from value `v0`: 150 px for the whole travel, 600 with Shift (fine).
 pub fn drag(v0: f32, dy: f32, fine: bool) -> f32 {
     (v0 + dy / if fine { 600.0 } else { 150.0 }).clamp(0.0, 1.0)

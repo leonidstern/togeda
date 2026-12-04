@@ -163,6 +163,11 @@ impl DevicePanel {
         let can = running && macro_.is_none() && !mapping;
         let ink = self.ink_of(t, slot, k, cx);
         let (tid, slot2, k2) = (t.id.clone(), slot.clone(), k.clone());
+        // Claude's white corner and where the value was (card system pick 5), as on rows: the corner on the cell, the
+        // "was" a tick outside the ring.
+        let claude = self.claude.get(&(slot.key.clone(), k.id.clone())).copied();
+        let was = self.surf.surfs.get(&t.id, key).and_then(|sf| sf.start.p.get(&k.id).copied()).or(claude.flatten())
+            .map(|w| w as f32).filter(|w| turning.is_none() && k.steps != 2 && (w - v).abs() > 0.004);
         let row = matches!(fit, Fit::Row);
         let large = matches!(fit, Fit::Large(..));
         let label = match &fit { Fit::Unit(Some(l), _) | Fit::Large(Some(l), _) => l.clone(), Fit::Row => label_of(k, short), _ => label_of(k, true) };
@@ -201,7 +206,10 @@ impl DevicePanel {
                         .on_a11y_action(gpui::AccessibleAction::Decrement, { let (me, t, s, k) = (cx.entity().downgrade(), t.id.clone(), slot.clone(), k.clone()); move |_: Option<&gpui::accesskit::ActionData>, _: &mut Window, cx: &mut gpui::App| { me.update(cx, |p, cx| p.knob_key(&t, &s, &k, crate::kit::access::Nudge::Down, false, cx)).ok(); } }))
                     .size(px(kbox)).flex().items_center().justify_center().flex_none()
                     .when(running || mapping, |d| d.cursor(gpui::CursorStyle::ResizeUpDown)) // drag up or down
-                    .child(gpui::canvas(|_, _, _| (), move |b, _, window, _| knob::paint_lit(window, b, v, 0.0, !can && ink.is_none(), if turning.is_some() { theme::c(theme::ACCENT) } else { ink.unwrap_or(theme::c(theme::FG_2)) })).size(px(kface)))
+                    .child(gpui::canvas(|_, _, _| (), move |b, _, window, _| {
+                        knob::paint_lit(window, b, v, 0.0, !can && ink.is_none(), if turning.is_some() { theme::c(theme::ACCENT) } else { ink.unwrap_or(theme::c(theme::FG_2)) });
+                        if let Some(w) = was { knob::paint_was(window, b, w); }
+                    }).size(px(kface)))
                     .when(running || mapping, |d| d.on_mouse_down(MouseButton::Left, cx.listener(move |p, ev: &MouseDownEvent, _, cx| {
                         cx.stop_propagation();
                         p.knob_down(&tid, &slot2, &k2, f32::from(ev.position.y), ev.modifiers.alt || ev.click_count >= 2, cx)
@@ -210,6 +218,9 @@ impl DevicePanel {
                 .child(div().w_full().text_size(px(if large { theme::T_BASE } else { theme::T_XS })).line_height(px(crate::panels::devices::LEAD_XS)).text_color(if turning.is_some() { theme::c(theme::ACCENT) } else { ink.unwrap_or(theme::c(theme::WHITE)) }).text_center()
                     .map(|d| if row { d.line_clamp(2) } else { d.whitespace_nowrap().overflow_hidden() }).child(text))
         };
+        let cell = cell.when(claude.is_some(), |d| d
+            .child(div().absolute().top_0().right_0().w(px(super::looks::CORNER)).h(px(theme::LINE_W)).bg(theme::c(theme::WHITE)))
+            .child(div().absolute().top_0().right_0().w(px(theme::LINE_W)).h(px(super::looks::CORNER)).bg(theme::c(theme::WHITE))));
         // Which macro turns it, as Live's badge.
         let cell = cell.children(macro_.map(|(n, lit)| div().absolute().top(px(15.0)).right(px(-4.0)).px(theme::sp(0.5)).text_size(px(theme::T_MICRO)).line_height(px(12.0)) // ds-ok: the web's own leading and offsets here
             .bg(theme::c(if lit { theme::ACCENT } else { theme::FILL_3 })).text_color(theme::c(if lit { theme::WHITE } else { theme::FG_2 })).child(format!("M{}", n + 1))));
