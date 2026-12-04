@@ -971,7 +971,7 @@ impl BrowserPanel {
     /// list to that choice, a click on it again (or All) shows all.
     fn filter_column(&self, window: &mut Window, cx: &mut Context<Self>) -> gpui::AnyElement {
         let plugins = self.filterable(cx);
-        let label = |t: &'static str| div().px(theme::sp(1.)).pt(theme::sp(1.5)).pb(theme::sp(0.5)).text_size(px(theme::T_MICRO)).text_color(theme::c(theme::FG_3)).child(t);
+        let label = |t: &'static str| div().px(theme::sp(1.)).pt(theme::sp(1.5)).pb(theme::sp(0.5)).text_size(px(theme::T_NANO)).text_color(theme::c(theme::FG_3)).child(t);
         let mut col = div().id("filter-column").w(px(W_SIDEBAR)).flex_none().h_full().overflow_y_scroll().pb(theme::sp(1.)).px(theme::sp(0.5)).relative()
             .child(div().absolute().top_0().bottom_0().right_0().child(crate::kit::line::edge(crate::kit::line::Side::Right)));
         for (w, word, opts) in self.column_groups(&plugins) {
@@ -990,11 +990,11 @@ impl BrowserPanel {
                 let press: std::rc::Rc<dyn Fn(&mut Window, &mut App)> = std::rc::Rc::new(move |_, cx| { let p = p2.clone(); me.update(cx, |b, cx| b.set_filter(w, p.as_deref(), cx)).ok(); });
                 let el = crate::info::tip(div().id(id), words).role(gpui::Role::Button).aria_selected(on).aria_label(format!("{word} {name}"))
                     .flex().items_center().gap(theme::sp(1.)).min_h(px(theme::H_CTL_XS)).px(theme::sp(1.)).rounded(px(theme::R1)).cursor_pointer()
-                    .text_size(px(theme::T_MICRO)).text_color(theme::c(if on { theme::FG } else { theme::FG_2 })) // the list's and headings' size (Leo 2026-12-04, pins 77, 87)
+                    .text_size(px(theme::T_NANO)).text_color(theme::c(if on { theme::FG } else { theme::FG_2 })) // the list's and headings' size (Leo 2026-12-04, pins 77, 87)
                     .when(on, |d| d.bg(theme::c(theme::FILL_3)))
                     .when(!on, |d| d.hover(|st| st.bg(theme::c(theme::ROW_HOVER))))
                     .child(div().flex_1().min_w_0().child(name))
-                    .child(div().flex_none().text_size(px(theme::T_MICRO)).text_color(theme::c(theme::FG_3)).child(count))
+                    .child(div().flex_none().text_size(px(theme::T_NANO)).text_color(theme::c(theme::FG_3)).child(count))
                     .on_click(cx.listener(move |b, _, _, cx| b.set_filter(w, pick.as_deref(), cx)));
                 col = col.child(crate::kit::focus::control(el, &fh, window, cx, Some(press)));
             }
@@ -1237,7 +1237,7 @@ impl Render for BrowserPanel {
                 .child(crate::kit::focus::control(crate::info::tip(div().id("inside-back"), "Back to the plug-ins").role(gpui::Role::Button).aria_label("Back to Plug-ins")
                     .flex().items_center().gap(theme::sp(1.)).px(theme::sp(1.)).rounded(px(theme::R1)).cursor_pointer()
                     .hover(|st| st.bg(theme::c(theme::HOVER)))
-                    .text_size(px(theme::T_MICRO)).text_color(theme::c(theme::FG_2)).child("‹")
+                    .text_size(px(theme::T_NANO)).text_color(theme::c(theme::FG_2)).child("‹")
                     .child(div().text_color(theme::c(theme::FG)).child(p.name.clone()))
                     .on_click(cx.listener(|this, _, _, cx| this.close_inside(cx))), &back_fh, window, cx, Some(back_press)))
                 .child(div().flex_1())
@@ -1261,12 +1261,12 @@ impl Render for BrowserPanel {
             };
             let field = self.coll.and_then(|i| self.renaming.as_ref().filter(|r| r.0 == i)).map(|r| r.1.clone());
             div().flex().items_center().gap(theme::sp(2.)).min_h(px(theme::H_CTL_SM)).px(theme::sp(3.)).flex_none()
-                .text_size(px(theme::T_MICRO))
+                .text_size(px(theme::T_NANO))
                 .child(match field {
                     Some(f) => div().flex_1().min_w_0().child(f).into_any_element(),
                     None => div().flex_1().min_w_0().flex().gap(theme::sp(1.5)).items_baseline()
                         .child(div().text_color(theme::c(theme::FG_2)).child(name))
-                        .child(div().text_size(px(theme::T_MICRO)).text_color(theme::c(theme::FG_3)).child(n)).into_any_element(),
+                        .child(div().text_size(px(theme::T_NANO)).text_color(theme::c(theme::FG_3)).child(n)).into_any_element(),
                 })
                 .when(!searching && self.coll.is_none() && matches!(self.section, Section::Library | Section::Projects), |d| d.child(self.head_buttons(cx)))
         });
@@ -1274,7 +1274,7 @@ impl Render for BrowserPanel {
         let filters = plugin_list.then(|| self.filter_column(window, cx));
         // Devices with none kept yet: one sentence over New Device… (rec 1 of the device onboarding page).
         let devices_hint = (plugin_list && self.filters.kind == Some(pf::Kind::Device) && !rows.iter().any(|r| matches!(r.what, What::Plugin(_))))
-            .then(|| div().px(theme::sp(3.)).pb(theme::sp(1.5)).text_size(px(theme::T_MICRO)).text_color(theme::c(theme::FG_2)).child(DEVICES_EMPTY));
+            .then(|| div().px(theme::sp(3.)).pb(theme::sp(1.5)).text_size(px(theme::T_NANO)).text_color(theme::c(theme::FG_2)).child(DEVICES_EMPTY));
         let details = if preview { None } else { self.details(&rows, cx) };
         // Bitwig's quick source icons, then the Collections as color squares at the row's end (the head line names
         // the open one; right-click or double-click renames it).
@@ -1336,7 +1336,7 @@ impl Render for BrowserPanel {
             .text_color(theme::c(theme::FG))
             // Live's small words everywhere in the browser (Leo 2026-12-03, "font size smaller like in live"; 2026-12-04,
             // "much smaller text size pls": 10 pt).
-            .text_size(px(theme::T_MICRO))
+            .text_size(px(theme::T_NANO))
             .children(menu)
             .child(sources)
             .child(div().flex().items_center().px(theme::sp(2.)).py(theme::sp(1.5)).flex_none().child(self.search.clone()))
@@ -1354,7 +1354,7 @@ impl Render for BrowserPanel {
                     .flex_1()
                     .px(theme::sp(4.))
                     .py(theme::sp(2.))
-                    .text_size(px(theme::T_MICRO))
+                    .text_size(px(theme::T_NANO))
                     .text_color(theme::c(theme::FG_3))
                     .child(if inside.is_some() { self.inside_empty(cx) } else if searching { "Nothing found.".to_string() } else if self.coll.is_some() && self.filters.any() { "No plug-in here passes the filters.".to_string() } else if self.coll.is_some() { "Nothing in this collection yet. Right-click a plug-in to add it.".to_string() } else if plugin_list && self.filters.any() { "No plug-in passes the filters.".to_string() } else { empty_line })
                     .into_any_element()
@@ -1463,7 +1463,7 @@ impl Render for BrowserPanel {
             })))
             .when(preview, |d| d.child(bar))
             .when_some(details, |d, (name, line)| d.child(crate::kit::line::across()).child(
-                div().id("plugin-details").flex_none().px(theme::sp(3.)).py(theme::sp(1.5)).text_size(px(theme::T_MICRO)).text_color(theme::c(theme::FG_2))
+                div().id("plugin-details").flex_none().px(theme::sp(3.)).py(theme::sp(1.5)).text_size(px(theme::T_NANO)).text_color(theme::c(theme::FG_2))
                     .child(div().text_color(theme::c(theme::FG)).child(name))
                     .child(div().child(line))))
     }
@@ -1561,7 +1561,7 @@ impl BrowserPanel {
             .child(phones)
             .child(play)
             .child(div().flex_1().min_w_0().flex().flex_col().gap(theme::sp(1.))
-                .child(div().text_size(px(theme::T_MICRO)).text_color(theme::c(if playing || has_target { theme::FG } else { theme::FG_2 })).child(line))
+                .child(div().text_size(px(theme::T_NANO)).text_color(theme::c(if playing || has_target { theme::FG } else { theme::FG_2 })).child(line))
                 .child(div().h(theme::sp(0.5)).w_full().rounded(px(theme::R1)).bg(theme::c(theme::FILL_2))
                     .child(div().h_full().w(gpui::relative(progress)).bg(theme::c(theme::FG)))))
             .into_any_element()

@@ -349,7 +349,7 @@ impl Timeline {
                 "Show or Hide Browser",
             ))
             .child(info::tip(
-                gpui::div().id("project-name").flex_shrink(1.).min_w(px(72.)).max_w(px(320.)).font_weight(gpui::FontWeight::NORMAL).line_height(gpui::relative(1.2)).line_clamp(2).child(name.clone()), // ds-ok: the web name is 72-320 px wide
+                gpui::div().id("project-name").text_size(px(theme::T_XS)) /* 11, a step under the toolbar (Leo 2026-12-04, board pin 141 "smaller name", "go t2") */.flex_shrink(1.).min_w(px(72.)).max_w(px(320.)).font_weight(gpui::FontWeight::NORMAL).line_height(gpui::relative(1.2)).line_clamp(2).child(name.clone()), // ds-ok: the web name is 72-320 px wide
                 format!("{name}: this project."),
             ));
         // A project whose file can't be written where it is (deeper recs 9): said here, File › Save a Copy… keeps it.

@@ -59,8 +59,8 @@ offscreen shots, Linux). Keep wide colors for signals that should glow; track co
    rows 64. Controls' words are 11, small ones 10.
 5. **Type.** One font: Inter on every system (Leo 2026-12-02, "i like chromium inter best", replacing SF Pro
    Display), bundled with the app and the web. The web's `--font-sans` and the native `theme::font_family()` pick the
-   same; never name another font. The app has four sizes (Leo 2026-12-04, "text size a)"): `T_NANO` 8 only for a name
-   inside a piano-roll note, `T_MICRO` 10 for small words, `T_XS` 11 for everything else, `T_BASE` 13 for titles and the
+   same; never name another font. The app has four sizes (Leo 2026-12-04, "text size a)"): `T_NANO` 8 for a name
+   inside a piano-roll note, the strips' In/Out and the browser's lists (board pin 140, "go t2"), `T_MICRO` 10 for small words, `T_XS` 11 for everything else (the project name in the toolbar too, board pin 141), `T_BASE` 13 for titles and the
    big displays; 12, 15 and 22 (`T_SM`, `T_TITLE`, `T_DISPLAY`) are the web pages' only. Line height 1.35 (GPUI's own
    default, 1.618, is too loose: the root sets `theme::LEADING`). One weight (Leo 2026-12-04, "no bold", "add weight
    only with color"): Regular (400) everywhere, the app and the web pages; emphasis is a color step (`fg-2` → `fg`),
@@ -144,7 +144,7 @@ offscreen shots, Linux). Keep wide colors for signals that should glow; track co
       palette). A setting of this Mac (Togeda Settings › General › Theme; `TOGEDA_THEME` and shots `--theme` first).
       Words on track colors are `LABEL`, on the accent `ON_ACCENT`, never PAGE or WHITE.
     - **Type and panels** (Leo 2026-12-04, "text size a)", "do recs"): the app's text is `T_NANO` 8 (inside a
-      piano-roll note), `T_MICRO` 10, `T_XS` 11 and `T_BASE` 13; `T_SM`, `T_TITLE` and `T_DISPLAY` are the web pages'
+      piano-roll note, In/Out, the browser), `T_MICRO` 10, `T_XS` 11 and `T_BASE` 13; `T_SM`, `T_TITLE` and `T_DISPLAY` are the web pages'
       only (ds-check). Panels sit on `P_PANEL_SM` 240, `P_PANEL` 280 (the browser and side panels), `P_PANEL_LG` 340 and
       `P_SHEET` 440; a floating panel measures its own height to stay on screen. A sheet is `P_PANEL_LG` 340 (a
       confirmation), `P_SHEET` 440 or `P_SHEET_LG` 780 (Export, Keyboard Shortcuts), never another width.

@@ -21,11 +21,13 @@
   --font-sans: Inter, sans-serif;
 
   /* tokens.json: begin (made by design/tokens.mjs, don't edit by hand) */
-  /* The app uses four sizes (Leo 2026-12-04, "text size a)"): 8 only for a name
-     inside a drawn piano-roll note, 10 small words, 11 everything else, 13
-     titles and the big displays; Regular only (Leo 2026-12-04, "no bold":
-     emphasis is a color step). sm, title and display stay only for the web
-     pages (listen, review, waitlist); the app never reads them (ds-check). */
+  /* The app uses four sizes (Leo 2026-12-04, "text size a)"): 8 for a name
+     inside a drawn piano-roll note, the strips' In/Out and the browser's lists
+     and name rows (Leo 2026-12-04, board pin 140, "go t2"), 10 small words, 11
+     everything else, 13 titles and the big displays; Regular only (Leo
+     2026-12-04, "no bold": emphasis is a color step). sm, title and display
+     stay only for the web pages (listen, review, waitlist); the app never reads
+     them (ds-check). */
   --text-*: initial;
   --text-nano: 8px;
   --text-micro: 10px;
