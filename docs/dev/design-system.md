@@ -60,7 +60,7 @@ offscreen shots, Linux). Keep wide colors for signals that should glow; track co
 5. **Type.** One font: Inter on every system (Leo 2026-12-02, "i like chromium inter best", replacing SF Pro
    Display), bundled with the app and the web. The web's `--font-sans` and the native `theme::font_family()` pick the
    same; never name another font. The app has four sizes (Leo 2026-12-04, "text size a)"): `T_NANO` 8 for a name
-   inside a piano-roll note, the strips' In/Out and the browser's lists (board pin 140, "go t2"), `T_MICRO` 10 for small words, `T_XS` 11 for everything else (the project name in the toolbar too, board pin 141), `T_BASE` 13 for titles and the
+   inside a piano-roll note, the strips' In/Out (board pin 140, "go t2"; the browser's lists tried 8 and went back to 10 the same day, Leo "way to small"), `T_MICRO` 10 for small words, `T_XS` 11 for everything else (the project name in the toolbar too, board pin 141), `T_BASE` 13 for titles and the
    big displays; 12, 15 and 22 (`T_SM`, `T_TITLE`, `T_DISPLAY`) are the web pages' only. Line height 1.35 (GPUI's own
    default, 1.618, is too loose: the root sets `theme::LEADING`). One weight (Leo 2026-12-04, "no bold", "add weight
    only with color"): Regular (400) everywhere, the app and the web pages; emphasis is a color step (`fg-2` → `fg`),

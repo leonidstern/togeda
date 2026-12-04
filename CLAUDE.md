@@ -296,7 +296,7 @@ follow, add one line here in the same PR.
   sheet; no knob-sm, knob-cell, field-lg, space group/pad-x. O_HOVER and T_NANO stay (pick 9: both in use). Add a token
   only when a screen needs it.
   Type and panels (Leo 2026-12-04, "text size a)", "panels can be smaller", "do recs"): the app's text is 8 (names inside
-  piano-roll notes, the strips' In/Out, the browser's lists: Leo 2026-12-04 T2, board pin 140), 10, 11 (the toolbar's
+  piano-roll notes, the strips' In/Out: Leo 2026-12-04 T2, board pin 140), 10 (the browser's lists: 8 was "way to small" in Togeda Edge, Leo 2026-12-04), 11 (the toolbar's
   project name too, board pin 141) and 13 (12 became 11, 15 became 13; sm/title/display are the web pages' only, ds-check);
   panels are 240, 280, 340, 440 (the browser and side panels 280), and floating panels measure their own height.
   Margins (Leo 2026-12-04, "do it"): one inset per kind of box, set in the kit container (sheet 16, panel 10, pop 8, card 6;
