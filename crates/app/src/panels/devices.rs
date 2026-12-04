@@ -268,6 +268,14 @@ pub struct DevicePanel {
     pub(super) view: editor_core::look::View,
     /// A/B per card (pick 10): per slot key, whether B shows and the other side's values (parameter id, index, value).
     pub(super) ab: std::collections::HashMap<String, (bool, Vec<(String, i64, f32)>)>,
+    /// Pick 8: each shown card's ranking (by slot key), made when the chain opens and kept while it stays open, so a
+    /// control you can see never moves; `rank_track` is the chain they belong to.
+    pub(super) ranks: std::collections::HashMap<String, Vec<usize>>,
+    pub(super) rank_track: Option<String>,
+    /// Cards showing the Auto look (by slot key): only turns there teach what you use.
+    pub(super) auto_cards: std::collections::HashSet<String>,
+    /// What this person turns on Auto cards (prefs `cardUse`): plug-in key → parameter id → turns.
+    pub(super) used: std::collections::BTreeMap<String, std::collections::BTreeMap<String, u32>>,
     pub(super) _subs: Vec<Subscription>,
 }
 
@@ -322,7 +330,8 @@ impl DevicePanel {
         subs.push(surf.subscribe(cx));
         let sel_track = doc.read(cx).selected_track.clone();
         DevicePanel { configuring: None, doc, lib: None, focus: cx.focus_handle(), sel: vec![], sel_track, menu: None, pick: None, pop_at: None, search, query: String::new(), naming: None, scroll: gpui::ScrollHandle::new(), reveal: false, live: None, asked: Default::default(), asked_on: None, knob: None, mix: None, presets, surf, kit: Default::default(), focus_search: false, bands: Default::default(), looks: Default::default(), dev_info: Default::default(), mod_map: None, colls: Default::default(), blank: None,
-            shown: None, room: Default::default(), thin: Default::default(), thin_search: Default::default(), claude: Default::default(), view: crate::prefs::get("cardView").and_then(|v| v.as_str().map(editor_core::look::View::from_code)).unwrap_or_default(), ab: Default::default(), building: None, _subs: subs }
+            shown: None, room: Default::default(), thin: Default::default(), thin_search: Default::default(), claude: Default::default(), view: crate::prefs::get("cardView").and_then(|v| v.as_str().map(editor_core::look::View::from_code)).unwrap_or_default(), ab: Default::default(), ranks: Default::default(), rank_track: None, auto_cards: Default::default(),
+            used: crate::prefs::get("cardUse").and_then(|v| serde_json::from_value(v).ok()).unwrap_or_default(), building: None, _subs: subs }
     }
     /// The app's plug-ins, for the picker (without one, Add Plug-in says none are listed).
     pub fn with_library(mut self, lib: Entity<Library>, cx: &mut Context<Self>) -> Self {
@@ -546,6 +555,24 @@ impl DevicePanel {
         if !latched { self.hold_lane(&track, &key, &id, false, cx); }
         if recorded || d.v == d.v0 { return; }
         self.doc.update(cx, |doc, cx| doc.write(&format!("{}: {}", d.plugin, d.name), cx, |e| e.set_fx_param(&track, &key, &id, v, true)));
+        self.learn_use(&track, &key, &id, cx);
+    }
+
+    /// Pick 8: a turn on an Auto card counts toward what this person uses (applied when a chain next opens).
+    fn learn_use(&mut self, track: &str, key: &str, id: &str, cx: &mut Context<Self>) {
+        if !self.auto_cards.contains(key) { return; }
+        let Some((_, s)) = self.slot_of(track, key, cx) else { return };
+        *self.used.entry(editor_core::look::key_of(&s.plugin, &s.name)).or_default().entry(id.to_string()).or_default() += 1;
+        crate::prefs::set("cardUse", serde_json::to_value(&self.used).unwrap_or_default());
+    }
+
+    /// Forget What I Use (pick 8): this plug-in's turns are dropped and its card goes back to the plug-in's order now.
+    pub(super) fn forget_use(&mut self, track: &str, key: &str, cx: &mut Context<Self>) {
+        let Some((_, s)) = self.slot_of(track, key, cx) else { return };
+        self.used.remove(&editor_core::look::key_of(&s.plugin, &s.name));
+        crate::prefs::set("cardUse", serde_json::to_value(&self.used).unwrap_or_default());
+        self.ranks.remove(key);
+        cx.notify();
     }
     /// A/B (pick 10): the card's parameters swap with the other side's (the first press keeps both alike and shows B),
     /// the plug-in hears them at once and the project keeps them as one Undo step.
@@ -960,6 +987,12 @@ impl DevicePanel {
                 v.push(MenuItem::new(if on_b { "Compare: Back to A" } else { "Compare: Try B" }, ab));
             }
         }
+        // Forget What I Use (pick 8): only while this plug-in has turns kept.
+        if let Card::Slot { key, .. } = &card && let Some(s) = t.fx.iter().find(|s| &s.key == key)
+            && self.used.get(&editor_core::look::key_of(&s.plugin, &s.name)).is_some_and(|m| !m.is_empty()) {
+            let (this, tid, k) = (this.clone(), t.id.clone(), key.clone());
+            v.push(MenuItem::new("Forget What I Use", move |_: &mut Window, cx: &mut gpui::App| { let _ = this.update(cx, |p, cx| { p.menu = None; p.forget_use(&tid, &k, cx) }); }));
+        }
         // A narrow card's parameter search is here too, so its head keeps the name.
         if let Card::Slot { key, .. } = &card {
             if self.thin_search.contains(key) {
@@ -1224,6 +1257,12 @@ impl DevicePanel {
     }
     /// Pictures: the chain in a view (not kept in the prefs).
     pub fn view_for_picture(&mut self, v: editor_core::look::View, cx: &mut Context<Self>) { self.view = v; cx.notify(); }
+    /// Pictures: turns kept for a plug-in (pick 8), as if this person had used those controls; the chain opens again.
+    pub fn use_for_picture(&mut self, plugin: &str, name: &str, turns: &[(&str, u32)], cx: &mut Context<Self>) {
+        self.used.insert(editor_core::look::key_of(plugin, name), turns.iter().map(|(id, n)| (id.to_string(), *n)).collect());
+        self.ranks.clear();
+        cx.notify();
+    }
     pub fn menu_for_picture(&mut self, unit: &str, at: (f32, f32), cx: &mut Context<Self>) {
         self.menu = Some((unit.to_string(), at));
         cx.notify();

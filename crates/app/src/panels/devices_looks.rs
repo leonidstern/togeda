@@ -155,7 +155,33 @@ impl DevicePanel {
                 lk::resolve_h(&params, &layers, &pins, display.as_ref(), true, h)
             }
         };
+        // Pick 8: an Auto card's controls in their ranking (pinned, changed, automated, used, the plug-in's order).
+        let r = if r.source == Source::Auto && !self.looks.trying.contains_key(&me) {
+            let order = self.rank_of(t, s, &params, &pins, cx);
+            if order.iter().copied().eq(0..params.len()) { r } else { lk::auto_ranked(&params, &pins, display.as_ref(), h, &order) }
+        } else { r };
         CardLook { params, r, pic: old.pic, band: old.band }
+    }
+
+    /// A card's ranking (pick 8), made the first time the card shows after its chain opened and kept after, so a control
+    /// you can see never moves; another chain shown makes them again.
+    fn rank_of(&mut self, t: &Track, s: &FxSlot, params: &[ParamData], pins: &[String], cx: &gpui::App) -> Vec<usize> {
+        if self.rank_track.as_deref() != Some(t.id.as_str()) { self.ranks.clear(); self.rank_track = Some(t.id.clone()); }
+        if let Some(o) = self.ranks.get(&s.key).filter(|o| o.len() == params.len()) { return o.clone(); }
+        let mut sig = lk::Signals::default();
+        for p in params {
+            if self.claude.contains_key(&(s.key.clone(), p.id.clone())) { sig.changed.insert(p.id.clone()); }
+        }
+        if let Some(sf) = self.surf.surfs.get(&t.id, &s.key) {
+            for (id, was) in &sf.start.p { if s.params.get(id).is_some_and(|now| (now - was).abs() > 1e-6) { sig.changed.insert(id.clone()); } }
+        }
+        let song = self.doc.read(cx).edit.song();
+        let lead = format!("fx:{}:", s.key);
+        for l in song.auto_lanes.iter().filter(|l| l.node == t.id) { if let Some(id) = l.target.strip_prefix(&lead) { sig.automated.insert(id.to_string()); } }
+        if let Some(u) = self.used.get(&lk::key_of(&s.plugin, &s.name)) { sig.used = u.clone(); }
+        let order = lk::ranked(params, pins, &sig);
+        self.ranks.insert(s.key.clone(), order.clone());
+        order
     }
 
     /// The chain's view on a card's body: Compact one column, Mix its level controls, Review what Claude changed.
@@ -164,6 +190,12 @@ impl DevicePanel {
         let keep = |f: &dyn Fn(usize, &ParamData) -> bool| -> Vec<usize> { cl.params.iter().enumerate().filter(|(i, p)| f(*i, p)).map(|(i, _)| i).collect() };
         match self.view {
             View::Regular => {}
+            // A narrow card shows the first five of its ranking (pick 8); a look of your own keeps its first column.
+            View::Compact if cl.r.source == Source::Auto => {
+                let order = self.ranks.get(&s.key).filter(|o| o.len() == cl.params.len()).cloned().unwrap_or_else(|| (0..cl.params.len()).collect());
+                cl.r = lk::auto_only(&cl.params, &lk::top(&order, lk::NARROW_TOP), h);
+                lk::one_column(&mut cl.r);
+            }
             View::Compact => lk::one_column(&mut cl.r),
             View::Mix => {
                 let mut k = keep(&|_, p| lk::is_level(p));

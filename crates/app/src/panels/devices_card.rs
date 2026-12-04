@@ -250,6 +250,7 @@ impl DevicePanel {
         // A user device is three units at least: its version line, Change with Claude and what its outputs move.
         // Auto's columns stretch to that width.
         let min = if all.is_empty() || shown_name(s).chars().count() > 8 || s.plugin == editor_core::devices::PLUGIN_ID { 3.0 } else { 1.0 };
+        if cl.as_ref().is_some_and(|c| c.r.source == editor_core::look::Source::Auto) { self.auto_cards.insert(s.key.clone()); } else { self.auto_cards.remove(&s.key); }
         if let Some(cl) = cl.as_mut() {
             self.apply_view(s, cl, units);
             editor_core::look::widen(&mut cl.r, min);

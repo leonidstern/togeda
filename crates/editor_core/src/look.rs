@@ -9,7 +9,7 @@
 //!   gone parameters found by id, then by name, else a dashed slot that Auto fills (the fallback);
 //! - the sealed Ask Agent run that writes a look (AA).
 pub use togeda_device::look::*;
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
 /// Where the card's look comes from (the foot's "Look: …").
@@ -328,12 +328,21 @@ pub fn auto(params: &[ParamData], pins: &[String], display: Option<&Display>) ->
 /// blocks reach the card's foot whatever the Detail View's height (Leo's pins on Blocks: no free space).
 pub fn auto_h(params: &[ParamData], pins: &[String], display: Option<&Display>, h: f64) -> Resolved {
     let h = ((h.max(BODY_H) / ROW).floor() * ROW).max(BODY_H);
-    let mut r = auto_in(params, pins, display, h);
+    let mut r = auto_in(params, pins, display, h, None);
     r.h = h;
     r
 }
 
-fn auto_in(params: &[ParamData], pins: &[String], display: Option<&Display>, h: f64) -> Resolved {
+/// `auto_h` with the card's controls in `order` (pick 8, `ranked`): blocks come in the order of their best-ranked
+/// control and rows in rank order; a card that needs pages starts with a "Top" page of the first `WIDE_TOP`.
+pub fn auto_ranked(params: &[ParamData], pins: &[String], display: Option<&Display>, h: f64, order: &[usize]) -> Resolved {
+    let h = ((h.max(BODY_H) / ROW).floor() * ROW).max(BODY_H);
+    let mut r = auto_in(params, pins, display, h, Some(order));
+    r.h = h;
+    r
+}
+
+fn auto_in(params: &[ParamData], pins: &[String], display: Option<&Display>, h: f64, order: Option<&[usize]>) -> Resolved {
     let mut pinned: Vec<usize> = vec![];
     for p in pins { if let Some(i) = find(params, p) && !pinned.contains(&i) { pinned.push(i); } }
     let pin_group: Option<Group> = (!pinned.is_empty()).then(|| ("Pinned".to_string(), pinned.iter().map(|&i| (i, None)).collect(), true));
@@ -349,7 +358,7 @@ fn auto_in(params: &[ParamData], pins: &[String], display: Option<&Display>, h: 
         for (k, i) in want.iter().enumerate() {
             slots.push(Placed { label: Some(crate::picture::short_name(&params[*i].name)), ..Placed::of(Kind::Row, [0.0, h - rows_h + k as f64 * ROW, DW, ROW], Some(*i)) });
         }
-        let rest: Vec<usize> = (0..params.len()).filter(|i| !pinned.contains(i) && !want.contains(i)).collect();
+        let rest: Vec<usize> = in_order(params.len(), order).into_iter().filter(|i| !pinned.contains(i) && !want.contains(i)).collect();
         let mut gs: Vec<Group> = pin_group.into_iter().collect();
         gs.extend(groups(params, &rest).into_iter().map(|(n, v)| (n, v, false)));
         let cols = columns(params, &gs, h);
@@ -359,8 +368,8 @@ fn auto_in(params: &[ParamData], pins: &[String], display: Option<&Display>, h: 
         r.search = params.len() > 16 || r.shown().len() < params.len();
         return r;
     }
-    let rest: Vec<usize> = (0..params.len()).filter(|i| !pinned.contains(i)).collect();
-    let mut gs: Vec<Group> = pin_group.into_iter().collect();
+    let rest: Vec<usize> = in_order(params.len(), order).into_iter().filter(|i| !pinned.contains(i)).collect();
+    let mut gs: Vec<Group> = pin_group.clone().into_iter().collect();
     gs.extend(groups(params, &rest).into_iter().map(|(n, v)| (n, v, false)));
     let per_page = (MAX_W / BLOCK_W) as usize;
     let cols = columns(params, &gs, h);
@@ -373,9 +382,20 @@ fn auto_in(params: &[ParamData], pins: &[String], display: Option<&Display>, h: 
     // Pages behind a page line, three columns a page, named by their first block (and last, when it differs). Past
     // MAX_PAGES the rest is a search away.
     let top = 0.5;
-    let cols = columns(params, &gs, h - top);
+    // The pages keep the plug-in's own groups in its order; with a ranking, the "Top" page comes first.
     let mut pages: Vec<Page> = vec![];
-    for chunk in cols.chunks(per_page).take(MAX_PAGES) {
+    if let Some(o) = order {
+        let best: Vec<(usize, Option<String>)> = o.iter().filter(|i| !pinned.contains(i)).take(WIDE_TOP).map(|&i| (i, None)).collect();
+        let mut tg: Vec<Group> = pin_group.clone().into_iter().collect();
+        tg.push(("Top".to_string(), best, false));
+        let tc = columns(params, &tg, h - top);
+        pages.push(Page { name: "Top".to_string(), slots: side_by_side(&tc[..tc.len().min(per_page)], 0.0, top) });
+        let natural: Vec<usize> = (0..params.len()).filter(|i| !pinned.contains(i)).collect();
+        gs = groups(params, &natural).into_iter().map(|(n, v)| (n, v, false)).collect();
+    }
+    let cols = columns(params, &gs, h - top);
+    let room = MAX_PAGES - pages.len();
+    for chunk in cols.chunks(per_page).take(room) {
         let names: Vec<&str> = chunk.iter().flatten().filter(|p| p.kind == Kind::Block).filter_map(|p| p.text.as_deref()).collect();
         let (first, last) = (names.first().copied().unwrap_or(""), names.last().copied().unwrap_or(""));
         let name = if first == last { first.to_string() } else { format!("{first} – {last}") };
@@ -384,6 +404,46 @@ fn auto_in(params: &[ParamData], pins: &[String], display: Option<&Display>, h: 
     let w = MAX_W;
     let slots = vec![Placed::words(Kind::Page, [0.0, 0.0, w, 0.5], &format!("{} pages", pages.len()))];
     Resolved { source: Source::Auto, name: None, w, slots, pages, search: true, off_card: 0, h: BODY_H }
+}
+
+/// Pick 8 (Leo 2026-12-04, "One ranked list fills any width"): a narrow card shows its first 5 controls, a wide card's
+/// first page its first 18, whatever the plug-in (a 1,204-parameter synth and a 2-knob device follow the same rule).
+pub const NARROW_TOP: usize = 5;
+pub const WIDE_TOP: usize = 18;
+
+/// What orders an Auto card's controls besides its pins: values changed (Claude's newest ask, a sound being surfed),
+/// automated (a lane plays them), and how often this person turned each on an Auto card (parameter id → turns).
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Signals { pub changed: BTreeSet<String>, pub automated: BTreeSet<String>, pub used: BTreeMap<String, u32> }
+
+impl Signals {
+    pub fn is_empty(&self) -> bool { self.changed.is_empty() && self.automated.is_empty() && self.used.is_empty() }
+}
+
+/// The card's controls ranked (pick 8): pinned (in pin order), then changed, then automated, then the ones used most
+/// (more turns first), then the plug-in's order. Each tier keeps the plug-in's order inside it.
+pub fn ranked(params: &[ParamData], pins: &[String], sig: &Signals) -> Vec<usize> {
+    let mut out: Vec<usize> = vec![];
+    for p in pins { if let Some(i) = find(params, p) && !out.contains(&i) { out.push(i); } }
+    let mut tier = |out: &mut Vec<usize>, f: &dyn Fn(&ParamData) -> bool| { for (i, p) in params.iter().enumerate() { if f(p) && !out.contains(&i) { out.push(i); } } };
+    tier(&mut out, &|p| sig.changed.contains(&p.id));
+    tier(&mut out, &|p| sig.automated.contains(&p.id));
+    let mut used: Vec<(usize, u32)> = params.iter().enumerate().filter_map(|(i, p)| sig.used.get(&p.id).filter(|n| **n > 0).map(|n| (i, *n))).filter(|(i, _)| !out.contains(i)).collect();
+    used.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(&b.0)));
+    out.extend(used.into_iter().map(|(i, _)| i));
+    tier(&mut out, &|_| true);
+    out
+}
+
+/// The first `n` of a ranking, for a narrow card (`NARROW_TOP`) or a wide card's first page (`WIDE_TOP`).
+pub fn top(order: &[usize], n: usize) -> Vec<usize> { order.iter().take(n).copied().collect() }
+
+/// Indices 0..n in `order` (all of them, the rest after in their own order), else in their own order.
+fn in_order(n: usize, order: Option<&[usize]>) -> Vec<usize> {
+    let Some(o) = order else { return (0..n).collect() };
+    let mut v: Vec<usize> = o.iter().copied().filter(|&i| i < n).collect();
+    for i in 0..n { if !v.contains(&i) { v.push(i); } }
+    v
 }
 
 /// The chain's views (card system pick 7, Leo 2026-12-04): the same cards, filtered and sized. Regular is the cards as
@@ -604,6 +664,45 @@ mod tests {
 
     fn p(id: &str, name: &str, steps: i64) -> ParamData { ParamData { id: id.into(), name: name.into(), steps, ..Default::default() } }
     fn ids(r: &Resolved, params: &[ParamData]) -> Vec<String> { r.slots.iter().filter_map(|s| s.param.map(|i| params[i].id.clone())).collect() }
+
+    #[test]
+    fn controls_rank_pinned_changed_automated_used_then_the_plug_ins_order() {
+        let ps: Vec<ParamData> = ["a", "b", "c", "d", "e", "f", "g"].iter().map(|n| p(n, &n.to_uppercase(), 0)).collect();
+        let mut sig = Signals::default();
+        assert_eq!(ranked(&ps, &[], &sig), [0, 1, 2, 3, 4, 5, 6]);
+        sig.changed.insert("f".into());
+        sig.automated.insert("d".into());
+        sig.automated.insert("f".into());
+        sig.used.insert("b".into(), 2);
+        sig.used.insert("g".into(), 9);
+        sig.used.insert("c".into(), 0);
+        // pin e, then changed f, automated d (f already placed), used g (9) before b (2), then the rest in order.
+        assert_eq!(ranked(&ps, &["e".into()], &sig), [4, 5, 3, 6, 1, 0, 2]);
+        assert_eq!(top(&ranked(&ps, &["e".into()], &sig), NARROW_TOP), [4, 5, 3, 6, 1]);
+    }
+
+    #[test]
+    fn a_ranking_orders_blocks_and_rows_and_a_paged_card_starts_on_top() {
+        // Two groups: the used Out control brings its block first, its rows in rank order.
+        let ps = vec![p("a", "Mod Rate", 0), p("b", "Mod Depth", 0), p("c", "Out Mix", 0), p("d", "Out Width", 0)];
+        let mut sig = Signals::default();
+        sig.used.insert("d".into(), 3);
+        let r = auto_ranked(&ps, &[], None, BODY_H, &ranked(&ps, &[], &sig));
+        assert_eq!(ids(&r, &ps), ["d", "c", "a", "b"]);
+        assert_eq!(r.slots[0].text.as_deref(), Some("Out"));
+        // No signal: the same card as Auto.
+        assert_eq!(auto_ranked(&ps, &[], None, BODY_H, &ranked(&ps, &[], &Signals::default())), auto_h(&ps, &[], None, BODY_H));
+        // A big synth: a Top page of the first 18, the used one first, then the plug-in's pages.
+        let big: Vec<ParamData> = (0..400).map(|i| p(&format!("p{i}"), &format!("Osc {} Level", i / 4), 0)).collect();
+        let mut sig = Signals::default();
+        sig.used.insert("p399".into(), 5);
+        let r = auto_ranked(&big, &[], None, BODY_H, &ranked(&big, &[], &sig));
+        assert_eq!(r.pages[0].name, "Top");
+        let first: Vec<String> = r.pages[0].slots.iter().filter_map(|s| s.param.map(|i| big[i].id.clone())).collect();
+        assert_eq!(first.len(), WIDE_TOP);
+        assert_eq!(first[0], "p399");
+        assert!(r.pages.len() <= MAX_PAGES && r.pages[1].name != "Top");
+    }
 
     #[test]
     fn keys_are_file_safe_and_devices_go_by_name() {
