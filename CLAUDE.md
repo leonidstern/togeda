@@ -1494,6 +1494,14 @@ follow, add one line here in the same PR.
   listening"): no Shared With Me, no `by` author (old files' `by` is read and dropped). No Use Look in Project
   either (Leo 2026-12-03, "use look in project remove it"): a project keeps no looks; an old slot's `lookFile` is
   ignored and dropped by its next Configure write.
+- Plug-in card blocks (Leo 2026-12-04, "ok build it" on the card variants pages, stage 1): Auto lays a card out as
+  blocks (look kind `block`: a titled box, its own switch optional) of rows (kind `row`: name left, value on the right
+  edge, a small knob, switch or steps mark first), stacked in two-unit columns, the last block of a column reaching the
+  card's foot (Auto fills the card's room, `look::auto_h`; look files stay 3 units); a picture is its own three-unit
+  block, white on black, readouts top-left, its knobs as rows under it. Three steps: card fill-2-twice, block
+  fill-2-solid, wells page. Values white 10 px, blue only while held. Values drag as Live's (Shift fine, double-click
+  or Option-click default, arrows step); no scroll-wheel changes. Next stages: typing a value (needs the host's
+  text-to-value), the preset in the title bar, instruments/MIDI/modulator displays, the views.
 - Plug-in automation (Leo 2026-11-28, "1"): any plug-in parameter has a
   lane (target `fx:<slot>:<param>`, 0..1), opened from the lane's
   right-click Show Plug-in Lane, played by the plug-in host every 128

@@ -30,7 +30,7 @@ pub const FORMAT: i64 = 1;
 
 /// The controls a slot can be (the kit's, nothing drawn free-form).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
-pub enum Kind { Knob, LargeKnob, Toggle, TwoStep, Menu, Field, Meter, Xy, Display, Pads, Heading, Page, Search }
+pub enum Kind { Knob, LargeKnob, Toggle, TwoStep, Menu, Field, Meter, Xy, Display, Pads, Heading, Page, Search, Row, Block }
 
 /// What a kind is called in a file, its sizes (w from..to, h from..to, in units) and what it holds.
 pub struct KindInfo { pub kind: Kind, pub word: &'static str, pub label: &'static str, pub w: (f64, f64), pub h: (f64, f64), pub holds: &'static str }
@@ -49,6 +49,8 @@ pub const KINDS: &[KindInfo] = &[
     KindInfo { kind: Kind::Heading, word: "heading", label: "Heading", w: (1.0, 6.0), h: (0.25, 0.25), holds: "text = the group's name; no parameter" },
     KindInfo { kind: Kind::Page, word: "page", label: "Page Line", w: (3.0, 6.0), h: (0.5, 0.5), holds: "pages of the parameters no slot holds; no parameter" },
     KindInfo { kind: Kind::Search, word: "search", label: "Search", w: (3.0, 6.0), h: (0.5, 0.5), holds: "finds any parameter; no parameter" },
+    KindInfo { kind: Kind::Row, word: "row", label: "Row", w: (1.0, 6.0), h: (0.25, 0.25), holds: "any parameter: its name on the left, its value on the right edge (a knob drags, a switch clicks, steps open a menu)" },
+    KindInfo { kind: Kind::Block, word: "block", label: "Block", w: (1.0, 6.0), h: (0.5, 3.0), holds: "text = its title; a box the slots inside it sit on; param = its on/off switch (2 steps), optional" },
 ];
 
 impl Kind {
@@ -57,13 +59,17 @@ impl Kind {
     pub fn label(self) -> &'static str { self.info().label }
     pub fn from_word(w: &str) -> Option<Kind> { KINDS.iter().find(|k| k.word == w).map(|k| k.kind) }
     /// Whether it holds a parameter (Xy holds two).
-    pub fn needs_param(self) -> bool { !matches!(self, Kind::Display | Kind::Pads | Kind::Heading | Kind::Page | Kind::Search) }
+    pub fn needs_param(self) -> bool { !matches!(self, Kind::Display | Kind::Pads | Kind::Heading | Kind::Page | Kind::Search | Kind::Block) }
+    /// Whether it may hold a parameter without needing one (a block's switch).
+    pub fn may_param(self) -> bool { self.needs_param() || self == Kind::Block }
+    /// Whether it takes text (a heading's or a block's title).
+    pub fn has_text(self) -> bool { matches!(self, Kind::Heading | Kind::Block) }
     /// The size it takes when a file gives only x and y.
     pub fn size(self) -> (f64, f64) { let i = self.info(); (i.w.0, i.h.0) }
     /// Whether a parameter with `steps` (0: continuous) fits it.
     pub fn fits(self, steps: i64) -> bool {
         match self {
-            Kind::Toggle => steps == 2,
+            Kind::Toggle | Kind::Block => steps == 2,
             Kind::TwoStep => steps == 2 || steps == 3,
             Kind::Menu => (2..=crate::MAX_CHOICES as i64).contains(&steps),
             Kind::Xy => steps == 0 || steps > 16,
@@ -72,7 +78,7 @@ impl Kind {
     }
     /// The kinds a parameter with `steps` can be, in the order Edit Look's tray offers them.
     pub fn for_steps(steps: i64) -> Vec<Kind> {
-        [Kind::Knob, Kind::LargeKnob, Kind::Toggle, Kind::TwoStep, Kind::Menu, Kind::Field, Kind::Meter].into_iter().filter(|k| k.fits(steps)).collect()
+        [Kind::Row, Kind::Knob, Kind::LargeKnob, Kind::Toggle, Kind::TwoStep, Kind::Menu, Kind::Field, Kind::Meter].into_iter().filter(|k| k.fits(steps)).collect()
     }
 }
 
@@ -227,13 +233,14 @@ fn shape(l: &Look, src: &str) -> Result<(), String> {
             return Err(e(format!("goes outside the card ({} x {BODY_H} units)", l.w)));
         }
         if s.kind.needs_param() && s.param.as_deref().is_none_or(|p| p.trim().is_empty()) { return Err(e("needs param = the parameter's id".into())); }
-        if !s.kind.needs_param() && s.param.is_some() { return Err(e(format!("a {} holds no parameter", i.word))); }
+        if !s.kind.may_param() && s.param.is_some() { return Err(e(format!("a {} holds no parameter", i.word))); }
         if (s.kind == Kind::Xy) != s.param_y.is_some() { return Err(e(if s.kind == Kind::Xy { "an xy needs param_y too".into() } else { "only an xy has param_y".to_string() })); }
-        if s.text.is_some() && s.kind != Kind::Heading { return Err(e("only a heading has text".into())); }
-        if s.kind == Kind::Heading && s.text.as_deref().is_none_or(|t| t.trim().is_empty()) { return Err(e("a heading needs text".into())); }
+        if s.text.is_some() && !s.kind.has_text() { return Err(e("only a heading or a block has text".into())); }
+        if s.kind.has_text() && s.text.as_deref().is_none_or(|t| t.trim().is_empty()) { return Err(e(format!("a {} needs text", i.word))); }
         if s.squash && s.kind != Kind::Meter { return Err(e("only a meter has squash".into())); }
         if s.picture.is_some() && s.kind != Kind::Display { return Err(e("only a display has picture".into())); }
-        if let Some(o) = l.slots[..n].iter().position(|o| o.overlaps(s)) { return Err(e(format!("sits on slot {}", o + 1))); }
+        // A block is a box under the slots inside it: only another block may not overlap it.
+        if let Some(o) = l.slots[..n].iter().position(|o| o.overlaps(s) && ((o.kind == Kind::Block) == (s.kind == Kind::Block))) { return Err(e(format!("sits on slot {}", o + 1))); }
     }
     Ok(())
 }
@@ -375,10 +382,22 @@ param = "comp_limit"
 
     #[test]
     fn kinds_fit_steps() {
-        assert_eq!(Kind::for_steps(2), [Kind::Knob, Kind::LargeKnob, Kind::Toggle, Kind::TwoStep, Kind::Menu, Kind::Field, Kind::Meter]);
-        assert_eq!(Kind::for_steps(3), [Kind::Knob, Kind::LargeKnob, Kind::TwoStep, Kind::Menu, Kind::Field, Kind::Meter]);
-        assert_eq!(Kind::for_steps(0), [Kind::Knob, Kind::LargeKnob, Kind::Field, Kind::Meter]);
+        assert_eq!(Kind::for_steps(2), [Kind::Row, Kind::Knob, Kind::LargeKnob, Kind::Toggle, Kind::TwoStep, Kind::Menu, Kind::Field, Kind::Meter]);
+        assert_eq!(Kind::for_steps(3), [Kind::Row, Kind::Knob, Kind::LargeKnob, Kind::TwoStep, Kind::Menu, Kind::Field, Kind::Meter]);
+        assert_eq!(Kind::for_steps(0), [Kind::Row, Kind::Knob, Kind::LargeKnob, Kind::Field, Kind::Meter]);
         assert!(Kind::Xy.fits(0) && !Kind::Xy.fits(4));
         assert!(format_help().contains("two-step") && format_help().contains("2 x 0.5"));
+    }
+
+    #[test]
+    fn rows_sit_inside_a_block_and_blocks_never_overlap() {
+        let ok = "size = [2, 3]\n[[slot]]\nat = [0, 0, 2, 3]\ncontrol = \"block\"\ntext = \"Filter\"\nparam = \"filter_on\"\n[[slot]]\nat = [0, 0.25, 2, 0.25]\ncontrol = \"row\"\nparam = \"cutoff\"\n";
+        let l = parse(ok).unwrap();
+        assert_eq!(l.slots[1].kind, Kind::Row);
+        assert!(parse(&format!("{ok}[[slot]]\nat = [0, 1, 2, 1]\ncontrol = \"block\"\ntext = \"Amp\"\n")).unwrap_err().contains("sits on slot 1"));
+        assert!(parse("size = [2, 3]\n[[slot]]\nat = [0, 0, 2, 3]\ncontrol = \"block\"\n").unwrap_err().contains("a block needs text"));
+        assert!(parse("size = [2, 3]\n[[slot]]\nat = [0, 0, 2, 0.5]\ncontrol = \"row\"\nparam = \"x\"\n").unwrap_err().contains("a row is"));
+        let ps = [ParamData { id: "filter_on".into(), name: "Filter".into(), steps: 3, ..Default::default() }, ParamData { id: "cutoff".into(), name: "Cutoff".into(), ..Default::default() }];
+        assert!(check(&l, &ps, false).unwrap_err().contains("a block holds"), "a block's switch has 2 steps");
     }
 }

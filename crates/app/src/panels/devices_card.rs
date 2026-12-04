@@ -202,7 +202,8 @@ impl DevicePanel {
                         cx.stop_propagation();
                         p.knob_down(&tid, &slot2, &k2, f32::from(ev.position.y), ev.modifiers.alt || ev.click_count >= 2, cx)
                     }))))
-                .child(div().w_full().text_size(px(if large { theme::T_BASE } else { theme::T_XS })).line_height(px(crate::panels::devices::LEAD_XS)).text_color(theme::c(theme::FG)).text_center()
+                // Values white, blue only while held (C3, Leo 2026-12-04).
+                .child(div().w_full().text_size(px(if large { theme::T_BASE } else { theme::T_XS })).line_height(px(crate::panels::devices::LEAD_XS)).text_color(theme::c(if turning.is_some() { theme::ACCENT } else { theme::WHITE })).text_center()
                     .map(|d| if row { d.line_clamp(2) } else { d.whitespace_nowrap().overflow_hidden() }).child(text))
         };
         // Which macro turns it, as Live's badge.
@@ -238,7 +239,8 @@ impl DevicePanel {
         let look = self.look_of(t, s, &all, running, cx);
         // The look system's card: anything but outboard gear and a kit (its pads are its own body).
         let looked = !gear && !s.kit && !configuring;
-        let cl = looked.then(|| self.card_look(t, s, &all, running, cx));
+        let units = looks::body_units(self.room.borrow().get(&s.key).copied().unwrap_or(0.0));
+        let cl = looked.then(|| self.card_look_h(t, s, &all, running, units, cx));
         let metered = running && !s.kit;
         let width = match &cl {
             // A name longer than a two-unit title bar holds keeps the card three units wide (names wrap between words).
@@ -296,7 +298,14 @@ impl DevicePanel {
                 body = body.child(self.look_body(t, s, &all, cl, running, cx));
             }
         }
-        let inner = div().flex().flex_1().min_h_0().child(body)
+        // Measures the body's room once drawn, so Auto fills it on the next frame (a taller Detail View, more rows).
+        let (room, key) = (self.room.clone(), s.key.clone());
+        let measure = gpui::canvas(move |b, window, _| {
+            let h = (f32::from(b.size.height) - f32::from(theme::sp(0.5))).max(0.0);
+            let was = room.borrow().get(&key).copied().unwrap_or(0.0);
+            if (was - h).abs() >= 1.0 { room.borrow_mut().insert(key.clone(), h); window.refresh(); }
+        }, |_, _, _, _| ()).absolute().top_0().left_0().w(px(theme::LINE_W)).h_full();
+        let inner = div().relative().flex().flex_1().min_h_0().child(measure).child(body)
             .when(metered, |d| d.child(div().id(SharedString::from(format!("fx-meters-{}", s.key))).w(px(METER_W)).flex_none().flex().gap(px(theme::LINE_W)).py(theme::sp(1.5)).pr(theme::sp(0.5))
                 .role(gpui::Role::Image).aria_label("Levels in and out")
                 .child(self.meter_bar(&t.id, &s.key, true, cx)).child(self.meter_bar(&t.id, &s.key, false, cx))));
@@ -304,8 +313,9 @@ impl DevicePanel {
         let narrow = cl.as_ref().is_some_and(|c| c.r.w < 4.0);
         let foot = self.foot_bar(t, s, running, total, gear, foot_look, narrow, cx);
         let _ = window;
+        // Three steps (C1, Leo 2026-12-04): a card a step lighter than the panel, its blocks a step darker, their wells black.
         div().id(SharedString::from(format!("fx-card-{}", s.key))).flex().flex_col().flex_none().w(px(width)).h_full().overflow_hidden()
-            .bg(theme::c(theme::FILL_2))
+            .bg(theme::c(if cl.is_some() { theme::FILL_2_TWICE_SOLID } else { theme::FILL_2 }))
             .when(bad, |d| d.border_1().border_color(theme::ca(theme::WARNING, 0.6)))
             .child(title)
             .children(sound)
@@ -555,7 +565,7 @@ fn paint_marks(window: &mut Window, cx: &mut gpui::App, ox: f32, oy: f32, marks:
     use gpui::{PathBuilder, point};
     let ink = |i: pic::Ink, a: f32| {
         let mut c = match i {
-            pic::Ink::Curve => theme::c(theme::ACCENT), pic::Ink::Grid => theme::ca(theme::WHITE, 0.08), pic::Ink::Text => theme::c(theme::FG_3),
+            pic::Ink::Curve => theme::c(theme::WHITE), pic::Ink::Grid => theme::ca(theme::WHITE, 0.08), pic::Ink::Text => theme::c(theme::FG_3),
             pic::Ink::Dot => theme::c(theme::FG), pic::Ink::Disp => theme::c(theme::PAGE), pic::Ink::Mark => theme::c(theme::WARNING),
         };
         c.a *= a;

@@ -256,6 +256,8 @@ pub struct DevicePanel {
     /// What the app would say of the plug-ins, set for pictures and the lab (`show_for_picture`): with it the cards
     /// draw as if the app answered, and the app's own answers don't replace it.
     pub(crate) shown: Option<Shown>,
+    /// The height each card's body has (by slot), as last drawn: Auto fills it (pick 20, no free space under the controls).
+    pub(super) room: std::rc::Rc<std::cell::RefCell<std::collections::HashMap<String, f32>>>,
     pub(super) _subs: Vec<Subscription>,
 }
 
@@ -310,7 +312,7 @@ impl DevicePanel {
         subs.push(surf.subscribe(cx));
         let sel_track = doc.read(cx).selected_track.clone();
         DevicePanel { configuring: None, doc, lib: None, focus: cx.focus_handle(), sel: vec![], sel_track, menu: None, pick: None, pop_at: None, search, query: String::new(), naming: None, scroll: gpui::ScrollHandle::new(), reveal: false, live: None, asked: Default::default(), asked_on: None, knob: None, mix: None, presets, surf, kit: Default::default(), focus_search: false, bands: Default::default(), looks: Default::default(), dev_info: Default::default(), mod_map: None, colls: Default::default(), blank: None,
-            shown: None, building: None, _subs: subs }
+            shown: None, room: Default::default(), building: None, _subs: subs }
     }
     /// The app's plug-ins, for the picker (without one, Add Plug-in says none are listed).
     pub fn with_library(mut self, lib: Entity<Library>, cx: &mut Context<Self>) -> Self {

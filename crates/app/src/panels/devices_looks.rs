@@ -23,8 +23,16 @@ use editor_core::look::Device;
 
 /// One unit of the card grid: a knob cell.
 pub const U: f32 = COL_W;
+/// A row's small knob or switch, its height (a row is 14 pt).
+const ROW_MARK: f32 = 12.0; // ds-ok: the knob drawn small in a 14 pt row
+/// From a block's edge to the well inside it (the block's 1 pt margin and 2 pt of fill).
+const BLOCK_IN: f32 = 3.0; // ds-ok: a block's margin plus its fill around the well
+/// A title with no switch before it starts a little in.
+fn switch_pad(_title: &str) -> bool { false }
 /// The body's height (3 units).
 pub fn body_h() -> f32 { lk::BODY_H as f32 * U }
+/// A body's height in units for `room` px (Auto's, on the row grid, never under 3).
+pub fn body_units(room: f32) -> f64 { ((room / U) as f64).max(lk::BODY_H) }
 type Me = (String, String);
 
 /// A look this person tries (AA's Claude look, a pick in the Look menu): None is Auto.
@@ -117,7 +125,9 @@ impl DevicePanel {
 
     /// The card's body from its layers (CF): Edit Look's draft, what this person tries, the project's, Mine, the
     /// device's, else Auto; the pins are Configure's knobs.
-    pub(super) fn card_look(&mut self, t: &Track, s: &FxSlot, all: &[KnobView], running: bool, cx: &gpui::App) -> CardLook {
+    pub(super) fn card_look(&mut self, t: &Track, s: &FxSlot, all: &[KnobView], running: bool, cx: &gpui::App) -> CardLook { self.card_look_h(t, s, all, running, lk::BODY_H, cx) }
+    /// The card's look with Auto in a body `h` units tall (the card draws Auto into all its room; look files keep 3).
+    pub(super) fn card_look_h(&mut self, t: &Track, s: &FxSlot, all: &[KnobView], running: bool, h: f64, cx: &gpui::App) -> CardLook {
         let old = self.look_of(t, s, all, running, cx);
         let params = self.params_of(s, all, cx);
         let display = old.pic.as_ref().map(|p| display_of(p, old.band));
@@ -130,14 +140,14 @@ impl DevicePanel {
         }
         let key = lk::key_of(&s.plugin, &s.name);
         let r = match self.looks.trying.get(&me).cloned() {
-            Some(Trying { look: None, source, .. }) => { let mut r = lk::auto(&params, &pins, display.as_ref()); r.source = source; r }
+            Some(Trying { look: None, source, .. }) => { let mut r = lk::auto_h(&params, &pins, display.as_ref(), h); r.source = source; r }
             trying => {
                 let layers = lk::Layers {
                     trying: trying.and_then(|x| x.look.map(|l| (l, x.source))),
                     mine: self.mine_of(&key),
                     device: self.device_of(s, cx).and_then(|d| d.look.clone()),
                 };
-                lk::resolve(&params, &layers, &pins, display.as_ref(), true)
+                lk::resolve_h(&params, &layers, &pins, display.as_ref(), true, h)
             }
         };
         CardLook { params, r, pic: old.pic, band: old.band }
@@ -169,11 +179,14 @@ impl DevicePanel {
         }
         let editing = self.looks.edit.as_ref().filter(|e| e.track == t.id && e.key == s.key).map(|e| e.picked);
         let page = self.looks.page.get(&me).copied().unwrap_or(0).min(cl.r.pages.len().saturating_sub(1));
-        let mut body = div().id(SharedString::from(format!("fx-look-{}", s.key))).relative().flex_none().w(px(w)).h(px(body_h()));
+        let mut body = div().id(SharedString::from(format!("fx-look-{}", s.key))).relative().flex_none().w(px(w)).h(px(cl.r.h as f32 * U));
         if editing.is_some() { body = body.child(unit_grid(cl.r.w)); }
         let n = cl.r.slots.len();
         let paged: Vec<Placed> = cl.r.pages.get(page).map(|p| p.slots.clone()).unwrap_or_default();
-        for (i, p) in cl.r.slots.iter().chain(paged.iter()).enumerate() {
+        // Blocks are boxes under the slots inside them: drawn first, whatever the look's order.
+        let mut order: Vec<(usize, &Placed)> = cl.r.slots.iter().chain(paged.iter()).enumerate().collect();
+        order.sort_by_key(|(_, p)| p.kind != Kind::Block);
+        for (i, p) in order {
             let el = self.slot_el(t, s, all, cl, p, page, running, cx);
             let (x, y, sw, sh) = (p.at[0] as f32 * U, p.at[1] as f32 * U, p.at[2] as f32 * U, p.at[3] as f32 * U);
             let mut slot = div().absolute().left(px(x)).top(px(y)).w(px(sw)).h(px(sh)).child(el);
@@ -234,6 +247,11 @@ impl DevicePanel {
                     .on_click(cx.listener(move |p, _, w, cx| { cx.stop_propagation(); p.open_search(&tid, &key, w, cx) }))).into_any_element()
             }
             Kind::Pads => div().size_full().flex().items_center().justify_center().child(words("Pads: a kit's", theme::FG_3)).into_any_element(),
+            Kind::Row => match (k, p.param.and_then(|i| cl.params.get(i)).cloned()) {
+                (Some(k), Some(pd)) => self.row_el(t, s, &k, &pd, p.label.clone(), p.pinned, running, cx),
+                _ => div().into_any_element(),
+            },
+            Kind::Block => self.block_el(t, s, k, p.text.clone().unwrap_or_default(), running, cx),
         }
     }
 
@@ -329,11 +347,93 @@ impl DevicePanel {
                 .w_full().h(px(theme::H_CTL_SM)).flex().items_center().justify_between().gap(theme::sp(1.)).px(theme::sp(1.)).rounded(px(theme::R2)).bg(theme::c(theme::FILL_3))
                 .when(turning, |d| d.bg(theme::c(theme::FILL_4)))
                 .child(words(&name, theme::FG_3).min_w_0())
-                .child(words(&text, theme::FG).flex_none())
+                .child(words(&text, if turning { theme::ACCENT } else { theme::WHITE }).flex_none())
                 .when(running, |d| d.cursor(gpui::CursorStyle::ResizeUpDown).on_mouse_down(MouseButton::Left, cx.listener(move |p, ev: &MouseDownEvent, _, cx| {
                     cx.stop_propagation();
                     p.knob_down(&tid, &s2, &k2, f32::from(ev.position.y), ev.modifiers.alt || ev.click_count >= 2, cx)
                 }))))
+            .into_any_element()
+    }
+
+    /// A row (pick 20, Leo 2026-12-04 "ok build it", the Steps card's way): a 14 pt line in the block's black well, a
+    /// small knob or switch at its start, the name on the left and the value on the right edge, 10 pt with tabular
+    /// digits. The value is white, blue only while it is held (C3). A knob drags up or down as Live's numbers do (Shift
+    /// fine, double-click or Option-click its default, arrows step it when focused); two steps switch on a click; more
+    /// steps open a menu of them.
+    #[allow(clippy::too_many_arguments)]
+    fn row_el(&mut self, t: &Track, s: &FxSlot, k: &KnobView, pd: &ParamData, label: Option<String>, pinned: bool, running: bool, cx: &mut Context<Self>) -> gpui::AnyElement {
+        let act = lk::row_act(pd);
+        let held = self.knob.as_ref().is_some_and(|d| d.track == t.id && d.key == s.key && d.i == k.i);
+        let v = self.knob.as_ref().filter(|_| held).map(|d| d.v).unwrap_or(k.v);
+        let text = if held { self.knob_text(t, &s.key, k.i, cx).unwrap_or(k.text.clone()) } else if k.text.is_empty() && act == Kind::Toggle { if v >= 0.5 { "On".into() } else { "Off".into() } } else { k.text.clone() };
+        // A long name goes Live-short ("Band 2 Frequency" is "Freq") so the value keeps its place on the right edge.
+        let name = label.unwrap_or_else(|| if k.name.chars().count() > 14 { pic::short_name(&k.name) } else { k.name.clone() });
+        let can = running && self.macro_of(t, &s.key, &k.id).is_none();
+        let (tid, s2, k2) = (t.id.clone(), s.clone(), k.clone());
+        let words = match act {
+            Kind::Toggle => format!("{}: {text}. Click to switch it.", k.name),
+            Kind::Menu => format!("{}: {text}. Click for its steps.", k.name),
+            _ => format!("{} {text}: drag up or down (Shift: fine) · double-click or Option-click: its default", k.name),
+        };
+        let mark: gpui::AnyElement = match act {
+            Kind::Toggle => div().flex_none().size(px(ROW_MARK)).flex().items_center().justify_center()
+                .child(div().size(px(ROW_MARK - 4.0)).map(|d| if v >= 0.5 { d.bg(theme::c(theme::ACCENT)) } else { d.border_1().border_color(theme::c(theme::FG_3)) })).into_any_element(),
+            Kind::Menu => div().flex_none().size(px(ROW_MARK)).flex().items_center().justify_center().text_size(px(theme::T_MICRO)).text_color(theme::c(theme::FG_3)).child("≡").into_any_element(),
+            _ => gpui::canvas(|_, _, _| (), move |b, _, window, _| crate::kit::knob::paint(window, b, v, 0.0, !can)).flex_none().size(px(ROW_MARK)).into_any_element(),
+        };
+        let role = match act { Kind::Toggle => gpui::Role::Switch, Kind::Menu => gpui::Role::ComboBox, _ => gpui::Role::Slider };
+        let me = cx.entity().downgrade();
+        let held_doc = self.doc.downgrade();
+        let row = crate::info::tip(div().id(SharedString::from(format!("fx-row-{}-{}", s.key, k.i))), words).role(role)
+            .aria_label(SharedString::from(format!("{} {text}", k.name)))
+            .size_full().flex().items_center().gap(theme::sp(1.)).pl(px(theme::LINE_W)).pr(theme::sp(1.))
+            .bg(theme::c(theme::PAGE)).border_b_1().border_color(theme::c(theme::FILL_1))
+            .text_size(px(theme::T_MICRO)).line_height(px(theme::T_MICRO))
+            .when(!running, |d| d.opacity(0.6))
+            .child(mark)
+            .child(div().flex_1().min_w_0().whitespace_nowrap().overflow_hidden().text_ellipsis().text_color(theme::c(theme::FG_2)).child(name))
+            .child(div().flex_none().whitespace_nowrap().text_color(theme::c(if held { theme::ACCENT } else { theme::WHITE })).child(text));
+        // A pin's dot sits at the row's start, clear of the value (Auto's pins are their own block).
+        let _ = pinned;
+        let row = match act {
+            Kind::Toggle => row.when(can, |d| d.on_mouse_down(MouseButton::Left, cx.listener(move |p, _: &MouseDownEvent, _, cx| { cx.stop_propagation(); p.set_param(&tid, &s2, &k2, if k2.v >= 0.5 { 0.0 } else { 1.0 }, cx) }))),
+            Kind::Menu => row.when(can, |d| d.on_mouse_down(MouseButton::Left, cx.listener(move |p, ev: &MouseDownEvent, _, cx| {
+                cx.stop_propagation();
+                p.looks.pop = Some((Pop::Steps(tid.clone(), s2.key.clone(), k2.i), (f32::from(ev.position.x), f32::from(ev.position.y))));
+                cx.notify();
+            }))),
+            _ => row.when(can, |d| crate::panels::state::held_steps(d.focusable(), Some(held_doc.clone()))
+                .cursor(gpui::CursorStyle::ResizeUpDown)
+                .on_key_down(cx.listener({ let (t, s, k) = (t.id.clone(), s.clone(), k.clone()); move |p, ev: &gpui::KeyDownEvent, _, cx| {
+                    if let Some((n, fine)) = crate::kit::access::nudge(ev) { cx.stop_propagation(); p.knob_key(&t, &s, &k, n, fine, cx); }
+                } }))
+                .on_a11y_action(gpui::AccessibleAction::Increment, { let (me, t, s, k) = (me.clone(), t.id.clone(), s.clone(), k.clone()); move |_: Option<&gpui::accesskit::ActionData>, _: &mut Window, cx: &mut gpui::App| { me.update(cx, |p, cx| p.knob_key(&t, &s, &k, crate::kit::access::Nudge::Up, false, cx)).ok(); } })
+                .on_a11y_action(gpui::AccessibleAction::Decrement, { let (me, t, s, k) = (me.clone(), t.id.clone(), s.clone(), k.clone()); move |_: Option<&gpui::accesskit::ActionData>, _: &mut Window, cx: &mut gpui::App| { me.update(cx, |p, cx| p.knob_key(&t, &s, &k, crate::kit::access::Nudge::Down, false, cx)).ok(); } })
+                .on_mouse_down(MouseButton::Left, cx.listener(move |p, ev: &MouseDownEvent, _, cx| {
+                    cx.stop_propagation();
+                    p.knob_down(&tid, &s2, &k2, f32::from(ev.position.y), ev.modifiers.alt || ev.click_count >= 2, cx)
+                }))),
+        };
+        div().size_full().px(px(BLOCK_IN)).child(row).into_any_element()
+    }
+
+    /// A block (pick 20): a titled box in the block fill, a step darker than the card (C1's three steps: card, block,
+    /// black well). Its head is 14 pt: the block's own switch when it has one, then the title.
+    fn block_el(&mut self, t: &Track, s: &FxSlot, k: Option<KnobView>, title: String, running: bool, cx: &mut Context<Self>) -> gpui::AnyElement {
+        let on = k.as_ref().is_none_or(|k| k.v >= 0.5);
+        let switch = k.map(|k| {
+            let (tid, s2, k2) = (t.id.clone(), s.clone(), k.clone());
+            crate::info::tip(div().id(SharedString::from(format!("fx-block-switch-{}-{}", s.key, k.i))), format!("{title}: {}. Click to switch it.", if on { "on" } else { "off" }))
+                .role(gpui::Role::Switch).aria_label(SharedString::from(title.clone())).aria_toggled(if on { gpui::Toggled::True } else { gpui::Toggled::False })
+                .flex_none().size(px(ROW_MARK)).flex().items_center().justify_center()
+                .child(div().size(px(ROW_MARK - 4.0)).map(|d| if on { d.bg(theme::c(theme::ACCENT)) } else { d.border_1().border_color(theme::c(theme::FG_3)) }))
+                .when(running, |d| d.on_mouse_down(MouseButton::Left, cx.listener(move |p, _: &MouseDownEvent, _, cx| { cx.stop_propagation(); p.set_param(&tid, &s2, &k2, if k2.v >= 0.5 { 0.0 } else { 1.0 }, cx) })))
+        });
+        div().size_full().p(px(theme::LINE_W)).child(div().size_full().rounded(px(theme::R1)).bg(theme::c(theme::FILL_2_SOLID))
+            .child(div().h(px(lk::ROW as f32 * U)).flex().items_center().gap(theme::sp(1.)).px(px(theme::LINE_W))
+                .children(switch)
+                .child(div().min_w_0().whitespace_nowrap().overflow_hidden().text_ellipsis().text_size(px(theme::T_MICRO)).line_height(px(theme::T_MICRO))
+                    .font_weight(FontWeight::MEDIUM).text_color(theme::c(if on { theme::FG } else { theme::FG_3 })).when(switch_pad(&title), |d| d.pl(theme::sp(0.5))).child(title.clone()))))
             .into_any_element()
     }
 

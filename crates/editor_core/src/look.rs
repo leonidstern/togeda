@@ -157,6 +157,8 @@ pub struct Resolved {
     pub search: bool,
     /// Pins that didn't fit on the card.
     pub off_card: usize,
+    /// The body's height in units: 3 for a look file; Auto fills what the card has (`auto_h`).
+    pub h: f64,
 }
 
 impl Resolved {
@@ -194,7 +196,10 @@ pub fn auto_kind(steps: i64) -> Kind {
 pub fn auto_kind_of(p: &ParamData) -> Kind {
     if !p.choices.is_empty() && (4..=togeda_device::MAX_CHOICES as i64).contains(&p.steps) { Kind::Menu } else { auto_kind(p.steps) }
 }
-fn auto_w(k: Kind) -> f64 { if matches!(k, Kind::TwoStep | Kind::Menu) { 2.0 } else { 1.0 } }
+/// What a row does with its parameter: a knob drags, 2 steps switch, 3 to 64 open a menu of the steps (CE's kinds).
+pub fn row_act(p: &ParamData) -> Kind {
+    match auto_kind_of(p) { Kind::Toggle => Kind::Toggle, Kind::TwoStep | Kind::Menu => Kind::Menu, _ => Kind::Knob }
+}
 
 /// A group's key from a name: its first word, or two when the second is a number or one letter ("Band 2", "Osc A").
 fn prefix(name: &str) -> Option<String> {
@@ -226,128 +231,135 @@ pub fn groups(params: &[ParamData], idx: &[usize]) -> Vec<(String, Vec<(usize, O
     out
 }
 
-/// Lays a group out at y0 in width w: its heading (¼), knobs in rows of w, then the small controls in rows of ½.
-fn pack(params: &[ParamData], items: &[(usize, Option<String>)], heading: Option<&str>, w: f64, y0: f64) -> (Vec<Placed>, f64) {
-    let mut out = vec![];
-    let mut y = y0;
-    if let Some(h) = heading { out.push(Placed::words(Kind::Heading, [0.0, y, w, 0.25], h)); y += 0.25; }
-    let (knobs, smalls): (Vec<_>, Vec<_>) = items.iter().partition(|(i, _)| auto_kind_of(&params[*i]) == Kind::Knob);
-    for row in knobs.chunks(w.max(1.0) as usize) {
-        for (n, (i, l)) in row.iter().enumerate() { out.push(Placed { label: l.clone(), ..Placed::of(Kind::Knob, [n as f64, y, 1.0, 1.0], Some(*i)) }); }
-        y += 1.0;
+/// A row's height and a block's head, in units (14 pt: Live's list rows).
+pub const ROW: f64 = 0.25;
+/// A block's width in Auto, in units (two knob cells: a name and its value on one line).
+pub const BLOCK_W: f64 = 2.0;
+
+/// One group as Auto stacks it: its title, its parameters with their labels, and whether they are pins.
+type Group = (String, Vec<(usize, Option<String>)>, bool);
+
+/// Stacks groups into columns `BLOCK_W` wide and `h` units tall (Leo 2026-12-04, "ok build it" on pick 20, Blocks):
+/// each group a block (a 14 pt head with its title, then a row per parameter); a group that doesn't fit the column's
+/// rest starts the next column, one taller than a column goes on in parts under the same title; the last block of a
+/// column reaches its foot, so no space is left under the controls. Each column's slots start at x 0, y 0.
+fn columns(params: &[ParamData], gs: &[Group], h: f64) -> Vec<Vec<Placed>> {
+    let cap = (h / ROW).round() as usize;
+    let mut cols: Vec<Vec<Placed>> = vec![];
+    let mut cur: Vec<Placed> = vec![];
+    let mut used = 0usize;
+    let close = |cur: &mut Vec<Placed>, cols: &mut Vec<Vec<Placed>>| {
+        if cur.is_empty() { return; }
+        if let Some(b) = cur.iter_mut().rev().find(|p| p.kind == Kind::Block) { b.at[3] = h - b.at[1]; }
+        cols.push(std::mem::take(cur));
+    };
+    for (name, items, pinned) in gs {
+        let mut rest: &[(usize, Option<String>)] = items;
+        while !rest.is_empty() {
+            let free = cap - used;
+            let whole = rest.len() + 1;
+            if used > 0 && (free < 2 || (whole > free && whole <= cap)) {
+                close(&mut cur, &mut cols);
+                used = 0;
+                continue;
+            }
+            let n = rest.len().min(cap - used - 1);
+            let y0 = used as f64 * ROW;
+            cur.push(Placed::words(Kind::Block, [0.0, y0, BLOCK_W, (n + 1) as f64 * ROW], name));
+            for (k, (i, l)) in rest[..n].iter().enumerate() {
+                cur.push(Placed { label: l.clone(), pinned: *pinned, ..Placed::of(Kind::Row, [0.0, y0 + (k + 1) as f64 * ROW, BLOCK_W, ROW], Some(*i)) });
+            }
+            used += n + 1;
+            rest = &rest[n..];
+        }
     }
-    let mut x = 0.0;
-    let mut row_open = false;
-    for (i, l) in smalls {
-        let k = auto_kind_of(&params[*i]);
-        let kw = auto_w(k).min(w);
-        if x + kw > w + 1e-9 { x = 0.0; y += 0.5; }
-        out.push(Placed { label: l.clone(), ..Placed::of(k, [x, y, kw, 0.5], Some(*i)) });
-        x += kw;
-        row_open = true;
-    }
-    if row_open { y += 0.5; }
-    (out, y - y0)
+    close(&mut cur, &mut cols);
+    let _ = params;
+    cols
 }
 
-fn shift(v: &[Placed], dy: f64) -> Vec<Placed> { v.iter().map(|p| { let mut p = p.clone(); p.at[1] += dy; p }).collect() }
+/// Columns side by side from x0, as one list of slots.
+fn side_by_side(cols: &[Vec<Placed>], x0: f64, y0: f64) -> Vec<Placed> {
+    cols.iter().enumerate().flat_map(|(n, c)| c.iter().map(move |p| { let mut p = p.clone(); p.at[0] += x0 + n as f64 * BLOCK_W; p.at[1] += y0; p })).collect()
+}
 
-/// CE: a card from the parameter data alone. Pins take the top row; a picture goes next with its knobs (an EQ: the
-/// picked band's heading and knobs, its output as a field); otherwise groups fill 3 units down in the narrowest of
-/// 2–4 units that holds them, and past that they go behind a page line, 4 units wide.
-pub fn auto(params: &[ParamData], pins: &[String], display: Option<&Display>) -> Resolved {
+/// CE with pick 20 (Blocks): a card from the parameter data alone. Its body is blocks: each group a titled block of
+/// rows, a name on the left and the value on the right edge (as the Steps card Leo pointed at), stacked in columns two
+/// units wide. Pins are the first block. A picture is a block of its own, three units wide: the picture fills it above
+/// the rows of the knobs it wants (an EQ: the picked band's, titled by the band, and the output); the rest go in one
+/// column beside it and search finds what doesn't fit. Without a picture up to three columns make the card; past that
+/// they go behind a page line, three columns a page.
+pub fn auto(params: &[ParamData], pins: &[String], display: Option<&Display>) -> Resolved { auto_h(params, pins, display, BODY_H) }
+
+/// `auto` in a body `h` units tall (at least 3, on the row grid): the card's room below its title and sound lines, so
+/// blocks reach the card's foot whatever the Detail View's height (Leo's pins on Blocks: no free space).
+pub fn auto_h(params: &[ParamData], pins: &[String], display: Option<&Display>, h: f64) -> Resolved {
+    let h = ((h.max(BODY_H) / ROW).floor() * ROW).max(BODY_H);
+    let mut r = auto_in(params, pins, display, h);
+    r.h = h;
+    r
+}
+
+fn auto_in(params: &[ParamData], pins: &[String], display: Option<&Display>, h: f64) -> Resolved {
     let mut pinned: Vec<usize> = vec![];
     for p in pins { if let Some(i) = find(params, p) && !pinned.contains(&i) { pinned.push(i); } }
-    let pin_w = (pinned.len() as f64).min(MAX_W);
-    let mut slots: Vec<Placed> = vec![];
-    let mut off_card = 0;
-    let base_w = if display.is_some() { 4.0 } else { 2.0f64 }.max(pin_w);
-    let mut y = 0.0;
-    if !pinned.is_empty() {
-        for (n, &i) in pinned.iter().enumerate() {
-            if n as f64 >= MAX_W { off_card += 1; continue; }
-            slots.push(Placed { pinned: true, ..Placed::of(Kind::Knob, [n as f64, 0.0, 1.0, 1.0], Some(i)) });
-        }
-        y = 1.0;
-    }
-    let rest: Vec<usize> = (0..params.len()).filter(|i| !pinned.contains(i)).collect();
+    let pin_group: Option<Group> = (!pinned.is_empty()).then(|| ("Pinned".to_string(), pinned.iter().map(|&i| (i, None)).collect(), true));
     if let Some(d) = display {
-        let w = base_w;
-        let eq = d.band.is_some();
-        let dh = if eq && pinned.is_empty() { 1.25 } else { 1.0 };
-        slots.push(Placed { picture: Some(d.word.clone()), ..Placed::of(Kind::Display, [0.0, y, w, dh], None) });
-        y += dh;
-        if let (Some(b), true) = (&d.band, pinned.is_empty()) { slots.push(Placed::words(Kind::Heading, [0.0, y, w, 0.25], b)); y += 0.25; }
-        let want: Vec<usize> = d.knobs.iter().filter_map(|k| find(params, k)).filter(|i| !pinned.contains(i)).collect();
-        let mut x = 0.0;
-        for i in want.iter().take(w as usize) {
-            let k = auto_kind_of(&params[*i]);
-            let (kw, kh) = if k == Kind::Knob { (1.0, 1.0) } else { (1.0, 0.5) };
-            slots.push(Placed { label: Some(crate::picture::short_name(&params[*i].name)), ..Placed::of(k, [x, y + if kh < 1.0 { 0.25 } else { 0.0 }, kw, kh], Some(*i)) });
-            x += 1.0;
+        const DW: f64 = 3.0;
+        let mut want: Vec<usize> = d.knobs.iter().filter_map(|k| find(params, k)).filter(|i| !pinned.contains(i)).collect();
+        want.truncate(4);
+        if let Some(o) = d.out.as_deref().and_then(|o| find(params, o)).filter(|i| !pinned.contains(i) && !want.contains(i)) { want.push(o); }
+        let title = d.band.clone().unwrap_or_else(|| title_of(&d.word));
+        let mut slots = vec![Placed::words(Kind::Block, [0.0, 0.0, DW, h], &title)];
+        let rows_h = want.len() as f64 * ROW;
+        slots.push(Placed { picture: Some(d.word.clone()), ..Placed::of(Kind::Display, [0.0, ROW, DW, h - ROW - rows_h], None) });
+        for (k, i) in want.iter().enumerate() {
+            slots.push(Placed { label: Some(crate::picture::short_name(&params[*i].name)), ..Placed::of(Kind::Row, [0.0, h - rows_h + k as f64 * ROW, DW, ROW], Some(*i)) });
         }
-        if !want.is_empty() { y += 1.0; }
-        if let Some(o) = d.out.as_deref().and_then(|o| find(params, o)).filter(|i| !pinned.contains(i) && !want.contains(i)) && y + 0.5 <= BODY_H + 1e-9 {
-            slots.push(Placed::of(Kind::Field, [0.0, y, 2.0, 0.5], Some(o)));
-        }
-        let mut r = Resolved { source: Source::Auto, name: None, w, slots, pages: vec![], search: false, off_card };
+        let rest: Vec<usize> = (0..params.len()).filter(|i| !pinned.contains(i) && !want.contains(i)).collect();
+        let mut gs: Vec<Group> = pin_group.into_iter().collect();
+        gs.extend(groups(params, &rest).into_iter().map(|(n, v)| (n, v, false)));
+        let cols = columns(params, &gs, h);
+        let w = if cols.is_empty() { DW } else { DW + BLOCK_W };
+        slots.extend(side_by_side(&cols[..cols.len().min(1)], DW, 0.0));
+        let mut r = Resolved { source: Source::Auto, name: None, w, slots, pages: vec![], search: false, off_card: 0, h: BODY_H };
         r.search = params.len() > 16 || r.shown().len() < params.len();
         return r;
     }
-    let gs = groups(params, &rest);
-    let headings = gs.len() > 1;
-    let area = BODY_H - y;
-    // One page in the narrowest width that holds it.
-    for w in [base_w, 3.0, 4.0].into_iter().filter(|w| *w >= base_w) {
-        let mut yy = 0.0;
-        let mut page = vec![];
-        for (name, items) in &gs {
-            let (v, h) = pack(params, items, headings.then_some(name.as_str()), w, yy);
-            page.extend(v);
-            yy += h;
-        }
-        if yy <= area + 1e-9 {
-            slots.extend(shift(&page, y));
-            let mut r = Resolved { source: Source::Auto, name: None, w, slots, pages: vec![], search: false, off_card };
-            r.search = params.len() > 16;
-            return r;
-        }
+    let rest: Vec<usize> = (0..params.len()).filter(|i| !pinned.contains(i)).collect();
+    let mut gs: Vec<Group> = pin_group.into_iter().collect();
+    gs.extend(groups(params, &rest).into_iter().map(|(n, v)| (n, v, false)));
+    let per_page = (MAX_W / BLOCK_W) as usize;
+    let cols = columns(params, &gs, h);
+    if cols.len() <= per_page {
+        let w = (cols.len().max(1) as f64 * BLOCK_W).min(MAX_W);
+        let mut r = Resolved { source: Source::Auto, name: None, w, slots: side_by_side(&cols, 0.0, 0.0), pages: vec![], search: false, off_card: 0, h: BODY_H };
+        r.search = params.len() > 16;
+        return r;
     }
-    // Pages behind a page line, named by their group (the line says it: no headings in a page). A group too big for a
-    // page goes in parts while that keeps the pages few (MAX_PAGES); past that each group gets one page with what fits
-    // and search finds the rest (lab CF: "A · Filter, 3 of 40").
-    let w = base_w.max(4.0);
-    let top = y + 0.5;
-    let room = BODY_H - top;
-    let parts_of = |items: &[(usize, Option<String>)]| {
-        let mut parts: Vec<Vec<(usize, Option<String>)>> = vec![];
-        let mut cur: Vec<(usize, Option<String>)> = vec![];
-        for it in items {
-            cur.push(it.clone());
-            if pack(params, &cur, None, w, 0.0).1 > room + 1e-9 {
-                let last = cur.pop().unwrap();
-                if !cur.is_empty() { parts.push(std::mem::take(&mut cur)); }
-                cur.push(last);
-            }
-        }
-        if !cur.is_empty() { parts.push(cur); }
-        parts
-    };
-    let split: Vec<(String, Vec<Vec<(usize, Option<String>)>>)> = gs.iter().map(|(n, items)| (n.clone(), parts_of(items))).collect();
-    let many = split.iter().map(|(_, p)| p.len()).sum::<usize>() > MAX_PAGES;
+    // Pages behind a page line, three columns a page, named by their first block (and last, when it differs). Past
+    // MAX_PAGES the rest is a search away.
+    let top = 0.5;
+    let cols = columns(params, &gs, h - top);
     let mut pages: Vec<Page> = vec![];
-    for (name, parts) in split {
-        let n = parts.len();
-        for (k, part) in parts.into_iter().enumerate() {
-            if many && k > 0 { break; }
-            let title = if !headings { format!("Page {}", pages.len() + 1) } else if n > 1 && !many { format!("{name} {}", k + 1) } else { name.clone() };
-            let (v, _) = pack(params, &part, None, w, 0.0);
-            pages.push(Page { name: title, slots: shift(&v, top) });
-        }
+    for chunk in cols.chunks(per_page).take(MAX_PAGES) {
+        let names: Vec<&str> = chunk.iter().flatten().filter(|p| p.kind == Kind::Block).filter_map(|p| p.text.as_deref()).collect();
+        let (first, last) = (names.first().copied().unwrap_or(""), names.last().copied().unwrap_or(""));
+        let name = if first == last { first.to_string() } else { format!("{first} – {last}") };
+        pages.push(Page { name, slots: side_by_side(chunk, 0.0, top) });
     }
-    let n = pages.len();
-    slots.push(Placed::words(Kind::Page, [0.0, y, w, 0.5], &format!("{n} pages")));
-    Resolved { source: Source::Auto, name: None, w, slots, pages, search: true, off_card }
+    let w = MAX_W;
+    let slots = vec![Placed::words(Kind::Page, [0.0, 0.0, w, 0.5], &format!("{} pages", pages.len()))];
+    Resolved { source: Source::Auto, name: None, w, slots, pages, search: true, off_card: 0, h: BODY_H }
+}
+
+/// A picture's word as a block's title ("dyn" is "Dynamics").
+fn title_of(word: &str) -> String {
+    match word {
+        "eq" => "EQ".into(), "dyn" => "Dynamics".into(), "trem" => "Tremolo".into(), "mod" => "Modulation".into(), "sat" => "Saturation".into(),
+        "deess" => "De-esser".into(), "denoise" => "Denoise".into(), "crush" => "Bit Crusher".into(),
+        w => { let mut c = w.chars(); c.next().map(|f| f.to_uppercase().collect::<String>() + c.as_str()).unwrap_or_default() }
+    }
 }
 
 /// The layers of a card, top first: what this person tries (AA, AE), Mine, the device's.
@@ -356,11 +368,14 @@ pub struct Layers { pub trying: Option<(Look, Source)>, pub mine: Option<Look>, 
 
 /// CF: the card's body from its layers (else Auto), with the pins kept. `fill` lets Auto fill a gone parameter's slot
 /// (the card does; Edit Look shows it dashed).
-pub fn resolve(params: &[ParamData], layers: &Layers, pins: &[String], display: Option<&Display>, fill: bool) -> Resolved {
+pub fn resolve(params: &[ParamData], layers: &Layers, pins: &[String], display: Option<&Display>, fill: bool) -> Resolved { resolve_h(params, layers, pins, display, fill, BODY_H) }
+
+/// `resolve` with Auto in a body `h` units tall (a look file keeps its 3).
+pub fn resolve_h(params: &[ParamData], layers: &Layers, pins: &[String], display: Option<&Display>, fill: bool, h: f64) -> Resolved {
     let pick = layers.trying.clone()
         .or_else(|| layers.mine.clone().map(|l| (l, Source::Mine)))
         .or_else(|| layers.device.clone().map(|l| (l, Source::Device)));
-    let Some((look, source)) = pick else { return auto(params, pins, display) };
+    let Some((look, source)) = pick else { return auto_h(params, pins, display, h) };
     let mut r = apply(params, &look, fill);
     r.source = source;
     keep_pins(params, &mut r, pins);
@@ -394,7 +409,7 @@ pub fn apply(params: &[ParamData], look: &Look, fill: bool) -> Resolved {
             }
         }
     }
-    let mut r = Resolved { source: Source::Mine, name: look.name.clone(), w: look.w, slots, pages: vec![], search: false, off_card: 0 };
+    let mut r = Resolved { source: Source::Mine, name: look.name.clone(), w: look.w, slots, pages: vec![], search: false, off_card: 0, h: BODY_H };
     r.search = r.shown().len() < params.len();
     r
 }
@@ -513,39 +528,59 @@ mod tests {
     }
 
     #[test]
-    fn three_params_make_a_two_unit_card_with_no_headings() {
+    fn three_params_make_one_block_of_rows_that_reaches_the_foot() {
         let ps = vec![p("t", "Thresh", 0), p("r", "Release", 0), p("m", "Mode", 3)];
         let r = auto(&ps, &[], None);
         assert_eq!((r.w, r.source.clone(), r.pages.len(), r.search), (2.0, Source::Auto, 0, false));
-        assert_eq!(r.slots.iter().map(|s| (s.kind, s.at)).collect::<Vec<_>>(),
-            [(Kind::Knob, [0.0, 0.0, 1.0, 1.0]), (Kind::Knob, [1.0, 0.0, 1.0, 1.0]), (Kind::TwoStep, [0.0, 1.0, 2.0, 0.5])]);
+        assert_eq!(r.slots.iter().map(|s| (s.kind, s.at)).collect::<Vec<_>>(), [
+            (Kind::Block, [0.0, 0.0, 2.0, BODY_H]),
+            (Kind::Row, [0.0, 0.25, 2.0, 0.25]), (Kind::Row, [0.0, 0.5, 2.0, 0.25]), (Kind::Row, [0.0, 0.75, 2.0, 0.25]),
+        ]);
+        assert_eq!(r.slots[0].text.as_deref(), Some("Main"));
     }
 
     #[test]
-    fn shared_prefixes_make_groups_with_headings() {
+    fn shared_prefixes_make_blocks_stacked_in_a_column() {
         let ps = vec![p("a", "Mod Rate", 0), p("b", "Mod Depth", 0), p("c", "Out Mix", 0), p("d", "Out Width", 0), p("e", "Out Sync", 2), p("f", "Out Voices", 8)];
         let r = auto(&ps, &[], None);
-        let heads: Vec<&str> = r.slots.iter().filter(|s| s.kind == Kind::Heading).filter_map(|s| s.text.as_deref()).collect();
-        assert_eq!(heads, ["Mod", "Out"]);
-        assert_eq!(r.w, 3.0, "a toggle and a 2-unit menu side by side");
+        let blocks: Vec<(&str, [f64; 4])> = r.slots.iter().filter(|s| s.kind == Kind::Block).map(|s| (s.text.as_deref().unwrap(), s.at)).collect();
+        assert_eq!(blocks, [("Mod", [0.0, 0.0, 2.0, 0.75]), ("Out", [0.0, 0.75, 2.0, BODY_H - 0.75])], "the last block reaches the foot");
+        assert_eq!(r.w, 2.0);
         let rate = r.slots.iter().find(|s| s.param == Some(0)).unwrap();
-        assert_eq!(rate.label.as_deref(), Some("Rate"), "the prefix comes off under its heading");
-        assert_eq!(r.slots.iter().find(|s| s.param == Some(4)).unwrap().kind, Kind::Toggle);
-        assert_eq!(r.slots.iter().find(|s| s.param == Some(5)).unwrap().kind, Kind::Menu);
-        assert!(r.slots.iter().all(|s| s.at[1] + s.at[3] <= BODY_H));
+        assert_eq!(rate.label.as_deref(), Some("Rate"), "the prefix comes off under its block's title");
+        assert!(r.slots.iter().all(|s| s.at[1] + s.at[3] <= BODY_H + 1e-9));
         // "Band 2 Gain" groups by "Band 2".
         assert_eq!(prefix("Band 2 Gain").as_deref(), Some("Band 2"));
         assert_eq!(prefix("Gain"), None);
     }
 
     #[test]
-    fn a_choice_knob_of_up_to_64_is_a_menu_and_a_plain_stepped_knob_stays_a_knob() {
+    fn a_taller_card_gives_auto_more_rows_and_the_last_block_still_reaches_the_foot() {
+        let ps: Vec<ParamData> = (0..15).map(|i| p(&format!("p{i}"), &format!("Osc A Level {i}"), 0)).collect();
+        let r = auto_h(&ps, &[], None, 4.1);
+        assert_eq!((r.h, r.w), (4.0, 2.0), "15 rows and a head fit one column 4 units tall");
+        assert_eq!(r.slots[0].at, [0.0, 0.0, 2.0, 4.0]);
+        assert_eq!(auto_h(&ps, &[], None, 1.0).h, BODY_H, "never shorter than a look file's body");
+    }
+
+    #[test]
+    fn a_group_taller_than_a_column_goes_on_in_the_next_under_its_title() {
+        let ps: Vec<ParamData> = (0..15).map(|i| p(&format!("p{i}"), &format!("Osc A Level {i}"), 0)).collect();
+        let r = auto(&ps, &[], None);
+        assert_eq!(r.w, 4.0);
+        let blocks: Vec<(&str, [f64; 4])> = r.slots.iter().filter(|s| s.kind == Kind::Block).map(|s| (s.text.as_deref().unwrap(), s.at)).collect();
+        assert_eq!(blocks, [("Osc A", [0.0, 0.0, 2.0, BODY_H]), ("Osc A", [2.0, 0.0, 2.0, BODY_H])]);
+        assert_eq!(r.slots.iter().filter(|s| s.kind == Kind::Row).count(), 15);
+    }
+
+    #[test]
+    fn a_row_drags_a_knob_switches_two_steps_and_opens_a_menu_for_choices() {
         let mut rate = p("rate", "Rate", 40);
         rate.choices = (0..40).map(|i| format!("1/{i}")).collect();
-        let ps = vec![rate, p("semi", "Semitones", 25)];
-        let r = auto(&ps, &[], None);
-        assert_eq!(r.slots.iter().find(|s| s.param == Some(0)).unwrap().kind, Kind::Menu);
-        assert_eq!(r.slots.iter().find(|s| s.param == Some(1)).unwrap().kind, Kind::Knob);
+        assert_eq!(row_act(&rate), Kind::Menu);
+        assert_eq!(row_act(&p("semi", "Semitones", 25)), Kind::Knob);
+        assert_eq!(row_act(&p("on", "On", 2)), Kind::Toggle);
+        assert_eq!(row_act(&p("mode", "Mode", 3)), Kind::Menu);
         assert!(Kind::Menu.fits(64) && !Kind::Menu.fits(65));
     }
 
@@ -563,34 +598,30 @@ mod tests {
     fn many_params_go_behind_a_page_line_with_search() {
         let ps: Vec<ParamData> = (0..120).map(|i| p(&format!("p{i}"), &format!("Osc {} Level {i}", i / 10), 0)).collect();
         let r = auto(&ps, &["p7".into(), "p50".into()], None);
-        assert_eq!(r.w, 4.0);
+        assert_eq!(r.w, MAX_W);
         assert!(r.search);
-        assert_eq!(r.pages.len(), 12, "one page a group when splitting would make too many");
-        assert_eq!(r.pages[0].name, "Osc 0");
-        assert_eq!(r.slots[0].at, [0.0, 0.0, 1.0, 1.0]);
-        assert!(r.slots[0].pinned && r.slots[1].pinned, "pins on top");
-        assert_eq!(r.slots.iter().find(|s| s.kind == Kind::Page).unwrap().at, [0.0, 1.0, 4.0, 0.5]);
-        for pg in &r.pages { assert!(pg.slots.iter().all(|s| s.at[1] >= 1.5 - 1e-9 && s.at[1] + s.at[3] <= BODY_H + 1e-9), "{}", pg.name); }
-        assert!(r.shown().len() < 120, "the rest is a search away");
+        assert_eq!(r.slots[0].kind, Kind::Page);
+        assert_eq!(r.slots[0].at, [0.0, 0.0, MAX_W, 0.5]);
+        let first = &r.pages[0].slots;
+        assert_eq!((first[0].kind, first[0].text.as_deref()), (Kind::Block, Some("Pinned")), "pins are the first block");
+        assert!(first[1].pinned && first[2].pinned);
+        for pg in &r.pages { assert!(pg.slots.iter().all(|s| s.at[1] >= 0.5 - 1e-9 && s.at[1] + s.at[3] <= BODY_H + 1e-9 && s.at[0] + s.at[2] <= MAX_W + 1e-9), "{}", pg.name); }
+        assert_eq!(r.shown().len(), 120, "three columns a page hold every parameter here");
+        assert_eq!(r.pages[0].name, "Pinned – Osc 1");
         assert_eq!(r.foot(), "Look: Auto · 2 pinned");
-        // Fewer: the big group goes in parts and every parameter is on a page.
-        let few: Vec<ParamData> = (0..30).map(|i| p(&format!("p{i}"), &format!("Osc {} Level {i}", i / 10), 0)).collect();
-        let r = auto(&few, &[], None);
-        assert_eq!((r.pages.len(), r.pages[1].name.as_str(), r.shown().len()), (6, "Osc 0 2", 30));
-        assert_eq!(r.foot(), "Look: Auto");
     }
 
     #[test]
-    fn an_eq_gets_its_curve_and_the_picked_band() {
+    fn an_eq_gets_its_curve_in_a_block_titled_by_the_picked_band() {
         let mut ps: Vec<ParamData> = (1..=4).flat_map(|b| [p(&format!("f{b}"), &format!("Band {b} Frequency"), 0), p(&format!("g{b}"), &format!("Band {b} Gain"), 0), p(&format!("q{b}"), &format!("Band {b} Q"), 0)]).collect();
         ps.push(p("out", "Output Gain", 0));
         let d = Display { word: "eq".into(), knobs: vec!["f2".into(), "g2".into(), "q2".into()], band: Some("Band 2 · Bell".into()), out: Some("out".into()) };
         let r = auto(&ps, &[], Some(&d));
-        assert_eq!(r.slots[0].kind, Kind::Display);
-        assert_eq!(r.slots[0].at, [0.0, 0.0, 4.0, 1.25]);
-        assert_eq!(r.slots[1].text.as_deref(), Some("Band 2 · Bell"));
-        assert_eq!(ids(&r, &ps), ["f2", "g2", "q2", "out"]);
-        assert!(r.search, "the other bands are a search away");
+        assert_eq!((r.slots[0].kind, r.slots[0].text.as_deref(), r.slots[0].at), (Kind::Block, Some("Band 2 · Bell"), [0.0, 0.0, 3.0, BODY_H]));
+        assert_eq!((r.slots[1].kind, r.slots[1].at), (Kind::Display, [0.0, 0.25, 3.0, BODY_H - 0.25 - 1.0]), "the picture takes what the rows leave");
+        assert_eq!(ids(&r, &ps)[..4], ["f2", "g2", "q2", "out"]);
+        assert_eq!(r.w, 5.0, "the other bands in a column beside it");
+        assert_eq!((r.search, r.shown().len()), (false, 13), "bands 1, 3 and 4 fill the column");
     }
 
     #[test]

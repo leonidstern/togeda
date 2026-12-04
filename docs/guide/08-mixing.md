@@ -604,19 +604,34 @@ plays dry.
 
 **Every plug-in, one clear card.** A plug-in's card lays its controls out on a
 grid, the same way for a three-knob gate and a synth with a thousand
-parameters. Only Togeda's own controls go on it: knobs, large knobs, switches,
-menus, value fields, meters, XY pads, the plug-in's picture and a kit's pads.
-So every card looks like Togeda, whoever made it.
+parameters. Only Togeda's own controls go on it: rows, blocks, knobs, large
+knobs, switches, menus, value fields, meters, XY pads, the plug-in's picture
+and a kit's pads. So every card looks like Togeda, whoever made it.
 
 ![An EQ's card in Auto](images/card-auto.png)
 
-- The grid's square is one knob, and a card is three squares tall and one to
+- The grid's square is one knob, and a look is three squares tall and one to
   six wide. Controls snap to a quarter square.
-- **Auto** builds the card from what the plug-in says about its parameters.
-  Names that start alike ("Band 2 …", "Env …") make a group with a heading.
-  Two steps make a switch, three a two-way switch, up to 16 a menu, the rest
-  knobs. An EQ shows its curve with the picked band's knobs under it. A device
-  uses its own groups.
+- **Auto** builds the card from what the plug-in says about its parameters, in
+  **blocks**: names that start alike ("Band 2 …", "Env …") make a block with
+  that title, and every parameter is a **row** in it, its name on the left
+  and its value on the right edge. Blocks stack in columns and the last one
+  in each column reaches the card's foot, so a taller Detail View shows more
+  rows. A device uses its own groups.
+- An EQ, compressor, reverb or other plug-in Togeda can draw gets its
+  picture in a block of its own, white on black, with the knobs it wants as
+  rows under it. Readouts sit in the picture's top-left corner.
+- Three steps of grey keep it readable: the card, its blocks a step darker,
+  and black wells for rows and pictures. Values are white; a value turns
+  blue only while you hold it.
+
+**Values you drag, as in Live.** Every value on a card works the same way.
+
+- Drag a value up or down to change it. Hold **Shift** to drag finely.
+- Double-click it, or **Option**-click it, for its default.
+- Click a value, then press the arrow keys to step it.
+- A row with two steps switches on a click. A row with more steps opens a
+  menu of them.
 - More than fits goes on pages: **‹** and **›** on the page line step through
   them, and its name lists them.
 - On a big plug-in, the magnifier in the title bar searches every parameter.
