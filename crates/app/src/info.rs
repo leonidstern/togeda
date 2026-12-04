@@ -207,7 +207,11 @@ impl InfoBar {
         InfoBar { doc, edit: None, err: None }
     }
 
-    /// A click on Start, End or Length of selected time: it turns into a field with the number in it.
+    /// Which of Start, End or Length is being typed, if one is (the scripts' `typing`).
+    pub fn typing(&self) -> Option<&'static str> {
+        self.edit.as_ref().map(|(w, _)| match w { crate::navgrab::RangeEdit::Start => "start", crate::navgrab::RangeEdit::End => "end", crate::navgrab::RangeEdit::Length => "length" })
+    }
+    /// A double-click on Start, End or Length of selected time: it turns into a field with the number in it.
     fn open_edit(&mut self, which: crate::navgrab::RangeEdit, window: &mut Window, cx: &mut Context<Self>) {
         use crate::kit::field::{FieldEvent, TextField};
         let Some(doc) = self.doc.clone() else { return };
@@ -234,7 +238,7 @@ impl InfoBar {
         self.edit = Some((which, field));
         cx.notify();
     }
-    /// "Start: 17.2.1": with selected time a click types it (the clips' own are read only).
+    /// "Start: 17.2.1": with selected time a double-click types it (the clips' own are read only).
     fn typed_part(&self, which: crate::navgrab::RangeEdit, label: &'static str, value: &str, typing: bool, editing: &Option<(crate::navgrab::RangeEdit, Entity<crate::kit::field::TextField>)>, cx: &mut Context<Self>) -> gpui::AnyElement {
         if let Some((_, field)) = editing.as_ref().filter(|(w, _)| *w == which && typing) {
             return div().flex_none().flex().items_center().gap(theme::sp(1.)).child(format!("{label}:")).child(div().w(theme::sp(24.)).child(field.clone())).into_any_element();
@@ -243,11 +247,11 @@ impl InfoBar {
         if !typing { return div().child(text).into_any_element(); }
         let id: &'static str = match which { crate::navgrab::RangeEdit::Start => "info-start", crate::navgrab::RangeEdit::End => "info-end", crate::navgrab::RangeEdit::Length => "info-length" };
         let words = match which {
-            crate::navgrab::RangeEdit::Start => "Where the time selection starts: click to type a new start",
-            crate::navgrab::RangeEdit::End => "Where the time selection ends: click to type a new end",
-            crate::navgrab::RangeEdit::Length => "How long the time selection is, in bars.beats.sixteenths: click to type a new length",
+            crate::navgrab::RangeEdit::Start => "Where the time selection starts: double-click to type a new start",
+            crate::navgrab::RangeEdit::End => "Where the time selection ends: double-click to type a new end",
+            crate::navgrab::RangeEdit::Length => "How long the time selection is, in bars.beats.sixteenths: double-click to type a new length",
         };
-        tip(div().id(id).child(text).on_click(cx.listener(move |this, _, window, cx| this.open_edit(which, window, cx))), words).into_any_element()
+        tip(div().id(id).debug_selector(|| id.to_string()).child(text).on_click(cx.listener(move |this, ev: &gpui::ClickEvent, window, cx| if crate::kit::types_on_click(ev) { this.open_edit(which, window, cx) })), words).into_any_element()
     }
     /// Typed words become the selected time's new ends. False (with the reason shown) when they don't read.
     fn apply_edit(&mut self, which: crate::navgrab::RangeEdit, s: &str, cx: &mut Context<Self>) -> bool {

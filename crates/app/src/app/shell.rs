@@ -1483,6 +1483,21 @@ fn update_bar(cx: &App) -> Option<gpui::AnyElement> {
 }
 
 
+impl Shell {
+    /// A value being typed in place (values type on double-click only, `kit::types_on`): the toolbar display's name
+    /// ("bpm"), "box" for a track header's volume or pan, the info bar's "start", "end" or "length", else "no". The
+    /// glance's `typing`, and what the click tests read.
+    pub(super) fn typing_glance(&self, cx: &App) -> String {
+        let tl = self.timeline.read(cx);
+        match (&tl.tb.edit, &tl.box_typing, self.info.read(cx).typing()) {
+            (Some((f, _)), _, _) => format!("{f:?}").to_lowercase(),
+            (None, Some(_), _) => "box".into(),
+            (None, None, Some(w)) => w.into(),
+            _ => "no".into(),
+        }
+    }
+}
+
 #[cfg(feature = "shots")]
 impl Shell {
     /// What the window shows now, as words a test or an agent can check without pixels (shots.rs `state`,
@@ -1544,6 +1559,7 @@ impl Shell {
             ("saved", tl.doc.as_ref().map_or("", |d| if d.read(cx).unsaved() { "edited" } else { "saved" }).to_string()),
             // A floating tool open over the timeline: Render with Plug-in, Quantize Audio, Strip Silence.
             ("panel", if tl.process_shown() { "render with plug-in" } else if tl.quant.is_some() { "quantize audio" } else if tl.strip.is_some() { "strip silence" } else { "" }.to_string()),
+            ("typing", self.typing_glance(cx)),
         ];
         if let Some(doc) = &self.doc {
             let d = doc.read(cx);

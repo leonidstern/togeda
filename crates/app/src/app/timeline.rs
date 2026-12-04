@@ -672,11 +672,13 @@ impl Timeline {
         }
         false
     }
-    /// A press on a volume or pan box ("0.0", "C") of track `id` (Main's `MAIN_ID`): a drag scrubs it, a click types a
-    /// value, a double-click or Option-click resets it (0 dB, center). One Undo step each (ScrubField).
+    /// A press on a volume or pan box ("0.0", "C") of track `id` (Main's `MAIN_ID`): a drag scrubs it, a double-click
+    /// types a value (`kit::value_press`: never a single click), an Option-click resets it (0 dB, center). One Undo step
+    /// each (ScrubField). `dbl`: a second click (`kit::types_on`).
     pub(super) fn box_down(&mut self, id: &str, pan: bool, y: f32, dbl: bool, alt: bool, cx: &mut Context<Self>) {
         let Some(doc) = self.doc.clone() else { return };
-        if dbl || alt {
+        let press = crate::kit::ValuePress::of(dbl, alt);
+        if press == crate::kit::ValuePress::Reset {
             self.box_typing = None;
             if pan { mixer::write_pan(&doc, id, 0.0, cx) } else { mixer::write_volume(&doc, id, 0.0, cx) }
             return;
@@ -684,12 +686,12 @@ impl Timeline {
         let song = doc.read(cx).song.clone();
         let m = self.mix.read(cx);
         let v0 = if pan { m.pan(&song, id) } else { m.volume(&song, id) };
-        self.knob = Some(KnobDrag { id: id.to_string(), pan, v0, y0: y, moved: false });
+        self.knob = Some(KnobDrag { id: id.to_string(), pan, v0, y0: y, moved: false, types: press == crate::kit::ValuePress::Type });
     }
     fn knob_key(k: &KnobDrag) -> String { if k.pan { format!("pan:{}", k.id) } else { k.id.clone() } }
     fn knob_move(&mut self, y: f32, fine: bool, cx: &mut Context<Self>) {
         let Some(k) = self.knob.as_mut() else { return };
-        if !k.moved && (y - k.y0).abs() < 3.0 { return; } // a click types instead
+        if !k.moved && (y - k.y0).abs() < 3.0 { return; } // a double-click types instead
         k.moved = true;
         let k = k.clone();
         let v = crate::mixer::values::scrub(k.pan, k.v0, (k.y0 - y) as f64, fine);
@@ -700,10 +702,11 @@ impl Timeline {
             self.mix.update(cx, |m, _| m.auto_drag(&song, &key, v));
         }
     }
-    /// Release: the held value is written (one Undo step) and the live value goes; a click without a drag types.
+    /// Release: the held value is written (one Undo step) and the live value goes; a double-click without a drag types,
+    /// a single click does nothing.
     fn knob_up(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let (Some(k), Some(doc)) = (self.knob.take(), self.doc.clone()) else { return };
-        if !k.moved { self.type_box(&k.id, k.pan, window, cx); return; }
+        if !k.moved { if k.types { self.type_box(&k.id, k.pan, window, cx); } return; }
         let key = Self::knob_key(&k);
         let v = self.mix.read(cx).live.get(&key).copied();
         // While Touch or Latch records, the move is automation's and the static value stays.

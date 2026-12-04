@@ -48,9 +48,13 @@ enum Drag {
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Kind { Volume, Pan, Send }
 
-/// What a rename (double-click, Cmd+R) is changing.
+/// What a rename (double-click, Cmd+R) is changing, or a strip's value being typed (a double-click on it).
 #[derive(Clone, Debug)]
-enum Naming { Scene(String), Clip(String), Track(String) }
+enum Naming { Scene(String), Clip(String), Track(String), Value(String, Typed) }
+
+/// A strip value typed in its box: a track's volume or pan, a send (its return, pre-fader or not), the Cue volume.
+#[derive(Clone, Debug, PartialEq)]
+enum Typed { Volume, Pan, Send(String, bool), Cue }
 
 /// An open menu: what it's for, where it hangs (window px) and how wide.
 #[derive(Clone, Debug)]
@@ -198,6 +202,11 @@ impl SessionView {
     // ---------- renaming (Live: double-click or Cmd+R) ----------
 
     fn start_naming(&mut self, what: Naming, r: R, text: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let _ = window;
+        self.open_field(what, r, text, cx)
+    }
+    /// The field over `r`; it takes the keyboard (its text selected) once it is in the tree (render).
+    fn open_field(&mut self, what: Naming, r: R, text: &str, cx: &mut Context<Self>) {
         use crate::kit::theme::{T_BASE, T_XS};
         // The field sits on the name's own words (paint.rs `label` and `paint_slot`): same place, size and weight.
         let (lead, size, h) = match &what {
@@ -207,16 +216,19 @@ impl SessionView {
             }
             Naming::Scene(_) => (24.0, T_XS, r.h),
             Naming::Clip(_) => (18.0, T_XS, 16.0_f32.min(r.h)),
+            // A value is typed over its own box, which it fills.
+            Naming::Value(..) => (3.0, T_XS, r.h),
         };
         // Words at r.x + lead; the field's edge and padding are 3 px.
         let r = R::new(r.x + lead - 3.0, r.y, (r.w - lead + 1.0).max(24.0), h);
-        let f = cx.new(|cx| { let mut f = TextField::new("Name", cx); f.inline(size, h); f.set_text(text.to_string(), cx); f });
+        let label = match &what { Naming::Value(_, Typed::Pan) => "Pan", Naming::Value(_, Typed::Volume) => "Volume", Naming::Value(_, Typed::Send(..)) => "Send", Naming::Value(_, Typed::Cue) => "Cue volume", _ => "Name" };
+        let digits = matches!(what, Naming::Value(..));
+        let f = cx.new(|cx| { let mut f = TextField::new(label, cx); f.inline(size, h); f.digits = digits; f.set_text(text.to_string(), cx); f });
         cx.subscribe(&f, |this: &mut Self, _, ev: &FieldEvent, cx| match ev {
             FieldEvent::Submit(t) => { let t = t.clone(); this.finish_naming(Some(t), cx) }
             FieldEvent::Cancel => this.finish_naming(None, cx),
             FieldEvent::Changed(_) => {}
         }).detach();
-        let _ = window;
         self.typed = false;
         self.naming = Some((what, r, f));
         cx.notify();
@@ -229,11 +241,27 @@ impl SessionView {
                 Naming::Scene(id) => self.doc.update(cx, |d, cx| d.write("Rename Scene", cx, |e| e.rename_scene(&id, &t))),
                 Naming::Clip(id) if !t.is_empty() => self.doc.update(cx, |d, cx| d.write("Rename Clip", cx, |e| e.set_slot_clip(&id, project::edit::SlotFields { name: Some(t), ..Default::default() }))),
                 Naming::Track(id) if !t.is_empty() => self.doc.update(cx, |d, cx| d.write("Rename Track", cx, |e| e.set_track(&id, project::edit::TrackFields { name: Some(t), ..Default::default() }))),
+                Naming::Value(id, typed) => self.typed_value(&id, &typed, &t, cx),
                 _ => {}
             }
         }
         self.refocus = true;
         cx.notify();
+    }
+    /// A strip value typed in its box: "-6", "-inf", "L20", "C". Words that aren't a value change nothing and say so.
+    fn typed_value(&mut self, id: &str, typed: &Typed, t: &str, cx: &mut Context<Self>) {
+        use mixer::values::{parse_pan, parse_vol};
+        let read = match typed { Typed::Pan => parse_pan(t), _ => parse_vol(t) };
+        let Some(v) = read else {
+            if !t.is_empty() { self.info = format!("“{t}” isn't a value: type dB as -6 or -inf, a pan as L20, C or R20."); }
+            return;
+        };
+        match typed {
+            Typed::Volume => mixer::write_volumes(&self.doc, &[(id.to_string(), v)], cx),
+            Typed::Pan => mixer::write_pan(&self.doc, id, v, cx),
+            Typed::Send(ret, pre) => mixer::write_send(&self.doc, id, ret, if v <= mixer::values::VOL_MIN { SEND_OFF_DB } else { v }, *pre, cx),
+            Typed::Cue => self.mix.update(cx, |mx, cx| mx.set_cue_db(v, true, cx)),
+        }
     }
     /// Starts renaming what the keyboard points at (Cmd+R): the selected clip, else the focused scene.
     fn rename_focused(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -605,7 +633,7 @@ impl SessionView {
         let col = c.map(|c| cols[c].clone());
         let id = col.as_ref().map_or(mixer::MAIN_ID.to_string(), |c| c.id.clone());
         let parts = strip_parts(r, &paint::spec(col.as_ref(), song.returns.len(), compact, self.sends_scroll));
-        let Some((b, part)) = parts.into_iter().find(|(b, _)| b.contains(x, y)) else { return };
+        let Some((b, part)) = parts.iter().copied().find(|(b, _)| b.contains(x, y)) else { return };
         // MIDI Map mode: a click arms the control for a controller instead of using it.
         if crate::midimap_link::on() {
             let key = match part {
@@ -619,8 +647,27 @@ impl SessionView {
             if let Some(k) = key { crate::midimap_link::arm(k); self.info = "MIDI Map: now move a control on your controller.".into(); cx.notify(); }
             return;
         }
+        // Values (volume, pan, sends, Cue): Option-click resets, a double-click types in the box, never a single click.
+        let press = crate::kit::ValuePress::of(dbl, m.alt);
+        let reset = press == crate::kit::ValuePress::Reset;
+        if press == crate::kit::ValuePress::Type {
+            let mix = self.mix.read(cx);
+            let typed = match part {
+                Part::Volume | Part::Fader => Some((Typed::Volume, mixer::values::fmt_vol(mix.volume(song, &id)))),
+                Part::Pan => Some((Typed::Pan, mixer::values::fmt_pan(mix.pan(song, &id)))),
+                Part::Send(i) => song.returns.get(i).map(|r| { let (db, pre) = mix.send(song, &id, &r.id); (Typed::Send(r.id.clone(), pre), mixer::values::fmt_vol(db)) }),
+                Part::CueVol => Some((Typed::Cue, mixer::values::fmt_vol(mix.cue_db))),
+                _ => None,
+            };
+            if let Some((typed, text)) = typed {
+                // A fader's value is typed in the strip's volume box (the fader's own when it has none).
+                let at = if part == Part::Fader { parts.iter().find(|(_, p)| *p == Part::Volume).map_or(b, |(r, _)| *r) } else { b };
+                self.drag = None;
+                self.open_field(Naming::Value(id.clone(), typed), at, &text, cx);
+                return;
+            }
+        }
         let mix = self.mix.read(cx);
-        let reset = dbl || m.alt;
         match part {
             Part::Activator => {
                 let col = col.unwrap();

@@ -39,11 +39,11 @@ pub fn strip(part: Part, s: &Strip) -> String {
             if s.soloed { format!("{n} is soloed, for you only. Click to unsolo it.") } else { format!("Solo {n}: only you hear it.") },
             if s.soloed { "unsolo every track" } else { "solo every track" },
             if s.safe { "solo safe is on (other solos never mute it), turn it off" } else { "solo safe, so other solos never mute it" }),
-        Part::Volume | Part::Fader => format!("{n} volume: {}. Drag to change it (Shift: fine), double-click or Option-click for 0 dB.", db(s.volume)),
-        Part::Pan => format!("{n} pan: {}. Drag to change it (Shift: fine), double-click or Option-click to center.", pan(s.pan)),
+        Part::Volume | Part::Fader => format!("{n} volume: {}. Drag to change it (Shift: fine), double-click to type, Option-click for 0 dB.", db(s.volume)),
+        Part::Pan => format!("{n} pan: {}. Drag to change it (Shift: fine), double-click to type, Option-click to center.", pan(s.pan)),
         Part::Peak => "Peak level: the loudest since the last reset. Click to reset.".into(),
         Part::Send(i) => match s.sends.get(i) {
-            Some((l, r, d, _)) => format!("Send {l} ({r}) of {n}: {}. Drag to change it, double-click or Option-click to turn it off.", if *d <= -60.0 { "off".to_string() } else { crate::typo::minus(&format!("{d:.1} dB")) }),
+            Some((l, r, d, _)) => format!("Send {l} ({r}) of {n}: {}. Drag to change it, double-click to type, Option-click to turn it off.", if *d <= -60.0 { "off".to_string() } else { crate::typo::minus(&format!("{d:.1} dB")) }),
             None => String::new(),
         },
         Part::SendPre(i) => match s.sends.get(i) {
@@ -66,7 +66,7 @@ pub fn strip(part: Part, s: &Strip) -> String {
         Part::Sends => format!("{n}'s sends: one knob per return. Scroll for more when there are more returns than show."),
         Part::CueSwitch => if s.cue_mode { "Cue: each track's S cues it on Cue Out (Audio menu), before its fader. Click solo to solo again.".into() }
             else { "Solo: each track's S solos it, for you only. Click cue to cue tracks on Cue Out instead.".into() },
-        Part::CueVol => format!("Cue volume: {}. What Cue Out plays, cued tracks and previews. Drag to change it, double-click or Option-click for 0 dB.", db(s.cue_db)),
+        Part::CueVol => format!("Cue volume: {}. What Cue Out plays, cued tracks and previews. Drag to change it, double-click to type, Option-click for 0 dB.", db(s.cue_db)),
     }
 }
 

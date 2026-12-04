@@ -172,6 +172,15 @@ offscreen shots, Linux). Keep wide colors for signals that should glow; track co
 13. **The wheel only scrolls** (Leo 2026-12-04, "Values never change on the scroll wheel"). No volume, pan, knob, fader,
     field or value box changes on the scroll wheel anywhere: headers, strips, Session View, Clip View, cards. Values move by
     drag, keys or typing. `crates/app/scenarios/wheel-values.test` wheels over every header box and expects no change.
+14. **Values are typed on double-click only** (Leo 2026-12-04, "typing into a value starts only on double-click"). A
+    single click or a drag on a value does what it did (a drag changes it, a click selects or does nothing) and never
+    opens a field; a double-click types it, with its whole value selected; only Option-click resets to the default
+    (a double-click no longer does). One rule in the kit, `kit::value` (`types_on`, `types_on_click`, `value_press` /
+    `ValuePress`), asked by every value: the toolbar's displays, track headers' and Session View strips' boxes, the
+    info bar's selected time, the MIDI Mapping Browser's Min and Max, plug-in cards (Option-click resets; typing waits
+    for the host's text-to-value), and every number field (`TextField::digits`: Clip View, piano roll, sheets), which
+    a single click leaves alone. Names and search boxes are text and still type on a click.
+    `crates/app/scenarios/dblclick-types.test` clicks the tempo and a volume box once (no field), then double-clicks.
 
 ## The lab
 

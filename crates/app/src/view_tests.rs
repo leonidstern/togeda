@@ -725,3 +725,89 @@ fn a_messages_revert_puts_back_what_the_ask_found(cx: &mut TestAppContext) {
     assert_eq!(doc.update(cx, |d, _| d.agent_groups().iter().map(|g| g.reverted).collect::<Vec<_>>()), vec![true]);
 }
 
+
+/// Values are typed on double-click only (Leo 2026-12-04): a Session View strip's volume box opens no field on a
+/// single click, types on a double-click (what is typed lands), and only an Option-click resets it to 0 dB.
+#[gpui::test]
+fn a_session_strips_volume_box_types_on_a_double_click_only(cx: &mut TestAppContext) {
+    use crate::session_view::SessionView;
+    cx.update(|cx| { crate::kit::init(cx); crate::commands::init(cx); });
+    let dir = tempfile::tempdir().unwrap();
+    let file = crate::fixture::make_project(dir.path(), "Night Drive").unwrap().togeda;
+    let doc = cx.new(|_| crate::panels::Doc::open(&file, "anna").unwrap());
+    doc.update(cx, |d, cx| { d.write("Add Scene", cx, |e| { e.add_scene("", None, true); }); });
+    let mix = cx.new(|_| crate::mixer::Mix::new());
+    let (d2, m2) = (doc.clone(), mix.clone());
+    let (view, cx) = cx.add_window_view(move |_, cx| SessionView::new(d2, m2, cx));
+    cx.run_until_parked();
+    view.update(cx, |_, cx| cx.notify());
+    cx.run_until_parked();
+    let first = doc.read_with(cx, |d, _| d.song.tracks[0].id.clone());
+    cx.update(|_, cx| crate::mixer::write_volume(&doc, &first, -6.0, cx));
+    cx.run_until_parked();
+    let spots = view.read_with(cx, |v, cx| v.a11y_spots(cx));
+    let (x, y, w, h) = spots.iter().find(|(s, _)| s.id == format!("session-volume-{first}")).map(|(s, _)| s.r).expect("the first track's volume box");
+    let at = point(px(x + w / 2.0), px(y + h / 2.0)); // ds-ok: a test's own layout
+    let press = |cx: &mut gpui::VisualTestContext, n: usize, alt: bool| {
+        let modifiers = Modifiers { alt, ..Default::default() };
+        cx.simulate_event(gpui::MouseDownEvent { position: at, button: gpui::MouseButton::Left, modifiers, click_count: n, first_mouse: false });
+        cx.simulate_event(gpui::MouseUpEvent { position: at, button: gpui::MouseButton::Left, modifiers, click_count: n });
+        cx.run_until_parked();
+    };
+    let vol = |cx: &mut gpui::VisualTestContext| doc.read_with(cx, |d, _| d.song.tracks[0].volume_db);
+    press(cx, 1, false);
+    assert!(!view.read_with(cx, |v, _| v.typing()), "a single click never types");
+    assert_eq!(vol(cx), -6.0);
+    press(cx, 2, false);
+    assert!(view.read_with(cx, |v, _| v.typing()), "a double-click types");
+    assert_eq!(vol(cx), -6.0, "a double-click doesn't reset");
+    cx.simulate_input("-3");
+    cx.simulate_keystrokes("enter");
+    cx.run_until_parked();
+    assert!(!view.read_with(cx, |v, _| v.typing()), "Return closes the field");
+    assert_eq!(vol(cx), -3.0, "the typed value lands");
+    press(cx, 1, true);
+    assert_eq!(vol(cx), 0.0, "Option-click resets it");
+}
+
+/// A number field (`TextField::digits`: Clip View, the piano roll, sheets) takes the keyboard on a double-click, with
+/// its whole value selected, never on a single click; a name field still types on a click.
+struct Fields { number: Entity<crate::kit::field::TextField>, name: Entity<crate::kit::field::TextField> }
+impl Render for Fields {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        div().size_full().flex().flex_col().items_start()
+            .child(div().w(px(120.)).child(self.number.clone())) // ds-ok: a test's own layout
+            .child(div().w(px(120.)).child(self.name.clone())) // ds-ok: a test's own layout
+    }
+}
+
+#[gpui::test]
+fn a_number_field_types_on_a_double_click_only(cx: &mut TestAppContext) {
+    use crate::kit::field::TextField;
+    cx.update(crate::kit::init);
+    let (view, cx) = cx.add_window_view(|_, cx| {
+        let number = cx.new(|cx| { let mut t = TextField::number(cx); t.set_text("120", cx); t });
+        let name = cx.new(|cx| TextField::new("Name", cx));
+        Fields { number, name }
+    });
+    cx.run_until_parked();
+    let (number, name) = view.read_with(cx, |v, _| (v.number.clone(), v.name.clone()));
+    let row = crate::kit::theme::H_CTL;
+    let at = point(px(40.), px(row / 2.)); // ds-ok: a test's own layout
+    let press = |cx: &mut gpui::VisualTestContext, at: gpui::Point<gpui::Pixels>, n: usize| {
+        cx.simulate_event(gpui::MouseDownEvent { position: at, button: gpui::MouseButton::Left, modifiers: Modifiers::default(), click_count: n, first_mouse: false });
+        cx.simulate_event(gpui::MouseUpEvent { position: at, button: gpui::MouseButton::Left, modifiers: Modifiers::default(), click_count: n });
+        cx.run_until_parked();
+    };
+    let focused = |cx: &mut gpui::VisualTestContext, f: &Entity<TextField>| { let f = f.clone(); cx.update(|w, cx| f.read(cx).focus_handle_is(w, cx)) };
+    press(cx, at, 1);
+    assert!(!focused(cx, &number), "a single click never types into a number");
+    press(cx, at, 2);
+    assert!(focused(cx, &number), "a double-click types");
+    assert!(number.read_with(cx, |f, _| f.has_selection()), "with the whole value selected");
+    cx.simulate_input("96");
+    assert_eq!(number.read_with(cx, |f, _| f.text().to_string()), "96", "typing replaces the value");
+    // A name is text, not a value: a click still types.
+    press(cx, point(px(40.), px(row * 1.5)), 1); // ds-ok: a test's own layout
+    assert!(focused(cx, &name), "a click types into a name");
+}

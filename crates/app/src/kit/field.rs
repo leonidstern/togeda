@@ -222,6 +222,14 @@ impl TextField {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        // A number field not typed in yet: a single click leaves it alone, a double-click types with the whole value
+        // selected (values are typed on double-click only, `value::types_on`).
+        if self.waits_for_double(window) {
+            if !super::value::types_on(event.click_count) { return; }
+            self.move_to(0, window, cx);
+            self.select_to(self.content.len(), window, cx);
+            return;
+        }
         self.is_selecting = true;
         window.request_virtual_keyboard();
 
@@ -864,6 +872,8 @@ impl TextField {
         self.selection_reversed = false;
         cx.notify();
     }
+    /// A number field without the keyboard: typing into it starts only on a double-click (or Tab), never a click.
+    pub fn waits_for_double(&self, window: &Window) -> bool { self.digits && !self.locked && !self.focus_handle.is_focused(window) }
     /// Whether this field has the keyboard.
     pub fn focus_handle_is(&self, window: &Window, _cx: &App) -> bool { self.focus_handle.is_focused(window) }
     /// Whether the text is selected as a whole range (a selection is more than a caret).
@@ -1014,7 +1024,12 @@ impl Render for TextField {
             .track_focus(&self.focus_handle(cx).tab_stop(!disabled))
             .on_action(cx.listener(|f, _: &super::focus::FocusNext, w, cx| f.tab(false, w, cx)))
             .on_action(cx.listener(|f, _: &super::focus::FocusPrev, w, cx| f.tab(true, w, cx)))
-            .cursor(CursorStyle::IBeam)
+            .map(|d| if self.waits_for_double(window) {
+                // A single click doesn't give a number field the keyboard (value::types_on); a double-click does.
+                d.cursor(CursorStyle::Arrow).capture_any_mouse_down(|ev: &MouseDownEvent, window, _| {
+                    if !super::value::types_on(ev.click_count) { window.prevent_default(); }
+                })
+            } else { d.cursor(CursorStyle::IBeam) })
             .on_action(cx.listener(Self::backspace))
             .on_action(cx.listener(Self::delete))
             .on_action(cx.listener(Self::left))
