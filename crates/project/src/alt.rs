@@ -161,9 +161,20 @@ fn free_path(dir: &Path, name: &str) -> PathBuf {
 pub fn to_trash(path: &Path) -> Result<PathBuf> {
     let bin = if cfg!(target_os = "macos") { PathBuf::from(std::env::var("HOME").unwrap_or_default()).join(".Trash") } else { path.parent().unwrap_or(Path::new("")).join(".Trash") };
     fs::create_dir_all(&bin)?;
-    let to = free_path(&bin, &base(path));
-    fs::rename(path, &to)?;
-    Ok(to)
+    move_into(&bin, path, &free_path)
+}
+/// Moves `path` into `bin` under a free name. Another process (a second fold, a parallel test run sharing the Mac's
+/// Trash) can take the picked name between the pick and the rename: a folder then fails ENOTEMPTY, so pick again.
+fn move_into(bin: &Path, path: &Path, pick: &dyn Fn(&Path, &str) -> PathBuf) -> Result<PathBuf> {
+    let mut tries = 0;
+    loop {
+        let to = pick(bin, &base(path));
+        match fs::rename(path, &to) {
+            Ok(()) => return Ok(to),
+            Err(_) if tries < 50 && to.exists() && path.exists() => tries += 1,
+            Err(e) => return Err(e.into()),
+        }
+    }
 }
 
 pub struct FoldStep { pub from: PathBuf, pub name: String, pub project: Option<String>, pub moved: usize, pub same: usize, pub bounced: usize, pub picture: usize, pub alts: usize, pub trash: String }
@@ -424,5 +435,32 @@ mod fold_tests {
         assert_eq!(read_parts(&moved).unwrap().plugins, plugins);
         assert!(!d.join("Song/Alternatives/v2/Backups/plugins").exists());
         let _ = fs::remove_dir_all(&d);
+    }
+}
+
+#[cfg(test)]
+mod trash_tests {
+    use super::*;
+
+    #[test]
+    fn a_trash_name_taken_between_pick_and_move_is_picked_again() {
+        let root = std::env::temp_dir().join(format!("togeda-trash-race-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        let bin = root.join(".Trash");
+        fs::create_dir_all(&bin).unwrap();
+        let p = root.join("Night Drive v2");
+        fs::create_dir_all(&p).unwrap();
+        fs::write(p.join("a.togeda"), b"x").unwrap();
+        // Another run takes the free name right after it was picked.
+        let first = std::cell::Cell::new(true);
+        let racing = |b: &Path, n: &str| {
+            let to = free_path(b, n);
+            if first.replace(false) { fs::create_dir_all(&to).unwrap(); fs::write(to.join("theirs"), b"y").unwrap(); }
+            to
+        };
+        let to = move_into(&bin, &p, &racing).unwrap();
+        assert_eq!(to, bin.join("Night Drive v2 2"));
+        assert!(to.join("a.togeda").is_file() && bin.join("Night Drive v2/theirs").is_file() && !p.exists());
+        let _ = fs::remove_dir_all(&root);
     }
 }
