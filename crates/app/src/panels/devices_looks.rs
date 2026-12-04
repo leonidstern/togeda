@@ -832,7 +832,7 @@ impl DevicePanel {
     // ---------- Ask Agent for a Look (AA) ----------
 
     pub(crate) fn open_ask(&mut self, track: &str, key: &str, window: &mut Window, cx: &mut Context<Self>) {
-        let field = cx.new(|cx| { let mut f = TextField::new("Big Peak Reduction knob, the meter beside it…", cx).light(); f.breaks = crate::kit::Breaks::Keep; f });
+        let field = cx.new(|cx| { let mut f = TextField::new("Describe the look…", cx).light(); f.breaks = crate::kit::Breaks::Keep; f });
         let (t, k) = (track.to_string(), key.to_string());
         self._subs.push(cx.subscribe(&field, move |p: &mut Self, _, ev: &FieldEvent, cx| {
             match ev {
@@ -863,7 +863,7 @@ impl DevicePanel {
         let f2 = field.clone();
         div().flex().flex_col().flex_none().gap(theme::sp(1.)).w(px(w)).h(px(body_h()))
             .child(words("Ask Agent for a look", theme::FG_2))
-            .child(div().flex_1().min_h_0().overflow_hidden().child(field))
+            .child(div().flex_1().min_h_0().min_w_0().w_full().overflow_hidden().debug_selector(|| "look-ask-field".into()).child(field))
             .child(div().text_size(px(theme::T_MICRO)).line_height(px(super::LEAD_XS)).text_color(theme::c(theme::FG_2)).child("Togeda's controls only: knobs, meters, displays, pads"))
             .child(div().flex().gap(theme::sp(1.)).justify_end()
                 .child(tiny(format!("fx-look-cancel-{}", s.key), "Cancel", false, false).on_click(cx.listener(|p, _, _, cx| { cx.stop_propagation(); p.looks.ask = None; cx.notify() })))
