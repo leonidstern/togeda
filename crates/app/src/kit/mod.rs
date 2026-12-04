@@ -2,6 +2,7 @@
 //! on controls, 1 px on small parts, Regular and Medium only, full-text labels (nothing depends on hover), no native
 //! controls. Owners: this kit (panels thread); knob.rs, meter.rs and toggle.rs (M/S boxes) belong to the mixer thread.
 pub mod access;
+pub mod zoom;
 pub mod button;
 pub mod check;
 pub mod field;

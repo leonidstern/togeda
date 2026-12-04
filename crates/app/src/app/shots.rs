@@ -76,7 +76,12 @@ impl Shooter {
         let spec = spec.to_string();
         let text = gpui_platform::current_platform(true).text_system();
         let mut cx = HeadlessAppContext::with_platform(text, Arc::new(kit::icon::Assets), gpui_platform::current_headless_renderer);
-        let win = cx.open_window(size(px(w), px(h)), move |window, cx| {
+        // UI zoom (`TOGEDA_ZOOM`, kit/zoom.rs): the same pixels, fewer or more points, drawn at the larger scale, as
+        // the Mac's window is.
+        kit::zoom::load();
+        let z = kit::zoom::zoom();
+        let win = cx.open_window(size(px(w / z), px(h / z)), move |window, cx| {
+            if z != 1.0 { window.set_scale_factor(window.scale_factor() * z); }
             kit::init(cx);
             crate::info::Info::init(cx);
             commands::init(cx);

@@ -65,7 +65,7 @@ use gpui::{
     App, Bounds, Context, Entity, FocusHandle, KeyDownEvent, Subscription, MouseButton, MouseDownEvent, MouseMoveEvent,
     MouseUpEvent, ScrollDelta, ScrollEvent, Window, WindowBounds, WindowOptions, canvas, div, point, prelude::*, px, size,
 };
-use gpui_platform::application;
+use crate::kit::zoom::application;
 use crate::commands;
 use crate::edit::{self, DragSpec, EditDoc, Hit, Plan, Zone};
 use crate::picture::PictureEvent;
