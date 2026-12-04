@@ -193,6 +193,15 @@ impl DevicePanel {
             }
             _ => r,
         };
+        // Graphic, the default view (Leo 2026-12-04): a plug-in's Auto card is its picture over its top five controls.
+        // Devices made with Claude keep their own cards (picks 15, 16, 18) and a kit its pads.
+        let plain = r.source == Source::Auto && !self.looks.trying.contains_key(&me) && self.device_of(s, cx).is_none() && !s.kit;
+        if plain && self.view == lk::View::Graphic {
+            let order = self.rank_of(t, s, &params, &pins, cx);
+            let word = if s.inst { Some(lk::inst_word(&params).to_string()) } else { display.as_ref().map(|d| d.word.clone()) };
+            let r = lk::graphic(&params, &order, word.as_deref(), h);
+            return CardLook { params, r, pic: old.pic, band: old.band };
+        }
         // Pick 14: a big instrument's pages are its own parameter groups, a tab each, Macros first, each with its display.
         let r = if s.inst && !s.kit && r.source == Source::Auto && params.len() > lk::SYNTH_MIN && !self.looks.trying.contains_key(&me) { lk::synth_tabs(&params, &pins, h).unwrap_or(r) } else { r };
         CardLook { params, r, pic: old.pic, band: old.band }
@@ -224,7 +233,7 @@ impl DevicePanel {
         use lk::View;
         let keep = |f: &dyn Fn(usize, &ParamData) -> bool| -> Vec<usize> { cl.params.iter().enumerate().filter(|(i, p)| f(*i, p)).map(|(i, _)| i).collect() };
         match self.view {
-            View::Regular => {}
+            View::Graphic | View::Detailed => {}
             // A narrow card shows the first five of its ranking (pick 8); a look of your own keeps its first column.
             View::Compact if cl.r.source == Source::Auto => self.narrow(s, cl, h),
             View::Compact => lk::one_column(&mut cl.r),

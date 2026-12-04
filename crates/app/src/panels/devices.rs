@@ -1270,12 +1270,13 @@ impl DevicePanel {
         cx.notify();
     }
     /// Pictures: a card's ··· menu open at `at` (window points).
-    /// The chain's view column (card system pick 7), down its left edge like a rack's: Regular, Compact, Mix, Review.
+    /// The chain's view column (card system pick 7), down its left edge like a rack's: Graphic, Detailed, Compact, Mix, Review.
     fn chain_views(&self, window: &mut Window, cx: &mut Context<Self>) -> gpui::AnyElement {
         let mut col = div().flex().flex_col().flex_none().gap(theme::sp(0.5));
         for v in editor_core::look::View::ALL {
             let words = match v {
-                editor_core::look::View::Regular => "Regular: the cards as they are",
+                editor_core::look::View::Graphic => "Graphic: each plug-in's picture and its top five controls, the rest a search away",
+                editor_core::look::View::Detailed => "Detailed: every control on the card, in its groups",
                 editor_core::look::View::Compact => "Compact: every card one column, the rest a search away",
                 editor_core::look::View::Mix => "Mix: the level controls and meters",
                 editor_core::look::View::Review => "Review: only what Claude's newest ask changed",
@@ -1298,7 +1299,7 @@ impl DevicePanel {
     }
     /// The chain's view as drawn on the shown track: Review falls back to Regular where there's nothing to review.
     pub fn shown_view(&self, cx: &gpui::App) -> editor_core::look::View {
-        if self.view == editor_core::look::View::Review && !self.track(cx).is_some_and(|t| self.has_review(&t)) { editor_core::look::View::Regular } else { self.view }
+        if self.view == editor_core::look::View::Review && !self.track(cx).is_some_and(|t| self.has_review(&t)) { editor_core::look::View::Graphic } else { self.view }
     }
     pub fn set_view(&mut self, v: editor_core::look::View, cx: &mut Context<Self>) {
         self.view = v;
@@ -1444,7 +1445,7 @@ impl Render for DevicePanel {
         // Review shows only the plug-ins Claude's newest ask changed.
         let claude = self.claude.clone();
         let changed = |key: &str| claude.keys().any(|(k, _)| k == key);
-        // Review on a track Claude's newest ask left alone draws as Regular; the pref stays Review, so a track it changed
+        // Review on a track Claude's newest ask left alone draws as Graphic; the pref stays Review, so a track it changed
         // still opens in Review (Leo 2026-12-04, "review on not mine plugins": the empty line sat on Add Plug-in).
         let review = self.view == editor_core::look::View::Review && self.has_review(&t);
         let mut hidden = 0;
@@ -1504,7 +1505,7 @@ impl Render for DevicePanel {
             .bg(theme::c(theme::WARNING_WASH)).text_size(px(theme::T_XS)).text_color(theme::c(theme::WARNING))
             .child(crate::kit::icon::glyph(crate::kit::icon::Icon::Info, theme::ICON).text_color(theme::c(theme::WARNING))).child(n));
         if std::mem::take(&mut self.reveal) { self.scroll.scroll_to_item(banner.is_some() as usize + group.is_some() as usize); }
-        let fitting = self.fit_pending && self.view == editor_core::look::View::Regular;
+        let fitting = self.fit_pending && matches!(self.view, editor_core::look::View::Graphic | editor_core::look::View::Detailed);
         if fitting {
             self.fit_drawn = true;
             cx.on_next_frame(window, |_, _, cx| cx.notify());
@@ -1606,7 +1607,7 @@ mod tests {
     }
 
     /// Leo 2026-12-04, "review on not mine plugins": on a track Claude's newest ask left alone, Review can't be picked
-    /// and a stored Review draws as Regular (no empty line on Add Plug-in); a track Claude changed still opens in Review.
+    /// and a stored Review draws as Graphic (no empty line on Add Plug-in); a track Claude changed still opens in Review.
     #[gpui::test]
     fn review_draws_as_regular_on_a_track_claude_left_alone(cx: &mut gpui::TestAppContext) {
         use editor_core::look::View;
@@ -1619,7 +1620,7 @@ mod tests {
         doc.update(cx, |d, cx| d.select_track(Some(track.clone()), cx));
         let panel = cx.new(|cx| DevicePanel::new(doc.clone(), cx));
         panel.update(cx, |p, cx| p.view_for_picture(View::Review, cx));
-        assert_eq!(panel.read_with(cx, |p, cx| p.shown_view(cx)), View::Regular, "nothing to review: drawn as Regular");
+        assert_eq!(panel.read_with(cx, |p, cx| p.shown_view(cx)), View::Graphic, "nothing to review: drawn as Graphic");
         assert_eq!(panel.read_with(cx, |p, _| p.view), View::Review, "the pick stays Review");
         // Claude's newest ask changed this track's plug-in: Review shows.
         panel.update(cx, |p, _| p.claude = std::rc::Rc::new([(("eq1".to_string(), "gain".to_string()), Some(0.5))].into_iter().collect()));
