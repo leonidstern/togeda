@@ -1112,8 +1112,9 @@ impl Render for Shell {
         // Tab and Return go back to the window once no sheet is up; a sheet's Main button says again what Return does.
         crate::kit::focus::clear_default(window);
         // A knob's held arrow whose key-up went to another app still ends its Undo step.
+        // (Not a Warp press still finding its clips' tempos: that step closes when the last is done.)
         if !window.is_window_active() {
-            if let Some(d) = &self.doc { d.update(cx, |d, _| d.let_go()); }
+            if let Some(d) = &self.doc && self.timeline.read(cx).warp_batch.get() == 0 { d.update(cx, |d, _| d.let_go()); }
             // So do the Computer MIDI Keyboard's held notes.
             self.qwerty_let_go(cx);
         }

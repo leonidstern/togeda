@@ -126,6 +126,9 @@ mod timeline_conform;
 pub(super) mod timeline_nav;
 
 pub(super) struct Timeline {
+    /// Clips the Clip View's Warp still turns on (each finds its tempo first): their writes are one Undo step, held
+    /// open until the last is done (`warp_one_done`).
+    pub(super) warp_batch: Cell<usize>,
     pub(super) behind: Behind,
     /// A press on the toolbar's empty space, until the pointer moves (then the window moves) or lets go.
     pub(super) chrome_move: Rc<Cell<bool>>,

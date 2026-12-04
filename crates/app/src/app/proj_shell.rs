@@ -48,6 +48,7 @@ pub(super) fn make_project(p: ProjectIn, window: &mut Window, cx: &mut App) -> E
                     DocEvent::Listen { s, e } => this.listen_bars(*s, *e, cx),
                     DocEvent::UpdateKit(track) => this.update_kit(track, cx),
                     DocEvent::Warp { clip, auto } => if *auto { this.auto_warp(clip, false, cx) } else { this.warp_turn_on(clip, cx) },
+                    DocEvent::WarpBatch(n) => this.warp_batch.set(*n),
                     DocEvent::Version { clip, k, edit } => if *edit { this.process_edit(clip, *k, cx) } else { this.process_delete(clip, *k, cx) },
                 })
             })
@@ -56,6 +57,7 @@ pub(super) fn make_project(p: ProjectIn, window: &mut Window, cx: &mut App) -> E
         subs.push(Timeline::space_hand(cx)); // Space-drag grabs the view (timeline_nav.rs)
         crate::drags::watch(cx, Timeline::dragging, Timeline::cancel_drags); // no command in a drag's middle; Esc cancels it
         Timeline {
+            warp_batch: Cell::new(0),
             view: View { x_beats: 0.0, y_px: 0.0, ppb: 12.0, playhead: 0.0, launch_w: 0.0, band_h: 0.0 },
             shared,
             focus: cx.focus_handle(),
