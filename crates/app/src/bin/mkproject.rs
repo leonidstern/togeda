@@ -173,6 +173,11 @@ fn hostile(root: &std::path::Path) -> anyhow::Result<std::path::PathBuf> {
     let _ = ed.edit_tempo(&[TempoPut { id: None, tick: Some(8.0 * 4.0 * 960.0), bpm: Some(20.0), ramp: Some(true) }, TempoPut { id: None, tick: Some(16.0 * 4.0 * 960.0), bpm: Some(999.0), ramp: Some(false) }], &[]);
     ed.edit_sigs(&[(None, 20.0, 7.0, 8)], &[]);
     ed.commit();
+    // Recorded files' time stamps (BWF), so Spot to Original Time Stamp has clips to put back: each file recorded
+    // a few seconds into the session.
+    let files: Vec<String> = ed.song().files.iter().map(|f| f.hash.clone()).collect();
+    for (i, h) in files.iter().enumerate() { ed.set_file_stamp(h, 4.0 + i as f64 * 3.0, false); }
+    ed.commit();
     // An agent's edit, named as the CLI names its commits (`<agent>: <command line>`), so Revert Last Agent Edit and the
     // Chat's agent rows have one to act on.
     if let Some(t) = ed.song().tracks.iter().find(|t| t.name == "Bass DI").map(|t| t.id.clone()) {
