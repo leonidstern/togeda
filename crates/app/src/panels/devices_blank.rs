@@ -14,7 +14,7 @@ use super::{DevicePanel, LEAD_XS};
 use crate::kit::{theme, FieldEvent, Push, TextField};
 use gpui::{div, prelude::*, px, Context, Entity, FontWeight, SharedString, Window};
 
-const BLANK_W: f32 = 264.0; // ds-ok: a device card of four knobs and a bit, room for a chat's messages
+const BLANK_W: f32 = crate::kit::theme::P_PANEL_SM;
 
 pub(crate) struct Blank {
     pub(crate) track: String,
@@ -230,7 +230,7 @@ impl DevicePanel {
         let change = b.change.clone();
         let empty = b.field.read(cx).text().trim().is_empty();
         let (said, field, scroll) = (b.said.clone(), b.field.clone(), b.scroll.clone());
-        let words = |w: SharedString| div().text_size(px(theme::T_XS)).line_height(px(LEAD_XS)).child(w);
+        let words = |w: SharedString| div().text_size(px(theme::T_XS)).line_height(px(crate::kit::theme::TS_LABEL.lead)).child(w);
         let bubble = |i: usize, l: &Line| div().id(("blank-msg", i)).max_w(gpui::relative(0.86)).min_w_0().px(theme::sp(2.)).py(theme::sp(1.))
             .rounded(px(theme::R2)).bg(theme::c(if l.mine { theme::FILL_3 } else { theme::FILL_2 })).text_color(theme::c(theme::FG))
             .when(l.mine, |d| d.self_end()).when(!l.mine, |d| d.self_start())
@@ -245,7 +245,7 @@ impl DevicePanel {
         };
         let title = crate::info::tip(div().id("blank-title"), tip)
             .flex().flex_none().items_center().gap(theme::sp(1.)).min_h(theme::sp(5.)).pl(theme::sp(1.5)).pr(theme::sp(0.5)).bg(theme::c(theme::FILL_2))
-            .child(div().flex_1().min_w_0().overflow_hidden().text_ellipsis().whitespace_nowrap().text_size(px(theme::T_XS)).line_height(px(LEAD_XS)).font_weight(FontWeight::MEDIUM).child(head))
+            .child(div().flex_1().min_w_0().overflow_hidden().text_ellipsis().whitespace_nowrap().text_size(px(theme::T_XS)).line_height(px(crate::kit::theme::TS_LABEL.lead)).font_weight(FontWeight::MEDIUM).child(head))
             .child(close);
         let send = Push::new("blank-build", "Send").small().tone(crate::kit::button::Tone::Main).disabled(running || empty)
             .info(send_tip)
@@ -255,7 +255,7 @@ impl DevicePanel {
             .when(running, |d| d.child(div().self_start().px(theme::sp(2.)).py(theme::sp(1.)).rounded(px(theme::R2)).bg(theme::c(theme::FILL_2))
                 .text_color(theme::c(theme::FG_2)).child(words(working.into()))))
             .children(said.map(|w| div().self_start().text_color(theme::c(theme::WARNING)).child(words(w.into()))));
-        let foot = div().flex().flex_none().items_center().gap(theme::sp(1.)).p(theme::sp(1.5)).border_t_1().border_color(theme::c(theme::FILL_2))
+        let foot = div().flex().flex_none().items_center().gap(theme::sp(1.)).p(theme::sp(1.5)).border_t_1().border_color(crate::kit::line::clear()).relative().child(crate::kit::line::edge(crate::kit::line::Side::Top))
             .child(div().flex_1().min_w_0().overflow_hidden().child(field))
             .child(send);
         Some(div().id("fx-blank").flex().flex_col().flex_none().w(px(BLANK_W)).h_full().overflow_hidden().bg(theme::c(theme::FILL_1))

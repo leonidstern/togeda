@@ -257,6 +257,34 @@ follow, add one line here in the same PR.
   design/tokens.json is `oklch(L% C H)` (design/oklch.mjs makes the same hexes for theme.css/theme.rs); the Mac app's
   windows are Display P3 (`theme::p3_window`), colors converted exactly, picture frames in P3; only Level, Danger and
   Fade lime are wide (`{oklch, p3}`). Not taken: warning/accent in P3 (4), track colors in P3 (5), rounded OKLCH (6).
+- Themes (Leo 2026-12-04, "just build a theme thing and then show me real results as demos", after the themes page): a
+  theme is seeds in design/tokens.json `themes` (mode, neutral hue and tint, page/float/well lightness, fill steps, text
+  strengths, accent, selected time, track lightness/chroma); tokens.mjs derives every color token and the kept track colors
+  per theme into theme.rs (`THEMES`, `Col::at` ids, `Col::now`, `track_now`), the first being today's tokens. A setting of
+  this Mac (prefs `theme`, Togeda Settings › General › Theme; `TOGEDA_THEME` and shots/guide-shots `--theme` first); web
+  pages keep the first. Words on track colors are `LABEL`, words on the accent `ON_ACCENT` (never PAGE or WHITE).
+- Lines (Leo 2026-12-04, "do recs" L1, L3-L6 and L2b "everything 1pt" on the line audit page 1xGcYDwrhKJiQHb6aKNoAB): every line is 1 pt
+  in a line token (line-edge, line-dark over line-light, line-grid-bar, line-grid, line-grid-well, line-outline; derived per theme), drawn
+  through `kit::line` (was kit::groove): edges between regions, grooves (a dark half and a light half across, dark down),
+  grid lines, outlines; focus is the accent ring, marks the playhead/insert/accent. Controls have no outlines (only focus, a
+  warning, a field in a well); the well is one step below the page. ds-check fails 2 pt borders, other border colors, black
+  at an opacity and device-pixel lines outside the kit; the lab's Lines page shows them.
+- Semantic tokens (Leo 2026-12-04, "do all" on the semantic tokens page FPWDE3g9kL5Rk13hnSvcwY, picks S1-S14): screens read
+  roles and parts, never numbers: state and surface roles (hover, pressed, zebra…), accent/warning/selection washes, scrims
+  and veils, meter zones, opacities (`O_*`), text styles (`TS_*`, `.text_style()`), spacing by purpose (`SPACE_*`, the
+  kit first), part sizes (`P_*`: knobs, icons, panels, columns, marks), motion (`M_*`), layers (`Z_*`) and track color
+  uses per theme (`track-use`); design-system.md rule 11, ds-check enforces it, the lab shows each group.
+- Token trim (Leo 2026-12-04, "do recs" 1-8 of the trim list): themes Graphite, Mid Grey, Daylight, High Contrast (Deep,
+  Ink Blue, Night Session, Graphite Mint gone; an old pick reads as Graphite); Push uses hover/pressed; accent-map is
+  accent-pick; shade is scrim; text styles name, label, caption, body; motion fast, base, slow, pulse; layers float, pop,
+  sheet; no knob-sm, knob-cell, field-lg, space group/pad-x. O_HOVER and T_NANO stay (pick 9: both in use). Add a token
+  only when a screen needs it.
+  Type and panels (Leo 2026-12-04, "text size a)", "panels can be smaller", "do recs"): the app's text is 8 (names inside
+  piano-roll notes), 10, 11 and 13 (12 became 11, 15 became 13; sm/title/display are the web pages' only, ds-check);
+  panels are 240, 280, 340, 440 (the browser and side panels 280), and floating panels measure their own height.
+  Sheets (Leo 2026-12-04, "do recs" round 3): three widths, a confirmation panel-lg 340, a sheet 440, Export and Keyboard
+  Shortcuts sheet-lg 780; columns sized by spacing steps use the part token that matches. Spacing stays on the 2 px grid (no
+  sp(0.25/3.5/6.5); Leo "looks good" on the spacing page).
 - Compact controls as in Live (Leo 2026-12-03, "shrink inputs like live", Live size on the card): fields, buttons,
   pickers and segments are 20 px (ctl; ctl-sm 16, ctl-xs 14) with 11 px words (small ones 10), set in design/tokens.json;
   the Clip View's labels and units match them.
@@ -1026,6 +1054,20 @@ follow, add one line here in the same PR.
   chain with gear runs inside the interface's own I/O cycle, so the insert's
   latency is just the round trip (Delay from Ping, else Calibrate's or an
   estimate of two cycles); Browser keeps the ~0.1 s pipe on top.
+- Roll and clip system (Leo 2026-12-04, "do recs" = picks 1-14, 16, 17, then "skip 14", on the labit page "Piano roll and clip system"):
+  one row over the roll and the Clip View, the Detail View's bar merged in (`DetailBar::ends`, no bar of its own while
+  they show): clip half in fixed 84 px slots (Start, Length, Loop), the right half follows the hand (selected notes'
+  fields, else the note count; Claude's change in place, pick 14, not built); Grid, Draw, Snap to Key,
+  Preview at its end; Set, Lock for Agents, Scale ▸ and Quantize Settings… in the right-click menu (no Notes panel). Pick 3
+  (a near-black well) was undone the same day (Leo 2026-12-04, "Grey, as before"): the roll's grid is the lane grey again, notes in the track's
+  color by velocity (45 % floor), selected white, the rest 70 %; the lane bar on the roll's foot (dots on lanes with data,
+  the value at its right end), lanes in the track's color; Fold a word in the corner; scale rows lighter; under 220 px the
+  lane closes; the loop a 4 px brace strip, the well dimmed outside it. The thread: a 2 px track-color spine on the row
+  and the open clip's name bar inside out on the timeline (`Data::open`). Audio Clip View: waveform full width, a task
+  Choice (Gain and Fades · Warp · Clip FX; grabbing a fade/gain or a marker picks it), Warp's state always in the row.
+  Drum tracks (`project::music::is_drum_track`) show pad names on 76 px keys and only their rows. With a picture Start is
+  timecode. Header status slot replaces the plug-in line ("Muted while Claude works"). Clips by width: marks from 120 px,
+  name from 40, a 6 px grab strip under it, color only under 8. Kit `value_row`/`value_box`; lab pages Value, Roll parts.
 - Detail View (Clip/Track View) starts at 304 px and its top edge drags it taller or shorter, as Live's (Leo
   2026-12-02, "piano roll expanding by dragging", "not by button"): no Expand button or key; a double-click on the
   edge fills the room and back; the height is the person's, per project (prefs `detailH:<project>`, the last one

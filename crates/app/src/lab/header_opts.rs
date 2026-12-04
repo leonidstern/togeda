@@ -151,9 +151,9 @@ fn head(p: &P, w: &mut Window, cx: &mut App, o: O, t: &Tr, y: f32, h: f32) {
     p.boxed(w, sx, y + sy, sw, h - 2.0 * sy, theme::c(track(t.k)));
     // The name, 12 px Medium, and the MIDI chip after it.
     let nx = hd::BODY_X;
-    p.text(w, cx, t.name, nx, y + hd::NAME_DY.0 + 1.0, theme::T_SM, theme::c(theme::FG), true); // ds-ok: draw_header.rs's name
+    p.text(w, cx, t.name, nx, y + hd::NAME_DY.0 + 1.0, theme::T_XS, theme::c(theme::FG), true); // ds-ok: draw_header.rs's name
     if t.midi {
-        let cx0 = nx + P::width(w, t.name, theme::T_SM, true) + 4.0; // ds-ok: header.rs chips_by's gap
+        let cx0 = nx + P::width(w, t.name, theme::T_XS, true) + 4.0; // ds-ok: header.rs chips_by's gap
         let cw = P::width(w, "MIDI", theme::T_MICRO, false).ceil() + 12.0; // ds-ok: header.rs chip_w's padding
         let cy = y + hd::NAME_DY.0 + hd::CHIP_DY;
         p.boxed(w, cx0, cy, cw, hd::CHIP_H, theme::c(theme::FILL_3));

@@ -75,6 +75,7 @@ pub fn on_open(project: &str) -> Option<LoadCrash> {
 pub fn mark_loading(project: &str, track: Option<String>, plugin: Option<String>) {
     let m = LoadCrash { n: 0, plugin, track, why: Why::Loading };
     crate::prefs::set(&marker_key(project), m.to_json());
+    crate::prefs::flush(); // on disk before the plug-ins load: a crash during the load must find it
 }
 
 /// Every plug-in loaded (or safe mode is on): the marker goes, and so does a crash count that no longer holds.

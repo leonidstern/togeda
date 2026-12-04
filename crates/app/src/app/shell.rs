@@ -83,6 +83,9 @@ pub(super) struct Shell {
     /// When the project began opening, and whether the loader over the window is done.
     pub(super) opened: std::time::Instant,
     loader_done: bool,
+    /// Session View drawn once, unseen, while the window is idle after opening (0 not yet, 1 waiting, 2 this frame,
+    /// 3 done), so the first Tab finds its text laid out and its glyphs made (the first one took 60-108 ms on a Mac).
+    warm: u8,
     /// The loader shows only past 150 ms and then stays 400 ms at least, so a quick open never flashes it.
     loader_wait: crate::kit::wait::Wait,
     /// The window, once it has drawn (a Timeline job asks for a sheet through it).
@@ -201,6 +204,9 @@ impl Shell {
                 crate::panels::detail::BarEvent::Reverse => this.timeline.update(cx, |t, cx| { t.reverse_clips(cx); cx.notify() }),
             }).detach();
             cx.observe(d, |_, _, cx| cx.notify()).detach();
+            // The roll and the Clip View draw the bar's ends in their one row (pick 1).
+            if let Some(r) = &roll { let d = d.clone(); r.update(cx, |r, cx| r.set_bar(d, cx)); }
+            if let Some(v) = &clip_view { let d = d.clone(); v.update(cx, |v, cx| v.set_bar(d, cx)); }
         }
         // Bring Back Tracks… asks for the window's sheet.
         if let Some(d) = &doc {
@@ -276,7 +282,7 @@ impl Shell {
         // The side panel opens on the tab it was closed on.
         if let (Some(tab), Some((_, _, side))) = (side_open, &panels) { side.update(cx, |s, cx| s.show(tab, cx)); }
         let plugin_pop = panels.as_ref().map(|p| { let d = p.1.clone(); cx.new(|cx| crate::panels::devices::PluginPop::new(d, cx)) });
-        let shell = Shell { plugin_pop, toolbar, browser_open, side_open, timeline, panels, doc, mix, session: None, in_session: false, roll, clip_view, point_view, detail, info, audio: None, sheet: None, export_cancel: None, editor_pic: None, share_behind: None, review_behind: None, opened: std::time::Instant::now(), loader_done: false, loader_wait: Default::default(), missing_closed: false, missing_list: false, conform_ask, win: None, behind: false, detail_grab: None, detail_drawn: 0.0, sheet_focus: cx.focus_handle(), sheet_new: false };
+        let shell = Shell { plugin_pop, toolbar, browser_open, side_open, timeline, panels, doc, mix, session: None, in_session: false, roll, clip_view, point_view, detail, info, audio: None, sheet: None, export_cancel: None, editor_pic: None, share_behind: None, review_behind: None, opened: std::time::Instant::now(), loader_done: false, warm: 0, loader_wait: Default::default(), missing_closed: false, missing_list: false, conform_ask, win: None, behind: false, detail_grab: None, detail_drawn: 0.0, sheet_focus: cx.focus_handle(), sheet_new: false };
         Self::watch_qwerty(cx);
         shell.claim_sign_in(cx);
         shell
@@ -959,27 +965,46 @@ impl Shell {
         }).detach();
     }
     /// Tab: the Session View in the timeline's place, and back.
-    pub(in crate::app) fn toggle_session(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(doc) = self.doc.clone() else { return };
+    /// The Session View, made the first time it's wanted (the first Tab, or drawn unseen while idle).
+    fn ensure_session(&mut self, cx: &mut Context<Self>) -> Entity<SessionView> {
+        if let Some(v) = &self.session { return v.clone(); }
+        let doc = self.doc.clone().expect("a project is open");
         let mix = self.mix.clone();
         let peaks = self.timeline.read(cx).data.peaks.clone();
-        if self.session.is_none() {
-            let v = cx.new(|cx| { let mut v = SessionView::new(doc.clone(), mix, cx); v.set_peaks(peaks); v });
-            let tl = self.timeline.clone();
-            cx.subscribe(&v, move |this, _, ev: &crate::session_view::SessionEvent, cx| match ev {
-                crate::session_view::SessionEvent::Files { paths, track, scene } =>
-                    tl.update(cx, |t, cx| t.drop_files(paths.clone(), track.clone(), scene.clone(), cx)),
-                // Its status words show in the window's status line, as the timeline's do.
-                crate::session_view::SessionEvent::Said(m) => tl.update(cx, |t, cx| { t.status(m.clone()); cx.notify(); }),
-                // A new MIDI clip in a slot: the Detail View shows (its pick turns it to Clip View by itself).
-                crate::session_view::SessionEvent::ShowClip => {
-                    if let Some(d) = &this.detail { d.update(cx, |d, cx| if d.hidden() { d.toggle_hidden(cx) }); }
-                    cx.notify();
-                }
-            }).detach();
-            self.session = Some(v);
-        }
-        let view = self.session.clone().unwrap();
+        let v = cx.new(|cx| { let mut v = SessionView::new(doc.clone(), mix, cx); v.set_peaks(peaks); v });
+        let tl = self.timeline.clone();
+        cx.subscribe(&v, move |this, _, ev: &crate::session_view::SessionEvent, cx| match ev {
+            crate::session_view::SessionEvent::Files { paths, track, scene } =>
+                tl.update(cx, |t, cx| t.drop_files(paths.clone(), track.clone(), scene.clone(), cx)),
+            // Its status words show in the window's status line, as the timeline's do.
+            crate::session_view::SessionEvent::Said(m) => tl.update(cx, |t, cx| { t.status(m.clone()); cx.notify(); }),
+            // A new MIDI clip in a slot: the Detail View shows (its pick turns it to Clip View by itself).
+            crate::session_view::SessionEvent::ShowClip => {
+                if let Some(d) = &this.detail { d.update(cx, |d, cx| if d.hidden() { d.toggle_hidden(cx) }); }
+                cx.notify();
+            }
+        }).detach();
+        self.session = Some(v);
+        self.session.clone().unwrap()
+    }
+    /// Once the window is idle after opening: Session View drawn one frame, unseen, under the timeline (not while
+    /// playing; tried again later then).
+    fn warm_later(&mut self, cx: &mut Context<Self>) {
+        self.warm = 1;
+        cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(std::time::Duration::from_millis(1200)).await;
+            let _ = this.update(cx, |this, cx| {
+                if this.in_session || this.session.is_some() || this.doc.is_none() { this.warm = 3; return; }
+                if this.timeline.read(cx).live().is_some() { this.warm = 0; return; } // playing: later
+                this.ensure_session(cx);
+                this.warm = 2;
+                cx.notify();
+            });
+        }).detach();
+    }
+    pub(in crate::app) fn toggle_session(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(doc) = self.doc.clone() else { return };
+        let view = self.ensure_session(cx);
         // Live: Tab while dragging clips carries them into the other view, let go there.
         let carry = if self.in_session { view.update(cx, |v, cx| v.take_clip_drag(cx)).map(crate::panels::state::Carry::Session) }
             else { self.timeline.update(cx, |t, cx| t.take_clip_drag(cx)).map(crate::panels::state::Carry::Arrangement) };
@@ -1035,7 +1060,7 @@ impl Shell {
                     let (id, doc) = (id.clone(), self.doc.clone());
                     let by = if m.by.is_empty() { String::new() } else { format!(" · added by {}", m.by.join(", ")) };
                     rows = rows.child(div().id(("missing", n)).flex().flex_wrap().gap(theme::sp(1.)).px(theme::sp(1.)).rounded(px(theme::R1))
-                        .hover(|s| s.bg(theme::ca(theme::WHITE, 0.06))).active(|s| s.bg(theme::ca(theme::WHITE, 0.12)))
+                        .hover(|s| s.bg(theme::c(theme::HOVER))).active(|s| s.bg(theme::c(theme::PRESSED)))
                         .on_click(cx.listener(move |this, _, _, cx| {
                             this.timeline.update(cx, |t, cx| { t.show_track(&id); cx.notify(); });
                             if let Some(d) = &doc { let id = id.clone(); d.update(cx, |d, cx| { d.select_track(Some(id), cx); cx.emit(crate::panels::DocEvent::TrackView); }); }
@@ -1047,7 +1072,7 @@ impl Shell {
             }
         }
         Some(div().id("missing-bar").role(gpui::Role::Status).flex_none().flex().flex_col().gap(theme::sp(1.5)).px(theme::sp(3.)).py(theme::sp(1.5))
-            .bg(theme::c(theme::FILL_2)).border_b_1().border_color(theme::c(theme::EDGE)).text_size(px(theme::T_SM)).text_color(theme::c(theme::FG))
+            .bg(theme::c(theme::FILL_2)).border_b_1().border_color(crate::kit::line::edge_color()).text_size(px(theme::T_XS)).text_color(theme::c(theme::FG))
             .child(div().flex().flex_wrap().items_center().gap(theme::sp(2.5))
                 .child(div().flex_1().min_w_0().child(editor_core::missing::bar_words(&list)))
                 .child(crate::kit::Push::new("missing-list", if self.missing_list { "Hide List" } else { "Show List" }).small()
@@ -1120,7 +1145,7 @@ impl Render for Shell {
             }
         };
         let Some((browser, devices, side)) = self.panels.clone() else {
-            return super::trace_hooks::capture(super::trace_hooks::gate(div(), self.timeline.downgrade()).size_full().ui_type().relative().flex().flex_col()
+            return super::trace_hooks::hooks(self.timeline.downgrade(), div().size_full().ui_type().relative().flex().flex_col()
                 .key_context("Editor"))
                 .on_action(cx.listener(|this, _: &commands::ShowAudio, window, cx| this.toggle_audio(window, cx)))
                 .on_action(cx.listener(|this, _: &commands::SaveVersion, window, cx| {
@@ -1139,6 +1164,9 @@ impl Render for Shell {
                 .child(div().absolute().bottom_0().left_0().w_full().h(theme::sp(6.)).child(super::trace_hooks::region("#info", 0.0, 0.0)))
                 .child(super::trace_hooks::senses());
         };
+        if loading.is_none() && self.warm == 0 && self.doc.is_some() { self.warm_later(cx); }
+        // Drawn unseen this one frame, under the timeline (which covers it and takes the mouse).
+        let warm = (self.warm == 2 && !self.in_session).then(|| { self.warm = 3; self.session.clone() }).flatten();
         // The timeline isn't drawn while the Session View shows: feed the mix its transport and meters from here.
         let main: gpui::AnyView = match (&self.session, self.in_session) {
             (Some(v), true) => {
@@ -1165,12 +1193,22 @@ impl Render for Shell {
         let points_open = self.point_view.as_ref().is_some_and(|p| p.read(cx).active(cx));
         let audio = if points_open { None } else { audio };
         let clip_view = self.clip_view.clone().filter(|v| { v.update(cx, |v, cx| v.set_clip(audio.clone(), cx)); audio.is_some() && show_clip });
+        // The roll and the Clip View carry the bar in their row (pick 1); the bar draws itself only over Track View,
+        // an empty Clip View and the automation point panel.
+        let merged = (roll.is_some() || clip_view.is_some()) && !(points_open && show_clip);
+        // The thread (pick 11): the timeline turns the open clip's name bar inside out while its row shows.
+        {
+            let now = if merged && !self.detail.as_ref().is_some_and(|b| b.read(cx).hidden()) { open.clone() } else { None };
+            let changed = { let d = &self.timeline.read(cx).data; let mut o = d.open.lock().unwrap(); if *o != now { *o = now; true } else { false } };
+            if changed { self.timeline.update(cx, |_, cx| cx.notify()); }
+        }
+        if let Some(b) = &self.detail { b.update(cx, |b, cx| b.set_merged(merged, cx)); }
         let detail_hidden = self.detail.as_ref().is_some_and(|b| b.read(cx).hidden());
         let window_h = f32::from(window.viewport_size().height);
         let detail_h = editor_core::detail::clamp_height(self.detail.as_ref().map_or(editor_core::detail::HEIGHT, |b| b.update(cx, |b, cx| b.height(cx))), window_h);
         self.detail_drawn = if detail_hidden { 0.0 } else { detail_h };
         let (edge, drag_layer) = (self.detail_edge(detail_h, window_h, cx), self.detail_drag_layer(cx));
-        super::trace_hooks::capture(super::trace_hooks::gate(div(), self.timeline.downgrade())
+        super::trace_hooks::hooks(self.timeline.downgrade(), div()
             .size_full().ui_type()
             // The window's commands; the timeline answers Play, Undo and Redo itself while it has the keyboard.
             .key_context("Editor"))
@@ -1277,7 +1315,7 @@ impl Render for Shell {
             .child(div().flex_1().min_h_0().flex()
             // MIDI Map Mode shows the Mapping Browser in the browser's place (Live's), open or not.
             .when(self.browser_open || map_on, |d| d.child(
-                div().w(px(theme::W_BROWSER)).flex_none().h_full().border_r_1().border_color(theme::c(theme::EDGE))
+                div().w(px(theme::W_BROWSER)).flex_none().h_full().border_r_1().border_color(crate::kit::line::edge_color())
                     .child(super::trace_hooks::region("#browser", 0.0, 0.0))
                     .child(if map_on { self.timeline.update(cx, |t, cx| t.mapping_browser(cx)) } else { browser.cached(kept()).into_any_element() }),
             ))
@@ -1300,12 +1338,13 @@ impl Render for Shell {
                     .child(self.preview_guard(div().flex_1().min_h_0().relative()
                         // At least the ruler and one track, and room for a clip beside the headers.
                         .child(super::trace_hooks::region(if self.in_session { "#session" } else { "#timeline" }, theme::W_HEADER + 120.0, theme::H_RULER + 40.0))
+                        .children(warm.map(|v| div().absolute().inset_0().opacity(0.0).child(v))) // ds-ok: warmed up out of sight
                         .child(main)
                         // The Chat and History float over the timeline's right edge (Leo 2026-12-02, "Float over the
                         // timeline"): the tracks keep their width, so opening the Chat never looks like a zoom.
                         // It takes the mouse (occlude): a scroll, click or hover over it never reaches the tracks under it.
                         .when(self.side_open.is_some(), |d| d.child(div().absolute().top_0().right_0().bottom_0().w(px(theme::W_SIDE)).occlude().bg(theme::c(theme::PAGE))
-                            .border_l_1().border_color(theme::c(theme::EDGE)).shadow(theme::shadow_pop())
+                            .border_l_1().border_color(crate::kit::line::edge_color()).shadow(theme::shadow_pop())
                             .child(super::trace_hooks::region("#side", 0.0, 0.0)).child(side.clone().cached(kept())))), cx))
                     .when(!detail_hidden, |d| d.child(
                         div().flex_none().h(px(detail_h)).relative().flex().flex_col()
@@ -1316,12 +1355,12 @@ impl Render for Shell {
                                 (Some(r), _) => r.into_any_element(),
                                 (None, Some(v)) => v.into_any_element(),
                                 (None, None) if show_clip => div().size_full().bg(theme::c(theme::PAGE)).flex().items_center().justify_center()
-                                    .text_size(px(theme::T_SM)).text_color(theme::c(theme::FG_2)).child("Select a clip to see its details.").into_any_element(),
+                                    .text_size(px(theme::T_XS)).text_color(theme::c(theme::FG_2)).child("Select a clip to see its details.").into_any_element(),
                                 (None, None) => devices.cached(kept()).into_any_element(),
                             }))
                             // Dock in Detail View (Picture.tsx PictureDock): the picture right of the clip or track, at its shape.
                             .children(docked_pic.map(|(pv, a)| div().flex_none().h_full().aspect_ratio(a).max_w(gpui::relative(0.45)).border_l_1()
-                                .border_color(theme::c(theme::EDGE)).bg(theme::c(theme::EDGE)).child(pv))))
+                                .border_color(crate::kit::line::edge_color()).bg(theme::c(theme::EDGE)).child(pv))))
                             .child(edge),
                     )),
             )
@@ -1351,7 +1390,7 @@ impl Shell {
         let now = || std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0.0, |d| d.as_secs_f64() * 1000.0);
         let (f1, f2, me) = (file.clone(), file, cx.entity().downgrade());
         Some(div().id("recover-bar").role(gpui::Role::Status).flex().flex_none().items_center().gap(theme::sp(2.)).min_h(px(theme::H_BAR)).px(theme::sp(3.)).py(theme::sp(1.))
-            .bg(theme::c(theme::FILL_2)).border_b_1().border_color(theme::c(theme::EDGE))
+            .bg(theme::c(theme::FILL_2)).border_b_1().border_color(crate::kit::line::edge_color())
             .text_size(px(theme::T_BASE)).text_color(theme::c(theme::FG))
             .child(div().flex_1().min_w_0().child(editor_core::crash::RECOVER_TEXT))
             .child(Push::new("recover-no", "Open Last Saved").small().on_click(move |_, _, cx| { editor_core::crash::answered(&f1, false, now()); cx.refresh_windows(); }))
@@ -1399,7 +1438,7 @@ impl Shell {
         };
         let (l1, tl, tl2) = (live.clone(), self.timeline.clone(), self.timeline.clone());
         Some(div().id("safe-bar").flex().flex_none().items_center().gap(theme::sp(2.)).min_h(px(theme::H_BAR)).px(theme::sp(3.)).py(theme::sp(1.))
-            .bg(theme::c(theme::FILL_2)).border_b_1().border_color(theme::c(theme::EDGE))
+            .bg(theme::c(theme::FILL_2)).border_b_1().border_color(crate::kit::line::edge_color())
             .text_size(px(theme::T_BASE)).text_color(theme::c(theme::FG))
             .child(div().flex_1().min_w_0().child(words))
             .child(Push::new("safe-keep", "Keep Off").small().on_click(move |_, _, cx| { l1.keep_safe(); cx.refresh_windows(); }))
@@ -1424,8 +1463,8 @@ impl gpui::Global for UpdateReady {}
 fn update_bar(cx: &App) -> Option<gpui::AnyElement> {
     cx.try_global::<UpdateReady>()?;
     Some(div().id("update-bar").role(gpui::Role::Status).flex().flex_none().items_center().gap(theme::sp(2.5)).min_h(px(theme::H_BAR)).px(theme::sp(3.)).py(theme::sp(1.))
-        .bg(theme::c(theme::FILL_2)).border_b_1().border_color(theme::c(theme::EDGE))
-        .text_size(px(theme::T_SM)).text_color(theme::c(theme::FG))
+        .bg(theme::c(theme::FILL_2)).border_b_1().border_color(crate::kit::line::edge_color())
+        .text_size(px(theme::T_XS)).text_color(theme::c(theme::FG))
         .child(div().flex_1().min_w_0().child("New version is ready"))
         .child(crate::kit::Push::new("update-restart", "Restart").small().tone(crate::kit::Tone::Main)
             .on_click(|_, _, _cx| {
@@ -1479,6 +1518,15 @@ impl Shell {
             // The timeline's scroll: beats from the left edge and pixels from the top.
             ("scroll_x", format!("{:.2}", tl.view.x_beats)),
             ("scroll_y", format!("{:.0}", tl.view.y_px)),
+            // Redraw work that should happen once, not on every redraw (ui-speed.test).
+            ("fx_plans", tl.fx_copies.borrow().1.to_string()),
+            ("overview_pictures", tl.ov_pic.borrow().made.to_string()),
+            ("wave_builds", super::draw_keep::made().to_string()),
+            ("wave_reads", super::draw_keep::reads().to_string()),
+            ("session_built", yes(self.session.is_some())),
+            // The filmstrip: shown tiles still waiting for their own picture, and pictures made in all.
+            ("film_missing", tl.film_glance().0.to_string()),
+            ("film_made", tl.film_glance().1.to_string()),
             ("cursor", format!("{:?}", tl.cursor)),
             ("info", cx.try_global::<crate::info::Info>().map_or(String::new(), |i| i.text().to_string())),
             // The status line a step left (shown as the message at the bottom), so a menu item that only explains is seen.

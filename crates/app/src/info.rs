@@ -171,8 +171,7 @@ pub fn drag_words(song: &Song, plan: &crate::edit::Plan, n: usize, copy: bool) -
 pub fn selection(song: &Song, ids: &[String]) -> Option<(String, String, String, String, String)> {
     let map = song.tempo.as_ref()?;
     let (mut n, mut name, mut s, mut e) = (0usize, String::new(), f64::INFINITY, f64::NEG_INFINITY);
-    let picked: std::collections::HashSet<&str> = ids.iter().map(String::as_str).collect();
-    for c in song.clips.iter().filter(|c| picked.contains(c.id.as_str())) {
+    for c in project::clips_of(song, ids) {
         if n == 0 { name = c.name.clone(); }
         n += 1;
         s = s.min(c.span.s);
@@ -315,7 +314,7 @@ impl Render for InfoBar {
             .px(theme::sp(3.))
             .bg(theme::c(theme::FILL_2))
             .border_t_1()
-            .border_color(theme::c(theme::FILL_2)) // web: inset 0 1px 0 fill-2
+            .border_color(crate::kit::line::clear()).child(crate::kit::line::edge(crate::kit::line::Side::Top)) // kit::line: the debossed line on top
             .text_size(px(theme::T_XS))
             .text_color(theme::c(theme::FG_2))
             .min_w_0()
@@ -338,9 +337,9 @@ impl Render for InfoBar {
             // many messages are new to you in the accent.
             .when_some(self.doc.as_ref().map(|d| d.read(cx).unread()), |d, unread| d.child(
                 tip(div().id("info-chat").flex_none().flex().items_center().gap(theme::sp(1.)).px(theme::sp(1.5)).h(px(theme::H_CTL_XS)).rounded(px(theme::R2)).whitespace_nowrap()
-                    .hover(|s| s.bg(theme::ca(theme::WHITE, 0.06))).active(|s| s.bg(theme::ca(theme::WHITE, 0.12)))
+                    .hover(|s| s.bg(theme::c(theme::HOVER))).active(|s| s.bg(theme::c(theme::PRESSED)))
                     // The agents' sparkle in place of the word (Leo 2026-12-02); the info bar names it on hover.
-                    .child(crate::kit::icon::glyph(crate::kit::icon::Icon::Sparkle, 16).text_color(theme::c(if unread > 0 { theme::ACCENT } else { theme::FG_2 })))
+                    .child(crate::kit::icon::glyph(crate::kit::icon::Icon::Sparkle, crate::kit::theme::ICON).text_color(theme::c(if unread > 0 { theme::ACCENT } else { theme::FG_2 })))
                     .when(unread > 0, |d| d.child(div().text_color(theme::c(theme::ACCENT)).child(format!("{unread} new")))),
                     if unread > 0 { format!("Chat: {unread} new · the project's messages, pins and asks (Show Comments)") } else { "Chat: the project's messages, pins and asks (Show Comments)".to_string() })
                     .on_click(|_, w, cx| w.dispatch_action(Box::new(crate::commands::ShowComments), cx))))
@@ -377,8 +376,8 @@ fn icon_button(id: &'static str, icon: crate::kit::icon::Icon, on: bool, words: 
     tip(
         div().id(id).flex_none().flex().items_center().justify_center().size(px(theme::H_CTL_XS)).rounded(px(theme::R2))
             .when(on, |d| d.bg(theme::c(theme::ACCENT)))
-            .when(!on, |d| d.hover(|s| s.bg(theme::ca(theme::WHITE, 0.06))).active(|s| s.bg(theme::ca(theme::WHITE, 0.12))))
-            .child(crate::kit::icon::glyph(icon, 16).text_color(theme::c(if on { theme::WHITE } else { theme::FG_2 }))),
+            .when(!on, |d| d.hover(|s| s.bg(theme::c(theme::HOVER))).active(|s| s.bg(theme::c(theme::PRESSED))))
+            .child(crate::kit::icon::glyph(icon, crate::kit::theme::ICON).text_color(theme::c(if on { theme::WHITE } else { theme::FG_2 }))),
         words,
     )
 }

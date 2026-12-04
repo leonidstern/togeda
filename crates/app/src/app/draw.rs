@@ -5,8 +5,10 @@ use gpui::{
     App, Bounds, ContentMask, Corners, Edges, Font, Hsla, Pixels, TextAlign, TextRun, Window, fill,
     point, px, quad, transparent_black, BorderStyle,
 };
-use crate::kit::theme::{self, T_MICRO, T_SM, T_XS};
+use crate::kit::theme::{self, T_MICRO, T_XS};
+use crate::kit::line;
 use crate::{lanes, samples};
+use super::draw_keep;
 use crate::edit::{name_head, NAME_H, NAME_LINE};
 use std::sync::Mutex;
 use std::time::Instant;
@@ -36,9 +38,11 @@ fn mix(a: u32, b: u32, t: f32) -> Hsla {
     hex((r << 16) | (g << 8) | bl)
 }
 
-/// A selected clip's color: a step toward white (Leo 2026-12-02, S2 on the lab's clip selection options).
+/// A selected clip's color: a step toward white (Leo 2026-12-02, S2 on the lab's clip selection options), as far as
+/// the theme's `track-use` picked says.
 fn picked_color(c: u32) -> u32 {
-    let ch = |s: u32| { let v = ((c >> s) & 255) as f32; (v + (255.0 - v) * 0.25).round() as u32 };
+    let t = theme::track_picked();
+    let ch = |s: u32| { let v = ((c >> s) & 255) as f32; (v + (255.0 - v) * t).round() as u32 };
     (ch(16) << 16) | (ch(8) << 8) | ch(0)
 }
 
@@ -111,6 +115,7 @@ pub fn paint_all(data: &Data, v: View, ov: &Overlay, bounds: Bounds<Pixels>, win
     let quiet = |id: &str| ov.heads.get(id).is_some_and(|h| h.mute || h.off);
     let sel_on = |i: usize| ov.range.as_ref().filter(|r| r.2.contains(&i)).map(|r| (r.0, r.1));
     let t_start = Instant::now();
+    draw_keep::frame();
     // The view's left edge on a whole device pixel: a trackpad scrolls by fractions of a pixel, and drawn at those
     // fractions every clip edge, name, bar number and section label shimmered as it moved. Snapped, everything at a
     // given beat moves in whole device pixels and looks the same in every frame.
@@ -163,7 +168,7 @@ pub fn paint_all(data: &Data, v: View, ov: &Overlay, bounds: Bounds<Pixels>, win
                     let (x0, x1) = (x_of(k as f64 * step), x_of((k + 1) as f64 * step));
                     for i in first..last {
                         if rows.hidden(i) { continue; }
-                        window.paint_quad(fill(rect(x0, top(i), x1 - x0, th(i)), theme::ca(theme::WHITE, 0.03)));
+                        window.paint_quad(fill(rect(x0, top(i), x1 - x0, th(i)), theme::c(theme::ZEBRA)));
                     }
                 }
                 k += 1;
@@ -180,8 +185,7 @@ pub fn paint_all(data: &Data, v: View, ov: &Overlay, bounds: Bounds<Pixels>, win
                 }
             }
         }
-        // Grid: bar lines (and beat lines when there is room) by the project's signatures, one device pixel wide.
-        let hair = 1.0 / window.scale_factor();
+        // Grid: bar lines (and beat lines when there is room) by the project's signatures, 1 pt (kit::line, line system 2026-12-04).
         let dpr_px = window.scale_factor().max(1.0) as f64;
         let snap = |x: f32| ((x as f64 * dpr_px).round() / dpr_px) as f32;
         let bars = ruler_bars(ov);
@@ -196,16 +200,16 @@ pub fn paint_all(data: &Data, v: View, ov: &Overlay, bounds: Bounds<Pixels>, win
             // Row by row, stopping short of the row line, so a crossing is the row line's colors only (Leo
             // 2026-12-03, "where they interact there several colors on square can we avoid that").
             for i in (first..last).filter(|i| !rows.hidden(*i)) {
-                let (y, h) = between_rows(top(i), th(i), hair);
-                window.paint_quad(fill(rect(x - hair, y, hair, h), theme::ca(theme::EDGE, 0.3)));
+                let (y, h) = between_rows(top(i), th(i));
+                line::grid_v(window, x, y, h, line::Grid::Bar);
             }
         }
         if ppb >= 18.0 {
             for (b, _, in_bar, step) in bars.beats(left.floor(), right) {
                 if in_bar != 0 && ppb as f64 * step >= 18.0 {
                     for i in (first..last).filter(|i| !rows.hidden(*i)) {
-                        let (y, h) = between_rows(top(i), th(i), hair);
-                        window.paint_quad(fill(rect(snap(x_of(b)) - hair, y, hair, h), theme::ca(theme::EDGE, 0.06)));
+                        let (y, h) = between_rows(top(i), th(i));
+                        line::grid_v(window, snap(x_of(b)), y, h, line::Grid::Beat);
                     }
                 }
             }
@@ -338,7 +342,7 @@ pub fn paint_all(data: &Data, v: View, ov: &Overlay, bounds: Bounds<Pixels>, win
         if let Some(l) = &ov.launcher {
             for &i in l.over.iter().filter(|i| (first..last).contains(*i)) {
                 let y = top(i);
-                window.paint_quad(fill(rect(ax, y, aw, th(i)), Hsla { a: 0.6, ..hex(theme::PAGE) }));
+                window.paint_quad(fill(rect(ax, y, aw, th(i)), hex(theme::VEIL)));
             }
         }
         // A range on a take lane (comping), faint light blue.
@@ -388,7 +392,7 @@ pub fn paint_all(data: &Data, v: View, ov: &Overlay, bounds: Bounds<Pixels>, win
         // debossed), once, over the lanes and the clips alike, so it runs unbroken along the row.
         for i in first..last {
             if rows.hidden(i) { continue; }
-            row_line(window, ax, aw, top(i) + th(i), hair);
+            row_line(window, ax, aw, top(i) + th(i));
         }
         // A selected clip is drawn a step lighter (S2), no outline; the drag's ghosts.
         let accent = hex(theme::ACCENT);
@@ -600,7 +604,7 @@ pub fn paint_all(data: &Data, v: View, ov: &Overlay, bounds: Bounds<Pixels>, win
             let b = rect(ox + 6.0, oy + 4.0, HEADER_W - 12.0, RULER_H - 8.0);
             window.paint_quad(quad(b, Corners::all(px(theme::R2)), hex(theme::FILL_3_SOLID), Edges::default(), transparent_black(), BorderStyle::default()));
             window.paint_quad(quad(rect(ox + 13.0, oy + RULER_H / 2.0 - 3.0, 6.0, 6.0), Corners::all(theme::round(6.0)), hex(theme::WARNING), Edges::default(), transparent_black(), BorderStyle::default()));
-            text(window, cx, "Back to Arrangement", ox + 25.0, oy + 7.0, T_SM, hex(theme::FG));
+            text(window, cx, "Back to Arrangement", ox + 25.0, oy + 7.0, T_XS, hex(theme::FG));
         }
         paint_launcher(l, tracks, rows, v, ox, oy, ah_tr, first, last, window, cx);
     }
@@ -683,8 +687,8 @@ fn paint_tempo(window: &mut Window, cx: &mut App, t: &super::TempoOv, v: View, o
     // The header: a white line (T2), the name, the tempo and signature at the playhead, how to add changes.
     window.paint_quad(fill(rect(ox, y, v.lanes_x(), H), hex(theme::FILL_1_SOLID)));
     window.paint_quad(fill(rect(ox, y, 3.0, H), hex(theme::FG)));
-    text(window, cx, "Tempo", ox + 12.0, y + 6.0, T_SM, hex(theme::FG));
-    let nw = text_width(window, "Tempo", T_SM);
+    text(window, cx, "Tempo", ox + 12.0, y + 6.0, T_XS, hex(theme::FG));
+    let nw = text_width(window, "Tempo", T_XS);
     text(window, cx, &t.here, ox + 12.0 + nw + 8.0, y + 7.0, T_XS, hex(theme::FG_2));
     for (k, line) in wrap_lines(window, "Double-click the line to add a tempo change, the top strip a time signature", T_XS, v.lanes_x() - 24.0, 2).iter().enumerate() {
         text(window, cx, line, ox + 12.0, y + 26.0 + k as f32 * 14.0, T_XS, hex(theme::FG_3));
@@ -702,7 +706,7 @@ fn paint_tempo(window: &mut Window, cx: &mut App, t: &super::TempoOv, v: View, o
             let at = x.max(lx.min(next - tw - 2.0));
             window.paint_quad(quad(rect(at + 1.0, y + 3.0, tw, 14.0), Corners::all(px(theme::R1)), hex(theme::FILL_2_TWICE_SOLID), Edges::default(), transparent_black(), BorderStyle::default()));
             text(window, cx, label, at + 5.0, y + 4.0, T_XS, hex(theme::FG));
-            if i > 0 { window.paint_quad(fill(rect(x.round(), y + 3.0, 1.0, H - 6.0), theme::ca(theme::FG_2, 0.5))); }
+            if i > 0 { window.paint_quad(fill(rect(x.round(), y + 3.0, 1.0, H - 6.0), theme::c(theme::LINE_DARK))); }
         }
         // The line and a faint fill under it, white (Leo 2026-12-02, T2 on the lab: "maybe not blue line"): from the
         // project's tempo through each change.
@@ -722,7 +726,7 @@ fn paint_tempo(window: &mut Window, cx: &mut App, t: &super::TempoOv, v: View, o
         for p in &line { shade.line_to(*p); }
         shade.line_to(point(px(right), px(bottom)));
         shade.close();
-        if let Ok(p) = shade.build() { window.paint_path(p, theme::ca(theme::WHITE, 0.08)); }
+        if let Ok(p) = shade.build() { window.paint_path(p, theme::c(theme::FILL_2)); }
         let mut stroke = gpui::PathBuilder::stroke(px(theme::RING_W));
         for (i, p) in line.iter().enumerate() { if i == 0 { stroke.move_to(*p) } else { stroke.line_to(*p) } }
         if let Ok(p) = stroke.build() { window.paint_path(p, hex(theme::FG)); }
@@ -780,8 +784,8 @@ fn paint_launcher(l: &LauncherOv, tracks: &[project::Track], rows: &crate::rows:
                     Some((_, state, phase)) => {
                         let color = hex(tracks[i].color);
                         window.paint_quad(quad(cell, Corners::all(px(theme::R2)), color, Edges::default(), transparent_black(), BorderStyle::default()));
-                        let ink = hex(theme::PAGE); // every track color takes the page's dark text (design/tokens.json)
-                        let blink = LAUNCH.get().is_some_and(|t| t.elapsed().as_millis() / 250 % 2 == 0);
+                        let ink = hex(theme::LABEL); // every track color takes the page's dark text (design/tokens.json)
+                        let blink = LAUNCH.get().is_some_and(|t| t.elapsed().as_millis() / theme::M_BASE.as_millis() % 2 == 0);
                         let lit = *state == 1 || ((*state == 2 || *state == 3) && blink);
                         tri(window, x + 6.0, y + 2.0 + CELL_H / 2.0 - 4.0, 8.0, if lit { hex(theme::LEVEL) } else { ink });
                         for (k, line) in lines.iter().enumerate() { text(window, cx, line, x + 17.0, y + 5.0 + k as f32 * 12.0, T_XS, ink); }
@@ -834,10 +838,10 @@ fn paint_sections(window: &mut Window, cx: &mut App, secs: &[super::SectionOv], 
     for (i, m) in secs.iter().enumerate() {
         let p = crate::sections::pill(i, &m.name, m.lock, x_of(m.beat).round(), |t| text_width(window, t, sz));
         if p.x <= ax + aw && p.x + p.w >= ax {
-            let (bg, ink) = match m.color { Some(c) => (hex(c), theme::PAGE), None => (hex(theme::FILL_2_TWICE_SOLID), theme::FG) };
+            let (bg, ink) = match m.color { Some(c) => (hex(c), theme::LABEL), None => (hex(theme::FILL_2_TWICE_SOLID), theme::FG) };
             window.paint_quad(quad(rect(p.x + 1.0, oy + 2.0, p.w, 14.0), Corners::all(px(theme::R2)), bg, Edges::default(), transparent_black(), BorderStyle::default()));
-            let soft = if m.color.is_some() { theme::ca(theme::PAGE, 0.7) } else { hex(theme::FG_2) };
-            if p.lock { padlock(window, p.x + 7.0, oy + 5.0, if m.color.is_some() { hex(theme::PAGE) } else { hex(theme::FG_2) }); }
+            let soft = if m.color.is_some() { theme::ca(theme::LABEL, theme::O_QUIET) } else { hex(theme::FG_2) };
+            if p.lock { padlock(window, p.x + 7.0, oy + 5.0, if m.color.is_some() { hex(theme::LABEL) } else { hex(theme::FG_2) }); }
             text(window, cx, &p.num, p.x + 7.0 + p.lock_w, oy + 2.0, sz, soft);
             text(window, cx, &p.name, p.x + 7.0 + p.lock_w + p.num_w, oy + 2.0, sz, hex(ink));
         }
@@ -878,10 +882,9 @@ fn wrap2(window: &mut Window, s: &str, size: f32, w: f32) -> Vec<String> {
 /// line already sits there. Vertical lines have no light half (pick 3); only row lines do.
 fn clip_start(window: &mut Window, e0: f64, y: f32, h: f32, ax: f32, dpr: f64, dark: Option<f32>) {
     if e0 < ax as f64 { return; }
-    let hair = (1.0 / dpr) as f32;
     let sx = ((e0 * dpr).round() / dpr) as f32;
-    let (y, h) = between_rows(y, h, hair);
-    if let Some(a) = dark { window.paint_quad(fill(rect(sx - hair, y, hair, h), theme::ca(theme::EDGE, a))); }
+    let (y, h) = between_rows(y, h);
+    if let Some(a) = dark { line::grid_v(window, sx, y, h, if a >= 0.2 { line::Grid::Bar } else { line::Grid::Beat }); }
 }
 
 /// Is there a line under Main's row? Only over its own automation lanes: under it is otherwise the Detail View's edge
@@ -890,13 +893,12 @@ fn line_under_main(autos: usize) -> bool { autos > 0 }
 
 /// A row's height between the row lines' halves (the light one at its top, the dark one at its foot), for the
 /// vertical lines, so they never cross the row line.
-fn between_rows(y: f32, h: f32, hair: f32) -> (f32, f32) { (y + hair, (h - 2.0 * hair).max(0.0)) }
+fn between_rows(y: f32, h: f32) -> (f32, f32) { let half = theme::LINE_W / 2.0; (y + half, (h - 2.0 * half).max(0.0)) }
 
 /// The line between rows, shared: the dark half the upper row's last device pixel, the light half the next row's
 /// first, the same over clips and empty lanes.
-fn row_line(window: &mut Window, x: f32, w: f32, at: f32, hair: f32) {
-    window.paint_quad(fill(rect(x, at - hair, w, hair), theme::ca(theme::EDGE, 0.5)));
-    window.paint_quad(fill(rect(x, at, w, hair), theme::ca(theme::WHITE, 0.06)));
+fn row_line(window: &mut Window, x: f32, w: f32, at: f32) {
+    line::h(window, x, at - theme::LINE_W / 2.0, w);
 }
 
 /// A note's x and width inside a clip spanning `clip` (x0, x1): a hair in from each end, never thinner than a device
@@ -908,6 +910,12 @@ fn note_px(n0: f64, n1: f64, dpr: f32, clip: (f32, f32)) -> (f32, f32) {
     let w = (snap(n1) - hair - nx).max(hair);
     (nx.min(clip.1 - w).max(clip.0), w)
 }
+
+/// Clips by width (pick 13): marks from this wide, the name from NAMED, under it a grab strip, under COLOR_ONLY the color.
+const WIDE_MARKS: f32 = 120.0;
+const NAMED: f32 = 40.0;
+const GRAB_STRIP: f32 = crate::kit::theme::P_GRAB;
+const COLOR_ONLY: f32 = 8.0;
 
 fn paint_clip(
     data: &Data,
@@ -949,11 +957,16 @@ fn paint_clip(
     // A MIDI clip's name too long for its name bar wraps to more name-bar lines (CLAUDE.md "MIDI clips on the
     // timeline"; no "…"), at most as many as leave half the clip for the notes. The hit test reads the same height.
     // The loop corner's words (LC6: ∞, or ×N on a looped clip) at the name bar's right end, when the clip shows its end.
-    let loop_mark = (!dim && !midi && c.hash.is_some() && cw >= editor_core::edit::LOOP_MIN && x0 + cw <= ax + aw)
+    // Clips by width (pick 13): the loop count and "2 of 4" from 120 px, the name from 40, under 40 a grab strip where
+    // the name bar is (it still moves the clip), under 8 only the color.
+    let loop_mark = (!dim && !midi && c.hash.is_some() && cw >= editor_core::edit::LOOP_MIN.max(WIDE_MARKS) && x0 + cw <= ax + aw)
         .then(|| if c.repeats.is_empty() { "∞".to_string() } else { format!("×{}", c.repeats.len() + 1) });
-    let names = if cw > 28.0 && vx1 > vx0 {
+    let names = if cw >= NAMED && vx1 > vx0 {
         let most = if midi { (((ch * 0.5 - NAME_H) / NAME_LINE).floor() as usize + 1).max(1) } else { 1 };
-        wrap_lines(window, &clip_label(c), T_MICRO, (vx1 - vx0 - 8.0).max(1.0), most)
+        let w = (vx1 - vx0 - 8.0).max(1.0);
+        // Kept between frames (draw_keep): the same words in the same width wrap the same way.
+        let k = draw_keep::key((&c.name, c.lock, c.mute, w.to_bits(), most, dpr.to_bits()));
+        draw_keep::names(k, || wrap_lines(window, &clip_label(c), T_MICRO, w, most))
     } else { vec![] };
     let head = name_head(names.len());
     {
@@ -969,11 +982,18 @@ fn paint_clip(
         transparent_black(),
         BorderStyle::default(),
     ));
-    if !dim || folded { window.paint_quad(fill(rect(x0, y0, cw, head), hex(color))); }
+    // The thread (pick 11): the clip the Detail View shows has its name bar inside out, near-black with its name in the
+    // clip's color, so you see which clip the row below is about; nothing else changes.
+    let open = !dim && data.open.lock().unwrap().as_deref() == Some(c.id.as_str());
+    if open { window.paint_quad(fill(rect(x0, y0, cw, head), hex(theme::WELL))); }
+    else if !dim || folded { window.paint_quad(fill(rect(x0, y0, cw, head), hex(color))); }
     // The clip fills its stretch of the grid edge to edge, square, with no line round it (Leo 2026-12-03, "fit
     // perfectly in the grid", "clip also has some lines around can we remove them").
-    if vx1 <= vx0 {
+    if vx1 <= vx0 || cw < COLOR_ONLY {
         return;
+    }
+    if names.is_empty() && !dim {
+        window.paint_quad(fill(rect(x0, y0, cw, GRAB_STRIP), Hsla { a: 0.22, ..hex(theme::EDGE) }));
     }
     // Selected time inside the clip: the whole clip's height solid light blue, name bar too, the waves and notes on
     // top (Leo 2026-10-28, "selected time is light blue with the grid through it"; 2026-12-03, "selection is wrong i
@@ -1004,9 +1024,8 @@ fn paint_clip(
     }
     // The grid again, faint across the clip and under its waveform and notes (Leo 2026-12-02, "dont see there zoomed
     // grid lines", picked: faint over clips as Live and Logic; 2026-12-03, "wave form should be over lines?"): bars a
-    // little stronger than beats, on device pixels, only the part on screen.
+    // little stronger than beats, 1 pt as everywhere (kit::line), only the part on screen.
     if !dim {
-        let hair = 1.0 / dpr;
         let bx = |b: f64| snap((ax as f64 + (b - left) * ppb64) as f32);
         let beat_at = |x: f32| left + (x - ax) as f64 / ppb64;
         let (s0, e0) = (c.start_beats.max(beat_at(vx0)), (c.start_beats + c.len_beats).min(beat_at(vx1)));
@@ -1017,27 +1036,29 @@ fn paint_clip(
         for (b, bar) in bars.bar_lines(s0, e0) {
             // Debossed like the grid in the empty lanes: a dark hair, a light one after it.
             if bar.rem_euclid(bar_step) != 0 || b >= e0 || b <= c.start_beats + 1e-9 { continue; }
-            let (y, h) = between_rows(y0, ch, hair);
-            window.paint_quad(fill(rect(bx(b) - hair, y, hair, h), theme::ca(theme::EDGE, 0.18)));
+            let (y, h) = between_rows(y0, ch);
+            line::grid_v(window, bx(b), y, h, line::Grid::Bar);
         }
         if ppb64 >= 18.0 {
             for (b, _, in_bar, step) in bars.beats(s0.floor(), e0) {
                 if in_bar != 0 && ppb64 * step >= 18.0 && b < e0 && b > c.start_beats + 1e-9 {
-                    let (y, h) = between_rows(y0, ch, hair);
-                    window.paint_quad(fill(rect(bx(b) - hair, y, hair, h), theme::ca(theme::EDGE, 0.08)));
+                    let (y, h) = between_rows(y0, ch);
+                    line::grid_v(window, bx(b), y, h, line::Grid::Beat);
                 }
             }
         }
     }
     window.with_content_mask(Some(ContentMask { bounds: clip }), |window| {
         // One label color on every track color (Leo 2026-12-01: the colors that needed white text are retired).
-        let ink = if dim && !folded { theme::FG } else { theme::PAGE };
-        // Clip names small and quiet (Leo 2026-12-02, N3e on the lab: 10 px at 45 %), so the waveform leads.
+        let ink = if dim && !folded { theme::FG } else { theme::LABEL };
+        // Clip names small and quiet (Leo 2026-12-02, N3e on the lab: 10 px at 45 %), so the waveform leads; the open
+        // clip's in its color on the dark bar.
+        let (name_ink, name_a) = if open { (theme::Col::solid(color), 0.9) } else { (ink, 0.45) };
         for (k, line) in names.iter().enumerate() {
-            text(window, cx, line, vx0 + 4.0, y0 + 2.0 + k as f32 * NAME_LINE, T_MICRO, Hsla { a: 0.45, ..hex(ink) });
+            text(window, cx, line, vx0 + 4.0, y0 + 2.0 + k as f32 * NAME_LINE, T_MICRO, Hsla { a: name_a, ..hex(name_ink) });
         }
         // "2 of 4" at the name bar's right end while other sounds are offered for the clip (sound options).
-        if let Some(tag) = data.tags.get(&c.id).filter(|_| !names.is_empty()) {
+        if let Some(tag) = data.tags.get(&c.id).filter(|_| !names.is_empty() && cw >= WIDE_MARKS) {
             let w = text_width(window, tag, T_XS);
             let name_w = names.iter().map(|l| text_width(window, l, T_XS)).fold(0.0, f32::max);
             if vx1 - vx0 > name_w + w + 16.0 { text(window, cx, tag, vx1 - w - 4.0, y0 + 1.0, T_XS, Hsla { a: 0.7, ..hex(ink) }); }
@@ -1056,7 +1077,7 @@ fn paint_clip(
         let by = y0 + head;
         let bh = ch - head;
         let mid = by + bh * 0.5;
-        let dark = if dim { Hsla { a: 0.8, ..hex(color) } } else { mix(color, theme::EDGE.rgb, f32::from_bits(LAB_INK.load(std::sync::atomic::Ordering::Relaxed))) };
+        let dark = if dim { Hsla { a: 0.8, ..hex(color) } } else { mix(color, theme::EDGE.rgb, wave_ink()) };
         // canvas.ts: a dotted line with a notch at the top and bottom where a loop starts over (a MIDI clip's, also
         // over a stretch with no notes, or a looping audio clip's).
         let x_at = |beat: f64| ax as f64 + (c.start_beats + beat - left) * ppb64;
@@ -1090,7 +1111,7 @@ fn paint_clip(
             let nh = if rows > 1.0 && rh >= 3.0 { rh - 1.0 } else { rh.max(0.5) };
             // Notes in the waveform's ink, dark on the track color, so audio and MIDI clips read alike (Leo 2026-12-03, "and black
             // midi notes on arrangement maybe?"; was white, M2d).
-            let bright = if dim { Hsla { a: 0.4, ..hex(theme::PAGE) } } else { dark };
+            let bright = if dim { Hsla { a: 0.4, ..hex(theme::LABEL) } } else { dark };
             for &(p, s, l) in c.notes.iter() {
                 // Both ends in f64, kept near the screen before they become f32 (deep in, a note can be huge).
                 let n0 = x_at(s);
@@ -1144,31 +1165,48 @@ fn paint_clip(
         }
         let step = 2.0f32;
         let g = samples::Grid::new(origin, vx0 as f64, vx1 as f64, step as f64, dpr);
-        let cols = real.map(|(_, pk)| {
-            let fpc = pk.rate as f64 * 60.0 / data.project.bpm / ppb64 * step as f64; // frames a column
-            match lp {
-                None => pk.columns_at(g.first as f64 * fpc, fpc, g.n),
-                Some(a) => {
-                    let fpb = pk.rate as f64 * 60.0 / data.project.bpm;
-                    (0..g.n).map(|k| {
-                        let t = (g.first + k as i64) as f64 * step as f64 / ppb64 - skip; // beats from the clip's start
-                        let pass = c.repeats.partition_point(|&r| r <= t);
-                        let fb = if pass == 0 { skip + t } else { a + (t - c.repeats[pass - 1]) };
-                        pk.columns_at(fb * fpb, fpc, 1)[0]
-                    }).collect()
-                }
-            }
-        });
-        let seed = fnv(&c.id);
-        let col = |k: usize| match &cols {
-            Some(cols) => cols[k],
-            None if !data.synth => (-0.02, 0.02), // a sound the app doesn't have (yet): a flat line
-            None => synth_col(seed, (g.first + k as i64) as f64 * step as f64 / ppb64 - skip),
-        };
         // The peaks as one filled shape (Leo 2026-12-02, W3 on the lab's waveform options, "i like filled"): the top
         // edge left to right, the bottom back, each column the mean of it and its neighbours so the edge reads smooth,
         // at least a pixel thick so silence stays a line.
-        if g.n > 0 {
+        // Kept between frames (draw_keep) by everything the shape is made of: the audio (and how much of its peaks
+        // are here), the clip's place in it, the zoom, its place on screen and its height.
+        let wave_key = draw_keep::key((
+            (c.hash.as_deref(), real.map(|(_, pk)| (pk.levels.len(), pk.levels.last().map(|l| l.count), pk.rate, pk.frames)), data.synth, fnv(&c.id)),
+            (origin.to_bits(), g.first, g.n, step.to_bits(), ppb64.to_bits(), data.project.bpm.to_bits()),
+            (skip.to_bits(), lp.map(f64::to_bits), c.repeats.iter().fold(0u64, |h, r| h.rotate_left(7) ^ r.to_bits())),
+            (mid.to_bits(), amp.to_bits(), wz.to_bits()),
+        ));
+        // The columns' values by what they're read from alone (not the clip's place on screen, its height or Waveform
+        // Zoom): a scroll, an overview drag or another track's height only moves them (draw_keep::columns).
+        let cols_key = draw_keep::key((
+            (c.hash.as_deref(), real.map(|(_, pk)| (pk.levels.len(), pk.levels.last().map(|l| l.count), pk.rate, pk.frames)), data.synth, fnv(&c.id)),
+            (step.to_bits(), ppb64.to_bits(), data.project.bpm.to_bits()),
+            (skip.to_bits(), lp.map(f64::to_bits), c.repeats.iter().fold(0u64, |h, r| h.rotate_left(7) ^ r.to_bits())),
+        ));
+        if g.n > 0 && let Some(p) = draw_keep::wave(wave_key, || {
+            let (cols, at) = draw_keep::columns(cols_key, g.first, g.n, |k0, len| {
+                let seed = fnv(&c.id);
+                match real {
+                    Some((_, pk)) => {
+                        let fpc = pk.rate as f64 * 60.0 / data.project.bpm / ppb64 * step as f64; // frames a column
+                        match lp {
+                            None => pk.columns_k(k0, fpc, len),
+                            Some(a) => {
+                                let fpb = pk.rate as f64 * 60.0 / data.project.bpm;
+                                (0..len).map(|i| {
+                                    let t = (k0 + i as i64) as f64 * step as f64 / ppb64 - skip; // beats from the clip's start
+                                    let pass = c.repeats.partition_point(|&r| r <= t);
+                                    let fb = if pass == 0 { skip + t } else { a + (t - c.repeats[pass - 1]) };
+                                    pk.columns_at(fb * fpb, fpc, 1)[0]
+                                }).collect()
+                            }
+                        }
+                    }
+                    None if !data.synth => vec![(-0.02, 0.02); len], // a sound the app doesn't have (yet): a flat line
+                    None => (0..len).map(|i| synth_col(seed, (k0 + i as i64) as f64 * step as f64 / ppb64 - skip)).collect(),
+                }
+            });
+            let col = |k: usize| cols[at + k];
             let edge = |k: usize, top: bool| {
                 let (a, z) = (k.saturating_sub(1), (k + 1).min(g.n - 1));
                 let v = |i: usize| { let (mn, mx) = col(i); crate::navgrab::wave_draw(if top { mx } else { mn }, wz) };
@@ -1182,11 +1220,11 @@ fn paint_clip(
             for k in 1..g.n { pb.line_to(point(px(x(k)), px(edge(k, true)))); }
             for k in (0..g.n).rev() { pb.line_to(point(px(x(k)), px(edge(k, false)))); }
             pb.close();
-            if let Ok(p) = pb.build() { window.paint_path(p, dark); }
-        }
+            pb.build().ok()
+        }) { window.paint_path(p, dark); }
     });
     // Clip Mute: faded as the web's (alpha 0.4 over the track).
-    if c.mute || quiet { window.paint_quad(quad(clip, Corners::default(), Hsla { a: 0.6, ..hex(theme::PAGE) }, Edges::default(), transparent_black(), BorderStyle::default())); }
+    if c.mute || quiet { window.paint_quad(quad(clip, Corners::default(), hex(theme::VEIL), Edges::default(), transparent_black(), BorderStyle::default())); }
 }
 
 /// A clip's gain line over its waveform when it has points, drawn as an automation line (Leo 2026-12-02, G7 on the
@@ -1210,7 +1248,7 @@ fn paint_gain(window: &mut Window, seen: (f32, f32), top: f32, bottom: f32, pts:
     }
     let ink = hex(theme::FG);
     window.with_content_mask(Some(ContentMask { bounds: rect(seen.0, top, (seen.1 - seen.0).max(0.0), (bottom - top).max(0.0)) }), |window| {
-        for (wd, c) in [(3.5, theme::ca(theme::EDGE, 0.5)), (theme::RING_W, ink)] {
+        for (wd, c) in [(3.5, theme::c(theme::HALO)), (theme::RING_W, ink)] {
             let mut p = gpui::PathBuilder::stroke(px(wd));
             for (i, &(x, yy)) in on.iter().enumerate() { if i == 0 { p.move_to(point(px(x), px(yy))) } else { p.line_to(point(px(x), px(yy))) } }
             if on.len() > 1 { if let Ok(p) = p.build() { window.paint_path(p, c); } }
@@ -1244,7 +1282,7 @@ fn paint_fades(window: &mut Window, edge: (f32, f32), seen: (f32, f32), top: f32
             for (i, p) in pts.iter().enumerate() { if i == 0 { shade.move_to(*p) } else { shade.line_to(*p) } }
             shade.line_to(point(px(if rising { a } else { b }), px(top)));
             shade.close();
-            if let Ok(p) = shade.build() { window.paint_path(p, Hsla { a: 0.45, ..hex(theme::PAGE) }); }
+            if let Ok(p) = shade.build() { window.paint_path(p, Hsla { a: 0.45, ..hex(theme::LABEL) }); }
             // No curve line over it (Leo 2026-12-02, "white line, maybe without it?", then "show f3 b"): the shading is
             // the fade's shape.
         }
@@ -1442,9 +1480,14 @@ fn beat_at_secs(t: Option<&super::TempoOv>, bpm: f64, secs: f64) -> f64 {
     (lo + hi) / 2.0
 }
 
-/// How far a clip's waveform goes from its color toward black: 0.75 (Leo 2026-12-02, V2 on the lab, darker than 0.55); only the component lab's render variants change
-/// it, around one paint (`with_lab_look`).
-static LAB_INK: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0.75f32.to_bits());
+/// How far a clip's waveform goes from its color toward black: the theme's `track-use` ink, 0.75 in Graphite (Leo
+/// 2026-12-02, V2 on the lab, darker than 0.55); the component lab's render variants set their own around one paint
+/// (`with_lab_look`), NaN meaning the theme's.
+static LAB_INK: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0x7fc0_0000);
+fn wave_ink() -> f32 {
+    let v = f32::from_bits(LAB_INK.load(std::sync::atomic::Ordering::Relaxed));
+    if v.is_nan() { theme::track_ink() } else { v }
+}
 
 /// Paints with another waveform ink and Waveform Zoom for the lab's variants, then puts both back.
 pub fn with_lab_look(ink: f32, zoom: f32, f: impl FnOnce()) {

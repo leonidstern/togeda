@@ -39,14 +39,14 @@ mod blank;
 pub(crate) use card::{arrow, tiny, tiny_said, LEAD_XS, VIEW_W};
 
 pub const HEIGHT: f32 = 304.0; // Detail View: a fixed 304 px (Leo 2026-10-28)
-const PICKER_W: f32 = 240.0; // ds-ok: the web's picker card
+const PICKER_W: f32 = crate::kit::theme::P_PANEL_SM;
 const POP_H: f32 = 260.0; // ds-ok: the web's picker pop-up (Inserts.tsx h-[260px])
 const ADD_W: f32 = 180.0; // ds-ok: the web's Add Plug-in card
 /// The picker lists at most this many plug-ins that match.
 const LIST_MAX: usize = 60;
 /// A card shows this many knobs when Configure picked none (two rows of four, TrackView.tsx KNOBS).
 const KNOBS: usize = 8;
-const KNOB_SIZE: f32 = 26.0; // ds-ok: the knob face, as the mixer's
+const KNOB_SIZE: f32 = crate::kit::theme::P_KNOB;
 
 /// One knob on a card: a plug-in parameter (or, without the app, the value saved in the project).
 #[derive(Clone, Debug, PartialEq)]
@@ -195,7 +195,7 @@ pub struct DragGhost(pub String);
 impl Render for DragGhost {
     fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
         div().px(theme::sp(2.)).h(px(theme::H_CTL_SM)).flex().items_center().rounded(px(theme::R2)).bg(theme::c(theme::FLOAT))
-            .border_1().border_color(theme::c(theme::ACCENT)).text_size(px(theme::T_SM)).text_color(theme::c(theme::FG)).child(self.0.clone())
+            .border_1().border_color(theme::c(theme::ACCENT)).text_size(px(theme::T_XS)).text_color(theme::c(theme::FG)).child(self.0.clone())
     }
 }
 
@@ -1098,12 +1098,12 @@ impl DevicePanel {
             let q = p.clone();
             let dots = inn(&p);
             div().id(SharedString::from(format!("fx-insert-{}", p.id))).role(gpui::Role::ListBoxOption).aria_label(SharedString::from(p.name.clone()))
-                .flex().items_center().gap(theme::sp(2.)).px(theme::sp(1.5)).py(theme::sp(0.5)).rounded(px(theme::R1)).text_size(px(theme::T_SM))
-                .hover(|s| s.bg(theme::c(theme::ACCENT)).text_color(theme::c(theme::WHITE)))
+                .flex().items_center().gap(theme::sp(2.)).px(theme::sp(1.5)).py(theme::sp(0.5)).rounded(px(theme::R1)).text_size(px(theme::T_XS))
+                .hover(|s| s.bg(theme::c(theme::ACCENT)).text_color(theme::c(theme::ON_ACCENT)))
                 .on_click(cx.listener(move |this, _, _, cx| this.picked(&q, cx)))
                 .child(div().flex_1().min_w_0().flex().flex_col()
                     .child(p.name.clone())
-                    .child(div().text_size(px(theme::T_MICRO)).opacity(0.7).child(format!("{} · {} · {}", p.vendor, p.category, p.format))))
+                    .child(div().text_size(px(theme::T_MICRO)).opacity(theme::O_QUIET).child(format!("{} · {} · {}", p.vendor, p.category, p.format))))
                 .child(div().flex_none().flex().items_center().gap(theme::sp(1.))
                     .children(dots.into_iter().map(|i| div().size(theme::sp(2.)).rounded(px(theme::R1)).bg(theme::c(super::browser::COLLECTION_COLORS[i])))))
                 .into_any_element()
@@ -1124,12 +1124,12 @@ impl DevicePanel {
             .aria_label(match &self.pick { Some(Pick::Swap(_)) => "Swap for", _ => if midi { "Add Plug-in or Instrument" } else { "Add Plug-in" } })
             .flex().flex_col().flex_none().w(px(PICKER_W)).h_full().gap(theme::sp(1.5)).p(theme::sp(2.))
             .rounded(px(theme::R2)).border_1()
-            .when(!pop, |d| d.bg(theme::c(theme::FILL_2)).border_color(theme::c(theme::FILL_2)))
-            .when(pop, |d| d.bg(theme::c(theme::FLOAT)).border_color(theme::ca(theme::WHITE, 0.1)).shadow(theme::shadow_pop()))
+            .when(!pop, |d| d.bg(theme::c(theme::FILL_2)).border_color(crate::kit::line::clear()))
+            .when(pop, |d| d.bg(theme::c(theme::FLOAT)).border_color(crate::kit::line::outline()).shadow(theme::shadow_pop()))
             .on_mouse_down_out(cx.listener(|p, _, _, cx| { if p.pick.is_some() { p.pick = None; cx.notify(); } }))
             .child(self.search.clone())
             .child(div().id("fx-picker-list").role(gpui::Role::ListBox).aria_label("Plug-ins").flex_1().min_h_0().overflow_y_scroll().flex().flex_col().gap(px(theme::LINE_W)).children(rows).scroll_bar("fx-picker-list"))
-            .when(nk + nr > 0, |d| d.child(div().px(theme::sp(1.5)).text_size(px(theme::T_MICRO)).line_height(px(13.5)).text_color(theme::c(theme::FG_3)) // ds-ok: the web's own leading and offsets here
+            .when(nk + nr > 0, |d| d.child(div().px(theme::sp(1.5)).text_size(px(theme::T_MICRO)).line_height(px(theme::TS_CAPTION.lead)).text_color(theme::c(theme::FG_3))
                 .child("Return adds the first plug-in in the list.")))
     }
 
@@ -1181,7 +1181,7 @@ impl DevicePanel {
         let rack = t.racks.iter().find(|r| &r.id == id).cloned();
         let preset = rack.as_ref().and_then(|r| r.preset.as_ref()).and_then(|p| p.get("name")).and_then(|n| n.as_str()).map(str::to_string);
         let column = self.view_column(t, id, window, cx);
-        let ring = |d: gpui::Div| d.bg(theme::c(theme::FILL_2)).border_1().border_color(theme::c(theme::FILL_4));
+        let ring = |d: gpui::Div| d.bg(theme::c(theme::FILL_2)).border_1().border_color(crate::kit::line::outline());
         if *folded {
             let strip = self.strip(c, preset, picked, window, cx);
             // Lighter panels P-b (Leo 2026-12-03): the seam between strip and view column debossed, not black.
@@ -1204,7 +1204,7 @@ impl DevicePanel {
                 .on_click(cx.listener(move |p, ev: &gpui::ClickEvent, w, cx| if ev.click_count() == 2 { cx.stop_propagation(); p.rename(&rid, w, cx) })).into_any_element(),
         };
         let title = div().id(SharedString::from(format!("fx-title-{unit}"))).flex().flex_none().flex_wrap().items_center().gap_x(theme::sp(1.)).pr(theme::sp(0.5))
-            .bg(if picked { theme::ca(theme::ACCENT, 0.35) } else { theme::c(theme::FILL_3) })
+            .bg(if picked { theme::c(theme::ACCENT_PICK) } else { theme::c(theme::FILL_3) })
             .on_drag(drag, |d: &FxDrag, _, _, cx| cx.new(|_| DragGhost(d.name.clone())))
             .on_click(cx.listener(move |p, ev: &gpui::ClickEvent, _, cx| if ev.click_count() == 2 { p.fold(&c3, cx) }))
             .child(div().flex().flex_1().min_w(px(120.0)).h(theme::sp(5.)).items_center().gap(theme::sp(1.)) // ds-ok: the name's part wraps the preset line below it under 120 px
@@ -1215,7 +1215,7 @@ impl DevicePanel {
                 .when(!*on, |d| d.child(card::chip("Off"))))
             .child(self.preset_line(t, id, more, cx));
         let _ = c5;
-        let mut body = div().flex().flex_1().min_h_0().gap(px(theme::LINE_W)).when(!*on, |d| d.opacity(0.55));
+        let mut body = div().flex().flex_1().min_h_0().gap(px(theme::LINE_W)).when(!*on, |d| d.opacity(theme::O_DIM));
         if rack.as_ref().is_some_and(|r| r.show_macros) { body = body.child(self.macros_block(t, id, cx)); }
         if rack.as_ref().is_none_or(|r| r.show_devices) {
             let mut inner: Vec<&FxSlot> = t.fx.iter().filter(|x| x.rack.as_deref() == Some(id.as_str())).collect();
@@ -1290,7 +1290,7 @@ impl DevicePanel {
         }
         let midi = self.track(cx).is_some_and(|t| t.midi);
         let el = div().occlude().w(px(PICKER_W)).h(px(POP_H)).text_color(theme::c(theme::FG)).child(self.picker(midi, true, cx));
-        Some(deferred(anchored().position(point(px(x), px(y) + theme::sp(1.))).snap_to_window_with_margin(theme::sp(2.)).child(el)).with_priority(2).into_any_element())
+        Some(deferred(anchored().position(point(px(x), px(y) + theme::sp(1.))).snap_to_window_with_margin(theme::sp(2.)).child(el)).with_priority(crate::kit::theme::Z_SHEET).into_any_element())
     }
 }
 
@@ -1344,7 +1344,7 @@ impl Render for DevicePanel {
             let song = self.doc.read(cx).song.clone();
             let names: Vec<String> = song.tracks.iter().filter(|x| x.vca_of.as_deref() == Some(t.id.as_str())).map(|x| x.name.clone()).collect();
             let s = if names.is_empty() { format!("{} moves no tracks yet: right-click a track and pick it under VCA.", t.name) } else { format!("{} moves the volume, mute and solo of {}.", t.name, names.join(", ")) };
-            return base.child(div().p(theme::sp(1.)).text_size(px(theme::T_SM)).text_color(theme::c(theme::FG_2)).child(s)).into_any_element();
+            return base.child(div().p(theme::sp(1.)).text_size(px(theme::T_XS)).text_color(theme::c(theme::FG_2)).child(s)).into_any_element();
         }
         self.ask_params(cx);
         self.ask_hw(&t, cx);
@@ -1403,7 +1403,7 @@ impl Render for DevicePanel {
             // still takes the click and a drop (its edge lights while something is over it).
             .flex().flex_col().flex_none().items_start().w(px(ADD_W))
             .rounded(px(theme::R2)).border_1().border_color(crate::kit::groove::clear())
-            .text_size(px(theme::T_SM)).text_color(theme::c(theme::FG_2))
+            .text_size(px(theme::T_XS)).text_color(theme::c(theme::FG_2))
             .hover(|s| s.text_color(theme::c(theme::FG)))
             .on_click(cx.listener(|p, _, w, cx| p.open_picker(Pick::Add, w, cx)))
             .child(div().flex().items_center().h(px(theme::H_CTL)).child(if midi { "+ Add Plug-in or Instrument" } else { "+ Add Plug-in" }));
@@ -1421,15 +1421,16 @@ impl Render for DevicePanel {
             .border_1().border_color(crate::kit::groove::clear()).children(row));
         let banner = group.is_some().then(|| self.chain_note(cx)).flatten().map(|n| crate::info::tip(div().id("fx-chain-note"), n.clone())
             .self_start().flex().flex_col().flex_none().gap(theme::sp(1.)).w(px(ADD_W)).p(theme::sp(1.5)).rounded(px(theme::R2))
-            .bg(theme::ca(theme::WARNING, 0.14)).text_size(px(theme::T_XS)).text_color(theme::c(theme::WARNING))
-            .child(crate::kit::icon::glyph(crate::kit::icon::Icon::Info, 16).text_color(theme::c(theme::WARNING))).child(n));
+            .bg(theme::c(theme::WARNING_WASH)).text_size(px(theme::T_XS)).text_color(theme::c(theme::WARNING))
+            .child(crate::kit::icon::glyph(crate::kit::icon::Icon::Info, theme::ICON).text_color(theme::c(theme::WARNING))).child(n));
         if std::mem::take(&mut self.reveal) { self.scroll.scroll_to_item(banner.is_some() as usize + group.is_some() as usize); }
         let fitting = self.fit_pending && self.view == editor_core::look::View::Regular;
         if fitting {
             self.fit_drawn = true;
             cx.on_next_frame(window, |_, _, cx| cx.notify());
         } else { self.fit_pending = false; }
-        base.when(fitting, |d| d.opacity(0.)).child(views).children(banner).children(group)
+        base.when(fitting, |d| d.opacity(0.)) // ds-ok: drawn unseen once to be measured (fit on open)
+            .child(views).children(banner).children(group)
             .child(match picker { Some(p) => p, None => add.into_any_element() })
             .children(menu)
             .children(self.preset_overlay(&t, window, cx))

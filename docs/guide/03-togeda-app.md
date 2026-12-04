@@ -570,12 +570,30 @@ Togeda** (Mac) or **Exit** (Windows).
 **Set it up your way.** On a Mac, choose **Togeda › Settings…** (**Cmd+,**).
 One window, two tabs:
 
-- **General:** **Open at Login**, the version and **Check for Updates…**.
+- **General:** **Open at Login**, **Theme**, the version and **Check for Updates…**.
 - **Plug-ins:** which formats the plug-in picker lists (AU, VST3, CLAP),
   **Keep plug-in windows in front** (on by default), and how many were found,
   with **Rescan**. A project still plays a plug-in in a format you hide.
 
 ![Togeda Settings on a Mac, the Plug-ins tab](images/togeda-settings.png)
+
+### Themes
+
+**Your room, your light.** Togeda comes in four themes. Every one keeps the
+same meanings: blue is on or selected, your tracks keep their colors, meters
+and problems still stand out. Only the light changes.
+
+- **Graphite:** the standard look.
+- **Mid Grey:** a lighter grey for a bright studio.
+- **Daylight:** light, for daylight and laptops outside.
+- **High Contrast:** black, with stronger words and buttons.
+
+To change the theme:
+
+1. Choose **Togeda › Settings…** (**Cmd+,**), then **General**.
+2. Pick a theme in **Theme**. Every window changes at once.
+
+The theme is kept on this Mac. Pages in a browser keep the standard look.
 
 On Windows, choose **Settings…** in the window or the icon's panel. It has
 the same plug-in formats, plug-in windows, Places, and

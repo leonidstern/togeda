@@ -7,7 +7,7 @@ use gpui::{Bounds, PathBuilder, Pixels, Window, point, px};
 
 const A0: f32 = -135.0;
 const SWEEP: f32 = 270.0;
-const R: f32 = 11.0; // at 26 px
+const R: f32 = super::theme::P_KNOB / 2.0 - 2.0; // 11 at the knob token's 26 px
 
 /// The knob in `b` (square), value `v` 0..1, lit from `zero` (0.5 for pan).
 pub fn paint(window: &mut Window, b: Bounds<Pixels>, v: f32, zero: f32, disabled: bool) { paint_lit(window, b, v, zero, disabled, theme::c(theme::ACCENT)) }
@@ -59,7 +59,7 @@ pub fn paint_was(window: &mut Window, b: Bounds<Pixels>, w: f32) {
     pb.move_to(point(px(cx + (r + 2.0) * a.cos()), px(cy + (r + 2.0) * a.sin())));
     pb.line_to(point(px(cx + (r + 5.0) * a.cos()), px(cy + (r + 5.0) * a.sin())));
     if let Ok(p) = pb.build() {
-        window.paint_path(p, theme::ca(theme::WHITE, 0.6));
+        window.paint_path(p, theme::c(theme::FG_2));
     }
 }
 

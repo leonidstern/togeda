@@ -59,7 +59,7 @@ fn value_box(window: &mut Window, cx: &mut App, r: (f32, f32, f32, f32), s: &str
 fn number_and_solo(window: &mut Window, cx: &mut App, ox: f32, y: f32, label: &str, on: bool, solo: bool, safe: bool, arm: Option<bool>) {
     let m = at(ox, y, hd::MUTE);
     boxed(window, m, hex(if on { theme::WARNING } else { theme::FILL_2 }));
-    centered(window, cx, label, m, T_XS, hex(if on { theme::PAGE } else { theme::FG_3 }), true);
+    centered(window, cx, label, m, T_XS, hex(if on { theme::LABEL } else { theme::FG_3 }), true);
     let s = at(ox, y, hd::SOLO);
     boxed(window, s, hex(if solo { theme::ACCENT } else { theme::FILL_3 }));
     if safe { framed(window, s, hex(if solo { theme::FG } else { theme::FG_2 })); }
@@ -127,7 +127,7 @@ fn paint_across(window: &mut Window, cx: &mut App, lines: &[Line], xs: &[(f32, f
         match l.kind {
             Kind::Insert => {
                 boxed(window, r, hex(theme::FILL_1));
-                if l.warn { boxed(window, r, hex(theme::WARNING).opacity(0.22)); }
+                if l.warn { boxed(window, r, hex(theme::WARNING_WASH)); }
                 let s = (r.0 + inserts::SQUARE_X, r.1 + (r.3 - inserts::SQUARE) / 2.0, inserts::SQUARE, inserts::SQUARE);
                 if l.warn { boxed(window, s, hex(theme::WARNING)) }
                 else if l.off { framed(window, s, hex(theme::FG_3)) }
@@ -158,7 +158,7 @@ pub(super) fn paint_lines(window: &mut Window, cx: &mut App, lines: &[Line], ox:
         match l.kind {
             Kind::Insert => {
                 boxed(window, r, hex(theme::FILL_1));
-                if l.warn { boxed(window, r, hex(theme::WARNING).opacity(0.22)); }
+                if l.warn { boxed(window, r, hex(theme::WARNING_WASH)); }
                 let dim = l.off || track_off;
                 let s = (r.0 + inserts::SQUARE_X, r.1 + (r.3 - inserts::SQUARE) / 2.0, inserts::SQUARE, inserts::SQUARE);
                 if l.warn { boxed(window, s, hex(theme::WARNING)) }
@@ -226,7 +226,7 @@ fn map_marks(window: &mut Window, cx: &mut App, m: &crate::midimap_link::Marks, 
         let Some((picked, text)) = m.of(key) else { continue };
         let b = at(ox, y, *r);
         if text.is_some() { boxed(window, b, hex(theme::FILL_3_SOLID)); }
-        boxed(window, b, hex(theme::ACCENT).opacity(if picked { 0.55 } else if text.is_some() { 0.35 } else { 0.25 }));
+        boxed(window, b, hex(if picked { theme::ACCENT_STRONG } else { theme::ACCENT_PICK }));
         if picked { framed(window, b, hex(theme::ACCENT)); }
         if let Some(t) = text { centered(window, cx, t, b, T_MICRO, hex(theme::FG), false); }
     }
@@ -279,10 +279,10 @@ pub(super) fn paint_track(window: &mut Window, cx: &mut App, t: &project::Track,
     // the chips alone, never by how long the name is.
     let inline = chips_w <= right - name_x - hd::NAME_MIN_W;
     let room = if inline { right - name_x - chips_w } else { right - name_x };
-    let shown = crate::kit::glyph::ellipsize(&t.name, room.max(0.0), |s| width_m(window, s, T_SM));
+    let shown = crate::kit::glyph::ellipsize(&t.name, room.max(0.0), |s| width_m(window, s, T_XS));
     let dim = head.mute || head.off;
-    text_m(window, cx, &shown, ox + name_x, y + hd::NAME_DY.0 + 1.0, T_SM, hex(if dim { theme::FG_3 } else { theme::FG }));
-    let name_w = width_m(window, &shown, T_SM);
+    text_m(window, cx, &shown, ox + name_x, y + hd::NAME_DY.0 + 1.0, T_XS, hex(if dim { theme::FG_3 } else { theme::FG }));
+    let name_w = width_m(window, &shown, T_XS);
     let (x0, line_dy) = if inline { (name_x + name_w, hd::NAME_DY.0) } else { (name_x - 4.0, hd::NAME_DY.0 + hd::NAME_DY.1 + 2.0) };
     let chips = hd::chips_by(&tags, x0, line_dy, name_x, &|l| tags.iter().position(|(_, x)| x == l).map_or_else(|| hd::chip_w(l), |i| widths[i]));
     for ((tag, label), (_, cx0, cy, w)) in tags.iter().zip(&chips) {
@@ -303,7 +303,13 @@ pub(super) fn paint_track(window: &mut Window, cx: &mut App, t: &project::Track,
     // The plug-ins: one per line on a tall track (with the lines after them, but not Output and Input, which have
     // their choosers), else on one line when it fits.
     let tail: Vec<Line> = i.tail.iter().filter(|l| !matches!(l.unit.as_str(), "to" | "from")).cloned().collect();
-    let (lines, xs) = if hd::tall(h) {
+    let (lines, xs) = if let Some(st) = head.status.as_ref().filter(|_| !hd::tall(h) && y0 + inserts::H <= h - 2.0) {
+        // The status slot (pick 12): the line takes the plug-ins' place, as a card's status takes its sound row.
+        let room = hd::BODY_R - hd::BODY_X - indent;
+        let shown = crate::kit::glyph::ellipsize(st, room.max(0.0), |s| text_width(window, s, T_MICRO));
+        text(window, cx, &shown, ox + hd::BODY_X + indent, y + y0 + (inserts::H - T_MICRO - 4.0) / 2.0, T_MICRO, hex(theme::FG_2));
+        (vec![], vec![])
+    } else if hd::tall(h) {
         let lines = inserts::fit(i.inserts, &tail, inserts::room(h, y0), true, head.vca);
         paint_lines(window, cx, &lines, ox, y, y0, indent, head.off, i.drop);
         (lines, vec![])
@@ -330,7 +336,7 @@ pub(super) fn paint_track(window: &mut Window, cx: &mut App, t: &project::Track,
     crate::kit::meter::paint(window, rect(ox + mx, y + my, mw, (h - 2.0 * my).max(0.0)), i.meter);
     if head.off {
         // Pro Tools' Make Inactive: the inserts and the controls at 40 % (a veil in the header's color).
-        let veil = hex(theme::FILL_2_SOLID).opacity(0.6);
+        let veil = hex(theme::VEIL);
         window.paint_quad(fill(rect(ox + body, y + y0 - 1.0, hd::BODY_R - body, (h - y0).max(0.0)), veil));
         window.paint_quad(fill(rect(ox + hd::MUTE.0, y + 2.0, HEADER_W - hd::MUTE.0 - 2.0, h - 4.0), veil));
     }
@@ -344,7 +350,7 @@ pub(super) fn paint_main(window: &mut Window, cx: &mut App, i: &HeadIn, checks: 
     window.paint_quad(fill(rect(ox, y, HEADER_W, h), hex(theme::FILL_1_SOLID)));
     let (sx, sy, sw) = hd::STRIP;
     boxed(window, (ox + sx, y + sy, sw, (h - 2.0 * sy).max(0.0)), hex(theme::FG));
-    text_m(window, cx, "Main", ox + hd::BODY_X, y + hd::NAME_DY.0 + 1.0, T_SM, hex(theme::FG));
+    text_m(window, cx, "Main", ox + hd::BODY_X, y + hd::NAME_DY.0 + 1.0, T_XS, hex(theme::FG));
     // Its loudness on a line of its own, so the numbers show in full next to Mono and Bypass (integrated and true peak).
     // Before the engine measures anything it reads −∞ (MainChecks.tsx Loudness `short`).
     {

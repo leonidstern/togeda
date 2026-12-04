@@ -4,11 +4,11 @@ use crate::kit::theme;
 use gpui::{AnyElement, Context, Div, IntoElement, ParentElement, Styled, Window, div, px};
 
 fn panel() -> Div { div().flex().flex_col().gap(theme::sp(1.5)).w(px(theme::W_SIDE + 40.0)).p(theme::sp(3.)).rounded(px(theme::R2)).bg(theme::c(theme::FLOAT)).border_1().border_color(theme::c(theme::EDGE)) }
-fn t(s: &str) -> Div { div().text_size(px(theme::T_SM)).text_color(theme::c(theme::FG)).child(s.to_string()) }
+fn t(s: &str) -> Div { div().text_size(px(theme::T_XS)).text_color(theme::c(theme::FG)).child(s.to_string()) }
 fn q(s: &str) -> Div { div().text_size(px(theme::T_XS)).text_color(theme::c(theme::FG_3)).child(s.to_string()) }
-fn chip(s: &str) -> Div { div().px(theme::sp(2.)).h(px(theme::H_CTL_SM)).flex().items_center().rounded(px(theme::R2)).bg(theme::c(theme::FILL_2)).text_size(px(theme::T_SM)).text_color(theme::c(theme::FG)).child(s.to_string()) }
+fn chip(s: &str) -> Div { div().px(theme::sp(2.)).h(px(theme::H_CTL_SM)).flex().items_center().rounded(px(theme::R2)).bg(theme::c(theme::FILL_2)).text_size(px(theme::T_XS)).text_color(theme::c(theme::FG)).child(s.to_string()) }
 fn tabs(sel: usize) -> Div {
-    let tab = |s: &str, on: bool| div().px(theme::sp(2.)).h(px(theme::H_CTL_SM)).flex().items_center().rounded(px(theme::R1)).when(on, |d| d.bg(theme::c(theme::FILL_4))).text_size(px(theme::T_SM)).text_color(theme::c(theme::FG)).child(s.to_string());
+    let tab = |s: &str, on: bool| div().px(theme::sp(2.)).h(px(theme::H_CTL_SM)).flex().items_center().rounded(px(theme::R1)).when(on, |d| d.bg(theme::c(theme::FILL_4))).text_size(px(theme::T_XS)).text_color(theme::c(theme::FG)).child(s.to_string());
     div().flex().gap(theme::sp(0.5)).p(theme::sp(0.5)).rounded(px(theme::R2)).bg(theme::c(theme::FILL_2)).child(tab("Controllers", sel == 0)).child(tab("Map", sel == 1))
 }
 /// A row: target name left, what it's mapped to right (or "Learn").
@@ -28,7 +28,7 @@ fn opt(lab: &mut Lab, label: &str, body: Div) -> AnyElement {
 
 pub fn map_options(lab: &mut Lab, _: &mut Window, _: &mut Context<Lab>) -> AnyElement {
     let now = panel().child(tabs(1))
-        .child(div().text_size(px(theme::T_SM)).text_color(theme::c(theme::FG_2)).child("Click a control, then move a knob, fader or button on your controller. Esc or closing this menu ends Map mode."))
+        .child(div().text_size(px(theme::T_XS)).text_color(theme::c(theme::FG_2)).child("Click a control, then move a knob, fader or button on your controller. Esc or closing this menu ends Map mode."))
         .child(q("Controllers: Launchkey Mini MK3, X-Touch One"))
         .child(t("Transport and Main")).child(div().flex().flex_wrap().gap(theme::sp(1.)).child(chip("Play")).child(chip("Stop")).child(chip("Loop")).child(chip("Main Volume")).child(chip("Stop All Clips")).child(chip("Previous Track")).child(chip("Next Track")))
         .child(t("Selected Track")).child(div().flex().gap(theme::sp(1.)).child(chip("Volume")).child(chip("Pan")).child(chip("Mute")).child(chip("Solo")))
@@ -46,7 +46,7 @@ pub fn map_options(lab: &mut Lab, _: &mut Window, _: &mut Context<Lab>) -> AnyEl
         .child(div().flex().justify_between().child(q("Control")).child(q("Moves")))
         .child(row("X-Touch · Fader", Some("Main Volume"))).child(row("Launchkey · Note 36", Some("Play"))).child(row("Launchkey · Knob 1", Some("Selected · Pan")))
         .child(div().flex().items_center().gap(theme::sp(1.)).child(chip("+ Learn")).child(q("move a control, then click what it should move")));
-    let search = panel().child(tabs(1)).child(div().h(px(theme::H_CTL_SM)).px(theme::sp(2.)).flex().items_center().rounded(px(theme::R2)).bg(theme::c(theme::PAGE)).text_size(px(theme::T_SM)).text_color(theme::c(theme::FG_3)).child("Search: play, volume, Drums…"))
+    let search = panel().child(tabs(1)).child(div().h(px(theme::H_CTL_SM)).px(theme::sp(2.)).flex().items_center().rounded(px(theme::R2)).bg(theme::c(theme::PAGE)).text_size(px(theme::T_XS)).text_color(theme::c(theme::FG_3)).child("Search: play, volume, Drums…"))
         .child(row("Play", Some("Launchkey · Note 36"))).child(row("Main Volume", Some("X-Touch · Fader"))).child(row("Drums · Volume", None)).child(row("Selected · Pan", None));
     // Live's MIDI Map Mode: Cmd+M tints every control that can be mapped, a click picks one, a moved knob maps it
     // and its mapping is written on it; the browser's place shows the Mapping Browser, one row per mapping.
@@ -54,7 +54,7 @@ pub fn map_options(lab: &mut Lab, _: &mut Window, _: &mut Context<Lab>) -> AnyEl
         .bg(theme::ca(theme::ACCENT, if picked { 0.55 } else { 0.25 })).when(picked, |d| d.border_1().border_color(theme::c(theme::ACCENT)))
         .child(t(name)).child(div().text_size(px(theme::T_XS)).text_color(theme::c(theme::FG)).child(to.unwrap_or(" ").to_string()));
     let cols = |cells: [&str; 6], head: bool| { let mut d = div().flex().h(px(theme::H_CTL_SM)).items_center().border_b_1().border_color(theme::c(theme::FILL_2));
-        for (i, c) in cells.iter().enumerate() { d = d.child(div().w(px(match i { 0 | 1 => theme::H_TRACK * 1.0, 3 => theme::H_TRACK * 0.9, _ => theme::H_TRACK * 0.5 })).flex_none().text_size(px(if head { theme::T_XS } else { theme::T_SM })).text_color(theme::c(if head { theme::FG_3 } else { theme::FG })).child(c.to_string())); }
+        for (i, c) in cells.iter().enumerate() { d = d.child(div().w(px(match i { 0 | 1 => theme::H_TRACK * 1.0, 3 => theme::H_TRACK * 0.9, _ => theme::H_TRACK * 0.5 })).flex_none().text_size(px(if head { theme::T_XS } else { theme::T_XS })).text_color(theme::c(if head { theme::FG_3 } else { theme::FG })).child(c.to_string())); }
         d };
     let live = div().flex().gap(theme::sp(3.)).items_start()
         .child(panel().child(q("MAPPING BROWSER (where the browser was)"))

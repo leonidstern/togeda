@@ -1,0 +1,99 @@
+//! Every line the editor draws (Leo 2026-12-04, the line system: "do recs and everything 1pt"): seven roles, each a
+//! theme token, all 1 pt. `edge` between regions (line-edge, solid); debossed dividers inside a panel and between rows
+//! (`h`: the dark half point over the light one, line-dark and line-light; `v`: the dark point alone, so crossings are
+//! one color); `grid_v` beat and bar lines (line-grid, line-grid-bar); `outline` for the rare control that needs an
+//! edge; focus (accent, 1.5 pt, kit::focus) and marks (playhead, insert, drop marks: their own tokens). Screens draw
+//! lines only through here (ds-check). A GPUI div keeps its 1 pt border (so nothing moves), colors it `clear()`, and
+//! takes `edge(side)` as its last child, which paints the line in that border's slot.
+use super::theme;
+use gpui::{canvas, div, fill, prelude::*, transparent_black, Hsla, Window};
+
+/// Which border of the element the line takes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Side { Top, Bottom, Left, Right }
+
+/// A debossed line across, in the 1 pt slot from `y`: its dark half point, then its light one.
+pub fn h(window: &mut Window, x: f32, y: f32, w: f32) {
+    let half = theme::LINE_W / 2.0;
+    window.paint_quad(fill(super::bounds(x, y, w, half), theme::c(theme::LINE_DARK)));
+    window.paint_quad(fill(super::bounds(x, y + half, w, half), theme::c(theme::LINE_LIGHT)));
+}
+/// A line down, in the 1 pt slot from `x`: the dark pixel only. Light halves are only on lines across (Leo 2026-12-03,
+/// pick 3 of the crossing options, "check other places where it would be beneficial add as a rule"), so where a line
+/// down meets one across, drawn after it, the crossing is one color.
+pub fn v(window: &mut Window, x: f32, y: f32, h: f32) {
+    window.paint_quad(fill(super::bounds(x, y, theme::LINE_W, h), theme::c(theme::LINE_DARK)));
+}
+
+/// The solid line between regions, across, in the 1 pt slot from `y`.
+pub fn edge_h(window: &mut Window, x: f32, y: f32, w: f32) {
+    window.paint_quad(fill(super::bounds(x, y, w, theme::LINE_W), theme::c(theme::LINE_EDGE)));
+}
+/// The same down, in the 1 pt slot from `x`.
+pub fn edge_v(window: &mut Window, x: f32, y: f32, h: f32) {
+    window.paint_quad(fill(super::bounds(x, y, theme::LINE_W, h), theme::c(theme::LINE_EDGE)));
+}
+
+/// Which grid line: a beat's (or a row's), a bar's, or a beat's inside a dark well (the Clip View's waveform).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Grid { Beat, Bar, Well }
+impl Grid {
+    /// Its token, as GPUI wants it.
+    pub fn color(self) -> Hsla { theme::c(match self { Grid::Beat => theme::LINE_GRID, Grid::Bar => theme::LINE_GRID_BAR, Grid::Well => theme::LINE_GRID_WELL }) }
+}
+/// A grid line down, the 1 pt before `x` (the side before the place it marks, so what starts there starts clean).
+pub fn grid_v(window: &mut Window, x: f32, y: f32, h: f32, g: Grid) {
+    window.paint_quad(fill(super::bounds(x - theme::LINE_W, y, theme::LINE_W, h), g.color()));
+}
+/// A grid line across (a row's), the 1 pt above `y`.
+pub fn grid_h(window: &mut Window, x: f32, y: f32, w: f32, g: Grid) {
+    window.paint_quad(fill(super::bounds(x, y - theme::LINE_W, w, theme::LINE_W), g.color()));
+}
+/// The edge of the rare control that needs one (a field on a well): its border color.
+pub fn outline() -> Hsla { theme::c(theme::LINE_OUTLINE) }
+/// The solid edge as a border color (a div that sits between regions).
+pub fn edge_color() -> Hsla { theme::c(theme::LINE_EDGE) }
+
+/// The border color of a side `edge` paints: none, so the element's own background shows under the groove.
+pub fn clear() -> Hsla { transparent_black() }
+
+/// The debossed line in the element's 1 pt border on `side`. An absolute child fills the element inside its border
+/// (taffy's padding box), so the slot is just outside what this child covers. No hit area: it takes no clicks.
+pub fn edge(side: Side) -> gpui::Div { edges(&[side], None) }
+
+/// `edge` on several sides; `solid` paints a side as the plain black line instead (the Detail View's top stays solid).
+pub fn edges(sides: &[Side], solid: Option<Side>) -> gpui::Div {
+    let sides = sides.to_vec();
+    div().absolute().top_0().left_0().right_0().bottom_0().child(canvas(|_, _, _| (), move |b, _, window, _| {
+        let (x, y, w, hh) = (f32::from(b.origin.x), f32::from(b.origin.y), f32::from(b.size.width), f32::from(b.size.height));
+        let l = theme::LINE_W;
+        for s in &sides {
+            match s {
+                Side::Top => h(window, x, y - l, w),
+                Side::Bottom => h(window, x, y + hh, w),
+                Side::Left => v(window, x - l, y, hh),
+                Side::Right => v(window, x + w, y, hh),
+            }
+        }
+        if let Some(s) = solid {
+            let r = match s {
+                Side::Top => super::bounds(x, y - l, w, l),
+                Side::Bottom => super::bounds(x, y + hh, w, l),
+                Side::Left => super::bounds(x - l, y, l, hh),
+                Side::Right => super::bounds(x + w, y, l, hh),
+            };
+            window.paint_quad(fill(r, theme::c(theme::LINE_EDGE)));
+        }
+    }).size_full())
+}
+
+/// A debossed line across as its own 1 pt row (in place of a 1 pt black div).
+pub fn across() -> impl IntoElement {
+    canvas(|_, _, _| (), |b, _, window, _| h(window, f32::from(b.origin.x), f32::from(b.origin.y), f32::from(b.size.width)))
+        .w_full().h(gpui::px(theme::LINE_W)).flex_none()
+}
+/// A debossed line down as its own 1 pt column, as tall as its row lets it.
+pub fn down() -> impl IntoElement {
+    canvas(|_, _, _| (), |b, _, window, _| v(window, f32::from(b.origin.x), f32::from(b.origin.y), f32::from(b.size.height)))
+        .w(gpui::px(theme::LINE_W)).flex_none()
+}

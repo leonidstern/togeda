@@ -484,7 +484,7 @@ pub fn originals_bar(doc: &Entity<Doc>, live: LiveOf, cx: &App) -> Option<gpui::
     let (d1, d2) = (doc.clone(), doc.clone());
     Some(
         div().id("originals-bar").flex().flex_none().flex_wrap().items_center().gap(theme::sp(2.5)).px(theme::sp(3.)).py(theme::sp(1.5))
-            .bg(theme::c(theme::FILL_2)).border_b_1().border_color(theme::c(theme::EDGE)).text_size(px(theme::T_BASE)).text_color(theme::c(theme::FG))
+            .bg(theme::c(theme::FILL_2)).border_b_1().border_color(crate::kit::line::edge_color()).text_size(px(theme::T_BASE)).text_color(theme::c(theme::FG))
             .child(div().flex_1().min_w_0().child(text))
             .when(asking, |d| d
                 .child(Push::new("originals-download", "Download Originals").small().tone(Tone::Main).on_click(move |_, _, cx| { let l = live(cx); download(&d1, l, cx); }))

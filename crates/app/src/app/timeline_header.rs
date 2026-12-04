@@ -90,6 +90,7 @@ impl Timeline {
             mute: t.mute,
             solo: self.mix.read(cx).solo.contains(id),
             sel: false,
+            status: header::status(doc.read(cx).agent.held.tracks.get(id).map(String::as_str)),
             // The header's Output and Input choosers, as the right-click menu offers them (none on a VCA; no Input on
             // a MIDI track, a group or a return).
             output: (!t.vca && t.kind != "return").then(|| mixer::io_word(song, id, false)),
@@ -239,7 +240,7 @@ impl Timeline {
         // Tab from the last row in view goes to one below it: that row comes into view, so its field shows.
         self.reveal_row(row);
         let name = self.track_name(id, cx);
-        let f = cx.new(|cx| { let mut f = TextField::new("Track name", cx); f.inline(crate::kit::theme::T_SM, header::NAME_DY.1, true); f.tab_out = true; f.set_text(name, cx); f.select_whole(cx); f });
+        let f = cx.new(|cx| { let mut f = TextField::new("Track name", cx); f.inline(crate::kit::theme::T_XS, header::NAME_DY.1, true); f.tab_out = true; f.set_text(name, cx); f.select_whole(cx); f });
         // Tab keeps the name and renames the next track, Shift+Tab the one before (Logic); none there: it just keeps it.
         let from = id.to_string();
         self._subs.push(cx.subscribe_in(&f, window, move |this: &mut Self, _, ev: &crate::kit::field::TabOut, window, cx| {
@@ -294,7 +295,7 @@ impl Timeline {
         };
         Some(gpui::deferred(gpui::anchored().position(gpui::point(px(ox + x), px(oy + top + dy))).child(
             gpui::div().occlude().w(px(w)).child(n.field.clone()),
-        )).with_priority(1).into_any_element())
+        )).with_priority(crate::kit::theme::Z_POP).into_any_element())
     }
 
     /// Make Inactive / Make Active: no playback and no plug-ins.
@@ -422,6 +423,6 @@ impl Timeline {
                     window.focus(&this.focus, cx);
                     cx.notify();
                 })),
-        )).with_priority(1).into_any_element())
+        )).with_priority(crate::kit::theme::Z_POP).into_any_element())
     }
 }

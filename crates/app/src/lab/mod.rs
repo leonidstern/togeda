@@ -25,6 +25,8 @@ mod overview_opts;
 mod browser_rows;
 mod panels_light;
 mod card_system;
+mod lines;
+mod semantic;
 
 use crate::kit::theme::UiType;
 use crate::kit::{self, theme};
@@ -131,9 +133,9 @@ impl Render for Lab {
             .child(div().flex().flex_col().flex_1().min_w_0().h_full()
                 .child(div().flex().flex_none().items_center().justify_between().gap(theme::sp(3.)).h(px(theme::H_BAR)).px(theme::sp(4.))
                     .bg(theme::c(theme::FILL_2)).border_b_1().border_color(theme::c(theme::EDGE))
-                    .child(div().text_size(px(theme::T_TITLE)).font_weight(FontWeight::MEDIUM).child(page.name))
+                    .child(div().text_size(px(theme::T_BASE)).font_weight(FontWeight::MEDIUM).child(page.name))
                     .child(div().text_size(px(theme::T_XS)).text_color(theme::c(theme::FG_3)).child(covers)))
-                .child(div().px(theme::sp(4.)).pt(theme::sp(3.)).text_color(theme::c(theme::FG_2)).text_size(px(theme::T_SM)).child(page.about))
+                .child(div().px(theme::sp(4.)).pt(theme::sp(3.)).text_color(theme::c(theme::FG_2)).text_size(px(theme::T_XS)).child(page.about))
                 .child(div().id("lab-page").when(!self.fit, |d| d.flex_1().min_h_0().overflow_y_scroll()).p(theme::sp(4.)).child(body))
                 .when(!self.fit, |d| d.child(div().flex().flex_none().flex_wrap().gap_x(theme::sp(4.)).px(theme::sp(4.)).py(theme::sp(1.5))
                     .bg(theme::c(theme::FILL_2)).border_t_1().border_color(theme::c(theme::EDGE)).text_size(px(theme::T_XS)).text_color(theme::c(theme::FG_2))
@@ -184,7 +186,7 @@ fn cell(e: AnyElement, w: f32) -> gpui::Div { div().w(px(w)).flex_none().flex().
 /// A titled block of a page, for parts that aren't a grid.
 pub fn section(title: &str, body: impl IntoElement) -> AnyElement {
     div().flex().flex_col().gap(theme::sp(2.)).pb(theme::sp(6.))
-        .child(div().text_size(px(theme::T_SM)).font_weight(FontWeight::MEDIUM).text_color(theme::c(theme::FG_2)).child(title.to_string()))
+        .child(div().text_size(px(theme::T_XS)).font_weight(FontWeight::MEDIUM).text_color(theme::c(theme::FG_2)).child(title.to_string()))
         .child(body).into_any_element()
 }
 

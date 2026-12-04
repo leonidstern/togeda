@@ -224,7 +224,7 @@ impl Timeline {
         let items = self.menu_items(&m.what, cx);
         let me = cx.entity().downgrade();
         let close = move |_: &mut Window, cx: &mut App| { me.update(cx, |t, cx| { t.ctx_menu = None; cx.notify(); }).ok(); };
-        Some(deferred(anchored().position(m.at).child(div().occlude().child(Menu::new("timeline-menu", items).min_w(200.).on_close(close)))).with_priority(1).into_any_element())
+        Some(deferred(anchored().position(m.at).child(div().occlude().child(Menu::new("timeline-menu", items).min_w(200.).on_close(close)))).with_priority(crate::kit::theme::Z_POP).into_any_element())
     }
 
     /// The open menu's rows, as the menu draws them or the Mac's shows them (shots' `pick:` and `state`).

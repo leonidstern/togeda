@@ -1034,7 +1034,8 @@ exports go through them as through any plug-in.
   the first blocks. A live stream's pre-roll isn't sent to the gear.
 - A render chain (export, Commit) takes an output pair over from live
   playback while it runs, and paces in real time.
-- Hardware Instrument sends MIDI Clock (24 a beat at the block's tempo) for
+- Hardware Instrument sends MIDI Clock (24 a beat on the song's tempo map,
+  `plugin_host/MidiClock.h`, EB-P9) for
   the moment each place goes out, timed on the host clock
   (`MidiPorts::sendAt`, a CoreMIDI timestamp), starting on a sixteenth with
   Song Position and Continue; the hub sends Stop once playback passes the

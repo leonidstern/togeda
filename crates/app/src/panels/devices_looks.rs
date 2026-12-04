@@ -266,7 +266,7 @@ impl DevicePanel {
             return div().size_full().p(theme::sp(0.5)).child(crate::info::tip(div().id(SharedString::from(format!("fx-gone-{}-{gone}", s.key))), format!("{gone} isn't in this version of {}: Edit Look or Ask Agent can fill this place", shown_name(s)))
                 .size_full().flex().flex_col().items_center().justify_center().gap(theme::sp(0.5)).px(theme::sp(1.)).rounded(px(theme::R1))
                 .border_1().border_dashed().border_color(theme::c(theme::WARNING))
-                .child(icon::glyph(Icon::Info, 16).text_color(theme::c(theme::WARNING)))
+                .child(icon::glyph(Icon::Info, crate::kit::theme::ICON).text_color(theme::c(theme::WARNING)))
                 .child(words(&format!("{gone}: gone"), theme::FG_2).text_center())).into_any_element();
         }
         let k = p.param.and_then(|i| all.get(i)).cloned();
@@ -295,14 +295,14 @@ impl DevicePanel {
                     .child(words("No picture", theme::FG_2))).into_any_element(),
             },
             Kind::Heading => div().relative().size_full().flex().items_end().px(theme::sp(0.5))
-                .child(div().text_size(px(theme::T_MICRO)).line_height(px(super::LEAD_XS)).font_weight(FontWeight::MEDIUM).text_color(theme::c(theme::FG_2)).whitespace_nowrap().overflow_hidden().child(p.text.clone().unwrap_or_default()))
+                .child(div().text_size(px(theme::T_MICRO)).line_height(px(crate::kit::theme::TS_LABEL.lead)).font_weight(FontWeight::MEDIUM).text_color(theme::c(theme::FG_2)).whitespace_nowrap().overflow_hidden().child(p.text.clone().unwrap_or_default()))
                 .child(crate::kit::groove::edge(crate::kit::groove::Side::Bottom)).into_any_element(),
             Kind::Page => self.page_line(t, s, &cl.r, page, sw, cx),
             Kind::Search => {
                 let (tid, key) = (t.id.clone(), s.key.clone());
                 div().size_full().flex().items_center().px(theme::sp(0.5)).child(crate::info::tip(div().id(SharedString::from(format!("fx-look-search-slot-{}", s.key))), "Search every parameter of this plug-in")
                     .w_full().h(px(theme::H_CTL_SM)).flex().items_center().gap(theme::sp(1.)).px(theme::sp(1.)).rounded(px(theme::R2)).bg(theme::c(theme::FILL_3))
-                    .child(icon::glyph(Icon::Search, 16).text_color(theme::c(theme::FG_2)))
+                    .child(icon::glyph(Icon::Search, crate::kit::theme::ICON).text_color(theme::c(theme::FG_2)))
                     .child(words(&format!("Search {} parameters", cl.params.len()), theme::FG_2))
                     .on_click(cx.listener(move |p, _, w, cx| { cx.stop_propagation(); p.open_search(&tid, &key, w, cx) }))).into_any_element()
             }
@@ -344,8 +344,8 @@ impl DevicePanel {
                 .role(gpui::Role::Switch).aria_label(SharedString::from(k.name.clone())).aria_toggled(if on { gpui::Toggled::True } else { gpui::Toggled::False })
                 .flex().items_center().justify_center().w_full().map(|d| if tight { d.h_full() } else { d.h(px(theme::H_CTL_XS)) }).px(theme::sp(1.)).rounded(px(theme::R1))
                 .text_size(px(theme::T_MICRO)).whitespace_nowrap().overflow_hidden().text_ellipsis()
-                .bg(theme::c(if on { theme::ACCENT } else { theme::FILL_3 })).text_color(theme::c(if on { theme::WHITE } else { theme::FG }))
-                .when(!running, |d| d.opacity(0.6))
+                .bg(theme::c(if on { theme::ACCENT } else { theme::FILL_3 })).text_color(theme::c(if on { theme::ON_ACCENT } else { theme::FG }))
+                .when(!running, |d| d.opacity(theme::O_DIM))
                 .child(name)
                 .when(running, |d| d.on_mouse_down(MouseButton::Left, cx.listener(move |p, _: &MouseDownEvent, _, cx| { cx.stop_propagation(); p.set_param(&tid, &s2, &k2, if k2.v >= 0.5 { 0.0 } else { 1.0 }, cx) }))))
             .when(pinned, |d| d.child(pin_dot()))
@@ -362,8 +362,8 @@ impl DevicePanel {
                 .role(gpui::Role::Button).aria_label(SharedString::from(k.name.clone())).aria_toggled(if held { gpui::Toggled::True } else { gpui::Toggled::False })
                 .flex().items_center().justify_center().w_full().h(px(theme::H_CTL_XS)).px(theme::sp(1.)).rounded(px(theme::R2))
                 .text_size(px(theme::T_MICRO)).whitespace_nowrap().overflow_hidden()
-                .bg(theme::c(if held { theme::ACCENT } else { theme::FILL_3 })).text_color(theme::c(if held { theme::WHITE } else { theme::FG }))
-                .when(!running, |d| d.opacity(0.6))
+                .bg(theme::c(if held { theme::ACCENT } else { theme::FILL_3 })).text_color(theme::c(if held { theme::ON_ACCENT } else { theme::FG }))
+                .when(!running, |d| d.opacity(theme::O_DIM))
                 .child(name)
                 .when(running, |d| d.on_mouse_down(MouseButton::Left, cx.listener(move |p, _: &MouseDownEvent, _, cx| { cx.stop_propagation(); p.button_down(&tid, &s2, &k2, cx) }))))
             .when(pinned, |d| d.child(pin_dot()))
@@ -385,19 +385,19 @@ impl DevicePanel {
                 .child(word)
                 .when(running && !lit, |d| d.on_mouse_down(MouseButton::Left, cx.listener(move |p, _: &MouseDownEvent, _, cx| { cx.stop_propagation(); p.set_param(&tid, &s2, &k2, j as f32 / (n - 1) as f32, cx) }))));
         }
-        div().size_full().flex().items_center().px(theme::sp(0.5)).when(!running, |d| d.opacity(0.6)).child(row).into_any_element()
+        div().size_full().flex().items_center().px(theme::sp(0.5)).when(!running, |d| d.opacity(theme::O_DIM)).child(row).into_any_element()
     }
 
     fn menu_el(&mut self, t: &Track, s: &FxSlot, k: &KnobView, label: Option<String>, running: bool, cx: &mut Context<Self>) -> gpui::AnyElement {
         let (tid, key, i) = (t.id.clone(), s.key.clone(), k.i);
         let name = label.unwrap_or_else(|| pic::short_name(&k.name));
-        div().size_full().flex().items_center().px(theme::sp(0.5)).when(!running, |d| d.opacity(0.6))
+        div().size_full().flex().items_center().px(theme::sp(0.5)).when(!running, |d| d.opacity(theme::O_DIM))
             .child(crate::info::tip(div().id(SharedString::from(format!("fx-menu-{}-{}", s.key, k.i))), format!("{}: {}. Click for its steps.", k.name, k.text))
                 .role(gpui::Role::ComboBox).aria_label(SharedString::from(k.name.clone()))
                 .w_full().h(px(theme::H_CTL_SM)).flex().items_center().gap(theme::sp(1.)).px(theme::sp(1.)).rounded(px(theme::R2)).bg(theme::c(theme::FILL_3))
                 .when(!name.is_empty(), |d| d.child(words(&name, theme::FG_2).flex_none()))
                 .child(words(&k.text, theme::FG).flex_1().min_w_0())
-                .child(icon::glyph(Icon::Chevron, 16).flex_none().text_color(theme::c(theme::FG_2)))
+                .child(icon::glyph(Icon::Chevron, crate::kit::theme::ICON).flex_none().text_color(theme::c(theme::FG_2)))
                 .when(running, |d| d.on_mouse_down(MouseButton::Left, cx.listener(move |p, ev: &MouseDownEvent, _, cx| {
                     cx.stop_propagation();
                     p.looks.pop = Some((Pop::Steps(tid.clone(), key.clone(), i), (f32::from(ev.position.x), f32::from(ev.position.y))));
@@ -410,12 +410,12 @@ impl DevicePanel {
     /// value and a chevron only, white words on the block fill; a click opens the steps.
     fn corner_menu_el(&mut self, t: &Track, s: &FxSlot, k: &KnobView, running: bool, cx: &mut Context<Self>) -> gpui::AnyElement {
         let (tid, key, i) = (t.id.clone(), s.key.clone(), k.i);
-        div().size_full().flex().items_center().justify_end().px(px(BLOCK_IN)).when(!running, |d| d.opacity(0.6))
+        div().size_full().flex().items_center().justify_end().px(px(BLOCK_IN)).when(!running, |d| d.opacity(theme::O_DIM))
             .child(crate::info::tip(div().id(SharedString::from(format!("fx-corner-{}-{}", s.key, k.i))), format!("{}: {}. Click for its steps.", k.name, k.text))
                 .role(gpui::Role::ComboBox).aria_label(SharedString::from(k.name.clone()))
                 .min_w_0().flex().items_center().gap(theme::sp(0.5))
                 .child(div().min_w_0().whitespace_nowrap().overflow_hidden().text_ellipsis().text_size(px(theme::T_MICRO)).line_height(px(theme::T_MICRO)).text_color(theme::c(theme::WHITE)).child(k.text.clone()))
-                .child(icon::glyph(Icon::Chevron, 12).flex_none().text_color(theme::c(theme::FG_2)))
+                .child(icon::glyph(Icon::Chevron, crate::kit::theme::ICON).flex_none().text_color(theme::c(theme::FG_2)))
                 .when(running, |d| d.on_mouse_down(MouseButton::Left, cx.listener(move |p, ev: &MouseDownEvent, _, cx| {
                     cx.stop_propagation();
                     p.looks.pop = Some((Pop::Steps(tid.clone(), key.clone(), i), (f32::from(ev.position.x), f32::from(ev.position.y))));
@@ -429,7 +429,7 @@ impl DevicePanel {
         let turning = self.knob.as_ref().filter(|d| d.track == t.id && d.key == s.key && d.i == k.i).is_some();
         let text = if turning { self.knob_text(t, &s.key, k.i, cx).unwrap_or(k.text.clone()) } else { k.text.clone() };
         let name = label.unwrap_or_else(|| pic::short_name(&k.name));
-        div().size_full().flex().items_center().px(theme::sp(0.5)).when(!running, |d| d.opacity(0.6))
+        div().size_full().flex().items_center().px(theme::sp(0.5)).when(!running, |d| d.opacity(theme::O_DIM))
             .child(crate::info::tip(div().id(SharedString::from(format!("fx-field-{}-{}", s.key, k.i))), format!("{} {text}: drag up or down (Shift: fine) · double-click: its default", k.name))
                 .role(gpui::Role::Slider).aria_label(SharedString::from(format!("{} {text}", k.name)))
                 .w_full().h(px(theme::H_CTL_SM)).flex().items_center().justify_between().gap(theme::sp(1.)).px(theme::sp(1.)).rounded(px(theme::R2)).bg(theme::c(theme::FILL_3))
@@ -474,7 +474,7 @@ impl DevicePanel {
         let z0 = lk::zero_of(pd);
         let mark: gpui::AnyElement = match act {
             Kind::Toggle => div().flex_none().size(px(ROW_MARK)).flex().items_center().justify_center()
-                .child(div().size(px(ROW_MARK - 4.0)).map(|d| if v >= 0.5 { d.bg(theme::c(theme::ACCENT)) } else { d.border_1().border_color(theme::c(theme::FG_3)) })).into_any_element(),
+                .child(div().size(px(ROW_MARK - 4.0)).map(|d| if v >= 0.5 { d.bg(theme::c(theme::ACCENT)) } else { d.border_1().border_color(theme::c(theme::FG_3)) })).into_any_element(), // ds-ok: an off switch, drawn as a ring
             Kind::Menu => div().flex_none().size(px(ROW_MARK)).flex().items_center().justify_center().text_size(px(theme::T_MICRO)).text_color(theme::c(theme::FG_2)).child("≡").into_any_element(),
             _ => gpui::canvas(|_, _, _| (), move |b, _, window, _| crate::kit::knob::paint_lit(window, b, v, z0, !can && ink.is_none(), if held { theme::c(theme::ACCENT) } else { ink.unwrap_or(theme::c(theme::FG_2)) })).flex_none().size(px(ROW_MARK)).into_any_element(),
         };
@@ -497,16 +497,17 @@ impl DevicePanel {
             let z = lk::zero_of(pd);
             let (a, b) = if v >= z { (z, v) } else { (v, z) };
             div().absolute().top_0().bottom_0().left(gpui::relative(a)).w(gpui::relative((b - a).max(0.0)))
-                .bg(if held { theme::c(theme::ACCENT).opacity(0.3) } else { ink.map(|c| c.opacity(0.3)).unwrap_or(theme::c(theme::FILL_2)) })
+                .bg(if held { theme::c(theme::ACCENT_PICK) } else { ink.map(|c| c.opacity(theme::O_DISABLED)).unwrap_or(theme::c(theme::FILL_2)) })
         });
         let me = cx.entity().downgrade();
         let held_doc = self.doc.downgrade();
         let row = crate::info::tip(div().id(SharedString::from(format!("fx-row-{}-{}", s.key, k.i))), words).role(role)
             .aria_label(SharedString::from(format!("{} {text}", k.name)))
             .relative().size_full().flex().items_center().gap(theme::sp(1.)).pl(px(theme::LINE_W)).pr(theme::sp(1.))
-            .bg(theme::c(theme::PAGE)).border_b_1().border_color(theme::c(theme::FILL_1))
+            .bg(theme::c(theme::PAGE))
+            .child(div().absolute().bottom_0().left_0().right_0().h(px(theme::LINE_W)).bg(theme::c(theme::LINE_GRID_WELL)))
             .text_size(px(theme::T_MICRO)).line_height(px(theme::T_MICRO))
-            .when(!running, |d| d.opacity(0.6))
+            .when(!running, |d| d.opacity(theme::O_DIM))
             .children(level)
             .when(claude.is_some(), |d| d
                 // In the row's top right corner, clear of the knob's ring and above the value.
@@ -519,7 +520,7 @@ impl DevicePanel {
                         // Two ticks lying along the row's top and bottom edges, a hair tall: a 14 pt row's words reach
                         // within 2 pt of its edges, so a standing dash ran into their letters ("Inpu¦t").
                         let x = b.origin.x + px((WAS_GRAB / 2.0).floor() - (DASH / 2.0).floor());
-                        let ink = theme::ca(theme::WHITE, 0.6);
+                        let ink = theme::c(theme::FG_2);
                         for y in [b.origin.y, b.origin.y + b.size.height - px(theme::LINE_W)] {
                             window.paint_quad(gpui::fill(gpui::Bounds::new(gpui::point(x, y), gpui::size(px(DASH), px(theme::LINE_W))), ink));
                         }
@@ -562,7 +563,7 @@ impl DevicePanel {
             crate::info::tip(div().id(SharedString::from(format!("fx-block-switch-{}-{}", s.key, k.i))), format!("{title}: {}. Click to switch it.", if on { "on" } else { "off" }))
                 .role(gpui::Role::Switch).aria_label(SharedString::from(title.clone())).aria_toggled(if on { gpui::Toggled::True } else { gpui::Toggled::False })
                 .flex_none().size(px(ROW_MARK)).flex().items_center().justify_center()
-                .child(div().size(px(ROW_MARK - 4.0)).map(|d| if on { d.bg(theme::c(theme::ACCENT)) } else { d.border_1().border_color(theme::c(theme::FG_3)) }))
+                .child(div().size(px(ROW_MARK - 4.0)).map(|d| if on { d.bg(theme::c(theme::ACCENT)) } else { d.border_1().border_color(theme::c(theme::FG_3)) })) // ds-ok: an off switch, drawn as a ring
                 .when(running, |d| d.on_mouse_down(MouseButton::Left, cx.listener(move |p, _: &MouseDownEvent, _, cx| { cx.stop_propagation(); p.set_param(&tid, &s2, &k2, if k2.v >= 0.5 { 0.0 } else { 1.0 }, cx) })))
         });
         div().size_full().p(px(theme::LINE_W)).child(div().size_full().rounded(px(theme::R1)).bg(theme::c(theme::FILL_2_SOLID))
@@ -693,7 +694,7 @@ impl DevicePanel {
             .child(crate::info::tip(div().id(SharedString::from(format!("fx-page-{}", s.key))), "The card's pages: click for the list")
                 .flex().flex_1().min_w_0().items_center().gap(theme::sp(0.5))
                 .child(words(&name, theme::FG).font_weight(FontWeight::MEDIUM).min_w_0())
-                .child(icon::glyph(Icon::Chevron, 16).flex_none().text_color(theme::c(theme::FG_2)))
+                .child(icon::glyph(Icon::Chevron, crate::kit::theme::ICON).flex_none().text_color(theme::c(theme::FG_2)))
                 .child(div().flex_1())
                 .child(words(&format!("{} of {n}", page + 1), theme::FG_2).flex_none())
                 .on_mouse_down(MouseButton::Left, cx.listener(move |p, ev: &MouseDownEvent, _, cx| {
@@ -742,7 +743,7 @@ impl DevicePanel {
             let (tid, key, id, name) = (t.id.clone(), s.key.clone(), k.id.clone(), k.name.clone());
             let ring = crate::info::tip(div().id(SharedString::from(format!("fx-pin-{}-{}", s.key, k.i))), if pinned { format!("Unpin {name}") } else { format!("Pin {name}: it stays on the card, whatever the look") })
                 .role(gpui::Role::Button).aria_label(SharedString::from(format!("Pin {name}"))).flex_none().size(theme::sp(2.5)).rounded(theme::round(f32::from(theme::sp(2.5))))
-                .map(|d| if pinned { d.bg(theme::c(theme::ACCENT)) } else { d.border_1().border_color(theme::c(theme::FG_3)) })
+                .map(|d| if pinned { d.bg(theme::c(theme::ACCENT)) } else { d.border_1().border_color(theme::c(theme::FG_3)) }) // ds-ok: an empty pin dot, drawn as a ring
                 .on_mouse_down(MouseButton::Left, cx.listener(move |p, _: &MouseDownEvent, _, cx| { cx.stop_propagation(); p.toggle_pin(&tid, &key, &id, &name, cx) }));
             let cell = self.field_el(t, s, k, Some(k.name.clone()), running, cx);
             let row_h = U * lk::SNAP as f32 * 2.0;
@@ -793,7 +794,7 @@ impl DevicePanel {
         let me = Self::me(&t.id, &s.key);
         if let Some(stop) = self.looks.running.get(&me).cloned() {
             return div().flex().flex_col().flex_none().gap(theme::sp(1.5)).w(px(w)).h(px(body_h())).justify_center().items_center()
-                .child(icon::glyph(Icon::Sparkle, 16).text_color(theme::c(theme::FG_2)))
+                .child(icon::glyph(Icon::Sparkle, crate::kit::theme::ICON).text_color(theme::c(theme::FG_2)))
                 .child(words("Claude is making a look…", theme::FG_2))
                 .child(tiny(format!("fx-look-stop-{}", s.key), "Stop", false, false).on_click(move |_, _, _| stop.store(true, Ordering::SeqCst)))
                 .into_any_element();
@@ -934,7 +935,7 @@ impl DevicePanel {
             cx.notify();
         };
         div().absolute().top_0().left_0().size_full().rounded(px(theme::R1)).cursor(gpui::CursorStyle::OpenHand)
-            .when(picked, |d| d.border_1().border_color(theme::c(theme::ACCENT)).bg(theme::ca(theme::ACCENT, 0.1))) // ds-ok: a picked slot's tint, as the lab's
+            .when(picked, |d| d.border_1().border_color(theme::c(theme::ACCENT)).bg(theme::c(theme::ACCENT_WASH))) // ds-ok: a picked slot's tint, as the lab's
             .on_mouse_down(MouseButton::Left, cx.listener(down(false)))
             .when(picked, |d| d.child(div().absolute().right_0().bottom_0().size(theme::sp(2.)).bg(theme::c(theme::ACCENT)).cursor(gpui::CursorStyle::ResizeUpLeftDownRight)
                 .on_mouse_down(MouseButton::Left, cx.listener(down(true)))))
@@ -983,7 +984,7 @@ impl DevicePanel {
             .child(words(&format!("Not on the card ({})", off.len()), theme::FG_2))
             .child(list.scroll_bar("fx-look-tray-list"))
             .when(pk.is_some(), |d| d.child(words(&format!("{pname} is a"), theme::FG_2)).child(chips))
-            .child(div().flex().items_center().gap(theme::sp(1.)).child(icon::glyph(Icon::Sparkle, 16).flex_none().text_color(theme::c(theme::FG_2))).child(div().flex_1().min_w_0().child(field)))
+            .child(div().flex().items_center().gap(theme::sp(1.)).child(icon::glyph(Icon::Sparkle, crate::kit::theme::ICON).flex_none().text_color(theme::c(theme::FG_2))).child(div().flex_1().min_w_0().child(field)))
             .when(busy, |d| d.child(words("Claude is changing the look…", theme::FG_2)))
             .children(said.map(|w| div().text_size(px(theme::T_XS)).text_color(theme::c(theme::WARNING)).child(w)))
             .into_any_element())
@@ -1135,7 +1136,7 @@ impl DevicePanel {
         let items = self.pop_items(&pop, cx);
         let this = cx.entity().downgrade();
         let close = move |_: &mut Window, cx: &mut gpui::App| { let _ = this.update(cx, |p, cx| { p.looks.pop = None; cx.notify(); }); };
-        Some(deferred(anchored().position(point(px(at.0), px(at.1))).snap_to_window_with_margin(theme::sp(2.)).child(div().occlude().child(Menu::new("fx-look-menu", items).min_w(U * 3.).on_close(close)))).with_priority(2).into_any_element())
+        Some(deferred(anchored().position(point(px(at.0), px(at.1))).snap_to_window_with_margin(theme::sp(2.)).child(div().occlude().child(Menu::new("fx-look-menu", items).min_w(U * 3.).on_close(close)))).with_priority(crate::kit::theme::Z_SHEET).into_any_element())
     }
 
     /// The Look menu (Leo 2026-12-03, "look can be hidden into context menu", "or in footer look:mine"): Auto, the
@@ -1206,11 +1207,11 @@ impl DevicePanel {
             .role(gpui::Role::Button).aria_label(SharedString::from(format!("Look menu: {label}")))
             .flex().flex_shrink(1.).min_w_0().overflow_hidden().items_center().gap(theme::sp(0.5)).h(px(theme::H_CTL_XS)).px(theme::sp(0.5)).rounded(px(theme::R1))
             .text_size(px(theme::T_XS)).text_color(theme::c(if tried { theme::FG_2 } else { theme::FG_2 })).whitespace_nowrap()
-            .hover(|st| st.bg(theme::ca(theme::WHITE, 0.06)).text_color(theme::c(theme::FG)))
-            .when(tried, |d| d.child(icon::glyph(Icon::Sparkle, 16).text_color(theme::c(theme::FG_2))))
+            .hover(|st| st.bg(theme::c(theme::HOVER)).text_color(theme::c(theme::FG)))
+            .when(tried, |d| d.child(icon::glyph(Icon::Sparkle, crate::kit::theme::ICON).text_color(theme::c(theme::FG_2))))
             // Cut with "…", never mid-letter (a narrow card's foot).
             .when(!(tried && narrow), |d| d.child(div().min_w_0().overflow_hidden().text_ellipsis().child(label.to_string())))
-            .child(icon::glyph(Icon::Chevron, 16).flex_none().text_color(theme::c(theme::FG_2)))
+            .child(icon::glyph(Icon::Chevron, crate::kit::theme::ICON).flex_none().text_color(theme::c(theme::FG_2)))
             .on_mouse_down(MouseButton::Left, cx.listener(move |p, ev: &MouseDownEvent, _, cx| {
                 cx.stop_propagation();
                 p.open_look_menu(&tid, &key, (f32::from(ev.position.x), f32::from(ev.position.y)), cx);
@@ -1253,7 +1254,7 @@ pub fn display_of(p: &Picture, band: Option<usize>) -> lk::Display {
 
 /// Words in one line, 11 pt.
 fn words(s: &str, c: theme::Col) -> gpui::Div {
-    div().text_size(px(theme::T_XS)).line_height(px(super::LEAD_XS)).text_color(theme::c(c)).whitespace_nowrap().overflow_hidden().child(s.to_string())
+    div().text_size(px(theme::T_XS)).line_height(px(crate::kit::theme::TS_LABEL.lead)).text_color(theme::c(c)).whitespace_nowrap().overflow_hidden().child(s.to_string())
 }
 
 /// A meter slot: the parameter as a level, green from the bottom, or amber from the top for a squash (GR).
@@ -1272,7 +1273,7 @@ fn unit_grid(w: f64) -> gpui::AnyElement {
     let mut g = div().absolute().top_0().left_0().size_full();
     for j in 0..lk::BODY_H as usize {
         for i in 0..w as usize {
-            g = g.child(div().absolute().left(px(i as f32 * U)).top(px(j as f32 * U)).size(px(U)).border_1().border_dashed().border_color(theme::c(theme::FILL_3)));
+            g = g.child(div().absolute().left(px(i as f32 * U)).top(px(j as f32 * U)).size(px(U)).border_1().border_dashed().border_color(crate::kit::line::outline()));
         }
     }
     g.into_any_element()

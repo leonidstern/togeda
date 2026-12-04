@@ -159,7 +159,10 @@ signature changes along.
 
 **Edit fast, the way you're used to.** A clip has two zones, as in Live:
 
-- **Move**: drag a clip by its **name bar** at the top.
+- **Move**: drag a clip by its **name bar** at the top. A narrow clip
+  keeps what matters: under 120 pixels its loop count goes, under 40 its name
+  gives way to a dark grab strip (drag it to move the clip), and under 8 it's
+  just its color.
   Hold **Option** to copy it, **Shift** to drag without snapping. A copy
   starts only after the pointer has moved a little further than a move does,
   so an Option-click that slips doesn't leave a duplicate. A clip off the
@@ -297,24 +300,37 @@ that reaches full scale (clipping) gets a red mark at its tip.
 
 **Every detail in Clip View.** Select a clip to see it in **Clip View** at
 the bottom. Double-click it to bring Clip View back when Track View is
-showing. Click the name in its header to rename the clip. Below it:
+showing. One row holds everything, and the waveform takes the rest of the
+width with its fades, gain line, warp markers and **S** and **E** flags always
+drawn. A thin line in the track's color runs down the row's left edge, and the
+clip's name bar on the timeline turns dark with its name in the clip's color,
+so you always see which clip you're editing.
 
-- **Start** trims the clip's start, and **End** and **Length** its end, as
-  dragging an edge does. The audio stays where it is. Type a value in
-  bar.beat.sixteenth, or drag up and down. **Set** puts Start or End at the
-  playhead. To move the clip, drag it.
-- **Gain**, **Fade In** and **Fade Out**, and the fade shape.
-- **Loop** makes an audio clip repeat, as Live's Loop switch: turn it on and
-  drag the clip's right edge past the end of its audio, and the clip as it
-  was plays again and again. A small notch in the clip's top edge marks each pass.
-  Turn it off and the clip plays straight through again, cut at the audio's
-  end.
+- At the row's start: **Clip | Track**, the clip's color and its name (click
+  to rename). At its end: **Mute**, **Reverse**, **Zoom to Clip** and **Hide**.
+- **Start** and **Length** trim the clip, as dragging an edge does. The audio
+  stays where it is. Type a value in bar.beat.sixteenth, or drag up and down.
+  With a picture in the project, **Start** reads and takes timecode. To put
+  Start or End at the playhead, right-click the row and choose **Set Clip
+  Start to Playhead** or **Set Clip End to Playhead**. To move the clip, drag
+  it.
+- **Warp**, its mode and **Seg. BPM** always show, so you see at a glance how
+  the clip plays.
+- Then pick what to work on: **Gain and Fades**, **Warp** or **Clip FX**.
+  Grabbing a fade or the gain line on the waveform picks Gain and Fades;
+  grabbing a warp marker picks Warp.
+  - **Gain and Fades**: **Gain** with the −6 to +6 steps, **Fade In**, **Fade
+    Out**, the fade shape and **Loop**. **Loop** makes an audio clip repeat, as
+    Live's Loop switch: turn it on and drag the clip's right edge past the end
+    of its audio, and the clip as it was plays again and again. A small notch
+    in the clip's top edge marks each pass. Turn it off and the clip plays
+    straight through again, cut at the audio's end.
+  - **Warp**: the [warp settings](07-warping.md).
+  - **Clip FX**: see [Render a plug-in onto a clip](08-mixing.md#render-a-plug-in-onto-a-clip).
 - Select several audio clips and Clip View edits all of them, as Live's
   Clip View does: a typed Gain, the −6 to +6 steps (each clip from its own
   gain), fades and their shape, Loop, Warp, its mode, Transpose and
   Formants.
-- The [warp settings](07-warping.md) and **Clip FX**. See [Render a plug-in
-  onto a clip](08-mixing.md#render-a-plug-in-onto-a-clip).
 
 On the clip's waveform, drag to select time on the clip, as in Live. It's the
 same range as in the arrangement, so **Delete**, **Cmd+E**, **Cmd+X** and
@@ -907,7 +923,9 @@ In the piano roll:
   semitone (with **Shift**, an octave), **← →** move them a grid step, and
   **Cmd+A** selects every note.
 - **Drag a stem** in the velocity lane to set that note's velocity. With
-  several notes selected, they all change by the same amount.
+  several notes selected, they all change by the same amount. Zoomed out,
+  where stems stand closer than 4 pixels, the lane draws the curve without
+  its dots; zoom in to see each note's dot again.
 - Notes snap to the toolbar's grid, or to sixteenths when the grid is Bar,
   Frame or Off. Hold **Cmd** to place them freely.
 - **Cmd+scroll** or pinch to zoom, scroll to move through the pitches, and
@@ -920,7 +938,7 @@ In the piano roll:
 **Room for every note.** Make the rows taller or shorter: drag **sideways on
 the keys**, or **Option+scroll** over the roll. Rows start at 20 pixels and go from 6 to 48,
 and from 14 pixels up every white key shows its name. For more of the roll,
-**drag the Detail View's top edge** (the line above its Clip | Track bar) up,
+**drag the Detail View's top edge** (the line above its row) up,
 as in Live; drag it down for more tracks. Double-click the edge and the
 Detail View takes all the room there is, leaving the ruler and a track above
 it; double-click again for its starting height. Its height stays as you left it in each
@@ -928,33 +946,45 @@ project, and the row height everywhere, for you only.
 
 ![The piano roll made taller by dragging the Detail View's top edge up](images/piano-roll-tall.png)
 
-**Type exact values.** Select notes and the **Notes** panel shows their
-**Pitch**, **Start**, **Length**, **Velocity** and **Chance**, as Bitwig's
-Inspector does. Type a value and every selected note takes it, or drag a
-field up or down (or press **↑ ↓** in it) to move them all by the same
-amount. **Start** moves the selection so its first note starts there. A field
-says **Mixed** when the notes differ.
+**One row, values in fixed places.** The row over the piano roll holds the
+clip and what your hand is on, as in Live 12. Its left half never moves:
+**Clip | Track** and the clip's name, then **Start**, **Length** and **Loop**
+with the loop's start and length. Its right half follows you:
 
-**Play in key, shape fast.** One line above the piano roll holds the clip:
-its name, **Start** and **End** (with **Set** to the playhead), **Length**,
-**Loop**, **Lock for Agents** and the note count, as in Live 12. Its
-**Notes** and **Tools** buttons open a panel beside the roll (click again to
-close it): **Notes** (Scale, Fold, Draw, Pitch and Time) and **Tools**. Notes
-are colored by velocity, cool when soft and warm when loud, and the velocity
-lane draws the values as one curve with a dot per note:
+- Select notes and it shows their **Pitch**, **Start**, **Length**,
+  **Velocity** and **Chance**, as Bitwig's Inspector does. Type a value and
+  every selected note takes it, or drag a name up or down to move them all
+  by the same amount. **Start** moves the selection so its first note starts
+  there. A field says **Mixed** when the notes differ.
+- With nothing selected it shows the note count.
 
-- **Scale**: pick the project's key and scale (A Minor, F♯ Dorian…). Rows
-  outside it are darker, **↑ ↓** move notes a step in key, and agents are told
-  the scale.
-- **Fold**: **Notes** shows only the rows that have notes; **Scale** only the
-  scale's rows.
+At the row's end: **Grid** (1/4 to 1/32), **Draw** (**B**), **Snap to Key**
+(with a scale), **Preview**, then **Mute**, **Zoom to Clip** and **Hide**.
+
+**Play in key, shape fast.** The roll sits on the timeline's grey with the
+notes in the track's color, as strong as their velocity; selected notes turn
+white. Right-click the roll for the rest:
+
+- **Scale ▸**: pick the project's key and scale (A Minor, F♯ Dorian…). Rows
+  in it are a step lighter and its root a step more, **↑ ↓** move notes a step
+  in key, and agents are told the scale.
+- **Fold**: the word in the corner above the keys. Click it to step through
+  **All**, **Notes** (only the rows that have notes) and **Scale** (only the
+  scale's rows).
 - **Draw (B)**: drag across the grid to draw a note in every grid step, click
   a note to delete it, and drag across the velocity lane to paint velocities.
-  **B** in the piano roll turns it on and off.
-- **Tools**: **Quantize** (grid, strength, swing). **Apply** works on the
-  selected notes, or on every note in the clip when none are selected, as one
-  Undo step. To ramp, squeeze or scatter velocities, paint them in the
-  velocity lane or ask an agent (`togeda transform … velocity|spread`).
+- **Set Clip Start to Playhead**, **Set Clip End to Playhead** and **Lock
+  Clip for Agents**.
+- **Quantize Notes to Grid** (**Cmd+U**), and **Quantize Settings…** for
+  the grid, groove, strength and swing. **Apply** works on the selected
+  notes, or on every note in the clip when none are selected, as one Undo
+  step. To ramp, squeeze or scatter velocities, paint them in the velocity
+  lane or ask an agent (`togeda transform … velocity|spread`).
+
+**Drums by name.** A drum track's clip (its role is Drums, it plays a kit
+Togeda made, or it's called Drums, Beat, Kit or Perc) opens in the same roll
+with the pads' names on the keys (Kick, Snare, Open Hat…) and only the rows
+it uses.
 
 **Play with someone else's feel.** Quantize can follow a groove heard in a
 reference track instead of the straight grid: where each 16th really lands
@@ -992,11 +1022,13 @@ over the ruler, to edit that one instead.
 In the piano roll, **Z** zooms to the selected notes (or all of them) and
 **X** zooms back.
 
-**Show the lanes you need.** The bar under the grid names the lanes:
+**Show the lanes you need.** The bar on the roll's foot names the lanes:
 **Velocity**, **Chance**, **Pitch Bend**, **Mod Wheel** and **More** for the
-other controllers. Click a name to show that lane; one lane shows at a time.
-Drag the bar's empty part up or down to make the lane taller or shorter
-(double-click it for the standard height).
+other controllers. A dot marks a lane that has data in this clip. Click a
+name to show that lane; one lane shows at a time, and the selected notes'
+value reads at the bar's right end. Drag the line between the notes and the
+lane up or down to make the lane taller or shorter (double-click it for the
+standard height). In a short Detail View the lane closes to its bar.
 
 **Chance and velocity range.** Show the **Chance** lane, then drag a note's
 stem down so it plays only some of the time. In the velocity lane, **Cmd**-drag a stem to give the note a range: it
@@ -1184,7 +1216,8 @@ doing: while you drag something or type, it waits until you let go.
 
 **Hear it when it's ready.** A track an agent adds plays muted for you while
 the agent is still working on it, and a plug-in it adds to one of your tracks
-stays off. The track's header says **Muted while Claude works**. Both come on
+stays off. The track's header says **Muted while Claude works** where its
+plug-ins' line was. Both come on
 when the agent is done: when its Ask Agent run ends, or once it has sent nothing
 for 10 seconds. Nobody else's playback changes and nothing is saved.
 

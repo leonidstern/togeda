@@ -180,11 +180,11 @@ fn row(lab: &mut Lab, group: &str, label: &str, look: Look) -> AnyElement {
 fn words(s: &str, c: theme::Col, sz: f32) -> Div { div().text_size(px(sz)).text_color(theme::c(c)).whitespace_nowrap().child(s.to_string()) }
 fn chip(s: &str, lit: bool) -> Div {
     div().flex().items_center().h(px(theme::H_CTL_SM)).px(theme::sp(2.)).rounded(px(theme::R2))
-        .bg(theme::c(if lit { theme::FILL_4 } else { theme::FILL_3 })).text_size(px(theme::T_SM)).text_color(theme::c(theme::FG)).child(s.to_string())
+        .bg(theme::c(if lit { theme::FILL_4 } else { theme::FILL_3 })).text_size(px(theme::T_XS)).text_color(theme::c(theme::FG)).child(s.to_string())
 }
 fn value(s: &str) -> Div {
     div().flex().items_center().h(px(theme::H_CTL_SM)).px(theme::sp(2.)).rounded(px(theme::R2)).bg(theme::c(theme::PAGE))
-        .text_size(px(theme::T_SM)).text_color(theme::c(theme::FG)).child(s.to_string())
+        .text_size(px(theme::T_XS)).text_color(theme::c(theme::FG)).child(s.to_string())
 }
 const FIELDS: [(&str, &str, bool); 3] = [("Start", "5.1.1", true), ("End", "9.1.1", true), ("Length", "4.0.0 bars", false)];
 
@@ -204,7 +204,7 @@ fn panel(look: PanelLook) -> AnyElement {
             let mut p = panel_box().child(tabs_text());
             for (l, v, set) in FIELDS {
                 p = p.child(div().flex().items_center().gap(theme::sp(2.))
-                    .child(div().w(px(theme::H_TRACK)).flex_none().child(words(l, theme::FG, theme::T_SM)))
+                    .child(div().w(px(theme::H_TRACK)).flex_none().child(words(l, theme::FG, theme::T_XS)))
                     .child(value(v)).when(set, |d| d.child(chip("Set", false))));
             }
             p.child(buttons()).child(info()).into_any_element()
@@ -224,7 +224,7 @@ fn panel(look: PanelLook) -> AnyElement {
                 .child(seg);
             for (l, v, set) in FIELDS {
                 p = p.child(div().flex().items_center().gap(theme::sp(2.))
-                    .child(div().w(px(theme::H_TRACK)).flex_none().child(words(l, theme::FG_2, theme::T_SM)))
+                    .child(div().w(px(theme::H_TRACK)).flex_none().child(words(l, theme::FG_2, theme::T_XS)))
                     .child(value(v)).when(set, |d| d.child(chip("Set", false))));
             }
             p.child(buttons()).into_any_element()
@@ -294,7 +294,7 @@ fn panel(look: PanelLook) -> AnyElement {
         }
         PanelLook::Inspector => {
             let line = |l: &str, v: &str| div().flex().items_center().justify_between().h(px(theme::H_CTL_SM)).border_b_1().border_color(theme::c(theme::FILL_2))
-                .child(words(l, theme::FG_2, theme::T_SM)).child(words(v, theme::FG, theme::T_SM));
+                .child(words(l, theme::FG_2, theme::T_XS)).child(words(v, theme::FG, theme::T_XS));
             panel_box().child(tabs_text())
                 .child(line("Start", "5.1.1")).child(line("End", "9.1.1")).child(line("Length", "4.0.0 bars"))
                 .child(line("Loop", "Off")).child(line("Lock for Agents", "Off")).child(line("Notes", "16")).child(line("Sound", "Test tone"))

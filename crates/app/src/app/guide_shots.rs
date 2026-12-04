@@ -238,23 +238,28 @@ fn none(_: &mut Prep) -> Result<()> { Ok(()) }
 /// The `guide-shots` binary.
 pub fn guide_shots() -> Result<()> {
     let args: Vec<String> = std::env::args().skip(1).collect();
-    let (mut out, mut only, mut full, mut list, mut lab) = (PathBuf::from("docs/guide/images"), None::<Vec<String>>, false, false, false);
+    let (mut out, mut only, mut full, mut list, mut lab, mut roll) = (PathBuf::from("docs/guide/images"), None::<Vec<String>>, false, false, false, false);
+    if let Ok(t) = std::env::var("TOGEDA_THEME") { crate::kit::theme::set_theme(&t); }
     let mut it = args.iter();
     while let Some(a) = it.next() {
         match a.as_str() {
             "--out" => out = it.next().map(PathBuf::from).unwrap_or(out),
+            // Pictures in a theme (design/tokens.json `themes`).
+            "--theme" => crate::kit::theme::set_theme(it.next().map_or("", String::as_str)),
             "--only" => only = it.next().map(|s| s.split(',').map(str::to_string).collect()),
             "--full" => full = true,
             "--list" => list = true,
             // The browser's states for a labit page, not the guide's pictures.
             "--lab" => lab = true,
+            // The piano roll's, Clip View's and headers' states for a labit page.
+            "--lab-roll" => roll = true,
             _ => {
                 println!("guide-shots [--out docs/guide/images] [--only name,name] [--full] [--list]");
                 return Ok(());
             }
         }
     }
-    let shots = if lab { lab_shots() } else { shots() };
+    let shots = if roll { roll_shots() } else if lab { lab_shots() } else { shots() };
     if list {
         for s in &shots { println!("{}.png  {}", s.name, s.what); }
         println!("togeda-settings.png  Togeda Settings on its Plug-ins tab (its own window)");
@@ -698,6 +703,21 @@ fn lab_shots() -> Vec<Shot> {
     ]
 }
 
+/// The piano roll's and Detail View's states (`--lab-roll`), on the MIDI Night Drive at 1440x900.
+fn roll_shots() -> Vec<Shot> {
+    let r = |name: &'static str, what: &'static str, steps: &'static [&'static str]| shot(name, what, None, steps).setup(midi_setup).size(1440.0, 900.0);
+    vec![
+        r("r01-chords", "Chords in the piano roll", &["do:FitProject", "click:700,420", "move:700,880"]),
+        r("r02-selected", "All notes selected", &["do:FitProject", "click:700,420", "click:900,700", "key:cmd-a", "move:700,880"]),
+        r("r03-notes-panel", "The Notes panel open beside the roll, notes selected", &["do:FitProject", "click:700,420", "click:900,700", "key:cmd-a", "click:1042,583", "move:700,880"]),
+        r("r04-tools-panel", "The Tools panel (Quantize)", &["do:FitProject", "click:700,420", "click:1089,583", "move:700,880"]),
+        r("r05-chance", "The Chance lane", &["do:FitProject", "click:700,420", "click:367,813", "move:700,880"]),
+        r("r07-short", "A short Detail View", &["do:FitProject", "click:700,420", "drag:1000,572,1000,740", "move:700,880"]),
+        r("r08-bass", "A bass line", &["do:FitProject", "click:700,300", "move:700,880"]),
+        r("r09-kick", "A kick build (drum notes)", &["do:FitProject", "click:835,200", "move:700,880"]),
+    ]
+}
+
 fn shots() -> Vec<Shot> {
     // Points in the 1440x860 window with Night Drive open: the browser 0-280, headers 280-540, lanes from 540 (a bar
     // is 48 points from bar 1 at 545), the ruler at 121; rows: Drums 148-226, Bass 230-308, Keys 312-370, Vocals
@@ -733,7 +753,7 @@ fn shots() -> Vec<Shot> {
         shot("update-bar", "The update bar", Some((0.0, 8.0)), &["update:ready"]),
         shot("app-alternatives", "The Alternatives window with Main and Claude cut", Some((508.0, 325.0)), &["do:Alternatives"]).crop(848, 416).setup(|p| p.edit("anna", |d, _| { let _ = editor_core::alternatives::create(d, "Claude cut"); })),
         shot("overview", "The overview", Some((540.0, 52.0)), &[]).crop(1800, 76),
-        shot("fades-dialog", "The Fades dialog", Some((950.0, 150.0)), &["click:900,240", "do:FadesDialog"]),
+        shot("fades-dialog", "The Fades dialog", Some((960.0, 100.0)), &["click:900,240", "do:FadesDialog"]),
         shot("quantize-audio", "Quantize Audio on the Drums", None, &["click:700,180", "do:QuantizeAudio"]),
         shot("clip-gain-steps", "Clip View's Gain with its steps", Some((280.0, 575.0)), &["click:900,240"]),
         shot("inactive-track", "An inactive Drums track", Some((0.0, 140.0)), &["click:315,158", "do:MakeInactive", "move:700,820"]),
@@ -744,7 +764,7 @@ fn shots() -> Vec<Shot> {
         shot("range", "A range over Bass and Keys", Some((0.0, 60.0)), &["drag:1000,260,1200,330"]),
         shot("process-clip", "The Clip FX column in the Clip View", None, &["click:900,240", "move:1100,700"]),
         shot("export-plugins", "Export: Plug-ins Printed or Left Out", Some((330.0, 100.0)), &["click:700,180", "do:Export", "move:700,820"]),
-        shot("aaf-export", "Export as AAF", Some((330.0, 280.0)), &["click:700,180", "do:Export", "click:663,165", "move:700,820"]),
+        shot("aaf-export", "Export as AAF", Some((330.0, 280.0)), &["click:700,180", "do:Export", "click:663,199", "move:700,820"]),
         shot("midi-map", "MIDI Map Mode: the controls tinted, the Mapping Browser in the browser's place", None, &["move:700,820"]).live(midi_map),
         shot("midi-menu", "The MIDI menu: two controllers with Use and Feedback, the Launchkey sending", Some((1006.0, 664.0)), &[]).live(midi_controllers).crop(852, 340),
         shot("clip-launcher", "The clip launcher beside the timeline", Some((280.0, 60.0)), &["do:ShowClipLauncher"]).setup(session_setup),

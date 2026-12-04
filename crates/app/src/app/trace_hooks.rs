@@ -292,29 +292,33 @@ macro_rules! every_action {
     };
 }
 
-/// The root takes a capture listener for each action: it logs the command by its action's name ("Split", "ExportAudio")
-/// and never stops it, so it is seen whether a key, a menu or a button started it.
-pub fn capture<E: InteractiveElement>(root: E) -> E {
+/// The root's one capture listener for each action (every redraw builds the window again, so this runs each frame:
+/// one listener an action, not two, and no set built per frame). First it checks the command before whoever handles
+/// it (editor_core::canrun, web main.tsx `canRun`): one that can't run now (a drag in its middle, no clip, no selected
+/// time, nothing to undo...) stops there, whether a key, the menu bar or a button sent it, and the trace logs
+/// "cmd-off". One that may run is logged by its action's name ("Split", "ExportAudio") and never stopped, so it is
+/// seen whether a key, a menu or a button started it.
+pub(super) fn hooks<E: InteractiveElement>(tl: gpui::WeakEntity<super::timeline::Timeline>, root: E) -> E {
     macro_rules! hook {
         ($($a:ident),* $(,)?) => {{
+            // An action in two table rows is hooked once: which positions are first, worked out once.
+            static FIRST: std::sync::OnceLock<Vec<bool>> = std::sync::OnceLock::new();
+            let first = FIRST.get_or_init(|| {
+                let mut seen = std::collections::HashSet::new();
+                vec![$(seen.insert(TypeId::of::<crate::commands::$a>())),*]
+            });
             let mut root = root;
-            let mut seen = std::collections::HashSet::new(); // an action in two table rows is hooked once
-            $( if seen.insert(TypeId::of::<crate::commands::$a>()) { root = root.capture_action(|_: &crate::commands::$a, _, _| trace::log("cmd", stringify!($a))); } )*
-            root
-        }};
-    }
-    every_action!(hook)
-}
-
-/// The root checks each command before whoever handles it (editor_core::canrun, web main.tsx `canRun`): one that
-/// can't run now (a drag in its middle, no clip, no selected time, nothing to undo...) stops there, whether a key,
-/// the menu bar or a button sent it. Put it before `capture`, so the trace logs only what ran.
-pub(super) fn gate<E: InteractiveElement>(root: E, tl: gpui::WeakEntity<super::timeline::Timeline>) -> E {
-    macro_rules! hook {
-        ($($a:ident),* $(,)?) => {{
-            let mut root = root;
-            let mut seen = std::collections::HashSet::new();
-            $( if seen.insert(TypeId::of::<crate::commands::$a>()) { let tl = tl.clone(); root = root.capture_action(move |_: &crate::commands::$a, _, cx| allow(TypeId::of::<crate::commands::$a>(), &tl, cx)); } )*
+            let mut i = 0;
+            $(
+                if first[i] {
+                    let tl = tl.clone();
+                    root = root.capture_action(move |_: &crate::commands::$a, _, cx| {
+                        if allow(TypeId::of::<crate::commands::$a>(), &tl, cx) { trace::log("cmd", stringify!($a)); }
+                    });
+                }
+                i += 1;
+            )*
+            let _ = i;
             root
         }};
     }
@@ -328,14 +332,16 @@ fn command_of(t: TypeId) -> Option<&'static str> {
 }
 
 /// Whether the command can run now: the timeline's state and the drags. One that can't goes no further.
-fn allow(t: std::any::TypeId, tl: &gpui::WeakEntity<super::timeline::Timeline>, cx: &mut App) {
-    let Some(name) = command_of(t) else { return };
+fn allow(t: std::any::TypeId, tl: &gpui::WeakEntity<super::timeline::Timeline>, cx: &mut App) -> bool {
+    let Some(name) = command_of(t) else { return true };
     let mut now = tl.upgrade().map(|t| t.read(cx).can_now(cx)).unwrap_or_default();
     now.dragging = crate::drags::active(cx);
     if !editor_core::canrun::can_run(name, &now) {
         trace::log("cmd-off", name);
         cx.stop_propagation();
+        return false;
     }
+    true
 }
 
 /// What a sheet is called in the trace.

@@ -138,6 +138,7 @@ pub(super) fn make_project(p: ProjectIn, window: &mut Window, cx: &mut App) -> E
             pulsing: false,
             ctx_menu: None,
             hover_clip: None,
+            fx_copies: Default::default(),
             cursor: gpui::CursorStyle::Arrow,
             hidden_mine: Default::default(),
             looped: Default::default(),
@@ -157,7 +158,7 @@ pub(super) fn make_project(p: ProjectIn, window: &mut Window, cx: &mut App) -> E
             overview_on: crate::prefs::get_bool("overview").unwrap_or(true),
             ov_drag: None,
             ov_held: None,
-            ov_strip: Default::default(), tempo_choice: crate::prefs::get_bool("tempoTrack"), tempo_sel: None, tempo_drag: None, tempo_hover: None, notes: Default::default(), film: Default::default(), dpr: 2.0, pic_win: Default::default(),
+            ov_strip: Default::default(), ov_pic: Default::default(), tempo_choice: crate::prefs::get_bool("tempoTrack"), tempo_sel: None, tempo_drag: None, tempo_hover: None, notes: Default::default(), film: Default::default(), dpr: 2.0, pic_win: Default::default(),
             lanes,
             open_in_session: false,
         }
