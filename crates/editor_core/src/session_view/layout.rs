@@ -317,7 +317,7 @@ pub enum Part {
 /// the next ones), the buttons from its bottom.
 pub const ROW: f32 = 14.0;
 pub const ROW_GAP: f32 = 2.0;
-pub const IO_ROW: f32 = 16.0; // In and Out as the toolbar's small selects (ctl-sm; Leo 2026-12-04, pin 59)
+pub const IO_ROW: f32 = 12.0; // In, Out and Ch 12 tall (Leo 2026-12-04, board pin 130 "much smaller", strip-pack "now but with this in outs"; was ctl-sm 16)
 pub const IO_H: f32 = 2.0 * IO_ROW + ROW_GAP; // Input and Output, one above the other
 pub const KNOB: f32 = 16.0; // a send's or the pan's knob
 pub const SEND_ROW: f32 = KNOB + 8.0; // a row of send knobs and their pre-fader letters
