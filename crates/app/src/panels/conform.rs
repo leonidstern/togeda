@@ -25,7 +25,7 @@ fn kind_word(k: Kind) -> &'static str {
 
 fn row(i: usize, c: &Change) -> impl IntoElement {
     div().id(("conform-row", i)).flex().gap(theme::sp(2.5)).items_start()
-        .child(div().w(theme::sp(14.)).flex_none().text_size(px(theme::T_XS)).text_color(theme::c(theme::FG_2)).child(kind_word(c.kind)))
+        .child(div().w(px(theme::P_NUM)).flex_none().text_size(px(theme::T_XS)).text_color(theme::c(theme::FG_2)).child(kind_word(c.kind)))
         .child(div().flex_1().text_size(px(theme::T_XS)).child(SharedString::from(c.text.clone())))
 }
 
@@ -47,6 +47,6 @@ impl Render for ConformSheet {
                 .child(Push::new("conform-ok", "Conform").tone(Tone::Main).on_click(cx.listener(|_, _, _, cx| cx.emit(ConformEvent::Conform)))));
         div().size_full().track_focus(&self.focus)
             .on_key_down(cx.listener(|_, ev: &KeyDownEvent, _, cx| if ev.keystroke.key == "escape" { cx.emit(ConformEvent::Close) }))
-            .child(sheet::sheet(SharedString::from(format!("Conform to {}?", r.to_label)), 560.0, body))
+            .child(sheet::sheet(SharedString::from(format!("Conform to {}?", r.to_label)), theme::P_SHEET, body))
     }
 }

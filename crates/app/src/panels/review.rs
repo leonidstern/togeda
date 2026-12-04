@@ -352,6 +352,6 @@ impl Render for ReviewSheet {
         self.stage = stage;
         div().size_full().track_focus(&self.focus)
             .on_key_down(cx.listener(|this, ev: &gpui::KeyDownEvent, _, cx| if ev.keystroke.key == "escape" { this.close(cx) }))
-            .child(sheet::sheet("Send for Review", 520.0, body))
+            .child(sheet::sheet("Send for Review", theme::P_SHEET, body))
     }
 }

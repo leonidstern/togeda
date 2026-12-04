@@ -92,6 +92,6 @@ impl Render for QuickWait {
                     .tone(Tone::Main).disabled(self.waiting).on_click(cx.listener(|this, _, _, cx| this.ready(cx)))));
         div().size_full().track_focus(&self.focus)
             .on_key_down(cx.listener(|_, ev: &gpui::KeyDownEvent, _, cx| if ev.keystroke.key == "escape" { cx.emit(QuickEvent::Done(Choice::Cancel)) }))
-            .child(sheet::sheet(title, 480.0, body))
+            .child(sheet::sheet(title, theme::P_SHEET, body))
     }
 }

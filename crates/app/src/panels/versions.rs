@@ -196,7 +196,7 @@ impl VersionsPanel {
                             "enter" => p.confirmed(cx),
                             _ => {}
                         }))
-                        .child(crate::kit::sheet::sheet(title, 400.0, body)))).with_priority(crate::kit::theme::Z_SHEET).into_any_element()
+                        .child(crate::kit::sheet::sheet(title, crate::kit::theme::P_PANEL_LG, body)))).with_priority(crate::kit::theme::Z_SHEET).into_any_element()
             }
         }
     }

@@ -79,6 +79,6 @@ impl Render for AskSheet {
                 "enter" if this.fields.is_empty() => this.submit(cx),
                 _ => {}
             }))
-            .child(sheet::sheet(SharedString::from(self.ask.title.clone()), 520.0, body))
+            .child(sheet::sheet(SharedString::from(self.ask.title.clone()), theme::P_SHEET, body))
     }
 }

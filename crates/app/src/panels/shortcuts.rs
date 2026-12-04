@@ -53,7 +53,7 @@ impl Render for ShortcutsSheet {
         let mouse = div().flex().flex_col().gap(theme::sp(1.))
             .child(div().pb(theme::sp(1.)).mb(theme::sp(1.)).border_b_1().border_color(crate::kit::line::edge_color()).font_weight(gpui::FontWeight::MEDIUM).child("Mouse"))
             .children(editor_core::shortcuts::GESTURES.iter().map(|(what, how)| div().flex().items_baseline().gap(theme::sp(3.))
-                .child(div().w(theme::sp(70.)).flex_none().child(what.to_string()))
+                .child(div().w(px(theme::P_PANEL)).flex_none().child(what.to_string()))
                 .child(div().flex_1().min_w_0().text_color(theme::c(theme::FG_2)).child(mac_symbols(how)))));
         let body = div().flex().flex_col().gap(theme::sp(3.))
             .child(div().flex().items_center().gap(theme::sp(3.)).child(div().text_color(theme::c(theme::FG_2)).child("Key set")).child(sets)
@@ -65,7 +65,7 @@ impl Render for ShortcutsSheet {
             .child(div().flex().justify_end().child(Push::new("shortcuts-done", "Done").tone(Tone::Main).on_click(cx.listener(|_, _, _, cx| cx.emit(ShortcutsEvent::Close)))));
         div().size_full().track_focus(&self.focus)
             .on_key_down(cx.listener(|_, ev: &KeyDownEvent, _, cx| if ev.keystroke.key == "escape" { cx.emit(ShortcutsEvent::Close) }))
-            .child(sheet::sheet("Keyboard Shortcuts", 980.0, body))
+            .child(sheet::sheet("Keyboard Shortcuts", theme::P_SHEET_LG, body))
     }
 }
 

@@ -84,7 +84,9 @@
   /* One control's own sizes (S7, S9, S12, Leo 2026-12-04), px. GPUI:
      theme::P_*. Panels on four steps, smaller (Leo 2026-12-04, "panels can be
      smaller", "do recs"): 240, 280, 340, 440; the browser and side panels are
-     panel. */
+     panel. Sheets on three widths (Leo 2026-12-04, "do recs"): a confirmation
+     is panel-lg 340, a sheet 440, a big one (Export, Keyboard Shortcuts)
+     sheet-lg 780. */
   --size-knob: 26px;
   --size-knob-lg: 32px;
   --size-knob-box: 28px;
@@ -95,6 +97,7 @@
   --size-panel: 280px;
   --size-panel-lg: 340px;
   --size-sheet: 440px;
+  --size-sheet-lg: 780px;
   --size-label: 64px;
   --size-label-lg: 112px;
   --size-field: 84px;

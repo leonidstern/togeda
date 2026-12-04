@@ -475,6 +475,8 @@ pub const SPACE_PAD_PANEL: f32 = 10.0;
 
 // One control's own sizes (S7, S9, S12, Leo 2026-12-04), px. GPUI: theme::P_*. Panels on four steps, smaller (Leo
 // 2026-12-04, "panels can be smaller", "do recs"): 240, 280, 340, 440; the browser and side panels are panel.
+// Sheets on three widths (Leo 2026-12-04, "do recs"): a confirmation is panel-lg 340, a sheet 440, a big one
+// (Export, Keyboard Shortcuts) sheet-lg 780.
 pub const P_KNOB: f32 = 26.0;
 pub const P_KNOB_LG: f32 = 32.0;
 pub const P_KNOB_BOX: f32 = 28.0;
@@ -485,6 +487,7 @@ pub const P_PANEL_SM: f32 = 240.0;
 pub const P_PANEL: f32 = 280.0;
 pub const P_PANEL_LG: f32 = 340.0;
 pub const P_SHEET: f32 = 440.0;
+pub const P_SHEET_LG: f32 = 780.0;
 pub const P_LABEL: f32 = 64.0;
 pub const P_LABEL_LG: f32 = 112.0;
 pub const P_FIELD: f32 = 84.0;

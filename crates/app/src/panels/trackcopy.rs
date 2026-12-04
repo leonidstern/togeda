@@ -73,7 +73,7 @@ impl Render for TrackPickSheet {
         let label = if self.busy { "Working…".to_string() } else if n == 0 { format!("{verb} Tracks") } else { format!("{verb} {n} {word}") };
         div().size_full().track_focus(&self.focus)
             .on_key_down(cx.listener(|_, ev: &gpui::KeyDownEvent, _, cx| if ev.keystroke.key == "escape" { cx.emit(PickEvent::Cancel) }))
-            .child(sheet::sheet(title, 420.0,
+            .child(sheet::sheet(title, theme::P_SHEET,
                 div().flex().flex_col().gap(theme::sp(2.5))
                     .child(list.scroll_bar("pick-rows"))
                     .when(!back, |d| d.child(sheet::field_row("Place", 40.0, place, None)))
@@ -135,7 +135,7 @@ impl Render for SaveSheet {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let n = self.plan.tracks.len();
         let view = cx.entity().downgrade();
-        sheet::sheet(format!("New Project from {n} {}", if n == 1 { "Track" } else { "Tracks" }), 420.0,
+        sheet::sheet(format!("New Project from {n} {}", if n == 1 { "Track" } else { "Tracks" }), theme::P_SHEET,
             div().flex().flex_col().gap(theme::sp(2.5))
                 .child(sheet::field_row_to("Name", 48.0, &self.name, div().flex_1().child(self.name.clone()), None, cx))
                 .when_some(self.range_text.clone(), |d, t| d.child(Checkbox::new("only-range", format!("Only {t} (the selection)"), self.only_range).on_toggle(move |on, _, cx| {

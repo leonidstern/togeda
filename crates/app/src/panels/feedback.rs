@@ -208,7 +208,7 @@ impl Render for FeedbackSheet {
             .child(buttons);
         div().size_full().track_focus(&self.focus)
             .on_key_down(cx.listener(|_, ev: &gpui::KeyDownEvent, _, cx| if ev.keystroke.key == "escape" { cx.emit(FeedbackEvent::Close) }))
-            .child(sheet::sheet("Send Feedback", 480.0, body))
+            .child(sheet::sheet("Send Feedback", theme::P_SHEET, body))
     }
 }
 

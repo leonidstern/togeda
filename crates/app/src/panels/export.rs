@@ -446,7 +446,7 @@ fn video_card(song: &Song, o: &ExportOpts, range: Option<(f64, f64)>) -> gpui::D
     }
     let mut grid = div().flex().flex_col().gap(theme::sp(1.)).px(theme::sp(2.)).py(theme::sp(1.5)).mt(theme::sp(0.5)).rounded(px(theme::R1)).bg(theme::c(theme::FILL_1)).text_size(px(theme::T_XS)); // P-g: a fill-1 row as the files'
     for (k, v) in rows {
-        grid = grid.child(div().flex().gap(theme::sp(2.)).child(div().w(theme::sp(16.)).flex_none().text_color(theme::c(theme::FG_2)).child(k)).child(div().flex_1().min_w_0().child(v)));
+        grid = grid.child(div().flex().gap(theme::sp(2.)).child(div().w(px(theme::P_LABEL)).flex_none().text_color(theme::c(theme::FG_2)).child(k)).child(div().flex_1().min_w_0().child(v)));
     }
     grid
 }
@@ -508,8 +508,8 @@ impl Render for ExportSheet {
             left = left.child(sheet::field_row("Range", lw, seg, (o.range != Range::Bars).then_some(line.clone())));
             if o.range == Range::Bars {
                 left = left.child(div().pl(px(lw + 10.)).flex().items_center().gap(theme::sp(1.5)).text_size(px(theme::T_XS)).text_color(theme::c(theme::FG_2))
-                    .child("Bars").child(div().w(theme::sp(14.)).child(self.bar_fields.0.clone()))
-                    .child("to").child(div().w(theme::sp(14.)).child(self.bar_fields.1.clone()))
+                    .child("Bars").child(div().w(px(theme::P_NUM)).child(self.bar_fields.0.clone()))
+                    .child("to").child(div().w(px(theme::P_NUM)).child(self.bar_fields.1.clone()))
                     .child(line));
             }
             if fx && !video {
@@ -661,7 +661,7 @@ impl Render for ExportSheet {
         let n_files = if stems { picked + 1 } else { 1 } + usize::from(o.m4a && !as_file && !video);
         let _ = share_range;
         let can_go = !(stems && o.tracks.is_empty()) && blocked.is_none();
-        sheet::sheet("Export", 780.0,
+        sheet::sheet("Export", theme::P_SHEET_LG,
             div().flex().flex_col().gap(theme::sp(3.))
                 .child(div().flex().gap(theme::sp(3.5)).child(left).child(right))
                 .child(
@@ -733,12 +733,12 @@ impl Render for ExportStatus {
                     .when(float, |d| d.child(Push::new("float", "Export as 32-bit Float").tone(Tone::Main).on_click(cx.listener(|_, _, _, cx| cx.emit(StatusEvent::Float)))))),
             Status::Measured(rows) => div().flex().flex_col().gap(theme::sp(2.5))
                 .child(div().flex().flex_col().gap(theme::sp(1.)).children(rows.into_iter().map(|(k, v)| div().flex().gap(theme::sp(3.))
-                    .child(div().w(theme::sp(28.)).flex_none().text_color(theme::c(theme::FG_2)).child(k)).child(v))))
+                    .child(div().w(px(theme::P_LABEL_LG)).flex_none().text_color(theme::c(theme::FG_2)).child(k)).child(v))))
                 .child(foot.child(Push::new("done", "Done").tone(Tone::Main).on_click(cx.listener(|_, _, _, cx| cx.emit(StatusEvent::Close))))),
             Status::Video { line, rows, verdict, over, token } => div().flex().flex_col().gap(theme::sp(2.5))
                 .child(div().child(line))
                 .child(div().flex().flex_col().gap(theme::sp(1.)).children(rows.into_iter().map(|(k, v)| div().flex().gap(theme::sp(3.))
-                    .child(div().w(theme::sp(28.)).flex_none().text_color(theme::c(theme::FG_2)).child(k)).child(v))))
+                    .child(div().w(px(theme::P_LABEL_LG)).flex_none().text_color(theme::c(theme::FG_2)).child(k)).child(v))))
                 .when_some(verdict, |d, v| d.child(div().text_color(theme::c(if over.is_some() { theme::WARNING } else { theme::FG_2 })).child(v)))
                 .child(foot.flex_wrap()
                     .when_some(over, |d, x| d.child(Push::new("target", format!("Turn Down {x:.1} dB and Export Again")).on_click(cx.listener(|_, _, _, cx| cx.emit(StatusEvent::TurnDown)))))
@@ -761,7 +761,7 @@ impl Render for ExportStatus {
             .on_key_down(cx.listener(|this, ev: &gpui::KeyDownEvent, _, cx| if ev.keystroke.key == "escape" {
                 cx.emit(if matches!(this.status, Status::Running(_)) { StatusEvent::Cancel } else { StatusEvent::Close })
             }))
-            .child(sheet::sheet(title, 440.0, body))
+            .child(sheet::sheet(title, theme::P_SHEET, body))
     }
 }
 

@@ -120,6 +120,6 @@ impl Render for AltSheet {
                 "enter" if matches!(this.shape, Shape::Ask { .. }) => this.go(cx),
                 _ => {}
             }))
-            .child(sheet::sheet(title, 420.0, body))
+            .child(sheet::sheet(title, theme::P_PANEL_LG, body))
     }
 }

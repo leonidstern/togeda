@@ -76,7 +76,7 @@ impl Render for SettingsSheet {
             }
         });
         let lw = 110.0;
-        sheet::sheet("Start Timecode", 400.0,
+        sheet::sheet("Start Timecode", theme::P_PANEL_LG,
             div().flex().flex_col().gap(theme::sp(2.5))
                 // Read only (the picture sets it, or a view-only project): words, not a field that takes typing Done drops.
                 .child(if self.read_only {

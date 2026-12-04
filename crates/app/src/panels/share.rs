@@ -525,6 +525,6 @@ impl Render for ShareSheet {
         self.stage = stage;
         div().size_full().track_focus(&self.focus)
             .on_key_down(cx.listener(|_, ev: &gpui::KeyDownEvent, _, cx| if ev.keystroke.key == "escape" { cx.emit(ShareEvent::Close) }))
-            .child(sheet::sheet(format!("Share “{name}”"), 480.0, body))
+            .child(sheet::sheet(format!("Share “{name}”"), theme::P_SHEET, body))
     }
 }
