@@ -489,7 +489,7 @@ impl Render for PictureView {
             .items_center()
             .gap_x(theme::sp(2.))
             .gap_y(theme::sp(1.))
-            .min_h(theme::sp(6.5))
+            .min_h(theme::sp(6.))
             .px(theme::sp(2.))
             .py(theme::sp(0.5))
             .bg(theme::c(if docked { theme::FILL_2_SOLID } else { theme::FLOAT }))

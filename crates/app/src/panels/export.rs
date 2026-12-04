@@ -600,7 +600,7 @@ impl Render for ExportSheet {
             let sel = selected_track.clone();
             files = files
                 .child(
-                    div().flex().items_center().justify_between().h(theme::sp(6.5)).px(theme::sp(2.)).text_size(px(theme::T_XS)).text_color(theme::c(theme::FG_2))
+                    div().flex().items_center().justify_between().h(theme::sp(6.)).px(theme::sp(2.)).text_size(px(theme::T_XS)).text_color(theme::c(theme::FG_2))
                         .child(format!("{picked} of {} tracks", all.len()))
                         .child(div().flex().gap(theme::sp(1.))
                             .child(Push::new("all", "All").text().on_click({ let ids = ids.clone(); move |_, _, cx| { let ids = ids.clone(); v1.update(cx, |t, cx| t.set(|o| o.tracks = ids, cx)).ok(); } }))
@@ -663,7 +663,7 @@ impl Render for ExportSheet {
         let can_go = !(stems && o.tracks.is_empty()) && blocked.is_none();
         sheet::sheet("Export", theme::P_SHEET_LG,
             div().flex().flex_col().gap(theme::sp(3.))
-                .child(div().flex().gap(theme::sp(3.5)).child(left).child(right))
+                .child(div().flex().gap(theme::sp(3.)).child(left).child(right))
                 .child(
                     div().flex().items_center().gap(theme::sp(2.))
                         .child(div().flex_1())

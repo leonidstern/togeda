@@ -578,7 +578,7 @@ impl Timeline {
                     // VoiceOver reads it as it comes without moving the focus: a status, an error as an alert.
                     gpui::div().id("toast").role(if err { gpui::Role::Alert } else { gpui::Role::Status }).aria_label(text.clone())
                         .on_hover(cx.listener(|t, over: &bool, _, _| t.tb.toast_over = *over))
-                        .max_w(px(560.)).flex().items_center().gap(theme::sp(3.)).px(theme::sp(3.5)).py(theme::sp(2.)) // ds-ok: the web toast is at most 560 px
+                        .max_w(px(560.)).flex().items_center().gap(theme::sp(3.)).px(theme::sp(3.)).py(theme::sp(2.)) // ds-ok: the web toast is at most 560 px
                         .rounded(px(theme::R2)).bg(theme::c(theme::FILL_2_SOLID)).border_1().border_color(if err { theme::c(theme::DANGER) } else { crate::kit::line::clear() })
                         .shadow(theme::shadow_pop()).text_size(px(theme::T_XS)).text_color(theme::c(theme::FG)).occlude()
                         .when(err, |d| d.child(gpui::div().flex_none().size(theme::sp(2.)).rounded_full().bg(theme::c(theme::DANGER))))

@@ -283,7 +283,8 @@ follow, add one line here in the same PR.
   piano-roll notes), 10, 11 and 13 (12 became 11, 15 became 13; sm/title/display are the web pages' only, ds-check);
   panels are 240, 280, 340, 440 (the browser and side panels 280), and floating panels measure their own height.
   Sheets (Leo 2026-12-04, "do recs" round 3): three widths, a confirmation panel-lg 340, a sheet 440, Export and Keyboard
-  Shortcuts sheet-lg 780; columns sized by spacing steps use the part token that matches.
+  Shortcuts sheet-lg 780; columns sized by spacing steps use the part token that matches. Spacing stays on the 2 px grid (no
+  sp(0.25/3.5/6.5); Leo "looks good" on the spacing page).
 - Compact controls as in Live (Leo 2026-12-03, "shrink inputs like live", Live size on the card): fields, buttons,
   pickers and segments are 20 px (ctl; ctl-sm 16, ctl-xs 14) with 11 px words (small ones 10), set in design/tokens.json;
   the Clip View's labels and units match them.
