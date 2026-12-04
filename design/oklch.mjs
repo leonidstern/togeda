@@ -58,4 +58,7 @@ export function fromHex(h) {
   return s;
 }
 
+/** Whether an oklch() string is inside sRGB. */
+export const inSrgb = (s) => inGamut(linSrgb(parse(s)).map(encode));
+
 export { isOk };

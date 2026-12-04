@@ -28,8 +28,8 @@ use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 use std::sync::{Arc, Mutex};
 
-const FLAG_W: f32 = 8.0;
-const FLAG_H: f32 = 10.0;
+const FLAG_W: f32 = crate::kit::theme::P_FLAG_W;
+const FLAG_H: f32 = crate::kit::theme::P_FLAG_H;
 const COL_STEP: f32 = 2.0;
 
 /// A marker being dragged: its index, the beat it had and where the pointer started (pane px).
@@ -685,15 +685,15 @@ fn paint(f: &Frame, b: Bounds<Pixels>, window: &mut Window, cx: &mut gpui::App) 
     let g = whole.within(f.view);
     let map = WarpMap::new(if f.warped { &f.wm } else { none }, wb, f.rate);
     let col = theme::c(f.color);
-    let ink = theme::c(theme::PAGE);
+    let ink = theme::c(theme::LABEL);
     // The ruler: bar numbers, then the clip in its color below (the web's look D), as the old Clip View drew it.
     quad(window, 0.0, 0.0, w, RULER, theme::c(theme::FILL_2));
-    quad(window, 0.0, RULER - 1.0, w, 1.0, theme::c(theme::EDGE));
+    quad(window, 0.0, RULER - 1.0, w, 1.0, theme::c(theme::LINE_EDGE));
     // The ticks on show: the clip's, or the zoomed part of it.
     let tick = |b: f64| f.clip.span.s + (b - whole.b0) / whole.beats * (f.clip.end_tick - f.clip.span.s);
     let marks = f.tempo.as_ref().map(|m| wv::bar_marks(m, tick(g.b0), tick(g.b0 + g.beats), w, 40.0)).unwrap_or_default();
     for (x, bar) in marks {
-        quad(window, x.round(), 0.0, 1.0, RULER, theme::c(theme::FILL_3));
+        quad(window, x.round(), 0.0, 1.0, RULER, theme::c(theme::RULER_TICK));
         toggle::text(window, cx, &bar.to_string(), ox + x.round() + 4.0, oy + 5.0, theme::T_XS, theme::c(theme::FG_2), TextAlign::Left, false);
     }
     let (top, bottom) = (RULER + 4.0, h - 4.0);
@@ -703,7 +703,7 @@ fn paint(f: &Frame, b: Bounds<Pixels>, window: &mut Window, cx: &mut gpui::App) 
     if g.ppb() >= 12.0 {
         let mut beat = g.b0.ceil();
         while g.x_of_beat(beat) < w {
-            quad(window, g.x_of_beat(beat), RULER, 1.0, h - RULER, theme::ca(theme::WHITE, 0.05));
+            quad(window, g.x_of_beat(beat), RULER, 1.0, h - RULER, crate::kit::line::Grid::Well.color());
             beat += 1.0;
         }
     }
@@ -755,7 +755,7 @@ fn paint(f: &Frame, b: Bounds<Pixels>, window: &mut Window, cx: &mut gpui::App) 
             }
         }
         // Peaks still loading (or no audio): the clip's color as it is, with the words, as the web drew it.
-        None => toggle::text(window, cx, if f.clip.blob.is_some() { "Loading audio…" } else { "No audio" }, ox + w * 0.5, oy + mid - 6.0, theme::T_SM, theme::c(theme::FG_2), TextAlign::Center, false),
+        None => toggle::text(window, cx, if f.clip.blob.is_some() { "Loading audio…" } else { "No audio" }, ox + w * 0.5, oy + mid - 6.0, theme::T_XS, theme::c(theme::FG_2), TextAlign::Center, false),
     }
     drop(peaks);
     // Fades: the part a fade quiets shaded, its curve as a line, handles on the top corners, a diamond in the middle.
@@ -835,7 +835,7 @@ fn paint(f: &Frame, b: Bounds<Pixels>, window: &mut Window, cx: &mut gpui::App) 
     // Detected hits, faint ticks along the top (the web's grey ticks): where a double-click snaps a new marker.
     for &hf in f.hits.iter().filter(|h| **h >= f.clip.span.o && **h < f.clip.span.o + f.clip.span.n) {
         let x = g.x_of_frame(&map, hf).round();
-        if (0.0..w).contains(&x) { quad(window, x, RULER, 1.0, 6.0, theme::c(theme::FG_3)); }
+        if (0.0..w).contains(&x) { quad(window, x, RULER, 1.0, 6.0, theme::c(theme::RULER_TICK)); }
     }
     // Markers: a line down and a small handle on top, the yellow of problems and warnings, bright when picked.
     for m in &f.wm {
@@ -871,7 +871,7 @@ impl Render for WavePane {
             .relative()
             .bg(theme::c(theme::SUNK))
             .border_l_1()
-            .border_color(theme::c(theme::FILL_2));
+            .border_color(crate::kit::line::outline());
         let Some(c) = self.ctx(cx) else { return base.into_any_element() };
         let warped = is_warped(&c.clip);
         let hits = self.hits_of(&c.clip);

@@ -89,13 +89,13 @@ pub fn button_said(id: impl Into<gpui::ElementId>, icon: Icon, name: &'static st
         .rounded(px(theme::R2))
         .when(on, |d| d.bg(theme::c(theme::FILL_4)))
         .when(danger, |d| d.bg(theme::c(theme::DANGER)))
-        .hover(|s| s.bg(theme::ca(theme::WHITE, 0.06)))
-        .child(glyph(icon, 16).text_color(color))
+        .hover(|s| s.bg(theme::c(theme::HOVER)))
+        .child(glyph(icon, crate::kit::theme::ICON).text_color(color))
 }
 
 /// The web's `Seg`: a fill-2 track with its items 2 px apart and 2 px inside (h-ctl outside with 24 px items).
 pub fn seg(id: impl Into<gpui::ElementId>) -> Stateful<Div> {
-    div().id(id).flex_none().flex().items_center().p(px(2.)).gap(px(2.)).rounded(px(theme::R2)).bg(theme::c(theme::FILL_2))
+    div().id(id).flex_none().flex().items_center().p(px(theme::SPACE_INLINE)).gap(px(theme::SPACE_INLINE)).rounded(px(theme::R2)).bg(theme::c(theme::FILL_2))
 }
 
 /// One icon button in a `seg` (web `segBtn`: w-9 h-6, 1 px corners, text color fg): `bg` is its fill while on
@@ -114,6 +114,6 @@ pub fn seg_button_said(id: impl Into<gpui::ElementId>, icon: Icon, name: &'stati
         .w(theme::sp(9.)).h(theme::sp(6.))
         .rounded(px(theme::R1))
         .when_some(on, |d, bg| d.bg(theme::c(bg)))
-        .when(on.is_none(), |d| d.hover(|s| s.bg(theme::ca(theme::WHITE, 0.06))))
-        .child(glyph(icon, 16).text_color(theme::c(color)))
+        .when(on.is_none(), |d| d.hover(|s| s.bg(theme::c(theme::HOVER))))
+        .child(glyph(icon, crate::kit::theme::ICON).text_color(theme::c(color)))
 }

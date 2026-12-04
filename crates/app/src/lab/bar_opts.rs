@@ -6,7 +6,7 @@ use crate::kit::{icon::{self, Icon}, theme};
 use gpui::{AnyElement, Context, Div, IntoElement, ParentElement, Styled, Window, canvas, div, fill, point, px, size, prelude::FluentBuilder};
 
 fn well() -> Div { div().flex().items_center().h(px(theme::H_CTL)).px(theme::sp(3.)).gap(theme::sp(3.)).rounded(px(theme::R2)).bg(theme::ca(theme::EDGE, 0.5)) }
-fn big(s: &str) -> Div { div().text_size(px(theme::T_TITLE)).text_color(theme::c(theme::FG)).child(s.to_string()) }
+fn big(s: &str) -> Div { div().text_size(px(theme::T_BASE)).text_color(theme::c(theme::FG)).child(s.to_string()) }
 fn small(s: &str) -> Div { div().text_size(px(theme::T_XS)).text_color(theme::c(theme::FG_3)).child(s.to_string()) }
 fn mid(s: &str) -> Div { div().text_size(px(theme::T_BASE)).text_color(theme::c(theme::FG)).child(s.to_string()) }
 fn sep() -> Div { div().w(px(theme::LINE_W)).h(px(theme::H_CTL_XS)).bg(theme::c(theme::FILL_3)) }
@@ -74,7 +74,7 @@ fn loop_glyph(k: LoopIcon, ink: theme::Col) -> AnyElement {
     }).size(theme::sp(5.)).flex_none().into_any_element()
 }
 
-fn chip(s: &str) -> Div { div().flex().items_center().gap(theme::sp(1.)).h(px(theme::H_CTL_SM)).px(theme::sp(2.)).rounded(px(theme::R2)).bg(theme::c(theme::FILL_2)).text_size(px(theme::T_SM)).text_color(theme::c(theme::FG)).child(s.to_string()) }
+fn chip(s: &str) -> Div { div().flex().items_center().gap(theme::sp(1.)).h(px(theme::H_CTL_SM)).px(theme::sp(2.)).rounded(px(theme::R2)).bg(theme::c(theme::FILL_2)).text_size(px(theme::T_XS)).text_color(theme::c(theme::FG)).child(s.to_string()) }
 
 pub fn toolbar_options(lab: &mut Lab, _: &mut Window, _: &mut Context<Lab>) -> AnyElement {
     let mut d = div().flex().flex_col();
@@ -82,14 +82,14 @@ pub fn toolbar_options(lab: &mut Lab, _: &mut Window, _: &mut Context<Lab>) -> A
     d = d.child(row(lab, "Displays", "D2 · Logic: each value with its name under it", well().h(px(theme::H_BAR)).child(labeled("1.1.1", "Bar")).child(sep()).child(labeled("120", "Tempo")).child(sep()).child(labeled("4 / 4", "Time")).child(sep()).child(labeled("C min", "Key"))));
     d = d.child(row(lab, "Displays", "D3 · Pro Tools: Main and Sub counters, bars over timecode", well().h(px(theme::H_BAR)).child(div().flex().flex_col().child(big("1.1.1")).child(small("01:00:00:00"))).child(sep()).child(mid("120")).child(small("BPM")).child(sep()).child(mid("4 / 4"))));
     d = d.child(row(lab, "Displays", "D4 · Live: no well, small fields side by side", div().flex().items_center().gap(theme::sp(2.)).child(chip("120.00")).child(chip("4 / 4")).child(div().w(theme::sp(4.))).child(chip("1. 1. 1"))));
-    d = d.child(row(lab, "Displays", "D5 · picture projects: bars, timecode and frame rate in one well", well().child(big("1.1.1")).child(sep()).child(div().text_size(px(theme::T_TITLE)).text_color(theme::c(theme::WARNING)).child("01:00:00:00")).child(small("23.976")).child(sep()).child(mid("120")).child(small("BPM")).child(sep()).child(mid("4 / 4"))));
+    d = d.child(row(lab, "Displays", "D5 · picture projects: bars, timecode and frame rate in one well", well().child(big("1.1.1")).child(sep()).child(div().text_size(px(theme::T_BASE)).text_color(theme::c(theme::WARNING)).child("01:00:00:00")).child(small("23.976")).child(sep()).child(mid("120")).child(small("BPM")).child(sep()).child(mid("4 / 4"))));
     d = d.child(row(lab, "Displays", "D6 · quiet: the counter alone large, tempo and signature small after it", well().child(big("1.1.1")).child(small("120 BPM · 4/4"))));
 
     let header_row = |auto: AnyElement| div().flex().items_center().gap(theme::sp(1.)).child(chip("+ Audio")).child(chip("+ MIDI")).child(auto).child(small("5 tracks"));
     let mut a = div().flex().flex_col();
     a = a.child(row(lab, "Automation", "A1 · now: the word, above the headers", header_row(chip("Automation").into_any_element())));
     a = a.child(row(lab, "Automation", "A2 · the icon alone (the info bar names it)", header_row(div().flex().items_center().justify_center().w(px(theme::H_CTL_SM + 6.0)).h(px(theme::H_CTL_SM)).rounded(px(theme::R2)).bg(theme::c(theme::FILL_2)).child(auto_glyph()).into_any_element())));
-    a = a.child(row(lab, "Automation", "A3 · icon and word", header_row(div().flex().items_center().gap(theme::sp(1.)).h(px(theme::H_CTL_SM)).px(theme::sp(2.)).rounded(px(theme::R2)).bg(theme::c(theme::FILL_2)).child(auto_glyph()).child(div().text_size(px(theme::T_SM)).text_color(theme::c(theme::FG)).child("Automation")).into_any_element())));
+    a = a.child(row(lab, "Automation", "A3 · icon and word", header_row(div().flex().items_center().gap(theme::sp(1.)).h(px(theme::H_CTL_SM)).px(theme::sp(2.)).rounded(px(theme::R2)).bg(theme::c(theme::FILL_2)).child(auto_glyph()).child(div().text_size(px(theme::T_XS)).text_color(theme::c(theme::FG)).child("Automation")).into_any_element())));
     a = a.child(row(lab, "Automation", "A4 · lit while lanes show (on)", header_row(div().flex().items_center().justify_center().w(px(theme::H_CTL_SM + 6.0)).h(px(theme::H_CTL_SM)).rounded(px(theme::R2)).bg(theme::c(theme::FILL_4)).child(auto_glyph()).into_any_element())));
     a = a.child(row(lab, "Automation", "A5 · in the info bar's icon row, beside Audio and MIDI", div().flex().items_center().gap(theme::sp(2.)).h(px(theme::H_CTL_SM)).px(theme::sp(2.)).bg(theme::c(theme::FILL_1_SOLID))
         .child(small("Saved")).child(icon::glyph(Icon::Gauge, 16).text_color(theme::c(theme::FG_2))).child(icon::glyph(Icon::Midi, 16).text_color(theme::c(theme::FG_2))).child(auto_glyph()).child(icon::glyph(Icon::Keyboard, 16).text_color(theme::c(theme::FG_2)))));
@@ -97,7 +97,7 @@ pub fn toolbar_options(lab: &mut Lab, _: &mut Window, _: &mut Context<Lab>) -> A
     // it better"): the same parts, heights and groups changed.
     let seg = |_id: &str| div().flex().flex_none().items_center().p(theme::sp(0.5)).gap(theme::sp(0.5)).rounded(px(theme::R2)).bg(theme::c(theme::FILL_2));
     let item = |s: &str, w: f32| div().flex().items_center().justify_center().w(px(w)).h(theme::sp(6.)).rounded(px(theme::R1)).text_size(px(theme::T_BASE)).text_color(theme::c(theme::FG)).child(s.to_string());
-    let field = |s: &str, h: f32| div().flex().items_center().h(px(h)).px(theme::sp(2.)).rounded(px(theme::R2)).bg(theme::c(theme::FILL_2)).text_size(px(theme::T_SM)).text_color(theme::c(theme::FG)).child(s.to_string());
+    let field = |s: &str, h: f32| div().flex().items_center().h(px(h)).px(theme::sp(2.)).rounded(px(theme::R2)).bg(theme::c(theme::FILL_2)).text_size(px(theme::T_XS)).text_color(theme::c(theme::FG)).child(s.to_string());
     let transport = || seg("tr").child(item("▶", 36.0)).child(item("■", 36.0)).child(div().text_color(theme::c(theme::DANGER)).child(item("●", 36.0)));
     let looping = || seg("lp").child(item("1.1.1", 56.0)).child(item("⟳", 36.0)).child(item("4.0.0", 56.0));
     let gap = |n: f32| div().w(theme::sp(n)).flex_none();
@@ -140,7 +140,7 @@ pub fn toolbar_options(lab: &mut Lab, _: &mut Window, _: &mut Context<Lab>) -> A
     l = l.child(row(lab, "Loop icon", "L3 · one closed loop with an arrow (Logic's Cycle)", lp(&|c| loop_glyph(LoopIcon::Cycle, c))));
     l = l.child(row(lab, "Loop icon", "L4 · two arrows round a circle", lp(&|c| loop_glyph(LoopIcon::Circle, c))));
     l = l.child(row(lab, "Loop icon", "L5 · the ruler's loop brace", lp(&|c| loop_glyph(LoopIcon::Brace, c))));
-    l = l.child(row(lab, "Loop icon", "L6 · the word Loop", lp(&|c| div().text_size(px(theme::T_SM)).text_color(theme::c(c)).child("Loop").into_any_element())));
+    l = l.child(row(lab, "Loop icon", "L6 · the word Loop", lp(&|c| div().text_size(px(theme::T_XS)).text_color(theme::c(c)).child("Loop").into_any_element())));
     div().flex().flex_col()
         .child(section("The loop button's icon", l))
         .child(section("The toolbar's middle, lined up", m))

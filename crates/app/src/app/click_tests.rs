@@ -387,3 +387,16 @@ fn a_tracks_chat_button_over_notes_shows_the_chat(cx: &mut TestAppContext) {
     press(cx);
     assert!(shell.read_with(cx, |s, cx| s.chat_showing(cx)), "the track's button brings the Chat back over Notes");
 }
+
+#[gpui::test]
+fn sizing_a_track_lays_the_rows_out_again_without_copying_the_clips(cx: &mut TestAppContext) {
+    let (t, _doc, cx, _dir) = open(cx);
+    let (id, _, _) = first_head(&t, cx);
+    let before = t.read_with(cx, |t, _| (t.data.project.clone(), t.data.offsets.clone(), t.data.rows.track_h_of(0)));
+    // Option+wheel with Live's keys, as a trackpad sends it: many events (120 fps rec 1 of the burst test).
+    t.update(cx, |t, cx| for _ in 0..5 { editor_core::track_layout::set_heights(std::slice::from_ref(&id), Some(120.0), false); t.relayout(cx); });
+    let (same_project, same_offsets, h) = t.read_with(cx, |t, _| (std::sync::Arc::ptr_eq(&t.data.project, &before.0), std::sync::Arc::ptr_eq(&t.data.offsets, &before.1), t.data.rows.track_h_of(0)));
+    editor_core::track_layout::set_heights(std::slice::from_ref(&id), None, false);
+    assert!(same_project && same_offsets, "the project and clip offsets are shared, not copied");
+    assert!(h > before.2, "the track is taller: {} -> {h}", before.2);
+}

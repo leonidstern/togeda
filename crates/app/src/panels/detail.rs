@@ -131,7 +131,7 @@ impl DetailBar {
 
 fn dot(c: u32) -> impl IntoElement { div().size(theme::sp(2.)).flex_none().rounded(px(theme::R1)).bg(theme::c(c)) }
 fn words(s: impl Into<SharedString>) -> gpui::Div {
-    div().text_size(px(theme::T_SM)).text_color(theme::c(theme::FG_2)).child(s.into())
+    div().text_size(px(theme::T_XS)).text_color(theme::c(theme::FG_2)).child(s.into())
 }
 
 /// The bar's two ends (roll pick 1): the Clip | Track switch, the color square and the name at its start; Mute,
@@ -217,7 +217,7 @@ impl Render for DetailBar {
             // Lighter panels P-a (Leo 2026-12-03): the line under the bar debossed; its top stays solid (D-picks).
             .bg(theme::c(theme::FILL_2)).border_t_1().border_b_1().border_color(groove::clear())
             .child(groove::edges(&[groove::Side::Bottom], Some(groove::Side::Top)))
-            .text_size(px(theme::T_SM)).flex_wrap()
+            .text_size(px(theme::T_XS)).flex_wrap()
             .child(left).child(right)
     }
 }

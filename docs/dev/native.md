@@ -98,7 +98,12 @@ In the editor (`crates/app/src/picture.rs`, `picture_mount.rs`), as the guide's 
   rate and size, Starts, the last play's late frames, the 2-pop line, Guide or + Guide Audio; Show and Lock over this
   person's offset and the Sync box) and a filmstrip from the picture's first frame, tiles as wide as the picture is at
   the strip's height. The strip has its own reader (`filmstrip.rs`, a thread of its own: tiles at their size in device
-  pixels, 16 M pixels kept, least recently drawn go first), never the window's. A click on the strip shows that frame
+  pixels, 16 M pixels kept, least recently drawn go first), never the window's. On each change of the tiles the
+  timeline asks for the shown ones middle first, then one zoom step in and out and a screen each side to read while
+  idle; what neither list holds is forgotten, so a zoom never waits on the zoom before's tiles. A tile without its
+  picture yet borrows the nearest made one at its place. On a Mac a tile comes from AVAssetImageGenerator at its size,
+  the keyframe nearest within half a tile (`FrameSource::thumb_at`, av_shim.m `tv_thumb`): about 12 ms on any file,
+  against 26 to 200 ms for a full frame and a shrink (Leo 2026-12-04, recs 1-5 on the filmstrip zoom page). A click on the strip shows that frame
   (snapped); a right-click anywhere on the row opens the track's menu. The picture's timecode runs along the ruler's
   play strip (`ruler_tc`).
 - **The picture window** (`picture.rs`, `app/timeline_picture_win.rs`; web PictureWindow and PictureDock) floats over
@@ -680,3 +685,22 @@ menus read the selected clips shared (`verb_clips_shared`), a selection is looke
 so the first Tab finds its text shaped and glyphs made. `scenarios/ui-speed.test` checks the counts (`fx_plans`,
 `overview_pictures`, `session_built` in the glance). Under shots, background tasks run on the window's thread (the
 test scheduler), so a first click that starts `audio_missing`'s hashing, or a drag's save, times them too.
+
+For 120 fps (Leo 2026-12-04, "do recs" on the 120 fps check): each clip's waveform shape and wrapped name are kept
+from one frame to the next (`app/draw_keep.rs`), keyed by everything they're made of (the audio and how much of its
+peaks are here, the zoom, the clip's place on screen, its height, Waveform Zoom), so a click, a selection or a
+right-click draws them without making them again, while a zoom or a scroll makes them as before (`wave_builds` in the
+glance). Settings are written by a thread of their own (`prefs::write`: memory has the new value at once, the
+disk gets the newest map behind; `prefs::flush` at quit and in tests). Opening a project checks it with one import and
+reads only the track tree for the plug-in settings it names (`read::slot_settings`), not the whole song.
+Duplicate Track hands the fork it copies from the song already read (`Editor::duplicate_tracks`); `bench --dup`
+times it and `read::whole_reads` counts whole reads in tests. The timeline's `Data` shares the project and the clips' offsets (`Arc`), so laying the rows out again (Option+scroll
+or a dragged track edge, take lanes, hidden tracks) copies no clips: `relayout` makes only the rows.
+A scroll, an overview drag or a track height drag keeps the waveform columns themselves: they're kept by what they
+read (the audio, the zoom, the clip's skip and loop, `draw_keep::columns`), with a screen's worth either side, and come
+from `PeakSet::columns_k`, which gives the same values for a column whatever range is asked (`wave_reads` in the glance).
+The piano roll draws only what shows (Leo 2026-12-04, "do recs" on round 3): plain notes too thin for a name are merged
+per row where they overlap or meet (`roll/paint.rs` `merge_plain`, the stronger ink kept, gaps kept), velocity dots
+are left out when closer than 4 px (`dots_crowded`), a lane's curve keeps first, high, low and last a 2 px column
+(`curve_points`), and a note drag looks its notes up in one shared set (`Picked`), so 5,000 selected notes cost a
+lookup each a move.

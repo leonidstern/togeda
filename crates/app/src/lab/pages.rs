@@ -10,6 +10,16 @@ pub static PAGES: &[Page] = &[
         about: "Every color token from design/tokens.json: hard surfaces, soft fills over the page, text, status, the timeline's own, and the track colors with their dark label.", draw: colors },
     Page { name: "Type and sizes", group: Group::Foundations, covers: &["theme"], keys: "",
         about: "One font, six sizes, Regular and Medium only, tabular digits and the true minus; control heights, corners, spacing steps and the two shadows.", draw: type_sizes },
+    Page { name: "Lines", group: Group::Foundations, covers: &["line"], keys: "",
+        about: "The line system: seven roles, every one 1 pt in a line token, drawn through kit::line. Each on the page and on a fill, then six times as big.", draw: super::lines::lines },
+    Page { name: "Text styles", group: Group::Foundations, covers: &[], keys: "",
+        about: "Named text styles: size, weight and line height together, each with two lines of words.", draw: super::semantic::text_styles },
+    Page { name: "Spacing", group: Group::Foundations, covers: &[], keys: "",
+        about: "Spacing by purpose: each role and three controls that far apart.", draw: super::semantic::spacing },
+    Page { name: "Parts", group: Group::Foundations, covers: &[], keys: "",
+        about: "One control's own sizes: knobs, icons, panels, columns and the timeline's marks, each drawn at its size.", draw: super::semantic::parts },
+    Page { name: "Opacity, motion and layers", group: Group::Foundations, covers: &[], keys: "",
+        about: "Dimming strengths on a button, durations, what draws over what, and the theme's track color uses.", draw: super::semantic::motion_layers },
     Page { name: "Icons", group: Group::Foundations, covers: &["icon", "glyph"], keys: "",
         about: "The icon set (1 px line drawings, filled for the transport) and the small glyphs of cards, plain, lit and grey.", draw: icons },
     Page { name: "Push", group: Group::Kit, covers: &["button"], keys: "Space or Return presses it once Tab reached it; Return presses a sheet's Main",
@@ -66,7 +76,7 @@ pub static PAGES: &[Page] = &[
         about: "The arrangement's canvas (lanes, lines, grid) to pick from, behind the same clips. C1 is today's.", draw: super::canvas_opts::canvas_options },
     Page { name: "MIDI Map options", group: Group::Timeline, covers: &[], keys: "",
         about: "The MIDI menu's Map tab packed tighter, to pick from. MP1 is today's, MP6 Live's MIDI Map Mode.", draw: super::map_opts::map_options },
-    Page { name: "Debossed lines", group: Group::Timeline, covers: &["groove"], keys: "",
+    Page { name: "Debossed lines", group: Group::Timeline, covers: &[], keys: "",
         about: "Where the editor's solid black lines could be debossed like the line between tracks: each place now, then debossed, each beside a 6x magnifier.", draw: super::line_deboss::line_deboss },
     Page { name: "Clip selection options", group: Group::Timeline, covers: &[], keys: "",
         about: "Ways to draw a selected clip, to pick from: an audio and a MIDI clip selected beside the same clips not selected. S1 is today's.", draw: super::select_opts::select_options },
@@ -106,7 +116,7 @@ fn swatch(lab: &mut Lab, name: &'static str, col: theme::Col, what: &'static str
     div().flex().flex_col().gap(theme::sp(1.)).w(px(theme::H_TRACK * 2.0))
         .child(div().h(px(theme::H_BAR)).rounded(px(theme::R2)).bg(theme::c(theme::PAGE)).border_1().border_color(theme::c(theme::EDGE))
             .child(div().size_full().rounded(px(theme::R2)).bg(theme::c(col))))
-        .child(div().text_size(px(theme::T_SM)).child(name))
+        .child(div().text_size(px(theme::T_XS)).child(name))
         .child(small(if col.a < 1.0 { format!("{} {:.0} %", if col.rgb == 0 { "black" } else { "white" }, col.a * 100.0) } else { format!("#{:06x}", col.rgb) }))
         .children(theme::OKLCH.iter().find(|o| o.0 == name).map(|o| small(o.1)))
         .children(theme::OKLCH.iter().find(|o| o.0 == name && !o.2.is_empty()).map(|o| small(format!("P3 screens: {}", o.2))))
@@ -116,13 +126,17 @@ fn swatch(lab: &mut Lab, name: &'static str, col: theme::Col, what: &'static str
 
 fn colors(lab: &mut Lab, _: &mut Window, _: &mut Context<Lab>) -> AnyElement {
     use theme::*;
-    let groups: [(&str, &[(&'static str, Col, &'static str)]); 6] = [
+    let groups: [(&str, &[(&'static str, Col, &'static str)]); 10] = [
         ("Hard surfaces", &[("page", PAGE, "the page, lanes, fields"), ("float", FLOAT, "menus, pop-ups, sheets"), ("edge", EDGE, "lines between parts")]),
         ("Soft fills, over the page", &[("fill-1", FILL_1, "browser, take lanes, ruler"), ("fill-2", FILL_2, "toolbar, headers, a selected row"), ("fill-3", FILL_3, "buttons"), ("fill-4", FILL_4, "a picked segment, a lit toggle"), ("sunk", SUNK, "meters, Main's lane")]),
         ("Text", &[("fg", FG, "words"), ("fg-2", FG_2, "secondary words"), ("fg-3", FG_3, "tertiary, placeholders")]),
         ("Status", &[("accent", ACCENT, "on or selected, nothing else"), ("level", LEVEL, "meters"), ("warning", WARNING, "problems, squash"), ("danger", DANGER, "problems; Delete, End")]),
         ("Timeline", &[("ruler-tick", RULER_TICK, "the ruler"), ("ruler-text", RULER_TEXT, "the ruler's numbers"), ("sel-time", SEL_TIME, "selected time"), ("insert", INSERT, "the insert line"), ("fade-handle", FADE_HANDLE, "fade handles")]),
         ("Solid twins, for what is drawn over content", &[("sunk-solid", SUNK_SOLID, ""), ("fill-1-solid", FILL_1_SOLID, ""), ("fill-2-solid", FILL_2_SOLID, ""), ("fill-2-twice", FILL_2_TWICE_SOLID, "a segment track on a panel"), ("fill-3-solid", FILL_3_SOLID, "a button on a panel"), ("fill-4-solid", FILL_4_SOLID, "a picked segment on its track")]),
+        ("States (S1)", &[("hover", HOVER, "a control or row under the pointer"), ("pressed", PRESSED, "being pressed"), ("row-hover", ROW_HOVER, "a list row"), ("zebra", ZEBRA, "every other bar")]),
+        ("Accent and signal washes (S3)", &[("accent-wash", ACCENT_WASH, "a selected row or cell"), ("accent-pick", ACCENT_PICK, "can be picked or mapped, a selected key"), ("accent-strong", ACCENT_STRONG, "picked and held"), ("warning-wash", WARNING_WASH, "behind a warning"), ("warning-mark", WARNING_MARK, "a warning's mark"), ("sel-wash", SEL_WASH, "selected time over a lane"), ("sel-edge", SEL_EDGE, "its edge")]),
+        ("Scrims (S4) and veils (S8)", &[("scrim", SCRIM, "behind a sheet, outside what is seen"), ("on-picture", ON_PICTURE, "under words over video"), ("halo", HALO, "under a mark or curve"), ("veil", VEIL, "over a muted clip")]),
+        ("Meter zones (S13)", &[("meter", METER, "a level"), ("meter-clip", METER_CLIP, "above 0 dB")]),
     ];
     let mut out = div().flex().flex_col();
     for (title, toks) in groups {
@@ -137,7 +151,7 @@ fn colors(lab: &mut Lab, _: &mut Window, _: &mut Context<Lab>) -> AnyElement {
         let k = contrast(*rgb, PAGE.rgb);
         say(lab, format!("Colors · track {} · #{rgb:06x} · {k:.1}:1{}", i + 1, if kept { "" } else { " · retired" }));
         w = w.child(div().flex().flex_col().gap(theme::sp(1.)).w(px(H_TRACK * 2.0))
-            .child(div().h(px(H_CTL)).px(theme::sp(1.5)).flex().items_center().rounded(px(R2)).bg(theme::c(*rgb)).text_color(theme::c(PAGE)).text_size(px(T_SM)).child(format!("Audio {}", i + 1)))
+            .child(div().h(px(H_CTL)).px(theme::sp(1.5)).flex().items_center().rounded(px(R2)).bg(theme::c(*rgb)).text_color(theme::c(PAGE)).text_size(px(T_XS)).child(format!("Audio {}", i + 1)))
             .child(small(format!("#{rgb:06x} · {k:.1}:1")))
             .child(small(if kept { "in the menus" } else { "retired: shows as slate blue" })));
     }
@@ -147,7 +161,7 @@ fn colors(lab: &mut Lab, _: &mut Window, _: &mut Context<Lab>) -> AnyElement {
 fn type_sizes(lab: &mut Lab, _: &mut Window, _: &mut Context<Lab>) -> AnyElement {
     use theme::*;
     let mut t = div().flex().flex_col().gap(theme::sp(2.));
-    for (name, sz) in [("display", T_DISPLAY), ("title", T_TITLE), ("base", T_BASE), ("sm", T_SM), ("xs", T_XS), ("micro", T_MICRO), ("nano", T_NANO)] {
+    for (name, sz) in [("base", T_BASE), ("xs", T_XS), ("micro", T_MICRO), ("nano", T_NANO)] {
         for (wn, w) in [("Regular", FontWeight::NORMAL), ("Medium", FontWeight::MEDIUM)] {
             say(lab, format!("Type · {name} {sz} px · {wn}"));
             t = t.child(div().flex().items_baseline().gap(theme::sp(3.))

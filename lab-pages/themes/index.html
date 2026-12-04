@@ -1,0 +1,257 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Togeda themes</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500&display=swap" rel="stylesheet">
+<style>
+:root{--bg:#141416;--card:#1c1c1e;--tx:rgba(255,255,255,.88);--tx2:rgba(255,255,255,.6);--tx3:rgba(255,255,255,.36);--ln:rgba(255,255,255,.1);--acc:#0a84ff}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--tx);font:13px/1.45 Inter,system-ui,sans-serif;font-feature-settings:"tnum"}
+main{max-width:1180px;margin:0 auto;padding:32px 16px 80px}
+h1{font-size:22px;font-weight:500;margin:0 0 6px}
+h2{font-size:15px;font-weight:500;margin:40px 0 8px}
+h3{font-size:13px;font-weight:500;margin:0}
+p{margin:6px 0;color:var(--tx2);max-width:820px}
+b{font-weight:500;color:var(--tx)}
+.lede{font-size:13px;color:var(--tx2)}
+table{border-collapse:collapse;width:100%;font-size:12px;margin-top:8px}
+td,th{border-bottom:1px solid var(--ln);padding:6px 8px;text-align:left;vertical-align:top}
+th{font-weight:500;color:var(--tx2)}
+td.k{white-space:nowrap;font-weight:500}
+.sw{display:inline-block;width:12px;height:12px;border-radius:2px;vertical-align:-2px;margin-right:4px;border:1px solid rgba(255,255,255,.15)}
+.rec{display:inline-block;background:var(--acc);color:#fff;border-radius:2px;padding:0 5px;font-size:10px;font-weight:500;margin-left:6px;vertical-align:1px}
+.no{display:inline-block;background:rgba(255,255,255,.12);color:var(--tx2);border-radius:2px;padding:0 5px;font-size:10px;margin-left:6px;vertical-align:1px}
+.opts{display:grid;grid-template-columns:repeat(auto-fit,minmax(320px,1fr));gap:12px;margin-top:10px}
+.opt{background:var(--card);border-radius:2px;padding:12px 14px}
+.opt h3 .n{color:var(--tx3);margin-right:6px}
+.opt p{font-size:12px}
+.theme{margin-top:28px}
+.theme .head{display:flex;align-items:baseline;gap:8px;flex-wrap:wrap}
+.theme .head .n{color:var(--tx3);font-weight:500}
+.seeds{font-size:11px;color:var(--tx3);margin:2px 0 8px}
+.found{font-size:12px}
+.found li{margin:4px 0;color:var(--tx2)}
+
+/* ---------- the mock window, drawn from a theme's tokens ---------- */
+.win{border-radius:2px;overflow:hidden;background:var(--page);color:var(--fg);font-size:11px;line-height:1.35;box-shadow:0 0 0 1px var(--edge);user-select:none;max-width:100%}
+.win *{border-color:var(--edge)}
+.tb{height:44px;display:flex;align-items:center;gap:6px;padding:0 10px;background:var(--fill-2-s);box-shadow:inset 0 -1px 0 var(--edge)}
+.btn{height:20px;min-width:20px;padding:0 6px;border-radius:2px;background:var(--fill-3);color:var(--fg);display:inline-flex;align-items:center;justify-content:center;gap:4px;white-space:nowrap}
+.btn.on{background:var(--accent);color:var(--on-accent)}
+.btn.lit{background:var(--fill-4)}
+.fld{height:20px;padding:0 6px;border-radius:2px;background:var(--fill-3);display:inline-flex;align-items:center;font-variant-numeric:tabular-nums}
+.seg{display:inline-flex;background:var(--fill-2);border-radius:2px;padding:2px;gap:2px}
+.seg span{height:16px;padding:0 6px;border-radius:1px;display:inline-flex;align-items:center;color:var(--fg-2)}
+.seg span.c{background:var(--fill-4);color:var(--fg)}
+.grow{flex:1}
+.body{display:grid;grid-template-columns:150px 170px 1fr;height:300px}
+.br{background:var(--fill-1);box-shadow:inset -1px 0 0 var(--edge);padding:6px 0;overflow:hidden}
+.br .src{display:flex;gap:4px;padding:0 8px 6px}
+.br .src i{width:14px;height:14px;border-radius:2px;display:block}
+.br .srch{margin:0 8px 6px;height:18px;border-radius:2px;background:var(--fill-3);color:var(--fg-3);padding:0 6px;display:flex;align-items:center}
+.row{height:18px;padding:0 10px;display:flex;align-items:center;gap:6px;color:var(--fg-2);white-space:nowrap;overflow:hidden}
+.row.sel{background:var(--fill-3);color:var(--fg);font-weight:500}
+.row .mk{margin-left:auto;color:var(--fg-3)}
+.hd{background:var(--page);box-shadow:inset -1px 0 0 var(--edge)}
+.ruler{height:28px;background:var(--fill-1-s);color:var(--ruler-text);display:flex;align-items:flex-end;box-shadow:inset 0 -1px 0 var(--edge);position:relative}
+.ruler span{position:absolute;bottom:4px;font-size:10px}
+.ruler .loop{position:absolute;bottom:0;height:4px;background:var(--fill-4)}
+.th{height:52px;display:flex;background:var(--fill-2-s);box-shadow:inset 0 -1px 0 var(--groove)}
+.th.sel{background:var(--fill-2x-s)}
+.th .bar{width:3px}
+.th .in{flex:1;padding:4px 6px;display:flex;flex-direction:column;gap:3px;min-width:0}
+.th .nm{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.th .sub{color:var(--fg-2);font-size:10px;display:flex;gap:4px}
+.th .rt{display:flex;flex-direction:column;gap:3px;padding:4px 6px 4px 0;align-items:flex-end}
+.th .rt .r{display:flex;gap:3px}
+.sq{width:16px;height:16px;border-radius:1px;background:var(--fill-3);color:var(--fg-2);display:inline-flex;align-items:center;justify-content:center;font-size:10px}
+.sq.solo{background:var(--warning);color:var(--label)}
+.sq.arm{background:var(--danger);color:var(--label)}
+.vol{width:44px;height:14px;border-radius:1px;background:var(--fill-3);color:var(--fg-2);font-size:10px;display:flex;align-items:center;justify-content:center}
+.main-h{height:40px;display:flex;align-items:center;padding:0 8px;background:var(--sunk-s);color:var(--fg-2);box-shadow:inset 0 1px 0 var(--edge)}
+.tl{position:relative;overflow:hidden}
+.lane{height:52px;position:relative;background:var(--page);box-shadow:inset 0 -1px 0 var(--groove)}
+.lane.sel{background:var(--fill-1-s)}
+.lane.z{background-image:linear-gradient(90deg,transparent 0 25%,var(--zebra) 25% 50%,transparent 50% 75%,var(--zebra) 75%)}
+.gl{position:absolute;top:28px;bottom:40px;width:1px;background:var(--grid)}
+.clip{position:absolute;top:0;height:51px;overflow:hidden}
+.clip .nb{height:13px;padding:0 4px;font-size:10px;color:var(--label);white-space:nowrap;overflow:hidden;font-weight:500;background:var(--c)}
+.clip .bd{position:absolute;top:13px;bottom:0;left:0;right:0;background:var(--c)}
+.clip svg{position:absolute;inset:0;width:100%;height:100%}
+.clip.sel .nb,.clip.sel .bd{filter:brightness(1.08)}
+.clip.midi .bd{background:var(--c)}
+.selt{position:absolute;top:0;height:51px;background:var(--sel-time);mix-blend-mode:var(--sel-blend);opacity:var(--sel-op)}
+.selt:before,.selt:after{content:"";position:absolute;top:0;bottom:0;width:1px;background:var(--accent)}
+.selt:after{right:0}
+.ph{position:absolute;top:22px;bottom:0;width:1px;background:var(--playhead)}
+.ph:before{content:"";position:absolute;top:0;left:-3px;border:3.5px solid transparent;border-top:5px solid var(--playhead)}
+.mainl{position:absolute;left:0;right:0;bottom:0;height:40px;background:var(--sunk-s);box-shadow:inset 0 1px 0 var(--edge)}
+.meter{position:absolute;right:8px;bottom:8px;width:60px;height:4px;background:var(--well);border-radius:1px}
+.meter i{display:block;height:100%;width:72%;background:var(--level)}
+.meter b{position:absolute;right:-26px;top:-5px;font-size:10px;color:var(--fg-2);font-weight:400}
+.detail{height:150px;display:grid;grid-template-columns:150px 1fr;box-shadow:inset 0 1px 0 var(--edge)}
+.dv-l{background:var(--fill-2-s);padding:6px 8px;display:flex;flex-direction:column;gap:5px;box-shadow:inset -1px 0 0 var(--edge)}
+.dv-l .lab{color:var(--fg-3);font-size:10px}
+.dv-r{display:flex;flex-direction:column}
+.dbar{height:24px;display:flex;align-items:center;gap:4px;padding:0 6px;background:var(--fill-2-s);box-shadow:inset 0 -1px 0 var(--groove)}
+.dbar .spine{width:2px;height:24px;margin-left:-6px;margin-right:2px}
+.roll{flex:1;display:flex;min-height:0}
+.keys{width:30px;background:var(--fill-2-s);display:flex;flex-direction:column}
+.keys i{flex:1;border-bottom:1px solid var(--edge)}
+.keys i.b{background:var(--well)}
+.keys i.w{background:var(--keyw)}
+.well{flex:1;background:var(--well);position:relative;overflow:hidden}
+.well .rl{position:absolute;left:0;right:0;height:1px;background:var(--well-line)}
+.well .bl{position:absolute;top:0;bottom:0;width:1px;background:var(--well-line2)}
+.note{position:absolute;height:8px;background:var(--c)}
+.note.s{background:var(--note-sel)}
+.fade{position:absolute;width:7px;height:7px;background:var(--fade);border-radius:1px}
+.menu{position:absolute;right:16px;top:58px;width:156px;background:var(--float);border-radius:2px;padding:4px 0;box-shadow:0 10px 30px rgba(0,0,0,var(--shadow)),0 0 0 1px var(--float-edge);z-index:3}
+.menu .mi{height:20px;padding:0 10px;display:flex;align-items:center;color:var(--fg)}
+.menu .mi.h{background:var(--accent);color:var(--on-accent)}
+.menu .mi.d{color:var(--fg-3)}
+.menu .mi .k{margin-left:auto;color:var(--fg-3)}
+.menu .mi.h .k{color:var(--on-accent);opacity:.7}
+.menu .cols{display:flex;gap:3px;padding:4px 10px}
+.menu .cols i{width:11px;height:11px;border-radius:1px}
+.menu hr{border:0;height:1px;background:var(--fill-2);margin:4px 0}
+.ib{height:22px;display:flex;align-items:center;gap:10px;padding:0 10px;background:var(--fill-2-s);color:var(--fg-2);font-size:10px;box-shadow:inset 0 1px 0 var(--edge)}
+.ib .w{color:var(--warning)}
+.ib .dot{width:6px;height:6px;border-radius:50%;background:var(--warning);display:inline-block;margin-right:4px}
+.pal{display:flex;gap:4px;margin-top:6px;flex-wrap:wrap}
+.pal span{height:18px;padding:0 6px;border-radius:2px;font-size:10px;display:inline-flex;align-items:center;font-weight:500}
+@media (max-width:760px){.body{grid-template-columns:0 120px 1fr}.br{display:none}.detail{grid-template-columns:0 1fr}.dv-l{display:none}.menu{display:none}}
+</style>
+</head>
+<body>
+<main>
+<h1>Themes</h1>
+<p class="lede">What a theme could change in Togeda's colors, how to keep every theme cohesive with today's design system, and eight themes drawn in the same window. The numbers are picks: <b>A1–A4</b> for how themes work, <b>T1–T8</b> for the themes. Recommended ones are marked.</p>
+
+<h2>What exists today</h2>
+<p>Every color is one of 27 tokens in <b>design/tokens.json</b> (OKLCH), plus 10 track colors. They fall into six groups. The design is already half built for themes: the "soft" fills are an ink (white) at 4, 8, 12, 20 % over the page, so changing the page and the ink moves everything in the flow at once.</p>
+<table>
+<tr><th>Group</th><th>Tokens</th><th>What they draw</th><th>A theme changes</th></tr>
+<tr><td class="k">1 Hard surfaces</td><td><span class="sw" style="background:oklch(22.73% .0038 286.1)"></span>page <span class="sw" style="background:oklch(29.39% .0036 286.2)"></span>float <span class="sw" style="background:#000"></span>edge <span class="sw" style="background:oklch(14% .004 286)"></span>well</td><td>lanes, fields; menus and sheets; lines between parts; the dark well under notes and waveforms</td><td>lightness, neutral hue and its tint</td></tr>
+<tr><td class="k">2 Soft fills</td><td>sunk, fill-1…4 and their solid twins</td><td>browser, ruler, headers, buttons, a chosen segment</td><td>the ink (white or black) and how strong each step is</td></tr>
+<tr><td class="k">3 Text</td><td>fg, fg-2, fg-3, ruler-text, ruler-tick</td><td>words in three strengths</td><td>the ink and contrast</td></tr>
+<tr><td class="k">4 Meaning</td><td><span class="sw" style="background:#0a84ff"></span>accent <span class="sw" style="background:#a3d2e5"></span>sel-time <span class="sw" style="background:#5cc8ee"></span>insert</td><td>on / selected, selected time, the insert line</td><td>the accent's hue (it still means only "on")</td></tr>
+<tr><td class="k">5 Signals</td><td><span class="sw" style="background:#30d158"></span>level <span class="sw" style="background:#8cff5a"></span>fade-handle <span class="sw" style="background:#ffd60a"></span>warning <span class="sw" style="background:#ff453a"></span>danger</td><td>meters, fade handles, problems, Delete</td><td>only their lightness, so they read on the page; never their meaning</td></tr>
+<tr><td class="k">6 Track colors</td><td>10 kept (sand … stone)</td><td>clips, header bars, notes, pins, people</td><td>lightness and chroma per theme, hue kept, so a project looks like itself in any theme</td></tr>
+</table>
+<p><b>Found while mapping.</b> Two things block a light theme today:</p>
+<ul class="found">
+<li><b>WHITE is used 191 times and EDGE 183 times</b> in the GPUI code as ink and lines, not as "white". In a light theme they'd draw white words and black lines on white. They need meaning names first (ink, line, playhead), done once.</li>
+<li><b>theme.rs tokens are constants.</b> Themes mean reading them from the current theme at draw time (theme::c() already wraps every read, so the change is in one place). Track colors are stored as indexes, so projects don't change.</li>
+</ul>
+
+<h2>How themes work</h2>
+<div class="opts">
+<div class="opt"><h3><span class="n">A1</span>Seeds, the rest derived<span class="rec">rec</span></h3><p>A theme is about 10 values: dark or light, neutral hue and tint, page lightness, step strength, text contrast, accent, selected time, and a lightness/chroma shift for track colors. tokens.mjs derives all 27 tokens from them in OKLCH, the same way the solid twins are made today. Every theme stays in the system by construction, and ds-check tests each one (track labels 4.5:1, signals against the page).</p></div>
+<div class="opt"><h3><span class="n">A2</span>A full token file per theme</h3><p>Each theme writes all 27 tokens by hand. Most freedom, but themes drift apart (a fill step forgotten, a solid twin wrong), and every new token is written N times.</p></div>
+<div class="opt"><h3><span class="n">A3</span>Built-in themes only<span class="rec">rec</span></h3><p>Togeda ships the picked themes in Togeda Settings › General › Theme, a setting of this Mac (like Engine Rate). No theme editor and no theme files for people to share for now. Can open later on A1's seeds.</p></div>
+<div class="opt"><h3><span class="n">A4</span>Pages follow the app<span class="no">not rec</span></h3><p>Listen, review and share pages take the person's theme too. Reviewers don't have one and the pages are dark players already; recommend they stay as they are.</p></div>
+</div>
+
+<h2>The themes</h2>
+<p>Each is the same window drawn only from its tokens: toolbar, browser, track headers, clips with selected time, Main, a menu, and a MIDI clip in the Detail View.</p>
+<div id="themes"></div>
+
+<h2>Recommended set</h2>
+<p><b>A1 + A3</b>, with <b>T1 Graphite</b> (today, the default), <b>T2 Deep</b>, <b>T4 Daylight</b> and <b>T6 High Contrast</b>. Four themes cover dark rooms, bright rooms and low vision without touching what colors mean. Order of work: meaning names for WHITE and EDGE, runtime theme reads, seeds in tokens.json, then the themes and their guide pictures.</p>
+</main>
+
+<script>
+// ---- the base palette (from design/tokens.json) ----
+const TRACKS=[[74.74,.1009,65.7,'sand'],[66.07,.1041,37.9,'clay'],[75.85,.1240,96.0,'mustard'],[76.19,.0980,128.5,'sage'],[73.63,.0672,178.6,'sea green'],[73.19,.0701,239.0,'steel blue'],[72.48,.0814,295.8,'lavender'],[75.49,.0833,340.2,'mauve'],[83.61,.0737,78.1,'wheat'],[76.68,0,0,'stone']];
+const ok=(l,c,h)=>`oklch(${l.toFixed(2)}% ${c.toFixed(4)} ${h})`;
+
+// seeds -> tokens (option A1)
+function derive(s){
+  const dark=s.mode==='dark', ink=dark?'255,255,255':'0,0,0', k=s.steps;
+  const a=x=>`rgba(${ink},${(x*k).toFixed(3)})`;
+  const solid=x=>`color-mix(in oklch, rgb(${ink}) ${(x*k*100).toFixed(1)}%, var(--page))`;
+  const t={
+    page:ok(s.pageL,s.tint,s.hue),
+    float:ok(s.pageL+(dark?s.floatUp:3),s.tint,s.hue),
+    edge:dark?ok(Math.max(0,s.pageL-22.7),s.tint*.5,s.hue):ok(s.pageL-24,s.tint,s.hue),
+    groove:dark?ok(Math.max(0,s.pageL-12),s.tint,s.hue):ok(s.pageL-12,s.tint,s.hue),
+    well:ok(s.wellL,s.tint,s.hue),
+    'well-line':dark?'rgba(255,255,255,.05)':'rgba(0,0,0,.06)',
+    'well-line2':dark?'rgba(255,255,255,.09)':'rgba(0,0,0,.12)',
+    'fill-1':a(.04),'fill-2':a(.08),'fill-3':a(.12),'fill-4':a(.20),
+    'fill-1-s':solid(.04),'fill-2-s':solid(.08),'fill-2x-s':solid(.155),'sunk-s':dark?`color-mix(in oklch, black 20%, var(--page))`:solid(.06),
+    zebra:a(.02),grid:a(.07),
+    fg:`rgba(${ink},${s.fg[0]})`,'fg-2':`rgba(${ink},${s.fg[1]})`,'fg-3':`rgba(${ink},${s.fg[2]})`,
+    'ruler-text':`rgba(${ink},${s.fg[0]-.08})`,
+    accent:s.accent,'on-accent':s.onAccent||'#fff','sel-time':s.sel,'sel-blend':dark?'normal':'multiply','sel-op':dark?.45:.55,
+    playhead:dark?'#fff':ok(18,0,0),'note-sel':dark?'#fff':ok(15,0,0),
+    keyw:dark?'rgba(255,255,255,.55)':'#fff',
+    level:s.level||'oklch(75.56% .2082 147)',fade:s.fade||'oklch(89.95% .2265 137.7)',
+    warning:s.warning||'oklch(88.49% .1805 94.8)',danger:s.danger||'oklch(66.33% .2236 28.3)',
+    label:s.label||ok(22.73,.0038,286.1),shadow:dark?.55:.18,'float-edge':dark?'rgba(255,255,255,.1)':'rgba(0,0,0,.12)'
+  };
+  t.tracks=TRACKS.map(([l,c,h,n])=>({n,c:ok(Math.min(95,l+s.trackL),c*s.trackC,h),ink:ok(Math.min(95,l+s.trackL)*s.inkK,c*s.trackC*.6,h)}));
+  return t;
+}
+
+const THEMES=[
+ {n:'T1',name:'Graphite',rec:1,why:'Today, unchanged. Apple greys, blue accent, earthy track colors.',
+  s:{mode:'dark',hue:286,tint:.0038,pageL:22.73,floatUp:6.7,wellL:14,steps:1,fg:[.88,.6,.36],accent:'#0a84ff',sel:'oklch(83.7% .0557 224.6)',trackL:0,trackC:1,inkK:.25}},
+ {n:'T2',name:'Deep',rec:1,why:'Live\'s darker look for dim rooms and long nights: page and well lower, steps a little stronger so parts still separate, track colors a touch dimmer so clips don\'t glare.',
+  s:{mode:'dark',hue:286,tint:.003,pageL:16,floatUp:7.5,wellL:9,steps:1.15,fg:[.86,.58,.34],accent:'#0a84ff',sel:'oklch(78% .06 224.6)',trackL:-6,trackC:.92,inkK:.25,label:ok(15,.003,286)}},
+ {n:'T3',name:'Mid Grey',why:'Live\'s classic mid grey and Pro Tools\' grey: a lighter page, the same dark text on clips, black edges kept. Good in a bright studio, still dark enough that meters glow.',
+  s:{mode:'dark',hue:250,tint:.004,pageL:36,floatUp:6,wellL:20,steps:1,fg:[.92,.66,.42],accent:'oklch(62% .19 255)',sel:'oklch(86% .05 224.6)',trackL:3,trackC:1,inkK:.25,label:ok(22,.004,250)}},
+ {n:'T4',name:'Daylight',rec:1,why:'A light theme for daylight and laptops outside: the ink flips to black (fills are black at the same steps), the well stays light, waveforms and notes go dark on the track color. Needs the WHITE/EDGE renames first.',
+  s:{mode:'light',hue:250,tint:.004,pageL:94,wellL:97.5,steps:.9,fg:[.86,.56,.36],accent:'oklch(57% .2 255)',sel:'oklch(80% .07 224.6)',trackL:2,trackC:1.05,inkK:.25,label:ok(20,.004,250),warning:'oklch(76% .17 85)',level:'oklch(64% .19 147)',fade:'oklch(66% .2 137)'}},
+ {n:'T5',name:'Ink Blue',why:'A cool, faintly blue neutral, like a film mixing room or Avid\'s look. Same steps as Graphite; only the neutral hue and tint change.',
+  s:{mode:'dark',hue:255,tint:.022,pageL:21,floatUp:7,wellL:12,steps:1,fg:[.88,.6,.36],accent:'oklch(70% .16 230)',sel:'oklch(82% .06 220)',trackL:0,trackC:.95,inkK:.25,label:ok(19,.02,255)}},
+ {n:'T6',name:'High Contrast',rec:1,why:'For low vision and bright screens: black page, text at full strength, every fill step doubled so buttons and rows stand out, track colors brighter, the accent lighter.',
+  s:{mode:'dark',hue:286,tint:0,pageL:8,floatUp:10,wellL:0,steps:1.9,fg:[1,.82,.6],accent:'oklch(70% .19 255)',sel:'oklch(90% .07 224.6)',trackL:8,trackC:1.15,inkK:.18,label:ok(6,0,0)}},
+ {n:'T7',name:'Night Session',why:'For a dark control room watching picture: everything low, track colors dim and grey, signals kept bright so meters and problems still read. The screen throws the least light.',
+  s:{mode:'dark',hue:286,tint:.003,pageL:13,floatUp:6,wellL:7,steps:.9,fg:[.72,.48,.3],accent:'oklch(55% .16 255)',sel:'oklch(62% .05 224.6)',trackL:-22,trackC:.7,inkK:.3,label:ok(10,.003,286)}},
+ {n:'T8',name:'Graphite, Mint accent',why:'Graphite with another accent hue, to show the accent as a theme value. It still means only "on or selected". Picking an accent apart from the theme is a separate choice from A3.',
+  s:{mode:'dark',hue:286,tint:.0038,pageL:22.73,floatUp:6.7,wellL:14,steps:1,fg:[.88,.6,.36],accent:'oklch(78% .14 175)',onAccent:ok(18,.02,175),sel:'oklch(84% .06 175)',trackL:0,trackC:1,inkK:.25}},
+];
+
+// a waveform shape, shared
+function wave(w,seed){let p='M0 50 ',q='';let r=seed;const n=Math.round(w/2);const ys=[];for(let i=0;i<=n;i++){r=(r*9301+49297)%233280;const env=Math.min(1,i/6)*(0.35+0.65*Math.abs(Math.sin(i/7+seed)));ys.push(4+env*(r/233280*16+10));}
+ ys.forEach((y,i)=>p+=`L${i*2} ${(50-y*1.15).toFixed(1)} `);for(let i=n;i>=0;i--)p+=`L${i*2} ${(50+ys[i]*1.15).toFixed(1)} `;return p+'Z';}
+
+function render(th){
+  const t=derive(th.s), T=t.tracks, css=Object.entries(t).filter(([k])=>k!=='tracks').map(([k,v])=>`--${k}:${v}`).join(';');
+  const tr=[{n:'Drums',c:T[1],clips:[[0,46,'Drums'],[48,46,'Drums Fill']]},{n:'Bass',c:T[5],clips:[[8,40,'Bass DI'],[50,30,'Bass DI']],sel:1},{n:'Keys',c:T[6],midi:1,clips:[[16,52,'Chords']]},{n:'Vox',c:T[2],clips:[[30,44,'Lead Vox']]}];
+  const grid=[0,12.5,25,37.5,50,62.5,75,87.5].map(x=>`<i class="gl" style="left:${x}%"></i>`).join('');
+  const lanes=tr.map((r,i)=>`<div class="lane z ${r.sel?'sel':''}">${r.clips.map(([x,w,nm],j)=>`<div class="clip ${r.sel&&j==0?'sel':''} ${r.midi?'midi':''}" style="left:${x}%;width:${w}%;--c:${r.c.c}"><div class="nb">${nm}</div><div class="bd"></div>${r.midi?
+    `<svg viewBox="0 0 100 51" preserveAspectRatio="none">${[[6,30],[20,26],[34,34],[48,22],[62,30],[76,26]].map(([a,b])=>`<rect x="${a}" y="${b}" width="11" height="3" fill="${r.c.ink}"/>`).join('')}</svg>`:
+    `<svg viewBox="0 0 300 64" preserveAspectRatio="none" style="top:13px;height:38px"><path d="${wave(300,i*3+j+1)}" fill="${r.c.ink}" transform="translate(0,-18) scale(1,1)"/></svg>`}
+    ${j==0&&i==0?`<i class="fade" style="left:2px;top:15px"></i>`:''}</div>`).join('')}
+    ${r.sel?`<div class="selt" style="left:20%;width:18%"></div>`:''}</div>`).join('');
+  const heads=tr.map((r,i)=>`<div class="th ${r.sel?'sel':''}"><div class="bar" style="background:${r.c.c}"></div><div class="in"><div class="nm">${i+1} ${r.n}</div><div class="sub"><span>Out: Main</span></div><div class="sub"><span>${r.midi?'Omnisphere':'Pro-Q 3'}</span></div></div><div class="rt"><div class="r"><span class="sq">${i+1}</span><span class="sq ${i==3?'solo':''}">S</span><span class="sq ${i==3?'arm':''}">●</span></div><span class="vol">${['0.0','−3.2','−6.0','−1.5'][i]}</span></div></div>`).join('');
+  const notes=[[4,3],[12,5],[20,2],[30,6],[38,3],[46,4],[56,1],[64,5],[72,3],[82,6],[88,2]].map(([x,r],i)=>`<i class="note ${i==3||i==4?'s':''}" style="left:${x}%;width:7%;top:${8+r*14}px;--c:${T[6].c};opacity:${.55+((i*37)%45)/100}"></i>`).join('');
+  const rows=[...Array(9)].map((_,i)=>`<i class="rl" style="top:${8+i*14}px"></i>`).join('')+[0,25,50,75].map(x=>`<i class="bl" style="left:${x}%"></i>`).join('');
+  const keys=[...Array(9)].map((_,i)=>`<i class="${[1,3,6].includes(i)?'b':'w'}"></i>`).join('');
+  return `<div class="win" style="${css}">
+   <div class="tb"><span class="btn">◀◀</span><span class="btn on">▶</span><span class="btn">■</span><span class="btn">●</span><span class="btn lit">⟲</span><span class="fld">120</span><span class="fld">4 / 4</span><span class="fld">17. 3. 2</span><span class="grow"></span><span class="seg"><span class="c">Snap</span><span>1/16</span></span><span class="btn">Share</span></div>
+   <div class="body">
+    <div class="br"><div class="src">${T.slice(0,5).map(x=>`<i style="background:${x.c}"></i>`).join('')}</div><div class="srch">Search</div>
+     <div class="row">Projects</div><div class="row">Plug-ins<span class="mk">214</span></div><div class="row sel">Pro-Q 3<span class="mk">FabFilter</span></div><div class="row">Pro-C 2<span class="mk">FabFilter</span></div><div class="row">Valhalla Room<span class="mk">Valhalla</span></div><div class="row">Omnisphere<span class="mk">Spectrasonics</span></div><div class="row">AUFilter<span class="mk">Apple</span></div></div>
+    <div class="hd"><div class="ruler"></div>${heads}<div class="main-h">Main</div></div>
+    <div class="tl"><div class="ruler">${[1,3,5,7,9,11,13,15].map((b,i)=>`<span style="left:${i*12.5+0.6}%">${b}</span>`).join('')}<i class="loop" style="left:25%;width:25%"></i></div>${grid}${lanes}<i class="ph" style="left:44%"></i><div class="mainl"><div class="meter"><i></i><b>−8.1</b></div></div>
+     <div class="menu"><div class="mi">Rename<span class="k">⌘R</span></div><div class="mi h">Duplicate<span class="k">⌘D</span></div><div class="mi d">Consolidate</div><hr><div class="cols">${T.map(x=>`<i style="background:${x.c}"></i>`).join('')}</div><hr><div class="mi" style="color:var(--danger)">Delete</div></div></div>
+   </div>
+   <div class="detail"><div class="dv-l"><span class="lab">Clip</span><span class="fld">Chords</span><span class="lab">Start · Length</span><span style="display:flex;gap:4px"><span class="fld">5.1.1</span><span class="fld">4.0.0</span></span></div>
+    <div class="dv-r"><div class="dbar"><i class="spine" style="background:${T[6].c}"></i><span class="fld">Start 5.1.1</span><span class="fld">Length 4.0.0</span><span class="btn lit">Loop</span><span class="grow"></span><span style="color:var(--fg-2)">2 notes</span><span class="seg"><span class="c">Grid</span><span>Draw</span></span></div>
+     <div class="roll"><div class="keys">${keys}</div><div class="well">${rows}${notes}</div></div></div></div>
+   <div class="ib"><span>Pro-Q 3 · FabFilter · VST3</span><span class="grow"></span><span><i class="dot"></i>2 plug-ins missing</span><span>Plug-ins · 214</span></div>
+  </div>
+  <div class="pal">${T.map(x=>`<span style="background:${x.c};color:${t.label}">${x.n}</span>`).join('')}</div>`;
+}
+
+document.getElementById('themes').innerHTML=THEMES.map(th=>`<section class="theme"><div class="head"><span class="n">${th.n}</span><h3>${th.name}</h3>${th.rec?'<span class="rec">rec</span>':''}</div><p>${th.why}</p><div class="seeds">${th.s.mode}, neutral hue ${th.s.hue} tint ${th.s.tint}, page L ${th.s.pageL}%, steps ×${th.s.steps}, text ${th.s.fg.join(' / ')}, tracks L ${th.s.trackL>=0?'+':'−'}${Math.abs(th.s.trackL)} C ×${th.s.trackC}</div>${render(th)}</section>`).join('');
+</script>
+</body>
+</html>

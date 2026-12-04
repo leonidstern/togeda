@@ -63,11 +63,21 @@ offscreen shots, Linux). Keep wide colors for signals that should glow; track co
    `.ui_type()` (family and features) and painted text with `theme::ui_font()`, never its own `font_family` or
    `font_features`. A number's sign is the true minus (−, U+2212, as wide as + and the digits), never a hyphen:
    `editor_core::typo::signed` / `minus`, never format's `{:+}`.
-6. **Lines.** Edges, icons (`svg.icon.stroke`) and drop marks are 1 px; the accent outline round a selected Session
-   slot is 1.5 px. One knob drawing everywhere (the plug-in knob). Debossed lines (`kit::groove`, the timeline's and
-   the piano roll's grid): a line across is a dark device pixel over a light one; a line down is the dark pixel alone,
-   and stops short of the lines across it or is drawn before them, so every crossing is one color (Leo 2026-12-03,
-   pick 3 of the crossing options). No line where nothing differs on its two sides (under Main over empty space).
+6. **Lines.** Every line is 1 pt (Leo 2026-12-04, "everything 1pt"), in a line token, drawn through `kit::line`
+   (screens never paint a line or a border color of their own):
+   - **edge** (`line-edge`; `line::edge_h/v`, `edge_color()`): between regions, the toolbar's foot, the browser's
+     edge, the Detail View's top.
+   - **groove** (`line-dark` over `line-light`; `line::h`, `line::edge(side)`): dividers inside a panel and between
+     track rows; across it is a dark half point over a light half point, down (`line::v`) the dark alone, stopping
+     short of the lines across it so every crossing is one color (Leo 2026-12-03, pick 3 of the crossing options).
+   - **grid** (`line-grid-bar`, `line-grid`, `line-grid-well`; `line::grid_v/h(Grid::Bar|Beat|Well)`): bar lines, beat and row lines in the
+     timeline, the roll and the Clip View.
+   - **outline** (`line-outline`; `line::outline()`): only a field inside a well. Controls have no outlines (Live):
+     only focus (the accent ring), a warning (`warning`) and danger keep an edge.
+   - **marks**: the playhead (white), insert line and drop marks (the accent), and icons (`svg.icon.stroke`).
+   The well is one step below the page in every theme. No line where nothing differs on its two sides (under Main
+   over empty space). ds-check fails 2 pt borders, other border colors, black at an opacity and device-pixel lines
+   outside the kit; a fill that is not a line says why with `ds-ok`. The lab's Lines page shows each role.
 7. **Full text, nothing on hover only.** Labels show their whole text; long names wrap to two lines between words
    instead of "…" and a tooltip. Tooltips may exist as extras; the info bar says what is under the pointer.
    Except a name the person typed, set into a fixed layout (Leo 2026-12-03, "do not change panel bc of text cut
@@ -81,6 +91,38 @@ offscreen shots, Linux). Keep wide colors for signals that should glow; track co
    `theme::shadow_pop()` and `shadow_sheet()`, never GPUI's `shadow_lg()` presets.
 10. **One for one.** A GPUI screen ported from the web keeps the web's sizes, words and order; where it differs on
     purpose, a comment says why. The two editors are checked side by side when a screen lands.
+
+11. **Roles, not numbers** (Leo 2026-12-04, "do all" on the semantic tokens page FPWDE3g9kL5Rk13hnSvcwY). Tokens come
+    in three layers: seeds (OKLCH seeds per theme, the type scale, the 2 px grid), roles (what a value is for) and parts
+    (one control's sizes). Screens read roles and parts only:
+    - **States and surfaces**: `hover`, `pressed`, `row-hover`, `zebra` (soft, per theme).
+    - **Washes**: `accent-wash` (selected), `accent-pick` (can be picked or mapped, a picked key or chip),
+      `accent-strong` (picked and held), `warning-wash`, `warning-mark`, `sel-wash`, `sel-edge`.
+    - **Scrims and veils**: `scrim` (behind a sheet, outside the view or loop), `on-picture`, `halo` (under a
+      mark), `veil` (over a muted clip).
+    - **Meter zones**: `meter`, `meter-clip`.
+    - **Opacities** `theme::O_DISABLED`, `O_DIM`, `O_QUIET`, `O_HOVER`; never `.opacity(0.4)`.
+    - **Text styles** `theme::TS_NAME`, `TS_LABEL` (labels and values), `TS_CAPTION`, `TS_BODY` with
+      `.text_style()` (size, weight and leading together); a line height is a style's `lead`.
+    - **Spacing** `theme::SPACE_INLINE` 2, `TIGHT` 4, `GAP` 8, `SECTION` 16, `ROW_Y`, `PAD_PANEL`;
+      the kit uses them, screens move to them as they are touched (`sp()` steps stay legal).
+    - **Parts** `theme::P_*`: knobs (26, lg 32, box 28, col 56; a card's knob cell is its column less 2 px a side), icons (`theme::ICON` 16, `ICON_LG`
+      20), panels (sm 260, 300, lg 380, sheet 480), columns (label 64, label-lg 112, field 84, num 56) and
+      the timeline's marks.
+    - **Motion** `theme::M_FAST` 150 (a wait shows), `M_BASE` 250 (a launch blinks), `M_SLOW` 400 (a wait stays), `M_PULSE`
+      1200 (an agent's edit, a wait's sweep), and **layers** `theme::Z_FLOAT` < `Z_POP` < `Z_SHEET` (deferred priority).
+    - Trimmed the same day (Leo 2026-12-04, "do recs" on the trim list; O_HOVER and T_NANO stay in use): four themes, one state step for Push,
+      three accent washes, four text styles, four motions, three layers, no unused parts. Add a role only when a
+      screen needs it.
+    - **Type and panels** (Leo 2026-12-04, "text size a)", "do recs"): the app's text is `T_NANO` 8 (inside a
+      piano-roll note), `T_MICRO` 10, `T_XS` 11 and `T_BASE` 13; `T_SM`, `T_TITLE` and `T_DISPLAY` are the web pages'
+      only (ds-check). Panels sit on `P_PANEL_SM` 240, `P_PANEL` 280 (the browser and side panels), `P_PANEL_LG` 340 and
+      `P_SHEET` 440; a floating panel measures its own height to stay on screen. A sheet is `P_PANEL_LG` 340 (a
+      confirmation), `P_SHEET` 440 or `P_SHEET_LG` 780 (Export, Keyboard Shortcuts), never another width.
+    - **Track color uses** per theme (`track-use`: waveform ink, selected step): `theme::track_ink()`, `track_picked()`.
+    ds-check fails a color at a literal opacity, `.opacity(<number>)`, a literal line height, knob sizes, literal icon
+    sizes, a kit control's literal duration and a literal deferred priority outside the kit. The lab shows each group
+    (Colors, Text styles, Spacing, Parts, Opacity, motion and layers).
 
 ## The lab
 

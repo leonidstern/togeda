@@ -600,7 +600,7 @@ impl Render for SheetProbe {
     fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
         let top = self.top.clone();
         let probe = gpui::canvas(move |b, _, _| top.set(f32::from(b.origin.y)), |_, _, _, _| {}).w_full().h(px(self.tall)); // ds-ok: a test's own layout
-        div().size_full().relative().child(crate::kit::sheet::sheet("Delete the picture track?", 400.0, div().child(probe)))
+        div().size_full().relative().child(crate::kit::sheet::sheet("Delete the picture track?", crate::kit::theme::P_PANEL_LG, div().child(probe)))
     }
 }
 

@@ -34,17 +34,17 @@ pub fn boxed(window: &mut Window, b: Bounds<Pixels>, bg: Hsla, ring: Option<Hsla
 
 /// The activator: `label` ("1", "A"), on = not muted.
 pub fn activator(window: &mut Window, cx: &mut App, b: Bounds<Pixels>, label: &str, on: bool, disabled: bool) {
-    let (bg, fg) = if on { (theme::WARNING, theme::PAGE) } else { (theme::FILL_2_TWICE_SOLID, theme::FG_3) };
+    let (bg, fg) = if on { (theme::WARNING, theme::LABEL) } else { (theme::FILL_2_TWICE_SOLID, theme::FG_3) };
     let mut bg = theme::c(bg);
     if disabled { bg.a = 0.6; }
     boxed(window, b, bg, None);
     let (x, y, w, h) = (f32::from(b.origin.x), f32::from(b.origin.y), f32::from(b.size.width), f32::from(b.size.height));
-    text(window, cx, label, x + w / 2.0, y + (h - theme::T_SM - 4.0) / 2.0, theme::T_SM, theme::c(fg), TextAlign::Center, true);
+    text(window, cx, label, x + w / 2.0, y + (h - theme::T_XS - 4.0) / 2.0, theme::T_XS, theme::c(fg), TextAlign::Center, true);
 }
 
 /// S: soloed (for me) or not; `safe` draws Solo Safe's ring.
 pub fn solo(window: &mut Window, cx: &mut App, b: Bounds<Pixels>, on: bool, safe: bool) {
-    let (bg, fg) = if on { (theme::ACCENT, theme::WHITE) } else { (theme::FILL_3_SOLID, theme::FG) };
+    let (bg, fg) = if on { (theme::ACCENT, theme::ON_ACCENT) } else { (theme::FILL_3_SOLID, theme::FG) };
     let ring = safe.then(|| theme::c(if on { theme::FG } else { theme::FG_2 }));
     boxed(window, b, theme::c(bg), ring);
     let (x, y, w, h) = (f32::from(b.origin.x), f32::from(b.origin.y), f32::from(b.size.width), f32::from(b.size.height));

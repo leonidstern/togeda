@@ -115,7 +115,7 @@ fn top(on: usize) -> Div {
 }
 
 fn head(title: &str) -> Div {
-    div().flex().items_center().min_h(px(theme::H_CTL)).px(theme::sp(1.)).text_size(px(theme::T_SM)).text_color(theme::c(theme::FG_2)).child(title.to_string())
+    div().flex().items_center().min_h(px(theme::H_CTL)).px(theme::sp(1.)).text_size(px(theme::T_XS)).text_color(theme::c(theme::FG_2)).child(title.to_string())
 }
 
 fn panel(on: usize, body: Div) -> Div {
@@ -127,7 +127,7 @@ fn projects(o: O, n: usize) -> Div {
     let st = |i: usize| match i { 1 => St::Selected, 3 => St::Hover, _ => St::Rest };
     let rows = PROJECTS.iter().enumerate().map(|(i, (name, k))| row(o, name, Some("Edited now"), None, tc(*k), st(i))).collect();
     let plugs = PLUGINS.iter().enumerate().map(|(i, (name, by))| row(o, name, None, Some(by), tc(COLLECTIONS[i]), St::Rest)).collect();
-    let group = div().flex().items_center().gap(theme::sp(1.)).min_h(px(theme::H_CTL)).px(theme::sp(1.)).text_size(px(theme::T_SM)).text_color(theme::c(theme::FG_2))
+    let group = div().flex().items_center().gap(theme::sp(1.)).min_h(px(theme::H_CTL)).px(theme::sp(1.)).text_size(px(theme::T_XS)).text_color(theme::c(theme::FG_2))
         .child(icon::glyph(Icon::Chevron, 16).text_color(theme::c(theme::FG_3))).child("My Projects").child(div().text_color(theme::c(theme::FG_3)).child("5"));
     let pj = div().flex().items_center().justify_between().child(head("Projects")).child(kit::Push::new(("new-project", n), "New Project").small());
     panel(0, div().flex().flex_col().gap(theme::sp(1.)).child(pj).child(group).child(list(o, rows))

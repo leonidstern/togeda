@@ -72,7 +72,7 @@ pub struct FeedbackSheet {
 }
 impl EventEmitter<FeedbackEvent> for FeedbackSheet {}
 
-fn grey(s: impl Into<SharedString>) -> gpui::Div { div().text_size(px(theme::T_SM)).text_color(theme::c(theme::FG_2)).child(s.into()) }
+fn grey(s: impl Into<SharedString>) -> gpui::Div { div().text_size(px(theme::T_XS)).text_color(theme::c(theme::FG_2)).child(s.into()) }
 fn note(s: &'static str) -> gpui::Div { grey(s).pl(theme::sp(5.5)) }
 
 impl FeedbackSheet {
@@ -208,7 +208,7 @@ impl Render for FeedbackSheet {
             .child(buttons);
         div().size_full().track_focus(&self.focus)
             .on_key_down(cx.listener(|_, ev: &gpui::KeyDownEvent, _, cx| if ev.keystroke.key == "escape" { cx.emit(FeedbackEvent::Close) }))
-            .child(sheet::sheet("Send Feedback", 480.0, body))
+            .child(sheet::sheet("Send Feedback", theme::P_SHEET, body))
     }
 }
 

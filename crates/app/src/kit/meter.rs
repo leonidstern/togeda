@@ -20,10 +20,10 @@ pub fn paint(window: &mut Window, b: Bounds<Pixels>, levels: (f32, f32)) {
         let lv = lv.clamp(0.0, 1.0);
         if lv > 0.0 {
             let lh = h * lv;
-            window.paint_quad(fill(Bounds::new(point(px(bx), px(y + h - lh)), size(px(bw), px(lh))), theme::c(theme::LEVEL)));
+            window.paint_quad(fill(Bounds::new(point(px(bx), px(y + h - lh)), size(px(bw), px(lh))), theme::c(theme::METER)));
             if lv > 0.8 {
                 let top = h * (lv - 0.8);
-                window.paint_quad(fill(Bounds::new(point(px(bx), px(y + h - lh)), size(px(bw), px(top))), theme::c(theme::DANGER)));
+                window.paint_quad(fill(Bounds::new(point(px(bx), px(y + h - lh)), size(px(bw), px(top))), theme::c(theme::METER_CLIP)));
             }
         }
     }

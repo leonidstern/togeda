@@ -85,8 +85,8 @@ impl RenderOnce for Seg {
             .flex()
             .when(self.fill, |d| d.w_full())
             .when(!self.fill, |d| d.flex_none())
-            .p(px(2.))
-            .gap(px(2.))
+            .p(px(theme::SPACE_INLINE))
+            .gap(px(theme::SPACE_INLINE))
             .rounded(px(theme::R2))
             .bg(theme::c(theme::FILL_2))
             .children(self.items.into_iter().enumerate().map(|(i, (v, label, off, words))| {
@@ -104,13 +104,13 @@ impl RenderOnce for Seg {
                     .h(px(item_h))
                     // Filled: equal shares of the column (the share is the room, so little padding), never wider
                     // than it; else hugging the label (segItemSm px-2, segItem px-3).
-                    .when(self.fill, |d| d.flex_1().flex_basis(px(0.)).px(px(4.)).whitespace_nowrap())
+                    .when(self.fill, |d| d.flex_1().flex_basis(px(0.)).px(px(theme::SPACE_TIGHT)).whitespace_nowrap())
                     .when(!self.fill, |d| d.px(px(if self.small { 6. } else { 8. })))
                     .rounded(px(theme::R1))
                     .text_size(px(if self.small { theme::T_MICRO } else { theme::T_XS }))
                     .text_color(theme::c(if off { theme::FG_3 } else if on { theme::FG } else { theme::FG_2 }))
                     .when(on, |d| d.bg(theme::c(theme::FILL_4)))
-                    .when(!on && !off, |d| d.hover(|s| s.bg(theme::ca(theme::WHITE, 0.05))))
+                    .when(!on && !off, |d| d.hover(|s| s.bg(theme::c(theme::HOVER))))
                     .child(label)
                     .when_some(cb, |d, f| d.on_click(move |_, w, cx| f(&v, w, cx)))
             }))

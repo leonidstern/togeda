@@ -14,6 +14,7 @@ mod native;
 #[cfg(feature = "native")]
 pub(crate) mod native_menus;
 mod draw;
+mod draw_keep;
 pub use draw::{paint_lab_clip, with_lab_look};
 pub(crate) use draw::{paint_loop_corner, text as lab_text, vgroove};
 pub(crate) mod timeline;
@@ -101,13 +102,14 @@ pub const MIN_PPB: f64 = 0.05;
 
 /// Everything the painter needs, shared cheaply with the canvas closure.
 pub struct Data {
-    pub project: Project,
+    /// Shared, so laying the rows out again (a track height, take lanes) never copies the clips.
+    pub project: Arc<Project>,
     /// Waveform summaries by file hash; the app's answers arrive after the window is up.
     pub peaks: Arc<Mutex<HashMap<String, Peaks>>>,
     /// Samples read for a deep zoom (past the finest peak), by file hash and chunk.
     pub samples: Arc<Mutex<crate::samples::Samples>>,
     /// Where a clip's audio starts inside its file, in beats (the full reader's `span.o`).
-    pub offsets: HashMap<String, f64>,
+    pub offsets: Arc<HashMap<String, f64>>,
     /// A made-up project: files without peaks draw a made-up waveform (a real project draws a flat line).
     pub synth: bool,
     /// Longest clip per track, so a visible-range search can start from a binary search.
@@ -225,7 +227,7 @@ pub struct Overlay {
 #[derive(Clone)]
 pub struct PinOv { pub thread: String, pub row: Option<usize>, pub beat: f64, pub dx: f32, pub color: u32, pub resolved: bool, pub open: bool }
 /// A dot's radius, px.
-pub const PIN_R: f32 = 5.0;
+pub const PIN_R: f32 = crate::kit::theme::P_PIN;
 
 /// A volume or pan box held on a track header: the track, which box, its value (dB or pan) and the pointer's y at the start.
 #[derive(Clone)]

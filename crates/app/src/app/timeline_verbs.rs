@@ -30,8 +30,7 @@ pub struct Ask {
 type Key = (String, Option<i64>);
 type Reversed = (String, String, f64, Vec<(Clip, f64, cv::Points, cv::Points)>);
 
-const PANEL_W: f32 = 300.0;
-const PANEL_H: f32 = 150.0;
+const PANEL_W: f32 = crate::kit::theme::P_PANEL;
 const PREF_PEAK: &str = "normalizePeak";
 
 
@@ -424,7 +423,7 @@ impl Timeline {
         let body = body.child(div().flex().justify_end().gap(theme::sp(2.))
             .child(Push::new("ask-cancel", "Cancel").on_click(move |_, _, cx| { m1.update(cx, |t, cx| t.ask_close(cx)).ok(); }))
             .child(Push::new("ask-go", go.to_string()).tone(Tone::Main).on_click(move |_, _, cx| { m2.update(cx, |t, cx| t.ask_go(cx)).ok(); })));
-        Some(self.float_panel("ask-panel", title, (PANEL_W, PANEL_H), room, |t, cx| t.ask_close(cx), body, cx))
+        Some(self.float_panel("ask-panel", title, PANEL_W, room, |t, cx| t.ask_close(cx), body, cx))
     }
 
     // ---------- The menu bar follows the project ----------
@@ -474,15 +473,7 @@ impl Timeline {
     /// Duplicate Track on `id`, or on the selected tracks when it is one of them (Track menu, header menu).
     pub(super) fn duplicate_tracks(&mut self, id: &str, cx: &mut Context<Self>) {
         let ids = self.picked(id, cx);
-        let made = self.write("Duplicate Track", cx, |e| {
-            let scratch = project::edit::Editor::new(e.doc.fork(), None, "duplicate", project::edit::Env::real());
-            let mut out = vec![];
-            for t in &ids {
-                let c = e.copy_tracks_from(&scratch, &project::edit::trackcopy::CopyOpts { ids: vec![t.clone()], after: Some(t.clone()), suffix: project::edit::trackcopy::DUPLICATE.into(), ..Default::default() });
-                out.extend(c.tracks);
-            }
-            out
-        }).unwrap_or_default();
+        let made = self.write("Duplicate Track", cx, |e| e.duplicate_tracks(&ids)).unwrap_or_default();
         match made.first() {
             Some(n) => {
                 let n = n.clone();
