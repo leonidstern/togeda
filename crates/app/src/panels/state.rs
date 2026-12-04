@@ -542,11 +542,16 @@ impl Library {
         let home = std::env::var_os("HOME").map(PathBuf::from).unwrap_or_default();
         home.join("Music").join("Togeda")
     }
+    /// Every folder projects are kept in on this Mac, ~/Music/Togeda first.
+    pub fn project_roots() -> Vec<PathBuf> {
+        let mut roots = vec![Library::projects_root()];
+        for r in project::link::song_roots() { if !roots.contains(&r) { roots.push(r); } }
+        roots
+    }
     /// Every place projects are kept on this Mac: ~/Music/Togeda, and the others the old window kept them in
     /// (project::link::song_roots: TOGEDA_SONGS, ~/Togeda when OneDrive synced Music), newest first.
     pub fn scan_all() -> Vec<ProjectEntry> {
-        let mut roots = vec![Library::projects_root()];
-        for r in project::link::song_roots() { if !roots.contains(&r) { roots.push(r); } }
+        let roots = Library::project_roots();
         let mut out: Vec<ProjectEntry> = roots.iter().flat_map(|r| Library::scan_projects(r)).collect();
         out.sort_by(|a, b| b.at.partial_cmp(&a.at).unwrap_or(std::cmp::Ordering::Equal));
         out

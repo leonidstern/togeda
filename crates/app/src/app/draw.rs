@@ -273,7 +273,15 @@ pub fn paint_all(data: &Data, v: View, ov: &Overlay, bounds: Bounds<Pixels>, win
                 let joined = (from + k).checked_sub(1).is_some_and(|p| (t.clips[p].start_beats + t.clips[p].len_beats - c.start_beats).abs() < 1e-6);
                 let on_bar = bars.bar_lines(c.start_beats - 1e-6, c.start_beats + 1e-6).iter().any(|(_, b)| b.rem_euclid(bar_step) == 0);
                 // The dark half: the clip before's grid line when they touch, the lane's own bar line when it's there.
-                clip_start(window, e0, y, th(i), ax, dpr_px, if joined { Some(0.18) } else if on_bar { None } else { Some(0.3) });
+                clip_start(window, e0, y, th(i), ax, dpr_px, if joined { None } else if on_bar { None } else { Some(0.3) });
+                // Two clips end to end split in the clip's own darker shade, as the Session View's (Leo 2026-12-04,
+                // clip-splits option 2: "show for arrangement same here", "yes").
+                if joined && e0 >= ax as f64 {
+                    let sx = ((e0 * dpr_px).round() / dpr_px) as f32;
+                    let (ry, rh) = between_rows(y, th(i));
+                    let hair = line::hair(window);
+                    window.paint_quad(gpui::fill(crate::kit::bounds(sx - hair, ry, hair, rh), line::seam(theme::c(t.color))));
+                }
                 if !c.gain.is_empty() {
                     let head = data.heads.lock().unwrap().get(&c.id).copied().unwrap_or(NAME_H);
                     let cx0 = ex(c.start_beats) as f32;

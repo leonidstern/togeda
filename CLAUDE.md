@@ -273,6 +273,9 @@ follow, add one line here in the same PR.
   Mid Grey, Daylight and High Contrast; the demos Ink, Neon and Mono were left out (branch claude/bold-themes-all-themes).
 - Words keep their case (Leo 2026-12-04, "revert lowercase thing", "ill old"): a lowercase try for captions, buttons and
   units was picked on the layout options page and reverted the same day; don't bring it back.
+- Joins (Leo 2026-12-04, clip-splits pick 2, "i like this"): where clips, scenes or notes touch (Session View, Arrangement,
+  piano roll) the split is a device pixel of their own color 30% darker (`kit::line::seam`), never grey ink or a gap; it
+  sits on the row line's pixel so a split and the empty slots' row line beside it are one line.
 - Lines (Leo 2026-12-04, "do recs" L1, L3-L6 and L2b "everything 1pt" on the line audit page 1xGcYDwrhKJiQHb6aKNoAB): every line is 1 pt
   in a line token (line-edge, line-dark over line-light, line-grid-bar, line-grid, line-grid-well, line-outline; derived per theme), drawn
   through `kit::line` (was kit::groove): edges between regions, grooves (a dark half and a light half across, dark down),
@@ -1625,7 +1628,8 @@ follow, add one line here in the same PR.
   Listen (`kit_listen`: a MidiNote on, off 300 ms later, to the engine only, nothing written).
 - Card views (Leo 2026-12-04, pick 7 on the card variants): a view column on the chain's left edge, Regular, Compact (Auto
   cards one column, the ranking's first five, the rest in ··· Search Parameters…), Mix (level controls and meters), Review
-  (only plug-ins and values Claude's newest ask changed, "N more Claude didn't change" at the end); this person's, prefs
+  (only plug-ins and values Claude's newest ask changed, "N more Claude didn't change" at the end; on a track it left alone Review is disabled and the chain draws as Regular,
+  the pick kept: Leo 2026-12-04, "review on not mine plugins"); this person's, prefs
   `cardView`. Design and Play views not built.
 - Claude's marks (Leo 2026-12-04, pick 5): a value Claude's newest ask set has a white corner (a shape, never a color);
   where it was before that ask or this surf is two 3 x 1 px ticks along a row's top and bottom edges (a click goes back),

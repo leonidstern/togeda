@@ -458,6 +458,20 @@ fn notes(f: &Frame, window: &mut Window, cx: &mut App, ox: f32, oy: f32) {
     for (y, a, b, ink) in merge_plain(plain) {
         window.paint_quad(fill(rb(ox, oy, a, y + 1.0, b - a, g.row - 2.0), ink));
     }
+    // Notes end to end on one row touch: the two hairs between them take the later note's ink, the first its own
+    // darker shade (Leo 2026-12-04, clip-splits option 2, "and for piano roll", "yes").
+    let mut ends: Vec<(i64, f64, &Note)> = f.notes.iter().map(|n| (n.p, n.t, n)).collect();
+    ends.sort_by(|a, b| a.0.cmp(&b.0).then(a.1.total_cmp(&b.1)));
+    for w in ends.windows(2) {
+        let (a, b) = (w[0].2, w[1].2);
+        if a.p != b.p || (a.t + a.d - b.t).abs() > 1e-9 { continue; }
+        let Some(y) = g.y(b.p) else { continue };
+        let x = snap(g.x(b.t + g.shift));
+        if x < g.kw() || x > g.w || y + g.row < RULER || y > g.grid_bottom() { continue; }
+        let ink = note_ink(f, b);
+        window.paint_quad(fill(rb(ox, oy, x - hair, y + 1.0, 2.0 * hair, g.row - 2.0), ink));
+        window.paint_quad(fill(rb(ox, oy, x - hair, y + 1.0, hair, g.row - 2.0), crate::kit::line::seam(note_ink(f, a))));
+    }
 }
 
 /// Joins `plain` boxes as `notes` says (sorted by row, then x).
