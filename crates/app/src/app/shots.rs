@@ -524,6 +524,9 @@ pub fn shots() -> anyhow::Result<()> {
     if args.first().map(String::as_str) == Some("--test") {
         return run_tests(&args[1..]);
     }
+    if args.first().map(String::as_str) == Some("--serve") {
+        return serve(&args[1..]);
+    }
     if args.first().map(String::as_str) == Some("--name") {
         return name_script(args.get(1).ok_or_else(|| anyhow::anyhow!("--name a.test"))?);
     }
@@ -544,6 +547,7 @@ pub fn shots() -> anyhow::Result<()> {
             }
             "-h" | "--help" => {
                 println!("shots <project | file.togeda | synthetic:TxC> [--size 1440x900] [--out DIR] [--bench N] [key:cmd-e] [do:Command] [click:x,y] [right:x,y] [move:x,y] [scroll:x,y,dx,dy] [wait:ms] [shot:name] [state] [frame] [expect:key=value]");
+                println!("shots --serve <project> [--size WxH]   (a live window: one step a line on stdin, save:a.test keeps them)");
                 println!("shots --test a.test [b.test …]   (one step a line, # comments, or two spaces and # after a step, open: and size: lines first)");
                 return Ok(());
             }
@@ -596,6 +600,57 @@ fn read_script(text: &str) -> anyhow::Result<Script> {
         sc.steps.push((i + 1, line.to_string()));
     }
     Ok(sc)
+}
+
+/// `shots --serve <project> [--size WxH]`: a live window for an agent (option 1 of the agentic UI testing page). It reads
+/// one step a line from stdin and answers each with lines of its own and then `ok` or `error: …` (`state`, `targets`
+/// and `frame` print as they do; `shot:name` saves into `--out`). An agent tries things the way a person would, reads
+/// what changed, and keeps what it found: `save:path.test` writes the steps that worked so far as a script (`open:`
+/// and `size:` first; the looking steps `state`, `targets`, `frame` and `shot:` left out), which `--test` runs from
+/// then on. `quit` (or the end of stdin) ends it.
+fn serve(args: &[String]) -> anyhow::Result<()> {
+    use std::io::{BufRead, Write};
+    let (mut spec, mut out, mut w, mut h) = (None::<String>, PathBuf::from("shots"), 1440.0f32, 900.0f32);
+    let mut it = args.iter();
+    while let Some(a) = it.next() {
+        match a.as_str() {
+            "--out" => out = it.next().map(PathBuf::from).unwrap_or(out),
+            "--size" => if let Some((a, b)) = it.next().and_then(|s| s.split_once('x')) { w = a.parse()?; h = b.parse()?; },
+            s => spec = Some(s.to_string()),
+        }
+    }
+    let spec = spec.ok_or_else(|| anyhow::anyhow!("shots --serve <project> [--size WxH] [--out DIR]"))?;
+    let mut s = Shooter::open(&spec, w, h)?;
+    let mut kept: Vec<String> = Vec::new();
+    let stdout = std::io::stdout();
+    println!("ready {spec} {w}x{h}");
+    stdout.lock().flush()?;
+    for line in std::io::stdin().lock().lines() {
+        let line = line?;
+        let step = line.trim();
+        if step.is_empty() || step.starts_with('#') { continue; }
+        if step == "quit" { break; }
+        let res = if let Some(path) = step.strip_prefix("save:") {
+            let mut text = format!("open: {spec}\nsize: {w}x{h}\n");
+            for k in &kept { text.push_str(k); text.push('\n'); }
+            std::fs::write(path.trim(), text).map_err(anyhow::Error::from)
+        } else {
+            s.step(step, &out).map(|_| {
+                if !looking(step) { kept.push(step.to_string()); }
+            })
+        };
+        match res {
+            Ok(()) => println!("ok"),
+            Err(e) => println!("error: {}", e.to_string().replace('\n', " ")),
+        }
+        stdout.lock().flush()?;
+    }
+    Ok(())
+}
+
+/// A step that only looks (prints or saves a picture): a saved script leaves it out.
+fn looking(step: &str) -> bool {
+    matches!(step, "state" | "frame" | "targets") || step.starts_with("targets:") || step.starts_with("shot:")
 }
 
 /// `shots --name a.test`: runs the script and prints it with its points as names (`name_of`) where one fits, so an old
@@ -718,6 +773,13 @@ mod tests {
         let solo = all.iter().find(|t| t.name.starts_with("Solo ")).expect("a track's Solo").clone();
         let (x, y) = solo.center();
         assert_eq!(s.name_of(x, y, false).unwrap().as_deref(), Some(format!("@{}", solo.name).as_str()));
+    }
+
+    /// A live session keeps what it did and leaves out what only looked.
+    #[test]
+    fn a_saved_session_keeps_doing_steps_not_looking_ones() {
+        for st in ["state", "frame", "targets", "targets:clip:", "shot:menu"] { assert!(super::looking(st), "{st}"); }
+        for st in ["click:@Split", "expect:view=session", "key:tab", "drag:@clip:Bass>@lane:Keys|9"] { assert!(!super::looking(st), "{st}"); }
     }
 
     /// A saved script: its header lines, steps with their line numbers, comments left out.
