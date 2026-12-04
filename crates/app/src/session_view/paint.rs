@@ -253,9 +253,9 @@ fn paint_item(f: &Frame, l: &Layout, it: &Item, ox: f32, oy: f32, window: &mut W
         Hit::Spare => {
             window.paint_quad(fill(rb(R::new(r.x - GAP, r.y, r.w + GAP, r.h), ox, oy), theme::c(SLOTS)));
             // A hairline down each edge: after the last track and before the first return (Leo 2026-12-04, pin 125:
-            // "hairline pls and on return too").
-            line::grid_v(window, r.x + ox, r.y + oy, r.h, line::Grid::Bar);
-            line::grid_v(window, r.x + r.w + ox, r.y + oy, r.h, line::Grid::Bar);
+            // "hairline pls and on return too"), the tracks' own hairline (board pins 142-144: "same hairline like in returns").
+            line::grid_v(window, r.x + ox, r.y + oy, r.h, line::Grid::Beat);
+            line::grid_v(window, r.x + r.w + ox, r.y + oy, r.h, line::Grid::Beat);
             // Its rows lined as the slots' beside it, down the scenes only (pin 124: "and this with line").
             slot_rows(window, r.x - GAP + ox, r.y + oy, (f.scenes.len() as f32 * (SLOT_H + GAP)).min(r.h), r.w + GAP);
         }
@@ -264,8 +264,8 @@ fn paint_item(f: &Frame, l: &Layout, it: &Item, ox: f32, oy: f32, window: &mut W
             // Under the Stop row the panel's own grey shows, as under the strips (Leo 2026-12-04, pin 84: "in style of track").
             window.paint_quad(fill(rb(R::new(r.x - GAP, r.y, r.w + GAP, STOP_H), ox, oy), theme::c(SLOTS))); // the Stop row, as the tracks'
             row_line(window, r.x - GAP + ox, r.y + oy, r.w + GAP); // the row line over the Stop row, in its gap
-            line::grid_v(window, r.x + ox, r.y + oy, STOP_H, line::Grid::Bar); // its edges' hairlines (pin 125)
-            line::grid_v(window, r.x + r.w + ox, r.y + oy, STOP_H, line::Grid::Bar);
+            line::grid_v(window, r.x + ox, r.y + oy, STOP_H, line::Grid::Beat); // its edges' hairlines (pin 125)
+            line::grid_v(window, r.x + r.w + ox, r.y + oy, STOP_H, line::Grid::Beat);
         }
         Hit::Stop(c) | Hit::StopRow(c) => {
             let w = widened(window, f, *c, r);
@@ -351,7 +351,9 @@ fn paint_slot(f: &Frame, c: usize, scene: Option<usize>, r: R, ox: f32, oy: f32,
     if scene.is_some_and(|s| f.clips.contains_key(&(c, s + 1))) {
         let hair = line::hair(window);
         window.paint_quad(fill(rb(R::new(r.x, r.y + r.h, r.w, GAP), ox, oy), theme::c(col.color)));
-        window.paint_quad(fill(rb(R::new(r.x, r.y + r.h + GAP - hair, r.w, hair), ox, oy), Hsla { a: 0.35, ..theme::c(ink) }));
+        // The split on the gap's first pixel, the row line's beside an empty slot, so the two meet in one line (Leo
+        // 2026-12-04, board pin 146: "make lines seamless with neighboring with empty or with other clips").
+        window.paint_quad(fill(rb(R::new(r.x, r.y + r.h, r.w, hair), ox, oy), Hsla { a: 0.35, ..theme::c(ink) }));
     }
     let ts = f.play.get(&c).cloned().unwrap_or_default();
     let mine = ts.playing.as_deref() == Some(k.id.as_str());
