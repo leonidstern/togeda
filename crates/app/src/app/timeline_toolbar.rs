@@ -330,8 +330,8 @@ impl Timeline {
             // The centre loses the loop fields at 4; both views reserve the same room, so Tab never moves the position.
             let centre = 116.0 + if fold < 4 { 148.0 } else { 44.0 } + 250.0 + if picture { 130.0 } else { 0.0 } + 16.0;
             let half = (w - pad_l - 24.0 - centre) / 2.0;
-            let left = 32.0 + 72.0f32.max(name_w.min(half - 130.0)) + if fold < 1 { 200.0 } else if fold < 2 { 140.0 } else { 70.0 } + 24.0;
-            let right = if fold < 3 || !more { 196.0 } else { 120.0 + 50.0 } + if picture { 90.0 } else { 0.0 } + 16.0;
+            let left = 32.0 + 72.0f32.max(name_w.min(half - 130.0)) + 24.0;
+            let right = if fold < 1 { 200.0 } else if fold < 2 { 140.0 } else { 70.0 } + if fold < 3 || !more { 196.0 } else { 120.0 + 50.0 } + if picture { 90.0 } else { 0.0 } + 16.0;
             left.max(right) <= half
         };
         let fold = [0usize, 1, 2, 3, 4, 6].into_iter().find(|f| need(*f)).unwrap_or(6);
@@ -359,42 +359,6 @@ impl Timeline {
                 format!("Read-only: {why}. Edits aren't saved; File › Save a Copy… keeps them."),
             ));
         }
-        let mut left = left.child(gpui::div().flex_1());
-        if has_doc && session { // Session View always offers Launch Quantize (web toolbar)
-            if let Some(doc) = self.doc.clone() {
-                let lq = doc.read(cx).song.session.launch_q.clone();
-                let mut sel = kit::Select::new("launch-q", lq).fit().width(84.0).prefix("Launch");
-                for q in project::edit::LAUNCH_Q { sel = sel.option(q, project::edit::launch_q_label(q)); }
-                left = left.child(sel.on_change(move |v, _, cx| {
-                    let v = v.to_string();
-                    doc.update(cx, |d, cx| { d.write("Launch Quantize", cx, |e| e.set_launch_q(&v)); });
-                }));
-            }
-        }
-        if has_doc && !session {
-            let me = cx.entity().downgrade();
-            let g = self.tb.grid;
-            let mut sel = kit::Select::new("snap", if g.on { g.id() } else { "off".into() }).lcd().fit().width(64.0);
-            if fold < 1 { sel = sel.prefix("Snap"); }
-            for (id, label) in Grid::options() { sel = sel.option(id, label); }
-            sel = sel.option("off", "Off");
-            left = left.child(info::tip(gpui::div().id("snap-tip").flex_none().child(sel.on_change(move |id, _, cx| {
-                let id = id.to_string();
-                me.update(cx, |t, cx| {
-                    let g = if id == "off" { Grid { on: false, ..t.tb.grid } } else { match t.tb.grid.with_id(&id) { Some(g) => Grid { on: true, ..g }, None => return } };
-                    t.set_grid(g, cx);
-                }).ok();
-            })), "Snap value: what clips, edits and selections snap to (Option+4 turns Snap off and on)"));
-            if fold < 2 {
-                let me = cx.entity().downgrade();
-                let mut sel = kit::Select::new("nudge", self.tb.nudge.id()).lcd().fit().width(64.0);
-                if fold < 1 { sel = sel.prefix("Nudge"); }
-                for n in crate::grid::NUDGES { sel = sel.option(n.id(), n.label()); }
-                left = left.child(info::tip(gpui::div().id("nudge-tip").flex_none().child(sel.on_change(move |id, _, cx| { if let Some(n) = Nudge::from_id(id) { me.update(cx, |t, cx| t.set_nudge(n, cx)).ok(); } })),
-                    "Nudge amount: what the arrow keys move clips by"));
-            }
-        }
-
         // ---- centre
         let mut centre = gpui::div().flex_none().flex().items_center().gap(gap);
         if has_doc {
@@ -411,6 +375,17 @@ impl Timeline {
                     .child(commands::keys_said(icon::seg_button_said("record", Icon::Record, "Record", rec_on.then_some(theme::DANGER), if rec_on { theme::WHITE } else { theme::DANGER }, "Record a take on the armed track, or on a new track (R)"), "Record")
                         .on_click(cx.listener(|this, _, _, cx| { this.record(cx); cx.notify() }))),
             );
+            // One display in the middle, as Logic's (Leo 2026-12-04, toolbar option 3): position · tempo · signature in a
+            // single small box, 11 pt, the dots in the secondary grey.
+            let dot = || gpui::div().flex_none().text_size(px(theme::T_XS)).text_color(theme::c(theme::FG_2)).child("·");
+            centre = centre.child(
+                gpui::div().id("lcd").flex_none().flex().items_center().gap(theme::sp(1.5)).h(px(theme::H_CTL_SM)).px(theme::sp(2.)).rounded(px(theme::R2)).bg(theme::c(theme::FILL_2))
+                    .child(self.lcd_field(Field::Position, if fold < 6 { 40.0 } else { 34.0 }, theme::T_XS, "Position: click to type a bar or a time and go there · bars.beats.sixteenths (Option+G)", cx))
+                    .child(dot())
+                    .child(self.lcd_field(Field::Bpm, 18.0, theme::T_XS, "Tempo in BPM: click to type it", cx))
+                    .child(dot())
+                    .child(self.lcd_field(Field::Sig, 18.0, theme::T_XS, "Time signature: click to type, as 7/8", cx)),
+            );
             // The loop is the arrangement's: the Session View hides it but keeps its room, so the position doesn't jump on Tab.
             let mut lp = icon::seg("loop").when(session, |d| d.invisible());
             if fold < 4 { lp = lp.child(self.loop_field(Field::LoopStart, cx)); }
@@ -418,21 +393,6 @@ impl Timeline {
                 .on_click(cx.listener(|this, _, _, cx| { if this.midi_map_pick("loop", cx) { return; } this.loop_selection(cx) })));
             if fold < 4 { lp = lp.child(self.loop_field(Field::LoopLen, cx)); }
             centre = centre.child(lp);
-            // The displays as Live's (Leo 2026-12-02, D4 on the lab's toolbar options): no black box, small fields side by
-            // side on the toolbar, the tempo and the signature, then the position a step apart. 11 pt like the loop fields
-            // (Leo 2026-12-04, "feels bigger than needed").
-            let chip = |id: &'static str| gpui::div().id(id).flex_none().flex().items_center().h(px(theme::H_CTL_SM)).px(theme::sp(2.)).rounded(px(theme::R2)).bg(theme::c(theme::FILL_2));
-            centre = centre.child(
-                gpui::div().id("lcd").flex_none().flex().items_center().gap(theme::sp(1.))
-                    .child(info::tip(chip("bpm-cap").gap(theme::sp(1.))
-                        .child(self.lcd_field(Field::Bpm, 30.0, theme::T_XS, "Tempo: click to type BPM", cx))
-                        // The word opens the field too (Live: the whole box is the tempo).
-                        .child(gpui::div().id("bpm-word").text_size(px(theme::T_XS)).text_color(theme::c(theme::FG_2)).cursor_text().child("BPM")
-                            .on_click(cx.listener(|this, _, window, cx| this.tb_open(Field::Bpm, window, cx)))), "Tempo in BPM: click to type it"))
-                    .child(chip("sig-cap").child(self.lcd_field(Field::Sig, 28.0, theme::T_XS, "Time signature: click to type, as 7/8", cx)))
-                    .child(gpui::div().flex_none().w(theme::sp(2.)))
-                    .child(chip("pos-cap").child(self.lcd_field(Field::Position, if fold < 6 { 50.0 } else { 42.0 }, theme::T_XS, "Position: click to type a bar or a time and go there · bars.beats.sixteenths (Option+G)", cx))),
-            );
             if picture {
                 if let Some(tc) = self.picture_tc(cx) {
                     centre = centre.child(info::tip(gpui::div().id("timecode").flex_none().flex().items_center().h(px(theme::H_CTL)).px(theme::sp(2.5)).rounded(px(theme::R2))
@@ -443,8 +403,46 @@ impl Timeline {
             }
         }
 
+        // Snap, Nudge (or Launch Quantize) start the right side (Leo 2026-12-04, toolbar option 3, Logic's order).
+        let mut edit = gpui::div().flex_none().flex().items_center().gap(gap);
+        if has_doc && session { // Session View always offers Launch Quantize (web toolbar)
+            if let Some(doc) = self.doc.clone() {
+                let lq = doc.read(cx).song.session.launch_q.clone();
+                let mut sel = kit::Select::new("launch-q", lq).fit().width(84.0).prefix("launch");
+                for q in project::edit::LAUNCH_Q { sel = sel.option(q, project::edit::launch_q_label(q)); }
+                edit = edit.child(sel.on_change(move |v, _, cx| {
+                    let v = v.to_string();
+                    doc.update(cx, |d, cx| { d.write("Launch Quantize", cx, |e| e.set_launch_q(&v)); });
+                }));
+            }
+        }
+        if has_doc && !session {
+            let me = cx.entity().downgrade();
+            let g = self.tb.grid;
+            let mut sel = kit::Select::new("snap", if g.on { g.id() } else { "off".into() }).lcd().fit().width(64.0);
+            if fold < 1 { sel = sel.prefix("snap"); }
+            for (id, label) in Grid::options() { sel = sel.option(id, label); }
+            sel = sel.option("off", "Off");
+            edit = edit.child(info::tip(gpui::div().id("snap-tip").flex_none().child(sel.on_change(move |id, _, cx| {
+                let id = id.to_string();
+                me.update(cx, |t, cx| {
+                    let g = if id == "off" { Grid { on: false, ..t.tb.grid } } else { match t.tb.grid.with_id(&id) { Some(g) => Grid { on: true, ..g }, None => return } };
+                    t.set_grid(g, cx);
+                }).ok();
+            })), "Snap value: what clips, edits and selections snap to (Option+4 turns Snap off and on)"));
+            if fold < 2 {
+                let me = cx.entity().downgrade();
+                let mut sel = kit::Select::new("nudge", self.tb.nudge.id()).lcd().fit().width(64.0);
+                if fold < 1 { sel = sel.prefix("nudge"); }
+                for n in crate::grid::NUDGES { sel = sel.option(n.id(), n.label()); }
+                edit = edit.child(info::tip(gpui::div().id("nudge-tip").flex_none().child(sel.on_change(move |id, _, cx| { if let Some(n) = Nudge::from_id(id) { me.update(cx, |t, cx| t.set_nudge(n, cx)).ok(); } })),
+                    "Nudge amount: what the arrow keys move clips by"));
+            }
+        }
+
         // ---- right
         let mut right = gpui::div().flex_1().flex_basis(gpui::relative(0.)).min_w_0().overflow_hidden().flex().items_center().justify_end().gap(gap);
+        right = right.child(edit);
         // The frame rate is the picture header's rate line (Leo 2026-12-02), not a toolbar field.
         if has_doc {
             // The Chat's way in is the info bar's "Chat" (Leo 2026-12-02, rec 9): no Comments icon here.
@@ -526,13 +524,13 @@ impl Timeline {
             .text_size(px(size)).whitespace_nowrap().cursor_text()
             // The signature as "4 / 4", the slash in the secondary grey (web ToolbarSig).
             .map(|d| match (f, text.split_once('/')) {
-                (Field::Sig, Some((n, den))) => d.gap(theme::sp(1.)).child(n.to_string())
+                (Field::Sig, Some((n, den))) => d.child(n.to_string())
                     .child(gpui::div().text_color(theme::c(theme::FG_2)).child("/")).child(den.to_string()),
                 _ => d.child(text),
             })
             .on_click(cx.listener(move |this, _, window, cx| this.tb_open(f, window, cx)));
-        let d = match f { Field::Position => d.justify_center(), Field::Bpm => d.justify_end(), _ => d.justify_center() };
-        if f == Field::Bpm { d.into_any_element() } else { info::tip(d, words).into_any_element() }
+        let d = d.justify_center();
+        info::tip(d, words).into_any_element()
     }
 
     /// The picture's timecode at the playhead (web ToolbarTimecode).

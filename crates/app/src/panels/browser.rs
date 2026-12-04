@@ -971,7 +971,7 @@ impl BrowserPanel {
     /// list to that choice, a click on it again (or All) shows all.
     fn filter_column(&self, window: &mut Window, cx: &mut Context<Self>) -> gpui::AnyElement {
         let plugins = self.filterable(cx);
-        let label = |t: &'static str| div().px(theme::sp(1.)).pt(theme::sp(1.5)).pb(theme::sp(0.5)).text_size(px(theme::T_MICRO)).text_color(theme::c(theme::FG_3)).child(t);
+        let label = |t: &'static str| div().px(theme::sp(1.)).pt(theme::sp(1.5)).pb(theme::sp(0.5)).text_size(px(theme::T_MICRO)).text_color(theme::c(theme::FG_3)).child(t.to_lowercase()); // headings lowercase (Leo 2026-12-04, F2)
         let mut col = div().id("filter-column").w(px(W_SIDEBAR)).flex_none().h_full().overflow_y_scroll().pb(theme::sp(1.)).px(theme::sp(0.5)).relative()
             .child(div().absolute().top_0().bottom_0().right_0().child(crate::kit::groove::edge(crate::kit::groove::Side::Right)));
         for (w, word, opts) in self.column_groups(&plugins) {
@@ -981,7 +981,7 @@ impl BrowserPanel {
             for (k, (value, count)) in choices.enumerate() {
                 let on = value == now;
                 let id: gpui::ElementId = (gpui::SharedString::from(format!("filter-{word}")), k).into();
-                let name = value.clone().unwrap_or_else(|| "All".into());
+                let name = value.clone().unwrap_or_else(|| "all".into());
                 let pick = if on { None } else { value.clone() };
                 let words = match &value { None => format!("{word}: show all"), Some(v) if on => format!("{word}: {v}. Click to show all."), Some(v) => format!("{word}: {v} · {count}. Click to show only these.") };
                 let fh = crate::kit::focus::handle(&id, window, cx);
@@ -1248,15 +1248,15 @@ impl Render for BrowserPanel {
         });
         // The head line: what the list shows (a collection's name, a field while it's renamed) and its buttons.
         let head = (inside.is_none()).then(|| {
-            let (name, n) = if searching { ("Found".to_string(), String::new()) } else if let Some(i) = self.coll {
+            let (name, n) = if searching { ("found".to_string(), String::new()) } else if let Some(i) = self.coll {
                 (self.colls.name(i), coll_counts.get(i).map(|c| c.1).filter(|&n| n > 0).map(|n| n.to_string()).unwrap_or_default())
             } else {
                 let c = song_counts.iter().find(|c| c.0 == self.section).map(|c| c.2.clone()).unwrap_or_default();
                 if self.section == Section::Plugins && self.filters.kind == Some(pf::Kind::Device) {
                     let n = rows.iter().filter(|r| matches!(r.what, What::Plugin(_))).count();
-                    ("Devices".to_string(), if n > 0 { n.to_string() } else { String::new() })
+                    ("devices".to_string(), if n > 0 { n.to_string() } else { String::new() })
                 } else {
-                    (self.section.name().to_string(), if self.section == Section::Plugins && scanning && !c.is_empty() { format!("{c}…") } else { c })
+                    (self.section.name().to_lowercase(), if self.section == Section::Plugins && scanning && !c.is_empty() { format!("{c}…") } else { c })
                 }
             };
             let field = self.coll.and_then(|i| self.renaming.as_ref().filter(|r| r.0 == i)).map(|r| r.1.clone());

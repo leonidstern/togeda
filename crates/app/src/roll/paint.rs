@@ -123,7 +123,8 @@ pub fn paint(f: &Frame, b: Bounds<Pixels>, window: &mut Window, cx: &mut App) {
 
     // ----- the ruler: bar numbers over the grid -----
     block(window, ox, oy, 0.0, 0.0, g.w, RULER, theme::c(theme::FILL_1_SOLID));
-    block(window, ox, oy, 0.0, RULER - 1.0, g.w, 1.0, theme::c(theme::LINE_EDGE));
+    // The ruler's foot a bar-strength hairline, quieter than an edge (Leo 2026-12-04, "can be less visible").
+    block(window, ox, oy, 0.0, RULER - line::hair(window), g.w, line::hair(window), line::Grid::Bar.color());
     window.with_content_mask(Some(ContentMask { bounds: rb(ox, oy, g.kw(), 0.0, g.grid_w(), RULER) }), |window| {
         // Zoomed out, the numbers go every 2, 4, 8 … bars and the ticks with the bar lines (Live), never crowding.
         let bar_px = f.bar * g.ppt;
@@ -133,8 +134,12 @@ pub fn paint(f: &Frame, b: Bounds<Pixels>, window: &mut Window, cx: &mut App) {
             let t = k as f64 * f.bar;
             let x = g.x(t);
             if x > g.w { break; }
-            block(window, ox, oy, x, RULER * 0.4, 1.0, RULER * 0.6, theme::c(theme::RULER_TICK));
-            if k >= 0 && k.rem_euclid(every) == 0 { label(window, cx, ox, oy, &format!("{}", k + 1), x + 4.0, 0.0, RULER - LOOP_STRIP, theme::T_XS, theme::c(theme::RULER_TEXT), TextAlign::Left); }
+            // The tick the bar line's own hairline, on the device pixel the grid's line takes (Leo 2026-12-04, "not exactly on grid").
+            let d = window.scale_factor().max(1.0);
+            let xs = ((x + ox) * d).round() / d - ox;
+            block(window, ox, oy, xs - 1.0 / d, RULER * 0.4, 1.0 / d, RULER * 0.6, theme::c(theme::RULER_TICK));
+            // Numbers small and grey, as the "All" in the corner (Leo 2026-12-04).
+            if k >= 0 && k.rem_euclid(every) == 0 { label(window, cx, ox, oy, &format!("{}", k + 1), xs + 3.0, 0.0, RULER - LOOP_STRIP, theme::T_MICRO, theme::c(theme::FG_3), TextAlign::Left); }
             k += ticks;
         }
         // The loop as the arrangement's brace (pick 10): a thin filled strip along the ruler's foot, light blue.
@@ -144,7 +149,7 @@ pub fn paint(f: &Frame, b: Bounds<Pixels>, window: &mut Window, cx: &mut App) {
         }
     });
     // Fold in the corner over the keys (pick 6): All, Notes or Scale; a click steps it.
-    label(window, cx, ox, oy, f.fold, g.kw() / 2.0, 0.0, RULER, theme::T_MICRO, theme::c(if f.fold == "All" { theme::FG_3 } else { theme::FG }), TextAlign::Center);
+    label(window, cx, ox, oy, &f.fold.to_lowercase(), g.kw() / 2.0, 0.0, RULER, theme::T_MICRO, theme::c(if f.fold == "All" { theme::FG_3 } else { theme::FG }), TextAlign::Center);
 
     // ----- the keys -----
     block(window, ox, oy, 0.0, RULER, g.kw(), gb - RULER, theme::c(theme::PAGE));

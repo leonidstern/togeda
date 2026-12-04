@@ -531,7 +531,19 @@ fn version_setup(p: &mut Prep) -> Result<()> {
 
 /// A return, and a scene from each section.
 fn session_setup(p: &mut Prep) -> Result<()> {
-    p.edit("anna", |d, _| { d.ed.add_return("Return"); d.ed.scenes_from_sections(); })
+    // Two returns, so every track strip shows a send knob for each (Leo 2026-12-04, pin 62).
+    // A MIDI track with its instrument and MIDI clips, so its strip shows how a MIDI track's differs (pin 68).
+    p.edit("anna", |d, _| {
+        d.ed.add_return("Reverb");
+        d.ed.add_return("Delay");
+        d.ed.scenes_from_sections();
+        let synth = d.ed.add_midi_track("Synth", Some(6), None);
+        d.ed.add_fx(&synth, &NewFx { inst: true, ..fx("synthx0", "Diva", "u-he") }, true);
+        let scenes: Vec<String> = d.ed.song().session.scenes.iter().map(|s| s.id.clone()).collect();
+        for (i, name) in [(1, "Arp"), (2, "Pad"), (3, "Arp")] {
+            if let Some(sc) = scenes.get(i) { d.ed.add_slot_midi(&synth, sc, BAR * 2.0, name, &[], None, true); }
+        }
+    })
 }
 
 /// Projects in Music › Togeda beside the open one, for the Projects list.
@@ -740,7 +752,7 @@ fn shots() -> Vec<Shot> {
             sh.shot()?;
             sh.type_text("Could we double this bass line an octave up?")
         }),
-        shot("session-view", "Session View with a return and scenes from the sections", Some((0.0, 0.0)), &["do:ToggleSessionView", "move:700,820"]).setup(session_setup).after(|sh, _| some_plugins(sh)),
+        shot("session-view", "Session View with two returns and scenes from the sections", Some((0.0, 0.0)), &["do:ToggleSessionView", "move:700,820"]).setup(session_setup).after(|sh, _| some_plugins(sh)),
         shot("mixer", "Session View's mixer strips", Some((280.0, 238.0)), &["do:ToggleSessionView", "move:700,820"]).setup(session_setup),
         shot("undo-history", "Undo History after edits on the Bass, two undone", None,
             &["click:900,240", "do:Duplicate", "do:NudgeRight", "do:NudgeRight", "do:MuteClip", "do:Undo", "do:Undo", "do:ShowUndoHistory", "move:1300,200"]),

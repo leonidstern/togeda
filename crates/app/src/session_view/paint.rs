@@ -123,9 +123,11 @@ fn paint_item(f: &Frame, l: &Layout, it: &Item, ox: f32, oy: f32, window: &mut W
             };
             label(window, cx, &col.name, r.inset(lead, 0.0, 0.0, 2.0), ox, oy, theme::T_XS, theme::FG, TextAlign::Left, false);
         }
-        Hit::AddReturn => {
-            toggle::boxed(window, bnd, theme::c(theme::PAGE), Some(theme::c(theme::FILL_2_SOLID)));
-            label(window, cx, "+ Return", r, ox, oy, theme::T_XS, theme::FG_2, TextAlign::Center, false);
+        // Small pills on the head row, as the strips' In and Out (Leo 2026-12-04, pin 69): "+ return" by the returns,
+        // "+ track" after the last track.
+        Hit::AddReturn | Hit::AddTrack => {
+            toggle::boxed(window, bnd, theme::c(theme::FILL_3_SOLID), None);
+            label(window, cx, if it.hit == Hit::AddReturn { "+ return" } else { "+ track" }, r, ox, oy, theme::T_XS, theme::FG_2, TextAlign::Center, false);
         }
         Hit::MainHead => {
             if f.overriding {
@@ -133,7 +135,7 @@ fn paint_item(f: &Frame, l: &Layout, it: &Item, ox: f32, oy: f32, window: &mut W
                 let d = R::new(r.x + 8.0, r.y + r.h / 2.0 - 4.0, 8.0, 8.0);
                 window.paint_quad(gpui::quad(rb(d, ox, oy), gpui::Corners::all(theme::round(8.0)), theme::c(theme::WARNING), gpui::Edges::default(), gpui::transparent_black(), gpui::BorderStyle::Solid));
                 // Main's column is slim (80): the words on two tight lines rather than cut.
-                let lines = wrap(window, "Back to Arrangement", theme::T_MICRO, false, r.w - 22.0, 2);
+                let lines = wrap(window, "back to arrangement", theme::T_MICRO, false, r.w - 22.0, 2);
                 let top = r.y + (r.h - lines.len() as f32 * theme::T_MICRO) / 2.0 - 2.0;
                 for (i, line) in lines.iter().enumerate() {
                     toggle::text(window, cx, line, r.x + ox + 20.0, top + oy + i as f32 * theme::T_MICRO, theme::T_MICRO, theme::c(theme::FG), TextAlign::Left, false);
@@ -146,30 +148,31 @@ fn paint_item(f: &Frame, l: &Layout, it: &Item, ox: f32, oy: f32, window: &mut W
             }
         }
         Hit::Slot(c, scene) => paint_slot(f, *c, *scene, r, ox, oy, window, cx),
-        // Empty slots on down to the mixer (Live), drawn as rings only; a column that holds no clips (a return, a group)
-        // and the Scenes column under Add Scene show the same grid (Leo 2026-12-04, "fill it like in tracks").
-        Hit::Blank(_) | Hit::Fill(_) | Hit::Rest => {
-            let mut y = r.y;
+        // A column's slots wrapped in one box, a hairline between slots, on down to the mixer (Leo 2026-12-04, pin 67:
+        // "connected, wrapped"); every column has it, returns and the Scenes column too ("fill it like in tracks").
+        Hit::Stack => {
+            toggle::boxed(window, rb(r, ox, oy), theme::c(theme::PAGE), None);
+            let mut y = r.y + SLOT_H + GAP;
             while y < r.y + r.h {
-                toggle::boxed(window, rb(R::new(r.x, y, r.w, SLOT_H), ox, oy), theme::c(theme::PAGE), Some(theme::c(theme::FILL_2_SOLID)));
+                line::grid_h(window, r.x + ox, y + oy, r.w, line::Grid::Beat);
                 y += SLOT_H + GAP;
             }
         }
+        Hit::Blank(_) | Hit::Fill(_) | Hit::Rest => {}
         Hit::Scene(i) => {
             // A scene is a color bar like a clip (SC6): its play triangle and name at 10 px 45 %. Sections have no color
             // of their own yet, so each scene takes the track palette's next slot.
             let focused = f.focus == Some((None, *i));
             let color = theme::TRACK[project::KEPT[*i % project::KEPT.len()] as usize];
-            window.paint_quad(gpui::quad(bnd, gpui::Corners::all(px(theme::R1)), theme::c(color), gpui::Edges::default(), gpui::transparent_black(), gpui::BorderStyle::Solid));
-            tri(window, r.x + ox + 5.0, r.y + oy + r.h / 2.0 - 3.5, 7.0, theme::c(theme::LABEL));
+            window.paint_quad(fill(bnd, theme::c(color)));
+            tri(window, r.x + ox + 5.0, r.y + oy + r.h / 2.0 - 3.0, 6.0, theme::c(theme::LABEL));
             let name = match f.scenes[*i].as_str() { "" => (i + 1).to_string(), n => n.to_string() };
             let name = fit(window, &name, theme::T_MICRO, false, r.w - 20.0);
             toggle::text(window, cx, &name, r.x + ox + 15.0, r.y + oy + (r.h - theme::T_MICRO - 4.0) / 2.0, theme::T_MICRO, Hsla { a: 0.45, ..theme::c(theme::LABEL) }, TextAlign::Left, false);
             if focused { window.paint_quad(gpui::quad(bnd, gpui::Corners::all(px(theme::R1)), gpui::transparent_black(), gpui::Edges::all(px(theme::RING_W)), theme::c(theme::ACCENT), gpui::BorderStyle::Solid)); }
         }
         Hit::AddScene => {
-            toggle::boxed(window, bnd, theme::c(theme::PAGE), Some(theme::c(theme::FILL_2_SOLID)));
-            label(window, cx, "Add Scene", r.inset(4.0, 0.0, 0.0, 0.0), ox, oy, theme::T_XS, theme::FG_2, TextAlign::Left, false);
+            label(window, cx, "add scene", r.inset(4.0, 0.0, 0.0, 0.0), ox, oy, theme::T_XS, theme::FG_2, TextAlign::Left, false);
         }
         Hit::Stop(c) => {
             let on = f.play.get(c).is_some_and(|p| p.playing.is_some());
@@ -177,17 +180,20 @@ fn paint_item(f: &Frame, l: &Layout, it: &Item, ox: f32, oy: f32, window: &mut W
             // As small as the strips' controls (Leo 2026-12-04, "too big … especially font sizes and containers").
             let sq = R::new(r.x + r.w / 2.0 - 16.0, r.y + r.h / 2.0 - 3.0, 6.0, 6.0);
             toggle::boxed(window, rb(sq, ox, oy), theme::c(if on { theme::LEVEL } else { theme::FG_2 }), None);
-            label(window, cx, "Stop", R::new(sq.x + 4.0, r.y, r.w, r.h), ox, oy, theme::T_MICRO, if on { theme::FG } else { theme::FG_2 }, TextAlign::Left, false);
+            label(window, cx, "stop", R::new(sq.x + 4.0, r.y, r.w, r.h), ox, oy, theme::T_MICRO, if on { theme::FG } else { theme::FG_2 }, TextAlign::Left, false);
         }
         Hit::StopAll => {
             toggle::boxed(window, bnd, theme::c(theme::FILL_2_SOLID), None);
             toggle::boxed(window, rb(R::new(r.x + 6.0, r.y + r.h / 2.0 - 3.0, 6.0, 6.0), ox, oy), theme::c(theme::FG_2), None);
             // Main's slim column: "Stop All" where the whole name doesn't fit (the info bar says it whole).
-            let words = if toggle::text_w(window, "Stop All Clips", theme::T_MICRO, false) <= r.w - 24.0 { "Stop All Clips" } else { "Stop All" };
+            // Small buttons' words are lowercase, names keep their case (Leo 2026-12-04, "everything lowercase but names").
+            let words = if toggle::text_w(window, "stop all clips", theme::T_MICRO, false) <= r.w - 24.0 { "stop all clips" } else { "stop all" };
             label(window, cx, words, r.inset(10.0, 0.0, 0.0, 0.0), ox, oy, theme::T_MICRO, theme::FG, TextAlign::Left, false);
         }
         // The mixer's top edge and the columns' edges drag; nothing is drawn (Leo 2026-12-04, "no need this line").
         Hit::Grip | Hit::Width(_) => {}
+        // Each group's own panel (Leo 2026-12-04, "do them each own placeholders"): tracks, returns, Main with the scenes.
+        Hit::Panel => window.paint_quad(gpui::quad(bnd, gpui::Corners::all(px(theme::R2)), theme::c(theme::FILL_2), gpui::Edges::default(), gpui::transparent_black(), gpui::BorderStyle::Solid)),
         Hit::Strip(c, compact) => paint_strip(f, l, *c, *compact, r, ox, oy, window, cx),
     }
 }
@@ -201,23 +207,24 @@ fn paint_slot(f: &Frame, c: usize, scene: Option<usize>, r: R, ox: f32, oy: f32,
     let selected = clip.is_some_and(|k| f.selected.contains(&k.id));
     let ring = (drop || selected || focused).then(|| theme::c(theme::ACCENT));
     let Some(k) = clip else {
-        toggle::boxed(window, bnd, theme::c(theme::PAGE), Some(ring.unwrap_or(theme::c(theme::FILL_2_SOLID))));
+        // An empty slot is the stack's own ground (its box and hairlines); only a focus or drop ring is drawn.
+        if let Some(ring) = ring { toggle::boxed(window, bnd, gpui::transparent_black(), Some(ring)); }
         if scene.is_some() {
             // The stop square of an empty slot (Live): stops what the track plays.
-            toggle::boxed(window, rb(R::new(r.x + r.w / 2.0 - 4.0, r.y + r.h / 2.0 - 4.0, 8.0, 8.0), ox, oy), theme::c(theme::FILL_2_TWICE_SOLID), None);
+            toggle::boxed(window, rb(R::new(r.x + r.w / 2.0 - 3.0, r.y + r.h / 2.0 - 3.0, 6.0, 6.0), ox, oy), theme::c(theme::FILL_2_TWICE_SOLID), None);
         }
         return;
     };
     // A clip is a bar in its track's color with its name small and quiet, as the timeline's clip names (Leo
     // 2026-12-02, S5c on the lab); the launch triangle lights green while it plays and blinks while it waits.
-    window.paint_quad(gpui::quad(bnd, gpui::Corners::all(px(theme::R1)), theme::c(col.color), gpui::Edges::default(), gpui::transparent_black(), gpui::BorderStyle::Solid));
+    window.paint_quad(fill(bnd, theme::c(col.color))); // square: the column's stack wraps the slots
     let ink = theme::LABEL; // every track color takes the page's dark text (design/tokens.json)
     let ts = f.play.get(&c).cloned().unwrap_or_default();
     let mine = ts.playing.as_deref() == Some(k.id.as_str());
     let waiting = ts.pending.as_deref() == Some(k.id.as_str());
     let blink = (f.t * 4.0) as i32 % 2 == 0;
     let lit = if mine { if ts.stopping || ts.pending.as_ref().is_some_and(|p| p != &k.id) { blink } else { true } } else { waiting && blink };
-    tri(window, r.x + ox + 5.0, r.y + oy + r.h / 2.0 - 3.5, 7.0, theme::c(if lit { theme::LEVEL } else { ink }));
+    tri(window, r.x + ox + 5.0, r.y + oy + r.h / 2.0 - 3.0, 6.0, theme::c(if lit { theme::LEVEL } else { ink }));
     let name = fit(window, &k.name, theme::T_MICRO, false, r.w - 20.0);
     toggle::text(window, cx, &name, r.x + ox + 15.0, r.y + oy + (r.h - theme::T_MICRO - 4.0) / 2.0, theme::T_MICRO, Hsla { a: 0.45, ..theme::c(ink) }, TextAlign::Left, false);
     if mine {
@@ -241,14 +248,14 @@ fn value_box(window: &mut Window, cx: &mut App, b: R, ox: f32, oy: f32, text: &s
 /// In and Out: a menu button as the web kit's Select (the prefix, the pick, a chevron at the right).
 fn menu_box(window: &mut Window, cx: &mut App, b: R, ox: f32, oy: f32, text: &str, prefix: &str) {
     toggle::boxed(window, rb(b, ox, oy), theme::c(theme::FILL_3_SOLID), None);
-    toggle::text(window, cx, prefix, b.x + ox + 5.0, b.y + oy + (b.h - theme::T_MICRO - 4.0) / 2.0, theme::T_MICRO, theme::c(theme::FG_2), TextAlign::Left, false);
-    // A slim strip's box (COL 80) keeps its words: 4 after the prefix (label insets 6), the chevron in the last 11 px.
+    // As the toolbar's small selects (Leo 2026-12-04, pin 59): a 16 pt box, 11 pt words, the caption lowercase in FG_2.
+    toggle::text(window, cx, prefix, b.x + ox + 4.0, b.y + oy + (b.h - theme::T_MICRO - 4.0) / 2.0, theme::T_MICRO, theme::c(theme::FG_2), TextAlign::Left, false);
+    // A slim strip's box (COL 80) keeps its words: 3 after the caption (label insets 6), the chevron in the last 10 px.
     let slim = b.w < 100.0;
-    let lead = toggle::text_w(window, prefix, theme::T_MICRO, false) + if slim { 3.0 } else { 9.0 };
+    let lead = toggle::text_w(window, prefix, theme::T_MICRO, false) + if slim { 2.0 } else { 9.0 };
     let vb = R { x: b.x + lead, w: (b.w - lead - if slim { 10.0 } else { 14.0 }).max(1.0), ..b };
-    // 10 pt in a slim strip, as its caption (Leo 2026-12-04, "smaller fonts here").
     label(window, cx, text, vb, ox, oy, theme::T_MICRO, theme::FG, TextAlign::Left, false);
-    // The chevron: two 1 px lines, 5 x 2.5, in the last 9 px (a 14 pt box).
+    // The chevron: two 1 px lines, 5 x 2.5, in the last 9 px.
     let (cx0, cy0) = (b.x + b.w - if slim { 9.0 } else { 10.5 } + ox, b.y + b.h / 2.0 - 1.0 + oy);
     let mut pb = PathBuilder::stroke(px(theme::LINE_W));
     pb.move_to(point(px(cx0), px(cy0)));
@@ -284,8 +291,12 @@ fn paint_strip(f: &Frame, _l: &Layout, c: Option<usize>, compact: bool, r: R, ox
     let mut panel = theme::c(theme::FILL_2_SOLID);
     if col.is_some_and(|c| c.off) { panel.a = 0.4; }
     // The strips touch (Leo 2026-12-04, "make them all connected"): square panels, a hairline at each one's left.
-    window.paint_quad(fill(rb(r, ox, oy), panel));
-    line::grid_v(window, r.x + ox + line::hair(window), r.y + oy, r.h, line::Grid::Beat);
+    // A column with no Stop button (a return, a group, a VCA) starts its strip in the Stop row, so its top lines up with
+    // the tracks' Stop and Main's Stop All (Leo 2026-12-04, pin 60: "is it connected right?").
+    let lift = if !f.scenes.is_empty() && col.is_some_and(|c| c.ret || !c.holds_clips) { STOP_H - GAP } else { 0.0 };
+    let face = R { y: r.y - lift, h: r.h + lift, ..r };
+    window.paint_quad(fill(rb(face, ox, oy), panel));
+    line::grid_v(window, face.x + ox + line::hair(window), face.y + oy, face.h, line::Grid::Beat);
     let io = col.is_some_and(|c| !c.ret && !c.vca);
     let sends = if io { f.returns.len() } else { 0 };
     let pan = col.is_some_and(|c| !c.vca);
@@ -302,21 +313,21 @@ fn paint_strip(f: &Frame, _l: &Layout, c: Option<usize>, compact: bool, r: R, ox
                 window.paint_quad(gpui::quad(rb(dot, ox, oy), gpui::Corners::all(theme::round(d)), theme::c(if on { theme::FG } else { theme::DANGER }), gpui::Edges::default(), gpui::transparent_black(), gpui::BorderStyle::Solid));
             }
             Part::Mono | Part::Bypass => {
-                let (on, txt) = if part == Part::Mono { (f.mono, "Mono") } else { (f.bypass, "Bypass") };
+                let (on, txt) = if part == Part::Mono { (f.mono, "mono") } else { (f.bypass, "bypass") };
                 toggle::boxed(window, rb(b, ox, oy), theme::c(if on { theme::ACCENT } else { theme::FILL_3_SOLID }), None);
                 label(window, cx, txt, b, ox, oy, theme::T_MICRO, if on { theme::WHITE } else { theme::FG }, TextAlign::Center, false); // 10 pt regular, as the strips' words (Leo 2026-12-04, "smaller fonts")
             }
             // A MIDI track has no Input (its notes come from controllers through the app): its instrument is there instead
-            // (Leo 2026-12-04, rec D1, one strip for MIDI tracks), or "+ Instrument" while it has none.
+            // (Leo 2026-12-04, rec D1, one strip for MIDI tracks), or "+ instrument" while it has none.
             Part::Input if col.is_some_and(|c| c.midi) => match &col.unwrap().instrument {
                 Some((_, name)) => {
                     toggle::boxed(window, rb(b, ox, oy), theme::c(theme::FILL_3_SOLID), None);
-                    label(window, cx, name, b, ox, oy, theme::T_MICRO, theme::FG, TextAlign::Left, false);
+                    label(window, cx, name, b, ox, oy, theme::T_XS, theme::FG, TextAlign::Left, false);
                 }
-                None => label(window, cx, "+ Instrument", b, ox, oy, theme::T_MICRO, theme::FG_2, TextAlign::Left, false),
+                None => label(window, cx, "+ instrument", b, ox, oy, theme::T_XS, theme::FG_2, TextAlign::Left, false),
             },
-            Part::Input => menu_box(window, cx, b, ox, oy, &col.unwrap().input, "In"),
-            Part::Output => menu_box(window, cx, b, ox, oy, &col.unwrap().output, "Out"),
+            Part::Input => menu_box(window, cx, b, ox, oy, &col.unwrap().input, "in"),
+            Part::Output => menu_box(window, cx, b, ox, oy, &col.unwrap().output, "out"),
             Part::Send(i) => {
                 let (db, _) = col.unwrap().sends[i];
                 if compact {
@@ -359,7 +370,9 @@ fn paint_strip(f: &Frame, _l: &Layout, c: Option<usize>, compact: bool, r: R, ox
                 toggle::boxed(window, rb(b, ox, oy), theme::c(if on { theme::ACCENT } else { theme::FILL_3_SOLID }), ring);
                 label(window, cx, "S", b, ox, oy, theme::T_MICRO, if on { theme::ON_ACCENT } else { theme::FG }, TextAlign::Center, false);
             }
-            Part::Name => label(window, cx, "Main", b, ox, oy, theme::T_MICRO, theme::FG, if compact { TextAlign::Left } else { TextAlign::Center }, false),
+            // Main's name: whole, centered on its box (in a slim strip the box is narrower than label's insets allow).
+            Part::Name if !compact => toggle::text(window, cx, "Main", b.x + ox + b.w / 2.0, b.y + oy + (b.h - theme::T_MICRO - 4.0) / 2.0, theme::T_MICRO, theme::c(theme::FG), TextAlign::Center, false),
+            Part::Name => label(window, cx, "Main", b, ox, oy, theme::T_MICRO, theme::FG, TextAlign::Left, false),
             Part::Fader => {
                 if compact {
                     meter::paint(window, rb(b, ox, oy), (meter.0, meter.1));

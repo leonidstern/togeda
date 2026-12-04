@@ -63,6 +63,7 @@ pub enum Spot<'a> {
     /// A column head: the track's name, whether it is a group (its chevron folds it).
     Head { name: &'a str, group: bool },
     AddReturn,
+    AddTrack,
     /// Main's head: `overriding` while launched clips play over the arrangement.
     MainHead { overriding: bool },
     /// A slot on `track`: its clip's name, or empty; `midi`: the track's slots hold MIDI clips.
@@ -85,6 +86,7 @@ pub fn grid(s: &Spot) -> String {
         Spot::Head { name, group } => format!("{name}: click to select the track (Shift or Cmd: more) · double-click to rename · right-click for its menu{}",
             if *group { " · the arrow opens or closes the group, for you" } else { "" }),
         Spot::AddReturn => "New return track (up to 4)".into(),
+        Spot::AddTrack => "New audio track, after the last one (Track › New MIDI Track for a MIDI one)".into(),
         Spot::MainHead { overriding: true } => "Main · launched clips play over the arrangement: click for Back to Arrangement".into(),
         Spot::MainHead { .. } => "Main: scenes are in this column, Main's strip under them".into(),
         Spot::Slot { track, clip: Some(c), .. } => format!("{c}, {track}: ▶ launches it over the arrangement · drag it to another slot to move it, Option-drag to copy · double-click the name to rename · right-click for more"),

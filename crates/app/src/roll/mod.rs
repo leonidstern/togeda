@@ -1066,8 +1066,8 @@ impl RollView {
         // The clip's half: four fixed slots, so its values never move (a Session clip has no place on the timeline:
         // its Start slot stays empty and keeps its room).
         let clip_half = div().flex().flex_none().items_center().gap(theme::sp(1.))
-            .child(if slot_clip { div().w(px(SLOT_W)).flex_none() } else { slot("Start", CF::Start) })
-            .child(slot("Length", CF::Length))
+            .child(if slot_clip { div().w(px(SLOT_W)).flex_none() } else { slot("start", CF::Start) })
+            .child(slot("length", CF::Length))
             .child(div().w(px(SLOT_W)).flex_none().flex().items_center().gap(theme::sp(1.))
                 .child(Push::new("roll-loop", "Loop").small().tone(if looped { Tone::Lit } else { Tone::Plain }).on_click(act(|t, cx| t.toggle_loop(cx)))))
             .child(div().w(px(SLOT_W)).flex_none().flex().items_center().gap(theme::sp(1.))

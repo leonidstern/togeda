@@ -383,7 +383,7 @@ fn warp_off() -> Warp { Warp { on: false, mode: "complex".into(), transpose: 0.0
 fn transpose_text(c: &Clip) -> String { format!("{}", c.warp.as_ref().map_or(0.0, |w| w.transpose).round()) }
 
 fn label(s: &str) -> impl IntoElement {
-    div().w(px(LABEL_W)).flex_none().text_size(px(theme::T_XS)).text_color(theme::c(theme::FG_2)).child(s.to_string())
+    div().w(px(LABEL_W)).flex_none().text_size(px(theme::T_XS)).text_color(theme::c(theme::FG_2)).child(s.to_lowercase()) // captions lowercase (Leo 2026-12-04, F1)
 }
 fn row() -> gpui::Div { div().flex().items_center().gap(theme::sp(1.5)).min_h(px(theme::H_CTL_SM)) }
 fn unit(s: &str) -> impl IntoElement { div().text_size(px(theme::T_XS)).text_color(theme::c(theme::FG_2)).child(s.to_string()) }
@@ -467,7 +467,7 @@ impl Render for ClipPanel {
         let many = self.group(cx).len();
         let sep = || div().flex_none().w(px(theme::LINE_W)).h(px(theme::H_CTL_XS)).bg(theme::c(theme::FILL_3));
         let slot = |s: &'static str, e: Entity<TextField>, w: f32| div().flex().flex_none().items_center().gap(theme::sp(1.))
-            .child(div().whitespace_nowrap().text_color(theme::c(theme::FG_3)).child(s)).child(boxed(e, w));
+            .child(div().whitespace_nowrap().text_color(theme::c(theme::FG_3)).child(s.to_lowercase())).child(boxed(e, w));
         // The clip's half (pick 9): Start and Length, then Warp's state, always in sight (a folded Warp hid it).
         let warp_btn = Push::new("clip-warp", "Warp").small().tone(if warp_on { Tone::Lit } else { Tone::Plain }).disabled(!has_audio)
             .on_click(on(&me, Box::new(move |p, c, cx| {

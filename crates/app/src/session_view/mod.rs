@@ -335,6 +335,7 @@ impl SessionView {
             }
             Hit::Head(c) => words::grid(&words::Spot::Head { name: name(c), group: cols.get(c).is_some_and(|c| c.fold.is_some()) }),
             Hit::AddReturn => words::grid(&words::Spot::AddReturn),
+            Hit::AddTrack => words::grid(&words::Spot::AddTrack),
             Hit::MainHead => words::grid(&words::Spot::MainHead { overriding: self.mix.read(cx).launcher.overriding() }),
             Hit::Slot(c, Some(si)) => {
                 let key = format!("{}/{}", cols.get(c).map_or("", |c| c.id.as_str()), song.session.scenes.get(si).map_or("", |s| s.id.as_str()));
@@ -344,7 +345,7 @@ impl SessionView {
             Hit::Slot(c, None) => words::grid(&words::Spot::NewSceneSlot { track: name(c) }),
             Hit::Fill(c) => words::grid(&words::Spot::Slot { track: name(c), clip: None, midi: cols.get(c).is_some_and(|c| c.midi) }),
             Hit::Blank(c) => words::grid(&words::Spot::Blank { track: name(c) }),
-            Hit::Rest => String::new(),
+            Hit::Rest | Hit::Panel | Hit::Stack => String::new(),
             Hit::Scene(i) => words::grid(&words::Spot::Scene { name: song.session.scenes.get(i).map_or("", |s| s.name.as_str()) }),
             Hit::AddScene => words::grid(&words::Spot::AddScene),
             Hit::Stop(c) => words::grid(&words::Spot::Stop { track: name(c) }),
@@ -469,6 +470,13 @@ impl SessionView {
                 self.info = format!("{} is {} for you.", cols[c].name, if cols[c].fold == Some(true) { "open" } else { "closed" });
             }
             Hit::Head(c) => self.head_down(&song, &cols, c, m, cx),
+            // "+ track": a new audio track after the last one, named as New Audio Track names it (Live's empty-space click).
+            Hit::AddTrack => {
+                let n = song.tracks.iter().filter(|t| !t.midi && t.kind == "audio").count() + 1;
+                let name = format!("Audio {n}");
+                let id = self.doc.update(cx, |d, cx| d.write("New Track", cx, |e| e.add_track(&name, None, None)));
+                self.doc.update(cx, |d, cx| d.select_track(Some(id), cx));
+            }
             Hit::AddReturn => {
                 self.doc.update(cx, |d, cx| { d.write("New Return Track", cx, |e| e.add_return("Return")); });
             }
@@ -489,7 +497,7 @@ impl SessionView {
                 }
             }
             Hit::Slot(c, scene) => self.slot_down(&song, &cols, c, scene, it.r, x, y, m, cx),
-            Hit::Fill(_) | Hit::Blank(_) | Hit::Rest => { self.sel.clear(); self.slot = None; }
+            Hit::Fill(_) | Hit::Blank(_) | Hit::Rest | Hit::Panel | Hit::Stack => { self.sel.clear(); self.slot = None; }
             Hit::Scene(i) if dbl && x >= it.r.x + 22.0 => {
                 let sc = &song.session.scenes[i];
                 self.start_naming(Naming::Scene(sc.id.clone()), it.r, &sc.name, window, cx);

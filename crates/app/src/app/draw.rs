@@ -617,6 +617,9 @@ pub fn paint_all(data: &Data, v: View, ov: &Overlay, bounds: Bounds<Pixels>, win
         }
     });
     // The drop area's quiet words in the header column (Live's "Drop Files and Devices Here").
+    // Under the headers it takes the headers' own fill, not the page: no bright hole (Leo 2026-12-04, "less visible
+    // hole", "i talked about this new drop files section").
+    if let Some((y, h)) = dz { window.paint_quad(fill(rect(ox, y, HEADER_W, h), hex(theme::FILL_1_SOLID))); }
     if let Some((y, h)) = dz.filter(|d| d.1 >= theme::T_XS + theme::SPACE_SECTION) {
         let tw = text_width(window, super::DROP_WORDS, T_XS);
         window.with_content_mask(Some(ContentMask { bounds: rect(ox, y, HEADER_W, h) }), |window| {
@@ -1063,7 +1066,9 @@ fn paint_clip(
     // The thread (pick 11): the clip the Detail View shows has its name bar inside out, near-black with its name in the
     // clip's color, so you see which clip the row below is about; nothing else changes.
     let open = !dim && data.open.lock().unwrap().as_deref() == Some(c.id.as_str());
-    if open { window.paint_quad(fill(rect(x0, y0, cw, head), hex(theme::WELL))); }
+    // Pick A (Leo 2026-12-04, "why its selected white?"): the open clip's name bar is its own color a step darker,
+    // its name in the accent's white, in every theme.
+    if open { window.paint_quad(fill(rect(x0, y0, cw, head), hex(color))); window.paint_quad(fill(rect(x0, y0, cw, head), Hsla { a: 0.35, ..hex(theme::EDGE) })); }
     else if !dim || folded { window.paint_quad(fill(rect(x0, y0, cw, head), hex(color))); }
     // The clip fills its stretch of the grid edge to edge, square, with no line round it (Leo 2026-12-03, "fit
     // perfectly in the grid", "clip also has some lines around can we remove them").
@@ -1131,7 +1136,7 @@ fn paint_clip(
         let ink = if dim && !folded { theme::FG } else { theme::LABEL };
         // Clip names small and quiet (Leo 2026-12-02, N3e on the lab: 10 px at 45 %), so the waveform leads; the open
         // clip's in its color on the dark bar.
-        let (name_ink, name_a) = if open { (theme::Col::solid(color), 0.9) } else { (ink, 0.45) };
+        let (name_ink, name_a) = if open { (theme::ON_ACCENT, 1.0) } else { (ink, 0.45) };
         for (k, line) in names.iter().enumerate() {
             text(window, cx, line, vx0 + 4.0, y0 + 2.0 + k as f32 * NAME_LINE, T_MICRO, Hsla { a: name_a, ..hex(name_ink) });
         }
