@@ -248,7 +248,7 @@ impl DevicePanel {
             cell.child(crate::info::tip(div().id(SharedString::from(format!("fx-knob-{}-{}", key, k.i))), format!("{}: {}. Click to switch it.", k.name, if on { "on" } else { "off" })).role(gpui::Role::Switch)
                 .aria_label(SharedString::from(k.name.clone())).aria_toggled(if on { gpui::Toggled::True } else { gpui::Toggled::False })
                 .min_h(theme::sp(4.)).max_w_full().px(theme::sp(1.5)).py(theme::sp(0.5)).border_1().text_size(px(theme::T_MICRO)).line_height(px(theme::TS_CAPTION.lead)).text_center()
-                .map(|d| if on { d.bg(theme::c(theme::ACCENT)).border_color(theme::c(theme::ACCENT)).text_color(theme::c(theme::ON_ACCENT)) } else { d.bg(theme::c(theme::FILL_3)).border_color(crate::kit::groove::clear()).text_color(theme::c(theme::FG)) }).rounded(px(theme::R1)) // P-b: off on fill-3, no frame
+                .map(|d| if on { d.bg(theme::c(theme::ACCENT)).border_color(theme::c(theme::ACCENT)).text_color(theme::c(theme::ON_ACCENT)) } else { d.bg(theme::c(theme::FILL_3)).border_color(crate::kit::line::clear()).text_color(theme::c(theme::FG)) }).rounded(px(theme::R1)) // P-b: off on fill-3, no frame
                 .when(!running, |d| d.opacity(theme::O_DIM))
                 .child(if text.is_empty() { if on { "On".to_string() } else { "Off".to_string() } } else { text.clone() })
                 .when(running || mapping, |d| d.on_mouse_down(MouseButton::Left, cx.listener(move |p, ev: &MouseDownEvent, _, cx| {
@@ -378,19 +378,19 @@ impl DevicePanel {
                 .child(div().size(theme::sp(1.)).rounded(px(theme::R1)).bg(if lit { tcol } else { theme::c(theme::FG_3) }))
                 .child("MIDI").into_any_element()
         });
-        let midi_w = if inst { crate::kit::toggle::text_w(window, "MIDI", theme::T_MICRO, false) + 11.0 } else { 0.0 }; // ds-ok: the dot, its gap and the head's gap
+        let midi_w = if inst { crate::kit::toggle::text_w(window, "MIDI", theme::T_MICRO) + 11.0 } else { 0.0 }; // ds-ok: the dot, its gap and the head's gap
         // The name gets the head's room first: extras that would cut it go to ··· (Swap, then Search, then A|B, then approx.).
         let approx = !inst && look.pic.as_ref().is_some_and(|p| p.approx()); // an instrument draws no effect picture
         let wants_ab = !thin && !device && !gear && !s.kit && !all.is_empty();
         // The preset under the name counts too (its words with ‹ ▾ ›), so neither line is cut while an extra could move.
         let preset_w = sub.is_some().then(|| {
             let word = editor_core::surf::shown_name(&self.surf.surfs, &t.id, s).unwrap_or_else(|| "No preset".into());
-            crate::kit::toggle::text_w(window, &word, theme::T_XS, false) + 40.0 // ds-ok: ‹ and › (12 each), ▾ (16)
+            crate::kit::toggle::text_w(window, &word, theme::T_XS) + 40.0 // ds-ok: ‹ and › (12 each), ▾ (16)
         }).unwrap_or(0.0);
-        let name_w = crate::kit::toggle::text_w(window, &shown_name(s), theme::T_XS, true).max(preset_w);
-        let approx_w = crate::kit::toggle::text_w(window, "approx.", theme::T_MICRO, false) + 12.0; // ds-ok: the chip's padding and its gap
+        let name_w = crate::kit::toggle::text_w(window, &shown_name(s), theme::T_XS).max(preset_w);
+        let approx_w = crate::kit::toggle::text_w(window, "approx.", theme::T_MICRO) + 12.0; // ds-ok: the chip's padding and its gap
         // "Off" always shows: its room comes before any extra's.
-        let off_w = if s.bypass { crate::kit::toggle::text_w(window, "Off", theme::T_MICRO, false) + 12.0 } else { 0.0 }; // ds-ok: the chip's padding and its gap
+        let off_w = if s.bypass { crate::kit::toggle::text_w(window, "Off", theme::T_MICRO) + 12.0 } else { 0.0 }; // ds-ok: the chip's padding and its gap
         let fits = head_extras(width - off_w - midi_w, name_w, &[(24.0, !thin), (24.0, search && !thin), (32.0, wants_ab), (approx_w, approx)]); // ds-ok: an arrow and its gap, A|B and its gap
         let (swap_fits, search_fits, ab_fits, approx_fits) = (fits[0], fits[1], fits[2], fits[3]);
         if wants_ab && !ab_fits { self.ab_menu.insert(s.key.clone()); } else { self.ab_menu.remove(&s.key); }
@@ -401,7 +401,7 @@ impl DevicePanel {
             let (tt, ss) = (t.clone(), s.clone());
             title.child(crate::info::tip(div().id(SharedString::from(format!("fx-ab-{}", s.key))), if on_b { "Compare: B plays. Click for A (both are kept until you close the project)".to_string() } else { "Compare: A plays. Click to try B, a copy you can change".to_string() })
                 .role(gpui::Role::Button).aria_label(SharedString::from(format!("Compare {}", if on_b { "B" } else { "A" })))
-                .flex_none().h(px(theme::H_CTL_XS)).flex().items_center().gap(px(theme::LINE_W)).p(px(theme::LINE_W)).rounded(px(theme::R1)).bg(theme::c(theme::FILL_1))
+                .flex_none().h(px(theme::H_CTL_XS)).flex().items_center().gap(px(theme::LINE_W)).p(px(theme::LINE_W)).rounded(px(theme::R1)).bg(theme::c(theme::FILL_2))
                 .text_size(px(theme::T_MICRO))
                 .child(div().px(theme::sp(0.5)).rounded(px(theme::R1)).when(!on_b, |d| d.bg(theme::c(theme::FILL_4))).text_color(theme::c(if on_b { theme::FG_2 } else { theme::WHITE })).child("A"))
                 .child(div().px(theme::sp(0.5)).rounded(px(theme::R1)).when(on_b, |d| d.bg(theme::c(theme::FILL_4))).text_color(theme::c(if on_b { theme::WHITE } else { theme::FG_2 })).child("B"))
@@ -559,7 +559,7 @@ impl DevicePanel {
         // One sound-row line (pick 12): Claude's dot, the version and who made it, then Sidechain and Map on the right
         // (pick 10). What it does is in the info bar; Change with Claude is the Ask row at the body's foot.
         let tip = about.unwrap_or_else(|| format!("{name}: {words}"));
-        div().flex().flex_col().flex_none().border_b_1().border_color(crate::kit::line::edge_color()).bg(theme::c(theme::FILL_1))
+        div().flex().flex_col().flex_none().border_b_1().border_color(crate::kit::line::edge_color()).bg(theme::c(theme::FILL_2))
             .child(div().flex().flex_wrap().items_center().gap(theme::sp(1.)).px(theme::sp(1.5)).min_h(theme::sp(5.))
                 .child(crate::info::tip(div().id(SharedString::from(format!("dev-version-{}", s.key))), tip)
                     .flex().flex_1().min_w_0().items_center().gap(theme::sp(1.))
@@ -654,8 +654,8 @@ impl DevicePanel {
             arrow(format!("fx-window-{}", s.key), Icon::Plug, 0.0, "Plug-in Window: open the plug-in's own window", !running).h(px(theme::H_CTL_XS)).w(px(theme::H_CTL_XS)).rounded(px(theme::R1)).bg(theme::c(theme::FILL_3))
         } else { tiny(format!("fx-window-{}", s.key), "Plug-in Window", false, !running) };
         // Lighter panels P-b (Leo 2026-12-03): the line over the foot debossed, not black.
-        div().relative().flex().flex_none().items_center().gap(theme::sp(1.)).h(px(theme::H_CTL_SM)).px(px(theme::INSET_CARD)).border_t_1().border_color(crate::kit::groove::clear())
-            .child(crate::kit::groove::edge(crate::kit::groove::Side::Top))
+        div().relative().flex().flex_none().items_center().gap(theme::sp(1.)).h(px(theme::H_CTL_SM)).px(px(theme::INSET_CARD)).border_t_1().border_color(crate::kit::line::clear())
+            .child(crate::kit::line::edge(crate::kit::line::Side::Top))
             .when(!gear && busy.is_none(), |d| d.child(window_button
                 .when(running, |d| d.on_click(cx.listener(move |p, _, _, cx| { cx.stop_propagation(); p.open_window(&tid, &k2, cx) })))))
             .map(|d| match busy {
@@ -720,8 +720,8 @@ impl DevicePanel {
         let rack = matches!(card, Card::Rack { .. });
         let (c1, c2, c3) = (card.clone(), card.clone(), card.clone());
         let name = card.name().to_string();
-        let lines = glyph::wrap(&name, STRIP_ROOM, usize::MAX, false, |s| text_w(window, s, theme::T_XS, true));
-        let more = preset.as_ref().map(|p| glyph::wrap(&format!("· {p}"), STRIP_ROOM, usize::MAX, false, |s| text_w(window, s, theme::T_XS, false))).unwrap_or_default();
+        let lines = glyph::wrap(&name, STRIP_ROOM, usize::MAX, false, |s| text_w(window, s, theme::T_XS));
+        let more = preset.as_ref().map(|p| glyph::wrap(&format!("· {p}"), STRIP_ROOM, usize::MAX, false, |s| text_w(window, s, theme::T_XS))).unwrap_or_default();
         let n = (lines.len() + more.len()).max(1) as f32;
         let w = (STRIP_LEAD * n + 6.0).max(STRIP_W);
         let on = card.on();
@@ -736,9 +736,9 @@ impl DevicePanel {
                 .on_click(cx.listener(move |p, _, _, cx| { cx.stop_propagation(); p.fold(&c2, cx) })))
             .child(gpui::canvas(|_, _, _| (), move |b, _, window, cx| {
                 let left = gpui::Bounds::new(b.origin, gpui::size(px(STRIP_LEAD * nl.len() as f32), b.size.height));
-                glyph::paint_vertical(window, cx, left, &nl, theme::T_XS, STRIP_LEAD, true, theme::c(if on { theme::FG } else { theme::FG_2 }));
+                glyph::paint_vertical(window, cx, left, &nl, theme::T_XS, STRIP_LEAD, theme::c(if on { theme::FG } else { theme::FG_2 }));
                 let right = gpui::Bounds::new(gpui::point(b.origin.x + px(STRIP_LEAD * nl.len() as f32), b.origin.y), gpui::size(px(STRIP_LEAD * ml.len() as f32), b.size.height));
-                glyph::paint_vertical(window, cx, right, &ml, theme::T_XS, STRIP_LEAD, false, theme::c(theme::FG_2));
+                glyph::paint_vertical(window, cx, right, &ml, theme::T_XS, STRIP_LEAD, theme::c(theme::FG_2));
             }).w(px(STRIP_LEAD * n)).flex_1().min_h_0())
     }
 
@@ -746,7 +746,7 @@ impl DevicePanel {
     /// sound" written bottom to top between two lines.
     pub(crate) fn notes_mark(&self, window: &mut Window) -> gpui::AnyElement {
         const WORDS: &str = "notes → sound";
-        let h = text_w(window, WORDS, theme::T_XS, false) + 4.0; // ds-ok: the words' room
+        let h = text_w(window, WORDS, theme::T_XS) + 4.0; // ds-ok: the words' room
         let lines = vec![WORDS.to_string()];
         let line = || div().w(px(theme::LINE_W)).flex_1().bg(theme::c(theme::LINE_OUTLINE));
         crate::info::tip(div().id("fx-notes-to-sound"), "Notes become sound here: MIDI devices play into the instrument, effects take its sound")
@@ -754,7 +754,7 @@ impl DevicePanel {
             .flex_none().w(px(22.0)).h_full().py(theme::sp(2.)).flex().flex_col().items_center().gap(theme::sp(1.)) // ds-ok: the mark's 22 pt, as the mockup
             .child(line())
             .child(gpui::canvas(|_, _, _| (), move |b, _, window, cx| {
-                glyph::paint_vertical(window, cx, b, &lines, theme::T_XS, 16.0, false, theme::c(theme::FG_2)); // ds-ok: one line's room
+                glyph::paint_vertical(window, cx, b, &lines, theme::T_XS, 16.0, theme::c(theme::FG_2)); // ds-ok: one line's room
             }).flex_none().w(px(16.0)).h(px(h))) // ds-ok: one line's room
             .child(line())
             .into_any_element()
@@ -762,7 +762,7 @@ impl DevicePanel {
 
     /// One of a rack's view buttons, written bottom to top (Live's view column): Macros, Devices, Map.
     pub(crate) fn view_button(&self, id: String, label: &'static str, on: bool, map: bool, window: &mut Window) -> gpui::Stateful<gpui::Div> {
-        let h = text_w(window, label, theme::T_XS, false) + 12.0;
+        let h = text_w(window, label, theme::T_XS) + 12.0;
         let color = theme::c(if on { if map { theme::WHITE } else { theme::FG } } else { theme::FG_2 });
         let lines = vec![label.to_string()];
         div().id(SharedString::from(id)).role(gpui::Role::Button).aria_label(label).aria_toggled(if on { gpui::Toggled::True } else { gpui::Toggled::False })
@@ -771,7 +771,7 @@ impl DevicePanel {
             .when(!on, |d| d.hover(|s| s.bg(theme::c(theme::FILL_4))))
             .child(gpui::canvas(|_, _, _| (), move |b, _, window, cx| {
                 let inner = gpui::Bounds::new(gpui::point(b.origin.x + px(2.0), b.origin.y - px(6.0)), gpui::size(px(16.0), b.size.height)); // ds-ok: the web's own leading and offsets here
-                glyph::paint_vertical(window, cx, inner, &lines, theme::T_XS, 16.0, false, color);
+                glyph::paint_vertical(window, cx, inner, &lines, theme::T_XS, 16.0, color);
             }).size_full())
     }
 }
@@ -831,7 +831,7 @@ fn paint_marks(window: &mut Window, cx: &mut gpui::App, ox: f32, oy: f32, marks:
             }
             pic::Mark::Text { x, y, s, size, ink: i, right } => {
                 // `y` is the baseline: the line's top sits about a size above it.
-                crate::kit::toggle::text(window, cx, s, ox + x, oy + y - size * 0.95, *size, ink(*i, 1.0), if *right { gpui::TextAlign::Right } else { gpui::TextAlign::Left }, false);
+                crate::kit::toggle::text(window, cx, s, ox + x, oy + y - size * 0.95, *size, ink(*i, 1.0), if *right { gpui::TextAlign::Right } else { gpui::TextAlign::Left });
             }
         }
     }

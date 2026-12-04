@@ -174,7 +174,8 @@ palette.forEach((v, i) => {
 const WEB = join(ROOT, "web/src");
 const webSkip = (p) => /\/(media|sync|check)\//.test(p) || /\/(theme\.css|palette\.ts)$/.test(p) || /\/(trace)\//.test(p);
 const webRules = [
-  ["font weight: Regular or Medium only", /\bfont-(semibold|bold|extrabold|black)\b|font-weight:\s*([6-9]00|bold)|fontWeight:\s*["']?([6-9]00|bold)/],
+  // One weight on the web pages too (Leo 2026-12-04, "do it" on the ds-update page, rec 4).
+  ["font weight: Regular only; emphasis by color", /\bfont-(medium|semibold|bold|extrabold|black)\b|font-weight:\s*([5-9]00|bold)|fontWeight:\s*["']?([5-9]00|bold)/],
   ["corner: rounded-1 or rounded-2 (round only for avatars, dots, radios)", /\brounded(-[trbsexy]{1,2})?-(xs|sm|md|lg|xl|2xl|3xl|4xl)\b|\brounded(-[trbsexy]{1,2})?-\[([3-9]|\d\d+)(\.\d+)?px\]|border-radius:\s*([3-9]|\d\d+)px/],
   ["raw color: use a theme.css token (bg-panel, text-text2, var(--color-…))", /\[#[0-9a-fA-F]{3,8}\]|["'`]#[0-9a-fA-F]{3}([0-9a-fA-F]{3})?([0-9a-fA-F]{2})?["'`]/, (f) => /\.tsx?$/.test(f)],
   ["spacing: a Tailwind step (p-1.5, gap-px), not p-[6px]", /(^|[^-\w])-?(p|px|py|pt|pb|pl|pr|ps|pe|m|mx|my|mt|mb|ml|mr|ms|me|gap|gap-x|gap-y|space-x|space-y)-\[-?[\d.]+px\]/, (f) => /\.tsx?$/.test(f)],

@@ -118,7 +118,7 @@ impl DevicePanel {
                     let beat = tr.pos / (self.doc.read(cx).edit.song().rate * 0.5);
                     Some(((beat / rate).floor() as i64).rem_euclid(steps.len().max(1) as i64) as usize)
                 });
-                let mut tabs = div().flex_none().h(px(theme::H_CTL_SM)).flex().gap(px(theme::LINE_W)).p(px(theme::LINE_W)).rounded(px(theme::R1)).bg(theme::c(theme::FILL_1));
+                let mut tabs = div().flex_none().h(px(theme::H_CTL_SM)).flex().gap(px(theme::LINE_W)).p(px(theme::LINE_W)).rounded(px(theme::R1)).bg(theme::c(theme::FILL_2));
                 for (j, nm) in LANES.iter().enumerate() {
                     let (key, lit) = (s.key.clone(), j == lane);
                     tabs = tabs.child(crate::info::tip(div().id(SharedString::from(format!("fx-lane-{}-{j}", s.key))), format!("Show each step's {}", nm.to_lowercase()))
@@ -166,7 +166,7 @@ impl DevicePanel {
             "arp" => {
                 let order = self.device_file(s, cx).and_then(|d| d.arp_order().map(str::to_string)).unwrap_or_default();
                 let held = self.held_of(t, cx);
-                let mut seg = div().flex_none().h(px(theme::H_CTL_SM)).flex().gap(px(theme::LINE_W)).p(px(theme::LINE_W)).rounded(px(theme::R1)).bg(theme::c(theme::FILL_1));
+                let mut seg = div().flex_none().h(px(theme::H_CTL_SM)).flex().gap(px(theme::LINE_W)).p(px(theme::LINE_W)).rounded(px(theme::R1)).bg(theme::c(theme::FILL_2));
                 for o in lk::ARP_ORDERS {
                     let lit = *o == order;
                     let word = match *o { "updown" => "Up/Down".to_string(), w => format!("{}{}", w[..1].to_uppercase(), &w[1..]) };

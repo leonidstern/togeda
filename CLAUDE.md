@@ -236,7 +236,10 @@ follow, add one line here in the same PR.
   `node .github/ds-check.mjs` (CI's `changes` job) fails raw colors, sizes, corners, weights, GPUI presets and
   token drift; run it before pushing UI code. A token is written only in design/tokens.json; `node design/tokens.mjs` writes theme.css's and theme.rs's blocks. Tokens
   (Leo 2026-12-01, options 2, 4, 5 and recs on the tokens page): semantic names, hard surfaces solid (page, float,
-  edge), the flow soft (white at 4, 8, 12, 20 %, text 88, 60, 36 %), no orange, people take the track colors.
+  edge), the flow soft (white at 8, 12, 20 %, text 88, 60, 36 %), no orange, people take the track colors.
+  Two greys (Leo 2026-12-04, grey option 7 on the strip-pack page, "lets try 7"): the frame is fill-2 (browser, toolbar,
+  headers, ruler, mixer) and the work is fill-2 twice (`well` too: slots, the waveform well, the clip editor); fill-1
+  was merged into fill-2.
   Sizes (Leo 2026-12-01, recs 1-4): heights ctl-xs/ctl-sm/ctl/bar/toolbar/ruler/track only, spacing on the 2 px grid
   as Tailwind steps (no `p-[Npx]`).
 - **No hover-only information.** Visible full-text labels; no truncation with
@@ -283,7 +286,7 @@ follow, add one line here in the same PR.
   roles and parts, never numbers: state and surface roles (hover, pressed, zebra…), accent/warning/selection washes, scrims
   and veils, meter zones, opacities (`O_*`), text styles (`TS_*`, `.text_style()`), spacing by purpose (`SPACE_*`, the
   kit first), part sizes (`P_*`: knobs, icons, panels, columns, marks), motion (`M_*`), layers (`Z_*`) and track color
-  uses per theme (`track-use`); design-system.md rule 11, ds-check enforces it, the lab shows each group.
+  uses per theme (`track-use`); design-system.md rule 12, ds-check enforces it, the lab shows each group.
 - Token trim (Leo 2026-12-04, "do recs" 1-8 of the trim list): themes Graphite, Mid Grey, Daylight, High Contrast (Deep,
   Ink Blue, Night Session, Graphite Mint gone; an old pick reads as Graphite); Push uses hover/pressed; accent-map is
   accent-pick; shade is scrim; text styles name, label, caption, body; motion fast, base, slow, pulse; layers float, pop,
@@ -301,8 +304,8 @@ follow, add one line here in the same PR.
 - Compact controls as in Live (Leo 2026-12-03, "shrink inputs like live", Live size on the card): fields, buttons,
   pickers and segments are 20 px (ctl; ctl-sm 16, ctl-xs 14) with 11 px words (small ones 10), set in design/tokens.json;
   the Clip View's labels and units match them.
-- **Font weights Regular (400) to Medium (500) only.** Never semibold/bold
-  or CSS weight 600+.
+- **Font weights:** Regular (400) only, in the app and on the web pages (see "One font weight" below); ds-check fails
+  font-medium and CSS weight 500+.
 - **Inter everywhere** (Leo 2026-12-02, "i like chromium inter best", over SF Pro Display): the native app bundles it
   on every system and every window root sets `theme::font_family()` (a root without it falls back to the system font:
   DejaVu on Linux, SF on a Mac); the web's `--font-sans` is Inter.
@@ -323,11 +326,11 @@ follow, add one line here in the same PR.
   All colors are tokens in theme.css (palette.ts reads the same CSS vars).
   Buttons on track headers and strips are the button fill (`fill-3`, was `ctl`),
   never `fill-2`: a selected header is `fill-2` and hid the S box (Leo 2026-10-29).
-  Track headers are H6 (Leo 2026-12-02, "too much black lines in track header"): plug-ins on light fill-1 rows with
+  Track headers are H6 (Leo 2026-12-02, "too much black lines in track header"): plug-ins on light fill-2 rows with
   no border, "+" / "+ Add Plug-in" as words, 0.0 and C in the S button's grey (fill-3) with no frame, no black lines
   inside the header (debossed under each track and down the right edge); Main's the same.
   The lighter panels recipe (Leo 2026-12-03, "do it"): Clip View, plug-in cards, mixer strips, browser, Chat box, Export
-  and the roll's fields (fill-3 fields, no black lines, debossed dividers via `kit::groove`); Session View not (P-d).
+  and the roll's fields (fill-3 fields, no black lines, debossed dividers via `kit::line`); Session View not (P-d).
 - Track headers are Live's grid (Leo 2026-12-03, option 1 of the compact header page, "do pr on compact trackhead"):
   name on one line with the chat button, Out under it, plug-ins on one line; number, S and Record Enable over volume
   and pan on the right; a track 84 px or taller (`header::TALL_H`) shows In and every plug-in one per line. Headers
@@ -1118,7 +1121,7 @@ follow, add one line here in the same PR.
   body (rows up to 8 px), notes as strong as their velocity, Live's notch in the clip's top edge where the loop (`ml`) starts
   over (Leo 2026-12-03; was a dotted line with notches), a name too long wrapping to more name-bar lines (MIDI clips; the hit test reads `DrawClip.head`). Clips fill
   their grid cells exactly (Leo 2026-12-03, "fit perfectly in the grid", "check all alignments"): square, no gaps, no
-  lines round them, every debossed line shared by what it divides: the dark half on the side before or above it, the light half below it, and only lines across have a light half (pick 3 of the crossing options, "check other places where it would be beneficial add as a rule": grid lines, a clip's start, `kit::groove::v` and the roll's grid are one dark hair; docs/dev/design-system.md rule 6), the row line the same over clips and lanes, vertical lines stopping short of it so a crossing is one color; no line under Main over empty space (Leo 2026-12-03, "black line under main looks like a bug") (Leo 2026-12-03, "where they interact there several colors on square"; "i dont like that alignment", "half line one part one another so it would look seamless");
+  lines round them, every debossed line shared by what it divides: the dark half on the side before or above it, the light half below it, and only lines across have a light half (pick 3 of the crossing options, "check other places where it would be beneficial add as a rule": grid lines, a clip's start, `kit::line::v` and the roll's grid are one dark hair; docs/dev/design-system.md rule 6), the row line the same over clips and lanes, vertical lines stopping short of it so a crossing is one color; no line under Main over empty space (Leo 2026-12-03, "black line under main looks like a bug") (Leo 2026-12-03, "where they interact there several colors on square"; "i dont like that alignment", "half line one part one another so it would look seamless");
   notes sit a device pixel beside grid lines, in the waveform's ink; the grid over clips is debossed and under the waveform and
   notes; nothing under Main where it meets the Detail View's edge. Audio clips keep look D.
 - Waveforms like Logic (outer peak + inner RMS); clips solid in track color

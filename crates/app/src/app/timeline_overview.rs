@@ -107,7 +107,7 @@ impl Timeline {
             // browser's side (Leo 2026-12-04, "no connections and closings", "not sure about this line").
             .child(div().absolute().bottom_0().right_0().left(px(self.view.lanes_x())).h(px(theme::LINE_W)).bg(crate::kit::line::edge_color()))
             // The corner in the heads' ground, as the ruler's corner (Leo 2026-12-04, pin 99).
-            .child(div().w(px(self.view.lanes_x())).h_full().flex_none().bg(theme::c(theme::FILL_1_SOLID)).border_r_1().border_color(crate::kit::line::clear()))
+            .child(div().w(px(self.view.lanes_x())).h_full().flex_none().bg(theme::c(theme::FILL_2_SOLID)).border_r_1().border_color(crate::kit::line::clear()))
             .child(
                 div()
                     .id("overview-strip")
@@ -137,7 +137,7 @@ fn paint(p: &Picture, strip: &Rc<Cell<(f32, f32)>>, kept: &Rc<std::cell::RefCell
     strip.set((ox, w));
     let dpr = window.scale_factor().max(1.0);
     let x = |t: f64| ((ox + (t / p.total) as f32 * w) * dpr).round() / dpr; // whole device pixels, never shimmering
-    window.paint_quad(fill(b, theme::c(theme::FILL_1_SOLID)));
+    window.paint_quad(fill(b, theme::c(theme::FILL_2_SOLID)));
     // Sections, every other one a little lighter.
     for (i, (s, e)) in p.sections.iter().enumerate() {
         if i % 2 == 0 { window.paint_quad(fill(rect(x(*s), oy, x(*e) - x(*s), h), theme::c(theme::FILL_2))); }

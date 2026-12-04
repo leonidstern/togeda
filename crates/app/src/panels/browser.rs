@@ -946,7 +946,7 @@ impl BrowserPanel {
         self.coll = Some(i);
         self.inside = None;
         let name = self.colls.name(i);
-        let f = cx.new(|cx| { let mut f = TextField::new("Collection name", cx); f.inline(theme::T_XS, theme::H_CTL_XS, false); f.set_text(name, cx); f.select_whole(cx); f });
+        let f = cx.new(|cx| { let mut f = TextField::new("Collection name", cx); f.inline(theme::T_XS, theme::H_CTL_XS); f.set_text(name, cx); f.select_whole(cx); f });
         self._subs.push(cx.subscribe(&f, move |this: &mut Self, _, ev: &FieldEvent, cx| {
             match ev {
                 FieldEvent::Submit(s) => {
@@ -973,7 +973,7 @@ impl BrowserPanel {
         let plugins = self.filterable(cx);
         let label = |t: &'static str| div().px(theme::sp(1.)).pt(theme::sp(1.5)).pb(theme::sp(0.5)).text_size(px(theme::T_MICRO)).text_color(theme::c(theme::FG_3)).child(t);
         let mut col = div().id("filter-column").w(px(W_SIDEBAR)).flex_none().h_full().overflow_y_scroll().pb(theme::sp(1.)).px(theme::sp(0.5)).relative()
-            .child(div().absolute().top_0().bottom_0().right_0().child(crate::kit::groove::edge(crate::kit::groove::Side::Right)));
+            .child(div().absolute().top_0().bottom_0().right_0().child(crate::kit::line::edge(crate::kit::line::Side::Right)));
         for (w, word, opts) in self.column_groups(&plugins) {
             let now = self.filters.shown(w);
             col = col.child(label(word));
@@ -1330,7 +1330,7 @@ impl Render for BrowserPanel {
             .flex()
             .flex_col()
             .size_full()
-            .bg(theme::c(theme::FILL_1))
+            .bg(theme::c(theme::FILL_2))
             .border_r_1()
             .border_color(crate::kit::line::clear()) // no edge line (Leo 2026-12-04, "we can do without this line?")
             .text_color(theme::c(theme::FG))
@@ -1342,7 +1342,7 @@ impl Render for BrowserPanel {
             .child(div().flex().items_center().px(theme::sp(2.)).py(theme::sp(1.5)).flex_none().child(self.search.clone()))
             // Lighter panels P-e (Leo 2026-12-03): debossed, not black.
             // Inset to the search box's sides: the line closes inside the panel, never dangles at its edge (Leo 2026-12-04).
-            .child(div().px(theme::sp(2.)).flex_none().child(crate::kit::groove::across()))
+            .child(div().px(theme::sp(2.)).flex_none().child(crate::kit::line::across()))
             .child(div().flex().flex_1().min_h_0()
                 .children(filters)
                 .child(div().flex_1().min_w_0().flex().flex_col().pt(theme::sp(0.5))
@@ -1462,7 +1462,7 @@ impl Render for BrowserPanel {
                 .into_any_element()
             })))
             .when(preview, |d| d.child(bar))
-            .when_some(details, |d, (name, line)| d.child(crate::kit::groove::across()).child(
+            .when_some(details, |d, (name, line)| d.child(crate::kit::line::across()).child(
                 div().id("plugin-details").flex_none().px(theme::sp(3.)).py(theme::sp(1.5)).text_size(px(theme::T_MICRO)).text_color(theme::c(theme::FG_2))
                     .child(div().text_color(theme::c(theme::FG)).child(name))
                     .child(div().child(line))))
@@ -1556,8 +1556,8 @@ impl BrowserPanel {
             .bg(theme::c(theme::FILL_2))
             // Lighter panels P-e (Leo 2026-12-03): the line over the preview bar debossed, not black.
             .border_t_1()
-            .border_color(crate::kit::groove::clear())
-            .child(crate::kit::groove::edge(crate::kit::groove::Side::Top))
+            .border_color(crate::kit::line::clear())
+            .child(crate::kit::line::edge(crate::kit::line::Side::Top))
             .child(phones)
             .child(play)
             .child(div().flex_1().min_w_0().flex().flex_col().gap(theme::sp(1.))

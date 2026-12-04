@@ -200,17 +200,17 @@ impl SessionView {
     fn start_naming(&mut self, what: Naming, r: R, text: &str, window: &mut Window, cx: &mut Context<Self>) {
         use crate::kit::theme::{T_BASE, T_XS};
         // The field sits on the name's own words (paint.rs `label` and `paint_slot`): same place, size and weight.
-        let (lead, size, h, medium) = match &what {
+        let (lead, size, h) = match &what {
             Naming::Track(id) => {
                 let fold = self.cols(cx).iter().find(|c| &c.id == id).is_some_and(|c| c.fold.is_some());
-                (if fold { 3.0 + paint::FOLD_W } else { 4.0 } + 6.0, T_BASE, r.h, false)
+                (if fold { 3.0 + paint::FOLD_W } else { 4.0 } + 6.0, T_BASE, r.h)
             }
-            Naming::Scene(_) => (24.0, T_XS, r.h, false),
-            Naming::Clip(_) => (18.0, T_XS, 16.0_f32.min(r.h), true),
+            Naming::Scene(_) => (24.0, T_XS, r.h),
+            Naming::Clip(_) => (18.0, T_XS, 16.0_f32.min(r.h)),
         };
         // Words at r.x + lead; the field's edge and padding are 3 px.
         let r = R::new(r.x + lead - 3.0, r.y, (r.w - lead + 1.0).max(24.0), h);
-        let f = cx.new(|cx| { let mut f = TextField::new("Name", cx); f.inline(size, h, medium); f.set_text(text.to_string(), cx); f });
+        let f = cx.new(|cx| { let mut f = TextField::new("Name", cx); f.inline(size, h); f.set_text(text.to_string(), cx); f });
         cx.subscribe(&f, |this: &mut Self, _, ev: &FieldEvent, cx| match ev {
             FieldEvent::Submit(t) => { let t = t.clone(); this.finish_naming(Some(t), cx) }
             FieldEvent::Cancel => this.finish_naming(None, cx),

@@ -371,7 +371,7 @@ impl Timeline {
         if vx1 - vx0 < 28.0 { return false; }
         // The words are at the bar's left + 4 (draw.rs paint_clip); the field's edge and padding are 3.
         let w = (vx1 - vx0 - 2.0).max(120.0).min(aw - vx0 - 1.0);
-        let f = cx.new(|cx| { let mut f = TextField::new("Clip name", cx); f.inline(theme::T_XS, editor_core::edit::NAME_H - 2.0, false); f.set_text(name.to_string(), cx); f.select_whole(cx); f });
+        let f = cx.new(|cx| { let mut f = TextField::new("Clip name", cx); f.inline(theme::T_XS, editor_core::edit::NAME_H - 2.0); f.set_text(name.to_string(), cx); f.select_whole(cx); f });
         let key = id.to_string();
         self._subs.push(cx.subscribe(&f, move |this: &mut Self, _, ev: &FieldEvent, cx| {
             match ev {

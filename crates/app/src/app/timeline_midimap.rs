@@ -546,7 +546,7 @@ impl Timeline {
         let (live, solo) = (HashMap::new(), BTreeSet::new());
         let none = |_: &str, _: &str, _: &str| None;
         let now = self.midi_view(&song, &live, &solo, None, &none).end_text(key, if max { m.max } else { m.min });
-        let f = cx.new(|cx| { let mut f = TextField::new(if max { "Max" } else { "Min" }, cx); f.digits = true; f.inline(theme::T_XS, theme::H_CTL_XS, false); f.set_text(now, cx); f.select_whole(cx); f });
+        let f = cx.new(|cx| { let mut f = TextField::new(if max { "Max" } else { "Min" }, cx); f.digits = true; f.inline(theme::T_XS, theme::H_CTL_XS); f.set_text(now, cx); f.select_whole(cx); f });
         let (id2, key2) = (id.to_string(), key.to_string());
         self._subs.push(cx.subscribe(&f, move |this: &mut Self, _, ev: &FieldEvent, cx| {
             match ev {

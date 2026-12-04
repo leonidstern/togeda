@@ -444,7 +444,7 @@ fn video_card(song: &Song, o: &ExportOpts, range: Option<(f64, f64)>) -> gpui::D
         }
         _ => {}
     }
-    let mut grid = div().flex().flex_col().gap(theme::sp(1.)).px(theme::sp(2.)).py(theme::sp(1.5)).mt(theme::sp(0.5)).rounded(px(theme::R1)).bg(theme::c(theme::FILL_1)).text_size(px(theme::T_XS)); // P-g: a fill-1 row as the files'
+    let mut grid = div().flex().flex_col().gap(theme::sp(1.)).px(theme::sp(2.)).py(theme::sp(1.5)).mt(theme::sp(0.5)).rounded(px(theme::R1)).bg(theme::c(theme::FILL_2)).text_size(px(theme::T_XS)); // P-g: a fill-1 row as the files'
     for (k, v) in rows {
         grid = grid.child(div().flex().gap(theme::sp(2.)).child(div().w(px(theme::P_LABEL)).flex_none().text_color(theme::c(theme::FG_2)).child(k)).child(div().flex_1().min_w_0().child(v)));
     }
@@ -585,7 +585,7 @@ impl Render for ExportSheet {
         };
         let any_fx = song.tracks.iter().chain(song.returns.iter()).chain(song.main.iter()).any(|t| !t.fx.is_empty());
         let file_row = |name: String, meta: String, line: Option<String>| {
-            div().flex().flex_col().px(theme::sp(2.)).py(theme::sp(1.)).mt(theme::sp(0.5)).rounded(px(theme::R1)).bg(theme::c(theme::FILL_1))
+            div().flex().flex_col().px(theme::sp(2.)).py(theme::sp(1.)).mt(theme::sp(0.5)).rounded(px(theme::R1)).bg(theme::c(theme::FILL_2))
                 .child(div().flex().items_center().gap(theme::sp(2.))
                     .child(div().flex_1().min_w_0().text_size(px(theme::T_XS)).child(name))
                     .child(div().flex_none().whitespace_nowrap().text_size(px(theme::T_XS)).text_color(theme::c(theme::FG_3)).child(meta)))
@@ -624,7 +624,7 @@ impl Render for ExportSheet {
                     .into_iter().flatten().collect::<Vec<_>>().join(" · ");
                 let line = if any_fx { t.map(|t| plug_line(t)) } else { None };
                 files = files.child(
-                    div().flex().flex_col().px(theme::sp(2.)).py(theme::sp(0.5)).mt(theme::sp(0.5)).rounded(px(theme::R1)).bg(theme::c(theme::FILL_1)).child(
+                    div().flex().flex_col().px(theme::sp(2.)).py(theme::sp(0.5)).mt(theme::sp(0.5)).rounded(px(theme::R1)).bg(theme::c(theme::FILL_2)).child(
                     div().flex().items_center().gap(theme::sp(2.))
                         .child(div().flex_1().min_w_0().child(Checkbox::new(("stem", i), file_names.get(id).cloned().unwrap_or_else(|| format!("{:02} {name}.wav", i + 1)), on).on_toggle(move |v, _, cx| {
                             let id = id2.clone();

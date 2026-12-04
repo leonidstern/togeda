@@ -124,34 +124,34 @@ fn arrangement_mark(window: &mut Window, r: R, lit: bool, ox: f32, oy: f32) {
 fn rb(r: R, ox: f32, oy: f32) -> Bounds<Pixels> { Bounds::new(point(px(r.x + ox), px(r.y + oy)), size(px(r.w), px(r.h))) }
 use crate::kit::toggle::tri;
 /// Text cut to fit `w` (whole characters; the full name is in the head and the info line).
-fn fit(window: &mut Window, s: &str, sz: f32, medium: bool, w: f32) -> String {
-    if toggle::text_w(window, s, sz, medium) <= w { return s.to_string(); }
+fn fit(window: &mut Window, s: &str, sz: f32, w: f32) -> String {
+    if toggle::text_w(window, s, sz) <= w { return s.to_string(); }
     let mut out: String = s.to_string();
-    while !out.is_empty() && toggle::text_w(window, &out, sz, medium) > w { out.pop(); }
+    while !out.is_empty() && toggle::text_w(window, &out, sz) > w { out.pop(); }
     out
 }
 /// Full text (Leo: no cut names): words onto at most `max` lines of width `w`, breaking between words; a single word
 /// wider than a line breaks inside it. Only text past the last line is lost, which needs a name of 40+ letters.
-pub fn wrap(window: &mut Window, s: &str, sz: f32, medium: bool, w: f32, max: usize) -> Vec<String> {
-    let mut lines = crate::kit::glyph::wrap(s, w, max, true, |t| toggle::text_w(window, t, sz, medium));
-    if let Some(last) = lines.last_mut() { *last = fit(window, last, sz, medium, w); }
+pub fn wrap(window: &mut Window, s: &str, sz: f32, w: f32, max: usize) -> Vec<String> {
+    let mut lines = crate::kit::glyph::wrap(s, w, max, true, |t| toggle::text_w(window, t, sz));
+    if let Some(last) = lines.last_mut() { *last = fit(window, last, sz, w); }
     lines
 }
 /// Line height for text of size `sz`.
 fn lh(sz: f32) -> f32 { sz + 3.0 }
 
-fn label(window: &mut Window, cx: &mut App, s: &str, r: R, ox: f32, oy: f32, sz: f32, color: impl theme::Tok, align: TextAlign, medium: bool) {
+fn label(window: &mut Window, cx: &mut App, s: &str, r: R, ox: f32, oy: f32, sz: f32, color: impl theme::Tok, align: TextAlign) {
     let x = match align { TextAlign::Center => r.x + r.w / 2.0, TextAlign::Right => r.x + r.w - 6.0, _ => r.x + 6.0 };
     // Two lines where the box is tall enough (heads, scenes); one line in value boxes.
     // (A column head is 26 px: two lines set tight.)
     let max = if r.h >= 2.0 * (sz + 1.0) { 2 } else { 1 };
-    let lines = wrap(window, s, sz, medium, r.w - 8.0, max);
+    let lines = wrap(window, s, sz, r.w - 8.0, max);
     let step = if lines.len() > 1 && r.h < 2.0 * lh(sz) { sz + 1.0 } else { lh(sz) };
     // A strip's 14 pt box: one line set as the boxes' captions are (`menu_box`'s prefix), so a caption and its value
     // share a baseline.
     let top = if lines.len() == 1 && r.h <= 16.0 { r.y + (r.h - sz - 4.0) / 2.0 } else { r.y + (r.h - lines.len() as f32 * step) / 2.0 - 2.0 };
     for (i, line) in lines.iter().enumerate() {
-        toggle::text(window, cx, line, x + ox, top + oy + i as f32 * step, sz, theme::c(color), align, medium);
+        toggle::text(window, cx, line, x + ox, top + oy + i as f32 * step, sz, theme::c(color), align);
     }
 }
 
@@ -184,13 +184,13 @@ fn paint_item(f: &Frame, l: &Layout, it: &Item, ox: f32, oy: f32, window: &mut W
                 Some(closed) => { fold_chevron(window, R::new(r.x, r.y, FOLD_W, r.h - 2.0), closed, ox, oy); FOLD_W - 4.0 }
                 None => 0.0,
             };
-            label(window, cx, &col.name, r.inset(lead, 0.0, 0.0, 2.0), ox, oy, theme::T_XS, theme::FG, TextAlign::Left, false);
+            label(window, cx, &col.name, r.inset(lead, 0.0, 0.0, 2.0), ox, oy, theme::T_XS, theme::FG, TextAlign::Left);
         }
         // Heads like the tracks' (Leo 2026-12-04, pin 84 "track and return in style of track headings"): "+ Return" by the
         // returns, "+ Track" after the last track, the words over a thin grey line.
         Hit::AddReturn | Hit::AddTrack => {
             window.paint_quad(fill(rb(R::new(r.x, r.y + r.h - 2.0, r.w, 2.0), ox, oy), theme::c(theme::FILL_4_SOLID)));
-            label(window, cx, if it.hit == Hit::AddReturn { "+ Return" } else { "+ Track" }, r.inset(0.0, 0.0, 0.0, 2.0), ox, oy, theme::T_XS, theme::FG_2, TextAlign::Left, false);
+            label(window, cx, if it.hit == Hit::AddReturn { "+ Return" } else { "+ Track" }, r.inset(0.0, 0.0, 0.0, 2.0), ox, oy, theme::T_XS, theme::FG_2, TextAlign::Left);
         }
         Hit::MainHead => {
             if f.overriding {
@@ -198,16 +198,16 @@ fn paint_item(f: &Frame, l: &Layout, it: &Item, ox: f32, oy: f32, window: &mut W
                 let d = R::new(r.x + 8.0, r.y + r.h / 2.0 - 4.0, 8.0, 8.0);
                 window.paint_quad(gpui::quad(rb(d, ox, oy), gpui::Corners::all(theme::round(8.0)), theme::c(theme::WARNING), gpui::Edges::default(), gpui::transparent_black(), gpui::BorderStyle::Solid));
                 // Main's column is slim (80): the words on two tight lines rather than cut.
-                let lines = wrap(window, "Back to Arrangement", theme::T_MICRO, false, r.w - 22.0, 2);
+                let lines = wrap(window, "Back to Arrangement", theme::T_MICRO, r.w - 22.0, 2);
                 let top = r.y + (r.h - lines.len() as f32 * theme::T_MICRO) / 2.0 - 2.0;
                 for (i, line) in lines.iter().enumerate() {
-                    toggle::text(window, cx, line, r.x + ox + 20.0, top + oy + i as f32 * theme::T_MICRO, theme::T_MICRO, theme::c(theme::FG), TextAlign::Left, false);
+                    toggle::text(window, cx, line, r.x + ox + 20.0, top + oy + i as f32 * theme::T_MICRO, theme::T_MICRO, theme::c(theme::FG), TextAlign::Left);
                 }
             } else {
                 // The scenes column's head, like a track's (Leo 2026-12-02, SC6 on the lab): "Scenes" over a thin grey
                 // line. Launch Quantize is in the toolbar, as the web's (it stays over Session View).
                 window.paint_quad(fill(rb(R::new(r.x, r.y + r.h - 2.0, r.w, 2.0), ox, oy), theme::c(theme::FILL_4_SOLID)));
-                label(window, cx, "Scenes", r.inset(0.0, 0.0, 0.0, 2.0), ox, oy, theme::T_XS, theme::FG, TextAlign::Left, false);
+                label(window, cx, "Scenes", r.inset(0.0, 0.0, 0.0, 2.0), ox, oy, theme::T_XS, theme::FG, TextAlign::Left);
             }
         }
         Hit::Slot(c, scene) => { let w = widened(window, f, *c, r); paint_slot(f, *c, *scene, w, ox, oy, window, cx) }
@@ -233,16 +233,16 @@ fn paint_item(f: &Frame, l: &Layout, it: &Item, ox: f32, oy: f32, window: &mut W
             window.paint_quad(fill(bnd, theme::c(color)));
             tri(window, r.x + ox + 5.0, r.y + oy + r.h / 2.0 - 3.0, 6.0, theme::c(theme::LABEL));
             let name = match f.scenes[*i].as_str() { "" => (i + 1).to_string(), n => n.to_string() };
-            let name = fit(window, &name, theme::T_MICRO, false, r.w - 20.0);
-            toggle::text(window, cx, &name, r.x + ox + 15.0, r.y + oy + (r.h - theme::T_MICRO - 4.0) / 2.0, theme::T_MICRO, Hsla { a: 0.45, ..theme::c(theme::LABEL) }, TextAlign::Left, false);
+            let name = fit(window, &name, theme::T_MICRO, r.w - 20.0);
+            toggle::text(window, cx, &name, r.x + ox + 15.0, r.y + oy + (r.h - theme::T_MICRO - 4.0) / 2.0, theme::T_MICRO, Hsla { a: 0.45, ..theme::c(theme::LABEL) }, TextAlign::Left);
             if focused { window.paint_quad(gpui::quad(bnd, gpui::Corners::all(px(theme::R1)), gpui::transparent_black(), gpui::Edges::all(px(theme::RING_W)), theme::c(theme::ACCENT), gpui::BorderStyle::Solid)); }
         }
         // Just a +, drawn as the empty slots' stop square is (Leo 2026-12-04, pin 123: "just + maybe like stop icon").
         Hit::AddScene => {
             let (cx0, cy0) = ((r.x + ox + r.w / 2.0).round(), (r.y + oy + r.h / 2.0).round());
             let c = theme::c(theme::FILL_4_SOLID);
-            window.paint_quad(fill(Bounds { origin: point(px(cx0 - 4.0), px(cy0 - 1.0)), size: size(theme::sp(2.0), theme::sp(0.5)) }, c));
-            window.paint_quad(fill(Bounds { origin: point(px(cx0 - 1.0), px(cy0 - 4.0)), size: size(theme::sp(0.5), theme::sp(2.0)) }, c));
+            window.paint_quad(fill(rb(R::new(cx0 - 4.0, cy0 - 1.0, 8.0, 2.0), 0.0, 0.0), c));
+            window.paint_quad(fill(rb(R::new(cx0 - 1.0, cy0 - 4.0, 2.0, 8.0), 0.0, 0.0), c));
         }
         // The Stop row: the slots box's last row under a hairline, its foot rounded (Leo 2026-12-04, pin 72: "wrap it,
         // without word and put timeline thing there"): the stop square, and at the right the arrangement button.
@@ -329,11 +329,22 @@ fn paint_slot(f: &Frame, c: usize, scene: Option<usize>, r: R, ox: f32, oy: f32,
     // here"): the color runs on over the row gap and a device-pixel line of the dark ink, faint, splits them on every color.
     // Two clips side by side meet without the column's light divider (Leo 2026-12-04, pin 86: "this white line here
     // looks bad"): the divider's pixel takes the clip's color and the same faint dark split.
-    if joined(f, c) && scene.is_some_and(|s| f.clips.contains_key(&(c + 1, s))) {
+    // Beside an empty slot the same (Leo 2026-12-04, board pin 134: "i see small gap here"): the light divider next to a
+    // clip read as a gap.
+    if joined(f, c) && scene.is_some() {
         let hair = line::hair(window);
-        // Down over the row gap too when both clips go on below, so no light dot is left where the splits cross.
-        let on_below = scene.is_some_and(|s| f.clips.contains_key(&(c, s + 1)) && f.clips.contains_key(&(c + 1, s + 1)));
+        // Down over the row gap too when the split goes on below (a clip on either side there), so no light dot is left
+        // where the splits cross (Leo 2026-12-04, board pins 136-139: "same pixel dot?").
+        let on_below = scene.is_some_and(|s| f.clips.contains_key(&(c, s + 1)) || f.clips.contains_key(&(c + 1, s + 1)));
         let d = R::new(r.x + r.w, r.y, hair, r.h + if on_below { GAP } else { 0.0 });
+        window.paint_quad(fill(rb(d, ox, oy), theme::c(col.color)));
+        window.paint_quad(fill(rb(d, ox, oy), Hsla { a: 0.35, ..theme::c(ink) }));
+    }
+    // An empty slot on the left: its divider's pixel takes the clip's color and the dark split too (pin 134).
+    if c > 0 && joined(f, c - 1) && scene.is_some_and(|s| !f.clips.contains_key(&(c - 1, s))) {
+        let hair = line::hair(window);
+        let on_below = scene.is_some_and(|s| f.clips.contains_key(&(c - 1, s + 1)) || f.clips.contains_key(&(c, s + 1)));
+        let d = R::new(r.x - hair, r.y, hair, r.h + if on_below { GAP } else { 0.0 });
         window.paint_quad(fill(rb(d, ox, oy), theme::c(col.color)));
         window.paint_quad(fill(rb(d, ox, oy), Hsla { a: 0.35, ..theme::c(ink) }));
     }
@@ -348,8 +359,8 @@ fn paint_slot(f: &Frame, c: usize, scene: Option<usize>, r: R, ox: f32, oy: f32,
     let blink = (f.t * 4.0) as i32 % 2 == 0;
     let lit = if mine { if ts.stopping || ts.pending.as_ref().is_some_and(|p| p != &k.id) { blink } else { true } } else { waiting && blink };
     tri(window, r.x + ox + 5.0, r.y + oy + r.h / 2.0 - 3.0, 6.0, theme::c(if lit { theme::LEVEL } else { ink }));
-    let name = fit(window, &k.name, theme::T_MICRO, false, r.w - 20.0);
-    toggle::text(window, cx, &name, r.x + ox + 15.0, r.y + oy + (r.h - theme::T_MICRO - 4.0) / 2.0, theme::T_MICRO, Hsla { a: 0.45, ..theme::c(ink) }, TextAlign::Left, false);
+    let name = fit(window, &k.name, theme::T_MICRO, r.w - 20.0);
+    toggle::text(window, cx, &name, r.x + ox + 15.0, r.y + oy + (r.h - theme::T_MICRO - 4.0) / 2.0, theme::T_MICRO, Hsla { a: 0.45, ..theme::c(ink) }, TextAlign::Left);
     if mine {
         window.paint_quad(fill(rb(R::new(r.x, r.y + r.h - 2.0, r.w * ts.phase as f32, 2.0), ox, oy), theme::c(theme::WHITE)));
     }
@@ -361,23 +372,23 @@ fn paint_slot(f: &Frame, c: usize, scene: Option<usize>, r: R, ox: f32, oy: f32,
 /// Lighter panels P-c (Leo 2026-12-03): the S button's grey with no frame, as the track header's 0.0 and C (H6).
 fn value_box(window: &mut Window, cx: &mut App, b: R, ox: f32, oy: f32, text: &str, prefix: Option<&str>, color: impl theme::Tok + Copy) {
     toggle::boxed(window, rb(b, ox, oy), theme::c(theme::FILL_3_SOLID), None);
-    if let Some(p) = prefix { toggle::text(window, cx, p, b.x + ox + 5.0, b.y + oy + (b.h - theme::T_MICRO - 4.0) / 2.0, theme::T_MICRO, theme::c(theme::FG_2), TextAlign::Left, false); }
+    if let Some(p) = prefix { toggle::text(window, cx, p, b.x + ox + 5.0, b.y + oy + (b.h - theme::T_MICRO - 4.0) / 2.0, theme::T_MICRO, theme::c(theme::FG_2), TextAlign::Left); }
     // The value centers in what the prefix leaves, so a short box never draws it over the letter.
-    let lead = prefix.map_or(0.0, |p| toggle::text_w(window, p, theme::T_MICRO, false) + 7.0);
+    let lead = prefix.map_or(0.0, |p| toggle::text_w(window, p, theme::T_MICRO) + 7.0);
     let vb = R { x: b.x + lead, w: (b.w - lead).max(1.0), ..b };
-    label(window, cx, text, vb, ox, oy, theme::T_MICRO, color, TextAlign::Center, false);
+    label(window, cx, text, vb, ox, oy, theme::T_MICRO, color, TextAlign::Center);
 }
 
 /// In and Out: a menu button as the web kit's Select (the prefix, the pick, a chevron at the right).
 fn menu_box(window: &mut Window, cx: &mut App, b: R, ox: f32, oy: f32, text: &str, prefix: &str) {
     toggle::boxed(window, rb(b, ox, oy), theme::c(theme::FILL_3_SOLID), None);
     // As the toolbar's small selects (Leo 2026-12-04, pin 59): a 16 pt box, 8 pt words (Leo: "even smaller words"), the caption in FG_2.
-    toggle::text(window, cx, prefix, b.x + ox + 4.0, b.y + oy + (b.h - theme::T_NANO - 4.0) / 2.0, theme::T_NANO, theme::c(theme::FG_2), TextAlign::Left, false);
+    toggle::text(window, cx, prefix, b.x + ox + 4.0, b.y + oy + (b.h - theme::T_NANO - 4.0) / 2.0, theme::T_NANO, theme::c(theme::FG_2), TextAlign::Left);
     // A slim strip's box (COL 80) keeps its words: 3 after the caption (label insets 6), the chevron in the last 10 px.
     let slim = b.w < 100.0;
-    let lead = toggle::text_w(window, prefix, theme::T_NANO, false) + if slim { 2.0 } else { 9.0 };
+    let lead = toggle::text_w(window, prefix, theme::T_NANO) + if slim { 2.0 } else { 9.0 };
     let vb = R { x: b.x + lead, w: (b.w - lead - if slim { 10.0 } else { 14.0 }).max(1.0), ..b };
-    label(window, cx, text, vb, ox, oy, theme::T_NANO, theme::FG, TextAlign::Left, false);
+    label(window, cx, text, vb, ox, oy, theme::T_NANO, theme::FG, TextAlign::Left);
     // The chevron: two 1 px lines, 5 x 2.5, in the last 9 px.
     let (cx0, cy0) = (b.x + b.w - if slim { 9.0 } else { 10.5 } + ox, b.y + b.h / 2.0 - 1.0 + oy);
     let mut pb = PathBuilder::stroke(px(theme::LINE_W));
@@ -433,19 +444,19 @@ fn paint_strip(f: &Frame, _l: &Layout, c: Option<usize>, compact: bool, r: R, ox
             Part::Mono | Part::Bypass => {
                 let (on, txt) = if part == Part::Mono { (f.mono, "Mono") } else { (f.bypass, "Bypass") };
                 toggle::boxed(window, rb(b, ox, oy), theme::c(if on { theme::ACCENT } else { theme::FILL_3_SOLID }), None);
-                label(window, cx, txt, b, ox, oy, theme::T_MICRO, if on { theme::WHITE } else { theme::FG }, TextAlign::Center, false); // 10 pt regular, as the strips' words (Leo 2026-12-04, "smaller fonts")
+                label(window, cx, txt, b, ox, oy, theme::T_MICRO, if on { theme::WHITE } else { theme::FG }, TextAlign::Center); // 10 pt regular, as the strips' words (Leo 2026-12-04, "smaller fonts")
             }
             // A MIDI track has no Input (its notes come from controllers through the app): its instrument is there instead
             // (Leo 2026-12-04, rec D1, one strip for MIDI tracks), or "+ instrument" while it has none.
             Part::Input if col.is_some_and(|c| c.midi) => match &col.unwrap().instrument {
                 Some((_, name)) => {
                     toggle::boxed(window, rb(b, ox, oy), theme::c(theme::FILL_3_SOLID), None);
-                    label(window, cx, name, b, ox, oy, theme::T_NANO, theme::FG, TextAlign::Left, false); // as in/out's words
+                    label(window, cx, name, b, ox, oy, theme::T_NANO, theme::FG, TextAlign::Left); // as in/out's words
                 }
                 // A pill as in/out: no instrument yet (the track plays nothing until one is added).
                 None => {
                     toggle::boxed(window, rb(b, ox, oy), theme::c(theme::FILL_3_SOLID), None);
-                    label(window, cx, "+ Instrument", b, ox, oy, theme::T_NANO, theme::FG_2, TextAlign::Left, false);
+                    label(window, cx, "+ Instrument", b, ox, oy, theme::T_NANO, theme::FG_2, TextAlign::Left);
                 }
             },
             Part::Input => menu_box(window, cx, b, ox, oy, &col.unwrap().input, "In"),
@@ -462,7 +473,7 @@ fn paint_strip(f: &Frame, _l: &Layout, c: Option<usize>, compact: bool, r: R, ox
             Part::SendPre(i) => {
                 let (_, pre) = col.unwrap().sends[i];
                 if pre { toggle::boxed(window, rb(b, ox, oy), theme::c(theme::ACCENT), None); }
-                toggle::text(window, cx, &return_letter(i), b.x + ox + b.w / 2.0, b.y + oy, theme::T_NANO, theme::c(if pre { theme::WHITE } else { theme::FG_2 }), TextAlign::Center, false);
+                toggle::text(window, cx, &return_letter(i), b.x + ox + b.w / 2.0, b.y + oy, theme::T_NANO, theme::c(if pre { theme::WHITE } else { theme::FG_2 }), TextAlign::Center);
             }
             // The sends box's hint that more rows sit above or below (wheel scrolls them, Live's sends box).
             Part::Sends => {
@@ -484,14 +495,14 @@ fn paint_strip(f: &Frame, _l: &Layout, c: Option<usize>, compact: bool, r: R, ox
                 let t = f.peaks.get(id).cloned().unwrap_or_else(|| "−∞".into());
                 let red = t.starts_with('+');
                 toggle::boxed(window, rb(b, ox, oy), theme::c(theme::FILL_3_SOLID), None); // P-c: fill-3, was the page's dark
-                label(window, cx, &t, b, ox, oy, theme::T_MICRO, if red { theme::DANGER } else { theme::FG }, TextAlign::Center, false);
+                label(window, cx, &t, b, ox, oy, theme::T_MICRO, if red { theme::DANGER } else { theme::FG }, TextAlign::Center);
             }
             Part::Volume => value_box(window, cx, b, ox, oy, &fmt_vol(vol), None, theme::FG),
             Part::Pan => {
                 let p = col.unwrap().pan;
                 if compact { value_box(window, cx, b, ox, oy, &fmt_pan(p), None, theme::FG); } else {
                     knob::paint(window, rb(b, ox, oy), ((p + 1.0) / 2.0) as f32, 0.5, !f.editable);
-                    label(window, cx, &fmt_pan(p), R::new(b.x - 8.0, b.y + b.h, b.w + 16.0, 10.0), ox, oy, theme::T_MICRO, theme::FG_2, TextAlign::Center, false);
+                    label(window, cx, &fmt_pan(p), R::new(b.x - 8.0, b.y + b.h, b.w + 16.0, 10.0), ox, oy, theme::T_MICRO, theme::FG_2, TextAlign::Center);
                 }
             }
             // The kit's activator and S at the strip's size: 10 pt regular words, the number not bold (Live's mixer).
@@ -500,18 +511,18 @@ fn paint_strip(f: &Frame, _l: &Layout, c: Option<usize>, compact: bool, r: R, ox
                 let mut bg = theme::c(if on { theme::WARNING } else { theme::FILL_2_TWICE_SOLID });
                 if !f.editable { bg.a = 0.6; }
                 toggle::boxed(window, rb(b, ox, oy), bg, None);
-                label(window, cx, &col.unwrap().label, b, ox, oy, theme::T_MICRO, if on { theme::LABEL } else { theme::FG_3 }, TextAlign::Center, false);
+                label(window, cx, &col.unwrap().label, b, ox, oy, theme::T_MICRO, if on { theme::LABEL } else { theme::FG_3 }, TextAlign::Center);
             }
             Part::Solo if f.cue_mode => toggle::cue(window, cx, rb(b, ox, oy), f.cue.contains(id)),
             Part::Solo => {
                 let (on, safe) = (f.solo.contains(id), col.unwrap().safe);
                 let ring = safe.then(|| theme::c(if on { theme::FG } else { theme::FG_2 }));
                 toggle::boxed(window, rb(b, ox, oy), theme::c(if on { theme::ACCENT } else { theme::FILL_3_SOLID }), ring);
-                label(window, cx, "S", b, ox, oy, theme::T_MICRO, if on { theme::ON_ACCENT } else { theme::FG }, TextAlign::Center, false);
+                label(window, cx, "S", b, ox, oy, theme::T_MICRO, if on { theme::ON_ACCENT } else { theme::FG }, TextAlign::Center);
             }
             // Main's name: whole, centered on its box (in a slim strip the box is narrower than label's insets allow).
-            Part::Name if !compact => toggle::text(window, cx, "Main", b.x + ox + b.w / 2.0, b.y + oy + (b.h - theme::T_MICRO - 4.0) / 2.0, theme::T_MICRO, theme::c(theme::FG), TextAlign::Center, false),
-            Part::Name => label(window, cx, "Main", b, ox, oy, theme::T_MICRO, theme::FG, TextAlign::Left, false),
+            Part::Name if !compact => toggle::text(window, cx, "Main", b.x + ox + b.w / 2.0, b.y + oy + (b.h - theme::T_MICRO - 4.0) / 2.0, theme::T_MICRO, theme::c(theme::FG), TextAlign::Center),
+            Part::Name => label(window, cx, "Main", b, ox, oy, theme::T_MICRO, theme::FG, TextAlign::Left),
             // Live's MIDI meter: the loudest note fills the well, every sounding note a tick at its velocity.
             Part::Notes => {
                 let t = if compact { b } else { fader_track(b) };
@@ -536,11 +547,11 @@ fn paint_strip(f: &Frame, _l: &Layout, c: Option<usize>, compact: bool, r: R, ox
                     let slim = t.w < 20.0;
                     let mx = t.x + t.w + if slim { 2.0 } else { 6.0 };
                     let (tick, gap) = if slim { (3.0, 4.0) } else { (4.0, 6.0) };
-                    if mx + gap + toggle::text_w(window, "127", theme::T_NANO, false) <= b.x + b.w + 2.0 {
+                    if mx + gap + toggle::text_w(window, "127", theme::T_NANO) <= b.x + b.w + 2.0 {
                         for v in [127.0_f32, 64.0, 1.0] {
                             let my = inner.y + inner.h * (1.0 - v / 127.0);
-                            window.paint_quad(fill(rb(R::new(mx, my, tick, 1.0), ox, oy), theme::c(theme::FILL_4_SOLID)));
-                            toggle::text(window, cx, &format!("{}", v as i64), mx + gap + ox, my + oy - (theme::T_NANO + 4.0) / 2.0, theme::T_NANO, theme::c(theme::FG_2), TextAlign::Left, false);
+                            window.paint_quad(fill(rb(R::new(mx, my - 0.5, tick, 1.0), ox, oy), theme::c(theme::FILL_4_SOLID))); // centred on `my`, as the thumb's line (board pin 135: "is it aligned on 0 now?")
+                            toggle::text(window, cx, &format!("{}", v as i64), mx + gap + ox, my + oy - (theme::T_NANO + 4.0) / 2.0, theme::T_NANO, theme::c(theme::FG_2), TextAlign::Left);
                         }
                     }
                 }
@@ -565,7 +576,7 @@ fn paint_strip(f: &Frame, _l: &Layout, c: Option<usize>, compact: bool, r: R, ox
                     let m = R::new(b.x + b.w + 5.0, b.y, 4.0, b.h);
                     window.paint_quad(fill(rb(m, ox, oy), theme::c(theme::SUNK)));
                     meter::paint(window, rb(m, ox, oy), (f.cue_meter, f.cue_meter));
-                    label(window, cx, &fmt_vol(f.cue_db), R::new(b.x - 14.0, b.y + b.h, b.w + 28.0, 12.0), ox, oy, theme::T_MICRO, theme::FG_2, TextAlign::Center, false);
+                    label(window, cx, &fmt_vol(f.cue_db), R::new(b.x - 14.0, b.y + b.h, b.w + 28.0, 12.0), ox, oy, theme::T_MICRO, theme::FG_2, TextAlign::Center);
                 }
             }
             Part::Fader => {
@@ -585,11 +596,11 @@ fn paint_strip(f: &Frame, _l: &Layout, c: Option<usize>, compact: bool, r: R, ox
                 let mx = t.x + t.w + if slim { 2.0 } else { 6.0 };
                 let (tick, gap) = if slim { (3.0, 4.0) } else { (4.0, 6.0) };
                 // The dB marks only where the column leaves room for them (a column dragged narrow drops them).
-                if mx + gap + toggle::text_w(window, "60", theme::T_NANO, false) > b.x + b.w + 2.0 { continue; }
+                if mx + gap + toggle::text_w(window, "60", theme::T_NANO) > b.x + b.w + 2.0 { continue; }
                 for db in MARKS {
                     let my = t.y + t.h * (1.0 - db_to_pos(db) as f32);
-                    window.paint_quad(fill(rb(R::new(mx, my, tick, 1.0), ox, oy), theme::c(theme::FILL_4_SOLID)));
-                    toggle::text(window, cx, &format!("{}", db.abs() as i64), mx + gap + ox, my + oy - (theme::T_NANO + 4.0) / 2.0, theme::T_NANO, theme::c(theme::FG_2), TextAlign::Left, false);
+                    window.paint_quad(fill(rb(R::new(mx, my - 0.5, tick, 1.0), ox, oy), theme::c(theme::FILL_4_SOLID))); // centred on `my`, as the thumb's line (board pin 135: "is it aligned on 0 now?")
+                    toggle::text(window, cx, &format!("{}", db.abs() as i64), mx + gap + ox, my + oy - (theme::T_NANO + 4.0) / 2.0, theme::T_NANO, theme::c(theme::FG_2), TextAlign::Left);
                 }
             }
         }

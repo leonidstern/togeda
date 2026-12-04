@@ -9,7 +9,6 @@ pub mod focus;
 pub mod glyph;
 pub mod line;
 /// The debossed lines by their older name.
-pub use line as groove;
 pub mod icon;
 pub mod menu;
 pub mod row;

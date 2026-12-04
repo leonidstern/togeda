@@ -513,7 +513,7 @@ impl Render for PictureView {
         }));
         if !docked { bar = bar.child(Push::new("picture-hide", "Hide").small().on_click(ev(PictureEvent::Hide))); }
         // The line under the bar while placing a pin, and the 2-pop check's (a click checks again).
-        let mut notes = div().flex().flex_none().items_center().gap(theme::sp(2.)).px(theme::sp(2.)).text_size(px(theme::T_XS)).bg(theme::c(theme::FILL_1_SOLID));
+        let mut notes = div().flex().flex_none().items_center().gap(theme::sp(2.)).px(theme::sp(2.)).text_size(px(theme::T_XS)).bg(theme::c(theme::FILL_2_SOLID));
         let mut has_notes = false;
         if self.pinning && self.draft.is_none() {
             has_notes = true;
@@ -542,7 +542,7 @@ impl Render for PictureView {
                 .items_center()
                 .gap(theme::sp(2.))
                 .p(theme::sp(2.))
-                .bg(theme::c(theme::FILL_1))
+                .bg(theme::c(theme::FILL_2))
                 .border_t_1()
                 .border_color(crate::kit::line::edge_color())
                 .child(div().flex_1().child(self.field.clone()))

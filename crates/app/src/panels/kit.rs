@@ -224,7 +224,7 @@ impl DevicePanel {
                     .aria_label(SharedString::from(format!("Pad {k} {name}")))
                     .flex().flex_col().flex_1().min_w_0().h(px(PAD_H)).p(theme::sp(1.)).gap(px(theme::LINE_W)).rounded(px(theme::R1))
                     // Pick 19: the hit pad in the track's color, its words on it as on any light fill.
-                    .bg(if lit.contains(&k) { tcol } else { theme::c(if pad.is_some() { theme::FILL_3_SOLID } else { theme::FILL_1_SOLID }) })
+                    .bg(if lit.contains(&k) { tcol } else { theme::c(if pad.is_some() { theme::FILL_3_SOLID } else { theme::FILL_2_SOLID }) })
                     .border_1().border_color(if isp { theme::c(theme::ACCENT) } else { crate::kit::line::edge_color() })
                     .when(quiet, |d| d.opacity(theme::O_DIM))
                     .text_size(px(theme::T_MICRO))
@@ -252,7 +252,7 @@ impl DevicePanel {
         let (hi, lo) = (view + kp::PAGE - 1, view);
         // Pick 19: the pages as tabs, one per page of 16 that holds pads (and the one in view), at most five round it.
         let starts = page_starts(&pads.iter().map(|p| p.key).collect::<Vec<_>>(), view);
-        let mut tabs = div().w_full().h(px(theme::H_CTL_SM)).flex().gap(px(theme::LINE_W)).p(px(theme::LINE_W)).rounded(px(theme::R1)).bg(theme::c(theme::FILL_1));
+        let mut tabs = div().w_full().h(px(theme::H_CTL_SM)).flex().gap(px(theme::LINE_W)).p(px(theme::LINE_W)).rounded(px(theme::R1)).bg(theme::c(theme::FILL_2));
         for st in starts {
             let lit = st == view;
             let (this, t2, s2, pads2) = (weak.clone(), t.clone(), s.clone(), pads.clone());

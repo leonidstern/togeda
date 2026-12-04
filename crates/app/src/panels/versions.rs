@@ -161,8 +161,8 @@ impl VersionsPanel {
 
     fn asking(&self, ask: &Ask, vp: gpui::Size<gpui::Pixels>, cx: &mut Context<Self>) -> gpui::AnyElement {
         // Lighter panels P-f (Leo 2026-12-03): the line under the strip debossed, not black.
-        let strip = div().flex().flex_col().gap(theme::sp(1.5)).flex_none().p(theme::sp(2.)).border_b_1().border_color(crate::kit::groove::clear())
-            .child(crate::kit::groove::edge(crate::kit::groove::Side::Bottom)).text_size(px(theme::T_BASE));
+        let strip = div().flex().flex_col().gap(theme::sp(1.5)).flex_none().p(theme::sp(2.)).border_b_1().border_color(crate::kit::line::clear())
+            .child(crate::kit::line::edge(crate::kit::line::Side::Bottom)).text_size(px(theme::T_BASE));
         let cancel = Push::new("ver-cancel", "Cancel").small().on_click(cx.listener(|p, _, _, cx| { p.ask = None; cx.notify(); }));
         let named = |id: &str| self.version(id, cx).map(|v| logic::label(&v, &when(v.at))).unwrap_or_default();
         match ask {

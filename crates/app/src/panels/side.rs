@@ -561,7 +561,7 @@ impl SidePanel {
         for (j, st) in redos.iter().rev().enumerate() { list = list.child(row(i, st.name.clone(), st.at, K::Redo, -(n_redo - j as i64))); i += 1; }
         // "Now": where the project is; what's above it, Redo can put back.
         list = list.child(div().relative().flex_none().h(px(theme::LINE_W)).my(theme::sp(1.)).bg(theme::c(theme::ACCENT))
-            .child(div().absolute().right_0().top(-theme::sp(1.5)).px(theme::sp(1.)).bg(theme::c(theme::FILL_1_SOLID)).text_size(px(theme::T_MICRO)).text_color(theme::c(theme::ACCENT)).child("Now")));
+            .child(div().absolute().right_0().top(-theme::sp(1.5)).px(theme::sp(1.)).bg(theme::c(theme::FILL_2_SOLID)).text_size(px(theme::T_MICRO)).text_color(theme::c(theme::ACCENT)).child("Now")));
         for (j, st) in undos.iter().rev().enumerate() { list = list.child(row(i, st.name.clone(), st.at, if j == 0 { K::Now } else { K::Back }, j as i64)); i += 1; }
         list = list.child(row(i, "Opened in this tab".into(), self.opened_at, K::Start, undos.len() as i64));
         if undos.is_empty() && redos.is_empty() {
@@ -645,11 +645,11 @@ impl SidePanel {
         let field = self.field.clone();
         // Lighter panels P-f (Leo 2026-12-03): the line over the box debossed, the field fill-3 with no frame at rest
         // (its accent ring while typed in stays).
-        div().id("chat-box").flex().flex_col().gap(theme::sp(1.5)).p(px(theme::INSET_PANEL)).flex_none().border_t_1().border_color(crate::kit::groove::clear())
-            .child(crate::kit::groove::edge(crate::kit::groove::Side::Top))
+        div().id("chat-box").flex().flex_col().gap(theme::sp(1.5)).p(px(theme::INSET_PANEL)).flex_none().border_t_1().border_color(crate::kit::line::clear())
+            .child(crate::kit::line::edge(crate::kit::line::Side::Top))
             .when_some(review_note, |d, n| d.child(div().text_size(px(theme::T_XS)).text_color(theme::c(theme::DANGER)).child(n)))
             .child(div().id("chat-field").relative().min_h(theme::sp(12.)).rounded(px(theme::R2)).bg(theme::c(theme::FILL_3)).border_1()
-                .border_color(if focused { theme::c(theme::ACCENT) } else { crate::kit::groove::clear() })
+                .border_color(if focused { theme::c(theme::ACCENT) } else { crate::kit::line::clear() })
                 .cursor_text()
                 .on_click(move |_, window, cx| { let h = field.read(cx).focus_handle(cx); window.focus(&h, cx); })
                 .child(self.field.clone())
@@ -777,7 +777,7 @@ impl Render for SidePanel {
             .flex()
             .flex_col()
             .size_full()
-            .bg(theme::c(theme::FILL_1))
+            .bg(theme::c(theme::FILL_2))
             .text_color(theme::c(theme::FG))
             .text_size(px(theme::T_BASE))
             .child(head)

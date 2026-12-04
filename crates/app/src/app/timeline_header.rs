@@ -266,7 +266,7 @@ impl Timeline {
         // Tab from the last row in view goes to one below it: that row comes into view, so its field shows.
         self.reveal_row(row);
         let name = self.track_name(id, cx);
-        let f = cx.new(|cx| { let mut f = TextField::new("Track name", cx); f.inline(crate::kit::theme::T_XS, header::NAME_DY.1, true); f.tab_out = true; f.set_text(name, cx); f.select_whole(cx); f });
+        let f = cx.new(|cx| { let mut f = TextField::new("Track name", cx); f.inline(crate::kit::theme::T_XS, header::NAME_DY.1); f.tab_out = true; f.set_text(name, cx); f.select_whole(cx); f });
         // Tab keeps the name and renames the next track, Shift+Tab the one before (Logic); none there: it just keeps it.
         let from = id.to_string();
         self._subs.push(cx.subscribe_in(&f, window, move |this: &mut Self, _, ev: &crate::kit::field::TabOut, window, cx| {

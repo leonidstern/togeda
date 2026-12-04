@@ -7,7 +7,7 @@ use super::theme;
 use gpui::{Bounds, PathBuilder, Window, fill, point, px, size};
 
 /// The thumb's triangle: as wide as this, twice as tall.
-pub const THUMB_W: f32 = 9.0;
+pub const THUMB_W: f32 = 7.0; // 7 x 8, the playhead's size (Leo 2026-12-04, board pin 132 "smaller triangle pls?", "good use it"; was 9 x 12)
 
 /// The thumb at `y` on a track from `x` that is `w` wide, drawn in state `s`.
 pub fn thumb(window: &mut Window, x: f32, y: f32, w: f32, s: State) {
@@ -19,9 +19,9 @@ pub fn thumb(window: &mut Window, x: f32, y: f32, w: f32, s: State) {
     }
     let color = theme::c(l.mark.unwrap_or(theme::FG)).opacity(l.opacity);
     let mut pb = PathBuilder::fill();
-    pb.move_to(point(px(x), px(y - 6.0)));
+    pb.move_to(point(px(x), px(y - 4.0)));
     pb.line_to(point(px(x + THUMB_W), px(y)));
-    pb.line_to(point(px(x), px(y + 6.0)));
+    pb.line_to(point(px(x), px(y + 4.0)));
     pb.close();
     if let Ok(p) = pb.build() { window.paint_path(p, color); }
     window.paint_quad(fill(Bounds::new(point(px(x + THUMB_W), px(y - 0.5)), size(px((w - THUMB_W).max(0.0)), px(1.0))), color));

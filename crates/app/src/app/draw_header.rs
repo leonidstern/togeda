@@ -17,27 +17,11 @@ fn boxed(window: &mut Window, r: (f32, f32, f32, f32), color: Hsla) {
 fn framed(window: &mut Window, r: (f32, f32, f32, f32), color: Hsla) {
     window.paint_quad(quad(r4(r), Corners::all(px(theme::R1)), transparent_black(), Edges::all(px(theme::LINE_W)), color, BorderStyle::default()));
 }
-/// The names' and compact controls' words: regular now, no bold in the headers (Leo 2026-12-04, "no bold here pls").
-pub(super) fn text_m(window: &mut Window, cx: &mut App, s: &str, x: f32, y: f32, sz: f32, color: Hsla) {
-    if s.is_empty() { return; }
-    let mut font = text_font();
-    font.weight = gpui::FontWeight::NORMAL;
-    let run = TextRun { len: s.len(), font, color, background_color: None, underline: None, strikethrough: None };
-    let line = window.text_system().shape_line(s.to_string().into(), px(sz), &[run], None);
-    line.paint(point(px(x), px(y)), px(sz + 4.0), TextAlign::Left, None, window, cx).ok();
-}
-fn width_m(window: &mut Window, s: &str, sz: f32) -> f32 {
-    if s.is_empty() { return 0.0; }
-    let mut font = text_font();
-    font.weight = gpui::FontWeight::NORMAL;
-    let run = TextRun { len: s.len(), font, color: hex(0), background_color: None, underline: None, strikethrough: None };
-    f32::from(window.text_system().shape_line(s.to_string().into(), px(sz), &[run], None).width)
-}
 /// Words centered in a box.
-fn centered(window: &mut Window, cx: &mut App, s: &str, r: (f32, f32, f32, f32), sz: f32, color: Hsla, medium: bool) {
-    let w = if medium { width_m(window, s, sz) } else { text_width(window, s, sz) };
+fn centered(window: &mut Window, cx: &mut App, s: &str, r: (f32, f32, f32, f32), sz: f32, color: Hsla) {
+    let w = text_width(window, s, sz);
     let (x, y) = (r.0 + (r.2 - w) / 2.0, r.1 + (r.3 - sz - 4.0) / 2.0);
-    if medium { text_m(window, cx, s, x, y, sz, color) } else { text(window, cx, s, x, y, sz, color) }
+    text(window, cx, s, x, y, sz, color)
 }
 fn at(ox: f32, y: f32, r: (f32, f32, f32, f32)) -> (f32, f32, f32, f32) { (ox + r.0, y + r.1, r.2, r.3) }
 
@@ -59,14 +43,14 @@ fn value_box(window: &mut Window, cx: &mut App, r: (f32, f32, f32, f32), s: &str
 fn number_and_solo(window: &mut Window, cx: &mut App, ox: f32, y: f32, label: &str, on: bool, solo: bool, safe: bool, arm: Option<bool>, cue: Option<bool>) {
     let m = at(ox, y, hd::MUTE);
     boxed(window, m, hex(if on { theme::WARNING } else { theme::FILL_2 }));
-    centered(window, cx, label, m, T_XS, hex(if on { theme::LABEL } else { theme::FG_3 }), true);
+    centered(window, cx, label, m, T_XS, hex(if on { theme::LABEL } else { theme::FG_3 }));
     let s = at(ox, y, hd::SOLO);
     if let Some(cued) = cue {
         crate::kit::toggle::cue(window, cx, r4(s), cued); // Cue mode (G1): S is a headphone
     } else {
         boxed(window, s, hex(if solo { theme::ACCENT } else { theme::FILL_3 }));
         if safe { framed(window, s, hex(if solo { theme::FG } else { theme::FG_2 })); }
-        centered(window, cx, "S", s, T_XS, hex(if solo { theme::WHITE } else { theme::FG }), true);
+        centered(window, cx, "S", s, T_XS, hex(if solo { theme::WHITE } else { theme::FG }));
     }
     if let Some(armed) = arm {
         let a = at(ox, y, hd::ARM);
@@ -130,7 +114,7 @@ fn paint_across(window: &mut Window, cx: &mut App, lines: &[Line], xs: &[(f32, f
         let ty = r.1 + (r.3 - T_XS - 4.0) / 2.0;
         match l.kind {
             Kind::Insert => {
-                boxed(window, r, hex(theme::FILL_1));
+                boxed(window, r, hex(theme::FILL_2));
                 if l.warn { boxed(window, r, hex(theme::WARNING_WASH)); }
                 let s = (r.0 + inserts::SQUARE_X, r.1 + (r.3 - inserts::SQUARE) / 2.0, inserts::SQUARE, inserts::SQUARE);
                 if l.warn { boxed(window, s, hex(theme::WARNING)) }
@@ -161,7 +145,7 @@ pub(super) fn paint_lines(window: &mut Window, cx: &mut App, lines: &[Line], ox:
         let ty = r.1 + (r.3 - T_XS - 4.0) / 2.0;
         match l.kind {
             Kind::Insert => {
-                boxed(window, r, hex(theme::FILL_1));
+                boxed(window, r, hex(theme::FILL_2));
                 if l.warn { boxed(window, r, hex(theme::WARNING_WASH)); }
                 let dim = l.off || track_off;
                 let s = (r.0 + inserts::SQUARE_X, r.1 + (r.3 - inserts::SQUARE) / 2.0, inserts::SQUARE, inserts::SQUARE);
@@ -189,7 +173,7 @@ pub(super) fn paint_lines(window: &mut Window, cx: &mut App, lines: &[Line], ox:
                 text(window, cx, &l.name, r.0 + 6.0, ty, T_XS, hex(theme::FG_3));
             }
             Kind::Tail => {
-                boxed(window, r, hex(theme::FILL_1));
+                boxed(window, r, hex(theme::FILL_2));
                 let c = if l.warn { theme::DANGER } else if l.off { theme::FG_3 } else { theme::FG_2 };
                 let shown = crate::kit::glyph::ellipsize(&l.name, r.2 - 12.0, |s| text_width(window, s, T_MICRO));
                 text(window, cx, &shown, r.0 + 6.0, r.1 + (r.3 - T_MICRO - 4.0) / 2.0, T_MICRO, hex(c));
@@ -232,7 +216,7 @@ fn map_marks(window: &mut Window, cx: &mut App, m: &crate::midimap_link::Marks, 
         if text.is_some() { boxed(window, b, hex(theme::FILL_3_SOLID)); }
         boxed(window, b, hex(if picked { theme::ACCENT_STRONG } else { theme::ACCENT_PICK }));
         if picked { framed(window, b, hex(theme::ACCENT)); }
-        if let Some(t) = text { centered(window, cx, t, b, T_MICRO, hex(theme::FG), false); }
+        if let Some(t) = text { centered(window, cx, t, b, T_MICRO, hex(theme::FG)); }
     }
 }
 
@@ -283,10 +267,10 @@ pub(super) fn paint_track(window: &mut Window, cx: &mut App, t: &project::Track,
     // the chips alone, never by how long the name is.
     let inline = chips_w <= right - name_x - hd::NAME_MIN_W;
     let room = if inline { right - name_x - chips_w } else { right - name_x };
-    let shown = crate::kit::glyph::ellipsize(&t.name, room.max(0.0), |s| width_m(window, s, T_XS));
+    let shown = crate::kit::glyph::ellipsize(&t.name, room.max(0.0), |s| text_width(window, s, T_XS));
     let dim = head.mute || head.off;
-    text_m(window, cx, &shown, ox + name_x, y + hd::NAME_DY.0 + 1.0, T_XS, hex(if dim { theme::FG_3 } else { theme::FG }));
-    let name_w = width_m(window, &shown, T_XS);
+    text(window, cx, &shown, ox + name_x, y + hd::NAME_DY.0 + 1.0, T_XS, hex(if dim { theme::FG_3 } else { theme::FG }));
+    let name_w = text_width(window, &shown, T_XS);
     let (x0, line_dy) = if inline { (name_x + name_w, hd::NAME_DY.0) } else { (name_x - 4.0, hd::NAME_DY.0 + hd::NAME_DY.1 + 2.0) };
     let chips = hd::chips_by(&tags, x0, line_dy, name_x, &|l| tags.iter().position(|(_, x)| x == l).map_or_else(|| hd::chip_w(l), |i| widths[i]));
     for ((tag, label), (_, cx0, cy, w)) in tags.iter().zip(&chips) {
@@ -353,10 +337,10 @@ pub(super) fn paint_track(window: &mut Window, cx: &mut App, t: &project::Track,
 /// number and S, the volume box under Mono, then the meter. Its plug-ins are in Track View (a click on the header).
 #[allow(clippy::too_many_arguments)]
 pub(super) fn paint_main(window: &mut Window, cx: &mut App, i: &HeadIn, checks: (bool, bool), cue: bool, loud: Option<[f64; 4]>, ox: f32, y: f32, h: f32) -> Painted {
-    window.paint_quad(fill(rect(ox, y, HEADER_W, h), hex(theme::FILL_1_SOLID)));
+    window.paint_quad(fill(rect(ox, y, HEADER_W, h), hex(theme::FILL_2_SOLID)));
     let (sx, sy, sw) = hd::STRIP;
     boxed(window, (ox + sx, y + sy, sw, (h - 2.0 * sy).max(0.0)), hex(theme::FG));
-    text_m(window, cx, "Main", ox + hd::BODY_X, y + hd::NAME_DY.0 + 1.0, T_XS, hex(theme::FG));
+    text(window, cx, "Main", ox + hd::BODY_X, y + hd::NAME_DY.0 + 1.0, T_XS, hex(theme::FG));
     // Its loudness on a line of its own, so the numbers show in full next to Mono and Bypass (integrated and true peak).
     // Before the engine measures anything it reads −∞ (MainChecks.tsx Loudness `short`).
     {
@@ -375,7 +359,7 @@ pub(super) fn paint_main(window: &mut Window, cx: &mut App, i: &HeadIn, checks: 
     for (r, on, word) in [(hd::MONO, checks.0, "Mono"), (hd::BYPASS, checks.1, "Bypass")] {
         let b = at(ox, y, r);
         boxed(window, b, hex(if on { theme::ACCENT } else { theme::FILL_2 }));
-        centered(window, cx, word, b, T_XS, hex(if on { theme::WHITE } else { theme::FG }), true);
+        centered(window, cx, word, b, T_XS, hex(if on { theme::WHITE } else { theme::FG }));
     }
     value_box(window, cx, at(ox, y, hd::VOL), &crate::mixer::values::fmt_vol(i.vol), false);
     // The Solo/Cue switch under Bypass (G1 of the cue options), as Live's Main track has it.

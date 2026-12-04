@@ -8,10 +8,9 @@ use gpui::{App, BorderStyle, Bounds, Corners, Edges, Hsla, Pixels, TextAlign, Te
 pub use theme::ui_font;
 
 /// One line of text at `x, y` (top), `sz` px. `align` centers it on `x` when Center.
-pub fn text(window: &mut Window, cx: &mut App, s: &str, x: f32, y: f32, sz: f32, color: Hsla, align: TextAlign, medium: bool) {
+pub fn text(window: &mut Window, cx: &mut App, s: &str, x: f32, y: f32, sz: f32, color: Hsla, align: TextAlign) {
     if s.is_empty() { return; }
-    let mut f = ui_font();
-    if medium { f.weight = gpui::FontWeight::NORMAL; }
+    let f = ui_font();
     let run = TextRun { len: s.len(), font: f, color, background_color: None, underline: None, strikethrough: None };
     let line = window.text_system().shape_line(s.to_string().into(), px(sz), &[run], None);
     let w = f32::from(line.width);
@@ -19,10 +18,9 @@ pub fn text(window: &mut Window, cx: &mut App, s: &str, x: f32, y: f32, sz: f32,
     line.paint(point(px(x), px(y)), px(sz + 4.0), TextAlign::Left, None, window, cx).ok();
 }
 /// How wide `s` is.
-pub fn text_w(window: &mut Window, s: &str, sz: f32, medium: bool) -> f32 {
+pub fn text_w(window: &mut Window, s: &str, sz: f32) -> f32 {
     if s.is_empty() { return 0.0; }
-    let mut f = ui_font();
-    if medium { f.weight = gpui::FontWeight::NORMAL; }
+    let f = ui_font();
     let run = TextRun { len: s.len(), font: f, color: theme::c(theme::FG), background_color: None, underline: None, strikethrough: None };
     f32::from(window.text_system().shape_line(s.to_string().into(), px(sz), &[run], None).width)
 }
@@ -39,7 +37,7 @@ pub fn activator(window: &mut Window, cx: &mut App, b: Bounds<Pixels>, label: &s
     if disabled { bg.a = 0.6; }
     boxed(window, b, bg, None);
     let (x, y, w, h) = (f32::from(b.origin.x), f32::from(b.origin.y), f32::from(b.size.width), f32::from(b.size.height));
-    text(window, cx, label, x + w / 2.0, y + (h - theme::T_XS - 4.0) / 2.0, theme::T_XS, theme::c(fg), TextAlign::Center, true);
+    text(window, cx, label, x + w / 2.0, y + (h - theme::T_XS - 4.0) / 2.0, theme::T_XS, theme::c(fg), TextAlign::Center);
 }
 
 /// S: soloed (for me) or not; `safe` draws Solo Safe's ring.
@@ -48,7 +46,7 @@ pub fn solo(window: &mut Window, cx: &mut App, b: Bounds<Pixels>, on: bool, safe
     let ring = safe.then(|| theme::c(if on { theme::FG } else { theme::FG_2 }));
     boxed(window, b, theme::c(bg), ring);
     let (x, y, w, h) = (f32::from(b.origin.x), f32::from(b.origin.y), f32::from(b.size.width), f32::from(b.size.height));
-    text(window, cx, "S", x + w / 2.0, y + (h - theme::T_XS - 4.0) / 2.0, theme::T_XS, theme::c(fg), TextAlign::Center, true);
+    text(window, cx, "S", x + w / 2.0, y + (h - theme::T_XS - 4.0) / 2.0, theme::T_XS, theme::c(fg), TextAlign::Center);
 }
 
 /// S in Cue mode (Leo 2026-12-04, G1 of the cue options; Live's Cue): a headphone, blue while the track is cued.
@@ -70,7 +68,7 @@ pub fn solo_cue_switch(window: &mut Window, cx: &mut App, b: Bounds<Pixels>, cue
     for (i, (word, on)) in [("solo", !cue), ("cue", cue)].into_iter().enumerate() {
         let hx = x + i as f32 * half;
         if on { boxed(window, Bounds::new(point(px(hx), px(y)), gpui::size(px(half), px(h))), theme::c(theme::ACCENT), None); }
-        text(window, cx, word, hx + half / 2.0, y + (h - sz - 4.0) / 2.0, sz, theme::c(if on { theme::ON_ACCENT } else { theme::FG_2 }), TextAlign::Center, false);
+        text(window, cx, word, hx + half / 2.0, y + (h - sz - 4.0) / 2.0, sz, theme::c(if on { theme::ON_ACCENT } else { theme::FG_2 }), TextAlign::Center);
     }
 }
 /// Which half of the switch `x` is over: true is cue.

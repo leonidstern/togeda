@@ -93,7 +93,7 @@ impl Render for TabRow {
                     .when(i == 0, |d| d.border_l_1())
                     .border_color(crate::kit::line::edge_color())
                     .when(on, |d| d.bg(theme::c(theme::FILL_2_SOLID)).text_color(theme::c(theme::FG)))
-                    .when(!on, |d| d.hover(|s| s.bg(theme::c(theme::FILL_1))))
+                    .when(!on, |d| d.hover(|s| s.bg(theme::c(theme::FILL_2))))
                     .on_click(cx.listener(move |_, _, _, cx| cx.emit(TabEvent::Select(i))))
                     .on_mouse_down(gpui::MouseButton::Right, cx.listener(move |_, ev: &gpui::MouseDownEvent, _, cx| cx.emit(TabEvent::Menu(i, ev.position))))
                     // A middle click closes the tab, as in Safari and Figma.
@@ -130,7 +130,7 @@ impl Render for TabRow {
                     .w(px(HEIGHT))
                     .text_size(px(theme::T_BASE))
                     .text_color(theme::c(theme::FG_2))
-                    .hover(|s| s.bg(theme::c(theme::FILL_1)).text_color(theme::c(theme::FG)))
+                    .hover(|s| s.bg(theme::c(theme::FILL_2)).text_color(theme::c(theme::FG)))
                     .child("+")
                     .on_click(cx.listener(|_, _, _, cx| cx.emit(TabEvent::New))),
             )

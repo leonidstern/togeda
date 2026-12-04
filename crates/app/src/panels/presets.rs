@@ -448,7 +448,7 @@ impl DevicePanel {
     fn macro_rename(&mut self, rack: &str, n: i64, window: &mut Window, cx: &mut Context<Self>) {
         let Some(t) = self.track(cx) else { return };
         let now = t.racks.iter().find(|r| r.id == rack).and_then(|r| r.macros.get(n as usize)).and_then(|m| m.name.clone()).unwrap_or_default();
-        let f = cx.new(|cx| { let mut f = TextField::new("Macro name", cx); f.inline(theme::T_XS, 20.0, false); f.set_text(now, cx); f.select_whole(cx); f });
+        let f = cx.new(|cx| { let mut f = TextField::new("Macro name", cx); f.inline(theme::T_XS, 20.0); f.set_text(now, cx); f.select_whole(cx); f });
         let r = rack.to_string();
         self._subs.push(cx.subscribe(&f, move |this: &mut Self, _, ev: &FieldEvent, cx| {
             match ev {

@@ -332,7 +332,7 @@ impl DevicePanel {
             },
             Kind::Heading => div().relative().size_full().flex().items_end().px(theme::sp(0.5))
                 .child(div().text_size(px(theme::T_MICRO)).line_height(px(crate::kit::theme::TS_LABEL.lead)).font_weight(FontWeight::NORMAL).text_color(theme::c(theme::FG_2)).whitespace_nowrap().overflow_hidden().child(p.text.clone().unwrap_or_default()))
-                .child(crate::kit::groove::edge(crate::kit::groove::Side::Bottom)).into_any_element(),
+                .child(crate::kit::line::edge(crate::kit::line::Side::Bottom)).into_any_element(),
             Kind::Page => self.page_line(t, s, &cl.r, page, sw, cx),
             Kind::Search => {
                 let (tid, key) = (t.id.clone(), s.key.clone());
@@ -720,7 +720,7 @@ impl DevicePanel {
         const MORE_W: f32 = 48.0; // ds-ok: "More" and its chevron at T_MICRO
         let shown = &r.pages[..r.pages.len().min(lk::SYNTH_TABS)];
         if let Some(names) = tab_names(shown, w - f32::from(theme::sp(1.)) - if more { MORE_W } else { 0.0 }) {
-            let mut row = div().w(px(w - f32::from(theme::sp(1.)))).h(px(theme::H_CTL_SM)).flex().gap(px(theme::LINE_W)).p(px(theme::LINE_W)).rounded(px(theme::R1)).bg(theme::c(theme::FILL_1));
+            let mut row = div().w(px(w - f32::from(theme::sp(1.)))).h(px(theme::H_CTL_SM)).flex().gap(px(theme::LINE_W)).p(px(theme::LINE_W)).rounded(px(theme::R1)).bg(theme::c(theme::FILL_2));
             for (j, nm) in names.into_iter().enumerate() {
                 let me = me.clone();
                 let lit = j == page;
@@ -748,7 +748,7 @@ impl DevicePanel {
             }
             return div().size_full().flex().items_center().px(theme::sp(0.5)).child(row).into_any_element();
         }
-        div().size_full().flex().items_center().px(theme::sp(0.5)).child(div().w(px(w - f32::from(theme::sp(1.)))).h(px(theme::H_CTL_SM)).flex().items_center().gap(theme::sp(0.5)).rounded(px(theme::R1)).bg(theme::c(theme::FILL_1))
+        div().size_full().flex().items_center().px(theme::sp(0.5)).child(div().w(px(w - f32::from(theme::sp(1.)))).h(px(theme::H_CTL_SM)).flex().items_center().gap(theme::sp(0.5)).rounded(px(theme::R1)).bg(theme::c(theme::FILL_2))
             .child(card::arrow(format!("fx-page-prev-{}", s.key), Icon::Chevron, 90.0, "Previous page", n < 2).on_click(cx.listener(step(-1))))
             .child(crate::info::tip(div().id(SharedString::from(format!("fx-page-{}", s.key))), "The card's pages: click for the list")
                 .flex().flex_1().min_w_0().items_center().gap(theme::sp(0.5))
@@ -1010,7 +1010,7 @@ impl DevicePanel {
         let on: std::collections::BTreeSet<usize> = lk::apply(&params, &draft, false).shown();
         let off: Vec<usize> = (0..params.len()).filter(|i| !on.contains(i)).collect();
         let row = |id: String, label: String, lit: bool| crate::info::tip(div().id(SharedString::from(id)), format!("{label}: click to put it on the card"))
-            .flex().flex_none().items_center().h(px(theme::H_CTL_XS)).px(theme::sp(1.5)).rounded(px(theme::R1)).bg(theme::c(if lit { theme::FILL_3 } else { theme::FILL_1 }))
+            .flex().flex_none().items_center().h(px(theme::H_CTL_XS)).px(theme::sp(1.5)).rounded(px(theme::R1)).bg(theme::c(if lit { theme::FILL_3 } else { theme::FILL_2 }))
             .text_size(px(theme::T_XS)).text_color(theme::c(theme::FG_2)).child(label);
         let mut list = div().id("fx-look-tray-list").flex().flex_col().gap(px(theme::LINE_W)).flex_1().min_h_0().overflow_y_scroll();
         for i in off.iter().take(300) {
@@ -1124,7 +1124,7 @@ impl DevicePanel {
     pub(super) fn open_naming(&mut self, track: &str, key: &str, window: &mut Window, cx: &mut Context<Self>) {
         let Some((_, s, l)) = self.shown_look(track, key, cx) else { return };
         let _ = s;
-        let f = cx.new(|cx| { let mut f = TextField::new("Look name", cx); f.inline(theme::T_XS, 20.0, false); f.set_text(l.name.clone().unwrap_or_default(), cx); f.select_whole(cx); f });
+        let f = cx.new(|cx| { let mut f = TextField::new("Look name", cx); f.inline(theme::T_XS, 20.0); f.set_text(l.name.clone().unwrap_or_default(), cx); f.select_whole(cx); f });
         let (t, k) = (track.to_string(), key.to_string());
         self._subs.push(cx.subscribe(&f, move |p: &mut Self, _, ev: &FieldEvent, cx| {
             match ev {

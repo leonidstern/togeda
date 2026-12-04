@@ -166,66 +166,66 @@ pub fn ca(t: impl Tok, a: f32) -> Hsla {
 // "p3" also has a wider version only P3 screens show (meters, problems, fade handles). Hard surfaces are solid: the
 // page, what floats over it (menus, pop-ups, sheets) and the black edges. Everything in the flow is soft: white (or
 // black) at an opacity over what it sits on, so a part one level deeper comes out a step lighter by itself (Leo
-// 2026-12-01, hard and soft surfaces; four fill steps, 4 8 12 20 %).
+// 2026-12-01, hard and soft surfaces). Three fill steps, 8 12 20 %, and two greys: the frame (fill-2: browser,
+// toolbar, headers, mixer) and the work (well: slots, lanes, the clip editor) (Leo 2026-12-04, grey option 7;
+// fill-1 merged into fill-2).
 pub const EDGE: Col = Col::solid(0x000000).at(1); // edges and lines between parts
 pub const PAGE: Col = Col::solid(0x1c1c1e).at(2); // the page, lanes, fields; text on light fills (avatars, pins, a lit mute)
 pub const FLOAT: Col = Col::solid(0x2c2c2e).at(3); // menus, pop-ups, sheets: hard surfaces over the flow
 pub const WHITE: Col = Col::solid(0xffffff).at(4);
 pub const LABEL: Col = Col::solid(0x1c1c1e).at(5); // words on light fills: track colors, avatars, pins, a lit mute (the page's dark in every theme)
 pub const ON_ACCENT: Col = Col::solid(0xffffff).at(6); // words on the accent
-pub const WELL: Col = Col::solid(0x111113).at(7); // the well under waveforms, plug-in pictures and the open clip's name bar: one step (5 % L) below the page in every theme, the track's color the ink in it (Leo 2026-12-04, line system L6; was near-black, roll pick 3)
+pub const WELL: Col = Col::solid(0x3f3f41).at(7); // the work grey: slots, the waveform well, plug-in pictures and the open clip name bar; fill-2 on fill-2, one step from the frame grey (Leo 2026-12-04, grey option 7, "two greys: frame and work"; was one step below the page)
 pub const SUNK: Col = Col::black(0.2).at(8); // meters, the Main lane, folder lanes
-pub const FILL_1: Col = Col::white(0.04).at(9); // the browser panel, take lanes, the ruler, the selected lane
-pub const FILL_2: Col = Col::white(0.08).at(10); // toolbar, track headers, a segmented control's track, a selected row, dividers
-pub const FILL_3: Col = Col::white(0.12).at(11); // buttons
-pub const FILL_4: Col = Col::white(0.2).at(12); // a chosen segment, a lit toggle
-pub const FG: Col = Col::white(0.88).at(13);
-pub const FG_2: Col = Col::white(0.6).at(14); // secondary text
-pub const FG_3: Col = Col::white(0.36).at(15); // tertiary text, placeholders
-pub const SUNK_SOLID: Col = Col::solid(0x161618).at(16);
-pub const FILL_1_SOLID: Col = Col::solid(0x252527).at(17); // the soft fills made solid where they usually sit, for the canvas and parts drawn over content
-pub const FILL_2_SOLID: Col = Col::solid(0x2e2e30).at(18);
-pub const FILL_2_TWICE_SOLID: Col = Col::solid(0x3f3f41).at(19); // fill-2 on fill-2: a segment track on a panel, the ruler's play strip
-pub const FILL_3_SOLID: Col = Col::solid(0x474749).at(20); // a button on a panel
-pub const FILL_4_SOLID: Col = Col::solid(0x656567).at(21); // a chosen segment on its track
-pub const ACCENT: Col = Col::solid(0x0a84ff).at(22); // on or selected, nothing else
-pub const LEVEL: Col = Col::solid(0x30d158).wide([0.2645, 0.8362, 0.2886]).at(23); // meters
-pub const FADE_HANDLE: Col = Col::solid(0x8cff5a).wide([0.6342, 0.9992, 0.3901]).at(24); // fade handles, Live's lime (Leo 2026-10-28; F5, 2026-12-02)
-pub const WARNING: Col = Col::solid(0xffd60a).at(25); // problems, and a compressor's squash meter (Leo 2026-12-01: orange dropped)
-pub const DANGER: Col = Col::solid(0xff453a).wide([0.9707, 0.2519, 0.2008]).at(26); // problems; End, Leave, Delete
-pub const RULER_TICK: Col = Col::solid(0x8e8e8f).at(27); // the ruler, lighter than the lanes as in Live (Leo 2026-10-28)
-pub const RULER_TEXT: Col = Col::solid(0xd3d3d4).at(28);
-pub const SEL_TIME: Col = Col::solid(0xa3d2e5).at(29); // selected time and clips, Live's light blue (Leo 2026-10-28)
-pub const INSERT: Col = Col::solid(0x5cc8ee).at(30);
+pub const FILL_2: Col = Col::white(0.08).at(9); // the frame grey: the browser, toolbar, track headers, the mixer, the ruler, take lanes, a selected row, dividers (Leo 2026-12-04, grey option 7: fill-1 merged into it)
+pub const FILL_3: Col = Col::white(0.12).at(10); // buttons
+pub const FILL_4: Col = Col::white(0.2).at(11); // a chosen segment, a lit toggle
+pub const FG: Col = Col::white(0.88).at(12);
+pub const FG_2: Col = Col::white(0.6).at(13); // secondary text
+pub const FG_3: Col = Col::white(0.36).at(14); // tertiary text, placeholders
+pub const SUNK_SOLID: Col = Col::solid(0x161618).at(15);
+pub const FILL_2_SOLID: Col = Col::solid(0x2e2e30).at(16);
+pub const FILL_2_TWICE_SOLID: Col = Col::solid(0x3f3f41).at(17); // fill-2 on fill-2: a segment track on a panel, the ruler's play strip
+pub const FILL_3_SOLID: Col = Col::solid(0x474749).at(18); // a button on a panel
+pub const FILL_4_SOLID: Col = Col::solid(0x656567).at(19); // a chosen segment on its track
+pub const ACCENT: Col = Col::solid(0x0a84ff).at(20); // on or selected, nothing else
+pub const LEVEL: Col = Col::solid(0x30d158).wide([0.2645, 0.8362, 0.2886]).at(21); // meters
+pub const FADE_HANDLE: Col = Col::solid(0x8cff5a).wide([0.6342, 0.9992, 0.3901]).at(22); // fade handles, Live's lime (Leo 2026-10-28; F5, 2026-12-02)
+pub const WARNING: Col = Col::solid(0xffd60a).at(23); // problems, and a compressor's squash meter (Leo 2026-12-01: orange dropped)
+pub const DANGER: Col = Col::solid(0xff453a).wide([0.9707, 0.2519, 0.2008]).at(24); // problems; End, Leave, Delete
+pub const RULER_TICK: Col = Col::solid(0x929293).at(25); // the ruler, lighter than the lanes as in Live (Leo 2026-10-28)
+pub const RULER_TEXT: Col = Col::solid(0xd5d5d6).at(26);
+pub const SEL_TIME: Col = Col::solid(0xa3d2e5).at(27); // selected time and clips, Live's light blue (Leo 2026-10-28)
+pub const INSERT: Col = Col::solid(0x5cc8ee).at(28);
 pub const LINE_EDGE: Col = EDGE; // a line between regions: the toolbar's foot, the browser's edge, the Detail View's top (Leo 2026-12-04, line system L1)
-pub const LINE_DARK: Col = Col::black(0.45).at(32); // a debossed line's dark half, and a line down
-pub const LINE_LIGHT: Col = Col::white(0.06).at(33); // a debossed line's light half (lines across only)
-pub const LINE_GRID: Col = Col::black(0.08).at(34); // beat and row lines in the timeline and the roll
-pub const LINE_GRID_BAR: Col = Col::black(0.3).at(35); // bar lines in the timeline and the roll
-pub const LINE_OUTLINE: Col = Col::white(0.12).at(36); // the rare control that needs an edge (a field on a well)
-pub const LINE_GRID_WELL: Col = Col::white(0.06).at(37); // beat lines inside a well (the Clip View's waveform)
-pub const HOVER: Col = Col::white(0.06).at(38); // a control or row under the pointer (S1 state roles, Leo 2026-12-04)
-pub const PRESSED: Col = Col::white(0.12).at(39); // a control being pressed
-pub const ROW_HOVER: Col = Col::white(0.04).at(40); // a list row under the pointer
-pub const LIT: Col = Col::white(0.2).at(41); // a control that is on: a lit toggle, a chosen segment or tab (state contract, Leo 2026-12-04 "do recs" 6)
-pub const ROW_PICKED: Col = Col::white(0.12).at(42); // a selected list or menu row (the browser's step; state contract)
-pub const MIXED: Col = Col::white(0.36).at(43); // a value that differs across a multi-selection: its dash or its word (state contract)
-pub const ZEBRA: Col = Col::white(0.03).at(44); // every other bar of the timeline and the roll (Bitwig)
-pub const ACCENT_WASH: Col = Col::solid(0x0a84ff).alpha(0.15).at(45); // a selected row or cell's background (S3 accent washes)
-pub const ACCENT_PICK: Col = Col::solid(0x0a84ff).alpha(0.35).at(46); // something that can be picked or mapped (MIDI Map Mode, a look's free cell), a selected key or chip
-pub const ACCENT_STRONG: Col = Col::solid(0x0a84ff).alpha(0.55).at(47); // picked and held
-pub const WARNING_WASH: Col = Col::solid(0xffd60a).alpha(0.2).at(48); // behind a warning's words
-pub const WARNING_MARK: Col = Col::solid(0xffd60a).alpha(0.35).at(49); // a warning's mark over the timeline (dropped frames)
-pub const SEL_WASH: Col = Col::solid(0xa3d2e5).alpha(0.22).at(50); // selected time over an automation lane
-pub const SEL_EDGE: Col = Col::solid(0xa3d2e5).alpha(0.5).at(51); // its edge
-pub const VEIL: Col = Col::solid(0x1c1c1e).alpha(0.6).at(52); // over a muted clip or an inactive header (track color uses, S8)
-pub const SCRIM: Col = Col::black(0.45).at(53); // behind a sheet, and outside what is seen or looped (the overview, the roll's loop) (S4 scrims)
-pub const ON_PICTURE: Col = Col::black(0.7).at(54); // a box under words over the picture
-pub const HALO: Col = Col::black(0.5).at(55); // under a mark or curve so it reads on any clip
+pub const LINE_DARK: Col = Col::black(0.45).at(30); // a debossed line's dark half, and a line down
+pub const LINE_LIGHT: Col = Col::white(0.06).at(31); // a debossed line's light half (lines across only)
+pub const LINE_GRID: Col = Col::black(0.08).at(32); // beat and row lines in the timeline and the roll
+pub const LINE_GRID_BAR: Col = Col::black(0.3).at(33); // bar lines in the timeline and the roll
+pub const LINE_OUTLINE: Col = Col::white(0.12).at(34); // the rare control that needs an edge (a field on a well)
+pub const LINE_GRID_WELL: Col = Col::white(0.06).at(35); // beat lines inside a well (the Clip View's waveform)
+pub const HOVER: Col = Col::white(0.06).at(36); // a control or row under the pointer (S1 state roles, Leo 2026-12-04)
+pub const PRESSED: Col = Col::white(0.12).at(37); // a control being pressed
+pub const ROW_HOVER: Col = Col::white(0.04).at(38); // a list row under the pointer
+pub const LIT: Col = Col::white(0.2).at(39); // a control that is on: a lit toggle, a chosen segment or tab (state contract, Leo 2026-12-04 "do recs" 6)
+pub const ROW_PICKED: Col = Col::white(0.12).at(40); // a selected list or menu row (the browser's step; state contract)
+pub const MIXED: Col = Col::white(0.36).at(41); // a value that differs across a multi-selection: its dash or its word (state contract)
+pub const ZEBRA: Col = Col::white(0.03).at(42); // every other bar of the timeline and the roll (Bitwig)
+pub const ACCENT_WASH: Col = Col::solid(0x0a84ff).alpha(0.15).at(43); // a selected row or cell's background (S3 accent washes)
+pub const ACCENT_PICK: Col = Col::solid(0x0a84ff).alpha(0.35).at(44); // something that can be picked or mapped (MIDI Map Mode, a look's free cell), a selected key or chip
+pub const ACCENT_STRONG: Col = Col::solid(0x0a84ff).alpha(0.55).at(45); // picked and held
+pub const WARNING_WASH: Col = Col::solid(0xffd60a).alpha(0.2).at(46); // behind a warning's words
+pub const WARNING_MARK: Col = Col::solid(0xffd60a).alpha(0.35).at(47); // a warning's mark over the timeline (dropped frames)
+pub const SEL_WASH: Col = Col::solid(0xa3d2e5).alpha(0.22).at(48); // selected time over an automation lane
+pub const SEL_EDGE: Col = Col::solid(0xa3d2e5).alpha(0.5).at(49); // its edge
+pub const VEIL: Col = Col::solid(0x1c1c1e).alpha(0.6).at(50); // over a muted clip or an inactive header (track color uses, S8)
+pub const SCRIM: Col = Col::black(0.45).at(51); // behind a sheet, and outside what is seen or looped (the overview, the roll's loop) (S4 scrims)
+pub const ON_PICTURE: Col = Col::black(0.7).at(52); // a box under words over the picture
+pub const HALO: Col = Col::black(0.5).at(53); // under a mark or curve so it reads on any clip
 pub const METER: Col = LEVEL; // a level meter's bar (S13 meter zones)
 pub const METER_CLIP: Col = DANGER; // a level meter above 0 dB
 /// How many color tokens there are (each theme's `cols`).
-pub const COLOR_TOKENS: usize = 57;
+pub const COLOR_TOKENS: usize = 55;
 /// Themes (Leo 2026-12-04, "just build a theme thing"; A1 + A3 of the themes page): a theme is a few seeds, and
 /// design/tokens.mjs derives every color token and the kept track colors from them in OKLCH. The first is the
 /// tokens above, unchanged. A setting of this Mac (prefs `theme`, Togeda Settings › General; `TOGEDA_THEME` first);
@@ -242,9 +242,8 @@ pub const THEMES: &[Theme] = &[
         Col::solid(0xffffff),
         Col::solid(0x191b1c),
         Col::solid(0xffffff),
-        Col::solid(0x2f3032),
+        Col::solid(0x5a5b5c),
         Col::black(0.2),
-        Col::white(0.04),
         Col::white(0.08),
         Col::white(0.12),
         Col::white(0.2),
@@ -252,7 +251,6 @@ pub const THEMES: &[Theme] = &[
         Col::white(0.66),
         Col::white(0.42),
         Col::solid(0x303132),
-        Col::solid(0x444547),
         Col::solid(0x4c4d4e),
         Col::solid(0x5a5b5c),
         Col::solid(0x616264),
@@ -262,8 +260,8 @@ pub const THEMES: &[Theme] = &[
         Col::solid(0x8cff5a).wide([0.6342, 0.9992, 0.3901]),
         Col::solid(0xffd60a),
         Col::solid(0xff453a).wide([0.9707, 0.2519, 0.2008]),
-        Col::solid(0x9e9e9f),
-        Col::solid(0xdadada),
+        Col::solid(0xa2a2a3),
+        Col::solid(0xdbdbdc),
         Col::solid(0xafd9ea),
         Col::solid(0x5cc8ee),
         Col::solid(0x191a1b),
@@ -301,9 +299,8 @@ pub const THEMES: &[Theme] = &[
         Col::solid(0x0c0d0f),
         Col::solid(0x151618),
         Col::solid(0xffffff),
-        Col::solid(0xf5f7f9),
+        Col::solid(0xc9cacd),
         Col::black(0.054),
-        Col::black(0.036),
         Col::black(0.072),
         Col::black(0.108),
         Col::black(0.18),
@@ -311,7 +308,6 @@ pub const THEMES: &[Theme] = &[
         Col::black(0.56),
         Col::black(0.38),
         Col::solid(0xdcdee1),
-        Col::solid(0xe1e3e5),
         Col::solid(0xd8dadd),
         Col::solid(0xc9cacd),
         Col::solid(0xc1c3c5),
@@ -321,8 +317,8 @@ pub const THEMES: &[Theme] = &[
         Col::solid(0x4dac00),
         Col::solid(0xdea80b),
         Col::solid(0xe62d26),
-        Col::solid(0x757677),
-        Col::solid(0x2d2d2e),
+        Col::solid(0x707173),
+        Col::solid(0x2b2c2c),
         Col::solid(0x8cc8e0),
         Col::solid(0x0993c1),
         Col::solid(0x96989b),
@@ -360,9 +356,8 @@ pub const THEMES: &[Theme] = &[
         Col::solid(0xffffff),
         Col::solid(0x010101),
         Col::solid(0xffffff),
-        Col::solid(0x000000),
+        Col::solid(0x494949),
         Col::black(0.2),
-        Col::white(0.076),
         Col::white(0.152),
         Col::white(0.228),
         Col::white(0.38),
@@ -370,7 +365,6 @@ pub const THEMES: &[Theme] = &[
         Col::white(0.82),
         Col::white(0.6),
         Col::solid(0x020202),
-        Col::solid(0x151515),
         Col::solid(0x282828),
         Col::solid(0x494949),
         Col::solid(0x595959),
@@ -380,8 +374,8 @@ pub const THEMES: &[Theme] = &[
         Col::solid(0x8cff5a).wide([0.6342, 0.9992, 0.3901]),
         Col::solid(0xffd60a),
         Col::solid(0xff453a).wide([0.9707, 0.2519, 0.2008]),
-        Col::solid(0x858585),
-        Col::solid(0xd0d0d0),
+        Col::solid(0x8f8f8f),
+        Col::solid(0xd4d4d4),
         Col::solid(0xafe8ff),
         Col::solid(0x5cc8ee),
         Col::solid(0x000000),
@@ -419,9 +413,8 @@ pub const THEMES: &[Theme] = &[
         Col::solid(0x0d0d0d),
         Col::solid(0x030303),
         Col::solid(0xffffff),
-        Col::solid(0xffffff),
+        Col::solid(0xc7c7c7),
         Col::black(0.078),
-        Col::black(0.052),
         Col::black(0.104),
         Col::black(0.156),
         Col::black(0.26),
@@ -429,7 +422,6 @@ pub const THEMES: &[Theme] = &[
         Col::black(0.75),
         Col::black(0.55),
         Col::solid(0xe5e5e5),
-        Col::solid(0xebebeb),
         Col::solid(0xdedede),
         Col::solid(0xc7c7c7),
         Col::solid(0xbcbcbc),
@@ -439,8 +431,8 @@ pub const THEMES: &[Theme] = &[
         Col::solid(0x469e00),
         Col::solid(0xdea80b),
         Col::solid(0xd81617),
-        Col::solid(0x7a7a7a),
-        Col::solid(0x2f2f2f),
+        Col::solid(0x747474),
+        Col::solid(0x2c2c2c),
         Col::solid(0x80d1f0),
         Col::solid(0x0993c1),
         Col::solid(0xa4a4a4),
@@ -480,7 +472,6 @@ pub const OKLCH: &[(&str, &str, &str)] = &[
     ("white", "oklch(100.00% 0 0.0)", ""),
     ("label", "oklch(22.73% 0.0038 286.1)", ""),
     ("on-accent", "oklch(100.00% 0 0.0)", ""),
-    ("well", "oklch(17.73% 0.0040 286.0)", ""),
     ("accent", "oklch(62.43% 0.2056 255.5)", ""),
     ("level", "oklch(75.56% 0.2082 147.0)", "oklch(75.56% 0.2700 147.0)"),
     ("fade-handle", "oklch(89.95% 0.2265 137.7)", "oklch(89.95% 0.2500 137.7)"),
@@ -490,8 +481,9 @@ pub const OKLCH: &[(&str, &str, &str)] = &[
     ("insert", "oklch(78.43% 0.1122 224.2)", ""),
 ];
 // The app uses four sizes (Leo 2026-12-04, "text size a)"): 8 only for a name inside a drawn piano-roll note, 10
-// small words, 11 everything else, 13 titles and the big displays; Regular and Medium only. sm, title and display
-// stay only for the web pages (listen, review, waitlist); the app never reads them (ds-check).
+// small words, 11 everything else, 13 titles and the big displays; Regular only (Leo 2026-12-04, "no bold":
+// emphasis is a color step). sm, title and display stay only for the web pages (listen, review, waitlist); the app
+// never reads them (ds-check).
 pub const T_NANO: f32 = 8.0;
 pub const T_MICRO: f32 = 10.0;
 pub const T_XS: f32 = 11.0;
@@ -533,7 +525,6 @@ pub const O_HOVER: f32 = 0.9;
 
 // Named text styles (S5, Leo 2026-12-04): size from the type scale, weight, line height in px. GPUI: theme::TS_*
 // with `.text_style()` (kit::TextStyled); screens never set their own leading or weight.
-pub const TS_NAME: TextStyle = TextStyle { size: T_XS, medium: false, lead: 13.0 };
 pub const TS_LABEL: TextStyle = TextStyle { size: T_XS, medium: false, lead: 13.0 };
 pub const TS_CAPTION: TextStyle = TextStyle { size: T_MICRO, medium: false, lead: 13.0 };
 pub const TS_BODY: TextStyle = TextStyle { size: T_XS, medium: false, lead: 16.0 };

@@ -29,10 +29,6 @@ pub fn v(window: &mut Window, x: f32, y: f32, h: f32) {
 pub fn edge_h(window: &mut Window, x: f32, y: f32, w: f32) {
     window.paint_quad(fill(super::bounds(x, y, w, theme::LINE_W), theme::c(theme::LINE_EDGE)));
 }
-/// The same down, in the 1 pt slot from `x`.
-pub fn edge_v(window: &mut Window, x: f32, y: f32, h: f32) {
-    window.paint_quad(fill(super::bounds(x, y, theme::LINE_W, h), theme::c(theme::LINE_EDGE)));
-}
 
 /// Which grid line: a beat's (or a row's), a bar's, or a beat's inside a dark well (the Clip View's waveform).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -95,6 +91,26 @@ pub fn edges(sides: &[Side], solid: Option<Side>) -> gpui::Div {
                 Side::Right => super::bounds(x + w, y, t, hh),
             };
             window.paint_quad(fill(r, theme::c(theme::LINE_EDGE)));
+        }
+    }).size_full())
+}
+
+/// A debossed line inside the element's `side`, over its own fill (no border slot): the dark half point at the edge's
+/// inner side, the light one outside it, across or down. The browser's right edge takes it (Leo 2026-12-04, board pin
+/// 133, "do groove"): a line down with its light half, where nothing crosses it.
+pub fn groove(side: Side) -> gpui::Div {
+    div().absolute().top_0().left_0().right_0().bottom_0().child(canvas(|_, _, _| (), move |b, _, window, _| {
+        let (x, y, w, hh) = (f32::from(b.origin.x), f32::from(b.origin.y), f32::from(b.size.width), f32::from(b.size.height));
+        let (l, half) = (theme::LINE_W, theme::LINE_W / 2.0);
+        let (dark, light) = (theme::c(theme::LINE_DARK), theme::c(theme::LINE_LIGHT));
+        match side {
+            Side::Top => h(window, x, y, w),
+            Side::Bottom => h(window, x, y + hh - l, w),
+            Side::Left | Side::Right => {
+                let x0 = if side == Side::Left { x } else { x + w - l };
+                window.paint_quad(fill(super::bounds(x0, y, half, hh), dark));
+                window.paint_quad(fill(super::bounds(x0 + half, y, half, hh), light));
+            }
         }
     }).size_full())
 }

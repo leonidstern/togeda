@@ -71,7 +71,7 @@ actions!(
 /// How a field typed in place of words looks: their size and weight, the box just around them (a track's name in its
 /// header, a section's in its pill), not the 28 px well of a form.
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub struct Inline { pub text: f32, pub h: f32, pub medium: bool }
+pub struct Inline { pub text: f32, pub h: f32 }
 
 pub struct TextField {
     focus_handle: FocusHandle,
@@ -852,7 +852,7 @@ impl TextField {
     pub fn light(mut self) -> Self { self.light = true; self }
     /// A 16 pt field, the height of the small pills beside it (Clip/Track, Loop, Mute): Leo 2026-12-04,
     /// "smaller pills like clip/track/loop size".
-    pub fn sm(mut self) -> Self { self.inline = Some(Inline { text: theme::T_XS, h: theme::H_CTL_SM, medium: false }); self }
+    pub fn sm(mut self) -> Self { self.inline = Some(Inline { text: theme::T_XS, h: theme::H_CTL_SM }); self }
     pub fn text(&self) -> &str { &self.content }
     /// Names an empty-placeholder field for VoiceOver by its row's label (`sheet::field_row_to`).
     pub fn placeholder_or(&mut self, label: &str) { if self.placeholder.is_empty() { self.placeholder = label.to_string().into(); } }
@@ -880,7 +880,7 @@ impl TextField {
         cx.notify();
     }
     /// Typed in place of words `text` px big on a line `h` px tall (Medium like a track's name, or Regular).
-    pub fn inline(&mut self, text: f32, h: f32, medium: bool) { self.inline = Some(Inline { text, h, medium }); }
+    pub fn inline(&mut self, text: f32, h: f32) { self.inline = Some(Inline { text, h }); }
     /// The whole text selected, so the first key typed replaces it (a name opened for renaming).
     pub fn select_whole(&mut self, cx: &mut Context<Self>) {
         self.selected_range = 0..self.content.len();
@@ -1062,8 +1062,7 @@ impl Render for TextField {
             .text_color(theme::c(theme::FG))
             .map(|d| match self.inline {
                 // In place: the words keep their size and place (1 px edge + 2 px in), the box hugs their line.
-                Some(i) => d.h(px(i.h)).px(px(theme::SPACE_INLINE)).text_size(px(i.text)).line_height(px((i.text + 2.).min(i.h - 2.)))
-                    .when(i.medium, |d| d.font_weight(gpui::FontWeight::NORMAL)),
+                Some(i) => d.h(px(i.h)).px(px(theme::SPACE_INLINE)).text_size(px(i.text)).line_height(px((i.text + 2.).min(i.h - 2.))),
                 None => d.h(px(theme::H_CTL)).px(px(6.)).text_size(px(theme::T_XS)).line_height(px(14.)),
             })
             .when_some(self.lead.clone(), |d, g| d.gap(px(6.)).child(div().flex_none().text_color(theme::c(theme::FG_3)).child(g)))
