@@ -385,8 +385,12 @@ impl RollView {
     fn geom_now(&self) -> Geom { self.placed.borrow().1.clone() }
 
     /// The clip's notes as shown: the drag's draft in place of the originals.
+    /// The draft is looked up by id once (a drag of 5,000 selected notes searched the whole draft for each note:
+    /// 25 million compares a step).
     fn shown(&self, d: &ClipData) -> Vec<Note> {
-        let mut v: Vec<Note> = d.notes.iter().map(|n| self.draft.iter().find(|x| x.id == n.id).cloned().unwrap_or_else(|| n.clone())).collect();
+        if self.draft.is_empty() { return d.notes.clone(); }
+        let by_id: std::collections::HashMap<&str, &Note> = self.draft.iter().map(|n| (n.id.as_str(), n)).collect();
+        let mut v: Vec<Note> = d.notes.iter().map(|n| by_id.get(n.id.as_str()).map(|x| (*x).clone()).unwrap_or_else(|| n.clone())).collect();
         v.extend(self.draft.iter().filter(|n| n.id.starts_with("copy:") || n.id.starts_with("new:")).cloned());
         v
     }
@@ -1456,7 +1460,8 @@ impl Render for RollView {
                                 g
                             },
                             move |b, g, window, cx| {
-                                let f = Frame { geom: g, notes: shown.clone(), ghosts: ghosts.clone(), sel: sel.clone(), color, scale: scale.clone(), lanes: lanes.clone(), cc: cc.clone(), bar, step, clip, boxed, step_line, lp, held: held.clone(), fold, pads: pads.clone() };
+                                // The paint runs once a frame (FnOnce): what it reads moves in, never copied again.
+                                let f = Frame { geom: g, notes: shown, ghosts, sel, color, scale, lanes, cc, bar, step, clip, boxed, step_line, lp, held, fold, pads };
                                 paint::paint(&f, b, window, cx);
                             },
                         )
