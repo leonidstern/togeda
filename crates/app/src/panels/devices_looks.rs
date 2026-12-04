@@ -191,11 +191,7 @@ impl DevicePanel {
         match self.view {
             View::Regular => {}
             // A narrow card shows the first five of its ranking (pick 8); a look of your own keeps its first column.
-            View::Compact if cl.r.source == Source::Auto => {
-                let order = self.ranks.get(&s.key).filter(|o| o.len() == cl.params.len()).cloned().unwrap_or_else(|| (0..cl.params.len()).collect());
-                cl.r = lk::auto_only(&cl.params, &lk::top(&order, lk::NARROW_TOP), h);
-                lk::one_column(&mut cl.r);
-            }
+            View::Compact if cl.r.source == Source::Auto => self.narrow(s, cl, h),
             View::Compact => lk::one_column(&mut cl.r),
             View::Mix => {
                 let mut k = keep(&|_, p| lk::is_level(p));
@@ -208,6 +204,13 @@ impl DevicePanel {
                 if !k.is_empty() { cl.r = lk::auto_only(&cl.params, &k, h); }
             }
         }
+    }
+
+    /// A narrow Auto card (Compact, and fit on open): the first five of its ranking in one column.
+    pub(super) fn narrow(&self, s: &FxSlot, cl: &mut CardLook, h: f64) {
+        let order = self.ranks.get(&s.key).filter(|o| o.len() == cl.params.len()).cloned().unwrap_or_else(|| (0..cl.params.len()).collect());
+        cl.r = lk::auto_only(&cl.params, &lk::top(&order, lk::NARROW_TOP), h);
+        lk::one_column(&mut cl.r);
     }
 
     /// What the card shows now, as a look file (Save Look…, Edit Look's start).

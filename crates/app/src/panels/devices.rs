@@ -272,6 +272,13 @@ pub struct DevicePanel {
     /// control you can see never moves; `rank_track` is the chain they belong to.
     pub(super) ranks: std::collections::HashMap<String, Vec<usize>>,
     pub(super) rank_track: Option<String>,
+    /// Pick 9, fit on open: the chain `fit_track` opened with; cards narrowed then (`fit`, kept while it stays open);
+    /// each card's width and what narrowing would save, as last drawn, in chain order (`widths`).
+    pub(super) fit_track: Option<String>,
+    pub(super) fit: std::collections::HashSet<String>,
+    pub(super) fit_pending: bool,
+    pub(super) fit_drawn: bool,
+    pub(super) widths: Vec<(String, f32, bool)>,
     /// Cards showing the Auto look (by slot key): only turns there teach what you use.
     pub(super) auto_cards: std::collections::HashSet<String>,
     /// What this person turns on Auto cards (prefs `cardUse`): plug-in key → parameter id → turns.
@@ -330,7 +337,7 @@ impl DevicePanel {
         subs.push(surf.subscribe(cx));
         let sel_track = doc.read(cx).selected_track.clone();
         DevicePanel { configuring: None, doc, lib: None, focus: cx.focus_handle(), sel: vec![], sel_track, menu: None, pick: None, pop_at: None, search, query: String::new(), naming: None, scroll: gpui::ScrollHandle::new(), reveal: false, live: None, asked: Default::default(), asked_on: None, knob: None, mix: None, presets, surf, kit: Default::default(), focus_search: false, bands: Default::default(), looks: Default::default(), dev_info: Default::default(), mod_map: None, colls: Default::default(), blank: None,
-            shown: None, room: Default::default(), thin: Default::default(), thin_search: Default::default(), claude: Default::default(), view: crate::prefs::get("cardView").and_then(|v| v.as_str().map(editor_core::look::View::from_code)).unwrap_or_default(), ab: Default::default(), ranks: Default::default(), rank_track: None, auto_cards: Default::default(),
+            shown: None, room: Default::default(), thin: Default::default(), thin_search: Default::default(), claude: Default::default(), view: crate::prefs::get("cardView").and_then(|v| v.as_str().map(editor_core::look::View::from_code)).unwrap_or_default(), ab: Default::default(), ranks: Default::default(), rank_track: None, fit_track: None, fit: Default::default(), fit_pending: false, fit_drawn: false, widths: vec![], auto_cards: Default::default(),
             used: crate::prefs::get("cardUse").and_then(|v| serde_json::from_value(v).ok()).unwrap_or_default(), building: None, _subs: subs }
     }
     /// The app's plug-ins, for the picker (without one, Add Plug-in says none are listed).
@@ -1341,6 +1348,18 @@ impl Render for DevicePanel {
         }
         self.ask_params(cx);
         self.ask_hw(&t, cx);
+        // Pick 9: a chain that opens (another track) is drawn once unseen, measured, and narrowed from the far end
+        // before anyone sees it; later it scrolls as before.
+        if self.fit_track.as_deref() != Some(t.id.as_str()) {
+            self.fit_track = Some(t.id.clone());
+            self.fit.clear();
+            self.fit_pending = true;
+            self.fit_drawn = false;
+        } else if self.fit_pending && self.fit_drawn {
+            // Drawn unseen last frame: measured, so narrow now and draw it seen.
+            self.fit_now();
+        }
+        self.widths.clear();
         let cards = cards(&t);
         let mut row: Vec<gpui::AnyElement> = vec![];
         // Settle a finished run before anything draws, so the chat beside its device shows it ended.
@@ -1405,13 +1424,30 @@ impl Render for DevicePanel {
             .bg(theme::ca(theme::WARNING, 0.14)).text_size(px(theme::T_XS)).text_color(theme::c(theme::WARNING))
             .child(crate::kit::icon::glyph(crate::kit::icon::Icon::Info, 16).text_color(theme::c(theme::WARNING))).child(n));
         if std::mem::take(&mut self.reveal) { self.scroll.scroll_to_item(banner.is_some() as usize + group.is_some() as usize); }
-        base.child(views).children(banner).children(group)
+        let fitting = self.fit_pending && self.view == editor_core::look::View::Regular;
+        if fitting {
+            self.fit_drawn = true;
+            cx.on_next_frame(window, |_, _, cx| cx.notify());
+        } else { self.fit_pending = false; }
+        base.when(fitting, |d| d.opacity(0.)).child(views).children(banner).children(group)
             .child(match picker { Some(p) => p, None => add.into_any_element() })
             .children(menu)
             .children(self.preset_overlay(&t, window, cx))
             .children(self.surf_overlay(cx))
             .children(self.look_pop(window, cx))
             .into_any_element()
+    }
+}
+
+impl DevicePanel {
+    /// Pick 9: the chain just drawn unseen; if it runs past the panel, cards narrow from the far end until it fits.
+    fn fit_now(&mut self) {
+        if !std::mem::take(&mut self.fit_pending) { return; }
+        let over = f32::from(self.scroll.max_offset().x);
+        let cards: Vec<(f32, bool)> = self.widths.iter().map(|(k, save, can)| (*save, *can && !self.sel.contains(k))).collect();
+        for (i, n) in editor_core::look::fit_from_end(&cards, over).into_iter().enumerate() {
+            if n { self.fit.insert(self.widths[i].0.clone()); }
+        }
     }
 }
 

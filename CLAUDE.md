@@ -1512,6 +1512,10 @@ follow, add one line here in the same PR.
   else (no pages, no search) is Live's small device, no blocks: up to three as large 2 x 2 knobs side by side, four to six
   as knob cells in two columns (`look::big_knobs`, `BIG_KNOBS`), values white under them, inks as on rows, Claude's
   white corner on the cell and its was a tick outside the ring (`knob::paint_was`).
+- Fit on open (Leo 2026-12-04, pick 9 on the card variants): when a chain opens (another track) and runs past the panel in
+  Regular, Auto cards go narrow (Compact's top five, one column) from the far end until it fits (`look::fit_from_end`):
+  never a selected card or a look the person made (Mine, a device's); it happens once, drawn unseen and measured first,
+  then the chain scrolls as before. No card edge to drag yet (option 1 wasn't picked).
 - Plug-in automation (Leo 2026-11-28, "1"): any plug-in parameter has a
   lane (target `fx:<slot>:<param>`, 0..1), opened from the lane's
   right-click Show Plug-in Lane, played by the plug-in host every 128

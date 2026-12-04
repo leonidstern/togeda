@@ -262,8 +262,21 @@ impl DevicePanel {
         // Auto's columns stretch to that width.
         let min = if all.is_empty() || shown_name(s).chars().count() > 8 || s.plugin == editor_core::devices::PLUGIN_ID { 3.0 } else { 1.0 };
         if cl.as_ref().is_some_and(|c| c.r.source == editor_core::look::Source::Auto) { self.auto_cards.insert(s.key.clone()); } else { self.auto_cards.remove(&s.key); }
+        let auto = cl.as_ref().is_some_and(|c| c.r.source == editor_core::look::Source::Auto);
+        let regular = self.view == editor_core::look::View::Regular;
         if let Some(cl) = cl.as_mut() {
             self.apply_view(s, cl, units);
+            // Pick 9: what narrowing would save (an Auto card in Regular only: never a look the person made).
+            let save = if auto && regular && !self.fit.contains(&s.key) {
+                let mut n = looks::CardLook { params: cl.params.clone(), r: cl.r.clone(), pic: None, band: None };
+                self.narrow(s, &mut n, units);
+                editor_core::look::widen(&mut n.r, min);
+                let mut w = cl.r.clone();
+                editor_core::look::widen(&mut w, min);
+                card_w((w.w.ceil() as usize).max(min as usize), metered) - card_w((n.r.w.ceil() as usize).max(min as usize), metered)
+            } else { 0.0 };
+            self.widths.push((s.key.clone(), save, auto && regular));
+            if auto && regular && self.fit.contains(&s.key) { self.narrow(s, cl, units); }
             editor_core::look::widen(&mut cl.r, min);
         }
         let width = match &cl {

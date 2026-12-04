@@ -513,6 +513,19 @@ pub fn one_column(r: &mut Resolved) {
     r.search = true;
 }
 
+/// Pick 9, fit on open (Leo 2026-12-04): a chain `over` px wider than its room when it opens narrows cards from the
+/// far end until it fits. `cards` in chain order: what narrowing each saves and whether it may (Auto, not selected,
+/// not a look the person made). Returns which to narrow; nothing when the chain fits.
+pub fn fit_from_end(cards: &[(f32, bool)], over: f32) -> Vec<bool> {
+    let mut out = vec![false; cards.len()];
+    let mut left = over;
+    for (i, (save, can)) in cards.iter().enumerate().rev() {
+        if left <= 0.0 { break; }
+        if *can && *save > 0.0 { out[i] = true; left -= save; }
+    }
+    out
+}
+
 /// Auto's body stretched across a card held wider than its columns (a long name, a device's lines): every column
 /// widens alike, so no part of the card stands empty (Leo's pins on Blocks: no free space). Looks keep their places.
 pub fn widen(r: &mut Resolved, w: f64) {
@@ -1028,4 +1041,16 @@ mod tests {
         assert!(r.slots.iter().any(|s| s.param.is_some()));
     }
 
+
+    #[test]
+    fn a_long_chain_narrows_from_the_far_end_once_and_skips_what_it_may_not() {
+        // Fits: nothing narrows.
+        assert_eq!(fit_from_end(&[(60.0, true), (60.0, true)], 0.0), vec![false, false]);
+        // 100 px over: the last card (60) and the one before it (60); the first stays.
+        assert_eq!(fit_from_end(&[(60.0, true), (60.0, true), (60.0, true)], 100.0), vec![false, true, true]);
+        // The selected (or person-made) last card is skipped, a card that saves nothing too.
+        assert_eq!(fit_from_end(&[(60.0, true), (0.0, true), (60.0, false)], 30.0), vec![true, false, false]);
+        // More over than all can save: every card that may narrows, the rest scrolls.
+        assert_eq!(fit_from_end(&[(10.0, true), (10.0, false)], 500.0), vec![true, false]);
+    }
 }
