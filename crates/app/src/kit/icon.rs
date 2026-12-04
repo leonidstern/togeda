@@ -101,6 +101,16 @@ pub fn seg(id: impl Into<gpui::ElementId>) -> Stateful<Div> {
     div().id(id).flex_none().flex().items_center().px(px(theme::SPACE_INLINE)).gap(px(theme::SPACE_INLINE)).rounded(px(theme::R2)).bg(theme::c(theme::FILL_2))
 }
 
+/// A pill hugging one icon, as the browser's source icons wrap theirs: square, no side padding (Leo 2026-12-04, pin
+/// 119: "wrap it same as in browser (smaller wrap)").
+pub fn seg_tight(id: impl Into<gpui::ElementId>) -> Stateful<Div> {
+    div().id(id).flex_none().flex().items_center().rounded(px(theme::R2)).bg(theme::c(theme::FILL_2))
+}
+/// `seg_button_said` square, for a `seg_tight` pill.
+pub fn seg_icon_said(id: impl Into<gpui::ElementId>, icon: Icon, name: &'static str, on: Option<theme::Col>, color: theme::Col, words: impl Into<String>) -> Stateful<Div> {
+    seg_button_said(id, icon, name, on, color, words).w(px(theme::H_CTL)).h(px(theme::H_CTL)).rounded(px(theme::R2))
+}
+
 /// One icon button in a `seg` (web `segBtn`: w-9 h-6, 1 px corners, text color fg): `bg` is its fill while on
 /// (fill-4 for a lit toggle, the accent for Loop, red while recording).
 pub fn seg_button(id: impl Into<gpui::ElementId>, icon: Icon, name: &'static str, on: Option<theme::Col>, color: theme::Col) -> Stateful<Div> {

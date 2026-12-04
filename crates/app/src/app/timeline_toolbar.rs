@@ -447,17 +447,17 @@ impl Timeline {
         if has_doc {
             // The Chat's way in is the info bar's "Chat" (Leo 2026-12-02, rec 9): no Comments icon here.
             let panel = self.side_open;
-            // Each icon its own pill (Leo 2026-12-04, "make it as icons each in own").
+            // Each icon its own pill (Leo 2026-12-04, "make it as icons each in own"), hugging it as the browser's (pin 119).
             let mut strip = gpui::div().id("project-strip").flex_none().flex().items_center().gap(gap)
-                .child(icon::seg("pill-history").child(commands::keys_said(icon::seg_button_said("history-toggle", Icon::History, "History", (panel == Some("versions")).then_some(theme::FILL_4), theme::FG, "History (Option+H): your undo steps, and every saved version."), "Show Version History")
+                .child(icon::seg_tight("pill-history").child(commands::keys_said(icon::seg_icon_said("history-toggle", Icon::History, "History", (panel == Some("versions")).then_some(theme::FILL_4), theme::FG, "History (Option+H): your undo steps, and every saved version."), "Show Version History")
                     .on_click(cx.listener(|_, _, _, cx| cx.emit(ToolbarEvent::Side("versions"))))))
-                .child(icon::seg("pill-share").child(icon::seg_button_said("share", Icon::Share, "Share", None, theme::FG, "Share: put the project online for listening, or send the mix for review.")
+                .child(icon::seg_tight("pill-share").child(icon::seg_icon_said("share", Icon::Share, "Share", None, theme::FG, "Share: put the project online for listening, or send the mix for review.")
                     .on_click(|_, window, cx| window.dispatch_action(Box::new(commands::Share), cx))));
             if fold < 3 || !more {
                 strip = strip
-                    .child(icon::seg("pill-export").child(commands::keys_said(icon::seg_button_said("export", Icon::Export, "Export", None, theme::FG, format!("Export{}: the mix, stems, an AAF or video.", commands::key_label("Export…").map_or(String::new(), |k| format!(" ({k})")))), "Export…")
+                    .child(icon::seg_tight("pill-export").child(commands::keys_said(icon::seg_icon_said("export", Icon::Export, "Export", None, theme::FG, format!("Export{}: the mix, stems, an AAF or video.", commands::key_label("Export…").map_or(String::new(), |k| format!(" ({k})")))), "Export…")
                         .on_click(|_, window, cx| window.dispatch_action(Box::new(commands::Export), cx))))
-                    .child(icon::seg("pill-import").child(icon::seg_button_said("import", Icon::Import, "Import", None, theme::FG, "Import: audio files, a whole project from another DAW as a .dawproject file, or a video editor's sequence as an .aaf file.")
+                    .child(icon::seg_tight("pill-import").child(icon::seg_icon_said("import", Icon::Import, "Import", None, theme::FG, "Import: audio files, a whole project from another DAW as a .dawproject file, or a video editor's sequence as an .aaf file.")
                         .on_click(|_, window, cx| window.dispatch_action(Box::new(commands::ImportAudio), cx))));
             }
             right = right.child(strip);

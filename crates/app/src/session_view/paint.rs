@@ -75,7 +75,8 @@ pub struct Frame {
 pub fn spec(col: Option<&ColView>, returns: usize, compact: bool, scroll: usize) -> Spec {
     let io = col.is_some_and(|c| !c.ret && !c.vca);
     let notes = io && col.is_some_and(|c| c.midi && c.instrument.is_none());
-    Spec { compact, track: col.is_some(), io, sends: if io { returns } else { 0 }, returns, pan: col.is_some_and(|c| !c.vca), arm: col.is_some_and(|c| c.can_arm), scroll, notes }
+    let out = col.is_some_and(|c| c.ret);
+    Spec { compact, track: col.is_some(), io, out, sends: if io { returns } else { 0 }, returns, pan: col.is_some_and(|c| !c.vca), arm: col.is_some_and(|c| c.can_arm), scroll, notes }
 }
 
 /// The slots' ground: the Arrangement's track canvas (draw.rs grid_band), so empty slots read as the tracks' lanes (Leo
@@ -92,18 +93,6 @@ fn widened(window: &Window, f: &Frame, c: usize, r: R) -> R { if joined(f, c) { 
 /// The divider at column `c`'s right edge, if a neighbour shares its box: the hairline before the next column's x.
 fn divider(window: &mut Window, f: &Frame, c: usize, r: R, ox: f32, oy: f32) {
     if joined(f, c) { line::grid_v(window, r.x + r.w + GAP + ox, r.y + oy, r.h, line::Grid::Bar); }
-}
-/// The slots' lines as the Arrangement's lanes (Leo 2026-12-04, pin 89: "same style as arrangement? for colors/lines?"):
-/// the row line between tracks (`line::h`, debossed, in the 1 pt gap under each slot) and the bar line's color down
-/// between columns (`divider`), on the lanes' ground (`SLOTS`). The row lines run over the divider so a crossing is one
-/// color (rows drawn after it, as draw.rs's row lines after the bar lines). `w` reaches the next column when joined.
-fn slot_rows(window: &mut Window, x: f32, y0: f32, h: f32, w: f32) {
-    let mut y = y0 + SLOT_H;
-    while y + GAP <= y0 + h + 0.01 {
-        // One dark hair, no light half: the light half read as a white line over the clip under it (pins 102-104).
-        row_line(window, x, y, w);
-        y += SLOT_H + GAP;
-    }
 }
 /// A slot row's line: one dark hair in the row gap at `y`, no light half (pins 102-104: the light half read as a white
 /// line over a clip under it).
@@ -217,9 +206,8 @@ fn paint_item(f: &Frame, l: &Layout, it: &Item, ox: f32, oy: f32, window: &mut W
             let w = c.map_or(r, |c| widened(window, f, c, r));
             // Square at the top too, so an empty top cell looks as a clip there does (Leo 2026-12-04, pin 95).
             window.paint_quad(fill(rb(w, ox, oy), theme::c(SLOTS)));
-            if let Some(c) = c { divider(window, f, *c, r, ox, oy); }
-            let rw = if c.is_some_and(|c| joined(f, c)) { r.w + GAP } else { r.w };
-            slot_rows(window, r.x + ox, r.y + oy, r.h, rw);
+            // No lines in the slots, just the ground and the clips' colors (Leo 2026-12-04, pin 122: "maybe keep it cleaner
+            // without lines, just color").
         }
         Hit::Blank(_) | Hit::Fill(_) | Hit::Rest => {}
         Hit::Scene(i) => {
@@ -240,15 +228,17 @@ fn paint_item(f: &Frame, l: &Layout, it: &Item, ox: f32, oy: f32, window: &mut W
         // The Stop row: the slots box's last row under a hairline, its foot rounded (Leo 2026-12-04, pin 72: "wrap it,
         // without word and put timeline thing there"): the stop square, and at the right the arrangement button.
         // The room between the boxes: the same empty grid, no columns (Leo 2026-12-04, pin 84).
+        // It reaches back over the grid gap after the last track, with the columns' dark divider there, not a light gap
+        // (Leo 2026-12-04, pin 115: "what is this gap").
         Hit::Spare => {
-            window.paint_quad(fill(bnd, theme::c(SLOTS)));
-            slot_rows(window, r.x + ox, r.y + oy, r.h, r.w);
+            window.paint_quad(fill(rb(R::new(r.x - GAP, r.y, r.w + GAP, r.h), ox, oy), theme::c(SLOTS)));
         }
         // The Stop row and the mixer under the spare grid: the same ground to the strips' foot, rounded there as a box.
         Hit::SpareStop => {
             // Under the Stop row the panel's own grey shows, as under the strips (Leo 2026-12-04, pin 84: "in style of track").
-            window.paint_quad(fill(rb(R::new(r.x, r.y, r.w, STOP_H), ox, oy), theme::c(SLOTS))); // the Stop row, as the tracks'
-            row_line(window, r.x + ox, r.y + oy, r.w); // the row line over the Stop row, in its gap
+            window.paint_quad(fill(rb(R::new(r.x - GAP, r.y, r.w + GAP, STOP_H), ox, oy), theme::c(SLOTS))); // the Stop row, as the tracks'
+            line::grid_v(window, r.x + ox, r.y + oy, STOP_H, line::Grid::Bar); // the divider after the last track (pin 115)
+            row_line(window, r.x - GAP + ox, r.y + oy, r.w + GAP); // the row line over the Stop row, in its gap
         }
         Hit::Stop(c) | Hit::StopRow(c) => {
             let w = widened(window, f, *c, r);
@@ -275,7 +265,8 @@ fn paint_item(f: &Frame, l: &Layout, it: &Item, ox: f32, oy: f32, window: &mut W
         // Each group's own panel (Leo 2026-12-04, "do them each own placeholders"): tracks, returns, Main with the scenes.
         // Solid, the strips' own grey, so each box reads apart from the page round it (Leo 2026-12-04, "i see it in one grey
         // placeholder"); its slots boxes are page-colored wells inside it.
-        Hit::Panel => window.paint_quad(gpui::quad(bnd, gpui::Corners::all(px(theme::R2)), theme::c(theme::FILL_2_SOLID), gpui::Edges::default(), gpui::transparent_black(), gpui::BorderStyle::Solid)),
+        // Square, so it meets the browser and the toolbar with no corner of page (Leo 2026-12-04, pin 112: "make it not rounded").
+        Hit::Panel => window.paint_quad(fill(bnd, theme::c(theme::FILL_2_SOLID))),
         Hit::Strip(c, compact) => paint_strip(f, l, *c, *compact, r, ox, oy, window, cx),
     }
 }
@@ -300,6 +291,12 @@ fn paint_slot(f: &Frame, c: usize, scene: Option<usize>, r: R, ox: f32, oy: f32,
     // A clip is a bar in its track's color with its name small and quiet, as the timeline's clip names (Leo
     // 2026-12-02, S5c on the lab); the launch triangle lights green while it plays and blinks while it waits.
     window.paint_quad(fill(bnd, theme::c(col.color))); // square: the column's stack wraps the slots
+    // Under an empty slot the color runs up to the row line, so no light pixel of the gap shows over the clip (Leo
+    // 2026-12-04, pins 102 and 111: "pill should fit perfectly (without top line)").
+    if scene.is_some_and(|s| s > 0 && !f.clips.contains_key(&(c, s - 1))) {
+        let hair = line::hair(window);
+        window.paint_quad(fill(rb(R::new(r.x, r.y - GAP + hair, r.w, GAP - hair), ox, oy), theme::c(col.color)));
+    }
     let ink = theme::LABEL; // every track color takes the page's dark text (design/tokens.json)
     // Clips one under another read as separate clips, not one block (Leo 2026-12-04, pin 80: "can be hairline separators
     // here"): the color runs on over the row gap and a device-pixel line of the dark ink, faint, splits them on every color.
@@ -438,7 +435,7 @@ fn paint_strip(f: &Frame, _l: &Layout, c: Option<usize>, compact: bool, r: R, ox
             Part::SendPre(i) => {
                 let (_, pre) = col.unwrap().sends[i];
                 if pre { toggle::boxed(window, rb(b, ox, oy), theme::c(theme::ACCENT), None); }
-                toggle::text(window, cx, &return_letter(i), b.x + ox + b.w / 2.0, b.y + oy - 1.0, theme::T_MICRO, theme::c(if pre { theme::WHITE } else { theme::FG_2 }), TextAlign::Center, false);
+                toggle::text(window, cx, &return_letter(i), b.x + ox + b.w / 2.0, b.y + oy, theme::T_NANO, theme::c(if pre { theme::WHITE } else { theme::FG_2 }), TextAlign::Center, false);
             }
             // The sends box's hint that more rows sit above or below (wheel scrolls them, Live's sends box).
             Part::Sends => {

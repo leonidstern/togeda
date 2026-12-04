@@ -85,12 +85,14 @@ pub fn edges(sides: &[Side], solid: Option<Side>) -> gpui::Div {
                 Side::Right => v(window, x + w, y, hh),
             }
         }
+        // The solid side is one device pixel, a hairline, against the box (Leo 2026-12-04, pin 118: "maybe hairline here").
         if let Some(s) = solid {
+            let t = hair(window);
             let r = match s {
-                Side::Top => super::bounds(x, y - l, w, l),
-                Side::Bottom => super::bounds(x, y + hh, w, l),
-                Side::Left => super::bounds(x - l, y, l, hh),
-                Side::Right => super::bounds(x + w, y, l, hh),
+                Side::Top => super::bounds(x, y - t, w, t),
+                Side::Bottom => super::bounds(x, y + hh, w, t),
+                Side::Left => super::bounds(x - t, y, t, hh),
+                Side::Right => super::bounds(x + w, y, t, hh),
             };
             window.paint_quad(fill(r, theme::c(theme::LINE_EDGE)));
         }
