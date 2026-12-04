@@ -260,6 +260,8 @@ pub struct DevicePanel {
     pub(super) room: std::rc::Rc<std::cell::RefCell<std::collections::HashMap<String, f32>>>,
     /// Cards drawn narrow (two units or less): their preset is in the ··· and right-click menus.
     pub(super) thin: std::collections::HashSet<String>,
+    /// A/B per card (pick 10): per slot key, whether B shows and the other side's values (parameter id, index, value).
+    pub(super) ab: std::collections::HashMap<String, (bool, Vec<(String, i64, f32)>)>,
     pub(super) _subs: Vec<Subscription>,
 }
 
@@ -314,7 +316,7 @@ impl DevicePanel {
         subs.push(surf.subscribe(cx));
         let sel_track = doc.read(cx).selected_track.clone();
         DevicePanel { configuring: None, doc, lib: None, focus: cx.focus_handle(), sel: vec![], sel_track, menu: None, pick: None, pop_at: None, search, query: String::new(), naming: None, scroll: gpui::ScrollHandle::new(), reveal: false, live: None, asked: Default::default(), asked_on: None, knob: None, mix: None, presets, surf, kit: Default::default(), focus_search: false, bands: Default::default(), looks: Default::default(), dev_info: Default::default(), mod_map: None, colls: Default::default(), blank: None,
-            shown: None, room: Default::default(), thin: Default::default(), building: None, _subs: subs }
+            shown: None, room: Default::default(), thin: Default::default(), ab: Default::default(), building: None, _subs: subs }
     }
     /// The app's plug-ins, for the picker (without one, Add Plug-in says none are listed).
     pub fn with_library(mut self, lib: Entity<Library>, cx: &mut Context<Self>) -> Self {
@@ -539,6 +541,28 @@ impl DevicePanel {
         if recorded || d.v == d.v0 { return; }
         self.doc.update(cx, |doc, cx| doc.write(&format!("{}: {}", d.plugin, d.name), cx, |e| e.set_fx_param(&track, &key, &id, v, true)));
     }
+    /// A/B (pick 10): the card's parameters swap with the other side's (the first press keeps both alike and shows B),
+    /// the plug-in hears them at once and the project keeps them as one Undo step.
+    pub(super) fn ab_press(&mut self, t: &Track, s: &FxSlot, cx: &mut Context<Self>) {
+        let (all, _, _) = self.knobs_of_all(&t.id, s, cx);
+        let now: Vec<(String, i64, f32)> = all.iter().filter(|k| !k.id.is_empty()).map(|k| (k.id.clone(), k.i, k.v)).collect();
+        let (b, other) = self.ab.get(&s.key).cloned().unwrap_or((false, now.clone()));
+        let moves = ab_moves(&now, &other);
+        if let Some(live) = self.live.as_ref().and_then(|f| f(cx)) {
+            for (_, i, v) in &moves {
+                live.plug_params.lock().unwrap().set(&t.id, &s.key, *i, *v as f64);
+                let _ = live.client.send(&ClientMsg::Set { track: t.id.clone(), key: s.key.clone(), i: Some(*i), id: None, v: *v as f64 });
+            }
+        }
+        self.ab.insert(s.key.clone(), (!b, now));
+        if !moves.is_empty() {
+            let (tid, key) = (t.id.clone(), s.key.clone());
+            let name = format!("{}: {}", s.name, if b { "A" } else { "B" });
+            self.doc.update(cx, |doc, cx| doc.write(&name, cx, |e| for (id, _, v) in &moves { e.set_fx_param(&tid, &key, id, *v as f64, true); }));
+        }
+        cx.notify();
+    }
+
     fn open_window(&self, track: &str, key: &str, cx: &gpui::App) {
         if let Some(live) = self.live.as_ref().and_then(|f| f(cx)) {
             live.toggle_editor(track, key);
@@ -925,6 +949,9 @@ impl DevicePanel {
                 v.push(MenuItem::new(format!("Sound: {name}"), sounds));
                 v.push(MenuItem::new("Previous Sound", step(-1)));
                 v.push(MenuItem::new("Next Sound", step(1)));
+                let ab = { let (this, tid, k) = (this.clone(), t.id.clone(), key.clone()); move |_: &mut Window, cx: &mut gpui::App| { let _ = this.update(cx, |p, cx| { p.menu = None; if let Some(t) = p.track(cx).filter(|t| t.id == tid) { if let Some(s) = t.fx.iter().find(|s| s.key == k).cloned() { p.ab_press(&t, &s, cx) } } }); } };
+                let on_b = self.ab.get(key).is_some_and(|x| x.0);
+                v.push(MenuItem::new(if on_b { "Compare: Back to A" } else { "Compare: Try B" }, ab));
             }
         }
         if let Card::Rack { .. } = card { v.push(MenuItem::new("Rename Rack…", run(|p, c, w, cx| { let u = c.unit(); p.rename(&u[5..], w, cx) }))); }
@@ -1582,4 +1609,20 @@ fn my_device(p: &PluginDesc) -> Result<Option<(String, Vec<project::edit::FxPara
 fn set_device(e: &mut project::edit::Editor, t: &str, k: &str, state: &str, params: &[project::edit::FxParam]) {
     if state.len() <= project::edit::kit::MAX_FX_STATE { e.set_fx_state(t, k, editor_core::devices::PLUGIN_ID, state, params); }
     else if let Some((h, _)) = editor_core::devices::part_of(state) { e.set_fx_state_hash(t, k, editor_core::devices::PLUGIN_ID, &h, params); }
+}
+
+/// What A/B changes: the other side's values that differ from now's.
+fn ab_moves(now: &[(String, i64, f32)], other: &[(String, i64, f32)]) -> Vec<(String, i64, f32)> {
+    other.iter().filter(|(id, _, v)| now.iter().find(|n| &n.0 == id).is_none_or(|n| (n.2 - v).abs() > 1e-6)).cloned().collect()
+}
+
+#[cfg(test)]
+mod ab_tests {
+    #[test]
+    fn a_b_moves_only_the_parameters_that_differ_and_the_first_press_moves_none() {
+        let now = vec![("cut".to_string(), 0, 0.5), ("res".to_string(), 1, 0.2)];
+        assert!(super::ab_moves(&now, &now).is_empty());
+        let other = vec![("cut".to_string(), 0, 0.9), ("res".to_string(), 1, 0.2)];
+        assert_eq!(super::ab_moves(&now, &other), vec![("cut".to_string(), 0, 0.9)]);
+    }
 }

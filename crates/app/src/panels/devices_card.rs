@@ -268,6 +268,18 @@ impl DevicePanel {
         if in_title && thin { self.thin.insert(s.key.clone()); } else { self.thin.remove(&s.key); }
         let sub = (in_title && !thin).then(|| self.title_preset(t, s, true, cx));
         let title = self.title_bar(&t.id, &card, picked, running, look.pic.as_ref().is_some_and(|p| p.approx()), swapping, sub, thin, cx);
+        // A/B in the head (pick 10): wide cards; a narrow card's is in its ··· menu.
+        let title = if !thin && !device && !gear && !s.kit && !all.is_empty() {
+            let on_b = self.ab.get(&s.key).is_some_and(|x| x.0);
+            let (tt, ss) = (t.clone(), s.clone());
+            title.child(crate::info::tip(div().id(SharedString::from(format!("fx-ab-{}", s.key))), if on_b { "Compare: B plays. Click for A (both are kept until you close the project)".to_string() } else { "Compare: A plays. Click to try B, a copy you can change".to_string() })
+                .role(gpui::Role::Button).aria_label(SharedString::from(format!("Compare {}", if on_b { "B" } else { "A" })))
+                .flex_none().h(px(theme::H_CTL_XS)).flex().items_center().gap(px(theme::LINE_W)).p(px(theme::LINE_W)).rounded(px(theme::R1)).bg(theme::c(theme::FILL_1))
+                .text_size(px(theme::T_MICRO))
+                .child(div().px(theme::sp(0.5)).rounded(px(theme::R1)).when(!on_b, |d| d.bg(theme::c(theme::FILL_4))).text_color(theme::c(if on_b { theme::FG_2 } else { theme::WHITE })).child("A"))
+                .child(div().px(theme::sp(0.5)).rounded(px(theme::R1)).when(on_b, |d| d.bg(theme::c(theme::FILL_4))).text_color(theme::c(if on_b { theme::WHITE } else { theme::FG_2 })).child("B"))
+                .on_mouse_down(MouseButton::Left, cx.listener(move |p, _: &MouseDownEvent, _, cx| { cx.stop_propagation(); p.ab_press(&tt, &ss, cx) })))
+        } else { title };
         let title = if search {
             let (tid, key) = (t.id.clone(), s.key.clone());
             // CF: big plug-ins have search in the title bar (find any parameter, pin it).
