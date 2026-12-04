@@ -481,7 +481,7 @@ target/release/shots "<project>.togeda" --size 1440x900 --out shots \
 
 Steps run in order: `key:cmd-e` (GPUI keystrokes), `do:<Command>` (a name from `commands.rs`), `click:x,y`,
 `right:x,y`, `shift:x,y` / `cmd:x,y` / `alt:x,y` (a click with that key held), `dbl:x,y`, `move:x,y` (points), `resize:WxH` (the window, mid-script), `scroll:x,y,dx,dy` (a trackpad scroll, fractions too),
-`drag:x1,y1,x2,y2` (released) and `hold:x1,y1,x2,y2` (still held), `type:text` (keystrokes), `wait:ms` (the app's
+`drag:x1,y1,x2,y2` (released) and `hold:x1,y1,x2,y2` (still held; points as names too, below), `type:text` (keystrokes), `wait:ms` (the app's
 clock), `settle:ms` (real time, for work off the window's thread), `reopen:project` (the view kept and read back, as the next
 launch opens it), `update:ready` (the update bar shows), `loader:<ms>` (the project loader at that moment of its motions, 2 of 12 plug-ins; `loader:off`), `pick:Ask Agent…` (runs a row of the open right-click menu as a click on it does, ours or the Mac's NSMenu: they run the same items; `pick:Timebase › Set All Tracks to Bars` for a submenu's), `timed:<step>` (how long a press takes to show: the step's
 handlers and the frame after it, in ms), `shot:name`; `--bench N` times N more shots. Tests use
@@ -500,7 +500,10 @@ words (`Shell::glance` in shell.rs): `view`, `sheet`, `menu`, `audio_menu`, `plu
 while stopped), `last_step`, and the song as words: `track_names`,
 `muted_tracks`, `hidden_tracks`, `group_tracks`, `vca_tracks`, `mix_groups`, `sections` ("Verse@16.00", in beats), `bpm`,
 `selected_clip_starts`, `selected_clip_tracks`, `selected_clip_gains`, `selected_clip_fades`, `selected_clip_muted`, `comments`, `draft` (where a menu's Add Comment… or Ask Agent… comments, "(ask)" for the agent), `chat_box` (the Chat box's words), `armed_track`, `comps` (the
-selected track's comp: "16.00-32.00 Take 3"). `frame` draws one frame the way the app does
+selected track's comp: "16.00-32.00 Take 3"), and `looks`: what looks wrong, "" when nothing does (option 6 of the agentic UI testing
+page: a window part past the edge or squeezed, the feedback trace's words; a control past the edge, two controls
+overlapping, a control under 10 points either way, from `crate::targets::problems`; crates/app/scenarios/looks.test
+expects it empty at the smallest window and a big one). `frame` draws one frame the way the app does
 (views that didn't change are replayed) and keeps its cost: `frame.ms`, `frame.quads`, `frame.paths`, `frame.glyphs`,
 `frame.images`, `frame.shadows`. `expect:` checks one of them: `=` equal, `~` contains, `<` and `>` numbers. A failed
 expect stops with the step and what the window showed. Something new a step can change goes into `glance`.
@@ -520,14 +523,45 @@ frame
 expect:frame.quads<4000
 ```
 
+### Steps by name
+
+A point can be a name instead of numbers (Leo 2026-12-04, option 2 of the agentic UI testing page), so a script
+survives a layout change and reads as what a person does: `click:@Split`, `right:@track:Bass`, `move:@clip:Drums|body`,
+`drag:@clip:Bass>@lane:Keys|9`. While `shots` runs, every kit control and every painted control with an accessible name
+notes where it was drawn under the words a person reads on it (`crate::targets`, src/targets.rs: `kit::said`, the
+`access::Spot` controls such as "Solo Bass" or "Bass volume", icon buttons, `info::tip` words), and the timeline adds
+its own parts (app/timeline_targets.rs): `clip:<name>` (the name bar's left end, where a hand grabs it, so a drag to a
+bar puts its start there), `clip:<name>|name`, `|body`, `|left`, `|right`, `|fadein`, `|fadeout`, `|loop`,
+`track:<name>` (a free spot in the header) and `track:<name>|foot` (the line that sizes it), `lane:<name>`,
+`take:<name>/<n>` (an open take lane), `track:Main`, `lane:Main`, `bar:<n>` (the ruler's bar numbers), `ruler:loop`
+(the loop band) and `Detail View edge`. A name matches exactly, then in any case, then by its start; `Name#2` is the
+second of several. `@lane:Keys|9.3` is bar 9's third beat on that lane (also `take:` and `ruler:loop`); a drag's
+second point can be a move from the first (`drag:@Detail View edge>+0,-200`). `targets` (or `targets:clip:`) lists
+what is on screen now; a name that isn't there fails with the names near it. In the app nothing is recorded.
+`shots --name a.test` runs a script and prints it with its points as names where one fits (the control under it, a
+clip's name bar, else the lane at its bar and beat); read the comments, keep what was meant, and check with `--test`.
+
+### A live window for agents
+
+`shots --serve <project> [--size WxH] [--out DIR]` keeps one window open and reads a step a line from stdin (option 1
+of the agentic UI testing page): each answer is what the step prints, then `ok` or `error: …`. An agent uses the app
+the way a person would (steps by name, `state`, `targets`, `shot:`), reads what changed, and keeps a use case it found
+with `save:path.test`: the steps that worked so far as a script, the looking steps (`state`, `frame`, `targets`,
+`shot:`) left out, ready for `--test` and `crates/app/scenarios/`. `quit` or the end of stdin ends it.
+
+```sh
+printf 'click:@clip:Bass\nexpect:selected_clip_names=Bass\nsave:bass.test\n' | target/release/shots --serve "Demo Song.togeda"
+```
+
 ### Workflow scripts
 
 `crates/app/scenarios/*.test` are the web scenarios' editing steps moved to the native app (clip gain, nudge, fades,
 Split, copy and paste, sections, Delete Time and Insert Silence, takes and comps, groups, track moves,
 Tab and the Detail View, every right-click menu row in menus.test). `crates/app/scenarios/run.sh` runs each on a fresh Demo Song and a fresh home (a script's edits are saved);
 `web/scripts/local-tests.sh --native` runs them, and every full run does too. Sound stays with the Rust flow tests in
-`crates/app/tests`. A new workflow test is a script here; points are the 1440x900 window's (the Demo Song's bar 1 is at
-x 541, 12 points a beat; track rows 64 points from y 146).
+`crates/app/tests`. A new workflow test is a script here, its points as names (above): the track rows start 20 points
+lower on a Mac than on Linux, so numbers that pass on one miss on the other. Numbers stay only where the point
+itself is checked (`expect:pixel@…`).
 
 ### Native numbers
 

@@ -478,7 +478,7 @@ impl DevicePanel {
                 .child(words(&text, if turning { theme::ACCENT } else { theme::WHITE }).flex_none())
                 .when(running, |d| d.cursor(gpui::CursorStyle::ResizeUpDown).on_mouse_down(MouseButton::Left, cx.listener(move |p, ev: &MouseDownEvent, _, cx| {
                     cx.stop_propagation();
-                    p.knob_down(&tid, &s2, &k2, f32::from(ev.position.y), ev.modifiers.alt || ev.click_count >= 2, cx)
+                    p.knob_down(&tid, &s2, &k2, f32::from(ev.position.y), crate::kit::value_press(ev.click_count, ev.modifiers.alt) == crate::kit::ValuePress::Reset, cx)
                 }))))
             .into_any_element()
     }
@@ -486,7 +486,7 @@ impl DevicePanel {
     /// A row (pick 20, Leo 2026-12-04 "ok build it", the Steps card's way): a 14 pt line in the block's black well, a
     /// small knob or switch at its start, the name on the left and the value on the right edge, 10 pt with tabular
     /// digits. The value is white, blue only while it is held (C3). A knob drags up or down as Live's numbers do (Shift
-    /// fine, double-click or Option-click its default, arrows step it when focused); two steps switch on a click; more
+    /// fine, Option-click its default, arrows step it when focused); two steps switch on a click; more
     /// steps open a menu of them.
     #[allow(clippy::too_many_arguments)]
     fn row_el(&mut self, t: &Track, s: &FxSlot, k: &KnobView, pd: &ParamData, label: Option<String>, pinned: bool, running: bool, cx: &mut Context<Self>) -> gpui::AnyElement {
@@ -507,7 +507,7 @@ impl DevicePanel {
         let mut words = match act {
             Kind::Toggle => format!("{}: {text}. Click to switch it.", k.name),
             Kind::Menu => format!("{}: {text}. Click for its steps.", k.name),
-            _ => format!("{} {text}: drag up or down (Shift: fine) · double-click or Option-click: its default", k.name),
+            _ => format!("{} {text}: drag up or down (Shift: fine) · Option-click: its default", k.name),
         };
         if claude.is_some() { words.push_str(" · Claude set it (white corner)"); }
         if was.is_some() { words.push_str(" · the marks at its edges show where it was: click them to go back"); }
@@ -588,7 +588,7 @@ impl DevicePanel {
                 .on_a11y_action(gpui::AccessibleAction::Decrement, { let (me, t, s, k) = (me.clone(), t.id.clone(), s.clone(), k.clone()); move |_: Option<&gpui::accesskit::ActionData>, _: &mut Window, cx: &mut gpui::App| { me.update(cx, |p, cx| p.knob_key(&t, &s, &k, crate::kit::access::Nudge::Down, false, cx)).ok(); } })
                 .on_mouse_down(MouseButton::Left, cx.listener(move |p, ev: &MouseDownEvent, _, cx| {
                     cx.stop_propagation();
-                    p.knob_down(&tid, &s2, &k2, f32::from(ev.position.y), ev.modifiers.alt || ev.click_count >= 2, cx)
+                    p.knob_down(&tid, &s2, &k2, f32::from(ev.position.y), crate::kit::value_press(ev.click_count, ev.modifiers.alt) == crate::kit::ValuePress::Reset, cx)
                 }))),
         };
         div().size_full().px(px(BLOCK_IN)).child(row).into_any_element()

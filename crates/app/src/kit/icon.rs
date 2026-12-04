@@ -80,7 +80,7 @@ pub fn button(id: impl Into<gpui::ElementId>, icon: Icon, name: &'static str, on
 /// in here rather than through a second `info::tip`.
 pub fn button_said(id: impl Into<gpui::ElementId>, icon: Icon, name: &'static str, on: bool, danger: bool, words: impl Into<String>) -> Stateful<Div> {
     let color = if danger || on { theme::c(theme::WHITE) } else { theme::c(theme::FG_2) };
-    crate::info::tip(div().id(id), words)
+    crate::info::tip(crate::targets::mark(div().id(id), name, "button"), words)
         .role(Role::Button)
         .aria_label(name)
         .aria_toggled(if on || danger { Toggled::True } else { Toggled::False })
@@ -118,7 +118,7 @@ pub fn seg_button(id: impl Into<gpui::ElementId>, icon: Icon, name: &'static str
 }
 /// `seg_button` with its own words for the info bar.
 pub fn seg_button_said(id: impl Into<gpui::ElementId>, icon: Icon, name: &'static str, on: Option<theme::Col>, color: theme::Col, words: impl Into<String>) -> Stateful<Div> {
-    crate::info::tip(div().id(id), words)
+    crate::info::tip(crate::targets::mark(div().id(id), name, "button"), words)
         .role(Role::Button)
         .aria_label(name)
         .aria_toggled(if on.is_some() { Toggled::True } else { Toggled::False })

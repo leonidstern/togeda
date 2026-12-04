@@ -37,6 +37,24 @@ pub const NAME_ROW: f32 = 14.0;
 pub fn note_name_size(row: f32, w: f32, sizes: &[f32]) -> Option<f32> {
     sizes.iter().copied().find(|&s| CAP * s + 2.0 <= row - 2.0 && w >= 3.0 * s + 6.0)
 }
+/// Overlapping notes on one row (Leo 2026-12-04, a C3 row of short overlapping notes piled their names and darkened
+/// where they overlapped): each stretch of the row belongs to the latest-starting note over it, so nothing draws twice
+/// and a note's name has only its own part. `spans` are (start, end) on one row; out come (index, from, to), in order,
+/// never overlapping, covering what the spans cover.
+pub fn row_owners(spans: &[(f64, f64)]) -> Vec<(usize, f64, f64)> {
+    let mut cuts: Vec<f64> = spans.iter().flat_map(|&(a, b)| [a, b]).collect();
+    cuts.sort_by(f64::total_cmp);
+    cuts.dedup();
+    let mut out: Vec<(usize, f64, f64)> = Vec::new();
+    for w in cuts.windows(2) {
+        let (a, b) = (w[0], w[1]);
+        let owner = spans.iter().enumerate().filter(|(_, s)| s.0 <= a && s.1 >= b && s.1 > s.0)
+            .max_by(|x, y| x.1.0.total_cmp(&y.1.0).then(x.0.cmp(&y.0))).map(|(i, _)| i);
+        let Some(i) = owner else { continue };
+        match out.last_mut() { Some(l) if l.0 == i && l.2 == a => l.2 = b, _ => out.push((i, a, b)) }
+    }
+    out
+}
 /// Inter's capital height as a share of its size.
 const CAP: f32 = 0.727;
 /// Nearest stem a click in the lane takes, px (`hit::REACH`).
@@ -433,5 +451,23 @@ mod tests {
         let ns = vec![note("a", 60, 0.0, 10.0), note("b", 60, 960.0, 10.0)];
         assert_eq!(g.stem_at(&ns, KEYS + 98.0), Some(1));
         assert_eq!(g.stem_at(&ns, KEYS + 50.0), None);
+    }
+}
+
+#[cfg(test)]
+mod row_owner_tests {
+    use super::row_owners;
+
+    #[test]
+    fn overlapping_notes_on_a_row_never_draw_twice() {
+        // A long note, a short one inside it, one overlapping its end, one apart.
+        let spans = [(0.0, 10.0), (2.0, 4.0), (8.0, 14.0), (20.0, 22.0)];
+        let o = row_owners(&spans);
+        assert_eq!(o, vec![(0, 0.0, 2.0), (1, 2.0, 4.0), (0, 4.0, 8.0), (2, 8.0, 14.0), (3, 20.0, 22.0)]);
+        for w in o.windows(2) { assert!(w[0].2 <= w[1].1, "{w:?} overlap"); }
+        // Many short notes each starting inside the last: every one keeps a part of its own, from its start.
+        let pile: Vec<(f64, f64)> = (0..12).map(|i| (i as f64, i as f64 + 3.0)).collect();
+        let o = row_owners(&pile);
+        for (i, s) in pile.iter().enumerate() { assert!(o.iter().any(|x| x.0 == i && x.1 == s.0), "note {i} shows from its start"); }
     }
 }

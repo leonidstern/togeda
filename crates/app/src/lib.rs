@@ -17,6 +17,7 @@ pub mod roll;
 pub mod push;
 pub mod online;
 pub mod info;
+pub mod targets;
 pub mod midimap_link;
 pub mod mix_render;
 pub mod agents;

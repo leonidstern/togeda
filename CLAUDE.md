@@ -142,6 +142,16 @@ follow, add one line here in the same PR.
   heavy copy at 02:30 UTC when main changed: every unit suite, ctest (labels engine, bridge, nightly), perf-native and
   perf-engine against the median of the last 7 nights (slowdowns warn, tests fail the run). New tests and benches go
   where docs/dev/nightly.md says.
+- Testing picks from open-source DAWs (Leo 2026-12-04, "do recs" = 1-5 of the testing survey; not 6 shots diff, 7
+  bad plug-in pack, 8 coverage; Ardour's long sessions, frozen files and save-reopen not picked either): the nightly's
+  `sanitize` step builds one sanitizer a night (`-DTOGEDA_SANITIZE=address|thread|realtime`, RealtimeSanitizer on
+  `DAW_NONBLOCKING`, `sanitizer_canary` must trip), `golden_render_test` keeps reference FLACs (a sound change re-records
+  with `TOGEDA_GOLDEN_RECORD=1` and says so), `transport-probe-test` checks what a CLAP plug-in reads, and
+  `kill_recover` SIGKILLs a saving editor (docs/dev/nightly.md "Sanitizers, golden renders, the transport probe, kills").
+- Agentic UI testing (Leo 2026-12-04, "ok do all" on the 15 options of the agentic UI testing page, separate PRs; UI tests
+  use 50 tracks and about 500 clips, 5,000 only in perf benches): `shots` steps name what they press (`click:@Split`,
+  `drag:@clip:Bass>@lane:Keys|9`; crate::targets, docs/dev/native.md "Steps by name"); new scripts use names, numbers
+  only where the point itself is checked.
 - Performance numbers live in local-tests' `perf.json` (nightly and `--perf`,
   `web/test-results/<date>/`, compared night to night in `perf.txt`); a perf
   PR quotes its before and after from it (Leo 2026-10-29).
@@ -278,6 +288,16 @@ follow, add one line here in the same PR.
   holds THEMES to it); Save as Theme writes the seeds into tokens.json `themes` (`--save`). The page shows each track
   color on a head and a clip and the WCAG contrast, low pairs marked. A held value follows the pointer anywhere in the
   window (tests/theme_tuner.rs drags it). Note names in the piano roll are as faint as a clip's name (`CLIP_NAME_A`).
+- Values never change on the scroll wheel (Leo 2026-12-04, "Values never change on the scroll wheel"): the wheel only
+  scrolls, over headers' volume and pan, strips, knobs and fields too (scenarios/wheel-values.test).
+- Values are typed on double-click only (Leo 2026-12-04, "typing into a value starts only on double-click"): a single
+  click or drag on a value keeps doing what it did (drag changes, click selects or nothing) and never opens a field; a
+  double-click types it (whole value selected); only Option-click resets to the default. One rule, `kit::value`
+  (`types_on`, `value_press`), for the toolbar's displays, header and Session View strip boxes, the info bar's selected
+  time, MIDI Map Min/Max and number fields (`TextField::digits`: Clip View, piano roll, sheets); names and search boxes
+  still type on a click (docs/dev/design-system.md rule 14, scenarios/dblclick-types.test).
+- Judge sizes in the real window (Leo 2026-12-04, "find a reason its different from screens"): lab pages show 2x shots
+  at half width (real size), and Edge-vs-shot pairs at real size decide sizes, not zoomed boards.
 - Words keep their case (Leo 2026-12-04, "revert lowercase thing", "ill old"): a lowercase try for captions, buttons and
   units was picked on the layout options page and reverted the same day; don't bring it back.
 - Joins (Leo 2026-12-04, clip-splits pick 2, "i like this"): where clips, scenes or notes touch (Session View, Arrangement,
@@ -302,8 +322,9 @@ follow, add one line here in the same PR.
   accent-pick; shade is scrim; text styles name, label, caption, body; motion fast, base, slow, pulse; layers float, pop,
   sheet; no knob-sm, knob-cell, field-lg, space group/pad-x. O_HOVER and T_NANO stay (pick 9: both in use). Add a token
   only when a screen needs it.
-  Type and panels (Leo 2026-12-04, "text size a)", "panels can be smaller", "do recs"): the app's text is 8 (names inside
-  piano-roll notes, the strips' In/Out, the browser's lists: Leo 2026-12-04 T2, board pin 140), 10, 11 (the toolbar's
+  Type and panels (Leo 2026-12-04, "text size a)", "panels can be smaller", "do recs"): the app's text is 8 (only names inside
+  piano-roll notes), 10 (the browser's lists, the strips' In/Out/Ch, level boxes and fader scale: 8 was "way to small" in
+  Togeda Edge; Leo 2026-12-04, "keep fixes but adapt": today's layouts stay, their sizes read in the real window), 11 (the toolbar's
   project name too, board pin 141) and 13 (12 became 11, 15 became 13; sm/title/display are the web pages' only, ds-check);
   panels are 240, 280, 340, 440 (the browser and side panels 280), and floating panels measure their own height.
   Margins (Leo 2026-12-04, "do it"): one inset per kind of box, set in the kit container (sheet 16, panel 10, pop 8, card 6;
@@ -344,7 +365,7 @@ follow, add one line here in the same PR.
   and the roll's fields (fill-3 fields, no black lines, debossed dividers via `kit::line`); Session View not (P-d).
 - Track headers are Live's grid (Leo 2026-12-03, option 1 of the compact header page, "do pr on compact trackhead"):
   name on one line with the chat button, Out under it, plug-ins on one line; number, S and Record Enable over volume
-  and pan on the right; a track 84 px or taller (`header::TALL_H`) shows In and every plug-in one per line. Headers
+  and pan on the right; a track 84 px or taller (`header::TALL_H`) shows In and every plug-in one per line; a plug-in row is one box at any height (18 tall, square, name at 20, as wide as its name: `inserts::insert_w`; Leo 2026-12-04, "plugin shown different depends on track header size"). Headers
   never grow for their plug-ins (the person's height or 64). No per-track In/Auto/Off monitoring yet.
 - A selected track is lit as in Live: its header (fill-2 twice) and its lane (fill-3) a step lighter (Leo 2026-12-03,
   "selecting track should be more visible", look 1).
@@ -1105,7 +1126,7 @@ follow, add one line here in the same PR.
   fields, else the note count; Claude's change in place, pick 14, not built); Grid, Draw, Snap to Key,
   Preview at its end; Set, Lock for Agents, Scale ▸ and Quantize Settings… in the right-click menu (no Notes panel). Pick 3
   (a near-black well) was undone the same day (Leo 2026-12-04, "Grey, as before"): the roll's grid is the lane grey again, notes in the track's
-  color by velocity (45 % floor), selected white, the rest 70 %; the lane bar on the roll's foot (dots on lanes with data,
+  color by velocity (45 % floor), overlapping notes on a row each their own part (the latest-starting note owns a stretch, its name only in its own part, a seam where it starts; Leo 2026-12-04), selected in the track color at full strength with LABEL words (`track-use` note, every theme; Leo 2026-12-04, a fixed white came out black in Paper), the rest 70 %; the lane bar on the roll's foot (dots on lanes with data,
   none on Velocity, which every note has: pin 100; the value at its right end), lanes in the track's color; Fold a word in the corner; scale rows lighter; under 220 px the
   lane closes; the loop a 4 px brace strip, the well dimmed outside it. The thread: a 2 px track-color spine on the row
   and the open clip a step darker on the timeline, name bar and body alike, its words unchanged (Leo 2026-12-04, pick A
@@ -1588,8 +1609,8 @@ follow, add one line here in the same PR.
   edge, a small knob, switch or steps mark first), stacked in two-unit columns, the last block of a column reaching the
   card's foot (Auto fills the card's room, `look::auto_h`; look files stay 3 units); a picture is its own three-unit
   block in the track's color on black (C9), readouts top-left, its knobs as rows under it; knobs grey until held. Three steps: card fill-2-twice, block
-  fill-2-solid, wells page. Values white 10 px, blue only while held. Values drag as Live's (Shift fine, double-click
-  or Option-click default, arrows step); no scroll-wheel changes. Components (pick 3): a knob row fills to its value (Level field, from the middle for pan or a range across
+  fill-2-solid, wells page. Values white 10 px, blue only while held. Values drag as Live's (Shift fine, Option-click
+  default, arrows step; double-click types, once the host's text-to-value is in); no scroll-wheel changes. Components (pick 3): a knob row fills to its value (Level field, from the middle for pan or a range across
   zero, `look::zero_of`), 3-4 short choices are segments (`segments_of`), a group's mode is the block head's corner menu,
   a group of switches is buttons two to a line; read-only outputs as meters wait for the host's read-only flag. The preset sits in the title bar under the name (the sound
   line opens only while surfing; a narrow card's title is one line, its sound and Swap… in ··· and right-click, Leo

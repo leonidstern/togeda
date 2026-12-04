@@ -133,18 +133,40 @@ fn rename_clip_opens_on_the_clips_name_bar_and_keeps_the_typed_name(cx: &mut Tes
     assert!(t.read_with(cx, |t, _| t.head_naming.is_none()), "and the field closes");
 }
 
+/// An Option-click at window (x, y).
+fn alt_click(cx: &mut VisualTestContext, x: f32, y: f32) {
+    let (position, modifiers) = (point(px(x), px(y)), Modifiers { alt: true, ..Default::default() });
+    cx.simulate_event(MouseDownEvent { button: MouseButton::Left, position, modifiers, click_count: 1, first_mouse: false });
+    cx.simulate_event(MouseUpEvent { button: MouseButton::Left, position, modifiers, click_count: 1 });
+    cx.run_until_parked();
+}
+
 #[gpui::test]
-fn a_double_click_on_a_volume_box_resets_it_to_0_db(cx: &mut TestAppContext) {
+fn a_volume_box_types_on_a_double_click_only_and_option_click_resets_it(cx: &mut TestAppContext) {
     let (t, doc, cx, _dir) = open(cx);
     let (id, x, y) = first_head(&t, cx);
     cx.update(|_, cx| crate::mixer::write_volume(&doc, &id, -6.0, cx));
     cx.run_until_parked();
     let v = crate::header::VOL;
     let (bx, by) = (x + v.0 + v.2 / 2.0, y + v.1 + v.3 / 2.0);
-    dbl(cx, bx, by);
-    let vol = doc.read_with(cx, |d, _| d.song.tracks.iter().find(|x| x.id == id).map(|x| x.volume_db));
-    assert_eq!(vol, Some(0.0), "the first click's typing field doesn't eat the second click");
+    let vol = |cx: &mut VisualTestContext| doc.read_with(cx, |d, _| d.song.tracks.iter().find(|x| x.id == id).map(|x| x.volume_db));
+    // A single click: no field, nothing changes (values are typed on double-click only, Leo 2026-12-04).
+    click(cx, bx, by, 1);
+    assert!(t.read_with(cx, |t, _| t.box_typing.is_none()), "a single click never types");
+    assert_eq!(vol(cx), Some(-6.0));
+    // The double-click's second click: the field, its value selected; what is typed lands.
+    click(cx, bx, by, 2);
+    assert!(t.read_with(cx, |t, _| t.box_typing.is_some()), "a double-click types");
+    assert_eq!(vol(cx), Some(-6.0), "a double-click doesn't reset");
+    cx.simulate_input("-3");
+    cx.simulate_keystrokes("enter");
+    cx.run_until_parked();
+    assert_eq!(vol(cx), Some(-3.0));
     assert!(t.read_with(cx, |t, _| t.box_typing.is_none()), "and the field closes");
+    // Option-click alone resets it to 0 dB.
+    alt_click(cx, bx, by);
+    assert_eq!(vol(cx), Some(0.0));
+    assert!(t.read_with(cx, |t, _| t.box_typing.is_none()));
 }
 
 #[gpui::test]
@@ -439,4 +461,54 @@ fn the_take_chooser_opens_its_menu_and_a_pick_plays_that_take_in_one_step(cx: &m
     doc.update(cx, |d, cx| { d.undo(cx); });
     cx.run_until_parked();
     assert_eq!(word(cx).as_deref(), Some("1 of 3"), "one Undo step takes it back");
+}
+
+/// The scripts' `typing` word for the shell (`glance`): which value is being typed, or "no".
+fn typing(shell: &Entity<Shell>, cx: &mut VisualTestContext) -> String {
+    shell.read_with(cx, |s, cx| s.typing_glance(cx))
+}
+/// The middle of the element drawn with `selector` (`debug_selector`) in the window, if it is drawn.
+fn middle(cx: &mut VisualTestContext, selector: &'static str) -> Option<(f32, f32)> {
+    let b = cx.debug_bounds(selector)?;
+    Some((f32::from(b.origin.x + b.size.width / 2.0), f32::from(b.origin.y + b.size.height / 2.0)))
+}
+
+/// Values are typed on double-click only (Leo 2026-12-04): a single click on the toolbar's tempo opens no field, the
+/// double-click's second click does, and what is typed lands. The position and the loop's fields follow the same rule.
+#[gpui::test]
+fn the_toolbar_tempo_types_on_a_double_click_only(cx: &mut TestAppContext) {
+    let (shell, _t, doc, cx, _dir) = open_shell(cx);
+    let (x, y) = middle(cx, "tb-field-1").expect("the tempo is drawn");
+    click(cx, x, y, 1);
+    assert_eq!(typing(&shell, cx), "no", "a single click never types");
+    click(cx, x, y, 2);
+    assert_eq!(typing(&shell, cx), "bpm", "a double-click types the tempo");
+    cx.simulate_input("97");
+    cx.simulate_keystrokes("enter");
+    cx.run_until_parked();
+    assert_eq!(typing(&shell, cx), "no");
+    assert_eq!(doc.read_with(cx, |d, _| d.song.bpm), 97.0, "the typed tempo lands");
+    for (sel, word) in [("tb-field-0", "position"), ("tb-field-3", "loopstart")] {
+        let Some((x, y)) = middle(cx, sel) else { continue }; // the loop's fields show only with room
+        click(cx, x, y, 1);
+        assert_eq!(typing(&shell, cx), "no", "{sel}: a single click never types");
+        click(cx, x, y, 2);
+        assert_eq!(typing(&shell, cx), word, "{sel}: a double-click types");
+        cx.simulate_keystrokes("escape");
+        cx.run_until_parked();
+    }
+}
+
+/// The info bar's Start of selected time: a single click opens no field, a double-click does.
+#[gpui::test]
+fn the_info_bars_selected_time_types_on_a_double_click_only(cx: &mut TestAppContext) {
+    let (shell, _t, doc, cx, _dir) = open_shell(cx);
+    let first = doc.read_with(cx, |d, _| d.song.tracks[0].id.clone());
+    doc.update(cx, |d, cx| d.set_range(Some(crate::ranges::TimeRange { s: 0.0, e: 4.0 * project::PPQ, tracks: vec![first] }), cx));
+    cx.run_until_parked();
+    let (x, y) = middle(cx, "info-start").expect("Start is drawn");
+    click(cx, x, y, 1);
+    assert_eq!(typing(&shell, cx), "no", "a single click never types");
+    click(cx, x, y, 2);
+    assert_eq!(typing(&shell, cx), "start", "a double-click types the start");
 }

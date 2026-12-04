@@ -123,7 +123,11 @@ impl Timeline {
             let (top, h) = (self.row_top(i), self.data.rows.track_h_of(i));
             if top + h < top0 || top > bottom { continue; }
             let m = self.mix.read(cx);
-            spots.extend(head_spots(&t.id, &t.name, &self.head_of(&t.id, cx), m.volume(&song, &t.id), m.pan(&song, &t.id), top, h));
+            // Only what shows: a row under Main's header (it stays at the bottom when the tracks don't all fit) has no
+            // controls to find (VoiceOver read them, and `shots`'s `looks` found them under Main's).
+            let main_y = if self.avail_h() > 0.0 { self.main_top() + top0 } else { f32::MAX };
+            spots.extend(head_spots(&t.id, &t.name, &self.head_of(&t.id, cx), m.volume(&song, &t.id), m.pan(&song, &t.id), top, h)
+                .into_iter().filter(|(s, _)| s.r.1 + s.r.3 <= main_y + 0.5));
         }
         if self.avail_h() > 0.0 {
             let (top, h) = (self.main_top() + top0, self.data.rows.main_h());
@@ -400,7 +404,7 @@ impl Timeline {
         (before, after)
     }
 
-    /// A click on a volume or pan box: its value in a field over it, selected, to type a new one ("-6", "L25", "C").
+    /// A double-click on a volume or pan box: its value in a field over it, selected, to type a new one ("-6", "L25", "C").
     pub(super) fn type_box(&mut self, id: &str, pan: bool, window: &mut Window, cx: &mut Context<Self>) {
         let Some(doc) = self.doc.clone() else { return };
         let song = doc.read(cx).song.clone();
@@ -429,7 +433,7 @@ impl Timeline {
         cx.notify();
     }
     /// The typed box's field over its box (None when its row scrolled out of view).
-    pub(super) fn box_typing_element(&self, cx: &mut Context<Self>) -> Option<gpui::AnyElement> {
+    pub(super) fn box_typing_element(&self, _cx: &mut Context<Self>) -> Option<gpui::AnyElement> {
         let b = self.box_typing.as_ref()?;
         let top = if b.track == mixer::MAIN_ID { self.main_top() + self.view.top() } else {
             let row = self.data.project.tracks.iter().position(|t| t.id == b.track)?;
@@ -439,16 +443,7 @@ impl Timeline {
         let (ox, oy, _, _) = self.area.get();
         let r = if b.pan { header::PAN } else { header::VOL };
         Some(gpui::deferred(gpui::anchored().position(gpui::point(px(ox + r.0 - 4.0), px(oy + top + r.1 - 3.0))).child(
-            // The first click of a double-click opened this field: the second still resets (0 dB, center).
-            gpui::div().occlude().w(px(r.2 + 8.0)).child(b.field.clone())
-                .capture_any_mouse_down(cx.listener(|this, ev: &gpui::MouseDownEvent, window, cx| {
-                    if ev.click_count < 2 { return; }
-                    let Some(b) = this.box_typing.take() else { return };
-                    this.box_down(&b.track, b.pan, 0.0, true, false, cx);
-                    cx.stop_propagation();
-                    window.focus(&this.focus, cx);
-                    cx.notify();
-                })),
+            gpui::div().occlude().w(px(r.2 + 8.0)).child(b.field.clone()),
         )).with_priority(crate::kit::theme::Z_POP).into_any_element())
     }
 }

@@ -259,7 +259,7 @@ impl DevicePanel {
                 }))))
         } else {
             cell.child(crate::info::tip(div().id(SharedString::from(format!("fx-knob-{}-{}", key, k.i))),
-                    if let Some(o) = &mod_out { format!("{}: click to let {o} move it, or click again to stop", k.name) } else if mapping { format!("{}: click to map it to the macro", k.name) } else if let Some(by) = &moved_by { format!("{} {text}: {by} moves it from here · drag to set where it moves from", k.name) } else if macro_.is_some() { format!("{} {text}: a macro turns it", k.name) } else { format!("{} {text}: drag up or down (Shift: fine) · double-click or Option-click: its default", k.name) }).role(gpui::Role::Slider)
+                    if let Some(o) = &mod_out { format!("{}: click to let {o} move it, or click again to stop", k.name) } else if mapping { format!("{}: click to map it to the macro", k.name) } else if let Some(by) = &moved_by { format!("{} {text}: {by} moves it from here · drag to set where it moves from", k.name) } else if macro_.is_some() { format!("{} {text}: a macro turns it", k.name) } else { format!("{} {text}: drag up or down (Shift: fine) · Option-click: its default", k.name) }).role(gpui::Role::Slider)
                     .aria_label(SharedString::from(format!("{} {}", k.name, text)))
                     .aria_value(SharedString::from(text.clone())).aria_numeric_value(v as f64).aria_min_numeric_value(0.0).aria_max_numeric_value(1.0)
                     // The keyboard: arrows step, Shift finer (what the old sliders did); VoiceOver's up and down too.
@@ -278,7 +278,7 @@ impl DevicePanel {
                     }).size(px(kface)))
                     .when(running || mapping, |d| d.on_mouse_down(MouseButton::Left, cx.listener(move |p, ev: &MouseDownEvent, _, cx| {
                         cx.stop_propagation();
-                        p.knob_down(&tid, &slot2, &k2, f32::from(ev.position.y), ev.modifiers.alt || ev.click_count >= 2, cx)
+                        p.knob_down(&tid, &slot2, &k2, f32::from(ev.position.y), crate::kit::value_press(ev.click_count, ev.modifiers.alt) == crate::kit::ValuePress::Reset, cx)
                     }))))
                 // Values white, blue only while held (C3, Leo 2026-12-04).
                 .child(div().w_full().text_size(px(if large { theme::T_BASE } else { theme::T_XS })).line_height(px(crate::panels::devices::LEAD_XS)).text_color(if turning.is_some() { theme::c(theme::ACCENT) } else { ink.unwrap_or(theme::c(theme::WHITE)) }).text_center()

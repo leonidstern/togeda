@@ -158,9 +158,31 @@ fn same(a: &Option<ValueOrContainer>, b: &Option<ValueOrContainer>) -> bool {
 /// isn't what the ask found when it started, a track it made that is still there, a move or delete that still holds.
 /// A run the ask took back later (−6 dB, then back, then −3 dB), its own reverts, and a run the person reverted or
 /// overwrote come out `false`: the Chat hides what cancels out (Leo 2026-12-03, quieter agent chat, pick 3).
-pub fn what_is_left(doc: &LoroDoc, es: &[AgentEdit]) -> Vec<bool> {
+pub fn what_is_left(doc: &LoroDoc, es: &[AgentEdit]) -> Vec<bool> { traced(doc, es).left(doc) }
+
+/// What a set of runs did, read from the history (`trace`): it never changes once the runs are there, so the app keeps
+/// it and only checks it against the project as it is now (`left`, `params_left`) when the project changes. Reading
+/// it walks a diff per commit (milliseconds a run), and redoing that on every edit stalled the window (Leo 2026-12-04,
+/// "adding scenes is super laggy").
+pub struct Traced { start: Starts, did: Vec<Did> }
+
+pub fn traced(doc: &LoroDoc, es: &[AgentEdit]) -> Traced {
+    TRACES.with(|n| n.set(n.get() + 1));
     let (start, did) = trace(doc, es);
-    left_of(doc, &start, &did)
+    Traced { start, did }
+}
+
+thread_local! {
+    /// How many times runs were read from the history on this thread (tests check an edit doesn't read them again).
+    static TRACES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+pub fn traces_read() -> usize { TRACES.with(|n| n.get()) }
+
+impl Traced {
+    /// `what_is_left` against the project now.
+    pub fn left(&self, doc: &LoroDoc) -> Vec<bool> { left_of(doc, &self.start, &self.did) }
+    /// `params_left` against the project now.
+    pub fn params_left(&self, doc: &LoroDoc) -> HashMap<(String, String), Option<f64>> { params_of(doc, &self.start, &self.did) }
 }
 
 type Starts = HashMap<(loro::ContainerID, String), Option<ValueOrContainer>>;
@@ -176,12 +198,13 @@ fn still(doc: &LoroDoc, start: &Starts, cid: &loro::ContainerID, k: &str, v: &Op
 
 /// The plug-in parameters `es` set that still hold, by (slot key, parameter id), with what the ask found there (None:
 /// unset): the card's Claude mark and its "was" (Leo 2026-12-04, card system pick 5).
-pub fn params_left(doc: &LoroDoc, es: &[AgentEdit]) -> HashMap<(String, String), Option<f64>> {
-    let (start, did) = trace(doc, es);
+pub fn params_left(doc: &LoroDoc, es: &[AgentEdit]) -> HashMap<(String, String), Option<f64>> { traced(doc, es).params_left(doc) }
+
+fn params_of(doc: &LoroDoc, start: &Starts, did: &[Did]) -> HashMap<(String, String), Option<f64>> {
     let mut out = HashMap::new();
     for (cid, k, v) in did.iter().flat_map(|d| d.sets.iter()) {
         let Some(param) = k.strip_prefix("p:") else { continue };
-        if !still(doc, &start, cid, k, v) { continue; }
+        if !still(doc, start, cid, k, v) { continue; }
         // The slot's map sits under "fx:<key>" in its track's map.
         let Some(path) = doc.get_path_to_container(cid) else { continue };
         let Some(slot) = path.last().and_then(|(_, i)| match i { loro::Index::Key(s) => s.strip_prefix("fx:").map(str::to_string), _ => None }) else { continue };

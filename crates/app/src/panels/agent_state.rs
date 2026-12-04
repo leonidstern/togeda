@@ -8,7 +8,7 @@ use editor_core::agent_hold::{self, Busy, Cand, Held};
 use editor_core::agent_places::{edit_adds, edit_places, EditPlace};
 use editor_core::agent_say::group_runs;
 use gpui::Context;
-use project::edit::agent_edits::{params_left, what_is_left, AgentEdit};
+use project::edit::agent_edits::{traced, AgentEdit, Traced};
 use project::Song;
 use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
@@ -34,6 +34,9 @@ pub struct AgentState {
     pub menu: Option<(String, f32, f32)>,
     /// What of each run still shows, per message (its runs' ids), read while the runs stay the same.
     left: BTreeMap<String, Vec<bool>>,
+    /// What each message's runs did, read from the history once (it never changes): an edit only checks it against
+    /// the project again (`Traced::left`), never walks the history again.
+    traces: BTreeMap<String, Rc<Traced>>,
     /// The Chat's agent messages as last read, and what they were read from.
     groups: Option<(GroupStamp, Rc<Vec<EditGroup>>)>,
     /// The edits already there when the project opened were read.
@@ -158,7 +161,7 @@ impl Doc {
             let key = es.iter().map(|e| e.id.as_str()).collect::<Vec<_>>().join(",");
             let left = match self.agent.left.get(&key) {
                 Some(l) => l.clone(),
-                None => { let l = what_is_left(&self.edit.ed.doc, &es); self.agent.left.insert(key.clone(), l.clone()); l }
+                None => { let l = self.traced(&key, &es).left(&self.edit.ed.doc); self.agent.left.insert(key.clone(), l.clone()); l }
             };
             // Reverted here and nothing of it back: an Undo of the revert brings its buttons back (and forgets the mark).
             let marked = es.iter().any(|e| self.reverted_edits.contains(&e.id));
@@ -181,9 +184,19 @@ impl Doc {
         if let Some((s, p)) = &self.agent.params && *s == f { return p.clone(); }
         let groups = self.agent_groups();
         let newest = groups.iter().filter(|g| !g.reverted).max_by(|a, b| a.at.total_cmp(&b.at));
-        let p = Rc::new(newest.map(|g| params_left(&self.edit.ed.doc, &g.edits)).unwrap_or_default());
+        let p = Rc::new(newest.map(|g| {
+            let key = g.edits.iter().map(|e| e.id.as_str()).collect::<Vec<_>>().join(",");
+            self.traced(&key, &g.edits).params_left(&self.edit.ed.doc)
+        }).unwrap_or_default());
         self.agent.params = Some((f, p.clone()));
         p
+    }
+    /// A message's runs as the history has them, read once (`AgentState::traces`).
+    fn traced(&mut self, key: &str, es: &[AgentEdit]) -> Rc<Traced> {
+        if let Some(t) = self.agent.traces.get(key) { return t.clone(); }
+        let t = Rc::new(traced(&self.edit.ed.doc, es));
+        self.agent.traces.insert(key.to_string(), t.clone());
+        t
     }
     pub fn claude_params_kept(&self) -> Rc<ClaudeParams> { self.agent.params.as_ref().map(|(_, p)| p.clone()).unwrap_or_default() }
     /// The messages as last read (the Chat draws these; `agent_groups` reads them before a frame).

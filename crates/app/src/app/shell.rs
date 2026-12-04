@@ -302,6 +302,11 @@ impl Shell {
     #[cfg(feature = "shots")]
     pub(in crate::app) fn devices(&self) -> Option<Entity<DevicePanel>> { self.panels.as_ref().map(|p| p.1.clone()) }
     pub(in crate::app) fn browser(&self) -> Option<Entity<BrowserPanel>> { self.panels.as_ref().map(|p| p.0.clone()) }
+    /// The panels drawn as cached views (browser, devices, the Chat side), notified so the next frame draws them
+    /// again when notified: `shots` reads what every control drew (crate::targets).
+    pub(in crate::app) fn cached_views(&self) -> Vec<gpui::EntityId> {
+        self.panels.as_ref().map(|(b, d, s)| vec![b.entity_id(), d.entity_id(), s.entity_id()]).unwrap_or_default()
+    }
     pub(in crate::app) fn exporting(&self) -> bool { self.export_cancel.is_some() }
     pub(in crate::app) fn note(&self, cx: &App, line: impl Into<String>) { self.say(cx, line) }
     /// The sign-in page's togeda-bridge://auth link, when the system hands it to this program, goes on to the
@@ -320,7 +325,7 @@ impl Shell {
     /// The Detail View's top edge (Live's splitter): a drag up or down sizes it, a double-click fills the room and back.
     fn detail_edge(&self, h: f32, window_h: f32, cx: &Context<Self>) -> impl IntoElement + use<> {
         // The edge is a 1 px line; it takes presses over `hit` 16 pt centered on it (Leo 2026-12-04, hit size).
-        crate::info::tip(div().id("detail-edge").absolute().top(px(-theme::P_HIT / 2.0)).left_0().w_full().h(px(theme::P_HIT)).cursor(gpui::CursorStyle::ResizeUpDown),
+        crate::info::tip(crate::targets::mark(div().id("detail-edge"), "Detail View edge", "edge").absolute().top(px(-theme::P_HIT / 2.0)).left_0().w_full().h(px(theme::P_HIT)).cursor(gpui::CursorStyle::ResizeUpDown),
             "Detail View's edge: drag up or down to size it · double-click: fill the room and back".to_string())
             .on_mouse_down(gpui::MouseButton::Left, cx.listener(move |this, ev: &gpui::MouseDownEvent, _, cx| {
                 cx.stop_propagation();
@@ -1483,6 +1488,21 @@ fn update_bar(cx: &App) -> Option<gpui::AnyElement> {
 }
 
 
+impl Shell {
+    /// A value being typed in place (values type on double-click only, `kit::types_on`): the toolbar display's name
+    /// ("bpm"), "box" for a track header's volume or pan, the info bar's "start", "end" or "length", else "no". The
+    /// glance's `typing`, and what the click tests read.
+    pub(super) fn typing_glance(&self, cx: &App) -> String {
+        let tl = self.timeline.read(cx);
+        match (&tl.tb.edit, &tl.box_typing, self.info.read(cx).typing()) {
+            (Some((f, _)), _, _) => format!("{f:?}").to_lowercase(),
+            (None, Some(_), _) => "box".into(),
+            (None, None, Some(w)) => w.into(),
+            _ => "no".into(),
+        }
+    }
+}
+
 #[cfg(feature = "shots")]
 impl Shell {
     /// What the window shows now, as words a test or an agent can check without pixels (shots.rs `state`,
@@ -1517,6 +1537,7 @@ impl Shell {
             ("detail", self.detail_glance(cx).to_string()),
             ("detail_h", format!("{:.0}", self.detail_drawn)),
             ("side", tl.side_open.unwrap_or("").to_string()),
+            ("launcher", yes(tl.launcher_on)),
             ("browser", yes(tl.browser_open)),
             ("playing", yes(tl.want_playing)),
             ("playhead", format!("{:.2}", tl.view.playhead)),
@@ -1543,6 +1564,7 @@ impl Shell {
             ("saved", tl.doc.as_ref().map_or("", |d| if d.read(cx).unsaved() { "edited" } else { "saved" }).to_string()),
             // A floating tool open over the timeline: Render with Plug-in, Quantize Audio, Strip Silence.
             ("panel", if tl.process_shown() { "render with plug-in" } else if tl.quant.is_some() { "quantize audio" } else if tl.strip.is_some() { "strip silence" } else { "" }.to_string()),
+            ("typing", self.typing_glance(cx)),
         ];
         if let Some(doc) = &self.doc {
             let d = doc.read(cx);
@@ -1566,6 +1588,8 @@ impl Shell {
             let names = |f: &dyn Fn(&project::types::Track) -> bool| s.tracks.iter().filter(|t| f(t)).map(|t| t.name.clone()).collect::<Vec<_>>().join(", ");
             let sel: Vec<_> = d.selected_clips.ids().iter().filter_map(|i| s.clips.iter().find(|c| &c.id == i)).collect();
             g.push(("track_names", names(&|_| true)));
+            // Every track's volume and pan, for scripts that check nothing changed them (the wheel only scrolls).
+            g.push(("mix_values", s.tracks.iter().map(|t| format!("{:.1}/{:.2}", t.volume_db, t.pan)).collect::<Vec<_>>().join(" ")));
             g.push(("muted_tracks", names(&|t| t.mute)));
             g.push(("hidden_tracks", names(&|t| d.hidden.contains(&t.id)))); // for this person (the Tracks list)
             g.push(("group_tracks", names(&|t| t.group)));

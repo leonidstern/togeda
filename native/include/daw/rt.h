@@ -18,11 +18,27 @@
 #define DAW_NONBLOCKING
 #endif
 
+// In a RealtimeSanitizer build (-DTOGEDA_SANITIZE=realtime, the nightly) the same marks are checked while the code
+// runs: anything a DAW_NONBLOCKING function does that may lock, allocate or call the system stops the program, also
+// inside system libraries and calls the compiler can't follow. The trusted span is let through there too, so it is
+// a span of statements in one block, never left early (no return or break between BEGIN and END).
+#if defined(__has_feature)
+#if __has_feature(realtime_sanitizer)
+#include <sanitizer/rtsan_interface.h>
+#define DAW_RTSAN_OFF __rtsan_disable();
+#define DAW_RTSAN_ON __rtsan_enable();
+#endif
+#endif
+#ifndef DAW_RTSAN_OFF
+#define DAW_RTSAN_OFF
+#define DAW_RTSAN_ON
+#endif
+
 #if defined(__clang__)
 #define DAW_RT_TRUSTED_BEGIN _Pragma("clang diagnostic push") _Pragma("clang diagnostic ignored \"-Wunknown-warning-option\"") \
-    _Pragma("clang diagnostic ignored \"-Wfunction-effects\"")
-#define DAW_RT_TRUSTED_END _Pragma("clang diagnostic pop")
+    _Pragma("clang diagnostic ignored \"-Wfunction-effects\"") DAW_RTSAN_OFF
+#define DAW_RT_TRUSTED_END DAW_RTSAN_ON _Pragma("clang diagnostic pop")
 #else
-#define DAW_RT_TRUSTED_BEGIN
-#define DAW_RT_TRUSTED_END
+#define DAW_RT_TRUSTED_BEGIN DAW_RTSAN_OFF
+#define DAW_RT_TRUSTED_END DAW_RTSAN_ON
 #endif

@@ -32,14 +32,17 @@ pub use scroll::ScrollBar;
 pub use seg::Seg;
 pub use select::Select;
 pub use theme::{c, ca, Col, Tok};
-pub use value::{value_box, value_row};
+pub use value::{types_on, types_on_click, value_box, value_press, value_row, ValuePress};
 
 use gpui::{ClickEvent, App, Window};
 use std::rc::Rc;
 
 /// Gives a control its info-bar words while the pointer is over it: its own `info` words, else its label (the web's
 /// `data-info`, else the control's accessible name). Every kit control does this, so no panel needs to wire it.
+/// While `shots` records, the control is also noted under its label (else its info words) for steps by name
+/// (crate::targets).
 pub(crate) fn said(d: gpui::Stateful<gpui::Div>, info: Option<gpui::SharedString>, label: &gpui::SharedString) -> gpui::Stateful<gpui::Div> {
+    let d = crate::targets::mark(d, if label.is_empty() { info.as_deref().unwrap_or("") } else { label }, "control");
     let w = info.unwrap_or_else(|| label.clone());
     if w.is_empty() { d } else { crate::info::tip(d, w.to_string()) }
 }

@@ -1,0 +1,5 @@
+# UndefinedBehaviorSanitizer findings in other people's code that the nightly's sanitize step lets through
+# (UBSAN_OPTIONS suppressions=). Only third-party code here; Togeda's own findings get fixed.
+#
+# libFLAC 1.4.3 adds an offset to a null pointer in find_best_partition_order_ when it has no partitions to look at.
+pointer-overflow:*/flac-src/src/libFLAC/stream_encoder.c

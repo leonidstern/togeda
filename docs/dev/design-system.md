@@ -60,7 +60,7 @@ offscreen shots, Linux). Keep wide colors for signals that should glow; track co
 5. **Type.** One font: Inter on every system (Leo 2026-12-02, "i like chromium inter best", replacing SF Pro
    Display), bundled with the app and the web. The web's `--font-sans` and the native `theme::font_family()` pick the
    same; never name another font. The app has four sizes (Leo 2026-12-04, "text size a)"): `T_NANO` 8 for a name
-   inside a piano-roll note, the strips' In/Out and the browser's lists (board pin 140, "go t2"), `T_MICRO` 10 for small words, `T_XS` 11 for everything else (the project name in the toolbar too, board pin 141), `T_BASE` 13 for titles and the
+   inside a piano-roll note, the strips' In/Out (board pin 140, "go t2"; the browser's lists tried 8 and went back to 10 the same day, Leo "way to small"), `T_MICRO` 10 for small words, `T_XS` 11 for everything else (the project name in the toolbar too, board pin 141), `T_BASE` 13 for titles and the
    big displays; 12, 15 and 22 (`T_SM`, `T_TITLE`, `T_DISPLAY`) are the web pages' only. Line height 1.35 (GPUI's own
    default, 1.618, is too loose: the root sets `theme::LEADING`). One weight (Leo 2026-12-04, "no bold", "add weight
    only with color"): Regular (400) everywhere, the app and the web pages; emphasis is a color step (`fg-2` → `fg`),
@@ -168,6 +168,19 @@ offscreen shots, Linux). Keep wide colors for signals that should glow; track co
     ds-check fails a color at a literal opacity, `.opacity(<number>)`, a literal line height, knob sizes, literal icon
     sizes, a kit control's literal duration and a literal deferred priority outside the kit. The lab shows each group
     (Colors, Text styles, Spacing, Parts, Opacity, motion and layers).
+
+13. **The wheel only scrolls** (Leo 2026-12-04, "Values never change on the scroll wheel"). No volume, pan, knob, fader,
+    field or value box changes on the scroll wheel anywhere: headers, strips, Session View, Clip View, cards. Values move by
+    drag, keys or typing. `crates/app/scenarios/wheel-values.test` wheels over every header box and expects no change.
+14. **Values are typed on double-click only** (Leo 2026-12-04, "typing into a value starts only on double-click"). A
+    single click or a drag on a value does what it did (a drag changes it, a click selects or does nothing) and never
+    opens a field; a double-click types it, with its whole value selected; only Option-click resets to the default
+    (a double-click no longer does). One rule in the kit, `kit::value` (`types_on`, `types_on_click`, `value_press` /
+    `ValuePress`), asked by every value: the toolbar's displays, track headers' and Session View strips' boxes, the
+    info bar's selected time, the MIDI Mapping Browser's Min and Max, plug-in cards (Option-click resets; typing waits
+    for the host's text-to-value), and every number field (`TextField::digits`: Clip View, piano roll, sheets), which
+    a single click leaves alone. Names and search boxes are text and still type on a click.
+    `crates/app/scenarios/dblclick-types.test` clicks the tempo and a volume box once (no field), then double-clicks.
 
 ## The lab
 

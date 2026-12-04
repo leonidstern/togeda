@@ -237,10 +237,10 @@ pub fn words(h: Hit, head: &Head, name: &str) -> String {
         Hit::Solo if head.cue.is_some() => if head.cue == Some(true) { format!("{name} is cued: you hear it on Cue Out, before its fader · click to stop · Cmd-click: cue it alone") }
             else { format!("Cue {name}: hear it on Cue Out before its fader, Main stays as it is · Cmd-click: cue it alone · Option-click: every track") },
         Hit::Solo => if head.solo { format!("{name} is soloed, for you only · click to turn it off") } else { format!("Solo {name}: only you hear the soloed tracks · Cmd-click: Solo Safe") },
-        Hit::Vol => format!("{name} volume: drag or scroll to change it, click to type, double-click or Option-click for 0 dB"),
+        Hit::Vol => format!("{name} volume: drag or scroll to change it, double-click to type, Option-click for 0 dB"),
         Hit::Output => format!("{name} Output: where it plays · {}", head.output.as_deref().unwrap_or("Main")),
         Hit::Input => format!("{name} Input: what it records · {}", head.input.as_deref().unwrap_or("None")),
-        Hit::Pan => format!("{name} pan: drag or scroll to change it, click to type, double-click or Option-click to center"),
+        Hit::Pan => format!("{name} pan: drag or scroll to change it, double-click to type, Option-click to center"),
         Hit::Take => format!("{name} takes: {} · click to pick the take that plays, or Show Takes · the arrow shows or hides them", head.take.as_deref().unwrap_or("none")),
         Hit::Tag(Tag::Members) => match head.members { Some((true, n)) => format!("VCA: its fader, mute and solo move its {n} track{} too", if n == 1 { "" } else { "s" }), _ => "Group track: its tracks play into it; the arrow opens or closes it".into() },
         Hit::Tag(Tag::Midi) => "MIDI track: holds MIDI clips (notes) and plays them through its instrument · audio goes on audio tracks".into(),

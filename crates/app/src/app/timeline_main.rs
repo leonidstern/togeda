@@ -66,8 +66,8 @@ impl Timeline {
     }
     /// Whether a canvas y is on Main's row itself (its header and knob), not on one of its own automation rows.
     pub(super) fn on_main_row(&self, y: f32) -> bool { y < self.main_top() + self.view.top() + self.data.rows.main_h() }
-    /// A press on Main's row (canvas x, y): its volume knob starts a drag, a double-click resets it to 0 dB; the rest of
-    /// its header selects Main (Track View shows its plug-ins). False on its lane.
+    /// A press on Main's row (canvas x, y): its volume knob starts a drag, a double-click types it, an Option-click
+    /// resets it to 0 dB; the rest of its header selects Main (Track View shows its plug-ins). False on its lane.
     pub(super) fn main_down(&mut self, x: f32, y: f32, dbl: bool, alt: bool, cx: &mut Context<Self>) -> bool {
         let Some(doc) = self.doc.clone() else { return false };
         if x < HEADER_W && self.main_inserts_down(x, y, dbl, cx) { return true; }
