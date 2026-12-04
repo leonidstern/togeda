@@ -260,6 +260,8 @@ pub struct DevicePanel {
     pub(super) room: std::rc::Rc<std::cell::RefCell<std::collections::HashMap<String, f32>>>,
     /// Cards drawn narrow (two units or less): their preset is in the ··· and right-click menus.
     pub(super) thin: std::collections::HashSet<String>,
+    /// The values the newest ask set (Claude's corner mark and "was"), read before each frame.
+    pub(super) claude: std::rc::Rc<super::agent_state::ClaudeParams>,
     /// A/B per card (pick 10): per slot key, whether B shows and the other side's values (parameter id, index, value).
     pub(super) ab: std::collections::HashMap<String, (bool, Vec<(String, i64, f32)>)>,
     pub(super) _subs: Vec<Subscription>,
@@ -316,7 +318,7 @@ impl DevicePanel {
         subs.push(surf.subscribe(cx));
         let sel_track = doc.read(cx).selected_track.clone();
         DevicePanel { configuring: None, doc, lib: None, focus: cx.focus_handle(), sel: vec![], sel_track, menu: None, pick: None, pop_at: None, search, query: String::new(), naming: None, scroll: gpui::ScrollHandle::new(), reveal: false, live: None, asked: Default::default(), asked_on: None, knob: None, mix: None, presets, surf, kit: Default::default(), focus_search: false, bands: Default::default(), looks: Default::default(), dev_info: Default::default(), mod_map: None, colls: Default::default(), blank: None,
-            shown: None, room: Default::default(), thin: Default::default(), ab: Default::default(), building: None, _subs: subs }
+            shown: None, room: Default::default(), thin: Default::default(), claude: Default::default(), ab: Default::default(), building: None, _subs: subs }
     }
     /// The app's plug-ins, for the picker (without one, Add Plug-in says none are listed).
     pub fn with_library(mut self, lib: Entity<Library>, cx: &mut Context<Self>) -> Self {
@@ -1234,6 +1236,7 @@ impl Render for DevicePanel {
             let h = gpui::Focusable::focus_handle(self.search.read(cx), cx);
             window.focus(&h, cx);
         }
+        self.claude = self.doc.update(cx, |d, _| d.claude_params());
         let track = self.track(cx);
         // The chain (TrackView.tsx Chain): 8 px round it and between the devices' group and Add Plug-in.
         let base = div()

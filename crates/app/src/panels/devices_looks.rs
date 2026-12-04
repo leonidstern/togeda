@@ -29,6 +29,9 @@ const ROW_MARK: f32 = 12.0; // ds-ok: the knob drawn small in a 14 pt row
 const TIGHT: f32 = lk::ROW as f32 * U + 0.5;
 /// From a block's edge to the well inside it (the block's 1 pt margin and 2 pt of fill).
 const BLOCK_IN: f32 = 3.0; // ds-ok: a block's margin plus its fill around the well
+const WAS_GRAB: f32 = 7.0; // ds-ok: the "was" line's grab, the line a hair in its middle
+const CORNER: f32 = 4.0; // ds-ok: Claude's white corner, each arm
+const DASH: (f32, f32) = (2.0, 3.5); // ds-ok: the "was" line's dash and its period
 /// A title with no switch before it starts a little in.
 fn switch_pad(_title: &str) -> bool { false }
 /// The body's height (3 units).
@@ -401,11 +404,18 @@ impl DevicePanel {
         let can = running && self.macro_of(t, &s.key, &k.id).is_none();
         let ink = self.ink_of(t, s, k, cx);
         let (tid, s2, k2) = (t.id.clone(), s.clone(), k.clone());
-        let words = match act {
+        // Card system pick 5: Claude's mark is a white corner (a shape, never a color); "was" is a dashed line where the
+        // value stood before this surf or before Claude's ask. A click on it goes back.
+        let claude = self.claude.get(&(s.key.clone(), k.id.clone())).copied();
+        let surf_was = self.surf.surfs.get(&t.id, &s.key).and_then(|sf| sf.start.p.get(&k.id).copied());
+        let was = surf_was.or(claude.flatten()).map(|w| w as f32).filter(|w| !held && act == Kind::Knob && (w - v).abs() > 0.004);
+        let mut words = match act {
             Kind::Toggle => format!("{}: {text}. Click to switch it.", k.name),
             Kind::Menu => format!("{}: {text}. Click for its steps.", k.name),
             _ => format!("{} {text}: drag up or down (Shift: fine) · double-click or Option-click: its default", k.name),
         };
+        if claude.is_some() { words.push_str(" · Claude set it (white corner)"); }
+        if was.is_some() { words.push_str(" · the dashed line is where it was: click it to go back"); }
         let z0 = lk::zero_of(pd);
         let mark: gpui::AnyElement = match act {
             Kind::Toggle => div().flex_none().size(px(ROW_MARK)).flex().items_center().justify_center()
@@ -443,6 +453,24 @@ impl DevicePanel {
             .text_size(px(theme::T_MICRO)).line_height(px(theme::T_MICRO))
             .when(!running, |d| d.opacity(0.6))
             .children(level)
+            .when(claude.is_some(), |d| d
+                .child(div().absolute().top_0().left_0().w(px(CORNER)).h(px(theme::LINE_W)).bg(theme::c(theme::WHITE)))
+                .child(div().absolute().top_0().left_0().w(px(theme::LINE_W)).h(px(CORNER)).bg(theme::c(theme::WHITE))))
+            .children(was.map(|w| {
+                let (tid, s2, k2) = (t.id.clone(), s.clone(), k.clone());
+                div().id(SharedString::from(format!("fx-was-{}-{}", s.key, k.i))).absolute().top_0().bottom_0().left(gpui::relative(w)).ml(px(-(WAS_GRAB / 2.0).floor())).w(px(WAS_GRAB))
+                    .child(gpui::canvas(|_, _, _| (), |b, _, window, _| {
+                        // Dashes 2 on, 1.5 off, a hair wide, in the middle of the 7 pt grab.
+                        let x = b.origin.x + px((WAS_GRAB / 2.0).floor());
+                        let mut y = f32::from(b.origin.y);
+                        let end = f32::from(b.origin.y + b.size.height);
+                        while y < end {
+                            window.paint_quad(gpui::fill(gpui::Bounds::new(gpui::point(x, px(y)), gpui::size(px(theme::LINE_W), px(DASH.0.min(end - y)))), theme::ca(theme::WHITE, 0.5)));
+                            y += DASH.1;
+                        }
+                    }).size_full())
+                    .when(can, |d| d.cursor(gpui::CursorStyle::Arrow).on_mouse_down(MouseButton::Left, cx.listener(move |p, _: &MouseDownEvent, _, cx| { cx.stop_propagation(); p.set_param(&tid, &s2, &k2, w, cx) })))
+            }))
             .child(if segs.is_some() { div().flex_none().size(px(ROW_MARK)).into_any_element() } else { mark })
             .child(div().flex_1().min_w_0().whitespace_nowrap().overflow_hidden().text_ellipsis().text_color(theme::c(theme::FG_2)).child(name))
             .map(|d| match segs { Some(sg) => d.child(sg), None => d.child(div().flex_none().whitespace_nowrap().text_color(if held { theme::c(theme::ACCENT) } else { ink.unwrap_or(theme::c(theme::WHITE)) }).child(text)) });
