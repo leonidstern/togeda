@@ -231,6 +231,13 @@ fn paint_item(f: &Frame, l: &Layout, it: &Item, ox: f32, oy: f32, window: &mut W
             let focused = f.focus == Some((None, *i));
             let color = theme::TRACK[project::KEPT[*i % project::KEPT.len()] as usize];
             window.paint_quad(fill(bnd, theme::c(color)));
+            // Glued as clips one under another (Leo 2026-12-04, board pin 147: "glue this same as clips together"): the
+            // color runs over the row gap, and the faint dark split sits on the gap's first pixel, as the row line does.
+            if *i + 1 < f.scenes.len() {
+                let hair = line::hair(window);
+                window.paint_quad(fill(rb(R::new(r.x, r.y + r.h, r.w, GAP), ox, oy), theme::c(color)));
+                window.paint_quad(fill(rb(R::new(r.x, r.y + r.h, r.w, hair), ox, oy), Hsla { a: 0.35, ..theme::c(theme::LABEL) }));
+            }
             tri(window, r.x + ox + 5.0, r.y + oy + r.h / 2.0 - 3.0, 6.0, theme::c(theme::LABEL));
             let name = match f.scenes[*i].as_str() { "" => (i + 1).to_string(), n => n.to_string() };
             let name = fit(window, &name, theme::T_MICRO, r.w - 20.0);

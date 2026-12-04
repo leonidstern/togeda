@@ -971,8 +971,10 @@ impl BrowserPanel {
     /// list to that choice, a click on it again (or All) shows all.
     fn filter_column(&self, window: &mut Window, cx: &mut Context<Self>) -> gpui::AnyElement {
         let plugins = self.filterable(cx);
-        let label = |t: &'static str| div().px(theme::sp(1.)).pt(theme::sp(1.5)).pb(theme::sp(0.5)).text_size(px(theme::T_NANO)).text_color(theme::c(theme::FG_3)).child(t);
-        let mut col = div().id("filter-column").w(px(W_SIDEBAR)).flex_none().h_full().overflow_y_scroll().pb(theme::sp(1.)).px(theme::sp(0.5)).relative()
+        // Each heading is the list's head line's box, so "Kind" sits on the row of "Plug-ins 19" beside it (Leo 2026-12-04,
+        // board pin 148: "align it maybe same row").
+        let label = |t: &'static str| div().px(theme::sp(1.)).min_h(px(theme::H_CTL_SM)).flex().items_center().text_size(px(theme::T_NANO)).text_color(theme::c(theme::FG_3)).child(t);
+        let mut col = div().id("filter-column").w(px(W_SIDEBAR)).flex_none().h_full().overflow_y_scroll().pt(theme::sp(0.5)).pb(theme::sp(1.)) /* level with the list's head line and rows (pin 148) */.px(theme::sp(0.5)).relative()
             .child(div().absolute().top_0().bottom_0().right_0().child(crate::kit::line::edge(crate::kit::line::Side::Right)));
         for (w, word, opts) in self.column_groups(&plugins) {
             let now = self.filters.shown(w);
