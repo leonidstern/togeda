@@ -480,10 +480,11 @@ pub const OKLCH: &[(&str, &str, &str)] = &[
     ("sel-time", "oklch(83.70% 0.0557 224.6)", ""),
     ("insert", "oklch(78.43% 0.1122 224.2)", ""),
 ];
-// The app uses four sizes (Leo 2026-12-04, "text size a)"): 8 only for a name inside a drawn piano-roll note, 10
-// small words, 11 everything else, 13 titles and the big displays; Regular only (Leo 2026-12-04, "no bold":
-// emphasis is a color step). sm, title and display stay only for the web pages (listen, review, waitlist); the app
-// never reads them (ds-check).
+// The app uses four sizes (Leo 2026-12-04, "text size a)"): 8 for a name inside a drawn piano-roll note, the
+// strips' In/Out and the browser's lists and name rows (Leo 2026-12-04, board pin 140, "go t2"), 10 small words, 11
+// everything else, 13 titles and the big displays; Regular only (Leo 2026-12-04, "no bold": emphasis is a color
+// step). sm, title and display stay only for the web pages (listen, review, waitlist); the app never reads them
+// (ds-check).
 pub const T_NANO: f32 = 8.0;
 pub const T_MICRO: f32 = 10.0;
 pub const T_XS: f32 = 11.0;
