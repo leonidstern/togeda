@@ -69,7 +69,7 @@ pub(super) fn paint_picture(window: &mut Window, cx: &mut App, p: &PictureOv, v:
     }
     // Show and Lock, lit when on; the offset and the Sync box under them.
     let toggle = |window: &mut Window, cx: &mut App, k: pr::Part, s: &str, on: bool| if let Some(b) = at(k) {
-        boxed(window, cx, b, if on { hex(theme::ACCENT) } else { hex(theme::FILL_2_TWICE_SOLID) }, s, if on { hex(theme::WHITE) } else { hex(theme::FG) });
+        boxed(window, cx, b, if on { hex(theme::ACCENT) } else { hex(theme::FILL_2_TWICE_SOLID) }, s, if on { hex(theme::ON_ACCENT) } else { hex(theme::FG) });
     };
     toggle(window, cx, pr::Part::Show, "Show", p.show);
     toggle(window, cx, pr::Part::Lock, "Lock", p.lock);

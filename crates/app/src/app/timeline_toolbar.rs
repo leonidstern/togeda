@@ -408,7 +408,7 @@ impl Timeline {
             // The loop is the arrangement's: the Session View hides it but keeps its room, so the position doesn't jump on Tab.
             let mut lp = icon::seg("loop").when(session, |d| d.invisible());
             if fold < 4 { lp = lp.child(self.loop_field(Field::LoopStart, cx)); }
-            lp = lp.child(marked(commands::keys_said(icon::seg_button_said("loop-toggle", Icon::Loop, "Loop", self.looped.heard().then_some(theme::ACCENT), if self.looped.heard() { theme::WHITE } else { theme::FG }, "Loop On or Off (L)"), "Loop Playback"), "loop")
+            lp = lp.child(marked(commands::keys_said(icon::seg_button_said("loop-toggle", Icon::Loop, "Loop", self.looped.heard().then_some(theme::ACCENT), if self.looped.heard() { theme::ON_ACCENT } else { theme::FG }, "Loop On or Off (L)"), "Loop Playback"), "loop")
                 .on_click(cx.listener(|this, _, _, cx| { if this.midi_map_pick("loop", cx) { return; } this.loop_selection(cx) })));
             if fold < 4 { lp = lp.child(self.loop_field(Field::LoopLen, cx)); }
             centre = centre.child(lp);

@@ -685,7 +685,7 @@ fn paint(f: &Frame, b: Bounds<Pixels>, window: &mut Window, cx: &mut gpui::App) 
     let g = whole.within(f.view);
     let map = WarpMap::new(if f.warped { &f.wm } else { none }, wb, f.rate);
     let col = theme::c(f.color);
-    let ink = theme::c(theme::PAGE);
+    let ink = theme::c(theme::LABEL);
     // The ruler: bar numbers, then the clip in its color below (the web's look D), as the old Clip View drew it.
     quad(window, 0.0, 0.0, w, RULER, theme::c(theme::FILL_2));
     quad(window, 0.0, RULER - 1.0, w, 1.0, theme::c(theme::EDGE));

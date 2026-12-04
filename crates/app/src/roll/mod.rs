@@ -1258,7 +1258,7 @@ impl RollView {
             div().id(SharedString::from(id)).role(gpui::Role::Button).aria_label(SharedString::from(label.clone()))
                 .when(on, |d| d.aria_toggled(gpui::Toggled::True))
                 .flex().flex_none().items_center().gap(theme::sp(1.)).h(px(theme::H_CTL_XS)).px(theme::sp(1.5)).rounded(px(theme::R1))
-                .bg(theme::c(if on { theme::ACCENT } else { theme::FILL_3 })).text_color(theme::c(if on { theme::WHITE } else { theme::FG_2 }))
+                .bg(theme::c(if on { theme::ACCENT } else { theme::FILL_3 })).text_color(theme::c(if on { theme::ON_ACCENT } else { theme::FG_2 }))
                 .text_size(px(theme::T_XS)).hover(|s| s.opacity(0.9))
                 .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                 .child(label)

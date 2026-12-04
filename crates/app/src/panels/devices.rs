@@ -956,7 +956,7 @@ impl DevicePanel {
             let dots = inn(&p);
             div().id(SharedString::from(format!("fx-insert-{}", p.id))).role(gpui::Role::ListBoxOption).aria_label(SharedString::from(p.name.clone()))
                 .flex().items_center().gap(theme::sp(2.)).px(theme::sp(1.5)).py(theme::sp(0.5)).rounded(px(theme::R1)).text_size(px(theme::T_SM))
-                .hover(|s| s.bg(theme::c(theme::ACCENT)).text_color(theme::c(theme::WHITE)))
+                .hover(|s| s.bg(theme::c(theme::ACCENT)).text_color(theme::c(theme::ON_ACCENT)))
                 .on_click(cx.listener(move |this, _, _, cx| this.picked(&q, cx)))
                 .child(div().flex_1().min_w_0().flex().flex_col()
                     .child(p.name.clone())

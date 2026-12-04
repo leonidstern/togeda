@@ -388,7 +388,7 @@ fn pin_element(id: SharedString, n: Option<usize>, s: Spot, lit: bool, dot: bool
         .items_center()
         .justify_center()
         .bg(theme::c(if lit { theme::ACCENT } else { theme::FG }))
-        .text_color(theme::c(if lit { theme::WHITE } else { theme::PAGE }))
+        .text_color(theme::c(if lit { theme::ON_ACCENT } else { theme::LABEL }))
         .text_size(px(theme::T_XS))
         .font_weight(FontWeight::MEDIUM)
         .border_1()

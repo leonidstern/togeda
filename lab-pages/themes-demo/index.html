@@ -1,0 +1,52 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Togeda themes, real app</title>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500&display=swap" rel="stylesheet">
+<style>
+:root{--bg:#141416;--tx:rgba(255,255,255,.88);--tx2:rgba(255,255,255,.6);--tx3:rgba(255,255,255,.36);--acc:#0a84ff}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--tx);font:13px/1.45 Inter,system-ui,sans-serif}
+main{max-width:1500px;margin:0 auto;padding:28px 16px 80px}
+h1{font-size:22px;font-weight:500;margin:0 0 6px}
+h2{font-size:15px;font-weight:500;margin:0}
+p{color:var(--tx2);margin:4px 0;max-width:860px}
+b{font-weight:500;color:var(--tx)}
+nav{position:sticky;top:0;background:var(--bg);padding:10px 0;display:flex;gap:4px;flex-wrap:wrap;z-index:2}
+nav button{font:inherit;height:24px;padding:0 10px;border:0;border-radius:2px;background:rgba(255,255,255,.12);color:var(--tx);cursor:default}
+nav button.on{background:var(--acc);color:#fff}
+nav .sp{width:12px}
+.th{margin-top:30px}
+.th .head{display:flex;gap:8px;align-items:baseline}
+.th .n{color:var(--tx3);font-weight:500}
+.grid{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:8px}
+.grid figure{margin:0}
+.grid img{width:100%;display:block;border-radius:2px}
+.grid figcaption{font-size:11px;color:var(--tx3);margin-top:2px}
+.one .grid{grid-template-columns:1fr}
+@media(max-width:800px){.grid{grid-template-columns:1fr}}
+</style>
+</head>
+<body>
+<main>
+<h1>Themes in the real app</h1>
+<p>Built: <b>Togeda › Settings › General › Theme</b>, a setting of this Mac. Each theme is a few seeds in design/tokens.json, and every color is derived from them. These are the app's own offscreen pictures of the Night Drive project, nothing mocked. The pictures say "The audio engine didn't start" only because they're drawn with no engine.</p>
+<p>The numbers match the themes page. Pin what you'd change, which to keep, and which to drop.</p>
+<nav id="nav"></nav>
+<div id="all"></div>
+</main>
+<script>
+const T=[['graphite','T1','Graphite','Today, unchanged.'],['deep','T2','Deep','Darker for dim rooms, the steps a bit stronger, track colors a bit dimmer.'],['mid-grey','T3','Mid Grey','A lighter grey like Live\'s and Pro Tools\'.'],['daylight','T4','Daylight','Light: black ink, a light well, dark waveforms on the track colors.'],['ink-blue','T5','Ink Blue','A cool blue neutral, a film mixing room.'],['high-contrast','T6','High Contrast','Black page, words at full strength, fills twice as strong, brighter tracks.'],['night','T7','Night Session','Everything low for a dark room watching picture: greyer track colors, dim words; signals stay bright.'],['mint','T8','Graphite Mint','Graphite with a mint accent.']];
+const S=[['arrangement','Arrangement View, the Bass clip open in the Clip View'],['piano-roll','The piano roll'],['session-view','Session View, the mixer'],['card-auto','A plug-in card']];
+let only=null;
+function draw(){
+  document.getElementById('nav').innerHTML=`<button class="${only?'':'on'}" data-k="">All</button><span class="sp"></span>`+T.map(t=>`<button class="${only==t[0]?'on':''}" data-k="${t[0]}">${t[1]} ${t[2]}</button>`).join('');
+  document.getElementById('all').innerHTML=T.filter(t=>!only||t[0]==only).map(t=>`<section class="th ${only?'one':''}" id="${t[0]}"><div class="head"><span class="n">${t[1]}</span><h2>${t[2]}</h2></div><p>${t[3]}</p><div class="grid">${S.map(s=>`<figure><img loading="lazy" src="img/${t[0]}-${s[0]}.webp" alt="${t[2]}: ${s[1]}"><figcaption>${s[1]}</figcaption></figure>`).join('')}</div></section>`).join('');
+}
+document.getElementById('nav').addEventListener('click',e=>{const b=e.target.closest('button');if(!b)return;only=b.dataset.k||null;draw();scrollTo(0,0)});
+draw();
+</script>
+</body>
+</html>

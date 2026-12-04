@@ -348,7 +348,7 @@ fn note(f: &Frame, n: &Note, ghost: bool, window: &mut Window, cx: &mut App, ox:
     // A value being dragged in a lane shows on its note, so stacked chord notes say which is which (pick 5).
     let words = match &f.held { Some((id, v)) if *id == n.id => v.clone(), _ => note_name(n.p) };
     if let Some(sz) = editor_core::roll::layout::note_name_size(g.row, x1 - x0, &[theme::T_MICRO, theme::T_NANO]) {
-        let ink = theme::c(theme::PAGE);
+        let ink = theme::c(theme::LABEL);
         label(window, cx, ox, oy, &words, x0.max(g.kw()) + 3.0, y, g.row, sz, ink, TextAlign::Left);
     } else if f.held.as_ref().is_some_and(|(id, _)| *id == n.id) {
         // Too small for words inside: over it.

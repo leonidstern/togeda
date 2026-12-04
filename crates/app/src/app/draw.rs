@@ -780,7 +780,7 @@ fn paint_launcher(l: &LauncherOv, tracks: &[project::Track], rows: &crate::rows:
                     Some((_, state, phase)) => {
                         let color = hex(tracks[i].color);
                         window.paint_quad(quad(cell, Corners::all(px(theme::R2)), color, Edges::default(), transparent_black(), BorderStyle::default()));
-                        let ink = hex(theme::PAGE); // every track color takes the page's dark text (design/tokens.json)
+                        let ink = hex(theme::LABEL); // every track color takes the page's dark text (design/tokens.json)
                         let blink = LAUNCH.get().is_some_and(|t| t.elapsed().as_millis() / 250 % 2 == 0);
                         let lit = *state == 1 || ((*state == 2 || *state == 3) && blink);
                         tri(window, x + 6.0, y + 2.0 + CELL_H / 2.0 - 4.0, 8.0, if lit { hex(theme::LEVEL) } else { ink });
@@ -834,10 +834,10 @@ fn paint_sections(window: &mut Window, cx: &mut App, secs: &[super::SectionOv], 
     for (i, m) in secs.iter().enumerate() {
         let p = crate::sections::pill(i, &m.name, m.lock, x_of(m.beat).round(), |t| text_width(window, t, sz));
         if p.x <= ax + aw && p.x + p.w >= ax {
-            let (bg, ink) = match m.color { Some(c) => (hex(c), theme::PAGE), None => (hex(theme::FILL_2_TWICE_SOLID), theme::FG) };
+            let (bg, ink) = match m.color { Some(c) => (hex(c), theme::LABEL), None => (hex(theme::FILL_2_TWICE_SOLID), theme::FG) };
             window.paint_quad(quad(rect(p.x + 1.0, oy + 2.0, p.w, 14.0), Corners::all(px(theme::R2)), bg, Edges::default(), transparent_black(), BorderStyle::default()));
-            let soft = if m.color.is_some() { theme::ca(theme::PAGE, 0.7) } else { hex(theme::FG_2) };
-            if p.lock { padlock(window, p.x + 7.0, oy + 5.0, if m.color.is_some() { hex(theme::PAGE) } else { hex(theme::FG_2) }); }
+            let soft = if m.color.is_some() { theme::ca(theme::LABEL, 0.7) } else { hex(theme::FG_2) };
+            if p.lock { padlock(window, p.x + 7.0, oy + 5.0, if m.color.is_some() { hex(theme::LABEL) } else { hex(theme::FG_2) }); }
             text(window, cx, &p.num, p.x + 7.0 + p.lock_w, oy + 2.0, sz, soft);
             text(window, cx, &p.name, p.x + 7.0 + p.lock_w + p.num_w, oy + 2.0, sz, hex(ink));
         }
@@ -1046,7 +1046,7 @@ fn paint_clip(
     }
     window.with_content_mask(Some(ContentMask { bounds: clip }), |window| {
         // One label color on every track color (Leo 2026-12-01: the colors that needed white text are retired).
-        let ink = if dim && !folded { theme::FG } else { theme::PAGE };
+        let ink = if dim && !folded { theme::FG } else { theme::LABEL };
         // Clip names small and quiet (Leo 2026-12-02, N3e on the lab: 10 px at 45 %), so the waveform leads; the open
         // clip's in its color on the dark bar.
         let (name_ink, name_a) = if open { (theme::Col::solid(color), 0.9) } else { (ink, 0.45) };
@@ -1107,7 +1107,7 @@ fn paint_clip(
             let nh = if rows > 1.0 && rh >= 3.0 { rh - 1.0 } else { rh.max(0.5) };
             // Notes in the waveform's ink, dark on the track color, so audio and MIDI clips read alike (Leo 2026-12-03, "and black
             // midi notes on arrangement maybe?"; was white, M2d).
-            let bright = if dim { Hsla { a: 0.4, ..hex(theme::PAGE) } } else { dark };
+            let bright = if dim { Hsla { a: 0.4, ..hex(theme::LABEL) } } else { dark };
             for &(p, s, l) in c.notes.iter() {
                 // Both ends in f64, kept near the screen before they become f32 (deep in, a note can be huge).
                 let n0 = x_at(s);
@@ -1261,7 +1261,7 @@ fn paint_fades(window: &mut Window, edge: (f32, f32), seen: (f32, f32), top: f32
             for (i, p) in pts.iter().enumerate() { if i == 0 { shade.move_to(*p) } else { shade.line_to(*p) } }
             shade.line_to(point(px(if rising { a } else { b }), px(top)));
             shade.close();
-            if let Ok(p) = shade.build() { window.paint_path(p, Hsla { a: 0.45, ..hex(theme::PAGE) }); }
+            if let Ok(p) = shade.build() { window.paint_path(p, Hsla { a: 0.45, ..hex(theme::LABEL) }); }
             // No curve line over it (Leo 2026-12-02, "white line, maybe without it?", then "show f3 b"): the shading is
             // the fade's shape.
         }

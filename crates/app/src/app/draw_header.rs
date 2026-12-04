@@ -59,7 +59,7 @@ fn value_box(window: &mut Window, cx: &mut App, r: (f32, f32, f32, f32), s: &str
 fn number_and_solo(window: &mut Window, cx: &mut App, ox: f32, y: f32, label: &str, on: bool, solo: bool, safe: bool, arm: Option<bool>) {
     let m = at(ox, y, hd::MUTE);
     boxed(window, m, hex(if on { theme::WARNING } else { theme::FILL_2 }));
-    centered(window, cx, label, m, T_XS, hex(if on { theme::PAGE } else { theme::FG_3 }), true);
+    centered(window, cx, label, m, T_XS, hex(if on { theme::LABEL } else { theme::FG_3 }), true);
     let s = at(ox, y, hd::SOLO);
     boxed(window, s, hex(if solo { theme::ACCENT } else { theme::FILL_3 }));
     if safe { framed(window, s, hex(if solo { theme::FG } else { theme::FG_2 })); }

@@ -59,7 +59,7 @@ pub(crate) fn tone_colors(t: Tone) -> (theme::Col, theme::Col) {
     match t {
         Tone::Plain => (theme::FILL_3, theme::FG),
         Tone::Lit => (theme::FILL_4, theme::WHITE),
-        Tone::Main => (theme::ACCENT, theme::WHITE),
+        Tone::Main => (theme::ACCENT, theme::ON_ACCENT),
         Tone::Danger => (theme::FILL_3, theme::DANGER),
     }
 }

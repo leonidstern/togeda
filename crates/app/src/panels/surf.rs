@@ -448,7 +448,7 @@ impl DevicePanel {
                     let it = item.clone();
                     div().id(("surf-item", n)).flex().items_center().gap(theme::sp(1.5)).px(theme::sp(1.)).py(theme::sp(0.5)).rounded(px(theme::R1)).text_size(px(theme::T_XS))
                         .when(is_was, |d| d.mb(theme::sp(1.)).border_b_1().border_color(theme::c(theme::EDGE)))
-                        .when(on, |d| d.bg(theme::c(theme::ACCENT)).text_color(theme::c(theme::WHITE)))
+                        .when(on, |d| d.bg(theme::c(theme::ACCENT)).text_color(theme::c(theme::ON_ACCENT)))
                         .when(!on, |d| d.hover(|st| st.bg(theme::ca(theme::WHITE, 0.06))))
                         .on_click(move |_, _, cx| { let (it, t2, k2) = (it.clone(), t2.clone(), k2.clone()); let _ = this.update(cx, |p, cx| if let Some((t, s)) = p.slot_of(&t2, &k2, cx) { p.surf_play(&t, &s, it, cx) }); })
                         .child(div().flex_1().min_w_0().child(name)

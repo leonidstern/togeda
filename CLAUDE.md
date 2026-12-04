@@ -257,6 +257,12 @@ follow, add one line here in the same PR.
   design/tokens.json is `oklch(L% C H)` (design/oklch.mjs makes the same hexes for theme.css/theme.rs); the Mac app's
   windows are Display P3 (`theme::p3_window`), colors converted exactly, picture frames in P3; only Level, Danger and
   Fade lime are wide (`{oklch, p3}`). Not taken: warning/accent in P3 (4), track colors in P3 (5), rounded OKLCH (6).
+- Themes (Leo 2026-12-04, "just build a theme thing and then show me real results as demos", after the themes page): a
+  theme is seeds in design/tokens.json `themes` (mode, neutral hue and tint, page/float/well lightness, fill steps, text
+  strengths, accent, selected time, track lightness/chroma); tokens.mjs derives every color token and the kept track colors
+  per theme into theme.rs (`THEMES`, `Col::at` ids, `Col::now`, `track_now`), the first being today's tokens. A setting of
+  this Mac (prefs `theme`, Togeda Settings › General › Theme; `TOGEDA_THEME` and shots/guide-shots `--theme` first); web
+  pages keep the first. Words on track colors are `LABEL`, words on the accent `ON_ACCENT` (never PAGE or WHITE).
 - Compact controls as in Live (Leo 2026-12-03, "shrink inputs like live", Live size on the card): fields, buttons,
   pickers and segments are 20 px (ctl; ctl-sm 16, ctl-xs 14) with 11 px words (small ones 10), set in design/tokens.json;
   the Clip View's labels and units match them.

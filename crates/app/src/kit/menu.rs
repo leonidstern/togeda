@@ -276,7 +276,7 @@ impl RenderOnce for Menu {
                         .h(px(super::seg::SEG_ITEM))
                         .px(px(8.))
                         .rounded(px(theme::R1))
-                        .when(shown == Some(i), |d| d.bg(theme::c(theme::ACCENT)).text_color(theme::c(theme::WHITE)))
+                        .when(shown == Some(i), |d| d.bg(theme::c(theme::ACCENT)).text_color(theme::c(theme::ON_ACCENT)))
                         .on_hover({ let o = o.clone(); move |over, _, cx| if *over { want_sub(&o, Some(i), cx) } })
                         .child(div().w(px(12.)))
                         .child(div().flex_1().child(label))
@@ -307,7 +307,7 @@ impl RenderOnce for Menu {
                         .rounded(px(theme::R1))
                         .when(disabled, |d| d.opacity(0.4))
                         .when(!disabled, |d| {
-                            d.hover(|s| s.bg(theme::c(theme::ACCENT)).text_color(theme::c(theme::WHITE)))
+                            d.hover(|s| s.bg(theme::c(theme::ACCENT)).text_color(theme::c(theme::ON_ACCENT)))
                                 .on_click(move |_, w, cx| {
                                     act(w, cx);
                                     if let Some(f) = &close { f(w, cx) }

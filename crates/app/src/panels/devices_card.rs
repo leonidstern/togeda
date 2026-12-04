@@ -46,7 +46,7 @@ pub fn tiny_said(id: impl Into<SharedString>, label: &str, lit: bool, disabled: 
     crate::info::tip(div().id(gpui::ElementId::Name(id.into())), words).role(gpui::Role::Button).aria_label(SharedString::from(label.to_string()))
         .flex().flex_none().items_center().h(px(theme::H_CTL_XS)).px(theme::sp(1.5)).rounded(px(theme::R1))
         .text_size(px(theme::T_XS)).line_height(px(theme::T_XS))
-        .bg(theme::c(if lit { theme::ACCENT } else { theme::FILL_3 })).text_color(theme::c(if lit { theme::WHITE } else { theme::FG }))
+        .bg(theme::c(if lit { theme::ACCENT } else { theme::FILL_3 })).text_color(theme::c(if lit { theme::ON_ACCENT } else { theme::FG }))
         .when(disabled, |d| d.opacity(0.4))
         .child(label.to_string())
 }
@@ -174,7 +174,7 @@ impl DevicePanel {
             cell.child(crate::info::tip(div().id(SharedString::from(format!("fx-knob-{}-{}", key, k.i))), format!("{}: {}. Click to switch it.", k.name, if on { "on" } else { "off" })).role(gpui::Role::Switch)
                 .aria_label(SharedString::from(k.name.clone())).aria_toggled(if on { gpui::Toggled::True } else { gpui::Toggled::False })
                 .min_h(theme::sp(4.)).max_w_full().px(theme::sp(1.5)).py(theme::sp(0.5)).border_1().text_size(px(theme::T_MICRO)).line_height(px(11.0)).text_center() // ds-ok: the web's own leading and offsets here
-                .map(|d| if on { d.bg(theme::c(theme::ACCENT)).border_color(theme::c(theme::ACCENT)).text_color(theme::c(theme::WHITE)) } else { d.bg(theme::c(theme::FILL_3)).border_color(crate::kit::groove::clear()).text_color(theme::c(theme::FG)) }).rounded(px(theme::R1)) // P-b: off on fill-3, no frame
+                .map(|d| if on { d.bg(theme::c(theme::ACCENT)).border_color(theme::c(theme::ACCENT)).text_color(theme::c(theme::ON_ACCENT)) } else { d.bg(theme::c(theme::FILL_3)).border_color(crate::kit::groove::clear()).text_color(theme::c(theme::FG)) }).rounded(px(theme::R1)) // P-b: off on fill-3, no frame
                 .when(!running, |d| d.opacity(0.6))
                 .child(if text.is_empty() { if on { "On".to_string() } else { "Off".to_string() } } else { text.clone() })
                 .when(running || mapping, |d| d.on_mouse_down(MouseButton::Left, cx.listener(move |p, ev: &MouseDownEvent, _, cx| {
@@ -207,7 +207,7 @@ impl DevicePanel {
         };
         // Which macro turns it, as Live's badge.
         let cell = cell.children(macro_.map(|(n, lit)| div().absolute().top(px(15.0)).right(px(-4.0)).px(theme::sp(0.5)).text_size(px(theme::T_MICRO)).line_height(px(12.0)) // ds-ok: the web's own leading and offsets here
-            .bg(theme::c(if lit { theme::ACCENT } else { theme::FILL_3 })).text_color(theme::c(if lit { theme::WHITE } else { theme::FG_2 })).child(format!("M{}", n + 1))));
+            .bg(theme::c(if lit { theme::ACCENT } else { theme::FILL_3 })).text_color(theme::c(if lit { theme::ON_ACCENT } else { theme::FG_2 })).child(format!("M{}", n + 1))));
         // MIDI Map Mode (Live's): a running plug-in's knobs tinted, the picked one outlined, a mapped one's words over its value.
         let midi = (running && !k.id.is_empty()).then(|| crate::midimap_link::marks(cx).and_then(|m| m.of(&editor_core::midimap_targets::param_key(&t.id, key, &k.id)).map(|(p, w)| (p, w.map(str::to_string))))).flatten();
         let cell = match midi {

@@ -239,10 +239,13 @@ fn none(_: &mut Prep) -> Result<()> { Ok(()) }
 pub fn guide_shots() -> Result<()> {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let (mut out, mut only, mut full, mut list, mut lab, mut roll) = (PathBuf::from("docs/guide/images"), None::<Vec<String>>, false, false, false, false);
+    if let Ok(t) = std::env::var("TOGEDA_THEME") { crate::kit::theme::set_theme(&t); }
     let mut it = args.iter();
     while let Some(a) = it.next() {
         match a.as_str() {
             "--out" => out = it.next().map(PathBuf::from).unwrap_or(out),
+            // Pictures in a theme (design/tokens.json `themes`).
+            "--theme" => crate::kit::theme::set_theme(it.next().map_or("", String::as_str)),
             "--only" => only = it.next().map(|s| s.split(',').map(str::to_string).collect()),
             "--full" => full = true,
             "--list" => list = true,

@@ -151,10 +151,10 @@ fn paint_item(f: &Frame, l: &Layout, it: &Item, ox: f32, oy: f32, window: &mut W
             let focused = f.focus == Some((None, *i));
             let color = theme::TRACK[project::KEPT[*i % project::KEPT.len()] as usize];
             window.paint_quad(gpui::quad(bnd, gpui::Corners::all(px(theme::R1)), theme::c(color), gpui::Edges::default(), gpui::transparent_black(), gpui::BorderStyle::Solid));
-            tri(window, r.x + ox + 5.0, r.y + oy + r.h / 2.0 - 3.5, 7.0, theme::c(theme::PAGE));
+            tri(window, r.x + ox + 5.0, r.y + oy + r.h / 2.0 - 3.5, 7.0, theme::c(theme::LABEL));
             let name = match f.scenes[*i].as_str() { "" => (i + 1).to_string(), n => n.to_string() };
             let name = fit(window, &name, theme::T_MICRO, false, r.w - 20.0);
-            toggle::text(window, cx, &name, r.x + ox + 15.0, r.y + oy + (r.h - theme::T_MICRO - 4.0) / 2.0, theme::T_MICRO, Hsla { a: 0.45, ..theme::c(theme::PAGE) }, TextAlign::Left, false);
+            toggle::text(window, cx, &name, r.x + ox + 15.0, r.y + oy + (r.h - theme::T_MICRO - 4.0) / 2.0, theme::T_MICRO, Hsla { a: 0.45, ..theme::c(theme::LABEL) }, TextAlign::Left, false);
             if focused { window.paint_quad(gpui::quad(bnd, gpui::Corners::all(px(theme::R1)), gpui::transparent_black(), gpui::Edges::all(px(theme::RING_W)), theme::c(theme::ACCENT), gpui::BorderStyle::Solid)); }
         }
         Hit::AddScene => {
@@ -199,7 +199,7 @@ fn paint_slot(f: &Frame, c: usize, scene: Option<usize>, r: R, ox: f32, oy: f32,
     // A clip is a bar in its track's color with its name small and quiet, as the timeline's clip names (Leo
     // 2026-12-02, S5c on the lab); the launch triangle lights green while it plays and blinks while it waits.
     window.paint_quad(gpui::quad(bnd, gpui::Corners::all(px(theme::R1)), theme::c(col.color), gpui::Edges::default(), gpui::transparent_black(), gpui::BorderStyle::Solid));
-    let ink = theme::PAGE; // every track color takes the page's dark text (design/tokens.json)
+    let ink = theme::LABEL; // every track color takes the page's dark text (design/tokens.json)
     let ts = f.play.get(&c).cloned().unwrap_or_default();
     let mine = ts.playing.as_deref() == Some(k.id.as_str());
     let waiting = ts.pending.as_deref() == Some(k.id.as_str());
