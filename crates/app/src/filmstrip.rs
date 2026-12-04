@@ -20,8 +20,11 @@ pub type Ask = (Key, f64);
 
 #[derive(Default)]
 struct State {
-    made: HashMap<Key, (Arc<RenderImage>, u64)>,
+    /// Made pictures: the picture, when it was last drawn, and the tolerance it was made with.
+    made: HashMap<Key, (Arc<RenderImage>, u64, f64)>,
     pixels: u64,
+    /// The keep's size in pixels (KEEP_PIXELS; smaller in tests).
+    keep: u64,
     /// What the strip shows, middle first, then what it may show next: the reader takes the first not made.
     shown: Vec<Ask>,
     ahead: Vec<Ask>,
@@ -33,19 +36,26 @@ struct State {
     count: u64,
     /// How many pictures were made in all (tests).
     made_all: u64,
-    /// A frame the reader can't make (past the end, a decode error): asked again only after a while.
+    /// A frame the reader can't make (past the end, a decode error): asked again only after a while (`thumb` lets it
+    /// go and wakes the reader).
     failed: HashMap<Key, u64>,
+    /// What was read ahead since the last ask: made once, not again when the keep let it go (a read ahead larger than
+    /// the keep would otherwise go round for ever).
+    read_ahead: std::collections::HashSet<Key>,
     /// Pictures let go: the window drops them from the GPU's atlas (`take_gone`).
     gone: Vec<Arc<RenderImage>>,
 }
 
 impl State {
-    fn wants(&self, k: &Key) -> bool {
-        !self.made.contains_key(k) && self.making != Some(*k) && !self.failed.get(k).is_some_and(|t| self.tick - t < 2000)
+    /// A picture to make: not made (or made with a wider tolerance than asked now: a zoom in asks closer), not being
+    /// made, not failed a moment ago.
+    fn wants(&self, (k, tol): &Ask) -> bool {
+        !self.made.get(k).is_some_and(|m| m.2 <= tol + 1e-9) && self.making != Some(*k) && !self.failed.contains_key(k)
     }
-    /// The next picture to make: the first shown one not made, else the first of the rest.
+    /// The next picture to make: the first shown one not made, else the first of the rest not read ahead yet.
     fn next(&self) -> Option<Ask> {
-        self.shown.iter().chain(self.ahead.iter()).find(|(k, _)| self.wants(k)).copied()
+        self.shown.iter().find(|a| self.wants(a))
+            .or_else(|| self.ahead.iter().find(|a| self.wants(a) && !self.read_ahead.contains(&a.0))).copied()
     }
 }
 
@@ -56,11 +66,13 @@ pub struct Filmstrip {
 }
 
 const KEEP_PIXELS: u64 = 16_000_000;
+/// Draws and pictures made before a failed picture is tried again.
+const RETRY_TICKS: u64 = 2000;
 
 impl Filmstrip {
     pub fn new(mut source: Box<dyn FrameSource>) -> Self {
         let info = source.info().clone();
-        let state: Arc<(Mutex<State>, Condvar)> = Arc::default();
+        let state: Arc<(Mutex<State>, Condvar)> = Arc::new((Mutex::new(State { keep: KEEP_PIXELS, ..Default::default() }), Condvar::new()));
         let st = state.clone();
         let fps = info.fps.max(1.0);
         let last = (info.frames() - 1).max(0);
@@ -89,13 +101,12 @@ impl Filmstrip {
             let tick = s.tick;
             match made {
                 Some(img) => {
-                    if s.shown.iter().any(|(k, _)| *k == key) { s.count += 1; }
+                    if s.shown.iter().any(|(k, _)| *k == key) { s.count += 1; } else { s.read_ahead.insert(key); }
                     s.made_all += 1;
-                    s.pixels += w as u64 * h as u64;
-                    s.made.insert(key, (img, tick));
-                    while s.pixels > KEEP_PIXELS && s.made.len() > 1 {
+                    if let Some(old) = s.made.insert(key, (img, tick, tol)) { s.gone.push(old.0); } else { s.pixels += w as u64 * h as u64; }
+                    while s.pixels > s.keep && s.made.len() > 1 {
                         let Some(old) = s.made.iter().min_by_key(|(_, v)| v.1).map(|(k, _)| *k) else { break };
-                        if let Some((img, _)) = s.made.remove(&old) { s.gone.push(img); }
+                        if let Some((img, _, _)) = s.made.remove(&old) { s.gone.push(img); }
                         s.pixels = s.pixels.saturating_sub(old.1 as u64 * old.2 as u64);
                     }
                 }
@@ -106,6 +117,8 @@ impl Filmstrip {
     }
 
     pub fn fps(&self) -> f64 { self.fps }
+    #[cfg(test)]
+    fn set_keep(&self, pixels: u64) { self.state.0.lock().unwrap().keep = pixels; }
     pub fn frames(&self) -> i64 { self.frames }
     /// A frame as the strip keys it (inside the video).
     pub fn key(&self, frame: i64, w: u32, h: u32) -> Key { (frame.clamp(0, (self.frames - 1).max(0)), w.max(1), h.max(1)) }
@@ -116,13 +129,21 @@ impl Filmstrip {
         let mut s = m.lock().unwrap();
         s.shown = shown;
         s.ahead = ahead;
+        s.read_ahead.clear();
         cv.notify_one();
     }
     /// The picture of a key, if made (and it counts as just drawn).
     pub fn thumb(&self, key: Key) -> Option<Arc<RenderImage>> {
-        let mut s = self.state.0.lock().unwrap();
+        let (m, cv) = &*self.state;
+        let mut s = m.lock().unwrap();
         s.tick += 1;
         let tick = s.tick;
+        // A picture that failed a while ago may be tried again: let it go and wake the reader for it.
+        if !s.failed.is_empty() {
+            let n = s.failed.len();
+            s.failed.retain(|_, t| tick - *t < RETRY_TICKS);
+            if s.failed.len() < n { cv.notify_one(); }
+        }
         s.made.get_mut(&key).map(|v| { v.1 = tick; v.0.clone() })
     }
     /// The made picture of the same size nearest to `key`'s frame, at most `within` frames away: what a tile shows
@@ -178,12 +199,17 @@ mod tests {
     use super::*;
 
     /// A decoder that takes 5 ms a frame, as a real one takes tens: asks made a moment apart land before it's done.
-    struct Slow(togeda_video::FakeSource);
+    struct Slow(togeda_video::FakeSource, Arc<Mutex<Vec<f64>>>);
+    fn slow(frames: i64) -> (Slow, Arc<Mutex<Vec<f64>>>) {
+        let order = Arc::<Mutex<Vec<f64>>>::default();
+        (Slow(togeda_video::FakeSource::new(64, 36, 24.0, frames), order.clone()), order)
+    }
     impl FrameSource for Slow {
         fn open(_: &std::path::Path) -> togeda_video::Result<Self> { unreachable!() }
         fn info(&self) -> &togeda_video::Info { self.0.info() }
         fn seek(&mut self, t: f64) -> togeda_video::Result<()> { self.0.seek(t) }
         fn frame_at(&mut self, t: f64) -> togeda_video::Result<togeda_video::Frame> {
+            self.1.lock().unwrap().push(t);
             std::thread::sleep(std::time::Duration::from_millis(5));
             self.0.frame_at(t)
         }
@@ -209,7 +235,7 @@ mod tests {
 
     #[test]
     fn a_new_ask_drops_the_tiles_no_longer_shown() {
-        let s = Filmstrip::new(Box::new(Slow(togeda_video::FakeSource::new(64, 36, 24.0, 2000))));
+        let s = Filmstrip::new(Box::new(slow(2000).0));
         // A zoom asks for 40 tiles, the next one for 4 others at once: the 40 are forgotten, not made first.
         s.ask((0..40).map(|i| (s.key(i * 40, 32, 18), 0.0)).collect(), vec![]);
         let now: Vec<Ask> = (0..4).map(|i| (s.key(1001 + i, 32, 18), 0.0)).collect();
@@ -221,12 +247,15 @@ mod tests {
 
     #[test]
     fn shown_tiles_come_before_reading_ahead_and_ahead_follows_when_idle() {
-        let s = Filmstrip::new(Box::new(Slow(togeda_video::FakeSource::new(64, 36, 24.0, 2000))));
+        let (src, order) = slow(2000);
+        let s = Filmstrip::new(Box::new(src));
         let ahead: Vec<Ask> = (0..8).map(|i| (s.key(i, 32, 18), 0.0)).collect();
         s.ask(vec![(s.key(900, 32, 18), 0.0)], ahead.clone());
         settle(&s);
         assert!(s.thumb(s.key(900, 32, 18)).is_some());
-        assert!(s.made_all() <= 2, "the shown tile came first: {} made", s.made_all());
+        let first = (900.0 + 0.5) / 24.0;
+        let pos = order.lock().unwrap().iter().position(|t| (t - first).abs() < 1e-9);
+        assert!(pos.is_some_and(|p| p <= 1), "the shown tile came first (or second, behind one already started): {:?}", order.lock().unwrap());
         let t0 = std::time::Instant::now();
         while s.made_all() < 9 && t0.elapsed().as_secs() < 5 { std::thread::sleep(std::time::Duration::from_millis(5)); }
         assert!(ahead.iter().all(|(k, _)| s.thumb(*k).is_some()), "read ahead once the shown ones are made");
@@ -240,5 +269,66 @@ mod tests {
         assert!(s.nearby(s.key(110, 32, 18), 12).is_some(), "the picture 10 frames away stands in");
         assert!(s.nearby(s.key(130, 32, 18), 12).is_none(), "too far: grey");
         assert!(s.nearby(s.key(42, 32, 18), 12).is_none(), "another size isn't borrowed");
+    }
+}
+
+#[cfg(test)]
+mod more_tests {
+    use super::*;
+
+    /// A decoder whose first try at each frame fails.
+    struct Flaky(togeda_video::FakeSource, std::collections::HashSet<i64>);
+    impl FrameSource for Flaky {
+        fn open(_: &std::path::Path) -> togeda_video::Result<Self> { unreachable!() }
+        fn info(&self) -> &togeda_video::Info { self.0.info() }
+        fn seek(&mut self, t: f64) -> togeda_video::Result<()> { self.0.seek(t) }
+        fn frame_at(&mut self, t: f64) -> togeda_video::Result<togeda_video::Frame> {
+            let f = (t * 24.0) as i64;
+            if self.1.insert(f) { return Err(togeda_video::Error::Decode("first try".into())); }
+            self.0.frame_at(t)
+        }
+    }
+
+    fn wait(mut done: impl FnMut() -> bool) -> bool {
+        let t0 = std::time::Instant::now();
+        while !done() { if t0.elapsed().as_secs() >= 5 { return false; } std::thread::sleep(std::time::Duration::from_millis(2)); }
+        true
+    }
+
+    #[test]
+    fn a_failed_picture_is_tried_again_after_a_while_without_a_new_ask() {
+        let s = Filmstrip::new(Box::new(Flaky(togeda_video::FakeSource::new(64, 36, 24.0, 48), Default::default())));
+        let k = s.key(10, 32, 18);
+        s.ask(vec![(k, 0.0)], vec![]);
+        assert!(wait(|| !s.busy()), "the failure is noted");
+        // Only drawing goes on (the view is unchanged, so nothing asks again): a tile drawn frame after frame.
+        let t0 = std::time::Instant::now();
+        while s.thumb(k).is_none() && t0.elapsed().as_secs() < 5 { std::thread::yield_now(); }
+        assert!(s.thumb(k).is_some(), "made on the second try");
+    }
+
+    #[test]
+    fn a_read_ahead_larger_than_the_keep_is_made_once() {
+        let s = Filmstrip::new(Box::new(togeda_video::FakeSource::new(64, 36, 24.0, 2000)));
+        // A keep of four pictures: twelve read ahead can't all stay.
+        s.set_keep(4 * 32 * 18);
+        let ahead: Vec<Ask> = (0..12).map(|i| (s.key(i * 10, 32, 18), 0.0)).collect();
+        s.ask(vec![], ahead);
+        assert!(wait(|| s.made_all() >= 12));
+        std::thread::sleep(std::time::Duration::from_millis(100));
+        assert_eq!(s.made_all(), 12, "not made again after the keep let them go");
+    }
+
+    #[test]
+    fn a_picture_made_for_a_wider_tile_is_made_again_when_asked_closer() {
+        let s = Filmstrip::new(Box::new(togeda_video::FakeSource::new(64, 36, 24.0, 200)));
+        let k = s.key(100, 32, 18);
+        s.ask(vec![(k, 2.0)], vec![]);
+        assert!(wait(|| s.made_all() == 1));
+        s.ask(vec![(k, 2.0)], vec![]);
+        std::thread::sleep(std::time::Duration::from_millis(30));
+        assert_eq!(s.made_all(), 1, "the same tolerance reuses it");
+        s.ask(vec![(k, 0.1)], vec![]);
+        assert!(wait(|| s.made_all() == 2), "a closer ask makes it again");
     }
 }

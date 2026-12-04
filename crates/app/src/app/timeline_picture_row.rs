@@ -58,7 +58,7 @@ pub struct StripState {
     gone: Vec<Arc<RenderImage>>,
     /// The strip's count of made pictures when the overlay last read it: one made since needs another frame.
     seen: std::cell::Cell<u64>,
-    /// What the strip last asked the reader for (a hash of the view, the tiles' size and the zooms ahead): asked
+    /// What the strip last asked the reader for (a hash of the reader, the view, the tiles' size and frames): asked
     /// again only when it changes, not every frame.
     asked: std::cell::Cell<u64>,
 }
@@ -182,7 +182,10 @@ impl Timeline {
                 let mut h = std::collections::hash_map::DefaultHasher::new();
                 {
                     use std::hash::{Hash, Hasher};
-                    (self.view.x_beats.to_bits(), self.view.ppb.to_bits(), lx.to_bits(), right.to_bits(), dw, dh, shown.len()).hash(&mut h);
+                    // The reader itself (a new cut or file opens a new one with nothing asked) and every tile's frame
+                    // and tolerance (the picture's start, frame rate and the tempo map move them at the same zoom).
+                    (Rc::as_ptr(s) as usize, self.view.x_beats.to_bits(), self.view.ppb.to_bits(), lx.to_bits(), right.to_bits(), dw, dh).hash(&mut h);
+                    for &(x, fr, tol) in &shown { (x.to_bits(), fr, tol.to_bits()).hash(&mut h); }
                     let key = h.finish();
                     if self.film.asked.replace(key) != key {
                         let mid = (lx + right) / 2.0;
