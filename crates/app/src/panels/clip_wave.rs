@@ -700,7 +700,7 @@ fn paint(f: &Frame, b: Bounds<Pixels>, window: &mut Window, cx: &mut gpui::App) 
         let d = window.scale_factor().max(1.0);
         let xs = ((x + ox) * d).round() / d - ox;
         quad(window, xs - hair, RULER * 0.4, hair, RULER * 0.6, theme::c(theme::RULER_TICK));
-        toggle::text(window, cx, &bar.to_string(), ox + xs + 3.0, oy + (RULER - theme::T_MICRO - 4.0) / 2.0, theme::T_MICRO, theme::c(theme::FG_3), TextAlign::Left, false);
+        toggle::text(window, cx, &bar.to_string(), ox + xs + 3.0, oy + (RULER - theme::T_MICRO - 4.0) / 2.0, theme::T_MICRO, theme::c(theme::FG_3), TextAlign::Left);
     }
     let (top, bottom) = (RULER + 4.0, h - 4.0);
     // The near-black well with the waveform in the track's color as its ink (roll pick 3, the cards' well).
@@ -761,7 +761,7 @@ fn paint(f: &Frame, b: Bounds<Pixels>, window: &mut Window, cx: &mut gpui::App) 
             }
         }
         // Peaks still loading (or no audio): the clip's color as it is, with the words, as the web drew it.
-        None => toggle::text(window, cx, if f.clip.blob.is_some() { "Loading audio…" } else { "No audio" }, ox + w * 0.5, oy + mid - 6.0, theme::T_XS, theme::c(theme::FG_2), TextAlign::Center, false),
+        None => toggle::text(window, cx, if f.clip.blob.is_some() { "Loading audio…" } else { "No audio" }, ox + w * 0.5, oy + mid - 6.0, theme::T_XS, theme::c(theme::FG_2), TextAlign::Center),
     }
     drop(peaks);
     // Fades: the part a fade quiets shaded, its curve as a line, handles on the top corners, a diamond in the middle.
@@ -817,7 +817,7 @@ fn paint(f: &Frame, b: Bounds<Pixels>, window: &mut Window, cx: &mut gpui::App) 
         if f.gp.is_empty() { String::new() } else { format!(" · {} point{}", f.gp.len(), if f.gp.len() == 1 { "" } else { "s" }) });
     let ly = (gy - 18.0).clamp(top + 2.0, bottom - 16.0);
     quad(window, 8.0, ly, 6.0 * label.chars().count() as f32 + 10.0, 15.0, gpui::Hsla { a: 0.85, ..theme::c(theme::PAGE) });
-    toggle::text(window, cx, &label, ox + 13.0, oy + ly + 2.0, theme::T_XS, theme::c(theme::FG), TextAlign::Left, false);
+    toggle::text(window, cx, &label, ox + 13.0, oy + ly + 2.0, theme::T_XS, theme::c(theme::FG), TextAlign::Left);
     // The selected time on this clip: light blue with the lines through it, edged in the accent.
     if let Some((a, b)) = f.range {
         let (a, b) = (a.clamp(0.0, w), b.clamp(0.0, w));
@@ -839,7 +839,7 @@ fn paint(f: &Frame, b: Bounds<Pixels>, window: &mut Window, cx: &mut gpui::App) 
         // overlaping?").
         let fy = FLAG_Y;
         quad(window, fx, fy, 16.0, FLAG_ROW_H, col);
-        toggle::text(window, cx, t, ox + fx + 8.0, oy + fy + 3.0, theme::T_XS, ink, TextAlign::Center, true);
+        toggle::text(window, cx, t, ox + fx + 8.0, oy + fy + 3.0, theme::T_XS, ink, TextAlign::Center);
     }
     // Detected hits, faint ticks along the top (the web's grey ticks): where a double-click snaps a new marker.
     for &hf in f.hits.iter().filter(|h| **h >= f.clip.span.o && **h < f.clip.span.o + f.clip.span.n) {

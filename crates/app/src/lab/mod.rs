@@ -10,22 +10,6 @@
 mod pages;
 mod states_page;
 pub(super) mod waves;
-mod ruler_opts;
-mod line_opts;
-mod bar_opts;
-mod color_opts;
-mod roll_opts;
-mod sess_opts;
-mod canvas_opts;
-mod map_opts;
-mod line_deboss;
-mod select_opts;
-mod playhead_opts;
-mod header_opts;
-mod overview_opts;
-mod browser_rows;
-mod panels_light;
-mod card_system;
 mod lines;
 mod semantic;
 

@@ -106,7 +106,7 @@ impl Timeline {
     /// note for agents ("Verse @dark, sparse"); the name stays "Verse".
     pub(super) fn rename_section(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
         let Some(m) = self.doc.as_ref().and_then(|d| d.read(cx).song.markers.iter().find(|m| m.id == id).cloned()) else { return };
-        let f = cx.new(|cx| { let mut f = TextField::new("Name @Togeda note", cx); f.inline(crate::kit::theme::T_MICRO, 14.0, false); f.set_text(m.name.clone(), cx); f.select_whole(cx); f });
+        let f = cx.new(|cx| { let mut f = TextField::new("Name @Togeda note", cx); f.inline(crate::kit::theme::T_MICRO, 14.0); f.set_text(m.name.clone(), cx); f.select_whole(cx); f });
         let key = id.to_string();
         self._subs.push(cx.subscribe(&f, move |this: &mut Self, _, ev: &FieldEvent, cx| {
             match ev {

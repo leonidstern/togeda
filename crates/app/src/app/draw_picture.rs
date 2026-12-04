@@ -23,7 +23,7 @@ pub(super) fn paint_picture(window: &mut Window, cx: &mut App, p: &PictureOv, v:
     let lines: Vec<Option<pr::Part>> = p.lines.iter().map(|l| l.2).collect();
     let parts = pr::parts(HEADER_W, cut_w, &lines);
     let at = |k: pr::Part| parts.iter().find(|q| q.0 == k).map(|q| rect(ox + q.1, y + q.2, q.3, q.4));
-    draw_header::text_m(window, cx, "Picture", ox + pr::TEXT_X, y + pr::TOP + 2.0, T_XS, hex(theme::FG));
+    text(window, cx, "Picture", ox + pr::TEXT_X, y + pr::TOP + 2.0, T_XS, hex(theme::FG));
     if let Some(b) = at(pr::Part::Cut) {
         window.paint_quad(quad(b, Corners::all(px(theme::R1)), hex(theme::FILL_3_SOLID), Edges::default(), transparent_black(), BorderStyle::default()));
         text(window, cx, &p.cut, f32::from(b.origin.x) + 6.0, f32::from(b.origin.y) + 1.0, T_XS, hex(theme::FG));

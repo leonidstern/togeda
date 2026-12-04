@@ -1124,7 +1124,7 @@ impl DevicePanel {
     pub(super) fn open_naming(&mut self, track: &str, key: &str, window: &mut Window, cx: &mut Context<Self>) {
         let Some((_, s, l)) = self.shown_look(track, key, cx) else { return };
         let _ = s;
-        let f = cx.new(|cx| { let mut f = TextField::new("Look name", cx); f.inline(theme::T_XS, 20.0, false); f.set_text(l.name.clone().unwrap_or_default(), cx); f.select_whole(cx); f });
+        let f = cx.new(|cx| { let mut f = TextField::new("Look name", cx); f.inline(theme::T_XS, 20.0); f.set_text(l.name.clone().unwrap_or_default(), cx); f.select_whole(cx); f });
         let (t, k) = (track.to_string(), key.to_string());
         self._subs.push(cx.subscribe(&f, move |p: &mut Self, _, ev: &FieldEvent, cx| {
             match ev {

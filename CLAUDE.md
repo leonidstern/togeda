@@ -304,8 +304,8 @@ follow, add one line here in the same PR.
 - Compact controls as in Live (Leo 2026-12-03, "shrink inputs like live", Live size on the card): fields, buttons,
   pickers and segments are 20 px (ctl; ctl-sm 16, ctl-xs 14) with 11 px words (small ones 10), set in design/tokens.json;
   the Clip View's labels and units match them.
-- **Font weights:** Regular (400) only in the app (see "One font weight" below); the web pages Regular or Medium,
-  never semibold/bold or CSS weight 600+.
+- **Font weights:** Regular (400) only, in the app and on the web pages (see "One font weight" below); ds-check fails
+  font-medium and CSS weight 500+.
 - **Inter everywhere** (Leo 2026-12-02, "i like chromium inter best", over SF Pro Display): the native app bundles it
   on every system and every window root sets `theme::font_family()` (a root without it falls back to the system font:
   DejaVu on Linux, SF on a Mac); the web's `--font-sans` is Inter.

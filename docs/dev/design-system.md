@@ -63,8 +63,8 @@ offscreen shots, Linux). Keep wide colors for signals that should glow; track co
    inside a piano-roll note, `T_MICRO` 10 for small words, `T_XS` 11 for everything else, `T_BASE` 13 for titles and the
    big displays; 12, 15 and 22 (`T_SM`, `T_TITLE`, `T_DISPLAY`) are the web pages' only. Line height 1.35 (GPUI's own
    default, 1.618, is too loose: the root sets `theme::LEADING`). One weight (Leo 2026-12-04, "no bold", "add weight
-   only with color"): Regular (400) everywhere in the app; emphasis is a color step (`fg-2` → `fg`), never Medium or
-   Bold. The web pages still allow Medium, never Semibold or Bold. Numbers (Leo 2026-12-03, "use tabular numbers, do apple
+   only with color"): Regular (400) everywhere, the app and the web pages; emphasis is a color step (`fg-2` → `fg`),
+   never Medium or Bold. Numbers (Leo 2026-12-03, "use tabular numbers, do apple
    tricks for fonts and numbers"): every text has Inter's tabular digits (`tnum`, `theme::features()`), so a changing
    or stacked number (counter, dB, pan, BPM, track numbers, counts, times) never shifts; a window root sets them with
    `.ui_type()` (family and features) and painted text with `theme::ui_font()`, never its own `font_family` or
@@ -185,7 +185,7 @@ each theme).
   `.font_features(` outside theme.rs (roots use `.ui_type()`); a format's `{:+}` sign (also in crates/editor_core); a font weight other than NORMAL (the lab may show others); a corner that isn't `R1`, `R2` or
   `round()`; GPUI's presets (`rounded_md()`, `shadow_lg()`, `text_sm()`, `p_2()`, `gap_4()`); "Master",
   "Togeda Bridge" or British spellings in a string.
-- Web (`web/src`, except the dev pages): Semibold or Bold; corners over 2 px (`rounded-lg`, `rounded-[4px]`,
+- Web (`web/src`, except the dev pages): Medium, Semibold or Bold; corners over 2 px (`rounded-lg`, `rounded-[4px]`,
   `border-radius: 4px`); a hex color in a class (`bg-[#123456]`) or in a string in .ts/.tsx; `<select>` or
   `<progress>`.
 - Tokens: a token block in theme.css or theme.rs that differs from design/tokens.json, and any GPUI color, size,

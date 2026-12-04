@@ -107,7 +107,7 @@ export function Album({ code, initial, wide }: { code: string; initial: AlbumVie
       {a.cover && <img id="album-cover" src={albumCoverSrc(code)} crossOrigin="anonymous" alt=""
         className={cx("flex-none rounded-2 object-cover bg-sunk", big ? "w-full aspect-square" : "size-14")} />}
       <div className="min-w-0 flex-1">
-        <h1 id="album-title" className="m-0 text-title font-medium [overflow-wrap:anywhere]">{a.name}</h1>
+        <h1 id="album-title" className="m-0 text-title [overflow-wrap:anywhere]">{a.name}</h1>
         <div className={small}>{facts} · for {a.me.name}</div>
         <div className="text-xs text-fg-3">Sent by {a.by || "the team"}</div>
       </div>
@@ -187,7 +187,7 @@ function AlbumComments({ code, a, onDone }: { code: string; a: AlbumView; onDone
             <div key={m.id} className="flex gap-2">
               <Avatar name={m.name} color={personColor(m.name)} size={20} />
               <div className="flex-1 min-w-0">
-                <div className="flex items-baseline gap-1.5"><b className="font-medium">{m.name}</b>
+                <div className="flex items-baseline gap-1.5"><b>{m.name}</b>
                   <small className={small}>{m.team ? "Team · " : ""}{ago(m.created * 1000)}{m === c && c.done ? " · Done" : ""}</small></div>
                 <p className="mt-0.5 mb-0 whitespace-pre-wrap [overflow-wrap:anywhere]">{m.body}</p>
               </div>

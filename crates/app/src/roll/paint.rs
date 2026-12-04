@@ -71,7 +71,7 @@ fn rb(ox: f32, oy: f32, x: f32, y: f32, w: f32, h: f32) -> Bounds<Pixels> { Boun
 fn block(window: &mut Window, ox: f32, oy: f32, x: f32, y: f32, w: f32, h: f32, c: Hsla) { window.paint_quad(fill(rb(ox, oy, x, y, w, h), c)); }
 /// Text centered in a band of height `h` starting at `y`.
 fn label(window: &mut Window, cx: &mut App, ox: f32, oy: f32, s: &str, x: f32, y: f32, h: f32, sz: f32, color: Hsla, align: TextAlign) {
-    toggle::text(window, cx, s, x + ox, y + oy + (h - (sz + 4.0)) / 2.0, sz, color, align, false);
+    toggle::text(window, cx, s, x + ox, y + oy + (h - (sz + 4.0)) / 2.0, sz, color, align);
 }
 
 pub fn paint(f: &Frame, b: Bounds<Pixels>, window: &mut Window, cx: &mut App) {

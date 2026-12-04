@@ -378,19 +378,19 @@ impl DevicePanel {
                 .child(div().size(theme::sp(1.)).rounded(px(theme::R1)).bg(if lit { tcol } else { theme::c(theme::FG_3) }))
                 .child("MIDI").into_any_element()
         });
-        let midi_w = if inst { crate::kit::toggle::text_w(window, "MIDI", theme::T_MICRO, false) + 11.0 } else { 0.0 }; // ds-ok: the dot, its gap and the head's gap
+        let midi_w = if inst { crate::kit::toggle::text_w(window, "MIDI", theme::T_MICRO) + 11.0 } else { 0.0 }; // ds-ok: the dot, its gap and the head's gap
         // The name gets the head's room first: extras that would cut it go to ··· (Swap, then Search, then A|B, then approx.).
         let approx = !inst && look.pic.as_ref().is_some_and(|p| p.approx()); // an instrument draws no effect picture
         let wants_ab = !thin && !device && !gear && !s.kit && !all.is_empty();
         // The preset under the name counts too (its words with ‹ ▾ ›), so neither line is cut while an extra could move.
         let preset_w = sub.is_some().then(|| {
             let word = editor_core::surf::shown_name(&self.surf.surfs, &t.id, s).unwrap_or_else(|| "No preset".into());
-            crate::kit::toggle::text_w(window, &word, theme::T_XS, false) + 40.0 // ds-ok: ‹ and › (12 each), ▾ (16)
+            crate::kit::toggle::text_w(window, &word, theme::T_XS) + 40.0 // ds-ok: ‹ and › (12 each), ▾ (16)
         }).unwrap_or(0.0);
-        let name_w = crate::kit::toggle::text_w(window, &shown_name(s), theme::T_XS, true).max(preset_w);
-        let approx_w = crate::kit::toggle::text_w(window, "approx.", theme::T_MICRO, false) + 12.0; // ds-ok: the chip's padding and its gap
+        let name_w = crate::kit::toggle::text_w(window, &shown_name(s), theme::T_XS).max(preset_w);
+        let approx_w = crate::kit::toggle::text_w(window, "approx.", theme::T_MICRO) + 12.0; // ds-ok: the chip's padding and its gap
         // "Off" always shows: its room comes before any extra's.
-        let off_w = if s.bypass { crate::kit::toggle::text_w(window, "Off", theme::T_MICRO, false) + 12.0 } else { 0.0 }; // ds-ok: the chip's padding and its gap
+        let off_w = if s.bypass { crate::kit::toggle::text_w(window, "Off", theme::T_MICRO) + 12.0 } else { 0.0 }; // ds-ok: the chip's padding and its gap
         let fits = head_extras(width - off_w - midi_w, name_w, &[(24.0, !thin), (24.0, search && !thin), (32.0, wants_ab), (approx_w, approx)]); // ds-ok: an arrow and its gap, A|B and its gap
         let (swap_fits, search_fits, ab_fits, approx_fits) = (fits[0], fits[1], fits[2], fits[3]);
         if wants_ab && !ab_fits { self.ab_menu.insert(s.key.clone()); } else { self.ab_menu.remove(&s.key); }
@@ -720,8 +720,8 @@ impl DevicePanel {
         let rack = matches!(card, Card::Rack { .. });
         let (c1, c2, c3) = (card.clone(), card.clone(), card.clone());
         let name = card.name().to_string();
-        let lines = glyph::wrap(&name, STRIP_ROOM, usize::MAX, false, |s| text_w(window, s, theme::T_XS, true));
-        let more = preset.as_ref().map(|p| glyph::wrap(&format!("· {p}"), STRIP_ROOM, usize::MAX, false, |s| text_w(window, s, theme::T_XS, false))).unwrap_or_default();
+        let lines = glyph::wrap(&name, STRIP_ROOM, usize::MAX, false, |s| text_w(window, s, theme::T_XS));
+        let more = preset.as_ref().map(|p| glyph::wrap(&format!("· {p}"), STRIP_ROOM, usize::MAX, false, |s| text_w(window, s, theme::T_XS))).unwrap_or_default();
         let n = (lines.len() + more.len()).max(1) as f32;
         let w = (STRIP_LEAD * n + 6.0).max(STRIP_W);
         let on = card.on();
@@ -746,7 +746,7 @@ impl DevicePanel {
     /// sound" written bottom to top between two lines.
     pub(crate) fn notes_mark(&self, window: &mut Window) -> gpui::AnyElement {
         const WORDS: &str = "notes → sound";
-        let h = text_w(window, WORDS, theme::T_XS, false) + 4.0; // ds-ok: the words' room
+        let h = text_w(window, WORDS, theme::T_XS) + 4.0; // ds-ok: the words' room
         let lines = vec![WORDS.to_string()];
         let line = || div().w(px(theme::LINE_W)).flex_1().bg(theme::c(theme::LINE_OUTLINE));
         crate::info::tip(div().id("fx-notes-to-sound"), "Notes become sound here: MIDI devices play into the instrument, effects take its sound")
@@ -762,7 +762,7 @@ impl DevicePanel {
 
     /// One of a rack's view buttons, written bottom to top (Live's view column): Macros, Devices, Map.
     pub(crate) fn view_button(&self, id: String, label: &'static str, on: bool, map: bool, window: &mut Window) -> gpui::Stateful<gpui::Div> {
-        let h = text_w(window, label, theme::T_XS, false) + 12.0;
+        let h = text_w(window, label, theme::T_XS) + 12.0;
         let color = theme::c(if on { if map { theme::WHITE } else { theme::FG } } else { theme::FG_2 });
         let lines = vec![label.to_string()];
         div().id(SharedString::from(id)).role(gpui::Role::Button).aria_label(label).aria_toggled(if on { gpui::Toggled::True } else { gpui::Toggled::False })
@@ -831,7 +831,7 @@ fn paint_marks(window: &mut Window, cx: &mut gpui::App, ox: f32, oy: f32, marks:
             }
             pic::Mark::Text { x, y, s, size, ink: i, right } => {
                 // `y` is the baseline: the line's top sits about a size above it.
-                crate::kit::toggle::text(window, cx, s, ox + x, oy + y - size * 0.95, *size, ink(*i, 1.0), if *right { gpui::TextAlign::Right } else { gpui::TextAlign::Left }, false);
+                crate::kit::toggle::text(window, cx, s, ox + x, oy + y - size * 0.95, *size, ink(*i, 1.0), if *right { gpui::TextAlign::Right } else { gpui::TextAlign::Left });
             }
         }
     }

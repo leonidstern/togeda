@@ -253,7 +253,7 @@ impl Timeline {
     pub(super) fn tb_open(&mut self, f: Field, window: &mut Window, cx: &mut Context<Self>) {
         let (label, value) = (match f { Field::Position => "Position", Field::Bpm => "Tempo in BPM", Field::Sig => "Signature, as 7/8", Field::LoopStart => "Loop start", Field::LoopLen => "Loop length" }, self.tb_value(f, cx));
         let size = theme::T_XS; // the toolbar's numbers are 11 pt, typed or not (Leo 2026-12-04)
-        let field = cx.new(|cx| { let mut t = TextField::new(label, cx); t.inline(size, 24.0, true); t.digits = true; t.set_text(value, cx); t.select_whole(cx); t });
+        let field = cx.new(|cx| { let mut t = TextField::new(label, cx); t.inline(size, 24.0); t.digits = true; t.set_text(value, cx); t.select_whole(cx); t });
         self._subs.push(cx.subscribe(&field, move |this: &mut Self, _, ev: &FieldEvent, cx| {
             match ev {
                 FieldEvent::Submit(s) => { this.tb.edit = None; this.tb_apply(f, s, cx); }

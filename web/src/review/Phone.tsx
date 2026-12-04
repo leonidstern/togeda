@@ -218,7 +218,7 @@ export function Phone({ token, initial, wide = false, autoPlay = false, onEnded,
   );
   const list = (
     <>
-      <h2 className="m-0 px-1 text-base font-medium text-fg-2">Comments{threads.length ? ` (${threads.length})` : ""}</h2>
+      <h2 className="m-0 px-1 text-base text-fg-2">Comments{threads.length ? ` (${threads.length})` : ""}</h2>
       {threads.map((t) => <ThreadCard key={t.id} t={t} r={r} token={token} voices={voices} touch={!wide} open={open === t.id} onToggle={() => (open === t.id ? close() : go(t))} onDone={refresh} />)}
       {!threads.length && <p className={cx(small, "px-1")}>No comments yet. Play the mix and {wide ? "click" : "tap"} + Comment where something should change.</p>}
     </>
@@ -257,7 +257,7 @@ export function Phone({ token, initial, wide = false, autoPlay = false, onEnded,
             {r.cover && <img id="review-cover" src={coverSrc(token)} crossOrigin="anonymous" alt="" className="size-24 flex-none rounded-2 object-cover bg-sunk" />}
             <div className="min-w-0">
               {/* The song's name first, as a music player shows it; the version under it. */}
-              <h1 id="review-title" className="m-0 text-display font-medium [overflow-wrap:anywhere]">{r.project}</h1>
+              <h1 id="review-title" className="m-0 text-display [overflow-wrap:anywhere]">{r.project}</h1>
               <div className={small}>{reviewTitle(r)} · Sent by {r.by || "the team"} · {clock(r.duration)}</div>
             </div>
           </div>
@@ -288,7 +288,7 @@ export function Phone({ token, initial, wide = false, autoPlay = false, onEnded,
           <div className="flex-1 min-w-0">
             <div className={small}>{r.project}</div>
             <div className="flex items-baseline gap-2">
-              <b id="review-title" className="font-medium text-title">{reviewTitle(r)}</b>
+              <b id="review-title" className="text-title">{reviewTitle(r)}</b>
               <span className="flex-1" />
               <span className={small}>for {r.me.name}</span>
             </div>
@@ -305,7 +305,7 @@ export function Phone({ token, initial, wide = false, autoPlay = false, onEnded,
         )}
         <Scrub duration={r.duration} peaks={peaks} time={time} threads={threads} open={open} onSeek={seek} onPin={go} sections={sections} height={56} />
         <div className="flex items-center justify-between px-4 pt-1 tabular-nums">
-          <span id="review-time" className="font-medium">{fmtTime(r, time)}{here && <span className="font-normal text-fg-2"> · {here}</span>}</span>
+          <span id="review-time">{fmtTime(r, time)}{here && <span className="font-normal text-fg-2"> · {here}</span>}</span>
           <span className={small}>{fmtTime(r, r.duration)}</span>
         </div>
         {current && !draft && <ThreadCard key={current.id} top t={current} r={r} token={token} voices={voices} touch open onToggle={close} onDone={refresh} />}
@@ -351,7 +351,7 @@ function ThreadCard({ t, r, token, voices, open, top, touch, onToggle, onDone }:
     <div data-review-thread={t.id} className={cx("touch-manipulation select-none rounded-2 bg-fill-2 px-3 py-2.5 flex flex-col gap-1.5", open ? "shadow-[inset_0_0_0_1px_rgba(255,255,255,0.22)]" : "shadow-[inset_0_0_0_1px_rgba(255,255,255,0.05)]", t.done && "opacity-70")}
       onClick={(e) => { if (!(e.target as HTMLElement).closest("button, textarea, a")) onToggle(); }}>
       <div className={cx("flex items-center gap-1.5", small)}>
-        <span className="min-w-5 h-5 rounded-2 grid place-items-center text-xs font-medium text-page" style={{ background: personColor(t.name) }}>{t.n}</span>
+        <span className="min-w-5 h-5 rounded-2 grid place-items-center text-xs text-page" style={{ background: personColor(t.name) }}>{t.n}</span>
         {t.at !== null ? whereIn(r, t.at) : "General"}
         {t.done && <span>· Done</span>}
       </div>
@@ -383,7 +383,7 @@ function Message({ name, at, body, team, voice, voices, children }: {
     <div className="flex gap-2">
       <Avatar name={name} color={personColor(name)} size={20} />
       <div className="flex-1 min-w-0">
-        <div className="flex items-baseline gap-1.5"><b className="font-medium">{name}</b><small className={small}>{team ? "Team · " : ""}{ago(at * 1000)}</small></div>
+        <div className="flex items-baseline gap-1.5"><b>{name}</b><small className={small}>{team ? "Team · " : ""}{ago(at * 1000)}</small></div>
         {voice && src && <div className="mt-1"><TakePlayer url={src} secs={voice.s} wave={voice.w} onPlay={voices.pauseMix} /></div>}
         {body && <p className="mt-0.5 mb-0 whitespace-pre-wrap [overflow-wrap:anywhere]">{body}</p>}
         {children}

@@ -105,8 +105,8 @@ pub fn picker(window: &mut Window, cx: &mut App, r: &RowFrame, mode: &str, x: f3
         boxed(window, bounds(cx0, cy0, w, h), theme::c(theme::FILL_3_SOLID), None);
         let room = w - 20.0;
         let mut label = label.to_string();
-        while label.chars().count() > 1 && text_w(window, &label, theme::T_XS, false) > room { label.pop(); }
-        text(window, cx, &label, cx0 + 6.0, cy0 + (h - theme::T_XS - 4.0) / 2.0, theme::T_XS, theme::c(color), TextAlign::Left, false);
+        while label.chars().count() > 1 && text_w(window, &label, theme::T_XS) > room { label.pop(); }
+        text(window, cx, &label, cx0 + 6.0, cy0 + (h - theme::T_XS - 4.0) / 2.0, theme::T_XS, theme::c(color), TextAlign::Left);
         let (tx, ty) = (cx0 + w - 11.0, cy0 + h / 2.0 - 1.5);
         let mut pb = PathBuilder::fill();
         pb.move_to(point(px(tx), px(ty)));
@@ -122,16 +122,16 @@ pub fn own_header(window: &mut Window, cx: &mut App, r: &RowFrame, x: f32, y: f3
     boxed(window, bounds(x, y, w, h), theme::c(theme::FILL_2_SOLID), None);
     boxed(window, bounds(x, y, 3.0, h), color, None);
     // The full name, wrapped to two lines between words (no hover-only text).
-    let lines = crate::session_view::paint::wrap(window, &r.label, theme::T_XS, false, 86.0, 2);
+    let lines = crate::session_view::paint::wrap(window, &r.label, theme::T_XS, 86.0, 2);
     let lh = theme::T_XS + 3.0;
     let ty = y + (h - lh * lines.len() as f32) / 2.0;
     for (i, l) in lines.iter().enumerate() {
-        text(window, cx, l, x + 22.0, ty + i as f32 * lh, theme::T_XS, theme::c(if r.read { theme::FG } else { theme::FG_3 }), TextAlign::Left, false);
+        text(window, cx, l, x + 22.0, ty + i as f32 * lh, theme::T_XS, theme::c(if r.read { theme::FG } else { theme::FG_3 }), TextAlign::Left);
     }
     for (b, (bx, by, bw, bh)) in own_buttons(x, y) {
         let lit = match b { OwnBtn::Read => r.read, OwnBtn::Off => !r.read, OwnBtn::Hide => false };
         boxed(window, bounds(bx, by, bw, bh), theme::c(if lit { theme::FILL_4_SOLID } else { theme::FILL_3_SOLID }), None);
         let word = match b { OwnBtn::Read => "Read", OwnBtn::Off => "Off", OwnBtn::Hide => "Hide" };
-        text(window, cx, word, bx + bw / 2.0, by + (bh - theme::T_XS - 4.0) / 2.0, theme::T_XS, theme::c(theme::FG), TextAlign::Center, false);
+        text(window, cx, word, bx + bw / 2.0, by + (bh - theme::T_XS - 4.0) / 2.0, theme::T_XS, theme::c(theme::FG), TextAlign::Center);
     }
 }
