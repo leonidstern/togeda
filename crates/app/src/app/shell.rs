@@ -83,6 +83,9 @@ pub(super) struct Shell {
     /// When the project began opening, and whether the loader over the window is done.
     pub(super) opened: std::time::Instant,
     loader_done: bool,
+    /// Session View drawn once, unseen, while the window is idle after opening (0 not yet, 1 waiting, 2 this frame,
+    /// 3 done), so the first Tab finds its text laid out and its glyphs made (the first one took 60-108 ms on a Mac).
+    warm: u8,
     /// The loader shows only past 150 ms and then stays 400 ms at least, so a quick open never flashes it.
     loader_wait: crate::kit::wait::Wait,
     /// The window, once it has drawn (a Timeline job asks for a sheet through it).
@@ -276,7 +279,7 @@ impl Shell {
         // The side panel opens on the tab it was closed on.
         if let (Some(tab), Some((_, _, side))) = (side_open, &panels) { side.update(cx, |s, cx| s.show(tab, cx)); }
         let plugin_pop = panels.as_ref().map(|p| { let d = p.1.clone(); cx.new(|cx| crate::panels::devices::PluginPop::new(d, cx)) });
-        let shell = Shell { plugin_pop, toolbar, browser_open, side_open, timeline, panels, doc, mix, session: None, in_session: false, roll, clip_view, point_view, detail, info, audio: None, sheet: None, export_cancel: None, editor_pic: None, share_behind: None, review_behind: None, opened: std::time::Instant::now(), loader_done: false, loader_wait: Default::default(), missing_closed: false, missing_list: false, conform_ask, win: None, behind: false, detail_grab: None, detail_drawn: 0.0, sheet_focus: cx.focus_handle(), sheet_new: false };
+        let shell = Shell { plugin_pop, toolbar, browser_open, side_open, timeline, panels, doc, mix, session: None, in_session: false, roll, clip_view, point_view, detail, info, audio: None, sheet: None, export_cancel: None, editor_pic: None, share_behind: None, review_behind: None, opened: std::time::Instant::now(), loader_done: false, warm: 0, loader_wait: Default::default(), missing_closed: false, missing_list: false, conform_ask, win: None, behind: false, detail_grab: None, detail_drawn: 0.0, sheet_focus: cx.focus_handle(), sheet_new: false };
         Self::watch_qwerty(cx);
         shell.claim_sign_in(cx);
         shell
@@ -959,27 +962,46 @@ impl Shell {
         }).detach();
     }
     /// Tab: the Session View in the timeline's place, and back.
-    pub(in crate::app) fn toggle_session(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(doc) = self.doc.clone() else { return };
+    /// The Session View, made the first time it's wanted (the first Tab, or drawn unseen while idle).
+    fn ensure_session(&mut self, cx: &mut Context<Self>) -> Entity<SessionView> {
+        if let Some(v) = &self.session { return v.clone(); }
+        let doc = self.doc.clone().expect("a project is open");
         let mix = self.mix.clone();
         let peaks = self.timeline.read(cx).data.peaks.clone();
-        if self.session.is_none() {
-            let v = cx.new(|cx| { let mut v = SessionView::new(doc.clone(), mix, cx); v.set_peaks(peaks); v });
-            let tl = self.timeline.clone();
-            cx.subscribe(&v, move |this, _, ev: &crate::session_view::SessionEvent, cx| match ev {
-                crate::session_view::SessionEvent::Files { paths, track, scene } =>
-                    tl.update(cx, |t, cx| t.drop_files(paths.clone(), track.clone(), scene.clone(), cx)),
-                // Its status words show in the window's status line, as the timeline's do.
-                crate::session_view::SessionEvent::Said(m) => tl.update(cx, |t, cx| { t.status(m.clone()); cx.notify(); }),
-                // A new MIDI clip in a slot: the Detail View shows (its pick turns it to Clip View by itself).
-                crate::session_view::SessionEvent::ShowClip => {
-                    if let Some(d) = &this.detail { d.update(cx, |d, cx| if d.hidden() { d.toggle_hidden(cx) }); }
-                    cx.notify();
-                }
-            }).detach();
-            self.session = Some(v);
-        }
-        let view = self.session.clone().unwrap();
+        let v = cx.new(|cx| { let mut v = SessionView::new(doc.clone(), mix, cx); v.set_peaks(peaks); v });
+        let tl = self.timeline.clone();
+        cx.subscribe(&v, move |this, _, ev: &crate::session_view::SessionEvent, cx| match ev {
+            crate::session_view::SessionEvent::Files { paths, track, scene } =>
+                tl.update(cx, |t, cx| t.drop_files(paths.clone(), track.clone(), scene.clone(), cx)),
+            // Its status words show in the window's status line, as the timeline's do.
+            crate::session_view::SessionEvent::Said(m) => tl.update(cx, |t, cx| { t.status(m.clone()); cx.notify(); }),
+            // A new MIDI clip in a slot: the Detail View shows (its pick turns it to Clip View by itself).
+            crate::session_view::SessionEvent::ShowClip => {
+                if let Some(d) = &this.detail { d.update(cx, |d, cx| if d.hidden() { d.toggle_hidden(cx) }); }
+                cx.notify();
+            }
+        }).detach();
+        self.session = Some(v);
+        self.session.clone().unwrap()
+    }
+    /// Once the window is idle after opening: Session View drawn one frame, unseen, under the timeline (not while
+    /// playing; tried again later then).
+    fn warm_later(&mut self, cx: &mut Context<Self>) {
+        self.warm = 1;
+        cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(std::time::Duration::from_millis(1200)).await;
+            let _ = this.update(cx, |this, cx| {
+                if this.in_session || this.session.is_some() || this.doc.is_none() { this.warm = 3; return; }
+                if this.timeline.read(cx).live().is_some() { this.warm = 0; return; } // playing: later
+                this.ensure_session(cx);
+                this.warm = 2;
+                cx.notify();
+            });
+        }).detach();
+    }
+    pub(in crate::app) fn toggle_session(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(doc) = self.doc.clone() else { return };
+        let view = self.ensure_session(cx);
         // Live: Tab while dragging clips carries them into the other view, let go there.
         let carry = if self.in_session { view.update(cx, |v, cx| v.take_clip_drag(cx)).map(crate::panels::state::Carry::Session) }
             else { self.timeline.update(cx, |t, cx| t.take_clip_drag(cx)).map(crate::panels::state::Carry::Arrangement) };
@@ -1139,6 +1161,9 @@ impl Render for Shell {
                 .child(div().absolute().bottom_0().left_0().w_full().h(theme::sp(6.)).child(super::trace_hooks::region("#info", 0.0, 0.0)))
                 .child(super::trace_hooks::senses());
         };
+        if loading.is_none() && self.warm == 0 && self.doc.is_some() { self.warm_later(cx); }
+        // Drawn unseen this one frame, under the timeline (which covers it and takes the mouse).
+        let warm = (self.warm == 2 && !self.in_session).then(|| { self.warm = 3; self.session.clone() }).flatten();
         // The timeline isn't drawn while the Session View shows: feed the mix its transport and meters from here.
         let main: gpui::AnyView = match (&self.session, self.in_session) {
             (Some(v), true) => {
@@ -1300,6 +1325,7 @@ impl Render for Shell {
                     .child(self.preview_guard(div().flex_1().min_h_0().relative()
                         // At least the ruler and one track, and room for a clip beside the headers.
                         .child(super::trace_hooks::region(if self.in_session { "#session" } else { "#timeline" }, theme::W_HEADER + 120.0, theme::H_RULER + 40.0))
+                        .children(warm.map(|v| div().absolute().inset_0().opacity(0.0).child(v)))
                         .child(main)
                         // The Chat and History float over the timeline's right edge (Leo 2026-12-02, "Float over the
                         // timeline"): the tracks keep their width, so opening the Chat never looks like a zoom.
@@ -1479,6 +1505,10 @@ impl Shell {
             // The timeline's scroll: beats from the left edge and pixels from the top.
             ("scroll_x", format!("{:.2}", tl.view.x_beats)),
             ("scroll_y", format!("{:.0}", tl.view.y_px)),
+            // Redraw work that should happen once, not on every redraw (ui-speed.test).
+            ("fx_plans", tl.fx_copies.borrow().1.to_string()),
+            ("overview_pictures", tl.ov_pic.borrow().made.to_string()),
+            ("session_built", yes(self.session.is_some())),
             ("cursor", format!("{:?}", tl.cursor)),
             ("info", cx.try_global::<crate::info::Info>().map_or(String::new(), |i| i.text().to_string())),
             // The status line a step left (shown as the message at the bottom), so a menu item that only explains is seen.

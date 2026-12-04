@@ -254,9 +254,9 @@ impl Timeline {
         self.process.as_ref().is_none_or(|p| p.all).hash(&mut h);
         self.live().map(|l| l.frames.lock().unwrap().len()).hash(&mut h);
         let key = h.finish();
-        if let Some((k, n)) = *self.fx_copies.borrow() && k == key { return n; }
+        if let (Some((k, n)), _) = *self.fx_copies.borrow() && k == key { return n; }
         let n = match self.process_plan(cx) { Ok(j) => j.clips.first().map_or(0, |c| process::copies(&doc.read(cx).song, c)), _ => 0 };
-        *self.fx_copies.borrow_mut() = Some((key, n));
+        { let mut f = self.fx_copies.borrow_mut(); f.0 = Some((key, n)); f.1 += 1; }
         n
     }
     fn process_plan(&self, cx: &gpui::App) -> Result<process::Job, String> {

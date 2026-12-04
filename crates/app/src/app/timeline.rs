@@ -204,8 +204,9 @@ pub(super) struct Timeline {
     /// The clip under the pointer (its fade handles show).
     pub(super) hover_clip: Option<String>,
     /// How many clips Clip FX would render, kept for the project version and selection it was worked out for: the
-    /// column and its observer ask on every redraw, and working it out walks every clip (timeline_process.rs).
-    pub(super) fx_copies: std::cell::RefCell<Option<(u64, usize)>>,
+    /// column and its observer ask on every redraw, and working it out walks every clip (timeline_process.rs). With it
+    /// how many times it was worked out (`fx_plans` in the shots glance).
+    pub(super) fx_copies: std::cell::RefCell<(Option<(u64, usize)>, u32)>,
     /// The pointer's look over the canvas (timeline_cursor.rs).
     pub(super) cursor: gpui::CursorStyle,
     /// The tracks this person hid in the Tracks list, as the rows were last laid out with (the Doc keeps them).

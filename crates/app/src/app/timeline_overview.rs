@@ -165,6 +165,8 @@ fn paint(p: &Picture, strip: &Rc<Cell<(f32, f32)>>, kept: &Rc<std::cell::RefCell
 pub struct Kept {
     key: Option<(usize, u64, u32, u32)>,
     image: Option<std::sync::Arc<gpui::RenderImage>>,
+    /// How many pictures were made (`overview_pictures` in the shots glance).
+    pub made: u32,
 }
 
 impl Kept {
@@ -184,6 +186,7 @@ impl Kept {
             let img = image::RgbaImage::from_raw(dw, dh, buf)?;
             self.image = Some(std::sync::Arc::new(gpui::RenderImage::new(smallvec::smallvec![image::Frame::new(img)])));
             self.key = Some(key);
+            self.made += 1;
         }
         self.image.clone()
     }

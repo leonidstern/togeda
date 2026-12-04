@@ -35,6 +35,15 @@ pub use types::Song;
 
 /// The first of `ids` (in their order) whose clip passes `pick`, in one walk over the clips: a selection can be every
 /// clip (Select All in a 5,000-clip session), and asking each id against every clip took 25 million compares a redraw.
+/// The song's clips whose ids are in `ids`, in the song's order. A few ids (a click's selection) are compared
+/// directly, more (Select All) through a set: hashing every clip's id for one selected clip cost more than the rest.
+pub fn clips_of<'a>(song: &'a Song, ids: &[String]) -> Vec<&'a std::sync::Arc<types::Clip>> {
+    if ids.is_empty() { return vec![]; }
+    if ids.len() <= 8 { return song.clips.iter().filter(|c| ids.iter().any(|i| *i == c.id)).collect(); }
+    let set: std::collections::HashSet<&str> = ids.iter().map(String::as_str).collect();
+    song.clips.iter().filter(|c| set.contains(c.id.as_str())).collect()
+}
+
 pub fn first_of(song: &Song, ids: &[String], pick: impl Fn(&types::Clip) -> bool) -> Option<String> {
     if ids.len() <= 4 { return ids.iter().find(|id| song.clips.iter().any(|c| &c.id == *id && pick(c))).cloned(); }
     let at: std::collections::HashMap<&str, usize> = ids.iter().enumerate().rev().map(|(i, id)| (id.as_str(), i)).collect();
@@ -342,6 +351,18 @@ mod tests {
         assert!(p.tracks[0].clips[0].hash.is_some());
         assert!(p.tracks[0].clips.iter().all(|c| c.len_beats > 0.0));
     }
+    #[test]
+    fn clips_of_finds_the_same_clips_for_few_and_many_ids() {
+        let song = crate::file::open_song(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../fixtures/parity/midi.togeda")).unwrap();
+        let all: Vec<String> = song.clips.iter().map(|c| c.id.clone()).collect();
+        for n in [0, 1, 3, 8, 9, all.len()] {
+            let ids: Vec<String> = all.iter().rev().take(n).cloned().chain(["nope".to_string()]).collect();
+            let got: Vec<&str> = clips_of(&song, &ids).iter().map(|c| c.id.as_str()).collect();
+            let want: Vec<&str> = song.clips.iter().filter(|c| ids.contains(&c.id)).map(|c| c.id.as_str()).collect();
+            assert_eq!(got, want, "{n} ids");
+        }
+    }
+
     #[test]
     fn first_of_keeps_the_selections_order_for_any_size() {
         let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../fixtures/parity/midi.togeda");

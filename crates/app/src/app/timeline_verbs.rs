@@ -44,9 +44,7 @@ impl Timeline {
     /// marks, which run on each selection change; copying every clip made Select All in a big session slow).
     pub(super) fn verb_clips_shared(&self, cx: &gpui::App) -> Vec<std::sync::Arc<Clip>> {
         let Some(song) = self.song_now(cx) else { return vec![] };
-        let ids = self.picked_clips(cx);
-        let ids: std::collections::HashSet<&str> = ids.iter().map(String::as_str).collect();
-        song.clips.iter().filter(|c| ids.contains(c.id.as_str())).cloned().collect()
+        project::clips_of(&song, &self.picked_clips(cx)).into_iter().cloned().collect()
     }
     /// The clips a verb acts on (the selected time's, else the selected ones), audio or MIDI, in the main lane or a take lane.
     pub(super) fn verb_clips(&self, cx: &gpui::App) -> Vec<Clip> {
