@@ -1522,6 +1522,7 @@ impl Shell {
             ("fx_plans", tl.fx_copies.borrow().1.to_string()),
             ("overview_pictures", tl.ov_pic.borrow().made.to_string()),
             ("wave_builds", super::draw_keep::made().to_string()),
+            ("wave_reads", super::draw_keep::reads().to_string()),
             ("session_built", yes(self.session.is_some())),
             // The filmstrip: shown tiles still waiting for their own picture, and pictures made in all.
             ("film_missing", tl.film_glance().0.to_string()),

@@ -696,3 +696,11 @@ reads only the track tree for the plug-in settings it names (`read::slot_setting
 Duplicate Track hands the fork it copies from the song already read (`Editor::duplicate_tracks`); `bench --dup`
 times it and `read::whole_reads` counts whole reads in tests. The timeline's `Data` shares the project and the clips' offsets (`Arc`), so laying the rows out again (Option+scroll
 or a dragged track edge, take lanes, hidden tracks) copies no clips: `relayout` makes only the rows.
+A scroll, an overview drag or a track height drag keeps the waveform columns themselves: they're kept by what they
+read (the audio, the zoom, the clip's skip and loop, `draw_keep::columns`), with a screen's worth either side, and come
+from `PeakSet::columns_k`, which gives the same values for a column whatever range is asked (`wave_reads` in the glance).
+The piano roll draws only what shows (Leo 2026-12-04, "do recs" on round 3): plain notes too thin for a name are merged
+per row where they overlap or meet (`roll/paint.rs` `merge_plain`, the stronger ink kept, gaps kept), velocity dots
+are left out when closer than 4 px (`dots_crowded`), a lane's curve keeps first, high, low and last a 2 px column
+(`curve_points`), and a note drag looks its notes up in one shared set (`Picked`), so 5,000 selected notes cost a
+lookup each a move.

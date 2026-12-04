@@ -923,7 +923,9 @@ In the piano roll:
   semitone (with **Shift**, an octave), **← →** move them a grid step, and
   **Cmd+A** selects every note.
 - **Drag a stem** in the velocity lane to set that note's velocity. With
-  several notes selected, they all change by the same amount.
+  several notes selected, they all change by the same amount. Zoomed out,
+  where stems stand closer than 4 pixels, the lane draws the curve without
+  its dots; zoom in to see each note's dot again.
 - Notes snap to the toolbar's grid, or to sixteenths when the grid is Bar,
   Frame or Off. Hold **Cmd** to place them freely.
 - **Cmd+scroll** or pinch to zoom, scroll to move through the pitches, and
