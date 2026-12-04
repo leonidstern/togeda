@@ -1503,7 +1503,8 @@ follow, add one line here in the same PR.
   or Option-click default, arrows step); no scroll-wheel changes. Components (pick 3): a knob row fills to its value (Level field, from the middle for pan or a range across
   zero, `look::zero_of`), 3-4 short choices are segments (`segments_of`), a group's mode is the block head's corner menu,
   a group of switches is buttons two to a line; read-only outputs as meters wait for the host's read-only flag. The preset sits in the title bar under the name (the sound
-  line opens only while surfing; narrow cards keep Swap… in ···); pages whose names fit are tabs (`tab_names`). Inks: a value a lane plays or a macro or
+  line opens only while surfing; a narrow card's title is one line, its sound and Swap… in ··· and right-click, Leo
+  2026-12-04 "on small sizes can put it in context"); pages whose names fit are tabs (`tab_names`). Inks: a value a lane plays or a macro or
   device turns is in the track's color (`ink_of`). Next stages: typing a value (needs the host's
   text-to-value), the preset in the title bar, instruments/MIDI/modulator displays, the views.
 - Plug-in automation (Leo 2026-11-28, "1"): any plug-in parameter has a

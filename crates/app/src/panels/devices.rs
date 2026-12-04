@@ -258,6 +258,8 @@ pub struct DevicePanel {
     pub(crate) shown: Option<Shown>,
     /// The height each card's body has (by slot), as last drawn: Auto fills it (pick 20, no free space under the controls).
     pub(super) room: std::rc::Rc<std::cell::RefCell<std::collections::HashMap<String, f32>>>,
+    /// Cards drawn narrow (two units or less): their preset is in the ··· and right-click menus.
+    pub(super) thin: std::collections::HashSet<String>,
     pub(super) _subs: Vec<Subscription>,
 }
 
@@ -312,7 +314,7 @@ impl DevicePanel {
         subs.push(surf.subscribe(cx));
         let sel_track = doc.read(cx).selected_track.clone();
         DevicePanel { configuring: None, doc, lib: None, focus: cx.focus_handle(), sel: vec![], sel_track, menu: None, pick: None, pop_at: None, search, query: String::new(), naming: None, scroll: gpui::ScrollHandle::new(), reveal: false, live: None, asked: Default::default(), asked_on: None, knob: None, mix: None, presets, surf, kit: Default::default(), focus_search: false, bands: Default::default(), looks: Default::default(), dev_info: Default::default(), mod_map: None, colls: Default::default(), blank: None,
-            shown: None, room: Default::default(), building: None, _subs: subs }
+            shown: None, room: Default::default(), thin: Default::default(), building: None, _subs: subs }
     }
     /// The app's plug-ins, for the picker (without one, Add Plug-in says none are listed).
     pub fn with_library(mut self, lib: Entity<Library>, cx: &mut Context<Self>) -> Self {
@@ -911,6 +913,20 @@ impl DevicePanel {
         };
         let mut v = vec![MenuItem::new(if card.on() { "Turn Off" } else { "Turn On" }, run(|p, c, _, cx| p.toggle(c, cx)))];
         if let Card::Slot { .. } = card { v.push(MenuItem::new("Swap…", run(|p, c, w, cx| p.open_picker(Pick::Swap(c.unit()), w, cx)))); }
+        // A narrow card's preset is here (Leo 2026-12-04, "on small sizes can put it in context"): its title keeps one line.
+        if let Card::Slot { key, .. } = &card {
+            let thin = self.thin.contains(key);
+            if thin {
+                let at = self.menu.as_ref().map(|m| m.1).unwrap_or((0.0, 0.0));
+                let sounds = { let (this, tid, k) = (this.clone(), t.id.clone(), key.clone()); move |w: &mut Window, cx: &mut gpui::App| { let _ = this.update(cx, |p, cx| { p.menu = None; p.open_list(&tid, &k, at, w, cx) }); } };
+                let step = |dir: i32| { let (this, tid, k) = (this.clone(), t.id.clone(), key.clone()); move |_: &mut Window, cx: &mut gpui::App| { let _ = this.update(cx, |p, cx| { p.menu = None; p.surf_step(&tid, &k, dir, cx) }); } };
+                let name = t.fx.iter().find(|s| &s.key == key).and_then(|s| editor_core::surf::shown_name(&self.surf.surfs, &t.id, s)).unwrap_or_else(|| "No preset".into());
+                v.push(MenuItem::Divider);
+                v.push(MenuItem::new(format!("Sound: {name}"), sounds));
+                v.push(MenuItem::new("Previous Sound", step(-1)));
+                v.push(MenuItem::new("Next Sound", step(1)));
+            }
+        }
         if let Card::Rack { .. } = card { v.push(MenuItem::new("Rename Rack…", run(|p, c, w, cx| { let u = c.unit(); p.rename(&u[5..], w, cx) }))); }
         v.push(MenuItem::Divider);
         v.push(MenuItem::new(if card.folded() { "Unfold" } else { "Fold" }, run(|p, c, _, cx| p.fold(c, cx))));

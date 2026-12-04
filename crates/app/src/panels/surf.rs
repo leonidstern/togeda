@@ -328,7 +328,7 @@ impl DevicePanel {
         self.surf.open = None;
     }
 
-    fn open_list(&mut self, track: &str, key: &str, at: (f32, f32), window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn open_list(&mut self, track: &str, key: &str, at: (f32, f32), window: &mut Window, cx: &mut Context<Self>) {
         let Some((t, s)) = self.slot_of(track, key, cx) else { return };
         let sources = surf::sources_of(&s, self.app_can_library(cx));
         let src = self.surf.last.get(&(track.to_string(), key.to_string())).copied().filter(|x| sources.contains(x)).unwrap_or(sources[0]);

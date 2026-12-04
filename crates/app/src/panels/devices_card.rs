@@ -264,7 +264,9 @@ impl DevicePanel {
         // The preset sits in the title bar under the name (Leo's pin); surfing or a warning opens the whole sound line.
         let in_title = text.is_empty() && !device && !gear && !s.kit && !self.sound_line_open(t, s);
         let thin = cl.as_ref().is_some_and(|c| c.r.w <= 2.0);
-        let sub = in_title.then(|| self.title_preset(t, s, !thin, cx));
+        // A narrow card's preset is in its ··· and right-click menus, so its title stays one line (Leo 2026-12-04).
+        if in_title && thin { self.thin.insert(s.key.clone()); } else { self.thin.remove(&s.key); }
+        let sub = (in_title && !thin).then(|| self.title_preset(t, s, true, cx));
         let title = self.title_bar(&t.id, &card, picked, running, look.pic.as_ref().is_some_and(|p| p.approx()), swapping, sub, thin, cx);
         let title = if search {
             let (tid, key) = (t.id.clone(), s.key.clone());

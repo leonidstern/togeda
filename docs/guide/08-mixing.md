@@ -343,7 +343,8 @@ the title with **Keep** and **Back**.
 ![Surfing a plug-in's sounds](images/surf-list.png)
 
 - **‹** and **›** play the previous and next sound. The name opens the list.
-  On a narrow card, use the list; **Swap…** is in its **···** menu.
+  On a narrow card the title keeps one line: the sound, **Previous Sound**,
+  **Next Sound** and **Swap…** are in its **···** and right-click menus.
 - The list shows **Its Presets** (the plug-in's own presets and preset files,
   FabFilter's, Valhalla's, SSL's, Eventide's and UADx's own files included)
   and **Mine** (your presets for it). Omnisphere, Keyscape and Trilian in the
