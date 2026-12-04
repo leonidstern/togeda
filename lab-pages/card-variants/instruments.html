@@ -1,0 +1,190 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Instruments and MIDI cards</title><style>
+:root{--page:oklch(22.73% 0.0038 286.1);--card:oklch(29.5% 0.004 286);--f1:rgba(255,255,255,.04);--f2:rgba(255,255,255,.08);--f3:rgba(255,255,255,.12);--f4:rgba(255,255,255,.2);--sunk:rgba(0,0,0,.2);--fg:rgba(255,255,255,.88);--fg2:rgba(255,255,255,.6);--fg3:rgba(255,255,255,.36);--accent:oklch(62.43% 0.2056 255.5);--level:oklch(75.56% 0.2082 147);--warn:oklch(88.49% 0.1805 94.8);--danger:oklch(66.33% 0.2236 28.3);
+--clay:oklch(66.07% 0.1041 37.9);--sage:oklch(76.19% 0.098 128.5);--steel:oklch(73.19% 0.0701 239);--claude:rgba(255,255,255,.88)}
+*{box-sizing:border-box}body{margin:0;background:var(--page);color:var(--fg);font:400 14px/1.45 Inter,-apple-system,system-ui,sans-serif;font-feature-settings:"tnum"}
+main{max-width:1240px;margin:0 auto;padding:40px 16px 80px}
+h1{font-weight:500;font-size:28px;margin:0 0 6px}h2{font-weight:500;font-size:19px;margin:56px 0 4px;padding-top:16px;border-top:1px solid var(--f2)}h3{font-weight:500;font-size:15px;margin:0}
+.lead{color:var(--fg2);max-width:800px;margin:0 0 8px}.sub{color:var(--fg2);max-width:800px;margin:0 0 18px}
+b{font-weight:500}code{font:12px ui-monospace,Menlo,monospace;color:var(--fg2)}
+nav{display:flex;flex-wrap:wrap;gap:6px;margin:18px 0 0}nav a{color:var(--fg);text-decoration:none;background:var(--f2);padding:3px 8px;border-radius:2px;font-size:12px}
+.rec{display:inline-block;font-size:11px;font-weight:500;color:#fff;background:var(--accent);padding:0 6px;border-radius:2px;margin-left:6px;vertical-align:2px}
+.alt{display:inline-block;font-size:11px;color:var(--fg2);background:var(--f3);padding:0 6px;border-radius:2px;margin-left:6px;vertical-align:2px}
+.n{flex:none;width:22px;height:22px;border-radius:50%;background:var(--accent);color:#fff;font-size:11px;display:inline-flex;align-items:center;justify-content:center}
+.box{background:var(--f1);border-radius:2px;margin:0 0 20px;overflow:hidden}
+.box header{padding:12px 14px 4px;display:flex;gap:10px;align-items:center}
+.box>p{margin:0;padding:0 14px 12px 46px;color:var(--fg2);font-size:13px;max-width:860px}
+.stage{background:#141415;overflow-x:auto;padding:16px}
+.row{display:flex;gap:28px;align-items:flex-start;flex-wrap:wrap}
+.cap{font-size:11px;color:var(--fg3);margin:6px 0 0;max-width:240px}
+table{border-collapse:collapse;width:100%;font-size:13px}td{padding:7px 10px;border-bottom:1px solid var(--f2);vertical-align:top}td:first-child{white-space:nowrap;font-weight:500}td:last-child{color:var(--fg2)}
+/* the card */
+.lane{display:flex;align-items:stretch;gap:1px;background:#000;width:max-content}
+.card{background:var(--card);display:flex;flex-direction:column;position:relative;font-size:11px;line-height:13px}
+.spine{position:absolute;left:0;top:0;bottom:0;width:2px}
+.hd{height:20px;display:flex;align-items:center;gap:4px;padding:0 3px 0 8px}
+.card.sel .hd{background:color-mix(in oklch,var(--accent) 35%,var(--card))}
+.sw{width:10px;height:10px;background:var(--accent);flex:none;border-radius:1px}.sw.off{background:none;outline:1px solid var(--fg2);outline-offset:-1px}
+.nm{font-weight:500;flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.ic{width:14px;height:14px;flex:none;color:var(--fg2)}
+.sr{height:16px;display:flex;align-items:center;gap:5px;padding:0 6px 0 8px;color:var(--fg2);font-size:10px;background:rgba(255,255,255,.03)}
+.sr .pn{flex:1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;color:var(--fg)}
+.bd{position:relative;margin:4px 6px 4px 8px}
+.bd.grid{background-image:linear-gradient(rgba(255,255,255,.06) 1px,transparent 1px),linear-gradient(90deg,rgba(255,255,255,.06) 1px,transparent 1px);background-size:28px 28px}
+.it{position:absolute;display:flex;flex-direction:column;align-items:center;justify-content:flex-start}
+.lb{font-size:10px;color:var(--fg2);height:12px;line-height:12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:100%}
+.vl{font-size:11px;height:13px;line-height:13px;white-space:nowrap}
+.nb{height:14px;line-height:14px;font-size:10px;background:var(--sunk);border-radius:1px;padding:0 4px;width:100%;text-align:center;white-space:nowrap}
+.nb.sel{outline:1px solid var(--accent);outline-offset:-1px}
+.mn{height:16px;line-height:16px;font-size:10px;background:var(--f3);border-radius:1px;padding:0 4px;width:100%;display:flex;justify-content:space-between;align-items:center;white-space:nowrap}
+.tg{height:16px;line-height:16px;font-size:10px;background:var(--f3);border-radius:1px;width:100%;text-align:center}
+.tg.on{background:var(--accent);color:#fff}
+.seg{display:flex;height:16px;background:var(--f2);border-radius:1px;padding:1px;gap:1px;width:100%}.seg span{flex:1;text-align:center;font-size:10px;line-height:14px;color:var(--fg2);border-radius:1px}.seg span.on{background:var(--f4);color:var(--fg)}
+.dp{background:rgba(0,0,0,.28);border-radius:1px;overflow:hidden}
+.ft{height:16px;display:flex;align-items:center;gap:6px;padding:0 6px 0 8px;color:var(--fg2);font-size:10px;box-shadow:inset 0 1px 0 rgba(0,0,0,.45),inset 0 2px 0 rgba(255,255,255,.04);margin-top:auto}
+.ft .sp{flex:1}
+.mt{position:absolute;right:3px;top:40px;bottom:20px;width:7px;display:flex;gap:1px;align-items:flex-end}.mt i{flex:1;background:var(--level)}
+.jt{width:20px;background:#141415;display:flex;flex-direction:column;align-items:center;padding:24px 0 6px;gap:5px}
+.jt .m{width:7px;flex:1;display:flex;gap:1px;background:rgba(0,0,0,.4)}.jt .m i{flex:1;align-self:flex-end;background:var(--level)}
+.jt .d{font-size:9px;color:var(--fg2);writing-mode:vertical-rl;transform:rotate(180deg);white-space:nowrap}.jt .d.up{color:var(--fg)}
+.st{height:16px;display:flex;align-items:center;gap:6px;padding:0 6px 0 8px;font-size:10px;background:color-mix(in oklch,var(--warn) 14%,var(--card));color:var(--warn)}
+.st.n{background:rgba(255,255,255,.06);color:var(--fg2);width:auto;height:16px;border-radius:0;justify-content:flex-start;display:flex}
+.chip{font-size:10px;padding:0 4px;border-radius:1px;background:var(--f3);color:var(--fg);height:14px;line-height:14px;white-space:nowrap}
+.dot{width:5px;height:5px;border-radius:50%;display:inline-block;flex:none}
+.ask{height:20px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;margin:0 6px 6px 8px;border-radius:1px;background:var(--sunk);display:flex;align-items:center;padding:0 6px;color:var(--fg3);font-size:11px}
+.add{color:var(--fg2);padding:6px 10px;font-size:11px;background:oklch(26% 0.004 286);width:100px}
+.prob{outline:1px solid color-mix(in oklch,var(--warn) 60%,transparent);outline-offset:-1px}
+.fold{width:22px;background:var(--card);position:relative}.fold .v{position:absolute;left:4px;top:28px;writing-mode:vertical-rl;transform:rotate(180deg);font-size:11px;font-weight:500;white-space:nowrap}
+.legend{display:grid;grid-template-columns:repeat(auto-fill,minmax(260px,1fr));gap:12px 24px;margin:0;padding:0;list-style:none}
+.legend li{display:flex;gap:10px}.legend li p{margin:2px 0 0;color:var(--fg2);font-size:13px}
+@media(max-width:700px){.box>p{padding-left:14px}}
+</style></head><body><main>
+<h1>Instruments, MIDI and sequencers</h1>
+<p class="lead">The same frame, grid, five components and four inks, for everything on a MIDI track: synths big and small, MIDI devices like step sequencers and arpeggiators, modulators that move other knobs, and kits. Numbering continues from the main page.</p>
+<nav><a href="#p13">13 Notes in</a><a href="#p14">14 Big synths</a><a href="#p15">15 Small instruments</a><a href="#p16">16 MIDI devices</a><a href="#p17">17 Notes → sound</a><a href="#p18">18 Modulators</a><a href="#p19">19 Kits</a></nav>
+<section class="box" id="p13" style="margin-top:28px"><header><span class="n">13</span><h3>Notes in, sound out <span class="rec">Rec</span></h3></header><p>An instrument's head says MIDI with a dot that lights with each note; its edge meter is output only (one bar: notes have no input level). A keyboard strip display shows the notes held right now, in the track color, so you see what it's playing without opening the roll.</p><div class="stage" id="i1"></div></section>
+<section class="box" id="p14"><header><span class="n">14</span><h3>Big synths: named tabs, Macros first <span class="rec">Rec</span></h3></header><p>A 1,204-parameter synth like Omnisphere gets tabs from its own parameter groups (VST3 units, AU groups, CLAP modules), with Macros always first and the rest past five in More. Each tab picks its own display: the filter curve on Filter, the envelope on Amp, the keyboard on Macros. Search and pin stay in the head.</p><div class="stage" id="i1b"></div></section>
+<section class="box" id="p15"><header><span class="n">15</span><h3>Small instruments and your devices <span class="rec">Rec</span></h3></header><p>A device you made with Claude (kind instrument) is four cells: its oscillator as the display, the few knobs it has, voices and glide as numbers, the keyboard strip at the foot.</p><div class="stage" id="i2"></div></section>
+<section class="box" id="p16"><header><span class="n">16</span><h3>MIDI devices: the notes are the picture <span class="rec">Rec</span></h3></header><p>A step sequencer's display is its note grid (beats lined, the playing step a lighter column, never blue); tabs switch the lane (Notes, Velocity, Chance, Length). An arpeggiator shows its mode as a segment and the notes it's holding on the keyboard strip. Their edge shows note activity (dots that light per note) instead of audio meters.</p><div class="stage" id="i3"></div></section>
+<section class="box" id="p17"><header><span class="n">17</span><h3>Where notes become sound <span class="rec">Rec</span></h3></header><p>On a MIDI track the chain is MIDI devices, then the instrument, then effects; a 22 pt mark "notes → sound" sits between the last MIDI device and the instrument, and a MIDI device can't be dropped after it. (Same chain as 16.)</p></section>
+<section class="box" id="p18"><header><span class="n">18</span><h3>Modulators show what they move <span class="rec">Rec</span></h3></header><p>A modulator (kind modulator, or a sidechain ducker) draws its motion as the display and names its target in a read-only line ("→ Omnisphere · Level"); the target knob gets the track-color ring of pick 5, so both ends show the link.</p><div class="stage" id="i4"></div></section>
+<section class="box" id="p19"><header><span class="n">19</span><h3>Kits: Pads with the picked pad beside <span class="rec">Rec</span></h3></header><p>Pads is a 4 × 4 display (the hit pad in the track color, the picked one outlined, muted names grey), pages as tabs, and the picked pad's M, S, Level and Listen beside it, as today's kit card.</p><div class="stage" id="i5"></div></section>
+</main><script>
+const T={clay:'var(--clay)',sage:'var(--sage)',claude:'var(--claude)'};
+const I={swap:'<svg class="ic" viewBox="0 0 14 14"><path d="M3 6a4 4 0 0 1 7-2.5M11 8a4 4 0 0 1-7 2.5M10 1.5v2h-2M4 12.5v-2h2" fill="none" stroke="currentColor"/></svg>',
+more:'<svg class="ic" viewBox="0 0 14 14"><circle cx="3" cy="7" r="1.1" fill="currentColor"/><circle cx="7" cy="7" r="1.1" fill="currentColor"/><circle cx="11" cy="7" r="1.1" fill="currentColor"/></svg>',
+win:'<svg class="ic" style="width:12px;height:12px" viewBox="0 0 12 12"><rect x="1.5" y="2.5" width="9" height="7" fill="none" stroke="currentColor"/><path d="M1.5 4.5h9" stroke="currentColor"/></svg>',
+chev:'<svg width="8" height="8" viewBox="0 0 8 8"><path d="M1.5 3l2.5 2.5L6.5 3" fill="none" stroke="currentColor"/></svg>'};
+const U=28;
+function knobSvg(p,o={},col){const R=11,c=14,span=270;const P=(t,r)=>{const a=(135+span*t)*Math.PI/180;return[c+r*Math.cos(a),c+r*Math.sin(a)]};
+ const arc=(a,b,r)=>{const[x0,y0]=P(a,r),[x1,y1]=P(b,r);return`M${x0.toFixed(2)} ${y0.toFixed(2)}A${r} ${r} 0 ${(b-a)*span>180?1:0} 1 ${x1.toFixed(2)} ${y1.toFixed(2)}`};
+ let s=`<svg width="28" height="28" viewBox="0 0 28 28"><path d="${arc(0,1,R)}" fill="none" stroke="rgba(255,255,255,.2)" stroke-width="2"/>`;
+ if(o.ring)s+=`<path d="${arc(o.ring[0],o.ring[1],R)}" fill="none" stroke="${col}" stroke-width="5" opacity=".5"/>`;
+ s+=`<path d="${arc(0,Math.max(.002,p),R)}" fill="none" stroke="var(--accent)" stroke-width="2"/>`;
+ if(o.was!=null){const[x,y]=P(o.was,R-1),[x2,y2]=P(o.was,4);s+=`<line x1="${x2}" y1="${y2}" x2="${x}" y2="${y}" stroke="rgba(255,255,255,.4)" stroke-width="1.5" stroke-dasharray="2 1.5"/>`}
+ const[x,y]=P(p,R-1),[x2,y2]=P(p,4);s+=`<line x1="${x2}" y1="${y2}" x2="${x}" y2="${y}" stroke="var(--fg)" stroke-width="1.5"/>`;
+ if(o.auto)s+=`<circle cx="25" cy="3" r="2" fill="${col}"/>`;return s+'</svg>'}
+function lbl(c,col){return `<span class="lb">${c.claude?`<span class="dot" style="background:var(--claude);margin-right:3px;vertical-align:1px"></span>`:''}${c.l}</span>`}
+function item(c,col){const st=`left:${c.x*U}px;top:${c.y*U}px;width:${c.w*U}px;height:${c.h*U}px`;
+ if(c.t=='knob')return`<div class="it" style="${st}">${lbl(c,col)}${knobSvg(c.p,c,col)}<span class="vl">${c.v}</span>${c.was!=null&&c.wv?'':''}</div>`;
+ if(c.t=='num'){const bar=c.ring?`<span style="position:absolute;left:${c.ring[0]*100}%;width:${(c.ring[1]-c.ring[0])*100}%;bottom:0;height:2px;background:${col};opacity:.7"></span>`:'';
+  return`<div class="it" style="${st};padding:0 2px;align-items:stretch">${lbl(c,col)}<span class="nb${c.sel?' sel':''}" style="position:relative">${c.v}${c.auto?`<span class="dot" style="background:${col};position:absolute;right:2px;top:5px;width:4px;height:4px"></span>`:''}${bar}</span>${c.wv?`<span style="font-size:9px;color:var(--fg3);text-align:center;height:0;overflow:visible;margin-top:1px">was ${c.wv}</span>`:''}</div>`}
+ if(c.t=='menu')return`<div class="it" style="${st};padding:6px 2px 0;align-items:stretch"><span class="mn"><span><span style="color:var(--fg2)">${c.l}</span> ${c.v}</span>${I.chev}</span></div>`;
+ if(c.t=='tog')return`<div class="it" style="${st};padding:6px 2px 0;align-items:stretch"><span class="tg${c.on?' on':''}">${c.l}</span></div>`;
+ if(c.t=='tabs')return`<div class="it" style="${st};padding:6px 2px 0;align-items:stretch"><span class="seg">${c.items.map((s,i)=>`<span class="${i==c.on?'on':''}">${s}</span>`).join('')}</span></div>`;
+ if(c.t=='disp')return`<div class="it dp" style="${st.replace(/width:(\d+)px/,(m,a)=>`width:${a-4}px`).replace(/height:(\d+)px/,(m,a)=>`height:${a-4}px`)};margin:2px">${disp(c.kind,c.w*U-4,c.h*U-4,col)}</div>`;
+ if(c.t=='ask')return`<div class="it" style="${st};padding:6px 2px 0;align-items:stretch"><span class="ask" style="margin:0">Change with Claude…</span></div>`;
+ return''}
+function disp(k,w,h,col){let s=`<svg width="${w}" height="${h}" viewBox="0 0 ${w} ${h}">`;
+ for(let i=1;i<4;i++)s+=`<line x1="${w*i/4}" y1="0" x2="${w*i/4}" y2="${h}" stroke="rgba(255,255,255,.05)"/>`;s+=`<line x1="0" y1="${h/2}" x2="${w}" y2="${h/2}" stroke="rgba(255,255,255,.08)"/>`;
+ if(k=='eq'){let d='';for(let x=0;x<=w;x+=2){const t=x/w;const y=h/2-14*Math.exp(-((t-.22)**2)/.004)*-0.4-10*Math.exp(-((t-.55)**2)/.01)+8*Math.exp(-((t-.82)**2)/.006)+(t<.08?(.08-t)*120:0);d+=(x?'L':'M')+x+' '+y.toFixed(1)}
+  s+=`<path d="${d}L${w} ${h}L0 ${h}Z" fill="${col}" opacity=".18"/><path d="${d}" fill="none" stroke="${col}" stroke-width="1.5"/>`;
+  [[.22,.5],[.55,-.5],[.82,.3]].forEach(([t],i)=>{const x=t*w;const y=i==1?h/2-10:i==2?h/2+8:h/2+5.6;s+=`<circle cx="${x}" cy="${y}" r="3.5" fill="${i==1?'var(--accent)':'none'}" stroke="${i==1?'var(--accent)':col}" stroke-width="1.2"/>`})}
+ if(k=='comp'){const th=.45;let d='M4 '+(h-4);const X=v=>4+v*(w-8),Y=v=>h-4-v*(h-8);d=`M${X(0)} ${Y(0)}L${X(th)} ${Y(th)}L${X(1)} ${Y(th+(1-th)/4)}`;s+=`<path d="M${X(0)} ${Y(0)}L${X(1)} ${Y(1)}" stroke="rgba(255,255,255,.12)" stroke-dasharray="2 2"/><path d="${d}" fill="none" stroke="${col}" stroke-width="1.5"/><circle cx="${X(.72)}" cy="${Y(th+(.72-th)/4)}" r="3" fill="var(--fg)"/>`;
+  s+=`<rect x="${w-8}" y="4" width="4" height="${h*0.34}" fill="var(--warn)" opacity=".85"/>`}
+ if(k=='lfo'){let d='';for(let x=0;x<=w;x+=2){const y=h/2+(h/2-6)*.7*Math.sin(x/w*Math.PI*4.5);d+=(x?'L':'M')+x+' '+y.toFixed(1)}s+=`<path d="${d}" fill="none" stroke="${col}" stroke-width="1.5"/><line x1="${w*.62}" y1="0" x2="${w*.62}" y2="${h}" stroke="var(--fg)" opacity=".6"/>`}
+ if(k=='xy'){s+=`<circle cx="${w*.64}" cy="${h*.36}" r="5" fill="none" stroke="var(--accent)" stroke-width="1.5"/><line x1="${w*.64}" y1="0" x2="${w*.64}" y2="${h}" stroke="${col}" opacity=".4"/><line x1="0" y1="${h*.36}" x2="${w}" y2="${h*.36}" stroke="${col}" opacity=".4"/>`}
+ if(k=='steps'){const n=8,bw=w/n;for(let i=0;i<n;i++){const v=[.8,.3,.55,.2,.9,.4,.65,.35][i];s+=`<rect x="${i*bw+1}" y="${h-v*h}" width="${bw-2}" height="${v*h}" fill="${i==4?'var(--accent)':col}" opacity="${i==4?1:.6}"/>`}}
+ return s+'</svg>'}
+function card(c,o){const col=o.col||T.clay;const cells=c.cells;const w=cells*U+14+(o.meters?9:0);
+ let h=`<div class="card${o.sel&&c.sel?' sel':''}${c.prob?' prob':''}" style="width:${w}px">`;
+ if(!o.nospine)h+=`<span class="spine" style="background:${col}"></span>`;
+ const cl=c.items.filter(x=>x.claude).length;
+ h+=`<div class="hd"><span class="sw${c.off?' off':''}"></span><span class="nm">${c.name}</span>${cl?`<span style="display:flex;align-items:center;gap:3px;color:var(--fg2);font-size:10px"><span class="dot" style="background:var(--claude)"></span>${cl}</span>`:''}${I.swap}${I.more}</div>`;
+ if(c.status)h+=`<div class="st${c.statusN?' n':''}">${c.status}${c.statusBtn?`<span style="flex:1"></span><span class="chip">${c.statusBtn}</span>`:''}</div>`;
+ else if(c.dev)h+=`<div class="sr"><span class="dot" style="background:var(--claude)"></span><span class="pn">v2 · Claude</span><span style="color:var(--fg2)">Versions ${I.chev}</span></div>`;
+ else h+=`<div class="sr"><span>‹</span><span class="pn">${c.preset}</span>${I.chev}<span>›</span></div>`;
+ h+=`<div class="bd${o.grid?' grid':''}" style="height:${6*U}px;width:${cells*U}px;${c.off?'opacity:.55':''}">${c.items.map(x=>item(x,col)).join('')}</div>`;
+ if(o.meters)h+=`<div class="mt"><i style="height:${c.out[0]*100}%"></i><i style="height:${c.out[1]*100}%"></i></div>`;
+ h+=`<div class="ft">${I.win}<span class="sp"></span>${c.foot||`${c.lat&&c.lat!='0 ms'?c.lat+'&nbsp;&nbsp;':''}${c.cpu}`}</div></div>`;return h}
+function joint(lv,d,first){return`<div class="jt"><div class="m"><i style="height:${lv[0]*100}%"></i><i style="height:${lv[1]*100}%"></i></div><span class="d${d&&d.startsWith('+')?' up':''}">${d}</span></div>`}
+function lane(cards,o={}){let h='<div class="lane">';if(o.joints)h+=joint([.7,.72],'In');cards.forEach(c=>{h+=card(c,o);if(o.joints)h+=joint(c.out,c.gain+' dB')});return h+'<div class="add">+ Add Plug-in</div></div>'}
+const _disp=disp;
+disp=function(k,w,h,col){
+ const head=`<svg width="${w}" height="${h}" viewBox="0 0 ${w} ${h}">`;
+ if(k=='env'){const X=v=>4+v*(w-8),Y=v=>h-4-v*(h-8);let s=head+`<line x1="0" y1="${h-4}" x2="${w}" y2="${h-4}" stroke="rgba(255,255,255,.08)"/>`;
+  const d=`M${X(0)} ${Y(0)}L${X(.12)} ${Y(1)}Q${X(.2)} ${Y(.55)} ${X(.34)} ${Y(.6)}L${X(.7)} ${Y(.6)}Q${X(.8)} ${Y(.1)} ${X(1)} ${Y(0)}`;
+  s+=`<path d="${d}L${X(1)} ${Y(0)}Z" fill="${col}" opacity=".16"/><path d="${d}" fill="none" stroke="${col}" stroke-width="1.5"/>`;
+  [[.12,1],[.34,.6],[.7,.6]].forEach(([a,b],i)=>s+=`<circle cx="${X(a)}" cy="${Y(b)}" r="3" fill="${i==0?'var(--accent)':'var(--card)'}" stroke="${i==0?'var(--accent)':col}" stroke-width="1.2"/>`);
+  ['A','D','S','R'].forEach((t,i)=>s+=`<text x="${X([.06,.23,.52,.85][i])}" y="${h-7}" font-size="10" fill="rgba(255,255,255,.36)" text-anchor="middle" font-family="Inter">${t}</text>`);return s+'</svg>'}
+ if(k=='filter'){let s=head,d='';for(let x=0;x<=w;x+=2){const t=x/w;const c=.55;let y=h*.35;if(t>c)y+= (t-c)*h*2.6;y-=10*Math.exp(-((t-c)**2)/.002);d+=(x?'L':'M')+x+' '+Math.min(h,y).toFixed(1)}
+  s+=`<path d="${d}L${w} ${h}L0 ${h}Z" fill="${col}" opacity=".16"/><path d="${d}" fill="none" stroke="${col}" stroke-width="1.5"/><circle cx="${w*.55}" cy="${h*.35-10}" r="3.5" fill="var(--accent)"/>`;return s+'</svg>'}
+ if(k=='osc'){let s=head,d='';for(let x=0;x<=w;x+=1){const t=x/w*3;const f=t%1;const y=h/2+(h/2-6)*(f<.5?(f*4-1):(3-f*4))*.8;d+=(x?'L':'M')+x+' '+y.toFixed(1)}s+=`<path d="${d}" fill="none" stroke="${col}" stroke-width="1.5"/>`;return s+'</svg>'}
+ if(k=='seq'){const n=16,rows=8,bw=w/n,rh=h/rows;let s=head;for(let r=0;r<rows;r++)s+=`<rect x="0" y="${r*rh}" width="${w}" height="${rh}" fill="${[1,3,6].includes(r)?'rgba(0,0,0,.18)':'none'}"/>`;
+  for(let i=0;i<n;i+=4)s+=`<line x1="${i*bw}" y1="0" x2="${i*bw}" y2="${h}" stroke="rgba(255,255,255,.12)"/>`;
+  const notes=[0,2,4,7,4,2,5,0,0,3,5,7,5,3,6,1];notes.forEach((r,i)=>{if(i%5==3)return;s+=`<rect x="${i*bw+1}" y="${r*rh+1}" width="${bw-2}" height="${rh-2}" fill="${col}" opacity="${i==9?1:.75}"/>`});
+  s+=`<rect x="${9*bw}" y="0" width="${bw}" height="${h}" fill="rgba(255,255,255,.14)"/>`;return s+'</svg>'}
+ if(k=='keys'){let s=head;const n=36,kw=w/21;let wi=0;for(let i=0;i<n;i++){const black=[1,3,6,8,10].includes(i%12);if(!black){const on=[12,16,19].includes(i);s+=`<rect x="${wi*kw}" y="0" width="${kw-1}" height="${h}" fill="${on?col:'rgba(255,255,255,.7)'}"/>`;wi++}}
+  wi=0;for(let i=0;i<n;i++){const black=[1,3,6,8,10].includes(i%12);if(black){const on=[22].includes(i);s+=`<rect x="${wi*kw-kw*.32}" y="0" width="${kw*.64}" height="${h*.6}" fill="${on?col:'#111'}"/>`}else wi++}
+  return s+'</svg>'}
+ if(k=='follow'){let s=head,d='';for(let x=0;x<=w;x+=2){const t=x/w;const y=h-4-(h-10)*Math.max(0,Math.exp(-((t%.25)*14))*.95);d+=(x?'L':'M')+x+' '+y.toFixed(1)}s+=`<path d="${d}L${w} ${h}L0 ${h}Z" fill="${col}" opacity=".16"/><path d="${d}" fill="none" stroke="${col}" stroke-width="1.5"/>`;return s+'</svg>'}
+ if(k=='pads'){const n=4,pw=w/n,ph=h/n;let s=head;const names=['Kick','Snare','Clap','Hat','Tom','Rim','Open','Ride','Perc','Shk','Crash','Cow','Fx 1','Fx 2','Vox','Sub'];
+  for(let r=0;r<n;r++)for(let c=0;c<n;c++){const i=(n-1-r)*n+c;const on=i==0,pick=i==1,mute=i==6;s+=`<rect x="${c*pw+1}" y="${r*ph+1}" width="${pw-2}" height="${ph-2}" fill="${on?col:pick?'rgba(255,255,255,.2)':'rgba(255,255,255,.08)'}" ${pick?'stroke="var(--accent)" stroke-width="1"':''}/><text x="${c*pw+4}" y="${r*ph+12}" font-size="10" fill="${on?'var(--page)':mute?'rgba(255,255,255,.36)':'rgba(255,255,255,.88)'}" font-family="Inter">${names[i]}</text>`}
+  return s+'</svg>'}
+ return _disp(k,w,h,col)};
+// MIDI activity in head + note meter
+const _card=card;
+card=function(c,o){let h=_card(c,o);
+ if(c.notesIn)h=h.replace('<span class="nm">',`<span class="nm">`).replace(/(<span class="nm">[^<]*<\/span>)/,`$1<span title="" style="display:inline-flex;gap:3px;align-items:center;font-size:10px;color:var(--fg2)"><span class="dot" style="background:var(--fg);width:4px;height:4px"></span>MIDI</span>`);
+ if(c.midiOnly)h=h.replace(/<div class="mt">.*?<\/div>/,`<div class="mt" style="flex-direction:column;justify-content:flex-end;gap:2px;width:5px">${[1,0,1,1,0,1,0,1].map(v=>`<i style="flex:none;height:3px;background:${v?'var(--fg)':'rgba(255,255,255,.12)'}"></i>`).join('')}</div>`);
+ if(c.outOnly)h=h.replace(/<div class="mt"><i style="height:([\d.]+)%"><\/i><i/,'<div class="mt" style="width:4px"><i style="height:$1%"></i><i style="display:none"');
+ return h};
+function divider(t){return`<div style="width:22px;background:#141415;display:flex;align-items:center;justify-content:center"><span style="writing-mode:vertical-rl;transform:rotate(180deg);font-size:10px;color:var(--fg2);white-space:nowrap">${t}</span></div>`}
+function chain(cards,o,divAt,dt){let h='<div class="lane">';cards.forEach((c,i)=>{if(i===divAt)h+=divider(dt);h+=card(c,o)});return h+'<div class="add">+ Add Plug-in</div></div>'}
+const SAGE='var(--sage)',STEEL='var(--steel)';
+const omni={name:'Omnisphere',preset:'Humble Rhodes',cells:6,out:[.7,.72],cpu:'6.1 %',notesIn:1,outOnly:1,items:[
+ {t:'tabs',x:0,y:0,w:6,h:1,items:['Macros','Osc','Filter','Amp','FX','More'],on:2},
+ {t:'disp',kind:'filter',x:0,y:1,w:6,h:2},
+ {t:'knob',x:0,y:3,w:2,h:2,l:'Cutoff',v:'1.8 kHz',p:.55,claude:1,was:.45},{t:'knob',x:2,y:3,w:2,h:2,l:'Resonance',v:'32 %',p:.32},{t:'knob',x:4,y:3,w:2,h:2,l:'Env Amount',v:'+18 %',p:.6,auto:1},
+ {t:'menu',x:0,y:5,w:3,h:1,l:'Type',v:'Ladder 4'},{t:'num',x:3,y:5,w:3,h:1,l:'',v:'Key Track 50 %'}]};
+const omniAmp={...omni,items:[{t:'tabs',x:0,y:0,w:6,h:1,items:['Macros','Osc','Filter','Amp','FX','More'],on:3},{t:'disp',kind:'env',x:0,y:1,w:6,h:2},
+ {t:'num',x:0,y:3,w:2,h:1,l:'Attack',v:'4 ms'},{t:'num',x:2,y:3,w:2,h:1,l:'Decay',v:'420 ms'},{t:'num',x:4,y:3,w:2,h:1,l:'Sustain',v:'60 %'},
+ {t:'num',x:0,y:4,w:2,h:1,l:'Release',v:'1.2 s',ring:[.3,.6]},{t:'knob',x:2,y:4,w:2,h:2,l:'Velocity',v:'70 %',p:.7},{t:'knob',x:4,y:4,w:2,h:2,l:'Level',v:'−3.0 dB',p:.66}]};
+const omniMacros={...omni,items:[{t:'tabs',x:0,y:0,w:6,h:1,items:['Macros','Osc','Filter','Amp','FX','More'],on:0},
+ ...['Brightness','Motion','Space','Drive','Width','Body'].map((l,i)=>({t:'knob',x:(i%3)*2,y:1+Math.floor(i/3)*2,w:2,h:2,l,v:['62 %','35 %','48 %','10 %','80 %','55 %'][i],p:[.62,.35,.48,.1,.8,.55][i],auto:i==1})),
+ {t:'disp',kind:'keys',x:0,y:5,w:6,h:1}]};
+const pluck={name:'Pluck',dev:1,cells:4,out:[.66,.68],cpu:'0.8 %',notesIn:1,outOnly:1,items:[
+ {t:'disp',kind:'osc',x:0,y:0,w:4,h:2},{t:'knob',x:0,y:2,w:2,h:2,l:'Tone',v:'0.55',p:.55},{t:'knob',x:2,y:2,w:2,h:2,l:'Decay',v:'340 ms',p:.42},
+ {t:'num',x:0,y:4,w:2,h:1,l:'Voices',v:'8'},{t:'num',x:2,y:4,w:2,h:1,l:'Glide',v:'0 ms'},{t:'disp',kind:'keys',x:0,y:5,w:4,h:1}]};
+const steps={name:'Steps',dev:1,cells:6,out:[0,0],cpu:'0.1 %',midiOnly:1,items:[
+ {t:'disp',kind:'seq',x:0,y:0,w:6,h:3},{t:'tabs',x:0,y:3,w:6,h:1,items:['Notes','Velocity','Chance','Length'],on:0},
+ {t:'num',x:0,y:4,w:2,h:1,l:'Steps',v:'16'},{t:'menu',x:2,y:4,w:2,h:1,l:'',v:'1/16'},{t:'num',x:4,y:4,w:2,h:1,l:'Swing',v:'12 %',claude:1,wv:'0 %'},
+ {t:'menu',x:0,y:5,w:3,h:1,l:'Scale',v:'D minor'},{t:'tog',x:3,y:5,w:3,h:1,l:'Follow Clip',on:1}]};
+const arp={name:'Arpeggiator',preset:'Up 1/16',cells:4,out:[0,0],cpu:'0.0 %',midiOnly:1,notesIn:1,items:[
+ {t:'tabs',x:0,y:0,w:4,h:1,items:['Up','Down','Up/Dn','Rnd'],on:0},{t:'knob',x:0,y:1,w:2,h:2,l:'Rate',v:'1/16',p:.5},{t:'knob',x:2,y:1,w:2,h:2,l:'Gate',v:'60 %',p:.6},
+ {t:'num',x:0,y:3,w:2,h:1,l:'Octaves',v:'2'},{t:'num',x:2,y:3,w:2,h:1,l:'Repeats',v:'∞'},{t:'tog',x:0,y:4,w:2,h:1,l:'Hold'},{t:'tog',x:2,y:4,w:2,h:1,l:'Sync',on:1},{t:'disp',kind:'keys',x:0,y:5,w:4,h:1}]};
+const duck={name:'Ducker',dev:1,cells:4,out:[.5,.5],cpu:'0.2 %',items:[
+ {t:'disp',kind:'follow',x:0,y:0,w:4,h:2},{t:'menu',x:0,y:2,w:4,h:1,l:'Hears',v:'Kick'},
+ {t:'knob',x:0,y:3,w:2,h:2,l:'Amount',v:'−9 dB',p:.6},{t:'knob',x:2,y:3,w:2,h:2,l:'Release',v:'180 ms',p:.4},
+ {t:'num',x:0,y:5,w:4,h:1,l:'',v:'→ Omnisphere · Level'}]};
+const kit={name:'Kit · Night Drive',preset:'16 pads',cells:6,out:[.8,.82],cpu:'0.9 %',notesIn:1,items:[
+ {t:'disp',kind:'pads',x:0,y:0,w:4,h:4},{t:'tog',x:4,y:0,w:1,h:1,l:'M'},{t:'tog',x:5,y:0,w:1,h:1,l:'S'},{t:'knob',x:4,y:1,w:2,h:2,l:'Snare',v:'−2.0 dB',p:.62},{t:'tog',x:4,y:3,w:2,h:1,l:'Listen'},
+ {t:'tabs',x:0,y:4,w:6,h:1,items:['1–16','17–32','33–48','49–64'],on:0},{t:'num',x:0,y:5,w:3,h:1,l:'',v:'Snare · D1 · 38'},{t:'menu',x:3,y:5,w:3,h:1,l:'',v:'Choke: none'}]};
+const comp={name:'CLA-76',preset:'Bus',cells:4,out:[.8,.84],lat:'1.3 ms',cpu:'1.0 %',items:[{t:'disp',kind:'comp',x:0,y:0,w:4,h:3},{t:'knob',x:0,y:3,w:2,h:2,l:'Input',v:'−24 dB',p:.6},{t:'knob',x:2,y:3,w:2,h:2,l:'Output',v:'+4.0 dB',p:.52}]};
+const SH=(id,html)=>document.getElementById(id).innerHTML=html;
+SH('i1',chain([omni,comp],{meters:1,col:SAGE}));
+SH('i1b',`<div class="cap" style="margin:0 0 6px">Macros tab (first, always)</div>`+chain([omniMacros],{meters:1,col:SAGE})+`<div class="cap" style="margin:14px 0 6px">Amp tab: envelope as the display, numbers under it</div>`+chain([omniAmp],{meters:1,col:SAGE}));
+SH('i2',chain([pluck,comp],{meters:1,col:STEEL}));
+SH('i3',chain([steps,arp,pluck,comp],{meters:1,col:STEEL},2,'notes → sound'));
+SH('i4',chain([omni,duck],{meters:1,col:SAGE}));
+SH('i5',chain([kit,comp],{meters:1,col:'var(--clay)'}));
+</script></body></html>
