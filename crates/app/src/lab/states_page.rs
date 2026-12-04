@@ -26,7 +26,7 @@ fn cell(lab: &Lab, c: Control, s: State, i: usize) -> AnyElement {
         Control::Checkbox => Checkbox::new(id("check"), "Loop", false).shown(s).on_toggle(|_, _, _| {}).into_any_element(),
         Control::Radio => Radio::new(id("radio"), "WAV", false).shown(s).on_pick(|_, _| {}).into_any_element(),
         Control::TextField => div().w(px(104.)).child(lab.state_fields[i].clone()).into_any_element(), // ds-ok: the lab's sample sizes
-        Control::Knob => canvas(|_, _, _| (), move |b, _, window, _| kit::knob::paint_in(window, b, 0.62, 0.0, s)).size(px(theme::P_KNOB)).into_any_element(),
+        Control::Knob => canvas(|_, _, _| (), move |b, _, window, _| kit::knob::paint_in(window, b, 0.62, 0.0, s, theme::c(theme::ACCENT))).size(px(theme::P_KNOB)).into_any_element(),
         Control::Fader => canvas(|_, _, _| (), move |b, _, window, _| {
             let (x, y, h) = (f32::from(b.origin.x) + 4.0, f32::from(b.origin.y), f32::from(b.size.height));
             window.paint_quad(gpui::fill(gpui::Bounds::new(gpui::point(px(x + 3.0), px(y + 2.0)), gpui::size(px(2.0), px(h - 4.0))), theme::c(theme::FILL_3_SOLID))); // ds-ok: the lab's sample sizes

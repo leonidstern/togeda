@@ -218,7 +218,8 @@ fn slug(s: &str) -> String {
 /// Every part (or those whose name or slug is in `only`) shot into `dir` as `part-<page>-<state>.png`.
 pub fn lab_parts(dir: &Path, only: Option<&str>) -> Result<Vec<PartPage>> {
     let want = |n: &str| only.is_none_or(|o| { let o = o.to_lowercase(); o == n.to_lowercase() || o == slug(n) });
-    let all = parts().into_iter().map(|p| ("Timeline parts", p)).chain(panels().into_iter().map(|p| ("Panels, cards and sheets", p)));
+    let all = parts().into_iter().map(|p| ("Timeline parts", p)).chain(panels().into_iter().map(|p| ("Panels, cards and sheets", p)))
+        .chain(card_parts().into_iter().map(|p| ("Plug-in card", p)));
     let picked: Vec<(&'static str, Part)> = all.filter(|(_, p)| want(p.name)).collect();
     if picked.is_empty() { return Ok(vec![]); }
     let w = Work::new("lab")?;
@@ -452,3 +453,379 @@ pub(super) fn synth_search(sh: &mut Shooter, ids: &Ids) -> Result<()> {
         cx.notify();
     })
 }
+
+// ---------- Plug-in card: every element and state (Leo 2026-12-04, "open a lab with design system for plugin card") ----------
+
+/// The Detail View 40 pt taller (`pick`), from its top to the info bar, the whole width.
+const CARDS: (f32, f32, f32, f32) = (0.0, 486.0, 1440.0, 344.0);
+/// The whole window under the toolbar, for a card's menu that is taller than the Detail View.
+const MENU_CUT: (f32, f32, f32, f32) = (0.0, 52.0, 1440.0, 808.0);
+
+/// Every card a page on the plug-in card shows, each as Track View draws it. The app's answers (running, loading,
+/// stopped…) come from `DevicePanel::shown`, as the pictures have no Togeda app.
+fn card_parts() -> Vec<Part> {
+    let c = |label: &'static str| cell(label, CARDS, &["move:1100,400"]);
+    vec![
+        Part { name: "Card anatomy", about: "One card, every part: title bar, sound line, status line, body, meters, foot.", cells: vec![
+            c("Running compressor").setup(cs).after(|sh, ids| { pick_bass(sh, ids)?; run(sh, ids, "Bass", |_| {}) }),
+            c("Running EQ with its picture").setup(es).after(|sh, ids| { pick_drums(sh, ids)?; run(sh, ids, "Drums", |_| {}) }),
+        ] },
+        Part { name: "Card kinds", about: "Third-party VST3 and AU, a big synth, Togeda's own built-ins, a kit, devices people make.", cells: vec![
+            c("Third-party, default knobs").setup(knobs_setup).after(|sh, ids| { pick(sh, ids.track("Keys"))?; run(sh, ids, "Keys", |_| {}) }),
+            c("Big synth: pages").setup(ss).after(|sh, ids| { pick_bass(sh, ids)?; run(sh, ids, "Bass", |_| {}) }),
+            c("Values a lane plays, in the track's color").setup(auto_cs).after(|sh, ids| { pick_bass(sh, ids)?; run(sh, ids, "Bass", |_| {}) }),
+            c("Claude's corner and where a value was").setup(claude_cs).after(|sh, ids| { pick_bass(sh, ids)?; run(sh, ids, "Bass", |_| {}) }),
+            c("View: Compact").setup(tabs_ss).after(|sh, ids| { pick_bass(sh, ids)?; run(sh, ids, "Bass", |_| {})?; devices_do(sh, |p, _, cx| p.view_for_picture(editor_core::look::View::Compact, cx)) }),
+            c("View: Mix").setup(auto_cs).after(|sh, ids| { pick_bass(sh, ids)?; run(sh, ids, "Bass", |_| {})?; devices_do(sh, |p, _, cx| p.view_for_picture(editor_core::look::View::Mix, cx)) }),
+            c("View: Review").setup(claude_cs).after(|sh, ids| { pick_bass(sh, ids)?; run(sh, ids, "Bass", |_| {})?; devices_do(sh, |p, _, cx| p.view_for_picture(editor_core::look::View::Review, cx)) }),
+            // Pick 8: Env Release (turned 9 times), LFO Rate (5) and Filter Drive (2) lead a Top page; the plug-in's pages follow.
+            c("Ranked: the ones you use first").setup(tabs_ss).after(|sh, ids| { pick_bass(sh, ids)?; devices_do(sh, |p, _, cx| p.use_for_picture("guide.synth4", "Synth", &[("p52", 9), ("p75", 5), ("p24", 2)], cx))?; run(sh, ids, "Bass", |_| {}) }),
+            c("Ranked, Compact: the first five").setup(tabs_ss).after(|sh, ids| { pick_bass(sh, ids)?; devices_do(sh, |p, _, cx| { p.use_for_picture("guide.synth4", "Synth", &[("p52", 9), ("p75", 5), ("p24", 2)], cx); p.view_for_picture(editor_core::look::View::Compact, cx) })?; run(sh, ids, "Bass", |_| {}) }),
+            c("Synth: page tabs").setup(tabs_ss).after(|sh, ids| { pick_bass(sh, ids)?; run(sh, ids, "Bass", |_| {}) }),
+            c("Big synth: search").setup(ss).after(|sh, ids| { run_first(sh, ids, "Bass")?; synth_search(sh, ids) }),
+            c("Built-in: Hardware Insert").setup(gear_setup).after(|sh, ids| pick(sh, ids.track("Keys"))),
+            c("Built-in: kit pad grid").setup(ks).after(|sh, ids| { pick_drums(sh, ids)?; run(sh, ids, "Drums", |_| {}) }),
+            // Pick 13: an instrument says MIDI in its head (the dot lit while notes sound), one output bar, held notes on its keyboard strip.
+            c("Instrument: notes in, sound out").setup(inst_setup).after(|sh, ids| { pick(sh, ids.track("Rhodes"))?; devices_do(sh, |p, _, cx| p.held_for_picture(&[48, 60, 64, 67, 71], cx))?; run(sh, ids, "Rhodes", |_| {}) }),
+            // Pick 14: a big synth's tabs are its own groups, Macros first, five then More; each tab brings its display.
+            c("Big synth: tabs from its groups, Macros first").setup(big_synth_setup).after(|sh, ids| { pick(sh, ids.track("Rhodes"))?; devices_do(sh, |p, _, cx| p.held_for_picture(&[48, 60, 64, 67], cx))?; run(sh, ids, "Rhodes", |_| {}) }),
+            c("Big synth: the Filter tab and its curve").setup(big_synth_setup).after(|sh, ids| { pick(sh, ids.track("Rhodes"))?; devices_do(sh, |p, _, cx| p.page_for_picture("omni", 2, cx))?; run(sh, ids, "Rhodes", |_| {}) }),
+            c("Big synth: the Amp tab and its envelope").setup(big_synth_setup).after(|sh, ids| { pick(sh, ids.track("Rhodes"))?; devices_do(sh, |p, _, cx| p.page_for_picture("omni", 3, cx))?; run(sh, ids, "Rhodes", |_| {}) }),
+            // Pick 15: a device made with Claude that plays notes: its wave, its few knobs, voices and glide, the keyboard.
+            c("Small instrument: your device").setup(midi_setup).after(|sh, ids| { pick(sh, ids.track("Rhodes"))?; device_here(sh, "Little Keys", LITTLE_KEYS, "Instrument")?; devices_do(sh, |p, _, cx| p.held_for_picture(&[55, 62, 67], cx))?; run(sh, ids, "Rhodes", |_| {}) }),
+            // Pick 16: a MIDI device's display is its notes: a step sequencer's grid with lane tabs, an arpeggiator's order and
+            // held notes; their edge lights a dot per note instead of audio meters.
+            c("MIDI device: step sequencer").setup(midi_setup).after(|sh, ids| { pick(sh, ids.track("Rhodes"))?; device_here(sh, "Step Lines", STEP_LINES, "MIDI")?; devices_do(sh, |p, _, cx| { p.held_for_picture(&[51], cx); p.seq_for_picture("", 5, 0, cx) })?; run(sh, ids, "Rhodes", |_| {}) }),
+            c("MIDI device: step sequencer, Velocity").setup(midi_setup).after(|sh, ids| { pick(sh, ids.track("Rhodes"))?; device_here(sh, "Step Lines", STEP_LINES, "MIDI")?; devices_do(sh, |p, _, cx| p.seq_for_picture("*", 5, 1, cx))?; run(sh, ids, "Rhodes", |_| {}) }),
+            c("MIDI device: arpeggiator").setup(midi_setup).after(|sh, ids| { pick(sh, ids.track("Rhodes"))?; device_here(sh, "Rise", RISE, "MIDI")?; devices_do(sh, |p, _, cx| p.held_for_picture(&[48, 52, 55, 59], cx))?; run(sh, ids, "Rhodes", |_| {}) }),
+            // Pick 17: MIDI devices, then the instrument, then effects, "notes → sound" where notes become sound.
+            c("Where notes become sound").setup(midi_fx_setup).after(|sh, ids| { pick(sh, ids.track("Rhodes"))?; device_here(sh, "Little Keys", LITTLE_KEYS, "Instrument")?; device_here(sh, "Rise", RISE, "MIDI")?; devices_do(sh, |p, _, cx| p.held_for_picture(&[48, 52, 55], cx))?; run(sh, ids, "Rhodes", |_| {}) }),
+            // Pick 18: a modulator draws its motion and names its target; the knob it moves is inked in the track's color.
+            c("Modulator: what it moves").setup(midi_setup).after(|sh, ids| { pick(sh, ids.track("Rhodes"))?; device_here(sh, "Little Keys", LITTLE_KEYS, "Instrument")?; device_here(sh, "Sway", SWAY, "Effect")?; devices_do(sh, |p, _, cx| p.map_for_picture("Sway", "sway", "Little Keys", "cutoff", 0.4, cx))?; run(sh, ids, "Rhodes", |_| {}) }),
+            c("Modulator: a sidechain ducker").setup(cs).after(|sh, ids| { device_on_bass(sh, ids, "Ducking Delay", DUCKER)?; run(sh, ids, "Bass", |_| {}) }),
+            // Pick 19: a kit's pages are tabs, the hit pad is in the track's color, a muted pad's name grey, Listen on the picked pad.
+            c("Kit: pages as tabs, a hit pad, Listen").setup(ks).after(|sh, ids| { pick_drums(sh, ids)?; devices_do(sh, |p, _, cx| { p.held_for_picture(&[38], cx); p.mute_pad_for_picture(42, cx) })?; run(sh, ids, "Drums", |_| {}) }),
+            // Pick 9: seven plug-ins don't fit the window when the chain opens, so the far cards narrow (top five, one column).
+            c("Fit on open: a long chain").setup(long_cs).after(|sh, ids| { pick_bass(sh, ids)?; run(sh, ids, "Bass", |_| {}) }),
+            // Pick 3b: four knobs and nothing else are Live's big knobs; Claude's ask moved two (corner, was ticks).
+            c("Big knobs: Claude's corner and where a value was").setup(claude_eq).after(|sh, ids| { pick_bass(sh, ids)?; run(sh, ids, "Bass", |_| {}) }),
+            c("Togeda device: version line").setup(cs).after(|sh, ids| { device_on_bass(sh, ids, "Tape Wobble", WOBBLE)?; run(sh, ids, "Bass", |_| {}) }),
+            c("Togeda device: sidechain and Map").setup(cs).after(|sh, ids| { device_on_bass(sh, ids, "Ducking Delay", DUCKER)?; run(sh, ids, "Bass", |_| {}) }),
+        ] },
+        Part { name: "Chat cards", about: "New Device… puts a blank chat card at the end of the chain; Change with Claude opens the same chat beside a device.", cells: vec![
+            c("New Device: words typed").setup(cs).after(|sh, ids| { pick_bass(sh, ids)?; run(sh, ids, "Bass", |_| {})?; device_new(sh, ids) }),
+            c("New Device: Claude working").setup(cs).after(|sh, ids| { pick_bass(sh, ids)?; run(sh, ids, "Bass", |_| {})?; device_new(sh, ids)?; devices_do(sh, |p, _, cx| p.blank_working_for_picture(cx)) }),
+            c("Change with Claude").setup(cs).after(|sh, ids| { pick_bass(sh, ids)?; device_change(sh, ids)?; run(sh, ids, "Bass", |_| {}) }),
+        ] },
+        Part { name: "Card states", about: "Selected, off, folded, in a rack, and every line the app says about a plug-in.", cells: vec![
+            c("Selected").setup(cs).after(|sh, ids| { pick_bass(sh, ids)?; run(sh, ids, "Bass", |_| {})?; devices_do(sh, |p, _, cx| p.select_for_picture(vec!["bassx1".into()], cx)) }),
+            c("Off (bypassed)").setup(bs).after(|sh, ids| { pick_bass(sh, ids)?; run(sh, ids, "Bass", |_| {}) }),
+            c("Folded").setup(fs).after(|sh, ids| { pick_bass(sh, ids)?; run(sh, ids, "Bass", |_| {}) }),
+            c("Rack open").setup(rs).after(|sh, ids| { pick(sh, ids.track("Vocals"))?; run(sh, ids, "Vocals", |_| {}) }),
+            c("Rack, one plug-in folded").setup(rfs).after(|sh, ids| { pick(sh, ids.track("Vocals"))?; run(sh, ids, "Vocals", |_| {}) }),
+            c("Loading").setup(cs).after(|sh, ids| { pick_bass(sh, ids)?; run(sh, ids, "Bass", |s| s.status = "loading".into()) }),
+            c("Loading parameters").after(|sh, ids| { pick(sh, ids.track("Keys"))?; run(sh, ids, "Keys", |_| {}) }),
+            c("Stopped working, Reload").setup(cs).after(|sh, ids| { pick_bass(sh, ids)?; run(sh, ids, "Bass", |s| s.status = "stopped".into()) }),
+            c("Didn't load").setup(cs).after(|sh, ids| { pick_bass(sh, ids)?; run(sh, ids, "Bass", |s| { s.status = "failed".into(); s.error = Some("the plug-in's process ended".into()) }) }),
+            c("Not installed").setup(cs).after(|sh, ids| { pick_bass(sh, ids)?; run(sh, ids, "Bass", |s| s.status = "missing".into()) }),
+            c("Too many on the track").setup(cs).after(|sh, ids| { pick_bass(sh, ids)?; run(sh, ids, "Bass", |s| s.status = "limit".into()) }),
+            c("Asleep (tab behind)").setup(cs).after(|sh, ids| { pick_bass(sh, ids)?; run(sh, ids, "Bass", |_| {})?; asleep(sh, ids, "Bass") }),
+            c("Safe mode").setup(cs).after(|sh, ids| { pick_bass(sh, ids)?; run(sh, ids, "Bass", |_| {})?; devices_do(sh, |p, _, cx| { if let Some(s) = p.shown.as_mut() { s.safe = true; } cx.notify() }) }),
+            c("Audio engine didn't start").setup(cs).after(pick_bass),
+            // Opened at CLA-76's ··· and cut down the whole window under the toolbar, so every item shows (the menu is
+            // taller than the Detail View; it keeps inside the window).
+            cell("The ··· menu", MENU_CUT, &["move:1100,400"]).setup(cs).after(|sh, ids| { pick_bass(sh, ids)?; run(sh, ids, "Bass", |_| {})?; devices_do(sh, |p, _, cx| p.menu_for_picture("bassx1", (560.0, 556.0), cx)) }),
+        ] },
+        Part { name: "Card looks", about: "The body on its unit grid: Auto, Mine, Claude's look to keep or not, Edit Look, the Look menu, Ask Agent for a Look.", cells: vec![
+            c("Mine").setup(ms).after(|sh, ids| { mine_look(sh, ids)?; run(sh, ids, "Bass", |_| {}) }),
+            c("Claude's look: Back or Keep").setup(cs).after(|sh, ids| { claude_look(sh, ids)?; run(sh, ids, "Bass", |_| {}) }),
+            c("Edit Look").setup(ms).after(|sh, ids| { edit_look(sh, ids)?; run(sh, ids, "Bass", |_| {}) }),
+            c("Look menu").setup(ms).after(|sh, ids| { look_list(sh, ids)?; run(sh, ids, "Bass", |_| {}) }),
+            c("Ask Agent for a Look").setup(cs).after(|sh, ids| { ask_prompt(sh, ids)?; run(sh, ids, "Bass", |_| {}) }),
+        ] },
+    ]
+}
+
+/// Every plug-in on `track` running as the app would say (latency, CPU, levels), `f` changing the last one's status.
+fn run(sh: &mut Shooter, ids: &Ids, track: &str, f: fn(&mut applink::msg::SlotStatus)) -> Result<()> {
+    let id = if track == "Main" { ids.main.clone().unwrap_or_default() } else { ids.track(track) };
+    let song = sh.with_devices(|d, cx| d.doc.read(cx).edit.song())?;
+    let Some(t) = song.tracks.iter().chain(song.returns.iter()).find(|t| t.id == id).cloned() else { return Ok(()) };
+    let mut shown = crate::panels::devices::Shown::default();
+    let n = t.fx.len();
+    for (i, s) in t.fx.iter().enumerate() {
+        let mut st = applink::msg::SlotStatus { key: s.key.clone(), plugin: s.plugin.clone(), name: None, status: "ok".into(), error: None, warning: None,
+            latency: Some(if i % 2 == 0 { 0.0 } else { 64.0 }), editor: None };
+        if i + 1 == n || s.key == "bassx1" { f(&mut st); }
+        let k = (t.id.clone(), s.key.clone());
+        shown.status.insert(k.clone(), st);
+        shown.load.insert(k.clone(), 0.008 + i as f64 * 0.006);
+        shown.levels.insert(k, (-14.0 + i as f32, -11.0 + i as f32));
+    }
+    devices_do(sh, move |p, _, cx| { p.shown = Some(shown); cx.notify() })
+}
+/// The synth (first on the Bass) running before search opens on it.
+fn run_first(sh: &mut Shooter, ids: &Ids, track: &str) -> Result<()> { pick_bass(sh, ids)?; run(sh, ids, track, |_| {}) }
+fn asleep(sh: &mut Shooter, ids: &Ids, track: &str) -> Result<()> {
+    let t = ids.track(track);
+    devices_do(sh, move |p, _, cx| {
+        if let Some(s) = p.shown.as_mut() { for k in s.status.keys().cloned().collect::<Vec<_>>() { if k.0 == t { s.asleep.insert(k); } } }
+        cx.notify()
+    })
+}
+
+/// The Keys' ValhallaRoom with its eight first parameters (no look: the default knobs).
+fn knobs_setup(p: &mut Prep) -> Result<()> {
+    p.edit("anna", |d, ids| {
+        let t = ids.track("Keys");
+        give_params(d, &t, "keysx0", &ps(&[("mix", "Mix", "%", "28", 0, 0.28), ("predelay", "Predelay", "ms", "12", 0, 0.1), ("decay", "Decay", "s", "2.4", 0, 0.45),
+            ("hicut", "High Cut", "kHz", "8.0", 0, 0.7), ("depth", "Depth", "%", "50", 0, 0.5), ("type", "Reverb Mode", "", "Large Room", 12, 0.3),
+            ("early", "Early Size", "ms", "40", 0, 0.35), ("late", "Late Size", "ms", "120", 0, 0.6), ("diffusion", "Diffusion", "%", "80", 0, 0.8)]));
+    })
+}
+/// The Bass's CLA-76 with its parameters, left bypassed as Night Drive has it.
+fn bypass_setup(p: &mut Prep) -> Result<()> {
+    p.edit("anna", |d, ids| { let t = ids.track("Bass"); give_params(d, &t, "bassx1", &comp_params()); d.ed.set_fx_bypass(&t, "bassx1", true); })
+}
+/// The Bass's CLA-76 on and folded to its strip.
+fn fold_setup(p: &mut Prep) -> Result<()> {
+    comp_setup(p)?;
+    p.edit("anna", |d, ids| { d.ed.set_fx_folded(&ids.track("Bass"), "bassx0", true); })
+}
+/// A Hardware Insert after the Keys' reverb.
+fn gear_setup(p: &mut Prep) -> Result<()> {
+    knobs_setup(p)?;
+    p.edit("anna", |d, ids| {
+        let fx = project::edit::NewFx { key: "gear".into(), plugin: "Hardware:Insert".into(), name: "Hardware Insert".into(), vendor: "Togeda".into(), format: "Togeda".into(), inst: false };
+        d.ed.add_fx(&ids.track("Keys"), &fx, true);
+    })
+}
+
+/// Pick 15: a small instrument made with Claude, a square wave, four knobs and glide.
+const LITTLE_KEYS: &str = concat!(
+    "name = \"Little Keys\"\nversion = 1\nby = \"Claude\"\nkind = \"instrument\"\nvoices = 6\nabout = \"A square-wave keys sound.\"\n",
+    "[params]\ncutoff = { range = [100, 12000], default = 2400, unit = \"Hz\", curve = \"log\" }\nres = { range = [0, 1], default = 0.3 }\n",
+    "attack = { range = [1, 2000], default = 8, unit = \"ms\", curve = \"log\" }\nrelease = { range = [5, 4000], default = 400, unit = \"ms\", curve = \"log\" }\n",
+    "glide = { range = [0, 500], default = 40, unit = \"ms\" }\n",
+    "[blocks]\nosc = { kind = \"osc\", shape = \"square\", freq = \"freq\" }\namp = { kind = \"env\", gate = \"gate\", attack = \"attack\", release = \"release\" }\n",
+    "flt = { kind = \"filter\", input = \"osc\", cutoff = \"cutoff\", q = \"0.7 + res * 6 + glide * 0\" }\nout = { kind = \"gain\", input = \"flt * amp * 0.3\" }\n");
+/// Pick 16: a step sequencer made with Claude (a [seq] over tables) and an arpeggiator.
+const STEP_LINES: &str = concat!(
+    "name = \"Step Lines\"\nversion = 1\nby = \"Claude\"\nkind = \"midi\"\nabout = \"Sixteen steps of a minor line.\"\n",
+    "[params]\nroot = { range = [24, 72], default = 48, step = 1 }\nswing = { range = [0, 1], default = 0.2 }\n",
+    "[tables]\nnotes = [0, 3, 7, 10, 12, 10, 7, 3, 0, 5, 7, 12, 15, 12, 7, 5]\nvel = [1, 0.5, 0.7, 0.5, 0.9, 0.5, 0.7, 0.4, 1, 0.5, 0.7, 0.5, 0.9, 0.6, 0.8, 0.5]\n",
+    "[seq]\nrate = 0.25\nsteps = 16\npitch = \"root + notes[step]\"\nvelocity = \"vel[step] * (1 - swing * 0)\"\nwhen = \"step % 8 != 7 || rand < 0.5\"\nlength = \"step % 4 == 0 ? 2 : 0\"\n");
+const RISE: &str = concat!(
+    "name = \"Rise\"\nversion = 1\nby = \"Claude\"\nkind = \"midi\"\nabout = \"Plays held chords up and down.\"\n",
+    "[arp]\norder = \"updown\"\nrate = 0.25\noctaves = 2\n");
+/// Pick 18: a modulator made with Claude, a slow triangle LFO out as `wobble`.
+const SWAY: &str = concat!(
+    "name = \"Sway\"\nversion = 1\nby = \"Claude\"\nkind = \"modulator\"\nabout = \"A slow triangle that sways a knob.\"\n",
+    "[params]\nrate = { range = [0.1, 10], default = 0.5, unit = \"Hz\", curve = \"log\" }\n",
+    "[blocks]\nl = { kind = \"lfo\", shape = \"tri\", rate = \"rate\" }\n[mods]\nsway = \"l\"\n");
+const WOBBLE: &str = concat!(
+    "name = \"Tape Wobble\"\nversion = 2\nby = \"Claude\"\nabout = \"A tape-style pitch wobble.\"\n",
+    "[params]\ndepth = { range = [0, 1], default = 0.4 }\nspeed = { range = [0.1, 8], unit = \"Hz\", default = 1.2 }\n",
+    "[blocks]\nout = { kind = \"mix\", dry = \"0\", wet = \"dly\" }\nlfo = { kind = \"lfo\", shape = \"sine\", rate = 0.8 }\n",
+    "dly = { kind = \"delay\", max_ms = 60, time = \"20 + depth * 8 * lfo\", feedback = \"0\" }\n");
+const DUCKER: &str = concat!(
+    "name = \"Ducking Delay\"\nversion = 3\nby = \"Claude\"\nabout = \"A delay that ducks under the track it hears.\"\n[params]\n",
+    "time   = { range = [10, 1000], unit = \"ms\", default = 375, curve = \"log\" }\nwobble = { range = [0, 1], default = 0.2 }\n",
+    "duck   = { range = [0, 24], unit = \"dB\", default = 9 }\nmode   = { choices = [\"Clean\", \"Tape\"], default = \"Clean\" }\n[blocks]\n",
+    "out = { kind = \"mix\", dry = \"in\", wet = \"sat * db(-duck * env)\" }\nlfo = { kind = \"lfo\", shape = \"sine\", rate = 0.3 }\n",
+    "dly = { kind = \"delay\", max_ms = 2000, time = \"time * (1 + wobble * 0.02 * lfo)\", feedback = \"0.35 + 0.1 * out\" }\n",
+    "sat = { kind = \"saturate\", input = \"dly\", drive = \"mode == 1 ? 6 : 0\" }\nenv = { kind = \"follower\", input = \"sidechain\", attack = 5, release = 120 }\n",
+    "[mods]\nlevel = \"env\"\n");
+
+/// A device kept in My Devices put on the Bass, as a drag from the browser does.
+fn device_on_bass(sh: &mut Shooter, ids: &Ids, name: &'static str, src: &'static str) -> Result<()> {
+    pick_bass(sh, ids)?;
+    device_here(sh, name, src, "Effect")
+}
+
+/// A device kept in My Devices put on the picked track (an instrument on a MIDI track, picks 15 to 18).
+fn device_here(sh: &mut Shooter, name: &'static str, src: &'static str, category: &str) -> Result<()> {
+    let dir = editor_core::devices::dir().ok_or_else(|| anyhow::anyhow!("no home"))?;
+    std::fs::create_dir_all(&dir)?;
+    std::fs::write(dir.join(format!("{name}.togeda-device")), src)?;
+    let desc = applink::msg::PluginDesc {
+        id: format!("{}{name}", editor_core::devices::MINE), format: "Togeda".into(), name: name.into(), vendor: "Claude".into(),
+        version: "2".into(), category: category.into(), tags: Some("Device".into()),
+    };
+    sh.with_devices(|d, cx| d.add(&desc, cx).map_err(anyhow::Error::msg))??;
+    sh.settle(100);
+    Ok(())
+}
+
+/// Parameters for Night Drive's other plug-ins, so the cards beside the one a picture is about aren't "Loading parameters…".
+fn fill(p: &mut Prep) -> Result<()> {
+    p.edit("anna", |d, ids| {
+        let eq = ps(&[("freq", "Frequency", "Hz", "240", 0, 0.4), ("gain", "Gain", "dB", "-2.5", 0, 0.45), ("q", "Q", "", "0.71", 0, 0.4), ("out", "Output", "dB", "0.0", 0, 0.5)]);
+        let la = ps(&[("peak", "Peak Reduction", "", "42", 0, 0.42), ("gain", "Gain", "dB", "+3.0", 0, 0.55), ("mode", "Mode", "", "Compress", 2, 0.0)]);
+        let echo = ps(&[("time", "Echo Time", "ms", "375", 0, 0.4), ("fb", "Feedback", "%", "32", 0, 0.32), ("mix", "Mix", "%", "18", 0, 0.18), ("sat", "Saturation", "", "3", 0, 0.3)]);
+        let room = ps(&[("mix", "Mix", "%", "22", 0, 0.22), ("decay", "Decay", "s", "1.8", 0, 0.35), ("predelay", "Predelay", "ms", "10", 0, 0.1), ("hicut", "High Cut", "kHz", "9.0", 0, 0.7)]);
+        let deca = ps(&[("drive", "Drive", "", "4.2", 0, 0.42), ("tone", "Tone", "", "0.0", 0, 0.5), ("mix", "Mix", "%", "60", 0, 0.6), ("out", "Output", "dB", "-3.0", 0, 0.45)]);
+        for (t, k, l) in [("Bass", "bassx0", &eq), ("Drums", "drumsx1", &deca), ("Vocals", "vocalsx0", &eq), ("Vocals", "vocalsx1", &la), ("Vocals", "vocalsx2", &echo), ("Vocals", "vocalsx3", &room)] {
+            give_params(d, &ids.track(t), k, l);
+        }
+    })
+}
+fn cs(p: &mut Prep) -> Result<()> { comp_setup(p)?; fill(p) }
+/// The CLA-76 with a lane on its Input and its Release: their values in the Bass's color.
+fn auto_cs(p: &mut Prep) -> Result<()> {
+    comp_setup(p)?;
+    p.edit("anna", |d, ids| {
+        let t = ids.track("Bass");
+        for (param, v) in [("input", 0.62), ("release", 0.7)] {
+            let put = [project::edit::auto::AutoPut { id: None, tick: 0.0, v, sub: None }, project::edit::auto::AutoPut { id: None, tick: 3840.0, v: v - 0.2, sub: None }];
+            d.ed.edit_auto(&t, &format!("fx:bassx1:{param}"), &[], &put);
+        }
+    })?;
+    fill(p)
+}
+/// Claude's ask turned the compressor's Input and Release up: white corners, and dashed lines where they were.
+fn claude_cs(p: &mut Prep) -> Result<()> {
+    comp_setup(p)?;
+    p.edit("anna", |d, ids| {
+        let t = ids.track("Bass");
+        d.ed.set_fx_param(&t, "bassx1", "input", 0.35, true);
+        d.ed.set_fx_param(&t, "bassx1", "release", 0.3, true);
+    })?;
+    p.edit("claude", |d, ids| {
+        let t = ids.track("Bass");
+        d.ed.doc.set_record_timestamp(true);
+        d.ed.doc.set_next_commit_message("Claude: fx Bass CLA-76 --input 0.7 --release 0.6");
+        d.ed.set_fx_param(&t, "bassx1", "input", 0.7, false);
+        d.ed.set_fx_param(&t, "bassx1", "release", 0.6, true);
+    })?;
+    fill(p)
+}
+/// Claude's ask turned the Bass's Pro-Q 4 Frequency and Gain: its big knobs get the white corner and the was ticks.
+fn claude_eq(p: &mut Prep) -> Result<()> {
+    cs(p)?;
+    p.edit("claude", |d, ids| {
+        let t = ids.track("Bass");
+        d.ed.doc.set_record_timestamp(true);
+        d.ed.doc.set_next_commit_message("Claude: fx Bass Pro-Q 4 --freq 0.62 --gain 0.3");
+        d.ed.set_fx_param(&t, "bassx0", "freq", 0.62, false);
+        d.ed.set_fx_param(&t, "bassx0", "gain", 0.3, true);
+    })
+}
+fn ms(p: &mut Prep) -> Result<()> { mine_setup(p)?; fill(p) }
+fn rs(p: &mut Prep) -> Result<()> { fill(p)?; rack_setup(p) }
+fn rfs(p: &mut Prep) -> Result<()> { fill(p)?; rack_fold_setup(p) }
+fn bs(p: &mut Prep) -> Result<()> { bypass_setup(p)?; fill(p) }
+fn fs(p: &mut Prep) -> Result<()> { fold_setup(p)?; fill(p) }
+fn es(p: &mut Prep) -> Result<()> { eq_setup(p)?; fill(p) }
+fn ss(p: &mut Prep) -> Result<()> { synth_setup(p)?; fill(p) }
+/// A synth of four sections, 22 parameters each: more than three columns, so pages, whose names fit as tabs.
+fn tabs_ss(p: &mut Prep) -> Result<()> {
+    p.edit("anna", |d, ids| {
+        let t = ids.track("Bass");
+        let fx = project::edit::NewFx { key: "synth".into(), plugin: "guide.synth4".into(), name: "Synth".into(), vendor: "Togeda".into(), format: "VST3".into(), inst: false };
+        d.ed.add_fx(&t, &fx, false);
+        d.ed.place_fx(&t, "synth", 0, true);
+        let words = ["Cutoff", "Resonance", "Drive", "Level", "Tune", "Attack", "Decay", "Sustain", "Release", "Rate", "Depth"];
+        let mut list = vec![];
+        for (gi, g) in ["Osc", "Filter", "Env", "LFO"].iter().enumerate() {
+            for k in 0..22usize {
+                let i = gi * 22 + k;
+                let w = words[k % words.len()];
+                let name = if k < words.len() { format!("{g} {w}") } else { format!("{g} {w} 2") };
+                list.push((format!("p{i}"), name, String::new(), format!("{}", (i * 7) % 100), 0, ((i * 37) % 100) as f64 / 100.0));
+            }
+        }
+        give_params(d, &t, "synth", &list);
+    })?;
+    fill(p)
+}
+/// Pick 9: the Bass with seven plug-ins, a big synth last: too long for the window, so cards narrow from the far end.
+fn long_cs(p: &mut Prep) -> Result<()> {
+    cs(p)?;
+    p.edit("anna", |d, ids| {
+        let t = ids.track("Bass");
+        let echo = ps(&[("time", "Echo Time", "ms", "375", 0, 0.4), ("fb", "Feedback", "%", "32", 0, 0.32), ("mix", "Mix", "%", "18", 0, 0.18), ("sat", "Saturation", "", "3", 0, 0.3), ("hp", "Low Cut", "Hz", "120", 0, 0.2), ("lp", "High Cut", "kHz", "8", 0, 0.7), ("sync", "Sync", "", "On", 2, 1.0)]);
+        let room = ps(&[("mix", "Mix", "%", "22", 0, 0.22), ("decay", "Decay", "s", "1.8", 0, 0.35), ("predelay", "Predelay", "ms", "10", 0, 0.1), ("hicut", "High Cut", "kHz", "9.0", 0, 0.7), ("size", "Size", "%", "60", 0, 0.6), ("mode", "Mode", "", "Hall", 2, 0.0)]);
+        for (key, name, vendor, list) in [("bassx2", "EchoBoy", "Soundtoys", &echo), ("bassx3", "ValhallaRoom", "Valhalla DSP", &room), ("bassx4", "EchoBoy Jr", "Soundtoys", &echo)] {
+            let fx = project::edit::NewFx { key: key.into(), plugin: format!("guide.{key}"), name: name.into(), vendor: vendor.into(), format: "VST3".into(), inst: false };
+            d.ed.add_fx(&t, &fx, true);
+            give_params(d, &t, key, list);
+        }
+    })?;
+    tabs_ss_last(p)
+}
+/// The four-section synth at the end of the Bass's chain.
+fn tabs_ss_last(p: &mut Prep) -> Result<()> {
+    p.edit("anna", |d, ids| {
+        let t = ids.track("Bass");
+        let fx = project::edit::NewFx { key: "synth".into(), plugin: "guide.synth4".into(), name: "Synth".into(), vendor: "Togeda".into(), format: "VST3".into(), inst: false };
+        d.ed.add_fx(&t, &fx, true);
+        let words = ["Cutoff", "Resonance", "Drive", "Level", "Tune", "Attack", "Decay", "Sustain", "Release", "Rate", "Depth"];
+        let mut list = vec![];
+        for (gi, g) in ["Osc", "Filter", "Env", "LFO"].iter().enumerate() {
+            for k in 0..22usize {
+                let i = gi * 22 + k;
+                let w = words[k % words.len()];
+                let name = if k < words.len() { format!("{g} {w}") } else { format!("{g} {w} 2") };
+                list.push((format!("p{i}"), name, String::new(), format!("{}", (i * 7) % 100), 0, ((i * 37) % 100) as f64 / 100.0));
+            }
+        }
+        give_params(d, &t, "synth", &list);
+    })
+}
+/// Pick 13: a MIDI track "Rhodes" with an instrument (Omnisphere, six knobs) first in its chain and an EQ after it.
+fn inst_setup(p: &mut Prep) -> Result<()> {
+    cs(p)?;
+    p.edit("anna", |d, ids| {
+        let keys = ids.track("Keys");
+        let t = d.ed.add_midi_track("Rhodes", Some(2), Some(&keys));
+        let fx = project::edit::NewFx { key: "omni".into(), plugin: "guide.omni".into(), name: "Omnisphere".into(), vendor: "Spectrasonics".into(), format: "AU".into(), inst: true };
+        d.ed.add_fx(&t, &fx, true);
+        give_params(d, &t, "omni", &ps(&[("cut", "Cutoff", "kHz", "1.8", 0, 0.55), ("res", "Resonance", "%", "32", 0, 0.32), ("env", "Env Amount", "%", "+18", 0, 0.59), ("att", "Attack", "ms", "4", 0, 0.1), ("rel", "Release", "ms", "420", 0, 0.45), ("lvl", "Level", "dB", "-3.0", 0, 0.7)]));
+        let eq = project::edit::NewFx { key: "rhodeseq".into(), plugin: "guide.rhodeseq".into(), name: "Pro-Q 4".into(), vendor: "FabFilter".into(), format: "VST3".into(), inst: false };
+        d.ed.add_fx(&t, &eq, true);
+        give_params(d, &t, "rhodeseq", &ps(&[("freq", "Frequency", "Hz", "240", 0, 0.4), ("gain", "Gain", "dB", "-2.5", 0, 0.45), ("q", "Q", "", "0.71", 0, 0.4), ("out", "Output", "dB", "0.0", 0, 0.5)]));
+    })
+}
+/// An empty MIDI track, Rhodes, under Keys (picks 15 to 18 put devices on it).
+fn midi_setup(p: &mut Prep) -> Result<()> {
+    cs(p)?;
+    p.edit("anna", |d, ids| { let keys = ids.track("Keys"); d.ed.add_midi_track("Rhodes", Some(2), Some(&keys)); })
+}
+
+/// Rhodes with a Pro-Q 4 after where its instrument goes (pick 17 puts a MIDI device and an instrument before it).
+fn midi_fx_setup(p: &mut Prep) -> Result<()> {
+    cs(p)?;
+    p.edit("anna", |d, ids| {
+        let keys = ids.track("Keys");
+        let t = d.ed.add_midi_track("Rhodes", Some(2), Some(&keys));
+        let eq = project::edit::NewFx { key: "rhodeseq".into(), plugin: "guide.rhodeseq".into(), name: "Pro-Q 4".into(), vendor: "FabFilter".into(), format: "VST3".into(), inst: false };
+        d.ed.add_fx(&t, &eq, true);
+        give_params(d, &t, "rhodeseq", &ps(&[("freq", "Frequency", "Hz", "240", 0, 0.4), ("gain", "Gain", "dB", "-2.5", 0, 0.45), ("q", "Q", "", "0.71", 0, 0.4), ("out", "Output", "dB", "0.0", 0, 0.5)]));
+    })
+}
+
+/// Pick 14: a big synth on Rhodes, its parameters in eight groups by name (Macros last in the plug-in's order).
+fn big_synth_setup(p: &mut Prep) -> Result<()> {
+    cs(p)?;
+    p.edit("anna", |d, ids| {
+        let keys = ids.track("Keys");
+        let t = d.ed.add_midi_track("Rhodes", Some(2), Some(&keys));
+        let fx = project::edit::NewFx { key: "omni".into(), plugin: "guide.omnibig".into(), name: "Omnisphere".into(), vendor: "Spectrasonics".into(), format: "AU".into(), inst: true };
+        d.ed.add_fx(&t, &fx, true);
+        let groups: [(&str, &[(&str, &str, &str, f64)]); 8] = [
+            ("Osc", &[("Shape", "%", "62", 0.62), ("Tune", "st", "0", 0.5), ("Detune", "ct", "+7", 0.56), ("Level", "dB", "-2.0", 0.7), ("Phase", "°", "0", 0.0), ("Sync", "%", "0", 0.0), ("Unison", "", "3", 0.3), ("Spread", "%", "40", 0.4)]),
+            ("Filter", &[("Cutoff", "kHz", "1.8", 0.55), ("Resonance", "%", "32", 0.32), ("Env", "%", "+18", 0.59), ("Drive", "%", "12", 0.12), ("Key", "%", "50", 0.5), ("Vel", "%", "20", 0.2), ("Slope", "dB", "24", 0.5), ("Mix", "%", "100", 1.0)]),
+            ("Amp", &[("Attack", "ms", "4", 0.1), ("Decay", "ms", "380", 0.4), ("Sustain", "%", "70", 0.7), ("Release", "ms", "420", 0.45), ("Vel", "%", "60", 0.6), ("Pan", "", "C", 0.5), ("Level", "dB", "-3.0", 0.7), ("Width", "%", "100", 1.0)]),
+            ("LFO", &[("Rate", "Hz", "2.4", 0.3), ("Depth", "%", "18", 0.18), ("Shape", "", "Sine", 0.0), ("Delay", "ms", "0", 0.0), ("Fade", "ms", "200", 0.2), ("Phase", "°", "90", 0.25)]),
+            ("Mod", &[("Wheel", "%", "0", 0.0), ("Aftertouch", "%", "30", 0.3), ("Env 2", "%", "0", 0.0), ("Env 3", "%", "0", 0.0), ("Random", "%", "0", 0.0), ("Pitch Bend", "st", "2", 0.2)]),
+            ("FX", &[("Reverb", "%", "24", 0.24), ("Delay", "%", "12", 0.12), ("Chorus", "%", "30", 0.3), ("Drive", "%", "0", 0.0), ("Size", "%", "60", 0.6), ("Time", "ms", "375", 0.4)]),
+            ("Arp", &[("Rate", "", "1/16", 0.5), ("Gate", "%", "80", 0.8), ("Swing", "%", "0", 0.0), ("Octaves", "", "2", 0.3), ("Steps", "", "16", 1.0), ("Vel", "%", "100", 1.0)]),
+            ("Macros", &[("Bright", "%", "55", 0.55), ("Motion", "%", "30", 0.3), ("Space", "%", "40", 0.4), ("Grit", "%", "10", 0.1)]),
+        ];
+        let mut list: Vec<(String, String, String, String, i64, f64)> = vec![];
+        for (g, items) in groups { for (n, u, txt, v) in items { list.push((format!("{}_{}", g.to_lowercase(), n.to_lowercase().replace(' ', "")), format!("{g} {n}"), u.to_string(), txt.to_string(), 0, *v)); } }
+        give_params(d, &t, "omni", &list);
+    })
+}
+fn ks(p: &mut Prep) -> Result<()> { kit_setup(p)?; fill(p) }

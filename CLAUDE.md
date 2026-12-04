@@ -1539,6 +1539,75 @@ follow, add one line here in the same PR.
   listening"): no Shared With Me, no `by` author (old files' `by` is read and dropped). No Use Look in Project
   either (Leo 2026-12-03, "use look in project remove it"): a project keeps no looks; an old slot's `lookFile` is
   ignored and dropped by its next Configure write.
+- Plug-in card blocks (Leo 2026-12-04, "ok build it" on the card variants pages, stage 1): Auto lays a card out as
+  blocks (look kind `block`: a titled box, its own switch optional) of rows (kind `row`: name left, value on the right
+  edge, a small knob, switch or steps mark first), stacked in two-unit columns, the last block of a column reaching the
+  card's foot (Auto fills the card's room, `look::auto_h`; look files stay 3 units); a picture is its own three-unit
+  block in the track's color on black (C9), readouts top-left, its knobs as rows under it; knobs grey until held. Three steps: card fill-2-twice, block
+  fill-2-solid, wells page. Values white 10 px, blue only while held. Values drag as Live's (Shift fine, double-click
+  or Option-click default, arrows step); no scroll-wheel changes. Components (pick 3): a knob row fills to its value (Level field, from the middle for pan or a range across
+  zero, `look::zero_of`), 3-4 short choices are segments (`segments_of`), a group's mode is the block head's corner menu,
+  a group of switches is buttons two to a line; read-only outputs as meters wait for the host's read-only flag. The preset sits in the title bar under the name (the sound
+  line opens only while surfing; a narrow card's title is one line, its sound and Swap… in ··· and right-click, Leo
+  2026-12-04 "on small sizes can put it in context"); pages whose names fit are tabs (`tab_names`). Inks: a value a lane plays or a macro or
+  device turns is in the track's color (`ink_of`). A/B in a wide card's head (narrow: ··· Compare), parameters only,
+  kept for the session (`ab_press`); a device's version is one row with Sidechain and Map, Change with Claude… at the foot. Next stages: typing a value (needs the host's
+  text-to-value), instruments/MIDI/modulator displays.
+- A card's head gives the name its room first (Leo 2026-12-04, "Ech…" and "No pre…" on 3-unit cards): the name and the
+  preset line under it are measured, "Off" always shows, and Swap, then Search, then A|B, then "approx." go to the ···
+  menu when they would cut either (`head_extras`); only a head with nothing left to move ends its preset in "…".
+- Notes in, sound out (Leo 2026-12-04, pick 13 on the card variants): an instrument card's head says "MIDI" after a dot
+  in the track's color while a note sounds (FG_3 when quiet), its edge meter is the output bar only, and a keyboard strip
+  at the body's foot lights the held notes in the track's color (`strip_keys`, C2..C5 widened by octaves; notes from
+  `kitpads::lit_pads` while playing, `held_for_picture` in lab shots).
+- Big synths (Leo 2026-12-04, pick 14 on the card variants): an Auto instrument past 16 parameters (`SYNTH_MIN`) with
+  three or more groups has a page per group (`look::synth_tabs`), Macros first, five tabs then More (the Pages list);
+  a tab named Macros, Filter, Amp/Env or Osc brings a display three units wide (`synth_word`, drawn in
+  `devices_synth.rs`: held notes over a keyboard, the low-pass curve, the envelope, the wave) and its foot keeps no
+  keyboard strip. An instrument never gets an effect's picture (a "Reverb" knob made Omnisphere a reverb). Groups are
+  the device's or name prefixes; the host doesn't pass VST3 units, AU groups or CLAP modules yet.
+- Small instruments (Leo 2026-12-04, pick 15 on the card variants): an Auto device of kind instrument with up to six
+  knobs is four cells (`look::small_inst`): its first osc block's wave 2 units square (`wave_named`), its knobs two
+  columns beside, its voices as a number, a glide/portamento knob as a drag number (`field_el` narrow: name above),
+  and the keyboard strip; device files have no glide of their own yet, so it's a param the device names.
+- MIDI devices (Leo 2026-12-04, pick 16 on the card variants): an Auto device of kind midi is its notes beside one
+  column of its knobs (`look::midi_card`): a `[seq]` is a note grid (`Device::seq_steps` evaluates its exprs with the
+  tables, `chance` over 16 rand values) with lane tabs Notes, Velocity, Chance, Length (`seq_lane`), beats lined and
+  the playing step a lighter column (FILL_2, never blue); an `[arp]` shows its order as a read-only segment and the
+  held notes over a keyboard; rules only, the keys. Its edge is eight dots, one lit per note sounding, no meters; a
+  MIDI device of no knobs still draws. Changing the arp order needs Change with Claude (it's in the file, not a knob).
+- Notes → sound (Leo 2026-12-04, pick 17 on the card variants): on a MIDI track a 22 pt "notes → sound" column stands
+  before the first card after the leading MIDI devices (`notes_mark_at`, `notes_mark`; none in Review, none without a
+  MIDI device or with nothing after them). The order itself is the project's: `settle_note_fx` keeps note-fx slots
+  first after every add, move or drop, so a MIDI device dropped after the instrument snaps back ahead of it.
+- Modulators (Leo 2026-12-04, pick 18 on the card variants): an Auto device of kind modulator, or any with `[mods]`
+  (the Ducking Delay), is its motion beside its knobs (`midi_card` "motion"): the block its first output reads draws it
+  (an lfo its wave, a follower a duck, `motion_at`), then a read-only line per map "→ Little Keys · Cutoff" (Map and
+  depth stay in the version line's row). The knob moved gets the track-color ring (`knob::paint_ring`) beside its inked
+  value. Third-party plug-ins' modulators aren't known to the host, so this covers devices only.
+- Kits (Leo 2026-12-04, pick 19 on the card variants): the kit card's pads stay 4 x 4 with the picked pad's strip
+  beside; now the hit pad is the track's color (words PAGE on it), a muted pad's name FG_3, the page line is tabs
+  (`kit::page_starts`: pages of 16 from the view, those holding pads, five nearest) between ‹ and ›, and the strip has
+  Listen (`kit_listen`: a MidiNote on, off 300 ms later, to the engine only, nothing written).
+- Card views (Leo 2026-12-04, pick 7 on the card variants): a view column on the chain's left edge, Regular, Compact (Auto
+  cards one column, the ranking's first five, the rest in ··· Search Parameters…), Mix (level controls and meters), Review
+  (only plug-ins and values Claude's newest ask changed, "N more Claude didn't change" at the end); this person's, prefs
+  `cardView`. Design and Play views not built.
+- Claude's marks (Leo 2026-12-04, pick 5): a value Claude's newest ask set has a white corner (a shape, never a color);
+  where it was before that ask or this surf is two 3 x 1 px ticks along a row's top and bottom edges (a click goes back),
+  a tick outside a knob's ring.
+- Ranked list (Leo 2026-12-04, pick 8): each Auto card orders its controls pins, changed by Claude or a surf, played by
+  a lane, used most, then the plug-in's order (`look::ranked`, `Signals`); a paged card's first page is Top (`WIDE_TOP`
+  18), narrow shows `NARROW_TOP` 5. Use is learned only on Auto cards, per Mac (prefs `cardUse`), ranked when a chain
+  opens and frozen while it's open; Forget What I Use in ··· resets a plug-in.
+- Big knobs (Leo 2026-12-04, "Big knobs (Live)" on the card variants): in Auto, a plug-in of up to six knobs and nothing
+  else (no pages, no search) is Live's small device, no blocks: up to three as large 2 x 2 knobs side by side, four to six
+  as knob cells in two rows, three across (`look::big_knobs`, `BIG_KNOBS`), values white under them, inks as on rows, Claude's
+  white corner on the cell and its was a tick outside the ring (`knob::paint_was`).
+- Fit on open (Leo 2026-12-04, pick 9 on the card variants): when a chain opens (another track) and runs past the panel in
+  Regular, Auto cards go narrow (Compact's top five, one column) from the far end until it fits (`look::fit_from_end`):
+  never a selected card or a look the person made (Mine, a device's); it happens once, drawn unseen and measured first,
+  then the chain scrolls as before. No card edge to drag yet (option 1 wasn't picked).
 - Plug-in automation (Leo 2026-11-28, "1"): any plug-in parameter has a
   lane (target `fx:<slot>:<param>`, 0..1), opened from the lane's
   right-click Show Plug-in Lane, played by the plug-in host every 128
