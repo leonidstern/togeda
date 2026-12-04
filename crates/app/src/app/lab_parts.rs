@@ -470,6 +470,14 @@ fn card_parts() -> Vec<Part> {
             c("Running compressor").setup(cs).after(|sh, ids| { pick_bass(sh, ids)?; run(sh, ids, "Bass", |_| {}) }),
             c("Running EQ with its picture").setup(es).after(|sh, ids| { pick_drums(sh, ids)?; run(sh, ids, "Drums", |_| {}) }),
         ] },
+        // Leo 2026-12-04, "plugin looks now all detailed cards i want it to be more graphic on default": the same
+        // chain of six (as his: EQ, compressor, delay, reverb, saturation, a big synth) today and in three defaults.
+        Part { name: "Graphic cards", about: "The default card: today's Auto, then three graphic defaults for the same chain.", cells: vec![
+            c("Today: Auto").setup(graphic_setup).after(|sh, ids| { pick_bass(sh, ids)?; run(sh, ids, "Bass", |_| {}) }),
+            c("1 Device: picture and the top 4 knobs").setup(graphic_setup).after(|sh, ids| { pick_bass(sh, ids)?; run(sh, ids, "Bass", |_| {})?; graphic(sh, ids, 1) }),
+            c("2 Picture and 2 big knobs, narrow").setup(graphic_setup).after(|sh, ids| { pick_bass(sh, ids)?; run(sh, ids, "Bass", |_| {})?; graphic(sh, ids, 2) }),
+            c("3 Picture over the top 5 rows").setup(graphic_setup).after(|sh, ids| { pick_bass(sh, ids)?; run(sh, ids, "Bass", |_| {})?; graphic(sh, ids, 3) }),
+        ] },
         Part { name: "Card kinds", about: "Third-party VST3 and AU, a big synth, Togeda's own built-ins, a kit, devices people make.", cells: vec![
             c("Third-party, default knobs").setup(knobs_setup).after(|sh, ids| { pick(sh, ids.track("Keys"))?; run(sh, ids, "Keys", |_| {}) }),
             c("Big synth: pages").setup(ss).after(|sh, ids| { pick_bass(sh, ids)?; run(sh, ids, "Bass", |_| {}) }),
@@ -829,3 +837,55 @@ fn big_synth_setup(p: &mut Prep) -> Result<()> {
     })
 }
 fn ks(p: &mut Prep) -> Result<()> { kit_setup(p)?; fill(p) }
+
+// ---------- Graphic cards (options for the default card) ----------
+
+/// The chain: each plug-in with as many parameters as the real one lists (so Auto draws what Leo sees), the ranked
+/// top first.
+const GRAPHIC: [(&str, &str, &str, &[(&str, &str, &str, &str)]); 6] = [
+    ("g-eq", "Pro-Q 4", "FabFilter", &[("b1f", "Band 1 Frequency", "Hz", "240"), ("b1g", "Band 1 Gain", "dB", "-2.5"), ("b1q", "Band 1 Q", "", "0.71"), ("out", "Output Level", "dB", "0.0")]),
+    ("g-comp", "CLA-76", "Waves", &[("input", "Input", "dB", "-24"), ("output", "Output", "dB", "+4.0"), ("attack", "Attack", "", "3"), ("release", "Release", "", "7")]),
+    ("g-echo", "EchoBoy", "Soundtoys", &[("time", "Echo Time", "ms", "375"), ("fb", "Feedback", "%", "32"), ("mix", "Mix", "%", "18"), ("sat", "Saturation", "", "3")]),
+    ("g-room", "ValhallaRoom", "Valhalla DSP", &[("mix", "Mix", "%", "22"), ("decay", "Decay", "s", "1.8"), ("predelay", "Predelay", "ms", "10"), ("hicut", "High Cut", "kHz", "9.0")]),
+    ("g-rad", "Little Radiator", "Soundtoys", &[("drive", "Drive", "", "4.2"), ("tone", "Tone", "", "0.0"), ("mix", "Mix", "%", "60"), ("out", "Output", "dB", "-3.0")]),
+    ("g-omni", "Omnisphere", "Spectrasonics", &[("level", "Level", "", "0.75"), ("cutoff", "Filter Cutoff", "", "0.62"), ("res", "Filter Resonance", "", "0.20"), ("attack", "Amp Attack", "", "0.05")]),
+];
+fn graphic_setup(p: &mut Prep) -> Result<()> {
+    p.edit("anna", |d, ids| {
+        let t = ids.track("Bass");
+        // Only this chain: the fixture's two Bass plug-ins out.
+        d.ed.remove_units(&t, &["bassx0".to_string(), "bassx1".to_string()]);
+        for (key, name, vendor, top) in GRAPHIC {
+            let inst = key == "g-omni";
+            d.ed.add_fx(&t, &project::edit::NewFx { key: key.into(), plugin: format!("guide.{key}"), name: name.into(), vendor: vendor.into(), format: "VST3".into(), inst }, true);
+            // The kind a real one's tags give (the lab's guide plug-ins carry none).
+            let kind = match key { "g-eq" => Some("eq"), "g-comp" => Some("dyn"), "g-rad" => Some("sat"), _ => None };
+            if kind.is_some() { d.ed.set_fx_look(&t, key, Some(kind), None); }
+            // The top four, then the rest a real one lists (40 more: bands, modes, mod).
+            let mut list: Vec<(String, String, String, String, i64, f64)> = top.iter().enumerate().map(|(i, (id, n, u, x))| (id.to_string(), n.to_string(), u.to_string(), x.to_string(), 0, 0.3 + i as f64 * 0.1)).collect();
+            for i in 0..40 { list.push((format!("p{i}"), format!("{} {}", ["Mod", "Band", "Env", "LFO", "Macro"][i % 5], i / 5 + 1), String::new(), format!("{}", (i * 7) % 100), 0, ((i * 7) % 100) as f64 / 100.0)); }
+            give_params(d, &t, key, &list);
+        }
+    })
+}
+/// Option `n`'s look for every card of the chain, tried as Claude's would be (nothing kept).
+fn graphic(sh: &mut Shooter, ids: &Ids, n: u8) -> Result<()> {
+    let t = ids.track("Bass");
+    devices_do(sh, move |p, _, cx| {
+        for (key, _, _, top) in GRAPHIC {
+            let synth = key == "g-omni";
+            let pic = if synth { "picture = \"filter\"\n" } else { "" };
+            let k = |i: usize| top[i].0;
+            let src = match n {
+                1 => format!("size = [4, 3]\n[[slot]]\nat = [0, 0, 4, 2]\ncontrol = \"display\"\n{pic}{}",
+                    (0..4).map(|i| format!("[[slot]]\nat = [{i}, 2]\ncontrol = \"knob\"\nparam = \"{}\"\n", k(i))).collect::<String>()),
+                2 => format!("size = [2, 3]\n[[slot]]\nat = [0, 0, 2, 1]\ncontrol = \"display\"\n{pic}[[slot]]\nat = [0, 1]\ncontrol = \"knob\"\nparam = \"{}\"\n[[slot]]\nat = [1, 1]\ncontrol = \"knob\"\nparam = \"{}\"\n[[slot]]\nat = [0, 2, 2, 0.5]\ncontrol = \"field\"\nparam = \"{}\"\n", k(0), k(1), k(2)),
+                _ => format!("size = [3, 3]\n[[slot]]\nat = [0, 0, 3, 1]\ncontrol = \"display\"\n{pic}{}[[slot]]\nat = [0, 2.5, 3, 0.5]\ncontrol = \"search\"\n",
+                    (0..4).map(|i| format!("[[slot]]\nat = [0, {}, 3, 0.25]\ncontrol = \"row\"\nparam = \"{}\"\n", 1.25 + i as f64 * 0.25, k(i))).chain(std::iter::once("[[slot]]\nat = [0, 2.25, 3, 0.25]\ncontrol = \"row\"\nparam = \"p0\"\n".to_string())).collect::<String>()),
+            };
+            let l = match editor_core::look::parse(&src) { Ok(l) => Some(l), Err(e) => { eprintln!("look {key} {n}: {e}"); None } };
+            p.looks.trying.insert((t.clone(), key.into()), crate::panels::devices::looks::Trying { look: l, source: editor_core::look::Source::Claude, label: "Graphic".into() });
+        }
+        cx.notify();
+    })
+}
