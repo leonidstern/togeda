@@ -72,7 +72,7 @@ pub fn paint(window: &mut Window, f: &Frame, geo: &Geo, area: (f32, f32, f32, f3
             let (x0, x1) = ((ax + geo.x_of(s)).max(ax), (ax + geo.x_of(e)).min(ax + aw));
             if x1 > x0 { boxed(window, bounds(x0, ay + top, x1 - x0, bottom - top), theme::ca(theme::SEL_TIME, 0.22), Some(theme::ca(theme::SEL_TIME, 0.5))); }
         }
-        let (line, halo) = if r.read { (theme::c(theme::FG), theme::ca(theme::EDGE, 0.5)) } else { (theme::c(theme::FG_3), theme::ca(theme::EDGE, 0.3)) };
+        let (line, halo) = if r.read { (theme::c(theme::FG), theme::ca(theme::EDGE, 0.5)) } else { (theme::c(theme::FG_3), theme::ca(theme::EDGE, 0.3)) }; // ds-ok: a halo under the curve, not a line
         let at = |l: Vec<(f32, f32)>| -> Vec<(f32, f32)> { l.into_iter().map(|(x, y)| (ax + x, ay + y)).collect() };
         let l = at(polyline(geo, r.ti, &r.pts, &r.target, r.static_v, 0.0, aw));
         stroke(window, &l, 3.5, halo);

@@ -263,6 +263,12 @@ follow, add one line here in the same PR.
   per theme into theme.rs (`THEMES`, `Col::at` ids, `Col::now`, `track_now`), the first being today's tokens. A setting of
   this Mac (prefs `theme`, Togeda Settings › General › Theme; `TOGEDA_THEME` and shots/guide-shots `--theme` first); web
   pages keep the first. Words on track colors are `LABEL`, words on the accent `ON_ACCENT` (never PAGE or WHITE).
+- Lines (Leo 2026-12-04, "do recs" L1, L3-L6 and L2b "everything 1pt" on the line audit page 1xGcYDwrhKJiQHb6aKNoAB): every line is 1 pt
+  in a line token (line-edge, line-dark over line-light, line-grid-bar, line-grid, line-grid-well, line-outline; derived per theme), drawn
+  through `kit::line` (was kit::groove): edges between regions, grooves (a dark half and a light half across, dark down),
+  grid lines, outlines; focus is the accent ring, marks the playhead/insert/accent. Controls have no outlines (only focus, a
+  warning, a field in a well); the well is one step below the page. ds-check fails 2 pt borders, other border colors, black
+  at an opacity and device-pixel lines outside the kit; the lab's Lines page shows them.
 - Compact controls as in Live (Leo 2026-12-03, "shrink inputs like live", Live size on the card): fields, buttons,
   pickers and segments are 20 px (ctl; ctl-sm 16, ctl-xs 14) with 11 px words (small ones 10), set in design/tokens.json;
   the Clip View's labels and units match them.

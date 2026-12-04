@@ -35,7 +35,7 @@ pub fn sheet(title: impl Into<SharedString>, w: f32, body: impl IntoElement) -> 
                 .rounded(px(theme::R2))
                 .bg(theme::c(theme::FLOAT))
                 .border_1()
-                .border_color(theme::ca(theme::WHITE, 0.08))
+                .border_color(crate::kit::line::outline())
                 .shadow(theme::shadow_sheet())
                 .text_color(theme::c(theme::FG))
                 .text_size(px(theme::T_BASE))

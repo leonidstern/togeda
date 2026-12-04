@@ -374,7 +374,7 @@ fn pin_element(id: SharedString, n: Option<usize>, s: Spot, lit: bool, dot: bool
     let head_d = if dot { theme::sp(2.) } else { theme::sp(5.) };
     let mut el = div().absolute().left(relative(s.x)).top(relative(s.y)).w(relative(s.w)).h(relative(s.h));
     if (s.w > 0.0 || s.h > 0.0) && !dot {
-        el = el.child(div().absolute().size_full().border_1().border_color(theme::c(if lit { theme::ACCENT } else { theme::WHITE })));
+        el = el.child(div().absolute().size_full().border_1().border_color(theme::c(if lit { theme::ACCENT } else { theme::WHITE }))); // ds-ok: a box drawn over the picture
     }
     let half = head_d * -0.5;
     let mut head = div()
@@ -392,7 +392,7 @@ fn pin_element(id: SharedString, n: Option<usize>, s: Spot, lit: bool, dot: bool
         .text_size(px(theme::T_XS))
         .font_weight(FontWeight::MEDIUM)
         .border_1()
-        .border_color(theme::ca(theme::EDGE, 0.6));
+        .border_color(theme::c(theme::LINE_DARK));
     if let Some(n) = n.filter(|_| !dot) {
         head = head.child(SharedString::from(n.to_string()));
     }
@@ -451,7 +451,7 @@ impl Render for PictureView {
             let h = f32::from(self.frame.get().size.height);
             let size = if h > 40.0 { (h * ov.size.pct() / 100.0).max(theme::T_SM) } else { theme::T_BASE };
             let mut badge = div().absolute().left(theme::sp(2.)).px(theme::sp(1.5)).py(theme::sp(0.5)).rounded(px(theme::R2))
-                .bg(theme::ca(theme::EDGE, (ov.box_pct / 100.0) as f32)).text_color(theme::c(theme::WHITE)).text_size(px(size)).font_weight(FontWeight::MEDIUM).child(tc);
+                .bg(theme::ca(theme::EDGE, (ov.box_pct / 100.0) as f32)).text_color(theme::c(theme::WHITE)).text_size(px(size)).font_weight(FontWeight::MEDIUM).child(tc); // ds-ok: the timecode box over the picture, a fill
             badge = if ov.top { badge.top(theme::sp(2.)) } else { badge.bottom(theme::sp(2.)) };
             frame = frame.child(badge);
         }
@@ -494,7 +494,7 @@ impl Render for PictureView {
             .py(theme::sp(0.5))
             .bg(theme::c(if docked { theme::FILL_2_SOLID } else { theme::FLOAT }))
             .border_b_1()
-            .border_color(theme::c(theme::EDGE))
+            .border_color(crate::kit::line::edge_color())
             .text_color(theme::c(theme::FG))
             .text_size(px(theme::T_XS))
             .child(grab);
@@ -529,7 +529,7 @@ impl Render for PictureView {
         // After a play that fell behind: on the picture, how many frames came late and where it began (a click goes there).
         if let Some((late, from)) = self.pass.filter(|p| p.0 > 0 && !self.playing) {
             frame = frame.child(div().id("picture-late").absolute().left(theme::sp(2.)).right(theme::sp(2.)).bottom(theme::sp(2.)).flex().justify_center()
-                .child(div().cursor_pointer().px(theme::sp(1.5)).rounded(px(theme::R1)).bg(theme::ca(theme::EDGE, 0.7)).text_color(theme::c(theme::WARNING)).text_size(px(theme::T_XS))
+                .child(div().cursor_pointer().px(theme::sp(1.5)).rounded(px(theme::R1)).bg(theme::ca(theme::EDGE, 0.7)).text_color(theme::c(theme::WARNING)).text_size(px(theme::T_XS)) // ds-ok: a label over the picture, a fill
                     .child(SharedString::from(format!("{late} frame{} came late in the last play, from {}", if late == 1 { "" } else { "s" }, self.model.info().timecode(self.model.info().index_at((from - self.model.offset - self.model.shift).max(0.0)))))))
                 .on_click(cx.listener(|this, _, _, cx| if let Some((_, from)) = this.pass { cx.emit(PictureEvent::GoTo(from)); })));
         }
@@ -544,7 +544,7 @@ impl Render for PictureView {
                 .p(theme::sp(2.))
                 .bg(theme::c(theme::FILL_1))
                 .border_t_1()
-                .border_color(theme::c(theme::EDGE))
+                .border_color(crate::kit::line::edge_color())
                 .child(div().flex_1().child(self.field.clone()))
                 .child(Push::new("pin-send", "Comment").small().tone(Tone::Main).on_click(move |_, _, cx| send.update(cx, |v, cx| v.send(cx))))
                 .child(Push::new("pin-cancel", "Cancel").small().on_click(move |_, _, cx| cancel.update(cx, |v, cx| v.cancel_pin(cx))))

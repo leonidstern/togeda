@@ -1072,7 +1072,7 @@ impl Shell {
             }
         }
         Some(div().id("missing-bar").role(gpui::Role::Status).flex_none().flex().flex_col().gap(theme::sp(1.5)).px(theme::sp(3.)).py(theme::sp(1.5))
-            .bg(theme::c(theme::FILL_2)).border_b_1().border_color(theme::c(theme::EDGE)).text_size(px(theme::T_SM)).text_color(theme::c(theme::FG))
+            .bg(theme::c(theme::FILL_2)).border_b_1().border_color(crate::kit::line::edge_color()).text_size(px(theme::T_SM)).text_color(theme::c(theme::FG))
             .child(div().flex().flex_wrap().items_center().gap(theme::sp(2.5))
                 .child(div().flex_1().min_w_0().child(editor_core::missing::bar_words(&list)))
                 .child(crate::kit::Push::new("missing-list", if self.missing_list { "Hide List" } else { "Show List" }).small()
@@ -1315,7 +1315,7 @@ impl Render for Shell {
             .child(div().flex_1().min_h_0().flex()
             // MIDI Map Mode shows the Mapping Browser in the browser's place (Live's), open or not.
             .when(self.browser_open || map_on, |d| d.child(
-                div().w(px(theme::W_BROWSER)).flex_none().h_full().border_r_1().border_color(theme::c(theme::EDGE))
+                div().w(px(theme::W_BROWSER)).flex_none().h_full().border_r_1().border_color(crate::kit::line::edge_color())
                     .child(super::trace_hooks::region("#browser", 0.0, 0.0))
                     .child(if map_on { self.timeline.update(cx, |t, cx| t.mapping_browser(cx)) } else { browser.cached(kept()).into_any_element() }),
             ))
@@ -1344,7 +1344,7 @@ impl Render for Shell {
                         // timeline"): the tracks keep their width, so opening the Chat never looks like a zoom.
                         // It takes the mouse (occlude): a scroll, click or hover over it never reaches the tracks under it.
                         .when(self.side_open.is_some(), |d| d.child(div().absolute().top_0().right_0().bottom_0().w(px(theme::W_SIDE)).occlude().bg(theme::c(theme::PAGE))
-                            .border_l_1().border_color(theme::c(theme::EDGE)).shadow(theme::shadow_pop())
+                            .border_l_1().border_color(crate::kit::line::edge_color()).shadow(theme::shadow_pop())
                             .child(super::trace_hooks::region("#side", 0.0, 0.0)).child(side.clone().cached(kept())))), cx))
                     .when(!detail_hidden, |d| d.child(
                         div().flex_none().h(px(detail_h)).relative().flex().flex_col()
@@ -1360,7 +1360,7 @@ impl Render for Shell {
                             }))
                             // Dock in Detail View (Picture.tsx PictureDock): the picture right of the clip or track, at its shape.
                             .children(docked_pic.map(|(pv, a)| div().flex_none().h_full().aspect_ratio(a).max_w(gpui::relative(0.45)).border_l_1()
-                                .border_color(theme::c(theme::EDGE)).bg(theme::c(theme::EDGE)).child(pv))))
+                                .border_color(crate::kit::line::edge_color()).bg(theme::c(theme::EDGE)).child(pv))))
                             .child(edge),
                     )),
             )
@@ -1390,7 +1390,7 @@ impl Shell {
         let now = || std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0.0, |d| d.as_secs_f64() * 1000.0);
         let (f1, f2, me) = (file.clone(), file, cx.entity().downgrade());
         Some(div().id("recover-bar").role(gpui::Role::Status).flex().flex_none().items_center().gap(theme::sp(2.)).min_h(px(theme::H_BAR)).px(theme::sp(3.)).py(theme::sp(1.))
-            .bg(theme::c(theme::FILL_2)).border_b_1().border_color(theme::c(theme::EDGE))
+            .bg(theme::c(theme::FILL_2)).border_b_1().border_color(crate::kit::line::edge_color())
             .text_size(px(theme::T_BASE)).text_color(theme::c(theme::FG))
             .child(div().flex_1().min_w_0().child(editor_core::crash::RECOVER_TEXT))
             .child(Push::new("recover-no", "Open Last Saved").small().on_click(move |_, _, cx| { editor_core::crash::answered(&f1, false, now()); cx.refresh_windows(); }))
@@ -1438,7 +1438,7 @@ impl Shell {
         };
         let (l1, tl, tl2) = (live.clone(), self.timeline.clone(), self.timeline.clone());
         Some(div().id("safe-bar").flex().flex_none().items_center().gap(theme::sp(2.)).min_h(px(theme::H_BAR)).px(theme::sp(3.)).py(theme::sp(1.))
-            .bg(theme::c(theme::FILL_2)).border_b_1().border_color(theme::c(theme::EDGE))
+            .bg(theme::c(theme::FILL_2)).border_b_1().border_color(crate::kit::line::edge_color())
             .text_size(px(theme::T_BASE)).text_color(theme::c(theme::FG))
             .child(div().flex_1().min_w_0().child(words))
             .child(Push::new("safe-keep", "Keep Off").small().on_click(move |_, _, cx| { l1.keep_safe(); cx.refresh_windows(); }))
@@ -1463,7 +1463,7 @@ impl gpui::Global for UpdateReady {}
 fn update_bar(cx: &App) -> Option<gpui::AnyElement> {
     cx.try_global::<UpdateReady>()?;
     Some(div().id("update-bar").role(gpui::Role::Status).flex().flex_none().items_center().gap(theme::sp(2.5)).min_h(px(theme::H_BAR)).px(theme::sp(3.)).py(theme::sp(1.))
-        .bg(theme::c(theme::FILL_2)).border_b_1().border_color(theme::c(theme::EDGE))
+        .bg(theme::c(theme::FILL_2)).border_b_1().border_color(crate::kit::line::edge_color())
         .text_size(px(theme::T_SM)).text_color(theme::c(theme::FG))
         .child(div().flex_1().min_w_0().child("New version is ready"))
         .child(crate::kit::Push::new("update-restart", "Restart").small().tone(crate::kit::Tone::Main)

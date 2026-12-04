@@ -47,6 +47,12 @@ const rsRules = [
   ["shadow preset: use theme::shadow_pop / shadow_sheet", /\.shadow_(xs|sm|md|lg|xl|2xl)\(\)/],
   ["type preset: use .text_size(px(theme::T_*))", /\.text_(xs|sm|base|lg|xl|2xl|3xl)\(\)/],
   ["spacing preset: use theme::sp(steps)", /\.(p|px|py|pt|pb|pl|pr|m|mx|my|mt|mb|ml|mr|gap|gap_x|gap_y)_(\d|neg|px\b)\w*\(\)/],
+  // The line system (Leo 2026-12-04, "do recs and everything 1pt"): every line is 1 pt, in a line token, through
+  // kit::line; black or white at a chosen opacity isn't a line color.
+  ["line: 1 pt only (kit::line)", /\.border(_[tblrxy])?_[2-9]\(\)/],
+  ["line: a border takes kit::line's colors (edge_color, outline, clear, edge), the accent, warning or danger", /\.border_color\((?!\s*(crate::kit::)?(line|groove)::|\s*theme::c\(theme::(ACCENT|WARNING|DANGER|LINE_[A-Z_]+)\)|\s*if\b)/, (f) => !f.startsWith(join(GPUI, "kit/")) && !f.startsWith(join(GPUI, "lab/"))],
+  ["line: black at an opacity isn't a token; use a line token (kit::line) or say why with ds-ok", /theme::ca\(theme::EDGE,/, (f) => !f.startsWith(join(GPUI, "kit/")) && !f.startsWith(join(GPUI, "lab/"))],
+  ["line: no device-pixel lines outside kit::line (everything 1 pt)", /1\.0 \/ window\.scale_factor\(\)/, (f) => !f.startsWith(join(GPUI, "kit/")) && !f.startsWith(join(GPUI, "lab/"))],
   ["word: the main output is Main", /"[^"]*\bMaster\b[^"]*"/],
   ["word: US spelling", /"[^"]*\b([Cc]olour|[Cc]entre|[Cc]ancelled|[Nn]ormalis|[Qq]uantis|[Ss]ynchronis|[Bb]ehaviour)\w*[^"]*"/],
   ["word: the app is Togeda, never Togeda Bridge", /"[^"]*Togeda Bridge[^"]*"/],

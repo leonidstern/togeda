@@ -182,7 +182,7 @@ pub fn message(id: impl Into<gpui::ElementId>, m: &Msg, me: &str) -> gpui::State
                 .when(m.resolved && m.tick.is_none(), |d| d.child(div().text_size(px(theme::T_XS)).text_color(theme::c(theme::FG_2)).child("Resolved"))),
         )
         .when_some(m.quote.clone(), |d, (who, q)| {
-            d.child(div().pl(theme::sp(1.5)).border_l_2().border_color(theme::c(theme::FG_3)).text_size(px(theme::T_XS)).text_color(theme::c(theme::FG_2))
+            d.child(div().pl(theme::sp(1.5)).border_l_1().border_color(theme::c(theme::FG_3)).text_size(px(theme::T_XS)).text_color(theme::c(theme::FG_2)) // ds-ok: a quote's bar, words' color
                 // One line: the quoted words end in "…" inside the card (design-system rule 7), never past its edge.
                 .child(div().flex().min_w_0().gap_x(theme::sp(1.))
                     .child(div().flex_none().font_weight(FontWeight::MEDIUM).text_color(theme::c(theme::FG)).child(who))
@@ -537,7 +537,7 @@ impl SidePanel {
                 .text_size(px(if kind == K::Start { theme::T_SM } else { theme::T_BASE }))
                 .text_color(theme::c(match kind { K::Redo => theme::FG_3, K::Start => theme::FG_2, _ => theme::FG }))
                 .when(matches!(kind, K::Now | K::Back), |d| d.bg(theme::c(theme::FILL_2)))
-                .when(kind == K::Now, |d| d.border_l_2().border_color(theme::c(theme::ACCENT)))
+                .when(kind == K::Now, |d| d.border_l_1().border_color(theme::c(theme::ACCENT)))
                 .hover(|s| s.bg(theme::ca(theme::WHITE, 0.06))).active(|s| s.bg(theme::ca(theme::WHITE, 0.12)))
                 .child(div().flex_1().min_w_0().child(name))
                 .child(div().flex_none().text_size(px(theme::T_XS)).text_color(theme::c(if kind == K::Redo { theme::FG_3 } else { theme::FG_2 })).child(chat_clock(at)))

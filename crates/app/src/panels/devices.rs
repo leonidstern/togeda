@@ -981,8 +981,8 @@ impl DevicePanel {
             .aria_label(match &self.pick { Some(Pick::Swap(_)) => "Swap for", _ => if midi { "Add Plug-in or Instrument" } else { "Add Plug-in" } })
             .flex().flex_col().flex_none().w(px(PICKER_W)).h_full().gap(theme::sp(1.5)).p(theme::sp(2.))
             .rounded(px(theme::R2)).border_1()
-            .when(!pop, |d| d.bg(theme::c(theme::FILL_2)).border_color(theme::c(theme::FILL_2)))
-            .when(pop, |d| d.bg(theme::c(theme::FLOAT)).border_color(theme::ca(theme::WHITE, 0.1)).shadow(theme::shadow_pop()))
+            .when(!pop, |d| d.bg(theme::c(theme::FILL_2)).border_color(crate::kit::line::clear()))
+            .when(pop, |d| d.bg(theme::c(theme::FLOAT)).border_color(crate::kit::line::outline()).shadow(theme::shadow_pop()))
             .on_mouse_down_out(cx.listener(|p, _, _, cx| { if p.pick.is_some() { p.pick = None; cx.notify(); } }))
             .child(self.search.clone())
             .child(div().id("fx-picker-list").role(gpui::Role::ListBox).aria_label("Plug-ins").flex_1().min_h_0().overflow_y_scroll().flex().flex_col().gap(px(theme::LINE_W)).children(rows).scroll_bar("fx-picker-list"))
@@ -1038,7 +1038,7 @@ impl DevicePanel {
         let rack = t.racks.iter().find(|r| &r.id == id).cloned();
         let preset = rack.as_ref().and_then(|r| r.preset.as_ref()).and_then(|p| p.get("name")).and_then(|n| n.as_str()).map(str::to_string);
         let column = self.view_column(t, id, window, cx);
-        let ring = |d: gpui::Div| d.bg(theme::c(theme::FILL_2)).border_1().border_color(theme::c(theme::FILL_4));
+        let ring = |d: gpui::Div| d.bg(theme::c(theme::FILL_2)).border_1().border_color(crate::kit::line::outline());
         if *folded {
             let strip = self.strip(c, preset, picked, window, cx);
             // Lighter panels P-b (Leo 2026-12-03): the seam between strip and view column debossed, not black.

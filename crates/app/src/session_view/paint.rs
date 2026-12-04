@@ -174,7 +174,7 @@ fn paint_item(f: &Frame, l: &Layout, it: &Item, ox: f32, oy: f32, window: &mut W
             label(window, cx, "Stop All Clips", r.inset(18.0, 0.0, 0.0, 0.0), ox, oy, theme::T_SM, theme::FG, TextAlign::Left, false);
         }
         Hit::Grip => {
-            window.paint_quad(fill(rb(R::new(r.x, r.y, r.w, 1.0), ox, oy), theme::c(theme::EDGE)));
+            window.paint_quad(fill(rb(R::new(r.x, r.y, r.w, 1.0), ox, oy), theme::c(theme::LINE_EDGE)));
         }
         Hit::Strip(c, compact) => paint_strip(f, l, *c, *compact, r, ox, oy, window, cx),
     }

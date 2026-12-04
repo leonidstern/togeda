@@ -372,7 +372,7 @@ impl DevicePanel {
         use crate::kit::icon::{self, Icon};
         use super::devices::{arrow, tiny_said};
         let _ = ready;
-        div().flex().flex_col().flex_none().border_b_1().border_color(theme::c(theme::EDGE)).bg(theme::ca(theme::WHITE, 0.04))
+        div().flex().flex_col().flex_none().border_b_1().border_color(crate::kit::line::edge_color()).bg(theme::ca(theme::WHITE, 0.04))
             .child(div().flex().flex_wrap().items_center().gap_x(theme::sp(0.5)).pr(theme::sp(0.5)).min_h(theme::sp(5.))
                 .child(div().flex().flex_1().flex_basis(px(NAME_BASIS)).min_w_0().min_h(theme::sp(5.)).items_center().gap(theme::sp(0.5))
                     .child(arrow(format!("surf-prev-{key}"), Icon::Chevron, 90.0, &format!("Previous sound for {}", s.name), !ready).when(ready, |d| d.on_click(step(-1))))
@@ -447,7 +447,7 @@ impl DevicePanel {
                     let searching = !words.is_empty();
                     let it = item.clone();
                     div().id(("surf-item", n)).flex().items_center().gap(theme::sp(1.5)).px(theme::sp(1.)).py(theme::sp(0.5)).rounded(px(theme::R1)).text_size(px(theme::T_XS))
-                        .when(is_was, |d| d.mb(theme::sp(1.)).border_b_1().border_color(theme::c(theme::EDGE)))
+                        .when(is_was, |d| d.mb(theme::sp(1.)).border_b_1().border_color(crate::kit::line::edge_color()))
                         .when(on, |d| d.bg(theme::c(theme::ACCENT)).text_color(theme::c(theme::ON_ACCENT)))
                         .when(!on, |d| d.hover(|st| st.bg(theme::ca(theme::WHITE, 0.06))))
                         .on_click(move |_, _, cx| { let (it, t2, k2) = (it.clone(), t2.clone(), k2.clone()); let _ = this.update(cx, |p, cx| if let Some((t, s)) = p.slot_of(&t2, &k2, cx) { p.surf_play(&t, &s, it, cx) }); })
@@ -472,7 +472,7 @@ impl DevicePanel {
                 .child(if !words.is_empty() { "Nothing matches." } else if o.src == Src::Mine { "No presets of yours for it yet." } else { "It lists none." }))).scroll_bar(format!("surf-list-{}", cx.entity_id()));
         let panel = div().id("surf-panel").occlude().flex().flex_col().gap(theme::sp(1.)).p(theme::sp(1.)).w(px(PANEL_W)).rounded(px(theme::R2))
             // A hard surface: the card's knobs showed through fill-2 (Leo 2026-12-03).
-            .bg(theme::c(theme::FLOAT)).border_1().border_color(theme::c(theme::EDGE)).text_size(px(theme::T_XS))
+            .bg(theme::c(theme::FLOAT)).border_1().border_color(crate::kit::line::edge_color()).text_size(px(theme::T_XS))
             .on_mouse_down_out(move |_, _, cx| { let _ = this_a.update(cx, |p, cx| p.surf_close(true, cx)); })
             .child(self.surf.search.clone())
             .when(sources.len() > 1, |d| d.child({

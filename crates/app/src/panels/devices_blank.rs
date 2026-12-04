@@ -255,7 +255,7 @@ impl DevicePanel {
             .when(running, |d| d.child(div().self_start().px(theme::sp(2.)).py(theme::sp(1.)).rounded(px(theme::R2)).bg(theme::c(theme::FILL_2))
                 .text_color(theme::c(theme::FG_2)).child(words(working.into()))))
             .children(said.map(|w| div().self_start().text_color(theme::c(theme::WARNING)).child(words(w.into()))));
-        let foot = div().flex().flex_none().items_center().gap(theme::sp(1.)).p(theme::sp(1.5)).border_t_1().border_color(theme::c(theme::FILL_2))
+        let foot = div().flex().flex_none().items_center().gap(theme::sp(1.)).p(theme::sp(1.5)).border_t_1().border_color(crate::kit::line::clear()).relative().child(crate::kit::line::edge(crate::kit::line::Side::Top))
             .child(div().flex_1().min_w_0().overflow_hidden().child(field))
             .child(send);
         Some(div().id("fx-blank").flex().flex_col().flex_none().w(px(BLANK_W)).h_full().overflow_hidden().bg(theme::c(theme::FILL_1))

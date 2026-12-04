@@ -8,7 +8,7 @@
 //! `layout::Geom`, the same numbers a click is tested against.
 use super::layout::*;
 use super::ops::{lane_of, Shown};
-use crate::kit::{theme, toggle};
+use crate::kit::{line, theme, toggle};
 use gpui::{App, Bounds, ContentMask, Hsla, PathBuilder, Pixels, TextAlign, Window, fill, point, px, size};
 use project::types::Note;
 use std::collections::{BTreeMap, BTreeSet};
@@ -84,7 +84,7 @@ pub fn paint(f: &Frame, b: Bounds<Pixels>, window: &mut Window, cx: &mut App) {
     let area = rb(ox, oy, g.kw(), RULER, g.grid_w(), gb - RULER);
     window.with_content_mask(Some(ContentMask { bounds: area }), |window| {
         let (x0, x1) = (g.kw(), g.w);
-        let hair = 1.0 / window.scale_factor().max(1.0);
+        let half = theme::LINE_W / 2.0;
         // The grid (Leo 2026-12-04, back to grey from pick 3): the arrangement lane's grey; rows of the scale a step lighter, its root a
         // step more (Live 12's scale rows, pick 6); without a scale the white keys' rows.
         block(window, ox, oy, x0, RULER, x1 - x0, gb - RULER, theme::c(theme::PAGE));
@@ -99,9 +99,9 @@ pub fn paint(f: &Frame, b: Bounds<Pixels>, window: &mut Window, cx: &mut App) {
                 None if !is_black(p) => 0.035,
                 None => 0.0,
             };
-            if lit > 0.0 { block(window, ox, oy, x0, y, x1 - x0, g.row - hair, theme::ca(theme::WHITE, lit)); }
-            // A faint light hair under each row, stronger under each C (light on the well: a dark hair can't show).
-            block(window, ox, oy, x0, y + g.row - hair, x1 - x0, hair, theme::ca(theme::WHITE, if p.rem_euclid(12) == 0 { 0.08 } else { 0.035 }));
+            if lit > 0.0 { block(window, ox, oy, x0, y, x1 - x0, g.row - half, theme::ca(theme::WHITE, lit)); }
+            // A row line under each row, a bar's strength under each C (kit::line's grid, 1 pt, centered on the row's foot).
+            block(window, ox, oy, x0, y + g.row - half, x1 - x0, theme::LINE_W, (if p.rem_euclid(12) == 0 { line::Grid::Bar } else { line::Grid::Beat }).color());
         }
         vlines(f, window, ox, oy, RULER, gb, true);
         // notes
@@ -123,7 +123,7 @@ pub fn paint(f: &Frame, b: Bounds<Pixels>, window: &mut Window, cx: &mut App) {
 
     // ----- the ruler: bar numbers over the grid -----
     block(window, ox, oy, 0.0, 0.0, g.w, RULER, theme::c(theme::FILL_1_SOLID));
-    block(window, ox, oy, 0.0, RULER - 1.0, g.w, 1.0, theme::c(theme::EDGE));
+    block(window, ox, oy, 0.0, RULER - 1.0, g.w, 1.0, theme::c(theme::LINE_EDGE));
     window.with_content_mask(Some(ContentMask { bounds: rb(ox, oy, g.kw(), 0.0, g.grid_w(), RULER) }), |window| {
         // Zoomed out, the numbers go every 2, 4, 8 … bars and the ticks with the bar lines (Live), never crowding.
         let bar_px = f.bar * g.ppt;
@@ -184,13 +184,13 @@ pub fn paint(f: &Frame, b: Bounds<Pixels>, window: &mut Window, cx: &mut App) {
     // ----- the lanes between the notes and the bar, in the same well, then the bar on the foot -----
     for (i, shown) in f.lanes.iter().enumerate().take(g.lanes) {
         let ly = g.lane_y(i);
-        block(window, ox, oy, 0.0, ly - 1.0, g.w, 1.0, theme::c(theme::EDGE));
+        block(window, ox, oy, 0.0, ly - 1.0, g.w, 1.0, theme::c(theme::LINE_EDGE));
         window.with_content_mask(Some(ContentMask { bounds: rb(ox, oy, g.kw(), ly, g.grid_w(), g.lane_h) }), |window| {
             block(window, ox, oy, g.kw(), ly, g.grid_w(), g.lane_h, theme::c(theme::PAGE));
             vlines(f, window, ox, oy, ly, ly + g.lane_h, false);
             match shown {
                 Shown::Note(lane) => {
-                    for v in [0.5, 1.0] { block(window, ox, oy, g.kw(), g.lane_at(i, v), g.grid_w(), 1.0, theme::ca(theme::WHITE, 0.05)); }
+                    for v in [0.5, 1.0] { block(window, ox, oy, g.kw(), g.lane_at(i, v), g.grid_w(), 1.0, line::Grid::Beat.color()); }
                     // The values as one filled curve through each note's start in the track's color (pick 4: the
                     // track's color on the well, no brown), a dot there (the hit test takes the same x and value).
                     let bottom = ly + g.lane_h;
@@ -231,7 +231,7 @@ pub fn paint(f: &Frame, b: Bounds<Pixels>, window: &mut Window, cx: &mut App) {
     }
     // The bar (its tabs and readout are elements over it).
     block(window, ox, oy, 0.0, g.bar_y(), g.w, LANE_BAR, theme::c(theme::FILL_1_SOLID));
-    block(window, ox, oy, 0.0, g.bar_y(), g.w, 1.0, theme::c(theme::EDGE));
+    block(window, ox, oy, 0.0, g.bar_y(), g.w, 1.0, theme::c(theme::LINE_EDGE));
 }
 
 /// The loop brace's height in the roll's ruler (the arrangement's).
@@ -242,7 +242,7 @@ fn dim_outside(f: &Frame, window: &mut Window, ox: f32, oy: f32, y0: f32, y1: f3
     let g = &f.geom;
     let (a, b) = f.lp.map_or(f.clip, |(s, e)| (s.max(f.clip.0), e.min(f.clip.1)));
     let (xa, xb) = (g.x(a).clamp(g.kw(), g.w), g.x(b).clamp(g.kw(), g.w));
-    let shade = theme::ca(theme::EDGE, 0.3);
+    let shade = theme::ca(theme::EDGE, 0.3); // ds-ok: shades the roll outside the loop, a fill
     block(window, ox, oy, g.kw(), y0, xa - g.kw(), y1 - y0, shade);
     block(window, ox, oy, xb, y0, g.w - xb, y1 - y0, shade);
 }
@@ -252,7 +252,7 @@ fn dim_outside(f: &Frame, window: &mut Window, ox: f32, oy: f32, y0: f32, y1: f3
 fn cc_lane(f: &Frame, i: usize, id: &str, window: &mut Window, ox: f32, oy: f32) {
     let g = &f.geom;
     let vy = |v: f64| g.lane_at(i, v);
-    if id == "pb" || id == "10" { block(window, ox, oy, g.kw(), vy(0.5).round(), g.grid_w(), 1.0, theme::c(theme::FILL_3)); }
+    if id == "pb" || id == "10" { block(window, ox, oy, g.kw(), vy(0.5).round(), g.grid_w(), 1.0, line::Grid::Bar.color()); }
     let Some(pts) = f.cc.get(id).filter(|p| !p.is_empty()) else { return };
     let at = |x: f32, y: f32| point(px(x + ox), px(y + oy));
     let mut pb = PathBuilder::stroke(px(1.5)); // ds-ok: the web lane line
@@ -295,28 +295,27 @@ fn vlines(f: &Frame, window: &mut Window, ox: f32, oy: f32, y0: f32, y1: f32, ro
             k += 1;
         }
     }
-    // As the arrangement's grid: one dark hair a line, stronger on bars, on device pixels (light halves only on the
-    // row lines: Leo 2026-12-03, pick 3); each kind skips the places a stronger one takes.
+    // As the arrangement's grid (kit::line, 1 pt): beats and steps at a beat's strength, bars at a bar's, the 1 pt
+    // before each place, stopping short of the row lines; each kind skips the places a stronger one takes.
     let d = window.scale_factor().max(1.0);
-    let hair = 1.0 / d;
+    let half = theme::LINE_W / 2.0;
     let snap = |x: f32| ((x + ox) * d).round() / d - ox;
-    let spans = if rows { row_spans(RULER, g.row, (g.top + g.rows() + 1).min(g.list.len()).saturating_sub(g.top), hair, y1) } else { vec![(y0, y1 - y0)] };
-    let mut each = |step: f64, dark: f32, skip: f64| {
+    let spans = if rows { row_spans(RULER, g.row, (g.top + g.rows() + 1).min(g.list.len()).saturating_sub(g.top), half, y1) } else { vec![(y0, y1 - y0)] };
+    let mut each = |step: f64, kind: line::Grid, skip: f64| {
         if step * g.ppt < 6.0 && step < group { return; }
         let mut t = (a / step).floor() * step;
         while t <= z {
             let x = snap(g.x(t));
             let under = skip > 0.0 && skip * g.ppt >= 6.0 && (t / skip - (t / skip).round()).abs() < 1e-9;
             if x >= g.kw() && !under {
-                // Light hairs: the lines sit in the near-black well (pick 3), where a dark one can't show.
-                for &(y, h) in &spans { block(window, ox, oy, x - hair, y, hair, h, theme::ca(theme::WHITE, dark)); }
+                for &(y, h) in &spans { block(window, ox, oy, x - theme::LINE_W, y, theme::LINE_W, h, kind.color()); }
             }
             t += step;
         }
     };
-    each(f.step, 0.03, PPQ_BEAT);
-    each(PPQ_BEAT, 0.05, f.bar);
-    each(group, 0.11, 0.0);
+    each(f.step, line::Grid::Beat, PPQ_BEAT);
+    each(PPQ_BEAT, line::Grid::Beat, f.bar);
+    each(group, line::Grid::Bar, 0.0);
 }
 const PPQ_BEAT: f64 = project::PPQ;
 

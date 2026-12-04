@@ -215,7 +215,7 @@ impl RenderOnce for Menu {
             .rounded(px(theme::R2))
             .bg(theme::c(theme::FLOAT))
             .border_1()
-            .border_color(theme::ca(theme::WHITE, 0.1))
+            .border_color(crate::kit::line::outline())
             .shadow(theme::shadow_pop())
             .text_size(px(self.size))
             .text_color(theme::c(theme::FG))

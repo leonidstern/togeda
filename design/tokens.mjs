@@ -72,16 +72,22 @@ function themeCols(th) {
   const dark = th.mode !== "light", k = th.steps;
   const soft = {}, solid = {};
   const page = ok(th.page, th.tint, th.hue);
-  for (const [key, v] of TOKS) if (isSoft(v)) {
+  for (const [key, v] of TOKS) if (isSoft(v) && key.startsWith("line-")) {
+    // Lines keep their own ink (a dark line stays dark in a dark theme); a light theme has its own strengths.
+    const s = dark ? v : v.light ?? v;
+    soft[key] = s.white != null ? { white: s.white } : { black: s.black };
+  } else if (isSoft(v)) {
     const a = v.white ?? v.black, isFg = key === "fg" || key === "fg-2" || key === "fg-3";
     const amt = isFg ? th.fg[["fg", "fg-2", "fg-3"].indexOf(key)] : key === "sunk" ? (dark ? a : 0.06 * k) : Math.min(1, a * k);
     soft[key] = key === "sunk" ? { black: +amt.toFixed(3) } : dark ? { white: +amt.toFixed(3) } : { black: +amt.toFixed(3) };
   }
   const plain = {
-    edge: dark ? ok(Math.max(0, th.page - 22.73), th.tint * 0.5, th.hue) : ok(th.page - 26, th.tint, th.hue),
+    // The edge: black under Graphite's page and darker ones, a deep grey of the page under lighter ones (Mid Grey
+    // read as black lines: Leo 2026-12-04).
+    edge: dark ? ok(th.page <= 23 ? Math.max(0, th.page - 22.73) : th.page * 0.6, th.tint * 0.5, th.hue) : ok(th.page - 26, th.tint, th.hue),
     page, float: ok(th.float, th.tint, th.hue), white: dark ? "oklch(100.00% 0 0.0)" : ok(16, th.tint, th.hue),
     label: th.label ?? val(T.color.label), "on-accent": th["on-accent"] ?? val(T.color["on-accent"]),
-    well: ok(th.well, th.tint, th.hue), accent: th.accent, "sel-time": th.sel,
+    well: ok(dark ? Math.max(0, th.page - 5) : Math.min(100, th.page + 3.5), th.tint, th.hue), accent: th.accent, "sel-time": th.sel,
     insert: dark ? val(T.color.insert) : "oklch(62.00% 0.1300 230.0)",
   };
   for (const w of ["level", "fade-handle", "warning", "danger"]) if (th[w]) plain[w] = th[w];
@@ -125,6 +131,7 @@ TOKS.forEach(([k, v], i) => {
     : `Col = ${isRef(x) ? RS(x) : `Col::solid(0x${(isSolid(v) ? solidHex(v) : okHex(x)).slice(1)})${isWide(v) ? `.wide([${p3(v.p3).map((c) => c.toFixed(4)).join(", ")}])` : ""}.at(${i + 1})`}`;
   rs.push(`pub const ${RS(k)}: ${body};${n ? ` // ${n}` : ""}`);
 });
+rs.push(`/// How many color tokens there are (each theme's \`cols\`).\npub const COLOR_TOKENS: usize = ${TOKS.length};`);
 rs.push(wrap(T.themes.$note, "/// "));
 rs.push("pub const THEMES: &[Theme] = &[");
 for (const [key, th] of entries(T.themes)) {

@@ -491,7 +491,7 @@ impl DevicePanel {
             let (tid, key, id, name) = (t.id.clone(), s.key.clone(), k.id.clone(), k.name.clone());
             let ring = crate::info::tip(div().id(SharedString::from(format!("fx-pin-{}-{}", s.key, k.i))), if pinned { format!("Unpin {name}") } else { format!("Pin {name}: it stays on the card, whatever the look") })
                 .role(gpui::Role::Button).aria_label(SharedString::from(format!("Pin {name}"))).flex_none().size(theme::sp(2.5)).rounded(theme::round(f32::from(theme::sp(2.5))))
-                .map(|d| if pinned { d.bg(theme::c(theme::ACCENT)) } else { d.border_1().border_color(theme::c(theme::FG_3)) })
+                .map(|d| if pinned { d.bg(theme::c(theme::ACCENT)) } else { d.border_1().border_color(theme::c(theme::FG_3)) }) // ds-ok: an empty pin dot, drawn as a ring
                 .on_mouse_down(MouseButton::Left, cx.listener(move |p, _: &MouseDownEvent, _, cx| { cx.stop_propagation(); p.toggle_pin(&tid, &key, &id, &name, cx) }));
             let cell = self.field_el(t, s, k, Some(k.name.clone()), running, cx);
             let row_h = U * lk::SNAP as f32 * 2.0;
@@ -1020,7 +1020,7 @@ fn unit_grid(w: f64) -> gpui::AnyElement {
     let mut g = div().absolute().top_0().left_0().size_full();
     for j in 0..lk::BODY_H as usize {
         for i in 0..w as usize {
-            g = g.child(div().absolute().left(px(i as f32 * U)).top(px(j as f32 * U)).size(px(U)).border_1().border_dashed().border_color(theme::c(theme::FILL_3)));
+            g = g.child(div().absolute().left(px(i as f32 * U)).top(px(j as f32 * U)).size(px(U)).border_1().border_dashed().border_color(crate::kit::line::outline()));
         }
     }
     g.into_any_element()

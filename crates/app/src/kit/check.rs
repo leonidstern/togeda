@@ -53,7 +53,7 @@ impl RenderOnce for Checkbox {
                     .size(px(14.))
                     .rounded(px(theme::R1))
                     .border_1()
-                    .border_color(theme::c(if on { theme::ACCENT } else { theme::FILL_4 }))
+                    .border_color(if on { theme::c(theme::ACCENT) } else { crate::kit::line::outline() })
                     .bg(theme::c(if on { theme::ACCENT } else { theme::PAGE }))
                     .text_size(px(theme::T_MICRO))
                     .text_color(theme::c(theme::WHITE))

@@ -77,7 +77,7 @@
   --color-white: #ffffff;
   --color-label: #1c1c1e; /* words on light fills: track colors, avatars, pins, a lit mute (the page's dark in every theme) */
   --color-on-accent: #ffffff; /* words on the accent */
-  --color-well: #09090b; /* the near-black well under notes, waveforms and plug-in pictures, the track's color the ink in it (Leo 2026-12-04, roll pick 3) */
+  --color-well: #111113; /* the well under waveforms, plug-in pictures and the open clip's name bar: one step (5 % L) below the page in every theme, the track's color the ink in it (Leo 2026-12-04, line system L6; was near-black, roll pick 3) */
   --color-sunk: rgb(0 0 0 / 20%); /* meters, the Main lane, folder lanes */
   --color-fill-1: rgb(255 255 255 / 4%); /* the browser panel, take lanes, the ruler, the selected lane */
   --color-fill-2: rgb(255 255 255 / 8%); /* toolbar, track headers, a segmented control's track, a selected row, dividers */
@@ -101,6 +101,13 @@
   --color-ruler-text: #d3d3d4;
   --color-sel-time: #a3d2e5; /* selected time and clips, Live's light blue (Leo 2026-10-28) */
   --color-insert: #5cc8ee;
+  --color-line-edge: var(--color-edge); /* a line between regions: the toolbar's foot, the browser's edge, the Detail View's top (Leo 2026-12-04, line system L1) */
+  --color-line-dark: rgb(0 0 0 / 45%); /* a debossed line's dark half, and a line down */
+  --color-line-light: rgb(255 255 255 / 6%); /* a debossed line's light half (lines across only) */
+  --color-line-grid: rgb(0 0 0 / 8%); /* beat and row lines in the timeline and the roll */
+  --color-line-grid-bar: rgb(0 0 0 / 30%); /* bar lines in the timeline and the roll */
+  --color-line-outline: rgb(255 255 255 / 12%); /* the rare control that needs an edge (a field on a well) */
+  --color-line-grid-well: rgb(255 255 255 / 6%); /* beat lines inside a well (the Clip View's waveform) */
 
   /* Track colors by the model's color index (CD-10). Earthy, muted palette (Leo
      2026-12-02, P5 on the component lab; was Leo's palette of 2026-10-27); new

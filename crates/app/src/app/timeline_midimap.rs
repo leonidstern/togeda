@@ -430,7 +430,7 @@ impl Timeline {
         };
         let word = |s: &str| div().child(s.to_string()).into_any_element();
         let mut table = div().id("mapping-browser-rows").flex().flex_col()
-            .child(cols([word("Path"), word("Name"), word("Ch"), word("Control"), word("Min"), word("Max")], true).border_b_1().border_color(theme::c(theme::FILL_2)));
+            .child(cols([word("Path"), word("Name"), word("Ch"), word("Control"), word("Min"), word("Max")], true).border_b_1().border_color(crate::kit::line::clear()).relative().child(crate::kit::line::edge(crate::kit::line::Side::Bottom)));
         if list.is_empty() { table = table.child(div().px(theme::sp(1.)).py(theme::sp(1.)).child(small("No mappings yet.", theme::FG_3))); }
         for m in &list {
             let picked = row_sel.as_deref() == Some(m.id.as_str());

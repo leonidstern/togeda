@@ -63,11 +63,21 @@ offscreen shots, Linux). Keep wide colors for signals that should glow; track co
    `.ui_type()` (family and features) and painted text with `theme::ui_font()`, never its own `font_family` or
    `font_features`. A number's sign is the true minus (−, U+2212, as wide as + and the digits), never a hyphen:
    `editor_core::typo::signed` / `minus`, never format's `{:+}`.
-6. **Lines.** Edges, icons (`svg.icon.stroke`) and drop marks are 1 px; the accent outline round a selected Session
-   slot is 1.5 px. One knob drawing everywhere (the plug-in knob). Debossed lines (`kit::groove`, the timeline's and
-   the piano roll's grid): a line across is a dark device pixel over a light one; a line down is the dark pixel alone,
-   and stops short of the lines across it or is drawn before them, so every crossing is one color (Leo 2026-12-03,
-   pick 3 of the crossing options). No line where nothing differs on its two sides (under Main over empty space).
+6. **Lines.** Every line is 1 pt (Leo 2026-12-04, "everything 1pt"), in a line token, drawn through `kit::line`
+   (screens never paint a line or a border color of their own):
+   - **edge** (`line-edge`; `line::edge_h/v`, `edge_color()`): between regions, the toolbar's foot, the browser's
+     edge, the Detail View's top.
+   - **groove** (`line-dark` over `line-light`; `line::h`, `line::edge(side)`): dividers inside a panel and between
+     track rows; across it is a dark half point over a light half point, down (`line::v`) the dark alone, stopping
+     short of the lines across it so every crossing is one color (Leo 2026-12-03, pick 3 of the crossing options).
+   - **grid** (`line-grid-bar`, `line-grid`, `line-grid-well`; `line::grid_v/h(Grid::Bar|Beat|Well)`): bar lines, beat and row lines in the
+     timeline, the roll and the Clip View.
+   - **outline** (`line-outline`; `line::outline()`): only a field inside a well. Controls have no outlines (Live):
+     only focus (the accent ring), a warning (`warning`) and danger keep an edge.
+   - **marks**: the playhead (white), insert line and drop marks (the accent), and icons (`svg.icon.stroke`).
+   The well is one step below the page in every theme. No line where nothing differs on its two sides (under Main
+   over empty space). ds-check fails 2 pt borders, other border colors, black at an opacity and device-pixel lines
+   outside the kit; a fill that is not a line says why with `ds-ok`. The lab's Lines page shows each role.
 7. **Full text, nothing on hover only.** Labels show their whole text; long names wrap to two lines between words
    instead of "…" and a tooltip. Tooltips may exist as extras; the info bar says what is under the pointer.
    Except a name the person typed, set into a fixed layout (Leo 2026-12-03, "do not change panel bc of text cut

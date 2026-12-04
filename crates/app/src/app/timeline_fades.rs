@@ -190,7 +190,7 @@ impl Timeline {
         }
         body = body.child(small(fd::note(edits), theme::FG_2));
         // Presets: one button per preset, then the name with Save Preset and Delete Preset.
-        let mut list = div().flex().flex_wrap().items_center().gap(theme::sp(1.5)).pt(theme::sp(2.5)).border_t_1().border_color(theme::c(theme::EDGE))
+        let mut list = div().flex().flex_wrap().items_center().gap(theme::sp(1.5)).pt(theme::sp(2.5)).border_t_1().border_color(crate::kit::line::edge_color())
             .child(div().w(px(LABEL_W)).flex_none().child(small("Presets", theme::FG_2)));
         if presets.is_empty() { list = list.child(small("None saved yet", theme::FG_2)); }
         for (i, p) in presets.iter().enumerate() {

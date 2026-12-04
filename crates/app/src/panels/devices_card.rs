@@ -52,7 +52,7 @@ pub fn tiny_said(id: impl Into<SharedString>, label: &str, lit: bool, disabled: 
 }
 /// "Off", "approx." beside a name.
 pub fn chip(s: &str) -> impl IntoElement {
-    div().flex_none().px(theme::sp(1.)).border_1().border_color(theme::c(theme::FILL_4)).text_size(px(theme::T_MICRO))
+    div().flex_none().px(theme::sp(1.)).border_1().border_color(crate::kit::line::clear()).bg(theme::c(theme::FILL_3)).text_size(px(theme::T_MICRO))
         .line_height(px(14.0)).font_weight(FontWeight::NORMAL).text_color(theme::c(theme::FG_2)).child(s.to_string()) // ds-ok: the web's own leading and offsets here
 }
 
@@ -63,7 +63,7 @@ pub fn dev_switch(id: String, on: bool, name: &str, dim: bool) -> gpui::Stateful
         .aria_label(SharedString::from(if on { format!("Turn off {name}") } else { format!("Turn on {name}") }))
         .aria_toggled(if on { gpui::Toggled::True } else { gpui::Toggled::False })
         .flex().flex_none().items_center().justify_center().size(theme::sp(5.))
-        .child(div().size(theme::sp(2.5)).map(|d| if on { d.bg(theme::c(theme::ACCENT)).when(dim, |d| d.opacity(0.5)) } else { d.border_1().border_color(theme::c(theme::FG_3)) }))
+        .child(div().size(theme::sp(2.5)).map(|d| if on { d.bg(theme::c(theme::ACCENT)).when(dim, |d| d.opacity(0.5)) } else { d.border_1().border_color(theme::c(theme::FG_3)) })) // ds-ok: an empty dot, drawn as a ring
 }
 
 /// A knob's name over a picture device: Live-short ("Band 2 Frequency" is "Freq").
@@ -220,7 +220,7 @@ impl DevicePanel {
         // Map mode: every knob of the rack's plug-ins is a target with a dashed edge; the chosen macro's are lit.
         let cell = if mapping && !k.id.is_empty() {
             let lit = macro_.is_some_and(|(_, l)| l);
-            cell.border_1().map(|d| if lit { d.border_color(theme::c(theme::ACCENT)).bg(theme::ca(theme::ACCENT, 0.15)) } else { d.border_dashed().border_color(theme::c(theme::FILL_4)) })
+            cell.border_1().map(|d| if lit { d.border_color(theme::c(theme::ACCENT)).bg(theme::ca(theme::ACCENT, 0.15)) } else { d.border_dashed().border_color(theme::c(theme::FILL_4)) }) // ds-ok: a free cell in the look grid, dashed
         } else { cell };
         match fit {
             Fit::Row => div().w(px(COL_W)).flex().justify_center().child(cell).into_any_element(),
@@ -306,7 +306,7 @@ impl DevicePanel {
         let _ = window;
         div().id(SharedString::from(format!("fx-card-{}", s.key))).flex().flex_col().flex_none().w(px(width)).h_full().overflow_hidden()
             .bg(theme::c(theme::FILL_2))
-            .when(bad, |d| d.border_1().border_color(theme::ca(theme::WARNING, 0.6)))
+            .when(bad, |d| d.border_1().border_color(theme::c(theme::WARNING)))
             .child(title)
             .children(sound)
             .children(badge)
@@ -357,7 +357,7 @@ impl DevicePanel {
         });
         let (map_buttons, map_lines) = self.mod_rows(t, s, info.as_ref().map(|i| i.outputs.clone()).unwrap_or_default(), cx);
         let (tid, key) = (t.id.clone(), s.key.clone());
-        div().flex().flex_col().flex_none().border_b_1().border_color(theme::c(theme::EDGE)).bg(theme::ca(theme::WHITE, 0.04))
+        div().flex().flex_col().flex_none().border_b_1().border_color(crate::kit::line::edge_color()).bg(theme::ca(theme::WHITE, 0.04))
             .child(div().flex().flex_wrap().items_center().gap(theme::sp(1.)).px(theme::sp(1.5)).min_h(theme::sp(5.))
                 // The version line keeps to one line; the buttons after it wrap under it when the card is narrow.
                 .child(div().flex_none().whitespace_nowrap().text_size(px(theme::T_XS)).line_height(px(crate::panels::devices::LEAD_XS)).text_color(theme::c(theme::FG_2)).child(words))

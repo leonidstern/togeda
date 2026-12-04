@@ -70,7 +70,7 @@ impl Render for TabRow {
             .pl(px(left))
             .bg(theme::c(theme::SUNK))
             .border_b_1()
-            .border_color(theme::c(theme::EDGE))
+            .border_color(crate::kit::line::edge_color())
             .text_size(px(theme::T_SM))
             .text_color(theme::c(theme::FG_2))
             // More tabs than fit scroll sideways; + and the empty title bar stay in view.
@@ -91,7 +91,7 @@ impl Render for TabRow {
                     .pr(theme::sp(1.))
                     .border_r_1()
                     .when(i == 0, |d| d.border_l_1())
-                    .border_color(theme::c(theme::EDGE))
+                    .border_color(crate::kit::line::edge_color())
                     .when(on, |d| d.bg(theme::c(theme::FILL_2_SOLID)).text_color(theme::c(theme::FG)))
                     .when(!on, |d| d.hover(|s| s.bg(theme::c(theme::FILL_1))))
                     .on_click(cx.listener(move |_, _, _, cx| cx.emit(TabEvent::Select(i))))

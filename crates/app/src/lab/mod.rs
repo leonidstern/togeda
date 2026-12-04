@@ -25,6 +25,7 @@ mod overview_opts;
 mod browser_rows;
 mod panels_light;
 mod card_system;
+mod lines;
 
 use crate::kit::theme::UiType;
 use crate::kit::{self, theme};

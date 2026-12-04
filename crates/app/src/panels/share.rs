@@ -408,7 +408,7 @@ impl ShareSheet {
                 }
                 if l.choosing {
                     let mut list = div().id("share-files").flex().flex_col().gap(theme::sp(1.)).max_h(theme::sp(50.)).overflow_y_scroll()
-                        .p(theme::sp(1.5)).rounded(px(theme::R2)).border_1().border_color(theme::c(theme::EDGE));
+                        .p(theme::sp(1.5)).rounded(px(theme::R2)).border_1().border_color(crate::kit::line::edge_color());
                     for (i, f) in plan.unused.iter().enumerate() {
                         let (hash, view) = (f.hash.clone(), view.clone());
                         list = list.child(Checkbox::new(("share-file", i), SharePlan::file_label(f), l.keep.contains(&f.hash)).on_toggle(move |on, _, cx| {
@@ -490,7 +490,7 @@ impl ShareSheet {
                 let now = v.as_ref() == "delete";
                 view.update(cx, |s, cx| { s.stop.delete_now = now; cx.notify(); }).ok();
             });
-        div().flex().flex_col().gap(theme::sp(2.)).p(theme::sp(2.5)).rounded(px(theme::R2)).border_1().border_color(theme::c(theme::EDGE))
+        div().flex().flex_col().gap(theme::sp(2.)).p(theme::sp(2.5)).rounded(px(theme::R2)).border_1().border_color(crate::kit::line::edge_color())
             .child(head("Stop sharing this project?"))
             .child(grey("The link and review links stop. Togeda first copies everything the project plays that isn't on this Mac, then the project is only here, with its history, comments and versions."))
             .child(pick)

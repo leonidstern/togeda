@@ -314,7 +314,7 @@ impl Render for InfoBar {
             .px(theme::sp(3.))
             .bg(theme::c(theme::FILL_2))
             .border_t_1()
-            .border_color(theme::c(theme::FILL_2)) // web: inset 0 1px 0 fill-2
+            .border_color(crate::kit::line::clear()).child(crate::kit::line::edge(crate::kit::line::Side::Top)) // kit::line: the debossed line on top
             .text_size(px(theme::T_XS))
             .text_color(theme::c(theme::FG_2))
             .min_w_0()

@@ -109,7 +109,7 @@ impl Timeline {
             .overflow_hidden()
             .bg(theme::c(theme::FLOAT))
             .border_1()
-            .border_color(theme::ca(theme::WHITE, 0.08))
+            .border_color(crate::kit::line::outline())
             .shadow(theme::shadow_pop())
             .child(follow)
             .child(pv);
@@ -132,7 +132,7 @@ impl Timeline {
                 }));
         }
         // A 1 px mark in the corner says it sizes; every edge and corner does.
-        win = win.child(div().absolute().right(theme::sp(1.)).bottom(theme::sp(1.)).size(theme::sp(2.)).border_r_1().border_b_1().border_color(theme::ca(theme::WHITE, 0.5)));
+        win = win.child(div().absolute().right(theme::sp(1.)).bottom(theme::sp(1.)).size(theme::sp(2.)).border_r_1().border_b_1().border_color(theme::ca(theme::WHITE, 0.5))); // ds-ok: the size grip drawn over the picture
         Some(gpui::deferred(gpui::anchored().position(gpui::point(px(room.0 + x), px(room.1 + y))).child(win)).with_priority(0).into_any_element())
     }
 

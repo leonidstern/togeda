@@ -85,7 +85,7 @@ impl Render for PinCard {
             .rounded(px(theme::R2))
             .bg(theme::c(theme::FLOAT))
             .border_1()
-            .border_color(theme::ca(theme::WHITE, 0.08))
+            .border_color(crate::kit::line::outline())
             .shadow(theme::shadow_pop())
             .text_color(theme::c(theme::FG))
             .text_size(px(theme::T_BASE))

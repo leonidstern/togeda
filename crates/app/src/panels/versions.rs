@@ -228,7 +228,7 @@ pub fn banner(doc: &Entity<Doc>, cx: &App) -> Option<gpui::AnyElement> {
             .px(theme::sp(3.))
             .bg(theme::c(theme::FILL_2))
             .border_b_1()
-            .border_color(theme::c(theme::EDGE))
+            .border_color(crate::kit::line::edge_color())
             .text_size(px(theme::T_BASE))
             .text_color(theme::c(theme::FG))
             .child(div().flex_1().min_w_0().child(if listen { format!("Listening to {name}. Read-only: nothing here changes the project.") } else { format!("Previewing {name}. Read-only: nothing here changes the project.") }))
@@ -290,7 +290,7 @@ impl Render for VersionsPanel {
                     })
             });
             div().id(("version", i)).flex().flex_col().gap(theme::sp(1.)).px(theme::sp(2.)).py(theme::sp(2.)).rounded(px(theme::R2)).bg(theme::c(theme::FILL_2))
-                .when(on, |d| d.border_1().border_color(theme::c(theme::FILL_4)))
+                .when(on, |d| d.border_1().border_color(crate::kit::line::outline()))
                 .child(div().font_weight(FontWeight::MEDIUM).child(title))
                 .when(!line.is_empty(), |d| d.child(div().text_size(px(theme::T_SM)).text_color(theme::c(theme::FG_2)).child(line)))
                 .child(div().flex().flex_wrap().items_center().justify_end().gap(theme::sp(1.5))

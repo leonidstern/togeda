@@ -141,7 +141,7 @@ pub const FLOAT: Col = Col::solid(0x2c2c2e).at(3); // menus, pop-ups, sheets: ha
 pub const WHITE: Col = Col::solid(0xffffff).at(4);
 pub const LABEL: Col = Col::solid(0x1c1c1e).at(5); // words on light fills: track colors, avatars, pins, a lit mute (the page's dark in every theme)
 pub const ON_ACCENT: Col = Col::solid(0xffffff).at(6); // words on the accent
-pub const WELL: Col = Col::solid(0x09090b).at(7); // the near-black well under notes, waveforms and plug-in pictures, the track's color the ink in it (Leo 2026-12-04, roll pick 3)
+pub const WELL: Col = Col::solid(0x111113).at(7); // the well under waveforms, plug-in pictures and the open clip's name bar: one step (5 % L) below the page in every theme, the track's color the ink in it (Leo 2026-12-04, line system L6; was near-black, roll pick 3)
 pub const SUNK: Col = Col::black(0.2).at(8); // meters, the Main lane, folder lanes
 pub const FILL_1: Col = Col::white(0.04).at(9); // the browser panel, take lanes, the ruler, the selected lane
 pub const FILL_2: Col = Col::white(0.08).at(10); // toolbar, track headers, a segmented control's track, a selected row, dividers
@@ -165,6 +165,15 @@ pub const RULER_TICK: Col = Col::solid(0x8e8e8f).at(27); // the ruler, lighter t
 pub const RULER_TEXT: Col = Col::solid(0xd3d3d4).at(28);
 pub const SEL_TIME: Col = Col::solid(0xa3d2e5).at(29); // selected time and clips, Live's light blue (Leo 2026-10-28)
 pub const INSERT: Col = Col::solid(0x5cc8ee).at(30);
+pub const LINE_EDGE: Col = EDGE; // a line between regions: the toolbar's foot, the browser's edge, the Detail View's top (Leo 2026-12-04, line system L1)
+pub const LINE_DARK: Col = Col::black(0.45).at(32); // a debossed line's dark half, and a line down
+pub const LINE_LIGHT: Col = Col::white(0.06).at(33); // a debossed line's light half (lines across only)
+pub const LINE_GRID: Col = Col::black(0.08).at(34); // beat and row lines in the timeline and the roll
+pub const LINE_GRID_BAR: Col = Col::black(0.3).at(35); // bar lines in the timeline and the roll
+pub const LINE_OUTLINE: Col = Col::white(0.12).at(36); // the rare control that needs an edge (a field on a well)
+pub const LINE_GRID_WELL: Col = Col::white(0.06).at(37); // beat lines inside a well (the Clip View's waveform)
+/// How many color tokens there are (each theme's `cols`).
+pub const COLOR_TOKENS: usize = 37;
 /// Themes (Leo 2026-12-04, "just build a theme thing"; A1 + A3 of the themes page): a theme is a few seeds, and
 /// design/tokens.mjs derives every color token and the kept track colors from them in OKLCH. The first is the
 /// tokens above, unchanged. A setting of this Mac (prefs `theme`, Togeda Settings › General; `TOGEDA_THEME` first);
@@ -179,7 +188,7 @@ pub const THEMES: &[Theme] = &[
         Col::solid(0xffffff),
         Col::solid(0x0b0b0c),
         Col::solid(0xffffff),
-        Col::solid(0x020203),
+        Col::solid(0x040405),
         Col::black(0.2),
         Col::white(0.046),
         Col::white(0.092),
@@ -203,15 +212,22 @@ pub const THEMES: &[Theme] = &[
         Col::solid(0xd1d1d1),
         Col::solid(0x8ec0d4),
         Col::solid(0x5cc8ee),
+        Col::solid(0x000000),
+        Col::black(0.45),
+        Col::white(0.06),
+        Col::black(0.08),
+        Col::black(0.3),
+        Col::white(0.12),
+        Col::white(0.06),
     ], tracks: &[(0xd9a066, 0xc28f5b), (0xc97b63, 0xb16b56), (0xc8b04a, 0xb39d41), (0x9fbe7a, 0x8eaa6d), (0x7ab8aa, 0x6ca497), (0x7fafd0, 0x719cba), (0xaa9cd4, 0x978bbd), (0xd49bc0, 0xbe8aac), (0xe4c493, 0xceb185), (0xb3b3b3, 0xa0a0a0)] },
     Theme { key: "mid-grey", name: "Mid Grey", light: false, cols: &[
-        Col::solid(0x070808),
+        Col::solid(0x191a1b),
         Col::solid(0x3c3d3f),
         Col::solid(0x4b4d4f),
         Col::solid(0xffffff),
         Col::solid(0x191b1c),
         Col::solid(0xffffff),
-        Col::solid(0x151618),
+        Col::solid(0x2f3032),
         Col::black(0.2),
         Col::white(0.04),
         Col::white(0.08),
@@ -235,6 +251,13 @@ pub const THEMES: &[Theme] = &[
         Col::solid(0xdadada),
         Col::solid(0xafd9ea),
         Col::solid(0x5cc8ee),
+        Col::solid(0x191a1b),
+        Col::black(0.45),
+        Col::white(0.06),
+        Col::black(0.08),
+        Col::black(0.3),
+        Col::white(0.12),
+        Col::white(0.06),
     ], tracks: &[(0xd9a066, 0xe3a96f), (0xc97b63, 0xd3846c), (0xc8b04a, 0xd2ba54), (0x9fbe7a, 0xa8c883), (0x7ab8aa, 0x83c2b3), (0x7fafd0, 0x88b8da), (0xaa9cd4, 0xb3a5de), (0xd49bc0, 0xdea4ca), (0xe4c493, 0xeece9c), (0xb3b3b3, 0xbdbdbd)] },
     Theme { key: "daylight", name: "Daylight", light: true, cols: &[
         Col::solid(0x96989b),
@@ -267,6 +290,13 @@ pub const THEMES: &[Theme] = &[
         Col::solid(0x2d2d2e),
         Col::solid(0x8cc8e0),
         Col::solid(0x0993c1),
+        Col::solid(0x96989b),
+        Col::black(0.14),
+        Col::white(0.7),
+        Col::black(0.05),
+        Col::black(0.14),
+        Col::black(0.14),
+        Col::black(0.06),
     ], tracks: &[(0xd9a066, 0xe2a568), (0xc97b63, 0xd28066), (0xc8b04a, 0xd0b649), (0x9fbe7a, 0xa4c57d), (0x7ab8aa, 0x7dbfb0), (0x7fafd0, 0x83b6d8), (0xaa9cd4, 0xb1a2dd), (0xd49bc0, 0xdca0c7), (0xe4c493, 0xecca96), (0xb3b3b3, 0xb9b9b9)] },
     Theme { key: "ink-blue", name: "Ink Blue", light: false, cols: &[
         Col::solid(0x000000),
@@ -275,7 +305,7 @@ pub const THEMES: &[Theme] = &[
         Col::solid(0xffffff),
         Col::solid(0x0e141d),
         Col::solid(0xffffff),
-        Col::solid(0x02060e),
+        Col::solid(0x070e17),
         Col::black(0.2),
         Col::white(0.04),
         Col::white(0.08),
@@ -299,6 +329,13 @@ pub const THEMES: &[Theme] = &[
         Col::solid(0xd1d3d5),
         Col::solid(0x99cedf),
         Col::solid(0x5cc8ee),
+        Col::solid(0x000000),
+        Col::black(0.45),
+        Col::white(0.06),
+        Col::black(0.08),
+        Col::black(0.3),
+        Col::white(0.12),
+        Col::white(0.06),
     ], tracks: &[(0xd9a066, 0xd7a16a), (0xc97b63, 0xc77c66), (0xc8b04a, 0xc7b051), (0x9fbe7a, 0xa0bd7d), (0x7ab8aa, 0x7db7aa), (0x7fafd0, 0x81afce), (0xaa9cd4, 0xaa9dd2), (0xd49bc0, 0xd29cbf), (0xe4c493, 0xe3c496), (0xb3b3b3, 0xb3b3b3)] },
     Theme { key: "high-contrast", name: "High Contrast", light: false, cols: &[
         Col::solid(0x000000),
@@ -331,6 +368,13 @@ pub const THEMES: &[Theme] = &[
         Col::solid(0xd0d0d0),
         Col::solid(0xafe8ff),
         Col::solid(0x5cc8ee),
+        Col::solid(0x000000),
+        Col::black(0.45),
+        Col::white(0.06),
+        Col::black(0.08),
+        Col::black(0.3),
+        Col::white(0.12),
+        Col::white(0.06),
     ], tracks: &[(0xd9a066, 0xfab772), (0xc97b63, 0xeb8f73), (0xc8b04a, 0xe6c94e), (0x9fbe7a, 0xb5da89), (0x7ab8aa, 0x8ad4c3), (0x7fafd0, 0x91c9f0), (0xaa9cd4, 0xc4b3f5), (0xd49bc0, 0xf4b1dc), (0xe4c493, 0xffdeab), (0xb3b3b3, 0xcdcdcd)] },
     Theme { key: "night", name: "Night Session", light: false, cols: &[
         Col::solid(0x000000),
@@ -339,7 +383,7 @@ pub const THEMES: &[Theme] = &[
         Col::solid(0xffffff),
         Col::solid(0x010101),
         Col::solid(0xffffff),
-        Col::solid(0x010101),
+        Col::solid(0x020202),
         Col::black(0.2),
         Col::white(0.036),
         Col::white(0.072),
@@ -363,6 +407,13 @@ pub const THEMES: &[Theme] = &[
         Col::solid(0xcfcfcf),
         Col::solid(0x658d9d),
         Col::solid(0x5cc8ee),
+        Col::solid(0x000000),
+        Col::black(0.45),
+        Col::white(0.06),
+        Col::black(0.08),
+        Col::black(0.3),
+        Col::white(0.12),
+        Col::white(0.06),
     ], tracks: &[(0xd9a066, 0xb9926c), (0xc97b63, 0xa77161), (0xc8b04a, 0xae9e5d), (0x9fbe7a, 0x92a87a), (0x7ab8aa, 0x78a197), (0x7fafd0, 0x7a9bb1), (0xaa9cd4, 0x968db3), (0xd49bc0, 0xb68fa8), (0xe4c493, 0xc9b392), (0xb3b3b3, 0xa0a0a0)] },
     Theme { key: "mint", name: "Graphite Mint", light: false, cols: &[
         Col::solid(0x000000),
@@ -371,7 +422,7 @@ pub const THEMES: &[Theme] = &[
         Col::solid(0xffffff),
         Col::solid(0x1c1c1e),
         Col::solid(0x081511),
-        Col::solid(0x09090b),
+        Col::solid(0x111113),
         Col::black(0.2),
         Col::white(0.04),
         Col::white(0.08),
@@ -395,6 +446,13 @@ pub const THEMES: &[Theme] = &[
         Col::solid(0xd3d3d4),
         Col::solid(0xa2d8c8),
         Col::solid(0x5cc8ee),
+        Col::solid(0x000000),
+        Col::black(0.45),
+        Col::white(0.06),
+        Col::black(0.08),
+        Col::black(0.3),
+        Col::white(0.12),
+        Col::white(0.06),
     ], tracks: &[(0xd9a066, 0xd9a066), (0xc97b63, 0xc97b63), (0xc8b04a, 0xc8b04a), (0x9fbe7a, 0x9fbe7a), (0x7ab8aa, 0x7ab8aa), (0x7fafd0, 0x7fafd0), (0xaa9cd4, 0xaa9cd4), (0xd49bc0, 0xd49bc0), (0xe4c493, 0xe4c493), (0xb3b3b3, 0xb3b3b3)] },
 ];
 /// Each color token written in OKLCH, by its name in tokens.json: (name, oklch, wide oklch or "").
@@ -405,7 +463,7 @@ pub const OKLCH: &[(&str, &str, &str)] = &[
     ("white", "oklch(100.00% 0 0.0)", ""),
     ("label", "oklch(22.73% 0.0038 286.1)", ""),
     ("on-accent", "oklch(100.00% 0 0.0)", ""),
-    ("well", "oklch(14.00% 0.0040 286.0)", ""),
+    ("well", "oklch(17.73% 0.0040 286.0)", ""),
     ("accent", "oklch(62.43% 0.2056 255.5)", ""),
     ("level", "oklch(75.56% 0.2082 147.0)", "oklch(75.56% 0.2700 147.0)"),
     ("fade-handle", "oklch(89.95% 0.2265 137.7)", "oklch(89.95% 0.2500 137.7)"),
@@ -584,7 +642,7 @@ mod theme_tests {
 
     #[test]
     fn every_theme_has_every_color_token() {
-        for t in &THEMES[1..] { assert_eq!(t.cols.len(), INSERT.id as usize, "{}", t.key); }
+        for t in &THEMES[1..] { assert_eq!(t.cols.len(), COLOR_TOKENS, "{}", t.key); }
     }
 
     #[test]

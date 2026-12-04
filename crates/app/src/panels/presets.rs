@@ -405,7 +405,7 @@ impl DevicePanel {
             .child(div().id(SharedString::from(format!("fx-macros-list-{rid}"))).flex().flex_col().flex_none().w(px(MACROS_W)).gap(theme::sp(1.5)).overflow_y_scroll()
                 .children(cells)
                 .children(next.map(|n| div().id(SharedString::from(format!("fx-macro-add-{rid}"))).role(gpui::Role::Button).aria_label("Add a macro")
-                    .flex().flex_none().items_center().justify_center().min_h(theme::sp(6.)).rounded(px(theme::R1)).border_1().border_dashed().border_color(theme::c(theme::FILL_4))
+                    .flex().flex_none().items_center().justify_center().min_h(theme::sp(6.)).rounded(px(theme::R1)).border_1().border_dashed().border_color(crate::kit::line::outline())
                     .text_size(px(theme::T_XS)).text_color(theme::c(theme::FG_2)).hover(|s| s.bg(theme::ca(theme::WHITE, 0.06))).active(|s| s.bg(theme::ca(theme::WHITE, 0.12)))
                     .child("+ Macro")
                     .on_click(on(&this3, move |p, _, cx| {
@@ -437,7 +437,7 @@ impl DevicePanel {
                     pn.write(&format!("Unmap Macro {}", n + 1), cx, |e, tid| e.unmap_macro(tid, &r, n as i64, &k, &p));
                 }))))
         }).collect::<Vec<_>>();
-        div().flex().flex_col().flex_none().w(px(MAPS_W)).gap(theme::sp(1.5)).pl(theme::sp(2.)).border_l_1().border_color(theme::c(theme::EDGE))
+        div().flex().flex_col().flex_none().w(px(MAPS_W)).gap(theme::sp(1.5)).pl(theme::sp(2.)).border_l_1().border_color(crate::kit::line::edge_color())
             .child(div().text_size(px(theme::T_XS)).line_height(px(16.8)).text_color(theme::c(theme::FG_2)) // ds-ok: the web's own leading and offsets here
                 .child(format!("Click a knob in this rack's plug-ins to map it to {name}. Click a mapped knob again to unmap it.")))
             .children(rows)

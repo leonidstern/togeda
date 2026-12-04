@@ -6,6 +6,7 @@ use gpui::{
     point, px, quad, transparent_black, BorderStyle,
 };
 use crate::kit::theme::{self, T_MICRO, T_SM, T_XS};
+use crate::kit::line;
 use crate::{lanes, samples};
 use crate::edit::{name_head, NAME_H, NAME_LINE};
 use std::sync::Mutex;
@@ -180,8 +181,7 @@ pub fn paint_all(data: &Data, v: View, ov: &Overlay, bounds: Bounds<Pixels>, win
                 }
             }
         }
-        // Grid: bar lines (and beat lines when there is room) by the project's signatures, one device pixel wide.
-        let hair = 1.0 / window.scale_factor();
+        // Grid: bar lines (and beat lines when there is room) by the project's signatures, 1 pt (kit::line, line system 2026-12-04).
         let dpr_px = window.scale_factor().max(1.0) as f64;
         let snap = |x: f32| ((x as f64 * dpr_px).round() / dpr_px) as f32;
         let bars = ruler_bars(ov);
@@ -196,16 +196,16 @@ pub fn paint_all(data: &Data, v: View, ov: &Overlay, bounds: Bounds<Pixels>, win
             // Row by row, stopping short of the row line, so a crossing is the row line's colors only (Leo
             // 2026-12-03, "where they interact there several colors on square can we avoid that").
             for i in (first..last).filter(|i| !rows.hidden(*i)) {
-                let (y, h) = between_rows(top(i), th(i), hair);
-                window.paint_quad(fill(rect(x - hair, y, hair, h), theme::ca(theme::EDGE, 0.3)));
+                let (y, h) = between_rows(top(i), th(i));
+                line::grid_v(window, x, y, h, line::Grid::Bar);
             }
         }
         if ppb >= 18.0 {
             for (b, _, in_bar, step) in bars.beats(left.floor(), right) {
                 if in_bar != 0 && ppb as f64 * step >= 18.0 {
                     for i in (first..last).filter(|i| !rows.hidden(*i)) {
-                        let (y, h) = between_rows(top(i), th(i), hair);
-                        window.paint_quad(fill(rect(snap(x_of(b)) - hair, y, hair, h), theme::ca(theme::EDGE, 0.06)));
+                        let (y, h) = between_rows(top(i), th(i));
+                        line::grid_v(window, snap(x_of(b)), y, h, line::Grid::Beat);
                     }
                 }
             }
@@ -388,7 +388,7 @@ pub fn paint_all(data: &Data, v: View, ov: &Overlay, bounds: Bounds<Pixels>, win
         // debossed), once, over the lanes and the clips alike, so it runs unbroken along the row.
         for i in first..last {
             if rows.hidden(i) { continue; }
-            row_line(window, ax, aw, top(i) + th(i), hair);
+            row_line(window, ax, aw, top(i) + th(i));
         }
         // A selected clip is drawn a step lighter (S2), no outline; the drag's ghosts.
         let accent = hex(theme::ACCENT);
@@ -702,7 +702,7 @@ fn paint_tempo(window: &mut Window, cx: &mut App, t: &super::TempoOv, v: View, o
             let at = x.max(lx.min(next - tw - 2.0));
             window.paint_quad(quad(rect(at + 1.0, y + 3.0, tw, 14.0), Corners::all(px(theme::R1)), hex(theme::FILL_2_TWICE_SOLID), Edges::default(), transparent_black(), BorderStyle::default()));
             text(window, cx, label, at + 5.0, y + 4.0, T_XS, hex(theme::FG));
-            if i > 0 { window.paint_quad(fill(rect(x.round(), y + 3.0, 1.0, H - 6.0), theme::ca(theme::FG_2, 0.5))); }
+            if i > 0 { window.paint_quad(fill(rect(x.round(), y + 3.0, 1.0, H - 6.0), theme::c(theme::LINE_DARK))); }
         }
         // The line and a faint fill under it, white (Leo 2026-12-02, T2 on the lab: "maybe not blue line"): from the
         // project's tempo through each change.
@@ -878,10 +878,9 @@ fn wrap2(window: &mut Window, s: &str, size: f32, w: f32) -> Vec<String> {
 /// line already sits there. Vertical lines have no light half (pick 3); only row lines do.
 fn clip_start(window: &mut Window, e0: f64, y: f32, h: f32, ax: f32, dpr: f64, dark: Option<f32>) {
     if e0 < ax as f64 { return; }
-    let hair = (1.0 / dpr) as f32;
     let sx = ((e0 * dpr).round() / dpr) as f32;
-    let (y, h) = between_rows(y, h, hair);
-    if let Some(a) = dark { window.paint_quad(fill(rect(sx - hair, y, hair, h), theme::ca(theme::EDGE, a))); }
+    let (y, h) = between_rows(y, h);
+    if let Some(a) = dark { line::grid_v(window, sx, y, h, if a >= 0.2 { line::Grid::Bar } else { line::Grid::Beat }); }
 }
 
 /// Is there a line under Main's row? Only over its own automation lanes: under it is otherwise the Detail View's edge
@@ -890,13 +889,12 @@ fn line_under_main(autos: usize) -> bool { autos > 0 }
 
 /// A row's height between the row lines' halves (the light one at its top, the dark one at its foot), for the
 /// vertical lines, so they never cross the row line.
-fn between_rows(y: f32, h: f32, hair: f32) -> (f32, f32) { (y + hair, (h - 2.0 * hair).max(0.0)) }
+fn between_rows(y: f32, h: f32) -> (f32, f32) { let half = theme::LINE_W / 2.0; (y + half, (h - 2.0 * half).max(0.0)) }
 
 /// The line between rows, shared: the dark half the upper row's last device pixel, the light half the next row's
 /// first, the same over clips and empty lanes.
-fn row_line(window: &mut Window, x: f32, w: f32, at: f32, hair: f32) {
-    window.paint_quad(fill(rect(x, at - hair, w, hair), theme::ca(theme::EDGE, 0.5)));
-    window.paint_quad(fill(rect(x, at, w, hair), theme::ca(theme::WHITE, 0.06)));
+fn row_line(window: &mut Window, x: f32, w: f32, at: f32) {
+    line::h(window, x, at - theme::LINE_W / 2.0, w);
 }
 
 /// A note's x and width inside a clip spanning `clip` (x0, x1): a hair in from each end, never thinner than a device
@@ -1019,9 +1017,8 @@ fn paint_clip(
     }
     // The grid again, faint across the clip and under its waveform and notes (Leo 2026-12-02, "dont see there zoomed
     // grid lines", picked: faint over clips as Live and Logic; 2026-12-03, "wave form should be over lines?"): bars a
-    // little stronger than beats, on device pixels, only the part on screen.
+    // little stronger than beats, 1 pt as everywhere (kit::line), only the part on screen.
     if !dim {
-        let hair = 1.0 / dpr;
         let bx = |b: f64| snap((ax as f64 + (b - left) * ppb64) as f32);
         let beat_at = |x: f32| left + (x - ax) as f64 / ppb64;
         let (s0, e0) = (c.start_beats.max(beat_at(vx0)), (c.start_beats + c.len_beats).min(beat_at(vx1)));
@@ -1032,14 +1029,14 @@ fn paint_clip(
         for (b, bar) in bars.bar_lines(s0, e0) {
             // Debossed like the grid in the empty lanes: a dark hair, a light one after it.
             if bar.rem_euclid(bar_step) != 0 || b >= e0 || b <= c.start_beats + 1e-9 { continue; }
-            let (y, h) = between_rows(y0, ch, hair);
-            window.paint_quad(fill(rect(bx(b) - hair, y, hair, h), theme::ca(theme::EDGE, 0.18)));
+            let (y, h) = between_rows(y0, ch);
+            line::grid_v(window, bx(b), y, h, line::Grid::Bar);
         }
         if ppb64 >= 18.0 {
             for (b, _, in_bar, step) in bars.beats(s0.floor(), e0) {
                 if in_bar != 0 && ppb64 * step >= 18.0 && b < e0 && b > c.start_beats + 1e-9 {
-                    let (y, h) = between_rows(y0, ch, hair);
-                    window.paint_quad(fill(rect(bx(b) - hair, y, hair, h), theme::ca(theme::EDGE, 0.08)));
+                    let (y, h) = between_rows(y0, ch);
+                    line::grid_v(window, bx(b), y, h, line::Grid::Beat);
                 }
             }
         }
@@ -1227,7 +1224,7 @@ fn paint_gain(window: &mut Window, seen: (f32, f32), top: f32, bottom: f32, pts:
     }
     let ink = hex(theme::FG);
     window.with_content_mask(Some(ContentMask { bounds: rect(seen.0, top, (seen.1 - seen.0).max(0.0), (bottom - top).max(0.0)) }), |window| {
-        for (wd, c) in [(3.5, theme::ca(theme::EDGE, 0.5)), (theme::RING_W, ink)] {
+        for (wd, c) in [(3.5, theme::ca(theme::EDGE, 0.5)), (theme::RING_W, ink)] { // ds-ok: a halo behind the mark, not a line
             let mut p = gpui::PathBuilder::stroke(px(wd));
             for (i, &(x, yy)) in on.iter().enumerate() { if i == 0 { p.move_to(point(px(x), px(yy))) } else { p.line_to(point(px(x), px(yy))) } }
             if on.len() > 1 { if let Ok(p) = p.build() { window.paint_path(p, c); } }
