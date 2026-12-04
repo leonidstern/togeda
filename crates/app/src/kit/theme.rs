@@ -485,7 +485,9 @@ pub const INSET_CARD: f32 = 6.0;
 // One control's own sizes (S7, S9, S12, Leo 2026-12-04), px. GPUI: theme::P_*. Panels on four steps, smaller (Leo
 // 2026-12-04, "panels can be smaller", "do recs"): 240, 280, 340, 440; the browser and side panels are panel.
 // Sheets on three widths (Leo 2026-12-04, "do recs"): a confirmation is panel-lg 340, a sheet 440, a big one
-// (Export, Keyboard Shortcuts) sheet-lg 780.
+// (Export, Keyboard Shortcuts) sheet-lg 780. hit: the smallest clickable size (Leo 2026-12-04, "do recs" 5): every
+// mark keeps its drawn size, its hit zone grows to at least this, centered on it, the nearest mark winning
+// (editor_core::hit::HIT).
 pub const P_KNOB: f32 = 26.0;
 pub const P_KNOB_LG: f32 = 32.0;
 pub const P_KNOB_BOX: f32 = 28.0;
@@ -511,6 +513,7 @@ pub const P_LOOP_STRIP: f32 = 4.0;
 pub const P_SCROLLBAR: f32 = 4.0;
 pub const P_METER: f32 = 9.0;
 pub const P_STRIP: f32 = 22.0;
+pub const P_HIT: f32 = 16.0;
 
 // Durations in ms (S10, Leo 2026-12-04; trimmed to four the same day): waits show after fast and stay slow, a
 // launching clip blinks at base, an agent's edit and a wait's sweep at pulse. GPUI: theme::M_*.

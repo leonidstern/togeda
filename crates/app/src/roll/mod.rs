@@ -507,7 +507,7 @@ impl RollView {
         let Some(d) = self.data(cx) else { return };
         let g = self.geom_now();
         let (x, y) = self.local(ev.position);
-        if !matches!(g.region(x, y), Region::Grid) { return; }
+        if !matches!(g.region_over(&self.shown(&d), x, y), Region::Grid) { return; }
         if let Some((i, _)) = g.hit_note(&self.shown(&d), x, y) {
             let id = self.shown(&d)[i].id.clone();
             if !self.sel.contains(&id) { self.sel = BTreeSet::from([id]); }
@@ -580,7 +580,7 @@ impl RollView {
         let m = ev.modifiers;
         let free = m.platform || m.control;
         let shown = self.shown(&d);
-        match g.region(x, y) {
+        match g.region_over(&shown, x, y) {
             Region::Ruler => {
                 let (v0, ppt) = self.view.borrow().x.unwrap_or((g.v0, g.ppt));
                 self.drag = Some(Drag::Ruler { x0: x, y0: y, v0, ppt, at: g.tick(x) });
@@ -644,7 +644,7 @@ impl RollView {
                 }
                 Some(Shown::Cc(lane)) => {
                     let pts = d.cc.get(&lane).cloned().unwrap_or_default();
-                    let near = pts.iter().position(|&(t, v)| (g.x(t + g.shift) - x).abs() <= 4.0 && (g.lane_at(i, v) - y).abs() <= 5.0);
+                    let near = editor_core::hit::nearest_xy(pts.iter().enumerate().map(|(k, &(t, v))| (k, g.x(t + g.shift), g.lane_at(i, v))), x, y);
                     if let Some(k) = near {
                         self.drag = Some(Drag::CcPoint { lane, i, k, x0: x, y0: y, moved: false });
                     } else {
@@ -698,7 +698,7 @@ impl RollView {
         let shown = self.shown(&d);
         let b = self.bars(&d, cx);
         let lane = |i: usize| self.prefs.lanes.get(i).cloned();
-        let words = match g.region(x, y) {
+        let words = match g.region_over(&shown, x, y) {
             Region::Grid => match g.hit_note(&shown, x, y) {
                 Some((i, _)) => inspect::hover_line(&inspect::Over::Note(&shown[i]), b),
                 None => inspect::hover_line(&inspect::Over::Grid { draw: self.draw }, b),
@@ -1487,7 +1487,7 @@ impl RollView {
         use gpui::CursorStyle as C;
         let Some(d) = self.data(cx) else { return C::Arrow };
         let g = self.geom_now();
-        match g.region(x, y) {
+        match g.region_over(&self.shown(&d), x, y) {
             Region::Grid if self.draw => C::Crosshair, // Draw mode adds a note, or removes the one clicked
             Region::Grid => match g.hit_note(&self.shown(&d), x, y) {
                 Some((_, Part::Len | Part::Start)) => C::ResizeLeftRight,

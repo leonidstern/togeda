@@ -18,10 +18,8 @@ impl Timeline {
     fn track_rects(&self) -> Vec<(f32, f32)> { (0..self.data.project.tracks.len()).map(|i| (self.row_top(i), self.data.rows.track_h_of(i))).collect() }
 
     /// A press on a track's bottom edge (headers and lanes alike). True when it was one.
-    pub(super) fn height_down(&mut self, y: f32, alt: bool, shift: bool, dbl: bool, cx: &mut Context<Self>) -> bool {
-        if y < self.view.top() || self.in_main(y) { return false; }
-        let rects = self.track_rects();
-        let Some((i, h0)) = tl::edge_at(&rects, y) else { return false };
+    pub(super) fn height_down(&mut self, x: f32, y: f32, alt: bool, shift: bool, dbl: bool, cx: &mut Context<Self>) -> bool {
+        let Some((i, h0)) = self.track_edge(x, y, cx) else { return false };
         let id = self.data.project.tracks[i].id.clone();
         let sel = self.doc.as_ref().map(|d| d.read(cx).selected_tracks()).unwrap_or_default();
         let ids: Vec<String> = if alt && shift { if sel.is_empty() { vec![id] } else { sel } } else if alt { self.data.project.tracks.iter().map(|t| t.id.clone()).collect() } else { vec![id] };
@@ -50,10 +48,34 @@ impl Timeline {
     pub(super) fn height_up(&mut self) {
         if let Some(d) = self.height_drag.take().filter(|d| d.moved) { tl::set_heights(&d.ids, Some(d.last), true); }
     }
+    /// The track whose bottom edge is at (x, y), with its height. The edge is a 1 px line: it takes presses `hit::REACH`
+    /// either side (Leo 2026-12-04, hit size) where no other part does, and its old 3 px over a header's control or a
+    /// clip, so it never takes a neighbor's zone.
+    pub(super) fn track_edge(&self, x: f32, y: f32, cx: &gpui::App) -> Option<(usize, f32)> {
+        if y < self.view.top() || self.in_main(y) { return None; }
+        let rects = self.track_rects();
+        let near = tl::edge_at(&rects, y);
+        if near.is_some() { return near; }
+        let wide = tl::edge_at_within(&rects, y, tl::EDGE_REACH)?;
+        (!self.claimed(x, y, cx)).then_some(wide)
+    }
+    /// Another part takes a press at (x, y): a header's control or insert, a take lane, or a clip.
+    fn claimed(&self, x: f32, y: f32, cx: &gpui::App) -> bool {
+        use crate::rows::Slot;
+        let Some(slot) = self.slot_at(y) else { return false };
+        let Slot::Track(row) = slot else { return true };
+        if x < HEADER_W {
+            let t = &self.data.project.tracks[row];
+            let head = self.head_of(&t.id, cx);
+            return self.insert_words(x, y, row, cx).is_some() || self.head_hit(&head, &t.id, x, y - self.row_top(row), self.data.rows.track_h_of(row)).is_some();
+        }
+        let (ax, ay) = (x - self.view.lanes_x(), y - self.view.top());
+        crate::edit::hit(&self.data.project, ax, ay, self.view.x_beats, self.view.y_px, self.view.ppb, &self.data.rows).is_some()
+    }
     /// The info bar's words while pointing at a track's bottom edge or dragging it.
-    pub(super) fn height_words(&self, y: f32) -> Option<String> {
+    pub(super) fn height_words(&self, x: f32, y: f32, cx: &gpui::App) -> Option<String> {
         if let Some(d) = &self.height_drag { return Some(format!("Track height: {} px · Option: every track · Option+Shift: the selected tracks", d.last.round())); }
-        (y >= self.view.top() && !self.in_main(y) && tl::edge_at(&self.track_rects(), y).is_some())
+        self.track_edge(x, y, cx).is_some()
             .then(|| "Track edge: drag to resize · double-click: standard height · Option: every track · Option+Shift: the selected tracks".to_string())
     }
 
