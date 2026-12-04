@@ -159,10 +159,17 @@ fn free_path(dir: &Path, name: &str) -> PathBuf {
 }
 /// Into the Trash (the Mac's, else a .Trash beside the projects), never deleted.
 pub fn to_trash(path: &Path) -> Result<PathBuf> {
-    let bin = if cfg!(target_os = "macos") { PathBuf::from(std::env::var("HOME").unwrap_or_default()).join(".Trash") } else { path.parent().unwrap_or(Path::new("")).join(".Trash") };
+    // A test run never fills this Mac's Trash: its folders go to a .Trash beside them, as on Linux.
+    let bin = if cfg!(target_os = "macos") && !is_test_binary() { PathBuf::from(std::env::var("HOME").unwrap_or_default()).join(".Trash") } else { path.parent().unwrap_or(Path::new("")).join(".Trash") };
     fs::create_dir_all(&bin)?;
     move_into(&bin, path, &free_path)
 }
+/// Whether this process is a cargo test binary (`<crate>-<16 hex digits>`), as editor_core's `session::is_test_binary`.
+fn is_test_binary() -> bool {
+    let Some(name) = std::env::current_exe().ok().and_then(|e| e.file_name().map(|n| n.to_string_lossy().into_owned())) else { return false };
+    name.rsplit_once('-').is_some_and(|(_, h)| h.len() == 16 && h.bytes().all(|b| b.is_ascii_hexdigit()))
+}
+
 /// Moves `path` into `bin` under a free name. Another process (a second fold, a parallel test run sharing the Mac's
 /// Trash) can take the picked name between the pick and the rename: a folder then fails ENOTEMPTY, so pick again.
 fn move_into(bin: &Path, path: &Path, pick: &dyn Fn(&Path, &str) -> PathBuf) -> Result<PathBuf> {
@@ -461,6 +468,17 @@ mod trash_tests {
         let to = move_into(&bin, &p, &racing).unwrap();
         assert_eq!(to, bin.join("Night Drive v2 2"));
         assert!(to.join("a.togeda").is_file() && bin.join("Night Drive v2/theirs").is_file() && !p.exists());
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn a_test_run_trashes_beside_the_folder_not_in_the_macs_trash() {
+        assert!(is_test_binary());
+        let root = std::env::temp_dir().join(format!("togeda-trash-beside-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        let p = root.join("Bravo");
+        fs::create_dir_all(&p).unwrap();
+        assert_eq!(to_trash(&p).unwrap(), root.join(".Trash/Bravo"));
         let _ = fs::remove_dir_all(&root);
     }
 }
