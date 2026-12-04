@@ -287,7 +287,13 @@ follow, add one line here in the same PR.
   in Settings, `TOGEDA_THEME=live`). tokens.mjs `--theme FILE` is the one derivation for shipped and live themes (a test
   holds THEMES to it); Save as Theme writes the seeds into tokens.json `themes` (`--save`). The page shows each track
   color on a head and a clip and the WCAG contrast, low pairs marked. A held value follows the pointer anywhere in the
-  window (tests/theme_tuner.rs drags it). Note names in the piano roll are as faint as a clip's name (`CLIP_NAME_A`).
+  window (tests/theme_tuner.rs drags it). Note names in the piano roll are as faint as a clip's name (`clip_name_a()`,
+  the theme's `track-use` clip-name, 0.45). The tuner starts from the theme in use (`--theme`), the live file when that's
+  in use.
+- Paper · Live contrast (`paper-live`, Leo 2026-12-04, "give me contrast like live track colors and waveforms for our paper
+  theme"): Paper's page, saturated mid-light clip colors, waveforms and notes 94 % toward black (`track-use` ink), names
+  solid (`clip-name` 1). Held to Ableton Live's own light theme numbers (its theme file, measured, not copied): color on
+  page, waveform on clip and name on clip at least Live's (theme.rs `paper_live_contrast_reads_at_least_as_strongly_as_live`).
 - Values never change on the scroll wheel (Leo 2026-12-04, "Values never change on the scroll wheel"): the wheel only
   scrolls, over headers' volume and pan, strips, knobs and fields too (scenarios/wheel-values.test).
 - Values are typed on double-click only (Leo 2026-12-04, "typing into a value starts only on double-click"): a single

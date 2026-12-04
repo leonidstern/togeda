@@ -45,6 +45,8 @@ pub struct Theme {
     pub picked: f32,
     /// How far a selected note goes from its track color at full strength toward white (0: the color itself).
     pub note: f32,
+    /// How strongly a clip's name is drawn in the label color (`track-use` clip-name: 0.45 faint, 1 solid).
+    pub clip_name: f32,
 }
 
 /// A named text style (design/tokens.json `text-style`): a type size, Medium or Regular, a line height in px. Applied
@@ -78,6 +80,8 @@ pub fn track_ink_to() -> u32 { if c(LABEL).l > 0.5 { LABEL.now().rgb } else { ED
 pub fn track_picked() -> f32 { theme().picked }
 /// The theme in use's selected-note step toward white (`track-use` note).
 pub fn track_note() -> f32 { theme().note }
+/// The theme in use's clip-name strength (`track-use` clip-name).
+pub fn track_clip_name() -> f32 { theme().clip_name }
 /// The theme in use, an index into THEMES.
 static THEME: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
 /// Uses the theme named `key` (unknown keys: the first; "live": the live theme file, kit::theme_live). The next frame
@@ -267,7 +271,7 @@ pub const COLOR_TOKENS: usize = 55;
 /// slots' colors in order (retired slots still show as their `as` slot), each eased into sRGB, the theme's `label`
 /// at 4.5:1 or better on every one (Leo 2026-12-04, "bold super contrast options with new track colors"; Paper).
 pub const THEMES: &[Theme] = &[
-    Theme { key: "graphite", name: "Graphite", light: false, cols: &[], tracks: &[], ink: 0.75, picked: 0.25, note: 0.0 },
+    Theme { key: "graphite", name: "Graphite", light: false, cols: &[], tracks: &[], ink: 0.75, picked: 0.25, note: 0.0, clip_name: 0.45 },
     Theme { key: "mid-grey", name: "Mid Grey", light: false, cols: &[
         Col::solid(0x191a1b),
         Col::solid(0x3c3d3f),
@@ -324,7 +328,7 @@ pub const THEMES: &[Theme] = &[
         Col::black(0.5),
         Col::solid(0x30d158),
         Col::solid(0xff453a),
-    ], tracks: &[(0xd9a066, 0xe3a96f), (0xc97b63, 0xd3846c), (0xc8b04a, 0xd2ba54), (0x9fbe7a, 0xa8c883), (0x7ab8aa, 0x83c2b3), (0x7fafd0, 0x88b8da), (0xaa9cd4, 0xb3a5de), (0xd49bc0, 0xdea4ca), (0xe4c493, 0xeece9c), (0xb3b3b3, 0xbdbdbd)], ink: 0.75, picked: 0.25, note: 0.0 },
+    ], tracks: &[(0xd9a066, 0xe3a96f), (0xc97b63, 0xd3846c), (0xc8b04a, 0xd2ba54), (0x9fbe7a, 0xa8c883), (0x7ab8aa, 0x83c2b3), (0x7fafd0, 0x88b8da), (0xaa9cd4, 0xb3a5de), (0xd49bc0, 0xdea4ca), (0xe4c493, 0xeece9c), (0xb3b3b3, 0xbdbdbd)], ink: 0.75, picked: 0.25, note: 0.0, clip_name: 0.45 },
     Theme { key: "daylight", name: "Daylight", light: true, cols: &[
         Col::solid(0x96989b),
         Col::solid(0xe9ebee),
@@ -381,7 +385,7 @@ pub const THEMES: &[Theme] = &[
         Col::white(0.7),
         Col::solid(0x01a93d),
         Col::solid(0xe62d26),
-    ], tracks: &[(0xd9a066, 0xe2a568), (0xc97b63, 0xd28066), (0xc8b04a, 0xd0b649), (0x9fbe7a, 0xa4c57d), (0x7ab8aa, 0x7dbfb0), (0x7fafd0, 0x83b6d8), (0xaa9cd4, 0xb1a2dd), (0xd49bc0, 0xdca0c7), (0xe4c493, 0xecca96), (0xb3b3b3, 0xb9b9b9)], ink: 0.75, picked: 0.25, note: 0.0 },
+    ], tracks: &[(0xd9a066, 0xe2a568), (0xc97b63, 0xd28066), (0xc8b04a, 0xd0b649), (0x9fbe7a, 0xa4c57d), (0x7ab8aa, 0x7dbfb0), (0x7fafd0, 0x83b6d8), (0xaa9cd4, 0xb1a2dd), (0xd49bc0, 0xdca0c7), (0xe4c493, 0xecca96), (0xb3b3b3, 0xb9b9b9)], ink: 0.75, picked: 0.25, note: 0.0, clip_name: 0.45 },
     Theme { key: "high-contrast", name: "High Contrast", light: false, cols: &[
         Col::solid(0x000000),
         Col::solid(0x020202),
@@ -438,7 +442,7 @@ pub const THEMES: &[Theme] = &[
         Col::black(0.5),
         Col::solid(0x30d158),
         Col::solid(0xff453a),
-    ], tracks: &[(0xd9a066, 0xfab772), (0xc97b63, 0xeb8f73), (0xc8b04a, 0xe6c94e), (0x9fbe7a, 0xb5da89), (0x7ab8aa, 0x8ad4c3), (0x7fafd0, 0x91c9f0), (0xaa9cd4, 0xc4b3f5), (0xd49bc0, 0xf4b1dc), (0xe4c493, 0xffdeab), (0xb3b3b3, 0xcdcdcd)], ink: 0.75, picked: 0.25, note: 0.0 },
+    ], tracks: &[(0xd9a066, 0xfab772), (0xc97b63, 0xeb8f73), (0xc8b04a, 0xe6c94e), (0x9fbe7a, 0xb5da89), (0x7ab8aa, 0x8ad4c3), (0x7fafd0, 0x91c9f0), (0xaa9cd4, 0xc4b3f5), (0xd49bc0, 0xf4b1dc), (0xe4c493, 0xffdeab), (0xb3b3b3, 0xcdcdcd)], ink: 0.75, picked: 0.25, note: 0.0, clip_name: 0.45 },
     Theme { key: "paper", name: "Paper", light: true, cols: &[
         Col::solid(0xa4a4a4),
         Col::solid(0xf8f8f8),
@@ -495,7 +499,64 @@ pub const THEMES: &[Theme] = &[
         Col::white(0.7),
         Col::solid(0x019b37),
         Col::solid(0xd81617),
-    ], tracks: &[(0xd9a066, 0xb96f00), (0xc97b63, 0xd4552b), (0xc8b04a, 0x9a8206), (0x9fbe7a, 0x669402), (0x7ab8aa, 0x0b9884), (0x7fafd0, 0x078ccb), (0xaa9cd4, 0x8e69dc), (0xd49bc0, 0xc353a2), (0xe4c493, 0xcf910a), (0xb3b3b3, 0x868686)], ink: 0.75, picked: 0.25, note: 0.0 },
+    ], tracks: &[(0xd9a066, 0xb96f00), (0xc97b63, 0xd4552b), (0xc8b04a, 0x9a8206), (0x9fbe7a, 0x669402), (0x7ab8aa, 0x0b9884), (0x7fafd0, 0x078ccb), (0xaa9cd4, 0x8e69dc), (0xd49bc0, 0xc353a2), (0xe4c493, 0xcf910a), (0xb3b3b3, 0x868686)], ink: 0.75, picked: 0.25, note: 0.0, clip_name: 0.45 },
+    Theme { key: "paper-live", name: "Paper · Live contrast", light: true, cols: &[
+        Col::solid(0xa4a4a4),
+        Col::solid(0xf8f8f8),
+        Col::solid(0xffffff),
+        Col::solid(0x0d0d0d),
+        Col::solid(0x030303),
+        Col::solid(0xffffff),
+        Col::solid(0xc7c7c7),
+        Col::black(0.078),
+        Col::black(0.104),
+        Col::black(0.156),
+        Col::black(0.26),
+        Col::black(1.0),
+        Col::black(0.75),
+        Col::black(0.55),
+        Col::solid(0xe5e5e5),
+        Col::solid(0xdedede),
+        Col::solid(0xc7c7c7),
+        Col::solid(0xbcbcbc),
+        Col::solid(0x939393),
+        Col::solid(0x0162d4),
+        Col::solid(0x019b37),
+        Col::solid(0x469e00),
+        Col::solid(0xdea80b),
+        Col::solid(0xd81617),
+        Col::solid(0x747474),
+        Col::solid(0x2c2c2c),
+        Col::solid(0x80d1f0),
+        Col::solid(0x0993c1),
+        Col::solid(0xa4a4a4),
+        Col::black(0.14),
+        Col::white(0.7),
+        Col::black(0.05),
+        Col::black(0.14),
+        Col::black(0.14),
+        Col::black(0.06),
+        Col::black(0.078),
+        Col::black(0.156),
+        Col::black(0.052),
+        Col::black(0.26),
+        Col::black(0.156),
+        Col::black(0.468),
+        Col::black(0.039),
+        Col::solid(0x0162d4).alpha(0.15),
+        Col::solid(0x0162d4).alpha(0.35),
+        Col::solid(0x0162d4).alpha(0.55),
+        Col::solid(0xdea80b).alpha(0.2),
+        Col::solid(0xdea80b).alpha(0.35),
+        Col::solid(0x80d1f0).alpha(0.22),
+        Col::solid(0x80d1f0).alpha(0.5),
+        Col::solid(0xf8f8f8).alpha(0.6),
+        Col::black(0.3),
+        Col::black(0.7),
+        Col::white(0.7),
+        Col::solid(0x019b37),
+        Col::solid(0xd81617),
+    ], tracks: &[(0xd9a066, 0xeb8909), (0xc97b63, 0xff725f), (0xc8b04a, 0xc1a20b), (0x9fbe7a, 0x3cc102), (0x7ab8aa, 0x00bcad), (0x7fafd0, 0x3cacff), (0xaa9cd4, 0xad8dff), (0xd49bc0, 0xff5cc4), (0xe4c493, 0xd49807), (0xb3b3b3, 0xa4a4a4)], ink: 0.94, picked: 0.25, note: 0.0, clip_name: 1.00 },
     Theme { key: "paper-ink", name: "Paper · Deep ink", light: true, cols: &[
         Col::solid(0xa4a4a4),
         Col::solid(0xf8f8f8),
@@ -552,7 +613,7 @@ pub const THEMES: &[Theme] = &[
         Col::white(0.7),
         Col::solid(0x019b37),
         Col::solid(0xd81617),
-    ], tracks: &[(0xd9a066, 0x905203), (0xc97b63, 0xba0d01), (0xc8b04a, 0x766202), (0x9fbe7a, 0x227702), (0x7ab8aa, 0x00736a), (0x7fafd0, 0x0068a5), (0xaa9cd4, 0x703dc6), (0xd49bc0, 0xaa167d), (0xe4c493, 0x815b04), (0xb3b3b3, 0x636363)], ink: 0.75, picked: 0.25, note: 0.0 },
+    ], tracks: &[(0xd9a066, 0x905203), (0xc97b63, 0xba0d01), (0xc8b04a, 0x766202), (0x9fbe7a, 0x227702), (0x7ab8aa, 0x00736a), (0x7fafd0, 0x0068a5), (0xaa9cd4, 0x703dc6), (0xd49bc0, 0xaa167d), (0xe4c493, 0x815b04), (0xb3b3b3, 0x636363)], ink: 0.75, picked: 0.25, note: 0.0, clip_name: 0.45 },
     Theme { key: "paper-jewel", name: "Paper · Jewel", light: true, cols: &[
         Col::solid(0xa4a4a4),
         Col::solid(0xf8f8f8),
@@ -609,7 +670,7 @@ pub const THEMES: &[Theme] = &[
         Col::white(0.7),
         Col::solid(0x019b37),
         Col::solid(0xd81617),
-    ], tracks: &[(0xd9a066, 0x6a3a00), (0xc97b63, 0x8a0700), (0xc8b04a, 0x564700), (0x9fbe7a, 0x165701), (0x7ab8aa, 0x01544d), (0x7fafd0, 0x014b79), (0xaa9cd4, 0x512b92), (0xd49bc0, 0x7d0d5b), (0xe4c493, 0x5f4202), (0xb3b3b3, 0x484848)], ink: 0.75, picked: 0.25, note: 0.0 },
+    ], tracks: &[(0xd9a066, 0x6a3a00), (0xc97b63, 0x8a0700), (0xc8b04a, 0x564700), (0x9fbe7a, 0x165701), (0x7ab8aa, 0x01544d), (0x7fafd0, 0x014b79), (0xaa9cd4, 0x512b92), (0xd49bc0, 0x7d0d5b), (0xe4c493, 0x5f4202), (0xb3b3b3, 0x484848)], ink: 0.75, picked: 0.25, note: 0.0, clip_name: 0.45 },
     Theme { key: "paper-vivid", name: "Paper · Vivid", light: true, cols: &[
         Col::solid(0xa4a4a4),
         Col::solid(0xf8f8f8),
@@ -666,7 +727,7 @@ pub const THEMES: &[Theme] = &[
         Col::white(0.7),
         Col::solid(0x019b37),
         Col::solid(0xd81617),
-    ], tracks: &[(0xd9a066, 0xc97405), (0xc97b63, 0xf53f2d), (0xc8b04a, 0xa58a07), (0x9fbe7a, 0x33a800), (0x7ab8aa, 0x06a295), (0x7fafd0, 0x0593e6), (0xaa9cd4, 0x9966ff), (0xd49bc0, 0xe141aa), (0xe4c493, 0xb68103), (0xb3b3b3, 0x8c8c8c)], ink: 0.75, picked: 0.25, note: 0.0 },
+    ], tracks: &[(0xd9a066, 0xc97405), (0xc97b63, 0xf53f2d), (0xc8b04a, 0xa58a07), (0x9fbe7a, 0x33a800), (0x7ab8aa, 0x06a295), (0x7fafd0, 0x0593e6), (0xaa9cd4, 0x9966ff), (0xd49bc0, 0xe141aa), (0xe4c493, 0xb68103), (0xb3b3b3, 0x8c8c8c)], ink: 0.75, picked: 0.25, note: 0.0, clip_name: 0.45 },
     Theme { key: "dark-neon", name: "Graphite · Neon", light: false, cols: &[
         Col::solid(0x000000),
         Col::solid(0x1c1c1e),
@@ -723,7 +784,7 @@ pub const THEMES: &[Theme] = &[
         Col::black(0.5),
         Col::solid(0x30d158),
         Col::solid(0xff453a),
-    ], tracks: &[(0xd9a066, 0xffa752), (0xc97b63, 0xffa192), (0xc8b04a, 0xdfbb02), (0x9fbe7a, 0x6fdb55), (0x7ab8aa, 0x0bdac9), (0x7fafd0, 0x80c5ff), (0xaa9cd4, 0xc3affe), (0xd49bc0, 0xff95d3), (0xe4c493, 0xf4b00c), (0xb3b3b3, 0xbebebe)], ink: 0.75, picked: 0.25, note: 0.0 },
+    ], tracks: &[(0xd9a066, 0xffa752), (0xc97b63, 0xffa192), (0xc8b04a, 0xdfbb02), (0x9fbe7a, 0x6fdb55), (0x7ab8aa, 0x0bdac9), (0x7fafd0, 0x80c5ff), (0xaa9cd4, 0xc3affe), (0xd49bc0, 0xff95d3), (0xe4c493, 0xf4b00c), (0xb3b3b3, 0xbebebe)], ink: 0.75, picked: 0.25, note: 0.0, clip_name: 0.45 },
     Theme { key: "dark-pastel", name: "Graphite · Bright pastel", light: false, cols: &[
         Col::solid(0x000000),
         Col::solid(0x1c1c1e),
@@ -780,7 +841,7 @@ pub const THEMES: &[Theme] = &[
         Col::black(0.5),
         Col::solid(0x30d158),
         Col::solid(0xff453a),
-    ], tracks: &[(0xd9a066, 0xffcca0), (0xc97b63, 0xffc9bf), (0xc8b04a, 0xecd78a), (0x9fbe7a, 0xb5e8a9), (0x7ab8aa, 0x85ede0), (0x7fafd0, 0xb6ddfe), (0xaa9cd4, 0xdad0ff), (0xd49bc0, 0xffc3e4), (0xe4c493, 0xfad18a), (0xb3b3b3, 0xd7d7d7)], ink: 0.75, picked: 0.25, note: 0.0 },
+    ], tracks: &[(0xd9a066, 0xffcca0), (0xc97b63, 0xffc9bf), (0xc8b04a, 0xecd78a), (0x9fbe7a, 0xb5e8a9), (0x7ab8aa, 0x85ede0), (0x7fafd0, 0xb6ddfe), (0xaa9cd4, 0xdad0ff), (0xd49bc0, 0xffc3e4), (0xe4c493, 0xfad18a), (0xb3b3b3, 0xd7d7d7)], ink: 0.75, picked: 0.25, note: 0.0, clip_name: 0.45 },
     Theme { key: "dark-bold", name: "Graphite · Bold", light: false, cols: &[
         Col::solid(0x000000),
         Col::solid(0x1c1c1e),
@@ -837,7 +898,7 @@ pub const THEMES: &[Theme] = &[
         Col::black(0.5),
         Col::solid(0x30d158),
         Col::solid(0xff453a),
-    ], tracks: &[(0xd9a066, 0xe38305), (0xc97b63, 0xff6551), (0xc8b04a, 0xba9c0a), (0x9fbe7a, 0x4dba30), (0x7ab8aa, 0x0cb6a8), (0x7fafd0, 0x1fa6ff), (0xaa9cd4, 0xa884ff), (0xd49bc0, 0xf061ba), (0xe4c493, 0xcd9205), (0xb3b3b3, 0x9e9e9e)], ink: 0.75, picked: 0.25, note: 0.0 },
+    ], tracks: &[(0xd9a066, 0xe38305), (0xc97b63, 0xff6551), (0xc8b04a, 0xba9c0a), (0x9fbe7a, 0x4dba30), (0x7ab8aa, 0x0cb6a8), (0x7fafd0, 0x1fa6ff), (0xaa9cd4, 0xa884ff), (0xd49bc0, 0xf061ba), (0xe4c493, 0xcd9205), (0xb3b3b3, 0x9e9e9e)], ink: 0.75, picked: 0.25, note: 0.0, clip_name: 0.45 },
     Theme { key: "studio-black", name: "Studio Black", light: false, cols: &[
         Col::solid(0x000000),
         Col::solid(0x000000),
@@ -894,7 +955,7 @@ pub const THEMES: &[Theme] = &[
         Col::black(0.5),
         Col::solid(0x30d158),
         Col::solid(0xff453a),
-    ], tracks: &[(0xd9a066, 0xffb068), (0xc97b63, 0xffab9d), (0xc8b04a, 0xe6c103), (0x9fbe7a, 0x75e25c), (0x7ab8aa, 0x06e2d0), (0x7fafd0, 0x8ecbff), (0xaa9cd4, 0xc8b7ff), (0xd49bc0, 0xffa2d7), (0xe4c493, 0xfcb60d), (0xb3b3b3, 0xc4c4c4)], ink: 0.75, picked: 0.25, note: 0.0 },
+    ], tracks: &[(0xd9a066, 0xffb068), (0xc97b63, 0xffab9d), (0xc8b04a, 0xe6c103), (0x9fbe7a, 0x75e25c), (0x7ab8aa, 0x06e2d0), (0x7fafd0, 0x8ecbff), (0xaa9cd4, 0xc8b7ff), (0xd49bc0, 0xffa2d7), (0xe4c493, 0xfcb60d), (0xb3b3b3, 0xc4c4c4)], ink: 0.75, picked: 0.25, note: 0.0, clip_name: 0.45 },
     Theme { key: "slate", name: "Slate", light: false, cols: &[
         Col::solid(0x090e13),
         Col::solid(0x1c2832),
@@ -951,7 +1012,7 @@ pub const THEMES: &[Theme] = &[
         Col::black(0.5),
         Col::solid(0x30d158),
         Col::solid(0xff453a),
-    ], tracks: &[(0xd9a066, 0xf4993c), (0xc97b63, 0xff8b79), (0xc8b04a, 0xcfaf1d), (0x9fbe7a, 0x7ac869), (0x7ab8aa, 0x12ccbc), (0x7fafd0, 0x61b9ff), (0xaa9cd4, 0xb89eff), (0xd49bc0, 0xf387c7), (0xe4c493, 0xe2a520), (0xb3b3b3, 0xb1b1b1)], ink: 0.75, picked: 0.25, note: 0.0 },
+    ], tracks: &[(0xd9a066, 0xf4993c), (0xc97b63, 0xff8b79), (0xc8b04a, 0xcfaf1d), (0x9fbe7a, 0x7ac869), (0x7ab8aa, 0x12ccbc), (0x7fafd0, 0x61b9ff), (0xaa9cd4, 0xb89eff), (0xd49bc0, 0xf387c7), (0xe4c493, 0xe2a520), (0xb3b3b3, 0xb1b1b1)], ink: 0.75, picked: 0.25, note: 0.0, clip_name: 0.45 },
     Theme { key: "midnight", name: "Midnight", light: false, cols: &[
         Col::solid(0x000000),
         Col::solid(0x070e23),
@@ -1008,7 +1069,7 @@ pub const THEMES: &[Theme] = &[
         Col::black(0.5),
         Col::solid(0x30d158),
         Col::solid(0xff453a),
-    ], tracks: &[(0xd9a066, 0xff9c33), (0xc97b63, 0xff9685), (0xc8b04a, 0xd8b501), (0x9fbe7a, 0x77d163), (0x7ab8aa, 0x0fd3c3), (0x7fafd0, 0x71bfff), (0xaa9cd4, 0xbda7ff), (0xd49bc0, 0xff89cf), (0xe4c493, 0xecaa0b), (0xb3b3b3, 0xb7b7b7)], ink: 0.75, picked: 0.25, note: 0.0 },
+    ], tracks: &[(0xd9a066, 0xff9c33), (0xc97b63, 0xff9685), (0xc8b04a, 0xd8b501), (0x9fbe7a, 0x77d163), (0x7ab8aa, 0x0fd3c3), (0x7fafd0, 0x71bfff), (0xaa9cd4, 0xbda7ff), (0xd49bc0, 0xff89cf), (0xe4c493, 0xecaa0b), (0xb3b3b3, 0xb7b7b7)], ink: 0.75, picked: 0.25, note: 0.0, clip_name: 0.45 },
     Theme { key: "sand", name: "Sand", light: true, cols: &[
         Col::solid(0x9f978c),
         Col::solid(0xf2eade),
@@ -1065,7 +1126,7 @@ pub const THEMES: &[Theme] = &[
         Col::white(0.7),
         Col::solid(0x019b37),
         Col::solid(0xd81617),
-    ], tracks: &[(0xd9a066, 0x814800), (0xc97b63, 0x933428), (0xc8b04a, 0x695701), (0x9fbe7a, 0x296818), (0x7ab8aa, 0x04665e), (0x7fafd0, 0x005c94), (0xaa9cd4, 0x5f4598), (0xd49bc0, 0x883468), (0xe4c493, 0x735103), (0xb3b3b3, 0x585858)], ink: 0.75, picked: 0.25, note: 0.0 },
+    ], tracks: &[(0xd9a066, 0x814800), (0xc97b63, 0x933428), (0xc8b04a, 0x695701), (0x9fbe7a, 0x296818), (0x7ab8aa, 0x04665e), (0x7fafd0, 0x005c94), (0xaa9cd4, 0x5f4598), (0xd49bc0, 0x883468), (0xe4c493, 0x735103), (0xb3b3b3, 0x585858)], ink: 0.75, picked: 0.25, note: 0.0, clip_name: 0.45 },
     Theme { key: "daylight-ink", name: "Daylight · Deep ink", light: true, cols: &[
         Col::solid(0x96989b),
         Col::solid(0xe9ebee),
@@ -1122,7 +1183,7 @@ pub const THEMES: &[Theme] = &[
         Col::white(0.7),
         Col::solid(0x01a93d),
         Col::solid(0xe62d26),
-    ], tracks: &[(0xd9a066, 0x905203), (0xc97b63, 0xb71c0e), (0xc8b04a, 0x766202), (0x9fbe7a, 0x227702), (0x7ab8aa, 0x00736a), (0x7fafd0, 0x0068a5), (0xaa9cd4, 0x6f41c1), (0xd49bc0, 0xa7207b), (0xe4c493, 0x815b04), (0xb3b3b3, 0x636363)], ink: 0.75, picked: 0.25, note: 0.0 },
+    ], tracks: &[(0xd9a066, 0x905203), (0xc97b63, 0xb71c0e), (0xc8b04a, 0x766202), (0x9fbe7a, 0x227702), (0x7ab8aa, 0x00736a), (0x7fafd0, 0x0068a5), (0xaa9cd4, 0x6f41c1), (0xd49bc0, 0xa7207b), (0xe4c493, 0x815b04), (0xb3b3b3, 0x636363)], ink: 0.75, picked: 0.25, note: 0.0, clip_name: 0.45 },
 ];
 /// Each color token written in OKLCH, by its name in tokens.json: (name, oklch, wide oklch or "").
 pub const OKLCH: &[(&str, &str, &str)] = &[
@@ -1402,6 +1463,30 @@ mod theme_tests {
             let label = if i == 0 { LABEL } else { t.cols[LABEL.id as usize - 1] };
             for &(_, to) in t.tracks { assert!(ratio(label.rgb, to) >= 4.5, "{}: {to:06x} under 4.5:1 with its label", t.key); }
         }
+    }
+
+    /// Paper · Live contrast reads at least as strongly as Ableton Live's light theme (Default Light Neutral High:
+    /// clips on #c3c3c3, waveform #0b0b0b at 94 %, measured on Live's clip colors: color on page 1.66 median, the
+    /// waveform on its clip 4.23 at least and 6.66 median, the name 4.69 at least).
+    #[test]
+    fn paper_live_contrast_reads_at_least_as_strongly_as_live() {
+        let t = THEMES.iter().find(|t| t.key == "paper-live").expect("paper-live");
+        let page = t.cols[PAGE.id as usize - 1].rgb;
+        let label = t.cols[LABEL.id as usize - 1].rgb;
+        let toward = |c: u32, to: u32, k: f32| -> u32 {
+            let ch = |s: u32| { let (a, b) = ((c >> s & 255) as f32, (to >> s & 255) as f32); ((a + (b - a) * k).round() as u32) << s };
+            ch(16) | ch(8) | ch(0)
+        };
+        let (mut on_page, mut wave) = (vec![], vec![]);
+        for &(col, _) in t.tracks {
+            on_page.push(ratio(col, page));
+            wave.push(ratio(toward(col, EDGE.rgb, t.ink), col));
+            assert!(ratio(label, col) >= 4.69, "{col:06x}: name at {:.2}", ratio(label, col));
+        }
+        let median = |v: &mut Vec<f32>| { v.sort_by(f32::total_cmp); v[v.len() / 2] };
+        assert!(wave.iter().all(|&w| w >= 4.23), "waveforms {wave:?}");
+        assert!(median(&mut wave) >= 6.66 && median(&mut on_page) >= 1.66, "wave {wave:?} page {on_page:?}");
+        assert!(t.ink > 0.9 && t.clip_name == 1.0, "waveforms solid near-black and names solid, not faded");
     }
 
     #[test]

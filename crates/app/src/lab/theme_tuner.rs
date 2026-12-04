@@ -76,14 +76,15 @@ fn ok_write(v: [f32; 3]) -> String { format!("oklch({:.2}% {:.4} {:.1})", v[0], 
 
 impl Tuner {
     pub fn new(cx: &mut Context<Lab>) -> Self {
-        let (base, seeds) = match live_seeds() {
-            Some(m) => ("live".to_string(), m),
-            None => {
-                let all = seeded();
-                let want = theme::theme_key();
-                all.iter().find(|(k, ..)| k == want).or_else(|| all.iter().find(|(k, ..)| k == "mid-grey")).or(all.first())
-                    .map(|(k, _, m)| (k.clone(), m.clone())).unwrap_or_default()
-            }
+        // Starts from the theme in use (`--theme`), the live file when that is what's in use.
+        let all = seeded();
+        let want = theme::theme_key();
+        let named = all.iter().find(|(k, ..)| k == want).map(|(k, _, m)| (k.clone(), m.clone()));
+        let (base, seeds) = match (named, live_seeds()) {
+            (Some(t), _) if want != theme_live::KEY => t,
+            (_, Some(m)) => ("live".to_string(), m),
+            (t, None) => t.or_else(|| all.iter().find(|(k, ..)| k == "mid-grey").or(all.first()).map(|(k, _, m)| (k.clone(), m.clone())))
+                .unwrap_or_default(),
         };
         let n = seeds.get("name").and_then(Value::as_str).unwrap_or("My theme").to_string();
         let name = cx.new(|cx| { let mut t = kit::TextField::new("Theme name", cx).sm(); t.set_text(n, cx); t });
@@ -251,7 +252,7 @@ pub fn page(lab: &mut Lab, _: &mut Window, cx: &mut Context<Lab>) -> AnyElement 
     for (k, slot) in project::KEPT.iter().enumerate() {
         let raw = theme::TRACK[*slot as usize];
         let fill = rgb(theme::track_now(raw)); // ds-ok: contrast maths on the theme's own rgb
-        let label = over(theme::LABEL.alpha(crate::app::draw::CLIP_NAME_A), fill); // the clip's name as drawn: faint
+        let label = over(theme::LABEL.alpha(crate::app::draw::clip_name_a()), fill); // the clip's name as drawn: faint
         // The waveform as app/draw.rs draws it: the track color toward the edge black by the theme's ink.
         let e = rgb(theme::track_ink_to()); // ds-ok: contrast maths on the theme's own rgb
         let ink = { let r = rgb(raw); [0, 1, 2].map(|i| (r[i] * (1.0 - theme::track_ink()) + e[i] * theme::track_ink()).floor()) }; // ds-ok: contrast maths on the theme's own rgb
@@ -308,7 +309,7 @@ pub fn page(lab: &mut Lab, _: &mut Window, cx: &mut Context<Lab>) -> AnyElement 
         let ink = { let r = rgb(raw); [0, 1, 2].map(|i| (r[i] * (1.0 - theme::track_ink()) + e[i] * theme::track_ink()).floor()) }; // ds-ok: contrast maths on the theme's own rgb
         say(lab, format!("Theme tuner · Contrast · {n} · label {l:.1} · waveform {w:.1}"));
         tr = tr.child(div().flex().gap(theme::sp(2.)).child(div().w(px(theme::H_TRACK * 1.5)).flex_none().text_size(px(theme::T_XS)).text_color(theme::c(theme::FG_2)).child(n.to_string()))
-            .child(cell(*l, 4.5, fill, over(theme::LABEL.alpha(crate::app::draw::CLIP_NAME_A), fill))).child(cell(*w, 3.0, fill, ink)));
+            .child(cell(*l, 4.5, fill, over(theme::LABEL.alpha(crate::app::draw::clip_name_a()), fill))).child(cell(*w, 3.0, fill, ink)));
     }
     let acc = over(theme::ACCENT, page_rgb);
     let on = over(theme::ON_ACCENT, acc);
