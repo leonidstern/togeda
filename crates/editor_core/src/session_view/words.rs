@@ -56,6 +56,8 @@ pub fn strip(part: Part, s: &Strip) -> String {
         Part::Bypass => if s.bypass { "Every plug-in is bypassed: you hear the project dry. Only you hear it.".into() } else { "Bypass all plug-ins: hear the project dry for a before and after. Only you hear it.".into() },
         Part::Name => "Main: the project's output.".into(),
         Part::Notes => format!("{n}'s notes as they play, by velocity: it has no instrument, so it makes no sound. Add one with + instrument, or send it to a MIDI port with Out."),
+        Part::Channel => format!("{n}'s MIDI channel: 1. The notes go out on it once Out names a MIDI port."),
+        Part::LastNote => format!("{n}'s last note played: its name and velocity."),
         Part::Sends => format!("{n}'s sends: one knob per return. Scroll for more when there are more returns than show."),
     }
 }

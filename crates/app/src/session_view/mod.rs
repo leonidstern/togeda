@@ -138,11 +138,17 @@ pub fn columns(song: &Song, selected: &[String], mix: &Mix) -> Vec<ColView> {
     }
     out
 }
+/// The last note each MIDI track with no instrument played (track id: pitch, velocity), for its strip; kept while the
+/// app runs, not in the project.
+static LAST_NOTES: std::sync::Mutex<std::collections::BTreeMap<String, (i64, i64)>> = std::sync::Mutex::new(std::collections::BTreeMap::new());
+/// Marks `track`'s last note played (the strip shows it until the next).
+pub fn heard_note(track: &str, pitch: i64, velocity: i64) { LAST_NOTES.lock().unwrap().insert(track.to_string(), (pitch, velocity)); }
+
 #[allow(clippy::too_many_arguments)]
 fn col_of(song: &Song, t: &project::types::Track, label: String, name: String, ret: bool, selected: &[String], mix: &Mix, name_of: &dyn Fn(&str) -> Option<String>) -> ColView {
     // A MIDI track with no instrument plays to a MIDI port, not an audio bus (Live): none until one is picked.
     let bare_midi = t.midi && !ret && t.fx.is_empty();
-    let output = if bare_midi { "none".to_string() } else { match mixer::route_to(song, &t.id) { None => "Main".to_string(), Some(o) => name_of(&o).unwrap_or_else(|| "Main".into()) } };
+    let output = if bare_midi { "None".to_string() } else { match mixer::route_to(song, &t.id) { None => "Main".to_string(), Some(o) => name_of(&o).unwrap_or_else(|| "Main".into()) } };
     let input = match t.input.as_deref() { None => "None".to_string(), Some("mic") => "Microphone".into(), Some(i) if i.starts_with("hw:") => format!("In {}", i[3..].parse::<usize>().map_or("1-2".into(), |n| format!("{}-{}", n * 2 + 1, n * 2 + 2))), Some(i) => name_of(i).unwrap_or_else(|| "None".into()) };
     ColView {
         id: t.id.clone(), name, label, color: project::PALETTE[t.color.rem_euclid(12) as usize], ret,
@@ -284,14 +290,19 @@ impl SessionView {
         let pos = mix.transport.pos;
         let play: HashMap<usize, editor_core::session_view::launcher::TrackState> = cols.iter().enumerate().map(|(i, c)| (i, mix.launcher.state(&c.id, pos))).collect();
         // The note meter's notes: what the playing clip sounds at its loop position (a MIDI track with no instrument).
-        let notes_on = cols.iter().enumerate().filter(|(_, c)| c.midi && c.instrument.is_none() && !c.ret).filter_map(|(i, _)| {
+        let bare: Vec<usize> = cols.iter().enumerate().filter(|(_, c)| c.midi && c.instrument.is_none() && !c.ret).map(|(i, _)| i).collect();
+        let notes_on: HashMap<usize, Vec<f32>> = bare.iter().filter_map(|&i| {
             let id = play.get(&i)?.playing.as_ref()?;
             let c = song.session.clips.iter().find(|c| &c.id == id)?;
             let fpt = 60.0 / 120.0 / 960.0 * song.rate.max(1.0);
             let (a, len) = (c.o / fpt, c.len.max(1.0));
             let at = a + play[&i].phase * len;
-            Some((i, c.notes.as_ref()?.iter().filter(|n| !n.off && n.t <= at && at < n.t + n.d).map(|n| n.v as f32 / 127.0).collect()))
+            let on: Vec<&project::types::Note> = c.notes.as_ref()?.iter().filter(|n| !n.off && n.t <= at && at < n.t + n.d).collect();
+            // The newest of them is the strip's last note played.
+            if let Some(n) = on.iter().max_by(|x, y| x.t.total_cmp(&y.t)) { heard_note(&cols[i].id, n.p, n.v); }
+            Some((i, on.iter().map(|n| n.v as f32 / 127.0).collect()))
         }).collect();
+        let last_note = { let kept = LAST_NOTES.lock().unwrap(); bare.iter().filter_map(|&i| kept.get(&cols[i].id).map(|n| (i, *n))).collect() };
         let mut ids: Vec<String> = cols.iter().map(|c| c.id.clone()).collect();
         ids.push(mixer::MAIN_ID.into());
         let focus = self.slot.as_ref().and_then(|(t, s)| {
@@ -307,7 +318,7 @@ impl SessionView {
             selected: self.sel.iter().cloned().collect(),
             focus, drop: self.drop, overriding: mix.launcher.overriding(),
             editable: self.editable(cx),
-            armed: mix.armed.clone(), mono: mix.mono, bypass: mix.bypass, sends_scroll: self.sends_scroll, notes_on,
+            armed: mix.armed.clone(), mono: mix.mono, bypass: mix.bypass, sends_scroll: self.sends_scroll, notes_on, last_note,
             t: self.opened.elapsed().as_secs_f32(),
             cols, scenes, clips, play,
         }
@@ -626,7 +637,9 @@ impl SessionView {
                 }
             }
             Part::Peak => { self.mix.update(cx, |mx, _| mx.reset_peak(&id)); }
-            Part::Sends | Part::Notes => return, // the sends box itself (only the wheel scrolls it); the note meter
+            // The sends box itself (only the wheel scrolls it); the note meter and last note (shown only); the channel (one
+            // channel until the song keeps a MIDI output per track).
+            Part::Sends | Part::Notes | Part::LastNote | Part::Channel => return,
             Part::Volume | Part::Fader => {
                 if reset {
                     let ids = if col.is_some() { mixer::targets(song, &id, &self.doc.read(cx).selected_tracks(), true) } else { vec![id.clone()] };

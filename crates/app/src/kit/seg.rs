@@ -111,7 +111,7 @@ impl RenderOnce for Seg {
                     .text_color(theme::c(if off { theme::FG_3 } else if on { theme::FG } else { theme::FG_2 }))
                     .when(on, |d| d.bg(theme::c(theme::FILL_4)))
                     .when(!on && !off, |d| d.hover(|s| s.bg(theme::c(theme::HOVER))))
-                    .child(if self.small { gpui::SharedString::from(label.to_lowercase()) } else { label }) // small: lowercase (Leo 2026-12-04, F3)
+                    .child(label)
                     .when_some(cb, |d, f| d.on_click(move |_, w, cx| f(&v, w, cx)))
             }))
     }

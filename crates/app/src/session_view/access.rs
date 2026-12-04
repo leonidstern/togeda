@@ -72,6 +72,8 @@ fn strip(v: &mut Vec<(Spot, Act)>, f: &Frame, c: Option<usize>, compact: bool, r
             Part::Output => col.map(|k| (format!("{name} output: {}", k.output), Kind::Button)),
             Part::Fader => Some((format!("{name} level"), Kind::Meter(f.peaks.get(id).map_or("off".into(), |t| format!("peak {t} dB"))))),
             Part::Notes => Some((format!("{name} notes"), Kind::Meter(if f.notes_on.get(&c.unwrap_or(usize::MAX)).is_some_and(|v| !v.is_empty()) { "playing".into() } else { "silent".into() }))),
+            Part::Channel => Some((format!("{name} MIDI channel: 1"), Kind::Button)),
+            Part::LastNote => Some((format!("{name} last note"), Kind::Meter(f.last_note.get(&c.unwrap_or(usize::MAX)).map_or("none".into(), |(p, v)| format!("{} velocity {v}", editor_core::roll::layout::note_name(*p)))))),
             Part::Peak | Part::Name | Part::Sends => None,
         };
         // The volume box is the slider in both layouts; the Fader part is the level meter (its drawing is the fader and meter).

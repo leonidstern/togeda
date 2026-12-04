@@ -408,7 +408,7 @@ impl Timeline {
         if has_doc && session { // Session View always offers Launch Quantize (web toolbar)
             if let Some(doc) = self.doc.clone() {
                 let lq = doc.read(cx).song.session.launch_q.clone();
-                let mut sel = kit::Select::new("launch-q", lq).lcd().fit().width(64.0).prefix("launch"); // as snap: the transport's height (Leo 2026-12-04, pin 76)
+                let mut sel = kit::Select::new("launch-q", lq).lcd().fit().width(64.0).prefix("Launch"); // as snap: the transport's height (Leo 2026-12-04, pin 76)
                 for q in project::edit::LAUNCH_Q { sel = sel.option(q, project::edit::launch_q_label(q)); }
                 edit = edit.child(sel.on_change(move |v, _, cx| {
                     let v = v.to_string();
@@ -420,7 +420,7 @@ impl Timeline {
             let me = cx.entity().downgrade();
             let g = self.tb.grid;
             let mut sel = kit::Select::new("snap", if g.on { g.id() } else { "off".into() }).lcd().fit().width(64.0);
-            if fold < 1 { sel = sel.prefix("snap"); }
+            if fold < 1 { sel = sel.prefix("Snap"); }
             for (id, label) in Grid::options() { sel = sel.option(id, label); }
             sel = sel.option("off", "Off");
             edit = edit.child(info::tip(gpui::div().id("snap-tip").flex_none().child(sel.on_change(move |id, _, cx| {
@@ -433,7 +433,7 @@ impl Timeline {
             if fold < 2 {
                 let me = cx.entity().downgrade();
                 let mut sel = kit::Select::new("nudge", self.tb.nudge.id()).lcd().fit().width(64.0);
-                if fold < 1 { sel = sel.prefix("nudge"); }
+                if fold < 1 { sel = sel.prefix("Nudge"); }
                 for n in crate::grid::NUDGES { sel = sel.option(n.id(), n.label()); }
                 edit = edit.child(info::tip(gpui::div().id("nudge-tip").flex_none().child(sel.on_change(move |id, _, cx| { if let Some(n) = Nudge::from_id(id) { me.update(cx, |t, cx| t.set_nudge(n, cx)).ok(); } })),
                     "Nudge amount: what the arrow keys move clips by"));

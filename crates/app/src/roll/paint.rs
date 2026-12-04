@@ -149,7 +149,7 @@ pub fn paint(f: &Frame, b: Bounds<Pixels>, window: &mut Window, cx: &mut App) {
         }
     });
     // Fold in the corner over the keys (pick 6): All, Notes or Scale; a click steps it.
-    label(window, cx, ox, oy, &f.fold.to_lowercase(), g.kw() / 2.0, 0.0, RULER, theme::T_MICRO, theme::c(if f.fold == "All" { theme::FG_3 } else { theme::FG }), TextAlign::Center);
+    label(window, cx, ox, oy, f.fold, g.kw() / 2.0, 0.0, RULER, theme::T_MICRO, theme::c(if f.fold == "All" { theme::FG_3 } else { theme::FG }), TextAlign::Center);
 
     // ----- the keys -----
     block(window, ox, oy, 0.0, RULER, g.kw(), gb - RULER, theme::c(theme::PAGE));

@@ -581,7 +581,6 @@ pub fn paint_all(data: &Data, v: View, ov: &Overlay, bounds: Bounds<Pixels>, win
             };
             let painted = draw_header::paint_track(window, cx, t, &hin, ox, y, th(i));
             hgroove(window, ox, y + th(i) - 1.0, HEADER_W); // D1
-            window.paint_quad(fill(rect(ox + HEADER_W - 1.0, y, 1.0, th(i)), hex(theme::EDGE)));
             data.painted.lock().unwrap().insert(t.id.clone(), painted);
             for (k, lane) in t.lanes.iter().enumerate().take(rows.lanes_of(i)) {
                 // A take lane's header: who recorded it in their color's dot, its name and theirs.
@@ -589,7 +588,6 @@ pub fn paint_all(data: &Data, v: View, ov: &Overlay, bounds: Bounds<Pixels>, win
                 let lh = rows.lane_h();
                 window.paint_quad(fill(rect(ox, ly, HEADER_W, lh), hex(theme::FILL_1_SOLID)));
                 window.paint_quad(fill(rect(ox, ly, 3.0, lh), hex(t.color)));
-                vgroove(window, ox + HEADER_W - 1.0, ly, lh); // D2
                 window.paint_quad(fill(rect(ox, ly + lh - 1.0, HEADER_W, 1.0), hex(theme::EDGE)));
                 // Play: hear this take throughout instead of the comp (blue while on).
                 let p = super::TAKE_PLAY_BTN;
@@ -611,7 +609,6 @@ pub fn paint_all(data: &Data, v: View, ov: &Overlay, bounds: Bounds<Pixels>, win
                 let ly = ay + rows.auto_top(i, r.own.unwrap_or(0)) - v.y_px;
                 let lh = rows.auto_h();
                 lanes::paint::own_header(window, cx, r, ox, ly, HEADER_W, lh, hex(t.color));
-                vgroove(window, ox + HEADER_W - 1.0, ly, lh); // D2
                 window.paint_quad(fill(rect(ox, ly + lh - 1.0, HEADER_W, 1.0), hex(theme::EDGE)));
             }
         }
@@ -643,7 +640,6 @@ pub fn paint_all(data: &Data, v: View, ov: &Overlay, bounds: Bounds<Pixels>, win
                 };
                 let painted = draw_header::paint_track(window, cx, t, &hin, ox, y, rh);
                 data.painted.lock().unwrap().insert(t.id.clone(), painted);
-                vgroove(window, ox + HEADER_W - 1.0, y, rh); // D2
                 if k > 0 { hgroove(window, ox, y - 1.0, HEADER_W); }
             }
             hgroove(window, ox, ret_y(0) - 1.0, HEADER_W); // D6: the block's top
@@ -662,20 +658,17 @@ pub fn paint_all(data: &Data, v: View, ov: &Overlay, bounds: Bounds<Pixels>, win
         };
         let painted = draw_header::paint_main(window, cx, &hin, ov.checks, ov.loud, ox, y, main_h);
         data.painted.lock().unwrap().insert(crate::mixer::MAIN_ID.to_string(), painted);
-        vgroove(window, ox + HEADER_W - 1.0, y, main_h); // D2, before the lines across so they keep the crossings
         if line_under_main(rows.main_autos()) { hgroove(window, ox, y + main_h - 1.0, HEADER_W); }
         hgroove(window, ox, y - 1.0, HEADER_W); // D6: the block's top, or the line under the last return
         // Its automation: the lane's picker, and the lanes in their own rows under it (name, Read, Off, Hide).
         for r in ov.lanes.rows.iter().filter(|r| r.ti == lanes::geo::MAIN && r.own.is_some()) {
             let ly = y + rows.main_auto_top(r.own.unwrap_or(0));
             lanes::paint::own_header(window, cx, r, ox, ly, HEADER_W, rows.auto_h(), hex(theme::FG));
-            vgroove(window, ox + HEADER_W - 1.0, ly, rows.auto_h()); // D2
             hgroove(window, ox, ly + rows.auto_h() - 1.0, HEADER_W);
         }
     });
-    // Corner above the headers
+    // Corner above the headers. No line between the heads and the lanes anywhere: the grounds part them (Leo 2026-12-04, pins 96-98).
     window.paint_quad(fill(rect(ox, oy, HEADER_W, RULER_H), hex(theme::FILL_1_SOLID)));
-    vgroove(window, ox + HEADER_W - 1.0, oy, RULER_H); // D2
     // The corner's foot is the headers' own groove (D1), not the ruler's solid edge (Leo 2026-12-04, "this line also feels weird").
     hgroove(window, ox, oy + RULER_H - 1.0, HEADER_W - 1.0);
     if !ov.launcher.as_ref().is_some_and(|l| l.back) { super::timeline::timeline_inserts::paint_corner(window, cx, tracks.len(), ov.auto_show, ov.video, ox, oy); }

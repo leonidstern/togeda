@@ -106,7 +106,8 @@ impl Timeline {
             // The edge runs under the strip only, from the corner's fill to the window's edge: no line hangs off the
             // browser's side (Leo 2026-12-04, "no connections and closings", "not sure about this line").
             .child(div().absolute().bottom_0().right_0().left(px(self.view.lanes_x())).h(px(theme::LINE_W)).bg(crate::kit::line::edge_color()))
-            .child(div().w(px(self.view.lanes_x())).h_full().flex_none().bg(theme::c(theme::FILL_2_SOLID)).border_r_1().border_color(crate::kit::line::clear()))
+            // The corner in the heads' ground, as the ruler's corner (Leo 2026-12-04, pin 99).
+            .child(div().w(px(self.view.lanes_x())).h_full().flex_none().bg(theme::c(theme::FILL_1_SOLID)).border_r_1().border_color(crate::kit::line::clear()))
             .child(
                 div()
                     .id("overview-strip")

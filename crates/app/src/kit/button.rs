@@ -108,8 +108,7 @@ impl RenderOnce for Push {
             .font_weight(FontWeight::NORMAL)
             .when(self.full, |d| d.w_full())
             .when(self.shrink, |d| d.flex_shrink(1.).min_w_0().overflow_hidden())
-            // A small button's word lowercase, as captions (Leo 2026-12-04, layout options F3); names never go on one.
-            .child({ let l: SharedString = if self.small { self.label.to_lowercase().into() } else { self.label.clone() };
+            .child({ let l: SharedString = self.label.clone();
                 if self.shrink { div().min_w_0().truncate().child(l).into_any_element() } else { l.into_any_element() } });
         if self.disabled {
             return el.opacity(theme::O_DISABLED);

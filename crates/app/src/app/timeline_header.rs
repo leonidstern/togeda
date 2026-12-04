@@ -65,7 +65,7 @@ impl Timeline {
         self.doc.as_ref().and_then(|d| d.read(cx).song.tracks.iter().find(|t| t.id == id).map(|t| t.name.clone())).unwrap_or_else(|| "The track".into())
     }
     /// What the header of track `id` shows besides its name.
-    pub(super) fn head_of(&self, id: &str, cx: &App) -> Head {
+    pub(in crate::app) fn head_of(&self, id: &str, cx: &App) -> Head {
         let Some(doc) = &self.doc else { return Head::default() };
         let song = &doc.read(cx).song;
         let Some(t) = song.tracks.iter().chain(song.returns.iter()).find(|t| t.id == id) else { return Head::default() };
@@ -81,7 +81,7 @@ impl Timeline {
         let members = if t.vca { Some((true, song.tracks.iter().filter(|x| x.vca_of.as_deref() == Some(id)).count())) }
             else if t.group { Some((false, song.tracks.iter().filter(|x| x.parent.as_deref() == Some(id)).count())) } else { None };
         Head {
-            midi: t.midi, takes: t.lanes.len(), members, vca: t.vca, groups, safe: t.safe,
+            midi: t.midi, takes: t.lanes.len(), take: header::take_word(song, t), members, vca: t.vca, groups, safe: t.safe,
             time: t.timebase == "time",
             off: t.off,
             armed: self.mix.read(cx).armed.as_deref() == Some(id),
@@ -182,8 +182,22 @@ impl Timeline {
             Some(Hit::Name) if dbl => { self.rename_track(&id, window, cx); true }
             Some(Hit::Output) => { self.io_menu_at(&id, false, x, top + dy_of(&self.data.painted, &id, false), window, cx); true }
             Some(Hit::Input) => { self.io_menu_at(&id, true, x, top + dy_of(&self.data.painted, &id, true), window, cx); true }
+            Some(Hit::Take) => {
+                let dy = self.data.painted.lock().unwrap().get(&id).and_then(|p| p.io.take).unwrap_or(header::NAME_DY.0 + 2.0 * header::ROW);
+                self.take_menu_at(&id, top + dy, window, cx);
+                true
+            }
             _ => false,
         }
+    }
+
+    /// A header's take chooser (Leo 2026-12-04, "put takes same as out, with selector"): its menu under it, as Output's.
+    fn take_menu_at(&mut self, id: &str, row_y: f32, window: &mut Window, cx: &mut Context<Self>) {
+        let indent = self.data.painted.lock().unwrap().get(id).map_or(0.0, |p| p.indent);
+        let r = header::io_rect(indent, 0.0);
+        let (ox, oy, _, _) = self.area.get();
+        let at = gpui::point(px(ox + r.0), px(oy + row_y + r.3 + 2.0));
+        self.open_ctx(super::timeline_menu::Ctx::Takes { track: id.to_string() }, at, r.2, window, cx);
     }
 
     /// A header's Output or Input chooser: its menu under it (the right-click menu's Output ▸ / Input ▸ rows).

@@ -546,6 +546,8 @@ fn session_setup(p: &mut Prep) -> Result<()> {
         // A MIDI track with no instrument yet: its strip shows the "+ instrument" pill (Leo 2026-12-04, pin 68 follow-up).
         let bare = d.ed.add_midi_track("MIDI 2", Some(7), None);
         if let Some(sc) = scenes.get(2) { d.ed.add_slot_midi(&bare, sc, BAR * 2.0, "Bass", &[], None, true); }
+        // Its strip's last note played, as after a pass (shots don't play): C3 at 96 (Leo 2026-12-04, pin 101).
+        crate::session_view::heard_note(&bare, 60, 96);
     })
 }
 

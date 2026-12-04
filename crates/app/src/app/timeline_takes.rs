@@ -195,6 +195,17 @@ impl Timeline {
         self.write("Copy to Main", cx, |ed| ed.copy_to_main(&track, s, e, &lane, false));
     }
 
+    /// The header's take chooser: `lane` plays throughout every take's time on the track (Copy to Main over the takes'
+    /// whole span, so no other take plays there). One Undo step, the same edit as Copy to Main.
+    pub(in crate::app) fn use_take(&mut self, track: &str, lane: &str, cx: &mut Context<Self>) {
+        let Some(doc) = self.doc.clone() else { return };
+        let song = doc.read(cx).song.clone();
+        if !song.tracks.iter().any(|t| t.id == track && t.lanes.iter().any(|l| l.id == lane)) { return; }
+        let Some((s, e)) = crate::header::takes_span(&song, track) else { return };
+        let (track, lane) = (track.to_string(), lane.to_string());
+        self.write("Copy to Main", cx, |ed| ed.copy_to_main(&track, s, e, &lane, false));
+    }
+
     /// Delete on a take's selection: that take's audio in it goes, the track keeping what its comp played from there
     /// (clearTakeSel). False with nothing selected on a take.
     pub(super) fn clear_take(&mut self, cx: &mut Context<Self>) -> bool {

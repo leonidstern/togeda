@@ -82,7 +82,8 @@ pub enum Hit {
     /// placeholders"): the tracks, the returns, Main with the scenes. Drawn first; a click on it does nothing.
     Panel,
     /// The page between the tracks' box and the fixed one, filled with the empty slot grid from the first scene down
-    /// (Leo 2026-12-04, pin 84: "fill space with white grid as well maybe"), and its Stop-row foot. Drawn only.
+    /// (Leo 2026-12-04, pin 84: "fill space with white grid as well maybe"), and its foot from the Stop row down to the
+    /// strips' foot (pin 92). Drawn only.
     Spare,
     SpareStop,
 }
@@ -259,7 +260,9 @@ pub fn layout(i: &Input) -> Layout {
         push(&mut out, R::new(x, y, col.w - GAP, STOP_H), hit, reg(c, Region::Mixer, Region::MainMixer));
     }
     push(&mut out, R::new(main_x, y, main_w, STOP_H), Hit::StopAll, Region::MainMixer);
-    if spare { push(&mut out, R::new(spare_x, y, spare_w, STOP_H), Hit::SpareStop, Region::Mixer); }
+    // ...and on down through the mixer to the strips' foot: one box, as the tracks' (Leo 2026-12-04, pin 92: "fill
+    // emptiness as well").
+    if spare { push(&mut out, R::new(spare_x, y, spare_w, i.h - STRIP_PAD_BOTTOM - y), Hit::SpareStop, Region::Mixer); }
     y += STOP_H;
     let top = y;
     let sh = out.mixer_h - STRIP_PAD_TOP - STRIP_PAD_BOTTOM;
@@ -300,8 +303,12 @@ pub enum Part {
     Name,
     /// The sends box around the knobs (the wheel scrolls it when it holds more rows than it shows).
     Sends,
-    /// A MIDI track with no instrument (Live): in the meter's place, the notes it plays, by velocity.
+    /// A MIDI track with no instrument (Live): in the meter's place, the notes it plays, by velocity (0-127 scale).
     Notes,
+    /// Its MIDI channel, under Out (Live's MIDI To channel).
+    Channel,
+    /// Its last note played, name over velocity, where a track has its peak and volume.
+    LastNote,
 }
 
 /// A strip's rows (Leo 2026-12-04, "unaligned and still big", "can be much smaller", "too big … especially font sizes
@@ -354,10 +361,11 @@ pub fn strip_parts(r: R, sp: &Spec) -> Vec<(R, Part)> {
         let mut i = 0;
         if track { out.push((cell(0), Part::Activator)); out.push((cell(1), Part::Solo)); } else { out.push((R::new(inner.x, inner.y, inner.w, ROW), Part::Name)); }
         i += 2;
-        if !notes { out.push((cell(i), Part::Volume)); }
+        out.push((cell(i), if notes { Part::LastNote } else { Part::Volume }));
         if pan { out.push((cell(i + 1), Part::Pan)); }
         i += 2;
         if io { let c = cell(i); out.push((R::new(c.x, c.y, inner.w, ROW), Part::Output)); i += 2; }
+        if notes { out.push((cell(i), Part::Channel)); i += 2; }
         if !track { out.push((cell(i), Part::Mono)); out.push((cell(i + 1), Part::Bypass)); i += 2; }
         if arm { out.push((cell(i), Part::Arm)); i += 1; }
         for s in 0..sends { out.push((cell(i + s), Part::Send(s))); }
@@ -369,6 +377,8 @@ pub fn strip_parts(r: R, sp: &Spec) -> Vec<(R, Part)> {
     if io {
         out.push((R::new(inner.x, y, inner.w, IO_ROW), Part::Input));
         out.push((R::new(inner.x, y + IO_ROW + ROW_GAP, inner.w, IO_ROW), Part::Output));
+        // A MIDI track with no instrument: its channel under Out, in the sends box's room (it has no sends).
+        if notes { out.push((R::new(inner.x, y + 2.0 * (IO_ROW + ROW_GAP), inner.w, IO_ROW), Part::Channel)); }
     } else if !track && r.w < 100.0 {
         // Main's slim strip (MAIN 80): Mono over Bypass, where a track has Input over Output, so both keep their words.
         out.push((R::new(inner.x, y, inner.w, IO_ROW), Part::Mono));
@@ -400,9 +410,12 @@ pub fn strip_parts(r: R, sp: &Spec) -> Vec<(R, Part)> {
         if sends > 0 { out.push((bx, Part::Sends)); } // after the knobs: a hit finds a knob first
         y += bx.h + IN;
     }
+    if notes && io { y = y.max(inner.y + 3.0 * IO_ROW + 2.0 * ROW_GAP + IN); } // clear of the channel box
     let bottom = inner.y + inner.h;
     let colw = if r.w < 100.0 { 30.0 } else { 52.0 };
-    if !notes {
+    if notes {
+        out.push((R::new(inner.x, y, colw, ROW + step), Part::LastNote));
+    } else {
         out.push((R::new(inner.x, y, colw, ROW), Part::Peak));
         out.push((R::new(inner.x, y + step, colw, ROW), Part::Volume));
     }
@@ -564,6 +577,15 @@ mod tests {
         // The note meter takes the meter's place; the buttons and In/Out keep their rows.
         assert_eq!(get(&bare, Part::Notes), get(&full, Part::Fader));
         for keep in [Part::Input, Part::Output, Part::Activator, Part::Solo, Part::Arm] { assert_eq!(get(&bare, keep), get(&full, keep), "{keep:?}"); }
+        // Its channel right under Out; its last note where the peak and volume were, as tall as both.
+        let (out, ch) = (get(&bare, Part::Output).unwrap(), get(&bare, Part::Channel).unwrap());
+        assert_eq!((ch.x, ch.w, ch.h, ch.y), (out.x, out.w, IO_ROW, out.y + IO_ROW + ROW_GAP));
+        let (peak, vol, last) = (get(&full, Part::Peak).unwrap(), get(&full, Part::Volume).unwrap(), get(&bare, Part::LastNote).unwrap());
+        assert_eq!((last.x, last.y, last.w, last.y + last.h), (peak.x, peak.y, peak.w, vol.y + vol.h));
+        assert!(ch.y + ch.h <= last.y);
+        // With no returns (no sends box) the last note still clears the channel.
+        let none = strip_parts(r, &Spec { notes: true, returns: 0, ..sp(false, true, true, 0, true, true) });
+        assert!(get(&none, Part::Channel).unwrap().y + IO_ROW < get(&none, Part::LastNote).unwrap().y);
         let compact = strip_parts(R::new(0.0, 0.0, COL, 150.0), &Spec { notes: true, ..sp(true, true, true, 2, true, true) });
         assert!(get(&compact, Part::Notes).is_some() && get(&compact, Part::Volume).is_none() && get(&compact, Part::Fader).is_none());
     }
@@ -580,7 +602,8 @@ mod tests {
         assert_eq!(sp.y, find(&l, Hit::Stack(Some(0))).y);
         let foot = find(&l, Hit::SpareStop);
         assert_eq!(foot.y, find(&l, Hit::Stop(0)).y);
-        assert_eq!(foot.y + foot.h, find(&l, Hit::Strip(Some(0), false)).y);
+        let strip = find(&l, Hit::Strip(Some(0), false));
+        assert_eq!(foot.y + foot.h, strip.y + strip.h); // down to the strips' foot (pin 92)
         // "+ track" and "+ return" stay on the head row above it.
         assert!(find(&l, Hit::AddTrack).y + PILL_H <= HEAD_H && find(&l, Hit::AddReturn).y + PILL_H <= HEAD_H);
     }

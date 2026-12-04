@@ -122,7 +122,7 @@ impl RenderOnce for Select {
             .text_color(theme::c(theme::FG))
             .whitespace_nowrap()
             .when(self.disabled, |d| d.opacity(theme::O_DISABLED))
-            .when_some(self.prefix.clone(), |d, p| d.child(div().flex_none().text_color(theme::c(theme::FG_2)).when(self.lcd, |d| d.text_size(px(theme::T_XS))).child(p.to_lowercase())))
+            .when_some(self.prefix.clone(), |d, p| d.child(div().flex_none().text_color(theme::c(theme::FG_2)).when(self.lcd, |d| d.text_size(px(theme::T_XS))).child(p)))
             .child(div().flex_1().when(!self.small && !self.lcd, |d| d.font_weight(gpui::FontWeight::NORMAL)).child(label)) // lcd: regular, as the loop fields ("drop this bold", Leo 2026-12-04)
             .child(super::icon::glyph(super::icon::Icon::UpDown, crate::kit::theme::ICON).size(px(if self.small { 12. } else { 16. })).text_color(theme::c(theme::FG_2)))
             .child(gpui::canvas(move |b, _, _| area.set(Some(b)), |_, _, _, _| {}).absolute().top_0().left_0().size_full())

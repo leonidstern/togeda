@@ -1089,8 +1089,8 @@ impl RollView {
         // The clip's half: four fixed slots, so its values never move (a Session clip has no place on the timeline:
         // its Start slot stays empty and keeps its room).
         let clip_half = div().flex().flex_none().items_center().gap(theme::sp(1.))
-            .child(if slot_clip { div().w(px(SLOT_W)).flex_none() } else { slot("start", CF::Start) })
-            .child(slot("length", CF::Length))
+            .child(if slot_clip { div().w(px(SLOT_W)).flex_none() } else { slot("Start", CF::Start) })
+            .child(slot("Length", CF::Length))
             .child(div().w(px(SLOT_W)).flex_none().flex().items_center().gap(theme::sp(1.))
                 .child(Push::new("roll-loop", "Loop").small().tone(if looped { Tone::Lit } else { Tone::Plain }).on_click(act(|t, cx| t.toggle_loop(cx)))))
             .child(div().w(px(SLOT_W)).flex_none().flex().items_center().gap(theme::sp(1.))
@@ -1286,7 +1286,7 @@ impl RollView {
         let me = cx.entity().downgrade();
         let cur = self.prefs.lanes.clone();
         let has = |l: &Shown| match l {
-            Shown::Note(Lane::Velocity) => !d.notes.is_empty(),
+            Shown::Note(Lane::Velocity) => false, // every note has one: a dot there says nothing (Leo 2026-12-04, pin 100)
             Shown::Note(Lane::Chance) => d.notes.iter().any(|n| n.c.is_some_and(|c| c < 1.0)),
             Shown::Cc(id) => d.cc.get(id).is_some_and(|p| !p.is_empty()),
         };
@@ -1298,7 +1298,7 @@ impl RollView {
                 .text_size(px(theme::T_XS)).hover(|s| s.opacity(theme::O_HOVER))
                 .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                 .child(label)
-                .when(dot, |b| b.child(div().size(theme::sp(1.)).flex_none().rounded(theme::round(4.)).bg(theme::c(if on { theme::WHITE } else { theme::FG_2 }))))
+                .when(dot, |b| b.child(div().size(theme::sp(1.)).flex_none().rounded(theme::round(4.)).bg(theme::c(if on { theme::ON_ACCENT } else { theme::FG_2 }))))
         };
         let extra = cur.iter().find(|l| !BAR_LANES.contains(&l.id().as_str())).cloned();
         // The readout: the selected notes' value in the first lane shown, "Mixed" when they differ; a drag's value wins.

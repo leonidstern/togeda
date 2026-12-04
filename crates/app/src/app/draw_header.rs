@@ -298,6 +298,8 @@ pub(super) fn paint_track(window: &mut Window, cx: &mut App, t: &project::Track,
     // Live's routing choosers: Output, then Input on a tall track.
     let io = hd::io(head, name_h, h, i.auto.is_some());
     if let (Some(d), Some(v)) = (io.out, &head.output) { io_box(window, cx, at(ox, y, hd::io_rect(indent, d)), "Out", v, head.off); }
+    // The take chooser (Leo 2026-12-04, "put takes same as out, with selector"): the take that plays, the menu picks.
+    if let (Some(d), Some(v)) = (io.take, &head.take) { io_box(window, cx, at(ox, y, hd::io_rect(indent, d)), "Take", v, head.off); }
     if let (Some(d), Some(v)) = (io.inp, &head.input) { io_box(window, cx, at(ox, y, hd::io_rect(indent, d)), "In", v, head.off); }
     let y0 = io.y0;
     // The plug-ins: one per line on a tall track (with the lines after them, but not Output and Input, which have

@@ -38,6 +38,8 @@ pub enum Ctx {
     PictureWindow,
     /// A track header's Output or Input chooser (its drop-down under the name).
     Io { track: String, input: bool },
+    /// A track header's take chooser: its takes (the one that plays ticked), then Show Takes.
+    Takes { track: String },
 }
 
 pub struct CtxMenu { pub at: Point<Pixels>, pub what: Ctx }
@@ -422,6 +424,27 @@ impl Timeline {
                         if on != crate::lanes::ops::reads(&doc.read(cx).song, &node, "vol") { crate::lanes::ops::commit_read(&doc, &node, "vol", on, cx); }
                     })).checked(checked));
                 }
+                items
+            }
+            Ctx::Takes { track } => {
+                let Some(t) = song.tracks.iter().find(|t| &t.id == track) else { return vec![] };
+                let playing = crate::header::playing_takes(&song, t);
+                let one = (playing.len() == 1).then(|| playing[0].clone());
+                let mut items = vec![];
+                // Parts of several takes play: the comp, ticked, until a take is picked.
+                if playing.len() > 1 { items.push(MenuItem::new("Comp", |_: &mut Window, _: &mut App| {}).checked(true).disabled(true)); }
+                for l in &t.lanes {
+                    let (id, lane) = (track.clone(), l.id.clone());
+                    items.push(MenuItem::new(l.name.clone(), act(&me, move |tl, cx| tl.use_take(&id, &lane, cx))).checked(one.as_deref() == Some(l.id.as_str())));
+                }
+                items.push(MenuItem::Divider);
+                // What a lane selection's Copy to Main offers, when one is on this track.
+                if self.lane_sel.as_ref().is_some_and(|r| &r.track == track) {
+                    items.push(keyed(MenuItem::new("Copy Selection to Main", act(&me, |t, cx| t.copy_to_main(None, cx))), "Copy Selection to Main"));
+                }
+                let id = track.clone();
+                let word = if self.takes_shown.contains(track) { "Hide Takes" } else { "Show Takes" };
+                items.push(keyed(MenuItem::new(word, act(&me, move |tl, cx| tl.toggle_takes(&id, cx))), "Show or Hide Takes"));
                 items
             }
             Ctx::Take { track, lane, tick } => {

@@ -59,14 +59,16 @@ pub const CHIP_H: f32 = 15.0;
 pub const CHIP_DY: f32 = 1.5;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Tag { Takes, Members, Inactive, Midi, Time }
+pub enum Tag { Members, Inactive, Midi, Time }
 
 /// What a header shows beyond its name (read from the track).
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Head {
     pub time: bool, pub off: bool, pub armed: bool, pub can_arm: bool,
-    /// A MIDI track; its takes; a group's or VCA's members ("3 tracks", "VCA · 2 tracks").
+    /// A MIDI track; its takes (the take chooser's count); a group's or VCA's members ("3 tracks", "VCA · 2 tracks").
     pub midi: bool, pub takes: usize, pub members: Option<(bool, usize)>,
+    /// What the take chooser says (`take_word`: "2 of 3", "Comp of 3"); None: the track has no takes, so no chooser.
+    pub take: Option<String>,
     /// A VCA (no pan box, no plug-ins); the colors of the groups it sits in, outermost first (Logic's stacks: each an
     /// indent with a line in that group's color).
     pub vca: bool, pub groups: Vec<u32>,
@@ -98,13 +100,40 @@ impl Head {
     pub fn tags(&self) -> Vec<(Tag, String)> {
         let mut v = vec![];
         let s = |n: usize| if n == 1 { "" } else { "s" };
-        if self.takes > 0 { v.push((Tag::Takes, format!("{} take{}", self.takes, s(self.takes)))); }
         if let Some((vca, n)) = self.members { v.push((Tag::Members, format!("{}{n} track{}", if vca { "VCA · " } else { "" }, s(n)))); }
         if self.off { v.push((Tag::Inactive, "Inactive".to_string())); }
         if self.midi { v.push((Tag::Midi, "MIDI".to_string())); }
         if self.time { v.push((Tag::Time, "Time".to_string())); }
         v
     }
+}
+
+/// The take lanes whose audio plays on a track (its comp), in lane order (`comp_pieces`).
+pub fn playing_takes(song: &project::types::Song, t: &project::types::Track) -> Vec<String> {
+    let pieces = project::edit::Editor::comp_pieces(song, t, None);
+    t.lanes.iter().filter(|l| pieces.iter().any(|(c, ..)| c.lane.as_deref() == Some(l.id.as_str()))).map(|l| l.id.clone()).collect()
+}
+/// A take's word in the chooser: "Take 2" is "2", another name stays whole.
+pub fn take_label(name: &str) -> String {
+    match name.strip_prefix("Take ") { Some(n) if !n.is_empty() && n.chars().all(|c| c.is_ascii_digit()) => n.to_string(), _ => name.to_string() }
+}
+/// What the take chooser says (Leo 2026-12-04, "put takes same as out, with selector"): the take that plays and how
+/// many there are ("2 of 3"), "Comp of 3" when parts of several play, "None of 3" when none does. None without takes.
+pub fn take_word(song: &project::types::Song, t: &project::types::Track) -> Option<String> {
+    if t.lanes.is_empty() { return None; }
+    let n = t.lanes.len();
+    let playing = playing_takes(song, t);
+    Some(match playing.as_slice() {
+        [one] => format!("{} of {n}", take_label(&t.lanes.iter().find(|l| &l.id == one).map_or("", |l| l.name.as_str()))),
+        [] => format!("None of {n}"),
+        _ => format!("Comp of {n}"),
+    })
+}
+/// Where picking a take makes it play throughout: from the first take clip's start to the last one's end (ticks).
+pub fn takes_span(song: &project::types::Song, track: &str) -> Option<(f64, f64)> {
+    let mine: Vec<_> = song.clips.iter().filter(|c| c.span.t == track && c.lane.as_deref().is_some_and(|l| !l.is_empty())).collect();
+    if mine.is_empty() { return None; }
+    Some((mine.iter().map(|c| c.span.s).fold(f64::INFINITY, f64::min), mine.iter().map(|c| c.end_tick).fold(0.0, f64::max)))
 }
 
 /// The status slot's words for a track (pick 12): what holds it back, else nothing (the plug-ins show).
@@ -136,19 +165,21 @@ pub fn name_h(chips: &[(Tag, f32, f32, f32)], name_lines: usize) -> f32 {
     chips.iter().map(|c| c.2 - CHIP_DY - NAME_DY.0 + NAME_DY.1).fold(name, f32::max)
 }
 
-/// Where a header's body rows are (tops, from the header's top): Output's and a tall track's Input drop-downs (None
-/// when the track has none or the header is too short), and the plug-ins' first line under them.
+/// Where a header's body rows are (tops, from the header's top): Output's, the take chooser's and a tall track's Input
+/// drop-downs (None when the track has none or the header is too short), and the plug-ins' first line under them.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
-pub struct Io { pub out: Option<f32>, pub inp: Option<f32>, pub y0: f32 }
+pub struct Io { pub out: Option<f32>, pub inp: Option<f32>, pub y0: f32, pub take: Option<f32> }
 
 /// The body's rows of a header `h` tall: under the name block (`name_h`: one line, or two with the chips under it) and
-/// the automation pickers when they show (`auto`), Output, then Input on a tall track, then the plug-ins.
+/// the automation pickers when they show (`auto`), Output, then the take chooser on a track with takes, then Input on
+/// a tall track, then the plug-ins. Each row is the same 18 px box on the 20 px step.
 pub fn io(head: &Head, name_h: f32, h: f32, auto: bool) -> Io {
     let mut dy = NAME_DY.0 + name_h + 2.0 + if auto { ROW } else { 0.0 };
     let fits = |dy: f32| dy + 18.0 <= h - 2.0;
     let out = head.output.as_ref().filter(|_| fits(dy)).map(|_| { let d = dy; dy += ROW; d });
+    let take = head.take.as_ref().filter(|_| fits(dy)).map(|_| { let d = dy; dy += ROW; d });
     let inp = head.input.as_ref().filter(|_| tall(h) && fits(dy)).map(|_| { let d = dy; dy += ROW; d });
-    Io { out, inp, y0: dy }
+    Io { out, inp, y0: dy, take }
 }
 
 /// A header as last painted, for the hit tests: the name's box (x, width, height), the chips, where the first line
@@ -157,13 +188,13 @@ pub fn io(head: &Head, name_h: f32, h: f32, auto: bool) -> Io {
 pub struct Painted {
     /// How far a group member's body is indented (12 px a group).
     pub indent: f32, pub name: (f32, f32, f32), pub chips: Vec<(Tag, f32, f32, f32)>, pub y0: f32, pub lines: Vec<crate::inserts::Line>,
-    /// The body's rows (Output, Input).
+    /// The body's rows (Output, the take chooser, Input).
     pub io: Io,
     /// On a short track the plug-ins share one line: each shown line's x and width there (empty: one per line).
     pub across: Vec<(f32, f32)> }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Hit { Name, Chat, Arm, Mute, Solo, Vol, Pan, Output, Input, Tag(Tag) }
+pub enum Hit { Name, Chat, Arm, Mute, Solo, Vol, Pan, Output, Input, Take, Tag(Tag) }
 
 /// What is at (x, dy) of a header; `name` is the name's box (x, width, height) and `chips` the chips as last painted.
 /// `h` is the header's height (the boxes show from `BOXES_MIN_H`).
@@ -180,6 +211,7 @@ pub fn hit(head: &Head, x: f32, dy: f32, h: f32, name: (f32, f32, f32), chips: &
     if on(top(CHAT), x, dy) { return Some(Hit::Chat); }
     let indent = head.groups.len() as f32 * 12.0;
     if io.out.is_some_and(|d| on(low(io_rect(indent, d)), x, dy)) { return Some(Hit::Output); }
+    if io.take.is_some_and(|d| on(low(io_rect(indent, d)), x, dy)) { return Some(Hit::Take); }
     if io.inp.is_some_and(|d| on(low(io_rect(indent, d)), x, dy)) { return Some(Hit::Input); }
     if let Some((t, ..)) = chips.iter().find(|(_, cx, cy, w)| x >= *cx && x < cx + w && dy >= *cy && dy < cy + CHIP_H) { return Some(Hit::Tag(*t)); }
     (x >= name.0 && x < name.0 + name.1.max(24.0) && dy >= NAME_DY.0 && dy < NAME_DY.0 + name.2).then_some(Hit::Name)
@@ -197,7 +229,7 @@ pub fn words(h: Hit, head: &Head, name: &str) -> String {
         Hit::Output => format!("{name} Output: where it plays · {}", head.output.as_deref().unwrap_or("Main")),
         Hit::Input => format!("{name} Input: what it records · {}", head.input.as_deref().unwrap_or("None")),
         Hit::Pan => format!("{name} pan: drag or scroll to change it, click to type, double-click or Option-click to center"),
-        Hit::Tag(Tag::Takes) => format!("{name} has {} take{}: the arrow shows or hides them", head.takes, if head.takes == 1 { "" } else { "s" }),
+        Hit::Take => format!("{name} takes: {} · click to pick the take that plays, or Show Takes · the arrow shows or hides them", head.take.as_deref().unwrap_or("none")),
         Hit::Tag(Tag::Members) => match head.members { Some((true, n)) => format!("VCA: its fader, mute and solo move its {n} track{} too", if n == 1 { "" } else { "s" }), _ => "Group track: its tracks play into it; the arrow opens or closes it".into() },
         Hit::Tag(Tag::Midi) => "MIDI track: holds MIDI clips (notes) and plays them through its instrument · audio goes on audio tracks".into(),
         Hit::Tag(Tag::Inactive) => "Inactive: plays nothing and its plug-ins don't run · right-click the header: Make Active".into(),
@@ -223,11 +255,11 @@ mod tests {
         assert_eq!(status(Some("Claude")).as_deref(), Some("Muted while Claude works"));
         assert_eq!(status(None), None);
     }
-    fn head() -> Head { Head { time: true, off: true, armed: false, can_arm: true, midi: true, takes: 2, ..Default::default() } }
+    fn head() -> Head { Head { time: true, off: true, armed: false, can_arm: true, midi: true, takes: 2, take: Some("2 of 2".into()), ..Default::default() } }
     #[test]
     fn tags_in_the_webs_order() {
         let l: Vec<String> = head().tags().into_iter().map(|t| t.1).collect();
-        assert_eq!(l, ["2 takes", "Inactive", "MIDI", "Time"]);
+        assert_eq!(l, ["Inactive", "MIDI", "Time"], "takes have their chooser, no chip");
         assert!(Head::default().tags().is_empty());
     }
     #[test]
@@ -237,7 +269,7 @@ mod tests {
         let name = (BODY_X, 14.0, 18.0);
         assert_eq!(hit(&h, 22.0, 10.0, 64.0, name, &chips, Io::default()), Some(Hit::Name));
         assert_eq!(hit(&h, CHAT.0 + 4.0, 10.0, 64.0, name, &chips, Io::default()), Some(Hit::Chat), "the chat button on every track");
-        assert_eq!(hit(&h, chips[0].1 + 2.0, 10.0, 64.0, name, &chips, Io::default()), Some(Hit::Tag(Tag::Takes)));
+        assert_eq!(hit(&h, chips[0].1 + 2.0, 10.0, 64.0, name, &chips, Io::default()), Some(Hit::Tag(Tag::Inactive)));
         assert_eq!(hit(&h, ARM.0 + 4.0, 10.0, 64.0, name, &chips, Io::default()), Some(Hit::Arm));
         assert_eq!(hit(&h, MUTE.0 + 4.0, 10.0, 64.0, name, &chips, Io::default()), Some(Hit::Mute));
         assert_eq!(hit(&h, SOLO.0 + 4.0, 10.0, 64.0, name, &chips, Io::default()), Some(Hit::Solo));
@@ -272,6 +304,46 @@ mod tests {
         assert_eq!(hit(&h, 40.0, 30.0, 64.0, (BODY_X, 30.0, 18.0), &[], short), Some(Hit::Output));
         assert_eq!(hit(&h, 40.0, 50.0, 120.0, (BODY_X, 30.0, 18.0), &[], tall), Some(Hit::Input));
         assert_eq!(hit(&h, 40.0, 50.0, 64.0, (BODY_X, 30.0, 18.0), &[], short), None, "no Input on a short track");
+    }
+    #[test]
+    fn the_take_chooser_is_a_row_like_output_under_it() {
+        let h = Head { output: Some("Main".into()), input: Some("None".into()), takes: 3, take: Some("2 of 3".into()), ..Default::default() };
+        let short = io(&h, NAME_DY.1, 64.0, false);
+        assert_eq!((short.out, short.take, short.inp, short.y0), (Some(24.0), Some(44.0), None, 64.0), "64 px: Output, then the take chooser");
+        let tall = io(&h, NAME_DY.1, 120.0, false);
+        assert_eq!((tall.out, tall.take, tall.inp, tall.y0), (Some(24.0), Some(44.0), Some(64.0), 84.0), "a tall track: Output, take, Input");
+        assert_eq!(io(&h, NAME_DY.1, 48.0, false).take, None, "too short for the chooser");
+        assert_eq!(io(&Head { take: None, ..h.clone() }, NAME_DY.1, 64.0, false).take, None, "no takes, no chooser");
+        let r = io_rect(0.0, 44.0);
+        assert_eq!((r.0, r.2, r.3), (io_rect(0.0, 24.0).0, io_rect(0.0, 24.0).2, io_rect(0.0, 24.0).3), "the same box as Output");
+        assert_eq!(hit(&h, 40.0, 50.0, 64.0, (BODY_X, 30.0, 18.0), &[], short), Some(Hit::Take));
+        assert_eq!(hit(&h, 40.0, 30.0, 64.0, (BODY_X, 30.0, 18.0), &[], short), Some(Hit::Output), "Output keeps its row");
+        assert_eq!(hit(&h, 40.0, 70.0, 120.0, (BODY_X, 30.0, 18.0), &[], tall), Some(Hit::Input));
+        assert!(words(Hit::Take, &h, "Vocals").contains("2 of 3"));
+    }
+    #[test]
+    fn the_take_word_names_the_take_that_plays() {
+        assert_eq!(take_label("Take 2"), "2");
+        assert_eq!(take_label("Anna's take"), "Anna's take");
+        assert_eq!(take_label("Take "), "Take ");
+        let doc = loro::LoroDoc::new();
+        let meta = doc.get_map("meta");
+        meta.insert("bpm", 120).unwrap();
+        meta.insert("rate", 48000).unwrap();
+        doc.commit();
+        let mut e = project::edit::Editor::new(doc, None, "ben", project::edit::Env::fixed(0.0));
+        let t = e.add_track("Vocals", None, None);
+        assert_eq!(take_word(&e.song(), project::edit::find_track(&e.song(), &t).unwrap()), None, "no takes");
+        let lanes: Vec<String> = (1..=3).map(|n| e.add_lane(&t, &format!("Take {n}"), "", "", true)).collect();
+        for l in &lanes { e.add_clip(project::edit::NewClip { lane: Some(l.clone()), ..project::edit::NewClip::audio(&t, 0.0, "b", 48000.0, "v") }, false); }
+        e.commit();
+        let word = |e: &project::edit::Editor| { let s = e.song(); take_word(&s, project::edit::find_track(&s, &t).unwrap()).unwrap() };
+        assert_eq!(word(&e), "1 of 3", "the first take plays until one is picked");
+        let (s, end) = takes_span(&e.song(), &t).unwrap();
+        e.copy_to_main(&t, s, end, &lanes[1], true);
+        assert_eq!(word(&e), "2 of 3", "picked: it plays throughout");
+        e.copy_to_main(&t, s, (s + end) / 2.0, &lanes[2], true);
+        assert_eq!(word(&e), "Comp of 3");
     }
     #[test]
     fn chips_wrap_under_the_name_when_they_do_not_fit() {
