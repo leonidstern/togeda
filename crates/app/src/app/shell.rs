@@ -505,7 +505,9 @@ impl Shell {
                 // Return with no field or button taking it: the sheet's Main (blue) button, as the Mac's default button.
                 else if ev.keystroke.key == "enter" && !m.modified() && crate::kit::focus::press_default(window, cx) { cx.stop_propagation(); }
             }))
+            .child(crate::targets::cover_all())
             .child(v)
+            .child(crate::targets::cover_end())
     }
     fn close_sheet(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(v) = &self.sheet { editor_core::trace::log("sheet", format!("{} closed", super::trace_hooks::sheet_name(v))); }
@@ -1375,6 +1377,9 @@ impl Render for Shell {
             .when(!detail_hidden, |d| d.child(
                 div().flex_none().h(px(detail_h)).relative().flex().flex_col().bg(theme::c(theme::PAGE)).shadow(theme::shadow_up())
                     .child(super::trace_hooks::region("#detail", 0.0, 0.0))
+                    // The timeline's tracks are clipped only as they paint, so their targets run on under Detail View
+                    // (monkey 2026-12-04: the Main track's volume read as overlapping Warp): it covers them.
+                    .child(crate::targets::cover_all())
                     .children(self.detail.clone())
                     .child(div().flex_1().min_h_0().flex().child(div().flex_1().min_w_0().h_full().child(match (roll, clip_view) {
                         _ if points_open && show_clip => div().size_full().children(self.point_view.clone()).into_any_element(),
@@ -1387,7 +1392,8 @@ impl Render for Shell {
                     // Dock in Detail View (Picture.tsx PictureDock): the picture right of the clip or track, at its shape.
                     .children(docked_pic.map(|(pv, a)| div().flex_none().h_full().aspect_ratio(a).max_w(gpui::relative(0.45)).border_l_1()
                         .border_color(crate::kit::line::edge_color()).bg(theme::c(theme::EDGE)).child(pv))))
-                    .child(edge),
+                    .child(edge)
+                    .child(crate::targets::cover_end()),
             )),
             )
             .child(self.info.clone())

@@ -36,12 +36,18 @@ thread_local! {
 /// A child of a panel that `occlude`s: what was drawn before it under its box can't be pressed (a press lands on the
 /// panel), so `shots` leaves those out (monkey 2026-12-04: a send knob under History was "dragged" and the press
 /// undid every step from History's list). Paints nothing; only while recording.
-pub fn cover() -> gpui::AnyElement {
+pub fn cover() -> gpui::AnyElement { cover_from(false) }
+
+/// `cover` for a layer over the whole window (a sheet: Export, Settings…): everything drawn before it is under it,
+/// the panels' parts too (monkey 2026-12-04: the mixer's switches under Export read as overlapping its pop-ups).
+pub fn cover_all() -> gpui::AnyElement { cover_from(true) }
+
+fn cover_from(all: bool) -> gpui::AnyElement {
     use gpui::{IntoElement, Styled};
     if !recording() { return gpui::Empty.into_any_element(); }
     gpui::canvas(move |b: Bounds<Pixels>, _, _| {
         let n = DRAWN.with(|d| d.borrow().len());
-        let from = COVER_END.with(|e| e.get()).min(n);
+        let from = if all { 0 } else { COVER_END.with(|e| e.get()).min(n) };
         COVERS.with(|c| c.borrow_mut().push(((b.origin.x.into(), b.origin.y.into(), b.size.width.into(), b.size.height.into()), from, n)));
     }, |_, _, _, _| {}).absolute().top_0().left_0().size_full().into_any_element()
 }
@@ -99,7 +105,11 @@ pub fn drawn() -> Vec<Target> { DRAWN.with(|d| d.borrow().clone()) }
 pub fn mark(d: Stateful<Div>, name: &str, kind: &'static str) -> Stateful<Div> {
     if !recording() || name.is_empty() { return d; }
     let name = name.to_string();
-    d.child(gpui::canvas(move |b: Bounds<Pixels>, _, _| {
+    d.child(gpui::canvas(move |b: Bounds<Pixels>, window, _| {
+        // Only the part a scroll or a clip shows: a list row scrolled out of view can't be pressed (monkey
+        // 2026-12-04: Export's file rows below its list read as past the window's edge and under its Cancel).
+        let b = b.intersect(&window.content_mask().bounds);
+        if b.size.width <= gpui::px(0.0) || b.size.height <= gpui::px(0.0) { return; }
         DRAWN.with(|v| v.borrow_mut().push(Target::new(name.clone(), kind, b.origin.x.into(), b.origin.y.into(), b.size.width.into(), b.size.height.into())));
     }, |_, _, _, _| {}).absolute().top_0().left_0().size_full())
 }
