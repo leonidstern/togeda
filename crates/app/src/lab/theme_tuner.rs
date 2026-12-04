@@ -136,11 +136,11 @@ fn lum(c: [f32; 3]) -> f32 {
     0.2126 * f(c[0]) + 0.7152 * f(c[1]) + 0.0722 * f(c[2])
 }
 fn ratio(a: [f32; 3], b: [f32; 3]) -> f32 { let (x, y) = (lum(a), lum(b)); (x.max(y) + 0.05) / (x.min(y) + 0.05) }
-fn rgb(x: u32) -> [f32; 3] { [((x >> 16) & 255) as f32, ((x >> 8) & 255) as f32, (x & 255) as f32] }
+fn rgb(x: u32) -> [f32; 3] { [((x >> 16) & 255) as f32, ((x >> 8) & 255) as f32, (x & 255) as f32] } // ds-ok: contrast maths on the theme's own rgb
 /// A token (soft ones laid over `under`) as sRGB.
 fn over(t: Col, under: [f32; 3]) -> [f32; 3] {
     let c = t.now();
-    let s = rgb(c.rgb);
+    let s = rgb(c.rgb); // ds-ok: contrast maths on the theme's own rgb
     [0, 1, 2].map(|i| s[i] * c.a + under[i] * (1.0 - c.a))
 }
 fn hexish(c: [f32; 3]) -> Hsla { theme::c(((c[0].round() as u32) << 16) | ((c[1].round() as u32) << 8) | c[2].round() as u32) }
@@ -207,25 +207,38 @@ pub fn page(lab: &mut Lab, _: &mut Window, cx: &mut Context<Lab>) -> AnyElement 
         let v = lab.tuner.get(s);
         say(lab, format!("Theme tuner · Seeds · {} · {:.*}", s.label, s.dp, v));
         let held = lab.tuner.drag.is_some_and(|d| d.0 == i);
-        grid = grid.child(div().id(("tune-seed", i)).flex().items_center().justify_between().gap(theme::sp(1.)).w(px(theme::H_TRACK * 2.0))
+        grid = grid.child(div().id(("tune-seed", i)).debug_selector(move || format!("tune-seed-{i}")).flex().items_center().justify_between().gap(theme::sp(1.)).w(px(theme::H_TRACK * 2.0))
             .cursor(gpui::CursorStyle::ResizeUpDown)
-            .on_mouse_down(gpui::MouseButton::Left, cx.listener(move |me, ev: &gpui::MouseDownEvent, _, _| {
+            .on_mouse_down(gpui::MouseButton::Left, cx.listener(move |me, ev: &gpui::MouseDownEvent, _, cx| {
                 let s = &SEEDS[i];
                 me.tuner.drag = Some((i, f32::from(ev.position.y), (me.tuner.get(s) - s.lo) / (s.hi - s.lo)));
-            }))
-            .on_mouse_up(gpui::MouseButton::Left, cx.listener(|me, _: &gpui::MouseUpEvent, _, _| me.tuner.drag = None))
-            .on_mouse_up_out(gpui::MouseButton::Left, cx.listener(|me, _: &gpui::MouseUpEvent, _, _| me.tuner.drag = None))
-            .on_mouse_move(cx.listener(move |me, ev: &gpui::MouseMoveEvent, _, cx| {
-                let Some((k, y0, v0)) = me.tuner.drag.filter(|d| d.0 == i) else { return };
-                if ev.pressed_button != Some(gpui::MouseButton::Left) { me.tuner.drag = None; return; }
-                let s = &SEEDS[k];
-                let n = kit::knob::drag(v0, y0 - f32::from(ev.position.y), ev.modifiers.shift);
-                me.tuner.set(s, s.lo + n * (s.hi - s.lo));
-                me.tuner.write(cx);
                 cx.notify();
             }))
             .child(div().text_size(px(theme::T_XS)).text_color(theme::c(theme::FG_2)).child(s.label))
             .child(kit::value::value_box(format!("{:.*}", s.dp, v)).when(held, |d| d.bg(theme::c(theme::ACCENT)).text_color(theme::c(theme::ON_ACCENT)))));
+    }
+    // A held value follows the pointer anywhere in the window (it soon leaves the value's own row), as a knob does.
+    if lab.tuner.drag.is_some() {
+        let me = cx.entity();
+        grid = grid.child(gpui::canvas(|_, _, _| {}, move |_, _, window, _| {
+            let (m1, m2) = (me.clone(), me.clone());
+            window.on_mouse_event(move |ev: &gpui::MouseMoveEvent, phase, _, cx| {
+                if phase != gpui::DispatchPhase::Bubble { return; }
+                m1.update(cx, |me, cx| {
+                    let Some((k, y0, v0)) = me.tuner.drag else { return };
+                    if ev.pressed_button != Some(gpui::MouseButton::Left) { me.tuner.drag = None; cx.notify(); return; }
+                    let s = &SEEDS[k];
+                    let n = kit::knob::drag(v0, y0 - f32::from(ev.position.y), ev.modifiers.shift);
+                    me.tuner.set(s, s.lo + n * (s.hi - s.lo));
+                    me.tuner.write(cx);
+                    cx.notify();
+                });
+            });
+            window.on_mouse_event(move |_: &gpui::MouseUpEvent, phase, _, cx| {
+                if phase != gpui::DispatchPhase::Bubble { return; }
+                m2.update(cx, |me, cx| { me.tuner.drag = None; cx.notify(); });
+            });
+        }).absolute().size_0());
     }
     let palette_note = lab.tuner.seeds.contains_key("palette").then(|| small("This theme lists its own track colors (palette): Tracks L and C don't move them.".into()));
 
@@ -237,11 +250,11 @@ pub fn page(lab: &mut Lab, _: &mut Window, cx: &mut Context<Lab>) -> AnyElement 
     let mut contrast_tracks = vec![];
     for (k, slot) in project::KEPT.iter().enumerate() {
         let raw = theme::TRACK[*slot as usize];
-        let fill = rgb(theme::track_now(raw));
-        let label = over(theme::LABEL, fill);
+        let fill = rgb(theme::track_now(raw)); // ds-ok: contrast maths on the theme's own rgb
+        let label = over(theme::LABEL.alpha(crate::app::draw::CLIP_NAME_A), fill); // the clip's name as drawn: faint
         // The waveform as app/draw.rs draws it: the track color toward the edge black by the theme's ink.
-        let e = rgb(theme::EDGE.rgb);
-        let ink = { let r = rgb(raw); [0, 1, 2].map(|i| (r[i] * (1.0 - theme::track_ink()) + e[i] * theme::track_ink()).floor()) };
+        let e = rgb(theme::EDGE.rgb); // ds-ok: contrast maths on the theme's own rgb
+        let ink = { let r = rgb(raw); [0, 1, 2].map(|i| (r[i] * (1.0 - theme::track_ink()) + e[i] * theme::track_ink()).floor()) }; // ds-ok: contrast maths on the theme's own rgb
         contrast_tracks.push((names[k], ratio(label, fill), ratio(ink, fill)));
         say(lab, format!("Theme tuner · Tracks · {}", names[k]));
         let head = div().flex().items_center().gap(theme::sp(1.)).w(px(theme::H_TRACK * 2.5)).h(px(theme::H_TRACK - 2.0)).flex_none()
@@ -285,17 +298,17 @@ pub fn page(lab: &mut Lab, _: &mut Window, cx: &mut Context<Lab>) -> AnyElement 
         }
         table = table.child(r);
     }
-    let mut tr = div().flex().flex_col().gap(theme::sp(1.)).child(head_row(&["Label (4.5)", "Waveform (3)"]));
+    let mut tr = div().flex().flex_col().gap(theme::sp(1.)).child(head_row(&["Clip name (4.5)", "Waveform (3)"]));
     for (k, (n, l, w)) in contrast_tracks.iter().enumerate() {
         if *l < 4.5 { lows += 1; }
         if *w < 3.0 { lows += 1; }
         let raw = theme::TRACK[project::KEPT[k] as usize];
-        let fill = rgb(theme::track_now(raw));
-        let e = rgb(theme::EDGE.rgb);
-        let ink = { let r = rgb(raw); [0, 1, 2].map(|i| (r[i] * (1.0 - theme::track_ink()) + e[i] * theme::track_ink()).floor()) };
+        let fill = rgb(theme::track_now(raw)); // ds-ok: contrast maths on the theme's own rgb
+        let e = rgb(theme::EDGE.rgb); // ds-ok: contrast maths on the theme's own rgb
+        let ink = { let r = rgb(raw); [0, 1, 2].map(|i| (r[i] * (1.0 - theme::track_ink()) + e[i] * theme::track_ink()).floor()) }; // ds-ok: contrast maths on the theme's own rgb
         say(lab, format!("Theme tuner · Contrast · {n} · label {l:.1} · waveform {w:.1}"));
         tr = tr.child(div().flex().gap(theme::sp(2.)).child(div().w(px(theme::H_TRACK * 1.5)).flex_none().text_size(px(theme::T_XS)).text_color(theme::c(theme::FG_2)).child(n.to_string()))
-            .child(cell(*l, 4.5, fill, over(theme::LABEL, fill))).child(cell(*w, 3.0, fill, ink)));
+            .child(cell(*l, 4.5, fill, over(theme::LABEL.alpha(crate::app::draw::CLIP_NAME_A), fill))).child(cell(*w, 3.0, fill, ink)));
     }
     let acc = over(theme::ACCENT, page_rgb);
     let on = over(theme::ON_ACCENT, acc);

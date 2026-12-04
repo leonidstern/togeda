@@ -89,7 +89,7 @@ pub fn watch(cx: &mut gpui::App) {
     cx.spawn(async move |cx| {
         let mut seen = None;
         loop {
-            cx.background_executor().timer(Duration::from_millis(250)).await;
+            cx.background_executor().timer(Duration::from_millis(250)).await; // ds-ok: how often a file is looked at, not motion
             let p = path();
             let now = stamp(&p);
             if now.is_none() || now == seen { continue; }
