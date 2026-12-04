@@ -237,18 +237,24 @@ fn paint_item(f: &Frame, l: &Layout, it: &Item, ox: f32, oy: f32, window: &mut W
             toggle::text(window, cx, &name, r.x + ox + 15.0, r.y + oy + (r.h - theme::T_MICRO - 4.0) / 2.0, theme::T_MICRO, Hsla { a: 0.45, ..theme::c(theme::LABEL) }, TextAlign::Left, false);
             if focused { window.paint_quad(gpui::quad(bnd, gpui::Corners::all(px(theme::R1)), gpui::transparent_black(), gpui::Edges::all(px(theme::RING_W)), theme::c(theme::ACCENT), gpui::BorderStyle::Solid)); }
         }
+        // Just a +, drawn as the empty slots' stop square is (Leo 2026-12-04, pin 123: "just + maybe like stop icon").
         Hit::AddScene => {
-            label(window, cx, "Add Scene", r.inset(4.0, 0.0, 0.0, 0.0), ox, oy, theme::T_XS, theme::FG_2, TextAlign::Left, false);
+            let (cx0, cy0) = ((r.x + ox + r.w / 2.0).round(), (r.y + oy + r.h / 2.0).round());
+            let c = theme::c(theme::FILL_4_SOLID);
+            window.paint_quad(fill(Bounds { origin: point(px(cx0 - 4.0), px(cy0 - 1.0)), size: size(px(8.0), px(2.0)) }, c));
+            window.paint_quad(fill(Bounds { origin: point(px(cx0 - 1.0), px(cy0 - 4.0)), size: size(px(2.0), px(8.0)) }, c));
         }
         // The Stop row: the slots box's last row under a hairline, its foot rounded (Leo 2026-12-04, pin 72: "wrap it,
         // without word and put timeline thing there"): the stop square, and at the right the arrangement button.
         // The room between the boxes: the same empty grid, no columns (Leo 2026-12-04, pin 84).
         // It reaches back over the grid gap after the last track, with the columns' dark divider there, not a light gap
-        // (Leo 2026-12-04, pin 115: "what is this gap"). No row lines: the empty room is just color, the slots keep theirs
-        // (pin 122: "not in slots, only in empty ones, slots stay").
+        // (Leo 2026-12-04, pin 115: "what is this gap"). Under the last scene it is plain, as the slots
+        // (pin 122).
         Hit::Spare => {
             window.paint_quad(fill(rb(R::new(r.x - GAP, r.y, r.w + GAP, r.h), ox, oy), theme::c(SLOTS)));
             line::grid_v(window, r.x + ox, r.y + oy, r.h, line::Grid::Bar);
+            // Its rows lined as the slots' beside it, down the scenes only (pin 124: "and this with line").
+            slot_rows(window, r.x - GAP + ox, r.y + oy, (f.scenes.len() as f32 * (SLOT_H + GAP)).min(r.h), r.w + GAP);
         }
         // The Stop row and the mixer under the spare grid: the same ground to the strips' foot, rounded there as a box.
         Hit::SpareStop => {
