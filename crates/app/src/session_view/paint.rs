@@ -254,8 +254,8 @@ fn paint_item(f: &Frame, l: &Layout, it: &Item, ox: f32, oy: f32, window: &mut W
             window.paint_quad(fill(rb(R::new(r.x - GAP, r.y, r.w + GAP, r.h), ox, oy), theme::c(SLOTS)));
             // A hairline down each edge: after the last track and before the first return (Leo 2026-12-04, pin 125:
             // "hairline pls and on return too").
-            line::grid_v(window, r.x + ox, r.y + oy, r.h, line::Grid::Bar);
-            line::grid_v(window, r.x + r.w + ox, r.y + oy, r.h, line::Grid::Bar);
+            line::grid_v(window, r.x + ox, r.y + oy, r.h, line::Grid::Beat);
+            line::grid_v(window, r.x + r.w + ox, r.y + oy, r.h, line::Grid::Beat);
             // Its rows lined as the slots' beside it, down the scenes only (pin 124: "and this with line").
             slot_rows(window, r.x - GAP + ox, r.y + oy, (f.scenes.len() as f32 * (SLOT_H + GAP)).min(r.h), r.w + GAP);
         }
@@ -264,8 +264,8 @@ fn paint_item(f: &Frame, l: &Layout, it: &Item, ox: f32, oy: f32, window: &mut W
             // Under the Stop row the panel's own grey shows, as under the strips (Leo 2026-12-04, pin 84: "in style of track").
             window.paint_quad(fill(rb(R::new(r.x - GAP, r.y, r.w + GAP, STOP_H), ox, oy), theme::c(SLOTS))); // the Stop row, as the tracks'
             row_line(window, r.x - GAP + ox, r.y + oy, r.w + GAP); // the row line over the Stop row, in its gap
-            line::grid_v(window, r.x + ox, r.y + oy, STOP_H, line::Grid::Bar); // its edges' hairlines (pin 125)
-            line::grid_v(window, r.x + r.w + ox, r.y + oy, STOP_H, line::Grid::Bar);
+            line::grid_v(window, r.x + ox, r.y + oy, STOP_H, line::Grid::Beat); // its edges' hairlines (pin 125)
+            line::grid_v(window, r.x + r.w + ox, r.y + oy, STOP_H, line::Grid::Beat);
         }
         Hit::Stop(c) | Hit::StopRow(c) => {
             let w = widened(window, f, *c, r);
