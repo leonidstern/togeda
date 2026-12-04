@@ -70,7 +70,7 @@ export function Scrub<T extends ScrubPin>({ duration, peaks, time, threads, open
         <span className="absolute top-0 bottom-0 w-[2px] -ml-px bg-white pointer-events-none" style={{ left: `${(time / duration) * 100}%` }} />
         {threads.filter((t) => t.at !== null && !t.done).map((t) => (
           <Button key={t.id} data-pin={t.id} aria-label={`Comment ${t.n} by ${t.name}`} onPress={() => onPin(t)}
-            className={cx("absolute -top-6 -translate-x-1/2 min-w-[22px] h-ctl-sm px-1 border-0 rounded-[11px_11px_11px_2px] text-page text-xs font-medium shadow-[0_1px_3px_rgba(0,0,0,0.5)]",
+            className={cx("absolute -top-6 -translate-x-1/2 min-w-[22px] h-ctl-sm px-1 border-0 rounded-[11px_11px_11px_2px] text-page text-xs shadow-[0_1px_3px_rgba(0,0,0,0.5)]",
               open === t.id && "outline-2 outline-solid outline-white")}
             style={{ left: `${((t.at ?? 0) / duration) * 100}%`, background: t.color ?? personColor(t.name) }}>{t.n}</Button>
         ))}

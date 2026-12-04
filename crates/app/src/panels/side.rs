@@ -164,16 +164,16 @@ pub fn message(id: impl Into<gpui::ElementId>, m: &Msg, me: &str) -> gpui::State
         .bg(theme::c(if m.mine { theme::FILL_3 } else { theme::FILL_2 }))
         .when(m.mine, |d| d.self_end())
         .when(!m.mine, |d| d.self_start())
-        .when(m.resolved, |d| d.opacity(0.8))
+        .when(m.resolved, |d| d.opacity(theme::O_QUIET))
         // A pin's messages say where it is; a click opens its card on the track.
         .when_some(m.place.clone().filter(|_| m.tick.is_some()), |d, p| d.child(
             div().flex().items_start().gap(theme::sp(1.)).text_size(px(theme::T_XS)).text_color(theme::c(theme::FG_2))
-                .child(glyph(Icon::Pin, 16).text_color(theme::c(theme::FG_2)))
+                .child(glyph(Icon::Pin, crate::kit::theme::ICON).text_color(theme::c(theme::FG_2)))
                 .child(div().flex_1().min_w_0().child(if m.resolved { format!("{p} · Resolved") } else { p })),
         ))
         .child(
             div().flex().items_center().gap(theme::sp(1.5)).min_h(theme::sp(4.))
-                .when(!m.mine, |d| d.child(div().min_w_0().font_weight(FontWeight::MEDIUM).child(author_name(&m.author))))
+                .when(!m.mine, |d| d.child(div().min_w_0().font_weight(FontWeight::NORMAL).child(author_name(&m.author))))
                 .when(m.mine, |d| d.child(div().flex_1()))
                 .child(div().flex_none().text_size(px(theme::T_XS)).text_color(theme::c(theme::FG_2)).child(chat_clock(m.at)))
                 .when(m.answered, |d| d.child(div().id("answered").aria_label("Answered").text_size(px(theme::T_XS)).text_color(theme::c(theme::FG)).child("✓")))
@@ -182,10 +182,10 @@ pub fn message(id: impl Into<gpui::ElementId>, m: &Msg, me: &str) -> gpui::State
                 .when(m.resolved && m.tick.is_none(), |d| d.child(div().text_size(px(theme::T_XS)).text_color(theme::c(theme::FG_2)).child("Resolved"))),
         )
         .when_some(m.quote.clone(), |d, (who, q)| {
-            d.child(div().pl(theme::sp(1.5)).border_l_2().border_color(theme::c(theme::FG_3)).text_size(px(theme::T_XS)).text_color(theme::c(theme::FG_2))
+            d.child(div().pl(theme::sp(1.5)).border_l_1().border_color(theme::c(theme::FG_3)).text_size(px(theme::T_XS)).text_color(theme::c(theme::FG_2)) // ds-ok: a quote's bar, words' color
                 // One line: the quoted words end in "…" inside the card (design-system rule 7), never past its edge.
                 .child(div().flex().min_w_0().gap_x(theme::sp(1.))
-                    .child(div().flex_none().font_weight(FontWeight::MEDIUM).text_color(theme::c(theme::FG)).child(who))
+                    .child(div().flex_none().font_weight(FontWeight::NORMAL).text_color(theme::c(theme::FG)).child(who))
                     .child(div().flex_1().min_w_0().truncate().child(q))))
         })
         .child(div().text_size(px(theme::T_BASE)).child(with_mentions(&m.body, &m.mentions)))
@@ -480,7 +480,7 @@ impl SidePanel {
             .flex()
             .flex_col()
             .gap(theme::sp(2.))
-            .p(theme::sp(2.))
+            .p(px(theme::INSET_PANEL))
             .overflow_y_scroll()
             .flex_1()
             .children(more_btn)
@@ -502,9 +502,9 @@ impl SidePanel {
                     .children(slots[i].take().unwrap_or_default())
                     .when(new_line, |d| d.child(
                         div().flex().items_center().gap(theme::sp(1.5)).text_size(px(theme::T_XS)).text_color(theme::c(theme::FG_2))
-                            .child(div().flex_1().h(theme::sp(0.25)).bg(theme::c(theme::FILL_4)))
+                            .child(div().flex_1().h(px(theme::LINE_W)).bg(theme::c(theme::FILL_4)))
                             .child("New")
-                            .child(div().flex_1().h(theme::sp(0.25)).bg(theme::c(theme::FILL_4))),
+                            .child(div().flex_1().h(px(theme::LINE_W)).bg(theme::c(theme::FILL_4))),
                     ))
                     .child(div().flex().flex_col().child(msg))
             }))
@@ -534,11 +534,11 @@ impl SidePanel {
             };
             crate::info::tip(div().id(("undo-step", i)), words).flex().items_start().gap(theme::sp(2.)).px(theme::sp(2.)).py(theme::sp(1.)).rounded(px(theme::R2))
                 
-                .text_size(px(if kind == K::Start { theme::T_SM } else { theme::T_BASE }))
+                .text_size(px(if kind == K::Start { theme::T_XS } else { theme::T_BASE }))
                 .text_color(theme::c(match kind { K::Redo => theme::FG_3, K::Start => theme::FG_2, _ => theme::FG }))
                 .when(matches!(kind, K::Now | K::Back), |d| d.bg(theme::c(theme::FILL_2)))
-                .when(kind == K::Now, |d| d.border_l_2().border_color(theme::c(theme::ACCENT)))
-                .hover(|s| s.bg(theme::ca(theme::WHITE, 0.06))).active(|s| s.bg(theme::ca(theme::WHITE, 0.12)))
+                .when(kind == K::Now, |d| d.border_l_1().border_color(theme::c(theme::ACCENT)))
+                .hover(|s| s.bg(theme::c(theme::HOVER))).active(|s| s.bg(theme::c(theme::PRESSED)))
                 .child(div().flex_1().min_w_0().child(name))
                 .child(div().flex_none().text_size(px(theme::T_XS)).text_color(theme::c(if kind == K::Redo { theme::FG_3 } else { theme::FG_2 })).child(chat_clock(at)))
                 .on_click(move |_, _, cx| {
@@ -556,20 +556,20 @@ impl SidePanel {
                 })
         };
         let n_redo = redos.len() as i64;
-        let mut list = div().id("undo").flex().flex_col().gap(theme::sp(0.25)).px(theme::sp(2.5)).pt(theme::sp(0.5)).pb(theme::sp(3.)).overflow_y_scroll().flex_1().min_h_0();
+        let mut list = div().id("undo").flex().flex_col().gap(theme::sp(0.5)).px(theme::sp(2.5)).pt(theme::sp(0.5)).pb(theme::sp(3.)).overflow_y_scroll().flex_1().min_h_0();
         let mut i = 0;
         for (j, st) in redos.iter().rev().enumerate() { list = list.child(row(i, st.name.clone(), st.at, K::Redo, -(n_redo - j as i64))); i += 1; }
         // "Now": where the project is; what's above it, Redo can put back.
         list = list.child(div().relative().flex_none().h(px(theme::LINE_W)).my(theme::sp(1.)).bg(theme::c(theme::ACCENT))
-            .child(div().absolute().right_0().top(-theme::sp(1.5)).px(theme::sp(1.)).bg(theme::c(theme::FILL_1_SOLID)).text_size(px(theme::T_MICRO)).text_color(theme::c(theme::ACCENT)).child("Now")));
+            .child(div().absolute().right_0().top(-theme::sp(1.5)).px(theme::sp(1.)).bg(theme::c(theme::FILL_2_SOLID)).text_size(px(theme::T_MICRO)).text_color(theme::c(theme::ACCENT)).child("Now")));
         for (j, st) in undos.iter().rev().enumerate() { list = list.child(row(i, st.name.clone(), st.at, if j == 0 { K::Now } else { K::Back }, j as i64)); i += 1; }
         list = list.child(row(i, "Opened in this tab".into(), self.opened_at, K::Start, undos.len() as i64));
         if undos.is_empty() && redos.is_empty() {
-            list = list.child(div().my(theme::sp(2.)).px(theme::sp(1.)).text_size(px(theme::T_SM)).text_color(theme::c(theme::FG_2)).child("Your edits will show here. Click one to go back to it."));
+            list = list.child(div().my(theme::sp(2.)).px(theme::sp(1.)).text_size(px(theme::T_XS)).text_color(theme::c(theme::FG_2)).child("Your edits will show here. Click one to go back to it."));
         }
         div().flex().flex_col().flex_1().min_h_0()
             .child(list.scroll_bar(format!("undo-{}", cx.entity_id())))
-            .child(div().flex_none().px(theme::sp(3.)).pb(theme::sp(3.)).text_size(px(theme::T_SM)).text_color(theme::c(theme::FG_2))
+            .child(div().flex_none().px(theme::sp(3.)).pb(theme::sp(3.)).text_size(px(theme::T_XS)).text_color(theme::c(theme::FG_2))
                 .child("Your own edits in this tab, up to 200. To go further back, use Versions."))
             .into_any_element()
     }
@@ -606,8 +606,8 @@ impl SidePanel {
             (Kind::History, _) => Some(Push::new("ver-save", "Save Version…").small().on_click(cx.listener(|this, _, window, cx| this.save_version(window, cx))).into_any_element()),
             _ => None,
         };
-        div().flex().items_center().gap(theme::sp(1.5)).flex_none().pt(theme::sp(2.5)).pr(theme::sp(2.5)).pb(theme::sp(1.5)).pl(theme::sp(3.))
-            .child(div().flex_1().min_w_0().text_size(px(theme::T_BASE)).font_weight(FontWeight::MEDIUM).child(title))
+        div().id("side-head").flex().items_center().gap(theme::sp(1.5)).flex_none().pt(px(theme::INSET_PANEL)).px(px(theme::INSET_PANEL)).mb(theme::sp(1.5))
+            .child(div().flex_1().min_w_0().text_size(px(theme::T_BASE)).font_weight(FontWeight::NORMAL).child(title))
             .children(extra)
             .child(button("side-close", Icon::Close, "Close", false, false).on_click(cx.listener(|_, _, _, cx| cx.emit(SideClose))))
             .into_any_element()
@@ -617,11 +617,11 @@ impl SidePanel {
     fn tabs(&self, cx: &mut Context<Self>) -> gpui::AnyElement {
         let cur = match self.tab { Tab::Chat => "chat", Tab::Notes => "notes", Tab::Versions => "versions", Tab::Undo => "undo" };
         let view = cx.entity().downgrade();
-        let seg = if self.kind == Kind::Comments { Seg::new("comments-tabs", cur).small().fill().item_said("chat", "Chat", "Every comment and pin, and asking the agent, in the order they were written")
+        let seg = if self.kind == Kind::Comments { Seg::new("comments-tabs", cur).tabs().small().fill().item_said("chat", "Chat", "Every comment and pin, and asking the agent, in the order they were written")
                 .item_said("notes", "Notes", "One text for the whole project: lyrics, credits, mics, delivery specs, to-dos") }
-            else { Seg::new("history-tabs", cur).small().fill().item_said("undo", "Undo", "Your undo steps in this tab, to go back or forward to")
+            else { Seg::new("history-tabs", cur).tabs().small().fill().item_said("undo", "Undo", "Your undo steps in this tab, to go back or forward to")
                 .item_said("versions", "Versions", "Every saved version of the project, and going back to one") };
-        div().flex_none().px(theme::sp(2.5)).pb(theme::sp(1.5))
+        div().id("side-tabs").flex_none().px(px(theme::INSET_PANEL)).mb(theme::sp(1.5))
             .child(seg.on_change(move |v: &SharedString, _, cx| {
                 let v = v.to_string();
                 view.update(cx, |this, cx| this.show(&v, cx)).ok();
@@ -645,11 +645,11 @@ impl SidePanel {
         let field = self.field.clone();
         // Lighter panels P-f (Leo 2026-12-03): the line over the box debossed, the field fill-3 with no frame at rest
         // (its accent ring while typed in stays).
-        div().id("chat-box").flex().flex_col().gap(theme::sp(1.5)).px(theme::sp(2.5)).py(theme::sp(2.)).flex_none().border_t_1().border_color(crate::kit::groove::clear())
-            .child(crate::kit::groove::edge(crate::kit::groove::Side::Top))
+        div().id("chat-box").flex().flex_col().gap(theme::sp(1.5)).p(px(theme::INSET_PANEL)).flex_none().border_t_1().border_color(crate::kit::line::clear())
+            .child(crate::kit::line::edge(crate::kit::line::Side::Top))
             .when_some(review_note, |d, n| d.child(div().text_size(px(theme::T_XS)).text_color(theme::c(theme::DANGER)).child(n)))
             .child(div().id("chat-field").relative().min_h(theme::sp(12.)).rounded(px(theme::R2)).bg(theme::c(theme::FILL_3)).border_1()
-                .border_color(if focused { theme::c(theme::ACCENT) } else { crate::kit::groove::clear() })
+                .border_color(if focused { theme::c(theme::ACCENT) } else { crate::kit::line::clear() })
                 .cursor_text()
                 .on_click(move |_, window, cx| { let h = field.read(cx).focus_handle(cx); window.focus(&h, cx); })
                 .child(self.field.clone())
@@ -679,7 +679,7 @@ impl SidePanel {
         let doc = self.doc.clone();
         Some(div().flex().items_center().gap(theme::sp(1.5)).mx(theme::sp(2.5)).mb(theme::sp(1.)).px(theme::sp(2.)).h(px(theme::H_CTL_SM)).flex_none()
             .rounded(px(theme::R2)).bg(theme::c(theme::FILL_2)).text_size(px(theme::T_XS))
-            .child(div().min_w_0().flex_shrink(1.).truncate().font_weight(FontWeight::MEDIUM).text_color(theme::c(theme::FG)).child(format!("Only {name}")))
+            .child(div().min_w_0().flex_shrink(1.).truncate().font_weight(FontWeight::NORMAL).text_color(theme::c(theme::FG)).child(format!("Only {name}")))
             .child(div().flex_none().whitespace_nowrap().text_color(theme::c(theme::FG_2)).child(format!("{shown} of {total}")))
             .child(div().flex_1())
             .child(crate::info::tip(div().id("narrow-off").px(theme::sp(1.)).rounded(px(theme::R1)).text_color(theme::c(theme::FG)).hover(|s| s.bg(theme::c(theme::FILL_3))).child("×"), "Show the whole project's Chat again")
@@ -777,7 +777,7 @@ impl Render for SidePanel {
             .flex()
             .flex_col()
             .size_full()
-            .bg(theme::c(theme::FILL_1))
+            .bg(theme::c(theme::FILL_2))
             .text_color(theme::c(theme::FG))
             .text_size(px(theme::T_BASE))
             .child(head)

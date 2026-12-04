@@ -35,7 +35,8 @@ const SCALE_OK = (n) => Number.isFinite(n) && Math.abs(n * 4 - Math.round(n * 4)
 const rsRules = [
   ["raw color: use a kit::theme color", /\b0x[0-9a-fA-F]{6}\b|\brgba?\(|\bhsla\(/, (f) => f !== THEME_RS],
   ["raw size: use a kit::theme size or theme::sp(steps)", /(?<![\w:])px\(\s*-?\d/, (f) => !f.startsWith(join(GPUI, "kit/"))],
-  ["font weight: Regular or Medium only", /FontWeight::(?!NORMAL\b|MEDIUM\b)\w+/],
+  // One weight (Leo 2026-12-04, "idk if we even need bold fonts, lets add weight only with color"): emphasis by color, FG_2 → FG.
+  ["font weight: Regular only; emphasis by color (FG_2 → FG)", /FontWeight::(?!NORMAL\b)\w+/, (f) => !f.includes("/lab/")],
   ["font: theme::font_family() / theme::ui_font() only (Inter)", /\bfont(_family)?\(\s*"/, (f) => f !== THEME_RS],
   ["type: a window root sets .ui_type() (Inter and tabular digits), never its own font_family", /\.font_family\(/, (f) => f !== THEME_RS],
   ["type: font features come from theme::features() on every text (tabular digits, Leo 2026-12-03)", /\.font_features\(|\bFontFeatures\(/, (f) => f !== THEME_RS],
@@ -47,6 +48,21 @@ const rsRules = [
   ["shadow preset: use theme::shadow_pop / shadow_sheet", /\.shadow_(xs|sm|md|lg|xl|2xl)\(\)/],
   ["type preset: use .text_size(px(theme::T_*))", /\.text_(xs|sm|base|lg|xl|2xl|3xl)\(\)/],
   ["spacing preset: use theme::sp(steps)", /\.(p|px|py|pt|pb|pl|pr|m|mx|my|mt|mb|ml|mr|gap|gap_x|gap_y)_(\d|neg|px\b)\w*\(\)/],
+  // The line system (Leo 2026-12-04, "do recs and everything 1pt"): every line is 1 pt, in a line token, through
+  // kit::line; black or white at a chosen opacity isn't a line color.
+  ["line: 1 pt only (kit::line)", /\.border(_[tblrxy])?_[2-9]\(\)/],
+  ["line: a border takes kit::line's colors (edge_color, outline, clear, edge), the accent, warning or danger", /\.border_color\((?!\s*(crate::kit::)?(line|groove)::|\s*theme::c\(theme::(ACCENT|WARNING|DANGER|LINE_[A-Z_]+)\)|\s*if\b)/, (f) => !f.startsWith(join(GPUI, "kit/")) && !f.startsWith(join(GPUI, "lab/"))],
+  ["line: no device-pixel lines outside kit::line (everything 1 pt)", /1\.0 \/ window\.scale_factor\(\)/, (f) => !f.startsWith(join(GPUI, "kit/")) && !f.startsWith(join(GPUI, "lab/"))],
+  // Semantic tokens (Leo 2026-12-04, "do all" on the semantic tokens page): screens use roles, never a number.
+  ["role: a color at a chosen opacity isn't a token; use a role (hover, pressed, accent-wash, scrim, halo…) or theme::O_*", /theme::ca\([^,]+, [0-9]/, (f) => !f.startsWith(join(GPUI, "kit/")) && !f.startsWith(join(GPUI, "lab/"))],
+  ["role: dim with theme::O_DISABLED, O_DIM, O_QUIET or O_HOVER", /\.opacity\([0-9]/, (f) => !f.startsWith(join(GPUI, "kit/")) && !f.startsWith(join(GPUI, "lab/"))],
+  ["text style: a line height is a text style's lead (theme::TS_*)", /line_height\(px\([0-9]/, (f) => !f.startsWith(join(GPUI, "kit/")) && !f.startsWith(join(GPUI, "lab/"))],
+  ["part: knob sizes are theme::P_KNOB*", /const [A-Z_]*KNOB[A-Z_]*: f32 = [0-9]/, (f) => !f.startsWith(join(GPUI, "lab/")) && !f.endsWith("kit/theme.rs")],
+  ["part: icon sizes are theme::ICON or ICON_LG", /\b(glyph|turned)\([^;]*?, [0-9]+\)/, (f) => !f.startsWith(join(GPUI, "lab/"))],
+  ["motion: a kit control's timing is a motion token (theme::M_*)", /(?<!t0 \+ )Duration::from_millis\([0-9]/, (f) => f.startsWith(join(GPUI, "kit/")) && !f.endsWith("theme.rs")],
+  // Four sizes in the app (Leo 2026-12-04, "text size a)"): 8, 10, 11, 13; sm, title and display are the web pages' only.
+  ["type: the app's sizes are T_NANO, T_MICRO, T_XS and T_BASE", /\bT_(SM|TITLE|DISPLAY)\b/, (f) => !f.endsWith("kit/theme.rs")],
+  ["layer: what draws over what is a layer token (theme::Z_*)", /with_priority\([0-9]/, (f) => !f.startsWith(join(GPUI, "lab/"))],
   ["word: the main output is Main", /"[^"]*\bMaster\b[^"]*"/],
   ["word: US spelling", /"[^"]*\b([Cc]olour|[Cc]entre|[Cc]ancelled|[Nn]ormalis|[Qq]uantis|[Ss]ynchronis|[Bb]ehaviour)\w*[^"]*"/],
   ["word: the app is Togeda, never Togeda Bridge", /"[^"]*Togeda Bridge[^"]*"/],
@@ -68,6 +84,45 @@ for (const file of walk(GPUI, (p) => p.endsWith(".rs"))) {
 for (const file of walk(join(ROOT, "crates/editor_core/src"), (p) => p.endsWith(".rs"))) {
   const ls = lines(file);
   ls.forEach((l, i) => { if (!excused(ls, i) && /\{[\w.]*:(.?[<^>])?\+/.test(code(l))) say(file, i + 1, "number sign: a format's + flag writes a hyphen for minus; use typo::signed", l); });
+}
+
+// ---------- insets: one per kind of box, set in the kit container ----------
+// Leo 2026-12-04 (margin system, "do it"): a box's padding is its kind's inset (tokens `inset`: sheet, panel, pop, card),
+// written once in its container; screens never pad those boxes. Each container is found by an anchor, and its own
+// chain (up to its first child or the function's end) may pad only with its INSET_* (a card's bars: across only, their
+// height is their own). An INSET_* elsewhere is misuse.
+{
+  const BOXES = [
+    ["crates/app/src/kit/sheet.rs", '.id("sheet")', "SHEET"],
+    ["crates/app/src/panels/app_settings.rs", '.id("app-settings")', "SHEET"],
+    ["crates/app/src/app/timeline_float.rs", ".role(gpui::Role::Dialog)", "PANEL"],
+    ["crates/app/src/panels/side.rs", 'div().id("side-head")', "PANEL"],
+    ["crates/app/src/panels/side.rs", 'div().id("side-tabs")', "PANEL"],
+    ["crates/app/src/panels/side.rs", '.id("chat")\n', "PANEL"],
+    ["crates/app/src/panels/side.rs", 'div().id("chat-box")', "PANEL"],
+    ["crates/app/src/panels/audio.rs", "pub fn pop(", "POP"],
+    ["crates/app/src/panels/pin_card.rs", '.id("pin-card")', "POP"],
+    ["crates/app/src/panels/devices.rs", '.id("fx-picker")', "POP"],
+    ["crates/app/src/panels/devices_card.rs", "// Lighter panels P-b (Leo 2026-12-03): the line over the foot", "CARD", "x"],
+    ["crates/app/src/panels/devices_card.rs", ".children(said.map(|w| div()", "CARD", "x"],
+  ];
+  const lineOf = (src, i) => src.slice(0, i).split("\n").length;
+  for (const [file, anchor, kind, axes] of BOXES) {
+    const src = readFileSync(join(ROOT, file), "utf8"), a = src.indexOf(anchor);
+    if (a < 0) { problems.push(`${file}  insets: the ${kind.toLowerCase()} container ${JSON.stringify(anchor)} is gone; update .github/ds-check.mjs BOXES`); continue; }
+    const ends = [src.indexOf(".child(", a + anchor.length), src.indexOf(".children(", a + anchor.length), src.indexOf("\n}\n", a)].filter((i) => i > 0);
+    const chain = src.slice(a, Math.min(...ends));
+    for (const m of chain.matchAll(/\.(p|px|py|pt|pb|pl|pr)\(((?:[^()]|\([^()]*\))*)\)/g))
+      if (!(axes === "x" && /^p[ytb]$/.test(m[1])) && !m[2].includes(`INSET_${kind}`)) say(join(ROOT, file), lineOf(src, a + m.index), "insets", `a ${kind.toLowerCase()} pads with its inset only: ${m[0]} → .${m[1]}(px(theme::INSET_${kind}))`);
+  }
+  const home = { SHEET: ["kit/sheet.rs", "panels/app_settings.rs"], PANEL: ["app/timeline_float.rs", "panels/side.rs"], POP: ["panels/audio.rs", "panels/pin_card.rs", "panels/devices.rs"], CARD: ["panels/devices_card.rs"] };
+  for (const file of walk(GPUI, (p) => p.endsWith(".rs"))) {
+    const rel = relative(GPUI, file);
+    if (rel === "kit/theme.rs" || rel.startsWith("lab/")) continue;
+    readFileSync(file, "utf8").split("\n").forEach((l, i) => {
+      for (const m of l.matchAll(/INSET_([A-Z]+)/g)) if (home[m[1]] && !home[m[1]].includes(rel)) say(file, i + 1, "insets", `INSET_${m[1]} belongs to ${home[m[1]].join(", ")}: ${l}`);
+    });
+  }
 }
 
 // ---------- the GPUI track palette against theme.css ----------
@@ -100,6 +155,15 @@ palette.forEach((v, i) => {
     const ratio = (lum(e[0]) + 0.05) / (page + 0.05);
     if (ratio < 4.5) problems.push(`design/tokens.json  track ${i} ${okHex(e[0])} (${e[1]}): page text on it is ${ratio.toFixed(2)}:1, under 4.5:1; every track color takes the same dark label`);
   });
+  // A theme's own track colors (`palette`): one per kept slot, its label at 4.5:1 or better on each (Leo 2026-12-04).
+  for (const [key, th] of Object.entries(T.themes)) if (th.palette) {
+    if (th.palette.length !== kept.length) problems.push(`design/tokens.json  theme ${key}: palette has ${th.palette.length} colors, the kept slots are ${kept.length}`);
+    const lab = lum(th.label ?? T.color.label[0]);
+    th.palette.forEach((c, i) => {
+      const [a, b] = [lum(c), lab].sort((x, y) => y - x), ratio = (a + 0.05) / (b + 0.05);
+      if (ratio < 4.5) problems.push(`design/tokens.json  theme ${key} palette ${i} ${okHex(c)}: its label on it is ${ratio.toFixed(2)}:1, under 4.5:1`);
+    });
+  }
   const list = (file, re) => ((readFileSync(join(ROOT, file), "utf8").match(re) || [, ""])[1]).split(",").map((s) => s.trim()).filter(Boolean).map(Number);
   for (const [file, re] of [["web/src/palette.ts", /export const KEPT = \[([^\]]*)\]/], ["crates/project/src/lib.rs", /pub const KEPT: \[i64; \d+\] = \[([^\]]*)\]/]]) {
     if (list(file, re).join() !== kept.join()) problems.push(`${file}  KEPT is [${list(file, re)}], design/tokens.json keeps [${kept}]`);
@@ -110,7 +174,8 @@ palette.forEach((v, i) => {
 const WEB = join(ROOT, "web/src");
 const webSkip = (p) => /\/(media|sync|check)\//.test(p) || /\/(theme\.css|palette\.ts)$/.test(p) || /\/(trace)\//.test(p);
 const webRules = [
-  ["font weight: Regular or Medium only", /\bfont-(semibold|bold|extrabold|black)\b|font-weight:\s*([6-9]00|bold)|fontWeight:\s*["']?([6-9]00|bold)/],
+  // One weight on the web pages too (Leo 2026-12-04, "do it" on the ds-update page, rec 4).
+  ["font weight: Regular only; emphasis by color", /\bfont-(medium|semibold|bold|extrabold|black)\b|font-weight:\s*([5-9]00|bold)|fontWeight:\s*["']?([5-9]00|bold)/],
   ["corner: rounded-1 or rounded-2 (round only for avatars, dots, radios)", /\brounded(-[trbsexy]{1,2})?-(xs|sm|md|lg|xl|2xl|3xl|4xl)\b|\brounded(-[trbsexy]{1,2})?-\[([3-9]|\d\d+)(\.\d+)?px\]|border-radius:\s*([3-9]|\d\d+)px/],
   ["raw color: use a theme.css token (bg-panel, text-text2, var(--color-…))", /\[#[0-9a-fA-F]{3,8}\]|["'`]#[0-9a-fA-F]{3}([0-9a-fA-F]{3})?([0-9a-fA-F]{2})?["'`]/, (f) => /\.tsx?$/.test(f)],
   ["spacing: a Tailwind step (p-1.5, gap-px), not p-[6px]", /(^|[^-\w])-?(p|px|py|pt|pb|pl|pr|ps|pe|m|mx|my|mt|mb|ml|mr|ms|me|gap|gap-x|gap-y|space-x|space-y)-\[-?[\d.]+px\]/, (f) => /\.tsx?$/.test(f)],

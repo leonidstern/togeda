@@ -74,7 +74,7 @@ impl AltSheet {
 
 impl Render for AltSheet {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let err = (!self.error.is_empty()).then(|| div().text_size(px(theme::T_SM)).text_color(theme::c(theme::DANGER)).child(self.error.clone()));
+        let err = (!self.error.is_empty()).then(|| div().text_size(px(theme::T_XS)).text_color(theme::c(theme::DANGER)).child(self.error.clone()));
         let cancel = Push::new("cancel", "Cancel").on_click(cx.listener(|_, _, _, cx| cx.emit(AltEvent::Cancel)));
         let me = cx.entity().downgrade();
         let ticks: Vec<_> = self.ticks.iter().enumerate().map(|(i, (label, on))| {
@@ -107,7 +107,7 @@ impl Render for AltSheet {
             Shape::Ask { title, message, ok, danger } => {
                 let ok_label = ok.clone();
                 (title.clone(), div().flex().flex_col().gap(theme::sp(2.5))
-                    .child(div().text_size(px(theme::T_SM)).text_color(theme::c(theme::FG_2)).child(message.clone()))
+                    .child(div().text_size(px(theme::T_XS)).text_color(theme::c(theme::FG_2)).child(message.clone()))
                     .child(div().id("alt-ticks").flex().flex_col().max_h(theme::sp(80.)).overflow_y_scroll().children(ticks).scroll_bar("alt-ticks"))
                     .children(err)
                     .child(div().flex().items_center().gap(theme::sp(2.)).child(div().flex_1()).child(cancel)
@@ -120,6 +120,6 @@ impl Render for AltSheet {
                 "enter" if matches!(this.shape, Shape::Ask { .. }) => this.go(cx),
                 _ => {}
             }))
-            .child(sheet::sheet(title, 420.0, body))
+            .child(sheet::sheet(title, theme::P_PANEL_LG, body))
     }
 }

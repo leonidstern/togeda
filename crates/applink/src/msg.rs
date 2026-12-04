@@ -44,6 +44,12 @@ pub struct NativeOutInfo {
     /// The device picked in Togeda; "" follows System Settings.
     #[serde(default)]
     pub picked: String,
+    /// The playing device's output channels (Cue Out's pairs: channels / 2). 0 from an older app.
+    #[serde(default)]
+    pub channels: i64,
+    /// The pair Cue Out plays on now (1 = outputs 3/4), 0 when none.
+    #[serde(default)]
+    pub cue_pair: i64,
 }
 
 /// One output device: its Core Audio UID and name.
@@ -418,6 +424,9 @@ pub enum ServerMsg {
         /// Once, when a take ended because the disk filled up (recs 17).
         #[serde(default, rename = "recFull")]
         rec_full: bool,
+        /// The cue bus's peak (Cue Out, after the cue volume), only while something is cued.
+        #[serde(default)]
+        cue: Option<f64>,
     },
     Error {
         #[serde(default)]
@@ -759,6 +768,9 @@ pub enum ClientMsg {
     NativeBuffer { frames: u32 },
     /// Output Device: an output's UID, "" to follow System Settings; the app answers `nativeOut`.
     NativeDevice { uid: String },
+    /// Cue Out (Leo 2026-12-04, G1 + G3 of the cue options): the output pair the cue bus plays on (1 = outputs 3/4,
+    /// 0 off), and whether previews and the Click go there instead of Main; the app answers `nativeOut`.
+    NativeCue { pair: u32, preview: bool, click: bool },
     /// `snap`: the ESN1 snapshot, base64. `sources`: (engine source id, sha256 or render key). `links`: track id
     /// to engine link (the tracks the window runs plug-ins for).
     NativeSong {
@@ -996,6 +1008,11 @@ mod hw_tests {
         assert_eq!(ClientMsg::NativePlay { from: 0, bpm: 120.0, num: 4, den: 4, count: None }.to_text(), r#"{"t":"nativePlay","from":0,"bpm":120.0,"num":4,"den":4}"#);
         assert_eq!(ClientMsg::NativePlay { from: 0, bpm: 120.0, num: 4, den: 4, count: Some(2) }.to_text(), r#"{"t":"nativePlay","from":0,"bpm":120.0,"num":4,"den":4,"count":2}"#);
         assert_eq!(ClientMsg::NativeClick { on: true, only_rec: false, gain: 0.5, sound: 1 }.to_text(), r#"{"t":"nativeClick","on":true,"onlyRec":false,"gain":0.5,"sound":1}"#);
+        assert_eq!(ClientMsg::NativeCue { pair: 1, preview: true, click: false }.to_text(), r#"{"t":"nativeCue","pair":1,"preview":true,"click":false}"#);
+        let ServerMsg::NativeOut { out } = ServerMsg::parse(r#"{"t":"nativeOut","out":{"buffer":256,"min":32,"max":4096,"rate":48000,"deviceMs":1,"device":"X","channels":4,"cuePair":1}}"#).unwrap() else { panic!() };
+        assert_eq!((out.channels, out.cue_pair), (4, 1));
+        let ServerMsg::NativeState { cue, .. } = ServerMsg::parse(r#"{"t":"nativeState","playing":true,"pos":0,"peaks":[],"cue":0.5}"#).unwrap() else { panic!() };
+        assert_eq!(cue, Some(0.5));
         assert_eq!(ClientMsg::NativeLowLatency { on: true, max: 240, tracks: vec!["t1".into(), "master".into()] }.to_text(),
                    r#"{"t":"nativeLowLatency","on":true,"max":240,"tracks":["t1","master"]}"#);
         assert_eq!(ServerMsg::parse(r#"{"t":"nativeLowLatency","off":["Delay"]}"#).unwrap(), ServerMsg::NativeLowLatency { off: vec!["Delay".into()] });

@@ -20,7 +20,7 @@ const PPQ: f64 = 960.0;
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum MixEvent {
-    /// Solo changed: playback needs the new set.
+    /// Solo or Cue changed (the cued set, the Cue volume, tracks surfed into Cue): playback needs the new set.
     Solo,
     /// Launches changed: playback needs the new pieces and cuts (`Mix::launcher`).
     Launch,
@@ -43,6 +43,16 @@ pub struct Transport {
 #[derive(Default)]
 pub struct Mix {
     pub solo: BTreeSet<String>,
+    /// Cue (Leo 2026-12-04, "do recs" G1 of the cue options; Live's Solo/Cue): with the Solo/Cue switch on Cue
+    /// (`cue_mode`, prefs "soloCue") each track's S cues it instead: post-plug-ins, pre-fader into Cue Out, Main
+    /// untouched. For me only, never saved, as solo.
+    pub cue_mode: bool,
+    pub cue: BTreeSet<String>,
+    /// The Cue volume on Main's strip (prefs "cueDb", this Mac's), and the Cue meter (linear peak).
+    pub cue_db: f64,
+    pub cue_meter: f64,
+    /// Tracks whose plug-in sound is being surfed now (G3: with Preview to Cue they play on Cue Out only).
+    pub surfing: BTreeSet<String>,
     /// Values shown while a drag is held: "id" (volume), "pan:id", "send:id:ret".
     pub live: HashMap<String, f64>,
     /// The loudest level per strip since its last reset, in dB.
@@ -77,7 +87,45 @@ pub struct Mix {
 impl EventEmitter<MixEvent> for Mix {}
 
 impl Mix {
-    pub fn new() -> Mix { Mix::default() }
+    pub fn new() -> Mix { Mix { cue_mode: editor_core::audio::solo_cue(), cue_db: editor_core::audio::cue_db(), ..Mix::default() } }
+
+    // ---------- cue ----------
+
+    /// The Solo/Cue switch (kept for this person).
+    pub fn set_cue_mode(&mut self, cue: bool, cx: &mut Context<Self>) {
+        if self.cue_mode == cue { return; }
+        self.cue_mode = cue;
+        editor_core::audio::save_solo_cue(cue);
+        cx.notify();
+    }
+    /// S in Cue mode: cue `id` or take it off; `only`: Cmd-click, `id` alone (the others' cue goes off); `all`:
+    /// Option-click, every track the same way.
+    pub fn toggle_cue(&mut self, id: &str, only: bool, all: Option<&[String]>, cx: &mut Context<Self>) {
+        let on = !self.cue.contains(id);
+        cue_toggle(&mut self.cue, id, on, only, all);
+        cx.emit(MixEvent::Solo);
+        cx.notify();
+    }
+    /// The Cue volume while its knob moves (heard at each half dB) and when it's let go (kept).
+    pub fn set_cue_db(&mut self, db: f64, keep: bool, cx: &mut Context<Self>) {
+        let db = db.clamp(editor_core::audio::CUE_DB_MIN, editor_core::audio::CUE_DB_MAX);
+        let heard = (db * 2.0).round() != (self.cue_db * 2.0).round();
+        self.cue_db = db;
+        if keep { editor_core::audio::save_cue_db(db); }
+        if heard || keep { cx.emit(MixEvent::Solo); }
+        cx.notify();
+    }
+    /// The tracks being surfed (panels/surf.rs): with Preview to Cue they go to Cue Out only.
+    pub fn set_surfing(&mut self, tracks: BTreeSet<String>, cx: &mut Context<Self>) {
+        if tracks == self.surfing { return; }
+        self.surfing = tracks;
+        if editor_core::audio::preview_to_cue() { cx.emit(MixEvent::Solo); }
+    }
+    /// What the snapshot cues: (cued tracks, tracks on Cue Out only).
+    pub fn cue_sets(&self) -> (Vec<String>, Vec<String>) {
+        let only = if editor_core::audio::preview_to_cue() { self.surfing.iter().cloned().collect() } else { vec![] };
+        (self.cue.iter().cloned().collect(), only)
+    }
 
     // ---------- levels ----------
 
@@ -470,6 +518,16 @@ pub fn write_output(doc: &Entity<Doc>, id: &str, to: Option<&str>, cx: &mut gpui
 pub fn write_input(doc: &Entity<Doc>, id: &str, from: Option<&str>, cx: &mut gpui::App) {
     doc.update(cx, |d, cx| d.write("Input", cx, |e| e.set_audio_from(id, from)));
 }
+/// The cued set after a press of S in Cue mode: `on` adds `id` (Cmd-click: `id` alone), off takes it away; `all`
+/// (Option-click) puts every track on or clears them.
+pub fn cue_toggle(set: &mut BTreeSet<String>, id: &str, on: bool, only: bool, all: Option<&[String]>) {
+    match all {
+        Some(ids) => { if on { set.extend(ids.iter().cloned()); } else { set.clear(); } }
+        None if only => { let was_alone = set.len() == 1 && set.contains(id); set.clear(); if !was_alone { set.insert(id.to_string()); } }
+        None => { if on { set.insert(id.to_string()); } else { set.remove(id); } }
+    }
+}
+
 pub fn write_solo_safe(doc: &Entity<Doc>, id: &str, on: bool, cx: &mut gpui::App) {
     doc.update(cx, |d, cx| d.write(if on { "Solo Safe" } else { "Solo Safe Off" }, cx, |e| e.set_solo_safe(&[id.to_string()], on)));
 }
@@ -516,6 +574,29 @@ mod tests {
         assert_eq!(done.len(), 1);
         assert_eq!((done[0].node.as_str(), done[0].target.as_str()), ("t", target.as_str()));
         assert!(!done[0].pts.is_empty());
+    }
+    /// Cue (G1 of the cue options): a click adds the track, Cmd-click cues it alone (again: none), Option-click
+    /// every track or none; the snapshot gets the cued tracks, the Cue volume, and nothing of it while none is cued.
+    #[test]
+    fn cue_clicks_cmd_cues_alone_and_the_snapshot_gets_the_set() {
+        let mut set = BTreeSet::new();
+        cue_toggle(&mut set, "a", true, false, None);
+        cue_toggle(&mut set, "b", true, false, None);
+        assert_eq!(set.iter().map(String::as_str).collect::<Vec<_>>(), ["a", "b"]);
+        cue_toggle(&mut set, "c", true, true, None);
+        assert_eq!(set.iter().map(String::as_str).collect::<Vec<_>>(), ["c"], "Cmd-click: c alone");
+        cue_toggle(&mut set, "c", false, true, None);
+        assert!(set.is_empty(), "Cmd-click on the only cued track takes it off");
+        let all = ["a".to_string(), "b".to_string()];
+        cue_toggle(&mut set, "a", true, false, Some(&all));
+        assert_eq!(set.len(), 2);
+        cue_toggle(&mut set, "a", false, false, Some(&all));
+        assert!(set.is_empty());
+        let mut m = Mix { cue: ["a".to_string()].into(), cue_db: -6.0, ..Mix::default() };
+        let song = project::open_song(&std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../fixtures/parity/mix.togeda")).unwrap();
+        let p = playback::Patch::of(&mut m, &song);
+        assert_eq!((p.cue.clone(), p.cue_db), (vec!["a".to_string()], -6.0));
+        assert!(p.solo.is_empty(), "cueing never solos: Main stays as it is");
     }
     #[test]
     fn routes_no_loops() {

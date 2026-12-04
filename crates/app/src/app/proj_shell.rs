@@ -1,6 +1,9 @@
 //! One project's window content: its document, timeline and shell. The first project and every tab make theirs here.
 use super::*;
 
+/// The prefs key for showing the clip launcher in Arrangement.
+pub(crate) const LAUNCHER_PREF: &str = "clipLauncher";
+
 /// What a project is made from: the made-up or opened data, the document of a real project and the link to the engine.
 pub(super) struct ProjectIn {
     pub data: Arc<Data>,
@@ -81,7 +84,10 @@ pub(super) fn make_project(p: ProjectIn, window: &mut Window, cx: &mut App) -> E
             },
             patch: Default::default(),
             knob: None,
-            launcher_on: crate::prefs::get_bool("launcher").unwrap_or(false),
+            // Off unless the person shows it (View › Show Clip Launcher; Leo 2026-11-30, "do not show session view in arrangement
+            // view"). Its own key since 2026-12-04: "launcher" came over from the web's togeda.launcher and showed it on Macs that
+            // never asked here ("dont show sessions there in arrangement").
+            launcher_on: crate::prefs::get_bool(LAUNCHER_PREF).unwrap_or(false),
             tb: Default::default(),
             picture: None,
             picture_on: false,
@@ -138,6 +144,7 @@ pub(super) fn make_project(p: ProjectIn, window: &mut Window, cx: &mut App) -> E
             pulsing: false,
             ctx_menu: None,
             hover_clip: None,
+            fx_copies: Default::default(),
             cursor: gpui::CursorStyle::Arrow,
             hidden_mine: Default::default(),
             looped: Default::default(),
@@ -157,7 +164,7 @@ pub(super) fn make_project(p: ProjectIn, window: &mut Window, cx: &mut App) -> E
             overview_on: crate::prefs::get_bool("overview").unwrap_or(true),
             ov_drag: None,
             ov_held: None,
-            ov_strip: Default::default(), tempo_choice: crate::prefs::get_bool("tempoTrack"), tempo_sel: None, tempo_drag: None, tempo_hover: None, notes: Default::default(), film: Default::default(), dpr: 2.0, pic_win: Default::default(),
+            ov_strip: Default::default(), ov_pic: Default::default(), tempo_choice: crate::prefs::get_bool("tempoTrack"), tempo_sel: None, tempo_drag: None, tempo_hover: None, notes: Default::default(), film: Default::default(), dpr: 2.0, pic_win: Default::default(),
             lanes,
             open_in_session: false,
         }

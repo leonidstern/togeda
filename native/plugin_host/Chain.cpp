@@ -658,6 +658,7 @@ void Chain::processBlock(const BlockHeader& h, float* left, float* right, bool l
         time.bar = barOf(h);
     }
 
+    MidiEvent letGo[kMaxEvents];  // a reset's note offs, then the block's events
     int latency = 0;
     bool realign = false;
     bool stopped = false;  // a slot stopped working
@@ -681,6 +682,27 @@ void Chain::processBlock(const BlockHeader& h, float* left, float* right, bool l
             // (the stream lets go of what no longer sounds), so a reverb or delay rings on (Leo 2026-11-29, live
             // edits 6 and 9), as in Pro Tools and Live.
             ++resets_;
+            if (!soft && !panic) {
+                // A reset doesn't make an instrument let go (an AU's AudioUnitReset, a VST3's setProcessing, a
+                // helper's reset leave Omnisphere's voices on): a note held when the blocks stopped (Stop mid-note)
+                // sounded on for ever once the chain ran again, played live on the selected track while stopped
+                // (Leo 2026-12-04, "why clicking on this track its playing note endless?"). Note offs for what it
+                // holds, then Sustain off and All Notes Off on those channels, ahead of the block's own events.
+                int k = 0;
+                const int room = kMaxEvents - std::min(nEvents, kMaxEvents);
+                bool on[16] = {};
+                for (int c = 0; c < 16; ++c)
+                    for (int p = 0; p < 128; ++p)
+                        if (held_[c][p] && k < room) letGo[k++] = {0, uint8_t(0x80 | c), uint8_t(p), 0, 0}, on[c] = true;
+                for (int c = 0; c < 16; ++c)
+                    for (uint8_t cc : {uint8_t(64), uint8_t(123)})
+                        if (on[c] && k < room) letGo[k++] = {0, uint8_t(0xB0 | c), cc, 0, 0};
+                if (k > 0) {
+                    for (int i = 0; i < nEvents && k < kMaxEvents; ++i) letGo[k++] = events[i];
+                    events = letGo, nEvents = k;
+                    letGos_.fetch_add(1, std::memory_order_relaxed);
+                }
+            }
             if (!soft) std::fill(&held_[0][0], &held_[0][0] + sizeof held_, uint8_t(0));  // reset lets go of every note
             for (auto& s : slots_) {
                 if (!soft) {

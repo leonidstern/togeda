@@ -2,7 +2,7 @@
 //! native/include/daw/snapshot_io.h. Little endian; a record is u8 op, u32 n, then n bytes.
 
 #[derive(Clone, Copy)]
-enum Op { Begin = 1, Track, Vca, Return, Send, Out, Auto, Master, MasterLink, Env, Clip, Note, Ctrl, Side }
+enum Op { Begin = 1, Track, Vca, Return, Send, Out, Auto, Master, MasterLink, Env, Clip, Note, Ctrl, Side, Cue, CueBus }
 
 #[derive(Default)]
 pub struct SnapshotWriter { buf: Vec<u8>, head: usize, envs: i32 }
@@ -39,6 +39,10 @@ impl SnapshotWriter {
     pub fn out(&mut self, i: u32, to: i32) { self.op(Op::Out); self.u32(i); self.i32(to); self.done(); }
     /// Track i's plug-ins hear track `from` (before its plug-ins) as their sidechain (user devices).
     pub fn side(&mut self, i: u32, from: i32) { self.op(Op::Side); self.u32(i); self.i32(from); self.done(); }
+    /// Track i's cue (pre-listen) is on: its audio before its fader goes to the cue bus; `only`: heard on the cue alone.
+    pub fn cue(&mut self, i: u32, only: bool) { self.op(Op::Cue); self.u32(i); self.u8(only as u8); self.done(); }
+    /// The cue bus's volume (linear).
+    pub fn cue_bus(&mut self, gain: f64) { self.op(Op::CueBus); self.f32(gain); self.done(); }
     /// An automation lane: kind 0 volume (fader positions), 1 pan, 2 the VCA's volume; track -1 is Main.
     pub fn auto(&mut self, i: i32, kind: u8, pts: &[(f64, f64)]) {
         self.op(Op::Auto);

@@ -58,6 +58,9 @@ pub struct StripState {
     gone: Vec<Arc<RenderImage>>,
     /// The strip's count of made pictures when the overlay last read it: one made since needs another frame.
     seen: std::cell::Cell<u64>,
+    /// What the strip last asked the reader for (a hash of the reader, the view, the tiles' size and frames): asked
+    /// again only when it changes, not every frame.
+    asked: std::cell::Cell<u64>,
 }
 
 impl Timeline {
@@ -79,6 +82,8 @@ impl Timeline {
         if let Some(s) = &self.film.strip { for img in s.take_gone() { let _ = window.drop_image(img); } }
     }
     /// After the overlay asked for the tiles in view: draw again while any is being made.
+    /// For the shots glance: shown tiles with no picture of their own yet, and pictures made in all.
+    pub(in crate::app) fn film_glance(&self) -> (usize, u64) { self.film.strip.as_ref().map_or((0, 0), |s| (s.missing(), s.made_all())) }
     pub(super) fn picture_row_after(&self, window: &mut Window) {
         if self.film.strip.as_ref().is_some_and(|s| s.busy() || s.made_count() != self.film.seen.get()) { window.request_animation_frame(); }
     }
@@ -157,15 +162,51 @@ impl Timeline {
         let tile_w = (strip_h * aspect).max(16.0);
         let fps = f.rate.fps.max(1.0);
         let tiles = match &self.film.strip {
-            Some(s) => {
+            // Nothing until the timeline knows its width: a guessed one asked for tiles that never showed.
+            Some(s) if aw > 0.0 => {
                 // Read before asking, so a picture made meanwhile shows as new to `picture_row_after`.
                 self.film.seen.set(s.made_count());
                 let dpr = self.dpr.max(1.0);
                 let (dw, dh) = (((tile_w - 1.0) * dpr).round().max(1.0) as u32, (strip_h * dpr).round().max(1.0) as u32);
-                pr::tiles(s_x, e_x, lx, right, tile_w, |x| ((pm::secs_of_beat(song, beat_at_x(x)) - f.at) * fps + 1e-3).floor() as i64)
-                    .into_iter().map(|(x, fr)| (x, s.thumb(fr, dw, dh))).collect()
+                // The strip's tiles for a view (its left beat and zoom) between two x's of the lanes.
+                let strip_at = |x_beats: f64, ppb: f64, left: f32, right: f32| {
+                    let x_of = |b: f64| lx + ((b - x_beats) * ppb) as f32;
+                    let (s_x, e_x) = (x_of(pm::beat_of_secs(song, f.at)), x_of(pm::beat_of_secs(song, f.at + dur)));
+                    let frame = |x: f32| ((pm::secs_of_beat(song, x_beats + (x - lx) as f64 / ppb) - f.at) * fps + 1e-3).floor() as i64;
+                    // Half a tile's span in seconds: how far a picture may be from its tile's frame.
+                    let tol = (tile_w as f64 / ppb) * 0.5 * 60.0 / song.bpm.max(1.0);
+                    pr::tiles(s_x, e_x, left, right, tile_w, frame).into_iter().map(move |(x, fr)| (x, fr, tol)).collect::<Vec<_>>()
+                };
+                let shown = strip_at(self.view.x_beats, self.view.ppb, lx, right);
+                let span = shown.windows(2).map(|w| w[1].1 - w[0].1).max().unwrap_or(1).max(1);
+                let mut h = std::collections::hash_map::DefaultHasher::new();
+                {
+                    use std::hash::{Hash, Hasher};
+                    // The reader itself (a new cut or file opens a new one with nothing asked) and every tile's frame
+                    // and tolerance (the picture's start, frame rate and the tempo map move them at the same zoom).
+                    (Rc::as_ptr(s) as usize, self.view.x_beats.to_bits(), self.view.ppb.to_bits(), lx.to_bits(), right.to_bits(), dw, dh).hash(&mut h);
+                    for &(x, fr, tol) in &shown { (x.to_bits(), fr, tol.to_bits()).hash(&mut h); }
+                    let key = h.finish();
+                    if self.film.asked.replace(key) != key {
+                        let mid = (lx + right) / 2.0;
+                        let mut first: Vec<_> = shown.iter().map(|&(x, fr, tol)| ((x + tile_w / 2.0 - mid).abs(), (s.key(fr, dw, dh), tol))).collect();
+                        first.sort_by(|a, b| a.0.total_cmp(&b.0));
+                        // Read ahead while idle: one zoom step in and out (as = and - would go), then a screen each side.
+                        let wide = right - lx;
+                        let zin = self.key_zoom(crate::nav::ZOOM_KEY);
+                        let zout = self.key_zoom(1.0 / crate::nav::ZOOM_KEY);
+                        let near = |v: &[(f32, i64, f64)]| { let mut v: Vec<_> = v.iter().map(|&(x, fr, tol)| ((x + tile_w / 2.0 - mid).abs(), (s.key(fr, dw, dh), tol))).collect(); v.sort_by(|a, b| a.0.total_cmp(&b.0)); v.into_iter().map(|p| p.1) };
+                        let ahead: Vec<_> = near(&strip_at(zin.x_beats, zin.ppb, lx, right)).chain(near(&strip_at(zout.x_beats, zout.ppb, lx, right)))
+                            .chain(strip_at(self.view.x_beats, self.view.ppb, right, right + wide).into_iter().map(|(_, fr, tol)| (s.key(fr, dw, dh), tol)))
+                            .chain(strip_at(self.view.x_beats, self.view.ppb, lx - wide, lx).into_iter().rev().map(|(_, fr, tol)| (s.key(fr, dw, dh), tol)))
+                            .collect();
+                        s.ask(first.into_iter().map(|p| p.1).collect(), ahead);
+                    }
+                }
+                // A tile with no picture yet shows the nearest made one at its place (the zoom before's), not grey.
+                shown.into_iter().map(|(x, fr, _)| { let k = s.key(fr, dw, dh); (x, s.thumb(k).or_else(|| s.nearby(k, span))) }).collect()
             }
-            None => vec![],
+            _ => vec![],
         };
         let here = self.film.strip.is_some() || self.picture_path.is_some() || f.video["code"].is_string();
         let user = self.doc.as_ref().map(|d| d.read(cx).user.clone()).unwrap_or_default();

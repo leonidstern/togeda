@@ -17,27 +17,11 @@ fn boxed(window: &mut Window, r: (f32, f32, f32, f32), color: Hsla) {
 fn framed(window: &mut Window, r: (f32, f32, f32, f32), color: Hsla) {
     window.paint_quad(quad(r4(r), Corners::all(px(theme::R1)), transparent_black(), Edges::all(px(theme::LINE_W)), color, BorderStyle::default()));
 }
-/// Medium-weight text (names and the compact controls' words).
-pub(super) fn text_m(window: &mut Window, cx: &mut App, s: &str, x: f32, y: f32, sz: f32, color: Hsla) {
-    if s.is_empty() { return; }
-    let mut font = text_font();
-    font.weight = gpui::FontWeight::MEDIUM;
-    let run = TextRun { len: s.len(), font, color, background_color: None, underline: None, strikethrough: None };
-    let line = window.text_system().shape_line(s.to_string().into(), px(sz), &[run], None);
-    line.paint(point(px(x), px(y)), px(sz + 4.0), TextAlign::Left, None, window, cx).ok();
-}
-fn width_m(window: &mut Window, s: &str, sz: f32) -> f32 {
-    if s.is_empty() { return 0.0; }
-    let mut font = text_font();
-    font.weight = gpui::FontWeight::MEDIUM;
-    let run = TextRun { len: s.len(), font, color: hex(0), background_color: None, underline: None, strikethrough: None };
-    f32::from(window.text_system().shape_line(s.to_string().into(), px(sz), &[run], None).width)
-}
 /// Words centered in a box.
-fn centered(window: &mut Window, cx: &mut App, s: &str, r: (f32, f32, f32, f32), sz: f32, color: Hsla, medium: bool) {
-    let w = if medium { width_m(window, s, sz) } else { text_width(window, s, sz) };
+fn centered(window: &mut Window, cx: &mut App, s: &str, r: (f32, f32, f32, f32), sz: f32, color: Hsla) {
+    let w = text_width(window, s, sz);
     let (x, y) = (r.0 + (r.2 - w) / 2.0, r.1 + (r.3 - sz - 4.0) / 2.0);
-    if medium { text_m(window, cx, s, x, y, sz, color) } else { text(window, cx, s, x, y, sz, color) }
+    text(window, cx, s, x, y, sz, color)
 }
 fn at(ox: f32, y: f32, r: (f32, f32, f32, f32)) -> (f32, f32, f32, f32) { (ox + r.0, y + r.1, r.2, r.3) }
 
@@ -56,14 +40,18 @@ fn value_box(window: &mut Window, cx: &mut App, r: (f32, f32, f32, f32), s: &str
 /// Live's activator (the number, yellow while it plays), S (blue while soloed for me; Solo Safe framed) and Record Enable
 /// (a red dot, white on red while armed): the grid's top row.
 #[allow(clippy::too_many_arguments)]
-fn number_and_solo(window: &mut Window, cx: &mut App, ox: f32, y: f32, label: &str, on: bool, solo: bool, safe: bool, arm: Option<bool>) {
+fn number_and_solo(window: &mut Window, cx: &mut App, ox: f32, y: f32, label: &str, on: bool, solo: bool, safe: bool, arm: Option<bool>, cue: Option<bool>) {
     let m = at(ox, y, hd::MUTE);
     boxed(window, m, hex(if on { theme::WARNING } else { theme::FILL_2 }));
-    centered(window, cx, label, m, T_XS, hex(if on { theme::PAGE } else { theme::FG_3 }), true);
+    centered(window, cx, label, m, T_XS, hex(if on { theme::LABEL } else { theme::FG_3 }));
     let s = at(ox, y, hd::SOLO);
-    boxed(window, s, hex(if solo { theme::ACCENT } else { theme::FILL_3 }));
-    if safe { framed(window, s, hex(if solo { theme::FG } else { theme::FG_2 })); }
-    centered(window, cx, "S", s, T_XS, hex(if solo { theme::WHITE } else { theme::FG }), true);
+    if let Some(cued) = cue {
+        crate::kit::toggle::cue(window, cx, r4(s), cued); // Cue mode (G1): S is a headphone
+    } else {
+        boxed(window, s, hex(if solo { theme::ACCENT } else { theme::FILL_3 }));
+        if safe { framed(window, s, hex(if solo { theme::FG } else { theme::FG_2 })); }
+        centered(window, cx, "S", s, T_XS, hex(if solo { theme::WHITE } else { theme::FG }));
+    }
     if let Some(armed) = arm {
         let a = at(ox, y, hd::ARM);
         boxed(window, a, hex(if armed { theme::DANGER } else { theme::FILL_3 }));
@@ -100,7 +88,7 @@ pub(super) fn across(window: &mut Window, inserts: &[Line], x: f32, right: f32, 
     fn more_w(window: &mut Window, n: usize) -> f32 { text_width(window, &format!("+{n}"), T_MICRO) + 8.0 }
     let mut cx0 = x;
     for (k, l) in inserts.iter().enumerate() {
-        let mut w = (text_width(window, &l.name, T_XS).ceil() + inserts::NAME_X + 2.0).min(right - x);
+        let mut w = inserts::insert_w(text_width(window, &l.name, T_XS), 0.0, right - x);
         let left = inserts.len() - k - 1;
         // The first insert always shows, cut short so the "+N" after it still fits.
         if k == 0 && left > 0 { w = w.min(right - x - 3.0 - more_w(window, left)); }
@@ -119,23 +107,35 @@ pub(super) fn across(window: &mut Window, inserts: &[Line], x: f32, right: f32, 
     (lines, xs)
 }
 
+/// One plug-in row in its box `r` (H tall), short header or tall: the fill, the on/off square, the name at NAME_X
+/// cut with "…", its tag (latency, a rack's count, why it isn't running) after the name at the right end.
+fn insert_row(window: &mut Window, cx: &mut App, r: (f32, f32, f32, f32), l: &Line, dim: bool) {
+    boxed(window, r, hex(theme::FILL_2));
+    if l.warn { boxed(window, r, hex(theme::WARNING_WASH)); }
+    let s = (r.0 + inserts::SQUARE_X, r.1 + (r.3 - inserts::SQUARE) / 2.0, inserts::SQUARE, inserts::SQUARE);
+    if l.warn { boxed(window, s, hex(theme::WARNING)) }
+    else if l.off { framed(window, s, hex(theme::FG_3)) }
+    else { boxed(window, s, hex(theme::ACCENT)) }
+    let tag_w = match &l.tag {
+        Some(tag) => {
+            let w = text_width(window, tag, T_MICRO);
+            text(window, cx, tag, r.0 + r.2 - 6.0 - w, r.1 + (r.3 - T_MICRO - 4.0) / 2.0, T_MICRO, hex(if l.warn { theme::WARNING } else { theme::FG_3 }));
+            w + 6.0
+        }
+        None => 0.0,
+    };
+    let room = r.2 - inserts::NAME_X - 6.0 - tag_w;
+    let shown = crate::kit::glyph::ellipsize(&l.name, room.max(0.0), |s| text_width(window, s, T_XS));
+    text(window, cx, &shown, r.0 + inserts::NAME_X, r.1 + (r.3 - T_XS - 4.0) / 2.0, T_XS, hex(if dim { theme::FG_3 } else { theme::FG }));
+}
+
 /// Paints the one-line plug-ins of `across` at the row whose top is `y0` (from the header's top at `y`).
 fn paint_across(window: &mut Window, cx: &mut App, lines: &[Line], xs: &[(f32, f32)], ox: f32, y: f32, y0: f32, track_off: bool, drop: Option<usize>) {
     for (l, (x, w)) in lines.iter().zip(xs) {
         let r = (ox + x, y + y0, *w, inserts::H);
         let ty = r.1 + (r.3 - T_XS - 4.0) / 2.0;
         match l.kind {
-            Kind::Insert => {
-                boxed(window, r, hex(theme::FILL_1));
-                if l.warn { boxed(window, r, hex(theme::WARNING).opacity(0.22)); }
-                let s = (r.0 + inserts::SQUARE_X, r.1 + (r.3 - inserts::SQUARE) / 2.0, inserts::SQUARE, inserts::SQUARE);
-                if l.warn { boxed(window, s, hex(theme::WARNING)) }
-                else if l.off { framed(window, s, hex(theme::FG_3)) }
-                else { boxed(window, s, hex(theme::ACCENT)) }
-                let room = r.2 - inserts::NAME_X;
-                let shown = crate::kit::glyph::ellipsize(&l.name, room.max(0.0), |s| text_width(window, s, T_XS));
-                text(window, cx, &shown, r.0 + inserts::NAME_X - 4.0, ty, T_XS, hex(if l.off || track_off { theme::FG_3 } else { theme::FG }));
-            }
+            Kind::Insert => insert_row(window, cx, r, l, l.off || track_off),
             Kind::More => text(window, cx, &l.name, r.0 + 4.0, r.1 + (r.3 - T_MICRO - 4.0) / 2.0, T_MICRO, hex(theme::FG_2)),
             Kind::Plus => text(window, cx, &l.name, r.0 + 6.0, ty, T_XS, hex(theme::FG_3)),
             Kind::Tail => {}
@@ -157,35 +157,17 @@ pub(super) fn paint_lines(window: &mut Window, cx: &mut App, lines: &[Line], ox:
         let ty = r.1 + (r.3 - T_XS - 4.0) / 2.0;
         match l.kind {
             Kind::Insert => {
-                boxed(window, r, hex(theme::FILL_1));
-                if l.warn { boxed(window, r, hex(theme::WARNING).opacity(0.22)); }
-                let dim = l.off || track_off;
-                let s = (r.0 + inserts::SQUARE_X, r.1 + (r.3 - inserts::SQUARE) / 2.0, inserts::SQUARE, inserts::SQUARE);
-                if l.warn { boxed(window, s, hex(theme::WARNING)) }
-                else if l.off { framed(window, s, hex(theme::FG_3)) }
-                else { boxed(window, s, hex(theme::ACCENT)) }
-                // The tag at the right end: latency, a rack's count, or why it isn't running.
-                let tag_w = match &l.tag {
-                    Some(tag) => {
-                        let w = text_width(window, tag, T_MICRO);
-                        text(window, cx, tag, r.0 + r.2 - 6.0 - w, r.1 + (r.3 - T_MICRO - 4.0) / 2.0, T_MICRO, hex(if l.warn { theme::WARNING } else { theme::FG_3 }));
-                        w + 6.0
-                    }
-                    None => 0.0,
-                };
-                // The name on one line, cut with "…" before its tag (Leo 2026-12-03: a long name never moves the
-                // lines under it or runs past the header).
-                let room = r.2 - inserts::NAME_X - 6.0 - tag_w;
-                let color = hex(if dim { theme::FG_3 } else { theme::FG });
-                let shown = crate::kit::glyph::ellipsize(&l.name, room.max(0.0), |s| text_width(window, s, T_XS));
-                text(window, cx, &shown, r.0 + inserts::NAME_X, ty, T_XS, color);
+                // As wide as its name, as on a short header's one line: a tall header only adds rows.
+                let tag_w = l.tag.as_ref().map_or(0.0, |t| text_width(window, t, T_MICRO));
+                let w = inserts::insert_w(text_width(window, &l.name, T_XS), tag_w, r.2);
+                insert_row(window, cx, (r.0, r.1, w, inserts::H), l, l.off || track_off);
             }
-            Kind::More => text(window, cx, &l.name, r.0 + 18.0, r.1 + (r.3 - T_MICRO - 4.0) / 2.0, T_MICRO, hex(theme::FG_2)),
+            Kind::More => text(window, cx, &l.name, r.0 + 4.0, r.1 + (r.3 - T_MICRO - 4.0) / 2.0, T_MICRO, hex(theme::FG_2)),
             Kind::Plus => {
                 text(window, cx, &l.name, r.0 + 6.0, ty, T_XS, hex(theme::FG_3));
             }
             Kind::Tail => {
-                boxed(window, r, hex(theme::FILL_1));
+                boxed(window, r, hex(theme::FILL_2));
                 let c = if l.warn { theme::DANGER } else if l.off { theme::FG_3 } else { theme::FG_2 };
                 let shown = crate::kit::glyph::ellipsize(&l.name, r.2 - 12.0, |s| text_width(window, s, T_MICRO));
                 text(window, cx, &shown, r.0 + 6.0, r.1 + (r.3 - T_MICRO - 4.0) / 2.0, T_MICRO, hex(c));
@@ -226,9 +208,9 @@ fn map_marks(window: &mut Window, cx: &mut App, m: &crate::midimap_link::Marks, 
         let Some((picked, text)) = m.of(key) else { continue };
         let b = at(ox, y, *r);
         if text.is_some() { boxed(window, b, hex(theme::FILL_3_SOLID)); }
-        boxed(window, b, hex(theme::ACCENT).opacity(if picked { 0.55 } else if text.is_some() { 0.35 } else { 0.25 }));
+        boxed(window, b, hex(if picked { theme::ACCENT_STRONG } else { theme::ACCENT_PICK }));
         if picked { framed(window, b, hex(theme::ACCENT)); }
-        if let Some(t) = text { centered(window, cx, t, b, T_MICRO, hex(theme::FG), false); }
+        if let Some(t) = text { centered(window, cx, t, b, T_MICRO, hex(theme::FG)); }
     }
 }
 
@@ -279,10 +261,10 @@ pub(super) fn paint_track(window: &mut Window, cx: &mut App, t: &project::Track,
     // the chips alone, never by how long the name is.
     let inline = chips_w <= right - name_x - hd::NAME_MIN_W;
     let room = if inline { right - name_x - chips_w } else { right - name_x };
-    let shown = crate::kit::glyph::ellipsize(&t.name, room.max(0.0), |s| width_m(window, s, T_SM));
+    let shown = crate::kit::glyph::ellipsize(&t.name, room.max(0.0), |s| text_width(window, s, T_XS));
     let dim = head.mute || head.off;
-    text_m(window, cx, &shown, ox + name_x, y + hd::NAME_DY.0 + 1.0, T_SM, hex(if dim { theme::FG_3 } else { theme::FG }));
-    let name_w = width_m(window, &shown, T_SM);
+    text(window, cx, &shown, ox + name_x, y + hd::NAME_DY.0 + 1.0, T_XS, hex(if dim { theme::FG_3 } else { theme::FG }));
+    let name_w = text_width(window, &shown, T_XS);
     let (x0, line_dy) = if inline { (name_x + name_w, hd::NAME_DY.0) } else { (name_x - 4.0, hd::NAME_DY.0 + hd::NAME_DY.1 + 2.0) };
     let chips = hd::chips_by(&tags, x0, line_dy, name_x, &|l| tags.iter().position(|(_, x)| x == l).map_or_else(|| hd::chip_w(l), |i| widths[i]));
     for ((tag, label), (_, cx0, cy, w)) in tags.iter().zip(&chips) {
@@ -298,12 +280,20 @@ pub(super) fn paint_track(window: &mut Window, cx: &mut App, t: &project::Track,
     // Live's routing choosers: Output, then Input on a tall track.
     let io = hd::io(head, name_h, h, i.auto.is_some());
     if let (Some(d), Some(v)) = (io.out, &head.output) { io_box(window, cx, at(ox, y, hd::io_rect(indent, d)), "Out", v, head.off); }
+    // The take chooser (Leo 2026-12-04, "put takes same as out, with selector"): the take that plays, the menu picks.
+    if let (Some(d), Some(v)) = (io.take, &head.take) { io_box(window, cx, at(ox, y, hd::io_rect(indent, d)), "Take", v, head.off); }
     if let (Some(d), Some(v)) = (io.inp, &head.input) { io_box(window, cx, at(ox, y, hd::io_rect(indent, d)), "In", v, head.off); }
     let y0 = io.y0;
     // The plug-ins: one per line on a tall track (with the lines after them, but not Output and Input, which have
     // their choosers), else on one line when it fits.
     let tail: Vec<Line> = i.tail.iter().filter(|l| !matches!(l.unit.as_str(), "to" | "from")).cloned().collect();
-    let (lines, xs) = if hd::tall(h) {
+    let (lines, xs) = if let Some(st) = head.status.as_ref().filter(|_| !hd::tall(h) && y0 + inserts::H <= h - 2.0) {
+        // The status slot (pick 12): the line takes the plug-ins' place, as a card's status takes its sound row.
+        let room = hd::BODY_R - hd::BODY_X - indent;
+        let shown = crate::kit::glyph::ellipsize(st, room.max(0.0), |s| text_width(window, s, T_MICRO));
+        text(window, cx, &shown, ox + hd::BODY_X + indent, y + y0 + (inserts::H - T_MICRO - 4.0) / 2.0, T_MICRO, hex(theme::FG_2));
+        (vec![], vec![])
+    } else if hd::tall(h) {
         let lines = inserts::fit(i.inserts, &tail, inserts::room(h, y0), true, head.vca);
         paint_lines(window, cx, &lines, ox, y, y0, indent, head.off, i.drop);
         (lines, vec![])
@@ -313,7 +303,7 @@ pub(super) fn paint_track(window: &mut Window, cx: &mut App, t: &project::Track,
         (lines, xs)
     } else { (vec![], vec![]) };
     // Right: Live's grid, the number, S and Record Enable over the volume and pan boxes.
-    number_and_solo(window, cx, ox, y, &head.label, !head.mute, head.solo, head.safe, head.can_arm.then_some(head.armed));
+    number_and_solo(window, cx, ox, y, &head.label, !head.mute, head.solo, head.safe, head.can_arm.then_some(head.armed), head.cue);
     if h >= hd::BOXES_MIN_H {
         value_box(window, cx, at(ox, y, hd::VOL), &crate::mixer::values::fmt_vol(i.vol), false);
         if !head.vca { value_box(window, cx, at(ox, y, hd::PAN), &crate::mixer::values::fmt_pan(i.pan), false); }
@@ -330,7 +320,7 @@ pub(super) fn paint_track(window: &mut Window, cx: &mut App, t: &project::Track,
     crate::kit::meter::paint(window, rect(ox + mx, y + my, mw, (h - 2.0 * my).max(0.0)), i.meter);
     if head.off {
         // Pro Tools' Make Inactive: the inserts and the controls at 40 % (a veil in the header's color).
-        let veil = hex(theme::FILL_2_SOLID).opacity(0.6);
+        let veil = hex(theme::VEIL);
         window.paint_quad(fill(rect(ox + body, y + y0 - 1.0, hd::BODY_R - body, (h - y0).max(0.0)), veil));
         window.paint_quad(fill(rect(ox + hd::MUTE.0, y + 2.0, HEADER_W - hd::MUTE.0 - 2.0, h - 4.0), veil));
     }
@@ -340,11 +330,11 @@ pub(super) fn paint_track(window: &mut Window, cx: &mut App, t: &project::Track,
 /// Main's header, as Live's Main track: the name with its loudness under it, Mono and Bypass where a track has its
 /// number and S, the volume box under Mono, then the meter. Its plug-ins are in Track View (a click on the header).
 #[allow(clippy::too_many_arguments)]
-pub(super) fn paint_main(window: &mut Window, cx: &mut App, i: &HeadIn, checks: (bool, bool), loud: Option<[f64; 4]>, ox: f32, y: f32, h: f32) -> Painted {
-    window.paint_quad(fill(rect(ox, y, HEADER_W, h), hex(theme::FILL_1_SOLID)));
+pub(super) fn paint_main(window: &mut Window, cx: &mut App, i: &HeadIn, checks: (bool, bool), cue: bool, loud: Option<[f64; 4]>, ox: f32, y: f32, h: f32) -> Painted {
+    window.paint_quad(fill(rect(ox, y, HEADER_W, h), hex(theme::FILL_2_SOLID)));
     let (sx, sy, sw) = hd::STRIP;
     boxed(window, (ox + sx, y + sy, sw, (h - 2.0 * sy).max(0.0)), hex(theme::FG));
-    text_m(window, cx, "Main", ox + hd::BODY_X, y + hd::NAME_DY.0 + 1.0, T_SM, hex(theme::FG));
+    text(window, cx, "Main", ox + hd::BODY_X, y + hd::NAME_DY.0 + 1.0, T_XS, hex(theme::FG));
     // Its loudness on a line of its own, so the numbers show in full next to Mono and Bypass (integrated and true peak).
     // Before the engine measures anything it reads −∞ (MainChecks.tsx Loudness `short`).
     {
@@ -363,9 +353,11 @@ pub(super) fn paint_main(window: &mut Window, cx: &mut App, i: &HeadIn, checks: 
     for (r, on, word) in [(hd::MONO, checks.0, "Mono"), (hd::BYPASS, checks.1, "Bypass")] {
         let b = at(ox, y, r);
         boxed(window, b, hex(if on { theme::ACCENT } else { theme::FILL_2 }));
-        centered(window, cx, word, b, T_XS, hex(if on { theme::WHITE } else { theme::FG }), true);
+        centered(window, cx, word, b, T_XS, hex(if on { theme::WHITE } else { theme::FG }));
     }
     value_box(window, cx, at(ox, y, hd::VOL), &crate::mixer::values::fmt_vol(i.vol), false);
+    // The Solo/Cue switch under Bypass (G1 of the cue options), as Live's Main track has it.
+    crate::kit::toggle::solo_cue_switch(window, cx, r4(at(ox, y, hd::CUE_SWITCH)), cue);
     if let Some(m) = i.map { map_marks(window, cx, m, ox, y, &[(hd::VOL, "vol:master".to_string())]); }
     let (mx, my, mw) = hd::METER;
     crate::kit::meter::paint(window, rect(ox + mx, y + my, mw, (h - 2.0 * my).max(0.0)), i.meter);

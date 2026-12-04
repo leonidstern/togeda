@@ -78,7 +78,7 @@ impl Timeline {
             v
         };
         let main = song.main.iter().map(|t| (crate::mixer::MAIN_ID.to_string(), lines(t)));
-        song.tracks.iter().map(|t| (t.id.clone(), lines(t))).chain(main).filter(|(_, l)| !l.is_empty()).collect()
+        song.tracks.iter().chain(song.returns.iter()).map(|t| (t.id.clone(), lines(t))).chain(main).filter(|(_, l)| !l.is_empty()).collect()
     }
 
     /// Whether the project has a picture (the corner shows the track count instead of "+ Video").
@@ -237,6 +237,11 @@ impl Timeline {
         let (t, key, top) = if self.in_main(y) {
             let m = song.main.as_ref()?;
             (m.clone(), crate::mixer::MAIN_ID.to_string(), self.main_top() + self.view.top())
+        } else if let Some(k) = self.ret_at(y) {
+            // A return's header or lane: after its inserts.
+            let id = &self.data.project.returns.get(k)?.id;
+            let t = song.returns.iter().find(|t| &t.id == id)?;
+            (t.clone(), t.id.clone(), self.ret_top(k))
         } else {
             let row = self.track_row(y)?;
             let id = &self.data.project.tracks.get(row)?.id;
@@ -253,9 +258,9 @@ impl Timeline {
         let place = if on_lanes || (across.is_empty() && ins.is_empty()) { total } else if !across.is_empty() { inserts::place_across_all(x, &across, ins.len(), total) } else { inserts::place_at_all(y - top, y0, &lines, total) };
         Some(InsOver { track: t.id.clone(), key, place })
     }
-    /// Live's drop area: under the last track (not on Main), where a dropped plug-in or card makes a new track.
+    /// Live's drop area: under the last track (not on the returns or Main), where a dropped plug-in or card makes a new track.
     pub(super) fn below_tracks(&self, x: f32, y: f32) -> bool {
-        x >= 0.0 && y >= self.view.top() && !self.in_main(y) && self.track_row(y).is_none()
+        x >= 0.0 && y >= self.view.top() && !self.in_pin(y) && self.track_row(y).is_none()
             && y - self.view.top() + self.view.y_px >= self.data.rows.top(self.data.project.tracks.len())
     }
 

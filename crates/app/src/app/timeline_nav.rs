@@ -21,11 +21,13 @@ pub struct Nav {
     /// Stop Returns to Play Start (per person, off to start), and where play last started (beats).
     pub stop_returns: bool,
     pub play_start: Option<f64>,
+    /// The playhead's triangle is held: the playhead follows the pointer.
+    pub head: bool,
 }
 
 impl Nav {
     pub fn load() -> Nav {
-        Nav { ruler: None, grab: None, space: None, stop_returns: crate::prefs::get_bool("stopReturn").unwrap_or(false), play_start: None }
+        Nav { ruler: None, grab: None, space: None, stop_returns: crate::prefs::get_bool("stopReturn").unwrap_or(false), play_start: None, head: false }
     }
 }
 
@@ -36,7 +38,7 @@ impl Timeline {
     /// A double-click fits the project.
     pub(super) fn ruler_down(&mut self, x: f32, y: f32, shift: bool, clicks: usize, cx: &mut Context<Self>) {
         if clicks >= 2 { self.tb.nav.ruler = None; self.fit_project_in_window(cx); return; }
-        if self.flag_down(x, y, shift, cx) { return; }
+        if self.mark_down(x, y, shift, cx) { return; }
         let beat = self.beat_at(x).max(0.0);
         self.tb.nav.ruler = Some((RulerDrag::new(x - self.view.lanes_x(), y, beat, Zoom { x_beats: self.view.x_beats, ppb: self.view.ppb }), beat));
     }
@@ -53,8 +55,16 @@ impl Timeline {
     }
     /// A press that never moved is a click: the playhead goes there.
     pub(super) fn ruler_up(&mut self, cx: &mut Context<Self>) {
+        self.tb.nav.head = false;
         let Some((d, beat)) = self.tb.nav.ruler.take() else { return };
         if !d.moved { self.relocate(beat); }
+        cx.notify();
+    }
+
+    /// The playhead's triangle held and moved: the playhead follows the pointer, on the grid.
+    pub(super) fn head_move(&mut self, x: f32, cx: &mut Context<Self>) {
+        let beat = self.snap_beat(self.beat_at(x).max(0.0), false);
+        self.relocate(beat);
         cx.notify();
     }
 
@@ -121,10 +131,29 @@ impl Timeline {
     // ---------- The selection's flags ----------
 
     fn flag_x(&self, tick: f64) -> f32 { self.view.lanes_x() + ((tick / PPQ - self.view.x_beats) * self.view.ppb) as f32 }
-    /// A press on a flag at the top of the bar numbers: that end of the selected time follows the pointer.
-    fn flag_down(&mut self, x: f32, y: f32, shift: bool, cx: &mut Context<Self>) -> bool {
+    /// The mark at the top of the bar numbers under (x, y): a flag of the selected time or the playhead's triangle, each
+    /// taking presses over `hit::HIT` (Leo 2026-12-04, hit size), the nearest winning.
+    pub(super) fn ruler_mark_at(&self, x: f32, y: f32, cx: &gpui::App) -> Option<navgrab::RulerMark> {
+        let range = self.range(cx).map(|r| (self.flag_x(r.s), self.flag_x(r.e)));
+        navgrab::ruler_mark(x, y, MARKERS_H, range, self.flag_x(self.view.playhead * PPQ).round())
+    }
+    /// The info bar's words for a mark at the top of the bar numbers.
+    pub(super) fn ruler_mark_words(&self, x: f32, y: f32, cx: &gpui::App) -> Option<String> {
+        Some(match self.ruler_mark_at(x, y, cx)? {
+            navgrab::RulerMark::Flag(Flag::Start) => "Start of the selected time: drag to move it · Shift: off the grid".to_string(),
+            navgrab::RulerMark::Flag(Flag::End) => "End of the selected time: drag to move it · Shift: off the grid".to_string(),
+            navgrab::RulerMark::Playhead => "Playhead: drag to move it".to_string(),
+        })
+    }
+    /// A press on the playhead's triangle (it follows the pointer) or on a flag at the top of the bar numbers (that end
+    /// of the selected time follows the pointer).
+    fn mark_down(&mut self, x: f32, y: f32, shift: bool, cx: &mut Context<Self>) -> bool {
+        let f = match self.ruler_mark_at(x, y, cx) {
+            Some(navgrab::RulerMark::Flag(f)) => f,
+            Some(navgrab::RulerMark::Playhead) => { self.tb.nav.head = true; return true; }
+            None => return false,
+        };
         let Some(r) = self.range(cx) else { return false };
-        let Some(f) = navgrab::flag_at(x, y, self.flag_x(r.s), self.flag_x(r.e), MARKERS_H) else { return false };
         let rows = self.rows();
         let at = |t: &String| rows.iter().position(|x| x == t);
         let a = r.tracks.iter().filter_map(at).min().unwrap_or(0);

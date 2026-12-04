@@ -9,7 +9,7 @@ pub const H: f32 = 64.0;
 pub const SIG_H: f32 = 20.0;
 pub const BOTTOM: f32 = 6.0;
 /// How near (px) a press must be to a change's square to take it.
-pub const GRAB: f32 = 6.0;
+pub const GRAB: f32 = crate::hit::REACH;
 
 /// The row shows when the person turned it on, or, until they choose, when the project has tempo or signature changes.
 pub fn shown(choice: Option<bool>, changes: bool) -> bool { choice.unwrap_or(changes) }
