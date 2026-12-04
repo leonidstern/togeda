@@ -231,6 +231,13 @@ fn paint_item(f: &Frame, l: &Layout, it: &Item, ox: f32, oy: f32, window: &mut W
             let focused = f.focus == Some((None, *i));
             let color = theme::TRACK[project::KEPT[*i % project::KEPT.len()] as usize];
             window.paint_quad(fill(bnd, theme::c(color)));
+            // Glued as clips one under another (Leo 2026-12-04, board pin 147: "glue this same as clips together"): the
+            // color runs over the row gap, and the faint dark split sits on the gap's first pixel, as the row line does.
+            if *i + 1 < f.scenes.len() {
+                let hair = line::hair(window);
+                window.paint_quad(fill(rb(R::new(r.x, r.y + r.h, r.w, GAP), ox, oy), theme::c(color)));
+                window.paint_quad(fill(rb(R::new(r.x, r.y + r.h, r.w, hair), ox, oy), line::seam(theme::c(color))));
+            }
             tri(window, r.x + ox + 5.0, r.y + oy + r.h / 2.0 - 3.0, 6.0, theme::c(theme::LABEL));
             let name = match f.scenes[*i].as_str() { "" => (i + 1).to_string(), n => n.to_string() };
             let name = fit(window, &name, theme::T_MICRO, r.w - 20.0);
@@ -338,7 +345,7 @@ fn paint_slot(f: &Frame, c: usize, scene: Option<usize>, r: R, ox: f32, oy: f32,
         let on_below = scene.is_some_and(|s| f.clips.contains_key(&(c, s + 1)) || f.clips.contains_key(&(c + 1, s + 1)));
         let d = R::new(r.x + r.w, r.y, hair, r.h + if on_below { GAP } else { 0.0 });
         window.paint_quad(fill(rb(d, ox, oy), theme::c(col.color)));
-        window.paint_quad(fill(rb(d, ox, oy), Hsla { a: 0.35, ..theme::c(ink) }));
+        window.paint_quad(fill(rb(d, ox, oy), line::seam(theme::c(col.color))));
     }
     // An empty slot on the left: its divider's pixel takes the clip's color and the dark split too (pin 134).
     if c > 0 && joined(f, c - 1) && scene.is_some_and(|s| !f.clips.contains_key(&(c - 1, s))) {
@@ -346,14 +353,14 @@ fn paint_slot(f: &Frame, c: usize, scene: Option<usize>, r: R, ox: f32, oy: f32,
         let on_below = scene.is_some_and(|s| f.clips.contains_key(&(c - 1, s + 1)) || f.clips.contains_key(&(c, s + 1)));
         let d = R::new(r.x - hair, r.y, hair, r.h + if on_below { GAP } else { 0.0 });
         window.paint_quad(fill(rb(d, ox, oy), theme::c(col.color)));
-        window.paint_quad(fill(rb(d, ox, oy), Hsla { a: 0.35, ..theme::c(ink) }));
+        window.paint_quad(fill(rb(d, ox, oy), line::seam(theme::c(col.color))));
     }
     if scene.is_some_and(|s| f.clips.contains_key(&(c, s + 1))) {
         let hair = line::hair(window);
         window.paint_quad(fill(rb(R::new(r.x, r.y + r.h, r.w, GAP), ox, oy), theme::c(col.color)));
         // The split on the gap's first pixel, the row line's beside an empty slot, so the two meet in one line (Leo
         // 2026-12-04, board pin 146: "make lines seamless with neighboring with empty or with other clips").
-        window.paint_quad(fill(rb(R::new(r.x, r.y + r.h, r.w, hair), ox, oy), Hsla { a: 0.35, ..theme::c(ink) }));
+        window.paint_quad(fill(rb(R::new(r.x, r.y + r.h, r.w, hair), ox, oy), line::seam(theme::c(col.color))));
     }
     let ts = f.play.get(&c).cloned().unwrap_or_default();
     let mine = ts.playing.as_deref() == Some(k.id.as_str());

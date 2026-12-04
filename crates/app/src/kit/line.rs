@@ -115,6 +115,10 @@ pub fn groove(side: Side) -> gpui::Div {
     }).size_full())
 }
 
+/// The split where two clips (or notes) touch: their own color 30% darker, not a grey line, so it reads as part of them
+/// (Leo 2026-12-04, clip-splits option 2, "i like this"; Session View, Arrangement and piano roll).
+pub fn seam(c: Hsla) -> Hsla { Hsla { l: c.l * 0.7, ..c } }
+
 /// A debossed line across as its own 1 pt row (in place of a 1 pt black div).
 pub fn across() -> impl IntoElement {
     canvas(|_, _, _| (), |b, _, window, _| h(window, f32::from(b.origin.x), f32::from(b.origin.y), f32::from(b.size.width)))
