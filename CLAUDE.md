@@ -290,6 +290,12 @@ follow, add one line here in the same PR.
   holds THEMES to it); Save as Theme writes the seeds into tokens.json `themes` (`--save`). The page shows each track
   color on a head and a clip and the WCAG contrast, low pairs marked. A held value follows the pointer anywhere in the
   window (tests/theme_tuner.rs drags it). Note names in the piano roll are as faint as a clip's name (`CLIP_NAME_A`).
+- UI zoom (Leo 2026-12-04, "build ui zoom in settings as well", "can u do as plugin without fork?"): Settings › General ›
+  Zoom, 50–200 % in Live's steps, prefs `uiZoom` (this Mac; `TOGEDA_ZOOM` first). No GPUI change: kit/zoom.rs hands GPUI
+  its own Platform wrapping the Mac's; each window says scale ×z and size ÷z, input positions come in ÷z, so the editor
+  lays out in fewer points and rasterizes sharp. NSMenu positions (kit/menu.rs) and the window buttons (toolbar room
+  CHROME_W/z) are mapped back to real points. Shots: `Shooter::open_zoomed`, scripts `zoom: 150`, checks `w@`/`h@`/`dy@`
+  (screen points), `overlaps`, `fits@` (scenarios/ui-zoom*.test). Zoom.rs's pass-through must follow a GPUI rev bump.
 - Values never change on the scroll wheel (Leo 2026-12-04, "Values never change on the scroll wheel"): the wheel only
   scrolls, over headers' volume and pan, strips, knobs and fields too (scenarios/wheel-values.test).
 - Values are typed on double-click only (Leo 2026-12-04, "typing into a value starts only on double-click"): a single

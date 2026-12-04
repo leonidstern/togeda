@@ -1,0 +1,19 @@
+# UI zoom at 75 % (Settings › General › Zoom): smaller, and a track's volume box still holds −16.2 whole (Leo's real
+# window: Pad at −16.2), its other boxes too, nothing over anything.
+open: Demo Song
+size: 2560x1313
+zoom: 75
+frame
+expect:dy@track:Bass..track:Keys=48.0
+expect:w@Bass volume=33.0
+dbl:@Bass volume
+type:-16.2
+key:enter
+expect:mix_values~-16.2
+expect:fits@Bass volume=yes
+expect:fits@Bass pan=yes
+expect:fits@Mute Bass=yes
+expect:overlaps=0
+do:ToggleSessionView
+expect:fits@Bass volume=yes
+expect:overlaps=0

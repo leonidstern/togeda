@@ -25,6 +25,8 @@ static ZOOM: AtomicU32 = AtomicU32::new(0x3f80_0000); // 1.0
 
 /// The zoom in use (1.0 = 100 %).
 pub fn zoom() -> f32 { f32::from_bits(ZOOM.load(Ordering::Relaxed)) }
+/// The zoom in use, in percent (the setting's value).
+pub fn percent() -> u32 { (zoom() * 100.0).round() as u32 }
 
 /// The zoom this Mac keeps (prefs `uiZoom`, percent), clamped to the steps' range.
 pub fn saved() -> u32 {
@@ -46,7 +48,20 @@ thread_local! {
     /// Each open window's resize callback and the screen's last size and scale for it: a new zoom resizes every window.
     static WINDOWS: RefCell<Vec<std::rc::Weak<Hook>>> = const { RefCell::new(Vec::new()) };
 }
-struct Hook { cb: RefCell<Option<Box<dyn FnMut(Size<Pixels>, f32)>>>, raw: Cell<(Size<Pixels>, f32)> }
+struct Hook {
+    cb: RefCell<Option<Box<dyn FnMut(Size<Pixels>, f32)>>>,
+    raw: Cell<(Size<Pixels>, f32)>,
+    /// Where the editor asked for the window buttons (its points), to move them at a new zoom.
+    lights: Cell<Option<Point<Pixels>>>,
+}
+
+/// `set_traffic_light_position` with this asks a zoomed window to put its buttons where the editor last asked, at the
+/// zoom in use (the window is GPUI's to reach, not this hook's).
+fn again() -> Point<Pixels> { point(px(f32::NAN), px(f32::NAN)) }
+
+/// The Mac's window buttons stay their own size (16 points high) and as far from the left as ever (the toolbar leaves
+/// them the same real room, timeline_toolbar.rs), centered on the editor's row at the zoom.
+fn lights_at(p: Point<Pixels>, z: f32) -> Point<Pixels> { point(p.x, (p.y + px(8.)) * z - px(8.)) }
 
 /// Picks a zoom (percent), keeps it in prefs and redraws every window at it.
 pub fn set(percent: u32, cx: &mut App) {
@@ -58,12 +73,14 @@ pub fn set(percent: u32, cx: &mut App) {
 pub fn set_now(z: f32, cx: &mut App) {
     ZOOM.store(z.to_bits(), Ordering::Relaxed);
     // The windows' resize callbacks borrow the app: they run from a task, outside this update.
-    cx.spawn(async move |_| {
+    cx.spawn(async move |cx| {
         let hooks: Vec<Rc<Hook>> = WINDOWS.with(|w| { let mut w = w.borrow_mut(); w.retain(|h| h.strong_count() > 0); w.iter().filter_map(|h| h.upgrade()).collect() });
         for h in hooks {
             let (size, scale) = h.raw.get();
             if let Some(cb) = h.cb.borrow_mut().as_mut() { cb(div_size(size, z), scale * z); }
         }
+        #[cfg(target_os = "macos")]
+        for w in cx.update(|cx| cx.windows()) { let _ = cx.update_window(w, |_, window, _| window.set_traffic_light_position(again())); }
     }).detach();
 }
 
@@ -206,9 +223,11 @@ impl Platform for ZoomPlatform {
     fn keyboard_layout(&self) -> Box<dyn PlatformKeyboardLayout> { self.0.keyboard_layout() }
     fn keyboard_mapper(&self) -> Rc<dyn PlatformKeyboardMapper> { self.0.keyboard_mapper() }
     fn on_keyboard_layout_change(&self, callback: Box<dyn FnMut()>) { self.0.on_keyboard_layout_change(callback) }
-    fn open_window(&self, handle: AnyWindowHandle, options: WindowParams) -> anyhow::Result<Box<dyn PlatformWindow>> {
+    fn open_window(&self, handle: AnyWindowHandle, mut options: WindowParams) -> anyhow::Result<Box<dyn PlatformWindow>> {
+        let lights = options.titlebar.as_ref().and_then(|t| t.traffic_light_position);
+        if let (Some(t), Some(p)) = (options.titlebar.as_mut(), lights) { t.traffic_light_position = Some(lights_at(p, zoom())); }
         let w = self.0.open_window(handle, options)?;
-        let hook = Rc::new(Hook { cb: RefCell::new(None), raw: Cell::new((w.content_size(), w.scale_factor())) });
+        let hook = Rc::new(Hook { cb: RefCell::new(None), raw: Cell::new((w.content_size(), w.scale_factor())), lights: Cell::new(lights) });
         WINDOWS.with(|ws| ws.borrow_mut().push(Rc::downgrade(&hook)));
         Ok(Box::new(ZoomWindow(w, hook)))
     }
@@ -289,7 +308,10 @@ impl PlatformWindow for ZoomWindow {
     fn toggle_simple_fullscreen(&self) { self.0.toggle_simple_fullscreen() }
     fn is_simple_fullscreen(&self) -> bool { self.0.is_simple_fullscreen() }
     #[cfg(target_os = "macos")]
-    fn set_traffic_light_position(&self, _position: Point<Pixels>) { self.0.set_traffic_light_position(_position) }
+    fn set_traffic_light_position(&self, position: Point<Pixels>) {
+        if !f32::from(position.x).is_nan() { self.1.lights.set(Some(position)); }
+        if let Some(p) = self.1.lights.get() { self.0.set_traffic_light_position(lights_at(p, zoom())) }
+    }
     #[cfg(target_os = "macos")]
     fn set_native_titlebar_visibility(&self, _visible: bool) { self.0.set_native_titlebar_visibility(_visible) }
     fn show_character_palette(&self) { self.0.show_character_palette() }
@@ -357,4 +379,41 @@ impl raw_window_handle::HasWindowHandle for ZoomWindow {
 }
 impl raw_window_handle::HasDisplayHandle for ZoomWindow {
     fn display_handle(&self) -> Result<raw_window_handle::DisplayHandle<'_>, raw_window_handle::HandleError> { self.0.display_handle() }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{STEPS, div_size, load, percent, saved, zoom, zoom_input};
+    use gpui::{Modifiers, MouseButton, MouseDownEvent, PlatformInput, ScrollDelta, ScrollWheelEvent, point, px, size};
+
+    /// The setting is kept in this Mac's prefs (`uiZoom`) and read back, held to Live's range; a test run keeps its
+    /// prefs in its own folder (editor_core::session::default_data_dir).
+    #[test]
+    fn the_zoom_is_kept_and_read_back_in_its_range() {
+        for (kept, read) in [(150u64, 150u32), (75, 75), (400, 200), (10, 50)] {
+            editor_core::prefs::set("uiZoom", kept.into());
+            assert_eq!(saved(), read, "kept {kept}");
+        }
+        editor_core::prefs::set("uiZoom", 125u64.into());
+        if std::env::var("TOGEDA_ZOOM").is_err() {
+            load();
+            assert_eq!((zoom(), percent()), (1.25, 125));
+        }
+        editor_core::prefs::set("uiZoom", 100u64.into());
+        assert!(STEPS.contains(&100) && STEPS.windows(2).all(|w| w[1] - w[0] == 25));
+    }
+
+    /// A press on the screen arrives at the zoomed window's point: the screen's position divided by the zoom.
+    #[test]
+    fn pointer_positions_come_in_divided_by_the_zoom() {
+        let down = PlatformInput::MouseDown(MouseDownEvent { button: MouseButton::Left, position: point(px(300.), px(150.)), modifiers: Modifiers::default(), click_count: 1, first_mouse: false });
+        let PlatformInput::MouseDown(m) = zoom_input(down, 1.5) else { panic!("still a press") };
+        assert_eq!(m.position, point(px(200.), px(100.)));
+        let wheel = PlatformInput::Scroll(ScrollWheelEvent { position: point(px(150.), px(75.)), delta: ScrollDelta::Pixels(point(px(30.), px(-15.))), ..Default::default() });
+        let PlatformInput::Scroll(w) = zoom_input(wheel, 1.5) else { panic!("still a wheel") };
+        assert_eq!(w.position, point(px(100.), px(50.)));
+        let ScrollDelta::Pixels(d) = w.delta else { panic!("still in pixels") };
+        assert_eq!(d, point(px(20.), px(-10.)));
+        assert_eq!(div_size(size(px(2560.), px(1313.)), 2.0), size(px(1280.), px(656.5)));
+    }
 }
