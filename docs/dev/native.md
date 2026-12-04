@@ -581,6 +581,9 @@ into `crates/app/scenarios/` once its bug is fixed.
 What it found: a press outside a track's, clip's or section's name field left the field holding the keys, so Cmd+Z
 after a track drag undid the field's typing, not the drag (fixed: the press keeps the typed name, as the Finder does;
 `a_press_outside_a_track_name_field_keeps_the_name_and_gives_the_keys_back`).
+Then (2026-12-04): a Session View fader, pan or send drag let go outside the view stayed open and the next press's
+release wrote it, after that press's own edit, so Undo took back the wrong one (fixed: the release outside ends it,
+a press cancels a leftover drag; scenarios/session-drag-let-go-outside.test).
 
 ### Workflow scripts
 
