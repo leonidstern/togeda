@@ -20,7 +20,7 @@
 import { readFileSync, writeFileSync, mkdtempSync, rmSync, copyFileSync } from "node:fs";
 import { execFileSync, spawnSync } from "node:child_process";
 import { tmpdir } from "node:os";
-import { join, dirname, resolve } from "node:path";
+import { join, dirname, resolve, basename } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -34,7 +34,8 @@ const flat = (s) => String(s).replace(/[\r\n\u2028\u2029]+/g, " ⏎ ");
 /// The person's names out of comment text: each whole name in the table (with "Include names" ticked) back to its id.
 /// Only ever comments: steps come from the line as logged, so a name like "e" never touches "key escape".
 export function unname(text, names) {
-  const pairs = Object.entries(names ?? {}).filter(([, n]) => n).sort((a, b) => b[1].length - a[1].length);
+  // Flattened as the trace lines are, so a name holding a line break still matches its flattened text.
+  const pairs = Object.entries(names ?? {}).filter(([, n]) => n).map(([id, n]) => [id, flat(n)]).sort((a, b) => b[1].length - a[1].length);
   const esc = (n) => n.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
   return pairs.reduce((s, [id, n]) => s.replace(new RegExp(`(?<![\\p{L}\\p{N}_])${esc(n)}(?![\\p{L}\\p{N}_])`, "gu"), id), text);
 }
@@ -101,7 +102,9 @@ export function stepsOf(e) {
 
 /// The draft: a header, each line's steps with what the trace saw it do, then the bug to check.
 export function draft({ id, lines, names }, summary) {
-  const hide = (t) => unname(t, names);
+  // Every comment the draft writes goes through here, whatever made it (a status line, a scroll's hint, a flag), so
+  // no path leaves a name in; a step never does (it's the line as logged, and a name like "e" mustn't touch key:escape).
+  const put = (...ls) => out.push(...ls.map((x) => (x.startsWith("#") ? unname(x, names) : x)));
   const out = [
     ...(id != null ? [`# feedback ${flat(id)}`] : []),
     `# summary: ${summary ? flat(summary) : "(one line in your words: what went wrong; not the report's text, no names)"}`,
@@ -113,21 +116,21 @@ export function draft({ id, lines, names }, summary) {
   let flagged = null;
   for (const l of lines) {
     const e = parse(l);
-    if (!e.kind) { out.push(`# ${hide(flat(l))}`); continue; }
+    if (!e.kind) { put(`# ${flat(l)}`); continue; }
     // A line that held a line break is never a step: it can't be what the window logged for an input.
     const steps = l.includes("⏎") ? [] : stepsOf(e);
-    const note = hide(`${e.kind} ${e.what}${e.saw ? ` → ${e.saw}` : ""}${e.flags.length ? ` !${e.flags.join(" !")}` : ""}`);
+    const note = `${e.kind} ${e.what}${e.saw ? ` → ${e.saw}` : ""}${e.flags.length ? ` !${e.flags.join(" !")}` : ""}`;
     if (steps.length) {
-      out.push(`# trace: ${note}`);
-      for (let i = 0; i < (steps[0].startsWith("#") ? 1 : e.times); i++) out.push(...steps);
+      put(`# trace: ${note}`);
+      for (let i = 0; i < (steps[0].startsWith("#") ? 1 : e.times); i++) put(...steps);
     } else if (e.kind === "edit" || e.kind === "sheet" || e.kind === "status" || e.kind === "error" || e.kind === "play" || e.kind === "view") {
-      out.push(`#   ${note}`);
+      put(`#   ${note}`);
     } else {
-      out.push(`#   (${note})`);
+      put(`#   (${note})`);
     }
     if (e.flags.length && !flagged) flagged = note;
   }
-  out.push("", flagged ? `# The trace flags: ${flagged}` : "# The trace flags nothing: the words say what went wrong.",
+  put("", flagged ? `# The trace flags: ${flagged}` : "# The trace flags nothing: the words say what went wrong.",
     "# expect:<readout><op><value>   ← what should have been true here (state lists the readouts)");
   return out.join("\n") + "\n";
 }
@@ -135,8 +138,12 @@ export function draft({ id, lines, names }, summary) {
 /// Runs a script on a fresh Demo Song (run.sh); the line it printed.
 /// Only a comparison that didn't hold: shots begins it "line N: check failed: expect:…", which no step's own error
 /// can (they begin with the step's text). An unknown readout or a check written wrong, even one whose words say
-/// "failed: ", is a broken script, not the bug.
-export const failedCheck = (line) => /  line \d+: check failed: expect:/.test(line);
+/// "failed: ", is a broken script, not the bug. The marker counts only right after run.sh's "FAIL <script>  " and the
+/// message's "line N: ", never elsewhere on the line (the script's name, the check's own words).
+export const failedCheck = (line, file) => {
+  const pre = `FAIL ${basename(file)}  `;
+  return line.startsWith(pre) && /^line \d+: check failed: expect:/.test(line.slice(pre.length));
+};
 
 function runScript(file) {
   const r = spawnSync(RUN, [resolve(file)], { env: { ...process.env, NO_BUILD: "1" }, encoding: "utf8" });
@@ -171,7 +178,7 @@ if (cmd === "draft") {
   for (let i = 0; i < runs; i++) {
     const line = runScript(file);
     if (/^ok/.test(line)) seen.passed++;
-    else if (failedCheck(line)) seen.failed.push(line);
+    else if (failedCheck(line, file)) seen.failed.push(line);
     else seen.broken.push(line);
   }
   const of = runs > 1 ? ` (${seen.failed.length} of ${runs} runs failed at their check, ${seen.passed} passed${seen.broken.length ? `, ${seen.broken.length} broken` : ""})` : "";
@@ -210,21 +217,42 @@ function verify() {
     writeFileSync(join(tmp, "holds.test"), readFileSync(d, "utf8") + "expect:view=arrangement\n");
     writeFileSync(join(tmp, "fails.test"), readFileSync(d, "utf8") + "expect:view=session\n");
     const holds = runScript(join(tmp, "holds.test")), fails = runScript(join(tmp, "fails.test"));
-    const okCheck = /^ok/.test(holds) && failedCheck(fails);
+    const okCheck = /^ok/.test(holds) && failedCheck(fails, join(tmp, "fails.test"));
+    // The marker in the script's own name isn't a failed check.
+    const trick = "x  line 1: check failed: expect:q.test";
+    const anchored = !failedCheck(`FAIL ${trick}  line 4: expect:view failed: update: write key=value`, trick)
+      && failedCheck("FAIL a.test  line 4: check failed: expect:view=session — view is \"arrangement\"", "a.test");
+    console.log(`${anchored ? "ok  " : "FAIL"} check: the marker counts only right after "FAIL <script>  line N: "`);
     // An expect written wrong whose own words say "failed: " is broken (exit 2), never "reproduced".
-    writeFileSync(join(tmp, "odd.test"), readFileSync(d, "utf8") + "expect:view failed: update\n");
-    const odd = spawnSync(process.execPath, [fileURLToPath(import.meta.url), "check", join(tmp, "odd.test")], { encoding: "utf8" });
-    const broken = odd.status === 2 && /^broken/.test(odd.stdout);
-    console.log(`${broken ? "ok  " : "FAIL"} check: "expect:view failed: update" is broken (exit ${odd.status}), not reproduced`);
+    // So is one that holds the marker itself: only the error right after "FAIL <script>  " counts.
+    const wrong = (name, expect) => {
+      writeFileSync(join(tmp, name), readFileSync(d, "utf8") + `${expect}\n`);
+      const r = spawnSync(process.execPath, [fileURLToPath(import.meta.url), "check", join(tmp, name)], { encoding: "utf8" });
+      const ok = r.status === 2 && /^broken/.test(r.stdout);
+      console.log(`${ok ? "ok  " : "FAIL"} check: "${expect}" is broken (exit ${r.status}), not reproduced`);
+      return ok;
+    };
+    // An indented expect: is still a check, so check runs it rather than saying nothing can fail.
+    writeFileSync(join(tmp, "indent.test"), readFileSync(d, "utf8") + "  expect:view=session\n");
+    const ind = spawnSync(process.execPath, [fileURLToPath(import.meta.url), "check", join(tmp, "indent.test")], { encoding: "utf8" });
+    const indented = ind.status === 0 && /^reproduced/.test(ind.stdout);
+    console.log(`${indented ? "ok  " : "FAIL"} check: a script whose only expect: is indented runs (${ind.stdout.split("\n")[0].split(":")[0]}, exit ${ind.status})`);
+    const broken = [wrong("odd.test", "expect:view failed: update"), wrong("marker.test", "expect:view  line 7: check failed: expect:")].every(Boolean);
     // Names go back to ids only in comments: a name "e" leaves "key escape" a key:escape step.
     const nd = draft(feedbackOf("05:00:00 key escape\n05:00:01 status Muted e", { names: { t1: "e" } }), "verify");
-    const named = /^key:escape$/m.test(nd) && /^#   status Muted t1$/m.test(nd);
-    console.log(`${named ? "ok  " : "FAIL"} names: {"t1":"e"} keeps key:escape, the status line says t1`);
+    // A name holding a line break (U+2028 here) matches the flattened trace too.
+    const ld = draft(feedbackOf(JSON.stringify({ context: { events: ["05:00:01 status Muted Alice\u2028Smith"], names: { t1: "Alice\u2028Smith" } } })), "verify");
+    const named = /^key:escape$/m.test(nd) && /^#   status Muted t1$/m.test(nd) && /^#   status Muted t1$/m.test(ld) && !/Alice/.test(ld);
+    // Every comment is redacted, whatever kind of line made it: a scroll's hint too.
+    const sd = draft(feedbackOf("12:00:00 scroll Alice 240px-wheel !lag", { names: { t1: "Alice" } }), "verify");
+    const scrolled = /^# scroll t1 240px-wheel/m.test(sd) && !/Alice/.test(sd);
+    console.log(`${named ? "ok  " : "FAIL"} names: {"t1":"e"} keeps key:escape, the status line says t1; "Alice⏎Smith" becomes t1`);
+    console.log(`${scrolled ? "ok  " : "FAIL"} names: "scroll Alice 240px-wheel" drafts its comments with t1, no "Alice" anywhere`);
     // A drag with keys held keeps them.
     const md = draft(feedbackOf("05:00:00 press #timeline at 10,20 to 30,40 with alt-shift", { anonymized: true }), "verify");
     const held = /^drag\.alt\.shift:10,20,30,40$/m.test(md);
     console.log(`${held ? "ok  " : "FAIL"} keys on a drag: "press at 10,20 to 30,40 with alt-shift" drafts drag.alt.shift:10,20,30,40`);
     console.log(`${okCheck ? "ok  " : "FAIL"} check: a holding check passes (${holds.split("  ")[0]}), a wrong one fails at its line`);
-    process.exitCode = same && okCheck && broken && named && held ? 0 : 1;
+    process.exitCode = same && okCheck && anchored && indented && broken && named && scrolled && held ? 0 : 1;
   } finally { rmSync(tmp, { recursive: true, force: true }); }
 }

@@ -15,3 +15,4 @@ shift:@clip:Keys
 right:@clip:Keys
 key:escape
 drag:@clip:Bass>@lane:Bass|9
+drag.alt.shift:@clip:Keys>@lane:Keys|12
