@@ -439,7 +439,9 @@ impl Lanes {
     pub fn header_down(&mut self, env: &Env, doc: &Entity<Doc>, x: f32, y: f32, cx: &mut Context<Self>) -> bool {
         if !self.show { return false; }
         if let Some((top, h)) = env.main {
-            if let Some(node) = ops::main_node(env.song) {
+            // A project whose Main has no node yet (no fader moved) still opens the chooser, for Song Tempo.
+            {
+                let node = ops::main_key(env.song);
                 let (ay, auto_h, n) = (y - env.ruler_h, env.geo.rows.auto_h(), self.own_of(node).len());
                 if ay >= top && ay < top + h + n as f32 * auto_h {
                     if ay < top + h {

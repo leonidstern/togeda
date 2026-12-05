@@ -71,8 +71,9 @@ pub fn options(song: &Song, node: &str) -> Vec<(String, String)> {
     let mut out = vec![("vol".to_string(), "Volume".to_string())];
     // Main's Song Tempo (Leo 2026-12-04, tempo on Main as Live): the project's tempo map, drawn and edited by the
     // timeline (timeline_tempo.rs), not an automation lane.
-    if main_node(song) == Some(node) { out.push((crate::tempo_track::LANE.to_string(), "Song Tempo".to_string())); }
-    if main_node(song) != Some(node) { out.push(("pan".to_string(), "Pan".to_string())); }
+    let main = main_key(song) == node;
+    if main { out.push((crate::tempo_track::LANE.to_string(), "Song Tempo".to_string())); }
+    if !main { out.push(("pan".to_string(), "Pan".to_string())); }
     let Some(t) = node_track(song, node) else { return out };
     let label = |slot: &project::types::FxSlot, param: &str| format!("{} {}", slot.name, param);
     for f in &t.fx {

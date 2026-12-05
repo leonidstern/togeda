@@ -596,3 +596,16 @@ fn a_double_click_on_mains_song_tempo_lane_adds_a_tempo_change(cx: &mut TestAppC
     // It's the song's map that changed, saved in the project (undo takes it back in one step).
     assert_eq!(d.read_with(cx, |d, _| d.song.tempo.as_ref().unwrap().points.len()), after.len());
 }
+
+#[gpui::test]
+fn mains_lane_chooser_lists_song_tempo_even_before_main_has_a_node(cx: &mut TestAppContext) {
+    // A new project's Main gets its node only when its fader first moves; its chooser still offers Song Tempo.
+    let (_, t, _, cx, _dir) = open_shell(cx);
+    t.read_with(cx, |t, cx| {
+        let song = &t.doc.as_ref().unwrap().read(cx).song;
+        assert!(crate::lanes::ops::main_node(song).is_none());
+        let opts = crate::lanes::ops::options(song, crate::lanes::ops::main_key(song));
+        assert!(opts.iter().any(|(k, l)| k == crate::tempo_track::LANE && l == "Song Tempo"), "{opts:?}");
+        assert!(!opts.iter().any(|(k, _)| k == "pan"), "Main has no Pan lane");
+    });
+}
