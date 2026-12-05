@@ -98,6 +98,18 @@ pub fn text_number_after(text: &str, dy_up: f32, fine: bool) -> Option<String> {
     Some(format!("{v:.shown$}{rest}"))
 }
 
+/// A field's number after `n` arrow steps (a picked value, option 5): its last place a step, Shift ten.
+pub fn text_number_stepped(text: &str, n: i64, shift: bool) -> Option<String> {
+    let t = text.trim();
+    let end = t.char_indices().find(|&(j, c)| !(c.is_ascii_digit() || c == '.' || (j == 0 && (c == '-' || c == '+')))).map_or(t.len(), |(j, _)| j);
+    let (num, rest) = t.split_at(end);
+    let v0: f64 = num.parse().ok()?;
+    let places = num.split_once('.').map_or(0, |(_, d)| d.len());
+    let step = 10f64.powi(-(places as i32));
+    let v = number_stepped(v0, n, shift, step, step * 10.0, f64::MIN, f64::MAX);
+    Some(format!("{v:.places$}{rest}"))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -112,6 +124,8 @@ mod tests {
         assert_eq!(text_number_after("250", 8.0, false).as_deref(), Some("252"));
         assert_eq!(text_number_after("-3.5 dB", -4.0, false).as_deref(), Some("-3.6 dB"));
         assert_eq!(text_number_after("10", 4.0, true).as_deref(), Some("10.1"), "Shift: a tenth, one more place");
+        assert_eq!(text_number_stepped("-3.5 dB", 2, false).as_deref(), Some("-3.3 dB"), "arrows: the last place a step");
+        assert_eq!(text_number_stepped("250", -1, true).as_deref(), Some("240"), "Shift: ten steps");
         assert_eq!(text_number_after("Bass", 4.0, false), None);
     }
 

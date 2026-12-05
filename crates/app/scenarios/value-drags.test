@@ -49,3 +49,28 @@ expect:pointer_hidden=no
 expect:undo_held=no
 do:Undo
 expect:selected_clip_starts=16.00
+# Esc in the middle of a value drag: the value from before it, the pointer back, no Undo step left open (CodeRabbit
+# on #737).
+hold:@Clip Start>+0,-16
+expect:selected_clip_starts=16.50
+key:escape
+up:@Clip Start
+expect:selected_clip_starts=16.00
+expect:pointer_hidden=no
+expect:undo_held=no
+hold:@Tempo>+0,-40
+expect:toolbar=1.3.1 142.02 7/8 | 1.1.1 2.0.0
+key:escape
+up:@Tempo
+expect:toolbar=1.3.1 132.02 7/8 | 1.1.1 2.0.0
+expect:pointer_hidden=no
+expect:undo_held=no
+# A click picks a Clip View field too: ↑ steps the part under the click, Esc gives the arrows back.
+keep:selected_clip_starts
+click:@Clip Start
+key:up
+changed:selected_clip_starts
+key:escape
+keep:selected_clip_starts
+key:up
+same:selected_clip_starts
