@@ -184,6 +184,31 @@ impl Doc {
     }
     pub fn hold_keys(&mut self) { if self.preview.is_none() && !self.read_only { self.edit.ed.hold(); } }
     pub fn let_go(&mut self) { self.edit.ed.release(); }
+    /// A step of a held tempo drag, shown and heard before it is written (rec 7, Leo 2026-12-05): the song as read,
+    /// with only its tempo at `at` set to `bpm` (as `Editor::set_tempo` would: the change in force there, else the
+    /// project's tempo). Nothing is written and nothing saved; the let-go writes the value once (one Undo step) and
+    /// `changed` reads the song back. False when a tempo change would move more than the map (Time tracks, spotted
+    /// clips…), or a version is shown: the caller writes each step as before.
+    pub fn preview_tempo(&mut self, bpm: f64, at: f64, cx: &mut Context<Self>) -> bool {
+        if self.preview.is_some() || self.read_only || project::edit::moves_with_tempo(&self.song) { return false; }
+        let Some(m) = self.song.tempo.clone() else { return false };
+        let next = bpm.clamp(project::tempo::MIN_BPM, project::tempo::MAX_BPM);
+        let mut s = (*self.song).clone();
+        let mut pts = m.points.clone();
+        match pts.iter_mut().filter(|x| x.tick <= at).last() {
+            Some(p) => {
+                // Stored with hundredths (`edit_tempo`).
+                p.bpm = project::util::js_round(next * 100.0) / 100.0;
+                for q in s.tempo_points.iter_mut().filter(|q| q.id == p.id) { q.bpm = p.bpm; }
+            }
+            None => s.bpm = next,
+        }
+        s.tempo = Some(project::tempo::TempoMap::new(s.bpm, &pts, m.rate, m.sig0, &m.sigs));
+        self.song = Rc::new(s);
+        cx.emit(DocEvent::Changed);
+        cx.notify();
+        true
+    }
     /// Esc mid-drag (or the window let go of): the drag's held step closes and, if it wrote anything, is undone, out
     /// of Redo's reach. True when something was taken back.
     pub fn cancel_held(&mut self, cx: &mut Context<Self>) -> bool {
