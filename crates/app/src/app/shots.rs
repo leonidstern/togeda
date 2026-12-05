@@ -41,6 +41,8 @@ pub struct Shooter {
     /// Values a `keep:` step noted, for `same:` and `changed:`.
     kept: std::collections::HashMap<String, String>,
     kept_song: Vec<String>,  // the song as `keep:song_sig` saw it (JSON lines), for what `same:song_sig` names
+    /// The feedback trace's events before this window opened: `trace:` writes only the ones after.
+    trace_from: usize,
     /// `flicker:<step>`: every frame drawn while the step's work runs (a frame after each task, as the app draws on
     /// the next vsync while work goes on), as what each 24 pt tile of the window shows; None when not watching.
     watch: Option<Vec<std::collections::HashMap<u32, u64>>>,
@@ -90,12 +92,15 @@ impl Shooter {
             kit::init(cx);
             crate::info::Info::init(cx);
             commands::init(cx);
+            // Keys go into the feedback trace as a person's would (`trace:`).
+            super::trace_hooks::watch_keys(cx);
             proj_shell::make_project(proj_shell::ProjectIn { data, doc, shared }, window, cx)
         })?;
+        let trace_from = editor_core::trace::global().lock().map_or(0, |t| t.events().len());
         // The offscreen window's own scale, so its picture keeps the window's pixels (2x times the zoom).
         if z != 1.0 { cx.simulate_window_scale_factor_change(win.into(), 2.0 * z); }
         cx.run_until_parked();
-        Ok(Self { cx, zoom: z, win: win.into(), shell: win, frame: Vec::new(), quiet: false, kept: Default::default(), kept_song: vec![], watch: None, pointer: (-1000.0, -1000.0), watch_ms: 0.0, watch_max: 0.0, step_ms: 0.0 })
+        Ok(Self { cx, zoom: z, win: win.into(), shell: win, frame: Vec::new(), quiet: false, kept: Default::default(), kept_song: vec![], trace_from, watch: None, pointer: (-1000.0, -1000.0), watch_ms: 0.0, watch_max: 0.0, step_ms: 0.0 })
     }
 
     /// Keystrokes as GPUI writes them, space-separated: "cmd-e", "tab", "cmd-shift-z".
@@ -798,7 +803,19 @@ impl Shooter {
             }
             "expect" => self.expect(v)?,
             "pick" => self.pick(v)?,
-            _ => anyhow::bail!("step {step}: kinds are key, do, targets, click, right, shift, cmd, alt, dbl, drag, hold, up, move, scroll, type, wait, settle, reopen, update, shot, expect, keep, same, changed, pick (and state, frame)"),
+            // The feedback trace since the window opened, as Send Feedback's lines say it (names kept): <out>/<name>.txt.
+            "trace" => {
+                anyhow::ensure!(!v.is_empty() && !v.contains(['/', '\\']) && v != "." && v != "..", "trace:{v}: use a plain name");
+                self.cx.run_until_parked();
+                let lines = {
+                    let t = editor_core::trace::global().lock().map_err(|_| anyhow::anyhow!("trace: the trace is locked"))?;
+                    let evs = &t.events()[self.trace_from.min(t.events().len())..];
+                    editor_core::trace::compact(evs, &editor_core::trace::flags_of(evs), usize::MAX, editor_core::trace::tz_minutes(), &|s: &str| s.to_string())
+                };
+                std::fs::create_dir_all(out)?;
+                std::fs::write(out.join(format!("{v}.txt")), lines.join("\n") + "\n")?;
+            }
+            _ => anyhow::bail!("step {step}: kinds are key, do, targets, click, right, shift, cmd, alt, dbl, drag, hold, up, move, scroll, type, wait, settle, reopen, update, shot, expect, keep, same, changed, pick, trace (and state, frame)"),
         }
         Ok(false)
     }
