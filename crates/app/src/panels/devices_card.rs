@@ -322,7 +322,8 @@ impl DevicePanel {
         let looked = !gear && !s.kit && !configuring;
         let units = looks::body_units(self.room.borrow().get(&s.key).copied().unwrap_or(0.0));
         let mut cl = looked.then(|| self.card_look_h(t, s, &all, running, units, cx));
-        let metered = running && !s.kit;
+        // The meters stand in the chain between the cards (chain_meter), so the card keeps no room for them.
+        let metered = false;
         // A name longer than a two-unit title bar holds keeps the card three units wide (names wrap between words).
         // A user device is three units at least: its version line, Change with Claude and what its outputs move.
         // Auto's columns stretch to that width.
@@ -469,14 +470,7 @@ impl DevicePanel {
             crate::info::tip(div().id(SharedString::from(format!("fx-notes-{}", s.key))), if held.is_empty() { "Notes: a dot lights for each note it plays".to_string() } else { format!("Notes: {} now", held.len()) })
                 .role(gpui::Role::Image).aria_label("Notes now").flex_none().flex().child(col)
         });
-        let metered = metered && !midi_dev;
-        let inner = div().relative().flex().flex_1().min_h_0().child(measure).child(body).children(dots)
-            .when(metered, |d| d.child(div().id(SharedString::from(format!("fx-meters-{}", s.key))).w(px(METER_W)).flex_none().flex().gap(px(theme::LINE_W)).py(theme::sp(1.5)).pr(theme::sp(0.5))
-                .role(gpui::Role::Image).aria_label(if inst { "Level out" } else { "Levels in and out" })
-                .when(s.bypass, |d| d.opacity(theme::O_DISABLED)) // an Off card's meters dim with its body
-                // An instrument's notes have no input level: one bar, the output (pick 13).
-                .when(inst, |d| d.justify_end())
-                .when(!inst, |d| d.child(self.meter_bar(&t.id, &s.key, true, cx))).child(self.meter_bar(&t.id, &s.key, false, cx))));
+        let inner = div().relative().flex().flex_1().min_h_0().child(measure).child(body).children(dots);
         // The keyboard strip (pick 13): the notes held now in the track's color, at the body's foot.
         // A big synth's keyboard is its Macros tab's display (pick 14), so its foot keeps none.
         let synth = cl.as_ref().is_some_and(|c| c.r.pages.iter().flat_map(|p| &p.slots).any(|p| p.picture.as_deref() == Some("keys")));
@@ -618,6 +612,18 @@ impl DevicePanel {
         div().flex().flex_wrap().w(px(look.cols as f32 * COL_W)).gap_y(theme::sp(1.)).when(short, |d| d.mt(theme::sp(1.))).children(cells).into_any_element()
     }
 
+    /// Whether a slot gets meters in the chain: a running plug-in, not a kit's pads or a MIDI device (notes, no level).
+    pub(super) fn metered(&mut self, t: &Track, s: &FxSlot, cx: &gpui::App) -> bool {
+        !s.kit && self.slot_running(&t.id, &s.key, cx) && self.device_kind(s, cx).as_deref() != Some("midi")
+    }
+    /// A meter in the chain between two cards: `key`'s input (`input`) or output, one bar as tall as the cards.
+    pub(super) fn chain_meter(&self, track: &str, key: &str, input: bool, cx: &gpui::App) -> gpui::AnyElement {
+        let name = format!("fx-meter-{}-{}", if input { "in" } else { "out" }, key);
+        div().id(SharedString::from(name.clone())).debug_selector(move || name.clone())
+            .flex_none().flex().justify_center().w(px(METER_W)).py(theme::sp(1.5))
+            .role(gpui::Role::Image).aria_label(if input { "Level in" } else { "Level out" })
+            .child(self.meter_bar(track, key, input, cx)).into_any_element()
+    }
     /// One meter bar (in or out): the page's dark while nothing comes, green to −10 dB, amber to 0, red over.
     fn meter_bar(&self, track: &str, key: &str, input: bool, cx: &gpui::App) -> impl IntoElement {
         let db = self.level_of(track, key, input, cx);

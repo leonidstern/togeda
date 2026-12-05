@@ -25,7 +25,8 @@ pub(super) const CHROME_W: f32 = 86.0; // ds-ok: AppKit window buttons
 /// Settings says (zoom or minimize). A press moves it only once the pointer moves, so buttons on it still click.
 pub(super) fn title_bar(d: gpui::Stateful<gpui::Div>, pressed: &Rc<Cell<bool>>) -> gpui::Stateful<gpui::Div> {
     let (down, up, moved) = (pressed.clone(), pressed.clone(), pressed.clone());
-    d.on_mouse_down(MouseButton::Left, move |_, _, _| down.set(true))
+    // A press a control took for itself (a value's drag, `prevent_default`) never moves the window.
+    d.on_mouse_down(MouseButton::Left, move |_, window, _| if !window.default_prevented() { down.set(true) })
         .on_mouse_up(MouseButton::Left, move |_, _, _| up.set(false))
         .on_mouse_move(move |_, window, _| if moved.replace(false) { window.start_window_move() })
         .on_click(|ev, window, _| if ev.click_count() == 2 { window.titlebar_double_click() })
@@ -43,6 +44,8 @@ impl gpui::Global for SettingsWindow {}
 
 /// The window: the timeline alone for a made-up project, else the panels around it.
 pub(super) struct Shell {
+    /// The window was in front at the last frame (going behind ends any drag: its let-go may never come).
+    was_active: bool,
     timeline: Entity<Timeline>,
     panels: Option<(Entity<BrowserPanel>, Entity<DevicePanel>, Entity<SidePanel>)>,
     /// The plug-in picker a header's "+" or Swap… opens, over everything.
@@ -285,7 +288,7 @@ impl Shell {
         // The side panel opens on the tab it was closed on.
         if let (Some(tab), Some((_, _, side))) = (side_open, &panels) { side.update(cx, |s, cx| s.show(tab, cx)); }
         let plugin_pop = panels.as_ref().map(|p| { let d = p.1.clone(); cx.new(|cx| crate::panels::devices::PluginPop::new(d, cx)) });
-        let shell = Shell { plugin_pop, focus_back: None, toolbar, browser_open, side_open, timeline, panels, doc, mix, session: None, in_session: false, roll, clip_view, point_view, detail, info, audio: None, sheet: None, export_cancel: None, editor_pic: None, share_behind: None, review_behind: None, opened: std::time::Instant::now(), loader_done: false, warm: 0, loader_wait: Default::default(), missing_closed: false, missing_list: false, conform_ask, win: None, behind: false, detail_grab: None, detail_drawn: 0.0, sheet_focus: cx.focus_handle(), sheet_new: false };
+        let shell = Shell { was_active: false, plugin_pop, focus_back: None, toolbar, browser_open, side_open, timeline, panels, doc, mix, session: None, in_session: false, roll, clip_view, point_view, detail, info, audio: None, sheet: None, export_cancel: None, editor_pic: None, share_behind: None, review_behind: None, opened: std::time::Instant::now(), loader_done: false, warm: 0, loader_wait: Default::default(), missing_closed: false, missing_list: false, conform_ask, win: None, behind: false, detail_grab: None, detail_drawn: 0.0, sheet_focus: cx.focus_handle(), sheet_new: false };
         Self::watch_qwerty(cx);
         shell.claim_sign_in(cx);
         shell
@@ -1122,6 +1125,15 @@ impl Shell {
     }
 }
 
+/// The window closing mid-drag: a value drag's hidden pointer comes back (CodeRabbit on #737).
+impl Drop for Shell {
+    fn drop(&mut self) {
+        // Only the drags of this window's own views (another window's drag keeps its pointer hidden).
+        crate::kit::value::release_pointer_of(self.timeline.entity_id().as_u64());
+        if let Some(r) = &self.roll { crate::kit::value::release_pointer_of(r.entity_id().as_u64()); }
+    }
+}
+
 impl Render for Shell {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         if self.focus_back.is_none() {
@@ -1143,8 +1155,16 @@ impl Render for Shell {
         crate::kit::focus::clear_default(window);
         // A knob's held arrow whose key-up went to another app still ends its Undo step.
         // (Not a Warp press still finding its clips' tempos: that step closes when the last is done.)
-        if !window.is_window_active() {
-            if let Some(d) = &self.doc && self.timeline.read(cx).warp_batch.get() == 0 { d.update(cx, |d, _| d.let_go()); }
+        let active = window.is_window_active();
+        if self.was_active && !active {
+            // The window went behind mid-drag (CodeRabbit on #737): its mouse-up goes to another app, so every drag
+            // ends now, as on Esc: its Undo step closed, the pointer back, its press cleared.
+            cx.defer_in(window, |_, window, cx| { crate::drags::cancel(window, cx); });
+        }
+        self.was_active = active;
+        if !active {
+            // (Nor a toolbar value held by the pointer: its drag's step closes when it lets go.)
+            if let Some(d) = &self.doc && self.timeline.read(cx).warp_batch.get() == 0 && !self.timeline.read(cx).value_held() && !crate::kit::value::pointer_hidden() { d.update(cx, |d, _| d.let_go()); }
             // So do the Computer MIDI Keyboard's held notes.
             self.qwerty_let_go(cx);
         }
@@ -1563,6 +1583,7 @@ impl Shell {
             ("insert_pulses", if tl.insert_pulses(cx) { "yes" } else { "no" }.to_string()),
             ("plays_from", format!("{:.2}", tl.play_from.unwrap_or(tl.stopped_at))), // where Play starts while stopped
             ("zoom", format!("{:.1}", tl.view.ppb)),
+            ("loop", if tl.looped.has() { format!("{} {:.2}-{:.2}", if tl.looped.on { "on" } else { "off" }, tl.looped.s, tl.looped.e) } else { String::new() }),
             // The timeline's scroll: beats from the left edge and pixels from the top.
             ("scroll_x", format!("{:.2}", tl.view.x_beats)),
             ("scroll_y", format!("{:.0}", tl.view.y_px)),
@@ -1591,6 +1612,10 @@ impl Shell {
             // A floating tool open over the timeline: Render with Plug-in, Quantize Audio, Strip Silence.
             ("panel", if tl.process_shown() { "render with plug-in" } else if tl.quant.is_some() { "quantize audio" } else if tl.strip.is_some() { "strip silence" } else if tl.ask.is_some() { "ask" } else if tl.fades.is_some() { "fades" } else { "" }.to_string()),
             ("typing", self.typing_glance(cx)),
+            // The toolbar's values ("1.1.1 120.00 4/4 | 1.1.1 4.0.0") and the one picked for the arrows ("Bpm Whole").
+            ("toolbar", tl.toolbar_glance(cx).0),
+            ("value_picked", tl.toolbar_glance(cx).1),
+            ("pointer_hidden", yes(crate::kit::value::pointer_hidden())),
         ];
         if let Some(doc) = &self.doc {
             let d = doc.read(cx);
@@ -1621,11 +1646,16 @@ impl Shell {
             g.push(("muted_tracks", names(&|t| t.mute)));
             g.push(("hidden_tracks", names(&|t| d.hidden.contains(&t.id)))); // for this person (the Tracks list)
             g.push(("group_tracks", names(&|t| t.group)));
+            // Each group and the tracks right inside it ("Group 1: Bass, Keys"; groups ";"-separated).
+            g.push(("groups", s.tracks.iter().filter(|t| t.group).map(|gr| format!("{}: {}", gr.name, s.tracks.iter().filter(|t| t.parent.as_deref() == Some(gr.id.as_str())).map(|t| t.name.as_str()).collect::<Vec<_>>().join(", "))).collect::<Vec<_>>().join("; ")));
             g.push(("vca_tracks", names(&|t| t.vca)));
             g.push(("mix_groups", s.mix_groups.iter().map(|m| m.name.clone()).collect::<Vec<_>>().join(", ")));
+            // Each track's own clips (not takes) by name and beats, sorted ("Bass 16.00-32.00"): where a cut or trim landed.
+            g.push(("track_clips", { let mut v: Vec<(String, f64, f64)> = s.clips.iter().filter(|c| c.lane.is_none()).map(|c| (track(&c.span.t), c.span.s, c.end_tick)).collect(); v.sort_by(|a, b| a.0.cmp(&b.0).then(a.1.total_cmp(&b.1))); v.iter().map(|(t, a, b)| format!("{t} {:.2}-{:.2}", a / project::PPQ, b / project::PPQ)).collect::<Vec<_>>().join(", ") }));
             g.push(("sections", s.sections.iter().map(|x| format!("{}@{:.2}", x.name, x.start / project::PPQ)).collect::<Vec<_>>().join(", ")));
             g.push(("bpm", format!("{}", s.bpm)));
             g.push(("selected_clip_starts", sel.iter().map(|c| format!("{:.2}", c.span.s / project::PPQ)).collect::<Vec<_>>().join(", ")));
+            g.push(("selected_clip_lengths", sel.iter().map(|c| crate::clipprops::texts(&s, c, crate::clipprops::frames_of(&s, c)).length).collect::<Vec<_>>().join(", ")));
             g.push(("selected_clip_tracks", sel.iter().map(|c| track(&c.span.t)).collect::<Vec<_>>().join(", ")));
             g.push(("selected_clip_gains", sel.iter().map(|c| format!("{}", c.gain_db)).collect::<Vec<_>>().join(", ")));
             g.push(("selected_clip_fades", sel.iter().filter(|c| c.fades.is_some()).count().to_string()));

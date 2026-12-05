@@ -75,6 +75,9 @@ pub struct ClipPanel {
     bar: Option<Entity<super::detail::DetailBar>>,
     /// The row's right-click menu (Set Start / End to Playhead), where it was opened.
     menu: Option<(f32, f32)>,
+    /// Each selected clip's gain when a run of Gain steps began (a drag, or a pick's arrows): every step puts each at its
+    /// own start plus the run's whole change, clamped, so a clip held at the limit keeps its offset (CodeRabbit on #737).
+    gain_from: Option<std::collections::HashMap<String, f64>>,
     _subs: Vec<Subscription>,
 }
 
@@ -89,21 +92,39 @@ impl Task {
 impl ClipPanel {
     pub fn new(doc: Entity<Doc>, mix: Entity<Mix>, cx: &mut Context<Self>) -> Self {
         let mut subs = vec![cx.observe(&doc, |_, _, cx| cx.notify())];
-        let fields: Vec<_> = ALL.iter().map(|&f| (f, cx.new(|cx| TextField::number(cx).light().sm()))).collect();
+        // A drag on a field is one Undo step (values drag as in Live, Leo 2026-12-05 option 3).
+        let fields: Vec<_> = ALL.iter().map(|&f| {
+            (f, cx.new(|cx| {
+                let mut t = TextField::number(cx).light().sm();
+                t.length = f == F::Length;
+                // Option-click: 0 dB, no transpose.
+                if matches!(f, F::Gain | F::Transpose) { t.default = Some("0".into()); }
+                crate::panels::state::Doc::drag_writes(&doc, &mut t);
+                t
+            }))
+        }).collect();
         for (f, e) in &fields {
             let f = *f;
-            subs.push(cx.subscribe(e, move |this: &mut Self, _, ev: &FieldEvent, cx| match ev {
-                FieldEvent::Submit(s) => { this.apply(f, s.trim(), cx); this.shown = None; cx.notify(); }
+            subs.push(cx.subscribe(e, move |this: &mut Self, field, ev: &FieldEvent, cx| match ev {
+                FieldEvent::Submit(s) => {
+                    // A drag or the arrows on Gain step every selected clip by the same dB from its own gain (CLAUDE.md:
+                    // "gain steps relative"; CodeRabbit on #737); a typed value sets them all.
+                    if f == F::Gain && field.read(cx).stepping() { this.gain_by(s.trim(), cx); } else { this.apply(f, s.trim(), cx); }
+                    this.shown = None;
+                    cx.notify();
+                }
                 FieldEvent::Cancel => { this.shown = None; cx.notify(); }
                 FieldEvent::Changed(_) => {}
             }));
+            // The run of Gain steps ends with the drag or the pick: the next run starts from the gains then.
+            if f == F::Gain { subs.push(cx.observe(e, |this: &mut Self, field, cx| if !field.read(cx).stepping() { this.gain_from = None; })); }
         }
         let wave = cx.new(|cx| super::clip_wave::WavePane::new(doc.clone(), cx));
         subs.push(cx.subscribe(&wave, |this: &mut Self, _, ev: &super::clip_wave::WaveTook, cx| {
             this.set_task(match ev { super::clip_wave::WaveTook::Gain => Task::Gain, super::clip_wave::WaveTook::Warp => Task::Warp }, cx);
         }));
         let task = crate::prefs::get("clipTask").and_then(|v| v.as_str().map(Task::from_code)).unwrap_or(Task::Gain);
-        ClipPanel { doc, mix, clip: None, wave, fields, shown: None, note: None, fx: None, task, bar: None, menu: None, _subs: subs }
+        ClipPanel { doc, mix, clip: None, wave, fields, shown: None, note: None, fx: None, task, bar: None, menu: None, gain_from: None, _subs: subs }
     }
     /// The Detail View's bar: the row draws its ends, and redraws when it changes.
     pub fn set_bar(&mut self, bar: Entity<super::detail::DetailBar>, cx: &mut Context<Self>) {
@@ -222,6 +243,23 @@ impl ClipPanel {
     }
 
     /// A typed value goes in as one Undo step; nothing changes when it can't be read or is the same.
+    /// Gain stepped to `s` on the shown clip: each selected clip moves by the same dB from its own gain.
+    fn gain_by(&mut self, s: &str, cx: &mut Context<Self>) {
+        let (Some(c), Some(db)) = (self.current(cx), cp::parse_num(s)) else { return };
+        if self.gain_from.is_none() {
+            let mut from: std::collections::HashMap<String, f64> = self.group(cx).iter().map(|k| (k.id.clone(), k.gain_db)).collect();
+            from.insert(c.id.clone(), c.gain_db);
+            self.gain_from = Some(from);
+        }
+        let from = self.gain_from.clone().unwrap_or_default();
+        let lead = from.get(&c.id).copied().unwrap_or(c.gain_db);
+        let delta = db.clamp(cp::GAIN_MIN, cp::GAIN_MAX) - lead;
+        self.each("Clip Gain", cx, |c| {
+            let start = from.get(&c.id).copied().unwrap_or(c.gain_db);
+            let to = (((start + delta) * 100.0).round() / 100.0).clamp(cp::GAIN_MIN, cp::GAIN_MAX);  // no float dust
+            (to != c.gain_db).then(|| ClipFields { gain_db: Some(to), ..Default::default() })
+        });
+    }
     fn apply(&mut self, f: F, s: &str, cx: &mut Context<Self>) {
         let Some(c) = self.current(cx) else { return };
         let song = self.doc.read(cx).song.clone();
@@ -251,8 +289,8 @@ impl ClipPanel {
             F::Bpm => if let Some(b) = cp::parse_num(s) { self.seg_bpm(&c, b, cx) },
             F::Transpose => if let Some(st) = cp::parse_num(s) {
                 let st = st.round().clamp(-48.0, 48.0);
-                let mut w = c.warp.clone().unwrap_or_else(warp_off);
-                if st != w.transpose || self.group(cx).len() > 1 { w.transpose = st; self.each_warp("Transpose", cx, move |w| w.transpose = st); }
+                // Only when some clip of the group changes (an Option-click reset is sent even when the shown one is 0).
+                if self.group(cx).iter().any(|k| k.warp.as_ref().map_or(0.0, |w| w.transpose) != st) { self.each_warp("Transpose", cx, move |w| w.transpose = st); }
             },
         }
     }
@@ -362,6 +400,11 @@ impl ClipPanel {
         let song = self.doc.read(cx).song.clone();
         let t = cp::texts(&song, c, cp::frames_of(&song, c));
         let tr = transpose_text(c);
+        // Clip Start reads the picture's timecode when there is one: its drag moves the part under the press, at the
+        // picture's rate, set on every refresh (a new rate can leave the text as it was; CodeRabbit on #737).
+        let tc = editor_core::comment_export::tick_tc(&song, c.span.s).is_some()
+            .then(|| editor_core::picture_edit::picture_rate(&song.picture).fps.round() as u32);
+        if let Some((_, e)) = self.fields.iter().find(|(f, _)| *f == F::Start) { e.update(cx, |x, _| x.tc_fps = tc); }
         if self.shown.as_ref().is_some_and(|(id, x, n, st)| id == &c.id && x == &t && n == &c.name && st == &tr) { return; }
         let first = self.shown.as_ref().is_none_or(|(id, ..)| id != &c.id);
         for (f, e) in self.fields.clone() {
@@ -467,7 +510,8 @@ impl Render for ClipPanel {
         let many = self.group(cx).len();
         let sep = || div().flex_none().w(px(theme::LINE_W)).h(px(theme::H_CTL_XS)).bg(theme::c(theme::FILL_3));
         let slot = |s: &'static str, e: Entity<TextField>, w: f32| div().flex().flex_none().items_center().gap(theme::sp(1.))
-            .child(div().whitespace_nowrap().text_color(theme::c(theme::FG_3)).child(s.to_string())).child(boxed(e, w));
+            .child(div().whitespace_nowrap().text_color(theme::c(theme::FG_3)).child(s.to_string()))
+            .child(crate::targets::mark(div().id(s).w(px(w)).flex_none().child(e), &format!("Clip {s}"), "field"));
         // The clip's half (pick 9): Start and Length, then Warp's state, always in sight (a folded Warp hid it).
         let warp_btn = Push::new("clip-warp", "Warp").small().tone(if warp_on { Tone::Lit } else { Tone::Plain }).disabled(!has_audio)
             .on_click(on(&me, Box::new(move |p, c, cx| {

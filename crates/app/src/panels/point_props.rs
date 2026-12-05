@@ -28,7 +28,8 @@ pub struct PointPanel {
 
 impl PointPanel {
     pub fn new(doc: Entity<Doc>, lanes: Entity<Lanes>, cx: &mut Context<Self>) -> Self {
-        let (time, value) = (cx.new(|cx| TextField::number(cx).light()), cx.new(|cx| TextField::number(cx).light()));
+        let field = |cx: &mut Context<Self>| cx.new(|cx| { let mut t = TextField::number(cx).light(); crate::panels::state::Doc::drag_writes(&doc, &mut t); t });
+        let (time, value) = (field(cx), field(cx));
         let mut subs = vec![cx.observe(&doc, |_, _, cx| cx.notify()), cx.observe(&lanes, |_, _, cx| cx.notify())];
         for (e, is_time) in [(time.clone(), true), (value.clone(), false)] {
             subs.push(cx.subscribe(&e, move |this: &mut Self, _, ev: &FieldEvent, cx| match ev {

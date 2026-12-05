@@ -242,6 +242,12 @@ follow, add one line here in the same PR.
 
 ## UI rules (Leo's taste)
 
+- **Values drag as in Live** (Leo 2026-12-05, "recs" on the number drag options 1-5): a vertical drag on a value
+  changes it, up more, Shift fine, the part under the press alone (BPM or hundredths, signature beats or unit, bar,
+  beat or sixteenth); the pointer hides and comes back where the press was; one Undo step a drag; double-click
+  types, Option-click resets; the wheel changes nothing. A single click picks it (ring), ↑/↓ step it until Esc, a
+  click elsewhere or focus loss. `kit::value` (ValueDrag, follow, ValuePick), `editor_core::value_drag` for the math;
+  number fields get it from TextField (`Doc::drag_writes` for ones that write on Enter).
 - **Design system** (Leo 2026-12-01, "create ds rules and system to stay in it"): the rules are
   docs/dev/design-system.md, for the web app and the native GPUI editor alike. Tokens only (theme.css on the web,
   `crates/app/src/kit/theme.rs` in GPUI, one for one), controls only from the kits, nothing raw in a screen.
@@ -296,6 +302,12 @@ follow, add one line here in the same PR.
   theme"): Paper's page, saturated mid-light clip colors, waveforms and notes 94 % toward black (`track-use` ink), names
   solid (`clip-name` 1). Held to Ableton Live's own light theme numbers (its theme file, measured, not copied): color on
   page, waveform on clip and name on clip at least Live's (theme.rs `paper_live_contrast_reads_at_least_as_strongly_as_live`).
+- UI zoom (Leo 2026-12-04, "build ui zoom in settings as well", "can u do as plugin without fork?"): Settings › General ›
+  Zoom, 50–200 % in Live's steps, prefs `uiZoom` (this Mac; `TOGEDA_ZOOM` first). No GPUI change: app/zoom.rs hands GPUI
+  its own Platform wrapping the Mac's; each window says scale ×z and size ÷z, input positions come in ÷z, so the editor
+  lays out in fewer points and rasterizes sharp. NSMenu positions (kit/menu.rs) and the window buttons (toolbar room
+  CHROME_W/z) are mapped back to real points. Shots: `Shooter::open_zoomed`, scripts `zoom: 150`, checks `w@`/`h@`/`dy@`
+  (screen points), `overlaps`, `fits@` (scenarios/ui-zoom*.test). Zoom.rs's pass-through must follow a GPUI rev bump.
 - Values never change on the scroll wheel (Leo 2026-12-04, "Values never change on the scroll wheel"): the wheel only
   scrolls, over headers' volume and pan, strips, knobs and fields too (scenarios/wheel-values.test).
 - Values are typed on double-click only (Leo 2026-12-04, "typing into a value starts only on double-click"): a single
@@ -1626,6 +1638,10 @@ follow, add one line here in the same PR.
   device turns is in the track's color (`ink_of`). A/B in a wide card's head (narrow: ··· Compare), parameters only,
   kept for the session (`ab_press`); a device's version is one row with Sidechain and Map, Change with Claude… at the foot. Next stages: typing a value (needs the host's
   text-to-value), instruments/MIDI/modulator displays.
+- Plug-in meters stand in the chain between the cards, not inside them (Leo 2026-12-04, "meters should be before and
+  after plugin not inside"): one bar before the first plug-in (its input), one between two (the second's input = the
+  first's output), one after the last (its output); none before an instrument or around a kit or MIDI device
+  (`chain_meter`, `metered`).
 - A card's head gives the name its room first (Leo 2026-12-04, "Ech…" and "No pre…" on 3-unit cards): the name and the
   preset line under it are measured, "Off" always shows, and Swap, then Search, then A|B, then "approx." go to the ···
   menu when they would cut either (`head_extras`); only a head with nothing left to move ends its preset in "…".

@@ -109,7 +109,9 @@ impl Timeline {
         let inner = div()
             .id("picture-window")
             .occlude()
-            .child(crate::targets::cover())
+            // Over everything (it floats, drawn last): the Chat or History under it too (monkey 2026-12-04, a real
+            // project: History's Undo read as overlapping the picture's Set Offset…, Pin and Dock).
+            .child(crate::targets::cover_all())
             .relative()
             .w(px(w))
             .h(px(h))

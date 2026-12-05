@@ -552,3 +552,95 @@ fn a_header_drop_down_closes_on_tab_and_esc_and_gives_the_keys_back(cx: &mut Tes
         assert!(cx.update(|w, _| f.is_focused(w)), "after {key} the timeline has the keys again");
     }
 }
+
+/// The window going behind mid-drag (its mouse-up goes to another app): the drag ends as on Esc, the tempo from before
+/// it, its Undo step closed, the pointer back (CodeRabbit on #737).
+#[gpui::test]
+fn the_window_going_behind_mid_drag_ends_the_drag(cx: &mut TestAppContext) {
+    use super::timeline::timeline_toolbar::Field;
+    use super::timeline::timeline_value_drag::Bit;
+    let (_shell, t, d, cx, _dir) = open_shell(cx);
+    let bpm = |cx: &mut VisualTestContext| t.read_with(cx, |t, cx| t.tb_text(Field::Bpm, cx));
+    let before = bpm(cx);
+    t.update(cx, |t, cx| { t.tb_press(Field::Bpm, Bit::Whole, 100.0, 100.0, cx); t.tb_drag_move(100.0, 60.0, false, cx); });
+    crate::kit::value::scrub_pointer(true);
+    cx.run_until_parked();
+    assert_ne!(bpm(cx), before, "the drag moved the tempo");
+    assert!(d.read_with(cx, |d, _| d.edit.ed.undo.holding()), "one Undo step while it is held");
+    cx.update(|w, _| w.activate_window());
+    _shell.update(cx, |_, cx| cx.notify());
+    cx.run_until_parked();
+    assert!(cx.update(|w, _| w.is_window_active()), "the window in front");
+    cx.deactivate_window();
+    // The next frame sees the window behind.
+    _shell.update(cx, |_, cx| cx.notify());
+    cx.run_until_parked();
+    assert!(t.read_with(cx, |t, _| t.tb.vdrag.is_none()), "the drag ended");
+    assert_eq!(bpm(cx), before, "the tempo from before the drag");
+    assert!(!d.read_with(cx, |d, _| d.edit.ed.undo.holding()), "its Undo step closed");
+    assert!(!crate::kit::value::pointer_hidden(), "the pointer back");
+}
+
+/// The tempo map as words: the opening tempo and signature, every tempo point (ramps marked) and signature change.
+fn map_words(d: &Entity<Doc>, cx: &mut VisualTestContext) -> String {
+    d.read_with(cx, |d, _| d.song.tempo.as_ref().map(|m| format!("{} {:?} {:?} {:?}", m.bpm0, m.sig0, m.points, m.sigs)).unwrap_or_default())
+}
+
+/// A signature drag with a later signature change (CodeRabbit on #737): the change in force at the playhead takes it,
+/// not the opening signature.
+#[gpui::test]
+fn a_signature_drag_changes_the_signature_in_force_at_the_playhead(cx: &mut TestAppContext) {
+    use super::timeline::timeline_toolbar::Field;
+    use super::timeline::timeline_value_drag::Bit;
+    let (_shell, t, d, cx, _dir) = open_shell(cx);
+    d.update(cx, |d, cx| { d.write("Time Signature Change", cx, |e| e.edit_sigs(&[(None, 4.0, 3.0, 4)], &[])); });
+    // The playhead in bar 7 (0-based 6): past the change at bar 5 (0-based 4).
+    let at = d.read_with(cx, |d, _| d.song.tempo.as_ref().unwrap().tick_of_bar(6.0)) / project::PPQ;
+    t.update(cx, |t, cx| { t.relocate(at); t.tb_press(Field::Sig, Bit::Num, 100.0, 100.0, cx); t.tb_drag_move(100.0, 76.0, false, cx); t.tb_drag_up_for_test(cx); });
+    let (sig0, sigs) = d.read_with(cx, |d, _| { let m = d.song.tempo.as_ref().unwrap(); (m.sig0, m.sigs.iter().map(|s| (s.bar, s.n, s.d)).collect::<Vec<_>>()) });
+    assert_eq!(sig0, (4, 4), "the opening signature stays");
+    assert_eq!(sigs.len(), 1, "no new change");
+    assert_eq!((sigs[0].0, sigs[0].2), (4.0, 4), "the change stays on its bar");
+    assert!(sigs[0].1 > 3, "the change in force took the drag: {sigs:?}");
+}
+
+/// A signature drag edits the change it pressed on for the whole drag (CodeRabbit on #737): an earlier step can move bar
+/// lines so that a later change is in force at the playhead, but that change stays as it was.
+#[gpui::test]
+fn a_signature_drag_keeps_the_change_it_started_on(cx: &mut TestAppContext) {
+    use super::timeline::timeline_toolbar::Field;
+    use super::timeline::timeline_value_drag::Bit;
+    let (_shell, t, d, cx, _dir) = open_shell(cx);
+    // 4/4, 3/4 at bar 4 (0-based), 5/4 at bar 8; the playhead at beat 22 is in the 3/4 stretch.
+    d.update(cx, |d, cx| { d.write("Time Signature Change", cx, |e| e.edit_sigs(&[(None, 4.0, 3.0, 4), (None, 8.0, 5.0, 4)], &[])); });
+    let step = editor_core::value_drag::PX_PER_STEP;
+    t.update(cx, |t, cx| {
+        t.relocate(22.0);
+        t.tb_press(Field::Sig, Bit::Num, 100.0, 100.0, cx);
+        // Down a step at a time: at 1/4 the bar lines before the playhead shrink and 5/4 is in force at beat 22.
+        for k in 1..=4 { t.tb_drag_move(100.0, 100.0 + step * k as f32 + 1.0, false, cx); }
+        t.tb_drag_up_for_test(cx);
+    });
+    let sigs = d.read_with(cx, |d, _| d.song.tempo.as_ref().unwrap().sigs.iter().map(|s| (s.bar, s.n, s.d)).collect::<Vec<_>>());
+    assert_eq!(sigs, vec![(4.0, 1, 4), (8.0, 5, 4)], "only the change at bar 4 took the drag");
+}
+
+/// Esc in a tempo drag inside a ramp (CodeRabbit on #737): the drag's step is taken back whole, the ramp exactly as it
+/// was, and Redo doesn't offer the canceled drag.
+#[gpui::test]
+fn esc_in_a_tempo_drag_inside_a_ramp_puts_the_map_back_exactly(cx: &mut TestAppContext) {
+    use super::timeline::timeline_toolbar::Field;
+    use super::timeline::timeline_value_drag::Bit;
+    let (_shell, t, d, cx, _dir) = open_shell(cx);
+    d.update(cx, |d, cx| { d.write("Add Tempo Change", cx, |e| { let _ = e.edit_tempo(&[project::edit::TempoPut { tick: Some(16.0 * project::PPQ), bpm: Some(140.0), ramp: Some(true), ..Default::default() }], &[]); }); });
+    let before = map_words(&d, cx);
+    t.update(cx, |t, cx| { t.relocate(8.0); t.tb_press(Field::Bpm, Bit::Whole, 100.0, 100.0, cx); t.tb_drag_move(100.0, 60.0, false, cx); });
+    cx.run_until_parked();
+    assert_ne!(map_words(&d, cx), before, "the drag moved the tempo");
+    t.update(cx, |t, cx| t.cancel_drags(cx));
+    cx.run_until_parked();
+    assert_eq!(map_words(&d, cx), before, "the map exactly as before");
+    assert!(!d.read_with(cx, |d, _| d.edit.ed.undo.holding()), "no step held");
+    assert!(!d.read_with(cx, |d, _| d.edit.ed.undo.can_redo()), "Redo doesn't offer the canceled drag");
+    assert_eq!(d.read_with(cx, |d, _| d.edit.ed.undo.next(false)), Some("Add Tempo Change".to_string()), "Undo's next is the step before the drag");
+}

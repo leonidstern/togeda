@@ -39,6 +39,7 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new("tab", FocusNext, Some("Sheet")),
         KeyBinding::new("shift-tab", FocusPrev, Some("Sheet")),
     ]);
+    super::value::bind_keys(cx);
 }
 
 /// The ring a control shows while the keyboard is on it: a 1 px accent rim on its edge, drawn as an inset shadow so
