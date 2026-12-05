@@ -506,7 +506,7 @@ overlapping, a control under 10 points either way, from `crate::targets::problem
 expects it empty at the smallest window and a big one). `frame` draws one frame the way the app does
 (views that didn't change are replayed) and keeps its cost: `frame.ms`, `frame.quads`, `frame.paths`, `frame.glyphs`,
 `frame.images`, `frame.shadows`. `expect:` checks one of them: `=` equal, `~` contains, `<` and `>` numbers. A failed
-expect stops with the step and what the window showed. Something new a step can change goes into `glance`.
+expect stops with `check failed: expect:…` and what the window showed. Something new a step can change goes into `glance`.
 
 Saved scripts run with `shots --test a.test [b.test …]`: one step a line, `#` comments, `open:` (a project, found from
 the script's folder first) and `size:` lines first, shots in `<script>.shots/`; a line per script and exit 1 when one
@@ -561,6 +561,23 @@ Tools or Logic user with the controls that start them (target names, a setup whe
 its targets and asks.md; a fresh agent that knows nothing of the layout answers where it would click first (percent of
 the picture), and `score <dir> <answers>` says hit, near (within 16 pt) or miss, with what the point would have pressed.
 `.claude/skills/first-click` runs a round.
+
+### Personas and break-it rounds
+
+`crates/app/scenarios/persona/session.sh` keeps a `--serve` window open between an agent's Bash calls (options 4, 12
+and 14 of the agentic UI testing page): `start [name] [--hostile]`, `step '<step>'` (says "→ nothing changed" for a
+dead press), `look`, `shot`, `save`, `log`, `check`/`score <task>`, `stop`. A step after the editor stopped says so
+with its panic line instead of waiting.
+
+- `persona/tasks.md`: everyday tasks of a Pro Tools or Logic user on the Demo Song (comp, split, repeat, loop, section,
+  group, gain, deltime, midi, dup, mute), each with its ask, done checks, shortest path and what that DAW does;
+  `node persona/score.mjs --verify` runs every shortest path, `score.mjs <task> <log>` scores a session (steps against
+  the shortest, wrong turns, the first wrong one).
+- `.claude/skills/persona`: an agent plays that person cold, thinks aloud and reports hesitations, the first wrong
+  click, wording against Pro Tools/Logic and Nielsen's heuristics plus the UI rules (usability rounds: 3-5 tasks).
+- `.claude/skills/break-it`: an agent goes where bugs live (gestures cut short, Undo across held steps, limits, the
+  hostile project), checks `sane`, `undo_held`, Undo-all against `song_sig` and Esc restores, and shrinks a failure to
+  the shortest failing script.
 
 ### The monkey
 
@@ -673,6 +690,21 @@ itself is checked (`expect:pixel@…`).
 `web/scripts/perf-native.mjs` (part of local-tests' performance stage) builds `mkproject --big 100x50`, then records in
 perf.json: opening the file, one edit (write, read, timeline, save), a tempo change, and the window offscreen (open,
 a frame's work, a frame to pixels).
+
+## Feedback tests
+
+**Feedback becomes a failing test.** Send Feedback's trace says what was pressed and what it changed; `shots` writes
+the same lines for a script (`trace:<name>` step: the events since the window opened, names kept), and a press says
+where it let go when it was a drag ("to x,y") and how it began ("right", "twice", "with shift"). `crates/app/scenarios/
+feedback/feedback-test.mjs draft` turns a feedback item (or its lines) into a `shots --test` draft on the Demo Song,
+each input line a step and the rest as comments; an agent finishes it (names over points, the check of what should
+have happened), and `check` says whether a check's comparison fails (`--runs N` for a bug that comes and goes; an unknown readout is a
+broken script, exit 2). A comparison that didn't hold is the one error shots begins `check failed: expect:…` (every other
+begins with its step's text), so no expect line can pass for one. `check` runs only scripts that open the fresh Demo Song.
+Drafts keep only the item's id and a one-line summary, never the report's words or names: names go back to ids in
+comments only, and raw lines need `--names names.json` or `--anonymized`. Pending
+ones wait in scenarios/feedback/ (not run); the fix's PR moves its test to scenarios/. `--verify` drafts sample.test's
+own trace and replays it to the same input lines. The feedback-test skill runs it.
 
 ## Component lab
 

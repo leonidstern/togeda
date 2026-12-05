@@ -1,0 +1,11 @@
+# Copy to Main copies the take the range is on: a range on the third take lane, bars 9 to 5, then Option+Shift+Up puts
+# Take 3 on bars 5 to 9. It came out Take 1 or Take 2 as often: the Demo Song's takes showed in the order of their
+# random ids (each new project its own), so the third row was any take. Found by the persona comp task (#739).
+open: Demo Song
+size: 1440x900
+click:@track:Vocals
+do:ShowTakes
+drag:@take:Vocals/3|9>@take:Vocals/3|5
+key:shift-alt-up
+expect:last_step=Copy to Main
+expect:comps~16.00-32.00 Take 3

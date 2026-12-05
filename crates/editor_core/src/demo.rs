@@ -219,6 +219,8 @@ mod tests {
         assert_eq!(song.sections.len(), 5);
         let vox = song.tracks.iter().find(|t| t.name == "Vocals").unwrap();
         assert_eq!(vox.lanes.len(), 3);
+        // The takes in their own order, whatever their ids (each lane counts its place).
+        assert_eq!(vox.lanes.iter().map(|l| (l.name.as_str(), l.n)).collect::<Vec<_>>(), [("Take 1", 0.0), ("Take 2", 1.0), ("Take 3", 2.0)]);
         assert_eq!(vox.comps.len(), 3);
         // The takes on their lanes and every stem in Audio Files.
         assert_eq!(song.clips.iter().filter(|c| c.lane.is_some()).count(), 3);
