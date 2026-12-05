@@ -98,7 +98,19 @@ pub fn tc_part_after(text: &str, i: usize, n: i64, fps: u32) -> Option<String> {
     let total = (((p[0] * 60 + p[1]) * 60 + p[2]) * fps + p[3] + n * unit).max(0);
     let (h, rest) = (total / (3600 * fps), total % (3600 * fps));
     let (m, rest) = (rest / (60 * fps), rest % (60 * fps));
-    let (sec, f) = (rest / fps, rest % fps);
+    let (sec, mut f) = (rest / fps, rest % fps);
+    // Drop frame (29.97 or 59.94 with ";"): frames step through the real frames (59;29 + 1 is 1:00;02, the labels
+    // ;00 and ;01 skipped every minute but each tenth; CodeRabbit on #737); a bigger part steps its label and moves
+    // off a skipped one.
+    let drop = fps / 30 * 2;
+    if seps[2].1 == ';' && (fps == 30 || fps == 60) {
+        let r = project::timecode::Rate { fps: fps as f64 * 1000.0 / 1001.0, df: true };
+        if k == 3 {
+            let f0 = project::timecode::tc_to_frames(t, r)?;
+            return Some(project::timecode::frames_to_tc((f0 + n as f64).max(0.0), r));
+        }
+        if sec == 0 && f < drop && m % 10 != 0 { f = drop; }
+    }
     Some(format!("{h:02}:{m:02}:{sec:02}{}{f:02}", seps[2].1))
 }
 
@@ -151,6 +163,41 @@ mod tests {
         assert_eq!(tc_part_after("00:00:00:05", 7, -3, 30).as_deref(), Some("00:00:00:00"), "never before zero");
         assert_eq!(tc_part_after("00:59:59;29", 10, 1, 30).as_deref(), Some("01:00:00;00"), "drop-frame keeps its ;");
         assert_eq!(tc_part_after("17.2.3", 0, 1, 25), None, "bars are not timecode");
+    }
+    /// Drop frame steps real frames: across a minute the labels ;00 and ;01 (;00-;03 at 59.94) are skipped, but not on
+    /// each tenth minute; every result reads back (CodeRabbit on #737).
+    #[test]
+    fn a_drop_frame_timecode_steps_through_real_frames() {
+        let at = |t: &str, n: i64, fps: u32| tc_part_after(t, 10, n, fps);
+        // 29.97 DF
+        assert_eq!(at("00:00:59;29", 1, 30).as_deref(), Some("00:01:00;02"), "a minute boundary skips ;00 and ;01");
+        assert_eq!(at("00:01:00;02", -1, 30).as_deref(), Some("00:00:59;29"), "and back");
+        assert_eq!(at("00:09:59;29", 1, 30).as_deref(), Some("00:10:00;00"), "the tenth minute keeps ;00");
+        assert_eq!(at("00:10:00;00", -1, 30).as_deref(), Some("00:09:59;29"));
+        assert_eq!(at("00:10:59;29", 1, 30).as_deref(), Some("00:11:00;02"));
+        assert_eq!(at("00:19:59;29", 1, 30).as_deref(), Some("00:20:00;00"));
+        assert_eq!(at("00:00:59;28", 3, 30).as_deref(), Some("00:01:00;03"), "several frames at once");
+        // 59.94 DF: four labels a minute
+        assert_eq!(at("00:00:59;59", 1, 60).as_deref(), Some("00:01:00;04"));
+        assert_eq!(at("00:01:00;04", -1, 60).as_deref(), Some("00:00:59;59"));
+        assert_eq!(at("00:29:59;59", 1, 60).as_deref(), Some("00:30:00;00"), "the tenth minute keeps ;00");
+        assert_eq!(at("00:30:59;59", 1, 60).as_deref(), Some("00:31:00;04"));
+        // A bigger part lands off a skipped label; non-drop is unchanged.
+        assert_eq!(tc_part_after("00:00:59;00", 7, 1, 30).as_deref(), Some("00:01:00;02"), "a second up to a skipped label");
+        assert_eq!(tc_part_after("00:00:00;01", 4, 1, 30).as_deref(), Some("00:01:00;02"), "a minute up to a skipped label");
+        assert_eq!(tc_part_after("00:09:00;01", 4, 1, 30).as_deref(), Some("00:10:00;01"), "the tenth minute keeps it");
+        assert_eq!(at("00:00:59:29", 1, 30).as_deref(), Some("00:01:00:00"), "non-drop counts every label");
+        // Every step from every frame of a stretch round each kind of minute reads back.
+        for fps in [30u32, 60] {
+            let r = project::timecode::Rate { fps: fps as f64 * 1000.0 / 1001.0, df: true };
+            for start in [0.0, 17_000.0, 35_960.0] {
+                for k in 0..(fps as i64 * 130) {
+                    let t = project::timecode::frames_to_tc(start + k as f64, r);
+                    let up = at(&t, 1, fps).unwrap();
+                    assert_eq!(project::timecode::tc_to_frames(&up, r), Some(start + k as f64 + 1.0), "{t} + 1 = {up}");
+                }
+            }
+        }
     }
     use super::*;
 
