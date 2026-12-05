@@ -54,8 +54,8 @@ pub struct MapUi {
     typing: Option<(String, bool, Entity<TextField>)>,
     /// What the controls show in Map mode, as last published (midimap_link::Marks).
     pub(super) marks: Rc<Marks>,
-    /// When a controller last moved each target (motion rec 11: the control flashes for M_FAST).
-    hits: HashMap<String, std::time::Instant>,
+    /// Each target a controller moves: when its flash began and its newest message (motion rec 11).
+    hits: HashMap<String, (std::time::Instant, std::time::Instant)>,
     /// A status set by shots (pictures have no Togeda app).
     #[cfg(feature = "shots")]
     pub(crate) shown_status: Option<crate::audio::AudioStatus>,
@@ -69,6 +69,16 @@ pub(crate) fn mark_tint<E: Styled + ParentElement + FluentBuilder>(e: E, picked:
         .when_some(text.map(str::to_string), |d, t| d.child(div().absolute().inset_0().rounded(px(theme::R1)).bg(theme::c(theme::FILL_3_SOLID))
             .child(div().size_full().flex().items_center().justify_center().rounded(px(theme::R1)).bg(theme::c(if picked || lit { theme::ACCENT_STRONG } else { theme::ACCENT_PICK }))
                 .text_size(px(theme::T_MICRO)).text_color(theme::c(theme::FG)).whitespace_nowrap().child(t))))
+}
+
+/// A controller's message for `key` at `now`: true when it begins a touch (none for a pulse), which flashes. Touches
+/// that ended go.
+fn touch(hits: &mut HashMap<String, (std::time::Instant, std::time::Instant)>, key: String, now: std::time::Instant) -> bool {
+    hits.retain(|_, (_, last)| now.saturating_duration_since(*last) < theme::M_PULSE);
+    match hits.get_mut(&key) {
+        Some((_, last)) => { *last = now; false }
+        None => { hits.insert(key, (now, now)); true }
+    }
 }
 
 /// What a controller's move did, to be applied to the window.
@@ -186,7 +196,7 @@ impl Timeline {
             on: self.midimap.map.on,
             picked: self.midimap.map.learning.clone(),
             texts: self.midimap.map.mappings.iter().map(|m| (m.target.clone(), mm::on_control(&m.src))).collect(),
-            lit: self.midimap.hits.iter().filter(|(_, t)| t.elapsed() < theme::M_FAST).map(|(k, _)| k.clone()).collect(),
+            lit: self.midimap.hits.iter().filter(|(_, (t, _))| t.elapsed() < theme::M_FAST).map(|(k, _)| k.clone()).collect(),
             owner: Some(cx.entity_id()),
         };
         if *self.midimap.marks != now || cx.try_global::<Marks>() != Some(&now) {
@@ -195,18 +205,18 @@ impl Timeline {
         }
     }
 
-    /// Motion rec 11: in Map mode, the targets a controller just moved flash the strong accent for M_FAST (Live shows the
-    /// control the hardware turns); a timer takes the flash off again. Reduce Motion keeps it: it is a light, not a move.
+    /// Motion rec 11: in Map mode, a control flashes the strong accent for M_FAST when a controller starts moving it,
+    /// once a touch (Leo 2026-12-05, "11 can be spammy"): messages that keep coming while it turns don't flash it
+    /// again; a pause of pulse makes the next move a new touch. Reduce Motion keeps it: it is a light, not a move.
     pub(in crate::app) fn midi_hit(&mut self, keys: impl Iterator<Item = String>, cx: &mut Context<Self>) {
         let now = std::time::Instant::now();
-        let mut any = false;
-        for k in keys { self.midimap.hits.insert(k, now); any = true; }
-        if !any { return; }
-        self.midimap.hits.retain(|_, t| t.elapsed() < theme::M_FAST);
+        let mut began = false;
+        for k in keys { began |= touch(&mut self.midimap.hits, k, now); }
+        if !began { return; }
         self.midi_marks(cx);
         cx.spawn(async move |this, cx| {
             cx.background_executor().timer(theme::M_FAST + std::time::Duration::from_millis(5)).await;
-            let _ = this.update(cx, |t, cx| { t.midimap.hits.retain(|_, at| at.elapsed() < theme::M_FAST); t.midi_marks(cx); cx.notify(); });
+            let _ = this.update(cx, |t, cx| { t.midi_marks(cx); cx.notify(); });
         }).detach();
     }
 
@@ -601,5 +611,22 @@ impl Timeline {
         if self.midimap.map.on { self.midi_map_set(false, cx); return true; }
         if self.midimap.menu { self.midi_menu_close(cx); return true; }
         false
+    }
+}
+
+#[cfg(test)]
+mod touch_tests {
+    use super::*;
+    use std::time::Duration;
+
+    #[test]
+    fn a_turning_knob_flashes_once_and_again_after_a_pause() {
+        let mut hits = HashMap::new();
+        let t0 = std::time::Instant::now();
+        assert!(touch(&mut hits, "vol:a".into(), t0), "the first message flashes");
+        for i in 1..50 { assert!(!touch(&mut hits, "vol:a".into(), t0 + Duration::from_millis(i * 20)), "still turning: no flash"); }
+        assert!(touch(&mut hits, "vol:b".into(), t0 + Duration::from_millis(1000)), "another control flashes on its own");
+        let after = t0 + Duration::from_millis(980) + theme::M_PULSE + Duration::from_millis(10);
+        assert!(touch(&mut hits, "vol:a".into(), after), "a pause makes a new touch");
     }
 }
