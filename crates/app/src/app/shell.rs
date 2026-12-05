@@ -89,6 +89,8 @@ pub(super) struct Shell {
     /// When the project began opening, and whether the loader over the window is done.
     pub(super) opened: std::time::Instant,
     loader_done: bool,
+    /// The headers are being redrawn while plug-ins still load behind the project (rec 4, `poll_loads`).
+    load_poll: bool,
     /// Session View drawn once, unseen, while the window is idle after opening (0 not yet, 1 waiting, 2 this frame,
     /// 3 done), so the first Tab finds its text laid out and its glyphs made (the first one took 60-108 ms on a Mac).
     warm: u8,
@@ -288,7 +290,7 @@ impl Shell {
         // The side panel opens on the tab it was closed on.
         if let (Some(tab), Some((_, _, side))) = (side_open, &panels) { side.update(cx, |s, cx| s.show(tab, cx)); }
         let plugin_pop = panels.as_ref().map(|p| { let d = p.1.clone(); cx.new(|cx| crate::panels::devices::PluginPop::new(d, cx)) });
-        let shell = Shell { was_active: false, plugin_pop, focus_back: None, toolbar, browser_open, side_open, timeline, panels, doc, mix, session: None, in_session: false, roll, clip_view, point_view, detail, info, audio: None, sheet: None, export_cancel: None, editor_pic: None, share_behind: None, review_behind: None, opened: std::time::Instant::now(), loader_done: false, warm: 0, loader_wait: Default::default(), missing_closed: false, missing_list: false, conform_ask, win: None, behind: false, detail_grab: None, detail_drawn: 0.0, sheet_focus: cx.focus_handle(), sheet_new: false };
+        let shell = Shell { was_active: false, plugin_pop, focus_back: None, toolbar, browser_open, side_open, timeline, panels, doc, mix, session: None, in_session: false, roll, clip_view, point_view, detail, info, audio: None, sheet: None, export_cancel: None, editor_pic: None, share_behind: None, review_behind: None, opened: std::time::Instant::now(), loader_done: false, load_poll: false, warm: 0, loader_wait: Default::default(), missing_closed: false, missing_list: false, conform_ask, win: None, behind: false, detail_grab: None, detail_drawn: 0.0, sheet_focus: cx.focus_handle(), sheet_new: false };
         Self::watch_qwerty(cx);
         shell.claim_sign_in(cx);
         shell
@@ -1046,6 +1048,28 @@ impl Shell {
 
 impl Shell {
     /// What the loader shows now, and whether the wait is over: `app` is the connection (None: still connecting).
+/// Plug-ins still loading after the project showed (rec 4): the headers say "Loading…" until they answer.
+fn plugins_loading(&self, cx: &App) -> bool {
+    let (Some(doc), Some(l)) = (self.doc.as_ref(), self.timeline.read(cx).live()) else { return false };
+    self.opened.elapsed().as_millis() < editor_core::loader::WAIT_MS as u128
+        && editor_core::loader::loading(&editor_core::loader::progress(&doc.read(cx).song, &l.chains.lock().unwrap()))
+}
+/// While plug-ins load behind the shown project, the timeline draws again four times a second, so each header's
+/// "Loading…" goes as its track comes up (the app's answers redraw nothing by themselves).
+fn poll_loads(&mut self, cx: &mut Context<Self>) {
+    if self.load_poll || !self.plugins_loading(cx) { return; }
+    self.load_poll = true;
+    cx.spawn(async move |this, cx| loop {
+        cx.background_executor().timer(std::time::Duration::from_millis(250)).await;
+        let more = this.update(cx, |s, cx| {
+            s.timeline.update(cx, |_, cx| cx.notify());
+            let more = s.plugins_loading(cx);
+            if !more { s.load_poll = false; }
+            more
+        });
+        if !matches!(more, Ok(true)) { return; }
+    }).detach();
+}
 fn loader_state(&self, cx: &App) -> Option<(Option<editor_core::loader::Progress>, bool)> {
     let doc = self.doc.as_ref()?;
     let ms = self.opened.elapsed().as_millis() as u64;
@@ -1186,6 +1210,7 @@ impl Render for Shell {
                 None => None,
             }
         };
+        if self.loader_done { self.poll_loads(cx); }
         let Some((browser, devices, side)) = self.panels.clone() else {
             return super::trace_hooks::hooks(self.timeline.downgrade(), div().size_full().ui_type().relative().flex().flex_col()
                 .key_context("Editor"))

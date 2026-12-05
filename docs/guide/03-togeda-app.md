@@ -57,10 +57,12 @@ Everything works as on studio.togeda.app, and more:
 - **Plug-ins, ready at once.** No pairing and no code. The info bar says
   **Plug-ins · 214**. The Audio menu shows how many were found, the CPU
   they take, any that stopped working, and **Rescan**.
-- **Projects open ready to play.** A project's plug-ins load before you see
-  it, so the window never stutters while instruments load their sounds.
-  The loader counts them (**Loading plug-ins: 7 of 17**), then the whole
-  project shows at once.
+- **Projects open ready to play.** The project shows as soon as it can
+  play, while its plug-ins load behind it: the tracks heard where the
+  playhead is come up first, and copies of one instrument load side by side.
+  A track still loading says **Loading…** in its header, under its name,
+  until its plug-ins are up. Press Play at once and each track comes in as
+  it is ready; a note already playing then starts from the middle.
 - **The heavy work happens on your Mac.** Exports, Commit Track,
   Consolidate, Render with Plug-in and **Measure Loudness…** are made by the
   app on every core. So are Auto-Warp's beats, the hits for **Separate Clip ›
@@ -455,7 +457,8 @@ project's folder. A green triangle marks the tab that plays.
 **Light on memory.** The tab in front and the two you used last keep their
 plug-ins loaded, so going back to them is instant. Older tabs fall asleep:
 their plug-ins close and their memory is free, and the tab says **Asleep**.
-Click it and it opens again, with the usual "Loading plug-ins" count. When
+Click it and it opens again, its tracks saying **Loading…** until they're
+up. When
 your Mac runs short of memory, tabs behind fall asleep sooner. A tab that is
 exporting, committing, rendering, building a kit, importing, recording or
 has an agent working never falls asleep, and switching away from it doesn't

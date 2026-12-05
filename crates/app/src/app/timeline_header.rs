@@ -95,7 +95,9 @@ impl Timeline {
             solo: self.mix.read(cx).solo.contains(id),
             cue: { let m = self.mix.read(cx); m.cue_mode.then(|| m.cue.contains(id)) },
             sel: false,
-            status: header::status(doc.read(cx).agent.held.tracks.get(id).map(String::as_str)),
+            // Its plug-ins still loading after the project showed (rec 4): "Loading…" until they answer.
+            status: header::status(doc.read(cx).agent.held.tracks.get(id).map(String::as_str),
+                self.live().is_some_and(|l| editor_core::loader::track_loading(t, &l.chains.lock().unwrap()))),
             // The header's Output and Input choosers, as the right-click menu offers them (none on a VCA; no Input on
             // a MIDI track, a group or a return).
             output: (!t.vca && t.kind != "return").then(|| mixer::io_word(song, id, false)),
