@@ -271,8 +271,9 @@ impl RollView {
         cx.subscribe(&doc, |_, _, _: &DocEvent, cx| cx.notify()).detach();
         cx.observe(&doc, |_, _, cx| cx.notify()).detach();
         // Dragged, a field writes each step, one Undo step a drag (values drag as in Live, Leo 2026-12-05).
-        let num = |cx: &mut Context<Self>| cx.new(|cx| { let mut t = TextField::number(cx).light().sm(); crate::panels::state::Doc::drag_writes(&doc, &mut t); t });
-        let fields: Vec<(Field, Entity<TextField>)> = FIELDS.iter().map(|f| (*f, num(cx))).collect();
+        // A length (from 0, not 1) drags and steps its parts down to 0 (CodeRabbit on #737: 4.0.0 went to 4.1.0).
+        let num = |len: bool, cx: &mut Context<Self>| cx.new(|cx| { let mut t = TextField::number(cx).light().sm(); t.length = len; crate::panels::state::Doc::drag_writes(&doc, &mut t); t });
+        let fields: Vec<(Field, Entity<TextField>)> = FIELDS.iter().map(|f| (*f, num(*f == Field::Length, cx))).collect();
         for (f, e) in &fields {
             let f = *f;
             cx.subscribe(e, move |this: &mut RollView, _, ev: &FieldEvent, cx| {
@@ -280,7 +281,7 @@ impl RollView {
                 cx.notify();
             }).detach();
         }
-        let cfields: Vec<(CF, Entity<TextField>)> = CF_ALL.iter().map(|f| (*f, num(cx))).collect();
+        let cfields: Vec<(CF, Entity<TextField>)> = CF_ALL.iter().map(|f| (*f, num(matches!(f, CF::Length | CF::LoopLen), cx))).collect();
         for (f, e) in &cfields {
             let f = *f;
             cx.subscribe(e, move |this: &mut RollView, _, ev: &FieldEvent, cx| {
@@ -289,7 +290,7 @@ impl RollView {
                 cx.notify();
             }).detach();
         }
-        let lane_field = num(cx);
+        let lane_field = num(false, cx);
         cx.subscribe(&lane_field, |this: &mut RollView, _, ev: &FieldEvent, cx| {
             if let FieldEvent::Submit(t) = ev { this.lane_typed(t, cx); }
             cx.notify();
