@@ -665,6 +665,16 @@ itself is checked (`expect:pixel@…`).
 perf.json: opening the file, one edit (write, read, timeline, save), a tempo change, and the window offscreen (open,
 a frame's work, a frame to pixels).
 
+## Design judge
+
+**Pictures read against the rules.** `crates/app/scenarios/design-judge/design-judge.mjs` opens the editor's main
+screens offscreen (views.md: arrangement, Clip View, piano roll, Track View, Session View, Export, Chat, the Audio
+menu, History), saves each at 2x with close-ups cut by `sips` (a close-up is named by its targets, `Play + Import`, or
+a box in points), and writes `judge.md`: each view's pictures, what to look at hardest and the window's own `looks`.
+A fresh agent judges them against docs/dev/design-system.md's numbered rules and writes a line per finding; `report`
+groups them by rule. `--verify` checks every view opens and every close-up finds its targets. The design-judge skill
+(.claude/skills/design-judge) runs a round; findings are checked against the code before anything is fixed.
+
 ## Component lab
 
 `lab` (src/lab, src/bin/lab.rs; Leo 2026-12-02, "lets build our storybook like for ds") is the design system's
