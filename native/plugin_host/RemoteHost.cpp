@@ -267,6 +267,10 @@ int limitMs(const char* env, int def) {
 }
 int startLimitMs() { return limitMs("DAW_BRIDGE_PLUGIN_START_MS", 60000); }
 int stopLimitMs() { return limitMs("DAW_BRIDGE_PLUGIN_STOP_MS", 10000); }
+// How many helpers copies of one plug-in may load in side by side (rec 1, Leo 2026-12-05): o11 Spot's 11 Omnisphere
+// were made one after another on one helper's main thread (each wakes its view there), the last 8.7 s after the
+// first. DAW_BRIDGE_PLUGIN_SPREAD sets it (1: one helper a plug-in, as before).
+int spreadHelpers() { return limitMs("DAW_BRIDGE_PLUGIN_SPREAD", 4); }
 
 // One helper process: its socket, the requests waiting for answers, the
 // instances living in it.
@@ -483,6 +487,7 @@ void deviceChanged() {
 // last lease goes, the helper is told to end (its socket closes).
 struct HelperLease {
     std::shared_ptr<HelperProcess> p;
+    std::atomic<int> making{0};  // creates sent to it and not answered yet
     explicit HelperLease(std::shared_ptr<HelperProcess> h) : p(std::move(h)) {}
     ~HelperLease() { p->close(); }
 };
@@ -990,21 +995,40 @@ private:
         std::string error;
         {
             std::lock_guard<std::mutex> lock(mutex_);
-            if (auto it = helpers_.find(key); it != helpers_.end()) lease = it->second.lock();
-            if (lease && lease->p->dead()) lease.reset();
+            // Per plug-in, copies made at once load side by side (rec 1): a helper of this plug-in that isn't making
+            // one takes it, else a new helper while there are fewer than spreadHelpers(), else the one making fewest.
+            // Each helper still holds only this plug-in: a crash takes the copies in it, as before.
+            std::vector<std::shared_ptr<HelperLease>> live;
+            if (auto it = helpers_.find(key); it != helpers_.end())
+                for (const auto& w : it->second)
+                    if (auto l = w.lock(); l && !l->p->dead()) live.push_back(std::move(l));
+            const size_t most = mode == PluginProcess::PerPlugin ? size_t(spreadHelpers()) : 1;
+            for (const auto& l : live)
+                if (l->making.load() == 0) { lease = l; break; }
+            if (!lease && !live.empty() && live.size() >= most)
+                lease = *std::min_element(live.begin(), live.end(), [](const auto& a, const auto& b) { return a->making.load() < b->making.load(); });
             if (!lease) {
                 if (auto started = HelperProcess::start(program_, inner_->format(), dataDir_, error, !group.empty())) {
                     lease = std::make_shared<HelperLease>(std::move(started));
-                    if (mode != PluginProcess::PerInstance) helpers_[key] = lease;
+                    live.push_back(lease);
                 }
             }
+            if (mode != PluginProcess::PerInstance) {
+                auto& kept = helpers_[key];
+                kept.clear();
+                for (const auto& l : live) kept.push_back(l);
+            }
+            if (lease) lease->making++;
         }
         if (!lease) return done(nullptr, error, json());  // not under mutex_: make's completion takes it
         const std::shared_ptr<HelperProcess> helper = lease->p;
         const int inst = gNextInst++;
         const std::string name = "/tgd" + std::to_string(getpid()) + "-" + std::to_string(gNextShm++);
         ShmMap shm;
-        if (!shm.open(name, maxFrames, true)) return done(nullptr, "could not share audio with the plug-in's process", json());
+        if (!shm.open(name, maxFrames, true)) {
+            lease->making--;
+            return done(nullptr, "could not share audio with the plug-in's process", json());
+        }
         auto box = std::make_shared<ShmMap>(std::move(shm));
         json req = {{"t", "create"}, {"inst", inst}, {"plugin", id}, {"recipe", inner_->recipe(id)}, {"rate", rate},
                     {"maxFrames", maxFrames}, {"shm", name}};
@@ -1012,6 +1036,7 @@ private:
         const int limit = startLimitMs();
         helper->askWithin(req, limit, std::string(kStartTimedOut) + " (" + std::to_string((limit + 500) / 1000) + " s)",
                           [lease, inst, box, name, done = std::move(done)](const json& r) {
+            lease->making--;
             ShmMap::unlink(name);  // both sides have it mapped (or never will)
             if (!r.value("ok", false)) {
                 const std::string e = str(r, "error");
@@ -1025,7 +1050,7 @@ private:
     std::string program_;
     fs::path dataDir_;
     std::mutex mutex_;
-    std::map<std::string, std::weak_ptr<HelperLease>> helpers_;
+    std::map<std::string, std::vector<std::weak_ptr<HelperLease>>> helpers_;  // per key, side by side (rec 1)
     std::map<std::string, std::vector<Waiting>> loading_;  // in the app: plug-ins being made, and the makes waiting on them
     struct Alive {
         std::recursive_mutex m;  // recursive: a completion can start the next load, which can complete at once
@@ -1186,6 +1211,10 @@ bool runPluginHelper(int argc, const char* const* argv, int& rc, const HelperHoo
         if (auto it = instances.find(inst); it != instances.end()) p = it->second->plugin.get();
         if (t == "create") {
             hangsAt("create");
+            // Tests of side-by-side loading (rec 1): DAW_BRIDGE_TEST_SLOW_CREATE=ms keeps the main thread that long, as
+            // a big instrument does while it is made.
+            if (const char* v = std::getenv("DAW_BRIDGE_TEST_SLOW_CREATE"); v && std::atoi(v) > 0)
+                std::this_thread::sleep_for(std::chrono::milliseconds(std::atoi(v)));
             const std::string id = str(req, "plugin"), shmName = str(req, "shm");
             const double rate = num(req, "rate", 48000);
             const int maxFrames = int(num(req, "maxFrames", 4096));
