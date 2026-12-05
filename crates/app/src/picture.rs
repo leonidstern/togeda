@@ -132,6 +132,10 @@ impl PictureModel {
     pub fn error(&self) -> Option<String> {
         self.cache.error()
     }
+    /// The frames decoded and kept (file indexes), for tests.
+    pub fn cached(&self) -> Vec<i64> {
+        self.cache.cached()
+    }
 }
 
 pub struct PictureView {
