@@ -493,6 +493,7 @@ fn bar_of(song: &Song, tick: f64) -> i64 {
 }
 
 /// A start time that puts a shot's wash at its peak now, past the soft start.
+#[cfg(feature = "shots")]
 fn peak_now() -> std::time::Instant {
     let now = std::time::Instant::now();
     now.checked_sub(crate::kit::theme::M_FAST).unwrap_or(now)

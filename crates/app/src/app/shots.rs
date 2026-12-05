@@ -840,6 +840,22 @@ impl Shooter {
                             let id = song.tracks.iter().find(|x| x.name == name).map(|x| x.id.clone()).unwrap_or_else(|| name.to_string());
                             if let Some(d) = t.doc.clone() { d.update(cx, |d, _| d.shot_box_flash("Claude", &format!("{w}:{id}"))); }
                         }
+                        Some(("rec", rest)) => {
+                            // `motion:rec@<track name>:<from>:<to>` (beats): a take recording on it from there, the
+                            // playhead at `to` (motion rec 26), its peaks a sung line's: phrases with gaps between.
+                            let mut it = rest.split(':');
+                            let name = it.next().unwrap_or("");
+                            let from = it.next().and_then(|v| v.parse::<f64>().ok()).unwrap_or(0.0);
+                            let to = it.next().and_then(|v| v.parse::<f64>().ok()).unwrap_or(from + 8.0);
+                            let Some(ti) = t.data.project.tracks.iter().position(|x| x.name == name) else { return };
+                            t.view.playhead = to;
+                            let p = (0..200u32).map(|i| {
+                                let gap = matches!(i % 50, 40..=49);
+                                let n = (i.wrapping_mul(2654435761) >> 24) as f32 / 255.0;
+                                if gap { (n * 12.0) as u8 } else { (90.0 + 150.0 * n * (0.6 + 0.4 * ((i as f32) * 0.3).sin().abs())).min(255.0) as u8 }
+                            }).collect();
+                            t.shot_rec = Some((ti, from, p));
+                        }
                         Some(("launch", name)) => {
                             // `motion:launch@<scene name>`: that scene launched, as a click on its triangle.
                             let Some(id) = song.session.scenes.iter().find(|x| x.name == name).map(|x| x.id.clone()) else { return };

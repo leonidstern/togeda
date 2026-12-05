@@ -388,6 +388,21 @@ pub fn paint_all(data: &Data, v: View, ov: &Overlay, bounds: Bounds<Pixels>, win
                 let y = top(i);
                 window.paint_quad(fill(rect(x0, y, x1 - x0, th(i)), Hsla { a: 0.3, ..hex(theme::DANGER) }));
                 window.paint_quad(fill(rect(x0, y, x1 - x0, 2.0), hex(theme::DANGER)));
+                // Its waveform as it comes in (motion rec 26): each pixel column the loudest peak under it.
+                if let Some((b0, b1, p)) = ov.rec_wave.as_ref().filter(|(b0, b1, p)| b1 > b0 && !p.is_empty()) {
+                    let (xa, xb) = (x_of(*b0), x_of(*b1));
+                    let (mid, half) = (y + th(i) / 2.0 + 1.0, (th(i) - 8.0).max(2.0) / 2.0);
+                    let ink = hex(theme::DANGER);
+                    let per = (xb - xa) / p.len() as f32;
+                    let mut x = xa.max(ax).floor();
+                    while x < xb.min(ax + aw) {
+                        let (k0, k1) = (((x - xa) / per).floor().max(0.0) as usize, (((x + 1.0 - xa) / per).ceil() as usize).min(p.len()));
+                        let v = p[k0.min(p.len() - 1)..k1.max(k0 + 1).min(p.len())].iter().copied().max().unwrap_or(0) as f32 / 255.0;
+                        let h = (half * v).max(0.5);
+                        window.paint_quad(fill(rect(x, mid - h, 1.0, h * 2.0), ink));
+                        x += 1.0;
+                    }
+                }
             }
         }
         // Strip Silence's preview: dark where audio goes, an outline round each stretch that stays (web canvas.ts).

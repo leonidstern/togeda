@@ -215,6 +215,8 @@ pub struct Overlay {
     pub audition: Option<(usize, usize)>,
     /// The take being recorded: its track row and where it started (beats); it reaches the playhead.
     pub recording: Option<(usize, f64)>,
+    /// That take's waveform so far (motion rec 26): this pass's peaks (0-255) spread from its start to its end (beats).
+    pub rec_wave: Option<(f64, f64, Vec<u8>)>,
     /// Strip Silence's preview: track row, start and end in beats, whether that stretch stays.
     pub strip: Vec<(usize, f64, f64, bool)>,
     /// Quantize Audio's preview: its tracks' rows, and each hit with where it goes (beats).

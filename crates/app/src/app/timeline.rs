@@ -153,6 +153,8 @@ pub(super) struct Timeline {
     pub(super) stopped_at: f64,
     /// Shots: a `motion:play` transport stands as set, with no app to hand it a real one.
     pub(super) shot_playing: bool,
+    /// Shots (`motion:rec@<track>`): a take recording on that track row from that beat, with these peaks.
+    pub(super) shot_rec: Option<(usize, f64, Vec<u8>)>,
     pub(super) want_playing: bool,
     pub(super) view: View,
     pub(super) autoplay: bool,
@@ -1479,6 +1481,11 @@ impl Timeline {
             Some((ti, k, r.s / project::PPQ, r.e / project::PPQ))
         });
         ov.recording = self.recording_ov();
+        ov.rec_wave = self.rec_wave_ov();
+        if let Some((ti, from, p)) = self.shot_rec.as_ref().filter(|(_, from, _)| self.view.playhead > *from) {
+            ov.recording = Some((*ti, *from));
+            ov.rec_wave = Some((*from, self.view.playhead, p.clone()));
+        }
         ov.inserts = self.inserts_ov(cx);
         ov.tails = self.tails_ov(cx);
         ov.video = self.has_video(cx);

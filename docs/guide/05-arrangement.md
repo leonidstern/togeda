@@ -776,6 +776,10 @@ starts on the beat. Stop during the count stops it. While it counts, the
 Record button blinks and the position counts down to the start,
 such as **−2.1.1**.
 
+**See what you're recording.** While a take records, it shows in red on its
+track from where it started to the playhead, and its waveform draws in as it
+comes, so you see the level and the gaps while you play.
+
 **Replace just the bars you missed.** To punch in:
 
 1. Select the time to replace (drag in a lane or the ruler).

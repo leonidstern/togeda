@@ -2032,6 +2032,7 @@ void Bridge::flushNative() {
     if (native_->heardAt(nowMs(), heardFrame) && st.playing) state["heard"] = heardFrame;
     if (!drops.is_null()) state["drops"] = drops;
     if (recFull) state["recFull"] = true;  // the disk filled up: the take ended there (recs 17)
+    if (!st.rec.empty()) state["rec"] = st.rec;  // the take's newest peaks, 20 ms each (motion rec 26)
     send(*it->second, state);
 }
 

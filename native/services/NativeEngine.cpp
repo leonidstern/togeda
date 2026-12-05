@@ -1245,6 +1245,7 @@ NativeEngine::State NativeEngine::take() {
     st.cue = cuePeak_.exchange(0.0f, std::memory_order_relaxed);
     std::lock_guard<std::mutex> l(mutex_);
     st.missing.swap(newlyMissing_);
+    st.rec.swap(recPeaks_);
     return st;
 }
 
@@ -1786,6 +1787,10 @@ bool NativeEngine::recordStart(int track, int pair, std::shared_ptr<HardwareHub>
         takeFile_.open(at, rate_);  // a folder that can't take it: the take is kept in memory only, as before
     }
     recQuit_ = false;
+    {
+        std::lock_guard<std::mutex> l(mutex_);
+        recPeaks_.clear();
+    }
     recState_.store((++recGen_ << 2) | 1, std::memory_order_release);  // a new take: a word no older block can match
     recThread_ = std::thread([this] { recorder(); });
     KeepAwake::set("record", true);  // no idle sleep while a take records (deeper recs 13)
@@ -1826,6 +1831,11 @@ void NativeEngine::recorder() {
     std::vector<float> l(4096), r(4096);
     int64_t io = INT64_MIN;
     bool started = false;
+    // The take's peaks for the editor (motion rec 26): the loudest sample of each 20 ms, both sides.
+    const size_t per = size_t(std::max(1, rate_ / kRecPeakPerSecond));
+    size_t inPeak = 0;
+    float hi = 0.0f;
+    std::vector<uint8_t> peaks;
     for (;;) {
         const bool quit = recQuit_.load(std::memory_order_acquire);
         if (quit) std::this_thread::sleep_for(std::chrono::milliseconds(10));  // the last block lands
@@ -1862,6 +1872,19 @@ void NativeEngine::recorder() {
                 }
                 io += n;
             }
+        }
+        for (size_t i = had; i + 1 < take_.pcm.size(); i += 2) {
+            hi = std::max({hi, std::fabs(take_.pcm[i]), std::fabs(take_.pcm[i + 1])});
+            if (++inPeak == per) {
+                peaks.push_back(uint8_t(std::lround(std::min(hi, 1.0f) * 255.0f)));
+                inPeak = 0;
+                hi = 0.0f;
+            }
+        }
+        if (!peaks.empty()) {
+            std::lock_guard<std::mutex> lk(mutex_);
+            recPeaks_.insert(recPeaks_.end(), peaks.begin(), peaks.end());
+            peaks.clear();
         }
         if (!take_.full) keepTake(had);
         if (quit) break;
