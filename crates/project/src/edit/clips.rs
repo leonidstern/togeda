@@ -240,9 +240,15 @@ impl Editor {
         let node = self.node(track);
         let id = self.new_id();
         let Some(node) = node else { return id };
-        let song = self.song();
-        let n = find_track(&song, track).map_or(0.0, |t| t.lanes.iter().fold(0.0f64, |a, l| a.max(l.n + 1.0)));
-        self.data(node).insert(&format!("lane:{id}"), lobj(vec![("name", LoroValue::from(name)), ("by", LoroValue::from(by)), ("src", LoroValue::from(src)), ("n", lnum(n))])).unwrap();
+        // Its place after the track's lanes, read from the track's own data: the song read back can lack a track or
+        // lanes added in the same step (the Demo Song adds its Vocals and three takes before one commit), and every
+        // take then got place 0 and showed in the order of its random id.
+        let d = self.data(node);
+        let n = d.keys().filter(|k| k.starts_with("lane:")).filter_map(|k| match getv(&d, &k) {
+            Some(LoroValue::Map(m)) => match m.get("n") { Some(LoroValue::Double(v)) => Some(*v), Some(LoroValue::I64(v)) => Some(*v as f64), _ => None },
+            _ => None,
+        }).fold(0.0f64, |a, v| a.max(v + 1.0));
+        d.insert(&format!("lane:{id}"), lobj(vec![("name", LoroValue::from(name)), ("by", LoroValue::from(by)), ("src", LoroValue::from(src)), ("n", lnum(n))])).unwrap();
         if commit { self.commit(); }
         id
     }
