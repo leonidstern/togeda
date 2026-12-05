@@ -22,10 +22,15 @@ USE=()
 if [ -n "${USABILITY_OUT:-}" ]; then
   # A file of this run's own: its id first, a "complete" line last; usability.mjs compares only with complete runs.
   RUN_ID="$(date +%Y%m%d-%H%M%S)-$$"
-  printf '{"run":"%s","started":true}\n' "$RUN_ID" > "$USABILITY_OUT"
-  USE=(--usability "$USABILITY_OUT")
+  # One it can't write: the scripts still run, without numbers, and the run never becomes a baseline.
+  if { printf '{"run":"%s","started":true}\n' "$RUN_ID" > "$USABILITY_OUT"; } 2>/dev/null; then
+    USE=(--usability "$USABILITY_OUT")
+  else
+    echo "warning: usability file $USABILITY_OUT can't be written: running without usability numbers"
+  fi
 fi
 fails=0
+missing=0
 for f in "${FILES[@]}"; do
   [ -f "$f" ] || f="$HERE/$f"
   [ -f "$f" ] || f="$HERE/guide/$(basename "$f")"
@@ -41,9 +46,22 @@ for f in "${FILES[@]}"; do
   # A fresh home per script: per-person settings and the kept view (side panel, selection, loop) don't leak in
   # from another script, an earlier run or the Mac's.
   mkdir -p "$d/home"
-  line="$(HOME="$d/home" "$BIN/shots" --test "${USE[@]}" "$d/$(basename "$f")" 2>/dev/null | grep -E '^(ok|FAIL)' | sed "s#$d/##")" || true
+  rows=0; [ ${#USE[@]} = 0 ] || rows=$(wc -l < "$USABILITY_OUT" 2>/dev/null || echo 0)
+  line="$(HOME="$d/home" "$BIN/shots" --test "${USE[@]}" "$d/$(basename "$f")" 2>"$d/shots.err" | grep -E '^(ok|FAIL)' | sed "s#$d/##")" || true
   echo "${line:-FAIL $(basename "$f")  (no answer from shots)}"
-  case "$line" in ok*) ;; *) fails=$((fails + 1)) ;; esac
+  # shots' own warning when a script's usability row couldn't be added (its verdict stands).
+  grep -E '^warning: .*usability' "$d/shots.err" | sed "s#$d/##" || true
+  case "$line" in
+    ok*) [ ${#USE[@]} = 0 ] || [ "$(wc -l < "$USABILITY_OUT" 2>/dev/null || echo 0)" -gt "$rows" ] || missing=$((missing + 1)) ;;
+    *) fails=$((fails + 1)) ;;
+  esac
 done
-[ -z "${USABILITY_OUT:-}" ] || printf '{"run":"%s","complete":true,"scripts":%d,"fails":%d}\n' "$RUN_ID" "${#FILES[@]}" "$fails" >> "$USABILITY_OUT"
+# "complete" only when every passing script added its row: a run with rows missing is never a baseline.
+if [ ${#USE[@]} -gt 0 ]; then
+  if [ "$missing" = 0 ]; then
+    { printf '{"run":"%s","complete":true,"scripts":%d,"fails":%d}\n' "$RUN_ID" "${#FILES[@]}" "$fails" >> "$USABILITY_OUT"; } 2>/dev/null || echo "warning: usability file: its complete line couldn't be written"
+  else
+    echo "warning: $missing passing scripts added no usability row: this run isn't a baseline"
+  fi
+fi
 [ "$fails" = 0 ]
