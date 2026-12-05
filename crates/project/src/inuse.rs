@@ -50,6 +50,20 @@ pub fn audio_of(file: &Path) -> Result<HashSet<String>> {
     Ok(out)
 }
 
+/// What every `.togeda` the survey reads is now, as words that change when any of them is saved, added or removed:
+/// each one's path, size and modified time (CodeRabbit on #736: a list kept by the Main's own state alone missed an
+/// alternative saved meanwhile that uses a sound it offered to throw away).
+pub fn files_stamp(main: &Path) -> String {
+    let mut files = vec![];
+    let _ = project_files(main, &mut files);
+    files.sort();
+    files.iter().map(|f| {
+        let m = std::fs::metadata(f).ok();
+        let at = m.as_ref().and_then(|m| m.modified().ok()).and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map_or(0, |d| d.as_nanos());
+        format!("{}:{}:{at}", f.display(), m.map_or(0, |m| m.len()))
+    }).collect::<Vec<_>>().join("|")
+}
+
 /// Every sound the project folder `main` (the Main's folder) uses, as above.
 pub fn audio_in_use(main: &Path) -> Result<HashSet<String>> {
     let mut files = vec![];

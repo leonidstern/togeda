@@ -16,22 +16,29 @@ impl Shell {
         // The sheet at once, "Checking…" while the folder is looked through off the window's thread (Leo 2026-12-05,
         // pick 3 of the monkey's real-project round: 730 ms before anything showed, reading every version for the
         // audio Undo could still bring back). What was found is kept until the project changes.
-        let key = format!("{}|{:?}", file.display(), doc.read(cx).edit.ed.doc.oplog_frontiers());
+        // The key: the open file's state and every `.togeda` the survey reads (an alternative saved meanwhile).
+        let key = format!("{}|{:?}|{}", file.display(), doc.read(cx).edit.ed.doc.oplog_frontiers(), project::inuse::files_stamp(&main));
         let kept = self.clean_kept.as_ref().filter(|(k, _)| *k == key).map(|(_, v)| v.clone());
         let found: Rc<RefCell<Vec<clean::Item>>> = Rc::new(RefCell::new(kept.clone().unwrap_or_default()));
         let shape = Shape::Ask { title: "Clean Up Project".into(), message: "Checking the project's folder…".into(), ok: "Move to Trash".into(), danger: false };
         let v = cx.new(|cx| AltSheet::new(shape, cx).checking());
-        let (f2, file2) = (found.clone(), file.clone());
+        let (f2, file2, main2) = (found.clone(), file.clone(), main.clone());
         cx.subscribe_in(&v, window, move |this, v, ev: &AltEvent, window, cx| match ev {
             AltEvent::Cancel => this.close_sheet(window, cx),
             AltEvent::Yes => {
                 let mut items = f2.borrow().clone();
                 for (n, i) in items.iter_mut().enumerate() { i.ticked = v.read(cx).ticked(n); }
                 let mut said = vec![];
-                match clean::trash(&items) {
-                    Ok(gone) if !gone.is_empty() => said.push(format!("Moved {} to the Trash", gone.len())),
+                // A sound something uses now (saved since the list was made) stays, whatever the list said.
+                match clean::untick_used(&main2, &mut items) {
+                    Ok(kept) if !kept.is_empty() => said.push(format!("kept {} now in use", kept.join(", "))),
                     Ok(_) => {}
-                    Err(e) => return v.update(cx, |s, cx| s.set_error(&format!("Couldn't move to the Trash: {e}"), cx)),
+                    Err(e) => { this.clean_kept = None; return v.update(cx, |s, cx| s.set_error(&format!("Couldn't check what the project uses: {e}"), cx)); }
+                }
+                match clean::trash(&items) {
+                    Ok(gone) if !gone.is_empty() => said.insert(0, format!("Moved {} to the Trash", gone.len())),
+                    Ok(_) => {}
+                    Err(e) => { this.clean_kept = None; return v.update(cx, |s, cx| s.set_error(&format!("Couldn't move to the Trash: {e}"), cx)); }
                 }
                 if items.iter().any(|i| i.ticked && i.kind == Kind::UnusedSettings) {
                     let drop = project::read_parts(&file).and_then(|p| clean::unused_settings(&p)).unwrap_or_default();
