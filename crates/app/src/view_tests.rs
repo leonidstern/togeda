@@ -776,6 +776,34 @@ fn the_claude_marks_fill_in_after_the_first_frame(cx: &mut TestAppContext) {
     assert!(then.contains_key(&("eq1".to_string(), "gain".to_string())), "the mark is there once read: {then:?}");
 }
 
+/// The Chat opened first on a cold cache (no plug-in panel read the agents' runs yet) never reads them on the window's
+/// thread: its first frame draws what was read (nothing), a copy of the history is read in the background, and then
+/// the message and where its edit landed are there (CodeRabbit on #736).
+#[gpui::test]
+fn the_chats_first_frame_never_reads_the_agents_runs_on_the_windows_thread(cx: &mut TestAppContext) {
+    use project::edit::TrackFields;
+    let dir = tempfile::tempdir().unwrap();
+    let file = crate::fixture::make_project(dir.path(), "Cold").unwrap().togeda;
+    let doc = cx.new(|_| crate::panels::Doc::open(&file, "anna").unwrap());
+    let mut agent = crate::edit::EditDoc::open(&file, "agent").unwrap();
+    let t = agent.song().tracks[0].id.clone();
+    let _s = agent.ed.doc.subscribe_pre_commit(Box::new(|p| { p.modifier.set_message("Claude: mix Bass --volume -3"); true }));
+    agent.ed.set_track(&t, TrackFields { volume_db: Some(-3.0), ..Default::default() });
+    agent.save().unwrap();
+    doc.update(cx, |d, cx| { d.bring_in(cx).unwrap(); });
+    let read = project::edit::agent_edits::traces_read();
+    let more = doc.update(cx, |d, cx| d.fill_places(20, std::time::Duration::from_secs(1), cx));
+    assert!(!more, "nothing to come next frame: the notify brings the rest");
+    assert_eq!(project::edit::agent_edits::traces_read(), read, "the first frame read no run on the window's thread");
+    assert!(doc.read_with(cx, |d, _| d.agent_groups_kept().is_empty()), "it draws what was read: nothing yet");
+    cx.run_until_parked();
+    doc.update(cx, |d, cx| d.fill_places(20, std::time::Duration::from_secs(1), cx));
+    let groups = doc.read_with(cx, |d, _| d.agent_groups_kept());
+    assert_eq!(groups.len(), 1, "the message is there once read");
+    let id = groups[0].edits[0].id.clone();
+    assert!(!doc.read_with(cx, |d, _| d.agent_places_cached(&id)).is_empty(), "and where its edit landed");
+}
+
 /// A message's Revert puts a value the ask changed twice back to what the ask found (−6 dB, then −3 dB: back to 0),
 /// though only the −3 dB shows in its line (CodeRabbit on #690).
 #[gpui::test]

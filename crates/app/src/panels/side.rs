@@ -724,7 +724,7 @@ impl Render for SidePanel {
         }
         // A share of this frame for where each edit landed; what's left comes in the next frames, newest first.
         let limit = self.chat_limit.get();
-        if self.doc.update(cx, |d, _| d.fill_places(limit, PLACES_BUDGET)) { cx.on_next_frame(window, |_, _, cx| cx.notify()); }
+        if self.doc.update(cx, |d, cx| d.fill_places(limit, PLACES_BUDGET, cx)) { cx.on_next_frame(window, |_, _, cx| cx.notify()); }
         let draft = self.doc.read(cx).draft.as_ref().map(|d| d.place.clone());
         // A reviewer's comment is the newest message of the whole Chat (reviews included): the box can answer them
         // through the api (Answer Ben), beside Ask Agent.

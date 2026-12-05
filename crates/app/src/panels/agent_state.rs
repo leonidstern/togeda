@@ -140,7 +140,11 @@ impl Doc {
     /// Reads the bars of the edits the Chat shows, not read yet: the newest `limit` messages' first (what's on screen
     /// when it opens), for at most `budget` of this frame. True when some are left for the next frame (Leo 2026-12-05,
     /// pick 2 of the monkey's real-project round: the first Chat open read every edit's bars, 1.4 s on o11 Spot).
-    pub fn fill_places(&mut self, limit: usize, budget: std::time::Duration) -> bool {
+    /// Messages whose runs aren't read from the history yet are read in the background first (`trace_soon`): the
+    /// frame draws what was read, and the notify when they are ready fills in their Review marks and bars (CodeRabbit
+    /// on #736: a Chat opened before the plug-in panel traced every message on the window's thread).
+    pub fn fill_places(&mut self, limit: usize, budget: std::time::Duration, cx: &mut Context<Self>) -> bool {
+        if self.trace_soon(cx) { return false; }
         let groups = self.agent_groups();
         let t0 = std::time::Instant::now();
         for g in groups.iter().rev().take(limit) {
@@ -199,10 +203,19 @@ impl Doc {
     pub fn claude_params_soon(&mut self, cx: &mut Context<Self>) -> Rc<ClaudeParams> {
         let f = self.edit.ed.doc.oplog_frontiers();
         if let Some((s, p)) = &self.agent.params && *s == f { return p.clone(); }
-        if self.agent.tracing { return self.claude_params_kept(); }
+        if self.trace_soon(cx) { return self.claude_params_kept(); }
+        self.claude_params()
+    }
+    /// Reads the messages' runs not read yet from a copy of the history in the background, then a notify. True while
+    /// some are still being read (draw what was read meanwhile); false when every message's runs are read.
+    fn trace_soon(&mut self, cx: &mut Context<Self>) -> bool {
+        if self.agent.tracing { return true; }
         let threads = self.threads_kept();
+        // The messages as read for this very project and comments: every one of them was traced then.
+        let stamp = GroupStamp { frontiers: self.edit.ed.doc.oplog_frontiers(), threads: Rc::as_ptr(&threads) as usize, kept: self.reverted_edits.len() };
+        if self.agent.groups.as_ref().is_some_and(|(s, _)| *s == stamp) { return false; }
         let todo: Vec<(String, Vec<AgentEdit>)> = self.messages(&threads).into_iter().filter(|(k, _)| !self.agent.traces.contains_key(k)).collect();
-        if todo.is_empty() { return self.claude_params(); }
+        if todo.is_empty() { return false; }
         self.agent.tracing = true;
         // diff checks a doc out, so the reading goes on a copy, never the window's doc.
         let copy = self.edit.ed.doc.fork();
@@ -217,7 +230,7 @@ impl Doc {
                 cx.notify();
             }).ok();
         }).detach();
-        self.claude_params_kept()
+        true
     }
     /// The values the newest ask (one Chat message, not reverted) set on plug-ins that still hold, read again when the
     /// project changed.
