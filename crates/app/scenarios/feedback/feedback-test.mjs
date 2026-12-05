@@ -42,7 +42,15 @@ export function unname(text, names) {
 
 /// The feedback's id, trace lines and names table, from whichever shape was given (its words stay out: they're the
 /// person's). Raw text needs `names` or `anonymized`.
-export function feedbackOf(text, { id, names, anonymized } = {}) {
+export function feedbackOf(text, opts = {}) {
+  const fb = readFeedback(text, opts);
+  // An id is what a name becomes in the draft: plain (letters, digits, _ and -), so it can never add a line or a step.
+  const odd = Object.keys(fb.names).filter((k) => !/^[\p{L}\p{N}_-]+$/u.test(k));
+  if (odd.length) throw new Error(`names table: ids must be letters, digits, _ and - only, not ${odd.map((k) => JSON.stringify(k)).join(", ")}`);
+  return fb;
+}
+
+function readFeedback(text, { id, names, anonymized } = {}) {
   let v;
   try { v = JSON.parse(text); } catch {
     if (!names && !anonymized) throw new Error("raw trace text: pass --names names.json ({id: name}) or --anonymized (taken without names)");
@@ -105,14 +113,15 @@ export function draft({ id, lines, names }, summary) {
   // Every comment the draft writes goes through here, whatever made it (a status line, a scroll's hint, a flag), so
   // no path leaves a name in; a step never does (it's the line as logged, and a name like "e" mustn't touch key:escape).
   const put = (...ls) => out.push(...ls.map((x) => (x.startsWith("#") ? unname(x, names) : x)));
-  const out = [
+  const out = [];
+  put(
     ...(id != null ? [`# feedback ${flat(id)}`] : []),
     `# summary: ${summary ? flat(summary) : "(one line in your words: what went wrong; not the report's text, no names)"}`,
     "# A draft from its trace (feedback-test.mjs draft). To finish it: make the steps reach the same state on the Demo Song",
     "# (names over numbers: `targets` lists them; ids in the trace are the person's project's, not these), then end with",
     "# the expect: of what should have happened, so the script fails on main the way the person saw.",
     "open: Demo Song", "size: 1440x900", "",
-  ];
+  );
   let flagged = null;
   for (const l of lines) {
     const e = parse(l);
@@ -247,12 +256,24 @@ function verify() {
     const sd = draft(feedbackOf("12:00:00 scroll Alice 240px-wheel !lag", { names: { t1: "Alice" } }), "verify");
     const scrolled = /^# scroll t1 240px-wheel/m.test(sd) && !/Alice/.test(sd);
     console.log(`${named ? "ok  " : "FAIL"} names: {"t1":"e"} keeps key:escape, the status line says t1; "Alice⏎Smith" becomes t1`);
+    // The header too: a name in --summary is redacted like any comment.
+    const hd = draft(feedbackOf("12:00:00 key escape", { names: { t1: "Alice" } }), "Alice's comp is wrong");
+    const header = /^# summary: t1's comp is wrong$/m.test(hd) && !/Alice/.test(hd);
+    console.log(`${header ? "ok  " : "FAIL"} names: --summary "Alice's comp is wrong" drafts "t1's comp is wrong", no "Alice"`);
+    // A names table whose ids aren't plain is refused (exit 2): the id is the text a name becomes.
+    writeFileSync(join(tmp, "lines.txt"), "12:00:00 status Muted Alice\n");
+    const refusedIds = [{ "t1\nkey:cmd-q": "Alice" }, { "t 1": "Alice" }].every((n) => {
+      writeFileSync(join(tmp, "names.json"), JSON.stringify(n));
+      const r = spawnSync(process.execPath, [fileURLToPath(import.meta.url), "draft", join(tmp, "lines.txt"), "--names", join(tmp, "names.json")], { encoding: "utf8" });
+      return r.status === 2 && /ids must be letters/.test(r.stderr) && !r.stdout;
+    });
+    console.log(`${refusedIds ? "ok  " : "FAIL"} names: ids with a line break or a space are refused (exit 2)`);
     console.log(`${scrolled ? "ok  " : "FAIL"} names: "scroll Alice 240px-wheel" drafts its comments with t1, no "Alice" anywhere`);
     // A drag with keys held keeps them.
     const md = draft(feedbackOf("05:00:00 press #timeline at 10,20 to 30,40 with alt-shift", { anonymized: true }), "verify");
     const held = /^drag\.alt\.shift:10,20,30,40$/m.test(md);
     console.log(`${held ? "ok  " : "FAIL"} keys on a drag: "press at 10,20 to 30,40 with alt-shift" drafts drag.alt.shift:10,20,30,40`);
     console.log(`${okCheck ? "ok  " : "FAIL"} check: a holding check passes (${holds.split("  ")[0]}), a wrong one fails at its line`);
-    process.exitCode = same && okCheck && anchored && indented && broken && named && scrolled && held ? 0 : 1;
+    process.exitCode = same && okCheck && anchored && indented && broken && named && scrolled && header && refusedIds && held ? 0 : 1;
   } finally { rmSync(tmp, { recursive: true, force: true }); }
 }
