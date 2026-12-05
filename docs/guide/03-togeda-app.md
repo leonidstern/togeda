@@ -570,7 +570,7 @@ Togeda** (Mac) or **Exit** (Windows).
 **Set it up your way.** On a Mac, choose **Togeda › Settings…** (**Cmd+,**).
 One window, two tabs:
 
-- **General:** **Open at Login**, **Theme**, the version and **Check for Updates…**.
+- **General:** **Open at Login**, **Theme**, **Zoom**, the version and **Check for Updates…**.
 - **Plug-ins:** which formats the plug-in picker lists (AU, VST3, CLAP),
   **Keep plug-in windows in front** (on by default), and how many were found,
   with **Rescan**. A project still plays a plug-in in a format you hide.
@@ -595,6 +595,14 @@ To change the theme:
 2. Pick a theme in **Theme**. Every window changes at once.
 
 The theme is kept on this Mac. Pages in a browser keep the standard look.
+
+### Zoom
+
+**Bigger on a big screen, more on a small one.** **Zoom** in **General**
+draws the whole window bigger or smaller, from 50 % to 200 % in steps of 25,
+and stays sharp. It changes at once and is kept on this Mac. Zooming the
+timeline (**+** and **−**) is separate. Plug-in windows and the Mac's menus
+keep their own size.
 
 On Windows, choose **Settings…** in the window or the icon's panel. It has
 the same plug-in formats, plug-in windows, Places, and
