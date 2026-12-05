@@ -1911,6 +1911,12 @@ follow, add one line here in the same PR.
 - Grid cuts refuse past 1,000 pieces (Leo 2026-12-04, "refuse"): Separate Clip and Slice to MIDI Track On Grid count
   first and change nothing past the limit, with a message (`cutting::MAX_PIECES`, At Transients and `togeda split`/`kit`
   too).
+- Opening and editing on a real project (Leo 2026-12-05, "do recs" on the real-use profile: recs 1-4, 7-10): the
+  project shows once the engine can play, tracks still loading say "Loading…" in their header; plug-ins load
+  heard-first from the playhead, copies of one plug-in in up to 4 helpers side by side (`DAW_BRIDGE_PLUGIN_SPREAD`); a
+  note held while its instrument loaded plays when it's up. A held tempo drag writes once at the let-go (shown and
+  heard before, spliced into the engine past the playhead with no relocate); a held drag saves the hidden copy once at
+  the let-go, and that copy is stored, not compressed (the saved file still is).
 
 ### Parked or dropped (don't raise again)
 
