@@ -16,6 +16,10 @@ you left out.
 
 ![Export](images/export.png)
 
+**All from the keyboard.** **Tab** goes through every control in the window
+in reading order, the segments, ticks and buttons too, with a ring on the
+one you're on. **Space** or **Return** presses it.
+
 **Originals, not quick copies.** When a file in the export still plays from
 its [quick copy](02-working-together.md#quick-copies), the window says so.
 **Export When Ready** waits for the originals and then exports by itself.

@@ -656,8 +656,9 @@ impl SidePanel {
                 .on_click(move |_, window, cx| { let h = field.read(cx).focus_handle(cx); window.focus(&h, cx); })
                 .child(self.field.clone())
                 // The box's words while it is empty, on one line cut with "…": a long track name never makes them a
-                // second line (Leo 2026-12-03, "same here").
-                .when(empty, |d| d.child(div().absolute().top_0().left_0().right_0().px(theme::sp(2.)).py(theme::sp(1.5)).text_size(px(theme::T_BASE)).text_color(theme::c(theme::FG_3)).truncate().child(words))))
+                // second line (Leo 2026-12-03, "same here"). Set as the typed words are (size, line, inset), so
+                // nothing jumps on the first key (inputs audit 16a, Leo 2026-12-05: the hint was 13 px over 11 px).
+                .when(empty, |d| d.child(crate::kit::field::hint(div().min_w_0().truncate().child(words)))))
             .child(div().flex().items_center().gap(theme::sp(1.5)).min_w_0()
                 .child(button_said("pin", Icon::Pin, "Pin a Comment…", self.picker, false, "Pin a Comment…: on the selection, a clip or the playhead")
                     .on_click(cx.listener(|this, _, _, cx| { this.picker = !this.picker; cx.notify(); })))
@@ -975,5 +976,19 @@ mod tests {
     fn names() {
         assert_eq!(author_name("agent:claude"), "Claude");
         assert_eq!(author_name("leo"), "leo");
+    }
+}
+
+#[cfg(test)]
+mod hint_tests {
+    /// 16a: the Chat box's empty-box words are set as its typed words (kit::field::hint: the field's size, line and
+    /// inset), not a size of their own, so nothing jumps on the first key.
+    #[test]
+    fn the_chat_hint_is_set_as_the_typed_words() {
+        let src = include_str!("side.rs");
+        let at = src.find(".when(empty, |d| d.child(").expect("the empty box's words");
+        let line = &src[at..src[at..].find('\n').map_or(src.len(), |e| at + e)];
+        assert!(line.contains("kit::field::hint("), "the hint goes through kit::field::hint: {line}");
+        assert!(!line.contains("T_BASE"), "no size of its own");
     }
 }
