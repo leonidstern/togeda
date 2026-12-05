@@ -130,6 +130,8 @@ pub fn own_header(window: &mut Window, cx: &mut App, r: &RowFrame, x: f32, y: f3
         text(window, cx, l, x + 22.0, ty + i as f32 * lh, theme::T_XS, theme::c(if r.read { theme::FG } else { theme::FG_3 }), TextAlign::Left);
     }
     for (b, (bx, by, bw, bh)) in own_buttons(x, y) {
+        // Song Tempo always plays: only Hide (state.rs header_down).
+        if r.target == crate::tempo_track::LANE && b != OwnBtn::Hide { continue; }
         let lit = match b { OwnBtn::Read => r.read, OwnBtn::Off => !r.read, OwnBtn::Hide => false };
         boxed(window, bounds(bx, by, bw, bh), theme::c(if lit { theme::FILL_4_SOLID } else { theme::FILL_3_SOLID }), None);
         let word = match b { OwnBtn::Read => "Read", OwnBtn::Off => "Off", OwnBtn::Hide => "Hide" };
