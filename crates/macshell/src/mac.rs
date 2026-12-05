@@ -30,7 +30,6 @@ mod sys {
         pub fn togeda_shell_clear_recent();
         pub fn togeda_shell_open_panel(ctx: *mut c_void, done: Str);
         pub fn togeda_shell_reveal(path: *const c_char);
-        pub fn togeda_shell_popup(spec: *const c_char, x: f64, y: f64, ctx: *mut c_void, done: Bool);
         pub fn togeda_shell_window_place_name(ctx: *mut c_void, out: Str);
         pub fn togeda_shell_about();
         pub fn togeda_shell_start_watchdog(data_dir: *const c_char, seconds: f64);
@@ -289,29 +288,6 @@ pub fn open_panel(done: impl FnOnce(Option<PathBuf>) + 'static) {
     }
     #[cfg(not(target_os = "macos"))]
     done(None)
-}
-
-/// A context menu (NSMenu) at (x, y) in the key window, in points from its top left. `spec` has a line per row (the
-/// editor's kit::menu::flatten): `I\t<checked>\t<disabled>\t<modifier flags>\t<key>\t<label>`, `-`, `H\t<label>`,
-/// `S\t<label>` … `E`. `done` gets the picked item's number (items counted in order) or None, from AppKit's run loop
-/// after the menu closes. False without a Mac (`done` is dropped).
-pub fn popup(spec: &str, x: f64, y: f64, done: Box<dyn FnOnce(Option<usize>)>) -> bool {
-    #[cfg(target_os = "macos")]
-    {
-        unsafe extern "C" fn tramp(ctx: *mut c_void, picked: i32) {
-            let f = Box::from_raw(ctx as *mut Box<dyn FnOnce(Option<usize>)>);
-            f((picked >= 0).then_some(picked as usize));
-        }
-        let boxed: Box<Box<dyn FnOnce(Option<usize>)>> = Box::new(done);
-        let s = c(spec);
-        unsafe { sys::togeda_shell_popup(s.as_ptr(), x, y, Box::into_raw(boxed) as *mut c_void, Some(tramp)) }
-        true
-    }
-    #[cfg(not(target_os = "macos"))]
-    {
-        let _ = (spec, x, y, done);
-        false
-    }
 }
 
 /// Show in Finder.

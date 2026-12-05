@@ -721,12 +721,6 @@ impl Lanes {
     pub fn menu_on(&self) -> Option<&str> { self.menu.as_ref().map(|m| m.track.as_str()) }
     /// Closes the picker (another menu opened).
     pub fn close_menu(&mut self, cx: &mut Context<Self>) { if self.menu.take().is_some() { cx.notify(); } }
-    /// The open picker's rows, where it opens and its button's width: in the Mac app the timeline shows them as the
-    /// Mac's own menu (kit::menu::pop_after) instead of `menu_element`.
-    pub fn menu_rows(&self, this: &Entity<Lanes>, doc: &Entity<Doc>, mix: &Entity<Mix>, mode: AutoMode, song: &Song, fx: &[FxLanes]) -> Option<(Vec<MenuItem>, (f32, f32), f32)> {
-        let m = self.menu.as_ref()?;
-        Some((self.menu_items(this, doc, mix, mode, song, &m.track, fx), m.at, m.w))
-    }
     /// The open picker as an element for the root view to add (None when closed).
     pub fn menu_element(&self, this: &Entity<Lanes>, doc: &Entity<Doc>, mix: &Entity<Mix>, mode: AutoMode, song: &Song, fx: &[FxLanes]) -> Option<AnyElement> {
         let m = self.menu.as_ref()?;

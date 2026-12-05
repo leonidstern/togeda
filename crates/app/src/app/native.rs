@@ -256,10 +256,6 @@ pub fn in_app(native: &Native, cx: &mut App) {
             let _ = tx.send(Req::Open(path));
         }),
     );
-    // Right-click menus are the Mac's own (kit::menu::pop).
-    if cfg!(target_os = "macos") {
-        cx.set_global(crate::kit::menu::NativePopup(std::rc::Rc::new(|spec, x, y, done| mac::popup(spec, x, y, done))));
-    }
     if let Some(dir) = std::env::var_os("HOME").map(|h| Path::new(&h).join("Library/Application Support/DAW Bridge")) {
         mac::start_watchdog(&dir, 4.0);
     }

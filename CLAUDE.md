@@ -305,8 +305,8 @@ follow, add one line here in the same PR.
 - UI zoom (Leo 2026-12-04, "build ui zoom in settings as well", "can u do as plugin without fork?"): Settings › General ›
   Zoom, 50–200 % in Live's steps, prefs `uiZoom` (this Mac; `TOGEDA_ZOOM` first). No GPUI change: app/zoom.rs hands GPUI
   its own Platform wrapping the Mac's; each window says scale ×z and size ÷z, input positions come in ÷z, so the editor
-  lays out in fewer points and rasterizes sharp. NSMenu positions (kit/menu.rs) and the window buttons (toolbar room
-  CHROME_W/z) are mapped back to real points. Shots: `Shooter::open_zoomed`, scripts `zoom: 150`, checks `w@`/`h@`/`dy@`
+  lays out in fewer points and rasterizes sharp. The window buttons (toolbar room CHROME_W/z) are mapped back to real
+  points. Shots: `Shooter::open_zoomed`, scripts `zoom: 150`, checks `w@`/`h@`/`dy@`
   (screen points), `overlaps`, `fits@` (scenarios/ui-zoom*.test). Zoom.rs's pass-through must follow a GPUI rev bump.
 - Values never change on the scroll wheel (Leo 2026-12-04, "Values never change on the scroll wheel"): the wheel only
   scrolls, over headers' volume and pan, strips, knobs and fields too (scenarios/wheel-values.test).
@@ -1779,15 +1779,16 @@ follow, add one line here in the same PR.
   Delete, Min/Max typed); Session View ends it; no floating MIDI Map panel. Recs 1-3 ("recs"): Output Device picked in Togeda (System Output follows System Settings;
   a Core Audio UID kept per Mac, prefs `outputDevice`, NativeOut::setDevice on the HAL unit, the system's output while
   it's gone), an activity dot per controller, no MIDI tab in Settings.
-- Right-click menus in the native Mac app are the Mac's own NSMenus (Leo 2026-12-01, "yes"): items built as
-  `kit::menu::MenuItem`, shown by `kit::menu::pop` through the Swift shell; Linux and tests draw the kit's Menu.
+- Every menu but the menu bar is ours, drawn by the kit in every build (Leo 2026-12-05, "make right clicks menu ours
+  too"; right-click menus were the Mac's NSMenus from 2026-12-01): items built as `kit::menu::MenuItem`, the owner
+  keeps where it opened in a field and draws `kit::menu::Menu` on render. Every menu but a submenu takes the keyboard
+  when it opens (arrows, Return, Esc, Tab, typed letters; key context `DropMenu`) and gives it back when it closes;
+  a submenu opens under the pointer. No `kit::menu::pop`, `NativePopup` or Swift Popup any more (a test fails them).
   Colors in those menus (Leo 2026-12-01, "put track colors compact inside first menu just colors no names"): Clip,
   Track and Section Color are one row of color squares in the menu itself, no submenu and no names (`MenuItem::colors`).
   Drop-downs (kit Select: Snap, Nudge, Export's pickers and the rest) are the kit's own drawn menu, not NSMenus (Leo
   2026-12-04, option 1): under the button, at least its width, a check on the pick, the arrows, Return, Esc and typed
-  letters (`Menu::keyboard`, key context `DropMenu`), the same in every build. Right-click menus stay NSMenus.
-  Every other menu too (Leo 2026-12-02, "why not native"): one kept in a field and drawn on render goes through
-  `menu::pop_after` in the Mac app (a test fails a drawn `Menu` without it); the plug-in picker and a card's sound list
+  letters (key context `DropMenu`), the same in every build. The plug-in picker and a card's sound list
   stay drawn panels (search field, arrows audition). A menu's Add Comment… / Ask Agent… opens the Chat even when closed.
 - Menu bar trim (Leo 2026-12-02, "do recs" 1-8 on the menu bar trim page 2YVqaGEetErfNuNuNdGuut): keys that move,
   select or zoom keep their keys and Keyboard Shortcuts line but have no menu bar line (`commands::OFF_BAR`, as Logic

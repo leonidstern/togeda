@@ -36,6 +36,10 @@ pub enum Ctx {
     Picture { cut: bool },
     /// The picture window's own menu (timeline_picture_win.rs).
     PictureWindow,
+    /// The picture's rate line: the frame rates (timeline_picture_row.rs).
+    Rates,
+    /// The toolbar's More: what folded out of a narrow toolbar (Import…, Export…).
+    More,
     /// A track header's Output or Input chooser (its drop-down under the name).
     Io { track: String, input: bool },
     /// A track header's take chooser: its takes (the one that plays ticked), then Show Takes.
@@ -209,13 +213,7 @@ impl Timeline {
         } else {
             return false;
         };
-        if crate::kit::menu::native(cx) {
-            // The Mac's own menu (kit::menu::pop); the items act as from ours.
-            let items = self.menu_items(&what, cx);
-            crate::kit::menu::pop(items, at, window, cx, |_, _| {});
-        } else {
-            self.ctx_menu = Some(CtxMenu { at, what, drop: None });
-        }
+        self.ctx_menu = Some(CtxMenu { at, what, drop: None });
         cx.notify();
         true
     }
@@ -234,7 +232,7 @@ impl Timeline {
         let me = cx.entity().downgrade();
         let close = move |_: &mut Window, cx: &mut App| { me.update(cx, |t, cx| { t.ctx_menu = None; cx.notify(); }).ok(); };
         let menu = match m.drop {
-            Some(w) => Menu::new("timeline-drop", items).keyboard().min_w(w).text_size(crate::kit::theme::T_XS),
+            Some(w) => Menu::new("timeline-drop", items).min_w(w).text_size(crate::kit::theme::T_XS),
             None => Menu::new("timeline-menu", items).min_w(200.),
         };
         Some(deferred(anchored().position(m.at).snap_to_window_with_margin(gpui::px(8.)).child(div().occlude().child(menu.on_close(close)))).with_priority(crate::kit::theme::Z_POP).into_any_element())
@@ -417,6 +415,11 @@ impl Timeline {
             Ctx::Tempo { tick, x, y } => self.tempo_items(*tick, *x, *y, cx),
             Ctx::Notes { tick } => self.section_items(*tick, cx).into_iter().skip_while(|i| matches!(i, MenuItem::Divider)).collect(),
             Ctx::Picture { cut } => if *cut { self.cut_items(cx) } else { self.picture_menu(cx) },
+            Ctx::Rates => self.rate_items(cx),
+            Ctx::More => vec![
+                MenuItem::new("Import…", |w, cx| w.dispatch_action(Box::new(crate::commands::ImportAudio), cx)),
+                MenuItem::new("Export…", |w, cx| w.dispatch_action(Box::new(crate::commands::Export), cx)),
+            ],
             Ctx::PictureWindow => self.picture_window_menu(cx),
             Ctx::Insert { track, unit } => self.insert_menu(track, unit, cx),
             Ctx::Io { track, input } => {

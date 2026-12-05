@@ -306,8 +306,6 @@ impl Render for VersionsPanel {
                             cx.notify();
                         }))))
         }).collect::<Vec<_>>();
-        // The Mac's own menu in the Mac app (shown after this frame); ours elsewhere.
-        if crate::kit::menu::native(cx) && let Some((id, at)) = self.menu.take() { let items = self.menu_items(&id, cx); crate::kit::menu::pop_after(items, at, 0., window, cx); }
         let menu = self.menu.clone().map(|(id, at)| {
             let items = self.menu_items(&id, cx);
             let this = cx.entity().downgrade();

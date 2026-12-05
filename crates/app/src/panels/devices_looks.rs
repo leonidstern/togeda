@@ -1193,13 +1193,8 @@ impl DevicePanel {
         }
     }
 
-    /// The open drop-down: the Mac's own menu in the Mac app, ours elsewhere.
-    pub(super) fn look_pop(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Option<gpui::AnyElement> {
-        if crate::kit::menu::native(cx) && let Some((pop, at)) = self.looks.pop.take() {
-            let items = self.pop_items(&pop, cx);
-            crate::kit::menu::pop_after(items, at, 0., window, cx);
-            return None;
-        }
+    /// The open drop-down, ours.
+    pub(super) fn look_pop(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> Option<gpui::AnyElement> {
         let (pop, at) = self.looks.pop.clone()?;
         let items = self.pop_items(&pop, cx);
         let this = cx.entity().downgrade();

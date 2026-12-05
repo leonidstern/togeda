@@ -335,14 +335,12 @@ impl Timeline {
         // More; 4: no loop fields; 6: no people, a narrower position.
         let wide = w >= 1360.0;
         let name_w = (self.data.project.name.chars().count() as f32 * 7.5).clamp(72.0, 320.0);
-        // Without a system menu for More (Linux), Import and Export stay in the strip.
-        let more = kit::menu::native(cx);
         let need = |fold: usize| {
             // The centre loses the loop fields at 4; both views reserve the same room, so Tab never moves the position.
             let centre = 116.0 + if fold < 4 { 148.0 } else { 44.0 } + 250.0 + if picture { 130.0 } else { 0.0 } + 16.0;
             let half = (w - pad_l - 24.0 - centre) / 2.0;
             let left = 32.0 + 72.0f32.max(name_w.min(half - 130.0)) + 24.0;
-            let right = if fold < 1 { 200.0 } else if fold < 2 { 140.0 } else { 70.0 } + if fold < 3 || !more { 196.0 } else { 120.0 + 50.0 } + if picture { 90.0 } else { 0.0 } + 16.0;
+            let right = if fold < 1 { 200.0 } else if fold < 2 { 140.0 } else { 70.0 } + if fold < 3 { 196.0 } else { 120.0 + 50.0 } + if picture { 90.0 } else { 0.0 } + 16.0;
             left.max(right) <= half
         };
         let fold = [0usize, 1, 2, 3, 4, 6].into_iter().find(|f| need(*f)).unwrap_or(6);
@@ -492,7 +490,7 @@ impl Timeline {
                     .on_click(cx.listener(|_, _, _, cx| cx.emit(ToolbarEvent::Side("versions"))))))
                 .child(icon::seg_tight("pill-share").child(icon::seg_icon_said("share", Icon::Share, "Share", None, theme::FG, "Share: put the project online for listening, or send the mix for review.")
                     .on_click(|_, window, cx| window.dispatch_action(Box::new(commands::Share), cx))));
-            if fold < 3 || !more {
+            if fold < 3 {
                 strip = strip
                     .child(icon::seg_tight("pill-export").child(commands::keys_said(icon::seg_icon_said("export", Icon::Export, "Export", None, theme::FG, format!("Export{}: the mix, stems, an AAF or video.", commands::key_label("Export…").map_or(String::new(), |k| format!(" ({k})")))), "Export…")
                         .on_click(|_, window, cx| window.dispatch_action(Box::new(commands::Export), cx))))
@@ -500,14 +498,11 @@ impl Timeline {
                         .on_click(|_, window, cx| window.dispatch_action(Box::new(commands::ImportAudio), cx))));
             }
             right = right.child(strip);
-            if fold >= 3 && more {
+            if fold >= 3 {
                 // What folded goes in More (Toolbar.tsx `toolbar-more`).
-                right = right.child(kit::Tool::new("toolbar-more", "More").on_click(cx.listener(|_, ev: &gpui::ClickEvent, window, cx| {
-                    let items = vec![
-                        kit::MenuItem::new("Import…", |w, cx| w.dispatch_action(Box::new(commands::ImportAudio), cx)),
-                        kit::MenuItem::new("Export…", |w, cx| w.dispatch_action(Box::new(commands::Export), cx)),
-                    ];
-                    kit::menu::pop(items, ev.position(), window, cx, |_, _| {});
+                right = right.child(kit::Tool::new("toolbar-more", "More").on_click(cx.listener(|this, ev: &gpui::ClickEvent, _, cx| {
+                    this.ctx_menu = Some(super::timeline_menu::CtxMenu { at: ev.position(), what: super::timeline_menu::Ctx::More, drop: None });
+                    cx.notify();
                 })));
             }
         }

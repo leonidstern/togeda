@@ -83,6 +83,8 @@ pub struct WavePane {
     sweep: Option<(f32, bool)>,
     /// The S or E flag being dragged (Live's Start and End): which, where the press began, where the pointer is now.
     edge: Option<(bool, f32, Option<f32>)>,
+    /// The right-click menu: where it opened (window px) and the press in pane px, its rows made from there.
+    menu: Option<(gpui::Point<Pixels>, f32, f32)>,
 }
 
 /// What a gesture needs of the clip, read once.
@@ -99,7 +101,7 @@ impl WavePane {
             (w.grab, w.draft_gp, w.draft_gain, w.draft_fades, w.gbase) = (None, None, None, None, None);
             (w.drag, w.draft, w.base) = (None, None, None);
         });
-        WavePane { grab: None, draft_gp: None, draft_gain: None, gbase: None, draft_fades: None, pt: None, doc, clip: None, peaks: Arc::default(), focus: cx.focus_handle(), placed: Rc::default(), picked: None, drag: None, draft: None, base: None, over: false, live: None, hits: HashMap::new(), asked: HashSet::new(), view: None, ruler: None, sweep: None, edge: None }
+        WavePane { grab: None, draft_gp: None, draft_gain: None, gbase: None, draft_fades: None, pt: None, doc, clip: None, peaks: Arc::default(), focus: cx.focus_handle(), placed: Rc::default(), picked: None, drag: None, draft: None, base: None, over: false, live: None, hits: HashMap::new(), asked: HashSet::new(), view: None, ruler: None, sweep: None, edge: None, menu: None }
     }
     pub fn set_live(&mut self, live: crate::panels::audio::LiveOf, cx: &mut Context<Self>) { self.live = Some(live); self.want_hits(cx); }
     /// Asks the app for the shown warped clip's hits once (never blocks; no hits yet draws and snaps as before).
@@ -508,10 +510,15 @@ impl WavePane {
     /// Warp Marker (elsewhere) and Clear Warp Markers.
     fn context(&mut self, ev: &MouseDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         window.focus(&self.focus, cx);
-        let Some(c) = self.ctx(cx) else { return };
-        if !menu::native(cx) { return; }
-        let (map, g, ..) = self.lay(&c);
+        if self.ctx(cx).is_none() { return; }
         let (x, y) = self.local(ev.position);
+        self.menu = Some((ev.position, x, y));
+        cx.notify();
+    }
+    /// The right-click menu's rows for a press at pane (x, y).
+    fn context_items(&self, x: f32, y: f32, cx: &mut Context<Self>) -> Vec<MenuItem> {
+        let Some(c) = self.ctx(cx) else { return vec![] };
+        let (map, g, ..) = self.lay(&c);
         let me: WeakEntity<Self> = cx.entity().downgrade();
         let id = c.clip.id.clone();
         // Gain points: on a point delete it, else add one on the line at the press; Clear drops them all.
@@ -573,7 +580,7 @@ impl WavePane {
                 me.update(cx, |p, cx| p.doc.update(cx, |_, cx| cx.emit(crate::panels::state::DocEvent::Warp { clip, auto: true }))).ok();
             }));
         }
-        menu::pop(items, ev.position, window, cx, |_, _| {});
+        items
     }
 
     fn mouse_up(&mut self, ev: &MouseUpEvent, _: &mut Window, cx: &mut Context<Self>) {
@@ -900,6 +907,12 @@ impl Render for WavePane {
             clip: c.clip, picked: self.picked, rate: c.rate, bpm: c.bpm, warped, peaks: self.peaks.clone(), hits,
         };
         let placed = self.placed.clone();
+        let menu = self.menu.map(|(at, x, y)| {
+            let items = self.context_items(x, y, cx);
+            let me = cx.entity().downgrade();
+            let close = move |_: &mut Window, cx: &mut gpui::App| { me.update(cx, |p, cx| { p.menu = None; cx.notify(); }).ok(); };
+            gpui::deferred(gpui::anchored().position(at).child(div().occlude().child(menu::Menu::new("wave-menu", items).min_w(200.).on_close(close)))).with_priority(theme::Z_POP)
+        });
         base
             .track_focus(&self.focus)
             .on_key_down(cx.listener(Self::key))
@@ -919,6 +932,7 @@ impl Render for WavePane {
                 )
                 .size_full(),
             )
+            .children(menu)
             .into_any_element()
     }
 }

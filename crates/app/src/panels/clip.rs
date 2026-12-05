@@ -588,7 +588,7 @@ impl Render for ClipPanel {
 
 impl ClipPanel {
     /// The row's right-click menu (pick 2: Set left the row): Start and End to the playhead.
-    fn row_menu(&mut self, c: &Clip, playhead: f64, window: &mut Window, cx: &mut Context<Self>) -> Option<gpui::AnyElement> {
+    fn row_menu(&mut self, c: &Clip, playhead: f64, _window: &mut Window, cx: &mut Context<Self>) -> Option<gpui::AnyElement> {
         let pos = self.menu?;
         let me = cx.entity().downgrade();
         let go = |f: Box<dyn Fn(&mut ClipPanel, &Clip, &mut Context<ClipPanel>)>| {
@@ -599,7 +599,6 @@ impl ClipPanel {
             crate::kit::MenuItem::new("Set Clip Start to Playhead", go(Box::new(move |p, c, cx| p.trim_start(c, playhead, cx)))),
             crate::kit::MenuItem::new("Set Clip End to Playhead", go(Box::new(move |p, c, cx| p.trim_end(c, playhead - c.span.s, cx)))).disabled(playhead <= c.span.s),
         ];
-        if crate::kit::menu::native(cx) { self.menu = None; crate::kit::menu::pop_after(items, pos, 0., window, cx); return None; }
         let close = move |_: &mut Window, cx: &mut gpui::App| { me.update(cx, |p, cx| { p.menu = None; cx.notify(); }).ok(); };
         Some(gpui::deferred(gpui::anchored().position(gpui::point(px(pos.0), px(pos.1))).child(div().occlude().child(crate::kit::Menu::new("clip-row-menu", items).min_w(200.).on_close(close)))).into_any_element())
     }

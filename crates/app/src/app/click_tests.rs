@@ -840,3 +840,37 @@ fn esc_in_a_tempo_drag_inside_a_ramp_puts_the_map_back_exactly(cx: &mut TestAppC
     assert!(!d.read_with(cx, |d, _| d.edit.ed.undo.can_redo()), "Redo doesn't offer the canceled drag");
     assert_eq!(d.read_with(cx, |d, _| d.edit.ed.undo.next(false)), Some("Add Tempo Change".to_string()), "Undo's next is the step before the drag");
 }
+
+/// Leo 2026-12-05, "make right clicks menu ours too": a track header's right-click menu takes the keys: Down lights a
+/// row, Esc closes it and the timeline has the keys again.
+#[gpui::test]
+fn a_headers_right_click_menu_takes_the_keys(cx: &mut TestAppContext) {
+    let (_, t, d, cx, _dir) = open_shell(cx);
+    let (_, x, y) = first_head(&t, cx);
+    let position = point(px(x + 40.0), px(y + 6.0));
+    cx.simulate_event(MouseDownEvent { button: MouseButton::Right, position, modifiers: Modifiers::default(), click_count: 1, first_mouse: false });
+    cx.simulate_event(MouseUpEvent { button: MouseButton::Right, position, modifiers: Modifiers::default(), click_count: 1 });
+    cx.run_until_parked();
+    assert!(t.read_with(cx, |t, _| t.ctx_menu.is_some()), "the track menu opened");
+    let f = t.read_with(cx, |t, _| t.focus.clone());
+    assert!(!cx.update(|w, _| f.is_focused(w)), "the menu has the keys");
+    cx.simulate_keystrokes("escape");
+    cx.run_until_parked();
+    assert!(t.read_with(cx, |t, _| t.ctx_menu.is_none()), "Esc closed it");
+    assert!(cx.update(|w, _| f.is_focused(w)), "the timeline has the keys again");
+    // Down and Return run a row (Up and Down pick tracks in the timeline: not while the menu is open).
+    let open = |cx: &mut VisualTestContext| {
+        cx.simulate_event(MouseDownEvent { button: MouseButton::Right, position, modifiers: Modifiers::default(), click_count: 1, first_mouse: false });
+        cx.simulate_event(MouseUpEvent { button: MouseButton::Right, position, modifiers: Modifiers::default(), click_count: 1 });
+        cx.run_until_parked();
+    };
+    open(cx);
+    cx.simulate_keystrokes("down down enter");
+    cx.run_until_parked();
+    assert_eq!(d.read_with(cx, |d, _| d.last_step.clone()).as_deref(), Some("Make Inactive"), "the second row ran");
+    // A typed letter goes to its row (S is a tool in the timeline: not while the menu is open).
+    open(cx);
+    cx.simulate_keystrokes("s enter");
+    cx.run_until_parked();
+    assert!(t.read_with(cx, |t, _| !t.sel.ids().is_empty()), "Select Clips on Track ran");
+}

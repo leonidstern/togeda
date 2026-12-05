@@ -1,6 +1,6 @@
 //! A pop-up button (the web kit's Select, no native <select>): the picked option's full name and a chevron; a click
 //! opens a menu under it, at least as wide as the button, with a check on the picked one: our own Menu in every build (Leo 2026-12-04, option 1 on drop-downs; was the Mac's NSMenu), 11 pt, taking the keyboard: arrows,
-//! Return, Esc and typed letters (`Menu::keyboard`). `small()` is the web's
+//! Return, Esc and typed letters (`Menu` keys). `small()` is the web's
 //! `Select small` (18 px, 10 px text, a caption inside before the value: the toolbar's Snap and Nudge); `fit()` sizes
 //! the button to its words instead of a fixed width.
 use super::{menu::{Menu, MenuItem}, theme};
@@ -64,7 +64,7 @@ impl RenderOnce for Select {
         let lit = is_open || self.shown == Some(State::On);
         let still = self.shown.filter(|s| matches!(s, State::Hover | State::Pressed | State::Focus)).map(|s| states::look(Control::Select, s));
         let mixed_word = states::look(Control::Select, State::Mixed).word;
-        // While open the menu holds the keys (its own, `Menu::keyboard`); the focus goes back where it was after.
+        // While open the menu holds the keys (its own, `Menu` keys); the focus goes back where it was after.
         let was = window.use_keyed_state((self.id.clone(), "was"), cx, |_, _| None::<FocusHandle>);
         // Where the button is, for the Mac's menu under it.
         let area = window.use_keyed_state((self.id.clone(), "area"), cx, |_, _| Rc::new(Cell::new(None::<Bounds<Pixels>>))).read(cx).clone();
@@ -153,7 +153,6 @@ impl RenderOnce for Select {
                         div().mt(px(if self.small { theme::H_CTL_XS } else { theme::H_CTL } + 4.)).occlude()
                             .child(
                                 Menu::new("select-menu", items)
-                                    .keyboard()
                                     .min_w(self.width.max(button_w))
                                     .text_size(theme::T_XS)
                                     .on_close(move |w, cx| c2(w, cx)),
