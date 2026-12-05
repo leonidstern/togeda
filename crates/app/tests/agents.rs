@@ -155,6 +155,21 @@ fn an_edit_knows_its_bars_its_new_tracks_and_plays_them_held_back_while_the_agen
 }
 
 #[test]
+fn the_track_an_agent_is_at_work_on_is_named_for_its_header() {
+    use gpui_timeline::panels::Doc;
+    let tmp = tempfile::tempdir().unwrap();
+    let f = fixture::make_project(tmp.path(), "Work").unwrap();
+    let window = EditDoc::open_with(&f.togeda, "me", Env::fixed(1_700_000_000_000.0)).unwrap();
+    let mut doc = Doc::new(window, "me".into());
+    assert!(doc.agent_at_work().is_empty(), "no agent at work: no wait line");
+    let track = doc.song.tracks[1].id.clone();
+    doc.cursor_for_test("Claude", 0.0, &track);
+    let at = doc.agent_at_work();
+    assert_eq!(at.get(&track).map(String::as_str), Some("Claude"), "{at:?}");
+    assert_eq!(at.len(), 1, "only the track it is on");
+}
+
+#[test]
 fn an_agents_mix_change_names_the_box_it_set() {
     use editor_core::agent_places::edit_settings;
     use project::edit::agent_edits::agent_edits;

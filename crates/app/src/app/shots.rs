@@ -840,6 +840,11 @@ impl Shooter {
                             let id = song.tracks.iter().find(|x| x.name == name).map(|x| x.id.clone()).unwrap_or_else(|| name.to_string());
                             if let Some(d) = t.doc.clone() { d.update(cx, |d, _| d.shot_box_flash("Claude", &format!("{w}:{id}"))); }
                         }
+                        Some(("work", name)) => {
+                            // `motion:work@<track name>`: Claude is at work on that track now (motion rec 27).
+                            let Some(id) = song.tracks.iter().find(|x| x.name == name).map(|x| x.id.clone()) else { return };
+                            t.shot_at_work.push((id, "Claude".into()));
+                        }
                         Some(("rec", rest)) => {
                             // `motion:rec@<track name>:<from>:<to>` (beats): a take recording on it from there, the
                             // playhead at `to` (motion rec 26), its peaks a sung line's: phrases with gaps between.

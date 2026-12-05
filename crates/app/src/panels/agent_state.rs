@@ -417,6 +417,22 @@ impl Doc {
         (now_ms - at <= editor_core::window_inbox::CURSOR_MS).then_some((by.as_str(), *tick, track.as_str()))
     }
 
+    /// The tracks an agent is at work on now (motion rec 27), each with its name: the track its cursor is on (while
+    /// it is at work, as the cursor), and while a run on a comment goes, the tracks that run's edits changed or added
+    /// so far (as already worked out, never walking the history here).
+    pub fn agent_at_work(&self) -> std::collections::HashMap<String, String> {
+        let mut m = std::collections::HashMap::new();
+        if !self.agent.on { return m; }
+        if let Some((by, _, track)) = self.agent_cursor(now_ms()) { m.insert(track.to_string(), by.to_string()); }
+        if self.agent.working.is_empty() { return m; }
+        for e in self.open_agent_edits() {
+            if !e.thread.as_deref().is_some_and(|t| self.agent.working.contains_key(t)) { continue; }
+            for p in self.agent.places.get(&e.id).into_iter().flatten() { m.entry(p.track.clone()).or_insert_with(|| e.by.clone()); }
+            for t in self.agent.adds.get(&e.id).map(|a| &a.0).into_iter().flatten() { m.entry(t.clone()).or_insert_with(|| e.by.clone()); }
+        }
+        m
+    }
+
     // ---------- Muted while Claude works ----------
 
     /// What plays held back now.
@@ -471,6 +487,11 @@ impl Doc {
         self.agent.on = true;
         self.agent.busy.note(by, now_ms());
         self.agent.held = self.held_now();
+    }
+    /// Tests: an agent's newest run just came in at `tick` on `track` (its cursor), with no window or clock.
+    pub fn cursor_for_test(&mut self, by: &str, tick: f64, track: &str) {
+        self.agent.on = true;
+        self.agent.cursor = Some((by.to_string(), tick, track.to_string(), now_ms()));
     }
     /// A line for the Chat and the info bar while something is held.
     pub fn held_line(&self) -> Option<String> {

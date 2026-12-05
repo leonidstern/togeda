@@ -155,6 +155,8 @@ pub(super) struct Timeline {
     pub(super) shot_playing: bool,
     /// Shots (`motion:rec@<track>`): a take recording on that track row from that beat, with these peaks.
     pub(super) shot_rec: Option<(usize, f64, Vec<u8>)>,
+    /// Shots (`motion:work@<track>`): an agent at work on these tracks (id, name).
+    pub(super) shot_at_work: Vec<(String, String)>,
     pub(super) want_playing: bool,
     pub(super) view: View,
     pub(super) autoplay: bool,
@@ -1504,6 +1506,8 @@ impl Timeline {
             let m = self.mix.read(cx);
             let all = || self.data.project.tracks.iter().chain(self.data.project.returns.iter()); // the returns' headers too
             ov.heads = all().map(|t| (t.id.clone(), self.head_of(&t.id, cx))).collect();
+            let at_work = doc.read(cx).agent_at_work();
+            for (id, by) in at_work.into_iter().chain(self.shot_at_work.iter().cloned()) { if let Some(h) = ov.heads.get_mut(&id) { h.at_work = Some(by); } }
             for id in doc.read(cx).selected_tracks() { if let Some(h) = ov.heads.get_mut(&id) { h.sel = true; } }
             ov.mix = all().map(|t| (t.id.clone(), (m.volume(&song, &t.id), m.pan(&song, &t.id)))).collect();
             ov.mix.insert(mixer::MAIN_ID.into(), (m.volume(&song, mixer::MAIN_ID), 0.0));

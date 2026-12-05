@@ -337,6 +337,7 @@ pub(super) fn paint_track(window: &mut Window, cx: &mut App, t: &project::Track,
     }
     let (mx, my, mw) = hd::METER;
     crate::kit::meter::paint(window, rect(ox + mx, y + my, mw, (h - 2.0 * my).max(0.0)), i.meter);
+    if let Some(by) = &head.at_work { at_work(window, cx, by, ox, y + h, indent); }
     if head.off {
         // Pro Tools' Make Inactive: the inserts and the controls at 40 % (a veil in the header's color).
         let veil = hex(theme::VEIL);
@@ -344,6 +345,18 @@ pub(super) fn paint_track(window: &mut Window, cx: &mut App, t: &project::Track,
         window.paint_quad(fill(rect(ox + hd::MUTE.0, y + 2.0, HEADER_W - hd::MUTE.0 - 2.0, h - 4.0), veil));
     }
     Painted { indent, name: (name_x, name_w, name_h), chips, y0, lines, io, across: xs }
+}
+
+/// An agent at work on the track (motion rec 27): the app's wait line (kit::wait's: a third of the width, running
+/// along the bottom once a pulse) in the agent's color. With Reduce Motion it stands, the whole width.
+fn at_work(window: &mut Window, cx: &mut App, by: &str, ox: f32, bottom: f32, indent: f32) {
+    let ink = hex(crate::app::draw::person_color(by));
+    let (x0, w) = (ox + indent, HEADER_W - indent);
+    let y = bottom - theme::LINE_W;
+    if cx.reduce_motion() { window.paint_quad(fill(rect(x0, y, w, theme::LINE_W), ink)); return; }
+    let t = theme::motion_clock().elapsed().as_secs_f32() % theme::M_PULSE.as_secs_f32() / theme::M_PULSE.as_secs_f32();
+    window.paint_quad(fill(rect(x0 + t * 0.7 * w, y, 0.3 * w, theme::LINE_W), ink));
+    window.request_animation_frame();
 }
 
 /// Main's header, as Live's Main track: the name with its loudness under it, Mono and Bypass where a track has its
