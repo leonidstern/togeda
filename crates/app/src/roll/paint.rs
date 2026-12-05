@@ -165,6 +165,7 @@ pub fn paint(f: &Frame, b: Bounds<Pixels>, window: &mut Window, cx: &mut App) {
     label(window, cx, ox, oy, f.fold, g.kw() / 2.0, 0.0, RULER, theme::T_MICRO, theme::c(if f.fold == "All" { theme::FG_3 } else { theme::FG }), TextAlign::Center);
 
     // ----- the keys -----
+    crate::kit::hot::frame("roll"); // the keys hover (states audit 8a, kit::hot)
     block(window, ox, oy, 0.0, RULER, g.kw(), gb - RULER, theme::c(theme::PAGE));
     window.with_content_mask(Some(ContentMask { bounds: rb(ox, oy, 0.0, RULER, g.kw(), gb - RULER) }), |window| {
         let last = (g.top + g.rows() + 1).min(g.list.len());
@@ -177,6 +178,7 @@ pub fn paint(f: &Frame, b: Bounds<Pixels>, window: &mut Window, cx: &mut App) {
             if let Some(pads) = &f.pads {
                 // A pad row: one light bar the column's width, its name from the left, cut with "…" (pick 7).
                 window.paint_quad(fill(rb(ox, oy, 2.0, y + 1.0, g.kw() - 5.0, (g.row - 2.0).max(1.0)), theme::c(theme::FILL_3_SOLID)).corner_radii(px(theme::R2)));
+                crate::kit::hot::paint(window, (ox + 2.0, oy + y + 1.0, g.kw() - 5.0, (g.row - 2.0).max(1.0)));
                 let name = pads.get(&p).cloned().unwrap_or_else(|| note_name(p));
                 let shown = crate::kit::glyph::ellipsize(&name, g.kw() - 14.0, |s| s.chars().count() as f32 * 5.6);
                 if g.row >= 10.0 { label(window, cx, ox, oy, &shown, 6.0, y, g.row, theme::T_MICRO, theme::c(theme::FG_2), TextAlign::Left); }
@@ -185,6 +187,8 @@ pub fn paint(f: &Frame, b: Bounds<Pixels>, window: &mut Window, cx: &mut App) {
             let black = is_black(p);
             let (c, kw) = if black { (theme::c(theme::SUNK_SOLID), (g.kw() * 0.6).round()) } else { (theme::c(theme::FILL_3_SOLID), g.kw() - 5.0) };
             window.paint_quad(fill(rb(ox, oy, 2.0, y + 1.0, kw, (g.row - 2.0).max(1.0)), c).corner_radii(px(theme::R2)));
+            // 8a (Leo 2026-12-05): a key under the pointer takes HOVER, PRESSED while it is held; a note stays as it is.
+            crate::kit::hot::paint(window, (ox + 2.0, oy + y + 1.0, kw, (g.row - 2.0).max(1.0)));
             if !black && (folded || g.row >= NAME_ROW || p.rem_euclid(12) == 0) {
                 label(window, cx, ox, oy, &note_name(p), g.kw() - 6.0, y, g.row, theme::T_MICRO, theme::c(theme::FG_2), TextAlign::Right);
             } else if black && folded {

@@ -1961,6 +1961,9 @@ impl Render for Timeline {
                     // GPUI runs an element's later listeners first, so this one, set before the press below, runs after
                     // it: a drag that started there shows its own cursor at once.
                     .on_mouse_down(MouseButton::Left, cx.listener(|this, ev: &MouseDownEvent, _, cx| {
+                        // A header box pressed shows Pressed until the button comes up (states audit 2a).
+                        crate::kit::hot::down(ev.position);
+                        cx.notify();
                         let (ox, oy, _, _) = this.area.get();
                         this.update_cursor(f32::from(ev.position.x) - ox, f32::from(ev.position.y) - oy, &ev.modifiers, cx);
                     }))
@@ -2186,10 +2189,14 @@ impl Render for Timeline {
                             cx.notify();
                         }
                         this.tempo_hover_at(lx, ly, cx);
+                        // A header box under the pointer changed: its hover shows (kit::hot, states audit 1a).
+                        if crate::kit::hot::moved("timeline", ev.position) { cx.notify(); }
                         this.hover(lx, ly, cx);
                         this.update_cursor(lx, ly, &ev.modifiers, cx);
                     }))
                     .on_mouse_up(MouseButton::Left, cx.listener(|this, ev: &MouseUpEvent, window, cx| {
+                        crate::kit::hot::up();
+                        cx.notify();
                         this.ruler_up(cx);
                         this.grab_up();
                         this.ins_up(ev.modifiers.alt, cx);
@@ -2210,6 +2217,8 @@ impl Render for Timeline {
                         cx.notify();
                     }))
                     .on_mouse_up_out(MouseButton::Left, cx.listener(|this, _: &MouseUpEvent, window, cx| {
+                        crate::kit::hot::up();
+                        cx.notify();
                         this.ruler_up(cx);
                         this.grab_up();
                         this.ins_drag = None; // let go outside: nothing moves

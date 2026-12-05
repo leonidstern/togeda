@@ -29,6 +29,8 @@ fn at(ox: f32, y: f32, r: (f32, f32, f32, f32)) -> (f32, f32, f32, f32) { (ox + 
 /// the value centered (accent while a lane plays it).
 fn value_box(window: &mut Window, cx: &mut App, r: (f32, f32, f32, f32), s: &str, automated: bool) {
     boxed(window, r, hex(theme::FILL_3));
+    // Hover, and Pressed while it is held and dragged (Leo 2026-12-05, states audit 1a, 2a).
+    crate::kit::hot::paint(window, r);
     // Tabular digits: the value keeps its place while a fader moves (the counter and toolbar do the same).
     if s.is_empty() { return; }
     let run = TextRun { len: s.len(), font: theme::ui_font(), color: hex(if automated { theme::ACCENT } else { theme::FG }), background_color: None, underline: None, strikethrough: None };
@@ -43,18 +45,21 @@ fn value_box(window: &mut Window, cx: &mut App, r: (f32, f32, f32, f32), s: &str
 fn number_and_solo(window: &mut Window, cx: &mut App, ox: f32, y: f32, label: &str, on: bool, solo: bool, safe: bool, arm: Option<bool>, cue: Option<bool>) {
     let m = at(ox, y, hd::MUTE);
     boxed(window, m, hex(if on { theme::WARNING } else { theme::FILL_2 }));
+    crate::kit::hot::paint(window, m);
     centered(window, cx, label, m, T_XS, hex(if on { theme::LABEL } else { theme::FG_3 }));
     let s = at(ox, y, hd::SOLO);
     if let Some(cued) = cue {
         crate::kit::toggle::cue(window, cx, r4(s), cued); // Cue mode (G1): S is a headphone
     } else {
         boxed(window, s, hex(if solo { theme::ACCENT } else { theme::FILL_3 }));
+        crate::kit::hot::paint(window, s);
         if safe { framed(window, s, hex(if solo { theme::FG } else { theme::FG_2 })); }
         centered(window, cx, "S", s, T_XS, hex(if solo { theme::WHITE } else { theme::FG }));
     }
     if let Some(armed) = arm {
         let a = at(ox, y, hd::ARM);
         boxed(window, a, hex(if armed { theme::DANGER } else { theme::FILL_3 }));
+        crate::kit::hot::paint(window, a);
         let d = 8.0;
         window.paint_quad(quad(rect(a.0 + (a.2 - d) / 2.0, a.1 + (a.3 - d) / 2.0, d, d), Corners::all(theme::round(d)), hex(if armed { theme::WHITE } else { theme::DANGER }), Edges::default(), transparent_black(), BorderStyle::default()));
     }
@@ -64,6 +69,7 @@ fn number_and_solo(window: &mut Window, cx: &mut App, ox: f32, y: f32, label: &s
 /// the arrow at its right end, on the fields' fill.
 fn io_box(window: &mut Window, cx: &mut App, r: (f32, f32, f32, f32), word: &str, value: &str, dim: bool) {
     boxed(window, r, hex(theme::FILL_3));
+    crate::kit::hot::paint(window, r);
     let ty = r.1 + (r.3 - T_XS - 4.0) / 2.0;
     text(window, cx, word, r.0 + 6.0, ty, T_XS, hex(theme::FG_2));
     let vx = r.0 + 6.0 + text_width(window, word, T_XS) + 5.0;

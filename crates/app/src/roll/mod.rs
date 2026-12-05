@@ -1504,6 +1504,11 @@ impl Render for RollView {
             .text_color(theme::c(theme::FG))
             .on_key_down(cx.listener(|this, ev: &KeyDownEvent, window, cx| this.key(ev, window, cx)))
             .on_mouse_move(cx.listener(Self::mouse_move))
+            // The keys hover and hold (states audit 8a, kit::hot): repaint when the key under the pointer changes.
+            .on_mouse_move(cx.listener(|_, ev: &MouseMoveEvent, _, cx| if crate::kit::hot::moved("roll", ev.position) { cx.notify(); }))
+            .on_mouse_down(MouseButton::Left, cx.listener(|_, ev: &MouseDownEvent, _, cx| { crate::kit::hot::down(ev.position); cx.notify(); }))
+            .on_mouse_up(MouseButton::Left, cx.listener(|_, _: &MouseUpEvent, _, cx| { crate::kit::hot::up(); cx.notify(); }))
+            .on_mouse_up_out(MouseButton::Left, cx.listener(|_, _: &MouseUpEvent, _, cx| { crate::kit::hot::up(); cx.notify(); }))
             .on_mouse_up(MouseButton::Left, cx.listener(Self::mouse_up))
             .on_mouse_up_out(MouseButton::Left, cx.listener(Self::mouse_up))
             .child(top)

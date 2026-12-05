@@ -280,6 +280,10 @@ follow, add one line here in the same PR.
   design/tokens.json is `oklch(L% C H)` (design/oklch.mjs makes the same hexes for theme.css/theme.rs); the Mac app's
   windows are Display P3 (`theme::p3_window`), colors converted exactly, picture frames in P3; only Level, Danger and
   Fade lime are wide (`{oklch, p3}`). Not taken: warning/accent in P3 (4), track colors in P3 (5), rounded OKLCH (6).
+- States audit (Leo 2026-12-05, "do recs" on the states audit, picks 1a 2a 3a 4a 5a 6a 6b 7a 8a 9a): painted boxes
+  (headers, strips, knobs, faders, roll keys) hover and hold through kit/hot.rs; a selected clip deepens on a light theme;
+  a ghost is its clip's color at half with a 1 px accent outline; Session View's selected head and empty-slot hover show;
+  Solo | Cue picks grey; a pressed row is a step past a picked one. Rules: docs/dev/design-system.md (States).
 - Paper only (Leo 2026-12-05, "keep only paper theme for now"): Paper is the app's one theme and its default; tokens.json
   `themes` holds Paper alone, the rest (Graphite, Mid Grey, Daylight, High Contrast, Paper · Live, the d3 and bold demos)
   moved to `theme-starts`, which only the lab's Theme tuner reads (Start from, track palettes). A kept pick or
