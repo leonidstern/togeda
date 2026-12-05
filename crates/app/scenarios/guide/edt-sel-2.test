@@ -1,0 +1,8 @@
+# Shift-click extends the range to that point and that track; the tracks between are taken in.
+# covers: EDT-SEL-2
+open: Demo Song
+drag:@lane:Vocals|5>@lane:Vocals|9
+expect:range~16.00-32.00
+shift:@lane:Guitar|11
+expect:range~16.00-40.00
+expect:range~on 2

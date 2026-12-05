@@ -1,0 +1,7 @@
+# Make Inactive: the header says "Inactive".
+# covers: EDT-TRACK-6
+open: Demo Song
+click:@track:Bass
+do:MakeInactive
+targets:Inactive
+expect:info~

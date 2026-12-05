@@ -1,0 +1,22 @@
+# Use cases the offscreen editor (shots --test) can't run, and why. One a line: key — reason.
+01-getting-started "To work on the project with someone" — needs the Togeda server and a second person signed in
+01-getting-started "To put a project online" — uploads to the Togeda server
+01-getting-started "To send only a mix for review" — uploads a mix to the server for a review link
+01-getting-started "To paste audio files" — needs files copied in Finder on the Mac's pasteboard
+02-working-together "To record a voice note" — needs a microphone
+02-working-together "To send a mix for review" — uploads a mix to the server
+02-working-together "To comment" — reviewers comment on the web review page, not in the editor
+02-working-together "To send an album for review" — uploads to the server
+03-togeda-app "To ask about one piece" — asks Claude over the network
+03-togeda-app "To use your gear on a track" — needs an audio interface's inputs and outputs
+03-togeda-app "To play your synth in the project" — needs a MIDI device
+04-picture "To send the picture and the mix to a director or client" — uploads to the server
+05-arrangement "To record" — needs an audio input
+05-arrangement "To ask an agent for a change" — needs an agent connected over the network
+08-mixing "To cue a track" — needs an interface with a second output pair
+08-mixing "To build a device" — asks Claude over the network
+08-mixing "To change a device with Claude" — asks Claude over the network
+08-mixing "To send previews and the Click to your headphones only" — needs an interface with a second output pair
+08-mixing "To record from your interface" — needs an audio interface
+10-midi-controllers "To record" — needs a MIDI controller
+EDT-TRACK-7 — removed from the spec 2026-12-03 (Protect Track went); nothing left to run

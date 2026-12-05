@@ -126,7 +126,11 @@ T0=$(date +%s)
 
 if [ "$MODE" = all ] || [ "$MODE" = native ]; then
   step "Native app"
-  "$ROOT/crates/app/scenarios/run.sh" > "$OUT/native.txt" 2>&1 || true
+  # With each script's usability numbers (steps, travel, dead clicks…), compared with the last run's (usability.txt).
+  USABILITY_OUT="$OUT/usability.jsonl" "$ROOT/crates/app/scenarios/run.sh" > "$OUT/native.txt" 2>&1 || true
+  [ -f "$OUT/usability.jsonl" ] && node "$ROOT/crates/app/scenarios/usability.mjs" "$OUT/usability.jsonl" > "$OUT/usability.txt" 2>&1 || true
+  # Which of the guide's tasks have a script (guide-coverage.mjs): a script whose task left the guide fails here.
+  node "$ROOT/crates/app/scenarios/guide-coverage.mjs" >> "$OUT/native.txt" 2>&1 || true
   # The monkey and drag fuzzer on the hostile project (failing runs shrunk to scripts in $OUT/monkey).
   MONKEY_OUT="$OUT/monkey" NO_BUILD=1 "$ROOT/crates/app/scenarios/monkey.sh" >> "$OUT/native.txt" 2>&1 || true
   tee -a "$LOG" < "$OUT/native.txt"
@@ -135,6 +139,8 @@ native_summary() {
   [ -f "$OUT/native.txt" ] || return 0
   echo "Native app: $(grep -c '^ok' "$OUT/native.txt") of $(grep -cE '^(ok|FAIL)' "$OUT/native.txt") scripts pass"
   grep -E '^FAIL|^error' "$OUT/native.txt" | sed 's/^/  Fail /' || true
+  grep -E '^Guide:' "$OUT/native.txt" || true
+  [ -f "$OUT/usability.txt" ] && cat "$OUT/usability.txt" || true
 }
 if [ "$MODE" = native ]; then
   native_summary > "$OUT/summary.txt"; cat "$OUT/summary.txt"

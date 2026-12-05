@@ -1,0 +1,8 @@
+# A locked clip can't be nudged, and the editor says so.
+# covers: EDT-CLIP-9
+open: Demo Song
+click:@clip:Bass
+do:LockClip
+do:NudgeRight
+expect:selected_clip_starts=16.00
+expect:status~ock

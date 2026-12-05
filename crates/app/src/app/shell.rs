@@ -1563,6 +1563,11 @@ impl Shell {
             ("insert_pulses", if tl.insert_pulses(cx) { "yes" } else { "no" }.to_string()),
             ("plays_from", format!("{:.2}", tl.play_from.unwrap_or(tl.stopped_at))), // where Play starts while stopped
             ("zoom", format!("{:.1}", tl.view.ppb)),
+            // The grid by its id and Snap ("auto on", "8t off"), the Nudge amount, and the loop ("on 16.00-32.00",
+            // beats; "" with none): what a guide script checks after Option+1..5, the arrows, Cmd+↑ (option 3).
+            ("grid", format!("{} {}", tl.tb.grid.id(), if tl.tb.grid.on { "on" } else { "off" })),
+            ("nudge", tl.tb.nudge.id()),
+            ("loop", if tl.looped.has() { format!("{} {:.2}-{:.2}", if tl.looped.on { "on" } else { "off" }, tl.looped.s, tl.looped.e) } else { String::new() }),
             // The timeline's scroll: beats from the left edge and pixels from the top.
             ("scroll_x", format!("{:.2}", tl.view.x_beats)),
             ("scroll_y", format!("{:.0}", tl.view.y_px)),
@@ -1625,6 +1630,8 @@ impl Shell {
             g.push(("mix_groups", s.mix_groups.iter().map(|m| m.name.clone()).collect::<Vec<_>>().join(", ")));
             g.push(("sections", s.sections.iter().map(|x| format!("{}@{:.2}", x.name, x.start / project::PPQ)).collect::<Vec<_>>().join(", ")));
             g.push(("bpm", format!("{}", s.bpm)));
+            g.push(("selected_clip_lengths", d.selected_clips.ids().iter().filter_map(|i| tl.data.project.tracks.iter().flat_map(|t| t.clips.iter()).find(|c| &c.id == i)).map(|c| format!("{:.2}", c.len_beats)).collect::<Vec<_>>().join(", ")));
+            g.push(("sig", s.tempo.as_ref().map_or(String::new(), |m| { let (n, d) = m.sig_at(0.0); format!("{n}/{d}") })));
             g.push(("selected_clip_starts", sel.iter().map(|c| format!("{:.2}", c.span.s / project::PPQ)).collect::<Vec<_>>().join(", ")));
             g.push(("selected_clip_tracks", sel.iter().map(|c| track(&c.span.t)).collect::<Vec<_>>().join(", ")));
             g.push(("selected_clip_gains", sel.iter().map(|c| format!("{}", c.gain_db)).collect::<Vec<_>>().join(", ")));
