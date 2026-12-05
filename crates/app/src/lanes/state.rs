@@ -144,7 +144,8 @@ impl Lanes {
     pub fn tempo_row(&self, song: &Song) -> Option<Option<usize>> {
         let node = ops::main_key(song);
         if !self.show { return None; }
-        if self.shown(song, node) == TEMPO { return Some(None); }
+        // Asked on pointer moves: no String made (`shown` falls back to Volume or Pan, never Song Tempo).
+        if self.picks.get(node).is_some_and(|t| t == TEMPO) { return Some(None); }
         self.own_of(node).iter().position(|t| t == TEMPO).map(Some)
     }
     /// View › Show Song Tempo: Main's lane over its row becomes Song Tempo (automation shown), or back to Volume.

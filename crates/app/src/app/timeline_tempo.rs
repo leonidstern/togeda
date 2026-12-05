@@ -41,7 +41,8 @@ impl Timeline {
     pub(crate) fn tempo_map(&self, cx: &gpui::App) -> Option<TempoMap> { self.doc.as_ref()?.read(cx).song.tempo.clone() }
     /// Whether the signature strip shows: the person's choice, else when the project has signature changes.
     pub(super) fn tempo_shown(&self, cx: &gpui::App) -> bool {
-        self.tempo_map(cx).is_some_and(|m| tt::shown(self.tempo_choice, !m.sigs.is_empty()))
+        // Borrowed, not cloned: this runs every frame.
+        self.doc.as_ref().is_some_and(|d| d.read(cx).song.tempo.as_ref().is_some_and(|m| tt::shown(self.tempo_choice, !m.sigs.is_empty())))
     }
     /// View › Show or Hide Time Signatures.
     pub(crate) fn toggle_sigs(&mut self, cx: &mut Context<Self>) {
@@ -312,7 +313,9 @@ impl Timeline {
     }
     /// The change under the pointer grows a little.
     pub(super) fn tempo_hover_at(&mut self, x: f32, y: f32, cx: &mut Context<Self>) {
-        let h = if x >= self.view.lanes_x() { self.tempo_map(cx).and_then(|m| self.tempo_point_at(&m, x, y, cx)).map(|p| p.id) } else { None };
+        // A pointer move: the lane and its bounds first, then the map borrowed (nothing allocates off the line).
+        let on = x >= self.view.lanes_x() && self.tempo_area(cx).is_some_and(|(t, h)| (t..t + h).contains(&y));
+        let h = if on { self.doc.as_ref().and_then(|d| d.read(cx).song.tempo.as_ref().and_then(|m| self.tempo_point_at(m, x, y, cx))).map(|p| p.id) } else { None };
         if h != self.tempo_hover { self.tempo_hover = h; cx.notify(); }
     }
     /// The info bar's words over the row.
