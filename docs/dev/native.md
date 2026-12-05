@@ -553,6 +553,23 @@ with `save:path.test`: the steps that worked so far as a script, the looking ste
 printf 'click:@clip:Bass\nexpect:selected_clip_names=Bass\nsave:bass.test\n' | target/release/shots --serve "Demo Song.togeda"
 ```
 
+### Personas and break-it rounds
+
+`crates/app/scenarios/persona/session.sh` keeps a `--serve` window open between an agent's Bash calls (options 4, 12
+and 14 of the agentic UI testing page): `start [name] [--hostile]`, `step '<step>'` (says "→ nothing changed" for a
+dead press), `look`, `shot`, `save`, `log`, `check`/`score <task>`, `stop`. A step after the editor stopped says so
+with its panic line instead of waiting.
+
+- `persona/tasks.md`: everyday tasks of a Pro Tools or Logic user on the Demo Song (comp, split, repeat, loop, section,
+  group, gain, deltime, midi, dup, mute), each with its ask, done checks, shortest path and what that DAW does;
+  `node persona/score.mjs --verify` runs every shortest path, `score.mjs <task> <log>` scores a session (steps against
+  the shortest, wrong turns, the first wrong one).
+- `.claude/skills/persona`: an agent plays that person cold, thinks aloud and reports hesitations, the first wrong
+  click, wording against Pro Tools/Logic and Nielsen's heuristics plus the UI rules (usability rounds: 3-5 tasks).
+- `.claude/skills/break-it`: an agent goes where bugs live (gestures cut short, Undo across held steps, limits, the
+  hostile project), checks `sane`, `undo_held`, Undo-all against `song_sig` and Esc restores, and shrinks a failure to
+  the shortest failing script.
+
 ### The monkey
 
 `shots --monkey <project> [--seed N] [--runs R] [--steps K] [--size WxH] [--out DIR] [--frame-ms MS] [--focus F]`
