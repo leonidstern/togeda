@@ -1462,19 +1462,20 @@ void NativeEngine::render(float* l, float* r, int frames, uint64_t host) DAW_NON
             for (const auto& x : s.tracks)
                 if (x.link == k && k >= 0) tp = &x;
             float il[B], ir[B];
-            if (c && tp && c->playLive(il, ir, B, liveDeadline)) {
+            // A chain's live block into the output at its track's fader and pan, past Main.
+            auto mixLive = [&](const daw::TrackPlay* trk) {
                 // A fader or pan dragged now counts, as while playing (live drags over this snapshot).
-                const int ti0 = int(tp - s.tracks.data());
+                const int ti0 = int(trk - s.tracks.data());
                 auto live = [&](const std::atomic<float>& x, int t, float v) {
                     if (t < 0 || liveControls_.seq[t].load(std::memory_order_acquire) != s.seq) return v;
                     const float o = x.load(std::memory_order_relaxed);
                     return std::isnan(o) ? v : o;
                 };
                 const bool own = ti0 < daw::kMaxTracks;
-                const float gain = own ? live(liveControls_.gain[ti0], ti0, tp->gain) : tp->gain;
-                const float pan = own ? live(liveControls_.pan[ti0], ti0, tp->pan) : tp->pan;
+                const float gain = own ? live(liveControls_.gain[ti0], ti0, trk->gain) : trk->gain;
+                const float pan = own ? live(liveControls_.pan[ti0], ti0, trk->pan) : trk->pan;
                 const float main = live(liveControls_.gain[daw::LiveControls::kMaster], daw::LiveControls::kMaster, s.master);
-                const float g = tp->mute ? 0.0f : gain * tp->vca * main;
+                const float g = trk->mute ? 0.0f : gain * trk->vca * main;
                 const float gl = g * (pan > 0 ? 1.0f - pan : 1.0f), gr = g * (pan < 0 ? 1.0f + pan : 1.0f);
                 float pk = 0.0f;
                 for (int i = 0; i < B; ++i) {
@@ -1483,8 +1484,22 @@ void NativeEngine::render(float* l, float* r, int frames, uint64_t host) DAW_NON
                     pk = std::max(pk, std::max(std::fabs(il[i] * gl), std::fabs(ir[i] * gr)));
                     master = std::max(master, std::max(std::fabs(outL[i]), std::fabs(outR[i])));
                 }
-                const std::size_t ti = std::size_t(tp - s.tracks.data());
+                const std::size_t ti = std::size_t(trk - s.tracks.data());
                 if (ti < std::size_t(daw::kMaxTracks)) peaks[ti] = std::max(peaks[ti], pk);
+            };
+            if (c && tp && c->playLive(il, ir, B, liveDeadline)) mixLive(tp);
+            // The chains played live before: their let-go (note offs, Sustain off, All Notes Off) and its release tail.
+            for (int g = 0; g < kGoing; ++g) {
+                Chain* o = going_[g].load(std::memory_order_acquire);
+                if (!o) continue;
+                if (o == c) { going_[g].store(nullptr, std::memory_order_release); continue; }  // picked again: thru runs it
+                const int ol = goingLink_[g].load(std::memory_order_relaxed);
+                const daw::TrackPlay* otp = nullptr;
+                for (const auto& x : s.tracks)
+                    if (x.link == ol && ol >= 0) otp = &x;
+                const bool ran = o->playLive(il, ir, B, liveDeadline);
+                if (ran && otp) mixLive(otp);
+                if (!ran && !o->lettingGo()) going_[g].store(nullptr, std::memory_order_release);
             }
         }
         thruBlocks_.fetch_add(1, std::memory_order_release);  // done with thru_ for this block (setThru lets go after)
@@ -1846,6 +1861,7 @@ void NativeEngine::reapMon(bool wait) {
 }
 
 void NativeEngine::setThru(int link, std::shared_ptr<Chain> chain) {
+    const int was = thruLink_.load(std::memory_order_relaxed);
     thru_.store(nullptr, std::memory_order_release);
     thruLink_.store(link, std::memory_order_relaxed);
     thru_.store(chain.get(), std::memory_order_release);
@@ -1854,8 +1870,23 @@ void NativeEngine::setThru(int link, std::shared_ptr<Chain> chain) {
     const uint64_t now = thruBlocks_.load(std::memory_order_acquire);
     constexpr uint64_t kHeld = UINT64_MAX;
     for (auto& [c, since] : thruKept_)
-        if (c != chain && since == kHeld) since = now, c->letGoLive();  // its held notes' offs now go elsewhere
-    std::erase_if(thruKept_, [&](const auto& e) { return e.first != chain && e.second != kHeld && now >= e.second + 2; });
+        if (c != chain && since == kHeld) {
+            since = now, c->letGoLive();  // its held notes' offs now go elsewhere
+            // ...and its live blocks go on while stopped until they are sent (a full list: as before, on its next pick).
+            for (int g = 0; g < kGoing; ++g) {
+                if (going_[g].load(std::memory_order_acquire) == c.get()) break;
+                if (going_[g].load(std::memory_order_acquire)) continue;
+                goingLink_[g].store(was, std::memory_order_relaxed);
+                going_[g].store(c.get(), std::memory_order_release);
+                break;
+            }
+        }
+    auto going = [&](const Chain* c) {
+        for (const auto& g : going_)
+            if (g.load(std::memory_order_acquire) == c) return true;
+        return false;
+    };
+    std::erase_if(thruKept_, [&](const auto& e) { return e.first != chain && e.second != kHeld && now >= e.second + 2 && !going(e.first.get()); });
     bool kept = false;
     for (auto& [c, since] : thruKept_)
         if (c == chain) kept = true, since = kHeld;

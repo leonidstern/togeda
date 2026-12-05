@@ -406,6 +406,13 @@ private:
     // main thread: the chain thru_ points at, and ones it pointed at (with thruBlocks_ then), let go two blocks after
     std::vector<std::pair<std::shared_ptr<Chain>, uint64_t>> thruKept_;
     std::atomic<uint64_t> thruBlocks_{0};  // audio thread: blocks finished (after their last read of thru_)
+    // Chains no longer played live that still let go of what they held: stopped, the audio thread runs their live
+    // blocks (heard at their track's fader) until the let-go is sent and they go idle, then clears the slot. Only
+    // setThru fills a slot (link first, then the chain), only the audio thread empties one; thruKept_ keeps each
+    // chain alive while a slot names it (CodeRabbit on #730: the old chain never got the block that sends it).
+    static constexpr int kGoing = 4;
+    std::atomic<Chain*> going_[kGoing] = {};
+    std::atomic<int> goingLink_[kGoing] = {};
     // Per engine link, the links whose lanes take its processed audio (returns, tracks it plays into, Main), from
     // the song (publish); a short lead must leave them room.
     std::atomic<uint64_t> below_[daw::kBridgeLinks] = {};

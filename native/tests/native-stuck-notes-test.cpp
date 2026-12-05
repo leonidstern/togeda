@@ -251,6 +251,15 @@ int main(int argc, char** argv) {
         chain0->liveMidi(off, 3);
         ago(300);
         expect(rec0->heldCount() == 0 && rec0->stacks() == 0, "a second play, stop and live key leave nothing held");
+        // Another track picked while a key is still down, stopped: the old track's instrument lets go of it now, not
+        // when it is picked again; stopped blocks go to the picked track's chain only (CodeRabbit on #730).
+        const uint8_t down[3] = {0x90, 72, 100};
+        chain0->liveMidi(down, 3);
+        ago(300);
+        expect(rec0->heldCount() == 1, "a key held on the picked track sounds (" + std::to_string(rec0->heldCount()) + " held)");
+        engine.setThru(1, chain1);
+        ago(300);
+        expect(rec0->heldCount() == 0, "another track picked: the old one's instrument lets go of it (" + std::to_string(rec0->heldCount()) + " held)");
         engine.setThru(-1, nullptr);
     }
     go = false;
