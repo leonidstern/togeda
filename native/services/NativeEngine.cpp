@@ -1492,7 +1492,12 @@ void NativeEngine::render(float* l, float* r, int frames, uint64_t host) DAW_NON
             for (int g = 0; g < kGoing; ++g) {
                 Chain* o = going_[g].load(std::memory_order_acquire);
                 if (!o) continue;
-                if (o == c) { going_[g].store(nullptr, std::memory_order_release); continue; }  // picked again: thru runs it
+                // Picked again: thru runs it, so the slot goes, but only if it is the picked one now (thru_ read again):
+                // one picked and then left again since this block began still owes its let-go (CodeRabbit on #730).
+                if (o == c) {
+                    if (thru_.load(std::memory_order_acquire) == o) going_[g].store(nullptr, std::memory_order_release);
+                    continue;  // its live block ran above
+                }
                 const int ol = goingLink_[g].load(std::memory_order_relaxed);
                 const daw::TrackPlay* otp = nullptr;
                 for (const auto& x : s.tracks)
