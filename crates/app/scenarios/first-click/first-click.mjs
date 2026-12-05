@@ -70,10 +70,12 @@ if (cmd === "--verify") {
 } else if (cmd === "prepare") {
   const dir = resolve(args[0] ?? "first-click-run");
   mkdirSync(dir, { recursive: true });
-  const asks = [`# First-click round\n`, `Each picture is the whole window (${W} x ${H} points). For each task, look only at its picture and answer where you`,
+  // One id for this run, in asks.md and every targets file: score refuses a mix of two runs.
+  const run = `${new Date().toISOString().replace(/[-:.]/g, "").slice(0, 15)}-${process.pid}`;
+  const asks = [`# First-click round\n`, `run: ${run}\n`, `Each picture is the whole window (${W} x ${H} points). For each task, look only at its picture and answer where you`,
     `would click first: one line "<id> <x%> <y%>", percent of the picture's width and height from its top-left corner.\n`];
   for (const t of all) {
-    writeFileSync(join(dir, `${t.id}.targets.json`), JSON.stringify(look(t, dir)));
+    writeFileSync(join(dir, `${t.id}.targets.json`), JSON.stringify({ run, targets: look(t, dir) }));
     asks.push(`- **${t.id}**: ${t.ask} (picture: ${join(dir, `${t.id}.png`)})`);
   }
   writeFileSync(join(dir, "asks.md"), asks.join("\n") + "\n");
@@ -81,13 +83,18 @@ if (cmd === "--verify") {
 } else if (cmd === "score") {
   const [dirArg, answers] = args;
   const dir = resolve(dirArg);
+  // Every task's targets, all from the run asks.md came from: a missing or older file stops the score, never shrinks it.
+  const run = existsSync(join(dir, "asks.md")) ? readFileSync(join(dir, "asks.md"), "utf8").match(/^run: (\S+)/m)?.[1] : undefined;
+  if (!run) { console.error(`no asks.md with a run id in ${dir}: run prepare first`); process.exit(2); }
+  const read = (t) => { const f = join(dir, `${t.id}.targets.json`); if (!existsSync(f)) return null; try { return JSON.parse(readFileSync(f, "utf8")); } catch { return null; } };
+  const missing = all.filter((t) => read(t)?.run !== run).map((t) => t.id);
+  if (missing.length) { console.error(`targets missing or from another prepare run (not ${run}): ${missing.join(", ")}`); process.exit(2); }
+  if (!answers || !existsSync(answers)) { console.error(`no answers file: ${answers ?? "(none given)"}`); process.exit(2); }
   const said = new Map(readFileSync(answers, "utf8").split("\n").map((l) => l.trim().split(/\s+/)).filter((p) => p.length >= 3).map(([id, x, y]) => [id, [parseFloat(x), parseFloat(y)]]));
   let hit = 0, near = 0, n = 0;
   for (const t of all) {
-    const file = join(dir, `${t.id}.targets.json`);
-    if (!existsSync(file)) continue;
     n++;
-    const targets = JSON.parse(readFileSync(file, "utf8"));
+    const targets = read(t).targets;
     const a = said.get(t.id);
     if (!a || a.some(Number.isNaN)) { console.log(`skip ${t.id}: no answer`); continue; }
     const [x, y] = [a[0] / 100 * W, a[1] / 100 * H];
