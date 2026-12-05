@@ -185,7 +185,7 @@ impl Timeline {
     }
 
     /// The picture window's menu (pictureEdit.ts windowItems): its sizes, Full Screen, Pin a Spot, the timecode
-    /// overlay, Keep on Top, Dock or Float, Hide.
+    /// overlay, Keep on Top, Set Offset… (off the bar since D3, Leo 2026-12-05), Dock or Float, Hide.
     pub(super) fn picture_window_menu(&self, cx: &Context<Self>) -> Vec<MenuItem> {
         let me = cx.entity().downgrade();
         let v = self.picture.as_ref().map(|p| p.read(cx));
@@ -203,6 +203,7 @@ impl Timeline {
             MenuItem::new("Pin a Spot", move |_, cx| { m1.update(cx, |t, cx| if let Some(p) = t.picture.clone() { p.update(cx, |v, cx| v.toggle_pin(cx)); }).ok(); }).checked(pinning),
             MenuItem::new("Timecode Overlay", dispatch(|| Box::new(commands::PictureOverlay))).checked(overlay),
             MenuItem::new("Keep Picture on Top", dispatch(|| Box::new(commands::PictureOnTop))).checked(self.picture_top.is_some()),
+            MenuItem::new("Set Offset…", dispatch(|| Box::new(commands::PictureOffset))),
             MenuItem::Divider,
             MenuItem::new(if docked { "Float Picture Window" } else { "Dock in Detail View" }, move |_, cx| { m2.update(cx, |t, cx| t.dock_picture(!docked, cx)).ok(); }),
             MenuItem::new("Hide Picture Window", move |_, cx| { m3.update(cx, |t, cx| if t.picture_on { t.toggle_picture(cx) }).ok(); }).command_key("Show Picture Window"),

@@ -10,7 +10,7 @@ use crate::inserts::{self, Kind, Line};
 use crate::kit::theme::T_MICRO;
 
 use crate::kit::bounds4 as r4;
-fn boxed(window: &mut Window, r: (f32, f32, f32, f32), color: Hsla) {
+pub(super) fn boxed(window: &mut Window, r: (f32, f32, f32, f32), color: Hsla) {
     window.paint_quad(quad(r4(r), Corners::all(px(theme::R1)), color, Edges::default(), transparent_black(), BorderStyle::default()));
 }
 /// A 1 px frame inside `r` (the web's inset box-shadow).
@@ -18,7 +18,7 @@ fn framed(window: &mut Window, r: (f32, f32, f32, f32), color: Hsla) {
     window.paint_quad(quad(r4(r), Corners::all(px(theme::R1)), transparent_black(), Edges::all(px(theme::LINE_W)), color, BorderStyle::default()));
 }
 /// Words centered in a box.
-fn centered(window: &mut Window, cx: &mut App, s: &str, r: (f32, f32, f32, f32), sz: f32, color: Hsla) {
+pub(super) fn centered(window: &mut Window, cx: &mut App, s: &str, r: (f32, f32, f32, f32), sz: f32, color: Hsla) {
     let w = text_width(window, s, sz);
     let (x, y) = (r.0 + (r.2 - w) / 2.0, r.1 + (r.3 - sz - 4.0) / 2.0);
     text(window, cx, s, x, y, sz, color)
@@ -27,7 +27,7 @@ fn at(ox: f32, y: f32, r: (f32, f32, f32, f32)) -> (f32, f32, f32, f32) { (ox + 
 
 /// The "0.0" or "C" box: the S button's grey (fill-3) with no frame (H6, then "this grey maybe as S", Leo 2026-12-02),
 /// the value centered (accent while a lane plays it).
-fn value_box(window: &mut Window, cx: &mut App, r: (f32, f32, f32, f32), s: &str, automated: bool, picked: bool) {
+pub(super) fn value_box(window: &mut Window, cx: &mut App, r: (f32, f32, f32, f32), s: &str, automated: bool, picked: bool) {
     boxed(window, r, hex(theme::FILL_3));
     // Hover, and Pressed while it is held and dragged (Leo 2026-12-05, states audit 1a, 2a).
     crate::kit::hot::paint(window, r);
@@ -69,7 +69,7 @@ fn number_and_solo(window: &mut Window, cx: &mut App, ox: f32, y: f32, label: &s
 
 /// An Output or Input drop-down in the body (Live's routing choosers): its word, what it is set to (cut with "…"), and
 /// the arrow at its right end, on the fields' fill.
-fn io_box(window: &mut Window, cx: &mut App, r: (f32, f32, f32, f32), word: &str, value: &str, dim: bool) {
+pub(super) fn io_box(window: &mut Window, cx: &mut App, r: (f32, f32, f32, f32), word: &str, value: &str, dim: bool) {
     boxed(window, r, hex(theme::FILL_3));
     crate::kit::hot::paint(window, r);
     let ty = r.1 + (r.3 - T_XS - 4.0) / 2.0;

@@ -4,7 +4,7 @@
 //! Names: `clip:<name>` (its name bar's left end: a press there picks it, a drag from there puts its start where it
 //! lands), `clip:<name>|name` (the whole name bar), `clip:<name>|body`, `|left`, `|right`
 //! (the trim edges), `|fadein`, `|fadeout` (the fade handles), `|loop` (the loop corner); `track:<name>` (a free
-//! spot in the header), `track:<name>|foot` (the line under it), `lane:<name>` (the lane's part on screen), `take:<name>/<n>` (its nth open take lane); `bar:<n>` (the bar number on the ruler), `ruler:loop` (the loop band). Clips with the same name
+//! spot in the header), `track:<name>|foot` (the line under it), `lane:<name>` (the lane's part on screen), `take:<name>/<n>` (its nth open take lane); `picture`, `picture|lane` (the picture track's header and filmstrip); `bar:<n>` (the bar number on the ruler), `ruler:loop` (the loop band). Clips with the same name
 //! are told apart by `#2`, counted in track order, then by start.
 use super::*;
 use crate::targets::Target;
@@ -21,6 +21,13 @@ impl Timeline {
         let main_y = top + self.main_top();
         let bottom = main_y.min(ay + ah);
         let x_of = |beat: f64| left + ((beat - v.x_beats) * v.ppb) as f32;
+        // The picture track's row under the ruler: `picture` a free spot in its header (a press picks it, D2),
+        // `picture|lane` its filmstrip.
+        if self.notes.pic_h > 0.0 {
+            let y = ay + RULER_H;
+            out.push(Target::new("picture", "track", ax + 6.0, y + 4.0, 10.0, 10.0));
+            out.push(Target::new("picture|lane", "lane", left, y, right - left, self.notes.pic_h));
+        }
         let heads = self.data.heads.lock().map(|h| h.clone()).unwrap_or_default();
         let rows = &self.data.rows;
         for (ti, t) in self.data.project.tracks.iter().enumerate() {

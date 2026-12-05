@@ -99,7 +99,9 @@ impl DetailBar {
     }
     /// The shell's pick: the open clip. A new pick shows its side.
     pub fn set_context(&mut self, clip: Option<String>, cx: &mut Context<Self>) {
-        let track = self.doc.read(cx).selected_track.clone();
+        // The picture track counts as a track pick (D2), so picking it shows Track View.
+        let d = self.doc.read(cx);
+        let track = d.selected_track.clone().or_else(|| d.picture_picked.then(|| editor_core::chat::PICTURE.to_string()));
         let now = Picks { clip, track };
         if now != self.picks {
             let v = follow(&self.picks, &now, self.view);
@@ -126,6 +128,13 @@ impl DetailBar {
         let (id, on) = (vec![c.id.clone()], !c.mute);
         self.doc.update(cx, |d, cx| d.write(if on { "Mute Clip" } else { "Unmute Clip" }, cx, move |e| e.set_clip_look(&id, Some(on), None, None)));
     }
+}
+
+/// The picture track's words on the bar (B): its file and its cut marks.
+fn picture_words(song: &project::types::Song) -> Option<String> {
+    let v = song.picture.video.as_ref().filter(|v| v.is_object())?;
+    let n = song.picture.cuts.len();
+    Some(format!("{} · {n} cut mark{}", v["name"].as_str().unwrap_or("Video"), if n == 1 { "" } else { "s" }))
 }
 
 fn dot(c: u32) -> impl IntoElement { div().size(theme::sp(2.)).flex_none().rounded(px(theme::R1)).bg(theme::c(c)) }
@@ -184,6 +193,9 @@ impl DetailBar {
                     let main = song.main.iter().any(|m| m.id == t.id);
                     bar = bar.child(dot(color_of(t.color))).child(div().text_size(px(theme::T_BASE)).font_weight(gpui::FontWeight::NORMAL).text_color(theme::c(theme::FG)).child(if main { "Main".to_string() } else { t.name.clone() }))
                         .child(words(format!("{n} plug-in{}", if n == 1 { "" } else { "s" })));
+                } else if let Some(p) = self.doc.read(cx).picture_picked.then(|| picture_words(&song)).flatten() {
+                    // The picture track (B): its name and what plays.
+                    bar = bar.child(div().text_size(px(theme::T_BASE)).text_color(theme::c(theme::FG)).child("Picture")).child(words(p));
                 } else { bar = bar.child(words("No track selected")); }
             }
         }

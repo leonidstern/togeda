@@ -396,7 +396,7 @@ impl Timeline {
     }
     /// Shows or hides the clip launcher.
     /// Shows or hides the picture; the first time it finds the video in the project folder and opens it.
-    fn toggle_picture(&mut self, cx: &mut Context<Self>) {
+    pub(in crate::app) fn toggle_picture(&mut self, cx: &mut Context<Self>) {
         let Some(doc) = self.doc.clone() else { return };
         self.picture_on = !self.picture_on;
         if self.picture_on && self.picture.is_none() {
@@ -448,7 +448,7 @@ impl Timeline {
     fn feed_picture(&mut self, cx: &mut Context<Self>) {
         let (Some(pv), Some(doc)) = (self.picture.clone(), self.doc.clone()) else { return };
         let playing = self.want_playing;
-        let (secs, pins, at) = {
+        let (secs, pins, at, stamp) = {
             let d = doc.read(cx);
             // Moving or trimming a clip, the frame at the dragged edge (Ardour; main.tsx syncPicture); the playhead after.
             let shown = if playing { None } else { self.drag_edge_beat(cx) };
@@ -463,12 +463,14 @@ impl Timeline {
                 let p = pv.read(cx);
                 (pm::pins_of(&d.song, &d.own_threads(), p.model().info(), p.model().offset, &d.user), pm::head_pop_secs(&d.song))
             });
-            (secs, pins, d.song.picture.at)
+            let stamp = d.song.picture.video.as_ref().and_then(|v| v["tc"].as_f64()).map(|tc| (tc, editor_core::picture_edit::picture_rate(&d.song.picture)));
+            (secs, pins, d.song.picture.at, stamp)
         };
         let pop_moved = pins.as_ref().is_some_and(|(_, pop)| pop.is_some() && *pop != self.pop_at);
         if pins.as_ref().is_some_and(|(_, pop)| pop.is_none()) { self.pop_at = None; self.pop_check += 1; } // no pop, no line (a check in flight is dropped); a pop put back checks again
         pv.update(cx, |p, cx| {
             p.set_at(at, cx); // Spot Video moved it
+            p.set_stamp(stamp, cx);
             p.set_position(secs, playing, cx);
             if let Some((pins, pop)) = pins { p.set_pins(pins, cx); p.set_has_pops(pop.is_some(), cx); }
         });
