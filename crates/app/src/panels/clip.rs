@@ -75,6 +75,9 @@ pub struct ClipPanel {
     bar: Option<Entity<super::detail::DetailBar>>,
     /// The row's right-click menu (Set Start / End to Playhead), where it was opened.
     menu: Option<(f32, f32)>,
+    /// Each selected clip's gain when a run of Gain steps began (a drag, or a pick's arrows): every step puts each at its
+    /// own start plus the run's whole change, clamped, so a clip held at the limit keeps its offset (CodeRabbit on #737).
+    gain_from: Option<std::collections::HashMap<String, f64>>,
     _subs: Vec<Subscription>,
 }
 
@@ -113,13 +116,15 @@ impl ClipPanel {
                 FieldEvent::Cancel => { this.shown = None; cx.notify(); }
                 FieldEvent::Changed(_) => {}
             }));
+            // The run of Gain steps ends with the drag or the pick: the next run starts from the gains then.
+            if f == F::Gain { subs.push(cx.observe(e, |this: &mut Self, field, cx| if !field.read(cx).stepping() { this.gain_from = None; })); }
         }
         let wave = cx.new(|cx| super::clip_wave::WavePane::new(doc.clone(), cx));
         subs.push(cx.subscribe(&wave, |this: &mut Self, _, ev: &super::clip_wave::WaveTook, cx| {
             this.set_task(match ev { super::clip_wave::WaveTook::Gain => Task::Gain, super::clip_wave::WaveTook::Warp => Task::Warp }, cx);
         }));
         let task = crate::prefs::get("clipTask").and_then(|v| v.as_str().map(Task::from_code)).unwrap_or(Task::Gain);
-        ClipPanel { doc, mix, clip: None, wave, fields, shown: None, note: None, fx: None, task, bar: None, menu: None, _subs: subs }
+        ClipPanel { doc, mix, clip: None, wave, fields, shown: None, note: None, fx: None, task, bar: None, menu: None, gain_from: None, _subs: subs }
     }
     /// The Detail View's bar: the row draws its ends, and redraws when it changes.
     pub fn set_bar(&mut self, bar: Entity<super::detail::DetailBar>, cx: &mut Context<Self>) {
@@ -241,10 +246,17 @@ impl ClipPanel {
     /// Gain stepped to `s` on the shown clip: each selected clip moves by the same dB from its own gain.
     fn gain_by(&mut self, s: &str, cx: &mut Context<Self>) {
         let (Some(c), Some(db)) = (self.current(cx), cp::parse_num(s)) else { return };
-        let delta = db.clamp(cp::GAIN_MIN, cp::GAIN_MAX) - c.gain_db;
-        if delta == 0.0 { return; }
+        if self.gain_from.is_none() {
+            let mut from: std::collections::HashMap<String, f64> = self.group(cx).iter().map(|k| (k.id.clone(), k.gain_db)).collect();
+            from.insert(c.id.clone(), c.gain_db);
+            self.gain_from = Some(from);
+        }
+        let from = self.gain_from.clone().unwrap_or_default();
+        let lead = from.get(&c.id).copied().unwrap_or(c.gain_db);
+        let delta = db.clamp(cp::GAIN_MIN, cp::GAIN_MAX) - lead;
         self.each("Clip Gain", cx, |c| {
-            let to = (((c.gain_db + delta) * 100.0).round() / 100.0).clamp(cp::GAIN_MIN, cp::GAIN_MAX);  // no float dust
+            let start = from.get(&c.id).copied().unwrap_or(c.gain_db);
+            let to = (((start + delta) * 100.0).round() / 100.0).clamp(cp::GAIN_MIN, cp::GAIN_MAX);  // no float dust
             (to != c.gain_db).then(|| ClipFields { gain_db: Some(to), ..Default::default() })
         });
     }

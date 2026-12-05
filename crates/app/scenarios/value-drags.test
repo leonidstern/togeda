@@ -114,3 +114,25 @@ expect:selected_clip_gains=-5.2, 0.4
 expect:undo_held=no
 do:Redo
 expect:selected_clip_gains=-5.2, 0.4
+# A clip held at the gain limit keeps its offset: each step puts each clip at its own start plus the run's whole change,
+# clamped (CodeRabbit on #737). Guitar to +23.4 dB, then Bass shown with both: a dB up holds Guitar at +24, a dB down
+# brings it back to +23.4.
+cmd:@clip:Bass
+expect:selected_clip_gains=0.4
+click:@+6
+click:@+6
+click:@+6
+click:@+1
+click:@+1
+click:@+1
+click:@+1
+click:@+1
+expect:selected_clip_gains=23.4
+click:@clip:Bass
+cmd:@clip:Guitar
+expect:selected_clip_gains=-5.2, 23.4
+click:@Clip Gain
+key:shift-up
+expect:selected_clip_gains=-4.2, 24
+key:shift-down
+expect:selected_clip_gains=-5.2, 23.4
