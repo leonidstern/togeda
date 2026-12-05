@@ -1624,6 +1624,8 @@ impl Shell {
             g.push(("group_tracks", names(&|t| t.group)));
             g.push(("vca_tracks", names(&|t| t.vca)));
             g.push(("mix_groups", s.mix_groups.iter().map(|m| m.name.clone()).collect::<Vec<_>>().join(", ")));
+            // Each track's own clips (not takes) by name and beats, sorted ("Bass 16.00-32.00"): where a cut or trim landed.
+            g.push(("track_clips", { let mut v: Vec<(String, f64, f64)> = s.clips.iter().filter(|c| c.lane.is_none()).map(|c| (track(&c.span.t), c.span.s, c.end_tick)).collect(); v.sort_by(|a, b| a.0.cmp(&b.0).then(a.1.total_cmp(&b.1))); v.iter().map(|(t, a, b)| format!("{t} {:.2}-{:.2}", a / project::PPQ, b / project::PPQ)).collect::<Vec<_>>().join(", ") }));
             g.push(("sections", s.sections.iter().map(|x| format!("{}@{:.2}", x.name, x.start / project::PPQ)).collect::<Vec<_>>().join(", ")));
             g.push(("bpm", format!("{}", s.bpm)));
             g.push(("selected_clip_starts", sel.iter().map(|c| format!("{:.2}", c.span.s / project::PPQ)).collect::<Vec<_>>().join(", ")));

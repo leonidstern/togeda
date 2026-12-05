@@ -13,8 +13,8 @@ Format, one block a task (score.mjs reads it): `## <id> <title>`, then `persona:
 persona: Pro Tools
 ask: The vocal has three takes. Use the second take for bars 5 to 9 in the comp.
 done: expect:last_step=Copy to Main
-done: expect:comps~18.00-32.00 Take
-shortest: click:@track:Vocals ; do:ShowTakes ; drag:@take:Vocals/2|5.3>@take:Vocals/2|9 ; key:shift-alt-up
+done: expect:comps~16.00-32.00 Take
+shortest: click:@track:Vocals ; do:ShowTakes ; drag:@take:Vocals/2|9>@take:Vocals/2|5 ; key:shift-alt-up
 daw: Pro Tools shows takes as playlists under the track; a range on one goes to the main playlist with Copy Selection to Main Playlist.
 
 ## split Cut the bass at bar 9 and drop the rest
@@ -22,6 +22,7 @@ persona: Pro Tools
 ask: Cut the bass part at bar 9 and delete everything of it after that.
 done: expect:clips=7
 done: expect:undo_steps=2
+done: expect:track_clips~Bass 16.00-32.00
 shortest: click:@lane:Bass|9 ; do:Split ; click:@lane:Bass|12 ; key:backspace
 daw: Pro Tools: click with the Selector at bar 9, Separate Clip (B), select the right part, Delete.
 
