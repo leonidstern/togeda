@@ -389,6 +389,7 @@ private:
     // A let-go that didn't fit its block (playLive's thread only): the notes held when it was asked for, a bit each
     // by channel and pitch, and the channels still owed Sustain off and All Notes Off.
     bool letGoPending_ = false;
+    void dropLetGo();  // playLive's thread: a let-go with nothing to send it to is done
     // Channels whose sustain pedal the live player holds down now (the last live CC64 there), a bit each: set in the
     // queue merge (either block path), read by playLive's let-go, so atomic (CodeRabbit on #730).
     std::atomic<uint16_t> livePedal_{0};

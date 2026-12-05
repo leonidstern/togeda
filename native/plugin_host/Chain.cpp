@@ -570,7 +570,17 @@ void Chain::panic() {
     liveMidiAt_.store(nowMs(), std::memory_order_relaxed);  // stopped in Native: playLive runs the next cycle
 }
 
+void Chain::dropLetGo() {
+    letGoLive_.store(false, std::memory_order_release);
+    letGoPending_ = false;
+    letGoChans_ = 0;
+    std::fill(&letGoNotes_[0][0], &letGoNotes_[0][0] + sizeof letGoNotes_, uint8_t(0));
+}
+
 bool Chain::playLive(float* left, float* right, int frames, int64_t deadlineNs) DAW_NONBLOCKING {
+    // Run in the interface's own cycle, live notes never come here: a let-go asked for has nothing to send, and would
+    // keep the engine feeding this chain for it (CodeRabbit on #730).
+    if (cycled_.load(std::memory_order_relaxed) && lettingGo()) dropLetGo();
     if (frames <= 0 || frames > kMaxFrames || cycled_.load(std::memory_order_relaxed)) return false;
     // Only while it's of use (speed fix 1a): from a controller's event until kLiveIdleMs after the last one, and on
     // while a note is held or the output still sounds (a release, a reverb's tail). Idle, the plug-ins aren't run
@@ -603,10 +613,7 @@ bool Chain::playLive(float* left, float* right, int frames, int64_t deadlineNs) 
     // No plug-ins: nothing holds a note, so a let-go asked for is done here, or the engine would feed this chain for
     // it for ever (CodeRabbit on #730).
     if (lock.owns_lock() && slots_.empty() && lettingGo()) {
-        letGoLive_.store(false, std::memory_order_release);
-        letGoPending_ = false;
-        letGoChans_ = 0;
-        std::fill(&letGoNotes_[0][0], &letGoNotes_[0][0] + sizeof letGoNotes_, uint8_t(0));
+        dropLetGo();
         std::fill(&held_[0][0], &held_[0][0] + sizeof held_, uint8_t(0));
         liveHeld_ = false;
     }
