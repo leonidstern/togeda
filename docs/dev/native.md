@@ -553,6 +553,15 @@ with `save:path.test`: the steps that worked so far as a script, the looking ste
 printf 'click:@clip:Bass\nexpect:selected_clip_names=Bass\nsave:bass.test\n' | target/release/shots --serve "Demo Song.togeda"
 ```
 
+### First-click test
+
+`crates/app/scenarios/first-click/` (option 15 of the agentic UI testing page): tasks.md lists everyday asks of a Pro
+Tools or Logic user with the controls that start them (target names, a setup when the task needs a selection).
+`first-click.mjs --verify` checks every right control is on screen; `prepare <dir>` writes each task's starting picture,
+its targets and asks.md; a fresh agent that knows nothing of the layout answers where it would click first (percent of
+the picture), and `score <dir> <answers>` says hit, near (within 16 pt) or miss, with what the point would have pressed.
+`.claude/skills/first-click` runs a round.
+
 ### Personas and break-it rounds
 
 `crates/app/scenarios/persona/session.sh` keeps a `--serve` window open between an agent's Bash calls (options 4, 12
