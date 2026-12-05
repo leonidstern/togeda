@@ -756,6 +756,9 @@ pub fn paint_all(data: &Data, v: View, ov: &Overlay, bounds: Bounds<Pixels>, win
             let (x0, x1) = (x_of(*b0).max(ax), x_of(*b1).min(ax + aw));
             if x1 <= x0 { continue; }
             wash(window, rect(x0, top(*row), x1 - x0, th(*row)), name, *a, 0.0); // lifted first: shows on a clip of the agent's own hue
+            // The row line's light half on top would stay white against the lifted clip (Leo 2026-12-05 pin: "white lines
+            // back too harsh?", "yes" to washing it too): it takes the agent's color at the same strength, then fades back.
+            window.paint_quad(fill(rect(x0, top(*row), x1 - x0, theme::LINE_W / 2.0), Hsla { a: *a, ..hex(person_color(name)) }));
         }
         // Agents' cursors: a line in the agent's color down its track's row, its initial on a tag at the top.
         for (beat, row, name) in &ov.agents {
