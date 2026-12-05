@@ -723,6 +723,25 @@ fn an_edit_checks_agent_messages_without_reading_the_history_again(cx: &mut Test
     assert_eq!(project::edit::agent_edits::traces_read(), read, "five edits read no run from the history again");
 }
 
+/// The agents' runs are read from the history once per version of the project, however many parts of the window ask
+/// (the plug-in panel, the Chat, what is held, the menus): that walk, several times an edit, was most of Split's
+/// 115 ms on o11 Spot (Leo 2026-12-05, speed pick 4).
+#[gpui::test]
+fn the_agents_runs_are_read_once_a_version(cx: &mut TestAppContext) {
+    use project::edit::agent_edits::agent_runs_read;
+    let dir = tempfile::tempdir().unwrap();
+    let file = crate::fixture::make_project(dir.path(), "Once").unwrap().togeda;
+    let doc = cx.new(|_| crate::panels::Doc::open(&file, "anna").unwrap());
+    let read = |cx: &mut TestAppContext| doc.update(cx, |d, _| { for _ in 0..4 { d.edit.agent_edits(); } });
+    let n = agent_runs_read();
+    read(cx);
+    assert_eq!(agent_runs_read(), n + 1, "four asks, one walk");
+    doc.update(cx, |d, cx| { d.write("Add Scene", cx, |e| e.add_scene("", None, true)); });
+    let n = agent_runs_read();
+    read(cx);
+    assert_eq!(agent_runs_read(), n + 1, "an edit: read again once");
+}
+
 /// The plug-in panel's Claude marks don't hold up a frame: the first asks get what was read before (nothing on open)
 /// while a copy of the history is read in the background, then the marks are there (Leo 2026-12-05, speed pick 1:
 /// that reading was 2.5 s of the o11 Spot open).

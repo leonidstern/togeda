@@ -388,6 +388,9 @@ pub struct EditDoc {
     peer_dir: Option<PathBuf>,
     /// (doc, peer) pairs already written to the record.
     peers_done: std::cell::RefCell<HashSet<(String, loro::PeerID)>>,
+    /// `agent_edits` as last read, and the history it was read from: reading it walks every change and the person's
+    /// peers file, 90 ms of each edit on o11 Spot (Leo 2026-12-05, speed pick 4: Split from the menu).
+    agent_kept: std::cell::RefCell<Option<(loro::Frontiers, Arc<Vec<project::edit::agent_edits::AgentEdit>>)>>,
     /// Edits not yet in the hidden copy of unsaved edits (`unsaved_path`); the window writes it after every edit.
     pub dirty: bool,
     /// That write was handed to another thread (`save_job`) and the copy may not hold it yet.
@@ -571,7 +574,7 @@ impl EditDoc {
         let folded = read_only.is_none() && ed.fold_plan();
         let roots = roots_of(&ed.doc);
         let stem = path.file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_default();
-        Ok(EditDoc { ed, path: path.to_path_buf(), name: parts.name.clone().unwrap_or(stem), project: parts.project, plugins: Arc::new(parts.plugins), versions: crate::versions::drop_autos(parts.versions), peer_dir: None, peers_done: Default::default(), dirty: folded, behind: false, wrote: Arc::new(Mutex::new(stamp(path))), saves: Arc::default(), roots, held: None, was: vec![], version_plugins: Default::default(), recovered: None, read_only, saved_vv, saves_done: 0, parts_changed: false, copy_lock: Arc::default() })
+        Ok(EditDoc { ed, path: path.to_path_buf(), name: parts.name.clone().unwrap_or(stem), project: parts.project, plugins: Arc::new(parts.plugins), versions: crate::versions::drop_autos(parts.versions), peer_dir: None, peers_done: Default::default(), agent_kept: Default::default(), dirty: folded, behind: false, wrote: Arc::new(Mutex::new(stamp(path))), saves: Arc::default(), roots, held: None, was: vec![], version_plugins: Default::default(), recovered: None, read_only, saved_vv, saves_done: 0, parts_changed: false, copy_lock: Arc::default() })
     }
     pub fn song(&self) -> Rc<Song> { self.ed.song() }
     /// Records this session's peers (the song's and the comments') as this computer's in `data_dir`'s doc store, now
@@ -586,6 +589,7 @@ impl EditDoc {
             if let Some(c) = &self.ed.comments { for p in crate::share::peers_of(c) { let _ = crate::share::record_own_peer(&data_dir, &format!("{id}-comments"), p); } }
         }
         self.peer_dir = Some(data_dir);
+        *self.agent_kept.borrow_mut() = None; // more of the person's peers to leave out
         self.record_peers();
     }
     fn record_peers(&self) {
@@ -599,7 +603,11 @@ impl EditDoc {
     }
     /// The agents' runs in the project (not this person's, earlier sessions on this computer included).
     pub fn agent_edits(&self) -> Vec<project::edit::agent_edits::AgentEdit> {
-        project::edit::agent_edits::agent_edits_for(&self.ed.doc, &self.own_peer_set())
+        let f = self.ed.doc.oplog_frontiers();
+        if let Some((k, v)) = &*self.agent_kept.borrow() && *k == f { return (**v).clone(); }
+        let v = project::edit::agent_edits::agent_edits_for(&self.ed.doc, &self.own_peer_set());
+        *self.agent_kept.borrow_mut() = Some((f, Arc::new(v.clone())));
+        v
     }
     /// The peers that are this person's in the song: this computer's recorded ones and the current session's.
     pub fn own_peer_set(&self) -> HashSet<loro::PeerID> {
@@ -611,6 +619,7 @@ impl EditDoc {
     pub fn project_id(&self) -> Option<&str> { self.project.as_deref() }
     /// Gives the file another project id (Stop Sharing: the project is local again under a new id). Saved with the next save.
     pub fn set_project_id(&mut self, id: String) {
+        *self.agent_kept.borrow_mut() = None;
         if let Some(old) = self.project.take() && old != id { self.was.push(old); }
         self.project = Some(id);
         self.dirty = true;

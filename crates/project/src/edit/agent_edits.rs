@@ -121,6 +121,7 @@ pub fn agent_edits(doc: &LoroDoc) -> Vec<AgentEdit> { agent_edits_for(doc, &std:
 
 /// `agent_edits` where `own` are more peers of this person (earlier sessions on this computer): not agents' either.
 pub fn agent_edits_for(doc: &LoroDoc, own: &std::collections::HashSet<u64>) -> Vec<AgentEdit> {
+    READS.with(|n| n.set(n.get() + 1));
     let me = doc.peer_id();
     let mut runs: HashMap<(u64, String), AgentEdit> = HashMap::new();
     for c in all_changes(doc) {
@@ -177,6 +178,11 @@ thread_local! {
     static TRACES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 pub fn traces_read() -> usize { TRACES.with(|n| n.get()) }
+thread_local! {
+    /// How many times the whole history was walked for the agents' runs on this thread (`agent_edits_for`).
+    static READS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+pub fn agent_runs_read() -> usize { READS.with(|n| n.get()) }
 
 impl Traced {
     /// `what_is_left` against the project now.
