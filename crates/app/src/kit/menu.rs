@@ -465,7 +465,8 @@ pub fn pop(items: Vec<MenuItem>, at: Point<Pixels>, window: &mut Window, cx: &mu
     pop_wide(items, at, 0., window, cx, after)
 }
 
-/// `pop` for a drop-down: the menu is at least `min_w` points wide (its button's width).
+/// `pop` under a button (a lane's or routing chooser through `pop_after`): at least `min_w` points wide, the button's
+/// width. Kit Select drop-downs don't come here: they draw the kit's Menu with the keyboard (select.rs).
 pub fn pop_wide(items: Vec<MenuItem>, at: Point<Pixels>, min_w: f32, window: &mut Window, cx: &mut App, after: impl FnOnce(&mut Window, &mut App) + 'static) {
     let Some(hook) = cx.try_global::<NativePopup>().map(|h| h.0.clone()) else { return };
     let items = tidy(items);
