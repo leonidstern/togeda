@@ -1505,7 +1505,11 @@ impl Render for DevicePanel {
                 None => self.rack_unit(&t, c, window, cx),
             };
             row.push(el);
-            if let Card::Slot { key, .. } = c { if let Some(b) = self.blank_card(&t.id, Some(key), false, window, cx) { row.push(b); } }
+            // A Change with Claude chat beside its device: the device's output meter stands before the chat, not after it.
+            if let Card::Slot { key, .. } = c { if let Some(b) = self.blank_card(&t.id, Some(key), false, window, cx) {
+                if let Some(m) = self.meter_flush(&t, &mut out_after, cx) { row.push(m); }
+                row.push(b);
+            } }
         }
         if let Some(m) = self.meter_flush(&t, &mut out_after, cx) { row.push(m); }
         if let Some(b) = self.blank_card(&t.id, None, tail, window, cx) { row.push(b); }
@@ -1752,7 +1756,7 @@ mod tests {
     }
 
     /// A chain of running plug-ins `keys` on the fixture's first audio track, its panel 1280 by 420, `prep` run on the
-    /// doc first (a rack, Claude's changes).
+    /// doc first (a rack, Claude's changes). A key starting "dev" is a device Claude made.
     fn metered_chain<'a>(cx: &'a mut gpui::TestAppContext, keys: &[&str], prep: impl FnOnce(&mut super::super::Doc, &str, &mut gpui::Context<super::super::Doc>)) -> (gpui::Entity<DevicePanel>, &'a mut gpui::VisualTestContext, tempfile::TempDir) {
         let dir = tempfile::tempdir().unwrap();
         let file = editor_core::fixture::make_project(dir.path(), "Meters").unwrap().togeda;
@@ -1760,7 +1764,7 @@ mod tests {
         let track = doc.read_with(cx, |d, _| d.song.tracks.iter().find(|t| t.kind == "audio").map(|t| t.id.clone()).unwrap());
         for key in keys {
             let t2 = track.clone();
-            doc.update(cx, |d, cx| { d.write("Add Plug-in", cx, |e| e.add_fx(&t2, &NewFx { key: key.to_string(), plugin: format!("AU:Soundtoys:{key}"), name: format!("Plug {key}"), vendor: "Soundtoys".into(), format: "AU".into(), inst: false }, true)); });
+            doc.update(cx, |d, cx| { d.write("Add Plug-in", cx, |e| e.add_fx(&t2, &NewFx { key: key.to_string(), plugin: if key.starts_with("dev") { editor_core::devices::PLUGIN_ID.into() } else { format!("AU:Soundtoys:{key}") }, name: format!("Plug {key}"), vendor: "Soundtoys".into(), format: "AU".into(), inst: false }, true)); });
         }
         doc.update(cx, |d, cx| prep(d, &track, cx));
         doc.update(cx, |d, cx| d.select_track(Some(track.clone()), cx));
@@ -1800,6 +1804,19 @@ mod tests {
         assert!(cx.debug_bounds("fx-meter-out-a").is_some(), "a keeps its output: b sits after it");
         assert!(cx.debug_bounds("fx-meter-in-c").is_some(), "c keeps its input");
         assert!(cx.debug_bounds("fx-meter-out-c").is_some(), "c's output ends the row");
+    }
+
+    /// CodeRabbit on PR 734: a device with its Change with Claude chat open keeps its output meter beside it, before the
+    /// chat, and the device after the chat has its own input meter.
+    #[gpui::test]
+    fn a_change_chat_stands_after_its_devices_output_meter(cx: &mut gpui::TestAppContext) {
+        let (panel, cx, _dir) = metered_chain(cx, &["dev", "b"], |_, _, _| {});
+        let track = panel.read_with(cx, |p, cx| p.doc.read(cx).song.tracks.iter().find(|t| t.kind == "audio").map(|t| t.id.clone()).unwrap());
+        panel.update(cx, |p, cx| p.change_device(&track, "dev", cx)).expect("a chat on the device");
+        cx.run_until_parked();
+        let x = |cx: &mut gpui::VisualTestContext, s: &'static str| cx.debug_bounds(s).map(|b| f32::from(b.origin.x));
+        let (out_a, chat, in_b) = (x(cx, "fx-meter-out-dev").expect("the device's output before its chat"), x(cx, "fx-blank").expect("the chat"), x(cx, "fx-meter-in-b").expect("b's input after the chat"));
+        assert!(out_a < chat && chat < in_b, "the device, its output, the chat, b's input: {out_a} {chat} {in_b}");
     }
 
     /// Leo 2026-12-04, "cant write text there": on a card, Ask Agent for a Look's field takes typing when it opens and
