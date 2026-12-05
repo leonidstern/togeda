@@ -431,12 +431,16 @@ impl DevicePanel {
     }
     /// A slot's parameters: from the running plug-in, else (without the app) the names and values saved in the project.
     /// Every parameter a card can show, whether the plug-in runs here, and how many there are.
+    /// Whether the slot's plug-in runs in the engine (its levels and parameters come).
+    pub(super) fn slot_running(&self, track: &str, key: &str, cx: &gpui::App) -> bool {
+        match &self.shown {
+            Some(sh) => sh.ok(track, key),
+            None => self.live.as_ref().and_then(|f| f(cx)).is_some_and(|l| l.chains.lock().unwrap().slot(track, key).is_some_and(|x| x.status == "ok")),
+        }
+    }
     fn knobs_of_all(&self, track: &str, s: &FxSlot, cx: &gpui::App) -> (Vec<KnobView>, bool, usize) {
         let live = self.live.as_ref().and_then(|f| f(cx));
-        let running = match &self.shown {
-            Some(sh) => sh.ok(track, &s.key),
-            None => live.as_ref().is_some_and(|l| l.chains.lock().unwrap().slot(track, &s.key).is_some_and(|x| x.status == "ok")),
-        };
+        let running = self.slot_running(track, &s.key, cx);
         let listed = live.as_ref().filter(|_| running).and_then(|l| l.plug_params.lock().unwrap().list(track, &s.key).cloned());
         let all: Vec<KnobView> = match listed {
             Some(list) => list.into_iter().map(|p| KnobView {
@@ -1457,19 +1461,32 @@ impl Render for DevicePanel {
         // Pick 17: on a MIDI track the chain is MIDI devices, the instrument, effects; a mark stands where notes become sound.
         let flags: Vec<bool> = cards.iter().map(|c| matches!(c, Card::Slot { key, .. } if t.fx.iter().any(|s| &s.key == key && project::edit::is_note_fx(s)))).collect();
         let mark = notes_mark_at(&flags).filter(|_| !review);
+        // Meters stand between the plug-ins, not inside them (Leo 2026-12-04, "meters should be before and after plugin not
+        // inside"): before a plug-in its input, after the last one its output; between two the second's input, which is
+        // the first's output. An instrument has no input (notes), so the meter before it is the device before's output.
+        let mut out_after: Option<String> = None;
         for (ci, c) in cards.iter().enumerate() {
             if mark == Some(ci) { row.push(self.notes_mark(window)); }
             if review {
                 let any = match c { Card::Slot { key, .. } => changed(key), Card::Rack { inner, .. } => inner.iter().any(|(k, _, _)| changed(k)) };
                 if !any { hidden += 1; continue; }
             }
-            let el = match c {
-                Card::Slot { key, .. } => match t.fx.iter().find(|s| &s.key == key).cloned() { Some(s) => self.slot_unit(&t, &s, window, cx), None => continue },
-                Card::Rack { .. } => self.rack_unit(&t, c, window, cx),
+            let slot = match c { Card::Slot { key, .. } => t.fx.iter().find(|s| &s.key == key).cloned(), Card::Rack { .. } => None };
+            if matches!(c, Card::Slot { .. }) && slot.is_none() { continue; }
+            let metered = slot.as_ref().filter(|s| self.metered(&t, s, cx));
+            match metered {
+                Some(s) if !(s.inst && !s.kit) => row.push(self.chain_meter(&t.id, &s.key, true, cx)),
+                _ => if let Some(k) = out_after.take() { row.push(self.chain_meter(&t.id, &k, false, cx)); },
+            }
+            let el = match &slot {
+                Some(s) => self.slot_unit(&t, s, window, cx),
+                None => self.rack_unit(&t, c, window, cx),
             };
             row.push(el);
+            out_after = metered.map(|s| s.key.clone());
             if let Card::Slot { key, .. } = c { if let Some(b) = self.blank_card(&t.id, Some(key), false, window, cx) { row.push(b); } }
         }
+        if let Some(k) = out_after.take() { row.push(self.chain_meter(&t.id, &k, false, cx)); }
         if let Some(b) = self.blank_card(&t.id, None, tail, window, cx) { row.push(b); }
         if review && hidden > 0 && !row.is_empty() {
             let words = format!("{hidden} more Claude didn't change");
@@ -1680,6 +1697,37 @@ mod tests {
         panel.update(cx, |p, cx| p.set_view(View::Detailed, cx));
         let d = look(&panel, cx);
         assert!(d.w > r.w && d.shown().len() > editor_core::look::GRAPHIC_TOP, "Detailed: its blocks, wider ({} units, {} shown)", d.w, d.shown().len());
+    }
+
+    /// Leo 2026-12-04, "meters should be before and after plugin not inside": the levels stand in the chain between the
+    /// cards: the first's input before it, one meter between two (the second's input, the first's output), the last's
+    /// output after it.
+    #[gpui::test]
+    fn meters_stand_before_and_after_the_plug_ins_not_inside(cx: &mut gpui::TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        let file = editor_core::fixture::make_project(dir.path(), "Meters").unwrap().togeda;
+        let doc = cx.new(|_| super::super::Doc::open(&file, "anna").unwrap());
+        let track = doc.read_with(cx, |d, _| d.song.tracks.iter().find(|t| t.kind == "audio").map(|t| t.id.clone()).unwrap());
+        for (key, name) in [("a", "Little Radiator"), ("b", "EchoBoy")] {
+            let t2 = track.clone();
+            doc.update(cx, |d, cx| { d.write("Add Plug-in", cx, |e| e.add_fx(&t2, &NewFx { key: key.into(), plugin: format!("AU:Soundtoys:{name}"), name: name.into(), vendor: "Soundtoys".into(), format: "AU".into(), inst: false }, true)); });
+        }
+        doc.update(cx, |d, cx| d.select_track(Some(track.clone()), cx));
+        let (panel, cx) = cx.add_window_view(|_, cx| DevicePanel::new(doc.clone(), cx));
+        cx.simulate_resize(gpui::size(gpui::px(1280.), gpui::px(420.))); // ds-ok: a test's own layout
+        let mut shown = Shown::default();
+        for key in ["a", "b"] {
+            let k = (track.clone(), key.to_string());
+            shown.status.insert(k.clone(), applink::msg::SlotStatus { key: key.into(), plugin: String::new(), name: None, status: "ok".into(), error: None, warning: None, latency: None, editor: None });
+            shown.levels.insert(k, (-12.0, -9.0));
+        }
+        panel.update(cx, |p, cx| { p.shown = Some(shown); cx.notify() });
+        cx.run_until_parked();
+        let x = |cx: &mut gpui::VisualTestContext, s: &'static str| cx.debug_bounds(s).map(|b| f32::from(b.origin.x));
+        let (in_a, in_b, out_b) = (x(cx, "fx-meter-in-a").expect("a's input before it"), x(cx, "fx-meter-in-b").expect("one meter between"), x(cx, "fx-meter-out-b").expect("b's output after it"));
+        assert!(x(cx, "fx-meter-out-a").is_none(), "between two plug-ins one meter, not two");
+        assert!(in_a < in_b && in_b < out_b, "in order along the chain: {in_a} {in_b} {out_b}");
+        assert!(in_b - in_a > 100.0 && out_b - in_b > 100.0, "a card stands between each two meters: {in_a} {in_b} {out_b}");
     }
 
     /// Leo 2026-12-04, "cant write text there": on a card, Ask Agent for a Look's field takes typing when it opens and
