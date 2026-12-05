@@ -532,3 +532,23 @@ fn the_info_bars_selected_time_types_on_a_double_click_only(cx: &mut TestAppCont
     click(cx, x, y, 2);
     assert_eq!(typing(&shell, cx), "start", "a double-click types the start");
 }
+
+/// CodeRabbit on PR 733: a timeline header's drop-down (no Control round it) closes on Tab as on Esc, and either way
+/// the keys go back to the timeline that had them.
+#[gpui::test]
+fn a_header_drop_down_closes_on_tab_and_esc_and_gives_the_keys_back(cx: &mut TestAppContext) {
+    let (t, _doc, cx, _dir) = open(cx);
+    let (id, x, y) = first_head(&t, cx);
+    let out = t.read_with(cx, |t, _| t.data.painted.lock().unwrap().get(&id).map(|p| p.io.out)).flatten().expect("Output shows");
+    for key in ["tab", "escape"] {
+        let f = t.read_with(cx, |t, _| t.focus.clone());
+        cx.update(|w, cx| w.focus(&f, cx));
+        click(cx, x + 40.0, y + out + 9.0, 1);
+        assert!(t.read_with(cx, |t, _| t.ctx_menu.is_some()), "the Output menu opened");
+        assert!(!cx.update(|w, _| f.is_focused(w)), "the open menu has the keys");
+        cx.simulate_keystrokes(key);
+        cx.run_until_parked();
+        assert!(t.read_with(cx, |t, _| t.ctx_menu.is_none()), "{key} closed it");
+        assert!(cx.update(|w, _| f.is_focused(w)), "after {key} the timeline has the keys again");
+    }
+}

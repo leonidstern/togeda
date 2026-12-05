@@ -31,6 +31,9 @@ pub fn bind_keys(cx: &mut App) {
         // deeper, so Return and Space run its row instead of pressing the button again.
         KeyBinding::new("enter", MenuRun, Some("DropMenu")),
         KeyBinding::new("space", MenuRun, Some("DropMenu")),
+        // Tab closes an open drop-down's menu (menu.rs), a timeline header's too, which has no "Control" round it.
+        KeyBinding::new("tab", FocusNext, Some("DropMenu")),
+        KeyBinding::new("shift-tab", FocusPrev, Some("DropMenu")),
         KeyBinding::new("tab", FocusNext, Some("TextField")),
         KeyBinding::new("shift-tab", FocusPrev, Some("TextField")),
         KeyBinding::new("tab", FocusNext, Some("Sheet")),

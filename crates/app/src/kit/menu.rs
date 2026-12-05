@@ -167,7 +167,15 @@ pub struct Menu {
 
 /// A drop-down menu's keyboard (Leo 2026-12-02 option 1 on drop-downs, the kit's own menu): the row the arrows are on,
 /// letters typed in the last second (type to select, as the Mac's pop-up buttons), and its focus.
-struct Nav { hi: Option<usize>, typed: String, at: std::time::Instant, focus: gpui::FocusHandle, focused: bool }
+/// The row is kept by its words too (`hi_label`): an owner that builds the rows again each frame may put one ahead of
+/// it (Takes' greyed Comp row), and Return must still run the row that lit. `back`: who had the keys before it opened.
+struct Nav { hi: Option<usize>, hi_label: Option<SharedString>, typed: String, at: std::time::Instant, focus: gpui::FocusHandle, focused: bool, back: Option<gpui::FocusHandle> }
+impl Nav {
+    fn set(&mut self, rows: &[(usize, SharedString, bool)], to: Option<usize>) {
+        self.hi = to;
+        self.hi_label = to.and_then(|i| rows.iter().find(|r| r.0 == i)).map(|r| r.1.clone());
+    }
+}
 
 /// The row `typed` names: the first one that can run whose words start with it (any case), else None.
 pub fn typed_row(rows: &[(usize, SharedString, bool)], typed: &str) -> Option<usize> {
@@ -216,7 +224,7 @@ impl Menu {
 
 impl RenderOnce for Menu {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let close = self.on_close.clone();
+        let mut close = self.on_close.clone();
         // Which submenu is open: the one whose row the pointer last went over.
         let open = window.use_keyed_state(ElementId::NamedChild(std::sync::Arc::new(self.id.clone()), "open".into()), cx, |_, _| SubState { open: None, want: None, ask: 0, area: Rc::new(Cell::new(None)) });
         let (shown, area) = { let s = open.read(cx); (s.open, s.area.clone()) };
@@ -237,12 +245,31 @@ impl RenderOnce for Menu {
         let rows: Vec<(usize, SharedString, bool)> = self.items.iter().enumerate().filter_map(|(i, it)| match it { MenuItem::Item { label, disabled, .. } => Some((i, label.clone(), *disabled)), _ => None }).collect();
         let acts: Vec<(usize, Rc<dyn Fn(&mut Window, &mut App)>)> = self.items.iter().enumerate().filter_map(|(i, it)| match it { MenuItem::Item { act, disabled: false, .. } => Some((i, act.clone())), _ => None }).collect();
         let picked = self.items.iter().position(|it| matches!(it, MenuItem::Item { checked: true, .. }));
-        let nav = self.keys.then(|| window.use_keyed_state(ElementId::NamedChild(std::sync::Arc::new(self.id.clone()), "nav".into()), cx, |_, cx| Nav { hi: picked, typed: String::new(), at: std::time::Instant::now(), focus: cx.focus_handle(), focused: false }));
-        let hi = nav.as_ref().and_then(|n| n.read(cx).hi);
-        if let Some(n) = &nav && !n.read(cx).focused {
-            let f = n.update(cx, |n, _| { n.focused = true; n.focus.clone() });
-            window.focus(&f, cx);
+        let nav = self.keys.then(|| window.use_keyed_state(ElementId::NamedChild(std::sync::Arc::new(self.id.clone()), "nav".into()), cx, |_, cx| Nav { hi: None, hi_label: None, typed: String::new(), at: std::time::Instant::now(), focus: cx.focus_handle(), focused: false, back: None }));
+        if let Some(n) = &nav {
+            // Opened: the picked row lights. Later frames find the lit row again by its words.
+            let first = !n.read(cx).focused;
+            n.update(cx, |n, _| match (first, n.hi_label.clone()) {
+                (true, _) => n.set(&rows, picked),
+                (false, Some(l)) => n.hi = rows.iter().find(|r| r.1 == l).map(|r| r.0),
+                _ => {}
+            });
+            if first {
+                let back = window.focused(cx);
+                let f = n.update(cx, |n, _| { n.focused = true; n.back = back; n.focus.clone() });
+                window.focus(&f, cx);
+            }
+            // Closed by a pick, Esc, Tab or a click outside: the keys go back to whoever had them.
+            if let Some(c) = close.take() {
+                let n = n.clone();
+                close = Some(Rc::new(move |w: &mut Window, cx: &mut App| {
+                    let back = n.read(cx).back.clone();
+                    c(w, cx);
+                    if let Some(b) = back { w.focus(&b, cx); }
+                }));
+            }
         }
+        let hi = nav.as_ref().and_then(|n| n.read(cx).hi);
         let keyed = nav.clone().map(|n| {
             let f = n.read(cx).focus.clone();
             // Return (and Space before any typing) runs the row the keys are on and closes; a binding (focus.rs
@@ -263,7 +290,7 @@ impl RenderOnce for Menu {
                 if m.platform || m.control || m.alt { return; }
                 let hi = n.read(cx).hi;
                 match k {
-                    "down" | "up" => { let to = step_row(&rows, hi, if k == "down" { 1 } else { -1 }); n.update(cx, |n, cx| { n.hi = to; cx.notify(); }); }
+                    "down" | "up" => { let to = step_row(&rows, hi, if k == "down" { 1 } else { -1 }); n.update(cx, |n, cx| { n.set(&rows, to); cx.notify(); }); }
                     "escape" => { if let Some(f) = &close { f(w, cx) } }
                     _ => {
                         let Some(ch) = ev.keystroke.key_char.as_deref().filter(|c| c.chars().all(|c| !c.is_control())) else { return };
@@ -271,7 +298,7 @@ impl RenderOnce for Menu {
                             if n.at.elapsed() > std::time::Duration::from_secs(1) { n.typed.clear(); }
                             n.typed.push_str(ch);
                             n.at = std::time::Instant::now();
-                            if let Some(r) = typed_row(&rows, &n.typed) { n.hi = Some(r); }
+                            if let Some(r) = typed_row(&rows, &n.typed) { n.set(&rows, Some(r)); }
                             cx.notify();
                         });
                     }
@@ -370,7 +397,7 @@ impl RenderOnce for Menu {
                 MenuItem::Item { label, key, checked, disabled, act } => {
                     let close = close.clone();
                     let o = open.clone();
-                    let nv = nav.clone();
+                    let (nv, hl) = (nav.clone(), label.clone());
                     let row_name = format!("menu-row-{label}");
                     div()
                         .id(i)
@@ -378,7 +405,7 @@ impl RenderOnce for Menu {
                         .on_hover(move |over, _, cx| if *over {
                             want_sub(&o, None, cx);
                             // The pointer's row is the keys' row too, so one row lights and Return runs it.
-                            if let Some(n) = nv.as_ref().filter(|_| !disabled) { n.update(cx, |n, cx| if n.hi != Some(i) { n.hi = Some(i); cx.notify(); }); }
+                            if let Some(n) = nv.as_ref().filter(|_| !disabled) { n.update(cx, |n, cx| if n.hi != Some(i) { n.hi = Some(i); n.hi_label = Some(hl.clone()); cx.notify(); }); }
                         })
                         .role(if checked { gpui::Role::MenuItemCheckBox } else { gpui::Role::MenuItem })
                         .aria_label(label.clone())

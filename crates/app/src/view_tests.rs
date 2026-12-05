@@ -904,3 +904,34 @@ fn a_drop_downs_hovered_row_is_the_one_return_picks(cx: &mut TestAppContext) {
     assert!(cx.debug_bounds("menu-row-1/4").is_none(), "Tab closed it");
     assert_eq!(view.read_with(cx, |v, _| v.grid.clone()), "1/32", "Tab picks nothing");
 }
+
+/// A drop-down menu its owner builds again each frame (as the timeline's are), with a greyed row put first on request.
+struct Rebuilt { ahead: bool, picked: Option<String> }
+impl Render for Rebuilt {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let me = cx.entity();
+        let mut items = vec![];
+        if self.ahead { items.push(crate::kit::menu::MenuItem::new("Comp", |_, _| {}).disabled(true)); }
+        for name in ["Take 1", "Take 2", "Take 3"] {
+            let me = me.clone();
+            items.push(crate::kit::menu::MenuItem::new(name, move |_, cx| { me.update(cx, |v, cx| { v.picked = Some(name.into()); cx.notify(); }); }));
+        }
+        div().size_full().child(crate::kit::menu::Menu::new("rebuilt", items).keyboard())
+    }
+}
+
+/// CodeRabbit on PR 733: the lit row is kept by its words, so a row the owner puts ahead of it on a later frame doesn't
+/// make Return run another one.
+#[gpui::test]
+fn a_rebuilt_drop_down_keeps_the_lit_row_when_a_row_comes_ahead(cx: &mut TestAppContext) {
+    cx.update(|cx| { crate::kit::init(cx); crate::commands::init(cx); });
+    let (view, cx) = cx.add_window_view(|_, _| Rebuilt { ahead: false, picked: None });
+    cx.run_until_parked();
+    cx.simulate_keystrokes("down down"); // Take 2
+    cx.run_until_parked();
+    view.update(cx, |v, cx| { v.ahead = true; cx.notify(); });
+    cx.run_until_parked();
+    cx.simulate_keystrokes("enter");
+    cx.run_until_parked();
+    assert_eq!(view.read_with(cx, |v, _| v.picked.clone()).as_deref(), Some("Take 2"), "Return runs the row that lit");
+}
