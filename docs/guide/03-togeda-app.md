@@ -373,7 +373,7 @@ the next section, track heights and the like) have no line of their own, and
   **Alias**, **Spot** and color.
 - **Track:** new tracks, groups, rename, color, **Timebase**, Solo Safe, Make
   Inactive, takes and Commit Track.
-- **View:** Session View, the Overview, the Tempo Track, **Grid**, zoom,
+- **View:** Session View, the Overview, Song Tempo, Time Signatures, **Grid**, zoom,
   Follow Playback, the Clip Launcher, Detail View, Comments, Notes, Version
   History, Undo History and Show Picture Window.
 - **Transport:** play, record, Click, Countoff, Punch In/Out, Go to

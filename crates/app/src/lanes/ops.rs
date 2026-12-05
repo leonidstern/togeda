@@ -51,6 +51,9 @@ fn node_track<'a>(song: &'a Song, node: &str) -> Option<&'a project::types::Trac
 }
 /// Main's lane node (its track id in the project), when the project has a Main.
 pub fn main_node(song: &Song) -> Option<&str> { song.main.as_ref().map(|m| m.id.as_str()) }
+/// The key Main's lane picks are kept under: its node, or "main" in a project with no Main node yet (an old one), so
+/// Song Tempo (not stored on Main) still shows there.
+pub fn main_key(song: &Song) -> &str { main_node(song).unwrap_or("main") }
 
 /// What a lane shows with no points: the track's fader, its pan or the plug-in parameter's kept value.
 pub fn static_value(song: &Song, node: &str, target: &str) -> f64 {
@@ -66,7 +69,11 @@ pub fn static_value(song: &Song, node: &str, target: &str) -> f64 {
 /// plug-in lane that already has points: (target, label).
 pub fn options(song: &Song, node: &str) -> Vec<(String, String)> {
     let mut out = vec![("vol".to_string(), "Volume".to_string())];
-    if main_node(song) != Some(node) { out.push(("pan".to_string(), "Pan".to_string())); }
+    // Main's Song Tempo (Leo 2026-12-04, tempo on Main as Live): the project's tempo map, drawn and edited by the
+    // timeline (timeline_tempo.rs), not an automation lane.
+    let main = main_key(song) == node;
+    if main { out.push((crate::tempo_track::LANE.to_string(), "Song Tempo".to_string())); }
+    if !main { out.push(("pan".to_string(), "Pan".to_string())); }
     let Some(t) = node_track(song, node) else { return out };
     let label = |slot: &project::types::FxSlot, param: &str| format!("{} {}", slot.name, param);
     for f in &t.fx {

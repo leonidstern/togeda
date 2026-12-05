@@ -123,20 +123,23 @@ line and **O** to end it there, like in and out points in a picture editor.
 While playing, they set it at the playhead. Right-click the loop fields for
 **Set Loop Start**, **Set Loop End** and **Loop Playback**.
 
-## The tempo track
+## Song Tempo and time signatures
 
 **Ramps, steps and odd bars.** A project can change tempo and time
-signature as it goes, as with Pro Tools' Tempo and Meter rulers or Logic's
-global tracks. The tempo track sits under the ruler. It shows by itself once
-the project has a change. To add the first one, right-click the ruler and
-choose **Show Tempo Track**. The same item hides it again, and so does **Hide
-Tempo Track** in the track's own menu.
+signature as it goes, as in Live, where the song's tempo is an automation
+lane of Main. There is no tempo track: open Main's lane chooser and pick
+**Song Tempo** (or choose **Show or Hide Song Tempo** in the View menu). The
+tempo line is drawn over Main's row or in a lane of its own, like any other
+automation. Time signatures sit in a thin **Signature** strip under the
+ruler, which shows by itself once the project has a change, or with **Show
+or Hide Time Signatures** in the View menu. Right-click the ruler for **Add
+Tempo Change at…** and **Add Time Signature Change at Bar…**.
 
-![The tempo track with a ramp, a step and a 7/8 bar](images/tempo-track.png)
+![Song Tempo on Main with a ramp, a step and a 7/8 bar](images/tempo-track.png)
 
-- **Add a tempo change**: double-click the line where it should change, at
-  the height of the new tempo. It lands on the grid. Or right-click and
-  choose **Add Tempo Change at…** to type the BPM.
+- **Add a tempo change**: double-click the Song Tempo line where it should
+  change, at the height of the new tempo. It lands on the grid. Or
+  right-click and choose **Add Tempo Change at…** to type the BPM.
 - **Change one**: drag its square up or down for the tempo (hold **Shift**
   for fine steps) or sideways to move it. To type a tempo, right-click it
   and choose **Edit Tempo…**.
@@ -145,11 +148,10 @@ Tempo Track** in the track's own menu.
   accelerando or ritardando.
 - **Remove one**: double-click or **Option**-click its square, select it and
   press **Delete**, or right-click and choose **Delete Tempo Change**.
-- **Time signatures** sit in the strip along the top of the track.
-  Double-click the strip at a bar and type the signature, such as `7/8`, or
-  right-click and choose **Add Time Signature Change at Bar…**. Double-click
-  a signature to change it, and right-click it to delete it. Bars after a change
-  count in the new signature, and the grid and bar numbers follow.
+- **Time signatures**: double-click the Signature strip at a bar and type
+  the signature, such as `7/8`. Double-click a signature to change it, and
+  right-click it to delete it. Bars after a change count in the new
+  signature, and the grid and bar numbers follow.
 
 Every change is shared with everyone and undoes in one step.
 Tracks set to **Bars** (below) follow the tempo: their clips stay on their
@@ -761,7 +763,7 @@ last pass shorter than a second is dropped.
 
 **Play in time.** Turn on **Click** (Transport menu, **Keypad 7**) and
 Togeda ticks on every beat, the first beat of each bar higher, following the
-tempo track's changes and signatures. Only you hear it: it never goes into a
+song's tempo changes and signatures. Only you hear it: it never goes into a
 take, an export or the meters. Under **Recording** in the Audio menu, pick its
 sound (**Beep** or **Wood**), its level, and **Only While Recording** to keep
 it quiet while you just play back.

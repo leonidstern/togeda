@@ -59,7 +59,7 @@ impl Timeline {
         })
     }
     /// Main's row for the lanes (`lanes::Env::main`): its top under the ruler and its height; None before the first paint.
-    pub(super) fn main_span(&self) -> Option<(f32, f32)> { (self.avail_h() > 0.0).then(|| (self.main_top(), self.data.rows.main_h())) }
+    pub(crate) fn main_span(&self) -> Option<(f32, f32)> { (self.avail_h() > 0.0).then(|| (self.main_top(), self.data.rows.main_h())) }
     /// The node Main's lanes are written under (its track id in the project).
     pub(super) fn main_node(&self, cx: &App) -> Option<String> {
         self.doc.as_ref().and_then(|d| lanes::ops::main_node(&d.read(cx).song).map(str::to_string))

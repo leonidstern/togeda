@@ -16,12 +16,18 @@ pub(super) fn open(cx: &mut TestAppContext) -> (Entity<Timeline>, Entity<Doc>, &
 
 /// The same, with its shell.
 fn open_shell(cx: &mut TestAppContext) -> (Entity<Shell>, Entity<Timeline>, Entity<Doc>, &mut VisualTestContext, tempfile::TempDir) {
+    open_shell_with(cx, |_| {})
+}
+
+/// `open_shell` with `prep` run on the saved project before it opens (a project made earlier, its tempo map say).
+fn open_shell_with(cx: &mut TestAppContext, prep: impl FnOnce(&mut EditDoc)) -> (Entity<Shell>, Entity<Timeline>, Entity<Doc>, &mut VisualTestContext, tempfile::TempDir) {
     let dir = tempfile::tempdir().unwrap();
     let file = crate::fixture::make_project(dir.path(), "Night Drive").unwrap().togeda;
     // Each test's project gets its own id: this person's view of a project (selected time, scroll) is kept in the
     // editor's prefs by id, so one fixed id let a test see the selected time another test kept.
     let mut e = EditDoc::open(&file, "gpui").unwrap();
     e.set_project_id(editor_core::share::new_id());
+    prep(&mut e);
     e.save().unwrap();
     drop(e);
     let spec = file.to_string_lossy().into_owned();
@@ -531,6 +537,196 @@ fn the_info_bars_selected_time_types_on_a_double_click_only(cx: &mut TestAppCont
     assert_eq!(typing(&shell, cx), "no", "a single click never types");
     click(cx, x, y, 2);
     assert_eq!(typing(&shell, cx), "start", "a double-click types the start");
+}
+
+// Tempo on Main (Leo 2026-12-05, like Live): no Tempo track; the song's tempo is Main's "Song Tempo" lane and the
+// signatures a thin strip under the ruler, over the same stored map.
+
+/// A ramp up at bar 9, a step down at bar 17 and a 7/8 bar at 13, saved in the project before it opens.
+fn ramps(e: &mut EditDoc) {
+    use project::edit::TempoPut;
+    let bar = 4.0 * project::PPQ;
+    e.ed.edit_tempo(&[TempoPut { id: None, tick: Some(8.0 * bar), bpm: Some(132.0), ramp: Some(true) }, TempoPut { id: None, tick: Some(16.0 * bar), bpm: Some(100.0), ramp: None }], &[]).unwrap();
+    e.ed.edit_sigs(&[(None, 12.0, 7.0, 8)], &[]);
+}
+fn map_of(t: &Entity<Timeline>, cx: &mut VisualTestContext) -> Vec<(f64, f64, bool)> {
+    t.read_with(cx, |t, cx| t.tempo_map(cx).unwrap().points.iter().map(|p| (p.tick, p.bpm, p.ramp)).collect())
+}
+
+#[gpui::test]
+fn a_project_with_ramps_opens_with_the_same_tempo_map_and_no_tempo_row(cx: &mut TestAppContext) {
+    let (_, t, _, cx, _dir) = open_shell_with(cx, ramps);
+    let bar = 4.0 * project::PPQ;
+    assert_eq!(map_of(&t, cx), vec![(8.0 * bar, 132.0, true), (16.0 * bar, 100.0, false)]);
+    assert_eq!(t.read_with(cx, |t, cx| t.tempo_map(cx).unwrap().sigs.len()), 1);
+    // The signatures take only their thin strip: hiding it lifts the tracks by just that, so no tempo row is there.
+    let top = t.read_with(cx, |t, _| t.row_top(0));
+    t.update(cx, |t, cx| t.toggle_sigs(cx));
+    cx.run_until_parked();
+    assert_eq!(top - t.read_with(cx, |t, _| t.row_top(0)), crate::tempo_track::SIG_H, "only the signature strip comes between the ruler and the tracks");
+    t.update(cx, |t, cx| t.toggle_sigs(cx));
+    cx.run_until_parked();
+    // Song Tempo is not shown until it is picked, and it then sits on Main, not in a row of its own.
+    assert!(t.read_with(cx, |t, cx| t.tempo_area(cx)).is_none());
+    t.update(cx, |t, cx| t.toggle_tempo(cx));
+    cx.run_until_parked();
+    let (a, main) = t.read_with(cx, |t, cx| (t.tempo_area(cx).unwrap(), t.main_span().unwrap()));
+    assert_eq!(a, (t.read_with(cx, |t, _| t.view.top()) + main.0, main.1), "Song Tempo is drawn over Main's row");
+    assert_eq!(t.read_with(cx, |t, _| t.row_top(0)), top, "showing Song Tempo moves no track");
+}
+
+#[gpui::test]
+fn a_double_click_on_mains_song_tempo_lane_adds_a_tempo_change(cx: &mut TestAppContext) {
+    let (_, t, d, cx, _dir) = open_shell_with(cx, ramps);
+    t.update(cx, |t, cx| t.toggle_tempo(cx));
+    cx.run_until_parked();
+    let before = map_of(&t, cx);
+    // Halfway along bar 5 (before the ramp), in the middle of the lane's height.
+    let (wx, wy) = t.read_with(cx, |t, cx| {
+        let (ox, oy, _, _) = t.area.get();
+        let (top, h) = t.tempo_area(cx).unwrap();
+        let x = t.view.lanes_x() + ((4.5 * 4.0 - t.view.x_beats) * t.view.ppb) as f32;
+        (ox + x, oy + top + h / 2.0)
+    });
+    dbl(cx, wx, wy);
+    let after = map_of(&t, cx);
+    assert_eq!(after.len(), before.len() + 1, "one change added: {after:?}");
+    let new = after.iter().find(|p| !before.contains(p)).unwrap();
+    assert!(new.0 > 0.0 && new.0 < 8.0 * 4.0 * project::PPQ, "it lands before the ramp, on the grid: {new:?}");
+    // It's the song's map that changed, saved in the project (undo takes it back in one step).
+    assert_eq!(d.read_with(cx, |d, _| d.song.tempo.as_ref().unwrap().points.len()), after.len());
+}
+
+#[gpui::test]
+fn mains_lane_chooser_lists_song_tempo_even_before_main_has_a_node(cx: &mut TestAppContext) {
+    // A new project's Main gets its node only when its fader first moves; its chooser still offers Song Tempo.
+    let (_, t, _, cx, _dir) = open_shell(cx);
+    t.read_with(cx, |t, cx| {
+        let song = &t.doc.as_ref().unwrap().read(cx).song;
+        assert!(crate::lanes::ops::main_node(song).is_none());
+        let opts = crate::lanes::ops::options(song, crate::lanes::ops::main_key(song));
+        assert!(opts.iter().any(|(k, l)| k == crate::tempo_track::LANE && l == "Song Tempo"), "{opts:?}");
+        assert!(!opts.iter().any(|(k, _)| k == "pan"), "Main has no Pan lane");
+    });
+}
+
+#[gpui::test]
+fn a_click_on_mains_lane_chooser_opens_it_and_doesnt_just_select_main(cx: &mut TestAppContext) {
+    let (_, t, _, cx, _dir) = open_shell(cx);
+    t.update(cx, |t, cx| t.toggle_tempo(cx)); // automation shown, Main's chooser on Song Tempo
+    cx.run_until_parked();
+    let (wx, wy) = t.read_with(cx, |t, _| {
+        let (ox, oy, _, _) = t.area.get();
+        let (top, _) = t.main_span().unwrap();
+        let (x, y) = crate::lanes::Lanes::main_picker_mid(t.view.top() + top);
+        (ox + x, oy + y)
+    });
+    click(cx, wx, wy, 1);
+    let open = t.read_with(cx, |t, cx| t.lanes.read(cx).menu_on().map(str::to_string));
+    let key = t.read_with(cx, |t, cx| crate::lanes::ops::main_key(&t.doc.as_ref().unwrap().read(cx).song).to_string());
+    assert_eq!(open.as_deref(), Some(key.as_str()), "Main's chooser opened");
+}
+
+/// A right-click on the Song Tempo line over Main's row opens the tempo menu (Main's other lanes have none yet).
+#[gpui::test]
+fn a_right_click_on_song_tempo_over_main_opens_the_tempo_menu(cx: &mut TestAppContext) {
+    use super::timeline::timeline_menu::Ctx;
+    let (_, t, _, cx, _dir) = open_shell_with(cx, ramps);
+    t.update(cx, |t, cx| t.toggle_tempo(cx));
+    cx.run_until_parked();
+    let (wx, wy) = t.read_with(cx, |t, cx| {
+        let (ox, oy, _, _) = t.area.get();
+        let (top, h) = t.tempo_area(cx).unwrap();
+        (ox + t.view.lanes_x() + 40.0, oy + top + h / 2.0)
+    });
+    let position = point(px(wx), px(wy));
+    cx.simulate_event(MouseDownEvent { button: MouseButton::Right, position, modifiers: Modifiers::default(), click_count: 1, first_mouse: false });
+    cx.simulate_event(MouseUpEvent { button: MouseButton::Right, position, modifiers: Modifiers::default(), click_count: 1 });
+    cx.run_until_parked();
+    let tempo = t.read_with(cx, |t, _| t.ctx_menu.as_ref().map(|m| matches!(m.what, Ctx::Tempo { .. })));
+    assert_eq!(tempo, Some(true), "the tempo menu opened");
+    let items = t.update(cx, |t, cx| t.open_menu_items(cx).unwrap());
+    assert!(crate::kit::menu::find(&items, "Clear Tempo Changes").is_some(), "{:?}", crate::kit::menu::labels(&items));
+}
+
+/// CodeRabbit on PR 732: Song Tempo shown on a new project's Main (no node yet) stays shown after the first fader
+/// move gives Main its node.
+#[gpui::test]
+fn song_tempo_on_a_new_main_stays_when_its_fader_first_moves(cx: &mut TestAppContext) {
+    let (_, t, d, cx, _dir) = open_shell_with(cx, ramps);
+    assert!(d.read_with(cx, |d, _| crate::lanes::ops::main_node(&d.song).is_none()), "Main has no node yet");
+    t.update(cx, |t, cx| t.toggle_tempo(cx));
+    cx.run_until_parked();
+    assert!(t.read_with(cx, |t, cx| t.tempo_area(cx).is_some()), "Song Tempo shows over Main");
+    d.update(cx, |d, cx| d.write("Main Volume", cx, |e| e.set_master_volume(-3.0)));
+    cx.run_until_parked();
+    assert!(d.read_with(cx, |d, _| crate::lanes::ops::main_node(&d.song).is_some()), "the fader gave Main its node");
+    assert!(t.read_with(cx, |t, cx| t.tempo_area(cx).is_some()), "Song Tempo still shows");
+    // Undo takes Main's node away again, Redo brings it back: Song Tempo shows all along.
+    d.update(cx, |d, cx| { d.undo(cx); });
+    cx.run_until_parked();
+    assert!(d.read_with(cx, |d, _| crate::lanes::ops::main_node(&d.song).is_none()), "Undo took the node away");
+    assert!(t.read_with(cx, |t, cx| t.tempo_area(cx).is_some()), "Song Tempo shows after Undo");
+    d.update(cx, |d, cx| { d.redo(cx); });
+    cx.run_until_parked();
+    assert!(d.read_with(cx, |d, _| crate::lanes::ops::main_node(&d.song).is_some()), "Redo brought it back");
+    assert!(t.read_with(cx, |t, cx| t.tempo_area(cx).is_some()), "Song Tempo shows after Redo");
+}
+
+/// CodeRabbit on PR 732: with the lanes hidden (A), Delete leaves a picked tempo change alone: it can't be seen.
+#[gpui::test]
+fn delete_leaves_a_hidden_tempo_change_alone(cx: &mut TestAppContext) {
+    let (_, t, _, cx, _dir) = open_shell_with(cx, ramps);
+    t.update(cx, |t, cx| t.toggle_tempo(cx));
+    cx.run_until_parked();
+    let before = map_of(&t, cx);
+    let id = t.read_with(cx, |t, cx| t.tempo_map(cx).unwrap().points.last().unwrap().id.clone());
+    t.update(cx, |t, cx| { t.tempo_sel = Some(id); t.lanes.update(cx, |l, _| l.show = false); });
+    cx.run_until_parked();
+    assert!(!t.update(cx, |t, cx| t.tempo_delete_selected(cx)), "Delete doesn't take it");
+    assert_eq!(map_of(&t, cx), before, "the map is as it was");
+}
+
+/// CodeRabbit on PR 732: Main's lane chooser open when its key changes (the first fader move, its Undo) closes.
+#[gpui::test]
+fn mains_open_chooser_closes_when_main_gets_its_node(cx: &mut TestAppContext) {
+    let (_, t, d, cx, _dir) = open_shell(cx);
+    t.update(cx, |t, cx| t.toggle_tempo(cx));
+    cx.run_until_parked();
+    let (wx, wy) = t.read_with(cx, |t, _| {
+        let (ox, oy, _, _) = t.area.get();
+        let (top, _) = t.main_span().unwrap();
+        let (x, y) = crate::lanes::Lanes::main_picker_mid(t.view.top() + top);
+        (ox + x, oy + y)
+    });
+    click(cx, wx, wy, 1);
+    assert_eq!(t.read_with(cx, |t, cx| t.lanes.read(cx).menu_on().map(str::to_string)).as_deref(), Some("main"), "open under \"main\"");
+    d.update(cx, |d, cx| d.write("Main Volume", cx, |e| e.set_master_volume(-3.0)));
+    cx.run_until_parked();
+    assert!(t.read_with(cx, |t, cx| t.lanes.read(cx).menu_on().is_none()), "it closed when Main got its node");
+}
+
+/// CodeRabbit on PR 732: Song Tempo hidden (A) during a drag of a tempo change: the drag ends, nothing is written.
+#[gpui::test]
+fn hiding_song_tempo_mid_drag_drops_the_drag(cx: &mut TestAppContext) {
+    let (_, t, _, cx, _dir) = open_shell_with(cx, ramps);
+    t.update(cx, |t, cx| t.toggle_tempo(cx));
+    cx.run_until_parked();
+    let before = map_of(&t, cx);
+    let (x, y) = t.read_with(cx, |t, cx| {
+        let m = t.tempo_map(cx).unwrap();
+        let (top, h) = t.tempo_area(cx).unwrap();
+        let p = m.points.first().unwrap();
+        (t.x_of_tick(p.tick), crate::tempo_track::y_of(p.bpm, t.tempo_range(&m), top, h))
+    });
+    cx.update(|w, cx| t.update(cx, |t, cx| t.tempo_down(x, y, false, 1, w, cx)));
+    t.update(cx, |t, cx| t.tempo_move(x, y - 20.0, false, cx));
+    assert!(t.read_with(cx, |t, _| t.tempo_drag.is_some()), "dragging");
+    t.update(cx, |t, cx| t.lanes.update(cx, |l, _| l.show = false));
+    t.update(cx, |t, cx| { t.tempo_move(x, y - 40.0, false, cx); t.tempo_up(cx); });
+    cx.run_until_parked();
+    assert!(t.read_with(cx, |t, _| t.tempo_drag.is_none()), "the drag ended");
+    assert_eq!(map_of(&t, cx), before, "nothing moved");
 }
 
 /// CodeRabbit on PR 733: a timeline header's drop-down (no Control round it) closes on Tab as on Esc, and either way

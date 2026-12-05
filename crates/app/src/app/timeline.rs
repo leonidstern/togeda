@@ -889,6 +889,7 @@ impl Timeline {
         // A take being dragged ends when its track went or moved (Undo of a track add, a reorder).
         if self.take_edit.as_ref().is_some_and(|d| !tl.tracks.get(d.track).is_some_and(|t| t.lanes.iter().any(|l| l.clips.iter().any(|c| c.id == d.id)))) { self.take_edit = None; }
         if self.lane_sel.as_ref().is_some_and(|r| !tl.tracks.iter().any(|t| t.id == r.track && t.lanes.iter().any(|l| l.id == r.lane))) { self.lane_sel = None; }
+        self.lanes.update(cx, |l, _| l.follow_main(lanes::ops::main_key(&song)));
         let autos = self.lanes.read(cx).own_counts(&tl, lanes::ops::main_node(&song));
         if let Some(d) = &self.doc { self.hidden_mine = d.read(cx).hidden.clone(); }
         let mine = self.hidden_mine.clone();
@@ -1257,7 +1258,7 @@ impl Timeline {
         }
         if let Some(w) = self.height_words(x, y, cx) { return Over::Said(w); }
         if self.in_picture(y) { return Over::Said(self.picture_words(x, y, cx)); }
-        if self.in_tempo(y) { return Over::Said(self.tempo_words(x, y, cx)); }
+        if self.in_tempo(x, y, cx) { return Over::Said(self.tempo_words(x, y, cx)); }
         if self.in_notes(y) { return Over::Said(self.notes_words(x, cx)); }
         if y < RULER_H {
             if x < self.view.lanes_x() { return self.corner_words(x, y, cx).map_or(Over::Nothing, Over::Said); }
@@ -1635,7 +1636,7 @@ impl Render for Timeline {
         let (_, _, aw, ah) = self.area.get();
         let ch = if aw > 0.0 { ah } else { vh - TOOLBAR_H };
 
-        self.notes.tempo_h = if self.tempo_shown(cx) { crate::tempo_track::H } else { 0.0 };
+        self.notes.tempo_h = if self.tempo_shown(cx) { crate::tempo_track::SIG_H } else { 0.0 };
         self.notes.lines = self.notes_lines(window, cx);
         self.insert_keep_pulsing(cx);
         self.dpr = window.scale_factor();
@@ -1887,6 +1888,7 @@ impl Render for Timeline {
             .on_action(cx.listener(|this, _: &commands::PunchInOut, _, cx| this.punch_selection(cx)))
             .on_action(cx.listener(|this, _: &commands::ShowOverview, _, cx| this.toggle_overview(cx)))
             .on_action(cx.listener(|this, _: &commands::ShowTempoTrack, _, cx| this.toggle_tempo(cx)))
+            .on_action(cx.listener(|this, _: &commands::ShowTimeSignatures, _, cx| this.toggle_sigs(cx)))
             .on_action(cx.listener(|this, _: &commands::SetLoopStart, _, cx| this.loop_edge(true, cx)))
             .on_action(cx.listener(|this, _: &commands::SetLoopEnd, _, cx| this.loop_edge(false, cx)))
             .on_action(cx.listener(|this, _: &commands::FadeOut, _, cx| { this.fade_to(false, cx); cx.notify() }))
@@ -2035,8 +2037,8 @@ impl Render for Timeline {
                                 window.focus(&this.focus, cx);
                                 return;
                             }
-                            if this.in_tempo(y) {
-                                // The tempo track: its changes and signatures (timeline_tempo.rs).
+                            if this.in_tempo(x, y, cx) {
+                                // Song Tempo on Main and the signature strip (timeline_tempo.rs).
                                 this.tempo_down(x, y, ev.modifiers.alt, ev.click_count, window, cx);
                                 if this.naming.is_some() { window.prevent_default(); } else { window.focus(&this.focus, cx); }
                                 cx.notify();
@@ -2073,8 +2075,9 @@ impl Render for Timeline {
                             }
                             if this.in_main(y) {
                                 // Main's block: the volume knob and inserts, then its lanes; nothing under it is a track.
-                                let _ = this.on_main_row(y) && this.main_down(x, y, ev.click_count >= 2, ev.modifiers.alt, cx)
-                                    || x < HEADER_W && this.lane_call(cx, |l, e, d, lc| l.header_down(e, d, x, y, lc)) == Some(true)
+                                // The lane chooser first: the rest of Main's header selects Main and would take its press.
+                                let _ = x < HEADER_W && this.lane_call(cx, |l, e, d, lc| l.header_down(e, d, x, y, lc)) == Some(true)
+                                    || this.on_main_row(y) && this.main_down(x, y, ev.click_count >= 2, ev.modifiers.alt, cx)
                                     || x >= HEADER_W && this.lane_call(cx, |l, e, d, lc| l.down(e, d, x, y, lm, ev.click_count, lc)) == Some(true);
                                 window.focus(&this.focus, cx);
                                 cx.notify();

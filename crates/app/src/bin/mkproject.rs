@@ -1,6 +1,8 @@
 //! Writes a small made-up project folder (a .togeda and real WAV files in Audio Files) to open with gpui-timeline.
 //! Usage: mkproject <dir> [name]
 //!        mkproject <dir> --demo     (the Demo Song a first launch makes, editor_core::demo)
+//!        mkproject <dir> --demo --tempo  (the same with a ramp up to 132 at bar 9, a step to 100 at bar 17 and a 7/8
+//!                                         bar at 13: Song Tempo and the signature strip in shots)
 //!        mkproject <dir> --stress   (the Demo Song with real-world long names and many plug-ins, for visual checks)
 //!        mkproject <dir> --hostile  (the stress project grown to a real session's size, 50 tracks and about 500 clips,
 //!                                    made to break the UI: tiny and very long clips, missing audio and plug-ins,
@@ -12,7 +14,9 @@ fn main() -> anyhow::Result<()> {
     let dir = a.next().ok_or_else(|| anyhow::anyhow!("usage: mkproject <dir> [name | --demo | --big TxC]"))?;
     let name = a.next().unwrap_or_else(|| "Viewer Demo".into());
     let file = if name == "--demo" {
-        editor_core::demo::create(std::path::Path::new(&dir))?
+        let file = editor_core::demo::create(std::path::Path::new(&dir))?;
+        if a.next().as_deref() == Some("--tempo") { demo_tempo(&file)?; }
+        file
     } else if name == "--big" {
         let dims = a.next().unwrap_or_else(|| "100x50".into());
         let (t, c) = dims.split_once('x').and_then(|(t, c)| Some((t.parse::<usize>().ok()?, c.parse::<usize>().ok()?))).ok_or_else(|| anyhow::anyhow!("--big TxC, such as 100x50"))?;
@@ -25,6 +29,19 @@ fn main() -> anyhow::Result<()> {
         gpui_timeline::fixture::make_project(std::path::Path::new(&dir), &name)?.togeda
     };
     println!("{}", file.display());
+    Ok(())
+}
+
+/// `--demo --tempo`: a ramp, a step and a 7/8 bar in the Demo Song.
+fn demo_tempo(file: &std::path::Path) -> anyhow::Result<()> {
+    use project::edit::{Editor, Env, TempoPut};
+    let mut ed = Editor::open(file, "demo", Env::real())?;
+    let bar = 4.0 * 960.0;
+    ed.edit_tempo(&[TempoPut { id: None, tick: Some(8.0 * bar), bpm: Some(132.0), ramp: Some(true) }, TempoPut { id: None, tick: Some(16.0 * bar), bpm: Some(100.0), ramp: Some(false) }], &[])?;
+    ed.edit_sigs(&[(None, 12.0, 7.0, 8), (None, 14.0, 4.0, 4)], &[]);
+    let parts = project::file::read_parts(file)?;
+    let at = ed.now();
+    ed.save(file, parts.project.as_deref(), parts.name.as_deref().unwrap_or("Demo Song"), at, Default::default(), vec![])?;
     Ok(())
 }
 

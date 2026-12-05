@@ -717,8 +717,10 @@ follow, add one line here in the same PR.
   timebase, `tb` on the track); sections can be locked to time (`lock`).
   With a picture, audio tracks default to Time and sections to locked.
   Tempo map (gap plan 4b): steps and linear ramps (root map `tempo`) and
-  signature changes on whole bars (`sigs`), drawn on a tempo track under the
-  ruler (shown once the song has a change). Session View clips and Togeda
+  signature changes on whole bars (`sigs`). No Tempo track (Leo 2026-12-05, like Live):
+  tempo changes are Main's "Song Tempo" automation lane (Main's lane chooser, drawn over
+  Main or in its own lane), signatures a thin strip under the ruler (shown once the song
+  has a change, or by Show Time Signatures). Stored data unchanged. Session View clips and Togeda
   Bridge plug-ins still see the song's first tempo.
 - Group tracks are Logic summing stacks (tree nodes with `group: true`,
   tracks as children, nestable, always summing). Cmd+G groups selected

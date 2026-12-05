@@ -27,6 +27,8 @@ const DRAG_PX: f32 = 3.0;
 pub(crate) const RANGE_EDGE_PX: f32 = editor_core::hit::REACH;
 /// A freehand line keeps the points it needs to stay this close to what was drawn, in px.
 const DRAW_TOL: f64 = 0.75;
+/// Main's Song Tempo lane (editor_core tempo_track): drawn and edited by the timeline, not here.
+const TEMPO: &str = crate::tempo_track::LANE;
 /// The picker lists at most this many lanes.
 const MENU_MAX: usize = 60;
 /// A plug-in's parameters per page in the Show Plug-in Lane menu, once there are more than two pages of them.
@@ -103,9 +105,11 @@ pub struct Lanes {
     menu: Option<MenuAt>,
     /// Names of plug-in lanes picked from Show Plug-in Lane: (node, target) → "Plug-in Parameter".
     names: HashMap<(String, String), String>,
+    /// The key Main's lanes were last kept under (`follow_main`).
+    main_at: Option<String>,
 }
 impl Default for Lanes {
-    fn default() -> Lanes { Lanes { show: false, picks: HashMap::new(), own: HashMap::new(), sel: Sel::default(), drag: None, hover: None, menu: None, names: HashMap::new() } }
+    fn default() -> Lanes { Lanes { show: false, picks: HashMap::new(), own: HashMap::new(), sel: Sel::default(), drag: None, hover: None, menu: None, names: HashMap::new(), main_at: None } }
 }
 
 impl Lanes {
@@ -137,6 +141,38 @@ impl Lanes {
         if on { v.push(target.to_string()); }
         if v.is_empty() { self.own.remove(node); }
         self.sel = Sel::default();
+    }
+    /// Main's lanes follow its key (`ops::main_key`) both ways: its first fader move gives it a node, Undo takes the
+    /// node away, Redo brings it back; what was picked and shown moves along, so Song Tempo stays (CodeRabbit on PR 732).
+    pub fn follow_main(&mut self, key: &str) {
+        // None yet: picks made before the first look were kept under "main" (`main_key` with no node).
+        let was = self.main_at.replace(key.to_string()).unwrap_or_else(|| "main".into());
+        if was == key { return; }
+        // Main's chooser open under its old key closes: its rows would act on a lane that moved (CodeRabbit on PR 732).
+        if self.menu_track() == Some(was.as_str()) { self.menu = None; }
+        if let Some(t) = self.picks.remove(&was) { self.picks.insert(key.to_string(), t); }
+        if let Some(v) = self.own.remove(&was) { self.own.insert(key.to_string(), v); }
+    }
+    /// Where Main shows Song Tempo: Some(None) over its row, Some(Some(k)) in its own row k, None while hidden.
+    pub fn tempo_row(&self, song: &Song) -> Option<Option<usize>> {
+        let node = ops::main_key(song);
+        if !self.show { return None; }
+        // Asked on pointer moves: no String made (`shown` falls back to Volume or Pan, never Song Tempo).
+        if self.picks.get(node).is_some_and(|t| t == TEMPO) { return Some(None); }
+        self.own_of(node).iter().position(|t| t == TEMPO).map(Some)
+    }
+    /// View › Show Song Tempo: Main's lane over its row becomes Song Tempo (automation shown), or back to Volume.
+    pub fn show_tempo(&mut self, song: &Song, on: bool) {
+        let node = ops::main_key(song).to_string();
+        if on {
+            self.show = true;
+            if self.own_of(&node).iter().any(|t| t == TEMPO) { return; }
+            let was = self.shown(song, &node);
+            if was != TEMPO { self.pick(&node, TEMPO, &was); }
+        } else {
+            self.set_own(&node, TEMPO, false);
+            if self.shown(song, &node) == TEMPO { self.pick(&node, "vol", TEMPO); }
+        }
     }
     pub fn selected(&self) -> &BTreeSet<String> { &self.sel.ids }
     /// The picked points as (lane node, target, ids): what the Clip View's point fields edit. None when none are picked.
@@ -216,6 +252,7 @@ impl Lanes {
         let (ax, ay) = Self::rel(env, x, y);
         if ax < 0.0 { return (false, None); }
         let Some(Under { ti, node, target, own, geo: g }) = self.under(env, ay) else { return (false, None) };
+        if target == TEMPO { return (false, None); } // the timeline's (timeline_tempo.rs)
         let pts = ops::points(env.song, &node, &target);
         let st = ops::static_value(env.song, &node, &target);
         let clip = if own.is_some() || ti == MAIN { None } else { crate::edit::hit(env.tl, ax, ay, g.x_beats, g.y_px, g.ppb, &g.rows) };
@@ -328,6 +365,7 @@ impl Lanes {
         let (ax, ay) = Self::rel(env, x, y);
         if ax < 0.0 { return None; }
         let Under { ti, node, target, geo, .. } = self.under(env, ay)?;
+        if target == TEMPO { return None; }
         let pts = ops::points(env.song, &node, &target);
         let name = super::values::name(&target);
         match hit(&geo, ti, pts, &target, ops::static_value(env.song, &node, &target), ax, ay) {
@@ -415,7 +453,9 @@ impl Lanes {
     pub fn header_down(&mut self, env: &Env, doc: &Entity<Doc>, x: f32, y: f32, cx: &mut Context<Self>) -> bool {
         if !self.show { return false; }
         if let Some((top, h)) = env.main {
-            if let Some(node) = ops::main_node(env.song) {
+            // A project whose Main has no node yet (no fader moved) still opens the chooser, for Song Tempo.
+            {
+                let node = ops::main_key(env.song);
                 let (ay, auto_h, n) = (y - env.ruler_h, env.geo.rows.auto_h(), self.own_of(node).len());
                 if ay >= top && ay < top + h + n as f32 * auto_h {
                     if ay < top + h {
@@ -431,6 +471,8 @@ impl Lanes {
                     let rt = top + h + k as f32 * auto_h + env.ruler_h;
                     let Some((b, _)) = own_buttons(0.0, rt).into_iter().find(|(_, r)| in_rect(*r, x, y)) else { return false };
                     match b {
+                        // Song Tempo always plays: only Hide.
+                        OwnBtn::Read | OwnBtn::Off if target == TEMPO => {}
                         OwnBtn::Read => commit_read(doc, node, &target, true, cx),
                         OwnBtn::Off => commit_read(doc, node, &target, false, cx),
                         OwnBtn::Hide => self.set_own(node, &target, false),
@@ -554,12 +596,14 @@ impl Lanes {
         let (ax, ay) = Self::rel(env, x, y);
         if ax < 0.0 { return None; }
         let u = self.under(env, ay)?;
+        if u.target == TEMPO { return None; }
         let range = if self.has_range(&u.node, &u.target) { self.sel.range } else { None };
         Some((u.node.clone(), u.target.clone(), self.label_of(env.song, &u.node, &u.target), range))
     }
     /// A lane's name for a header: "Volume", "Pan", or a plug-in's name and parameter.
     fn label_of(&self, song: &Song, node: &str, target: &str) -> String {
         if let Some(n) = self.names.get(&(node.to_string(), target.to_string())) { return n.clone(); }
+        if target == TEMPO { return "Tempo".into(); } // "Song Tempo" in the chooser; the header's box fits "Tempo"
         ops::options(song, node).into_iter().find(|o| o.0 == target).map_or_else(|| name(target), |o| o.1)
     }
 
@@ -577,6 +621,12 @@ impl Lanes {
         items.push(self.own_sub(this, song, track));
         items.extend(self.plugin_sub(this, song, track, fx));
         items.push(MenuItem::Divider);
+        // Song Tempo always plays and its changes are edited on the line (right-click there for Step, Ramp, Clear).
+        if cur == TEMPO {
+            let this = this.clone();
+            items.push(MenuItem::new("Hide Automation", move |_: &mut Window, cx: &mut App| { this.update(cx, |l, cx| { l.show = false; cx.notify(); }); }).local_key("A"));
+            return items;
+        }
         let read = ops::reads(song, track, &cur);
         // Off (shared), Read (shared), Touch and Latch (mine: they record my moves while playing, and play as Read).
         for (label, m) in [("Off", None), ("Read", Some(AutoMode::Read)), ("Touch", Some(AutoMode::Touch)), ("Latch", Some(AutoMode::Latch))] {
@@ -665,6 +715,10 @@ impl Lanes {
         }).collect();
         Some(MenuItem::sub("Show Plug-in Lane", plugs))
     }
+    /// The middle of Main's lane chooser, its row's top at canvas y `row_top` (tests drive it like a person).
+    pub fn main_picker_mid(row_top: f32) -> (f32, f32) { let r = picker_rect(0.0, row_top + crate::inserts::MAIN_EXTRA); (r.0 + r.2 / 2.0, r.1 + r.3 / 2.0) }
+    /// The node whose chooser is open, if one is.
+    pub fn menu_on(&self) -> Option<&str> { self.menu.as_ref().map(|m| m.track.as_str()) }
     /// Closes the picker (another menu opened).
     pub fn close_menu(&mut self, cx: &mut Context<Self>) { if self.menu.take().is_some() { cx.notify(); } }
     /// The open picker's rows, where it opens and its button's width: in the Mac app the timeline shows them as the

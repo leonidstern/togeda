@@ -59,7 +59,8 @@ fn stroke(window: &mut Window, pts: &[(f32, f32)], w: f32, color: gpui::Hsla) {
 /// y, width and height in the window). The caller has set the content mask to the area they sit in.
 pub fn paint(window: &mut Window, f: &Frame, geo: &Geo, area: (f32, f32, f32, f32), main: bool) {
     let (ax, ay, aw, _) = area;
-    for r in f.rows.iter().filter(|r| (r.ti == MAIN) == main) {
+    // Song Tempo is the timeline's to draw (timeline_tempo.rs): the tempo map, not points of a lane.
+    for r in f.rows.iter().filter(|r| (r.ti == MAIN) == main && r.target != crate::tempo_track::LANE) {
         let og;
         let geo = match (r.ti == MAIN, r.own, f.main) {
             (true, None, Some((top, h))) => { og = geo.main_row(top, h); &og }
@@ -129,6 +130,8 @@ pub fn own_header(window: &mut Window, cx: &mut App, r: &RowFrame, x: f32, y: f3
         text(window, cx, l, x + 22.0, ty + i as f32 * lh, theme::T_XS, theme::c(if r.read { theme::FG } else { theme::FG_3 }), TextAlign::Left);
     }
     for (b, (bx, by, bw, bh)) in own_buttons(x, y) {
+        // Song Tempo always plays: only Hide (state.rs header_down).
+        if r.target == crate::tempo_track::LANE && b != OwnBtn::Hide { continue; }
         let lit = match b { OwnBtn::Read => r.read, OwnBtn::Off => !r.read, OwnBtn::Hide => false };
         boxed(window, bounds(bx, by, bw, bh), theme::c(if lit { theme::FILL_4_SOLID } else { theme::FILL_3_SOLID }), None);
         let word = match b { OwnBtn::Read => "Read", OwnBtn::Off => "Off", OwnBtn::Hide => "Hide" };

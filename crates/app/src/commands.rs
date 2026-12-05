@@ -90,6 +90,7 @@ actions!(
         /// Cmd+Option+O: the overview above the ruler on or off (per person).
         ShowOverview,
         ShowTempoTrack,
+        ShowTimeSignatures,
         /// Shift+Option+↑: the selection on a take lane plays on its track (Pro Tools' Copy Selection to Target Playlist).
         CopyToMain,
         /// L (Cmd+Shift+L): the selected time becomes the loop, else the loop goes on or off (timeline_loop.rs).
@@ -614,7 +615,9 @@ table! { $;
     // Pro Tools' Mix/Edit key Cmd+= too; Logic's Option+V and X.
     Command { name: "Session View", menu: "View", place: Place::Editor, keys: [&["tab", "cmd-="], &["tab"], &["alt-v", "x", "tab"]], action: || Box::new(ToggleSessionView), line: false },
     Command { name: "Show or Hide Overview", menu: "View", place: Place::Timeline, keys: same(&["cmd-alt-o"]), action: || Box::new(ShowOverview), line: false },
-    Command { name: "Show or Hide Tempo Track", menu: "View", place: Place::Timeline, keys: same(&[]), action: || Box::new(ShowTempoTrack), line: false },
+    // Tempo on Main (Leo 2026-12-04): Main's Song Tempo lane, and the signature strip under the ruler.
+    Command { name: "Show or Hide Song Tempo", menu: "View", place: Place::Timeline, keys: same(&[]), action: || Box::new(ShowTempoTrack), line: false },
+    Command { name: "Show or Hide Time Signatures", menu: "View", place: Place::Timeline, keys: same(&[]), action: || Box::new(ShowTimeSignatures), line: false },
     Command { name: "Show or Hide Takes", menu: "Track", place: Place::Timeline, keys: [&["u"], &["u"], &["alt-f"]], action: || Box::new(ShowTakes), line: false },
     // Snap and grid (docs/guide/11-shortcuts.md "Narrow Grid / Widen Grid", "Triplet Grid", "Snap On or Off"): Option+1 to 5 in every
     // set; the Live set adds Live's Cmd+1 to 5 (Leo 2026-12-02, Live's small details pick 2), where project tabs keep Control+Tab.
