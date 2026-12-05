@@ -407,13 +407,19 @@ private:
     std::vector<std::pair<std::shared_ptr<Chain>, uint64_t>> thruKept_;
     std::atomic<uint64_t> thruBlocks_{0};  // audio thread: blocks finished (after their last read of thru_)
     // Chains no longer played live that still let go of what they held: stopped, the audio thread runs their live
-    // blocks (heard at their track's fader) until the let-go is sent and they go idle, then clears the slot. Only
-    // setThru fills a slot (link first, then the chain; the audio thread puts back one it
-    // emptied as setThru let it go again), only the audio thread empties one, never for its chain being picked; thruKept_ keeps each
-    // chain alive while a slot names it (CodeRabbit on #730: the old chain never got the block that sends it).
+    // blocks (heard at their track's fader) until the let-go is sent and they go idle, then clears the slot. The audio
+    // thread is the slots' only writer (CodeRabbit on #730: two writers lost let-gos): setThru sends each chain it
+    // leaves through a one-producer ring, the audio thread lists it at its next stopped block and empties a slot
+    // only when its chain isn't picked and is done. thruKept_ keeps a chain alive while the ring or a slot names it.
     static constexpr int kGoing = 4;
     std::atomic<Chain*> going_[kGoing] = {};
     std::atomic<int> goingLink_[kGoing] = {};
+    struct GoingNote { Chain* chain = nullptr; int link = -1; };
+    static constexpr uint32_t kGoingRing = 8;
+    GoingNote goingRing_[kGoingRing] = {};
+    std::atomic<uint32_t> goingHead_{0}, goingTail_{0};  // written by setThru, by the audio thread
+    std::vector<GoingNote> goingBacklog_;                // setThru's: notes a full ring had no room for yet
+    std::mutex thruMutex_;                               // setThru's callers one at a time (the ring's producer)
     // Per engine link, the links whose lanes take its processed audio (returns, tracks it plays into, Main), from
     // the song (publish); a short lead must leave them room.
     std::atomic<uint64_t> below_[daw::kBridgeLinks] = {};

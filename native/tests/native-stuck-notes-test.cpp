@@ -79,6 +79,52 @@ struct Fuzz {
     }
 };
 
+// The controllers' track switched A→C→D, again and again, between two blocks, stopped, a key held on A: no audio
+// thread, the blocks rendered here, so the order is fixed (CodeRabbit on #730: setThru and the audio thread both wrote
+// the let-go slots; now only the audio thread does). A lets go of its key.
+void thruHops() {
+    const auto toPage = [](std::vector<uint8_t>) {};
+    std::shared_ptr<ntest::Recorder> rec[3];
+    std::shared_ptr<Chain> ch[3];
+    for (int i = 0; i < 3; ++i) {
+        rec[i] = std::make_shared<ntest::Recorder>();
+        ch[i] = std::make_shared<Chain>(10 + i, kRate, toPage);
+        ch[i]->setSlots({ntest::slotOf(rec[i], "hop" + std::to_string(i))});
+        ch[i]->refreshLatency();
+    }
+    NativeEngine engine(NativeEngine::Locate([](const std::string&) { return fs::path(); }));
+    engine.setLinks({{0, ch[0]}, {1, ch[1]}, {2, ch[2]}});
+    engine.setTempo(120, 4, 4);
+    esn1::Song song;
+    song.tracks.resize(3);
+    for (int t = 0; t < 3; ++t) song.tracks[std::size_t(t)].link = t;
+    engine.setSong(song.bytes(), {});
+    float l[128], r[128];
+    const auto blocks = [&](int n) {
+        for (int i = 0; i < n; ++i) engine.render(l, r, 128);
+    };
+    for (int round = 0; round < 3; ++round) {
+        engine.setThru(0, ch[0]);
+        blocks(4);
+        const uint8_t on[3] = {0x90, uint8_t(60 + round), 100};
+        ch[0]->liveMidi(on, 3);
+        ch[0]->wakeLive();
+        blocks(8);
+        const int held = rec[0]->heldCount();
+        for (int hop = 0; hop < 3 + round; ++hop) {  // no block between the switches
+            engine.setThru(1, ch[1]);
+            engine.setThru(2, ch[2]);
+            if (hop + 1 < 3 + round) engine.setThru(0, ch[0]);
+        }
+        blocks(16);
+        expect(held == 1 && rec[0]->heldCount() == 0, "A, C, D picked again and again between two blocks, round " +
+                                                          std::to_string(round + 1) + ": A's key sounded and was let go (" +
+                                                          std::to_string(held) + " then " + std::to_string(rec[0]->heldCount()) + " held)");
+    }
+    engine.setThru(-1, nullptr);
+    blocks(4);
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
@@ -89,6 +135,7 @@ int main(int argc, char** argv) {
         if (!std::strcmp(argv[i], "--steps")) steps = std::atoi(argv[i + 1]);
     }
     std::printf("     seed %u, %d steps\n", seed, steps);
+    thruHops();
 
     auto rec0 = std::make_shared<ntest::Recorder>(), rec1 = std::make_shared<ntest::Recorder>();
     const auto toPage = [](std::vector<uint8_t>) {};

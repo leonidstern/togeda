@@ -1489,41 +1489,36 @@ void NativeEngine::render(float* l, float* r, int frames, uint64_t host) DAW_NON
             };
             if (c && tp && c->playLive(il, ir, B, liveDeadline)) mixLive(tp);
             // The chains played live before: their let-go (note offs, Sustain off, All Notes Off) and its release tail.
-            for (int g = 0; g < kGoing; ++g) {
-                Chain* o = going_[g].load(std::memory_order_acquire);
-                if (!o) continue;
-                // Picked again: thru ran its live block above, and its slot stays. A slot never goes because its chain
-                // is picked: setThru may leave it again at that moment and skip it as still listed (CodeRabbit on #730).
-                if (o == c) continue;
-                // Listed twice (setThru and the put-back below at once): the first slot runs it.
-                bool twice = false;
-                for (int e = 0; e < g; ++e) twice = twice || going_[e].load(std::memory_order_acquire) == o;
-                if (twice) {
-                    going_[g].store(nullptr, std::memory_order_release);
-                    continue;
+            // setThru sends each chain it leaves through the ring; only this thread writes the slots (CodeRabbit on #730).
+            for (uint32_t t = goingTail_.load(std::memory_order_relaxed), h = goingHead_.load(std::memory_order_acquire); t != h; ++t) {
+                const GoingNote n = goingRing_[t % kGoingRing];
+                bool listed = false;
+                int free = -1;
+                for (int g = 0; g < kGoing; ++g) {
+                    Chain* o = going_[g].load(std::memory_order_relaxed);
+                    listed = listed || o == n.chain;
+                    if (!o && free < 0) free = g;
                 }
+                // Picked again with nothing left to let go: thru plays it, no slot needed.
+                if (!listed && !(n.chain == c && !n.chain->lettingGo())) {
+                    if (free < 0) break;  // every slot busy: it waits in the ring until one is free
+                    goingLink_[free].store(n.link, std::memory_order_relaxed);
+                    going_[free].store(n.chain, std::memory_order_release);
+                }
+                goingTail_.store(t + 1, std::memory_order_release);  // after the slot: setThru keeps it while either names it
+            }
+            for (int g = 0; g < kGoing; ++g) {
+                Chain* o = going_[g].load(std::memory_order_relaxed);
+                if (!o) continue;
+                // Picked: thru ran its live block above, and the slot stays (it goes once it isn't picked and is done).
+                if (o == c) continue;
                 const int ol = goingLink_[g].load(std::memory_order_relaxed);
                 const daw::TrackPlay* otp = nullptr;
                 for (const auto& x : s.tracks)
                     if (x.link == ol && ol >= 0) otp = &x;
                 const bool ran = o->playLive(il, ir, B, liveDeadline);
                 if (ran && otp) mixLive(otp);
-                if (!ran && !o->lettingGo()) {
-                    going_[g].store(nullptr, std::memory_order_seq_cst);
-                    // setThru may have let it go again since lettingGo() was read and skipped it as still listed: put it
-                    // back. Its fence after letGoLive and this one mean it saw the slot empty or this sees the let-go.
-                    // thruKept_ holds the chain for two blocks after the switch, so it is alive in this one.
-                    std::atomic_thread_fence(std::memory_order_seq_cst);
-                    if (o->lettingGo())
-                        for (int e = 0; e < kGoing; ++e) {
-                            Chain* none = nullptr;
-                            if (going_[e].load(std::memory_order_acquire) == o) break;
-                            if (going_[e].compare_exchange_strong(none, o, std::memory_order_acq_rel)) {
-                                goingLink_[e].store(ol, std::memory_order_relaxed);
-                                break;
-                            }
-                        }
-                }
+                if (!ran && !o->lettingGo()) going_[g].store(nullptr, std::memory_order_release);
             }
         }
         thruBlocks_.fetch_add(1, std::memory_order_release);  // done with thru_ for this block (setThru lets go after)
@@ -1885,6 +1880,7 @@ void NativeEngine::reapMon(bool wait) {
 }
 
 void NativeEngine::setThru(int link, std::shared_ptr<Chain> chain) {
+    std::lock_guard<std::mutex> one(thruMutex_);  // the ring has one producer
     const int was = thruLink_.load(std::memory_order_relaxed);
     thru_.store(nullptr, std::memory_order_release);
     thruLink_.store(link, std::memory_order_relaxed);
@@ -1893,26 +1889,37 @@ void NativeEngine::setThru(int link, std::shared_ptr<Chain> chain) {
     // longer points at is let go once two blocks have finished since (one may have started before the switch).
     const uint64_t now = thruBlocks_.load(std::memory_order_acquire);
     constexpr uint64_t kHeld = UINT64_MAX;
+    // A chain sent to the audio thread and not taken into a slot yet (read the tail first: it moves after the slot).
+    const auto inRing = [&](const Chain* c) {
+        const uint32_t h = goingHead_.load(std::memory_order_relaxed);
+        for (uint32_t t = goingTail_.load(std::memory_order_acquire); t != h; ++t)
+            if (goingRing_[t % kGoingRing].chain == c) return true;
+        return std::any_of(goingBacklog_.begin(), goingBacklog_.end(), [&](const GoingNote& n) { return n.chain == c; });
+    };
+    const auto push = [&](GoingNote n) {
+        const uint32_t h = goingHead_.load(std::memory_order_relaxed);
+        if (h - goingTail_.load(std::memory_order_acquire) >= kGoingRing) return false;
+        goingRing_[h % kGoingRing] = n;
+        goingHead_.store(h + 1, std::memory_order_release);
+        return true;
+    };
+    // What a full ring had no room for goes first (the audio thread takes notes only while stopped).
+    while (!goingBacklog_.empty() && push(goingBacklog_.front())) goingBacklog_.erase(goingBacklog_.begin());
     for (auto& [c, since] : thruKept_)
         if (c != chain && since == kHeld) {
             since = now, c->letGoLive();  // its held notes' offs now go elsewhere
-            std::atomic_thread_fence(std::memory_order_seq_cst);  // pairs with the audio thread's, after a slot's clear
-            // ...and its live blocks go on while stopped until they are sent (a full list: as before, on its next pick).
-            bool listed = false;  // already in a slot (anywhere, not only before the first free one)
-            for (const auto& g : going_) listed = listed || g.load(std::memory_order_acquire) == c.get();
-            for (int g = 0; g < kGoing && !listed; ++g) {
-                if (going_[g].load(std::memory_order_acquire)) continue;
-                goingLink_[g].store(was, std::memory_order_relaxed);
-                going_[g].store(c.get(), std::memory_order_release);
-                listed = true;
-            }
+            // ...and its live blocks go on while stopped until they are sent: the audio thread lists it in a slot.
+            if (!inRing(c.get()) && !push({c.get(), was})) goingBacklog_.push_back({c.get(), was});
         }
     auto going = [&](const Chain* c) {
         for (const auto& g : going_)
             if (g.load(std::memory_order_acquire) == c) return true;
         return false;
     };
-    std::erase_if(thruKept_, [&](const auto& e) { return e.first != chain && e.second != kHeld && now >= e.second + 2 && !going(e.first.get()); });
+    // Kept while the ring or a slot names it (ring first: the audio thread fills the slot, then moves the tail).
+    std::erase_if(thruKept_, [&](const auto& e) {
+        return e.first != chain && e.second != kHeld && now >= e.second + 2 && !inRing(e.first.get()) && !going(e.first.get());
+    });
     bool kept = false;
     for (auto& [c, since] : thruKept_)
         if (c == chain) kept = true, since = kHeld;
