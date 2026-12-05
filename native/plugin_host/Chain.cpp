@@ -549,7 +549,8 @@ void Chain::letGoLive() {
         for (int i = 0; i < nLive_; ++i) {
             const int st = liveQ_[i].status & 0xF0;
             const bool on = st == 0x90 && liveQ_[i].data2 > 0;
-            if (!on) liveQ_[w++] = liveQ_[i];
+            const bool pedalDown = st == 0xB0 && liveQ_[i].data1 == 64 && liveQ_[i].data2 >= 64;  // and a pedal going down
+            if (!on && !pedalDown) liveQ_[w++] = liveQ_[i];
         }
         nLive_ = w;
     }

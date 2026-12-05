@@ -489,6 +489,27 @@ int main() {
         expect(synth->offs.load() == held, "every held note let go, over two blocks (" + std::to_string(synth->offs.load()) + " of " + std::to_string(held) + ")");
         expect(synth->sustainOff.load() == 10 && synth->cc123.load() == 10, "and each channel's Sustain off and All Notes Off (" + std::to_string(synth->sustainOff.load()) + ", " + std::to_string(synth->cc123.load()) + ")");
     }
+    // A pedal going down queued before the let-go isn't sent after it: it would hold the next notes there (CodeRabbit
+    // on #730). The pedal coming up still is.
+    {
+        Chain c(15, 48000, [](std::vector<uint8_t>) {});
+        auto synth = std::make_shared<Synth>();
+        auto s = std::make_shared<Slot>();
+        s->key = s->pluginId = s->name = "Synth";
+        s->plugin = synth;
+        c.setSlots({s});
+        c.refreshLatency();
+        float bl[128], br[128];
+        c.wakeLive();
+        const uint8_t down[3] = {0xB1, 64, 127}, up[3] = {0xB1, 64, 0};
+        c.liveMidi(down, 3);
+        c.liveMidi(up, 3);
+        c.liveMidi(down, 3);
+        c.letGoLive();  // before any block took them
+        for (int i = 0; i < 4; ++i) c.playLive(bl, br, 128);
+        expect(synth->sustainOn.load() == 0, "a pedal down queued before the let-go isn't sent after it (" + std::to_string(synth->sustainOn.load()) + ")");
+        expect(synth->sustainOff.load() >= 1, "and the pedal up still is");
+    }
     // A let-go over three blocks lets go of what was held when it was asked for: a key played again in between (the
     // track picked back) isn't let go with it (CodeRabbit on #730).
     {
