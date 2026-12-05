@@ -41,8 +41,9 @@ pub struct Shooter {
     /// Values a `keep:` step noted, for `same:` and `changed:`.
     kept: std::collections::HashMap<String, String>,
     kept_song: Vec<String>,  // the song as `keep:song_sig` saw it (JSON lines), for what `same:song_sig` names
-    /// The feedback trace's events before this window opened: `trace:` writes only the ones after.
-    trace_from: usize,
+    /// The feedback trace's count of events logged when this window opened (`Trace::logged`): `trace:` writes the ones
+    /// after it, all that's kept if the ring let go of the start.
+    trace_from: u64,
     /// `flicker:<step>`: every frame drawn while the step's work runs (a frame after each task, as the app draws on
     /// the next vsync while work goes on), as what each 24 pt tile of the window shows; None when not watching.
     watch: Option<Vec<std::collections::HashMap<u32, u64>>>,
@@ -96,7 +97,7 @@ impl Shooter {
             super::trace_hooks::watch_keys(cx);
             proj_shell::make_project(proj_shell::ProjectIn { data, doc, shared }, window, cx)
         })?;
-        let trace_from = editor_core::trace::global().lock().map_or(0, |t| t.events().len());
+        let trace_from = editor_core::trace::global().lock().map_or(0, |t| t.logged());
         // The offscreen window's own scale, so its picture keeps the window's pixels (2x times the zoom).
         if z != 1.0 { cx.simulate_window_scale_factor_change(win.into(), 2.0 * z); }
         cx.run_until_parked();
@@ -809,7 +810,7 @@ impl Shooter {
                 self.cx.run_until_parked();
                 let lines = {
                     let t = editor_core::trace::global().lock().map_err(|_| anyhow::anyhow!("trace: the trace is locked"))?;
-                    let evs = &t.events()[self.trace_from.min(t.events().len())..];
+                    let evs = t.events_since(self.trace_from);
                     editor_core::trace::compact(evs, &editor_core::trace::flags_of(evs), usize::MAX, editor_core::trace::tz_minutes(), &|s: &str| s.to_string())
                 };
                 std::fs::create_dir_all(out)?;
