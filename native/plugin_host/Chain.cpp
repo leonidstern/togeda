@@ -600,6 +600,16 @@ bool Chain::playLive(float* left, float* right, int frames, int64_t deadlineNs) 
         }
         bool owns_lock() const { return owns; }
     } lock(slotsMutex_);
+    // No plug-ins: nothing holds a note, so a let-go asked for is done here, or the engine would feed this chain for
+    // it for ever (CodeRabbit on #730).
+    if (lock.owns_lock() && slots_.empty() && lettingGo()) {
+        letGoLive_.store(false, std::memory_order_release);
+        letGoPending_ = false;
+        letGoChans_ = 0;
+        std::fill(&letGoNotes_[0][0], &letGoNotes_[0][0] + sizeof letGoNotes_, uint8_t(0));
+        std::fill(&held_[0][0], &held_[0][0] + sizeof held_, uint8_t(0));
+        liveHeld_ = false;
+    }
     if (!lock.owns_lock() || slots_.empty() || outTail_.load(std::memory_order_acquire)) return false;
     BlockHeader h{};
     h.type = kAudioIn;

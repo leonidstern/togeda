@@ -590,6 +590,16 @@ int main() {
         expect(synth->sustainOff.load() == 8 && synth->cc123.load() == 8,
                "and Sustain off and All Notes Off still come after the chain went idle (" + std::to_string(synth->sustainOff.load()) + ", " + std::to_string(synth->cc123.load()) + ")");
     }
+    // A chain with no plug-ins asked to let go: nothing holds a note, so it is done at once, or the engine feeds it for
+    // ever (CodeRabbit on #730).
+    {
+        Chain c(18, 48000, [](std::vector<uint8_t>) {});
+        float bl[128], br[128];
+        c.wakeLive();
+        c.letGoLive();
+        for (int i = 0; i < 2; ++i) c.playLive(bl, br, 128);
+        expect(!c.lettingGo(), "a chain with no plug-ins finishes its let-go at once");
+    }
     // ---- a MIDI device plays into the instrument after it (DEV-12) ----
     {
         const std::string up =
