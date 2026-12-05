@@ -54,6 +54,8 @@ pub struct MapUi {
     typing: Option<(String, bool, Entity<TextField>)>,
     /// What the controls show in Map mode, as last published (midimap_link::Marks).
     pub(super) marks: Rc<Marks>,
+    /// When a controller last moved each target (motion rec 11: the control flashes for M_FAST).
+    hits: HashMap<String, std::time::Instant>,
     /// A status set by shots (pictures have no Togeda app).
     #[cfg(feature = "shots")]
     pub(crate) shown_status: Option<crate::audio::AudioStatus>,
@@ -61,11 +63,11 @@ pub struct MapUi {
 
 /// A mappable control drawn by the GPUI tree in Map mode (Live's): tinted in the accent, outlined while picked, and once
 /// mapped its words ("1/N 36") over it on a solid ground, so the control under them never shows through.
-pub(crate) fn mark_tint<E: Styled + ParentElement + FluentBuilder>(e: E, picked: bool, text: Option<&str>) -> E {
-    e.bg(theme::c(if picked { theme::ACCENT_STRONG } else { theme::ACCENT_PICK }))
+pub(crate) fn mark_tint<E: Styled + ParentElement + FluentBuilder>(e: E, picked: bool, lit: bool, text: Option<&str>) -> E {
+    e.bg(theme::c(if picked || lit { theme::ACCENT_STRONG } else { theme::ACCENT_PICK }))
         .when(picked, |d| d.border_1().border_color(theme::c(theme::ACCENT)))
         .when_some(text.map(str::to_string), |d, t| d.child(div().absolute().inset_0().rounded(px(theme::R1)).bg(theme::c(theme::FILL_3_SOLID))
-            .child(div().size_full().flex().items_center().justify_center().rounded(px(theme::R1)).bg(theme::c(if picked { theme::ACCENT_STRONG } else { theme::ACCENT_PICK }))
+            .child(div().size_full().flex().items_center().justify_center().rounded(px(theme::R1)).bg(theme::c(if picked || lit { theme::ACCENT_STRONG } else { theme::ACCENT_PICK }))
                 .text_size(px(theme::T_MICRO)).text_color(theme::c(theme::FG)).whitespace_nowrap().child(t))))
 }
 
@@ -184,12 +186,28 @@ impl Timeline {
             on: self.midimap.map.on,
             picked: self.midimap.map.learning.clone(),
             texts: self.midimap.map.mappings.iter().map(|m| (m.target.clone(), mm::on_control(&m.src))).collect(),
+            lit: self.midimap.hits.iter().filter(|(_, t)| t.elapsed() < theme::M_FAST).map(|(k, _)| k.clone()).collect(),
             owner: Some(cx.entity_id()),
         };
         if *self.midimap.marks != now || cx.try_global::<Marks>() != Some(&now) {
             self.midimap.marks = Rc::new(now.clone());
             cx.set_global(now);
         }
+    }
+
+    /// Motion rec 11: in Map mode, the targets a controller just moved flash the strong accent for M_FAST (Live shows the
+    /// control the hardware turns); a timer takes the flash off again. Reduce Motion keeps it: it is a light, not a move.
+    pub(in crate::app) fn midi_hit(&mut self, keys: impl Iterator<Item = String>, cx: &mut Context<Self>) {
+        let now = std::time::Instant::now();
+        let mut any = false;
+        for k in keys { self.midimap.hits.insert(k, now); any = true; }
+        if !any { return; }
+        self.midimap.hits.retain(|_, t| t.elapsed() < theme::M_FAST);
+        self.midi_marks(cx);
+        cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(theme::M_FAST + std::time::Duration::from_millis(5)).await;
+            let _ = this.update(cx, |t, cx| { t.midimap.hits.retain(|_, at| at.elapsed() < theme::M_FAST); t.midi_marks(cx); cx.notify(); });
+        }).detach();
     }
 
     fn midi_map_flush(&mut self, cx: &mut Context<Self>) {
@@ -251,6 +269,7 @@ impl Timeline {
             let eff = self.midi_run(cx, |map, h| { got = map.message(&port, &d, now, h); });
             for (k, v, c) in &eff { self.midi_effect(k, *v, *c, cx); }
             changed |= !eff.is_empty();
+            if self.midimap.map.on { self.midi_hit(eff.iter().map(|e| e.0.clone()), cx); }
             learned |= got == Handled::Learned;
         }
         let fx = self.midi_run(cx, |map, h| map.tick(now, h));
@@ -467,7 +486,7 @@ impl Timeline {
             let (picked, text) = mk.of(&key).unwrap_or((false, None));
             let k2 = key.clone();
             mark_tint(div().id(gpui::SharedString::from(format!("mm-chip-{key}"))).relative().flex_none().px(theme::sp(2.)).h(px(theme::H_CTL_SM)).flex().items_center()
-                .rounded(px(theme::R1)).text_size(px(theme::T_XS)).text_color(theme::c(theme::FG)).child(label), picked, text)
+                .rounded(px(theme::R1)).text_size(px(theme::T_XS)).text_color(theme::c(theme::FG)).child(label), picked, mk.lit(&key), text)
                 .on_mouse_down(MouseButton::Left, cx.listener(move |t, _, _, cx| { t.midi_map_pick(&k2, cx); }))
         };
         let wrap = || div().flex().flex_wrap().gap(theme::sp(1.));

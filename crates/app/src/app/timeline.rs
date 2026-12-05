@@ -298,6 +298,8 @@ pub(super) struct Timeline {
     pub(super) curve_click: Option<(String, bool, std::time::Instant)>,
     /// The take being recorded (timeline_record.rs), and whether the app is starting or saving one.
     pub(super) rec: Option<timeline_record::Rec>,
+    /// A Countoff running (motion rec 8): when it ends; the record button blinks until then.
+    pub(super) counting: Option<std::time::Instant>,
     pub(super) rec_busy: bool,
     /// The MIDI take being recorded, and the track the app's instrument plays for the controllers (timeline_midi_rec.rs).
     pub(super) midi_rec: Option<timeline_midi_rec::MidiRec>,
@@ -800,6 +802,9 @@ impl Timeline {
         let Some(l) = self.live() else { return false };
         let _ = l.set_click(&self.click);
         if l.play_counted(from, count).is_ok() {
+            // How long the Countoff lasts, at the tempo where play starts (the bars as the grid counts them).
+            let bpm = self.data.project.bpm.max(1.0);
+            self.counting = (count > 0).then(|| std::time::Instant::now() + std::time::Duration::from_secs_f64(count as f64 * BEATS_PER_BAR * 60.0 / bpm));
             self.stopped_at = from;
             self.tb.nav.play_start = Some(from);
             self.want_playing = true;
@@ -1464,7 +1469,7 @@ impl Timeline {
         let mut ov = Overlay { sel: self.sel.set(), looped: self.looped, brace: self.brace_picked, punch: self.punch_ov(), sections: self.sections_ov(cx), pills: self.pills.clone(), tempo: self.tempo_ov(cx), notes: self.notes_ov(cx), ..Default::default() };
         (ov.range, ov.insert) = self.marks_ov(cx);
         ov.song = self.doc.as_ref().map(|d| d.read(cx).song.clone());
-        ov.insert_alpha = self.insert_alpha();
+        ov.insert_alpha = self.insert_alpha(cx.reduce_motion());
         ov.take_sel = self.lane_sel.as_ref().and_then(|r| {
             let ti = self.data.project.tracks.iter().position(|t| t.id == r.track)?;
             let k = self.data.project.tracks[ti].lanes.iter().position(|l| l.id == r.lane)?;
@@ -1483,7 +1488,7 @@ impl Timeline {
         ov.cue_mode = self.mix.read(cx).cue_mode;
         ov.loud = self.live().map(|l| l.loudness());
         if let Some(l) = self.live() { ov.drops = crate::audio::drop_marks(&l.audio.lock().unwrap().drop_log, |f| l.beat_of_frame(f)); }
-        ov.main_meter = self.mix.read(cx).meters.get(mixer::MAIN_ID).map_or((0.0, 0.0), |(l, r)| (crate::kit::meter::level(*l), crate::kit::meter::level(*r)));
+        ov.main_meter = self.mix.read(cx).levels(mixer::MAIN_ID);
         if let Some(doc) = &self.doc {
             let song = doc.read(cx).song.clone();
             let m = self.mix.read(cx);
@@ -1492,7 +1497,7 @@ impl Timeline {
             for id in doc.read(cx).selected_tracks() { if let Some(h) = ov.heads.get_mut(&id) { h.sel = true; } }
             ov.mix = all().map(|t| (t.id.clone(), (m.volume(&song, &t.id), m.pan(&song, &t.id)))).collect();
             ov.mix.insert(mixer::MAIN_ID.into(), (m.volume(&song, mixer::MAIN_ID), 0.0));
-            ov.meters = all().filter_map(|t| m.meters.get(&t.id).map(|(l, r)| (t.id.clone(), (crate::kit::meter::level(*l), crate::kit::meter::level(*r))))).collect();
+            ov.meters = all().filter(|t| m.meters.contains_key(&t.id)).map(|t| (t.id.clone(), m.levels(&t.id))).collect();
             let word = |a: lanes::record::AutoMode| a.label().to_string();
             ov.modes = self.data.project.tracks.iter().map(|t| (t.id.clone(), word(m.auto_mode(&t.id)))).collect();
             if let Some(n) = lanes::ops::main_node(&song) { ov.modes.insert(mixer::MAIN_ID.into(), word(m.auto_mode(n))); }
@@ -1707,6 +1712,8 @@ impl Render for Timeline {
         if self.launcher_on && self.mix.read(cx).launcher.active() { window.request_animation_frame(); }
         let data = self.data.clone();
         let mut ov = self.overlay(cx);
+        ov.flashes = self.agent_flashes(cx);
+        if !ov.flashes.is_empty() { window.request_animation_frame(); } // the wash fades (motion rec 3)
         ov.strip = self.strip_ov(cx);
         ov.quant = self.quant_ov(cx);
         ov.pins = self.pin_dots(cx);

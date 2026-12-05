@@ -123,6 +123,7 @@ pub(super) fn make_project(p: ProjectIn, window: &mut Window, cx: &mut App) -> E
             height_drag: None,
             sel_history: Default::default(),
             rec: None,
+            counting: None,
             rec_busy: false,
             midi_rec: None,
             midi_thru: None,

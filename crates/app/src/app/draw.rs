@@ -600,7 +600,7 @@ pub fn paint_all(data: &Data, v: View, ov: &Overlay, bounds: Bounds<Pixels>, win
             let none: Vec<crate::inserts::Line> = vec![];
             let auto = ov.lanes.row(i).map(|r| (r, ov.modes.get(&t.id).map_or("Read", String::as_str)));
             let hin = draw_header::HeadIn {
-                head: &head, vol, pan, meter: ov.meters.get(&t.id).copied().unwrap_or((0.0, 0.0)),
+                head: &head, vol, pan, meter: ov.meters.get(&t.id).copied().unwrap_or_default(),
                 inserts: ov.inserts.get(&t.id).unwrap_or(&none), tail: ov.tails.get(&t.id).unwrap_or(&none),
                 auto, drop: ov.ins_drop.as_ref().filter(|(k, _)| k == &t.id).map(|(_, p)| *p), takes_open: rows.lanes_of(i) > 0,
                 group_open: !tracks.get(i + 1).is_some_and(|m| m.parents.contains(&t.id) && rows.hidden(i + 1)),
@@ -664,7 +664,7 @@ pub fn paint_all(data: &Data, v: View, ov: &Overlay, bounds: Bounds<Pixels>, win
                 let head = ov.heads.get(&t.id).cloned().unwrap_or_default();
                 let (vol, pan) = ov.mix.get(&t.id).copied().unwrap_or((0.0, 0.0));
                 let hin = draw_header::HeadIn {
-                    head: &head, vol, pan, meter: ov.meters.get(&t.id).copied().unwrap_or((0.0, 0.0)),
+                    head: &head, vol, pan, meter: ov.meters.get(&t.id).copied().unwrap_or_default(),
                     inserts: ov.inserts.get(&t.id).unwrap_or(&none), tail: &none, auto: None,
                     drop: ov.ins_drop.as_ref().filter(|(key, _)| key == &t.id).map(|(_, p)| *p), takes_open: false, group_open: true,
                     chat: (0, false), map: ov.map.as_deref(),
@@ -743,6 +743,15 @@ pub fn paint_all(data: &Data, v: View, ov: &Overlay, bounds: Bounds<Pixels>, win
         if let Some((r, beat)) = ov.proc_at && (first..last).contains(&r) {
             let x = x_of(beat).round();
             if x >= ax && x <= ax + aw { window.paint_quad(fill(rect(x, top(r), theme::LINE_W, th(r)), hex(theme::WARNING))); }
+        }
+        // An agent's run that just came in (motion rec 3): its bars on their rows washed in its color, fading out.
+        for (b0, b1, row, name, a) in &ov.flashes {
+            if !(first..last).contains(row) { continue; }
+            let (x0, x1) = (x_of(*b0).max(ax), x_of(*b1).min(ax + aw));
+            if x1 <= x0 { continue; }
+            // Lifted toward the page first, so the wash shows even on a clip of the agent's own hue.
+            window.paint_quad(fill(rect(x0, top(*row), x1 - x0, th(*row)), Hsla { a: *a, ..theme::c(theme::PAGE) }));
+            window.paint_quad(fill(rect(x0, top(*row), x1 - x0, th(*row)), Hsla { a: *a * 0.6, ..hex(person_color(name)) }));
         }
         // Agents' cursors: a line in the agent's color down its track's row, its initial on a tag at the top.
         for (beat, row, name) in &ov.agents {
@@ -893,9 +902,9 @@ fn paint_launcher(l: &LauncherOv, tracks: &[project::Track], rows: &crate::rows:
                         let color = hex(tracks[i].color);
                         window.paint_quad(quad(cell, Corners::all(px(theme::R2)), color, Edges::default(), transparent_black(), BorderStyle::default()));
                         let ink = hex(theme::LABEL); // every track color takes the page's dark text (design/tokens.json)
-                        let blink = LAUNCH.get().is_some_and(|t| t.elapsed().as_millis() / theme::M_BASE.as_millis() % 2 == 0);
-                        let lit = *state == 1 || ((*state == 2 || *state == 3) && blink);
-                        tri(window, x + 6.0, y + 2.0 + CELL_H / 2.0 - 4.0, 8.0, if lit { hex(theme::LEVEL) } else { ink });
+                        // The Session View's blink, same clock and rate (motion recs 1, 2).
+                        let lit = if *state == 1 { 1.0 } else if *state == 2 || *state == 3 { theme::blink(cx.reduce_motion()) } else { 0.0 };
+                        tri(window, x + 6.0, y + 2.0 + CELL_H / 2.0 - 4.0, 8.0, crate::session_view::paint::lit_ink(ink, lit));
                         for (k, line) in lines.iter().enumerate() { text(window, cx, line, x + 17.0, y + 5.0 + k as f32 * 12.0, T_XS, ink); }
                         if *state == 1 || *state == 3 {
                             window.paint_quad(fill(rect(x + 2.0, y + ch, (CELL - 4.0) * phase, 2.0), hex(theme::WHITE)));

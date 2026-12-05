@@ -343,7 +343,7 @@ impl SessionView {
             returns: song.returns.iter().map(|r| r.id.clone()).collect(),
             main_volume: mix.volume(&song, mixer::MAIN_ID),
             peaks: ids.iter().map(|i| (i.clone(), mix.peak_text(i))).collect(),
-            meters: mix.meters.iter().map(|(k, (l, r))| (k.clone(), (crate::kit::meter::level(*l), crate::kit::meter::level(*r)))).collect(),
+            meters: mix.meters.keys().map(|k| (k.clone(), mix.levels(k))).collect(),
             solo: mix.solo.clone(),
             cue_mode: mix.cue_mode, cue: mix.cue.clone(), cue_db: mix.cue_db, cue_meter: crate::kit::meter::level(mix.cue_meter),
             selected: self.sel.iter().cloned().collect(),

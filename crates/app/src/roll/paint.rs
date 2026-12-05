@@ -46,6 +46,8 @@ pub struct Frame {
     pub fold: &'static str,
     /// A drum clip's pad names by key (pick 7): the keys column names its rows instead of drawing a keyboard.
     pub pads: Option<BTreeMap<i64, String>>,
+    /// Pitches sounding now on the clip's track while the song plays: their keys light in the track's color.
+    pub sounding: BTreeSet<i64>,
 }
 
 /// How strong a note's color is: its velocity, never under 45 % so a soft note stays in sight, less with a chance under
@@ -200,6 +202,10 @@ pub fn paint(f: &Frame, b: Bounds<Pixels>, window: &mut Window, cx: &mut App) {
         for i in g.top..last {
             let p = g.list[i] as i64;
             if lit == Some(p) { block(window, ox, oy, 0.0, RULER + (i - g.top) as f32 * g.row, g.kw() - 1.0, g.row, theme::c(theme::ACCENT_PICK)); }
+            if f.sounding.contains(&p) {
+                let kw = if f.pads.is_none() && is_black(p) { (g.kw() * 0.6).round() } else { g.kw() - 5.0 };
+                window.paint_quad(fill(rb(ox, oy, 2.0, RULER + (i - g.top) as f32 * g.row + 1.0, kw, (g.row - 2.0).max(1.0)), theme::c(f.color)).corner_radii(px(theme::R2)));
+            }
         }
     });
     crate::app::vgroove(window, ox + g.kw() - 1.0, oy + RULER, gb - RULER); // D8: debossed (Leo 2026-12-02)

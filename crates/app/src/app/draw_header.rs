@@ -195,7 +195,7 @@ pub(super) fn paint_lines(window: &mut Window, cx: &mut App, lines: &[Line], ox:
 pub(super) struct HeadIn<'a> {
     pub head: &'a hd::Head,
     pub vol: f64, pub pan: f64,
-    pub meter: (f32, f32),
+    pub meter: crate::kit::meter::Levels,
     pub inserts: &'a [Line], pub tail: &'a [Line],
     /// The automation pickers under the name (the lane frame and its mode's word).
     pub auto: Option<(&'a lanes::paint::RowFrame, &'a str)>,
@@ -218,7 +218,7 @@ fn map_marks(window: &mut Window, cx: &mut App, m: &crate::midimap_link::Marks, 
         let Some((picked, text)) = m.of(key) else { continue };
         let b = at(ox, y, *r);
         if text.is_some() { boxed(window, b, hex(theme::FILL_3_SOLID)); }
-        boxed(window, b, hex(if picked { theme::ACCENT_STRONG } else { theme::ACCENT_PICK }));
+        boxed(window, b, hex(if picked || m.lit(key) { theme::ACCENT_STRONG } else { theme::ACCENT_PICK })); // lit: a controller moved it (rec 11)
         if picked { framed(window, b, hex(theme::ACCENT)); }
         if let Some(t) = text { centered(window, cx, t, b, T_MICRO, hex(theme::FG)); }
     }

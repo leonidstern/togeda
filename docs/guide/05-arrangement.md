@@ -772,7 +772,9 @@ it quiet while you just play back.
 **Count yourself in.** With **Countoff** on (Transport menu, **Keypad 8**),
 Record first clicks **1 Bar**, **2 Bars** or **4 Bars** (the Audio menu) at
 the tempo where you start, in silence. Then the project plays and the take
-starts on the beat. Stop during the count stops it.
+starts on the beat. Stop during the count stops it. While it counts, the
+Record button blinks and the position counts down to the start,
+such as **−2.1.1**.
 
 **Replace just the bars you missed.** To punch in:
 
@@ -907,6 +909,8 @@ To start:
 
 In the piano roll:
 
+- **The keys light as the song plays.** A key takes the track's color
+  while one of its notes sounds.
 - **Click a key** to hear it and select every note of that pitch. **Shift**
   adds them to the selection, and a drag down or up the keys selects a range
   of pitches.

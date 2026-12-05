@@ -143,6 +143,14 @@ impl Timeline {
         Some((self.data.project.tracks.iter().position(|t| t.id == r.track)?, from))
     }
 
+    /// Record is on but not taking yet (motion rec 8): a Countoff is running, or the playhead is before the punch-in.
+    pub(in crate::app) fn rec_waiting(&self) -> bool {
+        if !self.want_playing { return false; }
+        if self.count_left().is_some() { return true; }
+        let Some((a, _)) = self.rec.as_ref().and_then(|r| r.punch) else { return false };
+        self.live().is_some_and(|l| l.heard_frame() < a)
+    }
+
     // ---------- Click, Countoff, Punch In/Out and Low Latency Monitoring (Leo 2026-12-02, recs 1-4) ----------
 
     /// The settings changed (a key, the menu bar, the Audio menu): kept for this Mac, and the click goes to the app now.

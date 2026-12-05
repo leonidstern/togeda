@@ -43,6 +43,9 @@ pub struct AgentState {
     primed: bool,
     /// Where an agent's newest run changed things (its cursor): who, the tick, the track, when it came in (ms).
     cursor: Option<(String, f64, String, f64)>,
+    /// What runs that just came in changed, washed once in the agent's color (motion rec 3): who, where (ticks, the
+    /// clips' and notes' bars, not a track's own settings) and when it came in.
+    flashes: Vec<(String, Vec<EditPlace>, std::time::Instant)>,
     /// The plug-in values the newest ask set that still hold (slot key, parameter id → what it found), and what they
     /// were read from: the cards' Claude mark and "was".
     params: Option<(loro::Frontiers, Rc<ClaudeParams>)>,
@@ -346,6 +349,11 @@ impl Doc {
             let new: Vec<AgentEdit> = all.iter().filter(|e| !self.agent.seen.contains(&e.id)).cloned().collect();
             if let Some(n) = new.first() {
                 for e in &new { self.agent.busy.note(&e.by, now); }
+                let came = std::time::Instant::now();
+                for e in &new {
+                    let places: Vec<EditPlace> = self.edit_places(e).into_iter().filter(|p| !p.whole).collect();
+                    if !places.is_empty() { self.agent.flashes.push((e.by.clone(), places, came)); }
+                }
                 let said = editor_core::agent_say::say_edit(&n.what, Some(&self.song));
                 let places = self.edit_places(n);
                 let bar = places.iter().find(|p| !p.whole).or(places.first()).map(|p| bar_of(&self.song, p.s));
@@ -363,6 +371,24 @@ impl Doc {
         }
         for e in all { self.agent.seen.insert(e.id); }
         self.held_refresh(cx);
+    }
+
+    /// A picture's run that just came in (shots: `motion:agent@<track>`).
+    #[cfg(feature = "shots")]
+    pub fn shot_agent_flash(&mut self, by: &str, track: &str, s: f64, e: f64) {
+        let place = EditPlace { track: track.to_string(), s, e, whole: false };
+        self.agent.flashes.push((by.to_string(), vec![place], std::time::Instant::now()));
+    }
+
+    /// The washes still fading (motion rec 3): who, the track, from and to (ticks), strength now. Faded ones go.
+    pub fn agent_flashes(&mut self, still: bool) -> Vec<(String, String, f64, f64, f32)> {
+        self.agent.flashes.retain(|(_, _, at)| at.elapsed() < crate::kit::theme::M_PULSE);
+        let mut out = vec![];
+        for (by, places, at) in &self.agent.flashes {
+            let Some(a) = crate::kit::theme::wash(at.elapsed(), crate::kit::theme::O_FLASH, still) else { continue };
+            out.extend(places.iter().map(|p| (by.clone(), p.track.clone(), p.s, p.e, a)));
+        }
+        out
     }
 
     /// The agent's cursor while it is at work (two minutes after its last run came in): its name, tick and track.

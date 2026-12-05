@@ -291,12 +291,12 @@ impl DevicePanel {
         let cell = cell.children(macro_.map(|(n, lit)| div().absolute().top(px(15.0)).right(px(-4.0)).px(theme::sp(0.5)).text_size(px(theme::T_MICRO)).line_height(px(theme::TS_CAPTION.lead)) // ds-ok: the macro badge's offsets over the knob
             .bg(theme::c(if lit { theme::ACCENT } else { theme::FILL_3 })).text_color(theme::c(if lit { theme::ON_ACCENT } else { theme::FG_2 })).child(format!("M{}", n + 1))));
         // MIDI Map Mode (Live's): a running plug-in's knobs tinted, the picked one outlined, a mapped one's words over its value.
-        let midi = (running && !k.id.is_empty()).then(|| crate::midimap_link::marks(cx).and_then(|m| m.of(&editor_core::midimap_targets::param_key(&t.id, key, &k.id)).map(|(p, w)| (p, w.map(str::to_string))))).flatten();
+        let midi = (running && !k.id.is_empty()).then(|| crate::midimap_link::marks(cx).and_then(|m| { let pk = editor_core::midimap_targets::param_key(&t.id, key, &k.id); m.of(&pk).map(|(p, w)| (p || m.lit(&pk), p, w.map(str::to_string))) })).flatten();
         let cell = match midi {
-            Some((picked, words)) => cell.rounded(px(theme::R1)).bg(theme::c(if picked { theme::ACCENT_STRONG } else { theme::ACCENT_PICK }))
+            Some((strong, picked, words)) => cell.rounded(px(theme::R1)).bg(theme::c(if strong { theme::ACCENT_STRONG } else { theme::ACCENT_PICK }))
                 .when(picked, |d| d.border_1().border_color(theme::c(theme::ACCENT)))
                 .when_some(words, |d, w| d.child(div().absolute().bottom_0().left_0().right_0().rounded(px(theme::R1)).bg(theme::c(theme::FILL_3_SOLID))
-                    .child(div().rounded(px(theme::R1)).bg(theme::c(if picked { theme::ACCENT_STRONG } else { theme::ACCENT_PICK })).text_size(px(theme::T_MICRO)).text_color(theme::c(theme::FG)).text_center().child(w)))),
+                    .child(div().rounded(px(theme::R1)).bg(theme::c(if strong { theme::ACCENT_STRONG } else { theme::ACCENT_PICK })).text_size(px(theme::T_MICRO)).text_color(theme::c(theme::FG)).text_center().child(w)))),
             None => cell,
         };
         // Map mode: every knob of the rack's plug-ins is a target with a dashed edge; the chosen macro's are lit.

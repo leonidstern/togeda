@@ -392,11 +392,13 @@ pub const SHADOW_SHEET: (f32, f32, f32) = (20.0, 60.0, 0.6); // y, blur, alpha
 pub const SHADOW_SHEET_NEAR: (f32, f32, f32) = (2.0, 6.0, 0.35); // y, blur, alpha
 
 // How strong a dimmed whole is (S1 state roles, Leo 2026-12-04): disabled controls, a bypassed or stopped part,
-// quiet words, a picture under the pointer. GPUI: theme::O_*.
+// quiet words, a picture under the pointer; flash: where an agent's run just changed things, at its start (Leo
+// 2026-12-05, motion rec 3). GPUI: theme::O_*.
 pub const O_DISABLED: f32 = 0.4;
 pub const O_DIM: f32 = 0.55;
 pub const O_QUIET: f32 = 0.7;
 pub const O_HOVER: f32 = 0.9;
+pub const O_FLASH: f32 = 0.45;
 
 // Named text styles (S5, Leo 2026-12-04): size from the type scale, weight, line height in px. GPUI: theme::TS_*
 // with `.text_style()` (kit::TextStyled); screens never set their own leading or weight.
@@ -467,6 +469,30 @@ pub const Z_FLOAT: usize = 0;
 pub const Z_POP: usize = 1;
 pub const Z_SHEET: usize = 2;
 // tokens.json: end
+
+/// The one clock every blink and pulse reads (Leo 2026-12-05, motion rec 1): the Session View, the Clip Launcher and
+/// the record button blink together, and every window's insert line pulses together.
+pub fn motion_clock() -> std::time::Instant {
+    static START: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
+    *START.get_or_init(std::time::Instant::now)
+}
+
+/// A waiting thing's blink now (a clip waiting to launch or stop, the record button counting off): 1, then 0, each for
+/// base, from the one clock. With Reduce Motion it stands at half (motion rec 2), so waiting still reads unlike on.
+pub fn blink(still: bool) -> f32 {
+    if still { return 0.5; }
+    if motion_clock().elapsed().as_millis() / M_BASE.as_millis() % 2 == 0 { 1.0 } else { 0.0 }
+}
+
+/// A one-time wash's strength `age` after it started (an agent's or a person's edit, motion recs 3 and 4): from
+/// `peak` down to nothing over pulse, eased out. None once it has faded. With Reduce Motion the wash holds at `peak` for
+/// pulse, then goes.
+pub fn wash(age: std::time::Duration, peak: f32, still: bool) -> Option<f32> {
+    if age >= M_PULSE { return None; }
+    if still { return Some(peak); }
+    let t = age.as_secs_f32() / M_PULSE.as_secs_f32();
+    Some(peak * (1.0 - t) * (1.0 - t))
+}
 
 /// Track colors are `project::PALETTE` (Leo's palette); re-exported so panels need only the kit.
 pub use project::PALETTE as TRACK;
@@ -640,5 +666,27 @@ mod theme_tests {
             let words = (mix(page >> 16 & 255) << 16) | (mix(page >> 8 & 255) << 8) | mix(page & 255);
             assert!(ratio(words, page) >= 7.0, "{}: words at {:.1}:1", t.key, ratio(words, page));
         }
+    }
+}
+
+#[cfg(test)]
+mod motion_tests {
+    use super::*;
+    use std::time::Duration;
+
+    #[test]
+    fn reduce_motion_stills_the_blink_at_half() {
+        assert_eq!(blink(true), 0.5);
+        assert!([0.0, 1.0].contains(&blink(false)));
+    }
+
+    #[test]
+    fn a_wash_fades_out_over_pulse_and_holds_with_reduce_motion() {
+        assert_eq!(wash(Duration::ZERO, 0.4, false), Some(0.4));
+        let mid = wash(M_PULSE / 2, 0.4, false).unwrap();
+        assert!(mid > 0.0 && mid < 0.2, "eased out: {mid}");
+        assert_eq!(wash(M_PULSE / 2, 0.4, true), Some(0.4));
+        assert_eq!(wash(M_PULSE, 0.4, false), None);
+        assert_eq!(wash(M_PULSE, 0.4, true), None);
     }
 }

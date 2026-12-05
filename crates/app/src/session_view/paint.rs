@@ -47,7 +47,7 @@ pub struct Frame {
     pub returns: Vec<String>,
     pub main_volume: f64,
     pub peaks: HashMap<String, String>,
-    pub meters: HashMap<String, (f32, f32)>,
+    pub meters: HashMap<String, crate::kit::meter::Levels>,
     pub solo: BTreeSet<String>,
     /// Cue (G1 of the cue options): the Solo/Cue switch on Cue, the cued tracks, the Cue volume and meter.
     pub cue_mode: bool,
@@ -369,9 +369,10 @@ fn paint_slot(f: &Frame, c: usize, scene: Option<usize>, r: R, ox: f32, oy: f32,
     let ts = f.play.get(&c).cloned().unwrap_or_default();
     let mine = ts.playing.as_deref() == Some(k.id.as_str());
     let waiting = ts.pending.as_deref() == Some(k.id.as_str());
-    let blink = (f.t * 4.0) as i32 % 2 == 0;
-    let lit = if mine { if ts.stopping || ts.pending.as_ref().is_some_and(|p| p != &k.id) { blink } else { true } } else { waiting && blink };
-    tri(window, r.x + ox + 5.0, r.y + oy + r.h / 2.0 - 3.0, 6.0, theme::c(if lit { theme::LEVEL } else { ink }));
+    // One blink for every waiting clip, from one clock, at base (motion rec 1); half lit with Reduce Motion (rec 2).
+    let blink = theme::blink(cx.reduce_motion());
+    let lit = if mine { if ts.stopping || ts.pending.as_ref().is_some_and(|p| p != &k.id) { blink } else { 1.0 } } else if waiting { blink } else { 0.0 };
+    tri(window, r.x + ox + 5.0, r.y + oy + r.h / 2.0 - 3.0, 6.0, lit_ink(theme::c(ink), lit));
     let name = fit(window, &k.name, theme::T_MICRO, r.w - 20.0);
     toggle::text(window, cx, &name, r.x + ox + 15.0, r.y + oy + (r.h - theme::T_MICRO - 4.0) / 2.0, theme::T_MICRO, Hsla { a: 0.45, ..theme::c(ink) }, TextAlign::Left);
     if mine {
@@ -466,7 +467,7 @@ fn paint_strip(f: &Frame, _l: &Layout, c: Option<usize>, compact: bool, r: R, ox
     let inside = match c { Some(c) => c > 0 && f.cols[c - 1].ret == f.cols[c].ret, None => f.cols.last().is_some_and(|k| k.ret) };
     if inside { line::grid_v(window, r.x + ox, r.y + oy, r.h, line::Grid::Beat); }
     let vol = col.map_or(f.main_volume, |c| c.volume);
-    let meter = f.meters.get(id).copied().unwrap_or((0.0, 0.0));
+    let meter = f.meters.get(id).copied().unwrap_or_default();
     let sp = spec(col, f.returns.len(), compact, f.sends_scroll);
     for (b, part) in strip_parts(r, &sp) {
         match part {
@@ -621,7 +622,7 @@ fn paint_strip(f: &Frame, _l: &Layout, c: Option<usize>, compact: bool, r: R, ox
             }
             Part::Fader => {
                 if compact {
-                    meter::paint(window, rb(b, ox, oy), (meter.0, meter.1));
+                    meter::paint(window, rb(b, ox, oy), meter);
                     continue;
                 }
                 let t = fader_track(b);
@@ -629,7 +630,7 @@ fn paint_strip(f: &Frame, _l: &Layout, c: Option<usize>, compact: bool, r: R, ox
                 let mw = if t.w < 20.0 { 8.0 } else { 10.0 };
                 let m = R::new(t.x + t.w - mw, t.y, mw, t.h);
                 window.paint_quad(fill(rb(m, ox, oy), theme::c(theme::SUNK)));
-                meter::paint(window, rb(m.inset(2.0, 2.0, 2.0, 2.0), ox, oy), (meter.0, meter.1));
+                meter::paint(window, rb(m.inset(2.0, 2.0, 2.0, 2.0), ox, oy), meter);
                 let y = t.y + t.h * (1.0 - db_to_pos(vol) as f32);
                 // 5a: the thumb hovers with the pointer over the fader and stays pressed while its drag is held.
                 let s = if f.editable { crate::kit::hot::state(window, (b.x + ox, b.y + oy, b.w, b.h)) } else { crate::kit::states::State::Rest };
@@ -670,4 +671,9 @@ mod tests {
         assert_eq!(empty_slot_fill(State::Rest), None);
         assert_eq!(empty_slot_fill(State::Hover), Some(theme::ROW_HOVER));
     }
+}
+
+/// A launch triangle's ink at `lit` (0 its rest ink, 1 the level green, between: the green over the ink).
+pub(crate) fn lit_ink(rest: gpui::Hsla, lit: f32) -> gpui::Hsla {
+    if lit >= 1.0 { theme::c(theme::LEVEL) } else if lit <= 0.0 { rest } else { rest.blend(Hsla { a: lit, ..theme::c(theme::LEVEL) }) }
 }

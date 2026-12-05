@@ -18,6 +18,9 @@ it folds into compact boxes. In Arrangement View, each track header has the
 same number, **S**, volume and pan boxes, and lists the track's plug-ins
 under its name. See [Inserts](05-arrangement.md#inserts).
 
+Each meter holds a thin line at its last peak for a moment, then lets it
+fall, so you can read how loud a hit was after it's gone.
+
 **See what a MIDI track plays.** A MIDI track's strip shows its instrument
 where an audio track has **In**, or **+ Instrument** when it has none yet.
 Under **Out** is its MIDI channel (**Ch**). Where an audio track shows its

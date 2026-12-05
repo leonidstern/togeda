@@ -252,6 +252,8 @@ impl Timeline {
                 let rate = self.doc.as_ref().map_or(48000.0, |d| d.read(cx).song.rate);
                 timefmt::time(timefmt::secs(&m, rate, self.position() * PPQ))
             }
+            // A Countoff counts the bars in, as −2.1.1 … −1.4.1 (motion rec 8).
+            Field::Position if self.count_left().is_some() => count_text(self.count_left().unwrap_or(0.0)),
             Field::Position => timefmt::pos(&m, self.position() * PPQ),
             // With its hundredths, as Live's (a press on them drags by 0.01).
             Field::Bpm => format!("{:.2} BPM", m.bpm_at(self.position() * PPQ)),
@@ -376,9 +378,12 @@ impl Timeline {
         let mut centre = gpui::div().flex_none().flex().items_center().gap(gap);
         if has_doc {
             let rec_on = self.rec.is_some() || self.midi_rec.is_some();
+            // Waiting to record (motion rec 8): the Countoff, or before the punch-in point; the button blinks as a
+            // waiting clip does (the one clock, base), steady with Reduce Motion.
+            let rec_on = if rec_on && self.rec_waiting() { theme::blink(cx.reduce_motion()) >= 0.5 } else { rec_on };
             // MIDI Map Mode: Play, Stop and Loop tinted, picked by a click, their mapping written on them.
             let mk = self.midimap.marks.clone();
-            let marked = move |d: gpui::Stateful<gpui::Div>, key: &str| match mk.of(key) { Some((picked, text)) => super::timeline_midimap::mark_tint(d, picked, text), None => d };
+            let marked = move |d: gpui::Stateful<gpui::Div>, key: &str| match mk.of(key) { Some((picked, text)) => super::timeline_midimap::mark_tint(d, picked, mk.lit(key), text), None => d };
             centre = centre.child(
                 icon::seg("transport")
                     .child(marked(commands::keys_said(icon::seg_button_said("play", Icon::Play, "Play", self.want_playing.then_some(theme::FILL_4), theme::LEVEL, "Play (Space)"), "Play or Stop"), "play") // Play green (Leo 2026-12-02, C2 on the lab)
@@ -727,3 +732,35 @@ mod toast_tests {
         assert!(!super::toast_counts(false, true));
     }
 }
+
+/// The position display during a Countoff (motion rec 8): `left` beats before play reaches its start, as −bar.beat.1
+/// counted from the start (4 beats left in 4/4 is −1.1.1, 0.5 left is −1.4.1).
+pub(super) fn count_text(left: f64) -> String {
+    let beats = left.ceil().max(1.0) as i64;
+    let per = BEATS_PER_BAR as i64;
+    let bar = (beats + per - 1) / per;
+    let beat = per - ((beats - 1) % per);
+    format!("\u{2212}{bar}.{beat}.1")
+}
+
+impl Timeline {
+    /// Beats left of a running Countoff, at the tempo where play starts (None: no Countoff now).
+    pub(super) fn count_left(&self) -> Option<f64> {
+        let end = self.counting.filter(|_| self.want_playing)?;
+        let now = std::time::Instant::now();
+        (now < end).then(|| (end - now).as_secs_f64() * self.data.project.bpm.max(1.0) / 60.0)
+    }
+}
+
+#[cfg(test)]
+mod count_tests {
+    #[test]
+    fn a_countoff_counts_the_bars_in_from_the_start() {
+        assert_eq!(super::count_text(8.0), "\u{2212}2.1.1");
+        assert_eq!(super::count_text(4.0), "\u{2212}1.1.1");
+        assert_eq!(super::count_text(3.5), "\u{2212}1.1.1");
+        assert_eq!(super::count_text(3.0), "\u{2212}1.2.1");
+        assert_eq!(super::count_text(0.5), "\u{2212}1.4.1");
+    }
+}
+

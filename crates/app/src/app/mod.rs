@@ -167,7 +167,7 @@ pub struct Overlay {
     pub inserts: HashMap<String, Vec<crate::inserts::Line>>,
     pub tails: HashMap<String, Vec<crate::inserts::Line>>,
     /// Each track's output level (left, right) on the fader's scale, for the meter at its header's right.
-    pub meters: HashMap<String, (f32, f32)>,
+    pub meters: HashMap<String, crate::kit::meter::Levels>,
     /// Each track's automation mode as its header's picker says it ("Read", "Touch", "Latch"), Main's under `MAIN_ID`.
     pub modes: HashMap<String, String>,
     /// Automation shows (the corner's Automation button is lit); the project has a picture (no "+ Video").
@@ -178,7 +178,7 @@ pub struct Overlay {
     /// The header volume or pan box a single click picked (its track, whether it is the pan): drawn with the ring (13a).
     pub box_picked: Option<(String, bool)>,
     /// Main's output level (left, right) on the fader's scale, for the meter in its header.
-    pub main_meter: (f32, f32),
+    pub main_meter: crate::kit::meter::Levels,
     /// Main's Mono and Bypass checks, lit while on (mixer::Mix, for me only).
     pub checks: (bool, bool),
     /// The Solo/Cue switch on Cue (G1 of the cue options): S shows a headphone, Main's switch says cue.
@@ -223,6 +223,8 @@ pub struct Overlay {
     pub pins: Vec<PinOv>,
     /// Agents' cursors (where an agent's last run changed things): beat, track row (None: off the tracks shown) and name.
     pub agents: Vec<(f64, Option<usize>, String)>,
+    /// An agent's run that just came in, washed once in its color (motion rec 3): beats from and to, row, name, strength.
+    pub flashes: Vec<(f64, f64, usize, String, f32)>,
     /// Render with Plug-in's Preview: the clip's track row and where it plays (beats), a line over the clip.
     pub proc_at: Option<(usize, f64)>,
     /// The section notes band under the tempo track while any section has a note or a lock (timeline_notes.rs).
