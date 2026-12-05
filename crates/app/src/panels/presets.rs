@@ -21,8 +21,6 @@ const KNOB: f32 = crate::kit::theme::P_KNOB;
 const KNOB_BOX: f32 = crate::kit::theme::P_KNOB_BOX;
 const MACROS_W: f32 = 136.0; // ds-ok: a rack's macro column (w-[136px])
 const MAPS_W: f32 = 210.0; // ds-ok: Map mode's list beside it (w-[210px])
-const NAME_MIN: f32 = 96.0; // ds-ok: ‹ name › takes this much before Compare and the arrow wrap to a second row
-const PRESET_MIN: f32 = 232.0; // ds-ok: the preset line's share of a rack's title bar before it wraps under the name
 const SHEET_W: f32 = crate::kit::theme::P_PANEL_LG;
 
 /// What the ··· of a macro or a rack's preset name opened.
@@ -268,8 +266,8 @@ impl DevicePanel {
         let (this2, this3, this4) = (this.clone(), this.clone(), this.clone());
         let u3 = unit.clone();
         div()
-            .flex().flex_1().flex_wrap().items_center().gap_x(theme::sp(0.5)).flex_basis(px(PRESET_MIN)).min_w_0().min_h(theme::sp(5.)).pr(theme::sp(0.5))
-            .child(div().flex().flex_1().flex_basis(px(NAME_MIN)).min_w_0().min_h(theme::sp(5.)).items_center().gap(theme::sp(0.5))
+            .flex().flex_1().items_center().gap_x(theme::sp(0.5)).min_w_0().min_h(theme::sp(5.)).pr(theme::sp(0.5))
+            .child(div().flex().flex_1().min_w_0().min_h(theme::sp(5.)).items_center().gap(theme::sp(0.5))
                 .child(arrow(format!("fx-prev-{rack_id}"), Icon::Chevron, 90.0, "Previous rack preset", none).on_click(step(-1)))
                 .child(div().id(SharedString::from(format!("fx-preset-{rack_id}")))
                     .role(gpui::Role::Button).aria_label(SharedString::from(format!("Presets for rack: {}", name.clone().unwrap_or_else(|| "no preset".into()))))
@@ -282,7 +280,7 @@ impl DevicePanel {
                         let at = (f32::from(ev.position.x), f32::from(ev.position.y));
                         let _ = this2.update(cx, |p, cx| { p.presets.menu = Some((PMenu::Rack(id2.clone()), at)); cx.notify(); });
                     })
-                    .child(div().min_w_0().text_color(theme::c(if name.is_some() { theme::FG } else { theme::FG_3 })).child(name.clone().unwrap_or_else(|| "No preset".into())))
+                    .child(div().min_w_0().whitespace_nowrap().overflow_hidden().text_ellipsis().text_color(theme::c(if name.is_some() { theme::FG } else { theme::FG_3 })).child(name.clone().unwrap_or_else(|| "No preset".into())))
                     .child(icon::glyph(Icon::Chevron, crate::kit::theme::ICON).text_color(theme::c(theme::FG_2))))
                 .child(arrow(format!("fx-next-{rack_id}"), Icon::Chevron, -90.0, "Next rack preset", none).on_click(step(1))))
             .child(div().ml_auto().flex().flex_none().min_h(theme::sp(5.)).items_center().gap(theme::sp(0.5))

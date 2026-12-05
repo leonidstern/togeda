@@ -1263,14 +1263,15 @@ impl DevicePanel {
         let rid = id.clone();
         let name_el = match naming {
             Some(f) => div().flex_1().min_w_0().child(f).into_any_element(),
-            None => div().id(SharedString::from(format!("fx-rack-name-{id}"))).flex_1().min_w_0().text_size(px(theme::T_XS)).font_weight(FontWeight::NORMAL).child(name.clone())
+            None => div().id(SharedString::from(format!("fx-rack-name-{id}"))).min_w_0().whitespace_nowrap().overflow_hidden().text_ellipsis().text_size(px(theme::T_XS)).font_weight(FontWeight::NORMAL).child(name.clone())
                 .on_click(cx.listener(move |p, ev: &gpui::ClickEvent, w, cx| if ev.click_count() == 2 { cx.stop_propagation(); p.rename(&rid, w, cx) })).into_any_element(),
         };
-        let title = div().id(SharedString::from(format!("fx-title-{unit}"))).flex().flex_none().flex_wrap().items_center().gap_x(theme::sp(1.)).pr(theme::sp(0.5))
+        let title = div().id(SharedString::from(format!("fx-title-{unit}"))).flex().flex_none().items_center().gap_x(theme::sp(1.)).pr(theme::sp(0.5))
             .bg(if picked { theme::c(theme::ACCENT_PICK) } else { theme::c(theme::FILL_3) })
             .on_drag(drag, |d: &FxDrag, _, _, cx| cx.new(|_| DragGhost(d.name.clone())))
             .on_click(cx.listener(move |p, ev: &gpui::ClickEvent, _, cx| if ev.click_count() == 2 { p.fold(&c3, cx) }))
-            .child(div().flex().flex_1().min_w(px(120.0)).h(theme::sp(5.)).items_center().gap(theme::sp(1.)) // ds-ok: the name's part wraps the preset line below it under 120 px
+            // One row (Leo 2026-12-05, "can be one line"): switch, fold, name, toggles, preset, A|B; the names give way first.
+            .child(div().flex().flex_shrink_0().max_w(theme::sp(40.)).h(theme::sp(5.)).items_center().gap(theme::sp(1.))
                 .child(card::dev_switch(format!("fx-on-{unit}"), *on, name, false).on_click(cx.listener(move |p, _, _, cx| { cx.stop_propagation(); p.toggle(&c1, cx) })))
                 .child(card::arrow(format!("fx-fold-{unit}"), crate::kit::icon::Icon::Chevron, 0.0, &format!("Fold {name}"), false).w(theme::sp(4.))
                     .on_click(cx.listener(move |p, _, _, cx| { cx.stop_propagation(); p.fold(&c2, cx) })))
