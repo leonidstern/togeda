@@ -4,7 +4,7 @@
 // what should have happened) until the script fails on main for the reason the person wrote; the fix's PR moves it to
 // crates/app/scenarios/, where run.sh keeps it passing.
 //
-//   node feedback-test.mjs draft <feedback> [--id N] [--summary "…"] [--out file.test]
+//   node feedback-test.mjs draft <feedback> [--id N] [--summary "…"] [--names names.json | --anonymized] [--out file.test]
 //                                                                        the draft (stdout without --out): the item's id
 //                                                                        and your one-line summary, never its words
 //                                                                        or names (the file gets committed)
@@ -14,7 +14,8 @@
 //   node feedback-test.mjs --verify                                      sample.test's trace, drafted, does the same
 //
 // <feedback> is one item of `GET /v1/feedback` (body + context), that whole list with --id, the context alone, or
-// the trace's lines as text (`shots … trace:<name>` writes them). Build first:
+// the trace's lines as text (`shots … trace:<name>` writes them): text only with its names table (--names, {id: name})
+// or --anonymized when it was taken without names, since nothing else says which words in it are people's. Build first:
 //   cargo build --release -p gpui-timeline --features shots --bin shots --bin mkproject
 import { readFileSync, writeFileSync, mkdtempSync, rmSync, copyFileSync } from "node:fs";
 import { execFileSync, spawnSync } from "node:child_process";
@@ -30,16 +31,22 @@ const RUN = join(ROOT, "crates/app/scenarios/run.sh");
 /// One line of a comment, whatever it held: a line break inside a trace entry would start a live step.
 const flat = (s) => String(s).replace(/[\r\n\u2028\u2029]+/g, " ⏎ ");
 
-/// The person's names out of a line: each name in the item's table (with "Include names" ticked) back to its id.
-function unname(l, names) {
+/// The person's names out of comment text: each whole name in the table (with "Include names" ticked) back to its id.
+/// Only ever comments: steps come from the line as logged, so a name like "e" never touches "key escape".
+export function unname(text, names) {
   const pairs = Object.entries(names ?? {}).filter(([, n]) => n).sort((a, b) => b[1].length - a[1].length);
-  return pairs.reduce((s, [id, n]) => s.split(n).join(id), l);
+  const esc = (n) => n.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  return pairs.reduce((s, [id, n]) => s.replace(new RegExp(`(?<![\\p{L}\\p{N}_])${esc(n)}(?![\\p{L}\\p{N}_])`, "gu"), id), text);
 }
 
-/// The feedback's id and trace lines, from whichever shape was given (its words stay out: they're the person's).
-export function feedbackOf(text, id) {
+/// The feedback's id, trace lines and names table, from whichever shape was given (its words stay out: they're the
+/// person's). Raw text needs `names` or `anonymized`.
+export function feedbackOf(text, { id, names, anonymized } = {}) {
   let v;
-  try { v = JSON.parse(text); } catch { return { id: null, lines: text.split("\n").filter((l) => l.trim()).map(flat) }; }
+  try { v = JSON.parse(text); } catch {
+    if (!names && !anonymized) throw new Error("raw trace text: pass --names names.json ({id: name}) or --anonymized (taken without names)");
+    return { id: null, lines: text.split("\n").filter((l) => l.trim()).map(flat), names: names ?? {} };
+  }
   if (Array.isArray(v?.feedback)) {
     const it = v.feedback.find((f) => String(f.id) === String(id));
     if (!it) throw new Error(id == null ? "a list of feedback: say which with --id N" : `no feedback ${id} in the list`);
@@ -49,7 +56,7 @@ export function feedbackOf(text, id) {
   const earlier = ctx.session?.lines ?? [];
   const lines = [...earlier, ...(ctx.events ?? [])];
   if (!lines.length) throw new Error("no trace lines in it (Send Feedback without \"Where you are\"?)");
-  return { id: v.id ?? null, lines: lines.map((l) => flat(unname(l, ctx.names))) };
+  return { id: v.id ?? null, lines: lines.map(flat), names: { ...(ctx.names ?? {}), ...(names ?? {}) } };
 }
 
 const LINE = /^(\d\d:\d\d:\d\d) (\S+) (.*?)((?: ![a-z-]+)*)( ×(\d+) to \d\d:\d\d:\d\d)?$/;
@@ -93,7 +100,8 @@ export function stepsOf(e) {
 }
 
 /// The draft: a header, each line's steps with what the trace saw it do, then the bug to check.
-export function draft({ id, lines }, summary) {
+export function draft({ id, lines, names }, summary) {
+  const hide = (t) => unname(t, names);
   const out = [
     ...(id != null ? [`# feedback ${flat(id)}`] : []),
     `# summary: ${summary ? flat(summary) : "(one line in your words: what went wrong; not the report's text, no names)"}`,
@@ -105,10 +113,10 @@ export function draft({ id, lines }, summary) {
   let flagged = null;
   for (const l of lines) {
     const e = parse(l);
-    if (!e.kind) { out.push(`# ${flat(l)}`); continue; }
+    if (!e.kind) { out.push(`# ${hide(flat(l))}`); continue; }
     // A line that held a line break is never a step: it can't be what the window logged for an input.
     const steps = l.includes("⏎") ? [] : stepsOf(e);
-    const note = `${e.kind} ${e.what}${e.saw ? ` → ${e.saw}` : ""}${e.flags.length ? ` !${e.flags.join(" !")}` : ""}`;
+    const note = hide(`${e.kind} ${e.what}${e.saw ? ` → ${e.saw}` : ""}${e.flags.length ? ` !${e.flags.join(" !")}` : ""}`);
     if (steps.length) {
       out.push(`# trace: ${note}`);
       for (let i = 0; i < (steps[0].startsWith("#") ? 1 : e.times); i++) out.push(...steps);
@@ -135,16 +143,24 @@ const inputs = (lines) => lines.map(parse).filter((e) => ["cmd", "cmd-off", "key
 
 const [cmd, ...args] = process.argv.slice(2);
 if (cmd === "draft") {
-  const file = args.find((a, i) => !a.startsWith("--") && !["--id", "--out", "--summary"].includes(args[i - 1]));
+  const file = args.find((a, i) => !a.startsWith("--") && !["--id", "--out", "--summary", "--names"].includes(args[i - 1]));
   const opt = (k) => { const i = args.indexOf(k); return i >= 0 ? args[i + 1] : undefined; };
-  if (!file) { console.error("usage: feedback-test.mjs draft <feedback> [--id N] [--summary \"…\"] [--out file.test]"); process.exit(2); }
-  const text = draft(feedbackOf(readFileSync(file, "utf8"), opt("--id")), opt("--summary"));
+  if (!file) { console.error("usage: feedback-test.mjs draft <feedback> [--id N] [--summary \"…\"] [--names names.json | --anonymized] [--out file.test]"); process.exit(2); }
+  let fb;
+  try {
+    fb = feedbackOf(readFileSync(file, "utf8"), { id: opt("--id"), names: opt("--names") && JSON.parse(readFileSync(opt("--names"), "utf8")), anonymized: args.includes("--anonymized") });
+  } catch (e) { console.error(e.message); process.exit(2); }
+  const text = draft(fb, opt("--summary"));
   if (opt("--out")) { writeFileSync(opt("--out"), text); console.log(`wrote ${opt("--out")}`); } else process.stdout.write(text);
 } else if (cmd === "check") {
   const file = args.find((a, i) => !a.startsWith("--") && args[i - 1] !== "--runs");
   const runs = Math.max(1, +(args[args.indexOf("--runs") + 1] ?? 1) || 1);
   if (!file) { console.error("usage: feedback-test.mjs check <file.test> [--runs N]"); process.exit(2); }
-  if (!/^expect:/m.test(readFileSync(file, "utf8"))) { console.log(`not yet: ${file} has no expect: line, so nothing can fail`); process.exit(2); }
+  const script = readFileSync(file, "utf8");
+  if (!/^\s*expect:/m.test(script)) { console.log(`not yet: ${file} has no expect: line, so nothing can fail`); process.exit(2); }
+  // A replay only ever opens the fresh Demo Song run.sh puts beside it, never a real project.
+  const opens = [...script.matchAll(/^\s*open:\s*(.*?)\s*$/gm)].map((m) => m[1]);
+  if (opens.length !== 1 || opens[0] !== "Demo Song") { console.log(`refused: ${file} must open the fresh Demo Song (one line "open: Demo Song"), not ${opens.join(", ") || "nothing"}`); process.exit(2); }
   // Each run on its own fresh Demo Song: a bug that comes and goes shows in some of them.
   const seen = { failed: [], passed: 0, broken: [] };
   for (let i = 0; i < runs; i++) {
@@ -160,6 +176,14 @@ if (cmd === "draft") {
   if (seen.failed.length) { console.log(`reproduced: it fails at its check, as a feedback test should until the fix${of}\n${seen.failed[0]}`); process.exit(0); }
   console.log(`not reproduced: it passes on this build${of}`); process.exit(1);
 } else if (cmd === "--verify") {
+  verify();
+} else {
+  console.error("usage: feedback-test.mjs draft <feedback> [--id N] [--out file.test] | check <file.test> | --verify");
+  process.exit(2);
+}
+
+/// --verify (a function, so its temp folder is removed whatever the result: exitCode, not exit).
+function verify() {
   // sample.test's steps leave a trace; its draft, run again, must leave the same input lines and pass where it should.
   const tmp = mkdtempSync(join(tmpdir(), "feedback-test-"));
   try {
@@ -184,10 +208,15 @@ if (cmd === "draft") {
     writeFileSync(join(tmp, "fails.test"), readFileSync(d, "utf8") + "expect:view=session\n");
     const holds = runScript(join(tmp, "holds.test")), fails = runScript(join(tmp, "fails.test"));
     const okCheck = /^ok/.test(holds) && /line \d+: expect:/.test(fails);
+    // Names go back to ids only in comments: a name "e" leaves "key escape" a key:escape step.
+    const nd = draft(feedbackOf("05:00:00 key escape\n05:00:01 status Muted e", { names: { t1: "e" } }), "verify");
+    const named = /^key:escape$/m.test(nd) && /^#   status Muted t1$/m.test(nd);
+    console.log(`${named ? "ok  " : "FAIL"} names: {"t1":"e"} keeps key:escape, the status line says t1`);
+    // A drag with keys held keeps them.
+    const md = draft(feedbackOf("05:00:00 press #timeline at 10,20 to 30,40 with alt-shift", { anonymized: true }), "verify");
+    const held = /^drag\.alt\.shift:10,20,30,40$/m.test(md);
+    console.log(`${held ? "ok  " : "FAIL"} keys on a drag: "press at 10,20 to 30,40 with alt-shift" drafts drag.alt.shift:10,20,30,40`);
     console.log(`${okCheck ? "ok  " : "FAIL"} check: a holding check passes (${holds.split("  ")[0]}), a wrong one fails at its line`);
-    process.exit(same && okCheck ? 0 : 1);
+    process.exitCode = same && okCheck && named && held ? 0 : 1;
   } finally { rmSync(tmp, { recursive: true, force: true }); }
-} else {
-  console.error("usage: feedback-test.mjs draft <feedback> [--id N] [--out file.test] | check <file.test> | --verify");
-  process.exit(2);
 }
