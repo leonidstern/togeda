@@ -778,7 +778,8 @@ such as **−2.1.1**.
 
 **See what you're recording.** While a take records, it shows in red on its
 track from where it started to the playhead, and its waveform draws in as it
-comes, so you see the level and the gaps while you play.
+comes, so you see the level and the gaps while you play. The red dot of the
+track that records breathes, so you can tell it from a track that is only armed.
 
 **Replace just the bars you missed.** To punch in:
 

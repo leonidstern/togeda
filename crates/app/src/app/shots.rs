@@ -849,6 +849,8 @@ impl Shooter {
                             let to = it.next().and_then(|v| v.parse::<f64>().ok()).unwrap_or(from + 8.0);
                             let Some(ti) = t.data.project.tracks.iter().position(|x| x.name == name) else { return };
                             t.view.playhead = to;
+                            let id = t.data.project.tracks[ti].id.clone();
+                            t.mix.update(cx, |m, cx| m.set_armed(Some(id), cx));
                             let p = (0..200u32).map(|i| {
                                 let gap = matches!(i % 50, 40..=49);
                                 let n = (i.wrapping_mul(2654435761) >> 24) as f32 / 255.0;

@@ -85,6 +85,8 @@ impl Timeline {
             time: t.timebase == "time",
             off: t.off,
             armed: self.mix.read(cx).armed.as_deref() == Some(id),
+            taking: (self.rec.as_ref().is_some_and(|r| r.track == id) && !self.rec_waiting())
+                || self.shot_rec.as_ref().is_some_and(|(ti, ..)| self.data.project.tracks.get(*ti).is_some_and(|x| x.id == id)),
             can_arm: header::can_arm(t),
             // A return's number is its letter (Live's A, B).
             label: match song.returns.iter().position(|x| x.id == id) {

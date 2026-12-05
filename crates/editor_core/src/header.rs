@@ -67,6 +67,8 @@ pub enum Tag { Members, Inactive, Midi, Time }
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Head {
     pub time: bool, pub off: bool, pub armed: bool, pub can_arm: bool,
+    /// A take is recording on it now (motion rec 28): its arm dot breathes.
+    pub taking: bool,
     /// A MIDI track; its takes (the take chooser's count); a group's or VCA's members ("3 tracks", "VCA · 2 tracks").
     pub midi: bool, pub takes: usize, pub members: Option<(bool, usize)>,
     /// What the take chooser says (`take_word`: "2 of 3", "Comp of 3"); None: the track has no takes, so no chooser.

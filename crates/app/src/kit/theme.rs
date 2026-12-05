@@ -481,6 +481,14 @@ pub fn motion_clock() -> std::time::Instant {
     *START.get_or_init(std::time::Instant::now)
 }
 
+/// A recording thing's breath now (motion rec 28: the arm dot of the track a take records on): from 1 down to 0.35 and
+/// back over pulse, eased, from the one clock. With Reduce Motion it stands at half.
+pub fn breathe(still: bool) -> f32 {
+    if still { return 0.5; }
+    let t = motion_clock().elapsed().as_secs_f32() % M_PULSE.as_secs_f32() / M_PULSE.as_secs_f32();
+    1.0 - 0.65 * (0.5 - 0.5 * (t * std::f32::consts::TAU).cos())
+}
+
 /// A waiting thing's blink now (a clip waiting to launch or stop, the record button counting off): 1, then 0, each for
 /// base, from the one clock. With Reduce Motion it stands at half (motion rec 2), so waiting still reads unlike on.
 pub fn blink(still: bool) -> f32 {
@@ -689,6 +697,13 @@ mod motion_tests {
     fn reduce_motion_stills_the_blink_at_half() {
         assert_eq!(blink(true), 0.5);
         assert!([0.0, 1.0].contains(&blink(false)));
+    }
+
+    #[test]
+    fn a_recording_breath_stays_between_its_ends_and_stands_at_half_with_reduce_motion() {
+        assert_eq!(breathe(true), 0.5);
+        let b = breathe(false);
+        assert!((0.35..=1.0).contains(&b), "{b}");
     }
 
     #[test]

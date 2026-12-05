@@ -42,9 +42,9 @@ fn value_box(window: &mut Window, cx: &mut App, r: (f32, f32, f32, f32), s: &str
 }
 
 /// Live's activator (the number, yellow while it plays), S (blue while soloed for me; Solo Safe framed) and Record Enable
-/// (a red dot, white on red while armed): the grid's top row.
+/// (a red dot, white on red while armed, breathing while a take records on it): the grid's top row.
 #[allow(clippy::too_many_arguments)]
-fn number_and_solo(window: &mut Window, cx: &mut App, ox: f32, y: f32, label: &str, on: bool, solo: bool, safe: bool, arm: Option<bool>, cue: Option<bool>) {
+fn number_and_solo(window: &mut Window, cx: &mut App, ox: f32, y: f32, label: &str, on: bool, solo: bool, safe: bool, arm: Option<bool>, taking: bool, cue: Option<bool>) {
     let m = at(ox, y, hd::MUTE);
     boxed(window, m, hex(if on { theme::WARNING } else { theme::FILL_2 }));
     crate::kit::hot::paint(window, m);
@@ -63,7 +63,9 @@ fn number_and_solo(window: &mut Window, cx: &mut App, ox: f32, y: f32, label: &s
         boxed(window, a, hex(if armed { theme::DANGER } else { theme::FILL_3 }));
         crate::kit::hot::paint(window, a);
         let d = 8.0;
-        window.paint_quad(quad(rect(a.0 + (a.2 - d) / 2.0, a.1 + (a.3 - d) / 2.0, d, d), Corners::all(theme::round(d)), hex(if armed { theme::WHITE } else { theme::DANGER }), Edges::default(), transparent_black(), BorderStyle::default()));
+        // The track a take records on breathes its dot (motion rec 28), so it reads apart from one only armed.
+        let dot = if armed && taking { Hsla { a: theme::breathe(cx.reduce_motion()), ..hex(theme::WHITE) } } else { hex(if armed { theme::WHITE } else { theme::DANGER }) };
+        window.paint_quad(quad(rect(a.0 + (a.2 - d) / 2.0, a.1 + (a.3 - d) / 2.0, d, d), Corners::all(theme::round(d)), dot, Edges::default(), transparent_black(), BorderStyle::default()));
     }
 }
 
@@ -317,7 +319,7 @@ pub(super) fn paint_track(window: &mut Window, cx: &mut App, t: &project::Track,
         (lines, xs)
     } else { (vec![], vec![]) };
     // Right: Live's grid, the number, S and Record Enable over the volume and pan boxes.
-    number_and_solo(window, cx, ox, y, &head.label, !head.mute, head.solo, head.safe, head.can_arm.then_some(head.armed), head.cue);
+    number_and_solo(window, cx, ox, y, &head.label, !head.mute, head.solo, head.safe, head.can_arm.then_some(head.armed), head.taking, head.cue);
     if h >= hd::BOXES_MIN_H {
         value_box(window, cx, at(ox, y, hd::VOL), &crate::mixer::values::fmt_vol(i.vol), i.automated.0, i.picked == Some(false));
         if !head.vca { value_box(window, cx, at(ox, y, hd::PAN), &crate::mixer::values::fmt_pan(i.pan), i.automated.1, i.picked == Some(true)); }
