@@ -136,6 +136,9 @@ pub struct TextField {
     /// The text is the picture's timecode at this many frames a second: a drag moves the part under the press
     /// (hours, minutes, seconds, frames) with carry, not the hours as a number (CodeRabbit on #737).
     pub tc_fps: Option<u32>,
+    /// An Option-click reset went out: it sets the value, never steps it, even while the value is picked (#737); off
+    /// again at the next press or arrow.
+    resetting: bool,
     /// Its entity id: the pointer its drag hid is its own to show again (`value::release_pointer_of`).
     owner: u64,
     /// A single click picked it (option 5, Leo 2026-12-05): the ring shows and ↑/↓ step the part under the click
@@ -250,6 +253,7 @@ impl TextField {
         // selected (values are typed on double-click only, `value::types_on`).
         // Dimmed: no drag, no pick, no typing (CodeRabbit on #737).
         if self.disabled || self.shown == Some(super::states::State::Disabled) { return; }
+        self.resetting = false;
         if self.waits_for_double(window) {
             // A press left over from a drag whose let-go never came: it ends first (its Undo step closed, the pointer
             // back), then this one starts.
@@ -364,13 +368,16 @@ impl TextField {
         let hold = self.on_hold.clone();
         if let Some(h) = &hold { h(true, cx); }
         self.set_text(d.clone(), cx);
+        // Absolute for everything it sets: an owner that steps several things by the same amount sets them instead.
+        // Events go out after this update, so it stays on until the next press or arrow.
+        self.resetting = true;
         cx.emit(FieldEvent::Changed(d.to_string()));
         cx.emit(FieldEvent::Submit(d.to_string()));
         if let Some(h) = &hold { h(false, cx); }
         cx.notify();
     }
     /// A drag or the picked value's arrows are moving it now (an owner steps several things by the same amount then).
-    pub fn stepping(&self) -> bool { self.vdrag.is_some() || self.picked.is_some() }
+    pub fn stepping(&self) -> bool { !self.resetting && (self.vdrag.is_some() || self.picked.is_some()) }
     /// A single click picks the value: it takes the arrows (`ValuePick`) until Esc, a click elsewhere or focus loss.
     fn pick(&mut self, i: usize, window: &mut Window, cx: &mut Context<Self>) {
         let h = self.pick_focus.get_or_insert_with(|| cx.focus_handle()).clone();
@@ -387,6 +394,7 @@ impl TextField {
     /// ↑/↓ on the picked value: `n` steps of the part under the click (Shift: a bar, or ten of the last place).
     fn pick_step(&mut self, n: i64, shift: bool, cx: &mut Context<Self>) {
         let Some(i) = self.picked else { return };
+        self.resetting = false;
         use editor_core::value_drag as vd;
         let t = self.content.to_string();
         let next = self.tc_fps.and_then(|r| vd::tc_part_after(&t, i, if shift { n * 10 } else { n }, r))
@@ -1000,6 +1008,7 @@ impl TextField {
             default: None,
             on_cancel: None,
             tc_fps: None,
+            resetting: false,
             owner: cx.entity_id().as_u64(),
             picked: None,
             pick_focus: None,

@@ -136,3 +136,6 @@ key:shift-up
 expect:selected_clip_gains=-4.2, 24
 key:shift-down
 expect:selected_clip_gains=-5.2, 23.4
+# Option-click right after a pick sets every selected clip to the default, not steps them (CodeRabbit on #737).
+alt:@Clip Gain
+expect:selected_clip_gains=0, 0
