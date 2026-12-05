@@ -244,8 +244,9 @@ public:
     // queued are let go of, and every plug-in is reset (tails cut). Any thread; the chain is woken if stopped.
     void panic();
     // No longer the track the controllers play (NativeEngine::setThru): the next block lets go of the notes it
-    // holds, which were played live and whose note offs now go to another track.
-    void letGoLive();
+    // holds, which were played live and whose note offs now go to another track. True when anything was played
+    // live here since the last let-go was sent (a let-go to send; false: nothing to let go of).
+    bool letGoLive();
     // Tests: panics the chain's thread has carried out.
     int panics() const { return panics_.load(std::memory_order_relaxed); }
     // Resets that sent the instrument note offs for the notes it held (tests).

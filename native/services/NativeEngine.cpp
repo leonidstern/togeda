@@ -1455,6 +1455,34 @@ void NativeEngine::render(float* l, float* r, int frames, uint64_t host) DAW_NON
         }
         // Stopped, the track the controllers play runs its instrument live, block by block (Logic's live track,
         // Live's armed track): heard at the output's buffer, at the track's fader and pan, past Main's plug-ins.
+        // The chains left with a let-go to send: setThru sends each through the ring, and only this thread writes the
+        // slots (CodeRabbit on #730). Taken at every block, playing too, so the ring doesn't fill while playing.
+        {
+            Chain* c = thru_.load(std::memory_order_acquire);
+            for (uint32_t t = goingTail_.load(std::memory_order_relaxed), h = goingHead_.load(std::memory_order_acquire); t != h; ++t) {
+                const GoingNote n = goingRing_[t % kGoingRing];
+                bool listed = false;
+                int free = -1;
+                for (int g = 0; g < kGoing; ++g) {
+                    Chain* o = going_[g].load(std::memory_order_relaxed);
+                    listed = listed || o == n.chain;
+                    if (!o && free < 0) free = g;
+                }
+                // Never dropped: picked again, the slot loop skips it until it is left and done.
+                if (!listed) {
+                    if (free < 0) break;  // every slot busy: it waits in the ring until one is free
+                    goingLink_[free].store(n.link, std::memory_order_relaxed);
+                    going_[free].store(n.chain, std::memory_order_release);
+                }
+                goingTail_.store(t + 1, std::memory_order_release);  // after the slot: setThru keeps it while either names it
+            }
+            // Playing, slots aren't run live here: one whose let-go is done (not picked) leaves its slot as usual.
+            if (transport_.playing)
+                for (auto& g : going_) {
+                    Chain* o = g.load(std::memory_order_relaxed);
+                    if (o && o != c && !o->lettingGo()) g.store(nullptr, std::memory_order_release);
+                }
+        }
         if (!transport_.playing) {
             Chain* c = thru_.load(std::memory_order_acquire);
             const int k = thruLink_.load(std::memory_order_relaxed);
@@ -1489,24 +1517,6 @@ void NativeEngine::render(float* l, float* r, int frames, uint64_t host) DAW_NON
             };
             if (c && tp && c->playLive(il, ir, B, liveDeadline)) mixLive(tp);
             // The chains played live before: their let-go (note offs, Sustain off, All Notes Off) and its release tail.
-            // setThru sends each chain it leaves through the ring; only this thread writes the slots (CodeRabbit on #730).
-            for (uint32_t t = goingTail_.load(std::memory_order_relaxed), h = goingHead_.load(std::memory_order_acquire); t != h; ++t) {
-                const GoingNote n = goingRing_[t % kGoingRing];
-                bool listed = false;
-                int free = -1;
-                for (int g = 0; g < kGoing; ++g) {
-                    Chain* o = going_[g].load(std::memory_order_relaxed);
-                    listed = listed || o == n.chain;
-                    if (!o && free < 0) free = g;
-                }
-                // Never dropped: picked again, the slot loop skips it until it is left and done.
-                if (!listed) {
-                    if (free < 0) break;  // every slot busy: it waits in the ring until one is free
-                    goingLink_[free].store(n.link, std::memory_order_relaxed);
-                    going_[free].store(n.chain, std::memory_order_release);
-                }
-                goingTail_.store(t + 1, std::memory_order_release);  // after the slot: setThru keeps it while either names it
-            }
             for (int g = 0; g < kGoing; ++g) {
                 Chain* o = going_[g].load(std::memory_order_relaxed);
                 if (!o) continue;
@@ -1896,24 +1906,24 @@ void NativeEngine::setThru(int link, std::shared_ptr<Chain> chain) {
             if (goingRing_[t % kGoingRing].chain == c) return true;
         return false;
     };
-    // Full (32 chains left and not yet taken: the audio thread takes notes only while stopped): wait up to 1 ms for
-    // room, then the let-go is dropped and said so.
+    // Full (32 chains with a let-go, all four slots busy): no wait. The chain keeps its let-go, sent the next time it
+    // runs live (picked again); said once.
     const auto push = [&](GoingNote n) {
         const uint32_t h = goingHead_.load(std::memory_order_relaxed);
-        const auto until = std::chrono::steady_clock::now() + std::chrono::milliseconds(1);
-        while (h - goingTail_.load(std::memory_order_acquire) >= kGoingRing)
-            if (std::chrono::steady_clock::now() >= until) {
-                std::fprintf(stderr, "native: let-go ring full, a live instrument's let-go was dropped\n");
-                return;
-            }
+        if (h - goingTail_.load(std::memory_order_acquire) >= kGoingRing) {
+            if (!ringFullSaid_) std::fprintf(stderr, "native: let-go ring full, a live instrument lets go when next played\n");
+            ringFullSaid_ = true;
+            return;
+        }
         goingRing_[h % kGoingRing] = n;
         goingHead_.store(h + 1, std::memory_order_release);
     };
     for (auto& [c, since] : thruKept_)
         if (c != chain && since == kHeld) {
-            since = now, c->letGoLive();  // its held notes' offs now go elsewhere
-            // ...and its live blocks go on while stopped until they are sent: the audio thread lists it in a slot.
-            if (!inRing(c.get())) push({c.get(), was});
+            since = now;
+            // Its held notes' offs now go elsewhere, and its live blocks go on while stopped until they are sent: the
+            // audio thread lists it in a slot. Nothing played on it since its last let-go: nothing to send.
+            if (c->letGoLive() && !inRing(c.get())) push({c.get(), was});
         }
     auto going = [&](const Chain* c) {
         for (const auto& g : going_)

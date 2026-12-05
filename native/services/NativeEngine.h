@@ -419,6 +419,11 @@ private:
     GoingNote goingRing_[kGoingRing] = {};
     std::atomic<uint32_t> goingHead_{0}, goingTail_{0};  // written by setThru, by the audio thread
     std::mutex thruMutex_;                               // setThru's callers one at a time (the ring's producer)
+    bool ringFullSaid_ = false;                          // setThru's: the full ring was logged
+public:
+    // Tests: let-go notes sent by setThru and not yet taken by the audio thread.
+    int letGoWaiting() const { return int(goingHead_.load(std::memory_order_acquire) - goingTail_.load(std::memory_order_acquire)); }
+private:
     // Per engine link, the links whose lanes take its processed audio (returns, tracks it plays into, Main), from
     // the song (publish); a short lead must leave them room.
     std::atomic<uint64_t> below_[daw::kBridgeLinks] = {};

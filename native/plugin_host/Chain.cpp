@@ -540,7 +540,7 @@ void Chain::liveMidi(const uint8_t* d, size_t n) {
     liveQ_[nLive_++] = {0, d[0], d[1], uint8_t(n > 2 ? d[2] : 0), 0};
 }
 
-void Chain::letGoLive() {
+bool Chain::letGoLive() {
     {
         // What was played here and not reached a block yet: its note ons would sound after the let-go, held for ever
         // (CodeRabbit on #730). Note offs stay.
@@ -557,6 +557,7 @@ void Chain::letGoLive() {
     // The player's pedal as it was before: only a pedal pressed after this keeps a channel's sustain (CodeRabbit on #730).
     livePedal_.store(0, std::memory_order_release);
     letGoLive_.store(true, std::memory_order_release);
+    return liveTouched_.load(std::memory_order_acquire) != 0;
 }
 
 void Chain::wakeLive() {
