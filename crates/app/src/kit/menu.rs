@@ -443,7 +443,7 @@ impl RenderOnce for Menu {
                         })
                         .child(check_mark(checked))
                         .child(div().flex_1().child(label))
-                        .when_some(key, |d, k| d.child(div().text_color(theme::c(theme::FG_3)).child(k)))
+                        .when_some(key, |d, k| d.child(div().text_color(theme::c(theme::FG_3)).child(glyphs(&k))))
                         .into_any_element()
                 }
             }))
@@ -503,8 +503,35 @@ fn trace_popup(b: Bounds<Pixels>, items: Vec<String>, window: &Window) {
     });
 }
 
+/// A shown key ("Cmd+Option+S", in the Mac's words) as a Mac menu writes it beside a row: the modifier glyphs in the
+/// Mac's order (⌃⌥⇧⌘) with no plus signs, then the key ("⌥⇧N", "⌘⌫"). Leo 2026-12-05, "use icons for cmd/opt/shift".
+/// VoiceOver keeps the words (`aria_keys`). A label that isn't a key in those words is shown as it is.
+pub fn glyphs(shown: &str) -> String {
+    let (mods, key) = match shown.strip_suffix("++") { Some(m) => (m, "+"), None => shown.rsplit_once('+').unwrap_or(("", shown)) };
+    let mut on = [false; 4];
+    for m in mods.split('+').filter(|m| !m.is_empty()) {
+        match m { "Control" => on[0] = true, "Option" => on[1] = true, "Shift" => on[2] = true, "Cmd" => on[3] = true, _ => return shown.to_string() }
+    }
+    let mut out: String = ["⌃", "⌥", "⇧", "⌘"].iter().zip(on).filter(|(_, o)| *o).map(|(g, _)| *g).collect();
+    out.push_str(match key { "Delete" => "⌫", "Forward Delete" => "⌦", "Return" => "↩", "Esc" => "⎋", "Tab" => "⇥", k => k });
+    out
+}
+
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn keys_beside_a_row_are_mac_glyphs() {
+        use super::glyphs;
+        assert_eq!(glyphs("Option+Shift+N"), "⌥⇧N");
+        assert_eq!(glyphs("Cmd+Shift+Option+S"), "⌥⇧⌘S", "the Mac's order");
+        assert_eq!(glyphs("Control+Cmd+F"), "⌃⌘F");
+        assert_eq!(glyphs("Cmd+Delete"), "⌘⌫");
+        assert_eq!(glyphs("Cmd++"), "⌘+");
+        assert_eq!(glyphs("A"), "A");
+        assert_eq!(glyphs("Space"), "Space");
+        assert_eq!(glyphs("⌘-click S"), "⌘-click S", "not a key in words: as it is");
+    }
+
     use super::*;
     #[test]
     fn a_path_finds_a_row_in_a_submenu_and_labels_name_every_row() {
