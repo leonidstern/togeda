@@ -398,6 +398,9 @@ An item that can't run now is grey. Shortcuts follow your key set: Cmd
 shortcuts are in the shortcut column, and single keys are written beside the
 name.
 
+In a right-click menu, keys show as a Mac menu writes them: ⌘ Cmd, ⌥ Option,
+⇧ Shift, ⌃ Control, ⌫ Delete. **Duplicate Track** reads ⌥⇧D.
+
 ### Keys that answer at once
 
 **Play the moment you press.** In the Togeda app, **Space** and your key
