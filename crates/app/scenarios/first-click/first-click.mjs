@@ -48,7 +48,9 @@ function look(t, pic) {
 }
 
 const matches = (name, right) => name === right || name.startsWith(`${right}|`) || name.startsWith(`${right}#`);
-const boxesOf = (targets, t) => targets.filter((g) => t.right.some((r) => matches(g.name, r)));
+/// Some of it inside the window: a control scrolled or drawn off screen can't be clicked first (CodeRabbit on #740).
+const onScreen = (g) => g.w > 0 && g.h > 0 && g.x < W && g.y < H && g.x + g.w > 0 && g.y + g.h > 0;
+const boxesOf = (targets, t) => targets.filter((g) => onScreen(g) && t.right.some((r) => matches(g.name, r)));
 const dist = (b, x, y) => Math.hypot(Math.max(b.x - x, 0, x - (b.x + b.w)), Math.max(b.y - y, 0, y - (b.y + b.h)));
 /// The smallest named thing under a point (what a click there would press).
 const under = (targets, x, y) => targets.filter((g) => dist(g, x, y) === 0 && g.kind !== "words").sort((a, b) => a.w * a.h - b.w * b.h)[0];
