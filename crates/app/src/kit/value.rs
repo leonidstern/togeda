@@ -67,7 +67,7 @@ pub struct ValueDrag {
 
 impl ValueDrag {
     /// A press at (`x`, `y`), in any one frame the moves come in.
-    pub fn press(x: f32, y: f32) -> ValueDrag { ValueDrag { x0: x, y0: y, moved: false, hidden: false } }
+    pub fn press(x: f32, y: f32) -> ValueDrag { mark_pointer(); ValueDrag { x0: x, y0: y, moved: false, hidden: false } }
     /// Points up from the press (negative down) once it is a drag; None while it is still a click. The first move
     /// past a click hides the pointer.
     pub fn up(&mut self, x: f32, y: f32) -> Option<f32> {
@@ -132,6 +132,11 @@ thread_local! {
 }
 /// Whether a value drag has the pointer hidden now.
 pub fn pointer_hidden() -> bool { HIDDEN.with(|h| h.get()) }
+/// A press that may become a drag: the pointer comes back exactly here when it ends.
+pub fn mark_pointer() {
+    #[cfg(feature = "native")]
+    if REAL_POINTER.load(std::sync::atomic::Ordering::Relaxed) && !pointer_hidden() { macshell::mac::pointer_mark(); }
+}
 /// A scrub that keeps its own press (the header's volume and pan boxes, the roll's field names): `true` once it is a
 /// drag hides the pointer, `false` as it ends shows it again where the press was. Either again does nothing.
 pub fn scrub_pointer(on: bool) {

@@ -698,6 +698,9 @@ impl Timeline {
         let song = doc.read(cx).song.clone();
         let m = self.mix.read(cx);
         let v0 = if pan { m.pan(&song, id) } else { m.volume(&song, id) };
+        // A knob drag whose let-go never came ends first (the pointer back); the pointer comes back to this press.
+        if self.knob.take().is_some() { crate::kit::value::scrub_pointer(false); }
+        crate::kit::value::mark_pointer();
         self.knob = Some(KnobDrag { id: id.to_string(), pan, v0, x0: x, y0: y, moved: false, types: press == crate::kit::ValuePress::Type });
     }
     fn knob_key(k: &KnobDrag) -> String { if k.pan { format!("pan:{}", k.id) } else { k.id.clone() } }

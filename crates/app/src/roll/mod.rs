@@ -1162,6 +1162,9 @@ impl RollView {
                     .whitespace_nowrap().text_color(theme::c(theme::FG_3)).cursor_ns_resize()
                     .on_mouse_down(MouseButton::Left, cx.listener(move |t, ev: &MouseDownEvent, _, cx| {
                         if t.sel.is_empty() { return; }
+                        // A field drag whose let-go never came ends first (the pointer back); the pointer comes back here.
+                        crate::kit::value::scrub_pointer(false);
+                        crate::kit::value::mark_pointer();
                         t.drag = Some(Drag::Field { f, y0: t.local(ev.position).1 });
                         cx.stop_propagation();
                     }))

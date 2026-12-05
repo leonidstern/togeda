@@ -549,8 +549,9 @@ mod pointer_sys {
 #[cfg(target_os = "macos")]
 static POINTER_AT: std::sync::Mutex<Option<(f64, f64)>> = std::sync::Mutex::new(None);
 
-/// Hides the pointer and keeps where it is (once per `pointer_show`).
-pub fn pointer_hide() {
+/// Keeps where the pointer is now, at a press that may become a drag: `pointer_show` puts it back exactly there
+/// (CodeRabbit on #737: kept at the first move, it came back a few points off).
+pub fn pointer_mark() {
     #[cfg(target_os = "macos")]
     unsafe {
         let e = pointer_sys::CGEventCreate(std::ptr::null());
@@ -559,6 +560,14 @@ pub fn pointer_hide() {
             pointer_sys::CFRelease(e);
             *POINTER_AT.lock().unwrap_or_else(|e| e.into_inner()) = Some((p.x, p.y));
         }
+    }
+}
+
+/// Hides the pointer (once per `pointer_show`); where it goes back is the press's (`pointer_mark`), else here.
+pub fn pointer_hide() {
+    #[cfg(target_os = "macos")]
+    unsafe {
+        if POINTER_AT.lock().unwrap_or_else(|e| e.into_inner()).is_none() { pointer_mark(); }
         pointer_sys::CGDisplayHideCursor(pointer_sys::CGMainDisplayID());
     }
 }
