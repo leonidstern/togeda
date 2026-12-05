@@ -1,0 +1,17 @@
+# feedback-test.mjs --verify: steps a person might take before Send Feedback; their trace, drafted, must do the same.
+open: Demo Song
+size: 1440x900
+click:@clip:Bass
+do:Split
+key:cmd-z
+key:cmd-z
+click:@Solo Drums
+key:cmd-shift-z
+do:ToggleSessionView
+key:tab
+key:escape
+click:@clip:Bass
+shift:@clip:Keys
+right:@clip:Keys
+key:escape
+drag:@clip:Bass>@lane:Bass|9
