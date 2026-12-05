@@ -1779,8 +1779,9 @@ follow, add one line here in the same PR.
   `kit::menu::MenuItem`, shown by `kit::menu::pop` through the Swift shell; Linux and tests draw the kit's Menu.
   Colors in those menus (Leo 2026-12-01, "put track colors compact inside first menu just colors no names"): Clip,
   Track and Section Color are one row of color squares in the menu itself, no submenu and no names (`MenuItem::colors`).
-  Drop-downs (kit Select: Snap, Nudge, Export's pickers and the rest) are NSMenus too (Leo 2026-12-02, "1"): under the
-  button, at least its width, a check on the pick (`menu::pop_wide`).
+  Drop-downs (kit Select: Snap, Nudge, Export's pickers and the rest) are the kit's own drawn menu, not NSMenus (Leo
+  2026-12-04, option 1): under the button, at least its width, a check on the pick, the arrows, Return, Esc and typed
+  letters (`Menu::keyboard`, key context `DropMenu`), the same in every build. Right-click menus stay NSMenus.
   Every other menu too (Leo 2026-12-02, "why not native"): one kept in a field and drawn on render goes through
   `menu::pop_after` in the Mac app (a test fails a drawn `Menu` without it); the plug-in picker and a card's sound list
   stay drawn panels (search field, arrows audition). A menu's Add Comment… / Ask Agent… opens the Chat even when closed.
