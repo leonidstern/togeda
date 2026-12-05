@@ -119,6 +119,15 @@ pub struct TextField {
     /// 0 while the field isn't typed in, so it shows its start.
     scroll: Pixels,
     is_selecting: bool,
+    /// A number field not typed in drags as values do (`value::ValueDrag`, Leo 2026-12-05 option 3): the press, the
+    /// text it started from and the character under it. Each step sends the new text as a Submit.
+    vdrag: Option<(super::value::ValueDrag, String, usize)>,
+    /// Its value is a length (bars.beats.sixteenths from 0), not a position.
+    pub length: bool,
+    /// Told when a drag starts and ends (true, false): the owner holds its writes as one Undo step.
+    /// A drag's steps are each a Submit too (a panel that writes a typed value on Enter), not only Changed.
+    pub drag_submits: bool,
+    pub on_hold: Option<std::rc::Rc<dyn Fn(bool, &mut App)>>,
 }
 
 impl TextField {
@@ -225,7 +234,17 @@ impl TextField {
         // A number field not typed in yet: a single click leaves it alone, a double-click types with the whole value
         // selected (values are typed on double-click only, `value::types_on`).
         if self.waits_for_double(window) {
-            if !super::value::types_on(event.click_count) { return; }
+            if !super::value::types_on(event.click_count) {
+                // A press that may drag it: a number, or bars.beats.sixteenths by the part under it.
+                let i = self.index_for_mouse_position(event.position);
+                let t = self.content.to_string();
+                use editor_core::value_drag as vd;
+                if vd::text_part_after(&t, i, 0, self.length).is_some() || vd::text_number_after(&t, 0.0, false).is_some() {
+                    self.vdrag = Some((super::value::ValueDrag::press(f32::from(event.position.x), f32::from(event.position.y)), t, i));
+                    cx.notify();
+                }
+                return;
+            }
             cx.stop_propagation();
             window.focus(&self.focus_handle, cx);
             self.move_to(0, window, cx);
@@ -258,8 +277,33 @@ impl TextField {
         }
     }
 
-    fn on_mouse_up(&mut self, _: &MouseUpEvent, _window: &mut Window, _: &mut Context<Self>) {
+    fn on_mouse_up(&mut self, _: &MouseUpEvent, _window: &mut Window, cx: &mut Context<Self>) {
         self.is_selecting = false;
+        self.drag_up(cx);
+    }
+
+    /// A held number field followed the pointer: its text from where the press started, sent as a Submit per step.
+    fn drag_move(&mut self, x: f32, y: f32, fine: bool, cx: &mut Context<Self>) {
+        let Some((d, base, i)) = self.vdrag.as_mut() else { return };
+        let first = !d.moved;
+        let Some(dy) = d.up(x, y) else { return };
+        let (base, i) = (base.clone(), *i);
+        if first { if let Some(h) = self.on_hold.clone() { h(true, cx); } }
+        use editor_core::value_drag as vd;
+        let next = vd::text_part_after(&base, i, vd::steps(dy, fine), self.length).or_else(|| vd::text_number_after(&base, dy, fine));
+        if let Some(t) = next.filter(|t| t.as_str() != self.content.as_ref()) {
+            self.set_text(t.clone(), cx);
+            // As typed: a sheet keeps its value from Changed (Enter there runs the sheet, so no Submit); a panel that
+            // writes on Enter gets a Submit a step (`drag_submits`), one Undo step with `on_hold`.
+            cx.emit(FieldEvent::Changed(t.clone()));
+            if self.drag_submits { cx.emit(FieldEvent::Submit(t)); }
+        }
+    }
+    fn drag_up(&mut self, cx: &mut Context<Self>) {
+        let Some((mut d, _, _)) = self.vdrag.take() else { return };
+        d.end();
+        if d.moved { if let Some(h) = self.on_hold.clone() { h(false, cx); } }
+        cx.notify();
     }
 
     fn on_mouse_move(
@@ -857,6 +901,10 @@ impl TextField {
             last_bounds: None,
             scroll: px(0.),
             is_selecting: false,
+            vdrag: None,
+            drag_submits: false,
+            length: false,
+            on_hold: None,
         }
     }
     /// Keeps what is typed under `key` while it isn't sent, and starts with what was kept there (Feedback's words,
@@ -1096,6 +1144,18 @@ impl Render for TextField {
             .on_mouse_up(MouseButton::Left, cx.listener(Self::on_mouse_up))
             .on_mouse_up_out(MouseButton::Left, cx.listener(Self::on_mouse_up))
             .on_mouse_move(cx.listener(Self::on_mouse_move))
+            .when(self.vdrag.is_some(), |d| {
+                let (m, u) = (cx.entity().downgrade(), cx.entity().downgrade());
+                d.child(super::value::follow(
+                    move |x, y, shift, _, cx| { m.update(cx, |f, cx| f.drag_move(x, y, shift, cx)).ok(); },
+                    move |_, cx| { u.update(cx, |f, cx| f.drag_up(cx)).ok(); },
+                ))
+            })
+            .map(|d| {
+                use editor_core::value_drag as vd;
+                let drags = vd::text_part_after(&self.content, 0, 0, self.length).is_some() || vd::text_number_after(&self.content, 0.0, false).is_some();
+                if self.waits_for_double(window) && drags { d.cursor(CursorStyle::ResizeUpDown) } else { d }
+            })
             .w_full()
             // Under 28 px (an inline field) small parts take 1 px corners.
             .map(|d| if self.light && self.inline.is_some_and(|i| i.h < theme::H_CTL) { d.rounded(px(theme::R1)) } else { d.rounded(px(theme::R2)) })

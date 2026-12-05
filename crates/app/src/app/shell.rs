@@ -25,7 +25,8 @@ pub(super) const CHROME_W: f32 = 86.0; // ds-ok: AppKit window buttons
 /// Settings says (zoom or minimize). A press moves it only once the pointer moves, so buttons on it still click.
 pub(super) fn title_bar(d: gpui::Stateful<gpui::Div>, pressed: &Rc<Cell<bool>>) -> gpui::Stateful<gpui::Div> {
     let (down, up, moved) = (pressed.clone(), pressed.clone(), pressed.clone());
-    d.on_mouse_down(MouseButton::Left, move |_, _, _| down.set(true))
+    // A press a control took for itself (a value's drag, `prevent_default`) never moves the window.
+    d.on_mouse_down(MouseButton::Left, move |_, window, _| if !window.default_prevented() { down.set(true) })
         .on_mouse_up(MouseButton::Left, move |_, _, _| up.set(false))
         .on_mouse_move(move |_, window, _| if moved.replace(false) { window.start_window_move() })
         .on_click(|ev, window, _| if ev.click_count() == 2 { window.titlebar_double_click() })
@@ -1144,7 +1145,8 @@ impl Render for Shell {
         // A knob's held arrow whose key-up went to another app still ends its Undo step.
         // (Not a Warp press still finding its clips' tempos: that step closes when the last is done.)
         if !window.is_window_active() {
-            if let Some(d) = &self.doc && self.timeline.read(cx).warp_batch.get() == 0 { d.update(cx, |d, _| d.let_go()); }
+            // (Nor a toolbar value held by the pointer: its drag's step closes when it lets go.)
+            if let Some(d) = &self.doc && self.timeline.read(cx).warp_batch.get() == 0 && !self.timeline.read(cx).value_held() && !crate::kit::value::pointer_hidden() { d.update(cx, |d, _| d.let_go()); }
             // So do the Computer MIDI Keyboard's held notes.
             self.qwerty_let_go(cx);
         }
@@ -1591,6 +1593,10 @@ impl Shell {
             // A floating tool open over the timeline: Render with Plug-in, Quantize Audio, Strip Silence.
             ("panel", if tl.process_shown() { "render with plug-in" } else if tl.quant.is_some() { "quantize audio" } else if tl.strip.is_some() { "strip silence" } else if tl.ask.is_some() { "ask" } else if tl.fades.is_some() { "fades" } else { "" }.to_string()),
             ("typing", self.typing_glance(cx)),
+            // The toolbar's values ("1.1.1 120.00 4/4 | 1.1.1 4.0.0") and the one picked for the arrows ("Bpm Whole").
+            ("toolbar", tl.toolbar_glance(cx).0),
+            ("value_picked", tl.toolbar_glance(cx).1),
+            ("pointer_hidden", yes(crate::kit::value::pointer_hidden())),
         ];
         if let Some(doc) = &self.doc {
             let d = doc.read(cx);
@@ -1626,6 +1632,7 @@ impl Shell {
             g.push(("sections", s.sections.iter().map(|x| format!("{}@{:.2}", x.name, x.start / project::PPQ)).collect::<Vec<_>>().join(", ")));
             g.push(("bpm", format!("{}", s.bpm)));
             g.push(("selected_clip_starts", sel.iter().map(|c| format!("{:.2}", c.span.s / project::PPQ)).collect::<Vec<_>>().join(", ")));
+            g.push(("selected_clip_lengths", sel.iter().map(|c| crate::clipprops::texts(&s, c, crate::clipprops::frames_of(&s, c)).length).collect::<Vec<_>>().join(", ")));
             g.push(("selected_clip_tracks", sel.iter().map(|c| track(&c.span.t)).collect::<Vec<_>>().join(", ")));
             g.push(("selected_clip_gains", sel.iter().map(|c| format!("{}", c.gain_db)).collect::<Vec<_>>().join(", ")));
             g.push(("selected_clip_fades", sel.iter().filter(|c| c.fades.is_some()).count().to_string()));

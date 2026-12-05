@@ -1,0 +1,51 @@
+# Values drag as in Live: up more, down less, the part under the press alone; a click picks one for the arrows (monkey 2026-12-04)
+# Leo 2026-12-05, "recs" and "5" on the number drag options 1-5.
+open: Demo Song
+size: 1440x900
+frame
+expect:toolbar=1.1.1 120.00 4/4 | 1.1.1 4.0.0
+# Tempo: 40 points up is ten whole BPM, the hundredths a hundredth a step, one Undo step for the drag.
+drag:@Tempo>+0,-40
+expect:toolbar=1.1.1 130.00 4/4 | 1.1.1 4.0.0
+expect:pointer_hidden=no
+expect:undo_held=no
+do:Undo
+expect:toolbar=1.1.1 120.00 4/4 | 1.1.1 4.0.0
+do:Redo
+expect:toolbar=1.1.1 130.00 4/4 | 1.1.1 4.0.0
+drag:@Tempo hundredths>+0,-8
+expect:toolbar=1.1.1 130.02 4/4 | 1.1.1 4.0.0
+# The signature's beats and unit on their own.
+drag:@Signature beats>+0,-12
+expect:toolbar=1.1.1 130.02 7/4 | 1.1.1 4.0.0
+drag:@Signature unit>+0,-4
+expect:toolbar=1.1.1 130.02 7/8 | 1.1.1 4.0.0
+# Position: the beat alone moves the playhead (stopped).
+drag:@Position beat>+0,-8
+expect:toolbar=1.3.1 130.02 7/8 | 1.1.1 4.0.0
+# Loop Length: down a bar from four.
+drag:@Loop Length bar>+0,8
+expect:toolbar=1.3.1 130.02 7/8 | 1.1.1 2.0.0
+# A click picks the tempo: ↑ ↑ is two BPM, Esc gives the arrows back to the timeline (↑ picks the track above again).
+click:@Tempo
+expect:value_picked=Bpm Whole
+key:up
+key:up
+expect:toolbar=1.3.1 132.02 7/8 | 1.1.1 2.0.0
+key:escape
+expect:value_picked=
+click:@lane:Bass|2
+keep:selected_track
+key:up
+changed:selected_track
+expect:toolbar=1.3.1 132.02 7/8 | 1.1.1 2.0.0
+# Clip View's fields drag the same way, by the part under the press (the sixteenths; 7/8 now, so two are a quarter
+# beat), one Undo step a drag.
+click:@clip:Bass
+expect:selected_clip_starts=16.00
+drag:@Clip Start>+0,-8
+expect:selected_clip_starts=16.25
+expect:pointer_hidden=no
+expect:undo_held=no
+do:Undo
+expect:selected_clip_starts=16.00

@@ -89,7 +89,15 @@ impl Task {
 impl ClipPanel {
     pub fn new(doc: Entity<Doc>, mix: Entity<Mix>, cx: &mut Context<Self>) -> Self {
         let mut subs = vec![cx.observe(&doc, |_, _, cx| cx.notify())];
-        let fields: Vec<_> = ALL.iter().map(|&f| (f, cx.new(|cx| TextField::number(cx).light().sm()))).collect();
+        // A drag on a field is one Undo step (values drag as in Live, Leo 2026-12-05 option 3).
+        let fields: Vec<_> = ALL.iter().map(|&f| {
+            (f, cx.new(|cx| {
+                let mut t = TextField::number(cx).light().sm();
+                t.length = f == F::Length;
+                crate::panels::state::Doc::drag_writes(&doc, &mut t);
+                t
+            }))
+        }).collect();
         for (f, e) in &fields {
             let f = *f;
             subs.push(cx.subscribe(e, move |this: &mut Self, _, ev: &FieldEvent, cx| match ev {
@@ -467,7 +475,8 @@ impl Render for ClipPanel {
         let many = self.group(cx).len();
         let sep = || div().flex_none().w(px(theme::LINE_W)).h(px(theme::H_CTL_XS)).bg(theme::c(theme::FILL_3));
         let slot = |s: &'static str, e: Entity<TextField>, w: f32| div().flex().flex_none().items_center().gap(theme::sp(1.))
-            .child(div().whitespace_nowrap().text_color(theme::c(theme::FG_3)).child(s.to_string())).child(boxed(e, w));
+            .child(div().whitespace_nowrap().text_color(theme::c(theme::FG_3)).child(s.to_string()))
+            .child(crate::targets::mark(div().id(s).w(px(w)).flex_none().child(e), &format!("Clip {s}"), "field"));
         // The clip's half (pick 9): Start and Length, then Warp's state, always in sight (a folded Warp hid it).
         let warp_btn = Push::new("clip-warp", "Warp").small().tone(if warp_on { Tone::Lit } else { Tone::Plain }).disabled(!has_audio)
             .on_click(on(&me, Box::new(move |p, c, cx| {

@@ -45,6 +45,12 @@ pub struct Tb {
     pub toast_away: bool,
     /// Position in minutes and seconds instead of bars (Keypad =, per person; web `st.clock`).
     pub clock_time: bool,
+    /// A value held by a press (a drag moves it, a click picks it) and the value picked for the arrows, with the focus
+    /// it takes them by (timeline_value_drag.rs).
+    pub vdrag: Option<super::timeline_value_drag::TbDrag>,
+    pub picked: Option<(Field, super::timeline_value_drag::Bit)>,
+    pub pick_focus: Option<gpui::FocusHandle>,
+    pub pick_sub: bool,
 }
 
 impl Default for Tb { fn default() -> Tb { Tb::load() } }
@@ -69,6 +75,10 @@ impl Tb {
             toast_over: false,
             toast_away: false,
             clock_time: crate::prefs::get("clock").and_then(|v| v.as_str().map(|c| c == "time")).unwrap_or(false),
+            vdrag: None,
+            picked: None,
+            pick_focus: None,
+            pick_sub: false,
         }
     }
 }
@@ -232,7 +242,7 @@ impl Timeline {
 
     fn map(&self, cx: &gpui::App) -> Option<project::tempo::TempoMap> { self.doc.as_ref()?.read(cx).song.tempo.clone() }
     /// The words each display shows.
-    fn tb_text(&self, f: Field, cx: &gpui::App) -> String {
+    pub(super) fn tb_text(&self, f: Field, cx: &gpui::App) -> String {
         let Some(m) = self.map(cx) else { return String::new() };
         match f {
             Field::Position if self.tb.clock_time => {
@@ -240,7 +250,8 @@ impl Timeline {
                 timefmt::time(timefmt::secs(&m, rate, self.position() * PPQ))
             }
             Field::Position => timefmt::pos(&m, self.position() * PPQ),
-            Field::Bpm => format!("{} BPM", crate::tempo_track::fmt_bpm(m.bpm_at(self.position() * PPQ))),
+            // With its hundredths, as Live's (a press on them drags by 0.01).
+            Field::Bpm => format!("{:.2} BPM", m.bpm_at(self.position() * PPQ)),
             Field::Sig => { let (n, d) = m.sig_at(self.position() * PPQ); format!("{n}/{d}") }
             // No loop yet: the old app's fields read 1.1.1 and four bars.
             Field::LoopStart => timefmt::pos(&m, if self.looped.has() { self.looped.s * PPQ } else { 0.0 }),
@@ -380,11 +391,11 @@ impl Timeline {
             let dot = || gpui::div().flex_none().text_size(px(theme::T_XS)).text_color(theme::c(theme::FG_2)).child("·");
             centre = centre.child(
                 gpui::div().id("lcd").flex_none().flex().items_center().gap(theme::sp(1.5)).h(px(theme::H_CTL_SM)).px(theme::sp(2.)).rounded(px(theme::R2)).bg(theme::c(theme::FILL_2))
-                    .child(self.lcd_field(Field::Position, if fold < 6 { 40.0 } else { 34.0 }, theme::T_XS, "Position: double-click to type a bar or a time and go there · bars.beats.sixteenths (Option+G)", cx))
+                    .child(self.lcd_field(Field::Position, if fold < 6 { 40.0 } else { 34.0 }, theme::T_XS, "Position: drag or double-click to type a bar or a time and go there · bars.beats.sixteenths (Option+G)", cx))
                     .child(dot())
-                    .child(self.lcd_field(Field::Bpm, 18.0, theme::T_XS, "Tempo in BPM: double-click to type it", cx))
+                    .child(self.lcd_field(Field::Bpm, 18.0, theme::T_XS, "Tempo in BPM: drag or double-click to type (the hundredths drag alone; Shift for fine)", cx))
                     .child(dot())
-                    .child(self.lcd_field(Field::Sig, 18.0, theme::T_XS, "Time signature: double-click to type, as 7/8", cx)),
+                    .child(self.lcd_field(Field::Sig, 26.0, theme::T_XS, "Time signature: drag or double-click to type, as 7/8 (beats and unit drag apart)", cx)),
             );
             // The loop is the arrangement's: the Session View hides it but keeps its room, so the position doesn't jump on Tab.
             let mut lp = icon::seg("loop"); // in both views, as Live (Leo 2026-12-04)
@@ -403,6 +414,27 @@ impl Timeline {
             }
         }
 
+        // A picked value (a single click on it) takes the arrows here: ↑/↓ step it, Shift bigger, Esc gives them back;
+        // an arrow held is one Undo step (Doc::hold_keys).
+        if let Some(h) = self.tb.pick_focus.clone() {
+            use crate::kit::value::{PickDone, PickDown, PickDownBig, PickUp, PickUpBig};
+            centre = centre.track_focus(&h)
+                .when(self.tb.picked.is_some(), |d| d.key_context("ValuePick"))
+                .on_action(cx.listener(|this, _: &PickUp, _, cx| this.tb_pick_step(1, false, cx)))
+                .on_action(cx.listener(|this, _: &PickDown, _, cx| this.tb_pick_step(-1, false, cx)))
+                .on_action(cx.listener(|this, _: &PickUpBig, _, cx| this.tb_pick_step(1, true, cx)))
+                .on_action(cx.listener(|this, _: &PickDownBig, _, cx| this.tb_pick_step(-1, true, cx)))
+                .on_action(cx.listener(|this, _: &PickDone, window, cx| this.tb_pick_done(window, cx)));
+            centre = crate::panels::state::held_steps(centre, self.doc.as_ref().map(|d| d.downgrade()));
+        }
+        // A held value follows the pointer anywhere in the window and ends on a let-go anywhere.
+        let follow = self.tb.vdrag.is_some().then(|| {
+            let (m, u) = (cx.entity().downgrade(), cx.entity().downgrade());
+            kit::value::follow(
+                move |x, y, shift, _, cx| { m.update(cx, |t, cx| t.tb_drag_move(x, y, shift, cx)).ok(); },
+                move |window, cx| { u.update(cx, |t, cx| t.tb_drag_up(window, cx)).ok(); },
+            )
+        });
         // Snap, Nudge (or Launch Quantize) start the right side (Leo 2026-12-04, toolbar option 3, Logic's order).
         let mut edit = gpui::div().flex_none().flex().items_center().gap(gap);
         if has_doc && session { // Session View always offers Launch Quantize (web toolbar)
@@ -504,41 +536,88 @@ impl Timeline {
             .child(left)
             .child(centre)
             .child(right)
+            .children(follow)
             .into_any_element()
     }
 
     /// A loop field in the loop's segment (web LoopField): 50 px, Small Medium, grey while the loop is off.
     fn loop_field(&self, f: Field, cx: &mut Context<Self>) -> AnyElement {
-        let (idx, words) = if f == Field::LoopStart { (3usize, "Loop Start: where the loop begins, in bars.beats.sixteenths. Double-click to type. Set Loop Start I · Set Loop End O") }
-            else { (4, "Loop Length: how long the loop is, in bars.beats.sixteenths. Double-click to type. Set Loop Start I · Set Loop End O") };
+        let (idx, words) = if f == Field::LoopStart { (3usize, "Loop Start: where the loop begins, in bars.beats.sixteenths. Drag or double-click to type (Shift for fine). Set Loop Start I · Set Loop End O") }
+            else { (4, "Loop Length: how long the loop is, in bars.beats.sixteenths. Drag or double-click to type (Shift for fine). Set Loop Start I · Set Loop End O") };
         if let Some((_, field)) = self.tb.edit.as_ref().filter(|(o, _)| *o == f) { return div_w(50.0).child(field.clone()).into_any_element(); }
         let text = self.tb_text(f, cx);
         info::tip(
             gpui::div().id(("tb-field", idx)).debug_selector(move || format!("tb-field-{idx}")).flex_none().flex().items_center().justify_center().w(px(50.)).h(px(icon::SEG_IN)).rounded(px(theme::R1)) // ds-ok: the web loop field is 50 px
-                .text_size(px(theme::T_XS)).whitespace_nowrap().cursor_text()
-                .text_color(theme::c(if self.looped.on { theme::FG } else { theme::FG_2 })).child(text)
+                .text_size(px(theme::T_XS)).whitespace_nowrap().cursor(gpui::CursorStyle::ResizeUpDown)
+                .text_color(theme::c(if self.looped.on { theme::FG } else { theme::FG_2 }))
+                .children(self.tb_parts(f, &text, cx))
                 .on_click(cx.listener(move |this, ev: &gpui::ClickEvent, window, cx| if kit::types_on_click(ev) { this.tb_open(f, window, cx) })),
             words,
         ).into_any_element()
     }
 
-    /// A display in the LCD box: transparent on the page's black, Medium, double-click to type (`kit::types_on`).
+    /// A display in the LCD box: transparent on the page's black, Medium; its parts drag and a double-click types
+    /// (`kit::types_on`).
     fn lcd_field(&self, f: Field, w: f32, size: f32, words: &'static str, cx: &mut Context<Self>) -> AnyElement {
         let idx: usize = match f { Field::Position => 0, Field::Bpm => 1, _ => 2 };
         if let Some((_, field)) = self.tb.edit.as_ref().filter(|(o, _)| *o == f) { return div_w(w).child(field.clone()).into_any_element(); }
         let text = self.tb_text(f, cx);
         let text = if f == Field::Bpm { text.trim_end_matches(" BPM").to_string() } else { text };
         let d = gpui::div().id(("tb-field", idx)).debug_selector(move || format!("tb-field-{idx}")).flex_none().flex().items_center().min_w(px(w)).h_full()
-            .text_size(px(size)).whitespace_nowrap().cursor_text()
-            // The signature as "4 / 4", the slash in the secondary grey (web ToolbarSig).
-            .map(|d| match (f, text.split_once('/')) {
-                (Field::Sig, Some((n, den))) => d.child(n.to_string())
-                    .child(gpui::div().text_color(theme::c(theme::FG_2)).child("/")).child(den.to_string()),
-                _ => d.child(text),
-            })
+            .text_size(px(size)).whitespace_nowrap().cursor(gpui::CursorStyle::ResizeUpDown)
+            .children(self.tb_parts(f, &text, cx))
             .on_click(cx.listener(move |this, ev: &gpui::ClickEvent, window, cx| if kit::types_on_click(ev) { this.tb_open(f, window, cx) }));
         let d = d.justify_center();
         info::tip(d, words).into_any_element()
+    }
+
+    /// A value's words in the parts a press drags alone (`Bit`), each a target by name ("Tempo", "Tempo hundredths",
+    /// "Position bar"…): a dot goes with the part after it, the signature's slash in the secondary grey. The picked
+    /// part has the accent ring.
+    fn tb_parts(&self, f: Field, text: &str, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        use super::timeline_value_drag::Bit;
+        use editor_core::value_drag::Part;
+        let name = match f { Field::Position => "Position", Field::Bpm => "Tempo", Field::Sig => "Signature", Field::LoopStart => "Loop Start", Field::LoopLen => "Loop Length" };
+        let mut parts: Vec<(String, Bit, String)> = vec![];
+        match f {
+            Field::Bpm => {
+                let (w, d) = text.split_once('.').map_or((text.to_string(), String::new()), |(a, b)| (a.to_string(), format!(".{b}")));
+                parts.push((w, Bit::Whole, name.into()));
+                if !d.is_empty() { parts.push((d, Bit::Decimals, format!("{name} hundredths"))); }
+            }
+            Field::Sig => {
+                let (n, d) = text.split_once('/').unwrap_or((text, ""));
+                parts.push((n.into(), Bit::Num, format!("{name} beats")));
+                parts.push(("/".into(), Bit::Den, String::new()));
+                parts.push((d.into(), Bit::Den, format!("{name} unit")));
+            }
+            Field::Position if self.tb.clock_time => parts.push((text.into(), Bit::Part(Part::Beat), name.into())),
+            _ => {
+                for (i, p) in text.split('.').enumerate() {
+                    let (part, what) = match i { 0 => (Part::Bar, "bar"), 1 => (Part::Beat, "beat"), _ => (Part::Sixteenth, "sixteenth") };
+                    parts.push((if i == 0 { p.to_string() } else { format!(".{p}") }, Bit::Part(part), format!("{name} {what}")));
+                }
+            }
+        }
+        let fi = match f { Field::Position => 0usize, Field::Bpm => 1, Field::Sig => 2, Field::LoopStart => 3, Field::LoopLen => 4 };
+        let n = parts.len();
+        parts.into_iter().enumerate().map(|(i, (t, bit, label))| {
+            let picked = self.tb.picked == Some((f, bit)) && !label.is_empty();
+            let slash = label.is_empty();
+            // The outer parts take the field's spare width, so a one-digit bar or beat count is still a press's size.
+            let el = gpui::div().id(("tb-part", fi * 8 + i)).rounded(px(theme::R1))
+                .map(|d| if n > 1 && i == 0 { d.flex_1().flex().justify_end() } else if n > 1 && i + 1 == n { d.flex_1().flex().justify_start() } else { d.flex_none() })
+                .when(slash, |d| d.text_color(theme::c(theme::FG_2)))
+                .when(picked, |d| d.shadow(kit::focus::ring()))
+                .child(t)
+                .on_mouse_down(gpui::MouseButton::Left, cx.listener(move |this, ev: &gpui::MouseDownEvent, window, cx| {
+                    // A second click types (the field's own click), Option is the reset's: neither holds the value.
+                    if ev.click_count >= 2 || ev.modifiers.alt { return; }
+                    window.prevent_default(); // the title bar under it doesn't move the window
+                    this.tb_press(f, bit, f32::from(ev.position.x), f32::from(ev.position.y), cx);
+                }));
+            if slash { el.into_any_element() } else { crate::targets::mark(el, &label, "control").into_any_element() }
+        }).collect()
     }
 
     /// The picture's timecode at the playhead (web ToolbarTimecode).

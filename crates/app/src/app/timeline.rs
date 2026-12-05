@@ -91,6 +91,9 @@ pub(super) use timeline_notes::NotesOv;
 // The toolbar's Snap, grid, Nudge, typed displays and the navigation keys.
 #[path = "timeline_toolbar.rs"]
 mod timeline_toolbar;
+// Values dragged and stepped in the toolbar (Live's).
+#[path = "timeline_value_drag.rs"]
+mod timeline_value_drag;
 // The overview above the ruler.
 #[path = "timeline_overview.rs"]
 mod timeline_overview;
@@ -704,6 +707,7 @@ impl Timeline {
         // never opens the box, which took the keys and Cmd+Z after it (monkey 2026-12-04).
         if !k.moved && crate::mixer::values::knob_still(x - k.x0, y - k.y0) { return; }
         k.moved = true;
+        crate::kit::value::scrub_pointer(true);  // values drag as in Live: the pointer hides, back where it was after
         let k = k.clone();
         let v = crate::mixer::values::scrub(k.pan, k.v0, (k.y0 - y) as f64, fine);
         let key = Self::knob_key(&k);
@@ -717,6 +721,7 @@ impl Timeline {
     /// a single click does nothing.
     fn knob_up(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let (Some(k), Some(doc)) = (self.knob.take(), self.doc.clone()) else { return };
+        crate::kit::value::scrub_pointer(false);
         if !k.moved { if k.types { self.type_box(&k.id, k.pan, window, cx); } return; }
         let key = Self::knob_key(&k);
         let v = self.mix.read(cx).live.get(&key).copied();

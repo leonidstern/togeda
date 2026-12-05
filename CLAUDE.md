@@ -242,6 +242,12 @@ follow, add one line here in the same PR.
 
 ## UI rules (Leo's taste)
 
+- **Values drag as in Live** (Leo 2026-12-05, "recs" on the number drag options 1-5): a vertical drag on a value
+  changes it, up more, Shift fine, the part under the press alone (BPM or hundredths, signature beats or unit, bar,
+  beat or sixteenth); the pointer hides and comes back where the press was; one Undo step a drag; double-click
+  types, Option-click resets; the wheel changes nothing. A single click picks it (ring), ↑/↓ step it until Esc, a
+  click elsewhere or focus loss. `kit::value` (ValueDrag, follow, ValuePick), `editor_core::value_drag` for the math;
+  number fields get it from TextField (`Doc::drag_writes` for ones that write on Enter).
 - **Design system** (Leo 2026-12-01, "create ds rules and system to stay in it"): the rules are
   docs/dev/design-system.md, for the web app and the native GPUI editor alike. Tokens only (theme.css on the web,
   `crates/app/src/kit/theme.rs` in GPUI, one for one), controls only from the kits, nothing raw in a screen.

@@ -270,7 +270,9 @@ impl RollView {
     pub fn new(doc: Entity<Doc>, cx: &mut Context<Self>) -> RollView {
         cx.subscribe(&doc, |_, _, _: &DocEvent, cx| cx.notify()).detach();
         cx.observe(&doc, |_, _, cx| cx.notify()).detach();
-        let fields: Vec<(Field, Entity<TextField>)> = FIELDS.iter().map(|f| (*f, cx.new(|cx| TextField::number(cx).light().sm()))).collect();
+        // Dragged, a field writes each step, one Undo step a drag (values drag as in Live, Leo 2026-12-05).
+        let num = |cx: &mut Context<Self>| cx.new(|cx| { let mut t = TextField::number(cx).light().sm(); crate::panels::state::Doc::drag_writes(&doc, &mut t); t });
+        let fields: Vec<(Field, Entity<TextField>)> = FIELDS.iter().map(|f| (*f, num(cx))).collect();
         for (f, e) in &fields {
             let f = *f;
             cx.subscribe(e, move |this: &mut RollView, _, ev: &FieldEvent, cx| {
@@ -278,7 +280,7 @@ impl RollView {
                 cx.notify();
             }).detach();
         }
-        let cfields: Vec<(CF, Entity<TextField>)> = CF_ALL.iter().map(|f| (*f, cx.new(|cx| TextField::number(cx).light().sm()))).collect();
+        let cfields: Vec<(CF, Entity<TextField>)> = CF_ALL.iter().map(|f| (*f, num(cx))).collect();
         for (f, e) in &cfields {
             let f = *f;
             cx.subscribe(e, move |this: &mut RollView, _, ev: &FieldEvent, cx| {
@@ -287,7 +289,7 @@ impl RollView {
                 cx.notify();
             }).detach();
         }
-        let lane_field = cx.new(|cx| TextField::number(cx).light().sm());
+        let lane_field = num(cx);
         cx.subscribe(&lane_field, |this: &mut RollView, _, ev: &FieldEvent, cx| {
             if let FieldEvent::Submit(t) = ev { this.lane_typed(t, cx); }
             cx.notify();
@@ -842,6 +844,7 @@ impl RollView {
                 self.drag = Some(Drag::CcPoint { lane, i, k, x0, y0, moved: true });
             }
             Drag::Field { f, y0 } => {
+                if (y - y0).abs() >= 3.0 { crate::kit::value::scrub_pointer(true); }  // as in Live: hidden while it drags
                 let picked = self.selected_notes(&d);
                 if let Some((_, out)) = inspect::moved(f, &picked, inspect::drag_by(f, y - y0)) {
                     self.info = inspect::shown(f, &out, self.bars(&d, cx)).0;
@@ -882,6 +885,7 @@ impl RollView {
         self.set_cursor(after, cx);
         let Some(drag) = self.drag.take() else { return };
         crate::info::drag(cx, "");
+        if matches!(drag, Drag::Field { .. }) { crate::kit::value::scrub_pointer(false); }
         let draft = std::mem::take(&mut self.draft);
         match drag {
             Drag::Notes { part, moved: true, copy, .. } => {

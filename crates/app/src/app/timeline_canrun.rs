@@ -24,6 +24,7 @@ impl Timeline {
         if let Some(d) = self.loop_drag.take() { self.set_loop(d.loop0, false, cx); }
         if let Some(d) = self.ov_drag.take() { self.set_view(d.view0.0, d.view0.1); }
         if let Some(k) = self.knob.take().filter(|k| k.moved) {
+            crate::kit::value::scrub_pointer(false);
             let key = Self::knob_key(&k);
             if let Some(doc) = self.doc.clone() {
                 let song = doc.read(cx).song.clone();

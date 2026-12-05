@@ -1,5 +1,6 @@
 //! A value readout (roll pick 2, the card system's C2/C3/C5): a dim label and the value in white tabular digits in a
-//! near-black box, never blue. Read-only: where a value can be typed or dragged, the control around it does that.
+//! near-black box, never blue; and the one rule for values that are typed, dragged and stepped (`types_on`,
+//! `ValueDrag`).
 use super::theme;
 use gpui::{div, prelude::*, px, Div, SharedString};
 
@@ -46,6 +47,106 @@ impl ValuePress {
 
 /// The press from its click count and Option.
 pub fn value_press(click_count: usize, alt: bool) -> ValuePress { ValuePress::of(types_on(click_count), alt) }
+
+/// Values drag as in Live (Leo 2026-12-05, "recs" on the number drag options 1-5): a press on a value and a drag up
+/// makes it more, down less, Shift for fine (`editor_core::value_drag` has the steps); the scroll wheel never changes
+/// one. The pointer hides from the first move and comes back where the press was when it lets go. A double-click still
+/// types (`types_on`) and Option-click still resets (`value_press`). A single click picks the value: an accent ring,
+/// and ↑/↓ step it until Esc, a click elsewhere or the focus going (`ValuePick`). Every value that drags keeps its
+/// press in one of these: the toolbar's tempo, signature, position and loop fields, Clip View's and the sheets'
+/// number fields; the header's volume and pan boxes and the roll's fields scrub the same way with their own steps.
+#[derive(Clone, Debug, Default)]
+pub struct ValueDrag {
+    /// Where the press was.
+    pub x0: f32,
+    pub y0: f32,
+    /// It has moved past a click (3 points any way).
+    pub moved: bool,
+    hidden: bool,
+}
+
+impl ValueDrag {
+    /// A press at (`x`, `y`), in any one frame the moves come in.
+    pub fn press(x: f32, y: f32) -> ValueDrag { ValueDrag { x0: x, y0: y, moved: false, hidden: false } }
+    /// Points up from the press (negative down) once it is a drag; None while it is still a click. The first move
+    /// past a click hides the pointer.
+    pub fn up(&mut self, x: f32, y: f32) -> Option<f32> {
+        if !self.moved && (x - self.x0).abs() < 3.0 && (y - self.y0).abs() < 3.0 { return None; }
+        self.moved = true;
+        if !self.hidden { self.hidden = true; pointer_hide(); }
+        Some(self.y0 - y)
+    }
+    /// It let go: the pointer shows again where the press was.
+    pub fn end(&mut self) {
+        if std::mem::take(&mut self.hidden) { pointer_show(); }
+    }
+}
+
+gpui::actions!(togeda_value, [PickUp, PickDown, PickUpBig, PickDownBig, PickDone]);
+
+/// The keys of a picked value (a single click on it, `ValueDrag`'s rule): ↑/↓ step it, Shift a bigger step, Esc gives
+/// the arrows back. Deeper than the timeline's own (its ↑/↓ pick tracks), so they win while a value is picked.
+pub fn bind_keys(cx: &mut gpui::App) {
+    use gpui::KeyBinding;
+    cx.bind_keys([
+        KeyBinding::new("up", PickUp, Some("ValuePick")),
+        KeyBinding::new("down", PickDown, Some("ValuePick")),
+        KeyBinding::new("shift-up", PickUpBig, Some("ValuePick")),
+        KeyBinding::new("shift-down", PickDownBig, Some("ValuePick")),
+        KeyBinding::new("escape", PickDone, Some("ValuePick")),
+    ]);
+}
+
+/// While a value is held, the pointer anywhere in the window drags it (a move over another view still counts) and a
+/// let-go anywhere ends it: `moved(x, y, shift)` on each move with the button down (no one else gets the move),
+/// `up()` once. Paints nothing.
+pub fn follow(
+    moved: impl Fn(f32, f32, bool, &mut gpui::Window, &mut gpui::App) + 'static,
+    up: impl Fn(&mut gpui::Window, &mut gpui::App) + 'static,
+) -> gpui::AnyElement {
+    let moved = std::rc::Rc::new(moved);
+    let up = std::rc::Rc::new(up);
+    gpui::canvas(|_, _, _| (), move |_, _, window, _| {
+        let m = moved.clone();
+        window.on_mouse_event(move |ev: &gpui::MouseMoveEvent, phase, window, cx| {
+            if phase != gpui::DispatchPhase::Capture || ev.pressed_button != Some(gpui::MouseButton::Left) { return; }
+            m(f32::from(ev.position.x), f32::from(ev.position.y), ev.modifiers.shift, window, cx);
+            // The move is the value's: nothing under the pointer takes it too (a title bar would move the window).
+            cx.stop_propagation();
+        });
+        let u = up.clone();
+        window.on_mouse_event(move |ev: &gpui::MouseUpEvent, phase, window, cx| {
+            if phase != gpui::DispatchPhase::Capture || ev.button != gpui::MouseButton::Left { return; }
+            u(window, cx);
+        });
+    }).absolute().size_0().into_any_element()
+}
+
+/// The person's real pointer may be hidden and moved: only the app says so at start (never shots or tests, which run
+/// on the same Mac).
+static REAL_POINTER: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+pub fn use_real_pointer() { REAL_POINTER.store(true, std::sync::atomic::Ordering::Relaxed); }
+thread_local! {
+    /// Whether a value drag holds the pointer hidden (what tests and shots check, the real one untouched).
+    static HIDDEN: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+/// Whether a value drag has the pointer hidden now.
+pub fn pointer_hidden() -> bool { HIDDEN.with(|h| h.get()) }
+/// A scrub that keeps its own press (the header's volume and pan boxes, the roll's field names): `true` once it is a
+/// drag hides the pointer, `false` as it ends shows it again where the press was. Either again does nothing.
+pub fn scrub_pointer(on: bool) {
+    if on && !pointer_hidden() { pointer_hide() } else if !on && pointer_hidden() { pointer_show() }
+}
+fn pointer_hide() {
+    HIDDEN.with(|h| h.set(true));
+    #[cfg(feature = "native")]
+    if REAL_POINTER.load(std::sync::atomic::Ordering::Relaxed) { macshell::mac::pointer_hide(); }
+}
+fn pointer_show() {
+    HIDDEN.with(|h| h.set(false));
+    #[cfg(feature = "native")]
+    if REAL_POINTER.load(std::sync::atomic::Ordering::Relaxed) { macshell::mac::pointer_show(); }
+}
 
 #[cfg(test)]
 mod tests {

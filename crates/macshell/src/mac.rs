@@ -521,3 +521,57 @@ pub fn last_key_code() -> Option<u16> {
     #[allow(unreachable_code)]
     None
 }
+
+/// The pointer while a value drags (Live; Leo 2026-12-05, value drags option 4): hidden from the press's first move,
+/// and back where it was then when it lets go. CoreGraphics, no Swift.
+#[cfg(target_os = "macos")]
+mod pointer_sys {
+    #[repr(C)]
+    #[derive(Clone, Copy)]
+    pub struct CGPoint { pub x: f64, pub y: f64 }
+    #[link(name = "CoreGraphics", kind = "framework")]
+    extern "C" {
+        pub fn CGMainDisplayID() -> u32;
+        pub fn CGDisplayHideCursor(display: u32) -> i32;
+        pub fn CGDisplayShowCursor(display: u32) -> i32;
+        pub fn CGWarpMouseCursorPosition(p: CGPoint) -> i32;
+        pub fn CGAssociateMouseAndMouseCursorPosition(connected: i32) -> i32;
+        pub fn CGEventCreate(source: *const std::ffi::c_void) -> *const std::ffi::c_void;
+        pub fn CGEventGetLocation(event: *const std::ffi::c_void) -> CGPoint;
+    }
+    #[link(name = "CoreFoundation", kind = "framework")]
+    extern "C" {
+        pub fn CFRelease(cf: *const std::ffi::c_void);
+    }
+}
+
+/// Where the pointer was when it was hidden (global points), to put it back.
+#[cfg(target_os = "macos")]
+static POINTER_AT: std::sync::Mutex<Option<(f64, f64)>> = std::sync::Mutex::new(None);
+
+/// Hides the pointer and keeps where it is (once per `pointer_show`).
+pub fn pointer_hide() {
+    #[cfg(target_os = "macos")]
+    unsafe {
+        let e = pointer_sys::CGEventCreate(std::ptr::null());
+        if !e.is_null() {
+            let p = pointer_sys::CGEventGetLocation(e);
+            pointer_sys::CFRelease(e);
+            *POINTER_AT.lock().unwrap_or_else(|e| e.into_inner()) = Some((p.x, p.y));
+        }
+        pointer_sys::CGDisplayHideCursor(pointer_sys::CGMainDisplayID());
+    }
+}
+
+/// Puts the pointer back where `pointer_hide` found it and shows it. A warp holds the mouse still for a moment unless
+/// it is joined to the pointer again at once.
+pub fn pointer_show() {
+    #[cfg(target_os = "macos")]
+    unsafe {
+        if let Some((x, y)) = POINTER_AT.lock().unwrap_or_else(|e| e.into_inner()).take() {
+            pointer_sys::CGWarpMouseCursorPosition(pointer_sys::CGPoint { x, y });
+            pointer_sys::CGAssociateMouseAndMouseCursorPosition(1);
+        }
+        pointer_sys::CGDisplayShowCursor(pointer_sys::CGMainDisplayID());
+    }
+}

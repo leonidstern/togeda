@@ -1,0 +1,169 @@
+//! Values drag as in Live (Leo 2026-12-05, "recs" on the number drag options 1-5): a press on a value and a drag up
+//! makes it more, down less, Shift for fine; a single click picks the value and ↑/↓ step it. This is the arithmetic:
+//! how far a drag has gone in steps, and what a step does to a tempo, a signature and a bars.beats.sixteenths value
+//! (the part under the press moves alone). The kit (`kit::value`) keeps the press and hides the pointer.
+
+/// Points of drag for one step (Live: a value moves about one step every few points).
+pub const PX_PER_STEP: f32 = 4.0;
+
+/// Whole steps a drag `dy_up` points up has made (negative down). Shift is fine: ten times the travel for each step of
+/// a by-part value, a tenth of the step for a number (`number_after`).
+pub fn steps(dy_up: f32, fine: bool) -> i64 {
+    let per = if fine { PX_PER_STEP * 10.0 } else { PX_PER_STEP };
+    (dy_up / per).trunc() as i64
+}
+
+/// A number's value after a drag of `dy_up` points from `v0`: `step` per step, a tenth of it with Shift, kept in
+/// `lo..=hi`, its own hundredths kept (130.02 + 1 is 131.02) and no 120.00000001.
+pub fn number_after(v0: f64, dy_up: f32, fine: bool, step: f64, lo: f64, hi: f64) -> f64 {
+    let (n, unit) = if fine { ((dy_up / PX_PER_STEP).trunc() as f64, step / 10.0) } else { (steps(dy_up, false) as f64, step) };
+    round_to(v0 + n * unit, unit.min(0.01)).clamp(lo, hi)
+}
+
+/// A number stepped by `n` keys (↑ +1, ↓ −1): `step` each, `big` each with Shift.
+pub fn number_stepped(v0: f64, n: i64, shift: bool, step: f64, big: f64, lo: f64, hi: f64) -> f64 {
+    let unit = if shift { big } else { step };
+    round_to(v0 + n as f64 * unit, step.min(unit).min(0.01)).clamp(lo, hi)
+}
+
+fn round_to(v: f64, unit: f64) -> f64 {
+    if unit <= 0.0 { return v; }
+    let places = (-unit.log10()).ceil().max(0.0) as i32;
+    let m = 10f64.powi(places);
+    (v * m).round() / m
+}
+
+/// A tempo's step: a whole BPM, or 0.01 when the press was on its decimals.
+pub fn tempo_step(on_decimals: bool) -> f64 { if on_decimals { 0.01 } else { 1.0 } }
+
+/// The signature's numerator after `n` steps: 1 to 32.
+pub fn sig_num_after(n0: u32, n: i64) -> u32 { (n0 as i64 + n).clamp(1, 32) as u32 }
+
+/// The denominators a signature goes through, in order.
+pub const DENOMS: [u32; 5] = [1, 2, 4, 8, 16];
+
+/// The denominator after `n` steps through `DENOMS` (one it isn't among starts from the nearest below).
+pub fn sig_den_after(d0: u32, n: i64) -> u32 {
+    let i = DENOMS.iter().rposition(|d| *d <= d0).unwrap_or(0) as i64;
+    DENOMS[(i + n).clamp(0, DENOMS.len() as i64 - 1) as usize]
+}
+
+/// A part of bars.beats.sixteenths.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Part { Bar, Beat, Sixteenth }
+
+impl Part {
+    /// The part at character `i` of a bars.beats.sixteenths text ("17.2.3"): before the first dot the bar, then the
+    /// beat, then the sixteenth (a dot belongs to the part after it).
+    pub fn at(text: &str, i: usize) -> Part {
+        match text.chars().take(i + 1).filter(|c| *c == '.').count() { 0 => Part::Bar, 1 => Part::Beat, _ => Part::Sixteenth }
+    }
+    /// Its length in ticks where a bar is `bar` ticks and a beat `beat` (a sixteenth is a quarter of the beat).
+    pub fn ticks(self, bar: f64, beat: f64) -> f64 {
+        match self { Part::Bar => bar, Part::Beat => beat, Part::Sixteenth => beat / 4.0 }
+    }
+}
+
+/// A bars.beats.sixteenths value (ticks) after `n` steps of `part`, at least `min` ticks.
+pub fn part_after(t0: f64, part: Part, n: i64, bar: f64, beat: f64, min: f64) -> f64 {
+    (t0 + n as f64 * part.ticks(bar, beat)).max(min)
+}
+
+/// What an arrow key steps on a by-part value: the picked part, a bar with Shift.
+pub fn arrow_part(picked: Part, shift: bool) -> Part { if shift { Part::Bar } else { picked } }
+
+/// A bars.beats.sixteenths text ("17.2.3") after `n` steps of the part at character `i` (the dot goes with the part
+/// after it), parts kept at 1 or more (0 or more for a length). No carry: the owner reads "1.5.1" in 4/4 as 2.1.1, as
+/// typing it does. None when the text isn't one.
+pub fn text_part_after(text: &str, i: usize, n: i64, length: bool) -> Option<String> {
+    let mut parts: Vec<i64> = text.trim().split('.').map(|p| p.parse::<i64>().ok()).collect::<Option<_>>()?;
+    if parts.len() != 3 { return None; }
+    let k = match Part::at(text.trim(), i) { Part::Bar => 0, Part::Beat => 1, Part::Sixteenth => 2 };
+    let min = if length { 0 } else { 1 };
+    parts[k] = (parts[k] + n).max(min);
+    Some(format!("{}.{}.{}", parts[0], parts[1], parts[2]))
+}
+
+/// A number's text ("-3.5 dB", "250") after a drag of `dy_up` points: a step of its last decimal place (Shift: a tenth
+/// of that, one more place), the words after it kept. None when it doesn't start with a number.
+pub fn text_number_after(text: &str, dy_up: f32, fine: bool) -> Option<String> {
+    let t = text.trim();
+    let end = t.char_indices().find(|&(j, c)| !(c.is_ascii_digit() || c == '.' || (j == 0 && (c == '-' || c == '+')))).map_or(t.len(), |(j, _)| j);
+    let (num, rest) = t.split_at(end);
+    let v0: f64 = num.parse().ok()?;
+    let places = num.split_once('.').map_or(0, |(_, d)| d.len());
+    let step = 10f64.powi(-(places as i32));
+    let v = number_after(v0, dy_up, fine, step, f64::MIN, f64::MAX);
+    let shown = if fine { places + 1 } else { places };
+    Some(format!("{v:.shown$}{rest}"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_fields_text_drags_by_the_part_under_the_press_or_by_its_last_place() {
+        assert_eq!(text_part_after("17.2.3", 0, 2, false).as_deref(), Some("19.2.3"));
+        assert_eq!(text_part_after("17.2.3", 3, -5, false).as_deref(), Some("17.1.3"), "a position's parts stay at 1 or more");
+        assert_eq!(text_part_after("4.0.0", 4, -1, true).as_deref(), Some("4.0.0"), "a length's at 0 or more");
+        assert_eq!(text_part_after("4.0.0", 5, 3, true).as_deref(), Some("4.0.3"));
+        assert_eq!(text_part_after("Bass", 0, 1, false), None);
+        assert_eq!(text_number_after("250", 8.0, false).as_deref(), Some("252"));
+        assert_eq!(text_number_after("-3.5 dB", -4.0, false).as_deref(), Some("-3.6 dB"));
+        assert_eq!(text_number_after("10", 4.0, true).as_deref(), Some("10.1"), "Shift: a tenth, one more place");
+        assert_eq!(text_number_after("Bass", 4.0, false), None);
+    }
+
+    #[test]
+    fn a_drag_counts_whole_steps_up_and_down_and_shift_takes_ten_times_the_travel() {
+        assert_eq!(steps(3.9, false), 0);
+        assert_eq!(steps(4.0, false), 1);
+        assert_eq!(steps(41.0, false), 10);
+        assert_eq!(steps(-8.5, false), -2);
+        assert_eq!(steps(39.0, true), 0);
+        assert_eq!(steps(40.0, true), 1);
+    }
+
+    #[test]
+    fn a_tempo_drags_by_whole_bpm_by_hundredths_on_its_decimals_and_by_tenths_with_shift() {
+        assert_eq!(number_after(120.0, 20.0, false, tempo_step(false), 20.0, 999.0), 125.0);
+        assert_eq!(number_after(120.0, -8.0, false, tempo_step(false), 20.0, 999.0), 118.0);
+        assert_eq!(number_after(120.0, 12.0, true, tempo_step(false), 20.0, 999.0), 120.3);
+        assert_eq!(number_after(120.5, 8.0, false, tempo_step(true), 20.0, 999.0), 120.52);
+        assert_eq!(number_after(21.0, -400.0, false, 1.0, 20.0, 999.0), 20.0, "kept in range");
+    }
+
+    #[test]
+    fn arrows_step_a_number_and_shift_takes_the_big_step() {
+        assert_eq!(number_stepped(120.0, 2, false, 1.0, 10.0, 20.0, 999.0), 122.0);
+        assert_eq!(number_stepped(120.0, -1, true, 1.0, 10.0, 20.0, 999.0), 110.0);
+    }
+
+    #[test]
+    fn a_signature_drags_its_numerator_and_its_denominator_through_powers_of_two() {
+        assert_eq!(sig_num_after(4, 3), 7);
+        assert_eq!(sig_num_after(2, -5), 1);
+        assert_eq!(sig_num_after(30, 5), 32);
+        assert_eq!(sig_den_after(4, 1), 8);
+        assert_eq!(sig_den_after(4, -2), 1);
+        assert_eq!(sig_den_after(16, 3), 16);
+        assert_eq!(sig_den_after(32, -1), 8, "an unlisted 32 starts from 16");
+    }
+
+    #[test]
+    fn the_part_under_the_press_moves_alone() {
+        assert_eq!(Part::at("17.2.3", 0), Part::Bar);
+        assert_eq!(Part::at("17.2.3", 1), Part::Bar);
+        assert_eq!(Part::at("17.2.3", 2), Part::Beat);
+        assert_eq!(Part::at("17.2.3", 3), Part::Beat);
+        assert_eq!(Part::at("17.2.3", 5), Part::Sixteenth);
+        let (bar, beat) = (3840.0, 960.0);
+        assert_eq!(part_after(0.0, Part::Bar, 2, bar, beat, 0.0), 7680.0);
+        assert_eq!(part_after(3840.0, Part::Beat, -1, bar, beat, 0.0), 2880.0);
+        assert_eq!(part_after(240.0, Part::Sixteenth, -3, bar, beat, 0.0), 0.0, "never before the start");
+        assert_eq!(part_after(960.0, Part::Sixteenth, -9, bar, beat, 240.0), 240.0, "a length stays a sixteenth");
+        assert_eq!(arrow_part(Part::Sixteenth, true), Part::Bar);
+        assert_eq!(arrow_part(Part::Beat, false), Part::Beat);
+    }
+}
