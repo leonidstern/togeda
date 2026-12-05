@@ -167,14 +167,25 @@ pub struct Menu {
 
 /// A drop-down menu's keyboard (Leo 2026-12-02 option 1 on drop-downs, the kit's own menu): the row the arrows are on,
 /// letters typed in the last second (type to select, as the Mac's pop-up buttons), and its focus.
-/// The row is kept by its words too (`hi_label`): an owner that builds the rows again each frame may put one ahead of
-/// it (Takes' greyed Comp row), and Return must still run the row that lit. `back`: who had the keys before it opened.
-struct Nav { hi: Option<usize>, hi_label: Option<SharedString>, typed: String, at: std::time::Instant, focus: gpui::FocusHandle, focused: bool, back: Option<gpui::FocusHandle> }
+/// The row is kept by its words too (`hi_label`: the words and which of the rows with those words, two takes may share a
+/// name): an owner that builds the rows again each frame may put one ahead of it (Takes' greyed Comp row), and Return
+/// must still run the row that lit. `back`: who had the keys before it opened.
+struct Nav { hi: Option<usize>, hi_label: Option<(SharedString, usize)>, typed: String, at: std::time::Instant, focus: gpui::FocusHandle, focused: bool, back: Option<gpui::FocusHandle> }
 impl Nav {
     fn set(&mut self, rows: &[(usize, SharedString, bool)], to: Option<usize>) {
         self.hi = to;
-        self.hi_label = to.and_then(|i| rows.iter().find(|r| r.0 == i)).map(|r| r.1.clone());
+        self.hi_label = to.and_then(|i| row_key(rows, i));
     }
+}
+
+/// Row `i` by its words and which of the rows with those words it is (0: the first).
+fn row_key(rows: &[(usize, SharedString, bool)], i: usize) -> Option<(SharedString, usize)> {
+    let label = &rows.iter().find(|r| r.0 == i)?.1;
+    Some((label.clone(), rows.iter().filter(|r| r.0 < i && &r.1 == label).count()))
+}
+/// The row a `row_key` names in `rows` now.
+fn row_at(rows: &[(usize, SharedString, bool)], key: &(SharedString, usize)) -> Option<usize> {
+    rows.iter().filter(|r| r.1 == key.0).nth(key.1).map(|r| r.0)
 }
 
 /// The row `typed` names: the first one that can run whose words start with it (any case), else None.
@@ -251,7 +262,7 @@ impl RenderOnce for Menu {
             let first = !n.read(cx).focused;
             n.update(cx, |n, _| match (first, n.hi_label.clone()) {
                 (true, _) => n.set(&rows, picked),
-                (false, Some(l)) => n.hi = rows.iter().find(|r| r.1 == l).map(|r| r.0),
+                (false, Some(k)) => n.hi = row_at(&rows, &k),
                 _ => {}
             });
             if first {
@@ -270,6 +281,7 @@ impl RenderOnce for Menu {
             }
         }
         let hi = nav.as_ref().and_then(|n| n.read(cx).hi);
+        let row_keys: Vec<Option<(SharedString, usize)>> = (0..self.items.len()).map(|i| row_key(&rows, i)).collect();
         let keyed = nav.clone().map(|n| {
             let f = n.read(cx).focus.clone();
             // Return (and Space before any typing) runs the row the keys are on and closes; a binding (focus.rs
@@ -397,7 +409,7 @@ impl RenderOnce for Menu {
                 MenuItem::Item { label, key, checked, disabled, act } => {
                     let close = close.clone();
                     let o = open.clone();
-                    let (nv, hl) = (nav.clone(), label.clone());
+                    let (nv, hl) = (nav.clone(), row_keys[i].clone());
                     let row_name = format!("menu-row-{label}");
                     div()
                         .id(i)
@@ -405,7 +417,7 @@ impl RenderOnce for Menu {
                         .on_hover(move |over, _, cx| if *over {
                             want_sub(&o, None, cx);
                             // The pointer's row is the keys' row too, so one row lights and Return runs it.
-                            if let Some(n) = nv.as_ref().filter(|_| !disabled) { n.update(cx, |n, cx| if n.hi != Some(i) { n.hi = Some(i); n.hi_label = Some(hl.clone()); cx.notify(); }); }
+                            if let Some(n) = nv.as_ref().filter(|_| !disabled) { n.update(cx, |n, cx| if n.hi != Some(i) { n.hi = Some(i); n.hi_label = hl.clone(); cx.notify(); }); }
                         })
                         .role(if checked { gpui::Role::MenuItemCheckBox } else { gpui::Role::MenuItem })
                         .aria_label(label.clone())
