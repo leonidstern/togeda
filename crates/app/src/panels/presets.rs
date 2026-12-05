@@ -363,7 +363,7 @@ impl DevicePanel {
                     .aria_label(SharedString::from(if mapping.is_some() { format!("Macro {}: {name}, map knobs to it", n + 1) } else { format!("Macro {}: {name}, what it turns; double-click renames", n + 1) }))
                     .w_full().min_h(theme::sp(5.)).px(theme::sp(1.)).py(theme::sp(0.5)).rounded(px(theme::R1)).text_size(px(theme::T_XS)).line_height(px(crate::kit::theme::TS_LABEL.lead)).text_center()
                     .bg(theme::c(if picked { theme::ACCENT } else if m.maps.is_empty() { theme::FILL_2 } else { theme::FILL_3 }))
-                    .text_color(theme::c(if picked { theme::WHITE } else if m.maps.is_empty() { theme::FG_3 } else { theme::FG }))
+                    .text_color(theme::c(if picked { theme::ON_ACCENT } else if m.maps.is_empty() { theme::FG_3 } else { theme::FG }))
                     .on_mouse_down(MouseButton::Left, move |ev: &MouseDownEvent, window, cx| {
                         cx.stop_propagation();
                         let at = (f32::from(ev.position.x), f32::from(ev.position.y));
