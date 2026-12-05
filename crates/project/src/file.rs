@@ -115,11 +115,30 @@ pub fn write_parts(path: &Path, parts: &Parts, at: f64) -> Result<()> { write_pa
 /// `write_parts`, naming in `togeda.json` the plug-in settings kept outside the file (`shared`: a backup's, in its
 /// project's plug-in store, `backup::store_for`); `read_parts` brings them back from there.
 pub fn write_parts_with(path: &Path, parts: &Parts, at: f64, shared: &[String]) -> Result<()> {
+    write_parts_packed(path, parts, at, shared, Pack::File)
+}
+
+/// How hard a write compresses.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Pack {
+    /// A project file or a backup: deflate level 3.
+    File,
+    /// The hidden copy of unsaved edits, written after every edit: stored, not deflated (real-use profile rec 10, Leo
+    /// 2026-12-05). o11 Spot: 8 ms instead of 23 ms a write, 7.5 MB instead of 0.8 MB. Level 1 saved only 4 ms. Nobody
+    /// keeps it: Save writes the real file compressed.
+    Working,
+}
+
+/// `write_parts_with` at a chosen compression.
+pub fn write_parts_packed(path: &Path, parts: &Parts, at: f64, shared: &[String], pack: Pack) -> Result<()> {
     use std::io::Write;
     let mut z = zip::ZipWriter::new(File::create(path)?);
     // Compressed (lean folders rec 4, Leo 2026-12-03): plug-in settings are mostly text, so a file and each of its
     // backups shrink about 8 times (12 MB to 1.6 MB measured). Level 3 keeps a save quick; every reader inflates.
-    let opts = zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Deflated).compression_level(Some(3));
+    let opts = match pack {
+        Pack::File => zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Deflated).compression_level(Some(3)),
+        Pack::Working => zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Stored),
+    };
     let mut info = serde_json::Map::new();
     info.insert("format".into(), FORMAT.into());
     info.insert("project".into(), parts.project.clone().map_or(Value::Null, Value::from));
