@@ -79,15 +79,28 @@ std::shared_ptr<Slot> slotOf(Odd::Kind k, const std::string& name) {
 class Synth final : public Plugin {
 public:
     std::atomic<int> cc120{0}, cc123{0}, sustainOff{0}, resets{0}, notes{0}, pitchSum{0}, offs{0};
+    std::atomic<int> sustainOn{0};                                    // pedal downs
+    std::atomic<int> offsLow[16] = {}, cc123At[16] = {}, sustainOffAt[16] = {};  // by channel: offs of the lowest key, All Notes Off, Sustain off
+    std::atomic<int> onsTop[16] = {}, cutTop[16] = {};  // by channel: note ons of the top key (127), and its offs after a second on
     bool instrument() const override { return true; }
     void midi(const MidiEvent* e, int n) override {
         for (int i = 0; i < n; ++i) {
-            if ((e[i].status & 0xF0) == 0x90 && e[i].data2) notes++, pitchSum += e[i].data1;
-            if ((e[i].status & 0xF0) == 0x80 || ((e[i].status & 0xF0) == 0x90 && !e[i].data2)) offs++;
+            if ((e[i].status & 0xF0) == 0x90 && e[i].data2) {
+                notes++, pitchSum += e[i].data1;
+                if (e[i].data1 == 127) onsTop[e[i].status & 0x0F]++;
+            }
+            if ((e[i].status & 0xF0) == 0x80 || ((e[i].status & 0xF0) == 0x90 && !e[i].data2)) {
+                offs++;
+                if ((e[i].status & 0xF0) == 0x80 && e[i].data1 == 0) offsLow[e[i].status & 0x0F]++;
+                if ((e[i].status & 0xF0) == 0x80 && e[i].data1 == 127 && onsTop[e[i].status & 0x0F] >= 2) cutTop[e[i].status & 0x0F]++;
+            }
             if ((e[i].status & 0xF0) != 0xB0) continue;
             if (e[i].data1 == 120) cc120++;
             if (e[i].data1 == 123) cc123++;
+            if (e[i].data1 == 123) cc123At[e[i].status & 0x0F]++;
+            if (e[i].data1 == 64 && e[i].data2 == 0) sustainOffAt[e[i].status & 0x0F]++;
             if (e[i].data1 == 64 && e[i].data2 == 0) sustainOff++;
+            if (e[i].data1 == 64 && e[i].data2 >= 64) sustainOn++;
         }
     }
     int latency() override { return 0; }
@@ -377,6 +390,219 @@ int main() {
         }
         expect(ran > 0, "the selected track plays live while stopped");
         expect(late == 0.0f, "and is silent within 50 ms: Stop's held note doesn't sound on (" + std::to_string(late) + ")");
+    }
+    // ---- Sound: a key held while another track is picked (a lane click, a deselect) doesn't sound on (monkey 2026-12-04) ----
+    // Stopped, the selected track plays live. A key held while another track's lane is clicked lets go on that track:
+    // this one kept the note, frozen, and sounded it again the next time it was selected, for ever.
+    {
+        Chain c(11, 48000, [](std::vector<uint8_t>) {});
+        auto drone = std::make_shared<Drone>();
+        auto s = std::make_shared<Slot>();
+        s->key = s->pluginId = s->name = "Drone";
+        s->plugin = drone;
+        c.setSlots({s});
+        c.refreshLatency();
+        float bl[128], br[128];
+        c.wakeLive();
+        const uint8_t on[3] = {0x90, 36, 100};
+        c.liveMidi(on, 3);  // the key goes down on the selected track
+        float before = 0;
+        for (int i = 0; i < 8; ++i)
+            if (c.playLive(bl, br, 128)) before = std::max(before, std::fabs(bl[0]));
+        expect(before > 0.0f, "a key held on the selected track sounds live");
+        c.letGoLive();  // another track picked (NativeEngine::setThru): the key's note off goes there
+        c.wakeLive();   // later, this track is picked again
+        int ran = 0;
+        float late = 0;
+        for (int i = 0; i < 48000 / 128; ++i) {
+            if (!c.playLive(bl, br, 128)) continue;
+            ++ran;
+            if (i * 128 >= 2400) for (int k = 0; k < 128; ++k) late = std::max({late, std::fabs(bl[k]), std::fabs(br[k])});
+        }
+        expect(ran > 0, "picked again, it plays live");
+        expect(late == 0.0f, "and is silent within 50 ms: the key let go elsewhere doesn't sound on (" + std::to_string(late) + ")");
+        // Played back while picked away from, its own notes stay: only a live block lets go.
+        expect(c.letGos() >= 1, "the held note was let go");
+    }
+
+    // ---- Sound: the let-go's edges (CodeRabbit on #730) ----
+    // A key that went down here just before another track was picked, not yet in a block: it doesn't sound after.
+    {
+        Chain c(12, 48000, [](std::vector<uint8_t>) {});
+        auto synth = std::make_shared<Synth>();
+        auto s = std::make_shared<Slot>();
+        s->key = s->pluginId = s->name = "Synth";
+        s->plugin = synth;
+        c.setSlots({s});
+        c.refreshLatency();
+        float bl[128], br[128];
+        c.wakeLive();
+        for (int i = 0; i < 4; ++i) c.playLive(bl, br, 128);
+        const uint8_t on[3] = {0x90, 40, 100};
+        c.liveMidi(on, 3);  // queued, no block yet
+        c.letGoLive();      // another track picked
+        for (int i = 0; i < 8; ++i) c.playLive(bl, br, 128);
+        expect(synth->notes.load() == 0, "a note on queued before the let-go isn't played after it (" + std::to_string(synth->notes.load()) + ")");
+    }
+    // The sustain pedal down with its keys already up holds no note: the let-go still lifts it, on that channel.
+    {
+        Chain c(13, 48000, [](std::vector<uint8_t>) {});
+        auto synth = std::make_shared<Synth>();
+        auto s = std::make_shared<Slot>();
+        s->key = s->pluginId = s->name = "Synth";
+        s->plugin = synth;
+        c.setSlots({s});
+        c.refreshLatency();
+        float bl[128], br[128];
+        c.wakeLive();
+        const uint8_t pedal[3] = {0xB2, 64, 127}, on[3] = {0x92, 50, 100}, off[3] = {0x82, 50, 0};
+        c.liveMidi(pedal, 3);
+        c.liveMidi(on, 3);
+        c.liveMidi(off, 3);
+        for (int i = 0; i < 4; ++i) c.playLive(bl, br, 128);
+        const int before = synth->sustainOff.load();
+        c.letGoLive();
+        for (int i = 0; i < 4; ++i) c.playLive(bl, br, 128);
+        expect(synth->sustainOff.load() == before + 1 && synth->cc123.load() == 1,
+               "a channel played since the last let-go gets Sustain off and All Notes Off (" + std::to_string(synth->sustainOff.load() - before) + ", " + std::to_string(synth->cc123.load()) + ")");
+        c.letGoLive();
+        for (int i = 0; i < 4; ++i) c.playLive(bl, br, 128);
+        expect(synth->sustainOff.load() == before + 1, "and only once: nothing played since");
+    }
+    // More held notes than a block has room for: the rest go with the next live block, none stays held.
+    {
+        Chain c(14, 48000, [](std::vector<uint8_t>) {});
+        auto synth = std::make_shared<Synth>();
+        auto s = std::make_shared<Slot>();
+        s->key = s->pluginId = s->name = "Synth";
+        s->plugin = synth;
+        c.setSlots({s});
+        c.refreshLatency();
+        float bl[128], br[128];
+        c.wakeLive();
+        int held = 0;
+        for (int ch = 0; ch < 10; ++ch)
+            for (int p0 = 0; p0 < 128; p0 += 64) {
+                for (int p = p0; p < p0 + 64; ++p) {
+                    const uint8_t on[3] = {uint8_t(0x90 | ch), uint8_t(p), 100};
+                    c.liveMidi(on, 3);
+                    ++held;
+                }
+                c.playLive(bl, br, 128);  // 64 a block: what the queue holds
+            }
+        expect(synth->notes.load() == held, "every key went down (" + std::to_string(synth->notes.load()) + " of " + std::to_string(held) + ")");
+        c.letGoLive();
+        for (int i = 0; i < 4; ++i) c.playLive(bl, br, 128);
+        expect(synth->offs.load() == held, "every held note let go, over two blocks (" + std::to_string(synth->offs.load()) + " of " + std::to_string(held) + ")");
+        expect(synth->sustainOff.load() == 10 && synth->cc123.load() == 10, "and each channel's Sustain off and All Notes Off (" + std::to_string(synth->sustainOff.load()) + ", " + std::to_string(synth->cc123.load()) + ")");
+    }
+    // A pedal going down queued before the let-go isn't sent after it: it would hold the next notes there (CodeRabbit
+    // on #730). The pedal coming up still is.
+    {
+        Chain c(15, 48000, [](std::vector<uint8_t>) {});
+        auto synth = std::make_shared<Synth>();
+        auto s = std::make_shared<Slot>();
+        s->key = s->pluginId = s->name = "Synth";
+        s->plugin = synth;
+        c.setSlots({s});
+        c.refreshLatency();
+        float bl[128], br[128];
+        c.wakeLive();
+        const uint8_t down[3] = {0xB1, 64, 127}, up[3] = {0xB1, 64, 0};
+        c.liveMidi(down, 3);
+        c.liveMidi(up, 3);
+        c.liveMidi(down, 3);
+        c.letGoLive();  // before any block took them
+        for (int i = 0; i < 4; ++i) c.playLive(bl, br, 128);
+        expect(synth->sustainOn.load() == 0, "a pedal down queued before the let-go isn't sent after it (" + std::to_string(synth->sustainOn.load()) + ")");
+        expect(synth->sustainOff.load() >= 1, "and the pedal up still is");
+    }
+    // A let-go over three blocks lets go of what was held when it was asked for: a key played again in between (the
+    // track picked back) isn't let go with it (CodeRabbit on #730).
+    {
+        Chain c(16, 48000, [](std::vector<uint8_t>) {});
+        auto synth = std::make_shared<Synth>();
+        auto s = std::make_shared<Slot>();
+        s->key = s->pluginId = s->name = "Synth";
+        s->plugin = synth;
+        c.setSlots({s});
+        c.refreshLatency();
+        float bl[128], br[128];
+        c.wakeLive();
+        for (int ch = 0; ch < 16; ++ch)
+            for (int p0 = 0; p0 < 128; p0 += 64) {
+                for (int p = p0; p < p0 + 64; ++p) {
+                    const uint8_t on[3] = {uint8_t(0x90 | ch), uint8_t(p), 100};
+                    c.liveMidi(on, 3);
+                }
+                c.playLive(bl, br, 128);
+            }
+        expect(synth->notes.load() == 2048, "every key on every channel went down (" + std::to_string(synth->notes.load()) + ")");
+        // Channel 16's pedal went down before the switch: it doesn't count as held after it (CodeRabbit on #730).
+        const uint8_t pedal16[3] = {0xBF, 64, 127};
+        c.liveMidi(pedal16, 3);
+        c.playLive(bl, br, 128);
+        c.letGoLive();
+        c.playLive(bl, br, 128);  // the first 1024: channels 1 to 8, with their All Notes Off
+        expect(synth->offsLow[0].load() == 1 && synth->cc123At[0].load() == 1, "channel 1 let go in the first block");
+        // Keys played again after it: on channel 1 (let go already) and channel 16 (its last notes go in block 3).
+        // And channel 16's top key, whose old note's off still waits for block 3: played again now, its off must come
+        // first, not after the new note (CodeRabbit on #730).
+        const uint8_t again[3] = {0x90, 0, 100}, again16[3] = {0x9F, 0, 100}, top16[3] = {0x9F, 127, 100};
+        c.liveMidi(again, 3);
+        c.liveMidi(again16, 3);
+        c.liveMidi(top16, 3);
+        for (int i = 0; i < 4; ++i) c.playLive(bl, br, 128);
+        expect(synth->offs.load() == 2048, "every note held at the let-go let go, over three blocks (" + std::to_string(synth->offs.load()) + " of 2048)");
+        expect(synth->offsLow[0].load() == 1 && synth->cc123At[0].load() == 1,
+               "and the key played again after it keeps sounding (" + std::to_string(synth->offsLow[0].load()) + " offs, " + std::to_string(synth->cc123At[0].load()) + " All Notes Off)");
+        // Channel 16, played on before its let-go was done: no All Notes Off (the new key sounds on), but Sustain off,
+        // so its old voices don't ring on held (CodeRabbit on #730).
+        expect(synth->offsLow[15].load() == 1 && synth->cc123At[15].load() == 0,
+               "a channel played on mid let-go keeps its new key (" + std::to_string(synth->offsLow[15].load()) + " offs, " + std::to_string(synth->cc123At[15].load()) + " All Notes Off)");
+        expect(synth->sustainOffAt[15].load() == 1, "and still gets Sustain off (" + std::to_string(synth->sustainOffAt[15].load()) + ")");
+        expect(synth->onsTop[15].load() == 2 && synth->cutTop[15].load() == 0,
+               "a key played again before its old off went: the old off first, the new note not cut (" + std::to_string(synth->cutTop[15].load()) + " offs after it)");
+    }
+    // A let-go whose note offs fill its first block, on a chain gone quiet with no MIDI for a while: nothing is held
+    // after that block, but its Sustain off and All Notes Off still come in the next one (CodeRabbit on #730).
+    {
+        Chain c(17, 48000, [](std::vector<uint8_t>) {});
+        auto synth = std::make_shared<Synth>();
+        auto s = std::make_shared<Slot>();
+        s->key = s->pluginId = s->name = "Synth";
+        s->plugin = synth;
+        c.setSlots({s});
+        c.refreshLatency();
+        float bl[128], br[128];
+        c.wakeLive();
+        // 1010 notes: every pitch on channels 1 to 7 and 0 to 113 on channel 8, so the first let-go block takes every
+        // note off and only channel 8's Sustain off and All Notes Off are left for the next.
+        int queued = 0;
+        for (int ch = 0; ch < 8; ++ch)
+            for (int p = 0; p < (ch < 7 ? 128 : 114); ++p) {
+                const uint8_t on[3] = {uint8_t(0x90 | ch), uint8_t(p), 100};
+                c.liveMidi(on, 3);
+                if (++queued % 64 == 0) c.playLive(bl, br, 128);  // what the queue holds
+            }
+        c.playLive(bl, br, 128);
+        for (int i = 0; i < 24000 / 128 + 2; ++i) c.playLive(bl, br, 128);  // quiet past kLiveQuietFrames
+        std::this_thread::sleep_for(std::chrono::milliseconds(int(Chain::kLiveIdleMs) + 100));  // no MIDI past kLiveIdleMs
+        c.letGoLive();
+        for (int i = 0; i < 4; ++i) c.playLive(bl, br, 128);
+        expect(synth->offs.load() == 1010, "the 1010 held notes let go (" + std::to_string(synth->offs.load()) + ")");
+        expect(synth->sustainOff.load() == 8 && synth->cc123.load() == 8,
+               "and Sustain off and All Notes Off still come after the chain went idle (" + std::to_string(synth->sustainOff.load()) + ", " + std::to_string(synth->cc123.load()) + ")");
+    }
+    // A chain with no plug-ins asked to let go: nothing holds a note, so it is done at once, or the engine feeds it for
+    // ever (CodeRabbit on #730).
+    {
+        Chain c(18, 48000, [](std::vector<uint8_t>) {});
+        float bl[128], br[128];
+        c.wakeLive();
+        c.letGoLive();
+        for (int i = 0; i < 2; ++i) c.playLive(bl, br, 128);
+        expect(!c.lettingGo(), "a chain with no plug-ins finishes its let-go at once");
     }
     // ---- a MIDI device plays into the instrument after it (DEV-12) ----
     {

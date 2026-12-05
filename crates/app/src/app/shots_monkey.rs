@@ -688,6 +688,9 @@ fn setups(all: &[crate::targets::Target]) -> Vec<Vec<String>> {
 fn failure_key(msg: &str) -> String {
     let msg = msg.trim();
     let msg = match msg.strip_prefix("line ").and_then(|r| r.split_once(": ")) { Some((_, rest)) => rest, None => msg };
+    if let Some(check) = msg.strip_prefix(super::CHECK_FAILED) {
+        return check.split(" — ").next().unwrap_or(check).split_whitespace().collect::<Vec<_>>().join(" ").chars().take(160).collect();
+    }
     let m = msg.split(" was ").next().unwrap_or(msg);
     let m = m.split("failed:").next().unwrap_or(m);
     m.split_whitespace().collect::<Vec<_>>().join(" ").chars().take(160).collect()
@@ -984,7 +987,9 @@ mod tests {
         let a = super::failure_key("line 12: same:song_sig failed: song_sig was \"0c86\" and is \"d33c\"");
         let b = super::failure_key("line 40: same:song_sig failed: song_sig was \"aaaa\" and is \"bbbb\"");
         assert_eq!(a, b);
-        assert_ne!(a, super::failure_key("line 3: expect:sane=yes failed: sane is \"clip X has no length\""));
+        let c = super::failure_key("line 3: check failed: expect:sane=yes — sane is \"clip X has no length\"");
+        assert_eq!(c, super::failure_key("line 9: check failed: expect:sane=yes — sane is \"clip Y overlaps\""));
+        assert_ne!(a, super::failure_key("line 3: check failed: expect:sane=yes — sane is \"clip X has no length\""));
     }
 
     #[test]

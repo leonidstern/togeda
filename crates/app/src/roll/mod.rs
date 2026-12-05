@@ -270,7 +270,15 @@ impl RollView {
     pub fn new(doc: Entity<Doc>, cx: &mut Context<Self>) -> RollView {
         cx.subscribe(&doc, |_, _, _: &DocEvent, cx| cx.notify()).detach();
         cx.observe(&doc, |_, _, cx| cx.notify()).detach();
-        let fields: Vec<(Field, Entity<TextField>)> = FIELDS.iter().map(|f| (*f, cx.new(|cx| TextField::number(cx).light().sm()))).collect();
+        // Dragged, a field writes each step, one Undo step a drag (values drag as in Live, Leo 2026-12-05).
+        // A length (from 0, not 1) drags and steps its parts down to 0 (CodeRabbit on #737: 4.0.0 went to 4.1.0).
+        let num = |len: bool, cx: &mut Context<Self>| cx.new(|cx| { let mut t = TextField::number(cx).light().sm(); t.length = len; crate::panels::state::Doc::drag_writes(&doc, &mut t); t });
+        let fields: Vec<(Field, Entity<TextField>)> = FIELDS.iter().map(|f| {
+            let e = num(*f == Field::Length, cx);
+            // Option-click: velocity 100, chance 100 %.
+            if matches!(f, Field::Velocity | Field::Chance) { e.update(cx, |t, _| t.default = Some("100".into())); }
+            (*f, e)
+        }).collect();
         for (f, e) in &fields {
             let f = *f;
             cx.subscribe(e, move |this: &mut RollView, _, ev: &FieldEvent, cx| {
@@ -278,7 +286,7 @@ impl RollView {
                 cx.notify();
             }).detach();
         }
-        let cfields: Vec<(CF, Entity<TextField>)> = CF_ALL.iter().map(|f| (*f, cx.new(|cx| TextField::number(cx).light().sm()))).collect();
+        let cfields: Vec<(CF, Entity<TextField>)> = CF_ALL.iter().map(|f| (*f, num(matches!(f, CF::Length | CF::LoopLen), cx))).collect();
         for (f, e) in &cfields {
             let f = *f;
             cx.subscribe(e, move |this: &mut RollView, _, ev: &FieldEvent, cx| {
@@ -287,13 +295,17 @@ impl RollView {
                 cx.notify();
             }).detach();
         }
-        let lane_field = cx.new(|cx| TextField::number(cx).light().sm());
+        let lane_field = num(false, cx);
         cx.subscribe(&lane_field, |this: &mut RollView, _, ev: &FieldEvent, cx| {
             if let FieldEvent::Submit(t) = ev { this.lane_typed(t, cx); }
             cx.notify();
         }).detach();
         // A note, stem, controller or box drag: no command in its middle; Esc leaves the notes as they were.
-        crate::drags::watch(cx, |r: &RollView, _| r.drag.is_some(), |r, _| { r.drag = None; r.draft.clear(); r.cc_draft = None; });
+        crate::drags::watch(cx, |r: &RollView, _| r.drag.is_some(), |r, _| {
+            // A field name's drag (CodeRabbit on #737): the pointer back too; its value was only a draft.
+            if matches!(r.drag, Some(Drag::Field { .. })) { crate::kit::value::scrub_pointer(false); }
+            r.drag = None; r.draft.clear(); r.cc_draft = None;
+        });
         RollView {
             doc, focus: cx.focus_handle(), clip: None, sel: BTreeSet::new(), prefs: Prefs::default(), view: Rc::new(RefCell::new(View::default())),
             drag: None, draft: vec![], draw: false, tab: Tab::Settings, cfields, cshown: None, mix: None, last_len: 0.0, info: String::new(), said: String::new(), cursor: gpui::CursorStyle::Arrow, ptr: None, cc_draft: None, menu: None, notes_menu: None, fields, lane_field, placed: Rc::new(RefCell::new(((0.0, 0.0), Geom::default()))), live: None, heard: None, heard_n: 0, zoom_back: vec![], step_at: None, chord: false, bar: None, seen_range: None,
@@ -842,6 +854,7 @@ impl RollView {
                 self.drag = Some(Drag::CcPoint { lane, i, k, x0, y0, moved: true });
             }
             Drag::Field { f, y0 } => {
+                if (y - y0).abs() >= 3.0 { crate::kit::value::scrub_pointer_by(cx.entity_id().as_u64(), true); }  // as in Live: hidden while it drags
                 let picked = self.selected_notes(&d);
                 if let Some((_, out)) = inspect::moved(f, &picked, inspect::drag_by(f, y - y0)) {
                     self.info = inspect::shown(f, &out, self.bars(&d, cx)).0;
@@ -882,6 +895,7 @@ impl RollView {
         self.set_cursor(after, cx);
         let Some(drag) = self.drag.take() else { return };
         crate::info::drag(cx, "");
+        if matches!(drag, Drag::Field { .. }) { crate::kit::value::scrub_pointer(false); }
         let draft = std::mem::take(&mut self.draft);
         match drag {
             Drag::Notes { part, moved: true, copy, .. } => {
@@ -1085,9 +1099,14 @@ impl RollView {
         let t = crate::clipprops::texts(&song, &c, None);
         let lp = c.ml;
         // With a picture, Start reads and takes timecode (pick 16).
-        let start = editor_core::comment_export::tick_tc(&song, c.span.s).unwrap_or_else(|| t.start.clone());
+        let tc = editor_core::comment_export::tick_tc(&song, c.span.s);
+        // Its drag then moves the timecode part under the press, at the picture's rate (as ClipPanel::refresh; #737).
+        let tc_fps = tc.is_some().then(|| editor_core::picture_edit::picture_rate(&song.picture).fps.round() as u32);
+        let start = tc.unwrap_or_else(|| t.start.clone());
         let texts: Vec<String> = vec![start, t.end.clone(), t.length.clone(),
             lp.map_or_else(String::new, |l| crate::timefmt::pos(&map, l.0 + d.shift)), lp.map_or_else(String::new, |l| crate::timefmt::length(&map, l.0 + d.shift, l.1))];
+        // The rate on every refresh: a new picture rate can leave the text as it was (CodeRabbit on #737).
+        if let Some((_, e)) = self.cfields.iter().find(|(f, _)| *f == CF::Start) { e.update(cx, |e, _| e.tc_fps = tc_fps); }
         // Values changed elsewhere (a drag, Undo) show; a field being typed in keeps its text.
         if self.cshown.as_ref() != Some(&(c.id.clone(), texts.clone())) {
             let first = self.cshown.as_ref().is_none_or(|(id, _)| id != &c.id);
@@ -1153,6 +1172,9 @@ impl RollView {
                     .whitespace_nowrap().text_color(theme::c(theme::FG_3)).cursor_ns_resize()
                     .on_mouse_down(MouseButton::Left, cx.listener(move |t, ev: &MouseDownEvent, _, cx| {
                         if t.sel.is_empty() { return; }
+                        // A field drag whose let-go never came ends first (the pointer back); the pointer comes back here.
+                        crate::kit::value::scrub_pointer(false);
+                        crate::kit::value::mark_pointer();
                         t.drag = Some(Drag::Field { f, y0: t.local(ev.position).1 });
                         cx.stop_propagation();
                     }))
@@ -1705,6 +1727,42 @@ mod lane_corner_tests {
         assert_eq!(vels(cx), vec![(60, 100), (64, 77), (67, 77)]);
         doc.update(cx, |d, cx| d.undo(cx));
         assert_eq!(vels(cx), vec![(60, 100), (64, 50), (67, 30)], "one undo step brings back both");
+        // Esc in a field name's drag (CodeRabbit on #737): the drag ends and the pointer it hid comes back.
+        roll.update(cx, |r, _| { r.drag = Some(Drag::Field { f: Field::Velocity, y0: 10.0 }); });
+        crate::kit::value::scrub_pointer(true);
+        let ended = cx.update(|window, cx| crate::drags::cancel(window, cx));
+        assert!(ended, "Esc found the drag");
+        assert!(roll.read_with(cx, |r, _| r.drag.is_none()), "the drag ended");
+        assert!(!crate::kit::value::pointer_hidden(), "the pointer back");
+    }
+
+    /// With a picture the roll's Start reads timecode, and its field knows the picture's rate, so a drag moves the
+    /// timecode part under the press (as Clip View's; CodeRabbit on #737).
+    #[gpui::test]
+    fn the_roll_start_field_takes_the_picture_rate(cx: &mut gpui::TestAppContext) {
+        use gpui::AppContext as _;
+        let dir = tempfile::tempdir().unwrap();
+        let file = crate::fixture::make_project(dir.path(), "Rate").unwrap().togeda;
+        let doc = cx.new(|_| crate::panels::Doc::open(&file, "ben").unwrap());
+        let mut clip = None;
+        doc.update(cx, |d, cx| d.write("Add MIDI Clip", cx, |e| {
+            let track = e.add_midi_track("Keys", None, None);
+            clip = e.add_midi_clip(&track, 0.0, 4.0 * PPQ * 4.0, None, &[(60, 0.0, PPQ, 90)], None, false);
+        }));
+        let (roll, cx) = cx.add_window_view(|_, cx| RollView::new(doc.clone(), cx));
+        roll.update(cx, |r, cx| r.set_clip(clip.clone(), cx));
+        cx.run_until_parked();
+        let fps = |cx: &mut gpui::VisualTestContext| roll.read_with(cx, |r, cx| r.cfields[0].1.read(cx).tc_fps);
+        assert_eq!(fps(cx), None, "no picture: bars and beats");
+        doc.update(cx, |d, cx| d.write("Add Video", cx, |e| e.set_video(Some(&serde_json::json!({ "id": "v1", "name": "Cut.mov", "size": 1, "dur": 60.0, "w": 1920, "h": 1080, "tc": 0, "by": "ben" })), Some((25.0, false)))));
+        roll.update(cx, |_, cx| cx.notify());
+        cx.run_until_parked();
+        assert_eq!(fps(cx), Some(25), "the picture's rate");
+        // A new rate with the same text (the clip at 00:00:00:00): the field still takes it (CodeRabbit on #737).
+        doc.update(cx, |d, cx| d.write("Picture Rate", cx, |e| e.set_video_rate((30.0, false))));
+        roll.update(cx, |_, cx| cx.notify());
+        cx.run_until_parked();
+        assert_eq!(fps(cx), Some(30), "the new rate");
     }
 }
 

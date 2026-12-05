@@ -41,6 +41,9 @@ pub struct Shooter {
     /// Values a `keep:` step noted, for `same:` and `changed:`.
     kept: std::collections::HashMap<String, String>,
     kept_song: Vec<String>,  // the song as `keep:song_sig` saw it (JSON lines), for what `same:song_sig` names
+    /// The feedback trace's count of events logged when this window opened (`Trace::logged`): `trace:` writes the ones
+    /// after it, all that's kept if the ring let go of the start.
+    trace_from: u64,
     /// `flicker:<step>`: every frame drawn while the step's work runs (a frame after each task, as the app draws on
     /// the next vsync while work goes on), as what each 24 pt tile of the window shows; None when not watching.
     watch: Option<Vec<std::collections::HashMap<u32, u64>>>,
@@ -58,6 +61,15 @@ pub struct Shooter {
 const WATCH_FRAMES: usize = 40;
 /// A tile of the window, in points, for `flicker:`.
 const TILE: f32 = 24.0;
+
+/// How a comparison that didn't hold begins (after shots' "line N: "): every other step error begins with the step's
+/// own text, so no expect line, however it is written, can look like a check that failed (feedback-test.mjs and the
+/// monkey tell the two apart by it).
+pub(crate) const CHECK_FAILED: &str = "check failed: ";
+
+fn check_failed(check: &str, why: String) -> anyhow::Error {
+    anyhow::anyhow!("{CHECK_FAILED}expect:{check} — {why}")
+}
 
 impl Shooter {
     /// Opens `spec` (a project folder, a .togeda or `synthetic:TxC`) in a window of `w`x`h` points (shots are 2x).
@@ -90,12 +102,15 @@ impl Shooter {
             kit::init(cx);
             crate::info::Info::init(cx);
             commands::init(cx);
+            // Keys go into the feedback trace as a person's would (`trace:`).
+            super::trace_hooks::watch_keys(cx);
             proj_shell::make_project(proj_shell::ProjectIn { data, doc, shared }, window, cx)
         })?;
+        let trace_from = editor_core::trace::global().lock().map_or(0, |t| t.logged());
         // The offscreen window's own scale, so its picture keeps the window's pixels (2x times the zoom).
         if z != 1.0 { cx.simulate_window_scale_factor_change(win.into(), 2.0 * z); }
         cx.run_until_parked();
-        Ok(Self { cx, zoom: z, win: win.into(), shell: win, frame: Vec::new(), quiet: false, kept: Default::default(), kept_song: vec![], watch: None, pointer: (-1000.0, -1000.0), watch_ms: 0.0, watch_max: 0.0, step_ms: 0.0 })
+        Ok(Self { cx, zoom: z, win: win.into(), shell: win, frame: Vec::new(), quiet: false, kept: Default::default(), kept_song: vec![], trace_from, watch: None, pointer: (-1000.0, -1000.0), watch_ms: 0.0, watch_max: 0.0, step_ms: 0.0 })
     }
 
     /// Keystrokes as GPUI writes them, space-separated: "cmd-e", "tab", "cmd-shift-z".
@@ -543,7 +558,7 @@ impl Shooter {
             let k = img.width() as f32 / w;
             let [r, g, b, _] = img.get_pixel((x * k) as u32, (y * k) as u32).0;
             let got = format!("{r:02x}{g:02x}{b:02x}");
-            return if op == "=" && got == want.to_lowercase() { Ok(()) } else { anyhow::bail!("expect:{check} failed: the pixel is {got}") };
+            return if op == "=" && got == want.to_lowercase() { Ok(()) } else { Err(check_failed(check, format!("the pixel is {got}"))) };
         }
         // What a named control measures on the screen, at the UI zoom (app/zoom.rs): `w@Bass volume`, `h@…` in screen
         // points, `dy@a..b` how far below a b is; `overlaps` the controls drawn over each other (neither holding the other); `fits@Bass volume=yes` its
@@ -551,7 +566,7 @@ impl Shooter {
         if let Some(got) = self.measure(key)? {
             let num = |s: &str| s.parse::<f64>().map_err(|_| anyhow::anyhow!("expect:{check}: {s:?} is not a number"));
             let ok = match op { "=" => got == want, "~" => got.contains(want), "<" => num(&got)? < num(want)?, _ => num(&got)? > num(want)? };
-            return if ok { Ok(()) } else { anyhow::bail!("expect:{check} failed: {key} is {got:?}") };
+            return if ok { Ok(()) } else { Err(check_failed(check, format!("{key} is {got:?}"))) };
         }
         let state = self.state_with(key == "looks")?;
         let got = state.iter().find(|(k, _)| *k == key).map(|(_, v)| v.clone())
@@ -563,7 +578,7 @@ impl Shooter {
             "<" => num(&got)? < num(want)?,
             _ => num(&got)? > num(want)?,
         };
-        if ok { Ok(()) } else { anyhow::bail!("expect:{check} failed: {key} is {got:?}") }
+        if ok { Ok(()) } else { Err(check_failed(check, format!("{key} is {got:?}"))) }
     }
 
     /// `expect:`'s measuring keys (`w@name`, `h@name`, `dy@a..b`, `overlaps`, `fits@name`); None for any other key.
@@ -798,7 +813,19 @@ impl Shooter {
             }
             "expect" => self.expect(v)?,
             "pick" => self.pick(v)?,
-            _ => anyhow::bail!("step {step}: kinds are key, do, targets, click, right, shift, cmd, alt, dbl, drag, hold, up, move, scroll, type, wait, settle, reopen, update, shot, expect, keep, same, changed, pick (and state, frame)"),
+            // The feedback trace since the window opened, as Send Feedback's lines say it (names kept): <out>/<name>.txt.
+            "trace" => {
+                anyhow::ensure!(!v.is_empty() && !v.contains(['/', '\\']) && v != "." && v != "..", "trace:{v}: use a plain name");
+                self.cx.run_until_parked();
+                let lines = {
+                    let t = editor_core::trace::global().lock().map_err(|_| anyhow::anyhow!("trace: the trace is locked"))?;
+                    let evs = t.events_since(self.trace_from);
+                    editor_core::trace::compact(evs, &editor_core::trace::flags_of(evs), usize::MAX, editor_core::trace::tz_minutes(), &|s: &str| s.to_string())
+                };
+                std::fs::create_dir_all(out)?;
+                std::fs::write(out.join(format!("{v}.txt")), lines.join("\n") + "\n")?;
+            }
+            _ => anyhow::bail!("step {step}: kinds are key, do, targets, click, right, shift, cmd, alt, dbl, drag, hold, up, move, scroll, type, wait, settle, reopen, update, shot, expect, keep, same, changed, pick, trace (and state, frame)"),
         }
         Ok(false)
     }
