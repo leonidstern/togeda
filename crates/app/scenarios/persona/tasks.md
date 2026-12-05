@@ -50,7 +50,7 @@ daw: Logic: Create Marker (Option+') at the playhead, then rename it; or an arra
 ## group Put the bass and keys in a group
 persona: Logic
 ask: Put the bass and the keys in one group so you can fold them together.
-done: expect:group_tracks=Group 1
+done: expect:groups=Group 1: Bass, Keys
 shortest: click:@track:Bass ; shift:@track:Keys ; key:cmd-g
 daw: Logic: select the tracks, Create Track Stack (Shift+Cmd+D), folder stack.
 

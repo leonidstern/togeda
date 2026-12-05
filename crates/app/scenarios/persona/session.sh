@@ -115,11 +115,14 @@ case "$cmd" in
   shot) send "shot:$1" >/dev/null; echo "$d/pics/$1.png" ;;
   save)
     f="$(cd "$(dirname "${1:?a file.test}")" && pwd)/$(basename "$1")"
-    last=$(tail -1 "$d/log" 2>/dev/null || true)
+    # The check that failed last (a step's or one of check's done lines), even when a check after it passed.
+    last=$(awk -F'\t' '$1 ~ /^(expect|same|changed):/ && $2 ~ /^error/ { l = $0 } END { print l }' "$d/log" 2>/dev/null || true)
     if alive; then
       send "save:$f"
       # The hostile project: run.sh gives the script that one (the editor's save names only the folder's Demo Song).
-      if [ "$(cat "$d/project" 2>/dev/null)" = hostile ]; then { echo "# project: hostile"; cat "$f"; } > "$f.tmp" && mv "$f.tmp" "$f"; fi
+      if [ "$(cat "$d/project" 2>/dev/null)" = hostile ]; then
+        tmp=$(mktemp "$(dirname "$f")/.save.XXXXXX") && { echo "# project: hostile"; cat "$f"; } > "$tmp" && mv "$tmp" "$f"
+      fi
       # The editor keeps only steps that worked: the check that failed last goes on the end, so the script fails there.
       if [[ "$last" =~ ^(expect|same|changed): ]] && [[ "${last#*$'\t'}" == error* ]]; then
         printf '# failed here: %s\n%s\n' "${last#*$'\t'error: }" "${last%%$'\t'*}" >> "$f"
