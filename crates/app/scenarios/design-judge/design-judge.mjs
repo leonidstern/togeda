@@ -5,7 +5,8 @@
 //
 //   node design-judge.mjs --verify               every view opens and every close-up names something on screen
 //   node design-judge.mjs prepare <dir>          <dir>/<view>.png, <view>-<n>.png close-ups, judge.md (the brief)
-//   node design-judge.mjs report <dir> <file>    findings, a line each "<view> | <rule> | <where> | <what>", by rule
+//   node design-judge.mjs report <dir>           <dir>/findings.txt by rule: its first line the round's id from judge.md,
+//                                                then a line each "<view> | <rule> | <where> | <what>"
 //
 // Build first: cargo build --release -p gpui-timeline --features shots --bin shots --bin mkproject
 import { readFileSync, writeFileSync, mkdirSync, mkdtempSync, rmSync, existsSync } from "node:fs";
@@ -52,7 +53,8 @@ function open(v, dir) {
   } finally { rmSync(tmp, { recursive: true, force: true }); }
 }
 
-/// A close-up's box in points: numbers, a target, or the box round two targets; padded and kept in the window.
+/// A close-up's box in points: numbers, a target, or the box round two targets; padded and kept in the window. None
+/// when nothing of it is left in the window (a box past an edge, or numbers that aren't).
 function box(spec, targets) {
   const nums = spec.split(",").map(Number);
   let b;
@@ -65,7 +67,8 @@ function box(spec, targets) {
     b = { x: x0 - PAD, y: y0 - PAD, w: x1 - x0 + 2 * PAD, h: y1 - y0 + 2 * PAD };
   }
   const x = Math.max(0, b.x), y = Math.max(0, b.y);
-  return { x, y, w: Math.min(W, b.x + b.w) - x, h: Math.min(H, b.y + b.h) - y };
+  const c = { x, y, w: Math.min(W, b.x + b.w) - x, h: Math.min(H, b.y + b.h) - y };
+  return Object.values(c).every(Number.isFinite) && c.w > 0 && c.h > 0 ? c : null;
 }
 
 const [cmd, ...args] = process.argv.slice(2);
@@ -84,15 +87,18 @@ if (cmd === "--verify") {
 } else if (cmd === "prepare") {
   const dir = resolve(args[0] ?? "design-judge-run");
   mkdirSync(dir, { recursive: true });
+  // The round's id: findings.txt starts with it, so report reads findings of this round's pictures only.
+  const round = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
   const brief = [
-    "# Design judge round", "",
+    "# Design judge round", "", `round: ${round}`, "",
     `Judge each picture against the numbered rules in ${RULES} ("The rules"; read the whole section first). The pictures`,
     `are the real window at 2x (${W} x ${H} points, ${W * SCALE} x ${H * SCALE} pixels); close-ups are parts of it at the same scale.`,
     "Report only what a picture shows breaking a rule: a corner rounder than its size allows, a bold or medium word, spacing",
     "off the 2 px grid or uneven between like parts, a third grey, blue on something neither on nor selected, a line thicker",
     "than 1 pt or in the wrong place, words cut where they could wrap, \"Master\" or \"song\", a control that isn't the kit's.",
     "`looks` is what the window already reports about itself (past an edge, squeezed, overlapping, too small): don't repeat it.",
-    "Give each finding as one line in findings.txt: `<view> | <rule number> | <where in the picture> | <what breaks the rule>`.",
+    `Write ${join(dir, "findings.txt")}: its first line \`round: ${round}\`, then one line a finding:`,
+    "`<view> | <rule number> | <where in the picture> | <what breaks the rule>`.",
     "Leave a view out when it breaks nothing. No guesses from code or files: pictures and the rules only.", "",
   ];
   for (const v of all) {
@@ -111,10 +117,17 @@ if (cmd === "--verify") {
   writeFileSync(join(dir, "judge.md"), brief.join("\n"));
   console.log(`${all.length} views: ${join(dir, "judge.md")}`);
 } else if (cmd === "report") {
-  const [, file] = args;
+  if (args.length !== 1) { console.error("usage: design-judge.mjs report <dir> (it reads <dir>/judge.md and <dir>/findings.txt)"); process.exit(2); }
+  const dir = resolve(args[0]);
+  const idOf = (f) => (existsSync(join(dir, f)) ? readFileSync(join(dir, f), "utf8").match(/^round: (\S+)$/m)?.[1] : undefined);
+  const round = idOf("judge.md");
+  if (!round) { console.error(`${dir}: no judge.md with a round id (design-judge.mjs prepare ${dir})`); process.exit(2); }
+  const said = idOf("findings.txt");
+  if (said !== round) { console.error(`${join(dir, "findings.txt")}: ${said ? `round ${said}, not this round's ${round}` : `missing, or no "round: ${round}" line`}`); process.exit(2); }
+  const file = join(dir, "findings.txt");
   const names = new Map(rules());
   const ids = new Set(all.map((v) => v.id));
-  const rows = readFileSync(file, "utf8").split("\n").map((l) => l.split("|").map((s) => s.trim())).filter((p) => p.length >= 4 && p[0]);
+  const rows = readFileSync(file, "utf8").split("\n").filter((l) => !l.startsWith("round: ")).map((l) => l.split("|").map((s) => s.trim())).filter((p) => p.length >= 4 && p[0]);
   const byRule = new Map();
   const odd = [];
   for (const [view, rule, where, ...what] of rows) {
@@ -131,6 +144,6 @@ if (cmd === "--verify") {
   if (odd.length) console.log(`\nNot read (unknown view or rule): ${odd.join("; ")}`);
   console.log(`\n${k} findings over ${byRule.size} rules`);
 } else {
-  console.error("usage: design-judge.mjs --verify | prepare <dir> | report <dir> <findings>");
+  console.error("usage: design-judge.mjs --verify | prepare <dir> | report <dir>");
   process.exit(2);
 }

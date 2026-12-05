@@ -672,7 +672,7 @@ screens offscreen (views.md: arrangement, Clip View, piano roll, Track View, Ses
 menu, History), saves each at 2x with close-ups cut by `sips` (a close-up is named by its targets, `Play + Import`, or
 a box in points), and writes `judge.md`: each view's pictures, what to look at hardest and the window's own `looks`.
 A fresh agent judges them against docs/dev/design-system.md's numbered rules and writes a line per finding; `report`
-groups them by rule. `--verify` checks every view opens and every close-up finds its targets. The design-judge skill
+groups them by rule, reading only the round directory it's given (findings.txt must carry judge.md's round id). `--verify` checks every view opens and every close-up finds its targets. The design-judge skill
 (.claude/skills/design-judge) runs a round; findings are checked against the code before anything is fixed.
 
 ## Component lab

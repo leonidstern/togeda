@@ -23,13 +23,14 @@ node $F prepare "$DIR"           # $DIR/<view>.png, <view>-<n>.png close-ups, an
 
 The judge must not know the code: not you if you wrote or read the screens it looks at. Start a fresh agent with only
 `$DIR/judge.md` and docs/dev/design-system.md; it reads each picture (Read the png) and writes one line per finding,
-`<view> | <rule number> | <where in the picture> | <what breaks the rule>`, to `$DIR/findings.txt`. Tell it to leave
+`<view> | <rule number> | <where in the picture> | <what breaks the rule>`, to `$DIR/findings.txt`, under the
+`round: <id>` line judge.md gives. Tell it to leave
 out what it isn't sure of and to judge from pictures and rules only.
 
 ## Report
 
 ```bash
-node $F report "$DIR" "$DIR/findings.txt"
+node $F report "$DIR"          # reads only this round: judge.md and findings.txt with the same round id
 ```
 
 Findings numbered, grouped by rule. Before passing one on, check it against the code: a color the rules allow for that
