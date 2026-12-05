@@ -2,6 +2,7 @@
 # covers: 02-working-together "To put a comment straight on the timeline"
 open: Demo Song
 do:ShowComments
+expect:comments=0
 do:AddComment
 click:@lane:Vocals|5
 expect:draft~Vocals
@@ -11,3 +12,4 @@ key:enter
 expect:chat_box=
 expect:last_step=Add Comment
 expect:draft=
+expect:comments=1

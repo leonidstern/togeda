@@ -1608,6 +1608,8 @@ impl Shell {
             g.push(("selected_track", d.selected_track.as_deref().map_or(String::new(), track)));
             g.push(("armed_track", tl.mix.read(cx).armed.as_deref().map_or(String::new(), track)));
             g.push(("selected_tracks", d.selected_tracks().iter().map(|i| track(i)).collect::<Vec<_>>().join(", ")));
+            // Where the next Shift-click on a header spans from (a plain click on a picked track moves only this).
+            g.push(("track_anchor", tl.track_anchor.as_deref().map_or(String::new(), track)));
             g.push(("selected_clips", d.selected_clips.len().to_string()));
             g.push(("selected_clip_names", d.selected_clips.ids().iter().map(|i| clip(i)).collect::<Vec<_>>().join(", ")));
             g.push(("range", d.range.as_ref().map_or(String::new(), |r| format!("{:.2}-{:.2} on {}", r.s / project::PPQ, r.e / project::PPQ, r.tracks.len()))));
@@ -1637,7 +1639,9 @@ impl Shell {
             g.push(("selected_clip_gains", sel.iter().map(|c| format!("{}", c.gain_db)).collect::<Vec<_>>().join(", ")));
             g.push(("selected_clip_fades", sel.iter().filter(|c| c.fades.is_some()).count().to_string()));
             g.push(("selected_clip_muted", sel.iter().filter(|c| c.mute).count().to_string()));
-            g.push(("comments", s.comments.len().to_string()));
+            // The project's comment threads, from the comments doc the Chat lists (Song.comments is only filled when a file is
+            // read, so it stayed 0 after a comment was sent).
+            g.push(("comments", d.own_threads().len().to_string()));
             // The whole song as one number (its words hashed): `keep:song_sig` and `same:song_sig` check an Undo put
             // everything back, whatever the edit touched (the monkey's invariants, option 5 of the agentic UI testing
             // page). `sane` is "yes" unless the song holds something no edit should leave (`song_problems`).
