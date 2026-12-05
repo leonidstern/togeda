@@ -743,16 +743,9 @@ impl Render for SidePanel {
             Tab::Versions => self.versions.clone().into_any_element(),
             Tab::Undo => self.undo(cx),
         };
-        // The ··· menu: the Mac's own in the Mac app (shown after this frame).
-        if crate::kit::menu::native(cx) && let Some(at) = self.more.take() { let items = self.more_items(cx); crate::kit::menu::pop_after(items, at, 0., window, cx); }
         // An agent message's ··· / right-click menu (Show Steps).
         let edit_menu = self.doc.read(cx).agent.menu.clone().map(|(key, x, y)| (super::agent_cards::menu_items(&self.doc, &key, cx), x, y));
         let edit_menu = match edit_menu {
-            Some((items, x, y)) if crate::kit::menu::native(cx) => {
-                self.doc.update(cx, |d, _| d.agent.menu = None);
-                crate::kit::menu::pop_after(items, (x, y), 0., window, cx);
-                None
-            }
             Some((items, x, y)) => {
                 let doc = self.doc.clone();
                 let close = move |_: &mut Window, cx: &mut App| doc.update(cx, |d, cx| { d.agent.menu = None; cx.notify(); });
@@ -886,7 +879,11 @@ mod tests {
         view.update(cx, |v, _| v.more = Some((0.0, 0.0)));
         view.update_in(cx, |v, window, cx| { let h = v.field.read(cx).focus_handle(cx); window.focus(&h, cx) });
         cx.simulate_keystrokes("escape");
-        assert_eq!(lists(cx), (false, false), "Esc closes both");
+        // The ··· menu has the keys while open (Leo 2026-12-05, every menu ours): Esc closes it and the keys go back to
+        // the chat box, where the next Esc closes the Pin… list.
+        assert_eq!(lists(cx), (false, true), "Esc closes the open ··· menu first");
+        cx.simulate_keystrokes("escape");
+        assert_eq!(lists(cx), (false, false), "then the Pin… list");
     }
 
     /// A track's chat button narrows the one Chat to it, and a message written there goes on that track (recs 1, 8).

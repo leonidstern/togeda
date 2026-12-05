@@ -519,17 +519,12 @@ impl Tabs {
         cx.notify();
     }
 
-    /// A tab's right-click menu (the old tab row's, web tabBar.ts): the Mac's own menu, the kit's elsewhere.
-    fn tab_menu(&mut self, i: usize, at: gpui::Point<gpui::Pixels>, window: &mut Window, cx: &mut Context<Self>) {
+    /// A tab's right-click menu (the old tab row's, web tabBar.ts), the kit's.
+    fn tab_menu(&mut self, i: usize, at: gpui::Point<gpui::Pixels>, _window: &mut Window, cx: &mut Context<Self>) {
         if i >= self.tabs.len() { return; }
         let file = self.file_of(i, cx);
-        if crate::kit::menu::native(cx) {
-            let items = self.tab_menu_items(&file, cx);
-            crate::kit::menu::pop(items, at, window, cx, |_, _| {});
-        } else {
-            self.menu = Some((at, file));
-            cx.notify();
-        }
+        self.menu = Some((at, file));
+        cx.notify();
     }
 
     /// Close Tab, Close Other Tabs, Close Tabs to the Right, Reopen Closed Tab, then Show in Finder and Copy Link for

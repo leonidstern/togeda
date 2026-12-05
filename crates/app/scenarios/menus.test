@@ -1,7 +1,6 @@
 # Right-click menus (Leo 2026-12-02, "ask agent doesnt work"): every menu's Add Comment… and Ask Agent… open the
 # Chat with its box on that place and the keyboard in it, also when the side panel was closed; the track and clip
-# menus' rows each do something you can see (or say why not). `pick:` runs a row as a click on it does, in our menu
-# or the Mac's (both run the same items).
+# menus' rows each do something you can see (or say why not). `pick:` runs a row as a click on it does.
 open: Demo Song
 size: 1440x900
 expect:side=

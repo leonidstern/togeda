@@ -916,7 +916,7 @@ impl Render for Rebuilt {
             let me = me.clone();
             items.push(crate::kit::menu::MenuItem::new(name, move |_, cx| { me.update(cx, |v, cx| { v.picked = Some(format!("{name} #{i}")); cx.notify(); }); }));
         }
-        div().size_full().child(crate::kit::menu::Menu::new("rebuilt", items).keyboard())
+        div().size_full().child(crate::kit::menu::Menu::new("rebuilt", items))
     }
 }
 
@@ -980,4 +980,68 @@ fn a_lit_row_gone_on_a_rebuild_leaves_nothing_lit(cx: &mut TestAppContext) {
     cx.simulate_keystrokes("enter");
     cx.run_until_parked();
     assert_eq!(view.read_with(cx, |v, _| v.picked.clone()), None, "Return runs nothing");
+}
+
+/// A right-click menu as its owners draw it (Leo 2026-12-05, "make right clicks menu ours too"): a row, a submenu and a
+/// color row, drawn while `open`, closed by its `on_close`. The owner had the keys before it opened.
+struct RightClick { open: bool, picked: Option<String>, focus: gpui::FocusHandle }
+impl Render for RightClick {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        use crate::kit::menu::{Menu, MenuItem, Swatch};
+        let me = cx.entity();
+        let pick = |what: &'static str| { let me = me.clone(); move |_: &mut Window, cx: &mut gpui::App| me.update(cx, |v, cx| { v.picked = Some(what.into()); cx.notify(); }) };
+        let close = { let me = me.clone(); move |_: &mut Window, cx: &mut gpui::App| me.update(cx, |v, cx| { v.open = false; cx.notify(); }) };
+        let menu = self.open.then(|| Menu::new("right-click", vec![
+            MenuItem::new("Split", pick("Split")),
+            MenuItem::sub("Fades", vec![MenuItem::new("Fade In", pick("Fade In"))]),
+            MenuItem::colors("Clip Color", vec![Swatch::new(None, true, pick("no color")), Swatch::new(Some(project::PALETTE[1]), false, pick("color 1"))]),
+        ]).on_close(close));
+        div().size_full().track_focus(&self.focus).child(div().w(px(220.)).children(menu)) // ds-ok: a test's own layout
+    }
+}
+
+/// Opens the right-click menu with the owner holding the keys first.
+fn right_click(cx: &mut TestAppContext) -> (gpui::Entity<RightClick>, &mut gpui::VisualTestContext) {
+    cx.update(|cx| { crate::kit::init(cx); crate::commands::init(cx); });
+    let (view, cx) = cx.add_window_view(|_, cx| RightClick { open: false, picked: None, focus: cx.focus_handle() });
+    view.update_in(cx, |v, w, cx| { w.focus(&v.focus, cx); v.open = true; cx.notify(); });
+    cx.run_until_parked();
+    (view, cx)
+}
+
+/// A right-click menu takes the keys when it opens; Esc and Tab close it and give them back.
+#[gpui::test]
+fn a_right_click_menu_takes_the_keys_and_esc_or_tab_gives_them_back(cx: &mut TestAppContext) {
+    for key in ["escape", "tab"] {
+        let (view, cx) = right_click(cx);
+        let owner = view.read_with(cx, |v, _| v.focus.clone());
+        assert!(!cx.update(|w, _| owner.is_focused(w)), "the open menu has the keys");
+        cx.simulate_keystrokes(key);
+        cx.run_until_parked();
+        assert!(view.read_with(cx, |v, _| !v.open), "{key} closed it");
+        assert!(cx.update(|w, _| owner.is_focused(w)), "after {key} the owner has the keys again");
+    }
+    let (view, cx) = right_click(cx);
+    cx.simulate_keystrokes("down enter");
+    cx.run_until_parked();
+    assert_eq!(view.read_with(cx, |v, _| (v.picked.clone(), v.open)), (Some("Split".into()), false), "Down then Return runs the row");
+}
+
+/// A right-click menu's submenu opens under the pointer and its row runs; a square of its color row runs too.
+#[gpui::test]
+fn a_right_click_menus_submenu_and_color_row_run(cx: &mut TestAppContext) {
+    let (view, cx) = right_click(cx);
+    let fades = cx.debug_bounds("menu-row-Fades").expect("the Fades row").center();
+    cx.simulate_mouse_move(fades, None, gpui::Modifiers::default());
+    cx.executor().advance_clock(std::time::Duration::from_millis(150));
+    cx.run_until_parked();
+    let fade_in = cx.debug_bounds("menu-row-Fade In").expect("the submenu opened").center();
+    cx.simulate_click(fade_in, gpui::Modifiers::default());
+    cx.run_until_parked();
+    assert_eq!(view.read_with(cx, |v, _| (v.picked.clone(), v.open)), (Some("Fade In".into()), false), "the submenu's row ran and closed it");
+    let (view, cx) = right_click(cx);
+    let sq = cx.debug_bounds("menu-swatch-1").expect("the color row").center();
+    cx.simulate_click(sq, gpui::Modifiers::default());
+    cx.run_until_parked();
+    assert_eq!(view.read_with(cx, |v, _| (v.picked.clone(), v.open)), (Some("color 1".into()), false), "the square ran and closed it");
 }

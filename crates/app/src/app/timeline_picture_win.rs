@@ -180,12 +180,7 @@ impl Timeline {
     pub(super) fn picture_window_frame(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if std::mem::take(&mut self.pic_win.offset) { window.dispatch_action(Box::new(commands::PictureOffset), cx); }
         if let Some(at) = self.pic_win.menu.take() {
-            if crate::kit::menu::native(cx) {
-                let items = self.picture_window_menu(cx);
-                crate::kit::menu::pop(items, at, window, cx, |_, _| {});
-            } else {
-                self.ctx_menu = Some(super::timeline_menu::CtxMenu { at, what: super::timeline_menu::Ctx::PictureWindow, drop: None });
-            }
+            self.ctx_menu = Some(super::timeline_menu::CtxMenu { at, what: super::timeline_menu::Ctx::PictureWindow, drop: None });
         }
     }
 

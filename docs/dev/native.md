@@ -151,11 +151,11 @@ web's `data-info`. Positions read as bar.beat.sixteenth through the tempo map (`
 `crates/app/src/app/timeline_edit.rs` is the page's selected time and insert line (`Doc::range`, `Doc::insert`; the edits
 in `ranges.rs` and `project::edit::clipboard`). `timeline_menu.rs` is the page's `canvasMenu`, `rulerMenu` and
 `trackMenu`: a clip, selected time, an empty lane, the ruler and a header each get their items as `kit::menu::MenuItem`s
-(with submenus), listing only what the native editor does today. In the Mac app they show as the Mac's own menus (Leo
-2026-12-01): `native.rs` installs `kit::menu::NativePopup`, and `kit::menu::pop` hands the items to the Swift shell
-(`macshell::mac::popup`, swift/Popup.swift: an NSMenu with check marks, greyed items, submenus and each command's
-key); the pick runs in a GPUI task after the menu closes. Session View's right-click menus do the same. Elsewhere
-(Linux, tests, `--no-app` without the shell) the owner draws `kit::menu::Menu`. Pull-down menus from buttons stay ours. Add Comment… and Ask Agent… start a comment on that place
+(with submenus), listing only what the native editor does today. Every build draws them as the kit's `kit::menu::Menu`
+(Leo 2026-12-05, "make right clicks menu ours too"; they were the Mac's NSMenus from 2026-12-01): the owner keeps the
+open menu in a field and draws it on render, it takes the keyboard while open (arrows, Return, Esc, Tab, typed letters)
+and gives it back on close, and a submenu opens under the pointer. Session View's, the panels' and the drop-downs' menus
+are the same. Add Comment… and Ask Agent… start a comment on that place
 in the Chat's box (`Doc::compose`, `panels::state::Draft`); an ask starts with @Claude, as in a browser.
 
 ## Clip View and fades
@@ -224,7 +224,7 @@ tracks. `app/timeline_sections.rs`: a click goes there, a drag moves the marker,
 double-click renames it in place (or adds one on an empty spot, named in turn, unless playing), 1 to 9 go to sections
 1 to 9, and the ruler's right-click menu adds Play from, Loop, Rename, Section Color, Lock to Time, Duplicate, Move
 Earlier/Later, Delete Section Marker and Delete Section and Its Time (`project::edit` `copy_song_range`,
-`delete_song_range`). Clip, Track and Section Color are a row of color squares in the menu itself, no names (`MenuItem::colors`; on a Mac a view in the NSMenu, `Popup.swift` ColorRow).
+`delete_song_range`). Clip, Track and Section Color are a row of color squares in the menu itself, no names (`MenuItem::colors`).
 The browser's Sections list drags a section above or below another to move its time there, Option-drag copies it
 (`sections::drop_to`, `Timeline::drop_section`; a 1 px accent line marks the drop).
 
@@ -483,10 +483,9 @@ Steps run in order: `key:cmd-e` (GPUI keystrokes), `do:<Command>` (a name from `
 `right:x,y`, `shift:x,y` / `cmd:x,y` / `alt:x,y` (a click with that key held), `dbl:x,y`, `move:x,y` (points), `resize:WxH` (the window, mid-script), `scroll:x,y,dx,dy` (a trackpad scroll, fractions too),
 `drag:x1,y1,x2,y2` (released) and `hold:x1,y1,x2,y2` (still held; points as names too, below), `type:text` (keystrokes), `wait:ms` (the app's
 clock), `settle:ms` (real time, for work off the window's thread), `reopen:project` (the view kept and read back, as the next
-launch opens it), `update:ready` (the update bar shows), `loader:<ms>` (the project loader at that moment of its motions, 2 of 12 plug-ins; `loader:off`), `pick:Ask Agent…` (runs a row of the open right-click menu as a click on it does, ours or the Mac's NSMenu: they run the same items; `pick:Timebase › Set All Tracks to Bars` for a submenu's), `timed:<step>` (how long a press takes to show: the step's
+launch opens it), `update:ready` (the update bar shows), `loader:<ms>` (the project loader at that moment of its motions, 2 of 12 plug-ins; `loader:off`), `pick:Ask Agent…` (runs a row of the open right-click menu as a click on it does; `pick:Timebase › Set All Tracks to Bars` for a submenu's), `timed:<step>` (how long a press takes to show: the step's
 handlers and the frame after it, in ms), `shot:name`; `--bench N` times N more shots. Tests use
-`app::Shooter` (src/app/shots.rs) the same way. The editor runs with no Togeda app connected and draws GPUI's own menus,
-not the Mac's NSMenus.
+`app::Shooter` (src/app/shots.rs) the same way. The editor runs with no Togeda app connected.
 
 On a Mac from GitHub: the manual **Native shots on a Mac** run (native-shots.yml, inputs `ref` and `only`) draws the
 guide pictures on the Mac Studio with the Mac's own font and keeps them as its artifact for a day (Linux falls back to Inter).

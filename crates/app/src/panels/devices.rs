@@ -1535,8 +1535,6 @@ impl Render for DevicePanel {
             .hover(|s| s.text_color(theme::c(theme::FG)))
             .on_click(cx.listener(|p, _, w, cx| p.open_picker(Pick::Add, w, cx)))
             .child(div().flex().items_center().h(px(theme::H_CTL)).child(if midi { "+ Add Plug-in or Instrument" } else { "+ Add Plug-in" }));
-        // The Mac's own menu in the Mac app (shown after this frame); ours elsewhere.
-        if crate::kit::menu::native(cx) && let Some((unit, at)) = self.menu.take() { let items = self.menu_items(&unit, cx); crate::kit::menu::pop_after(items, at, 0., window, cx); }
         let menu = self.menu.clone().map(|(unit, at)| {
             let items = self.menu_items(&unit, cx);
             let this = cx.entity().downgrade();

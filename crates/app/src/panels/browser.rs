@@ -52,7 +52,7 @@ impl Section {
 /// One line of the list, built from the song and the library (plain data, so it can be tested without a window).
 /// What the open kit menu (Linux, tests) is for.
 #[derive(Clone)]
-enum MenuOn { Project(std::path::PathBuf), Collection(usize), PluginsSource }
+enum MenuOn { Project(std::path::PathBuf), Collection(usize), PluginsSource, Plugin(String) }
 
 /// A Spectrasonics product's patches as the app read them (folder, name), once per product for the app's life.
 #[derive(Clone, Debug)]
@@ -379,7 +379,7 @@ pub struct BrowserPanel {
     renaming: Option<(usize, Entity<TextField>)>,
     /// Projects Cmd or Shift-clicked, for Move to Trash on several; a plain click clears them.
     picked: Vec<std::path::PathBuf>,
-    /// The open right-click menu where the kit draws it (not the Mac's own): where, and on which project.
+    /// The open right-click menu: where, and on which project, collection or plug-in.
     menu: Option<(gpui::Point<gpui::Pixels>, MenuOn)>,
     /// A section dragged over another in the list: that one's id and whether the drop goes below it.
     sec_over: Option<(String, bool)>,
@@ -932,14 +932,9 @@ impl BrowserPanel {
     fn plugins_menu_items() -> Vec<crate::kit::menu::MenuItem> {
         vec![crate::kit::menu::MenuItem::new("Rescan Plug-ins", |window, cx| window.dispatch_action(Box::new(crate::commands::RescanPlugins), cx))]
     }
-    fn side_menu(&mut self, on: MenuOn, at: gpui::Point<gpui::Pixels>, window: &mut Window, cx: &mut Context<Self>) {
-        if crate::kit::menu::native(cx) {
-            let items = match on { MenuOn::Collection(i) => self.collection_menu_items(i, cx), _ => Self::plugins_menu_items() };
-            crate::kit::menu::pop(items, at, window, cx, |_, _| {});
-        } else {
-            self.menu = Some((at, on));
-            cx.notify();
-        }
+    fn side_menu(&mut self, on: MenuOn, at: gpui::Point<gpui::Pixels>, _window: &mut Window, cx: &mut Context<Self>) {
+        self.menu = Some((at, on));
+        cx.notify();
     }
     /// The collection's name in a field in its own place: Return keeps it (empty goes back to the color's name), Esc
     /// leaves it.
@@ -1037,10 +1032,13 @@ impl BrowserPanel {
         Some((format!("{} · {}", p.name, pf::vendor_of(p)), line))
     }
     /// Right-click on a plug-in: which collections it is in, each a click to toggle, and Remove from Collections.
-    fn collections_menu(&mut self, id: &str, at: gpui::Point<gpui::Pixels>, window: &mut Window, cx: &mut Context<Self>) {
-        use crate::kit::menu::{self, MenuItem};
-        if !menu::native(cx) { return; }
-        let Some(p) = self.lib.read(cx).plugins.iter().find(|p| p.id == id).cloned() else { return };
+    fn collections_menu(&mut self, id: &str, at: gpui::Point<gpui::Pixels>, cx: &mut Context<Self>) {
+        self.menu = Some((at, MenuOn::Plugin(id.to_string())));
+        cx.notify();
+    }
+    fn collections_menu_items(&mut self, id: &str, cx: &mut Context<Self>) -> Vec<crate::kit::menu::MenuItem> {
+        use crate::kit::menu::MenuItem;
+        let Some(p) = self.lib.read(cx).plugins.iter().find(|p| p.id == id).cloned() else { return vec![] };
         let me = cx.entity().downgrade();
         let mut items: Vec<MenuItem> = (0..editor_core::presets::COLLECTIONS.len()).map(|i| {
             let (me, q) = (me.clone(), p.clone());
@@ -1050,7 +1048,7 @@ impl BrowserPanel {
         items.push(MenuItem::Divider);
         let any = (0..editor_core::presets::COLLECTIONS.len()).any(|i| self.colls.has(&p.vendor, &p.name, i));
         items.push(MenuItem::new("Remove from Collections", move |_, cx| { me.update(cx, |b, cx| b.toggle_collection(&p.vendor, &p.name, None, cx)).ok(); }).disabled(!any));
-        menu::pop(items, at, window, cx, |_, _| {});
+        items
     }
     fn toggle_collection(&mut self, vendor: &str, name: &str, i: Option<usize>, cx: &mut Context<Self>) {
         if !self.colls.toggle(vendor, name, i) { return; }
@@ -1105,15 +1103,11 @@ impl BrowserPanel {
     }
 
     /// The right-click menu of a project row (web Browser.tsx `manage` and `trashed`).
-    fn project_menu(&mut self, it: &Item, at: gpui::Point<gpui::Pixels>, window: &mut Window, cx: &mut Context<Self>) {
+    fn project_menu(&mut self, it: &Item, at: gpui::Point<gpui::Pixels>, _window: &mut Window, cx: &mut Context<Self>) {
         let What::Project(f) = &it.what else { return };
-        if crate::kit::menu::native(cx) {
-            let items = self.project_menu_items(f, cx);
-            crate::kit::menu::pop(items, at, window, cx, |_, _| {});
-        } else {
-            // Linux and the tests draw the kit's own menu (`menu_layer`).
-            self.menu = Some((at, MenuOn::Project(f.clone())));
-        }
+        // The kit's own menu (`menu_layer`).
+        self.menu = Some((at, MenuOn::Project(f.clone())));
+        cx.notify();
     }
 
     fn project_menu_items(&mut self, f: &std::path::Path, cx: &mut Context<Self>) -> Vec<crate::kit::menu::MenuItem> {
@@ -1173,6 +1167,7 @@ impl BrowserPanel {
             MenuOn::Project(f) => self.project_menu_items(f, cx),
             MenuOn::Collection(i) => self.collection_menu_items(*i, cx),
             MenuOn::PluginsSource => Self::plugins_menu_items(),
+            MenuOn::Plugin(id) => self.collections_menu_items(id, cx),
         };
         let me = cx.entity().downgrade();
         let close = move |_: &mut Window, cx: &mut App| { me.update(cx, |t, cx| { t.menu = None; cx.notify(); }).ok(); };
@@ -1409,9 +1404,9 @@ impl Render for BrowserPanel {
                             let v4 = view.clone();
                             crate::info::tip(div().id(i), it.info())
                                 .px(theme::sp(1.))
-                                .when_some(plugin_id, |d, id| d.on_mouse_down(gpui::MouseButton::Right, move |ev, window, cx| {
+                                .when_some(plugin_id, |d, id| d.on_mouse_down(gpui::MouseButton::Right, move |ev, _, cx| {
                                     let (id, at) = (id.clone(), ev.position);
-                                    v4.update(cx, |this, cx| this.collections_menu(&id, at, window, cx)).ok();
+                                    v4.update(cx, |this, cx| this.collections_menu(&id, at, cx)).ok();
                                 }))
                                 .when_some(drag, |d, p| d.on_drag(p, |p: &super::devices::PluginDrag, _, _, cx| cx.new(|_| super::devices::DragGhost(p.name.clone()))))
                                 .when_some(file, |d, f| d.on_drag(f, |f: &FileDrag, _, _, cx| cx.new(|_| super::devices::DragGhost(f.name.clone()))))

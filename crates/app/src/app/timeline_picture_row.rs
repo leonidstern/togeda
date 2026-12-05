@@ -305,25 +305,14 @@ impl Timeline {
         format!("Picture {}: click to see this frame · right-click for the picture track's menu", crate::panels::timecode::tc_at(f.tc, f.at, f.rate, secs))
     }
 
-    fn pop_menu(&mut self, cut: bool, at: Point<Pixels>, window: &mut Window, cx: &mut Context<Self>) {
-        let items = if cut { self.cut_items(cx) } else { self.picture_menu(cx) };
-        if crate::kit::menu::native(cx) {
-            crate::kit::menu::pop(items, at, window, cx, |_, _| {});
-        } else {
-            self.ctx_menu = Some(super::timeline_menu::CtxMenu { at, what: super::timeline_menu::Ctx::Picture { cut }, drop: None });
-        }
+    fn pop_menu(&mut self, cut: bool, at: Point<Pixels>, _window: &mut Window, cx: &mut Context<Self>) {
+        self.ctx_menu = Some(super::timeline_menu::CtxMenu { at, what: super::timeline_menu::Ctx::Picture { cut }, drop: None });
         cx.notify();
     }
 
-    /// The rate line's menu: the frame rates, the picture's checked. Linux and tests draw the track's menu, which has
-    /// them under Frame Rate.
-    fn pop_rates(&mut self, at: Point<Pixels>, window: &mut Window, cx: &mut Context<Self>) {
-        if crate::kit::menu::native(cx) {
-            let items = self.rate_items(cx);
-            crate::kit::menu::pop(items, at, window, cx, |_, _| {});
-        } else {
-            self.ctx_menu = Some(super::timeline_menu::CtxMenu { at, what: super::timeline_menu::Ctx::Picture { cut: false }, drop: None });
-        }
+    /// The rate line's menu: the frame rates, the picture's checked.
+    fn pop_rates(&mut self, at: Point<Pixels>, _window: &mut Window, cx: &mut Context<Self>) {
+        self.ctx_menu = Some(super::timeline_menu::CtxMenu { at, what: super::timeline_menu::Ctx::Rates, drop: None });
         cx.notify();
     }
 

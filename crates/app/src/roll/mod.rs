@@ -1476,11 +1476,6 @@ impl Render for RollView {
         let (lane_pref, row, n) = (self.prefs.lane_h, self.prefs.row, self.prefs.lanes.len());
         let lane_bar = pin::pin_at(self.lane_bar(&d, cx), LANE_BAR, move |h| bar_top(h, lane_pref, row, n));
         let corner = self.corner(&d, window, cx).map(|c| pin::pin_at(c, theme::H_CTL_SM, move |h| corner_top(h, lane_pref, row, n)));
-        // The lanes' menus (a lane's name, More ▾) and the notes' right-click menu: the Mac's own in the Mac app.
-        if crate::kit::menu::native(cx) {
-            if let Some((at, pos)) = self.menu.take() { let items = self.lane_menu(at, &d, cx); crate::kit::menu::pop_after(items, pos, 0., window, cx); }
-            if let Some(pos) = self.notes_menu.take() { let items = self.notes_menu_items(&d, cx); crate::kit::menu::pop_after(items, pos, 0., window, cx); }
-        }
         let menu = self.menu.map(|(at, pos)| {
             let items = self.lane_menu(at, &d, cx);
             let me = cx.entity().downgrade();

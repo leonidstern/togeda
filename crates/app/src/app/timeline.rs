@@ -1709,15 +1709,6 @@ impl Render for Timeline {
             let song = doc.read(cx).song.clone();
             let mode = self.lanes.read(cx).menu_track().map_or_else(Default::default, |t| self.mix.read(cx).auto_mode(t));
             let fx = self.lanes.read(cx).menu_track().map(|t| self.fx_lanes(&song, t)).unwrap_or_default();
-            if crate::kit::menu::native(cx) {
-                // The Mac's own menu: shown after this frame, and the picker closes here.
-                let rows = self.lanes.read(cx).menu_rows(&self.lanes, &doc, &self.mix, mode, &song, &fx);
-                if let Some((items, at, w)) = rows {
-                    self.lanes.update(cx, |l, cx| l.close_menu(cx));
-                    crate::kit::menu::pop_after(items, at, w, window, cx);
-                }
-                return None;
-            }
             self.lanes.read(cx).menu_element(&self.lanes, &doc, &self.mix, mode, &song, &fx)
         });
         let ctx_menu = self.context_menu(cx);
@@ -2136,7 +2127,7 @@ impl Render for Timeline {
                     .on_mouse_down(
                         MouseButton::Right,
                         cx.listener(|this, ev: &MouseDownEvent, window, cx| {
-                            // The menu for what is under the pointer (timeline_menu.rs): the Mac's own in the Mac app.
+                            // The menu for what is under the pointer (timeline_menu.rs), ours.
                             let (ox, oy, _, _) = this.area.get();
                             let (x, y) = (f32::from(ev.position.x) - ox, f32::from(ev.position.y) - oy);
                             this.lanes.update(cx, |l, cx| l.close_menu(cx));

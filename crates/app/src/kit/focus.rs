@@ -27,7 +27,7 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new("shift-tab", FocusPrev, Some("Control")),
         KeyBinding::new("space", Press, Some("Control")),
         KeyBinding::new("enter", Press, Some("Control")),
-        // An open drop-down's menu (menu.rs `Menu::keyboard`) sits inside its button's "Control": its own context is
+        // An open drop-down's menu (menu.rs `Menu` keys) sits inside its button's "Control": its own context is
         // deeper, so Return and Space run its row instead of pressing the button again.
         KeyBinding::new("enter", MenuRun, Some("DropMenu")),
         KeyBinding::new("space", MenuRun, Some("DropMenu")),
@@ -39,6 +39,11 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new("tab", FocusNext, Some("Sheet")),
         KeyBinding::new("shift-tab", FocusPrev, Some("Sheet")),
     ]);
+    // An open menu's own keys (menu.rs): the arrows, Esc and typed letters reach its key handler, not the bindings of what
+    // it opened over (the timeline's Up and Down pick tracks, its letters are tools): a NoAction in "DropMenu" hides them.
+    const OWN: &[&str] = &["up", "down", "escape", "a", "b", "c", "d", "e", "f", "g", "h", "i", "j", "k", "l", "m", "n", "o",
+        "p", "q", "r", "s", "t", "u", "v", "w", "x", "y", "z", "0", "1", "2", "3", "4", "5", "6", "7", "8", "9"];
+    cx.bind_keys(OWN.iter().map(|k| KeyBinding::new(k, gpui::NoAction, Some("DropMenu"))).collect::<Vec<_>>());
     super::value::bind_keys(cx);
 }
 
