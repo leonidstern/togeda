@@ -4,6 +4,7 @@
 use super::*;
 use crate::panels::alternatives::{AltEvent, AltSheet, Shape};
 use project::clean::{self, Kind};
+use std::{cell::RefCell, rc::Rc};
 
 impl Shell {
     pub(super) fn clean_up_project(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -12,25 +13,19 @@ impl Shell {
         if let Err(e) = doc.update(cx, |d, _| d.edit.flush()) { return self.say(cx, format!("Couldn't save the project first: {e}")); }
         let file = doc.read(cx).edit.path.clone();
         let main = clean_root(&file);
-        // Another file's settings (an alternative's) wait for that file's own window.
-        let items: Vec<clean::Item> = match clean::survey(&main) {
-            Ok(v) => v.into_iter().filter(|i| i.kind != Kind::UnusedSettings || i.path == file).collect(),
-            Err(e) => return self.say(cx, format!("Couldn't look through the project's folder: {e}")),
-        };
-        if items.is_empty() { return self.say(cx, "Nothing to clean up: everything in the project's folder is used."); }
-        let total: u64 = items.iter().map(|i| i.bytes).sum();
-        let ticks = items.iter().map(|i| (format!("{} ({})", i.what, clean::size_words(i.bytes)), i.ticked)).collect();
-        let shape = Shape::Ask {
-            title: "Clean Up Project".into(),
-            message: format!("{} the project doesn't need. Ticked items go to the Trash; bounces are yours, tick them to remove them.", clean::size_words(total)),
-            ok: "Move to Trash".into(),
-            danger: false,
-        };
-        let v = cx.new(|cx| AltSheet::new(shape, cx).with_ticks_set(ticks));
+        // The sheet at once, "Checking…" while the folder is looked through off the window's thread (Leo 2026-12-05,
+        // pick 3 of the monkey's real-project round: 730 ms before anything showed, reading every version for the
+        // audio Undo could still bring back). What was found is kept until the project changes.
+        let key = format!("{}|{:?}", file.display(), doc.read(cx).edit.ed.doc.oplog_frontiers());
+        let kept = self.clean_kept.as_ref().filter(|(k, _)| *k == key).map(|(_, v)| v.clone());
+        let found: Rc<RefCell<Vec<clean::Item>>> = Rc::new(RefCell::new(kept.clone().unwrap_or_default()));
+        let shape = Shape::Ask { title: "Clean Up Project".into(), message: "Checking what the project's folder holds…".into(), ok: "Move to Trash".into(), danger: false };
+        let v = cx.new(|cx| AltSheet::new(shape, cx).checking());
+        let (f2, file2) = (found.clone(), file.clone());
         cx.subscribe_in(&v, window, move |this, v, ev: &AltEvent, window, cx| match ev {
             AltEvent::Cancel => this.close_sheet(window, cx),
             AltEvent::Yes => {
-                let mut items = items.clone();
+                let mut items = f2.borrow().clone();
                 for (n, i) in items.iter_mut().enumerate() { i.ticked = v.read(cx).ticked(n); }
                 let mut said = vec![];
                 match clean::trash(&items) {
@@ -46,6 +41,7 @@ impl Shell {
                         Err(e) => return v.update(cx, |s, cx| s.set_error(&format!("Couldn't save the project: {e}"), cx)),
                     }
                 }
+                this.clean_kept = None; // the folder changed
                 let freed: u64 = items.iter().filter(|i| i.ticked).map(|i| i.bytes).sum();
                 this.say(cx, if said.is_empty() { "Nothing was ticked: nothing moved.".to_string() } else { format!("{}: {} freed.", said.join(", "), clean::size_words(freed)) });
                 this.close_sheet(window, cx);
@@ -53,8 +49,34 @@ impl Shell {
             _ => {}
         }).detach();
         window.focus(&v.read(cx).focus_handle().clone(), cx);
-        self.set_sheet(v.into(), cx);
+        self.set_sheet(v.clone().into(), cx);
         cx.notify();
+        if let Some(items) = kept { return self.clean_found(&v, Ok(items), cx); }
+        cx.spawn(async move |this, cx| {
+            // Another file's settings (an alternative's) wait for that file's own window.
+            let r = cx.background_spawn(async move {
+                clean::survey(&main).map(|v| v.into_iter().filter(|i| i.kind != Kind::UnusedSettings || i.path == file2).collect::<Vec<_>>())
+            }).await;
+            let _ = this.update(cx, |this, cx| {
+                if let Ok(items) = &r { this.clean_kept = Some((key, items.clone())); *found.borrow_mut() = items.clone(); }
+                this.clean_found(&v, r.map_err(|e| e.to_string()), cx);
+            });
+        }).detach();
+    }
+
+    /// The survey's answer into the open Clean Up Project sheet: its list, or the sheet closes and says why.
+    fn clean_found(&mut self, v: &Entity<AltSheet>, r: Result<Vec<clean::Item>, String>, cx: &mut Context<Self>) {
+        // Closed (or replaced) meanwhile: nothing to fill.
+        if !self.sheet.as_ref().is_some_and(|s| s.entity_id() == v.entity_id()) { return; }
+        let items = match r {
+            Ok(i) => i,
+            Err(e) => { self.put_away_sheet(cx); return self.say(cx, format!("Couldn't look through the project's folder: {e}")); }
+        };
+        if items.is_empty() { self.put_away_sheet(cx); return self.say(cx, "Nothing to clean up: everything in the project's folder is used."); }
+        let total: u64 = items.iter().map(|i| i.bytes).sum();
+        let ticks = items.iter().map(|i| (format!("{} ({})", i.what, clean::size_words(i.bytes)), i.ticked)).collect();
+        let message = format!("{} the project doesn't need. Ticked items go to the Trash; bounces are yours, tick them to remove them.", clean::size_words(total));
+        v.update(cx, |s, cx| s.set_found(message, ticks, cx));
     }
 }
 

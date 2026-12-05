@@ -98,6 +98,8 @@ pub(super) struct Shell {
     /// The layer a sheet sits on takes the keyboard when the sheet opens, so Esc closes it (web Sheet).
     sheet_focus: gpui::FocusHandle,
     sheet_new: bool,
+    /// Clean Up Project…'s last survey, by file and the project's version: kept until either changes.
+    clean_kept: Option<(String, Vec<project::clean::Item>)>,
     /// The missing plug-ins bar: closed for this visit, and its list shown.
     missing_closed: bool,
     missing_list: bool,
@@ -285,7 +287,7 @@ impl Shell {
         // The side panel opens on the tab it was closed on.
         if let (Some(tab), Some((_, _, side))) = (side_open, &panels) { side.update(cx, |s, cx| s.show(tab, cx)); }
         let plugin_pop = panels.as_ref().map(|p| { let d = p.1.clone(); cx.new(|cx| crate::panels::devices::PluginPop::new(d, cx)) });
-        let shell = Shell { plugin_pop, focus_back: None, toolbar, browser_open, side_open, timeline, panels, doc, mix, session: None, in_session: false, roll, clip_view, point_view, detail, info, audio: None, sheet: None, export_cancel: None, editor_pic: None, share_behind: None, review_behind: None, opened: std::time::Instant::now(), loader_done: false, warm: 0, loader_wait: Default::default(), missing_closed: false, missing_list: false, conform_ask, win: None, behind: false, detail_grab: None, detail_drawn: 0.0, sheet_focus: cx.focus_handle(), sheet_new: false };
+        let shell = Shell { plugin_pop, focus_back: None, toolbar, browser_open, side_open, timeline, panels, doc, mix, session: None, in_session: false, roll, clip_view, point_view, detail, info, audio: None, sheet: None, export_cancel: None, editor_pic: None, share_behind: None, review_behind: None, opened: std::time::Instant::now(), loader_done: false, warm: 0, loader_wait: Default::default(), missing_closed: false, missing_list: false, conform_ask, win: None, behind: false, detail_grab: None, detail_drawn: 0.0, sheet_focus: cx.focus_handle(), sheet_new: false, clean_kept: None };
         Self::watch_qwerty(cx);
         shell.claim_sign_in(cx);
         shell

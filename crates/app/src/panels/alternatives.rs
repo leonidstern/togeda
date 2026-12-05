@@ -27,6 +27,9 @@ pub struct AltSheet {
     /// Tickboxes under a name (Save as Template…'s Include Audio): label and whether ticked.
     ticks: Vec<(String, bool)>,
     error: String,
+    /// Still finding what to list (Clean Up Project… looks through the folder off the window's thread): the main
+    /// button waits.
+    busy: bool,
     focus: FocusHandle,
     _sub: Option<Subscription>,
 }
@@ -48,13 +51,23 @@ impl AltSheet {
             }));
             name = Some(f);
         }
-        AltSheet { shape, name, typed, ticks: vec![], error: String::new(), focus: cx.focus_handle(), _sub: sub }
+        AltSheet { shape, name, typed, ticks: vec![], error: String::new(), busy: false, focus: cx.focus_handle(), _sub: sub }
     }
     pub fn focus_handle(&self) -> &FocusHandle { &self.focus }
     /// Tickboxes with their first states (Clean Up Project…'s list, under an Ask's message).
     pub fn with_ticks_set(mut self, ticks: Vec<(String, bool)>) -> Self { self.ticks = ticks; self }
     /// Tickboxes under the name, each off to start.
     pub fn with_ticks(mut self, labels: &[&str]) -> Self { self.ticks = labels.iter().map(|l| (l.to_string(), false)).collect(); self }
+    /// Opens still finding what to list: the main button waits for `set_found`.
+    pub fn checking(mut self) -> Self { self.busy = true; self }
+    pub fn is_checking(&self) -> bool { self.busy }
+    /// What was found: an Ask's message and its tickboxes; the main button can be pressed.
+    pub fn set_found(&mut self, message: String, ticks: Vec<(String, bool)>, cx: &mut Context<Self>) {
+        if let Shape::Ask { message: m, .. } = &mut self.shape { *m = message; }
+        self.ticks = ticks;
+        self.busy = false;
+        cx.notify();
+    }
     /// Whether tickbox `i` is ticked.
     pub fn ticked(&self, i: usize) -> bool { self.ticks.get(i).is_some_and(|t| t.1) }
     pub fn name_field(&self) -> Option<Entity<TextField>> { self.name.clone() }
@@ -66,7 +79,7 @@ impl AltSheet {
     fn go(&mut self, cx: &mut Context<Self>) {
         match &self.shape {
             Shape::Name { .. } => { if !self.typed.trim().is_empty() { cx.emit(AltEvent::Name(self.typed.trim().to_string())); } }
-            Shape::Ask { .. } => cx.emit(AltEvent::Yes),
+            Shape::Ask { .. } => if !self.busy { cx.emit(AltEvent::Yes) },
             Shape::List(_) => {}
         }
     }
@@ -111,7 +124,7 @@ impl Render for AltSheet {
                     .child(div().id("alt-ticks").flex().flex_col().max_h(theme::sp(80.)).overflow_y_scroll().children(ticks).scroll_bar("alt-ticks"))
                     .children(err)
                     .child(div().flex().items_center().gap(theme::sp(2.)).child(div().flex_1()).child(cancel)
-                        .child(Push::new("ok", ok_label).tone(if *danger { Tone::Danger } else { Tone::Main }).on_click(cx.listener(|this, _, _, cx| this.go(cx))))))
+                        .child(Push::new("ok", ok_label).tone(if *danger { Tone::Danger } else { Tone::Main }).disabled(self.busy).on_click(cx.listener(|this, _, _, cx| this.go(cx))))))
             }
         };
         div().size_full().track_focus(&self.focus)
