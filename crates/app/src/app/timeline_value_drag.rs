@@ -120,7 +120,7 @@ impl Timeline {
             (true, Field::Position) => self.relocate(d.base.pos / PPQ),
             (false, _) => if d.held {
                 self.tb_write_tempo(&d, cx);
-                if let Some(doc) = self.doc.clone() { doc.update(cx, |d, _| d.let_go()); }
+                if let Some(doc) = self.doc.clone() { doc.update(cx, |d, cx| d.let_go(cx)); }
             },
         }
         cx.notify();
@@ -132,7 +132,7 @@ impl Timeline {
         d.vd.end();
         if d.held {
             self.tb_write_tempo(&d, cx);
-            if let Some(doc) = self.doc.clone() { doc.update(cx, |d, _| d.let_go()); }
+            if let Some(doc) = self.doc.clone() { doc.update(cx, |d, cx| d.let_go(cx)); }
         }
         if !d.vd.moved { self.tb_pick(d.f, d.bit, window, cx); }
         cx.notify();
@@ -145,7 +145,7 @@ impl Timeline {
         d.vd.end();
         if d.held {
             self.tb_write_tempo(&d, cx);
-            if let Some(doc) = self.doc.clone() { doc.update(cx, |d, _| d.let_go()); }
+            if let Some(doc) = self.doc.clone() { doc.update(cx, |d, cx| d.let_go(cx)); }
         }
     }
     /// A single click on a value: it takes the arrows (the ring shows), the timeline gets them back on Esc, a click

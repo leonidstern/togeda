@@ -1164,7 +1164,7 @@ impl Render for Shell {
         self.was_active = active;
         if !active {
             // (Nor a toolbar value held by the pointer: its drag's step closes when it lets go.)
-            if let Some(d) = &self.doc && self.timeline.read(cx).warp_batch.get() == 0 && !self.timeline.read(cx).value_held() && !crate::kit::value::pointer_hidden() { d.update(cx, |d, _| d.let_go()); }
+            if let Some(d) = &self.doc && self.timeline.read(cx).warp_batch.get() == 0 && !self.timeline.read(cx).value_held() && !crate::kit::value::pointer_hidden() { d.update(cx, |d, cx| d.let_go(cx)); }
             // So do the Computer MIDI Keyboard's held notes.
             self.qwerty_let_go(cx);
         }

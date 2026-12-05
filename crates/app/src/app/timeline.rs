@@ -863,12 +863,7 @@ impl Timeline {
         // On this thread only what is cheap: the small update for the file and the model for drawing. The file's
         // snapshot, the write and the engine's snapshot are made on another thread (`run_behind`).
         let (tl, song, what, save, saved_here, hsong, htl) = doc.update(cx, |d, _| {
-            let (mut save, mut here) = (None, None);
-            if d.edit.dirty {
-                save = d.edit.save_job();
-                // No job (nothing to build on yet): the copy is written here.
-                if save.is_none() { here = Some(d.edit.keep().map(|()| true)); }
-            }
+            let (save, here) = Self::save_of(d);
             let (hsong, htl) = d.heard();
             let (song, tl) = d.shown();
             (tl, song, d.last_step.clone().unwrap_or_else(|| "Edit".into()), save, here, hsong, htl)
@@ -912,6 +907,22 @@ impl Timeline {
         self.sync_menus(cx);
         super::edited_dot(cx);
         cx.notify();
+    }
+    /// The hidden copy's write for the doc's unsaved edits: a job for another thread, or written here when there is
+    /// nothing to build on yet. None while a drag or held key holds its steps (rec 9): its let-go writes it once
+    /// (`DocEvent::LetGo`, `save_held`).
+    fn save_of(d: &mut Doc) -> (Option<edit::SaveJob>, Option<anyhow::Result<bool>>) {
+        if !d.edit.dirty || d.edit.ed.undo.holding() { return (None, None); }
+        let save = d.edit.save_job();
+        let here = if save.is_none() { Some(d.edit.keep().map(|()| true)) } else { None };
+        (save, here)
+    }
+    /// A held drag let go: the hidden copy its steps skipped is written now (rec 9).
+    pub(crate) fn save_held(&mut self, cx: &mut Context<Self>) {
+        let Some(doc) = self.doc.clone() else { return };
+        let (save, here) = doc.update(cx, |d, _| Self::save_of(d));
+        if let Some(Err(e)) = here { *self.shared.status.lock().unwrap() = format!("{}: {}", self.behind.what, edit::save_problem(&e)); }
+        if save.is_some() { self.behind.save = save; self.run_behind(cx); }
     }
     /// Runs what edits left to do off the window's thread, one round at a time, the newest of each kind only: the
     /// engine's snapshot first (it is heard), then the file.

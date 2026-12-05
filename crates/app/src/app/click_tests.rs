@@ -886,6 +886,32 @@ fn a_tempo_drag_with_a_time_track_writes_each_step(cx: &mut TestAppContext) {
     assert_eq!(written(cx), before, "one Undo step");
 }
 
+/// Rec 9 (Leo 2026-12-05, "do recs"): a held drag's steps don't each write the hidden copy (20 ms behind the window
+/// a step on a real project): the copy is written once, at the let-go.
+#[gpui::test]
+fn a_held_drag_writes_the_hidden_copy_once_at_the_let_go(cx: &mut TestAppContext) {
+    use super::timeline::timeline_toolbar::Field;
+    use super::timeline::timeline_value_drag::Bit;
+    let (_shell, t, d, cx, _dir) = open_shell(cx);
+    let copy = d.read_with(cx, |d, _| editor_core::edit::unsaved_path(&d.edit.path));
+    let _ = std::fs::remove_file(&copy);
+    let step = editor_core::value_drag::PX_PER_STEP;
+    t.update(cx, |t, cx| t.tb_press(Field::Sig, Bit::Num, 100.0, 100.0, cx));
+    for k in 1..=3 {
+        t.update(cx, |t, cx| t.tb_drag_move(100.0, 100.0 - step * k as f32 - 1.0, false, cx));
+        cx.run_until_parked();
+        assert!(d.read_with(cx, |d, _| d.edit.dirty), "step {k}: its edit waits for the let-go");
+        assert!(!copy.exists(), "step {k}: no copy written");
+    }
+    t.update(cx, |t, cx| t.tb_drag_up_for_test(cx));
+    cx.run_until_parked();
+    assert!(!d.read_with(cx, |d, _| d.edit.dirty), "the let-go wrote it");
+    let look = copy.with_file_name("Copy.togeda");
+    std::fs::copy(&copy, &look).unwrap();
+    let back = EditDoc::open(&look, "gpui").unwrap().song().tempo.as_ref().unwrap().sig0;
+    assert_eq!(back, d.read_with(cx, |d, _| d.song.tempo.as_ref().unwrap().sig0), "the copy has the last step");
+}
+
 /// Leo 2026-12-05, "make right clicks menu ours too": a track header's right-click menu takes the keys: Down lights a
 /// row, Esc closes it and the timeline has the keys again.
 #[gpui::test]
