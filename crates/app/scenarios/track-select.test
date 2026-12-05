@@ -12,5 +12,7 @@ expect:selected_tracks=Bass, Vocals, Guitar, Drums
 shift:@track:Keys  # Keys: Drums to Keys
 expect:selected_tracks=Keys, Bass, Drums
 click:@track:Keys  # Keys, already picked: the selection stays (for a drag), and Keys is where a range starts
+expect:selected_tracks=Keys, Bass, Drums
+expect:track_anchor=Keys
 shift:@track:Drums  # Drums: Keys to Drums, not from the last one Cmd-clicked
 expect:selected_tracks=Drums, Bass, Keys

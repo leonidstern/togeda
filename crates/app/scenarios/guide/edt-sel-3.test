@@ -1,0 +1,12 @@
+# Delete on a range cuts the clips at its edges and takes out only what is inside.
+# covers: EDT-SEL-3
+open: Demo Song
+drag:@lane:Vocals|5>@lane:Vocals|9
+do:ExtendSelectionUp
+expect:range~on 2
+do:Delete
+expect:clips=8
+click:@lane:Keys|3
+expect:selected_clip_lengths=16.00
+click:@lane:Keys|12
+expect:selected_clip_starts=32.00

@@ -1,0 +1,8 @@
+# L with time selected loops exactly that time; L again on the same loop turns it off.
+# covers: EDT-LOOP-3
+open: Demo Song
+drag:@lane:Vocals|5>@lane:Vocals|9
+key:l
+expect:loop=on 16.00-32.00
+key:l
+expect:loop=off 16.00-32.00

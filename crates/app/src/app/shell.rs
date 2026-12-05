@@ -1583,6 +1583,10 @@ impl Shell {
             ("insert_pulses", if tl.insert_pulses(cx) { "yes" } else { "no" }.to_string()),
             ("plays_from", format!("{:.2}", tl.play_from.unwrap_or(tl.stopped_at))), // where Play starts while stopped
             ("zoom", format!("{:.1}", tl.view.ppb)),
+            // The grid by its id and Snap ("auto on", "8t off"), the Nudge amount, and the loop ("on 16.00-32.00",
+            // beats; "" with none): what a guide script checks after Option+1..5, the arrows, Cmd+↑ (option 3).
+            ("grid", format!("{} {}", tl.tb.grid.id(), if tl.tb.grid.on { "on" } else { "off" })),
+            ("nudge", tl.tb.nudge.id()),
             ("loop", if tl.looped.has() { format!("{} {:.2}-{:.2}", if tl.looped.on { "on" } else { "off" }, tl.looped.s, tl.looped.e) } else { String::new() }),
             // The timeline's scroll: beats from the left edge and pixels from the top.
             ("scroll_x", format!("{:.2}", tl.view.x_beats)),
@@ -1628,6 +1632,8 @@ impl Shell {
             g.push(("selected_track", d.selected_track.as_deref().map_or(String::new(), track)));
             g.push(("armed_track", tl.mix.read(cx).armed.as_deref().map_or(String::new(), track)));
             g.push(("selected_tracks", d.selected_tracks().iter().map(|i| track(i)).collect::<Vec<_>>().join(", ")));
+            // Where the next Shift-click on a header spans from (a plain click on a picked track moves only this).
+            g.push(("track_anchor", tl.track_anchor.as_deref().map_or(String::new(), track)));
             g.push(("selected_clips", d.selected_clips.len().to_string()));
             g.push(("selected_clip_names", d.selected_clips.ids().iter().map(|i| clip(i)).collect::<Vec<_>>().join(", ")));
             g.push(("range", d.range.as_ref().map_or(String::new(), |r| format!("{:.2}-{:.2} on {}", r.s / project::PPQ, r.e / project::PPQ, r.tracks.len()))));
@@ -1646,6 +1652,11 @@ impl Shell {
             g.push(("muted_tracks", names(&|t| t.mute)));
             g.push(("hidden_tracks", names(&|t| d.hidden.contains(&t.id)))); // for this person (the Tracks list)
             g.push(("group_tracks", names(&|t| t.group)));
+            // Each header's chips after its name as drawn ("Bass: Inactive, Time"), tracks without any left out.
+            g.push(("header_tags", s.tracks.iter().filter_map(|t| {
+                let tags = tl.head_of(&t.id, cx).tags();
+                (!tags.is_empty()).then(|| format!("{}: {}", t.name, tags.into_iter().map(|(_, w)| w).collect::<Vec<_>>().join(", ")))
+            }).collect::<Vec<_>>().join("; ")));
             // Each group and the tracks right inside it ("Group 1: Bass, Keys"; groups ";"-separated).
             g.push(("groups", s.tracks.iter().filter(|t| t.group).map(|gr| format!("{}: {}", gr.name, s.tracks.iter().filter(|t| t.parent.as_deref() == Some(gr.id.as_str())).map(|t| t.name.as_str()).collect::<Vec<_>>().join(", "))).collect::<Vec<_>>().join("; ")));
             g.push(("vca_tracks", names(&|t| t.vca)));
@@ -1654,13 +1665,16 @@ impl Shell {
             g.push(("track_clips", { let mut v: Vec<(String, f64, f64)> = s.clips.iter().filter(|c| c.lane.is_none()).map(|c| (track(&c.span.t), c.span.s, c.end_tick)).collect(); v.sort_by(|a, b| a.0.cmp(&b.0).then(a.1.total_cmp(&b.1))); v.iter().map(|(t, a, b)| format!("{t} {:.2}-{:.2}", a / project::PPQ, b / project::PPQ)).collect::<Vec<_>>().join(", ") }));
             g.push(("sections", s.sections.iter().map(|x| format!("{}@{:.2}", x.name, x.start / project::PPQ)).collect::<Vec<_>>().join(", ")));
             g.push(("bpm", format!("{}", s.bpm)));
+            g.push(("selected_clip_lengths", d.selected_clips.ids().iter().filter_map(|i| tl.data.project.tracks.iter().flat_map(|t| t.clips.iter()).find(|c| &c.id == i)).map(|c| format!("{:.2}", c.len_beats)).collect::<Vec<_>>().join(", ")));
+            g.push(("sig", s.tempo.as_ref().map_or(String::new(), |m| { let (n, d) = m.sig_at(0.0); format!("{n}/{d}") })));
             g.push(("selected_clip_starts", sel.iter().map(|c| format!("{:.2}", c.span.s / project::PPQ)).collect::<Vec<_>>().join(", ")));
-            g.push(("selected_clip_lengths", sel.iter().map(|c| crate::clipprops::texts(&s, c, crate::clipprops::frames_of(&s, c)).length).collect::<Vec<_>>().join(", ")));
             g.push(("selected_clip_tracks", sel.iter().map(|c| track(&c.span.t)).collect::<Vec<_>>().join(", ")));
             g.push(("selected_clip_gains", sel.iter().map(|c| format!("{}", c.gain_db)).collect::<Vec<_>>().join(", ")));
             g.push(("selected_clip_fades", sel.iter().filter(|c| c.fades.is_some()).count().to_string()));
             g.push(("selected_clip_muted", sel.iter().filter(|c| c.mute).count().to_string()));
-            g.push(("comments", s.comments.len().to_string()));
+            // The project's comment threads, from the comments doc the Chat lists (Song.comments is only filled when a file is
+            // read, so it stayed 0 after a comment was sent).
+            g.push(("comments", d.own_threads().len().to_string()));
             // The whole song as one number (its words hashed): `keep:song_sig` and `same:song_sig` check an Undo put
             // everything back, whatever the edit touched (the monkey's invariants, option 5 of the agentic UI testing
             // page). `sane` is "yes" unless the song holds something no edit should leave (`song_problems`).

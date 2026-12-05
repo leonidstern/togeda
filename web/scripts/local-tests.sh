@@ -114,6 +114,8 @@ echo $$ > "$LOCK/pid"
 
 OUT="${OUT_ROOT:-$WEB/test-results}/$(date +%Y-%m-%d-%H%M)"
 mkdir -p "$OUT/e2e"
+# A minute's folder can be reused (two runs in one minute): native results from before don't count for this run.
+rm -f "$OUT/guide.rc" "$OUT/guide.txt" "$OUT/usability.txt" "$OUT/usability.jsonl" "$OUT/native.txt"
 ln -sfn "$OUT" "${OUT_ROOT:-$WEB/test-results}/latest"
 # Keep the newest 14 runs' results (about 10 MB each).
 ls -td "${OUT_ROOT:-$WEB/test-results}"/20* 2>/dev/null | tail -n +15 | while read -r d; do rm -rf "$d"; done
@@ -126,7 +128,16 @@ T0=$(date +%s)
 
 if [ "$MODE" = all ] || [ "$MODE" = native ]; then
   step "Native app"
-  "$ROOT/crates/app/scenarios/run.sh" > "$OUT/native.txt" 2>&1 || true
+  # With each script's usability numbers (steps, travel, dead clicks…), compared with the last run's (usability.txt).
+  USABILITY_OUT="$OUT/usability.jsonl" "$ROOT/crates/app/scenarios/run.sh" > "$OUT/native.txt" 2>&1 || true
+  [ -f "$OUT/usability.jsonl" ] && node "$ROOT/crates/app/scenarios/usability.mjs" "$OUT/usability.jsonl" > "$OUT/usability.txt" 2>&1 || true
+  # Which of the guide's tasks have a script (guide-coverage.mjs): a script whose task left the guide fails here.
+  # Its exit status is the verdict (guide.rc), its lines go to guide.txt (not counted as scripts).
+  # Under set -e a failing checker would end the run here: its status is kept and the run goes on to the summary.
+  guide_rc=0
+  node "$ROOT/crates/app/scenarios/guide-coverage.mjs" > "$OUT/guide.txt" 2>&1 || guide_rc=$?
+  echo "$guide_rc" > "$OUT/guide.rc"
+  cat "$OUT/guide.txt" >> "$LOG"
   # The monkey and drag fuzzer on the hostile project (failing runs shrunk to scripts in $OUT/monkey).
   MONKEY_OUT="$OUT/monkey" NO_BUILD=1 "$ROOT/crates/app/scenarios/monkey.sh" >> "$OUT/native.txt" 2>&1 || true
   tee -a "$LOG" < "$OUT/native.txt"
@@ -135,6 +146,11 @@ native_summary() {
   [ -f "$OUT/native.txt" ] || return 0
   echo "Native app: $(grep -c '^ok' "$OUT/native.txt") of $(grep -cE '^(ok|FAIL)' "$OUT/native.txt") scripts pass"
   grep -E '^FAIL|^error' "$OUT/native.txt" | sed 's/^/  Fail /' || true
+  if [ -f "$OUT/guide.rc" ]; then
+    grep -E '^Guide:' "$OUT/guide.txt" || true
+    [ "$(cat "$OUT/guide.rc")" = 0 ] || { echo "  Fail guide-coverage (exit $(cat "$OUT/guide.rc")):"; grep -E '^FAIL' "$OUT/guide.txt" | sed 's/^/    /' || true; }
+  fi
+  [ -f "$OUT/usability.txt" ] && cat "$OUT/usability.txt" || true
 }
 if [ "$MODE" = native ]; then
   native_summary > "$OUT/summary.txt"; cat "$OUT/summary.txt"

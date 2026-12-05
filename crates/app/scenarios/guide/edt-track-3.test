@@ -1,0 +1,8 @@
+# Deleting a track is one undo step; Undo brings it back in the same place.
+# covers: EDT-TRACK-3
+open: Demo Song
+click:@track:Keys
+do:DeleteTrack
+expect:track_names=Drums, Bass, Vocals, Guitar
+do:Undo
+expect:track_names=Drums, Bass, Keys, Vocals, Guitar

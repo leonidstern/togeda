@@ -1029,8 +1029,92 @@ fn name_script(f: &str) -> anyhow::Result<()> {
     Ok(())
 }
 
-/// `shots --test`: each script in its own window; a line per script, and exit 1 when one failed.
-fn run_tests(files: &[String]) -> anyhow::Result<()> {
+/// What a use case cost a person to do (option 13 of the agentic UI testing page, Leo 2026-12-04 "ok do all"), measured
+/// as a script runs, with no AI: its steps (presses, keys, commands, menu rows), how far the pointer went, presses that
+/// changed nothing, small targets it had to hit, paths only a right-click reaches, and words only a hover shows.
+#[derive(Default, Debug)]
+pub struct Usability {
+    pub steps: usize,
+    pub travel: f32,
+    pub dead: Vec<String>,
+    pub small: Vec<String>,
+    pub hidden: Vec<String>,
+    pub hover: Vec<String>,
+}
+
+/// Under this many points wide or high, a control a step had to hit is a small target (Apple's and Fitts' rule of thumb
+/// for a mouse; the design system's `looks` flags under 10).
+pub const SMALL_TARGET: f32 = 14.0;
+
+impl Usability {
+    /// One JSON line: the script's name and its numbers (`crates/app/scenarios/usability.mjs` reads them).
+    pub fn json(&self, script: &str) -> String {
+        // Each one once, with how many times when more ("track:Bass 10x10 ×8").
+        let once = |v: &[String]| -> Vec<String> {
+            let mut seen: Vec<(String, usize)> = vec![];
+            for x in v { match seen.iter_mut().find(|(s, _)| s == x) { Some((_, n)) => *n += 1, None => seen.push((x.clone(), 1)) } }
+            seen.into_iter().map(|(s, n)| if n > 1 { format!("{s} ×{n}") } else { s }).collect()
+        };
+        serde_json::json!({ "script": script, "steps": self.steps, "travel": self.travel.round(), "dead": once(&self.dead),
+            "small": once(&self.small), "hidden": once(&self.hidden), "hover": once(&self.hover) }).to_string()
+    }
+}
+
+/// The kind of a step, without its keys held (`drag.alt` is a drag) or a `timed:` around it.
+fn step_kind(st: &str) -> (&str, &str) {
+    let st = st.strip_prefix("timed:").or_else(|| st.strip_prefix("flicker:")).unwrap_or(st);
+    let (k, v) = st.split_once(':').unwrap_or((st, ""));
+    (k.split('.').next().unwrap_or(k), v)
+}
+
+impl Shooter {
+    /// A control's size by name (`@Split`), None for points given as numbers, a lane at a bar, or what isn't a control
+    /// (a clip's or track's name marks one point of a much larger place to press).
+    pub fn target_size(&mut self, point: &str) -> Option<(f32, f32)> {
+        let name = point.trim().strip_prefix('@')?;
+        if name.contains('|') { return None; }
+        let all = self.targets().ok()?;
+        let (w, h) = self.cx.update_window(self.win, |_, window, _| { let v = window.viewport_size(); (f32::from(v.width), f32::from(v.height)) }).ok()?;
+        crate::targets::find(&all, name, w, h).ok().filter(|t| t.kind == "control").map(|t| (t.w, t.h))
+    }
+
+    /// Runs a step as `step` does and adds what it cost to `u`.
+    pub fn measured_step(&mut self, st: &str, out: &std::path::Path, u: &mut Usability, hovered: &mut Option<String>) -> anyhow::Result<bool> {
+        let (k, v) = step_kind(st);
+        let press = matches!(k, "click" | "right" | "shift" | "cmd" | "alt" | "dbl" | "drag");
+        if press || matches!(k, "key" | "type" | "do" | "pick") { u.steps += 1; }
+        if press {
+            *hovered = None;
+            // The points pressed by name: a small one is counted (a drag's start only: where it lands is a lane).
+            let first = v.split('>').next().unwrap_or(v);
+            if let Some((w, h)) = self.target_size(first) && (w < SMALL_TARGET || h < SMALL_TARGET) {
+                u.small.push(format!("{} {w:.0}x{h:.0}", first.trim().trim_start_matches('@')));
+            }
+            if k == "right" { u.hidden.push(v.trim().trim_start_matches('@').to_string()); }
+        }
+        if k == "move" { *hovered = Some(v.trim().trim_start_matches('@').to_string()); }
+        if k == "expect" && v.starts_with("info") && let Some(h) = hovered.take() { u.hover.push(h); }
+        let before = if press { Some(self.state_with(false)?) } else { None };
+        let p0 = self.pointer;
+        let shot = self.step(st, out)?;
+        let p1 = self.pointer;
+        // From where the pointer was (the first press starts the count: no pointer before it).
+        if p0 != (-1000.0, -1000.0) { u.travel += ((p1.0 - p0.0).powi(2) + (p1.1 - p0.1).powi(2)).sqrt(); }
+        if let Some(b) = before && self.state_with(false)? == b { u.dead.push(v.trim().trim_start_matches('@').to_string()); }
+        Ok(shot)
+    }
+}
+
+/// `shots --test [--usability <file>] a.test …`: each script in its own window; a line per script, and exit 1 when
+/// one failed. `--usability` adds a JSON line per passing script to the file (`Usability`).
+fn run_tests(args: &[String]) -> anyhow::Result<()> {
+    let mut usability_out: Option<PathBuf> = None;
+    let mut files: Vec<String> = vec![];
+    let mut it = args.iter();
+    while let Some(a) = it.next() {
+        if a == "--usability" { usability_out = it.next().map(PathBuf::from); } else { files.push(a.clone()); }
+    }
+    let files = &files;
     let mut failed = 0;
     for f in files {
         let path = PathBuf::from(f);
@@ -1042,8 +1126,17 @@ fn run_tests(files: &[String]) -> anyhow::Result<()> {
             let out = path.with_extension("shots");
             let mut s = Shooter::open_zoomed(&spec, sc.w, sc.h, "gpui", sc.zoom)?;
             s.quiet = true;
+            let (mut u, mut hovered) = (Usability::default(), None);
             for (line, st) in &sc.steps {
-                s.step(st, &out).map_err(|e| anyhow::anyhow!("line {line}: {e}"))?;
+                if usability_out.is_some() { s.measured_step(st, &out, &mut u, &mut hovered) } else { s.step(st, &out) }
+                    .map_err(|e| anyhow::anyhow!("line {line}: {e}"))?;
+            }
+            if let Some(o) = &usability_out {
+                use std::io::Write;
+                let name = path.file_stem().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+                // The numbers are advice: a row that can't be written warns and the script still passes.
+                let wrote = std::fs::OpenOptions::new().create(true).append(true).open(o).and_then(|mut file| writeln!(file, "{}", u.json(&name)));
+                if let Err(e) = wrote { eprintln!("warning: {f}: usability row not written to {}: {e}", o.display()); }
             }
             Ok(sc.steps.iter().filter(|(_, st)| st.starts_with("expect:")).count())
         })();

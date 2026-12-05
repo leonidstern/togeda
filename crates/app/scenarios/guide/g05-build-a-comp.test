@@ -1,0 +1,10 @@
+# Build a comp: drag a range on a take lane, Shift+Option+Up copies it to Main.
+# covers: 05-arrangement "To build a comp"
+open: Demo Song
+click:@track:Vocals
+do:ShowTakes
+expect:comps=16.00-48.00 Take 2, 48.00-80.00 Take 1, 80.00-112.00 Take 3
+drag:@take:Vocals/2|5.3>@take:Vocals/2|9
+key:shift-alt-up
+expect:last_step=Copy to Main
+expect:comps~18.00-32.00 Take

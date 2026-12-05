@@ -1,0 +1,8 @@
+# Split inside a clip makes two clips that meet there; Undo gives the one clip back.
+# covers: EDT-CLIP-5
+open: Demo Song
+click:@lane:Bass|9
+do:Split
+expect:clips=8
+do:Undo
+expect:clips=7
