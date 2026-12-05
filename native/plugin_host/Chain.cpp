@@ -692,6 +692,17 @@ void Chain::processBlock(const BlockHeader& h, float* left, float* right, bool l
         int k = 0;
         const int room = kMaxEvents - std::min(nEvents, kMaxEvents);
         bool left = false;  // more than the block has room for: the rest goes with the next live block
+        // A key played again whose old note's off still waits: that off goes now, ahead of the new note on, or it would
+        // come later and cut the new note (CodeRabbit on #730). The other offs keep their order.
+        for (int i = 0; i < nEvents && k < room; ++i) {
+            const MidiEvent& e = events[i];
+            if ((e.status & 0xF0) != 0x90 || e.data2 == 0 || e.data1 > 127) continue;
+            const int c = e.status & 0x0F, p = e.data1;
+            const uint8_t bit = uint8_t(1u << (p & 7));
+            if (!(letGoNotes_[c][p >> 3] & bit)) continue;
+            released[k++] = {0, uint8_t(0x80 | c), uint8_t(p), 0, 0};
+            letGoNotes_[c][p >> 3] &= uint8_t(~bit);
+        }
         for (int c = 0; c < 16; ++c) {
             bool notesLeft = false;
             for (int p = 0; p < 128; ++p) {
