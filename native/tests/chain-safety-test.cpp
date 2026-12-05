@@ -79,15 +79,21 @@ std::shared_ptr<Slot> slotOf(Odd::Kind k, const std::string& name) {
 class Synth final : public Plugin {
 public:
     std::atomic<int> cc120{0}, cc123{0}, sustainOff{0}, resets{0}, notes{0}, pitchSum{0}, offs{0};
+    std::atomic<int> sustainOn{0}, offsCh0Low{0}, cc123Ch0{0};  // pedal downs; offs of channel 1's lowest key, its All Notes Off
     bool instrument() const override { return true; }
     void midi(const MidiEvent* e, int n) override {
         for (int i = 0; i < n; ++i) {
             if ((e[i].status & 0xF0) == 0x90 && e[i].data2) notes++, pitchSum += e[i].data1;
-            if ((e[i].status & 0xF0) == 0x80 || ((e[i].status & 0xF0) == 0x90 && !e[i].data2)) offs++;
+            if ((e[i].status & 0xF0) == 0x80 || ((e[i].status & 0xF0) == 0x90 && !e[i].data2)) {
+                offs++;
+                if (e[i].status == 0x80 && e[i].data1 == 0) offsCh0Low++;
+            }
             if ((e[i].status & 0xF0) != 0xB0) continue;
             if (e[i].data1 == 120) cc120++;
             if (e[i].data1 == 123) cc123++;
+            if (e[i].status == 0xB0 && e[i].data1 == 123) cc123Ch0++;
             if (e[i].data1 == 64 && e[i].data2 == 0) sustainOff++;
+            if (e[i].data1 == 64 && e[i].data2 >= 64) sustainOn++;
         }
     }
     int latency() override { return 0; }
@@ -482,6 +488,37 @@ int main() {
         for (int i = 0; i < 4; ++i) c.playLive(bl, br, 128);
         expect(synth->offs.load() == held, "every held note let go, over two blocks (" + std::to_string(synth->offs.load()) + " of " + std::to_string(held) + ")");
         expect(synth->sustainOff.load() == 10 && synth->cc123.load() == 10, "and each channel's Sustain off and All Notes Off (" + std::to_string(synth->sustainOff.load()) + ", " + std::to_string(synth->cc123.load()) + ")");
+    }
+    // A let-go over three blocks lets go of what was held when it was asked for: a key played again in between (the
+    // track picked back) isn't let go with it (CodeRabbit on #730).
+    {
+        Chain c(16, 48000, [](std::vector<uint8_t>) {});
+        auto synth = std::make_shared<Synth>();
+        auto s = std::make_shared<Slot>();
+        s->key = s->pluginId = s->name = "Synth";
+        s->plugin = synth;
+        c.setSlots({s});
+        c.refreshLatency();
+        float bl[128], br[128];
+        c.wakeLive();
+        for (int ch = 0; ch < 16; ++ch)
+            for (int p0 = 0; p0 < 128; p0 += 64) {
+                for (int p = p0; p < p0 + 64; ++p) {
+                    const uint8_t on[3] = {uint8_t(0x90 | ch), uint8_t(p), 100};
+                    c.liveMidi(on, 3);
+                }
+                c.playLive(bl, br, 128);
+            }
+        expect(synth->notes.load() == 2048, "every key on every channel went down (" + std::to_string(synth->notes.load()) + ")");
+        c.letGoLive();
+        c.playLive(bl, br, 128);  // the first 1024: channels 1 to 8, with their All Notes Off
+        expect(synth->offsCh0Low.load() == 1 && synth->cc123Ch0.load() == 1, "channel 1 let go in the first block");
+        const uint8_t again[3] = {0x90, 0, 100};
+        c.liveMidi(again, 3);
+        for (int i = 0; i < 4; ++i) c.playLive(bl, br, 128);
+        expect(synth->offs.load() == 2048, "every note held at the let-go let go, over three blocks (" + std::to_string(synth->offs.load()) + " of 2048)");
+        expect(synth->offsCh0Low.load() == 1 && synth->cc123Ch0.load() == 1,
+               "and the key played again after it keeps sounding (" + std::to_string(synth->offsCh0Low.load()) + " offs, " + std::to_string(synth->cc123Ch0.load()) + " All Notes Off)");
     }
     // ---- a MIDI device plays into the instrument after it (DEV-12) ----
     {

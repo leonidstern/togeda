@@ -380,7 +380,14 @@ private:
     std::atomic<double> lastBlock_{0};
     std::mutex liveMutex_;
     MidiEvent liveQ_[64] = {};
-    bool liveTouched_[16] = {};  // audio thread: channels played live since the last let-go
+    // Channels played live since the last let-go, a bit each: set as the queue goes into a block, taken at the let-go
+    // (CodeRabbit on #730: atomic, not a plain array two threads write).
+    std::atomic<uint16_t> liveTouched_{0};
+    // A let-go that didn't fit its block (playLive's thread only): the notes held when it was asked for, a bit each
+    // by channel and pitch, and the channels still owed Sustain off and All Notes Off.
+    bool letGoPending_ = false;
+    uint8_t letGoNotes_[16][16] = {};
+    uint16_t letGoChans_ = 0;
     // MIDI devices' notes for the plug-in after them (DEV-12): two, so one is read while the next is written.
     MidiEvent devNotes_[2][kMaxEvents] = {};
     std::vector<ModLink> modLinks_;  // main thread

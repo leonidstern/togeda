@@ -548,7 +548,8 @@ void Chain::letGoLive() {
         int w = 0;
         for (int i = 0; i < nLive_; ++i) {
             const int st = liveQ_[i].status & 0xF0;
-            if (!(st == 0x90 && liveQ_[i].data2 > 0)) liveQ_[w++] = liveQ_[i];
+            const bool on = st == 0x90 && liveQ_[i].data2 > 0;
+            if (!on) liveQ_[w++] = liveQ_[i];
         }
         nLive_ = w;
     }
@@ -633,6 +634,13 @@ void Chain::processBlock(const BlockHeader& h, float* left, float* right, bool l
         for (int i = 0; i < nEvents && k < kMaxEvents; ++i) merged[k++] = events[i];
         events = merged, nEvents = k;
     }
+    // A let-go asked for: taken before this block's queue goes in, so what was played after it (a new note on this
+    // track) keeps its channel's mark and isn't let go with it (CodeRabbit on #730).
+    const bool letGoNow = monitor && !panic && letGoLive_.exchange(false, std::memory_order_acq_rel);
+    const uint16_t touchedAtLetGo = letGoNow ? liveTouched_.exchange(0, std::memory_order_acq_rel) : 0;
+    // A let-go still being sent: channels played on in the blocks since it was asked for. Their notes are new, so
+    // they get their old notes' offs but no All Notes Off, which would cut the new ones too.
+    const uint16_t playedSince = !letGoNow && letGoPending_ ? liveTouched_.load(std::memory_order_acquire) : 0;
     {
         std::unique_lock<std::mutex> live(liveMutex_, std::try_to_lock);
         // Queued before a long gap with no blocks (stopped): expired, not played at once.
@@ -646,7 +654,9 @@ void Chain::processBlock(const BlockHeader& h, float* left, float* right, bool l
         }
         if (live.owns_lock() && nLive_ > 0 && !panic) {
             int k = 0;
-            for (int i = 0; i < nLive_ && k < kMaxEvents; ++i) merged[k++] = liveQ_[i], liveTouched_[liveQ_[i].status & 0x0F] = true;
+            uint16_t touched = 0;
+            for (int i = 0; i < nLive_ && k < kMaxEvents; ++i) merged[k++] = liveQ_[i], touched |= uint16_t(1u << (liveQ_[i].status & 0x0F));
+            liveTouched_.fetch_or(touched, std::memory_order_acq_rel);
             for (int i = 0; i < nEvents && k < kMaxEvents; ++i) merged[k++] = events[i];
             nLive_ = 0;
             events = merged, nEvents = k;
@@ -657,26 +667,36 @@ void Chain::processBlock(const BlockHeader& h, float* left, float* right, bool l
     // note sounded again as soon as this track was played live once more (monkey 2026-12-04, sound round).
     MidiEvent released[kMaxEvents];
     // Live blocks only: playing, the chain's own notes are the arrangement's (a track picked mid-song cut them).
-    if (monitor && !panic && letGoLive_.exchange(false, std::memory_order_acq_rel)) {
-        int k = 0;
-        const int room = kMaxEvents - std::min(nEvents, kMaxEvents);
-        bool done = true;  // all of it fit: else the rest goes with the next live block (CodeRabbit on #730)
-        // Every channel played since the last let-go, not only those still holding a note: a pedal down with its keys
-        // up held nothing, and stayed down (CodeRabbit on #730).
-        bool* on = liveTouched_;
+    if (letGoNow) {
+        // What it lets go of is what was held when it was asked for, kept until all of it is sent.
         for (int c = 0; c < 16; ++c)
             for (int p = 0; p < 128; ++p)
-                if (held_[c][p]) {
-                    if (k < room) released[k++] = {0, uint8_t(0x80 | c), uint8_t(p), 0, 0}, on[c] = true; else done = false;
-                }
+                if (held_[c][p]) letGoNotes_[c][p >> 3] |= uint8_t(1u << (p & 7)), letGoChans_ |= uint16_t(1u << c);
+        letGoChans_ |= touchedAtLetGo;  // every channel played since the last, not only those holding a note
+        letGoPending_ = true;
+    }
+    if (monitor && !panic && letGoPending_) {
+        int k = 0;
+        const int room = kMaxEvents - std::min(nEvents, kMaxEvents);
+        bool left = false;  // more than the block has room for: the rest goes with the next live block
         for (int c = 0; c < 16; ++c) {
-            if (!on[c]) continue;
-            if (k + 2 > room) { done = false; continue; }
+            bool notesLeft = false;
+            for (int p = 0; p < 128; ++p) {
+                const uint8_t bit = uint8_t(1u << (p & 7));
+                if (!(letGoNotes_[c][p >> 3] & bit)) continue;
+                if (k < room) released[k++] = {0, uint8_t(0x80 | c), uint8_t(p), 0, 0}, letGoNotes_[c][p >> 3] &= uint8_t(~bit);
+                else notesLeft = true;
+            }
+            left = left || notesLeft;
+            // Sustain off and All Notes Off after the channel's own note offs, both or neither.
+            if (!(letGoChans_ & (1u << c))) continue;
+            if (!notesLeft && (playedSince & (1u << c))) { letGoChans_ &= uint16_t(~(1u << c)); continue; }
+            if (notesLeft || k + 2 > room) { left = true; continue; }
             released[k++] = {0, uint8_t(0xB0 | c), 64, 0, 0};
             released[k++] = {0, uint8_t(0xB0 | c), 123, 0, 0};
-            on[c] = false;
+            letGoChans_ &= uint16_t(~(1u << c));
         }
-        if (!done) letGoLive_.store(true, std::memory_order_release);
+        letGoPending_ = left;
         if (k > 0) {
             for (int i = 0; i < nEvents && k < kMaxEvents; ++i) released[k++] = events[i];
             events = released, nEvents = k;
