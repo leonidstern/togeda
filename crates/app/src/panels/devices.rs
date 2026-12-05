@@ -1254,13 +1254,38 @@ impl DevicePanel {
             let mut inner: Vec<&FxSlot> = t.fx.iter().filter(|x| x.rack.as_deref() == Some(id.as_str())).collect();
             inner.sort_by(|a, b| a.pos.partial_cmp(&b.pos).unwrap_or(std::cmp::Ordering::Equal));
             let inner: Vec<FxSlot> = inner.into_iter().cloned().collect();
-            for s in &inner { body = body.child(self.slot_unit(t, s, window, cx)); }
+            // The rack's devices have their meters between them too, inside the rack.
+            let mut out_after: Option<String> = None;
+            for s in &inner {
+                if let Some(m) = self.meter_before(t, Some(s), &mut out_after, cx) { body = body.child(m); }
+                body = body.child(self.slot_unit(t, s, window, cx));
+            }
+            if let Some(m) = self.meter_flush(t, &mut out_after, cx) { body = body.child(m); }
         }
         let el = ring(div()).flex().flex_col().flex_none().h_full()
             .child(title)
             .child(div().flex().flex_1().min_h_0().child(column).child(crate::kit::line::down()).child(body))
             .into_any_element();
         self.unit_shell(&unit, el, cx)
+    }
+}
+
+impl DevicePanel {
+    /// The meter before a device in a row of devices (`slot` None: a rack, which has its own inside): its input when it
+    /// is metered and takes sound, else the output still owed by the device before. `out_after` then holds this
+    /// device's output, owed to whatever comes next.
+    fn meter_before(&mut self, t: &Track, slot: Option<&FxSlot>, out_after: &mut Option<String>, cx: &mut Context<Self>) -> Option<gpui::AnyElement> {
+        let metered = slot.filter(|s| self.metered(t, s, cx));
+        let el = match metered {
+            Some(s) if !(s.inst && !s.kit) => { *out_after = None; Some(self.chain_meter(&t.id, &s.key, true, cx)) }
+            _ => self.meter_flush(t, out_after, cx),
+        };
+        *out_after = metered.map(|s| s.key.clone());
+        el
+    }
+    /// The output meter still owed by the last device, if any (a row's end, or a card skipped between).
+    fn meter_flush(&mut self, t: &Track, out_after: &mut Option<String>, cx: &mut Context<Self>) -> Option<gpui::AnyElement> {
+        out_after.take().map(|k| self.chain_meter(&t.id, &k, false, cx))
     }
 }
 
@@ -1469,24 +1494,20 @@ impl Render for DevicePanel {
             if mark == Some(ci) { row.push(self.notes_mark(window)); }
             if review {
                 let any = match c { Card::Slot { key, .. } => changed(key), Card::Rack { inner, .. } => inner.iter().any(|(k, _, _)| changed(k)) };
-                if !any { hidden += 1; continue; }
+                // A hidden card still sits between its neighbours: the one before keeps its own output meter.
+                if !any { hidden += 1; if let Some(m) = self.meter_flush(&t, &mut out_after, cx) { row.push(m); } continue; }
             }
             let slot = match c { Card::Slot { key, .. } => t.fx.iter().find(|s| &s.key == key).cloned(), Card::Rack { .. } => None };
             if matches!(c, Card::Slot { .. }) && slot.is_none() { continue; }
-            let metered = slot.as_ref().filter(|s| self.metered(&t, s, cx));
-            match metered {
-                Some(s) if !(s.inst && !s.kit) => row.push(self.chain_meter(&t.id, &s.key, true, cx)),
-                _ => if let Some(k) = out_after.take() { row.push(self.chain_meter(&t.id, &k, false, cx)); },
-            }
+            if let Some(m) = self.meter_before(&t, slot.as_ref(), &mut out_after, cx) { row.push(m); }
             let el = match &slot {
                 Some(s) => self.slot_unit(&t, s, window, cx),
                 None => self.rack_unit(&t, c, window, cx),
             };
             row.push(el);
-            out_after = metered.map(|s| s.key.clone());
             if let Card::Slot { key, .. } = c { if let Some(b) = self.blank_card(&t.id, Some(key), false, window, cx) { row.push(b); } }
         }
-        if let Some(k) = out_after.take() { row.push(self.chain_meter(&t.id, &k, false, cx)); }
+        if let Some(m) = self.meter_flush(&t, &mut out_after, cx) { row.push(m); }
         if let Some(b) = self.blank_card(&t.id, None, tail, window, cx) { row.push(b); }
         if review && hidden > 0 && !row.is_empty() {
             let words = format!("{hidden} more Claude didn't change");
@@ -1728,6 +1749,57 @@ mod tests {
         assert!(x(cx, "fx-meter-out-a").is_none(), "between two plug-ins one meter, not two");
         assert!(in_a < in_b && in_b < out_b, "in order along the chain: {in_a} {in_b} {out_b}");
         assert!(in_b - in_a > 100.0 && out_b - in_b > 100.0, "a card stands between each two meters: {in_a} {in_b} {out_b}");
+    }
+
+    /// A chain of running plug-ins `keys` on the fixture's first audio track, its panel 1280 by 420, `prep` run on the
+    /// doc first (a rack, Claude's changes).
+    fn metered_chain<'a>(cx: &'a mut gpui::TestAppContext, keys: &[&str], prep: impl FnOnce(&mut super::super::Doc, &str, &mut gpui::Context<super::super::Doc>)) -> (gpui::Entity<DevicePanel>, &'a mut gpui::VisualTestContext, tempfile::TempDir) {
+        let dir = tempfile::tempdir().unwrap();
+        let file = editor_core::fixture::make_project(dir.path(), "Meters").unwrap().togeda;
+        let doc = cx.new(|_| super::super::Doc::open(&file, "anna").unwrap());
+        let track = doc.read_with(cx, |d, _| d.song.tracks.iter().find(|t| t.kind == "audio").map(|t| t.id.clone()).unwrap());
+        for key in keys {
+            let t2 = track.clone();
+            doc.update(cx, |d, cx| { d.write("Add Plug-in", cx, |e| e.add_fx(&t2, &NewFx { key: key.to_string(), plugin: format!("AU:Soundtoys:{key}"), name: format!("Plug {key}"), vendor: "Soundtoys".into(), format: "AU".into(), inst: false }, true)); });
+        }
+        doc.update(cx, |d, cx| prep(d, &track, cx));
+        doc.update(cx, |d, cx| d.select_track(Some(track.clone()), cx));
+        let (panel, cx) = cx.add_window_view(|_, cx| DevicePanel::new(doc.clone(), cx));
+        cx.simulate_resize(gpui::size(gpui::px(1800.), gpui::px(420.))); // ds-ok: a test's own layout
+        let mut shown = Shown::default();
+        for key in keys {
+            let k = (track.clone(), key.to_string());
+            shown.status.insert(k.clone(), applink::msg::SlotStatus { key: key.to_string(), plugin: String::new(), name: None, status: "ok".into(), error: None, warning: None, latency: None, editor: None });
+            shown.levels.insert(k, (-12.0, -9.0));
+        }
+        panel.update(cx, |p, cx| { p.shown = Some(shown); cx.notify() });
+        cx.run_until_parked();
+        (panel, cx, dir)
+    }
+
+    /// CodeRabbit on PR 734: the devices in an open rack have their meters between them too, inside the rack.
+    #[gpui::test]
+    fn a_racks_devices_have_their_meters_between_them(cx: &mut gpui::TestAppContext) {
+        let (_panel, cx, _dir) = metered_chain(cx, &["a", "b"], |d, t, cx| { let t = t.to_string(); d.write("Group", cx, |e| e.group_fx(&t, &["a".into(), "b".into()])).expect("a rack"); });
+        let x = |cx: &mut gpui::VisualTestContext, s: &'static str| cx.debug_bounds(s).map(|b| f32::from(b.origin.x));
+        let (in_a, in_b, out_b) = (x(cx, "fx-meter-in-a").expect("a's input in the rack"), x(cx, "fx-meter-in-b").expect("one between a and b"), x(cx, "fx-meter-out-b").expect("b's output"));
+        assert!(x(cx, "fx-meter-out-a").is_none(), "one meter between two");
+        assert!(in_a < in_b && in_b < out_b, "along the rack: {in_a} {in_b} {out_b}");
+    }
+
+    /// CodeRabbit on PR 734: in Review a hidden plug-in still sits between its neighbours, so the one before keeps its
+    /// output meter and the one after its input meter (no shared bar across the hidden one).
+    #[gpui::test]
+    fn review_keeps_both_meters_round_a_hidden_plug_in(cx: &mut gpui::TestAppContext) {
+        let (panel, cx, _dir) = metered_chain(cx, &["a", "b", "c"], |d, _, _| {
+            d.claude_params_for_test([(("a".to_string(), "gain".to_string()), Some(0.5)), (("c".to_string(), "gain".to_string()), Some(0.5))].into_iter().collect());
+        });
+        panel.update(cx, |p, cx| p.view_for_picture(editor_core::look::View::Review, cx));
+        cx.run_until_parked();
+        assert!(cx.debug_bounds("fx-meter-in-b").is_none() && cx.debug_bounds("fx-meter-out-b").is_none(), "b is hidden in Review");
+        assert!(cx.debug_bounds("fx-meter-out-a").is_some(), "a keeps its output: b sits after it");
+        assert!(cx.debug_bounds("fx-meter-in-c").is_some(), "c keeps its input");
+        assert!(cx.debug_bounds("fx-meter-out-c").is_some(), "c's output ends the row");
     }
 
     /// Leo 2026-12-04, "cant write text there": on a card, Ask Agent for a Look's field takes typing when it opens and
