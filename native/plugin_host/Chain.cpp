@@ -665,7 +665,8 @@ void Chain::processBlock(const BlockHeader& h, float* left, float* right, bool l
                 merged[k++] = e, touched |= uint16_t(1u << (e.status & 0x0F));
                 if ((e.status & 0xF0) == 0xB0 && e.data1 == 64) {  // the live player's pedal, as it is now
                     const uint16_t bit = uint16_t(1u << (e.status & 0x0F));
-                    livePedal_ = e.data2 >= 64 ? uint16_t(livePedal_ | bit) : uint16_t(livePedal_ & ~bit);
+                    if (e.data2 >= 64) livePedal_.fetch_or(bit, std::memory_order_acq_rel);
+                    else livePedal_.fetch_and(uint16_t(~bit), std::memory_order_acq_rel);
                 }
             }
             liveTouched_.fetch_or(touched, std::memory_order_acq_rel);
@@ -705,7 +706,7 @@ void Chain::processBlock(const BlockHeader& h, float* left, float* right, bool l
             // Played on since it was asked for: its new notes keep sounding, so no All Notes Off; Sustain off still,
             // so the old voices don't ring on held, unless the player's own pedal is down there now (CodeRabbit on #730).
             if (!notesLeft && (playedSince & (1u << c))) {
-                if (livePedal_ & (1u << c)) { letGoChans_ &= uint16_t(~(1u << c)); continue; }
+                if (livePedal_.load(std::memory_order_acquire) & (1u << c)) { letGoChans_ &= uint16_t(~(1u << c)); continue; }
                 if (k + 1 > room) { left = true; continue; }
                 released[k++] = {0, uint8_t(0xB0 | c), 64, 0, 0};
                 letGoChans_ &= uint16_t(~(1u << c));
