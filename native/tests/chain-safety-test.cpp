@@ -541,6 +541,34 @@ int main() {
         expect(synth->offsCh0Low.load() == 1 && synth->cc123Ch0.load() == 1,
                "and the key played again after it keeps sounding (" + std::to_string(synth->offsCh0Low.load()) + " offs, " + std::to_string(synth->cc123Ch0.load()) + " All Notes Off)");
     }
+    // A let-go whose note offs fill its first block, on a chain gone quiet with no MIDI for a while: nothing is held
+    // after that block, but its Sustain off and All Notes Off still come in the next one (CodeRabbit on #730).
+    {
+        Chain c(17, 48000, [](std::vector<uint8_t>) {});
+        auto synth = std::make_shared<Synth>();
+        auto s = std::make_shared<Slot>();
+        s->key = s->pluginId = s->name = "Synth";
+        s->plugin = synth;
+        c.setSlots({s});
+        c.refreshLatency();
+        float bl[128], br[128];
+        c.wakeLive();
+        for (int ch = 0; ch < 8; ++ch)
+            for (int p0 = 0; p0 < 128; p0 += 64) {
+                for (int p = p0; p < p0 + 64; ++p) {
+                    const uint8_t on[3] = {uint8_t(0x90 | ch), uint8_t(p), 100};
+                    c.liveMidi(on, 3);
+                }
+                c.playLive(bl, br, 128);
+            }
+        for (int i = 0; i < 24000 / 128 + 2; ++i) c.playLive(bl, br, 128);  // quiet past kLiveQuietFrames
+        std::this_thread::sleep_for(std::chrono::milliseconds(int(Chain::kLiveIdleMs) + 100));  // no MIDI past kLiveIdleMs
+        c.letGoLive();
+        for (int i = 0; i < 4; ++i) c.playLive(bl, br, 128);
+        expect(synth->offs.load() == 1024, "the 1024 held notes let go (" + std::to_string(synth->offs.load()) + ")");
+        expect(synth->sustainOff.load() == 8 && synth->cc123.load() == 8,
+               "and Sustain off and All Notes Off still come after the chain went idle (" + std::to_string(synth->sustainOff.load()) + ", " + std::to_string(synth->cc123.load()) + ")");
+    }
     // ---- a MIDI device plays into the instrument after it (DEV-12) ----
     {
         const std::string up =

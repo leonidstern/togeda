@@ -577,7 +577,10 @@ bool Chain::playLive(float* left, float* right, int frames, int64_t deadlineNs) 
     // at all; the chain's position stays, so waking up isn't a jump (no reset).
     const double now = nowMs();
     liveTick_.store(now, std::memory_order_relaxed);  // still played live: liveMidi keeps what comes in
-    if (now - liveMidiAt_.load(std::memory_order_relaxed) > kLiveIdleMs && !liveHeld_ && liveQuiet_ >= kLiveQuietFrames)
+    // A let-go asked for or still being sent runs too: its last block (Sustain off, All Notes Off) can come after the
+    // note offs took every held note (CodeRabbit on #730).
+    const bool letGoing = letGoPending_ || letGoLive_.load(std::memory_order_acquire);
+    if (now - liveMidiAt_.load(std::memory_order_relaxed) > kLiveIdleMs && !liveHeld_ && !letGoing && liveQuiet_ >= kLiveQuietFrames)
         return false;
     // A try that never waits, and the unlock at the end in the trusted span too (RealtimeSanitizer, 2026-12-04: the
     // unlock ran unmarked): unlocking never waits either, it only wakes a waiter.
