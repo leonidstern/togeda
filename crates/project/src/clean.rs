@@ -111,7 +111,12 @@ pub fn untick_used(main: &Path, items: &mut [Item]) -> Result<Vec<String>> {
     let used = crate::inuse::audio_in_use(main)?;
     let mut kept = vec![];
     for i in items.iter_mut().filter(|i| i.ticked && i.kind == Kind::UnusedAudio) {
-        let Ok((h, _)) = crate::audio::sha256_file(&i.path) else { continue };
+        // Gone meanwhile: nothing to trash. Unreadable: no guess, nothing moves (CodeRabbit on #736).
+        let h = match crate::audio::sha256_file(&i.path) {
+            Ok((h, _)) => h,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
+            Err(e) => return Err(anyhow::anyhow!("{}: {e}", i.path.display())),
+        };
         if used.contains(&h) {
             i.ticked = false;
             kept.push(i.path.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default());
@@ -189,23 +194,45 @@ mod tests {
     }
 
     #[test]
-    fn audio_an_alternative_saved_since_uses_is_kept_and_the_stamp_changes() {
+    fn audio_an_alternative_saved_since_uses_is_kept_and_a_new_bounce_is_listed() {
         let d = tmp("alt-since");
         let main = d.join("Song");
         std::fs::create_dir_all(main.join("Audio Files")).unwrap();
         std::fs::write(main.join("Audio Files/Lost.wav"), b"nobody uses me yet").unwrap();
         write_parts(&main.join("Song.togeda"), &Parts { song: song_naming("x"), ..Default::default() }, 0.0).unwrap();
-        let before = crate::inuse::files_stamp(&main);
         let mut items = survey(&main).unwrap();
         assert!(items.iter().any(|i| i.kind == Kind::UnusedAudio && i.ticked), "offered while nothing uses it");
-        // Clean Up cancelled; an alternative that uses the sound is saved.
+        // Clean Up cancelled; an alternative that uses the sound is saved, and a bounce made.
         let h = crate::audio::sha256_hex(b"nobody uses me yet");
         std::fs::create_dir_all(main.join("Alternatives/B")).unwrap();
         write_parts(&main.join("Alternatives/B/B.togeda"), &Parts { song: song_naming(&h), ..Default::default() }, 0.0).unwrap();
-        assert_ne!(crate::inuse::files_stamp(&main), before, "the kept list's key changes: it is surveyed again");
-        assert!(survey(&main).unwrap().iter().all(|i| i.kind != Kind::UnusedAudio), "and the sound isn't listed then");
+        std::fs::create_dir_all(main.join("Bounced Files")).unwrap();
+        std::fs::write(main.join("Bounced Files/Song - mix.wav"), b"mix").unwrap();
+        let again = survey(&main).unwrap();
+        assert!(again.iter().all(|i| i.kind != Kind::UnusedAudio), "opened again, the sound isn't listed");
+        assert!(again.iter().any(|i| i.kind == Kind::Bounce), "and the new bounce is");
         assert_eq!(untick_used(&main, &mut items).unwrap(), vec!["Lost.wav".to_string()], "an old list says it keeps it");
         assert!(trash(&items).unwrap().is_empty() && main.join("Audio Files/Lost.wav").exists(), "and nothing is trashed");
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn an_unreadable_ticked_sound_stops_the_clean_up() {
+        use std::os::unix::fs::PermissionsExt;
+        let d = tmp("unreadable");
+        let main = d.join("Song");
+        std::fs::create_dir_all(main.join("Audio Files")).unwrap();
+        let f = main.join("Audio Files/Locked.wav");
+        std::fs::write(&f, b"can't read me").unwrap();
+        write_parts(&main.join("Song.togeda"), &Parts { song: song_naming("x"), ..Default::default() }, 0.0).unwrap();
+        let mut items = survey(&main).unwrap();
+        assert!(items.iter().any(|i| i.kind == Kind::UnusedAudio && i.ticked));
+        std::fs::set_permissions(&f, std::fs::Permissions::from_mode(0o000)).unwrap();
+        let r = untick_used(&main, &mut items);
+        std::fs::set_permissions(&f, std::fs::Permissions::from_mode(0o644)).unwrap();
+        assert!(r.is_err(), "it can't be checked: an error, not a guess ({r:?})");
+        assert!(f.exists(), "and nothing was trashed");
         let _ = std::fs::remove_dir_all(&d);
     }
 

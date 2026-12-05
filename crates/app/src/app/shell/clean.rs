@@ -15,11 +15,9 @@ impl Shell {
         let main = clean_root(&file);
         // The sheet at once, "Checking…" while the folder is looked through off the window's thread (Leo 2026-12-05,
         // pick 3 of the monkey's real-project round: 730 ms before anything showed, reading every version for the
-        // audio Undo could still bring back). What was found is kept until the project changes.
-        // The key: the open file's state and every `.togeda` the survey reads (an alternative saved meanwhile).
-        let key = format!("{}|{:?}|{}", file.display(), doc.read(cx).edit.ed.doc.oplog_frontiers(), project::inuse::files_stamp(&main));
-        let kept = self.clean_kept.as_ref().filter(|(k, _)| *k == key).map(|(_, v)| v.clone());
-        let found: Rc<RefCell<Vec<clean::Item>>> = Rc::new(RefCell::new(kept.clone().unwrap_or_default()));
+        // audio Undo could still bring back). Each open looks again: a list kept from an earlier one missed bounces
+        // and alternatives saved since (CodeRabbit on #736).
+        let found: Rc<RefCell<Vec<clean::Item>>> = Rc::new(RefCell::new(vec![]));
         let shape = Shape::Ask { title: "Clean Up Project".into(), message: "Checking the project's folder…".into(), ok: "Move to Trash".into(), danger: false };
         let v = cx.new(|cx| AltSheet::new(shape, cx).checking());
         let (f2, file2, main2) = (found.clone(), file.clone(), main.clone());
@@ -33,12 +31,12 @@ impl Shell {
                 match clean::untick_used(&main2, &mut items) {
                     Ok(kept) if !kept.is_empty() => said.push(format!("kept {} now in use", kept.join(", "))),
                     Ok(_) => {}
-                    Err(e) => { this.clean_kept = None; return v.update(cx, |s, cx| s.set_error(&format!("Couldn't check what the project uses: {e}"), cx)); }
+                    Err(e) => return v.update(cx, |s, cx| s.set_error(&format!("Couldn't check what the project uses: {e}"), cx)),
                 }
                 match clean::trash(&items) {
                     Ok(gone) if !gone.is_empty() => said.insert(0, format!("Moved {} to the Trash", gone.len())),
                     Ok(_) => {}
-                    Err(e) => { this.clean_kept = None; return v.update(cx, |s, cx| s.set_error(&format!("Couldn't move to the Trash: {e}"), cx)); }
+                    Err(e) => return v.update(cx, |s, cx| s.set_error(&format!("Couldn't move to the Trash: {e}"), cx)),
                 }
                 if items.iter().any(|i| i.ticked && i.kind == Kind::UnusedSettings) {
                     let drop = project::read_parts(&file).and_then(|p| clean::unused_settings(&p)).unwrap_or_default();
@@ -48,7 +46,6 @@ impl Shell {
                         Err(e) => return v.update(cx, |s, cx| s.set_error(&format!("Couldn't save the project: {e}"), cx)),
                     }
                 }
-                this.clean_kept = None; // the folder changed
                 let freed: u64 = items.iter().filter(|i| i.ticked).map(|i| i.bytes).sum();
                 this.say(cx, if said.is_empty() { "Nothing was ticked: nothing moved.".to_string() } else { format!("{}: {} freed.", said.join(", "), clean::size_words(freed)) });
                 this.close_sheet(window, cx);
@@ -58,14 +55,13 @@ impl Shell {
         window.focus(&v.read(cx).focus_handle().clone(), cx);
         self.set_sheet(v.clone().into(), cx);
         cx.notify();
-        if let Some(items) = kept { return self.clean_found(&v, Ok(items), cx); }
         cx.spawn(async move |this, cx| {
             // Another file's settings (an alternative's) wait for that file's own window.
             let r = cx.background_spawn(async move {
                 clean::survey(&main).map(|v| v.into_iter().filter(|i| i.kind != Kind::UnusedSettings || i.path == file2).collect::<Vec<_>>())
             }).await;
             let _ = this.update(cx, |this, cx| {
-                if let Ok(items) = &r { this.clean_kept = Some((key, items.clone())); *found.borrow_mut() = items.clone(); }
+                if let Ok(items) = &r { *found.borrow_mut() = items.clone(); }
                 this.clean_found(&v, r.map_err(|e| e.to_string()), cx);
             });
         }).detach();
