@@ -723,6 +723,118 @@ fn an_edit_checks_agent_messages_without_reading_the_history_again(cx: &mut Test
     assert_eq!(project::edit::agent_edits::traces_read(), read, "five edits read no run from the history again");
 }
 
+/// The agents' runs are read from the history once, however many parts of the window ask (the plug-in panel, the
+/// Chat, what is held, the menus), and again only when another peer's changes came in: that walk, several times an
+/// edit, was most of Split's 115 ms on o11 Spot (Leo 2026-12-05, speed pick 4).
+#[gpui::test]
+fn the_agents_runs_are_read_once_and_not_on_the_persons_edits(cx: &mut TestAppContext) {
+    use project::edit::agent_edits::agent_runs_read;
+    let dir = tempfile::tempdir().unwrap();
+    let file = crate::fixture::make_project(dir.path(), "Once").unwrap().togeda;
+    let doc = cx.new(|_| crate::panels::Doc::open(&file, "anna").unwrap());
+    let read = |cx: &mut TestAppContext| doc.update(cx, |d, _| { for _ in 0..4 { d.edit.agent_edits(); } });
+    let n = agent_runs_read();
+    read(cx);
+    assert_eq!(agent_runs_read(), n + 1, "four asks, one walk");
+    doc.update(cx, |d, cx| { d.write("Add Scene", cx, |e| e.add_scene("", None, true)); });
+    let n = agent_runs_read();
+    read(cx);
+    assert_eq!(agent_runs_read(), n, "the person's own edit adds no agent's run: not read again");
+    // An agent's run comes in: read again, and it's there.
+    let mut agent = crate::edit::EditDoc::open(&file, "agent").unwrap();
+    let t = agent.song().tracks[0].id.clone();
+    let _s = agent.ed.doc.subscribe_pre_commit(Box::new(|p| { p.modifier.set_message("Claude: mix Drums --volume -3"); true }));
+    agent.ed.set_track(&t, project::edit::TrackFields { volume_db: Some(-3.0), ..Default::default() });
+    agent.save().unwrap();
+    let n = agent_runs_read();
+    doc.update(cx, |d, cx| { d.bring_in(cx).unwrap(); });
+    assert_eq!(doc.update(cx, |d, _| d.edit.agent_edits().len()), 1, "the agent's run shows");
+    assert_eq!(agent_runs_read(), n + 1, "another peer's changes: read again, once");
+}
+
+/// The plug-in panel's Claude marks don't hold up a frame: the first asks get what was read before (nothing on open)
+/// while a copy of the history is read in the background, then the marks are there (Leo 2026-12-05, speed pick 1:
+/// that reading was 2.5 s of the o11 Spot open).
+#[gpui::test]
+fn the_claude_marks_fill_in_after_the_first_frame(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let file = crate::fixture::make_project(dir.path(), "Marks").unwrap().togeda;
+    let mut agent = crate::edit::EditDoc::open(&file, "agent").unwrap();
+    let t = agent.song().tracks[0].id.clone();
+    let fx = project::edit::NewFx { key: "eq1".into(), plugin: "eq".into(), name: "EQ".into(), vendor: "Togeda".into(), format: "builtin".into(), inst: false };
+    agent.ed.add_fx(&t, &fx, true);
+    agent.save().unwrap();
+    let doc = cx.new(|_| crate::panels::Doc::open(&file, "anna").unwrap());
+    let _s = agent.ed.doc.subscribe_pre_commit(Box::new(|p| { p.modifier.set_message("Claude: fx EQ gain 0.7"); true }));
+    agent.ed.set_fx_param(&t, "eq1", "gain", 0.7, true);
+    agent.save().unwrap();
+    doc.update(cx, |d, cx| { d.bring_in(cx).unwrap(); });
+    let first = doc.update(cx, |d, cx| d.claude_params_soon(cx));
+    assert!(first.is_empty(), "the first frame doesn't wait for the history: {first:?}");
+    cx.run_until_parked();
+    let then = doc.update(cx, |d, cx| d.claude_params_soon(cx));
+    assert!(then.contains_key(&("eq1".to_string(), "gain".to_string())), "the mark is there once read: {then:?}");
+}
+
+/// The Chat opened first on a cold cache (no plug-in panel read the agents' runs yet) never reads them on the window's
+/// thread: its first frame draws what was read (nothing), a copy of the history is read in the background, and then
+/// the message and where its edit landed are there (CodeRabbit on #736).
+#[gpui::test]
+fn the_chats_first_frame_never_reads_the_agents_runs_on_the_windows_thread(cx: &mut TestAppContext) {
+    use project::edit::TrackFields;
+    let dir = tempfile::tempdir().unwrap();
+    let file = crate::fixture::make_project(dir.path(), "Cold").unwrap().togeda;
+    let doc = cx.new(|_| crate::panels::Doc::open(&file, "anna").unwrap());
+    let mut agent = crate::edit::EditDoc::open(&file, "agent").unwrap();
+    let t = agent.song().tracks[0].id.clone();
+    let _s = agent.ed.doc.subscribe_pre_commit(Box::new(|p| { p.modifier.set_message("Claude: mix Bass --volume -3"); true }));
+    agent.ed.set_track(&t, TrackFields { volume_db: Some(-3.0), ..Default::default() });
+    agent.save().unwrap();
+    doc.update(cx, |d, cx| { d.bring_in(cx).unwrap(); });
+    let read = project::edit::agent_edits::traces_read();
+    let more = doc.update(cx, |d, cx| d.fill_places(20, std::time::Duration::from_secs(1), cx));
+    assert!(!more, "nothing to come next frame: the notify brings the rest");
+    assert_eq!(project::edit::agent_edits::traces_read(), read, "the first frame read no run on the window's thread");
+    assert!(doc.read_with(cx, |d, _| d.agent_groups_kept().is_empty()), "it draws what was read: nothing yet");
+    cx.run_until_parked();
+    doc.update(cx, |d, cx| d.fill_places(20, std::time::Duration::from_secs(1), cx));
+    let groups = doc.read_with(cx, |d, _| d.agent_groups_kept());
+    assert_eq!(groups.len(), 1, "the message is there once read");
+    let id = groups[0].edits[0].id.clone();
+    assert!(!doc.read_with(cx, |d, _| d.agent_places_cached(&id)).is_empty(), "and where its edit landed");
+}
+
+/// A project with agents' runs in it opens without reading them: the plug-in panel, what is held, the menus and the
+/// open's own note ask and get nothing until the person uses an agent feature (here the Chat), then they're read
+/// once (Leo 2026-12-05, "agent read only when user activate any agent features first not before").
+#[gpui::test]
+fn the_agents_runs_are_read_only_once_an_agent_feature_is_used(cx: &mut TestAppContext) {
+    use project::edit::agent_edits::agent_runs_read;
+    let dir = tempfile::tempdir().unwrap();
+    let file = crate::fixture::make_project(dir.path(), "Later").unwrap().togeda;
+    let mut agent = crate::edit::EditDoc::open(&file, "agent").unwrap();
+    let t = agent.song().tracks[0].id.clone();
+    let _s = agent.ed.doc.subscribe_pre_commit(Box::new(|p| { p.modifier.set_message("Claude: mix Bass --volume -3"); true }));
+    agent.ed.set_track(&t, project::edit::TrackFields { volume_db: Some(-3.0), ..Default::default() });
+    agent.save().unwrap();
+    let n = agent_runs_read();
+    let doc = cx.new(|_| crate::panels::Doc::open(&file, "anna").unwrap());
+    doc.update(cx, |d, cx| {
+        d.note_agent_edits(cx);
+        d.held_refresh(cx);
+        assert!(d.claude_params_soon(cx).is_empty());
+        assert!(d.open_agent_edits().is_empty());
+    });
+    cx.run_until_parked();
+    assert_eq!(agent_runs_read(), n, "nothing read before an agent feature is used");
+    // The Chat shows: now they're read, once, and the run already there isn't news.
+    doc.update(cx, |d, cx| { d.fill_places(20, std::time::Duration::from_secs(1), cx); });
+    cx.run_until_parked();
+    assert_eq!(doc.update(cx, |d, _| d.open_agent_edits().len()), 1, "the agent's run shows once agent features are in use");
+    assert_eq!(agent_runs_read(), n + 1, "read once");
+    assert_eq!(doc.read_with(cx, |d, _| d.last_step.clone()), None, "a run that was there on open isn't news");
+}
+
 /// A message's Revert puts a value the ask changed twice back to what the ask found (−6 dB, then −3 dB: back to 0),
 /// though only the −3 dB shows in its line (CodeRabbit on #690).
 #[gpui::test]

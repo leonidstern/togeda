@@ -515,7 +515,7 @@ impl Timeline {
     /// Edit › Revert Last Agent Edit: the newest agent run not yet kept comes back out, one Undo step.
     pub(super) fn revert_last_agent_edit(&mut self, cx: &mut Context<Self>) {
         let Some(doc) = self.doc.clone() else { return };
-        let line = doc.update(cx, |d, cx| { let id = d.open_agent_edits().first().map(|e| e.id.clone())?; d.revert_edit(&id, cx) });
+        let line = doc.update(cx, |d, cx| { d.agents_on(cx); let id = d.open_agent_edits().first().map(|e| e.id.clone())?; d.revert_edit(&id, cx) });
         self.tell(line.unwrap_or_else(|| "No agent edit to revert".into()));
     }
 }

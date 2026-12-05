@@ -55,6 +55,9 @@ pub struct Shooter {
     pub watch_max: f64,
     /// The last `flicker:` step's own time, press to settled, its frames' drawing left out (ms).
     pub step_ms: f64,
+    /// Time spent running background tasks inside `park` (the headless scheduler runs them on this thread; the app
+    /// runs them on others, so a step's time leaves them out).
+    bg_ms: f64,
 }
 
 /// Frames kept a step at most: past it the work runs without frames (a long step's cost stays bounded).
@@ -109,8 +112,10 @@ impl Shooter {
         let trace_from = editor_core::trace::global().lock().map_or(0, |t| t.logged());
         // The offscreen window's own scale, so its picture keeps the window's pixels (2x times the zoom).
         if z != 1.0 { cx.simulate_window_scale_factor_change(win.into(), 2.0 * z); }
-        cx.run_until_parked();
-        Ok(Self { cx, zoom: z, win: win.into(), shell: win, frame: Vec::new(), quiet: false, kept: Default::default(), kept_song: vec![], trace_from, watch: None, pointer: (-1000.0, -1000.0), watch_ms: 0.0, watch_max: 0.0, step_ms: 0.0 })
+        let mut s = Self { cx, zoom: z, win: win.into(), shell: win, frame: Vec::new(), quiet: false, kept: Default::default(), kept_song: vec![], trace_from, watch: None, pointer: (-1000.0, -1000.0), watch_ms: 0.0, watch_max: 0.0, step_ms: 0.0, bg_ms: 0.0 };
+        // Background work apart, so `open under:` counts only the window's own (speed pick 1, 2026-12-05).
+        s.park();
+        Ok(s)
     }
 
     /// Keystrokes as GPUI writes them, space-separated: "cmd-e", "tab", "cmd-shift-z".
@@ -159,15 +164,20 @@ impl Shooter {
     /// Runs what the step queued. Watching (`flicker:`), a frame is drawn after each task, as the app's next frame
     /// would show it while work goes on.
     fn park(&mut self) {
-        if self.watch.is_none() { self.cx.run_until_parked(); return; }
-        self.watch_frame();
         let bg = self.cx.background_executor.clone();
-        for _ in 0..10_000 {
+        let test = bg.dispatcher().as_test().cloned();
+        if self.watch.is_some() { self.watch_frame(); }
+        for _ in 0..100_000 {
+            // Background tasks first, timed apart: in the app they run off the window's thread.
+            if let Some(d) = &test {
+                let t = Instant::now();
+                if d.tick(true) { self.bg_ms += t.elapsed().as_secs_f64() * 1e3; continue; }
+            }
             if !bg.tick() { break; }
-            self.watch_frame();
+            if self.watch.is_some() { self.watch_frame(); }
         }
         self.cx.run_until_parked();
-        self.watch_frame();
+        if self.watch.is_some() { self.watch_frame(); }
     }
 
     /// One frame drawn the app's way (views that didn't change replayed), kept as each tile's look.
@@ -196,10 +206,10 @@ impl Shooter {
     pub fn flicker(&mut self, inner: &str, out: &std::path::Path) -> anyhow::Result<bool> {
         self.watch = Some(vec![]);
         self.watch_frame();
-        (self.watch_ms, self.watch_max) = (0.0, 0.0);
+        (self.watch_ms, self.watch_max, self.bg_ms) = (0.0, 0.0, 0.0);
         let t0 = Instant::now();
         let res = self.step(inner, out);
-        self.step_ms = (t0.elapsed().as_secs_f64() * 1e3 - self.watch_ms).max(0.0);
+        self.step_ms = (t0.elapsed().as_secs_f64() * 1e3 - self.watch_ms - self.bg_ms).max(0.0);
         for _ in 0..4 { std::thread::sleep(Duration::from_millis(8)); self.park(); }
         let frames = self.watch.take().unwrap_or_default();
         let shot = res?;
@@ -268,7 +278,7 @@ impl Shooter {
             let mut ks = Keystroke::parse_with_os(&k, os).map_err(|e| anyhow::anyhow!("key {k}: {e}"))?;
             if ch != '\n' { ks.key_char = Some(ch.to_string()); }
             self.cx.update_window(self.win, |_, window, cx| { window.dispatch_keystroke(ks, cx); })?;
-            self.cx.run_until_parked();
+            self.park();
         }
         Ok(())
     }
@@ -280,7 +290,7 @@ impl Shooter {
             let t = shell.read(cx).timeline();
             Ok::<R, anyhow::Error>(t.update(cx, f))
         })??;
-        self.cx.run_until_parked();
+        self.park();
         Ok(r)
     }
 
@@ -290,7 +300,7 @@ impl Shooter {
             let shell = root.downcast::<Shell>().map_err(|_| anyhow::anyhow!("no editor in the window"))?;
             Ok::<R, anyhow::Error>(shell.update(cx, |s, cx| f(s, window, cx)))
         })??;
-        self.cx.run_until_parked();
+        self.park();
         Ok(r)
     }
     /// Work on the window's browser panel (a Mac's plug-ins and sounds for the guide's pictures).
@@ -300,7 +310,7 @@ impl Shooter {
             let b = shell.read(cx).browser().ok_or_else(|| anyhow::anyhow!("no browser in the window"))?;
             Ok::<R, anyhow::Error>(b.update(cx, f))
         })??;
-        self.cx.run_until_parked();
+        self.park();
         Ok(r)
     }
     /// Work on the window's device chain (a blank New Device for the guide's pictures).
@@ -310,7 +320,7 @@ impl Shooter {
             let d = shell.read(cx).devices().ok_or_else(|| anyhow::anyhow!("no device chain in the window"))?;
             Ok::<R, anyhow::Error>(d.update(cx, f))
         })??;
-        self.cx.run_until_parked();
+        self.park();
         Ok(r)
     }
     /// Work on the open Audio menu (a status the steps can't reach: there is no Togeda app); an error when it's closed.
@@ -320,7 +330,7 @@ impl Shooter {
             let m = shell.read(cx).audio_menu().ok_or_else(|| anyhow::anyhow!("the Audio menu isn't open"))?;
             Ok::<R, anyhow::Error>(m.update(cx, f))
         })??;
-        self.cx.run_until_parked();
+        self.park();
         Ok(r)
     }
 
@@ -498,6 +508,13 @@ impl Shooter {
 
     /// One value of `state`.
     pub(super) fn value(&mut self, key: &str) -> anyhow::Result<String> {
+        // `@name`: where that control is drawn, so `keep:@Cancel` … `same:@Cancel` says a change didn't move it (a sheet
+        // that grows or shrinks moves its buttons: Export's Range → Bars, pick 5 of 2026-12-05).
+        if let Some(name) = key.strip_prefix('@') {
+            let all = self.targets()?;
+            let (w, h) = self.cx.update_window(self.win, |_, window, _| { let v = window.viewport_size(); (f32::from(v.width), f32::from(v.height)) })?;
+            return crate::targets::find(&all, name, w, h).map(|t| t.text()).map_err(|e| anyhow::anyhow!(e));
+        }
         self.state_with(key == "looks")?.into_iter().find(|(k, _)| *k == key).map(|(_, v)| v).ok_or_else(|| anyhow::anyhow!("state has no {key}"))
     }
 
@@ -519,7 +536,9 @@ impl Shooter {
         // Then the menu closes, as our Menu's `on_close` does after a row (the Mac's closes by itself).
         let t = self.cx.update(|cx| self.shell.read(cx).map(|s| s.timeline()))?;
         self.cx.update(|cx| t.update(cx, |t, cx| { t.ctx_menu = None; cx.notify(); }));
-        self.cx.run_until_parked();
+        // Background work timed apart, as every step's (`park`): an under:…:pick step counts the window's thread only
+        // (CodeRabbit on #736).
+        self.park();
         Ok(())
     }
 
@@ -665,6 +684,18 @@ impl Shooter {
         // `timed:<step>`: how long a press takes to show (click to first frame): the step's own work (handlers and
         // what they queued) and then the frame that shows it, after a frame that brings the window up to date.
         if let Some(inner) = step.strip_prefix("flicker:") { return self.flicker(inner, out); }
+        // `under:<ms>:<step>`: the step, from its press until the window is settled, within that time (a release
+        // build's budget: 100 ms a press, 2026-12-05 speed picks). Work sent off the window's thread doesn't count.
+        if let Some(rest) = step.strip_prefix("under:") {
+            let (ms, inner) = rest.split_once(':').ok_or_else(|| anyhow::anyhow!("{step}: write under:<ms>:<step>"))?;
+            let ms: f64 = ms.trim().parse().map_err(|_| anyhow::anyhow!("{step}: {ms} isn't a number of ms"))?;
+            self.bg_ms = 0.0;
+            let t0 = Instant::now();
+            let shot = self.step(inner, out)?;
+            let took = t0.elapsed().as_secs_f64() * 1e3 - self.bg_ms;
+            anyhow::ensure!(took <= ms, "{step} failed: took {took:.0} ms");
+            return Ok(shot);
+        }
         if let Some(inner) = step.strip_prefix("timed:") {
             self.frame()?;
             let t = Instant::now();
@@ -914,16 +945,21 @@ pub fn shots() -> anyhow::Result<()> {
 }
 
 /// A saved script: its project, window size and steps.
-struct Script { spec: String, w: f32, h: f32, zoom: f32, steps: Vec<(usize, String)> }
+struct Script { spec: String, w: f32, h: f32, zoom: f32, steps: Vec<(usize, String)>, open_under: Option<f64> }
 
 /// Reads a `.test` file: `open:` and `size:` lines, then one step a line. A line starting `#` is a comment, and so is
 /// the rest of a line after two spaces and `#` (one space keeps it: `open: Demo #1`).
 fn read_script(text: &str) -> anyhow::Result<Script> {
-    let mut sc = Script { spec: "synthetic:20x10".into(), w: 1440.0, h: 900.0, zoom: 1.0, steps: Vec::new() };
+    let mut sc = Script { spec: "synthetic:20x10".into(), w: 1440.0, h: 900.0, zoom: 1.0, steps: Vec::new(), open_under: None };
     for (i, line) in text.lines().enumerate() {
         let line = line.split("  #").next().unwrap_or("").trim();
         if line.is_empty() || line.starts_with('#') { continue; }
         if let Some(v) = line.strip_prefix("open:") { sc.spec = v.trim().to_string(); continue; }
+        // `open under: <ms>`: the project opens, window settled, within that time (work sent off its thread apart).
+        if let Some(v) = line.strip_prefix("open under:") {
+            sc.open_under = Some(v.trim().parse().map_err(|_| anyhow::anyhow!("line {}: open under: <ms>", i + 1))?);
+            continue;
+        }
         // `zoom: 150`: the editor at that UI zoom (Settings › General › Zoom, app/zoom.rs), `size:` still screen points.
         if let Some(v) = line.strip_prefix("zoom:") { sc.zoom = v.trim().trim_end_matches('%').trim().parse::<f32>()? / 100.0; continue; }
         if let Some(v) = line.strip_prefix("size:") {
@@ -1124,7 +1160,10 @@ fn run_tests(args: &[String]) -> anyhow::Result<()> {
             // A project named relative to the script is found from the script's folder.
             let spec = match path.parent().map(|d| d.join(&sc.spec)) { Some(p) if p.exists() => p.to_string_lossy().into_owned(), _ => sc.spec.clone() };
             let out = path.with_extension("shots");
+            let t_open = Instant::now();
             let mut s = Shooter::open_zoomed(&spec, sc.w, sc.h, "gpui", sc.zoom)?;
+            let took = t_open.elapsed().as_secs_f64() * 1e3 - s.bg_ms;
+            if let Some(ms) = sc.open_under { anyhow::ensure!(took <= ms, "open under: {ms} failed: took {took:.0} ms"); }
             s.quiet = true;
             let (mut u, mut hovered) = (Usability::default(), None);
             for (line, st) in &sc.steps {

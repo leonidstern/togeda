@@ -224,6 +224,9 @@ pub struct ExportSheet {
     bars: (i64, i64),
     /// The Togeda app can write To Share (the Mac's AVFoundation); else the sheet says where it is made.
     can_video: bool,
+    /// The Range area's tallest height drawn: it keeps that room, so a shorter line (Bars' fields) doesn't make the
+    /// sheet shorter and jump (Leo 2026-12-05, pick 5 of the monkey's real-project round).
+    range_h: std::rc::Rc<std::cell::Cell<f32>>,
     _subs: Vec<Subscription>,
 }
 
@@ -262,7 +265,7 @@ impl ExportSheet {
                 FieldEvent::Cancel => cx.emit(ExportEvent::Cancel),
             }));
         }
-        ExportSheet { doc, opts, name, looped, has_selection, bar_fields, bars: (1, last), can_video, _subs: subs }
+        ExportSheet { doc, opts, name, looped, has_selection, bar_fields, bars: (1, last), can_video, range_h: Default::default(), _subs: subs }
     }
     /// The loop's or the selection's ticks when the range is Loop or Selection; None for the whole project.
     fn range_ticks(&self, cx: &Context<Self>) -> Option<(f64, f64)> {
@@ -505,13 +508,18 @@ impl Render for ExportSheet {
                 });
             let span = match o.range { Range::Selection => self.doc.read(cx).range.as_ref().map(|r| (r.s, r.e)), Range::Loop => looped, _ => o.span };
             let line = editor_core::export::range_line(&song, range_v, span, looped.is_some(), self.has_selection);
-            left = left.child(sheet::field_row("Range", lw, seg, (o.range != Range::Bars).then_some(line.clone())));
+            let keep = self.range_h.clone();
+            let measure = gpui::canvas(move |b, _, _| { let h = f32::from(b.size.height); if h > keep.get() + 0.5 { keep.set(h); } }, |_, _, _, _| ())
+                .absolute().top_0().left_0().size_full();
+            let mut area = div().relative().flex().flex_col().gap(theme::sp(2.)).min_h(px(self.range_h.get())).child(measure)
+                .child(sheet::field_row("Range", lw, seg, (o.range != Range::Bars).then_some(line.clone())));
             if o.range == Range::Bars {
-                left = left.child(div().pl(px(lw + 10.)).flex().items_center().gap(theme::sp(1.5)).text_size(px(theme::T_XS)).text_color(theme::c(theme::FG_2))
+                area = area.child(div().pl(px(lw + 10.)).flex().items_center().gap(theme::sp(1.5)).text_size(px(theme::T_XS)).text_color(theme::c(theme::FG_2))
                     .child("Bars").child(div().w(px(theme::P_NUM)).child(self.bar_fields.0.clone()))
                     .child("to").child(div().w(px(theme::P_NUM)).child(self.bar_fields.1.clone()))
                     .child(line));
             }
+            left = left.child(area);
             if fx && !video {
                 let tail_v = match o.tail { Tail::None => "none", Tail::Two => "2s", Tail::Silent => "silent" };
                 left = left.child(sheet::field_row("Tail", lw, self.seg("tail", tail_v, &[("none", "None"), ("2s", "2 s"), ("silent", "Until Silent")], cx, |o, v| {

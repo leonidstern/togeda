@@ -1,0 +1,10 @@
+# Split from a clip's right-click menu takes under 100 ms on a project of 50 tracks and about 500 clips (monkey 2026-12-04)
+# Pick 4 of the monkey's real-project round (Leo 2026-12-05, "do recs"): its 115 ms on o11 Spot counted the save that
+# runs behind the edit (writing the file's zip), which the app does off the window's thread; the press itself is 40-55 ms.
+# project: hostile
+open: Demo Song
+click:@clip:Drums
+right:@clip:Drums
+keep:song_sig
+under:100:pick:Split Here
+changed:song_sig

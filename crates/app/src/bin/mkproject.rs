@@ -199,6 +199,14 @@ fn hostile(root: &std::path::Path) -> anyhow::Result<std::path::PathBuf> {
     let gained: Vec<String> = ed.song().clips.iter().step_by(7).map(|c| c.id.clone()).collect();
     ed.tx("Clip gain", |e| for id in &gained { e.set_clip(id, ClipFields { gain_db: Some(-4.5), ..Default::default() }); });
     ed.commit();
+    // A real session's agent history (o11 Spot has hundreds): 500 of Claude's edits, a clip's gain each, under their
+    // own command lines, so the Chat's first open has every one's bars to find (speed pick 2, 2026-12-05).
+    let clips: Vec<String> = ed.song().clips.iter().take(500).map(|c| c.id.clone()).collect();
+    for (i, id) in clips.iter().enumerate() {
+        ed.doc.set_next_commit_message(&format!("Claude: clip {id} --gain -{}.{}", i % 9, i % 7));
+        ed.tx("Agent edit", |e| e.set_clip(id, ClipFields { gain_db: Some(-((i % 9) as f64) - 0.5), ..Default::default() }));
+        ed.commit();
+    }
     // An agent's edit, named as the CLI names its commits (`<agent>: <command line>`), so Revert Last Agent Edit and the
     // Chat's agent rows have one to act on.
     if let Some(t) = ed.song().tracks.iter().find(|t| t.name == "Bass DI").map(|t| t.id.clone()) {

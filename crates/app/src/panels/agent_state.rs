@@ -7,7 +7,7 @@ use editor_core::agent_ask::{self, Ask, Done, Sessions};
 use editor_core::agent_hold::{self, Busy, Cand, Held};
 use editor_core::agent_places::{edit_adds, edit_places, EditPlace};
 use editor_core::agent_say::group_runs;
-use gpui::Context;
+use gpui::{AppContext as _, Context};
 use project::edit::agent_edits::{traced, AgentEdit, Traced};
 use project::Song;
 use std::collections::{BTreeMap, BTreeSet};
@@ -46,6 +46,12 @@ pub struct AgentState {
     /// The plug-in values the newest ask set that still hold (slot key, parameter id → what it found), and what they
     /// were read from: the cards' Claude mark and "was".
     params: Option<(loro::Frontiers, Rc<ClaudeParams>)>,
+    /// Messages' runs being read from the history in the background (`claude_params_soon`).
+    tracing: bool,
+    /// The person used an agent feature in this window (Ask Agent, the Chat, Review, Revert Last Agent Edit) or an
+    /// agent's run came in: only then is the history read for agents' runs (Leo 2026-12-05, "agent read only when user
+    /// activate any agent features first not before"). Off, nothing here walks the history.
+    pub on: bool,
 }
 
 pub type ClaudeParams = std::collections::HashMap<(String, String), Option<f64>>;
@@ -78,6 +84,23 @@ impl Doc {
     pub fn answering(&self) -> Option<String> {
         agent_ask::answering(&self.own_threads(), now_ms()).map(|t| t.id.clone())
     }
+    /// Agent features are in use from now on (`AgentState::on`): the edits already in the project are read, not news.
+    pub fn agents_on(&mut self, cx: &mut Context<Self>) {
+        if self.agent.on { return; }
+        self.agent.on = true;
+        editor_core::trace::log("agent", "on".to_string());
+        self.note_agent_edits(cx);
+        cx.notify();
+    }
+    /// Turned on by a run coming in: the runs already whole in `before` (the project before it came in) are seen, so
+    /// only the new one is news (its info bar line and cursor).
+    pub(super) fn agent_seen_before(&mut self, before: &loro::VersionVector) {
+        for e in self.edit.agent_edits() {
+            let had = e.pieces.iter().all(|p| before.get(&p.peer).is_some_and(|&c| c >= p.counter + p.len));
+            if had { self.agent.seen.insert(e.id); }
+        }
+        self.agent.primed = true;
+    }
     fn sessions(&mut self) -> &mut Sessions {
         let folder = self.folder();
         self.agent.sessions.get_or_insert_with(|| Sessions::load(&folder))
@@ -87,6 +110,7 @@ impl Doc {
     pub fn ask_agent(&mut self, thread: &str, text: &str, cx: &mut Context<Self>) -> Result<(), String> {
         if !agent_ask::thread_ok(thread) { return Err("No comment to ask about.".into()); }
         if self.agent_working(thread) { return Err("The agent is still working on this comment.".into()); }
+        self.agents_on(cx);
         if !self.can_ask_agent() { return Err("The project has no folder here yet.".into()); }
         // The agent reads the file: write what's here first.
         let _ = self.edit.save();
@@ -135,10 +159,26 @@ impl Doc {
     }
     /// The cached bars of an edit (empty before `fill_places`).
     pub fn agent_places_cached(&self, id: &str) -> Vec<EditPlace> { self.agent.places.get(id).cloned().unwrap_or_default() }
-    /// Reads the bars of the edits the Chat shows, not read yet.
-    pub fn fill_places(&mut self) {
+    /// Reads the bars of the edits the Chat shows, not read yet: the newest `limit` messages' first (what's on screen
+    /// when it opens), for at most `budget` of this frame. True when some are left for the next frame (Leo 2026-12-05,
+    /// pick 2 of the monkey's real-project round: the first Chat open read every edit's bars, 1.4 s on o11 Spot).
+    /// Messages whose runs aren't read from the history yet are read in the background first (`trace_soon`): the
+    /// frame draws what was read, and the notify when they are ready fills in their Review marks and bars (CodeRabbit
+    /// on #736: a Chat opened before the plug-in panel traced every message on the window's thread).
+    pub fn fill_places(&mut self, limit: usize, budget: std::time::Duration, cx: &mut Context<Self>) -> bool {
+        // The Chat holds the agents' messages: showing it is using them.
+        self.agents_on(cx);
+        if self.trace_soon(cx) { return false; }
         let groups = self.agent_groups();
-        for g in groups.iter() { for e in &g.edits { if !self.agent.places.contains_key(&e.id) { self.edit_places(e); } } }
+        let t0 = std::time::Instant::now();
+        for g in groups.iter().rev().take(limit) {
+            for e in &g.edits {
+                if self.agent.places.contains_key(&e.id) { continue; }
+                if t0.elapsed() >= budget { return true; }
+                self.edit_places(e);
+            }
+        }
+        false
     }
     /// The Chat's agent messages, oldest first (read again only when the project, the comments or a revert changed).
     /// A message whose runs all cancel out is left out, unless it was reverted here (it says Reverted).
@@ -146,19 +186,11 @@ impl Doc {
         let threads = self.threads_kept();
         let stamp = GroupStamp { frontiers: self.edit.ed.doc.oplog_frontiers(), threads: Rc::as_ptr(&threads) as usize, kept: self.reverted_edits.len() };
         if let Some((s, g)) = &self.agent.groups && *s == stamp { return g.clone(); }
-        let edits = self.edit.agent_edits();
-        // What the person wrote splits a terminal agent's runs.
-        let breaks: Vec<f64> = threads.iter()
-            .flat_map(|t| std::iter::once((t.author.as_str(), t.at)).chain(t.replies.iter().map(|r| (r.author.as_str(), r.at))))
-            .filter(|(a, _)| !a.starts_with("agent:")).map(|(_, at)| at).collect();
-        let runs: Vec<(Option<&str>, &str, f64)> = edits.iter().map(|e| (e.thread.as_deref(), e.by.as_str(), e.at)).collect();
         // What still shows depends on the whole project (the person's own edits, an Undo): read again when it changed,
         // kept while only the comments or a revert mark did.
         if self.agent.groups.as_ref().is_none_or(|(s, _)| s.frontiers != stamp.frontiers) { self.agent.left.clear(); }
         let (mut out, mut unmark) = (vec![], vec![]);
-        for g in group_runs(&runs, &breaks) {
-            let es: Vec<AgentEdit> = g.iter().map(|&i| edits[i].clone()).collect();
-            let key = es.iter().map(|e| e.id.as_str()).collect::<Vec<_>>().join(",");
+        for (key, es) in self.messages(&threads) {
             let left = match self.agent.left.get(&key) {
                 Some(l) => l.clone(),
                 None => { let l = self.traced(&key, &es).left(&self.edit.ed.doc); self.agent.left.insert(key.clone(), l.clone()); l }
@@ -176,6 +208,54 @@ impl Doc {
         let g = Rc::new(out);
         self.agent.groups = Some((stamp, g.clone()));
         g
+    }
+    /// Every agent message's runs, oldest first, keyed by their ids: what the person wrote splits a terminal agent's runs.
+    fn messages(&self, threads: &[project::types::Thread]) -> Vec<(String, Vec<AgentEdit>)> {
+        let edits = self.edit.agent_edits();
+        let breaks: Vec<f64> = threads.iter()
+            .flat_map(|t| std::iter::once((t.author.as_str(), t.at)).chain(t.replies.iter().map(|r| (r.author.as_str(), r.at))))
+            .filter(|(a, _)| !a.starts_with("agent:")).map(|(_, at)| at).collect();
+        let runs: Vec<(Option<&str>, &str, f64)> = edits.iter().map(|e| (e.thread.as_deref(), e.by.as_str(), e.at)).collect();
+        group_runs(&runs, &breaks).into_iter().map(|g| {
+            let es: Vec<AgentEdit> = g.iter().map(|&i| edits[i].clone()).collect();
+            (es.iter().map(|e| e.id.as_str()).collect::<Vec<_>>().join(","), es)
+        }).collect()
+    }
+    /// `claude_params` for a frame: what was last read while the messages' runs not read yet are read from a copy of
+    /// the history in the background, then a notify (Leo 2026-12-05, speed pick 1: the plug-in panel read every
+    /// message's runs before the first frame, 2.5 s of the o11 Spot open). Its Review marks fill in when ready.
+    pub fn claude_params_soon(&mut self, cx: &mut Context<Self>) -> Rc<ClaudeParams> {
+        if !self.agent.on { return Rc::default(); }
+        let f = self.edit.ed.doc.oplog_frontiers();
+        if let Some((s, p)) = &self.agent.params && *s == f { return p.clone(); }
+        if self.trace_soon(cx) { return self.claude_params_kept(); }
+        self.claude_params()
+    }
+    /// Reads the messages' runs not read yet from a copy of the history in the background, then a notify. True while
+    /// some are still being read (draw what was read meanwhile); false when every message's runs are read.
+    fn trace_soon(&mut self, cx: &mut Context<Self>) -> bool {
+        if self.agent.tracing { return true; }
+        let threads = self.threads_kept();
+        // The messages as read for this very project and comments: every one of them was traced then.
+        let stamp = GroupStamp { frontiers: self.edit.ed.doc.oplog_frontiers(), threads: Rc::as_ptr(&threads) as usize, kept: self.reverted_edits.len() };
+        if self.agent.groups.as_ref().is_some_and(|(s, _)| *s == stamp) { return false; }
+        let todo: Vec<(String, Vec<AgentEdit>)> = self.messages(&threads).into_iter().filter(|(k, _)| !self.agent.traces.contains_key(k)).collect();
+        if todo.is_empty() { return false; }
+        self.agent.tracing = true;
+        // diff checks a doc out, so the reading goes on a copy, never the window's doc.
+        let copy = self.edit.ed.doc.fork();
+        let read = cx.background_spawn(async move {
+            todo.into_iter().map(|(k, es)| { let t = traced(&copy, &es); (k, t) }).collect::<Vec<_>>()
+        });
+        cx.spawn(async move |this, cx| {
+            let read = read.await;
+            this.update(cx, |d, cx| {
+                d.agent.tracing = false;
+                for (k, t) in read { d.agent.traces.entry(k).or_insert_with(|| Rc::new(t)); }
+                cx.notify();
+            }).ok();
+        }).detach();
+        true
     }
     /// The values the newest ask (one Chat message, not reverted) set on plug-ins that still hold, read again when the
     /// project changed.
@@ -201,6 +281,8 @@ impl Doc {
         self.agent.traces.insert(key.to_string(), t.clone());
         t
     }
+    /// Agent features are in use and nothing is being read in the background: what Claude changed is known.
+    pub fn agent_settled(&self) -> bool { self.agent.on && !self.agent.tracing }
     pub fn claude_params_kept(&self) -> Rc<ClaudeParams> { self.agent.params.as_ref().map(|(_, p)| p.clone()).unwrap_or_default() }
     /// The messages as last read (the Chat draws these; `agent_groups` reads them before a frame).
     pub fn agent_groups_kept(&self) -> Rc<Vec<EditGroup>> { self.agent.groups.as_ref().map(|(_, g)| g.clone()).unwrap_or_default() }
@@ -255,6 +337,7 @@ impl Doc {
     /// After edits came in from the file: notes the agents at work, and the info bar line ("Claude: Bass −6 dB, from
     /// bar 17") for the newest new run.
     pub fn note_agent_edits(&mut self, cx: &mut Context<Self>) {
+        if !self.agent.on { return; }
         let all = self.edit.agent_edits();
         // A project opened with agents' edits already in it: they aren't news.
         let news = std::mem::replace(&mut self.agent.primed, true);
@@ -292,9 +375,18 @@ impl Doc {
 
     /// What plays held back now.
     fn held_now(&mut self) -> Held {
+        if !self.agent.on { return Held::default(); }
         let now = now_ms();
         let mut cands = vec![];
         for e in self.open_agent_edits() {
+            // Only an edit whose agent is still at it can hold anything (`agent_hold::held`'s own test, asked first):
+            // reading what every edit added walked the history per edit, 1.4 s of the o11 Spot open (speed pick 1).
+            let at_it = match e.thread.as_deref() {
+                Some(t) if self.agent.working.contains_key(t) => true,
+                Some(t) if self.agent.sessions.as_ref().is_some_and(|s| s.get(t).is_some()) => false,
+                _ => self.agent.busy.since(&e.by, now).is_some(),
+            };
+            if !at_it { continue; }
             let (tracks, slots) = self.edit_adds_of(&e);
             if tracks.is_empty() && slots.is_empty() { continue; }
             cands.push(Cand { by: e.by.clone(), at: e.at, thread: e.thread.clone(), tracks, slots });
@@ -330,6 +422,7 @@ impl Doc {
     }
     /// Tests: the agent's run just came in, so what it added is held (no window, no clock).
     pub fn held_for_test(&mut self, by: &str) {
+        self.agent.on = true;
         self.agent.busy.note(by, now_ms());
         self.agent.held = self.held_now();
     }

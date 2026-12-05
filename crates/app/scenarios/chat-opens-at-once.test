@@ -1,0 +1,6 @@
+# The Chat's first open on a project with a long agent history stays under 100 ms: where each edit landed fills in after (monkey 2026-12-04)
+# Pick 2 of the monkey's real-project round (Leo 2026-12-05, "do recs"): the first open read every Claude edit's bars,
+# one history diff each, 1.4 s on o11 Spot. Now the newest first, a share of each frame.
+# project: hostile
+open: Demo Song
+under:100:do:ShowComments

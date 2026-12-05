@@ -209,6 +209,8 @@ pub fn comment_items(doc: &Entity<Doc>, label: &str, anchor: Value, place: Strin
 
 /// The newest messages the Chat draws at first, and how many more each Show Earlier Messages adds.
 const CHAT_LIMIT: usize = 80;
+/// How long one frame may spend reading where Claude's edits landed (the Chat's places): the rest waits a frame.
+const PLACES_BUDGET: std::time::Duration = std::time::Duration::from_millis(6);
 
 pub struct SidePanel {
     pub(super) doc: Entity<Doc>,
@@ -720,7 +722,9 @@ impl Render for SidePanel {
             self.line = None;
             self.more = None;
         }
-        self.doc.update(cx, |d, _| d.fill_places());
+        // A share of this frame for where each edit landed; what's left comes in the next frames, newest first.
+        let limit = self.chat_limit.get();
+        if self.doc.update(cx, |d, cx| d.fill_places(limit, PLACES_BUDGET, cx)) { cx.on_next_frame(window, |_, _, cx| cx.notify()); }
         let draft = self.doc.read(cx).draft.as_ref().map(|d| d.place.clone());
         // A reviewer's comment is the newest message of the whole Chat (reviews included): the box can answer them
         // through the api (Answer Ben), beside Ask Agent.
