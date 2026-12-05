@@ -554,6 +554,8 @@ void Chain::letGoLive() {
         }
         nLive_ = w;
     }
+    // The player's pedal as it was before: only a pedal pressed after this keeps a channel's sustain (CodeRabbit on #730).
+    livePedal_.store(0, std::memory_order_release);
     letGoLive_.store(true, std::memory_order_release);
 }
 

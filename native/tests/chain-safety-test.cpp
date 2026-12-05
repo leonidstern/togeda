@@ -538,6 +538,10 @@ int main() {
                 c.playLive(bl, br, 128);
             }
         expect(synth->notes.load() == 2048, "every key on every channel went down (" + std::to_string(synth->notes.load()) + ")");
+        // Channel 16's pedal went down before the switch: it doesn't count as held after it (CodeRabbit on #730).
+        const uint8_t pedal16[3] = {0xBF, 64, 127};
+        c.liveMidi(pedal16, 3);
+        c.playLive(bl, br, 128);
         c.letGoLive();
         c.playLive(bl, br, 128);  // the first 1024: channels 1 to 8, with their All Notes Off
         expect(synth->offsLow[0].load() == 1 && synth->cc123At[0].load() == 1, "channel 1 let go in the first block");
