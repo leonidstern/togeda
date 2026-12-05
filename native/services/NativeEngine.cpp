@@ -1499,8 +1499,8 @@ void NativeEngine::render(float* l, float* r, int frames, uint64_t host) DAW_NON
                     listed = listed || o == n.chain;
                     if (!o && free < 0) free = g;
                 }
-                // Picked again with nothing left to let go: thru plays it, no slot needed.
-                if (!listed && !(n.chain == c && !n.chain->lettingGo())) {
+                // Never dropped: picked again, the slot loop skips it until it is left and done.
+                if (!listed) {
                     if (free < 0) break;  // every slot busy: it waits in the ring until one is free
                     goingLink_[free].store(n.link, std::memory_order_relaxed);
                     going_[free].store(n.chain, std::memory_order_release);
@@ -1894,22 +1894,26 @@ void NativeEngine::setThru(int link, std::shared_ptr<Chain> chain) {
         const uint32_t h = goingHead_.load(std::memory_order_relaxed);
         for (uint32_t t = goingTail_.load(std::memory_order_acquire); t != h; ++t)
             if (goingRing_[t % kGoingRing].chain == c) return true;
-        return std::any_of(goingBacklog_.begin(), goingBacklog_.end(), [&](const GoingNote& n) { return n.chain == c; });
+        return false;
     };
+    // Full (32 chains left and not yet taken: the audio thread takes notes only while stopped): wait up to 1 ms for
+    // room, then the let-go is dropped and said so.
     const auto push = [&](GoingNote n) {
         const uint32_t h = goingHead_.load(std::memory_order_relaxed);
-        if (h - goingTail_.load(std::memory_order_acquire) >= kGoingRing) return false;
+        const auto until = std::chrono::steady_clock::now() + std::chrono::milliseconds(1);
+        while (h - goingTail_.load(std::memory_order_acquire) >= kGoingRing)
+            if (std::chrono::steady_clock::now() >= until) {
+                std::fprintf(stderr, "native: let-go ring full, a live instrument's let-go was dropped\n");
+                return;
+            }
         goingRing_[h % kGoingRing] = n;
         goingHead_.store(h + 1, std::memory_order_release);
-        return true;
     };
-    // What a full ring had no room for goes first (the audio thread takes notes only while stopped).
-    while (!goingBacklog_.empty() && push(goingBacklog_.front())) goingBacklog_.erase(goingBacklog_.begin());
     for (auto& [c, since] : thruKept_)
         if (c != chain && since == kHeld) {
             since = now, c->letGoLive();  // its held notes' offs now go elsewhere
             // ...and its live blocks go on while stopped until they are sent: the audio thread lists it in a slot.
-            if (!inRing(c.get()) && !push({c.get(), was})) goingBacklog_.push_back({c.get(), was});
+            if (!inRing(c.get())) push({c.get(), was});
         }
     auto going = [&](const Chain* c) {
         for (const auto& g : going_)

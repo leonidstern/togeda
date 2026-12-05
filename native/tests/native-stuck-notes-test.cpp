@@ -84,20 +84,23 @@ struct Fuzz {
 // the let-go slots; now only the audio thread does). A lets go of its key.
 void thruHops() {
     const auto toPage = [](std::vector<uint8_t>) {};
-    std::shared_ptr<ntest::Recorder> rec[3];
-    std::shared_ptr<Chain> ch[3];
-    for (int i = 0; i < 3; ++i) {
+    constexpr int kN = 7;  // more than the four let-go slots
+    std::shared_ptr<ntest::Recorder> rec[kN];
+    std::shared_ptr<Chain> ch[kN];
+    for (int i = 0; i < kN; ++i) {
         rec[i] = std::make_shared<ntest::Recorder>();
         ch[i] = std::make_shared<Chain>(10 + i, kRate, toPage);
         ch[i]->setSlots({ntest::slotOf(rec[i], "hop" + std::to_string(i))});
         ch[i]->refreshLatency();
     }
     NativeEngine engine(NativeEngine::Locate([](const std::string&) { return fs::path(); }));
-    engine.setLinks({{0, ch[0]}, {1, ch[1]}, {2, ch[2]}});
+    std::vector<std::pair<int, std::shared_ptr<Chain>>> links;
+    for (int i = 0; i < kN; ++i) links.emplace_back(i, ch[i]);
+    engine.setLinks(links);
     engine.setTempo(120, 4, 4);
     esn1::Song song;
-    song.tracks.resize(3);
-    for (int t = 0; t < 3; ++t) song.tracks[std::size_t(t)].link = t;
+    song.tracks.resize(kN);
+    for (int t = 0; t < kN; ++t) song.tracks[std::size_t(t)].link = t;
     engine.setSong(song.bytes(), {});
     float l[128], r[128];
     const auto blocks = [&](int n) {
@@ -120,6 +123,54 @@ void thruHops() {
         expect(held == 1 && rec[0]->heldCount() == 0, "A, C, D picked again and again between two blocks, round " +
                                                           std::to_string(round + 1) + ": A's key sounded and was let go (" +
                                                           std::to_string(held) + " then " + std::to_string(rec[0]->heldCount()) + " held)");
+    }
+    const auto key = [&](int i, int pitch) {
+        const uint8_t on[3] = {0x90, uint8_t(pitch), 100};
+        ch[i]->liveMidi(on, 3);
+        ch[i]->wakeLive();
+    };
+    // Picked again while still in the ring: A, a key held, C picked (A in the ring, no block yet), A picked again
+    // and a second key held, its blocks rendered until the first let-go is done, then C picked before the next block.
+    {
+        engine.setThru(0, ch[0]);
+        blocks(4);
+        key(0, 70);
+        blocks(8);
+        engine.setThru(1, ch[1]);
+        engine.setThru(0, ch[0]);
+        blocks(16);
+        key(0, 71);
+        blocks(8);
+        const int held = rec[0]->heldCount();
+        engine.setThru(1, ch[1]);
+        blocks(16);
+        expect(held == 1 && rec[0]->heldCount() == 0, "A picked again while still in the let-go ring, then left: its second key is let go (" +
+                                                          std::to_string(held) + " then " + std::to_string(rec[0]->heldCount()) + " held)");
+    }
+    // Seven tracks played and left between two blocks, a key held on each: four slots, the rest wait in the ring,
+    // and every one lets go with no further switch.
+    {
+        int held = 0;
+        for (int i = 0; i < kN; ++i) {
+            engine.setThru(i, ch[i]);
+            blocks(2);
+            key(i, 80);
+            blocks(4);
+            held += rec[i]->heldCount();
+        }
+        engine.setThru(-1, nullptr);
+        // A slot stays while its chain still sounds (a release, kLiveIdleMs after its last event): the ones waiting in
+        // the ring get theirs then. Blocks until every key is let go, at most a few seconds.
+        int left = kN;
+        const auto until = std::chrono::steady_clock::now() + std::chrono::milliseconds(int(2 * Chain::kLiveIdleMs));
+        while (left > 0 && std::chrono::steady_clock::now() < until) {
+            blocks(16);
+            left = 0;
+            for (int i = 0; i < kN; ++i) left += rec[i]->heldCount();
+            if (left > 0) ntest::sleepMs(20);
+        }
+        expect(held == kN && left == 0, "seven tracks left with a key held each, more than the slots: all let go (" + std::to_string(held) +
+                                            " held, " + std::to_string(left) + " left)");
     }
     engine.setThru(-1, nullptr);
     blocks(4);
