@@ -701,6 +701,10 @@ impl Lanes {
         }).collect();
         Some(MenuItem::sub("Show Plug-in Lane", plugs))
     }
+    /// The middle of Main's lane chooser, its row's top at canvas y `row_top` (tests drive it like a person).
+    pub fn main_picker_mid(row_top: f32) -> (f32, f32) { let r = picker_rect(0.0, row_top + crate::inserts::MAIN_EXTRA); (r.0 + r.2 / 2.0, r.1 + r.3 / 2.0) }
+    /// The node whose chooser is open, if one is.
+    pub fn menu_on(&self) -> Option<&str> { self.menu.as_ref().map(|m| m.track.as_str()) }
     /// Closes the picker (another menu opened).
     pub fn close_menu(&mut self, cx: &mut Context<Self>) { if self.menu.take().is_some() { cx.notify(); } }
     /// The open picker's rows, where it opens and its button's width: in the Mac app the timeline shows them as the

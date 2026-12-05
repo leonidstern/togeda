@@ -609,3 +609,20 @@ fn mains_lane_chooser_lists_song_tempo_even_before_main_has_a_node(cx: &mut Test
         assert!(!opts.iter().any(|(k, _)| k == "pan"), "Main has no Pan lane");
     });
 }
+
+#[gpui::test]
+fn a_click_on_mains_lane_chooser_opens_it_and_doesnt_just_select_main(cx: &mut TestAppContext) {
+    let (_, t, _, cx, _dir) = open_shell(cx);
+    t.update(cx, |t, cx| t.toggle_tempo(cx)); // automation shown, Main's chooser on Song Tempo
+    cx.run_until_parked();
+    let (wx, wy) = t.read_with(cx, |t, _| {
+        let (ox, oy, _, _) = t.area.get();
+        let (top, _) = t.main_span().unwrap();
+        let (x, y) = crate::lanes::Lanes::main_picker_mid(t.view.top() + top);
+        (ox + x, oy + y)
+    });
+    click(cx, wx, wy, 1);
+    let open = t.read_with(cx, |t, cx| t.lanes.read(cx).menu_on().map(str::to_string));
+    let key = t.read_with(cx, |t, cx| crate::lanes::ops::main_key(&t.doc.as_ref().unwrap().read(cx).song).to_string());
+    assert_eq!(open.as_deref(), Some(key.as_str()), "Main's chooser opened");
+}
