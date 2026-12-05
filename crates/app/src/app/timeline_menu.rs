@@ -42,7 +42,8 @@ pub enum Ctx {
     Takes { track: String },
 }
 
-pub struct CtxMenu { pub at: Point<Pixels>, pub what: Ctx }
+/// `drop`: a header's drop-down (Output, Input, Takes), drawn as the kit's own menu with the keyboard, at least `min_w`.
+pub struct CtxMenu { pub at: Point<Pixels>, pub what: Ctx, pub drop: Option<f32> }
 
 /// What Add Section Here names a new section, in turn (main.tsx SECTION_NAMES).
 pub(super) const SECTION_NAMES: [&str; 5] = ["Intro", "Verse", "Chorus", "Bridge", "Outro"];
@@ -203,20 +204,16 @@ impl Timeline {
             let items = self.menu_items(&what, cx);
             crate::kit::menu::pop(items, at, window, cx, |_, _| {});
         } else {
-            self.ctx_menu = Some(CtxMenu { at, what });
+            self.ctx_menu = Some(CtxMenu { at, what, drop: None });
         }
         cx.notify();
         true
     }
 
-    /// Opens `what`'s menu at `at` (window points), at least `min_w` wide: the Mac's own menu there, ours elsewhere.
-    pub(super) fn open_ctx(&mut self, what: Ctx, at: Point<Pixels>, min_w: f32, window: &mut Window, cx: &mut Context<Self>) {
-        if crate::kit::menu::native(cx) {
-            let items = self.menu_items(&what, cx);
-            crate::kit::menu::pop_wide(items, at, min_w, window, cx, |_, _| {});
-        } else {
-            self.ctx_menu = Some(CtxMenu { at, what });
-        }
+    /// Opens a header drop-down's menu (`what`) at `at` (window points), at least `min_w` wide: the kit's own menu in
+    /// every build, taking the keyboard (Leo 2026-12-04, option 1 on drop-downs; was the Mac's NSMenu).
+    pub(super) fn open_ctx(&mut self, what: Ctx, at: Point<Pixels>, min_w: f32, _window: &mut Window, cx: &mut Context<Self>) {
+        self.ctx_menu = Some(CtxMenu { at, what, drop: Some(min_w) });
         cx.notify();
     }
 
@@ -226,7 +223,11 @@ impl Timeline {
         let items = self.menu_items(&m.what, cx);
         let me = cx.entity().downgrade();
         let close = move |_: &mut Window, cx: &mut App| { me.update(cx, |t, cx| { t.ctx_menu = None; cx.notify(); }).ok(); };
-        Some(deferred(anchored().position(m.at).child(div().occlude().child(Menu::new("timeline-menu", items).min_w(200.).on_close(close)))).with_priority(crate::kit::theme::Z_POP).into_any_element())
+        let menu = match m.drop {
+            Some(w) => Menu::new("timeline-drop", items).keyboard().min_w(w).text_size(crate::kit::theme::T_XS),
+            None => Menu::new("timeline-menu", items).min_w(200.),
+        };
+        Some(deferred(anchored().position(m.at).snap_to_window_with_margin(gpui::px(8.)).child(div().occlude().child(menu.on_close(close)))).with_priority(crate::kit::theme::Z_POP).into_any_element())
     }
 
     /// The open menu's rows, as the menu draws them or the Mac's shows them (shots' `pick:` and `state`).

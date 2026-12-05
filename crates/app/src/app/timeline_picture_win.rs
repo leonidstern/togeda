@@ -184,7 +184,7 @@ impl Timeline {
                 let items = self.picture_window_menu(cx);
                 crate::kit::menu::pop(items, at, window, cx, |_, _| {});
             } else {
-                self.ctx_menu = Some(super::timeline_menu::CtxMenu { at, what: super::timeline_menu::Ctx::PictureWindow });
+                self.ctx_menu = Some(super::timeline_menu::CtxMenu { at, what: super::timeline_menu::Ctx::PictureWindow, drop: None });
             }
         }
     }
