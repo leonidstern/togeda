@@ -146,7 +146,7 @@ native_summary() {
   grep -E '^FAIL|^error' "$OUT/native.txt" | sed 's/^/  Fail /' || true
   if [ -f "$OUT/guide.rc" ]; then
     grep -E '^Guide:' "$OUT/guide.txt" || true
-    [ "$(cat "$OUT/guide.rc")" = 0 ] || { echo "  Fail guide-coverage (exit $(cat "$OUT/guide.rc")):"; grep -E '^FAIL' "$OUT/guide.txt" | sed 's/^/    /'; }
+    [ "$(cat "$OUT/guide.rc")" = 0 ] || { echo "  Fail guide-coverage (exit $(cat "$OUT/guide.rc")):"; grep -E '^FAIL' "$OUT/guide.txt" | sed 's/^/    /' || true; }
   fi
   [ -f "$OUT/usability.txt" ] && cat "$OUT/usability.txt" || true
 }
