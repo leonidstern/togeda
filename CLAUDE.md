@@ -1560,6 +1560,10 @@ follow, add one line here in the same PR.
   into "Reverted" in place; runs that cancel out don't show and a message with nothing left is hidden
   (`agent_edits::what_is_left`); the working line is one muted line under the ask that becomes the message; Show Steps
   is in the message's ··· and right-click menu. Not taken: folding older changes (4), changes only in History (6).
+- Agents read on demand (Leo 2026-12-05, "agent read only when user activate any agent features first not before"): the
+  window walks the history for agents' runs only once the person uses an agent feature (Ask Agent, the Chat, Review,
+  Revert Last Agent Edit) or an agent's run comes in (`AgentState::on`, `Doc::agents_on`); before that the Claude marks,
+  what is held and the menus read nothing, and Revert Last Agent Edit and Review stay enabled.
 - Chat and pins (Leo 2026-11-30, "do recs" 1-5 on the chat page, "whole project should be like chat in labit"): the
   Comments panel's tabs are Chat · Notes (Leo 2026-11-30, "merge chat and pins": no Pins tab). Chat (`collab.chat()`,
   ui/Collab.tsx ChatList) is every comment and ask, pins included, oldest at the top, a box at the foot (Send, Ask

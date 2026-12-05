@@ -345,6 +345,7 @@ impl Doc {
     }
     /// Agents' edits still open (not kept, not reverted), newest first.
     pub fn open_agent_edits(&self) -> Vec<AgentEdit> {
+        if !self.agent.on { return vec![]; }
         self.edit.agent_edits().into_iter().filter(|e| !self.reverted_edits.contains(&e.id)).collect()
     }
     /// The project without the agent's run named by `hear_before`: a fork of the doc with that run taken back.
@@ -416,18 +417,25 @@ impl Doc {
     pub fn unsaved(&self) -> bool { self.edit.unsaved() }
     /// An agent saved the file: merge what it holds into the open song and tell everyone.
     pub fn bring_in(&mut self, cx: &mut Context<Self>) -> anyhow::Result<bool> {
+        let before = self.edit.ed.doc.oplog_vv();
         let r = self.edit.bring_in()?;
-        self.brought_in(r, cx);
+        self.brought_in(r, before, cx);
         Ok(r)
     }
     /// The same for a file revision already read (an agent's edit that waited for its bar).
     pub fn bring_in_parts(&mut self, parts: &project::Parts, cx: &mut Context<Self>) -> anyhow::Result<bool> {
+        let before = self.edit.ed.doc.oplog_vv();
         let r = self.edit.bring_in_parts(parts)?;
-        self.brought_in(r, cx);
+        self.brought_in(r, before, cx);
         Ok(r)
     }
-    fn brought_in(&mut self, r: bool, cx: &mut Context<Self>) {
-        if r { self.last_step = Some("Brought in an agent's edits".into()); self.changed(cx); self.note_agent_edits(cx); }
+    fn brought_in(&mut self, r: bool, before: loro::VersionVector, cx: &mut Context<Self>) {
+        if !r { return; }
+        self.last_step = Some("Brought in an agent's edits".into());
+        self.changed(cx);
+        // An agent's run came in: agent features are in use. The runs that were here before it aren't news.
+        if !self.agent.on { self.agent.on = true; self.agent_seen_before(&before); }
+        self.note_agent_edits(cx);
     }
     pub fn changed(&mut self, cx: &mut Context<Self>) {
         self.song = self.edit.song();

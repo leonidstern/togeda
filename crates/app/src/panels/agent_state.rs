@@ -48,6 +48,10 @@ pub struct AgentState {
     params: Option<(loro::Frontiers, Rc<ClaudeParams>)>,
     /// Messages' runs being read from the history in the background (`claude_params_soon`).
     tracing: bool,
+    /// The person used an agent feature in this window (Ask Agent, the Chat, Review, Revert Last Agent Edit) or an
+    /// agent's run came in: only then is the history read for agents' runs (Leo 2026-12-05, "agent read only when user
+    /// activate any agent features first not before"). Off, nothing here walks the history.
+    pub on: bool,
 }
 
 pub type ClaudeParams = std::collections::HashMap<(String, String), Option<f64>>;
@@ -80,6 +84,23 @@ impl Doc {
     pub fn answering(&self) -> Option<String> {
         agent_ask::answering(&self.own_threads(), now_ms()).map(|t| t.id.clone())
     }
+    /// Agent features are in use from now on (`AgentState::on`): the edits already in the project are read, not news.
+    pub fn agents_on(&mut self, cx: &mut Context<Self>) {
+        if self.agent.on { return; }
+        self.agent.on = true;
+        editor_core::trace::log("agent", "on".to_string());
+        self.note_agent_edits(cx);
+        cx.notify();
+    }
+    /// Turned on by a run coming in: the runs already whole in `before` (the project before it came in) are seen, so
+    /// only the new one is news (its info bar line and cursor).
+    pub(super) fn agent_seen_before(&mut self, before: &loro::VersionVector) {
+        for e in self.edit.agent_edits() {
+            let had = e.pieces.iter().all(|p| before.get(&p.peer).is_some_and(|&c| c >= p.counter + p.len));
+            if had { self.agent.seen.insert(e.id); }
+        }
+        self.agent.primed = true;
+    }
     fn sessions(&mut self) -> &mut Sessions {
         let folder = self.folder();
         self.agent.sessions.get_or_insert_with(|| Sessions::load(&folder))
@@ -89,6 +110,7 @@ impl Doc {
     pub fn ask_agent(&mut self, thread: &str, text: &str, cx: &mut Context<Self>) -> Result<(), String> {
         if !agent_ask::thread_ok(thread) { return Err("No comment to ask about.".into()); }
         if self.agent_working(thread) { return Err("The agent is still working on this comment.".into()); }
+        self.agents_on(cx);
         if !self.can_ask_agent() { return Err("The project has no folder here yet.".into()); }
         // The agent reads the file: write what's here first.
         let _ = self.edit.save();
@@ -144,6 +166,8 @@ impl Doc {
     /// frame draws what was read, and the notify when they are ready fills in their Review marks and bars (CodeRabbit
     /// on #736: a Chat opened before the plug-in panel traced every message on the window's thread).
     pub fn fill_places(&mut self, limit: usize, budget: std::time::Duration, cx: &mut Context<Self>) -> bool {
+        // The Chat holds the agents' messages: showing it is using them.
+        self.agents_on(cx);
         if self.trace_soon(cx) { return false; }
         let groups = self.agent_groups();
         let t0 = std::time::Instant::now();
@@ -201,6 +225,7 @@ impl Doc {
     /// the history in the background, then a notify (Leo 2026-12-05, speed pick 1: the plug-in panel read every
     /// message's runs before the first frame, 2.5 s of the o11 Spot open). Its Review marks fill in when ready.
     pub fn claude_params_soon(&mut self, cx: &mut Context<Self>) -> Rc<ClaudeParams> {
+        if !self.agent.on { return Rc::default(); }
         let f = self.edit.ed.doc.oplog_frontiers();
         if let Some((s, p)) = &self.agent.params && *s == f { return p.clone(); }
         if self.trace_soon(cx) { return self.claude_params_kept(); }
@@ -307,6 +332,7 @@ impl Doc {
     /// After edits came in from the file: notes the agents at work, and the info bar line ("Claude: Bass −6 dB, from
     /// bar 17") for the newest new run.
     pub fn note_agent_edits(&mut self, cx: &mut Context<Self>) {
+        if !self.agent.on { return; }
         let all = self.edit.agent_edits();
         // A project opened with agents' edits already in it: they aren't news.
         let news = std::mem::replace(&mut self.agent.primed, true);
@@ -344,6 +370,7 @@ impl Doc {
 
     /// What plays held back now.
     fn held_now(&mut self) -> Held {
+        if !self.agent.on { return Held::default(); }
         let now = now_ms();
         let mut cands = vec![];
         for e in self.open_agent_edits() {
@@ -390,6 +417,7 @@ impl Doc {
     }
     /// Tests: the agent's run just came in, so what it added is held (no window, no clock).
     pub fn held_for_test(&mut self, by: &str) {
+        self.agent.on = true;
         self.agent.busy.note(by, now_ms());
         self.agent.held = self.held_now();
     }

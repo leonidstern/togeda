@@ -804,6 +804,37 @@ fn the_chats_first_frame_never_reads_the_agents_runs_on_the_windows_thread(cx: &
     assert!(!doc.read_with(cx, |d, _| d.agent_places_cached(&id)).is_empty(), "and where its edit landed");
 }
 
+/// A project with agents' runs in it opens without reading them: the plug-in panel, what is held, the menus and the
+/// open's own note ask and get nothing until the person uses an agent feature (here the Chat), then they're read
+/// once (Leo 2026-12-05, "agent read only when user activate any agent features first not before").
+#[gpui::test]
+fn the_agents_runs_are_read_only_once_an_agent_feature_is_used(cx: &mut TestAppContext) {
+    use project::edit::agent_edits::agent_runs_read;
+    let dir = tempfile::tempdir().unwrap();
+    let file = crate::fixture::make_project(dir.path(), "Later").unwrap().togeda;
+    let mut agent = crate::edit::EditDoc::open(&file, "agent").unwrap();
+    let t = agent.song().tracks[0].id.clone();
+    let _s = agent.ed.doc.subscribe_pre_commit(Box::new(|p| { p.modifier.set_message("Claude: mix Bass --volume -3"); true }));
+    agent.ed.set_track(&t, project::edit::TrackFields { volume_db: Some(-3.0), ..Default::default() });
+    agent.save().unwrap();
+    let doc = cx.new(|_| crate::panels::Doc::open(&file, "anna").unwrap());
+    let n = agent_runs_read();
+    doc.update(cx, |d, cx| {
+        d.note_agent_edits(cx);
+        d.held_refresh(cx);
+        assert!(d.claude_params_soon(cx).is_empty());
+        assert!(d.open_agent_edits().is_empty());
+    });
+    cx.run_until_parked();
+    assert_eq!(agent_runs_read(), n, "nothing read before an agent feature is used");
+    // The Chat shows: now they're read, once, and the run already there isn't news.
+    doc.update(cx, |d, cx| { d.fill_places(20, std::time::Duration::from_secs(1), cx); });
+    cx.run_until_parked();
+    assert_eq!(doc.update(cx, |d, _| d.open_agent_edits().len()), 1, "the agent's run shows once agent features are in use");
+    assert_eq!(agent_runs_read(), n + 1, "read once");
+    assert_eq!(doc.read_with(cx, |d, _| d.last_step.clone()), None, "a run that was there on open isn't news");
+}
+
 /// A message's Revert puts a value the ask changed twice back to what the ask found (−6 dB, then −3 dB: back to 0),
 /// though only the −3 dB shows in its line (CodeRabbit on #690).
 #[gpui::test]

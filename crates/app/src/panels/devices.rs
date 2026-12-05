@@ -1286,7 +1286,8 @@ impl DevicePanel {
                 editor_core::look::View::Review => "Review: only what Claude's newest ask changed",
             };
             // Review is off on a track Claude's newest ask changed nothing on (the info bar says why).
-            let off = v == editor_core::look::View::Review && !self.track(cx).is_some_and(|t| self.has_review(&t));
+            // Before agent features are in use nothing is known yet: Review stays on, and picking it turns them on.
+            let off = v == editor_core::look::View::Review && self.doc.read(cx).agent.on && !self.track(cx).is_some_and(|t| self.has_review(&t));
             if off {
                 col = col.child(crate::info::tip(self.view_button(format!("fx-view-{}", v.code()), v.label(), false, false, window).opacity(theme::O_DISABLED).cursor_default(), REVIEW_OFF));
                 continue;
@@ -1394,7 +1395,8 @@ impl Render for DevicePanel {
             let h = gpui::Focusable::focus_handle(self.search.read(cx), cx);
             window.focus(&h, cx);
         }
-        self.claude = self.doc.update(cx, |d, cx| d.claude_params_soon(cx));
+        let review = self.view == editor_core::look::View::Review;
+        self.claude = self.doc.update(cx, |d, cx| { if review { d.agents_on(cx); } d.claude_params_soon(cx) });
         let track = self.track(cx);
         // The chain (TrackView.tsx Chain): 8 px round it and between the devices' group and Add Plug-in.
         let base = div()
