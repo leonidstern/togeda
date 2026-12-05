@@ -874,7 +874,8 @@ impl Timeline {
         // An auditioned take plays what its lane holds now.
         if self.mix.read(cx).audition.is_some() { let m = self.mix.clone(); self.patch = m.update(cx, |m, _| playback::Patch::of(m, &hsong)); }
         if let Some(live) = self.live() {
-            self.behind.send = Some(SendJob { live, song: (*hsong).clone(), tl: htl, patch: self.patch.clone(), turn: self.shared.sends.next() });
+            let splice = self.tempo_held();
+            self.behind.send = Some(SendJob { live, song: (*hsong).clone(), tl: htl, patch: self.patch.clone(), turn: self.shared.sends.next(), splice });
         }
         if save.is_some() { self.behind.save = save; }
         self.behind.what = what.clone();
@@ -939,7 +940,7 @@ impl Timeline {
                 let sends = this.read_with(cx, |t, _| t.shared.sends.clone());
                 let Ok(sends) = sends else { return };
                 let (sent, saved) = cx.background_executor().spawn(async move {
-                    let sent = send.and_then(|s| sends.send(s.turn, || s.live.resend_with(&s.song, &s.tl, |i| s.patch.apply(i))));
+                    let sent = send.and_then(|s| sends.send(s.turn, || if s.splice { s.live.resend_spliced(&s.song, &s.tl, |i| s.patch.apply(i)) } else { s.live.resend_with(&s.song, &s.tl, |i| s.patch.apply(i)) }));
                     let saved = save.map(|j| { let r = j.run(); (j, r) });
                     (sent, saved)
                 }).await;

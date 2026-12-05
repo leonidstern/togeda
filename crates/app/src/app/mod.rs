@@ -376,7 +376,8 @@ impl Sends {
     }
 }
 /// The engine's snapshot of the project as it was at an edit, to build and send off the window's thread.
-struct SendJob { live: Arc<Live>, song: project::Song, tl: Project, patch: playback::Patch, turn: u64 }
+/// `splice`: a step of a held tempo drag, sent without a relocate (`Live::resend_spliced`, rec 8).
+struct SendJob { live: Arc<Live>, song: project::Song, tl: Project, patch: playback::Patch, turn: u64, splice: bool }
 /// What edits left for another thread (`Timeline::run_behind`): the newest save and snapshot only.
 #[derive(Default)]
 struct Behind { save: Option<edit::SaveJob>, send: Option<SendJob>, what: String, running: bool }

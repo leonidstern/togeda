@@ -821,20 +821,45 @@ impl Live {
         Ok(())
     }
     pub fn resend_with(&self, song: &Song, tl: &Project, patch: impl FnOnce(&mut snapshot::SnapshotInput)) -> Result<usize> {
+        self.resend_how(song, tl, false, patch)
+    }
+    /// `resend_with` for a step of a held tempo drag (rec 8, Leo 2026-12-05): while playing (no loop on), the new tempo
+    /// is spliced in a moment past the playhead (`TempoMap::spliced`), so the engine plays on with no relocate. Each
+    /// relocate re-cued the streams: ~20 ms of silence per step. The let-go's send is a plain one (one relocate), so
+    /// the engine ends on the project's own map.
+    pub fn resend_spliced(&self, song: &Song, tl: &Project, patch: impl FnOnce(&mut snapshot::SnapshotInput)) -> Result<usize> {
+        self.resend_how(song, tl, true, patch)
+    }
+    fn resend_how(&self, song: &Song, tl: &Project, splice: bool, patch: impl FnOnce(&mut snapshot::SnapshotInput)) -> Result<usize> {
         let seed = self.last.lock().unwrap().as_ref().map_or(1, |i| i.note_seed); // the roll of this play stays across edits
+        let mut map = map_at(song, self.rate);
+        let (old_segs, old_sigs) = self.map.lock().unwrap().engine_map();
+        let (segs, sigs) = map.engine_map();
+        // A signature change alone moves no frame: the engine takes the new map without a relocate.
+        let (moved, changed) = (segs != old_segs, segs != old_segs || sigs != old_sigs);
+        let playing = self.client.transport().playing;
+        let lp = *self.looped.lock().unwrap();
+        let mut spliced = None;
+        if splice && moved && playing && !lp.heard() {
+            // Past what the output has queued and what this send takes to arrive.
+            const AHEAD_S: f64 = 0.05;
+            let old = self.map.lock().unwrap().clone();
+            let at = old.tick_at(self.heard_frame() + AHEAD_S * self.rate as f64);
+            map = old.spliced(&map, at);
+            spliced = Some(Song { bpm: map.bpm0, tempo_points: map.points.clone(), tempo: Some(map.clone()), ..song.clone() });
+        }
+        let song = spliced.as_ref().unwrap_or(song);
         let mut input = snapshot_input(song, tl, self.rate, &self.frames.lock().unwrap(), patch);
         input.note_seed = seed;
         let states = self.states.lock().unwrap().clone();
         let mut chains = self.chains.lock().unwrap();
         self.send_plan(&mut chains, song, &states)?;
-        let map = map_at(song, self.rate);
-        let changed = map.engine_map() != self.map.lock().unwrap().engine_map();
         // While playing, a tempo change keeps the playhead on its beat (Logic, Live; main.tsx setTempo's locate):
         // the tick heard now under the old map, at its frame under the new one.
         // The heard frame and its tick under one lock of the old map: `map.lock().tick_at(self.heard_frame())` locked
         // it twice while a loop played (heard_frame folds into the loop through the map), and froze the app (Leo
         // 2026-12-02, "changed bpm and it crushed project").
-        let relocate = (changed && self.client.transport().playing).then(|| self.heard_tick_now());
+        let relocate = (moved && playing && spliced.is_none()).then(|| self.heard_tick_now());
         if changed { send_tempo(&self.client, &map); }
         *self.map.lock().unwrap() = map;
         *self.last.lock().unwrap() = Some(input.clone());
