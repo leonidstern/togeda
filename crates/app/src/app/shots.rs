@@ -50,6 +50,9 @@ pub struct Shooter {
     pub watch_max: f64,
     /// The last `flicker:` step's own time, press to settled, its frames' drawing left out (ms).
     pub step_ms: f64,
+    /// Time spent running background tasks inside `park` (the headless scheduler runs them on this thread; the app
+    /// runs them on others, so a step's time leaves them out).
+    bg_ms: f64,
 }
 
 /// Frames kept a step at most: past it the work runs without frames (a long step's cost stays bounded).
@@ -83,7 +86,7 @@ impl Shooter {
             proj_shell::make_project(proj_shell::ProjectIn { data, doc, shared }, window, cx)
         })?;
         cx.run_until_parked();
-        Ok(Self { cx, win: win.into(), shell: win, frame: Vec::new(), quiet: false, kept: Default::default(), kept_song: vec![], watch: None, pointer: (-1000.0, -1000.0), watch_ms: 0.0, watch_max: 0.0, step_ms: 0.0 })
+        Ok(Self { cx, win: win.into(), shell: win, frame: Vec::new(), quiet: false, kept: Default::default(), kept_song: vec![], watch: None, pointer: (-1000.0, -1000.0), watch_ms: 0.0, watch_max: 0.0, step_ms: 0.0, bg_ms: 0.0 })
     }
 
     /// Keystrokes as GPUI writes them, space-separated: "cmd-e", "tab", "cmd-shift-z".
@@ -132,15 +135,20 @@ impl Shooter {
     /// Runs what the step queued. Watching (`flicker:`), a frame is drawn after each task, as the app's next frame
     /// would show it while work goes on.
     fn park(&mut self) {
-        if self.watch.is_none() { self.cx.run_until_parked(); return; }
-        self.watch_frame();
         let bg = self.cx.background_executor.clone();
-        for _ in 0..10_000 {
+        let test = bg.dispatcher().as_test().cloned();
+        if self.watch.is_some() { self.watch_frame(); }
+        for _ in 0..100_000 {
+            // Background tasks first, timed apart: in the app they run off the window's thread.
+            if let Some(d) = &test {
+                let t = Instant::now();
+                if d.tick(true) { self.bg_ms += t.elapsed().as_secs_f64() * 1e3; continue; }
+            }
             if !bg.tick() { break; }
-            self.watch_frame();
+            if self.watch.is_some() { self.watch_frame(); }
         }
         self.cx.run_until_parked();
-        self.watch_frame();
+        if self.watch.is_some() { self.watch_frame(); }
     }
 
     /// One frame drawn the app's way (views that didn't change replayed), kept as each tile's look.
@@ -169,10 +177,10 @@ impl Shooter {
     pub fn flicker(&mut self, inner: &str, out: &std::path::Path) -> anyhow::Result<bool> {
         self.watch = Some(vec![]);
         self.watch_frame();
-        (self.watch_ms, self.watch_max) = (0.0, 0.0);
+        (self.watch_ms, self.watch_max, self.bg_ms) = (0.0, 0.0, 0.0);
         let t0 = Instant::now();
         let res = self.step(inner, out);
-        self.step_ms = (t0.elapsed().as_secs_f64() * 1e3 - self.watch_ms).max(0.0);
+        self.step_ms = (t0.elapsed().as_secs_f64() * 1e3 - self.watch_ms - self.bg_ms).max(0.0);
         for _ in 0..4 { std::thread::sleep(Duration::from_millis(8)); self.park(); }
         let frames = self.watch.take().unwrap_or_default();
         let shot = res?;
@@ -241,7 +249,7 @@ impl Shooter {
             let mut ks = Keystroke::parse_with_os(&k, os).map_err(|e| anyhow::anyhow!("key {k}: {e}"))?;
             if ch != '\n' { ks.key_char = Some(ch.to_string()); }
             self.cx.update_window(self.win, |_, window, cx| { window.dispatch_keystroke(ks, cx); })?;
-            self.cx.run_until_parked();
+            self.park();
         }
         Ok(())
     }
@@ -253,7 +261,7 @@ impl Shooter {
             let t = shell.read(cx).timeline();
             Ok::<R, anyhow::Error>(t.update(cx, f))
         })??;
-        self.cx.run_until_parked();
+        self.park();
         Ok(r)
     }
 
@@ -263,7 +271,7 @@ impl Shooter {
             let shell = root.downcast::<Shell>().map_err(|_| anyhow::anyhow!("no editor in the window"))?;
             Ok::<R, anyhow::Error>(shell.update(cx, |s, cx| f(s, window, cx)))
         })??;
-        self.cx.run_until_parked();
+        self.park();
         Ok(r)
     }
     /// Work on the window's browser panel (a Mac's plug-ins and sounds for the guide's pictures).
@@ -273,7 +281,7 @@ impl Shooter {
             let b = shell.read(cx).browser().ok_or_else(|| anyhow::anyhow!("no browser in the window"))?;
             Ok::<R, anyhow::Error>(b.update(cx, f))
         })??;
-        self.cx.run_until_parked();
+        self.park();
         Ok(r)
     }
     /// Work on the window's device chain (a blank New Device for the guide's pictures).
@@ -283,7 +291,7 @@ impl Shooter {
             let d = shell.read(cx).devices().ok_or_else(|| anyhow::anyhow!("no device chain in the window"))?;
             Ok::<R, anyhow::Error>(d.update(cx, f))
         })??;
-        self.cx.run_until_parked();
+        self.park();
         Ok(r)
     }
     /// Work on the open Audio menu (a status the steps can't reach: there is no Togeda app); an error when it's closed.
@@ -293,7 +301,7 @@ impl Shooter {
             let m = shell.read(cx).audio_menu().ok_or_else(|| anyhow::anyhow!("the Audio menu isn't open"))?;
             Ok::<R, anyhow::Error>(m.update(cx, f))
         })??;
-        self.cx.run_until_parked();
+        self.park();
         Ok(r)
     }
 
@@ -584,6 +592,18 @@ impl Shooter {
         // `timed:<step>`: how long a press takes to show (click to first frame): the step's own work (handlers and
         // what they queued) and then the frame that shows it, after a frame that brings the window up to date.
         if let Some(inner) = step.strip_prefix("flicker:") { return self.flicker(inner, out); }
+        // `under:<ms>:<step>`: the step, from its press until the window is settled, within that time (a release
+        // build's budget: 100 ms a press, 2026-12-05 speed picks). Work sent off the window's thread doesn't count.
+        if let Some(rest) = step.strip_prefix("under:") {
+            let (ms, inner) = rest.split_once(':').ok_or_else(|| anyhow::anyhow!("{step}: write under:<ms>:<step>"))?;
+            let ms: f64 = ms.trim().parse().map_err(|_| anyhow::anyhow!("{step}: {ms} isn't a number of ms"))?;
+            self.bg_ms = 0.0;
+            let t0 = Instant::now();
+            let shot = self.step(inner, out)?;
+            let took = t0.elapsed().as_secs_f64() * 1e3 - self.bg_ms;
+            anyhow::ensure!(took <= ms, "{step} failed: took {took:.0} ms");
+            return Ok(shot);
+        }
         if let Some(inner) = step.strip_prefix("timed:") {
             self.frame()?;
             let t = Instant::now();
