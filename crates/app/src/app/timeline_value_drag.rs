@@ -51,6 +51,8 @@ pub struct TbDrag {
     pub base: Base,
     /// The project's writes are one Undo step (tempo, signature) while it is held.
     held: bool,
+    /// The tempo shown and heard but not written yet (rec 7): the let-go writes it, once.
+    tempo: Option<f64>,
 }
 
 /// How far a value goes: a drag of `dy` points up (Shift fine), or `n` arrow steps (Shift bigger).
@@ -73,7 +75,7 @@ impl Timeline {
         // A press left over from a drag whose let-go never came ends first: its Undo step closed, the pointer back.
         self.tb_drag_cancel(false, cx);
         let Some(base) = self.tb_base(cx) else { return };
-        self.tb.vdrag = Some(TbDrag { f, bit, vd: ValueDrag::press_by(cx.entity_id().as_u64(), x, y), base, held: false });
+        self.tb.vdrag = Some(TbDrag { f, bit, vd: ValueDrag::press_by(cx.entity_id().as_u64(), x, y), base, held: false, tempo: None });
         cx.notify();
     }
 
@@ -93,6 +95,12 @@ impl Timeline {
     /// A toolbar value being dragged now (its writes are one Undo step until it lets go). A press alone isn't: the
     /// window's inactive let-go still runs then (CodeRabbit on #737).
     pub(in crate::app) fn value_held(&self) -> bool { self.tb.vdrag.as_ref().is_some_and(|d| d.held || d.vd.moved) }
+    /// The tempo being dragged now: its steps go to the engine spliced in past the playhead (rec 8).
+    pub(in crate::app) fn tempo_held(&self) -> bool { self.tb.vdrag.as_ref().is_some_and(|d| d.held && d.f == Field::Bpm) }
+    /// A drag's tempo shown but not written yet: written now, inside the drag's Undo step (before its let-go).
+    fn tb_write_tempo(&mut self, d: &TbDrag, cx: &mut Context<Self>) {
+        if let Some(v) = d.tempo { let at = d.base.pos; self.write("Tempo", cx, |e| e.set_tempo(v, at)); }
+    }
 
     /// A toolbar drag ended without its let-go (Esc, the window let go of, a new press): with `restore` the values from
     /// before it, then its Undo step closed and the pointer back.
@@ -102,11 +110,18 @@ impl Timeline {
         match (restore && d.vd.moved, d.f) {
             // Tempo and signature: the drag's Undo step is taken back, out of Redo's reach: the exact inverse (a tempo
             // inside a ramp keeps its ramp; CodeRabbit on #737).
-            (true, Field::Bpm | Field::Sig) => if let Some(doc) = self.doc.clone() { doc.update(cx, |d, cx| { d.cancel_held(cx); }); },
+            // A tempo only shown (rec 7) has nothing to take back: the song is read again.
+            (true, Field::Bpm | Field::Sig) => if let Some(doc) = self.doc.clone() {
+                let shown = d.tempo.is_some();
+                doc.update(cx, |d, cx| { if !d.cancel_held(cx) && shown { d.changed(cx); } });
+            },
             // The loop and the playhead are this person's, not in the project's Undo: put back as they were.
             (true, Field::LoopStart | Field::LoopLen) => self.set_loop(d.base.lp, true, cx),
             (true, Field::Position) => self.relocate(d.base.pos / PPQ),
-            (false, _) => if d.held { if let Some(doc) = self.doc.clone() { doc.update(cx, |d, _| d.let_go()); } },
+            (false, _) => if d.held {
+                self.tb_write_tempo(&d, cx);
+                if let Some(doc) = self.doc.clone() { doc.update(cx, |d, cx| d.let_go(cx)); }
+            },
         }
         cx.notify();
     }
@@ -115,7 +130,10 @@ impl Timeline {
     pub(super) fn tb_drag_up(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(mut d) = self.tb.vdrag.take() else { return };
         d.vd.end();
-        if d.held { if let Some(doc) = self.doc.clone() { doc.update(cx, |d, _| d.let_go()); } }
+        if d.held {
+            self.tb_write_tempo(&d, cx);
+            if let Some(doc) = self.doc.clone() { doc.update(cx, |d, cx| d.let_go(cx)); }
+        }
         if !d.vd.moved { self.tb_pick(d.f, d.bit, window, cx); }
         cx.notify();
     }
@@ -125,7 +143,10 @@ impl Timeline {
     pub(in crate::app) fn tb_drag_up_for_test(&mut self, cx: &mut Context<Self>) {
         let Some(mut d) = self.tb.vdrag.take() else { return };
         d.vd.end();
-        if d.held { if let Some(doc) = self.doc.clone() { doc.update(cx, |d, _| d.let_go()); } }
+        if d.held {
+            self.tb_write_tempo(&d, cx);
+            if let Some(doc) = self.doc.clone() { doc.update(cx, |d, cx| d.let_go(cx)); }
+        }
     }
     /// A single click on a value: it takes the arrows (the ring shows), the timeline gets them back on Esc, a click
     /// elsewhere or the focus going.
@@ -169,7 +190,14 @@ impl Timeline {
                     Steps::Drag { dy, fine } => vd::number_after(base.bpm, dy, fine, step, project::tempo::MIN_BPM, project::tempo::MAX_BPM),
                     Steps::Keys { n, shift } => vd::number_stepped(base.bpm, n, shift, step, if dec { 1.0 } else { 10.0 }, project::tempo::MIN_BPM, project::tempo::MAX_BPM),
                 };
-                if (v - m.bpm_at(base.pos)).abs() > 1e-9 { self.write("Tempo", cx, |e| e.set_tempo(v, base.pos)); }
+                if (v - m.bpm_at(base.pos)).abs() > 1e-9 {
+                    // A held drag shows and plays each step without writing it (rec 7: each write read the whole song
+                    // again, 14-18 ms a step on a real project); the let-go writes the last one.
+                    let held = self.tb.vdrag.as_ref().is_some_and(|d| d.held && d.f == Field::Bpm);
+                    let shown = held && self.doc.clone().is_some_and(|doc| doc.update(cx, |d, cx| d.preview_tempo(v, base.pos, cx)));
+                    if shown { if let Some(d) = self.tb.vdrag.as_mut() { d.tempo = Some(v); } }
+                    else { self.write("Tempo", cx, |e| e.set_tempo(v, base.pos)); }
+                }
             }
             (Field::Sig, b) => {
                 let (n0, d0) = base.sig;

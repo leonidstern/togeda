@@ -162,6 +162,6 @@ impl Timeline {
         let n = self.warp_batch.get();
         if n == 0 { return; }
         self.warp_batch.set(n - 1);
-        if n == 1 && let Some(d) = self.doc.clone() { d.update(cx, |d, _| d.let_go()); }
+        if n == 1 && let Some(d) = self.doc.clone() { d.update(cx, |d, cx| d.let_go(cx)); }
     }
 }

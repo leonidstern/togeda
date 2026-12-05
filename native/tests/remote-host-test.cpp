@@ -194,6 +194,50 @@ int main(int argc, char** argv) {
         }
     }
 
+    // Copies of one plug-in made at once load side by side (rec 1, Leo 2026-12-05: 11 Omnisphere one after another in
+    // one helper, 8.7 s): 8 copies that each keep their helper's main thread 300 ms are made in well under 8 × 300 ms,
+    // in up to 4 helpers. With DAW_BRIDGE_PLUGIN_SPREAD=1 (one helper a plug-in, as before) they take the full 2.4 s.
+    {
+        setPluginProcess(PluginProcess::PerPlugin);
+        setenv("DAW_BRIDGE_TEST_SLOW_CREATE", "300", 1);  // read by the helpers started from here
+        const auto copies = [&](const std::string& group) {
+            std::mutex m;
+            std::condition_variable cv;
+            int made = 0, answered = 0;
+            std::vector<std::unique_ptr<Plugin>> got;
+            const auto t1 = std::chrono::steady_clock::now();
+            for (int i = 0; i < 8; ++i) {
+                Host::Start start;
+                start.group = group;  // helpers of their own, started after the setenv
+                remote->createStarted("Test:Bridge:Gain:1", 48000, 512, start, [&](std::unique_ptr<Plugin> p, std::string, std::shared_ptr<const Host::Started>) {
+                    std::lock_guard<std::mutex> lock(m);
+                    if (p) made++, got.push_back(std::move(p));
+                    answered++;
+                    cv.notify_all();
+                });
+            }
+            std::unique_lock<std::mutex> lock(m);
+            cv.wait_for(lock, std::chrono::seconds(20), [&] { return answered == 8; });
+            const double took = ms(std::chrono::steady_clock::now() - t1);
+            bool work = true;
+            for (auto& p : got) {
+                std::vector<float> l(frames, 0.1f), r(frames, 0.1f);
+                work = work && p->process(l.data(), r.data(), frames, t);
+            }
+            lock.unlock();
+            got.clear();
+            return std::make_tuple(made, took, work);
+        };
+        const auto [made, took, work] = copies("spread");
+        expect(made == 8 && work, "8 copies made at once all work (" + std::to_string(made) + ")");
+        expect(took < 1400, "side by side in helpers: " + std::to_string(int(took)) + " ms, not 8 x 300");
+        setenv("DAW_BRIDGE_PLUGIN_SPREAD", "1", 1);
+        const auto [made1, took1, work1] = copies("one");
+        unsetenv("DAW_BRIDGE_PLUGIN_SPREAD");
+        expect(made1 == 8 && work1 && took1 >= 2400, "in one helper they load one after another: " + std::to_string(int(took1)) + " ms");
+        unsetenv("DAW_BRIDGE_TEST_SLOW_CREATE");
+    }
+
     // A helper that crashes: its instance fails at once, this process goes on, a new one works.
     setenv("DAW_BRIDGE_TEST_CRASH", "5", 1);  // read by the next helper started
     setPluginProcess(PluginProcess::PerInstance);

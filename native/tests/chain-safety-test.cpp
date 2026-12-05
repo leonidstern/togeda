@@ -349,6 +349,47 @@ int main() {
         expect(synth->offs.load() == 2 && c.letGos() == 1, "nothing held, nothing more sent");
         c.setTap(nullptr);
     }
+    // ---- A note that started while its instrument loaded plays once it is ready (rec 3, Leo 2026-12-05) ----
+    // Opening o11 Spot and pressing Play at once, notes that started while their Omnisphere loaded were lost (the Rim
+    // hit): the chain hears the blocks while its slots load, but the first instrument to come up didn't chase them.
+    {
+        Chain c(11, 48000, [](std::vector<uint8_t>) {});
+        c.refreshLatency();
+        std::vector<float> l(128, 0.0f), r(128, 0.0f);
+        auto done = std::make_shared<std::atomic<int>>(0);
+        c.setTap(std::make_shared<const Chain::Tap>([done](std::vector<uint8_t>&) { (*done)++; }));
+        const auto block = [&](int64_t pos, const MidiEvent* ev, int n) {
+            BlockHeader h{};
+            h.type = kAudioIn;
+            h.channels = 2;
+            h.stream = uint16_t(c.stream());
+            h.epoch = 1;
+            h.pos = pos;
+            h.frames = 128;
+            h.flags = kPlaying;
+            h.sigNum = h.sigDen = 4;
+            h.bpm = 120;
+            h.sendTime = nowMs();
+            h.events = n;
+            const int before = done->load();
+            c.pushBlock(h, l.data(), r.data(), ev);
+            for (int t = 0; t < 400 && done->load() == before; ++t) std::this_thread::sleep_for(std::chrono::milliseconds(5));
+        };
+        const MidiEvent on[2] = {{0, 0x90, 40, 100, 0}, {0, 0x90, 52, 80, 0}}, off[1] = {{0, 0x80, 52, 0, 0}};
+        block(0, on, 2);    // two notes start while the instrument is still loading
+        block(128, off, 1);  // one of them ends before it is ready
+        auto synth = std::make_shared<Synth>();
+        auto s = std::make_shared<Slot>();
+        s->key = s->pluginId = s->name = "Synth";
+        s->plugin = synth;
+        c.setSlots({s});  // the instrument is ready
+        block(256, nullptr, 0);
+        expect(synth->notes.load() == 1 && synth->pitchSum.load() == 40, "the note still held plays when the instrument comes up (" +
+                                                                                 std::to_string(synth->notes.load()) + " played)");
+        block(384, nullptr, 0);
+        expect(synth->notes.load() == 1, "once");
+        c.setTap(nullptr);
+    }
     // ---- Sound: after Stop mid-note, the track played live while stopped is silent within 50 ms (monkey 2026-12-04) ----
     // What Leo heard: the selected MIDI track, played live while stopped (a controller keeps it awake), sounding the
     // note Stop cut off, until another track was selected.

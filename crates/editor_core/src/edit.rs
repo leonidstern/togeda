@@ -1026,6 +1026,28 @@ impl EditDoc {
 
 #[cfg(test)]
 mod tests {
+    /// The hidden copy of unsaved edits is written stored, the saved file deflated (real-use profile rec 10: the copy
+    /// is written after every edit, and deflating it cost 20-25 ms of CPU each time).
+    #[test]
+    fn the_working_copy_is_stored_and_the_file_deflated() {
+        fn methods(p: &std::path::Path) -> Vec<(String, zip::CompressionMethod)> {
+            let mut z = zip::ZipArchive::new(std::fs::File::open(p).unwrap()).unwrap();
+            (0..z.len()).map(|i| { let e = z.by_index(i).unwrap(); (e.name().to_string(), e.compression()) }).collect()
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let file = crate::fixture::make_project(dir.path(), "Pack").unwrap().togeda;
+        let mut doc = super::EditDoc::open(&file, "u1").unwrap();
+        let ids: Vec<String> = doc.timeline().tracks[0].clips.iter().take(1).map(|c| c.id.clone()).collect();
+        doc.delete(&ids);
+        let job = doc.save_job().unwrap();
+        assert!(job.run().unwrap());
+        let copy = methods(&super::unsaved_path(&file));
+        assert!(copy.iter().all(|(_, m)| *m == zip::CompressionMethod::Stored), "the working copy is stored: {copy:?}");
+        doc.saved_behind(&job);
+        doc.save().unwrap();
+        let saved = methods(&file);
+        assert!(saved.iter().any(|(n, m)| n == "song.loro" && *m == zip::CompressionMethod::Deflated), "Save deflates: {saved:?}");
+    }
     #[test]
     fn a_frame_long_clip_at_the_start_trims_without_a_panic() {
         // A clip one frame long at beat 0 ends before MIN_LEN: its start has nowhere to go.

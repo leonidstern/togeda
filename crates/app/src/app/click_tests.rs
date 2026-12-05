@@ -841,6 +841,77 @@ fn esc_in_a_tempo_drag_inside_a_ramp_puts_the_map_back_exactly(cx: &mut TestAppC
     assert_eq!(d.read_with(cx, |d, _| d.edit.ed.undo.next(false)), Some("Add Tempo Change".to_string()), "Undo's next is the step before the drag");
 }
 
+/// Rec 7 (Leo 2026-12-05, "do recs"): a held tempo drag shows and plays each step without writing it (each write read
+/// the whole song again, 14-18 ms a step on a real project): the project, its hidden copy and Undo are untouched until
+/// the let-go, which writes the last value as one "Tempo" step. Undo takes it back whole.
+#[gpui::test]
+fn a_tempo_drag_writes_once_at_the_let_go(cx: &mut TestAppContext) {
+    use super::timeline::timeline_toolbar::Field;
+    use super::timeline::timeline_value_drag::Bit;
+    let (_shell, t, d, cx, _dir) = open_shell(cx);
+    let written = |cx: &mut VisualTestContext| d.read_with(cx, |d, _| d.edit.song().tempo.as_ref().map(|m| m.bpm0).unwrap());
+    let before = written(cx);
+    let step = editor_core::value_drag::PX_PER_STEP;
+    t.update(cx, |t, cx| { t.tb_press(Field::Bpm, Bit::Whole, 100.0, 100.0, cx); for k in 1..=5 { t.tb_drag_move(100.0, 100.0 - step * k as f32 - 1.0, false, cx); } });
+    cx.run_until_parked();
+    let shown = t.read_with(cx, |t, cx| t.tb_text(Field::Bpm, cx));
+    assert_ne!(shown, format!("{before:.2} BPM"), "the drag shows its tempo");
+    assert_eq!(written(cx), before, "nothing written mid-drag");
+    assert!(!d.read_with(cx, |d, _| d.edit.dirty), "nothing to save mid-drag");
+    t.update(cx, |t, cx| t.tb_drag_up_for_test(cx));
+    cx.run_until_parked();
+    assert_eq!(format!("{:.2} BPM", written(cx)), shown, "the let-go writes what the drag showed");
+    assert_eq!(t.read_with(cx, |t, cx| t.tb_text(Field::Bpm, cx)), shown);
+    assert_eq!(d.read_with(cx, |d, _| d.edit.ed.undo.next(false)), Some("Tempo".to_string()), "one Tempo step");
+    d.update(cx, |d, cx| { d.undo(cx); });
+    assert_eq!(written(cx), before, "Undo takes the whole drag back");
+}
+
+/// Rec 7's fallback: with a Time track a tempo change moves its clips, so each step of the drag is written as before
+/// (still one Undo step).
+#[gpui::test]
+fn a_tempo_drag_with_a_time_track_writes_each_step(cx: &mut TestAppContext) {
+    use super::timeline::timeline_toolbar::Field;
+    use super::timeline::timeline_value_drag::Bit;
+    let (_shell, t, d, cx, _dir) = open_shell(cx);
+    let id = d.read_with(cx, |d, _| d.song.tracks[0].id.clone());
+    d.update(cx, |d, cx| { d.write("Timebase", cx, |e| e.set_timebase(std::slice::from_ref(&id), "time")); });
+    let written = |cx: &mut VisualTestContext| d.read_with(cx, |d, _| d.edit.song().tempo.as_ref().map(|m| m.bpm0).unwrap());
+    let before = written(cx);
+    t.update(cx, |t, cx| { t.tb_press(Field::Bpm, Bit::Whole, 100.0, 100.0, cx); t.tb_drag_move(100.0, 60.0, false, cx); });
+    cx.run_until_parked();
+    assert_ne!(written(cx), before, "written mid-drag: the Time track's clips keep their time");
+    t.update(cx, |t, cx| t.tb_drag_up_for_test(cx));
+    d.update(cx, |d, cx| { d.undo(cx); });
+    assert_eq!(written(cx), before, "one Undo step");
+}
+
+/// Rec 9 (Leo 2026-12-05, "do recs"): a held drag's steps don't each write the hidden copy (20 ms behind the window
+/// a step on a real project): the copy is written once, at the let-go.
+#[gpui::test]
+fn a_held_drag_writes_the_hidden_copy_once_at_the_let_go(cx: &mut TestAppContext) {
+    use super::timeline::timeline_toolbar::Field;
+    use super::timeline::timeline_value_drag::Bit;
+    let (_shell, t, d, cx, _dir) = open_shell(cx);
+    let copy = d.read_with(cx, |d, _| editor_core::edit::unsaved_path(&d.edit.path));
+    let _ = std::fs::remove_file(&copy);
+    let step = editor_core::value_drag::PX_PER_STEP;
+    t.update(cx, |t, cx| t.tb_press(Field::Sig, Bit::Num, 100.0, 100.0, cx));
+    for k in 1..=3 {
+        t.update(cx, |t, cx| t.tb_drag_move(100.0, 100.0 - step * k as f32 - 1.0, false, cx));
+        cx.run_until_parked();
+        assert!(d.read_with(cx, |d, _| d.edit.dirty), "step {k}: its edit waits for the let-go");
+        assert!(!copy.exists(), "step {k}: no copy written");
+    }
+    t.update(cx, |t, cx| t.tb_drag_up_for_test(cx));
+    cx.run_until_parked();
+    assert!(!d.read_with(cx, |d, _| d.edit.dirty), "the let-go wrote it");
+    let look = copy.with_file_name("Copy.togeda");
+    std::fs::copy(&copy, &look).unwrap();
+    let back = EditDoc::open(&look, "gpui").unwrap().song().tempo.as_ref().unwrap().sig0;
+    assert_eq!(back, d.read_with(cx, |d, _| d.song.tempo.as_ref().unwrap().sig0), "the copy has the last step");
+}
+
 /// Leo 2026-12-05, "make right clicks menu ours too": a track header's right-click menu takes the keys: Down lights a
 /// row, Esc closes it and the timeline has the keys again.
 #[gpui::test]

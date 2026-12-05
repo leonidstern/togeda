@@ -140,8 +140,11 @@ pub fn takes_span(song: &project::types::Song, track: &str) -> Option<(f64, f64)
     Some((mine.iter().map(|c| c.span.s).fold(f64::INFINITY, f64::min), mine.iter().map(|c| c.end_tick).fold(0.0, f64::max)))
 }
 
-/// The status slot's words for a track (pick 12): what holds it back, else nothing (the plug-ins show).
-pub fn status(held_by: Option<&str>) -> Option<String> { held_by.map(|a| format!("Muted while {a} works")) }
+/// The status slot's words for a track (pick 12): what holds it back, else its plug-ins still loading (rec 4: the
+/// project shows before they are all up), else nothing (the plug-ins show).
+pub fn status(held_by: Option<&str>, loading: bool) -> Option<String> {
+    held_by.map(|a| format!("Muted while {a} works")).or_else(|| loading.then(|| "Loading…".to_string()))
+}
 
 /// A chip's width for a label (10 px text, 6 px padding each side).
 pub fn chip_w(label: &str) -> f32 { (label.chars().count() as f32 * 5.6).round() + 12.0 }
@@ -264,8 +267,11 @@ mod tests {
     use super::*;
     #[test]
     fn the_status_slot_says_who_holds_the_track_back_and_is_empty_otherwise() {
-        assert_eq!(status(Some("Claude")).as_deref(), Some("Muted while Claude works"));
-        assert_eq!(status(None), None);
+        assert_eq!(status(Some("Claude"), false).as_deref(), Some("Muted while Claude works"));
+        assert_eq!(status(None, false), None);
+        // Rec 4: a track whose plug-ins still load after the project showed says so; an agent's hold comes first.
+        assert_eq!(status(None, true).as_deref(), Some("Loading…"));
+        assert_eq!(status(Some("Claude"), true).as_deref(), Some("Muted while Claude works"));
     }
     fn head() -> Head { Head { time: true, off: true, armed: false, can_arm: true, midi: true, takes: 2, take: Some("2 of 2".into()), ..Default::default() } }
     #[test]

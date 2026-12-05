@@ -868,12 +868,14 @@ void Chain::processBlock(const BlockHeader& h, float* left, float* right, bool l
             panics_.fetch_add(1, std::memory_order_relaxed);
         }
         // A new instrument in the first slot (a preset of another plug-in, Reload) hears the notes held now
-        // (Leo 2026-11-29, live edits): it plays them from the middle instead of waiting for the next hit.
+        // (Leo 2026-11-29, live edits): it plays them from the middle instead of waiting for the next hit. So does the
+        // first one to come up in a chain that was loading (rec 3, Leo 2026-12-05): the chain heard the blocks while
+        // its plug-ins loaded, and a note that started then (o11 Spot's Rim hit, Play pressed at once) was lost.
         MidiEvent chased[kMaxEvents];
         const Slot* inst = nullptr;  // the first plug-in still in the chain plays the notes
         for (const auto& s : slots_)
             if (!s->leaving) { inst = s.get(); break; }
-        if (inst && inst != noteSlot_ && noteSlot_) {
+        if (inst && inst != noteSlot_) {
             // Incoming events always go through whole; chased notes take only the room left.
             int k = 0;
             const int room = kMaxEvents - std::min(nEvents, kMaxEvents);

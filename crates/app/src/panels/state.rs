@@ -17,6 +17,8 @@ use std::rc::Rc;
 pub enum DocEvent {
     /// The song changed (a write here, an undo, or edits brought in).
     Changed,
+    /// A held drag or key let go with edits the hidden copy doesn't have yet (rec 9): it is written now, once.
+    LetGo,
     /// The selected track changed.
     Selected(Option<String>),
     /// The selected clips changed (`Doc::selected_clips`).
@@ -165,10 +167,10 @@ pub fn held_steps<E: gpui::InteractiveElement>(el: E, doc: Option<gpui::WeakEnti
     // whatever modifiers changed meanwhile (Shift let go while Up stays down is still one step).
     el.capture_key_down(move |ev: &gpui::KeyDownEvent, _, cx| {
         let held = crate::kit::access::nudge(ev).is_some();
-        doc.update(cx, |d, _| if held { d.hold_keys() } else { d.let_go() }).ok();
+        doc.update(cx, |d, cx| if held { d.hold_keys() } else { d.let_go(cx) }).ok();
     })
     .on_key_up(move |ev: &gpui::KeyUpEvent, _, cx| {
-        if matches!(ev.keystroke.key.as_str(), "up" | "down" | "left" | "right" | "home" | "end" | "pageup" | "pagedown") { up.update(cx, |d, _| d.let_go()).ok(); }
+        if matches!(ev.keystroke.key.as_str(), "up" | "down" | "left" | "right" | "home" | "end" | "pageup" | "pagedown") { up.update(cx, |d, cx| d.let_go(cx)).ok(); }
     })
 }
 
@@ -179,11 +181,42 @@ impl Doc {
     pub fn drag_writes(doc: &gpui::Entity<Doc>, t: &mut crate::kit::TextField) {
         let d = doc.downgrade();
         t.drag_submits = true;
-        t.on_hold = Some(std::rc::Rc::new({ let d = d.clone(); move |held, cx| { d.update(cx, |d, _| if held { d.hold_keys() } else { d.let_go() }).ok(); } }));
+        t.on_hold = Some(std::rc::Rc::new({ let d = d.clone(); move |held, cx| { d.update(cx, |d, cx| if held { d.hold_keys() } else { d.let_go(cx) }).ok(); } }));
         t.on_cancel = Some(std::rc::Rc::new(move |cx| { d.update(cx, |d, cx| { d.cancel_held(cx); }).ok(); }));
     }
     pub fn hold_keys(&mut self) { if self.preview.is_none() && !self.read_only { self.edit.ed.hold(); } }
-    pub fn let_go(&mut self) { self.edit.ed.release(); }
+    /// A held drag or key let go: its Undo step closes, and the hidden copy its steps didn't write is written once
+    /// (rec 9, Leo 2026-12-05: a write a step cost 20 ms behind the window for nothing a let-go wouldn't keep).
+    pub fn let_go(&mut self, cx: &mut Context<Self>) {
+        let held = self.edit.ed.undo.holding();
+        self.edit.ed.release();
+        if held && self.edit.dirty { cx.emit(DocEvent::LetGo); }
+    }
+    /// A step of a held tempo drag, shown and heard before it is written (rec 7, Leo 2026-12-05): the song as read,
+    /// with only its tempo at `at` set to `bpm` (as `Editor::set_tempo` would: the change in force there, else the
+    /// project's tempo). Nothing is written and nothing saved; the let-go writes the value once (one Undo step) and
+    /// `changed` reads the song back. False when a tempo change would move more than the map (Time tracks, spotted
+    /// clips…), or a version is shown: the caller writes each step as before.
+    pub fn preview_tempo(&mut self, bpm: f64, at: f64, cx: &mut Context<Self>) -> bool {
+        if self.preview.is_some() || self.read_only || project::edit::moves_with_tempo(&self.song) { return false; }
+        let Some(m) = self.song.tempo.clone() else { return false };
+        let next = bpm.clamp(project::tempo::MIN_BPM, project::tempo::MAX_BPM);
+        let mut s = (*self.song).clone();
+        let mut pts = m.points.clone();
+        match pts.iter_mut().filter(|x| x.tick <= at).last() {
+            Some(p) => {
+                // Stored with hundredths (`edit_tempo`).
+                p.bpm = project::util::js_round(next * 100.0) / 100.0;
+                for q in s.tempo_points.iter_mut().filter(|q| q.id == p.id) { q.bpm = p.bpm; }
+            }
+            None => s.bpm = next,
+        }
+        s.tempo = Some(project::tempo::TempoMap::new(s.bpm, &pts, m.rate, m.sig0, &m.sigs));
+        self.song = Rc::new(s);
+        cx.emit(DocEvent::Changed);
+        cx.notify();
+        true
+    }
     /// Esc mid-drag (or the window let go of): the drag's held step closes and, if it wrote anything, is undone, out
     /// of Redo's reach. True when something was taken back.
     pub fn cancel_held(&mut self, cx: &mut Context<Self>) -> bool {

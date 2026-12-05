@@ -704,6 +704,13 @@ wraps each format's Host: listing and scanning stay as they were, but
   plug-in, all its instances in it, as Logic does), `instance`, `together`
   (one for all) or `off` (in the bridge's process, as before). There's no
   setting in the UI.
+  Under `plugin`, copies of one plug-in made at once load side by side (rec 1,
+  Leo 2026-12-05): a copy goes to a helper of that plug-in that isn't making
+  one, else a new one while there are fewer than `DAW_BRIDGE_PLUGIN_SPREAD`
+  (4; 1 is one helper a plug-in), else the one making fewest. A big
+  instrument is made on its helper's main thread, so 11 Omnisphere in one
+  helper came up one after another, 8.7 s. Each helper still holds only that
+  plug-in.
   Prints (export, Render, Commit: `render:` chains) pass `Host::Start::group`
   "print", so their copies sit in helpers of their own (`<key>#print`) that
   end when the print's chain goes: a plug-in crashing in its own teardown

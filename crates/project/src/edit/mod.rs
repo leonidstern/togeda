@@ -18,7 +18,7 @@ pub mod notes;
 pub mod roll;
 pub mod auto;
 mod time;
-pub use time::{map_hash, split_note, NOTE_MAX};
+pub use time::{map_hash, moves_with_tempo, split_note, NOTE_MAX};
 pub mod script;
 mod tracks;
 mod session;
@@ -237,7 +237,8 @@ impl SaveBehind {
             comments: match &self.comments { Some((f, s)) => Some(f.with(s)?), None => None },
             plugins, versions,
         };
-        crate::file::write_parts(path, &parts, at)
+        // The hidden copy of unsaved edits, after every edit: stored, not deflated (real-use profile rec 10).
+        crate::file::write_parts_packed(path, &parts, at, &[], crate::file::Pack::Working)
     }
 }
 

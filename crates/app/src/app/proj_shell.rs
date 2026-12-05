@@ -28,6 +28,7 @@ pub(super) fn make_project(p: ProjectIn, window: &mut Window, cx: &mut App) -> E
             .map(|d| {
                 cx.subscribe(d, |this: &mut Timeline, _, ev: &DocEvent, cx| match ev {
                     DocEvent::Changed => this.refresh(cx),
+                    DocEvent::LetGo => this.save_held(cx),
                     DocEvent::Show { tick } => {
                         this.show(tick / project::PPQ);
                         cx.notify();
