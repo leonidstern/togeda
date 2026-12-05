@@ -27,6 +27,8 @@ const DRAG_PX: f32 = 3.0;
 pub(crate) const RANGE_EDGE_PX: f32 = editor_core::hit::REACH;
 /// A freehand line keeps the points it needs to stay this close to what was drawn, in px.
 const DRAW_TOL: f64 = 0.75;
+/// Main's Song Tempo lane (editor_core tempo_track): drawn and edited by the timeline, not here.
+const TEMPO: &str = crate::tempo_track::LANE;
 /// The picker lists at most this many lanes.
 const MENU_MAX: usize = 60;
 /// A plug-in's parameters per page in the Show Plug-in Lane menu, once there are more than two pages of them.
@@ -138,6 +140,26 @@ impl Lanes {
         if v.is_empty() { self.own.remove(node); }
         self.sel = Sel::default();
     }
+    /// Where Main shows Song Tempo: Some(None) over its row, Some(Some(k)) in its own row k, None while hidden.
+    pub fn tempo_row(&self, song: &Song) -> Option<Option<usize>> {
+        let node = ops::main_key(song);
+        if !self.show { return None; }
+        if self.shown(song, node) == TEMPO { return Some(None); }
+        self.own_of(node).iter().position(|t| t == TEMPO).map(Some)
+    }
+    /// View › Show Song Tempo: Main's lane over its row becomes Song Tempo (automation shown), or back to Volume.
+    pub fn show_tempo(&mut self, song: &Song, on: bool) {
+        let node = ops::main_key(song).to_string();
+        if on {
+            self.show = true;
+            if self.own_of(&node).iter().any(|t| t == TEMPO) { return; }
+            let was = self.shown(song, &node);
+            if was != TEMPO { self.pick(&node, TEMPO, &was); }
+        } else {
+            self.set_own(&node, TEMPO, false);
+            if self.shown(song, &node) == TEMPO { self.pick(&node, "vol", TEMPO); }
+        }
+    }
     pub fn selected(&self) -> &BTreeSet<String> { &self.sel.ids }
     /// The picked points as (lane node, target, ids): what the Clip View's point fields edit. None when none are picked.
     pub fn picked(&self) -> Option<(String, String, Vec<String>)> {
@@ -216,6 +238,7 @@ impl Lanes {
         let (ax, ay) = Self::rel(env, x, y);
         if ax < 0.0 { return (false, None); }
         let Some(Under { ti, node, target, own, geo: g }) = self.under(env, ay) else { return (false, None) };
+        if target == TEMPO { return (false, None); } // the timeline's (timeline_tempo.rs)
         let pts = ops::points(env.song, &node, &target);
         let st = ops::static_value(env.song, &node, &target);
         let clip = if own.is_some() || ti == MAIN { None } else { crate::edit::hit(env.tl, ax, ay, g.x_beats, g.y_px, g.ppb, &g.rows) };
@@ -328,6 +351,7 @@ impl Lanes {
         let (ax, ay) = Self::rel(env, x, y);
         if ax < 0.0 { return None; }
         let Under { ti, node, target, geo, .. } = self.under(env, ay)?;
+        if target == TEMPO { return None; }
         let pts = ops::points(env.song, &node, &target);
         let name = super::values::name(&target);
         match hit(&geo, ti, pts, &target, ops::static_value(env.song, &node, &target), ax, ay) {
@@ -431,6 +455,8 @@ impl Lanes {
                     let rt = top + h + k as f32 * auto_h + env.ruler_h;
                     let Some((b, _)) = own_buttons(0.0, rt).into_iter().find(|(_, r)| in_rect(*r, x, y)) else { return false };
                     match b {
+                        // Song Tempo always plays: only Hide.
+                        OwnBtn::Read | OwnBtn::Off if target == TEMPO => {}
                         OwnBtn::Read => commit_read(doc, node, &target, true, cx),
                         OwnBtn::Off => commit_read(doc, node, &target, false, cx),
                         OwnBtn::Hide => self.set_own(node, &target, false),
@@ -554,12 +580,14 @@ impl Lanes {
         let (ax, ay) = Self::rel(env, x, y);
         if ax < 0.0 { return None; }
         let u = self.under(env, ay)?;
+        if u.target == TEMPO { return None; }
         let range = if self.has_range(&u.node, &u.target) { self.sel.range } else { None };
         Some((u.node.clone(), u.target.clone(), self.label_of(env.song, &u.node, &u.target), range))
     }
     /// A lane's name for a header: "Volume", "Pan", or a plug-in's name and parameter.
     fn label_of(&self, song: &Song, node: &str, target: &str) -> String {
         if let Some(n) = self.names.get(&(node.to_string(), target.to_string())) { return n.clone(); }
+        if target == TEMPO { return "Tempo".into(); } // "Song Tempo" in the chooser; the header's box fits "Tempo"
         ops::options(song, node).into_iter().find(|o| o.0 == target).map_or_else(|| name(target), |o| o.1)
     }
 
@@ -577,6 +605,12 @@ impl Lanes {
         items.push(self.own_sub(this, song, track));
         items.extend(self.plugin_sub(this, song, track, fx));
         items.push(MenuItem::Divider);
+        // Song Tempo always plays and its changes are edited on the line (right-click there for Step, Ramp, Clear).
+        if cur == TEMPO {
+            let this = this.clone();
+            items.push(MenuItem::new("Hide Automation", move |_: &mut Window, cx: &mut App| { this.update(cx, |l, cx| { l.show = false; cx.notify(); }); }).local_key("A"));
+            return items;
+        }
         let read = ops::reads(song, track, &cur);
         // Off (shared), Read (shared), Touch and Latch (mine: they record my moves while playing, and play as Read).
         for (label, m) in [("Off", None), ("Read", Some(AutoMode::Read)), ("Touch", Some(AutoMode::Touch)), ("Latch", Some(AutoMode::Latch))] {

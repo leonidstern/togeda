@@ -1249,7 +1249,7 @@ impl Timeline {
         }
         if let Some(w) = self.height_words(x, y, cx) { return Over::Said(w); }
         if self.in_picture(y) { return Over::Said(self.picture_words(x, y, cx)); }
-        if self.in_tempo(y) { return Over::Said(self.tempo_words(x, y, cx)); }
+        if self.in_tempo(x, y, cx) { return Over::Said(self.tempo_words(x, y, cx)); }
         if self.in_notes(y) { return Over::Said(self.notes_words(x, cx)); }
         if y < RULER_H {
             if x < self.view.lanes_x() { return self.corner_words(x, y, cx).map_or(Over::Nothing, Over::Said); }
@@ -1627,7 +1627,7 @@ impl Render for Timeline {
         let (_, _, aw, ah) = self.area.get();
         let ch = if aw > 0.0 { ah } else { vh - TOOLBAR_H };
 
-        self.notes.tempo_h = if self.tempo_shown(cx) { crate::tempo_track::H } else { 0.0 };
+        self.notes.tempo_h = if self.tempo_shown(cx) { crate::tempo_track::SIG_H } else { 0.0 };
         self.notes.lines = self.notes_lines(window, cx);
         self.insert_keep_pulsing(cx);
         self.dpr = window.scale_factor();
@@ -1879,6 +1879,7 @@ impl Render for Timeline {
             .on_action(cx.listener(|this, _: &commands::PunchInOut, _, cx| this.punch_selection(cx)))
             .on_action(cx.listener(|this, _: &commands::ShowOverview, _, cx| this.toggle_overview(cx)))
             .on_action(cx.listener(|this, _: &commands::ShowTempoTrack, _, cx| this.toggle_tempo(cx)))
+            .on_action(cx.listener(|this, _: &commands::ShowTimeSignatures, _, cx| this.toggle_sigs(cx)))
             .on_action(cx.listener(|this, _: &commands::SetLoopStart, _, cx| this.loop_edge(true, cx)))
             .on_action(cx.listener(|this, _: &commands::SetLoopEnd, _, cx| this.loop_edge(false, cx)))
             .on_action(cx.listener(|this, _: &commands::FadeOut, _, cx| { this.fade_to(false, cx); cx.notify() }))
@@ -2027,8 +2028,8 @@ impl Render for Timeline {
                                 window.focus(&this.focus, cx);
                                 return;
                             }
-                            if this.in_tempo(y) {
-                                // The tempo track: its changes and signatures (timeline_tempo.rs).
+                            if this.in_tempo(x, y, cx) {
+                                // Song Tempo on Main and the signature strip (timeline_tempo.rs).
                                 this.tempo_down(x, y, ev.modifiers.alt, ev.click_count, window, cx);
                                 if this.naming.is_some() { window.prevent_default(); } else { window.focus(&this.focus, cx); }
                                 cx.notify();

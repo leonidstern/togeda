@@ -3,7 +3,7 @@
 open: synthetic:4x8
 size: 1440x900
 click:459,79
-do:ShowTempoTrack
+do:ShowTimeSignatures
 expect:pixel@459,95=ffffff
 expect:pixel@459,300=ffffff
 expect:pixel@459,560=ffffff

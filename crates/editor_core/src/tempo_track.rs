@@ -1,17 +1,20 @@
-//! The tempo track under the ruler (web tempoEdit.ts, Logic's global Tempo and Signature tracks, Pro Tools' Tempo and
-//! Meter rulers): a strip of time signatures along its top, then the tempo as a line (flat, a jump at a step, straight
-//! along a ramp) with its changes as squares. Geometry and the edits' numbers here; no window.
+//! Tempo on Main, as Live does it (Leo 2026-12-04): the tempo is an automation lane of Main ("Song Tempo", over Main's
+//! row or in its own row), a line (flat, a jump at a step, straight along a ramp) with its changes as squares; time
+//! signatures are tags in a thin strip under the ruler (Live's signature markers). Geometry and the edits' numbers
+//! here; no window. The data stays the project's tempo map (root `tempo`, `sigs`).
 use project::tempo::{MAX_BPM, MIN_BPM};
 
-/// The row's height (tempoEdit.ts TEMPO_H).
-pub const H: f32 = 64.0;
-/// The signature strip at its top; the tempo line is from here to `H - BOTTOM`.
-pub const SIG_H: f32 = 20.0;
+/// The signature strip under the ruler.
+pub const SIG_H: f32 = 18.0;
+/// Room above and below the tempo line inside its lane.
+pub const TOP: f32 = 6.0;
 pub const BOTTOM: f32 = 6.0;
+/// Main's lane target that is the song's tempo (its points are the tempo map's, not an automation lane's).
+pub const LANE: &str = "tempo";
 /// How near (px) a press must be to a change's square to take it.
 pub const GRAB: f32 = crate::hit::REACH;
 
-/// The row shows when the person turned it on, or, until they choose, when the project has tempo or signature changes.
+/// The signature strip shows when the person turned it on, or, until they choose, when the project has signature changes.
 pub fn shown(choice: Option<bool>, changes: bool) -> bool { choice.unwrap_or(changes) }
 
 /// The tempo range the row shows: the project's tempos with room above and below.
@@ -23,18 +26,20 @@ pub fn range(bpms: impl IntoIterator<Item = f64>) -> (f64, f64) {
     ((a - pad).max(MIN_BPM), (b + pad).min(MAX_BPM))
 }
 
-/// The line's y for `bpm`, from the row's top `top` (px).
-pub fn y_of(bpm: f64, (lo, hi): (f64, f64), top: f32) -> f32 {
-    let (a, b) = (top + SIG_H, top + H - BOTTOM);
+/// The line's span in a lane `h` px tall from `top`: (highest, lowest) y.
+fn span(top: f32, h: f32) -> (f32, f32) { let pad = (h * 0.15).min(TOP); (top + pad, top + h - pad.min(BOTTOM)) }
+/// The line's y for `bpm` in the lane from `top`, `h` tall (px).
+pub fn y_of(bpm: f64, (lo, hi): (f64, f64), top: f32, h: f32) -> f32 {
+    let (a, b) = span(top, h);
     b - ((bpm - lo) / (hi - lo).max(1e-9)) as f32 * (b - a)
 }
 /// The tempo at y, the inverse of `y_of`.
-pub fn bpm_at_y(y: f32, (lo, hi): (f64, f64), top: f32) -> f64 {
-    let (a, b) = (top + SIG_H, top + H - BOTTOM);
-    lo + ((b - y) / (b - a)) as f64 * (hi - lo)
+pub fn bpm_at_y(y: f32, (lo, hi): (f64, f64), top: f32, h: f32) -> f64 {
+    let (a, b) = span(top, h);
+    lo + ((b - y) / (b - a).max(1.0)) as f64 * (hi - lo)
 }
-/// Whether y (row top `top`) is in the signature strip.
-pub fn in_sig_strip(y: f32, top: f32) -> bool { y < top + SIG_H - 2.0 }
+/// The px a drag covers for the whole range in a lane `h` tall.
+pub fn drag_span(h: f32) -> f32 { let (a, b) = span(0.0, h); b - a }
 
 /// The point nearest (x, y) within GRAB px, of points at (x, y) px.
 pub fn nearest(points: impl IntoIterator<Item = (f32, f32)>, x: f32, y: f32) -> Option<usize> {
@@ -84,10 +89,10 @@ mod tests {
         let r = range([120.0]);
         assert_eq!(r, (112.0, 128.0));
         assert_eq!(range([100.0, 200.0]), (80.0, 220.0));
-        assert_eq!(y_of(112.0, r, 0.0), H - BOTTOM);
-        assert_eq!(y_of(128.0, r, 0.0), SIG_H);
-        assert!((bpm_at_y(y_of(121.5, r, 10.0), r, 10.0) - 121.5).abs() < 1e-3);
-        assert!(in_sig_strip(5.0, 0.0) && !in_sig_strip(30.0, 0.0));
+        assert_eq!(y_of(112.0, r, 0.0, 64.0), 64.0 - BOTTOM);
+        assert_eq!(y_of(128.0, r, 0.0, 64.0), TOP);
+        assert!((bpm_at_y(y_of(121.5, r, 10.0, 40.0), r, 10.0, 40.0) - 121.5).abs() < 1e-3);
+        assert!(y_of(128.0, r, 0.0, 20.0) > 0.0 && y_of(112.0, r, 0.0, 20.0) < 20.0, "a short lane keeps the line inside");
         assert_eq!(nearest([(10.0, 10.0), (14.0, 10.0)], 13.0, 11.0), Some(1));
         assert_eq!(nearest([(10.0, 10.0)], 30.0, 10.0), None);
     }

@@ -16,12 +16,18 @@ pub(super) fn open(cx: &mut TestAppContext) -> (Entity<Timeline>, Entity<Doc>, &
 
 /// The same, with its shell.
 fn open_shell(cx: &mut TestAppContext) -> (Entity<Shell>, Entity<Timeline>, Entity<Doc>, &mut VisualTestContext, tempfile::TempDir) {
+    open_shell_with(cx, |_| {})
+}
+
+/// `open_shell` with `prep` run on the saved project before it opens (a project made earlier, its tempo map say).
+fn open_shell_with(cx: &mut TestAppContext, prep: impl FnOnce(&mut EditDoc)) -> (Entity<Shell>, Entity<Timeline>, Entity<Doc>, &mut VisualTestContext, tempfile::TempDir) {
     let dir = tempfile::tempdir().unwrap();
     let file = crate::fixture::make_project(dir.path(), "Night Drive").unwrap().togeda;
     // Each test's project gets its own id: this person's view of a project (selected time, scroll) is kept in the
     // editor's prefs by id, so one fixed id let a test see the selected time another test kept.
     let mut e = EditDoc::open(&file, "gpui").unwrap();
     e.set_project_id(editor_core::share::new_id());
+    prep(&mut e);
     e.save().unwrap();
     drop(e);
     let spec = file.to_string_lossy().into_owned();
@@ -531,4 +537,62 @@ fn the_info_bars_selected_time_types_on_a_double_click_only(cx: &mut TestAppCont
     assert_eq!(typing(&shell, cx), "no", "a single click never types");
     click(cx, x, y, 2);
     assert_eq!(typing(&shell, cx), "start", "a double-click types the start");
+}
+
+// Tempo on Main (Leo 2026-12-05, like Live): no Tempo track; the song's tempo is Main's "Song Tempo" lane and the
+// signatures a thin strip under the ruler, over the same stored map.
+
+/// A ramp up at bar 9, a step down at bar 17 and a 7/8 bar at 13, saved in the project before it opens.
+fn ramps(e: &mut EditDoc) {
+    use project::edit::TempoPut;
+    let bar = 4.0 * project::PPQ;
+    e.ed.edit_tempo(&[TempoPut { id: None, tick: Some(8.0 * bar), bpm: Some(132.0), ramp: Some(true) }, TempoPut { id: None, tick: Some(16.0 * bar), bpm: Some(100.0), ramp: None }], &[]).unwrap();
+    e.ed.edit_sigs(&[(None, 12.0, 7.0, 8)], &[]);
+}
+fn map_of(t: &Entity<Timeline>, cx: &mut VisualTestContext) -> Vec<(f64, f64, bool)> {
+    t.read_with(cx, |t, cx| t.tempo_map(cx).unwrap().points.iter().map(|p| (p.tick, p.bpm, p.ramp)).collect())
+}
+
+#[gpui::test]
+fn a_project_with_ramps_opens_with_the_same_tempo_map_and_no_tempo_row(cx: &mut TestAppContext) {
+    let (_, t, _, cx, _dir) = open_shell_with(cx, ramps);
+    let bar = 4.0 * project::PPQ;
+    assert_eq!(map_of(&t, cx), vec![(8.0 * bar, 132.0, true), (16.0 * bar, 100.0, false)]);
+    assert_eq!(t.read_with(cx, |t, cx| t.tempo_map(cx).unwrap().sigs.len()), 1);
+    // The signatures take only their thin strip: hiding it lifts the tracks by just that, so no tempo row is there.
+    let top = t.read_with(cx, |t, _| t.row_top(0));
+    t.update(cx, |t, cx| t.toggle_sigs(cx));
+    cx.run_until_parked();
+    assert_eq!(top - t.read_with(cx, |t, _| t.row_top(0)), crate::tempo_track::SIG_H, "only the signature strip comes between the ruler and the tracks");
+    t.update(cx, |t, cx| t.toggle_sigs(cx));
+    cx.run_until_parked();
+    // Song Tempo is not shown until it is picked, and it then sits on Main, not in a row of its own.
+    assert!(t.read_with(cx, |t, cx| t.tempo_area(cx)).is_none());
+    t.update(cx, |t, cx| t.toggle_tempo(cx));
+    cx.run_until_parked();
+    let (a, main) = t.read_with(cx, |t, cx| (t.tempo_area(cx).unwrap(), t.main_span().unwrap()));
+    assert_eq!(a, (t.read_with(cx, |t, _| t.view.top()) + main.0, main.1), "Song Tempo is drawn over Main's row");
+    assert_eq!(t.read_with(cx, |t, _| t.row_top(0)), top, "showing Song Tempo moves no track");
+}
+
+#[gpui::test]
+fn a_double_click_on_mains_song_tempo_lane_adds_a_tempo_change(cx: &mut TestAppContext) {
+    let (_, t, d, cx, _dir) = open_shell_with(cx, ramps);
+    t.update(cx, |t, cx| t.toggle_tempo(cx));
+    cx.run_until_parked();
+    let before = map_of(&t, cx);
+    // Halfway along bar 5 (before the ramp), in the middle of the lane's height.
+    let (wx, wy) = t.read_with(cx, |t, cx| {
+        let (ox, oy, _, _) = t.area.get();
+        let (top, h) = t.tempo_area(cx).unwrap();
+        let x = t.view.lanes_x() + ((4.5 * 4.0 - t.view.x_beats) * t.view.ppb) as f32;
+        (ox + x, oy + top + h / 2.0)
+    });
+    dbl(cx, wx, wy);
+    let after = map_of(&t, cx);
+    assert_eq!(after.len(), before.len() + 1, "one change added: {after:?}");
+    let new = after.iter().find(|p| !before.contains(p)).unwrap();
+    assert!(new.0 > 0.0 && new.0 < 8.0 * 4.0 * project::PPQ, "it lands before the ramp, on the grid: {new:?}");
+    // It's the song's map that changed, saved in the project (undo takes it back in one step).
+    assert_eq!(d.read_with(cx, |d, _| d.song.tempo.as_ref().unwrap().points.len()), after.len());
 }

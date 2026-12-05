@@ -154,20 +154,21 @@ impl Timeline {
         // A take lane's menu is its track's (Show Takes, Copy to Main).
         let track = if let Some(k) = self.ret_at(y) { Some(self.data.project.returns[k].id.clone()) } else { (y >= self.view.top()).then(|| self.data.rows.track_at(y - self.view.top() + self.view.y_px)).flatten().and_then(|r| self.data.project.tracks.get(r)).map(|t| t.id.clone()) };
         let take = (x >= lanes_x).then(|| self.lane_at(y)).flatten();
-        if !self.in_tempo(y) { self.tempo_sel = None; }
+        let on_tempo = self.in_tempo(x, y, cx);
+        if !on_tempo { self.tempo_sel = None; }
         if self.in_picture(y) { self.picture_context(at, window, cx); return true; }
         let what = if let Some((track, unit)) = self.insert_for_menu(x, y, cx) {
             if let Some(doc) = self.doc.clone() { let t = track.clone(); doc.update(cx, |d, cx| d.select_track(Some(t), cx)); }
             Ctx::Insert { track, unit }
+        } else if on_tempo {
+            // A right press on a change picks it, so Delete then removes it.
+            self.tempo_sel = (x >= lanes_x).then(|| self.tempo_map(cx).and_then(|m| self.tempo_point_at(&m, x, y, cx))).flatten().map(|p| p.id);
+            Ctx::Tempo { tick: (self.view.x_beats + (x - lanes_x) as f64 / self.view.ppb).max(0.0) * PPQ, x, y }
         } else if self.in_main(y) {
             Ctx::Main
         } else if let Some((track, lane)) = take {
             if let Some(doc) = self.doc.clone() { let t = track.clone(); doc.update(cx, |d, cx| d.select_track(Some(t), cx)); }
             Ctx::Take { track, lane, tick: (self.view.x_beats + (x - lanes_x) as f64 / self.view.ppb).max(0.0) * PPQ }
-        } else if self.in_tempo(y) {
-            // A right press on a change picks it, so Delete then removes it.
-            self.tempo_sel = (x >= lanes_x).then(|| self.tempo_map(cx).and_then(|m| self.tempo_point_at(&m, x, y))).flatten().map(|p| p.id);
-            Ctx::Tempo { tick: (self.view.x_beats + (x - lanes_x) as f64 / self.view.ppb).max(0.0) * PPQ, x, y }
         } else if self.in_notes(y) {
             Ctx::Notes { tick: (self.view.x_beats + (x.max(lanes_x) - lanes_x) as f64 / self.view.ppb).max(0.0) * PPQ }
         } else if y < RULER_H && x >= lanes_x {
@@ -397,6 +398,7 @@ impl Timeline {
                 items.extend(self.section_items(*tick, cx));
                 items.push(MenuItem::Divider);
                 items.push(self.tempo_add_item(*tick, cx));
+                items.push(self.sig_add_item(*tick, cx));
                 items
             }
             Ctx::Tempo { tick, x, y } => self.tempo_items(*tick, *x, *y, cx),

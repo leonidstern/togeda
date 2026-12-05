@@ -59,7 +59,8 @@ fn stroke(window: &mut Window, pts: &[(f32, f32)], w: f32, color: gpui::Hsla) {
 /// y, width and height in the window). The caller has set the content mask to the area they sit in.
 pub fn paint(window: &mut Window, f: &Frame, geo: &Geo, area: (f32, f32, f32, f32), main: bool) {
     let (ax, ay, aw, _) = area;
-    for r in f.rows.iter().filter(|r| (r.ti == MAIN) == main) {
+    // Song Tempo is the timeline's to draw (timeline_tempo.rs): the tempo map, not points of a lane.
+    for r in f.rows.iter().filter(|r| (r.ti == MAIN) == main && r.target != crate::tempo_track::LANE) {
         let og;
         let geo = match (r.ti == MAIN, r.own, f.main) {
             (true, None, Some((top, h))) => { og = geo.main_row(top, h); &og }

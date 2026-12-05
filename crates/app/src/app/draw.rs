@@ -700,7 +700,10 @@ pub fn paint_all(data: &Data, v: View, ov: &Overlay, bounds: Bounds<Pixels>, win
     if let Some(p) = &ov.notes { draw_notes::paint_note_locks(window, p, v, ox, oy, oy + v.top(), w, h); }
     let pic_h = ov.picture.as_ref().map_or(0.0, |p| p.h);
     if let Some(p) = &ov.picture { draw_picture::paint_picture(window, cx, p, v, ox, oy + RULER_H, w); }
-    if let Some(t) = &ov.tempo { paint_tempo(window, cx, t, v, ox, oy + RULER_H + pic_h, w); }
+    if let Some(t) = &ov.tempo {
+        if t.strip.is_some() { paint_sigs(window, cx, t, v, ox, oy + RULER_H + pic_h, w); }
+        if let Some(a) = t.area { paint_song_tempo(window, cx, t, v, ox, oy, a, w); }
+    }
     if let Some(p) = &ov.notes { draw_notes::paint_notes(window, cx, p, v, ox, oy + RULER_H + p.y, w); }
 
     // Comment pins: the author's dot at its start on its track, or on the ruler.
@@ -768,42 +771,41 @@ pub fn paint_all(data: &Data, v: View, ov: &Overlay, bounds: Bounds<Pixels>, win
     }
 }
 
-/// The tempo track under the ruler (canvas.ts drawTempo, Headers.tsx TempoRow): its header, the signatures as tags
-/// along the top, then the tempo as a line (flat, a jump at a step, straight along a ramp) with each change as a square
-/// and its BPM beside it, as Pro Tools draws it. `y` is the row's top, `w` the canvas's width.
-fn paint_tempo(window: &mut Window, cx: &mut App, t: &super::TempoOv, v: View, ox: f32, y: f32, w: f32) {
-    use crate::tempo_track::{y_of, BOTTOM, H, SIG_H};
+/// Time signatures in a thin strip under the ruler (Live's signature markers): a tag at each start. `y` is the strip's
+/// top, `w` the canvas's width.
+fn paint_sigs(window: &mut Window, cx: &mut App, t: &super::TempoOv, v: View, ox: f32, y: f32, w: f32) {
+    use crate::tempo_track::SIG_H;
     let (lx, lw) = (ox + v.lanes_x(), (w - v.lanes_x()).max(0.0));
     let x_of = |tick: f64| lx + ((tick / project::PPQ - v.x_beats) * v.ppb) as f32;
-    let yb = |b: f64| y_of(b, t.range, y);
-    // The header: a white line (T2), the name, the tempo and signature at the playhead, how to add changes.
-    window.paint_quad(fill(rect(ox, y, v.lanes_x(), H), hex(theme::FILL_2_SOLID)));
-    window.paint_quad(fill(rect(ox, y, 3.0, H), hex(theme::FG)));
-    text(window, cx, "Tempo", ox + 12.0, y + 6.0, T_XS, hex(theme::FG));
-    let nw = text_width(window, "Tempo", T_XS);
-    text(window, cx, &t.here, ox + 12.0 + nw + 8.0, y + 7.0, T_XS, hex(theme::FG_2));
-    for (k, line) in wrap_lines(window, "Double-click the line to add a tempo change, the top strip a time signature", T_XS, v.lanes_x() - 24.0, 2).iter().enumerate() {
-        text(window, cx, line, ox + 12.0, y + 26.0 + k as f32 * 14.0, T_XS, hex(theme::FG_3));
-    }
-    window.paint_quad(fill(rect(ox + v.lanes_x() - 1.0, y, 1.0, H), hex(theme::EDGE)));
-    window.paint_quad(fill(rect(ox, y + H - 1.0, w, 1.0), hex(theme::EDGE)));
-    window.with_content_mask(Some(ContentMask { bounds: rect(lx, y, lw, H - 1.0) }), |window| {
-        window.paint_quad(fill(rect(lx, y, lw, H - 1.0), hex(theme::SUNK_SOLID)));
-        // Signatures: a tag at each start, a faint line down to the tempo's area.
+    window.paint_quad(fill(rect(ox, y, v.lanes_x(), SIG_H), hex(theme::FILL_2_SOLID)));
+    text(window, cx, "Signature", ox + 12.0, y + (SIG_H - T_XS - 4.0) / 2.0, T_XS, hex(theme::FG_2));
+    window.paint_quad(fill(rect(ox + v.lanes_x() - 1.0, y, 1.0, SIG_H), hex(theme::EDGE)));
+    window.paint_quad(fill(rect(ox, y + SIG_H - 1.0, w, 1.0), hex(theme::EDGE)));
+    window.with_content_mask(Some(ContentMask { bounds: rect(lx, y, lw, SIG_H - 1.0) }), |window| {
+        window.paint_quad(fill(rect(lx, y, lw, SIG_H - 1.0), hex(theme::SUNK_SOLID)));
         for (i, (tick, label)) in t.sigs.iter().enumerate() {
             let x = x_of(*tick);
             let next = t.sigs.get(i + 1).map_or(f32::INFINITY, |(n, _)| x_of(*n));
             if next < lx || x > lx + lw { continue; }
             let tw = text_width(window, label, T_XS) + 8.0;
             let at = x.max(lx.min(next - tw - 2.0));
-            window.paint_quad(quad(rect(at + 1.0, y + 3.0, tw, 14.0), Corners::all(px(theme::R1)), hex(theme::FILL_2_TWICE_SOLID), Edges::default(), transparent_black(), BorderStyle::default()));
-            text(window, cx, label, at + 5.0, y + 4.0, T_XS, hex(theme::FG));
-            if i > 0 { window.paint_quad(fill(rect(x.round(), y + 3.0, 1.0, H - 6.0), theme::c(theme::LINE_DARK))); }
+            window.paint_quad(quad(rect(at + 1.0, y + 2.0, tw, SIG_H - 5.0), Corners::all(px(theme::R1)), hex(theme::FILL_2_TWICE_SOLID), Edges::default(), transparent_black(), BorderStyle::default()));
+            text(window, cx, label, at + 5.0, y + (SIG_H - T_XS - 5.0) / 2.0, T_XS, hex(theme::FG));
         }
-        // The line and a faint fill under it, white (Leo 2026-12-02, T2 on the lab: "maybe not blue line"): from the
-        // project's tempo through each change.
+    });
+}
+
+/// Main's Song Tempo lane (Leo 2026-12-04, tempo on Main as Live): the tempo as a line over the lane (flat, a jump at
+/// a step, straight along a ramp), each change a square with its BPM beside it. `(y, h)` is the lane's canvas top and
+/// height, `w` the canvas's width.
+fn paint_song_tempo(window: &mut Window, cx: &mut App, t: &super::TempoOv, v: View, ox: f32, oy: f32, (y, h): (f32, f32), w: f32) {
+    use crate::tempo_track::y_of;
+    let y = oy + y;
+    let (lx, lw) = (ox + v.lanes_x(), (w - v.lanes_x()).max(0.0));
+    let x_of = |tick: f64| lx + ((tick / project::PPQ - v.x_beats) * v.ppb) as f32;
+    let yb = |b: f64| y_of(b, t.range, y, h);
+    window.with_content_mask(Some(ContentMask { bounds: rect(lx, y, lw, h) }), |window| {
         let (left, right) = (lx.min(x_of(0.0)), (lx + lw).max(t.pts.last().map_or(lx, |p| x_of(p.0))));
-        let bottom = y + H - BOTTOM;
         let mut line = vec![point(px(left), px(yb(t.bpm0)))];
         let mut prev = t.bpm0;
         for &(tick, bpm, ramp, _, _) in &t.pts {
@@ -813,18 +815,14 @@ fn paint_tempo(window: &mut Window, cx: &mut App, t: &super::TempoOv, v: View, o
             prev = bpm;
         }
         line.push(point(px(right), px(yb(prev))));
-        let mut shade = gpui::PathBuilder::fill();
-        shade.move_to(point(px(left), px(bottom)));
-        for p in &line { shade.line_to(*p); }
-        shade.line_to(point(px(right), px(bottom)));
-        shade.close();
-        if let Ok(p) = shade.build() { window.paint_path(p, theme::c(theme::FILL_2)); }
-        let mut stroke = gpui::PathBuilder::stroke(px(theme::RING_W));
-        for (i, p) in line.iter().enumerate() { if i == 0 { stroke.move_to(*p) } else { stroke.line_to(*p) } }
-        if let Ok(p) = stroke.build() { window.paint_path(p, hex(theme::FG)); }
-        // The tempo at the left edge, then each change's square and BPM, unless they would crowd.
+        // A dark halo under the line so it reads on Main's row, as the automation lanes draw theirs.
+        for (wid, col) in [(3.5, theme::c(theme::HALO)), (theme::RING_W, hex(theme::FG))] {
+            let mut stroke = gpui::PathBuilder::stroke(px(wid));
+            for (i, p) in line.iter().enumerate() { if i == 0 { stroke.move_to(*p) } else { stroke.line_to(*p) } }
+            if let Ok(p) = stroke.build() { window.paint_path(p, col); }
+        }
         let label = |window: &mut Window, cx: &mut App, b: f64, x: f32| {
-            let ty = (yb(b) - 15.0).clamp(y + SIG_H - 2.0, bottom - 13.0);
+            let ty = (yb(b) - 15.0).clamp(y + 1.0, y + h - 14.0);
             text(window, cx, &crate::tempo_track::fmt_bpm(b), x, ty, T_XS, hex(theme::FG));
         };
         if t.pts.iter().find(|p| x_of(p.0) > lx).is_none_or(|p| x_of(p.0) > lx + 40.0) { label(window, cx, t.left, lx + 4.0); }

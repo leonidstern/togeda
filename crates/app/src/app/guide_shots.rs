@@ -869,7 +869,7 @@ fn shots() -> Vec<Shot> {
         shot("card-search", "A synth with 1,204 parameters: search finds any of them, the ring pins it", Some((280.0, 486.0)), &["move:1100,400"]).setup(synth_setup).after(synth_search).crop(1100, 688),
         shot("rack-fold", "A folded plug-in in a rack", Some((0.0, 533.0)), &["click:27,25", "click:55,387"]).setup(rack_fold_setup),
         shot("commit-track", "Commit Track in the track menu", Some((318.0, 236.0)), &["right:310,240"]),
-        shot("tempo-track", "The tempo track with a ramp, a step and a 7/8 bar", Some((0.0, 0.0)), &[]).setup(tempo_setup),
+        shot("tempo-track", "Song Tempo on Main with a ramp, a step and a 7/8 bar", None, &["do:ShowTempoTrack", "move:700,880"]).setup(tempo_setup).size(1440.0, 900.0),
         shot("timebase", "The track menu's Timebase, the Vocals on Time, the Verse locked", Some((0.0, 0.0)), &["right:335,387", "move:398,456", "wait:400"]).setup(timebase_setup),
         shot("section-notes", "Togeda Notes on the sections, the Chorus locked from Claude", Some((0.0, 0.0)), &["do:FitProject", "move:700,820"]).crop(2880, 760).setup(section_notes_setup),
         shot("section-menu", "A section's menu: Edit Togeda Note…, Lock from Claude", Some((540.0, 95.0)), &["do:FitProject", "right:700,166"]).crop(1000, 800).setup(section_notes_setup),
