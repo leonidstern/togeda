@@ -626,3 +626,25 @@ fn a_click_on_mains_lane_chooser_opens_it_and_doesnt_just_select_main(cx: &mut T
     let key = t.read_with(cx, |t, cx| crate::lanes::ops::main_key(&t.doc.as_ref().unwrap().read(cx).song).to_string());
     assert_eq!(open.as_deref(), Some(key.as_str()), "Main's chooser opened");
 }
+
+/// A right-click on the Song Tempo line over Main's row opens the tempo menu (Main's other lanes have none yet).
+#[gpui::test]
+fn a_right_click_on_song_tempo_over_main_opens_the_tempo_menu(cx: &mut TestAppContext) {
+    use super::timeline::timeline_menu::Ctx;
+    let (_, t, _, cx, _dir) = open_shell_with(cx, ramps);
+    t.update(cx, |t, cx| t.toggle_tempo(cx));
+    cx.run_until_parked();
+    let (wx, wy) = t.read_with(cx, |t, cx| {
+        let (ox, oy, _, _) = t.area.get();
+        let (top, h) = t.tempo_area(cx).unwrap();
+        (ox + t.view.lanes_x() + 40.0, oy + top + h / 2.0)
+    });
+    let position = point(px(wx), px(wy));
+    cx.simulate_event(MouseDownEvent { button: MouseButton::Right, position, modifiers: Modifiers::default(), click_count: 1, first_mouse: false });
+    cx.simulate_event(MouseUpEvent { button: MouseButton::Right, position, modifiers: Modifiers::default(), click_count: 1 });
+    cx.run_until_parked();
+    let tempo = t.read_with(cx, |t, _| t.ctx_menu.as_ref().map(|m| matches!(m.what, Ctx::Tempo { .. })));
+    assert_eq!(tempo, Some(true), "the tempo menu opened");
+    let items = t.update(cx, |t, cx| t.open_menu_items(cx).unwrap());
+    assert!(crate::kit::menu::find(&items, "Clear Tempo Changes").is_some(), "{:?}", crate::kit::menu::labels(&items));
+}
