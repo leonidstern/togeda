@@ -665,6 +665,17 @@ itself is checked (`expect:pixel@…`).
 perf.json: opening the file, one edit (write, read, timeline, save), a tempo change, and the window offscreen (open,
 a frame's work, a frame to pixels).
 
+## Feedback tests
+
+**Feedback becomes a failing test.** Send Feedback's trace says what was pressed and what it changed; `shots` writes
+the same lines for a script (`trace:<name>` step: the events since the window opened, names kept), and a press says
+where it let go when it was a drag ("to x,y") and how it began ("right", "twice", "with shift"). `crates/app/scenarios/
+feedback/feedback-test.mjs draft` turns a feedback item (or its lines) into a `shots --test` draft on the Demo Song,
+each input line a step and the rest as comments; an agent finishes it (names over points, the check of what should
+have happened), and `check` says whether it fails at that check (`--runs N` for a bug that comes and goes). Pending
+ones wait in scenarios/feedback/ (not run); the fix's PR moves its test to scenarios/. `--verify` drafts sample.test's
+own trace and replays it to the same input lines. The feedback-test skill runs it.
+
 ## Component lab
 
 `lab` (src/lab, src/bin/lab.rs; Leo 2026-12-02, "lets build our storybook like for ds") is the design system's
