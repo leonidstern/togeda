@@ -1,0 +1,15 @@
+# from a persona session trace (no feedback id)
+# summary: a range copied from Take 3 to the comp plays another take there
+# Drafted from its trace (feedback-test.mjs draft), finished by hand: the clicks by name, then the check the person
+# expected. Fails until Copy to Main copies the take the range is on; the fix's PR moves it to crates/app/scenarios/.
+open: Demo Song
+size: 1440x900
+# trace: press #timeline at 291,327 → track none→…; then cmd
+click:@track:Vocals
+do:ShowTakes
+# trace: press #timeline at 924,459 to 732,459 → nothing changed (bars 9 to 5 on the third take lane)
+drag:@take:Vocals/3|9>@take:Vocals/3|5
+# trace: cmd CopyToMain (Option+Shift+Up)
+key:shift-alt-up
+expect:last_step=Copy to Main
+expect:comps~16.00-32.00 Take 3

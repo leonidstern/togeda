@@ -74,6 +74,9 @@ impl Timeline {
             .text_color(theme::c(theme::FG))
             .text_size(px(theme::T_BASE))
             .relative()
+            // It floats over everything, the Chat too: what is under it isn't pressed (monkey 2026-12-04, a real
+            // project: Quantize Audio's track pop-up read as overlapping a Chat row's More).
+            .child(crate::targets::cover_all())
             .child(follow)
             .child(measure)
             .child(div().id("float-title").flex().items_center().h(px(theme::H_CTL)).gap(theme::sp(2.)).cursor_grab()
