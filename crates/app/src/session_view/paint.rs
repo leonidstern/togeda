@@ -157,6 +157,7 @@ fn label(window: &mut Window, cx: &mut App, s: &str, r: R, ox: f32, oy: f32, sz:
 
 pub fn paint(f: &Frame, l: &Layout, b: Bounds<Pixels>, window: &mut Window, cx: &mut App) {
     let (ox, oy) = (f32::from(b.origin.x), f32::from(b.origin.y));
+    crate::kit::hot::frame("session"); // the strips' painted boxes hover and hold (states audit 5a)
     window.paint_quad(fill(b, theme::c(theme::PAGE)));
     // The mixer's band is the lane grey too; its strips are panels.
     for it in &l.items {
@@ -177,7 +178,7 @@ fn paint_item(f: &Frame, l: &Layout, it: &Item, ox: f32, oy: f32, window: &mut W
             let col = &f.cols[*c];
             // A compact head (Leo 2026-12-02, S5c on the lab): the name over a thin line in the track's color, no fill;
             // a selected column's head is lit a step. Its controls are on the column's strip and right-click menu.
-            if col.selected { toggle::boxed(window, bnd, theme::c(theme::FILL_2_SOLID), None); }
+            if let Some(t) = head_fill(col.selected) { toggle::boxed(window, bnd, theme::c(t), None); }
             window.paint_quad(fill(rb(R::new(r.x, r.y + r.h - 2.0, r.w, 2.0), ox, oy), theme::c(col.color)));
             // A group's chevron (Live): right while closed, down while open; a click there folds it.
             let lead = match col.fold {
@@ -314,7 +315,10 @@ fn paint_slot(f: &Frame, c: usize, scene: Option<usize>, r: R, ox: f32, oy: f32,
     let selected = clip.is_some_and(|k| f.selected.contains(&k.id));
     let ring = (drop || selected || focused).then(|| theme::c(theme::ACCENT));
     let Some(k) = clip else {
-        // An empty slot is the stack's own ground (its box and hairlines); only a focus or drop ring is drawn.
+        // An empty slot is the stack's own ground (its box and hairlines); only a focus or drop ring is drawn, and the
+        // row's hover under the pointer (states audit 6b).
+        let st = crate::kit::hot::state(window, (bnd.origin.x.into(), bnd.origin.y.into(), bnd.size.width.into(), bnd.size.height.into()));
+        if let Some(t) = empty_slot_fill(st) { window.paint_quad(fill(bnd, theme::c(t))); }
         if let Some(ring) = ring { toggle::boxed(window, bnd, gpui::transparent_black(), Some(ring)); }
         if scene.is_some() {
             // The stop square of an empty slot (Live): stops what the track plays.
@@ -381,6 +385,7 @@ fn paint_slot(f: &Frame, c: usize, scene: Option<usize>, r: R, ox: f32, oy: f32,
 /// Lighter panels P-c (Leo 2026-12-03): the S button's grey with no frame, as the track header's 0.0 and C (H6).
 fn value_box(window: &mut Window, cx: &mut App, b: R, ox: f32, oy: f32, text: &str, prefix: Option<&str>, color: impl theme::Tok + Copy) {
     toggle::boxed(window, rb(b, ox, oy), theme::c(theme::FILL_3_SOLID), None);
+    toggle::hot(window, rb(b, ox, oy));
     if let Some(p) = prefix { toggle::text(window, cx, p, b.x + ox + 5.0, b.y + oy + (b.h - theme::T_MICRO - 4.0) / 2.0, theme::T_MICRO, theme::c(theme::FG_2), TextAlign::Left); }
     // The value centers in what the prefix leaves, so a short box never draws it over the letter.
     let lead = prefix.map_or(0.0, |p| toggle::text_w(window, p, theme::T_MICRO) + 7.0);
@@ -396,6 +401,7 @@ fn value_box(window: &mut Window, cx: &mut App, b: R, ox: f32, oy: f32, text: &s
 /// In and Out: a menu button as the web kit's Select (the prefix, the pick, a chevron at the right).
 fn menu_box(window: &mut Window, cx: &mut App, b: R, ox: f32, oy: f32, text: &str, prefix: &str) {
     toggle::boxed(window, rb(b, ox, oy), theme::c(theme::FILL_3_SOLID), None);
+    toggle::hot(window, rb(b, ox, oy));
     // As the toolbar's small selects (Leo 2026-12-04, pin 59): a 16 pt box, 10 pt words (8 read too small in Togeda Edge: Leo 2026-12-04, "keep fixes but adapt"), the caption in FG_2.
     toggle::text(window, cx, prefix, b.x + ox + 4.0, b.y + oy + (b.h - theme::T_MICRO - 4.0) / 2.0, theme::T_MICRO, theme::c(theme::FG_2), TextAlign::Left);
     // A slim strip's box (COL 80) keeps its words: 3 after the caption (label insets 6), the chevron in the last 10 px.
@@ -410,6 +416,22 @@ fn menu_box(window: &mut Window, cx: &mut App, b: R, ox: f32, oy: f32, text: &st
     pb.line_to(point(px(cx0 + 2.5), px(cy0 + 2.5)));
     pb.line_to(point(px(cx0 + 5.0), px(cy0)));
     if let Ok(p) = pb.build() { window.paint_path(p, theme::c(theme::FG_2)); }
+}
+
+/// A column head's fill: none at rest, a selected track's head the step over the head band's panel grey (FILL_2_SOLID)
+/// that Arrangement's selected header takes (states audit 6a, Leo 2026-12-05: it was FILL_2_SOLID, the band's own grey,
+/// so a selected track's head looked like the others).
+pub fn head_fill(selected: bool) -> Option<theme::Col> { selected.then_some(theme::FILL_2_TWICE_SOLID) }
+
+/// An empty slot's fill in state `s`: the list rows' ROW_HOVER under the pointer (states audit 6b, Leo 2026-12-05: it
+/// showed nothing), none else.
+pub fn empty_slot_fill(s: crate::kit::states::State) -> Option<theme::Col> { (s == crate::kit::states::State::Hover).then_some(theme::ROW_HOVER) }
+
+/// A strip knob's state (states audit 5a): disabled while the set can't be edited, else hover under the pointer and
+/// pressed while its drag is held.
+fn knob_state(window: &Window, f: &Frame, b: R, ox: f32, oy: f32) -> crate::kit::states::State {
+    if !f.editable { return crate::kit::states::State::Disabled; }
+    crate::kit::hot::state(window, (b.x + ox, b.y + oy, b.w, b.h))
 }
 
 /// The part of a group's column head its chevron takes (a click there folds the group).
@@ -451,6 +473,7 @@ fn paint_strip(f: &Frame, _l: &Layout, c: Option<usize>, compact: bool, r: R, ox
             Part::Arm => {
                 let on = f.armed.as_deref() == Some(id);
                 toggle::boxed(window, rb(b, ox, oy), theme::c(if on { theme::DANGER } else { theme::FILL_3_SOLID }), None);
+                if f.editable { toggle::hot(window, rb(b, ox, oy)); }
                 let d = 6.0;
                 let dot = R::new(b.x + (b.w - d) / 2.0, b.y + (b.h - d) / 2.0, d, d);
                 window.paint_quad(gpui::quad(rb(dot, ox, oy), gpui::Corners::all(theme::round(d)), theme::c(if on { theme::FG } else { theme::DANGER }), gpui::Edges::default(), gpui::transparent_black(), gpui::BorderStyle::Solid));
@@ -458,6 +481,7 @@ fn paint_strip(f: &Frame, _l: &Layout, c: Option<usize>, compact: bool, r: R, ox
             Part::Mono | Part::Bypass => {
                 let (on, txt) = if part == Part::Mono { (f.mono, "Mono") } else { (f.bypass, "Bypass") };
                 toggle::boxed(window, rb(b, ox, oy), theme::c(if on { theme::ACCENT } else { theme::FILL_3_SOLID }), None);
+                toggle::hot(window, rb(b, ox, oy));
                 label(window, cx, txt, b, ox, oy, theme::T_MICRO, if on { theme::WHITE } else { theme::FG }, TextAlign::Center); // 10 pt regular, as the strips' words (Leo 2026-12-04, "smaller fonts")
             }
             // A MIDI track has no Input (its notes come from controllers through the app): its instrument is there instead
@@ -481,7 +505,7 @@ fn paint_strip(f: &Frame, _l: &Layout, c: Option<usize>, compact: bool, r: R, ox
                     let t = if db <= -60.0 { "−∞".to_string() } else { fmt_vol(db) };
                     value_box(window, cx, b, ox, oy, &t, Some(&return_letter(i)), theme::FG);
                 } else {
-                    knob::paint(window, rb(b, ox, oy), send_to_knob(db) as f32, 0.0, !f.editable);
+                    knob::paint_in(window, rb(b, ox, oy), send_to_knob(db) as f32, 0.0, knob_state(window, f, b, ox, oy), theme::c(theme::ACCENT));
                 }
             }
             Part::SendPre(i) => {
@@ -515,7 +539,7 @@ fn paint_strip(f: &Frame, _l: &Layout, c: Option<usize>, compact: bool, r: R, ox
             Part::Pan => {
                 let p = col.unwrap().pan;
                 if compact { value_box(window, cx, b, ox, oy, &fmt_pan(p), None, theme::FG); } else {
-                    knob::paint(window, rb(b, ox, oy), ((p + 1.0) / 2.0) as f32, 0.5, !f.editable);
+                    knob::paint_in(window, rb(b, ox, oy), ((p + 1.0) / 2.0) as f32, 0.5, knob_state(window, f, b, ox, oy), theme::c(theme::ACCENT));
                     label(window, cx, &fmt_pan(p), R::new(b.x - 8.0, b.y + b.h, b.w + 16.0, 10.0), ox, oy, theme::T_MICRO, theme::FG_2, TextAlign::Center);
                 }
             }
@@ -525,6 +549,7 @@ fn paint_strip(f: &Frame, _l: &Layout, c: Option<usize>, compact: bool, r: R, ox
                 let mut bg = theme::c(if on { theme::WARNING } else { theme::FILL_2_TWICE_SOLID });
                 if !f.editable { bg.a = 0.6; }
                 toggle::boxed(window, rb(b, ox, oy), bg, None);
+                if f.editable { toggle::hot(window, rb(b, ox, oy)); }
                 label(window, cx, &col.unwrap().label, b, ox, oy, theme::T_MICRO, if on { theme::LABEL } else { theme::FG_3 }, TextAlign::Center);
             }
             Part::Solo if f.cue_mode => toggle::cue(window, cx, rb(b, ox, oy), f.cue.contains(id)),
@@ -532,6 +557,7 @@ fn paint_strip(f: &Frame, _l: &Layout, c: Option<usize>, compact: bool, r: R, ox
                 let (on, safe) = (f.solo.contains(id), col.unwrap().safe);
                 let ring = safe.then(|| theme::c(if on { theme::FG } else { theme::FG_2 }));
                 toggle::boxed(window, rb(b, ox, oy), theme::c(if on { theme::ACCENT } else { theme::FILL_3_SOLID }), ring);
+                if f.editable { toggle::hot(window, rb(b, ox, oy)); }
                 label(window, cx, "S", b, ox, oy, theme::T_MICRO, if on { theme::ON_ACCENT } else { theme::FG }, TextAlign::Center);
             }
             // Main's name: whole, centered on its box (in a slim strip the box is narrower than label's insets allow).
@@ -585,7 +611,7 @@ fn paint_strip(f: &Frame, _l: &Layout, c: Option<usize>, compact: bool, r: R, ox
             Part::CueSwitch => toggle::solo_cue_switch(window, cx, rb(b, ox, oy), f.cue_mode),
             Part::CueVol => {
                 if compact { value_box(window, cx, b, ox, oy, &fmt_vol(f.cue_db), Some("Cue"), theme::FG); } else {
-                    knob::paint(window, rb(b, ox, oy), db_to_pos(f.cue_db) as f32, 0.0, false);
+                    knob::paint_in(window, rb(b, ox, oy), db_to_pos(f.cue_db) as f32, 0.0, crate::kit::hot::state(window, (b.x + ox, b.y + oy, b.w, b.h)), theme::c(theme::ACCENT));
                     // The Cue meter beside it, and the value under it as a track's pan says its own.
                     let m = R::new(b.x + b.w + 5.0, b.y, 4.0, b.h);
                     window.paint_quad(fill(rb(m, ox, oy), theme::c(theme::SUNK)));
@@ -605,7 +631,9 @@ fn paint_strip(f: &Frame, _l: &Layout, c: Option<usize>, compact: bool, r: R, ox
                 window.paint_quad(fill(rb(m, ox, oy), theme::c(theme::SUNK)));
                 meter::paint(window, rb(m.inset(2.0, 2.0, 2.0, 2.0), ox, oy), (meter.0, meter.1));
                 let y = t.y + t.h * (1.0 - db_to_pos(vol) as f32);
-                crate::kit::fader::thumb(window, t.x + ox, y + oy, t.w, crate::kit::states::State::Rest);
+                // 5a: the thumb hovers with the pointer over the fader and stays pressed while its drag is held.
+                let s = if f.editable { crate::kit::hot::state(window, (b.x + ox, b.y + oy, b.w, b.h)) } else { crate::kit::states::State::Rest };
+                crate::kit::fader::thumb(window, t.x + ox, y + oy, t.w, s);
                 let slim = t.w < 20.0;
                 // Slim (COL 80): the marks 1 pt off the track, words 3 pt on, so "60" fits beside a 36 pt level box.
                 let mx = t.x + t.w + if slim { 1.0 } else { 6.0 };
@@ -619,5 +647,27 @@ fn paint_strip(f: &Frame, _l: &Layout, c: Option<usize>, compact: bool, r: R, ox
                 }
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// 6a: a selected track's head stands off the head band's panel grey, as Arrangement's selected header does.
+    #[test]
+    fn a_selected_head_differs_from_the_band() {
+        theme::set_theme("paper");
+        assert_eq!(head_fill(false), None);
+        let sel = theme::c(head_fill(true).unwrap());
+        assert_ne!(sel, theme::c(theme::FILL_2_SOLID), "the head band is FILL_2_SOLID: a selected head must differ");
+    }
+
+    /// 6b: an empty slot shows the row hover under the pointer, nothing at rest.
+    #[test]
+    fn an_empty_slot_hovers() {
+        use crate::kit::states::State;
+        assert_eq!(empty_slot_fill(State::Rest), None);
+        assert_eq!(empty_slot_fill(State::Hover), Some(theme::ROW_HOVER));
     }
 }

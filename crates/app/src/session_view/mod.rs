@@ -1627,6 +1627,12 @@ impl Render for SessionView {
                 if c != this.cursor { this.cursor = c; cx.notify(); }
             }))
             .on_mouse_move(cx.listener(Self::mouse_move))
+            // The strips' painted boxes hover and hold (states audit 5a, kit::hot): repaint when the box under the
+            // pointer changes, and on press and release.
+            .on_mouse_move(cx.listener(|_, ev: &MouseMoveEvent, _, cx| if crate::kit::hot::moved("session", ev.position) { cx.notify(); }))
+            .on_mouse_down(MouseButton::Left, cx.listener(|_, ev: &MouseDownEvent, _, cx| { crate::kit::hot::down(ev.position); cx.notify(); }))
+            .on_mouse_up(MouseButton::Left, cx.listener(|_, _: &MouseUpEvent, _, cx| { crate::kit::hot::up(); cx.notify(); }))
+            .on_mouse_up_out(MouseButton::Left, cx.listener(|_, _: &MouseUpEvent, _, cx| { crate::kit::hot::up(); cx.notify(); }))
             .on_mouse_up(MouseButton::Left, cx.listener(Self::mouse_up))
             // A drag let go outside the view ends there too: else it stayed and the next press's release wrote it,
             // after (and so undone before) that press's own edit (monkey 2026-12-04).

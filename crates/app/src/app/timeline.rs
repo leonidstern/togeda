@@ -244,6 +244,10 @@ pub(super) struct Timeline {
     pub(super) head_naming: Option<timeline_header::HeadNaming>,
     /// A volume or pan box being typed in place (a click on it without a drag).
     pub(super) box_typing: Option<timeline_header::BoxTyping>,
+    /// A header volume or pan box picked by a single click (track, pan): ↑/↓ step it until Esc or a click elsewhere,
+    /// as the toolbar's values (inputs audit 13a, Leo 2026-12-05).
+    pub(super) box_picked: Option<(String, bool)>,
+    pub(super) box_pick_focus: Option<gpui::FocusHandle>,
     /// A My Library file dragged over a track: the drop mark's x, top and height (canvas px).
     pub(super) file_drop: Option<(f32, f32, f32)>,
     /// The section pills as drawn last frame (marker id, pill), for the pointer.
@@ -725,7 +729,7 @@ impl Timeline {
     fn knob_up(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let (Some(k), Some(doc)) = (self.knob.take(), self.doc.clone()) else { return };
         crate::kit::value::scrub_pointer(false);
-        if !k.moved { if k.types { self.type_box(&k.id, k.pan, window, cx); } return; }
+        if !k.moved { if k.types { self.type_box(&k.id, k.pan, window, cx); } else { self.box_pick(&k.id, k.pan, window, cx); } return; }
         let key = Self::knob_key(&k);
         let v = self.mix.read(cx).live.get(&key).copied();
         // While Touch or Latch records, the move is automation's and the static value stays.
@@ -1462,6 +1466,7 @@ impl Timeline {
         if let Some(d) = &self.doc { ov.chats = d.read(cx).chat_counts(); }
         ov.map = self.midimap.map.on.then(|| self.midimap.marks.clone()); // MIDI Map Mode's tints on the headers
         ov.ins_drop = self.ins_over.as_ref().map(|o| (o.key.clone(), o.place));
+        ov.box_picked = self.box_picked.clone();
         ov.checks = { let m = self.mix.read(cx); (m.mono, m.bypass) };
         ov.cue_mode = self.mix.read(cx).cue_mode;
         ov.loud = self.live().map(|l| l.loudness());
@@ -1961,6 +1966,9 @@ impl Render for Timeline {
                     // GPUI runs an element's later listeners first, so this one, set before the press below, runs after
                     // it: a drag that started there shows its own cursor at once.
                     .on_mouse_down(MouseButton::Left, cx.listener(|this, ev: &MouseDownEvent, _, cx| {
+                        // A header box pressed shows Pressed until the button comes up (states audit 2a).
+                        crate::kit::hot::down(ev.position);
+                        cx.notify();
                         let (ox, oy, _, _) = this.area.get();
                         this.update_cursor(f32::from(ev.position.x) - ox, f32::from(ev.position.y) - oy, &ev.modifiers, cx);
                     }))
@@ -2106,6 +2114,11 @@ impl Render for Timeline {
                                 cx.notify();
                                 return;
                             }
+                            if y >= this.view.top() && x >= this.view.lanes_x() && ev.click_count == 2 && !ev.modifiers.alt && !ev.modifiers.shift && !ev.modifiers.platform && this.name_bar_double_click(x, y, window, cx) {
+                                window.prevent_default(); // the name field keeps the keys
+                                cx.notify();
+                                return;
+                            }
                             if y >= this.view.top() && x >= this.view.lanes_x() && ev.click_count >= 2 && this.midi_double_click(x, y, cx) {
                                 window.focus(&this.focus, cx);
                                 cx.notify();
@@ -2186,10 +2199,14 @@ impl Render for Timeline {
                             cx.notify();
                         }
                         this.tempo_hover_at(lx, ly, cx);
+                        // A header box under the pointer changed: its hover shows (kit::hot, states audit 1a).
+                        if crate::kit::hot::moved("timeline", ev.position) { cx.notify(); }
                         this.hover(lx, ly, cx);
                         this.update_cursor(lx, ly, &ev.modifiers, cx);
                     }))
                     .on_mouse_up(MouseButton::Left, cx.listener(|this, ev: &MouseUpEvent, window, cx| {
+                        crate::kit::hot::up();
+                        cx.notify();
                         this.ruler_up(cx);
                         this.grab_up();
                         this.ins_up(ev.modifiers.alt, cx);
@@ -2210,6 +2227,8 @@ impl Render for Timeline {
                         cx.notify();
                     }))
                     .on_mouse_up_out(MouseButton::Left, cx.listener(|this, _: &MouseUpEvent, window, cx| {
+                        crate::kit::hot::up();
+                        cx.notify();
                         this.ruler_up(cx);
                         this.grab_up();
                         this.ins_drag = None; // let go outside: nothing moves
@@ -2303,6 +2322,7 @@ impl Render for Timeline {
             .children(self.naming_element())
             .children(self.head_naming_element())
             .children(self.box_typing_element(cx))
+            .children(self.box_pick_element(cx))
             .children(self.file_drop_element())
             .children(self.knob_follow(cx))
     }

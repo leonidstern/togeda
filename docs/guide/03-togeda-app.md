@@ -350,7 +350,15 @@ changes a value.
 **Click a value to pick it.** A single click puts a ring on it. Then ↑ and
 ↓ step it (Shift for a bigger step: 10 BPM, or a bar) until Esc, a click
 somewhere else, or another window taking the keys. A run of held arrows is
-one Undo step.
+one Undo step. The track headers' volume and pan boxes pick the same way:
+↑ and ↓ step the volume by 0.1 dB (Shift 1 dB) and the pan by one step
+(Shift 10).
+
+**Typing a value keeps its place.** The box you type in opens over the value
+at its size, the number where it was. A value Togeda can't read (a tempo of
+"abc") keeps the box open with your typing selected and a red edge, and the
+info bar says what to type. In a panel's number fields, **Tab** keeps what
+you typed, as **Return** does, and goes to the next field.
 
 The Mac's menu bar has Togeda's menus, with things where Pro Tools keeps
 them. It stays short: keys that move, select or zoom (nudge, the next hit,

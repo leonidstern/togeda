@@ -28,6 +28,8 @@ pub struct Tb {
     /// Zoom Toggle's way back.
     pub toggled: Option<Zoom>,
     pub edit: Option<(Field, Entity<TextField>)>,
+    /// The open display's words' width when it opened (its field covers at least them: 10a).
+    pub edit_w: f32,
     /// Play Selection: where the selected time starts and ends (beats), while it plays once.
     pub play_sel: Option<(f64, f64)>,
     /// The mouse's moving around, Stop Returns (timeline_nav.rs).
@@ -65,6 +67,7 @@ impl Tb {
             hist: Default::default(),
             toggled: None,
             edit: None,
+            edit_w: 0.0,
             play_sel: None,
             nav: super::timeline_nav::Nav::load(),
             seen: String::new(),
@@ -261,15 +264,23 @@ impl Timeline {
     }
     /// What the field starts with when typed in (no unit).
     fn tb_value(&self, f: Field, cx: &gpui::App) -> String { self.tb_text(f, cx).trim_end_matches(" BPM").to_string() }
-    pub(super) fn tb_open(&mut self, f: Field, window: &mut Window, cx: &mut Context<Self>) {
+    pub(in crate::app) fn tb_open(&mut self, f: Field, window: &mut Window, cx: &mut Context<Self>) {
         let (label, value) = (match f { Field::Position => "Position", Field::Bpm => "Tempo in BPM", Field::Sig => "Signature, as 7/8", Field::LoopStart => "Loop start", Field::LoopLen => "Loop length" }, self.tb_value(f, cx));
         let size = theme::T_XS; // the toolbar's numbers are 11 pt, typed or not (Leo 2026-12-04)
-        let field = cx.new(|cx| { let mut t = TextField::new(label, cx); t.inline(size, 24.0); t.digits = true; t.set_text(value, cx); t.select_whole(cx); t });
-        self._subs.push(cx.subscribe(&field, move |this: &mut Self, _, ev: &FieldEvent, cx| {
+        // Over the whole number it opens on, at the display's own height, the words centered as they were (inputs
+        // audit 10a, 11a, Leo 2026-12-05: the tempo box was 18 pt, showed "00", and the box grew to 24 pt).
+        let shown = self.tb_text(f, cx);
+        self.tb.edit_w = crate::kit::toggle::text_w(window, shown.trim_end_matches(" BPM"), size);
+        let field = cx.new(|cx| { let mut t = TextField::new(label, cx); t.inline(size, theme::H_CTL_SM); t.center = true; t.digits = true; t.set_text(value, cx); t.select_whole(cx); t });
+        self._subs.push(cx.subscribe(&field, move |this: &mut Self, field, ev: &FieldEvent, cx| {
             match ev {
-                FieldEvent::Submit(s) => { this.tb.edit = None; this.tb_apply(f, s, cx); }
-                FieldEvent::Cancel => this.tb.edit = None,
-                FieldEvent::Changed(_) => return,
+                FieldEvent::Submit(s) => match this.tb_apply(f, s, cx) {
+                    Ok(()) => { this.tb.edit = None; crate::info::refused(cx, ""); }
+                    // Refused: the box stays open, its words selected and its edge red, the reason in the info bar (17a).
+                    Err(e) => { field.update(cx, |t, cx| { t.error = Some(e.clone().into()); t.select_whole(cx); }); crate::info::refused(cx, &e); }
+                },
+                FieldEvent::Cancel => { this.tb.edit = None; crate::info::refused(cx, ""); }
+                FieldEvent::Changed(_) => { crate::info::refused(cx, ""); return; }
             }
             cx.notify();
         }));
@@ -278,9 +289,10 @@ impl Timeline {
         self.tb.edit = Some((f, field));
         cx.notify();
     }
-    fn tb_apply(&mut self, f: Field, s: &str, cx: &mut Context<Self>) {
-        if s.trim().is_empty() { return; }
-        let Some(m) = self.map(cx) else { return };
+    /// Writes what was typed in `f`; Err says why it was refused (the field stays open then).
+    pub(super) fn tb_apply(&mut self, f: Field, s: &str, cx: &mut Context<Self>) -> Result<(), String> {
+        if s.trim().is_empty() { return Ok(()); }
+        let Some(m) = self.map(cx) else { return Ok(()) };
         match f {
             Field::Position => {
                 // A bar position, else a time (minutes:seconds) or the picture's timecode, as Spot takes them.
@@ -291,28 +303,23 @@ impl Timeline {
                     .then(|| format!("{}:{}.{}", parts[0], parts[1], parts[2]));
                 let s = own.as_deref().unwrap_or(s);
                 let t = timefmt::parse_pos(&m, s).or_else(|| song.as_ref().and_then(|g| editor_core::clip_edit::parse_spot_start(g, s)));
-                match t { Some(t) => self.relocate(t / PPQ), None => self.status("Type a position as bars.beats.sixteenths, like 17.2.3, or a time, like 1:04.5") }
+                match t { Some(t) => self.relocate(t / PPQ), None => return Err("Type a position as bars.beats.sixteenths, like 17.2.3, or a time, like 1:04.5".into()) }
             }
-            Field::Bpm => match crate::tempo_track::parse_bpm(s) {
-                Ok(b) => { self.write("Tempo", cx, |e| e.set_tempo(b, 0.0)); }
-                Err(e) => self.status(e),
-            },
-            Field::Sig => match crate::tempo_track::parse_sig(s) {
-                Ok((n, d)) => { self.write("Time Signature", cx, |e| e.set_sig(n, d)); }
-                Err(e) => self.status(e),
-            },
+            Field::Bpm => { let b = crate::tempo_track::parse_bpm(s)?; self.write("Tempo", cx, |e| e.set_tempo(b, 0.0)); }
+            Field::Sig => { let (n, d) = crate::tempo_track::parse_sig(s)?; self.write("Time Signature", cx, |e| e.set_sig(n, d)); }
             Field::LoopStart => match timefmt::parse_pos(&m, s) {
                 Some(t) => { if let Some(l) = self.looped.edge(true, t / PPQ, BEATS_PER_BAR) { self.set_loop(l, true, cx); } }
-                None => self.status("Type the loop's start as bars.beats.sixteenths"),
+                None => return Err("Type the loop's start as bars.beats.sixteenths".into()),
             },
             Field::LoopLen => {
                 let st = self.looped.s * PPQ;
                 match timefmt::parse_bars(s, m.ticks_per_bar_at(st), m.beat_ticks_at(st), true).filter(|l| *l > 0.0) {
                     Some(len) => { let l = crate::looping::Loop { on: self.looped.on || !self.looped.has(), s: self.looped.s, e: self.looped.s + len / PPQ }; self.set_loop(l, true, cx); }
-                    None => self.status("Type the loop's length as bars.beats.sixteenths, like 4.0.0"),
+                    None => return Err("Type the loop's length as bars.beats.sixteenths, like 4.0.0".into()),
                 }
             }
         }
+        Ok(())
     }
     // ---------- Drawing ----------
 
@@ -539,7 +546,7 @@ impl Timeline {
     fn loop_field(&self, f: Field, cx: &mut Context<Self>) -> AnyElement {
         let (idx, words) = if f == Field::LoopStart { (3usize, "Loop Start: where the loop begins, in bars.beats.sixteenths. Drag or double-click to type (Shift for fine). Set Loop Start I · Set Loop End O") }
             else { (4, "Loop Length: how long the loop is, in bars.beats.sixteenths. Drag or double-click to type (Shift for fine). Set Loop Start I · Set Loop End O") };
-        if let Some((_, field)) = self.tb.edit.as_ref().filter(|(o, _)| *o == f) { return div_w(50.0).child(field.clone()).into_any_element(); }
+        if let Some((_, field)) = self.tb.edit.as_ref().filter(|(o, _)| *o == f) { return open_at(50.0, field.clone()); } // ds-ok: the loop field's 50 px
         let text = self.tb_text(f, cx);
         info::tip(
             gpui::div().id(("tb-field", idx)).debug_selector(move || format!("tb-field-{idx}")).flex_none().flex().items_center().justify_center().w(px(50.)).h(px(icon::SEG_IN)).rounded(px(theme::R1)) // ds-ok: the web loop field is 50 px
@@ -555,7 +562,7 @@ impl Timeline {
     /// (`kit::types_on`).
     fn lcd_field(&self, f: Field, w: f32, size: f32, words: &'static str, cx: &mut Context<Self>) -> AnyElement {
         let idx: usize = match f { Field::Position => 0, Field::Bpm => 1, _ => 2 };
-        if let Some((_, field)) = self.tb.edit.as_ref().filter(|(o, _)| *o == f) { return div_w(w).child(field.clone()).into_any_element(); }
+        if let Some((_, field)) = self.tb.edit.as_ref().filter(|(o, _)| *o == f) { return open_at(w.max(self.tb.edit_w), field.clone()); }
         let text = self.tb_text(f, cx);
         let text = if f == Field::Bpm { text.trim_end_matches(" BPM").to_string() } else { text };
         let d = gpui::div().id(("tb-field", idx)).debug_selector(move || format!("tb-field-{idx}")).flex_none().flex().items_center().min_w(px(w)).h_full()
@@ -705,6 +712,14 @@ impl Timeline {
 }
 
 fn div_w(w: f32) -> gpui::Div { gpui::div().flex_none().w(px(w)) }
+/// An open toolbar field over a display `w` wide: its edge and inset hang outside the display's own room, so the words
+/// stay where they were and nothing beside it moves (10a, 11a).
+fn open_at(w: f32, field: Entity<TextField>) -> AnyElement {
+    let (box_w, out) = open_room(w);
+    div_w(box_w).mx(px(-out)).child(field).into_any_element()
+}
+/// An open field's width over a display `w` wide, and how far it hangs out on each side (its 1 px edge and inset).
+pub(super) fn open_room(w: f32) -> (f32, f32) { let out = theme::SPACE_INLINE + 1.0; (w + 2.0 * out, out) }
 
 #[cfg(test)]
 mod toast_tests {

@@ -874,3 +874,127 @@ fn a_headers_right_click_menu_takes_the_keys(cx: &mut TestAppContext) {
     cx.run_until_parked();
     assert!(t.read_with(cx, |t, _| !t.sel.ids().is_empty()), "Select Clips on Track ran");
 }
+
+/// Inputs audit 10a, 17a (Leo 2026-12-05): the tempo box opens over the whole number, and a tempo it can't read keeps
+/// it open, its words selected and its edge red, the reason in the info bar; a good one then lands and closes it.
+#[gpui::test]
+fn the_tempo_box_covers_the_number_and_a_bad_tempo_keeps_it_open(cx: &mut TestAppContext) {
+    use super::timeline::timeline_toolbar::Field;
+    let (_shell, t, _d, cx, _dir) = open_shell(cx);
+    let bpm = |cx: &mut VisualTestContext| t.read_with(cx, |t, cx| t.tb_text(Field::Bpm, cx));
+    let before = bpm(cx);
+    t.update_in(cx, |t, window, cx| t.tb_open(Field::Bpm, window, cx));
+    cx.run_until_parked();
+    let shown_w = cx.update(|window, _| crate::kit::toggle::text_w(window, before.trim_end_matches(" BPM"), crate::kit::theme::T_XS));
+    assert!(t.read_with(cx, |t, _| t.tb.edit_w) >= shown_w - 0.5, "the box is at least the number's width (was 18 pt)");
+    cx.simulate_input("abc");
+    cx.simulate_keystrokes("enter");
+    cx.run_until_parked();
+    let field = t.read_with(cx, |t, _| t.tb.edit.as_ref().map(|(_, f)| f.clone())).expect("a bad tempo keeps the box open");
+    assert!(field.read_with(cx, |f, _| f.error.is_some()), "its edge says it was refused");
+    assert_eq!(cx.update(|_, cx| cx.global::<crate::info::Info>().text().to_string()), "Type a tempo in BPM.", "the reason in the info bar");
+    assert_eq!(bpm(cx), before, "nothing written");
+    cx.simulate_input("100");
+    cx.simulate_keystrokes("enter");
+    cx.run_until_parked();
+    assert!(t.read_with(cx, |t, _| t.tb.edit.is_none()), "a good tempo closes it");
+    assert!(bpm(cx).starts_with("100.00"), "and lands: {}", bpm(cx));
+    assert_eq!(cx.update(|_, cx| cx.global::<crate::info::Info>().text().to_string()), "", "the reason goes with it");
+}
+
+/// Inputs audit 11a, 13a (Leo 2026-12-05): a single click on a header volume box picks it (the ring, ↑/↓ step it, Esc
+/// gives the arrows back); a double-click types in the box's own rect, its words centered.
+#[gpui::test]
+fn a_click_picks_a_volume_box_and_the_arrows_step_it(cx: &mut TestAppContext) {
+    let (t, doc, cx, _dir) = open(cx);
+    let (id, x, y) = first_head(&t, cx);
+    cx.update(|_, cx| crate::mixer::write_volume(&doc, &id, -6.0, cx));
+    cx.run_until_parked();
+    let v = crate::header::VOL;
+    let (bx, by) = (x + v.0 + v.2 / 2.0, y + v.1 + v.3 / 2.0);
+    let vol = |cx: &mut VisualTestContext| doc.read_with(cx, |d, _| d.song.tracks.iter().find(|x| x.id == id).map(|x| x.volume_db));
+    click(cx, bx, by, 1);
+    assert_eq!(t.read_with(cx, |t, _| t.box_picked.clone()), Some((id.clone(), false)), "a single click picks it");
+    cx.simulate_keystrokes("up");
+    assert_eq!(vol(cx), Some(-5.9), "↑ steps the value, not the track selection");
+    cx.simulate_keystrokes("shift-down");
+    assert_eq!(vol(cx), Some(-6.9));
+    cx.simulate_keystrokes("escape");
+    assert!(t.read_with(cx, |t, _| t.box_picked.is_none()), "Esc gives the arrows back");
+    click(cx, bx, by, 1);
+    click(cx, bx, by, 2);
+    let f = t.read_with(cx, |t, _| t.box_typing.as_ref().map(|b| b.field.clone())).expect("a double-click types");
+    let (inline, center) = f.read_with(cx, |f, _| (f.inline.map(|i| i.h), f.center));
+    assert_eq!(inline, Some(v.3), "the box's own height");
+    assert!(center, "its words centered as the box shows them");
+}
+
+/// Inputs audit 15a (Leo 2026-12-05): a double-click on a clip's name bar renames it there, as Live and Pro Tools.
+#[gpui::test]
+fn a_double_click_on_a_clip_name_bar_renames_it(cx: &mut TestAppContext) {
+    let (t, _doc, cx, _dir) = open(cx);
+    t.update(cx, |t, cx| { t.view.x_beats = 0.0; cx.notify(); });
+    cx.run_until_parked();
+    let (cid, cx0, cy0) = t.read_with(cx, |t, _| {
+        let (ox, oy, _, _) = t.area.get();
+        let (row, c) = t.data.project.tracks.iter().enumerate().find_map(|(i, tr)| tr.clips.first().map(|c| (i, c.clone()))).unwrap();
+        let x = ox + t.view.lanes_x() + ((c.start_beats - t.view.x_beats) * t.view.ppb) as f32 + 12.0;
+        (c.id.clone(), x, oy + t.row_top(row) + editor_core::edit::NAME_H / 2.0)
+    });
+    dbl(cx, cx0, cy0);
+    assert!(t.read_with(cx, |t, _| t.head_naming.as_ref().is_some_and(|n| n.clip.as_ref().is_some_and(|c| c.0 == cid))), "the name bar's field opened");
+    cx.simulate_keystrokes("cmd-a");
+    cx.simulate_input("Hook");
+    cx.simulate_keystrokes("enter");
+    cx.run_until_parked();
+    let name = t.read_with(cx, |t, _| t.data.project.tracks.iter().flat_map(|t| t.clips.iter()).find(|c| c.id == cid).map(|c| c.name.clone()));
+    assert_eq!(name.as_deref(), Some("Hook"));
+}
+
+/// Inputs audit 18a (Leo 2026-12-05): in the Export sheet Tab walks on from File name to the sheet's other controls
+/// (it stayed on File name: segments, ticks and buttons had no keyboard stop with Keyboard Navigation off).
+#[gpui::test]
+fn tab_walks_the_export_sheet(cx: &mut TestAppContext) {
+    let (shell, t, _d, cx, _dir) = open_shell(cx);
+    let h = t.read_with(cx, |t, _| t.focus.clone());
+    cx.update(|window, cx| window.focus(&h, cx));
+    cx.dispatch_action(crate::commands::Export);
+    cx.run_until_parked();
+    assert!(shell.read_with(cx, |s, _| s.sheet.is_some()), "the Export sheet is open");
+    let mut seen = vec![];
+    for _ in 0..4 {
+        cx.simulate_keystrokes("tab");
+        cx.run_until_parked();
+        seen.push(cx.update(|window, cx| window.focused(cx)).expect("something has the keyboard"));
+    }
+    seen.dedup();
+    assert!(seen.len() >= 3, "Tab goes past File name to the sheet's other controls ({} stops)", seen.len());
+}
+
+/// Inputs audit 19a (Leo 2026-12-05): Tab keeps a number that was typed, as Return does, then moves on (Clip View's
+/// Start kept a raw, unsaved "7").
+#[gpui::test]
+fn tab_commits_a_typed_number_field(cx: &mut TestAppContext) {
+    use crate::kit::field::{FieldEvent, TextField};
+    struct Two { a: Entity<TextField>, b: Entity<TextField>, got: Vec<String> }
+    impl Render for Two {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement { div().child(self.a.clone()).child(self.b.clone()) }
+    }
+    cx.update(|cx| { kit::init(cx); crate::info::Info::init(cx); });
+    let (view, cx) = cx.add_window_view(|_, cx| {
+        let a = cx.new(|cx| { let mut f = TextField::number(cx); f.set_text("5.1.1", cx); f });
+        let b = cx.new(|cx| { let mut f = TextField::number(cx); f.set_text("1.0.0", cx); f });
+        cx.subscribe(&a, |this: &mut Two, _, ev: &FieldEvent, _| if let FieldEvent::Submit(s) = ev { this.got.push(s.clone()); }).detach();
+        Two { a, b, got: vec![] }
+    });
+    let (a, b) = view.read_with(cx, |v, _| (v.a.clone(), v.b.clone()));
+    let ha = a.read_with(cx, |f, cx| gpui::Focusable::focus_handle(f, cx));
+    cx.update(|window, cx| window.focus(&ha, cx));
+    a.update(cx, |f, cx| f.select_whole(cx));
+    cx.simulate_input("7");
+    cx.simulate_keystrokes("tab");
+    cx.run_until_parked();
+    assert_eq!(view.read_with(cx, |v, _| v.got.clone()), vec!["7".to_string()], "Tab kept the typed 7");
+    let hb = b.read_with(cx, |f, cx| gpui::Focusable::focus_handle(f, cx));
+    assert!(cx.update(|window, _| hb.is_focused(window)), "and moved on to the next field");
+}

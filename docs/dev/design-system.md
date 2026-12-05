@@ -167,6 +167,14 @@ offscreen shots, Linux). Keep wide colors for signals that should glow; track co
       read from the contract in kit/states.rs (`states::look`), never a token of the control's own. Hover and
       pressed are veils over a control's own grey. Each control takes `shown(state)` to draw a state still. The lab's
       States page shows the grid in every theme; kit/states.rs's tests fail a missing state or one drawn outside it.
+      Blue or grey (Leo 2026-12-05, "do recs" on the states audit, 9a): blue (the accent) is a switch that's on
+      (Checkbox, Radio, Loop, Solo, Mono, a lit toggle); grey is the item you picked (a list row, a Seg or Tab, a Tool, a
+      selected track or clip). Pressed is always a step past selected: a row being pressed takes `lit`, a step darker
+      than `row-picked`. Main's Solo | Cue is a Seg, so it picks grey (7a).
+    - **Painted boxes hover too** (Leo 2026-12-05, states audit 1a 2a 5a 8a): boxes a view paints itself (the track
+      headers' value boxes and toggles, the mixer strips' boxes, knobs and faders, the roll's keys) take the same hover
+      and pressed through kit/hot.rs: `hot::paint` or `hot::state` for a box, `hot::frame(owner)` before the owner
+      paints, `hot::moved/down/up` from its mouse handlers. A held value stays pressed while its drag goes on.
     ds-check fails a color at a literal opacity, `.opacity(<number>)`, a literal line height, knob sizes, literal icon
     sizes, a kit control's literal duration and a literal deferred priority outside the kit. The lab shows each group
     (Colors, Text styles, Spacing, Parts, Opacity, motion and layers).

@@ -75,7 +75,7 @@ pub(super) struct Shell {
     /// The Audio menu while it is open (Audio in the info bar).
     audio: Option<Entity<crate::panels::audio::AudioMenu>>,
     /// A sheet over the window: Export, an export running or done, Set Start Timecode.
-    sheet: Option<gpui::AnyView>,
+    pub(super) sheet: Option<gpui::AnyView>,
     /// The export the app is rendering: set to stop it.
     export_cancel: Option<Arc<std::sync::atomic::AtomicBool>>,
     /// For the Editor's picture as it was when its export started: the .mov pairs the mix with that one, whatever

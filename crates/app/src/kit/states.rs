@@ -65,7 +65,9 @@ impl Control {
             // A Mac menu's highlight: the row in the accent, its words on it.
             State::Hover | State::Pressed if self == C::MenuRow => Look { layer: Some(theme::ACCENT), word: Some(theme::ON_ACCENT), ..Look::REST },
             State::Hover => Look::layer(if rowish { theme::ROW_HOVER } else { theme::HOVER }),
-            State::Pressed => Look::layer(theme::PRESSED),
+            // A row being pressed one step darker than a picked row (states audit 9a, Leo 2026-12-05: both were the same
+            // grey, PRESSED = ROW_PICKED); every other control's pressed veil.
+            State::Pressed => Look::layer(if rowish { theme::LIT } else { theme::PRESSED }),
             // The keyboard's place: the 1 px accent ring (a menu row: its highlight, as arrows move it).
             State::Focus if self == C::MenuRow => Look { layer: Some(theme::ACCENT), word: Some(theme::ON_ACCENT), ..Look::REST },
             State::Focus => Look { ring: true, mark: Some(theme::ACCENT), ..Look::REST },
@@ -98,6 +100,19 @@ pub const MIXED_WORD: &str = "–";
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// 9a: pressed never reads as selected: a row being pressed is a step darker than a picked row, and no control's
+    /// pressed layer is its on layer.
+    #[test]
+    fn pressed_is_a_step_past_selected() {
+        theme::set_theme("paper");
+        let alpha = |c: Control, s: State| look(c, s).layer.map(|t| t.now().a).unwrap_or(0.0);
+        assert!(alpha(Control::ListRow, State::Pressed) > alpha(Control::ListRow, State::On), "row: pressed darker than picked");
+        for c in CONTROLS {
+            let (p, on) = (look(c, State::Pressed).layer, look(c, State::On).layer);
+            if let (Some(p), Some(on)) = (p, on) { assert!(!same(&p.now(), &on.now()), "{c:?}: pressed = on"); }
+        }
+    }
 
     fn same(a: &Col, b: &Col) -> bool { a.rgb == b.rgb && a.a == b.a }
 
