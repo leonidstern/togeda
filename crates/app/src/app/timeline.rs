@@ -881,6 +881,7 @@ impl Timeline {
         // A take being dragged ends when its track went or moved (Undo of a track add, a reorder).
         if self.take_edit.as_ref().is_some_and(|d| !tl.tracks.get(d.track).is_some_and(|t| t.lanes.iter().any(|l| l.clips.iter().any(|c| c.id == d.id)))) { self.take_edit = None; }
         if self.lane_sel.as_ref().is_some_and(|r| !tl.tracks.iter().any(|t| t.id == r.track && t.lanes.iter().any(|l| l.id == r.lane))) { self.lane_sel = None; }
+        if let Some(m) = lanes::ops::main_node(&song) { self.lanes.update(cx, |l, _| l.adopt_main(m)); }
         let autos = self.lanes.read(cx).own_counts(&tl, lanes::ops::main_node(&song));
         if let Some(d) = &self.doc { self.hidden_mine = d.read(cx).hidden.clone(); }
         let mine = self.hidden_mine.clone();

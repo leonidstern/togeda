@@ -140,6 +140,13 @@ impl Lanes {
         if v.is_empty() { self.own.remove(node); }
         self.sel = Sel::default();
     }
+    /// Main got its node (its first fader move, say, in a project made without one): what was picked and shown under
+    /// "main" moves to the node, so Song Tempo stays where it was (CodeRabbit on PR 732).
+    pub fn adopt_main(&mut self, node: &str) {
+        if node == "main" { return; }
+        if let Some(t) = self.picks.remove("main") { self.picks.entry(node.to_string()).or_insert(t); }
+        if let Some(v) = self.own.remove("main") { self.own.entry(node.to_string()).or_insert(v); }
+    }
     /// Where Main shows Song Tempo: Some(None) over its row, Some(Some(k)) in its own row k, None while hidden.
     pub fn tempo_row(&self, song: &Song) -> Option<Option<usize>> {
         let node = ops::main_key(song);

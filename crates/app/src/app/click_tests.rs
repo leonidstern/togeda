@@ -648,3 +648,32 @@ fn a_right_click_on_song_tempo_over_main_opens_the_tempo_menu(cx: &mut TestAppCo
     let items = t.update(cx, |t, cx| t.open_menu_items(cx).unwrap());
     assert!(crate::kit::menu::find(&items, "Clear Tempo Changes").is_some(), "{:?}", crate::kit::menu::labels(&items));
 }
+
+/// CodeRabbit on PR 732: Song Tempo shown on a new project's Main (no node yet) stays shown after the first fader
+/// move gives Main its node.
+#[gpui::test]
+fn song_tempo_on_a_new_main_stays_when_its_fader_first_moves(cx: &mut TestAppContext) {
+    let (_, t, d, cx, _dir) = open_shell_with(cx, ramps);
+    assert!(d.read_with(cx, |d, _| crate::lanes::ops::main_node(&d.song).is_none()), "Main has no node yet");
+    t.update(cx, |t, cx| t.toggle_tempo(cx));
+    cx.run_until_parked();
+    assert!(t.read_with(cx, |t, cx| t.tempo_area(cx).is_some()), "Song Tempo shows over Main");
+    d.update(cx, |d, cx| d.write("Main Volume", cx, |e| e.set_master_volume(-3.0)));
+    cx.run_until_parked();
+    assert!(d.read_with(cx, |d, _| crate::lanes::ops::main_node(&d.song).is_some()), "the fader gave Main its node");
+    assert!(t.read_with(cx, |t, cx| t.tempo_area(cx).is_some()), "Song Tempo still shows");
+}
+
+/// CodeRabbit on PR 732: with the lanes hidden (A), Delete leaves a picked tempo change alone: it can't be seen.
+#[gpui::test]
+fn delete_leaves_a_hidden_tempo_change_alone(cx: &mut TestAppContext) {
+    let (_, t, _, cx, _dir) = open_shell_with(cx, ramps);
+    t.update(cx, |t, cx| t.toggle_tempo(cx));
+    cx.run_until_parked();
+    let before = map_of(&t, cx);
+    let id = t.read_with(cx, |t, cx| t.tempo_map(cx).unwrap().points.last().unwrap().id.clone());
+    t.update(cx, |t, cx| { t.tempo_sel = Some(id); t.lanes.update(cx, |l, _| l.show = false); });
+    cx.run_until_parked();
+    assert!(!t.update(cx, |t, cx| t.tempo_delete_selected(cx)), "Delete doesn't take it");
+    assert_eq!(map_of(&t, cx), before, "the map is as it was");
+}

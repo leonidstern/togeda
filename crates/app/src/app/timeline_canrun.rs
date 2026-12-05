@@ -66,7 +66,7 @@ impl Timeline {
             range: range.is_some(),
             insert: d.insert.is_some(),
             take_sel: self.lane_sel.is_some(),
-            other_sel: self.tempo_sel.is_some() || self.lanes.read(cx).any_sel(),
+            other_sel: (self.tempo_sel.is_some() && self.tempo_area(cx).is_some()) || self.lanes.read(cx).any_sel(),
             clipboard: !self.clipboard.is_empty() || finder(),
             track,
             tracks_selected: selected.len(),

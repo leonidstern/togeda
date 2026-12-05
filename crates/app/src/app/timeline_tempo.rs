@@ -179,8 +179,10 @@ impl Timeline {
         cx.notify();
     }
     /// Delete with a tempo change selected removes it.
-    pub(super) fn tempo_delete_selected(&mut self, cx: &mut Context<Self>) -> bool {
+    pub(crate) fn tempo_delete_selected(&mut self, cx: &mut Context<Self>) -> bool {
         let Some(id) = self.tempo_sel.clone() else { return false };
+        // Song Tempo hidden (A hid the lanes): Delete leaves the change it can't show alone (CodeRabbit on PR 732).
+        if self.tempo_area(cx).is_none() { return false; }
         if !self.tempo_map(cx).is_some_and(|m| m.points.iter().any(|p| p.id == id)) { return false; }
         self.tempo_remove(vec![id], cx);
         true
