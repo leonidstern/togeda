@@ -471,6 +471,13 @@ impl Shooter {
 
     /// One value of `state`.
     pub(super) fn value(&mut self, key: &str) -> anyhow::Result<String> {
+        // `@name`: where that control is drawn, so `keep:@Cancel` … `same:@Cancel` says a change didn't move it (a sheet
+        // that grows or shrinks moves its buttons: Export's Range → Bars, pick 5 of 2026-12-05).
+        if let Some(name) = key.strip_prefix('@') {
+            let all = self.targets()?;
+            let (w, h) = self.cx.update_window(self.win, |_, window, _| { let v = window.viewport_size(); (f32::from(v.width), f32::from(v.height)) })?;
+            return crate::targets::find(&all, name, w, h).map(|t| t.text()).map_err(|e| anyhow::anyhow!(e));
+        }
         self.state_with(key == "looks")?.into_iter().find(|(k, _)| *k == key).map(|(_, v)| v).ok_or_else(|| anyhow::anyhow!("state has no {key}"))
     }
 
