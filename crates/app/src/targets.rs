@@ -108,8 +108,13 @@ pub fn mark(d: Stateful<Div>, name: &str, kind: &'static str) -> Stateful<Div> {
     d.child(gpui::canvas(move |b: Bounds<Pixels>, window, _| {
         // Only the part a scroll or a clip shows: a list row scrolled out of view can't be pressed (monkey
         // 2026-12-04: Export's file rows below its list read as past the window's edge and under its Cancel).
+        let whole = b;
         let b = b.intersect(&window.content_mask().bounds);
         if b.size.width <= gpui::px(0.0) || b.size.height <= gpui::px(0.0) { return; }
+        // Mostly hidden (a clip leaves under 10 points of a control that has more): a press there is a guess, and it
+        // isn't a tiny control (monkey 2026-12-04, a real project: a Chat row's More half under the panel's top).
+        let ten = gpui::px(10.0); // ds-ok: the "tiny" check's size, not drawn
+        if b != whole && ((b.size.width < ten && whole.size.width >= ten) || (b.size.height < ten && whole.size.height >= ten)) { return; }
         DRAWN.with(|v| v.borrow_mut().push(Target::new(name.clone(), kind, b.origin.x.into(), b.origin.y.into(), b.size.width.into(), b.size.height.into())));
     }, |_, _, _, _| {}).absolute().top_0().left_0().size_full())
 }
