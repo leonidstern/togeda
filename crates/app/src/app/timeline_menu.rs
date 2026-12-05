@@ -47,6 +47,14 @@ pub struct CtxMenu { pub at: Point<Pixels>, pub what: Ctx }
 /// What Add Section Here names a new section, in turn (main.tsx SECTION_NAMES).
 pub(super) const SECTION_NAMES: [&str; 5] = ["Intro", "Verse", "Chorus", "Bridge", "Outro"];
 
+/// A new section's name: the first of SECTION_NAMES no section has yet, else "Section N" with the first free N
+/// (EDT-SECT-4: it never clashes; the Demo Song's sixth section was named "Intro" again).
+pub(super) fn new_section_name<'a>(taken: impl IntoIterator<Item = &'a str>) -> String {
+    let taken: std::collections::HashSet<&str> = taken.into_iter().collect();
+    if let Some(n) = SECTION_NAMES.iter().find(|n| !taken.contains(**n)) { return n.to_string(); }
+    (1..).map(|i| format!("Section {i}")).find(|n| !taken.contains(n.as_str())).unwrap_or_default()
+}
+
 /// A menu item's action on the timeline; the menu closes after it.
 fn act(me: &WeakEntity<Timeline>, f: impl Fn(&mut Timeline, &mut Context<Timeline>) + 'static) -> impl Fn(&mut Window, &mut App) + 'static {
     let me = me.clone();
@@ -258,10 +266,10 @@ impl Timeline {
         let finder = cx.read_from_clipboard().is_some_and(|c| c.entries().iter().any(|e| matches!(e, gpui::ClipboardEntry::ExternalPaths(_))));
         let has_clip = !self.clipboard.is_empty() || finder;
         let here = |tick: f64| -> Vec<MenuItem> {
-            let n = song.markers.len();
+            let name = new_section_name(song.markers.iter().map(|m| m.name.as_str()));
             vec![
                 MenuItem::new("Move Playhead Here", act(&me, move |t, _| t.relocate(tick / PPQ))),
-                MenuItem::new("Add Section Here", act(&me, move |t, cx| { t.write("Add Section", cx, |e| e.add_marker(tick, SECTION_NAMES[n % SECTION_NAMES.len()])); })),
+                MenuItem::new("Add Section Here", act(&me, move |t, cx| { t.write("Add Section", cx, |e| e.add_marker(tick, &name)); })),
             ]
         };
         match what {
@@ -568,5 +576,20 @@ impl Timeline {
         self.share_sel(cx);
         self.play_from = None;
         self.set_marks(None, None, cx);
+    }
+}
+
+#[cfg(test)]
+mod section_name_tests {
+    use super::new_section_name;
+
+    // EDT-SECT-4
+    #[test]
+    fn a_new_section_name_never_clashes() {
+        assert_eq!(new_section_name([]), "Intro");
+        assert_eq!(new_section_name(["Intro", "Verse"]), "Chorus");
+        assert_eq!(new_section_name(["Intro", "Verse", "Chorus", "Verse 2", "Outro"]), "Bridge");
+        assert_eq!(new_section_name(["Intro", "Verse", "Chorus", "Bridge", "Outro"]), "Section 1");
+        assert_eq!(new_section_name(["Intro", "Verse", "Chorus", "Bridge", "Outro", "Section 1"]), "Section 2");
     }
 }

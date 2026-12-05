@@ -98,8 +98,8 @@ impl Timeline {
     /// Adds a section at `beat` named in turn, and opens its name for typing (as Logic does with a new marker); while
     /// playing it only adds it, as Pro Tools' auto-named markers, so no field catches the next key.
     pub(super) fn add_section(&mut self, beat: f64, window: &mut Window, cx: &mut Context<Self>) {
-        let n = self.doc.as_ref().map_or(0, |d| d.read(cx).song.markers.len());
-        let Some(id) = self.write("Add Section", cx, |e| e.add_marker(beat * PPQ, super::timeline_menu::SECTION_NAMES[n % super::timeline_menu::SECTION_NAMES.len()])) else { return };
+        let name = self.doc.as_ref().map_or_else(String::new, |d| super::timeline_menu::new_section_name(d.read(cx).song.markers.iter().map(|m| m.name.as_str())));
+        let Some(id) = self.write("Add Section", cx, |e| e.add_marker(beat * PPQ, &name)) else { return };
         if !self.want_playing { self.rename_section(&id, window, cx); }
     }
     /// The section's name in a field over its pill: Return keeps it, Esc leaves it. What comes after "@" is the section's
