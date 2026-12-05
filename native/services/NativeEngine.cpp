@@ -1873,12 +1873,13 @@ void NativeEngine::setThru(int link, std::shared_ptr<Chain> chain) {
         if (c != chain && since == kHeld) {
             since = now, c->letGoLive();  // its held notes' offs now go elsewhere
             // ...and its live blocks go on while stopped until they are sent (a full list: as before, on its next pick).
-            for (int g = 0; g < kGoing; ++g) {
-                if (going_[g].load(std::memory_order_acquire) == c.get()) break;
+            bool listed = false;  // already in a slot (anywhere, not only before the first free one)
+            for (const auto& g : going_) listed = listed || g.load(std::memory_order_acquire) == c.get();
+            for (int g = 0; g < kGoing && !listed; ++g) {
                 if (going_[g].load(std::memory_order_acquire)) continue;
                 goingLink_[g].store(was, std::memory_order_relaxed);
                 going_[g].store(c.get(), std::memory_order_release);
-                break;
+                listed = true;
             }
         }
     auto going = [&](const Chain* c) {
