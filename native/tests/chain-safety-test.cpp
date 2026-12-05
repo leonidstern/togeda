@@ -562,19 +562,21 @@ int main() {
         c.refreshLatency();
         float bl[128], br[128];
         c.wakeLive();
+        // 1010 notes: every pitch on channels 1 to 7 and 0 to 113 on channel 8, so the first let-go block takes every
+        // note off and only channel 8's Sustain off and All Notes Off are left for the next.
+        int queued = 0;
         for (int ch = 0; ch < 8; ++ch)
-            for (int p0 = 0; p0 < 128; p0 += 64) {
-                for (int p = p0; p < p0 + 64; ++p) {
-                    const uint8_t on[3] = {uint8_t(0x90 | ch), uint8_t(p), 100};
-                    c.liveMidi(on, 3);
-                }
-                c.playLive(bl, br, 128);
+            for (int p = 0; p < (ch < 7 ? 128 : 114); ++p) {
+                const uint8_t on[3] = {uint8_t(0x90 | ch), uint8_t(p), 100};
+                c.liveMidi(on, 3);
+                if (++queued % 64 == 0) c.playLive(bl, br, 128);  // what the queue holds
             }
+        c.playLive(bl, br, 128);
         for (int i = 0; i < 24000 / 128 + 2; ++i) c.playLive(bl, br, 128);  // quiet past kLiveQuietFrames
         std::this_thread::sleep_for(std::chrono::milliseconds(int(Chain::kLiveIdleMs) + 100));  // no MIDI past kLiveIdleMs
         c.letGoLive();
         for (int i = 0; i < 4; ++i) c.playLive(bl, br, 128);
-        expect(synth->offs.load() == 1024, "the 1024 held notes let go (" + std::to_string(synth->offs.load()) + ")");
+        expect(synth->offs.load() == 1010, "the 1010 held notes let go (" + std::to_string(synth->offs.load()) + ")");
         expect(synth->sustainOff.load() == 8 && synth->cc123.load() == 8,
                "and Sustain off and All Notes Off still come after the chain went idle (" + std::to_string(synth->sustainOff.load()) + ", " + std::to_string(synth->cc123.load()) + ")");
     }
