@@ -86,10 +86,10 @@ impl Timeline {
         let pts: Vec<TempoPoint> = m.points.iter().map(|p| if p.id == d.id { TempoPoint { tick: d.tick, bpm: d.bpm, ..p.clone() } } else { p.clone() }).collect();
         Some(TempoMap::new(m.bpm0, &pts, m.rate, m.sig0, &m.sigs))
     }
-    fn tempo_range(&self, m: &TempoMap) -> (f64, f64) {
+    pub(crate) fn tempo_range(&self, m: &TempoMap) -> (f64, f64) {
         self.tempo_drag.as_ref().map_or_else(|| tt::range(std::iter::once(m.bpm0).chain(m.points.iter().map(|p| p.bpm))), |d| d.range)
     }
-    pub(super) fn x_of_tick(&self, t: f64) -> f32 { self.view.lanes_x() + ((t / PPQ - self.view.x_beats) * self.view.ppb) as f32 }
+    pub(crate) fn x_of_tick(&self, t: f64) -> f32 { self.view.lanes_x() + ((t / PPQ - self.view.x_beats) * self.view.ppb) as f32 }
     pub(super) fn tick_at_x(&self, x: f32) -> f64 { (self.view.x_beats + (x - self.view.lanes_x()) as f64 / self.view.ppb).max(0.0) * PPQ }
     fn tempo_snap(&self, t: f64, free: bool) -> f64 { if free { t.round() } else { edit::snap(t / PPQ, self.grid_step()) * PPQ } }
     pub(super) fn tempo_point_at(&self, m: &TempoMap, x: f32, y: f32, cx: &gpui::App) -> Option<TempoPoint> {
@@ -117,7 +117,7 @@ impl Timeline {
     fn bars_text(&self, t: f64, cx: &gpui::App) -> String { self.tempo_map(cx).map_or_else(String::new, |m| crate::timefmt::pos(&m, t)) }
 
     /// A press in the row's lanes (canvas x, y).
-    pub(super) fn tempo_down(&mut self, x: f32, y: f32, alt: bool, clicks: usize, window: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn tempo_down(&mut self, x: f32, y: f32, alt: bool, clicks: usize, window: &mut Window, cx: &mut Context<Self>) {
         let Some(m) = self.tempo_map(cx) else { return };
         if x < self.view.lanes_x() { return; }
         let tick = self.tick_at_x(x);
@@ -150,8 +150,10 @@ impl Timeline {
         cx.notify();
     }
     /// A drag of a change: sideways on the grid (Shift: free), up and down by the row's scale (Shift: fine).
-    pub(super) fn tempo_move(&mut self, x: f32, y: f32, shift: bool, cx: &mut Context<Self>) {
+    pub(crate) fn tempo_move(&mut self, x: f32, y: f32, shift: bool, cx: &mut Context<Self>) {
         let Some(m) = self.tempo_map(cx) else { return };
+        // Song Tempo hidden mid-drag (A): the drag ends there, nothing moved (CodeRabbit on PR 732).
+        let Some(area) = self.tempo_area(cx) else { self.tempo_drag = None; return cx.notify() };
         let tick = self.tick_at_x(x);
         let Some(d) = self.tempo_drag.as_ref() else { return };
         if !d.moved && (x - d.x0).hypot(y - d.y0) < 3.0 { return; }
@@ -160,16 +162,16 @@ impl Timeline {
         // Straight up or down changes only the tempo: a change left off the grid keeps its tick.
         let t = if (x - d.x0).abs() < 1.0 { p.tick } else { self.tempo_snap(p.tick + (tick - d.tick0), shift) };
         let (prev, next) = (if i > 0 { m.points[i - 1].tick } else { 0.0 }, m.points.get(i + 1).map_or(f64::INFINITY, |q| q.tick));
-        let span = tt::drag_span(self.tempo_area(cx).map_or(64.0, |a| a.1));
+        let span = tt::drag_span(area.1);
         let (t, b) = tt::dragged(t, prev, next, d.bpm0, d.y0 - y, span, d.range, shift);
         let d = self.tempo_drag.as_mut().unwrap();
         (d.moved, d.tick, d.bpm) = (true, t, b);
         crate::info::canvas(cx, &format!("Tempo {} BPM at {}", tt::fmt_bpm(b), crate::timefmt::pos(&m, t)));
         cx.notify();
     }
-    pub(super) fn tempo_up(&mut self, cx: &mut Context<Self>) {
+    pub(crate) fn tempo_up(&mut self, cx: &mut Context<Self>) {
         let Some(d) = self.tempo_drag.take() else { return };
-        if d.moved { self.write("Move Tempo Change", cx, |e| e.edit_tempo(&[TempoPut { id: Some(d.id.clone()), tick: Some(d.tick), bpm: Some(d.bpm), ramp: None }], &[])); }
+        if d.moved && self.tempo_area(cx).is_some() { self.write("Move Tempo Change", cx, |e| e.edit_tempo(&[TempoPut { id: Some(d.id.clone()), tick: Some(d.tick), bpm: Some(d.bpm), ramp: None }], &[])); }
         cx.notify();
     }
     fn tempo_remove(&mut self, ids: Vec<String>, cx: &mut Context<Self>) {

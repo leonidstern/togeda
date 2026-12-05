@@ -686,3 +686,45 @@ fn delete_leaves_a_hidden_tempo_change_alone(cx: &mut TestAppContext) {
     assert!(!t.update(cx, |t, cx| t.tempo_delete_selected(cx)), "Delete doesn't take it");
     assert_eq!(map_of(&t, cx), before, "the map is as it was");
 }
+
+/// CodeRabbit on PR 732: Main's lane chooser open when its key changes (the first fader move, its Undo) closes.
+#[gpui::test]
+fn mains_open_chooser_closes_when_main_gets_its_node(cx: &mut TestAppContext) {
+    let (_, t, d, cx, _dir) = open_shell(cx);
+    t.update(cx, |t, cx| t.toggle_tempo(cx));
+    cx.run_until_parked();
+    let (wx, wy) = t.read_with(cx, |t, _| {
+        let (ox, oy, _, _) = t.area.get();
+        let (top, _) = t.main_span().unwrap();
+        let (x, y) = crate::lanes::Lanes::main_picker_mid(t.view.top() + top);
+        (ox + x, oy + y)
+    });
+    click(cx, wx, wy, 1);
+    assert_eq!(t.read_with(cx, |t, cx| t.lanes.read(cx).menu_on().map(str::to_string)).as_deref(), Some("main"), "open under \"main\"");
+    d.update(cx, |d, cx| d.write("Main Volume", cx, |e| e.set_master_volume(-3.0)));
+    cx.run_until_parked();
+    assert!(t.read_with(cx, |t, cx| t.lanes.read(cx).menu_on().is_none()), "it closed when Main got its node");
+}
+
+/// CodeRabbit on PR 732: Song Tempo hidden (A) during a drag of a tempo change: the drag ends, nothing is written.
+#[gpui::test]
+fn hiding_song_tempo_mid_drag_drops_the_drag(cx: &mut TestAppContext) {
+    let (_, t, _, cx, _dir) = open_shell_with(cx, ramps);
+    t.update(cx, |t, cx| t.toggle_tempo(cx));
+    cx.run_until_parked();
+    let before = map_of(&t, cx);
+    let (x, y) = t.read_with(cx, |t, cx| {
+        let m = t.tempo_map(cx).unwrap();
+        let (top, h) = t.tempo_area(cx).unwrap();
+        let p = m.points.first().unwrap();
+        (t.x_of_tick(p.tick), crate::tempo_track::y_of(p.bpm, t.tempo_range(&m), top, h))
+    });
+    cx.update(|w, cx| t.update(cx, |t, cx| t.tempo_down(x, y, false, 1, w, cx)));
+    t.update(cx, |t, cx| t.tempo_move(x, y - 20.0, false, cx));
+    assert!(t.read_with(cx, |t, _| t.tempo_drag.is_some()), "dragging");
+    t.update(cx, |t, cx| t.lanes.update(cx, |l, _| l.show = false));
+    t.update(cx, |t, cx| { t.tempo_move(x, y - 40.0, false, cx); t.tempo_up(cx); });
+    cx.run_until_parked();
+    assert!(t.read_with(cx, |t, _| t.tempo_drag.is_none()), "the drag ended");
+    assert_eq!(map_of(&t, cx), before, "nothing moved");
+}

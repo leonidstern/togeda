@@ -148,6 +148,8 @@ impl Lanes {
         // None yet: picks made before the first look were kept under "main" (`main_key` with no node).
         let was = self.main_at.replace(key.to_string()).unwrap_or_else(|| "main".into());
         if was == key { return; }
+        // Main's chooser open under its old key closes: its rows would act on a lane that moved (CodeRabbit on PR 732).
+        if self.menu_track() == Some(was.as_str()) { self.menu = None; }
         if let Some(t) = self.picks.remove(&was) { self.picks.insert(key.to_string(), t); }
         if let Some(v) = self.own.remove(&was) { self.own.insert(key.to_string(), v); }
     }
