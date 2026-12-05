@@ -68,6 +68,14 @@ impl AltSheet {
         self.busy = false;
         cx.notify();
     }
+    /// Nothing was found: the message says so, the main button stays off and Cancel closes it (the sheet keeps its
+    /// size: no jump a moment after it opened).
+    pub fn set_nothing(&mut self, message: String, cx: &mut Context<Self>) {
+        if let Shape::Ask { message: m, .. } = &mut self.shape { *m = message; }
+        self.ticks.clear();
+        self.busy = true;
+        cx.notify();
+    }
     /// Whether tickbox `i` is ticked.
     pub fn ticked(&self, i: usize) -> bool { self.ticks.get(i).is_some_and(|t| t.1) }
     pub fn name_field(&self) -> Option<Entity<TextField>> { self.name.clone() }
@@ -120,7 +128,8 @@ impl Render for AltSheet {
             Shape::Ask { title, message, ok, danger } => {
                 let ok_label = ok.clone();
                 (title.clone(), div().flex().flex_col().gap(theme::sp(2.5))
-                    .child(div().text_size(px(theme::T_XS)).text_color(theme::c(theme::FG_2)).child(message.clone()))
+                    // Two lines kept, so "Checking…" turning into what was found doesn't move the buttons.
+                    .child(div().min_h(theme::sp(8.)).text_size(px(theme::T_XS)).text_color(theme::c(theme::FG_2)).child(message.clone()))
                     .child(div().id("alt-ticks").flex().flex_col().max_h(theme::sp(80.)).overflow_y_scroll().children(ticks).scroll_bar("alt-ticks"))
                     .children(err)
                     .child(div().flex().items_center().gap(theme::sp(2.)).child(div().flex_1()).child(cancel)

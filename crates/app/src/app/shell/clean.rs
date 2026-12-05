@@ -19,7 +19,7 @@ impl Shell {
         let key = format!("{}|{:?}", file.display(), doc.read(cx).edit.ed.doc.oplog_frontiers());
         let kept = self.clean_kept.as_ref().filter(|(k, _)| *k == key).map(|(_, v)| v.clone());
         let found: Rc<RefCell<Vec<clean::Item>>> = Rc::new(RefCell::new(kept.clone().unwrap_or_default()));
-        let shape = Shape::Ask { title: "Clean Up Project".into(), message: "Checking what the project's folder holds…".into(), ok: "Move to Trash".into(), danger: false };
+        let shape = Shape::Ask { title: "Clean Up Project".into(), message: "Checking the project's folder…".into(), ok: "Move to Trash".into(), danger: false };
         let v = cx.new(|cx| AltSheet::new(shape, cx).checking());
         let (f2, file2) = (found.clone(), file.clone());
         cx.subscribe_in(&v, window, move |this, v, ev: &AltEvent, window, cx| match ev {
@@ -72,10 +72,14 @@ impl Shell {
             Ok(i) => i,
             Err(e) => { self.put_away_sheet(cx); return self.say(cx, format!("Couldn't look through the project's folder: {e}")); }
         };
-        if items.is_empty() { self.put_away_sheet(cx); return self.say(cx, "Nothing to clean up: everything in the project's folder is used."); }
+        // Nothing to clean: the sheet says so and stays for Cancel, rather than shut a moment after it opened (the
+        // monkey's flicker check on o11 Spot, 2026-12-05).
+        if items.is_empty() {
+            return v.update(cx, |s, cx| s.set_nothing("Checked the project's folder: everything in it is used.".into(), cx));
+        }
         let total: u64 = items.iter().map(|i| i.bytes).sum();
         let ticks = items.iter().map(|i| (format!("{} ({})", i.what, clean::size_words(i.bytes)), i.ticked)).collect();
-        let message = format!("{} the project doesn't need. Ticked items go to the Trash; bounces are yours, tick them to remove them.", clean::size_words(total));
+        let message = format!("Checked the project's folder: {} the project doesn't need. Ticked items go to the Trash; bounces are yours, tick them to remove them.", clean::size_words(total));
         v.update(cx, |s, cx| s.set_found(message, ticks, cx));
     }
 }
