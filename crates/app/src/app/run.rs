@@ -9,6 +9,8 @@ pub fn run() -> anyhow::Result<()> {
     macshell::mac::mark("run start");
     // The theme this Mac keeps (Togeda Settings › General › Theme), before anything draws.
     crate::kit::theme::load_theme();
+    // The app's own pointer: a value drag hides it and puts it back (never in shots or tests).
+    crate::kit::value::use_real_pointer();
     let args: Vec<String> = std::env::args().skip(1).collect();
     let mut spec = "synthetic:100x50".to_string();
     let mut app_data = session::default_data_dir();
@@ -112,7 +114,8 @@ pub fn run() -> anyhow::Result<()> {
     }
     app.run(move |cx: &mut App| {
         // Settings are written behind the window's thread (prefs::write): the last ones reach the disk before quitting.
-        cx.on_app_quit(|_| async { editor_core::prefs::flush() }).detach();
+        // A value drag's hidden pointer comes back on quitting mid-drag (CodeRabbit on #737).
+        cx.on_app_quit(|_| { crate::kit::value::scrub_pointer(false); async { editor_core::prefs::flush() } }).detach();
         #[cfg(feature = "native")]
         if let Some(n) = &native {
             native::in_app(n, cx);

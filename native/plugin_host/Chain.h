@@ -243,6 +243,10 @@ public:
     // Sound Off (CC 120), All Notes Off (CC 123) and Sustain off on all 16 channels, the notes it holds and those
     // queued are let go of, and every plug-in is reset (tails cut). Any thread; the chain is woken if stopped.
     void panic();
+    // No longer the track the controllers play (NativeEngine::setThru): the next block lets go of the notes it
+    // holds, which were played live and whose note offs now go to another track. True when anything was played
+    // live here since the last let-go was sent (a let-go to send; false: nothing to let go of).
+    bool letGoLive();
     // Tests: panics the chain's thread has carried out.
     int panics() const { return panics_.load(std::memory_order_relaxed); }
     // Resets that sent the instrument note offs for the notes it held (tests).
@@ -253,6 +257,9 @@ public:
      *  note held and its output silent. Never sent on: the caller mixes it in.
      *  deadlineNs (steady_clock): plug-ins in a helper process that haven't answered by then play silence. */
     bool playLive(float* left, float* right, int frames, int64_t deadlineNs = 0) DAW_NONBLOCKING;
+    /** Whether a let-go is asked for or still being sent (the audio thread, which runs playLive, only). A chain no
+     *  longer played live gets live blocks until it isn't (NativeEngine's going_). */
+    bool lettingGo() const { return letGoPending_ || letGoLive_.load(std::memory_order_acquire); }
     static constexpr double kLiveIdleMs = 3000;
 
 private:
@@ -260,8 +267,10 @@ private:
     void process(std::vector<uint8_t>& block);
     // The block's plug-ins and its output; `locked`: slotsMutex_ is held (a cycle).
     // `events`: the block's MIDI messages, for the first plug-in (an instrument).
+    // `monitor`: playLive's block (nothing is sent; only it lets go of what was played live). A parameter, not a member
+    // the chain's thread could read while playLive sets it (CodeRabbit on #730).
     void processBlock(const BlockHeader& h, float* left, float* right, bool locked, const MidiEvent* events = nullptr, int nEvents = 0,
-                      const float* const* side = nullptr);
+                      const float* const* side = nullptr, bool monitor = false);
     // On the chain's thread: pace the slots, then processBlock, for frames
     // [from, from + n) of a block.
     void processHere(const BlockHeader& h, float* left, float* right, int from, int n);
@@ -365,6 +374,7 @@ private:
     std::atomic<int> late_{0};
     std::atomic<int> stops_{0};
     std::atomic<bool> panic_{false};
+    std::atomic<bool> letGoLive_{false};
     std::atomic<int> panics_{0};
     std::atomic<int> letGos_{0};
     std::atomic<const Slot*> busy_{nullptr};  // the slot in its process call (busyName); compared, never followed
@@ -374,6 +384,19 @@ private:
     std::atomic<double> lastBlock_{0};
     std::mutex liveMutex_;
     MidiEvent liveQ_[64] = {};
+    // Channels played live since the last let-go, a bit each: set as the queue goes into a block, taken at the let-go
+    // (CodeRabbit on #730: atomic, not a plain array two threads write).
+    std::atomic<uint16_t> liveTouched_{0};
+    // A let-go that didn't fit its block (any block takes it, under the slot lock): the notes held when it was asked
+    // for, a bit each by channel and pitch, and the channels still owed Sustain off and All Notes Off.
+    std::atomic<bool> letGoPending_{false};  // written under the slot lock, read by lettingGo() from the audio thread
+    void dropLetGo();  // under the slot lock: a let-go with nothing to send it to is done
+    // Channels whose sustain pedal the live player holds down now (the last live CC64 there), a bit each: set in the
+    // queue merge (either block path), read by playLive's let-go, so atomic (CodeRabbit on #730).
+    std::atomic<uint16_t> livePedal_{0};
+    uint8_t letGoNotes_[16][16] = {};
+    uint8_t liveNotes_[16][16] = {};  // the notes the live player holds now, a bit each (slot lock)
+    uint16_t letGoChans_ = 0;
     // MIDI devices' notes for the plug-in after them (DEV-12): two, so one is read while the next is written.
     MidiEvent devNotes_[2][kMaxEvents] = {};
     std::vector<ModLink> modLinks_;  // main thread
@@ -383,7 +406,6 @@ private:
     // playLive's own stream: an epoch no stream uses, so going between it and playback resets the plug-ins.
     static constexpr int32_t kLiveEpoch = INT32_MIN + 1;
     int32_t livePos_ = 0;
-    bool monitorBlock_ = false;  // the block being processed is playLive's: nothing is sent
     int64_t liveDeadline_ = 0;    // playLive's deadline for its block (slotsMutex_)
     // playLive's idle check (audio thread): a note still held after its last block, and how long it's been silent.
     static constexpr int kLiveQuietFrames = 24000;  // 0.5 s at 48 kHz

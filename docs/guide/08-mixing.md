@@ -625,8 +625,10 @@ Your choice is saved in the project, so everyone sees the same card.
 **Meters that move with the music.** While a plug-in runs in your Togeda app and
 its card is on screen:
 
-- Two thin bars at the card's right edge show the level going in and coming
-  out.
+- A thin bar between the cards shows the level there: before the first
+  plug-in what goes into it, between two what comes out of one and into the
+  next, and after the last what comes out of the chain. An instrument has no
+  bar before it, since notes go in.
 - A dot on a compressor's or gate's curve shows where the signal sits now. On
   a gate the dot turns green while the gate is open; the line marks its
   threshold.

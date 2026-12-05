@@ -30,6 +30,8 @@ mod monkey;
 /// The editor on a project, drawn offscreen.
 pub struct Shooter {
     cx: HeadlessAppContext,
+    /// The UI zoom it was opened at (1.5 = 150 %, app/zoom.rs): window points times it are screen points.
+    zoom: f32,
     win: AnyWindowHandle,
     shell: gpui::WindowHandle<super::shell::Shell>,
     /// The last `frame` step's cost, read by `expect:frame.*`.
@@ -39,6 +41,9 @@ pub struct Shooter {
     /// Values a `keep:` step noted, for `same:` and `changed:`.
     kept: std::collections::HashMap<String, String>,
     kept_song: Vec<String>,  // the song as `keep:song_sig` saw it (JSON lines), for what `same:song_sig` names
+    /// The feedback trace's count of events logged when this window opened (`Trace::logged`): `trace:` writes the ones
+    /// after it, all that's kept if the ring let go of the start.
+    trace_from: u64,
     /// `flicker:<step>`: every frame drawn while the step's work runs (a frame after each task, as the app draws on
     /// the next vsync while work goes on), as what each 24 pt tile of the window shows; None when not watching.
     watch: Option<Vec<std::collections::HashMap<u32, u64>>>,
@@ -57,12 +62,29 @@ const WATCH_FRAMES: usize = 40;
 /// A tile of the window, in points, for `flicker:`.
 const TILE: f32 = 24.0;
 
+/// How a comparison that didn't hold begins (after shots' "line N: "): every other step error begins with the step's
+/// own text, so no expect line, however it is written, can look like a check that failed (feedback-test.mjs and the
+/// monkey tell the two apart by it).
+pub(crate) const CHECK_FAILED: &str = "check failed: ";
+
+fn check_failed(check: &str, why: String) -> anyhow::Error {
+    anyhow::anyhow!("{CHECK_FAILED}expect:{check} — {why}")
+}
+
 impl Shooter {
     /// Opens `spec` (a project folder, a .togeda or `synthetic:TxC`) in a window of `w`x`h` points (shots are 2x).
     pub fn open(spec: &str, w: f32, h: f32) -> anyhow::Result<Self> { Self::open_as(spec, w, h, "gpui") }
 
     /// `open` with the window's person named `user` (whose edits and comments these are).
     pub fn open_as(spec: &str, w: f32, h: f32, user: &str) -> anyhow::Result<Self> {
+        // UI zoom (`TOGEDA_ZOOM`, else the kept one; app/zoom.rs).
+        super::zoom::load();
+        Self::open_zoomed(spec, w, h, user, super::zoom::zoom())
+    }
+
+    /// `open_as` at UI zoom `z` (1.5 = 150 %): the same pixels, fewer or more points, drawn at the larger scale, as the
+    /// Mac's window is (app/zoom.rs).
+    pub fn open_zoomed(spec: &str, w: f32, h: f32, user: &str, z: f32) -> anyhow::Result<Self> {
         let (data, opened, _, _) = load(spec)?;
         // Controls note where they are drawn, for steps by name (crate::targets).
         crate::targets::set_recording(true);
@@ -76,14 +98,19 @@ impl Shooter {
         let spec = spec.to_string();
         let text = gpui_platform::current_platform(true).text_system();
         let mut cx = HeadlessAppContext::with_platform(text, Arc::new(kit::icon::Assets), gpui_platform::current_headless_renderer);
-        let win = cx.open_window(size(px(w), px(h)), move |window, cx| {
+        let win = cx.open_window(size(px(w / z), px(h / z)), move |window, cx| {
             kit::init(cx);
             crate::info::Info::init(cx);
             commands::init(cx);
+            // Keys go into the feedback trace as a person's would (`trace:`).
+            super::trace_hooks::watch_keys(cx);
             proj_shell::make_project(proj_shell::ProjectIn { data, doc, shared }, window, cx)
         })?;
+        let trace_from = editor_core::trace::global().lock().map_or(0, |t| t.logged());
+        // The offscreen window's own scale, so its picture keeps the window's pixels (2x times the zoom).
+        if z != 1.0 { cx.simulate_window_scale_factor_change(win.into(), 2.0 * z); }
         cx.run_until_parked();
-        Ok(Self { cx, win: win.into(), shell: win, frame: Vec::new(), quiet: false, kept: Default::default(), kept_song: vec![], watch: None, pointer: (-1000.0, -1000.0), watch_ms: 0.0, watch_max: 0.0, step_ms: 0.0 })
+        Ok(Self { cx, zoom: z, win: win.into(), shell: win, frame: Vec::new(), quiet: false, kept: Default::default(), kept_song: vec![], trace_from, watch: None, pointer: (-1000.0, -1000.0), watch_ms: 0.0, watch_max: 0.0, step_ms: 0.0 })
     }
 
     /// Keystrokes as GPUI writes them, space-separated: "cmd-e", "tab", "cmd-shift-z".
@@ -531,7 +558,15 @@ impl Shooter {
             let k = img.width() as f32 / w;
             let [r, g, b, _] = img.get_pixel((x * k) as u32, (y * k) as u32).0;
             let got = format!("{r:02x}{g:02x}{b:02x}");
-            return if op == "=" && got == want.to_lowercase() { Ok(()) } else { anyhow::bail!("expect:{check} failed: the pixel is {got}") };
+            return if op == "=" && got == want.to_lowercase() { Ok(()) } else { Err(check_failed(check, format!("the pixel is {got}"))) };
+        }
+        // What a named control measures on the screen, at the UI zoom (app/zoom.rs): `w@Bass volume`, `h@…` in screen
+        // points, `dy@a..b` how far below a b is; `overlaps` the controls drawn over each other (neither holding the other); `fits@Bass volume=yes` its
+        // words inside it, none cut or reaching its sides.
+        if let Some(got) = self.measure(key)? {
+            let num = |s: &str| s.parse::<f64>().map_err(|_| anyhow::anyhow!("expect:{check}: {s:?} is not a number"));
+            let ok = match op { "=" => got == want, "~" => got.contains(want), "<" => num(&got)? < num(want)?, _ => num(&got)? > num(want)? };
+            return if ok { Ok(()) } else { Err(check_failed(check, format!("{key} is {got:?}"))) };
         }
         let state = self.state_with(key == "looks")?;
         let got = state.iter().find(|(k, _)| *k == key).map(|(_, v)| v.clone())
@@ -543,7 +578,60 @@ impl Shooter {
             "<" => num(&got)? < num(want)?,
             _ => num(&got)? > num(want)?,
         };
-        if ok { Ok(()) } else { anyhow::bail!("expect:{check} failed: {key} is {got:?}") }
+        if ok { Ok(()) } else { Err(check_failed(check, format!("{key} is {got:?}"))) }
+    }
+
+    /// `expect:`'s measuring keys (`w@name`, `h@name`, `dy@a..b`, `overlaps`, `fits@name`); None for any other key.
+    fn measure(&mut self, key: &str) -> anyhow::Result<Option<String>> {
+        let control = |t: &crate::targets::Target| matches!(t.kind, "control" | "button" | "switch" | "slider" | "meter") && t.w > 0.5 && t.h > 0.5;
+        if key == "overlaps" {
+            let all: Vec<_> = self.targets()?.into_iter().filter(control).collect();
+            let holds = |a: &crate::targets::Target, b: &crate::targets::Target| a.x <= b.x + 0.5 && a.y <= b.y + 0.5 && a.x + a.w >= b.x + b.w - 0.5 && a.y + a.h >= b.y + b.h - 0.5;
+            let mut over = Vec::new();
+            for (i, a) in all.iter().enumerate() {
+                for b in &all[i + 1..] {
+                    let (ox, oy) = ((a.x + a.w).min(b.x + b.w) - a.x.max(b.x), (a.y + a.h).min(b.y + b.h) - a.y.max(b.y));
+                    if ox > 0.5 && oy > 0.5 && !holds(a, b) && !holds(b, a) { over.push(format!("{} / {}", a.name, b.name)); }
+                }
+            }
+            return Ok(Some(if over.is_empty() { "0".into() } else { format!("{} ({})", over.len(), over.join(", ")) }));
+        }
+        let Some((what, name)) = key.split_once('@') else { return Ok(None) };
+        if !matches!(what, "w" | "h" | "dy" | "fits") { return Ok(None); }
+        let all = self.targets()?;
+        let (vw, vh) = self.cx.update_window(self.win, |_, window, _| { let v = window.viewport_size(); (f32::from(v.width), f32::from(v.height)) })?;
+        // `dy@track:Bass..track:Keys`: how far down the second is from the first (a track header's height).
+        if what == "dy" {
+            let (a, b) = name.split_once("..").ok_or_else(|| anyhow::anyhow!("dy@first..second"))?;
+            let a = crate::targets::find(&all, a, vw, vh).map_err(|e| anyhow::anyhow!(e))?.y;
+            let b = crate::targets::find(&all, b, vw, vh).map_err(|e| anyhow::anyhow!(e))?.y;
+            return Ok(Some(format!("{:.1}", (b - a) * self.zoom)));
+        }
+        let t = crate::targets::find(&all, name, vw, vh).map_err(|e| anyhow::anyhow!(e))?.clone();
+        match what {
+            "w" => Ok(Some(format!("{:.1}", t.w * self.zoom))),
+            "h" => Ok(Some(format!("{:.1}", t.h * self.zoom))),
+            _ => {
+                // The box's own color is its most common one; its words are what differs from it. They fit when none
+                // reach the box's two outer pixel columns on each side (cut words and words running out both do).
+                let img = self.shot()?;
+                let k = img.width() as f32 / vw;
+                let (x0, y0) = ((t.x * k).ceil() as u32, (t.y * k).ceil() as u32);
+                let (x1, y1) = (((t.x + t.w) * k).floor() as u32, ((t.y + t.h) * k).floor() as u32);
+                let mut counts = std::collections::HashMap::<[u8; 3], u32>::new();
+                for y in y0..y1 { for x in x0..x1 { let p = img.get_pixel(x, y).0; *counts.entry([p[0], p[1], p[2]]).or_default() += 1; } }
+                let bg = counts.into_iter().max_by_key(|c| c.1).map(|c| c.0).unwrap_or([0; 3]);
+                let ink = |x: u32, y: u32| { let p = img.get_pixel(x, y).0; (0..3).map(|i| (p[i] as i32 - bg[i] as i32).abs()).sum::<i32>() > 90 };
+                // Rows clear of the rounded corners.
+                let r = (3.0 * k).ceil() as u32;
+                let cols: Vec<u32> = (x0..x1).filter(|&x| (y0 + r..y1.saturating_sub(r)).any(|y| ink(x, y))).collect();
+                Ok(Some(match (cols.first(), cols.last()) {
+                    (None, _) | (_, None) => "empty".into(),
+                    (Some(&a), Some(&b)) if a < x0 + 2 || b + 2 >= x1 => format!("no: its words span {}..{} of {}..{} px", a, b, x0, x1),
+                    _ => "yes".into(),
+                }))
+            }
+        }
     }
 
     /// `shot` saved as a PNG.
@@ -725,7 +813,19 @@ impl Shooter {
             }
             "expect" => self.expect(v)?,
             "pick" => self.pick(v)?,
-            _ => anyhow::bail!("step {step}: kinds are key, do, targets, click, right, shift, cmd, alt, dbl, drag, hold, up, move, scroll, type, wait, settle, reopen, update, shot, expect, keep, same, changed, pick (and state, frame)"),
+            // The feedback trace since the window opened, as Send Feedback's lines say it (names kept): <out>/<name>.txt.
+            "trace" => {
+                anyhow::ensure!(!v.is_empty() && !v.contains(['/', '\\']) && v != "." && v != "..", "trace:{v}: use a plain name");
+                self.cx.run_until_parked();
+                let lines = {
+                    let t = editor_core::trace::global().lock().map_err(|_| anyhow::anyhow!("trace: the trace is locked"))?;
+                    let evs = t.events_since(self.trace_from);
+                    editor_core::trace::compact(evs, &editor_core::trace::flags_of(evs), usize::MAX, editor_core::trace::tz_minutes(), &|s: &str| s.to_string())
+                };
+                std::fs::create_dir_all(out)?;
+                std::fs::write(out.join(format!("{v}.txt")), lines.join("\n") + "\n")?;
+            }
+            _ => anyhow::bail!("step {step}: kinds are key, do, targets, click, right, shift, cmd, alt, dbl, drag, hold, up, move, scroll, type, wait, settle, reopen, update, shot, expect, keep, same, changed, pick, trace (and state, frame)"),
         }
         Ok(false)
     }
@@ -814,16 +914,18 @@ pub fn shots() -> anyhow::Result<()> {
 }
 
 /// A saved script: its project, window size and steps.
-struct Script { spec: String, w: f32, h: f32, steps: Vec<(usize, String)> }
+struct Script { spec: String, w: f32, h: f32, zoom: f32, steps: Vec<(usize, String)> }
 
 /// Reads a `.test` file: `open:` and `size:` lines, then one step a line. A line starting `#` is a comment, and so is
 /// the rest of a line after two spaces and `#` (one space keeps it: `open: Demo #1`).
 fn read_script(text: &str) -> anyhow::Result<Script> {
-    let mut sc = Script { spec: "synthetic:20x10".into(), w: 1440.0, h: 900.0, steps: Vec::new() };
+    let mut sc = Script { spec: "synthetic:20x10".into(), w: 1440.0, h: 900.0, zoom: 1.0, steps: Vec::new() };
     for (i, line) in text.lines().enumerate() {
         let line = line.split("  #").next().unwrap_or("").trim();
         if line.is_empty() || line.starts_with('#') { continue; }
         if let Some(v) = line.strip_prefix("open:") { sc.spec = v.trim().to_string(); continue; }
+        // `zoom: 150`: the editor at that UI zoom (Settings › General › Zoom, app/zoom.rs), `size:` still screen points.
+        if let Some(v) = line.strip_prefix("zoom:") { sc.zoom = v.trim().trim_end_matches('%').trim().parse::<f32>()? / 100.0; continue; }
         if let Some(v) = line.strip_prefix("size:") {
             let (a, b) = v.trim().split_once('x').ok_or_else(|| anyhow::anyhow!("line {}: size: WxH", i + 1))?;
             (sc.w, sc.h) = (a.parse()?, b.parse()?);
@@ -893,7 +995,7 @@ fn name_script(f: &str) -> anyhow::Result<()> {
     let sc = read_script(&text)?;
     let spec = match path.parent().map(|d| d.join(&sc.spec)) { Some(p) if p.exists() => p.to_string_lossy().into_owned(), _ => sc.spec.clone() };
     let out = path.with_extension("shots");
-    let mut s = Shooter::open(&spec, sc.w, sc.h)?;
+    let mut s = Shooter::open_zoomed(&spec, sc.w, sc.h, "gpui", sc.zoom)?; // a script's `zoom:` holds here too
     s.quiet = true;
     let mut lines: Vec<String> = text.lines().map(String::from).collect();
     for (line, st) in &sc.steps {
@@ -938,7 +1040,7 @@ fn run_tests(files: &[String]) -> anyhow::Result<()> {
             // A project named relative to the script is found from the script's folder.
             let spec = match path.parent().map(|d| d.join(&sc.spec)) { Some(p) if p.exists() => p.to_string_lossy().into_owned(), _ => sc.spec.clone() };
             let out = path.with_extension("shots");
-            let mut s = Shooter::open(&spec, sc.w, sc.h)?;
+            let mut s = Shooter::open_zoomed(&spec, sc.w, sc.h, "gpui", sc.zoom)?;
             s.quiet = true;
             for (line, st) in &sc.steps {
                 s.step(st, &out).map_err(|e| anyhow::anyhow!("line {line}: {e}"))?;

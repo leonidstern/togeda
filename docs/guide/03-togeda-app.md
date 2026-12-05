@@ -336,6 +336,22 @@ a browser.
 **Togeda's toolbar is the title bar.** The window's three buttons sit at its
 left. Drag its empty space to move the window, and double-click it to zoom.
 
+**Values drag, as in Live.** Press a number in the toolbar and drag up or
+down: up is more, down is less, and Shift moves it in fine steps. The
+pointer hides while you drag and comes back where you pressed. The part
+under your press moves on its own: on Tempo, the whole BPM or its
+hundredths; on the time signature, the beats or the unit (1, 2, 4, 8, 16);
+on Position, Loop Start and Loop Length, the bar, beat or sixteenth.
+Position moves the playhead while stopped. A drag is one Undo step.
+Double-click a value to type it. The track headers' volume and pan boxes
+drag the same way, and Option-click resets them. The scroll wheel never
+changes a value.
+
+**Click a value to pick it.** A single click puts a ring on it. Then ↑ and
+↓ step it (Shift for a bigger step: 10 BPM, or a bar) until Esc, a click
+somewhere else, or another window taking the keys. A run of held arrows is
+one Undo step.
+
 The Mac's menu bar has Togeda's menus, with things where Pro Tools keeps
 them. It stays short: keys that move, select or zoom (nudge, the next hit,
 the next section, track heights and the like) have no line of their own, and
@@ -570,7 +586,7 @@ Togeda** (Mac) or **Exit** (Windows).
 **Set it up your way.** On a Mac, choose **Togeda › Settings…** (**Cmd+,**).
 One window, two tabs:
 
-- **General:** **Open at Login**, **Theme**, the version and **Check for Updates…**.
+- **General:** **Open at Login**, **Theme**, **Zoom**, the version and **Check for Updates…**.
 - **Plug-ins:** which formats the plug-in picker lists (AU, VST3, CLAP),
   **Keep plug-in windows in front** (on by default), and how many were found,
   with **Rescan**. A project still plays a plug-in in a format you hide.
@@ -595,6 +611,14 @@ To change the theme:
 2. Pick a theme in **Theme**. Every window changes at once.
 
 The theme is kept on this Mac. Pages in a browser keep the standard look.
+
+### Zoom
+
+**Bigger on a big screen, more on a small one.** **Zoom** in **General**
+draws the whole window bigger or smaller, from 50 % to 200 % in steps of 25,
+and stays sharp. It changes at once and is kept on this Mac. Zooming the
+timeline (**+** and **−**) is separate. Plug-in windows and the Mac's menus
+keep their own size.
 
 On Windows, choose **Settings…** in the window or the icon's panel. It has
 the same plug-in formats, plug-in windows, Places, and

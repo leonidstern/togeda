@@ -174,8 +174,24 @@ pub fn held_steps<E: gpui::InteractiveElement>(el: E, doc: Option<gpui::WeakEnti
 
 impl Doc {
     /// An arrow held on a knob or fader: its writes are one Undo step until `let_go` (see `held_steps`).
+    /// A number field that writes what it is dragged to into this project: a Submit a step, one Undo step a drag
+    /// (values drag as in Live, Leo 2026-12-05).
+    pub fn drag_writes(doc: &gpui::Entity<Doc>, t: &mut crate::kit::TextField) {
+        let d = doc.downgrade();
+        t.drag_submits = true;
+        t.on_hold = Some(std::rc::Rc::new({ let d = d.clone(); move |held, cx| { d.update(cx, |d, _| if held { d.hold_keys() } else { d.let_go() }).ok(); } }));
+        t.on_cancel = Some(std::rc::Rc::new(move |cx| { d.update(cx, |d, cx| { d.cancel_held(cx); }).ok(); }));
+    }
     pub fn hold_keys(&mut self) { if self.preview.is_none() && !self.read_only { self.edit.ed.hold(); } }
     pub fn let_go(&mut self) { self.edit.ed.release(); }
+    /// Esc mid-drag (or the window let go of): the drag's held step closes and, if it wrote anything, is undone, out
+    /// of Redo's reach. True when something was taken back.
+    pub fn cancel_held(&mut self, cx: &mut Context<Self>) -> bool {
+        if self.edit.ed.release_dropped().is_none() { return false; }
+        self.edit.dirty = true;
+        self.changed(cx);
+        true
+    }
     pub fn new(edit: EditDoc, user: String) -> Doc {
         let song = edit.song();
         let reads = editor_core::chat::Reads::load(&Self::reads_key(&edit));

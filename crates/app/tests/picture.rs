@@ -39,15 +39,22 @@ fn the_frame_follows_the_clock() {
     // Before the picture starts the first frame holds; its timecode is the file's start.
     let l = settle(&m, 3.0, false);
     assert_eq!((l.index, l.timecode.as_str()), (0, "01:00:00:00"));
-    // Playing through 2 s: every frame arrives exact by the time it is due, decoded off this thread.
-    let mut late = 0;
+    // Playing through 2 s: while a frame shows, the decoder fetches the next one on its own thread (nobody asks for it
+    // yet), so each frame is exact the moment it is due. Waited on that, not on the clock: a busy machine makes the
+    // decoder slower, never the order wrong.
+    let at = |i: i64| 20.0 + i as f64 * 0.04;
+    let index = |i: i64| m.info().index_at(at(i) - m.offset);
+    settle(&m, at(0), true);
     for i in 0..50 {
-        std::thread::sleep(Duration::from_millis(40));
-        if !m.at(20.0 + i as f64 * 0.04, true).exact {
-            late += 1;
+        let l = m.at(at(i), true);
+        assert!(l.exact && l.index == index(i), "frame {} wasn't ready when due", index(i));
+        let t0 = Instant::now();
+        while !m.cached().contains(&index(i + 1)) {
+            assert!(t0.elapsed() < Duration::from_secs(5), "frame {} never decoded ahead", index(i + 1));
+            std::thread::sleep(Duration::from_millis(1));
         }
     }
-    assert!(late <= 2, "{late} of 50 frames were late");
+    assert_eq!(index(50) - index(0), 50, "the walk covers 50 frames");
     let p = probe.lock().unwrap();
     assert!(p.threads.iter().all(|t| *t != std::thread::current().id()));
 }

@@ -90,7 +90,10 @@ pub(super) mod timeline_notes;
 pub(super) use timeline_notes::NotesOv;
 // The toolbar's Snap, grid, Nudge, typed displays and the navigation keys.
 #[path = "timeline_toolbar.rs"]
-mod timeline_toolbar;
+pub(super) mod timeline_toolbar;
+// Values dragged and stepped in the toolbar (Live's).
+#[path = "timeline_value_drag.rs"]
+pub(super) mod timeline_value_drag;
 // The overview above the ruler.
 #[path = "timeline_overview.rs"]
 mod timeline_overview;
@@ -695,6 +698,9 @@ impl Timeline {
         let song = doc.read(cx).song.clone();
         let m = self.mix.read(cx);
         let v0 = if pan { m.pan(&song, id) } else { m.volume(&song, id) };
+        // A knob drag whose let-go never came ends first (the pointer back); the pointer comes back to this press.
+        if self.knob.take().is_some() { crate::kit::value::scrub_pointer(false); }
+        crate::kit::value::mark_pointer();
         self.knob = Some(KnobDrag { id: id.to_string(), pan, v0, x0: x, y0: y, moved: false, types: press == crate::kit::ValuePress::Type });
     }
     fn knob_key(k: &KnobDrag) -> String { if k.pan { format!("pan:{}", k.id) } else { k.id.clone() } }
@@ -704,6 +710,7 @@ impl Timeline {
         // never opens the box, which took the keys and Cmd+Z after it (monkey 2026-12-04).
         if !k.moved && crate::mixer::values::knob_still(x - k.x0, y - k.y0) { return; }
         k.moved = true;
+        crate::kit::value::scrub_pointer_by(cx.entity_id().as_u64(), true);  // values drag as in Live: the pointer hides, back where it was after
         let k = k.clone();
         let v = crate::mixer::values::scrub(k.pan, k.v0, (k.y0 - y) as f64, fine);
         let key = Self::knob_key(&k);
@@ -717,6 +724,7 @@ impl Timeline {
     /// a single click does nothing.
     fn knob_up(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let (Some(k), Some(doc)) = (self.knob.take(), self.doc.clone()) else { return };
+        crate::kit::value::scrub_pointer(false);
         if !k.moved { if k.types { self.type_box(&k.id, k.pan, window, cx); } return; }
         let key = Self::knob_key(&k);
         let v = self.mix.read(cx).live.get(&key).copied();
@@ -798,7 +806,7 @@ impl Timeline {
             false
         }
     }
-    fn relocate(&mut self, beat: f64) {
+    pub(in crate::app) fn relocate(&mut self, beat: f64) {
         self.play_from = None; // a playhead moved by hand wins until the next click
         let was = self.view.playhead;
         self.stopped_at = beat;

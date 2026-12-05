@@ -406,6 +406,24 @@ private:
     // main thread: the chain thru_ points at, and ones it pointed at (with thruBlocks_ then), let go two blocks after
     std::vector<std::pair<std::shared_ptr<Chain>, uint64_t>> thruKept_;
     std::atomic<uint64_t> thruBlocks_{0};  // audio thread: blocks finished (after their last read of thru_)
+    // Chains no longer played live that still let go of what they held: stopped, the audio thread runs their live
+    // blocks (heard at their track's fader) until the let-go is sent and they go idle, then clears the slot. The audio
+    // thread is the slots' only writer (CodeRabbit on #730: two writers lost let-gos): setThru sends each chain it
+    // leaves through a one-producer ring, the audio thread lists every one at its next stopped block and empties a slot
+    // only when its chain isn't picked and is done. thruKept_ keeps a chain alive while the ring or a slot names it.
+    static constexpr int kGoing = 4;
+    std::atomic<Chain*> going_[kGoing] = {};
+    std::atomic<int> goingLink_[kGoing] = {};
+    struct GoingNote { Chain* chain = nullptr; int link = -1; };
+    static constexpr uint32_t kGoingRing = 32;
+    GoingNote goingRing_[kGoingRing] = {};
+    std::atomic<uint32_t> goingHead_{0}, goingTail_{0};  // written by setThru, by the audio thread
+    std::mutex thruMutex_;                               // setThru's callers one at a time (the ring's producer)
+    bool ringFullSaid_ = false;                          // setThru's: the full ring was logged
+public:
+    // Tests: let-go notes sent by setThru and not yet taken by the audio thread.
+    int letGoWaiting() const { return int(goingHead_.load(std::memory_order_acquire) - goingTail_.load(std::memory_order_acquire)); }
+private:
     // Per engine link, the links whose lanes take its processed audio (returns, tracks it plays into, Main), from
     // the song (publish); a short lead must leave them room.
     std::atomic<uint64_t> below_[daw::kBridgeLinks] = {};

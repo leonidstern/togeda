@@ -9,6 +9,7 @@
 //! Tab swaps the timeline for the Session View (clip launcher and mixer: session_view/, mixer/); this person's solo and
 //! launches (`Mix`) go into every snapshot sent.
 //! Usage: gpui-timeline [project folder | file.togeda | synthetic:TxC] [--app-data DIR] [--no-app]
+pub mod zoom;
 #[cfg(feature = "native")]
 mod native;
 #[cfg(feature = "native")]
@@ -65,7 +66,7 @@ use gpui::{
     App, Bounds, Context, Entity, FocusHandle, KeyDownEvent, Subscription, MouseButton, MouseDownEvent, MouseMoveEvent,
     MouseUpEvent, ScrollDelta, ScrollEvent, Window, WindowBounds, WindowOptions, canvas, div, point, prelude::*, px, size,
 };
-use gpui_platform::application;
+use crate::app::zoom::application;
 use crate::commands;
 use crate::edit::{self, DragSpec, EditDoc, Hit, Plan, Zone};
 use crate::picture::PictureEvent;

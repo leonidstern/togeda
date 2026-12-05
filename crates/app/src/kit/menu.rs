@@ -399,7 +399,9 @@ pub fn pop(items: Vec<MenuItem>, at: Point<Pixels>, window: &mut Window, cx: &mu
 pub fn pop_wide(items: Vec<MenuItem>, at: Point<Pixels>, min_w: f32, window: &mut Window, cx: &mut App, after: impl FnOnce(&mut Window, &mut App) + 'static) {
     let Some(hook) = cx.try_global::<NativePopup>().map(|h| h.0.clone()) else { return };
     let items = tidy(items);
-    let mut spec = if min_w > 0. { format!("W\t{}\n", min_w.round()) } else { String::new() };
+    // The Mac's menu is in the window's real points: the editor's times the UI zoom (app/zoom.rs).
+    let z = crate::app::zoom::zoom();
+    let mut spec = if min_w > 0. { format!("W\t{}\n", (min_w * z).round()) } else { String::new() };
     let mut acts = Vec::new();
     let rows: Vec<String> = items.iter().filter_map(|it| match it {
         MenuItem::Item { label, .. } | MenuItem::Sub { label, .. } => Some(label.to_string()),
@@ -409,7 +411,7 @@ pub fn pop_wide(items: Vec<MenuItem>, at: Point<Pixels>, min_w: f32, window: &mu
     // The system's menu fits itself: the trace says only where it was asked for and its rows.
     let on = editor_core::trace::pointer().filter(|p| editor_core::trace::now_ms() - p.at < 1500).map(|p| p.on).unwrap_or_default();
     let (tx, rx) = tokio::sync::oneshot::channel();
-    if !hook(&spec, f32::from(at.x) as f64, f32::from(at.y) as f64, Box::new(move |p| { let _ = tx.send(p); })) { return; }
+    if !hook(&spec, (f32::from(at.x) * z) as f64, (f32::from(at.y) * z) as f64, Box::new(move |p| { let _ = tx.send(p); })) { return; }
     editor_core::trace::popup(&editor_core::trace::Popup { role: "menu".into(), at: Some(f32::from(at.y).round() as i64), rows: rows.len(), on, items: rows, ..Default::default() });
     let handle = window.window_handle();
     // The menu answers from AppKit's run loop, outside any GPUI update: the pick runs in a task of its own.
