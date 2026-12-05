@@ -178,14 +178,15 @@ impl Nav {
     }
 }
 
-/// Row `i` by its words and which of the rows with those words it is (0: the first).
+/// Row `i` by its words and which of the rows with those words it is (0: the first). Greyed rows don't count: a greyed
+/// Comp row can't take a lane named Comp's place (CodeRabbit on PR 733).
 fn row_key(rows: &[(usize, SharedString, bool)], i: usize) -> Option<(SharedString, usize)> {
-    let label = &rows.iter().find(|r| r.0 == i)?.1;
-    Some((label.clone(), rows.iter().filter(|r| r.0 < i && &r.1 == label).count()))
+    let label = &rows.iter().find(|r| r.0 == i && !r.2)?.1;
+    Some((label.clone(), rows.iter().filter(|r| r.0 < i && !r.2 && &r.1 == label).count()))
 }
-/// The row a `row_key` names in `rows` now.
+/// The row a `row_key` names in `rows` now; None when it's gone (nothing lit, so Return runs nothing).
 fn row_at(rows: &[(usize, SharedString, bool)], key: &(SharedString, usize)) -> Option<usize> {
-    rows.iter().filter(|r| r.1 == key.0).nth(key.1).map(|r| r.0)
+    rows.iter().filter(|r| !r.2 && r.1 == key.0).nth(key.1).map(|r| r.0)
 }
 
 /// The row `typed` names: the first one that can run whose words start with it (any case), else None.

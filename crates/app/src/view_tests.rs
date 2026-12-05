@@ -951,3 +951,33 @@ fn a_rebuilt_drop_down_keeps_the_second_of_two_same_named_rows(cx: &mut TestAppC
     cx.run_until_parked();
     assert_eq!(view.read_with(cx, |v, _| v.picked.clone()).as_deref(), Some("Vox #1"), "Return runs the second Vox");
 }
+
+/// CodeRabbit on PR 733: a lane named Comp lit, then the greyed Comp row comes ahead: Return still runs the lane.
+#[gpui::test]
+fn a_greyed_row_of_the_same_name_doesnt_take_the_lit_rows_place(cx: &mut TestAppContext) {
+    cx.update(|cx| { crate::kit::init(cx); crate::commands::init(cx); });
+    let (view, cx) = cx.add_window_view(|_, _| Rebuilt { ahead: false, picked: None, names: ["Comp", "Take 2", "Take 3"] });
+    cx.run_until_parked();
+    cx.simulate_keystrokes("down"); // the lane named Comp
+    cx.run_until_parked();
+    view.update(cx, |v, cx| { v.ahead = true; cx.notify(); });
+    cx.run_until_parked();
+    cx.simulate_keystrokes("enter");
+    cx.run_until_parked();
+    assert_eq!(view.read_with(cx, |v, _| v.picked.clone()).as_deref(), Some("Comp #0"), "Return runs the lane");
+}
+
+/// CodeRabbit on PR 733: the lit row gone after a rebuild: nothing lights, and Return runs no other row.
+#[gpui::test]
+fn a_lit_row_gone_on_a_rebuild_leaves_nothing_lit(cx: &mut TestAppContext) {
+    cx.update(|cx| { crate::kit::init(cx); crate::commands::init(cx); });
+    let (view, cx) = cx.add_window_view(|_, _| Rebuilt { ahead: false, picked: None, names: ["Take 1", "Take 2", "Take 3"] });
+    cx.run_until_parked();
+    cx.simulate_keystrokes("down down");
+    cx.run_until_parked();
+    view.update(cx, |v, cx| { v.names = ["Take 1", "Take 4", "Take 3"]; cx.notify(); });
+    cx.run_until_parked();
+    cx.simulate_keystrokes("enter");
+    cx.run_until_parked();
+    assert_eq!(view.read_with(cx, |v, _| v.picked.clone()), None, "Return runs nothing");
+}
