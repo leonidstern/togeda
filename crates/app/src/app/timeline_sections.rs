@@ -127,9 +127,13 @@ impl Timeline {
             cx.notify();
         }));
         let x = (self.view.lanes_x() + ((m.tick / PPQ - self.view.x_beats) * self.view.ppb) as f32).max(self.view.lanes_x());
+        // Over the name only, where its words are: the pill's number stays, the words don't move, at the pill's height
+        // (inputs audit 14a, Leo 2026-12-05: the number went, the name moved left and the box ran far past the section).
+        let pill = self.pills.borrow().iter().find(|(k, _)| k == id).map(|(_, p)| p.clone());
+        let (fx, fw) = match pill { Some(p) => { let (x, w) = section_field(&p); (x - self.area.get().0, w) } /* pills are in window points */ None => (x + 4.0, crate::kit::theme::W_HEADER) };
         let h = gpui::Focusable::focus_handle(f.read(cx), cx);
         window.focus(&h, cx);
-        self.naming = Some(Naming { x: x + 4.0, y: 2.0, w: crate::kit::theme::W_HEADER, field: f });
+        self.naming = Some(Naming { x: fx, y: 2.0, w: fw, field: f });
         cx.notify();
     }
     /// The name field, placed over the section strip (window coordinates from the timeline's area).
@@ -241,4 +245,29 @@ impl Timeline {
             MenuItem::new("Delete Section and Its Time", act(Box::new(move |t, _, cx| t.delete_section_time(&i7, cx)))),
         ]
     }
+}
+
+
+/// A section name's field over its pill (x and width in the timeline's area): from where the name's words start, less
+/// the field's edge and inset so they stay put, as wide as the rest of the pill with room to type (14a).
+pub(super) fn section_field(p: &Pill) -> (f32, f32) {
+    let inset = crate::kit::theme::SPACE_INLINE + 1.0;
+    let name_x = p.x + 7.0 + p.lock_w + p.num_w;
+    let x = name_x - inset;
+    (x, (p.x + 1.0 + p.w - x).max(crate::kit::theme::W_HEADER / 2.0))
+}
+
+#[cfg(test)]
+mod section_field_tests {
+    /// 14a: the field starts where the name's words start (less its edge and inset), after the number, never over it.
+    #[test]
+    fn the_section_field_opens_over_the_name_only() {
+        let p = sections::Pill { x: 100.0, w: 60.0, num: "2".into(), name: "Verse".into(), lock: false, lock_w: 0.0, num_w: 9.0 };
+        let (x, w) = super::section_field(&p);
+        let inset = crate::kit::theme::SPACE_INLINE + 1.0;
+        assert_eq!(x + inset, 100.0 + 7.0 + 9.0, "the words stay where the pill drew them");
+        assert!(x > 100.0 + 7.0, "the number stays visible");
+        assert!(w >= 161.0 - x, "reaches the pill's end at least");
+    }
+    use editor_core::sections;
 }

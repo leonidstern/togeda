@@ -222,8 +222,8 @@ signature changes along.
   clips there. With a picture track, it asks for a timecode. See
   [Spot](04-picture.md#spot). The menu also has **Move Clip Start to
   Playhead** and **Move Clip End to Playhead**.
-- **Rename**: **Option+Shift+N** opens the name right on the clip's name bar,
-  in its own size. Type and press **Return**, or **Esc** to leave it. You can
+- **Rename**: double-click the clip's name bar, or press **Option+Shift+N**:
+  the name opens right on the bar, in its own size. Type and press **Return**, or **Esc** to leave it. You can
   also click the name in Clip View.
 - **Loop**: drag the **loop corner** (the circular arrow at the right end of
   the name bar) to the right. The clip repeats end to end up to where you let
@@ -600,7 +600,8 @@ track. A MIDI track's header says **MIDI**.
   opens for typing. Type a
   name and press **Return**, or just press **Return** to keep "Audio N". A
   line in the track's color runs down the left of each header. Drag a header
-  to reorder. Right-click a header to rename, color or delete the track.
+  to reorder. Double-click a track's name to rename it there, or right-click
+  a header to rename, color or delete the track.
   Click a header to select its track, **Shift**-click another to select every
   track between them, and **Cmd**-click to add or remove one.
   Dropping files on an empty "Audio N" track names it after the first file,

@@ -605,6 +605,7 @@ pub fn paint_all(data: &Data, v: View, ov: &Overlay, bounds: Bounds<Pixels>, win
                 auto, drop: ov.ins_drop.as_ref().filter(|(k, _)| k == &t.id).map(|(_, p)| *p), takes_open: rows.lanes_of(i) > 0,
                 group_open: !tracks.get(i + 1).is_some_and(|m| m.parents.contains(&t.id) && rows.hidden(i + 1)),
                 chat: ov.chats.get(&t.id).copied().unwrap_or((0, false)), map: ov.map.as_deref(),
+                picked: ov.box_picked.as_ref().filter(|(k, _)| k == &t.id).map(|(_, p)| *p),
             };
             let painted = draw_header::paint_track(window, cx, t, &hin, ox, y, th(i));
             head_lines.push(y + th(i)); // D1, drawn after the drop area
@@ -667,6 +668,7 @@ pub fn paint_all(data: &Data, v: View, ov: &Overlay, bounds: Bounds<Pixels>, win
                     inserts: ov.inserts.get(&t.id).unwrap_or(&none), tail: &none, auto: None,
                     drop: ov.ins_drop.as_ref().filter(|(key, _)| key == &t.id).map(|(_, p)| *p), takes_open: false, group_open: true,
                     chat: (0, false), map: ov.map.as_deref(),
+                    picked: ov.box_picked.as_ref().filter(|(key, _)| key == &t.id).map(|(_, p)| *p),
                 };
                 let painted = draw_header::paint_track(window, cx, t, &hin, ox, y, rh);
                 data.painted.lock().unwrap().insert(t.id.clone(), painted);
@@ -685,6 +687,7 @@ pub fn paint_all(data: &Data, v: View, ov: &Overlay, bounds: Bounds<Pixels>, win
             head: &head, vol: ov.mix.get(crate::mixer::MAIN_ID).map_or(0.0, |m| m.0), pan: 0.0, meter: ov.main_meter,
             inserts: ov.inserts.get(crate::mixer::MAIN_ID).unwrap_or(&none), tail: &none, auto,
             drop: ov.ins_drop.as_ref().filter(|(k, _)| k == crate::mixer::MAIN_ID).map(|(_, p)| *p), takes_open: false, group_open: true, chat: (0, false), map: ov.map.as_deref(),
+            picked: ov.box_picked.as_ref().filter(|(k, _)| k == crate::mixer::MAIN_ID).map(|(_, p)| *p),
         };
         let painted = draw_header::paint_main(window, cx, &hin, ov.checks, ov.cue_mode, ov.loud, ox, y, main_h);
         data.painted.lock().unwrap().insert(crate::mixer::MAIN_ID.to_string(), painted);

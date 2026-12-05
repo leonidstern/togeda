@@ -413,7 +413,10 @@ impl Timeline {
         let song = doc.read(cx).song.clone();
         let m = self.mix.read(cx);
         let now = if pan { mixer::values::fmt_pan(m.pan(&song, id)) } else { mixer::values::fmt_vol(m.volume(&song, id)) };
-        let f = cx.new(|cx| { let mut f = TextField::new(if pan { "Pan" } else { "Volume" }, cx); f.digits = true; f.set_text(now, cx); f.select_whole(cx); f });
+        // In the box's own rect, its words centered as the box shows them (inputs audit 11a, Leo 2026-12-05: it grew
+        // 4 pt each side and taller, and 0.0 jumped to the left).
+        let r = if pan { header::PAN } else { header::VOL };
+        let f = cx.new(|cx| { let mut f = TextField::new(if pan { "Pan" } else { "Volume" }, cx); f.inline(crate::kit::theme::T_XS, r.3); f.center = true; f.digits = true; f.set_text(now, cx); f.select_whole(cx); f });
         let key = id.to_string();
         self._subs.push(cx.subscribe(&f, move |this: &mut Self, _, ev: &FieldEvent, cx| {
             match ev {
@@ -435,6 +438,54 @@ impl Timeline {
         self.box_typing = Some(BoxTyping { track: id.to_string(), pan, field: f });
         cx.notify();
     }
+    /// A single click on a volume or pan box picks it: the ring shows and ↑/↓ step it (Shift bigger) until Esc, a
+    /// click elsewhere or the focus going, as the toolbar's tempo and the Clip View's Gain (inputs audit 13a, Leo
+    /// 2026-12-05: a click picked nothing and ↑ moved the track selection instead).
+    pub(super) fn box_pick(&mut self, id: &str, pan: bool, window: &mut Window, cx: &mut Context<Self>) {
+        let h = match self.box_pick_focus.clone() {
+            Some(h) => h,
+            None => {
+                let h = cx.focus_handle();
+                self._subs.push(cx.on_blur(&h, window, |this, _, cx| { this.box_picked = None; cx.notify(); }));
+                self.box_pick_focus = Some(h.clone());
+                h
+            }
+        };
+        self.box_picked = Some((id.to_string(), pan));
+        window.focus(&h, cx);
+        cx.notify();
+    }
+    /// ↑/↓ on the picked box: `n` steps (volume 0.1 dB, Shift 1 dB; pan 1, Shift 10).
+    pub(super) fn box_pick_step(&mut self, n: i64, shift: bool, cx: &mut Context<Self>) {
+        let (Some((id, pan)), Some(doc)) = (self.box_picked.clone(), self.doc.clone()) else { return };
+        let song = doc.read(cx).song.clone();
+        let m = self.mix.read(cx);
+        let now = if pan { m.pan(&song, &id) } else { m.volume(&song, &id) };
+        let next = box_stepped(now, pan, n, shift);
+        if next == now { return; }
+        if pan { mixer::write_pan(&doc, &id, next, cx) } else { mixer::write_volume(&doc, &id, next, cx) }
+        cx.notify();
+    }
+    /// Esc on the picked box: the arrows go back to the timeline.
+    pub(super) fn box_pick_done(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.box_picked = None;
+        let h = self.focus.clone();
+        window.focus(&h, cx);
+        cx.notify();
+    }
+    /// The picked box's keys: a still element holding its focus, in the "ValuePick" context the toolbar's use.
+    pub(super) fn box_pick_element(&self, cx: &mut Context<Self>) -> Option<gpui::AnyElement> {
+        use crate::kit::value::{PickDone, PickDown, PickDownBig, PickUp, PickUpBig};
+        let h = self.box_pick_focus.clone()?;
+        self.box_picked.as_ref()?;
+        let d = gpui::div().id("box-pick").absolute().size_0().track_focus(&h).key_context("ValuePick")
+            .on_action(cx.listener(|this, _: &PickUp, _, cx| this.box_pick_step(1, false, cx)))
+            .on_action(cx.listener(|this, _: &PickDown, _, cx| this.box_pick_step(-1, false, cx)))
+            .on_action(cx.listener(|this, _: &PickUpBig, _, cx| this.box_pick_step(1, true, cx)))
+            .on_action(cx.listener(|this, _: &PickDownBig, _, cx| this.box_pick_step(-1, true, cx)))
+            .on_action(cx.listener(|this, _: &PickDone, window, cx| this.box_pick_done(window, cx)));
+        Some(crate::panels::state::held_steps(d, self.doc.as_ref().map(|d| d.downgrade())).into_any_element())
+    }
     /// The typed box's field over its box (None when its row scrolled out of view).
     pub(super) fn box_typing_element(&self, _cx: &mut Context<Self>) -> Option<gpui::AnyElement> {
         let b = self.box_typing.as_ref()?;
@@ -445,8 +496,30 @@ impl Timeline {
         if top < self.view.top() || top > self.area.get().3 { return None; }
         let (ox, oy, _, _) = self.area.get();
         let r = if b.pan { header::PAN } else { header::VOL };
-        Some(gpui::deferred(gpui::anchored().position(gpui::point(px(ox + r.0 - 4.0), px(oy + top + r.1 - 3.0))).child(
-            gpui::div().occlude().w(px(r.2 + 8.0)).child(b.field.clone()),
+        Some(gpui::deferred(gpui::anchored().position(gpui::point(px(ox + r.0), px(oy + top + r.1))).child(
+            gpui::div().occlude().w(px(r.2)).child(b.field.clone()),
         )).with_priority(crate::kit::theme::Z_POP).into_any_element())
+    }
+}
+
+/// A picked box's value `n` steps on: volume by 0.1 dB (Shift 1 dB) in the fader's range, pan by 1 (Shift 10) of 50
+/// each side (13a).
+pub(super) fn box_stepped(v: f64, pan: bool, n: i64, shift: bool) -> f64 {
+    use editor_core::mixer::values::{VOL_MAX, VOL_MIN};
+    if pan { let step = if shift { 0.2 } else { 0.02 }; ((v + step * n as f64) * 50.0).round().clamp(-50.0, 50.0) / 50.0 }
+    else { let step = if shift { 1.0 } else { 0.1 }; (((v + step * n as f64) * 10.0).round() / 10.0).clamp(VOL_MIN, VOL_MAX) }
+}
+
+#[cfg(test)]
+mod box_pick_tests {
+    /// 13a: ↑/↓ step a picked volume by 0.1 dB (Shift 1 dB) and a pan by one of 50 (Shift 10), within their ranges.
+    #[test]
+    fn a_picked_box_steps() {
+        use super::box_stepped;
+        assert_eq!(box_stepped(0.0, false, 1, false), 0.1);
+        assert_eq!(box_stepped(-6.0, false, -1, true), -7.0);
+        assert_eq!(box_stepped(0.0, true, 1, false), 0.02);
+        assert_eq!(box_stepped(0.0, true, -1, true), -0.2);
+        assert_eq!(box_stepped(1.0, true, 1, true), 1.0, "pan stops at R50");
     }
 }

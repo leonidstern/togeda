@@ -280,6 +280,12 @@ follow, add one line here in the same PR.
   design/tokens.json is `oklch(L% C H)` (design/oklch.mjs makes the same hexes for theme.css/theme.rs); the Mac app's
   windows are Display P3 (`theme::p3_window`), colors converted exactly, picture frames in P3; only Level, Danger and
   Fade lime are wide (`{oklch, p3}`). Not taken: warning/accent in P3 (4), track colors in P3 (5), rounded OKLCH (6).
+- Inputs audit (Leo 2026-12-05, do recs on the inputs audit, 10a–19a): an open value field covers the whole value at
+  its box's size, words centered as shown (kit TextField `center`, toolbar `open_at`); fields typed in place have one
+  solid fill-3 and no veil while typed in; a header volume/pan box picks on a single click (↑/↓ step, Esc); a section
+  name opens over the name only; a clip's name bar renames on a double-click; the Chat hint is `kit::field::hint`; a
+  refused toolbar value keeps its box open (red edge, reason in the info bar via `info::refused`); every kit control is
+  a Tab stop while a sheet is open; Tab commits a typed number field.
 - States audit (Leo 2026-12-05, "do recs" on the states audit, picks 1a 2a 3a 4a 5a 6a 6b 7a 8a 9a): painted boxes
   (headers, strips, knobs, faders, roll keys) hover and hold through kit/hot.rs; a selected clip deepens on a light theme;
   a ghost is its clip's color at half with a 1 px accent outline; Session View's selected head and empty-slot hover show;

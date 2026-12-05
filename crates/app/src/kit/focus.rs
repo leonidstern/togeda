@@ -63,8 +63,8 @@ pub fn handle(id: &ElementId, window: &mut Window, cx: &mut App) -> FocusHandle 
 /// focused from the keyboard, Space and Return run `press`. A mouse press doesn't take the focus.
 pub fn control(el: Stateful<Div>, h: &FocusHandle, window: &Window, cx: &App, press: Option<std::rc::Rc<dyn Fn(&mut Window, &mut App)>>) -> Stateful<Div> {
     let id = wid(window);
-    STATE.with(|s| s.borrow_mut().entry(id).or_default().drawn.push(h.clone()));
-    tabbing(el.track_focus(&h.clone().tab_stop(full_keyboard(cx))))
+    let sheet = STATE.with(|s| { let mut s = s.borrow_mut(); let w = s.entry(id).or_default(); w.drawn.push(h.clone()); w.trap.is_some() });
+    tabbing(el.track_focus(&h.clone().tab_stop(stops(full_keyboard(cx), sheet))))
         .key_context("Control")
         .focus_visible(|s| s.shadow(ring()))
         // Registered after GPUI's own focus-on-press listener, so it runs first (bubble runs last to first): the
@@ -72,6 +72,11 @@ pub fn control(el: Stateful<Div>, h: &FocusHandle, window: &Window, cx: &App, pr
         .on_mouse_down(MouseButton::Left, |_, w, _| w.prevent_default())
         .when_some(press, |d, f| d.on_action(move |_: &Press, w, cx| f(w, cx)))
 }
+
+/// Whether a kit control is a Tab stop: with Keyboard Navigation on, and always while a sheet is open, so Tab walks
+/// every control of the sheet in reading order (inputs audit 18a, Leo 2026-12-05: in Export, Tab reached only File
+/// name). Controls behind the sheet stay out of reach (`next_inside`).
+pub fn stops(full_keyboard: bool, sheet_open: bool) -> bool { full_keyboard || sheet_open }
 
 /// What the keyboard needs of one window: each window keeps its own, so a sheet or a Return in one project's window
 /// never reaches another's.
@@ -177,3 +182,14 @@ pub fn press_default(window: &mut Window, cx: &mut App) -> bool {
 }
 /// This window's sheet closed: Return presses nothing until the next one draws its button.
 pub fn clear_default(window: &Window) { set_default(window, None); }
+
+#[cfg(test)]
+mod tests {
+    /// 18a: every kit control is a Tab stop while a sheet is open, Keyboard Navigation on or off.
+    #[test]
+    fn a_sheet_makes_every_control_a_tab_stop() {
+        assert!(super::stops(false, true));
+        assert!(super::stops(true, false));
+        assert!(!super::stops(false, false), "outside a sheet the Mac's setting decides");
+    }
+}

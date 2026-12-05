@@ -358,6 +358,19 @@ impl Timeline {
         let Some(c) = self.verb_clips(cx).into_iter().next() else { return self.tell("Select a clip first") };
         if !self.rename_clip_in_place(&c.id, &c.name, window, cx) { self.ask_open(AskKind::RenameClip(c.id), window, cx); }
     }
+    /// A double-click on a clip's name bar renames it there (inputs audit 15a, Leo 2026-12-05, as Live and Pro Tools:
+    /// it only selected, and renaming was the menu's alone). `x`, `y` in the canvas. False when not on a name bar.
+    pub(super) fn name_bar_double_click(&mut self, x: f32, y: f32, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        let (ax, ay) = (x - self.view.lanes_x(), y - self.view.top());
+        let heads = self.data.heads.lock().unwrap().clone();
+        let Some(h) = crate::edit::hit_with(&self.data.project, ax, ay, self.view.x_beats, self.view.y_px, self.view.ppb, &self.data.rows, &|id| heads.get(id).copied().unwrap_or(crate::edit::NAME_H)) else { return false };
+        if h.zone != crate::edit::Zone::Name { return false; }
+        let name = self.data.project.tracks[h.track].clips[h.clip].name.clone();
+        self.sel.replace(vec![h.id.clone()]);
+        self.share_sel(cx);
+        if !self.rename_clip_in_place(&h.id, &name, window, cx) { self.ask_open(AskKind::RenameClip(h.id), window, cx); }
+        true
+    }
     /// Rename Clip… on the clip's own name bar (Live's Cmd+R, Finder): the name's words in a field just round them.
     /// False when the clip isn't on its track's row in view (a take lane, scrolled away): the panel asks instead.
     fn rename_clip_in_place(&mut self, id: &str, name: &str, window: &mut Window, cx: &mut Context<Self>) -> bool {

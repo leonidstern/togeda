@@ -73,6 +73,18 @@ actions!(
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Inline { pub text: f32, pub h: f32 }
 
+/// A form field's words: their size, line and inset (after its 1 px edge). A placeholder drawn over a bare field
+/// (the Chat box's) takes the same, so nothing jumps on the first key (inputs audit 16a).
+pub const TEXT: f32 = theme::T_XS;
+pub const LINE: f32 = 14.0;
+pub const PAD_X: f32 = 6.0;
+/// The words a box shows over its empty bare field, set exactly as the field's own typed words.
+pub fn hint(words: impl gpui::IntoElement) -> gpui::Div {
+    use gpui::{Styled, ParentElement};
+    gpui::div().absolute().top_0().left_0().right_0().h(px(theme::H_CTL)).border_1().border_color(gpui::transparent_black())
+        .px(px(PAD_X)).flex().items_center().text_size(px(TEXT)).line_height(px(LINE)).text_color(theme::c(theme::FG_3)).child(words)
+}
+
 pub struct TextField {
     focus_handle: FocusHandle,
     pub content: SharedString,
@@ -90,6 +102,9 @@ pub struct TextField {
     pub breaks: Breaks,
     /// Typed in place of the words it renames (None: the form's well).
     pub inline: Option<Inline>,
+    /// Its words centered in the box while they fit, as the value it opened over shows them (inputs audit 11a, Leo
+    /// 2026-12-05: a centered 0.0 jumped to the left when typed).
+    pub center: bool,
     /// A number (a time, dB, BPM): no placeholder. Its digits are tabular, as every text's (theme::features).
     pub digits: bool,
     /// Where its words are kept when the sheet closes unsent (Esc, Cancel): the next one starts with them.
@@ -886,7 +901,7 @@ impl Element for TextElement {
 
         // Longer than the box: scroll so the insertion point stays inside it (the Mac's one-line field), else none.
         let focused = input.focus_handle.is_focused(window);
-        let scroll = scroll_for(line.width, bounds.size.width, line.x_for_index(cursor), input.scroll, focused);
+        let scroll = shown_scroll(scroll_for(line.width, bounds.size.width, line.x_for_index(cursor), input.scroll, focused), line.width, bounds.size.width, input.center);
         let cursor_pos = line.x_for_index(cursor) - scroll;
         let sel_x = |i: usize| line.x_for_index(i) - scroll;
         let (selection, cursor) = if selected_range.is_empty() {
@@ -985,6 +1000,7 @@ impl TextField {
             light: false,
             breaks: Breaks::Flatten,
             inline: None,
+            center: false,
             digits: false,
             draft: None,
             error: None,
@@ -1092,8 +1108,15 @@ impl TextField {
     // the field's keys then, and if one does it does nothing.
     fn tab(&mut self, back: bool, window: &mut Window, cx: &mut Context<Self>) {
         if self.marked_range.is_some() { return; }
-        if self.tab_out { cx.emit(TabOut { text: self.content.to_string(), back }) } else { super::focus::go(back, window, cx) }
+        if self.tab_out { cx.emit(TabOut { text: self.content.to_string(), back }) } else {
+            // A number keeps what was typed before the keyboard moves on, as Return does (inputs audit 19a, Leo
+            // 2026-12-05: Tab left a raw, unsaved "7" in Clip View's Start).
+            if tab_commits(self.digits, self.typed()) { cx.emit(FieldEvent::Submit(self.content.to_string())); }
+            super::focus::go(back, window, cx)
+        }
     }
+    /// Whether something was typed since the field got its value (its own Undo has a step).
+    fn typed(&self) -> bool { !self.undo.is_empty() }
     fn submit(&mut self, _: &Submit, _: &mut Window, cx: &mut Context<Self>) {
         if self.marked_range.is_some() { return; }
         cx.emit(FieldEvent::Submit(self.content.to_string()));
@@ -1109,6 +1132,25 @@ thread_local! {
 }
 /// The kept words under `key` were sent: the next field starts empty.
 pub fn forget_draft(key: &'static str) { DRAFTS.with(|d| { d.borrow_mut().remove(key); }); }
+
+/// Whether Tab commits a field before moving on: a number that was typed in (19a).
+pub fn tab_commits(digits: bool, typed: bool) -> bool { digits && typed }
+
+/// The scroll a field draws with: a centered field's words that fit sit in the middle (a negative scroll), else as
+/// `scroll_for` says (11a).
+pub fn shown_scroll(scroll: Pixels, line_w: Pixels, box_w: Pixels, center: bool) -> Pixels {
+    if center && line_w < box_w { -(box_w - line_w) / 2. } else { scroll }
+}
+
+/// One editing fill (inputs audit 12a, Leo 2026-12-05): a field typed in place (`inline`) takes the lighter panels'
+/// grey (FILL_3 on a panel, solid) as the Clip View's fields show it, and no hover veil shows while it has the keyboard, so the fill no
+/// longer flips from grey to white on the first key (the pointer hides as you type). Returns the fill and whether the
+/// veil shows.
+pub fn edit_fill(light: bool, inline: bool, focused: bool) -> (theme::Col, bool) {
+    // Typed in place over painted words, the grey is solid (the Clip View's fill-3 on its panel), so what it covers
+    // never shows through.
+    (if inline { theme::FILL_3_SOLID } else if light { theme::FILL_3 } else { theme::PAGE }, !focused)
+}
 
 /// How far a one-line field's text is scrolled left: none when it fits or isn't typed in; else as little as keeps
 /// the insertion point (`at`, from the line's start) inside the box, never past the line's end (`was`: the last one).
@@ -1200,7 +1242,8 @@ impl Render for TextField {
         let focused = self.focus_handle.is_focused(window) || self.shown == Some(State::Focus);
         let focus_edge = states::look(Control::TextField, State::Focus).mark.unwrap_or(theme::ACCENT);
         let still = self.shown.filter(|s| matches!(s, State::Hover | State::Pressed)).and_then(|s| states::look(Control::TextField, s).layer);
-        let veil = !self.bare && !disabled;
+        let (well, unfocused_veil) = edit_fill(self.light, self.inline.is_some(), focused);
+        let veil = !self.bare && !disabled && unfocused_veil;
         div()
             // VoiceOver: a text field named by its placeholder ("Search"), with what is typed as its value.
             .id(("text-field", cx.entity_id()))
@@ -1274,15 +1317,15 @@ impl Render for TextField {
             .w_full()
             // Under 28 px (an inline field) small parts take 1 px corners.
             .map(|d| if self.light && self.inline.is_some_and(|i| i.h < theme::H_CTL) { d.rounded(px(theme::R1)) } else { d.rounded(px(theme::R2)) })
-            .when(!self.bare, |d| d.bg(theme::c(if self.light { theme::FILL_3 } else { theme::PAGE })))
+            .when(!self.bare, |d| d.bg(theme::c(well)))
             .border_1()
             .border_color(if self.bare { gpui::transparent_black() } else if self.error.is_some() { theme::c(theme::DANGER) } else if focused { theme::c(focus_edge) }
-                else if self.light { gpui::transparent_black() } else { theme::c(theme::FILL_2) })
+                else if self.light || self.inline.is_some() { gpui::transparent_black() } else { theme::c(theme::FILL_2) })
             .text_color(theme::c(theme::FG))
             .map(|d| match self.inline {
                 // In place: the words keep their size and place (1 px edge + 2 px in), the box hugs their line.
                 Some(i) => d.h(px(i.h)).px(px(theme::SPACE_INLINE)).text_size(px(i.text)).line_height(px((i.text + 2.).min(i.h - 2.))),
-                None => d.h(px(theme::H_CTL)).px(px(6.)).text_size(px(theme::T_XS)).line_height(px(14.)),
+                None => d.h(px(theme::H_CTL)).px(px(PAD_X)).text_size(px(TEXT)).line_height(px(LINE)),
             })
             .when_some(self.lead.clone(), |d, g| d.gap(px(6.)).child(div().flex_none().text_color(theme::c(theme::FG_3)).child(g)))
             .when_some(self.lead_icon, |d, i| d.gap(px(6.)).child(super::icon::glyph(i, crate::kit::theme::ICON).text_color(theme::c(theme::FG_2))))
@@ -1337,6 +1380,33 @@ impl Focusable for TextField {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// 11a: a centered field's words that fit sit in the middle of the box; longer ones scroll as before.
+    #[test]
+    fn a_centered_field_keeps_its_words_in_the_middle() {
+        assert_eq!(shown_scroll(px(0.), px(20.), px(40.), true), px(-10.));
+        assert_eq!(shown_scroll(px(0.), px(20.), px(40.), false), px(0.));
+        assert_eq!(shown_scroll(px(5.), px(60.), px(40.), true), px(5.), "too long: scrolls");
+    }
+
+    /// 12a: a field typed in place has one fill from open to Return (solid fill-3, the Clip View's) and no hover veil
+    /// while typed in, so the fill can't flip when the pointer hides on the first key.
+    #[test]
+    fn one_editing_fill_while_typed_in() {
+        let (fill, veil) = edit_fill(false, true, true);
+        assert_eq!(fill, theme::FILL_3_SOLID);
+        assert!(!veil, "no veil while typed in");
+        assert!(edit_fill(false, true, false).1, "hover still shows at rest");
+        assert_eq!(edit_fill(true, false, true).0, theme::FILL_3, "the Clip View's own fields");
+    }
+
+    /// 19a: Tab commits a number that was typed in, as Return does; untouched or words, it just moves on.
+    #[test]
+    fn tab_commits_a_typed_number() {
+        assert!(tab_commits(true, true));
+        assert!(!tab_commits(true, false));
+        assert!(!tab_commits(false, true), "a name or a message isn't sent by Tab");
+    }
     #[test]
     fn a_long_line_scrolls_to_keep_the_insertion_point_in_the_box() {
         let (line, room) = (px(300.), px(100.));
