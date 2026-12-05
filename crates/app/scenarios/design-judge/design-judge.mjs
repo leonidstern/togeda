@@ -87,6 +87,8 @@ if (cmd === "--verify") {
 } else if (cmd === "prepare") {
   const dir = resolve(args[0] ?? "design-judge-run");
   mkdirSync(dir, { recursive: true });
+  // A rerun that fails must not leave the last round's brief and findings matching each other.
+  for (const f of ["judge.md", "findings.txt"]) rmSync(join(dir, f), { force: true });
   // The round's id: findings.txt starts with it, so report reads findings of this round's pictures only.
   const round = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
   const brief = [
@@ -106,7 +108,7 @@ if (cmd === "--verify") {
     const pics = [`${v.id}.png`];
     v.crop.forEach((c, i) => {
       const b = box(c, targets);
-      if (!b) return;
+      if (!b) { console.error(`${v.id}: close-up ${c} isn't on screen (views.md); no judge.md written`); process.exit(1); }
       const name = `${v.id}-${i + 1}.png`;
       execFileSync("sips", ["-c", String(Math.round(b.h * SCALE)), String(Math.round(b.w * SCALE)), "--cropOffset", String(Math.round(b.y * SCALE)), String(Math.round(b.x * SCALE)),
         join(dir, `${v.id}.png`), "--out", join(dir, name)], { stdio: "ignore" });
