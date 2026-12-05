@@ -11,10 +11,10 @@ Format, one block a task (score.mjs reads it): `## <id> <title>`, then `persona:
 
 ## comp Comp a vocal from its takes
 persona: Pro Tools
-ask: The vocal has three takes. Use the second take for bars 5 to 9 in the comp.
+ask: The vocal has three takes. Use the third take for bars 5 to 9 in the comp.
 done: expect:last_step=Copy to Main
-done: expect:comps~16.00-32.00 Take
-shortest: click:@track:Vocals ; do:ShowTakes ; drag:@take:Vocals/2|9>@take:Vocals/2|5 ; key:shift-alt-up
+done: expect:comps~16.00-32.00 Take 3
+shortest: click:@track:Vocals ; do:ShowTakes ; drag:@take:Vocals/3|9>@take:Vocals/3|5 ; key:shift-alt-up
 daw: Pro Tools shows takes as playlists under the track; a range on one goes to the main playlist with Copy Selection to Main Playlist.
 
 ## split Cut the bass at bar 9 and drop the rest
