@@ -854,7 +854,7 @@ impl RollView {
                 self.drag = Some(Drag::CcPoint { lane, i, k, x0, y0, moved: true });
             }
             Drag::Field { f, y0 } => {
-                if (y - y0).abs() >= 3.0 { crate::kit::value::scrub_pointer(true); }  // as in Live: hidden while it drags
+                if (y - y0).abs() >= 3.0 { crate::kit::value::scrub_pointer_by(cx.entity_id().as_u64(), true); }  // as in Live: hidden while it drags
                 let picked = self.selected_notes(&d);
                 if let Some((_, out)) = inspect::moved(f, &picked, inspect::drag_by(f, y - y0)) {
                     self.info = inspect::shown(f, &out, self.bars(&d, cx)).0;

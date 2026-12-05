@@ -63,17 +63,21 @@ pub struct ValueDrag {
     /// It has moved past a click (3 points any way).
     pub moved: bool,
     hidden: bool,
+    /// Who hides the pointer (`release_pointer_of`): its view's entity id.
+    owner: u64,
 }
 
 impl ValueDrag {
     /// A press at (`x`, `y`), in any one frame the moves come in.
-    pub fn press(x: f32, y: f32) -> ValueDrag { mark_pointer(); ValueDrag { x0: x, y0: y, moved: false, hidden: false } }
+    pub fn press(x: f32, y: f32) -> ValueDrag { mark_pointer(); ValueDrag { x0: x, y0: y, moved: false, hidden: false, owner: 0 } }
+    /// The same, for the view `owner` (its entity id), so tearing that view down shows the pointer only if it hid it.
+    pub fn press_by(owner: u64, x: f32, y: f32) -> ValueDrag { ValueDrag { owner, ..Self::press(x, y) } }
     /// Points up from the press (negative down) once it is a drag; None while it is still a click. The first move
     /// past a click hides the pointer.
     pub fn up(&mut self, x: f32, y: f32) -> Option<f32> {
         if !self.moved && (x - self.x0).abs() < 3.0 && (y - self.y0).abs() < 3.0 { return None; }
         self.moved = true;
-        if !self.hidden { self.hidden = true; pointer_hide(); }
+        if !self.hidden { self.hidden = true; pointer_hide(self.owner); }
         Some(self.y0 - y)
     }
     /// It let go: the pointer shows again where the press was.
@@ -127,11 +131,15 @@ pub fn follow(
 static REAL_POINTER: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 pub fn use_real_pointer() { REAL_POINTER.store(true, std::sync::atomic::Ordering::Relaxed); }
 thread_local! {
-    /// Whether a value drag holds the pointer hidden (what tests and shots check, the real one untouched).
-    static HIDDEN: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// Which view's value drag holds the pointer hidden, if one does (what tests and shots check, the real one
+    /// untouched): its entity id, 0 when it didn't say.
+    static HIDDEN: std::cell::Cell<Option<u64>> = const { std::cell::Cell::new(None) };
 }
 /// Whether a value drag has the pointer hidden now.
-pub fn pointer_hidden() -> bool { HIDDEN.with(|h| h.get()) }
+pub fn pointer_hidden() -> bool { HIDDEN.with(|h| h.get()).is_some() }
+/// The view `owner` is going away (closed, its window shut): the pointer comes back only if that view hid it
+/// (CodeRabbit on #737), not when another's drag holds it.
+pub fn release_pointer_of(owner: u64) { if HIDDEN.with(|h| h.get()) == Some(owner) { pointer_show(); } }
 /// A press that may become a drag: the pointer comes back exactly here when it ends.
 pub fn mark_pointer() {
     #[cfg(feature = "native")]
@@ -139,16 +147,18 @@ pub fn mark_pointer() {
 }
 /// A scrub that keeps its own press (the header's volume and pan boxes, the roll's field names): `true` once it is a
 /// drag hides the pointer, `false` as it ends shows it again where the press was. Either again does nothing.
-pub fn scrub_pointer(on: bool) {
-    if on && !pointer_hidden() { pointer_hide() } else if !on && pointer_hidden() { pointer_show() }
+pub fn scrub_pointer(on: bool) { scrub_pointer_by(0, on) }
+/// The same, for the view `owner` (its entity id).
+pub fn scrub_pointer_by(owner: u64, on: bool) {
+    if on && !pointer_hidden() { pointer_hide(owner) } else if !on && pointer_hidden() { pointer_show() }
 }
-fn pointer_hide() {
-    HIDDEN.with(|h| h.set(true));
+fn pointer_hide(owner: u64) {
+    HIDDEN.with(|h| h.set(Some(owner)));
     #[cfg(feature = "native")]
     if REAL_POINTER.load(std::sync::atomic::Ordering::Relaxed) { macshell::mac::pointer_hide(); }
 }
 fn pointer_show() {
-    HIDDEN.with(|h| h.set(false));
+    HIDDEN.with(|h| h.set(None));
     #[cfg(feature = "native")]
     if REAL_POINTER.load(std::sync::atomic::Ordering::Relaxed) { macshell::mac::pointer_show(); }
 }
@@ -156,6 +166,15 @@ fn pointer_show() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn tearing_down_a_view_shows_the_pointer_only_if_it_hid_it() {
+        scrub_pointer_by(7, true);
+        release_pointer_of(8);
+        assert!(pointer_hidden(), "another view's teardown leaves a drag's hidden pointer alone");
+        release_pointer_of(7);
+        assert!(!pointer_hidden(), "its own teardown shows it");
+    }
 
     #[test]
     fn a_single_click_never_types_a_double_click_does() {

@@ -35,7 +35,7 @@ pub struct Base {
     pub le: f64,
     pub has: bool,
     pub on: bool,
-    /// The loop exactly as it was, "no loop" included: a cancelled loop drag puts it back (CodeRabbit on #737).
+    /// The loop exactly as it was, "no loop" included: a canceled loop drag puts it back (CodeRabbit on #737).
     pub lp: crate::looping::Loop,
 }
 
@@ -68,7 +68,7 @@ impl Timeline {
         // A press left over from a drag whose let-go never came ends first: its Undo step closed, the pointer back.
         self.tb_drag_cancel(false, cx);
         let Some(base) = self.tb_base(cx) else { return };
-        self.tb.vdrag = Some(TbDrag { f, bit, vd: ValueDrag::press(x, y), base, held: false });
+        self.tb.vdrag = Some(TbDrag { f, bit, vd: ValueDrag::press_by(cx.entity_id().as_u64(), x, y), base, held: false });
         cx.notify();
     }
 
@@ -93,14 +93,16 @@ impl Timeline {
     /// before it, then its Undo step closed and the pointer back.
     pub(super) fn tb_drag_cancel(&mut self, restore: bool, cx: &mut Context<Self>) {
         let Some(mut d) = self.tb.vdrag.take() else { return };
-        if restore && d.vd.moved {
-            match d.f {
-                Field::LoopStart | Field::LoopLen => self.set_loop(d.base.lp, true, cx),
-                _ => self.tb_set(d.f, d.bit, d.base, Steps::Drag { dy: 0.0, fine: false }, cx),
-            }
-        }
         d.vd.end();
-        if d.held { if let Some(doc) = self.doc.clone() { doc.update(cx, |d, _| d.let_go()); } }
+        match (restore && d.vd.moved, d.f) {
+            // Tempo and signature: the drag's Undo step is taken back, out of Redo's reach: the exact inverse (a tempo
+            // inside a ramp keeps its ramp; CodeRabbit on #737).
+            (true, Field::Bpm | Field::Sig) => if let Some(doc) = self.doc.clone() { doc.update(cx, |d, cx| { d.cancel_held(cx); }); },
+            // The loop and the playhead are this person's, not in the project's Undo: put back as they were.
+            (true, Field::LoopStart | Field::LoopLen) => self.set_loop(d.base.lp, true, cx),
+            (true, Field::Position) => self.relocate(d.base.pos / PPQ),
+            (false, _) => if d.held { if let Some(doc) = self.doc.clone() { doc.update(cx, |d, _| d.let_go()); } },
+        }
         cx.notify();
     }
 
@@ -113,6 +115,13 @@ impl Timeline {
         cx.notify();
     }
 
+    /// A let-go with no window (tests): the drag ends, one Undo step.
+    #[cfg(test)]
+    pub(in crate::app) fn tb_drag_up_for_test(&mut self, cx: &mut Context<Self>) {
+        let Some(mut d) = self.tb.vdrag.take() else { return };
+        d.vd.end();
+        if d.held { if let Some(doc) = self.doc.clone() { doc.update(cx, |d, _| d.let_go()); } }
+    }
     /// A single click on a value: it takes the arrows (the ring shows), the timeline gets them back on Esc, a click
     /// elsewhere or the focus going.
     pub(super) fn tb_pick(&mut self, f: Field, bit: Bit, window: &mut Window, cx: &mut Context<Self>) {
@@ -160,7 +169,14 @@ impl Timeline {
             (Field::Sig, b) => {
                 let (n0, d0) = base.sig;
                 let (nn, dd) = if b == Bit::Den { (n0, vd::sig_den_after(d0, n)) } else { (vd::sig_num_after(n0, n), d0) };
-                if (nn, dd) != m.sig_at(base.pos) { self.write("Time Signature", cx, |e| e.set_sig(nn, dd)); }
+                // The change in force at the playhead (CodeRabbit on #737): a later bar's own change, else the opening one.
+                if (nn, dd) != m.sig_at(base.pos) {
+                    let bar = m.bar_at(base.pos) + 1e-6;
+                    match m.sigs.iter().filter(|x| x.bar <= bar).max_by(|a, b| a.bar.total_cmp(&b.bar)) {
+                        Some(x) if x.bar > 0.0 => { let (id, b) = (x.id.clone(), x.bar); self.write("Time Signature Change", cx, |e| e.edit_sigs(&[(Some(id), b, nn as f64, dd)], &[])); }
+                        _ => { self.write("Time Signature", cx, |e| e.set_sig(nn, dd)); }
+                    }
+                }
             }
             (Field::Position, b) => {
                 // Moves the playhead while stopped (playing, the position is the music's).

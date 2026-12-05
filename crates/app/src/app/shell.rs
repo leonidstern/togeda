@@ -1127,7 +1127,11 @@ impl Shell {
 
 /// The window closing mid-drag: a value drag's hidden pointer comes back (CodeRabbit on #737).
 impl Drop for Shell {
-    fn drop(&mut self) { crate::kit::value::scrub_pointer(false); }
+    fn drop(&mut self) {
+        // Only the drags of this window's own views (another window's drag keeps its pointer hidden).
+        crate::kit::value::release_pointer_of(self.timeline.entity_id().as_u64());
+        if let Some(r) = &self.roll { crate::kit::value::release_pointer_of(r.entity_id().as_u64()); }
+    }
 }
 
 impl Render for Shell {

@@ -131,6 +131,13 @@ pub struct TextField {
     /// What Option-click puts back (one Undo step), set by the owner where one is obvious (0 dB, velocity 100); none,
     /// as on positions and lengths: Option-click does nothing (CodeRabbit on #737).
     pub default: Option<SharedString>,
+    /// Esc mid-drag on a project's field: its held Undo step closed and taken back (`Doc::drag_writes`).
+    pub on_cancel: Option<std::rc::Rc<dyn Fn(&mut App)>>,
+    /// The text is the picture's timecode at this many frames a second: a drag moves the part under the press
+    /// (hours, minutes, seconds, frames) with carry, not the hours as a number (CodeRabbit on #737).
+    pub tc_fps: Option<u32>,
+    /// Its entity id: the pointer its drag hid is its own to show again (`value::release_pointer_of`).
+    owner: u64,
     /// A single click picked it (option 5, Leo 2026-12-05): the ring shows and ↑/↓ step the part under the click
     /// (Shift a bar, or ten of the last place) until Esc, a click elsewhere or the focus going.
     picked: Option<usize>,
@@ -258,8 +265,8 @@ impl TextField {
                 let i = self.index_for_mouse_position(event.position);
                 let t = self.content.to_string();
                 use editor_core::value_drag as vd;
-                if vd::text_part_after(&t, i, 0, self.length).is_some() || vd::text_number_after(&t, 0.0, false).is_some() {
-                    self.vdrag = Some((super::value::ValueDrag::press(f32::from(event.position.x), f32::from(event.position.y)), t, i));
+                if self.tc_fps.is_some_and(|r| vd::tc_part_after(&t, i, 0, r).is_some()) || vd::text_part_after(&t, i, 0, self.length).is_some() || vd::text_number_after(&t, 0.0, false).is_some() {
+                    self.vdrag = Some((super::value::ValueDrag::press_by(self.owner, f32::from(event.position.x), f32::from(event.position.y)), t, i));
                     cx.notify();
                 }
                 return;
@@ -310,7 +317,8 @@ impl TextField {
         let (base, i) = (base.clone(), *i);
         if first { if let Some(h) = self.on_hold.clone() { h(true, cx); } }
         use editor_core::value_drag as vd;
-        let next = vd::text_part_after(&base, i, vd::steps(dy, fine), self.length).or_else(|| vd::text_number_after(&base, dy, fine));
+        let next = self.tc_fps.and_then(|r| vd::tc_part_after(&base, i, vd::steps(dy, fine), r))
+            .or_else(|| vd::text_part_after(&base, i, vd::steps(dy, fine), self.length)).or_else(|| vd::text_number_after(&base, dy, fine));
         if let Some(t) = next.filter(|t| t.as_str() != self.content.as_ref()) {
             self.set_text(t.clone(), cx);
             // As typed: a sheet keeps its value from Changed (Enter there runs the sheet, so no Submit); a panel that
@@ -332,12 +340,21 @@ impl TextField {
         let Some((mut d, base, _)) = self.vdrag.take() else { return };
         d.end();
         if d.moved {
-            if restore && base.as_str() != self.content.as_ref() {
-                self.set_text(base.clone(), cx);
-                cx.emit(FieldEvent::Changed(base.clone()));
-                if self.drag_submits { cx.emit(FieldEvent::Submit(base)); }
+            match (restore, self.on_cancel.clone()) {
+                // A project's field: its drag's Undo step is taken back, the exact inverse of what it wrote (several
+                // clips each back to their own gain; CodeRabbit on #737), and the field shows its value from before.
+                (true, Some(c)) => { c(cx); self.set_text(base, cx); }
+                // A sheet's field (no project step): the value from before, sent as typed.
+                (true, None) => {
+                    if base.as_str() != self.content.as_ref() {
+                        self.set_text(base.clone(), cx);
+                        cx.emit(FieldEvent::Changed(base.clone()));
+                        if self.drag_submits { cx.emit(FieldEvent::Submit(base)); }
+                    }
+                    if let Some(h) = self.on_hold.clone() { h(false, cx); }
+                }
+                (false, _) => if let Some(h) = self.on_hold.clone() { h(false, cx); },
             }
-            if let Some(h) = self.on_hold.clone() { h(false, cx); }
         }
         cx.notify();
     }
@@ -352,6 +369,8 @@ impl TextField {
         if let Some(h) = &hold { h(false, cx); }
         cx.notify();
     }
+    /// A drag or the picked value's arrows are moving it now (an owner steps several things by the same amount then).
+    pub fn stepping(&self) -> bool { self.vdrag.is_some() || self.picked.is_some() }
     /// A single click picks the value: it takes the arrows (`ValuePick`) until Esc, a click elsewhere or focus loss.
     fn pick(&mut self, i: usize, window: &mut Window, cx: &mut Context<Self>) {
         let h = self.pick_focus.get_or_insert_with(|| cx.focus_handle()).clone();
@@ -370,7 +389,8 @@ impl TextField {
         let Some(i) = self.picked else { return };
         use editor_core::value_drag as vd;
         let t = self.content.to_string();
-        let next = vd::text_part_after(&t, if shift { 0 } else { i }, n, self.length).or_else(|| vd::text_number_stepped(&t, n, shift));
+        let next = self.tc_fps.and_then(|r| vd::tc_part_after(&t, i, if shift { n * 10 } else { n }, r))
+            .or_else(|| vd::text_part_after(&t, if shift { 0 } else { i }, n, self.length)).or_else(|| vd::text_number_stepped(&t, n, shift));
         if let Some(t) = next.filter(|x| x != &t) {
             self.set_text(t.clone(), cx);
             cx.emit(FieldEvent::Changed(t.clone()));
@@ -978,6 +998,9 @@ impl TextField {
             length: false,
             on_hold: None,
             default: None,
+            on_cancel: None,
+            tc_fps: None,
+            owner: cx.entity_id().as_u64(),
             picked: None,
             pick_focus: None,
             pick_sub: None,
@@ -1269,7 +1292,7 @@ impl Render for TextField {
 
 /// The field gone mid-drag (its panel closed): the pointer it hid comes back (CodeRabbit on #737).
 impl Drop for TextField {
-    fn drop(&mut self) { if self.vdrag.is_some() { super::value::scrub_pointer(false); } }
+    fn drop(&mut self) { super::value::release_pointer_of(self.owner); }
 }
 
 impl TextField {

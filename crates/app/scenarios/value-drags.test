@@ -100,3 +100,17 @@ keep:selected_clip_starts
 alt:@Clip Start
 same:selected_clip_starts
 expect:undo_held=no
+# Several clips: a Gain drag moves each by the same dB from its own gain, Esc puts each back to its own (CodeRabbit on #737).
+click:@clip:Bass
+click:@−6
+cmd:@clip:Guitar
+expect:selected_clip_gains=-5.6, 0
+drag:@Clip Gain>+0,-16
+expect:selected_clip_gains=-5.2, 0.4
+hold:@Clip Gain>+0,-16
+key:escape
+up:@Clip Gain
+expect:selected_clip_gains=-5.2, 0.4
+expect:undo_held=no
+do:Redo
+expect:selected_clip_gains=-5.2, 0.4

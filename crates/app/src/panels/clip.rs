@@ -102,8 +102,14 @@ impl ClipPanel {
         }).collect();
         for (f, e) in &fields {
             let f = *f;
-            subs.push(cx.subscribe(e, move |this: &mut Self, _, ev: &FieldEvent, cx| match ev {
-                FieldEvent::Submit(s) => { this.apply(f, s.trim(), cx); this.shown = None; cx.notify(); }
+            subs.push(cx.subscribe(e, move |this: &mut Self, field, ev: &FieldEvent, cx| match ev {
+                FieldEvent::Submit(s) => {
+                    // A drag or the arrows on Gain step every selected clip by the same dB from its own gain (CLAUDE.md:
+                    // "gain steps relative"; CodeRabbit on #737); a typed value sets them all.
+                    if f == F::Gain && field.read(cx).stepping() { this.gain_by(s.trim(), cx); } else { this.apply(f, s.trim(), cx); }
+                    this.shown = None;
+                    cx.notify();
+                }
                 FieldEvent::Cancel => { this.shown = None; cx.notify(); }
                 FieldEvent::Changed(_) => {}
             }));
@@ -232,6 +238,16 @@ impl ClipPanel {
     }
 
     /// A typed value goes in as one Undo step; nothing changes when it can't be read or is the same.
+    /// Gain stepped to `s` on the shown clip: each selected clip moves by the same dB from its own gain.
+    fn gain_by(&mut self, s: &str, cx: &mut Context<Self>) {
+        let (Some(c), Some(db)) = (self.current(cx), cp::parse_num(s)) else { return };
+        let delta = db.clamp(cp::GAIN_MIN, cp::GAIN_MAX) - c.gain_db;
+        if delta == 0.0 { return; }
+        self.each("Clip Gain", cx, |c| {
+            let to = (((c.gain_db + delta) * 100.0).round() / 100.0).clamp(cp::GAIN_MIN, cp::GAIN_MAX);  // no float dust
+            (to != c.gain_db).then(|| ClipFields { gain_db: Some(to), ..Default::default() })
+        });
+    }
     fn apply(&mut self, f: F, s: &str, cx: &mut Context<Self>) {
         let Some(c) = self.current(cx) else { return };
         let song = self.doc.read(cx).song.clone();
@@ -382,7 +398,10 @@ impl ClipPanel {
                 F::Gain => t.gain.clone(), F::FadeIn => t.fin.clone(), F::FadeOut => t.fout.clone(), F::Bpm => t.bpm.clone(),
                 F::Transpose => tr.clone(),
             };
-            e.update(cx, |x, cx| x.set_text(s, cx));
+            // Clip Start reads the picture's timecode when there is one: its drag moves the part under the press.
+            let tc = (f == F::Start && editor_core::comment_export::tick_tc(&song, c.span.s).is_some())
+                .then(|| editor_core::picture_edit::picture_rate(&song.picture).fps.round() as u32);
+            e.update(cx, |x, cx| { x.tc_fps = tc; x.set_text(s, cx) });
         }
         self.shown = Some((c.id.clone(), t, c.name.clone(), tr));
     }

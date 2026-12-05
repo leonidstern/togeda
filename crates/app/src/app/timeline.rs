@@ -710,7 +710,7 @@ impl Timeline {
         // never opens the box, which took the keys and Cmd+Z after it (monkey 2026-12-04).
         if !k.moved && crate::mixer::values::knob_still(x - k.x0, y - k.y0) { return; }
         k.moved = true;
-        crate::kit::value::scrub_pointer(true);  // values drag as in Live: the pointer hides, back where it was after
+        crate::kit::value::scrub_pointer_by(cx.entity_id().as_u64(), true);  // values drag as in Live: the pointer hides, back where it was after
         let k = k.clone();
         let v = crate::mixer::values::scrub(k.pan, k.v0, (k.y0 - y) as f64, fine);
         let key = Self::knob_key(&k);
@@ -806,7 +806,7 @@ impl Timeline {
             false
         }
     }
-    fn relocate(&mut self, beat: f64) {
+    pub(in crate::app) fn relocate(&mut self, beat: f64) {
         self.play_from = None; // a playhead moved by hand wins until the next click
         let was = self.view.playhead;
         self.stopped_at = beat;

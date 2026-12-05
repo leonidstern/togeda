@@ -84,9 +84,31 @@ pub fn text_part_after(text: &str, i: usize, n: i64, length: bool) -> Option<Str
     Some(format!("{}.{}.{}", parts[0], parts[1], parts[2]))
 }
 
+/// A timecode's text ("01:00:59:24", drop-frame with ";" before the frames) after `n` steps of the part under index
+/// `i`: hours, minutes, seconds or frames, carried at `fps` frames a second (59:24 + 1 frame is 1:00:00:00), never
+/// before 00:00:00:00. None when the text isn't a timecode.
+pub fn tc_part_after(text: &str, i: usize, n: i64, fps: u32) -> Option<String> {
+    let t = text.trim();
+    let fps = fps.max(1) as i64;
+    let seps: Vec<(usize, char)> = t.char_indices().filter(|&(_, c)| c == ':' || c == ';').collect();
+    if seps.len() != 3 { return None; }
+    let p: Vec<i64> = t.split([':', ';']).map(|x| x.parse::<i64>().ok().filter(|_| !x.is_empty() && x.len() <= 3)).collect::<Option<_>>()?;
+    let k = seps.iter().take_while(|(j, _)| i > *j).count();
+    let unit = [3600 * fps, 60 * fps, fps, 1][k];
+    let total = (((p[0] * 60 + p[1]) * 60 + p[2]) * fps + p[3] + n * unit).max(0);
+    let (h, rest) = (total / (3600 * fps), total % (3600 * fps));
+    let (m, rest) = (rest / (60 * fps), rest % (60 * fps));
+    let (sec, f) = (rest / fps, rest % fps);
+    Some(format!("{h:02}:{m:02}:{sec:02}{}{f:02}", seps[2].1))
+}
+
 /// A number's text ("-3.5 dB", "250") after a drag of `dy_up` points: a step of its last decimal place (Shift: a tenth
 /// of that, one more place), the words after it kept. None when it doesn't start with a number.
 pub fn text_number_after(text: &str, dy_up: f32, fine: bool) -> Option<String> {
+    // A true minus ("−6.0 dB", as gains and volumes read): stepped as "-", given back as it came.
+    if let Some(rest) = text.trim().strip_prefix('\u{2212}') {
+        return text_number_after(&format!("-{rest}"), dy_up, fine).map(|x| x.strip_prefix('-').map_or(x.clone(), |r| format!("\u{2212}{r}")));
+    }
     let t = text.trim();
     let end = t.char_indices().find(|&(j, c)| !(c.is_ascii_digit() || c == '.' || (j == 0 && (c == '-' || c == '+')))).map_or(t.len(), |(j, _)| j);
     let (num, rest) = t.split_at(end);
@@ -100,6 +122,10 @@ pub fn text_number_after(text: &str, dy_up: f32, fine: bool) -> Option<String> {
 
 /// A field's number after `n` arrow steps (a picked value, option 5): its last place a step, Shift ten.
 pub fn text_number_stepped(text: &str, n: i64, shift: bool) -> Option<String> {
+    // A true minus ("−6.0 dB", as gains and volumes read): stepped as "-", given back as it came.
+    if let Some(rest) = text.trim().strip_prefix('\u{2212}') {
+        return text_number_stepped(&format!("-{rest}"), n, shift).map(|x| x.strip_prefix('-').map_or(x.clone(), |r| format!("\u{2212}{r}")));
+    }
     let t = text.trim();
     let end = t.char_indices().find(|&(j, c)| !(c.is_ascii_digit() || c == '.' || (j == 0 && (c == '-' || c == '+')))).map_or(t.len(), |(j, _)| j);
     let (num, rest) = t.split_at(end);
@@ -112,6 +138,20 @@ pub fn text_number_stepped(text: &str, n: i64, shift: bool) -> Option<String> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_true_minus_drags_like_a_minus() {
+        assert_eq!(text_number_stepped("\u{2212}6.0 dB", 1, false).as_deref(), Some("\u{2212}5.9 dB"));
+        assert_eq!(text_number_after("\u{2212}0.1", 8.0, false).as_deref(), Some("0.1"), "past zero it reads plainly");
+    }
+    #[test]
+    fn a_timecode_drags_the_part_under_the_press_with_carry() {
+        assert_eq!(tc_part_after("01:00:59:24", 10, 1, 25).as_deref(), Some("01:01:00:00"), "a frame up carries");
+        assert_eq!(tc_part_after("01:00:59:24", 0, 1, 25).as_deref(), Some("02:00:59:24"), "the hours");
+        assert_eq!(tc_part_after("01:00:59:24", 4, -1, 25).as_deref(), Some("00:59:59:24"), "a minute down borrows");
+        assert_eq!(tc_part_after("00:00:00:05", 7, -3, 30).as_deref(), Some("00:00:00:00"), "never before zero");
+        assert_eq!(tc_part_after("00:59:59;29", 10, 1, 30).as_deref(), Some("01:00:00;00"), "drop-frame keeps its ;");
+        assert_eq!(tc_part_after("17.2.3", 0, 1, 25), None, "bars are not timecode");
+    }
     use super::*;
 
     #[test]
