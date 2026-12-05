@@ -723,6 +723,30 @@ fn an_edit_checks_agent_messages_without_reading_the_history_again(cx: &mut Test
     assert_eq!(project::edit::agent_edits::traces_read(), read, "five edits read no run from the history again");
 }
 
+/// The plug-in panel's Claude marks don't hold up a frame: the first asks get what was read before (nothing on open)
+/// while a copy of the history is read in the background, then the marks are there (Leo 2026-12-05, speed pick 1:
+/// that reading was 2.5 s of the o11 Spot open).
+#[gpui::test]
+fn the_claude_marks_fill_in_after_the_first_frame(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let file = crate::fixture::make_project(dir.path(), "Marks").unwrap().togeda;
+    let mut agent = crate::edit::EditDoc::open(&file, "agent").unwrap();
+    let t = agent.song().tracks[0].id.clone();
+    let fx = project::edit::NewFx { key: "eq1".into(), plugin: "eq".into(), name: "EQ".into(), vendor: "Togeda".into(), format: "builtin".into(), inst: false };
+    agent.ed.add_fx(&t, &fx, true);
+    agent.save().unwrap();
+    let doc = cx.new(|_| crate::panels::Doc::open(&file, "anna").unwrap());
+    let _s = agent.ed.doc.subscribe_pre_commit(Box::new(|p| { p.modifier.set_message("Claude: fx EQ gain 0.7"); true }));
+    agent.ed.set_fx_param(&t, "eq1", "gain", 0.7, true);
+    agent.save().unwrap();
+    doc.update(cx, |d, cx| { d.bring_in(cx).unwrap(); });
+    let first = doc.update(cx, |d, cx| d.claude_params_soon(cx));
+    assert!(first.is_empty(), "the first frame doesn't wait for the history: {first:?}");
+    cx.run_until_parked();
+    let then = doc.update(cx, |d, cx| d.claude_params_soon(cx));
+    assert!(then.contains_key(&("eq1".to_string(), "gain".to_string())), "the mark is there once read: {then:?}");
+}
+
 /// A message's Revert puts a value the ask changed twice back to what the ask found (−6 dB, then −3 dB: back to 0),
 /// though only the −3 dB shows in its line (CodeRabbit on #690).
 #[gpui::test]

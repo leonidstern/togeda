@@ -7,7 +7,7 @@ use editor_core::agent_ask::{self, Ask, Done, Sessions};
 use editor_core::agent_hold::{self, Busy, Cand, Held};
 use editor_core::agent_places::{edit_adds, edit_places, EditPlace};
 use editor_core::agent_say::group_runs;
-use gpui::Context;
+use gpui::{AppContext as _, Context};
 use project::edit::agent_edits::{traced, AgentEdit, Traced};
 use project::Song;
 use std::collections::{BTreeMap, BTreeSet};
@@ -46,6 +46,8 @@ pub struct AgentState {
     /// The plug-in values the newest ask set that still hold (slot key, parameter id → what it found), and what they
     /// were read from: the cards' Claude mark and "was".
     params: Option<(loro::Frontiers, Rc<ClaudeParams>)>,
+    /// Messages' runs being read from the history in the background (`claude_params_soon`).
+    tracing: bool,
 }
 
 pub type ClaudeParams = std::collections::HashMap<(String, String), Option<f64>>;
@@ -156,19 +158,11 @@ impl Doc {
         let threads = self.threads_kept();
         let stamp = GroupStamp { frontiers: self.edit.ed.doc.oplog_frontiers(), threads: Rc::as_ptr(&threads) as usize, kept: self.reverted_edits.len() };
         if let Some((s, g)) = &self.agent.groups && *s == stamp { return g.clone(); }
-        let edits = self.edit.agent_edits();
-        // What the person wrote splits a terminal agent's runs.
-        let breaks: Vec<f64> = threads.iter()
-            .flat_map(|t| std::iter::once((t.author.as_str(), t.at)).chain(t.replies.iter().map(|r| (r.author.as_str(), r.at))))
-            .filter(|(a, _)| !a.starts_with("agent:")).map(|(_, at)| at).collect();
-        let runs: Vec<(Option<&str>, &str, f64)> = edits.iter().map(|e| (e.thread.as_deref(), e.by.as_str(), e.at)).collect();
         // What still shows depends on the whole project (the person's own edits, an Undo): read again when it changed,
         // kept while only the comments or a revert mark did.
         if self.agent.groups.as_ref().is_none_or(|(s, _)| s.frontiers != stamp.frontiers) { self.agent.left.clear(); }
         let (mut out, mut unmark) = (vec![], vec![]);
-        for g in group_runs(&runs, &breaks) {
-            let es: Vec<AgentEdit> = g.iter().map(|&i| edits[i].clone()).collect();
-            let key = es.iter().map(|e| e.id.as_str()).collect::<Vec<_>>().join(",");
+        for (key, es) in self.messages(&threads) {
             let left = match self.agent.left.get(&key) {
                 Some(l) => l.clone(),
                 None => { let l = self.traced(&key, &es).left(&self.edit.ed.doc); self.agent.left.insert(key.clone(), l.clone()); l }
@@ -186,6 +180,44 @@ impl Doc {
         let g = Rc::new(out);
         self.agent.groups = Some((stamp, g.clone()));
         g
+    }
+    /// Every agent message's runs, oldest first, keyed by their ids: what the person wrote splits a terminal agent's runs.
+    fn messages(&self, threads: &[project::types::Thread]) -> Vec<(String, Vec<AgentEdit>)> {
+        let edits = self.edit.agent_edits();
+        let breaks: Vec<f64> = threads.iter()
+            .flat_map(|t| std::iter::once((t.author.as_str(), t.at)).chain(t.replies.iter().map(|r| (r.author.as_str(), r.at))))
+            .filter(|(a, _)| !a.starts_with("agent:")).map(|(_, at)| at).collect();
+        let runs: Vec<(Option<&str>, &str, f64)> = edits.iter().map(|e| (e.thread.as_deref(), e.by.as_str(), e.at)).collect();
+        group_runs(&runs, &breaks).into_iter().map(|g| {
+            let es: Vec<AgentEdit> = g.iter().map(|&i| edits[i].clone()).collect();
+            (es.iter().map(|e| e.id.as_str()).collect::<Vec<_>>().join(","), es)
+        }).collect()
+    }
+    /// `claude_params` for a frame: what was last read while the messages' runs not read yet are read from a copy of
+    /// the history in the background, then a notify (Leo 2026-12-05, speed pick 1: the plug-in panel read every
+    /// message's runs before the first frame, 2.5 s of the o11 Spot open). Its Review marks fill in when ready.
+    pub fn claude_params_soon(&mut self, cx: &mut Context<Self>) -> Rc<ClaudeParams> {
+        let f = self.edit.ed.doc.oplog_frontiers();
+        if let Some((s, p)) = &self.agent.params && *s == f { return p.clone(); }
+        if self.agent.tracing { return self.claude_params_kept(); }
+        let threads = self.threads_kept();
+        let todo: Vec<(String, Vec<AgentEdit>)> = self.messages(&threads).into_iter().filter(|(k, _)| !self.agent.traces.contains_key(k)).collect();
+        if todo.is_empty() { return self.claude_params(); }
+        self.agent.tracing = true;
+        // diff checks a doc out, so the reading goes on a copy, never the window's doc.
+        let copy = self.edit.ed.doc.fork();
+        let read = cx.background_spawn(async move {
+            todo.into_iter().map(|(k, es)| { let t = traced(&copy, &es); (k, t) }).collect::<Vec<_>>()
+        });
+        cx.spawn(async move |this, cx| {
+            let read = read.await;
+            this.update(cx, |d, cx| {
+                d.agent.tracing = false;
+                for (k, t) in read { d.agent.traces.entry(k).or_insert_with(|| Rc::new(t)); }
+                cx.notify();
+            }).ok();
+        }).detach();
+        self.claude_params_kept()
     }
     /// The values the newest ask (one Chat message, not reverted) set on plug-ins that still hold, read again when the
     /// project changed.
@@ -302,6 +334,14 @@ impl Doc {
         let now = now_ms();
         let mut cands = vec![];
         for e in self.open_agent_edits() {
+            // Only an edit whose agent is still at it can hold anything (`agent_hold::held`'s own test, asked first):
+            // reading what every edit added walked the history per edit, 1.4 s of the o11 Spot open (speed pick 1).
+            let at_it = match e.thread.as_deref() {
+                Some(t) if self.agent.working.contains_key(t) => true,
+                Some(t) if self.agent.sessions.as_ref().is_some_and(|s| s.get(t).is_some()) => false,
+                _ => self.agent.busy.since(&e.by, now).is_some(),
+            };
+            if !at_it { continue; }
             let (tracks, slots) = self.edit_adds_of(&e);
             if tracks.is_empty() && slots.is_empty() { continue; }
             cands.push(Cand { by: e.by.clone(), at: e.at, thread: e.thread.clone(), tracks, slots });

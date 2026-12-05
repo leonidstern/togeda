@@ -1394,7 +1394,7 @@ impl Render for DevicePanel {
             let h = gpui::Focusable::focus_handle(self.search.read(cx), cx);
             window.focus(&h, cx);
         }
-        self.claude = self.doc.update(cx, |d, _| d.claude_params());
+        self.claude = self.doc.update(cx, |d, cx| d.claude_params_soon(cx));
         let track = self.track(cx);
         // The chain (TrackView.tsx Chain): 8 px round it and between the devices' group and Add Plug-in.
         let base = div()

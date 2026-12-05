@@ -85,8 +85,10 @@ impl Shooter {
             commands::init(cx);
             proj_shell::make_project(proj_shell::ProjectIn { data, doc, shared }, window, cx)
         })?;
-        cx.run_until_parked();
-        Ok(Self { cx, win: win.into(), shell: win, frame: Vec::new(), quiet: false, kept: Default::default(), kept_song: vec![], watch: None, pointer: (-1000.0, -1000.0), watch_ms: 0.0, watch_max: 0.0, step_ms: 0.0, bg_ms: 0.0 })
+        let mut s = Self { cx, win: win.into(), shell: win, frame: Vec::new(), quiet: false, kept: Default::default(), kept_song: vec![], watch: None, pointer: (-1000.0, -1000.0), watch_ms: 0.0, watch_max: 0.0, step_ms: 0.0, bg_ms: 0.0 };
+        // Background work apart, so `open under:` counts only the window's own (speed pick 1, 2026-12-05).
+        s.park();
+        Ok(s)
     }
 
     /// Keystrokes as GPUI writes them, space-separated: "cmd-e", "tab", "cmd-shift-z".
@@ -841,16 +843,21 @@ pub fn shots() -> anyhow::Result<()> {
 }
 
 /// A saved script: its project, window size and steps.
-struct Script { spec: String, w: f32, h: f32, steps: Vec<(usize, String)> }
+struct Script { spec: String, w: f32, h: f32, steps: Vec<(usize, String)>, open_under: Option<f64> }
 
 /// Reads a `.test` file: `open:` and `size:` lines, then one step a line. A line starting `#` is a comment, and so is
 /// the rest of a line after two spaces and `#` (one space keeps it: `open: Demo #1`).
 fn read_script(text: &str) -> anyhow::Result<Script> {
-    let mut sc = Script { spec: "synthetic:20x10".into(), w: 1440.0, h: 900.0, steps: Vec::new() };
+    let mut sc = Script { spec: "synthetic:20x10".into(), w: 1440.0, h: 900.0, steps: Vec::new(), open_under: None };
     for (i, line) in text.lines().enumerate() {
         let line = line.split("  #").next().unwrap_or("").trim();
         if line.is_empty() || line.starts_with('#') { continue; }
         if let Some(v) = line.strip_prefix("open:") { sc.spec = v.trim().to_string(); continue; }
+        // `open under: <ms>`: the project opens, window settled, within that time (work sent off its thread apart).
+        if let Some(v) = line.strip_prefix("open under:") {
+            sc.open_under = Some(v.trim().parse().map_err(|_| anyhow::anyhow!("line {}: open under: <ms>", i + 1))?);
+            continue;
+        }
         if let Some(v) = line.strip_prefix("size:") {
             let (a, b) = v.trim().split_once('x').ok_or_else(|| anyhow::anyhow!("line {}: size: WxH", i + 1))?;
             (sc.w, sc.h) = (a.parse()?, b.parse()?);
@@ -965,7 +972,10 @@ fn run_tests(files: &[String]) -> anyhow::Result<()> {
             // A project named relative to the script is found from the script's folder.
             let spec = match path.parent().map(|d| d.join(&sc.spec)) { Some(p) if p.exists() => p.to_string_lossy().into_owned(), _ => sc.spec.clone() };
             let out = path.with_extension("shots");
+            let t_open = Instant::now();
             let mut s = Shooter::open(&spec, sc.w, sc.h)?;
+            let took = t_open.elapsed().as_secs_f64() * 1e3 - s.bg_ms;
+            if let Some(ms) = sc.open_under { anyhow::ensure!(took <= ms, "open under: {ms} failed: took {took:.0} ms"); }
             s.quiet = true;
             for (line, st) in &sc.steps {
                 s.step(st, &out).map_err(|e| anyhow::anyhow!("line {line}: {e}"))?;
