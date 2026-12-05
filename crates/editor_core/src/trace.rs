@@ -303,6 +303,15 @@ impl Trace {
 
     pub fn events(&self) -> &[Ev] { &self.cur.events }
 
+    /// Events logged this session so far, counting those the 3000-line ring has let go: a mark for `events_since`.
+    pub fn logged(&self) -> u64 { self.seq }
+
+    /// The events logged after mark `n` (`logged`): those still kept, all of them when the ring let go of some.
+    pub fn events_since(&self, n: u64) -> &[Ev] {
+        let start = (n.saturating_sub(self.base) as usize).min(self.cur.events.len());
+        &self.cur.events[start..]
+    }
+
     /// Writes the sessions to the data folder (this one last). A failure only means they aren't remembered.
     pub fn flush(&mut self, now: i64) {
         self.wrote = now;
@@ -1038,5 +1047,24 @@ mod tests {
         assert!(is_problem("The audio engine isn't answering: closed"));
         assert!(is_problem("Export needs the audio engine, which didn't start."));
         assert!(!is_problem("Saved"));
+    }
+
+    /// A mark taken before the ring lets go of old lines still finds the lines after it (shots' `trace:` step).
+    #[test]
+    fn a_mark_survives_the_ring_letting_go() {
+        let mut t = Trace::memory(0);
+        for i in 0..10 { t.event(i, "cmd", format!("A{i}")); }
+        let mark = t.logged();
+        for i in 0..5 { t.event(100 + i, "cmd", format!("B{i}")); }
+        assert_eq!(t.events_since(mark).iter().map(|e| e.d.as_str()).collect::<Vec<_>>(), ["B0", "B1", "B2", "B3", "B4"]);
+        // Past 3000: the start is gone, so all that's kept comes back, the newest last.
+        for i in 0..3500 { t.event(200 + i, "cmd", format!("C{i}")); }
+        let since = t.events_since(mark);
+        assert_eq!(since.len(), MAX_EVENTS);
+        assert_eq!(since.last().unwrap().d, "C3499");
+        // A mark taken after the ring turned is exact again.
+        let late = t.logged();
+        t.event(9999, "cmd", "D");
+        assert_eq!(t.events_since(late).iter().map(|e| e.d.as_str()).collect::<Vec<_>>(), ["D"]);
     }
 }

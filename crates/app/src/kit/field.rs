@@ -119,6 +119,33 @@ pub struct TextField {
     /// 0 while the field isn't typed in, so it shows its start.
     scroll: Pixels,
     is_selecting: bool,
+    /// A number field not typed in drags as values do (`value::ValueDrag`, Leo 2026-12-05 option 3): the press, the
+    /// text it started from and the character under it. Each step sends the new text as a Submit.
+    vdrag: Option<(super::value::ValueDrag, String, usize)>,
+    /// Its value is a length (bars.beats.sixteenths from 0), not a position.
+    pub length: bool,
+    /// Told when a drag starts and ends (true, false): the owner holds its writes as one Undo step.
+    /// A drag's steps are each a Submit too (a panel that writes a typed value on Enter), not only Changed.
+    pub drag_submits: bool,
+    pub on_hold: Option<std::rc::Rc<dyn Fn(bool, &mut App)>>,
+    /// What Option-click puts back (one Undo step), set by the owner where one is obvious (0 dB, velocity 100); none,
+    /// as on positions and lengths: Option-click does nothing (CodeRabbit on #737).
+    pub default: Option<SharedString>,
+    /// Esc mid-drag on a project's field: its held Undo step closed and taken back (`Doc::drag_writes`).
+    pub on_cancel: Option<std::rc::Rc<dyn Fn(&mut App)>>,
+    /// The text is the picture's timecode at this many frames a second: a drag moves the part under the press
+    /// (hours, minutes, seconds, frames) with carry, not the hours as a number (CodeRabbit on #737).
+    pub tc_fps: Option<u32>,
+    /// An Option-click reset went out: it sets the value, never steps it, even while the value is picked (#737); off
+    /// again at the next press or arrow.
+    resetting: bool,
+    /// Its entity id: the pointer its drag hid is its own to show again (`value::release_pointer_of`).
+    owner: u64,
+    /// A single click picked it (option 5, Leo 2026-12-05): the ring shows and ↑/↓ step the part under the click
+    /// (Shift a bar, or ten of the last place) until Esc, a click elsewhere or the focus going.
+    picked: Option<usize>,
+    pick_focus: Option<FocusHandle>,
+    pick_sub: Option<gpui::Subscription>,
 }
 
 impl TextField {
@@ -224,8 +251,31 @@ impl TextField {
     ) {
         // A number field not typed in yet: a single click leaves it alone, a double-click types with the whole value
         // selected (values are typed on double-click only, `value::types_on`).
+        // Dimmed: no drag, no pick, no typing (CodeRabbit on #737).
+        if self.disabled || self.shown == Some(super::states::State::Disabled) { return; }
+        self.resetting = false;
         if self.waits_for_double(window) {
-            if !super::value::types_on(event.click_count) { return; }
+            // A press left over from a drag whose let-go never came: it ends first (its Undo step closed, the pointer
+            // back), then this one starts.
+            if self.vdrag.is_some() { self.drag_cancel(false, cx); }
+            // Option-click: back to the default, as one Undo step; with none, nothing (not a pick, not a drag).
+            if event.modifiers.alt {
+                cx.stop_propagation();
+                if let Some(d) = self.default.clone() { self.reset_to(d, cx); }
+                return;
+            }
+            if !super::value::types_on(event.click_count) {
+                // A press that may drag it: a number, or bars.beats.sixteenths by the part under it.
+                let i = self.index_for_mouse_position(event.position);
+                let t = self.content.to_string();
+                use editor_core::value_drag as vd;
+                if self.tc_fps.is_some_and(|r| vd::tc_part_after(&t, i, 0, r).is_some()) || vd::text_part_after(&t, i, 0, self.length).is_some() || vd::text_number_after(&t, 0.0, false).is_some() {
+                    self.vdrag = Some((super::value::ValueDrag::press_by(self.owner, f32::from(event.position.x), f32::from(event.position.y)), t, i));
+                    cx.notify();
+                }
+                return;
+            }
+            self.unpick(cx);
             cx.stop_propagation();
             window.focus(&self.focus_handle, cx);
             self.move_to(0, window, cx);
@@ -258,8 +308,103 @@ impl TextField {
         }
     }
 
-    fn on_mouse_up(&mut self, _: &MouseUpEvent, _window: &mut Window, _: &mut Context<Self>) {
+    fn on_mouse_up(&mut self, _: &MouseUpEvent, window: &mut Window, cx: &mut Context<Self>) {
         self.is_selecting = false;
+        self.drag_up(window, cx);
+    }
+
+    /// A held number field followed the pointer: its text from where the press started, sent as a Submit per step.
+    fn drag_move(&mut self, x: f32, y: f32, fine: bool, cx: &mut Context<Self>) {
+        let Some((d, base, i)) = self.vdrag.as_mut() else { return };
+        let first = !d.moved;
+        let Some(dy) = d.up(x, y) else { return };
+        let (base, i) = (base.clone(), *i);
+        if first { if let Some(h) = self.on_hold.clone() { h(true, cx); } }
+        use editor_core::value_drag as vd;
+        let next = self.tc_fps.and_then(|r| vd::tc_part_after(&base, i, vd::steps(dy, fine), r))
+            .or_else(|| vd::text_part_after(&base, i, vd::steps(dy, fine), self.length)).or_else(|| vd::text_number_after(&base, dy, fine));
+        if let Some(t) = next.filter(|t| t.as_str() != self.content.as_ref()) {
+            self.set_text(t.clone(), cx);
+            // As typed: a sheet keeps its value from Changed (Enter there runs the sheet, so no Submit); a panel that
+            // writes on Enter gets a Submit a step (`drag_submits`), one Undo step with `on_hold`.
+            cx.emit(FieldEvent::Changed(t.clone()));
+            if self.drag_submits { cx.emit(FieldEvent::Submit(t)); }
+        }
+    }
+    /// It let go: a drag ends (one Undo step, the pointer back); a click with no move picks the value (option 5).
+    fn drag_up(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some((mut d, _, i)) = self.vdrag.take() else { return };
+        d.end();
+        if d.moved { if let Some(h) = self.on_hold.clone() { h(false, cx); } } else { self.pick(i, window, cx); }
+        cx.notify();
+    }
+    /// A drag ended without its let-go (Esc, the window let go of, a new press): the pointer back, its Undo step closed,
+    /// and with `restore` the value from before it.
+    pub fn drag_cancel(&mut self, restore: bool, cx: &mut Context<Self>) {
+        let Some((mut d, base, _)) = self.vdrag.take() else { return };
+        d.end();
+        if d.moved {
+            match (restore, self.on_cancel.clone()) {
+                // A project's field: its drag's Undo step is taken back, the exact inverse of what it wrote (several
+                // clips each back to their own gain; CodeRabbit on #737), and the field shows its value from before.
+                (true, Some(c)) => { c(cx); self.set_text(base, cx); }
+                // A sheet's field (no project step): the value from before, sent as typed.
+                (true, None) => {
+                    if base.as_str() != self.content.as_ref() {
+                        self.set_text(base.clone(), cx);
+                        cx.emit(FieldEvent::Changed(base.clone()));
+                        if self.drag_submits { cx.emit(FieldEvent::Submit(base)); }
+                    }
+                    if let Some(h) = self.on_hold.clone() { h(false, cx); }
+                }
+                (false, _) => if let Some(h) = self.on_hold.clone() { h(false, cx); },
+            }
+        }
+        cx.notify();
+    }
+    /// Option-click's reset: the default as the owner's typed value, its writes one Undo step.
+    fn reset_to(&mut self, d: SharedString, cx: &mut Context<Self>) {
+        // Always sent, even when the shown value is the default already: other selected clips may not be (the owner skips
+        // what doesn't change; CodeRabbit on #737).
+        let hold = self.on_hold.clone();
+        if let Some(h) = &hold { h(true, cx); }
+        self.set_text(d.clone(), cx);
+        // Absolute for everything it sets: an owner that steps several things by the same amount sets them instead.
+        // Events go out after this update, so it stays on until the next press or arrow.
+        self.resetting = true;
+        cx.emit(FieldEvent::Changed(d.to_string()));
+        cx.emit(FieldEvent::Submit(d.to_string()));
+        if let Some(h) = &hold { h(false, cx); }
+        cx.notify();
+    }
+    /// A drag or the picked value's arrows are moving it now (an owner steps several things by the same amount then).
+    pub fn stepping(&self) -> bool { !self.resetting && (self.vdrag.is_some() || self.picked.is_some()) }
+    /// A single click picks the value: it takes the arrows (`ValuePick`) until Esc, a click elsewhere or focus loss.
+    fn pick(&mut self, i: usize, window: &mut Window, cx: &mut Context<Self>) {
+        let h = self.pick_focus.get_or_insert_with(|| cx.focus_handle()).clone();
+        self.picked = Some(i);
+        window.focus(&h, cx);
+        if self.pick_sub.is_none() { self.pick_sub = Some(cx.on_blur(&h, window, |f, _, cx| f.unpick(cx))); }
+    }
+    fn unpick(&mut self, cx: &mut Context<Self>) {
+        if self.picked.take().is_some() {
+            if let Some(h) = self.on_hold.clone() { h(false, cx); }  // a held run of arrows ends with it
+            cx.notify();
+        }
+    }
+    /// ↑/↓ on the picked value: `n` steps of the part under the click (Shift: a bar, or ten of the last place).
+    fn pick_step(&mut self, n: i64, shift: bool, cx: &mut Context<Self>) {
+        let Some(i) = self.picked else { return };
+        self.resetting = false;
+        use editor_core::value_drag as vd;
+        let t = self.content.to_string();
+        let next = self.tc_fps.and_then(|r| vd::tc_part_after(&t, i, if shift { n * 10 } else { n }, r))
+            .or_else(|| vd::text_part_after(&t, if shift { 0 } else { i }, n, self.length)).or_else(|| vd::text_number_stepped(&t, n, shift));
+        if let Some(t) = next.filter(|x| x != &t) {
+            self.set_text(t.clone(), cx);
+            cx.emit(FieldEvent::Changed(t.clone()));
+            if self.drag_submits { cx.emit(FieldEvent::Submit(t)); }
+        }
     }
 
     fn on_mouse_move(
@@ -857,6 +1002,18 @@ impl TextField {
             last_bounds: None,
             scroll: px(0.),
             is_selecting: false,
+            vdrag: None,
+            drag_submits: false,
+            length: false,
+            on_hold: None,
+            default: None,
+            on_cancel: None,
+            tc_fps: None,
+            resetting: false,
+            owner: cx.entity_id().as_u64(),
+            picked: None,
+            pick_focus: None,
+            pick_sub: None,
         }
     }
     /// Keeps what is typed under `key` while it isn't sent, and starts with what was kept there (Feedback's words,
@@ -873,7 +1030,13 @@ impl TextField {
         if let Some(k) = self.draft { DRAFTS.with(|d| { d.borrow_mut().insert(k, self.content.to_string()); }); }
     }
     /// A field for a number (a time, dB, BPM): no placeholder.
-    pub fn number(cx: &mut Context<Self>) -> Self { let mut t = Self::new("", cx); t.digits = true; t }
+    pub fn number(cx: &mut Context<Self>) -> Self {
+        let mut t = Self::new("", cx);
+        t.digits = true;
+        // Esc mid-drag (and a window let go of mid-drag, Shell): the value from before it, the pointer back.
+        crate::drags::watch(cx, |f: &TextField, _| f.vdrag.is_some(), |f, cx| f.drag_cancel(true, cx));
+        t
+    }
     /// `light` set: a field in a lighter panel.
     pub fn light(mut self) -> Self { self.light = true; self }
     /// A 16 pt field, the height of the small pills beside it (Clip/Track, Loop, Mute): Leo 2026-12-04,
@@ -1096,6 +1259,18 @@ impl Render for TextField {
             .on_mouse_up(MouseButton::Left, cx.listener(Self::on_mouse_up))
             .on_mouse_up_out(MouseButton::Left, cx.listener(Self::on_mouse_up))
             .on_mouse_move(cx.listener(Self::on_mouse_move))
+            .when(self.vdrag.is_some(), |d| {
+                let (m, u) = (cx.entity().downgrade(), cx.entity().downgrade());
+                d.child(super::value::follow(
+                    move |x, y, shift, _, cx| { m.update(cx, |f, cx| f.drag_move(x, y, shift, cx)).ok(); },
+                    move |w, cx| { u.update(cx, |f, cx| f.drag_up(w, cx)).ok(); },
+                ))
+            })
+            .map(|d| {
+                use editor_core::value_drag as vd;
+                let drags = vd::text_part_after(&self.content, 0, 0, self.length).is_some() || vd::text_number_after(&self.content, 0.0, false).is_some();
+                if self.waits_for_double(window) && drags { d.cursor(CursorStyle::ResizeUpDown) } else { d }
+            })
             .w_full()
             // Under 28 px (an inline field) small parts take 1 px corners.
             .map(|d| if self.light && self.inline.is_some_and(|i| i.h < theme::H_CTL) { d.rounded(px(theme::R1)) } else { d.rounded(px(theme::R2)) })
@@ -1119,8 +1294,37 @@ impl Render for TextField {
                 .when_some(still, |d, c| d.bg(theme::c(c)))
                 .group_hover("kit-field", |s| s.bg(states::layer(Control::TextField, State::Hover)))
                 .group_active("kit-field", |s| s.bg(states::layer(Control::TextField, State::Pressed)))))
-            .when(self.shown == Some(State::Focus), |d| d.shadow(super::focus::ring()))
+            .when(self.shown == Some(State::Focus) || self.picked.is_some(), |d| d.shadow(super::focus::ring()))
             .when(disabled, |d| d.opacity(states::look(Control::TextField, State::Disabled).opacity))
+            .map(|d| self.pick_keys(d, cx))
+    }
+}
+
+/// The field gone mid-drag (its panel closed): the pointer it hid comes back (CodeRabbit on #737).
+impl Drop for TextField {
+    fn drop(&mut self) { super::value::release_pointer_of(self.owner); }
+}
+
+impl TextField {
+    /// A picked number field's keys (option 5): ↑/↓ step it, Shift bigger, Esc gives them back; an arrow held is one
+    /// Undo step (`on_hold`, as `held_steps` does for a knob).
+    fn pick_keys(&self, d: gpui::Stateful<gpui::Div>, cx: &mut Context<Self>) -> gpui::Stateful<gpui::Div> {
+        use super::value::{PickDone, PickDown, PickDownBig, PickUp, PickUpBig};
+        let Some(h) = self.pick_focus.clone() else { return d };
+        // The keys go to an empty spot inside the field (its own focus would be typing), so the field's box is the same.
+        d.child(div().id(("text-field-pick", cx.entity_id())).absolute().size_0().track_focus(&h)
+            .when(self.picked.is_some(), |w| w.key_context("ValuePick"))
+            .on_action(cx.listener(|f, _: &PickUp, _, cx| f.pick_step(1, false, cx)))
+            .on_action(cx.listener(|f, _: &PickDown, _, cx| f.pick_step(-1, false, cx)))
+            .on_action(cx.listener(|f, _: &PickUpBig, _, cx| f.pick_step(1, true, cx)))
+            .on_action(cx.listener(|f, _: &PickDownBig, _, cx| f.pick_step(-1, true, cx)))
+            .on_action(cx.listener(|f, _: &PickDone, window, cx| { f.unpick(cx); window.blur(cx); }))
+            .capture_key_down(cx.listener(|f, ev: &gpui::KeyDownEvent, _, cx| {
+                if f.picked.is_some() && let Some(h) = f.on_hold.clone() { h(matches!(ev.keystroke.key.as_str(), "up" | "down"), cx); }
+            }))
+            .on_key_up(cx.listener(|f, ev: &gpui::KeyUpEvent, _, cx| {
+                if matches!(ev.keystroke.key.as_str(), "up" | "down") && let Some(h) = f.on_hold.clone() { h(false, cx); }
+            })))
     }
 }
 
@@ -1169,6 +1373,38 @@ mod tests {
             div().size_full().track_focus(&self.focus)
                 .on_mouse_down(MouseButton::Left, cx.listener(move |_, _, w, cx| w.focus(&f, cx)))
                 .child(div().w(px(200.)).debug_selector(|| "host-field".into()).child(self.field.clone())) // ds-ok: a test's own layout
+        }
+    }
+    /// A dimmed number field (the `disabled` flag, or the Disabled state the lab shows) keeps still when dragged: its
+    /// value stays and nothing is sent (CodeRabbit on #737); an enabled one moves, so the drag itself reaches it.
+    #[gpui::test]
+    fn a_dimmed_number_field_does_not_drag(cx: &mut gpui::TestAppContext) {
+        for how in [None, Some("flag"), Some("state")] {
+            let (host, vcx) = cx.add_window_view(|_, cx| {
+                let field = cx.new(|cx| { let mut t = TextField::number(cx); t.set_text("120", cx); t });
+                Host { field, focus: cx.focus_handle() }
+            });
+            let field = host.read_with(vcx, |h, _| h.field.clone());
+            field.update(vcx, |t, _| match how { Some("flag") => t.disabled = true, Some("state") => t.shown = Some(super::super::states::State::Disabled), _ => {} });
+            let sent = std::rc::Rc::new(std::cell::Cell::new(0));
+            let s2 = sent.clone();
+            vcx.update(|_, cx| cx.subscribe(&field, move |_, ev: &FieldEvent, _| if matches!(ev, FieldEvent::Changed(_) | FieldEvent::Submit(_)) { s2.set(s2.get() + 1) }).detach());
+            vcx.run_until_parked();
+            let b = vcx.debug_bounds("host-field").expect("drawn");
+            let at = b.origin + gpui::point(px(8.), px(6.));
+            vcx.simulate_mouse_down(at, MouseButton::Left, gpui::Modifiers::default());
+            for dy in [10., 20., 40.] { vcx.simulate_mouse_move(at - gpui::point(px(0.), px(dy)), MouseButton::Left, gpui::Modifiers::default()); vcx.run_until_parked(); }
+            vcx.simulate_mouse_up(at - gpui::point(px(0.), px(40.)), MouseButton::Left, gpui::Modifiers::default());
+            vcx.run_until_parked();
+            let text = field.read_with(vcx, |t, _| t.text().to_string());
+            if how.is_none() {
+                assert_ne!(text, "120", "an enabled field drags");
+                assert!(sent.get() > 0);
+            } else {
+                assert_eq!(text, "120", "{how:?}: a dimmed field keeps its value");
+                assert_eq!(sent.get(), 0, "{how:?}: and sends nothing");
+            }
+            super::super::value::scrub_pointer(false);
         }
     }
     #[gpui::test]
