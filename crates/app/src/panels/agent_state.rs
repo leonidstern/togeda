@@ -278,6 +278,8 @@ impl Doc {
         self.agent.traces.insert(key.to_string(), t.clone());
         t
     }
+    /// Agent features are in use and nothing is being read in the background: what Claude changed is known.
+    pub fn agent_settled(&self) -> bool { self.agent.on && !self.agent.tracing }
     pub fn claude_params_kept(&self) -> Rc<ClaudeParams> { self.agent.params.as_ref().map(|(_, p)| p.clone()).unwrap_or_default() }
     /// The messages as last read (the Chat draws these; `agent_groups` reads them before a frame).
     pub fn agent_groups_kept(&self) -> Rc<Vec<EditGroup>> { self.agent.groups.as_ref().map(|(_, g)| g.clone()).unwrap_or_default() }

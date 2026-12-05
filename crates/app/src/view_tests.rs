@@ -817,8 +817,8 @@ fn the_agents_runs_are_read_only_once_an_agent_feature_is_used(cx: &mut TestAppC
     let _s = agent.ed.doc.subscribe_pre_commit(Box::new(|p| { p.modifier.set_message("Claude: mix Bass --volume -3"); true }));
     agent.ed.set_track(&t, project::edit::TrackFields { volume_db: Some(-3.0), ..Default::default() });
     agent.save().unwrap();
-    let doc = cx.new(|_| crate::panels::Doc::open(&file, "anna").unwrap());
     let n = agent_runs_read();
+    let doc = cx.new(|_| crate::panels::Doc::open(&file, "anna").unwrap());
     doc.update(cx, |d, cx| {
         d.note_agent_edits(cx);
         d.held_refresh(cx);

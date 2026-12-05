@@ -1286,8 +1286,9 @@ impl DevicePanel {
                 editor_core::look::View::Review => "Review: only what Claude's newest ask changed",
             };
             // Review is off on a track Claude's newest ask changed nothing on (the info bar says why).
-            // Before agent features are in use nothing is known yet: Review stays on, and picking it turns them on.
-            let off = v == editor_core::look::View::Review && self.doc.read(cx).agent.on && !self.track(cx).is_some_and(|t| self.has_review(&t));
+            // Before agent features are in use, or while Claude's changes are still being read, nothing is known yet: Review
+            // stays on (picking it turns agent features on).
+            let off = v == editor_core::look::View::Review && self.doc.read(cx).agent_settled() && !self.track(cx).is_some_and(|t| self.has_review(&t));
             if off {
                 col = col.child(crate::info::tip(self.view_button(format!("fx-view-{}", v.code()), v.label(), false, false, window).opacity(theme::O_DISABLED).cursor_default(), REVIEW_OFF));
                 continue;
