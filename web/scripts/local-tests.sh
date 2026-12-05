@@ -114,6 +114,8 @@ echo $$ > "$LOCK/pid"
 
 OUT="${OUT_ROOT:-$WEB/test-results}/$(date +%Y-%m-%d-%H%M)"
 mkdir -p "$OUT/e2e"
+# A minute's folder can be reused (two runs in one minute): native results from before don't count for this run.
+rm -f "$OUT/guide.rc" "$OUT/guide.txt" "$OUT/usability.txt" "$OUT/usability.jsonl" "$OUT/native.txt"
 ln -sfn "$OUT" "${OUT_ROOT:-$WEB/test-results}/latest"
 # Keep the newest 14 runs' results (about 10 MB each).
 ls -td "${OUT_ROOT:-$WEB/test-results}"/20* 2>/dev/null | tail -n +15 | while read -r d; do rm -rf "$d"; done
