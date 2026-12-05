@@ -24,21 +24,42 @@ cmd="${1:-}"; shift || true
 name="main"
 if [ $# -gt 0 ] && [[ "$1" != --* ]] && { [ "$cmd" = start ] || [ $# -gt 1 ] || [[ "$cmd" =~ ^(look|log|stop)$ ]]; }; then name="$1"; shift; fi
 HERE="$(cd "$(dirname "$0")" && pwd)"
+# A session's name is a folder under $BASE that start empties: letters, digits, - and _ only.
+[[ "$name" =~ ^[A-Za-z0-9_-]+$ ]] || { echo "a session name is letters, digits, - and _ only: $name"; exit 1; }
 d="$BASE/$name"
 
-alive() { [ -f "$d/pid" ] && kill -0 "$(cat "$d/pid")" 2>/dev/null; }
+# The pid in $d/<f> when it is still ours: the editor (shots --serve on this folder) or the fifo's holder (sleep).
+ours() {
+  local p; p=$(cat "$d/$1" 2>/dev/null) || return 1
+  [[ "$p" =~ ^[0-9]+$ ]] || return 1
+  local c; c=$(ps -p "$p" -o command= 2>/dev/null) || return 1
+  case "$1" in pid) [[ "$c" == *shots*--serve*"$d"* ]] ;; holder) [[ "$c" == sleep* ]] ;; *) return 1 ;; esac && echo "$p"
+}
+alive() { ours pid >/dev/null; }
+stopped() { echo "error: the editor stopped: $(grep -m1 -E 'panicked|error' "$d/out" 2>/dev/null || tail -1 "$d/out" 2>/dev/null)"; }
+# One line into the fifo, given up after 5 s: opening it waits for a reader, so an editor that died after the check
+# would hang it (the holder only writes).
+put() {
+  printf '%s\n' "$1" > "$d/in" &
+  local w=$! n=0
+  while kill -0 "$w" 2>/dev/null; do
+    n=$((n + 1)); [ $n -gt 50 ] && { kill "$w" 2>/dev/null; wait "$w" 2>/dev/null; return 1; }
+    sleep 0.1
+  done
+  wait "$w"
+}
 # Sends one line and prints the answer up to its "ok" or "error: …".
 send() {
   # Writing to the fifo with the editor gone would wait forever: say it stopped instead.
-  alive || { echo "error: the editor stopped: $(grep -m1 -E 'panicked|error' "$d/out" || tail -1 "$d/out") (session.sh stop, then start)"; return 1; }
+  alive || { echo "$(stopped) (session.sh stop, then start)"; return 1; }
   local before; before=$(wc -l < "$d/out")
-  printf '%s\n' "$1" > "$d/in"
+  put "$1" || { stopped; return 1; }
   local n=0
   while :; do
     local now; now=$(wc -l < "$d/out")
     if [ "$now" -gt "$before" ] && tail -n +"$((before + 1))" "$d/out" | grep -qE '^(ok|error: .*)$'; then break; fi
     # The editor gone (a panic): say so at once with its last words, not after a minute's wait.
-    alive || { echo "error: the editor stopped: $(grep -m1 -E 'panicked|error' "$d/out" || tail -1 "$d/out")"; return 1; }
+    alive || { stopped; return 1; }
     n=$((n + 1)); [ $n -gt 600 ] && { echo "error: the editor didn't answer in 60 s"; return 1; }
     sleep 0.1
   done
@@ -52,14 +73,15 @@ case "$cmd" in
     hostile=""; size="1440x900"
     while [ $# -gt 0 ]; do case "$1" in --hostile) hostile=1 ;; --size) size="$2"; shift ;; esac; shift; done
     [ -x "$BIN/shots" ] || { echo "build shots first (see the top of this file)"; exit 1; }
-    if [ -f "$d/pid" ] && kill -0 "$(cat "$d/pid")" 2>/dev/null; then echo "session $name is running (session.sh stop $name)"; exit 1; fi
+    if alive; then echo "session $name is running (session.sh stop $name)"; exit 1; fi
     rm -rf "${d:?}"; mkdir -p "$d/pics"
     if [ -n "$hostile" ]; then "$BIN/mkproject" "$d/made" --hostile >/dev/null; else "$BIN/mkproject" "$d/made" --demo >/dev/null; fi
     cp -R "$d/made/Demo Song" "$d/"
     mkfifo "$d/in"; : > "$d/out"; : > "$d/log"
     # A fresh home: no settings or kept view from the Mac's own Togeda.
     mkdir -p "$d/home"
-    (cd "$d" && HOME="$d/home" nohup "$BIN/shots" --serve "$d/Demo Song" --size "$size" --out "$d/pics" < "$d/in" > "$d/out" 2>&1 & echo $! > "$d/pid")
+    # The pid is shots' own (nohup execs it), not a subshell's, so stop and the checks find the editor itself.
+    (cd "$d" && { HOME="$d/home" nohup "$BIN/shots" --serve "$d/Demo Song" --size "$size" --out "$d/pics" < "$d/in" > "$d/out" 2>&1 & echo $! > "$d/pid"; })
     # Something keeps the fifo open between steps.
     (nohup sleep 86400 > "$d/in" & echo $! > "$d/holder")
     for _ in $(seq 1 300); do grep -q '^ready' "$d/out" && break; sleep 0.1; done
@@ -98,8 +120,9 @@ case "$cmd" in
     if [ "$cmd" = check ]; then echo "$task: $verdict"; else node "$HERE/score.mjs" "$task" "$d/log" "$verdict"; fi
     ;;
   stop)
-    alive && printf 'quit\n' > "$d/in" || true
-    for f in holder pid; do [ -f "$d/$f" ] && kill "$(cat "$d/$f")" 2>/dev/null || true; done
+    alive && put quit || true
+    sleep 0.2
+    for f in holder pid; do p=$(ours "$f") && kill "$p" 2>/dev/null || true; done
     echo "stopped $name ($d kept: log, pics)"
     ;;
   *) sed -n 2,16p "$0"; exit 1 ;;
