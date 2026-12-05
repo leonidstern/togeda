@@ -384,6 +384,8 @@ impl Editor {
     /// A key held on a stepper: its repeats are one Undo step until `release` (the key comes up).
     pub fn hold(&mut self) { let doc = self.doc.clone(); self.undo.hold(&doc); }
     pub fn release(&mut self) { let doc = self.doc.clone(); self.undo.release(&doc); }
+    /// A held step canceled: closed and taken back if it wrote anything, never offered to Redo (`Undo::release_dropped`).
+    pub fn release_dropped(&mut self) -> Option<Done> { let doc = self.doc.clone(); let r = self.undo.release_dropped(&doc); if r.is_some() { self.fresh(); } r }
     /// Writes Undo skips (origin `found`, `midi-map`, `notes`).
     pub fn quiet<R>(&mut self, origin: &str, f: impl FnOnce(&mut Editor) -> R) -> R {
         self.doc.commit();
