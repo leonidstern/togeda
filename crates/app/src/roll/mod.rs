@@ -1105,14 +1105,15 @@ impl RollView {
         let start = tc.unwrap_or_else(|| t.start.clone());
         let texts: Vec<String> = vec![start, t.end.clone(), t.length.clone(),
             lp.map_or_else(String::new, |l| crate::timefmt::pos(&map, l.0 + d.shift)), lp.map_or_else(String::new, |l| crate::timefmt::length(&map, l.0 + d.shift, l.1))];
+        // The rate on every refresh: a new picture rate can leave the text as it was (CodeRabbit on #737).
+        if let Some((_, e)) = self.cfields.iter().find(|(f, _)| *f == CF::Start) { e.update(cx, |e, _| e.tc_fps = tc_fps); }
         // Values changed elsewhere (a drag, Undo) show; a field being typed in keeps its text.
         if self.cshown.as_ref() != Some(&(c.id.clone(), texts.clone())) {
             let first = self.cshown.as_ref().is_none_or(|(id, _)| id != &c.id);
             for (i, (_, e)) in self.cfields.clone().into_iter().enumerate() {
                 if !first && e.read(cx).focus_handle(cx).is_focused(window) { continue; }
                 let s = texts[i].clone();
-                let fps = if i == 0 { tc_fps } else { None };
-                e.update(cx, |e, cx| { e.tc_fps = fps; e.set_text(s, cx) });
+                e.update(cx, |e, cx| e.set_text(s, cx));
             }
             self.cshown = Some((c.id.clone(), texts));
         }
@@ -1757,6 +1758,11 @@ mod lane_corner_tests {
         roll.update(cx, |_, cx| cx.notify());
         cx.run_until_parked();
         assert_eq!(fps(cx), Some(25), "the picture's rate");
+        // A new rate with the same text (the clip at 00:00:00:00): the field still takes it (CodeRabbit on #737).
+        doc.update(cx, |d, cx| d.write("Picture Rate", cx, |e| e.set_video_rate((30.0, false))));
+        roll.update(cx, |_, cx| cx.notify());
+        cx.run_until_parked();
+        assert_eq!(fps(cx), Some(30), "the new rate");
     }
 }
 

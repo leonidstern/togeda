@@ -400,6 +400,11 @@ impl ClipPanel {
         let song = self.doc.read(cx).song.clone();
         let t = cp::texts(&song, c, cp::frames_of(&song, c));
         let tr = transpose_text(c);
+        // Clip Start reads the picture's timecode when there is one: its drag moves the part under the press, at the
+        // picture's rate, set on every refresh (a new rate can leave the text as it was; CodeRabbit on #737).
+        let tc = editor_core::comment_export::tick_tc(&song, c.span.s).is_some()
+            .then(|| editor_core::picture_edit::picture_rate(&song.picture).fps.round() as u32);
+        if let Some((_, e)) = self.fields.iter().find(|(f, _)| *f == F::Start) { e.update(cx, |x, _| x.tc_fps = tc); }
         if self.shown.as_ref().is_some_and(|(id, x, n, st)| id == &c.id && x == &t && n == &c.name && st == &tr) { return; }
         let first = self.shown.as_ref().is_none_or(|(id, ..)| id != &c.id);
         for (f, e) in self.fields.clone() {
@@ -410,10 +415,7 @@ impl ClipPanel {
                 F::Gain => t.gain.clone(), F::FadeIn => t.fin.clone(), F::FadeOut => t.fout.clone(), F::Bpm => t.bpm.clone(),
                 F::Transpose => tr.clone(),
             };
-            // Clip Start reads the picture's timecode when there is one: its drag moves the part under the press.
-            let tc = (f == F::Start && editor_core::comment_export::tick_tc(&song, c.span.s).is_some())
-                .then(|| editor_core::picture_edit::picture_rate(&song.picture).fps.round() as u32);
-            e.update(cx, |x, cx| { x.tc_fps = tc; x.set_text(s, cx) });
+            e.update(cx, |x, cx| x.set_text(s, cx));
         }
         self.shown = Some((c.id.clone(), t, c.name.clone(), tr));
     }
