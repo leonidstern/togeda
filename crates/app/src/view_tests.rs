@@ -879,3 +879,28 @@ fn a_drop_down_opens_our_menu_and_takes_the_arrows_return_and_typing(cx: &mut Te
     cx.run_until_parked();
     assert_eq!(view.read_with(cx, |v, _| v.grid.clone()), "Bar", "typing b goes to Bar");
 }
+
+/// CodeRabbit on PR 733: the row under the pointer is the row Return picks. With 1/8 picked and the pointer on 1/32,
+/// only 1/32 lights and Return picks it, not 1/8. Tab closes the open menu, as Esc does, so the keys don't leave it open.
+#[gpui::test]
+fn a_drop_downs_hovered_row_is_the_one_return_picks(cx: &mut TestAppContext) {
+    cx.update(|cx| { crate::kit::init(cx); crate::commands::init(cx); });
+    let (view, cx) = cx.add_window_view(|_, _| GridPick { grid: "1/8".into() });
+    cx.run_until_parked();
+    let at = point(px(20.), px(crate::kit::theme::H_CTL / 2.)); // ds-ok: a test's own layout
+    cx.simulate_click(at, Modifiers::default());
+    cx.run_until_parked();
+    let row = cx.debug_bounds("menu-row-1/32").expect("the menu shows 1/32");
+    cx.simulate_mouse_move(row.center(), None, Modifiers::default());
+    cx.run_until_parked();
+    cx.simulate_keystrokes("enter");
+    cx.run_until_parked();
+    assert_eq!(view.read_with(cx, |v, _| v.grid.clone()), "1/32", "Return picks the hovered row");
+    cx.simulate_click(at, Modifiers::default());
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("menu-row-1/4").is_some(), "open again");
+    cx.simulate_keystrokes("tab");
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("menu-row-1/4").is_none(), "Tab closed it");
+    assert_eq!(view.read_with(cx, |v, _| v.grid.clone()), "1/32", "Tab picks nothing");
+}

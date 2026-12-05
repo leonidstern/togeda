@@ -282,7 +282,10 @@ impl RenderOnce for Menu {
         div()
             .id(self.id)
             .role(gpui::Role::Menu)
-            .when_some(keyed, |d, (f, run, on)| d.track_focus(&f).key_context("DropMenu").on_action(run).on_key_down(on))
+            .when_some(keyed, |d, (f, run, on)| d.track_focus(&f).key_context("DropMenu").on_action(run).on_key_down(on)
+                // Tab and Shift-Tab (focus.rs FocusNext/FocusPrev) would take the keys from the open menu: they close it.
+                .when_some(close.clone(), |d, c| { let c2 = c.clone(); d.on_action(move |_: &super::focus::FocusNext, w, cx| { c(w, cx); cx.stop_propagation(); })
+                    .on_action(move |_: &super::focus::FocusPrev, w, cx| { c2(w, cx); cx.stop_propagation(); }) }))
             .flex()
             .flex_col()
             .min_w(px(self.min_w))
@@ -367,9 +370,16 @@ impl RenderOnce for Menu {
                 MenuItem::Item { label, key, checked, disabled, act } => {
                     let close = close.clone();
                     let o = open.clone();
+                    let nv = nav.clone();
+                    let row_name = format!("menu-row-{label}");
                     div()
                         .id(i)
-                        .on_hover(move |over, _, cx| if *over { want_sub(&o, None, cx) })
+                        .debug_selector(move || row_name.clone())
+                        .on_hover(move |over, _, cx| if *over {
+                            want_sub(&o, None, cx);
+                            // The pointer's row is the keys' row too, so one row lights and Return runs it.
+                            if let Some(n) = nv.as_ref().filter(|_| !disabled) { n.update(cx, |n, cx| if n.hi != Some(i) { n.hi = Some(i); cx.notify(); }); }
+                        })
                         .role(if checked { gpui::Role::MenuItemCheckBox } else { gpui::Role::MenuItem })
                         .aria_label(label.clone())
                         .when(checked, |d| d.aria_toggled(gpui::Toggled::True))
