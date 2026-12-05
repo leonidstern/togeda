@@ -42,15 +42,19 @@ fn the_frame_follows_the_clock() {
     // Playing through 2 s: every frame arrives exact by the time it is due, decoded off this thread. A frame not
     // exact on time gets one more frame's time (40 ms) before it counts as late: on a busy CI Mac (five runner
     // copies) the decoder thread can miss a wake-up without falling behind.
+    // Frame i is asked for on a fixed beat, start + i·40 ms, so a slow answer never pushes the later asks back (a
+    // decoder slower than 25 fps falls behind and fails). Exact counts only when seen by its own deadline, ask + 40 ms.
     let mut late = 0;
-    for i in 0..50 {
-        std::thread::sleep(Duration::from_millis(40));
+    let start = Instant::now();
+    for i in 0..50u32 {
+        let ask = start + Duration::from_millis(40) * (i + 1);
+        if let Some(wait) = ask.checked_duration_since(Instant::now()) { std::thread::sleep(wait); }
+        let deadline = ask + Duration::from_millis(40);
         let t = 20.0 + i as f64 * 0.04;
-        let due = Instant::now();
-        let mut exact = m.at(t, true).exact;
-        while !exact && due.elapsed() < Duration::from_millis(40) {
+        let mut exact = m.at(t, true).exact && Instant::now() <= deadline;
+        while !exact && Instant::now() < deadline {
             std::thread::sleep(Duration::from_millis(2));
-            exact = m.at(t, true).exact;
+            exact = m.at(t, true).exact && Instant::now() <= deadline;
         }
         if !exact {
             late += 1;
