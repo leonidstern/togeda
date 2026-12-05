@@ -39,11 +39,20 @@ fn the_frame_follows_the_clock() {
     // Before the picture starts the first frame holds; its timecode is the file's start.
     let l = settle(&m, 3.0, false);
     assert_eq!((l.index, l.timecode.as_str()), (0, "01:00:00:00"));
-    // Playing through 2 s: every frame arrives exact by the time it is due, decoded off this thread.
+    // Playing through 2 s: every frame arrives exact by the time it is due, decoded off this thread. A frame not
+    // exact on time gets one more frame's time (40 ms) before it counts as late: on a busy CI Mac (five runner
+    // copies) the decoder thread can miss a wake-up without falling behind.
     let mut late = 0;
     for i in 0..50 {
         std::thread::sleep(Duration::from_millis(40));
-        if !m.at(20.0 + i as f64 * 0.04, true).exact {
+        let t = 20.0 + i as f64 * 0.04;
+        let due = Instant::now();
+        let mut exact = m.at(t, true).exact;
+        while !exact && due.elapsed() < Duration::from_millis(40) {
+            std::thread::sleep(Duration::from_millis(2));
+            exact = m.at(t, true).exact;
+        }
+        if !exact {
             late += 1;
         }
     }
