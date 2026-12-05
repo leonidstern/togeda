@@ -191,6 +191,9 @@ impl Doc {
         self.agent.params = Some((f, p.clone()));
         p
     }
+    /// Tests: what Claude's newest ask changed, as if read from the history now (kept until the project changes).
+    #[cfg(test)]
+    pub fn claude_params_for_test(&mut self, p: ClaudeParams) { self.agent.params = Some((self.edit.ed.doc.oplog_frontiers(), Rc::new(p))); }
     /// A message's runs as the history has them, read once (`AgentState::traces`).
     fn traced(&mut self, key: &str, es: &[AgentEdit]) -> Rc<Traced> {
         if let Some(t) = self.agent.traces.get(key) { return t.clone(); }

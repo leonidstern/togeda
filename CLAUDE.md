@@ -1638,6 +1638,10 @@ follow, add one line here in the same PR.
   device turns is in the track's color (`ink_of`). A/B in a wide card's head (narrow: ··· Compare), parameters only,
   kept for the session (`ab_press`); a device's version is one row with Sidechain and Map, Change with Claude… at the foot. Next stages: typing a value (needs the host's
   text-to-value), instruments/MIDI/modulator displays.
+- Plug-in meters stand in the chain between the cards, not inside them (Leo 2026-12-04, "meters should be before and
+  after plugin not inside"): one bar before the first plug-in (its input), one between two (the second's input = the
+  first's output), one after the last (its output); none before an instrument or around a kit or MIDI device
+  (`chain_meter`, `metered`).
 - A card's head gives the name its room first (Leo 2026-12-04, "Ech…" and "No pre…" on 3-unit cards): the name and the
   preset line under it are measured, "Off" always shows, and Swap, then Search, then A|B, then "approx." go to the ···
   menu when they would cut either (`head_extras`); only a head with nothing left to move ends its preset in "…".
