@@ -59,12 +59,40 @@ if (existsSync(skipFile))
 
 // Rust tests that name a spec id: the rule's logic is checked even where no script clicks through it.
 const unit = new Set();
+// Files that are test modules as a whole (`#[cfg(test)] mod view_tests;` in their parent): <dir>/<name>.rs.
+const testFiles = new Set();
+const findTestMods = (d) => {
+  for (const e of readdirSync(d, { withFileTypes: true })) {
+    if (e.name === "target" || e.name.startsWith(".")) continue;
+    const p = join(d, e.name);
+    if (e.isDirectory()) findTestMods(p);
+    else if (e.name.endsWith(".rs")) {
+      const here = /^(mod|lib|main)\.rs$/.test(e.name) ? d : join(d, e.name.replace(/\.rs$/, ""));
+      for (const m of readFileSync(p, "utf8").matchAll(/#\[cfg\(test\)\]\s*(?:pub(?:\([^)]*\))?\s+)?mod\s+(\w+)\s*;/g)) testFiles.add(join(here, `${m[1]}.rs`));
+    }
+  }
+};
+findTestMods(join(ROOT, "crates"));
+// Spec ids in test code only: a file under a tests/ folder or a test module's own file, or inside a #[cfg(test)]
+// module (to the end of its braces); an id in a production comment says nothing about a test.
+const testIds = (p) => {
+  const text = readFileSync(p, "utf8");
+  const ids = (s) => [...s.matchAll(/EDT-[A-Z]+-\d+/g)].map((m) => m[0]);
+  if (/[\\/]tests[\\/]/.test(p) || testFiles.has(p)) return ids(text);
+  const out = [];
+  for (const m of text.matchAll(/#\[cfg\(test\)\]\s*(?:pub(?:\([^)]*\))?\s+)?mod\s+\w+\s*\{/g)) {
+    let depth = 1, i = m.index + m[0].length;
+    for (; i < text.length && depth > 0; i++) { if (text[i] === "{") depth++; else if (text[i] === "}") depth--; }
+    out.push(...ids(text.slice(m.index, i)));
+  }
+  return out;
+};
 const walk = (d) => {
   for (const e of readdirSync(d, { withFileTypes: true })) {
     if (e.name === "target" || e.name.startsWith(".")) continue;
     const p = join(d, e.name);
     if (e.isDirectory()) walk(p);
-    else if (e.name.endsWith(".rs")) for (const m of readFileSync(p, "utf8").matchAll(/EDT-[A-Z]+-\d+/g)) unit.add(m[0]);
+    else if (e.name.endsWith(".rs")) for (const id of testIds(p)) unit.add(id);
   }
 };
 walk(join(ROOT, "crates"));

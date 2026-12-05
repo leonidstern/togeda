@@ -19,7 +19,12 @@ trap 'rm -rf "$TMP"' EXIT
 "$BIN/mkproject" "$TMP/made" --demo >/dev/null
 if [ $# -gt 0 ]; then FILES=("$@"); else FILES=("$HERE"/*.test "$HERE"/guide/*.test); fi
 USE=()
-[ -z "${USABILITY_OUT:-}" ] || USE=(--usability "$USABILITY_OUT")
+if [ -n "${USABILITY_OUT:-}" ]; then
+  # A file of this run's own: its id first, a "complete" line last; usability.mjs compares only with complete runs.
+  RUN_ID="$(date +%Y%m%d-%H%M%S)-$$"
+  printf '{"run":"%s","started":true}\n' "$RUN_ID" > "$USABILITY_OUT"
+  USE=(--usability "$USABILITY_OUT")
+fi
 fails=0
 for f in "${FILES[@]}"; do
   [ -f "$f" ] || f="$HERE/$f"
@@ -40,4 +45,5 @@ for f in "${FILES[@]}"; do
   echo "${line:-FAIL $(basename "$f")  (no answer from shots)}"
   case "$line" in ok*) ;; *) fails=$((fails + 1)) ;; esac
 done
+[ -z "${USABILITY_OUT:-}" ] || printf '{"run":"%s","complete":true,"scripts":%d,"fails":%d}\n' "$RUN_ID" "${#FILES[@]}" "$fails" >> "$USABILITY_OUT"
 [ "$fails" = 0 ]

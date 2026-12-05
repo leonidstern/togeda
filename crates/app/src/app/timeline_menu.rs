@@ -266,10 +266,13 @@ impl Timeline {
         let finder = cx.read_from_clipboard().is_some_and(|c| c.entries().iter().any(|e| matches!(e, gpui::ClipboardEntry::ExternalPaths(_))));
         let has_clip = !self.clipboard.is_empty() || finder;
         let here = |tick: f64| -> Vec<MenuItem> {
-            let name = new_section_name(song.markers.iter().map(|m| m.name.as_str()));
             vec![
                 MenuItem::new("Move Playhead Here", act(&me, move |t, _| t.relocate(tick / PPQ))),
-                MenuItem::new("Add Section Here", act(&me, move |t, cx| { t.write("Add Section", cx, |e| e.add_marker(tick, &name)); })),
+                MenuItem::new("Add Section Here", act(&me, move |t, cx| { t.write("Add Section", cx, |e| {
+                    // Named from the sections there are when it is added, not when the menu opened (CodeRabbit on #738).
+                    let name = new_section_name(e.song().markers.iter().map(|m| m.name.as_str()));
+                    e.add_marker(tick, &name)
+                }); })),
             ]
         };
         match what {

@@ -1628,6 +1628,11 @@ impl Shell {
             g.push(("muted_tracks", names(&|t| t.mute)));
             g.push(("hidden_tracks", names(&|t| d.hidden.contains(&t.id)))); // for this person (the Tracks list)
             g.push(("group_tracks", names(&|t| t.group)));
+            // Each header's chips after its name as drawn ("Bass: Inactive, Time"), tracks without any left out.
+            g.push(("header_tags", s.tracks.iter().filter_map(|t| {
+                let tags = tl.head_of(&t.id, cx).tags();
+                (!tags.is_empty()).then(|| format!("{}: {}", t.name, tags.into_iter().map(|(_, w)| w).collect::<Vec<_>>().join(", ")))
+            }).collect::<Vec<_>>().join("; ")));
             g.push(("vca_tracks", names(&|t| t.vca)));
             g.push(("mix_groups", s.mix_groups.iter().map(|m| m.name.clone()).collect::<Vec<_>>().join(", ")));
             g.push(("sections", s.sections.iter().map(|x| format!("{}@{:.2}", x.name, x.start / project::PPQ)).collect::<Vec<_>>().join(", ")));
