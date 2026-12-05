@@ -412,6 +412,25 @@ int main() {
         expect(c.letGos() >= 1, "the held note was let go");
     }
 
+    // ---- Sound: the let-go's edges (CodeRabbit on #730) ----
+    // A key that went down here just before another track was picked, not yet in a block: it doesn't sound after.
+    {
+        Chain c(12, 48000, [](std::vector<uint8_t>) {});
+        auto synth = std::make_shared<Synth>();
+        auto s = std::make_shared<Slot>();
+        s->key = s->pluginId = s->name = "Synth";
+        s->plugin = synth;
+        c.setSlots({s});
+        c.refreshLatency();
+        float bl[128], br[128];
+        c.wakeLive();
+        for (int i = 0; i < 4; ++i) c.playLive(bl, br, 128);
+        const uint8_t on[3] = {0x90, 40, 100};
+        c.liveMidi(on, 3);  // queued, no block yet
+        c.letGoLive();      // another track picked
+        for (int i = 0; i < 8; ++i) c.playLive(bl, br, 128);
+        expect(synth->notes.load() == 0, "a note on queued before the let-go isn't played after it (" + std::to_string(synth->notes.load()) + ")");
+    }
     // ---- a MIDI device plays into the instrument after it (DEV-12) ----
     {
         const std::string up =

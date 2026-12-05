@@ -541,6 +541,17 @@ void Chain::liveMidi(const uint8_t* d, size_t n) {
 }
 
 void Chain::letGoLive() {
+    {
+        // What was played here and not reached a block yet: its note ons would sound after the let-go, held for ever
+        // (CodeRabbit on #730). Note offs stay.
+        std::lock_guard<std::mutex> lock(liveMutex_);
+        int w = 0;
+        for (int i = 0; i < nLive_; ++i) {
+            const int st = liveQ_[i].status & 0xF0;
+            if (!(st == 0x90 && liveQ_[i].data2 > 0)) liveQ_[w++] = liveQ_[i];
+        }
+        nLive_ = w;
+    }
     letGoLive_.store(true, std::memory_order_release);
 }
 
