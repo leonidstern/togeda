@@ -256,6 +256,9 @@ public:
      *  note held and its output silent. Never sent on: the caller mixes it in.
      *  deadlineNs (steady_clock): plug-ins in a helper process that haven't answered by then play silence. */
     bool playLive(float* left, float* right, int frames, int64_t deadlineNs = 0) DAW_NONBLOCKING;
+    /** Whether a let-go is asked for or still being sent (the audio thread, which runs playLive, only). A chain no
+     *  longer played live gets live blocks until it isn't (NativeEngine's going_). */
+    bool lettingGo() const { return letGoPending_ || letGoLive_.load(std::memory_order_acquire); }
     static constexpr double kLiveIdleMs = 3000;
 
 private:
@@ -386,6 +389,8 @@ private:
     // A let-go that didn't fit its block (playLive's thread only): the notes held when it was asked for, a bit each
     // by channel and pitch, and the channels still owed Sustain off and All Notes Off.
     bool letGoPending_ = false;
+    // Channels whose sustain pedal the live player holds down now (the last live CC64 there), a bit each.
+    uint16_t livePedal_ = 0;
     uint8_t letGoNotes_[16][16] = {};
     uint16_t letGoChans_ = 0;
     // MIDI devices' notes for the plug-in after them (DEV-12): two, so one is read while the next is written.

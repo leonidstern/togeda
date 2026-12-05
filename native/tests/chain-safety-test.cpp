@@ -79,19 +79,21 @@ std::shared_ptr<Slot> slotOf(Odd::Kind k, const std::string& name) {
 class Synth final : public Plugin {
 public:
     std::atomic<int> cc120{0}, cc123{0}, sustainOff{0}, resets{0}, notes{0}, pitchSum{0}, offs{0};
-    std::atomic<int> sustainOn{0}, offsCh0Low{0}, cc123Ch0{0};  // pedal downs; offs of channel 1's lowest key, its All Notes Off
+    std::atomic<int> sustainOn{0};                                    // pedal downs
+    std::atomic<int> offsLow[16] = {}, cc123At[16] = {}, sustainOffAt[16] = {};  // by channel: offs of the lowest key, All Notes Off, Sustain off
     bool instrument() const override { return true; }
     void midi(const MidiEvent* e, int n) override {
         for (int i = 0; i < n; ++i) {
             if ((e[i].status & 0xF0) == 0x90 && e[i].data2) notes++, pitchSum += e[i].data1;
             if ((e[i].status & 0xF0) == 0x80 || ((e[i].status & 0xF0) == 0x90 && !e[i].data2)) {
                 offs++;
-                if (e[i].status == 0x80 && e[i].data1 == 0) offsCh0Low++;
+                if ((e[i].status & 0xF0) == 0x80 && e[i].data1 == 0) offsLow[e[i].status & 0x0F]++;
             }
             if ((e[i].status & 0xF0) != 0xB0) continue;
             if (e[i].data1 == 120) cc120++;
             if (e[i].data1 == 123) cc123++;
-            if (e[i].status == 0xB0 && e[i].data1 == 123) cc123Ch0++;
+            if (e[i].data1 == 123) cc123At[e[i].status & 0x0F]++;
+            if (e[i].data1 == 64 && e[i].data2 == 0) sustainOffAt[e[i].status & 0x0F]++;
             if (e[i].data1 == 64 && e[i].data2 == 0) sustainOff++;
             if (e[i].data1 == 64 && e[i].data2 >= 64) sustainOn++;
         }
@@ -533,13 +535,20 @@ int main() {
         expect(synth->notes.load() == 2048, "every key on every channel went down (" + std::to_string(synth->notes.load()) + ")");
         c.letGoLive();
         c.playLive(bl, br, 128);  // the first 1024: channels 1 to 8, with their All Notes Off
-        expect(synth->offsCh0Low.load() == 1 && synth->cc123Ch0.load() == 1, "channel 1 let go in the first block");
-        const uint8_t again[3] = {0x90, 0, 100};
+        expect(synth->offsLow[0].load() == 1 && synth->cc123At[0].load() == 1, "channel 1 let go in the first block");
+        // Keys played again after it: on channel 1 (let go already) and channel 16 (its last notes go in block 3).
+        const uint8_t again[3] = {0x90, 0, 100}, again16[3] = {0x9F, 0, 100};
         c.liveMidi(again, 3);
+        c.liveMidi(again16, 3);
         for (int i = 0; i < 4; ++i) c.playLive(bl, br, 128);
         expect(synth->offs.load() == 2048, "every note held at the let-go let go, over three blocks (" + std::to_string(synth->offs.load()) + " of 2048)");
-        expect(synth->offsCh0Low.load() == 1 && synth->cc123Ch0.load() == 1,
-               "and the key played again after it keeps sounding (" + std::to_string(synth->offsCh0Low.load()) + " offs, " + std::to_string(synth->cc123Ch0.load()) + " All Notes Off)");
+        expect(synth->offsLow[0].load() == 1 && synth->cc123At[0].load() == 1,
+               "and the key played again after it keeps sounding (" + std::to_string(synth->offsLow[0].load()) + " offs, " + std::to_string(synth->cc123At[0].load()) + " All Notes Off)");
+        // Channel 16, played on before its let-go was done: no All Notes Off (the new key sounds on), but Sustain off,
+        // so its old voices don't ring on held (CodeRabbit on #730).
+        expect(synth->offsLow[15].load() == 1 && synth->cc123At[15].load() == 0,
+               "a channel played on mid let-go keeps its new key (" + std::to_string(synth->offsLow[15].load()) + " offs, " + std::to_string(synth->cc123At[15].load()) + " All Notes Off)");
+        expect(synth->sustainOffAt[15].load() == 1, "and still gets Sustain off (" + std::to_string(synth->sustainOffAt[15].load()) + ")");
     }
     // A let-go whose note offs fill its first block, on a chain gone quiet with no MIDI for a while: nothing is held
     // after that block, but its Sustain off and All Notes Off still come in the next one (CodeRabbit on #730).
