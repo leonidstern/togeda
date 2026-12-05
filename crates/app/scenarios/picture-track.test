@@ -21,3 +21,12 @@ key:escape
 right:@picture
 pick:Start Timecode 01:00:00:00…
 expect:sheet~Timecode
+# The picture window's lines never move the picture (Leo 2026-12-05, pin "be sure out of sync message wont jump"):
+# Pin's hint shows over the picture at a fixed spot, so the picture stays where it was, and so does the Dock tool.
+key:escape
+expect:picture_frame~x
+keep:picture_frame
+click:@Pin: click a spot on the picture to comment on it
+same:picture_frame
+click:@Pin: click a spot on the picture to comment on it
+same:picture_frame

@@ -1667,6 +1667,7 @@ impl Shell {
             // The picture track picked (its header clicked, D2), the Detail View showing its Track View, the burn-in's words.
             g.push(("picture_picked", yes(d.picture_picked)));
             g.push(("detail_picture", yes(self.picture_shown)));
+            g.push(("picture_frame", tl.picture.as_ref().map_or(String::new(), |p| p.read(cx).frame_words())));
             g.push(("burn_in", tl.picture.as_ref().map_or(String::new(), |p| p.read(cx).burn_in_now())));
             g.push(("selected_tracks", d.selected_tracks().iter().map(|i| track(i)).collect::<Vec<_>>().join(", ")));
             // Where the next Shift-click on a header spans from (a plain click on a picked track moves only this).
