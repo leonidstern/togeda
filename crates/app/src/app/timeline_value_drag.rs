@@ -35,6 +35,8 @@ pub struct Base {
     pub le: f64,
     pub has: bool,
     pub on: bool,
+    /// The loop exactly as it was, "no loop" included: a cancelled loop drag puts it back (CodeRabbit on #737).
+    pub lp: crate::looping::Loop,
 }
 
 /// A held toolbar value.
@@ -58,11 +60,11 @@ impl Timeline {
         let pos = self.position() * PPQ;
         let has = self.looped.has();
         let (ls, le) = if has { (self.looped.s, self.looped.e) } else { (0.0, 4.0 * m.ticks_per_bar_at(0.0) / PPQ) };
-        Some(Base { bpm: m.bpm_at(pos), sig: m.sig_at(pos), pos, ls, le, has, on: self.looped.on })
+        Some(Base { bpm: m.bpm_at(pos), sig: m.sig_at(pos), pos, ls, le, has, on: self.looped.on, lp: self.looped })
     }
 
     /// A press on a part of a toolbar value: held until it lets go (`tb_drag_up`); a drag moves it, a click picks it.
-    pub(super) fn tb_press(&mut self, f: Field, bit: Bit, x: f32, y: f32, cx: &mut Context<Self>) {
+    pub(in crate::app) fn tb_press(&mut self, f: Field, bit: Bit, x: f32, y: f32, cx: &mut Context<Self>) {
         // A press left over from a drag whose let-go never came ends first: its Undo step closed, the pointer back.
         self.tb_drag_cancel(false, cx);
         let Some(base) = self.tb_base(cx) else { return };
@@ -70,7 +72,7 @@ impl Timeline {
         cx.notify();
     }
 
-    pub(super) fn tb_drag_move(&mut self, x: f32, y: f32, fine: bool, cx: &mut Context<Self>) {
+    pub(in crate::app) fn tb_drag_move(&mut self, x: f32, y: f32, fine: bool, cx: &mut Context<Self>) {
         let Some(d) = self.tb.vdrag.as_mut() else { return };
         let Some(dy) = d.vd.up(x, y) else { return };
         let (f, bit, base) = (d.f, d.bit, d.base);
@@ -91,7 +93,12 @@ impl Timeline {
     /// before it, then its Undo step closed and the pointer back.
     pub(super) fn tb_drag_cancel(&mut self, restore: bool, cx: &mut Context<Self>) {
         let Some(mut d) = self.tb.vdrag.take() else { return };
-        if restore && d.vd.moved { self.tb_set(d.f, d.bit, d.base, Steps::Drag { dy: 0.0, fine: false }, cx); }
+        if restore && d.vd.moved {
+            match d.f {
+                Field::LoopStart | Field::LoopLen => self.set_loop(d.base.lp, true, cx),
+                _ => self.tb_set(d.f, d.bit, d.base, Steps::Drag { dy: 0.0, fine: false }, cx),
+            }
+        }
         d.vd.end();
         if d.held { if let Some(doc) = self.doc.clone() { doc.update(cx, |d, _| d.let_go()); } }
         cx.notify();

@@ -94,6 +94,8 @@ impl ClipPanel {
             (f, cx.new(|cx| {
                 let mut t = TextField::number(cx).light().sm();
                 t.length = f == F::Length;
+                // Option-click: 0 dB, no transpose.
+                if matches!(f, F::Gain | F::Transpose) { t.default = Some("0".into()); }
                 crate::panels::state::Doc::drag_writes(&doc, &mut t);
                 t
             }))

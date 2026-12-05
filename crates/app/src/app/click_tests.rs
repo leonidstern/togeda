@@ -532,3 +532,31 @@ fn the_info_bars_selected_time_types_on_a_double_click_only(cx: &mut TestAppCont
     click(cx, x, y, 2);
     assert_eq!(typing(&shell, cx), "start", "a double-click types the start");
 }
+
+/// The window going behind mid-drag (its mouse-up goes to another app): the drag ends as on Esc, the tempo from before
+/// it, its Undo step closed, the pointer back (CodeRabbit on #737).
+#[gpui::test]
+fn the_window_going_behind_mid_drag_ends_the_drag(cx: &mut TestAppContext) {
+    use super::timeline::timeline_toolbar::Field;
+    use super::timeline::timeline_value_drag::Bit;
+    let (_shell, t, d, cx, _dir) = open_shell(cx);
+    let bpm = |cx: &mut VisualTestContext| t.read_with(cx, |t, cx| t.tb_text(Field::Bpm, cx));
+    let before = bpm(cx);
+    t.update(cx, |t, cx| { t.tb_press(Field::Bpm, Bit::Whole, 100.0, 100.0, cx); t.tb_drag_move(100.0, 60.0, false, cx); });
+    crate::kit::value::scrub_pointer(true);
+    cx.run_until_parked();
+    assert_ne!(bpm(cx), before, "the drag moved the tempo");
+    assert!(d.read_with(cx, |d, _| d.edit.ed.undo.holding()), "one Undo step while it is held");
+    cx.update(|w, _| w.activate_window());
+    _shell.update(cx, |_, cx| cx.notify());
+    cx.run_until_parked();
+    assert!(cx.update(|w, _| w.is_window_active()), "the window in front");
+    cx.deactivate_window();
+    // The next frame sees the window behind.
+    _shell.update(cx, |_, cx| cx.notify());
+    cx.run_until_parked();
+    assert!(t.read_with(cx, |t, _| t.tb.vdrag.is_none()), "the drag ended");
+    assert_eq!(bpm(cx), before, "the tempo from before the drag");
+    assert!(!d.read_with(cx, |d, _| d.edit.ed.undo.holding()), "its Undo step closed");
+    assert!(!crate::kit::value::pointer_hidden(), "the pointer back");
+}

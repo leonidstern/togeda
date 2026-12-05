@@ -23,6 +23,15 @@ expect:toolbar=1.1.1 130.02 7/8 | 1.1.1 4.0.0
 # Position: the beat alone moves the playhead (stopped).
 drag:@Position beat>+0,-8
 expect:toolbar=1.3.1 130.02 7/8 | 1.1.1 4.0.0
+# Esc in a Loop Length drag with no loop set: still no loop (not an enabled one at the old length; CodeRabbit on #737).
+expect:loop=
+hold:@Loop Length bar>+0,-8
+expect:loop~on
+key:escape
+expect:pointer_hidden=no
+up:@Loop Length bar
+expect:loop=
+expect:toolbar=1.3.1 130.02 7/8 | 1.1.1 4.0.0
 # Loop Length: down a bar from four.
 drag:@Loop Length bar>+0,8
 expect:toolbar=1.3.1 130.02 7/8 | 1.1.1 2.0.0
@@ -54,6 +63,8 @@ expect:selected_clip_starts=16.00
 hold:@Clip Start>+0,-16
 expect:selected_clip_starts=16.50
 key:escape
+expect:pointer_hidden=no
+expect:undo_held=no
 up:@Clip Start
 expect:selected_clip_starts=16.00
 expect:pointer_hidden=no
@@ -61,6 +72,8 @@ expect:undo_held=no
 hold:@Tempo>+0,-40
 expect:toolbar=1.3.1 142.02 7/8 | 1.1.1 2.0.0
 key:escape
+expect:pointer_hidden=no
+expect:undo_held=no
 up:@Tempo
 expect:toolbar=1.3.1 132.02 7/8 | 1.1.1 2.0.0
 expect:pointer_hidden=no
@@ -74,3 +87,16 @@ key:escape
 keep:selected_clip_starts
 key:up
 same:selected_clip_starts
+# Option-click puts a field's default back as one Undo step (Gain: 0 dB); a field with none (Start) does nothing.
+keep:selected_clip_gains
+drag:@Clip Gain>+0,-16
+changed:selected_clip_gains
+alt:@Clip Gain
+same:selected_clip_gains
+expect:undo_held=no
+do:Undo
+changed:selected_clip_gains
+keep:selected_clip_starts
+alt:@Clip Start
+same:selected_clip_starts
+expect:undo_held=no

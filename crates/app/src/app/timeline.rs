@@ -90,10 +90,10 @@ pub(super) mod timeline_notes;
 pub(super) use timeline_notes::NotesOv;
 // The toolbar's Snap, grid, Nudge, typed displays and the navigation keys.
 #[path = "timeline_toolbar.rs"]
-mod timeline_toolbar;
+pub(super) mod timeline_toolbar;
 // Values dragged and stepped in the toolbar (Live's).
 #[path = "timeline_value_drag.rs"]
-mod timeline_value_drag;
+pub(super) mod timeline_value_drag;
 // The overview above the ruler.
 #[path = "timeline_overview.rs"]
 mod timeline_overview;

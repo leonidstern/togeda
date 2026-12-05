@@ -242,7 +242,7 @@ impl Timeline {
 
     fn map(&self, cx: &gpui::App) -> Option<project::tempo::TempoMap> { self.doc.as_ref()?.read(cx).song.tempo.clone() }
     /// The words each display shows.
-    pub(super) fn tb_text(&self, f: Field, cx: &gpui::App) -> String {
+    pub(in crate::app) fn tb_text(&self, f: Field, cx: &gpui::App) -> String {
         let Some(m) = self.map(cx) else { return String::new() };
         match f {
             Field::Position if self.tb.clock_time => {

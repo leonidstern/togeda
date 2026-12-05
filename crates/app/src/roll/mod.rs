@@ -273,7 +273,12 @@ impl RollView {
         // Dragged, a field writes each step, one Undo step a drag (values drag as in Live, Leo 2026-12-05).
         // A length (from 0, not 1) drags and steps its parts down to 0 (CodeRabbit on #737: 4.0.0 went to 4.1.0).
         let num = |len: bool, cx: &mut Context<Self>| cx.new(|cx| { let mut t = TextField::number(cx).light().sm(); t.length = len; crate::panels::state::Doc::drag_writes(&doc, &mut t); t });
-        let fields: Vec<(Field, Entity<TextField>)> = FIELDS.iter().map(|f| (*f, num(*f == Field::Length, cx))).collect();
+        let fields: Vec<(Field, Entity<TextField>)> = FIELDS.iter().map(|f| {
+            let e = num(*f == Field::Length, cx);
+            // Option-click: velocity 100, chance 100 %.
+            if matches!(f, Field::Velocity | Field::Chance) { e.update(cx, |t, _| t.default = Some("100".into())); }
+            (*f, e)
+        }).collect();
         for (f, e) in &fields {
             let f = *f;
             cx.subscribe(e, move |this: &mut RollView, _, ev: &FieldEvent, cx| {
@@ -1717,6 +1722,13 @@ mod lane_corner_tests {
         assert_eq!(vels(cx), vec![(60, 100), (64, 77), (67, 77)]);
         doc.update(cx, |d, cx| d.undo(cx));
         assert_eq!(vels(cx), vec![(60, 100), (64, 50), (67, 30)], "one undo step brings back both");
+        // Esc in a field name's drag (CodeRabbit on #737): the drag ends and the pointer it hid comes back.
+        roll.update(cx, |r, _| { r.drag = Some(Drag::Field { f: Field::Velocity, y0: 10.0 }); });
+        crate::kit::value::scrub_pointer(true);
+        let ended = cx.update(|window, cx| crate::drags::cancel(window, cx));
+        assert!(ended, "Esc found the drag");
+        assert!(roll.read_with(cx, |r, _| r.drag.is_none()), "the drag ended");
+        assert!(!crate::kit::value::pointer_hidden(), "the pointer back");
     }
 }
 
