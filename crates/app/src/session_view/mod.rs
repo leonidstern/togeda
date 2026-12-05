@@ -319,6 +319,13 @@ impl SessionView {
         }
         let pos = mix.transport.pos;
         let play: HashMap<usize, editor_core::session_view::launcher::TrackState> = cols.iter().enumerate().map(|(i, c)| (i, mix.launcher.state(&c.id, pos))).collect();
+        // Track Status (motion rec 17): whole bars left on a clip that ends, counted at the tempo where it plays.
+        let tpb = project::tempo::ticks_per_bar(song.sig.0, song.sig.1);
+        let bars_left: HashMap<usize, i64> = play.iter().filter_map(|(&i, p)| {
+            let until = p.until.filter(|_| !p.looping)?;
+            let m = song.tempo.as_ref()?;
+            Some((i, ((m.tick_at(pos + until) - m.tick_at(pos)) / tpb).ceil().max(1.0) as i64))
+        }).collect();
         // The note meter's notes: what the playing clip sounds at its loop position (a MIDI track with no instrument).
         let bare: Vec<usize> = cols.iter().enumerate().filter(|(_, c)| c.midi && c.instrument.is_none() && !c.ret).map(|(i, _)| i).collect();
         let notes_on: HashMap<usize, Vec<f32>> = bare.iter().filter_map(|&i| {
@@ -349,7 +356,9 @@ impl SessionView {
             selected: self.sel.iter().cloned().collect(),
             focus, drop: self.drop, overriding: mix.launcher.overriding(),
             editable: self.editable(cx),
-            armed: mix.armed.clone(), mono: mix.mono, bypass: mix.bypass, sends_scroll: self.sends_scroll, notes_on, last_note,
+            armed: mix.armed.clone(), mono: mix.mono, bypass: mix.bypass, sends_scroll: self.sends_scroll, notes_on, last_note, bars_left,
+            automated: crate::lanes::ops::automated_keys(&song, cols.iter().map(|c| c.id.clone())),
+            washes: self.doc.read(cx).agent_box_washes(cx.reduce_motion()),
             t: self.opened.elapsed().as_secs_f32(),
             cols, scenes, clips, play,
         }
@@ -578,6 +587,11 @@ impl SessionView {
                 let t = cols[c].id.clone();
                 self.mix.update(cx, |mx, cx| { let at = mx.transport.pos; mx.launcher.back_track(&t, at); cx.emit(mixer::MixEvent::Launch); cx.notify(); });
                 self.info = format!("{} plays the arrangement again.", cols[c].name);
+            }
+            // Track Status (motion rec 17): the pie or bar count at the row's left opens the playing clip.
+            Hit::Stop(c) if x < it.r.x + 2.0 * paint::STATUS_X && self.mix.read(cx).launcher.state(&cols[c].id, self.mix.read(cx).transport.pos).playing.is_some() => {
+                let pos = self.mix.read(cx).transport.pos;
+                if let Some(id) = self.mix.read(cx).launcher.state(&cols[c].id, pos).playing { self.select_clip(&id, cx); }
             }
             Hit::Stop(c) => { let t = cols[c].id.clone(); self.mix.update(cx, |mx, cx| mx.stop_track(&song, &t, cx)); }
             Hit::StopAll if x >= it.r.x + it.r.w - ARR_W => { self.mix.update(cx, |m, cx| m.back_to_arrangement(cx)); self.info = "Every track plays the arrangement again.".into(); }
@@ -1570,7 +1584,7 @@ impl Render for SessionView {
         let (scroll, mixer_h) = (self.scroll, self.mixer_h);
         let placed = self.placed.clone();
         // Blink and progress while anything plays or waits.
-        if self.mix.read(cx).launcher.playing() { window.request_animation_frame(); }
+        if self.mix.read(cx).launcher.playing() || !frame.washes.is_empty() { window.request_animation_frame(); }
         if std::mem::take(&mut self.refocus) { window.focus(&self.focus, cx); }
         // A new name field takes the keyboard once it is in the tree, with its text selected (Live).
         if let Some((_, _, f)) = &self.naming {

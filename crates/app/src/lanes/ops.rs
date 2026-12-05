@@ -42,6 +42,17 @@ pub fn lane<'a>(song: &'a Song, node: &str, target: &str) -> Option<&'a AutoLane
 pub fn points<'a>(song: &'a Song, node: &str, target: &str) -> &'a [AutoPt] {
     lane(song, node, target).map_or(&[], |l| &l.pts)
 }
+/// A lane that drives its control now: reading, with points (motion rec 23: the control shows it in the accent).
+pub fn automated(song: &Song, node: &str, target: &str) -> bool { lane(song, node, target).is_some_and(|l| l.read && !l.pts.is_empty()) }
+/// The strip and header keys ("vol:<id>", "pan:<id>", Main as "vol:master") whose lanes drive them now.
+pub fn automated_keys(song: &Song, ids: impl Iterator<Item = String>) -> std::collections::BTreeSet<String> {
+    let mut out = std::collections::BTreeSet::new();
+    for id in ids {
+        for k in ["vol", "pan"] { if automated(song, &id, k) { out.insert(format!("{k}:{id}")); } }
+    }
+    if main_node(song).is_some_and(|m| automated(song, m, "vol")) { out.insert(format!("vol:{}", crate::mixer::MAIN_ID)); }
+    out
+}
 /// Whether the lane plays (Read is the default for a lane that has no switch yet).
 pub fn reads(song: &Song, node: &str, target: &str) -> bool { lane(song, node, target).is_none_or(|l| l.read) }
 

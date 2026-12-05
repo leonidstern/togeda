@@ -5,7 +5,7 @@
 use super::state::{Doc, DocEvent};
 use editor_core::agent_ask::{self, Ask, Done, Sessions};
 use editor_core::agent_hold::{self, Busy, Cand, Held};
-use editor_core::agent_places::{edit_adds, edit_places, EditPlace};
+use editor_core::agent_places::{edit_adds, edit_places, edit_settings, EditPlace};
 use editor_core::agent_say::group_runs;
 use gpui::{AppContext as _, Context};
 use project::edit::agent_edits::{traced, AgentEdit, Traced};
@@ -46,6 +46,9 @@ pub struct AgentState {
     /// What runs that just came in changed, washed once in the agent's color (motion rec 3): who, where (ticks, the
     /// clips' and notes' bars, not a track's own settings) and when it came in.
     flashes: Vec<(String, Vec<EditPlace>, std::time::Instant)>,
+    /// The mix boxes a run that just came in set (motion rec 25): who, "vol:<id>" or "pan:<id>" (Main as
+    /// "vol:master"), when.
+    box_flashes: Vec<(String, String, std::time::Instant)>,
     /// The plug-in values the newest ask set that still hold (slot key, parameter id → what it found), and what they
     /// were read from: the cards' Claude mark and "was".
     params: Option<(loro::Frontiers, Rc<ClaudeParams>)>,
@@ -353,7 +356,13 @@ impl Doc {
                 for e in &new {
                     let places: Vec<EditPlace> = self.edit_places(e).into_iter().filter(|p| !p.whole).collect();
                     if !places.is_empty() { self.agent.flashes.push((e.by.clone(), places, came)); }
+                    let main = self.song.main.as_ref().map(|m| m.id.clone());
+                    for (node, word) in edit_settings(&self.edit.ed, e) {
+                        let id = if main.as_deref() == Some(node.as_str()) { crate::mixer::MAIN_ID.to_string() } else { node };
+                        self.agent.box_flashes.push((e.by.clone(), format!("{word}:{id}"), came));
+                    }
                 }
+                self.agent.box_flashes.retain(|(_, _, at)| at.elapsed() < crate::kit::theme::M_PULSE);
                 let said = editor_core::agent_say::say_edit(&n.what, Some(&self.song));
                 let places = self.edit_places(n);
                 let bar = places.iter().find(|p| !p.whole).or(places.first()).map(|p| bar_of(&self.song, p.s));
@@ -379,6 +388,17 @@ impl Doc {
         let place = EditPlace { track: track.to_string(), s, e, whole: false };
         self.agent.flashes.push((by.to_string(), vec![place], std::time::Instant::now()));
     }
+
+    /// The mix boxes still washing (motion rec 25): key ("vol:<id>"), who, strength now.
+    pub fn agent_box_washes(&self, still: bool) -> std::collections::HashMap<String, (String, f32)> {
+        self.agent.box_flashes.iter().filter_map(|(by, key, at)| {
+            let a = crate::kit::theme::wash(at.elapsed(), crate::kit::theme::O_FLASH, still)?;
+            Some((key.clone(), (by.clone(), a)))
+        }).collect()
+    }
+    /// A picture's mix change that just came in (shots: `motion:box@<key>`).
+    #[cfg(feature = "shots")]
+    pub fn shot_box_flash(&mut self, by: &str, key: &str) { self.agent.box_flashes.push((by.to_string(), key.to_string(), std::time::Instant::now())); }
 
     /// The washes still fading (motion rec 3): who, the track, from and to (ticks), strength now. Faded ones go.
     pub fn agent_flashes(&mut self, still: bool) -> Vec<(String, String, f64, f64, f32)> {

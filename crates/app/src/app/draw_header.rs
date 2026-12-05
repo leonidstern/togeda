@@ -209,6 +209,10 @@ pub(super) struct HeadIn<'a> {
     pub map: Option<&'a crate::midimap_link::Marks>,
     /// Its volume (false) or pan (true) box is picked: the ring (13a).
     pub picked: Option<bool>,
+    /// Its volume and pan follow a lane now: their words in the accent (motion rec 23).
+    pub automated: (bool, bool),
+    /// Volume's and pan's boxes washing after an agent set them (motion rec 25): who, strength.
+    pub washes: [Option<(String, f32)>; 2],
 }
 
 /// MIDI Map Mode over a header's mappable boxes (Live's): each tinted in the accent, the picked one framed, a mapped
@@ -315,8 +319,11 @@ pub(super) fn paint_track(window: &mut Window, cx: &mut App, t: &project::Track,
     // Right: Live's grid, the number, S and Record Enable over the volume and pan boxes.
     number_and_solo(window, cx, ox, y, &head.label, !head.mute, head.solo, head.safe, head.can_arm.then_some(head.armed), head.cue);
     if h >= hd::BOXES_MIN_H {
-        value_box(window, cx, at(ox, y, hd::VOL), &crate::mixer::values::fmt_vol(i.vol), false, i.picked == Some(false));
-        if !head.vca { value_box(window, cx, at(ox, y, hd::PAN), &crate::mixer::values::fmt_pan(i.pan), false, i.picked == Some(true)); }
+        value_box(window, cx, at(ox, y, hd::VOL), &crate::mixer::values::fmt_vol(i.vol), i.automated.0, i.picked == Some(false));
+        if !head.vca { value_box(window, cx, at(ox, y, hd::PAN), &crate::mixer::values::fmt_pan(i.pan), i.automated.1, i.picked == Some(true)); }
+        for (r, w) in [(hd::VOL, &i.washes[0]), (hd::PAN, &i.washes[1])] {
+            if let Some((by, a)) = w { crate::app::draw::wash(window, r4(at(ox, y, r)), by, *a, theme::R1); }
+        }
     }
     if let Some(m) = i.map {
         let mut boxes = vec![(hd::MUTE, format!("mute:{}", t.id)), (hd::SOLO, format!("solo:{}", t.id))];
@@ -368,7 +375,8 @@ pub(super) fn paint_main(window: &mut Window, cx: &mut App, i: &HeadIn, checks: 
         crate::kit::hot::paint(window, b);
         centered(window, cx, word, b, T_XS, hex(if on { theme::ON_ACCENT } else { theme::FG }));
     }
-    value_box(window, cx, at(ox, y, hd::VOL), &crate::mixer::values::fmt_vol(i.vol), false, i.picked == Some(false));
+    value_box(window, cx, at(ox, y, hd::VOL), &crate::mixer::values::fmt_vol(i.vol), i.automated.0, i.picked == Some(false));
+    if let Some((by, a)) = &i.washes[0] { crate::app::draw::wash(window, r4(at(ox, y, hd::VOL)), by, *a, theme::R1); }
     // The Solo/Cue switch under Bypass (G1 of the cue options), as Live's Main track has it.
     crate::kit::toggle::solo_cue_switch(window, cx, r4(at(ox, y, hd::CUE_SWITCH)), cue);
     if let Some(m) = i.map { map_marks(window, cx, m, ox, y, &[(hd::VOL, "vol:master".to_string())]); }

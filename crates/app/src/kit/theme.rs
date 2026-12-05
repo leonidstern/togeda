@@ -393,12 +393,16 @@ pub const SHADOW_SHEET_NEAR: (f32, f32, f32) = (2.0, 6.0, 0.35); // y, blur, alp
 
 // How strong a dimmed whole is (S1 state roles, Leo 2026-12-04): disabled controls, a bypassed or stopped part,
 // quiet words, a picture under the pointer; flash: where an agent's run just changed things, at its start (Leo
-// 2026-12-05, motion rec 3). GPUI: theme::O_*.
+// 2026-12-05, motion rec 3); lift: a playing Session clip's body up to the playhead, toward the page (motion rec
+// 16); hush: the veil over a strip that solo silences (motion rec 22, lighter on Leo's pin "maybe less dim"). GPUI:
+// theme::O_*.
 pub const O_DISABLED: f32 = 0.4;
 pub const O_DIM: f32 = 0.55;
 pub const O_QUIET: f32 = 0.7;
 pub const O_HOVER: f32 = 0.9;
 pub const O_FLASH: f32 = 0.45;
+pub const O_LIFT: f32 = 0.3;
+pub const O_HUSH: f32 = 0.15;
 
 // Named text styles (S5, Leo 2026-12-04): size from the type scale, weight, line height in px. GPUI: theme::TS_*
 // with `.text_style()` (kit::TextStyled); screens never set their own leading or weight.

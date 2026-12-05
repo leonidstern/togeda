@@ -606,6 +606,8 @@ pub fn paint_all(data: &Data, v: View, ov: &Overlay, bounds: Bounds<Pixels>, win
                 group_open: !tracks.get(i + 1).is_some_and(|m| m.parents.contains(&t.id) && rows.hidden(i + 1)),
                 chat: ov.chats.get(&t.id).copied().unwrap_or((0, false)), map: ov.map.as_deref(),
                 picked: ov.box_picked.as_ref().filter(|(k, _)| k == &t.id).map(|(_, p)| *p),
+                automated: (ov.automated.contains(&format!("vol:{}", t.id)), ov.automated.contains(&format!("pan:{}", t.id))),
+                washes: [ov.box_washes.get(&format!("vol:{}", t.id)).cloned(), ov.box_washes.get(&format!("pan:{}", t.id)).cloned()],
             };
             let painted = draw_header::paint_track(window, cx, t, &hin, ox, y, th(i));
             head_lines.push(y + th(i)); // D1, drawn after the drop area
@@ -669,6 +671,8 @@ pub fn paint_all(data: &Data, v: View, ov: &Overlay, bounds: Bounds<Pixels>, win
                     drop: ov.ins_drop.as_ref().filter(|(key, _)| key == &t.id).map(|(_, p)| *p), takes_open: false, group_open: true,
                     chat: (0, false), map: ov.map.as_deref(),
                     picked: ov.box_picked.as_ref().filter(|(key, _)| key == &t.id).map(|(_, p)| *p),
+                    automated: (ov.automated.contains(&format!("vol:{}", t.id)), ov.automated.contains(&format!("pan:{}", t.id))),
+                washes: [ov.box_washes.get(&format!("vol:{}", t.id)).cloned(), ov.box_washes.get(&format!("pan:{}", t.id)).cloned()],
                 };
                 let painted = draw_header::paint_track(window, cx, t, &hin, ox, y, rh);
                 data.painted.lock().unwrap().insert(t.id.clone(), painted);
@@ -688,6 +692,8 @@ pub fn paint_all(data: &Data, v: View, ov: &Overlay, bounds: Bounds<Pixels>, win
             inserts: ov.inserts.get(crate::mixer::MAIN_ID).unwrap_or(&none), tail: &none, auto,
             drop: ov.ins_drop.as_ref().filter(|(k, _)| k == crate::mixer::MAIN_ID).map(|(_, p)| *p), takes_open: false, group_open: true, chat: (0, false), map: ov.map.as_deref(),
             picked: ov.box_picked.as_ref().filter(|(k, _)| k == crate::mixer::MAIN_ID).map(|(_, p)| *p),
+            automated: (ov.automated.contains(&format!("vol:{}", crate::mixer::MAIN_ID)), false),
+            washes: [ov.box_washes.get(&format!("vol:{}", crate::mixer::MAIN_ID)).cloned(), None],
         };
         let painted = draw_header::paint_main(window, cx, &hin, ov.checks, ov.cue_mode, ov.loud, ox, y, main_h);
         data.painted.lock().unwrap().insert(crate::mixer::MAIN_ID.to_string(), painted);
@@ -749,9 +755,7 @@ pub fn paint_all(data: &Data, v: View, ov: &Overlay, bounds: Bounds<Pixels>, win
             if !(first..last).contains(row) { continue; }
             let (x0, x1) = (x_of(*b0).max(ax), x_of(*b1).min(ax + aw));
             if x1 <= x0 { continue; }
-            // Lifted toward the page first, so the wash shows even on a clip of the agent's own hue.
-            window.paint_quad(fill(rect(x0, top(*row), x1 - x0, th(*row)), Hsla { a: *a, ..theme::c(theme::PAGE) }));
-            window.paint_quad(fill(rect(x0, top(*row), x1 - x0, th(*row)), Hsla { a: *a * 0.6, ..hex(person_color(name)) }));
+            wash(window, rect(x0, top(*row), x1 - x0, th(*row)), name, *a, 0.0); // lifted first: shows on a clip of the agent's own hue
         }
         // Agents' cursors: a line in the agent's color down its track's row, its initial on a tag at the top.
         for (beat, row, name) in &ov.agents {
@@ -926,7 +930,14 @@ fn paint_launcher(l: &LauncherOv, tracks: &[project::Track], rows: &crate::rows:
 /// An agent cursor's tag: a square with the agent's initial.
 const AGENT_TAG: f32 = theme::H_CTL_XS - 4.0;
 /// A person's color by name (palette.ts personColor: a hash of the name into the colors people take).
-fn person_color(name: &str) -> u32 {
+/// An agent's wash over a box or a stretch of bars (motion recs 3, 25): lifted toward the page first, so it shows on
+/// any color, then the agent's color, `a` strong.
+/// `radius`: the box's own corners, so the wash keeps its edges.
+pub(crate) fn wash(window: &mut Window, b: gpui::Bounds<gpui::Pixels>, name: &str, a: f32, radius: f32) {
+    window.paint_quad(fill(b, Hsla { a, ..theme::c(theme::PAGE) }).corner_radii(px(radius)));
+    window.paint_quad(fill(b, Hsla { a: a * 0.6, ..hex(person_color(name)) }).corner_radii(px(radius)));
+}
+pub(crate) fn person_color(name: &str) -> u32 {
     let h = name.encode_utf16().fold(0u32, |h, u| h.wrapping_mul(31).wrapping_add(u as u32));
     theme::PERSON[h as usize % theme::PERSON.len()]
 }

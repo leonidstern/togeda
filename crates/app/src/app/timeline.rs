@@ -151,6 +151,8 @@ pub(super) struct Timeline {
     pub(super) focus: FocusHandle,
     /// Where Play starts (and where the playhead stands while stopped), in beats.
     pub(super) stopped_at: f64,
+    /// Shots: a `motion:play` transport stands as set, with no app to hand it a real one.
+    pub(super) shot_playing: bool,
     pub(super) want_playing: bool,
     pub(super) view: View,
     pub(super) autoplay: bool,
@@ -1054,6 +1056,7 @@ impl Timeline {
         let Some(doc) = self.doc.clone() else { return };
         let Some(l) = self.live() else {
             // No app: the playhead stands where the timeline put it (Scene to Arrangement goes there).
+            if self.shot_playing { return; }
             let song = doc.read(cx).song.clone();
             let pos = song.tempo.as_ref().map_or(self.stopped_at * 60.0 / song.bpm.max(1.0) * song.rate, |m| m.frame_at(self.stopped_at * project::PPQ));
             self.mix.update(cx, |m, cx| if m.transport.pos != pos || m.transport.playing {
@@ -1498,6 +1501,7 @@ impl Timeline {
             ov.mix = all().map(|t| (t.id.clone(), (m.volume(&song, &t.id), m.pan(&song, &t.id)))).collect();
             ov.mix.insert(mixer::MAIN_ID.into(), (m.volume(&song, mixer::MAIN_ID), 0.0));
             ov.meters = all().filter(|t| m.meters.contains_key(&t.id)).map(|t| (t.id.clone(), m.levels(&t.id))).collect();
+            ov.automated = crate::lanes::ops::automated_keys(&song, all().map(|t| t.id.clone()));
             let word = |a: lanes::record::AutoMode| a.label().to_string();
             ov.modes = self.data.project.tracks.iter().map(|t| (t.id.clone(), word(m.auto_mode(&t.id)))).collect();
             if let Some(n) = lanes::ops::main_node(&song) { ov.modes.insert(mixer::MAIN_ID.into(), word(m.auto_mode(n))); }
@@ -1713,7 +1717,8 @@ impl Render for Timeline {
         let data = self.data.clone();
         let mut ov = self.overlay(cx);
         ov.flashes = self.agent_flashes(cx);
-        if !ov.flashes.is_empty() { window.request_animation_frame(); } // the wash fades (motion rec 3)
+        ov.box_washes = self.doc.as_ref().map(|d| d.read(cx).agent_box_washes(cx.reduce_motion())).unwrap_or_default();
+        if !ov.flashes.is_empty() || !ov.box_washes.is_empty() { window.request_animation_frame(); } // the wash fades (motion rec 3)
         ov.strip = self.strip_ov(cx);
         ov.quant = self.quant_ov(cx);
         ov.pins = self.pin_dots(cx);

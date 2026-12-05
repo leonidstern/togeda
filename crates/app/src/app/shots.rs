@@ -825,7 +825,7 @@ impl Shooter {
                             m.set_meters(ids.iter().map(|i| (i.clone(), (0.9, 0.8))).collect());
                             m.set_meters(ids.iter().map(|i| (i.clone(), (0.25, 0.2))).collect());
                         }),
-                        Some(("play", b)) => { let at = b.parse::<f64>().unwrap_or(0.0) * project::PPQ; let pos = song.tempo.as_ref().map_or(0.0, |m| m.frame_at(at)); t.mix.update(cx, |m, _| { m.transport.playing = true; m.transport.pos = pos; }); }
+                        Some(("play", b)) => { let at = b.parse::<f64>().unwrap_or(0.0) * project::PPQ; let pos = song.tempo.as_ref().map_or(0.0, |m| m.frame_at(at)); t.shot_playing = true; t.mix.update(cx, |m, _| { m.transport.playing = true; m.transport.pos = pos; }); }
                         Some(("agent", name)) => {
                             let Some(tr) = song.tracks.iter().find(|x| x.name == name) else { return };
                             let Some(c) = song.clips.iter().find(|c| c.span.t == tr.id) else { return };
@@ -834,6 +834,21 @@ impl Shooter {
                             if let Some(d) = t.doc.clone() { d.update(cx, |d, _| d.shot_agent_flash("Claude", &id, s, e)); }
                         }
                         Some(("hit", key)) => t.midi_hit(std::iter::once(key.to_string()), cx),
+                        Some(("box", rest)) => {
+                            // `motion:box@vol:<track name>`: an agent's run just set that box.
+                            let (w, name) = rest.split_once(':').unwrap_or(("vol", rest));
+                            let id = song.tracks.iter().find(|x| x.name == name).map(|x| x.id.clone()).unwrap_or_else(|| name.to_string());
+                            if let Some(d) = t.doc.clone() { d.update(cx, |d, _| d.shot_box_flash("Claude", &format!("{w}:{id}"))); }
+                        }
+                        Some(("launch", name)) => {
+                            // `motion:launch@<scene name>`: that scene launched, as a click on its triangle.
+                            let Some(id) = song.session.scenes.iter().find(|x| x.name == name).map(|x| x.id.clone()) else { return };
+                            t.mix.update(cx, |m, cx| m.launch_scene(&song, &id, cx));
+                        }
+                        Some(("solo", name)) => {
+                            let Some(id) = song.tracks.iter().find(|x| x.name == name).map(|x| x.id.clone()) else { return };
+                            t.mix.update(cx, |m, _| { m.solo.insert(id); });
+                        }
                         _ => {}
                     }
                     cx.notify();

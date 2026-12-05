@@ -168,6 +168,8 @@ pub struct Overlay {
     pub tails: HashMap<String, Vec<crate::inserts::Line>>,
     /// Each track's output level (left, right) on the fader's scale, for the meter at its header's right.
     pub meters: HashMap<String, crate::kit::meter::Levels>,
+    /// Controls automation drives now, "vol:<id>" / "pan:<id>" (motion rec 23).
+    pub automated: std::collections::BTreeSet<String>,
     /// Each track's automation mode as its header's picker says it ("Read", "Touch", "Latch"), Main's under `MAIN_ID`.
     pub modes: HashMap<String, String>,
     /// Automation shows (the corner's Automation button is lit); the project has a picture (no "+ Video").
@@ -225,6 +227,8 @@ pub struct Overlay {
     pub agents: Vec<(f64, Option<usize>, String)>,
     /// An agent's run that just came in, washed once in its color (motion rec 3): beats from and to, row, name, strength.
     pub flashes: Vec<(f64, f64, usize, String, f32)>,
+    /// Mix boxes an agent's run just set, washing (motion rec 25): key → (who, strength).
+    pub box_washes: HashMap<String, (String, f32)>,
     /// Render with Plug-in's Preview: the clip's track row and where it plays (beats), a line over the clip.
     pub proc_at: Option<(usize, f64)>,
     /// The section notes band under the tempo track while any section has a note or a lock (timeline_notes.rs).
