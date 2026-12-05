@@ -660,20 +660,23 @@ void Chain::processBlock(const BlockHeader& h, float* left, float* right, bool l
     if (monitor && !panic && letGoLive_.exchange(false, std::memory_order_acq_rel)) {
         int k = 0;
         const int room = kMaxEvents - std::min(nEvents, kMaxEvents);
+        bool done = true;  // all of it fit: else the rest goes with the next live block (CodeRabbit on #730)
         // Every channel played since the last let-go, not only those still holding a note: a pedal down with its keys
         // up held nothing, and stayed down (CodeRabbit on #730).
         bool* on = liveTouched_;
         for (int c = 0; c < 16; ++c)
             for (int p = 0; p < 128; ++p)
                 if (held_[c][p]) {
-                    if (k < room) released[k++] = {0, uint8_t(0x80 | c), uint8_t(p), 0, 0}, on[c] = true;
+                    if (k < room) released[k++] = {0, uint8_t(0x80 | c), uint8_t(p), 0, 0}, on[c] = true; else done = false;
                 }
         for (int c = 0; c < 16; ++c) {
             if (!on[c]) continue;
-            for (uint8_t cc : {uint8_t(64), uint8_t(123)})
-                if (k < room) released[k++] = {0, uint8_t(0xB0 | c), cc, 0, 0};
+            if (k + 2 > room) { done = false; continue; }
+            released[k++] = {0, uint8_t(0xB0 | c), 64, 0, 0};
+            released[k++] = {0, uint8_t(0xB0 | c), 123, 0, 0};
             on[c] = false;
         }
+        if (!done) letGoLive_.store(true, std::memory_order_release);
         if (k > 0) {
             for (int i = 0; i < nEvents && k < kMaxEvents; ++i) released[k++] = events[i];
             events = released, nEvents = k;

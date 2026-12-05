@@ -456,6 +456,33 @@ int main() {
         for (int i = 0; i < 4; ++i) c.playLive(bl, br, 128);
         expect(synth->sustainOff.load() == before + 1, "and only once: nothing played since");
     }
+    // More held notes than a block has room for: the rest go with the next live block, none stays held.
+    {
+        Chain c(14, 48000, [](std::vector<uint8_t>) {});
+        auto synth = std::make_shared<Synth>();
+        auto s = std::make_shared<Slot>();
+        s->key = s->pluginId = s->name = "Synth";
+        s->plugin = synth;
+        c.setSlots({s});
+        c.refreshLatency();
+        float bl[128], br[128];
+        c.wakeLive();
+        int held = 0;
+        for (int ch = 0; ch < 10; ++ch)
+            for (int p0 = 0; p0 < 128; p0 += 64) {
+                for (int p = p0; p < p0 + 64; ++p) {
+                    const uint8_t on[3] = {uint8_t(0x90 | ch), uint8_t(p), 100};
+                    c.liveMidi(on, 3);
+                    ++held;
+                }
+                c.playLive(bl, br, 128);  // 64 a block: what the queue holds
+            }
+        expect(synth->notes.load() == held, "every key went down (" + std::to_string(synth->notes.load()) + " of " + std::to_string(held) + ")");
+        c.letGoLive();
+        for (int i = 0; i < 4; ++i) c.playLive(bl, br, 128);
+        expect(synth->offs.load() == held, "every held note let go, over two blocks (" + std::to_string(synth->offs.load()) + " of " + std::to_string(held) + ")");
+        expect(synth->sustainOff.load() == 10 && synth->cc123.load() == 10, "and each channel's Sustain off and All Notes Off (" + std::to_string(synth->sustainOff.load()) + ", " + std::to_string(synth->cc123.load()) + ")");
+    }
     // ---- a MIDI device plays into the instrument after it (DEV-12) ----
     {
         const std::string up =
