@@ -63,6 +63,8 @@ impl Timeline {
 
     /// A press on a part of a toolbar value: held until it lets go (`tb_drag_up`); a drag moves it, a click picks it.
     pub(super) fn tb_press(&mut self, f: Field, bit: Bit, x: f32, y: f32, cx: &mut Context<Self>) {
+        // A press left over from a drag whose let-go never came ends first: its Undo step closed, the pointer back.
+        self.tb_drag_cancel(false, cx);
         let Some(base) = self.tb_base(cx) else { return };
         self.tb.vdrag = Some(TbDrag { f, bit, vd: ValueDrag::press(x, y), base, held: false });
         cx.notify();
@@ -81,8 +83,19 @@ impl Timeline {
         cx.notify();
     }
 
-    /// A toolbar value held by the pointer now (its writes are one Undo step until it lets go).
-    pub(in crate::app) fn value_held(&self) -> bool { self.tb.vdrag.is_some() }
+    /// A toolbar value being dragged now (its writes are one Undo step until it lets go). A press alone isn't: the
+    /// window's inactive let-go still runs then (CodeRabbit on #737).
+    pub(in crate::app) fn value_held(&self) -> bool { self.tb.vdrag.as_ref().is_some_and(|d| d.held || d.vd.moved) }
+
+    /// A toolbar drag ended without its let-go (Esc, the window let go of, a new press): with `restore` the values from
+    /// before it, then its Undo step closed and the pointer back.
+    pub(super) fn tb_drag_cancel(&mut self, restore: bool, cx: &mut Context<Self>) {
+        let Some(mut d) = self.tb.vdrag.take() else { return };
+        if restore && d.vd.moved { self.tb_set(d.f, d.bit, d.base, Steps::Drag { dy: 0.0, fine: false }, cx); }
+        d.vd.end();
+        if d.held { if let Some(doc) = self.doc.clone() { doc.update(cx, |d, _| d.let_go()); } }
+        cx.notify();
+    }
 
     /// It let go: a drag ends (one Undo step, the pointer back where the press was); a click picks the value.
     pub(super) fn tb_drag_up(&mut self, window: &mut Window, cx: &mut Context<Self>) {

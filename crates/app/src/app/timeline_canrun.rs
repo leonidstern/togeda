@@ -12,7 +12,7 @@ impl Timeline {
         self.drag.is_some() || self.range_drag.is_some() || self.loop_drag.is_some() || self.sec_drag.is_some()
             || self.ov_drag.is_some() || self.tempo_drag.is_some() || self.lane_drag.is_some() || self.take_edit.is_some()
             || self.reorder.is_some() || self.ins_drag.is_some() || self.height_drag.is_some() || self.launch_drag.is_some()
-            || self.knob.as_ref().is_some_and(|k| k.moved) || self.tb.nav.grab.is_some()
+            || self.knob.as_ref().is_some_and(|k| k.moved) || self.tb.nav.grab.is_some() || self.tb.vdrag.is_some()
             || self.lanes.read(cx).dragging()
     }
 
@@ -31,6 +31,7 @@ impl Timeline {
                 self.mix.update(cx, |m, cx| { m.auto_drop(&song, &key); m.set_live(&key, None, cx); });
             }
         }
+        self.tb_drag_cancel(true, cx);
         self.height_cancel(cx);
         (self.sec_drag, self.tempo_drag, self.reorder, self.ins_drag, self.launch_drag, self.tb.nav.grab) = (None, None, None, None, None, None);
         self.lanes.update(cx, |l, _| l.cancel());

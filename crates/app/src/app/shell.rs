@@ -44,6 +44,8 @@ impl gpui::Global for SettingsWindow {}
 
 /// The window: the timeline alone for a made-up project, else the panels around it.
 pub(super) struct Shell {
+    /// The window was in front at the last frame (going behind ends any drag: its let-go may never come).
+    was_active: bool,
     timeline: Entity<Timeline>,
     panels: Option<(Entity<BrowserPanel>, Entity<DevicePanel>, Entity<SidePanel>)>,
     /// The plug-in picker a header's "+" or Swap… opens, over everything.
@@ -286,7 +288,7 @@ impl Shell {
         // The side panel opens on the tab it was closed on.
         if let (Some(tab), Some((_, _, side))) = (side_open, &panels) { side.update(cx, |s, cx| s.show(tab, cx)); }
         let plugin_pop = panels.as_ref().map(|p| { let d = p.1.clone(); cx.new(|cx| crate::panels::devices::PluginPop::new(d, cx)) });
-        let shell = Shell { plugin_pop, focus_back: None, toolbar, browser_open, side_open, timeline, panels, doc, mix, session: None, in_session: false, roll, clip_view, point_view, detail, info, audio: None, sheet: None, export_cancel: None, editor_pic: None, share_behind: None, review_behind: None, opened: std::time::Instant::now(), loader_done: false, warm: 0, loader_wait: Default::default(), missing_closed: false, missing_list: false, conform_ask, win: None, behind: false, detail_grab: None, detail_drawn: 0.0, sheet_focus: cx.focus_handle(), sheet_new: false };
+        let shell = Shell { was_active: false, plugin_pop, focus_back: None, toolbar, browser_open, side_open, timeline, panels, doc, mix, session: None, in_session: false, roll, clip_view, point_view, detail, info, audio: None, sheet: None, export_cancel: None, editor_pic: None, share_behind: None, review_behind: None, opened: std::time::Instant::now(), loader_done: false, warm: 0, loader_wait: Default::default(), missing_closed: false, missing_list: false, conform_ask, win: None, behind: false, detail_grab: None, detail_drawn: 0.0, sheet_focus: cx.focus_handle(), sheet_new: false };
         Self::watch_qwerty(cx);
         shell.claim_sign_in(cx);
         shell
@@ -1144,7 +1146,14 @@ impl Render for Shell {
         crate::kit::focus::clear_default(window);
         // A knob's held arrow whose key-up went to another app still ends its Undo step.
         // (Not a Warp press still finding its clips' tempos: that step closes when the last is done.)
-        if !window.is_window_active() {
+        let active = window.is_window_active();
+        if self.was_active && !active {
+            // The window went behind mid-drag (CodeRabbit on #737): its mouse-up goes to another app, so every drag
+            // ends now, as on Esc: its Undo step closed, the pointer back, its press cleared.
+            cx.defer_in(window, |_, window, cx| { crate::drags::cancel(window, cx); });
+        }
+        self.was_active = active;
+        if !active {
             // (Nor a toolbar value held by the pointer: its drag's step closes when it lets go.)
             if let Some(d) = &self.doc && self.timeline.read(cx).warp_batch.get() == 0 && !self.timeline.read(cx).value_held() && !crate::kit::value::pointer_hidden() { d.update(cx, |d, _| d.let_go()); }
             // So do the Computer MIDI Keyboard's held notes.
