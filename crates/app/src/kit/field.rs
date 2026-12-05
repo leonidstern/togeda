@@ -364,7 +364,8 @@ impl TextField {
     }
     /// Option-click's reset: the default as the owner's typed value, its writes one Undo step.
     fn reset_to(&mut self, d: SharedString, cx: &mut Context<Self>) {
-        if d.as_ref() == self.content.as_ref() { return; }
+        // Always sent, even when the shown value is the default already: other selected clips may not be (the owner skips
+        // what doesn't change; CodeRabbit on #737).
         let hold = self.on_hold.clone();
         if let Some(h) = &hold { h(true, cx); }
         self.set_text(d.clone(), cx);

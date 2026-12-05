@@ -289,8 +289,8 @@ impl ClipPanel {
             F::Bpm => if let Some(b) = cp::parse_num(s) { self.seg_bpm(&c, b, cx) },
             F::Transpose => if let Some(st) = cp::parse_num(s) {
                 let st = st.round().clamp(-48.0, 48.0);
-                let mut w = c.warp.clone().unwrap_or_else(warp_off);
-                if st != w.transpose || self.group(cx).len() > 1 { w.transpose = st; self.each_warp("Transpose", cx, move |w| w.transpose = st); }
+                // Only when some clip of the group changes (an Option-click reset is sent even when the shown one is 0).
+                if self.group(cx).iter().any(|k| k.warp.as_ref().map_or(0.0, |w| w.transpose) != st) { self.each_warp("Transpose", cx, move |w| w.transpose = st); }
             },
         }
     }

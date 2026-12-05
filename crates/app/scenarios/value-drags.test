@@ -139,3 +139,13 @@ expect:selected_clip_gains=-5.2, 23.4
 # Option-click right after a pick sets every selected clip to the default, not steps them (CodeRabbit on #737).
 alt:@Clip Gain
 expect:selected_clip_gains=0, 0
+# Option-click resets every selected clip even when the shown one is at the default already (CodeRabbit on #737):
+# Bass shown at 0 dB, Guitar at −6.
+cmd:@clip:Bass
+click:@−6
+expect:selected_clip_gains=-6
+click:@clip:Bass
+cmd:@clip:Guitar
+expect:selected_clip_gains=0, -6
+alt:@Clip Gain
+expect:selected_clip_gains=0, 0
