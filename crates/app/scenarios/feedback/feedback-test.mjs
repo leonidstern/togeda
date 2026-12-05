@@ -133,6 +133,11 @@ export function draft({ id, lines, names }, summary) {
 }
 
 /// Runs a script on a fresh Demo Song (run.sh); the line it printed.
+/// Only a comparison that didn't hold: shots begins it "line N: check failed: expect:…", which no step's own error
+/// can (they begin with the step's text). An unknown readout or a check written wrong, even one whose words say
+/// "failed: ", is a broken script, not the bug.
+export const failedCheck = (line) => /  line \d+: check failed: expect:/.test(line);
+
 function runScript(file) {
   const r = spawnSync(RUN, [resolve(file)], { env: { ...process.env, NO_BUILD: "1" }, encoding: "utf8" });
   return (r.stdout || "").trim().split("\n").pop() ?? "";
@@ -166,9 +171,7 @@ if (cmd === "draft") {
   for (let i = 0; i < runs; i++) {
     const line = runScript(file);
     if (/^ok/.test(line)) seen.passed++;
-    // Only a comparison that didn't hold ("expect:… failed: …"); an unknown readout or a check written wrong is a
-    // broken script, not the bug.
-    else if (/line \d+: expect:\S.* failed: /.test(line)) seen.failed.push(line);
+    else if (failedCheck(line)) seen.failed.push(line);
     else seen.broken.push(line);
   }
   const of = runs > 1 ? ` (${seen.failed.length} of ${runs} runs failed at their check, ${seen.passed} passed${seen.broken.length ? `, ${seen.broken.length} broken` : ""})` : "";
@@ -207,7 +210,12 @@ function verify() {
     writeFileSync(join(tmp, "holds.test"), readFileSync(d, "utf8") + "expect:view=arrangement\n");
     writeFileSync(join(tmp, "fails.test"), readFileSync(d, "utf8") + "expect:view=session\n");
     const holds = runScript(join(tmp, "holds.test")), fails = runScript(join(tmp, "fails.test"));
-    const okCheck = /^ok/.test(holds) && /line \d+: expect:/.test(fails);
+    const okCheck = /^ok/.test(holds) && failedCheck(fails);
+    // An expect written wrong whose own words say "failed: " is broken (exit 2), never "reproduced".
+    writeFileSync(join(tmp, "odd.test"), readFileSync(d, "utf8") + "expect:view failed: update\n");
+    const odd = spawnSync(process.execPath, [fileURLToPath(import.meta.url), "check", join(tmp, "odd.test")], { encoding: "utf8" });
+    const broken = odd.status === 2 && /^broken/.test(odd.stdout);
+    console.log(`${broken ? "ok  " : "FAIL"} check: "expect:view failed: update" is broken (exit ${odd.status}), not reproduced`);
     // Names go back to ids only in comments: a name "e" leaves "key escape" a key:escape step.
     const nd = draft(feedbackOf("05:00:00 key escape\n05:00:01 status Muted e", { names: { t1: "e" } }), "verify");
     const named = /^key:escape$/m.test(nd) && /^#   status Muted t1$/m.test(nd);
@@ -217,6 +225,6 @@ function verify() {
     const held = /^drag\.alt\.shift:10,20,30,40$/m.test(md);
     console.log(`${held ? "ok  " : "FAIL"} keys on a drag: "press at 10,20 to 30,40 with alt-shift" drafts drag.alt.shift:10,20,30,40`);
     console.log(`${okCheck ? "ok  " : "FAIL"} check: a holding check passes (${holds.split("  ")[0]}), a wrong one fails at its line`);
-    process.exitCode = same && okCheck && named && held ? 0 : 1;
+    process.exitCode = same && okCheck && broken && named && held ? 0 : 1;
   } finally { rmSync(tmp, { recursive: true, force: true }); }
 }

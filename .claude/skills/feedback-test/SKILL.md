@@ -8,8 +8,10 @@ description: Turn a Send Feedback report into a failing test (agentic UI testing
 ## Get the feedback
 
 The item as `GET /v1/feedback` gives it (admins; the /waitlist page lists the same): one item's JSON with its `body`
-and `context`, or the whole list and its id. The trace lines alone work too. Without "Where you are" ticked there is no
-trace: say so and ask for steps instead.
+and `context`, or the whole list and its id. The trace lines alone work too, with their names table
+(`--names names.json`, `{id: name}`) or `--anonymized` when it was sent without names: the draft refuses bare text, since
+nothing else says which of its words are people's. Without "Where you are" ticked there is no trace: say so and ask for
+steps instead.
 
 ## Draft
 
@@ -18,15 +20,16 @@ cargo build --release -p gpui-timeline --features shots --bin shots --bin mkproj
 F=crates/app/scenarios/feedback/feedback-test.mjs
 node $F --verify                                     # a trace drafted back into steps makes the same trace
 node $F draft item.json --summary "<one line, your words>" --out crates/app/scenarios/feedback/<short-name>.test
-                                                     # or: list.json --id 42
+                                                     # or: list.json --id 42, or lines.txt --names names.json
 ```
 
 Each trace line that came from input becomes its step (`cmd`/`cmd-off` → `do:`, `key` → `key:`, `press … at x,y` →
-`click:`, `right:`, `dbl:`, `shift:`/`cmd:`/`alt:`, `press … to x,y` → `drag:`); what the window did on its own stays a
+`click:`, `right:`, `dbl:`, `shift:`/`cmd:`/`alt:`, `press … to x,y` → `drag:`, with keys held `drag.alt.shift:`); what the window did on its own stays a
 comment under it, with what each step changed (`→ …`) and the trace's flags (`!off`, `!again`, `!error`, `!lag`).
 
 Never commit the report's text or anyone's names: the draft carries only `# feedback <id>` and your one-line summary,
-and swaps names the item carries (its `names` table) back to their ids. Don't paste the person's words into comments
+and swaps names (the item's `names` table, or --names) back to their ids in its comments only, whole names, never in a
+step's kind, command or keys. Don't paste the person's words into comments
 when you finish it either; keep item.json out of the repo.
 
 ## Finish it
@@ -41,7 +44,9 @@ node $F check crates/app/scenarios/feedback/<short-name>.test             # --ru
 ```
 
 `reproduced` (exit 0: a check's comparison didn't hold) is the goal; `not reproduced` (1) means the steps miss the bug
-(or it's fixed); `broken` (2) means a step the Demo Song can't do, an unknown readout or a check written wrong.
+(or it's fixed); `broken` (2) means a step the Demo Song can't do, an unknown readout or a check written wrong (only
+shots' `check failed: expect:…` counts as reproduced, so an expect whose own words say "failed:" is broken too). It
+refuses (2) a script with no `expect:` line, or one that opens anything but the fresh `open: Demo Song`.
 
 ## Keep it
 

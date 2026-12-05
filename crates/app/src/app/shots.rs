@@ -62,6 +62,15 @@ const WATCH_FRAMES: usize = 40;
 /// A tile of the window, in points, for `flicker:`.
 const TILE: f32 = 24.0;
 
+/// How a comparison that didn't hold begins (after shots' "line N: "): every other step error begins with the step's
+/// own text, so no expect line, however it is written, can look like a check that failed (feedback-test.mjs and the
+/// monkey tell the two apart by it).
+pub(crate) const CHECK_FAILED: &str = "check failed: ";
+
+fn check_failed(check: &str, why: String) -> anyhow::Error {
+    anyhow::anyhow!("{CHECK_FAILED}expect:{check} — {why}")
+}
+
 impl Shooter {
     /// Opens `spec` (a project folder, a .togeda or `synthetic:TxC`) in a window of `w`x`h` points (shots are 2x).
     pub fn open(spec: &str, w: f32, h: f32) -> anyhow::Result<Self> { Self::open_as(spec, w, h, "gpui") }
@@ -549,7 +558,7 @@ impl Shooter {
             let k = img.width() as f32 / w;
             let [r, g, b, _] = img.get_pixel((x * k) as u32, (y * k) as u32).0;
             let got = format!("{r:02x}{g:02x}{b:02x}");
-            return if op == "=" && got == want.to_lowercase() { Ok(()) } else { anyhow::bail!("expect:{check} failed: the pixel is {got}") };
+            return if op == "=" && got == want.to_lowercase() { Ok(()) } else { Err(check_failed(check, format!("the pixel is {got}"))) };
         }
         // What a named control measures on the screen, at the UI zoom (app/zoom.rs): `w@Bass volume`, `h@…` in screen
         // points, `dy@a..b` how far below a b is; `overlaps` the controls drawn over each other (neither holding the other); `fits@Bass volume=yes` its
@@ -557,7 +566,7 @@ impl Shooter {
         if let Some(got) = self.measure(key)? {
             let num = |s: &str| s.parse::<f64>().map_err(|_| anyhow::anyhow!("expect:{check}: {s:?} is not a number"));
             let ok = match op { "=" => got == want, "~" => got.contains(want), "<" => num(&got)? < num(want)?, _ => num(&got)? > num(want)? };
-            return if ok { Ok(()) } else { anyhow::bail!("expect:{check} failed: {key} is {got:?}") };
+            return if ok { Ok(()) } else { Err(check_failed(check, format!("{key} is {got:?}"))) };
         }
         let state = self.state_with(key == "looks")?;
         let got = state.iter().find(|(k, _)| *k == key).map(|(_, v)| v.clone())
@@ -569,7 +578,7 @@ impl Shooter {
             "<" => num(&got)? < num(want)?,
             _ => num(&got)? > num(want)?,
         };
-        if ok { Ok(()) } else { anyhow::bail!("expect:{check} failed: {key} is {got:?}") }
+        if ok { Ok(()) } else { Err(check_failed(check, format!("{key} is {got:?}"))) }
     }
 
     /// `expect:`'s measuring keys (`w@name`, `h@name`, `dy@a..b`, `overlaps`, `fits@name`); None for any other key.
