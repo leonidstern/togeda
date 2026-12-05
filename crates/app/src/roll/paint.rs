@@ -537,7 +537,7 @@ mod picked_note_tests {
             let off = ink_of(col, &n, false, true);
             assert!(off.a < 1.0 && Hsla { a: 1.0, ..off } == Hsla { a: 1.0, ..track }, "{}: the rest stay the track color, fainter", th.key);
         }
-        theme::set_theme("graphite");
+        theme::set_theme("paper");
     }
 }
 
