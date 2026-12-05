@@ -431,6 +431,31 @@ int main() {
         for (int i = 0; i < 8; ++i) c.playLive(bl, br, 128);
         expect(synth->notes.load() == 0, "a note on queued before the let-go isn't played after it (" + std::to_string(synth->notes.load()) + ")");
     }
+    // The sustain pedal down with its keys already up holds no note: the let-go still lifts it, on that channel.
+    {
+        Chain c(13, 48000, [](std::vector<uint8_t>) {});
+        auto synth = std::make_shared<Synth>();
+        auto s = std::make_shared<Slot>();
+        s->key = s->pluginId = s->name = "Synth";
+        s->plugin = synth;
+        c.setSlots({s});
+        c.refreshLatency();
+        float bl[128], br[128];
+        c.wakeLive();
+        const uint8_t pedal[3] = {0xB2, 64, 127}, on[3] = {0x92, 50, 100}, off[3] = {0x82, 50, 0};
+        c.liveMidi(pedal, 3);
+        c.liveMidi(on, 3);
+        c.liveMidi(off, 3);
+        for (int i = 0; i < 4; ++i) c.playLive(bl, br, 128);
+        const int before = synth->sustainOff.load();
+        c.letGoLive();
+        for (int i = 0; i < 4; ++i) c.playLive(bl, br, 128);
+        expect(synth->sustainOff.load() == before + 1 && synth->cc123.load() == 1,
+               "a channel played since the last let-go gets Sustain off and All Notes Off (" + std::to_string(synth->sustainOff.load() - before) + ", " + std::to_string(synth->cc123.load()) + ")");
+        c.letGoLive();
+        for (int i = 0; i < 4; ++i) c.playLive(bl, br, 128);
+        expect(synth->sustainOff.load() == before + 1, "and only once: nothing played since");
+    }
     // ---- a MIDI device plays into the instrument after it (DEV-12) ----
     {
         const std::string up =

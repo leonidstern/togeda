@@ -646,7 +646,7 @@ void Chain::processBlock(const BlockHeader& h, float* left, float* right, bool l
         }
         if (live.owns_lock() && nLive_ > 0 && !panic) {
             int k = 0;
-            for (int i = 0; i < nLive_ && k < kMaxEvents; ++i) merged[k++] = liveQ_[i];
+            for (int i = 0; i < nLive_ && k < kMaxEvents; ++i) merged[k++] = liveQ_[i], liveTouched_[liveQ_[i].status & 0x0F] = true;
             for (int i = 0; i < nEvents && k < kMaxEvents; ++i) merged[k++] = events[i];
             nLive_ = 0;
             events = merged, nEvents = k;
@@ -660,13 +660,20 @@ void Chain::processBlock(const BlockHeader& h, float* left, float* right, bool l
     if (monitor && !panic && letGoLive_.exchange(false, std::memory_order_acq_rel)) {
         int k = 0;
         const int room = kMaxEvents - std::min(nEvents, kMaxEvents);
-        bool on[16] = {};
+        // Every channel played since the last let-go, not only those still holding a note: a pedal down with its keys
+        // up held nothing, and stayed down (CodeRabbit on #730).
+        bool* on = liveTouched_;
         for (int c = 0; c < 16; ++c)
             for (int p = 0; p < 128; ++p)
-                if (held_[c][p] && k < room) released[k++] = {0, uint8_t(0x80 | c), uint8_t(p), 0, 0}, on[c] = true;
-        for (int c = 0; c < 16; ++c)
+                if (held_[c][p]) {
+                    if (k < room) released[k++] = {0, uint8_t(0x80 | c), uint8_t(p), 0, 0}, on[c] = true;
+                }
+        for (int c = 0; c < 16; ++c) {
+            if (!on[c]) continue;
             for (uint8_t cc : {uint8_t(64), uint8_t(123)})
-                if (on[c] && k < room) released[k++] = {0, uint8_t(0xB0 | c), cc, 0, 0};
+                if (k < room) released[k++] = {0, uint8_t(0xB0 | c), cc, 0, 0};
+            on[c] = false;
+        }
         if (k > 0) {
             for (int i = 0; i < nEvents && k < kMaxEvents; ++i) released[k++] = events[i];
             events = released, nEvents = k;

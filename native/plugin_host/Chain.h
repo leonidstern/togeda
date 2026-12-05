@@ -380,6 +380,7 @@ private:
     std::atomic<double> lastBlock_{0};
     std::mutex liveMutex_;
     MidiEvent liveQ_[64] = {};
+    bool liveTouched_[16] = {};  // audio thread: channels played live since the last let-go
     // MIDI devices' notes for the plug-in after them (DEV-12): two, so one is read while the next is written.
     MidiEvent devNotes_[2][kMaxEvents] = {};
     std::vector<ModLink> modLinks_;  // main thread
