@@ -593,13 +593,11 @@ bool Chain::playLive(float* left, float* right, int frames, int64_t deadlineNs) 
     h.frames = frames;
     std::fill(left, left + frames, 0.0f);
     std::fill(right, right + frames, 0.0f);
-    monitorBlock_ = true;
     liveDeadline_ = deadlineNs;
     DAW_RT_TRUSTED_BEGIN  // the plug-ins' own code, which no compiler sees: held to liveDeadline_ (half the cycle)
-    processBlock(h, left, right, true);
+    processBlock(h, left, right, true, nullptr, 0, nullptr, true);
     DAW_RT_TRUSTED_END
     liveDeadline_ = 0;
-    monitorBlock_ = false;
     livePos_ += frames;
     // After this block (its epoch is the live one, so held_ is only what was played live).
     bool held = false;
@@ -612,7 +610,7 @@ bool Chain::playLive(float* left, float* right, int frames, int64_t deadlineNs) 
 }
 
 void Chain::processBlock(const BlockHeader& h, float* left, float* right, bool locked, const MidiEvent* events, int nEvents,
-                         const float* const* side) {
+                         const float* const* side, bool monitor) {
     // Played live (pick 1): at the block's start, ahead of the block's own events.
     MidiEvent merged[kMaxEvents];
     // Panic (recs 28): All Sound Off, All Notes Off and Sustain off on every channel first, then the block's own.
@@ -648,7 +646,7 @@ void Chain::processBlock(const BlockHeader& h, float* left, float* right, bool l
     // note sounded again as soon as this track was played live once more (monkey 2026-12-04, sound round).
     MidiEvent released[kMaxEvents];
     // Live blocks only: playing, the chain's own notes are the arrangement's (a track picked mid-song cut them).
-    if (monitorBlock_ && !panic && letGoLive_.exchange(false, std::memory_order_acq_rel)) {
+    if (monitor && !panic && letGoLive_.exchange(false, std::memory_order_acq_rel)) {
         int k = 0;
         const int room = kMaxEvents - std::min(nEvents, kMaxEvents);
         bool on[16] = {};
@@ -918,7 +916,7 @@ void Chain::processBlock(const BlockHeader& h, float* left, float* right, bool l
         }
         latency = epochLatency_;
         nextIn_ += h.frames;  // under the lock, as playLive's blocks
-        if (monitorBlock_) return;  // playLive mixes it in itself
+        if (monitor) return;  // playLive mixes it in itself
         outTail_.store(true, std::memory_order_release);  // set under the lock, so playLive sees it
     }
     struct TailDone {

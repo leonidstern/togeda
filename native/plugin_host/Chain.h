@@ -263,8 +263,10 @@ private:
     void process(std::vector<uint8_t>& block);
     // The block's plug-ins and its output; `locked`: slotsMutex_ is held (a cycle).
     // `events`: the block's MIDI messages, for the first plug-in (an instrument).
+    // `monitor`: playLive's block (nothing is sent; only it lets go of what was played live). A parameter, not a member
+    // the chain's thread could read while playLive sets it (CodeRabbit on #730).
     void processBlock(const BlockHeader& h, float* left, float* right, bool locked, const MidiEvent* events = nullptr, int nEvents = 0,
-                      const float* const* side = nullptr);
+                      const float* const* side = nullptr, bool monitor = false);
     // On the chain's thread: pace the slots, then processBlock, for frames
     // [from, from + n) of a block.
     void processHere(const BlockHeader& h, float* left, float* right, int from, int n);
@@ -387,7 +389,6 @@ private:
     // playLive's own stream: an epoch no stream uses, so going between it and playback resets the plug-ins.
     static constexpr int32_t kLiveEpoch = INT32_MIN + 1;
     int32_t livePos_ = 0;
-    bool monitorBlock_ = false;  // the block being processed is playLive's: nothing is sent
     int64_t liveDeadline_ = 0;    // playLive's deadline for its block (slotsMutex_)
     // playLive's idle check (audio thread): a note still held after its last block, and how long it's been silent.
     static constexpr int kLiveQuietFrames = 24000;  // 0.5 s at 48 kHz
