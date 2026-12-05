@@ -1099,7 +1099,10 @@ impl RollView {
         let t = crate::clipprops::texts(&song, &c, None);
         let lp = c.ml;
         // With a picture, Start reads and takes timecode (pick 16).
-        let start = editor_core::comment_export::tick_tc(&song, c.span.s).unwrap_or_else(|| t.start.clone());
+        let tc = editor_core::comment_export::tick_tc(&song, c.span.s);
+        // Its drag then moves the timecode part under the press, at the picture's rate (as ClipPanel::refresh; #737).
+        let tc_fps = tc.is_some().then(|| editor_core::picture_edit::picture_rate(&song.picture).fps.round() as u32);
+        let start = tc.unwrap_or_else(|| t.start.clone());
         let texts: Vec<String> = vec![start, t.end.clone(), t.length.clone(),
             lp.map_or_else(String::new, |l| crate::timefmt::pos(&map, l.0 + d.shift)), lp.map_or_else(String::new, |l| crate::timefmt::length(&map, l.0 + d.shift, l.1))];
         // Values changed elsewhere (a drag, Undo) show; a field being typed in keeps its text.
@@ -1108,7 +1111,8 @@ impl RollView {
             for (i, (_, e)) in self.cfields.clone().into_iter().enumerate() {
                 if !first && e.read(cx).focus_handle(cx).is_focused(window) { continue; }
                 let s = texts[i].clone();
-                e.update(cx, |e, cx| e.set_text(s, cx));
+                let fps = if i == 0 { tc_fps } else { None };
+                e.update(cx, |e, cx| { e.tc_fps = fps; e.set_text(s, cx) });
             }
             self.cshown = Some((c.id.clone(), texts));
         }
@@ -1729,6 +1733,30 @@ mod lane_corner_tests {
         assert!(ended, "Esc found the drag");
         assert!(roll.read_with(cx, |r, _| r.drag.is_none()), "the drag ended");
         assert!(!crate::kit::value::pointer_hidden(), "the pointer back");
+    }
+
+    /// With a picture the roll's Start reads timecode, and its field knows the picture's rate, so a drag moves the
+    /// timecode part under the press (as Clip View's; CodeRabbit on #737).
+    #[gpui::test]
+    fn the_roll_start_field_takes_the_picture_rate(cx: &mut gpui::TestAppContext) {
+        use gpui::AppContext as _;
+        let dir = tempfile::tempdir().unwrap();
+        let file = crate::fixture::make_project(dir.path(), "Rate").unwrap().togeda;
+        let doc = cx.new(|_| crate::panels::Doc::open(&file, "ben").unwrap());
+        let mut clip = None;
+        doc.update(cx, |d, cx| d.write("Add MIDI Clip", cx, |e| {
+            let track = e.add_midi_track("Keys", None, None);
+            clip = e.add_midi_clip(&track, 0.0, 4.0 * PPQ * 4.0, None, &[(60, 0.0, PPQ, 90)], None, false);
+        }));
+        let (roll, cx) = cx.add_window_view(|_, cx| RollView::new(doc.clone(), cx));
+        roll.update(cx, |r, cx| r.set_clip(clip.clone(), cx));
+        cx.run_until_parked();
+        let fps = |cx: &mut gpui::VisualTestContext| roll.read_with(cx, |r, cx| r.cfields[0].1.read(cx).tc_fps);
+        assert_eq!(fps(cx), None, "no picture: bars and beats");
+        doc.update(cx, |d, cx| d.write("Add Video", cx, |e| e.set_video(Some(&serde_json::json!({ "id": "v1", "name": "Cut.mov", "size": 1, "dur": 60.0, "w": 1920, "h": 1080, "tc": 0, "by": "ben" })), Some((25.0, false)))));
+        roll.update(cx, |_, cx| cx.notify());
+        cx.run_until_parked();
+        assert_eq!(fps(cx), Some(25), "the picture's rate");
     }
 }
 
