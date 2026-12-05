@@ -583,7 +583,15 @@ void Chain::dropLetGo() {
 bool Chain::playLive(float* left, float* right, int frames, int64_t deadlineNs) DAW_NONBLOCKING {
     // Run in the interface's own cycle, live notes never come here: a let-go asked for has nothing to send, and would
     // keep the engine feeding this chain for it (CodeRabbit on #730).
-    if (cycled_.load(std::memory_order_relaxed) && lettingGo()) dropLetGo();
+    // Under the slot lock, as the cycle's own blocks take a let-go too; busy: the next cycle tries again.
+    if (cycled_.load(std::memory_order_relaxed) && lettingGo()) {
+        DAW_RT_TRUSTED_BEGIN  // a try that never waits, and an unlock that only wakes a waiter
+        if (slotsMutex_.try_lock()) {
+            dropLetGo();
+            slotsMutex_.unlock();
+        }
+        DAW_RT_TRUSTED_END
+    }
     if (frames <= 0 || frames > kMaxFrames || cycled_.load(std::memory_order_relaxed)) return false;
     // Only while it's of use (speed fix 1a): from a controller's event until kLiveIdleMs after the last one, and on
     // while a note is held or the output still sounds (a release, a reverb's tail). Idle, the plug-ins aren't run
@@ -647,6 +655,10 @@ bool Chain::playLive(float* left, float* right, int frames, int64_t deadlineNs) 
 
 void Chain::processBlock(const BlockHeader& h, float* left, float* right, bool locked, const MidiEvent* events, int nEvents,
                          const float* const* side, bool monitor) {
+    // The slot lock from here (playLive holds it already): the let-go state below is shared by playback blocks (the
+    // link thread) and live blocks (the audio thread).
+    std::unique_lock<std::mutex> early(slotsMutex_, std::defer_lock);
+    if (!locked) early.lock();
     // Played live (pick 1): at the block's start, ahead of the block's own events.
     MidiEvent merged[kMaxEvents];
     // Panic (recs 28): All Sound Off, All Notes Off and Sustain off on every channel first, then the block's own.
@@ -659,13 +671,15 @@ void Chain::processBlock(const BlockHeader& h, float* left, float* right, bool l
         events = merged, nEvents = k;
     }
     // A let-go asked for: taken before this block's queue goes in, so what was played after it (a new note on this
-    // track) keeps its channel's mark and isn't let go with it (CodeRabbit on #730).
-    const bool letGoNow = monitor && !panic && letGoLive_.exchange(false, std::memory_order_acq_rel);
+    // track) keeps its channel's mark and isn't let go with it (CodeRabbit on #730). Any block takes it, playing
+    // too: a key held as another track was picked mid-song rang until Stop (CodeRabbit on #730).
+    const bool letGoNow = !panic && letGoLive_.exchange(false, std::memory_order_acq_rel);
     const uint16_t touchedAtLetGo = letGoNow ? liveTouched_.exchange(0, std::memory_order_acq_rel) : 0;
     // A let-go still being sent: channels played on in the blocks since it was asked for. Their notes are new, so
     // they get their old notes' offs but no All Notes Off, which would cut the new ones too.
-    // Live blocks only: letGoPending_ is playLive's own, never read from process() (CodeRabbit on #730).
-    const uint16_t playedSince = monitor && !letGoNow && letGoPending_ ? liveTouched_.load(std::memory_order_acquire) : 0;
+    // A playback block: the arrangement's notes sound on every channel, so like a channel played on since, it gets
+    // Sustain off but no All Notes Off.
+    const uint16_t playedSince = !monitor ? uint16_t(0xFFFF) : !letGoNow && letGoPending_ ? liveTouched_.load(std::memory_order_acquire) : 0;
     {
         std::unique_lock<std::mutex> live(liveMutex_, std::try_to_lock);
         // Queued before a long gap with no blocks (stopped): expired, not played at once.
@@ -683,6 +697,13 @@ void Chain::processBlock(const BlockHeader& h, float* left, float* right, bool l
             for (int i = 0; i < nLive_ && k < kMaxEvents; ++i) {
                 const MidiEvent& e = liveQ_[i];
                 merged[k++] = e, touched |= uint16_t(1u << (e.status & 0x0F));
+                {  // the notes the live player holds (a playback block lets go of these, not the arrangement's)
+                    const int st = e.status & 0xF0, ch = e.status & 0x0F, p = e.data1 & 0x7F;
+                    const uint8_t bit = uint8_t(1u << (p & 7));
+                    if (st == 0x90 && e.data2 > 0) liveNotes_[ch][p >> 3] |= bit;
+                    else if (st == 0x80 || st == 0x90) liveNotes_[ch][p >> 3] &= uint8_t(~bit);
+                    else if (st == 0xB0 && (e.data1 == 120 || e.data1 == 123)) std::fill(liveNotes_[ch], liveNotes_[ch] + 16, uint8_t(0));
+                }
                 if ((e.status & 0xF0) == 0xB0 && e.data1 == 64) {  // the live player's pedal, as it is now
                     const uint16_t bit = uint16_t(1u << (e.status & 0x0F));
                     if (e.data2 >= 64) livePedal_.fetch_or(bit, std::memory_order_acq_rel);
@@ -699,19 +720,21 @@ void Chain::processBlock(const BlockHeader& h, float* left, float* right, bool l
     // those channels, ahead of what is played now. A key held while another track was picked let go there, and the
     // note sounded again as soon as this track was played live once more (monkey 2026-12-04, sound round).
     MidiEvent released[kMaxEvents];
-    // Live blocks only: playing, the chain's own notes are the arrangement's (a track picked mid-song cut them).
     if (letGoNow) {
-        // What it lets go of is what was held when it was asked for, kept until all of it is sent.
+        // What it lets go of is what was held when it was asked for, kept until all of it is sent. Playing, only what
+        // the live player holds: the other notes are the arrangement's (a track picked mid-song cut them).
         for (int c = 0; c < 16; ++c)
             for (int p = 0; p < 128; ++p)
-                if (held_[c][p]) letGoNotes_[c][p >> 3] |= uint8_t(1u << (p & 7)), letGoChans_ |= uint16_t(1u << c);
+                if (monitor ? held_[c][p] != 0 : (liveNotes_[c][p >> 3] & (1u << (p & 7))) != 0)
+                    letGoNotes_[c][p >> 3] |= uint8_t(1u << (p & 7)), letGoChans_ |= uint16_t(1u << c);
+        std::fill(&liveNotes_[0][0], &liveNotes_[0][0] + sizeof liveNotes_, uint8_t(0));
         letGoChans_ |= touchedAtLetGo;  // every channel played since the last, not only those holding a note
         letGoPending_ = true;
     }
-    if (monitor && !panic && letGoPending_) {
+    if (!panic && letGoPending_) {
         int k = 0;
         const int room = kMaxEvents - std::min(nEvents, kMaxEvents);
-        bool left = false;  // more than the block has room for: the rest goes with the next live block
+        bool left = false;  // more than the block has room for: the rest goes with the next block
         // A key played again whose old note's off still waits: that off goes now, ahead of the new note on, or it would
         // come later and cut the new note (CodeRabbit on #730). The other offs keep their order.
         for (int i = 0; i < nEvents && k < room; ++i) {
@@ -779,8 +802,7 @@ void Chain::processBlock(const BlockHeader& h, float* left, float* right, bool l
     bool realign = false;
     bool stopped = false;  // a slot stopped working
     {
-        std::unique_lock<std::mutex> lock(slotsMutex_, std::defer_lock);
-        if (!locked) lock.lock();
+        std::unique_lock<std::mutex> lock(std::move(early));  // let go at this scope's end, as before
         time.deadlineNs = liveDeadline_;  // set only for playLive's block, which holds the lock throughout
         if (h.epoch != epoch_ || h.pos != nextIn_) {
             // New epoch (seek, play, edit, latency change): flush every plug-in

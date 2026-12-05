@@ -189,23 +189,29 @@ void thruHops() {
             ntest::sleepMs(5);
         }
         const int held = rec[0]->heldCount();
+        // The next track picked: the key is let go while still playing, by the chain's next playback block (it rang
+        // until Stop; CodeRabbit on #730). Its blocks run on the link thread, so a few of ours may pass first.
+        engine.setThru(1, ch[1]);
+        int took = 0;
+        for (auto until = std::chrono::steady_clock::now() + std::chrono::seconds(2);
+             rec[0]->heldCount() > 0 && std::chrono::steady_clock::now() < until; ++took) {
+            blocks(1);
+            ntest::sleepMs(2);
+        }
+        const int playingLeft = rec[0]->heldCount();
+        expect(held == 1 && playingLeft == 0 && took <= 64, "playing, a key held on one track, another picked: let go while playing, after " +
+                                                                std::to_string(took) + " blocks (" + std::to_string(held) + " then " +
+                                                                std::to_string(playingLeft) + " held)");
         int most = 0;
-        for (int i = 1; i < kN; ++i) {
+        for (int i = 2; i < kN; ++i) {
             engine.setThru(i, ch[i]);
             blocks(2);
             most = std::max(most, engine.letGoWaiting());
         }
         engine.stop();
-        int left = 1;
-        const auto until = std::chrono::steady_clock::now() + std::chrono::milliseconds(int(2 * Chain::kLiveIdleMs));
-        while (left > 0 && std::chrono::steady_clock::now() < until) {
-            blocks(16);
-            left = rec[0]->heldCount();
-            if (left > 0) ntest::sleepMs(20);
-        }
-        expect(held == 1 && most <= 1 && left == 0, "playing, forty tracks picked in turn after a key held on one: the ring held at most " +
-                                                        std::to_string(most) + ", and the key was let go (" + std::to_string(held) + " then " +
-                                                        std::to_string(left) + " held)");
+        blocks(16);
+        expect(most <= 1 && rec[0]->heldCount() == 0, "playing, forty tracks picked in turn after it: the ring held at most " +
+                                                          std::to_string(most) + ", nothing held after Stop (" + std::to_string(rec[0]->heldCount()) + ")");
     }
     engine.setThru(-1, nullptr);
     blocks(4);

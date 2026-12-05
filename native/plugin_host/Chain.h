@@ -387,14 +387,15 @@ private:
     // Channels played live since the last let-go, a bit each: set as the queue goes into a block, taken at the let-go
     // (CodeRabbit on #730: atomic, not a plain array two threads write).
     std::atomic<uint16_t> liveTouched_{0};
-    // A let-go that didn't fit its block (playLive's thread only): the notes held when it was asked for, a bit each
-    // by channel and pitch, and the channels still owed Sustain off and All Notes Off.
-    bool letGoPending_ = false;
-    void dropLetGo();  // playLive's thread: a let-go with nothing to send it to is done
+    // A let-go that didn't fit its block (any block takes it, under the slot lock): the notes held when it was asked
+    // for, a bit each by channel and pitch, and the channels still owed Sustain off and All Notes Off.
+    std::atomic<bool> letGoPending_{false};  // written under the slot lock, read by lettingGo() from the audio thread
+    void dropLetGo();  // under the slot lock: a let-go with nothing to send it to is done
     // Channels whose sustain pedal the live player holds down now (the last live CC64 there), a bit each: set in the
     // queue merge (either block path), read by playLive's let-go, so atomic (CodeRabbit on #730).
     std::atomic<uint16_t> livePedal_{0};
     uint8_t letGoNotes_[16][16] = {};
+    uint8_t liveNotes_[16][16] = {};  // the notes the live player holds now, a bit each (slot lock)
     uint16_t letGoChans_ = 0;
     // MIDI devices' notes for the plug-in after them (DEV-12): two, so one is read while the next is written.
     MidiEvent devNotes_[2][kMaxEvents] = {};
