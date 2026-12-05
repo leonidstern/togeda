@@ -96,6 +96,8 @@ case "$cmd" in
     ;;
   step)
     step="$*"
+    # One step is one editor line: a line break inside would send several.
+    case "$step" in *$'\n'*|*$'\r'*) echo "a step is one line: no line breaks in it"; exit 2 ;; esac
     # A check (expect:, keep:, same:, changed:) changes nothing by design: its answer alone, logged as a check.
     if [[ "$step" =~ ^(expect|keep|same|changed): ]]; then
       r=$(send "$step") || true
