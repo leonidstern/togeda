@@ -397,10 +397,9 @@ impl DevicePanel {
         // The Look menu and the plug-in's window sit in the head (Bitwig's device toggles; the foot is gone, pick 1).
         let looked_head = cl.is_some() || s.kit;
         let fits = head_extras(width - midi_w, name_w, &[(24.0, looked_head), (24.0, !gear), (32.0, wants_ab), (24.0, !thin), (24.0, search && !thin), (approx_w, approx), (off_w, s.bypass)]); // ds-ok: an icon and its gap, A|B and its gap
-        // fits[6] (Off) only keeps its room: title_bar draws the chip whenever the card is off.
-        let (look_fits, window_fits, ab_fits, swap_fits, search_fits, approx_fits) = (fits[0], fits[1], fits[2], fits[3], fits[4], fits[5]);
+        let (look_fits, window_fits, ab_fits, swap_fits, search_fits, approx_fits, off_fits) = (fits[0], fits[1], fits[2], fits[3], fits[4], fits[5], fits[6]);
         if wants_ab && !ab_fits { self.ab_menu.insert(s.key.clone()); } else { self.ab_menu.remove(&s.key); }
-        let title = self.title_bar(&t.id, &card, picked, running, approx && approx_fits, swapping, sub, thin, !swap_fits, midi_mark, cx);
+        let title = self.title_bar(&t.id, &card, picked, running, approx && approx_fits, swapping, sub, thin, !swap_fits, off_fits, midi_mark, cx);
         // The Look menu (Auto, yours, Edit Look…) as the head's toggle, its name in the info bar.
         let look_label = match &cl { Some(c) => match self.foot_look(t, s, c) { looks::FootLook::Says(l) => Some(l), _ => None }, None if s.kit => Some("Look: Kit".to_string()), None => None };
         let title = match look_label.filter(|_| look_fits && !s.kit) {
@@ -696,7 +695,7 @@ impl DevicePanel {
     }
 
     /// A card's or rack's title bar: switch, fold arrow, name (two lines), Off and approx. chips, swap and ···.
-    pub(super) fn title_bar(&self, track: &str, card: &Card, picked: bool, running: bool, approx: bool, swapping: bool, sub: Option<gpui::AnyElement>, narrow: bool, no_swap: bool, mark: Option<gpui::AnyElement>, cx: &mut Context<Self>) -> gpui::Stateful<gpui::Div> {
+    pub(super) fn title_bar(&self, track: &str, card: &Card, picked: bool, running: bool, approx: bool, swapping: bool, sub: Option<gpui::AnyElement>, narrow: bool, no_swap: bool, show_off: bool, mark: Option<gpui::AnyElement>, cx: &mut Context<Self>) -> gpui::Stateful<gpui::Div> {
         let unit = card.unit();
         let on = card.on();
         let name = card.name().to_string();
@@ -732,7 +731,8 @@ impl DevicePanel {
                 None => d.child(div().flex_1().min_w_0().whitespace_nowrap().overflow_hidden().text_ellipsis().text_size(px(theme::T_XS)).line_height(px(crate::panels::devices::LEAD_XS)).font_weight(FontWeight::NORMAL).py(theme::sp(0.5)).child(name.clone())),
             })
             .children(mark)
-            .when(!on, |d| d.child(chip("Off")))
+            // "Off" only where it fits beside the whole name: a narrow off card says it by its grey and its power glyph.
+            .when(!on && show_off, |d| d.child(chip("Off")))
             .when(approx, |d| d.child(chip("approx.")))
             .children(swap)
             .child(arrow(format!("fx-more-{unit}"), Icon::Dots, 0.0, &format!("More for {name}"), false).on_mouse_down(MouseButton::Left, cx.listener(move |p, ev: &MouseDownEvent, _, cx| {
@@ -864,6 +864,21 @@ fn paint_marks(window: &mut Window, cx: &mut gpui::App, ox: f32, oy: f32, marks:
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Pick 7 on a narrow card (coordinator, from the built shots: Pro-L 2 off read "Pr…"): the extras go, "Off" first,
+    /// before the name is cut.
+    #[test]
+    fn a_narrow_off_card_keeps_its_whole_name() {
+        let name_w = 38.0; // "Pro-L 2" at T_XS
+        let width = 132.0; // ds-ok: a narrow card in a test
+        // look, window, A|B, swap, search, approx, Off
+        let fits = head_extras(width, name_w, &[(24.0, true), (24.0, true), (32.0, true), (24.0, true), (24.0, false), (0.0, false), (30.0, true)]);
+        assert!(!fits[6], "no Off chip on a card this narrow");
+        let kept: f32 = [24.0, 24.0, 32.0, 24.0, 24.0, 0.0, 30.0].iter().zip(&fits).filter(|(_, k)| **k).map(|(w, _)| w).sum();
+        assert!(HEAD_FIXED + name_w + kept <= width, "the name keeps its room: {fits:?}");
+        // A wide card has room for all of it.
+        assert!(head_extras(400.0, name_w, &[(24.0, true), (24.0, true), (32.0, true), (24.0, true), (24.0, false), (0.0, false), (30.0, true)])[6]);
+    }
     #[test]
     fn a_long_name_keeps_the_head_and_extras_go_to_the_menu_in_order() {
         let ex = [(24.0, true), (24.0, true), (32.0, true), (40.0, false)];
