@@ -53,6 +53,8 @@ pub struct Chains {
     surfing: BTreeSet<(String, String)>,
     /// Drum kits: their settings are Togeda's own, a read of AUSampler never says what the project holds.
     kits: BTreeSet<(String, String)>,
+    /// The playhead (ticks) as of the last `plan`: chains go to the app heard-first from there (rec 2).
+    pub at: f64,
 }
 
 /// What names a slot's settings: the sha256 of their bytes ("" for none). None while settings kept by hash aren't in
@@ -166,6 +168,28 @@ fn ranked(song: &Song) -> Vec<&Track> {
     song.main.iter().chain(song.returns.iter()).chain(song.tracks.iter()).filter(|t| !t.fx.is_empty()).collect()
 }
 
+/// How soon each track is heard from tick `at` (rec 2, Leo 2026-12-05: "load the tracks at the playhead first"): 0
+/// with a clip playing there, else the ticks to its next clip; a group as soon as any track in it. Tracks with no clip
+/// from there on aren't listed (heard last); Main and the returns, heard through everything, count as 0.
+fn heard_from(song: &Song, at: f64) -> BTreeMap<&str, f64> {
+    let mut soon: BTreeMap<&str, f64> = BTreeMap::new();
+    for t in song.main.iter().chain(song.returns.iter()) { soon.insert(t.id.as_str(), 0.0); }
+    let parent: BTreeMap<&str, &str> = song.tracks.iter().filter_map(|t| t.parent.as_deref().map(|p| (t.id.as_str(), p))).collect();
+    for c in &song.clips {
+        if c.span.s + c.span.n <= at { continue; }
+        let d = (c.span.s - at).max(0.0);
+        let mut id = Some(c.span.t.as_str());
+        // A group's own chain is heard as soon as a track in it is (a parent loop can't hold: at most every track).
+        for _ in 0..=song.tracks.len() {
+            let Some(t) = id else { break };
+            let e = soon.entry(t).or_insert(f64::INFINITY);
+            *e = e.min(d);
+            id = parent.get(t).copied();
+        }
+    }
+    soon
+}
+
 impl Chains {
     /// What to send the app for the project as it is now: `chain` for a track whose chain changed, `unchain` for
     /// one that has none any more. `states` are the project file's `plugins/<sha256>` (slots that keep their
@@ -192,7 +216,12 @@ impl Chains {
         let mut out = vec![];
         let mut want = BTreeMap::new();
         let linked: BTreeSet<String> = self.links.keys().cloned().collect();
-        for t in fx.iter().filter(|t| linked.contains(&t.id)) {
+        // Heard-first from the playhead (rec 2): plug-ins load in the order their chains arrive, so the tracks playing
+        // where play starts come up first and the rest follow; links stay in the project's order.
+        let soon = heard_from(song, self.at);
+        let mut order: Vec<&&Track> = fx.iter().filter(|t| linked.contains(&t.id)).collect();
+        order.sort_by(|a, b| soon.get(a.id.as_str()).unwrap_or(&f64::INFINITY).total_cmp(soon.get(b.id.as_str()).unwrap_or(&f64::INFINITY)));
+        for t in order {
             // The lanes are part of the signature: an edit to one sends the chain again.
             let kit_here = |s: &FxSlot| s.kit && Self::slot_state(s, states).map(|st| crate::kitpads::kit_zones(&st).iter().all(|z| has_file(&z.hash))).unwrap_or(false);
             let sig = serde_json::to_string(&(t.fx.iter().map(|s| (&s.key, &s.plugin, fx_off(t, s), s.kit.then(|| kit_here(s)), mods_of(t, s))).collect::<Vec<_>>(), fx_automation_held(song, &t.id, &self.held))).unwrap_or_default();
@@ -399,6 +428,31 @@ mod tests {
         SlotStatus { key: key.into(), plugin: "p".into(), name: None, status: "ok".into(), error: None, warning: None, latency: None, editor: None }
     }
     fn first_track(s: &Song) -> String { s.tracks.iter().find(|t| t.id != KICK && !t.group && !t.vca).unwrap().id.clone() }
+
+    /// Rec 2 (Leo 2026-12-05, "do recs"): chains go heard-first from the playhead, so their plug-ins load in that
+    /// order: the track playing there, then the one whose clip comes next, then one with nothing after it.
+    #[test]
+    fn chains_go_heard_first_from_the_playhead() {
+        let mut s = project::open_song(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../fixtures/parity/demo.togeda")).unwrap();
+        let ids: Vec<String> = s.tracks.iter().filter(|t| !t.group && !t.vca).take(3).map(|t| t.id.clone()).collect();
+        assert_eq!(ids.len(), 3, "the fixture has three plain tracks");
+        for t in s.tracks.iter_mut().chain(s.returns.iter_mut()).chain(s.main.iter_mut()) { t.fx.clear(); }
+        for (i, id) in ids.iter().enumerate() {
+            s.tracks.iter_mut().find(|t| &t.id == id).unwrap().fx = vec![FxSlot { key: format!("k{i}"), plugin: "AU:synth".into(), ..Default::default() }];
+        }
+        let bar = 4.0 * project::PPQ;
+        let tpl = s.clips[0].clone();
+        let clip = |t: &str, start: f64, len: f64| std::sync::Arc::new(project::types::Clip { span: project::types::Span { t: t.into(), s: start, o: 0.0, n: len }, ..(*tpl).clone() });
+        // ids[0]: over by bar 2 (nothing after the playhead); ids[1]: from bar 20; ids[2]: playing at bar 3.
+        s.clips = vec![clip(&ids[0], 0.0, 2.0 * bar), clip(&ids[1], 20.0 * bar, bar), clip(&ids[2], 2.0 * bar, 4.0 * bar)];
+        let mut c = Chains { at: 3.0 * bar, ..Default::default() };
+        let sent: Vec<String> = plan(&mut c, &s).into_iter().filter_map(|m| match m { ClientMsg::Chain { track, .. } => Some(track), _ => None }).collect();
+        assert_eq!(sent, vec![ids[2].clone(), ids[1].clone(), ids[0].clone()]);
+        // From the start the first track plays first.
+        let mut c = Chains::default();
+        let sent: Vec<String> = plan(&mut c, &s).into_iter().filter_map(|m| match m { ClientMsg::Chain { track, .. } => Some(track), _ => None }).collect();
+        assert_eq!(sent[0], ids[0]);
+    }
 
     #[test]
     fn main_and_returns_take_links_first_and_a_chain_goes_once() {

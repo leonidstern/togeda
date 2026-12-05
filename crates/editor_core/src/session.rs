@@ -812,6 +812,8 @@ impl Live {
     /// `Chains::plan` sent to the app; a slot that gets new settings drops the window reads waiting for it.
     fn send_plan(&self, chains: &mut Chains, song: &Song, states: &BTreeMap<String, Vec<u8>>) -> Result<()> {
         let here = self.kit_files.lock().unwrap().clone();
+        let f = self.heard_frame();
+        chains.at = self.map.lock().unwrap().tick_at(f).max(0.0);
         for m in chains.plan(song, states, &|h| here.contains(h), &self.chain_project.0, &self.chain_project.1, self.rate as f64) {
             if let applink::msg::ClientMsg::SetState { track, key, .. } | applink::msg::ClientMsg::Reload { track, key } = &m {
                 self.windows.lock().unwrap().forget(track, key);
