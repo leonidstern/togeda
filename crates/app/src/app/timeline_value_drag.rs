@@ -37,6 +37,9 @@ pub struct Base {
     pub on: bool,
     /// The loop exactly as it was, "no loop" included: a canceled loop drag puts it back (CodeRabbit on #737).
     pub lp: crate::looping::Loop,
+    /// The signature a drag edits, caught at the press: the bar of the change in force at the playhead, 0 for the
+    /// opening one. An earlier write in the same drag can move bar lines past the playhead; the target stays (#737).
+    pub sig_bar: f64,
 }
 
 /// A held toolbar value.
@@ -60,7 +63,9 @@ impl Timeline {
         let pos = self.position() * PPQ;
         let has = self.looped.has();
         let (ls, le) = if has { (self.looped.s, self.looped.e) } else { (0.0, 4.0 * m.ticks_per_bar_at(0.0) / PPQ) };
-        Some(Base { bpm: m.bpm_at(pos), sig: m.sig_at(pos), pos, ls, le, has, on: self.looped.on, lp: self.looped })
+        let bar = m.bar_at(pos) + 1e-6;
+        let sig_bar = m.sigs.iter().filter(|x| x.bar <= bar).map(|x| x.bar).fold(0.0, f64::max);
+        Some(Base { bpm: m.bpm_at(pos), sig: m.sig_at(pos), pos, ls, le, has, on: self.looped.on, lp: self.looped, sig_bar })
     }
 
     /// A press on a part of a toolbar value: held until it lets go (`tb_drag_up`); a drag moves it, a click picks it.
@@ -169,12 +174,14 @@ impl Timeline {
             (Field::Sig, b) => {
                 let (n0, d0) = base.sig;
                 let (nn, dd) = if b == Bit::Den { (n0, vd::sig_den_after(d0, n)) } else { (vd::sig_num_after(n0, n), d0) };
-                // The change in force at the playhead (CodeRabbit on #737): a later bar's own change, else the opening one.
-                if (nn, dd) != m.sig_at(base.pos) {
-                    let bar = m.bar_at(base.pos) + 1e-6;
-                    match m.sigs.iter().filter(|x| x.bar <= bar).max_by(|a, b| a.bar.total_cmp(&b.bar)) {
-                        Some(x) if x.bar > 0.0 => { let (id, b) = (x.id.clone(), x.bar); self.write("Time Signature Change", cx, |e| e.edit_sigs(&[(Some(id), b, nn as f64, dd)], &[])); }
-                        _ => { self.write("Time Signature", cx, |e| e.set_sig(nn, dd)); }
+                // The change in force at the press (CodeRabbit on #737), edited alone for the whole drag.
+                let target = if base.sig_bar > 0.0 { m.sigs.iter().find(|x| x.bar == base.sig_bar) } else { None };
+                if base.sig_bar > 0.0 && target.is_none() { return; }
+                let now = target.map_or_else(|| m.sig_at(0.0), |x| (x.n, x.d));
+                if (nn, dd) != now {
+                    match target {
+                        Some(x) => { let (id, b) = (x.id.clone(), x.bar); self.write("Time Signature Change", cx, |e| e.edit_sigs(&[(Some(id), b, nn as f64, dd)], &[])); }
+                        None => { self.write("Time Signature", cx, |e| e.set_sig(nn, dd)); }
                     }
                 }
             }

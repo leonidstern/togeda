@@ -584,6 +584,27 @@ fn a_signature_drag_changes_the_signature_in_force_at_the_playhead(cx: &mut Test
     assert!(sigs[0].1 > 3, "the change in force took the drag: {sigs:?}");
 }
 
+/// A signature drag edits the change it pressed on for the whole drag (CodeRabbit on #737): an earlier step can move bar
+/// lines so that a later change is in force at the playhead, but that change stays as it was.
+#[gpui::test]
+fn a_signature_drag_keeps_the_change_it_started_on(cx: &mut TestAppContext) {
+    use super::timeline::timeline_toolbar::Field;
+    use super::timeline::timeline_value_drag::Bit;
+    let (_shell, t, d, cx, _dir) = open_shell(cx);
+    // 4/4, 3/4 at bar 4 (0-based), 5/4 at bar 8; the playhead at beat 22 is in the 3/4 stretch.
+    d.update(cx, |d, cx| { d.write("Time Signature Change", cx, |e| e.edit_sigs(&[(None, 4.0, 3.0, 4), (None, 8.0, 5.0, 4)], &[])); });
+    let step = editor_core::value_drag::PX_PER_STEP;
+    t.update(cx, |t, cx| {
+        t.relocate(22.0);
+        t.tb_press(Field::Sig, Bit::Num, 100.0, 100.0, cx);
+        // Down a step at a time: at 1/4 the bar lines before the playhead shrink and 5/4 is in force at beat 22.
+        for k in 1..=4 { t.tb_drag_move(100.0, 100.0 + step * k as f32 + 1.0, false, cx); }
+        t.tb_drag_up_for_test(cx);
+    });
+    let sigs = d.read_with(cx, |d, _| d.song.tempo.as_ref().unwrap().sigs.iter().map(|s| (s.bar, s.n, s.d)).collect::<Vec<_>>());
+    assert_eq!(sigs, vec![(4.0, 1, 4), (8.0, 5, 4)], "only the change at bar 4 took the drag");
+}
+
 /// Esc in a tempo drag inside a ramp (CodeRabbit on #737): the drag's step is taken back whole, the ramp exactly as it
 /// was, and Redo doesn't offer the canceled drag.
 #[gpui::test]
