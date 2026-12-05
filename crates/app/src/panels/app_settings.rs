@@ -88,6 +88,12 @@ impl AppSettings {
             theme::save_theme(key);
             cx.refresh_windows();
         })));
+        // Zoom (Leo 2026-12-04, "build ui zoom in settings as well"): the whole editor bigger or smaller, this Mac only.
+        let mut zoom = Select::new("ui-zoom", SharedString::from(crate::app::zoom::percent().to_string())).width(90.);
+        for p in crate::app::zoom::STEPS { zoom = zoom.option(SharedString::from(p.to_string()), SharedString::from(format!("{p} %"))); }
+        body = body.child(div().flex().items_center().gap(theme::sp(3.)).child("Zoom").child(zoom.on_change(|p: &SharedString, _, cx| {
+            if let Ok(p) = p.parse() { crate::app::zoom::set(p, cx); }
+        })));
         let mut row = div().flex().items_center().gap(theme::sp(3.))
             .child(match version { Some(v) if !v.is_empty() => format!("Version {v}"), _ => format!("Version {}", env!("CARGO_PKG_VERSION")) });
         if let Some(check) = self.system.check_updates.clone() {
