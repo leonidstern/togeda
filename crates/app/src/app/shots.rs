@@ -1107,8 +1107,9 @@ fn run_tests(args: &[String]) -> anyhow::Result<()> {
             if let Some(o) = &usability_out {
                 use std::io::Write;
                 let name = path.file_stem().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-                let mut file = std::fs::OpenOptions::new().create(true).append(true).open(o)?;
-                writeln!(file, "{}", u.json(&name))?;
+                // The numbers are advice: a row that can't be written warns and the script still passes.
+                let wrote = std::fs::OpenOptions::new().create(true).append(true).open(o).and_then(|mut file| writeln!(file, "{}", u.json(&name)));
+                if let Err(e) = wrote { eprintln!("warning: {f}: usability row not written to {}: {e}", o.display()); }
             }
             Ok(sc.steps.iter().filter(|(_, st)| st.starts_with("expect:")).count())
         })();
