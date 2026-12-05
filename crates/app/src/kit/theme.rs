@@ -488,13 +488,20 @@ pub fn blink(still: bool) -> f32 {
     if motion_clock().elapsed().as_millis() / M_BASE.as_millis() % 2 == 0 { 1.0 } else { 0.0 }
 }
 
-/// A one-time wash's strength `age` after it started (an agent's or a person's edit, motion recs 3 and 4): from
-/// `peak` down to nothing over pulse, eased out. None once it has faded. With Reduce Motion the wash holds at `peak` for
-/// pulse, then goes.
+/// How long a one-time wash lasts: a soft start over fast, then the fade over pulse.
+pub const WASH_LEN: std::time::Duration = std::time::Duration::from_millis(M_FAST.as_millis() as u64 + M_PULSE.as_millis() as u64);
+
+/// A one-time wash's strength `age` after it started (an agent's or a person's edit, motion recs 3 and 4): up to
+/// `peak` over fast, eased out (no one-frame jump on), then down to nothing over pulse, eased out. None once it has
+/// faded. With Reduce Motion the wash holds at `peak` for the same time, then goes.
 pub fn wash(age: std::time::Duration, peak: f32, still: bool) -> Option<f32> {
-    if age >= M_PULSE { return None; }
+    if age >= WASH_LEN { return None; }
     if still { return Some(peak); }
-    let t = age.as_secs_f32() / M_PULSE.as_secs_f32();
+    if age < M_FAST {
+        let u = age.as_secs_f32() / M_FAST.as_secs_f32();
+        return Some(peak * (1.0 - (1.0 - u) * (1.0 - u)));
+    }
+    let t = (age - M_FAST).as_secs_f32() / M_PULSE.as_secs_f32();
     Some(peak * (1.0 - t) * (1.0 - t))
 }
 
@@ -685,12 +692,16 @@ mod motion_tests {
     }
 
     #[test]
-    fn a_wash_fades_out_over_pulse_and_holds_with_reduce_motion() {
-        assert_eq!(wash(Duration::ZERO, 0.4, false), Some(0.4));
-        let mid = wash(M_PULSE / 2, 0.4, false).unwrap();
+    fn a_wash_rises_softly_then_fades_out_and_holds_with_reduce_motion() {
+        assert_eq!(wash(Duration::ZERO, 0.4, false), Some(0.0), "no jump on");
+        let up = wash(M_FAST / 2, 0.4, false).unwrap();
+        assert!(up > 0.2 && up < 0.4, "eased in: {up}");
+        assert_eq!(wash(M_FAST, 0.4, false), Some(0.4));
+        let mid = wash(M_FAST + M_PULSE / 2, 0.4, false).unwrap();
         assert!(mid > 0.0 && mid < 0.2, "eased out: {mid}");
-        assert_eq!(wash(M_PULSE / 2, 0.4, true), Some(0.4));
-        assert_eq!(wash(M_PULSE, 0.4, false), None);
-        assert_eq!(wash(M_PULSE, 0.4, true), None);
+        assert_eq!(wash(Duration::ZERO, 0.4, true), Some(0.4));
+        assert_eq!(wash(M_PULSE, 0.4, true), Some(0.4));
+        assert_eq!(wash(WASH_LEN, 0.4, false), None);
+        assert_eq!(wash(WASH_LEN, 0.4, true), None);
     }
 }

@@ -362,7 +362,7 @@ impl Doc {
                         self.agent.box_flashes.push((e.by.clone(), format!("{word}:{id}"), came));
                     }
                 }
-                self.agent.box_flashes.retain(|(_, _, at)| at.elapsed() < crate::kit::theme::M_PULSE);
+                self.agent.box_flashes.retain(|(_, _, at)| at.elapsed() < crate::kit::theme::WASH_LEN);
                 let said = editor_core::agent_say::say_edit(&n.what, Some(&self.song));
                 let places = self.edit_places(n);
                 let bar = places.iter().find(|p| !p.whole).or(places.first()).map(|p| bar_of(&self.song, p.s));
@@ -386,7 +386,7 @@ impl Doc {
     #[cfg(feature = "shots")]
     pub fn shot_agent_flash(&mut self, by: &str, track: &str, s: f64, e: f64) {
         let place = EditPlace { track: track.to_string(), s, e, whole: false };
-        self.agent.flashes.push((by.to_string(), vec![place], std::time::Instant::now()));
+        self.agent.flashes.push((by.to_string(), vec![place], peak_now()));
     }
 
     /// The mix boxes still washing (motion rec 25): key ("vol:<id>"), who, strength now.
@@ -398,11 +398,11 @@ impl Doc {
     }
     /// A picture's mix change that just came in (shots: `motion:box@<key>`).
     #[cfg(feature = "shots")]
-    pub fn shot_box_flash(&mut self, by: &str, key: &str) { self.agent.box_flashes.push((by.to_string(), key.to_string(), std::time::Instant::now())); }
+    pub fn shot_box_flash(&mut self, by: &str, key: &str) { self.agent.box_flashes.push((by.to_string(), key.to_string(), peak_now())); }
 
     /// The washes still fading (motion rec 3): who, the track, from and to (ticks), strength now. Faded ones go.
     pub fn agent_flashes(&mut self, still: bool) -> Vec<(String, String, f64, f64, f32)> {
-        self.agent.flashes.retain(|(_, _, at)| at.elapsed() < crate::kit::theme::M_PULSE);
+        self.agent.flashes.retain(|(_, _, at)| at.elapsed() < crate::kit::theme::WASH_LEN);
         let mut out = vec![];
         for (by, places, at) in &self.agent.flashes {
             let Some(a) = crate::kit::theme::wash(at.elapsed(), crate::kit::theme::O_FLASH, still) else { continue };
@@ -490,4 +490,10 @@ fn bar_of(song: &Song, tick: f64) -> i64 {
         None => project::tempo::TempoMap::new(song.bpm, &[], song.rate, (4, 4), &[]),
     };
     m.bar_at(tick).floor() as i64 + 1
+}
+
+/// A start time that puts a shot's wash at its peak now, past the soft start.
+fn peak_now() -> std::time::Instant {
+    let now = std::time::Instant::now();
+    now.checked_sub(crate::kit::theme::M_FAST).unwrap_or(now)
 }
