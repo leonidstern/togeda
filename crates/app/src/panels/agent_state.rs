@@ -135,10 +135,20 @@ impl Doc {
     }
     /// The cached bars of an edit (empty before `fill_places`).
     pub fn agent_places_cached(&self, id: &str) -> Vec<EditPlace> { self.agent.places.get(id).cloned().unwrap_or_default() }
-    /// Reads the bars of the edits the Chat shows, not read yet.
-    pub fn fill_places(&mut self) {
+    /// Reads the bars of the edits the Chat shows, not read yet: the newest `limit` messages' first (what's on screen
+    /// when it opens), for at most `budget` of this frame. True when some are left for the next frame (Leo 2026-12-05,
+    /// pick 2 of the monkey's real-project round: the first Chat open read every edit's bars, 1.4 s on o11 Spot).
+    pub fn fill_places(&mut self, limit: usize, budget: std::time::Duration) -> bool {
         let groups = self.agent_groups();
-        for g in groups.iter() { for e in &g.edits { if !self.agent.places.contains_key(&e.id) { self.edit_places(e); } } }
+        let t0 = std::time::Instant::now();
+        for g in groups.iter().rev().take(limit) {
+            for e in &g.edits {
+                if self.agent.places.contains_key(&e.id) { continue; }
+                if t0.elapsed() >= budget { return true; }
+                self.edit_places(e);
+            }
+        }
+        false
     }
     /// The Chat's agent messages, oldest first (read again only when the project, the comments or a revert changed).
     /// A message whose runs all cancel out is left out, unless it was reverted here (it says Reverted).
