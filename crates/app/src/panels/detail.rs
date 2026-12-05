@@ -25,6 +25,8 @@ pub struct DetailBar {
     shown: Option<(String, String)>,
     /// The roll or the Clip View draws the bar's ends in its own row (pick 1).
     merged: bool,
+    /// Track View, whose view and columns switch from this bar (Bitwig's way, Leo 2026-12-05).
+    devices: Option<gpui::WeakEntity<super::devices::DevicePanel>>,
     _subs: Vec<Subscription>,
 }
 impl EventEmitter<BarEvent> for DetailBar {}
@@ -42,9 +44,14 @@ impl DetailBar {
         ];
         let view = crate::prefs::get("detail").and_then(|v| v.as_str().map(View::from_code)).unwrap_or(View::Track);
         let hidden = crate::prefs::get_bool("detailHidden") == Some(true);
-        DetailBar { doc, name, view, hidden, picks: Picks::default(), height: Default::default(), shown: None, merged: false, _subs: subs }
+        DetailBar { doc, name, view, hidden, picks: Picks::default(), height: Default::default(), shown: None, merged: false, devices: None, _subs: subs }
     }
     pub fn view(&self) -> View { self.view }
+    /// Track View's switches live in this bar: its view and its two columns.
+    pub fn set_devices(&mut self, d: &Entity<super::devices::DevicePanel>, cx: &mut Context<Self>) {
+        self._subs.push(cx.observe(d, |_, _, cx| cx.notify()));
+        self.devices = Some(d.downgrade());
+    }
     pub fn hidden(&self) -> bool { self.hidden }
     pub fn toggle_hidden(&mut self, cx: &mut Context<Self>) {
         self.hidden = !self.hidden;
@@ -187,6 +194,7 @@ impl DetailBar {
                 } else { bar = bar.child(words("No track selected")); }
             }
         }
+        let track_view = self.view == View::Track && self.devices.is_some() && self.doc.read(cx).selected_track.is_some();
         let ev = |e: BarEvent| { let me = me.clone(); move |_: &gpui::ClickEvent, _: &mut Window, cx: &mut gpui::App| { let _ = me.update(cx, |_, cx| cx.emit(e)); } };
         // The right-hand buttons wrap as one group and stay at the right (a narrow window), never split over two rows.
         let mut right = div().flex().flex_none().items_center().gap(theme::sp(if merged { 2. } else { 3. })).ml_auto();
@@ -200,7 +208,34 @@ impl DetailBar {
                 // not as words on the row (Leo 2026-12-04, "remove this maybe"). Reverse is for audio only.
                 .when(c.notes.is_none(), |r| r.child(Push::new("detail-reverse", "Reverse").small().on_click(ev(BarEvent::Reverse))));
         }
+        if track_view { right = right.child(self.track_switches(cx)); }
         BarEnds { left: bar, right }
+    }
+}
+
+impl DetailBar {
+    /// Track View's switches (Leo 2026-12-05, "look how bitwig solves it"): Inserts and Strip show or hide the two
+    /// columns, then the cards' view. Review is off on a track Claude's newest ask changed nothing on.
+    fn track_switches(&self, cx: &mut Context<Self>) -> gpui::Div {
+        let Some(dev) = self.devices.as_ref().and_then(|d| d.upgrade()) else { return div() };
+        let d = dev.read(cx);
+        let (ins, strip) = d.columns();
+        let view = d.shown_view(cx);
+        let no_review = d.doc.read(cx).agent_settled() && !d.track(cx).is_some_and(|t| d.has_review(&t));
+        use editor_core::look::View as V;
+        let w = dev.downgrade();
+        let mut seg = Seg::new("fx-views", view.code()).small();
+        for v in V::ALL { seg = seg.item_off(v.code(), v.label(), v == V::Review && no_review); }
+        let seg = { let w = w.clone(); seg.on_change(move |c, _, cx| { let v = V::from_code(c); let _ = w.update(cx, |p, cx| p.set_view(v, cx)); }) };
+        let toggle = |id: &'static str, label: &'static str, on: bool, f: fn(bool) -> (Option<bool>, Option<bool>)| {
+            let w = w.clone();
+            Push::new(id, label).small().tone(if on { Tone::Lit } else { Tone::Plain })
+                .on_click(move |_, _, cx| { let (a, b) = f(!on); let _ = w.update(cx, |p, cx| p.set_columns(a, b, cx)); })
+        };
+        div().flex().flex_none().items_center().gap(theme::sp(2.))
+            .child(toggle("fx-show-strip", "Strip", strip, |v| (None, Some(v))))
+            .child(toggle("fx-show-inserts", "Inserts", ins, |v| (Some(v), None)))
+            .child(seg)
     }
 }
 

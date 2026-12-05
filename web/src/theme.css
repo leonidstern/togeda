@@ -101,7 +101,9 @@
      is panel-lg 340, a sheet 440, a big one (Export, Keyboard Shortcuts)
      sheet-lg 780. hit: the smallest clickable size (Leo 2026-12-04, "do recs"
      5): every mark keeps its drawn size, its hit zone grows to at least this,
-     centered on it, the nearest mark winning (editor_core::hit::HIT). */
+     centered on it, the nearest mark winning (editor_core::hit::HIT).
+     chain-list: Track View's two fixed columns left of the cards, the inserts
+     list and the track strip (Leo 2026-12-05, Track View picks 2 and 4b). */
   --size-knob: 26px;
   --size-knob-lg: 32px;
   --size-knob-box: 28px;
@@ -127,6 +129,7 @@
   --size-scrollbar: 4px;
   --size-meter: 9px;
   --size-strip: 22px;
+  --size-chain-list: 200px;
   --size-hit: 16px;
 
   /* Durations in ms (S10, Leo 2026-12-04; trimmed to four the same day): waits

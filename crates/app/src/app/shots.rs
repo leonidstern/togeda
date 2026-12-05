@@ -350,8 +350,12 @@ impl Shooter {
     /// panels drawn again too) and the timeline's parts.
     pub fn targets(&mut self) -> anyhow::Result<Vec<crate::targets::Target>> {
         let shell = self.shell;
-        self.cx.update_window(self.win, |root, window, cx| {
+        // The cached panels told to draw again first, in an update of their own: a notify takes effect when its
+        // update ends, so one made in the drawing update left them as they were (no targets from Track View).
+        self.cx.update_window(self.win, |root, _, cx| {
             if let Ok(sh) = root.downcast::<Shell>() { for id in sh.read(cx).cached_views() { cx.notify(id); } }
+        })?;
+        self.cx.update_window(self.win, |_, window, cx| {
             crate::targets::clear();
             window.refresh();
             window.draw(cx).clear(cx);

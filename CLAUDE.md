@@ -282,6 +282,10 @@ follow, add one line here in the same PR.
   Fade lime are wide (`{oklch, p3}`). Not taken: warning/accent in P3 (4), track colors in P3 (5), rounded OKLCH (6).
 - Menu keys (Leo 2026-12-05, pin "use icons for cmd/opt/shift"): keys beside kit menu rows are Mac glyphs in the Mac's
   order (⌃⌥⇧⌘, ⌫), `kit::menu::glyphs`; VoiceOver keeps the words (`aria_keys`).
+- Track View (Leo 2026-12-05, pins on the Track View page: 1, 2, 4b, 6, 7, 8, 14, 15, Bitwig views; 3 "no"): slim cards
+  (one head row, foot only while playing), inserts list + track strip fixed left (devices_chain.rs), "+" in each gap,
+  power glyph + whole card grey when off, A|B on every card and rack, views and Strip/Inserts in the Detail bar, rack
+  toggles in its head (no view columns); no meter numbers.
 - Inputs audit (Leo 2026-12-05, do recs on the inputs audit, 10a–19a): an open value field covers the whole value at
   its box's size, words centered as shown (kit TextField `center`, toolbar `open_at`); fields typed in place have one
   solid fill-3 and no veil while typed in; a header volume/pan box picks on a single click (↑/↓ step, Esc); a section

@@ -304,14 +304,27 @@ to right. The track's header lists the same plug-ins by name. See
 
 ![Track View with a rack](images/rack.png)
 
-- Drag plug-ins in from the browser's **Plug-ins** section, or use the **Add
-  Plug-in** card. Drag a card to reorder.
+- Drag plug-ins in from the browser's **Plug-ins** section, or use **+ Add
+  Plug-in** at the end. The **+** in each gap between cards adds one right
+  there. Drag a card to reorder.
+- **The inserts list** on the left names every plug-in in play order, with
+  Pro Tools' letters, its power button, its delay and its output level. Click
+  a row to select its card and bring it into view; drag a row to reorder.
+  With several rows selected, the power button on one turns them all.
+- **The track strip** beside it shows In and Out, the sends and the volume
+  and pan. Drag a value up or down, or double-click it to type.
+- **Strip** and **Inserts** on the right of the Detail View's bar show or hide
+  those two columns.
 - Click a card to select it, **Shift**-click to add more. **Delete** removes
   them.
-- The power button turns a plug-in off. The swap button replaces it with
-  another plug-in in the same place.
-- While playing, each card shows its CPU, and the line above the cards shows
-  the track's total plug-in CPU and latency. A card that says **Asleep:
+- The power button turns a plug-in off: the whole card greys and says
+  **Off**. The swap button replaces it with another plug-in in the same place.
+- **A|B** in a card's head compares two settings: B is a copy you can change,
+  and a click goes back to A. A rack has the same **A|B**.
+- The head also opens the card's **Look** and the plug-in's own window. On a
+  narrow card they're in the **···** menu (**Plug-in Window**).
+- While playing, each card shows its CPU in a line at its foot, and the
+  inserts list shows the track's total delay. A card that says **Asleep:
   silent** is resting on silence. See [Audio settings](#audio-settings).
 - Click the arrow by a plug-in's name, or double-click its title bar, to
   **fold** it to a narrow strip with its name and preset written up the side,
@@ -323,8 +336,8 @@ to right. The track's header lists the same plug-ins by name. See
 
 ### Racks
 
-**Eight macros, endless sounds.** A rack looks like Live's: the title bar with its name and
-[preset](#presets), and a column of buttons down its left edge.
+**Eight macros, endless sounds.** A rack looks like Live's: the title bar with its name,
+[preset](#presets) and three small buttons, **Macros**, **Devices** and **Map**.
 
 - **Macros** shows the rack's macros in one column, only the ones in use.
   **+ Macro** adds the next one, up to eight. Double-click a macro's name to
@@ -723,8 +736,8 @@ turn most, then the plug-in's own order. A big plug-in's first page is
   a control you can see never moves.
 - **Forget What I Use** in the card's **···** menu starts that plug-in over.
 
-**A view for what you're doing.** The column on the chain's left edge
-switches every card at once:
+**A view for what you're doing.** The switch on the right of the Detail
+View's bar changes every card at once:
 
 - **Graphic** (the start): each plug-in's picture, its EQ curve, delay
   taps or reverb tail, with five controls under it (pinned, changed and

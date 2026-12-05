@@ -30,6 +30,8 @@ use super::presets::PresetUi;
 mod hw;
 #[path = "devices_look.rs"]
 mod look;
+#[path = "devices_chain.rs"]
+mod chain;
 #[path = "devices_card.rs"]
 mod card;
 #[path = "devices_looks.rs"]
@@ -38,7 +40,7 @@ pub(crate) mod looks;
 mod blank;
 #[path = "devices_synth.rs"]
 mod synth;
-pub(crate) use card::{arrow, tiny, tiny_said, LEAD_XS, VIEW_W};
+pub(crate) use card::{ab_switch, arrow, tiny, tiny_said, LEAD_XS};
 
 pub const HEIGHT: f32 = 304.0; // Detail View: a fixed 304 px (Leo 2026-10-28)
 const PICKER_W: f32 = crate::kit::theme::P_PANEL_SM;
@@ -61,6 +63,17 @@ pub struct KnobView { pub i: i64, pub id: String, pub name: String, pub v: f32, 
 pub fn pick_knobs(all: Vec<KnobView>, picked: Option<&[String]>) -> Vec<KnobView> {
     let mine: Vec<KnobView> = picked.unwrap_or(&[]).iter().filter_map(|id| all.iter().find(|p| &p.id == id).cloned()).collect();
     if mine.is_empty() { all.into_iter().take(KNOBS).collect() } else { mine }
+}
+
+/// A value as a card says it, with a true minus sign (pick 14): "-6.0 dB" reads "−6.0 dB"; a hyphen in words stays.
+pub fn true_minus(s: String) -> String {
+    let b = s.as_bytes();
+    let mut out = String::with_capacity(s.len() + 2);
+    for (i, ch) in s.char_indices() {
+        let starts = i == 0 || matches!(b[i - 1], b' ' | b'(' | b'/');
+        if ch == '-' && starts && b.get(i + 1).is_some_and(|c| c.is_ascii_digit() || *c == b'.' || *c == b'i') { out.push('\u{2212}'); } else { out.push(ch); }
+    }
+    out
 }
 
 /// A plug-in's latency as the card says it: `samples` at the engine's 48 kHz (latency.ts fmtLatency).
@@ -190,9 +203,10 @@ fn matching<'a>(all: &'a [PluginDesc], q: &str, midi: bool) -> Vec<&'a PluginDes
     v
 }
 
-/// The picker: a new plug-in at the end, or another in a plug-in's place.
+/// The picker: a new plug-in at the end, one at a place in the chain (a gap's "+", Track View pick 15), or another
+/// in a plug-in's place.
 #[derive(Clone, Debug, PartialEq)]
-enum Pick { Add, Swap(String) }
+pub(super) enum Pick { Add, Insert(usize), Swap(String) }
 
 /// A card's title bar being dragged: which track and unit.
 #[derive(Clone, Debug)]
@@ -304,6 +318,9 @@ pub struct DevicePanel {
     pub(super) auto_cards: std::collections::HashSet<String>,
     /// What this person turns on Auto cards (prefs `cardUse`): plug-in key → parameter id → turns.
     pub(super) used: std::collections::BTreeMap<String, std::collections::BTreeMap<String, u32>>,
+    /// Track View's Inserts list and the track's strip beside the cards (picks 2 and 4b, Leo 2026-12-05): shown or not
+    /// (prefs `trackInserts`, `trackStrip`; the bar's switches), the strip's number fields, and where each card was drawn.
+    pub(super) chain: chain::ChainUi,
     pub(super) _subs: Vec<Subscription>,
 }
 
@@ -359,7 +376,7 @@ impl DevicePanel {
         let sel_track = doc.read(cx).selected_track.clone();
         DevicePanel { configuring: None, doc, lib: None, focus: cx.focus_handle(), sel: vec![], sel_track, menu: None, pick: None, pop_at: None, search, query: String::new(), naming: None, scroll: gpui::ScrollHandle::new(), reveal: false, live: None, asked: Default::default(), asked_on: None, knob: None, mix: None, presets, surf, kit: Default::default(), focus_search: false, bands: Default::default(), looks: Default::default(), dev_info: Default::default(), mod_map: None, colls: Default::default(), blank: None,
             shown: None, room: Default::default(), thin: Default::default(), thin_search: Default::default(), ab_menu: Default::default(), held_shown: None, seq_lane: Default::default(), step_shown: None, claude: Default::default(), view: crate::prefs::get("cardView").and_then(|v| v.as_str().map(editor_core::look::View::from_code)).unwrap_or_default(), ab: Default::default(), ranks: Default::default(), rank_track: None, fit_track: None, fit: Default::default(), fit_pending: false, fit_drawn: false, widths: vec![], row_w: 0.0, auto_cards: Default::default(),
-            used: crate::prefs::get("cardUse").and_then(|v| serde_json::from_value(v).ok()).unwrap_or_default(), building: None, _subs: subs }
+            used: crate::prefs::get("cardUse").and_then(|v| serde_json::from_value(v).ok()).unwrap_or_default(), building: None, chain: chain::ChainUi::new(), _subs: subs }
     }
     /// The app's plug-ins, for the picker (without one, Add Plug-in says none are listed).
     pub fn with_library(mut self, lib: Entity<Library>, cx: &mut Context<Self>) -> Self {
@@ -445,7 +462,7 @@ impl DevicePanel {
         let all: Vec<KnobView> = match listed {
             Some(list) => list.into_iter().map(|p| KnobView {
                 i: p.i, id: p.id, name: p.name, v: p.v as f32, steps: p.steps, def: p.def.map(|d| d as f32),
-                text: if p.unit.is_empty() || p.text.contains(&p.unit) { p.text } else { format!("{} {}", p.text, p.unit) },
+                text: true_minus(if p.unit.is_empty() || p.text.contains(&p.unit) { p.text } else { format!("{} {}", p.text, p.unit) }),
             }).collect(),
             // Running, its list still on the way: the names and values saved in the project stand in, so the card
             // doesn't blink from words to knobs (the list replaces them in place).
@@ -453,7 +470,7 @@ impl DevicePanel {
                 let st = |k: &str| p.get(k).and_then(|x| x.as_str()).unwrap_or("").to_string();
                 let (id, unit, text) = (st("id"), st("unit"), st("text"));
                 KnobView { i: n as i64, v: s.params.get(&id).copied().unwrap_or(0.0) as f32, name: st("name"), id, steps: p.get("steps").and_then(|x| x.as_i64()).unwrap_or(0), def: None,
-                    text: if unit.is_empty() || text.contains(&unit) { text } else { format!("{text} {unit}") } }
+                    text: true_minus(if unit.is_empty() || text.contains(&unit) { text } else { format!("{text} {unit}") }) }
             }).collect()).unwrap_or_default(),
         };
         // Outboard gear shows its three knobs; its pop-ups and switches are the card's own controls.
@@ -722,6 +739,7 @@ impl DevicePanel {
                 });
                 self.sel = vec![key];
             }
+            Some(Pick::Insert(i)) => { if let Err(why) = self.add_at(p, Some(i), cx) { self.doc.update(cx, |d, _| d.last_step = Some(why)); } }
             _ => { if let Err(why) = self.add(p, cx) { self.doc.update(cx, |d, _| d.last_step = Some(why)); } }
         }
         cx.notify();
@@ -1005,6 +1023,13 @@ impl DevicePanel {
         };
         let mut v = vec![MenuItem::new(if card.on() { "Turn Off" } else { "Turn On" }, run(|p, c, _, cx| p.toggle(c, cx)))];
         if let Card::Slot { .. } = card { v.push(MenuItem::new("Swap…", run(|p, c, w, cx| p.open_picker(Pick::Swap(c.unit()), w, cx)))); }
+        // The plug-in's own window from the menu too, where a narrow card's head has no room for its button (pick 1).
+        if let Card::Slot { key, .. } = &card {
+            if t.fx.iter().find(|s| &s.key == key).is_some_and(|s| !editor_core::hardware::is_hardware(&s.plugin)) {
+                let (this, tid, k) = (this.clone(), t.id.clone(), key.clone());
+                v.push(MenuItem::new("Plug-in Window", move |_: &mut Window, cx: &mut gpui::App| { let _ = this.update(cx, |p, cx| { p.menu = None; p.open_window(&tid, &k, cx); cx.notify() }); }));
+            }
+        }
         // A narrow card's preset is here (Leo 2026-12-04, "on small sizes can put it in context"): its title keeps one line.
         if let Card::Slot { key, .. } = &card {
             let thin = self.thin.contains(key);
@@ -1170,7 +1195,14 @@ impl DevicePanel {
     /// selects it (Shift adds).
     fn unit_shell(&self, unit: &str, el: gpui::AnyElement, cx: &mut Context<Self>) -> gpui::AnyElement {
         let (u1, u2, u3, u4) = (unit.to_string(), unit.to_string(), unit.to_string(), unit.to_string());
-        div().id(SharedString::from(format!("fx-{unit}"))).flex().flex_none().h_full()
+        // Where it was drawn, so its row in the inserts list can bring it into view.
+        let (xs, u5) = (self.chain.unit_x.clone(), unit.to_string());
+        let mark = gpui::canvas(move |b, _, _| {
+            let mut m = xs.borrow_mut();
+            m.insert(u5.clone(), f32::from(b.origin.x));
+            m.insert(format!("{u5}#w"), f32::from(b.size.width));
+        }, |_, _, _, _| ()).absolute().size_full();
+        div().id(SharedString::from(format!("fx-{unit}"))).relative().flex().flex_none().h_full().child(mark)
             .drag_over::<FxDrag>(|s, _, _, _| s.border_l_1().border_color(theme::c(theme::ACCENT)))
             .drag_over::<PluginDrag>(|s, _, _, _| s.border_l_1().border_color(theme::c(theme::ACCENT)))
             .on_drop(cx.listener(move |p, d: &FxDrag, w, cx| p.dropped(d, Some(u1.clone()), w.modifiers().alt, cx)))
@@ -1213,12 +1245,10 @@ impl DevicePanel {
         let picked = self.sel.contains(&unit);
         let rack = t.racks.iter().find(|r| &r.id == id).cloned();
         let preset = rack.as_ref().and_then(|r| r.preset.as_ref()).and_then(|p| p.get("name")).and_then(|n| n.as_str()).map(str::to_string);
-        let column = self.view_column(t, id, window, cx);
         let ring = |d: gpui::Div| d.bg(theme::c(theme::FILL_2)).border_1().border_color(crate::kit::line::outline());
         if *folded {
             let strip = self.strip(c, preset, picked, window, cx);
-            // Lighter panels P-b (Leo 2026-12-03): the seam between strip and view column debossed, not black.
-            let el = ring(div()).flex().flex_none().h_full().child(strip).child(crate::kit::line::down()).child(column).into_any_element();
+            let el = ring(div()).flex().flex_none().h_full().child(strip).into_any_element();
             return self.unit_shell(&unit, el, cx);
         }
         let naming = self.naming.as_ref().filter(|(r, _)| r == id).map(|(_, f)| f.clone());
@@ -1246,6 +1276,8 @@ impl DevicePanel {
                     .on_click(cx.listener(move |p, _, _, cx| { cx.stop_propagation(); p.fold(&c2, cx) })))
                 .child(name_el)
                 .when(!*on, |d| d.child(card::chip("Off"))))
+            // Bitwig's way (Leo 2026-12-05): the rack's view toggles in its head, no column down its edge.
+            .child(self.view_toggles(t, id, cx))
             .child(self.preset_line(t, id, more, cx));
         let _ = c5;
         let mut body = div().flex().flex_1().min_h_0().gap(px(theme::LINE_W)).when(!*on, |d| d.opacity(theme::O_DIM));
@@ -1264,7 +1296,7 @@ impl DevicePanel {
         }
         let el = ring(div()).flex().flex_col().flex_none().h_full()
             .child(title)
-            .child(div().flex().flex_1().min_h_0().child(column).child(crate::kit::line::down()).child(body))
+            .child(div().flex().flex_1().min_h_0().child(body))
             .into_any_element();
         self.unit_shell(&unit, el, cx)
     }
@@ -1303,31 +1335,6 @@ impl DevicePanel {
         cx.notify();
     }
     /// Pictures: a card's ··· menu open at `at` (window points).
-    /// The chain's view column (card system pick 7), down its left edge like a rack's: Graphic, Detailed, Compact, Mix, Review.
-    fn chain_views(&self, window: &mut Window, cx: &mut Context<Self>) -> gpui::AnyElement {
-        let mut col = div().flex().flex_col().flex_none().gap(theme::sp(0.5));
-        for v in editor_core::look::View::ALL {
-            let words = match v {
-                editor_core::look::View::Graphic => "Graphic: each plug-in's picture and its top five controls, the rest a search away",
-                editor_core::look::View::Detailed => "Detailed: every control on the card, in its groups",
-                editor_core::look::View::Compact => "Compact: every card one column, the rest a search away",
-                editor_core::look::View::Mix => "Mix: the level controls and meters",
-                editor_core::look::View::Review => "Review: only what Claude's newest ask changed",
-            };
-            // Review is off on a track Claude's newest ask changed nothing on (the info bar says why).
-            // Before agent features are in use, or while Claude's changes are still being read, nothing is known yet: Review
-            // stays on (picking it turns agent features on).
-            let off = v == editor_core::look::View::Review && self.doc.read(cx).agent_settled() && !self.track(cx).is_some_and(|t| self.has_review(&t));
-            if off {
-                col = col.child(crate::info::tip(self.view_button(format!("fx-view-{}", v.code()), v.label(), false, false, window).opacity(theme::O_DISABLED).cursor_default(), REVIEW_OFF));
-                continue;
-            }
-            let shown = self.shown_view(cx) == v;
-            col = col.child(crate::info::tip(self.view_button(format!("fx-view-{}", v.code()), v.label(), shown, false, window), words)
-                .on_click(cx.listener(move |p, _, _, cx| { cx.stop_propagation(); p.set_view(v, cx) })));
-        }
-        col.into_any_element()
-    }
     /// Claude's newest ask changed a plug-in on `t` (one in a rack counts): Review has something to show.
     pub fn has_review(&self, t: &project::types::Track) -> bool {
         t.fx.iter().any(|s| self.claude.keys().any(|(k, _)| k == &s.key))
@@ -1444,9 +1451,7 @@ impl Render for DevicePanel {
             .w_full()
             .p(theme::sp(2.))
             .bg(theme::c(theme::PAGE))
-            .text_color(theme::c(theme::FG))
-            .overflow_x_scroll()
-            .track_scroll(&self.scroll);
+            .text_color(theme::c(theme::FG));
         let Some(t) = track else {
             return base.child(note("Select a track to see its plug-ins.")).into_any_element();
         };
@@ -1472,6 +1477,7 @@ impl Render for DevicePanel {
         }
         self.widths.clear();
         self.row_w = 0.0;
+        self.chain.feet = 0;
         let cards = cards(&t);
         let mut row: Vec<gpui::AnyElement> = vec![];
         // Settle a finished run before anything draws, so the chat beside its device shows it ended.
@@ -1502,7 +1508,10 @@ impl Render for DevicePanel {
             }
             let slot = match c { Card::Slot { key, .. } => t.fx.iter().find(|s| &s.key == key).cloned(), Card::Rack { .. } => None };
             if matches!(c, Card::Slot { .. }) && slot.is_none() { continue; }
-            if let Some(m) = self.meter_before(&t, slot.as_ref(), &mut out_after, cx) { row.push(m); }
+            // Pick 15: a "+" in each gap, over the meter there.
+            let m = self.meter_before(&t, slot.as_ref(), &mut out_after, cx);
+            let at = first_index(&t, &c.unit()).unwrap_or(t.fx.len());
+            if review { row.extend(m); } else { let n = c.name().to_string(); row.push(self.gap(at, Some(&n), m, cx)); }
             let el = match &slot {
                 Some(s) => self.slot_unit(&t, s, window, cx),
                 None => self.rack_unit(&t, c, window, cx),
@@ -1514,13 +1523,13 @@ impl Render for DevicePanel {
                 row.push(b);
             } }
         }
-        if let Some(m) = self.meter_flush(&t, &mut out_after, cx) { row.push(m); }
+        let m = self.meter_flush(&t, &mut out_after, cx);
+        if review || row.is_empty() { row.extend(m); } else { row.push(self.gap(t.fx.len(), None, m, cx)); }
         if let Some(b) = self.blank_card(&t.id, None, tail, window, cx) { row.push(b); }
         if review && hidden > 0 && !row.is_empty() {
             let words = format!("{hidden} more Claude didn't change");
             row.push(div().flex_none().w(px(ADD_W)).px(theme::sp(1.)).h(px(theme::H_CTL)).flex().items_center().text_size(px(theme::T_XS)).line_height(px(LEAD_XS)).text_color(theme::c(theme::FG_2)).child(words).into_any_element());
         }
-        let views = self.chain_views(window, cx);
         let midi = t.midi;
         let picker = (self.pick.is_some() && self.pop_at.is_none()).then(|| self.picker(midi, false, cx).into_any_element());
         let add = div().id("fx-add")
@@ -1565,9 +1574,15 @@ impl Render for DevicePanel {
             self.fit_drawn = true;
             cx.on_next_frame(window, |_, _, cx| cx.notify());
         } else { self.fit_pending = false; }
-        base.when(fitting, |d| d.opacity(0.)) // ds-ok: drawn unseen once to be measured (fit on open)
-            .child(views).children(banner).children(group)
-            .child(match picker { Some(p) => p, None => add.into_any_element() })
+        // Picks 2 and 4b: the strip and the inserts list stay put left of the cards, which scroll.
+        let strip = self.chain.show_strip.then(|| self.strip_column(&t, window, cx));
+        let inserts = self.chain.show_inserts.then(|| self.inserts_column(&t, cx));
+        let chain = div().id("devices-chain").flex().flex_1().min_w_0().h_full().items_stretch().gap(theme::sp(2.))
+            .overflow_x_scroll().track_scroll(&self.scroll)
+            .when(fitting, |d| d.opacity(0.)) // ds-ok: drawn unseen once to be measured (fit on open)
+            .children(banner).children(group)
+            .child(match picker { Some(p) => p, None => add.into_any_element() });
+        base.children(strip).children(inserts).child(chain)
             .children(menu)
             .children(self.preset_overlay(&t, window, cx))
             .children(self.surf_overlay(cx))
@@ -1595,6 +1610,15 @@ fn note(s: &str) -> gpui::Div {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn card_values_read_with_a_true_minus() {
+        assert_eq!(true_minus("-6.0 dB".into()), "\u{2212}6.0 dB");
+        assert_eq!(true_minus("-inf".into()), "\u{2212}inf");
+        assert_eq!(true_minus("Lo-Fi".into()), "Lo-Fi", "a hyphen in words stays");
+        assert_eq!(true_minus("1:-2".into()), "1:-2");
+        assert_eq!(true_minus("L/-3".into()), "L/\u{2212}3");
+    }
 
     #[test]
     fn the_notes_mark_stands_after_the_midi_devices_before_the_instrument() {
