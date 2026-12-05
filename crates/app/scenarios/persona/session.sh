@@ -29,12 +29,13 @@ HERE="$(cd "$(dirname "$0")" && pwd)"
 [[ "$name" =~ ^[A-Za-z0-9_-]+$ ]] || { echo "a session name is letters, digits, - and _ only: $name"; exit 1; }
 d="$BASE/$name"
 
-# The pid in $d/<f> when it is still ours: the editor (shots --serve on this folder) or the fifo's holder (sleep).
+# The pid in $d/<f> when it is still ours: the editor (shots --serve on this folder) or the fifo's holder, a sleep
+# whose length carries this session's token ($d/token, new at each start), so a pid reused by another sleep isn't ours.
 ours() {
   local p; p=$(cat "$d/$1" 2>/dev/null) || return 1
   [[ "$p" =~ ^[0-9]+$ ]] || return 1
   local c; c=$(ps -p "$p" -o command= 2>/dev/null) || return 1
-  case "$1" in pid) [[ "$c" == *shots*--serve*"$d"* ]] ;; holder) [[ "$c" == sleep* ]] ;; *) return 1 ;; esac && echo "$p"
+  case "$1" in pid) [[ "$c" == *shots*--serve*"$d"* ]] ;; holder) local k; k=$(cat "$d/token" 2>/dev/null) && [ -n "$k" ] && [ "$c" = "sleep 86400.$k" ] ;; *) return 1 ;; esac && echo "$p"
 }
 alive() { ours pid >/dev/null; }
 stopped() { echo "error: the editor stopped: $(grep -m1 -E 'panicked|error' "$d/out" 2>/dev/null || tail -1 "$d/out" 2>/dev/null)"; }
@@ -81,13 +82,15 @@ case "$cmd" in
     mkfifo "$d/in"; : > "$d/out"; : > "$d/log"; echo "$size" > "$d/size"
     # Which project a saved script needs beside it (run.sh: a `# project: hostile` line gets the hostile one).
     if [ -n "$hostile" ]; then echo hostile > "$d/project"; else echo demo > "$d/project"; fi
+    # This session's token, in the holder's command line (ours).
+    printf '%05d%05d\n' "$RANDOM" "$RANDOM" > "$d/token"
     # A fresh home: no settings or kept view from the Mac's own Togeda.
     mkdir -p "$d/home"
     # The pid is shots' own (nohup execs it), not a subshell's, so stop and the checks find the editor itself. The
     # project is named from the folder ("Demo Song"), so a saved script opens the copy run.sh puts beside it.
     (cd "$d" && { HOME="$d/home" nohup "$BIN/shots" --serve "Demo Song" --size "$size" --out "$d/pics" < "$d/in" > "$d/out" 2>&1 & echo $! > "$d/pid"; })
     # Something keeps the fifo open between steps.
-    (nohup sleep 86400 > "$d/in" & echo $! > "$d/holder")
+    (nohup sleep "86400.$(cat "$d/token")" > "$d/in" & echo $! > "$d/holder")
     for _ in $(seq 1 300); do grep -q '^ready' "$d/out" && break; sleep 0.1; done
     head -1 "$d/out"
     ;;
@@ -149,6 +152,7 @@ case "$cmd" in
     alive && put quit || true
     sleep 0.2
     for f in holder pid; do p=$(ours "$f") && kill "$p" 2>/dev/null || true; done
+    rm -f "$d/holder" "$d/pid" "$d/token"
     echo "stopped $name ($d kept: log, pics)"
     ;;
   *) sed -n 2,16p "$0"; exit 1 ;;
