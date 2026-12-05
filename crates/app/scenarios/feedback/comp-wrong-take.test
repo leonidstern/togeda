@@ -1,4 +1,5 @@
-# From feedback: I copied bars 5-9 of Take 3 to the comp, but Take 1 plays there.
+# from a persona session trace (no feedback id)
+# summary: a range copied from Take 3 to the comp plays another take there
 # Drafted from its trace (feedback-test.mjs draft), finished by hand: the clicks by name, then the check the person
 # expected. Fails until Copy to Main copies the take the range is on; the fix's PR moves it to crates/app/scenarios/.
 open: Demo Song
