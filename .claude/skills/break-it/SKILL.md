@@ -48,8 +48,10 @@ Keep each probe short (5-15 steps) and start a fresh session when the state gets
 
 ## Shrink a failure
 
-When a check fails: `$S save b1 <dir>/broken.test` writes the steps that worked as a script, ending at the failing
-check. Then shrink it: delete one step at a time and run `crates/app/scenarios/run.sh <dir>/broken.test` (NO_BUILD=1
+When a check fails: `$S save b1 <dir>/broken.test` writes the steps that worked as a script and adds the check that
+failed last at its end (an `expect:`, `same:` or `changed:`; a failure you saw only in `look` or a picture needs
+its `expect:` added by hand). When the editor stopped (a crash), save writes the script from `$S log` instead: every step that
+worked and the one it stopped on (`$S log` shows them all). Then shrink it: delete one step at a time and run `crates/app/scenarios/run.sh <dir>/broken.test` (NO_BUILD=1
 when shots is built); keep a deletion when it still fails the same way. Stop when no single step can go. That script,
 with its `expect:` stating the right outcome, is the bug report and later the failing test that the fix makes pass
 (crates/app/scenarios/, one comment line saying what broke).

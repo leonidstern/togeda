@@ -8,7 +8,8 @@
 #                                                           window's words are the same after it (a dead click)
 #   session.sh look [name]                                  what the window says (state) and what can be pressed (targets)
 #   session.sh shot [name] <pic>                            a picture, $dir/pics/<pic>.png (look at it with Read)
-#   session.sh save [name] <file.test>                      the steps that worked, as a script `--test` runs
+#   session.sh save [name] <file.test>                      the steps that worked, as a script `--test` runs, ending
+#                                                           at the check that failed last; after a crash, from the log
 #   session.sh log [name]                                   every step sent, with ok / error / nothing changed
 #   session.sh check [name] <task>                          is tasks.md's <task> done? (its done lines, in this session)
 #   session.sh score [name] <task>                          check, then the task's score line (score.mjs)
@@ -77,7 +78,7 @@ case "$cmd" in
     rm -rf "${d:?}"; mkdir -p "$d/pics"
     if [ -n "$hostile" ]; then "$BIN/mkproject" "$d/made" --hostile >/dev/null; else "$BIN/mkproject" "$d/made" --demo >/dev/null; fi
     cp -R "$d/made/Demo Song" "$d/"
-    mkfifo "$d/in"; : > "$d/out"; : > "$d/log"
+    mkfifo "$d/in"; : > "$d/out"; : > "$d/log"; echo "$size" > "$d/size"
     # A fresh home: no settings or kept view from the Mac's own Togeda.
     mkdir -p "$d/home"
     # The pid is shots' own (nohup execs it), not a subshell's, so stop and the checks find the editor itself.
@@ -106,7 +107,24 @@ case "$cmd" in
     ;;
   look) send state; send targets ;;
   shot) send "shot:$1" >/dev/null; echo "$d/pics/$1.png" ;;
-  save) send "save:$(cd "$(dirname "$1")" && pwd)/$(basename "$1")" ;;
+  save)
+    f="$(cd "$(dirname "${1:?a file.test}")" && pwd)/$(basename "$1")"
+    last=$(tail -1 "$d/log" 2>/dev/null || true)
+    if alive; then
+      send "save:$f"
+      # The editor keeps only steps that worked: the check that failed last goes on the end, so the script fails there.
+      if [[ "$last" =~ ^(expect|same|changed): ]] && [[ "${last#*$'\t'}" == error* ]]; then
+        printf '# failed here: %s\n%s\n' "${last#*$'\t'error: }" "${last%%$'\t'*}" >> "$f"
+        echo "added the failing check: ${last%%$'\t'*}"
+      fi
+    else
+      # The editor stopped (a crash): the script comes from the log, every step that worked and the one it stopped on.
+      { echo "open: $d/Demo Song"; echo "size: $(cat "$d/size" 2>/dev/null || echo 1440x900)"
+        awk -F'\t' '$2 == "ok" || $2 == "nothing changed" { print $1; next } $2 ~ /editor stopped/ { sub(/^error: the editor stopped: /, "", $2); sub(/ \(session.sh stop.*$/, "", $2); print "# the editor stopped here: " $2; print $1; exit }' "$d/log"
+      } > "$f"
+      echo "the editor stopped: wrote $f from the log, ending at the step it stopped on"
+    fi
+    ;;
   log) cat "$d/log" ;;
   check|score)
     task="${1:?which task (score.mjs --list)}"
