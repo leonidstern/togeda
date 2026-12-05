@@ -131,7 +131,10 @@ if [ "$MODE" = all ] || [ "$MODE" = native ]; then
   [ -f "$OUT/usability.jsonl" ] && node "$ROOT/crates/app/scenarios/usability.mjs" "$OUT/usability.jsonl" > "$OUT/usability.txt" 2>&1 || true
   # Which of the guide's tasks have a script (guide-coverage.mjs): a script whose task left the guide fails here.
   # Its exit status is the verdict (guide.rc), its lines go to guide.txt (not counted as scripts).
-  node "$ROOT/crates/app/scenarios/guide-coverage.mjs" > "$OUT/guide.txt" 2>&1; echo $? > "$OUT/guide.rc"
+  # Under set -e a failing checker would end the run here: its status is kept and the run goes on to the summary.
+  guide_rc=0
+  node "$ROOT/crates/app/scenarios/guide-coverage.mjs" > "$OUT/guide.txt" 2>&1 || guide_rc=$?
+  echo "$guide_rc" > "$OUT/guide.rc"
   cat "$OUT/guide.txt" >> "$LOG"
   # The monkey and drag fuzzer on the hostile project (failing runs shrunk to scripts in $OUT/monkey).
   MONKEY_OUT="$OUT/monkey" NO_BUILD=1 "$ROOT/crates/app/scenarios/monkey.sh" >> "$OUT/native.txt" 2>&1 || true
