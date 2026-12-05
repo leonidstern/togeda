@@ -105,9 +105,11 @@ pub struct Lanes {
     menu: Option<MenuAt>,
     /// Names of plug-in lanes picked from Show Plug-in Lane: (node, target) → "Plug-in Parameter".
     names: HashMap<(String, String), String>,
+    /// The key Main's lanes were last kept under (`follow_main`).
+    main_at: Option<String>,
 }
 impl Default for Lanes {
-    fn default() -> Lanes { Lanes { show: false, picks: HashMap::new(), own: HashMap::new(), sel: Sel::default(), drag: None, hover: None, menu: None, names: HashMap::new() } }
+    fn default() -> Lanes { Lanes { show: false, picks: HashMap::new(), own: HashMap::new(), sel: Sel::default(), drag: None, hover: None, menu: None, names: HashMap::new(), main_at: None } }
 }
 
 impl Lanes {
@@ -140,12 +142,14 @@ impl Lanes {
         if v.is_empty() { self.own.remove(node); }
         self.sel = Sel::default();
     }
-    /// Main got its node (its first fader move, say, in a project made without one): what was picked and shown under
-    /// "main" moves to the node, so Song Tempo stays where it was (CodeRabbit on PR 732).
-    pub fn adopt_main(&mut self, node: &str) {
-        if node == "main" { return; }
-        if let Some(t) = self.picks.remove("main") { self.picks.entry(node.to_string()).or_insert(t); }
-        if let Some(v) = self.own.remove("main") { self.own.entry(node.to_string()).or_insert(v); }
+    /// Main's lanes follow its key (`ops::main_key`) both ways: its first fader move gives it a node, Undo takes the
+    /// node away, Redo brings it back; what was picked and shown moves along, so Song Tempo stays (CodeRabbit on PR 732).
+    pub fn follow_main(&mut self, key: &str) {
+        // None yet: picks made before the first look were kept under "main" (`main_key` with no node).
+        let was = self.main_at.replace(key.to_string()).unwrap_or_else(|| "main".into());
+        if was == key { return; }
+        if let Some(t) = self.picks.remove(&was) { self.picks.insert(key.to_string(), t); }
+        if let Some(v) = self.own.remove(&was) { self.own.insert(key.to_string(), v); }
     }
     /// Where Main shows Song Tempo: Some(None) over its row, Some(Some(k)) in its own row k, None while hidden.
     pub fn tempo_row(&self, song: &Song) -> Option<Option<usize>> {

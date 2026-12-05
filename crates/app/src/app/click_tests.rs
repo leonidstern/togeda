@@ -662,6 +662,15 @@ fn song_tempo_on_a_new_main_stays_when_its_fader_first_moves(cx: &mut TestAppCon
     cx.run_until_parked();
     assert!(d.read_with(cx, |d, _| crate::lanes::ops::main_node(&d.song).is_some()), "the fader gave Main its node");
     assert!(t.read_with(cx, |t, cx| t.tempo_area(cx).is_some()), "Song Tempo still shows");
+    // Undo takes Main's node away again, Redo brings it back: Song Tempo shows all along.
+    d.update(cx, |d, cx| { d.undo(cx); });
+    cx.run_until_parked();
+    assert!(d.read_with(cx, |d, _| crate::lanes::ops::main_node(&d.song).is_none()), "Undo took the node away");
+    assert!(t.read_with(cx, |t, cx| t.tempo_area(cx).is_some()), "Song Tempo shows after Undo");
+    d.update(cx, |d, cx| { d.redo(cx); });
+    cx.run_until_parked();
+    assert!(d.read_with(cx, |d, _| crate::lanes::ops::main_node(&d.song).is_some()), "Redo brought it back");
+    assert!(t.read_with(cx, |t, cx| t.tempo_area(cx).is_some()), "Song Tempo shows after Redo");
 }
 
 /// CodeRabbit on PR 732: with the lanes hidden (A), Delete leaves a picked tempo change alone: it can't be seen.
