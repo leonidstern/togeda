@@ -521,7 +521,9 @@ impl Shooter {
         // Then the menu closes, as our Menu's `on_close` does after a row (the Mac's closes by itself).
         let t = self.cx.update(|cx| self.shell.read(cx).map(|s| s.timeline()))?;
         self.cx.update(|cx| t.update(cx, |t, cx| { t.ctx_menu = None; cx.notify(); }));
-        self.cx.run_until_parked();
+        // Background work timed apart, as every step's (`park`): an under:…:pick step counts the window's thread only
+        // (CodeRabbit on #736).
+        self.park();
         Ok(())
     }
 
