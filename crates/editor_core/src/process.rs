@@ -536,10 +536,13 @@ mod tests {
             let c = first_audio(&song);
             for i in 0..n { let mut x = (*c).clone(); x.id = format!("copy{i}"); song.clips.push(Arc::new(x)); }
             let ids: Vec<String> = song.clips.iter().filter(|x| x.blob == c.blob).map(|x| x.id.clone()).collect();
-            let t = std::time::Instant::now();
-            let j = plan_for(&song, &ids, None, &|_| Some(1.0e7), true).unwrap();
-            assert!(j.clips.len() > n);
-            t.elapsed().as_secs_f64()
+            // Best of three: a busy CI Mac (five runner copies) can stall any single run.
+            (0..3).map(|_| {
+                let t = std::time::Instant::now();
+                let j = plan_for(&song, &ids, None, &|_| Some(1.0e7), true).unwrap();
+                assert!(j.clips.len() > n);
+                t.elapsed().as_secs_f64()
+            }).fold(f64::INFINITY, f64::min)
         };
         let (small, big) = (time(2_000), time(20_000));
         assert!(big < small * 30.0 + 0.02, "2,000 copies {small:.4} s, 20,000 copies {big:.4} s");
