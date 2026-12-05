@@ -280,6 +280,8 @@ follow, add one line here in the same PR.
   design/tokens.json is `oklch(L% C H)` (design/oklch.mjs makes the same hexes for theme.css/theme.rs); the Mac app's
   windows are Display P3 (`theme::p3_window`), colors converted exactly, picture frames in P3; only Level, Danger and
   Fade lime are wide (`{oklch, p3}`). Not taken: warning/accent in P3 (4), track colors in P3 (5), rounded OKLCH (6).
+- Menu keys (Leo 2026-12-05, pin "use icons for cmd/opt/shift"): keys beside kit menu rows are Mac glyphs in the Mac's
+  order (⌃⌥⇧⌘, ⌫), `kit::menu::glyphs`; VoiceOver keeps the words (`aria_keys`).
 - Inputs audit (Leo 2026-12-05, do recs on the inputs audit, 10a–19a): an open value field covers the whole value at
   its box's size, words centered as shown (kit TextField `center`, toolbar `open_at`); fields typed in place have one
   solid fill-3 and no veil while typed in; a header volume/pan box picks on a single click (↑/↓ step, Esc); a section
