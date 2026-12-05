@@ -146,6 +146,9 @@ pub struct Overlay {
     pub brace: bool,
     /// Punch In/Out's range while it's on (beats): a red bar under the loop's place in the ruler and lines down the tracks.
     pub punch: Option<(f64, f64)>,
+    /// While a clip is dragged and its edge snapped to another clip's edge, a section, the loop or the playhead
+    /// (motion rec 30): that place (beats), a line down the tracks for as long as it holds.
+    pub snap_line: Option<f64>,
     /// The sections' pills in the ruler's top strip, and where the painter leaves them for the pointer.
     pub sections: Vec<SectionOv>,
     pub pills: Rc<RefCell<Vec<(String, crate::sections::Pill)>>>,

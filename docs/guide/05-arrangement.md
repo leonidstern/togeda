@@ -264,7 +264,8 @@ signature changes along.
 - **Snap targets**: with Snap on, a dragged clip, edge, fade, range, loop or
   section also snaps to things nearby: another clip's start or end, a
   section, the loop or the playhead, within 8 pixels. The tag by the pointer
-  names what it snapped to, such as "10.1.1 · playhead".
+  names what it snapped to, such as "10.1.1 · playhead". While a clip or
+  its edge holds there, a blue line runs down the tracks at that place.
 - **Drag past the edge**: drag a clip, an edge, a range, a fade or an
   automation point to the edge of the window and the view scrolls along,
   faster the further out you go. Clips and ranges also scroll up and down.

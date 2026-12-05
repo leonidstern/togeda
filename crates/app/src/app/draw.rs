@@ -479,6 +479,11 @@ pub fn paint_all(data: &Data, v: View, ov: &Overlay, bounds: Bounds<Pixels>, win
                 window.paint_quad(fill(rect(x, ay, 1.0, (bottom - ay).max(0.0)), Hsla { a: 0.7, ..hex(theme::DANGER) }));
             }
         }
+        // A dragged edge snapped to something (motion rec 30, as Logic's and Figma's guides): a line down the tracks there.
+        if let Some(b) = ov.snap_line {
+            let bottom = (ay + data.rows.total() - v.y_px).min(ay + ah);
+            window.paint_quad(fill(rect(x_of(b).round(), ay, 1.0, (bottom - ay).max(0.0)), accent));
+        }
     });
 
     // The tracks' canvas, zebra and grid on a band with no clips (the returns, Main): one grid down the whole

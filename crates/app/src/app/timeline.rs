@@ -842,6 +842,19 @@ impl Timeline {
             _ => None,
         }
     }
+    /// While clips are moved or an edge trimmed with Snap on: the place a moving edge snapped to, when it is another
+    /// clip's edge, a section, the loop or the playhead rather than only the grid (motion rec 30).
+    pub(super) fn snap_line_beat(&self, cx: &App) -> Option<f64> {
+        let d = self.drag.as_ref().filter(|d| d.moved && !d.ids.is_empty())?;
+        let spec = self.spec(d, cx);
+        if spec.marks.is_empty() { return None; }
+        let edges = match edit::plan(&self.data.project, &spec) {
+            Plan::Move { dbeats, .. } => vec![d.grab_start + dbeats, d.grab_start + d.grab_len + dbeats],
+            Plan::Trim { edge, .. } | Plan::Stretch { edge, .. } | Plan::Roll { edge, .. } => vec![edge],
+            _ => return None,
+        };
+        edges.into_iter().find(|e| spec.marks.iter().any(|m| (m - e).abs() < 1e-6))
+    }
     fn spec(&self, d: &Drag, cx: &App) -> DragSpec {
         let ppb = self.view.ppb;
         // With Snap on, an edge that comes within a few pixels of a cut mark lands on it (guide 04-picture.md Cut marks).
@@ -1482,6 +1495,7 @@ impl Timeline {
             let k = self.data.project.tracks[ti].lanes.iter().position(|l| l.id == r.lane)?;
             Some((ti, k, r.s / project::PPQ, r.e / project::PPQ))
         });
+        ov.snap_line = self.snap_line_beat(cx);
         ov.recording = self.recording_ov();
         ov.rec_wave = self.rec_wave_ov();
         if let Some((ti, from, p)) = self.shot_rec.as_ref().filter(|(_, from, _)| self.view.playhead > *from) {
