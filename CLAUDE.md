@@ -280,6 +280,22 @@ follow, add one line here in the same PR.
   design/tokens.json is `oklch(L% C H)` (design/oklch.mjs makes the same hexes for theme.css/theme.rs); the Mac app's
   windows are Display P3 (`theme::p3_window`), colors converted exactly, picture frames in P3; only Level, Danger and
   Fade lime are wide (`{oklch, p3}`). Not taken: warning/accent in P3 (4), track colors in P3 (5), rounded OKLCH (6).
+- Inputs audit (Leo 2026-12-05, do recs on the inputs audit, 10a–19a): an open value field covers the whole value at
+  its box's size, words centered as shown (kit TextField `center`, toolbar `open_at`); fields typed in place have one
+  solid fill-3 and no veil while typed in; a header volume/pan box picks on a single click (↑/↓ step, Esc); a section
+  name opens over the name only; a clip's name bar renames on a double-click; the Chat hint is `kit::field::hint`; a
+  refused toolbar value keeps its box open (red edge, reason in the info bar via `info::refused`); every kit control is
+  a Tab stop while a sheet is open; Tab commits a typed number field.
+- States audit (Leo 2026-12-05, "do recs" on the states audit, picks 1a 2a 3a 4a 5a 6a 6b 7a 8a 9a): painted boxes
+  (headers, strips, knobs, faders, roll keys) hover and hold through kit/hot.rs; a selected clip deepens on a light theme;
+  a ghost is its clip's color at half with a 1 px accent outline; Session View's selected head and empty-slot hover show;
+  Solo | Cue picks grey; a pressed row is a step past a picked one. Rules: docs/dev/design-system.md (States).
+- Paper only (Leo 2026-12-05, "keep only paper theme for now"): Paper is the app's one theme and its default; tokens.json
+  `themes` holds Paper alone, the rest (Graphite, Mid Grey, Daylight, High Contrast, Paper · Live, the d3 and bold demos)
+  moved to `theme-starts`, which only the lab's Theme tuner reads (Start from, track palettes). A kept pick or
+  `TOGEDA_THEME` naming a removed theme reads as Paper (theme.rs `a_removed_theme_reads_as_paper`); Settings › General
+  shows Theme only while the tuner's live file exists. The web pages keep the base tokens (Graphite's colors). The lines
+  below on Themes, Token trim and Paper · Live are how it was until then.
 - Themes (Leo 2026-12-04, "just build a theme thing and then show me real results as demos", after the themes page): a
   theme is seeds in design/tokens.json `themes` (mode, neutral hue and tint, page/float/well lightness, fill steps, text
   strengths, accent, selected time, track lightness/chroma); tokens.mjs derives every color token and the kept track colors
@@ -301,7 +317,8 @@ follow, add one line here in the same PR.
 - Paper · Live contrast (`paper-live`, Leo 2026-12-04, "give me contrast like live track colors and waveforms for our paper
   theme"): Paper's page, saturated mid-light clip colors, waveforms and notes 94 % toward black (`track-use` ink), names
   solid (`clip-name` 1). Held to Ableton Live's own light theme numbers (its theme file, measured, not copied): color on
-  page, waveform on clip and name on clip at least Live's (theme.rs `paper_live_contrast_reads_at_least_as_strongly_as_live`).
+  page, waveform on clip and name on clip at least Live's. Removed 2026-12-05 with the other themes (Paper only, above;
+  its seeds in `theme-starts`, its contrast test dropped with it).
 - UI zoom (Leo 2026-12-04, "build ui zoom in settings as well", "can u do as plugin without fork?"): Settings › General ›
   Zoom, 50–200 % in Live's steps, prefs `uiZoom` (this Mac; `TOGEDA_ZOOM` first). No GPUI change: app/zoom.rs hands GPUI
   its own Platform wrapping the Mac's; each window says scale ×z and size ÷z, input positions come in ÷z, so the editor
@@ -340,7 +357,7 @@ follow, add one line here in the same PR.
 - Token trim (Leo 2026-12-04, "do recs" 1-8 of the trim list): themes Graphite, Mid Grey, Daylight, High Contrast (Deep,
   Ink Blue, Night Session, Graphite Mint gone; an old pick reads as Graphite); Push uses hover/pressed; accent-map is
   accent-pick; shade is scrim; text styles name, label, caption, body; motion fast, base, slow, pulse; layers float, pop,
-  sheet; no knob-sm, knob-cell, field-lg, space group/pad-x. O_HOVER and T_NANO stay (pick 9: both in use). Add a token
+  sheet; no knob-sm, knob-cell, field-lg, space group/pad-x. (Since 2026-12-05 Paper is the only theme: Paper only, above.) O_HOVER and T_NANO stay (pick 9: both in use). Add a token
   only when a screen needs it.
   Type and panels (Leo 2026-12-04, "text size a)", "panels can be smaller", "do recs"): the app's text is 8 (only names inside
   piano-roll notes), 10 (the browser's lists, the strips' In/Out/Ch, level boxes and fader scale: 8 was "way to small" in

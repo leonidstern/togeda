@@ -31,6 +31,9 @@ pub struct Info {
     pub uploading: String,
     /// "?" turned the left side's words off (kept per person).
     hidden: bool,
+    /// Why a field refused what was typed (a tempo of "abc"), while that field stays open: it beats every other
+    /// word, by the field that has the keyboard (inputs audit 17a, Leo 2026-12-05: it was a toast far below).
+    refused: String,
 }
 impl Global for Info {}
 
@@ -40,7 +43,7 @@ impl Info {
     }
     /// The left side's words: a drag, else a control, else the timeline.
     pub fn text(&self) -> &str {
-        if !self.drag.is_empty() { &self.drag } else if !self.dom.is_empty() { &self.dom } else { &self.canvas }
+        if !self.refused.is_empty() { &self.refused } else if !self.drag.is_empty() { &self.drag } else if !self.dom.is_empty() { &self.dom } else { &self.canvas }
     }
     pub fn help(&self) -> bool { !self.hidden }
 }
@@ -57,6 +60,8 @@ fn swap(slot: &mut String, t: &str) -> bool { if slot == t { false } else { *slo
 pub fn canvas(cx: &mut App, t: &str) { put(cx, |i| swap(&mut i.canvas, t)) }
 /// A control's words while the pointer is over it.
 pub fn dom(cx: &mut App, t: &str) { put(cx, |i| swap(&mut i.dom, t)) }
+/// Why the open field refused what was typed ("" once it is fixed or closed).
+pub fn refused(cx: &mut App, t: &str) { put(cx, |i| swap(&mut i.refused, t)) }
 /// The drag in progress ("" when it ends).
 pub fn drag(cx: &mut App, t: &str) { put(cx, |i| swap(&mut i.drag, t)) }
 pub fn pointer(cx: &mut App, t: &str) { put(cx, |i| swap(&mut i.pointer, t)) }

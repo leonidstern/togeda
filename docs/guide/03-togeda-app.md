@@ -350,7 +350,15 @@ changes a value.
 **Click a value to pick it.** A single click puts a ring on it. Then ↑ and
 ↓ step it (Shift for a bigger step: 10 BPM, or a bar) until Esc, a click
 somewhere else, or another window taking the keys. A run of held arrows is
-one Undo step.
+one Undo step. The track headers' volume and pan boxes pick the same way:
+↑ and ↓ step the volume by 0.1 dB (Shift 1 dB) and the pan by one step
+(Shift 10).
+
+**Typing a value keeps its place.** The box you type in opens over the value
+at its size, the number where it was. A value Togeda can't read (a tempo of
+"abc") keeps the box open with your typing selected and a red edge, and the
+info bar says what to type. In a panel's number fields, **Tab** keeps what
+you typed, as **Return** does, and goes to the next field.
 
 The Mac's menu bar has Togeda's menus, with things where Pro Tools keeps
 them. It stays short: keys that move, select or zoom (nudge, the next hit,
@@ -586,7 +594,7 @@ Togeda** (Mac) or **Exit** (Windows).
 **Set it up your way.** On a Mac, choose **Togeda › Settings…** (**Cmd+,**).
 One window, two tabs:
 
-- **General:** **Open at Login**, **Theme**, **Zoom**, the version and **Check for Updates…**.
+- **General:** **Open at Login**, **Zoom**, the version and **Check for Updates…**.
 - **Plug-ins:** which formats the plug-in picker lists (AU, VST3, CLAP),
   **Keep plug-in windows in front** (on by default), and how many were found,
   with **Rescan**. A project still plays a plug-in in a format you hide.
@@ -595,22 +603,11 @@ One window, two tabs:
 
 ### Themes
 
-**Your room, your light.** Togeda comes in five themes. Every one keeps the
-same meanings: blue is on or selected, your tracks keep their colors, meters
-and problems still stand out. Only the light changes.
+**Paper, for now.** Togeda draws in one theme, Paper: light and warm, with
+its own deeper track colors. Blue is on or selected, your tracks keep their
+colors, and meters and problems stand out.
 
-- **Graphite:** the standard look.
-- **Mid Grey:** a lighter grey for a bright studio.
-- **Daylight:** light, for daylight and laptops outside.
-- **High Contrast:** black, with stronger words and buttons.
-- **Paper:** light and warm, with its own deeper track colors.
-
-To change the theme:
-
-1. Choose **Togeda › Settings…** (**Cmd+,**), then **General**.
-2. Pick a theme in **Theme**. Every window changes at once.
-
-The theme is kept on this Mac. Pages in a browser keep the standard look.
+Pages in a browser keep their own darker look.
 
 ### Zoom
 

@@ -30,12 +30,18 @@ pub fn boxed(window: &mut Window, b: Bounds<Pixels>, bg: Hsla, ring: Option<Hsla
     window.paint_quad(quad(b, Corners::all(px(theme::R1)), bg, Edges::all(px(if ring.is_some() { 1.0 } else { 0.0 })), ring.unwrap_or(transparent_black()), BorderStyle::Solid));
 }
 
+/// A painted box's hover, or pressed while held (Leo 2026-12-05, states audit 1a): kit::hot.
+pub(crate) fn hot(window: &mut Window, b: Bounds<Pixels>) {
+    super::hot::paint(window, (f32::from(b.origin.x), f32::from(b.origin.y), f32::from(b.size.width), f32::from(b.size.height)));
+}
+
 /// The activator: `label` ("1", "A"), on = not muted.
 pub fn activator(window: &mut Window, cx: &mut App, b: Bounds<Pixels>, label: &str, on: bool, disabled: bool) {
     let (bg, fg) = if on { (theme::WARNING, theme::LABEL) } else { (theme::FILL_2_TWICE_SOLID, theme::FG_3) };
     let mut bg = theme::c(bg);
     if disabled { bg.a = 0.6; }
     boxed(window, b, bg, None);
+    if !disabled { hot(window, b); }
     let (x, y, w, h) = (f32::from(b.origin.x), f32::from(b.origin.y), f32::from(b.size.width), f32::from(b.size.height));
     text(window, cx, label, x + w / 2.0, y + (h - theme::T_XS - 4.0) / 2.0, theme::T_XS, theme::c(fg), TextAlign::Center);
 }
@@ -45,6 +51,7 @@ pub fn solo(window: &mut Window, cx: &mut App, b: Bounds<Pixels>, on: bool, safe
     let (bg, fg) = if on { (theme::ACCENT, theme::ON_ACCENT) } else { (theme::FILL_3_SOLID, theme::FG) };
     let ring = safe.then(|| theme::c(if on { theme::FG } else { theme::FG_2 }));
     boxed(window, b, theme::c(bg), ring);
+    hot(window, b);
     let (x, y, w, h) = (f32::from(b.origin.x), f32::from(b.origin.y), f32::from(b.size.width), f32::from(b.size.height));
     text(window, cx, "S", x + w / 2.0, y + (h - theme::T_XS - 4.0) / 2.0, theme::T_XS, theme::c(fg), TextAlign::Center);
 }
@@ -53,13 +60,14 @@ pub fn solo(window: &mut Window, cx: &mut App, b: Bounds<Pixels>, on: bool, safe
 pub fn cue(window: &mut Window, cx: &mut App, b: Bounds<Pixels>, on: bool) {
     let (bg, fg) = if on { (theme::ACCENT, theme::ON_ACCENT) } else { (theme::FILL_3_SOLID, theme::FG) };
     boxed(window, b, theme::c(bg), None);
+    hot(window, b);
     let s = theme::P_ICON.min(f32::from(b.size.height) - 6.0).max(8.0);
     let at = point(b.origin.x + (b.size.width - px(s)) / 2.0, b.origin.y + (b.size.height - px(s)) / 2.0);
     let _ = window.paint_svg(Bounds::new(at, gpui::size(px(s), px(s))), "icons/headphones-16.svg".into(), None, gpui::TransformationMatrix::unit(), theme::c(fg), cx);
 }
 
-/// The Solo/Cue switch (Live's, on Main): two halves, "solo" and "cue", the one in use blue. Lowercase small words
-/// (Leo's pick).
+/// The Solo/Cue switch (Live's, on Main): two halves, "solo" and "cue", the one in use lit grey as every kit
+/// segment's chosen item (Leo 2026-12-05, states audit 7a: it was blue, the only blue segment).
 pub fn solo_cue_switch(window: &mut Window, cx: &mut App, b: Bounds<Pixels>, cue: bool) {
     boxed(window, b, theme::c(theme::FILL_3_SOLID), None);
     let (x, y, w, h) = (f32::from(b.origin.x), f32::from(b.origin.y), f32::from(b.size.width), f32::from(b.size.height));
@@ -67,8 +75,10 @@ pub fn solo_cue_switch(window: &mut Window, cx: &mut App, b: Bounds<Pixels>, cue
     let sz = if half < 28.0 { theme::T_MICRO } else { theme::T_XS }; // the arrangement's narrow switch
     for (i, (word, on)) in [("Solo", !cue), ("Cue", cue)].into_iter().enumerate() {
         let hx = x + i as f32 * half;
-        if on { boxed(window, Bounds::new(point(px(hx), px(y)), gpui::size(px(half), px(h))), theme::c(theme::ACCENT), None); }
-        text(window, cx, word, hx + half / 2.0, y + (h - sz - 4.0) / 2.0, sz, theme::c(if on { theme::ON_ACCENT } else { theme::FG_2 }), TextAlign::Center);
+        let hb = Bounds::new(point(px(hx), px(y)), gpui::size(px(half), px(h)));
+        if on { boxed(window, hb, theme::c(theme::LIT), None); }
+        hot(window, hb);
+        text(window, cx, word, hx + half / 2.0, y + (h - sz - 4.0) / 2.0, sz, theme::c(if on { theme::FG } else { theme::FG_2 }), TextAlign::Center);
     }
 }
 /// Which half of the switch `x` is over: true is cue.

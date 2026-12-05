@@ -39,10 +39,14 @@ fn mix(a: u32, b: u32, t: f32) -> Hsla {
 }
 
 /// A selected clip's color: a step toward white (Leo 2026-12-02, S2 on the lab's clip selection options), as far as
-/// the theme's `track-use` picked says.
-fn picked_color(c: u32) -> u32 {
-    let t = theme::track_picked();
-    let ch = |s: u32| { let v = ((c >> s) & 255) as f32; (v + (255.0 - v) * t).round() as u32 };
+/// the theme's `track-use` picked says; in a light theme a step toward black, a deeper color (states audit 3a, Leo
+/// 2026-12-05: toward white on Paper's light page read as a faded, muted clip).
+/// The step starts from the color the theme shows for `c` (`track_now`): a saved track color is the palette's, and
+/// stepped as saved it no longer matched the theme's swap, so the clip went a dull brown or pale.
+fn picked_color(c: u32) -> u32 { picked_step(theme::track_now(c), theme::track_picked(), theme::theme().light) }
+fn picked_step(c: u32, t: f32, light: bool) -> u32 {
+    let to = if light { 0.0 } else { 255.0 };
+    let ch = |s: u32| { let v = ((c >> s) & 255) as f32; (v + (to - v) * t).round() as u32 };
     (ch(16) << 16) | (ch(8) << 8) | ch(0)
 }
 
@@ -50,6 +54,15 @@ fn picked_color(c: u32) -> u32 {
 /// (`hgroove`); a line down (`vgroove`) is the dark pixel alone, drawn before the lines across it.
 pub(crate) fn hgroove(window: &mut Window, x: f32, y: f32, w: f32) { crate::kit::line::h(window, x, y, w) }
 pub(crate) fn vgroove(window: &mut Window, x: f32, y: f32, h: f32) { crate::kit::line::v(window, x, y, h) }
+
+/// A moved or trimmed clip's ghost: the clip's own color at half strength (states audit 4a, Leo 2026-12-05: the
+/// accent at a quarter read as a muddy violet on Paper, unlike any token).
+fn ghost_fill(color: u32) -> Hsla { Hsla { a: 0.5, ..hex(color) } }
+/// A 1 px frame (a ghost's accent outline, 4a).
+fn hairline_box(window: &mut Window, x: f32, y: f32, w: f32, h: f32, c: Hsla) {
+    let t = theme::LINE_W;
+    for (rx, ry, rw, rh) in [(x, y, w, t), (x, y + h - t, w, t), (x, y, t, h), (x + w - t, y, t, h)] { window.paint_quad(fill(rect(rx, ry, rw, rh), c)); }
+}
 
 /// A 1.5 px frame.
 fn outline(window: &mut Window, x: f32, y: f32, w: f32, h: f32, c: Hsla) {
@@ -421,14 +434,14 @@ pub fn paint_all(data: &Data, v: View, ov: &Overlay, bounds: Bounds<Pixels>, win
             }
             let y = top(ti);
             let (gx, gw) = (x_of(start), (len * v.ppb) as f32);
-            window.paint_quad(fill(rect(gx, y, gw, th(ti)), Hsla { a: 0.25, ..accent }));
-            outline(window, gx, y, gw, th(ti), accent);
+            window.paint_quad(fill(rect(gx, y, gw, th(ti)), ghost_fill(tracks[ti].color)));
+            hairline_box(window, gx, y, gw, th(ti), accent);
         }
         if let Some((ti, k, start, len)) = ov.take_ghost.filter(|g| (first..last).contains(&g.0)) {
             let (gy, gh) = match k { Some(k) => (ay + rows.lane_top(ti, k) - v.y_px, rows.lane_h()), None => (top(ti), th(ti)) };
             let (gx, gw) = (x_of(start), (len * v.ppb) as f32);
-            window.paint_quad(fill(rect(gx, gy, gw, gh), Hsla { a: 0.25, ..accent }));
-            outline(window, gx, gy, gw, gh, accent);
+            window.paint_quad(fill(rect(gx, gy, gw, gh), ghost_fill(tracks[ti].color)));
+            hairline_box(window, gx, gy, gw, gh, accent);
         }
         if let Some(ry) = ov.reorder {
             let y = ay + ry - v.y_px;
@@ -575,6 +588,8 @@ pub fn paint_all(data: &Data, v: View, ov: &Overlay, bounds: Bounds<Pixels>, win
     // pixel, light half the next one's first), drawn after every header and the drop area, so neither covers its light
     // half (Leo 2026-12-04, pin 114: "why lines are not aligned here perfectly?").
     let mut head_lines: Vec<f32> = vec![];
+    // The headers' boxes hover and stay pressed while held (kit::hot, states audit 1a, 2a).
+    crate::kit::hot::frame("timeline");
     window.with_content_mask(Some(ContentMask { bounds: rect(ox, ay, HEADER_W, ah_tr) }), |window| {
         for i in first..last {
             if rows.hidden(i) { continue; } // inside a closed group
@@ -590,6 +605,7 @@ pub fn paint_all(data: &Data, v: View, ov: &Overlay, bounds: Bounds<Pixels>, win
                 auto, drop: ov.ins_drop.as_ref().filter(|(k, _)| k == &t.id).map(|(_, p)| *p), takes_open: rows.lanes_of(i) > 0,
                 group_open: !tracks.get(i + 1).is_some_and(|m| m.parents.contains(&t.id) && rows.hidden(i + 1)),
                 chat: ov.chats.get(&t.id).copied().unwrap_or((0, false)), map: ov.map.as_deref(),
+                picked: ov.box_picked.as_ref().filter(|(k, _)| k == &t.id).map(|(_, p)| *p),
             };
             let painted = draw_header::paint_track(window, cx, t, &hin, ox, y, th(i));
             head_lines.push(y + th(i)); // D1, drawn after the drop area
@@ -652,6 +668,7 @@ pub fn paint_all(data: &Data, v: View, ov: &Overlay, bounds: Bounds<Pixels>, win
                     inserts: ov.inserts.get(&t.id).unwrap_or(&none), tail: &none, auto: None,
                     drop: ov.ins_drop.as_ref().filter(|(key, _)| key == &t.id).map(|(_, p)| *p), takes_open: false, group_open: true,
                     chat: (0, false), map: ov.map.as_deref(),
+                    picked: ov.box_picked.as_ref().filter(|(key, _)| key == &t.id).map(|(_, p)| *p),
                 };
                 let painted = draw_header::paint_track(window, cx, t, &hin, ox, y, rh);
                 data.painted.lock().unwrap().insert(t.id.clone(), painted);
@@ -670,6 +687,7 @@ pub fn paint_all(data: &Data, v: View, ov: &Overlay, bounds: Bounds<Pixels>, win
             head: &head, vol: ov.mix.get(crate::mixer::MAIN_ID).map_or(0.0, |m| m.0), pan: 0.0, meter: ov.main_meter,
             inserts: ov.inserts.get(crate::mixer::MAIN_ID).unwrap_or(&none), tail: &none, auto,
             drop: ov.ins_drop.as_ref().filter(|(k, _)| k == crate::mixer::MAIN_ID).map(|(_, p)| *p), takes_open: false, group_open: true, chat: (0, false), map: ov.map.as_deref(),
+            picked: ov.box_picked.as_ref().filter(|(k, _)| k == crate::mixer::MAIN_ID).map(|(_, p)| *p),
         };
         let painted = draw_header::paint_main(window, cx, &hin, ov.checks, ov.cue_mode, ov.loud, ox, y, main_h);
         data.painted.lock().unwrap().insert(crate::mixer::MAIN_ID.to_string(), painted);
@@ -1638,5 +1656,40 @@ mod line_tests {
     fn main_has_no_line_under_it_over_empty_space() {
         assert!(!super::line_under_main(0));
         assert!(super::line_under_main(1));
+    }
+}
+
+#[cfg(test)]
+mod picked_tests {
+    use super::picked_step;
+
+    /// 3a: a selected clip goes deeper on a light theme (every channel down), lighter on a dark one.
+    #[test]
+    fn a_selected_clip_deepens_on_a_light_theme() {
+        let c = 0xd0_60_40;
+        let ch = |c: u32, s: u32| (c >> s) & 255;
+        let light = picked_step(c, 0.25, true);
+        let dark = picked_step(c, 0.25, false);
+        for s in [16, 8, 0] {
+            assert!(ch(light, s) < ch(c, s), "light theme: toward black");
+            assert!(ch(dark, s) > ch(c, s), "dark theme: toward white");
+        }
+    }
+
+    /// 3a: the step starts from the theme's shown color, not the saved one (Paper swaps a saved track color for its own).
+    #[test]
+    fn a_selected_clip_steps_from_the_shown_color() {
+        crate::kit::theme::set_theme("paper");
+        let (saved, shown) = crate::kit::theme::theme().tracks[1];
+        assert_ne!(saved, shown);
+        assert_eq!(super::picked_color(saved), picked_step(shown, crate::kit::theme::track_picked(), true));
+    }
+
+    /// 4a: a ghost is its clip's color at half strength, not the accent.
+    #[test]
+    fn a_ghost_is_its_clips_color_at_half() {
+        let g = super::ghost_fill(0xd0_60_40);
+        let c = super::hex(0xd0_60_40);
+        assert_eq!((g.h, g.s, g.l, g.a), (c.h, c.s, c.l, 0.5));
     }
 }

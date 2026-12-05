@@ -1,6 +1,6 @@
 //! Togeda › Settings… (Cmd+,): the app's one "Togeda Settings" window (web guide 03-togeda-app.md "Settings", the old
 //! app's App.mm showSettings), its own window beside the projects with two tabs as a row of buttons, the chosen one
-//! blue. General: Open at Login, Theme, the version and Check for Updates…. Plug-ins: the
+//! blue. General: Open at Login, Theme (only while the tuner's live file exists), the version and Check for Updates…. Plug-ins: the
 //! formats the picker lists, Keep plug-in windows in front, how many were found with Rescan. No Places tab (the browser's Places
 //! went, Leo 2026-12-02). MIDI controllers are the MIDI menu's (Leo 2026-12-02). Short settings
 //! text (Leo 2026-11-10): settings and numbers, a line only where something needs doing.
@@ -79,15 +79,19 @@ impl AppSettings {
                 }
             })).child(grey("Togeda starts in the background. Its window doesn't open.")));
         }
-        // Theme (Leo 2026-12-04, "just build a theme thing"): a setting of this Mac, every window redraws in it.
-        let mut themes = Select::new("theme", theme::theme_key()).width(160.);
-        for t in theme::THEMES { themes = themes.option(t.key, t.name); }
-        // The live theme file, where there is one (quick theme testing: the lab's Theme tuner writes it).
-        if crate::kit::theme_live::exists() { themes = themes.option(crate::kit::theme_live::KEY, "Live file"); }
-        body = body.child(div().flex().items_center().gap(theme::sp(3.)).child("Theme").child(themes.on_change(|key: &SharedString, _, cx| {
-            theme::save_theme(key);
-            cx.refresh_windows();
-        })));
+        // Theme (Leo 2026-12-04, "just build a theme thing"): a setting of this Mac, every window redraws in it. Shown
+        // only when there is a choice: Paper is the only theme for now (Leo 2026-12-05, "keep only paper theme for
+        // now"), so the row is there while the lab's Theme tuner has written a live file.
+        let live = crate::kit::theme_live::exists();
+        if theme::THEMES.len() > 1 || live {
+            let mut themes = Select::new("theme", theme::theme_key()).width(160.);
+            for t in theme::THEMES { themes = themes.option(t.key, t.name); }
+            if live { themes = themes.option(crate::kit::theme_live::KEY, "Live file"); }
+            body = body.child(div().flex().items_center().gap(theme::sp(3.)).child("Theme").child(themes.on_change(|key: &SharedString, _, cx| {
+                theme::save_theme(key);
+                cx.refresh_windows();
+            })));
+        }
         // Zoom (Leo 2026-12-04, "build ui zoom in settings as well"): the whole editor bigger or smaller, this Mac only.
         let mut zoom = Select::new("ui-zoom", SharedString::from(crate::app::zoom::percent().to_string())).width(90.);
         for p in crate::app::zoom::STEPS { zoom = zoom.option(SharedString::from(p.to_string()), SharedString::from(format!("{p} %"))); }

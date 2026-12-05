@@ -7,6 +7,7 @@ pub mod check;
 pub mod field;
 pub mod focus;
 pub mod glyph;
+pub mod hot;
 pub mod line;
 /// The debossed lines by their older name.
 pub mod icon;

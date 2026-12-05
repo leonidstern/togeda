@@ -60,13 +60,14 @@ pub struct Tuner {
 fn tokens() -> Value {
     std::fs::read_to_string(theme_live::repo().join("design/tokens.json")).ok().and_then(|s| serde_json::from_str(&s).ok()).unwrap_or(Value::Null)
 }
-/// The themes with seeds (Graphite is the tokens themselves, so it has none to tune).
+/// The themes to start from: the shipped ones (`themes`, Paper only for now), then `theme-starts`, the ones the app
+/// had until Leo 2026-12-05 ("keep only paper theme for now"), kept for tuning (the d3 schemes among them).
 fn seeded() -> Vec<(String, String, Map<String, Value>)> {
     let t = tokens();
-    t["themes"].as_object().map(|o| o.iter().filter_map(|(k, v)| {
+    ["themes", "theme-starts"].iter().filter_map(|g| t[g].as_object()).flat_map(|o| o.iter().filter_map(|(k, v)| {
         let m = v.as_object()?;
         m.contains_key("mode").then(|| (k.clone(), m.get("name").and_then(Value::as_str).unwrap_or(k).to_string(), m.clone()))
-    }).collect()).unwrap_or_default()
+    })).collect()
 }
 fn live_seeds() -> Option<Map<String, Value>> {
     let mut m = serde_json::from_str::<Value>(&std::fs::read_to_string(theme_live::path()).ok()?).ok()?.as_object()?.clone();
@@ -93,7 +94,7 @@ impl Tuner {
         let (base, seeds) = match (named, live_seeds()) {
             (Some(t), _) if want != theme_live::KEY => t,
             (_, Some(m)) => ("live".to_string(), m),
-            (t, None) => t.or_else(|| all.iter().find(|(k, ..)| k == "mid-grey").or(all.first()).map(|(k, _, m)| (k.clone(), m.clone())))
+            (t, None) => t.or_else(|| all.first().map(|(k, _, m)| (k.clone(), m.clone())))
                 .unwrap_or_default(),
         };
         let n = seeds.get("name").and_then(Value::as_str).unwrap_or("My theme").to_string();
@@ -209,7 +210,7 @@ pub fn page(lab: &mut Lab, _: &mut Window, cx: &mut Context<Lab>) -> AnyElement 
     let name_now = lab.tuner.name.read(cx).text().trim().to_string();
     let key = slug(&name_now);
     let save = Push::new("tune-save", format!("Save as Theme “{}”", if name_now.is_empty() { "…" } else { &name_now })).tone(Tone::Main).small()
-        .disabled(key.is_empty() || key == "graphite" || key == theme_live::KEY)
+        .disabled(key.is_empty() || key == theme_live::KEY)
         .on_click(cx.listener(|me, _, _, cx| {
             me.tuner.write(cx);
             me.tuner.said = match theme_live::save_to_tokens() {
@@ -439,7 +440,7 @@ mod tests {
     /// Every drag value reads back what it wrote, oklch strings included, and stays in the seeds tokens.mjs reads.
     #[test]
     fn seeds_round_trip() {
-        let (_, _, m) = seeded().into_iter().find(|(k, ..)| k == "mid-grey").expect("mid-grey in tokens.json");
+        let (_, _, m) = seeded().into_iter().find(|(k, ..)| k == "paper").expect("paper in tokens.json");
         let mut t = m;
         for s in SEEDS {
             let v = s.lo + (s.hi - s.lo) * 0.37;
@@ -453,7 +454,7 @@ mod tests {
     #[test]
     fn a_tuned_file_derives() {
         if std::process::Command::new("node").arg("--version").output().is_err() { return; }
-        let (_, _, mut m) = seeded().into_iter().find(|(k, ..)| k == "daylight").unwrap();
+        let (_, _, mut m) = seeded().into_iter().find(|(k, ..)| k == "paper").unwrap();
         m.insert("hue".into(), 30.into());
         m.insert("key".into(), "tuned".into());
         let f = std::env::temp_dir().join(format!("togeda-tuned-{}.json", std::process::id()));
@@ -461,7 +462,7 @@ mod tests {
         let d = theme_live::derive(&f).unwrap();
         let _ = std::fs::remove_file(&f);
         assert!(d.light());
-        assert_eq!(d.cols().len(), theme::THEMES[1].cols.len());
+        assert_eq!(d.cols().len(), theme::THEMES[0].cols.len());
     }
 
 }
