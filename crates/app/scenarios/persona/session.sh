@@ -139,6 +139,8 @@ case "$cmd" in
     verdict=done
     while IFS= read -r l; do
       r=$(send "$l" | tail -1)
+      # Logged as a check step is, so save ends on the done line that failed last.
+      printf '%s\t%s\n' "$l" "$r" >> "$d/log"
       [ "$r" = ok ] || { verdict=not; echo "not yet: $l → ${r#error: }"; }
     done <<< "$done_lines"
     if [ "$cmd" = check ]; then echo "$task: $verdict"; else node "$HERE/score.mjs" "$task" "$d/log" "$verdict"; fi
