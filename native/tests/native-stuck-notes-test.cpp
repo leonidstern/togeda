@@ -260,6 +260,21 @@ int main(int argc, char** argv) {
         engine.setThru(1, chain1);
         ago(300);
         expect(rec0->heldCount() == 0, "another track picked: the old one's instrument lets go of it (" + std::to_string(rec0->heldCount()) + " held)");
+        // Picked again while its let-go slot is still listed, a key held, then left again: it lets go once more (a
+        // slot never goes because its chain is picked; CodeRabbit on #730).
+        for (int round = 0; round < 3; ++round) {
+            engine.setThru(0, chain0);
+            ago(100);
+            const uint8_t k[3] = {0x90, uint8_t(74 + round), 100};
+            chain0->liveMidi(k, 3);
+            ago(300);
+            const int heldNow = rec0->heldCount();
+            engine.setThru(1, chain1);
+            ago(300);
+            expect(heldNow == 1 && rec0->heldCount() == 0, "picked again and left again, round " + std::to_string(round + 1) +
+                                                              ": its key sounded and was let go (" + std::to_string(heldNow) + " then " +
+                                                              std::to_string(rec0->heldCount()) + " held)");
+        }
         engine.setThru(-1, nullptr);
     }
     go = false;

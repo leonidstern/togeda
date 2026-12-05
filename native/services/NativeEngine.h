@@ -408,7 +408,8 @@ private:
     std::atomic<uint64_t> thruBlocks_{0};  // audio thread: blocks finished (after their last read of thru_)
     // Chains no longer played live that still let go of what they held: stopped, the audio thread runs their live
     // blocks (heard at their track's fader) until the let-go is sent and they go idle, then clears the slot. Only
-    // setThru fills a slot (link first, then the chain), only the audio thread empties one; thruKept_ keeps each
+    // setThru fills a slot (link first, then the chain; the audio thread puts back one it
+    // emptied as setThru let it go again), only the audio thread empties one, never for its chain being picked; thruKept_ keeps each
     // chain alive while a slot names it (CodeRabbit on #730: the old chain never got the block that sends it).
     static constexpr int kGoing = 4;
     std::atomic<Chain*> going_[kGoing] = {};
