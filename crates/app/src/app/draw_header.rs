@@ -56,7 +56,7 @@ fn number_and_solo(window: &mut Window, cx: &mut App, ox: f32, y: f32, label: &s
         boxed(window, s, hex(if solo { theme::ACCENT } else { theme::FILL_3 }));
         crate::kit::hot::paint(window, s);
         if safe { framed(window, s, hex(if solo { theme::FG } else { theme::FG_2 })); }
-        centered(window, cx, "S", s, T_XS, hex(if solo { theme::WHITE } else { theme::FG }));
+        centered(window, cx, "S", s, T_XS, hex(if solo { theme::ON_ACCENT } else { theme::FG }));
     }
     if let Some(armed) = arm {
         let a = at(ox, y, hd::ARM);
@@ -362,8 +362,11 @@ pub(super) fn paint_main(window: &mut Window, cx: &mut App, i: &HeadIn, checks: 
     let lines = vec![];
     for (r, on, word) in [(hd::MONO, checks.0, "Mono"), (hd::BYPASS, checks.1, "Bypass")] {
         let b = at(ox, y, r);
-        boxed(window, b, hex(if on { theme::ACCENT } else { theme::FILL_2 }));
-        centered(window, cx, word, b, T_XS, hex(if on { theme::WHITE } else { theme::FG }));
+        // As the header's other buttons: fill-3 at rest, hover and pressed through kit::hot, words on blue ON_ACCENT
+        // (improve-ui findings 1 and 3, Leo 2026-12-05 "fix it").
+        boxed(window, b, hex(if on { theme::ACCENT } else { theme::FILL_3 }));
+        crate::kit::hot::paint(window, b);
+        centered(window, cx, word, b, T_XS, hex(if on { theme::ON_ACCENT } else { theme::FG }));
     }
     value_box(window, cx, at(ox, y, hd::VOL), &crate::mixer::values::fmt_vol(i.vol), false, i.picked == Some(false));
     // The Solo/Cue switch under Bypass (G1 of the cue options), as Live's Main track has it.

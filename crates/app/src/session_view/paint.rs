@@ -482,7 +482,7 @@ fn paint_strip(f: &Frame, _l: &Layout, c: Option<usize>, compact: bool, r: R, ox
                 let (on, txt) = if part == Part::Mono { (f.mono, "Mono") } else { (f.bypass, "Bypass") };
                 toggle::boxed(window, rb(b, ox, oy), theme::c(if on { theme::ACCENT } else { theme::FILL_3_SOLID }), None);
                 toggle::hot(window, rb(b, ox, oy));
-                label(window, cx, txt, b, ox, oy, theme::T_MICRO, if on { theme::WHITE } else { theme::FG }, TextAlign::Center); // 10 pt regular, as the strips' words (Leo 2026-12-04, "smaller fonts")
+                label(window, cx, txt, b, ox, oy, theme::T_MICRO, if on { theme::ON_ACCENT } else { theme::FG }, TextAlign::Center); // 10 pt regular, as the strips' words (Leo 2026-12-04, "smaller fonts")
             }
             // A MIDI track has no Input (its notes come from controllers through the app): its instrument is there instead
             // (Leo 2026-12-04, rec D1, one strip for MIDI tracks), or "+ instrument" while it has none.
