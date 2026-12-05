@@ -243,13 +243,17 @@ impl PlatformWindow for ZoomWindow {
     fn bounds(&self) -> Bounds<Pixels> { self.0.bounds() }
     fn is_maximized(&self) -> bool { self.0.is_maximized() }
     fn window_bounds(&self) -> WindowBounds { self.0.window_bounds() }
-    fn visual_viewport_bounds(&self) -> Bounds<Pixels> { self.0.visual_viewport_bounds() }
+    // In layout units like content_size: the native points divided by the zoom.
+    fn visual_viewport_bounds(&self) -> Bounds<Pixels> { let (b, z) = (self.0.visual_viewport_bounds(), zoom()); Bounds { origin: div_pt(b.origin, z), size: div_size(b.size, z) } }
     fn on_visual_viewport_changed(&self, _callback: Box<dyn FnMut()>) { self.0.on_visual_viewport_changed(_callback) }
     fn prepare_frame(&self) -> bool { self.0.prepare_frame() }
     fn appearance(&self) -> WindowAppearance { self.0.appearance() }
     fn display(&self) -> Option<Rc<dyn PlatformDisplay>> { self.0.display() }
     fn modifiers(&self) -> Modifiers { self.0.modifiers() }
     fn capslock(&self) -> Capslock { self.0.capslock() }
+    // TODO(zoom): AppKit places the IME candidate window from the handler's bounds_for_range, in layout units, so at a zoom
+    // other than 100 % it sits off by the zoom. GPUI's PlatformInputHandler keeps its handler private, so it can't be
+    // wrapped here without a fork; update_ime_position (below) is scaled.
     fn set_input_handler(&mut self, input_handler: PlatformInputHandler) { self.0.set_input_handler(input_handler) }
     fn take_input_handler(&mut self) -> Option<PlatformInputHandler> { self.0.take_input_handler() }
     fn set_text_input_configuration(&mut self, _configuration: TextInputConfiguration) { self.0.set_text_input_configuration(_configuration) }

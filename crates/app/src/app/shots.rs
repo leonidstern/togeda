@@ -968,7 +968,7 @@ fn name_script(f: &str) -> anyhow::Result<()> {
     let sc = read_script(&text)?;
     let spec = match path.parent().map(|d| d.join(&sc.spec)) { Some(p) if p.exists() => p.to_string_lossy().into_owned(), _ => sc.spec.clone() };
     let out = path.with_extension("shots");
-    let mut s = Shooter::open(&spec, sc.w, sc.h)?;
+    let mut s = Shooter::open_zoomed(&spec, sc.w, sc.h, "gpui", sc.zoom)?; // a script's `zoom:` holds here too
     s.quiet = true;
     let mut lines: Vec<String> = text.lines().map(String::from).collect();
     for (line, st) in &sc.steps {
