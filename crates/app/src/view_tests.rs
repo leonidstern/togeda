@@ -723,11 +723,11 @@ fn an_edit_checks_agent_messages_without_reading_the_history_again(cx: &mut Test
     assert_eq!(project::edit::agent_edits::traces_read(), read, "five edits read no run from the history again");
 }
 
-/// The agents' runs are read from the history once per version of the project, however many parts of the window ask
-/// (the plug-in panel, the Chat, what is held, the menus): that walk, several times an edit, was most of Split's
-/// 115 ms on o11 Spot (Leo 2026-12-05, speed pick 4).
+/// The agents' runs are read from the history once, however many parts of the window ask (the plug-in panel, the
+/// Chat, what is held, the menus), and again only when another peer's changes came in: that walk, several times an
+/// edit, was most of Split's 115 ms on o11 Spot (Leo 2026-12-05, speed pick 4).
 #[gpui::test]
-fn the_agents_runs_are_read_once_a_version(cx: &mut TestAppContext) {
+fn the_agents_runs_are_read_once_and_not_on_the_persons_edits(cx: &mut TestAppContext) {
     use project::edit::agent_edits::agent_runs_read;
     let dir = tempfile::tempdir().unwrap();
     let file = crate::fixture::make_project(dir.path(), "Once").unwrap().togeda;
@@ -739,7 +739,17 @@ fn the_agents_runs_are_read_once_a_version(cx: &mut TestAppContext) {
     doc.update(cx, |d, cx| { d.write("Add Scene", cx, |e| e.add_scene("", None, true)); });
     let n = agent_runs_read();
     read(cx);
-    assert_eq!(agent_runs_read(), n + 1, "an edit: read again once");
+    assert_eq!(agent_runs_read(), n, "the person's own edit adds no agent's run: not read again");
+    // An agent's run comes in: read again, and it's there.
+    let mut agent = crate::edit::EditDoc::open(&file, "agent").unwrap();
+    let t = agent.song().tracks[0].id.clone();
+    let _s = agent.ed.doc.subscribe_pre_commit(Box::new(|p| { p.modifier.set_message("Claude: mix Drums --volume -3"); true }));
+    agent.ed.set_track(&t, project::edit::TrackFields { volume_db: Some(-3.0), ..Default::default() });
+    agent.save().unwrap();
+    let n = agent_runs_read();
+    doc.update(cx, |d, cx| { d.bring_in(cx).unwrap(); });
+    assert_eq!(doc.update(cx, |d, _| d.edit.agent_edits().len()), 1, "the agent's run shows");
+    assert_eq!(agent_runs_read(), n + 1, "another peer's changes: read again, once");
 }
 
 /// The plug-in panel's Claude marks don't hold up a frame: the first asks get what was read before (nothing on open)

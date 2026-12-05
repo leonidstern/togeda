@@ -389,8 +389,9 @@ pub struct EditDoc {
     /// (doc, peer) pairs already written to the record.
     peers_done: std::cell::RefCell<HashSet<(String, loro::PeerID)>>,
     /// `agent_edits` as last read, and the history it was read from: reading it walks every change and the person's
-    /// peers file, 90 ms of each edit on o11 Spot (Leo 2026-12-05, speed pick 4: Split from the menu).
-    agent_kept: std::cell::RefCell<Option<(loro::Frontiers, Arc<Vec<project::edit::agent_edits::AgentEdit>>)>>,
+    /// peers file, 90 ms of each edit on o11 Spot (Leo 2026-12-05, speed pick 4: Split from the menu). The person's
+    /// own edits since add no agent's run, so only another peer's changes read it again.
+    agent_kept: std::cell::RefCell<Option<(loro::VersionVector, Arc<Vec<project::edit::agent_edits::AgentEdit>>)>>,
     /// Edits not yet in the hidden copy of unsaved edits (`unsaved_path`); the window writes it after every edit.
     pub dirty: bool,
     /// That write was handed to another thread (`save_job`) and the copy may not hold it yet.
@@ -603,10 +604,16 @@ impl EditDoc {
     }
     /// The agents' runs in the project (not this person's, earlier sessions on this computer included).
     pub fn agent_edits(&self) -> Vec<project::edit::agent_edits::AgentEdit> {
-        let f = self.ed.doc.oplog_frontiers();
-        if let Some((k, v)) = &*self.agent_kept.borrow() && *k == f { return (**v).clone(); }
+        let vv = self.ed.doc.oplog_vv();
+        let me = self.ed.doc.peer_id();
+        let only_mine = |k: &loro::VersionVector| vv.iter().all(|(p, c)| *p == me || k.get(p) == Some(c)) && k.iter().all(|(p, _)| *p == me || vv.contains_key(p));
+        let kept = self.agent_kept.borrow().as_ref().filter(|(k, _)| only_mine(k)).map(|(_, v)| v.clone());
+        if let Some(v) = kept {
+            if let Some((k, _)) = self.agent_kept.borrow_mut().as_mut() { *k = vv; }
+            return (*v).clone();
+        }
         let v = project::edit::agent_edits::agent_edits_for(&self.ed.doc, &self.own_peer_set());
-        *self.agent_kept.borrow_mut() = Some((f, Arc::new(v.clone())));
+        *self.agent_kept.borrow_mut() = Some((vv, Arc::new(v.clone())));
         v
     }
     /// The peers that are this person's in the song: this computer's recorded ones and the current session's.
