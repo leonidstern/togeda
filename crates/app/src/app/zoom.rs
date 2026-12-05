@@ -89,6 +89,8 @@ pub fn set_now(z: f32, cx: &mut App) {
 fn div_size(s: Size<Pixels>, z: f32) -> Size<Pixels> { size(s.width / z, s.height / z) }
 fn div_pt(p: Point<Pixels>, z: f32) -> Point<Pixels> { point(p.x / z, p.y / z) }
 fn mul_pt(p: Point<Pixels>, z: f32) -> Point<Pixels> { point(p.x * z, p.y * z) }
+/// Native bounds (screen points) in layout units: origin and size divided by the zoom.
+fn bounds_to_layout(b: Bounds<Pixels>, z: f32) -> Bounds<Pixels> { Bounds { origin: div_pt(b.origin, z), size: div_size(b.size, z) } }
 
 /// A pointer or drop position from the screen, in the zoomed window's points.
 fn zoom_input(e: PlatformInput, z: f32) -> PlatformInput {
@@ -244,7 +246,7 @@ impl PlatformWindow for ZoomWindow {
     fn is_maximized(&self) -> bool { self.0.is_maximized() }
     fn window_bounds(&self) -> WindowBounds { self.0.window_bounds() }
     // In layout units like content_size: the native points divided by the zoom.
-    fn visual_viewport_bounds(&self) -> Bounds<Pixels> { let (b, z) = (self.0.visual_viewport_bounds(), zoom()); Bounds { origin: div_pt(b.origin, z), size: div_size(b.size, z) } }
+    fn visual_viewport_bounds(&self) -> Bounds<Pixels> { bounds_to_layout(self.0.visual_viewport_bounds(), zoom()) }
     fn on_visual_viewport_changed(&self, _callback: Box<dyn FnMut()>) { self.0.on_visual_viewport_changed(_callback) }
     fn prepare_frame(&self) -> bool { self.0.prepare_frame() }
     fn appearance(&self) -> WindowAppearance { self.0.appearance() }
@@ -393,8 +395,8 @@ impl raw_window_handle::HasDisplayHandle for ZoomWindow {
 
 #[cfg(test)]
 mod tests {
-    use super::{STEPS, div_size, load, percent, saved, zoom, zoom_input};
-    use gpui::{Modifiers, MouseButton, MouseDownEvent, PlatformInput, ScrollDelta, ScrollEvent, point, px, size};
+    use super::{STEPS, bounds_to_layout, div_size, load, percent, saved, zoom, zoom_input};
+    use gpui::{Bounds, Modifiers, MouseButton, MouseDownEvent, PlatformInput, ScrollDelta, ScrollEvent, point, px, size};
 
     /// The setting is kept in this Mac's prefs (`uiZoom`) and read back, held to Live's range; a test run keeps its
     /// prefs in its own folder (editor_core::session::default_data_dir).
@@ -411,6 +413,14 @@ mod tests {
         }
         editor_core::prefs::set("uiZoom", 100u64.into());
         assert!(STEPS.contains(&100) && STEPS.windows(2).all(|w| w[1] - w[0] == 25));
+    }
+
+    /// The visual viewport is in layout units like the content size: the same at 100 %, divided by the zoom at 75 %.
+    #[test]
+    fn the_visual_viewport_comes_back_in_layout_units() {
+        let b = Bounds { origin: point(px(30.0), px(60.0)), size: size(px(900.0), px(600.0)) };  // ds-ok: platform points, not a design size
+        assert_eq!(bounds_to_layout(b, 1.0), b);
+        assert_eq!(bounds_to_layout(b, 0.75), Bounds { origin: point(px(40.0), px(80.0)), size: size(px(1200.0), px(800.0)) });  // ds-ok: platform points, not a design size
     }
 
     /// A press on the screen arrives at the zoomed window's point: the screen's position divided by the zoom.
