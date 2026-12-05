@@ -79,10 +79,13 @@ case "$cmd" in
     if [ -n "$hostile" ]; then "$BIN/mkproject" "$d/made" --hostile >/dev/null; else "$BIN/mkproject" "$d/made" --demo >/dev/null; fi
     cp -R "$d/made/Demo Song" "$d/"
     mkfifo "$d/in"; : > "$d/out"; : > "$d/log"; echo "$size" > "$d/size"
+    # Which project a saved script needs beside it (run.sh: a `# project: hostile` line gets the hostile one).
+    if [ -n "$hostile" ]; then echo hostile > "$d/project"; else echo demo > "$d/project"; fi
     # A fresh home: no settings or kept view from the Mac's own Togeda.
     mkdir -p "$d/home"
-    # The pid is shots' own (nohup execs it), not a subshell's, so stop and the checks find the editor itself.
-    (cd "$d" && { HOME="$d/home" nohup "$BIN/shots" --serve "$d/Demo Song" --size "$size" --out "$d/pics" < "$d/in" > "$d/out" 2>&1 & echo $! > "$d/pid"; })
+    # The pid is shots' own (nohup execs it), not a subshell's, so stop and the checks find the editor itself. The
+    # project is named from the folder ("Demo Song"), so a saved script opens the copy run.sh puts beside it.
+    (cd "$d" && { HOME="$d/home" nohup "$BIN/shots" --serve "Demo Song" --size "$size" --out "$d/pics" < "$d/in" > "$d/out" 2>&1 & echo $! > "$d/pid"; })
     # Something keeps the fifo open between steps.
     (nohup sleep 86400 > "$d/in" & echo $! > "$d/holder")
     for _ in $(seq 1 300); do grep -q '^ready' "$d/out" && break; sleep 0.1; done
@@ -112,6 +115,8 @@ case "$cmd" in
     last=$(tail -1 "$d/log" 2>/dev/null || true)
     if alive; then
       send "save:$f"
+      # The hostile project: run.sh gives the script that one (the editor's save names only the folder's Demo Song).
+      if [ "$(cat "$d/project" 2>/dev/null)" = hostile ]; then { echo "# project: hostile"; cat "$f"; } > "$f.tmp" && mv "$f.tmp" "$f"; fi
       # The editor keeps only steps that worked: the check that failed last goes on the end, so the script fails there.
       if [[ "$last" =~ ^(expect|same|changed): ]] && [[ "${last#*$'\t'}" == error* ]]; then
         printf '# failed here: %s\n%s\n' "${last#*$'\t'error: }" "${last%%$'\t'*}" >> "$f"
@@ -119,7 +124,8 @@ case "$cmd" in
       fi
     else
       # The editor stopped (a crash): the script comes from the log, every step that worked and the one it stopped on.
-      { echo "open: $d/Demo Song"; echo "size: $(cat "$d/size" 2>/dev/null || echo 1440x900)"
+      { [ "$(cat "$d/project" 2>/dev/null)" = hostile ] && echo "# project: hostile"
+        echo "open: Demo Song"; echo "size: $(cat "$d/size" 2>/dev/null || echo 1440x900)"
         awk -F'\t' '$2 == "ok" || $2 == "nothing changed" { print $1; next } $2 ~ /editor stopped/ { sub(/^error: the editor stopped: /, "", $2); sub(/ \(session.sh stop.*$/, "", $2); print "# the editor stopped here: " $2; print $1; exit }' "$d/log"
       } > "$f"
       echo "the editor stopped: wrote $f from the log, ending at the step it stopped on"
