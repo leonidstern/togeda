@@ -644,7 +644,8 @@ void Chain::processBlock(const BlockHeader& h, float* left, float* right, bool l
     const uint16_t touchedAtLetGo = letGoNow ? liveTouched_.exchange(0, std::memory_order_acq_rel) : 0;
     // A let-go still being sent: channels played on in the blocks since it was asked for. Their notes are new, so
     // they get their old notes' offs but no All Notes Off, which would cut the new ones too.
-    const uint16_t playedSince = !letGoNow && letGoPending_ ? liveTouched_.load(std::memory_order_acquire) : 0;
+    // Live blocks only: letGoPending_ is playLive's own, never read from process() (CodeRabbit on #730).
+    const uint16_t playedSince = monitor && !letGoNow && letGoPending_ ? liveTouched_.load(std::memory_order_acquire) : 0;
     {
         std::unique_lock<std::mutex> live(liveMutex_, std::try_to_lock);
         // Queued before a long gap with no blocks (stopped): expired, not played at once.
