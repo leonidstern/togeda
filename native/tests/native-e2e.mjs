@@ -1,7 +1,7 @@
 // The native engine (services/NativeEngine.h), phase 1: daw-bridge-headless with
 // a window origin, a songs folder and its silent real-time output. The window
 // puts a sine in the song's Audio Files, turns Native on, sends the
-// engine snapshot (ESN1, as web/src/arrange/snapshot.ts writes it) with its
+// engine snapshot (ESN1, as crates/snapshot writes it) with its
 // source table, plays: the playhead moves, the track's and Main's meters read
 // the sine's level, a source that isn't in the folder is reported missing
 // once, Stop stops. A browser can't turn it on. Phase 2: the track through

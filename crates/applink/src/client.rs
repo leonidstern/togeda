@@ -478,7 +478,7 @@ impl Client {
         .await
     }
 
-    /// The song hand-off: `bytes` is an ESN1 snapshot (web/src/arrange/snapshot.ts; the Rust side that writes
+    /// The song hand-off: `bytes` is an ESN1 snapshot (crates/snapshot; the Rust side that writes
     /// them comes later), `sources` maps its engine source ids to a file's SHA-256 (or a warp render's key),
     /// `links` which track's plug-in chain each engine link is, `renders` how warped clips' renders are made.
     /// The app answers only with an `error` when it can't take it (it arrives on [`Client::events`]).

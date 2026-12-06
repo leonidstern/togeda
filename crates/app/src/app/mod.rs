@@ -80,7 +80,7 @@ use crate::mixer::{self, Mix, MixEvent, playback};
 use crate::session::{self, Live, Opened};
 use crate::roll::{self, RollView};
 use crate::session_view::SessionView;
-use project::{Peaks, Project};
+use project::Project;
 use std::{
     cell::{Cell, RefCell},
     collections::{HashMap, HashSet},
@@ -111,7 +111,7 @@ pub struct Data {
     /// Shared, so laying the rows out again (a track height, take lanes) never copies the clips.
     pub project: Arc<Project>,
     /// Waveform summaries by file hash; the app's answers arrive after the window is up.
-    pub peaks: Arc<Mutex<HashMap<String, Peaks>>>,
+    pub peaks: crate::PeakStore,
     /// Samples read for a deep zoom (past the finest peak), by file hash and chunk.
     pub samples: Arc<Mutex<crate::samples::Samples>>,
     /// Where a clip's audio starts inside its file, in beats (the full reader's `span.o`).

@@ -38,7 +38,7 @@ using nlohmann::json;
 namespace bridge {
 
 namespace {
-// AUSampler: a Togeda drum kit plays through it (web/src/arrange/sampler.ts, Bridge::localKit).
+// AUSampler: a Togeda drum kit plays through it (web/src/arrange/sampler.ts (deleted with the web editor), Bridge::localKit).
 constexpr const char* kKitPlugin = "AU:aumu:samp:appl";
 
 const char* kVersion = DAW_BRIDGE_VERSION;
@@ -292,7 +292,7 @@ int indexField(const json& j, const char* key) {
 }
 
 // Warped clips' renders a page names ({renders: [{key, blob, map, mode, transpose, formants}]},
-// web/src/arrange/warp.ts RenderSpec): made in the app from the song's files with the same code.
+// crates/snapshot/src/warp.rs RenderSpec): made in the app from the song's files with the same code.
 std::map<std::string, NativeEngine::Render> warpRenders(const json& msg) {
     std::map<std::string, NativeEngine::Render> renders;
     if (msg.contains("renders") && msg["renders"].is_array())
@@ -1237,7 +1237,7 @@ void Bridge::handle(const SessionPtr& sp, const json& msg) {
     }
     // New settings for the plug-in that plays (Load Preset, Compare, Undo, preset surfing; Leo 2026-11-29, live
     // edits): the same plug-in takes them, no new copy and no gap. Also the sound map's kept chains (a new Omnisphere
-    // patch between prints, web/scripts/headless/printChain.mjs), which wait for "stateSet" and its latency.
+    // patch between prints, web/scripts/headless/printChain.mjs (deleted with the web editor)), which wait for "stateSet" and its latency.
     if (t == "setState") {
         std::vector<uint8_t> data;
         if (msg.contains("data") && msg["data"].is_string()) {
@@ -1610,7 +1610,7 @@ bool Bridge::handleNative(const SessionPtr& sp, const std::string& t, const json
     if (t == "nativeSong") {
         std::vector<uint8_t> bytes;
         if (!base64Decode(str(msg, "snap", 64u << 20), bytes)) return fail("native", "The project didn't arrive whole.");
-        // Warped clips' renders: made in the app from the song's files (web/src/arrange/warp.ts RenderSpec).
+        // Warped clips' renders: made in the app from the song's files (crates/snapshot/src/warp.rs RenderSpec).
         const std::map<std::string, NativeEngine::Render> renders = warpRenders(msg);
         std::vector<std::pair<int, std::string>> sources;
         if (msg.contains("sources") && msg["sources"].is_array())
@@ -2231,16 +2231,7 @@ bool Bridge::handleSongs(const SessionPtr& sp, const std::string& t, const json&
 namespace {
 // One piece of an offered file.
 bool readOpenedChunk(const fs::path& file, uint64_t offset, std::vector<uint8_t>& out, uint64_t& size) {
-    std::error_code ec;
-    if (!fs::is_regular_file(file, ec)) return false;
-    size = fs::file_size(file, ec);
-    if (ec || size > kMaxSongFile || offset > size) return false;
-    std::ifstream f(file, std::ios::binary);
-    if (!f) return false;
-    f.seekg(std::streamoff(offset));
-    out.resize(size_t(std::min<uint64_t>(kSongChunk, size - offset)));
-    f.read(reinterpret_cast<char*>(out.data()), std::streamsize(out.size()));
-    return f.gcount() == std::streamsize(out.size());
+    return readFileChunk(file, offset, kSongChunk, kMaxSongFile, out, size);
 }
 // A file the song's own Audio Files folder holds (directlyIn, above).
 bool inAudioFiles(const fs::path& dir, const fs::path& file) { return directlyIn(dir, file); }
@@ -2435,7 +2426,7 @@ std::string freeName(const fs::path& dir, const std::string& name, const std::se
     return out;
 }
 double finite(double v, double def) { return std::isfinite(v) ? v : def; }
-// A placed cut list's stretches, as web/src/arrange/cutList.ts segments: cut at every shot's start (on whole frames)
+// A placed cut list's stretches, as crates/cli/src/cut_list.rs segments: cut at every shot's start (on whole frames)
 // and at the end; each keyed by what it draws (its shots, the layers over it, the music under those that follow it),
 // so an export after a small edit renders only the stretches it changed. The files' sizes and times are added later.
 json cutSegments(const json& plan) {

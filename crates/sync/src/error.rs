@@ -22,7 +22,7 @@ pub enum Error {
 
 impl Error {
     /// A 5xx, or no answer: worth another try later. 401, 408, 409 and 429
-    /// are "later" too, as the page's outbox treats them (web/src/outbox.ts).
+    /// are "later" too, as the page's outbox treats them (crates/sync/src/outbox.rs).
     pub fn is_later(&self) -> bool {
         match self {
             Error::Network(_) | Error::Closed => true,

@@ -361,7 +361,7 @@ fn a_rack_copies_with_its_plug_ins_and_a_new_id() {
     assert_eq!(track(&ed, VOX).fx.len(), 7);
 }
 
-// ---------- merges (web/scripts/fx-merge-test.mjs) ----------
+// ---------- merges (web/scripts/fx-merge-test.mjs (deleted with the web editor)) ----------
 
 fn sync(a: &mut Editor, b: &mut Editor) {
     a.import(&b.export_snapshot()).unwrap();

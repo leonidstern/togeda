@@ -5,7 +5,7 @@
 //! - `app-state.json` (native/services/AppState.h, web/src/appState.ts): the page's old localStorage keys and values,
 //!   one JSON object of strings. Per-person settings, the projects on this Mac, pins, the key set, collections, fade
 //!   presets, MIDI mappings, each project's view.
-//! - `Kept/<key>.json` (KeptStore.h, web/src/kept.ts): presets and their bodies, plug-in settings (`fx:<hash>`,
+//! - `Kept/<key>.json` (KeptStore.h, web/src/kept.ts (deleted with the web editor)): presets and their bodies, plug-in settings (`fx:<hash>`,
 //!   `state:<hash>`), voice notes waiting to upload, the outbox.
 //! - `Docs/<project>/` and `Docs/<project>-comments/` (DocStore.h, docs/dev/doc-store.md): each project's working copy,
 //!   a Loro snapshot and the updates after it, with edits the folder's .togeda may not have yet.

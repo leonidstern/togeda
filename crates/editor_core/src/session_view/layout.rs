@@ -1,4 +1,4 @@
-//! Where everything in the Session View sits (sizes from web/src/arrange/ui/Session.tsx): tracks are columns, scenes
+//! Where everything in the Session View sits (sizes from web/src/arrange/ui/Session.tsx (deleted with the web editor)): tracks are columns, scenes
 //! rows; the returns and the Main column (scene names over Main's strip) keep to the right edge as in Live, the track
 //! columns scroll under them; the column heads stick to the top and the mixer to the bottom. Each column has its own
 //! width (dragged at its edge, kept per person), its slots and strip follow it, and the strips touch. One list of

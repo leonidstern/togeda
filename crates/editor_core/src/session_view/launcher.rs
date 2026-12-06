@@ -264,7 +264,7 @@ mod tests {
         assert_eq!(l.cuts().get("t"), Some(&Over { from: 0.0, to: f64::INFINITY }));
     }
 
-    // The rest of web/scripts/launcher-test.mjs, one for one.
+    // The rest of web/scripts/launcher-test.mjs (deleted with the web editor), one for one.
     fn clip(id: &str, o: f64, n: f64, len: f64) -> LaunchClip { LaunchClip::plain(id, Some(&id.repeat(64)[..64]), o, n, len, true) }
     fn ends(ps: &[Piece]) -> f64 { ps.iter().map(|p| p.start + p.length).fold(f64::MIN, f64::max) }
 

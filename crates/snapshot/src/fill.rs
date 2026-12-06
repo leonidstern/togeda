@@ -1,4 +1,4 @@
-//! `Engine.fill` (web/src/arrange/engine.ts) in Rust: the snapshot of the project as the engine hears it, the
+//! `Engine.fill` (web/src/arrange/engine.ts (deleted with the web editor)) in Rust: the snapshot of the project as the engine hears it, the
 //! clips, warped ones as their renders (warp.rs), takes playing through their comp (`SnapshotInput::comps`). Launched
 //! launched warped Session clips play their renders too. Where a line says "as the TypeScript", the order of operations is kept so the floats match.
 
@@ -11,11 +11,7 @@ use std::collections::HashMap;
 
 const DEFAULT_FADE_FRAMES: f64 = 192.0; // 4 ms at 48 kHz (PUX-69)
 
-pub fn db_to_gain(db: f64) -> f64 { if db <= -60.0 { 0.0 } else { 10f64.powf(db / 20.0) } }
-/// A fader position for a dB value (values.ts `dbToPos`).
-pub fn db_to_pos(db: f64) -> f64 {
-    if db <= -60.0 { 0.0 } else if db >= 0.0 { 0.8 + (db.min(6.0) / 6.0) * 0.2 } else { 0.8 * (1.0 + db / 60.0) }
-}
+pub use togeda_project::fader::{db_to_gain, db_to_pos};
 
 pub use togeda_project::music::roll;
 

@@ -116,7 +116,7 @@ private:
 };
 
 // Printed plug-ins (the shell runs each plug-in chain through Togeda Bridge
-// first, web/src/arrange/prints.ts): per track a window of its chain's
+// first, web/src/arrange/prints.ts (deleted with the web editor)): per track a window of its chain's
 // output, planar (left, then right, `frames` each), covering timeline frames
 // [at, at + frames). A printed track plays it instead of its clips and its
 // input (Player::process ext); `master` is Main's plug-ins' output, played

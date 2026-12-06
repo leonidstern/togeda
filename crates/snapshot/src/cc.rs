@@ -1,4 +1,4 @@
-//! Controller lanes on MIDI clips (web/src/arrange/ccLanes.ts): a clip keeps one key per lane, `cc:<lane>` =
+//! Controller lanes on MIDI clips (web/src/arrange/ccLanes.ts (deleted with the web editor)): a clip keeps one key per lane, `cc:<lane>` =
 //! points [source tick, 0..1] sorted by tick, straight lines between points, flat before the first and after the
 //! last. Lanes: "pb" pitch bend (0.5 is the middle), "at" channel pressure, "0".."119" control changes. They play
 //! only through the track's instrument: each lane becomes controller changes where its 7-bit (14-bit for pitch

@@ -1,4 +1,4 @@
-//! The project loader's numbers (web/src/arrange/openWait.ts and ui/loaderMotion.ts): how many of the project's
+//! The project loader's numbers (web/src/arrange/openWait.ts (deleted with the web editor) and ui/loaderMotion.ts): how many of the project's
 //! plug-ins have loaded, the second line's words, when the wait is over, and the Slab's four motions.
 //! The Slab's box is 20 x 12 units (x 0..20, y 4..16 as in slabMotion.js); a motion says, for a column x, from which
 //! y down the Slab is lit.

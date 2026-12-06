@@ -51,7 +51,7 @@ impl AppLink {
     }
 }
 
-/// HMAC-SHA256 of `text` keyed with the token's bytes, as hex (web/src/arrange/bridge/client.ts `hmac`).
+/// HMAC-SHA256 of `text` keyed with the token's bytes, as hex (crates/applink/src/client.rs `hmac`).
 pub fn hmac_hex(token_hex: &str, text: &str) -> Result<String> {
     let key = hex::decode(token_hex).map_err(|_| Error::Other("the pairing token isn't hex".into()))?;
     let mut mac = <Hmac<Sha256> as Mac>::new_from_slice(&key).map_err(|e| Error::Other(e.to_string()))?;

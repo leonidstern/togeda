@@ -113,7 +113,7 @@ mod tests {
         assert_eq!(tc_to_frames("x", r25), None);
     }
 
-    // The rest of web/scripts/timecode-test.mjs.
+    // The rest of web/scripts/timecode-test.mjs (deleted with the web editor).
     fn rate(id: &str) -> Rate { RATES.iter().find(|x| x.0 == id).unwrap().2 }
 
     #[test]

@@ -106,7 +106,7 @@ fn put(o: &mut Open, tid: &str, key: &str, d: &Device, values: Option<&[f64]>) -
 }
 /// The most a device's settings may be (base64), samples in: what the engine reads.
 const MAX_PROGRAM: usize = 16 * 1024 * 1024;
-fn sha256_hex(b: &[u8]) -> String { use sha2::Digest; sha2::Sha256::digest(b).iter().map(|x| format!("{x:02x}")).collect() }
+use togeda_project::audio::sha256_hex;
 
 /// Values for a new version: a knob with the same name and kind keeps its setting, as the slot has it now (a knob
 /// turned since the program was written), else as the program last saved it.
@@ -120,7 +120,7 @@ fn carried(old: &str, d: &Device, now: &std::collections::BTreeMap<String, f64>)
     }).collect()
 }
 
-fn dry() -> bool { crate::frames::DRY.load(std::sync::atomic::Ordering::Relaxed) }
+use crate::frames::dry;
 
 fn device_op(o: &mut Open, a: &Args) -> Result<Out> {
     let tname = a.pos.first().cloned().unwrap_or_default();

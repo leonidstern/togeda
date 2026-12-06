@@ -1,4 +1,4 @@
-//! The project tab row above the toolbar (web/src/tabBar.ts, Figma's file tabs): one tab per open project, the Mac's
+//! The project tab row above the toolbar (web/src/tabBar.ts (deleted with the web editor), Figma's file tabs): one tab per open project, the Mac's
 //! window buttons at its left, full names that wrap to two lines (a tab is never narrower than its name in two lines),
 //! × always shown, + opens a new project. A tab that sleeps (plug-ins unloaded) says "Asleep", the playing one has a
 //! green ▶. A right-click opens the tab's menu, a middle click closes it. Drawn as the old app's #tabbar: 32 px, square tabs between black lines, the front one in the toolbar's grey. The root view keeps

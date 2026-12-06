@@ -9,10 +9,11 @@
 use crate::kit::{sheet, theme, Checkbox, FieldEvent, Push, Select, TextField, Tone};
 use crate::panels::audio::LiveOf;
 use crate::panels::Doc;
+use super::share::{copy_marked, danger, grey, project_of, run_linked};
 use editor_core::review::{self, Link, SendOpts};
 use editor_core::share::{self, PutError, Site, Standing};
 use editor_core::versions as logic;
-use gpui::{App, ClipboardItem, Context, Entity, EventEmitter, FocusHandle, FontWeight, SharedString, Subscription, Window, div, prelude::*, px};
+use gpui::{App, Context, Entity, EventEmitter, FocusHandle, FontWeight, SharedString, Subscription, Window, div, prelude::*, px};
 use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -61,8 +62,6 @@ impl EventEmitter<ReviewEvent> for ReviewSheet {}
 
 const DAYS: [(&str, &str); 4] = [("7", "7 days"), ("14", "14 days"), ("30", "30 days"), ("90", "90 days")];
 
-fn grey(s: impl Into<SharedString>) -> gpui::Div { div().text_size(px(theme::T_XS)).text_color(theme::c(theme::FG_2)).child(s.into()) }
-fn danger(s: impl Into<SharedString>) -> gpui::Div { div().text_size(px(theme::T_XS)).text_color(theme::c(theme::DANGER)).child(s.into()) }
 
 impl ReviewSheet {
     pub fn new(doc: Entity<Doc>, live: LiveOf, cx: &mut Context<Self>) -> Self {
@@ -115,20 +114,13 @@ impl ReviewSheet {
     }
 
     fn run<T: Send + 'static, F: std::future::Future<Output = T> + Send + 'static>(&mut self, cx: &mut Context<Self>, work: impl FnOnce(applink::Client, Site) -> F, then: impl FnOnce(&mut Self, T, &mut Context<Self>) + 'static) {
-        let Some(live) = (self.live)(cx) else {
+        if !run_linked(&self.live, &self.site, cx, work, then) {
             self.stage = Stage::Problem(super::audio::needs_engine("Sending for review"));
-            return cx.notify();
-        };
-        let job = live.handle.spawn(work(live.client.clone(), self.site.clone()));
-        cx.spawn(async move |this, cx| {
-            if let Ok(v) = job.await { let _ = this.update(cx, |s, cx| { then(s, v, cx); cx.notify(); }); }
-        }).detach();
+            cx.notify();
+        }
     }
 
-    fn project(&self, cx: &App) -> String {
-        let d = self.doc.read(cx);
-        d.edit.project_id().map(String::from).or_else(|| (self.live)(cx).map(|l| l.project.clone())).unwrap_or_default()
-    }
+    fn project(&self, cx: &App) -> String { project_of(&self.doc, &self.live, cx) }
 
     /// Where the project stands: signed out, only here, or online.
     fn load(&mut self, cx: &mut Context<Self>) {
@@ -261,15 +253,7 @@ impl ReviewSheet {
         cx.notify();
     }
 
-    fn copy(&mut self, i: usize, text: String, cx: &mut Context<Self>) {
-        cx.write_to_clipboard(ClipboardItem::new_string(text));
-        self.copied = Some(i);
-        cx.notify();
-        cx.spawn(async move |this, cx| {
-            cx.background_executor().timer(Duration::from_millis(1500)).await;
-            let _ = this.update(cx, |s, cx| { s.copied = None; cx.notify(); });
-        }).detach();
-    }
+    fn copy(&mut self, i: usize, text: String, cx: &mut Context<Self>) { copy_marked(self, cx, text, |s| &mut s.copied, i); }
 
     fn form(&self, error: &Option<String>, cx: &mut Context<Self>) -> gpui::Div {
         let view = cx.entity().downgrade();

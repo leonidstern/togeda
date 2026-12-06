@@ -1,5 +1,5 @@
 // The engine snapshot as bytes (ENG-123): the whole song as the player hears
-// it, written by the page in one pass (web/src/arrange/snapshot.ts) and read
+// it, written by the page in one pass (crates/snapshot) and read
 // here into a Snapshot with one call, instead of a call per track, clip and
 // lane. The same bytes can feed another engine (Togeda Bridge) or a renderer.
 //

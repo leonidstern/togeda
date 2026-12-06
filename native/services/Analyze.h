@@ -4,11 +4,11 @@
 // natively and on every core, without the page holding the whole file:
 //
 //   beats   Auto-Warp's beat grid (findBeats, 4 to a bar): frames, tempo,
-//           which beat starts bar 1, how sure (web/src/arrange/warp.ts BeatGrid)
+//           which beat starts bar 1, how sure (crates/snapshot/src/warp.rs BeatGrid)
 //   hits    transients and soft hits (findHits): Separate at Transients,
 //           Quantize Audio, warp marker snaps
 //   levels  the loudest sample of every 128 frames, of one channel or all
-//           (web/src/arrange/strip.ts levels): Strip Silence
+//           (crates/project/src/edit/strip.rs levels): Strip Silence
 //
 // All at 48 kHz, as the page decodes. `togeda loop`'s own ranking stays in
 // loops.ts.

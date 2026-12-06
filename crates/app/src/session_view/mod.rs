@@ -1,4 +1,4 @@
-//! Session View in GPUI (web/src/arrange/ui/Session.tsx; design https://claude.ai/artifact/XGbvbL9JeMq6gDUoKy3YJA,
+//! Session View in GPUI (web/src/arrange/ui/Session.tsx (deleted with the web editor); design https://claude.ai/artifact/XGbvbL9JeMq6gDUoKy3YJA,
 //! Leo 2026-10-27): tracks are columns, scenes rows, a Live-style mixer under each column that folds into compact boxes
 //! when the mixer is short, scene names and Main's strip in the Main column at the right edge. Session View is the
 //! mixer (Leo 2026-10-27: no separate Mixer panel).
@@ -27,7 +27,7 @@ use project::Song;
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::rc::Rc;
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 use std::time::Instant;
 
 /// What a held mouse button is doing.
@@ -121,7 +121,7 @@ pub struct SessionView {
     /// The name field got the keyboard once (a click elsewhere in it must not take it back).
     typed: bool,
     /// Waveform summaries by sound hash, shared with the timeline (filled once the app hands the sounds over).
-    peaks: Arc<Mutex<HashMap<String, project::Peaks>>>,
+    peaks: crate::PeakStore,
 }
 
 /// Columns a Session clip's waveform is drawn from (stretched to the slot's width).
@@ -190,7 +190,7 @@ impl SessionView {
     /// The focused slot and the selected Session clips (the glance's words).
     pub fn here(&self) -> (Option<(String, String)>, Vec<String>) { (self.slot.clone(), self.sel.clone()) }
     /// The timeline's peaks, so audio clips show their waveforms.
-    pub fn set_peaks(&mut self, peaks: Arc<Mutex<HashMap<String, project::Peaks>>>) { self.peaks = peaks; }
+    pub fn set_peaks(&mut self, peaks: crate::PeakStore) { self.peaks = peaks; }
     /// The running plug-ins (the app's `Timeline::live`), so a MIDI strip's instrument opens its window.
     pub fn set_live(&mut self, live: crate::panels::audio::LiveOf) { self.live = Some(live); }
     /// A column's width (`key`: track id, or "main").

@@ -1,7 +1,7 @@
 // The code picture's runtime for the native app (picture_mount.rs open_code); it was web/public/picture-frame.js until
 // the web editor went (2026-12-02).
 // The picture track's code frame (Leo 2026-11-29, "what about svg animation
-// and code", recs 14-17 of the picture pins page; web/src/arrange/codePicture.ts
+// and code", recs 14-17 of the picture pins page; crates/editor_core/src/code_picture.rs
 // makes the frame). An animated SVG or an HTML page with CSS and JavaScript
 // plays as the picture, and Togeda holds its clock: every animation on the page
 // is paused and set to the playhead's time, so it is frame exact, scrubs and

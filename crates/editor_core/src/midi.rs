@@ -1,4 +1,4 @@
-//! MIDI from controllers (web/src/arrange/midiRecord.ts; Leo 2026-11-28, pick 1): what a controller plays reaches
+//! MIDI from controllers (web/src/arrange/midiRecord.ts (deleted with the web editor); Leo 2026-11-28, pick 1): what a controller plays reaches
 //! the editor through the Togeda app (`midi`, with how long ago each message came in). It is kept for Capture MIDI
 //! (Live's Cmd+Shift+C: the last phrase of the last 10 minutes becomes a MIDI clip without Record) and, while a
 //! take records, for the take. Nothing here draws or talks to the app: ring, phrase finding, turning messages into

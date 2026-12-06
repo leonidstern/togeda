@@ -28,7 +28,7 @@ pub(super) fn fetch_samples(l: &Arc<Live>, data: &Data, want: Vec<(String, u64)>
 /// `closed`: the groups folded on this screen (their members take no room; their clips show on the group's row).
 /// `mine`: the tracks this person hid in the browser's Tracks list (they and their members take no room).
 #[allow(clippy::too_many_arguments)]
-pub(super) fn data_of(project: impl Into<Arc<Project>>, offsets: impl Into<Arc<HashMap<String, f64>>>, synth: bool, peaks: Arc<Mutex<HashMap<String, Peaks>>>, takes: &HashSet<String>, closed: &HashSet<String>, mine: &std::collections::BTreeSet<String>, autos: &[usize], fx: &HashMap<String, usize>) -> Data {
+pub(super) fn data_of(project: impl Into<Arc<Project>>, offsets: impl Into<Arc<HashMap<String, f64>>>, synth: bool, peaks: crate::PeakStore, takes: &HashSet<String>, closed: &HashSet<String>, mine: &std::collections::BTreeSet<String>, autos: &[usize], fx: &HashMap<String, usize>) -> Data {
     let project: Arc<Project> = project.into();
     let max_len = project
         .tracks

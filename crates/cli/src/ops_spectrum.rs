@@ -1,4 +1,4 @@
-//! `spectrum` (web/scripts/headless/togeda.ts spectrumCmd): a mix's or a file's 1/3-octave spectrum, as the ear hears it,
+//! `spectrum` (crates/cli spectrumCmd): a mix's or a file's 1/3-octave spectrum, as the ear hears it,
 //! next to a taste profile's. The project's own mix needs a bounce (readbounce.rs); `--file <wav>` does not.
 use crate::util::{r1};
 use crate::args::Args;

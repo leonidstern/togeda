@@ -17,7 +17,7 @@ namespace daw {
 
 class WarpStreams;
 
-// Streaming from disk (web/src/arrange/streamer.ts): a long file's samples
+// Streaming from disk (web/src/arrange/streamer.ts (deleted with the web editor)): a long file's samples
 // come in pages of kPageFrames frames, `channels` interleaved, in one page
 // cache (slots of kPageFrames * kPageChannels floats). A worker fills a slot
 // and then publishes it in the file's page table as slot + 1; 0 is "not here".
@@ -68,7 +68,7 @@ struct AutoLane {
     float valueAt(int64_t f) const;
 };
 
-// The fader law (web/src/arrange/values.ts): 0 dB at 0.8, +6 dB at 1, -60 dB
+// The fader law (web/src/arrange/values.ts (deleted with the web editor)): 0 dB at 0.8, +6 dB at 1, -60 dB
 // at 0 and silence below 0.001.
 float faderGain(float pos);
 

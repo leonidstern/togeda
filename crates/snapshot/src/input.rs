@@ -1,5 +1,5 @@
 //! What the snapshot writer needs from a project: the values `Model` hands `Engine.fill`
-//! (web/src/arrange/engine.ts) as plain data. An adapter fills it from `togeda_project::Project`
+//! (web/src/arrange/engine.ts (deleted with the web editor)) as plain data. An adapter fills it from `togeda_project::Project`
 //! (`adapter.rs`) or from the TypeScript model's extractor (parity/extract.ts, as JSON).
 //!
 //! Positions are the model's own: clips' spans are in source frames and ticks (960 per beat), the way

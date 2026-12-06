@@ -248,7 +248,7 @@ fs::path SongFolders::audioFile(const std::string& project, const std::string& h
     return fs::is_regular_file(p, ec) ? p : fs::path();
 }
 
-// The song's file (web/src/arrange/songFile.ts): the song, its comments and its plug-in settings.
+// The song's file (web/src/arrange/songFile.ts (deleted with the web editor)): the song, its comments and its plug-in settings.
 std::string SongFolders::projectAt(const fs::path& dir) const {
     for (const auto& [project, s] : songs_) {
         std::error_code ec;  // the same folder, however it's spelled (links, /var and /private/var)

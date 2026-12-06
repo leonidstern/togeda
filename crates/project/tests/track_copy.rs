@@ -1,5 +1,5 @@
 //! Copies of tracks (Duplicate Track, Import Tracks, Save as New Project: copy_tracks_from; was
-//! web/scripts/track-copy-test.mjs) play their clips where the source plays them, also after Delete Time moved them
+//! web/scripts/track-copy-test.mjs (deleted with the web editor)) play their clips where the source plays them, also after Delete Time moved them
 //! (those moves live in dt:<id> counters keyed by the source clip's id).
 use togeda_project::edit::trackcopy::CopyOpts;
 use togeda_project::edit::{Editor, Env, NewClip};

@@ -1,4 +1,4 @@
-//! The lanes' pointer, keys and picker (web/src/arrange/autoEdit.ts down, move, up, dblclick). `Lanes` is one GPUI entity
+//! The lanes' pointer, keys and picker (web/src/arrange/autoEdit.ts (deleted with the web editor) down, move, up, dblclick). `Lanes` is one GPUI entity
 //! the timeline owns: the root hands it presses, moves, releases and keys in canvas coordinates and asks for a `Frame` to
 //! paint. Writes go through `ops::commit` to the shared `Doc`.
 //!

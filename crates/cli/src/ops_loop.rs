@@ -1,5 +1,5 @@
 #![allow(clippy::needless_range_loop, clippy::manual_range_contains, clippy::neg_cmp_op_on_partial_ord, clippy::too_many_arguments)]
-//! `loop`: a clean loop from a long recording (web/src/arrange/loops.ts through loopPlace.ts, togeda.ts `loopsIn`).
+//! `loop`: a clean loop from a long recording (crates/cli/src/loops.rs through loopPlace.ts, togeda.ts `loopsIn`).
 //! `loop <project> <#clip>` lists a clip's loops and `--pick` makes one; `loop <audio file>` lists a recording's
 //! loops (`--import <project> --pick <n>` brings it in first). `loop --in <folder> --save <folder>` saves a folder's best loops as WAVs.
 use crate::project::song;

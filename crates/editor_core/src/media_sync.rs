@@ -13,7 +13,8 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use sync::api::{BlobStatus, ClaimAnswer, FileClaim};
 
-fn hash_ok(h: &str) -> bool { h.len() == 64 && h.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b)) }
+/// A file hash as the project names them (SHA-256, 64 lowercase hex), so safe as a file name.
+pub(crate) fn hash_ok(h: &str) -> bool { h.len() == 64 && h.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b)) }
 
 /// The files the project plays (arrangement and Session View clips), once each.
 pub fn used_blobs(song: &Song) -> Vec<String> {

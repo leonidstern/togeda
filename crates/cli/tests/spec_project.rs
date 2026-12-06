@@ -4,9 +4,6 @@
 #[path = "spec_project_common/mod.rs"]
 mod common;
 use common::*;
-use serde_json::Value;
-
-fn names(v: &Value) -> Vec<String> { v.as_array().unwrap().iter().map(|x| x.as_str().unwrap().to_string()).collect() }
 
 // ---------------------------------------------------------------- Global: output, errors
 

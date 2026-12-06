@@ -1,4 +1,4 @@
-//! Where a lane sits and what a pointer is over (web/src/arrange/autoEdit.ts pointAt, onLine, yOf). The lane of a track is
+//! Where a lane sits and what a pointer is over (web/src/arrange/autoEdit.ts (deleted with the web editor) pointAt, onLine, yOf). The lane of a track is
 //! drawn over the track's own row; x and y here are relative to the arrangement's top-left corner (right of the headers,
 //! under the ruler), as `edit::hit` takes them. Pure: no window.
 use super::values::{to_frac, value_at};

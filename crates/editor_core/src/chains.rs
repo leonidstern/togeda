@@ -1,4 +1,4 @@
-//! Which tracks' plug-in chains run in the app, and through which engine link (web/src/arrange/bridge/client.ts
+//! Which tracks' plug-in chains run in the app, and through which engine link (crates/applink/src/client.rs
 //! `sync` and `syncLinks`). Main first, then returns, then tracks, so with more plug-in tracks than links the last
 //! tracks play dry, never the whole mix. A chain goes to the app again only when its plug-ins, order or bypass
 //! changed; a link plays through its chain once the app runs at least one of its plug-ins (a stopped one counts: it

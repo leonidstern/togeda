@@ -249,7 +249,7 @@ Inside the ported commands:
 
 ## The guard (runs asked from a comment)
 
-`src/guard.rs` is `web/scripts/headless/guard.ts`: with TOGEDA_GUARD (the asked project's folder) and TOGEDA_ASK (the
+`src/guard.rs` (was `web/scripts/headless/guard.ts`): with TOGEDA_GUARD (the asked project's folder) and TOGEDA_ASK (the
 person's words) set, every command of the run (also each line of `batch`, and a run a serve takes over: the launcher hands
 both settings on) keeps to that project. It writes only inside the folder or a project whose `togeda://project/<id>` link is
 in the ask (checked on every save, `project::save`), reads only the project, the projects folder, the sound Places, ~/Music,

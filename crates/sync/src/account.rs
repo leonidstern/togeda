@@ -1,4 +1,4 @@
-//! The sign-in account's own settings, kept in Supabase's `user_metadata` (the page: web/src/arrange/keySet.ts):
+//! The sign-in account's own settings, kept in Supabase's `user_metadata` (the page: web/src/arrange/keySet.ts (deleted with the web editor)):
 //! the key set a person picked follows them as `togedaKeys`.
 
 use std::time::Duration;

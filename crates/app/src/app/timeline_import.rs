@@ -380,7 +380,7 @@ impl Timeline {
 /// decoders read (M4A, AAC, ALAC, CAF) comes in as the app's 24-bit FLAC of it, kept as "<name>.flac" (web
 /// media/index.ts importFiles). Reading, parsing and keeping run on `bg`, off the window's thread, and the bytes are
 /// held once. Each failure is "<file>: <why>".
-pub(super) async fn ingest(paths: &[PathBuf], folder: &std::path::Path, rate: f64, live: Option<Arc<Live>>, peaks: Arc<Mutex<HashMap<String, Peaks>>>, bg: &gpui::BackgroundExecutor) -> (Vec<imp::Sound>, Vec<String>) {
+pub(super) async fn ingest(paths: &[PathBuf], folder: &std::path::Path, rate: f64, live: Option<Arc<Live>>, peaks: crate::PeakStore, bg: &gpui::BackgroundExecutor) -> (Vec<imp::Sound>, Vec<String>) {
     let (mut sounds, mut fails) = (vec![], vec![]);
     for p in paths {
         let got: anyhow::Result<imp::Sound> = async {

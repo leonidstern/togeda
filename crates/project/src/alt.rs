@@ -1,4 +1,4 @@
-//! Alternatives and look-alikes (web/scripts/headless/alternatives.ts, web/src/arrange/lookAlikes.ts): a variant of a
+//! Alternatives and look-alikes (web/scripts/headless/alternatives.ts (deleted with the web editor), web/src/arrange/lookAlikes.ts (deleted with the web editor)): a variant of a
 //! project lives inside its folder, `<Project>/Alternatives/<Name>/<Name>.togeda` with a `.togeda-alt.json` note and its
 //! own Backups, sharing the project's Audio Files, Bounced Files and Picture (the app's layout, SongFolders.h).
 use crate::file::{read_parts, write_parts, Parts};
@@ -164,8 +164,9 @@ pub fn to_trash(path: &Path) -> Result<PathBuf> {
     fs::create_dir_all(&bin)?;
     move_into(&bin, path, &free_path)
 }
-/// Whether this process is a cargo test binary (`<crate>-<16 hex digits>`), as editor_core's `session::is_test_binary`.
-fn is_test_binary() -> bool {
+/// Whether this process is a cargo test binary: its file is named `<crate>-<16 hex digits>` (cargo's hash, in
+/// `deps/` or the build folder's `out/`); the app, the CLI and the shots tools never are.
+pub fn is_test_binary() -> bool {
     let Some(name) = std::env::current_exe().ok().and_then(|e| e.file_name().map(|n| n.to_string_lossy().into_owned())) else { return false };
     name.rsplit_once('-').is_some_and(|(_, h)| h.len() == 16 && h.bytes().all(|b| b.is_ascii_hexdigit()))
 }
@@ -416,7 +417,9 @@ pub fn look_alikes(list: &[Item]) -> Vec<Family> {
 
 #[cfg(test)]
 mod fold_tests {
+    #[cfg(not(target_os = "macos"))]
     use super::*;
+    #[cfg(not(target_os = "macos"))]
     use crate::file::{write_parts, Parts};
 
     /// A folded project's backups read their plug-in settings from the Main's store afterwards.

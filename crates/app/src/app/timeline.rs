@@ -752,21 +752,6 @@ impl Timeline {
         if rec != Some(lanes::record::AutoMode::Latch) { self.mix.update(cx, |m, cx| m.set_live(&key, None, cx)); } // Latch holds it until Stop
         mixer::flush_auto(&self.mix, &doc, cx);
     }
-    /// The volume or pan box under canvas (x, y): its track (Main's `MAIN_ID`) and whether it is the pan.
-    pub(super) fn box_at(&self, x: f32, y: f32, cx: &App) -> Option<(String, bool)> {
-        if x >= HEADER_W || y < self.view.top() { return None; }
-        use crate::header::{on, PAN, VOL, BOXES_MIN_H};
-        if self.in_main(y) {
-            let dy = y - (self.main_top() + self.view.top());
-            return on(VOL, x, dy).then(|| (mixer::MAIN_ID.to_string(), false));
-        }
-        let row = self.track_row(y)?;
-        let (dy, h) = (y - self.row_top(row), self.data.rows.track_h_of(row));
-        if h < BOXES_MIN_H { return None; }
-        let id = self.data.project.tracks[row].id.clone();
-        if on(VOL, x, dy) { return Some((id, false)); }
-        (on(PAN, x, dy) && !self.head_of(&id, cx).vca).then_some((id, true))
-    }
     pub(super) fn live(&self) -> Option<Arc<Live>> {
         self.shared.live.lock().unwrap().clone()
     }

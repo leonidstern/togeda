@@ -72,7 +72,7 @@ fn a_long_track_name_stays_on_one_line_and_moves_nothing(cx: &mut TestAppContext
     let (t, _doc, cx, _dir) = open(cx);
     let (id, x, y) = first_head(&t, cx);
     let painted = |t: &Entity<Timeline>, cx: &mut VisualTestContext| t.read_with(cx, |t, _| t.data.painted.lock().unwrap().get(&id).cloned()).expect("the header was painted");
-    let mut rename = |to: &str, cx: &mut VisualTestContext| {
+    let rename = |to: &str, cx: &mut VisualTestContext| {
         let name_x = painted(&t, cx).name.0;
         dbl(cx, x + name_x + 4.0, y + 10.0);
         cx.simulate_keystrokes("cmd-a");

@@ -17,7 +17,7 @@
 use super::state::{Doc, Library, ProjectEntry};
 use crate::kit::{theme, FieldEvent, GroupRow, ListRow, Push, TextField};
 use gpui::{
-    App, Context, Entity, FontWeight, Subscription, Window, div, prelude::*, px,
+    App, Context, Entity, Subscription, Window, div, prelude::*, px,
 };
 use editor_core::plugin_filters::{self as pf, Filters, Which};
 use editor_core::surf::{Item as Sound, Src};

@@ -43,8 +43,7 @@ pub fn lead(picked: &[Note]) -> Option<&Note> {
     picked.iter().min_by(|a, b| a.t.total_cmp(&b.t).then(b.p.cmp(&a.p)))
 }
 
-const NAMES: [&str; 12] = ["C", "C♯", "D", "D♯", "E", "F", "F♯", "G", "G♯", "A", "A♯", "B"];
-fn note_name(p: i64) -> String { format!("{}{}", NAMES[p.rem_euclid(12) as usize], p.div_euclid(12) - 2) }
+use super::layout::note_name;
 
 /// A pitch typed as a number or a name (C3 = 60, C#3, Db3).
 pub fn parse_pitch(s: &str) -> Option<i64> {

@@ -229,7 +229,8 @@ fn read_ml(c: &V) -> Option<(f64, f64)> {
     (a >= 0.0 && b > 0.0).then_some((a, b))
 }
 
-fn is_cc_lane(id: &str) -> bool {
+/// A controller lane's id: "pb" (pitch bend), "at" (pressure) or a CC number 0-119 (model.ts isCcLane).
+pub fn is_cc_lane(id: &str) -> bool {
     id == "pb" || id == "at" || (!id.is_empty() && id.len() <= 3 && id.bytes().all(|b| b.is_ascii_digit()) && id.parse::<u32>().is_ok_and(|n| n <= 119))
 }
 fn read_cc_pts(v: &V) -> Option<Vec<(f64, f64)>> {
@@ -504,7 +505,8 @@ fn resolve_routes(tracks: &[Track], returns: &[Track]) -> Vec<(String, Route)> {
 
 // ---------- Automation, markers, the rest ----------
 
-fn auto_clamp(target: &str, v: f64) -> f64 {
+/// An automation value kept in its lane's range: pan -1..1, volume -60..6 dB, the rest 0..1.
+pub fn auto_clamp(target: &str, v: f64) -> f64 {
     match target { "pan" => v.clamp(-1.0, 1.0), "vol" => v.clamp(-60.0, 6.0), _ => v.clamp(0.0, 1.0) }
 }
 

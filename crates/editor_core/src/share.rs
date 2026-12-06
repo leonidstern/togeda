@@ -235,7 +235,7 @@ pub fn link_note(mode: &str) -> &'static str { if mode == "view" { "No account n
 
 // ---------- what this computer knows about the project (the app's state) ----------
 
-/// The app state's key of the projects on this Mac (web/src/localProjects.ts).
+/// The app state's key of the projects on this Mac (web/src/localProjects.ts (deleted with the web editor)).
 pub const LOCAL_KEY: &str = "togeda.localProjects";
 /// The app state's key of the clean copies this editor put online: {"<project id>": "<the online copy's id>"}.
 pub const SHARED_KEY: &str = "togeda.sharedCopies";

@@ -580,7 +580,7 @@ void NativeEngine::trimCache() {
     }
 }
 
-// Keeps the pages near the playhead in the pool (as web/src/arrange/streamer.ts):
+// Keeps the pages near the playhead in the pool (as web/src/arrange/streamer.ts (deleted with the web editor)):
 // the clips of paged files over the next kAhead frames (and the loop's start
 // when the loop wraps inside them), a page behind; anything else can be reused.
 namespace {
@@ -670,7 +670,7 @@ void NativeEngine::pager() {
         // Wanted pages, the ones heard first first: a page at a time across
         // the files, so no track waits behind another's whole window, and the
         // window shortened until it fits the pool with room to spare, as the
-        // page's streamer does (web/src/arrange/streamer.ts fitRuns). Without
+        // page's streamer does (web/src/arrange/streamer.ts (deleted with the web editor) fitRuns). Without
         // that, from about 32 files on the last files got no pages at all and
         // their tracks played silent (Ardour benchmark 2026-11-09).
         struct Run {
@@ -1028,7 +1028,7 @@ bool NativeEngine::heardAt(double ms, double& frame) const {
     return playing_.load(std::memory_order_relaxed) != 0;
 }
 
-// ---------- Plug-in links (the page's bridge worker, web/src/arrange/bridge/worker.ts, in C++) ----------
+// ---------- Plug-in links (the page's bridge worker, web/src/arrange/bridge/worker.ts (deleted with the web editor), in C++) ----------
 
 namespace {
 constexpr int kBaseHorizon = 14400;  // 300 ms on top of the chain's latency, as the page asks

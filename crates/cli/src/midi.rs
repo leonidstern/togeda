@@ -1,4 +1,4 @@
-//! The note tools, scales, chords and consonance as web/src/arrange/midiTools.ts, midiOps.ts and consonance.ts have
+//! The note tools, scales, chords and consonance as web/src/arrange/midiTools.ts (deleted with the web editor), midiOps.ts and consonance.ts have
 //! them: pure functions on notes (source ticks), so the commands write what the Node CLI writes.
 use togeda_project::edit::notes2::NoteEdit;
 use togeda_project::tempo::PPQ;

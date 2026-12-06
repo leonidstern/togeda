@@ -1,4 +1,4 @@
-//! Level meters (web/src/arrange/ui/Session.tsx Meter): two bars in the meter well, green to the level. Levels come
+//! Level meters (web/src/arrange/ui/Session.tsx (deleted with the web editor) Meter): two bars in the meter well, green to the level. Levels come
 //! in linear 0..1 and are shown on the fader's scale (`values::db_to_pos`), so the bar meets the fader's marks.
 use super::theme;
 use crate::mixer::values::db_to_pos;

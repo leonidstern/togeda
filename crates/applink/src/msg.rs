@@ -1,5 +1,5 @@
 //! Typed messages of the Togeda app's WebSocket: `{"t": "<kind>", ...}` JSON text. The shapes follow
-//! web/src/arrange/bridge/messages.ts (app to client) and the senders in web/src/arrange/bridge/client.ts and
+//! web/src/arrange/bridge/messages.ts (deleted with the web editor) (app to client) and the senders in crates/applink/src/client.rs and
 //! native.ts (client to app); the handlers are in native/services/Bridge.cpp.
 //!
 //! JSON has no NaN: the app writes a plug-in's NaN as `null`, so numbers the app reads from plug-ins use
@@ -594,7 +594,7 @@ impl ServerMsg {
     }
 }
 
-/// How a warped clip's render is made in the app (web/src/arrange/warp.ts `RenderSpec`).
+/// How a warped clip's render is made in the app (crates/snapshot/src/warp.rs `RenderSpec`).
 #[derive(Clone, Debug, Serialize, PartialEq)]
 pub struct RenderSpec {
     pub key: String,
@@ -755,7 +755,7 @@ pub enum ClientMsg {
     /// The app's upload queue -> `uploads {req, items}`; the app also sends it whenever an upload moves.
     SongUploads { req: i64 },
 
-    // ---- the native engine (services/NativeEngine.h; web/src/arrange/native.ts) ----
+    // ---- the native engine (services/NativeEngine.h; web/src/arrange/native.ts (deleted with the web editor)) ----
     NativeOn {
         project: String,
         #[serde(skip_serializing_if = "Option::is_none")]

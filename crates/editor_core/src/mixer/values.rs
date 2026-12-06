@@ -1,16 +1,11 @@
-//! The mixer's numbers as the page shows them (web/src/arrange/values.ts, ui/Session.tsx): the fader law (-60 dB is
+//! The mixer's numbers as the page shows them (web/src/arrange/values.ts (deleted with the web editor), ui/Session.tsx): the fader law (-60 dB is
 //! off, 0 dB at 80 % of the travel, +6 dB at the top), volume and pan text, and the send knob's travel.
 
 pub const VOL_MIN: f64 = -60.0;
 pub const VOL_MAX: f64 = 6.0;
 pub const SEND_OFF_DB: f64 = -200.0;
 
-pub fn db_to_pos(db: f64) -> f64 {
-    if db <= -60.0 { 0.0 } else if db >= 0.0 { 0.8 + db.min(6.0) / 6.0 * 0.2 } else { 0.8 * (1.0 + db / 60.0) }
-}
-pub fn pos_to_db(p: f64) -> f64 {
-    if p <= 0.001 { -60.0 } else if p >= 0.8 { (p - 0.8) / 0.2 * 6.0 } else { (p / 0.8 - 1.0) * 60.0 }
-}
+pub use project::fader::{db_to_pos, pos_to_db};
 /// "−∞", "0.0", "+1.5", "−6.0" (true minus signs).
 pub fn fmt_vol(db: f64) -> String {
     if db <= -60.0 { return "−∞".into(); }
