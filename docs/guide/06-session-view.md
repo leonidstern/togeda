@@ -56,6 +56,13 @@ headphones while the speakers keep the mix (see [Cue](08-mixing.md#cue)).
 - Click a clip's triangle to start it. It starts on the next bar. Change
   this with the **Launch** pop-up at the top. A scene's triangle, in the **Main**
   column, starts its whole row.
+- A playing clip fills its slot from the left as it plays, so you see how far
+  into its loop it is. A clip waiting to start blinks, and a thin line in the
+  playing clip shows the moment it takes over. A scene's triangle lights while
+  all its clips play.
+- Under each playing track, the **Stop** row shows a small pie of the loop
+  played so far, or the bars left ("−3") when the clip doesn't loop. Click it
+  to select the clip that's playing.
 - **Stop All Clips** stops them. Each track's **Stop** button sits just above
   its mixer strip. The small square in an empty slot also stops that track.
 - A track playing a Session clip stops playing its arrangement clips. **Back

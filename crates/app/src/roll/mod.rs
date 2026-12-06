@@ -125,6 +125,15 @@ pub fn clip_data(song: &Song, id: &str) -> Option<ClipData> {
 }
 
 /// The notes starting in ticks `s`..`e` of the timeline (a note's start is its tick plus the clip's `shift`).
+/// The pitches sounding at timeline tick `ph` (motion rec 10): notes under it, a loop's repeats folded back, a short
+/// note held lit for a sixth of a beat so it still shows.
+pub fn sounding(notes: &[Note], shift: f64, clip: (f64, f64), lp: Option<(f64, f64)>, ph: f64) -> BTreeSet<i64> {
+    if ph < clip.0 || ph >= clip.1 { return BTreeSet::new(); }
+    let ph = match lp { Some((a, b)) if b > a && ph >= b => a + (ph - a) % (b - a), _ => ph };
+    let min = PPQ / 6.0;
+    notes.iter().filter(|n| { let s = n.t + shift; ph >= s && ph < s + n.d.max(min) }).map(|n| n.p).collect()
+}
+
 pub fn notes_in_range(notes: &[Note], shift: f64, s: f64, e: f64) -> BTreeSet<String> {
     notes.iter().filter(|n| n.t + shift >= s && n.t + shift < e).map(|n| n.id.clone()).collect()
 }
@@ -247,6 +256,8 @@ pub struct RollView {
     /// The Doc's time selection as this roll last took it: a new one over this clip's track selects the notes that
     /// start inside it (Live: one selection for the Arrangement and the Detail View).
     seen_range: Option<editor_core::ranges::TimeRange>,
+    /// A repaint is queued while the song plays, so the keys light as their notes sound (motion rec 10).
+    ticking: bool,
 }
 
 /// How long a click sounds a note (the web roll's tone was as short).
@@ -308,7 +319,7 @@ impl RollView {
         });
         RollView {
             doc, focus: cx.focus_handle(), clip: None, sel: BTreeSet::new(), prefs: Prefs::default(), view: Rc::new(RefCell::new(View::default())),
-            drag: None, draft: vec![], draw: false, tab: Tab::Settings, cfields, cshown: None, mix: None, last_len: 0.0, info: String::new(), said: String::new(), cursor: gpui::CursorStyle::Arrow, ptr: None, cc_draft: None, menu: None, notes_menu: None, fields, lane_field, placed: Rc::new(RefCell::new(((0.0, 0.0), Geom::default()))), live: None, heard: None, heard_n: 0, zoom_back: vec![], step_at: None, chord: false, bar: None, seen_range: None,
+            drag: None, draft: vec![], draw: false, tab: Tab::Settings, cfields, cshown: None, mix: None, last_len: 0.0, info: String::new(), said: String::new(), cursor: gpui::CursorStyle::Arrow, ptr: None, cc_draft: None, menu: None, notes_menu: None, fields, lane_field, placed: Rc::new(RefCell::new(((0.0, 0.0), Geom::default()))), live: None, heard: None, heard_n: 0, zoom_back: vec![], step_at: None, chord: false, bar: None, seen_range: None, ticking: false,
             #[cfg(test)]
             sent: vec![],
         }
@@ -1465,6 +1476,22 @@ impl Render for RollView {
             self.seen_range = range.clone();
         }
         let shade = range.filter(|r| r.tracks.contains(&d.track_id)).map(|r| (r.s, r.e));
+        // Motion rec 10: while the song plays, the keys of the notes sounding on this track light in its color, as
+        // Live's piano roll does; a repaint every 60 ms follows them, as the kit's pads do.
+        let sounding = match self.mix.as_ref().map(|m| m.read(cx).transport.clone()) {
+            Some(tr) if tr.playing => {
+                if !std::mem::replace(&mut self.ticking, true) {
+                    cx.spawn(async move |this, cx| {
+                        cx.background_executor().timer(std::time::Duration::from_millis(60)).await;
+                        let _ = this.update(cx, |r, cx| { r.ticking = false; cx.notify(); });
+                    }).detach();
+                }
+                let song = self.doc.read(cx).song.clone();
+                let ph = song.tempo.as_ref().map_or(0.0, |m| m.tick_at(tr.pos));
+                sounding(&d.notes, d.shift, d.clip, d.lp, ph)
+            }
+            _ => BTreeSet::new(),
+        };
         let top = self.top_bar(&d, window, cx);
         let side = self.panel(&d, window, cx);
         let shown = self.shown(&d);
@@ -1540,7 +1567,7 @@ impl Render for RollView {
                             },
                             move |b, g, window, cx| {
                                 // The paint runs once a frame (FnOnce): what it reads moves in, never copied again.
-                                let f = Frame { geom: g, notes: shown, ghosts, sel, color, scale, lanes, cc, bar, step, clip, boxed, step_line, lp, held, fold, pads, range: shade };
+                                let f = Frame { geom: g, notes: shown, ghosts, sel, color, scale, lanes, cc, bar, step, clip, boxed, step_line, lp, held, fold, pads, range: shade, sounding };
                                 paint::paint(&f, b, window, cx);
                             },
                         )
@@ -1812,5 +1839,22 @@ mod corner_tests {
         let d = Drag::Notes { part: Part::Move, grab: n("n0", 0.0), ids: ids.clone(), x0: 0.0, y0: 0.0, copy: false, moved: false };
         let Drag::Notes { ids: moved, .. } = d.clone() else { unreachable!() };
         assert!(Rc::ptr_eq(&moved, &ids), "a move's copy of the drag points at the same set");
+    }
+}
+
+#[cfg(test)]
+mod sounding_tests {
+    use super::*;
+    fn n(p: i64, t: f64, d: f64) -> Note { Note { id: String::new(), p, t, d, v: 100, lk: false, c: None, r: None, off: false, op: None } }
+
+    #[test]
+    fn the_keys_of_the_notes_under_the_playhead_light() {
+        let notes = [n(60, 0.0, PPQ), n(64, PPQ, PPQ), n(67, 0.0, 10.0)];
+        // The clip starts at bar 2 (shift 3840), four beats long, looped over its first two beats.
+        let (shift, clip, lp) = (3840.0, (3840.0, 3840.0 + 4.0 * PPQ), Some((3840.0, 3840.0 + 2.0 * PPQ)));
+        assert_eq!(sounding(&notes, shift, clip, lp, 3840.0 + 100.0), BTreeSet::from([60, 67]), "a short note stays lit a moment");
+        assert_eq!(sounding(&notes, shift, clip, lp, 3840.0 + PPQ + 1.0), BTreeSet::from([64]));
+        assert_eq!(sounding(&notes, shift, clip, lp, 3840.0 + 2.0 * PPQ + 1.0), BTreeSet::from([60, 67]), "the loop comes round");
+        assert!(sounding(&notes, shift, clip, lp, 100.0).is_empty(), "nothing before the clip");
     }
 }

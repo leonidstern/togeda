@@ -35,6 +35,9 @@ pub fn edit_places(ed: &Editor, e: &AgentEdit) -> Vec<EditPlace> {
     project::edit::agent_edits::edit_places(&ed.doc, &ed.song(), e, false)
 }
 
+/// The mix boxes an edit set: (track, "vol" | "pan") (motion rec 25).
+pub fn edit_settings(ed: &Editor, e: &AgentEdit) -> Vec<(String, &'static str)> { project::edit::agent_edits::edit_settings(&ed.doc, e) }
+
 /// Tracks and plug-ins an edit added: track ids, and plug-ins on tracks that were there ("<track>|<slot key>").
 pub fn edit_adds(ed: &Editor, e: &AgentEdit) -> (Vec<String>, Vec<String>) {
     let tracks_by_map = track_maps(ed);

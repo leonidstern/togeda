@@ -646,10 +646,22 @@ int main() {
         rec.setTakeFolder(takes);
         expect(rec.recordStart(0, -1, nullptr, 0, error), "a take starts");
         rec.play(0);
-        std::this_thread::sleep_for(std::chrono::milliseconds(400));
+        std::this_thread::sleep_for(std::chrono::milliseconds(200));
+        std::vector<uint8_t> seen = rec.take().rec;  // motion rec 26: the peaks come while it records
+        const bool during = !seen.empty();
+        std::this_thread::sleep_for(std::chrono::milliseconds(200));
         const auto take = rec.recordStop();
         float peak = 0;
         for (float v : take.pcm) peak = std::max(peak, std::fabs(v));
+        {
+            const auto rest = rec.take().rec;
+            seen.insert(seen.end(), rest.begin(), rest.end());
+            const size_t want = take.pcm.size() / 2 / size_t(kRate / NativeEngine::kRecPeakPerSecond);
+            const int top = seen.empty() ? 0 : *std::max_element(seen.begin(), seen.end());
+            expect(during && seen.size() == want && std::abs(top - int(std::lround(peak * 255))) <= 1,
+                   "a take's peaks reach the editor as it records, one per 20 ms, its loudest as loud (" +
+                       std::to_string(seen.size()) + " of " + std::to_string(want) + ", top " + std::to_string(top) + ")");
+        }
         expect(take.start >= 0 && take.pcm.size() >= 2 * 4800 && peak > 0.1f && !rec.recording(),
                "the take holds what played (" + std::to_string(take.pcm.size() / 2) + " frames from " + std::to_string(take.start) + ")");
         {  // recs 17: written to disk as it recorded, the same frames

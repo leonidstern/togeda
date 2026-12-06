@@ -355,6 +355,31 @@ pub struct EditPlace { pub track: String, pub s: f64, pub e: f64, pub whole: boo
 /// moved or changed, joined where they touch. A track's own settings (fader, pan, mute, plug-ins) give all the bars its
 /// clips play in, marked `whole` (Listen plays them, no pin goes there). `by_notes`: a MIDI clip's changed notes give
 /// only their own bars (the CLI's tint and `taste learn`), else the whole clip counts (the app's pins).
+/// The mix controls an edit set on tracks, returns or Main: (node id, "vol" | "pan") (motion rec 25: the box washes).
+pub fn edit_settings(doc: &LoroDoc, e: &AgentEdit) -> Vec<(String, &'static str)> {
+    use loro::{Index, LoroValue, ValueOrContainer};
+    let tree = doc.get_tree("structure");
+    let mut out: Vec<(String, &'static str)> = vec![];
+    for p in &e.pieces {
+        let to = Frontiers::from(ID::new(p.peer, p.counter + p.len - 1));
+        let Ok(diff) = doc.diff(&p.deps, &to) else { continue };
+        // A track the edit made sets its volume and pan as it's made: that's no change of a box.
+        let made: Vec<_> = diff.iter().filter_map(|(_, d)| if let Diff::Tree(t) = d { Some(t) } else { None })
+            .flat_map(|t| t.diff.iter().filter(|it| matches!(it.action, loro::TreeExternalDiff::Create { .. })).map(|it| it.target)).collect();
+        for (cid, d) in diff.iter() {
+            let Diff::Map(m) = d else { continue };
+            let Some(path) = doc.get_path_to_container(cid) else { continue };
+            let (Some((_, Index::Key(root))), Some((_, Index::Node(node)))) = (path.first(), path.get(1)) else { continue };
+            if root.as_ref() != "structure" || path.len() != 2 || made.contains(node) { continue; }
+            let t = match tree.get_meta(*node).ok().and_then(|m| m.get("id")) { Some(ValueOrContainer::Value(LoroValue::String(s))) => s.to_string(), _ => node.to_string() };
+            for (key, word) in [("volumeDb", "vol"), ("pan", "pan")] {
+                if m.updated.contains_key(key) && !out.iter().any(|(x, w)| x == &t && *w == word) { out.push((t.clone(), word)); }
+            }
+        }
+    }
+    out
+}
+
 pub fn edit_places(doc: &LoroDoc, song: &Song, e: &AgentEdit, by_notes: bool) -> Vec<EditPlace> {
     use loro::{ContainerID, Index, LoroValue, ValueOrContainer};
     let number = |v: &LoroValue| match v { LoroValue::I64(x) => Some(*x as f64), LoroValue::Double(x) => Some(*x), _ => None };

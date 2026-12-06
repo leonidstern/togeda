@@ -392,11 +392,17 @@ pub const SHADOW_SHEET: (f32, f32, f32) = (20.0, 60.0, 0.6); // y, blur, alpha
 pub const SHADOW_SHEET_NEAR: (f32, f32, f32) = (2.0, 6.0, 0.35); // y, blur, alpha
 
 // How strong a dimmed whole is (S1 state roles, Leo 2026-12-04): disabled controls, a bypassed or stopped part,
-// quiet words, a picture under the pointer. GPUI: theme::O_*.
+// quiet words, a picture under the pointer; flash: where an agent's run just changed things, at its start (Leo
+// 2026-12-05, motion rec 3); lift: a playing Session clip's body up to the playhead, toward the page (motion rec
+// 16); hush: the veil over a strip that solo silences (motion rec 22, lighter on Leo's pin "maybe less dim"). GPUI:
+// theme::O_*.
 pub const O_DISABLED: f32 = 0.4;
 pub const O_DIM: f32 = 0.55;
 pub const O_QUIET: f32 = 0.7;
 pub const O_HOVER: f32 = 0.9;
+pub const O_FLASH: f32 = 0.45;
+pub const O_LIFT: f32 = 0.3;
+pub const O_HUSH: f32 = 0.15;
 
 // Named text styles (S5, Leo 2026-12-04): size from the type scale, weight, line height in px. GPUI: theme::TS_*
 // with `.text_style()` (kit::TextStyled); screens never set their own leading or weight.
@@ -467,6 +473,45 @@ pub const Z_FLOAT: usize = 0;
 pub const Z_POP: usize = 1;
 pub const Z_SHEET: usize = 2;
 // tokens.json: end
+
+/// The one clock every blink and pulse reads (Leo 2026-12-05, motion rec 1): the Session View, the Clip Launcher and
+/// the record button blink together, and every window's insert line pulses together.
+pub fn motion_clock() -> std::time::Instant {
+    static START: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
+    *START.get_or_init(std::time::Instant::now)
+}
+
+/// A recording thing's breath now (motion rec 28: the arm dot of the track a take records on): from 1 down to 0.35 and
+/// back over pulse, eased, from the one clock. With Reduce Motion it stands at half.
+pub fn breathe(still: bool) -> f32 {
+    if still { return 0.5; }
+    let t = motion_clock().elapsed().as_secs_f32() % M_PULSE.as_secs_f32() / M_PULSE.as_secs_f32();
+    1.0 - 0.65 * (0.5 - 0.5 * (t * std::f32::consts::TAU).cos())
+}
+
+/// A waiting thing's blink now (a clip waiting to launch or stop, the record button counting off): 1, then 0, each for
+/// base, from the one clock. With Reduce Motion it stands at half (motion rec 2), so waiting still reads unlike on.
+pub fn blink(still: bool) -> f32 {
+    if still { return 0.5; }
+    if motion_clock().elapsed().as_millis() / M_BASE.as_millis() % 2 == 0 { 1.0 } else { 0.0 }
+}
+
+/// How long a one-time wash lasts: a soft start over fast, then the fade over pulse.
+pub const WASH_LEN: std::time::Duration = std::time::Duration::from_millis(M_FAST.as_millis() as u64 + M_PULSE.as_millis() as u64);
+
+/// A one-time wash's strength `age` after it started (an agent's or a person's edit, motion recs 3 and 4): up to
+/// `peak` over fast, eased out (no one-frame jump on), then down to nothing over pulse, eased out. None once it has
+/// faded. With Reduce Motion the wash holds at `peak` for the same time, then goes.
+pub fn wash(age: std::time::Duration, peak: f32, still: bool) -> Option<f32> {
+    if age >= WASH_LEN { return None; }
+    if still { return Some(peak); }
+    if age < M_FAST {
+        let u = age.as_secs_f32() / M_FAST.as_secs_f32();
+        return Some(peak * (1.0 - (1.0 - u) * (1.0 - u)));
+    }
+    let t = (age - M_FAST).as_secs_f32() / M_PULSE.as_secs_f32();
+    Some(peak * (1.0 - t) * (1.0 - t))
+}
 
 /// Track colors are `project::PALETTE` (Leo's palette); re-exported so panels need only the kit.
 pub use project::PALETTE as TRACK;
@@ -640,5 +685,38 @@ mod theme_tests {
             let words = (mix(page >> 16 & 255) << 16) | (mix(page >> 8 & 255) << 8) | mix(page & 255);
             assert!(ratio(words, page) >= 7.0, "{}: words at {:.1}:1", t.key, ratio(words, page));
         }
+    }
+}
+
+#[cfg(test)]
+mod motion_tests {
+    use super::*;
+    use std::time::Duration;
+
+    #[test]
+    fn reduce_motion_stills_the_blink_at_half() {
+        assert_eq!(blink(true), 0.5);
+        assert!([0.0, 1.0].contains(&blink(false)));
+    }
+
+    #[test]
+    fn a_recording_breath_stays_between_its_ends_and_stands_at_half_with_reduce_motion() {
+        assert_eq!(breathe(true), 0.5);
+        let b = breathe(false);
+        assert!((0.35..=1.0).contains(&b), "{b}");
+    }
+
+    #[test]
+    fn a_wash_rises_softly_then_fades_out_and_holds_with_reduce_motion() {
+        assert_eq!(wash(Duration::ZERO, 0.4, false), Some(0.0), "no jump on");
+        let up = wash(M_FAST / 2, 0.4, false).unwrap();
+        assert!(up > 0.2 && up < 0.4, "eased in: {up}");
+        assert_eq!(wash(M_FAST, 0.4, false), Some(0.4));
+        let mid = wash(M_FAST + M_PULSE / 2, 0.4, false).unwrap();
+        assert!(mid > 0.0 && mid < 0.2, "eased out: {mid}");
+        assert_eq!(wash(Duration::ZERO, 0.4, true), Some(0.4));
+        assert_eq!(wash(M_PULSE, 0.4, true), Some(0.4));
+        assert_eq!(wash(WASH_LEN, 0.4, false), None);
+        assert_eq!(wash(WASH_LEN, 0.4, true), None);
     }
 }

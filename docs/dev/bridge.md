@@ -404,7 +404,8 @@ unit at 48 kHz float (Core Audio converts to the device's rate):
   `nativeBuffer {frames}` (answered by `nativeOut {out}`), `nativeOff`, `nativeSong {snap, sources}`, `nativePlay {from}`,
   `nativeStop`, `nativeLoop {on, start, end}`, `nativeLive {i, what, v}`;
   back `native {on, rate, out}` and, 20 times a second while it plays,
-  `nativeState {playing, pos, peaks, missing, drops}`.
+  `nativeState {playing, pos, peaks, missing, drops}`; while a take records, `rec` holds its loudest
+  sample per 20 ms since the last state (0-255, motion rec 26), so the take's waveform draws as it comes in.
 - Buffer Size (Leo 2026-11-09, picks 1-3; Pro Tools' H/W Buffer Size): the
   page asks for 64 to 2048 frames (256 to start, remembered per Mac in
   `togeda.nativeBuffer`); `NativeOut::setBuffer` sets

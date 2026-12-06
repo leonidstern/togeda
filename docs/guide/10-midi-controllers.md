@@ -44,6 +44,9 @@ another app**. Close that app, or turn the controller off there.
    or **1/N 36**.
 4. Map more, then press **Cmd+M** again or **Esc** to finish.
 
+While Map mode is on, a control flashes a stronger blue when your
+controller starts moving it, once, so you can see which knob drives what.
+
 Mapping a control again replaces its old mapping. Each knob, fader or button
 on the controller moves one thing. Map mode maps what the Arrangement shows:
 pressing **Tab** for Session View ends it.

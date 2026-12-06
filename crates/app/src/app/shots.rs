@@ -811,6 +811,73 @@ impl Shooter {
                 t.load_view(cx);
             })?,
             "wait" => self.wait(v.parse()?),
+            // Live states a picture has no engine for (motion recs): `motion:meters` (every meter loud, then quieter, so
+            // the peak marks hold above), `motion:play@<beat>` (the transport playing there), `motion:agent@<track>`
+            // (an agent's run just changed the track's first clip), `motion:hit@<target key>` (a controller moved it).
+            "motion" => {
+                let v = v.trim().to_string();
+                self.with_timeline(move |t, cx| {
+                    let song = t.doc.as_ref().map(|d| d.read(cx).song.clone());
+                    let Some(song) = song else { return };
+                    match v.split_once('@') {
+                        None if v == "meters" => t.mix.update(cx, |m, _| {
+                            let ids: Vec<String> = song.tracks.iter().map(|t| t.id.clone()).chain([crate::mixer::MAIN_ID.to_string()]).collect();
+                            m.set_meters(ids.iter().map(|i| (i.clone(), (0.9, 0.8))).collect());
+                            m.set_meters(ids.iter().map(|i| (i.clone(), (0.25, 0.2))).collect());
+                        }),
+                        Some(("play", b)) => { let at = b.parse::<f64>().unwrap_or(0.0) * project::PPQ; let pos = song.tempo.as_ref().map_or(0.0, |m| m.frame_at(at)); t.shot_playing = true; t.mix.update(cx, |m, _| { m.transport.playing = true; m.transport.pos = pos; }); }
+                        Some(("agent", name)) => {
+                            let Some(tr) = song.tracks.iter().find(|x| x.name == name) else { return };
+                            let Some(c) = song.clips.iter().find(|c| c.span.t == tr.id) else { return };
+                            let (s, e) = (c.span.s, c.end_tick);
+                            let id = tr.id.clone();
+                            if let Some(d) = t.doc.clone() { d.update(cx, |d, _| d.shot_agent_flash("Claude", &id, s, e)); }
+                        }
+                        Some(("hit", key)) => t.midi_hit(std::iter::once(key.to_string()), cx),
+                        Some(("box", rest)) => {
+                            // `motion:box@vol:<track name>`: an agent's run just set that box.
+                            let (w, name) = rest.split_once(':').unwrap_or(("vol", rest));
+                            let id = song.tracks.iter().find(|x| x.name == name).map(|x| x.id.clone()).unwrap_or_else(|| name.to_string());
+                            if let Some(d) = t.doc.clone() { d.update(cx, |d, _| d.shot_box_flash("Claude", &format!("{w}:{id}"))); }
+                        }
+                        Some(("work", name)) => {
+                            // `motion:work@<track name>`: Claude is at work on that track now (motion rec 27).
+                            let Some(id) = song.tracks.iter().find(|x| x.name == name).map(|x| x.id.clone()) else { return };
+                            t.shot_at_work.push((id, "Claude".into()));
+                        }
+                        Some(("rec", rest)) => {
+                            // `motion:rec@<track name>:<from>:<to>` (beats): a take recording on it from there, the
+                            // playhead at `to` (motion rec 26), its peaks a sung line's: phrases with gaps between.
+                            let mut it = rest.split(':');
+                            let name = it.next().unwrap_or("");
+                            let from = it.next().and_then(|v| v.parse::<f64>().ok()).unwrap_or(0.0);
+                            let to = it.next().and_then(|v| v.parse::<f64>().ok()).unwrap_or(from + 8.0);
+                            let Some(ti) = t.data.project.tracks.iter().position(|x| x.name == name) else { return };
+                            t.view.playhead = to;
+                            let id = t.data.project.tracks[ti].id.clone();
+                            t.mix.update(cx, |m, cx| m.set_armed(Some(id), cx));
+                            let p = (0..200u32).map(|i| {
+                                let gap = matches!(i % 50, 40..=49);
+                                let n = (i.wrapping_mul(2654435761) >> 24) as f32 / 255.0;
+                                if gap { (n * 12.0) as u8 } else { (90.0 + 150.0 * n * (0.6 + 0.4 * ((i as f32) * 0.3).sin().abs())).min(255.0) as u8 }
+                            }).collect();
+                            t.shot_rec = Some((ti, from, p));
+                        }
+                        Some(("launch", name)) => {
+                            // `motion:launch@<scene name>`: that scene launched, as a click on its triangle.
+                            let Some(id) = song.session.scenes.iter().find(|x| x.name == name).map(|x| x.id.clone()) else { return };
+                            t.mix.update(cx, |m, cx| m.launch_scene(&song, &id, cx));
+                        }
+                        Some(("solo", name)) => {
+                            let Some(id) = song.tracks.iter().find(|x| x.name == name).map(|x| x.id.clone()) else { return };
+                            t.mix.update(cx, |m, _| { m.solo.insert(id); });
+                        }
+                        _ => {}
+                    }
+                    cx.notify();
+                })?;
+                self.wait(1);
+            }
             // `show:<track>` or `show:clip:<name>`: the timeline scrolled so it is on screen, as a person scrolls to it
             // (a monkey's way to a feature on the 50th track).
             "show" => {

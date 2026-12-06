@@ -42,9 +42,9 @@ fn value_box(window: &mut Window, cx: &mut App, r: (f32, f32, f32, f32), s: &str
 }
 
 /// Live's activator (the number, yellow while it plays), S (blue while soloed for me; Solo Safe framed) and Record Enable
-/// (a red dot, white on red while armed): the grid's top row.
+/// (a red dot, white on red while armed, breathing while a take records on it): the grid's top row.
 #[allow(clippy::too_many_arguments)]
-fn number_and_solo(window: &mut Window, cx: &mut App, ox: f32, y: f32, label: &str, on: bool, solo: bool, safe: bool, arm: Option<bool>, cue: Option<bool>) {
+fn number_and_solo(window: &mut Window, cx: &mut App, ox: f32, y: f32, label: &str, on: bool, solo: bool, safe: bool, arm: Option<bool>, taking: bool, cue: Option<bool>) {
     let m = at(ox, y, hd::MUTE);
     boxed(window, m, hex(if on { theme::WARNING } else { theme::FILL_2 }));
     crate::kit::hot::paint(window, m);
@@ -63,7 +63,9 @@ fn number_and_solo(window: &mut Window, cx: &mut App, ox: f32, y: f32, label: &s
         boxed(window, a, hex(if armed { theme::DANGER } else { theme::FILL_3 }));
         crate::kit::hot::paint(window, a);
         let d = 8.0;
-        window.paint_quad(quad(rect(a.0 + (a.2 - d) / 2.0, a.1 + (a.3 - d) / 2.0, d, d), Corners::all(theme::round(d)), hex(if armed { theme::WHITE } else { theme::DANGER }), Edges::default(), transparent_black(), BorderStyle::default()));
+        // The track a take records on breathes its dot (motion rec 28), so it reads apart from one only armed.
+        let dot = if armed && taking { Hsla { a: theme::breathe(cx.reduce_motion()), ..hex(theme::WHITE) } } else { hex(if armed { theme::WHITE } else { theme::DANGER }) };
+        window.paint_quad(quad(rect(a.0 + (a.2 - d) / 2.0, a.1 + (a.3 - d) / 2.0, d, d), Corners::all(theme::round(d)), dot, Edges::default(), transparent_black(), BorderStyle::default()));
     }
 }
 
@@ -195,7 +197,7 @@ pub(super) fn paint_lines(window: &mut Window, cx: &mut App, lines: &[Line], ox:
 pub(super) struct HeadIn<'a> {
     pub head: &'a hd::Head,
     pub vol: f64, pub pan: f64,
-    pub meter: (f32, f32),
+    pub meter: crate::kit::meter::Levels,
     pub inserts: &'a [Line], pub tail: &'a [Line],
     /// The automation pickers under the name (the lane frame and its mode's word).
     pub auto: Option<(&'a lanes::paint::RowFrame, &'a str)>,
@@ -209,6 +211,10 @@ pub(super) struct HeadIn<'a> {
     pub map: Option<&'a crate::midimap_link::Marks>,
     /// Its volume (false) or pan (true) box is picked: the ring (13a).
     pub picked: Option<bool>,
+    /// Its volume and pan follow a lane now: their words in the accent (motion rec 23).
+    pub automated: (bool, bool),
+    /// Volume's and pan's boxes washing after an agent set them (motion rec 25): who, strength.
+    pub washes: [Option<(String, f32)>; 2],
 }
 
 /// MIDI Map Mode over a header's mappable boxes (Live's): each tinted in the accent, the picked one framed, a mapped
@@ -218,7 +224,7 @@ fn map_marks(window: &mut Window, cx: &mut App, m: &crate::midimap_link::Marks, 
         let Some((picked, text)) = m.of(key) else { continue };
         let b = at(ox, y, *r);
         if text.is_some() { boxed(window, b, hex(theme::FILL_3_SOLID)); }
-        boxed(window, b, hex(if picked { theme::ACCENT_STRONG } else { theme::ACCENT_PICK }));
+        boxed(window, b, hex(if picked || m.lit(key) { theme::ACCENT_STRONG } else { theme::ACCENT_PICK })); // lit: a controller moved it (rec 11)
         if picked { framed(window, b, hex(theme::ACCENT)); }
         if let Some(t) = text { centered(window, cx, t, b, T_MICRO, hex(theme::FG)); }
     }
@@ -313,10 +319,13 @@ pub(super) fn paint_track(window: &mut Window, cx: &mut App, t: &project::Track,
         (lines, xs)
     } else { (vec![], vec![]) };
     // Right: Live's grid, the number, S and Record Enable over the volume and pan boxes.
-    number_and_solo(window, cx, ox, y, &head.label, !head.mute, head.solo, head.safe, head.can_arm.then_some(head.armed), head.cue);
+    number_and_solo(window, cx, ox, y, &head.label, !head.mute, head.solo, head.safe, head.can_arm.then_some(head.armed), head.taking, head.cue);
     if h >= hd::BOXES_MIN_H {
-        value_box(window, cx, at(ox, y, hd::VOL), &crate::mixer::values::fmt_vol(i.vol), false, i.picked == Some(false));
-        if !head.vca { value_box(window, cx, at(ox, y, hd::PAN), &crate::mixer::values::fmt_pan(i.pan), false, i.picked == Some(true)); }
+        value_box(window, cx, at(ox, y, hd::VOL), &crate::mixer::values::fmt_vol(i.vol), i.automated.0, i.picked == Some(false));
+        if !head.vca { value_box(window, cx, at(ox, y, hd::PAN), &crate::mixer::values::fmt_pan(i.pan), i.automated.1, i.picked == Some(true)); }
+        for (r, w) in [(hd::VOL, &i.washes[0]), (hd::PAN, &i.washes[1])] {
+            if let Some((by, a)) = w { crate::app::draw::wash(window, r4(at(ox, y, r)), by, *a, theme::R1); }
+        }
     }
     if let Some(m) = i.map {
         let mut boxes = vec![(hd::MUTE, format!("mute:{}", t.id)), (hd::SOLO, format!("solo:{}", t.id))];
@@ -328,6 +337,7 @@ pub(super) fn paint_track(window: &mut Window, cx: &mut App, t: &project::Track,
     }
     let (mx, my, mw) = hd::METER;
     crate::kit::meter::paint(window, rect(ox + mx, y + my, mw, (h - 2.0 * my).max(0.0)), i.meter);
+    if let Some(by) = &head.at_work { at_work(window, cx, by, ox, y + h, indent); }
     if head.off {
         // Pro Tools' Make Inactive: the inserts and the controls at 40 % (a veil in the header's color).
         let veil = hex(theme::VEIL);
@@ -335,6 +345,18 @@ pub(super) fn paint_track(window: &mut Window, cx: &mut App, t: &project::Track,
         window.paint_quad(fill(rect(ox + hd::MUTE.0, y + 2.0, HEADER_W - hd::MUTE.0 - 2.0, h - 4.0), veil));
     }
     Painted { indent, name: (name_x, name_w, name_h), chips, y0, lines, io, across: xs }
+}
+
+/// An agent at work on the track (motion rec 27): the app's wait line (kit::wait's: a third of the width, running
+/// along the bottom once a pulse) in the agent's color. With Reduce Motion it stands, the whole width.
+fn at_work(window: &mut Window, cx: &mut App, by: &str, ox: f32, bottom: f32, indent: f32) {
+    let ink = hex(crate::app::draw::person_color(by));
+    let (x0, w) = (ox + indent, HEADER_W - indent);
+    let y = bottom - theme::LINE_W;
+    if cx.reduce_motion() { window.paint_quad(fill(rect(x0, y, w, theme::LINE_W), ink)); return; }
+    let t = theme::motion_clock().elapsed().as_secs_f32() % theme::M_PULSE.as_secs_f32() / theme::M_PULSE.as_secs_f32();
+    window.paint_quad(fill(rect(x0 + t * 0.7 * w, y, 0.3 * w, theme::LINE_W), ink));
+    window.request_animation_frame();
 }
 
 /// Main's header, as Live's Main track: the name with its loudness under it, Mono and Bypass where a track has its
@@ -368,7 +390,8 @@ pub(super) fn paint_main(window: &mut Window, cx: &mut App, i: &HeadIn, checks: 
         crate::kit::hot::paint(window, b);
         centered(window, cx, word, b, T_XS, hex(if on { theme::ON_ACCENT } else { theme::FG }));
     }
-    value_box(window, cx, at(ox, y, hd::VOL), &crate::mixer::values::fmt_vol(i.vol), false, i.picked == Some(false));
+    value_box(window, cx, at(ox, y, hd::VOL), &crate::mixer::values::fmt_vol(i.vol), i.automated.0, i.picked == Some(false));
+    if let Some((by, a)) = &i.washes[0] { crate::app::draw::wash(window, r4(at(ox, y, hd::VOL)), by, *a, theme::R1); }
     // The Solo/Cue switch under Bypass (G1 of the cue options), as Live's Main track has it.
     crate::kit::toggle::solo_cue_switch(window, cx, r4(at(ox, y, hd::CUE_SWITCH)), cue);
     if let Some(m) = i.map { map_marks(window, cx, m, ox, y, &[(hd::VOL, "vol:master".to_string())]); }

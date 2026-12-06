@@ -388,6 +388,21 @@ pub fn paint_all(data: &Data, v: View, ov: &Overlay, bounds: Bounds<Pixels>, win
                 let y = top(i);
                 window.paint_quad(fill(rect(x0, y, x1 - x0, th(i)), Hsla { a: 0.3, ..hex(theme::DANGER) }));
                 window.paint_quad(fill(rect(x0, y, x1 - x0, 2.0), hex(theme::DANGER)));
+                // Its waveform as it comes in (motion rec 26): each pixel column the loudest peak under it.
+                if let Some((b0, b1, p)) = ov.rec_wave.as_ref().filter(|(b0, b1, p)| b1 > b0 && !p.is_empty()) {
+                    let (xa, xb) = (x_of(*b0), x_of(*b1));
+                    let (mid, half) = (y + th(i) / 2.0 + 1.0, (th(i) - 8.0).max(2.0) / 2.0);
+                    let ink = hex(theme::DANGER);
+                    let per = (xb - xa) / p.len() as f32;
+                    let mut x = xa.max(ax).floor();
+                    while x < xb.min(ax + aw) {
+                        let (k0, k1) = (((x - xa) / per).floor().max(0.0) as usize, (((x + 1.0 - xa) / per).ceil() as usize).min(p.len()));
+                        let v = p[k0.min(p.len() - 1)..k1.max(k0 + 1).min(p.len())].iter().copied().max().unwrap_or(0) as f32 / 255.0;
+                        let h = (half * v).max(0.5);
+                        window.paint_quad(fill(rect(x, mid - h, 1.0, h * 2.0), ink));
+                        x += 1.0;
+                    }
+                }
             }
         }
         // Strip Silence's preview: dark where audio goes, an outline round each stretch that stays (web canvas.ts).
@@ -463,6 +478,11 @@ pub fn paint_all(data: &Data, v: View, ov: &Overlay, bounds: Bounds<Pixels>, win
             for x in [x_of(s0).round(), x_of(e0).round() - 1.0] {
                 window.paint_quad(fill(rect(x, ay, 1.0, (bottom - ay).max(0.0)), Hsla { a: 0.7, ..hex(theme::DANGER) }));
             }
+        }
+        // A dragged edge snapped to something (motion rec 30, as Logic's and Figma's guides): a line down the tracks there.
+        if let Some(b) = ov.snap_line {
+            let bottom = (ay + data.rows.total() - v.y_px).min(ay + ah);
+            window.paint_quad(fill(rect(x_of(b).round(), ay, 1.0, (bottom - ay).max(0.0)), accent));
         }
     });
 
@@ -600,12 +620,14 @@ pub fn paint_all(data: &Data, v: View, ov: &Overlay, bounds: Bounds<Pixels>, win
             let none: Vec<crate::inserts::Line> = vec![];
             let auto = ov.lanes.row(i).map(|r| (r, ov.modes.get(&t.id).map_or("Read", String::as_str)));
             let hin = draw_header::HeadIn {
-                head: &head, vol, pan, meter: ov.meters.get(&t.id).copied().unwrap_or((0.0, 0.0)),
+                head: &head, vol, pan, meter: ov.meters.get(&t.id).copied().unwrap_or_default(),
                 inserts: ov.inserts.get(&t.id).unwrap_or(&none), tail: ov.tails.get(&t.id).unwrap_or(&none),
                 auto, drop: ov.ins_drop.as_ref().filter(|(k, _)| k == &t.id).map(|(_, p)| *p), takes_open: rows.lanes_of(i) > 0,
                 group_open: !tracks.get(i + 1).is_some_and(|m| m.parents.contains(&t.id) && rows.hidden(i + 1)),
                 chat: ov.chats.get(&t.id).copied().unwrap_or((0, false)), map: ov.map.as_deref(),
                 picked: ov.box_picked.as_ref().filter(|(k, _)| k == &t.id).map(|(_, p)| *p),
+                automated: (ov.automated.contains(&format!("vol:{}", t.id)), ov.automated.contains(&format!("pan:{}", t.id))),
+                washes: [ov.box_washes.get(&format!("vol:{}", t.id)).cloned(), ov.box_washes.get(&format!("pan:{}", t.id)).cloned()],
             };
             let painted = draw_header::paint_track(window, cx, t, &hin, ox, y, th(i));
             head_lines.push(y + th(i)); // D1, drawn after the drop area
@@ -664,11 +686,13 @@ pub fn paint_all(data: &Data, v: View, ov: &Overlay, bounds: Bounds<Pixels>, win
                 let head = ov.heads.get(&t.id).cloned().unwrap_or_default();
                 let (vol, pan) = ov.mix.get(&t.id).copied().unwrap_or((0.0, 0.0));
                 let hin = draw_header::HeadIn {
-                    head: &head, vol, pan, meter: ov.meters.get(&t.id).copied().unwrap_or((0.0, 0.0)),
+                    head: &head, vol, pan, meter: ov.meters.get(&t.id).copied().unwrap_or_default(),
                     inserts: ov.inserts.get(&t.id).unwrap_or(&none), tail: &none, auto: None,
                     drop: ov.ins_drop.as_ref().filter(|(key, _)| key == &t.id).map(|(_, p)| *p), takes_open: false, group_open: true,
                     chat: (0, false), map: ov.map.as_deref(),
                     picked: ov.box_picked.as_ref().filter(|(key, _)| key == &t.id).map(|(_, p)| *p),
+                    automated: (ov.automated.contains(&format!("vol:{}", t.id)), ov.automated.contains(&format!("pan:{}", t.id))),
+                washes: [ov.box_washes.get(&format!("vol:{}", t.id)).cloned(), ov.box_washes.get(&format!("pan:{}", t.id)).cloned()],
                 };
                 let painted = draw_header::paint_track(window, cx, t, &hin, ox, y, rh);
                 data.painted.lock().unwrap().insert(t.id.clone(), painted);
@@ -688,6 +712,8 @@ pub fn paint_all(data: &Data, v: View, ov: &Overlay, bounds: Bounds<Pixels>, win
             inserts: ov.inserts.get(crate::mixer::MAIN_ID).unwrap_or(&none), tail: &none, auto,
             drop: ov.ins_drop.as_ref().filter(|(k, _)| k == crate::mixer::MAIN_ID).map(|(_, p)| *p), takes_open: false, group_open: true, chat: (0, false), map: ov.map.as_deref(),
             picked: ov.box_picked.as_ref().filter(|(k, _)| k == crate::mixer::MAIN_ID).map(|(_, p)| *p),
+            automated: (ov.automated.contains(&format!("vol:{}", crate::mixer::MAIN_ID)), false),
+            washes: [ov.box_washes.get(&format!("vol:{}", crate::mixer::MAIN_ID)).cloned(), None],
         };
         let painted = draw_header::paint_main(window, cx, &hin, ov.checks, ov.cue_mode, ov.loud, ox, y, main_h);
         data.painted.lock().unwrap().insert(crate::mixer::MAIN_ID.to_string(), painted);
@@ -743,6 +769,16 @@ pub fn paint_all(data: &Data, v: View, ov: &Overlay, bounds: Bounds<Pixels>, win
         if let Some((r, beat)) = ov.proc_at && (first..last).contains(&r) {
             let x = x_of(beat).round();
             if x >= ax && x <= ax + aw { window.paint_quad(fill(rect(x, top(r), theme::LINE_W, th(r)), hex(theme::WARNING))); }
+        }
+        // An agent's run that just came in (motion rec 3): its bars on their rows washed in its color, fading out.
+        for (b0, b1, row, name, a) in &ov.flashes {
+            if !(first..last).contains(row) { continue; }
+            let (x0, x1) = (x_of(*b0).max(ax), x_of(*b1).min(ax + aw));
+            if x1 <= x0 { continue; }
+            wash(window, rect(x0, top(*row), x1 - x0, th(*row)), name, *a, 0.0); // lifted first: shows on a clip of the agent's own hue
+            // The row line's light half on top would stay white against the lifted clip (Leo 2026-12-05 pin: "white lines
+            // back too harsh?", "yes" to washing it too): it takes the agent's color at the same strength, then fades back.
+            window.paint_quad(fill(rect(x0, top(*row), x1 - x0, theme::LINE_W / 2.0), Hsla { a: *a, ..hex(person_color(name)) }));
         }
         // Agents' cursors: a line in the agent's color down its track's row, its initial on a tag at the top.
         for (beat, row, name) in &ov.agents {
@@ -893,9 +929,9 @@ fn paint_launcher(l: &LauncherOv, tracks: &[project::Track], rows: &crate::rows:
                         let color = hex(tracks[i].color);
                         window.paint_quad(quad(cell, Corners::all(px(theme::R2)), color, Edges::default(), transparent_black(), BorderStyle::default()));
                         let ink = hex(theme::LABEL); // every track color takes the page's dark text (design/tokens.json)
-                        let blink = LAUNCH.get().is_some_and(|t| t.elapsed().as_millis() / theme::M_BASE.as_millis() % 2 == 0);
-                        let lit = *state == 1 || ((*state == 2 || *state == 3) && blink);
-                        tri(window, x + 6.0, y + 2.0 + CELL_H / 2.0 - 4.0, 8.0, if lit { hex(theme::LEVEL) } else { ink });
+                        // The Session View's blink, same clock and rate (motion recs 1, 2).
+                        let lit = if *state == 1 { 1.0 } else if *state == 2 || *state == 3 { theme::blink(cx.reduce_motion()) } else { 0.0 };
+                        tri(window, x + 6.0, y + 2.0 + CELL_H / 2.0 - 4.0, 8.0, crate::session_view::paint::lit_ink(ink, lit));
                         for (k, line) in lines.iter().enumerate() { text(window, cx, line, x + 17.0, y + 5.0 + k as f32 * 12.0, T_XS, ink); }
                         if *state == 1 || *state == 3 {
                             window.paint_quad(fill(rect(x + 2.0, y + ch, (CELL - 4.0) * phase, 2.0), hex(theme::WHITE)));
@@ -917,7 +953,14 @@ fn paint_launcher(l: &LauncherOv, tracks: &[project::Track], rows: &crate::rows:
 /// An agent cursor's tag: a square with the agent's initial.
 const AGENT_TAG: f32 = theme::H_CTL_XS - 4.0;
 /// A person's color by name (palette.ts personColor: a hash of the name into the colors people take).
-fn person_color(name: &str) -> u32 {
+/// An agent's wash over a box or a stretch of bars (motion recs 3, 25): lifted toward the page first, so it shows on
+/// any color, then the agent's color, `a` strong.
+/// `radius`: the box's own corners, so the wash keeps its edges.
+pub(crate) fn wash(window: &mut Window, b: gpui::Bounds<gpui::Pixels>, name: &str, a: f32, radius: f32) {
+    window.paint_quad(fill(b, Hsla { a, ..theme::c(theme::PAGE) }).corner_radii(px(radius)));
+    window.paint_quad(fill(b, Hsla { a: a * 0.6, ..hex(person_color(name)) }).corner_radii(px(radius)));
+}
+pub(crate) fn person_color(name: &str) -> u32 {
     let h = name.encode_utf16().fold(0u32, |h, u| h.wrapping_mul(31).wrapping_add(u as u32));
     theme::PERSON[h as usize % theme::PERSON.len()]
 }

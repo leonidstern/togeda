@@ -57,6 +57,8 @@ pub struct Mix {
     pub live: HashMap<String, f64>,
     /// The loudest level per strip since its last reset, in dB.
     pub peak_hold: HashMap<String, f64>,
+    /// Each meter's peak-hold marks (left, right): the level and when it was reached (motion rec 6).
+    pub marks: HashMap<String, [(f32, std::time::Instant); 2]>,
     /// Newest level per strip (left, right), linear 0..1, by track id (Main is MAIN_ID).
     pub meters: HashMap<String, (f64, f64)>,
     pub launcher: Launcher,
@@ -131,6 +133,14 @@ impl Mix {
 
     /// The root view hands meters in here every frame or so; peaks are held for the peak boxes.
     pub fn set_meters(&mut self, m: HashMap<String, (f64, f64)>) {
+        let now = std::time::Instant::now();
+        for (id, (l, r)) in &m {
+            let lv = [crate::kit::meter::level(*l), crate::kit::meter::level(*r)];
+            let marks = self.marks.entry(id.clone()).or_insert([(0.0, now); 2]);
+            for (k, v) in lv.into_iter().enumerate() {
+                if v >= crate::kit::meter::mark_now(marks[k].0, now - marks[k].1) { marks[k] = (v, now); }
+            }
+        }
         for (id, (l, r)) in &m {
             let p = l.max(*r);
             if p > 0.00001 {
@@ -142,6 +152,13 @@ impl Mix {
         self.meters = m;
     }
     pub fn reset_peak(&mut self, id: &str) { self.peak_hold.remove(id); }
+    /// A track's meter now with its peak-hold marks (motion rec 6), on the fader scale.
+    pub fn levels(&self, id: &str) -> crate::kit::meter::Levels {
+        let Some((l, r)) = self.meters.get(id) else { return Default::default() };
+        let now = std::time::Instant::now();
+        let m = |k: usize| self.marks.get(id).map_or(0.0, |m| crate::kit::meter::mark_now(m[k].0, now - m[k].1));
+        crate::kit::meter::Levels { l: crate::kit::meter::level(*l), r: crate::kit::meter::level(*r), ml: m(0), mr: m(1) }
+    }
     pub fn peak_text(&self, id: &str) -> String {
         match self.peak_hold.get(id) {
             None => "−∞".into(),
