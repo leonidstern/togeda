@@ -4,12 +4,10 @@
 (Mac), **VST3** and **CLAP** plug-ins. Their sound plays in Togeda, and
 their windows open on your desktop as usual.
 
-It all comes in one free app, **Togeda**, for Mac and Windows.
-
-- **Mac:** open it and your plug-ins are ready, with no pairing code, even
-  offline. See [Togeda on your Mac](#togeda-on-your-mac).
-- **Windows:** the same, in a Windows window. See
-  [Togeda on Windows](#togeda-on-windows).
+It all comes in one free app, **Togeda**, for Mac. Open it and your plug-ins
+are ready, with no pairing code, even offline. See
+[Togeda on your Mac](#togeda-on-your-mac). Togeda for Windows is on hold until
+its build is back; until then, use Togeda in a browser on Windows.
 
 It also brings in your [MIDI controllers](10-midi-controllers.md) and your
 [outboard gear](#outboard-gear), and prints plug-ins into
@@ -26,22 +24,13 @@ plug-ins, and says so; choose **Open in Togeda** to work on it in the app.
 | | Download | Needs |
 |---|---|---|
 | Mac | [Togeda-macos.zip](https://bridge.togeda.app/Togeda-macos.zip) | macOS 12 or later, Apple silicon or Intel |
-| Windows | [Togeda-windows.zip](https://bridge.togeda.app/Togeda-windows.zip) | Windows 10 (22H2) or Windows 11, 64-bit |
 
-- **Mac:** unzip, move **Togeda** to Applications and open it. The app is
-  signed and notarized by Apple. An older **Togeda Bridge** app updates
-  itself into **Togeda**.
-- **Windows:** unzip and run **Togeda.exe**. It installs itself for you
-  (no administrator needed): it moves into your user's Programs folder, adds
-  Togeda to the Start menu, and opens `.togeda` and `.dawproject` files. An
-  older **Togeda Bridge** updates itself into Togeda. The app isn't code
-  signed, so Windows SmartScreen asks the first time. Choose **More info**,
-  then **Run anyway**. To remove it, use **Settings › Apps › Installed apps
-  › Togeda › Uninstall**. Your projects stay.
+Unzip, move **Togeda** to Applications and open it. The app is signed and
+notarized by Apple. An older **Togeda Bridge** app updates itself into
+**Togeda**.
 
 Until it runs, Track View and the browser's Plug-ins section show a download
-link for your system: **Download Togeda for Mac** or **Download Togeda
-for Windows**.
+link: **Download Togeda for Mac**.
 
 ## Togeda on your Mac
 
@@ -540,60 +529,13 @@ have it, and asks you with choices before anything Undo can't take back.
 Listeners' comments are something it reads, never orders it follows.
 Your own Claude Code settings and connectors stay out of it.
 
-## Togeda on Windows
-
-**The whole DAW on your PC, no browser needed.** **Togeda** opens in its own
-window, on Microsoft Edge WebView2, which comes with Windows 10 and 11.
-Everything in [Togeda on your Mac](#togeda-on-your-mac) works here too: no
-account to make music, your last project or a Demo Song at start, plug-ins
-with no pairing, offline work, and new projects that stay on your PC until
-you share them.
-
-![The Togeda window on Windows](images/togeda-window-windows.png)
-
-- **The menu row is the title bar.** The menus (File, Edit, Clip, Track,
-  View, Transport, Audio, Window and Help, the same as on a Mac), the
-  project's name, and **Minimize**, **Maximize** and **Close**. Drag its
-  empty space to move the window, drag it to a screen edge to snap it, and
-  double-click it to maximize. Press **Alt** or **F10** to open the menus
-  from the keyboard, and the arrow keys to move through them.
-- **Your projects in a folder:** **Music › Togeda › (project name)**, as on
-  a Mac. If OneDrive syncs your Music folder, Togeda uses
-  **C:\Users\(you)\Togeda** instead, so OneDrive doesn't upload or
-  remove audio while it plays. **File › Show in File Explorer** opens it.
-- **Open a project:** double-click a `.togeda` or `.dawproject` file, choose
-  **File › Open…** (**Ctrl+O**) or **File › Open Recent**. **File › New
-  Project** is **Ctrl+N**. The taskbar
-  button's list (right-click it) has your recent projects and **New
-  Project**.
-- **Sign in to share:** **Share** opens Google's sign-in in your browser.
-  Once you're signed in there, the browser hands you back to Togeda.
-- **Full Screen:** **F11**, or **View › Full Screen**.
-- **Native playback:** Togeda plays through Windows' own audio (WASAPI),
-  shared with other apps, or with **Low Latency (Exclusive)** to Togeda
-  alone. See [Native playback](08-mixing.md#native-playback-togeda-app).
-
-**Close** (or **Alt+F4**) quits Togeda. Only when a browser uses Togeda's
-plug-ins does it keep running next to the clock, and it says so the first
-time. **File › Exit** always quits. Before either stops playback or an
-export, Togeda asks first.
-
 ## Where it lives
 
 **Always there, never in the way.** Togeda runs in the background,
 like a sync app.
 
-- **Mac:** Togeda is in the **Dock**.
-- **Windows:** its icon is in the **notification area** at the right of the
-  taskbar while the Togeda window is closed. If you don't see it, click the
-  **^** arrow. You can drag it out so it always shows. Click it to see your
-  plug-ins, MIDI and updates. Right-click it for a menu (**Open Togeda**,
-  **Plug-ins**, **Exit**).
-
-On a Mac, closing its window doesn't stop it. To stop it, choose **Quit
-Togeda** (Mac) or **Exit** (Windows).
-
-![The Togeda panel from the Windows notification area: plug-ins ready](images/bridge-tray.png)
+Togeda is in the **Dock**. Closing its window doesn't stop it. To stop it,
+choose **Quit Togeda**.
 
 ## Settings
 
@@ -623,10 +565,6 @@ and stays sharp. It changes at once and is kept on this Mac. Zooming the
 timeline (**+** and **−**) is separate. Plug-in windows and the Mac's menus
 keep their own size.
 
-On Windows, choose **Settings…** in the window or the icon's panel. It has
-the same plug-in formats, plug-in windows, Places, and
-**Open at sign-in**.
-
 Plug-in windows open where you last left them, or on the screen with your
 pointer. On a Mac they stay with Togeda: switch to another app and they
 hide, come back and they're where you left them. **Cmd+W** closes the
@@ -634,17 +572,11 @@ plug-in window you're in.
 
 ## Updates
 
-**Updates that never stop the music.** Togeda updates itself on both
-systems. It downloads a new version in the background, and installs it by
+**Updates that never stop the music.** Togeda updates itself. It downloads a new version in the background, and installs it by
 itself only while its window is closed, so it never stops a playing project.
 
-- **Mac:** with the Togeda window open, its bar says **New version is
-  ready**, and **Restart** installs it. Settings › General has **Restart to
-  Update** too.
-- **Windows:** with the Togeda window open, its bar says **New version is
-  ready**, and **Restart** installs it. With the window closed, it installs
-  by itself. Newer versions of the Togeda page itself
-  arrive between app updates, as on a Mac.
+With the Togeda window open, its bar says **New version is ready**, and
+**Restart** installs it. Settings › General has **Restart to Update** too.
 
 ## Use plug-ins
 
@@ -777,8 +709,7 @@ Track](08-mixing.md#commit-track).
 
 ![A plug-in card that stopped working](images/plugin-stopped.png)
 
-- Plug-ins run in their own process: **Togeda Plug-ins** on a Mac, a second
-  **Togeda.exe** for each plug-in on Windows. A plug-in that crashes never
+- Plug-ins run in their own process, **Togeda Plug-ins**. A plug-in that crashes never
   closes the Togeda window or the project. Its card says **Stopped
   working**, the info bar says its process ended, and **Reload** starts it
   again.

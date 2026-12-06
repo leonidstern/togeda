@@ -1143,6 +1143,9 @@ follow, add one line here in the same PR.
   writes `hangs.log` in Bridge's data folder (now `crates/macshell`).
   Files of 30 s or more stream from disk (OPFS, a 192 MB page cache, see
   docs/dev/architecture.md); warped and Session View clips stay in memory.
+- Mac only for users until park/windows is back (Leo 2026-12-06, "do recs" on the code map's findings): README,
+  the user guide and the download page (native/site/index.html) offer Togeda for Mac only and say Windows is on hold;
+  the Windows parts of guide 03 live on park/windows. The publish job still keeps the old Windows zip on the site.
 - Togeda for Windows (Leo 2026-11-10, Windows spec page 1xmZ2NTWVfCHM7XthLX9kn):
   no code signing and no ASIO, ever unless he asks ("dont want sign any";
   picks 9c, 4d, 5b). W1 ("go recs"): the window is WebView2 (1a), the
