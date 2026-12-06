@@ -6295,6 +6295,7 @@ dependencies = [
  "image",
  "libc",
  "loro",
+ "proptest",
  "regex",
  "roxmltree 0.21.2",
  "serde",
