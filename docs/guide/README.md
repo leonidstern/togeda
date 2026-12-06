@@ -76,7 +76,7 @@ A whole project, one mix, an album, or just the drums.
 ## Bring your plug-ins
 
 Use the **Audio Units**, **VST3** and **CLAP** plug-ins you already own.
-They run in the **Togeda app** on Mac and Windows, with their own windows
+They run in the **Togeda app** for Mac, with their own windows
 on your desktop. Your MIDI controllers come along too. [The Togeda
 app](03-togeda-app.md)
 

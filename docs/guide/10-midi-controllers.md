@@ -4,7 +4,7 @@
 your MIDI controller to volume, pan, sends, mutes, solos, rack macros,
 plug-in knobs, clip slots, scenes and transport. With feedback on, buttons
 light up and motor faders move to match the screen. Controllers work in
-[the Togeda app](03-togeda-app.md), on Mac and Windows.
+[the Togeda app](03-togeda-app.md) for Mac.
 
 ## Connect your controller
 
