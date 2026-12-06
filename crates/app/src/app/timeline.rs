@@ -151,6 +151,12 @@ pub(super) struct Timeline {
     pub(super) focus: FocusHandle,
     /// Where Play starts (and where the playhead stands while stopped), in beats.
     pub(super) stopped_at: f64,
+    /// Shots: a `motion:play` transport stands as set, with no app to hand it a real one.
+    pub(super) shot_playing: bool,
+    /// Shots (`motion:rec@<track>`): a take recording on that track row from that beat, with these peaks.
+    pub(super) shot_rec: Option<(usize, f64, Vec<u8>)>,
+    /// Shots (`motion:work@<track>`): an agent at work on these tracks (id, name).
+    pub(super) shot_at_work: Vec<(String, String)>,
     pub(super) want_playing: bool,
     pub(super) view: View,
     pub(super) autoplay: bool,
@@ -298,6 +304,8 @@ pub(super) struct Timeline {
     pub(super) curve_click: Option<(String, bool, std::time::Instant)>,
     /// The take being recorded (timeline_record.rs), and whether the app is starting or saving one.
     pub(super) rec: Option<timeline_record::Rec>,
+    /// A Countoff running (motion rec 8): when it ends; the record button blinks until then.
+    pub(super) counting: Option<std::time::Instant>,
     pub(super) rec_busy: bool,
     /// The MIDI take being recorded, and the track the app's instrument plays for the controllers (timeline_midi_rec.rs).
     pub(super) midi_rec: Option<timeline_midi_rec::MidiRec>,
@@ -802,6 +810,9 @@ impl Timeline {
         let Some(l) = self.live() else { return false };
         let _ = l.set_click(&self.click);
         if l.play_counted(from, count).is_ok() {
+            // How long the Countoff lasts, at the tempo where play starts (the bars as the grid counts them).
+            let bpm = self.data.project.bpm.max(1.0);
+            self.counting = (count > 0).then(|| std::time::Instant::now() + std::time::Duration::from_secs_f64(count as f64 * BEATS_PER_BAR * 60.0 / bpm));
             self.stopped_at = from;
             self.tb.nav.play_start = Some(from);
             self.want_playing = true;
@@ -832,6 +843,19 @@ impl Timeline {
             Plan::Trim { edge, .. } | Plan::Stretch { edge, .. } | Plan::Roll { edge, .. } => Some(edge),
             _ => None,
         }
+    }
+    /// While clips are moved or an edge trimmed with Snap on: the place a moving edge snapped to, when it is another
+    /// clip's edge, a section, the loop or the playhead rather than only the grid (motion rec 30).
+    pub(super) fn snap_line_beat(&self, cx: &App) -> Option<f64> {
+        let d = self.drag.as_ref().filter(|d| d.moved && !d.ids.is_empty())?;
+        let spec = self.spec(d, cx);
+        if spec.marks.is_empty() { return None; }
+        let edges = match edit::plan(&self.data.project, &spec) {
+            Plan::Move { dbeats, .. } => vec![d.grab_start + dbeats, d.grab_start + d.grab_len + dbeats],
+            Plan::Trim { edge, .. } | Plan::Stretch { edge, .. } | Plan::Roll { edge, .. } => vec![edge],
+            _ => return None,
+        };
+        edges.into_iter().find(|e| spec.marks.iter().any(|m| (m - e).abs() < 1e-6))
     }
     fn spec(&self, d: &Drag, cx: &App) -> DragSpec {
         let ppb = self.view.ppb;
@@ -1051,6 +1075,7 @@ impl Timeline {
         let Some(doc) = self.doc.clone() else { return };
         let Some(l) = self.live() else {
             // No app: the playhead stands where the timeline put it (Scene to Arrangement goes there).
+            if self.shot_playing { return; }
             let song = doc.read(cx).song.clone();
             let pos = song.tempo.as_ref().map_or(self.stopped_at * 60.0 / song.bpm.max(1.0) * song.rate, |m| m.frame_at(self.stopped_at * project::PPQ));
             self.mix.update(cx, |m, cx| if m.transport.pos != pos || m.transport.playing {
@@ -1466,13 +1491,19 @@ impl Timeline {
         let mut ov = Overlay { sel: self.sel.set(), looped: self.looped, brace: self.brace_picked, punch: self.punch_ov(), sections: self.sections_ov(cx), pills: self.pills.clone(), tempo: self.tempo_ov(cx), notes: self.notes_ov(cx), ..Default::default() };
         (ov.range, ov.insert) = self.marks_ov(cx);
         ov.song = self.doc.as_ref().map(|d| d.read(cx).song.clone());
-        ov.insert_alpha = self.insert_alpha();
+        ov.insert_alpha = self.insert_alpha(cx.reduce_motion());
         ov.take_sel = self.lane_sel.as_ref().and_then(|r| {
             let ti = self.data.project.tracks.iter().position(|t| t.id == r.track)?;
             let k = self.data.project.tracks[ti].lanes.iter().position(|l| l.id == r.lane)?;
             Some((ti, k, r.s / project::PPQ, r.e / project::PPQ))
         });
+        ov.snap_line = self.snap_line_beat(cx);
         ov.recording = self.recording_ov();
+        ov.rec_wave = self.rec_wave_ov();
+        if let Some((ti, from, p)) = self.shot_rec.as_ref().filter(|(_, from, _)| self.view.playhead > *from) {
+            ov.recording = Some((*ti, *from));
+            ov.rec_wave = Some((*from, self.view.playhead, p.clone()));
+        }
         ov.inserts = self.inserts_ov(cx);
         ov.tails = self.tails_ov(cx);
         ov.video = self.has_video(cx);
@@ -1485,16 +1516,19 @@ impl Timeline {
         ov.cue_mode = self.mix.read(cx).cue_mode;
         ov.loud = self.live().map(|l| l.loudness());
         if let Some(l) = self.live() { ov.drops = crate::audio::drop_marks(&l.audio.lock().unwrap().drop_log, |f| l.beat_of_frame(f)); }
-        ov.main_meter = self.mix.read(cx).meters.get(mixer::MAIN_ID).map_or((0.0, 0.0), |(l, r)| (crate::kit::meter::level(*l), crate::kit::meter::level(*r)));
+        ov.main_meter = self.mix.read(cx).levels(mixer::MAIN_ID);
         if let Some(doc) = &self.doc {
             let song = doc.read(cx).song.clone();
             let m = self.mix.read(cx);
             let all = || self.data.project.tracks.iter().chain(self.data.project.returns.iter()); // the returns' headers too
             ov.heads = all().map(|t| (t.id.clone(), self.head_of(&t.id, cx))).collect();
+            let at_work = doc.read(cx).agent_at_work();
+            for (id, by) in at_work.into_iter().chain(self.shot_at_work.iter().cloned()) { if let Some(h) = ov.heads.get_mut(&id) { h.at_work = Some(by); } }
             for id in doc.read(cx).selected_tracks() { if let Some(h) = ov.heads.get_mut(&id) { h.sel = true; } }
             ov.mix = all().map(|t| (t.id.clone(), (m.volume(&song, &t.id), m.pan(&song, &t.id)))).collect();
             ov.mix.insert(mixer::MAIN_ID.into(), (m.volume(&song, mixer::MAIN_ID), 0.0));
-            ov.meters = all().filter_map(|t| m.meters.get(&t.id).map(|(l, r)| (t.id.clone(), (crate::kit::meter::level(*l), crate::kit::meter::level(*r))))).collect();
+            ov.meters = all().filter(|t| m.meters.contains_key(&t.id)).map(|t| (t.id.clone(), m.levels(&t.id))).collect();
+            ov.automated = crate::lanes::ops::automated_keys(&song, all().map(|t| t.id.clone()));
             let word = |a: lanes::record::AutoMode| a.label().to_string();
             ov.modes = self.data.project.tracks.iter().map(|t| (t.id.clone(), word(m.auto_mode(&t.id)))).collect();
             if let Some(n) = lanes::ops::main_node(&song) { ov.modes.insert(mixer::MAIN_ID.into(), word(m.auto_mode(n))); }
@@ -1709,6 +1743,9 @@ impl Render for Timeline {
         if self.launcher_on && self.mix.read(cx).launcher.active() { window.request_animation_frame(); }
         let data = self.data.clone();
         let mut ov = self.overlay(cx);
+        ov.flashes = self.agent_flashes(cx);
+        ov.box_washes = self.doc.as_ref().map(|d| d.read(cx).agent_box_washes(cx.reduce_motion())).unwrap_or_default();
+        if !ov.flashes.is_empty() || !ov.box_washes.is_empty() { window.request_animation_frame(); } // the wash fades (motion rec 3)
         ov.strip = self.strip_ov(cx);
         ov.quant = self.quant_ov(cx);
         ov.pins = self.pin_dots(cx);

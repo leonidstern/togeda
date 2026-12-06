@@ -133,6 +133,8 @@ pub fn drop_marks(log: &[DropLine], beat_of: impl Fn(f64) -> f64) -> Vec<f64> {
 }
 
 /// Dropouts of one cause this close together are one line.
+/// Peaks a second in a recording take's `rec_peaks` (the app's kRecPeakPerSecond, motion rec 26).
+pub const REC_PEAKS_PER_SECOND: f64 = 50.0;
 pub const DROP_MERGE_MS: u64 = 3000;
 const DROP_LOG_MAX: usize = 200;
 
@@ -143,6 +145,9 @@ pub struct AudioStatus {
     pub recording: bool,
     /// The app ended the take because the disk filled up (recs 17): the editor stops and keeps it.
     pub rec_full: bool,
+    /// The take recording's peaks so far (motion rec 26): the loudest sample per 20 ms, 0-255, from its first.
+    /// Cleared when a take starts.
+    pub rec_peaks: Vec<u8>,
     pub out: Option<NativeOutInfo>,
     /// Dropouts heard while playing since the project opened (or Clear): the Mac's overloads, plug-ins late, disk.
     pub drops: [u64; 3],
@@ -214,8 +219,9 @@ impl PluginSettings {
 impl AudioStatus {
     /// Folds one message from the app in; true when something the menu shows changed.
     pub fn take(&mut self, msg: &ServerMsg) -> bool {
-        if let ServerMsg::NativeState { missing, rec_full, cue, .. } = msg {
+        if let ServerMsg::NativeState { missing, rec_full, cue, rec, .. } = msg {
             self.cue_peak = cue.unwrap_or(0.0);
+            if self.recording { self.rec_peaks.extend_from_slice(rec); }
             self.note_missing(missing);
             if *rec_full { self.rec_full = true; self.stamp += 1; }
         }
@@ -470,7 +476,7 @@ mod tests {
 
     #[test]
     fn files_the_app_lacks_are_said_once_each_in_the_webs_words() {
-        let state = |m: &[&str]| ServerMsg::NativeState { playing: false, pos: 0.0, peaks: vec![], missing: m.iter().map(|s| s.to_string()).collect(), loud: None, drops: None, heard: None, rec_full: false, cue: None };
+        let state = |m: &[&str]| ServerMsg::NativeState { playing: false, pos: 0.0, peaks: vec![], missing: m.iter().map(|s| s.to_string()).collect(), loud: None, drops: None, heard: None, rec_full: false, cue: None, rec: vec![] };
         let mut st = AudioStatus::default();
         st.take(&state(&["h1"]));
         st.take(&state(&["h1"]));
@@ -509,13 +515,28 @@ mod tests {
     /// Cue Out (Leo 2026-12-04, G1): Off and the pairs after Main's; a 2-out device only has Off (the menu says it
     /// needs a second pair); the Cue meter follows nativeState's cue and drops to 0 when it's gone.
     #[test]
+    fn a_takes_peaks_gather_while_it_records_only() {
+        let state = |rec: Vec<u8>| ServerMsg::NativeState { playing: true, pos: 0.0, peaks: vec![], missing: vec![], loud: None, drops: None, heard: None, rec_full: false, cue: None, rec };
+        let mut st = AudioStatus::default();
+        st.take(&state(vec![9]));
+        assert!(st.rec_peaks.is_empty(), "nothing recording: no peaks kept");
+        st.recording = true;
+        st.take(&state(vec![1, 2]));
+        st.take(&state(vec![]));
+        st.take(&state(vec![3]));
+        assert_eq!(st.rec_peaks, vec![1, 2, 3], "in order, as they came");
+        let ServerMsg::NativeState { rec, .. } = ServerMsg::parse(r#"{"t":"nativeState","playing":true,"pos":0,"peaks":[],"rec":[0,128,255]}"#).unwrap() else { panic!() };
+        assert_eq!(rec, vec![0, 128, 255]);
+    }
+
+    #[test]
     fn cue_out_lists_the_pairs_after_mains_and_the_cue_meter_follows_the_state() {
         assert_eq!(cue_options(&out(256)), vec![(0, "Off".to_string())]);
         let six = NativeOutInfo { channels: 6, cue_pair: 1, ..out(256) };
         assert_eq!(cue_options(&six), vec![(0, "Off".to_string()), (1, "3/4".to_string()), (2, "5/6".to_string())]);
         assert!(cue_live(Some(&six)) && !cue_live(Some(&out(256))) && !cue_live(None));
         let mut st = AudioStatus::default();
-        let state = |cue: Option<f64>| ServerMsg::NativeState { playing: true, pos: 0.0, peaks: vec![], missing: vec![], loud: None, drops: None, heard: None, rec_full: false, cue };
+        let state = |cue: Option<f64>| ServerMsg::NativeState { playing: true, pos: 0.0, peaks: vec![], missing: vec![], loud: None, drops: None, heard: None, rec_full: false, cue, rec: vec![] };
         st.take(&state(Some(0.5)));
         assert_eq!(st.cue_peak, 0.5);
         st.take(&state(None));

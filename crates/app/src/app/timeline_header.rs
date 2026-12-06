@@ -85,6 +85,8 @@ impl Timeline {
             time: t.timebase == "time",
             off: t.off,
             armed: self.mix.read(cx).armed.as_deref() == Some(id),
+            taking: (self.rec.as_ref().is_some_and(|r| r.track == id) && !self.rec_waiting())
+                || self.shot_rec.as_ref().is_some_and(|(ti, ..)| self.data.project.tracks.get(*ti).is_some_and(|x| x.id == id)),
             can_arm: header::can_arm(t),
             // A return's number is its letter (Live's A, B).
             label: match song.returns.iter().position(|x| x.id == id) {
@@ -95,6 +97,7 @@ impl Timeline {
             solo: self.mix.read(cx).solo.contains(id),
             cue: { let m = self.mix.read(cx); m.cue_mode.then(|| m.cue.contains(id)) },
             sel: false,
+            at_work: None, // set once for all headers (timeline.rs), from the agent state
             // Its plug-ins still loading after the project showed (rec 4): "Loading…" until they answer.
             status: header::status(doc.read(cx).agent.held.tracks.get(id).map(String::as_str),
                 self.live().is_some_and(|l| editor_core::loader::track_loading(t, &l.chains.lock().unwrap()))),

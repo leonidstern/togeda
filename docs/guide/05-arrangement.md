@@ -264,7 +264,8 @@ signature changes along.
 - **Snap targets**: with Snap on, a dragged clip, edge, fade, range, loop or
   section also snaps to things nearby: another clip's start or end, a
   section, the loop or the playhead, within 8 pixels. The tag by the pointer
-  names what it snapped to, such as "10.1.1 · playhead".
+  names what it snapped to, such as "10.1.1 · playhead". While a clip or
+  its edge holds there, a blue line runs down the tracks at that place.
 - **Drag past the edge**: drag a clip, an edge, a range, a fade or an
   automation point to the edge of the window and the view scrolls along,
   faster the further out you go. Clips and ranges also scroll up and down.
@@ -772,7 +773,14 @@ it quiet while you just play back.
 **Count yourself in.** With **Countoff** on (Transport menu, **Keypad 8**),
 Record first clicks **1 Bar**, **2 Bars** or **4 Bars** (the Audio menu) at
 the tempo where you start, in silence. Then the project plays and the take
-starts on the beat. Stop during the count stops it.
+starts on the beat. Stop during the count stops it. While it counts, the
+Record button blinks and the position counts down to the start,
+such as **−2.1.1**.
+
+**See what you're recording.** While a take records, it shows in red on its
+track from where it started to the playhead, and its waveform draws in as it
+comes, so you see the level and the gaps while you play. The red dot of the
+track that records breathes, so you can tell it from a track that is only armed.
 
 **Replace just the bars you missed.** To punch in:
 
@@ -907,6 +915,8 @@ To start:
 
 In the piano roll:
 
+- **The keys light as the song plays.** A key takes the track's color
+  while one of its notes sounds.
 - **Click a key** to hear it and select every note of that pitch. **Shift**
   adds them to the selection, and a drag down or up the keys selects a range
   of pitches.

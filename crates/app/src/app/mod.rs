@@ -147,6 +147,9 @@ pub struct Overlay {
     pub brace: bool,
     /// Punch In/Out's range while it's on (beats): a red bar under the loop's place in the ruler and lines down the tracks.
     pub punch: Option<(f64, f64)>,
+    /// While a clip is dragged and its edge snapped to another clip's edge, a section, the loop or the playhead
+    /// (motion rec 30): that place (beats), a line down the tracks for as long as it holds.
+    pub snap_line: Option<f64>,
     /// The sections' pills in the ruler's top strip, and where the painter leaves them for the pointer.
     pub sections: Vec<SectionOv>,
     pub pills: Rc<RefCell<Vec<(String, crate::sections::Pill)>>>,
@@ -168,7 +171,9 @@ pub struct Overlay {
     pub inserts: HashMap<String, Vec<crate::inserts::Line>>,
     pub tails: HashMap<String, Vec<crate::inserts::Line>>,
     /// Each track's output level (left, right) on the fader's scale, for the meter at its header's right.
-    pub meters: HashMap<String, (f32, f32)>,
+    pub meters: HashMap<String, crate::kit::meter::Levels>,
+    /// Controls automation drives now, "vol:<id>" / "pan:<id>" (motion rec 23).
+    pub automated: std::collections::BTreeSet<String>,
     /// Each track's automation mode as its header's picker says it ("Read", "Touch", "Latch"), Main's under `MAIN_ID`.
     pub modes: HashMap<String, String>,
     /// Automation shows (the corner's Automation button is lit); the project has a picture (no "+ Video").
@@ -179,7 +184,7 @@ pub struct Overlay {
     /// The header volume or pan box a single click picked (its track, whether it is the pan): drawn with the ring (13a).
     pub box_picked: Option<(String, bool)>,
     /// Main's output level (left, right) on the fader's scale, for the meter in its header.
-    pub main_meter: (f32, f32),
+    pub main_meter: crate::kit::meter::Levels,
     /// Main's Mono and Bypass checks, lit while on (mixer::Mix, for me only).
     pub checks: (bool, bool),
     /// The Solo/Cue switch on Cue (G1 of the cue options): S shows a headphone, Main's switch says cue.
@@ -214,6 +219,8 @@ pub struct Overlay {
     pub audition: Option<(usize, usize)>,
     /// The take being recorded: its track row and where it started (beats); it reaches the playhead.
     pub recording: Option<(usize, f64)>,
+    /// That take's waveform so far (motion rec 26): this pass's peaks (0-255) spread from its start to its end (beats).
+    pub rec_wave: Option<(f64, f64, Vec<u8>)>,
     /// Strip Silence's preview: track row, start and end in beats, whether that stretch stays.
     pub strip: Vec<(usize, f64, f64, bool)>,
     /// Quantize Audio's preview: its tracks' rows, and each hit with where it goes (beats).
@@ -224,6 +231,10 @@ pub struct Overlay {
     pub pins: Vec<PinOv>,
     /// Agents' cursors (where an agent's last run changed things): beat, track row (None: off the tracks shown) and name.
     pub agents: Vec<(f64, Option<usize>, String)>,
+    /// An agent's run that just came in, washed once in its color (motion rec 3): beats from and to, row, name, strength.
+    pub flashes: Vec<(f64, f64, usize, String, f32)>,
+    /// Mix boxes an agent's run just set, washing (motion rec 25): key → (who, strength).
+    pub box_washes: HashMap<String, (String, f32)>,
     /// Render with Plug-in's Preview: the clip's track row and where it plays (beats), a line over the clip.
     pub proc_at: Option<(usize, f64)>,
     /// The section notes band under the tempo track while any section has a note or a lock (timeline_notes.rs).

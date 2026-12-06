@@ -36,7 +36,15 @@ struct Seg { track: String, clip: LaunchClip, anchor: f64, start: f64, end: f64 
 pub struct Piece { pub id: String, pub track: String, pub start: f64, pub length: f64, pub blob: Option<String>, pub offset: f64, pub ch: Option<i64>, pub gain_db: f64 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
-pub struct TrackState { pub playing: Option<String>, pub pending: Option<String>, pub stopping: bool, pub phase: f64 }
+pub struct TrackState {
+    pub playing: Option<String>, pub pending: Option<String>, pub stopping: bool, pub phase: f64,
+    /// The playing clip loops (Track Status's pie, motion rec 17).
+    pub looping: bool,
+    /// Frames until the playing clip ends, stops or gives way to the waiting one; None while it goes on.
+    pub until: Option<f64>,
+    /// Where on the playing clip (0..1, as `phase`) it ends or switches, when that comes in this pass (motion rec 19).
+    pub ends_at: Option<f64>,
+}
 
 /// Arrangement frames a track leaves out: from `from` to `to` (infinite: until Back to Arrangement).
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -137,6 +145,12 @@ impl Launcher {
             pending: pending.map(|p| p.clip.id.clone()),
             stopping: playing.is_some_and(|p| p.end != f64::INFINITY && p.clip.r#loop) && pending.is_none(),
             phase: playing.map_or(0.0, |p| ((pos - p.anchor) % l + l) % l / l),
+            looping: playing.is_some_and(|p| p.clip.r#loop),
+            until: playing.filter(|p| p.end.is_finite()).map(|p| p.end - pos),
+            ends_at: playing.filter(|p| p.end.is_finite()).and_then(|p| {
+                let pass = p.anchor + ((pos - p.anchor) / l).floor() * l;
+                (p.end <= pass + l).then(|| (p.end - pass) / l)
+            }),
         }
     }
 
@@ -221,6 +235,23 @@ mod tests {
         l.back_to_arrangement(BAR * 4.0);
         assert!(!l.overriding());
         assert_eq!(l.cuts().get("t1"), Some(&Over { from: 0.0, to: BAR * 4.0 }));
+    }
+
+    #[test]
+    fn the_state_says_when_the_playing_clip_gives_way() {
+        let mut l = Launcher::default();
+        l.launch("t", LaunchClip::plain("c1", None, 0.0, 2.0 * BAR, 2.0 * BAR, true), 0.0);
+        let st = l.state("t", 2.5 * BAR);
+        assert!(st.looping);
+        assert_eq!((st.until, st.ends_at), (None, None), "a loop goes on");
+        l.launch("t", LaunchClip::plain("c2", None, 0.0, BAR, BAR, false), 3.0 * BAR);
+        let st = l.state("t", 2.5 * BAR);
+        assert_eq!(st.until, Some(0.5 * BAR));
+        assert_eq!(st.ends_at, Some(0.5), "the switch is half way through this pass");
+        assert_eq!(l.state("t", 0.5 * BAR).ends_at, None, "not in the first pass");
+        let st = l.state("t", 3.25 * BAR);
+        assert!(!st.looping);
+        assert_eq!((st.until, st.ends_at), (Some(0.75 * BAR), Some(1.0)), "a one-shot ends at its end");
     }
 
     #[test]

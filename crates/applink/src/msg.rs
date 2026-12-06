@@ -427,6 +427,10 @@ pub enum ServerMsg {
         /// The cue bus's peak (Cue Out, after the cue volume), only while something is cued.
         #[serde(default)]
         cue: Option<f64>,
+        /// While a take records (motion rec 26): its loudest sample per 20 ms since the last state, 0-255 of full
+        /// scale, oldest first.
+        #[serde(default)]
+        rec: Vec<u8>,
     },
     Error {
         #[serde(default)]

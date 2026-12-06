@@ -137,7 +137,11 @@ public:
         // integrated (LUFS) and true peak (dBTP); -inf before there is any.
         double loud[4] = {-INFINITY, -INFINITY, -INFINITY, -INFINITY};
         float cue = 0.0f;  // the cue bus's peak since the last take (after the cue volume), 0 with no cue on
+        // The take recording (motion rec 26): its loudest sample per 20 ms since the last state, oldest first,
+        // 0-255 of full scale, so the editor draws its waveform as it comes in. Empty when nothing records.
+        std::vector<uint8_t> rec;
     };
+    static constexpr int kRecPeakPerSecond = 50;
     State take();
     // Plug-in returns that weren't back in time since play started, summed over
     // the chains (gaps played dry).
@@ -451,6 +455,7 @@ private:
     std::map<std::string, Render> renders_;                   // by render key
     std::shared_ptr<Decoded> render(const Render& r, std::string& error);
     std::vector<std::string> newlyMissing_;
+    std::vector<uint8_t> recPeaks_;  // the take's peaks not sent yet (mutex_), motion rec 26
 
 
     // Snapshot hand-over, as the Wasm shell's: the audio thread takes the

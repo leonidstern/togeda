@@ -88,11 +88,18 @@
 
   /* How strong a dimmed whole is (S1 state roles, Leo 2026-12-04): disabled
      controls, a bypassed or stopped part, quiet words, a picture under the
-     pointer. GPUI: theme::O_*. */
+     pointer; flash: where an agent's run just changed things, at its start (Leo
+     2026-12-05, motion rec 3); lift: a playing Session clip's body up to the
+     playhead, toward the page (motion rec 16); hush: the veil over a strip that
+     solo silences (motion rec 22, lighter on Leo's pin "maybe less dim"). GPUI:
+     theme::O_*. */
   --opacity-disabled: 0.4;
   --opacity-dim: 0.55;
   --opacity-quiet: 0.7;
   --opacity-hover: 0.9;
+  --opacity-flash: 0.45;
+  --opacity-lift: 0.3;
+  --opacity-hush: 0.15;
 
   /* One control's own sizes (S7, S9, S12, Leo 2026-12-04), px. GPUI:
      theme::P_*. Panels on four steps, smaller (Leo 2026-12-04, "panels can be
@@ -101,7 +108,9 @@
      is panel-lg 340, a sheet 440, a big one (Export, Keyboard Shortcuts)
      sheet-lg 780. hit: the smallest clickable size (Leo 2026-12-04, "do recs"
      5): every mark keeps its drawn size, its hit zone grows to at least this,
-     centered on it, the nearest mark winning (editor_core::hit::HIT). */
+     centered on it, the nearest mark winning (editor_core::hit::HIT).
+     chain-list: Track View's two fixed columns left of the cards, the inserts
+     list and the track strip (Leo 2026-12-05, Track View picks 2 and 4b). */
   --size-knob: 26px;
   --size-knob-lg: 32px;
   --size-knob-box: 28px;
@@ -127,6 +136,7 @@
   --size-scrollbar: 4px;
   --size-meter: 9px;
   --size-strip: 22px;
+  --size-chain-list: 200px;
   --size-hit: 16px;
   --size-sync-chip: 140px;
 

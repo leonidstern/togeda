@@ -217,6 +217,7 @@ impl Shell {
             // The roll and the Clip View draw the bar's ends in their one row (pick 1).
             if let Some(r) = &roll { let d = d.clone(); r.update(cx, |r, cx| r.set_bar(d, cx)); }
             if let Some(v) = &clip_view { let d = d.clone(); v.update(cx, |v, cx| v.set_bar(d, cx)); }
+            if let Some(p) = &panels { let dev = p.1.clone(); d.update(cx, |b, cx| b.set_devices(&dev, cx)); }
         }
         // Bring Back Tracks… asks for the window's sheet.
         if let Some(d) = &doc {
@@ -1614,6 +1615,7 @@ impl Shell {
             ("playing", yes(tl.want_playing)),
             ("playhead", format!("{:.2}", tl.view.playhead)),
             ("insert_pulses", if tl.insert_pulses(cx) { "yes" } else { "no" }.to_string()),
+            ("snap_line", tl.snap_line_beat(cx).map_or("none".into(), |b| format!("{b:.2}"))), // motion rec 30, beats
             ("plays_from", format!("{:.2}", tl.play_from.unwrap_or(tl.stopped_at))), // where Play starts while stopped
             ("zoom", format!("{:.1}", tl.view.ppb)),
             // The grid by its id and Snap ("auto on", "8t off"), the Nudge amount, and the loop ("on 16.00-32.00",
@@ -1726,6 +1728,7 @@ impl Shell {
                 v.iter().map(|c| format!("{:.2}-{:.2} {}", c.s / project::PPQ, c.e / project::PPQ, t.lanes.iter().find(|l| l.id == c.lane).map_or("Main", |l| l.name.as_str()))).collect::<Vec<_>>().join(", ")
             });
             g.push(("comps", comps));
+            if let Some(p) = &self.panels { g.extend(p.1.read(cx).glance(cx)); }
         }
         g
     }

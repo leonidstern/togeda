@@ -47,7 +47,7 @@ pub struct Frame {
     pub returns: Vec<String>,
     pub main_volume: f64,
     pub peaks: HashMap<String, String>,
-    pub meters: HashMap<String, (f32, f32)>,
+    pub meters: HashMap<String, crate::kit::meter::Levels>,
     pub solo: BTreeSet<String>,
     /// Cue (G1 of the cue options): the Solo/Cue switch on Cue, the cued tracks, the Cue volume and meter.
     pub cue_mode: bool,
@@ -67,6 +67,12 @@ pub struct Frame {
     pub notes_on: HashMap<usize, Vec<f32>>,
     /// Per column with a note meter: its last note played (pitch, velocity).
     pub last_note: HashMap<usize, (i64, i64)>,
+    /// Track Status (motion rec 17): whole bars left on a playing clip that ends, by column.
+    pub bars_left: HashMap<usize, i64>,
+    /// Controls automation drives now, "vol:<id>" / "pan:<id>" (motion rec 23).
+    pub automated: BTreeSet<String>,
+    /// Mix boxes an agent's run just set, washing (motion rec 25): key → (who, strength).
+    pub washes: HashMap<String, (String, f32)>,
     /// For blinking: seconds since the view opened.
     pub t: f32,
 }
@@ -239,7 +245,8 @@ fn paint_item(f: &Frame, l: &Layout, it: &Item, ox: f32, oy: f32, window: &mut W
                 window.paint_quad(fill(rb(R::new(r.x, r.y + r.h, r.w, GAP), ox, oy), theme::c(color)));
                 window.paint_quad(fill(rb(R::new(r.x, r.y + r.h, r.w, hair), ox, oy), line::seam(theme::c(color))));
             }
-            tri(window, r.x + ox + 5.0, r.y + oy + r.h / 2.0 - 3.0, 6.0, theme::c(theme::LABEL));
+            // Motion rec 20: the triangle lights green while the scene's clips play, and blinks while one waits.
+            tri(window, r.x + ox + 5.0, r.y + oy + r.h / 2.0 - 3.0, 6.0, lit_ink(theme::c(theme::LABEL), scene_lit(f, *i, cx.reduce_motion())));
             let name = match f.scenes[*i].as_str() { "" => (i + 1).to_string(), n => n.to_string() };
             let name = fit(window, &name, theme::T_MICRO, r.w - 20.0);
             toggle::text(window, cx, &name, r.x + ox + 15.0, r.y + oy + (r.h - theme::T_MICRO - 4.0) / 2.0, theme::T_MICRO, Hsla { a: 0.45, ..theme::c(theme::LABEL) }, TextAlign::Left);
@@ -285,6 +292,15 @@ fn paint_item(f: &Frame, l: &Layout, it: &Item, ox: f32, oy: f32, window: &mut W
                 let on = f.play.get(c).is_some_and(|p| p.playing.is_some());
                 let sq = R::new(row.x + row.w / 2.0 - 3.0, row.y + row.h / 2.0 - 3.0, 6.0, 6.0);
                 toggle::boxed(window, rb(sq, ox, oy), theme::c(if on { theme::LEVEL } else { theme::FG_2 }), None);
+                // Motion rec 17, Track Status (Live's): a looping clip's pie goes round once a pass; a clip that ends
+                // counts its bars down. A click there opens the playing clip.
+                if let Some(p) = f.play.get(c).filter(|p| p.playing.is_some()) {
+                    let (px0, py0) = (row.x + ox + STATUS_X, row.y + oy + row.h / 2.0);
+                    match f.bars_left.get(c) {
+                        Some(n) if !p.looping => label(window, cx, &format!("\u{2212}{n}"), R::new(row.x + 2.0, row.y, sq.x - row.x - 4.0, row.h), ox, oy, theme::T_MICRO, theme::FG_2, TextAlign::Left),
+                        _ => pie(window, px0, py0, PIE_R, p.phase as f32, theme::c(theme::FG_2)),
+                    }
+                }
                 arrangement_mark(window, R::new(r.x, r.y + GAP, r.w, SLOT_H), f.cols[*c].off_arr, ox, oy);
             }
         }
@@ -369,9 +385,22 @@ fn paint_slot(f: &Frame, c: usize, scene: Option<usize>, r: R, ox: f32, oy: f32,
     let ts = f.play.get(&c).cloned().unwrap_or_default();
     let mine = ts.playing.as_deref() == Some(k.id.as_str());
     let waiting = ts.pending.as_deref() == Some(k.id.as_str());
-    let blink = (f.t * 4.0) as i32 % 2 == 0;
-    let lit = if mine { if ts.stopping || ts.pending.as_ref().is_some_and(|p| p != &k.id) { blink } else { true } } else { waiting && blink };
-    tri(window, r.x + ox + 5.0, r.y + oy + r.h / 2.0 - 3.0, 6.0, theme::c(if lit { theme::LEVEL } else { ink }));
+    // One blink for every waiting clip, from one clock, at base (motion rec 1); half lit with Reduce Motion (rec 2).
+    let blink = theme::blink(cx.reduce_motion());
+    let lit = if mine { if ts.stopping || ts.pending.as_ref().is_some_and(|p| p != &k.id) { blink } else { 1.0 } } else if waiting { blink } else { 0.0 };
+    // Motion rec 16: the playing clip's body lifts toward the page up to the playhead, inside the clip's own box (its
+    // seams and the row's hairlines stay as they are, Leo 2026-12-05 pin: "edges ... same rules as for clips").
+    if mine {
+        window.paint_quad(fill(rb(R::new(r.x, r.y, r.w * ts.phase as f32, r.h), ox, oy), Hsla { a: theme::O_LIFT, ..theme::c(theme::PAGE) }));
+        // Motion rec 19: where it gives way (the waiting clip starts, or it stops), a line of the ink across it.
+        if let Some(e) = ts.ends_at.filter(|_| ts.pending.is_some() || ts.stopping) {
+            // Drawn as a clip's join: a device pixel of its own color 30 % darker (kit::line::seam, Leo's pin on 19).
+            let hair = line::hair(window);
+            let x = (r.x + r.w * e as f32).min(r.x + r.w - hair);
+            window.paint_quad(fill(rb(R::new(x, r.y, hair, r.h), ox, oy), line::seam(theme::c(col.color))));
+        }
+    }
+    tri(window, r.x + ox + 5.0, r.y + oy + r.h / 2.0 - 3.0, 6.0, lit_ink(theme::c(ink), lit));
     let name = fit(window, &k.name, theme::T_MICRO, r.w - 20.0);
     toggle::text(window, cx, &name, r.x + ox + 15.0, r.y + oy + (r.h - theme::T_MICRO - 4.0) / 2.0, theme::T_MICRO, Hsla { a: 0.45, ..theme::c(ink) }, TextAlign::Left);
     if mine {
@@ -380,6 +409,36 @@ fn paint_slot(f: &Frame, c: usize, scene: Option<usize>, r: R, ox: f32, oy: f32,
     if let Some(ring) = ring {
         window.paint_quad(gpui::quad(bnd, gpui::Corners::all(px(theme::R2)), gpui::transparent_black(), gpui::Edges::all(px(theme::RING_W)), ring, gpui::BorderStyle::Solid));
     }
+}
+
+/// Track Status's pie: its center a little in from the Stop row's left, its radius.
+pub(crate) const STATUS_X: f32 = 9.0;
+const PIE_R: f32 = 4.5;
+
+/// A pie `frac` of the way round from twelve o'clock, filled, in a ring.
+fn pie(window: &mut Window, x: f32, y: f32, r: f32, frac: f32, color: Hsla) {
+    let at = |a: f32, rr: f32| point(px(x + rr * a.sin()), px(y - rr * a.cos()));
+    let mut ring = PathBuilder::stroke(px(theme::LINE_W));
+    ring.move_to(at(0.0, r));
+    for i in 1..=32 { ring.line_to(at(i as f32 / 32.0 * std::f32::consts::TAU, r)); }
+    if let Ok(p) = ring.build() { window.paint_path(p, color); }
+    let n = (frac.clamp(0.0, 1.0) * 32.0).ceil() as i32;
+    if n == 0 { return; }
+    let mut wedge = PathBuilder::fill();
+    wedge.move_to(point(px(x), px(y)));
+    for i in 0..=n { wedge.line_to(at((i as f32 / 32.0).min(frac) * std::f32::consts::TAU, r)); }
+    wedge.close();
+    if let Ok(p) = wedge.build() { window.paint_path(p, color); }
+}
+
+/// A scene's launch light (motion rec 20): blinking while any of its clips waits to start, lit while every clip in its
+/// row plays, else dark.
+pub(crate) fn scene_lit(f: &Frame, scene: usize, still: bool) -> f32 {
+    let row: Vec<(usize, &str)> = f.clips.iter().filter(|((_, s), _)| *s == scene).map(|((c, _), k)| (*c, k.id.as_str())).collect();
+    let st = |c: usize| f.play.get(&c);
+    if row.iter().any(|(c, id)| st(*c).and_then(|t| t.pending.as_deref()) == Some(*id)) { return theme::blink(still); }
+    let playing = !row.is_empty() && row.iter().all(|(c, id)| st(*c).and_then(|t| t.playing.as_deref()) == Some(*id));
+    if playing { 1.0 } else { 0.0 }
 }
 
 /// Lighter panels P-c (Leo 2026-12-03): the S button's grey with no frame, as the track header's 0.0 and C (H6).
@@ -466,7 +525,8 @@ fn paint_strip(f: &Frame, _l: &Layout, c: Option<usize>, compact: bool, r: R, ox
     let inside = match c { Some(c) => c > 0 && f.cols[c - 1].ret == f.cols[c].ret, None => f.cols.last().is_some_and(|k| k.ret) };
     if inside { line::grid_v(window, r.x + ox, r.y + oy, r.h, line::Grid::Beat); }
     let vol = col.map_or(f.main_volume, |c| c.volume);
-    let meter = f.meters.get(id).copied().unwrap_or((0.0, 0.0));
+    let (auto_vol, auto_pan) = (f.automated.contains(&format!("vol:{id}")), f.automated.contains(&format!("pan:{id}")));
+    let meter = f.meters.get(id).copied().unwrap_or_default();
     let sp = spec(col, f.returns.len(), compact, f.sends_scroll);
     for (b, part) in strip_parts(r, &sp) {
         match part {
@@ -482,7 +542,7 @@ fn paint_strip(f: &Frame, _l: &Layout, c: Option<usize>, compact: bool, r: R, ox
                 let (on, txt) = if part == Part::Mono { (f.mono, "Mono") } else { (f.bypass, "Bypass") };
                 toggle::boxed(window, rb(b, ox, oy), theme::c(if on { theme::ACCENT } else { theme::FILL_3_SOLID }), None);
                 toggle::hot(window, rb(b, ox, oy));
-                label(window, cx, txt, b, ox, oy, theme::T_MICRO, if on { theme::WHITE } else { theme::FG }, TextAlign::Center); // 10 pt regular, as the strips' words (Leo 2026-12-04, "smaller fonts")
+                label(window, cx, txt, b, ox, oy, theme::T_MICRO, if on { theme::ON_ACCENT } else { theme::FG }, TextAlign::Center); // 10 pt regular, as the strips' words (Leo 2026-12-04, "smaller fonts")
             }
             // A MIDI track has no Input (its notes come from controllers through the app): its instrument is there instead
             // (Leo 2026-12-04, rec D1, one strip for MIDI tracks), or "+ instrument" while it has none.
@@ -535,13 +595,17 @@ fn paint_strip(f: &Frame, _l: &Layout, c: Option<usize>, compact: bool, r: R, ox
                 toggle::boxed(window, rb(b, ox, oy), theme::c(theme::FILL_3_SOLID), None); // P-c: fill-3, was the page's dark
                 label(window, cx, &t, b, ox, oy, theme::T_MICRO, if red { theme::DANGER } else { theme::FG }, TextAlign::Center);
             }
-            Part::Volume => value_box(window, cx, b, ox, oy, &fmt_vol(vol), None, theme::FG),
+            Part::Volume => {
+                value_box(window, cx, b, ox, oy, &fmt_vol(vol), None, if auto_vol { theme::ACCENT } else { theme::FG });
+                if let Some((by, a)) = f.washes.get(&format!("vol:{id}")) { crate::app::draw::wash(window, rb(b, ox, oy), by, *a, theme::R1); }
+            }
             Part::Pan => {
                 let p = col.unwrap().pan;
-                if compact { value_box(window, cx, b, ox, oy, &fmt_pan(p), None, theme::FG); } else {
+                if compact { value_box(window, cx, b, ox, oy, &fmt_pan(p), None, if auto_pan { theme::ACCENT } else { theme::FG }); } else {
                     knob::paint_in(window, rb(b, ox, oy), ((p + 1.0) / 2.0) as f32, 0.5, knob_state(window, f, b, ox, oy), theme::c(theme::ACCENT));
-                    label(window, cx, &fmt_pan(p), R::new(b.x - 8.0, b.y + b.h, b.w + 16.0, 10.0), ox, oy, theme::T_MICRO, theme::FG_2, TextAlign::Center);
+                    label(window, cx, &fmt_pan(p), R::new(b.x - 8.0, b.y + b.h, b.w + 16.0, 10.0), ox, oy, theme::T_MICRO, if auto_pan { theme::ACCENT } else { theme::FG_2 }, TextAlign::Center);
                 }
+                if let Some((by, a)) = f.washes.get(&format!("pan:{id}")) { crate::app::draw::wash(window, rb(b, ox, oy), by, *a, theme::R1); }
             }
             // The kit's activator and S at the strip's size: 10 pt regular words, the number not bold (Live's mixer).
             Part::Activator => {
@@ -621,7 +685,7 @@ fn paint_strip(f: &Frame, _l: &Layout, c: Option<usize>, compact: bool, r: R, ox
             }
             Part::Fader => {
                 if compact {
-                    meter::paint(window, rb(b, ox, oy), (meter.0, meter.1));
+                    meter::paint(window, rb(b, ox, oy), meter);
                     continue;
                 }
                 let t = fader_track(b);
@@ -629,11 +693,11 @@ fn paint_strip(f: &Frame, _l: &Layout, c: Option<usize>, compact: bool, r: R, ox
                 let mw = if t.w < 20.0 { 8.0 } else { 10.0 };
                 let m = R::new(t.x + t.w - mw, t.y, mw, t.h);
                 window.paint_quad(fill(rb(m, ox, oy), theme::c(theme::SUNK)));
-                meter::paint(window, rb(m.inset(2.0, 2.0, 2.0, 2.0), ox, oy), (meter.0, meter.1));
+                meter::paint(window, rb(m.inset(2.0, 2.0, 2.0, 2.0), ox, oy), meter);
                 let y = t.y + t.h * (1.0 - db_to_pos(vol) as f32);
                 // 5a: the thumb hovers with the pointer over the fader and stays pressed while its drag is held.
                 let s = if f.editable { crate::kit::hot::state(window, (b.x + ox, b.y + oy, b.w, b.h)) } else { crate::kit::states::State::Rest };
-                crate::kit::fader::thumb(window, t.x + ox, y + oy, t.w, s);
+                crate::kit::fader::thumb_in(window, t.x + ox, y + oy, t.w, s, auto_vol);
                 let slim = t.w < 20.0;
                 // Slim (COL 80): the marks 1 pt off the track, words 3 pt on, so "60" fits beside a 36 pt level box.
                 let mx = t.x + t.w + if slim { 1.0 } else { 6.0 };
@@ -648,6 +712,15 @@ fn paint_strip(f: &Frame, _l: &Layout, c: Option<usize>, compact: bool, r: R, ox
             }
         }
     }
+    // Motion rec 22: a strip a solo silences fades back to the quiet step (Leo 2026-12-05 pin: "maybe less dim").
+    if silenced(f, col) { window.paint_quad(fill(rb(r, ox, oy), Hsla { a: theme::O_HUSH, ..panel })); }
+}
+
+/// A track another's solo silences (motion rec 22): someone is soloed, not this track, not solo-safe; not a return or
+/// Main, and not while S is Cue (cue doesn't silence).
+pub(crate) fn silenced(f: &Frame, col: Option<&ColView>) -> bool {
+    let Some(c) = col else { return false };
+    !f.cue_mode && !f.solo.is_empty() && !f.solo.contains(&c.id) && !c.safe && !c.ret
 }
 
 #[cfg(test)]
@@ -670,4 +743,9 @@ mod tests {
         assert_eq!(empty_slot_fill(State::Rest), None);
         assert_eq!(empty_slot_fill(State::Hover), Some(theme::ROW_HOVER));
     }
+}
+
+/// A launch triangle's ink at `lit` (0 its rest ink, 1 the level green, between: the green over the ink).
+pub(crate) fn lit_ink(rest: gpui::Hsla, lit: f32) -> gpui::Hsla {
+    if lit >= 1.0 { theme::c(theme::LEVEL) } else if lit <= 0.0 { rest } else { rest.blend(Hsla { a: lit, ..theme::c(theme::LEVEL) }) }
 }

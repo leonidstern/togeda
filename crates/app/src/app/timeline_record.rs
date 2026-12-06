@@ -43,7 +43,7 @@ impl Timeline {
         };
         self.mix.update(cx, |m, cx| m.set_armed(Some(track.clone()), cx));
         self.rec_busy = true;
-        { let mut a = live.audio.lock().unwrap(); a.recording = true; a.rec_full = false; }
+        { let mut a = live.audio.lock().unwrap(); a.recording = true; a.rec_full = false; a.rec_peaks.clear(); }
         // Little room left on the disk (recs 17): said, and the take still starts.
         let low = record::free_bytes(&doc.read(cx).folder())
             .and_then(|free| record::space_warning(free, live.rate as f64, if source == Source::Mic { 1 } else { 2 }));
@@ -141,6 +141,29 @@ impl Timeline {
         let r = self.rec.as_ref()?;
         let from = if r.lp.is_some() && self.looped.heard() && self.view.playhead < r.from { self.looped.s } else { r.from };
         Some((self.data.project.tracks.iter().position(|t| t.id == r.track)?, from))
+    }
+
+    /// The take's waveform as it comes in (motion rec 26): the peaks of this pass (a loop's passes each start at the
+    /// loop), from where it started to the last peak in, laid on beats by the tempo at its two ends.
+    pub(super) fn rec_wave_ov(&self) -> Option<(f64, f64, Vec<u8>)> {
+        let (_, from) = self.recording_ov()?;
+        let live = self.live()?;
+        let peaks = live.audio.lock().unwrap().rec_peaks.clone();
+        if peaks.is_empty() { return None; }
+        let per = live.rate as f64 / editor_core::audio::REC_PEAKS_PER_SECOND;
+        let f0 = live.frame_of_beat(from) as f64;
+        let n = (((live.frame_of_beat(self.view.playhead) as f64 - f0) / per).floor().max(0.0) as usize).min(peaks.len());
+        if n == 0 { return None; }
+        let end = live.beat_of_frame(f0 + n as f64 * per);
+        Some((from, end, peaks[peaks.len() - n..].to_vec()))
+    }
+
+    /// Record is on but not taking yet (motion rec 8): a Countoff is running, or the playhead is before the punch-in.
+    pub(in crate::app) fn rec_waiting(&self) -> bool {
+        if !self.want_playing { return false; }
+        if self.count_left().is_some() { return true; }
+        let Some((a, _)) = self.rec.as_ref().and_then(|r| r.punch) else { return false };
+        self.live().is_some_and(|l| l.heard_frame() < a)
     }
 
     // ---------- Click, Countoff, Punch In/Out and Low Latency Monitoring (Leo 2026-12-02, recs 1-4) ----------

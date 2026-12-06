@@ -143,6 +143,7 @@ fn an_edit_knows_its_bars_its_new_tracks_and_plays_them_held_back_while_the_agen
     assert!(places.iter().any(|p| p.track == clip.span.t && p.e > p.s && !p.whole), "{places:?}");
     let (tracks, _) = edit_adds(&doc.edit.ed, &e);
     assert!(tracks.contains(&track), "{tracks:?} vs {track}");
+    assert!(editor_core::agent_places::edit_settings(&doc.edit.ed, &e).is_empty(), "a move sets no mix box");
     let said = editor_core::agent_say::say_edit(&e.what, Some(&doc.song));
     assert!(said.say.contains("volume"), "{}", said.say);
 
@@ -151,6 +152,38 @@ fn an_edit_knows_its_bars_its_new_tracks_and_plays_them_held_back_while_the_agen
     let (heard, _) = doc.heard();
     assert!(heard.tracks.iter().find(|t| t.id == track).unwrap().mute, "the new track plays muted");
     assert!(!doc.song.tracks.iter().find(|t| t.id == track).unwrap().mute, "the project itself is untouched");
+}
+
+#[test]
+fn the_track_an_agent_is_at_work_on_is_named_for_its_header() {
+    use gpui_timeline::panels::Doc;
+    let tmp = tempfile::tempdir().unwrap();
+    let f = fixture::make_project(tmp.path(), "Work").unwrap();
+    let window = EditDoc::open_with(&f.togeda, "me", Env::fixed(1_700_000_000_000.0)).unwrap();
+    let mut doc = Doc::new(window, "me".into());
+    assert!(doc.agent_at_work().is_empty(), "no agent at work: no wait line");
+    let track = doc.song.tracks[1].id.clone();
+    doc.cursor_for_test("Claude", 0.0, &track);
+    let at = doc.agent_at_work();
+    assert_eq!(at.get(&track).map(String::as_str), Some("Claude"), "{at:?}");
+    assert_eq!(at.len(), 1, "only the track it is on");
+}
+
+#[test]
+fn an_agents_mix_change_names_the_box_it_set() {
+    use editor_core::agent_places::edit_settings;
+    use project::edit::agent_edits::agent_edits;
+    let tmp = tempfile::tempdir().unwrap();
+    let f = fixture::make_project(tmp.path(), "Mix").unwrap();
+    let mut window = EditDoc::open_with(&f.togeda, "me", Env::fixed(1_700_000_000_000.0)).unwrap();
+    let mut agent = EditDoc::open_with(&f.togeda, "agent", Env::fixed(1_700_000_001_000.0)).unwrap();
+    let t = agent.song().tracks[0].id.clone();
+    let _name = agent.ed.doc.subscribe_pre_commit(Box::new(|p| { p.modifier.set_message("Claude: mix Drums --volume -3"); true }));
+    agent.ed.tx("Mix", |e| e.set_track(&t, project::edit::TrackFields { name: None, volume_db: Some(-3.0), pan: None, mute: None, color: None }));
+    agent.save().unwrap();
+    assert!(window.bring_in().unwrap());
+    let e = agent_edits(&window.ed.doc).remove(0);
+    assert_eq!(edit_settings(&window.ed, &e), vec![(t, "vol")]);
 }
 
 /// Makes a project with an agent's edits in it for looking at the Chat by hand: `AGENT_SHOT_DIR=… cargo test … -- --ignored`.

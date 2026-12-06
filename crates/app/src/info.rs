@@ -388,7 +388,7 @@ fn icon_button(id: &'static str, icon: crate::kit::icon::Icon, on: bool, words: 
         div().id(id).flex_none().flex().items_center().justify_center().size(px(theme::H_CTL_XS)).rounded(px(theme::R2))
             .when(on, |d| d.bg(theme::c(theme::ACCENT)))
             .when(!on, |d| d.hover(|s| s.bg(theme::c(theme::HOVER))).active(|s| s.bg(theme::c(theme::PRESSED))))
-            .child(crate::kit::icon::glyph(icon, crate::kit::theme::ICON).text_color(theme::c(if on { theme::WHITE } else { theme::FG_2 }))),
+            .child(crate::kit::icon::glyph(icon, crate::kit::theme::ICON).text_color(theme::c(if on { theme::ON_ACCENT } else { theme::FG_2 }))),
         words,
     )
 }
