@@ -123,8 +123,26 @@ pub fn is_drum_track(t: &crate::types::Track) -> bool {
     l.split(|c: char| !c.is_alphanumeric()).any(|w| matches!(w, "drum" | "drums" | "beat" | "beats" | "kit" | "perc" | "percussion"))
 }
 
+/// A seeded number 0..1 per note and play (midiTools.ts `roll`): one copy, so the engine's snapshot (chance,
+/// velocity spread) and `togeda transform` (humanize, scatter) roll the same dice.
+pub fn roll(seed: i64, id: &str, k: f64) -> f64 {
+    let to_i32 = |x: f64| -> u32 { (x as i64) as u32 };
+    let mut h: u32 = (seed as i32 as u32) ^ 0x9e3779b9;
+    for c in id.encode_utf16() { h = (h ^ c as u32).wrapping_mul(0x85ebca6b); }
+    h = (h ^ to_i32(k + 1.0)).wrapping_mul(0xc2b2ae35);
+    h ^= h >> 16;
+    h as f64 / 4294967296.0
+}
+
 #[cfg(test)]
 mod drum_tests {
+    #[test]
+    fn roll_is_the_clis_old_u32_roll() {
+        // `togeda` had its own copy with u32 seeds and steps: the same dice for every seed and step it used.
+        let old = |seed: u32, id: &str, k: u32| { let mut h = seed ^ 0x9e3779b9; for c in id.encode_utf16() { h = (h ^ c as u32).wrapping_mul(0x85ebca6b); } h = (h ^ (k + 1)).wrapping_mul(0xc2b2ae35); h ^= h >> 16; h as f64 / 4294967296.0 };
+        for seed in [0u32, 1, 2, 3, 7, 8, 12345] { for id in ["a", "n1", "x-9"] { assert_eq!(super::roll(seed as i64, id, 0.0), old(seed, id, 0)); } }
+    }
+
     #[test]
     fn a_track_named_drums_or_with_the_drums_role_is_a_drum_track_and_a_chat_track_is_not() {
         let t = |name: &str, role: Option<&str>| crate::types::Track { name: name.into(), role: role.map(str::to_string), ..Default::default() };

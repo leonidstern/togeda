@@ -96,7 +96,11 @@ fn comments(o: &mut Open, a: &Args) -> Result<Out> {
     if let Some(dir) = a.str("frames") { return t(crate::frames::pinned_frames(o, &resolve(&dir), a.has("all"))?); }
     let s = song(o);
     if let Some(to) = a.str("csv").or_else(|| a.str("mid")) {
-        let (bytes, n) = crate::export::export_comments(&s, o.ed.comments.as_ref(), a.has("mid"), a.has("all"))?;
+        // Export Comments as the app writes it: one copy, togeda_project::comment_export.
+        use togeda_project::comment_export as ce;
+        let threads = o.ed.comments.as_ref().map(togeda_project::comments::read_comments).unwrap_or_default();
+        let all = a.has("all");
+        let (bytes, n) = (if a.has("mid") { ce::midi(&s, &threads, all) } else { ce::csv(&s, &threads, all) }, ce::count(&threads, all));
         let file = resolve(&to);
         fs::write(&file, bytes).map_err(|e| if e.kind() == std::io::ErrorKind::NotFound { anyhow!("no folder to write {} in", file.display()) } else { e.into() })?;
         return t(format!("{} → {}", if n == 1 { "1 comment".to_string() } else { format!("{n} comments") }, file.display()));

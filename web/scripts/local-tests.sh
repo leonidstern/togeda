@@ -301,6 +301,8 @@ if [ "$MODE" = all ] || [ "$MODE" = e2e ]; then
   step "Browser tests"
   M="MEDIA_JOBS_BIN=$S/media-jobs"; D="DAW_MEDIA=$ROOT/build/daw-media"
   run_e2e update-e2e # the update bar on the listen view; the api is stood in for
+  # The page's Model and the Rust reader read the parity projects the same (no browser, no services).
+  run_e2e reader-parity
   run_e2e waitlist-e2e "API_BIN=$S/api"
   # jam-e2e is parked with the Session jam import (Leo 2026-12-03, pick 2b: jams wait as pending).
   run_e2e share-links-e2e "API_BIN=$S/api" "EDGE_PORT=$EDGE"

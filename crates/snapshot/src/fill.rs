@@ -17,15 +17,7 @@ pub fn db_to_pos(db: f64) -> f64 {
     if db <= -60.0 { 0.0 } else if db >= 0.0 { 0.8 + (db.min(6.0) / 6.0) * 0.2 } else { 0.8 * (1.0 + db / 60.0) }
 }
 
-/// A seeded roll per note and play (midiTools.ts `roll`).
-pub fn roll(seed: i64, id: &str, k: f64) -> f64 {
-    let to_i32 = |x: f64| -> u32 { (x as i64) as u32 };
-    let mut h: u32 = (seed as i32 as u32) ^ 0x9e3779b9;
-    for c in id.encode_utf16() { h = (h ^ c as u32).wrapping_mul(0x85ebca6b); }
-    h = (h ^ to_i32(k + 1.0)).wrapping_mul(0xc2b2ae35);
-    h ^= h >> 16;
-    h as f64 / 4294967296.0
-}
+pub use togeda_project::music::roll;
 
 struct Part {
     ti: i32, a: f64, len: f64, src: i32, fo: f64, ci: usize,

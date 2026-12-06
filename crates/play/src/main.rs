@@ -78,24 +78,6 @@ fn free_port() -> u16 {
     std::net::TcpListener::bind("127.0.0.1:0").ok().and_then(|l| l.local_addr().ok()).map_or(0, |a| a.port())
 }
 
-fn opener(engine: Arc<Mutex<Option<togeda_engine::Engine>>>) -> applink::Opener {
-    struct P(togeda_engine::Conn);
-    impl applink::Pipe for P {
-        fn send_text(&self, t: &str) { self.0.send_text(t) }
-        fn send_bytes(&self, b: &[u8]) { self.0.send_bytes(b) }
-    }
-    Arc::new(move |window, tx| {
-        let e = engine.lock().unwrap();
-        let c = e.as_ref()?.connect(window, move |f| {
-            let _ = tx.send(match f {
-                togeda_engine::Frame::Text(t) => applink::Frame::Text(t),
-                togeda_engine::Frame::Bytes(b) => applink::Frame::Bytes(b),
-                togeda_engine::Frame::Closed => applink::Frame::Closed,
-            });
-        });
-        Some(Box::new(P(c)) as Box<dyn applink::Pipe>)
-    })
-}
 
 struct Out { json: bool }
 impl Out {
@@ -208,7 +190,7 @@ async fn run(a: Args) -> Result<()> {
     if std::env::var_os("TOGEDA_PLAY_TEST").is_some_and(|v| !v.is_empty()) { cfg.formats = "test".into(); }
     applink::conn::expect_local();
     let engine = Arc::new(Mutex::new(Some(togeda_engine::Engine::start(cfg).map_err(|e| anyhow!("the engine didn't start: {e}"))?)));
-    applink::conn::set_local(Some(opener(engine.clone())));
+    applink::conn::set_local(Some(togeda_engine::opener(engine.clone())));
 
     out.status(&format!("Loading {name}: sounds and plug-ins…"));
     let live = Arc::new(session::connect(&op, &data, 256).await?);

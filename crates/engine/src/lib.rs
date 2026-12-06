@@ -316,6 +316,28 @@ impl Engine {
     }
 }
 
+/// Direct connections to the engine in `slot`, as applink's opener (`applink::conn::set_local`): what the engine
+/// sends goes to the connection's channel; none once the engine is gone. The app and `togeda-play` both open theirs
+/// here.
+pub fn opener(slot: std::sync::Arc<std::sync::Mutex<Option<Engine>>>) -> applink::Opener {
+    struct Pipe(Conn);
+    impl applink::Pipe for Pipe {
+        fn send_text(&self, t: &str) { self.0.send_text(t) }
+        fn send_bytes(&self, b: &[u8]) { self.0.send_bytes(b) }
+    }
+    std::sync::Arc::new(move |window, tx| {
+        let engine = slot.lock().unwrap();
+        let conn = engine.as_ref()?.connect(window, move |f| {
+            let _ = tx.send(match f {
+                Frame::Text(t) => applink::Frame::Text(t),
+                Frame::Bytes(b) => applink::Frame::Bytes(b),
+                Frame::Closed => applink::Frame::Closed,
+            });
+        });
+        Some(Box::new(Pipe(conn)) as Box<dyn applink::Pipe>)
+    })
+}
+
 impl Drop for Engine {
     fn drop(&mut self) {
         unsafe { ffi::togeda_engine_stop(self.raw) }
