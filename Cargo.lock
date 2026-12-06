@@ -6350,6 +6350,7 @@ dependencies = [
  "getrandom 0.2.16",
  "libc",
  "loro",
+ "proptest",
  "serde",
  "serde_json",
  "sha2",
