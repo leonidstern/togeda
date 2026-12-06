@@ -209,29 +209,9 @@ pub fn boot(Booter(slot, tx): &Booter, app_data: &Path) {
     let started = engine.is_some();
     *slot.lock().unwrap() = engine;
     // The editor reaches its own engine directly (step 9c); one that couldn't start leaves it the running Togeda's socket.
-    applink::conn::set_local(started.then(|| opener(slot.clone())));
+    applink::conn::set_local(started.then(|| togeda_engine::opener(slot.clone())));
 }
 
-/// Direct connections to the engine in `slot` (togeda_engine.h `togeda_engine_connect`): what it sends goes to the
-/// connection's channel; none once the engine is gone.
-fn opener(slot: Arc<Mutex<Option<togeda_engine::Engine>>>) -> applink::Opener {
-    struct Pipe(togeda_engine::Conn);
-    impl applink::Pipe for Pipe {
-        fn send_text(&self, t: &str) { self.0.send_text(t) }
-        fn send_bytes(&self, b: &[u8]) { self.0.send_bytes(b) }
-    }
-    Arc::new(move |window, tx| {
-        let engine = slot.lock().unwrap();
-        let conn = engine.as_ref()?.connect(window, move |f| {
-            let _ = tx.send(match f {
-                togeda_engine::Frame::Text(t) => applink::Frame::Text(t),
-                togeda_engine::Frame::Bytes(b) => applink::Frame::Bytes(b),
-                togeda_engine::Frame::Closed => applink::Frame::Closed,
-            });
-        });
-        Some(Box::new(Pipe(conn)) as Box<dyn applink::Pipe>)
-    })
-}
 
 /// Inside `application().run`, before any window: the Mac shell and where files and links go.
 pub fn in_app(native: &Native, cx: &mut App) {

@@ -6,7 +6,6 @@ mod comments;
 mod dawproject;
 mod ops_device;
 mod ops_look;
-mod export;
 mod frames;
 mod hist;
 mod hits;

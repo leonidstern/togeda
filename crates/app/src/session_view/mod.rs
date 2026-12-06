@@ -817,25 +817,9 @@ impl SessionView {
         let doc = self.doc.clone();
         let mut items = vec![];
         if input {
-            let now = mixer::track(&song, &id).and_then(|t| t.input.clone());
-            let pick = |to: Option<String>| { let (doc, id) = (doc.clone(), id.clone()); move |_: &mut Window, cx: &mut gpui::App| mixer::write_input(&doc, &id, to.as_deref(), cx) };
-            items.push(MenuItem::new("None", pick(None)).checked(now.is_none()));
-            items.push(MenuItem::new("Microphone", pick(Some("mic".into()))).checked(now.as_deref() == Some("mic")));
-            // The audio interface's pairs (inputs.ts: "hw:0" is In 1-2), recorded in the app; one already picked stays listed.
-            let mut pairs: Vec<u32> = (0..self.mix.read(cx).interface_pairs).collect();
-            if let Some(p) = now.as_deref().and_then(|i| i.strip_prefix("hw:")).and_then(|n| n.parse::<u32>().ok()).filter(|p| *p < 16) {
-                if !pairs.contains(&p) { pairs.push(p); }
-            }
-            for p in pairs {
-                let v = format!("hw:{p}");
-                let on = now.as_deref() == Some(v.as_str());
-                items.push(MenuItem::new(format!("In {}-{}", p * 2 + 1, p * 2 + 2), pick(Some(v))).checked(on));
-            }
-            items.push(MenuItem::Divider);
-            for (t, name) in others {
-                let on = now.as_deref() == Some(t.as_str());
-                items.push(MenuItem::new(name, pick(Some(t))).checked(on));
-            }
+            // The same Input menu as the track header's and the timeline's (mixer::io_menu): None, Microphone, the
+            // interface's pairs (one already picked stays listed), then every other track but a VCA.
+            items = mixer::io_menu(&song, &id, true, self.mix.read(cx).interface_pairs, &doc);
         } else if mixer::track(&song, &id).is_some_and(|t| t.midi && t.fx.is_empty()) {
             // A MIDI track with no instrument (Live): its notes go to a MIDI port and channel. The song keeps no
             // per-track MIDI output yet, so only None is real; the ports list here once the app hands them over.

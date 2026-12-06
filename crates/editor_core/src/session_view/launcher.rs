@@ -192,15 +192,8 @@ impl Launcher {
     }
 }
 
-/// Frames of the arrangement clip [start, start + length) left after the Session's cut on its track.
-pub fn uncut(start: f64, length: f64, cut: Option<Over>) -> Vec<(f64, f64)> {
-    let end = start + length;
-    let Some(c) = cut.filter(|c| c.to > start && c.from < end) else { return vec![(start, end)] };
-    let mut out = vec![];
-    if c.from > start { out.push((start, c.from)); }
-    if c.to < end { out.push((c.to, end)); }
-    out
-}
+// The frames an arrangement clip keeps under a Session cut are worked out once, by what the engine plays:
+// `snapshot::launch::uncut` (the tests below feed it this launcher's cuts).
 
 /// The first frame at or after `pos` on a `q`-tick grid from the song's start (q 0: `pos` itself).
 pub fn boundary(pos: f64, q: f64, to_ticks: impl Fn(f64) -> f64, to_frames: impl Fn(f64) -> f64) -> f64 {
@@ -209,6 +202,7 @@ pub fn boundary(pos: f64, q: f64, to_ticks: impl Fn(f64) -> f64, to_frames: impl
 
 #[cfg(test)]
 mod tests {
+    use snapshot::launch::uncut;
     use super::*;
     const BAR: f64 = 96000.0; // 2 s at 48 kHz
 
@@ -263,7 +257,7 @@ mod tests {
         l.prune(200.0);
         assert!(!l.playing());
         assert!(l.overridden("t"));
-        assert_eq!(uncut(0.0, 100.0, Some(Over { from: 40.0, to: 60.0 })), vec![(0.0, 40.0), (60.0, 100.0)]);
+        assert_eq!(uncut(0.0, 100.0, Some((40.0, 60.0))), vec![(0.0, 40.0), (60.0, 100.0)]);
         assert_eq!(uncut(0.0, 100.0, None), vec![(0.0, 100.0)]);
         assert_eq!(boundary(1.0, 4.0, |f| f, |t| t), 4.0);
         l.stopped();
@@ -364,7 +358,7 @@ mod tests {
         lp.prune(70000.0);
         assert!(!lp.playing() && lp.overridden("t7"));
         assert_eq!(lp.cuts()["t7"], Over { from: 0.0, to: f64::INFINITY });
-        let cut = |from, to| Some(Over { from, to });
+        let cut = |from, to| Some((from, to));
         assert_eq!(uncut(0.0, 100.0, cut(200.0, f64::INFINITY)), vec![(0.0, 100.0)]);
         assert_eq!(uncut(100.0, 200.0, cut(200.0, f64::INFINITY)), vec![(100.0, 200.0)]);
         assert_eq!(uncut(0.0, 1000.0, cut(200.0, 600.0)), vec![(0.0, 200.0), (600.0, 1000.0)]);

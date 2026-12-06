@@ -10,6 +10,7 @@ pub mod backup;
 pub mod canon;
 pub mod check;
 pub mod clean;
+pub mod comment_export;
 pub mod comments;
 pub mod edit;
 pub mod file;
@@ -27,6 +28,7 @@ pub mod silence;
 pub mod smf;
 pub mod tempo;
 pub mod timecode;
+pub mod timefmt;
 pub mod types;
 pub mod util;
 

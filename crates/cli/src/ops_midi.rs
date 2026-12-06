@@ -342,8 +342,8 @@ fn strokes(o: &mut Open, a: &Args, ids: &[String]) -> Result<Out> {
             let steps_per_bar = js_round(tpb / g);
             let step_in_bar = js_round((bar - (bar_no - 1.0)) * steps_per_bar);
             if every > 0.0 && bar_no % every == 0.0 && step_in_bar >= steps_per_bar - rest { drop_ids.push(x.id.clone()); rests += 1; continue; }
-            let v = js_round((if push_stroke { push } else { pull }) + if in_beat == 0 { 6.0 } else { 0.0 } + (roll(7, &x.id, 0) * 2.0 - 1.0) * 4.0);
-            let tt = (x.t + ms_ticks(lean.get(in_beat as usize % lean.len()).copied().unwrap_or(0.0)) + js_round((roll(8, &x.id, 0) * 2.0 - 1.0) * ms_ticks(1.0))).max(0.0);
+            let v = js_round((if push_stroke { push } else { pull }) + if in_beat == 0 { 6.0 } else { 0.0 } + (roll(7, &x.id, 0.0) * 2.0 - 1.0) * 4.0);
+            let tt = (x.t + ms_ticks(lean.get(in_beat as usize % lean.len()).copied().unwrap_or(0.0)) + js_round((roll(8, &x.id, 0.0) * 2.0 - 1.0) * ms_ticks(1.0))).max(0.0);
             let mut e = NoteEdit::of(x);
             e.t = tt; e.v = v.clamp(1.0, 127.0);
             if !push_stroke && ghost < 1.0 { e.c = Some(Some(ghost)); }
