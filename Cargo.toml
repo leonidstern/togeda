@@ -9,7 +9,7 @@ default-members = [
   "crates/app", "crates/applink", "crates/cli", "crates/editor_core", "crates/project",
   "crates/snapshot", "crates/sync", "crates/video",
 ]
-exclude = ["services", "crates/fixtures"] # fixtures: made by crates/project/parity, not a crate
+exclude = ["services", "crates/fixtures", "fuzz"] # fixtures: made by crates/project/parity, not a crate
 
 [workspace.dependencies]
 # Loro's version is the file format: one pin for every crate that opens a project.

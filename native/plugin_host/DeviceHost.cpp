@@ -20,6 +20,12 @@
 
 namespace bridge {
 
+// Constants the audio thread reads, at namespace scope: a function marked DAW_NONBLOCKING may hold no static locals.
+static constexpr std::array<double, 2> kNoBlock{0.0, 0.0};  // a modulator has no output block (maybe no blocks)
+// The frequency shifter's two allpass chains 90 degrees apart (Olli Niemitalo's coefficients).
+static constexpr double kShiftA[4] = {0.6923878, 0.9360654322959, 0.9882295226860, 0.9987488452737};
+static constexpr double kShiftB[4] = {0.4021921162426, 0.8561710882420, 0.9722909545651, 0.9952884791278};
+
 // A sample line's audio (base64), decoded here so togeda-render needs nothing more than this file.
 static bool unbase64(const std::string& s, std::vector<uint8_t>& out) {
     out.clear();
@@ -1278,13 +1284,13 @@ private:
                 // The order: held notes sorted (or as played), over `octaves`.
                 Held sorted[32];
                 for (int i = 0; i < nHeld_; ++i) sorted[i] = held_[i];
-                if (arp->option != "played") std::sort(sorted, sorted + nHeld_, [](const Held& a, const Held& b) { return a.pitch < b.pitch; });
+                if (!daw::rtIs(arp->option, "played")) std::sort(sorted, sorted + nHeld_, [](const Held& a, const Held& b) { return a.pitch < b.pitch; });
                 const int oct = int(std::clamp(std::lround(evalExpr(arp->in[1], v, 0)), 1L, 4L));
                 const int len = nHeld_ * oct;
                 int i;
-                if (arp->option == "random") i = int(rnd01() * len) % len;
-                else if (arp->option == "down") i = len - 1 - arpAt_ % len;
-                else if (arp->option == "updown" && len > 1) { const int c = arpAt_ % (2 * len - 2); i = c < len ? c : 2 * len - 2 - c; }
+                if (daw::rtIs(arp->option, "random")) i = int(rnd01() * len) % len;
+                else if (daw::rtIs(arp->option, "down")) i = len - 1 - arpAt_ % len;
+                else if (daw::rtIs(arp->option, "updown") && len > 1) { const int c = arpAt_ % (2 * len - 2); i = c < len ? c : 2 * len - 2 - c; }
                 else i = arpAt_ % len;
                 v.step = double(arpAt_);
                 ++arpAt_;
@@ -1412,8 +1418,7 @@ private:
                 run(nd, st[n], inv, out[n]);
             }
         }
-        static const std::array<double, 2> none{0.0, 0.0};  // a modulator has no output block (maybe no blocks)
-        return output >= 0 && size_t(output) < out.size() ? out[size_t(output)] : none;
+        return output >= 0 && size_t(output) < out.size() ? out[size_t(output)] : kNoBlock;
     }
 
     void clearVoice(size_t k) DAW_NONBLOCKING { clearState(st_[k], out_[k]); }
@@ -1638,19 +1643,19 @@ private:
         s.fc = fc; s.fq = q; s.fdb = db;
         const double A = std::pow(10.0, db / 40.0);
         double g = std::tan(kPi * fc / sr_), k = 1.0 / q;
-        if (type == "lowshelf") g /= std::sqrt(A);
-        else if (type == "highshelf") g *= std::sqrt(A);
-        else if (type == "peak") k = 1.0 / (q * A);
+        if (daw::rtIs(type, "lowshelf")) g /= std::sqrt(A);
+        else if (daw::rtIs(type, "highshelf")) g *= std::sqrt(A);
+        else if (daw::rtIs(type, "peak")) k = 1.0 / (q * A);
         s.a1 = 1.0 / (1.0 + g * (g + k));
         s.a2 = g * s.a1;
         s.a3 = g * s.a2;
         s.m0 = 0; s.m1 = 0; s.m2 = 1;  // lp
-        if (type == "hp") { s.m0 = 1; s.m1 = -k; s.m2 = -1; }
-        else if (type == "bp") { s.m0 = 0; s.m1 = 1; s.m2 = 0; }
-        else if (type == "notch") { s.m0 = 1; s.m1 = -k; s.m2 = 0; }
-        else if (type == "peak") { s.m0 = 1; s.m1 = k * (A * A - 1); s.m2 = 0; }
-        else if (type == "lowshelf") { s.m0 = 1; s.m1 = k * (A - 1); s.m2 = A * A - 1; }
-        else if (type == "highshelf") { s.m0 = A * A; s.m1 = k * (1 - A) * A; s.m2 = 1 - A * A; }
+        if (daw::rtIs(type, "hp")) { s.m0 = 1; s.m1 = -k; s.m2 = -1; }
+        else if (daw::rtIs(type, "bp")) { s.m0 = 0; s.m1 = 1; s.m2 = 0; }
+        else if (daw::rtIs(type, "notch")) { s.m0 = 1; s.m1 = -k; s.m2 = 0; }
+        else if (daw::rtIs(type, "peak")) { s.m0 = 1; s.m1 = k * (A * A - 1); s.m2 = 0; }
+        else if (daw::rtIs(type, "lowshelf")) { s.m0 = 1; s.m1 = k * (A - 1); s.m2 = A * A - 1; }
+        else if (daw::rtIs(type, "highshelf")) { s.m0 = A * A; s.m1 = k * (1 - A) * A; s.m2 = 1 - A * A; }
     }
 
     void run(const NodeDesc& nd, NodeState& s, const double (*in)[2], std::array<double, 2>& out) DAW_NONBLOCKING {
@@ -1717,10 +1722,10 @@ private:
                 ph += in[2][0];
                 ph -= std::floor(ph);
                 double y;
-                if (nd.option == "tri") y = 4 * std::fabs(ph - 0.5) - 1;
-                else if (nd.option == "saw") y = 2 * ph - 1;
-                else if (nd.option == "square") y = ph < 0.5 ? 1 : -1;
-                else if (nd.option == "random") { if (ph < s.prevTrig) s.held = rnd(s); y = s.held; }
+                if (daw::rtIs(nd.option, "tri")) y = 4 * std::fabs(ph - 0.5) - 1;
+                else if (daw::rtIs(nd.option, "saw")) y = 2 * ph - 1;
+                else if (daw::rtIs(nd.option, "square")) y = ph < 0.5 ? 1 : -1;
+                else if (daw::rtIs(nd.option, "random")) { if (ph < s.prevTrig) s.held = rnd(s); y = s.held; }
                 else y = std::sin(2 * kPi * ph);
                 s.prevTrig = ph;
                 out[0] = out[1] = y;
@@ -1748,8 +1753,8 @@ private:
                 const double g = std::pow(10.0, std::clamp(in[1][0], -24.0, 48.0) / 20.0);
                 for (int c = 0; c < 2; ++c) {
                     const double x = in[0][c] * g;
-                    if (nd.option == "hard") out[c] = std::clamp(x, -1.0, 1.0);
-                    else if (nd.option == "tube") out[c] = x >= 0 ? std::tanh(x) : std::tanh(0.7 * x) / 0.7 * 0.9;
+                    if (daw::rtIs(nd.option, "hard")) out[c] = std::clamp(x, -1.0, 1.0);
+                    else if (daw::rtIs(nd.option, "tube")) out[c] = x >= 0 ? std::tanh(x) : std::tanh(0.7 * x) / 0.7 * 0.9;
                     else out[c] = std::tanh(x);
                 }
                 break;
@@ -2015,8 +2020,6 @@ private:
             case kFreqshift: {
                 // Two allpass chains 90 degrees apart over the audio band (Olli Niemitalo's coefficients): the
                 // sound and its quadrature, turned by a sine and cosine at the shift.
-                static constexpr double kA[4] = {0.6923878, 0.9360654322959, 0.9882295226860, 0.9987488452737};
-                static constexpr double kB[4] = {0.4021921162426, 0.8561710882420, 0.9722909545651, 0.9952884791278};
                 const double shift = std::clamp(in[1][0], -0.45 * sr_, 0.45 * sr_), mix = std::clamp(in[2][0], 0.0, 1.0);
                 const double cs = std::cos(2 * kPi * s.phase), sn = std::sin(2 * kPi * s.phase);
                 s.phase += shift / sr_;
@@ -2028,7 +2031,7 @@ private:
                         for (int k = 0; k < 4; ++k) {
                             double* z = h + path * 16 + k * 4;  // x1 x2 y1 y2
                             double& x = path == 0 ? pa : pb;
-                            const double a = path == 0 ? kA[k] * kA[k] : kB[k] * kB[k];
+                            const double a = path == 0 ? kShiftA[k] * kShiftA[k] : kShiftB[k] * kShiftB[k];
                             const double y = a * (x + z[3]) - z[1];
                             z[1] = z[0], z[0] = x, z[3] = z[2], z[2] = std::isfinite(y) ? y : 0.0;
                             x = z[2];
