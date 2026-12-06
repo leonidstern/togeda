@@ -215,6 +215,7 @@ impl Shell {
             // The roll and the Clip View draw the bar's ends in their one row (pick 1).
             if let Some(r) = &roll { let d = d.clone(); r.update(cx, |r, cx| r.set_bar(d, cx)); }
             if let Some(v) = &clip_view { let d = d.clone(); v.update(cx, |v, cx| v.set_bar(d, cx)); }
+            if let Some(p) = &panels { let dev = p.1.clone(); d.update(cx, |b, cx| b.set_devices(&dev, cx)); }
         }
         // Bring Back Tracks… asks for the window's sheet.
         if let Some(d) = &doc {
@@ -1714,6 +1715,7 @@ impl Shell {
                 v.iter().map(|c| format!("{:.2}-{:.2} {}", c.s / project::PPQ, c.e / project::PPQ, t.lanes.iter().find(|l| l.id == c.lane).map_or("Main", |l| l.name.as_str()))).collect::<Vec<_>>().join(", ")
             });
             g.push(("comps", comps));
+            if let Some(p) = &self.panels { g.extend(p.1.read(cx).glance(cx)); }
         }
         g
     }

@@ -21,8 +21,6 @@ const KNOB: f32 = crate::kit::theme::P_KNOB;
 const KNOB_BOX: f32 = crate::kit::theme::P_KNOB_BOX;
 const MACROS_W: f32 = 136.0; // ds-ok: a rack's macro column (w-[136px])
 const MAPS_W: f32 = 210.0; // ds-ok: Map mode's list beside it (w-[210px])
-const NAME_MIN: f32 = 96.0; // ds-ok: ‹ name › takes this much before Compare and the arrow wrap to a second row
-const PRESET_MIN: f32 = 232.0; // ds-ok: the preset line's share of a rack's title bar before it wraps under the name
 const SHEET_W: f32 = crate::kit::theme::P_PANEL_LG;
 
 /// What the ··· of a macro or a rack's preset name opened.
@@ -243,7 +241,7 @@ impl DevicePanel {
     /// `more` (the rack's ···), one row when there is room, else Compare and the rest wrap to the right of a second row.
     pub(super) fn preset_line(&mut self, t: &Track, rack_id: &str, more: AnyElement, cx: &mut Context<Self>) -> AnyElement {
         use crate::kit::icon::{self, Icon};
-        use super::devices::{arrow, tiny};
+        use super::devices::arrow;
         let Some(rack) = t.racks.iter().find(|r| r.id == rack_id) else { return more };
         let this = cx.entity().downgrade();
         let unit = format!("rack:{rack_id}");
@@ -268,8 +266,8 @@ impl DevicePanel {
         let (this2, this3, this4) = (this.clone(), this.clone(), this.clone());
         let u3 = unit.clone();
         div()
-            .flex().flex_1().flex_wrap().items_center().gap_x(theme::sp(0.5)).flex_basis(px(PRESET_MIN)).min_w_0().min_h(theme::sp(5.)).pr(theme::sp(0.5))
-            .child(div().flex().flex_1().flex_basis(px(NAME_MIN)).min_w_0().min_h(theme::sp(5.)).items_center().gap(theme::sp(0.5))
+            .flex().flex_1().items_center().gap_x(theme::sp(0.5)).min_w_0().min_h(theme::sp(5.)).pr(theme::sp(0.5))
+            .child(div().flex().flex_1().min_w_0().min_h(theme::sp(5.)).items_center().gap(theme::sp(0.5))
                 .child(arrow(format!("fx-prev-{rack_id}"), Icon::Chevron, 90.0, "Previous rack preset", none).on_click(step(-1)))
                 .child(div().id(SharedString::from(format!("fx-preset-{rack_id}")))
                     .role(gpui::Role::Button).aria_label(SharedString::from(format!("Presets for rack: {}", name.clone().unwrap_or_else(|| "no preset".into()))))
@@ -282,11 +280,12 @@ impl DevicePanel {
                         let at = (f32::from(ev.position.x), f32::from(ev.position.y));
                         let _ = this2.update(cx, |p, cx| { p.presets.menu = Some((PMenu::Rack(id2.clone()), at)); cx.notify(); });
                     })
-                    .child(div().min_w_0().text_color(theme::c(if name.is_some() { theme::FG } else { theme::FG_3 })).child(name.clone().unwrap_or_else(|| "No preset".into())))
+                    .child(div().min_w_0().whitespace_nowrap().overflow_hidden().text_ellipsis().text_color(theme::c(if name.is_some() { theme::FG } else { theme::FG_3 })).child(name.clone().unwrap_or_else(|| "No preset".into())))
                     .child(icon::glyph(Icon::Chevron, crate::kit::theme::ICON).text_color(theme::c(theme::FG_2))))
                 .child(arrow(format!("fx-next-{rack_id}"), Icon::Chevron, -90.0, "Next rack preset", none).on_click(step(1))))
             .child(div().ml_auto().flex().flex_none().min_h(theme::sp(5.)).items_center().gap(theme::sp(0.5))
-                .child(tiny(format!("fx-compare-preset-{rack_id}"), "Compare", comparing, no_compare)
+                // Pick 8: the same A|B as every card's.
+                .child(crate::info::tip(super::devices::ab_switch(format!("fx-compare-preset-{rack_id}"), comparing, no_compare), "Compare: A is the rack as it was, B as it is now")
                     .when(!no_compare, |d| d.on_click(on(&this4, move |p, _, cx| p.compare_press(&u3, cx)))))
                 .child(arrow(format!("fx-save-preset-{rack_id}"), Icon::Save, 0.0, "Save rack preset", false).on_click(on(&this3, move |p, w, cx| p.ask_save(&u2, w, cx))))
                 .child(more))
@@ -405,8 +404,9 @@ impl DevicePanel {
             .child(div().id(SharedString::from(format!("fx-macros-list-{rid}"))).flex().flex_col().flex_none().w(px(MACROS_W)).gap(theme::sp(1.5)).overflow_y_scroll()
                 .children(cells)
                 .children(next.map(|n| div().id(SharedString::from(format!("fx-macro-add-{rid}"))).role(gpui::Role::Button).aria_label("Add a macro")
-                    .flex().flex_none().items_center().justify_center().min_h(theme::sp(6.)).rounded(px(theme::R1)).border_1().border_dashed().border_color(crate::kit::line::outline())
-                    .text_size(px(theme::T_XS)).text_color(theme::c(theme::FG_2)).hover(|s| s.bg(theme::c(theme::HOVER))).active(|s| s.bg(theme::c(theme::PRESSED)))
+                    // Pick 14: "+ Macro" as words, as "+ Add Plug-in" is, no dashed box.
+                    .flex().flex_none().items_center().h(px(theme::H_CTL_SM)).px(theme::sp(1.)).rounded(px(theme::R1))
+                    .text_size(px(theme::T_XS)).text_color(theme::c(theme::FG_2)).hover(|s| s.text_color(theme::c(theme::FG)).bg(theme::c(theme::HOVER))).active(|s| s.bg(theme::c(theme::PRESSED)))
                     .child("+ Macro")
                     .on_click(on(&this3, move |p, _, cx| {
                         let r = r3.clone();
@@ -467,28 +467,30 @@ impl DevicePanel {
         self.presets.naming = Some((rack.to_string(), n, f));
     }
 
-    /// The rack's view column (Live's): Macros and Devices show or hide those parts, Map while the macros show; each
-    /// written bottom to top in a 22 px column.
-    pub(super) fn view_column(&mut self, t: &Track, rack_id: &str, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+    /// The rack's view toggles in its head (Leo 2026-12-05, "look how bitwig solves it": no column down its edge):
+    /// Macros and Devices show or hide those parts, Map while the macros show.
+    pub(super) fn view_toggles(&mut self, t: &Track, rack_id: &str, cx: &mut Context<Self>) -> AnyElement {
         let Some(rack) = t.racks.iter().find(|r| r.id == rack_id) else { return div().into_any_element() };
         let this = cx.entity().downgrade();
         let mapping = self.presets.map.as_ref().is_some_and(|(r, _)| r == rack_id);
-        let button = |p: &Self, part: Part, word: &'static str, lit: bool, window: &mut Window| {
-            let (this, r) = (this.clone(), rack_id.to_string());
-            p.view_button(format!("fx-view-{word}-{rack_id}"), word, lit, false, window).on_click(on(&this, move |p, _, cx| p.rack_view(&r, part, cx)))
+        let chip = |word: &'static str, lit: bool, map: bool| {
+            div().id(SharedString::from(format!("fx-view-{word}-{rack_id}"))).role(gpui::Role::Button).aria_label(word)
+                .aria_toggled(if lit { gpui::Toggled::True } else { gpui::Toggled::False })
+                .flex().flex_none().items_center().h(px(theme::H_CTL_SM)).px(theme::sp(1.)).rounded(px(theme::R1))
+                .text_size(px(theme::T_MICRO)).text_color(theme::c(if lit { if map { theme::WHITE } else { theme::FG } } else { theme::FG_3 }))
+                .bg(theme::c(if lit { if map { theme::ACCENT } else { theme::FILL_4 } } else { theme::FILL_3 }))
+                .when(!lit, |d| d.hover(|s| s.text_color(theme::c(theme::FG))))
+                .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                .child(word)
         };
-        let (r, start) = (rack_id.to_string(), rack_view::map_start(rack));
-        let macros = button(self, Part::Macros, "Macros", !rack.folded && rack.show_macros, window);
-        let devices = button(self, Part::Devices, "Devices", !rack.folded && rack.show_devices, window);
-        let map = (!rack.folded && rack.show_macros).then(|| self.view_button(format!("fx-view-Map-{rack_id}"), "Map", mapping, true, window).on_click(on(&this, move |p, _, cx| {
+        let (r1, r2, r, start) = (rack_id.to_string(), rack_id.to_string(), rack_id.to_string(), rack_view::map_start(rack));
+        let macros = chip("Macros", rack.show_macros, false).on_click(on(&this, move |p, _, cx| p.rack_view(&r1, Part::Macros, cx)));
+        let devices = chip("Devices", rack.show_devices, false).on_click(on(&this, move |p, _, cx| p.rack_view(&r2, Part::Devices, cx)));
+        let map = rack.show_macros.then(|| chip("Map", mapping, true).on_click(on(&this, move |p, _, cx| {
             p.presets.map = if mapping { None } else { Some((r.clone(), start)) };
             cx.notify();
         })));
-        div().flex().flex_col().flex_none().items_center().w(px(super::devices::VIEW_W)).gap(px(theme::LINE_W)).py(px(theme::LINE_W)).bg(theme::c(theme::FILL_2))
-            .child(macros)
-            .child(devices)
-            .children(map.map(|m| div().flex().flex_col().items_center().child(div().h(theme::sp(1.5))).child(m)))
-            .into_any_element()
+        div().flex().flex_none().items_center().gap(px(theme::LINE_W)).child(macros).child(devices).children(map).into_any_element()
     }
     fn rack_view(&mut self, rack: &str, part: Part, cx: &mut Context<Self>) {
         let Some(t) = self.track(cx) else { return };
