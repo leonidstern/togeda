@@ -2,6 +2,7 @@
 //! cargo run --release --bin bench -- --tempo [file.togeda] [edits=30]: what one tempo change costs.
 //! cargo run --release --bin bench -- --edit [file.togeda] [edits=30]: what one edit costs (write, re-read, timeline, save).
 //! cargo run --release --bin bench -- --dup [file.togeda] [runs=5]: what Duplicate Track costs (copy, re-read).
+//! cargo run --release --bin bench -- --history [file.togeda] [edits=2000]: save and open once the history is long.
 //! Cold open = read zip + import Loro snapshot + build Project. Peak RSS = VmHWM (Linux) / ru_maxrss (mac).
 use std::{path::PathBuf, time::Instant};
 fn peak_rss_mb() -> f64 {
@@ -94,6 +95,44 @@ fn tempo_bench(path: PathBuf, edits: usize) {
     println!("tempo: clips={clips} write_ms={:.2} read_ms={:.2}", med(&mut write), med(&mut read));
 }
 
+/// A project with a long history: `edits` clip moves, each its own Undo step (a long day's work, or an agent's
+/// runs), then what saving and opening cost with all of it in the file. Medians of 5 saves and 5 opens.
+fn history_bench(path: PathBuf, edits: usize) {
+    use togeda_project::edit::{clips::Move, Editor, Env};
+    let out = std::env::temp_dir().join(format!("togeda-bench-history-{}.togeda", std::process::id()));
+    let mut ed = Editor::open(&path, "bench", Env::real()).expect("open");
+    let ids: Vec<String> = ed.song().clips.iter().map(|c| c.id.clone()).collect();
+    if ids.is_empty() || edits == 0 { eprintln!("bench --history needs a project with a clip and at least one edit"); std::process::exit(2); }
+    let t = Instant::now();
+    for i in 0..edits {
+        let song = ed.song();
+        let c = song.clips.iter().find(|c| c.id == ids[(i * 97) % ids.len()]).expect("clip");
+        // Back and forth, so the project stays the same size while its history grows.
+        let d = if (i / ids.len()) % 2 == 0 { 960.0 } else { -960.0 };
+        let mv = Move { id: c.id.clone(), span: togeda_project::types::Span { s: (c.span.s + d).max(0.0), ..c.span.clone() }, lane: None };
+        drop(song);
+        ed.tx("Move Clips", |e| e.place_clips(vec![mv], false));
+    }
+    let made = ms(t);
+    let (mut save, mut open, mut editor) = (vec![], vec![], vec![]);
+    for _ in 0..5 {
+        let t = Instant::now();
+        ed.save(&out, None, "bench", 0.0, Default::default(), vec![]).expect("save");
+        save.push(ms(t));
+    }
+    let file_mb = std::fs::metadata(&out).map_or(0.0, |m| m.len() as f64 / 1048576.0);
+    for _ in 0..5 {
+        let t = Instant::now();
+        std::hint::black_box(togeda_project::open(&out).expect("open"));
+        open.push(ms(t));
+        let t = Instant::now();
+        std::hint::black_box(Editor::open(&out, "bench", Env::real()).expect("open"));
+        editor.push(ms(t));
+    }
+    let _ = std::fs::remove_file(&out);
+    println!("history: edits={edits} made_ms={made:.0} save_ms={:.2} open_ms={:.2} editor_open_ms={:.2} file_mb={file_mb:.2} peak_rss_mb={:.1}", med(&mut save), med(&mut open), med(&mut editor), peak_rss_mb());
+}
+
 fn main() {
     let mut a = std::env::args().skip(1).peekable();
     if a.peek().map(String::as_str) == Some("--tempo") {
@@ -105,6 +144,11 @@ fn main() {
         a.next();
         let path = a.next().map(PathBuf::from).unwrap_or_else(|| PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../fixtures/big.togeda"));
         return dup_bench(path, a.next().and_then(|r| r.parse().ok()).unwrap_or(5));
+    }
+    if a.peek().map(String::as_str) == Some("--history") {
+        a.next();
+        let path = a.next().map(PathBuf::from).unwrap_or_else(|| PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../fixtures/big.togeda"));
+        return history_bench(path, a.next().and_then(|r| r.parse().ok()).unwrap_or(2000));
     }
     if a.peek().map(String::as_str) == Some("--edit") {
         a.next();

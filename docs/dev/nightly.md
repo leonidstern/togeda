@@ -25,7 +25,7 @@ NIGHTLY_ONLY="native perf" tooling/nightly/run.sh /tmp/n   # some steps
 | `native` | the whole `native/` tree in Release, then `ctest`: labels `engine`, `bridge` and `nightly` | 10-20 min build, 2 min tests |
 | `sanitize` | one sanitizer build of `native/` a night, in turn, then `ctest` of the same labels (below) | 15-25 min build, 10 min tests |
 | `fuzz` | each cargo-fuzz target in `fuzz/` and the MIDI byte parser's libFuzzer build for 2 minutes (`FUZZ_SECONDS`), from what earlier nights kept | 10 min |
-| `perf` | `perf-native.mjs` (Mac) and `perf-engine.mjs`, then `tooling/nightly/baseline.mjs` | 5 min |
+| `perf` | `perf-native.mjs` (Mac), `perf-engine.mjs` and `perf-cli.mjs`, then `tooling/nightly/baseline.mjs` | 5 min |
 
 ## Sanitizers, golden renders, the transport probe, kills
 
@@ -95,14 +95,21 @@ browser e2e tests (`local-tests.sh`).
 ## Where a new bench goes
 
 Numbers go into `perf.json` through `web/scripts/perf-lib.mjs`: `metric(value, unit, better, noise)` and
-`record(section, metrics)`. Two scripts collect them:
+`record(section, metrics)`. Three scripts collect them:
 
 - `web/scripts/perf-engine.mjs`: the C++ engine (`player_bench` best of 7, `round2_bench` best of 3, and
   `engine_bench`'s JSON lines once it is in the tree: each `{"bench", "mean_us", "p99_us", "budget_us", "ok"}` becomes
-  two numbers, and a missed budget is a warning). A new engine bench prints one row per measure and gets parsed here.
+  two numbers, and a missed budget is a warning). `round2_bench longpeaks` is a 2-hour stereo file's peaks, what a film
+  mix costs before its waveform shows. A new engine bench prints one row per measure and gets parsed here.
 - `web/scripts/perf-native.mjs`: the editor (opening a 100 x 50 project, one edit, a tempo change, the window
-  offscreen: open, a frame's work, a frame to pixels). A new editor measure is a `key=value` line from `bench` or
-  `shots`, added to its `metrics`.
+  offscreen: open, a frame's work, a frame to pixels). `bench --history` makes 2,000 edits, then times save and open
+  and gives the file's size (a long history is what Loro's memory grows with). `mkproject --views` (32 MIDI tracks x 16
+  full scenes, a clip of 20,000 notes) gives Session View's and the piano roll's frames. A new editor measure is a
+  `key=value` line from `bench` or `shots`, added to its `metrics`.
+- `web/scripts/perf-cli.mjs`: `togeda` for agents. `togeda info` on the big project alone (a new process opens the
+  file) and through `togeda serve` (it stays open), first and median of 10. And two user devices' CPU (an effect, a
+  four-voice synth with every voice sounding) from `togeda device test`, as microseconds a 128-sample block at 48 kHz:
+  devices run in the app's audio thread, so a slow one makes dropouts. Its server runs in a home folder of its own.
 
 A new script goes beside them as `perf-<part>.mjs` and gets a line in `tooling/nightly/run.sh`'s `perf` step and in
 `perf-stage.sh` (local-tests' own nightly). Give every metric a noise floor: a change smaller than that is never
