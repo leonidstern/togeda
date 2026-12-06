@@ -7,7 +7,7 @@
 #   tooling/nightly/run.sh [out dir]        (default nightly-results/<UTC date>)
 #
 # Steps: rust, gpui (Mac only), torture, native, sanitize, fuzz, perf (perf-native on a Mac with the GPUI libraries,
-# perf-engine).
+# perf-engine, perf-cli).
 # Env:
 #   NIGHTLY_ONLY="torture native"   run only these steps (rust gpui torture native sanitize fuzz perf)
 #   NIGHTLY_SANITIZE=thread         this night's sanitizer build (default by the day of the year: address (with
@@ -166,6 +166,12 @@ perf() {
     ENGINE_BUILD=$ROOT/build-nightly ENGINE_BUILD_READY=1 node web/scripts/perf-engine.mjs || rc=1
   else
     node web/scripts/perf-engine.mjs || rc=1
+  fi
+  # `togeda`'s round trip and user devices' CPU (perf-cli), with the night's togeda-render when it was built.
+  if [ -x build-nightly/togeda-render ] && [ "$NATIVE_BUILT" = 1 ]; then
+    TOGEDA_RENDER=$ROOT/build-nightly/togeda-render node web/scripts/perf-cli.mjs || rc=1
+  else
+    node web/scripts/perf-cli.mjs || rc=1
   fi
   local keep=()
   # Only a complete night joins the history: every test passed and both collectors gave all their numbers.

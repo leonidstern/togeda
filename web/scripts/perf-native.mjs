@@ -2,7 +2,8 @@
 // it in perf.json beside the web page's numbers, so perf-compare flags a slowdown night to night. On a made-up big
 // project (100 tracks x 50 clips, `mkproject --big`): opening the file (cold and median), one edit as the window does
 // it (write, read again, timeline, save), one tempo change, and the window offscreen (`shots`): open, one frame's cost
-// and a whole frame drawn to pixels. No screen needed; the windowed zoom swing (`gpui-timeline --bench`) needs one and
+// and a whole frame drawn to pixels; a long history (2,000 edits: save, open, file size); and on `mkproject --views`
+// (32 MIDI tracks x 16 full scenes, a clip of 20,000 notes) Session View's and the piano roll's frames. No screen needed; the windowed zoom swing (`gpui-timeline --bench`) needs one and
 // stays a by-hand bench.
 //
 //   PERF_JSON=<file> node web/scripts/perf-native.mjs       (BIG=100x50 for another size)
@@ -33,10 +34,16 @@ try {
   const open = pairs(run(join(BIN, "bench"), [file, "5"]), "rust:");
   const edit = pairs(run(join(BIN, "bench"), ["--edit", file, "30"]), "edit:");
   const tempo = pairs(run(join(BIN, "bench"), ["--tempo", file, "30"]), "tempo:");
+  const hist = pairs(run(join(BIN, "bench"), ["--history", file, process.env.HISTORY ?? "2000"]), "history:");
   // Offscreen: open, a frame's work (views that didn't change are replayed), then 20 whole frames to pixels.
   const shot = run(join(BIN, "shots"), [file, "--size", "1440x900", "--out", join(tmp, "shots"), "frame", "do:SelectAll", "frame", "--bench", "20"]);
   const frames = shot.split("\n").filter((l) => l.startsWith("frame.ms=")).map((l) => pairs(l, "frame.ms="));
   const json = JSON.parse(shot.split("\n").filter((l) => l.startsWith("{")).pop() ?? "{}");
+  // Session View with every slot full, then the piano roll on a clip of 20,000 notes: the frame that shows each (its
+  // views built) and the one after (what a redraw costs while it stays).
+  const views = run(join(BIN, "mkproject"), [tmp, "--views"]).trim().split("\n").pop();
+  const vshot = run(join(BIN, "shots"), [views, "--size", "1440x900", "--out", join(tmp, "vshots"), "frame", "key:tab", "frame", "frame", "key:tab", "click:@clip:Roll", "frame", "frame"]);
+  const vframes = vshot.split("\n").filter((l) => l.startsWith("frame.ms=")).map((l) => pairs(l, "frame.ms="));
 
   // Noise floors from two nightly runs of the same commit on the busy Mac Studio (2026-12-03): open median moved 2.8 ms,
   // the first frame's work 1 ms. A change under its floor is never flagged.
@@ -54,6 +61,14 @@ try {
     "first frame work": metric(frames[0]?.ms, "ms", "lower", 2),
     "frame after Select All": metric(frames[1]?.ms, "ms", "lower", 10),
     "frame to pixels (median)": metric(json.medianShotMs, "ms", "lower", 1),
+    "history save (2,000 edits)": metric(hist.save_ms, "ms", "lower", 5),
+    "history open (2,000 edits)": metric(hist.open_ms, "ms", "lower", 5),
+    "history editor open (2,000 edits)": metric(hist.editor_open_ms, "ms", "lower", 5),
+    "history file size (2,000 edits)": metric(hist.file_mb, "MB", "lower", 0.05),
+    "Session View first frame": metric(vframes[1]?.ms, "ms", "lower", 5),
+    "Session View frame": metric(vframes[2]?.ms, "ms", "lower", 2),
+    "piano roll first frame (20,000 notes)": metric(vframes[3]?.ms, "ms", "lower", 5),
+    "piano roll frame (20,000 notes)": metric(vframes[4]?.ms, "ms", "lower", 2),
   };
   for (const [k, m] of Object.entries(metrics)) console.log(`${k}: ${m.v} ${m.unit}`);
   if (Object.values(metrics).some((m) => m.v === null)) { console.error("FAIL: a native bench gave no number"); process.exitCode = 1; }

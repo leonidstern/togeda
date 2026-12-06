@@ -9,6 +9,8 @@
 //!                                    a tempo ramp from 20 to 999, 7/8, nested groups; agentic UI testing option 11)
 //!        mkproject <dir> --big 100x50   (the benches' big project: tracks x clips of 2 s each, one made-up file; no
 //!                                        audio, for edit, read and drawing costs; web/scripts/perf-native.mjs)
+//!        mkproject <dir> --views        (the view benches' project: 32 MIDI tracks x 16 scenes, every slot a clip, and
+//!                                        "Roll", one MIDI clip of 20,000 notes; web/scripts/perf-native.mjs)
 fn main() -> anyhow::Result<()> {
     let mut a = std::env::args().skip(1);
     let dir = a.next().ok_or_else(|| anyhow::anyhow!("usage: mkproject <dir> [name | --demo | --big TxC]"))?;
@@ -21,6 +23,8 @@ fn main() -> anyhow::Result<()> {
         let dims = a.next().unwrap_or_else(|| "100x50".into());
         let (t, c) = dims.split_once('x').and_then(|(t, c)| Some((t.parse::<usize>().ok()?, c.parse::<usize>().ok()?))).ok_or_else(|| anyhow::anyhow!("--big TxC, such as 100x50"))?;
         big(std::path::Path::new(&dir), t, c)?
+    } else if name == "--views" {
+        views(std::path::Path::new(&dir))?
     } else if name == "--stress" {
         stress(std::path::Path::new(&dir))?
     } else if name == "--hostile" {
@@ -65,6 +69,34 @@ fn big(root: &std::path::Path, tracks: usize, clips: usize) -> anyhow::Result<st
     let parts = project::file::read_parts(&file)?;
     let at = ed.now();
     ed.save(&file, parts.project.as_deref(), parts.name.as_deref().unwrap_or("Big"), at, Default::default(), vec![])?;
+    Ok(file)
+}
+
+/// `--views`: Session View with a full grid (32 MIDI tracks x 16 scenes, a 16-note clip in every slot) and "Roll", a
+/// MIDI track whose one clip holds 20,000 notes (a dense film cue's worth), for the Session View and piano roll frames.
+fn views(root: &std::path::Path) -> anyhow::Result<std::path::PathBuf> {
+    use project::edit::{Editor, Env};
+    let file = editor_core::projects::create(root, Some("Views"))?;
+    let mut ed = Editor::open(&file, "bench", Env::real())?;
+    let note = |p: i64, t: f64, d: f64, v: i64| project::types::Note { id: String::new(), p, t, d, v, lk: false, c: None, r: None, off: false, op: None };
+    ed.tx("Views", |e| {
+        // Roll first, so it is on screen in the arrangement.
+        let roll = e.add_midi_track("Roll", Some(project::next_color(3)), None);
+        // 20,000 notes over 625 bars, one every 32nd, pitches over five octaves.
+        let notes: Vec<(i64, f64, f64, i64)> = (0..20_000).map(|j| (36 + ((j * 7) % 60) as i64, j as f64 * 120.0, 110.0, 40 + (j % 80) as i64)).collect();
+        e.add_midi_clip(&roll, 0.0, 20_000.0 * 120.0, Some("Roll"), &notes, None, false);
+        let scenes: Vec<String> = (0..16).map(|k| e.add_scene(&format!("Scene {}", k + 1), None, false)).collect();
+        for i in 0..32 {
+            let t = e.add_midi_track(&format!("Part {}", i + 1), Some(project::next_color(i)), None);
+            for (k, sc) in scenes.iter().enumerate() {
+                let notes: Vec<project::types::Note> = (0..16).map(|j| note(48 + ((i * 7 + j * 5 + k) % 24) as i64, j as f64 * 240.0, 200.0, 64 + (j % 4) as i64 * 16)).collect();
+                e.add_slot_midi(&t, sc, 4.0 * 960.0, &format!("Clip {}.{}", i + 1, k + 1), &notes, None, false);
+            }
+        }
+    });
+    let parts = project::file::read_parts(&file)?;
+    let at = ed.now();
+    ed.save(&file, parts.project.as_deref(), parts.name.as_deref().unwrap_or("Views"), at, Default::default(), vec![])?;
     Ok(file)
 }
 
