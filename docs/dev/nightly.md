@@ -65,7 +65,7 @@ that fails):
 - **Coverage-guided fuzzing** (`fuzz/`, cargo-fuzz; not a workspace member, needs `rustup toolchain install nightly`
   and `cargo install cargo-fuzz`): `togeda_file` (a .togeda's bytes opened as the app opens one), `midi_file` (MIDI
   file import), `midi_in` (controller messages into takes), `app_message` (the engine's messages to the editor).
-  `cd fuzz && cargo +nightly fuzz run togeda_file -- -max_total_time=300`. The nightly keeps each target's corpus in
+  `cd fuzz && cargo +nightly fuzz run --no-cfg-fuzzing togeda_file -- -max_total_time=300` (loro 1.19 doesn't build with `cfg(fuzzing)`). The nightly keeps each target's corpus in
   `~/.togeda-nightly/fuzz/<target>` so it grows; a crash's input lands in the results folder.
 - **The MIDI byte parser** (native/io/Midi.cpp): `midi-parser-fuzz-test` (label `bridge`, 20,000 random streams in
   half a second) checks every message it passes on is complete, valid MIDI and the same however the bytes are split

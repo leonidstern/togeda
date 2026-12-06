@@ -1,6 +1,7 @@
 # Coverage-guided fuzzing with cargo-fuzz (Leo 2026-12-06, "yes" to fuzzing project loading and MIDI input):
 # libFuzzer drives each target and keeps the inputs that reach new code. Needs a nightly Rust and cargo-fuzz:
-#   cargo +nightly fuzz run togeda_file -- -max_total_time=300
+#   cargo +nightly fuzz run --no-cfg-fuzzing togeda_file -- -max_total_time=300
+# (--no-cfg-fuzzing: loro 1.19 doesn't build with cfg(fuzzing))
 # tooling/nightly/run.sh's `fuzz` step runs every target for a while each night (docs/dev/nightly.md).
 # Not a member of the root workspace: plain `cargo build` and `cargo test` never see it.
 [package]

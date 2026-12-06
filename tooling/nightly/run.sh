@@ -32,6 +32,9 @@ OUT=$(cd "$OUT" && pwd)
 : > "$OUT/summary.md"
 FAILED=0 TESTS_FAILED=0 NATIVE_BUILT=0
 DARWIN=0; [ "$(uname)" = Darwin ] && DARWIN=1
+# Homebrew's Clang (RealtimeSanitizer, libFuzzer) finds the Mac's SDK, libc++ included, only through SDKROOT: without
+# it the sanitize and fuzz steps' probes failed to link and the steps said skipped.
+[ $DARWIN = 1 ] && [ -z "${SDKROOT:-}" ] && SDKROOT=$(xcrun --show-sdk-path 2>/dev/null) && export SDKROOT
 # cmake's FetchContent unpacks with a UTF-8 locale only.
 if [ -z "${LC_ALL:-}" ]; then if [ $DARWIN = 1 ]; then export LC_ALL=en_US.UTF-8; else export LC_ALL=C.UTF-8; fi; fi
 
@@ -95,7 +98,7 @@ fuzz() {
         midi_file) [ -n "$(ls -A "$keep/$t")" ] || find crates -name '*.mid' -size -64k -exec cp {} "$keep/$t/" \; ;;
       esac
       echo "fuzz: $t for $secs s"
-      (cd fuzz && cargo +nightly fuzz run "$t" "$keep/$t" -- -max_total_time="$secs" -rss_limit_mb=4096 \
+      (cd fuzz && cargo +nightly fuzz run --no-cfg-fuzzing "$t" "$keep/$t" -- -max_total_time="$secs" -rss_limit_mb=4096 \
         -artifact_prefix="$OUT/fuzz-$t/" -print_final_stats=1) || { echo "FAIL fuzz target $t: input in $OUT/fuzz-$t/"; rc=1; }
     done
   else
