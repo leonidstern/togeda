@@ -21,9 +21,10 @@ NIGHTLY_ONLY="native perf" tooling/nightly/run.sh /tmp/n   # some steps
 |---|---|---|
 | `rust` | `cargo test` of every default crate but the app (`togeda-macshell` on a Mac) | 5 min |
 | `gpui` | the GPUI editor's own tests, `-p gpui-timeline --lib --tests` (Mac only) | 3 min |
-| `torture` | `midi_torture` with 6,000 rounds in release (`TORTURE_ROUNDS`), then `undo_everything` with 10 rounds on the day's seed (`UNDO_ROUNDS`, `UNDO_SEED`), then `kill_recover` with 150 kills (`KILL_ROUNDS`, `KILL_SEED`) | 4 min |
+| `torture` | `midi_torture` with 6,000 rounds in release (`TORTURE_ROUNDS`), then `undo_everything` with 10 rounds on the day's seed (`UNDO_ROUNDS`, `UNDO_SEED`), then `kill_recover` with 150 kills (`KILL_ROUNDS`, `KILL_SEED`), then the property tests `undo_interleaved`, `load_fuzz` and `midi_in_fuzz` with 1,000 runs each (`PROPTEST_CASES`) | 5 min |
 | `native` | the whole `native/` tree in Release, then `ctest`: labels `engine`, `bridge` and `nightly` | 10-20 min build, 2 min tests |
 | `sanitize` | one sanitizer build of `native/` a night, in turn, then `ctest` of the same labels (below) | 15-25 min build, 10 min tests |
+| `fuzz` | each cargo-fuzz target in `fuzz/` and the MIDI byte parser's libFuzzer build for 2 minutes (`FUZZ_SECONDS`), from what earlier nights kept | 10 min |
 | `perf` | `perf-native.mjs` (Mac) and `perf-engine.mjs`, then `tooling/nightly/baseline.mjs` | 5 min |
 
 ## Sanitizers, golden renders, the transport probe, kills
@@ -48,6 +49,34 @@ Picked from what open-source DAWs and plug-in hosts test with (Leo 2026-12-04, r
 - **Kill and recover** (`crates/editor_core/tests/kill_recover.rs`): a child process edits, keeps the hidden copy and
   saves; it is killed with SIGKILL at random moments, and the next launch must open the file and the copy, offer
   Recover exactly when the copy is newer and bring back every kept edit.
+
+## Property tests and fuzzing
+
+Leo 2026-12-06 ("yes" to property tests for undo, fuzzing project loading and MIDI input, and an audio-thread check
+that fails):
+
+- **Property tests** (proptest; `cargo test` runs a few dozen cases each, the nightly 1,000): `undo_interleaved`
+  (crates/project) mixes random edits, Undos, Undo History jumps and Redos and checks the project against a plain
+  history list after every press; `load_fuzz` (crates/editor_core) writes odd values into real projects (any key of
+  any map, tree nodes moved or deleted), saves them and opens them as the app does, snapshot included; `midi_in_fuzz`
+  sends any controller messages through MidiIn, MIDI Map and takes into a real project and checks what lands is valid
+  MIDI. A failure is shrunk to the shortest input that still fails and kept in the test's `.proptest-regressions`
+  file, which reruns it first: commit that file with the fix.
+- **Coverage-guided fuzzing** (`fuzz/`, cargo-fuzz; not a workspace member, needs `rustup toolchain install nightly`
+  and `cargo install cargo-fuzz`): `togeda_file` (a .togeda's bytes opened as the app opens one), `midi_file` (MIDI
+  file import), `midi_in` (controller messages into takes), `app_message` (the engine's messages to the editor).
+  `cd fuzz && cargo +nightly fuzz run togeda_file -- -max_total_time=300`. The nightly keeps each target's corpus in
+  `~/.togeda-nightly/fuzz/<target>` so it grows; a crash's input lands in the results folder.
+- **The MIDI byte parser** (native/io/Midi.cpp): `midi-parser-fuzz-test` (label `bridge`, 20,000 random streams in
+  half a second) checks every message it passes on is complete, valid MIDI and the same however the bytes are split
+  into packets; `-DTOGEDA_FUZZ=ON` with a Clang that has libFuzzer (Homebrew's `llvm`) builds `midi-parser-fuzz`, the
+  coverage-guided one.
+- **The audio thread at build time**: with Clang 20+ (Apple Clang 21 in Xcode 27) a lock, allocation, wait or static
+  local inside a `DAW_NONBLOCKING` function is a build error (`-Werror=function-effects`), so CI fails on it. A call
+  the compiler can't see into that is safe goes between `DAW_RT_UNSEEN_BEGIN/END` (diagnostics only, RealtimeSanitizer
+  still checks it) or, if RealtimeSanitizer must look away too, `DAW_RT_TRUSTED_BEGIN/END`; `daw::rtIs(s, "text")`
+  compares a string without char_traits. RealtimeSanitizer (`sanitize`, one night in three) checks the same code while
+  the tests run; it needs Homebrew's `llvm` on the Mac Studio.
 
 Not in the nightly, on purpose: the native app's workflow scripts and guide pictures (UI tests stay local:
 `local-tests.sh --native`), `plugin-reopen-test` (it opens every installed plug-in, iLok windows included) and the

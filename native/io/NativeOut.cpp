@@ -619,7 +619,9 @@ private:
     static OSStatus callback(void* self, AudioUnitRenderActionFlags*, const AudioTimeStamp* ts, UInt32, UInt32 frames,
                              AudioBufferList* io) DAW_NONBLOCKING {
         auto* me = static_cast<MacOut*>(self);
+        DAW_RT_UNSEEN_BEGIN  // the host clock: a read of the shared time page, no call into the kernel
         me->lastCycle_.store(mach_absolute_time(), std::memory_order_relaxed);  // the keeper's watch (recs 24)
+        DAW_RT_UNSEEN_END
         if (io->mNumberBuffers < 2) return noErr;
         auto* l = static_cast<float*>(io->mBuffers[0].mData);
         auto* r = static_cast<float*>(io->mBuffers[1].mData);

@@ -6,10 +6,10 @@
 #
 #   tooling/nightly/run.sh [out dir]        (default nightly-results/<UTC date>)
 #
-# Steps: rust, gpui (Mac only), torture, native, sanitize, perf (perf-native on a Mac with the GPUI libraries,
+# Steps: rust, gpui (Mac only), torture, native, sanitize, fuzz, perf (perf-native on a Mac with the GPUI libraries,
 # perf-engine).
 # Env:
-#   NIGHTLY_ONLY="torture native"   run only these steps (rust gpui torture native sanitize perf)
+#   NIGHTLY_ONLY="torture native"   run only these steps (rust gpui torture native sanitize fuzz perf)
 #   NIGHTLY_SANITIZE=thread         this night's sanitizer build (default by the day of the year: address (with
 #                                   undefined), thread, realtime in turn); =0 leaves the step out
 #   KILL_ROUNDS=<n>                 kills of kill_recover (default 150, the test's own is 12)
@@ -18,6 +18,9 @@
 #   NIGHTLY_HISTORY=<dir>           perf.json history (default ~/.togeda-nightly/history)
 #   TORTURE_ROUNDS=<n>              rounds of the MIDI torture test (default 6000, the test's own is 1500)
 #   UNDO_ROUNDS=<n>, UNDO_SEED=<n>  rounds of undo_everything (default 10, a new seed each day of the year; the test's own is 1)
+#   PROPTEST_CASES=<n>              runs of each property test (undo_interleaved, load_fuzz, midi_in_fuzz; default 1000)
+#   FUZZ_SECONDS=<n>                seconds of each coverage-guided fuzz target (default 120; =0 leaves the step out)
+#   NIGHTLY_FUZZ_CORPUS=<dir>       what the fuzzers found worth keeping, grown night to night (default ~/.togeda-nightly/fuzz)
 
 set -uo pipefail
 cd "$(dirname "$0")/../.."
@@ -74,7 +77,46 @@ gpui() { cargo test --locked -p gpui-timeline --lib --tests; }
 torture() {
   TORTURE_ROUNDS=${TORTURE_ROUNDS:-6000} cargo test --locked --release -p togeda-project --test midi_torture &&
     UNDO_SEED=${UNDO_SEED:-$(date +%j)} UNDO_ROUNDS=${UNDO_ROUNDS:-10} cargo test --locked --release -p togeda-project --test undo_everything &&
-    KILL_SEED=$((10#$(date +%j))) KILL_ROUNDS=${KILL_ROUNDS:-150} cargo test --locked --release -p togeda-editor-core --test kill_recover -- --test-threads=1
+    KILL_SEED=$((10#$(date +%j))) KILL_ROUNDS=${KILL_ROUNDS:-150} cargo test --locked --release -p togeda-editor-core --test kill_recover -- --test-threads=1 &&
+    PROPTEST_CASES=${PROPTEST_CASES:-1000} cargo test --locked --release -p togeda-project --test undo_interleaved &&
+    PROPTEST_CASES=${PROPTEST_CASES:-1000} cargo test --locked --release -p togeda-editor-core --test load_fuzz --test midi_in_fuzz
+}
+# Coverage-guided fuzzing (docs/dev/nightly.md "Fuzzing"): each cargo-fuzz target in fuzz/ for FUZZ_SECONDS, then the
+# MIDI byte parser's libFuzzer build, all starting from what earlier nights kept. Needs a nightly Rust with cargo-fuzz,
+# and for the C++ one a Clang with libFuzzer (Homebrew's llvm on a Mac); without them the part says skipped. A crash
+# leaves its input in <out>/fuzz-<target>/ (rerun: cargo +nightly fuzz run <target> <file>).
+fuzz() {
+  local secs=${FUZZ_SECONDS:-120} keep=${NIGHTLY_FUZZ_CORPUS:-$HOME/.togeda-nightly/fuzz} rc=0 t
+  if cargo +nightly fuzz --version >/dev/null 2>&1; then
+    for t in togeda_file midi_file midi_in app_message; do
+      mkdir -p "$keep/$t" "$OUT/fuzz-$t"
+      case $t in  # first night: start from the repo's own files
+        togeda_file) [ -n "$(ls -A "$keep/$t")" ] || cp crates/fixtures/parity/*.togeda "$keep/$t/" ;;
+        midi_file) [ -n "$(ls -A "$keep/$t")" ] || find crates -name '*.mid' -size -64k -exec cp {} "$keep/$t/" \; ;;
+      esac
+      echo "fuzz: $t for $secs s"
+      (cd fuzz && cargo +nightly fuzz run "$t" "$keep/$t" -- -max_total_time="$secs" -rss_limit_mb=4096 \
+        -artifact_prefix="$OUT/fuzz-$t/" -print_final_stats=1) || { echo "FAIL fuzz target $t: input in $OUT/fuzz-$t/"; rc=1; }
+    done
+  else
+    echo "fuzz (Rust) skipped: no nightly Rust with cargo-fuzz (rustup toolchain install nightly; cargo install cargo-fuzz)"
+  fi
+  local cxx=""
+  for c in clang++-21 clang++-20 /opt/homebrew/opt/llvm/bin/clang++ /usr/local/opt/llvm/bin/clang++ clang++; do
+    command -v "$c" >/dev/null || continue
+    if echo 'extern "C" int LLVMFuzzerTestOneInput(const unsigned char*, unsigned long) { return 0; }' |
+      "$c" -x c++ -fsanitize=fuzzer - -o "$OUT/.fuzz-probe" >/dev/null 2>&1; then cxx=$(command -v "$c"); break; fi
+  done
+  if [ -n "$cxx" ]; then
+    mkdir -p "$keep/midi-parser" "$OUT/fuzz-midi-parser"
+    cmake -S native -B build-fuzz -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo -DTOGEDA_FUZZ=ON -DCMAKE_CXX_COMPILER="$cxx" \
+      -DCMAKE_C_COMPILER="${cxx%++}" -DTOGEDA_TESTS=ON >/dev/null && cmake --build build-fuzz --target midi-parser-fuzz &&
+      build-fuzz/midi-parser-fuzz "$keep/midi-parser" -max_total_time="$secs" -artifact_prefix="$OUT/fuzz-midi-parser/" \
+        -print_final_stats=1 || { echo "FAIL fuzz target midi-parser: input in $OUT/fuzz-midi-parser/"; rc=1; }
+  else
+    echo "fuzz (C++) skipped: no Clang here with libFuzzer (Homebrew's llvm on a Mac)"
+  fi
+  return $rc
 }
 native() {
   cmake -S native -B build-nightly -G Ninja -DCMAKE_BUILD_TYPE=Release \
@@ -137,6 +179,7 @@ want rust && test_step rust rust
 want torture && test_step torture torture
 want native && test_step native native
 want sanitize && [ "${NIGHTLY_SANITIZE:-}" != 0 ] && test_step sanitize sanitize
+want fuzz && [ "${FUZZ_SECONDS:-}" != 0 ] && test_step fuzz fuzz
 if want perf && [ "${NIGHTLY_PERF:-1}" != 0 ]; then
   step perf perf
   if [ -f "$OUT/perf.txt" ]; then { echo '```'; cat "$OUT/perf.txt"; echo '```'; } >> "$OUT/summary.md"; fi

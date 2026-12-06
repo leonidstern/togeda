@@ -148,6 +148,10 @@ follow, add one line here in the same PR.
   `DAW_NONBLOCKING`, `sanitizer_canary` must trip), `golden_render_test` keeps reference FLACs (a sound change re-records
   with `TOGEDA_GOLDEN_RECORD=1` and says so), `transport-probe-test` checks what a CLAP plug-in reads, and
   `kill_recover` SIGKILLs a saving editor (docs/dev/nightly.md "Sanitizers, golden renders, the transport probe, kills").
+- Property tests, fuzzing and a failing audio-thread check (Leo 2026-12-06, "yes"): proptest for undo mixed with edits
+  (`undo_interleaved`), odd values in opened projects (`load_fuzz`) and controller messages (`midi_in_fuzz`); cargo-fuzz
+  targets in `fuzz/` and the MIDI byte parser's fuzz, run by the nightly's `fuzz` step; a lock or allocation in
+  `DAW_NONBLOCKING` code is a build error (`-Werror=function-effects`), not a warning (docs/dev/nightly.md).
 - Agentic UI testing (Leo 2026-12-04, "ok do all" on the 15 options of the agentic UI testing page, separate PRs; UI tests
   use 50 tracks and about 500 clips, 5,000 only in perf benches): `shots` steps name what they press (`click:@Split`,
   `drag:@clip:Bass>@lane:Keys|9`; crate::targets, docs/dev/native.md "Steps by name"); new scripts use names, numbers

@@ -90,12 +90,14 @@ if(APPLE)
   target_link_libraries(daw_core PUBLIC "-framework Accelerate")
 endif()
 target_compile_options(daw_core PRIVATE -Wall -Wextra -Wpedantic)
-# Real-time checks (daw/rt.h, Leo 2026-12-01, C++ upgrades pick 1): functions marked DAW_NONBLOCKING warn about
-# locks, allocations and waits inside them. Clang 20 and later; others don't know the flag.
+# Real-time checks (daw/rt.h, Leo 2026-12-01, C++ upgrades pick 1): a lock, allocation or wait inside a function
+# marked DAW_NONBLOCKING fails the build (Leo 2026-12-06, "yes" to an audio-thread check that fails; they were
+# warnings, and 25 had piled up). Clang 20 and later; others don't know the flag.
 include(CheckCXXCompilerFlag)
 check_cxx_compiler_flag(-Wfunction-effects DAW_HAS_FUNCTION_EFFECTS)
+set(DAW_RT_FLAGS -Wfunction-effects -Werror=function-effects -Wno-perf-constraint-implies-noexcept)
 if(DAW_HAS_FUNCTION_EFFECTS)
-  target_compile_options(daw_core PRIVATE -Wfunction-effects -Wno-perf-constraint-implies-noexcept)
+  target_compile_options(daw_core PRIVATE ${DAW_RT_FLAGS})
 endif()
 
 
@@ -326,7 +328,7 @@ function(daw_native_library name)
   target_link_libraries(${name} PUBLIC daw_native_headers)
   target_compile_options(${name} PRIVATE -Wall -Wextra)
   if(DAW_HAS_FUNCTION_EFFECTS)  # checked above: the real-time checks of daw/rt.h
-    target_compile_options(${name} PRIVATE -Wfunction-effects -Wno-perf-constraint-implies-noexcept)
+    target_compile_options(${name} PRIVATE ${DAW_RT_FLAGS})
   endif()
   # The headers nearly every file reads, parsed once (Leo 2026-12-01, C++ upgrades pick 4): 25% less compile CPU.
   # Left out of universal builds (two -arch flags), where a precompiled header can't be shared.
@@ -547,6 +549,20 @@ if(TOGEDA_TESTS)
   add_test(NAME chain-safety-test COMMAND chain-safety-test)
   add_test(NAME device-host-test COMMAND device-host-test)
   set_tests_properties(remote-host-test chain-safety-test device-host-test PROPERTIES LABELS bridge)
+  # The MIDI byte parser under random streams (20,000 in half a second). -DTOGEDA_FUZZ=ON with a Clang that has
+  # libFuzzer (Homebrew's llvm on a Mac) also builds midi-parser-fuzz, the coverage-guided one (docs/dev/nightly.md).
+  add_executable(midi-parser-fuzz-test tests/midi-parser-fuzz-test.cpp)
+  target_link_libraries(midi-parser-fuzz-test PRIVATE daw_io)
+  add_test(NAME midi-parser-fuzz-test COMMAND midi-parser-fuzz-test)
+  set_tests_properties(midi-parser-fuzz-test PROPERTIES LABELS bridge)
+  option(TOGEDA_FUZZ "Build the libFuzzer programs (Clang with -fsanitize=fuzzer)" OFF)
+  if(TOGEDA_FUZZ)
+    add_executable(midi-parser-fuzz tests/midi-parser-fuzz-test.cpp io/Midi.cpp)
+    target_include_directories(midi-parser-fuzz PRIVATE io)
+    target_compile_definitions(midi-parser-fuzz PRIVATE TOGEDA_LIBFUZZER=1)
+    target_compile_options(midi-parser-fuzz PRIVATE -fsanitize=fuzzer,address,undefined -g)
+    target_link_options(midi-parser-fuzz PRIVATE -fsanitize=fuzzer,address,undefined)
+  endif()
   # Not in CI. native-load-bench: Native playback under load, old priorities vs real time and workgroups (takes
   # the whole machine).
   # native-edit-bench: the engine while the person edits, a snapshot every 30 ms on a 5,000-clip project.

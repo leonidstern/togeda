@@ -42,3 +42,32 @@
 #define DAW_RT_TRUSTED_BEGIN DAW_RTSAN_OFF
 #define DAW_RT_TRUSTED_END DAW_RTSAN_ON
 #endif
+
+// Diagnostics only: a call the compiler can't see into but that is real-time safe (an OS clock read, a callback whose
+// own code is marked), while RealtimeSanitizer keeps checking it at run time. Unlike the trusted span it may hold a
+// return or a break.
+#if defined(__clang__)
+#define DAW_RT_UNSEEN_BEGIN _Pragma("clang diagnostic push") _Pragma("clang diagnostic ignored \"-Wunknown-warning-option\"") \
+    _Pragma("clang diagnostic ignored \"-Wfunction-effects\"")
+#define DAW_RT_UNSEEN_END _Pragma("clang diagnostic pop")
+#else
+#define DAW_RT_UNSEEN_BEGIN
+#define DAW_RT_UNSEEN_END
+#endif
+
+#ifdef __cplusplus
+#include <cstddef>
+#include <string>
+namespace daw {
+// `s == "text"` for code marked DAW_NONBLOCKING: std::string's operator== goes through char_traits (memcmp), which
+// the compiler can't follow; this loop it can, and it allocates nothing either way.
+template <std::size_t N>
+inline bool rtIs(const std::string& s, const char (&text)[N]) DAW_NONBLOCKING {
+    if (s.size() != N - 1) return false;
+    const char* p = s.data();
+    for (std::size_t i = 0; i + 1 < N; ++i)
+        if (p[i] != text[i]) return false;
+    return true;
+}
+}  // namespace daw
+#endif
