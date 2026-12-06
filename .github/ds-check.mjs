@@ -105,6 +105,9 @@ for (const file of walk(join(ROOT, "crates/editor_core/src"), (p) => p.endsWith(
     ["crates/app/src/panels/devices.rs", '.id("fx-picker")', "POP"],
     ["crates/app/src/panels/devices_card.rs", "// Lighter panels P-b (Leo 2026-12-03): the line over the foot", "CARD", "x"],
     ["crates/app/src/panels/devices_card.rs", ".children(said.map(|w| div()", "CARD", "x"],
+    // The picture's Track View cards and the picture window's title row (Leo 2026-12-05, picture track B and D3).
+    ["crates/app/src/app/picture_view.rs", ".child(div().flex_1().min_h_0().flex().flex_col().gap(px(theme::SPACE_TIGHT))", "CARD", "x"],
+    ["crates/app/src/picture.rs", "        let mut bar = div()", "PANEL", "x"],
   ];
   const lineOf = (src, i) => src.slice(0, i).split("\n").length;
   for (const [file, anchor, kind, axes] of BOXES) {
@@ -115,7 +118,7 @@ for (const file of walk(join(ROOT, "crates/editor_core/src"), (p) => p.endsWith(
     for (const m of chain.matchAll(/\.(p|px|py|pt|pb|pl|pr)\(((?:[^()]|\([^()]*\))*)\)/g))
       if (!(axes === "x" && /^p[ytb]$/.test(m[1])) && !m[2].includes(`INSET_${kind}`)) say(join(ROOT, file), lineOf(src, a + m.index), "insets", `a ${kind.toLowerCase()} pads with its inset only: ${m[0]} → .${m[1]}(px(theme::INSET_${kind}))`);
   }
-  const home = { SHEET: ["kit/sheet.rs", "panels/app_settings.rs"], PANEL: ["app/timeline_float.rs", "panels/side.rs"], POP: ["panels/audio.rs", "panels/pin_card.rs", "panels/devices.rs"], CARD: ["panels/devices_card.rs"] };
+  const home = { SHEET: ["kit/sheet.rs", "panels/app_settings.rs"], PANEL: ["app/timeline_float.rs", "panels/side.rs", "picture.rs"], POP: ["panels/audio.rs", "panels/pin_card.rs", "panels/devices.rs"], CARD: ["panels/devices_card.rs", "app/picture_view.rs"] };
   for (const file of walk(GPUI, (p) => p.endsWith(".rs"))) {
     const rel = relative(GPUI, file);
     if (rel === "kit/theme.rs" || rel.startsWith("lab/")) continue;

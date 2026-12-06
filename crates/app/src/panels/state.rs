@@ -87,6 +87,8 @@ pub struct Doc {
     /// The account or local name writes go out as.
     pub user: String,
     pub selected_track: Option<String>,
+    /// The picture track is the picked track (Leo 2026-12-05, "do recs" D2): its header lit, Track View shows it.
+    pub picture_picked: bool,
     /// The plug-in picked in the Device View (track, slot key): the one a controller's knobs show.
     pub device_pick: Option<(String, String)>,
     /// The clips this person selected on the timeline: one selection for the timeline and every panel.
@@ -237,7 +239,7 @@ impl Doc {
         if !editor_core::track_layout::hidden_of(edit.project_id(), &edit.path).is_empty() {
             editor_core::track_layout::keep_hidden(edit.project_id(), &edit.path, &hidden);
         }
-        Doc { edit, song, reads, review_data: vec![], pick_spot: false, carry: None, user, selected_track: None, device_pick: None, selected_clips: Default::default(), slot_clip: None, track_sel: vec![], hidden, remote_edits: 0, reverted_edits: BTreeSet::new(), hear_before: None, preview: None, proc_preview: None, last_step: None, range: None, insert: None, draft: None, agent: Default::default(), online: Default::default(), read_only: false, narrow: None, chats: Default::default(), threads: Default::default(), unread: Default::default() }
+        Doc { edit, song, reads, review_data: vec![], pick_spot: false, carry: None, user, selected_track: None, picture_picked: false, device_pick: None, selected_clips: Default::default(), slot_clip: None, track_sel: vec![], hidden, remote_edits: 0, reverted_edits: BTreeSet::new(), hear_before: None, preview: None, proc_preview: None, last_step: None, range: None, insert: None, draft: None, agent: Default::default(), online: Default::default(), read_only: false, narrow: None, chats: Default::default(), threads: Default::default(), unread: Default::default() }
     }
     /// Opens a project folder or a .togeda.
     pub fn open(path: &Path, user: &str) -> anyhow::Result<Doc> {
@@ -526,12 +528,18 @@ impl Doc {
     }
     pub fn select_track(&mut self, id: Option<String>, cx: &mut Context<Self>) {
         if !self.track_sel.is_empty() { self.track_sel.clear(); cx.notify(); }
+        if self.picture_picked { self.picture_picked = false; cx.notify(); }
         if self.selected_track != id {
             self.selected_track = id.clone();
             self.note_selection();
             cx.emit(DocEvent::Selected(id));
             cx.notify();
         }
+    }
+    /// Picks the picture track (a click on its header): no track picked, Track View shows the picture.
+    pub fn pick_picture(&mut self, cx: &mut Context<Self>) {
+        self.select_track(None, cx);
+        if !self.picture_picked { self.picture_picked = true; self.note_selection(); cx.notify(); }
     }
     /// Several tracks at once (the first is the selected one); one id is the same as `select_track`.
     pub fn select_tracks(&mut self, ids: Vec<String>, cx: &mut Context<Self>) {

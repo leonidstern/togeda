@@ -9,7 +9,7 @@
 //! Pins (guide 04-picture.md "Pins on the picture"): **Pin** in the bar over the picture, then a click on a spot or a
 //! drag over a box, then the comment; your own pins drag to move. The view only says what happened (`PictureEvent`):
 //! the timeline writes the comments doc. The bar also carries the 2-pop check's line (Check 2-Pop Sync).
-use crate::kit::{FieldEvent, Push, TextField, Tone, theme};
+use crate::kit::{FieldEvent, Push, TextField, Tone, Tool, theme};
 use crate::picture_mount::PopCheck;
 use gpui::{
     App, Bounds, Context, Entity, EventEmitter, Focusable, FontWeight, IntoElement, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, ObjectFit, Pixels,
@@ -164,7 +164,18 @@ pub struct PictureView {
     pass: Option<(i64, f64)>,
     /// Frames the picture on screen is behind the clock (0 in sync), while playing.
     behind: i64,
+    /// The project's picture timecode: the first frame's timecode (frames) and the project's rate, so the burn-in reads
+    /// what the toolbar reads (01:00:00:00), not the file's own count (Leo 2026-12-05, D4 on the picture track page).
+    stamp: Option<(f64, togeda_video::timecode::Rate)>,
     _subs: Vec<Subscription>,
+}
+
+/// The burn-in's words for frame `index` of the picture: the project's timecode when it has one, else the file's own.
+pub fn burn_in(info: &Info, index: i64, stamp: Option<(f64, togeda_video::timecode::Rate)>) -> String {
+    match stamp {
+        Some((tc, rate)) => project::timecode::tc_at(tc, 0.0, rate, info.time_of(index)),
+        None => info.timecode(index),
+    }
 }
 
 use editor_core::picture_edit::Person;
@@ -196,6 +207,7 @@ pub fn mount(cx: &mut App, source: Box<dyn FrameSource>, offset_secs: f64) -> En
             run: None,
             pass: None,
             behind: 0,
+            stamp: None,
             _subs: subs,
         }
     })
@@ -238,6 +250,21 @@ impl PictureView {
             self.pins = pins;
             cx.notify();
         }
+    }
+    /// Where the picture was drawn on the last frame, in window points (scripts' `picture_frame`: a line over the
+    /// picture showing or going must leave it where it was).
+    pub fn frame_words(&self) -> String {
+        let b = self.frame.get();
+        format!("{:.1},{:.1} {:.1}x{:.1}", f32::from(b.origin.x), f32::from(b.origin.y), f32::from(b.size.width), f32::from(b.size.height))
+    }
+    /// The burn-in's words for the frame at the clock now (scripts' `burn_in`).
+    pub fn burn_in_now(&self) -> String {
+        let info = self.model.info();
+        burn_in(info, info.index_at(self.pos - self.model.offset - self.model.shift), self.stamp)
+    }
+    /// The project's picture timecode for the burn-in (see `stamp`).
+    pub fn set_stamp(&mut self, stamp: Option<(f64, togeda_video::timecode::Rate)>, cx: &mut Context<Self>) {
+        if self.stamp != stamp { self.stamp = stamp; cx.notify(); }
     }
     pub fn set_has_pops(&mut self, has: bool, cx: &mut Context<Self>) {
         if has != self.has_pops {
@@ -417,7 +444,7 @@ impl Render for PictureView {
         if !look.exact && look.image.is_some() || look.image.is_none() && self.model.error().is_none() {
             window.request_animation_frame(); // the decoder is still on its way: look again next frame
         }
-        let tc: SharedString = look.timecode.clone().into();
+        let tc: SharedString = burn_in(self.model.info(), look.index, self.stamp).into();
         let bounds = self.frame.clone();
         let mut frame = div()
             .id("picture-frame")
@@ -463,11 +490,11 @@ impl Render for PictureView {
             frame = frame.child(div().absolute().top(theme::sp(2.)).left(theme::sp(2.)).text_color(theme::c(theme::WARNING)).text_size(px(theme::T_XS)).child(SharedString::from(e)));
         }
 
-        // The title bar (Picture.tsx PictureWindow / PictureDock): Picture and the sync chip, which drag the window;
-        // then the offset, Set Offset…, Pin, Dock or Float, Window ▾ and Hide. It wraps to two lines when narrow.
+        // The title bar, a kit panel title row (Leo 2026-12-05, D3 on the picture track page): Picture and the sync chip,
+        // which drag the window, then Pin, Dock or Float, Window ▾ and Hide as Tools. Set Offset… is in the Window menu
+        // and the picture's Track View (Timing). It wraps to two lines when narrow.
         let me = cx.entity();
         let docked = self.person.dock;
-        let pin_tone = if self.pinning { Tone::Lit } else { Tone::Plain };
         let outside = { let t = self.pos - self.model.offset - self.model.shift; t < 0.0 || t > self.model.info().duration };
         let (dot, chip_words) = match self.sync() {
             _ if outside => (theme::FG_3, self.sync_words()),
@@ -475,66 +502,62 @@ impl Render for PictureView {
             Some(0) => (theme::LEVEL, self.sync_words()),
             _ => (theme::WARNING, self.sync_words()),
         };
-        let chip = div().flex().flex_none().items_center().gap(theme::sp(1.)).h(px(theme::H_CTL_XS)).px(theme::sp(1.5)).rounded(px(theme::R1))
-            .bg(theme::c(theme::PAGE)).text_size(px(theme::T_MICRO))
-            .when(self.sync().is_some_and(|n| n != 0), |d| d.border_1().border_color(theme::c(theme::WARNING)))
-            .child(div().size(theme::sp(2.)).rounded(theme::round(8.0)).bg(theme::c(dot)))
-            .child(SharedString::from(chip_words));
-        let grab = div().id("picture-title").flex().flex_1().min_w(theme::sp(30.)).items_center().gap(theme::sp(2.)).h(px(theme::H_CTL_XS)).cursor_grab()
+        // A fixed slot as wide as its longest words ("Out of Sync by 12 Frames"), so a change of words never moves the
+        // bar's Tools or wraps it (pin "be sure out of sync message wont jump"); the dot says how it is.
+        let chip = div().flex().flex_none().items_center().gap(px(theme::SPACE_TIGHT)).w(px(theme::P_SYNC_CHIP)).h(px(theme::H_CTL_XS)).px(px(theme::SPACE_TIGHT)).rounded(px(theme::R1))
+            .bg(theme::c(theme::FILL_3_SOLID)).text_size(px(theme::T_MICRO)).text_color(theme::c(theme::FG_2)).overflow_hidden()
+            .child(div().flex_none().size(theme::sp(2.)).rounded(theme::round(8.0)).bg(theme::c(dot)))
+            .child(div().min_w_0().whitespace_nowrap().overflow_hidden().text_ellipsis().child(SharedString::from(chip_words)));
+        let grab = div().id("picture-title").flex().flex_1().min_w(theme::sp(30.)).items_center().gap(px(theme::SPACE_GAP)).h(px(theme::H_CTL)).cursor_grab()
             .on_mouse_down(MouseButton::Left, cx.listener(|_, ev: &MouseDownEvent, _, cx| { cx.stop_propagation(); cx.emit(PictureEvent::Grab { at: ev.position, clicks: ev.click_count }); }))
-            .child(div().font_weight(FontWeight::NORMAL).child("Picture"))
+            .child(div().text_color(theme::c(theme::FG)).child("Picture"))
             .child(chip);
         let ev = |e: PictureEvent| { let me = me.clone(); move |_: &gpui::ClickEvent, _: &mut Window, cx: &mut App| me.update(cx, |_, cx| cx.emit(e.clone())) };
-        let off = self.person.offset.round() as i64;
         let mut bar = div()
             .flex()
             .flex_none()
             .flex_wrap()
             .items_center()
-            .gap_x(theme::sp(2.))
-            .gap_y(theme::sp(1.))
-            .min_h(theme::sp(6.))
-            .px(theme::sp(2.))
-            .py(theme::sp(0.5))
+            .gap(px(theme::SPACE_TIGHT))
+            .min_h(px(theme::H_CTL))
+            .px(px(theme::INSET_PANEL))
             .bg(theme::c(if docked { theme::FILL_2_SOLID } else { theme::FLOAT }))
-            .border_b_1()
-            .border_color(crate::kit::line::edge_color())
-            .text_color(theme::c(theme::FG))
             .text_size(px(theme::T_XS))
             .child(grab);
-        if !docked {
-            bar = bar.child(div().text_color(theme::c(theme::FG_2)).whitespace_nowrap().child(SharedString::from(format!("Offset {off} frame{}", if off.abs() == 1 { "" } else { "s" }))))
-                .child(Push::new("picture-offset", "Set Offset…").small().on_click(ev(PictureEvent::Offset)));
-        }
-        bar = bar.child(Push::new("picture-pin", "Pin").small().tone(pin_tone).on_click({
+        bar = bar.child(Tool::new("picture-pin", "Pin").on(self.pinning).info("Pin: click a spot on the picture to comment on it").on_click({
             let me = me.clone();
             move |_, _, cx| me.update(cx, |v, cx| v.toggle_pin(cx))
         }));
-        bar = bar.child(Push::new("picture-dock", if docked { "Float" } else { "Dock" }).small().on_click(ev(PictureEvent::Dock(!docked))));
-        bar = bar.child(Push::new("picture-window-menu", "Window ▾").small().on_click({
+        bar = bar.child(Tool::new("picture-dock", if docked { "Float" } else { "Dock" })
+            .info(if docked { "Float: the picture in its own window" } else { "Dock: the picture in the Detail View" }).on_click(ev(PictureEvent::Dock(!docked))));
+        bar = bar.child(Tool::new("picture-window-menu", "Window ▾").info("The picture's sizes, Full Screen, overlay, Keep on Top, Set Offset…").on_click({
             let me = me.clone();
             move |e: &gpui::ClickEvent, _, cx| { let at = e.position(); me.update(cx, |_, cx| cx.emit(PictureEvent::Menu(at))) }
         }));
-        if !docked { bar = bar.child(Push::new("picture-hide", "Hide").small().on_click(ev(PictureEvent::Hide))); }
+        if !docked { bar = bar.child(Tool::new("picture-hide", "Hide").info("Hide the picture window").on_click(ev(PictureEvent::Hide))); }
+        let bar = div().flex().flex_col().flex_none().child(bar).child(crate::kit::line::across());
         // The line under the bar while placing a pin, and the 2-pop check's (a click checks again).
-        let mut notes = div().flex().flex_none().items_center().gap(theme::sp(2.)).px(theme::sp(2.)).text_size(px(theme::T_XS)).bg(theme::c(theme::FILL_2_SOLID));
-        let mut has_notes = false;
+        // Lines over the picture at fixed spots, one line each, cut with "…" (Leo 2026-12-05, pin on the picture track
+        // page: "be sure out of sync message wont jump"): showing, hiding or changing one never moves the bar, the
+        // picture or anything else. At the top: placing a pin's hint, else a failing 2-pop check (a click checks again).
+        // At the foot: the last play's late frames (a click goes where they began).
+        let over = |id: &'static str, top: bool| {
+            let d = div().id(id).absolute().left(theme::sp(2.)).right(theme::sp(2.)).flex().justify_center();
+            if top { d.top(theme::sp(2.)) } else { d.bottom(theme::sp(2.)) }
+        };
+        let line = |color| div().min_w_0().px(theme::sp(1.5)).rounded(px(theme::R1)).bg(theme::c(theme::ON_PICTURE)).text_color(theme::c(color))
+            .text_size(px(theme::T_XS)).whitespace_nowrap().overflow_hidden().text_ellipsis();
         if self.pinning && self.draft.is_none() {
-            has_notes = true;
-            notes = notes.h(px(theme::H_CTL_XS)).child(div().text_color(theme::c(theme::FG_2)).child("Click a spot on the picture or drag over a box."));
+            frame = frame.child(over("picture-hint", true).child(line(theme::ON_ACCENT).child("Click a spot on the picture or drag over a box.")));
+        } else if let Some(p) = self.pop.as_ref().filter(|p| self.has_pops && !p.ok) {
+            frame = frame.child(over("picture-pop", true).child(line(theme::WARNING).cursor_pointer().child(SharedString::from(p.text.clone())))
+                .on_click(cx.listener(|_, _, _, cx| cx.emit(PictureEvent::CheckPop))));
         }
-        if self.has_pops && !has_notes {
-            if let Some(p) = &self.pop { if !p.ok {
-                has_notes = true;
-                notes = notes.h(px(theme::H_CTL_XS)).child(div().id("picture-pop").cursor_pointer().text_color(theme::c(theme::WARNING)).child(SharedString::from(p.text.clone()))
-                    .on_click(cx.listener(|_, _, _, cx| cx.emit(PictureEvent::CheckPop))));
-            } }
-        }
-        // After a play that fell behind: on the picture, how many frames came late and where it began (a click goes there).
         if let Some((late, from)) = self.pass.filter(|p| p.0 > 0 && !self.playing) {
-            frame = frame.child(div().id("picture-late").absolute().left(theme::sp(2.)).right(theme::sp(2.)).bottom(theme::sp(2.)).flex().justify_center()
-                .child(div().cursor_pointer().px(theme::sp(1.5)).rounded(px(theme::R1)).bg(theme::c(theme::ON_PICTURE)).text_color(theme::c(theme::WARNING)).text_size(px(theme::T_XS))
-                    .child(SharedString::from(format!("{late} frame{} came late in the last play, from {}", if late == 1 { "" } else { "s" }, self.model.info().timecode(self.model.info().index_at((from - self.model.offset - self.model.shift).max(0.0)))))))
+            let info = self.model.info();
+            let at = burn_in(info, info.index_at((from - self.model.offset - self.model.shift).max(0.0)), self.stamp);
+            frame = frame.child(over("picture-late", false)
+                .child(line(theme::WARNING).cursor_pointer().child(SharedString::from(format!("{late} frame{} came late in the last play, from {at}", if late == 1 { "" } else { "s" }))))
                 .on_click(cx.listener(|this, _, _, cx| if let Some((_, from)) = this.pass { cx.emit(PictureEvent::GoTo(from)); })));
         }
         let frame = frame.on_mouse_down(MouseButton::Right, cx.listener(|_, ev: &MouseDownEvent, _, cx| { cx.stop_propagation(); cx.emit(PictureEvent::Menu(ev.position)); }));
@@ -560,7 +583,6 @@ impl Render for PictureView {
             .size_full()
             .overflow_hidden()
             .child(bar)
-            .when(has_notes, |d| d.child(notes))
             .child(div().flex().flex_1().min_h_0().items_center().justify_center().bg(theme::c(theme::EDGE)).child(frame))
             .children(draft_bar)
     }

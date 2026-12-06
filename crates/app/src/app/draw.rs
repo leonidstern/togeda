@@ -743,7 +743,17 @@ pub fn paint_all(data: &Data, v: View, ov: &Overlay, bounds: Bounds<Pixels>, win
     }
     if let Some(p) = &ov.notes { draw_notes::paint_note_locks(window, p, v, ox, oy, oy + v.top(), w, h); }
     let pic_h = ov.picture.as_ref().map_or(0.0, |p| p.h);
-    if let Some(p) = &ov.picture { draw_picture::paint_picture(window, cx, p, v, ox, oy + RULER_H, w); }
+    if let Some(p) = &ov.picture {
+        // The picture's lane takes the tracks' bar lines (Leo 2026-12-05, the filmstrip on the design system).
+        let aw = (w - v.lanes_x()).max(0.0);
+        let bars = ruler_bars(ov);
+        let shortest = bars.runs.iter().map(|r| r.len).fold(f64::INFINITY, f64::min);
+        let bar_step = if v.ppb as f32 * shortest as f32 >= 8.0 { 1 } else { (8.0 / (v.ppb as f32 * shortest as f32)).ceil() as i64 };
+        let dpr_px = window.scale_factor().max(1.0) as f64;
+        let bar_xs: Vec<f32> = bars.bar_lines(v.x_beats, v.x_beats + aw as f64 / v.ppb).into_iter().filter(|(_, bar)| bar.rem_euclid(bar_step) == 0)
+            .map(|(b, _)| { let x = ox + v.lanes_x() + ((b - v.x_beats) * v.ppb) as f32; ((x as f64 * dpr_px).round() / dpr_px) as f32 }).collect();
+        draw_picture::paint_picture(window, cx, p, v, ox, oy + RULER_H, w, &bar_xs);
+    }
     if let Some(t) = &ov.tempo {
         if t.strip.is_some() { paint_sigs(window, cx, t, v, ox, oy + RULER_H + pic_h, w); }
         if let Some(a) = t.area { paint_song_tempo(window, cx, t, v, ox, oy, a, w); }

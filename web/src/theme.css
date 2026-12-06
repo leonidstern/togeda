@@ -138,6 +138,7 @@
   --size-strip: 22px;
   --size-chain-list: 200px;
   --size-hit: 16px;
+  --size-sync-chip: 140px;
 
   /* Durations in ms (S10, Leo 2026-12-04; trimmed to four the same day): waits
      show after fast and stay slow, a launching clip blinks at base, an agent's

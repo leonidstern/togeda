@@ -195,3 +195,15 @@ fn the_2_pop_is_checked_against_the_flash() {
     let r = check_pop(&mut src, at(20.0));
     assert!(r.text.starts_with("No flash in the picture near the 2-pop"), "{}", r.text);
 }
+
+#[test]
+fn the_burn_in_reads_the_projects_picture_timecode() {
+    // Leo 2026-12-05, D4 on the picture track page: a file with no timecode of its own (00:00:00:00) in a project whose
+    // picture starts at 01:00:00:00 burns in 01:00:…, as the toolbar reads; with no project timecode, the file's own.
+    use gpui_timeline::picture::burn_in;
+    let info = togeda_video::Info { width: 64, height: 36, duration: 20.0, fps: 24.0, drop_frame: false, start_frame: 0 };
+    let r24 = project::timecode::Rate { fps: 24.0, df: false };
+    assert_eq!(burn_in(&info, 0, Some((86400.0, r24))), "01:00:00:00");
+    assert_eq!(burn_in(&info, 25, Some((86400.0, r24))), "01:00:01:01");
+    assert_eq!(burn_in(&info, 25, None), "00:00:01:01");
+}

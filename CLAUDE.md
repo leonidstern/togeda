@@ -949,6 +949,12 @@ follow, add one line here in the same PR.
   from the first frame, cut marks; click shows the frame), the picture's timecode on the ruler's bar row, a floating
   window over the timeline (title drags, edges size, double-click fills; Dock in the Detail View, Float), and the frame
   at a dragged clip edge (docs/dev/native.md "Picture").
+  Picture track like a track (Leo 2026-12-05, "do recs" A, B, D1-D4 on the picture track page, plus the filmstrip): its
+  header is a 64 pt track header on the header grid (Picture + cut chip + Chat, Show | Lock; the file as Output, offset,
+  Sync; rate · size · start on row 3; Start Timecode and Guide Audio in its menu), a click picks it and the Track View
+  shows its cards (picture, Timing, Cut, Display, Share), the ruler keeps only 1 pt whole-minute ticks, the window's bar
+  is kit Tools (Set Offset… in Window ▾), the burn-in reads the project's picture timecode; the filmstrip lane runs
+  tile to tile over the bar grid with 1 pt cut ticks. Not built: C (docked as the whole Track View), Make Proxy.
 - Picture pins and formats (Leo 2026-11-29, "do recs" 1-6, 8, 9, 11, 12,
   14-17, 20 on the picture pins page): Pin in the picture window comments on a
   point or box of a frame (anchor piece `spot`, parts of the picture; only its

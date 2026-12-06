@@ -58,6 +58,8 @@ pub(super) struct Shell {
     mix: Entity<Mix>,
     session: Option<Entity<SessionView>>,
     in_session: bool,
+    /// The Detail View showed the picture's Track View on the last frame (`detail_picture` for scripts).
+    picture_shown: bool,
     /// The piano roll: it takes the device chain's place while a MIDI clip is selected.
     roll: Option<Entity<RollView>>,
     /// Clip View: it takes the device chain's place while an audio clip is selected.
@@ -291,7 +293,7 @@ impl Shell {
         // The side panel opens on the tab it was closed on.
         if let (Some(tab), Some((_, _, side))) = (side_open, &panels) { side.update(cx, |s, cx| s.show(tab, cx)); }
         let plugin_pop = panels.as_ref().map(|p| { let d = p.1.clone(); cx.new(|cx| crate::panels::devices::PluginPop::new(d, cx)) });
-        let shell = Shell { was_active: false, plugin_pop, focus_back: None, toolbar, browser_open, side_open, timeline, panels, doc, mix, session: None, in_session: false, roll, clip_view, point_view, detail, info, audio: None, sheet: None, export_cancel: None, editor_pic: None, share_behind: None, review_behind: None, opened: std::time::Instant::now(), loader_done: false, load_poll: false, warm: 0, loader_wait: Default::default(), missing_closed: false, missing_list: false, conform_ask, win: None, behind: false, detail_grab: None, detail_drawn: 0.0, sheet_focus: cx.focus_handle(), sheet_new: false };
+        let shell = Shell { was_active: false, plugin_pop, focus_back: None, toolbar, browser_open, side_open, timeline, panels, doc, mix, session: None, in_session: false, picture_shown: false, roll, clip_view, point_view, detail, info, audio: None, sheet: None, export_cancel: None, editor_pic: None, share_behind: None, review_behind: None, opened: std::time::Instant::now(), loader_done: false, load_poll: false, warm: 0, loader_wait: Default::default(), missing_closed: false, missing_list: false, conform_ask, win: None, behind: false, detail_grab: None, detail_drawn: 0.0, sheet_focus: cx.focus_handle(), sheet_new: false };
         Self::watch_qwerty(cx);
         shell.claim_sign_in(cx);
         shell
@@ -1258,9 +1260,13 @@ impl Render for Shell {
         // Session View draws no timeline, which is what feeds the docked picture its frames: it shows only in Arrangement.
         let docked_pic = (!self.in_session).then(|| self.timeline.read(cx).docked_picture(cx)).flatten().map(|pv| { let a = { let i = pv.read(cx).model().info(); i.width.max(1) as f32 / i.height.max(1) as f32 }; (pv, a) });
         let roll = self.roll.clone().filter(|r| { r.update(cx, |r, cx| r.set_clip(clip.clone(), cx)); clip.is_some() && show_clip });
+        let picture_view = (!self.in_session && self.doc.as_ref().is_some_and(|d| d.read(cx).picture_picked))
+            .then(|| { let tl = self.timeline.clone(); tl.read(cx).picture_track_view(tl.clone(), window, cx) }).flatten();
         let points_open = self.point_view.as_ref().is_some_and(|p| p.read(cx).active(cx));
         let audio = if points_open { None } else { audio };
         let clip_view = self.clip_view.clone().filter(|v| { v.update(cx, |v, cx| v.set_clip(audio.clone(), cx)); audio.is_some() && show_clip });
+        let picture_shown = !show_clip && picture_view.is_some() && roll.is_none() && clip_view.is_none();
+        self.picture_shown = picture_shown;
         // The roll and the Clip View carry the bar in their row (pick 1); the bar draws itself only over Track View,
         // an empty Clip View and the automation point panel.
         let merged = (roll.is_some() || clip_view.is_some()) && !(points_open && show_clip);
@@ -1428,6 +1434,8 @@ impl Render for Shell {
                     .child(crate::targets::cover_all())
                     .children(self.detail.clone())
                     .child(div().flex_1().min_h_0().flex().child(div().flex_1().min_w_0().h_full().child(match (roll, clip_view) {
+                        // The picture track picked (D2): its Track View (B), the picture docked in its first card.
+                        (None, None) if !show_clip && picture_view.is_some() => picture_view.unwrap(),
                         _ if points_open && show_clip => div().size_full().children(self.point_view.clone()).into_any_element(),
                         (Some(r), _) => r.into_any_element(),
                         (None, Some(v)) => v.into_any_element(),
@@ -1436,7 +1444,7 @@ impl Render for Shell {
                         (None, None) => devices.cached(kept()).into_any_element(),
                     }))
                     // Dock in Detail View (Picture.tsx PictureDock): the picture right of the clip or track, at its shape.
-                    .children(docked_pic.map(|(pv, a)| div().flex_none().h_full().aspect_ratio(a).max_w(gpui::relative(0.45)).border_l_1()
+                    .children(docked_pic.filter(|_| !picture_shown).map(|(pv, a)| div().flex_none().h_full().aspect_ratio(a).max_w(gpui::relative(0.45)).border_l_1()
                         .border_color(crate::kit::line::edge_color()).bg(theme::c(theme::EDGE)).child(pv))))
                     .child(edge)
                     .child(crate::targets::cover_end()),
@@ -1658,6 +1666,11 @@ impl Shell {
             g.push(("clips", s.clips.len().to_string()));
             g.push(("selected_track", d.selected_track.as_deref().map_or(String::new(), track)));
             g.push(("armed_track", tl.mix.read(cx).armed.as_deref().map_or(String::new(), track)));
+            // The picture track picked (its header clicked, D2), the Detail View showing its Track View, the burn-in's words.
+            g.push(("picture_picked", yes(d.picture_picked)));
+            g.push(("detail_picture", yes(self.picture_shown)));
+            g.push(("picture_frame", tl.picture.as_ref().map_or(String::new(), |p| p.read(cx).frame_words())));
+            g.push(("burn_in", tl.picture.as_ref().map_or(String::new(), |p| p.read(cx).burn_in_now())));
             g.push(("selected_tracks", d.selected_tracks().iter().map(|i| track(i)).collect::<Vec<_>>().join(", ")));
             // Where the next Shift-click on a header spans from (a plain click on a picked track moves only this).
             g.push(("track_anchor", tl.track_anchor.as_deref().map_or(String::new(), track)));

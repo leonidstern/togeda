@@ -16,6 +16,7 @@ mod native;
 pub(crate) mod native_menus;
 pub(crate) mod draw;
 mod draw_keep;
+mod picture_view;
 pub use draw::{paint_lab_clip, with_lab_look};
 pub(crate) use draw::{paint_loop_corner, text as lab_text, vgroove};
 pub(crate) mod timeline;

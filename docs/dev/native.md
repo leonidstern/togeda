@@ -94,27 +94,43 @@ In the editor (`crates/app/src/picture.rs`, `picture_mount.rs`), as the guide's 
 
 - **The picture track** (`editor_core::picture_row`, `app/timeline_picture_row.rs`, `app/draw_picture.rs`; web
   `Picture.tsx` PictureRow and `canvas.ts` drawPicture) is the band's top row under the ruler while the project has a
-  picture: a header laid out like a track's (Picture and the cut playing ▾, the file's name opening the track's menu,
-  rate and size, Starts, the last play's late frames, the 2-pop line, Guide or + Guide Audio; Show and Lock over this
-  person's offset and the Sync box) and a filmstrip from the picture's first frame, tiles as wide as the picture is at
-  the strip's height. The strip has its own reader (`filmstrip.rs`, a thread of its own: tiles at their size in device
+  picture. Its header is a track's (Leo 2026-12-05, "do recs" A on the picture track page): 64 pt (`pr::H`) on
+  `editor_core::header`'s grid, painted with draw_header's `boxed`/`value_box`/`io_box` and `kit::hot`: row 1 Picture,
+  the cut chip and Chat, Show and Lock where M S R sit; row 2 the file as an Output chooser (opens the track's menu),
+  this person's offset and Sync where volume and pan sit; row 3 (`LINE3`) the rate, size and start timecode, or the
+  last play's late frames (warning, opens Pass) or a failing 2-pop (warning, checks again). Start Timecode and the
+  guide audio are rows of the track's menu. `pr::parts` places every box and `part_at` is the press map (its test
+  presses each). A press anywhere on the header picks the picture (`Doc::pick_picture`, D2): the header and lane a
+  step lighter, like a selected track, and the Detail View's Track View shows the picture's cards
+  (`app/picture_view.rs`, B: the docked picture or Show Here, Timing, Cut, Display, Share; each control runs the
+  command the menus run); picking a track lets it go. The lane is the arrangement's: bar grid lines under a filmstrip
+  that runs tile to tile in an R2 well, its tiles parted by `kit::line::grid_v(Well)`, and the cut marks 1 pt
+  `warning` ticks at its top and bottom (`CUT_TICK`). The strip has its own reader (`filmstrip.rs`, a thread of its
+  own: tiles at their size in device
   pixels, 16 M pixels kept, least recently drawn go first), never the window's. On each change of the tiles the
   timeline asks for the shown ones middle first, then one zoom step in and out and a screen each side to read while
   idle; what neither list holds is forgotten, so a zoom never waits on the zoom before's tiles. A tile without its
   picture yet borrows the nearest made one at its place. On a Mac a tile comes from AVAssetImageGenerator at its size,
   the keyframe nearest within half a tile (`FrameSource::thumb_at`, av_shim.m `tv_thumb`): about 12 ms on any file,
   against 26 to 200 ms for a full frame and a shrink (Leo 2026-12-04, recs 1-5 on the filmstrip zoom page). A click on the strip shows that frame
-  (snapped); a right-click anywhere on the row opens the track's menu. The picture's timecode runs along the ruler's
-  play strip (`ruler_tc`).
+  (snapped); a right-click anywhere on the row opens the track's menu. The ruler's bar row has a 1 pt tick at each
+  whole minute of the picture's clock and no labels (`ruler_ticks`, D1). Scripts: `@picture`, `@picture|lane`
+  (timeline_targets.rs); state `picture_picked`, `detail_picture`, `burn_in` (scenarios/picture-track.test).
 - **The picture window** (`picture.rs`, `app/timeline_picture_win.rs`; web PictureWindow and PictureDock) floats over
   the timeline: at first at its right edge, 560 wide. Its title (Picture and the sync chip) drags it, any edge or
   corner sizes it with the picture's shape kept (at least 200 wide), a double-click on the title fills the window and
-  back (Full Screen Picture). The title bar has the offset, Set Offset…, Pin, Dock, Window ▾ and Hide; Dock puts the
-  picture in the Detail View right of the clip or track (at most 45 % of it), with Float. The place, width and dock are
+  back (Full Screen Picture). The title bar is a kit panel title row (D3, `INSET_PANEL`, a line across under it): Pin,
+  Dock or Float, Window ▾ and Hide are Tools; Set Offset… is in the Window menu and the Track View's Timing. Dock puts
+  the picture in the Detail View right of the clip or track (at most 45 % of it), or first in the picture's own Track
+  View, with Float. The burn-in reads the project's picture timecode (`picture::burn_in`, D4: the picture's `tc` and
+  the project's rate), as the toolbar does, not the file's own count. Nothing the window says moves its layout (Leo 2026-12-05, pin "be sure out of sync message wont
+  jump"): the sync chip is a fixed slot (`P_SYNC_CHIP`, one line, "…"), and Pin's hint, a failing 2-pop and the last
+  play's late frames are one-line boxes over the picture at fixed spots (top, top, foot), never rows that push it
+  (scenarios/picture-track.test keeps `picture_frame` while Pin's hint shows). The place, width and dock are
   this person's (`Person::win`, `dock`); the View menu's sizes set the width. Moving or trimming a clip shows the frame
   at the dragged edge.
-- **Cut marks**: the project's `videoCuts` (found once by the app, shared) are 2 px yellow (`warning`) lines down the
-  ruler. With Snap on, a dragged clip's start or end, or a trimmed edge, lands on a cut within 8 px (`edit::MARK_PX`)
+- **Cut marks**: the project's `videoCuts` (found once by the app, shared) are 1 pt yellow (`warning`) ticks at the
+  filmstrip's top and bottom. With Snap on, a dragged clip's start or end, or a trimmed edge, lands on a cut within 8 px (`edit::MARK_PX`)
   before the grid. **Option+Shift+.** and **Option+Shift+,** go to the next or previous cut, and to the picture's first
   and last frames (`picture_mount::stops`).
 - **2-pop**: with head pops (`videoPops`), opening the picture and a click on its line check the head pop against the
