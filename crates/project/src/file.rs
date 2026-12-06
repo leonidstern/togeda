@@ -1,4 +1,4 @@
-//! The `.togeda` file (web/src/arrange/songFile.ts): a zip with `togeda.json`, `song.loro`,
+//! The `.togeda` file (web/src/arrange/songFile.ts (deleted with the web editor)): a zip with `togeda.json`, `song.loro`,
 //! `comments.loro`, `plugins/<sha256>` and `versions.json`, or a first-version bare snapshot.
 use crate::read::{read_song, Inputs};
 use crate::types::{LocalVersion, Song};

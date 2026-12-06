@@ -1,5 +1,4 @@
 //! `togeda comments`: the open comments with their place, as `comments.ts` listComments reads them.
-use crate::ops_picture::nearest_rate;
 use crate::json::*;
 use crate::view::*;
 use serde_json::Value;
@@ -10,19 +9,13 @@ fn q(s: &str) -> String {
 }
 fn f(v: &Value, k: &str) -> Option<f64> { v.get(k).and_then(Value::as_f64) }
 
-
 /// A pin on the picture (comments.ts spotOf): its frame (from the picture's first, and in seconds of the video
 /// file), the picture's timecode there, and the spot as parts of the frame from the top left.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Spot { pub frame: i64, pub video_seconds: f64, pub timecode: String, pub x: f64, pub y: f64, pub w: f64, pub h: f64, pub boxed: bool }
 
 /// The picture's rate for this project (the listed rate nearest to its own, 23.976 when it has none).
-fn picture_rate(s: &Song) -> togeda_video::timecode::Rate {
-    match s.picture.rate.as_ref().and_then(Value::as_array) {
-        Some(x) => nearest_rate(x.first().and_then(Value::as_f64).unwrap_or(24.0), x.get(1).and_then(Value::as_bool).unwrap_or(false)),
-        None => togeda_video::timecode::Rate { fps: 24000.0 / 1001.0, df: false },
-    }
-}
+fn picture_rate(s: &Song) -> togeda_video::timecode::Rate { togeda_project::timecode::picture_rate(&s.picture) }
 
 /// The picture's frame (from its first) and timecode at a project tick, or None without a picture.
 pub fn picture_at(s: &Song, tick: f64) -> Option<(i64, String)> {

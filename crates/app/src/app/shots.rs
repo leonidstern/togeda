@@ -98,7 +98,6 @@ impl Shooter {
         let shared = Arc::new(Shared::default());
         *shared.status.lock().unwrap() = "No app: not connected".into();
         let data = Arc::new(data);
-        let spec = spec.to_string();
         let text = gpui_platform::current_platform(true).text_system();
         let mut cx = HeadlessAppContext::with_platform(text, Arc::new(kit::icon::Assets), gpui_platform::current_headless_renderer);
         let win = cx.open_window(size(px(w / z), px(h / z)), move |window, cx| {

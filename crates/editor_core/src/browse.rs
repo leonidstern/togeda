@@ -81,10 +81,7 @@ pub async fn fetch_library_file(api: &sync::Api, edge: &sync::Edge, f: &LibraryF
     Ok(dest)
 }
 
-fn sha256_hex(b: &[u8]) -> String {
-    use sha2::Digest;
-    sha2::Sha256::digest(b).iter().map(|x| format!("{x:02x}")).collect()
-}
+use project::audio::sha256_hex;
 
 // ---------- Preview ----------
 

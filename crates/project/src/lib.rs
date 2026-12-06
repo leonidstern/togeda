@@ -13,6 +13,7 @@ pub mod clean;
 pub mod comment_export;
 pub mod comments;
 pub mod edit;
+pub mod fader;
 pub mod file;
 pub mod find_audio;
 pub mod import;
@@ -55,7 +56,7 @@ pub fn first_of(song: &Song, ids: &[String], pick: impl Fn(&types::Clip) -> bool
 use anyhow::Result;
 use std::path::Path;
 
-pub const PPQ: f64 = tempo::PPQ; // ticks per beat (web/src/arrange/quantize.ts)
+pub const PPQ: f64 = tempo::PPQ; // ticks per beat (crates/project/src/edit/quantize.rs)
 /// Track colors by the model's color index (web/src/theme.css --color-track-N): the earthy palette (Leo 2026-12-02, P5). Slots 3 and 9 are retired (they needed
 /// white label text, Leo 2026-12-01) and show as slot 1, so a stored index keeps its meaning (design/tokens.json).
 pub const PALETTE: [u32; 12] = [

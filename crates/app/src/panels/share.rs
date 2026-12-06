@@ -93,9 +93,9 @@ pub struct ShareSheet {
 }
 impl EventEmitter<ShareEvent> for ShareSheet {}
 
-fn grey(s: impl Into<SharedString>) -> gpui::Div { div().text_size(px(theme::T_XS)).text_color(theme::c(theme::FG_2)).child(s.into()) }
+pub(super) fn grey(s: impl Into<SharedString>) -> gpui::Div { div().text_size(px(theme::T_XS)).text_color(theme::c(theme::FG_2)).child(s.into()) }
 fn head(s: &'static str) -> gpui::Div { div().font_weight(FontWeight::NORMAL).text_size(px(theme::T_BASE)).child(s) }
-fn danger(s: impl Into<SharedString>) -> gpui::Div { div().text_size(px(theme::T_XS)).text_color(theme::c(theme::DANGER)).child(s.into()) }
+pub(super) fn danger(s: impl Into<SharedString>) -> gpui::Div { div().text_size(px(theme::T_XS)).text_color(theme::c(theme::DANGER)).child(s.into()) }
 /// An address in full, wrapping anywhere.
 fn linkbox(s: impl Into<SharedString>) -> gpui::Div { div().flex_1().min_w_0().text_size(px(theme::T_XS)).child(s.into()) }
 
@@ -140,20 +140,13 @@ impl ShareSheet {
 
     /// Runs `work` on the app connection's runtime and hands its answer back to the sheet.
     fn run<T: Send + 'static, F: Future<Output = T> + Send + 'static>(&mut self, cx: &mut Context<Self>, work: impl FnOnce(applink::Client, Site) -> F, then: impl FnOnce(&mut Self, T, &mut Context<Self>) + 'static) {
-        let Some(live) = (self.live)(cx) else {
+        if !run_linked(&self.live, &self.site, cx, work, then) {
             self.stage = Stage::Problem(super::audio::needs_engine("Sharing"));
-            return cx.notify();
-        };
-        let job = live.handle.spawn(work(live.client.clone(), self.site.clone()));
-        cx.spawn(async move |this, cx| {
-            if let Ok(v) = job.await { let _ = this.update(cx, |s, cx| { then(s, v, cx); cx.notify(); }); }
-        }).detach();
+            cx.notify();
+        }
     }
 
-    fn project(&self, cx: &App) -> String {
-        let d = self.doc.read(cx);
-        d.edit.project_id().map(String::from).or_else(|| (self.live)(cx).map(|l| l.project.clone())).unwrap_or_default()
-    }
+    fn project(&self, cx: &App) -> String { project_of(&self.doc, &self.live, cx) }
 
     /// Where the project stands: signed out, only here, or online. `note`: what just happened (it went up, or its copy
     /// couldn't open), kept whatever the answer.
@@ -361,15 +354,7 @@ impl ShareSheet {
         });
     }
 
-    fn copy(&mut self, key: &str, text: String, cx: &mut Context<Self>) {
-        cx.write_to_clipboard(ClipboardItem::new_string(text));
-        self.copied = Some(key.to_string());
-        cx.notify();
-        cx.spawn(async move |this, cx| {
-            cx.background_executor().timer(Duration::from_millis(1500)).await;
-            let _ = this.update(cx, |s, cx| { s.copied = None; cx.notify(); });
-        }).detach();
-    }
+    fn copy(&mut self, key: &str, text: String, cx: &mut Context<Self>) { copy_marked(self, cx, text, |s| &mut s.copied, key.to_string()); }
     fn copy_button(&self, key: &str, text: String, main: bool, cx: &mut Context<Self>) -> Push {
         let label = if self.copied.as_deref() == Some(key) { "Copied" } else { "Copy Link" };
         let k = key.to_string();
@@ -527,4 +512,34 @@ impl Render for ShareSheet {
             .on_key_down(cx.listener(|_, ev: &gpui::KeyDownEvent, _, cx| if ev.keystroke.key == "escape" { cx.emit(ShareEvent::Close) }))
             .child(sheet::sheet(format!("Share “{name}”"), theme::P_SHEET, body))
     }
+}
+
+// ---------- Shared with Send for Review ----------
+
+/// Runs `work` on the app connection's runtime and hands its answer to the sheet `V`; false when the engine isn't
+/// running (nothing started).
+pub(super) fn run_linked<V: 'static, T: Send + 'static, F: Future<Output = T> + Send + 'static>(live: &LiveOf, site: &Site, cx: &mut Context<V>, work: impl FnOnce(applink::Client, Site) -> F, then: impl FnOnce(&mut V, T, &mut Context<V>) + 'static) -> bool {
+    let Some(live) = live(cx) else { return false };
+    let job = live.handle.spawn(work(live.client.clone(), site.clone()));
+    cx.spawn(async move |this, cx| {
+        if let Ok(v) = job.await { let _ = this.update(cx, |s, cx| { then(s, v, cx); cx.notify(); }); }
+    }).detach();
+    true
+}
+
+/// The project a sheet speaks for: the window's own id, else the engine's.
+pub(super) fn project_of(doc: &Entity<Doc>, live: &LiveOf, cx: &App) -> String {
+    let d = doc.read(cx);
+    d.edit.project_id().map(String::from).or_else(|| live(cx).map(|l| l.project.clone())).unwrap_or_default()
+}
+
+/// Copies `text` and marks which Copy did it (`mark` in the slot `at` picks) for 1.5 s.
+pub(super) fn copy_marked<V: 'static, K: 'static>(view: &mut V, cx: &mut Context<V>, text: String, at: fn(&mut V) -> &mut Option<K>, mark: K) {
+    cx.write_to_clipboard(ClipboardItem::new_string(text));
+    *at(view) = Some(mark);
+    cx.notify();
+    cx.spawn(async move |this, cx| {
+        cx.background_executor().timer(Duration::from_millis(1500)).await;
+        let _ = this.update(cx, |s, cx| { *at(s) = None; cx.notify(); });
+    }).detach();
 }

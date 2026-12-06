@@ -1,6 +1,5 @@
 //! Spec "edit" part 4 (crates/cli/spec/edit.md): mix, send, auto.
 mod spec_edit_support;
-use serde_json::Value;
 use spec_edit_support::*;
 
 fn two_tracks(e: &Env) {

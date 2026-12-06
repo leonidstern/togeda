@@ -11,6 +11,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 /// Set by main for `--dry-run`: a preview writes no files, the stills included.
 pub static DRY: AtomicBool = AtomicBool::new(false);
+/// Whether this run is a `--dry-run` preview.
+pub fn dry() -> bool { DRY.load(Ordering::Relaxed) }
 
 /// Stills are at most this many pixels on a side (togeda-picture's AVAssetImageGenerator maximumSize).
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]

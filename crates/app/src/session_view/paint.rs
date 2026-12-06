@@ -115,12 +115,6 @@ fn slot_rows(window: &mut Window, x: f32, y0: f32, h: f32, w: f32) {
 /// A slot row's line: one dark hair in the row gap at `y`, no light half (pins 102-104: the light half read as a white
 /// line over a clip under it).
 fn row_line(window: &mut Window, x: f32, y: f32, w: f32) { let t = line::hair(window); line::grid_h(window, x, y + t, w, line::Grid::Bar); }
-/// A square-cornered fill rounded only at the top or the bottom (a slots box's ends).
-fn ends(window: &mut Window, b: Bounds<Pixels>, color: Hsla, top: bool) {
-    let r = px(theme::R2);
-    let c = if top { gpui::Corners { top_left: r, top_right: r, bottom_left: Pixels::ZERO, bottom_right: Pixels::ZERO } } else { gpui::Corners { top_left: Pixels::ZERO, top_right: Pixels::ZERO, bottom_left: r, bottom_right: r } };
-    window.paint_quad(gpui::quad(b, c, color, gpui::Edges::default(), gpui::transparent_black(), gpui::BorderStyle::Solid));
-}
 /// The Stop row's arrangement button (Live's): a small bar, lit while the track (Main's: any track) is off its arrangement.
 fn arrangement_mark(window: &mut Window, r: R, lit: bool, ox: f32, oy: f32) {
     let b = R::new(r.x + r.w - ARR_W + (ARR_W - 8.0) / 2.0, r.y + r.h / 2.0 - 2.0, 8.0, 4.0);

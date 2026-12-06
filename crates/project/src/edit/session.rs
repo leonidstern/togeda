@@ -1,4 +1,4 @@
-//! Session View writes (web/src/arrange/session.ts `Session`): scenes are the root MovableList `scenes` with their
+//! Session View writes (web/src/arrange/session.ts (deleted with the web editor) `Session`): scenes are the root MovableList `scenes` with their
 //! names in the root map `sceneData`; a Session clip is a clip of kind "session" whose span names a track and a
 //! scene (`{t, sc, o, n}`). Each call is one commit, so one undo step inside a `tx`. Two people filling one slot: `settle_slots` (CD-35).
 use super::*;

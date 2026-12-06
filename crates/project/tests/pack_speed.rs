@@ -9,7 +9,7 @@ fn working_copy_writes_quicker_than_a_file() {
     let parts = read_parts(std::path::Path::new(&src)).unwrap();
     let dir = std::env::temp_dir().join(format!("pack-speed-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
-    let mut best = |pack| {
+    let best = |pack| {
         let out = dir.join("x.togeda");
         let mut ms = f64::MAX;
         for _ in 0..9 {

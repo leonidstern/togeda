@@ -144,7 +144,7 @@ impl ClipPanel {
         self.wave.update(cx, |w, cx| w.set_clip(id, cx));
     }
     /// The timeline's peaks, so the waveform shows the sound.
-    pub fn set_peaks(&mut self, peaks: std::sync::Arc<std::sync::Mutex<std::collections::HashMap<String, project::Peaks>>>, cx: &mut Context<Self>) {
+    pub fn set_peaks(&mut self, peaks: crate::PeakStore, cx: &mut Context<Self>) {
         self.wave.update(cx, |w, _| w.set_peaks(peaks));
     }
     /// The app, which finds the clip's hits for the waveform's ticks and snapping.

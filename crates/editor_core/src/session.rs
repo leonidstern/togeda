@@ -162,12 +162,7 @@ pub fn default_data_dir() -> PathBuf {
     home.join("Library/Application Support/DAW Bridge")
 }
 
-/// Whether this process is a cargo test binary: its file is named `<crate>-<16 hex digits>` (cargo's hash, in
-/// `deps/` or the build folder's `out/`); the app, the CLI and the shots tools never are.
-pub fn is_test_binary() -> bool {
-    let Some(name) = std::env::current_exe().ok().and_then(|e| e.file_name().map(|n| n.to_string_lossy().into_owned())) else { return false };
-    name.rsplit_once('-').is_some_and(|(_, h)| h.len() == 16 && h.bytes().all(|b| b.is_ascii_hexdigit()))
-}
+pub use project::alt::is_test_binary;
 
 /// For tools that drive the app offscreen (`shots`, `lab --shots`): their own data folder under the temp folder,
 /// unless `DAW_BRIDGE_DATA` names one, so a run never changes this Mac's prefs or app state. Call before any thread

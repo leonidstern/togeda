@@ -89,7 +89,4 @@ impl Editor {
 
 /// At most this many points a lane (model.ts CC_POINTS_MAX).
 pub const CC_POINTS_MAX: usize = 4000;
-/// A lane id is pb, at or a control change 0-119 (120-127 are channel mode messages).
-pub fn is_cc_lane(id: &str) -> bool {
-    id == "pb" || id == "at" || (!id.is_empty() && id.len() <= 3 && id.bytes().all(|b| b.is_ascii_digit()) && id.parse::<u32>().is_ok_and(|n| n <= 119))
-}
+pub use crate::read::is_cc_lane;

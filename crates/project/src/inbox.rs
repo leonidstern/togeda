@@ -1,4 +1,4 @@
-//! The open window's inbox (`.togeda-inbox/` in a project's folder, `askWindow` of web/scripts/headless/togeda.ts):
+//! The open window's inbox (`.togeda-inbox/` in a project's folder, `askWindow` of crates/cli):
 //! an ask is written as `<id>.part`, moved to `<id>.flush` / `<id>.ask` / `<id>.togeda` (the song file's bytes: the
 //! window brings the edits in and writes the file itself) and answered with `<id>.done`.
 use anyhow::Result;

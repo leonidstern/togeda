@@ -1,5 +1,5 @@
 #![allow(clippy::type_complexity, clippy::manual_range_contains, clippy::needless_range_loop, clippy::redundant_closure)]
-//! `masking` and the second-by-second judging it uses (web/scripts/headless/togeda.ts `maskingCmd`, spectrum.ts `seconds`,
+//! `masking` and the second-by-second judging it uses (crates/cli `maskingCmd`, spectrum.ts `seconds`,
 //! `vetoes`, `maskingMap`, `fixesFor`): every track heard as a stem, which parts share each band and hide which.
 use crate::args::Args;
 use crate::hits::{render_json, wav_samples};

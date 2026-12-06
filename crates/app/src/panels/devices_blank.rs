@@ -10,7 +10,7 @@
 //! The same chat changes a device already on the track (Leo 2026-12-03, "chat for changing existing plugin?", option
 //! 1): the device card's Change with Claude opens it beside that device, its messages on the device in the Chat; Claude
 //! writes the next version and answers, and the chat stays open for the next change until × or Esc.
-use super::{DevicePanel, LEAD_XS};
+use super::DevicePanel;
 use crate::kit::{theme, FieldEvent, Push, TextField};
 use gpui::{div, prelude::*, px, Context, Entity, FontWeight, SharedString, Window};
 

@@ -67,7 +67,7 @@ public:
     int rate() const { return rate_; }
     ~NativeEngine();
 
-    // A warped clip's render (web/src/arrange/warp.ts RenderSpec): made here from
+    // A warped clip's render (crates/snapshot/src/warp.rs RenderSpec): made here from
     // the song's file with the same code the page's stretch worker runs
     // (daw::media::renderClip), so it's the same audio.
     struct Render {

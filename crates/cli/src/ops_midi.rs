@@ -53,9 +53,8 @@ pub const OPS4: &[Op] = &[
 
 // ---------- cc ----------
 
-const CC_NAMED: &[(&str, &str)] = &[("pb", "Pitch Bend"), ("1", "Mod Wheel"), ("11", "Expression"), ("64", "Sustain"), ("7", "Volume"), ("10", "Pan"), ("74", "Brightness"), ("2", "Breath"), ("at", "Pressure")];
-fn cc_name(id: &str) -> String { CC_NAMED.iter().find(|x| x.0 == id).map_or_else(|| format!("CC {id}"), |x| x.1.to_string()) }
-fn is_cc_lane(id: &str) -> bool { id == "pb" || id == "at" || (!id.is_empty() && id.len() <= 3 && id.bytes().all(|b| b.is_ascii_digit()) && id.parse::<u32>().is_ok_and(|n| n <= 119)) }
+use togeda_project::read::is_cc_lane;
+use togeda_snapshot::cc::{cc_name, CC_NAMED};
 /// midiOps.ts ccLaneOf.
 fn cc_lane_of(v: &str) -> Result<String> {
     let lower = v.trim().to_lowercase();
@@ -642,12 +641,7 @@ fn harmony_op(o: &mut Open, a: &Args) -> Result<Out> {
 
 // ---------- .mid ----------
 
-/// togeda.ts home(): ~ is the home folder, then path.resolve.
-pub fn home(p: &str) -> std::path::PathBuf {
-    let h = std::env::var("HOME").unwrap_or_default();
-    let x = if p == "~" { h } else if let Some(r) = p.strip_prefix("~/") { format!("{h}/{r}") } else { p.to_string() };
-    resolve(&x)
-}
+pub use crate::ops_picture::home;
 
 fn midi_import(o: &mut Open, a: &Args) -> Result<Out> {
     let file = home(a.pos.first().map_or("", |x| x));

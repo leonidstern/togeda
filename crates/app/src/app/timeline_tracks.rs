@@ -254,6 +254,3 @@ impl Timeline {
         if start < self.view.x_beats || start > self.view.x_beats + span * 0.9 { self.view.x_beats = (start - (span * 0.1).min(2.0)).max(0.0); }
     }
 }
-
-#[allow(dead_code)]
-const _: f32 = HEADER_W;

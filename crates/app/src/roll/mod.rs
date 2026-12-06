@@ -1,4 +1,4 @@
-//! The piano roll in GPUI (M5a; web/src/arrange/ui/PianoRoll.tsx, CLAUDE.md "MIDI tracks and the piano roll"): a MIDI
+//! The piano roll in GPUI (M5a; web/src/arrange/ui/PianoRoll.tsx (deleted with the web editor), CLAUDE.md "MIDI tracks and the piano roll"): a MIDI
 //! clip's notes in the detail area under the timeline. Keys with their names and a ruler with bar numbers, the grid
 //! with Fold (all rows, the clip's pitches, the scale's), notes drawn from the model, a lane under the grid (Velocity
 //! or Chance), and beside it the web's column of three tabs: Settings (the clip's Start, End, Length, Loop, Lock for

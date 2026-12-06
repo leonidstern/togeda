@@ -92,8 +92,8 @@ pub fn key_strip(held: std::collections::BTreeSet<i64>, tcol: gpui::Hsla) -> imp
         }
     }).size_full()
 }
-/// A key's place on a piano strip: black keys are C#, D#, F#, G#, A#.
-pub fn is_black(p: i64) -> bool { matches!(p.rem_euclid(12), 1 | 3 | 6 | 8 | 10) }
+/// A key's place on a piano strip: black keys are C#, D#, F#, G#, A# (the roll's own rule).
+pub use editor_core::roll::layout::is_black;
 
 pub fn chip(s: &str) -> impl IntoElement {
     div().flex_none().px(theme::sp(1.)).border_1().border_color(crate::kit::line::clear()).bg(theme::c(theme::FILL_3)).text_size(px(theme::T_MICRO))

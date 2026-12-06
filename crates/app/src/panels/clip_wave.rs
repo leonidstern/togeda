@@ -26,7 +26,7 @@ use project::types::Clip;
 use std::cell::Cell;
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 
 const FLAG_W: f32 = crate::kit::theme::P_FLAG_W;
 const FLAG_H: f32 = crate::kit::theme::P_FLAG_H;
@@ -59,7 +59,7 @@ pub struct WavePane {
     pt: Option<usize>,
     doc: Entity<Doc>,
     clip: Option<String>,
-    peaks: Arc<Mutex<HashMap<String, project::Peaks>>>,
+    peaks: crate::PeakStore,
     focus: FocusHandle,
     /// The pane's left, top, width, height in window px (set while painting).
     placed: Rc<Cell<(f32, f32, f32, f32)>>,
@@ -128,7 +128,7 @@ impl WavePane {
         (!c.clip.wm.iter().any(|m| (m.f - f).abs() < 1.0)).then_some(f)
     }
     fn hits_of(&self, clip: &Clip) -> Arc<Vec<f64>> { clip.blob.as_ref().and_then(|b| self.hits.get(b)).cloned().unwrap_or_default() }
-    pub fn set_peaks(&mut self, peaks: Arc<Mutex<HashMap<String, project::Peaks>>>) { self.peaks = peaks; }
+    pub fn set_peaks(&mut self, peaks: crate::PeakStore) { self.peaks = peaks; }
     pub fn set_clip(&mut self, id: Option<String>, cx: &mut Context<Self>) {
         if self.clip != id { self.clip = id; self.pt = None; (self.grab, self.draft_gp, self.draft_gain, self.draft_fades, self.gbase) = (None, None, None, None, None); self.picked = None; self.drag = None; self.draft = None; self.want_hits(cx); cx.notify(); }
     }
@@ -659,7 +659,7 @@ struct Frame {
     rate: f64,
     bpm: f64,
     warped: bool,
-    peaks: Arc<Mutex<HashMap<String, project::Peaks>>>,
+    peaks: crate::PeakStore,
     hits: Arc<Vec<f64>>,
     /// The clip's color (its own, else its track's), its gain, and the tempo map the ruler's bar lines come from.
     color: u32,
