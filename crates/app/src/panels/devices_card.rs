@@ -38,6 +38,26 @@ pub fn arrow(id: impl Into<SharedString>, g: Icon, turn: f32, label: &str, disab
         .when(!disabled, |d| d.hover(|s| s.bg(theme::c(theme::HOVER))).active(|s| s.bg(theme::c(theme::PRESSED))))
         .child(icon::turned(g, 16, turn).flex_none().text_color(theme::c(theme::FG_2)))
 }
+/// The head's Show/Hide Plug-In Window button and the gap after it (Live's wrench, left in the title bar).
+pub const WINDOW_W: f32 = 24.0; // ds-ok: sp(5) and its sp(1) gap
+/// Show/Hide Plug-In Window (Live 12's name for it): a wrench, lit in the accent while the plug-in's window is open.
+pub fn window_button(unit: &str, name: &str, running: bool, open: bool) -> gpui::Stateful<gpui::Div> {
+    let tip = window_words(name, running, open);
+    let said = format!("Plug-in Window {name}");
+    crate::info::tip(crate::targets::mark(div().id(SharedString::from(format!("fx-window-{unit}"))), &said, "control"), &tip).role(gpui::Role::Button)
+        .aria_label(SharedString::from(said))
+        .flex().flex_none().items_center().justify_center().size(theme::sp(5.)).rounded(px(theme::R1))
+        .map(|d| if open { d.bg(theme::c(theme::ACCENT)) } else { d })
+        .when(!running, |d| d.opacity(theme::O_DISABLED))
+        .when(running && !open, |d| d.hover(|s| s.bg(theme::c(theme::HOVER))).active(|s| s.bg(theme::c(theme::PRESSED))))
+        .child(icon::glyph(Icon::Wrench, 16).flex_none().text_color(theme::c(if open { theme::ON_ACCENT } else { theme::FG_2 })))
+}
+/// What the info bar says over the window button.
+pub fn window_words(name: &str, running: bool, open: bool) -> String {
+    if !running { format!("Plug-in Window: {name}'s own window opens once it runs") }
+    else if open { format!("Hide Plug-in Window: {name}'s own window is open, click to close it") }
+    else { format!("Show Plug-in Window: open {name}'s own window") }
+}
 /// The web's `tiny` button: 18 px, words in 11 px, a 1 px corner.
 pub fn tiny(id: impl Into<SharedString>, label: &str, lit: bool, disabled: bool) -> gpui::Stateful<gpui::Div> {
     tiny_said(id, label, lit, disabled, label)
@@ -402,12 +422,16 @@ impl DevicePanel {
         let approx_w = crate::kit::toggle::text_w(window, "approx.", theme::T_MICRO) + 12.0; // ds-ok: the chip's padding and its gap
         // An off card is grey whole (pick 7), so "Off" is the last extra: the name keeps its room before it.
         let off_w = crate::kit::toggle::text_w(window, "Off", theme::T_MICRO) + 12.0; // ds-ok: the chip's padding and its gap
-        // The Look menu and the plug-in's window sit in the head (Bitwig's device toggles; the foot is gone, pick 1).
+        // The Look menu sits in the head (Bitwig's device toggles; the foot is gone, pick 1). The plug-in's window is
+        // Live's Show/Hide Plug-In Window: always in the head, left beside the fold arrow, never moved to ··· (Leo
+        // 2026-12-07), so its room comes off before the extras share what is left.
         let looked_head = cl.is_some() || s.kit;
-        let fits = head_extras(width - midi_w, name_w, &[(24.0, looked_head), (24.0, !gear), (32.0, wants_ab), (24.0, !thin), (24.0, search && !thin), (approx_w, approx), (off_w, s.bypass)]); // ds-ok: an icon and its gap, A|B and its gap
-        let (look_fits, window_fits, ab_fits, swap_fits, search_fits, approx_fits, off_fits) = (fits[0], fits[1], fits[2], fits[3], fits[4], fits[5], fits[6]);
+        let window_w = if gear { 0.0 } else { WINDOW_W };
+        let fits = head_extras(width - midi_w - window_w, name_w, &[(24.0, looked_head), (32.0, wants_ab), (24.0, !thin), (24.0, search && !thin), (approx_w, approx), (off_w, s.bypass)]); // ds-ok: an icon and its gap, A|B and its gap
+        let (look_fits, ab_fits, swap_fits, search_fits, approx_fits, off_fits) = (fits[0], fits[1], fits[2], fits[3], fits[4], fits[5]);
+        let win = (!gear).then(|| (running, self.window_open(&t.id, &s.key, cx)));
         if wants_ab && !ab_fits { self.ab_menu.insert(s.key.clone()); } else { self.ab_menu.remove(&s.key); }
-        let title = self.title_bar(&t.id, &card, picked, running, approx && approx_fits, swapping, sub, thin, !swap_fits, off_fits, midi_mark, cx);
+        let title = self.title_bar(&t.id, &card, picked, running, approx && approx_fits, swapping, sub, thin, !swap_fits, off_fits, midi_mark, win, cx);
         // The Look menu (Auto, yours, Edit Look…) as the head's toggle, its name in the info bar.
         let look_label = match &cl { Some(c) => match self.foot_look(t, s, c) { looks::FootLook::Says(l) => Some(l), _ => None }, None if s.kit => Some("Look: Kit".to_string()), None => None };
         let title = match look_label.filter(|_| look_fits && !s.kit) {
@@ -421,11 +445,6 @@ impl DevicePanel {
             }
             None => title,
         };
-        let title = if !gear && window_fits {
-            let (tid, k2) = (t.id.clone(), s.key.clone());
-            title.child(arrow(format!("fx-window-{}", s.key), Icon::Plug, 0.0, "Plug-in Window: open the plug-in's own window", !running)
-                .when(running, |d| d.on_click(cx.listener(move |p, _, _, cx| { cx.stop_propagation(); p.open_window(&tid, &k2, cx) }))))
-        } else { title };
         // A/B in the head (pick 10): wide cards; a narrow card's is in its ··· menu.
         let title = if wants_ab && ab_fits {
             let on_b = self.ab.get(&s.key).is_some_and(|x| x.0);
@@ -703,7 +722,7 @@ impl DevicePanel {
     }
 
     /// A card's or rack's title bar: switch, fold arrow, name (two lines), Off and approx. chips, swap and ···.
-    pub(super) fn title_bar(&self, track: &str, card: &Card, picked: bool, running: bool, approx: bool, swapping: bool, sub: Option<gpui::AnyElement>, narrow: bool, no_swap: bool, show_off: bool, mark: Option<gpui::AnyElement>, cx: &mut Context<Self>) -> gpui::Stateful<gpui::Div> {
+    pub(super) fn title_bar(&self, track: &str, card: &Card, picked: bool, running: bool, approx: bool, swapping: bool, sub: Option<gpui::AnyElement>, narrow: bool, no_swap: bool, show_off: bool, mark: Option<gpui::AnyElement>, window: Option<(bool, bool)>, cx: &mut Context<Self>) -> gpui::Stateful<gpui::Div> {
         let unit = card.unit();
         let on = card.on();
         let name = card.name().to_string();
@@ -730,6 +749,13 @@ impl DevicePanel {
             .child(dev_switch(format!("fx-on-{unit}"), on, &name, !running && !rack).on_click(cx.listener(move |p, _, _, cx| { cx.stop_propagation(); p.toggle(&c1, cx) })))
             .child(arrow(format!("fx-fold-{unit}"), Icon::Chevron, 0.0, &format!("Fold {name}"), false).w(theme::sp(4.))
                 .on_click(cx.listener(move |p, _, _, cx| { cx.stop_propagation(); p.fold(&c2, cx) })))
+            // Live's Show/Hide Plug-In Window (the wrench by the fold arrow): lit while the window is open, the next
+            // click hides it (Pro Tools' toggle, Leo 2026-12-03); grey until the plug-in runs.
+            .children(window.map(|(running, open)| {
+                let (tid, k) = (track.to_string(), unit.clone());
+                window_button(&unit, &name, running, open)
+                    .when(running, |d| d.on_click(cx.listener(move |p, _, _, cx| { cx.stop_propagation(); p.open_window(&tid, &k, cx) })))
+            }))
             // The name keeps one line ending in "…" (design-system rule 7), so the head is one row (pick 1) and stays
             // that tall when "Off" or "approx." comes into it.
             .map(|d| match sub {
@@ -879,13 +905,13 @@ mod tests {
     fn a_narrow_off_card_keeps_its_whole_name() {
         let name_w = 38.0; // "Pro-L 2" at T_XS
         let width = 132.0; // ds-ok: a narrow card in a test
-        // look, window, A|B, swap, search, approx, Off
-        let fits = head_extras(width, name_w, &[(24.0, true), (24.0, true), (32.0, true), (24.0, true), (24.0, false), (0.0, false), (30.0, true)]);
-        assert!(!fits[6], "no Off chip on a card this narrow");
-        let kept: f32 = [24.0, 24.0, 32.0, 24.0, 24.0, 0.0, 30.0].iter().zip(&fits).filter(|(_, k)| **k).map(|(w, _)| w).sum();
-        assert!(HEAD_FIXED + name_w + kept <= width, "the name keeps its room: {fits:?}");
+        // look, A|B, swap, search, approx, Off (the window button is no extra: its room comes off first)
+        let fits = head_extras(width - WINDOW_W, name_w, &[(24.0, true), (32.0, true), (24.0, true), (24.0, false), (0.0, false), (30.0, true)]);
+        assert!(!fits[5], "no Off chip on a card this narrow");
+        let kept: f32 = [24.0, 32.0, 24.0, 24.0, 0.0, 30.0].iter().zip(&fits).filter(|(_, k)| **k).map(|(w, _)| w).sum();
+        assert!(HEAD_FIXED + WINDOW_W + name_w + kept <= width, "the name keeps its room beside the window button: {fits:?}");
         // A wide card has room for all of it.
-        assert!(head_extras(400.0, name_w, &[(24.0, true), (24.0, true), (32.0, true), (24.0, true), (24.0, false), (0.0, false), (30.0, true)])[6]);
+        assert!(head_extras(400.0 - WINDOW_W, name_w, &[(24.0, true), (32.0, true), (24.0, true), (24.0, false), (0.0, false), (30.0, true)])[5]);
     }
     #[test]
     fn a_long_name_keeps_the_head_and_extras_go_to_the_menu_in_order() {
@@ -896,6 +922,19 @@ mod tests {
         assert_eq!(head_extras(183.0, 75.0, &ex), vec![false, false, true, false]);
         // No room at all: every extra goes to ···, the name keeps what is left.
         assert_eq!(head_extras(120.0, 75.0, &ex), vec![false, false, false, false]);
+    }
+
+    /// Leo 2026-12-07 ("where is open plugin window icon"): Live's Show/Hide Plug-In Window is always in the head; the
+    /// info bar says what a click does now, and that it opens only once the plug-in runs.
+    #[test]
+    fn the_window_button_says_show_hide_or_waits_for_the_plug_in() {
+        assert_eq!(window_words("H-Delay", true, false), "Show Plug-in Window: open H-Delay's own window");
+        assert!(window_words("H-Delay", true, true).starts_with("Hide Plug-in Window"));
+        assert!(window_words("H-Delay", false, false).contains("once it runs"));
+        // Its room is kept before the extras share the rest: a card too narrow for any extra still has it.
+        let name_w = 75.0;
+        assert_eq!(head_extras(183.0 - WINDOW_W, name_w, &[(24.0, true), (32.0, true)]), vec![false, false], "Look and A|B go to ···");
+        assert!(HEAD_FIXED + WINDOW_W + name_w <= 183.0);
     }
 
     #[test]

@@ -329,8 +329,11 @@ to right. The track's header lists the same plug-ins by name. See
   **Off**. The swap button replaces it with another plug-in in the same place.
 - **A|B** in a card's head compares two settings: B is a copy you can change,
   and a click goes back to A. A rack has the same **A|B**.
-- The head also opens the card's **Look** and the plug-in's own window. On a
-  narrow card they're in the **···** menu (**Plug-in Window**).
+- The wrench by the arrow at the left of every card's head is **Plug-in
+  Window**, as in Live: it shows the plug-in's own window, lights blue while
+  the window is open, and a second click hides it.
+- The head also opens the card's **Look**. On a narrow card it's in the
+  **···** menu.
 - While playing, each card shows its CPU in a line at its foot, and the
   inserts list shows the track's total delay. A card that says **Asleep:
   silent** is resting on silence. See [Audio settings](#audio-settings).

@@ -29,6 +29,12 @@ drag:@Insert Pro-DS>@Insert FabFilter Pro-Q 4
 expect:fx_order~Pro-DS, FabFilter Pro-Q 4, CLA-2A
 key:cmd-z
 expect:fx_order~FabFilter Pro-Q 4, CLA-2A
+# Every card's head has Live's Show/Hide Plug-in Window left by its fold arrow, a long name or not (Leo 2026-12-07); the
+# cards and lists run from the Detail bar to the info bar with no page above or below them.
+click:@Insert H-Delay Hybrid Delay Stereo
+expect:dy@Track..Plug-in Window H-Delay Hybrid Delay Stereo=29.0
+expect:dy@Plug-in Window H-Delay Hybrid Delay Stereo..Audio: output=268.5
+targets:Plug-in Window SPL
 # A row's click brings its card into view; the "+" before a card opens the picker for that place.
 click:@Insert FabFilter Pro-Q 4
 click:@Insert Plug-in before CLA-2A Compressor / Limiter Stereo

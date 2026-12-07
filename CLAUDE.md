@@ -323,6 +323,9 @@ follow, add one line here in the same PR.
   (one head row, foot only while playing), inserts list + track strip fixed left (devices_chain.rs), "+" in each gap,
   power glyph + whole card grey when off, A|B on every card and rack, views and Strip/Inserts in the Detail bar, rack
   toggles in its head (no view columns); no meter numbers.
+  Leo 2026-12-07 ("no empty space bottom and top, also where is open plugin window icon"): the strip, inserts list and
+  cards run from the Detail bar to the info bar (page only at the sides), and every card's head keeps Live's Show/Hide
+  Plug-In Window (a wrench right of the fold arrow, lit while open, never moved to ···).
 - Inputs audit (Leo 2026-12-05, do recs on the inputs audit, 10a–19a): an open value field covers the whole value at
   its box's size, words centered as shown (kit TextField `center`, toolbar `open_at`); fields typed in place have one
   solid fill-3 and no veil while typed in; a header volume/pan box picks on a single click (↑/↓ step, Esc); a section

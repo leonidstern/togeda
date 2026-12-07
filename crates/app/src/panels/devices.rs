@@ -390,11 +390,11 @@ impl DevicePanel {
     /// The app's connection, looked at a few times a second for the cards' status lines.
     pub fn with_live(mut self, live: crate::panels::audio::LiveOf, cx: &mut Context<Self>) -> Self {
         cx.spawn(async move |this, cx| {
-            let mut seen = (false, 0);
+            let mut seen = (false, 0, 0);
             loop {
                 cx.background_executor().timer(std::time::Duration::from_millis(250)).await;
                 let alive = this.update(cx, |p, cx| {
-                    let now = p.live.as_ref().and_then(|f| f(cx)).map_or((false, 0), |l| (true, l.chains.lock().unwrap().ticks + l.plug_params.lock().unwrap().ticks));
+                    let now = p.live.as_ref().and_then(|f| f(cx)).map_or((false, 0, 0), |l| (true, l.chains.lock().unwrap().ticks + l.plug_params.lock().unwrap().ticks, l.windows.lock().unwrap().open_len()));
                     if now != seen { seen = now; cx.notify(); }
                 });
                 if alive.is_err() { break; }
@@ -648,6 +648,11 @@ impl DevicePanel {
         cx.notify();
     }
 
+    /// The slot's own window is open (as the app last said): its card's window button is lit, as Live's.
+    pub(super) fn window_open(&self, track: &str, key: &str, cx: &gpui::App) -> bool {
+        if self.shown.is_some() { return false; }
+        self.live.as_ref().and_then(|f| f(cx)).is_some_and(|l| l.windows.lock().unwrap().is_open(track, key))
+    }
     fn open_window(&self, track: &str, key: &str, cx: &gpui::App) {
         if let Some(live) = self.live.as_ref().and_then(|f| f(cx)) {
             live.toggle_editor(track, key);
@@ -1450,7 +1455,9 @@ impl Render for DevicePanel {
             .gap(theme::sp(2.))
             .h_full()
             .w_full()
-            .p(theme::sp(2.))
+            // Edge to edge top and bottom (Leo 2026-12-07, "no empty space bottom and top"): the strip, the inserts list
+            // and the cards run from the Detail bar to the info bar as Live's devices do; only the sides keep the page.
+            .px(theme::sp(2.))
             .bg(theme::c(theme::PAGE))
             .text_color(theme::c(theme::FG));
         let Some(t) = track else {
