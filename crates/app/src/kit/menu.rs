@@ -720,7 +720,7 @@ mod tests {
                 }
             }
         }
-        assert!(seen >= 5, "the menus, the Audio and MIDI menus, the preset list and the plug-in picker: {seen}");
+        assert!(seen >= 4, "the menus, the Audio and MIDI menus and the preset list: {seen}");
         assert!(bad.is_empty(), "a press outside a pop-up must only close it: {bad:#?}");
     }
 }

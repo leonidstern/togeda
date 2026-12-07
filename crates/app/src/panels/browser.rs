@@ -467,7 +467,7 @@ impl BrowserPanel {
     /// The strip at the top while a pick waits: where it goes and Cancel (Bitwig's insert header in its browser).
     fn placing_strip(&self, cx: &mut Context<Self>) -> Option<gpui::AnyElement> {
         let words = self.placing.clone()?;
-        Some(div().id("placing").role(gpui::Role::Status).aria_label(SharedString::from(words.clone()))
+        Some(div().id("placing").role(gpui::Role::Status).aria_label(gpui::SharedString::from(words.clone()))
             .flex().flex_none().items_center().gap(theme::sp(2.)).mx(theme::sp(2.)).mt(theme::sp(2.)).pl(theme::sp(2.)).pr(theme::sp(1.)).min_h(px(theme::H_CTL))
             .rounded(px(theme::R2)).bg(theme::c(theme::ACCENT_WASH))
             .child(div().flex_1().min_w_0().whitespace_nowrap().overflow_hidden().text_ellipsis().text_color(theme::c(theme::FG)).child(words))

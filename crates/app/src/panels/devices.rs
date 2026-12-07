@@ -11,7 +11,6 @@
 //! plug-ins it joins the rack), a click selects it (Shift adds), Delete removes the selection, Cmd+G groups it into a
 //! rack and Cmd+Shift+G ungroups. The ··· menu has the same and Swap…, Move Left/Right, Rename Rack…. Each is one named
 //! Undo step. Knobs, macros, presets and plug-in windows come with the next pieces (M10b).
-use crate::kit::ScrollBar;
 use super::state::{Doc, Library};
 use crate::kit::{knob, theme, FieldEvent, Menu, MenuItem, Push, TextField};
 use applink::msg::{ClientMsg, PluginDesc};
