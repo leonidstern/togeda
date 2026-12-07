@@ -635,7 +635,7 @@ as Open does, CD-55). Sounds an agent put
 in Audio Files become the song's (`adoptAudio`) and are imported. The app
 refuses to write the song file over an outside change (`song-changed`)
 until the page has brought it in, so nothing is lost; both sides' edits
-merge as collaborators' do. Tested in `native/tests/song-folders-e2e.mjs`.
+merge as collaborators' do. It was tested in `native/tests/song-folders-e2e.mjs` (deleted with the web page's C++, #623).
 
 **Melodies, rhythm, electronic** (Leo 2026-11-28, "do recs" 1, 2, 4, 5, 7, 8):
 `togeda music` follows the top line as one voice (frames of 4096 every 1024,
@@ -1322,7 +1322,7 @@ Togeda app points at its own copy of the Rust command each time it starts
 plug-in host and togeda-picture beside it; `editor_core::cli_shim`; Togeda
 Dev writes it only when none works). No Node or checkout is needed. Output in
 `<app data>/agent-runs/<thread>.json`. Test:
-`native/tests/agent-ask-e2e.mjs` (a stand-in claude). Projects only on the
+`native/tests/agent-ask-e2e.mjs` (a stand-in claude; deleted with the web page's C++, #623). Projects only on the
 Mac now take comments without signing in (sync client role 0 until they go
 up). The agent hears what is in Audio Files: sounds not yet copied there
 (a Demo Song's) are silent to it.

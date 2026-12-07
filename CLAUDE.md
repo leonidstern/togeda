@@ -4,7 +4,8 @@ Togeda is a collaborative DAW in the browser (studio.togeda.app). Owner and
 only decision maker: Leo (GitHub `LeonidStern`). This file holds the context
 that is not obvious from the code: product names, Leo's rules, and the
 decisions already made, so nobody asks him again. Read it before any work.
-README.md and docs/dev/ explain the code; this file explains the choices.
+README.md and docs/dev/ explain the code (docs/dev/map.md: every part and where it lives, start there); this file
+explains the choices.
 
 Focus (Leo 2026-10-29): Togeda is a collaboration tool for music and for
 TV/film post-production ("we support all they need"), not a generic DAW.
@@ -166,6 +167,9 @@ follow, add one line here in the same PR.
   the shots binary's counting allocator), memory added by repeated opens and undo (`bench --leak`) and the engine's idle
   CPU are perf.json numbers like the speed ones (docs/dev/nightly.md); a still frame rebuilding what didn't change is a
   bug (the piano roll and Session View keep their clip data while the song is the same Rc).
+- Code map for agents (Leo 2026-12-07, "yes" to writing the map down for agents): docs/dev/map.md lists every part of the
+  code map with its folders and files; a PR that adds, moves or deletes a folder or a part's main file changes its line,
+  and `node .github/map-check.mjs` (CI's `changes` job) fails a path that doesn't exist.
 - Performance numbers live in local-tests' `perf.json` (nightly and `--perf`,
   `web/test-results/<date>/`, compared night to night in `perf.txt`); a perf
   PR quotes its before and after from it (Leo 2026-10-29).

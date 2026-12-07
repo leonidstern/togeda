@@ -54,6 +54,9 @@ One Cargo workspace at the root (`Cargo.toml`, one `Cargo.lock`, one `rust-toolc
 | `crates/video` | `togeda-video` | Picture decoding with AVFoundation, frame cache, a fake source for tests | none of ours |
 | `crates/engine` | `togeda-engine` | Builds `native/` with CMake and links `libtogeda_engine` | none of ours |
 | `crates/macshell` | `togeda-macshell` | Safe Rust calls to the Swift shell; no-ops off macOS | none of ours |
+| `crates/device` | `togeda-device` | User devices: reads, checks and compiles a `.togeda-device` file into the program the engine's Togeda format runs | none of ours |
+| `crates/play` | `togeda-play` | A project played live through the engine with no window (`togeda play`, `togeda tui`) | editor_core, engine |
+| `crates/fixtures` | (no crate) | Projects and the TypeScript model's frozen answers the crates' tests read | |
 
 `default-members` leaves out `crates/engine` (CMake) and `crates/macshell` (needs swiftc). Name them with `-p`, or
 they come with the app's `native` feature.
