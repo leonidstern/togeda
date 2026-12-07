@@ -310,17 +310,17 @@ pub(super) fn paint_track(window: &mut Window, cx: &mut App, t: &project::Track,
     // The plug-ins: one per line on a tall track (with the lines after them, but not Output and Input, which have
     // their choosers), else on one line when it fits.
     let tail: Vec<Line> = i.tail.iter().filter(|l| !matches!(l.unit.as_str(), "to" | "from")).cloned().collect();
-    let (lines, xs) = if let Some(st) = head.status.as_ref().filter(|_| !hd::tall(h) && y0 + inserts::H <= h - 2.0) {
+    let (lines, xs) = if let Some(st) = head.status.as_ref().filter(|_| !hd::tall(h) && y0 + inserts::H <= h - hd::TOP) {
         // The status slot (pick 12): the line takes the plug-ins' place, as a card's status takes its sound row.
         let room = hd::body_r() - hd::BODY_X - indent;
         let shown = crate::kit::glyph::ellipsize(st, room.max(0.0), |s| text_width(window, s, T_MICRO));
         text(window, cx, &shown, ox + hd::BODY_X + indent, y + y0 + (inserts::H - T_MICRO - 4.0) / 2.0, T_MICRO, hex(theme::FG_2));
         (vec![], vec![])
     } else if hd::tall(h) {
-        let lines = inserts::fit(i.inserts, &tail, inserts::room(h, y0), true, head.vca);
+        let lines = inserts::fit(i.inserts, &tail, inserts::room(h - hd::TOP, y0), true, head.vca);
         paint_lines(window, cx, &lines, ox, y, y0, indent, head.off, i.drop, i.swap);
         (lines, vec![])
-    } else if y0 + inserts::H <= h - 2.0 {
+    } else if y0 + inserts::H <= h - hd::TOP {
         let (lines, xs) = across(window, i.inserts, hd::BODY_X + indent, hd::body_r(), head.vca);
         paint_across(window, cx, &lines, &xs, ox, y, y0, head.off, i.drop, i.swap);
         (lines, xs)

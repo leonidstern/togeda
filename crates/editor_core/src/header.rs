@@ -27,23 +27,28 @@ type R = (f32, f32, f32, f32);
 /// Live's grid of 18 px rows: the number, S and Record Enable over the volume and pan boxes; then the meter. Each is
 /// (x, dy, width, height).
 pub const STRIP: (f32, f32, f32) = (4.0, 6.0, 4.0);
+/// The body's and the right grid's inset at the top, and the room under their last row: a 64 px header's three rows
+/// (name, Output, plug-ins; 18 px on the 20 px step) stand 3 px from its top and 3 px from its bottom, so nothing
+/// touches the line under the track (sasa's bold themes review, comments 3 and 4: "doesn't keep the equal vertical
+/// paddings ... or just overflows from the fixed height block").
+pub const TOP: f32 = 3.0;
 pub const BODY_X: f32 = 16.0;
 pub fn body_r() -> f32 { 150.0 + dx() }
 /// The track's chat button (Leo 2026-12-02, rec 3 of the agent chat page): the chat glyph at the name line's right end,
 /// always drawn (the same place on every header, so names never jump).
-pub fn chat() -> R { (body_r() - 22.0, 4.0, 22.0, 18.0) }
+pub fn chat() -> R { (body_r() - 22.0, TOP, 22.0, 18.0) }
 /// The activator (the track's number), S and Record Enable: Live's top row.
-pub fn mute() -> R { (156.0 + dx(), 4.0, 30.0, 18.0) }
-pub fn solo() -> R { (188.0 + dx(), 4.0, 28.0, 18.0) }
-pub fn arm() -> R { (218.0 + dx(), 4.0, 28.0, 18.0) }
+pub fn mute() -> R { (156.0 + dx(), TOP, 30.0, 18.0) }
+pub fn solo() -> R { (188.0 + dx(), TOP, 28.0, 18.0) }
+pub fn arm() -> R { (218.0 + dx(), TOP, 28.0, 18.0) }
 /// Main's row has Mono and Bypass in the top row, two cells wide each.
-pub fn mono() -> R { (156.0 + dx(), 4.0, 44.0, 18.0) }
-pub fn bypass() -> R { (202.0 + dx(), 4.0, 44.0, 18.0) }
+pub fn mono() -> R { (156.0 + dx(), TOP, 44.0, 18.0) }
+pub fn bypass() -> R { (202.0 + dx(), TOP, 44.0, 18.0) }
 /// Main's Solo/Cue switch under Bypass (Leo 2026-12-04, G1 of the cue options; Live's, on its Main track).
-pub fn cue_switch() -> R { (202.0 + dx(), 24.0, 44.0, 18.0) }
+pub fn cue_switch() -> R { (202.0 + dx(), TOP + ROW, 44.0, 18.0) }
 /// The volume and pan boxes ("0.0", "C") under them, shown on a header 48 px tall or more.
-pub fn vol() -> R { (156.0 + dx(), 24.0, 44.0, 18.0) }
-pub fn pan() -> R { (202.0 + dx(), 24.0, 44.0, 18.0) }
+pub fn vol() -> R { (156.0 + dx(), TOP + ROW, 44.0, 18.0) }
+pub fn pan() -> R { (202.0 + dx(), TOP + ROW, 44.0, 18.0) }
 pub const BOXES_MIN_H: f32 = 48.0;
 /// A row of the body: 18 px on a 20 px step, level with the grid on the right.
 pub const ROW: f32 = 20.0;
@@ -69,7 +74,7 @@ pub fn bypass_words(on: bool) -> &'static str {
 }
 /// The name's line (dy, height): where a double-click renames. The name is 12 px Medium on 14 px lines, two at most;
 /// the chips follow it on its last line, or wrap under it.
-pub const NAME_DY: (f32, f32) = (4.0, 18.0);
+pub const NAME_DY: (f32, f32) = (TOP, 18.0);
 pub const NAME_LEAD: f32 = 14.0;
 /// The least room a name keeps beside its chips on one line (about five letters); with less, the chips go under it.
 pub const NAME_MIN_W: f32 = 40.0;
@@ -203,7 +208,7 @@ pub struct Io { pub out: Option<f32>, pub inp: Option<f32>, pub y0: f32, pub tak
 /// a tall track, then the plug-ins. Each row is the same 18 px box on the 20 px step.
 pub fn io(head: &Head, name_h: f32, h: f32, auto: bool) -> Io {
     let mut dy = NAME_DY.0 + name_h + 2.0 + if auto { ROW } else { 0.0 };
-    let fits = |dy: f32| dy + 18.0 <= h - 2.0;
+    let fits = |dy: f32| dy + 18.0 <= h - TOP;
     let out = head.output.as_ref().filter(|_| fits(dy)).map(|_| { let d = dy; dy += ROW; d });
     let take = head.take.as_ref().filter(|_| fits(dy)).map(|_| { let d = dy; dy += ROW; d });
     let inp = head.input.as_ref().filter(|_| tall(h) && fits(dy)).map(|_| { let d = dy; dy += ROW; d });
@@ -334,23 +339,40 @@ mod tests {
     fn output_sits_under_the_name_and_input_shows_only_on_a_tall_track() {
         let h = Head { output: Some("Main".into()), input: Some("None".into()), ..Default::default() };
         let short = io(&h, NAME_DY.1, 64.0, false);
-        assert_eq!((short.out, short.inp, short.y0), (Some(24.0), None, 44.0), "64 px: Output, then the plug-ins' one line");
+        assert_eq!((short.out, short.inp, short.y0), (Some(23.0), None, 43.0), "64 px: Output, then the plug-ins' one line");
         let tall = io(&h, NAME_DY.1, 120.0, false);
-        assert_eq!((tall.out, tall.inp, tall.y0), (Some(24.0), Some(44.0), 64.0), "a tall track shows Input too");
-        assert_eq!(io(&h, NAME_DY.1, 64.0, true).out, Some(44.0), "the automation pickers come first");
+        assert_eq!((tall.out, tall.inp, tall.y0), (Some(23.0), Some(43.0), 63.0), "a tall track shows Input too");
+        assert_eq!(io(&h, NAME_DY.1, 64.0, true).out, Some(43.0), "the automation pickers come first");
         assert_eq!(io(&h, NAME_DY.1, 40.0, false).out, None, "too short for Output");
-        assert_eq!(io(&Head::default(), NAME_DY.1, 120.0, false).y0, 24.0, "a VCA has neither");
+        assert_eq!(io(&Head::default(), NAME_DY.1, 120.0, false).y0, 23.0, "a VCA has neither");
         assert_eq!(hit(&h, 40.0, 30.0, 64.0, (BODY_X, 30.0, 18.0), &[], short), Some(Hit::Output));
         assert_eq!(hit(&h, 40.0, 50.0, 120.0, (BODY_X, 30.0, 18.0), &[], tall), Some(Hit::Input));
         assert_eq!(hit(&h, 40.0, 50.0, 64.0, (BODY_X, 30.0, 18.0), &[], short), None, "no Input on a short track");
     }
     #[test]
+    fn a_64_px_header_keeps_its_rows_as_far_from_its_bottom_as_from_its_top() {
+        // sasa's bold themes review, comments 3 and 4: the name, Output and the plug-ins' line stand as far from the
+        // header's top as the last row ends from its bottom, and the right grid (number, S, Record Enable over volume
+        // and pan) the same; nothing reaches the line under the track.
+        let h = Head { output: Some("Main".into()), ..Default::default() };
+        let rows = io(&h, NAME_DY.1, 64.0, false);
+        let last_end = rows.y0 + crate::inserts::H;
+        assert_eq!(NAME_DY.0, 64.0 - last_end, "the body: top {} and bottom {}", NAME_DY.0, 64.0 - last_end);
+        assert_eq!(mute().1, NAME_DY.0, "the right grid starts on the name's line");
+        assert_eq!(vol().1, rows.out.unwrap(), "the volume box on Output's line");
+        assert_eq!(chat().1, NAME_DY.0, "the chat button on the name's line");
+        // A taller header: Input too, and every plug-in line ends inside it by the same room.
+        let tall = io(&Head { input: Some("None".into()), ..h.clone() }, NAME_DY.1, 104.0, false);
+        let n = crate::inserts::room(104.0 - TOP, tall.y0);
+        assert!(tall.y0 + n as f32 * crate::inserts::STEP - crate::inserts::GAP <= 104.0 - TOP, "a tall header's last line stays {TOP} px off its bottom");
+    }
+    #[test]
     fn the_take_chooser_is_a_row_like_output_under_it() {
         let h = Head { output: Some("Main".into()), input: Some("None".into()), takes: 3, take: Some("2 of 3".into()), ..Default::default() };
         let short = io(&h, NAME_DY.1, 64.0, false);
-        assert_eq!((short.out, short.take, short.inp, short.y0), (Some(24.0), Some(44.0), None, 64.0), "64 px: Output, then the take chooser");
+        assert_eq!((short.out, short.take, short.inp, short.y0), (Some(23.0), Some(43.0), None, 63.0), "64 px: Output, then the take chooser");
         let tall = io(&h, NAME_DY.1, 120.0, false);
-        assert_eq!((tall.out, tall.take, tall.inp, tall.y0), (Some(24.0), Some(44.0), Some(64.0), 84.0), "a tall track: Output, take, Input");
+        assert_eq!((tall.out, tall.take, tall.inp, tall.y0), (Some(23.0), Some(43.0), Some(63.0), 83.0), "a tall track: Output, take, Input");
         assert_eq!(io(&h, NAME_DY.1, 48.0, false).take, None, "too short for the chooser");
         assert_eq!(io(&Head { take: None, ..h.clone() }, NAME_DY.1, 64.0, false).take, None, "no takes, no chooser");
         let r = io_rect(0.0, 44.0);
