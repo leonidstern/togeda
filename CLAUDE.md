@@ -478,6 +478,10 @@ follow, add one line here in the same PR.
 - Drop marks are 1 px of the accent color. Fade handles are Live-size, lime
   #8cff5a. Selected time is light blue with the grid through it. Hover is a
   very subtle brightness change. Scrollbars 4 px, square.
+- Splitters (Leo 2026-12-07, "draggable widths ... like Ableton Live"): the browser's right edge (240–560, starts 280) and
+  the track headers' right edge (220–480, starts 260) drag their widths, left-right pointer, double-click puts it back,
+  kept in this Mac's prefs (`browserW`, `headerW`; app/splitter.rs). A wider header grows the body (name, Out, plug-ins);
+  Live's grid on the right moves with the edge (`editor_core::header::w()` and its part functions).
 - Pop-ups are at least as wide as their button, same font size.
 - A press outside any pop-up only closes it, as in Live and on the Mac (Leo 2026-12-07, a mixer strip's Output
   drop-down): a click on the button that opened a menu closes it (never closes and opens again), and a click or

@@ -147,6 +147,11 @@ pub(super) struct Shell {
     /// Comments ("chat") or History ("versions"), as the old app's toolbar toggles. Both kept per person.
     browser_open: bool,
     side_open: Option<&'static str>,
+    /// The browser's width (its right edge drags it, Live's splitter) and the held edge, the browser's or the headers'.
+    browser_w: f32,
+    split_grab: Option<(Split, super::splitter::Grab)>,
+    /// The splitter edge under the pointer (the glance's cursor: the timeline under it keeps its own).
+    split_hover: Option<Split>,
 }
 
 impl Shell {
@@ -319,12 +324,13 @@ impl Shell {
         if let Some((browser, _, _)) = &panels { Self::feed_plugins(timeline.clone(), browser.read(cx).library(), cx); }
         let toolbar = { let tl = timeline.clone(); cx.new(|cx| super::toolbar_view::ToolbarView::new(tl, cx)) };
         let browser_open = crate::prefs::get_bool("browser").unwrap_or(true);
+        super::splitter::load_header();
         let side_open = crate::prefs::get("side").and_then(|v| match v.as_str() { Some("chat") => Some("chat"), Some("versions") => Some("versions"), _ => None });
         timeline.update(cx, |t, _| { t.browser_open = browser_open; t.side_open = side_open; });
         // The side panel opens on the tab it was closed on.
         if let (Some(tab), Some((_, _, side))) = (side_open, &panels) { side.update(cx, |s, cx| s.show(tab, cx)); }
         let plugin_pop = panels.as_ref().map(|p| { let d = p.1.clone(); cx.new(|cx| crate::panels::devices::PluginPop::new(d, cx)) });
-        let shell = Shell { was_active: false, plugin_pop, focus_back: None, toolbar, browser_open, side_open, timeline, panels, doc, mix, session: None, in_session: false, picture_shown: false, roll, clip_view, point_view, detail, info, audio: None, sheet: None, export_cancel: None, editor_pic: None, share_behind: None, review_behind: None, opened: std::time::Instant::now(), loader_done: false, load_poll: false, warm: 0, loader_wait: Default::default(), missing_closed: false, missing_list: false, conform_ask, win: None, behind: false, detail_grab: None, detail_drawn: 0.0, sheet_focus: cx.focus_handle(), sheet_new: false };
+        let shell = Shell { was_active: false, plugin_pop, focus_back: None, toolbar, browser_open, side_open, timeline, panels, doc, mix, session: None, in_session: false, picture_shown: false, roll, clip_view, point_view, detail, info, audio: None, sheet: None, export_cancel: None, editor_pic: None, share_behind: None, review_behind: None, opened: std::time::Instant::now(), loader_done: false, load_poll: false, warm: 0, loader_wait: Default::default(), missing_closed: false, missing_list: false, conform_ask, win: None, behind: false, detail_grab: None, detail_drawn: 0.0, sheet_focus: cx.focus_handle(), sheet_new: false, browser_w: super::splitter::kept_browser(), split_grab: None, split_hover: None };
         Self::watch_qwerty(cx);
         shell.claim_sign_in(cx);
         shell
@@ -1183,6 +1189,102 @@ impl Shell {
         self.timeline.update(cx, |t, cx| { t.browser_open = on; cx.notify(); });
         cx.notify();
     }
+    /// A splitter's edge (Live's): the browser's right edge, or the track headers' right edge at `x` in the row under
+    /// the toolbar. A drag sizes it; a double-click puts back the width it starts at.
+    fn split_edge(&self, which: Split, x: f32, cx: &Context<Self>) -> impl IntoElement + use<> {
+        let (id, name, words, w, left) = match which {
+            Split::Browser => ("browser-edge", "Browser edge", "Browser's edge: drag left or right to size it · double-click: back to its first width", self.browser_w, x - theme::P_HIT / 2.0),
+            // Over the header's right margin (only the meter there), so a clip's edge at the lanes' left stays a trim.
+            Split::Header => ("header-edge", "Track headers edge", "Track headers' edge: drag left or right to size them · double-click: back to their first width", crate::header::w(), x - theme::P_HIT * 0.75),
+        };
+        super::splitter::edge(id, name, words, left)
+            .on_hover(cx.listener(move |this, over: &bool, window, cx| {
+                crate::info::hover(words)(over, window, cx);
+                let now = if *over { Some(which) } else { this.split_hover.filter(|&h| h != which) };
+                if now != this.split_hover { this.split_hover = now; cx.notify(); }
+            }))
+            .on_mouse_down(gpui::MouseButton::Left, cx.listener(move |this, ev: &gpui::MouseDownEvent, _, cx| {
+                cx.stop_propagation();
+                if ev.click_count >= 2 {
+                    this.split_grab = None;
+                    this.set_split_w(which, which.first(), true, cx);
+                } else {
+                    this.split_grab = Some((which, super::splitter::Grab { x0: f32::from(ev.position.x), w0: w }));
+                    cx.notify();
+                }
+            }))
+    }
+    /// While a splitter's edge is held: the layer that follows the pointer anywhere in the window.
+    fn split_drag_layer(&self, cx: &Context<Self>) -> Option<impl IntoElement + use<>> {
+        self.split_grab?;
+        Some(super::splitter::layer("split-drag")
+            // A new press while a drag is still held means its release was missed: that drag ends, keeping nothing.
+            .on_mouse_down(gpui::MouseButton::Left, cx.listener(|this, _: &gpui::MouseDownEvent, _, cx| this.split_let_go(None, cx))))
+    }
+    /// The held edge follows every move and release in the window, ahead of what is under the pointer (the capture
+    /// phase), from the press on: the moves before the layer above is first drawn included, over the timeline too.
+    fn split_follow(&self, cx: &Context<Self>) -> impl IntoElement + use<> {
+        let me = cx.entity().downgrade();
+        gpui::canvas(|_, _, _| (), move |_, _, window, _| {
+            let m = me.clone();
+            window.on_mouse_event(move |ev: &gpui::MouseMoveEvent, phase, _, cx| {
+                if phase != gpui::DispatchPhase::Capture { return; }
+                let _ = m.update(cx, |this, cx| if this.split_grab.is_some() { cx.stop_propagation(); this.split_moved(ev, cx); });
+            });
+            let m = me.clone();
+            window.on_mouse_event(move |ev: &gpui::MouseUpEvent, phase, _, cx| {
+                if phase != gpui::DispatchPhase::Capture || ev.button != gpui::MouseButton::Left { return; }
+                let _ = m.update(cx, |this, cx| if this.split_grab.is_some() { cx.stop_propagation(); this.split_let_go(Some(f32::from(ev.position.x)), cx); });
+            });
+        }).absolute().size_0()
+    }
+    /// A move while an edge is held; with the button already up (a release the window never saw) the drag ends and
+    /// keeps nothing.
+    fn split_moved(&mut self, ev: &gpui::MouseMoveEvent, cx: &mut Context<Self>) {
+        let Some((which, g)) = self.split_grab else { return };
+        if ev.pressed_button != Some(gpui::MouseButton::Left) { return self.split_let_go(None, cx); }
+        let w = g.width(f32::from(ev.position.x), |w| which.clamp(w));
+        if w != which.now(self) { self.set_split_w(which, w, false, cx); }
+    }
+    /// Letting go of an edge at x keeps the width; with no x (a missed release, a new press) or a press that never
+    /// moved, the kept width comes back.
+    fn split_let_go(&mut self, x: Option<f32>, cx: &mut Context<Self>) {
+        let Some((which, g)) = self.split_grab.take() else { return };
+        match x.filter(|&x| g.moved(x)) {
+            Some(x) => self.set_split_w(which, g.width(x, |w| which.clamp(w)), true, cx),
+            None => self.set_split_w(which, which.kept(), false, cx),
+        }
+    }
+    /// Sizes the browser or the header column; `keep` saves it in this Mac's prefs.
+    pub(in crate::app) fn set_split_w(&mut self, which: Split, w: f32, keep: bool, cx: &mut Context<Self>) {
+        let w = which.clamp(w);
+        match which {
+            Split::Browser => self.browser_w = w,
+            Split::Header => {
+                crate::header::set_w(w);
+                self.timeline.update(cx, |_, cx| cx.notify());
+            }
+        }
+        if keep { crate::prefs::set(which.key(), (w as f64).into()); }
+        cx.notify();
+    }
+}
+
+/// The two splitters across the row under the toolbar: the browser's right edge and the track headers' right edge.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(in crate::app) enum Split { Browser, Header }
+
+impl Split {
+    fn clamp(self, w: f32) -> f32 { match self { Split::Browser => super::splitter::clamp_browser(w), Split::Header => crate::header::clamp_w(w) } }
+    fn first(self) -> f32 { match self { Split::Browser => theme::W_BROWSER, Split::Header => crate::header::DEFAULT_W } }
+    fn key(self) -> &'static str { match self { Split::Browser => super::splitter::BROWSER_KEY, Split::Header => super::splitter::HEADER_KEY } }
+    fn now(self, s: &Shell) -> f32 { match self { Split::Browser => s.browser_w, Split::Header => crate::header::w() } }
+    fn kept(self) -> f32 {
+        match self {
+            Split::Browser => super::splitter::kept_browser(),
+            Split::Header => crate::prefs::get_f64(super::splitter::HEADER_KEY).map_or(crate::header::DEFAULT_W, |w| crate::header::clamp_w(w as f32)),
+        }
+    }
 }
 
 /// The window closing mid-drag: a value drag's hidden pointer comes back (CodeRabbit on #737).
@@ -1315,6 +1417,10 @@ impl Render for Shell {
         let detail_h = editor_core::detail::clamp_height(self.detail.as_ref().map_or(editor_core::detail::HEIGHT, |b| b.update(cx, |b, cx| b.height(cx))), window_h);
         self.detail_drawn = if detail_hidden { 0.0 } else { detail_h };
         let (edge, drag_layer) = (self.detail_edge(detail_h, window_h, cx), self.detail_drag_layer(cx));
+        let browser_x = (self.browser_open || map_on).then_some(self.browser_w);
+        let browser_edge = browser_x.map(|x| self.split_edge(Split::Browser, x, cx));
+        let header_edge = (!self.in_session).then(|| self.split_edge(Split::Header, browser_x.unwrap_or(0.0) + crate::header::w(), cx));
+        let (split_layer, split_follow) = (self.split_drag_layer(cx), self.split_follow(cx));
         super::trace_hooks::hooks(self.timeline.downgrade(), div()
             .size_full().ui_type()
             // The window's commands; the timeline answers Play, Undo and Redo itself while it has the keyboard.
@@ -1424,7 +1530,7 @@ impl Render for Shell {
             .child(div().flex_1().min_h_0().flex().flex_col().child(div().flex_1().min_h_0().flex()
             // MIDI Map Mode shows the Mapping Browser in the browser's place (Live's), open or not.
             .when(self.browser_open || map_on, |d| d.child(
-                div().w(px(theme::W_BROWSER)).flex_none().h_full().relative()
+                div().w(px(self.browser_w)).flex_none().h_full().relative()
                     .child(super::trace_hooks::region("#browser", 0.0, 0.0))
                     .child(if map_on { self.timeline.update(cx, |t, cx| t.mapping_browser(cx)) } else { browser.cached(kept()).into_any_element() })
                     // A debossed line inside its right edge parts it from the Arrangement or Session View (Leo 2026-12-04,
@@ -1459,6 +1565,8 @@ impl Render for Shell {
                             .border_l_1().border_color(crate::kit::line::edge_color()).shadow(theme::shadow_pop())
                             .child(super::trace_hooks::region("#side", 0.0, 0.0)).child(crate::targets::cover()).child(side.clone().cached(kept())).child(crate::targets::cover_end()))), cx))
             )
+            // The browser's edge over both sides of the line between it and the tracks.
+            .relative().children(browser_edge).children(header_edge)
             )
             .when(!detail_hidden, |d| d.child(
                 div().flex_none().h(px(detail_h)).relative().flex().flex_col().bg(theme::c(theme::PAGE)).shadow(theme::shadow_up())
@@ -1487,6 +1595,8 @@ impl Render for Shell {
             .child(self.info.clone())
             .children(floating)
             .children(drag_layer)
+            .children(split_layer)
+            .child(split_follow)
             .children(self.plugin_pop.clone().filter(|_| self.sheet.is_none())) // a sheet (Export…) sits over it
             .children(self.sheet.clone().map(|v| self.sheet_layer(v, window, cx)))
             .children(loading)
@@ -1645,6 +1755,8 @@ impl Shell {
             ("side", tl.side_open.unwrap_or("").to_string()),
             ("launcher", yes(tl.launcher_on)),
             ("browser", yes(tl.browser_open)),
+            ("browser_w", format!("{:.0}", self.browser_w)),
+            ("header_w", format!("{:.0}", crate::header::w())),
             ("picture_window", yes(tl.picture_window_shown(cx))),
             ("playing", yes(tl.want_playing)),
             ("playhead", format!("{:.2}", tl.view.playhead)),
@@ -1669,7 +1781,8 @@ impl Shell {
             // The filmstrip: shown tiles still waiting for their own picture, and pictures made in all.
             ("film_missing", tl.film_glance().0.to_string()),
             ("film_made", tl.film_glance().1.to_string()),
-            ("cursor", format!("{:?}", tl.cursor)),
+            // Over a splitter's edge, or holding one, the pointer is the edge's (its own hitbox over the timeline's).
+            ("cursor", if self.split_grab.is_some() || self.split_hover.is_some() { "ResizeLeftRight".to_string() } else { format!("{:?}", tl.cursor) }),
             ("info", cx.try_global::<crate::info::Info>().map_or(String::new(), |i| i.text().to_string())),
             // The status line a step left (shown as the message at the bottom), so a menu item that only explains is seen.
             ("status", tl.shared.status.lock().unwrap().clone()),

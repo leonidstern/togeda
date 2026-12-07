@@ -48,7 +48,7 @@ impl Timeline {
             }
             // The line under the header: a drag there sizes the track.
             if y + h > top + 2.0 && y + h < bottom - 1.0 {
-                out.push(Target::new(format!("track:{}|foot", t.name), "edge", ax, y + h - 1.5, HEADER_W, 3.0));
+                out.push(Target::new(format!("track:{}|foot", t.name), "edge", ax, y + h - 1.5, header_w(), 3.0));
             }
             for c in &t.clips {
                 let (x0, x1) = (x_of(c.start_beats), x_of(c.start_beats + c.len_beats));

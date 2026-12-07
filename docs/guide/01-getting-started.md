@@ -181,10 +181,12 @@ Alternatives sit under their project, marked **Alt**.
     menu bar.
 - **Browser** (left): the search on top, then a column of names, Projects,
   Sections, My Library and Plug-ins, and your five plug-in Collections, with
-  the list beside it. Drag a file or a plug-in from here onto a track. See [Find plug-ins and sounds](03-togeda-app.md#find-plug-ins-and-sounds).
+  the list beside it. Drag a file or a plug-in from here onto a track. Drag its right edge to make it wider or
+  narrower. See [Find plug-ins and sounds](03-togeda-app.md#find-plug-ins-and-sounds).
 - **Arrangement** (middle): tracks and clips on a timeline. Press **Tab**
   to switch to [Session View](06-session-view.md), which is also the mixer,
-  and Tab again to come back. **Cmd+=**, Pro Tools' Mix window key, works too.
+  and Tab again to come back. **Cmd+=**, Pro Tools' Mix window key, works too. Drag the edge between the track
+  headers and the clips to give names more room. Togeda keeps both widths, and a double-click on an edge puts it back.
 - **Detail View** (bottom): **Clip View** shows the selected clip, and
   **Track View** the selected track's plug-ins. Click **Clip** or **Track**
   at its top left to switch, and drag its top edge up or down to make it

@@ -22,6 +22,7 @@ pub(crate) use draw::{paint_loop_corner, text as lab_text, vgroove};
 pub(crate) mod timeline;
 pub(crate) mod trace_hooks;
 mod shell;
+pub(crate) mod splitter;
 mod toolbar_view;
 mod loader;
 mod open;
@@ -98,10 +99,11 @@ pub const TOOLBAR_H: f32 = theme::H_TOOLBAR; // --spacing-toolbar
 pub const RULER_H: f32 = theme::H_RULER; // --spacing-ruler: as tall as the bars level with it
 pub const TRACK_H: f32 = theme::H_TRACK; // --spacing-track
 /// A take lane header's Copy to Main button, from the header's left and the lane's top: x, y, w, h.
-pub const TAKE_COPY_BTN: (f32, f32, f32, f32) = (HEADER_W - 96.0, 4.0, 88.0, theme::H_CTL - 8.0);
+pub fn take_copy_btn() -> (f32, f32, f32, f32) { (header_w() - 96.0, 4.0, 88.0, theme::H_CTL - 8.0) }
 /// A take lane header's play button (hear this take throughout), the same way.
 pub const TAKE_PLAY_BTN: (f32, f32, f32, f32) = (10.0, 4.0, 20.0, theme::H_CTL - 8.0);
-pub const HEADER_W: f32 = theme::W_HEADER; // the web's track headers
+/// The track headers' width: the splitter between them and the lanes sizes it (`editor_core::header::w`).
+pub fn header_w() -> f32 { crate::header::w() }
 pub const BEATS_PER_BAR: f64 = 4.0;
 /// The quiet words in the drop area between the last track and the pinned returns and Main (Live's).
 pub const DROP_WORDS: &str = "Drop files and plug-ins here";
@@ -295,7 +297,7 @@ impl View {
     /// Where the tracks start: under the ruler and the rows that stay put.
     pub fn top(&self) -> f32 { RULER_H + self.band_h }
     /// Where the lanes start: after the headers and the clip launcher.
-    pub fn lanes_x(&self) -> f32 { HEADER_W + self.launch_w }
+    pub fn lanes_x(&self) -> f32 { header_w() + self.launch_w }
 }
 
 /// A scene's column in the arrangement's clip launcher (Launcher.tsx CELL), and how many show before it scrolls.

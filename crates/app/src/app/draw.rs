@@ -1,6 +1,6 @@
 //! The arrangement painter: headers, ruler, clips, waveforms, MIDI notes, playhead.
 //! Everything is painted from one canvas; only what is in view is touched.
-use super::{PIN_R, BEATS_PER_BAR, CELL, CELL_H, Data, HEADER_W, LAUNCH, LauncherOv, Overlay, RULER_H, View};
+use super::{PIN_R, BEATS_PER_BAR, CELL, CELL_H, Data, header_w, LAUNCH, LauncherOv, Overlay, RULER_H, View};
 use gpui::{
     App, Bounds, ContentMask, Corners, Edges, Font, Hsla, Pixels, TextAlign, TextRun, Window, fill,
     point, px, quad, transparent_black, BorderStyle,
@@ -461,7 +461,7 @@ pub fn paint_all(data: &Data, v: View, ov: &Overlay, bounds: Bounds<Pixels>, win
         }
         if let Some(ry) = ov.reorder {
             let y = ay + ry - v.y_px;
-            window.paint_quad(fill(rect(ox, y - 1.0, HEADER_W + (aw + v.launch_w), 2.0), accent));
+            window.paint_quad(fill(rect(ox, y - 1.0, header_w() + (aw + v.launch_w), 2.0), accent));
         }
         lanes::paint::paint(window, &ov.lanes, &lanes::Geo::new(v.x_beats, v.y_px, v.ppb, data.rows.clone()), (ax, ay, aw, ah), false); // automation lanes over the clips
         // No line down the tracks where a section starts (Leo 2026-12-02, "what is this white line": removed; the
@@ -611,7 +611,7 @@ pub fn paint_all(data: &Data, v: View, ov: &Overlay, bounds: Bounds<Pixels>, win
     let mut head_lines: Vec<f32> = vec![];
     // The headers' boxes hover and stay pressed while held (kit::hot, states audit 1a, 2a).
     crate::kit::hot::frame("timeline");
-    window.with_content_mask(Some(ContentMask { bounds: rect(ox, ay, HEADER_W, ah_tr) }), |window| {
+    window.with_content_mask(Some(ContentMask { bounds: rect(ox, ay, header_w(), ah_tr) }), |window| {
         for i in first..last {
             if rows.hidden(i) { continue; } // inside a closed group
             let t = &tracks[i];
@@ -637,9 +637,9 @@ pub fn paint_all(data: &Data, v: View, ov: &Overlay, bounds: Bounds<Pixels>, win
                 // A take lane's header: who recorded it in their color's dot, its name and theirs.
                 let ly = ay + rows.lane_top(i, k) - v.y_px;
                 let lh = rows.lane_h();
-                window.paint_quad(fill(rect(ox, ly, HEADER_W, lh), hex(theme::FILL_2_SOLID)));
+                window.paint_quad(fill(rect(ox, ly, header_w(), lh), hex(theme::FILL_2_SOLID)));
                 window.paint_quad(fill(rect(ox, ly, 3.0, lh), hex(t.color)));
-                window.paint_quad(fill(rect(ox, ly + lh - 1.0, HEADER_W, 1.0), hex(theme::EDGE)));
+                window.paint_quad(fill(rect(ox, ly + lh - 1.0, header_w(), 1.0), hex(theme::EDGE)));
                 // Play: hear this take throughout instead of the comp (blue while on).
                 let p = super::TAKE_PLAY_BTN;
                 let on = ov.audition == Some((i, k));
@@ -650,7 +650,7 @@ pub fn paint_all(data: &Data, v: View, ov: &Overlay, bounds: Bounds<Pixels>, win
                 let name = if lane.by.is_empty() { lane.name.clone() } else { format!("{} · {}", lane.name, lane.by) };
                 text(window, cx, &name, ox + 52.0, ly + lh / 2.0 - 7.0, T_XS, hex(theme::FG));
                 // Pro Tools' up arrow on a playlist lane: the range selected on this take (or all of it) plays on the track.
-                let b = super::TAKE_COPY_BTN;
+                let b = super::take_copy_btn();
                 window.paint_quad(quad(rect(ox + b.0, ly + b.1, b.2, b.3), Corners::all(px(theme::R2)), hex(theme::FILL_3_SOLID), Edges::default(), transparent_black(), BorderStyle::default()));
                 let w = text_width(window, "Copy to Main", T_XS);
                 text(window, cx, "Copy to Main", ox + b.0 + (b.2 - w) / 2.0, ly + b.1 + 3.0, T_XS, hex(theme::FG));
@@ -659,28 +659,28 @@ pub fn paint_all(data: &Data, v: View, ov: &Overlay, bounds: Bounds<Pixels>, win
             for r in ov.lanes.rows.iter().filter(|r| r.ti == i && r.own.is_some()) {
                 let ly = ay + rows.auto_top(i, r.own.unwrap_or(0)) - v.y_px;
                 let lh = rows.auto_h();
-                lanes::paint::own_header(window, cx, r, ox, ly, HEADER_W, lh, hex(t.color));
-                window.paint_quad(fill(rect(ox, ly + lh - 1.0, HEADER_W, 1.0), hex(theme::EDGE)));
+                lanes::paint::own_header(window, cx, r, ox, ly, header_w(), lh, hex(t.color));
+                window.paint_quad(fill(rect(ox, ly + lh - 1.0, header_w(), 1.0), hex(theme::EDGE)));
             }
         }
     });
     // The drop area's quiet words in the header column (Live's "Drop Files and Devices Here").
     // Under the headers it takes the headers' own fill, not the page: no bright hole (Leo 2026-12-04, "less visible
     // hole", "i talked about this new drop files section").
-    if let Some((y, h)) = dz { window.paint_quad(fill(rect(ox, y, HEADER_W, h), hex(theme::FILL_2_SOLID))); }
+    if let Some((y, h)) = dz { window.paint_quad(fill(rect(ox, y, header_w(), h), hex(theme::FILL_2_SOLID))); }
     if let Some((y, h)) = dz.filter(|d| d.1 >= theme::T_XS + theme::SPACE_SECTION) {
         let tw = text_width(window, super::DROP_WORDS, T_XS);
-        window.with_content_mask(Some(ContentMask { bounds: rect(ox, y, HEADER_W, h) }), |window| {
-            text(window, cx, super::DROP_WORDS, ox + ((HEADER_W - tw) / 2.0).max(theme::SPACE_GAP), y + (h - T_XS - 4.0) / 2.0, T_XS, hex(theme::FG_3));
+        window.with_content_mask(Some(ContentMask { bounds: rect(ox, y, header_w(), h) }), |window| {
+            text(window, cx, super::DROP_WORDS, ox + ((header_w() - tw) / 2.0).max(theme::SPACE_GAP), y + (h - T_XS - 4.0) / 2.0, T_XS, hex(theme::FG_3));
         });
     }
-    window.with_content_mask(Some(ContentMask { bounds: rect(ox, ay, HEADER_W, ah_tr) }), |window| {
-        for at in &head_lines { row_line(window, ox, HEADER_W, *at); }
+    window.with_content_mask(Some(ContentMask { bounds: rect(ox, ay, header_w(), ah_tr) }), |window| {
+        for at in &head_lines { row_line(window, ox, header_w(), *at); }
     });
     // The returns' headers, pinned above Main: track headers with their letter (A, B), no Output or Input.
     if !rets.is_empty() {
         let rh = rows.ret_h();
-        window.with_content_mask(Some(ContentMask { bounds: rect(ox, ret_y(0) - 1.0, HEADER_W, rets.len() as f32 * rh + 1.0) }), |window| {
+        window.with_content_mask(Some(ContentMask { bounds: rect(ox, ret_y(0) - 1.0, header_w(), rets.len() as f32 * rh + 1.0) }), |window| {
             let none: Vec<crate::inserts::Line> = vec![];
             for (k, t) in rets.iter().enumerate() {
                 let y = ret_y(k);
@@ -697,13 +697,13 @@ pub fn paint_all(data: &Data, v: View, ov: &Overlay, bounds: Bounds<Pixels>, win
                 };
                 let painted = draw_header::paint_track(window, cx, t, &hin, ox, y, rh);
                 data.painted.lock().unwrap().insert(t.id.clone(), painted);
-                if k > 0 { hgroove(window, ox, y - 1.0, HEADER_W); }
+                if k > 0 { hgroove(window, ox, y - 1.0, header_w()); }
             }
-            hgroove(window, ox, ret_y(0) - 1.0, HEADER_W); // D6: the block's top
+            hgroove(window, ox, ret_y(0) - 1.0, header_w()); // D6: the block's top
         });
     }
     // Main's header (Headers.tsx MasterRow): a white strip, its name, the volume knob.
-    window.with_content_mask(Some(ContentMask { bounds: rect(ox, main_y - 1.0, HEADER_W, main_block + 1.0) }), |window| {
+    window.with_content_mask(Some(ContentMask { bounds: rect(ox, main_y - 1.0, header_w(), main_block + 1.0) }), |window| {
         let y = main_y;
         let none: Vec<crate::inserts::Line> = vec![];
         let head = crate::header::Head::default();
@@ -718,24 +718,24 @@ pub fn paint_all(data: &Data, v: View, ov: &Overlay, bounds: Bounds<Pixels>, win
         };
         let painted = draw_header::paint_main(window, cx, &hin, ov.checks, ov.cue_mode, ov.loud, ox, y, main_h);
         data.painted.lock().unwrap().insert(crate::mixer::MAIN_ID.to_string(), painted);
-        if line_under_main(rows.main_autos()) { hgroove(window, ox, y + main_h - 1.0, HEADER_W); }
-        hgroove(window, ox, y - 1.0, HEADER_W); // D6: the block's top, or the line under the last return
+        if line_under_main(rows.main_autos()) { hgroove(window, ox, y + main_h - 1.0, header_w()); }
+        hgroove(window, ox, y - 1.0, header_w()); // D6: the block's top, or the line under the last return
         // Its automation: the lane's picker, and the lanes in their own rows under it (name, Read, Off, Hide).
         for r in ov.lanes.rows.iter().filter(|r| r.ti == lanes::geo::MAIN && r.own.is_some()) {
             let ly = y + rows.main_auto_top(r.own.unwrap_or(0));
-            lanes::paint::own_header(window, cx, r, ox, ly, HEADER_W, rows.auto_h(), hex(theme::FG));
-            hgroove(window, ox, ly + rows.auto_h() - 1.0, HEADER_W);
+            lanes::paint::own_header(window, cx, r, ox, ly, header_w(), rows.auto_h(), hex(theme::FG));
+            hgroove(window, ox, ly + rows.auto_h() - 1.0, header_w());
         }
     });
     // Corner above the headers. No line between the heads and the lanes anywhere: the grounds part them (Leo 2026-12-04, pins 96-98).
-    window.paint_quad(fill(rect(ox, oy, HEADER_W, RULER_H), hex(theme::FILL_2_SOLID)));
+    window.paint_quad(fill(rect(ox, oy, header_w(), RULER_H), hex(theme::FILL_2_SOLID)));
     // No line at the corner's foot: the corner and the first header share one fill (Leo 2026-12-04, pin 113: "maybe without
     // this line?").
     if !ov.launcher.as_ref().is_some_and(|l| l.back) { super::timeline::timeline_inserts::paint_corner(window, cx, tracks.len(), ov.auto_show, ov.video, ox, oy); }
     if let Some(l) = &ov.launcher {
         if l.back {
             // Back to Arrangement over the headers (Launcher.tsx), in amber like Live's.
-            let b = rect(ox + 6.0, oy + 4.0, HEADER_W - 12.0, RULER_H - 8.0);
+            let b = rect(ox + 6.0, oy + 4.0, header_w() - 12.0, RULER_H - 8.0);
             window.paint_quad(quad(b, Corners::all(px(theme::R2)), hex(theme::FILL_3_SOLID), Edges::default(), transparent_black(), BorderStyle::default()));
             window.paint_quad(quad(rect(ox + 13.0, oy + RULER_H / 2.0 - 3.0, 6.0, 6.0), Corners::all(theme::round(6.0)), hex(theme::WARNING), Edges::default(), transparent_black(), BorderStyle::default()));
             text(window, cx, "Back to Arrangement", ox + 25.0, oy + 7.0, T_XS, hex(theme::FG));
@@ -898,7 +898,7 @@ fn paint_song_tempo(window: &mut Window, cx: &mut App, t: &super::TempoOv, v: Vi
 /// The clip launcher between the headers and the lanes: scene heads in the ruler row, a strip per track and scene.
 #[allow(clippy::too_many_arguments)]
 fn paint_launcher(l: &LauncherOv, tracks: &[project::Track], rows: &crate::rows::Rows, v: View, ox: f32, oy: f32, ah: f32, first: usize, last: usize, window: &mut Window, cx: &mut App) {
-    let (lx, lw) = (ox + HEADER_W, v.launch_w);
+    let (lx, lw) = (ox + header_w(), v.launch_w);
     let ay = oy + v.top();
     window.paint_quad(fill(rect(lx, oy, lw, v.top() + ah), hex(theme::PAGE)));
     // Heads: a launch triangle and the name, two lines when it needs them.

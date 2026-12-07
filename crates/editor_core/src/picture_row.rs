@@ -28,14 +28,14 @@ pub enum Part { Cut, Chat, Name, Rate, Show, Lock, Offset, Sync, Pass, Pops }
 pub fn parts(cut_w: f32, line3: Option<Part>) -> Vec<(Part, f32, f32, f32, f32)> {
     let mut out = vec![
         (Part::Cut, hd::BODY_X + NAME_W, hd::NAME_DY.0 + hd::CHIP_DY, cut_w, hd::CHIP_H),
-        (Part::Chat, hd::CHAT.0, hd::CHAT.1, hd::CHAT.2, hd::CHAT.3),
-        (Part::Show, hd::MONO.0, hd::MONO.1, hd::MONO.2, hd::MONO.3),
-        (Part::Lock, hd::BYPASS.0, hd::BYPASS.1, hd::BYPASS.2, hd::BYPASS.3),
-        (Part::Name, hd::BODY_X, hd::VOL.1, hd::BODY_R - hd::BODY_X, hd::VOL.3),
-        (Part::Offset, hd::VOL.0, hd::VOL.1, hd::VOL.2, hd::VOL.3),
-        (Part::Sync, hd::PAN.0, hd::PAN.1, hd::PAN.2, hd::PAN.3),
+        (Part::Chat, hd::chat().0, hd::chat().1, hd::chat().2, hd::chat().3),
+        (Part::Show, hd::mono().0, hd::mono().1, hd::mono().2, hd::mono().3),
+        (Part::Lock, hd::bypass().0, hd::bypass().1, hd::bypass().2, hd::bypass().3),
+        (Part::Name, hd::BODY_X, hd::vol().1, hd::body_r() - hd::BODY_X, hd::vol().3),
+        (Part::Offset, hd::vol().0, hd::vol().1, hd::vol().2, hd::vol().3),
+        (Part::Sync, hd::pan().0, hd::pan().1, hd::pan().2, hd::pan().3),
     ];
-    if let Some(p) = line3 { out.push((p, hd::BODY_X, LINE3, hd::PAN.0 + hd::PAN.2 - hd::BODY_X, hd::VOL.3)); }
+    if let Some(p) = line3 { out.push((p, hd::BODY_X, LINE3, hd::pan().0 + hd::pan().2 - hd::BODY_X, hd::vol().3)); }
     out
 }
 
@@ -218,13 +218,13 @@ mod tests {
     fn presses_land_on_their_parts() {
         let at = |r: (f32, f32, f32, f32)| (r.0 + 2.0, r.1 + 2.0);
         let p = |xy: (f32, f32), l3| part_at(xy.0, xy.1, 30.0, l3);
-        assert_eq!(p(at(hd::MONO), Some(Part::Rate)), Some(Part::Show));
-        assert_eq!(p(at(hd::BYPASS), Some(Part::Rate)), Some(Part::Lock));
-        assert_eq!(p(at(hd::VOL), Some(Part::Rate)), Some(Part::Offset));
-        assert_eq!(p(at(hd::PAN), Some(Part::Rate)), Some(Part::Sync));
-        assert_eq!(p(at(hd::io_rect(0.0, hd::VOL.1)), Some(Part::Rate)), Some(Part::Name));
+        assert_eq!(p(at(hd::mono()), Some(Part::Rate)), Some(Part::Show));
+        assert_eq!(p(at(hd::bypass()), Some(Part::Rate)), Some(Part::Lock));
+        assert_eq!(p(at(hd::vol()), Some(Part::Rate)), Some(Part::Offset));
+        assert_eq!(p(at(hd::pan()), Some(Part::Rate)), Some(Part::Sync));
+        assert_eq!(p(at(hd::io_rect(0.0, hd::vol().1)), Some(Part::Rate)), Some(Part::Name));
         assert_eq!(p((hd::BODY_X + 2.0, LINE3 + 4.0), Some(Part::Pass)), Some(Part::Pass));
         assert_eq!(p((hd::BODY_X + 2.0, LINE3 + 4.0), None), None);
-        assert!(LINE3 + hd::VOL.3 <= H, "three lines fit a track's height");
+        assert!(LINE3 + hd::vol().3 <= H, "three lines fit a track's height");
     }
 }

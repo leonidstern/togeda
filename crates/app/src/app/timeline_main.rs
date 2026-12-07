@@ -32,7 +32,7 @@ impl Timeline {
         let Some(k) = self.ret_at(y) else { return false };
         let Some(doc) = self.doc.clone() else { return false };
         let id = self.data.project.returns[k].id.clone();
-        if x >= HEADER_W { return true; }
+        if x >= header_w() { return true; }
         let (top, h) = (self.ret_top(k), self.data.rows.ret_h());
         let hit = self.head_hit(&self.head_of(&id, cx), &id, x, y - top, h);
         use crate::header::Hit;
@@ -51,7 +51,7 @@ impl Timeline {
     pub(super) fn ret_words(&self, x: f32, y: f32, cx: &App) -> Option<String> {
         let k = self.ret_at(y)?;
         let t = &self.data.project.returns[k];
-        if x >= HEADER_W { return Some(format!("{}'s lane: a return holds no clips", t.name)); }
+        if x >= header_w() { return Some(format!("{}'s lane: a return holds no clips", t.name)); }
         let head = self.head_of(&t.id, cx);
         Some(match self.head_hit(&head, &t.id, x, y - self.ret_top(k), self.data.rows.ret_h()) {
             Some(hit) => crate::header::words(hit, &head, &t.name),
@@ -70,26 +70,26 @@ impl Timeline {
     /// resets it to 0 dB; the rest of its header selects Main (Track View shows its plug-ins). False on its lane.
     pub(super) fn main_down(&mut self, x: f32, y: f32, dbl: bool, alt: bool, cx: &mut Context<Self>) -> bool {
         let Some(doc) = self.doc.clone() else { return false };
-        if x < HEADER_W && self.main_inserts_down(x, y, dbl, cx) { return true; }
+        if x < header_w() && self.main_inserts_down(x, y, dbl, cx) { return true; }
         if let Some(on) = self.main_check_at(x, y) {
             self.mix.update(cx, |m, cx| if on { m.toggle_bypass(cx) } else { m.toggle_mono(cx) });
             return true;
         }
         let dy = y - (self.main_top() + self.view.top());
-        if x < HEADER_W && crate::header::on(crate::header::CUE_SWITCH, x, dy) {
-            let r = crate::header::CUE_SWITCH;
+        if x < header_w() && crate::header::on(crate::header::cue_switch(), x, dy) {
+            let r = crate::header::cue_switch();
             let cue = crate::kit::toggle::switch_cue_at(r.0, r.2, x);
             self.mix.update(cx, |m, cx| m.set_cue_mode(cue, cx));
             self.status(if cue { "Cue: S cues tracks on Cue Out (Audio menu), before their faders" } else { "Solo: S solos tracks again, for you only" });
             return true;
         }
-        if x >= crate::header::BODY_X && x < crate::header::BODY_R && dy >= crate::header::NAME_DY.0 + crate::header::NAME_DY.1 - 1.0 && dy < crate::header::NAME_DY.0 + crate::header::NAME_DY.1 + crate::inserts::MAIN_EXTRA {
+        if x >= crate::header::BODY_X && x < crate::header::body_r() && dy >= crate::header::NAME_DY.0 + crate::header::NAME_DY.1 - 1.0 && dy < crate::header::NAME_DY.0 + crate::header::NAME_DY.1 + crate::inserts::MAIN_EXTRA {
             // The loudness line: a click starts integrated loudness and the true peak again.
             if let Some(l) = self.live() { l.loud_reset(); self.status("Loudness measured again from now"); }
             return true;
         }
-        if x >= HEADER_W { return false; }
-        if !crate::header::on(crate::header::VOL, x, dy) {
+        if x >= header_w() { return false; }
+        if !crate::header::on(crate::header::vol(), x, dy) {
             // The rest of the header selects Main, so Track View shows its plug-ins (Live's Main track).
             if let Some(id) = self.main_node(cx) { doc.update(cx, |d, cx| d.select_track(Some(id), cx)); }
             return true;
@@ -103,25 +103,25 @@ impl Timeline {
     fn main_check_at(&self, x: f32, y: f32) -> Option<bool> {
         let dy = y - (self.main_top() + self.view.top());
         let inside = |r: (f32, f32, f32, f32)| x >= r.0 && x < r.0 + r.2 && dy >= r.1 && dy < r.1 + r.3;
-        if inside(crate::header::MONO) { Some(false) } else if inside(crate::header::BYPASS) { Some(true) } else { None }
+        if inside(crate::header::mono()) { Some(false) } else if inside(crate::header::bypass()) { Some(true) } else { None }
     }
     /// The info bar's words for the pointer on Main's row.
     pub(super) fn main_words(&self, x: f32, y: f32, song: &project::Song, cx: &App) -> String {
         let (ox, oy, _, _) = self.area.get();
         let env = lanes::Env { tl: &self.data.project, song, geo: self.geo(), header_w: self.view.lanes_x(), ruler_h: self.view.top(), origin: (ox, oy), main: self.main_span(), name_dy: self.name_dys() };
-        if x >= HEADER_W {
+        if x >= header_w() {
             if let Some(w) = self.lanes.read(cx).words(&env, x, y) { return w; }
         }
-        if let Some(w) = self.main_insert_words(x, y, cx).filter(|_| x < HEADER_W) {
+        if let Some(w) = self.main_insert_words(x, y, cx).filter(|_| x < header_w()) {
             w
-        } else if let Some(bypass) = self.main_check_at(x, y).filter(|_| x < HEADER_W) {
+        } else if let Some(bypass) = self.main_check_at(x, y).filter(|_| x < header_w()) {
             let m = self.mix.read(cx);
             (if bypass { crate::header::bypass_words(m.bypass) } else { crate::header::mono_words(m.mono) }).into()
-        } else if x < HEADER_W && crate::header::on(crate::header::CUE_SWITCH, x, y - (self.main_top() + self.view.top())) {
+        } else if x < header_w() && crate::header::on(crate::header::cue_switch(), x, y - (self.main_top() + self.view.top())) {
             crate::header::cue_switch_words(self.mix.read(cx).cue_mode).into()
-        } else if x < HEADER_W && crate::header::on(crate::header::VOL, x, y - (self.main_top() + self.view.top())) {
+        } else if x < header_w() && crate::header::on(crate::header::vol(), x, y - (self.main_top() + self.view.top())) {
             crate::header::words(crate::header::Hit::Vol, &crate::header::Head::default(), "Main")
-        } else if x < HEADER_W {
+        } else if x < header_w() {
             "Main: every track's sound goes out here · click to see its plug-ins in Track View".into()
         } else {
             "Main's lane: it holds no clips".into()

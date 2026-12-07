@@ -242,7 +242,7 @@ impl Shooter {
     /// drawn; work sent off the window's thread left out, as in `timed:`), 8 ms of clock between frames. Kinds:
     /// `scroll` (the wheel down, right, up, left over the point), `zoom` (Cmd+wheel in, then out), `drag@<clip>` (a
     /// clip carried across the window and back, let go at the end), `detail` (the Detail View's edge up and back),
-    /// `play` (the transport playing: the playhead moving, the page turning when it leaves, the meters moving; in
+    /// `browser` / `headers` (the browser's or the track headers' edge dragged 160 pt right and back), `play` (the transport playing: the playhead moving, the page turning when it leaves, the meters moving; in
     /// the Session View, launched clips' blinks too). Prints frame times at p50/p95/p99, frames over 8.3 ms (120 Hz)
     /// and 16.7 ms (60 Hz), and jumps: frames where a control changed size when the motion shouldn't size it, or moved
     /// other than the rest that moved (pushed; Leo's no-layout-jumps rule as a number, fluency rec 5). Visual fluency recs 1, 5, 6 (Leo 2026-12-07).
@@ -256,7 +256,7 @@ impl Shooter {
             None => (vw * 0.6, vh * 0.4),
         };
         // What the motion sizes on purpose: zoom the timeline's widths, the Detail View's edge the panels' heights.
-        let sizes_w = kind == "zoom";
+        let sizes_w = matches!(kind, "zoom" | "browser" | "headers");
         let sizes_h = kind == "detail";
         let held = MouseButton::Left;
         let mv = |p: (f32, f32), b: Option<MouseButton>| PlatformInput::MouseMove(MouseMoveEvent { position: point(px(p.0), px(p.1)), modifiers: Modifiers::default(), pressed_button: b });
@@ -277,6 +277,12 @@ impl Shooter {
             (s.bpm.max(1.0), s.tracks.iter().map(|x| x.id.clone()).chain([crate::mixer::MAIN_ID.to_string()]).collect())
         }))?;
         let (drag_from, detail_from) = (at, self.point("@Detail View edge").ok());
+        // The splitters (Leo 2026-12-07): the browser's or the track headers' edge dragged right and back.
+        let split_from = match kind {
+            "browser" => Some(self.point("@Browser edge").map_err(|_| anyhow::anyhow!("run:browser: no browser edge on screen"))?),
+            "headers" => Some(self.point("@Track headers edge").map_err(|_| anyhow::anyhow!("run:headers: no track headers edge on screen"))?),
+            _ => None,
+        };
         match kind {
             "drag" => { self.input(mv(drag_from, None))?; self.input(PlatformInput::MouseDown(MouseDownEvent { position: point(px(at.0), px(at.1)), modifiers: Modifiers::default(), button: held, click_count: 1, first_mouse: false }))?; }
             "detail" => {
@@ -284,8 +290,13 @@ impl Shooter {
                 self.input(mv(p, None))?;
                 self.input(PlatformInput::MouseDown(MouseDownEvent { position: point(px(p.0), px(p.1)), modifiers: Modifiers::default(), button: held, click_count: 1, first_mouse: false }))?;
             }
+            "browser" | "headers" => {
+                let p = split_from.unwrap_or_default();
+                self.input(mv(p, None))?;
+                self.input(PlatformInput::MouseDown(MouseDownEvent { position: point(px(p.0), px(p.1)), modifiers: Modifiers::default(), button: held, click_count: 1, first_mouse: false }))?;
+            }
             "scroll" | "zoom" | "play" => {}
-            _ => anyhow::bail!("run:{kind}: kinds are scroll, zoom, drag@<point>, detail, play"),
+            _ => anyhow::bail!("run:{kind}: kinds are scroll, zoom, drag@<point>, detail, browser, headers, play"),
         }
         self.frame()?;
         let mut was = self.sizes()?;
@@ -306,6 +317,7 @@ impl Shooter {
                 "zoom" => self.scroll_with(at.0, at.1, 0.0, if f < 0.5 { 2.0 } else { -2.0 }, Modifiers { platform: true, ..Default::default() })?,
                 "drag" => { let p = (drag_from.0 + 420.0 * tri, drag_from.1 + 140.0 * tri); self.input(mv(p, Some(held)))?; }
                 "detail" => { let p = detail_from.unwrap_or_default(); self.input(mv((p.0, p.1 - 200.0 * tri), Some(held)))?; }
+                "browser" | "headers" => { let p = split_from.unwrap_or_default(); self.input(mv((p.0 + 160.0 * tri, p.1), Some(held)))?; }
                 _ => {
                     // Playing with no engine: what the app's frame does with the transport the engine hands it.
                     beat += 1.0 / 120.0 * bpm / 60.0;
@@ -343,6 +355,7 @@ impl Shooter {
         match kind {
             "drag" => { let p = drag_from; self.input(PlatformInput::MouseUp(MouseUpEvent { position: point(px(p.0), px(p.1)), modifiers: Modifiers::default(), button: held, click_count: 1 }))?; }
             "detail" => { let p = detail_from.unwrap_or_default(); self.input(PlatformInput::MouseUp(MouseUpEvent { position: point(px(p.0), px(p.1)), modifiers: Modifiers::default(), button: held, click_count: 1 }))?; }
+            "browser" | "headers" => { let p = split_from.unwrap_or_default(); self.input(PlatformInput::MouseUp(MouseUpEvent { position: point(px(p.0), px(p.1)), modifiers: Modifiers::default(), button: held, click_count: 1 }))?; }
             "play" => self.with_timeline(|t, cx| { t.want_playing = false; t.mix.update(cx, |m, _| m.transport.playing = false); })?,
             _ => {}
         }

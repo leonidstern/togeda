@@ -3,7 +3,7 @@
 //! frames, the 2-pop line, the guide audio; Show, Lock, this person's offset and Sync), the filmstrip with the cut
 //! marks, and the timecode along the ruler's play strip. A click on the filmstrip shows that frame; a right-click on the
 //! row, or a click on the file's name, opens the track's menu. Geometry: `picture_row`; painting: `draw_picture.rs`.
-use super::{Timeline, HEADER_W, RULER_H};
+use super::{Timeline, header_w, RULER_H};
 use crate::commands;
 use crate::edit;
 use crate::filmstrip::Filmstrip;
@@ -243,7 +243,7 @@ impl Timeline {
 
     /// A press on the row: the header's parts, else the filmstrip (the playhead to that frame).
     pub(super) fn picture_down(&mut self, x: f32, y: f32, at: Point<Pixels>, window: &mut Window, cx: &mut Context<Self>) {
-        if x < HEADER_W {
+        if x < header_w() {
             let (cw, l3) = self.picture_parts(cx);
             match pr::part_at(x, y - RULER_H, cw, l3) {
                 Some(Part::Cut) => self.pop_menu(true, at, window, cx),
@@ -279,7 +279,7 @@ impl Timeline {
 
     /// The words for the info bar over the row.
     pub(super) fn picture_words(&self, x: f32, y: f32, cx: &App) -> String {
-        if x < HEADER_W {
+        if x < header_w() {
             let (cw, l3) = self.picture_parts(cx);
             return match pr::part_at(x, y - RULER_H, cw, l3) {
                 Some(Part::Cut) => "The cut playing. Earlier cuts stay here with their cut marks.".into(),

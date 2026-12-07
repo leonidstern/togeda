@@ -10,7 +10,7 @@ use std::collections::HashMap;
 /// Left edge and width of the lines (the header's body), the first line's top under the name line, a line's height
 /// and the gap between lines: 18 + 2, level with the boxes on the right (Leo 2026-10-28).
 pub const X: f32 = crate::header::BODY_X;
-pub const W: f32 = crate::header::BODY_R - crate::header::BODY_X;
+pub fn w() -> f32 { crate::header::body_r() - crate::header::BODY_X }
 pub const Y0: f32 = 24.0;
 pub const H: f32 = 18.0;
 pub const GAP: f32 = 2.0;
@@ -260,7 +260,7 @@ pub fn counts(song: &Song) -> HashMap<String, usize> {
 /// A line's rectangle (x, y, w, h) in a header whose top-left is (x, y) and whose first line is `y0` down.
 /// `indent` is a group member's (12 px a group it sits in): its lines move right and narrow, as the web's body does.
 pub fn rect(x: f32, y: f32, y0: f32, lines: &[Line], i: usize, indent: f32) -> (f32, f32, f32, f32) {
-    (x + X + indent, y + y0 + top(lines, i), W - indent, lines.get(i).map_or(H, line_h))
+    (x + X + indent, y + y0 + top(lines, i), w() - indent, lines.get(i).map_or(H, line_h))
 }
 /// Rows the lines take (a wrapped name two).
 pub fn rows(lines: &[Line]) -> usize { lines.iter().map(|l| l.rows.max(1) as usize).sum() }
@@ -288,7 +288,7 @@ pub fn place_across_all(px: f32, xs: &[(f32, f32)], shown: usize, total: usize) 
 /// What a press at (px, py), relative to the header's top-left, lands on: the line, and whether it was the square.
 pub fn hit(px: f32, py: f32, y0: f32, lines: &[Line], indent: f32) -> Option<(usize, bool)> {
     let px = px - indent;
-    if px < X || px >= X + W - indent || py < y0 { return None; }
+    if px < X || px >= X + w() - indent || py < y0 { return None; }
     let i = (0..lines.len()).find(|i| { let t = top(lines, *i); py - y0 >= t && py - y0 < t + line_h(&lines[*i]) })?;
     Some((i, px - X < NAME_X - 2.0))
 }
@@ -383,7 +383,7 @@ mod tests {
         assert_eq!(add_at(v.0 + 3.0, y, h, true), None, "the track count, once there is a picture");
         assert_eq!(add_at(ADD_X + ADD[0].2 + 1.0, y, h, false), None); // the gap
         assert_eq!(add_at(ADD_X + 3.0, 2.0, h, false), None);
-        assert!(a.0 + a.2 <= crate::header::W, "all four fit in the corner");
+        assert!(a.0 + a.2 <= crate::header::w(), "all four fit in the corner");
     }
     #[test]
     fn mains_row_is_as_tall_as_a_track_with_one_line() {
@@ -483,7 +483,7 @@ mod tests {
         assert_eq!(hit(X - 1.0, Y0 + 2.0, Y0, &two, 0.0), None);
         assert_eq!(hit(X + 3.0, Y0 + 2.0, Y0, &two, 12.0), None, "a member's lines start 12 px further in");
         assert_eq!(hit(X + 15.0, Y0 + 2.0, Y0, &two, 12.0), Some((0, true)));
-        assert_eq!(rect(0.0, 0.0, Y0, &two, 0, 12.0).2, W - 12.0);
+        assert_eq!(rect(0.0, 0.0, Y0, &two, 0, 12.0).2, w() - 12.0);
     }
     #[test]
     fn a_two_row_line_takes_both_rows() {
@@ -548,11 +548,11 @@ mod insert_box_tests {
     #[test]
     fn a_plug_in_row_is_the_same_box_short_or_tall() {
         let name_w = 62.0; // "Omnisphere" at 10 pt, about
-        let short = insert_w(name_w, 0.0, W);
-        let tall = insert_w(name_w, 0.0, W);
+        let short = insert_w(name_w, 0.0, w());
+        let tall = insert_w(name_w, 0.0, w());
         assert_eq!(short, tall);
-        assert!(short < W, "a short name doesn't fill the header");
-        assert_eq!(insert_w(500.0, 0.0, W), W, "a long one stops at the edge");
-        assert!(insert_w(name_w, 20.0, W) > short, "a tag widens it");
+        assert!(short < w(), "a short name doesn't fill the header");
+        assert_eq!(insert_w(500.0, 0.0, w()), w(), "a long one stops at the edge");
+        assert!(insert_w(name_w, 20.0, w()) > short, "a tag widens it");
     }
 }
