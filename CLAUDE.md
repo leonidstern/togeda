@@ -455,7 +455,9 @@ follow, add one line here in the same PR.
   foot; Racks and a collection's Presets closed until clicked, no makers' folders or filter chips; rows of their own
   height (`gpui::list`); the preview bar in My Library, inside a plug-in and on any list with sounds, kept for the whole list, and a plug-in
   list's two-line details foot always there, empty until a plug-in is picked (Leo 2026-12-07, "make browser not jump
-  while surfing": stepping never resizes the list). Every word in the browser is
+  while surfing": stepping never resizes the list). The preview bar's line is Live's preview waveform (Leo 2026-12-07):
+  the file's peaks once heard (`nativePreview` answers `peaks`), a click jumps playback there (`nativePreviewSeek`),
+  a drag scrubs, a click before it plays starts it from there (`at`). Every word in the browser is
   11 px (Live's size): `kit::ListRow::compact()` rows 18 px, 11 px words, fill-3 selected (Medium), the 2 px color bar
   kept; the search stays 28 pt and the source icons 16 px in 28 pt (Leo 2026-12-03, "icons weird and too small", "this
   also too small" on the search).

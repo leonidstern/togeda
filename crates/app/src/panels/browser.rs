@@ -388,6 +388,10 @@ pub struct BrowserPanel {
     /// The preview that plays, and Preview on Click.
     playing: Option<editor_core::browse::Playing>,
     preview_on: bool,
+    /// Waveforms of sounds heard, by row key, for the preview bar's line (Live's preview waveform); the last few.
+    peaks: Vec<(String, std::rc::Rc<Vec<u8>>)>,
+    /// The preview bar's line is held: a drag moves playback along it (Live's preview scrub).
+    seeking: bool,
     /// Signed in to the account (Projects' Sign Out), once the app has said.
     signed_in: bool,
     /// The plug-in filters (Kind, Vendor, Category, Format).
@@ -430,7 +434,7 @@ impl BrowserPanel {
             }),
         ];
         BrowserPanel { doc, lib, search, query: String::new(), section: Section::Plugins, selected: None, coll: None, colls: editor_core::collections::Collections::load(), picked: vec![], renaming: None, menu: None, sec_over: None,
-            live: None, playing: None, preview_on: editor_core::browse::preview_on(), signed_in: false, filters: Filters::default(), inside: None,
+            live: None, playing: None, preview_on: editor_core::browse::preview_on(), peaks: vec![], seeking: false, signed_in: false, filters: Filters::default(), inside: None,
             lib_lists: Default::default(), files: Default::default(), vendor: Default::default(), builtins: Default::default(), flipped: Default::default(),
             list: gpui::ListState::new(0, gpui::ListAlignment::Top, theme::sp(50.)), list_keys: vec![], list_words: vec![], _subs: subs }
     }
@@ -518,12 +522,43 @@ impl BrowserPanel {
     /// Plays a row to this person only (a second click on the one playing stops it), on the next beat while the
     /// project plays. A library file is fetched and kept by the app first.
     pub fn preview(&mut self, it: &Item, cx: &mut Context<Self>) {
-        use editor_core::browse::{Playing, Sound};
         if self.playing.as_ref().is_some_and(|p| p.key == it.key) { return self.stop_preview(cx); }
+        self.preview_from(it, 0.0, cx);
+    }
+    /// A press or drag on the preview bar's line at `at` (0..1): what plays jumps there; else the picked file plays
+    /// from there (Live's preview waveform). A drag only moves what plays.
+    fn seek_to(&mut self, at: f64, target: Option<&Item>, start: bool, cx: &mut Context<Self>) {
+        if let Some(p) = self.playing.as_mut().filter(|p| p.secs > 0.0) {
+            p.seek(at, super::now_ms());
+            if let Some(l) = self.live.as_ref().and_then(|l| l(cx)) { l.preview_seek(at); }
+            cx.notify();
+        } else if start && self.playing.is_none() && let Some(t) = target {
+            self.preview_from(t, at, cx);
+        }
+    }
+    /// A preview playing `at` (0..1) through a made-up minute-long mix with a waveform, for shots (no engine there).
+    pub fn shot_preview(&mut self, title: &str, at: f64, cx: &mut Context<Self>) {
+        let peaks: Vec<u8> = (0..400).map(|i| { let x = i as f64; (60.0 + 120.0 * (x / 23.0).sin().abs() * (0.6 + 0.4 * (x / 7.0).cos().abs()) + if i % 25 < 2 { 60.0 } else { 0.0 }).min(255.0) as u8 }).collect();
+        self.keep_peaks("shots:preview", peaks);
+        self.playing = Some(editor_core::browse::Playing { key: "shots:preview".into(), title: title.into(), at_ms: super::now_ms(), delay_s: 0.0, secs: 60.0, from_s: at.clamp(0.0, 1.0) * 60.0 });
+        cx.notify();
+    }
+    /// 0..1 through what plays (shots' `expect:`).
+    pub fn preview_progress(&self) -> Option<f64> { self.playing.as_ref().map(|p| p.progress(super::now_ms())) }
+    /// The waveform kept for row `key`, if it was heard.
+    fn peaks_of(&self, key: &str) -> Option<std::rc::Rc<Vec<u8>>> { self.peaks.iter().find(|(k, _)| k == key).map(|(_, p)| p.clone()) }
+    fn keep_peaks(&mut self, key: &str, peaks: Vec<u8>) {
+        if peaks.is_empty() { return; }
+        self.peaks.retain(|(k, _)| k != key);
+        self.peaks.push((key.to_string(), std::rc::Rc::new(peaks)));
+        if self.peaks.len() > 32 { self.peaks.remove(0); }
+    }
+    fn preview_from(&mut self, it: &Item, at: f64, cx: &mut Context<Self>) {
+        use editor_core::browse::{Playing, Sound};
         let Some(mut sound) = Self::sound_of(&it.what) else { return };
         let Some(live) = self.live.as_ref().and_then(|l| l(cx)) else { return self.say(&super::audio::needs_engine("Preview"), cx) };
         let (key, title, lib_file) = (it.key.clone(), it.title.clone(), if let What::LibFile(f) = &it.what { Some(f.clone()) } else { None });
-        self.playing = Some(Playing { key: key.clone(), title: title.clone(), at_ms: super::now_ms(), delay_s: 0.0, secs: 0.0 });
+        self.playing = Some(Playing { key: key.clone(), title: title.clone(), at_ms: super::now_ms(), delay_s: 0.0, secs: 0.0, from_s: 0.0 });
         cx.notify();
         cx.spawn(async move |this, cx| {
             // A library file the app doesn't have yet: downloaded and kept by the app (as the web's adopt), then played.
@@ -550,12 +585,14 @@ impl BrowserPanel {
                 }
                 sound = Sound::Hash(f.hash.clone());
             }
-            let got = live.clone().preview(sound).await;
+            let got = live.clone().preview(sound, at).await;
             let _ = this.update(cx, |this, cx| {
                 if !this.playing.as_ref().is_some_and(|p| p.key == key) { return; } // another one or Stop since
                 match got {
-                    Ok((secs, delay_s)) => {
-                        this.playing = Some(Playing { key, title, at_ms: super::now_ms(), delay_s, secs });
+                    Ok(heard) => {
+                        this.keep_peaks(&key, heard.peaks);
+                        let (secs, delay_s) = (heard.secs, heard.delay_s);
+                        this.playing = Some(Playing { key, title, at_ms: super::now_ms(), delay_s, secs, from_s: at.clamp(0.0, 1.0) * secs });
                         this.tick(cx);
                     }
                     Err(e) => { this.playing = None; this.say(&app_words(&e.to_string(), "The Togeda app can't play that file."), cx); }
@@ -1529,6 +1566,7 @@ impl BrowserPanel {
         let has_target = target.is_some();
         let on = self.preview_on;
         let (v1, v2) = (cx.entity().downgrade(), cx.entity().downgrade());
+        let line_el = self.preview_line(progress, target.clone(), cx);
         let square = |id: &'static str, name: &'static str| div().id(id).role(gpui::Role::Button).aria_label(name).size(px(theme::H_CTL)).flex_none().flex().items_center().justify_center().rounded(px(theme::R2));
         // Preview on Click: the headphones, lit blue while on (web PreviewBar).
         let phones = crate::info::tip(square("preview-on-click", "Preview on Click"), if on { "Preview on click is on" } else { "Preview on click is off" })
@@ -1567,8 +1605,55 @@ impl BrowserPanel {
             .child(play)
             .child(div().flex_1().min_w_0().flex().flex_col().gap(theme::sp(1.))
                 .child(div().text_size(px(theme::T_MICRO)).text_color(theme::c(if playing || has_target { theme::FG } else { theme::FG_2 })).child(line))
-                .child(div().h(theme::sp(0.5)).w_full().rounded(px(theme::R1)).bg(theme::c(theme::FILL_2))
-                    .child(div().h_full().w(gpui::relative(progress)).bg(theme::c(theme::FG)))))
+                .child(line_el))
+            .into_any_element()
+    }
+
+    /// The preview bar's line: the sound's waveform once it was heard (Live's preview), else a thin line, played part
+    /// bright. A press jumps playback there (or plays the picked file from there) and a drag scrubs, as in Live.
+    fn preview_line(&self, progress: f32, target: Option<Item>, cx: &mut Context<Self>) -> gpui::AnyElement {
+        use gpui::{Bounds, fill, point, size};
+        let key = self.playing.as_ref().map(|p| p.key.clone()).or_else(|| target.as_ref().map(|t| t.key.clone()));
+        let peaks = key.as_deref().and_then(|k| self.peaks_of(k));
+        let can = self.playing.as_ref().is_some_and(|p| p.secs > 0.0) || (self.playing.is_none() && target.is_some());
+        let area: std::rc::Rc<std::cell::Cell<Option<Bounds<gpui::Pixels>>>> = Default::default();
+        let (a1, a2) = (area.clone(), area.clone());
+        let (v1, v2, v3) = (cx.entity().downgrade(), cx.entity().downgrade(), cx.entity().downgrade());
+        let held = self.seeking;
+        let paint = gpui::canvas(move |b, _, _| a1.set(Some(b)), move |b, _, window, _| {
+            let (x0, y0, w, h) = (f32::from(b.origin.x), f32::from(b.origin.y), f32::from(b.size.width), f32::from(b.size.height));
+            let cols = w.floor().max(0.0) as usize;
+            let played = (progress * w).round();
+            let mid = y0 + h / 2.0;
+            let ink = |x: f32| theme::c(if x < played { theme::FG } else { theme::FG_3 });
+            let px1 = 1.0; // ds-ok: one pixel column a slice
+            match peaks.as_ref().map(|p| editor_core::browse::wave_columns(p, cols)) {
+                Some(cs) if !cs.is_empty() => for (i, v) in cs.iter().enumerate() {
+                    // Mirrored around the middle, at least a hairline so silence still shows the line.
+                    let half = (v * h / 2.0).max(0.5);
+                    window.paint_quad(fill(Bounds::new(point(px(x0 + i as f32), px(mid - half)), size(px(px1), px(2.0 * half))), ink(i as f32))); // ds-ok: one column a waveform slice
+                },
+                _ => {
+                    window.paint_quad(fill(Bounds::new(point(px(x0), px(mid - 0.5)), size(px(w), px(px1))), theme::c(theme::FG_3)));
+                    window.paint_quad(fill(Bounds::new(point(px(x0), px(mid - 0.5)), size(px(played), px(px1))), theme::c(theme::FG)));
+                }
+            }
+            // Where it plays: a hairline across the whole height while something plays.
+            if progress > 0.0 { window.paint_quad(fill(Bounds::new(point(px(x0 + played.min(w - px1)), px(y0)), size(px(px1), px(h))), theme::c(theme::FG))); }
+        }).size_full();
+        let at = move |x: f32| area.get().map_or(0.0, |b| editor_core::browse::line_fraction(x, f32::from(b.origin.x), f32::from(b.size.width)));
+        let at2 = std::rc::Rc::new(move |x: f32| a2.get().map_or(0.0, |b| editor_core::browse::line_fraction(x, f32::from(b.origin.x), f32::from(b.size.width))));
+        let t1 = target.clone();
+        crate::info::tip(div().id("preview-line").relative().h(theme::sp(5.)).w_full().child(paint), "Preview position: click or drag to play from there")
+            .when(can, |d| d.on_mouse_down(gpui::MouseButton::Left, move |ev, _, cx| {
+                let f = at(f32::from(ev.position.x));
+                v1.update(cx, |this, cx| { this.seeking = true; this.seek_to(f, t1.as_ref(), true, cx); }).ok();
+                cx.stop_propagation();
+            }))
+            .when(held, |d| d.child(crate::kit::value::follow(
+                move |x, _, _, _, cx| { let f = at2(x); v2.update(cx, |this, cx| this.seek_to(f, None, false, cx)).ok(); },
+                move |_, cx| { v3.update(cx, |this, cx| { this.seeking = false; cx.notify(); }).ok(); },
+            )))
             .into_any_element()
     }
 }

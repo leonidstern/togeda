@@ -1657,16 +1657,26 @@ void NativeEngine::render(float* l, float* r, int frames, uint64_t host) DAW_NON
         r[i] += v;
     }
     // The browser's preview, after everything Main measures.
+    // A jump is read before the preview it belongs to, so a jump asked after a new preview finds that one.
+    const int64_t seek = previewSeek_.exchange(-1, std::memory_order_acquire);
     if (const Preview* want = previewWant_.load(std::memory_order_acquire); want != previewCur_) {
         previewCur_ = want;
-        previewAt_ = want ? -want->delay : 0;
+        previewAt_ = want ? want->from : 0;
+        previewWait_ = want ? want->delay : 0;
+    }
+    if (seek >= 0 && previewCur_) {
+        previewAt_ = seek;
+        previewWait_ = 0;
     }
     if (const Preview* p = previewCur_) {
         const int64_t n = int64_t(p->l.size());
         // Preview to Cue: on the cue pair only (while the output plays one), else Main as before.
         const bool toCue = cueLive && previewCue_.load(std::memory_order_relaxed) != 0;
-        for (int i = 0; i < frames && previewAt_ < n; ++i, ++previewAt_) {
-            if (previewAt_ < 0) continue;
+        for (int i = 0; i < frames && previewAt_ < n; ++i) {
+            if (previewWait_ > 0) {
+                --previewWait_;
+                continue;
+            }
             const float pl = kPreviewGain * p->l[std::size_t(previewAt_)], pr = kPreviewGain * p->r[std::size_t(previewAt_)];
             if (!toCue) {
                 l[i] += pl;
@@ -1675,8 +1685,9 @@ void NativeEngine::render(float* l, float* r, int frames, uint64_t host) DAW_NON
                 cueOutL_[i] += pl;
                 cueOutR_[i] += pr;
             }
+            ++previewAt_;
         }
-        previewAtOut_.store(previewAt_, std::memory_order_relaxed);
+        previewAtOut_.store(previewWait_ > 0 ? -previewWait_ : previewAt_, std::memory_order_relaxed);
         previewAck_.store(p->gen, std::memory_order_release);
     }
 }
@@ -1704,6 +1715,27 @@ void NativeEngine::preview(std::shared_ptr<Preview> p) {
     previewWant_.store(p.get(), std::memory_order_release);
     const uint64_t ack = previewAck_.load(std::memory_order_acquire);
     std::erase_if(previewKeep_, [&](const std::shared_ptr<Preview>& k) { return k->gen < ack; });
+}
+
+void NativeEngine::previewSeek(double fraction) {
+    if (previewKeep_.empty()) return;
+    const auto& p = previewKeep_.back();  // the newest: what plays, or an empty one after a stop
+    if (p->l.empty() || !std::isfinite(fraction)) return;
+    const int64_t n = int64_t(p->l.size());
+    previewSeek_.store(std::clamp(int64_t(std::llround(std::clamp(fraction, 0.0, 1.0) * double(n))), int64_t(0), n - 1), std::memory_order_release);
+}
+
+std::vector<int> NativeEngine::previewPeaks(const Preview& p, int n) {
+    std::vector<int> out(std::size_t(std::max(0, n)), 0);
+    const std::size_t frames = p.l.size();
+    if (frames == 0 || n <= 0) return out;
+    for (int k = 0; k < n; ++k) {
+        const std::size_t a = frames * std::size_t(k) / std::size_t(n), b = std::max(a + 1, frames * std::size_t(k + 1) / std::size_t(n));
+        float m = 0.0f;
+        for (std::size_t i = a; i < b && i < frames; ++i) m = std::max({m, std::fabs(p.l[i]), std::fabs(p.r[i])});
+        out[std::size_t(k)] = int(std::lround(std::clamp(m, 0.0f, 1.0f) * 255.0f));
+    }
+    return out;
 }
 
 std::shared_ptr<NativeEngine::Preview> NativeEngine::decodePreview(const fs::path& file, int rate, std::string& error) {

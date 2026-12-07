@@ -874,7 +874,8 @@ pub enum ClientMsg {
     /// A file in Places, one chunk (4 MB) from byte `offset`; answers `file {offset, size, data (base64)}`.
     Read { req: i64, place: String, path: String, offset: f64 },
     /// The browser's preview, heard only here (NativeEngine::preview): a file by `hash` (the project's, or one the
-    /// app keeps), or a file in Places, from `delay` frames on (48 kHz). Answers `nativePreview {frames, rate}`.
+    /// app keeps), or a file in Places, from `delay` frames on (48 kHz), from `at` (0..1) of the file. Answers
+    /// `nativePreview {frames, rate, peaks}` (peaks: the bar's waveform, 0..255 each).
     NativePreview {
         req: i64,
         #[serde(skip_serializing_if = "Option::is_none")]
@@ -884,8 +885,12 @@ pub enum ClientMsg {
         #[serde(skip_serializing_if = "Option::is_none")]
         path: Option<String>,
         delay: f64,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        at: Option<f64>,
     },
     NativePreviewStop,
+    /// The preview playing jumps to `at` (0..1) of its file (a click or drag on the preview bar's line).
+    NativePreviewSeek { at: f64 },
 
     // ---- exports the app makes (Bridge.cpp handleExport) ----
     /// The whole body as the editor builds it (editor_core export.rs `run_body`), with `req`: answered by
@@ -985,8 +990,9 @@ mod hw_tests {
         assert_eq!(ClientMsg::RemovePlace { place: "p1".into() }.to_text(), r#"{"t":"removePlace","place":"p1"}"#);
         assert_eq!(ClientMsg::List { req: 1, place: "p1".into(), path: "Kicks".into() }.to_text(), r#"{"t":"list","req":1,"place":"p1","path":"Kicks"}"#);
         assert_eq!(ClientMsg::Read { req: 2, place: "p1".into(), path: "a.wav".into(), offset: 0.0 }.to_text(), r#"{"t":"read","req":2,"place":"p1","path":"a.wav","offset":0.0}"#);
-        assert_eq!(ClientMsg::NativePreview { req: 3, hash: Some("ab".into()), place: None, path: None, delay: 0.0 }.to_text(), r#"{"t":"nativePreview","req":3,"hash":"ab","delay":0.0}"#);
+        assert_eq!(ClientMsg::NativePreview { req: 3, hash: Some("ab".into()), place: None, path: None, delay: 0.0, at: None }.to_text(), r#"{"t":"nativePreview","req":3,"hash":"ab","delay":0.0}"#);
         assert_eq!(ClientMsg::NativePreviewStop.to_text(), r#"{"t":"nativePreviewStop"}"#);
+        assert_eq!(ClientMsg::NativePreviewSeek { at: 0.5 }.to_text(), r#"{"t":"nativePreviewSeek","at":0.5}"#);
         let m = ServerMsg::parse(r#"{"t":"settings","formats":["AU","VST3"],"hidden":["VST3"],"inFront":true}"#).unwrap();
         assert_eq!(m, ServerMsg::Settings { formats: vec!["AU".into(), "VST3".into()], hidden: vec!["VST3".into()], in_front: true });
         assert_eq!(ClientMsg::MidiOn.to_text(), r#"{"t":"midiOn"}"#);
