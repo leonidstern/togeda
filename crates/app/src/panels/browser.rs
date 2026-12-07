@@ -287,13 +287,15 @@ pub fn items(section: Section, song: &Song, open_name: &str, lib: &Library, now:
     }
 }
 
-/// The collections' colors, as the Save sheet shows them.
 /// The sidebar's width (Live 12's browser sidebar, names only); the results take the rest of `theme::W_BROWSER`, so
 /// the timeline keeps its room.
 pub const W_SIDEBAR: f32 = 104.0;
 /// How many 11 px characters a plug-in line holds beside the filter column, name and maker together.
 const LINE_CHARS: usize = 20;
-pub(crate) const COLLECTION_COLORS: [u32; 5] = [theme::DANGER.rgb, theme::TRACK[0], theme::WARNING.rgb, theme::LEVEL.rgb, theme::ACCENT.rgb];
+/// The collections' colors (red, orange, yellow, green, blue), here, in the Add Plug-in list and the Save sheet: track
+/// colors (clay, sand, mustard, sage, steel blue), so they match the clips in the theme in use (Leo 2026-12-07, "match
+/// these to track colors"). An empty one is drawn at full color too; its words say it is empty.
+pub(crate) const COLLECTION_COLORS: [u32; 5] = [theme::TRACK[1], theme::TRACK[0], theme::TRACK[2], theme::TRACK[4], theme::TRACK[6]];
 
 /// The number beside a section (web Browser.tsx sectionCount): Plug-ins once the app has listed them, the others
 /// only when there are some.
@@ -1349,7 +1351,7 @@ impl Render for BrowserPanel {
                 let me = cx.entity().downgrade();
                 let press: std::rc::Rc<dyn Fn(&mut Window, &mut App)> = std::rc::Rc::new(move |_, cx| { me.update(cx, |b, cx| b.show_collection(i, cx)).ok(); });
                 let el = source(id, on, words).aria_label(name.clone()).size(px(theme::H_CTL_SM))
-                    .child(div().size(theme::sp(2.5)).rounded(px(theme::R1)).bg(theme::c(COLLECTION_COLORS[i])).when(n == 0 && !on, |d| d.opacity(theme::O_DIM)))
+                    .child(div().size(theme::sp(2.5)).rounded(px(theme::R1)).bg(theme::c(COLLECTION_COLORS[i])))
                     .on_mouse_down(gpui::MouseButton::Right, cx.listener(move |this, ev: &gpui::MouseDownEvent, window, cx| this.side_menu(MenuOn::Collection(i), ev.position, window, cx)))
                     .on_click(cx.listener(move |this, ev: &gpui::ClickEvent, window, cx| {
                         // A double-click renames it, as the guide says.
