@@ -290,6 +290,7 @@ impl DevicePanel {
                 }
                 let was = keep.was.clone();
                 let (info, params) = change.map(|c| (c.info, c.params)).unwrap_or((serde_json::Value::Null, BTreeMap::new()));
+                live.chains.lock().unwrap().plugin_holds(&track, &key, &params);
                 let (tid, kid, plugin, reference) = (track.clone(), key.clone(), s.plugin.clone(), keep.reference.clone());
                 doc.update(cx, |d, cx| d.write(&keep.step, cx, move |e| {
                     e.set_surfed(&tid, &kid, reference.as_ref(), match &was { Some(w) => project::edit::Was::Set(w), None => project::edit::Was::Keep });
