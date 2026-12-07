@@ -65,6 +65,13 @@ fn state_id(s: &FxSlot, states: &BTreeMap<String, Vec<u8>>) -> Option<String> {
         None => Some(s.state.as_deref().map(id_of_b64).unwrap_or_default()),
     }
 }
+/// Adds the settings in `from` that `have` lacks (by hash); true when any came. Nothing is copied when none are new.
+pub fn add_missing_states(have: &mut std::sync::Arc<BTreeMap<String, Vec<u8>>>, from: &BTreeMap<String, Vec<u8>>) -> bool {
+    if from.keys().all(|h| have.contains_key(h)) { return false; }
+    let m = std::sync::Arc::make_mut(have);
+    for (h, b) in from { if !m.contains_key(h) { m.insert(h.clone(), b.clone()); } }
+    true
+}
 /// The id of settings as the app reports them (base64).
 fn id_of_b64(b64: &str) -> String {
     if b64.trim().is_empty() { return String::new(); }
@@ -645,6 +652,26 @@ mod tests {
         set_state(&mut s, &a);
         let m = plan_with(&mut c, &s, &st);
         assert!(matches!(&m[..], [ClientMsg::SetState { data, .. }] if data == "b25l"), "{m:?}");
+    }
+
+    #[test]
+    fn an_agents_patch_brought_in_reaches_the_playing_plug_in_once_its_settings_are_kept() {
+        // The session's settings as the project opened; the agent's patch comes in with settings it never had.
+        let mut s = song();
+        let (a, opened) = hashed(b"default multi");
+        set_state(&mut s, &a);
+        let mut session = std::sync::Arc::new(opened.clone());
+        let mut c = Chains::default();
+        plan_with(&mut c, &s, &session);
+        let (b, file) = hashed(b"EL | Kick Me");
+        let mut project = opened.clone();
+        project.extend(file);
+        set_state(&mut s, &b);
+        assert!(plan_with(&mut c, &s, &session).is_empty(), "settings it doesn't hold can't be sent: the plug-in keeps playing the old ones");
+        assert!(add_missing_states(&mut session, &project));
+        let m = plan_with(&mut c, &s, &session);
+        assert!(matches!(&m[..], [ClientMsg::SetState { data, .. }] if data == "RUwgfCBLaWNrIE1l"), "{m:?}");
+        assert!(!add_missing_states(&mut session, &project), "nothing new: nothing copied");
     }
 
     #[test]
