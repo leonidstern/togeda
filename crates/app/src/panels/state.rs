@@ -50,9 +50,8 @@ pub enum DocEvent {
     Version { clip: String, k: usize, edit: bool },
     /// Update Kit on a kit card: the timeline prints the kit's source tracks again through the app.
     UpdateKit(String),
-    /// A header's "+" under its inserts (or Swap… in an insert's menu): the device chain's plug-in picker opens on the
-    /// selected track, to add at the end or to swap that slot (`swap`), as a pop-up under that line (`at`, in the
-    /// window, as Inserts.tsx's Popover), or in Track View when there is no line to open it at.
+    /// A header's "+" under its inserts (or Swap… in an insert's menu): the browser shows its Plug-ins for the selected
+    /// track, to add at the end or to swap that slot (`swap`); `at` is where the press was (no pop-up opens there).
     PickPlugin { swap: Option<String>, at: Option<(f32, f32)> },
     /// A plug-in from the browser dropped on a track header: the selected track gets it at `index` of its chain, with
     /// `sound` loaded once it plays when it came from inside a plug-in's row (Library, Its Presets).

@@ -1193,6 +1193,11 @@ impl DevicePanel {
                 cx.notify();
             }))
             .child(el)
+            // Swap… waiting for the browser: the plug-in a pick replaces is outlined, as the header's insert is (a slim
+            // card has no Swap button to light).
+            .when(self.pick.as_ref().is_some_and(|p| matches!(p, Pick::Swap(u) if u == unit)), |d| {
+                d.child(div().absolute().inset_0().border_1().border_color(theme::c(theme::ACCENT)))
+            })
             .into_any_element()
     }
 

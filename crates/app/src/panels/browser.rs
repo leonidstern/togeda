@@ -468,9 +468,10 @@ impl BrowserPanel {
     fn placing_strip(&self, cx: &mut Context<Self>) -> Option<gpui::AnyElement> {
         let words = self.placing.clone()?;
         Some(div().id("placing").role(gpui::Role::Status).aria_label(gpui::SharedString::from(words.clone()))
-            .flex().flex_none().items_center().gap(theme::sp(2.)).mx(theme::sp(2.)).mt(theme::sp(2.)).pl(theme::sp(2.)).pr(theme::sp(1.)).min_h(px(theme::H_CTL))
+            .flex().flex_none().items_center().gap(theme::sp(2.)).mx(theme::sp(2.)).mt(theme::sp(2.)).pl(theme::sp(2.)).pr(theme::sp(1.)).py(theme::sp(1.)).min_h(px(theme::H_CTL))
             .rounded(px(theme::R2)).bg(theme::c(theme::ACCENT_WASH))
-            .child(div().flex_1().min_w_0().whitespace_nowrap().overflow_hidden().text_ellipsis().text_color(theme::c(theme::FG)).child(words))
+            // The whole place, on two lines when the browser is narrow: a cut name could be either of two inserts.
+            .child(div().flex_1().min_w_0().text_color(theme::c(theme::FG)).child(words))
             .child(Push::new("placing-cancel", "Cancel").small().on_click(cx.listener(|_, _, _, cx| cx.emit(BrowserEvent::CancelPick))))
             .into_any_element())
     }
