@@ -284,13 +284,29 @@ pub fn synthetic(tracks: usize, clips_per_track: usize) -> Project {
 #[derive(Debug, Clone)]
 pub struct Peaks {
     pub rate: u32, pub channels: u32, pub frames: u64,
-    /// Coarse to fine: (source frames per peak, data). Data is `count * channels` pairs of
+    /// (source frames per peak, data), in the file's order: peaks-v1 writes them fine to coarse (64, 512, 4096,
+    /// 32768; native/include/daw/media.h), the guide's and lab's made-up peaks coarse to fine. Read them through
+    /// `finest` and `level_for`, which go by size, never by place. Data is `count * channels` pairs of
     /// (min, max) as sample * 127, channel-interleaved per peak.
     pub levels: Vec<PeakLevel>,
 }
 #[derive(Debug, Clone)]
 pub struct PeakLevel { pub frames_per_peak: u32, pub count: u32, pub data: Vec<(i8, i8)> }
 impl Peaks {
+    /// The finest level (fewest frames a peak), whichever order the levels came in. The timeline drew a file's own
+    /// samples once a pixel covered under half of `levels.last()`, which in a real peaks-v1 file is the coarsest
+    /// (32768): nearly every zoom read samples, more chunks than the store keeps, and each frame some clips fell back
+    /// to peaks and the next drew samples again (the waveforms flickered at some zooms, Leo 2026-12-07).
+    pub fn finest(&self) -> Option<&PeakLevel> {
+        self.levels.iter().min_by_key(|l| l.frames_per_peak)
+    }
+    /// The coarsest level still at least as fine as `frames_per_col` (else the finest), by size, not by place.
+    pub fn level_for(&self, frames_per_col: f64) -> &PeakLevel {
+        let w = frames_per_col.max(1.0);
+        self.levels.iter().filter(|l| l.frames_per_peak as f64 <= w).max_by_key(|l| l.frames_per_peak)
+            .or_else(|| self.finest())
+            .unwrap_or(&self.levels[0])
+    }
     /// Picks the coarsest level still at least as fine as `frames_per_px` and returns
     /// `(min, max)` in -1..1 for channel 0 across `[from_frame, from_frame + px * frames_per_px)`, one per pixel.
     pub fn columns(&self, from_frame: u64, frames_per_px: f64, px: usize) -> Vec<(f32, f32)> {
@@ -301,7 +317,7 @@ impl Peaks {
     /// Columns `k0..k0+n` of a grid `frames_per_col` wide from frame 0 (column k covers k·w to (k+1)·w): the same
     /// values whichever range is asked for, so a range kept from one frame matches what the next would read.
     pub fn columns_k(&self, k0: i64, frames_per_col: f64, n: usize) -> Vec<(f32, f32)> {
-        let lv = self.levels.iter().rev().find(|l| l.frames_per_peak as f64 <= frames_per_col.max(1.0)).unwrap_or(&self.levels[0]);
+        let lv = self.level_for(frames_per_col);
         (0..n).map(|i| { let k = k0 + i as i64; self.column_of(lv, k as f64 * frames_per_col, (k + 1) as f64 * frames_per_col) }).collect()
     }
     fn column_of(&self, lv: &PeakLevel, fa: f64, fb: f64) -> (f32, f32) {
@@ -317,7 +333,7 @@ impl Peaks {
         if lo > hi { (0.0, 0.0) } else { (lo as f32 / 127.0, hi as f32 / 127.0) }
     }
     pub fn columns_at(&self, from_frame: f64, frames_per_px: f64, px: usize) -> Vec<(f32, f32)> {
-        let lv = self.levels.iter().rev().find(|l| l.frames_per_peak as f64 <= frames_per_px.max(1.0)).unwrap_or(&self.levels[0]);
+        let lv = self.level_for(frames_per_px);
         let per = lv.frames_per_peak as f64;
         (0..px).map(|i| {
             let (fa, fb) = (from_frame + i as f64 * frames_per_px, from_frame + (i + 1) as f64 * frames_per_px);
@@ -437,6 +453,20 @@ mod tests {
         assert_eq!((pk.rate, pk.channels, pk.levels.len()), (48000, 2, 4));
         assert_eq!(pk.columns(0, 512.0, 100).len(), 100);
         assert!(peaks(&media, "nothex!").is_none());
+    }
+    #[test]
+    fn levels_go_by_size_not_place() {
+        // peaks-v1 as the media store writes it: fine to coarse (64, 512, 4096, 32768); the made-up peaks coarse to fine.
+        let lv = |per: u32| PeakLevel { frames_per_peak: per, count: 1, data: vec![(-1, 1)] };
+        let real = Peaks { rate: 48000, channels: 1, frames: 64, levels: [64, 512, 4096, 32768].map(lv).to_vec() };
+        let made = Peaks { rate: 48000, channels: 1, frames: 64, levels: [32768, 4096, 512, 64].map(lv).to_vec() };
+        for pk in [&real, &made] {
+            assert_eq!(pk.finest().unwrap().frames_per_peak, 64, "the finest, whichever order");
+            assert_eq!(pk.level_for(10.0).frames_per_peak, 64);
+            assert_eq!(pk.level_for(600.0).frames_per_peak, 512);
+            assert_eq!(pk.level_for(5000.0).frames_per_peak, 4096);
+            assert_eq!(pk.level_for(1e9).frames_per_peak, 32768);
+        }
     }
     #[test]
     fn synthetic_shape() {
