@@ -71,6 +71,9 @@ pub fn rows(t: &Track) -> Vec<Row> {
 }
 
 const LIST_W: f32 = theme::P_CHAIN_LIST;
+/// Every horizontal gap in Track View (Leo 2026-12-07): as wide as the "+" between cards, so the gaps beside the strip and
+/// the inserts list match the "+" and meter columns between plug-ins.
+pub const GAP_W: f32 = theme::H_CTL_SM;
 
 fn micro(s: impl Into<SharedString>) -> gpui::Div {
     div().text_size(px(theme::T_MICRO)).text_color(theme::c(theme::FG_3)).whitespace_nowrap().child(s.into())
@@ -280,10 +283,17 @@ impl DevicePanel {
             .child(crate::kit::icon::glyph(crate::kit::icon::Icon::Plus, theme::ICON).text_color(theme::c(theme::FG_2)))
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .on_click(cx.listener(move |p, _, w, cx| { cx.stop_propagation(); p.open_picker(Pick::Insert(index), w, cx) }));
-        div().flex().flex_col().flex_none().items_center().gap(theme::sp(1.)).h_full()
+        // The gap itself (Leo 2026-12-07, "stitched with +"): the "+" on top, the meter between the two plug-ins under it.
+        div().flex().flex_col().flex_none().items_center().w(px(GAP_W)).h_full()
             .child(crate::info::tip(plus, said))
             .children(meter.map(|m| div().flex().flex_1().min_h_0().child(m)))
             .into_any_element()
+    }
+
+    /// A gap with no "+" (Review, a Change with Claude chat): the same column, the meter in it.
+    pub(super) fn plain_gap(meter: Option<gpui::AnyElement>) -> gpui::AnyElement {
+        div().flex().flex_col().flex_none().items_center().w(px(GAP_W)).h_full().pt(px(theme::H_CTL_SM))
+            .children(meter.map(|m| div().flex().flex_1().min_h_0().child(m))).into_any_element()
     }
 
     /// Scripts: what Track View shows (Shell::glance).

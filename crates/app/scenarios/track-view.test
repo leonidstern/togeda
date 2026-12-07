@@ -35,6 +35,8 @@ click:@Insert H-Delay Hybrid Delay Stereo
 expect:dy@Track..Plug-in Window H-Delay Hybrid Delay Stereo=29.0
 expect:dy@Plug-in Window H-Delay Hybrid Delay Stereo..Audio: output=268.5
 targets:Plug-in Window SPL
+# Every gap is one "+" column wide (Leo 2026-12-07): the "+" fills it, with no room either side.
+expect:w@Insert Plug-in before Little AlterBoy=16.0
 # A row's click brings its card into view; the "+" before a card opens the picker for that place.
 click:@Insert FabFilter Pro-Q 4
 click:@Insert Plug-in before CLA-2A Compressor / Limiter Stereo

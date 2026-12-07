@@ -1737,7 +1737,9 @@ follow, add one line here in the same PR.
 - Plug-in meters stand in the chain between the cards, not inside them (Leo 2026-12-04, "meters should be before and
   after plugin not inside"): one bar before the first plug-in (its input), one between two (the second's input = the
   first's output), one after the last (its output); none before an instrument or around a kit or MIDI device
-  (`chain_meter`, `metered`).
+  (`chain_meter`, `metered`). Since Leo 2026-12-07 ("width similar for + and between plugins and meters (show meters
+  maybe as well"): every gap in Track View is one "+" column wide (`chain::GAP_W`, also beside the strip and the inserts
+  list), the "+" on top and the meter under it, shown as an empty well while stopped.
 - A card's head gives the name its room first (Leo 2026-12-04, "Ech…" and "No pre…" on 3-unit cards): the name and the
   preset line under it are measured, "Off" always shows, and Swap, then Search, then A|B, then "approx." go to the ···
   menu when they would cut either (`head_extras`); only a head with nothing left to move ends its preset in "…".

@@ -662,8 +662,10 @@ impl DevicePanel {
     }
 
     /// Whether a slot gets meters in the chain: a running plug-in, not a kit's pads or a MIDI device (notes, no level).
-    pub(super) fn metered(&mut self, t: &Track, s: &FxSlot, cx: &gpui::App) -> bool {
-        !s.kit && self.slot_running(&t.id, &s.key, cx) && self.device_kind(s, cx).as_deref() != Some("midi")
+    /// A meter stands by the card whether it runs or not (Leo 2026-12-07, "show meters maybe as well"): an empty well
+    /// until sound comes.
+    pub(super) fn metered(&mut self, _t: &Track, s: &FxSlot, cx: &gpui::App) -> bool {
+        !s.kit && self.device_kind(s, cx).as_deref() != Some("midi")
     }
     /// A meter in the chain between two cards: `key`'s input (`input`) or output, one bar as tall as the cards.
     pub(super) fn chain_meter(&self, track: &str, key: &str, input: bool, cx: &gpui::App) -> gpui::AnyElement {
@@ -677,7 +679,8 @@ impl DevicePanel {
     fn meter_bar(&self, track: &str, key: &str, input: bool, cx: &gpui::App) -> impl IntoElement {
         let db = self.level_of(track, key, input, cx);
         gpui::canvas(|_, _, _| (), move |b, _, window, _| {
-            window.paint_quad(gpui::fill(b, theme::c(theme::PAGE)));
+            // A well darker than the page, so the meter shows while nothing plays.
+            window.paint_quad(gpui::fill(b, theme::c(theme::FILL_3_SOLID)));
             let Some(db) = db else { return };
             let (x, y0, w, h) = (b.origin.x, f32::from(b.origin.y), b.size.width, f32::from(b.size.height));
             let y = |d: f32| y0 + h - ((d.min(3.0) + 60.0) / 63.0) * h;
