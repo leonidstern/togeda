@@ -1,0 +1,8 @@
+# The browser's filter column: 8 px after a group's last choice before the next heading (sasa's bold themes review,
+# comment 5: "+ 8px gap below the end of list"). A choice row is 16, its heading 16, then the 8.
+open: Demo Song
+size: 1440x900
+plugins:60
+expect:dy@Kind: show all..Kind: Instruments=16.0
+expect:dy@Kind: Devices..Category: show all=40.0
+expect:dy@Category: Synth..Maker: show all=40.0

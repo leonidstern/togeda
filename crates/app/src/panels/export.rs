@@ -494,7 +494,7 @@ impl Render for ExportSheet {
             let range_v = match o.range { Range::Song => "song", Range::Loop => "loop", Range::Selection => "selection", Range::Bars => "bars" };
             let (looped, bars) = (self.looped, editor_core::export::bars_span(&song, self.bars.0, self.bars.1));
             let view = cx.entity().downgrade();
-            let seg = Seg::new("range", range_v).fill().small()
+            let seg = Seg::new("range", range_v).fill() // as tall as the sheet's other choices (review, comment 11)
                 .item("song", "Whole Project")
                 .item_off("loop", "Loop", looped.is_none())
                 .item_off("selection", "Selection", !self.has_selection)
@@ -592,12 +592,15 @@ impl Render for ExportSheet {
             _ => "Main: no plug-ins".to_string(),
         };
         let any_fx = song.tracks.iter().chain(song.returns.iter()).chain(song.main.iter()).any(|t| !t.fx.is_empty());
+        // A file row as a stem's: the same height, and among the stems its name stands where theirs do, past the
+        // checkbox column (sasa's bold themes review, comment 11: the Reference Mix sat out of line with the stems).
         let file_row = |name: String, meta: String, line: Option<String>| {
-            div().flex().flex_col().px(theme::sp(2.)).py(theme::sp(1.)).mt(theme::sp(0.5)).rounded(px(theme::R1)).bg(theme::c(theme::FILL_2))
+            let lead = theme::sp(if stems { 6. } else { 0. });
+            div().flex().flex_col().px(theme::sp(2.)).py(theme::sp(0.5)).mt(theme::sp(0.5)).rounded(px(theme::R1)).bg(theme::c(theme::FILL_2))
                 .child(div().flex().items_center().gap(theme::sp(2.))
-                    .child(div().flex_1().min_w_0().text_size(px(theme::T_XS)).child(name))
+                    .child(crate::targets::mark(div().id("file-name").flex_1().min_w_0().pl(lead).text_size(px(theme::T_XS)), "Reference Mix name", "words").child(name))
                     .child(div().flex_none().whitespace_nowrap().text_size(px(theme::T_XS)).text_color(theme::c(theme::FG_3)).child(meta)))
-                .when_some(line, |d, l| d.child(div().text_size(px(theme::T_XS)).text_color(theme::c(theme::FG_3)).child(l)))
+                .when_some(line, |d, l| d.child(div().pl(lead).text_size(px(theme::T_XS)).text_color(theme::c(theme::FG_3)).child(l)))
         };
         // Lighter panels P-g (Leo 2026-12-03): no dark well; each file a fill-1 row, 2 px apart with no line, as H6's
         // plug-in rows (was lines of fill-1 between them in the page's dark).

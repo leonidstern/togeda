@@ -385,13 +385,13 @@ impl Timeline {
             let mk = self.midimap.marks.clone();
             let marked = move |d: gpui::Stateful<gpui::Div>, key: &str| match mk.of(key) { Some((picked, text)) => super::timeline_midimap::mark_tint(d, picked, mk.lit(key), text), None => d };
             centre = centre.child(
-                super::shell::title_bar_control(icon::seg("transport"))
-                    .child(marked(commands::keys_said(icon::seg_button_said("play", Icon::Play, "Play", self.want_playing.then_some(theme::FILL_4), theme::LEVEL, "Play (Space)"), "Play or Stop"), "play") // Play green (Leo 2026-12-02, C2 on the lab)
-                        .on_click(cx.listener(|this, _, _, cx| { if this.midi_map_pick("play", cx) { return; } if !this.want_playing { this.play_stop(cx); } cx.notify() })))
-                    .child(marked(icon::seg_button_said("stop", Icon::Stop, "Stop", None, theme::FG, "Stop. Click again (or double-click) to go back to the start."), "stop")
-                        .on_click(cx.listener(|this, _, _, cx| { if this.midi_map_pick("stop", cx) { return; } this.stop_button(cx) })))
-                    .child(commands::keys_said(icon::seg_button_said("record", Icon::Record, "Record", rec_on.then_some(theme::DANGER), if rec_on { theme::WHITE } else { theme::DANGER }, "Record a take on the armed track, or on a new track (R)"), "Record")
-                        .on_click(cx.listener(|this, _, _, cx| { this.record(cx); cx.notify() }))),
+                super::shell::title_bar_control(icon::seg_split("transport"))
+                    .child(icon::split_part(marked(commands::keys_said(icon::seg_button_said("play", Icon::Play, "Play", self.want_playing.then_some(theme::FILL_4), theme::LEVEL, "Play (Space)"), "Play or Stop"), "play") // Play green (Leo 2026-12-02, C2 on the lab)
+                        .on_click(cx.listener(|this, _, _, cx| { if this.midi_map_pick("play", cx) { return; } if !this.want_playing { this.play_stop(cx); } cx.notify() })), 0, 3))
+                    .child(icon::split_part(marked(icon::seg_button_said("stop", Icon::Stop, "Stop", None, theme::FG, "Stop. Click again (or double-click) to go back to the start."), "stop")
+                        .on_click(cx.listener(|this, _, _, cx| { if this.midi_map_pick("stop", cx) { return; } this.stop_button(cx) })), 1, 3))
+                    .child(icon::split_part(commands::keys_said(icon::seg_button_said("record", Icon::Record, "Record", rec_on.then_some(theme::DANGER), if rec_on { theme::WHITE } else { theme::DANGER }, "Record a take on the armed track, or on a new track (R)"), "Record")
+                        .on_click(cx.listener(|this, _, _, cx| { this.record(cx); cx.notify() })), 2, 3)),
             );
             // One display in the middle, as Logic's (Leo 2026-12-04, toolbar option 3): position · tempo · signature in a
             // single small box, 11 pt, the dots in the secondary grey.

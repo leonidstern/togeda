@@ -529,7 +529,9 @@ overlapping, a control under 10 points either way, from `crate::targets::problem
 run under the next box instead of ending in "…", from `crate::targets::cut_words`; crates/app/scenarios/looks.test
 expects it empty at the smallest window and a big one). `frame` draws one frame the way the app does
 (views that didn't change are replayed) and keeps its cost: `frame.ms`, `frame.quads`, `frame.paths`, `frame.glyphs`,
-`frame.images`, `frame.shadows`. `expect:` checks one of them: `=` equal, `~` contains, `<` and `>` numbers. A failed
+`frame.images`, `frame.shadows`. `expect:` checks one of them: `=` equal, `~` contains, `<` and `>` numbers. A named control measures too: `w@`, `h@`, `x@`, `y@`, `cx@`, `cy@` (its size, sides and middle in
+points), `dy@a..b` (how far below a b is), `gap@a..b` (the room from a's right side to b's left), `fill@` (the color 2 points inside its top left corner), `fits@`
+and `overlaps`. A failed
 expect stops with `check failed: expect:…` and what the window showed. Something new a step can change goes into `glance`.
 
 Saved scripts run with `shots --test a.test [b.test …]`: one step a line, `#` comments, `open:` (a project, found from

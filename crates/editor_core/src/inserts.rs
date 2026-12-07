@@ -11,7 +11,7 @@ use std::collections::HashMap;
 /// and the gap between lines: 18 + 2, level with the boxes on the right (Leo 2026-10-28).
 pub const X: f32 = crate::header::BODY_X;
 pub fn w() -> f32 { crate::header::body_r() - crate::header::BODY_X }
-pub const Y0: f32 = 24.0;
+pub const Y0: f32 = crate::header::TOP + crate::header::ROW; // under the name line (was 24 before the 3 px inset)
 pub const H: f32 = 18.0;
 pub const GAP: f32 = 2.0;
 pub const STEP: f32 = H + GAP;
@@ -235,7 +235,7 @@ pub fn refused(from: &Track, unit: &str, to: &Track) -> Option<String> {
 /// A header's height for `n` lines (inserts, the "+" and the tail lines it grows for): the default `base`, or what
 /// the name line and the lines need when that is more (web `autoHeight`; Main has its loudness line too).
 pub fn height(base: f32, n: usize, main: bool) -> f32 {
-    base.max(Y0 - GAP + if main { MAIN_EXTRA } else { 0.0 } + n as f32 * STEP)
+    base.max(Y0 - GAP + crate::header::TOP + if main { MAIN_EXTRA } else { 0.0 } + n as f32 * STEP) // the last line TOP off the bottom, as the first row off the top
 }
 
 /// Main's header height, the same whatever its chain holds (Leo 2026-12-03, "do same as live do"): as in Live, Main's
@@ -406,8 +406,8 @@ mod tests {
         let to = vec![Line::new(Kind::Tail, "to", "→ Drums".into())];
         assert_eq!(kinds(fit(&[], &to, 2, true, false)), [(Kind::Plus, "+ Add Plug-in".into()), (Kind::Tail, "→ Drums".into())]);
         assert_eq!(height(64.0, 1, false), 64.0);
-        assert_eq!(height(64.0, 3, false), 82.0, "two plug-ins and the +: as the guide's Drums");
-        assert_eq!(height(64.0, 3, true), 95.0);
+        assert_eq!(height(64.0, 3, false), 84.0, "two plug-ins and the +: as the guide's Drums, the last 3 px off the bottom");
+        assert_eq!(height(64.0, 3, true), 97.0);
     }
     use super::*;
     use project::types::{FxRack, FxSlot};
@@ -454,7 +454,7 @@ mod tests {
         assert_eq!(l.iter().map(|l| l.name.as_str()).collect::<Vec<_>>(), ["A", "B", "C"]);
         assert_eq!(inserts_in(&fit(&l, &[], 4, true, false)).len(), 3);
         assert_eq!(height(64.0, 1, false), 64.0, "an empty track keeps the default: its \"+ Add Plug-in\" fits");
-        assert_eq!(height(64.0, 4, false), Y0 - GAP + 4.0 * STEP);
+        assert_eq!(height(64.0, 4, false), Y0 - GAP + crate::header::TOP + 4.0 * STEP);
         // the last line ends inside the header
         let r = rect(0.0, 0.0, Y0, &l, 3, 0.0);
         assert!(r.1 + r.3 <= height(64.0, 4, false));

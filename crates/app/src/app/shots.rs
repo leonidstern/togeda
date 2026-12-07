@@ -815,7 +815,7 @@ impl Shooter {
             return if op == "=" && got == want.to_lowercase() { Ok(()) } else { Err(check_failed(check, format!("the pixel is {got}"))) };
         }
         // What a named control measures on the screen, at the UI zoom (app/zoom.rs): `w@Bass volume`, `h@…` in screen
-        // points, `dy@a..b` how far below a b is; `overlaps` the controls drawn over each other (neither holding the other); `fits@Bass volume=yes` its
+        // points, `x@`, `y@`, `cx@`, `cy@` where it is, `dy@a..b` how far below a b is, `gap@a..b` the room from a's right to b's left; `overlaps` the controls drawn over each other (neither holding the other); `fits@Bass volume=yes` its
         // words inside it, none cut or reaching its sides.
         if let Some(got) = self.measure(key)? {
             let num = |s: &str| s.parse::<f64>().map_err(|_| anyhow::anyhow!("expect:{check}: {s:?} is not a number"));
@@ -835,7 +835,8 @@ impl Shooter {
         if ok { Ok(()) } else { Err(check_failed(check, format!("{key} is {got:?}"))) }
     }
 
-    /// `expect:`'s measuring keys (`w@name`, `h@name`, `dy@a..b`, `overlaps`, `fits@name`); None for any other key.
+    /// `expect:`'s measuring keys (`w@name`, `h@name`, `x@`, `y@`, `cx@`, `cy@`, `dy@a..b`, `gap@a..b`, `fill@`,
+    /// `overlaps`, `fits@name`); None for any other key.
     fn measure(&mut self, key: &str) -> anyhow::Result<Option<String>> {
         let control = |t: &crate::targets::Target| matches!(t.kind, "control" | "button" | "switch" | "slider" | "meter") && t.w > 0.5 && t.h > 0.5;
         // The pop-ups open now (menus, drop-downs, the Audio menu, a preset list), by name ("popup:select-menu"), or
@@ -857,7 +858,7 @@ impl Shooter {
             return Ok(Some(if over.is_empty() { "0".into() } else { format!("{} ({})", over.len(), over.join(", ")) }));
         }
         let Some((what, name)) = key.split_once('@') else { return Ok(None) };
-        if !matches!(what, "w" | "h" | "dy" | "fits") { return Ok(None); }
+        if !matches!(what, "w" | "h" | "x" | "y" | "cx" | "cy" | "dy" | "gap" | "fill" | "fits") { return Ok(None); }
         let all = self.targets()?;
         let (vw, vh) = self.cx.update_window(self.win, |_, window, _| { let v = window.viewport_size(); (f32::from(v.width), f32::from(v.height)) })?;
         // `dy@track:Bass..track:Keys`: how far down the second is from the first (a track header's height).
@@ -867,10 +868,30 @@ impl Shooter {
             let b = crate::targets::find(&all, b, vw, vh).map_err(|e| anyhow::anyhow!(e))?.y;
             return Ok(Some(format!("{:.1}", (b - a) * self.zoom)));
         }
+        // `gap@Play..Stop`: the room between the first's right side and the second's left (a split pill's divider).
+        if what == "gap" {
+            let (a, b) = name.split_once("..").ok_or_else(|| anyhow::anyhow!("gap@first..second"))?;
+            let a = crate::targets::find(&all, a, vw, vh).map_err(|e| anyhow::anyhow!(e))?.clone();
+            let b = crate::targets::find(&all, b, vw, vh).map_err(|e| anyhow::anyhow!(e))?.clone();
+            return Ok(Some(format!("{:.1}", (b.x - (a.x + a.w)) * self.zoom)));
+        }
         let t = crate::targets::find(&all, name, vw, vh).map_err(|e| anyhow::anyhow!(e))?.clone();
         match what {
             "w" => Ok(Some(format!("{:.1}", t.w * self.zoom))),
             "h" => Ok(Some(format!("{:.1}", t.h * self.zoom))),
+            // Where it is in the window (`x@`, `y@`: its left and top side; `cx@`, `cy@`: its middle), in screen points.
+            "x" => Ok(Some(format!("{:.1}", t.x * self.zoom))),
+            "y" => Ok(Some(format!("{:.1}", t.y * self.zoom))),
+            "cx" => Ok(Some(format!("{:.1}", (t.x + t.w / 2.0) * self.zoom))),
+            "cy" => Ok(Some(format!("{:.1}", (t.y + t.h / 2.0) * self.zoom))),
+            // `fill@History=dedede`: the color 2 points inside its top left corner, clear of its corner and its icon or
+            // words (what fills the box at rest, or nothing, so what it sits on).
+            "fill" => {
+                let img = self.shot()?;
+                let k = img.width() as f32 / vw;
+                let [r, g, b, _] = img.get_pixel(((t.x + 2.0) * k) as u32, ((t.y + 2.0) * k) as u32).0;
+                Ok(Some(format!("{r:02x}{g:02x}{b:02x}")))
+            }
             _ => {
                 // The box's own color is its most common one; its words are what differs from it. They fit when none
                 // reach the box's two outer pixel columns on each side (cut words and words running out both do).

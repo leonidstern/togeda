@@ -277,7 +277,7 @@ fn a_track_header_offers_named_controls() {
     assert_eq!((text.as_str(), *now), ("−6.0 dB", -6.0));
     let Kind::Slider { text, .. } = &find("header-pan-t1").0.kind else { panic!("pan is a slider") };
     assert_eq!(text, "Left 25");
-    assert_eq!(find("header-mute-t1").0.r.1, 104.0, "over the painted box: the header's top plus the box's offset");
+    assert_eq!(find("header-mute-t1").0.r.1, 100.0 + crate::header::TOP, "over the painted box: the header's top plus the box's offset (header::TOP)");
     // A track that can't arm has no Record Enable; a short header no volume or pan; Main only a volume.
     let plain = head_spots("t2", "Keys", &Head::default(), 0.0, 0.0, 0.0, 30.0);
     assert!(plain.iter().all(|(s, _)| !s.id.contains("arm") && !s.id.contains("volume") && !s.id.contains("pan")));
