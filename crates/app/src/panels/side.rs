@@ -244,9 +244,6 @@ pub struct SidePanel {
     versions: Entity<super::versions::VersionsPanel>,
     /// Reviewers' comments coming back (review_back.rs).
     pub(super) back: super::review_back::Back,
-    /// The last message went to the project only (Send) while the agent could have been asked: its thread and words,
-    /// for the line over the box that says so and its Ask Agent (Leo 2026-12-07, "sup" got no answer). Typing clears it.
-    pub(super) sent_only: Option<(String, String)>,
     notes: Entity<super::notes::NotesEditor>,
     _subs: Vec<Subscription>,
 }
@@ -272,7 +269,6 @@ impl SidePanel {
                     // Return does what the box's main (blue) button does (`enter_does`): Ask Agent where the agent can
                     // be asked, not a project message under an Ask Agent button (Leo 2026-12-07, "sup" got no answer).
                     FieldEvent::Submit(_) => this.submit(cx),
-                    FieldEvent::Changed(t) if !t.is_empty() && this.sent_only.is_some() => { this.sent_only = None; cx.notify(); }
                     // Esc in the box closes the ··· and Pin… lists over it.
                     FieldEvent::Cancel if this.more.is_some() || this.picker => { this.more = None; this.picker = false; cx.notify(); }
                     _ => {}
@@ -283,7 +279,7 @@ impl SidePanel {
         let notes = cx.new(|cx| super::notes::NotesEditor::new(doc.clone(), cx));
         let tab = if kind == Kind::Comments { Tab::Chat } else { Tab::Undo };
         SidePanel { chat_scroll: gpui::ScrollHandle::new(), chat_seen: Default::default(), chat_limit: std::cell::Cell::new(CHAT_LIMIT), chat_scope: None, chat_behind: Default::default(), versions, notes, doc, kind, tab, field, want_focus: false, line: None, picker: false, more: None, comments_tab: Tab::Chat, history_tab: Tab::Undo,
-            opened_at: super::now_ms(), back: Default::default(), sent_only: None, _subs: subs }
+            opened_at: super::now_ms(), back: Default::default(), _subs: subs }
     }
     pub fn kind(&self) -> Kind { self.kind }
     /// The Chat box's words (shots' `chat_box`).
@@ -341,7 +337,6 @@ impl SidePanel {
         let reviewer_newest = self.review_answering(cx).is_some();
         let sent = self.doc.update(cx, |d, cx| {
             let draft = d.draft.take();
-            let can_ask = d.can_ask_agent();
             let ask = ask || draft.as_ref().is_some_and(|x| x.ask);
             let answering = if ask && draft.is_none() && !reviewer_newest && d.narrow.is_none() { d.answering() } else { None };
             // Narrowed, a message without a place of its own goes where the Chat is narrowed to (rec 8): on that track,
@@ -366,22 +361,11 @@ impl SidePanel {
             d.changed(cx);
             let err = match (&id, ask) { (Some(id), true) => d.ask_agent(id, &body, cx).err(), _ => None };
             if let Some(e) = err { d.last_step = Some(format!("Couldn't ask the agent: {e}")); }
-            id.map(|id| (id, ask, can_ask))
+            id.is_some()
         });
-        if let Some((id, ask, can_ask)) = sent {
+        if sent {
             self.field.update(cx, |f, cx| f.set_text("", cx));
-            self.sent_only = (!ask && can_ask).then(|| (id, body));
-            cx.notify();
         }
-    }
-    /// The line over the box's Ask Agent: the message just sent to the project goes to the agent after all.
-    fn ask_after_all(&mut self, cx: &mut Context<Self>) {
-        let Some((id, body)) = self.sent_only.take() else { return };
-        self.doc.update(cx, |d, cx| {
-            if let Err(e) = d.ask_agent(&id, &body, cx) { d.last_step = Some(format!("Couldn't ask the agent: {e}")); }
-            cx.notify();
-        });
-        cx.notify();
     }
 
     /// The New Comment pop-up: where the comment goes (web NewComment). A place that isn't there is greyed.
@@ -667,10 +651,10 @@ impl SidePanel {
         let focused = self.field.read(cx).focus_handle_is(window, cx);
         let answer = review_ask.as_ref().or(ask_label.as_ref().filter(|l| l.starts_with("Answer ")));
         let words = match (answer, &ask_label) {
-            // Return does the main button (`enter_does`), so the words say that first: what Return sends, and to whom.
-            (Some(a), _) => format!("Answer {}, or Send to the project only…", a.trim_start_matches("Answer ")),
-            (None, Some(l)) if l.starts_with("Ask Claude about ") => format!("Ask the agent about {}, or Send to the project only…", l.trim_start_matches("Ask Claude about ")),
-            (None, Some(_)) => "Ask the agent, or Send to the project only…".to_string(),
+            // The Chat is a chat with agents (Leo 2026-12-07, "its only with agents chat"): the words say who Return asks.
+            (Some(a), _) => format!("Answer {}…", a.trim_start_matches("Answer ")),
+            (None, Some(l)) if l.starts_with("Ask Claude about ") => format!("Ask the agent about {}…", l.trim_start_matches("Ask Claude about ")),
+            (None, Some(_)) => "Ask the agent…".to_string(),
             (None, None) => "Message the project… Type @ to name someone.".to_string(),
         };
         let field = self.field.clone();
@@ -679,10 +663,6 @@ impl SidePanel {
         div().id("chat-box").flex().flex_col().gap(theme::sp(1.5)).p(px(theme::INSET_PANEL)).flex_none().border_t_1().border_color(crate::kit::line::clear())
             .child(crate::kit::line::edge(crate::kit::line::Side::Top))
             .when_some(review_note, |d, n| d.child(div().text_size(px(theme::T_XS)).text_color(theme::c(theme::DANGER)).child(n)))
-            // Sent with Send while the agent could answer: say it went to the project only, with Ask Agent for it.
-            .when_some(self.sent_only.as_ref().filter(|_| self.doc.read(cx).can_ask_agent()), |d, _| d.child(div().id("sent-only").flex().items_center().gap(theme::sp(1.5)).min_w_0()
-                .child(div().min_w_0().flex_1().truncate().text_size(px(theme::T_XS)).text_color(theme::c(theme::FG_2)).child("The agent wasn't asked."))
-                .child(Push::new("ask-sent", "Ask Agent").small().shrink().info("Ask Agent: sends that message to the agent too").on_click(cx.listener(|this, _, _, cx| this.ask_after_all(cx))))))
             .child(div().id("chat-field").relative().min_h(theme::sp(12.)).rounded(px(theme::R2)).bg(theme::c(theme::FILL_3)).border_1()
                 .border_color(if focused { theme::c(theme::ACCENT) } else { crate::kit::line::clear() })
                 .cursor_text()
@@ -696,7 +676,9 @@ impl SidePanel {
                 .child(button_said("pin", Icon::Pin, "Pin a Comment…", self.picker, false, "Pin a Comment…: on the selection, a clip or the playhead")
                     .on_click(cx.listener(|this, _, _, cx| { this.picker = !this.picker; cx.notify(); })))
                 .child(div().flex_1())
-                .child(Push::new("send", "Send").small().info(if ask_label.is_some() { "Send: posts it in the Chat for the project only (the agent isn't asked)" } else { "Send: posts it in the Chat (Return)" }).tone(if ask_label.is_some() || review_ask.is_some() { Tone::Plain } else { Tone::Main }).disabled(empty).on_click(cx.listener(|this, _, _, cx| this.send(false, cx))))
+                // No Send beside Ask Agent: the Chat is a chat with agents (Leo 2026-12-07, "its only with agents chat"), so a
+                // message there always asks one. Send stays only where no agent can be asked (no project folder here).
+                .when(ask_label.is_none(), |d| d.child(Push::new("send", "Send").small().info("Send: posts it in the Chat (Return)").tone(if review_ask.is_some() { Tone::Plain } else { Tone::Main }).disabled(empty).on_click(cx.listener(|this, _, _, cx| this.send(false, cx)))))
                 .when_some(ask_label, |d, l| d.child(Push::new("ask-agent", l.clone()).small().shrink().info(if l.starts_with("Answer") { format!("{l}: sends it to the agent, who goes on where it was (Return)") } else { "Ask Agent: sends it and starts Claude Code on this project to answer (Return; its edits come in here, to Revert or Keep)".into() }).tone(if review_ask.is_some() { Tone::Plain } else { Tone::Main }).disabled(empty).on_click(cx.listener(|this, _, _, cx| this.send(true, cx)))))
                 .when_some(review_ask, |d, l| d.child(Push::new("answer-review", l).small().shrink().tone(Tone::Main).disabled(empty || self.review_sending()).on_click(cx.listener(|this, _, _, cx| this.answer_review(cx))))))
             .into_any_element()
@@ -1041,26 +1023,6 @@ mod tests {
         ));
         assert_eq!(replies, Some(vec!["Done, +2 dB.".to_string(), "sup".to_string()]), "Return answers Claude in its thread");
         assert_eq!(step.as_deref(), Some("Couldn't ask the agent: The agent is still working on this comment."), "and asks the agent, not only the project");
-        assert!(view.read_with(cx, |v, _| v.sent_only.is_none()), "no Sent to the project only line");
-    }
-
-    /// Send (not Return) while the agent could answer: a line says it went to the project only, with Ask Agent; typing
-    /// again clears it.
-    #[gpui::test]
-    fn send_says_it_went_to_the_project_only(cx: &mut gpui::TestAppContext) {
-        let dir = tempfile::tempdir().unwrap();
-        let file = editor_core::fixture::make_project(dir.path(), "Night Drive").unwrap().togeda;
-        let doc = cx.new(|_| crate::panels::Doc::open(&file, "anna").unwrap());
-        cx.update(crate::kit::init);
-        let (view, cx) = cx.add_window_view(|_, cx| SidePanel::new(doc.clone(), Kind::Comments, cx));
-        view.update(cx, |v, cx| { v.field.update(cx, |f, cx| f.set_text("sup", cx)); v.send(false, cx); });
-        let note = view.read_with(cx, |v, _| v.sent_only.clone());
-        let thread = doc.read_with(cx, |d, _| d.edit.ed.threads().into_iter().find(|t| t.body == "sup").map(|t| t.id));
-        assert_eq!(note.as_ref().map(|n| n.1.as_str()), Some("sup"), "the line over the box says the agent wasn't asked");
-        assert_eq!(note.map(|n| n.0), thread, "its Ask Agent asks about that message");
-        view.update_in(cx, |v, window, cx| { let h = v.field.read(cx).focus_handle(cx); window.focus(&h, cx) });
-        cx.simulate_keystrokes("a");
-        assert!(view.read_with(cx, |v, _| v.sent_only.is_none()), "typing the next message clears it");
     }
 
     #[test]
