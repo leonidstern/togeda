@@ -34,7 +34,7 @@ impl Timeline {
         }
         if self.in_pin(y) { return C::Arrow; }
         let Some(slot) = self.slot_at(y) else { return C::Arrow };
-        if x < HEADER_W {
+        if x < header_w() {
             let row = slot.track();
             if !matches!(slot, Slot::Track(_)) { return C::Arrow; }
             let t = &self.data.project.tracks[row];

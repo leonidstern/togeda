@@ -89,7 +89,7 @@ fn a_long_track_name_stays_on_one_line_and_moves_nothing(cx: &mut TestAppContext
     assert_eq!(after.name.2, crate::header::NAME_DY.1, "the name is one line high");
     assert_eq!(after.y0, before.y0, "the inserts start where they did");
     assert_eq!(after.chips.iter().map(|c| c.2).collect::<Vec<_>>(), before.chips.iter().map(|c| c.2).collect::<Vec<_>>(), "the chips stay on their line");
-    assert!(after.name.0 + after.name.1 <= crate::header::CHAT.0, "the cut name ends before the chat button");
+    assert!(after.name.0 + after.name.1 <= crate::header::chat().0, "the cut name ends before the chat button");
 }
 
 #[gpui::test]
@@ -178,7 +178,7 @@ fn a_press_outside_a_track_name_field_keeps_the_name_and_gives_the_keys_back(cx:
     dbl(cx, x + name_x + 4.0, y + 10.0);
     cx.simulate_keystrokes("cmd-a");
     cx.simulate_input("Drumz");
-    click(cx, x + super::HEADER_W + 300.0, y + 30.0, 1);
+    click(cx, x + super::header_w() + 300.0, y + 30.0, 1);
     assert!(t.read_with(cx, |t, _| t.head_naming.is_none()), "the press closes the field");
     let name = |cx: &mut VisualTestContext| doc.read_with(cx, |d, _| d.song.tracks.iter().find(|x| x.id == id).map(|x| x.name.clone())).unwrap();
     assert_eq!(name(cx), "Drumz", "and keeps the typed name, as the Finder does");
@@ -217,7 +217,7 @@ fn a_volume_box_types_on_a_double_click_only_and_option_click_resets_it(cx: &mut
     let (id, x, y) = first_head(&t, cx);
     cx.update(|_, cx| crate::mixer::write_volume(&doc, &id, -6.0, cx));
     cx.run_until_parked();
-    let v = crate::header::VOL;
+    let v = crate::header::vol();
     let (bx, by) = (x + v.0 + v.2 / 2.0, y + v.1 + v.3 / 2.0);
     let vol = |cx: &mut VisualTestContext| doc.read_with(cx, |d, _| d.song.tracks.iter().find(|x| x.id == id).map(|x| x.volume_db));
     // A single click: no field, nothing changes (values are typed on double-click only, Leo 2026-12-04).
@@ -1025,7 +1025,7 @@ fn a_click_picks_a_volume_box_and_the_arrows_step_it(cx: &mut TestAppContext) {
     let (id, x, y) = first_head(&t, cx);
     cx.update(|_, cx| crate::mixer::write_volume(&doc, &id, -6.0, cx));
     cx.run_until_parked();
-    let v = crate::header::VOL;
+    let v = crate::header::vol();
     let (bx, by) = (x + v.0 + v.2 / 2.0, y + v.1 + v.3 / 2.0);
     let vol = |cx: &mut VisualTestContext| doc.read_with(cx, |d, _| d.song.tracks.iter().find(|x| x.id == id).map(|x| x.volume_db));
     click(cx, bx, by, 1);

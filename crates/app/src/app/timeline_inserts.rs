@@ -4,7 +4,7 @@
 //! Each line says its latency (or why it isn't running), a drag moves it in its chain or onto another track (Option
 //! copies), the right-click menu is the card's, and the "+" under them opens the plug-in picker.
 use super::draw::{hex, text, text_width};
-use super::{Timeline, HEADER_W, RULER_H};
+use super::{Timeline, header_w, RULER_H};
 use crate::inserts::{self, Add};
 use crate::kit::theme::{self, T_XS};
 use gpui::{px, quad, transparent_black, App, BorderStyle, Context, Corners, Edges, Window};
@@ -87,7 +87,7 @@ impl Timeline {
     pub(super) fn has_video(&self, cx: &App) -> bool { self.doc.as_ref().is_some_and(|d| d.read(cx).song.picture.video.is_some()) }
     /// The corner's button under (x, y).
     pub(super) fn corner_at(&self, x: f32, y: f32, cx: &App) -> Option<Add> {
-        if self.doc.is_none() || y >= RULER_H || x >= HEADER_W { return None; }
+        if self.doc.is_none() || y >= RULER_H || x >= header_w() { return None; }
         inserts::add_at(x, y, RULER_H, self.has_video(cx))
     }
     /// The corner's buttons: a new audio or MIDI track after the selected one (as the right-click menu's items do), or
@@ -234,7 +234,7 @@ impl Timeline {
     /// Over a track's lanes (Live: a device dropped on a track's clips), the place is after its last insert.
     pub(super) fn ins_target(&self, x: f32, y: f32, cx: &App) -> Option<InsOver> {
         if x < 0.0 || y < self.view.top() { return None; }
-        let on_lanes = x >= HEADER_W;
+        let on_lanes = x >= header_w();
         let song = self.doc.as_ref()?.read(cx).song.clone();
         let (t, key, top) = if self.in_main(y) {
             let m = song.main.as_ref()?;
@@ -368,7 +368,7 @@ impl Timeline {
 
     /// The insert under a right press (x, y), on a track's header or Main's: its track and unit.
     pub(super) fn insert_for_menu(&self, x: f32, y: f32, cx: &App) -> Option<(String, String)> {
-        if x >= HEADER_W { return None; }
+        if x >= header_w() { return None; }
         let (id, lines, i, _) = if self.in_main(y) { self.main_insert_at(x, y, cx)? } else { self.insert_at(x, y, self.track_row(y)?, cx)? };
         let l = &lines[i];
         (l.kind == inserts::Kind::Insert).then(|| (id, l.unit.clone()))

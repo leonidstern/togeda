@@ -567,7 +567,7 @@ impl Timeline {
     fn cells_shown(&self) -> usize {
         let (_, _, w, _) = self.area.get();
         if w <= 0.0 { return CELLS_SHOWN; }
-        (((w - HEADER_W) * 0.35 / CELL).floor() as usize).clamp(1, CELLS_SHOWN)
+        (((w - header_w()) * 0.35 / CELL).floor() as usize).clamp(1, CELLS_SHOWN)
     }
     fn fit_launcher(&mut self, cx: &App) {
         let n = self.scenes(cx).len();
@@ -577,8 +577,8 @@ impl Timeline {
     }
     /// The scene column and track row under a launcher point (x, y in canvas px); row None on the heads.
     fn launch_at(&self, x: f32, y: f32, cx: &App) -> Option<(String, Option<usize>)> {
-        if !self.launcher_on || x < HEADER_W || x >= self.view.lanes_x() { return None; }
-        let i = ((x - HEADER_W) / CELL) as usize;
+        if !self.launcher_on || x < header_w() || x >= self.view.lanes_x() { return None; }
+        let i = ((x - header_w()) / CELL) as usize;
         if i as f32 * CELL + CELL > self.view.launch_w { return None; } // the column's 1 px right border, not a hidden scene
         let col = self.launch_first + i;
         let (sc, _) = self.scenes(cx).get(col)?.clone();
@@ -1322,16 +1322,16 @@ impl Timeline {
         if let Slot::Lane(_, k) = slot {
             let l = &t.lanes[k];
             let by = if l.by.is_empty() { String::new() } else { format!(" by {}", l.by) };
-            return Over::Said(if x < HEADER_W {
+            return Over::Said(if x < header_w() {
                 format!("Take “{}”{by} on {}: ▶ hears it throughout (for you) · Copy to Main plays the selection on it, or all of it, on the track", l.name, t.name)
             } else {
                 format!("Take “{}”{by}: name bar: drag to move it to another take or onto the track · edges: trim · below: drag to select time, then Copy to Main (Shift+Option+↑) · double-click: the whole take · lit parts (Used) play on {}", l.name, t.name)
             });
         }
-        if matches!(slot, Slot::Auto(..)) && x < HEADER_W {
+        if matches!(slot, Slot::Auto(..)) && x < header_w() {
             return Over::Said(format!("Automation lane on {}: Read plays it, Off keeps the fader's value · Hide takes the row away, the points stay", t.name));
         }
-        if x < HEADER_W {
+        if x < header_w() {
             if let Some(w) = self.insert_words(x, y, row, cx) { return Over::Said(w); }
             let top = self.row_top(row);
             let head = self.head_of(&t.id, cx);
@@ -2037,7 +2037,7 @@ impl Render for Timeline {
                                 window.focus(&this.focus, cx);
                                 return;
                             }
-                            if y < RULER_H && x < HEADER_W && this.launcher_on && this.mix.read(cx).launcher.overriding() {
+                            if y < RULER_H && x < header_w() && this.launcher_on && this.mix.read(cx).launcher.overriding() {
                                 this.mix.update(cx, |m, cx| m.back_to_arrangement(cx)); // the corner's Back to Arrangement
                                 cx.notify();
                                 return;
@@ -2114,9 +2114,9 @@ impl Render for Timeline {
                             if this.in_main(y) {
                                 // Main's block: the volume knob and inserts, then its lanes; nothing under it is a track.
                                 // The lane chooser first: the rest of Main's header selects Main and would take its press.
-                                let _ = x < HEADER_W && this.lane_call(cx, |l, e, d, lc| l.header_down(e, d, x, y, lc)) == Some(true)
+                                let _ = x < header_w() && this.lane_call(cx, |l, e, d, lc| l.header_down(e, d, x, y, lc)) == Some(true)
                                     || this.on_main_row(y) && this.main_down(x, y, ev.click_count >= 2, ev.modifiers.alt, cx)
-                                    || x >= HEADER_W && this.lane_call(cx, |l, e, d, lc| l.down(e, d, x, y, lm, ev.click_count, lc)) == Some(true);
+                                    || x >= header_w() && this.lane_call(cx, |l, e, d, lc| l.down(e, d, x, y, lm, ev.click_count, lc)) == Some(true);
                                 window.focus(&this.focus, cx);
                                 cx.notify();
                                 return;
@@ -2132,22 +2132,22 @@ impl Render for Timeline {
                                 return;
                             }
                             if this.lane_sel.take().is_some() { cx.notify(); } // a press anywhere else lets a take's selection go
-                            if y >= this.view.top() && x < HEADER_W && this.lane_call(cx, |l, e, d, lc| l.header_down(e, d, x, y, lc)) == Some(true) {
+                            if y >= this.view.top() && x < header_w() && this.lane_call(cx, |l, e, d, lc| l.header_down(e, d, x, y, lc)) == Some(true) {
                                 window.focus(&this.focus, cx);
                                 cx.notify();
                                 return;
                             }
-                            if y >= this.view.top() && x >= HEADER_W && this.lane_call(cx, |l, e, d, lc| l.down(e, d, x, y, lm, ev.click_count, lc)) == Some(true) {
+                            if y >= this.view.top() && x >= header_w() && this.lane_call(cx, |l, e, d, lc| l.down(e, d, x, y, lm, ev.click_count, lc)) == Some(true) {
                                 window.focus(&this.focus, cx);
                                 cx.notify();
                                 return;
                             }
-                            if y >= this.view.top() && x < HEADER_W && this.inserts_down(x, y, ev.click_count >= 2, cx) {
+                            if y >= this.view.top() && x < header_w() && this.inserts_down(x, y, ev.click_count >= 2, cx) {
                                 window.focus(&this.focus, cx);
                                 cx.notify();
                                 return;
                             }
-                            if y >= this.view.top() && x < HEADER_W && (this.head_press(x, y, ev.click_count >= 2, ev.modifiers.alt, ev.modifiers.platform, window, cx) || this.header_down(x, y, ev.click_count >= 2, cx) || this.header_body_down(y, ev.modifiers.platform, ev.modifiers.shift, cx)) {
+                            if y >= this.view.top() && x < header_w() && (this.head_press(x, y, ev.click_count >= 2, ev.modifiers.alt, ev.modifiers.platform, window, cx) || this.header_down(x, y, ev.click_count >= 2, cx) || this.header_body_down(y, ev.modifiers.platform, ev.modifiers.shift, cx)) {
                                 // A double-click's name field keeps the keys (as the section strip's above).
                                 if this.head_naming.is_some() { window.prevent_default(); } else { window.focus(&this.focus, cx); }
                                 cx.notify();
@@ -2318,7 +2318,7 @@ impl Render for Timeline {
                             // old app (a mouse notch 1.28x).
                             let z = match ev.delta { ScrollDelta::Lines(l) => (if l.y != 0.0 { l.y } else { l.x }) as f64 * editor_core::keynav::ZOOM_LINE_PX, _ => (if dy != 0.0 { dy } else { dx }) as f64 };
                             this.zoom_at_pointer(f32::from(ev.position.x) - ox, editor_core::keynav::wheel_zoom(z));
-                        } else if this.launcher_on && (HEADER_W..this.view.lanes_x()).contains(&(f32::from(ev.position.x) - ox)) && (dx.abs() > dy.abs() || ev.modifiers.shift) {
+                        } else if this.launcher_on && (header_w()..this.view.lanes_x()).contains(&(f32::from(ev.position.x) - ox)) && (dx.abs() > dy.abs() || ev.modifiers.shift) {
                             // Sideways over the launcher: its scene columns scroll, a column at a time.
                             let d = if ev.modifiers.shift { dy } else { dx };
                             let n = this.scenes(cx).len();

@@ -3,7 +3,7 @@
 //! from it moves the track to where the line shows; a track's bottom edge drags its height (Option: every track,
 //! Option+Shift: the selected ones, double-click: standard; per person); Cmd+G groups the selected tracks; Restore Last
 //! Selection steps back through earlier clip and time selections; Select Previous and Next Clip walk a track.
-use super::{Timeline, HEADER_W};
+use super::{Timeline, header_w};
 use editor_core::selhist::{self, Pick};
 use editor_core::track_layout as tl;
 use gpui::Context;
@@ -64,7 +64,7 @@ impl Timeline {
         use crate::rows::Slot;
         let Some(slot) = self.slot_at(y) else { return false };
         let Slot::Track(row) = slot else { return true };
-        if x < HEADER_W {
+        if x < header_w() {
             let t = &self.data.project.tracks[row];
             let head = self.head_of(&t.id, cx);
             return self.insert_words(x, y, row, cx).is_some() || self.head_hit(&head, &t.id, x, y - self.row_top(row), self.data.rows.track_h_of(row)).is_some();

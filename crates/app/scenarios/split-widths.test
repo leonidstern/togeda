@@ -1,0 +1,48 @@
+# Live's splitters (Leo 2026-12-07): the browser's right edge sizes the browser, the track headers' right edge sizes
+# the header column; each shows the left-right pointer, stays in its range, and a double-click puts it back.
+open: Demo Song
+size: 1440x900
+frame
+expect:browser_w=280
+expect:header_w=260
+move:@Browser edge
+frame
+expect:cursor=ResizeLeftRight
+move:@Track headers edge
+frame
+expect:cursor=ResizeLeftRight
+drag:@Browser edge>+60,+0
+frame
+expect:browser_w=340
+drag:@Browser edge>-400,+0
+frame
+expect:browser_w=240  # never narrower than the source icons and the filter column
+drag:@Browser edge>+800,+0
+frame
+expect:browser_w=560
+dbl:@Browser edge
+frame
+expect:browser_w=280
+drag:@Track headers edge>+80,+0
+frame
+expect:header_w=340
+# Live's grid moved with the right edge: the volume box is still under the pointer where it is drawn.
+move:@Drums volume
+frame
+expect:cursor=ResizeUpDown
+drag:@Track headers edge>-400,+0
+frame
+expect:header_w=220
+drag:@Track headers edge>+900,+0
+frame
+expect:header_w=480
+dbl:@Track headers edge
+frame
+expect:header_w=260
+# A press that never moves keeps the width.
+click:@Track headers edge
+frame
+expect:header_w=260
+# Dragging stays inside a 120 Hz frame and moves nothing it shouldn't.
+run:browser:120
+run:headers:120
