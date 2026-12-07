@@ -266,7 +266,9 @@ impl SidePanel {
             }),
             cx.subscribe(&field, |this: &mut Self, _, ev: &FieldEvent, cx| {
                 match ev {
-                    FieldEvent::Submit(_) => this.send(false, cx),
+                    // Return does what the box's main (blue) button does (`enter_does`): Ask Agent where the agent can
+                    // be asked, not a project message under an Ask Agent button (Leo 2026-12-07, "sup" got no answer).
+                    FieldEvent::Submit(_) => this.submit(cx),
                     // Esc in the box closes the ··· and Pin… lists over it.
                     FieldEvent::Cancel if this.more.is_some() || this.picker => { this.more = None; this.picker = false; cx.notify(); }
                     _ => {}
@@ -318,6 +320,16 @@ impl SidePanel {
     pub fn chat_open(&self) -> bool { self.kind == Kind::Comments && self.tab == Tab::Chat }
     /// Send: a comment on the project (or the place the menu named). `ask`: it also goes to the agent, as a reply in
     /// the thread whose answer is the newest message (Answer Claude), else as a new message (Ask Agent).
+    /// Return in the box: the main button's action (`enter_does`).
+    pub(super) fn submit(&mut self, cx: &mut Context<Self>) {
+        let (can_ask, draft) = { let d = self.doc.read(cx); (d.can_ask_agent(), d.draft.is_some()) };
+        let review = !draft && self.review_answering(cx).is_some();
+        match enter_does(can_ask, review) {
+            Enter::Review => if !self.review_sending() { self.answer_review(cx) },
+            Enter::Ask => self.send(true, cx),
+            Enter::Send => self.send(false, cx),
+        }
+    }
     fn send(&mut self, ask: bool, cx: &mut Context<Self>) {
         let body = self.field.read(cx).text().trim().to_string();
         if body.is_empty() { return; }
@@ -639,9 +651,10 @@ impl SidePanel {
         let focused = self.field.read(cx).focus_handle_is(window, cx);
         let answer = review_ask.as_ref().or(ask_label.as_ref().filter(|l| l.starts_with("Answer ")));
         let words = match (answer, &ask_label) {
-            (Some(a), _) => format!("Message the project, or answer {}…", a.trim_start_matches("Answer ")),
-            (None, Some(l)) if l.starts_with("Ask Claude about ") => format!("Message about {}, or ask the agent…", l.trim_start_matches("Ask Claude about ")),
-            (None, Some(_)) => "Message the project, or ask the agent…".to_string(),
+            // The Chat is a chat with agents (Leo 2026-12-07, "its only with agents chat"): the words say who Return asks.
+            (Some(a), _) => format!("Answer {}…", a.trim_start_matches("Answer ")),
+            (None, Some(l)) if l.starts_with("Ask Claude about ") => format!("Ask the agent about {}…", l.trim_start_matches("Ask Claude about ")),
+            (None, Some(_)) => "Ask the agent…".to_string(),
             (None, None) => "Message the project… Type @ to name someone.".to_string(),
         };
         let field = self.field.clone();
@@ -663,8 +676,10 @@ impl SidePanel {
                 .child(button_said("pin", Icon::Pin, "Pin a Comment…", self.picker, false, "Pin a Comment…: on the selection, a clip or the playhead")
                     .on_click(cx.listener(|this, _, _, cx| { this.picker = !this.picker; cx.notify(); })))
                 .child(div().flex_1())
-                .child(Push::new("send", "Send").small().info("Send: posts it in the Chat").tone(if ask_label.is_some() || review_ask.is_some() { Tone::Plain } else { Tone::Main }).disabled(empty).on_click(cx.listener(|this, _, _, cx| this.send(false, cx))))
-                .when_some(ask_label, |d, l| d.child(Push::new("ask-agent", l.clone()).small().shrink().info(if l.starts_with("Answer") { format!("{l}: sends it to the agent, who goes on where it was") } else { "Ask Agent: sends it and starts Claude Code on this project to answer (its edits come in here, to Revert or Keep)".into() }).tone(if review_ask.is_some() { Tone::Plain } else { Tone::Main }).disabled(empty).on_click(cx.listener(|this, _, _, cx| this.send(true, cx)))))
+                // No Send beside Ask Agent: the Chat is a chat with agents (Leo 2026-12-07, "its only with agents chat"), so a
+                // message there always asks one. Send stays only where no agent can be asked (no project folder here).
+                .when(ask_label.is_none(), |d| d.child(Push::new("send", "Send").small().info("Send: posts it in the Chat (Return)").tone(if review_ask.is_some() { Tone::Plain } else { Tone::Main }).disabled(empty).on_click(cx.listener(|this, _, _, cx| this.send(false, cx)))))
+                .when_some(ask_label, |d, l| d.child(Push::new("ask-agent", l.clone()).small().shrink().info(if l.starts_with("Answer") { format!("{l}: sends it to the agent, who goes on where it was (Return)") } else { "Ask Agent: sends it and starts Claude Code on this project to answer (Return; its edits come in here, to Revert or Keep)".into() }).tone(if review_ask.is_some() { Tone::Plain } else { Tone::Main }).disabled(empty).on_click(cx.listener(|this, _, _, cx| this.send(true, cx)))))
                 .when_some(review_ask, |d, l| d.child(Push::new("answer-review", l).small().shrink().tone(Tone::Main).disabled(empty || self.review_sending()).on_click(cx.listener(|this, _, _, cx| this.answer_review(cx))))))
             .into_any_element()
     }
@@ -972,11 +987,57 @@ mod tests {
         });
     }
 
+    /// Return does the box's main button (Leo 2026-12-07, "sup" got no answer: Return sent it to the project only, under
+    /// a blue Ask Agent).
+    #[test]
+    fn return_does_the_main_button() {
+        assert_eq!(enter_does(true, false), Enter::Ask, "the agent can answer: Return asks it");
+        assert_eq!(enter_does(false, false), Enter::Send, "no agent here: a message to the project");
+        assert_eq!(enter_does(true, true), Enter::Review, "a reviewer's comment is newest: Return answers them");
+    }
+
+    /// Return in the box while the agent's answer is the newest message: the words go to the agent (here it is still
+    /// busy on that thread, so no Claude Code starts in a test, and the step says it was asked).
+    #[gpui::test]
+    fn return_in_the_chat_box_asks_the_agent(cx: &mut gpui::TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        let file = editor_core::fixture::make_project(dir.path(), "Night Drive").unwrap().togeda;
+        let doc = cx.new(|_| crate::panels::Doc::open(&file, "anna").unwrap());
+        let id = doc.update(cx, |d, _| {
+            let id = d.edit.ed.add_comment(&serde_json::json!({"k": "song"}), "make it louder", &[], None).unwrap();
+            d.edit.ed.user = "agent:claude".into();
+            d.edit.ed.reply(&id, "Done, +2 dB.", &[]);
+            d.edit.ed.user = "anna".into();
+            d.agent.working.insert(id.clone(), std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false)));
+            id
+        });
+        cx.update(crate::kit::init);
+        let (view, cx) = cx.add_window_view(|_, cx| SidePanel::new(doc.clone(), Kind::Comments, cx));
+        cx.run_until_parked();
+        assert!(doc.read_with(cx, |d, _| d.can_ask_agent()), "the project has a folder: the agent can be asked");
+        view.update_in(cx, |v, window, cx| { v.field.update(cx, |f, cx| f.set_text("sup", cx)); let h = v.field.read(cx).focus_handle(cx); window.focus(&h, cx) });
+        cx.simulate_keystrokes("enter");
+        let (replies, step) = doc.read_with(cx, |d, _| (
+            d.edit.ed.threads().into_iter().find(|t| t.id == id).map(|t| t.replies.iter().map(|r| r.body.clone()).collect::<Vec<_>>()),
+            d.last_step.clone(),
+        ));
+        assert_eq!(replies, Some(vec!["Done, +2 dB.".to_string(), "sup".to_string()]), "Return answers Claude in its thread");
+        assert_eq!(step.as_deref(), Some("Couldn't ask the agent: The agent is still working on this comment."), "and asks the agent, not only the project");
+    }
+
     #[test]
     fn names() {
         assert_eq!(author_name("agent:claude"), "Claude");
         assert_eq!(author_name("leo"), "leo");
     }
+}
+
+/// What Return in the Chat's box does: the box's main (blue) button. A reviewer's comment as the newest message makes
+/// Answer them main; else, where the agent can be asked, Ask Agent (or Answer Claude); else Send to the project.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Enter { Send, Ask, Review }
+pub(super) fn enter_does(can_ask: bool, review: bool) -> Enter {
+    if review { Enter::Review } else if can_ask { Enter::Ask } else { Enter::Send }
 }
 
 #[cfg(test)]

@@ -1645,7 +1645,9 @@ follow, add one line here in the same PR.
   2026-11-30, "answer similar behaviour as in labit"): every message and reply on its own in time order (ChatMsg;
   yours right, others left with their name), an answer quoting what it answers (click goes there), ✓ on yours once
   answered, a New line over the first unread; while the agent's answer is the newest (under 20 min) the box's Ask Agent
-  is "Answer Claude" and replies in that thread (`chatAnswering`). An ask's edits follow its newest message as a list
+  is "Answer Claude" and replies in that thread (`chatAnswering`). The Chat is a chat with agents (Leo 2026-12-07, "its
+  only with agents chat"): where an agent can be asked the box has no Send, only Ask Agent (or Answer Claude), and
+  Return asks it (`enter_does` in panels/side.rs); Send shows only where no agent can be asked. An ask's edits follow its newest message as a list
   (EditGroup: Listen, Before/After, Revert All, Keep All), and a terminal agent's runs under 20 min apart are one
   message too. A comment on a track, clip or bars is
   a pin: the author's dot at its start on the track, its card opening in place (`openPin`, `#pin-card`; no track: on
