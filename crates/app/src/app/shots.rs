@@ -59,6 +59,14 @@ pub struct Shooter {
     /// Time spent running background tasks inside `park` (the headless scheduler runs them on this thread; the app
     /// runs them on others, so a step's time leaves them out).
     bg_ms: f64,
+    /// `media:fake`: a made-up sound handed out as every file's samples when the deep zoom asks (the app's media
+    /// store, answering by the next frame); None, the samples never come (no app).
+    media: Option<Arc<Vec<f32>>>,
+    /// The last `run:`'s wave flips: frames where a clip's waveform was drawn from the other source (samples or
+    /// peaks) for one or two frames and then the first again (the zoom flicker, Leo 2026-12-07).
+    pub wave_flips: usize,
+    /// The last `run:`'s clips drawn from their samples in at least one frame.
+    pub wave_samples: usize,
 }
 
 /// Frames kept a step at most: past it the work runs without frames (a long step's cost stays bounded).
@@ -112,7 +120,7 @@ impl Shooter {
         let trace_from = editor_core::trace::global().lock().map_or(0, |t| t.logged());
         // The offscreen window's own scale, so its picture keeps the window's pixels (2x times the zoom).
         if z != 1.0 { cx.simulate_window_scale_factor_change(win.into(), 2.0 * z); }
-        let mut s = Self { cx, zoom: z, win: win.into(), shell: win, frame: Vec::new(), quiet: false, kept: Default::default(), kept_song: vec![], trace_from, watch: None, pointer: (-1000.0, -1000.0), watch_ms: 0.0, watch_max: 0.0, step_ms: 0.0, bg_ms: 0.0 };
+        let mut s = Self { cx, zoom: z, win: win.into(), shell: win, frame: Vec::new(), quiet: false, kept: Default::default(), kept_song: vec![], trace_from, watch: None, pointer: (-1000.0, -1000.0), watch_ms: 0.0, watch_max: 0.0, step_ms: 0.0, bg_ms: 0.0, media: None, wave_flips: 0, wave_samples: 0 };
         // Background work apart, so `open under:` counts only the window's own (speed pick 1, 2026-12-05).
         s.park();
         Ok(s)
@@ -283,6 +291,7 @@ impl Shooter {
         let mut was = self.sizes()?;
         self.frame()?;
         let (mut ms, mut jumps, mut named) = (Vec::with_capacity(n), 0usize, Vec::<String>::new());
+        let mut drawn = std::collections::HashMap::<u64, Vec<bool>>::new();
         for i in 0..n {
             let f = i as f32 / n as f32; // 0..1 through the run
             // The run's shape: out and back (a triangle), so it ends near where it began.
@@ -316,6 +325,9 @@ impl Shooter {
             let input = t0.elapsed().as_secs_f64() * 1e3 - self.bg_ms;
             let draw: f64 = self.frame()?[0].1.parse().unwrap_or(0.0);
             ms.push(input + draw);
+            // What each clip's waveform was drawn from, then the samples that frame asked for (they arrive by the next).
+            for (clip, from) in super::draw_keep::sources() { drawn.entry(clip).or_default().push(from); }
+            self.serve_samples()?;
             // SHOTS_RUN_FRAMES=1: each frame's input and draw apart, to find what a slow one paid for.
             if std::env::var_os("SHOTS_RUN_FRAMES").is_some() { println!("run {kind} frame {i}: input={input:.2} draw={draw:.2}"); }
             // SHOTS_RUN_SHOT=<dir>: the run's middle frame as a picture (the clip halfway across, the edge up), untimed.
@@ -339,9 +351,59 @@ impl Shooter {
         let q = |p: f64| s[((s.len() - 1) as f64 * p).round() as usize];
         let over = |b: f64| ms.iter().filter(|&&m| m > b).count();
         let worst = ms.iter().enumerate().max_by(|a, b| a.1.total_cmp(b.1)).map_or(0, |(i, _)| i);
-        let line = format!("run {kind}: frames={n} p50={:.2} p95={:.2} p99={:.2} max={:.2} max_at={worst} over8={} over16={} jumps={jumps}", q(0.5), q(0.95), q(0.99), s[s.len() - 1], over(1000.0 / 120.0), over(1000.0 / 60.0));
+        self.wave_flips = drawn.values().map(|v| wave_flips(v)).sum();
+        self.wave_samples = drawn.values().filter(|v| v.contains(&true)).count();
+        // For `expect:run.wave_flips=0` after the run.
+        self.frame.retain(|(k, _)| !k.starts_with("run."));
+        self.frame.push(("run.wave_flips", self.wave_flips.to_string()));
+        self.frame.push(("run.wave_samples", self.wave_samples.to_string()));
+        let line = format!("run {kind}: frames={n} p50={:.2} p95={:.2} p99={:.2} max={:.2} max_at={worst} over8={} over16={} jumps={jumps} wave_flips={}", q(0.5), q(0.95), q(0.99), s[s.len() - 1], over(1000.0 / 120.0), over(1000.0 / 60.0), self.wave_flips);
         if !self.quiet { println!("{line}"); if !named.is_empty() { println!("run {kind} jumped: {}", named.join("; ")); } }
         Ok(())
+    }
+
+    /// `media:fake`: every audio clip's file gets peaks as the media store writes them (peaks-v1's levels, fine to
+    /// coarse) and its samples when the deep zoom asks, from one made-up sound, so a motion draws waveforms the way
+    /// the app with its media store does: the peaks, and past the finest peak the file's own samples.
+    fn fake_media(&mut self) -> anyhow::Result<()> {
+        const RATE: u32 = 48_000;
+        // Two minutes of beats: a decaying 110 Hz thump every half second over a little noise, so every zoom has a shape.
+        let mut seed = 1u32;
+        let pcm: Vec<f32> = (0..RATE as usize * 120).map(|i| {
+            seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            let t = (i % (RATE as usize / 2)) as f32 / RATE as f32;
+            0.8 * (-t * 9.0).exp() * (std::f32::consts::TAU * 110.0 * t).sin() + 0.05 * ((seed >> 8) as f32 / (1u32 << 24) as f32 - 0.5)
+        }).collect();
+        let levels = [64u32, 512, 4096, 32768].iter().map(|&per| {
+            let data: Vec<(i8, i8)> = pcm.chunks(per as usize).map(|c| {
+                let (lo, hi) = c.iter().fold((1f32, -1f32), |(l, h), v| (l.min(*v), h.max(*v)));
+                ((lo * 127.0).floor().clamp(-127.0, 127.0) as i8, (hi * 127.0).ceil().clamp(-127.0, 127.0) as i8)
+            }).collect();
+            project::PeakLevel { frames_per_peak: per, count: data.len() as u32, data }
+        }).collect();
+        let pk = project::Peaks { rate: RATE, channels: 1, frames: pcm.len() as u64, levels };
+        self.with_timeline(move |t, cx| {
+            let mut peaks = t.data.peaks.lock().unwrap();
+            let clips = t.data.project.tracks.iter().flat_map(|tr| tr.clips.iter().chain(tr.lanes.iter().flat_map(|l| l.clips.iter())));
+            for h in clips.filter_map(|c| c.hash.clone()) { peaks.entry(h).or_insert_with(|| pk.clone()); }
+            cx.notify();
+        })?;
+        self.media = Some(Arc::new(pcm));
+        self.park();
+        Ok(())
+    }
+
+    /// With `media:fake`, the chunks of samples the last frame asked for, handed to the timeline.
+    fn serve_samples(&mut self) -> anyhow::Result<()> {
+        let Some(pcm) = self.media.clone() else { return Ok(()) };
+        self.with_timeline(move |t, _| {
+            let mut s = t.data.samples.lock().unwrap();
+            for (hash, chunk) in std::mem::take(&mut s.want) {
+                let a = (chunk * crate::samples::CHUNK) as usize;
+                let b = (a + crate::samples::CHUNK as usize).min(pcm.len());
+                s.put(&hash, chunk, pcm.get(a..b).map(<[f32]>::to_vec).unwrap_or_default());
+            }
+        })
     }
 
     /// Each control and panel part on screen by name and its box, for `run:`'s jumps: not words (their width is
@@ -970,6 +1032,14 @@ impl Shooter {
             })?,
             "wait" => self.wait(v.parse()?),
             "run" => self.run(v)?,
+            // `view:<px a beat>[@<beat>]`: the timeline at that zoom, that beat at its left edge (0 unless given).
+            "view" => {
+                let (z, at) = v.split_once('@').map_or((v, "0"), |(a, b)| (a, b));
+                let (ppb, x): (f64, f64) = (z.trim().parse()?, at.trim().parse()?);
+                self.with_timeline(move |t, cx| { t.view.ppb = ppb; t.view.x_beats = x; cx.notify(); })?;
+                self.park();
+            }
+            "media" if v == "fake" => self.fake_media()?,
             // Live states a picture has no engine for (motion recs): `motion:meters` (every meter loud, then quieter, so
             // the peak marks hold above), `motion:play@<beat>` (the transport playing there), `motion:agent@<track>`
             // (an agent's run just changed the track's first clip), `motion:hit@<target key>` (a controller moved it).
@@ -1548,6 +1618,16 @@ mod tests {
     }
 
     #[test]
+    fn wave_flips_are_short_changes_and_back() {
+        use super::wave_flips;
+        let (p, s) = (false, true);
+        assert_eq!(wave_flips(&[p, p, p, s, s, s, s]), 0, "the zoom passing the finest peak");
+        assert_eq!(wave_flips(&[p, s, s, s, s, p, p]), 0, "in and out again");
+        assert_eq!(wave_flips(&[s, s, s, p, s, s, s, p, p, s, s, s]), 2, "peaks for a frame, then two");
+        assert_eq!(wave_flips(&[s, p, s]), 1);
+    }
+
+    #[test]
     fn steps_press_controls_and_clips_by_name() {
         let dir = std::env::temp_dir().join("togeda-shots-names");
         let _ = std::fs::remove_dir_all(&dir);
@@ -1641,6 +1721,15 @@ fn tiles_of(sc: &gpui::Scene, scale: f32) -> std::collections::HashMap<u32, u64>
     for g in &sc.polychrome_sprites { put(&g.bounds, &g.content_mask, &|e| { format!("{:?}{}", g.tile.tile_id, g.opacity).hash(e); }); }
     for u in &sc.underlines { put(&u.bounds, &u.content_mask, &|e| { format!("{:?}", u.color).hash(e); }); }
     h.into_iter().map(|(k, v)| (k, v.finish())).collect()
+}
+
+/// A clip's wave flips over a run: its waveform's source frame by frame (true: samples) changing for one or two
+/// frames and back. A change that stays (the zoom passing the finest peak, the samples arriving) is not one.
+fn wave_flips(from: &[bool]) -> usize {
+    let mut runs: Vec<usize> = vec![];
+    for (i, &f) in from.iter().enumerate() { if i == 0 || f != from[i - 1] { runs.push(1) } else { *runs.last_mut().unwrap() += 1 } }
+    if runs.len() < 3 { return 0; }
+    runs[1..runs.len() - 1].iter().filter(|&&n| n <= 2).count()
 }
 
 type Boxes = std::collections::HashMap<String, (f32, f32, f32, f32)>;

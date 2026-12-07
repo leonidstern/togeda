@@ -92,6 +92,11 @@ try {
     fluency[`motion ${label} frames over 8.3 ms`] = metric(r?.over8 ?? null, "frames", "lower", 2);
   }
   fluency["motion jumps"] = metric([...Object.values(arr), ...Object.values(ses)].reduce((a, r) => a + (r.jumps ?? 0), 0), "frames", "lower", 0);
+  // Waveforms through a zoom (Leo 2026-12-07, "some zooms making it flick"): the big project with peaks as the media
+  // store writes them and samples on call (`media:fake`), zoomed in past the finest peak and out again; a wave flip is
+  // a clip drawn from its samples, then its peaks for a frame or two, then its samples again (or the other way).
+  const waves = runsOf(run(join(BIN, "shots"), [file, "--size", "1440x900", "--out", join(tmp, "wshots"), "media:fake", "view:100", "frame", "run:zoom"]));
+  fluency["motion zoom wave flips"] = metric(waves.zoom?.wave_flips ?? null, "frames", "lower", 0);
   // App start (Leo 2026-12-07, rec 4): the Togeda Edge this Mac has (built from main after each merge,
   // /Users/Shared/Togeda Edge) through launch-bench.sh; a session with no window server gives size and time to main
   // only. TOGEDA_APP names another bundle (none there: skipped); LAUNCH_NO_WINDOW=1 keeps windows off a person's screen.

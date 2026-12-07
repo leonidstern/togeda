@@ -129,6 +129,7 @@ pub fn paint_all(data: &Data, v: View, ov: &Overlay, bounds: Bounds<Pixels>, win
     let sel_on = |i: usize| ov.range.as_ref().filter(|r| r.2.contains(&i)).map(|r| (r.0, r.1));
     let t_start = Instant::now();
     draw_keep::frame();
+    data.samples.lock().unwrap().frame();
     // The view's left edge on a whole device pixel: a trackpad scrolls by fractions of a pixel, and drawn at those
     // fractions every clip edge, name, bar number and section label shimmered as it moved. Snapped, everything at a
     // given beat moves in whole device pixels and looks the same in every frame.
@@ -1310,15 +1311,24 @@ fn paint_clip(
         if let Some((h, pk)) = real {
             let fpb = pk.rate as f64 * 60.0 / data.project.bpm;
             let fpp = fpb / ppb64;
-            let finest = pk.levels.last().map_or(64, |l| l.frames_per_peak);
+            let finest = pk.finest().map_or(64, |l| l.frames_per_peak);
             if lp.is_none() && samples::deep(fpp, finest) {
                 // A column a device pixel (two a point on Retina), so the curve's steps are half as wide.
                 let g = samples::Grid::new(origin, vx0 as f64, vx1 as f64, 1.0 / dpr, dpr);
                 let (n, fpd) = (g.n, fpp / dpr);
                 let f0 = g.first as f64 * fpd;
                 let (a, b) = (f0.floor() as i64 - samples::TAPS - 1, (f0 + n as f64 * fpd).ceil() as i64 + samples::TAPS + 1);
-                let got = data.samples.lock().unwrap().range(h, a, b);
+                let got = {
+                    let mut s = data.samples.lock().unwrap();
+                    let got = s.range(h, a, b);
+                    // Half a screen's worth more each side asked for too, so a zoom out or a scroll finds its samples
+                    // already here instead of drawing the peaks for a frame while they come (a flicker).
+                    let more = (b - a) / 2;
+                    s.prefetch(h, a - more, (b + more).min(pk.frames as i64));
+                    got
+                };
                 if let Some((off, d)) = got {
+                    draw_keep::drew(draw_keep::key(&c.id), true);
                     let cols = samples::columns(&d, off, f0, fpd, n);
                     let taller: Vec<_>; // Waveform Zoom: the values taller, clamped in the clip by paint_samples
                     let cols = if wz != 1.0 { taller = cols.iter().map(|c| c.map(|(a, b)| (a * wz, b * wz))).collect(); &taller } else { &cols };
@@ -1327,6 +1337,7 @@ fn paint_clip(
                 }
                 // Not here yet: the finest peaks, stretched, until they are.
             }
+            draw_keep::drew(draw_keep::key(&c.id), false);
         }
         let step = 2.0f32;
         let g = samples::Grid::new(origin, vx0 as f64, vx1 as f64, step as f64, dpr);
@@ -1336,7 +1347,7 @@ fn paint_clip(
         // Kept between frames (draw_keep) by everything the shape is made of: the audio (and how much of its peaks
         // are here), the clip's place in it, the zoom, its place on screen and its height.
         let wave_key = draw_keep::key((
-            (c.hash.as_deref(), real.map(|(_, pk)| (pk.levels.len(), pk.levels.last().map(|l| l.count), pk.rate, pk.frames)), data.synth, fnv(&c.id)),
+            (c.hash.as_deref(), real.map(|(_, pk)| (pk.levels.len(), pk.finest().map(|l| l.count), pk.rate, pk.frames)), data.synth, fnv(&c.id)),
             (origin.to_bits(), g.first, g.n, step.to_bits(), ppb64.to_bits(), data.project.bpm.to_bits()),
             (skip.to_bits(), lp.map(f64::to_bits), c.repeats.iter().fold(0u64, |h, r| h.rotate_left(7) ^ r.to_bits())),
             (mid.to_bits(), amp.to_bits(), wz.to_bits()),
@@ -1344,7 +1355,7 @@ fn paint_clip(
         // The columns' values by what they're read from alone (not the clip's place on screen, its height or Waveform
         // Zoom): a scroll, an overview drag or another track's height only moves them (draw_keep::columns).
         let cols_key = draw_keep::key((
-            (c.hash.as_deref(), real.map(|(_, pk)| (pk.levels.len(), pk.levels.last().map(|l| l.count), pk.rate, pk.frames)), data.synth, fnv(&c.id)),
+            (c.hash.as_deref(), real.map(|(_, pk)| (pk.levels.len(), pk.finest().map(|l| l.count), pk.rate, pk.frames)), data.synth, fnv(&c.id)),
             (step.to_bits(), ppb64.to_bits(), data.project.bpm.to_bits()),
             (skip.to_bits(), lp.map(f64::to_bits), c.repeats.iter().fold(0u64, |h, r| h.rotate_left(7) ^ r.to_bits())),
         ));

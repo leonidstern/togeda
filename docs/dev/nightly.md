@@ -134,7 +134,9 @@ scroll and playing with a scene launched. Each frame is timed as the app pays fo
 then the frame; work sent off the window's thread left out, as in `timed:`), giving p50, p99 and the frames over 8.3 ms
 (a 120 Hz frame). Jumps count frames where a control changed size when the motion doesn't size it or moved other than
 the rest that moved (Leo's no-layout-jumps rule as a number; words, clips, lanes and anything cut by a scroll are left
-out); a jump fails nothing yet but is flagged night to night. The clock moves on without running work inline
+out); a jump fails nothing yet but is flagged night to night. Wave flips: the big project's zoom again with
+`media:fake` (peaks as the media store writes them, samples on call), from 100 px a beat in past the finest peak and out:
+frames where a clip's waveform went from its samples to its peaks for a frame or two and back (the zoom flicker). The clock moves on without running work inline
 (`advance_clock` did, and waited there for real threads: a 26 ms frame that wasn't the app's). The steps' order fixes
 the fake clock, so the 5 s backup tick (housekeeping.rs, on the window's thread, about 20 ms on the big project) lands
 in the clip drag every night. The real window on a screen is a by-hand check: `node crates/app/macos/present-bench.mjs`
