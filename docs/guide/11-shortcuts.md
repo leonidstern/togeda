@@ -173,7 +173,7 @@ Duplicate in every set where the DAW's own key can't be used.
 |---|---|
 | New Audio Track | Cmd+T or Cmd+Option+T |
 | New MIDI Track | Cmd+Option+Shift+T |
-| Duplicate Track | Option+Shift+D, or Cmd+D with only a track selected |
+| Duplicate Track | Option+Shift+D, or Cmd+D on a track picked by its header |
 | Import Audio… (files from the Finder on new tracks at the insert line) | Cmd+Shift+I, every key set |
 | Import Tracks… (from another project, Pro Tools' Import Session Data) | Option+Shift+I (Windows: Alt+Shift+I), every key set |
 | New Return Track | Cmd+Option+R |

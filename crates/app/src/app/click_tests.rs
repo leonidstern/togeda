@@ -1159,3 +1159,32 @@ fn delete_takes_a_picked_track_and_the_last_track_stays(cx: &mut TestAppContext)
     assert!(t.read_with(cx, |t, _| t.shared.status.lock().unwrap().contains("keeps one track")));
     assert!(t.read_with(cx, |t, cx| t.menu_disabled(cx).contains(&"Delete Track")), "the menu greys Delete Track");
 }
+
+/// Leo 2026-12-07 ("duplicate track cmdd?"): Cmd+D on a track picked by its header copies the track, as in Live; with
+/// a clip picked it copies the clip.
+#[gpui::test]
+fn cmd_d_copies_a_picked_track_and_a_picked_clip(cx: &mut TestAppContext) {
+    let (t, doc, cx, _dir) = open(cx);
+    t.update(cx, |t, cx| { t.view.x_beats = 0.0; cx.notify(); });
+    cx.run_until_parked();
+    let tracks = |cx: &mut VisualTestContext| doc.read_with(cx, |d, _| d.song.tracks.len());
+    let n = tracks(cx);
+    let (row, cx0, cy0) = t.read_with(cx, |t, _| {
+        let (ox, oy, _, _) = t.area.get();
+        let (row, c) = t.data.project.tracks.iter().enumerate().find_map(|(i, tr)| tr.clips.first().map(|c| (i, c.clone()))).unwrap();
+        let x = ox + t.view.lanes_x() + ((c.start_beats - t.view.x_beats) * t.view.ppb) as f32 + 12.0;
+        (row, x, oy + t.row_top(row) + editor_core::edit::NAME_H / 2.0)
+    });
+    click(cx, cx0, cy0, 1);
+    let before: Vec<String> = doc.read_with(cx, |d, _| d.song.clips.iter().map(|c| c.id.clone()).collect());
+    cx.simulate_keystrokes("cmd-d");
+    cx.run_until_parked();
+    assert_eq!(tracks(cx), n, "a picked clip is copied, not its track");
+    assert!(t.read_with(cx, |t, _| t.sel.ids().iter().any(|id| !before.contains(id))), "the copy is a new clip, picked");
+    t.update(cx, |t, cx| { let y = t.row_top(row) + 20.0; assert!(t.header_body_down(y, false, false, cx)); t.reorder = None; });
+    cx.run_until_parked();
+    cx.simulate_keystrokes("cmd-d");
+    cx.run_until_parked();
+    assert_eq!(tracks(cx), n + 1, "the picked track is copied");
+    assert!(t.read_with(cx, |t, _| t.shared.status.lock().unwrap().starts_with("Duplicated")));
+}

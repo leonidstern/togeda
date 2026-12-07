@@ -193,6 +193,11 @@ impl Timeline {
             return;
         }
         let ids = self.sel.ids().to_vec();
+        // A track picked by its header: Cmd+D copies the track (Leo 2026-12-07, "duplicate track cmdd?", as Live). The
+        // copy is picked, so Cmd+D again copies it again and Delete takes it.
+        if ids.is_empty() && self.head_picked {
+            if let Some(id) = self.doc.as_ref().and_then(|d| d.read(cx).selected_track.clone()) { return self.duplicate_tracks(&id, cx); }
+        }
         if ids.is_empty() { return self.status("Duplicate: select clips or time first"); }
         if let Some(made) = self.write("Duplicate", cx, |e| e.duplicate(&ids)) {
             self.sel.replace(made);

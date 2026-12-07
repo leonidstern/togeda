@@ -116,7 +116,9 @@ impl Timeline {
         let Some(doc) = self.doc.clone() else { return false };
         let Some(row) = self.track_row(y) else { return false };
         let id = self.data.project.tracks[row].id.clone();
-        self.head_picked = true; // Delete takes the track now (Live)
+        self.head_picked = true; // Delete and Cmd+D take the track now (Live)
+        // The track is what's picked now, as in Live: clips picked before let go, so Delete and Cmd+D don't take them.
+        if !self.sel.ids().is_empty() { self.sel.clear(); self.share_sel(cx); }
         if range {
             let sel = doc.read(cx).selected_tracks();
             let ids = self.ids();
