@@ -1,0 +1,10 @@
+# A new section left without a name gets a made-up one that clashes with none of the others.
+# covers: EDT-SECT-4
+open: Demo Song
+do:GoToStart
+do:ForwardOneBar
+do:ForwardOneBar
+do:AddSection
+key:enter
+# Bridge: the first of Intro, Verse, Chorus, Bridge, Outro no section has (it was "Intro" again, a clash).
+expect:sections=Intro@0.00, Bridge@8.00, Verse@16.00, Chorus@48.00, Verse 2@80.00, Outro@112.00

@@ -1,5 +1,5 @@
 // A cut list drawn by the Mac (agent video, Leo 2026-12-01 "do recs" 1-5 and the After Effects list 1-7;
-// web/src/arrange/cutList.ts and cutPlayer.ts are the reference for what goes where). The command line resolves
+// crates/cli/src/cut_list.rs and cutPlayer.ts are the reference for what goes where). The command line resolves
 // the list into a plan (shots placed in the picture with full paths, layers as written with shapes as polylines,
 // the music's envelopes) and this draws it: the shots as one AVFoundation composition played from their files
 // (crossfades as opacity ramps, fit or fill and a zoom as transforms), the layers with Core Graphics, Core Text and

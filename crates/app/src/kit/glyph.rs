@@ -55,13 +55,28 @@ pub fn wrap_two(s: &str, w: f32, break_long: bool, mut width: impl FnMut(&str) -
     vec![chars[..n].iter().collect(), chars[n..].iter().collect()]
 }
 
-/// Words written bottom to top in `b`, one column per line from the left, `size` px, `medium` weight, in `color`. The
+/// `s` on one line of at most `room` px: whole when it fits, else cut at the end with "…" (Live's, Bitwig's and Logic's
+/// track names: the layout around a name never moves for its length, Leo 2026-12-03). The full name is in the info bar.
+pub fn ellipsize(s: &str, room: f32, mut width: impl FnMut(&str) -> f32) -> String {
+    if width(s) <= room { return s.to_string(); }
+    let chars: Vec<char> = s.chars().collect();
+    // The longest start that fits with the "…", its trailing spaces dropped ("Open Hat…", not "Open Hat …").
+    let (mut lo, mut hi) = (0usize, chars.len());
+    while lo < hi {
+        let mid = (lo + hi).div_ceil(2);
+        let t: String = chars[..mid].iter().collect::<String>().trim_end().to_string() + "\u{2026}";
+        if width(&t) <= room { lo = mid; } else { hi = mid - 1; }
+    }
+    chars[..lo].iter().collect::<String>().trim_end().to_string() + "\u{2026}"
+}
+
+/// Words written bottom to top in `b`, one column per line from the left, `size` px, Regular, in `color`. The
 /// lines start at the bottom of the box.
-pub fn paint_vertical(window: &mut Window, cx: &mut App, b: Bounds<Pixels>, lines: &[String], size: f32, lead: f32, medium: bool, color: Hsla) {
+pub fn paint_vertical(window: &mut Window, cx: &mut App, b: Bounds<Pixels>, lines: &[String], size: f32, lead: f32, color: Hsla) {
     if lines.is_empty() { return; }
     let (w, h) = (f32::from(b.size.width), f32::from(b.size.height));
     let family = esc(&format!("{}, sans-serif", theme::font_family())); // Inter, served to GPUI's SVG text by icon::Assets
-    let weight = if medium { 500 } else { 400 };
+    let weight = 400; // one weight (Leo 2026-12-04, "no bold")
     let mut texts = String::new();
     for (i, l) in lines.iter().enumerate() {
         // Each column's baseline sits a little right of the middle of its line, as text in a 16 px line does.
@@ -75,6 +90,16 @@ pub fn paint_vertical(window: &mut Window, cx: &mut App, b: Bounds<Pixels>, line
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn long_names_end_in_an_ellipsis_on_one_line() {
+        let w = |t: &str| t.chars().count() as f32 * 6.0;
+        assert_eq!(ellipsize("Ride", 60.0, w), "Ride");
+        assert_eq!(ellipsize("Open Hat 41233412213131 2312", 60.0, w), "Open Hat\u{2026}");
+        assert_eq!(ellipsize("Supercalifragilistic", 60.0, w), "Supercali\u{2026}");
+        assert!(w(&ellipsize("Open Hat 41233412213131 2312", 100.0, w)) <= 100.0);
+        assert_eq!(ellipsize("Kick", 3.0, w), "\u{2026}");
+    }
+
     #[test]
     fn names_wrap_between_words() {
         let w = |s: &str| s.len() as f32 * 6.0;

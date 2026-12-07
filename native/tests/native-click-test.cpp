@@ -6,6 +6,7 @@
 //     Recording not without a take; around a loop it clicks the loop's first beat again;
 //   - Countoff: the bars' beats click first, the state says playing at the Play's place, and the song starts one beat
 //     after the last count beat;
+//   - Click to Cue and Preview to Cue (Leo 2026-12-04): on the cue pair only, Main silent; Main again with no cue pair;
 //   - Low Latency Monitoring: a chain's slots over the limit are switched off with their latency (instruments and
 //     slots under it stay), and come back.
 //
@@ -236,6 +237,54 @@ int main() {
         const int64_t gap = on.empty() || first == pos.size() ? -1 : start - on.back();
         expect(on.size() == 4 && gap == 24000, "with a slow plug-in track the song still starts one beat after the last count tick (" +
                                                    std::to_string(gap) + " frames)");
+    }
+    // ---- Cue Out (Leo 2026-12-04, G1 + G3 of the cue options): Click to Cue and Preview to Cue send them to the
+    // cue pair only (takeCue), Main stays silent; with no cue pair playing they stay on Main as before.
+    {
+        auto runCue = [&](int64_t frames, std::vector<float>& main, std::vector<float>& cue) {
+            float l[256], r[256], cl[256], cr[256];
+            for (int64_t done = 0; done < frames; done += 256) {
+                e.render(l, r, 256);
+                e.takeCue(cl, cr, 256);
+                main.insert(main.end(), l, l + 256);
+                cue.insert(cue.end(), cl, cl + 256);
+                (void)e.take();
+            }
+        };
+        e.setClick(true, false, 0.5f, 0);
+        e.setCue(true, false, true);
+        e.play(0);
+        std::vector<float> main, cue;
+        runCue(kRate, main, cue);
+        e.stop();
+        run(kRate / 10);
+        expect(onsets(main).empty() && onsets(cue).size() == 3,  // 0 to 48,000: the last call renders past 1 s
+               "Click to Cue: the ticks play on the cue pair only (" + std::to_string(onsets(cue).size()) + " there, " +
+                   std::to_string(onsets(main).size()) + " on Main)");
+        auto p = std::make_shared<NativeEngine::Preview>();
+        p->l.assign(4800, 0.5f);
+        p->r.assign(4800, 0.5f);
+        e.setClick(false, false, 0.5f, 0);
+        e.setCue(true, true, false);
+        e.preview(p);
+        main.clear(), cue.clear();
+        runCue(9600, main, cue);
+        float pm = 0, pc = 0;
+        for (float v : main) pm = std::max(pm, std::fabs(v));
+        for (float v : cue) pc = std::max(pc, std::fabs(v));
+        expect(pm == 0.0f && std::fabs(pc - 0.5f * NativeEngine::kPreviewGain) < 1e-6f,
+               "Preview to Cue: the preview plays on the cue pair only, at its own level");
+        auto p2 = std::make_shared<NativeEngine::Preview>(*p);
+        e.setCue(false, true, true);  // ticked, but no cue pair playing: Main as before
+        e.preview(p2);
+        main.clear(), cue.clear();
+        runCue(9600, main, cue);
+        pm = 0, pc = 0;
+        for (float v : main) pm = std::max(pm, std::fabs(v));
+        for (float v : cue) pc = std::max(pc, std::fabs(v));
+        expect(pm > 0.3f && pc == 0.0f, "with no cue pair playing the preview stays on Main");
+        e.preview(nullptr);
+        run(512);
     }
 
     // ---- Low Latency Monitoring on a chain.

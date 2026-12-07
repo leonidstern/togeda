@@ -717,7 +717,7 @@ pub const MAX_REPEATS: i64 = 64;
 /// Notes all rules together may make of one played note (the sum of their repeats): what one note costs the engine
 /// stays where 16 rules of 16 repeats had it.
 pub const MAX_RULE_NOTES: i64 = 256;
-const ARP_ORDERS: &[&str] = &["up", "down", "updown", "played", "random"];
+pub const ARP_ORDERS: &[&str] = &["up", "down", "updown", "played", "random"];
 /// A `[seq]`'s keys and defaults: beats a step, steps before it starts over, and each step's note (its length in
 /// beats, 0 half a step) when `when` isn't 0.
 const SEQ_KEYS: &[(&str, &str)] = &[("rate", "0.25"), ("steps", "16"), ("pitch", "note"), ("velocity", "velocity"), ("length", "0"), ("when", "1")];
@@ -1002,7 +1002,54 @@ fn lev(a: &str, b: &str) -> usize {
     prev[b.len()]
 }
 
+/// One step of a `[seq]` as its card draws it (pick 16): the note it plays, its velocity 0..1, how often it plays
+/// (its `when` over the rand values), and its length in steps (0: the seq's own gate).
+#[derive(Clone, Debug, PartialEq)]
+pub struct SeqStep { pub pitch: f64, pub velocity: f64, pub chance: f64, pub length: f64 }
+
+/// An expr with its names from `v` and `[tables]` read as name[i] (wrapping round, as the engine does).
+pub fn eval_tables(a: &expr::Ast, v: &dyn Fn(&str) -> f64, tables: &[(String, Vec<f64>)]) -> f64 {
+    use expr::Ast;
+    let e = |x: &Ast| eval_tables(x, v, tables);
+    match a {
+        Ast::Call(f, xs) if f.starts_with('@') => {
+            let t = tables.iter().find(|t| t.0 == f[1..]).map(|t| t.1.as_slice()).unwrap_or(&[]);
+            if t.is_empty() { return 0.0; }
+            let i = xs.first().map_or(0.0, e).floor() as i64;
+            t[i.rem_euclid(t.len() as i64) as usize]
+        }
+        Ast::Neg(x) => -e(x),
+        Ast::Not(x) => if e(x) == 0.0 { 1.0 } else { 0.0 },
+        Ast::Bin(o, l, r) => { let (l, r) = (e(l), e(r)); expr::op2(o, l, r) }
+        Ast::Sel(c, x, y) => if e(c) != 0.0 { e(x) } else { e(y) },
+        Ast::Call(f, xs) => { let a: Vec<f64> = xs.iter().map(e).collect(); expr::call(f, &a) }
+        _ => expr::eval(a, v),
+    }
+}
+
 impl Device {
+    /// A MIDI device's `[seq]` as steps (pick 16), its knobs at `knob` (by id; their defaults otherwise), the last key
+    /// played as note 60 at velocity 1, as before any is. None without a `[seq]`.
+    pub fn seq_steps(&self, knob: &dyn Fn(&str) -> Option<f64>) -> Option<Vec<SeqStep>> {
+        let b = self.blocks.iter().find(|b| b.kind == "seq")?;
+        let get = |k: &str| b.inputs.iter().find(|(n, _)| n == k).map(|(_, a)| a);
+        let base = |n: &str| -> f64 {
+            if let Some(p) = self.params.iter().find(|p| p.id == n) { return knob(n).unwrap_or(p.default); }
+            if let Some(st) = self.states.iter().find(|s| s.0 == n) { return st.1; }
+            match n { "note" => 60.0, "velocity" => 1.0, _ => 0.0 }
+        };
+        let at = |k: &str, step: usize, rand: f64| get(k).map_or(0.0, |a| eval_tables(a, &|n: &str| match n { "step" => step as f64, "rand" => rand, _ => base(n) }, &self.tables));
+        let steps = (at("steps", 0, 0.5).round() as usize).clamp(1, 64);
+        Some((0..steps).map(|i| {
+            let tries = 16;
+            let chance = (0..tries).filter(|k| at("when", i, (*k as f64 + 0.5) / tries as f64) != 0.0).count() as f64 / tries as f64;
+            SeqStep { pitch: at("pitch", i, 0.5), velocity: at("velocity", i, 0.5).clamp(0.0, 1.0), chance, length: at("length", i, 0.5).max(0.0) }
+        }).collect())
+    }
+
+    /// A MIDI device's arpeggiator order (pick 16): up, down, updown, played or random; None without an `[arp]`.
+    pub fn arp_order(&self) -> Option<&str> { self.blocks.iter().find(|b| b.kind == "arp").map(|b| b.option.as_str()) }
+
     /// It reads `sidechain`: its card offers a track to hear there (the slot key `sc`).
     /// Every name its exprs read (blocks, mods, displays) and the knobs an XY pad moves.
     fn read_names(&self) -> Vec<String> {
@@ -1341,6 +1388,21 @@ rate = 0.25
         let fx = read("name = \"X\"\n[blocks]\nenv = { kind = \"follower\" }\nout = { kind = \"gain\" }\n[mods]\nlevel = \"env\"\n").unwrap();
         assert!(fx.program(None).contains("\noutput "));
         assert!(read("name = \"X\"\nkind = \"instrument\"\n[blocks]\nout = { kind = \"osc\" }\n[mods]\na = 0\n").is_err());
+    }
+
+    #[test]
+    fn a_seq_reads_as_steps_with_their_notes_velocity_chance_and_length() {
+        let d = read("name = \"X\"\nkind = \"midi\"\n[params]\nroot = { range = [24, 72], default = 36, step = 1 }\n[tables]\nnotes = [0, 3, 7, 10]\n\
+            [seq]\nrate = 0.25\nsteps = 4\npitch = \"root + notes[step]\"\nvelocity = \"step == 0 ? 1 : 0.5\"\nwhen = \"step != 3 || rand < 0.5\"\nlength = \"step == 2 ? 2 : 0\"\n").unwrap();
+        let s = d.seq_steps(&|_| None).unwrap();
+        assert_eq!(s.iter().map(|x| x.pitch).collect::<Vec<_>>(), [36.0, 39.0, 43.0, 46.0]);
+        assert_eq!(s.iter().map(|x| x.velocity).collect::<Vec<_>>(), [1.0, 0.5, 0.5, 0.5]);
+        assert_eq!(s.iter().map(|x| x.chance).collect::<Vec<_>>(), [1.0, 1.0, 1.0, 0.5]);
+        assert_eq!(s[2].length, 2.0);
+        // A knob turned moves the notes; no [seq], no steps; an [arp] says its order.
+        assert_eq!(d.seq_steps(&|n| (n == "root").then_some(48.0)).unwrap()[0].pitch, 48.0);
+        assert!(read(ECHO).unwrap().seq_steps(&|_| None).is_none());
+        assert_eq!(read(ECHO).unwrap().arp_order(), Some("updown"));
     }
 
     #[test]

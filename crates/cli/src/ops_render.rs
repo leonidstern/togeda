@@ -121,7 +121,7 @@ fn scratch(what: &str) -> Result<std::path::PathBuf> {
     std::fs::create_dir_all(&d)?;
     Ok(d)
 }
-fn slice_chars(n: &str, k: usize) -> String { let u: Vec<u16> = n.encode_utf16().take(k).collect(); String::from_utf16_lossy(&u) }
+use crate::process::slice_chars;
 
 fn reverse(o: &mut Open, a: &Args) -> Result<Out> {
     let cs: Vec<Clip> = audio_clips_of(o, &a.pos, "reverse")?.into_iter().filter(|c| c.lane.is_none()).collect();

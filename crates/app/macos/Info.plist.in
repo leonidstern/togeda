@@ -72,7 +72,7 @@
   <key>CFBundleURLTypes</key>
   <array>
     <dict>
-      <!-- The page's "Open Togeda App" button (web/src/arrange/bridge/client.ts) -->
+      <!-- The page's "Open Togeda App" button (the web editor's bridge client, deleted) -->
       <key>CFBundleURLName</key><string>Togeda</string>
       <key>CFBundleURLSchemes</key><array><string>togeda-bridge</string></array>
     </dict>

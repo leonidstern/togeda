@@ -60,7 +60,7 @@ impl DevicePanel {
             .child(div().flex().flex_col().gap(theme::sp(1.))
                 .child(div().text_color(theme::c(theme::FG_2)).child("Picture"))
                 .child(select)
-                .when(!fits, |d| d.child(div().line_height(px(crate::panels::devices::LEAD_XS)).text_color(theme::c(theme::WARNING))
+                .when(!fits, |d| d.child(div().line_height(px(crate::kit::theme::TS_LABEL.lead)).text_color(theme::c(theme::WARNING))
                     .child(format!("Its controls don't fit a {} picture, so it shows knobs only.", chosen.map_or("", |k| k.label()))))))
             .child(div().text_color(theme::c(theme::FG_2)).child(format!("Knobs ({} of {MAX_KNOBS})", ids.len())));
         for (id, label) in all {

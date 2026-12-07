@@ -2,6 +2,7 @@
 //! project's Picture folder, opening it again after an edit (a new cut, a playable copy, Delete), this person's offset
 //! and timecode overlay, the window's size, and going to a place in the picture. What the person asked for (the
 //! sheets, the Finder, writing the project) is in `shell/picture.rs`.
+use crate::kit::theme::UiType;
 use super::*;
 use editor_core::picture_edit::{self as pe, Person};
 
@@ -139,7 +140,7 @@ impl Timeline {
 // ---------- adding, replacing and removing the video ----------
 
 use crate::import as imp;
-use editor_core::panels::timecode::{frames_to_tc, nominal, tc_to_frames, Rate};
+use editor_core::panels::timecode::{frames_to_tc, tc_to_frames, Rate};
 use project::edit::NewClip;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -671,10 +672,6 @@ impl Timeline {
             });
         }).detach();
     }
-
-    /// The nominal frames a second of the picture (Go to Timecode, nudging by a frame).
-    #[allow(dead_code)]
-    pub(in crate::app) fn picture_nominal(&self, cx: &App) -> Option<i64> { self.facts(cx).map(|f| nominal(f.rate.fps)) }
 }
 
 /// The two files hold the same bytes (read in blocks, so a long video isn't held in memory).
@@ -694,7 +691,7 @@ fn same_bytes(a: &std::path::Path, b: &std::path::Path) -> bool {
 struct PictureTop { pv: Entity<crate::picture::PictureView> }
 impl Render for PictureTop {
     fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-        div().size_full().flex().justify_center().bg(theme::c(theme::EDGE)).child(self.pv.clone())
+        div().size_full().ui_type().flex().justify_center().bg(theme::c(theme::EDGE)).child(self.pv.clone())
     }
 }
 

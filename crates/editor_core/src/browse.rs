@@ -36,6 +36,33 @@ pub fn fmt_seconds(s: f64) -> String {
     if s < 10.0 { format!("0:{:04.1}", s) } else { format!("{}:{:02}", (s / 60.0) as i64, (s % 60.0) as i64) }
 }
 
+/// A library file already on this Mac: `<root>/<its project>/Audio Files/<name>` (its project's folder first, then
+/// every project's) with the same SHA-256. Names are taken as they are: brackets and spaces are no pattern.
+pub fn local_copy(f: &LibraryFile, roots: &[std::path::PathBuf]) -> Option<std::path::PathBuf> {
+    if f.name.is_empty() || f.name.contains(['/', '\\']) { return None; }
+    let same = |p: &std::path::Path| {
+        let Ok(m) = std::fs::metadata(p) else { return false };
+        m.is_file() && (f.size <= 0 || m.len() as i64 == f.size) && std::fs::read(p).is_ok_and(|b| sha256_hex(&b) == f.hash)
+    };
+    for root in roots {
+        let first = f.project_name.as_deref().map(|n| root.join(n).join("Audio Files").join(&f.name));
+        if let Some(p) = first.filter(|p| same(p)) { return Some(p); }
+        let Ok(dirs) = std::fs::read_dir(root) else { continue };
+        for d in dirs.flatten() {
+            let p = d.path().join("Audio Files").join(&f.name);
+            if same(&p) { return Some(p); }
+        }
+    }
+    None
+}
+
+/// A library file for a preview or an add: the copy on this Mac when there is one, else downloaded into `dir`. The
+/// error says why ("Couldn't load <name>: <why>").
+pub async fn library_file(api: &sync::Api, edge: &sync::Edge, f: &LibraryFile, dir: &std::path::Path, roots: &[std::path::PathBuf]) -> Result<std::path::PathBuf> {
+    if let Some(p) = local_copy(f, roots) { return Ok(p); }
+    fetch_library_file(api, edge, f, dir).await
+}
+
 /// A library file downloaded for this project: from the project it first came in, checked by its SHA-256, written
 /// into `dir` under its own name. Its upload later answers "have" (CD-80), so nothing uploads again.
 pub async fn fetch_library_file(api: &sync::Api, edge: &sync::Edge, f: &LibraryFile, dir: &std::path::Path) -> Result<std::path::PathBuf> {
@@ -54,10 +81,7 @@ pub async fn fetch_library_file(api: &sync::Api, edge: &sync::Edge, f: &LibraryF
     Ok(dest)
 }
 
-fn sha256_hex(b: &[u8]) -> String {
-    use sha2::Digest;
-    sha2::Sha256::digest(b).iter().map(|x| format!("{x:02x}")).collect()
-}
+use project::audio::sha256_hex;
 
 // ---------- Preview ----------
 
@@ -178,6 +202,32 @@ mod tests {
         let wrong = LibraryFile { hash: "b".repeat(64), name: "Other.wav".into(), ..files[0].clone() };
         assert!(fetch_library_file(&api, &sync::Edge::new(url), &wrong, dir.path()).await.is_err());
         assert!(!dir.path().join("Other.wav").exists());
+    }
+
+    /// Leo 2026-12-04: "Couldn't load MIX 0006 [2026-05-05 180507].mp3" in Edge. A file whose project is on this
+    /// Mac plays from its Audio Files, brackets and spaces in its name and all, without the network.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_library_file_on_this_mac_is_used_from_its_audio_files() {
+        let root = tempfile::tempdir().unwrap();
+        let name = "MIX 0006 [2026-05-05 180507].mp3";
+        let bytes = b"ID3 fake mp3".to_vec();
+        let audio = root.path().join("test computer").join("Audio Files");
+        std::fs::create_dir_all(&audio).unwrap();
+        std::fs::write(audio.join(name), &bytes).unwrap();
+        // A file of that name in another project but other bytes is not it.
+        std::fs::create_dir_all(root.path().join("Other").join("Audio Files")).unwrap();
+        std::fs::write(root.path().join("Other").join("Audio Files").join(name), b"else").unwrap();
+        let f = LibraryFile { hash: sha256_hex(&bytes), name: name.into(), size: bytes.len() as i64, seconds: Some(116.6), project: Some("p".into()), project_name: Some("Renamed".into()), added: 0.0 };
+        let roots = vec![root.path().to_path_buf()];
+        assert_eq!(local_copy(&f, &roots), Some(audio.join(name)), "found by hash in any project's Audio Files");
+        // No server at all: the local copy is enough.
+        let api = sync::Api::new("http://127.0.0.1:9", sync::Credentials::dev("anna")).without_backoff();
+        let got = library_file(&api, &sync::Edge::new("http://127.0.0.1:9"), &f, root.path(), &roots).await.unwrap();
+        assert_eq!(std::fs::read(got).unwrap(), bytes);
+        // Not on this Mac and no server: an error that says why.
+        let gone = LibraryFile { hash: "c".repeat(64), ..f };
+        let e = library_file(&api, &sync::Edge::new("http://127.0.0.1:9"), &gone, root.path(), &roots).await.unwrap_err();
+        assert!(!e.to_string().is_empty());
     }
 
     #[test]

@@ -11,19 +11,11 @@ use anyhow::{anyhow, bail, Result};
 use serde_json::Value;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
-use togeda_video::timecode::{frames_to_tc, Rate};
+use togeda_video::timecode::frames_to_tc;
 
 const RATE: f64 = 48000.0;
 
-/// The listed rate nearest to `fps` (timecode.ts nearestRate with no drop frame).
-pub fn nearest_rate(fps: f64, df: bool) -> Rate {
-    const RATES: [(f64, bool); 10] = [(24000.0 / 1001.0, false), (24.0, false), (25.0, false), (30000.0 / 1001.0, false), (30000.0 / 1001.0, true),
-        (30.0, false), (50.0, false), (60000.0 / 1001.0, false), (60000.0 / 1001.0, true), (60.0, false)];
-    let mut best = RATES[1].0;
-    for (r, _) in RATES { if (r - fps).abs() < (best - fps).abs() - 1e-9 { best = r; } }
-    let nom = best.round();
-    Rate { fps: best, df: df && nom % 30.0 == 0.0 && (best - nom).abs() > 0.01 }
-}
+pub use togeda_project::timecode::nearest_rate;
 
 /// `home()` of togeda.ts: `~` is the home folder, then `path.resolve`.
 pub fn home(p: &str) -> PathBuf {

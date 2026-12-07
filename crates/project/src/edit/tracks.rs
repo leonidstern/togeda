@@ -86,13 +86,13 @@ impl Editor {
     /// Make Inactive / Active.
     pub fn set_inactive(&mut self, ids: &[String], off: bool) {
         for id in ids {
-            if let Some(n) = self.node(id) { let d = self.data(n); if off { d.insert("off", true).unwrap(); } else { d.delete("off").unwrap(); } }
+            if let Some(n) = self.node(id) { let d = self.data(n); if off { d.insert("off", true).unwrap(); } else if d.get("off").is_some() { d.delete("off").unwrap(); } }
         }
         self.commit();
     }
     pub fn set_solo_safe(&mut self, ids: &[String], on: bool) {
         for id in ids {
-            if let Some(n) = self.node(id) { let d = self.data(n); if on { d.insert("safe", true).unwrap(); } else { d.delete("safe").unwrap(); } }
+            if let Some(n) = self.node(id) { let d = self.data(n); if on { d.insert("safe", true).unwrap(); } else if d.get("safe").is_some() { d.delete("safe").unwrap(); } }
         }
         self.commit();
     }

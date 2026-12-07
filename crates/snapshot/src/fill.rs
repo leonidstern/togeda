@@ -1,4 +1,4 @@
-//! `Engine.fill` (web/src/arrange/engine.ts) in Rust: the snapshot of the project as the engine hears it, the
+//! `Engine.fill` (web/src/arrange/engine.ts (deleted with the web editor)) in Rust: the snapshot of the project as the engine hears it, the
 //! clips, warped ones as their renders (warp.rs), takes playing through their comp (`SnapshotInput::comps`). Launched
 //! launched warped Session clips play their renders too. Where a line says "as the TypeScript", the order of operations is kept so the floats match.
 
@@ -11,21 +11,9 @@ use std::collections::HashMap;
 
 const DEFAULT_FADE_FRAMES: f64 = 192.0; // 4 ms at 48 kHz (PUX-69)
 
-pub fn db_to_gain(db: f64) -> f64 { if db <= -60.0 { 0.0 } else { 10f64.powf(db / 20.0) } }
-/// A fader position for a dB value (values.ts `dbToPos`).
-pub fn db_to_pos(db: f64) -> f64 {
-    if db <= -60.0 { 0.0 } else if db >= 0.0 { 0.8 + (db.min(6.0) / 6.0) * 0.2 } else { 0.8 * (1.0 + db / 60.0) }
-}
+pub use togeda_project::fader::{db_to_gain, db_to_pos};
 
-/// A seeded roll per note and play (midiTools.ts `roll`).
-pub fn roll(seed: i64, id: &str, k: f64) -> f64 {
-    let to_i32 = |x: f64| -> u32 { (x as i64) as u32 };
-    let mut h: u32 = (seed as i32 as u32) ^ 0x9e3779b9;
-    for c in id.encode_utf16() { h = (h ^ c as u32).wrapping_mul(0x85ebca6b); }
-    h = (h ^ to_i32(k + 1.0)).wrapping_mul(0xc2b2ae35);
-    h ^= h >> 16;
-    h as f64 / 4294967296.0
-}
+pub use togeda_project::music::roll;
 
 struct Part {
     ti: i32, a: f64, len: f64, src: i32, fo: f64, ci: usize,
@@ -127,6 +115,14 @@ pub fn build(inp: &SnapshotInput) -> Built {
     for (i, t) in all.iter().enumerate() {
         if let Some(from) = t.side.as_deref().and_then(|f| index.get(f)).filter(|f| **f != i) { sw.side(i as u32, *from as i32); }
     }
+    // Cue (pre-listen): only while a track or return that plays has it on, so a snapshot without one keeps its bytes.
+    let mut cued = false;
+    for (i, t) in all.iter().enumerate() {
+        if t.off || t.vca { continue; }
+        let only = inp.cue_only.contains(&t.id);
+        if only || inp.cue.contains(&t.id) { sw.cue(i as u32, only); cued = true; }
+    }
+    if cued { sw.cue_bus(if inp.cue_db <= -60.0 { 0.0 } else { 10f64.powf(inp.cue_db / 20.0) }); }
 
     // Clips.
     let mut src = Sources { files: &inp.files, ids: vec![], at: HashMap::new() };

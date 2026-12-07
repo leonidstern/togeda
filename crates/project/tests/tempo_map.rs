@@ -69,3 +69,29 @@ fn signature_changes_keep_bars_whole() {
     assert_eq!(sm.sig_at(2.0 * BAR + 3.0 * PPQ + PPQ + 10.0), (3, 4));
     assert_eq!(sm.bar_at(2.0 * BAR + 3.0 * PPQ + PPQ + 10.0).floor(), 3.0);
 }
+
+/// Rec 8 (Leo 2026-12-05, "do recs"): a tempo change while playing is spliced in a moment past the playhead. Every
+/// frame before the splice keeps its tick (nothing heard or being rendered moves, so the engine needs no relocate),
+/// the tempo past it is the new map's, and a ramp the splice lands in keeps ramping on both sides.
+#[test]
+fn a_spliced_map_keeps_every_frame_before_the_splice_and_plays_the_new_tempo_after() {
+    for (old, next) in [
+        (TempoMap::new(120.0, &[], R, (4, 4), &[]), TempoMap::new(97.5, &[], R, (4, 4), &[])),
+        (TempoMap::new(120.0, &[pt("a", 2.0 * BAR, 80.0, true)], R, (4, 4), &[]), TempoMap::new(120.0, &[pt("a", 2.0 * BAR, 140.0, true)], R, (4, 4), &[])),
+        (TempoMap::new(100.0, &[pt("a", BAR, 150.0, false), pt("b", 4.0 * BAR, 90.0, true)], R, (4, 4), &[]), TempoMap::new(100.0, &[pt("a", BAR, 133.0, false), pt("b", 4.0 * BAR, 90.0, true)], R, (4, 4), &[])),
+    ] {
+        let at = 1.37 * BAR;
+        let s = old.spliced(&next, at);
+        let mut t = 0.0;
+        while t <= at.round() {
+            assert!((s.frame_at(t) - old.frame_at(t)).abs() < 1e-6, "tick {t}: {} vs {}", s.frame_at(t), old.frame_at(t));
+            t += 11.0;
+        }
+        for t in [at.round() + 2.0, 1.9 * BAR, 3.0 * BAR, 5.5 * BAR] {
+            assert!((s.bpm_at(t) - next.bpm_at(t)).abs() < 1e-6, "tempo at {t}: {} vs {}", s.bpm_at(t), next.bpm_at(t));
+        }
+        // Each step's splice builds on the last: frames stay put however many steps a drag sends.
+        let again = s.spliced(&old, at + 0.2 * BAR);
+        assert!((again.frame_at(at + 0.1 * BAR) - s.frame_at(at + 0.1 * BAR)).abs() < 1e-6);
+    }
+}

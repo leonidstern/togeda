@@ -5,6 +5,7 @@
 //! Versions lists the project's versions (name and time only, Leo's rule; no auto versions), Undo lists your undo
 //! steps, newest on top.
 //! Agent edits show as cards (agent_cards.rs) and Ask Agent runs the person's Claude Code (agent_state.rs). Not yet here: voice notes.
+use crate::kit::ScrollBar;
 use super::state::{Doc, DocEvent};
 use crate::kit::{theme, FieldEvent, MenuItem, Push, Seg, TextField, Tone};
 use gpui::{App, Context, Entity, Focusable, FontWeight, SharedString, Subscription, Window, div, prelude::*, px};
@@ -163,16 +164,16 @@ pub fn message(id: impl Into<gpui::ElementId>, m: &Msg, me: &str) -> gpui::State
         .bg(theme::c(if m.mine { theme::FILL_3 } else { theme::FILL_2 }))
         .when(m.mine, |d| d.self_end())
         .when(!m.mine, |d| d.self_start())
-        .when(m.resolved, |d| d.opacity(0.8))
+        .when(m.resolved, |d| d.opacity(theme::O_QUIET))
         // A pin's messages say where it is; a click opens its card on the track.
         .when_some(m.place.clone().filter(|_| m.tick.is_some()), |d, p| d.child(
             div().flex().items_start().gap(theme::sp(1.)).text_size(px(theme::T_XS)).text_color(theme::c(theme::FG_2))
-                .child(glyph(Icon::Pin, 16).text_color(theme::c(theme::FG_2)))
+                .child(glyph(Icon::Pin, crate::kit::theme::ICON).text_color(theme::c(theme::FG_2)))
                 .child(div().flex_1().min_w_0().child(if m.resolved { format!("{p} · Resolved") } else { p })),
         ))
         .child(
             div().flex().items_center().gap(theme::sp(1.5)).min_h(theme::sp(4.))
-                .when(!m.mine, |d| d.child(div().min_w_0().font_weight(FontWeight::MEDIUM).child(author_name(&m.author))))
+                .when(!m.mine, |d| d.child(div().min_w_0().font_weight(FontWeight::NORMAL).child(author_name(&m.author))))
                 .when(m.mine, |d| d.child(div().flex_1()))
                 .child(div().flex_none().text_size(px(theme::T_XS)).text_color(theme::c(theme::FG_2)).child(chat_clock(m.at)))
                 .when(m.answered, |d| d.child(div().id("answered").aria_label("Answered").text_size(px(theme::T_XS)).text_color(theme::c(theme::FG)).child("✓")))
@@ -181,10 +182,11 @@ pub fn message(id: impl Into<gpui::ElementId>, m: &Msg, me: &str) -> gpui::State
                 .when(m.resolved && m.tick.is_none(), |d| d.child(div().text_size(px(theme::T_XS)).text_color(theme::c(theme::FG_2)).child("Resolved"))),
         )
         .when_some(m.quote.clone(), |d, (who, q)| {
-            d.child(div().pl(theme::sp(1.5)).border_l_2().border_color(theme::c(theme::FG_3)).text_size(px(theme::T_XS)).text_color(theme::c(theme::FG_2))
-                .child(div().flex().flex_wrap().gap_x(theme::sp(1.))
-                    .child(div().font_weight(FontWeight::MEDIUM).text_color(theme::c(theme::FG)).child(who))
-                    .child(q)))
+            d.child(div().pl(theme::sp(1.5)).border_l_1().border_color(theme::c(theme::FG_3)).text_size(px(theme::T_XS)).text_color(theme::c(theme::FG_2)) // ds-ok: a quote's bar, words' color
+                // One line: the quoted words end in "…" inside the card (design-system rule 7), never past its edge.
+                .child(div().flex().min_w_0().gap_x(theme::sp(1.))
+                    .child(div().flex_none().font_weight(FontWeight::NORMAL).text_color(theme::c(theme::FG)).child(who))
+                    .child(div().flex_1().min_w_0().truncate().child(q))))
         })
         .child(div().text_size(px(theme::T_BASE)).child(with_mentions(&m.body, &m.mentions)))
 }
@@ -205,12 +207,22 @@ pub fn comment_items(doc: &Entity<Doc>, label: &str, anchor: Value, place: Strin
     vec![crate::kit::MenuItem::new(label.to_string(), go(false)), crate::kit::MenuItem::new("Ask Agent…", go(true))]
 }
 
+/// The newest messages the Chat draws at first, and how many more each Show Earlier Messages adds.
+const CHAT_LIMIT: usize = 80;
+/// How long one frame may spend reading where Claude's edits landed (the Chat's places): the rest waits a frame.
+const PLACES_BUDGET: std::time::Duration = std::time::Duration::from_millis(6);
+
 pub struct SidePanel {
     pub(super) doc: Entity<Doc>,
     /// The Chat follows the newest message while it is scrolled to the bottom (or the newest is yours); scrolled up,
     /// a Jump to Latest button says new ones came instead (UI SDK's message list).
     chat_scroll: gpui::ScrollHandle,
     chat_seen: std::rc::Rc<std::cell::Cell<(usize, usize)>>,
+    /// How many of the newest messages the Chat draws (Show Earlier Messages adds more): a long project's Chat of
+    /// hundreds of messages took ~200 ms to lay out on every open.
+    chat_limit: std::cell::Cell<usize>,
+    /// What the Chat lists (its track, or the whole project) when the limit was set: a new scope starts again.
+    chat_scope: Option<String>,
     chat_behind: std::rc::Rc<std::cell::Cell<bool>>,
     kind: Kind,
     tab: Tab,
@@ -249,13 +261,8 @@ impl SidePanel {
                     this.want_focus = true;
                     cx.notify();
                 }
-                if let DocEvent::ShowChat = ev {
-                    this.kind = Kind::Comments;
-                    this.tab = Tab::Chat;
-                    this.comments_tab = Tab::Chat;
-                    this.chat_seen.set((0, 0));
-                    cx.notify();
-                }
+                // ShowChat is the shell's: it opens or closes the Chat (show + focus_box), deciding from the tab shown
+                // before anything here changes it.
             }),
             cx.subscribe(&field, |this: &mut Self, _, ev: &FieldEvent, cx| {
                 match ev {
@@ -269,7 +276,7 @@ impl SidePanel {
         let versions = cx.new(|cx| super::versions::VersionsPanel::new(doc.clone(), cx));
         let notes = cx.new(|cx| super::notes::NotesEditor::new(doc.clone(), cx));
         let tab = if kind == Kind::Comments { Tab::Chat } else { Tab::Undo };
-        SidePanel { chat_scroll: gpui::ScrollHandle::new(), chat_seen: Default::default(), chat_behind: Default::default(), versions, notes, doc, kind, tab, field, want_focus: false, line: None, picker: false, more: None, comments_tab: Tab::Chat, history_tab: Tab::Undo,
+        SidePanel { chat_scroll: gpui::ScrollHandle::new(), chat_seen: Default::default(), chat_limit: std::cell::Cell::new(CHAT_LIMIT), chat_scope: None, chat_behind: Default::default(), versions, notes, doc, kind, tab, field, want_focus: false, line: None, picker: false, more: None, comments_tab: Tab::Chat, history_tab: Tab::Undo,
             opened_at: super::now_ms(), back: Default::default(), _subs: subs }
     }
     pub fn kind(&self) -> Kind { self.kind }
@@ -299,11 +306,16 @@ impl SidePanel {
         self.tab = t;
         if k == Kind::Comments { self.comments_tab = t } else { self.history_tab = t }
         // Opening the Chat asks for the reviewers' comments again.
-        if t == Tab::Chat { self.pull_reviews(cx); }
+        if t == Tab::Chat { self.pull_reviews(cx); self.chat_limit.set(CHAT_LIMIT); self.chat_seen.set((0, 0)); }
         cx.notify();
     }
     /// The Chat is the tab shown.
-    pub(super) fn chat_open(&self) -> bool { self.kind == Kind::Comments && self.tab == Tab::Chat }
+    /// The Chat's box takes the keyboard on the next frame: a press opened the Chat (Leo 2026-12-03, "chat should be in
+    /// input"). A window that opens with the Chat as it was left doesn't, so the timeline keeps its keys.
+    pub fn focus_box(&mut self, cx: &mut Context<Self>) { self.want_focus = true; cx.notify(); }
+    /// The Chat's box has the keyboard.
+    pub fn box_focused(&self, window: &Window, cx: &App) -> bool { self.field.read(cx).focus_handle(cx).is_focused(window) }
+    pub fn chat_open(&self) -> bool { self.kind == Kind::Comments && self.tab == Tab::Chat }
     /// Send: a comment on the project (or the place the menu named). `ask`: it also goes to the agent, as a reply in
     /// the thread whose answer is the newest message (Answer Claude), else as a new message (Ask Agent).
     fn send(&mut self, ask: bool, cx: &mut Context<Self>) {
@@ -324,7 +336,7 @@ impl SidePanel {
                 Some((t, _)) => serde_json::json!({ "k": "time", "s": 0, "e": null, "track": t, "piece": { "k": "track" } }),
                 None => serde_json::json!({ "k": "song" }),
             }, |x| x.anchor);
-            let people = editor_core::chat::people(&d.edit.ed.threads(), &d.user);
+            let people = editor_core::chat::people(&d.own_threads(), &d.user);
             let mentions = editor_core::chat::mentions_in(&body, &people);
             let id = match &answering {
                 Some(t) => d.edit.ed.reply(t, &body, &mentions).then(|| t.clone()),
@@ -366,7 +378,7 @@ impl SidePanel {
     /// The Comments head's ··· menu (web Collab.tsx "More for comments"): Go to Previous and Next Comment, Mark All
     /// Read, and Export the Open Comments as markers or a spreadsheet.
     fn more_items(&self, cx: &mut Context<Self>) -> Vec<MenuItem> {
-        let (unread, open) = { let d = self.doc.read(cx); (d.unread(), editor_core::comment_export::count(&d.editor().threads(), false)) };
+        let (unread, open) = { let d = self.doc.read(cx); (d.unread(), editor_core::comment_export::count(&d.own_threads(), false)) };
         let doc = self.doc.clone();
         let act = |a: fn() -> Box<dyn gpui::Action>| move |w: &mut Window, cx: &mut App| w.dispatch_action(a(), cx);
         vec![
@@ -380,69 +392,101 @@ impl SidePanel {
         ]
     }
 
-    /// What the agent is doing now: its progress line and Stop, a failed run's why, and what plays held back.
-    fn agent_status(&self, cx: &App) -> Vec<gpui::AnyElement> {
+    /// What the agent is doing now (Leo 2026-12-03, quieter agent chat, pick 2): one muted line under the ask that
+    /// changes in place ("Claude is working · adding track Pad…") with Stop, and becomes the agent's message when it
+    /// is done; a failed run's why and what plays held back go at the foot. Each with the ask it follows (None: the foot).
+    fn agent_status(&self, cx: &App) -> Vec<(Option<String>, gpui::AnyElement)> {
         let d = self.doc.read(cx);
         let mut out = vec![];
         let line = |id: String, text: String, stop: Option<String>| {
             let doc = self.doc.clone();
-            div().id(SharedString::from(id)).flex().items_center().gap(theme::sp(1.5)).px(theme::sp(2.)).py(theme::sp(1.5)).rounded(px(theme::R2)).bg(theme::c(theme::FILL_1))
+            div().id(SharedString::from(id)).flex().items_center().gap(theme::sp(1.5)).px(theme::sp(2.))
                 .text_size(px(theme::T_XS)).text_color(theme::c(theme::FG_2))
                 .child(div().flex_1().min_w_0().child(text))
                 .when_some(stop, move |d, t| d.child(Push::new(SharedString::from(format!("stop-{t}")), "Stop").small().on_click(move |_, _, cx| doc.update(cx, |d, _| d.stop_agent(&t)))))
                 .into_any_element()
         };
-        let threads = d.editor().threads();
+        let threads = d.own_threads();
         for t in d.agent.working.keys() {
             let progress = threads.iter().find(|x| &x.id == t).and_then(|x| x.progress.as_ref()).and_then(|p| {
-                Some(format!("{} · {}", author_name(&format!("agent:{}", p.get("by")?.as_str()?.trim_start_matches("agent:"))), p.get("text")?.as_str()?))
+                Some((author_name(&format!("agent:{}", p.get("by")?.as_str()?.trim_start_matches("agent:"))), p.get("text")?.as_str()?.to_string()))
             });
-            out.push(line(format!("run-{t}"), progress.unwrap_or_else(|| "The agent is on it. Its answer and edits show here.".into()), Some(t.clone())));
+            let text = match progress { Some((who, what)) => format!("{who} is working · {what}"), None => "Claude is working…".into() };
+            out.push((Some(t.clone()), line(format!("run-{t}"), text, Some(t.clone()))));
         }
-        for (t, why) in &d.agent.failed { if !d.agent.working.contains_key(t) { out.push(line(format!("failed-{t}"), format!("The agent stopped: {why}"), None)); } }
-        if let Some(h) = d.held_line() { out.push(line("held".into(), h, None)); }
+        for (t, why) in &d.agent.failed { if !d.agent.working.contains_key(t) { out.push((Some(t.clone()), line(format!("failed-{t}"), format!("The agent stopped: {why}"), None))); } }
+        if let Some(h) = d.held_line() { out.push((None, line("held".into(), h, None))); }
         out
     }
 
-    fn chat_list(&self, cx: &App) -> gpui::AnyElement {
+    fn chat_list(&self, cx: &Context<Self>) -> gpui::AnyElement {
         let d = self.doc.read(cx);
-        let msgs = narrowed(&d.song, chat(&d.song, &d.chat_threads(), &d.user, &d.reads), &d.chat_threads(), d.narrow.as_ref().map(|n| n.0.as_str()));
+        let threads = d.threads_kept();
+        let msgs = narrowed(&d.song, chat(&d.song, &threads, &d.user, &d.reads), &threads, d.narrow.as_ref().map(|n| n.0.as_str()));
         let me = d.user.clone();
         let line = self.line.clone();
-        let edits = d.open_agent_edits();
+        let groups = d.agent_groups_kept();
         let status = self.agent_status(cx);
-        if msgs.is_empty() && edits.is_empty() && status.is_empty() {
+        if msgs.is_empty() && groups.is_empty() && status.is_empty() {
             return hint(match &d.narrow { Some((_, n)) => format!("Nothing on {n} yet. Write one below: it goes on {n}."), None => "No comments yet. Write one below.".into() }).into_any_element();
         }
         let doc = self.doc.clone();
         // Following: at the bottom (within a line) when the last frame was drawn, or a new message is mine (an agent's
         // edit or status line alone never pulls a reader who scrolled up).
         // Counted without the status lines, so a working line that clears as the reply comes doesn't hide the reply.
-        let count = msgs.len() + edits.len();
+        let count = msgs.len() + groups.len();
         let (off, max) = (self.chat_scroll.offset().y, self.chat_scroll.max_offset().y);
         let at_bottom = f32::from(max + off) < 24.0;
         let (seen, seen_msgs) = self.chat_seen.replace((count, msgs.len()));
         let mine = msgs.len() > seen_msgs && msgs.last().is_some_and(|m| m.mine);
-        if count > seen || (seen == 0 && !status.is_empty()) {
-            if at_bottom || mine || seen == 0 { self.chat_scroll.scroll_to_bottom(); self.chat_behind.set(false); } else { self.chat_behind.set(true); }
+        let following = at_bottom || mine || seen == 0;
+        if count > seen || msgs.len() > seen_msgs || (seen == 0 && !status.is_empty()) {
+            if following { self.chat_scroll.scroll_to_bottom(); self.chat_behind.set(false); } else { self.chat_behind.set(true); }
         } else if at_bottom { self.chat_behind.set(false); }
+        // Messages counted on their own: an agent edit kept or reverted while a message comes leaves `count` the same.
+        self.chat_limit.set(limit_after(self.chat_limit.get(), seen_msgs, msgs.len(), following));
+        // Only the newest messages are drawn; the rest wait behind Show Earlier Messages.
+        let earlier = msgs.len().saturating_sub(self.chat_limit.get());
+        let more_btn = (earlier > 0).then(|| {
+            let this = cx.entity().downgrade();
+            div().flex().justify_center().child(crate::kit::Push::new("chat-earlier", format!("Show Earlier Messages ({earlier})")).small()
+                .on_click(move |_, _, cx| { let _ = this.update(cx, |p, cx| { p.chat_limit.set(p.chat_limit.get() + CHAT_LIMIT); cx.notify(); }); }))
+        });
         let jump = self.chat_behind.get().then(|| {
             let (h, behind) = (self.chat_scroll.clone(), self.chat_behind.clone());
             div().absolute().bottom(theme::sp(2.)).left_0().right_0().flex().justify_center()
                 .child(crate::kit::Push::new("chat-latest", "Jump to Latest").small().on_click(move |_, _, cx| { h.scroll_to_bottom(); behind.set(false); cx.refresh_windows(); }))
         });
+        // The agent's messages and its working line go in time order among the others: a message after the last one
+        // written before it, a working or failed line under its ask's newest message; slot i is drawn before message i.
+        let mut slots: Vec<Vec<gpui::AnyElement>> = (0..=msgs.len()).map(|_| vec![]).collect();
+        for c in super::agent_cards::cards(&self.doc, cx) {
+            // Commits keep whole seconds: a run in the second its ask was written still comes after the ask.
+            let at = if c.at > 0.0 { c.at + 999.0 } else { 0.0 };
+            // An ask's runs come right after the ask (the person's newest message in its thread before them), ahead
+            // of the agent's answer; a terminal agent's by time.
+            let asked = c.thread.as_ref().and_then(|t| msgs.iter().rposition(|m| &m.thread == t && !m.author.starts_with("agent:") && m.at <= at));
+            let times: Vec<f64> = msgs.iter().map(|m| m.at).collect();
+            slots[card_slot(&times, asked, at, earlier)].push(c.el);
+        }
+        for (t, el) in status {
+            // A working line under an ask behind Show Earlier Messages shows at the top of what's drawn.
+            let at = t.and_then(|t| msgs.iter().rposition(|m| m.thread == t)).map_or(msgs.len(), |i| i + 1).max(earlier);
+            slots[at].push(el);
+        }
+        let tail = slots.pop().unwrap_or_default();
+        let mut slots: Vec<Option<Vec<gpui::AnyElement>>> = slots.into_iter().map(Some).collect();
         div().flex_1().min_h_0().relative().flex().flex_col().child(div()
             .id("chat")
             .track_scroll(&self.chat_scroll)
             .flex()
             .flex_col()
             .gap(theme::sp(2.))
-            .p(theme::sp(2.))
+            .p(px(theme::INSET_PANEL))
             .overflow_y_scroll()
             .flex_1()
-            .children(super::agent_cards::cards(&self.doc, cx))
-            .children(status)
-            .children(msgs.into_iter().enumerate().map(move |(i, m)| {
+            .children(more_btn)
+            .children(msgs.into_iter().enumerate().skip(earlier).map(move |(i, m)| {
                 let doc = doc.clone();
                 let thread = m.thread.clone();
                 let pinned = m.tick.is_some();
@@ -457,14 +501,16 @@ impl SidePanel {
                 })));
                 // Over the first message you hadn't read: a line with "New".
                 div().flex().flex_col().gap(theme::sp(2.))
+                    .children(slots[i].take().unwrap_or_default())
                     .when(new_line, |d| d.child(
                         div().flex().items_center().gap(theme::sp(1.5)).text_size(px(theme::T_XS)).text_color(theme::c(theme::FG_2))
-                            .child(div().flex_1().h(theme::sp(0.25)).bg(theme::c(theme::FILL_4)))
+                            .child(div().flex_1().h(px(theme::LINE_W)).bg(theme::c(theme::FILL_4)))
                             .child("New")
-                            .child(div().flex_1().h(theme::sp(0.25)).bg(theme::c(theme::FILL_4))),
+                            .child(div().flex_1().h(px(theme::LINE_W)).bg(theme::c(theme::FILL_4))),
                     ))
                     .child(div().flex().flex_col().child(msg))
-            })))
+            }))
+            .children(tail))
             .children(jump)
             .into_any_element()
     }
@@ -490,11 +536,11 @@ impl SidePanel {
             };
             crate::info::tip(div().id(("undo-step", i)), words).flex().items_start().gap(theme::sp(2.)).px(theme::sp(2.)).py(theme::sp(1.)).rounded(px(theme::R2))
                 
-                .text_size(px(if kind == K::Start { theme::T_SM } else { theme::T_BASE }))
+                .text_size(px(if kind == K::Start { theme::T_XS } else { theme::T_BASE }))
                 .text_color(theme::c(match kind { K::Redo => theme::FG_3, K::Start => theme::FG_2, _ => theme::FG }))
                 .when(matches!(kind, K::Now | K::Back), |d| d.bg(theme::c(theme::FILL_2)))
-                .when(kind == K::Now, |d| d.border_l_2().border_color(theme::c(theme::ACCENT)))
-                .hover(|s| s.bg(theme::ca(theme::WHITE, 0.06)))
+                .when(kind == K::Now, |d| d.border_l_1().border_color(theme::c(theme::ACCENT)))
+                .hover(|s| s.bg(theme::c(theme::HOVER))).active(|s| s.bg(theme::c(theme::PRESSED)))
                 .child(div().flex_1().min_w_0().child(name))
                 .child(div().flex_none().text_size(px(theme::T_XS)).text_color(theme::c(if kind == K::Redo { theme::FG_3 } else { theme::FG_2 })).child(chat_clock(at)))
                 .on_click(move |_, _, cx| {
@@ -512,20 +558,20 @@ impl SidePanel {
                 })
         };
         let n_redo = redos.len() as i64;
-        let mut list = div().id("undo").flex().flex_col().gap(theme::sp(0.25)).px(theme::sp(2.5)).pt(theme::sp(0.5)).pb(theme::sp(3.)).overflow_y_scroll().flex_1().min_h_0();
+        let mut list = div().id("undo").flex().flex_col().gap(theme::sp(0.5)).px(theme::sp(2.5)).pt(theme::sp(0.5)).pb(theme::sp(3.)).overflow_y_scroll().flex_1().min_h_0();
         let mut i = 0;
         for (j, st) in redos.iter().rev().enumerate() { list = list.child(row(i, st.name.clone(), st.at, K::Redo, -(n_redo - j as i64))); i += 1; }
         // "Now": where the project is; what's above it, Redo can put back.
         list = list.child(div().relative().flex_none().h(px(theme::LINE_W)).my(theme::sp(1.)).bg(theme::c(theme::ACCENT))
-            .child(div().absolute().right_0().top(-theme::sp(1.5)).px(theme::sp(1.)).bg(theme::c(theme::FILL_1_SOLID)).text_size(px(theme::T_MICRO)).text_color(theme::c(theme::ACCENT)).child("Now")));
+            .child(div().absolute().right_0().top(-theme::sp(1.5)).px(theme::sp(1.)).bg(theme::c(theme::FILL_2_SOLID)).text_size(px(theme::T_MICRO)).text_color(theme::c(theme::ACCENT)).child("Now")));
         for (j, st) in undos.iter().rev().enumerate() { list = list.child(row(i, st.name.clone(), st.at, if j == 0 { K::Now } else { K::Back }, j as i64)); i += 1; }
         list = list.child(row(i, "Opened in this tab".into(), self.opened_at, K::Start, undos.len() as i64));
         if undos.is_empty() && redos.is_empty() {
-            list = list.child(div().my(theme::sp(2.)).px(theme::sp(1.)).text_size(px(theme::T_SM)).text_color(theme::c(theme::FG_2)).child("Your edits will show here. Click one to go back to it."));
+            list = list.child(div().my(theme::sp(2.)).px(theme::sp(1.)).text_size(px(theme::T_XS)).text_color(theme::c(theme::FG_2)).child("Your edits will show here. Click one to go back to it."));
         }
         div().flex().flex_col().flex_1().min_h_0()
-            .child(list)
-            .child(div().flex_none().px(theme::sp(3.)).pb(theme::sp(3.)).text_size(px(theme::T_SM)).text_color(theme::c(theme::FG_2))
+            .child(list.scroll_bar(format!("undo-{}", cx.entity_id())))
+            .child(div().flex_none().px(theme::sp(3.)).pb(theme::sp(3.)).text_size(px(theme::T_XS)).text_color(theme::c(theme::FG_2))
                 .child("Your own edits in this tab, up to 200. To go further back, use Versions."))
             .into_any_element()
     }
@@ -562,8 +608,8 @@ impl SidePanel {
             (Kind::History, _) => Some(Push::new("ver-save", "Save Version…").small().on_click(cx.listener(|this, _, window, cx| this.save_version(window, cx))).into_any_element()),
             _ => None,
         };
-        div().flex().items_center().gap(theme::sp(1.5)).flex_none().pt(theme::sp(2.5)).pr(theme::sp(2.5)).pb(theme::sp(1.5)).pl(theme::sp(3.))
-            .child(div().flex_1().min_w_0().text_size(px(theme::T_BASE)).font_weight(FontWeight::MEDIUM).child(title))
+        div().id("side-head").flex().items_center().gap(theme::sp(1.5)).flex_none().pt(px(theme::INSET_PANEL)).px(px(theme::INSET_PANEL)).mb(theme::sp(1.5))
+            .child(div().flex_1().min_w_0().text_size(px(theme::T_BASE)).font_weight(FontWeight::NORMAL).child(title))
             .children(extra)
             .child(button("side-close", Icon::Close, "Close", false, false).on_click(cx.listener(|_, _, _, cx| cx.emit(SideClose))))
             .into_any_element()
@@ -573,11 +619,11 @@ impl SidePanel {
     fn tabs(&self, cx: &mut Context<Self>) -> gpui::AnyElement {
         let cur = match self.tab { Tab::Chat => "chat", Tab::Notes => "notes", Tab::Versions => "versions", Tab::Undo => "undo" };
         let view = cx.entity().downgrade();
-        let seg = if self.kind == Kind::Comments { Seg::new("comments-tabs", cur).small().fill().item_said("chat", "Chat", "Every comment and pin, and asking the agent, in the order they were written")
+        let seg = if self.kind == Kind::Comments { Seg::new("comments-tabs", cur).tabs().small().fill().item_said("chat", "Chat", "Every comment and pin, and asking the agent, in the order they were written")
                 .item_said("notes", "Notes", "One text for the whole project: lyrics, credits, mics, delivery specs, to-dos") }
-            else { Seg::new("history-tabs", cur).small().fill().item_said("undo", "Undo", "Your undo steps in this tab, to go back or forward to")
+            else { Seg::new("history-tabs", cur).tabs().small().fill().item_said("undo", "Undo", "Your undo steps in this tab, to go back or forward to")
                 .item_said("versions", "Versions", "Every saved version of the project, and going back to one") };
-        div().flex_none().px(theme::sp(2.5)).pb(theme::sp(1.5))
+        div().id("side-tabs").flex_none().px(px(theme::INSET_PANEL)).mb(theme::sp(1.5))
             .child(seg.on_change(move |v: &SharedString, _, cx| {
                 let v = v.to_string();
                 view.update(cx, |this, cx| this.show(&v, cx)).ok();
@@ -585,7 +631,7 @@ impl SidePanel {
             .into_any_element()
     }
 
-    /// The Chat's box at the panel's foot (web ChatBox): the words wrap in a two-line box, a pin button for Pin a
+    /// The Chat's box at the panel's foot (web ChatBox): the words wrap in a two-line box (its empty words on one line), a pin button for Pin a
     /// Comment…, then Send and Ask Agent (Answer Claude while the agent's answer is the newest message).
     fn composer(&self, ask_label: Option<String>, review_ask: Option<String>, review_note: Option<SharedString>, window: &mut Window, cx: &mut Context<Self>) -> gpui::AnyElement {
         use crate::kit::icon::{button_said, Icon};
@@ -601,23 +647,25 @@ impl SidePanel {
         let field = self.field.clone();
         // Lighter panels P-f (Leo 2026-12-03): the line over the box debossed, the field fill-3 with no frame at rest
         // (its accent ring while typed in stays).
-        div().id("chat-box").flex().flex_col().gap(theme::sp(1.5)).px(theme::sp(2.5)).py(theme::sp(2.)).flex_none().border_t_1().border_color(crate::kit::groove::clear())
-            .child(crate::kit::groove::edge(crate::kit::groove::Side::Top))
+        div().id("chat-box").flex().flex_col().gap(theme::sp(1.5)).p(px(theme::INSET_PANEL)).flex_none().border_t_1().border_color(crate::kit::line::clear())
+            .child(crate::kit::line::edge(crate::kit::line::Side::Top))
             .when_some(review_note, |d, n| d.child(div().text_size(px(theme::T_XS)).text_color(theme::c(theme::DANGER)).child(n)))
             .child(div().id("chat-field").relative().min_h(theme::sp(12.)).rounded(px(theme::R2)).bg(theme::c(theme::FILL_3)).border_1()
-                .border_color(if focused { theme::c(theme::ACCENT) } else { crate::kit::groove::clear() })
+                .border_color(if focused { theme::c(theme::ACCENT) } else { crate::kit::line::clear() })
                 .cursor_text()
                 .on_click(move |_, window, cx| { let h = field.read(cx).focus_handle(cx); window.focus(&h, cx); })
                 .child(self.field.clone())
-                // The box's words, wrapped, while it is empty (a one-line field would cut them).
-                .when(empty, |d| d.child(div().absolute().top_0().left_0().right_0().px(theme::sp(2.)).py(theme::sp(1.5)).text_size(px(theme::T_BASE)).text_color(theme::c(theme::FG_3)).child(words))))
-            .child(div().flex().items_center().gap(theme::sp(1.5))
+                // The box's words while it is empty, on one line cut with "…": a long track name never makes them a
+                // second line (Leo 2026-12-03, "same here"). Set as the typed words are (size, line, inset), so
+                // nothing jumps on the first key (inputs audit 16a, Leo 2026-12-05: the hint was 13 px over 11 px).
+                .when(empty, |d| d.child(crate::kit::field::hint(div().min_w_0().truncate().child(words)))))
+            .child(div().flex().items_center().gap(theme::sp(1.5)).min_w_0()
                 .child(button_said("pin", Icon::Pin, "Pin a Comment…", self.picker, false, "Pin a Comment…: on the selection, a clip or the playhead")
                     .on_click(cx.listener(|this, _, _, cx| { this.picker = !this.picker; cx.notify(); })))
                 .child(div().flex_1())
                 .child(Push::new("send", "Send").small().info("Send: posts it in the Chat").tone(if ask_label.is_some() || review_ask.is_some() { Tone::Plain } else { Tone::Main }).disabled(empty).on_click(cx.listener(|this, _, _, cx| this.send(false, cx))))
-                .when_some(ask_label, |d, l| d.child(Push::new("ask-agent", l.clone()).small().info(if l.starts_with("Answer") { format!("{l}: sends it to the agent, who goes on where it was") } else { "Ask Agent: sends it and starts Claude Code on this project to answer (its edits come in here, to Revert or Keep)".into() }).tone(if review_ask.is_some() { Tone::Plain } else { Tone::Main }).disabled(empty).on_click(cx.listener(|this, _, _, cx| this.send(true, cx)))))
-                .when_some(review_ask, |d, l| d.child(Push::new("answer-review", l).small().tone(Tone::Main).disabled(empty || self.review_sending()).on_click(cx.listener(|this, _, _, cx| this.answer_review(cx))))))
+                .when_some(ask_label, |d, l| d.child(Push::new("ask-agent", l.clone()).small().shrink().info(if l.starts_with("Answer") { format!("{l}: sends it to the agent, who goes on where it was") } else { "Ask Agent: sends it and starts Claude Code on this project to answer (its edits come in here, to Revert or Keep)".into() }).tone(if review_ask.is_some() { Tone::Plain } else { Tone::Main }).disabled(empty).on_click(cx.listener(|this, _, _, cx| this.send(true, cx)))))
+                .when_some(review_ask, |d, l| d.child(Push::new("answer-review", l).small().shrink().tone(Tone::Main).disabled(empty || self.review_sending()).on_click(cx.listener(|this, _, _, cx| this.answer_review(cx))))))
             .into_any_element()
     }
 }
@@ -627,15 +675,16 @@ impl SidePanel {
     fn narrow_line(&self, cx: &mut Context<Self>) -> Option<gpui::AnyElement> {
         let d = self.doc.read(cx);
         let (key, name) = d.narrow.clone()?;
-        let threads = d.chat_threads();
+        let threads = d.threads_kept();
         let all = chat(&d.song, &threads, &d.user, &d.reads);
         let total = all.len();
         let shown = narrowed(&d.song, all, &threads, Some(&key)).len();
         let doc = self.doc.clone();
         Some(div().flex().items_center().gap(theme::sp(1.5)).mx(theme::sp(2.5)).mb(theme::sp(1.)).px(theme::sp(2.)).h(px(theme::H_CTL_SM)).flex_none()
             .rounded(px(theme::R2)).bg(theme::c(theme::FILL_2)).text_size(px(theme::T_XS))
-            .child(div().font_weight(FontWeight::MEDIUM).text_color(theme::c(theme::FG)).child(format!("Only {name}")))
-            .child(div().flex_1().text_color(theme::c(theme::FG_2)).child(format!("{shown} of {total}")))
+            .child(div().min_w_0().flex_shrink(1.).truncate().font_weight(FontWeight::NORMAL).text_color(theme::c(theme::FG)).child(format!("Only {name}")))
+            .child(div().flex_none().whitespace_nowrap().text_color(theme::c(theme::FG_2)).child(format!("{shown} of {total}")))
+            .child(div().flex_1())
             .child(crate::info::tip(div().id("narrow-off").px(theme::sp(1.)).rounded(px(theme::R1)).text_color(theme::c(theme::FG)).hover(|s| s.bg(theme::c(theme::FILL_3))).child("×"), "Show the whole project's Chat again")
                 .on_click(move |_, _, cx| doc.update(cx, |d, cx| { d.narrow = None; cx.notify(); })))
             .into_any_element())
@@ -650,11 +699,23 @@ impl Render for SidePanel {
         }
         // Opening the Chat reads it: the New line stays over the first unread message until the Chat is left.
         if self.tab == Tab::Chat {
+            // Narrowed to a track or back to the whole project: the newest messages of what it lists now.
+            let scope = self.doc.read(cx).narrow.as_ref().map(|n| n.0.clone());
+            if scope != self.chat_scope {
+                self.chat_scope = scope;
+                self.chat_limit.set(CHAT_LIMIT);
+                self.chat_seen.set((0, 0));
+            }
             let d = self.doc.read(cx);
             // Narrowed, only the threads it shows are read: another track's new ones stay new (its count stays blue).
-            let threads = d.chat_threads();
-            let msgs = narrowed(&d.song, chat(&d.song, &threads, &d.user, &d.reads), &threads, d.narrow.as_ref().map(|n| n.0.as_str()));
-            if let Some(m) = msgs.iter().find(|m| m.new) {
+            // Nothing new anywhere (the kept count): no need to list the messages on every frame.
+            let threads = d.threads_kept();
+            let msgs = if d.unread() == 0 { vec![] } else { narrowed(&d.song, chat(&d.song, &threads, &d.user, &d.reads), &threads, d.narrow.as_ref().map(|n| n.0.as_str())) };
+            if let Some(i) = msgs.iter().position(|m| m.new) {
+                // The first unread message and the New line over it are drawn, not left behind Show Earlier Messages
+                // (up to a few pages, so a long unread history still opens at once).
+                self.chat_limit.set(limit_to_show(self.chat_limit.get(), msgs.len(), i));
+                let m = &msgs[i];
                 self.line = Some(m.id.clone());
                 self.doc.update(cx, |d, cx| { d.mark_shown_read(); cx.notify(); });
             }
@@ -662,7 +723,9 @@ impl Render for SidePanel {
             self.line = None;
             self.more = None;
         }
-        self.doc.update(cx, |d, _| d.fill_places());
+        // A share of this frame for where each edit landed; what's left comes in the next frames, newest first.
+        let limit = self.chat_limit.get();
+        if self.doc.update(cx, |d, cx| d.fill_places(limit, PLACES_BUDGET, cx)) { cx.on_next_frame(window, |_, _, cx| cx.notify()); }
         let draft = self.doc.read(cx).draft.as_ref().map(|d| d.place.clone());
         // A reviewer's comment is the newest message of the whole Chat (reviews included): the box can answer them
         // through the api (Answer Ben), beside Ask Agent.
@@ -672,7 +735,7 @@ impl Render for SidePanel {
             let d = self.doc.read(cx);
             d.can_ask_agent().then(|| match (d.answering(), &d.narrow) {
                 (_, Some((_, n))) if d.draft.is_none() => format!("Ask Claude about {n}"),
-                (Some(t), _) if d.draft.is_none() && review_ask.is_none() => format!("Answer {}", d.editor().threads().iter().find(|x| x.id == t).and_then(|x| x.replies.last()).map(|r| author_name(&r.author)).unwrap_or_else(|| "Claude".into())),
+                (Some(t), _) if d.draft.is_none() && review_ask.is_none() => format!("Answer {}", d.own_threads().iter().find(|x| x.id == t).and_then(|x| x.replies.last()).map(|r| author_name(&r.author)).unwrap_or_else(|| "Claude".into())),
                 _ => "Ask Agent".to_string(),
             })
         };
@@ -685,8 +748,16 @@ impl Render for SidePanel {
             Tab::Versions => self.versions.clone().into_any_element(),
             Tab::Undo => self.undo(cx),
         };
-        // The ··· menu: the Mac's own in the Mac app (shown after this frame).
-        if crate::kit::menu::native(cx) && let Some(at) = self.more.take() { let items = self.more_items(cx); crate::kit::menu::pop_after(items, at, 0., window, cx); }
+        // An agent message's ··· / right-click menu (Show Steps).
+        let edit_menu = self.doc.read(cx).agent.menu.clone().map(|(key, x, y)| (super::agent_cards::menu_items(&self.doc, &key, cx), x, y));
+        let edit_menu = match edit_menu {
+            Some((items, x, y)) => {
+                let doc = self.doc.clone();
+                let close = move |_: &mut Window, cx: &mut App| doc.update(cx, |d, cx| { d.agent.menu = None; cx.notify(); });
+                Some(gpui::deferred(gpui::anchored().position(gpui::point(px(x), px(y))).child(div().occlude().child(crate::kit::Menu::new("edit-menu", items).on_close(close)))))
+            }
+            None => None,
+        };
         let more = self.more.map(|at| {
             let items = self.more_items(cx);
             let this = cx.entity().downgrade();
@@ -704,7 +775,7 @@ impl Render for SidePanel {
             .flex()
             .flex_col()
             .size_full()
-            .bg(theme::c(theme::FILL_1))
+            .bg(theme::c(theme::FILL_2))
             .text_color(theme::c(theme::FG))
             .text_size(px(theme::T_BASE))
             .child(head)
@@ -726,11 +797,58 @@ impl Render for SidePanel {
             })
             .children(composer)
             .children(more)
+            .children(edit_menu)
     }
+}
+
+/// Where an agent message goes among the Chat's messages (`times`, oldest first): right after its ask (`asked`), else
+/// by time; one newer than the first drawn message whose ask is behind Show Earlier Messages (the first `earlier`)
+/// goes at the top of what's drawn, so a recent message never hides there.
+fn card_slot(times: &[f64], asked: Option<usize>, at: f64, earlier: usize) -> usize {
+    let slot = asked.map_or_else(|| times.partition_point(|t| *t <= at), |i| i + 1);
+    if slot < earlier && times.get(earlier).is_some_and(|t| at >= *t) { earlier } else { slot }
+}
+
+/// The Chat's limit after `now` messages where `seen` were: a reader scrolled up keeps the same first message (the limit
+/// grows by what came in); one following the newest keeps the limit, so the list moves on with them.
+fn limit_after(limit: usize, seen: usize, now: usize, following: bool) -> usize {
+    if following || seen == 0 { limit } else { limit + now.saturating_sub(seen) }
+}
+
+/// The Chat's limit so the message at `first_new` of `len` is drawn, up to four pages.
+fn limit_to_show(limit: usize, len: usize, first_new: usize) -> usize {
+    limit.max(len.saturating_sub(first_new).min(4 * CHAT_LIMIT))
 }
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_recent_agent_message_answering_an_old_ask_is_drawn() {
+        // 100 messages a minute apart, the newest 80 drawn: an answer now to the very first ask shows at the top.
+        let times: Vec<f64> = (0..100).map(|i| i as f64 * 60_000.0).collect();
+        assert_eq!(super::card_slot(&times, Some(0), 100.0 * 60_000.0, 20), 20);
+        // An old answer to an old ask stays with it, behind Show Earlier Messages.
+        assert_eq!(super::card_slot(&times, Some(0), 30_000.0, 20), 1);
+        // With everything drawn it goes right under its ask.
+        assert_eq!(super::card_slot(&times, Some(0), 100.0 * 60_000.0, 0), 1);
+    }
+    #[test]
+    fn the_first_unread_message_is_drawn_when_the_chat_opens() {
+        use super::{limit_to_show, CHAT_LIMIT};
+        assert_eq!(limit_to_show(CHAT_LIMIT, 200, 150), CHAT_LIMIT, "already among the newest");
+        assert_eq!(limit_to_show(CHAT_LIMIT, 200, 50), 150, "the limit reaches back to it");
+        assert_eq!(limit_to_show(CHAT_LIMIT, 1000, 0), 4 * CHAT_LIMIT, "a long unread history stops at four pages");
+    }
+
+    #[test]
+    fn a_reader_scrolled_up_keeps_the_first_message_as_new_ones_come() {
+        let (limit, seen, now) = (super::CHAT_LIMIT, 200, 203);
+        let first = |limit: usize| now - limit.min(now);
+        assert_eq!(first(super::limit_after(limit, seen, now, false)), seen - limit, "the same first message stays");
+        assert_eq!(super::limit_after(limit, seen, now, true), limit, "at the bottom the list follows the newest");
+        assert_eq!(super::limit_after(limit, seen, seen, false), limit, "nothing new, nothing grows");
+    }
+
     use super::*;
     #[test]
     fn the_chat_marks_new_answered_and_quotes_the_message_before() {
@@ -766,7 +884,11 @@ mod tests {
         view.update(cx, |v, _| v.more = Some((0.0, 0.0)));
         view.update_in(cx, |v, window, cx| { let h = v.field.read(cx).focus_handle(cx); window.focus(&h, cx) });
         cx.simulate_keystrokes("escape");
-        assert_eq!(lists(cx), (false, false), "Esc closes both");
+        // The ··· menu has the keys while open (Leo 2026-12-05, every menu ours): Esc closes it and the keys go back to
+        // the chat box, where the next Esc closes the Pin… list.
+        assert_eq!(lists(cx), (false, true), "Esc closes the open ··· menu first");
+        cx.simulate_keystrokes("escape");
+        assert_eq!(lists(cx), (false, false), "then the Pin… list");
     }
 
     /// A track's chat button narrows the one Chat to it, and a message written there goes on that track (recs 1, 8).
@@ -800,6 +922,25 @@ mod tests {
     }
 
     /// Narrowed to the picture, a message written there goes on the picture and stays in that Chat.
+    #[gpui::test]
+    fn leaving_a_tracks_chat_opens_the_whole_projects_chat_on_its_newest_page(cx: &mut gpui::TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        let file = editor_core::fixture::make_project(dir.path(), "Night Drive").unwrap().togeda;
+        let doc = cx.new(|_| crate::panels::Doc::open(&file, "anna").unwrap());
+        let drums = doc.read_with(cx, |d, _| d.song.tracks[0].id.clone());
+        cx.update(crate::kit::init);
+        let (view, cx) = cx.add_window_view(|_, cx| SidePanel::new(doc.clone(), Kind::Comments, cx));
+        doc.update(cx, |d, cx| d.show_chat_for(drums.clone(), "Drums".into(), cx));
+        view.update(cx, |v, cx| v.show("chat", cx));
+        cx.run_until_parked();
+        // Paged back on the track, with every message already read.
+        view.update(cx, |v, cx| { v.chat_limit.set(3 * CHAT_LIMIT); v.chat_seen.set((10, 10)); cx.notify(); });
+        cx.run_until_parked();
+        doc.update(cx, |d, cx| { d.narrow = None; cx.notify(); });
+        cx.run_until_parked();
+        assert_eq!(view.read_with(cx, |v, _| v.chat_limit.get()), CHAT_LIMIT, "the whole project's Chat starts at its newest page");
+    }
+
     #[gpui::test]
     fn a_message_written_in_the_picture_chat_goes_on_the_picture(cx: &mut gpui::TestAppContext) {
         let dir = tempfile::tempdir().unwrap();
@@ -835,5 +976,19 @@ mod tests {
     fn names() {
         assert_eq!(author_name("agent:claude"), "Claude");
         assert_eq!(author_name("leo"), "leo");
+    }
+}
+
+#[cfg(test)]
+mod hint_tests {
+    /// 16a: the Chat box's empty-box words are set as its typed words (kit::field::hint: the field's size, line and
+    /// inset), not a size of their own, so nothing jumps on the first key.
+    #[test]
+    fn the_chat_hint_is_set_as_the_typed_words() {
+        let src = include_str!("side.rs");
+        let at = src.find(".when(empty, |d| d.child(").expect("the empty box's words");
+        let line = &src[at..src[at..].find('\n').map_or(src.len(), |e| at + e)];
+        assert!(line.contains("kit::field::hint("), "the hint goes through kit::field::hint: {line}");
+        assert!(!line.contains("T_BASE"), "no size of its own");
     }
 }

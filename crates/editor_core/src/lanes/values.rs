@@ -1,4 +1,4 @@
-//! A lane's numbers as the page has them (web/src/arrange/automation.ts toFrac, fromFrac, fmtAuto, targetName; model.ts
+//! A lane's numbers as the page has them (web/src/arrange/automation.ts (deleted with the web editor) toFrac, fromFrac, fmtAuto, targetName; model.ts
 //! autoClamp, autoValueAt): volume in dB on the fader law, pan -1..1, a plug-in's parameter 0..1.
 use crate::mixer::values::{db_to_pos, fmt_pan, fmt_vol, pos_to_db};
 use project::types::AutoPt;

@@ -1,12 +1,13 @@
 //! Togeda › Settings… (Cmd+,): the app's one "Togeda Settings" window (web guide 03-togeda-app.md "Settings", the old
 //! app's App.mm showSettings), its own window beside the projects with two tabs as a row of buttons, the chosen one
-//! blue. General: Open at Login, the version and Check for Updates…. Plug-ins: the
+//! blue. General: Open at Login, Theme (only while the tuner's live file exists), the version and Check for Updates…. Plug-ins: the
 //! formats the picker lists, Keep plug-in windows in front, how many were found with Rescan. No Places tab (the browser's Places
 //! went, Leo 2026-12-02). MIDI controllers are the MIDI menu's (Leo 2026-12-02). Short settings
 //! text (Leo 2026-11-10): settings and numbers, a line only where something needs doing.
+use crate::kit::theme::UiType;
 use super::audio::LiveOf;
 use crate::audio::AudioStatus;
-use crate::kit::{theme, Checkbox, Push, Tone};
+use crate::kit::{theme, Checkbox, Push, Select, Tone};
 use gpui::{Context, EventEmitter, FocusHandle, KeyDownEvent, SharedString, Window, div, prelude::*, px};
 use std::rc::Rc;
 use std::time::Duration;
@@ -78,8 +79,27 @@ impl AppSettings {
                 }
             })).child(grey("Togeda starts in the background. Its window doesn't open.")));
         }
+        // Theme (Leo 2026-12-04, "just build a theme thing"): a setting of this Mac, every window redraws in it. Shown
+        // only when there is a choice: Paper is the only theme for now (Leo 2026-12-05, "keep only paper theme for
+        // now"), so the row is there while the lab's Theme tuner has written a live file.
+        let live = crate::kit::theme_live::exists();
+        if theme::THEMES.len() > 1 || live {
+            let mut themes = Select::new("theme", theme::theme_key()).width(160.);
+            for t in theme::THEMES { themes = themes.option(t.key, t.name); }
+            if live { themes = themes.option(crate::kit::theme_live::KEY, "Live file"); }
+            body = body.child(div().flex().items_center().gap(theme::sp(3.)).child("Theme").child(themes.on_change(|key: &SharedString, _, cx| {
+                theme::save_theme(key);
+                cx.refresh_windows();
+            })));
+        }
+        // Zoom (Leo 2026-12-04, "build ui zoom in settings as well"): the whole editor bigger or smaller, this Mac only.
+        let mut zoom = Select::new("ui-zoom", SharedString::from(crate::app::zoom::percent().to_string())).width(90.);
+        for p in crate::app::zoom::STEPS { zoom = zoom.option(SharedString::from(p.to_string()), SharedString::from(format!("{p} %"))); }
+        body = body.child(div().flex().items_center().gap(theme::sp(3.)).child("Zoom").child(zoom.on_change(|p: &SharedString, _, cx| {
+            if let Ok(p) = p.parse() { crate::app::zoom::set(p, cx); }
+        })));
         let mut row = div().flex().items_center().gap(theme::sp(3.))
-            .child(match version { Some(v) if !v.is_empty() => format!("Version {v}"), _ => "Version: the Togeda app isn't connected".into() });
+            .child(match version { Some(v) if !v.is_empty() => format!("Version {v}"), _ => format!("Version {}", env!("CARGO_PKG_VERSION")) });
         if let Some(check) = self.system.check_updates.clone() {
             row = row.child(Push::new("check-updates", "Check for Updates…").small().on_click(move |_, _, _| check()));
         }
@@ -89,7 +109,7 @@ impl AppSettings {
     fn plugins(&self, live: bool) -> gpui::Div {
         let st = &self.status;
         let mut body = div().flex().flex_col().gap(theme::sp(3.));
-        if !live { return body.child(grey("The plug-in host isn't running.")); }
+        if !live { return body.child(grey(super::audio::needs_engine("Plug-ins"))); }
         if let Some(set) = &st.settings {
             let mut formats = div().flex().flex_wrap().gap(theme::sp(4.));
             for f in &set.formats {
@@ -136,13 +156,11 @@ impl Render for AppSettings {
             .flex()
             .flex_col()
             .gap(theme::sp(4.))
-            .pt(theme::sp(3.))
-            .px(theme::sp(4.))
-            .pb(theme::sp(4.))
-            .bg(theme::c(theme::FILL_1_SOLID))
+            .p(px(theme::INSET_SHEET))
+            .bg(theme::c(theme::FILL_2_SOLID))
             .text_color(theme::c(theme::FG))
-            .text_size(px(theme::T_SM))
-            .font_family(theme::font_family())
+            .text_size(px(theme::T_XS))
+            .ui_type()
             .track_focus(&self.focus)
             // Esc closes the window, as Cmd+W.
             .on_key_down(cx.listener(|_, ev: &KeyDownEvent, _, cx| if ev.keystroke.key == "escape" { cx.emit(AppSettingsEvent::Close) }))

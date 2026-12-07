@@ -1,4 +1,4 @@
-//! Projects on this Mac (the web Projects panel, web/src/localProjects.ts and arrange/pins.ts, now over folders in
+//! Projects on this Mac (the web Projects panel, web/src/localProjects.ts (deleted with the web editor) and arrange/pins.ts, now over folders in
 //! ~/Music/Togeda): New Project, Pin to Top, Move to Trash and Restore, Delete Immediately, Rename. No window here.
 //! A new project is `<root>/<name>/<name>.togeda` with Audio Files, Bounced Files and Backups, one empty "Audio 1"
 //! track and no returns. Pins and the Trash are per person: a list of file paths in `editor-prefs.json`. Moving a

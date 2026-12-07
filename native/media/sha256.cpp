@@ -92,6 +92,7 @@ void compress(uint32_t* hs, const uint8_t* p, size_t n) {
 Sha256::Sha256() { CC_SHA256_Init(&cc_); }
 
 void Sha256::update(const void* data, size_t size) {
+    if (!size) return;  // update(nullptr, 0): a memcpy from null is undefined even for 0 bytes (UBSan, 2026-12-04)
     auto p = static_cast<const uint8_t*>(data);
     // CC_SHA256_Update takes a 32-bit length: feed in chunks under 4 GB.
     while (size) {
@@ -157,6 +158,7 @@ void scalarBlocks(uint32_t* hs, const uint8_t* p, size_t n) {
 void Sha256::block(const uint8_t* p) { compress(h_, p, 1); }
 
 void Sha256::update(const void* data, size_t size) {
+    if (!size) return;  // update(nullptr, 0): a memcpy from null is undefined even for 0 bytes (UBSan, 2026-12-04)
     auto p = static_cast<const uint8_t*>(data);
     total_ += size;
     if (used_) {

@@ -16,14 +16,14 @@ use crate::panels::browser::FileFrom;
 pub struct Where { pub onto: Option<String>, pub after: Option<String>, pub tick: f64, pub paste: bool }
 
 impl Timeline {
-    /// The track under the pointer when it is over a track's row (not Main, not below the tracks).
+    /// The track under the pointer when it is over a track's row (not the returns or Main, not below the tracks).
     pub(super) fn track_under_pointer(&self) -> Option<String> {
         let (x, y) = self.pointer?;
         self.track_at_xy(x, y)
     }
     fn track_at_xy(&self, x: f32, y: f32) -> Option<String> {
         let _ = x;
-        if y < self.view.top() || self.in_main(y) { return None; }
+        if y < self.view.top() || self.in_pin(y) { return None; }
         let row = self.data.rows.track_at((y - self.view.top() + self.view.y_px).max(0.0))?;
         self.data.project.tracks.get(row).map(|t| t.id.clone())
     }
@@ -182,7 +182,7 @@ impl Timeline {
     }
     /// Downloads a My Library file from the project it came in (checked by its SHA-256) into a scratch folder; then it goes in as a dropped file does (kept in Audio Files, one Undo step).
     fn fetch_then_import(&mut self, name: String, from: FileFrom, w: Where, cx: &mut Context<Self>) {
-        let Some(live) = self.live() else { return self.status("Adding files from My Library needs the Togeda app, which isn't connected.") };
+        let Some(live) = self.live() else { return self.status(crate::panels::audio::needs_engine("Adding files from My Library")) };
         self.status(format!("Getting {name}…"));
         let dir = crate::panels::browser::scratch_dir();
         let job = self.shared.job("An import");
@@ -194,7 +194,7 @@ impl Timeline {
                     let l = live.clone();
                     live.handle.spawn(async move {
                         let api = sync::Api::new(site.api.clone(), editor_core::share::credentials(&l.client, &site));
-                        editor_core::browse::fetch_library_file(&api, &sync::Edge::new(site.media.clone()), &f, &dir).await
+                        editor_core::browse::library_file(&api, &sync::Edge::new(site.media.clone()), &f, &dir, &crate::panels::state::Library::project_roots()).await
                     }).await.unwrap_or_else(|e| Err(anyhow::anyhow!("{e}")))
                 }
             };
@@ -236,7 +236,7 @@ impl Timeline {
         let (ox, oy, _, _) = self.area.get();
         Some(gpui::deferred(gpui::anchored().position(gpui::point(gpui::px(ox + x), gpui::px(oy + y))).child(
             gpui::div().w(gpui::px(crate::kit::theme::LINE_W)).h(gpui::px(h)).bg(crate::kit::theme::c(crate::kit::theme::ACCENT)),
-        )).with_priority(1).into_any_element())
+        )).with_priority(crate::kit::theme::Z_POP).into_any_element())
     }
 
     /// File › Find Missing Audio… (deeper recs 10): the project's files missing from Audio Files are looked for under
@@ -380,7 +380,7 @@ impl Timeline {
 /// decoders read (M4A, AAC, ALAC, CAF) comes in as the app's 24-bit FLAC of it, kept as "<name>.flac" (web
 /// media/index.ts importFiles). Reading, parsing and keeping run on `bg`, off the window's thread, and the bytes are
 /// held once. Each failure is "<file>: <why>".
-pub(super) async fn ingest(paths: &[PathBuf], folder: &std::path::Path, rate: f64, live: Option<Arc<Live>>, peaks: Arc<Mutex<HashMap<String, Peaks>>>, bg: &gpui::BackgroundExecutor) -> (Vec<imp::Sound>, Vec<String>) {
+pub(super) async fn ingest(paths: &[PathBuf], folder: &std::path::Path, rate: f64, live: Option<Arc<Live>>, peaks: crate::PeakStore, bg: &gpui::BackgroundExecutor) -> (Vec<imp::Sound>, Vec<String>) {
     let (mut sounds, mut fails) = (vec![], vec![]);
     for p in paths {
         let got: anyhow::Result<imp::Sound> = async {

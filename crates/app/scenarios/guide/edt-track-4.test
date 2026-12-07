@@ -1,0 +1,8 @@
+# Moving a track down one place keeps the others in order.
+# covers: EDT-TRACK-4
+open: Demo Song
+click:@track:Bass
+do:MoveTracksDown
+expect:track_names=Drums, Keys, Bass, Vocals, Guitar
+do:MoveTracksUp
+expect:track_names=Drums, Bass, Keys, Vocals, Guitar

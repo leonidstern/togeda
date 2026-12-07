@@ -310,6 +310,8 @@ impl Tabs {
     /// The tab sent behind stops (nothing plays or records in a tab that isn't in front) and leaves the engine.
     /// A tab with a job running keeps its link (the job runs on it) until the job ends (`release_idle`).
     fn send_behind(b: &Body, cx: &mut Context<Self>) {
+        // Its Computer MIDI Keyboard lets go of held notes and leaves the keys to the tab in front.
+        b.shell.update(cx, |s, cx| { s.qwerty_let_go(cx); s.behind = true; });
         b.shell.read(cx).timeline().update(cx, |t, cx| if t.rec.is_some() || t.midi_rec.is_some() || t.want_playing { t.play_stop(cx) });
         // Its view and selection are kept now, connected or not: it comes back as it was, awake or after a sleep.
         b.shell.read(cx).timeline().read(cx).keep_view_now(cx);
@@ -363,7 +365,7 @@ impl Tabs {
             self.connect(b, &self.tabs[i].file.clone(), cx);
             let shell = b.shell.clone();
             let s = shell.clone();
-            s.update(cx, |s, cx| s.claim_sign_in(cx));
+            s.update(cx, |s, cx| { s.behind = false; s.claim_sign_in(cx) });
             let focus = shell.read(cx).timeline().read(cx).focus.clone();
             window.focus(&focus, cx);
         }
@@ -517,17 +519,12 @@ impl Tabs {
         cx.notify();
     }
 
-    /// A tab's right-click menu (the old tab row's, web tabBar.ts): the Mac's own menu, the kit's elsewhere.
-    fn tab_menu(&mut self, i: usize, at: gpui::Point<gpui::Pixels>, window: &mut Window, cx: &mut Context<Self>) {
+    /// A tab's right-click menu (the old tab row's, web tabBar.ts), the kit's.
+    fn tab_menu(&mut self, i: usize, at: gpui::Point<gpui::Pixels>, _window: &mut Window, cx: &mut Context<Self>) {
         if i >= self.tabs.len() { return; }
         let file = self.file_of(i, cx);
-        if crate::kit::menu::native(cx) {
-            let items = self.tab_menu_items(&file, cx);
-            crate::kit::menu::pop(items, at, window, cx, |_, _| {});
-        } else {
-            self.menu = Some((at, file));
-            cx.notify();
-        }
+        self.menu = Some((at, file));
+        cx.notify();
     }
 
     /// Close Tab, Close Other Tabs, Close Tabs to the Right, Reopen Closed Tab, then Show in Finder and Copy Link for
@@ -619,7 +616,7 @@ impl Tabs {
         let items = self.tab_menu_items(&file, cx);
         let me = cx.weak_entity();
         let close = move |_: &mut Window, cx: &mut App| { me.update(cx, |t, cx| { t.menu = None; cx.notify(); }).ok(); };
-        Some(deferred(anchored().position(at).child(div().occlude().child(crate::kit::menu::Menu::new("tab-menu", items).min_w(200.).on_close(close)))).with_priority(1).into_any_element())
+        Some(deferred(anchored().position(at).child(div().occlude().child(crate::kit::menu::Menu::new("tab-menu", items).min_w(200.).on_close(close)))).with_priority(crate::kit::theme::Z_POP).into_any_element())
     }
 }
 

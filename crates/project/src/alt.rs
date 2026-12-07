@@ -1,4 +1,4 @@
-//! Alternatives and look-alikes (web/scripts/headless/alternatives.ts, web/src/arrange/lookAlikes.ts): a variant of a
+//! Alternatives and look-alikes (web/scripts/headless/alternatives.ts (deleted with the web editor), web/src/arrange/lookAlikes.ts (deleted with the web editor)): a variant of a
 //! project lives inside its folder, `<Project>/Alternatives/<Name>/<Name>.togeda` with a `.togeda-alt.json` note and its
 //! own Backups, sharing the project's Audio Files, Bounced Files and Picture (the app's layout, SongFolders.h).
 use crate::file::{read_parts, write_parts, Parts};
@@ -159,11 +159,30 @@ fn free_path(dir: &Path, name: &str) -> PathBuf {
 }
 /// Into the Trash (the Mac's, else a .Trash beside the projects), never deleted.
 pub fn to_trash(path: &Path) -> Result<PathBuf> {
-    let bin = if cfg!(target_os = "macos") { PathBuf::from(std::env::var("HOME").unwrap_or_default()).join(".Trash") } else { path.parent().unwrap_or(Path::new("")).join(".Trash") };
+    // A test run never fills this Mac's Trash: its folders go to a .Trash beside them, as on Linux.
+    let bin = if cfg!(target_os = "macos") && !is_test_binary() { PathBuf::from(std::env::var("HOME").unwrap_or_default()).join(".Trash") } else { path.parent().unwrap_or(Path::new("")).join(".Trash") };
     fs::create_dir_all(&bin)?;
-    let to = free_path(&bin, &base(path));
-    fs::rename(path, &to)?;
-    Ok(to)
+    move_into(&bin, path, &free_path)
+}
+/// Whether this process is a cargo test binary: its file is named `<crate>-<16 hex digits>` (cargo's hash, in
+/// `deps/` or the build folder's `out/`); the app, the CLI and the shots tools never are.
+pub fn is_test_binary() -> bool {
+    let Some(name) = std::env::current_exe().ok().and_then(|e| e.file_name().map(|n| n.to_string_lossy().into_owned())) else { return false };
+    name.rsplit_once('-').is_some_and(|(_, h)| h.len() == 16 && h.bytes().all(|b| b.is_ascii_hexdigit()))
+}
+
+/// Moves `path` into `bin` under a free name. Another process (a second fold, a parallel test run sharing the Mac's
+/// Trash) can take the picked name between the pick and the rename: a folder then fails ENOTEMPTY, so pick again.
+fn move_into(bin: &Path, path: &Path, pick: &dyn Fn(&Path, &str) -> PathBuf) -> Result<PathBuf> {
+    let mut tries = 0;
+    loop {
+        let to = pick(bin, &base(path));
+        match fs::rename(path, &to) {
+            Ok(()) => return Ok(to),
+            Err(_) if tries < 50 && to.exists() && path.exists() => tries += 1,
+            Err(e) => return Err(e.into()),
+        }
+    }
 }
 
 pub struct FoldStep { pub from: PathBuf, pub name: String, pub project: Option<String>, pub moved: usize, pub same: usize, pub bounced: usize, pub picture: usize, pub alts: usize, pub trash: String }
@@ -398,7 +417,9 @@ pub fn look_alikes(list: &[Item]) -> Vec<Family> {
 
 #[cfg(test)]
 mod fold_tests {
+    #[cfg(not(target_os = "macos"))]
     use super::*;
+    #[cfg(not(target_os = "macos"))]
     use crate::file::{write_parts, Parts};
 
     /// A folded project's backups read their plug-in settings from the Main's store afterwards.
@@ -424,5 +445,43 @@ mod fold_tests {
         assert_eq!(read_parts(&moved).unwrap().plugins, plugins);
         assert!(!d.join("Song/Alternatives/v2/Backups/plugins").exists());
         let _ = fs::remove_dir_all(&d);
+    }
+}
+
+#[cfg(test)]
+mod trash_tests {
+    use super::*;
+
+    #[test]
+    fn a_trash_name_taken_between_pick_and_move_is_picked_again() {
+        let root = std::env::temp_dir().join(format!("togeda-trash-race-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        let bin = root.join(".Trash");
+        fs::create_dir_all(&bin).unwrap();
+        let p = root.join("Night Drive v2");
+        fs::create_dir_all(&p).unwrap();
+        fs::write(p.join("a.togeda"), b"x").unwrap();
+        // Another run takes the free name right after it was picked.
+        let first = std::cell::Cell::new(true);
+        let racing = |b: &Path, n: &str| {
+            let to = free_path(b, n);
+            if first.replace(false) { fs::create_dir_all(&to).unwrap(); fs::write(to.join("theirs"), b"y").unwrap(); }
+            to
+        };
+        let to = move_into(&bin, &p, &racing).unwrap();
+        assert_eq!(to, bin.join("Night Drive v2 2"));
+        assert!(to.join("a.togeda").is_file() && bin.join("Night Drive v2/theirs").is_file() && !p.exists());
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn a_test_run_trashes_beside_the_folder_not_in_the_macs_trash() {
+        assert!(is_test_binary());
+        let root = std::env::temp_dir().join(format!("togeda-trash-beside-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        let p = root.join("Bravo");
+        fs::create_dir_all(&p).unwrap();
+        assert_eq!(to_trash(&p).unwrap(), root.join(".Trash/Bravo"));
+        let _ = fs::remove_dir_all(&root);
     }
 }

@@ -38,6 +38,10 @@ pub struct Patch {
     /// Faders, pans and sends held under a drag (the Mix's live values: "id", "pan:id", "send:id:ret", MAIN_ID). The
     /// hand plays instead of a lane in Read (engine.ts `auto(..., held)`) and survives a resend mid-drag.
     pub live: HashMap<String, f64>,
+    /// Cue (G1, G3): cued tracks, tracks on Cue Out only (surfed with Preview to Cue) and the Cue volume.
+    pub cue: Vec<String>,
+    pub cue_only: Vec<String>,
+    pub cue_db: f64,
 }
 
 impl Patch {
@@ -49,7 +53,9 @@ impl Patch {
         let tick_at = |f: f64| song.tempo.as_ref().map_or(f * song.bpm.max(1.0) * PPQ / (60.0 * rate), |m| m.tick_at(f));
         let mfpt = 60.0 / 120.0 / PPQ * rate; // a MIDI clip's source frames per tick
         let pos = mix.transport.pos;
+        let (cue, cue_only) = mix.cue_sets();
         Patch {
+            cue, cue_only, cue_db: mix.cue_db,
             live: mix.live.clone(),
             solo: mix.solo.iter().cloned().collect(),
             launch: mix.launcher.pieces(pos).into_iter().map(|p| {
@@ -102,6 +108,9 @@ impl Patch {
     pub fn apply(&self, input: &mut SnapshotInput) {
         let k = input.rate / self.song_rate.max(1.0);
         input.solo = self.solo.clone();
+        input.cue = self.cue.clone();
+        input.cue_only = self.cue_only.clone();
+        input.cue_db = self.cue_db;
         input.launch = self.launch.iter().cloned().map(|p| LaunchPiece { start: (p.start * k).round(), length: (p.length * k).round(), ..p }).collect();
         input.cuts = self.cuts.iter().map(|(t, (a, b))| (t.clone(), (a * k, if b.is_finite() { b * k } else { f64::INFINITY }))).collect();
         editor_core::offers::apply_tries(input, self.song_rate, &self.tries);

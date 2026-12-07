@@ -281,8 +281,15 @@ impl Timeline {
         self.show(at);
         cx.notify();
     }
-    /// The play strip: from the bar numbers' foot to the ruler's.
-    pub(super) fn in_play_strip(&self, x: f32, y: f32) -> bool { (looping::BARS_END..RULER_H).contains(&y) && x >= self.view.lanes_x() }
+    /// The loop's part of the bar row: its foot, where the brace lies as a thin strip under the bar numbers (Leo
+    /// 2026-12-03, "loop slightly below", "smaller and filled"). Its ends and body drag there, and a drag on it where
+    /// there is no brace draws a new loop; the numbers above it are the playhead's.
+    pub(super) fn in_play_strip(&self, x: f32, y: f32) -> bool {
+        let (lx, xb, ppb) = (self.view.lanes_x(), self.view.x_beats, self.view.ppb);
+        let x_of = |b: f64| lx + ((b - xb) * ppb) as f32;
+        let brace = self.looped.has().then(|| (x_of(self.looped.s), x_of(self.looped.e)));
+        x >= lx && looping::in_strip(RULER_H - y, x, brace)
+    }
 }
 
 use crate::edit;

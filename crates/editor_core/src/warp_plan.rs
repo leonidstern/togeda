@@ -431,7 +431,7 @@ mod tests {
         assert!(c.wm.is_empty());
     }
 
-    // The rest of web/scripts/tempo-test.mjs: made-up drum loops, sounds with no pulse, and Auto-Warp's settled beats.
+    // The rest of web/scripts/tempo-test.mjs (deleted with the web editor): made-up drum loops, sounds with no pulse, and Auto-Warp's settled beats.
     struct Lcg(u64);
     impl Lcg { fn next(&mut self) -> f32 { self.0 = self.0 * 16807 % 2147483647; (self.0 as f64 / 2147483647.0 * 2.0 - 1.0) as f32 } }
     const RATE: f64 = 48000.0;
@@ -440,7 +440,7 @@ mod tests {
         let beat = 60.0 / bpm * RATE;
         let frames = (bars as f64 * 4.0 * beat).round() as usize + extra;
         let mut x = vec![0f32; frames];
-        let mut hit = |x: &mut Vec<f32>, at: usize, len: usize, f: &mut dyn FnMut(usize) -> f32| { for i in 0..len { if at + i < frames { x[at + i] += f(i); } } };
+        let hit = |x: &mut Vec<f32>, at: usize, len: usize, f: &mut dyn FnMut(usize) -> f32| { for i in 0..len { if at + i < frames { x[at + i] += f(i); } } };
         for b in 0..bars * 4 {
             let at = (b as f64 * beat).round() as usize;
             if b % 2 == 0 { hit(&mut x, at, 9000, &mut |i| 0.9 * (2.0 * std::f32::consts::PI * 55.0 * i as f32 / RATE as f32).sin() * (-(i as f32) / 2500.0).exp()); }

@@ -150,13 +150,29 @@ pub fn snapshot_track_ids(song: &Song, tl: &Project) -> Vec<String> {
         .collect()
 }
 
-/// The Mac app's data folder unless `DAW_BRIDGE_DATA` says otherwise.
+/// The Mac app's data folder unless `DAW_BRIDGE_DATA` says otherwise. A test binary (`is_test_binary`) never
+/// gets the real one: it gets a folder of its own under the temp folder, so no test reads or writes this Mac's prefs
+/// (a card-view test once left `cardView` in the real file, Leo 2026-12-04).
 pub fn default_data_dir() -> PathBuf {
     if let Some(d) = AppLink::data_dir_from_env() {
         return d;
     }
+    if is_test_binary() { return std::env::temp_dir().join(format!("togeda-test-data-{}", std::process::id())); }
     let home = std::env::var_os("HOME").map(PathBuf::from).unwrap_or_default();
     home.join("Library/Application Support/DAW Bridge")
+}
+
+pub use project::alt::is_test_binary;
+
+/// For tools that drive the app offscreen (`shots`, `lab --shots`): their own data folder under the temp folder,
+/// unless `DAW_BRIDGE_DATA` names one, so a run never changes this Mac's prefs or app state. Call before any thread
+/// starts.
+pub fn use_scratch_data(tool: &str) {
+    if AppLink::data_dir_from_env().is_some() { return; }
+    let dir = std::env::temp_dir().join(format!("togeda-{tool}-data-{}", std::process::id()));
+    let _ = std::fs::create_dir_all(&dir);
+    // SAFETY: called first thing in main, before other threads.
+    unsafe { std::env::set_var("DAW_BRIDGE_DATA", &dir) };
 }
 
 pub struct Live {
@@ -330,6 +346,10 @@ pub async fn connect_counting(op: &Opened, data_dir: &Path, buffer: u32, loading
     // ~/Music/Togeda).
     client.song_open_in(&op.id, &op.song.name, &op.folder).await?;
     let (rate, out) = client.native_on_with(&op.id, Some(buffer), false, Some(crate::audio::saved_rate()), crate::audio::saved_device()).await?;
+    // Cue Out as this Mac keeps it (Leo 2026-12-04, G1 + G3): its answer is the output's newest numbers.
+    let out = if crate::audio::cue_pair() > 0 {
+        client.native_cue(crate::audio::cue_pair(), crate::audio::preview_to_cue(), crate::audio::click_to_cue()).await.ok().or(out)
+    } else { out };
     let rate = rate as u32;
     for f in frames.values_mut() { *f *= rate as f64; }  // seconds until now: the engine's frames
 
@@ -499,6 +519,12 @@ pub async fn connect_counting(op: &Opened, data_dir: &Path, buffer: u32, loading
 }
 
 impl Live {
+    /// A click on a plug-in (its card's window button, its header line): its window opens, or closes when it is open
+    /// already (Leo 2026-12-03, "plugin window one click open second should close").
+    pub fn toggle_editor(&self, track: &str, key: &str) {
+        let close = self.windows.lock().unwrap().is_open(track, key);
+        let _ = self.client.send(&applink::msg::ClientMsg::Editor { track: track.into(), key: key.into(), close });
+    }
     /// Run `f` on the connection's runtime (the editor's executor is not tokio; applink's futures need it).
     pub async fn on_runtime<T: Send + 'static>(&self, f: impl std::future::Future<Output = T> + Send + 'static) -> Result<T> {
         self.handle.spawn(f).await.map_err(|e| anyhow!("stopped: {e}"))
@@ -718,14 +744,14 @@ impl Live {
         let states = self.states.lock().unwrap().clone();
         let (id, msg) = self.chains.lock().unwrap().print(song, &states, &live, track, &self.chain_project.0, &self.chain_project.1, self.rate as f64)
             .ok_or_else(|| "That track has no plug-ins.".to_string())?;
-        self.client.send(&msg).map_err(|e| format!("The Togeda app isn't connected: {e}"))?;
+        self.client.send(&msg).map_err(|e| format!("The audio engine isn't answering: {e}"))?;
         Ok(id)
     }
     /// Loads a print copy of one plug-in with its settings (Render with Plug-in); its id. Wait for it with `print_ready`,
     /// let it go with `unload_print`.
     pub fn load_print_plugin(&self, name: &str, plugin: &str, state: Option<String>, params: std::collections::BTreeMap<String, f64>) -> std::result::Result<String, String> {
         let (id, msg) = self.chains.lock().unwrap().print_plugin(name, plugin, state, params, &self.chain_project.0, &self.chain_project.1, self.rate as f64);
-        self.client.send(&msg).map_err(|e| format!("The Togeda app isn't connected: {e}"))?;
+        self.client.send(&msg).map_err(|e| format!("The audio engine isn't answering: {e}"))?;
         Ok(id)
     }
     /// Settings read back from a plug-in's window, kept by hash like the file's own (a chain sent again carries them).
@@ -781,6 +807,8 @@ impl Live {
     /// `Chains::plan` sent to the app; a slot that gets new settings drops the window reads waiting for it.
     fn send_plan(&self, chains: &mut Chains, song: &Song, states: &BTreeMap<String, Vec<u8>>) -> Result<()> {
         let here = self.kit_files.lock().unwrap().clone();
+        let f = self.heard_frame();
+        chains.at = self.map.lock().unwrap().tick_at(f).max(0.0);
         for m in chains.plan(song, states, &|h| here.contains(h), &self.chain_project.0, &self.chain_project.1, self.rate as f64) {
             if let applink::msg::ClientMsg::SetState { track, key, .. } | applink::msg::ClientMsg::Reload { track, key } = &m {
                 self.windows.lock().unwrap().forget(track, key);
@@ -790,20 +818,45 @@ impl Live {
         Ok(())
     }
     pub fn resend_with(&self, song: &Song, tl: &Project, patch: impl FnOnce(&mut snapshot::SnapshotInput)) -> Result<usize> {
+        self.resend_how(song, tl, false, patch)
+    }
+    /// `resend_with` for a step of a held tempo drag (rec 8, Leo 2026-12-05): while playing (no loop on), the new tempo
+    /// is spliced in a moment past the playhead (`TempoMap::spliced`), so the engine plays on with no relocate. Each
+    /// relocate re-cued the streams: ~20 ms of silence per step. The let-go's send is a plain one (one relocate), so
+    /// the engine ends on the project's own map.
+    pub fn resend_spliced(&self, song: &Song, tl: &Project, patch: impl FnOnce(&mut snapshot::SnapshotInput)) -> Result<usize> {
+        self.resend_how(song, tl, true, patch)
+    }
+    fn resend_how(&self, song: &Song, tl: &Project, splice: bool, patch: impl FnOnce(&mut snapshot::SnapshotInput)) -> Result<usize> {
         let seed = self.last.lock().unwrap().as_ref().map_or(1, |i| i.note_seed); // the roll of this play stays across edits
+        let mut map = map_at(song, self.rate);
+        let (old_segs, old_sigs) = self.map.lock().unwrap().engine_map();
+        let (segs, sigs) = map.engine_map();
+        // A signature change alone moves no frame: the engine takes the new map without a relocate.
+        let (moved, changed) = (segs != old_segs, segs != old_segs || sigs != old_sigs);
+        let playing = self.client.transport().playing;
+        let lp = *self.looped.lock().unwrap();
+        let mut spliced = None;
+        if splice && moved && playing && !lp.heard() {
+            // Past what the output has queued and what this send takes to arrive.
+            const AHEAD_S: f64 = 0.05;
+            let old = self.map.lock().unwrap().clone();
+            let at = old.tick_at(self.heard_frame() + AHEAD_S * self.rate as f64);
+            map = old.spliced(&map, at);
+            spliced = Some(Song { bpm: map.bpm0, tempo_points: map.points.clone(), tempo: Some(map.clone()), ..song.clone() });
+        }
+        let song = spliced.as_ref().unwrap_or(song);
         let mut input = snapshot_input(song, tl, self.rate, &self.frames.lock().unwrap(), patch);
         input.note_seed = seed;
         let states = self.states.lock().unwrap().clone();
         let mut chains = self.chains.lock().unwrap();
         self.send_plan(&mut chains, song, &states)?;
-        let map = map_at(song, self.rate);
-        let changed = map.engine_map() != self.map.lock().unwrap().engine_map();
         // While playing, a tempo change keeps the playhead on its beat (Logic, Live; main.tsx setTempo's locate):
         // the tick heard now under the old map, at its frame under the new one.
         // The heard frame and its tick under one lock of the old map: `map.lock().tick_at(self.heard_frame())` locked
         // it twice while a loop played (heard_frame folds into the loop through the map), and froze the app (Leo
         // 2026-12-02, "changed bpm and it crushed project").
-        let relocate = (changed && self.client.transport().playing).then(|| self.heard_tick_now());
+        let relocate = (moved && playing && spliced.is_none()).then(|| self.heard_tick_now());
         if changed { send_tempo(&self.client, &map); }
         *self.map.lock().unwrap() = map;
         *self.last.lock().unwrap() = Some(input.clone());
@@ -973,12 +1026,27 @@ impl Live {
             }
         });
     }
+    /// Cue Out and its ticks as this Mac keeps them (audio::cue_pair, preview_to_cue, click_to_cue), to the app: it
+    /// opens the pair on the output (or says it can't) and its answer lands in `audio`.
+    pub fn send_cue(self: &Arc<Self>) {
+        let me = self.clone();
+        self.handle.spawn(async move {
+            let _turn = me.device_turn.lock().await; // after an Output Device move: the pair is the new device's
+            match me.client.native_cue(crate::audio::cue_pair(), crate::audio::preview_to_cue(), crate::audio::click_to_cue()).await {
+                Ok(out) => { me.audio.lock().unwrap().take(&ServerMsg::NativeOut { out }); }
+                Err(e) => { me.audio.lock().unwrap().note_error(&format!("Cue Out: {e}")); }
+            }
+        });
+    }
     /// Try Native again after an error (the Audio menu's Try Again): the output starts, or the why says what's wrong.
     pub fn try_native(self: &Arc<Self>) {
         let me = self.clone();
         self.handle.spawn(async move {
             match me.client.native_on_with(&me.project, Some(crate::audio::saved_buffer()), false, Some(me.rate), crate::audio::saved_device()).await {
-                Ok((_, Some(out))) => { me.audio.lock().unwrap().take(&ServerMsg::NativeOut { out }); }
+                Ok((_, Some(out))) => {
+                    me.audio.lock().unwrap().take(&ServerMsg::NativeOut { out });
+                    if crate::audio::cue_pair() > 0 { me.send_cue(); }
+                }
                 Ok(_) => {}
                 Err(e) => { me.audio.lock().unwrap().note_error(&e.to_string()); }
             }

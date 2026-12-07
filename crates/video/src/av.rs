@@ -24,6 +24,7 @@ unsafe extern "C" {
     fn tv_seek(h: *mut c_void, t: f64);
     fn tv_read(h: *mut c_void, t: f64, rgba: *mut u8, cap: usize, w: *mut u32, hgt: *mut u32, err: *mut c_char, cap_err: usize) -> i32;
     fn tv_close(h: *mut c_void);
+    fn tv_thumb(h: *mut c_void, t: f64, tolerance: f64, w: u32, hgt: u32, bgra: *mut u8, cap: usize) -> i32;
     fn tv_display_p3(on: i32);
     fn tv_playable_copy(src: *const c_char, dir: *const c_char, out: *mut c_char, outcap: usize, progress: *mut f64, err: *mut c_char, cap: usize) -> i32;
     fn tv_export_sound(src: *const c_char, dst: *const c_char, err: *mut c_char, cap: usize) -> i32;
@@ -124,6 +125,13 @@ impl FrameSource for AvSource {
         }
         rgba.truncate(w as usize * hgt as usize * 4);
         Ok(Frame { index: self.info.index_at(t), width: w, height: hgt, rgba })
+    }
+    fn thumb_at(&mut self, t: f64, tolerance: f64, w: u32, h: u32) -> Option<Vec<u8>> {
+        if w == 0 || h == 0 { return None; }
+        let t = t.clamp(0.0, (self.info.duration - 0.5 / self.info.fps).max(0.0));
+        let mut bgra = vec![0u8; w as usize * h as usize * 4];
+        let rc = unsafe { tv_thumb(self.h, t, tolerance.max(0.0), w, h, bgra.as_mut_ptr(), bgra.len()) };
+        (rc == 0).then_some(bgra)
     }
 }
 

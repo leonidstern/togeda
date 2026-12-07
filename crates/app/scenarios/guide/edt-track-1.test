@@ -1,0 +1,7 @@
+# A new track goes right after the selected one, named "Audio N" with the next free N.
+# covers: EDT-TRACK-1
+open: Demo Song
+click:@track:Bass
+do:NewAudioTrack
+expect:tracks=6
+expect:track_names~Bass, Audio

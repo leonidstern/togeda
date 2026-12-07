@@ -10,17 +10,20 @@
 #     Helpers/Togeda Helper.app        plug-in scans (native/helpers/Helper.cpp)
 #     Helpers/Togeda Plug-ins.app      plug-ins in their own process, with their windows (PluginHelper.mm)
 #     Helpers/cli/                     the `togeda` command for agents (crates/cli) and the tools it runs beside it:
-#                                      togeda-render, daw-bridge-headless, togeda-picture, and togeda-play (the
-#                                      engine with no window, for `togeda play` and tui's Space). The app points
-#                                      ~/.togeda/bin/togeda at it when it starts (editor_core::cli_shim).
+#                                      togeda-render, daw-bridge-headless and togeda-picture. The live player
+#                                      togeda-play is not here: it ships only with the npm CLI (Leo 2026-12-03).
+#                                      The app points ~/.togeda/bin/togeda at it when it starts (editor_core::cli_shim).
 #     Resources/AppIcon.icns
 #
 # Usage: crates/app/macos/bundle.sh [--dev] [--universal] [--out DIR]
 #   --dev   "Togeda Dev" (com.leonidstern.dawbridge.dev, no updates): runs beside an installed Togeda.app.
-#           Set DAW_BRIDGE_PORT too, since the installed one holds 47800.
+#           Its engine takes port 47810 (the installed one holds 47800; DAW_BRIDGE_PORT picks another).
+#   --edge  "Togeda Edge" (com.leonidstern.dawbridge.edge, no updates, port 47820): the latest main, which edge.yml
+#           builds and installs on the Mac Studio after each merge, beside the installed Togeda.app.
 #   --universal   arm64 and x86_64 in one app (the release: installed copies on Intel Macs update to it too).
 #           Builds the app, the engine and the helpers once per architecture and joins them with lipo.
 # Env: BUILD (bundle version, default 0), SIGN_ID (codesign identity for a release: hardened runtime and timestamp; else this Mac's Apple Development or Developer ID identity, else ad hoc),
+#      SIGN_KEYCHAIN (the keychain SIGN_ID is in, when it isn't on the user's search list), COMMIT (written as TogedaCommit),
 #      FEED and ED_KEY (Sparkle; the release values come from bridge.yml).
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -35,6 +38,7 @@ UNIVERSAL=0
 while [ $# -gt 0 ]; do
   case $1 in
     --dev) DEV=1; NAME="Togeda Dev"; BUNDLE_ID=com.leonidstern.dawbridge.dev ;;
+    --edge) DEV=1; NAME="Togeda Edge"; BUNDLE_ID=com.leonidstern.dawbridge.edge ;;
     --universal) UNIVERSAL=1 ;;
     --out) OUT=$2; shift ;;
     *) echo "unknown option $1" >&2; exit 2 ;;
@@ -78,13 +82,9 @@ build_one() {
   cmake --build "$cmake_build" --target togeda-render daw-bridge-headless togeda-picture
   # The command's own profile (Cargo.toml [profile.cli]): no debug info, stripped, whole-program LTO.
   if [ -n "$triple" ]; then cargo build --profile cli -p togeda-cli --target "$triple"; else cargo build --profile cli -p togeda-cli; fi
-  # The live player builds with the engine's release build (it links libtogeda_engine).
-  if [ -n "$triple" ]; then cargo build --release -p togeda-play --target "$triple"; else cargo build --release -p togeda-play; fi
   CLI_DIR=$rel/bundle-cli
   rm -rf "$CLI_DIR" && mkdir -p "$CLI_DIR"
-  cp "${rel%/release}/cli/togeda" "$rel/togeda-play" "$CLI_DIR/"
-  # (togeda-play finds the engine in Contents/Frameworks: its build.rs adds @executable_path/../../Frameworks)
-  install_name_tool -delete_rpath "$(dirname "$ENGINE")" "$CLI_DIR/togeda-play" 2>/dev/null || true
+  cp "${rel%/release}/cli/togeda" "$CLI_DIR/"
   local t f
   for t in $CLI_TOOLS; do
     f=$(find "$cmake_build" -maxdepth 2 -type f -name "$t" | head -1)
@@ -130,6 +130,7 @@ cp "$ROOT/crates/app/macos/AppIcon.icns" "$C/Resources/"
 mkdir -p "$C/Resources/fonts" && cp "$ROOT"/crates/app/fonts/Inter-* "$C/Resources/fonts/"
 sed -e "s|@BUNDLE_ID@|$BUNDLE_ID|" -e "s|@NAME@|$NAME|g" -e "s|@VERSION@|$VERSION|" -e "s|@BUILD@|$BUILD|" \
     -e "s|@FEED@|$FEED|" -e "s|@ED_KEY@|$ED_KEY|" "$APP_DIR/macos/Info.plist.in" > "$C/Info.plist"
+if [ -n "${COMMIT:-}" ]; then plutil -insert TogedaCommit -string "$COMMIT" "$C/Info.plist"; fi
 plutil -lint "$C/Info.plist" >/dev/null
 
 if [ $UNIVERSAL = 1 ]; then
@@ -139,9 +140,9 @@ if [ $UNIVERSAL = 1 ]; then
   join "$C/Frameworks/libtogeda_engine.dylib" "$X_ENGINE"
   join "$C/Helpers/Togeda Helper.app/Contents/MacOS/Togeda Helper" "$X_HELPER/Contents/MacOS/Togeda Helper"
   join "$C/Helpers/Togeda Plug-ins.app/Contents/MacOS/Togeda Plug-ins" "$X_PLUGINS/Contents/MacOS/Togeda Plug-ins"
-  for t in togeda togeda-play $CLI_TOOLS; do join "$C/Helpers/cli/$t" "$X_CLI_DIR/$t"; chmod 755 "$C/Helpers/cli/$t"; done
+  for t in togeda $CLI_TOOLS; do join "$C/Helpers/cli/$t" "$X_CLI_DIR/$t"; chmod 755 "$C/Helpers/cli/$t"; done
   for f in "$C/MacOS/Togeda" "$C/Frameworks/libtogeda_engine.dylib" "$C/Helpers/Togeda Helper.app/Contents/MacOS/Togeda Helper" \
-      "$C/Helpers/Togeda Plug-ins.app/Contents/MacOS/Togeda Plug-ins" "$C/Helpers/cli/togeda" "$C/Helpers/cli/togeda-play" "$C/Helpers/cli/togeda-render" \
+      "$C/Helpers/Togeda Plug-ins.app/Contents/MacOS/Togeda Plug-ins" "$C/Helpers/cli/togeda" "$C/Helpers/cli/togeda-render" \
       "$C/Helpers/cli/daw-bridge-headless" "$C/Helpers/cli/togeda-picture"; do
     archs=" $(lipo -archs "$f") "
     case "$archs" in *" arm64 "*) ;; *) echo "$f has no arm64 ($archs)" >&2; exit 1 ;; esac
@@ -161,13 +162,13 @@ fi
 echo "== Signing (${LOCAL_ID:--})"
 SIGN=(codesign --force --timestamp=none --sign "${LOCAL_ID:--}")
 if [ -n "${SIGN_ID:-}" ]; then SIGN=(codesign --force --timestamp --options runtime --sign "$SIGN_ID"); fi
+if [ -n "${SIGN_KEYCHAIN:-}" ]; then SIGN+=(--keychain "$SIGN_KEYCHAIN"); fi
 ENT="$ROOT/crates/app/macos/DawBridge.entitlements"
 if [ -d "$C/Frameworks/Sparkle.framework" ]; then "${SIGN[@]}" "$C/Frameworks/Sparkle.framework"; fi
 "${SIGN[@]}" "$C/Frameworks/libtogeda_engine.dylib"
 # The command's tools: the headless plug-in host loads plug-ins, so it takes the helpers' entitlements.
 for t in togeda togeda-render togeda-picture; do "${SIGN[@]}" "$C/Helpers/cli/$t"; done
 "${SIGN[@]}" --entitlements "$ENT" "$C/Helpers/cli/daw-bridge-headless"
-"${SIGN[@]}" --entitlements "$ENT" "$C/Helpers/cli/togeda-play"
 "${SIGN[@]}" --entitlements "$ENT" "$C/Helpers/Togeda Helper.app"
 "${SIGN[@]}" --entitlements "$ENT" "$C/Helpers/Togeda Plug-ins.app"
 "${SIGN[@]}" --entitlements "$ENT" "$APP"

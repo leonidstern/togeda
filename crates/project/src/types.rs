@@ -216,3 +216,22 @@ pub fn quiet_pitches(slot: &FxSlot) -> Vec<u8> {
     if p.mute.is_empty() && p.solo.is_empty() { return vec![]; }
     (0u8..128).filter(|n| { let n = *n as i64; p.mute.contains(&n) || (!p.solo.is_empty() && !p.solo.contains(&n)) }).collect()
 }
+
+impl SessionClip {
+    /// A MIDI slot clip as an arrangement clip at tick 0, `len` ticks long, so the piano roll can show and edit it
+    /// (Live's Clip View for a Session clip). Its notes, loop and Lock for Agents are the slot clip's own; `rate` is
+    /// the song's (a MIDI clip's source is a steady 120 BPM). None for an audio clip.
+    pub fn as_midi_clip(&self, rate: f64) -> Option<Clip> {
+        if !self.midi { return None; }
+        let fpt = 60.0 / 120.0 / crate::PPQ * if rate > 0.0 { rate } else { 48000.0 };
+        Some(Clip {
+            id: self.id.clone(), span: Span { t: self.track.clone(), s: 0.0, o: self.o, n: (self.len * fpt).round().max(1.0) },
+            name: self.name.clone(), blob: None, ch: None, gain_db: 0.0, fades: None, ct: self.ct, lane: None,
+            warp: Some(Warp { on: true, mode: "repitch".into(), transpose: 0.0, formants: false }), wb: Some(120.0), wm: vec![], gp: vec![],
+            xf: None, pv: None, spot: false, tf: None, mute: false, lock: false, color: None, lg: None, xs: None,
+            midi: true, notes: Some(self.notes.clone().unwrap_or_default()), ml: self.ml,
+            nl: self.extra.get("nl").is_some_and(|v| v.as_bool() == Some(true)), alias: None, cc: None,
+            offers: None, offer_on: None, end_tick: self.len, extra: Default::default(),
+        })
+    }
+}

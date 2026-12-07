@@ -1,5 +1,5 @@
 //! What the snapshot writer needs from a project: the values `Model` hands `Engine.fill`
-//! (web/src/arrange/engine.ts) as plain data. An adapter fills it from `togeda_project::Project`
+//! (web/src/arrange/engine.ts (deleted with the web editor)) as plain data. An adapter fills it from `togeda_project::Project`
 //! (`adapter.rs`) or from the TypeScript model's extractor (parity/extract.ts, as JSON).
 //!
 //! Positions are the model's own: clips' spans are in source frames and ticks (960 per beat), the way
@@ -135,6 +135,12 @@ pub struct SnapshotInput {
     #[serde(default)] pub links: HashMap<String, i32>,
     /// Main's link when its chain plays (a `masterLink` record); None writes no record.
     #[serde(default)] pub main_link: Option<i32>,
+    /// Cue (Live's Solo/Cue switch in Cue mode, this person's): tracks and returns whose audio before the fader goes
+    /// to the cue bus, those heard on the cue alone (a sound being surfed with Preview to Cue), and the cue volume in
+    /// dB. Written only while one is on, so a snapshot without cue keeps its bytes. Playback only: exports pass none.
+    #[serde(default)] pub cue: Vec<String>,
+    #[serde(default)] pub cue_only: Vec<String>,
+    #[serde(default)] pub cue_db: f64,
 }
 
 /// One piece of a track's comp: the part of take `clip` that plays from tick `s` to `e`.

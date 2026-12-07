@@ -1,7 +1,7 @@
 // How fast the C++ engine is: local-tests' performance stage (perf-stage.sh) and the nightly record it in perf.json
 // beside the other numbers, so perf-compare flags a slowdown night to night. player_bench (a 100 x 50 song through
 // the player, a bounce, loudness meters, encoders and the resampler; best of 7 runs by best.sh) and round2_bench's
-// snap, swap, stems, warp, stream, decode and lanes (best of 3 runs a row). Times are microseconds and milliseconds,
+// snap, swap, stems, warp, stream, decode, lanes and longpeaks (a 2-hour file's peaks; best of 3 runs a row). Times are microseconds and milliseconds,
 // lower is better. Each row's output hash goes to the detail: a changed hash means the samples changed, not the speed.
 // About 2 min once built; no screen or plug-in needed.
 //
@@ -60,7 +60,7 @@ const parse = (sub, out) => {
   }
   return rows;
 };
-const subs = { snap: ["snap parse"], swap: ["swap block"], stems: ["stems stems"], warp: ["warp complex"], stream: ["stream stream work"], decode: ["decode flacenc 48000"], lanes: ["lanes process median"] };
+const subs = { snap: ["snap parse"], swap: ["swap block"], stems: ["stems stems"], warp: ["warp complex"], stream: ["stream stream work"], decode: ["decode flacenc 48000"], lanes: ["lanes process median"], longpeaks: ["longpeaks peaks 2 h"] };
 for (const [sub, expect] of Object.entries(subs)) {
   const best = new Map();
   for (let i = 0; i < ROUNDS; i++) {

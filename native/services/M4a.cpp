@@ -10,7 +10,7 @@
 namespace bridge {
 
 namespace {
-constexpr UInt32 kBitRate = 256000;  // web/src/arrange/m4a.ts M4A_KBPS
+constexpr UInt32 kBitRate = 256000;  // web/src/arrange/m4a.ts (deleted with the web editor) M4A_KBPS
 
 CFURLRef url(const std::string& path) {
     return CFURLCreateFromFileSystemRepresentation(nullptr, reinterpret_cast<const UInt8*>(path.data()), CFIndex(path.size()), false);

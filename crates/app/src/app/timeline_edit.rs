@@ -272,16 +272,17 @@ impl Timeline {
     }
 
     /// The insert line's opacity now: a soft pulse while stopped, 1 to 0.55 and back every 1.2 s (the old page's
-    /// micro-pulse on #insert-mark), steady while playing and for scripts' shots.
-    pub(crate) fn insert_alpha(&self) -> f32 {
+    /// micro-pulse on #insert-mark), steady while playing, for scripts' shots and with Reduce Motion.
+    pub(crate) fn insert_alpha(&self, still: bool) -> f32 {
         if self.want_playing || cfg!(feature = "shots") { return 1.0; }
-        let t = pulse_clock().elapsed().as_secs_f32() % PULSE_S / PULSE_S;
+        if still { return 1.0; } // Reduce Motion: a steady line (motion rec 2)
+        let t = crate::kit::theme::motion_clock().elapsed().as_secs_f32() % PULSE_S / PULSE_S;
         1.0 - 0.45 * (0.5 - 0.5 * (t * std::f32::consts::TAU).cos())
     }
     /// Whether the insert line pulses now: there is one, nothing plays and it is inside the lanes' width (scrolled
     /// away, it doesn't keep the timeline redrawing; the next render after scrolling back starts it again).
     pub(crate) fn insert_pulses(&self, cx: &gpui::App) -> bool {
-        if self.want_playing { return false; }
+        if self.want_playing || cx.reduce_motion() { return false; }
         let Some(i) = self.insert(cx) else { return false };
         let (_, _, aw, _) = self.area.get();
         if aw <= 0.0 { return true; }
@@ -372,9 +373,5 @@ impl Timeline {
     }
 }
 
-/// The pulse's period in seconds, and its clock (one for every window, so tabs pulse together).
-const PULSE_S: f32 = 1.2;
-fn pulse_clock() -> std::time::Instant {
-    static START: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
-    *START.get_or_init(std::time::Instant::now)
-}
+/// The pulse's period in seconds (its clock is theme::motion_clock, one for every window, so tabs pulse together).
+const PULSE_S: f32 = crate::kit::theme::M_PULSE.as_secs_f32();

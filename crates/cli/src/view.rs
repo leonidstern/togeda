@@ -4,7 +4,7 @@ use crate::json::*;
 use crate::project::Open;
 use crate::util::*;
 use togeda_project::{
-    tempo::{TempoMap, PPQ},
+    tempo::TempoMap,
     types::{Clip, Song, Track},
 };
 
@@ -13,20 +13,8 @@ pub const MIDI_BPM: f64 = 120.0;
 
 // ---------- bars ----------
 
-/// `model.barsText(t)`: "bar.beat.sixteenth", from 1.
-pub fn bars_text(map: &TempoMap, t: f64) -> String {
-    let starts = map.sig_starts();
-    let seg = if t < 0.0 { starts[0] } else { *starts.iter().rev().find(|s| s.1 <= t).unwrap_or(&starts[0]) };
-    let (sbar, stick, n, d) = seg;
-    let tpb = PPQ * 4.0 * n as f64 / d as f64;
-    let into = t - stick;
-    let bar = sbar + (into / tpb).floor();
-    let in_bar = into - (into / tpb).floor() * tpb;
-    let bt = PPQ * 4.0 / d as f64;
-    let beat = (in_bar / bt).floor();
-    let ticks = in_bar - beat * bt;
-    format!("{}.{}.{}", num(bar + 1.0), num(beat + 1.0), num((ticks / (bt / 4.0)).floor() + 1.0))
-}
+/// `model.barsText(t)`: "bar.beat.sixteenth", from 1 (the project's own position text).
+pub fn bars_text(map: &TempoMap, t: f64) -> String { togeda_project::timefmt::pos(map, t) }
 pub fn bar(s: &Song, t: f64) -> String { bars_text(s.tempo.as_ref().expect("tempo map"), t) }
 
 /// `model.parseBarsText`: "9" is bar 9, "9.2" its second beat; None when it isn't a position.

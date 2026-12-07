@@ -206,7 +206,7 @@ warm-up that failed or found the host taken is tried again next time); prints ta
 `tui` refuse a run with TOGEDA_GUARD set (see the guard below). Tests: tests/serve_watch.rs (with TOGEDA_NODE naming an old
 checkout's togeda.mjs it also compares watch's lines and serve's answers with the Node CLI's).
 
-`tui` (src/tui.rs): all five views (Arrangement, Mix, Comments, Notes through `grid`, Plug-ins through `plugins` and `fx`),
+`tui` (src/tui.rs): all five views (Arrangement, its bars stretched to fill the window, Mix, Comments, Notes through `grid`, Plug-ins through `plugins` and `fx`),
 help, play and pause (Space bounces the mix through `bounce`, then plays it from the first bar in view with afplay, as Node
 does; ←→ jump 4 bars, s stops), mute/fader/pan keys, comment/reply/ask Claude, Keep/Revert (`taste decide`, src/ops_taste.rs), the purple tint on the bars an open agent edit changed (src/edit_places.rs, agentEdits.ts
 `editPlaces`), redraw when the file changes; plain ANSI over libc termios (no UI library, so deny.toml and
@@ -249,7 +249,7 @@ Inside the ported commands:
 
 ## The guard (runs asked from a comment)
 
-`src/guard.rs` is `web/scripts/headless/guard.ts`: with TOGEDA_GUARD (the asked project's folder) and TOGEDA_ASK (the
+`src/guard.rs` (was `web/scripts/headless/guard.ts`): with TOGEDA_GUARD (the asked project's folder) and TOGEDA_ASK (the
 person's words) set, every command of the run (also each line of `batch`, and a run a serve takes over: the launcher hands
 both settings on) keeps to that project. It writes only inside the folder or a project whose `togeda://project/<id>` link is
 in the ask (checked on every save, `project::save`), reads only the project, the projects folder, the sound Places, ~/Music,

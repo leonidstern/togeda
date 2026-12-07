@@ -18,6 +18,10 @@ namespace fs = std::filesystem;
 
 std::string readFile(const fs::path& p);
 bool writeFile(const fs::path& p, const std::string& data, bool privateFile = false);
+// Up to `max` bytes of a file from `offset` (a piece handed out in turns); `size` is the whole file's. False when it
+// isn't a plain file, is over `limit` bytes, the offset is past its end, or the read comes back short.
+bool readFileChunk(const fs::path& file, uint64_t offset, size_t max, uint64_t limit, std::vector<uint8_t>& out,
+                   uint64_t& size);
 
 // fopen for any path (Windows: the UTF-16 name, so non-English names open),
 // and 64-bit seeks (Windows' long is 32 bits: files past 2 GB).
@@ -54,6 +58,23 @@ inline bool systemPluginFolders() {
 
 // Between folders in a path list variable ($CLAP_PATH, DAW_BRIDGE_VST3_PATH).
 constexpr char kPathListSeparator = ':';
+
+// The folders a path list variable names (DAW_BRIDGE_VST3_PATH, DAW_BRIDGE_CLAP_PATH), empty parts skipped.
+inline std::vector<std::string> pathListFrom(const char* var) {
+    std::vector<std::string> dirs;
+    const char* v = std::getenv(var);
+    std::string d;
+    for (const char* c = v ? v : ""; ; ++c) {
+        if (*c == kPathListSeparator || *c == 0) {
+            if (!d.empty()) dirs.push_back(d);
+            d.clear();
+            if (*c == 0) break;
+        } else {
+            d += *c;
+        }
+    }
+    return dirs;
+}
 
 // This executable's full path.
 std::string selfPath();

@@ -31,6 +31,7 @@ typedef struct {
 @property double fps;
 @property double firstPts;
 @property double duration;
+@property AVAssetImageGenerator *thumbs;
 @end
 @implementation TVHandle
 - (void)dropReader {
@@ -177,6 +178,52 @@ int tv_read(void *handle, double t, uint8_t *rgba, size_t cap, uint32_t *w, uint
         CVPixelBufferUnlockBaseAddress(pb, kCVPixelBufferLock_ReadOnly);
         *w = (uint32_t)pw;
         *hgt = (uint32_t)ph;
+        return 0;
+    }
+}
+
+// A small picture of the frame near `t` (seconds into the picture; at most `tolerance` seconds off, so the nearest
+// keyframe can do) at exactly w x h, as opaque BGRA into `bgra` (cap bytes): Apple's thumbnail maker decodes at the
+// size it's asked for, which the filmstrip's tiles want (about 12 ms on any file, against 26 to 200 ms for a full
+// frame and a shrink, 2026-12-04 on a Mac Studio). 0 on success.
+int tv_thumb(void *handle, double t, double tolerance, uint32_t w, uint32_t hgt, uint8_t *bgra, size_t cap) {
+    @autoreleasepool {
+        TVHandle *h = (__bridge TVHandle *)handle;
+        if (!w || !hgt || (size_t)w * hgt * 4 > cap) return 1;
+        if (!h.thumbs) {
+            // The generator draws the first enabled video track; when tv_read's track is another, the caller decodes
+            // the frame instead, so tiles always show what frames show.
+            AVAssetTrack *first = nil;
+            for (AVAssetTrack *v in [h.asset tracksWithMediaType:AVMediaTypeVideo]) { if (v.enabled) { first = v; break; } }
+            if (!first || first.trackID != h.track.trackID) return 4;
+            AVAssetImageGenerator *g = [AVAssetImageGenerator assetImageGeneratorWithAsset:h.asset];
+            // tv_read hands frames over unrotated, so tiles stay unrotated too (same orientation and aspect).
+            g.appliesPreferredTrackTransform = NO;
+            h.thumbs = g;
+        }
+        AVAssetImageGenerator *g = h.thumbs;
+        g.maximumSize = CGSizeMake(w, hgt);
+        CMTime tol = CMTimeMakeWithSeconds(fmax(tolerance, 0.0), 60000);
+        g.requestedTimeToleranceBefore = tol;
+        g.requestedTimeToleranceAfter = tol;
+        NSError *e = nil;
+        CGImageRef img = [g copyCGImageAtTime:CMTimeMakeWithSeconds(t + h.firstPts, 60000) actualTime:NULL error:&e];
+        if (!img) return 2;
+        // In the picture's own color space, so a tile's colors are the frames' (tv_read copies the decoder's RGB as it
+        // is; converting to sRGB made tiles 2-3 % more saturated); in Display P3 when the window is.
+        CGColorSpaceRef own = CGImageGetColorSpace(img);
+        CGColorSpaceRef cs = tv_p3 ? CGColorSpaceCreateWithName(kCGColorSpaceDisplayP3)
+            : (own && CGColorSpaceGetModel(own) == kCGColorSpaceModelRGB ? CGColorSpaceRetain(own) : CGColorSpaceCreateWithName(kCGColorSpaceSRGB));
+        CGContextRef cx = CGBitmapContextCreate(bgra, w, hgt, 8, (size_t)w * 4, cs, kCGImageAlphaPremultipliedFirst | kCGBitmapByteOrder32Little);
+        CGColorSpaceRelease(cs);
+        if (!cx) { CGImageRelease(img); return 3; }
+        CGContextSetInterpolationQuality(cx, kCGInterpolationHigh);
+        // Opaque: a picture with alpha (HEVC with alpha) lands on black, as the BGRA promise says.
+        CGContextSetRGBFillColor(cx, 0, 0, 0, 1);
+        CGContextFillRect(cx, CGRectMake(0, 0, w, hgt));
+        CGContextDrawImage(cx, CGRectMake(0, 0, w, hgt), img);
+        CGContextRelease(cx);
+        CGImageRelease(img);
         return 0;
     }
 }

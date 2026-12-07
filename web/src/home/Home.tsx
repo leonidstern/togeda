@@ -18,9 +18,9 @@ export function SignIn() {
   const [msg, setMsg] = useState({ text: "", err: false });
   return (
     <section className="signin max-w-[360px] mx-auto mt-[10vh] flex flex-col gap-3 text-center">
-      <h1 className="m-0 text-display font-medium">Make music together</h1>
+      <h1 className="m-0 text-display">Make music together</h1>
       <p className="m-0 text-fg-2">Sign in to open your projects. The first time, you start in a demo project of your own.</p>
-      <Push large id="google" className="!bg-white !text-page font-medium"
+      <Push large id="google" className="!bg-white !text-page"
         onPress={async () => { const e = await signInWithGoogle(); if (e) setMsg({ text: e, err: true }); }}>{GOOGLE}Continue with Google</Push>
       <p className={cx("msg m-0", msg.err ? "text-danger" : "text-fg-2")} role="status" id="msg">{msg.text}</p>
     </section>
@@ -35,9 +35,9 @@ export function Waitlist() {
   const [msg, setMsg] = useState({ text: "", err: false });
   return (
     <section className="signin max-w-[320px] mx-auto mt-[10vh] px-2 flex flex-col gap-3 text-center">
-      <h1 className="m-0 text-display font-medium">Togeda is in private beta</h1>
+      <h1 className="m-0 text-display">Togeda is in private beta</h1>
       <p className="m-0 text-fg-2">Make music together in the browser. Continue with Google to join the waitlist. If you've been let in, your projects open right away.</p>
-      <Push large id="google" className="!bg-white !text-page font-medium"
+      <Push large id="google" className="!bg-white !text-page"
         onPress={async () => { const e = await signInWithGoogle(); if (e) setMsg({ text: e, err: true }); }}>{GOOGLE}Continue with Google</Push>
       <p className={cx("msg m-0", msg.err ? "text-danger" : "text-fg-2")} role="status" id="msg">{msg.text}</p>
     </section>
@@ -50,7 +50,7 @@ export function OnWaitlist({ me }: { me: Me }) {
     <>
       <Bar me={me} />
       <main id="app" className="max-w-[340px] mx-auto px-6 mt-[10vh] flex flex-col gap-3 text-center">
-        <h1 className="m-0 text-display font-medium">You're on the waitlist</h1>
+        <h1 className="m-0 text-display">You're on the waitlist</h1>
         <p id="on-waitlist" className="m-0 text-fg-2">Togeda is in private beta. We added <span className="whitespace-nowrap">{me.email || "your email"}</span> to the list and we'll email you when it's your turn.</p>
         <p className="m-0 text-fg-2">If someone shares a project with you, sign in again and it opens here.</p>
       </main>
@@ -81,7 +81,7 @@ const Logo = () => (
 export function Bar({ me }: { me: Me | null }) {
   return (
     <header id="bar" className="h-toolbar flex items-center gap-3 px-4 bg-fill-2 border-b border-edge shadow-[inset_0_-1px_0_rgba(255,255,255,0.04)]">
-      <span className="brand flex items-center gap-2 font-medium tracking-[0.3px]"><Logo />Togeda</span>
+      <span className="brand flex items-center gap-2 tracking-[0.3px]"><Logo />Togeda</span>
       <span className="flex-1" />
       {me && (
         <span id="who" className="flex items-center gap-2">

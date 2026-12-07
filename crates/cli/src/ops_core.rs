@@ -55,7 +55,7 @@ pub const OPS: &[Op] = &[
 ];
 
 /// Every command table, in help's order.
-pub fn all_ops() -> impl Iterator<Item = &'static Op> { OPS.iter().chain(crate::ops_mix::OPS2.iter()).chain(crate::ops_edit::OPS3.iter()).chain(crate::ops_project::OPS_PROJECT.iter()).chain(crate::ops_midi::OPS4.iter()).chain(crate::ops_music::OPS5.iter()).chain(crate::ops_ear::OPS_EAR.iter()).chain(crate::ops_fx::OPS_FX.iter()).chain(crate::ops_render::OPS_RENDER.iter()).chain(crate::ops_audio::OPS_AUDIO.iter()).chain(crate::ops_loop::OPS_LOOP.iter()).chain(crate::ops_spectrum::OPS_SPECTRUM.iter()).chain(crate::ops_measure::OPS_MEASURE.iter()).chain(crate::process::OPS_PROCESS.iter()).chain(crate::ops_video::OPS_VIDEO.iter()).chain(crate::ops_conform::OPS_CONFORM.iter()).chain(crate::ops_kit::OPS_KIT.iter()).chain(crate::ops_device::OPS_DEVICE.iter()) }
+pub fn all_ops() -> impl Iterator<Item = &'static Op> { OPS.iter().chain(crate::ops_mix::OPS2.iter()).chain(crate::ops_edit::OPS3.iter()).chain(crate::ops_project::OPS_PROJECT.iter()).chain(crate::ops_midi::OPS4.iter()).chain(crate::ops_music::OPS5.iter()).chain(crate::ops_ear::OPS_EAR.iter()).chain(crate::ops_fx::OPS_FX.iter()).chain(crate::ops_render::OPS_RENDER.iter()).chain(crate::ops_audio::OPS_AUDIO.iter()).chain(crate::ops_loop::OPS_LOOP.iter()).chain(crate::ops_spectrum::OPS_SPECTRUM.iter()).chain(crate::ops_measure::OPS_MEASURE.iter()).chain(crate::ops_phase::OPS_PHASE.iter()).chain(crate::process::OPS_PROCESS.iter()).chain(crate::ops_video::OPS_VIDEO.iter()).chain(crate::ops_conform::OPS_CONFORM.iter()).chain(crate::ops_kit::OPS_KIT.iter()).chain(crate::ops_device::OPS_DEVICE.iter()) }
 pub fn find_op(name: &str) -> Option<&'static Op> { all_ops().find(|o| o.name == name) }
 
 fn tick_of(o: &Open, s: &str) -> Result<f64> { tick(&song(o), s) }
@@ -96,7 +96,11 @@ fn comments(o: &mut Open, a: &Args) -> Result<Out> {
     if let Some(dir) = a.str("frames") { return t(crate::frames::pinned_frames(o, &resolve(&dir), a.has("all"))?); }
     let s = song(o);
     if let Some(to) = a.str("csv").or_else(|| a.str("mid")) {
-        let (bytes, n) = crate::export::export_comments(&s, o.ed.comments.as_ref(), a.has("mid"), a.has("all"))?;
+        // Export Comments as the app writes it: one copy, togeda_project::comment_export.
+        use togeda_project::comment_export as ce;
+        let threads = o.ed.comments.as_ref().map(togeda_project::comments::read_comments).unwrap_or_default();
+        let all = a.has("all");
+        let (bytes, n) = (if a.has("mid") { ce::midi(&s, &threads, all) } else { ce::csv(&s, &threads, all) }, ce::count(&threads, all));
         let file = resolve(&to);
         fs::write(&file, bytes).map_err(|e| if e.kind() == std::io::ErrorKind::NotFound { anyhow!("no folder to write {} in", file.display()) } else { e.into() })?;
         return t(format!("{} → {}", if n == 1 { "1 comment".to_string() } else { format!("{n} comments") }, file.display()));

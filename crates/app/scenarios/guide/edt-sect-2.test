@@ -1,0 +1,8 @@
+# Sections are in time order; the jump keys go to them (2 is the second, Verse at bar 5).
+# covers: EDT-SECT-2
+open: Demo Song
+expect:sections=Intro@0.00, Verse@16.00, Chorus@48.00, Verse 2@80.00, Outro@112.00
+key:2
+expect:playhead=16.00
+key:3
+expect:playhead=48.00

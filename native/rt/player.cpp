@@ -615,6 +615,8 @@ void prepareRouting(Snapshot& s) {
         if (tp.ret >= 0 && tp.ret < kMaxReturns && s.retTrack[tp.ret] < 0) s.retTrack[tp.ret] = t;
         if (tp.solo) (tp.ret >= 0 ? s.soloReturns : s.soloTracks) = true;
     }
+    s.anyCue = false;
+    for (int t = 0; t < n; ++t) s.anyCue = s.anyCue || s.tracks[std::size_t(t)].cue || s.tracks[std::size_t(t)].cueOnly;
     std::vector<int> want(std::size_t(n), -1);
     for (int t = 0; t < n; ++t) {
         TrackPlay& tp = s.tracks[std::size_t(t)];
@@ -727,8 +729,18 @@ void prepareRouting(Snapshot& s) {
 
 void Player::route(const Snapshot& s, int64_t pos, int frames, const float* const* ext, int extOffset,
                    int target, RouteBuffers& rb, float* outL, float* outR, float* trackPeaks, int tap,
-                   float* tapL, float* tapR, TrackSmooth* sm, const LiveControls* lv) DAW_NONBLOCKING {
+                   float* tapL, float* tapR, TrackSmooth* sm, const LiveControls* lv, float* cueL,
+                   float* cueR) DAW_NONBLOCKING {
     const bool mix = target < 0;
+    // Cue (pre-listen): a cued track's audio before its fader, whatever its mute, solo or fader say.
+    const bool cueing = mix && cueL && cueR && s.anyCue;
+    auto cued = [&](const TrackPlay& tp) { return cueing && (tp.cue || tp.cueOnly); };
+    auto addCue = [&](const float* l, const float* r) {
+        for (int i = 0; i < frames; ++i) {
+            cueL[i] += l[i];
+            cueR[i] += r[i];
+        }
+    };
     const float alpha = 1.0f - std::exp(-float(frames) / kSmoothFrames);
     const int n = std::min(int(s.tracks.size()), int(s.receives.size()));  // 0 before prepare()
     // With smoothing or live drags, a send at zero in the snapshot can still be heard (dragged up, or fading out):
@@ -753,7 +765,9 @@ void Player::route(const Snapshot& s, int64_t pos, int frames, const float* cons
         const float* e = ext ? ext[t] : nullptr;
         const bool isTap = mix && t == tap && tapL;
         // Unsmoothed and silent (muted or off the solo path): nothing below writes state, skip the gains.
-        if (!sm && !isTap && (isReturn(tp) ? !(mix && returnOn(s, t)) : !(directOn(s, t) || sendsOn(s, t)))) continue;
+        // A track heard only on the cue (cueOnly while there is a cue) has no Main and no sends.
+        const bool away = cueing && tp.cueOnly;
+        if (!sm && !isTap && !cued(tp) && (away || (isReturn(tp) ? !(mix && returnOn(s, t)) : !(directOn(s, t) || sendsOn(s, t))))) continue;
         Gains g = trackGains(s, tp, pos, frames, t, lv);
         TrackSmooth* ts = sm ? &sm[t] : nullptr;
         if (ts) smoothGains(g, *ts, laneOf(s, tp.volLane) || laneOf(s, tp.panLane) || laneOf(s, tp.vcaLane), alpha, frames);
@@ -769,12 +783,14 @@ void Player::route(const Snapshot& s, int64_t pos, int frames, const float* cons
 
         if (isReturn(tp)) {  // returns feed only the master
             float dummy = 0, dg = 0;
-            const float g0 = gate(ts ? ts->direct : dummy, mix && returnOn(s, t), dg);
+            const float g0 = gate(ts ? ts->direct : dummy, mix && returnOn(s, t) && !away, dg);
             const bool on = mix && (g0 > 0.0f || dg > 0.0f);
             if (ts) ts->set = true;
-            if (!on && !isTap) continue;
+            if (!on && !isTap && !cued(tp)) continue;
             const float* inL = e ? e + extOffset : buffered(t) ? rb.left(t) : kSilence;
             const float* inR = e ? e + kMaxBlock + extOffset : buffered(t) ? rb.right(t) : kSilence;
+            if (cued(tp)) addCue(inL, inR);
+            if (!on && !isTap) continue;
             float fl[kMaxBlock], fr[kMaxBlock];  // after fader and pan
             for (int i = 0; i < frames; ++i) {
                 fl[i] = inL[i] * g.left(i);
@@ -801,8 +817,8 @@ void Player::route(const Snapshot& s, int64_t pos, int frames, const float* cons
             ts->send[r] = end;
         }
         float dummyS = 0, dummyD = 0, dsg = 0, ddg = 0;
-        const float sg0 = gate(ts ? ts->sends : dummyS, sendsOn(s, t), dsg);
-        const float dg0 = gate(ts ? ts->direct : dummyD, directOn(s, t), ddg);
+        const float sg0 = gate(ts ? ts->sends : dummyS, sendsOn(s, t) && !away, dsg);
+        const float dg0 = gate(ts ? ts->direct : dummyD, directOn(s, t) && !away, ddg);
         if (ts) ts->set = true;
         bool sends = false;
         if (sg0 > 0.0f || dsg > 0.0f)
@@ -811,7 +827,7 @@ void Player::route(const Snapshot& s, int64_t pos, int frames, const float* cons
                 sends = sends || (rt >= 0 && (lvl[r] > 0.0f || dlvl[r] != 0.0f) && rt != tp.out && (mix || rt == target));
             }
         const bool direct = (dg0 > 0.0f || ddg > 0.0f) && (tp.out >= 0 ? wanted(tp.out) : mix);
-        if (!direct && !sends && !isTap) continue;
+        if (!direct && !sends && !isTap && !cued(tp)) continue;
 
         if (e) {
             std::copy(e + extOffset, e + extOffset + frames, tl);
@@ -824,6 +840,7 @@ void Player::route(const Snapshot& s, int64_t pos, int frames, const float* cons
                     tr[i] += rb.right(t)[i];
                 }
         }
+        if (cued(tp)) addCue(tl, tr);
         if (sends)
             for (int r = 0; r < kMaxReturns; ++r) {
                 const int rt = s.retTrack[r];
@@ -1035,6 +1052,12 @@ void Player::process(const Snapshot& s, Transport& t, float* outL, float* outR, 
     std::fill(outR, outR + frames, 0.0f);
     std::fill(trackPeaks, trackPeaks + s.tracks.size(), 0.0f);
     if (tapOut) std::fill(tapOut, tapOut + 2 * kMaxBlock, 0.0f);
+    const bool cue = cueL && cueR;
+    if (cue) {
+        std::fill(cueL, cueL + frames, 0.0f);
+        std::fill(cueR, cueR + frames, 0.0f);
+    }
+    cuePeak = 0.0f;
     masterPeak = 0.0f;
     if (!t.playing) {
         // Stop: fade out where playback was instead of cutting to silence.
@@ -1079,9 +1102,16 @@ void Player::process(const Snapshot& s, Transport& t, float* outL, float* outR, 
         // The song before an edit fades out from the same fader ramps (a copy: the ramps advance once).
         const bool xf = xfSnap_ && xfLeft_ > 0 && !mixed;
         if (xf && sm) std::copy(smooth_, smooth_ + kMaxTracks, xfSmooth_);
+        float* cl = cue && s.anyCue ? cueL + done : nullptr;
+        float* cr = cue && s.anyCue ? cueR + done : nullptr;
         if (!mixed)
             route(s, t.position, n, ext, done, -1, rb_, outL + done, outR + done, trackPeaks, tap,
-                  tapOut ? tapOut + done : nullptr, tapOut ? tapOut + kMaxBlock + done : nullptr, sm, live);
+                  tapOut ? tapOut + done : nullptr, tapOut ? tapOut + kMaxBlock + done : nullptr, sm, live, cl, cr);
+        else if (cl) {
+            // Main's plug-ins made the mix elsewhere: route once more, only for the cue (its sums are thrown away).
+            float sL[kMaxBlock] = {}, sR[kMaxBlock] = {}, pk[kMaxTracks] = {};
+            route(s, t.position, n, ext, done, -1, rb_, sL, sR, pk, -1, nullptr, nullptr, nullptr, nullptr, cl, cr);
+        }
         if (masterExt) {
             std::copy(masterExt + done, masterExt + done + n, outL + done);
             std::copy(masterExt + kMaxBlock + done, masterExt + kMaxBlock + done + n, outR + done);
@@ -1126,6 +1156,13 @@ void Player::process(const Snapshot& s, Transport& t, float* outL, float* outR, 
     was_ = true;
     next_ = t.position;
     masterPeak = peakOf(masterPeak, outL, outR, frames);
+    if (cue && s.anyCue) {  // the cue volume
+        for (int i = 0; i < frames; ++i) {
+            cueL[i] *= s.cueGain;
+            cueR[i] *= s.cueGain;
+        }
+        cuePeak = peakOf(0.0f, cueL, cueR, frames);
+    }
 }
 
 }  // namespace daw

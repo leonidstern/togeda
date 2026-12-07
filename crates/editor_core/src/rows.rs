@@ -32,6 +32,8 @@ pub struct Rows {
     main_h: f32,
     /// Automation lanes in their own rows under Main (they stay with it, pinned at the bottom).
     main_autos: usize,
+    /// Return tracks: rows of the default height right above Main, in the pinned block at the bottom (Live's).
+    rets: usize,
     lane_h: f32,
     auto_h: f32,
     /// Each track's top, then the bottom of the last one's block (its lanes included): tracks + 1 values.
@@ -65,7 +67,7 @@ impl Rows {
             y += h + n as f32 * lane_h + a as f32 * auto_h;
         }
         tops.push(y);
-        Rows { track_h, heights, main_h: track_h, main_autos: 0, lane_h, auto_h, tops, lanes, autos }
+        Rows { track_h, heights, main_h: track_h, main_autos: 0, rets: 0, lane_h, auto_h, tops, lanes, autos }
     }
     /// The same rows with the tracks marked in `hidden` (members of a closed group) taking no room: no row, lanes or
     /// automation rows. They keep their index, so a row number still names the same track.
@@ -90,6 +92,41 @@ impl Rows {
     pub fn with_main(mut self, h: f32) -> Rows { self.main_h = h.max(self.track_h); self }
     /// The same rows with `n` automation lanes in their own rows under Main.
     pub fn with_main_autos(mut self, n: usize) -> Rows { self.main_autos = n; self }
+    /// The same rows with `n` return tracks in the pinned block, above Main.
+    pub fn with_returns(mut self, n: usize) -> Rows { self.rets = n; self }
+    /// The return tracks shown above Main.
+    pub fn rets(&self) -> usize { self.rets }
+    /// A return's row height (the default track height).
+    pub fn ret_h(&self) -> f32 { self.track_h }
+    /// The pinned block at the foot of the tracks area: the returns, Main and Main's own automation rows.
+    pub fn pin_h(&self) -> f32 { self.rets as f32 * self.ret_h() + self.main_block_h() }
+    /// The pinned block's top in an arrangement area `avail` tall (under the ruler): always at its foot, whatever the
+    /// tracks' height or scroll (Live's returns and Main). The tracks scroll in the space above it.
+    pub fn pin_top(&self, avail: f32) -> f32 { (avail - self.pin_h()).max(0.0) }
+    /// Return `k`'s top in the arrangement area.
+    pub fn ret_top(&self, avail: f32, k: usize) -> f32 { self.pin_top(avail) + k as f32 * self.ret_h() }
+    /// Main's top in the arrangement area (under the returns).
+    pub fn main_top(&self, avail: f32) -> f32 { self.pin_top(avail) + self.rets as f32 * self.ret_h() }
+    /// The return under `y` (arrangement area); None before the first paint.
+    pub fn ret_at(&self, y: f32, avail: f32) -> Option<usize> {
+        let t = self.pin_top(avail);
+        (avail > 0.0 && y >= t && y < t + self.rets as f32 * self.ret_h()).then(|| (((y - t) / self.ret_h()) as usize).min(self.rets.saturating_sub(1)))
+    }
+    /// Whether `y` (arrangement area) is on Main's block: its row or its own automation rows.
+    pub fn over_main(&self, y: f32, avail: f32) -> bool {
+        let t = self.main_top(avail);
+        avail > 0.0 && y >= t && y < t + self.main_block_h()
+    }
+    /// Whether `y` (arrangement area) is on the pinned block (a return, Main or Main's automation rows).
+    pub fn over_pin(&self, y: f32, avail: f32) -> bool { avail > 0.0 && y >= self.pin_top(avail) }
+    /// The furthest the tracks scroll: the last one ends at the pinned block's top.
+    pub fn scroll_max(&self, avail: f32) -> f32 { (self.total() - self.pin_top(avail)).max(0.0) }
+    /// The empty space between the last track and the pinned block, as (top, height) in the arrangement area, when
+    /// there is some (Live's drop area: a drop there makes a new track).
+    pub fn drop_zone(&self, y_px: f32, avail: f32) -> Option<(f32, f32)> {
+        let (t, b) = ((self.total() - y_px).max(0.0), self.pin_top(avail));
+        (b - t >= 1.0).then_some((t, b - t))
+    }
     /// Every track one row tall, no lanes.
     pub fn uniform(tracks: usize, track_h: f32) -> Rows { Rows::new(track_h, LANE_H, std::iter::repeat_n(0, tracks)) }
     pub fn tracks(&self) -> usize { self.lanes.len() }
@@ -101,7 +138,7 @@ impl Rows {
     pub fn main_h(&self) -> f32 { self.main_h }
     /// The automation lanes shown in their own rows under Main.
     pub fn main_autos(&self) -> usize { self.main_autos }
-    /// Main's whole block: its row and its own automation rows. `main_top` and the helpers after it take this height.
+    /// Main's whole block: its row and its own automation rows (part of `pin_h`).
     pub fn main_block_h(&self) -> f32 { self.main_h + self.main_autos as f32 * self.auto_h }
     /// Own automation row `k` of Main: its top from the top of Main's row.
     pub fn main_auto_top(&self, k: usize) -> f32 { self.main_h + k as f32 * self.auto_h }
@@ -165,39 +202,31 @@ impl Rows {
     }
 }
 
-/// Main's row (web main.tsx `pinOf`): not one of `Rows`' tracks. It sits under the last track while the tracks fit and
-/// stays at the bottom of the view when they don't, the tracks scrolling behind it. `total` is the tracks' height,
-/// `y_px` the scroll, `avail` the arrangement's height (under the ruler), `main_h` Main's row. Returns its top in the
-/// arrangement area. `main_h` is Main's whole block (`Rows::main_block_h`: its row and its own automation rows).
-pub fn main_top(total: f32, y_px: f32, avail: f32, main_h: f32) -> f32 { (total - y_px).min(avail - main_h).max(0.0) }
-/// Whether Main is pinned to the bottom (the tracks reach under it).
-pub fn main_pinned(total: f32, y_px: f32, avail: f32, main_h: f32) -> bool { total - y_px > avail - main_h }
-/// The furthest the tracks scroll: the last one ends at Main's top.
-pub fn main_scroll_max(total: f32, avail: f32, main_h: f32) -> f32 { (total - (avail - main_h)).max(0.0) }
-/// Whether `y` (in the arrangement area, under the ruler) is on Main's row.
-pub fn over_main(y: f32, total: f32, y_px: f32, avail: f32, main_h: f32) -> bool {
-    let t = main_top(total, y_px, avail, main_h);
-    avail > 0.0 && y >= t && y < t + main_h
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
     #[test]
-    fn main_sits_under_few_tracks_and_pins_under_many() {
-        // 2 tracks of 64 in a 400 px view: Main right under them.
-        assert_eq!(main_top(128.0, 0.0, 400.0, 64.0), 128.0);
-        assert!(!main_pinned(128.0, 0.0, 400.0, 64.0));
-        assert!(over_main(130.0, 128.0, 0.0, 400.0, 64.0));
-        assert!(!over_main(127.0, 128.0, 0.0, 400.0, 64.0));
-        // 10 tracks: pinned at the bottom, the tracks scroll above it to their last row.
-        assert_eq!(main_top(640.0, 0.0, 400.0, 64.0), 336.0);
-        assert!(main_pinned(640.0, 0.0, 400.0, 64.0));
-        assert_eq!(main_scroll_max(640.0, 400.0, 64.0), 304.0);
-        assert_eq!(main_top(640.0, 304.0, 400.0, 64.0), 336.0);
-        assert!(!main_pinned(640.0, 304.0, 400.0, 64.0), "at the end the last track ends where Main starts");
-        assert_eq!(main_scroll_max(128.0, 400.0, 64.0), 0.0);
-        assert!(!over_main(10.0, 128.0, 0.0, 0.0, 64.0), "nothing before the first paint");
+    fn returns_and_main_are_pinned_to_the_foot_whatever_the_track_count() {
+        // 2 tracks of 64, two returns and Main (64 each) in a 400 px view: the block at the foot, a drop area above it.
+        let few = Rows::uniform(2, 64.0).with_main(64.0).with_returns(2);
+        assert_eq!((few.pin_h(), few.pin_top(400.0)), (192.0, 208.0));
+        assert_eq!((few.ret_top(400.0, 0), few.ret_top(400.0, 1), few.main_top(400.0)), (208.0, 272.0, 336.0));
+        assert_eq!(few.drop_zone(0.0, 400.0), Some((128.0, 80.0)), "between the last track and the first return");
+        assert_eq!((few.ret_at(207.0, 400.0), few.ret_at(208.0, 400.0), few.ret_at(335.0, 400.0), few.ret_at(336.0, 400.0)), (None, Some(0), Some(1), None));
+        assert!(few.over_main(336.0, 400.0) && few.over_main(399.0, 400.0) && !few.over_main(335.0, 400.0));
+        assert!(few.over_pin(208.0, 400.0) && !few.over_pin(207.0, 400.0));
+        assert_eq!(few.scroll_max(400.0), 0.0);
+        // 10 tracks: the same place; the tracks scroll above it to their last row, which then ends at the block's top.
+        let many = Rows::uniform(10, 64.0).with_returns(2);
+        assert_eq!(many.pin_top(400.0), 208.0);
+        assert_eq!(many.scroll_max(400.0), 640.0 - 208.0);
+        assert_eq!(many.drop_zone(0.0, 400.0), None, "no drop area while the tracks reach under the block");
+        assert_eq!(many.drop_zone(many.scroll_max(400.0), 400.0), None);
+        // no returns: Main alone at the foot (it used to sit right under few tracks)
+        let none = Rows::uniform(2, 64.0);
+        assert_eq!((none.main_top(400.0), none.ret_at(350.0, 400.0)), (336.0, None));
+        assert!(!none.over_main(10.0, 0.0), "nothing before the first paint");
+        assert!(!none.over_pin(10.0, 0.0));
     }
     #[test]
     fn a_closed_groups_members_take_no_room_and_keep_their_index() {
@@ -213,15 +242,13 @@ mod tests {
         assert_eq!((r.main_h(), r.main_autos(), r.main_block_h()), (64.0, 2, 152.0));
         assert_eq!((r.main_auto_top(0), r.main_auto_top(1)), (64.0, 108.0));
         // 10 tracks in 400 px: the block is pinned at the bottom, its rows under Main's own.
-        let (total, avail, blk) = (r.total(), 400.0, r.main_block_h());
-        assert_eq!(main_top(total, 0.0, avail, blk), 248.0);
-        assert!(main_pinned(total, 0.0, avail, blk));
-        assert_eq!(main_scroll_max(total, avail, blk), 640.0 - 248.0);
-        assert!(over_main(399.0, total, 0.0, avail, blk), "an own row is on Main's block");
-        assert!(!over_main(247.0, total, 0.0, avail, blk));
-        // few tracks: right under the last one, the block's rows after it
-        let few = Rows::uniform(2, 64.0).with_main_autos(1);
-        assert_eq!(main_top(few.total(), 0.0, 400.0, few.main_block_h()), 128.0);
+        assert_eq!(r.main_top(400.0), 248.0);
+        assert_eq!(r.scroll_max(400.0), 640.0 - 248.0);
+        assert!(r.over_main(399.0, 400.0), "an own row is on Main's block");
+        assert!(!r.over_main(247.0, 400.0));
+        // with a return: it sits above Main, Main's own rows still under Main
+        let few = Rows::uniform(2, 64.0).with_main_autos(1).with_returns(1);
+        assert_eq!((few.ret_top(400.0, 0), few.main_top(400.0)), (400.0 - 172.0, 400.0 - 108.0));
         assert_eq!(Rows::uniform(2, 64.0).main_block_h(), 64.0);
     }
     #[test]

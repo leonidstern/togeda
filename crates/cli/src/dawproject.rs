@@ -1,4 +1,4 @@
-//! `export --dawproject`: the project as a DAWproject file, written the way web/src/arrange/dawproject/write.ts writes
+//! `export --dawproject`: the project as a DAWproject file, written the way web/src/arrange/dawproject/write.ts (deleted with the web editor) writes
 //! it (and zipwrite.ts: a stored ZIP), so both CLIs give the same entries. Where a line says "as the TypeScript", the
 //! order of operations is kept: ids come from one counter, handed out in the order the page's code evaluates them.
 use togeda_project::util::plural;
@@ -43,8 +43,7 @@ fn tag(name: &str, a: Attrs, body: Option<&str>) -> String {
     s
 }
 fn gain(db: f64) -> f64 { if db <= SEND_OFF_DB { 0.0 } else { 10f64.powf(db / 20.0) } }
-fn db_to_pos(db: f64) -> f64 { if db <= -60.0 { 0.0 } else if db >= 0.0 { 0.8 + (db.min(6.0) / 6.0) * 0.2 } else { 0.8 * (1.0 + db / 60.0) } }
-fn pos_to_db(p: f64) -> f64 { if p <= 0.001 { -60.0 } else if p >= 0.8 { ((p - 0.8) / 0.2) * 6.0 } else { (p / 0.8 - 1.0) * 60.0 } }
+use togeda_project::fader::{db_to_pos, pos_to_db};
 /// `Math.round`.
 fn round(x: f64) -> f64 { if !x.is_finite() { return x; } let r = x.floor(); if x - r >= 0.5 { r + 1.0 } else { r } }
 fn track_color(c: i64) -> Option<A> { st(TRACK[(((c % 12) + 12) % 12) as usize]) }

@@ -2,7 +2,7 @@
 //! agent from the window. The app starts the person's Claude Code headless on the project's folder with the comment
 //! as its task: sealed (none of their own Claude Code settings or MCP servers; only Bash and Read exist, Bash runs
 //! only `togeda`, Read only this folder, anything else is refused without asking), every `togeda` command of the run
-//! guarded to this project (TOGEDA_GUARD, TOGEDA_ASK; web/scripts/headless/guard.ts). Its edits and its reply come
+//! guarded to this project (TOGEDA_GUARD, TOGEDA_ASK; crates/cli/src/guard.rs). Its edits and its reply come
 //! into the window as any agent's do. A reply in the same thread goes on in the same Claude session.
 use project::types::Thread;
 use std::collections::BTreeMap;

@@ -1,0 +1,11 @@
+# I sets the loop start and O the end at the insert line; the other end stays.
+# covers: EDT-LOOP-4
+open: Demo Song
+key:l
+expect:loop=on 0.00-16.00
+click:@lane:Vocals|3
+key:i
+expect:loop~8.00-16.00
+click:@lane:Vocals|7
+key:o
+expect:loop~8.00-24.00

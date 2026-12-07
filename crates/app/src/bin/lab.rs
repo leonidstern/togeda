@@ -5,16 +5,19 @@
 //!                                          DIR/index.html, a gallery of them with each page's words
 //!   lab --words [--page NAME]              what each page's cells are, as words, no pixels
 //!   lab --shots DIR --no-parts             the kit's pages only (the timeline parts take a few seconds each)
+//!   lab ... --theme KEY                    in a theme (graphite, mid-grey, daylight, high-contrast)
 //!   lab --compare OLD NEW OUT              before and after: the pictures of NEW that differ from OLD's (two
 //!                                          `--shots` runs, main and the branch), old above new with the change boxed
 use gpui::{AppContext, Bounds, HeadlessAppContext, Keystroke, WindowBounds, WindowOptions, px, size};
-use gpui_platform::application;
+use gpui_timeline::app::zoom::application;
 use gpui_timeline::kit;
 use gpui_timeline::lab::{Lab, PAGES};
 use std::path::PathBuf;
 use std::sync::Arc;
 
 fn main() -> anyhow::Result<()> {
+    // The lab's parts set views and pick things: its own prefs and app state, never this Mac's.
+    editor_core::session::use_scratch_data("lab");
     let args: Vec<String> = std::env::args().skip(1).collect();
     let (mut shots, mut words, mut page, mut wh) = (None::<PathBuf>, false, None::<String>, (1280.0f32, 860.0f32));
     let (mut sized, mut parts) = (false, true);
@@ -30,8 +33,10 @@ fn main() -> anyhow::Result<()> {
                 return compare(&old, &new, &out);
             }
             "--page" => page = it.next().cloned(),
+            // A theme by its key (graphite, mid-grey, daylight, high-contrast): the States page in every theme.
+            "--theme" => if let Some(k) = it.next() { kit::theme::set_theme(k); },
             "--size" => if let Some((w, h)) = it.next().and_then(|s| s.split_once('x')) { wh = (w.parse()?, h.parse()?); sized = true; },
-            "-h" | "--help" => { println!("lab [--page NAME] | lab --shots DIR [--page NAME] [--size WxH] | lab --words [--page NAME]"); return Ok(()); }
+            "-h" | "--help" => { println!("lab [--page NAME] [--theme KEY] | lab --shots DIR [--page NAME] [--size WxH] [--theme KEY] | lab --words [--page NAME]"); return Ok(()); }
             other => anyhow::bail!("unknown argument {other}"),
         }
     }

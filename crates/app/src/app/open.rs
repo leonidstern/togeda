@@ -28,7 +28,8 @@ pub(super) fn fetch_samples(l: &Arc<Live>, data: &Data, want: Vec<(String, u64)>
 /// `closed`: the groups folded on this screen (their members take no room; their clips show on the group's row).
 /// `mine`: the tracks this person hid in the browser's Tracks list (they and their members take no room).
 #[allow(clippy::too_many_arguments)]
-pub(super) fn data_of(project: Project, offsets: HashMap<String, f64>, synth: bool, peaks: Arc<Mutex<HashMap<String, Peaks>>>, takes: &HashSet<String>, closed: &HashSet<String>, mine: &std::collections::BTreeSet<String>, autos: &[usize], fx: &HashMap<String, usize>) -> Data {
+pub(super) fn data_of(project: impl Into<Arc<Project>>, offsets: impl Into<Arc<HashMap<String, f64>>>, synth: bool, peaks: crate::PeakStore, takes: &HashSet<String>, closed: &HashSet<String>, mine: &std::collections::BTreeSet<String>, autos: &[usize], fx: &HashMap<String, usize>) -> Data {
+    let project: Arc<Project> = project.into();
     let max_len = project
         .tracks
         .iter()
@@ -40,7 +41,7 @@ pub(super) fn data_of(project: Project, offsets: HashMap<String, f64>, synth: bo
         .flat_map(|t| t.clips.iter().map(|c| c.start_beats + c.len_beats))
         .fold(16.0, f64::max);
     let rows = Arc::new(rows_of(&project, takes, autos, fx).with_hidden(&hidden_of(&project, closed, mine)));
-    Data { project, peaks, samples: Arc::default(), offsets, synth, max_len, end_beats, heads: Mutex::new(HashMap::new()), painted: Mutex::default(), rows, autos: autos.to_vec(), fx: fx.clone(), tags: HashMap::new() }
+    Data { project, peaks, samples: Arc::default(), offsets: offsets.into(), synth, max_len, end_beats, heads: Mutex::new(HashMap::new()), painted: Mutex::default(), rows, autos: autos.to_vec(), fx: fx.clone(), tags: HashMap::new(), open: Mutex::default() }
 }
 
 /// Which tracks take no room: inside a closed group (web main.tsx `inClosedGroup`), or hidden by this person in the
@@ -52,14 +53,15 @@ pub(super) fn hidden_of(project: &Project, closed: &HashSet<String>, mine: &std:
 pub(super) fn made_closed(project: &Project) -> HashSet<String> { project.tracks.iter().filter(|t| t.group && t.closed).map(|t| t.id.clone()).collect() }
 
 /// The rows of `project` with the take lanes of the tracks in `takes` showing and `autos` automation lanes in their own
-/// rows under each track, then Main's (`Lanes::own_counts`); `fx` is each track's number of inserts (`inserts::counts`, Main's under
-/// `MAIN_ID`), which sets how tall its header is (`inserts::height`).
-pub(super) fn rows_of(project: &Project, takes: &HashSet<String>, autos: &[usize], fx: &HashMap<String, usize>) -> crate::rows::Rows {
+/// rows under each track, then Main's, the returns pinned above Main (`Lanes::own_counts`); `_fx` (each track's number of inserts, no longer used) (`inserts::counts`, Main's under
+/// `MAIN_ID`). Main is `inserts::main_height`. A track is as tall as the person made it, else
+/// the standard height: its header never grows for its plug-ins (Live grid, Leo 2026-12-03); a taller one lists them.
+pub(super) fn rows_of(project: &Project, takes: &HashSet<String>, autos: &[usize], _fx: &HashMap<String, usize>) -> crate::rows::Rows {
     let lanes = project.tracks.iter().map(|t| if takes.contains(&t.id) { t.lanes.len() } else { 0 });
-    let heights = project.tracks.iter().map(|t| editor_core::track_layout::height_of(&t.id).unwrap_or_else(|| crate::inserts::height(TRACK_H, fx.get(&t.id).copied().unwrap_or(1), false)));
-    let main = crate::inserts::height(TRACK_H, fx.get(crate::mixer::MAIN_ID).copied().unwrap_or(1), true);
+    let heights = project.tracks.iter().map(|t| editor_core::track_layout::height_of(&t.id).unwrap_or(TRACK_H));
+    let main = crate::inserts::main_height(TRACK_H);
     let n = project.tracks.len(); // `autos` is each track's count, then Main's last (`Lanes::own_counts`)
-    crate::rows::Rows::with_heights(TRACK_H, heights, crate::rows::LANE_H, lanes, crate::rows::AUTO_H, autos.iter().take(n).copied()).with_main(main).with_main_autos(autos.get(n).copied().unwrap_or(0))
+    crate::rows::Rows::with_heights(TRACK_H, heights, crate::rows::LANE_H, lanes, crate::rows::AUTO_H, autos.iter().take(n).copied()).with_main(main).with_main_autos(autos.get(n).copied().unwrap_or(0)).with_returns(project.returns.len())
 }
 
 /// The project the window shows: a made-up one, or a real one through the full reader. `opened` is kept for the app.

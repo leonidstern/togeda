@@ -1,6 +1,9 @@
 //! One project's window content: its document, timeline and shell. The first project and every tab make theirs here.
 use super::*;
 
+/// The prefs key for showing the clip launcher in Arrangement.
+pub(crate) const LAUNCHER_PREF: &str = "clipLauncher";
+
 /// What a project is made from: the made-up or opened data, the document of a real project and the link to the engine.
 pub(super) struct ProjectIn {
     pub data: Arc<Data>,
@@ -25,6 +28,7 @@ pub(super) fn make_project(p: ProjectIn, window: &mut Window, cx: &mut App) -> E
             .map(|d| {
                 cx.subscribe(d, |this: &mut Timeline, _, ev: &DocEvent, cx| match ev {
                     DocEvent::Changed => this.refresh(cx),
+                    DocEvent::LetGo => this.save_held(cx),
                     DocEvent::Show { tick } => {
                         this.show(tick / project::PPQ);
                         cx.notify();
@@ -43,11 +47,12 @@ pub(super) fn make_project(p: ProjectIn, window: &mut Window, cx: &mut App) -> E
                     }
                     DocEvent::OpenPin(id) => this.open_pin(id, cx),
                     DocEvent::Selected(_) | DocEvent::ClipsSelected => this.sync_menus(cx),
-                    DocEvent::Compose | DocEvent::ShowChat | DocEvent::BringBack(_) | DocEvent::PickPlugin { .. } | DocEvent::AddPlugin { .. } | DocEvent::AddPluginOnNewTrack { .. } | DocEvent::TrackView => {}
+                    DocEvent::Compose | DocEvent::ShowChat { .. } | DocEvent::BringBack(_) | DocEvent::PickPlugin { .. } | DocEvent::AddPlugin { .. } | DocEvent::AddPluginOnNewTrack { .. } | DocEvent::TrackView => {}
                     DocEvent::NewComment(w) => this.new_comment(*w, cx),
                     DocEvent::Listen { s, e } => this.listen_bars(*s, *e, cx),
                     DocEvent::UpdateKit(track) => this.update_kit(track, cx),
                     DocEvent::Warp { clip, auto } => if *auto { this.auto_warp(clip, false, cx) } else { this.warp_turn_on(clip, cx) },
+                    DocEvent::WarpBatch(n) => this.warp_batch.set(*n),
                     DocEvent::Version { clip, k, edit } => if *edit { this.process_edit(clip, *k, cx) } else { this.process_delete(clip, *k, cx) },
                 })
             })
@@ -56,10 +61,14 @@ pub(super) fn make_project(p: ProjectIn, window: &mut Window, cx: &mut App) -> E
         subs.push(Timeline::space_hand(cx)); // Space-drag grabs the view (timeline_nav.rs)
         crate::drags::watch(cx, Timeline::dragging, Timeline::cancel_drags); // no command in a drag's middle; Esc cancels it
         Timeline {
+            warp_batch: Cell::new(0),
             view: View { x_beats: 0.0, y_px: 0.0, ppb: 12.0, playhead: 0.0, launch_w: 0.0, band_h: 0.0 },
             shared,
             focus: cx.focus_handle(),
             stopped_at: 0.0,
+            shot_playing: false,
+            shot_rec: None,
+            shot_at_work: vec![],
             want_playing: false,
             autoplay: false,
             doc: doc.clone(),
@@ -81,7 +90,10 @@ pub(super) fn make_project(p: ProjectIn, window: &mut Window, cx: &mut App) -> E
             },
             patch: Default::default(),
             knob: None,
-            launcher_on: crate::prefs::get_bool("launcher").unwrap_or(false),
+            // Off unless the person shows it (View › Show Clip Launcher; Leo 2026-11-30, "do not show session view in arrangement
+            // view"). Its own key since 2026-12-04: "launcher" came over from the web's togeda.launcher and showed it on Macs that
+            // never asked here ("dont show sessions there in arrangement").
+            launcher_on: crate::prefs::get_bool(LAUNCHER_PREF).unwrap_or(false),
             tb: Default::default(),
             picture: None,
             picture_on: false,
@@ -114,9 +126,12 @@ pub(super) fn make_project(p: ProjectIn, window: &mut Window, cx: &mut App) -> E
             height_drag: None,
             sel_history: Default::default(),
             rec: None,
+            counting: None,
             rec_busy: false,
             midi_rec: None,
             midi_thru: None,
+            qwerty_tracks: Default::default(),
+            qwerty: None,
             native_focus: vec![],
             midimap: Default::default(),
             surface: Default::default(),
@@ -136,6 +151,7 @@ pub(super) fn make_project(p: ProjectIn, window: &mut Window, cx: &mut App) -> E
             pulsing: false,
             ctx_menu: None,
             hover_clip: None,
+            fx_copies: Default::default(),
             cursor: gpui::CursorStyle::Arrow,
             hidden_mine: Default::default(),
             looped: Default::default(),
@@ -146,16 +162,19 @@ pub(super) fn make_project(p: ProjectIn, window: &mut Window, cx: &mut App) -> E
             launch_jump: None,
             loop_drag: None,
             brace_picked: false,
+            press_on_time: false,
             sec_drag: None,
             naming: None,
             head_naming: None,
             box_typing: None,
+            box_picked: None,
+            box_pick_focus: None,
             file_drop: None,
             pills: Default::default(),
             overview_on: crate::prefs::get_bool("overview").unwrap_or(true),
             ov_drag: None,
             ov_held: None,
-            ov_strip: Default::default(), tempo_choice: crate::prefs::get_bool("tempoTrack"), tempo_sel: None, tempo_drag: None, tempo_hover: None, notes: Default::default(), film: Default::default(), dpr: 2.0, pic_win: Default::default(),
+            ov_strip: Default::default(), ov_pic: Default::default(), tempo_choice: crate::prefs::get_bool("tempoTrack"), tempo_sel: None, tempo_drag: None, tempo_hover: None, notes: Default::default(), film: Default::default(), dpr: 2.0, pic_win: Default::default(),
             lanes,
             open_in_session: false,
         }

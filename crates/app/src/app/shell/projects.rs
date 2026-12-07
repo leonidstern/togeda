@@ -77,21 +77,8 @@ impl Shell {
 
     /// Lock to This Mac / Unlock from This Mac on a project of the list: the app keeps the flag.
     fn lock_project(&mut self, f: &Path, want: bool, cx: &mut Context<Self>) {
-        let project = match editor_core::mac_lock::plan(project::read_parts(f).ok().and_then(|p| p.project).as_deref()) {
-            Ok(x) => x,
-            Err(e) => return self.say(cx, e),
-        };
-        let Some(live) = self.timeline.read(cx).live() else { return self.say(cx, "Lock to This Mac is kept by the Togeda app, which isn't connected.") };
-        let shared = self.timeline.read(cx).shared.clone();
-        cx.spawn(async move |_, _| {
-            let l = live.clone();
-            let done = live.handle.spawn(async move { l.client.song_lock(&project, want).await }).await;
-            *shared.status.lock().unwrap() = match done {
-                Ok(Ok(locked)) => editor_core::mac_lock::said(locked).to_string(),
-                Ok(Err(e)) => format!("Couldn't change the lock: {e}"),
-                Err(e) => format!("Couldn't change the lock: {e}"),
-            };
-        }).detach();
+        let id = project::read_parts(f).ok().and_then(|p| p.project);
+        self.lock_id(id.as_deref(), want, cx);
     }
 
     /// Combine into One Project…: asked once, then the others become alternatives of the Main.

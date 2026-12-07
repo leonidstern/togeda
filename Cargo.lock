@@ -2262,13 +2262,16 @@ dependencies = [
 name = "gpui-timeline"
 version = "0.1.0"
 dependencies = [
+ "accesskit",
  "anyhow",
  "axum",
+ "futures",
  "gpui",
  "gpui_platform",
  "image",
  "libc",
  "loro",
+ "raw-window-handle",
  "serde_json",
  "smallvec",
  "tempfile",
@@ -6292,6 +6295,7 @@ dependencies = [
  "image",
  "libc",
  "loro",
+ "proptest",
  "regex",
  "roxmltree 0.21.2",
  "serde",
@@ -6347,6 +6351,7 @@ dependencies = [
  "getrandom 0.2.16",
  "libc",
  "loro",
+ "proptest",
  "serde",
  "serde_json",
  "sha2",
