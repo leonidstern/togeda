@@ -178,7 +178,7 @@ actions!(
         CloseWindow,
         /// File › Close Tab (Cmd+W): the project's tab closes; the last tab closes the window.
         CloseTab,
-        /// File › Reopen Closed Tab (Cmd+Shift+T): the project closed last, in a tab again.
+        /// File › Reopen Closed Tab (Cmd+Shift+T; Live keys: Cmd+Option+Shift+T): the project closed last, in a tab again.
         ReopenClosedTab,
         /// Control+Tab and Control+Shift+Tab: the next and the previous project tab.
         NextTab,
@@ -490,7 +490,7 @@ table! { $;
     Command { name: "Show in Finder", menu: "File", place: Place::Editor, keys: same(&[]), action: || Box::new(ShowInFinder), line: false },
     Command { name: "Close Tab", menu: "File", place: Place::Editor, keys: same(&["cmd-w"]), action: || Box::new(CloseTab), line: true },
     Command { name: "Close Window", menu: "File", place: Place::Editor, keys: same(&["cmd-shift-w"]), action: || Box::new(CloseWindow), line: false },
-    Command { name: "Reopen Closed Tab", menu: "File", place: Place::Editor, keys: same(&["cmd-shift-t"]), action: || Box::new(ReopenClosedTab), line: false },
+    Command { name: "Reopen Closed Tab", menu: "File", place: Place::Editor, keys: [&["cmd-shift-t"], &["cmd-alt-shift-t"], &["cmd-shift-t"]], action: || Box::new(ReopenClosedTab), line: false },
     Command { name: "Next Tab", menu: "View", place: Place::Editor, keys: same(&["ctrl-tab"]), action: || Box::new(NextTab), line: true },
     Command { name: "Previous Tab", menu: "View", place: Place::Editor, keys: same(&["ctrl-shift-tab"]), action: || Box::new(PreviousTab), line: false },
     // Alternatives (no key in any set, as the web's File › Alternatives).
@@ -581,9 +581,10 @@ table! { $;
     Command { name: "Make Inactive", menu: "Track", place: Place::Timeline, keys: same(&[]), action: || Box::new(MakeInactive), line: false },
     // Live's Cmd+T (Leo 2026-12-07, "cmd+t to add a track"): the Mac app has no browser tab to give it to. Pro Tools has
     // no key of its own for one audio track, so its set takes Live's too and keeps Cmd+Option+T; in Live's set
-    // Cmd+Option+T is a return track, as in Live. Cmd+Shift+T stays Reopen Closed Tab (Live's Insert MIDI Track).
+    // Cmd+Option+T is a return track and Cmd+Shift+T a MIDI track, as in Live (Leo 2026-12-07, "do new midi as live"):
+    // Reopen Closed Tab moves to Cmd+Option+Shift+T there.
     Command { name: "New Audio Track", menu: "Track", place: Place::Timeline, keys: [&["cmd-t", "cmd-alt-t"], &["cmd-t"], &["cmd-alt-a"]], action: || Box::new(NewAudioTrack), line: true },
-    Command { name: "New MIDI Track", menu: "Track", place: Place::Timeline, keys: same(&["cmd-alt-shift-t"]), action: || Box::new(NewMidiTrack), line: false },
+    Command { name: "New MIDI Track", menu: "Track", place: Place::Timeline, keys: [&["cmd-alt-shift-t"], &["cmd-shift-t"], &["cmd-alt-shift-t"]], action: || Box::new(NewMidiTrack), line: false },
     Command { name: "New Return Track", menu: "Track", place: Place::Editor, keys: [&["cmd-alt-r"], &["cmd-alt-t", "cmd-alt-r"], &["cmd-alt-r"]], action: || Box::new(NewReturnTrack), line: false },
     Command { name: "Group Tracks", menu: "Track", place: Place::Timeline, keys: same(&["cmd-g"]), action: || Box::new(GroupTracks), line: false },
     Command { name: "Ungroup Tracks", menu: "Track", place: Place::Timeline, keys: same(&["cmd-shift-g"]), action: || Box::new(UngroupTracks), line: false },
@@ -1202,6 +1203,8 @@ mod tests {
                     // Live's set gives Cmd+1..5 to the grid (Leo 2026-12-02, Live feel recs; tabs keep Control+Tab).
                     if set == KeySet::Live && ["cmd-1", "cmd-2", "cmd-3", "cmd-4", "cmd-5"].contains(k) && c.menu == "View" { continue; }
                     assert!(!kept.contains(k), "{} takes {k}, which the Mac keeps ({})", c.name, set.name());
+                    // Live's set gives Cmd+Shift+T to New MIDI Track (Leo 2026-12-07); its tabs reopen on Cmd+Option+Shift+T.
+                    if set == KeySet::Live && *k == "cmd-shift-t" && c.name == "New MIDI Track" { continue; }
                     if let Some((_, owner)) = tab_commands.iter().find(|(t, _)| t == k) { assert_eq!(&c.name, owner, "{k} is the tabs' ({})", set.name()); }
                 }
             }
@@ -1316,7 +1319,12 @@ mod tests {
         assert_eq!(keys("New Audio Track", KeySet::ProTools), vec!["cmd-t", "cmd-alt-t"], "Pro Tools has no key of its own");
         assert_eq!(keys("New Audio Track", KeySet::Logic), vec!["cmd-alt-a"], "Logic's Cmd+T would be its Split");
         assert_eq!(keys("New Return Track", KeySet::Live), vec!["cmd-alt-t", "cmd-alt-r"]);
-        assert_eq!(keys("New MIDI Track", KeySet::Live), vec!["cmd-alt-shift-t"], "Cmd+Shift+T stays Reopen Closed Tab");
+        assert_eq!(keys("New MIDI Track", KeySet::Live), vec!["cmd-shift-t"], "Live's Insert MIDI Track");
+        assert_eq!(keys("Reopen Closed Tab", KeySet::Live), vec!["cmd-alt-shift-t"]);
+        for set in [KeySet::ProTools, KeySet::Logic] {
+            assert_eq!(keys("New MIDI Track", set), vec!["cmd-alt-shift-t"]);
+            assert_eq!(keys("Reopen Closed Tab", set), vec!["cmd-shift-t"]);
+        }
         assert!(keys("Show or Hide Detail View", KeySet::Live).contains(&"cmd-alt-l"));
         assert_eq!(keys("Show or Hide Browser", KeySet::Live), vec!["cmd-alt-b"]);
         assert!(keys("Show or Hide Browser", KeySet::ProTools).is_empty(), "Cmd+Option+B is Pro Tools' Bounce Mix (Export…)");

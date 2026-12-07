@@ -59,6 +59,8 @@ these change and everything else stays the same:
 | Solo Selected Track | Shift+S or S | S or Shift+S | S |
 | Mute Selected Track | Shift+M, M or 0 | M or Shift+M | M |
 | New Audio Track | Cmd+T or Cmd+Option+T | Cmd+T | Cmd+Option+A |
+| New MIDI Track | Cmd+Option+Shift+T | Cmd+Shift+T | Cmd+Option+Shift+T |
+| Reopen Closed Tab | Cmd+Shift+T | Cmd+Option+Shift+T | Cmd+Shift+T |
 | New Return Track | Cmd+Option+R | Cmd+Option+T or Cmd+Option+R | Cmd+Option+R |
 | Quantize Audio… | none | Cmd+U | none |
 | Duplicate Track | Option+Shift+D, or Cmd+D on a selected track | Option+Shift+D, or Cmd+D on a selected track | Cmd+D on a selected track |
@@ -81,8 +83,8 @@ these change and everything else stays the same:
 | Export… | Cmd+Option+B | Cmd+Shift+E | Cmd+B |
 | Keyboard Shortcuts | Cmd+/ | Cmd+/ | Cmd+/ or Option+K |
 
-Live's Cmd+Shift+T (Insert MIDI Track) reopens a closed project tab, as in a
-browser; Cmd+Option+Shift+T adds a MIDI track. Some keys from other DAWs can't work in a browser: Cmd+R (Repeat in Logic) and Cmd+Shift+R (Export in Live)
+With Live keys, Cmd+Shift+T adds a MIDI track, as in Live, and Cmd+Option+Shift+T
+reopens a closed project tab. Some keys from other DAWs can't work in a browser: Cmd+R (Repeat in Logic) and Cmd+Shift+R (Export in Live)
 reload the page, and on Windows Ctrl+Page Up / Page Down switch tabs. Togeda keeps Cmd+E for Split and Cmd+D for
 Duplicate in every set where the DAW's own key can't be used.
 
@@ -170,7 +172,7 @@ Duplicate in every set where the DAW's own key can't be used.
 | Action | Keys |
 |---|---|
 | New Audio Track | Cmd+T or Cmd+Option+T |
-| New MIDI Track (Cmd+Shift+T reopens a closed project tab) | Cmd+Option+Shift+T |
+| New MIDI Track | Cmd+Option+Shift+T |
 | Duplicate Track | Option+Shift+D, or Cmd+D with only a track selected |
 | Import Audio… (files from the Finder on new tracks at the insert line) | Cmd+Shift+I, every key set |
 | Import Tracks… (from another project, Pro Tools' Import Session Data) | Option+Shift+I (Windows: Alt+Shift+I), every key set |
@@ -232,7 +234,7 @@ have their own keys:
 | New Project (in a new tab) | Cmd+N |
 | Close Tab | Cmd+W |
 | Close Window | Cmd+Shift+W |
-| Reopen Closed Tab | Cmd+Shift+T |
+| Reopen Closed Tab | Cmd+Shift+T (Live keys: Cmd+Option+Shift+T) |
 | Show Next / Previous Tab | Control+Tab / Control+Shift+Tab |
 | Go to Tab 1 to 8 | Cmd+1 to Cmd+8 (not with Live keys: Cmd+1 to 5 are the grid there) |
 
