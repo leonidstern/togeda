@@ -126,6 +126,21 @@ time to main, plus first window, engine ready, project open and memory where the
 the Demo Song's mix bounced with no plug-ins, with two Apple AUs printed and Commit Track (with the headless plug-in
 host), and `listen`, `music` and `compare --deep` on it.
 
+Visual fluency (Leo 2026-12-07, "do recs" 1, 3, 5, 6 on the fluency profiles; not 2 pacing, 4 GPU time, 7 signposts):
+perf-native runs two-second motions through `shots run:<kind>`, one input a frame at 120 Hz with 8 ms of clock between
+frames: on the big project a scroll, a Cmd+wheel zoom in and out, a clip carried across the window and back, the Detail
+View's edge up and back and playing (the playhead moving, the page turning, the meters); on the full Session View a
+scroll and playing with a scene launched. Each frame is timed as the app pays for it (its input and what that queued,
+then the frame; work sent off the window's thread left out, as in `timed:`), giving p50, p99 and the frames over 8.3 ms
+(a 120 Hz frame). Jumps count frames where a control changed size when the motion doesn't size it or moved other than
+the rest that moved (Leo's no-layout-jumps rule as a number; words, clips, lanes and anything cut by a scroll are left
+out); a jump fails nothing yet but is flagged night to night. The clock moves on without running work inline
+(`advance_clock` did, and waited there for real threads: a 26 ms frame that wasn't the app's). The steps' order fixes
+the fake clock, so the 5 s backup tick (housekeeping.rs, on the window's thread, about 20 ms on the big project) lands
+in the clip drag every night. The real window on a screen is a by-hand check: `node crates/app/macos/present-bench.mjs`
+with Togeda open records Instruments' Animation Hitches for 10 s while you do the motion and prints the refresh rate,
+the time between frames the display showed (p50/p95/p99), late frames and Togeda's hitches.
+
 Waste (Leo 2026-12-07, "write benches on speed, waste cleanup"): the shots binary counts allocations, so every `frame`
 also gives `frame.allocs` and `frame.alloc_kb` (what drawing one frame allocated); perf-native records them for the
 arrangement, Session View and the piano roll at rest, where a still frame should allocate little. `bench --leak` opens

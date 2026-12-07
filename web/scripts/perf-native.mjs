@@ -7,7 +7,9 @@
 // 2,000 plug-ins and the Chat with 1,000 messages (`mkproject --chat`); turning on an agent feature on that long history
 // (100 agent runs: the walk for them and what of them is left). Waste: allocations a still frame makes and memory that
 // grows with repeated opens and undo/redo. Track View with 12 full cards, drags on the timeline (first edit, clip move,
-// fade, trim, Option-copy) and the app's start (launch-bench.sh on Togeda Edge, Leo 2026-12-07 recs 1, 3, 4). No screen needed; the windowed zoom swing (`gpui-timeline --bench`) needs one and
+// fade, trim, Option-copy) and the app's start (launch-bench.sh on Togeda Edge, Leo 2026-12-07 recs 1, 3, 4). Two-second
+// motions (`run:`: scroll, zoom, a clip drag, the Detail View's edge, playing; frame times, frames over 8.3 ms, jumps;
+// visual fluency recs 1, 5, 6). No screen needed; the windowed zoom swing (`gpui-timeline --bench`) needs one and
 // stays a by-hand bench.
 //
 //   PERF_JSON=<file> node web/scripts/perf-native.mjs       (BIG=100x50 for another size)
@@ -73,6 +75,23 @@ try {
   const timedOf = [...dshot.matchAll(/^timed (\S+): .*total=([\d.]+)/gm)].map(([, step, ms]) => ({ step, ms: Number(ms) }));
   const median = (v) => { const s = [...v].sort((a, b) => a - b); return s.length ? s[Math.floor(s.length / 2)] : null; };
   const dragMs = (re) => median(timedOf.slice(1).filter((t) => re.test(t.step)).map((t) => t.ms));
+  // Visual fluency (Leo 2026-12-07, recs 1, 5, 6): two-second motions, one input a frame at 120 Hz (`run:`), each frame
+  // timed as the app pays for it: p50/p99, frames over 8.3 ms (a 120 Hz frame) and jumps (a control sized or pushed
+  // when the motion shouldn't). The big project: scroll, Cmd+wheel zoom, a clip carried across and back, the Detail
+  // View's edge up and back, then playing (playhead, meters, the page turning). The full Session View: scroll, then
+  // playing with a scene launched (the blinks too). The steps' order fixes the fake clock, so the backup's tick (5 s
+  // after open, on the window's thread) lands in the drag every night.
+  const runsOf = (out) => Object.fromEntries([...out.matchAll(/^run (\w+): (.*)$/gm)].map(([, k, rest]) =>
+    [k, Object.fromEntries([...rest.matchAll(/(\w+)=([\d.]+)/g)].map(([, a, v]) => [a, Number(v)]))]));
+  const arr = runsOf(run(join(BIN, "shots"), [file, "--size", "1440x900", "--out", join(tmp, "rshots"), "frame", "run:scroll", "run:zoom", "run:drag@clip:Clip 2.2", "run:detail", "run:play"]));
+  const ses = runsOf(run(join(BIN, "shots"), [views, "--size", "1440x900", "--out", join(tmp, "sshots"), "frame", "key:tab", "frame", "run:scroll", "motion:launch@Scene 1", "run:play"]));
+  const fluency = {};
+  for (const [label, r] of [["scroll", arr.scroll], ["zoom", arr.zoom], ["clip drag", arr.drag], ["Detail View resize", arr.detail], ["playing", arr.play], ["Session View scroll", ses.scroll], ["Session View playing", ses.play]]) {
+    fluency[`motion ${label} p50`] = metric(r?.p50 ?? null, "ms", "lower", 0.5);
+    fluency[`motion ${label} p99`] = metric(r?.p99 ?? null, "ms", "lower", 2);
+    fluency[`motion ${label} frames over 8.3 ms`] = metric(r?.over8 ?? null, "frames", "lower", 2);
+  }
+  fluency["motion jumps"] = metric([...Object.values(arr), ...Object.values(ses)].reduce((a, r) => a + (r.jumps ?? 0), 0), "frames", "lower", 0);
   // App start (Leo 2026-12-07, rec 4): the Togeda Edge this Mac has (built from main after each merge,
   // /Users/Shared/Togeda Edge) through launch-bench.sh; a session with no window server gives size and time to main
   // only. TOGEDA_APP names another bundle (none there: skipped); LAUNCH_NO_WINDOW=1 keeps windows off a person's screen.
@@ -132,6 +151,7 @@ try {
     "drag: fade": metric(dragMs(/fadein/), "ms", "lower", 10),
     "drag: edge trim": metric(dragMs(/\|left/), "ms", "lower", 10),
     "drag: Option-copy": metric(dragMs(/^drag\.alt/), "ms", "lower", 10),
+    ...fluency,
   };
   // App start numbers only where the app was there (and the window ones only with a window server).
   const launchMetrics = {

@@ -9,11 +9,11 @@ use std::cell::{Cell, RefCell};
 
 /// One thing that can be pressed: its name, what kind it is and where it was drawn (window points).
 #[derive(Clone, Debug, PartialEq)]
-pub struct Target { pub name: String, pub kind: &'static str, pub x: f32, pub y: f32, pub w: f32, pub h: f32 }
+pub struct Target { pub name: String, pub kind: &'static str, pub x: f32, pub y: f32, pub w: f32, pub h: f32, pub cut: bool }
 
 impl Target {
     pub fn new(name: impl Into<String>, kind: &'static str, x: f32, y: f32, w: f32, h: f32) -> Target {
-        Target { name: name.into(), kind, x, y, w, h }
+        Target { name: name.into(), kind, x, y, w, h, cut: false }
     }
     pub fn center(&self) -> (f32, f32) { (self.x + self.w / 2.0, self.y + self.h / 2.0) }
     /// "Split [button] 812,12 24x20".
@@ -115,7 +115,10 @@ pub fn mark(d: Stateful<Div>, name: &str, kind: &'static str) -> Stateful<Div> {
         // isn't a tiny control (monkey 2026-12-04, a real project: a Chat row's More half under the panel's top).
         let ten = gpui::px(10.0); // ds-ok: the "tiny" check's size, not drawn
         if b != whole && ((b.size.width < ten && whole.size.width >= ten) || (b.size.height < ten && whole.size.height >= ten)) { return; }
-        DRAWN.with(|v| v.borrow_mut().push(Target::new(name.clone(), kind, b.origin.x.into(), b.origin.y.into(), b.size.width.into(), b.size.height.into())));
+        // `cut`: part of it scrolled or clipped away (its size on screen isn't its own; shots' `run:` jumps skip it).
+        let mut t = Target::new(name.clone(), kind, b.origin.x.into(), b.origin.y.into(), b.size.width.into(), b.size.height.into());
+        t.cut = b != whole;
+        DRAWN.with(|v| v.borrow_mut().push(t));
     }, |_, _, _, _| {}).absolute().top_0().left_0().size_full())
 }
 

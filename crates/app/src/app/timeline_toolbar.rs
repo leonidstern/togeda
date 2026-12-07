@@ -117,7 +117,7 @@ impl Timeline {
 
     // ---------- Zoom, fit and following ----------
 
-    fn lanes_width(&self) -> f64 { (self.area.get().2 - self.view.lanes_x()).max(1.0) as f64 }
+    pub(crate) fn lanes_width(&self) -> f64 { (self.area.get().2 - self.view.lanes_x()).max(1.0) as f64 }
     fn zoom_now(&self) -> Zoom { Zoom { x_beats: self.view.x_beats, ppb: self.view.ppb } }
     fn max_ppb(&self) -> f64 { crate::samples::max_ppb(self.data.project.bpm) }
     fn show_zoom(&mut self, z: Zoom, cx: &mut Context<Self>) {
@@ -193,7 +193,7 @@ impl Timeline {
         cx.notify();
     }
     /// While playing, the page turns when the playhead leaves the window (unless Follow Playback is off).
-    pub(super) fn follow_playhead(&mut self) {
+    pub(crate) fn follow_playhead(&mut self) {
         if !self.tb.follow { return; }
         let span = self.lanes_width() / self.view.ppb;
         if let Some(x) = nav::page_follow(self.view.x_beats, span, self.view.playhead) { self.view.x_beats = x; }
