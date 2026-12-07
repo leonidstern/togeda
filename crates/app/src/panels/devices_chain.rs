@@ -17,32 +17,47 @@ impl ChainUi {
 /// shows through, never the page.
 pub const GAP_W: f32 = theme::H_CTL_SM;
 
-/// A gap between cards as part of one rack: the card grey, the head band across its top (holding `head`), `meter` under.
-fn gap_col(head: Option<gpui::AnyElement>, meter: Option<gpui::AnyElement>) -> gpui::AnyElement {
-    div().flex().flex_col().flex_none().items_center().w(px(GAP_W)).h_full().bg(theme::c(theme::FILL_2_TWICE_SOLID))
-        .child(div().flex().flex_none().items_center().justify_center().w_full().h(theme::sp(5.)).bg(theme::c(theme::FILL_2)).children(head))
-        .children(meter.map(|m| div().flex().flex_1().min_h_0().child(m)))
+/// A gap between cards (Bitwig's chain, Leo 2026-12-07 "maybe plugins like this?"): the cards' grey, the "+" in the
+/// middle of its height and the meter standing on its foot, under the "+".
+fn gap_col(head: Option<gpui::AnyElement>, meter: Option<gpui::AnyElement>, bg: Option<theme::Col>) -> gpui::AnyElement {
+    div().flex().flex_col().flex_none().items_center().w(px(GAP_W)).h_full().map(|d| match bg { Some(c) => d.bg(theme::c(c)), None => d })
+        .child(div().flex().flex_1().min_h_0().items_center().justify_center().w_full().children(head))
+        // The meter's room is kept with no meter too, so every "+" sits at one height.
+        .child(div().flex().flex_none().h(gpui::relative(METER_H)).children(meter))
         .into_any_element()
 }
+
+/// How much of a gap's height its meter stands in (the lower part, as Bitwig's).
+pub const METER_H: f32 = 0.4;
 
 impl DevicePanel {
     /// Pick 15: the "+" in the gap before `index` of the chain (`t.fx` order; its end: the length), over the meter
     /// there if any. It opens the picker for that place.
     pub(super) fn gap(&mut self, index: usize, before: Option<&str>, meter: Option<gpui::AnyElement>, cx: &mut Context<Self>) -> gpui::AnyElement {
-        let said = match before { Some(n) => format!("Insert Plug-in before {n}"), None => "Insert Plug-in at the end".into() };
-        let plus = crate::targets::mark(div().id(SharedString::from(format!("fx-insert-{index}"))), &said, "control").role(gpui::Role::Button).aria_label(said.clone())
+        self.gap_in(index, None, before, meter, cx)
+    }
+
+    /// A gap inside a rack (`rack`): its "+" adds into that rack, at `index` of the chain. The rack's inside is a shade
+    /// lighter, so its gaps keep that shade.
+    pub(super) fn gap_in(&mut self, index: usize, rack: Option<&str>, before: Option<&str>, meter: Option<gpui::AnyElement>, cx: &mut Context<Self>) -> gpui::AnyElement {
+        let said = match (before, rack) {
+            (Some(n), _) => format!("Insert Plug-in before {n}"),
+            (None, Some(_)) => "Insert Plug-in at the rack's end".into(),
+            (None, None) => "Insert Plug-in at the end".into(),
+        };
+        let r = rack.map(str::to_string);
+        let id = match rack { Some(rk) => format!("fx-insert-{rk}-{index}"), None => format!("fx-insert-{index}") };
+        let plus = crate::targets::mark(div().id(SharedString::from(id)), &said, "control").role(gpui::Role::Button).aria_label(said.clone())
             .flex().flex_none().items_center().justify_center().size(px(theme::H_CTL_SM)).rounded(px(theme::R1))
             .hover(|s| s.bg(theme::c(theme::FILL_3)))
             .child(crate::kit::icon::glyph(crate::kit::icon::Icon::Plus, theme::ICON).text_color(theme::c(theme::FG_2)))
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-            .on_click(cx.listener(move |p, _, w, cx| { cx.stop_propagation(); p.open_picker(Pick::Insert(index), w, cx) }));
-        // The gap itself (Leo 2026-12-07, "stitched with +", then "still not feels cohesive"): one rack, so the gap is
-        // the cards' own grey with their head band running through it, the "+" in the band and the meter under it.
-        gap_col(Some(crate::info::tip(plus, said).into_any_element()), meter)
+            .on_click(cx.listener(move |p, _, w, cx| { cx.stop_propagation(); p.open_picker(Pick::Insert(index, r.clone()), w, cx) }));
+        gap_col(Some(crate::info::tip(plus, said).into_any_element()), meter, rack.is_none().then_some(theme::FILL_2_TWICE_SOLID))
     }
 
     /// A gap with no "+" (Review, a Change with Claude chat): the same column, the meter in it.
-    pub(super) fn plain_gap(meter: Option<gpui::AnyElement>) -> gpui::AnyElement { gap_col(None, meter) }
+    pub(super) fn plain_gap(meter: Option<gpui::AnyElement>) -> gpui::AnyElement { gap_col(None, meter, Some(theme::FILL_2_TWICE_SOLID)) }
 
     /// Scripts: what Track View shows (Shell::glance).
     pub fn glance(&self, cx: &gpui::App) -> Vec<(&'static str, String)> {
@@ -59,7 +74,7 @@ impl DevicePanel {
             ("fx_feet", self.chain.feet.to_string()),
             ("fx_selected", self.sel.len().to_string()),
             // The picker open in place of Add Plug-in: "add", "insert 3" (before the chain's fourth), "swap".
-            ("fx_pick", match &self.pick { Some(Pick::Add) => "add".into(), Some(Pick::Insert(i)) => format!("insert {i}"), Some(Pick::Swap(_)) => "swap".into(), None => String::new() }),
+            ("fx_pick", match &self.pick { Some(Pick::Add) => "add".into(), Some(Pick::Insert(i, r)) => match r { Some(r) => format!("insert {i} in {r}"), None => format!("insert {i}") }, Some(Pick::Swap(_)) => "swap".into(), None => String::new() }),
         ]
     }
 }

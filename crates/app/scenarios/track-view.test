@@ -11,10 +11,11 @@ expect:fx_feet=0
 expect:fx_order=FabFilter Pro-Q 4, CLA-2A Compressor / Limiter Stereo, Soundtoys EchoBoy Jr., ValhallaVintageVerb, UAD Pultec EQP-1A Program Equalizer, Decapitator, Pro-DS, Ozone 11 Imager, Neutron 4 Transient Shaper, H-Delay Hybrid Delay Stereo, Little AlterBoy, SPL Transient Designer Plus
 # No inserts list and no strip (Leo 2026-12-07, "also remove inserts", "and in/out panel"): the chain starts at the edge.
 targets:Plug-in Window FabFilter
-# Every card's head has Live's Show/Hide Plug-in Window left by its fold arrow (Leo 2026-12-07); the cards run from the
-# Detail bar to the info bar; a gap between cards is the "+" column, with no room either side.
-expect:dy@Track..Plug-in Window FabFilter Pro-Q 4=29.0
-expect:dy@Plug-in Window FabFilter Pro-Q 4..Audio: output=268.5
+# Bitwig's side strip (Leo 2026-12-07, "maybe plugins like this?"): every card's strip has Live's Show/Hide Plug-in
+# Window under its switch and fold arrow; the cards run from the Detail bar to the info bar; a gap between cards is the
+# "+" column, the "+" in its middle and the meter on its foot.
+expect:dy@Track..Plug-in Window FabFilter Pro-Q 4=71.0
+expect:dy@Plug-in Window FabFilter Pro-Q 4..Audio: output=226.5
 expect:w@Insert Plug-in before CLA-2A Compressor / Limiter Stereo=16.0
 # The "+" before a card opens the picker for that place.
 click:@Insert Plug-in before CLA-2A Compressor / Limiter Stereo

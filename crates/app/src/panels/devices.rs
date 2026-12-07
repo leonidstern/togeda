@@ -206,7 +206,7 @@ fn matching<'a>(all: &'a [PluginDesc], q: &str, midi: bool) -> Vec<&'a PluginDes
 /// The picker: a new plug-in at the end, one at a place in the chain (a gap's "+", Track View pick 15), or another
 /// in a plug-in's place.
 #[derive(Clone, Debug, PartialEq)]
-pub(super) enum Pick { Add, Insert(usize), Swap(String) }
+pub(super) enum Pick { Add, Insert(usize, Option<String>), Swap(String) }
 
 /// A card's title bar being dragged: which track and unit.
 #[derive(Clone, Debug)]
@@ -698,8 +698,10 @@ impl DevicePanel {
     /// Adds a plug-in to the selected track's chain (the picker, or Plug-ins in the browser). False with a reason when
     /// it can't go there.
     pub fn add(&mut self, p: &PluginDesc, cx: &mut Context<Self>) -> Result<(), String> { self.add_at(p, None, cx) }
+    pub fn add_at(&mut self, p: &PluginDesc, index: Option<usize>, cx: &mut Context<Self>) -> Result<(), String> { self.add_in(p, index, None, cx) }
     /// Adds at `index` of the chain (a drop), else at the end; an instrument always goes first.
-    pub fn add_at(&mut self, p: &PluginDesc, index: Option<usize>, cx: &mut Context<Self>) -> Result<(), String> {
+    /// Adds `p` at `index` of the chain, inside `rack` when a rack's own "+" asked.
+    pub fn add_in(&mut self, p: &PluginDesc, index: Option<usize>, rack: Option<String>, cx: &mut Context<Self>) -> Result<(), String> {
         let t = self.track(cx).ok_or("Select a track first.")?;
         let inst = is_instrument(p);
         if inst && !t.midi { return Err(format!("{} is an instrument: put it on a MIDI track.", p.name)); }
@@ -712,7 +714,8 @@ impl DevicePanel {
         let k = key.clone();
         self.write(&format!("Add {}", p.name), cx, |e, t| {
             e.add_fx(t, &s, index.is_none() || inst);
-            if let Some(i) = index.filter(|_| !inst) { e.place_fx(t, &k, i, true); }
+            if let Some(i) = index.filter(|_| !inst) { e.place_fx(t, &k, i, rack.is_none()); }
+            if let Some(r) = rack.as_deref().filter(|_| !inst) { e.set_fx_rack(t, &k, Some(r), true); }
             // A device from My Devices goes in with its file: the project keeps it (issue #631, DEV-7).
             if let Some((state, params, midi)) = &dev {
                 set_device(e, t, &k, state, params);
@@ -743,7 +746,7 @@ impl DevicePanel {
                 });
                 self.sel = vec![key];
             }
-            Some(Pick::Insert(i)) => { if let Err(why) = self.add_at(p, Some(i), cx) { self.doc.update(cx, |d, _| d.last_step = Some(why)); } }
+            Some(Pick::Insert(i, r)) => { if let Err(why) = self.add_in(p, Some(i), r, cx) { self.doc.update(cx, |d, _| d.last_step = Some(why)); } }
             _ => { if let Err(why) = self.add(p, cx) { self.doc.update(cx, |d, _| d.last_step = Some(why)); } }
         }
         cx.notify();
@@ -1278,19 +1281,26 @@ impl DevicePanel {
             .child(self.view_toggles(t, id, cx))
             .child(self.preset_line(t, id, more, cx));
         let _ = c5;
-        let mut body = div().flex().flex_1().min_h_0().gap(px(theme::LINE_W)).when(!*on, |d| d.opacity(theme::O_DIM));
+        let mut body = div().flex().flex_1().min_h_0().when(!*on, |d| d.opacity(theme::O_DIM));
         if rack.as_ref().is_some_and(|r| r.show_macros) { body = body.child(self.macros_block(t, id, cx)); }
         if rack.as_ref().is_none_or(|r| r.show_devices) {
             let mut inner: Vec<&FxSlot> = t.fx.iter().filter(|x| x.rack.as_deref() == Some(id.as_str())).collect();
             inner.sort_by(|a, b| a.pos.partial_cmp(&b.pos).unwrap_or(std::cmp::Ordering::Equal));
             let inner: Vec<FxSlot> = inner.into_iter().cloned().collect();
-            // The rack's devices have their meters between them too, inside the rack.
+            // The rack's devices have their own chain inside (Bitwig's nested chains, Leo 2026-12-07): a "+" in each
+            // gap that adds into the rack, the meters on the gaps' feet.
             let mut out_after: Option<String> = None;
+            let mut end = first_index(t, &unit).unwrap_or(t.fx.len());
             for s in &inner {
-                if let Some(m) = self.meter_before(t, Some(s), &mut out_after, cx) { body = body.child(m); }
+                let m = self.meter_before(t, Some(s), &mut out_after, cx);
+                let at = first_index(t, &s.key).unwrap_or(end);
+                let n = shown_name(s);
+                body = body.child(self.gap_in(at, Some(id), Some(&n), m, cx));
                 body = body.child(self.slot_unit(t, s, window, cx));
+                end = at + 1;
             }
-            if let Some(m) = self.meter_flush(t, &mut out_after, cx) { body = body.child(m); }
+            let m = self.meter_flush(t, &mut out_after, cx);
+            body = body.child(self.gap_in(end, Some(id), None, m, cx));
         }
         let el = ring(div()).flex().flex_col().flex_none().h_full()
             .child(title)
@@ -1863,7 +1873,7 @@ mod tests {
         assert_eq!(text(cx).as_deref(), Some("a"), "typing goes in as it opens");
         // Elsewhere on the card first (the card takes the keyboard), then one click in the field: typing goes in.
         let b = cx.debug_bounds("look-ask-field").expect("the field is drawn");
-        cx.simulate_click(gpui::point(b.origin.x + gpui::px(4.), b.origin.y - gpui::px(30.)), gpui::Modifiers::default());
+        cx.simulate_click(gpui::point(b.origin.x + gpui::px(4.), b.origin.y + b.size.height + gpui::px(30.)), gpui::Modifiers::default());
         let foc = |cx: &mut gpui::VisualTestContext| cx.update(|w, cx| { let f = panel.read(cx).looks.ask.as_ref().unwrap().field.clone(); gpui::Focusable::focus_handle(f.read(cx), cx).is_focused(w) });
         assert!(!foc(cx), "the card took the keyboard");
         cx.simulate_click(b.origin + gpui::point(gpui::px(12.), gpui::px(8.)), gpui::Modifiers::default());
