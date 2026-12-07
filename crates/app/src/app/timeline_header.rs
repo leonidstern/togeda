@@ -146,7 +146,7 @@ impl Timeline {
             let me = cx.entity().downgrade();
             let held_doc = self.doc.as_ref().map(|d| d.downgrade());
             let el = match act {
-                Act::Select(id) => access::on_click(el, move |_, cx| { me.update(cx, |t, cx| if let Some(d) = t.doc.clone() { d.update(cx, |d, cx| d.select_track(Some(id.clone()), cx)) }).ok(); }),
+                Act::Select(id) => access::on_click(el, move |_, cx| { me.update(cx, |t, cx| if let Some(d) = t.doc.clone() { t.head_picked = true; d.update(cx, |d, cx| d.select_track(Some(id.clone()), cx)) }).ok(); }),
                 Act::Mute(id) => access::on_click(el, move |_, cx| { me.update(cx, |t, cx| { t.mute_track(&id, false, cx); cx.notify(); }).ok(); }),
                 Act::Solo(id) => access::on_click(el, move |_, cx| { me.update(cx, |t, cx| { t.solo_track(&id, false, false, cx); cx.notify(); }).ok(); }),
                 Act::Arm(id) => access::on_click(el, move |_, cx| { me.update(cx, |t, cx| { t.arm_track(&id, cx); cx.notify(); }).ok(); }),

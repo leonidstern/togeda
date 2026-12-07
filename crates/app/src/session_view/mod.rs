@@ -1093,7 +1093,7 @@ impl SessionView {
         let delete = |label: String, ids: Vec<String>, step: &'static str| {
             let d = doc.clone();
             MenuItem::new(label, move |_: &mut Window, cx: &mut gpui::App| {
-                d.update(cx, |d, cx| { d.write(step, cx, |e| for x in &ids { e.delete_track(x) }); d.select_track(None, cx); });
+                d.update(cx, |d, cx| { d.write(step, cx, |e| for x in &ids { e.delete_track(x); }); d.select_track(None, cx); });
             }).disabled(!editable)
         };
         if ret {

@@ -218,6 +218,9 @@ follow, add one line here in the same PR.
   and Pro Tools sets (Pro Tools keeps Cmd+Option+T too; Logic keeps Cmd+Option+A); in Live's set Cmd+Option+T is New
   Return Track, Cmd+Option+L the Detail View, Cmd+Option+B the browser (View › Show or Hide Browser), Cmd+U Quantize
   Audio…, and Cmd+Shift+T New MIDI Track ("do new midi as live"), so Reopen Closed Tab is Cmd+Option+Shift+T there.
+- Delete on a track (Leo 2026-12-07, "delete track just delete key", "make one track always there"): a track picked by
+  its header (and nothing since: clips, time, points go first) is deleted by Delete, in every key set; a project always
+  keeps one track, as in Live (`Song::leaves_a_track`; `delete_track` refuses the last for the app, CLI and agents).
 - The native app's key set picker lists Live first and Live is the default until a person picks (Leo 2026-12-02,
   "live first, default"); the commands' key tables stay Pro Tools, Live, Logic.
 - Pro Tools key set clashes go the Pro Tools way (Leo 2026-10-29): Option+R

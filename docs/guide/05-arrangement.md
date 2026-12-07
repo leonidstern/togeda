@@ -651,8 +651,10 @@ track. A MIDI track's header says **MIDI**.
   ![An inactive Drums track](images/inactive-track.png)
 - While renaming a track, **Tab** saves the name and opens the next track's,
   **Shift+Tab** the one before.
-- A new track goes right after the selected one. **Cmd+Delete**, or **Delete Track** in
-  the header's right-click menu, deletes the selected tracks, in one undo step.
+- A new track goes right after the selected one. Click a track's header and press **Delete**
+  (or **Cmd+Delete**, or **Delete Track** in the header's right-click menu) to delete the
+  selected tracks, in one undo step. With clips selected, Delete takes the clips first.
+  A project always keeps one track, as in Live, so the last one stays.
 - **Cmd+Option+F** (**Find Track…**) finds a track by name and scrolls to it.
 - **Hide Track** in the header's menu hides it for you only. Other people
   still see it. **N Hidden · Show All** above the headers shows them all

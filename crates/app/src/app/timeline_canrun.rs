@@ -70,6 +70,8 @@ impl Timeline {
             take_sel: self.lane_sel.is_some(),
             other_sel: (self.tempo_sel.is_some() && self.tempo_area(cx).is_some()) || self.lanes.read(cx).any_sel(),
             clipboard: !self.clipboard.is_empty() || finder(),
+            track_picked: self.head_picked && track.is_some(),
+            last_track: !selected.is_empty() && !song.leaves_a_track(&selected.iter().map(String::as_str).collect::<Vec<_>>()),
             track,
             tracks_selected: selected.len(),
             groupable: selected.iter().filter(|x| song.tracks.iter().any(|t| &t.id == *x && !t.vca)).count(),

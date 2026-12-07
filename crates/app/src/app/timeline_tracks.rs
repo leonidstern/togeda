@@ -112,10 +112,11 @@ impl Timeline {
     /// and a drag moves it. True when it was one.
     /// A press on a header's body: Cmd adds or removes one track, Shift selects every track from the last one picked
     /// to this one (Pro Tools, Logic, Live and the web app), a plain press picks it and may start a reorder drag.
-    pub(super) fn header_body_down(&mut self, y: f32, add: bool, range: bool, cx: &mut Context<Self>) -> bool {
+    pub(in crate::app) fn header_body_down(&mut self, y: f32, add: bool, range: bool, cx: &mut Context<Self>) -> bool {
         let Some(doc) = self.doc.clone() else { return false };
         let Some(row) = self.track_row(y) else { return false };
         let id = self.data.project.tracks[row].id.clone();
+        self.head_picked = true; // Delete takes the track now (Live)
         if range {
             let sel = doc.read(cx).selected_tracks();
             let ids = self.ids();

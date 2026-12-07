@@ -146,7 +146,7 @@ Duplicate in every set where the DAW's own key can't be used.
 | Delete and Close Gap (only on the selected tracks) | Shift+Delete |
 | Insert Silence (whole project) | Cmd+Shift+E or Cmd+I |
 | Render with Plug-in… | Option+Shift+P |
-| Delete (clips, automation points, a selection on a take lane, or selected plug-ins) | Delete or Cmd+B |
+| Delete (clips, automation points, a selection on a take lane, or selected plug-ins; with none of those, the tracks picked by their headers) | Delete or Cmd+B |
 | Select All Clips | Cmd+A |
 | Deselect | Esc |
 | Restore Last Selection (again: further back) | Cmd+Option+Z |
@@ -177,7 +177,7 @@ Duplicate in every set where the DAW's own key can't be used.
 | Import Audio… (files from the Finder on new tracks at the insert line) | Cmd+Shift+I, every key set |
 | Import Tracks… (from another project, Pro Tools' Import Session Data) | Option+Shift+I (Windows: Alt+Shift+I), every key set |
 | New Return Track | Cmd+Option+R |
-| Delete Selected Tracks | Cmd+Delete |
+| Delete Selected Tracks (a project always keeps one track) | Cmd+Delete |
 | Find Track… (scroll to it by name) | Cmd+Option+F |
 | Move Selected Tracks Up / Down | Cmd+Option+↑ / Cmd+Option+↓ |
 | Solo Safe (soloing others never mutes it) | Cmd-click **S** |
