@@ -105,8 +105,13 @@ fn before_hears_the_project_without_the_agents_run_and_leaves_the_doc_alone() {
     assert_eq!(doc.edit.timeline().clip_count(), n - 2, "the person's own project is unchanged");
 }
 
+/// The runs going are one list for the whole process (agents::running, stop_all): tests that start runs take turns, else
+/// one test's Quit would stop the other's run.
+static RUNS: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
 #[test]
 fn a_run_is_waited_for_stopped_and_timed_out() {
+    let _turn = RUNS.lock().unwrap_or_else(|e| e.into_inner());
     use std::sync::atomic::{AtomicBool, Ordering};
     use std::time::Duration;
     let sh = |c: &str| { let mut x = std::process::Command::new("/bin/sh"); x.args(["-c", c]); x };
@@ -130,6 +135,7 @@ fn running(pid: i32) -> bool {
 
 #[test]
 fn quit_ends_a_run_and_everything_it_started() {
+    let _turn = RUNS.lock().unwrap_or_else(|e| e.into_inner());
     use std::sync::atomic::AtomicBool;
     use std::time::{Duration, Instant};
     let tmp = tempfile::tempdir().unwrap();
