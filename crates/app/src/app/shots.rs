@@ -663,12 +663,14 @@ impl Shooter {
         // edge, overlapping or too small to hit (crate::targets::problems); "" when nothing does.
         if !looks { g.extend(self.frame.iter().cloned()); return Ok(g); }
         let all = self.targets()?;
-        let (looks_parts, w, h) = self.cx.update_window(self.win, |_, window, _| {
+        let (looks_parts, glyphs, w, h) = self.cx.update_window(self.win, |_, window, _| {
             let v = window.viewport_size();
-            (super::trace_hooks::problems(window), f32::from(v.width), f32::from(v.height))
+            (super::trace_hooks::problems(window), glyph_boxes(window.rendered_scene(), window.scale_factor()), f32::from(v.width), f32::from(v.height))
         })?;
         let mut looks = looks_parts;
         looks.extend(crate::targets::problems(&all, w, h));
+        // Words clipped at a box's edge instead of ending in "…" (the truncation rules, design-system.md rule 7).
+        looks.extend(crate::targets::cut_words(&glyphs.0, &glyphs.1, &crate::targets::scroll_areas(), &all, w));
         g.push(("looks", looks.join("; ")));
         g.extend(self.frame.iter().cloned());
         Ok(g)
@@ -1714,6 +1716,20 @@ mod tests {
 
 /// A beat in a bar for a step's name: "3", "2.5", "1.25".
 fn fmt_beat(b: f64) -> String { let s = format!("{b:.2}"); s.trim_end_matches('0').trim_end_matches('.').to_string() }
+
+/// The letters (and line icons) a frame drew and its solid fills, in window points, for `targets::cut_words`.
+/// Letters that can't be seen (a faded-out part, color with no alpha) aren't cut words.
+fn glyph_boxes(sc: &gpui::Scene, scale: f32) -> (Vec<crate::targets::Glyph>, Vec<crate::targets::Fill>) {
+    let b4 = |b: &gpui::Bounds<gpui::ScaledPixels>| (b.origin.x.0 / scale, b.origin.y.0 / scale, b.size.width.0 / scale, b.size.height.0 / scale);
+    let glyphs = sc.monochrome_sprites.iter().map(|g| (g.bounds, g.content_mask.bounds, g.order, g.color.a))
+        .chain(sc.subpixel_sprites.iter().map(|g| (g.bounds, g.content_mask.bounds, g.order, g.color.a)))
+        .filter(|g| g.3 > 0.05).map(|g| crate::targets::Glyph { b: b4(&g.0), mask: b4(&g.1), order: g.2 }).collect();
+    let fills = sc.quads.iter().filter(|q| q.background.as_solid().is_some_and(|c| c.a > 0.95)).filter_map(|q| {
+        let v = q.bounds.intersect(&q.content_mask.bounds);
+        (v.size.width.0 > 0.0 && v.size.height.0 > 0.0).then(|| crate::targets::Fill { shown: b4(&v), whole: b4(&q.bounds), order: q.order })
+    }).collect();
+    (glyphs, fills)
+}
 
 /// What each `TILE` of a frame shows: a hash of the quads, glyphs, images and underlines drawn there (by the visible
 /// part's center), their places and colors; the draw order left out (it moves when anything before it changes).

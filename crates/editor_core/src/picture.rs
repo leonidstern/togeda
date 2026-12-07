@@ -491,7 +491,12 @@ pub fn draw(pic: &Picture, sel: usize, w: f32, h: f32) -> Vec<Mark> {
     let mut m: Vec<Mark> = vec![];
     let line = |m: &mut Vec<Mark>, pts: Vec<(f32, f32)>, wd: f32, ink: Ink| m.push(Mark::Line { pts, w: wd, ink, alpha: 1.0, dash: false });
     let vline = |m: &mut Vec<Mark>, x: f32| { let x = x.round() + 0.5; m.push(Mark::Line { pts: vec![(x, 0.0), (x, h)], w: 1.0, ink: Ink::Grid, alpha: 1.0, dash: false }) };
-    let label = |m: &mut Vec<Mark>, s: &str, x: f32| m.push(Mark::Text { x: x + 3.0, y: h - 3.0, s: s.into(), size: 10.0, ink: Ink::Text, right: false });
+    // A grid line's frequency right of it, or left of it where it would run past the box's edge (the truncation
+    // rules: "10k" read "10" on a narrow card). 6 pt a letter at 10 pt is a little over Inter's digits.
+    let label = |m: &mut Vec<Mark>, s: &str, x: f32| {
+        let right = x + 3.0 + s.chars().count() as f32 * 6.0 > w;
+        m.push(Mark::Text { x: if right { x - 3.0 } else { x + 3.0 }, y: h - 3.0, s: s.into(), size: 10.0, ink: Ink::Text, right })
+    };
     // Readouts sit in the top-left corner, always (Leo 2026-12-04, pin "value position should be fixed").
     let corner = |m: &mut Vec<Mark>, s: String| m.push(Mark::Text { x: 4.0, y: 11.0, s, size: 10.0, ink: Ink::Dot, right: false });
     let words = |m: &mut Vec<Mark>, s: String, x: f32, y: f32, size: f32, ink: Ink| m.push(Mark::Text { x, y, s, size, ink, right: false });

@@ -302,6 +302,43 @@ fn hostile(root: &std::path::Path) -> anyhow::Result<std::path::PathBuf> {
         }
     });
     ed.commit();
+    // A big synth whose choices are long (the truncation rules, Leo 2026-12-07: a Bank preset on a card knob read
+    // "…om The Next Ro…"): its saved parameter list, as the plug-in reported it, so Track View shows the knobs with no
+    // Togeda app running.
+    if let Some(t) = ed.song().tracks.iter().find(|t| t.name.starts_with("Synth Lead MIDI")).map(|t| t.id.clone()) {
+        let synth = NewFx { key: "synth".into(), plugin: "AU:Hostile Audio:Very Long Synth".into(), name: "Very Long Synth Name With a Multi Setup".into(), vendor: "Hostile Audio".into(), format: "AU".into(), inst: true };
+        ed.tx("Add Plug-in", |e| { e.add_fx(&t, &synth, false); });
+        let p = |id: &str, name: &str, unit: &str, text: &str, steps: i64, v: f64| project::edit::FxParam { id: id.into(), name: name.into(), unit: unit.into(), text: text.into(), steps, v };
+        let params = [
+            // Choices a plug-in reports as plain knobs with words (a Bank turned like any knob), so the card draws
+            // knob cells; Voice Mode stays a list.
+            p("bank", "Bank", "", "Sounds From The Next Room", 0, 0.3),
+            p("patch", "Patch", "", "Warm Analog Pad With a Slow Filter Sweep", 0, 0.6),
+            p("cutoff", "Filter Cutoff Frequency", "Hz", "12500.0", 0, 0.8),
+            p("level", "Output Level", "dB", "-12.5", 0, 0.7),
+            p("mode", "Voice Mode", "", "Polyphonic Legato Glide", 0, 0.5),
+            p("attack", "Amp Envelope Attack Time", "ms", "1250", 0, 0.4),
+            p("mix", "Reverb Mix", "%", "35", 0, 0.35),
+            p("file", "Sample", "", "Felt Piano Close Mic Layer 3 Velocity 127.wav", 0, 0.1),
+        ];
+        ed.set_fx_state(&t, "synth", "AU:Hostile Audio:Very Long Synth", "", &params);
+        ed.commit();
+    }
+    // A plug-in of five knobs (the card's big knobs, as in Leo's screenshot), one turning through presets by name.
+    if let Some(t) = ed.song().tracks.iter().find(|t| t.name == "Choir").map(|t| t.id.clone()) {
+        let plug = NewFx { key: "texture".into(), plugin: "AU:Hostile Audio:Texture Box".into(), name: "Texture Box".into(), vendor: "Hostile Audio".into(), format: "AU".into(), inst: false };
+        ed.tx("Add Plug-in", |e| { e.add_fx(&t, &plug, false); });
+        let p = |id: &str, name: &str, unit: &str, text: &str, v: f64| project::edit::FxParam { id: id.into(), name: name.into(), unit: unit.into(), text: text.into(), steps: 0, v };
+        let params = [
+            p("bank", "Bank", "", "Sounds From The Next Room", 0.3),
+            p("texture", "Texture Amount", "%", "100", 0.9),
+            p("level", "Output Level", "dB", "-12.5", 0.7),
+            p("freq", "Frequency", "Hz", "12500.0", 0.8),
+            p("file", "Source", "", "Felt Piano Close Mic Layer 3 Velocity 127.wav", 0.1),
+        ];
+        ed.set_fx_state(&t, "texture", "AU:Hostile Audio:Texture Box", "", &params);
+        ed.commit();
+    }
     // A tempo ramp from 20 up to 999 BPM over bars 9 to 17, and a 7/8 bar.
     ed.set_tempo(20.0, 0.0);
     let _ = ed.edit_tempo(&[TempoPut { id: None, tick: Some(8.0 * 4.0 * 960.0), bpm: Some(20.0), ramp: Some(true) }, TempoPut { id: None, tick: Some(16.0 * 4.0 * 960.0), bpm: Some(999.0), ramp: Some(false) }], &[]);

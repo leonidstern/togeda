@@ -298,6 +298,9 @@ follow, add one line here in the same PR.
   Names never reflow a layout (Leo 2026-12-03, "do not change panel bc of text cut text, look how live and others
   solve it"): a track or plug-in name in a header, a name in a button (Ask Claude about …) or a box's words stay on one line
   ending in "…" as in Live, Bitwig and Logic; the info bar names the track whole (design-system.md rule 7).
+  Truncation rules everywhere (Leo 2026-12-07, a card knob's "…om The Next Ro…"): names end in "…", files lose their
+  middle, numbers keep their digits (unit, then decimals go first), nothing is cut at a box's edge; `looks` in `shots`
+  fails on cut words (design-system.md rule 7, `glyph::Fit`).
 - **No native browser controls**: no `<select>`, visible checkbox/radio
   inputs, `<progress>`, resizable `<textarea>` or browser right-click menu.
   Use the kit in `web/src/ui/kit.tsx` (Select, Checkbox, Radio, Push, Tool,

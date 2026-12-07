@@ -397,7 +397,7 @@ impl DevicePanel {
                         })
                         .cursor(gpui::CursorStyle::ResizeUpDown) // drag up or down
                         .child(canvas(|_, _, _| (), move |b, _, window, _| knob::paint(window, b, v, 0.0, false)).size(px(KNOB))))
-                    .child(div().flex_1().min_w_0().text_size(px(theme::T_XS)).line_height(px(crate::kit::theme::TS_LABEL.lead)).text_color(theme::c(theme::FG)).line_clamp(2).child(text)))
+                    .child(div().flex_1().min_w_0().text_size(px(theme::T_XS)).line_height(px(crate::kit::theme::TS_LABEL.lead)).text_color(theme::c(theme::FG)).line_clamp(2).text_ellipsis().child(text)))
         }).collect::<Vec<_>>();
         let (this3, r3) = (this.clone(), rid.clone());
         div().id(SharedString::from(format!("fx-macros-{rid}"))).flex().flex_none().h_full().gap(theme::sp(2.)).p(theme::sp(1.5)).bg(theme::c(theme::FILL_2))

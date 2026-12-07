@@ -123,23 +123,16 @@ fn arrangement_mark(window: &mut Window, r: R, lit: bool, ox: f32, oy: f32) {
 
 fn rb(r: R, ox: f32, oy: f32) -> Bounds<Pixels> { Bounds::new(point(px(r.x + ox), px(r.y + oy)), size(px(r.w), px(r.h))) }
 use crate::kit::toggle::tri;
-/// Text cut to fit `w` (whole characters; the full name is in the head and the info line).
+/// A name cut to fit `w`, ending in "…" (the truncation rules; the full name is in the head and the info line).
 fn fit<'a>(window: &mut Window, s: &'a str, sz: f32, w: f32) -> std::borrow::Cow<'a, str> {
     if toggle::text_w(window, s, sz) <= w { return s.into(); }
-    // The longest whole-character start that fits, found by halving (a name measured once a step, not once a letter).
-    let ends: Vec<usize> = s.char_indices().map(|(i, _)| i).skip(1).collect();
-    let (mut lo, mut hi) = (0usize, ends.len());
-    while lo < hi {
-        let mid = (lo + hi).div_ceil(2);
-        if toggle::text_w(window, &s[..ends[mid - 1]], sz) <= w { lo = mid; } else { hi = mid - 1; }
-    }
-    if lo == 0 { "".into() } else { s[..ends[lo - 1]].to_string().into() }
+    crate::kit::glyph::ellipsize(s, w.max(0.0), |t| toggle::text_w(window, t, sz)).into()
 }
-/// Full text (Leo: no cut names): words onto at most `max` lines of width `w`, breaking between words; a single word
-/// wider than a line breaks inside it. Only text past the last line is lost, which needs a name of 40+ letters.
+/// Full text where it fits: words onto at most `max` lines of width `w`, breaking between words; a single word
+/// wider than a line breaks inside it. Text past the last line ends it in "…" (the truncation rules).
 pub fn wrap(window: &mut Window, s: &str, sz: f32, w: f32, max: usize) -> Vec<String> {
     let mut lines = crate::kit::glyph::wrap(s, w, max, true, |t| toggle::text_w(window, t, sz));
-    if let Some(last) = lines.last_mut() { *last = fit(window, last, sz, w).into_owned(); }
+    if let Some(last) = lines.last_mut() { *last = crate::kit::glyph::ellipsize(last, w.max(0.0), |t| toggle::text_w(window, t, sz)); }
     lines
 }
 /// Line height for text of size `sz`.
