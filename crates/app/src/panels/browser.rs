@@ -357,6 +357,8 @@ pub enum BrowserEvent {
     Combine(Vec<std::path::PathBuf>),
     /// Section `key` dropped above (`after` false) or below section `onto` in the Sections list; `copy`: Option held.
     MoveSection { key: String, onto: String, after: bool, copy: bool },
+    /// The placing strip's Cancel, or Esc in an empty search: the "+" or Swap… stops waiting for a plug-in.
+    CancelPick,
 }
 
 impl gpui::EventEmitter<BrowserEvent> for BrowserPanel {}
@@ -408,6 +410,11 @@ pub struct BrowserPanel {
     list_keys: Vec<String>,
     /// Each row's words that set its height (title, sub, right), so a row whose words change is measured again.
     list_words: Vec<u64>,
+    /// A "+" or Swap… waits for a plug-in (Leo 2026-12-07, "like in bitwig, from browser panel not dropdown"): where
+    /// it goes, in the strip at the top ("Insert on Bass before Pro-Q 3"); a double-click or Return puts it there.
+    placing: Option<String>,
+    /// The search takes the keyboard when the panel next draws (a pick just started).
+    focus_search: bool,
     _subs: Vec<Subscription>,
 }
 
@@ -420,9 +427,16 @@ impl BrowserPanel {
             cx.subscribe(&search, |this: &mut Self, _, ev: &FieldEvent, cx| {
                 match ev {
                     FieldEvent::Changed(q) => this.query = q.clone(),
+                    // Esc: a search goes first, then a waiting pick.
+                    FieldEvent::Cancel if this.query.is_empty() && this.placing.is_some() => cx.emit(BrowserEvent::CancelPick),
                     FieldEvent::Cancel => {
                         this.query.clear();
                         this.search.update(cx, |f, cx| f.set_text("", cx));
+                    }
+                    // Return while a pick waits: the first plug-in (or sound, or preset) in the list goes there.
+                    FieldEvent::Submit(_) if this.placing.is_some() => {
+                        let first = this.rows(cx).into_iter().find(|r| matches!(r.what, What::Plugin(_) | What::Sound { .. } | What::Preset(_)));
+                        if let Some(it) = first { this.activate(&it, cx); }
                     }
                     FieldEvent::Submit(_) => {}
                 }
@@ -432,7 +446,33 @@ impl BrowserPanel {
         BrowserPanel { doc, lib, search, query: String::new(), section: Section::Plugins, selected: None, coll: None, colls: editor_core::collections::Collections::load(), picked: vec![], renaming: None, menu: None, sec_over: None,
             live: None, playing: None, preview_on: editor_core::browse::preview_on(), peaks: vec![], seeking: false, signed_in: false, filters: Filters::default(), inside: None,
             lib_lists: Default::default(), files: Default::default(), vendor: Default::default(), builtins: Default::default(), flipped: Default::default(),
-            list: gpui::ListState::new(0, gpui::ListAlignment::Top, theme::sp(50.)), list_keys: vec![], list_words: vec![], _subs: subs }
+            list: gpui::ListState::new(0, gpui::ListAlignment::Top, theme::sp(50.)), list_keys: vec![], list_words: vec![], placing: None, focus_search: false, _subs: subs }
+    }
+    /// A "+" or Swap… waits for a plug-in (`words` say where it goes), or stopped waiting (None). Starting shows the
+    /// plug-ins with an empty search that takes the keyboard; the filters and collections stay as the person left them.
+    pub fn set_placing(&mut self, words: Option<String>, cx: &mut Context<Self>) {
+        if words == self.placing { return; }
+        let start = self.placing.is_none() && words.is_some();
+        self.placing = words;
+        if start {
+            if self.coll.is_none() && self.section != Section::Plugins { self.set_section(Section::Plugins, cx); }
+            self.inside = None;
+            self.query.clear();
+            self.search.update(cx, |f, cx| f.set_text("", cx));
+            self.focus_search = true;
+        }
+        cx.notify();
+    }
+    pub fn placing(&self) -> Option<&str> { self.placing.as_deref() }
+    /// The strip at the top while a pick waits: where it goes and Cancel (Bitwig's insert header in its browser).
+    fn placing_strip(&self, cx: &mut Context<Self>) -> Option<gpui::AnyElement> {
+        let words = self.placing.clone()?;
+        Some(div().id("placing").role(gpui::Role::Status).aria_label(SharedString::from(words.clone()))
+            .flex().flex_none().items_center().gap(theme::sp(2.)).mx(theme::sp(2.)).mt(theme::sp(2.)).pl(theme::sp(2.)).pr(theme::sp(1.)).min_h(px(theme::H_CTL))
+            .rounded(px(theme::R2)).bg(theme::c(theme::ACCENT_WASH))
+            .child(div().flex_1().min_w_0().whitespace_nowrap().overflow_hidden().text_ellipsis().text_color(theme::c(theme::FG)).child(words))
+            .child(Push::new("placing-cancel", "Cancel").small().on_click(cx.listener(|_, _, _, cx| cx.emit(BrowserEvent::CancelPick))))
+            .into_any_element())
     }
     /// The app link, for previews and My Library.
     pub fn with_live(mut self, live: super::audio::LiveOf) -> Self { self.live = Some(live); self }
@@ -1224,6 +1264,11 @@ impl BrowserPanel {
 
 impl Render for BrowserPanel {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if std::mem::take(&mut self.focus_search) {
+            let h = gpui::Focusable::focus_handle(self.search.read(cx), cx);
+            window.focus(&h, cx);
+        }
+        let strip = self.placing_strip(cx);
         let searching = !self.query.trim().is_empty();
         let rows = self.rows(cx);
         let song_counts: Vec<(Section, usize, String)> = {
@@ -1375,6 +1420,7 @@ impl Render for BrowserPanel {
             // "much smaller text size pls": 10 pt).
             .text_size(px(theme::T_MICRO))
             .children(menu)
+            .children(strip)
             .child(sources)
             .child(div().flex().items_center().px(theme::sp(2.)).py(theme::sp(1.5)).flex_none().child(self.search.clone()))
             // Lighter panels P-e (Leo 2026-12-03): debossed, not black.

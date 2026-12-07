@@ -91,6 +91,8 @@ pub struct Doc {
     pub picture_picked: bool,
     /// The plug-in picked in the Device View (track, slot key): the one a controller's knobs show.
     pub device_pick: Option<(String, String)>,
+    /// Where a plug-in picked in the browser goes while a "+" or Swap… waits (the track header marks it).
+    pub plugin_place: Option<super::devices::Placing>,
     /// The clips this person selected on the timeline: one selection for the timeline and every panel.
     pub selected_clips: crate::edit::Selection,
     /// The Session View clip this person selected (Live: in Session View the Detail View shows it): a MIDI slot clip
@@ -239,7 +241,7 @@ impl Doc {
         if !editor_core::track_layout::hidden_of(edit.project_id(), &edit.path).is_empty() {
             editor_core::track_layout::keep_hidden(edit.project_id(), &edit.path, &hidden);
         }
-        Doc { edit, song, reads, review_data: vec![], pick_spot: false, carry: None, user, selected_track: None, picture_picked: false, device_pick: None, selected_clips: Default::default(), slot_clip: None, track_sel: vec![], hidden, remote_edits: 0, reverted_edits: BTreeSet::new(), hear_before: None, preview: None, proc_preview: None, last_step: None, range: None, insert: None, draft: None, agent: Default::default(), online: Default::default(), read_only: false, narrow: None, chats: Default::default(), threads: Default::default(), unread: Default::default() }
+        Doc { edit, song, reads, review_data: vec![], pick_spot: false, carry: None, user, selected_track: None, picture_picked: false, device_pick: None, plugin_place: None, selected_clips: Default::default(), slot_clip: None, track_sel: vec![], hidden, remote_edits: 0, reverted_edits: BTreeSet::new(), hear_before: None, preview: None, proc_preview: None, last_step: None, range: None, insert: None, draft: None, agent: Default::default(), online: Default::default(), read_only: false, narrow: None, chats: Default::default(), threads: Default::default(), unread: Default::default() }
     }
     /// Opens a project folder or a .togeda.
     pub fn open(path: &Path, user: &str) -> anyhow::Result<Doc> {

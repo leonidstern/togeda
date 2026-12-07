@@ -17,10 +17,15 @@ targets:Plug-in Window FabFilter
 expect:dy@Track..Plug-in Window FabFilter Pro-Q 4=71.0
 expect:dy@Plug-in Window FabFilter Pro-Q 4..Audio: output=226.5
 expect:w@Insert Plug-in before CLA-2A Compressor / Limiter Stereo=16.0
-# The "+" before a card opens the picker for that place.
+# The "+" before a card shows the browser's plug-ins for that place, as Bitwig's browser does (Leo 2026-12-07): its
+# strip says where a pick goes; Esc in its search stops waiting.
 click:@Insert Plug-in before CLA-2A Compressor / Limiter Stereo
 expect:fx_pick=insert 1
+expect:browser=yes
+expect:placing=Insert on Vocals before CLA-2A Compressor / Limiter Stereo
 key:escape
+expect:fx_pick=
+expect:placing=
 # Views from the bar, no view column down the chain.
 click:@Mix
 expect:fx_view=mix

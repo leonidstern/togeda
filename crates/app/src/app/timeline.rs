@@ -1507,7 +1507,16 @@ impl Timeline {
         ov.auto_show = self.lanes.read(cx).show;
         if let Some(d) = &self.doc { ov.chats = d.read(cx).chat_counts(); }
         ov.map = self.midimap.map.on.then(|| self.midimap.marks.clone()); // MIDI Map Mode's tints on the headers
-        ov.ins_drop = self.ins_over.as_ref().map(|o| (o.key.clone(), o.place));
+        // A drag shows where it drops; else a "+" or Swap… waiting for the browser shows where its pick goes.
+        let place = self.doc.as_ref().and_then(|d| d.read(cx).plugin_place.clone());
+        ov.ins_drop = self.ins_over.as_ref().map(|o| (o.key.clone(), o.place)).or_else(|| match &place {
+            Some(crate::panels::devices::Placing { track, at: crate::panels::devices::PlaceMark::Before(i), .. }) => Some((track.clone(), *i)),
+            _ => None,
+        });
+        ov.ins_swap = match place {
+            Some(crate::panels::devices::Placing { track, at: crate::panels::devices::PlaceMark::Replace(u), .. }) => Some((track, u)),
+            _ => None,
+        };
         ov.box_picked = self.box_picked.clone();
         ov.checks = { let m = self.mix.read(cx); (m.mono, m.bypass) };
         ov.cue_mode = self.mix.read(cx).cue_mode;

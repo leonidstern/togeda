@@ -344,9 +344,12 @@ hit tests (`edit::hit`, `Geo::range`), the launcher's strips, scrolling and pins
 default `track_h`. A click selects the track (the device chain follows it), the square turns a plug-in on or off
 (`set_fx_bypass`, one Undo step). Only a name wider than the line (about 35 letters) is cut with "…" (the web wraps it;
 a native measure for the height is not built). Not yet: each insert's latency in ms, drag to reorder, the insert menu.
-The "+" line and an insert's Swap… open the device chain's picker as a pop-up under that line, 240 by 260 px, as the
-web's Inserts.tsx Popover (`DocEvent::PickPlugin { at }` from `Timeline::pick_plugin`, drawn by `devices::PluginPop`
-over the window whether Track View shows or not); Track View's own Add Plug-in keeps it in the chain.
+The "+" line and an insert's Swap… (like Track View's gaps, its Add Plug-in and Session View's empty instrument box)
+show the browser's Plug-ins, as Bitwig's browser does (Leo 2026-12-07): `DevicePanel` keeps the waiting `Pick` and
+emits `PickInBrowser`; the Shell shows the browser (hiding it again after, if it was hidden) and keeps
+`BrowserPanel::placing` (the strip's words) and `Doc::plugin_place` (the header's accent line, or the outline of the
+insert a Swap… replaces) in step with it; the browser's double-click or Return goes through `DevicePanel::place`.
+There is no pop-up picker.
 
 Main's header takes the same inserts (Main's own chain, `song.main`, the same lines, bypass square and height) and a
 level meter at its right edge: the engine's output level (`Mix::meters` under `MAIN_ID`, the Session View strip's source;
