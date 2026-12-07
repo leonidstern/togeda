@@ -361,7 +361,7 @@ impl Timeline {
         let mut left = gpui::div().flex_1().flex_basis(gpui::relative(0.)).min_w_0().overflow_hidden().flex().items_center().gap(gap)
             // The kit's icon pill, as History's: grey while the browser shows (a panel you opened is picked grey,
             // design-system.md States 9a; improve-ui finding 2, Leo 2026-12-05 "fix it").
-            .child(icon::seg_tight("pill-browser").child(icon::seg_icon_said("sidebar-toggle", Icon::Sidebar, "Browser", self.browser_open.then_some(theme::FILL_4), theme::FG, "Show or Hide Browser")
+            .child(super::shell::title_bar_control(icon::seg_tight("pill-browser")).child(icon::seg_icon_said("sidebar-toggle", Icon::Sidebar, "Browser", self.browser_open.then_some(theme::FILL_4), theme::FG, "Show or Hide Browser")
                 .on_click(cx.listener(|_, _, _, cx| cx.emit(ToolbarEvent::Browser)))))
             .child(info::tip(
                 gpui::div().id("project-name").text_size(px(theme::T_XS)) /* 11, a step under the toolbar (Leo 2026-12-04, board pin 141 "smaller name", "go t2") */.flex_shrink(1.).min_w(px(72.)).max_w(px(320.)).font_weight(gpui::FontWeight::NORMAL).line_height(gpui::relative(1.2)).line_clamp(2).child(name.clone()), // ds-ok: the web name is 72-320 px wide
@@ -385,7 +385,7 @@ impl Timeline {
             let mk = self.midimap.marks.clone();
             let marked = move |d: gpui::Stateful<gpui::Div>, key: &str| match mk.of(key) { Some((picked, text)) => super::timeline_midimap::mark_tint(d, picked, mk.lit(key), text), None => d };
             centre = centre.child(
-                icon::seg("transport")
+                super::shell::title_bar_control(icon::seg("transport"))
                     .child(marked(commands::keys_said(icon::seg_button_said("play", Icon::Play, "Play", self.want_playing.then_some(theme::FILL_4), theme::LEVEL, "Play (Space)"), "Play or Stop"), "play") // Play green (Leo 2026-12-02, C2 on the lab)
                         .on_click(cx.listener(|this, _, _, cx| { if this.midi_map_pick("play", cx) { return; } if !this.want_playing { this.play_stop(cx); } cx.notify() })))
                     .child(marked(icon::seg_button_said("stop", Icon::Stop, "Stop", None, theme::FG, "Stop. Click again (or double-click) to go back to the start."), "stop")
@@ -397,7 +397,7 @@ impl Timeline {
             // single small box, 11 pt, the dots in the secondary grey.
             let dot = || gpui::div().flex_none().text_size(px(theme::T_XS)).text_color(theme::c(theme::FG_2)).child("·");
             centre = centre.child(
-                gpui::div().id("lcd").flex_none().flex().items_center().gap(theme::sp(1.5)).h(px(theme::H_CTL_SM)).px(theme::sp(2.)).rounded(px(theme::R2)).bg(theme::c(theme::FILL_2))
+                super::shell::title_bar_control(gpui::div().id("lcd")).flex_none().flex().items_center().gap(theme::sp(1.5)).h(px(theme::H_CTL_SM)).px(theme::sp(2.)).rounded(px(theme::R2)).bg(theme::c(theme::FILL_2))
                     .child(self.lcd_field(Field::Position, if fold < 6 { 40.0 } else { 34.0 }, theme::T_XS, "Position: drag or double-click to type a bar or a time and go there · bars.beats.sixteenths (Option+G)", cx))
                     .child(dot())
                     .child(self.lcd_field(Field::Bpm, 18.0, theme::T_XS, "Tempo in BPM: drag or double-click to type (the hundredths drag alone; Shift for fine)", cx))
@@ -405,7 +405,7 @@ impl Timeline {
                     .child(self.lcd_field(Field::Sig, 26.0, theme::T_XS, "Time signature: drag or double-click to type, as 7/8 (beats and unit drag apart)", cx)),
             );
             // The loop is the arrangement's: the Session View hides it but keeps its room, so the position doesn't jump on Tab.
-            let mut lp = icon::seg("loop"); // in both views, as Live (Leo 2026-12-04)
+            let mut lp = super::shell::title_bar_control(icon::seg("loop")); // in both views, as Live (Leo 2026-12-04)
             if fold < 4 { lp = lp.child(self.loop_field(Field::LoopStart, cx)); }
             lp = lp.child(marked(commands::keys_said(icon::seg_button_said("loop-toggle", Icon::Loop, "Loop", self.looped.heard().then_some(theme::ACCENT), if self.looped.heard() { theme::ON_ACCENT } else { theme::FG }, "Loop On or Off (L)"), "Loop Playback"), "loop")
                 .on_click(cx.listener(|this, _, _, cx| { if this.midi_map_pick("loop", cx) { return; } this.loop_selection(cx) })));
@@ -494,7 +494,7 @@ impl Timeline {
             // The Chat's way in is the info bar's "Chat" (Leo 2026-12-02, rec 9): no Comments icon here.
             let panel = self.side_open;
             // Each icon its own pill (Leo 2026-12-04, "make it as icons each in own"), hugging it as the browser's (pin 119).
-            let mut strip = gpui::div().id("project-strip").flex_none().flex().items_center().gap(gap)
+            let mut strip = super::shell::title_bar_control(gpui::div().id("project-strip")).flex_none().flex().items_center().gap(gap)
                 .child(icon::seg_tight("pill-history").child(commands::keys_said(icon::seg_icon_said("history-toggle", Icon::History, "History", (panel == Some("versions")).then_some(theme::FILL_4), theme::FG, "History (Option+H): your undo steps, and every saved version."), "Show Version History")
                     .on_click(cx.listener(|_, _, _, cx| cx.emit(ToolbarEvent::Side("versions"))))))
                 .child(icon::seg_tight("pill-share").child(icon::seg_icon_said("share", Icon::Share, "Share", None, theme::FG, "Share: put the project online for listening, or send the mix for review.")
@@ -615,9 +615,11 @@ impl Timeline {
                 .when(picked, |d| d.shadow(kit::focus::ring()))
                 .child(t)
                 .on_mouse_down(gpui::MouseButton::Left, cx.listener(move |this, ev: &gpui::MouseDownEvent, window, cx| {
+                    // The press is the value's: the title bar under it neither moves nor zooms the window, a second
+                    // click included (it types, Leo 2026-12-07).
+                    window.prevent_default();
                     // A second click types (the field's own click), Option is the reset's: neither holds the value.
                     if ev.click_count >= 2 || ev.modifiers.alt { return; }
-                    window.prevent_default(); // the title bar under it doesn't move the window
                     this.tb_press(f, bit, f32::from(ev.position.x), f32::from(ev.position.y), cx);
                 }));
             if slash { el.into_any_element() } else { crate::targets::mark(el, &label, "control").into_any_element() }

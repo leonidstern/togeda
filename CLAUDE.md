@@ -367,6 +367,10 @@ follow, add one line here in the same PR.
   (`types_on`, `value_press`), for the toolbar's displays, header and Session View strip boxes, the info bar's selected
   time, MIDI Map Min/Max and number fields (`TextField::digits`: Clip View, piano roll, sheets); names and search boxes
   still type on a click (docs/dev/design-system.md rule 14, scenarios/dblclick-types.test).
+- Only the toolbar's empty space is the title bar (Leo 2026-12-07, a double-click on the tempo also zoomed the window):
+  a double-click there zooms (or minimizes, as System Settings says); one on a value, a button or a pill only does its
+  own thing. Controls on the bar take their presses (`prevent_default`, `shell::title_bar_control`;
+  scenarios/dblclick-no-zoom.test).
 - Judge sizes in the real window (Leo 2026-12-04, "find a reason its different from screens"): lab pages show 2x shots
   at half width (real size), and Edge-vs-shot pairs at real size decide sizes, not zoomed boards.
 - Words keep their case (Leo 2026-12-04, "revert lowercase thing", "ill old"): a lowercase try for captions, buttons and

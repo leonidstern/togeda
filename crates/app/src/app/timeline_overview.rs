@@ -109,7 +109,7 @@ impl Timeline {
                     .h_full()
                     .on_mouse_down(MouseButton::Left, cx.listener(|this, ev: &MouseDownEvent, window, cx| {
                         // A double-click zooms the window, as on the toolbar (the Mac's title bar; Leo 2026-12-02).
-                        if ev.click_count == 2 { this.ov_drag = None; window.titlebar_double_click(); return; }
+                        if ev.click_count == 2 { this.ov_drag = None; super::shell::title_double_click(window); return; }
                         this.ov_down(f32::from(ev.position.x), cx)
                     }))
                     .on_mouse_move(cx.listener(|this, ev: &MouseMoveEvent, _, cx| {

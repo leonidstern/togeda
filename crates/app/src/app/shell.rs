@@ -21,15 +21,46 @@ mod qwerty;
 pub(super) const CHROME_X: f32 = 18.0; // ds-ok: AppKit window buttons
 pub(super) const CHROME_W: f32 = 86.0; // ds-ok: AppKit window buttons
 
-/// A Mac title bar's behavior on a bar of ours: its empty space moves the window, and a double-click does what System
-/// Settings says (zoom or minimize). A press moves it only once the pointer moves, so buttons on it still click.
-pub(super) fn title_bar(d: gpui::Stateful<gpui::Div>, pressed: &Rc<Cell<bool>>) -> gpui::Stateful<gpui::Div> {
-    let (down, up, moved) = (pressed.clone(), pressed.clone(), pressed.clone());
-    // A press a control took for itself (a value's drag, `prevent_default`) never moves the window.
-    d.on_mouse_down(MouseButton::Left, move |_, window, _| if !window.default_prevented() { down.set(true) })
-        .on_mouse_up(MouseButton::Left, move |_, _, _| up.set(false))
-        .on_mouse_move(move |_, window, _| if moved.replace(false) { window.start_window_move() })
-        .on_click(|ev, window, _| if ev.click_count() == 2 { window.titlebar_double_click() })
+/// A press on a bar of ours that is the Mac's title bar (`title_bar`): held for a window move until the pointer moves or
+/// lets go, and whether it fell on the bar's empty space (no control on the bar took it).
+#[derive(Default)]
+pub(super) struct TitleBarPress {
+    held: Cell<bool>,
+    empty: Cell<bool>,
+}
+
+thread_local! {
+    /// Title-bar double-clicks this run (zoom or minimize as System Settings says): what scripts check as `window_zooms`.
+    static TITLE_DOUBLE_CLICKS: Cell<usize> = const { Cell::new(0) };
+}
+/// How many title-bar double-clicks zoomed (or minimized) the window this run.
+pub(super) fn title_double_clicks() -> usize { TITLE_DOUBLE_CLICKS.with(|n| n.get()) }
+/// A double-click on a title bar of ours: does what System Settings says for title bars (zoom or minimize).
+pub(super) fn title_double_click(window: &mut gpui::Window) {
+    TITLE_DOUBLE_CLICKS.with(|n| n.set(n.get() + 1));
+    window.titlebar_double_click();
+}
+
+/// A Mac title bar's behavior on a bar of ours: its empty space moves the window, and a double-click there does what
+/// System Settings says (zoom or minimize). A press moves it only once the pointer moves, so buttons on it still click.
+/// A press a control took for itself (`prevent_default`: a value's drag or its double-click to type, a kit control,
+/// `title_bar_control`) never moves or zooms the window (Leo 2026-12-07: double-clicking the tempo zoomed it).
+pub(super) fn title_bar(d: gpui::Stateful<gpui::Div>, press: &Rc<TitleBarPress>) -> gpui::Stateful<gpui::Div> {
+    let (down, up, moved, click) = (press.clone(), press.clone(), press.clone(), press.clone());
+    d.on_mouse_down(MouseButton::Left, move |_, window, _| {
+        let empty = !window.default_prevented();
+        down.empty.set(empty);
+        if empty { down.held.set(true) }
+    })
+        .on_mouse_up(MouseButton::Left, move |_, _, _| up.held.set(false))
+        .on_mouse_move(move |_, window, _| if moved.held.replace(false) { window.start_window_move() })
+        .on_click(move |ev, window, _| if ev.click_count() == 2 && click.empty.get() { title_double_click(window) })
+}
+/// A control on a title bar (the toolbar's transport, displays, loop and icon pills): its presses, double-clicks
+/// included, are its own and never move or zoom the window. Registered on the control's box, so it runs after the
+/// controls inside it and keeps their pressed look.
+pub(super) fn title_bar_control(d: gpui::Stateful<gpui::Div>) -> gpui::Stateful<gpui::Div> {
+    d.on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default())
 }
 /// A panel drawn once and kept: GPUI reuses its last drawing until the panel (or something it read) is notified, so
 /// a frame of playback redraws the timeline alone, not the browser list, the Chat and the device chain with it.
@@ -1652,6 +1683,8 @@ impl Shell {
             // A floating tool open over the timeline: Render with Plug-in, Quantize Audio, Strip Silence.
             ("panel", if tl.process_shown() { "render with plug-in" } else if tl.quant.is_some() { "quantize audio" } else if tl.strip.is_some() { "strip silence" } else if tl.ask.is_some() { "ask" } else if tl.fades.is_some() { "fades" } else { "" }.to_string()),
             ("typing", self.typing_glance(cx)),
+            // Title-bar double-clicks that zoomed the window (a double-click on a toolbar value must only type it).
+            ("window_zooms", title_double_clicks().to_string()),
             // The toolbar's values ("1.1.1 120.00 4/4 | 1.1.1 4.0.0") and the one picked for the arrows ("Bpm Whole").
             ("toolbar", tl.toolbar_glance(cx).0),
             ("value_picked", tl.toolbar_glance(cx).1),
