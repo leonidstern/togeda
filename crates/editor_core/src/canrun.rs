@@ -133,7 +133,8 @@ pub fn can_run(name: &str, n: &Now) -> bool {
         "Slice to MIDI Track at Transients" | "Slice to MIDI Track on Grid" => n.kits && sel,
         "New Drum Kit from Clips" => n.kits && n.clips > 0,
         "Mute Clip" => sel || track.is_some(), // with no clip, the selected track's mute (web muteClips)
-        "Rename Clip…" | "Spot Clip…" => n.clips > 0,
+        "Rename Clip…" => n.clips > 0 || n.track_picked,
+        "Spot Clip…" => n.clips > 0,
         "Render with Plug-in…" => n.picked > 0,
         "Close Gaps" => n.picked > 1,
         "Move Clip Start to Playhead" | "Move Clip End to Playhead" => n.picked_main > 0,

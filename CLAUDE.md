@@ -215,13 +215,19 @@ follow, add one line here in the same PR.
   keeps the key. Three key sets: Pro Tools, Live, Logic. Every new key goes into the native command table (`crates/app/src/commands.rs`, whose tests check every key set)
   and `docs/guide/11-shortcuts.md` together.
 - Live's track keys in the Mac app (Leo 2026-12-07, "cmd+t to add a track etc"): Cmd+T is New Audio Track in the Live
-  and Pro Tools sets (Pro Tools keeps Cmd+Option+T too; Logic keeps Cmd+Option+A); in Live's set Cmd+Option+T is New
+  set (Pro Tools Cmd+Option+T since the shortcut check; Logic keeps Cmd+Option+A); in Live's set Cmd+Option+T is New
   Return Track, Cmd+Option+L the Detail View, Cmd+Option+B the browser (View › Show or Hide Browser), Cmd+U Quantize
   Audio…, and Cmd+Shift+T New MIDI Track ("do new midi as live"), so Reopen Closed Tab is Cmd+Option+Shift+T there.
 - Delete on a track (Leo 2026-12-07, "delete track just delete key", "make one track always there"): a track picked by
   its header (and nothing since: clips, time, points go first) is deleted by Delete, in every key set; a project always
   keeps one track, as in Live (`Song::leaves_a_track`; `delete_track` refuses the last for the app, CLI and agents).
   Cmd+D on a picked track duplicates it ("duplicate track cmdd?"); a plain header press lets picked clips go (Live).
+- Shortcut check (Leo 2026-12-07, "do recs" on page 1dp48kjM7KV2BuxQh95JwE, recs 1-6, 14-19, 24-44; 45 Shift+Cmd+T Song
+  Tempo skipped, Logic's Reopen Closed Tab keeps it): each set takes its DAW's published key. Pro Tools: Cmd+T Trim to
+  Selection, Option+Shift+7/8, Cmd+Option+Shift+R, Option+Shift+C Commit, Control+Option+L Lock, F12/Keypad 3 Record.
+  Live: Export Cmd+Shift+R, Option+Shift+F, Cmd+Option+U takes, Cmd+F10/F11 loop, Cmd+R renames a picked track, no
+  Cmd+B Delete. Logic: Cmd+G Snap, Cmd+Shift+D/U group, Cmd+T Split, Cmd+R Repeat, Option+M Make Inactive (MIDI Map keeps
+  Cmd+M) and the rest in docs/guide/11-shortcuts.md's table.
 - The native app's key set picker lists Live first and Live is the default until a person picks (Leo 2026-12-02,
   "live first, default"); the commands' key tables stay Pro Tools, Live, Logic.
 - Pro Tools key set clashes go the Pro Tools way (Leo 2026-10-29): Option+R
@@ -805,7 +811,7 @@ follow, add one line here in the same PR.
   has a change, or by Show Time Signatures). Stored data unchanged. Session View clips and Togeda
   Bridge plug-ins still see the song's first tempo.
 - Group tracks are Logic summing stacks (tree nodes with `group: true`,
-  tracks as children, nestable, always summing). Cmd+G groups selected
+  tracks as children, nestable, always summing). Cmd+G (Logic keys: Cmd+Shift+D) groups selected
   tracks; in Track View it still groups plug-ins into a rack. .dawproject
   groups import and export as real groups.
 - Tempos are whole numbers unless typed (Leo 2026-10-28, "bpm rounded number
