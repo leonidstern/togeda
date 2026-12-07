@@ -759,6 +759,12 @@ impl Live {
         let mut g = self.states.lock().unwrap();
         Arc::make_mut(&mut g).entry(hash).or_insert(bytes);
     }
+    /// The project's plug-in settings kept by hash that this session doesn't have yet (an agent's `fx … patch` brought
+    /// in, a device's, a pasted rack's): kept, so the next plan sends them to the plug-ins. Without them a new slot's
+    /// chain went with no settings and an Omnisphere an agent set up played its default patch (Leo 2026-12-07).
+    pub fn take_states(&self, from: &BTreeMap<String, Vec<u8>>) -> bool {
+        crate::chains::add_missing_states(&mut self.states.lock().unwrap(), from)
+    }
     /// Asks every open plug-in window and every changed slot for its settings once more and waits (at most `wait`) for
     /// the answers, so `Windows::drain` has them before the project lets go of the engine. Blocks the caller: the
     /// answers come on the connection's runtime. False when some didn't answer in time.

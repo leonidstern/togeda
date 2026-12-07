@@ -891,6 +891,8 @@ impl Timeline {
         // An auditioned take plays what its lane holds now.
         if self.mix.read(cx).audition.is_some() { let m = self.mix.clone(); self.patch = m.update(cx, |m, _| playback::Patch::of(m, &hsong)); }
         if let Some(live) = self.live() {
+            // Settings kept by hash that came with this change (an agent's patch, a device) go to the engine's chains.
+            live.take_states(doc.read(cx).edit.plugin_states());
             let splice = self.tempo_held();
             self.behind.send = Some(SendJob { live, song: (*hsong).clone(), tl: htl, patch: self.patch.clone(), turn: self.shared.sends.next(), splice });
         }
