@@ -114,6 +114,11 @@ impl PlugParams {
         if let Some(p) = self.lists.get_mut(&(track.to_string(), key.to_string())).and_then(|l| l.iter_mut().find(|p| p.i == i)) { p.v = v; }
         self.ticks += 1;
     }
+    /// This side set a parameter by id (an Undo's value going back to the plug-in): the card shows it at once.
+    pub fn set_id(&mut self, track: &str, key: &str, id: &str, v: f64) {
+        if let Some(p) = self.lists.get_mut(&(track.to_string(), key.to_string())).and_then(|l| l.iter_mut().find(|p| p.id == id)) { p.v = v; }
+        self.ticks += 1;
+    }
     /// A Ping was sent: the card says "Pinging…" until the app answers.
     pub fn pinging(&mut self, track: &str, key: &str) {
         self.pings.insert((track.to_string(), key.to_string()), crate::hardware::Ping::Busy);

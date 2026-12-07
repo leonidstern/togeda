@@ -813,6 +813,7 @@ impl Live {
             if let applink::msg::ClientMsg::SetState { track, key, .. } | applink::msg::ClientMsg::Reload { track, key } = &m {
                 self.windows.lock().unwrap().forget(track, key);
             }
+            if let applink::msg::ClientMsg::Set { track, key, id: Some(id), v, .. } = &m { self.plug_params.lock().unwrap().set_id(track, key, id, *v); }
             self.client.send(&m)?;
         }
         Ok(())
