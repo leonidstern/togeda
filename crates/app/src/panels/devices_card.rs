@@ -50,7 +50,7 @@ pub fn window_button(unit: &str, name: &str, running: bool, open: bool) -> gpui:
         .map(|d| if open { d.bg(theme::c(theme::ACCENT)) } else { d })
         .when(!running, |d| d.opacity(theme::O_DISABLED))
         .when(running && !open, |d| d.hover(|s| s.bg(theme::c(theme::HOVER))).active(|s| s.bg(theme::c(theme::PRESSED))))
-        .child(icon::glyph(Icon::Wrench, 16).flex_none().text_color(theme::c(if open { theme::ON_ACCENT } else { theme::FG_2 })))
+        .child(icon::glyph(Icon::Wrench, theme::ICON).flex_none().text_color(theme::c(if open { theme::ON_ACCENT } else { theme::FG_2 })))
 }
 /// What the info bar says over the window button.
 pub fn window_words(name: &str, running: bool, open: bool) -> String {
