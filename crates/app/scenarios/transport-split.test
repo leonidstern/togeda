@@ -1,0 +1,7 @@
+# The toolbar's Play, Stop and Record: one pill split by a 1 pt gap the full height, in the bar's color (sasa's bold
+# themes review, comment 7: "1px full height divider with color of bg?"). Each button keeps half the pill's inset on
+# its inner side, so the buttons stand 2 + 1 pt apart.
+open: Demo Song
+size: 1440x900
+expect:gap@Play..Stop=3.0
+expect:gap@Stop..Record=3.0
