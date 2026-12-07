@@ -45,6 +45,8 @@ jobs:
       # raw colors, sizes, corners, weights in web/src and the GPUI editor, and
       # GPUI tokens that left web/src/theme.css. Reads files only, about 1 s.
       - run: node .github/ds-check.mjs
+      # Every path docs/dev/map.md (the code map agents read) names must exist. Reads git ls-files, under 1 s.
+      - run: node .github/map-check.mjs
       - uses: dorny/paths-filter@v3
         id: f
         with:
