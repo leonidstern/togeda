@@ -1890,7 +1890,7 @@ follow, add one line here in the same PR.
 - Menu bar trim (Leo 2026-12-02, "do recs" 1-8 on the menu bar trim page 2YVqaGEetErfNuNuNdGuut): keys that move,
   select or zoom keep their keys and Keyboard Shortcuts line but have no menu bar line (`commands::OFF_BAR`, as Logic
   and Pro Tools), and neither do items whose home is the Share sheet, Projects list, Chat menu, picture window menu or
-  track header menu; File › Import ▸ and Alternatives ▸, Clip's Separate Clip ▸, Slice to MIDI Track ▸, Alias ▸ and
+  track header menu; File › Import ▸ (Alternatives ▸ removed 2026-12-07), Clip's Separate Clip ▸, Slice to MIDI Track ▸, Alias ▸ and
   Spot ▸ (items named without the submenu's words, `sub_label`); Mono, Bypass All Plug-ins and Reopen with Plug-ins Off
   in Audio; Find Missing Audio… only while audio is missing (`MenuState::hidden`). Not taken: one Show Chat (9), no
   Clip menu (10), a Navigate menu (11), hiding what can't run (12). A new command with only a moving/selecting key
@@ -1920,6 +1920,17 @@ follow, add one line here in the same PR.
   once, the rest to the Trash). `togeda alt`, `version`, `versions`, `--alt`; `new` refuses look-alike names
   (`--force`); the skill tells agents never to copy a project. The app no longer makes "<name> 2" folders for a
   project it already keeps, and an empty window opens the newest project in the folder instead of a new Demo Song.
+- Alternatives are groups (Leo 2026-12-07, "remove the 'alternative tracks' feature and use plain groups instead. The
+  main version becomes one group, and each alternative becomes its own separate group"): no alternatives in the app or
+  `togeda` (no File › Alternatives, Switch, Use as Main, Bring Tracks to Main, Rename/Delete Alternative, Projects' Alt
+  rows, `togeda alt`, `--alt`: refused with a line saying so). An idea is a group, the one not heard Inactive. A project
+  that still has `Alternatives/` gets them on open (app) or its first `togeda` command (`project::alt_groups::to_groups`):
+  a version "Before alternatives became groups" first, the Main's tracks into a group "Main", each alternative's tracks
+  (trackcopy: plug-in settings, returns, Session View clips) into a closed, Inactive group named after it ("drums · 126
+  BPM" at another tempo; clashing track names get " (<alternative>)"), then the folder moves to Backups/Alternatives
+  (kept, its backups on the Main's plug-in store); the info bar says so once. Combine into One Project and `togeda fold`
+  make Inactive groups the same way. Not carried into the groups (kept in the old files): an alternative's comments, its
+  Main-track plug-ins and returns' own plug-in differences. The lines above and below on alternatives describe before.
 - Project safety (Leo 2026-12-02, recs 2, 3, 4, 5, 10 from the release-notes list): a damaged .togeda opens with what
   reads (`project::check`, editor_core/repair.rs), the original copied untouched to Backups as "<name> (damaged
   <date>).togeda" before the repaired file is written; a file of an older `format` is copied as "<name> (before format

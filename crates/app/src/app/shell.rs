@@ -3,7 +3,7 @@ use crate::kit::theme::UiType;
 use project::util::free_path; // `name` in `dir`, or "name 2.ext"... when it's taken (nothing in Bounced Files is replaced)
 use super::*;
 
-mod alternatives;
+mod ask;
 mod glance;
 mod bringin;
 mod export_aaf;
@@ -641,7 +641,6 @@ impl Shell {
             }
             match ev {
                 ShareEvent::Review => this.open_review(window, cx),
-                ShareEvent::UseAsMain => this.use_as_main(window, cx),
                 _ => {}
             }
         }).detach();
@@ -1489,16 +1488,10 @@ impl Render for Shell {
             .on_action(cx.listener(|this, _: &commands::FindMissingAudio, window, cx| this.find_missing_audio(window, cx)))
             .on_action(cx.listener(|this, _: &commands::SaveAsTemplate, window, cx| this.save_as_template(window, cx)))
             .on_action(cx.listener(|this, _: &commands::CleanUpProject, window, cx| this.clean_up_project(window, cx)))
-            .on_action(cx.listener(|this, _: &commands::Alternatives, window, cx| this.open_alternatives(window, cx)))
             .on_action(cx.listener(|this, _: &commands::ShowInFinder, _, cx| this.show_in_finder(cx)))
             .on_action(cx.listener(|this, _: &commands::LockToThisMac, _, cx| this.lock_to_this_mac(true, cx)))
             .on_action(cx.listener(|this, _: &commands::UnlockFromThisMac, _, cx| this.lock_to_this_mac(false, cx)))
             .on_action(cx.listener(|this, _: &commands::CopyLinkForAgent, _, cx| this.copy_link_for_agent(cx)))
-            .on_action(cx.listener(|this, _: &commands::NewAlternative, window, cx| this.new_alternative(window, cx)))
-            .on_action(cx.listener(|this, _: &commands::UseAsMain, window, cx| this.use_as_main(window, cx)))
-            .on_action(cx.listener(|this, _: &commands::BringTracksToMain, _, cx| this.bring_to_main(cx)))
-            .on_action(cx.listener(|this, _: &commands::RenameAlternative, window, cx| this.rename_alternative(window, cx)))
-            .on_action(cx.listener(|this, _: &commands::DeleteAlternative, window, cx| this.delete_alternative(window, cx)))
             .on_action(cx.listener(|this, _: &commands::AppSettings, window, cx| this.open_app_settings(window, cx)))
             .on_action(cx.listener(|this, _: &commands::SendFeedback, window, cx| this.open_feedback(window, cx)))
             .on_action(cx.listener(|this, _: &commands::KeyboardShortcuts, window, cx| this.open_shortcuts(window, cx)))

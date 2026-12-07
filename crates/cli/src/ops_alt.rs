@@ -1,33 +1,21 @@
-//! `alt`, `fold`, project links, `new`'s look-alike check and `--icon` (togeda.ts: "Alternatives and folding copies in",
-//! `runCommand`'s link loop, `agentIcon`, `setIcon`; the file-level code is `togeda_project::alt` and `::link`).
+//! `fold`, project links, `new`'s look-alike check and `--icon` (togeda.ts: "folding copies in", `runCommand`'s link
+//! loop, `agentIcon`, `setIcon`; the file-level code is `togeda_project::alt`, `::alt_groups` and `::link`).
 use crate::args::Args;
 use crate::json::*;
-use crate::project::{main_file_of, song_file_of, window_has, Open};
+use crate::project::{main_file_of, window_has, Open};
 use crate::util::*;
 use crate::view::Change;
 use anyhow::{bail, Result};
 use std::path::{Path, PathBuf};
 use togeda_project::alt::*;
 
-pub const ALT_LINE: &str = "togeda alt <project> [list | new \"<name>\" | rename \"<name>\" \"<new name>\"]   the project's alternatives: variants inside its folder (Alternatives/<name>/) sharing its audio; --alt \"<name>\" on any command works in one";
-pub const FOLD_LINE: &str = "togeda fold <main project> <other project>… [--dry]   copies of a project folded in as its alternatives (sounds moved in once, old folders to the Trash); --dry says what it would do and moves nothing";
+pub const FOLD_LINE: &str = "togeda fold <main project> <other project>… [--dry]   copies of a project folded in as groups of it, Inactive (sounds moved in once, old folders to the Trash); --dry says what it would do and moves nothing";
 
 pub const FIND_AUDIO_LINE: &str = "togeda find-audio <project> <folder> [--dry]   the project's files missing from Audio Files, found under the folder by their bytes (SHA-256) whatever they're called now, and copied in; --dry lists what is missing and copies nothing";
 
 type Wrap<'a> = &'a dyn Fn(J, Option<&Vec<Change>>) -> String;
 /// A flag's truthiness in JavaScript: given with no value or a non-empty one.
 fn truthy(a: &Args, k: &str) -> bool { a.flags.get(k).is_some_and(|v| v.as_ref().is_none_or(|s| !s.is_empty())) }
-fn js_str(t: &str) -> String { let mut o = String::new(); quote(t, &mut o); o }
-
-/// `--alt <name>` (anywhere in the line): the command works in that alternative of the project.
-pub fn reset_alt() { crate::project::set_alt(None); }
-pub fn take_alt(argv: &mut Vec<String>) -> Result<()> {
-    let Some(i) = argv.iter().position(|x| x == "--alt") else { return Ok(()) };
-    let Some(name) = argv.get(i + 1).cloned() else { bail!("--alt: the alternative's name, like --alt \"Claude cut\"") };
-    argv.drain(i..i + 2);
-    crate::project::set_alt(Some(name));
-    Ok(())
-}
 
 /// A project link (togeda://project/<id>/<name>, or the project's studio address) wherever a project folder goes:
 /// the folder the Togeda app keeps for that project here.
@@ -41,52 +29,6 @@ pub fn take_links(argv: &mut [String]) -> Result<Vec<(String, String)>> {
     Ok(linked)
 }
 
-/// togeda alt <project> [list | new "<name>" | rename "<name>" "<new name>"]
-pub fn alt(rest: &[String], as_json: bool, wrap: Wrap) -> Result<String> {
-    let a = Args::parse(rest);
-    let path = a.pos.first().cloned().unwrap_or_default();
-    let op = a.pos.get(1).cloned().unwrap_or_else(|| "list".into());
-    let names: Vec<String> = a.pos.iter().skip(2).cloned().collect();
-    if path.is_empty() { bail!("usage: togeda alt <project> [list | new \"<name>\" | rename \"<name>\" \"<new name>\"]"); }
-    let file = song_file_of(&path)?;
-    let main = main_dir_of(main_file_of(&path)?.parent().unwrap_or(Path::new("")));
-    // (new and rename write into the project's folder: a run asked from a comment checks it first, as a save does)
-    // (and its Alternatives folder, with links followed, and for rename the alternative's own folder: a link out of the
-    // project can't take the write elsewhere)
-    if op == "new" || op == "rename" {
-        crate::project::writable(&main_file_of(&path)?, &basename(&main))?;
-        crate::project::writable(&main.join("Alternatives").join(".x"), &basename(&main))?;
-        if op == "rename" { if let Some(n) = names.first() { if let Ok(f) = alt_file(&main_file_of(&path)?, n) { crate::project::writable(&f, &basename(&main))?; } } }
-    }
-    match op.as_str() {
-        "list" => {
-            let mut all = alternatives_in(&main);
-            all.sort_by(|a, b| a.name.cmp(&b.name));
-            if as_json { return Ok(wrap(arr(all.iter().map(|x| obj(vec![("name", s(x.name.clone())), ("file", s(x.file.display().to_string())), ("project", x.note.as_ref().map_or(J::Null, |n| s(n.project.clone())))])).collect()), None)); }
-            let mut lines = vec![format!("Main  {}", main_file_of(&main.display().to_string())?.display())];
-            lines.extend(all.iter().map(|x| format!("{}  {}", x.name, x.file.display())));
-            let tail = if all.is_empty() { format!("\nno alternatives yet: togeda alt {} new \"<name>\"", js_str(&path)) } else { "\n(--alt \"<name>\" on any command works in one)".to_string() };
-            Ok(lines.join("\n") + &tail)
-        }
-        "new" => {
-            if names.is_empty() { bail!("usage: togeda alt <project> new \"<name>\""); }
-            if crate::frames::DRY.load(std::sync::atomic::Ordering::Relaxed) {
-                let name = togeda_project::alt::free_name(&main, &names.join(" "));
-                if !as_json { return Ok(format!("would make the alternative \"{name}\" (nothing made)")); }
-                return Ok(wrap(obj(vec![("name", s(name))]), None));
-            }
-            let (name, f) = new_alternative(&file, &names.join(" "))?;
-            Ok(wrap(if as_json { obj(vec![("name", s(name)), ("file", s(f.display().to_string()))]) } else { s(format!("made the alternative \"{name}\" ({}); work in it with --alt {}", f.display(), js_str(&name))) }, None))
-        }
-        "rename" => {
-            if names.len() < 2 { bail!("usage: togeda alt <project> rename \"<name>\" \"<new name>\""); }
-            let name = rename_alternative(&main_file_of(&path)?, &names[0], &names[1..].join(" "), &|d| window_has(d))?;
-            Ok(wrap(if as_json { obj(vec![("name", s(name))]) } else { s(format!("renamed to \"{name}\"")) }, None))
-        }
-        _ => return Err(crate::util::usage(format!("usage: togeda alt: list, new or rename, not \"{op}\""))),
-    }
-}
-
 /// togeda fold <main project> <other project>… [--dry]
 pub fn fold_cmd(rest: &[String], as_json: bool, wrap: Wrap) -> Result<String> {
     let a = Args::parse(rest);
@@ -96,6 +38,8 @@ pub fn fold_cmd(rest: &[String], as_json: bool, wrap: Wrap) -> Result<String> {
     for p in &a.pos { if !resolve(p).exists() { return Err(crate::ops_project::CliError("not_found", format!("no project at {p}")).into()); } }
     let others: Vec<PathBuf> = a.pos[1..].iter().map(|p| resolve(p)).collect();
     let steps = fold(&resolve(&a.pos[0]), &others, dry, &|d| window_has(d))?;
+    // The copies came in as alternatives; they become Inactive groups of the project at once.
+    let grouped = if dry { None } else { togeda_project::alt_groups::to_groups(&main_file_of(&a.pos[0])?, "agent")? };
     if as_json {
         return Ok(wrap(arr(steps.iter().map(|x| obj(vec![("from", s(x.from.display().to_string())), ("name", s(x.name.clone())), ("project", x.project.clone().map_or(J::Null, J::Str)),
             ("audio", obj(vec![("moved", n(x.moved as f64)), ("same", n(x.same as f64))])), ("bounced", n(x.bounced as f64)), ("picture", n(x.picture as f64)), ("alts", n(x.alts as f64)), ("trash", s(x.trash.clone()))])).collect()), None));
@@ -103,6 +47,7 @@ pub fn fold_cmd(rest: &[String], as_json: bool, wrap: Wrap) -> Result<String> {
     let into = resolve(&a.pos[0]);
     let mut lines = vec![format!("{} into {}:", if dry { "Would fold" } else { "Folded" }, basename(&main_dir_of(&into)))];
     lines.extend(steps.iter().map(|x| format!("  {}", fold_line(x, dry))));
+    if let Some(g) = &grouped { lines.push(togeda_project::alt_groups::line(g)); }
     if dry { lines.push("Nothing moved. Run again without --dry to fold.".into()); }
     Ok(lines.join("\n"))
 }
@@ -175,7 +120,7 @@ pub fn clean_cmd(rest: &[String], as_json: bool, wrap: Wrap) -> Result<String> {
             said.push(format!("dropped {} plug-in settings nothing used", drop.len()));
         }
         for i in items.iter().filter(|i| i.kind == Kind::UnusedSettings && i.path != o.file) {
-            said.push(format!("{}: run clean with --alt for that alternative", i.what));
+            said.push(format!("{}: run clean on that file itself", i.what));
         }
     }
     if as_json {
@@ -198,7 +143,7 @@ pub fn new_checks(dir: &Path, a: &Args) -> Result<()> {
     if let Some(like) = like {
         let suffix = suffix_name(&basename(dir), &like, "");
         let alt_name = if suffix.is_empty() { basename(dir) } else { suffix };
-        bail!("\"{}\" looks like a variant of \"{like}\": make it an alternative inside that project (togeda alt \"{}\" new \"{alt_name}\"), or save a version first (togeda version). --force makes a separate project anyway", basename(dir), dir.parent().unwrap_or(Path::new("")).join(&like).display());
+        bail!("\"{}\" looks like a variant of \"{like}\": make it a group inside that project (togeda group \"{}\" \"{alt_name}\" <tracks>), or save a version first (togeda version). --force makes a separate project anyway", basename(dir), dir.parent().unwrap_or(Path::new("")).join(&like).display());
     }
     // A folder the Togeda app keeps one of its projects in (its song-folders.json), even if empty now: the app writes there.
     if let Some(Ok(sf)) = std::fs::read_to_string(app_data().join("song-folders.json")).ok().map(|t| serde_json::from_str::<serde_json::Value>(&t)) {

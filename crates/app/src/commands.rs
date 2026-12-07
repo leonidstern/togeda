@@ -185,22 +185,12 @@ actions!(
         PreviousTab,
         /// Cmd+1 to Cmd+8: that project tab (bound beside the table, not in the menus).
         ShowTab1, ShowTab2, ShowTab3, ShowTab4, ShowTab5, ShowTab6, ShowTab7, ShowTab8,
-        /// File › Alternatives…: Main and the project's alternatives; one picked opens, at the same spot.
-        Alternatives,
-        /// File › New Alternative…: the project as it is now, as an alternative inside its folder (Logic's Project Alternatives).
-        NewAlternative,
-        /// File › Use as Main: the open alternative becomes the Main; the old Main is kept as "Main before …".
-        UseAsMain,
-        /// File › Bring Tracks to Main…: the Main opens with this alternative's tracks to pick.
-        BringTracksToMain,
         /// File › Lock to This Mac: the project never goes online and the app uploads nothing of it (on and off).
         LockToThisMac,
         /// File › Unlock from This Mac: Share can put it online again.
         UnlockFromThisMac,
         /// File › Copy Link for Agent: `togeda://project/<id>/<name>` and what to run, on the clipboard.
         CopyLinkForAgent,
-        RenameAlternative,
-        DeleteAlternative,
         /// Option+Shift+3 (Pro Tools, Logic), Cmd+J (Live): the selection on each track becomes one new clip.
         Consolidate,
         /// Option+Shift+P (Pro Tools), Option+R (Live, Logic): a plug-in rendered onto the selected clips (AudioSuite).
@@ -493,13 +483,6 @@ table! { $;
     Command { name: "Reopen Closed Tab", menu: "File", place: Place::Editor, keys: [&["cmd-shift-t"], &["cmd-alt-shift-t"], &["cmd-shift-t"]], action: || Box::new(ReopenClosedTab), line: false },
     Command { name: "Next Tab", menu: "View", place: Place::Editor, keys: same(&["ctrl-tab"]), action: || Box::new(NextTab), line: true },
     Command { name: "Previous Tab", menu: "View", place: Place::Editor, keys: same(&["ctrl-shift-tab"]), action: || Box::new(PreviousTab), line: false },
-    // Alternatives (no key in any set, as the web's File › Alternatives).
-    Command { name: "Alternatives…", menu: "File", place: Place::Editor, keys: same(&[]), action: || Box::new(Alternatives), line: true },
-    Command { name: "New Alternative…", menu: "File", place: Place::Editor, keys: same(&[]), action: || Box::new(NewAlternative), line: false },
-    Command { name: "Use as Main", menu: "File", place: Place::Editor, keys: same(&[]), action: || Box::new(UseAsMain), line: false },
-    Command { name: "Bring Tracks to Main…", menu: "File", place: Place::Editor, keys: same(&[]), action: || Box::new(BringTracksToMain), line: false },
-    Command { name: "Rename Alternative…", menu: "File", place: Place::Editor, keys: same(&[]), action: || Box::new(RenameAlternative), line: false },
-    Command { name: "Delete Alternative…", menu: "File", place: Place::Editor, keys: same(&[]), action: || Box::new(DeleteAlternative), line: false },
     // No key in any set. Two commands, not a toggle (the menu bar has no check marks yet): a lock is lifted only by name.
     Command { name: "Lock to This Mac", menu: "File", place: Place::Editor, keys: same(&[]), action: || Box::new(LockToThisMac), line: true },
     Command { name: "Unlock from This Mac", menu: "File", place: Place::Editor, keys: same(&[]), action: || Box::new(UnlockFromThisMac), line: false },
@@ -765,12 +748,11 @@ impl HelpKey { pub fn keys_in(&self, set: KeySet) -> &'static [&'static str] { s
 /// The menus in the bar's order (the shell's own Togeda, Window and Help go around them).
 pub const MENUS: [&str; 7] = ["File", "Edit", "Clip", "Track", "View", "Transport", "Audio"];
 
-/// Items the bar shows inside a submenu of their menu (Edit › Trim Clip, Fades, Time; File › Import, Alternatives,
+/// Items the bar shows inside a submenu of their menu (Edit › Trim Clip, Fades, Time; File › Import,
 /// Picture; Clip › Separate Clip, Slice to MIDI Track, Alias, Spot, as the clip's right-click menu has them; Track ›
 /// Timebase; View › Grid; Clip › Clip Gain; Audio › Buffer Size, Engine Rate).
 pub const SUBMENUS: &[(&str, &str, &[&str])] = &[
     ("File", "Import", &["Import Audio…", "Import Tracks…", "Import Video…", "Video from Link…"]),
-    ("File", "Alternatives", &["Alternatives…", "New Alternative…", "Use as Main", "Bring Tracks to Main…", "Rename Alternative…", "Delete Alternative…"]),
     ("Edit", "Trim Clip", &["Trim to Selection", "Trim Start to Insert Line", "Trim End to Insert Line", "Trim End to Next Clip", "Trim Start to Previous Clip", "Move Clip Start to Playhead", "Move Clip End to Playhead"]),
     ("Edit", "Fades", &["Fades…", "Fade In to Insert Line", "Fade Out from Insert Line", "Crossfade", "Remove Crossfade", "Delete Fades"]),
     ("Edit", "Time", &["Insert Silence on These Tracks", "Delete and Close Gap", "Close Gaps"]),
@@ -819,7 +801,6 @@ fn keys_only(name: &str) -> bool {
 
 /// An item's words inside its submenu: the submenu's name isn't said twice ("Separate Clip ▸ At Transients").
 pub fn sub_label(sub: &str, name: &str) -> String {
-    if name == "Alternatives…" { return "Switch Alternative…".into(); }
     match name.strip_prefix(sub).and_then(|r| r.strip_prefix(' ')) {
         Some(r) if ["at ", "on ", "to "].iter().any(|p| r.starts_with(p)) => {
             let mut c = r.chars();
@@ -1267,7 +1248,6 @@ mod tests {
         let bar = menus_for(&MenuState::default());
         let sub = |menu: &str, name: &str| bar.iter().find(|m| m.name == menu).unwrap().items.iter().find_map(|i| match i { MenuItem::Submenu(m) if m.name == name => Some(m.items.len()), _ => None });
         assert_eq!(sub("File", "Import"), Some(4));
-        assert_eq!(sub("File", "Alternatives"), Some(6));
         assert_eq!(sub("Clip", "Separate Clip"), Some(2));
         assert_eq!(sub("Edit", "Select"), None, "a one-line submenu is a plain line");
     }

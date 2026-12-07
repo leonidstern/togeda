@@ -94,8 +94,6 @@ fn a_missing_thing_is_not_found_and_the_message_lists_what_is_there() {
     sb.run(&["info", &sb.p("missing")]).code(3);
     let s = sb.run(&["section", &p, "Verse", "lock"]).code(3);
     assert!(!s.err.is_empty());
-    let a = sb.run(&["info", &p, "--alt", "ghost"]).code(3);
-    assert!(a.err.contains("no alternative \"ghost\""), "{}", a.all());
 }
 
 // G-7
@@ -175,17 +173,6 @@ fn new_with_dry_run_creates_nothing() {
     let r = sb.run(&["new", &d, "--dry-run"]).ok();
     assert!(r.out.contains("would"), "{}", r.all());
     assert!(!sb.path("p").exists(), "nothing on disk");
-}
-
-// G-11, ALT-6
-#[test]
-fn alt_new_with_dry_run_writes_nothing() {
-    let sb = Sb::new("g11alt");
-    let p = sb.new_project("p");
-    let files = tree(&sb.path("p"));
-    let r = sb.run(&["alt", &p, "new", "v2", "--dry-run"]).ok();
-    assert!(r.out.contains("would"), "{}", r.all());
-    assert_eq!(tree(&sb.path("p")), files);
 }
 
 // ---------------------------------------------------------------- Global: agent names and history
@@ -555,21 +542,6 @@ fn a_malformed_link_is_not_found() {
     assert!(share.err.contains("share link for people"), "the words are right even while the code is: {}", share.all());
 }
 
-// G-38
-#[test]
-fn alt_works_in_that_alternatives_file_and_an_unknown_name_is_not_found() {
-    let sb = Sb::new("g38");
-    let p = sb.new_project("p");
-    sb.run(&["alt", &p, "new", "v2"]).ok();
-    sb.run(&["track", &p, "OnlyV2", "--alt", "v2"]).ok();
-    assert_eq!(sb.tracks(&p), ["Audio 1"], "Main is untouched");
-    let alt = sb.run(&["info", &p, "--alt", "v2", "--json"]).ok().result();
-    assert!(alt["file"].as_str().unwrap().ends_with("Alternatives/v2/v2.togeda"));
-    assert_eq!(alt["tracks"].as_array().unwrap().len(), 2);
-    let r = sb.run(&["info", &p, "--alt", "nope"]).code(3);
-    assert!(r.err.contains("no alternative \"nope\"") && r.err.contains("v2"), "{}", r.all());
-}
-
 // ---------------------------------------------------------------- Global: the open window
 
 fn count_tracks_in(bytes_file: &std::path::Path, sb: &Sb) -> usize { sb.tracks(bytes_file.to_str().unwrap()).len() }
@@ -665,10 +637,10 @@ fn help_lists_every_command_then_the_notes() {
     let lines: Vec<&str> = a.out.lines().collect();
     let cmds: Vec<&&str> = lines.iter().filter(|l| l.starts_with("togeda ")).collect();
     assert!(cmds.len() > 40, "{}", cmds.len());
-    for word in ["new", "info", "track", "batch", "diff", "alt", "fold", "tidy", "mix-group"] {
+    for word in ["new", "info", "track", "batch", "diff", "fold", "tidy", "mix-group"] {
         assert!(cmds.iter().any(|l| l.starts_with(&format!("togeda {word} "))), "no line for {word}");
     }
-    for note in ["<project> is a project folder", "--alt", "--agent", "--dry-run", "--json", "4 locked, 5 busy", "--icon"] {
+    for note in ["<project> is a project folder", "--agent", "--dry-run", "--json", "4 locked, 5 busy", "--icon"] {
         assert!(a.out.contains(note), "the notes miss {note}");
     }
 }
@@ -771,7 +743,7 @@ fn a_folder_named_like_a_variant_of_a_sibling_is_refused_unless_forced() {
     let sb = Sb::new("new6");
     let p = sb.new_project("p");
     let r = sb.run(&["new", &sb.p("p 2")]).code(1);
-    assert!(r.err.contains("togeda alt") && r.err.contains("new \"2\"") && r.err.contains("togeda version"), "{}", r.all());
+    assert!(r.err.contains("togeda group") && r.err.contains("\"2\" <tracks>") && r.err.contains("togeda version"), "{}", r.all());
     assert!(!sb.path("p 2").exists(), "nothing written");
     sb.run(&["new", &sb.p("Song")]).ok();
     sb.run(&["new", &sb.p("Song (Claude cut)")]).code(1);

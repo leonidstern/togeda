@@ -2,7 +2,7 @@
 //! caches, unused audio, plug-in settings nothing names and bounces, with sizes; the ticked ones go to the Trash and
 //! the settings leave the open file at once. `togeda clean` lists the same.
 use super::*;
-use crate::panels::alternatives::{AltEvent, AltSheet, Shape};
+use crate::panels::ask::{AskEvent, AskSheet, Shape};
 use project::clean::{self, Kind};
 use std::{cell::RefCell, rc::Rc};
 
@@ -16,14 +16,14 @@ impl Shell {
         // The sheet at once, "Checking…" while the folder is looked through off the window's thread (Leo 2026-12-05,
         // pick 3 of the monkey's real-project round: 730 ms before anything showed, reading every version for the
         // audio Undo could still bring back). Each open looks again: a list kept from an earlier one missed bounces
-        // and alternatives saved since (CodeRabbit on #736).
+        // and files saved since (CodeRabbit on #736).
         let found: Rc<RefCell<Vec<clean::Item>>> = Rc::new(RefCell::new(vec![]));
         let shape = Shape::Ask { title: "Clean Up Project".into(), message: "Checking the project's folder…".into(), ok: "Move to Trash".into(), danger: false };
-        let v = cx.new(|cx| AltSheet::new(shape, cx).checking());
+        let v = cx.new(|cx| AskSheet::new(shape, cx).checking());
         let (f2, file2, main2) = (found.clone(), file.clone(), main.clone());
-        cx.subscribe_in(&v, window, move |this, v, ev: &AltEvent, window, cx| match ev {
-            AltEvent::Cancel => this.close_sheet(window, cx),
-            AltEvent::Yes => {
+        cx.subscribe_in(&v, window, move |this, v, ev: &AskEvent, window, cx| match ev {
+            AskEvent::Cancel => this.close_sheet(window, cx),
+            AskEvent::Yes => {
                 let mut items = f2.borrow().clone();
                 for (n, i) in items.iter_mut().enumerate() { i.ticked = v.read(cx).ticked(n); }
                 let mut said = vec![];
@@ -56,7 +56,7 @@ impl Shell {
         self.set_sheet(v.clone().into(), cx);
         cx.notify();
         cx.spawn(async move |this, cx| {
-            // Another file's settings (an alternative's) wait for that file's own window.
+            // Another file's settings (an old one's kept in Backups) wait for that file's own window.
             let r = cx.background_spawn(async move {
                 clean::survey(&main).map(|v| v.into_iter().filter(|i| i.kind != Kind::UnusedSettings || i.path == file2).collect::<Vec<_>>())
             }).await;
@@ -68,7 +68,7 @@ impl Shell {
     }
 
     /// The survey's answer into the open Clean Up Project sheet: its list, or the sheet closes and says why.
-    fn clean_found(&mut self, v: &Entity<AltSheet>, r: Result<Vec<clean::Item>, String>, cx: &mut Context<Self>) {
+    fn clean_found(&mut self, v: &Entity<AskSheet>, r: Result<Vec<clean::Item>, String>, cx: &mut Context<Self>) {
         // Closed (or replaced) meanwhile: nothing to fill.
         if !self.sheet.as_ref().is_some_and(|s| s.entity_id() == v.entity_id()) { return; }
         let items = match r {
@@ -87,11 +87,5 @@ impl Shell {
     }
 }
 
-/// The Main's folder of the project file `file` (an alternative's is `<Main>/Alternatives/<name>/<name>.togeda`).
-fn clean_root(file: &Path) -> PathBuf {
-    let dir = file.parent().unwrap_or(Path::new(".")).to_path_buf();
-    match dir.parent() {
-        Some(alts) if alts.file_name().is_some_and(|n| n == "Alternatives") => alts.parent().unwrap_or(&dir).to_path_buf(),
-        _ => dir,
-    }
-}
+/// The project's folder of the project file `file`.
+fn clean_root(file: &Path) -> PathBuf { file.parent().unwrap_or(Path::new(".")).to_path_buf() }

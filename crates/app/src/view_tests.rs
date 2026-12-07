@@ -192,28 +192,6 @@ fn share_without_the_app_says_so_and_escape_closes_it(cx: &mut TestAppContext) {
     cx.run_until_parked();
 }
 
-/// Share… on an alternative doesn't end at Done: with no sign-in or app needed it offers Use as Main… and Send for
-/// Review…, and Use as Main… asks the window for its confirm (Leo 2026-12-03, "this is weird").
-#[gpui::test]
-fn share_on_an_alternative_offers_use_as_main_and_send_for_review(cx: &mut TestAppContext) {
-    use crate::panels::share::{ShareEvent, ShareSheet};
-    let dir = tempfile::tempdir().unwrap();
-    let file = crate::fixture::make_project(dir.path(), "o11 Spot").unwrap().togeda;
-    let mut main = crate::panels::Doc::open(&file, "anna").unwrap();
-    let (_, alt) = editor_core::alternatives::create(&mut main.edit, "V6").unwrap();
-    let doc = cx.new(|_| crate::panels::Doc::open(&alt, "anna").unwrap());
-    let (view, cx) = cx.add_window_view(|_, cx| ShareSheet::new(doc, Rc::new(|_| None), cx));
-    let got = Rc::new(std::cell::RefCell::new(vec![]));
-    let g = got.clone();
-    let _sub = cx.update(|_, cx| cx.subscribe(&view, move |_, ev: &ShareEvent, _| g.borrow_mut().push(ev.clone())));
-    cx.run_until_parked();
-    assert_eq!(view.read_with(cx, |v, _| v.blocked_seen()), Some((editor_core::share::ALT_TEXT, true)), "no app needed to say it");
-    // Use as Main… is the sheet's Main button: Return presses it (the shell hands Return to `press_default`).
-    assert!(cx.update(|window, cx| crate::kit::focus::press_default(window, cx)), "the sheet has a Main button");
-    cx.run_until_parked();
-    assert_eq!(*got.borrow(), [ShareEvent::UseAsMain]);
-}
-
 /// File › Send for Review… with no Togeda app connected says so and Esc closes it; at its form the name starts as
 /// "<project> v<n>", and Send with nobody to send to says what's missing.
 #[gpui::test]

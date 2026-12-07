@@ -355,25 +355,24 @@ minutes, the newest 10, the CLI keeps to it). The open window saves no version
 for an agent's run (Leo 2026-11-28, "drop"): each run is one named step in
 History › Undo, and Edit's Revert Last Agent Edit takes it back.
 
-**Alternatives and versions, not copies** (Leo 2026-11-30, "do recs" on the
-version control page, after 44 look-alike folders in ~/Music/Togeda): a
-variant is an alternative inside the project's folder, never a new project.
-`togeda alt <p> [list | new "<name>" | rename "<a>" "<b>"]` keeps it in
-`Alternatives/<name>/<name>.togeda` with a `.togeda-alt.json` note ({project,
-altOf, name}) the app finds it by; `--alt "<name>"` on any command opens that
-one (`--alt main` the Main): its song file, Backups, heartbeat and inbox are
-its own folder's (`Open.own`), its sounds, bounces and picture the Main's
-(`Open.dir`). `togeda version <p> "<name>"` and `versions <p>` write and read
-the versions kept in the .togeda (`versions.json`, a list of marks in the
-song's history, web/src/arrange/localVersions.ts (deleted with the web editor); the window merges them by
-id, the newer rename or delete winning). `togeda new` refuses a name like an
-existing project's copy ("v2", "(copy)", " 2") unless `--force`. `togeda fold
-<main> <copy>… [--dry]` folds copies in as alternatives: the song file and
-Backups into Alternatives/, each sound into the Main's Audio Files once (by
-SHA-256), Bounced Files into `Bounced Files/<name>/`, Picture moved, the rest
-to the Trash (web/scripts/headless/alternatives.ts (deleted with the web editor)); the app's Combine into
-One Project is the same through Bridge's `songFold`. Always show `--dry` to
-the person before folding their folders.
+**Groups and versions, not copies** (Leo 2026-11-30, "do recs" on the version control page, after 44 look-alike
+folders in ~/Music/Togeda; groups since Leo 2026-12-07, "remove the alternative tracks feature and use plain groups
+instead"): a variant is a group inside the project, never a new project and no longer an alternative. An idea's tracks
+go in a group (`togeda group <p> "<name>" <tracks>`), the one not heard is Inactive (`togeda mix <p> <group> --active
+off`). `alt` and `--alt` are refused with a usage line saying so. A project that still has old alternatives
+(`Alternatives/<name>/<name>.togeda`) gets them as groups on its first command (`togeda_project::alt_groups::to_groups`,
+the same code the app runs on open): a version "Before alternatives became groups" first, the Main's tracks into a group
+"Main", each alternative's tracks (by `trackcopy`, its plug-in settings, returns and Session View clips with them) into a
+closed, Inactive group named after it ("drums · 126 BPM" at another tempo), then `Alternatives/` moves to
+`Backups/Alternatives/`, where backups still use the Main's plug-in store (`backup::store_for`); the line goes to
+stderr. Not while the window has it open (the window did it when it opened) or with `--dry-run`. An old alternative's file
+given as the project is its Main's. `togeda version <p> "<name>"` and `versions <p>` write and read the versions kept in
+the .togeda (`versions.json`, marks in the song's history; the window merges them by id, the newer rename or delete
+winning). `togeda new` refuses a name like an existing project's copy ("v2", "(copy)", " 2") unless `--force`. `togeda
+fold <main> <copy>… [--dry]` folds copies in as Inactive groups: each sound into the Main's Audio Files once (by
+SHA-256), Bounced Files into `Bounced Files/<name>/`, Picture moved, the copy's file kept in Backups/Alternatives, the
+rest to the Trash; the app's Combine into One Project is the same code. Always show `--dry` to the person before folding
+their folders.
 `togeda find-audio <project> <folder> [--dry] [--json]` finds a project's missing sounds in a folder by their bytes
 (length from the header first, then SHA-256), copies matches into Audio Files and copies nothing with `--dry`; the
 app's File › Find Missing Audio… is the same code (crates/project/src/find_audio.rs).
@@ -399,8 +398,7 @@ there (`SongFolders::adopt`; its file takes the folder's name) instead of a new
 
 **Explicit save and agents** (Leo 2026-12-03, Q1a): the window's `.togeda`
 changes only on File › Save (Cmd+S) and the other explicit writes (Save
-Version, Put Online, Stop Sharing, Clean Up, Save as Template, the
-alternatives' actions); every edit in between goes into a hidden copy beside
+Version, Put Online, Stop Sharing, Clean Up, Save as Template); every edit in between goes into a hidden copy beside
 it, `.<file name>.unsaved` (`editor_core::edit::unsaved_path`, written off the
 window's thread after each edit; crash recovery offers it). The heartbeat's
 `dirty` is "edits since the last Save". A flush ask no longer writes the

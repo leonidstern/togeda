@@ -204,7 +204,8 @@ their part now. Where to look instead:
   server stay as they are. The save sheet starts in the song's Bounced Files.
   `tests/song-folders-e2e.mjs` (Linux CI; headless takes
   `DAW_BRIDGE_APP_ORIGIN` and `DAW_BRIDGE_SONGS`).
-- Alternatives (Leo 2026-11-30, recs 1, 5, 6): `songOpen` with `altOf` keeps
+- Alternatives (Leo 2026-11-30, recs 1, 5, 6; the GPUI app makes them groups since 2026-12-07, docs/dev/agents.md "Groups
+  and versions", and nothing it runs asks for these messages): `songOpen` with `altOf` keeps
   a project in its Main's `Alternatives/<name>/` (song file, Backups,
   heartbeat and inbox there; `.togeda-alt.json` names it), its sounds in the
   Main's Audio Files; Audio Files, Bounced Files and Picture are the Main's. A

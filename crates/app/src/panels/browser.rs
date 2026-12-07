@@ -232,12 +232,6 @@ pub fn items(section: Section, song: &Song, open_name: &str, lib: &Library, now:
                     // One line (Leo 2026-12-03, "list should be much smaller"): "Open", else when it was last edited.
                     it.right = Some(if p.name == open_name { "Open".to_string() } else { short_ago(p.at, now) });
                     v.push(it);
-                    for a in &p.alternatives {
-                        let mut it = item(format!("p:{}", a.file.display()), &a.name, What::Project(a.file.clone()));
-                        it.indent = 1;
-                        it.right = Some(format!("Alt · {}", short_ago(a.at, now)));
-                        v.push(it);
-                    }
                 }
             }
             if !trash.is_empty() {
@@ -1945,7 +1939,7 @@ mod tests {
 
     #[test]
     fn projects_list_pins_first_and_trash_last() {
-        let entry = |n: &str, at: f64| ProjectEntry { name: n.into(), file: format!("/m/{n}/{n}.togeda").into(), at, alternatives: vec![] };
+        let entry = |n: &str, at: f64| ProjectEntry { name: n.into(), file: format!("/m/{n}/{n}.togeda").into(), at };
         let mut lib = Library { projects: vec![entry("New", 3.0), entry("Old", 2.0), entry("Gone", 1.0)], ..Default::default() };
         lib.marks.pin(&lib.projects[1].file.clone(), true);
         lib.marks.trash(&lib.projects[2].file.clone(), true, 5.0);

@@ -329,7 +329,7 @@ fn rows(lab: &mut Lab, _: &mut Window, _: &mut Context<Lab>) -> AnyElement {
     let list = div().w(px(theme::W_BROWSER)).flex().flex_col().bg(theme::c(theme::FILL_2))
         .child(GroupRow::new("g-open", "Projects", true).count("4"))
         .child(ListRow::new("r1", "Calm My Thoughts").sub("Today, 18:40").selected(true))
-        .child(ListRow::new("r2", "Heart Coherence").sub("Yesterday").right("2 alternatives"))
+        .child(ListRow::new("r2", "Heart Coherence").sub("Yesterday").right("12 tracks"))
         .child(ListRow::new("r3", "Slower Intro").indent(1).dim(true))
         .child(ListRow::new("r4", "07 Heart Coherence (Claude cut), the version Anna sent back").color(theme::TRACK[1]))
         .child(GroupRow::new("g-closed", "Trash", false).count("2"));
