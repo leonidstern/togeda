@@ -9,6 +9,10 @@ use gpui::{App, Anchor, Bounds, ElementId, Pixels, FocusHandle, SharedString, Wi
 use std::cell::Cell;
 use std::rc::Rc;
 
+/// Between a drop-down's button and its menu, and the least room kept to the window's edge.
+const DROP_GAP: f32 = 4.;
+const DROP_MARGIN: f32 = 8.;
+
 #[derive(IntoElement)]
 pub struct Select {
     id: ElementId,
@@ -68,7 +72,8 @@ impl RenderOnce for Select {
         let was = window.use_keyed_state((self.id.clone(), "was"), cx, |_, _| None::<FocusHandle>);
         // Where the button is, for the Mac's menu under it.
         let area = window.use_keyed_state((self.id.clone(), "area"), cx, |_, _| Rc::new(Cell::new(None::<Bounds<Pixels>>))).read(cx).clone();
-        let button_w = area.get().map_or(0., |b| f32::from(b.size.width));
+        let btn = area.get();
+        let button_w = btn.map_or(0., |b| f32::from(b.size.width));
         let label: SharedString = if self.mixed { states::MIXED_WORD.into() } else {
             self.options.iter().find(|(v, _)| *v == self.value).map(|(_, l)| l.clone()).unwrap_or_else(|| self.value.clone())
         };
@@ -147,18 +152,30 @@ impl RenderOnce for Select {
             .when(!self.disabled, |d| d.on_action(move |_: &super::focus::Press, w, cx| opener(w, cx)))
             .when(!self.disabled, |d| d.on_click(move |_, w, cx| opener2(w, cx)))
             .when(is_open, |d| {
-                d.child(deferred(
-                    anchored().anchor(Anchor::TopLeft).snap_to_window_with_margin(px(8.)).child(
-                        // occlude: a click on the menu never reaches what lies under it (the side panel's tabs).
-                        div().mt(px(if self.small { theme::H_CTL_XS } else { theme::H_CTL } + 4.)).occlude()
-                            .child(
-                                Menu::new("select-menu", items)
-                                    .min_w(self.width.max(button_w))
-                                    .text_size(theme::T_XS)
-                                    .on_close(move |w, cx| c2(w, cx)),
-                            ),
-                    ),
-                ).priority(1))
+                // Under the button, never over it (Leo 2026-12-07, Snap's menu covered its button): it keeps to the
+                // room below and scrolls past it; only when below is short and above has more does it open above.
+                let rows = (self.options.len() as f32) * super::seg::SEG_ITEM + 2. * theme::SPACE_TIGHT + 2.;
+                let menu = Menu::new("select-menu", items)
+                    .min_w(self.width.max(button_w))
+                    .text_size(theme::T_XS)
+                    .on_close(move |w, cx| c2(w, cx));
+                let placed = match btn {
+                    Some(b) => {
+                        let vh = f32::from(window.viewport_size().height);
+                        let (top, bottom) = (f32::from(b.origin.y), f32::from(b.origin.y + b.size.height));
+                        let below = vh - bottom - DROP_GAP - DROP_MARGIN;
+                        let above = top - DROP_GAP - DROP_MARGIN;
+                        let up = rows > below && above > below;
+                        let (anchor, y, room) = if up { (Anchor::BottomLeft, top - DROP_GAP, above) } else { (Anchor::TopLeft, bottom + DROP_GAP, below) };
+                        anchored().anchor(anchor).position(gpui::point(b.origin.x, px(y))).snap_to_window_with_margin(px(DROP_MARGIN))
+                            // occlude: a click on the menu never reaches what lies under it (the side panel's tabs).
+                            .child(div().occlude().child(menu.max_h(room.max(super::seg::SEG_ITEM * 3.))))
+                    }
+                    // Not measured yet (the first frame): just under where the button lays out.
+                    None => anchored().anchor(Anchor::TopLeft).snap_to_window_with_margin(px(DROP_MARGIN))
+                        .child(div().mt(px(if self.small { theme::H_CTL_XS } else { theme::H_CTL } + DROP_GAP)).occlude().child(menu)),
+                };
+                d.child(deferred(placed).priority(1))
             })
     }
 }

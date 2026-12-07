@@ -1883,7 +1883,8 @@ follow, add one line here in the same PR.
   Colors in those menus (Leo 2026-12-01, "put track colors compact inside first menu just colors no names"): Clip,
   Track and Section Color are one row of color squares in the menu itself, no submenu and no names (`MenuItem::colors`).
   Drop-downs (kit Select: Snap, Nudge, Export's pickers and the rest) are the kit's own drawn menu, not NSMenus (Leo
-  2026-12-04, option 1): under the button, at least its width, a check on the pick, the arrows, Return, Esc and typed
+  2026-12-04, option 1): under the button, never over it (Leo 2026-12-07: where the room below is short its rows
+  scroll; it opens above only when above has more room), at least its width, a check on the pick, the arrows, Return, Esc and typed
   letters (key context `DropMenu`), the same in every build. The plug-in picker and a card's sound list
   stay drawn panels (search field, arrows audition). A menu's Add Comment… / Ask Agent… opens the Chat even when closed.
 - Menu bar trim (Leo 2026-12-02, "do recs" 1-8 on the menu bar trim page 2YVqaGEetErfNuNuNdGuut): keys that move,
