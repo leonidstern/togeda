@@ -276,6 +276,9 @@ follow, add one line here in the same PR.
   types, Option-click resets; the wheel changes nothing. A single click picks it (ring), ↑/↓ step it until Esc, a
   click elsewhere or focus loss. `kit::value` (ValueDrag, follow, ValuePick), `editor_core::value_drag` for the math;
   number fields get it from TextField (`Doc::drag_writes` for ones that write on Enter).
+  Times drag by their size (Leo 2026-12-07, a 1318 ms Fade In moved 1 ms a step): ms fields (Clip View's fades with
+  "ms" and Gain with "dB" after the box, the Fades dialog, Strip Silence's pads) step about 5 % of the value on 1-2-5
+  steps, whole ms, Shift a tenth of that (`TextField::scaled`, `value_drag::scaled_step`; scenarios/fade-drags.test).
 - **Design system** (Leo 2026-12-01, "create ds rules and system to stay in it"): the rules are
   docs/dev/design-system.md, for the web app and the native GPUI editor alike. Tokens only (theme.css on the web,
   `crates/app/src/kit/theme.rs` in GPUI, one for one), controls only from the kits, nothing raw in a screen.

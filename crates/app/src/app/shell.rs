@@ -1747,6 +1747,8 @@ impl Shell {
             g.push(("selected_clip_tracks", sel.iter().map(|c| track(&c.span.t)).collect::<Vec<_>>().join(", ")));
             g.push(("selected_clip_gains", sel.iter().map(|c| format!("{}", c.gain_db)).collect::<Vec<_>>().join(", ")));
             g.push(("selected_clip_fades", sel.iter().filter(|c| c.fades.is_some()).count().to_string()));
+            // Each selected clip's Fade In and Fade Out in ms, as Clip View shows them ("1318/122").
+            g.push(("selected_clip_fade_ms", sel.iter().map(|c| { let t = crate::clipprops::texts(s, c, crate::clipprops::frames_of(s, c)); format!("{}/{}", t.fin, t.fout) }).collect::<Vec<_>>().join(", ")));
             g.push(("selected_clip_muted", sel.iter().filter(|c| c.mute).count().to_string()));
             // The project's comment threads, from the comments doc the Chat lists (Song.comments is only filled when a file is
             // read, so it stayed 0 after a comment was sent).

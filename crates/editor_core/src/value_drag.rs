@@ -148,6 +148,72 @@ pub fn text_number_stepped(text: &str, n: i64, shift: bool) -> Option<String> {
     Some(format!("{v:.places$}{rest}"))
 }
 
+/// How much of a scaled value one step is (`scaled_step`): about 5 %, so the value doubles every 14 to 16 steps (60
+/// points of drag), as Live's time values move: a few ms near 0, tens of ms past a second.
+pub const SCALE: f64 = 0.05;
+
+/// A step for a value whose step grows with it (times in ms: fades, pads): `SCALE` of it on 1-2-5 steps, at least
+/// `min` (Leo 2026-12-07: a Fade In of 1318 ms moved 1 ms a step).
+pub fn scaled_step(v: f64, min: f64) -> f64 {
+    let raw = v.abs() * SCALE;
+    if raw <= min { return min; }
+    let p = 10f64.powf(raw.log10().floor());
+    let m = raw / p;
+    // The nearest 1, 2 or 5 on a log scale (√2, √10, √50 between them).
+    let nice = if m < 2f64.sqrt() { 1.0 } else if m < 10f64.sqrt() { 2.0 } else if m < 50f64.sqrt() { 5.0 } else { 10.0 };
+    (nice * p).max(min)
+}
+/// `n` steps of a scaled value from `v0` (each its own size, landing on its step: 1318 + 1 is 1350), in `lo..=hi`.
+pub fn scaled_by(v0: f64, n: i64, min: f64, lo: f64, hi: f64) -> f64 {
+    let mut v = v0;
+    for _ in 0..n.unsigned_abs().min(10_000) {
+        let next = if n > 0 {
+            // The next multiple of its step above it.
+            let s = scaled_step(v, min);
+            ((v / s).floor() + 1.0) * s
+        } else {
+            // The multiple below it that a step up comes back from: of its own step, or of the smaller step below a
+            // change of step size, so a drag up and back meets the same values.
+            let s = scaled_step(v, min);
+            let c = ((v / s).ceil() - 1.0) * s;
+            let s2 = scaled_step(c.max(0.0), min);
+            if s2 < s { ((v / s2).ceil() - 1.0) * s2 } else { c }
+        };
+        v = next.clamp(lo, hi);
+        if v == lo || v == hi { break; }
+    }
+    v
+}
+/// A scaled value after a drag of `dy_up` points: a step every `PX_PER_STEP`, growing with the value; Shift is fine,
+/// a tenth of the step where the press was (at least `min`), the same each step.
+pub fn scaled_after(v0: f64, dy_up: f32, fine: bool, min: f64, lo: f64, hi: f64) -> f64 {
+    let n = (dy_up / PX_PER_STEP).trunc() as i64;
+    if !fine { return scaled_by(v0, n, min, lo, hi); }
+    let unit = (scaled_step(v0, min) / 10.0).max(min);
+    (((v0 + n as f64 * unit) / unit).round() * unit).clamp(lo, hi)
+}
+/// Places a number with steps of at least `min` shows (1 → 0, 0.1 → 1).
+fn places_of(min: f64) -> usize { if min >= 1.0 { 0 } else { (-min.log10()).ceil().max(0.0) as usize } }
+/// Splits "1318 ms" into its number and the words after it.
+fn split_num(t: &str) -> Option<(f64, &str)> {
+    let t = t.trim();
+    let end = t.char_indices().find(|&(j, c)| !(c.is_ascii_digit() || c == '.' || (j == 0 && (c == '-' || c == '+')))).map_or(t.len(), |(j, _)| j);
+    let (num, rest) = t.split_at(end);
+    Some((num.parse().ok()?, rest))
+}
+/// A scaled field's text ("1318 ms") after a drag (`scaled_after`), never below 0, the words after it kept.
+pub fn text_scaled_after(text: &str, dy_up: f32, fine: bool, min: f64) -> Option<String> {
+    let (v0, rest) = split_num(text)?;
+    let v = scaled_after(v0, dy_up, fine, min, 0.0, f64::MAX);
+    Some(format!("{v:.p$}{rest}", p = places_of(min)))
+}
+/// A scaled field's text after `n` arrow steps: each its own size (`scaled_by`), Shift ten of them.
+pub fn text_scaled_stepped(text: &str, n: i64, shift: bool, min: f64) -> Option<String> {
+    let (v0, rest) = split_num(text)?;
+    let v = scaled_by(v0, if shift { n * 10 } else { n }, min, 0.0, f64::MAX);
+    Some(format!("{v:.p$}{rest}", p = places_of(min)))
+}
+
 #[cfg(test)]
 mod tests {
     #[test]
@@ -266,5 +332,50 @@ mod tests {
         assert_eq!(part_after(960.0, Part::Sixteenth, -9, bar, beat, 240.0), 240.0, "a length stays a sixteenth");
         assert_eq!(arrow_part(Part::Sixteenth, true), Part::Bar);
         assert_eq!(arrow_part(Part::Beat, false), Part::Beat);
+    }
+
+    #[test]
+    fn a_time_steps_by_its_size_on_1_2_5_steps() {
+        assert_eq!(scaled_step(0.0, 1.0), 1.0, "at least the smallest step");
+        assert_eq!(scaled_step(20.0, 1.0), 1.0);
+        assert_eq!(scaled_step(122.0, 1.0), 5.0);
+        assert_eq!(scaled_step(1318.0, 1.0), 50.0);
+        assert_eq!(scaled_step(10_000.0, 1.0), 500.0);
+        assert_eq!(scaled_by(1318.0, 1, 1.0, 0.0, f64::MAX), 1350.0, "lands on its step");
+        assert_eq!(scaled_by(1318.0, -1, 1.0, 0.0, f64::MAX), 1300.0, "or the one below");
+        assert_eq!(scaled_by(3.0, -10, 1.0, 0.0, f64::MAX), 0.0, "never below 0");
+    }
+    #[test]
+    fn a_fade_drag_covers_its_range_in_a_few_hundred_points() {
+        // The complaint: 1318 ms moved 1 ms each 4 points. Now 100 points up is about three times it, down to 0 in 450.
+        let up = scaled_after(1318.0, 100.0, false, 1.0, 0.0, f64::MAX);
+        assert!(up > 2500.0 && up < 5000.0, "{up}");
+        let gone = scaled_after(1318.0, -480.0, false, 1.0, 0.0, f64::MAX);
+        assert_eq!(gone, 0.0);
+        // From 0: whole ms for the first 30 (short fades want them), then growing: a second in under 450 points.
+        assert_eq!(scaled_after(0.0, 80.0, false, 1.0, 0.0, f64::MAX), 20.0);
+        let from0 = scaled_after(0.0, 440.0, false, 1.0, 0.0, f64::MAX);
+        assert!(from0 > 1000.0 && from0 < 2000.0, "0 to a long fade in one drag: {from0}");
+        // Every step goes the way of the drag, up and down the whole range.
+        let mut last = 0.0;
+        for i in 1..200 { let v = scaled_after(0.0, i as f32 * PX_PER_STEP, false, 1.0, 0.0, f64::MAX); assert!(v > last, "step {i}"); last = v; }
+        for i in 1..200 { let v = scaled_by(last, -1, 1.0, 0.0, f64::MAX); assert!(v < last || last == 0.0, "down {i}"); last = v; }
+    }
+    #[test]
+    fn up_then_back_down_meets_the_same_values() {
+        let mut v = 0.0;
+        let mut seen = vec![v];
+        for _ in 0..120 { v = scaled_by(v, 1, 1.0, 0.0, f64::MAX); seen.push(v); }
+        for want in seen.iter().rev().skip(1) { v = scaled_by(v, -1, 1.0, 0.0, f64::MAX); assert_eq!(v, *want); }
+    }
+    #[test]
+    fn shift_fine_is_a_tenth_of_the_step_and_whole_ms_stay_whole() {
+        assert_eq!(scaled_after(1318.0, 4.0, true, 1.0, 0.0, f64::MAX), 1325.0, "a 5 ms step at 1318");
+        assert_eq!(scaled_after(122.0, 4.0, true, 1.0, 0.0, f64::MAX), 123.0, "at least 1 ms");
+        assert_eq!(text_scaled_after("1318", 4.0, true, 1.0).as_deref(), Some("1325"), "no decimals on ms");
+        assert_eq!(text_scaled_after("122 ms", 8.0, false, 1.0).as_deref(), Some("130 ms"), "the unit kept");
+        assert_eq!(text_scaled_stepped("1318", 1, false, 1.0).as_deref(), Some("1350"));
+        assert_eq!(text_scaled_stepped("1318", 1, true, 1.0), text_scaled_after("1318", 40.0, false, 1.0), "Shift ↑ is ten steps");
+        assert_eq!(text_scaled_after("Bass", 4.0, false, 1.0), None);
     }
 }

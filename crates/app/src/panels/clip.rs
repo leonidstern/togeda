@@ -99,6 +99,8 @@ impl ClipPanel {
                 t.length = f == F::Length;
                 // Option-click: 0 dB, no transpose.
                 if matches!(f, F::Gain | F::Transpose) { t.default = Some("0".into()); }
+                // Fades are whole ms whose step grows with them: 1318 drags by 50s, 12 by 1s (Leo 2026-12-07).
+                if matches!(f, F::FadeIn | F::FadeOut) { t.scaled = Some(1.0); }
                 crate::panels::state::Doc::drag_writes(&doc, &mut t);
                 t
             }))
@@ -512,6 +514,8 @@ impl Render for ClipPanel {
         let slot = |s: &'static str, e: Entity<TextField>, w: f32| div().flex().flex_none().items_center().gap(theme::sp(1.))
             .child(div().whitespace_nowrap().text_color(theme::c(theme::FG_3)).child(s.to_string()))
             .child(crate::targets::mark(div().id(s).w(px(w)).flex_none().child(e), &format!("Clip {s}"), "field"));
+        // A value with its unit after the box, as the Strip Silence panel's ("dB", "ms": a bare 1318 didn't say what it was).
+        let slot_u = |s: &'static str, e: Entity<TextField>, w: f32, u: &str| slot(s, e, w).child(unit(u));
         // The clip's half (pick 9): Start and Length, then Warp's state, always in sight (a folded Warp hid it).
         let warp_btn = Push::new("clip-warp", "Warp").small().tone(if warp_on { Tone::Lit } else { Tone::Plain }).disabled(!has_audio)
             .on_click(on(&me, Box::new(move |p, c, cx| {
@@ -548,8 +552,8 @@ impl Render for ClipPanel {
         let long = c.wb.is_none() && song.files.iter().find(|f| Some(&f.hash) == c.blob.as_ref()).is_some_and(|f| f.frames / song.rate.max(1.0) > editor_core::warp_plan::LOOP_SECONDS);
         let task_half: gpui::AnyElement = match task {
             Task::Gain => div().flex().flex_none().flex_wrap().items_center().gap(theme::sp(2.))
-                .child(slot("Gain", self.field(F::Gain), ROW_NUM_W)).child(steps)
-                .child(slot("Fade In", self.field(F::FadeIn), ROW_NUM_W)).child(slot("Fade Out", self.field(F::FadeOut), ROW_NUM_W)).child(shape_sel)
+                .child(slot_u("Gain", self.field(F::Gain), ROW_NUM_W, "dB")).child(steps)
+                .child(slot_u("Fade In", self.field(F::FadeIn), ROW_NUM_W, "ms")).child(slot_u("Fade Out", self.field(F::FadeOut), ROW_NUM_W, "ms")).child(shape_sel)
                 .child(Push::new("clip-loop", "Loop").small().tone(if c.ml.is_some() { Tone::Lit } else { Tone::Plain })
                     .disabled(!has_audio || c.lock).info("Loop: drag the clip's end and its audio plays again and again")
                     .on_click(on(&me, Box::new(move |p, c, cx| p.toggle_loop(c, cx)))))
