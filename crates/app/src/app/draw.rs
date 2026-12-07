@@ -809,18 +809,8 @@ pub fn paint_all(data: &Data, v: View, ov: &Overlay, bounds: Bounds<Pixels>, win
     // everything"): its triangle under the sections strip (7 x 5, T2 on the lab) and one line down the bar numbers,
     // the picture, tempo and notes bands, the tracks and Main.
     window.with_content_mask(Some(ContentMask { bounds: rect(ax, oy, aw, h) }), |window| {
-        let px_ = on_px(x_of(v.playhead));
-        // White in every theme (Leo 2026-12-04, "trackhead white pls"): the WHITE token is the near-black ink in the
-        // light themes (Daylight, Paper), where ON_ACCENT is the white.
-        let mark = theme::c(if theme::theme().light { theme::ON_ACCENT } else { theme::WHITE });
-        let head_y = oy + crate::looping::MARKERS_H;
-        let mut pb = gpui::PathBuilder::fill();
-        pb.move_to(gpui::point(px(px_ - 3.0), px(head_y)));
-        pb.line_to(gpui::point(px(px_ + 4.0), px(head_y)));
-        pb.line_to(gpui::point(px(px_ + 0.5), px(head_y + 5.0)));
-        pb.close();
-        if let Ok(p) = pb.build() { window.paint_path(p, mark); }
-        window.paint_quad(fill(rect(px_, head_y, theme::LINE_W, (ay + ah - head_y).max(0.0)), mark));
+        // White in every theme (Leo 2026-12-04, "trackhead white pls"), as the Clip View's and the piano roll's.
+        crate::kit::line::playhead(window, x_of(v.playhead), oy + crate::looping::MARKERS_H, ay + ah);
     });
 
     let dt = t_start.elapsed().as_secs_f64() * 1e3;

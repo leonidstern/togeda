@@ -55,6 +55,8 @@ pub struct Frame {
     pub pads: Option<BTreeMap<i64, String>>,
     /// Pitches sounding now on the clip's track while the song plays: their keys light in the track's color.
     pub sounding: BTreeSet<i64>,
+    /// Where the song plays in the clip (timeline ticks, a loop's repeats folded back), while it does.
+    pub playhead: Option<f64>,
 }
 
 /// How strong a note's color is: its velocity, never under 45 % so a soft note stays in sight, less with a chance under
@@ -278,6 +280,16 @@ pub fn paint(f: &Frame, b: Bounds<Pixels>, window: &mut Window, cx: &mut App) {
     // The bar (its tabs and readout are elements over it).
     block(window, ox, oy, 0.0, g.bar_y(), g.w, LANE_BAR, theme::c(theme::FILL_2_SOLID));
     block(window, ox, oy, 0.0, g.bar_y(), g.w, 1.0, theme::c(theme::LINE_EDGE));
+    // The playhead while the song plays the clip (Live's piano roll): from the ruler's top down through the notes and
+    // the lanes, last, as on the timeline; a looping clip's wraps back to the loop's start.
+    if let Some(t) = f.playhead {
+        let x = g.x(t);
+        if x >= g.kw() && x < g.w {
+            window.with_content_mask(Some(ContentMask { bounds: rb(ox, oy, g.kw(), 0.0, g.grid_w(), g.bar_y()) }), |window| {
+                crate::kit::line::playhead(window, ox + x, oy, oy + g.bar_y());
+            });
+        }
+    }
 }
 
 /// The lane's scale as the corner under the keys labels it: (value 0..1, words) at its top, middle and foot. Velocity

@@ -85,6 +85,8 @@ pub struct WavePane {
     edge: Option<(bool, f32, Option<f32>)>,
     /// The right-click menu: where it opened (window px) and the press in pane px, its rows made from there.
     menu: Option<(gpui::Point<Pixels>, f32, f32)>,
+    /// The mix, whose transport places the playhead while the song plays.
+    mix: Entity<crate::mixer::Mix>,
 }
 
 /// What a gesture needs of the clip, read once.
@@ -93,7 +95,7 @@ struct Ctx { clip: Arc<Clip>, rate: f64, bpm: f64, src: f64 }
 impl gpui::EventEmitter<WaveTook> for WavePane {}
 
 impl WavePane {
-    pub fn new(doc: Entity<Doc>, cx: &mut Context<Self>) -> Self {
+    pub fn new(doc: Entity<Doc>, mix: Entity<crate::mixer::Mix>, cx: &mut Context<Self>) -> Self {
         cx.observe(&doc, |this, _, cx| { this.want_hits(cx); cx.notify(); }).detach();
         // A gain point, fade or warp marker dragged: Esc leaves the clip as it was.
         crate::drags::watch(cx, |w: &WavePane, _| w.grab.is_some() || w.drag.is_some() || w.edge.is_some(), |w, _| {
@@ -101,7 +103,7 @@ impl WavePane {
             (w.grab, w.draft_gp, w.draft_gain, w.draft_fades, w.gbase) = (None, None, None, None, None);
             (w.drag, w.draft, w.base) = (None, None, None);
         });
-        WavePane { grab: None, draft_gp: None, draft_gain: None, gbase: None, draft_fades: None, pt: None, doc, clip: None, peaks: Arc::default(), focus: cx.focus_handle(), placed: Rc::default(), picked: None, drag: None, draft: None, base: None, over: false, live: None, hits: HashMap::new(), asked: HashSet::new(), view: None, ruler: None, sweep: None, edge: None, menu: None }
+        WavePane { grab: None, draft_gp: None, draft_gain: None, gbase: None, draft_fades: None, pt: None, doc, clip: None, peaks: Arc::default(), focus: cx.focus_handle(), placed: Rc::default(), picked: None, drag: None, draft: None, base: None, over: false, live: None, hits: HashMap::new(), asked: HashSet::new(), view: None, ruler: None, sweep: None, edge: None, menu: None, mix }
     }
     pub fn set_live(&mut self, live: crate::panels::audio::LiveOf, cx: &mut Context<Self>) { self.live = Some(live); self.want_hits(cx); }
     /// Asks the app for the shown warped clip's hits once (never blocks; no hits yet draws and snaps as before).
@@ -673,6 +675,8 @@ struct Frame {
     range: Option<(f32, f32)>,
     /// The S or E flag being dragged and where (pane px).
     edge: Option<(bool, f32)>,
+    /// Where the song plays in this clip (pane px), while it does.
+    playhead: Option<f32>,
 }
 
 const RULER: f32 = 18.0; // the bar numbers' strip on top, the piano roll's height (Leo 2026-12-04, pin 81)
@@ -862,6 +866,8 @@ fn paint(f: &Frame, b: Bounds<Pixels>, window: &mut Window, cx: &mut gpui::App) 
         quad(window, x, RULER + 12.0, 1.0, h - RULER - 12.0, c);
         quad(window, x, RULER, FLAG_W, FLAG_H, c);
     }
+    // The playhead while the song plays this clip (Live's Clip View), last, over everything, as on the timeline.
+    if let Some(x) = f.playhead { crate::kit::line::playhead(window, ox + x, oy, oy + h); }
 }
 
 impl WavePane {
@@ -874,6 +880,21 @@ impl WavePane {
         let sp = &c.clip.span;
         let x = |t: f64| g.x_of_frame(&map, sp.o + project::edit::ticks_to_src(&song, &c.clip, t - sp.s, sp.o));
         Some((x(r.s.max(sp.s)), x(r.e.min(c.clip.end_tick))))
+    }
+    /// Where the song plays in this clip, as pane px: while it plays and the playhead is on the clip, and the track
+    /// isn't playing a Session clip instead. The pane draws a looping clip's repeats where they play (pick 28), so
+    /// the line runs on through them as the audio under it does.
+    fn playhead_px(&self, c: &Ctx, cx: &gpui::App) -> Option<f32> {
+        let m = self.mix.read(cx);
+        let pos = m.transport.pos;
+        if !m.transport.playing || m.launcher.cuts().get(&c.clip.span.t).is_some_and(|o| o.from <= pos && pos < o.to) { return None; }
+        let song = self.doc.read(cx).song.clone();
+        let t = song.tempo.as_ref()?.tick_at(pos);
+        let sp = &c.clip.span;
+        if t < sp.s || t >= c.clip.end_tick { return None; }
+        let (map, g, ..) = self.lay(c);
+        let x = g.x_of_frame(&map, sp.o + project::edit::ticks_to_src(&song, &c.clip, t - sp.s, sp.o));
+        (0.0..self.width()).contains(&x).then_some(x)
     }
 }
 
@@ -900,8 +921,9 @@ impl Render for WavePane {
         let fades = self.draft_fades.clone().unwrap_or_else(|| self.fades(&c));
         let view = self.view_of(&c);
         let range = self.range_px(&c, cx);
+        let playhead = self.playhead_px(&c, cx);
         let frame = Frame {
-            view, range, edge: self.edge.and_then(|(l, _, x)| x.map(|x| (l, x))),
+            view, range, playhead, edge: self.edge.and_then(|(l, _, x)| x.map(|x| (l, x))),
             color, gain_db, tempo, fades, pt: self.pt, gp: self.draft_gp.clone().unwrap_or_else(|| c.clip.gp.clone()),
             wm: self.draft.clone().unwrap_or_else(|| c.clip.wm.clone()),
             clip: c.clip, picked: self.picked, rate: c.rate, bpm: c.bpm, warped, peaks: self.peaks.clone(), hits,
