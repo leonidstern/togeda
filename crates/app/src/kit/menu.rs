@@ -176,6 +176,8 @@ pub struct Menu {
     /// The picked row lights as it opens (a drop-down's current choice); a right-click menu opens with none lit, as
     /// the Mac's do (Leo 2026-12-07: a checked Snap to Grid stayed lit beside the row under the pointer).
     lit_pick: bool,
+    /// The most it may be tall; past it the rows scroll (a drop-down keeps to the room under its button).
+    max_h: Option<f32>,
 }
 
 /// A drop-down menu's keyboard (Leo 2026-12-02 option 1 on drop-downs, the kit's own menu): the row the arrows are on,
@@ -241,11 +243,13 @@ fn want_sub(o: &gpui::Entity<SubState>, want: Option<usize>, cx: &mut App) {
 
 impl Menu {
     pub fn new(id: impl Into<ElementId>, items: Vec<MenuItem>) -> Self {
-        Menu { id: id.into(), items: tidy(items), min_w: 160., on_close: None, nested: false, size: theme::T_BASE, keys: true, lit_pick: true }
+        Menu { id: id.into(), items: tidy(items), min_w: 160., on_close: None, nested: false, size: theme::T_BASE, keys: true, lit_pick: true, max_h: None }
     }
     /// At least as wide as the button that opened it.
     pub fn min_w(mut self, w: f32) -> Self { self.min_w = w; self }
     pub fn text_size(mut self, size: f32) -> Self { self.size = size; self }
+    /// At most `h` tall: the rows past it scroll, so the menu never has to move over the button that opened it.
+    pub fn max_h(mut self, h: f32) -> Self { self.max_h = Some(h); self }
     /// A right-click menu: nothing lit as it opens (the arrows start at the first row), only the row under the pointer.
     pub fn right_click(mut self) -> Self { self.lit_pick = false; self }
     /// Called after an item runs and on a click outside.
@@ -355,6 +359,7 @@ impl RenderOnce for Menu {
             .flex()
             .flex_col()
             .min_w(px(self.min_w))
+            .when_some(self.max_h, |d, h| d.max_h(px(h)).overflow_y_scroll())
             .p(px(theme::SPACE_TIGHT))
             .rounded(px(theme::R2))
             .bg(theme::c(theme::FLOAT))
