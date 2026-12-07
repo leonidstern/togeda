@@ -315,6 +315,14 @@ to right. The track's header lists the same plug-ins by name. See
 - Drag plug-ins in from the browser's **Plug-ins** section, or use **+ Add
   Plug-in** at the end. The **+** in each gap between cards adds one right
   there. Drag a card to reorder.
+- **Pick from the browser, as in Bitwig.** Every **+**, **+ Add Plug-in** and
+  **Swap…** opens the browser on **Plug-ins**, with the search ready for you to type. A strip at its top says
+  where your pick goes, such as **Insert on Bass before Pro-Q 3**, and a blue
+  line marks the spot in Track View and on the track's header. Double-click a
+  plug-in or one of its sounds, or press **Return** for the first one in the
+  list. **Cancel**, **Esc** or the same **+** again stops. Your filters,
+  collections and **›** sounds all work while you pick. If the browser was
+  hidden, it hides again once you're done.
 - Click a card to select it, **Shift**-click to add more. **Delete** removes
   them.
 - The power button turns a plug-in off: the whole card greys and says

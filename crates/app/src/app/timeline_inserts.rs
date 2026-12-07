@@ -2,7 +2,7 @@
 //! buttons in the corner above them, and each track's inserts, one per line right of the knobs. A click on an insert
 //! selects the track (the device chain follows the selected track); the square at its left turns a plug-in on or off.
 //! Each line says its latency (or why it isn't running), a drag moves it in its chain or onto another track (Option
-//! copies), the right-click menu is the card's, and the "+" under them opens the plug-in picker.
+//! copies), the right-click menu is the card's, and the "+" under them shows the browser's Plug-ins for the end of the chain.
 use super::draw::{hex, text, text_width};
 use super::{Timeline, header_w, RULER_H};
 use crate::inserts::{self, Add};
@@ -151,7 +151,7 @@ impl Timeline {
         if l.kind == inserts::Kind::Tail { return; } // where it plays and the like: the header's own click
         if let Some(doc) = self.doc.clone() { let t = id.clone(); doc.update(cx, |d, cx| d.select_track(Some(t), cx)); }
         match l.kind {
-            // The "+": the device chain's picker, adding at the end of this track's chain.
+            // The "+": the browser's plug-ins, for the end of this track's chain.
             inserts::Kind::Plus => { self.pick_plugin(&id, None, cx); return; }
             // "N more": the track's devices show (the device chain follows the selected track).
             inserts::Kind::More => { self.status("Every plug-in of the track is in Track View below"); return; }
@@ -174,8 +174,8 @@ impl Timeline {
         self.ins_drag = Some(InsDrag { track: id, unit: key, name: l.name.clone(), x0: x, y0: y, moved: false });
     }
 
-    /// The plug-in picker for a track's "+" (`swap` None) or an insert's Swap…, as a pop-up under that line
-    /// (Inserts.tsx AddInsert and its swap Popover).
+    /// A track's "+" (`swap` None) or an insert's Swap…: the browser shows its plug-ins for that place (Leo 2026-12-07,
+    /// "like in bitwig, from browser panel not dropdown"); the header marks where the pick goes.
     pub(super) fn pick_plugin(&self, track: &str, swap: Option<String>, cx: &mut Context<Self>) {
         let at = self.line_anchor(track, swap.as_deref().unwrap_or(inserts::PLUS), cx);
         if let Some(doc) = self.doc.clone() { doc.update(cx, |_, cx| cx.emit(crate::panels::DocEvent::PickPlugin { swap, at })); }

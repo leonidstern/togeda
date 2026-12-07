@@ -623,7 +623,7 @@ pub fn paint_all(data: &Data, v: View, ov: &Overlay, bounds: Bounds<Pixels>, win
             let hin = draw_header::HeadIn {
                 head: &head, vol, pan, meter: ov.meters.get(&t.id).copied().unwrap_or_default(),
                 inserts: ov.inserts.get(&t.id).unwrap_or(&none), tail: ov.tails.get(&t.id).unwrap_or(&none),
-                auto, drop: ov.ins_drop.as_ref().filter(|(k, _)| k == &t.id).map(|(_, p)| *p), takes_open: rows.lanes_of(i) > 0,
+                auto, drop: ov.ins_drop.as_ref().filter(|(k, _)| k == &t.id).map(|(_, p)| *p), swap: ov.ins_swap.as_ref().filter(|(k, _)| k == &t.id).map(|(_, u)| u.as_str()), takes_open: rows.lanes_of(i) > 0,
                 group_open: !tracks.get(i + 1).is_some_and(|m| m.parents.contains(&t.id) && rows.hidden(i + 1)),
                 chat: ov.chats.get(&t.id).copied().unwrap_or((0, false)), map: ov.map.as_deref(),
                 picked: ov.box_picked.as_ref().filter(|(k, _)| k == &t.id).map(|(_, p)| *p),
@@ -689,7 +689,7 @@ pub fn paint_all(data: &Data, v: View, ov: &Overlay, bounds: Bounds<Pixels>, win
                 let hin = draw_header::HeadIn {
                     head: &head, vol, pan, meter: ov.meters.get(&t.id).copied().unwrap_or_default(),
                     inserts: ov.inserts.get(&t.id).unwrap_or(&none), tail: &none, auto: None,
-                    drop: ov.ins_drop.as_ref().filter(|(key, _)| key == &t.id).map(|(_, p)| *p), takes_open: false, group_open: true,
+                    drop: ov.ins_drop.as_ref().filter(|(key, _)| key == &t.id).map(|(_, p)| *p), swap: ov.ins_swap.as_ref().filter(|(key, _)| key == &t.id).map(|(_, u)| u.as_str()), takes_open: false, group_open: true,
                     chat: (0, false), map: ov.map.as_deref(),
                     picked: ov.box_picked.as_ref().filter(|(key, _)| key == &t.id).map(|(_, p)| *p),
                     automated: (ov.automated.contains(&format!("vol:{}", t.id)), ov.automated.contains(&format!("pan:{}", t.id))),
@@ -711,7 +711,7 @@ pub fn paint_all(data: &Data, v: View, ov: &Overlay, bounds: Bounds<Pixels>, win
         let hin = draw_header::HeadIn {
             head: &head, vol: ov.mix.get(crate::mixer::MAIN_ID).map_or(0.0, |m| m.0), pan: 0.0, meter: ov.main_meter,
             inserts: ov.inserts.get(crate::mixer::MAIN_ID).unwrap_or(&none), tail: &none, auto,
-            drop: ov.ins_drop.as_ref().filter(|(k, _)| k == crate::mixer::MAIN_ID).map(|(_, p)| *p), takes_open: false, group_open: true, chat: (0, false), map: ov.map.as_deref(),
+            drop: ov.ins_drop.as_ref().filter(|(k, _)| k == crate::mixer::MAIN_ID).map(|(_, p)| *p), swap: ov.ins_swap.as_ref().filter(|(k, _)| k == crate::mixer::MAIN_ID).map(|(_, u)| u.as_str()), takes_open: false, group_open: true, chat: (0, false), map: ov.map.as_deref(),
             picked: ov.box_picked.as_ref().filter(|(k, _)| k == crate::mixer::MAIN_ID).map(|(_, p)| *p),
             automated: (ov.automated.contains(&format!("vol:{}", crate::mixer::MAIN_ID)), false),
             washes: [ov.box_washes.get(&format!("vol:{}", crate::mixer::MAIN_ID)).cloned(), None],

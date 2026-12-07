@@ -799,8 +799,8 @@ impl SessionView {
         crate::prefs::set("sessionWidths", serde_json::to_value(&self.widths).unwrap_or_default());
     }
     /// A click on a MIDI strip's instrument box: the instrument's window opens (a second click closes it, as an insert in
-    /// the track header does); with none, the device chain's plug-in picker opens under the box to add one, as the
-    /// header's "+ Add Plug-in" does.
+    /// the track header does); with none, the browser shows its plug-ins to add one, as the header's "+ Add Plug-in"
+    /// does.
     fn instrument_down(&mut self, col: &ColView, b: R, cx: &mut Context<Self>) {
         let id = col.id.clone();
         self.doc.update(cx, |d, cx| d.select_track(Some(id.clone()), cx));

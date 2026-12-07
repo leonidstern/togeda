@@ -140,12 +140,16 @@ fn insert_row(window: &mut Window, cx: &mut App, r: (f32, f32, f32, f32), l: &Li
 }
 
 /// Paints the one-line plug-ins of `across` at the row whose top is `y0` (from the header's top at `y`).
-fn paint_across(window: &mut Window, cx: &mut App, lines: &[Line], xs: &[(f32, f32)], ox: f32, y: f32, y0: f32, track_off: bool, drop: Option<usize>) {
+/// `swap`: the insert a plug-in picked in the browser will replace (Swap…), framed in the accent.
+fn paint_across(window: &mut Window, cx: &mut App, lines: &[Line], xs: &[(f32, f32)], ox: f32, y: f32, y0: f32, track_off: bool, drop: Option<usize>, swap: Option<&str>) {
     for (l, (x, w)) in lines.iter().zip(xs) {
         let r = (ox + x, y + y0, *w, inserts::H);
         let ty = r.1 + (r.3 - T_XS - 4.0) / 2.0;
         match l.kind {
-            Kind::Insert => insert_row(window, cx, r, l, l.off || track_off),
+            Kind::Insert => {
+                insert_row(window, cx, r, l, l.off || track_off);
+                if swap == Some(l.unit.as_str()) { framed(window, r, hex(theme::ACCENT)); }
+            }
             Kind::More => text(window, cx, &l.name, r.0 + 4.0, r.1 + (r.3 - T_MICRO - 4.0) / 2.0, T_MICRO, hex(theme::FG_2)),
             Kind::Plus => text(window, cx, &l.name, r.0 + 6.0, ty, T_XS, hex(theme::FG_3)),
             Kind::Tail => {}
@@ -161,7 +165,7 @@ fn paint_across(window: &mut Window, cx: &mut App, lines: &[Line], xs: &[(f32, f
 /// The lines under the name: inserts, "N more", the "+" and the lines after them (Inserts.tsx). `drop` is where a
 /// dragged insert would go. H6 (Leo 2026-12-02, "too much black lines in track header"): an insert is a light fill-1
 /// row (still a slot to drag), the "+" plain words, no frames or black inside the header.
-pub(super) fn paint_lines(window: &mut Window, cx: &mut App, lines: &[Line], ox: f32, y: f32, y0: f32, indent: f32, track_off: bool, drop: Option<usize>) {
+pub(super) fn paint_lines(window: &mut Window, cx: &mut App, lines: &[Line], ox: f32, y: f32, y0: f32, indent: f32, track_off: bool, drop: Option<usize>, swap: Option<&str>) {
     for (i, l) in lines.iter().enumerate() {
         let r = inserts::rect(ox, y, y0, lines, i, indent);
         let ty = r.1 + (r.3 - T_XS - 4.0) / 2.0;
@@ -171,6 +175,7 @@ pub(super) fn paint_lines(window: &mut Window, cx: &mut App, lines: &[Line], ox:
                 let tag_w = l.tag.as_ref().map_or(0.0, |t| text_width(window, t, T_MICRO));
                 let w = inserts::insert_w(text_width(window, &l.name, T_XS), tag_w, r.2);
                 insert_row(window, cx, (r.0, r.1, w, inserts::H), l, l.off || track_off);
+                if swap == Some(l.unit.as_str()) { framed(window, (r.0, r.1, w, inserts::H), hex(theme::ACCENT)); }
             }
             Kind::More => text(window, cx, &l.name, r.0 + 4.0, r.1 + (r.3 - T_MICRO - 4.0) / 2.0, T_MICRO, hex(theme::FG_2)),
             Kind::Plus => {
@@ -202,6 +207,8 @@ pub(super) struct HeadIn<'a> {
     /// The automation pickers under the name (the lane frame and its mode's word).
     pub auto: Option<(&'a lanes::paint::RowFrame, &'a str)>,
     pub drop: Option<usize>,
+    /// The insert a plug-in picked in the browser will replace (Swap… waiting).
+    pub swap: Option<&'a str>,
     pub takes_open: bool,
     /// A group: whether it is open (its members' rows show).
     pub group_open: bool,
@@ -311,11 +318,11 @@ pub(super) fn paint_track(window: &mut Window, cx: &mut App, t: &project::Track,
         (vec![], vec![])
     } else if hd::tall(h) {
         let lines = inserts::fit(i.inserts, &tail, inserts::room(h, y0), true, head.vca);
-        paint_lines(window, cx, &lines, ox, y, y0, indent, head.off, i.drop);
+        paint_lines(window, cx, &lines, ox, y, y0, indent, head.off, i.drop, i.swap);
         (lines, vec![])
     } else if y0 + inserts::H <= h - 2.0 {
         let (lines, xs) = across(window, i.inserts, hd::BODY_X + indent, hd::body_r(), head.vca);
-        paint_across(window, cx, &lines, &xs, ox, y, y0, head.off, i.drop);
+        paint_across(window, cx, &lines, &xs, ox, y, y0, head.off, i.drop, i.swap);
         (lines, xs)
     } else { (vec![], vec![]) };
     // Right: Live's grid, the number, S and Record Enable over the volume and pan boxes.

@@ -530,7 +530,7 @@ choose **Quit Togeda**.
 One window, two tabs:
 
 - **General:** **Open at Login**, **Zoom**, the version and **Check for Updates…**.
-- **Plug-ins:** which formats the plug-in picker lists (AU, VST3, CLAP),
+- **Plug-ins:** which formats the browser's **Plug-ins** list shows (AU, VST3, CLAP),
   **Keep plug-in windows in front** (on by default), and how many were found,
   with **Rescan**. A project still plays a plug-in in a format you hide.
 

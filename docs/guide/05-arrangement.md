@@ -713,17 +713,19 @@ own line, as in the Pro Tools Edit window.
   **Move Left** and **Right**, **Group Plug-ins** and **Delete**. See
   [Presets](08-mixing.md#presets).
 - **Swap…** puts another plug-in in its place, keeping its place, rack and
-  on/off. It needs the Togeda app, which lists your plug-ins.
+  on/off. The browser shows your plug-ins to pick from, and the insert is
+  outlined in blue until you do. It needs the Togeda app, which lists your plug-ins.
 - Drag an insert up or down to reorder it, or onto another track's header to
   move it there, racks too. Hold **Option** to copy it instead, settings and
   all. A preset dragged from the browser lands where you drop it. Drop a
   plug-in or an insert anywhere on a track's lane and it goes at the end of
   that track's chain; drop it below the last track for a new track with it
   (an instrument gets a MIDI track named after it).
-- **+**, or **+ Add Plug-in** on a track with none, lists your plug-ins to
-  add one at the end. Plug-ins in your [collections](03-togeda-app.md#collections)
-  come first. You can also drag one in from the browser's **Plug-ins**
-  section.
+- **+**, or **+ Add Plug-in** on a track with none, opens the browser on
+  **Plug-ins** to add one at the end, as in Bitwig: a blue line marks where it goes,
+  and a double-click or **Return** puts it there. See
+  [Plug-ins and racks](08-mixing.md#plug-ins-and-racks). You can also drag
+  one in from the browser's **Plug-ins** section.
 - Drag a track's bottom edge down to see all its inserts and the **+** under
   them. When they don't fit, the last line says how many more there are and opens Track View.
   Double-click the bottom edge to go back to the standard height.
@@ -897,7 +899,7 @@ clips.
 
 **Play it on the instruments you own.** Add a plug-in instrument to a MIDI
 track, the same way you add an effect: in its Track View, **Add Plug-in**
-lists your instruments first (Audio Units, VST3 and CLAP instruments, through the
+opens the browser's **Plug-ins**; pick one under **Kind** › **Instruments** (Audio Units, VST3 and CLAP instruments, through the
 Togeda app's Plug-ins). The instrument goes first on the track and plays its
 notes, live and in every export; effects after it process its sound. A MIDI
 track without an instrument, or with its instrument switched off, plays a

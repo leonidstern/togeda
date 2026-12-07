@@ -2,16 +2,15 @@
 //! plug-ins left to right in play order, edge to edge with 1 px between them (devices_card.rs draws each card: title
 //! bar, sound line, status, picture, knobs, meters, foot). A rack is its title bar with the preset line, a view column
 //! (Macros, Devices, Map written bottom to top), its macros and its plug-ins' own cards; folded ones are 22 px strips
-//! with the name written bottom to top. At the end, Add Plug-in opens a picker over the app's plug-ins (collections
-//! first; a MIDI track's instruments first, instruments only there); a plug-in dragged from the browser lands where it
-//! is dropped.
+//! with the name written bottom to top. At the end, Add Plug-in (like every "+" and Swap…) shows the browser's
+//! plug-ins with a strip saying where a pick goes, as Bitwig's browser does (Leo 2026-12-07); a plug-in dragged from
+//! the browser lands where it is dropped.
 //!
 //! Writes (project::edit::fx): the switch turns a plug-in or rack on and off, the arrow or a double-click on the title
 //! bar folds it, the title bar drags it to another place (a 1 px accent mark shows where; between two of a rack's
 //! plug-ins it joins the rack), a click selects it (Shift adds), Delete removes the selection, Cmd+G groups it into a
 //! rack and Cmd+Shift+G ungroups. The ··· menu has the same and Swap…, Move Left/Right, Rename Rack…. Each is one named
 //! Undo step. Knobs, macros, presets and plug-in windows come with the next pieces (M10b).
-use crate::kit::ScrollBar;
 use super::state::{Doc, Library};
 use crate::kit::{knob, theme, FieldEvent, Menu, MenuItem, Push, TextField};
 use applink::msg::{ClientMsg, PluginDesc};
@@ -43,13 +42,11 @@ mod synth;
 pub(crate) use card::{ab_switch, arrow, tiny, tiny_said, LEAD_XS};
 
 pub const HEIGHT: f32 = 304.0; // Detail View: a fixed 304 px (Leo 2026-10-28)
-const PICKER_W: f32 = crate::kit::theme::P_PANEL_SM;
-const POP_H: f32 = 260.0; // ds-ok: the web's picker pop-up (Inserts.tsx h-[260px])
+/// A plug-in search lists at most this many plug-ins that match.
+const LIST_MAX: usize = 60;
 const ADD_W: f32 = 180.0; // ds-ok: the web's Add Plug-in card
 /// Room left over in pick 9's guess (the views column, borders): a chain this close to the edge is measured unseen.
 const FIT_SLACK: f32 = 160.0; // ds-ok: a margin in a width guess, not drawn
-/// The picker lists at most this many plug-ins that match.
-const LIST_MAX: usize = 60;
 /// A card shows this many knobs when Configure picked none (two rows of four, TrackView.tsx KNOBS).
 const KNOBS: usize = 8;
 const KNOB_SIZE: f32 = crate::kit::theme::P_KNOB;
@@ -183,8 +180,8 @@ pub fn drop_index(t: &Track, unit: &str, target: Option<&str>) -> usize {
 /// An instrument plays a MIDI track's notes from its first slot (client.ts isInstrument).
 pub fn is_instrument(p: &PluginDesc) -> bool { editor_core::plugin_filters::is_instrument(p) }
 
-/// The picker's list: what matches `q` (name, maker, category), a MIDI track's instruments first; instruments only on
-/// a MIDI track. Sorted by name.
+/// A plug-in search's list (Render with Plug-in's): what matches `q` (name, maker, category), a MIDI track's
+/// instruments first; instruments only on a MIDI track. Sorted by name.
 pub fn offered<'a>(all: &'a [PluginDesc], q: &str, midi: bool) -> Vec<&'a PluginDesc> {
     let mut v = matching(all, q, midi);
     v.truncate(LIST_MAX);
@@ -203,10 +200,22 @@ fn matching<'a>(all: &'a [PluginDesc], q: &str, midi: bool) -> Vec<&'a PluginDes
     v
 }
 
-/// The picker: a new plug-in at the end, one at a place in the chain (a gap's "+", Track View pick 15), or another
-/// in a plug-in's place.
+/// Where a plug-in picked in the browser goes (Leo 2026-12-07, "like in bitwig, from browser panel not dropdown"): a
+/// new plug-in at the end, one at a place in the chain (a gap's "+", Track View pick 15), or another in a plug-in's
+/// place. Every "+", Add Plug-in and Swap… set it and show the browser's plug-ins; nothing else draws a picker.
 #[derive(Clone, Debug, PartialEq)]
-pub(super) enum Pick { Add, Insert(usize, Option<String>), Swap(String) }
+pub enum Pick { Add, Insert(usize, Option<String>), Swap(String) }
+
+/// A "+" or Swap… was pressed: the window shows the browser's plug-ins, saying where the pick goes.
+#[derive(Clone, Debug, PartialEq)]
+pub struct PickInBrowser;
+
+/// The place a pick goes, for the browser's strip and the track header's mark: the words, the track, and the place
+/// among the header's inserts (a line before it) or the insert being replaced.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Placing { pub words: String, pub track: String, pub at: PlaceMark }
+#[derive(Clone, Debug, PartialEq)]
+pub enum PlaceMark { Before(usize), Replace(String) }
 
 /// A card's title bar being dragged: which track and unit.
 #[derive(Clone, Debug)]
@@ -235,14 +244,11 @@ pub struct DevicePanel {
     sel_track: Option<String>,
     /// The ··· menu: which unit, where (window px).
     pub(super) menu: Option<(String, (f32, f32))>,
+    /// Where a plug-in picked in the browser goes, while a "+" or Swap… waits for one.
     pick: Option<Pick>,
-    /// Where the picker opens as a pop-up (a header's "+" or Swap…, in the window); None: in the chain.
-    pop_at: Option<(f32, f32)>,
-    search: Entity<TextField>,
-    query: String,
     /// Rename Rack…: which rack, and its name field.
     naming: Option<(String, Entity<TextField>)>,
-    /// The chain's sideways scroll; `reveal` brings the picker into view once it is drawn.
+    /// The chain's sideways scroll; `reveal` brings the place a pick goes into view once it is drawn.
     scroll: gpui::ScrollHandle,
     reveal: bool,
     /// The app's connection: what it says of each plug-in (Loading, Not installed, Stopped working) and Reload.
@@ -260,14 +266,10 @@ pub struct DevicePanel {
     pub(super) surf: super::surf::SurfUi,
     /// A kit's pad grid (panels/kit.rs).
     pub(super) kit: super::kit::KitUi,
-    /// The picker was opened from a track header: its search takes the keyboard when the panel next draws.
-    focus_search: bool,
     /// An EQ card's picked band (track, slot), else its loudest.
     bands: std::collections::BTreeMap<(String, String), String>,
     /// Card looks: what this person tries, Ask Agent for a Look, Edit Look, search, pages (devices_looks.rs).
     pub(crate) looks: looks::LookUi,
-    /// The plug-in collections, read when the picker opens (its "In Collections" list).
-    colls: editor_core::collections::Collections,
     /// A device card's info line (name, by, version, file), read from its program once per settings (slot key → the
     /// settings' fingerprint and what they said).
     pub(super) dev_info: std::collections::HashMap<String, (u64, Option<std::rc::Rc<editor_core::devices::SlotInfo>>)>,
@@ -340,28 +342,15 @@ impl Shown {
 
 impl DevicePanel {
     pub fn new(doc: Entity<Doc>, cx: &mut Context<Self>) -> Self {
-        let search = cx.new(|cx| { let mut f = TextField::new("Search plug-ins", cx).light(); f.lead = Some("⌕".into()); f });
         let presets = PresetUi::new(cx);
         let mut subs = vec![
             // MIDI Map Mode's tints and mappings on the knobs.
             cx.observe_global::<crate::midimap_link::Marks>(|_, cx| cx.notify()),
             cx.observe(&doc, |this, doc, cx| {
-                // Another track: its own selection, no picker left open.
+                // Another track: its own selection, no pick left waiting.
                 let t = doc.read(cx).selected_track.clone();
                 if t != this.sel_track { if let Some(old) = this.sel_track.clone() { this.surf_settle(&old, cx); } this.sel_track = t; this.sel.clear(); this.pick = None; this.naming = None; this.presets.map = None; this.mod_map = None; }
                 cx.notify()
-            }),
-            cx.subscribe(&search, |this: &mut Self, _, ev: &FieldEvent, cx| {
-                match ev {
-                    FieldEvent::Changed(q) => this.query = q.clone(),
-                    FieldEvent::Cancel => this.pick = None,
-                    FieldEvent::Submit(_) => {
-                        let (kept, rest) = this.offered(cx);
-                        let first = kept.into_iter().chain(rest).next();
-                        if let Some(p) = first { this.picked(&p, cx); }
-                    }
-                }
-                cx.notify();
             }),
         ];
         subs.push(cx.subscribe(&doc, |this: &mut Self, _, ev: &super::DocEvent, cx| this.doc_event(ev, cx)));
@@ -373,11 +362,11 @@ impl DevicePanel {
         let surf = super::surf::SurfUi::new(cx);
         subs.push(surf.subscribe(cx));
         let sel_track = doc.read(cx).selected_track.clone();
-        DevicePanel { configuring: None, doc, lib: None, focus: cx.focus_handle(), sel: vec![], sel_track, menu: None, pick: None, pop_at: None, search, query: String::new(), naming: None, scroll: gpui::ScrollHandle::new(), reveal: false, live: None, asked: Default::default(), asked_on: None, knob: None, mix: None, presets, surf, kit: Default::default(), focus_search: false, bands: Default::default(), looks: Default::default(), dev_info: Default::default(), mod_map: None, colls: Default::default(), blank: None,
+        DevicePanel { configuring: None, doc, lib: None, focus: cx.focus_handle(), sel: vec![], sel_track, menu: None, pick: None, naming: None, scroll: gpui::ScrollHandle::new(), reveal: false, live: None, asked: Default::default(), asked_on: None, knob: None, mix: None, presets, surf, kit: Default::default(), bands: Default::default(), looks: Default::default(), dev_info: Default::default(), mod_map: None, blank: None,
             shown: None, room: Default::default(), thin: Default::default(), thin_search: Default::default(), ab_menu: Default::default(), held_shown: None, seq_lane: Default::default(), step_shown: None, claude: Default::default(), view: crate::prefs::get("cardView").and_then(|v| v.as_str().map(editor_core::look::View::from_code)).unwrap_or_default(), ab: Default::default(), ranks: Default::default(), rank_track: None, fit_track: None, fit: Default::default(), fit_pending: false, fit_drawn: false, widths: vec![], row_w: 0.0, auto_cards: Default::default(),
             used: crate::prefs::get("cardUse").and_then(|v| serde_json::from_value(v).ok()).unwrap_or_default(), building: None, chain: chain::ChainUi::new(), _subs: subs }
     }
-    /// The app's plug-ins, for the picker (without one, Add Plug-in says none are listed).
+    /// The app's plug-ins (Plug-ins in the browser, a My Devices file's check).
     pub fn with_library(mut self, lib: Entity<Library>, cx: &mut Context<Self>) -> Self {
         self._subs.push(cx.observe(&lib, |_, _, cx| cx.notify()));
         self.lib = Some(lib);
@@ -678,24 +667,12 @@ impl DevicePanel {
         let id = d.selected_track.as_ref()?;
         d.song.tracks.iter().chain(d.song.returns.iter()).chain(d.song.main.iter()).find(|t| &t.id == id).cloned()
     }
-    /// The picker's two lists, in the order shown: with no search the plug-ins in a collection (all of them), then
-    /// the rest up to the cap; with a search just the matches.
-    fn offered(&self, cx: &gpui::App) -> (Vec<PluginDesc>, Vec<PluginDesc>) {
-        let midi = self.track(cx).is_some_and(|t| t.midi);
-        let Some(lib) = &self.lib else { return (vec![], vec![]) };
-        let lib = lib.read(cx);
-        if !self.query.trim().is_empty() { return (vec![], offered(&lib.plugins, &self.query, midi).into_iter().cloned().collect()) }
-        let (kept, mut rest): (Vec<&PluginDesc>, Vec<&PluginDesc>) = matching(&lib.plugins, "", midi).into_iter()
-            .partition(|p| (0..editor_core::presets::COLLECTIONS.len()).any(|i| self.colls.has(&p.vendor, &p.name, i)));
-        rest.truncate(LIST_MAX);
-        (kept.into_iter().cloned().collect(), rest.into_iter().cloned().collect())
-    }
     pub(super) fn write(&mut self, name: &str, cx: &mut Context<Self>, f: impl FnOnce(&mut project::edit::Editor, &str)) {
         let Some(t) = self.track(cx) else { return };
         self.doc.update(cx, |d, cx| d.write(name, cx, |e| f(e, &t.id)));
     }
 
-    /// Adds a plug-in to the selected track's chain (the picker, or Plug-ins in the browser). False with a reason when
+    /// Adds a plug-in to the selected track's chain (Plug-ins in the browser). False with a reason when
     /// it can't go there.
     pub fn add(&mut self, p: &PluginDesc, cx: &mut Context<Self>) -> Result<(), String> { self.add_at(p, None, cx) }
     pub fn add_at(&mut self, p: &PluginDesc, index: Option<usize>, cx: &mut Context<Self>) -> Result<(), String> { self.add_in(p, index, None, cx) }
@@ -729,42 +706,87 @@ impl DevicePanel {
     fn keep_device(&mut self, dev: &Option<(String, Vec<project::edit::FxParam>, bool)>, cx: &mut Context<Self>) {
         if let Some(part) = dev.as_ref().and_then(|d| editor_core::devices::part_of(&d.0)) { self.doc.update(cx, |d, _| d.edit.add_plugin_states([part])); }
     }
-    fn picked(&mut self, p: &PluginDesc, cx: &mut Context<Self>) {
-        match self.pick.take() {
+    /// A plug-in picked in the browser (double-click or Return), with one of its sounds when it came from inside its
+    /// row: where the waiting "+" or Swap… says, else at the end of the selected track's chain.
+    pub fn place(&mut self, p: &PluginDesc, sound: Option<editor_core::surf::Item>, cx: &mut Context<Self>) -> Result<(), String> {
+        let r = match self.pick.take() {
+            Some(Pick::Insert(i, None)) => self.add_with_sound(p, Some(i), sound, cx),
             Some(Pick::Swap(old)) => {
-                let key = self.doc.update(cx, |d, _| d.edit.ed.new_id());
-                let dev = match my_device(p) { Ok(d) => d, Err(why) => { self.doc.update(cx, |d, _| d.last_step = Some(why)); return cx.notify(); } };
-                self.keep_device(&dev, cx);
-                let s = NewFx { key: key.clone(), plugin: if dev.is_some() { editor_core::devices::PLUGIN_ID.into() } else { p.id.clone() }, name: p.name.clone(), vendor: p.vendor.clone(), format: p.format.clone(), inst: is_instrument(p) };
-                let k = key.clone();
-                self.write(&format!("Swap for {}", p.name), cx, |e, t| {
-                    e.swap_fx(t, &old, &s);
-                    if let Some((state, params, midi)) = &dev {
-                        set_device(e, t, &k, state, params);
-                        if *midi { e.set_fx_note_fx(t, &k, false); }
-                    }
-                });
-                self.sel = vec![key];
+                let track = self.track(cx).map(|t| t.id);
+                self.swap_for(&old, p, cx)?;
+                if let (Some(item), Some(t), Some(k)) = (sound, track, self.sel.first().cloned()) { self.sound_when_ready(t, k, item, cx); }
+                Ok(())
             }
-            Some(Pick::Insert(i, r)) => { if let Err(why) = self.add_in(p, Some(i), r, cx) { self.doc.update(cx, |d, _| d.last_step = Some(why)); } }
-            _ => { if let Err(why) = self.add(p, cx) { self.doc.update(cx, |d, _| d.last_step = Some(why)); } }
-        }
+            Some(Pick::Insert(i, Some(r))) => self.add_in(p, Some(i), Some(r), cx).map_err(|why| { self.doc.update(cx, |d, _| d.last_step = Some(why.clone())); why }),
+            _ => self.add_with_sound(p, None, sound, cx),
+        };
         cx.notify();
+        r
+    }
+    /// A saved rack or plug-in preset picked in the browser: in a Swap…'s place, else at the end of the chain.
+    pub fn place_preset(&mut self, id: &str, cx: &mut Context<Self>) {
+        let replace = match self.pick.take() { Some(Pick::Swap(old)) => Some(old), _ => None };
+        self.load_preset(id, replace, cx);
+        cx.notify();
+    }
+    /// The browser's Cancel or Esc: the "+" or Swap… stops waiting.
+    pub fn cancel_pick(&mut self, cx: &mut Context<Self>) {
+        if self.pick.take().is_some() { cx.notify(); }
+    }
+    pub fn picking(&self) -> bool { self.pick.is_some() }
+    /// Where the waiting pick goes, in words and as a mark on the track header.
+    pub fn placing(&self, cx: &gpui::App) -> Option<Placing> {
+        let pick = self.pick.as_ref()?;
+        let t = self.track(cx)?;
+        let lines = editor_core::inserts::lines(&t);
+        let ins: Vec<&editor_core::inserts::Line> = lines.iter().filter(|l| l.kind == editor_core::inserts::Kind::Insert).collect();
+        let line_of = |unit: &str| ins.iter().position(|l| l.unit == unit);
+        // A plug-in in a rack is placed by its rack's line.
+        let unit_of = |s: &FxSlot| s.rack.as_ref().map_or(s.key.clone(), |r| format!("rack:{r}"));
+        let (words, at) = match pick {
+            Pick::Add => (format!("Add to the end of {}", t.name), PlaceMark::Before(ins.len())),
+            Pick::Insert(i, _) => match t.fx.get(*i) {
+                Some(s) => {
+                    let u = unit_of(s);
+                    let name = cards(&t).iter().find(|c| c.unit() == u).map_or_else(|| shown_name(s), |c| c.name().to_string());
+                    (format!("Insert on {} before {name}", t.name), PlaceMark::Before(line_of(&u).unwrap_or(ins.len())))
+                }
+                None => (format!("Add to the end of {}", t.name), PlaceMark::Before(ins.len())),
+            },
+            Pick::Swap(u) => {
+                let name = cards(&t).iter().find(|c| &c.unit() == u).map(|c| c.name().to_string())
+                    .or_else(|| t.fx.iter().find(|s| &s.key == u).map(shown_name)).unwrap_or_default();
+                (format!("Replace {name} on {}", t.name), PlaceMark::Replace(u.clone()))
+            }
+        };
+        let track = if self.doc.read(cx).song.main.as_ref().is_some_and(|m| m.id == t.id) { crate::mixer::MAIN_ID.to_string() } else { t.id.clone() };
+        Some(Placing { words, track, at })
+    }
+    /// Another plug-in in `old`'s place (Swap…), with the same chain place and one Undo step.
+    fn swap_for(&mut self, old: &str, p: &PluginDesc, cx: &mut Context<Self>) -> Result<(), String> {
+        let key = self.doc.update(cx, |d, _| d.edit.ed.new_id());
+        let dev = my_device(p)?;
+        self.keep_device(&dev, cx);
+        let s = NewFx { key: key.clone(), plugin: if dev.is_some() { editor_core::devices::PLUGIN_ID.into() } else { p.id.clone() }, name: p.name.clone(), vendor: p.vendor.clone(), format: p.format.clone(), inst: is_instrument(p) };
+        let k = key.clone();
+        let old = old.to_string();
+        self.write(&format!("Swap for {}", p.name), cx, |e, t| {
+            e.swap_fx(t, &old, &s);
+            if let Some((state, params, midi)) = &dev {
+                set_device(e, t, &k, state, params);
+                if *midi { e.set_fx_note_fx(t, &k, false); }
+            }
+        });
+        self.sel = vec![key];
+        Ok(())
     }
     /// A track header asks (its "+" line, an insert's Swap…, a plug-in dropped on it): the selected track is that one.
     fn doc_event(&mut self, ev: &super::DocEvent, cx: &mut Context<Self>) {
         match ev {
-            super::DocEvent::PickPlugin { swap, at } => {
-                self.pop_at = *at;
+            super::DocEvent::PickPlugin { swap, .. } => {
                 self.sel_track = self.doc.read(cx).selected_track.clone();
                 self.sel = swap.iter().cloned().collect();
-                self.reveal = true;
-                self.colls = editor_core::collections::Collections::load();
-                self.pick = Some(match swap { Some(k) => Pick::Swap(k.clone()), None => Pick::Add });
-                self.query.clear();
-                self.search.update(cx, |f, cx| f.set_text("", cx));
-                self.focus_search = true;
-                cx.notify();
+                self.start_pick(match swap { Some(k) => Pick::Swap(k.clone()), None => Pick::Add }, cx);
             }
             super::DocEvent::AddPlugin { id, index, sound } => {
                 self.sel_track = self.doc.read(cx).selected_track.clone();
@@ -824,15 +846,14 @@ impl DevicePanel {
             _ => {}
         }
     }
-    fn open_picker(&mut self, pick: Pick, window: &mut Window, cx: &mut Context<Self>) {
+    fn open_picker(&mut self, pick: Pick, _window: &mut Window, cx: &mut Context<Self>) { self.start_pick(pick, cx); }
+    /// A "+" or Swap… waits for a plug-in: the browser shows its plug-ins and says where it goes.
+    /// The same "+" or Swap… pressed again stops waiting (a button that opens something closes it on the next press).
+    fn start_pick(&mut self, pick: Pick, cx: &mut Context<Self>) {
+        if self.pick.as_ref() == Some(&pick) { self.pick = None; return cx.notify(); }
         self.reveal = true;
-        self.pop_at = None;
-        self.colls = editor_core::collections::Collections::load();
         self.pick = Some(pick);
-        self.query.clear();
-        self.search.update(cx, |f, cx| f.set_text("", cx));
-        let h = gpui::Focusable::focus_handle(self.search.read(cx), cx);
-        window.focus(&h, cx);
+        cx.emit(PickInBrowser);
         cx.notify();
     }
 
@@ -1151,53 +1172,6 @@ impl DevicePanel {
         let p = pp.list(&t.id, key)?.iter().find(|p| p.i == i)?;
         Some(if p.unit.is_empty() || p.text.contains(&p.unit) { p.text.clone() } else { format!("{} {}", p.text, p.unit) })
     }
-    /// The picker (TrackView.tsx PluginPicker): the search, then with it empty the plug-ins in a collection first, each
-    /// with its collections' squares, and a line on the keys. A press outside closes it.
-    fn picker(&self, midi: bool, pop: bool, cx: &mut Context<Self>) -> impl IntoElement {
-        let total = self.lib.as_ref().map_or(0, |l| l.read(cx).plugins.len());
-        let (kept, rest) = self.offered(cx);
-        let inn = |p: &PluginDesc| (0..editor_core::presets::COLLECTIONS.len()).filter(|i| self.colls.has(&p.vendor, &p.name, *i)).collect::<Vec<_>>();
-        let head = |s: &'static str| div().px(theme::sp(1.5)).pt(theme::sp(1.)).pb(theme::sp(0.5)).text_size(px(theme::T_MICRO)).font_weight(FontWeight::NORMAL)
-            .text_color(theme::c(theme::FG_3)).child(s).into_any_element();
-        let option = |p: PluginDesc, cx: &mut Context<Self>| {
-            let q = p.clone();
-            let dots = inn(&p);
-            div().id(SharedString::from(format!("fx-insert-{}", p.id))).role(gpui::Role::ListBoxOption).aria_label(SharedString::from(p.name.clone()))
-                .flex().items_center().gap(theme::sp(2.)).px(theme::sp(1.5)).py(theme::sp(0.5)).rounded(px(theme::R1)).text_size(px(theme::T_XS))
-                .hover(|s| s.bg(theme::c(theme::ACCENT)).text_color(theme::c(theme::ON_ACCENT)))
-                .on_click(cx.listener(move |this, _, _, cx| this.picked(&q, cx)))
-                .child(div().flex_1().min_w_0().flex().flex_col()
-                    .child(p.name.clone())
-                    .child(div().text_size(px(theme::T_MICRO)).opacity(theme::O_QUIET).child(format!("{} · {} · {}", p.vendor, p.category, p.format))))
-                .child(div().flex_none().flex().items_center().gap(theme::sp(1.))
-                    .children(dots.into_iter().map(|i| div().size(theme::sp(2.)).rounded(px(theme::R1)).bg(theme::c(super::browser::COLLECTION_COLORS[i])))))
-                .into_any_element()
-        };
-        let mut rows: Vec<gpui::AnyElement> = vec![];
-        let (nk, nr) = (kept.len(), rest.len());
-        if nk + nr == 0 {
-            rows.push(div().px(theme::sp(1.5)).text_size(px(theme::T_XS)).text_color(theme::c(theme::FG_3))
-                .child(if total == 0 { "No plug-ins listed." } else { "Nothing matches." }).into_any_element());
-        }
-        if nk > 0 { rows.push(head("In Collections")); }
-        for p in kept { rows.push(option(p, cx)); }
-        if nk > 0 && nr > 0 { rows.push(head("All Plug-ins")); }
-        for p in rest { rows.push(option(p, cx)); }
-        div()
-            .id("fx-picker")
-            .role(gpui::Role::Dialog)
-            .aria_label(match &self.pick { Some(Pick::Swap(_)) => "Swap for", _ => if midi { "Add Plug-in or Instrument" } else { "Add Plug-in" } })
-            .flex().flex_col().flex_none().w(px(PICKER_W)).h_full().gap(theme::sp(1.5)).p(px(theme::INSET_POP))
-            .rounded(px(theme::R2)).border_1()
-            .when(!pop, |d| d.bg(theme::c(theme::FILL_2)).border_color(crate::kit::line::clear()))
-            .when(pop, |d| d.bg(theme::c(theme::FLOAT)).border_color(crate::kit::line::outline()).shadow(theme::shadow_pop()))
-            .on_mouse_down_out(cx.listener(|p, _, _, cx| { if p.pick.is_some() { p.pick = None; cx.notify(); crate::kit::menu::swallow(cx); } }))
-            .child(self.search.clone())
-            .child(div().id("fx-picker-list").role(gpui::Role::ListBox).aria_label("Plug-ins").flex_1().min_h_0().overflow_y_scroll().flex().flex_col().gap(px(theme::LINE_W)).children(rows).scroll_bar("fx-picker-list"))
-            .when(nk + nr > 0, |d| d.child(div().px(theme::sp(1.5)).text_size(px(theme::T_MICRO)).line_height(px(theme::TS_CAPTION.lead)).text_color(theme::c(theme::FG_3))
-                .child("Return adds the first plug-in in the list.")))
-    }
-
     /// Wraps a unit (a card, a strip, a rack, a rack's card) with what every unit does: a drop lands before it, a press
     /// selects it (Shift adds).
     fn unit_shell(&self, unit: &str, el: gpui::AnyElement, cx: &mut Context<Self>) -> gpui::AnyElement {
@@ -1219,6 +1193,11 @@ impl DevicePanel {
                 cx.notify();
             }))
             .child(el)
+            // Swap… waiting for the browser: the plug-in a pick replaces is outlined, as the header's insert is (a slim
+            // card has no Swap button to light).
+            .when(self.pick.as_ref().is_some_and(|p| matches!(p, Pick::Swap(u) if u == unit)), |d| {
+                d.child(div().absolute().inset_0().border_1().border_color(theme::c(theme::ACCENT)))
+            })
             .into_any_element()
     }
 
@@ -1333,9 +1312,6 @@ impl DevicePanel {
 pub const REVIEW_OFF: &str = "Review: Claude's newest ask changed nothing on this track";
 
 impl DevicePanel {
-    /// The picker as a pop-up under a header's line (Inserts.tsx: 240 by 260 px, 4 px under it, kept on screen), drawn
-    /// by the window over everything, whether Track View shows or not.
-    /// The picker's pop-up is open (a header's + or Swap…).
     /// Pictures: these cards picked, as clicks on their title bars pick them.
     pub fn select_for_picture(&mut self, units: Vec<String>, cx: &mut Context<Self>) {
         self.sel_track = self.track(cx).map(|t| t.id);
@@ -1405,41 +1381,12 @@ impl DevicePanel {
         cx.notify();
     }
 
-    pub fn pop_open(&self) -> bool { self.pop_at.is_some() && self.pick.is_some() }
-
-    pub fn pop(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Option<gpui::AnyElement> {
-        let (x, y) = self.pop_at.filter(|_| self.pick.is_some())?;
-        if std::mem::take(&mut self.focus_search) {
-            let h = gpui::Focusable::focus_handle(self.search.read(cx), cx);
-            window.focus(&h, cx);
-        }
-        let midi = self.track(cx).is_some_and(|t| t.midi);
-        let el = div().occlude().w(px(PICKER_W)).h(px(POP_H)).text_color(theme::c(theme::FG)).child(self.picker(midi, true, cx));
-        Some(deferred(anchored().position(point(px(x), px(y) + theme::sp(1.))).snap_to_window_with_margin(theme::sp(2.)).child(el)).with_priority(crate::kit::theme::Z_SHEET).into_any_element())
-    }
 }
 
-/// The window's holder for the picker's pop-up: it draws what `DevicePanel::pop` gives, and nothing while it is shut.
-pub struct PluginPop { devices: Entity<DevicePanel>, _sub: gpui::Subscription }
-impl PluginPop {
-    pub fn new(devices: Entity<DevicePanel>, cx: &mut Context<Self>) -> Self {
-        let _sub = cx.observe(&devices, |_, _, cx| cx.notify());
-        PluginPop { devices, _sub }
-    }
-}
-impl Render for PluginPop {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        div().children(self.devices.update(cx, |d, cx| d.pop(window, cx)))
-    }
-}
-
+impl gpui::EventEmitter<PickInBrowser> for DevicePanel {}
 
 impl Render for DevicePanel {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        if std::mem::take(&mut self.focus_search) && self.pick.is_some() {
-            let h = gpui::Focusable::focus_handle(self.search.read(cx), cx);
-            window.focus(&h, cx);
-        }
         let review = self.view == editor_core::look::View::Review;
         self.claude = self.doc.update(cx, |d, cx| { if review { d.agents_on(cx); } d.claude_params_soon(cx) });
         let track = self.track(cx);
@@ -1540,7 +1487,7 @@ impl Render for DevicePanel {
             row.push(div().flex_none().w(px(ADD_W)).px(theme::sp(1.)).h(px(theme::H_CTL)).flex().items_center().text_size(px(theme::T_XS)).line_height(px(LEAD_XS)).text_color(theme::c(theme::FG_2)).child(words).into_any_element());
         }
         let midi = t.midi;
-        let picker = (self.pick.is_some() && self.pop_at.is_none()).then(|| self.picker(midi, false, cx).into_any_element());
+        let adding = self.pick == Some(Pick::Add) || matches!(self.pick, Some(Pick::Insert(i, None)) if i >= t.fx.len());
         let add = div().id("fx-add")
             .drag_over::<FxDrag>(|s, _, _, _| s.border_color(theme::c(theme::ACCENT)))
             .drag_over::<PluginDrag>(|s, _, _, _| s.border_color(theme::c(theme::ACCENT)))
@@ -1555,6 +1502,8 @@ impl Render for DevicePanel {
             .text_size(px(theme::T_XS)).text_color(theme::c(theme::FG_2))
             .hover(|s| s.text_color(theme::c(theme::FG)))
             .on_click(cx.listener(|p, _, w, cx| p.open_picker(Pick::Add, w, cx)))
+            // A pick waiting for the end of an empty chain: its edge in the accent, as a drop there shows.
+            .when(adding && t.fx.is_empty(), |d| d.border_color(theme::c(theme::ACCENT)))
             .child(div().flex().items_center().h(px(theme::H_CTL)).child(if midi { "+ Add Plug-in or Instrument" } else { "+ Add Plug-in" }));
         let menu = self.menu.clone().map(|(unit, at)| {
             let items = self.menu_items(&unit, cx);
@@ -1588,7 +1537,7 @@ impl Render for DevicePanel {
             .overflow_x_scroll().track_scroll(&self.scroll).child(crate::targets::scroll_area())
             .when(fitting, |d| d.opacity(0.)) // ds-ok: drawn unseen once to be measured (fit on open)
             .children(banner).children(group)
-            .child(match picker { Some(p) => p, None => add.into_any_element() });
+            .child(add);
         base.child(chain)
             .children(menu)
             .children(self.preset_overlay(&t, window, cx))
@@ -1649,6 +1598,59 @@ mod tests {
         assert_eq!(names(offered(&all, "delay", false)), ["AUDelay"]);
         let clap = PluginDesc { format: "CLAP".into(), tags: Some("instrument|synth".into()), category: "".into(), ..pd("4", "Surge", "") };
         assert!(is_instrument(&clap));
+    }
+
+    /// Leo 2026-12-07 ("like in bitwig, from browser panel not dropdown"): a "+" or Swap… waits for a plug-in picked in
+    /// the browser, says where it goes, and puts it there; the same "+" again stops waiting.
+    #[gpui::test]
+    fn a_plug_in_picked_in_the_browser_goes_where_the_plus_or_swap_said(cx: &mut gpui::TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        let file = editor_core::fixture::make_project(dir.path(), "Pick").unwrap().togeda;
+        let doc = cx.new(|_| super::super::Doc::open(&file, "anna").unwrap());
+        let track = doc.read_with(cx, |d, _| d.song.tracks.iter().find(|t| t.kind == "audio" && !t.midi).map(|t| t.id.clone()).unwrap());
+        let t2 = track.clone();
+        let fx = |k: &str, n: &str| NewFx { key: k.into(), plugin: format!("AU:Apple:{n}"), name: n.into(), vendor: "Apple".into(), format: "AU".into(), inst: false };
+        doc.update(cx, |d, cx| { d.write("Add", cx, |e| { e.add_fx(&t2, &fx("eq1", "AUNBandEQ"), true); e.add_fx(&t2, &fx("dly1", "AUDelay"), true); }); });
+        doc.update(cx, |d, cx| d.select_track(Some(track.clone()), cx));
+        let lib = cx.new(|_| Library { plugins: vec![pd("AU:Apple:AUFilter", "AUFilter", "Effect"), pd("AU:Apple:AUPeakLimiter", "AUPeakLimiter", "Effect")], ..Default::default() });
+        let panel = cx.new(|cx| DevicePanel::new(doc.clone(), cx).with_library(lib.clone(), cx));
+        let name = doc.read_with(cx, |d, _| d.song.tracks.iter().find(|t| t.id == track).unwrap().name.clone());
+        let order = |cx: &mut gpui::TestAppContext| doc.read_with(cx, |d, _| {
+            let t = d.song.tracks.iter().find(|t| t.id == track).unwrap();
+            let mut v: Vec<&FxSlot> = t.fx.iter().collect();
+            v.sort_by(|a, b| a.pos.partial_cmp(&b.pos).unwrap());
+            v.iter().map(|s| s.name.clone()).collect::<Vec<_>>()
+        });
+        let filter = pd("AU:Apple:AUFilter", "AUFilter", "Effect");
+        let limiter = pd("AU:Apple:AUPeakLimiter", "AUPeakLimiter", "Effect");
+
+        // The gap's "+" before the second plug-in: the browser's strip names the place, the header marks it.
+        panel.update(cx, |p, cx| p.start_pick(Pick::Insert(1, None), cx));
+        let place = panel.read_with(cx, |p, cx| p.placing(cx)).expect("a pick waits");
+        assert_eq!(place.words, format!("Insert on {name} before AUDelay"));
+        assert_eq!(place.at, PlaceMark::Before(1));
+        panel.update(cx, |p, cx| p.place(&filter, None, cx)).unwrap();
+        assert_eq!(order(cx), ["AUNBandEQ", "AUFilter", "AUDelay"]);
+        assert!(!panel.read_with(cx, |p, _| p.picking()), "placed: nothing waits");
+
+        // Swap…: the pick takes that plug-in's place.
+        panel.update(cx, |p, cx| p.start_pick(Pick::Swap("eq1".into()), cx));
+        assert_eq!(panel.read_with(cx, |p, cx| p.placing(cx)).unwrap().words, format!("Replace AUNBandEQ on {name}"));
+        panel.update(cx, |p, cx| p.place(&limiter, None, cx)).unwrap();
+        assert_eq!(order(cx), ["AUPeakLimiter", "AUFilter", "AUDelay"]);
+
+        // The same "+" pressed again stops waiting; the browser's Cancel too.
+        panel.update(cx, |p, cx| p.start_pick(Pick::Add, cx));
+        assert_eq!(panel.read_with(cx, |p, cx| p.placing(cx)).unwrap().at, PlaceMark::Before(3));
+        panel.update(cx, |p, cx| p.start_pick(Pick::Add, cx));
+        assert!(!panel.read_with(cx, |p, _| p.picking()));
+        panel.update(cx, |p, cx| p.start_pick(Pick::Add, cx));
+        panel.update(cx, |p, cx| p.cancel_pick(cx));
+        assert!(!panel.read_with(cx, |p, _| p.picking()));
+
+        // With nothing waiting, a pick goes at the end of the chain, as the browser's double-click always did.
+        panel.update(cx, |p, cx| p.place(&filter, None, cx)).unwrap();
+        assert_eq!(order(cx).last().map(String::as_str), Some("AUFilter"));
     }
 
     #[test]

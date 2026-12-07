@@ -85,7 +85,7 @@ impl DevicePanel {
         if let (Some(item), Some(track), Some(key)) = (sound, track, self.sel.first().cloned()) { self.sound_when_ready(track, key, item, cx); }
         Ok(())
     }
-    fn sound_when_ready(&mut self, track: String, key: String, item: Item, cx: &mut Context<Self>) {
+    pub(super) fn sound_when_ready(&mut self, track: String, key: String, item: Item, cx: &mut Context<Self>) {
         let wait = std::time::Duration::from_millis(200);
         cx.spawn(async move |this, cx| {
             let say = |this: &gpui::WeakEntity<Self>, cx: &mut gpui::AsyncApp, why: String| {

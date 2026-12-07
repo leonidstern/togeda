@@ -79,8 +79,8 @@ pub(super) struct Shell {
     was_active: bool,
     timeline: Entity<Timeline>,
     panels: Option<(Entity<BrowserPanel>, Entity<DevicePanel>, Entity<SidePanel>)>,
-    /// The plug-in picker a header's "+" or Swap… opens, over everything.
-    plugin_pop: Option<Entity<crate::panels::devices::PluginPop>>,
+    /// The browser was shown only for a "+" or Swap… waiting for a plug-in: it hides again when that ends.
+    browser_for_pick: bool,
     /// Puts the keyboard back on the timeline (or Session View) when what had it goes away: a closed panel's field kept
     /// the window's focus, and Edit › Undo, Cmd+Z and every key did nothing until a click (monkey 2026-12-04).
     focus_back: Option<gpui::Subscription>,
@@ -172,22 +172,21 @@ impl Shell {
                 match ev {
                     // New Device…: a blank device card on the selected track.
                     B::AddPlugin(id) if id == editor_core::devices::NEW => {
-                        if let Err(e) = dv.update(cx, |d, cx| d.new_device(cx)) { *tl2.read(cx).shared.status.lock().unwrap() = e; }
+                        if let Err(e) = dv.update(cx, |d, cx| { d.cancel_pick(cx); d.new_device(cx) }) { *tl2.read(cx).shared.status.lock().unwrap() = e; }
                     }
-                    B::AddPlugin(id) => {
+                    // A plug-in, or one with a sound from inside its row (the sound goes in once the plug-in plays):
+                    // where a waiting "+" or Swap… says, else at the end of the selected track's chain.
+                    B::AddPlugin(_) | B::AddPluginSound { .. } => {
+                        let (id, sound) = match ev { B::AddPluginSound { id, sound } => (id, Some(sound.clone())), B::AddPlugin(id) => (id, None), _ => return };
                         let p = lib.read(cx).plugins.iter().find(|p| &p.id == id).cloned();
                         if let Some(p) = p {
                             // A My Devices file gone or broken since the list was read says why on the status line.
-                            if let Err(e) = dv.update(cx, |d, cx| d.add(&p, cx)) { *tl2.read(cx).shared.status.lock().unwrap() = e; }
+                            if let Err(e) = dv.update(cx, |d, cx| d.place(&p, sound, cx)) { *tl2.read(cx).shared.status.lock().unwrap() = e; }
                         }
                     }
-                    // A plug-in with a sound from inside its row: the sound goes in once the plug-in plays.
-                    B::AddPluginSound { id, sound } => {
-                        let p = lib.read(cx).plugins.iter().find(|p| &p.id == id).cloned();
-                        if let Some(p) = p { dv.update(cx, |d, cx| { let _ = d.add_with_sound(&p, None, Some(sound.clone()), cx); }); }
-                    }
-                    // A saved rack or plug-in preset: at the end of the selected track's chain.
-                    B::AddPreset(id) => dv.update(cx, |d, cx| d.load_preset(id, None, cx)),
+                    // A saved rack or plug-in preset: in a Swap…'s place, else at the end of the selected track's chain.
+                    B::AddPreset(id) => dv.update(cx, |d, cx| d.place_preset(id, cx)),
+                    B::CancelPick => dv.update(cx, |d, cx| d.cancel_pick(cx)),
                     // A section dragged in the Sections list: its time moves (or is copied) there.
                     B::MoveSection { key, onto, after, copy } => tl2.update(cx, |t, cx| t.drop_section(key, onto, *after, *copy, cx)),
                     // A My Library file: fetched, then on the selected track at the playhead, else a new track.
@@ -205,6 +204,15 @@ impl Shell {
                     }
                 }
             }).detach();
+            // A "+" or Swap… waits for a plug-in: the browser shows (only for this, if it was hidden) with its plug-ins.
+            cx.subscribe(&devices, |s: &mut Shell, _, _: &crate::panels::devices::PickInBrowser, cx| {
+                if !s.browser_open { s.browser_for_pick = true; s.browser_open = true; s.timeline.update(cx, |t, cx| { t.browser_open = true; cx.notify(); }); }
+                s.sync_placing(cx);
+                cx.notify();
+            }).detach();
+            // The pick's place, kept in step: the browser's strip, the header's mark; when it ends, a browser shown
+            // only for it hides again.
+            cx.observe(&devices, |s: &mut Shell, _, cx| s.sync_placing(cx)).detach();
             (browser, devices, side)
         });
         let roll = doc.clone().map(|doc| {
@@ -329,8 +337,7 @@ impl Shell {
         timeline.update(cx, |t, _| { t.browser_open = browser_open; t.side_open = side_open; });
         // The side panel opens on the tab it was closed on.
         if let (Some(tab), Some((_, _, side))) = (side_open, &panels) { side.update(cx, |s, cx| s.show(tab, cx)); }
-        let plugin_pop = panels.as_ref().map(|p| { let d = p.1.clone(); cx.new(|cx| crate::panels::devices::PluginPop::new(d, cx)) });
-        let shell = Shell { was_active: false, plugin_pop, focus_back: None, toolbar, browser_open, side_open, timeline, panels, doc, mix, session: None, in_session: false, picture_shown: false, roll, clip_view, point_view, detail, info, audio: None, sheet: None, export_cancel: None, editor_pic: None, share_behind: None, review_behind: None, opened: std::time::Instant::now(), loader_done: false, load_poll: false, warm: 0, loader_wait: Default::default(), missing_closed: false, missing_list: false, conform_ask, win: None, behind: false, detail_grab: None, detail_drawn: 0.0, sheet_focus: cx.focus_handle(), sheet_new: false, browser_w: super::splitter::kept_browser(), split_grab: None, split_hover: None };
+        let shell = Shell { was_active: false, browser_for_pick: false, focus_back: None, toolbar, browser_open, side_open, timeline, panels, doc, mix, session: None, in_session: false, picture_shown: false, roll, clip_view, point_view, detail, info, audio: None, sheet: None, export_cancel: None, editor_pic: None, share_behind: None, review_behind: None, opened: std::time::Instant::now(), loader_done: false, load_poll: false, warm: 0, loader_wait: Default::default(), missing_closed: false, missing_list: false, conform_ask, win: None, behind: false, detail_grab: None, detail_drawn: 0.0, sheet_focus: cx.focus_handle(), sheet_new: false, browser_w: super::splitter::kept_browser(), split_grab: None, split_hover: None };
         Self::watch_qwerty(cx);
         shell.claim_sign_in(cx);
         shell
@@ -1181,8 +1188,27 @@ impl Shell {
         self.timeline.update(cx, |t, cx| { t.side_open = open; cx.notify(); });
         cx.notify();
     }
+    /// Puts where a waiting "+" or Swap… goes into the browser's strip and the track headers; once it stops waiting, a
+    /// browser shown only for it hides again.
+    fn sync_placing(&mut self, cx: &mut Context<Self>) {
+        let Some((browser, devices, _)) = self.panels.clone() else { return };
+        // The chain notifies often (its app ticks): nothing to do while no pick waits or ends.
+        if !devices.read(cx).picking() && browser.read(cx).placing().is_none() { return; }
+        let place = devices.read(cx).placing(cx);
+        let words = place.as_ref().map(|p| p.words.clone());
+        if browser.read(cx).placing().map(str::to_string) == words { return; }
+        browser.update(cx, |b, cx| b.set_placing(words, cx));
+        let Some(doc) = self.doc.clone() else { return };
+        let ended = place.is_none();
+        doc.update(cx, |d, _| d.plugin_place = place);
+        if ended && std::mem::take(&mut self.browser_for_pick) { self.browser_open = false; }
+        let open = self.browser_open;
+        self.timeline.update(cx, |t, cx| { t.browser_open = open; cx.notify(); });
+        cx.notify();
+    }
     /// The toolbar's sidebar toggle.
     fn set_browser(&mut self, on: bool, cx: &mut Context<Self>) {
+        self.browser_for_pick = false;
         self.browser_open = on;
         crate::prefs::set("browser", on.into());
         self.timeline.update(cx, |t, cx| { t.browser_open = on; cx.notify(); });
@@ -1590,7 +1616,6 @@ impl Render for Shell {
             .children(drag_layer)
             .children(split_layer)
             .child(split_follow)
-            .children(self.plugin_pop.clone().filter(|_| self.sheet.is_none())) // a sheet (Export…) sits over it
             .children(self.sheet.clone().map(|v| self.sheet_layer(v, window, cx)))
             .children(loading)
             // The toolbar and the info bar, named where they are (a tab row may sit above the window's top).
@@ -1742,12 +1767,14 @@ impl Shell {
             ("map_mode", yes(tl.midi_map_on())),
             ("map_picked", tl.midi_map_picked().unwrap_or("").to_string()),
             ("mappings", tl.midi_map_count().to_string()),
-            ("plugin_picker", yes(self.panels.as_ref().is_some_and(|p| p.1.read(cx).pop_open()) && self.sheet.is_none())), // a sheet hides it
+            ("plugin_picker", yes(self.panels.as_ref().is_some_and(|p| p.1.read(cx).picking()))), // a "+" or Swap… waits in the browser
             ("detail", self.detail_glance(cx).to_string()),
             ("detail_h", format!("{:.0}", self.detail_drawn)),
             ("side", tl.side_open.unwrap_or("").to_string()),
             ("launcher", yes(tl.launcher_on)),
             ("browser", yes(tl.browser_open)),
+            // Where a waiting "+" or Swap… puts the plug-in picked in the browser (its strip's words).
+            ("placing", self.panels.as_ref().and_then(|p| p.0.read(cx).placing().map(str::to_string)).unwrap_or_default()),
             ("browser_w", format!("{:.0}", self.browser_w)),
             ("header_w", format!("{:.0}", crate::header::w())),
             ("picture_window", yes(tl.picture_window_shown(cx))),
