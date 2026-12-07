@@ -1151,8 +1151,10 @@ impl Timeline {
                 self.sel.clear();
                 self.share_sel(cx);
             }
-            // An empty lane: selected time from here, or the insert line on a click.
-            if ay + self.view.y_px < self.total_h() { self.range_down(x, y, shift, !snap, cx); }
+            // An empty lane: selected time from here, or the insert line on a click. The drop area under the last track
+            // starts selected time too, as in Live (Leo 2026-12-07, "allow to start selections from here"): it begins on
+            // the last track and takes the tracks above as the drag goes up; a click there only clears.
+            if ay + self.view.y_px < self.total_h() || self.in_drop_zone(y) { self.range_down(x, y, shift, !snap, cx); }
             return;
         };
         if let Zone::CurveIn | Zone::CurveOut = h.zone {
@@ -1319,7 +1321,7 @@ impl Timeline {
         }
         if self.in_main(y) { return Over::Said(self.main_words(x, y, song, cx)); }
         if let Some(w) = self.ret_words(x, y, cx) { return Over::Said(w); }
-        if self.in_drop_zone(y) { return Over::Said(format!("{}: each makes a new track", DROP_WORDS)); }
+        if self.in_drop_zone(y) { return Over::Said(format!("{}: each makes a new track · drag to select time", DROP_WORDS)); }
         let Some(slot) = self.slot_at(y) else { return Over::Nothing };
         let row = slot.track();
         let t = &self.data.project.tracks[row];

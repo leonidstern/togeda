@@ -177,7 +177,8 @@ signature changes along.
   dragging to carry them into Session View and drop them on slots. The arrow
   keys move the selected clips by the **Nudge** amount (below).
 - **Select time**: drag anywhere in a clip below its name bar, or on empty
-  space. See [Selecting a range](#selecting-a-range) below.
+  space, the empty area under the last track too (drag up from there to take
+  the tracks above). See [Selecting a range](#selecting-a-range) below.
 - **Trim**: drag a clip's left or right edge. Where two clips meet,
   **Option**-drag the edge to move the edit. One clip gets longer and the
   other shorter, with no gap (a rolling edit). **Option+Shift+[** and

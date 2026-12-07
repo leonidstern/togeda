@@ -91,6 +91,8 @@ impl Timeline {
     pub(crate) fn range_up(&mut self, cx: &mut Context<Self>) {
         let Some(d) = self.range_drag.take() else { return };
         if d.moved { return; }
+        // A click under the last track clears the selected time and leaves no insert line (Live).
+        if self.in_drop_zone(d.y0) { self.play_from = None; self.set_marks(None, None, cx); return; }
         let Some(track) = self.data.project.tracks.get(d.row0).map(|t| t.id.clone()) else { return };
         self.play_from = Some(d.beat0);
         self.set_marks(None, Some(Insert { tick: d.beat0 * PPQ, track: track.clone() }), cx);

@@ -597,7 +597,7 @@ impl Shooter {
         let all = self.targets()?;
         let (w, h) = self.cx.update_window(self.win, |_, window, _| { let v = window.viewport_size(); (f32::from(v.width), f32::from(v.height)) })?;
         // A lane (or header row) at a bar: the row's middle at that bar's x.
-        if let Some((base, at)) = name.rsplit_once('|') && (base.starts_with("lane:") || base.starts_with("take:") || base == "ruler:loop") && at.split('.').next().is_some_and(|b| b.parse::<i64>().is_ok()) {
+        if let Some((base, at)) = name.rsplit_once('|') && (base.starts_with("lane:") || base.starts_with("take:") || base == "ruler:loop" || base == "drop area") && at.split('.').next().is_some_and(|b| b.parse::<i64>().is_ok()) {
             let row = crate::targets::find(&all, base, w, h).map_err(|e| anyhow::anyhow!(e))?;
             let (bar, beat) = match at.split_once('.') { Some((b, k)) => (b.parse::<i64>()?, k.parse::<f64>()?), None => (at.parse::<i64>()?, 1.0) };
             let t = self.cx.update(|cx| self.shell.read(cx).map(|s| s.timeline()))?;
