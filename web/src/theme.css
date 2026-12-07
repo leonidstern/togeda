@@ -201,7 +201,7 @@
   --color-insert: #5cc8ee;
   --color-line-edge: var(--color-edge); /* a line between regions: the toolbar's foot, the browser's edge, the Detail View's top (Leo 2026-12-04, line system L1) */
   --color-line-dark: rgb(0 0 0 / 45%); /* a debossed line's dark half, and a line down */
-  --color-line-light: rgb(255 255 255 / 6%); /* a debossed line's light half (lines across only) */
+  --color-line-light: rgb(255 255 255 / 6%); /* a debossed line's light half (lines across only); white at a medium opacity in a light theme (sasa's bold themes review, 2026-12-07) */
   --color-line-grid: rgb(0 0 0 / 8%); /* beat and row lines in the timeline and the roll */
   --color-line-grid-bar: rgb(0 0 0 / 30%); /* bar lines in the timeline and the roll */
   --color-line-outline: rgb(255 255 255 / 12%); /* the rare control that needs an edge (a field on a well) */

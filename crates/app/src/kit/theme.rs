@@ -243,7 +243,7 @@ pub const SEL_TIME: Col = Col::solid(0xa3d2e5).at(27); // selected time and clip
 pub const INSERT: Col = Col::solid(0x5cc8ee).at(28);
 pub const LINE_EDGE: Col = EDGE; // a line between regions: the toolbar's foot, the browser's edge, the Detail View's top (Leo 2026-12-04, line system L1)
 pub const LINE_DARK: Col = Col::black(0.45).at(30); // a debossed line's dark half, and a line down
-pub const LINE_LIGHT: Col = Col::white(0.06).at(31); // a debossed line's light half (lines across only)
+pub const LINE_LIGHT: Col = Col::white(0.06).at(31); // a debossed line's light half (lines across only); white at a medium opacity in a light theme (sasa's bold themes review, 2026-12-07)
 pub const LINE_GRID: Col = Col::black(0.08).at(32); // beat and row lines in the timeline and the roll
 pub const LINE_GRID_BAR: Col = Col::black(0.3).at(33); // bar lines in the timeline and the roll
 pub const LINE_OUTLINE: Col = Col::white(0.12).at(34); // the rare control that needs an edge (a field on a well)
@@ -311,7 +311,7 @@ pub const THEMES: &[Theme] = &[
         Col::solid(0x0993c1),
         Col::solid(0xa4a4a4),
         Col::black(0.14),
-        Col::white(0.7),
+        Col::white(0.5),
         Col::black(0.05),
         Col::black(0.14),
         Col::black(0.14),
