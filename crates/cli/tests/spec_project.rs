@@ -175,17 +175,6 @@ fn new_with_dry_run_creates_nothing() {
     assert!(!sb.path("p").exists(), "nothing on disk");
 }
 
-// G-11, ALT-6
-#[test]
-fn alt_new_with_dry_run_writes_nothing() {
-    let sb = Sb::new("g11alt");
-    let p = sb.new_project("p");
-    let files = tree(&sb.path("p"));
-    let r = sb.run(&["alt", &p, "new", "v2", "--dry-run"]).ok();
-    assert!(r.out.contains("would"), "{}", r.all());
-    assert_eq!(tree(&sb.path("p")), files);
-}
-
 // ---------------------------------------------------------------- Global: agent names and history
 
 // G-12
@@ -648,10 +637,10 @@ fn help_lists_every_command_then_the_notes() {
     let lines: Vec<&str> = a.out.lines().collect();
     let cmds: Vec<&&str> = lines.iter().filter(|l| l.starts_with("togeda ")).collect();
     assert!(cmds.len() > 40, "{}", cmds.len());
-    for word in ["new", "info", "track", "batch", "diff", "alt", "fold", "tidy", "mix-group"] {
+    for word in ["new", "info", "track", "batch", "diff", "fold", "tidy", "mix-group"] {
         assert!(cmds.iter().any(|l| l.starts_with(&format!("togeda {word} "))), "no line for {word}");
     }
-    for note in ["<project> is a project folder", "--alt", "--agent", "--dry-run", "--json", "4 locked, 5 busy", "--icon"] {
+    for note in ["<project> is a project folder", "--agent", "--dry-run", "--json", "4 locked, 5 busy", "--icon"] {
         assert!(a.out.contains(note), "the notes miss {note}");
     }
 }

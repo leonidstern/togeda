@@ -120,7 +120,7 @@ pub fn clean_cmd(rest: &[String], as_json: bool, wrap: Wrap) -> Result<String> {
             said.push(format!("dropped {} plug-in settings nothing used", drop.len()));
         }
         for i in items.iter().filter(|i| i.kind == Kind::UnusedSettings && i.path != o.file) {
-            said.push(format!("{}: run clean with --alt for that alternative", i.what));
+            said.push(format!("{}: run clean on that file itself", i.what));
         }
     }
     if as_json {
