@@ -679,6 +679,11 @@ pub const OPS_FX: &[Op] = &[
 mod tests {
     use super::*;
     #[test]
+    fn settings_made_only_of_base64_letters_go_to_the_plug_in_as_they_are() {
+        assert_eq!(part_state(b"QUJD"), "UVVKRA==", "the bytes Q U J D, not the ABC they would decode to");
+        assert_eq!(part_state(b"AAAA"), "QUFBQQ==");
+    }
+    #[test]
     fn a_value_by_its_name_tries_every_choice_of_a_64_choice_knob() {
         let p = probe_points(64);
         assert_eq!((p.len(), p[0], p[63]), (64, 0.0, 1.0));
