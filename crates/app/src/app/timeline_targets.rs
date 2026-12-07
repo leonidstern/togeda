@@ -92,6 +92,10 @@ impl Timeline {
                 }
             }
         }
+        // The drop area between the last track and the returns and Main: `drop area|5` is bar 5 there.
+        if let Some((t, h)) = rows.drop_zone(v.y_px, self.avail_h()) && h >= 2.0 {
+            out.push(Target::new("drop area", "lane", left, top + t, right - left, h));
+        }
         // Main's header and lane, at the bottom.
         let mh = rows.main_h();
         if main_y < ay + ah && mh > 0.0 {
