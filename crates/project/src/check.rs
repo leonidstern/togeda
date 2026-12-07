@@ -167,7 +167,7 @@ pub fn salvage(path: &Path) -> Result<Salvaged> {
     for (n, b) in &list {
         let Some(hash) = n.strip_prefix("plugins/") else { continue };
         if !crate::schema::is_sha(hash) { continue; }
-        match b { Some(b) if crate::audio::sha256_hex(b) == hash => { s.parts.plugins.insert(hash.to_string(), b.clone()); } _ => s.found.plugins_bad += 1 }
+        match b.as_deref().and_then(|b| crate::file::settings_part(hash, b)) { Some(b) => { s.parts.plugins.insert(hash.to_string(), b); } None => s.found.plugins_bad += 1 }
     }
     if let Some(doc) = &song { s.found.plugins_missing = missing_in(doc, &s.parts); }
     Ok(s)
