@@ -30,6 +30,7 @@ pub mod settings;
 pub mod shortcuts;
 pub mod share;
 pub mod side;
+pub mod chat_text;
 pub mod state;
 pub mod tabs;
 pub mod versions;
