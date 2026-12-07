@@ -165,6 +165,8 @@ mod real {
         for t in song.tracks.iter().chain(song.returns.iter()) {
             for h in t.fx.iter().filter_map(|s| s.state_hash.clone()) { n += 1; if !parts.plugins.contains_key(&h) { missing.push(format!("{} {h}", t.name)); } }
         }
+        // The repair check's own rule too (every slot, Main's included).
+        missing.extend(crate::check::missing_settings(&parts).into_iter().map(|h| format!("(slot) {h}")));
         println!("{n} settings, {} missing", missing.len());
         assert!(missing.is_empty(), "{missing:?}");
     }
