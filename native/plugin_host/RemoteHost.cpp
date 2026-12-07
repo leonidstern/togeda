@@ -520,10 +520,14 @@ public:
     // Events held from blocks that never went are already late: they play at frame 0 of the block they go with,
     // ahead of its own (still in order). When the holding fills up, controller moves give way to note ons and offs:
     // a held controller with a newer value for the same controller is dropped.
-    // Still full, a note off, pedal or mode message makes the oldest replaceable controller give way.
+    // Still full, a note off, pedal or mode message makes the oldest replaceable controller give way, and a newer
+    // controller value takes its own older value's place (else the oldest replaceable one's).
     void midi(const MidiEvent* e, int n) override {
         for (int i = 0; i < n; ++i) {
-            if (nEvents_ == kMaxEvents && !squeeze() && !(mustGo(e[i]) && evictOne())) continue;  // this one drops, the rest still try
+            if (nEvents_ == kMaxEvents && !squeeze()) {
+                const int k = replaceKey(e[i]);
+                if (!(k >= 0 ? evictOne(k) || evictOne() : mustGo(e[i]) && evictOne())) continue;  // this one drops, the rest still try
+            }
             events_[nEvents_++] = e[i];
         }
     }
@@ -762,10 +766,10 @@ private:
         squeezed_ = !freed;
         return freed;
     }
-    // Drops the oldest replaceable event; false when there is none.
-    bool evictOne() {
+    // Drops the oldest replaceable event (of key `key`, or any); false when there is none.
+    bool evictOne(int key = -1) {
         for (int i = 0; i < nEvents_; ++i)
-            if (replaceKey(events_[i]) >= 0) {
+            if (const int k = replaceKey(events_[i]); k >= 0 && (key < 0 || k == key)) {
                 std::copy(events_ + i + 1, events_ + nEvents_, events_ + i);
                 --nEvents_;
                 return true;

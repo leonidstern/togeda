@@ -522,7 +522,8 @@ unit at 48 kHz float (Core Audio converts to the device's rate):
   is reset and run for its latency with the dry signal heard before it
   fades in (`Slot::waking`), so no audio from before plays; an instrument
   gets note offs for what it held then, as a reset may keep its voices
-  (Omnisphere), so no note that ended meanwhile plays; a MIDI device switched on or off (or added, removed)
+  (Omnisphere), so no note that ended meanwhile plays, and the notes still
+  held play again; a MIDI device switched on or off (or added, removed)
   mid-note lets the instrument go of the notes it got and plays the held
   ones through the new path (`Chain::got_`). A sidechain reaches each slot
   delayed by the latency of the slots before it (`Slot::scDelay`).

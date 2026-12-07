@@ -982,6 +982,21 @@ int main() {
         for (int i = 5; i < 8; ++i) feedOne(c, 1, i * kBlock, 0);
         expect(!drone->on[0][60], "an instrument that keeps its voices through a reset gets the note off that came while it was off");
     }
+    // ---- an instrument switched on again while a key is still held: after its reset the held note sounds again ----
+    {
+        Chain c(31, 48000, [](std::vector<uint8_t>) {});
+        auto synth = testSlot("Test:Bridge:Synth:1", "Test Synth");
+        c.setSlots({synth});
+        c.refreshLatency();
+        auto o = tapByPos(c);
+        feedOne(c, 1, 0, 0, {{0, 0x90, 60, 100, 0}});
+        synth->bypass = true;
+        for (int i = 1; i < 4; ++i) feedOne(c, 1, i * kBlock, 0);  // past the fade: fully off, the key still down
+        synth->bypass = false;
+        for (int i = 4; i < 10; ++i) feedOne(c, 1, i * kBlock, 0);
+        expect(span(*o, 8 * kBlock, 10 * kBlock).first > 0.2f, "an instrument switched on again plays the note still held");
+        c.setTap(nullptr);
+    }
     // ---- a MIDI device switched off mid-note: the instrument lets go of the note it played ----
     {
         Chain c(21, 48000, [](std::vector<uint8_t>) {});

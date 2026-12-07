@@ -1445,7 +1445,12 @@ void NativeEngine::render(float* l, float* r, int frames, uint64_t host) DAW_NON
                 const uint32_t seq = heardSeq_.load(std::memory_order_relaxed);
                 heardSeq_.store(seq + 1, std::memory_order_relaxed);
                 std::atomic_thread_fence(std::memory_order_release);
-                heardFromMs_.store(double(cycleStartNs) / 1e6 + double(done) * 1000.0 / rate_, std::memory_order_relaxed);
+                // The heard origin moves here too: this block may start inside the cycle (a block before it held).
+                const double startMs = double(cycleStartNs) / 1e6 + double(done) * 1000.0 / rate_;
+                heardFromMs_.store(startMs, std::memory_order_relaxed);
+                heardMs_.store(startMs, std::memory_order_relaxed);
+                heardPos_.store(transport_.position, std::memory_order_relaxed);
+                heardPlaying_.store(1, std::memory_order_relaxed);
                 heardSeq_.store(seq + 2, std::memory_order_release);
             }
             // Recording: the take starts with the first block that plays,

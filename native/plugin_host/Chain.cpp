@@ -891,11 +891,12 @@ void Chain::processBlock(const BlockHeader& h, float* left, float* right, bool l
         // The MIDI devices in the note path and whether each is on: a change (one switched on or off, added or
         // taken out) mid-note lets the instrument go of what it got and plays the held notes through the new path.
         uint64_t key = 1469598103934665603ull;
+        const Slot* endSlot = nullptr;  // the instrument at the path's end
         for (const auto& s : slots_) {
             if (s->leaving) continue;
             const bool fx = s->plugin->midiEffect();
             if (!fx && s->plugin->hearsNotes()) continue;
-            if (!fx) break;
+            if (!fx) { endSlot = s.get(); break; }
             const bool on = !s->bypass.load(std::memory_order_relaxed) && !s->lowLatency.load(std::memory_order_relaxed) &&
                             !s->stopped.load(std::memory_order_relaxed);
             key = (key ^ (uint64_t(reinterpret_cast<uintptr_t>(s.get())) << 1 | (on ? 1u : 0u))) * 1099511628211ull;
@@ -903,7 +904,10 @@ void Chain::processBlock(const BlockHeader& h, float* left, float* right, bool l
         const bool pathChanged = pathKnown_ && key != pathKey_;
         pathKey_ = key;
         pathKnown_ = true;
-        if (inst && (inst != noteSlot_ || pathChanged)) {
+        // The instrument coming back on from fully off is reset below (Slot::waking): the notes still held play again.
+        const bool wakes = endSlot && endSlot->mix == 0 && !endSlot->waking && !endSlot->bypass.load(std::memory_order_relaxed) &&
+                           !endSlot->lowLatency.load(std::memory_order_relaxed) && !endSlot->stopped.load(std::memory_order_relaxed);
+        if (inst && (inst != noteSlot_ || pathChanged || wakes)) {
             // Incoming events always go through whole; chased notes take only the room left.
             int k = 0;
             const int room = kMaxEvents - std::min(nEvents, kMaxEvents);
