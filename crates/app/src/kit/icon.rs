@@ -106,9 +106,10 @@ pub fn seg(id: impl Into<gpui::ElementId>) -> Stateful<Div> {
 }
 
 /// A pill hugging one icon, as the browser's source icons wrap theirs: square, no side padding (Leo 2026-12-04, pin
-/// 119: "wrap it same as in browser (smaller wrap)").
+/// 119: "wrap it same as in browser (smaller wrap)"). No fill at rest: the icon button inside takes its fill only on
+/// hover, pressed or while on, as the other toggles do (sasa's bold themes review, comment 2).
 pub fn seg_tight(id: impl Into<gpui::ElementId>) -> Stateful<Div> {
-    div().id(id).flex_none().flex().items_center().rounded(px(theme::R2)).bg(theme::c(theme::FILL_2))
+    div().id(id).flex_none().flex().items_center().rounded(px(theme::R2))
 }
 /// `seg_button_said` square, for a `seg_tight` pill.
 pub fn seg_icon_said(id: impl Into<gpui::ElementId>, icon: Icon, name: &'static str, on: Option<theme::Col>, color: theme::Col, words: impl Into<String>) -> Stateful<Div> {
